@@ -297,6 +297,27 @@
   font-family: var(--sk-mono);
 }
 
+/*
+ * 代理服务器一行的主机、端口与「应用」：包成一组，compact 档折到说明下方时整组撑满、多出的宽度给主机格，
+ * 不让设置行把三样各拉成一样宽
+ */
+.proxyServer {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.proxyHost {
+  flex: 1 1 180px;
+}
+
+/* 放得下五位数 */
+.proxyPort {
+  flex: none;
+  width: 84px;
+}
+
 .avatarStack {
   display: inline-flex;
   flex: none;

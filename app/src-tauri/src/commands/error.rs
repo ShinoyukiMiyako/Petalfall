@@ -462,6 +462,7 @@ fn core_code(err: &CoreError) -> &'static str {
         CoreError::PlatformUnsupported => code::PLATFORM_UNSUPPORTED,
         CoreError::InvalidProjectId { .. } => code::INVALID_ARGUMENT,
         CoreError::InvalidResourceTarget(_) => code::INVALID_ARGUMENT,
+        CoreError::ProxyIncomplete => code::INVALID_ARGUMENT,
         CoreError::WorldNotFound { .. } => code::WORLD_NOT_FOUND,
         CoreError::WorldNameUnencodable { .. } => code::WORLD_NAME_UNENCODABLE,
         CoreError::WorldBackupNotFound { .. } => code::WORLD_BACKUP_NOT_FOUND,
@@ -550,6 +551,7 @@ fn base_code(err: &BaseError) -> &'static str {
         BaseError::Io { .. } => code::IO,
         BaseError::HashMismatch { .. } => code::HASH_MISMATCH,
         BaseError::MissingLocalAppData => code::DATA_DIR_MISSING,
+        BaseError::InvalidProxy { .. } => code::INVALID_ARGUMENT,
         BaseError::HttpClientBuild(_)
         | BaseError::UrlParse { .. }
         | BaseError::UrlMissingHost(_)

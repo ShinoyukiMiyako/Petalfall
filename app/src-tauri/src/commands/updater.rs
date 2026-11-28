@@ -32,6 +32,7 @@ use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use petalfall_base::http::NetworkFailure;
+use petalfall_base::proxy::ProxySetting;
 use petalfall_core::data_format::DATA_FORMAT;
 use petalfall_core::release::order::{compare_versions, Channel};
 use petalfall_core::update_prefs::{
@@ -659,6 +660,9 @@ struct CheckPlan {
     seen: HashMap<Channel, VerifiedHead>,
     /// 重验见过的版本用的公钥，落盘前在写锁里再比一次时（[`supersedes_stored`]）还要用。
     key_of: fn(Channel) -> &'static str,
+    /// 再问状态码的请求走的代理，与插件检查清单走同一份（[`channel_builder`]）。[`CheckPlan::new`] 给直连，
+    /// 生产经 [`CheckPlan::with_proxy`] 换成门面当前的设置。
+    proxy: ProxySetting,
 }
 
 impl CheckPlan {
@@ -705,7 +709,12 @@ impl CheckPlan {
             preference,
             seen,
             key_of,
+            proxy: ProxySetting::Direct,
         })
+    }
+
+    fn with_proxy(self, proxy: ProxySetting) -> Self {
+        Self { proxy, ..self }
     }
 
     /// 通道 `channel` 见过的最高版本；没有有效记录时为 `None`。
@@ -727,7 +736,8 @@ async fn read_check_plan(
             petalfall.seen_update_entries(),
         )
     };
-    CheckPlan::new(current.clone(), stored, &entries, key_of)
+    Ok(CheckPlan::new(current.clone(), stored, &entries, key_of)?
+        .with_proxy(facade.proxy_setting()))
 }
 
 /// 本包的通道。认不出时报 `updater_unsupported`：[`detect_support`] 已把这种版本判为不支持、各命令先过
@@ -845,13 +855,14 @@ fn channel_builder(
 ) -> tauri_plugin_updater::Result<UpdaterBuilder> {
     let http = petalfall_base::http::HttpConfig::default();
     let (connect, read) = (http.connect_timeout, http.read_timeout);
+    let proxy = app.state::<Facade>().proxy_setting();
     Ok(app
         .updater_builder()
         .pubkey(channel_pubkey(channel))
         // 插件把这个回调放进上下文、随检查结果带进 Update，下载更新包也用它建客户端。插件自己的客户端一个超时
         // 都不设，终点不再送数据时下载会一直挂着；这里只补连接与读取超时，不设总时限：慢网下二十多兆的包要
-        // 下好几分钟，总时限会把正常下载掐断。检查的总时限另由 CHECK_TIMEOUT 设。
-        .configure_client(move |client| plugin_client(client, connect, read))
+        // 下好几分钟，总时限会把正常下载掐断。检查的总时限另由 CHECK_TIMEOUT 设。代理跟门面当前的设置走。
+        .configure_client(move |client| plugin_client(client, connect, read, &proxy))
         // 同样随检查结果带进 Update，「立即安装」与「退出时安装」装的都是它。
         .on_before_exit(before_installer_launch(app.clone()))
         .endpoints(endpoint_urls(&[endpoint.to_owned()]))?
@@ -928,12 +939,18 @@ fn with_transfer_timeouts(
     client.connect_timeout(connect).read_timeout(read)
 }
 
-/// 插件检查清单与下载更新包共用的客户端：传输超时见 [`with_transfer_timeouts`]，另外只走 https。插件的客户端
+/// 插件检查清单与下载更新包共用的客户端：传输超时见 [`with_transfer_timeouts`]，代理与共享客户端同一份，另外只走 https。插件的客户端
 /// 沿用 reqwest 默认的跳转策略，清单端点或白名单下载源回一个指向 http 的跳转，后面的请求就成了明文：链路上的人
 /// 看得到在下哪个版本，能替换包的字节，清单端点被跳过去时还能直接改写清单。`https_only` 让请求地址和跟的每一跳
 /// 都必须是 https，不是的报错。不放进 [`with_transfer_timeouts`]：卡住下载的那条单测要连本地的 http 服务。
-fn plugin_client(client: ClientBuilder, connect: Duration, read: Duration) -> ClientBuilder {
-    with_transfer_timeouts(client, connect, read).https_only(true)
+fn plugin_client(
+    client: ClientBuilder,
+    connect: Duration,
+    read: Duration,
+    proxy: &ProxySetting,
+) -> ClientBuilder {
+    petalfall_base::proxy::apply(with_transfer_timeouts(client, connect, read), proxy)
+        .https_only(true)
 }
 
 /// 一个端点问下来、核验清单头之前的样子。
@@ -972,7 +989,15 @@ where
     let app_version = plan.current.to_string();
     let channels = groups
         .iter()
-        .map(|group| fetch_channel(group, plan.seen_version(group.channel), &app_version, &ask))
+        .map(|group| {
+            fetch_channel(
+                group,
+                plan.seen_version(group.channel),
+                &app_version,
+                &plan.proxy,
+                &ask,
+            )
+        })
         .collect();
     all_of(channels).await.into_iter().collect()
 }
@@ -1016,6 +1041,7 @@ async fn fetch_channel<'g, U, Fut>(
     group: &'g ChannelEndpoints,
     seen: Option<&Version>,
     app_version: &str,
+    proxy: &ProxySetting,
     ask: &impl Fn(Channel, &'g str) -> Fut,
 ) -> Result<ChannelFetch<U>, CommandError>
 where
@@ -1107,7 +1133,10 @@ where
     let probe = (found.is_none() && asked.iter().any(|one| matches!(one, Asked::Unsuccessful)))
         .then(|| {
             petalfall_base::http::build_https_redirect_client_with(
-                &petalfall_base::http::HttpConfig::for_app_version(app_version),
+                &petalfall_base::http::HttpConfig {
+                    proxy: proxy.clone(),
+                    ..petalfall_base::http::HttpConfig::for_app_version(app_version)
+                },
             )
         })
         .transpose()?;
@@ -3224,9 +3253,14 @@ mod tests {
         let reached = plain.get(&url).send().await.unwrap();
         assert_eq!(reached.status().as_u16(), 200);
 
-        let client = plugin_client(ClientBuilder::new(), timeouts.0, timeouts.1)
-            .build()
-            .unwrap();
+        let client = plugin_client(
+            ClientBuilder::new(),
+            timeouts.0,
+            timeouts.1,
+            &ProxySetting::Direct,
+        )
+        .build()
+        .unwrap();
         let refused = client.get(&url).send().await.unwrap_err();
         assert!(refused.is_builder(), "{refused:?}");
         assert_eq!(
@@ -3234,6 +3268,30 @@ mod tests {
             1,
             "明文请求不该发到服务端"
         );
+    }
+
+    /// 插件的客户端也走门面的代理：指定代理时，到更新源的 https 请求先向代理发 CONNECT。代理是一台本地 mock，
+    /// 它不会建隧道，请求随之失败；看的只是请求有没有落到代理上。目标用 .invalid 域名，没走代理的话连解析都过不去。
+    #[tokio::test]
+    async fn the_plugin_client_goes_through_the_configured_proxy() {
+        use petalfall_base::proxy::{ManualProxy, ProxyProtocol};
+        use wiremock::MockServer;
+
+        let proxy = MockServer::start().await;
+        let manual = ProxySetting::Manual(
+            ManualProxy::new(ProxyProtocol::Http, "127.0.0.1", proxy.address().port()).unwrap(),
+        );
+        let timeouts = (Duration::from_secs(5), Duration::from_secs(5));
+        let client = plugin_client(ClientBuilder::new(), timeouts.0, timeouts.1, &manual)
+            .build()
+            .unwrap();
+        let _ = client
+            .get("https://petalfall-update-test.invalid/latest.json")
+            .send()
+            .await;
+        let seen = proxy.received_requests().await.unwrap();
+        assert_eq!(seen.len(), 1, "{seen:?}");
+        assert_eq!(seen[0].method.as_str(), "CONNECT");
     }
 
     /// 测试用的卡死判定：10 秒窗口里不到 1000 字节算卡住。
@@ -4342,8 +4400,9 @@ mod tests {
         }
         let checker = top_level_fn(source, "fn channel_builder(");
         assert!(
-            checker
-                .contains(".configure_client(move |client| plugin_client(client, connect, read))"),
+            checker.contains(
+                ".configure_client(move |client| plugin_client(client, connect, read, &proxy))"
+            ),
             "{checker}"
         );
         let fetch = top_level_fn(source, "async fn fetch_conclusion(");
@@ -5069,9 +5128,15 @@ mod tests {
                 .expect("同一个端点问了两次");
             std::future::ready(answer)
         };
-        let fetch = fetch_channel(&group, seen.as_ref(), AGENT_VERSION, &ask)
-            .await
-            .expect("建再问状态码用的客户端失败");
+        let fetch = fetch_channel(
+            &group,
+            seen.as_ref(),
+            AGENT_VERSION,
+            &ProxySetting::Direct,
+            &ask,
+        )
+        .await
+        .expect("建再问状态码用的客户端失败");
         let failed = matches!(
             fetch.outcome,
             ChannelOutcome::Failed | ChannelOutcome::Stale { .. }

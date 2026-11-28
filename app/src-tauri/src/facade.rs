@@ -11,6 +11,9 @@
 //!   在快照上跑。门面克隆很便宜（HTTP 客户端内部是 `Arc`，其余是配置与路径）。
 //!   长任务还会在快照上挂取消令牌（`Petalfall::with_cancel`），常驻门面始终不挂。
 
+use std::sync::PoisonError;
+
+use petalfall_base::proxy::ProxySetting;
 use petalfall_core::{CoreError, Petalfall, RotationGate};
 use tokio::sync::{RwLock, RwLockReadGuard};
 
@@ -19,14 +22,32 @@ pub struct Facade {
     inner: RwLock<Petalfall>,
     /// 与门面及其快照共用的外置令牌轮换闸。门面里的那份只会被自己的克隆替换，闸始终是同一道。
     rotations: RotationGate,
+    /// 门面当前的代理设置，给等不了门面锁的同步代码读（更新插件建客户端的回调）。每次改配置成功时跟着换。
+    proxy: std::sync::RwLock<ProxySetting>,
 }
 
 impl Facade {
     pub fn new(petalfall: Petalfall) -> Self {
         Self {
             rotations: petalfall.rotation_gate(),
+            proxy: std::sync::RwLock::new(petalfall.config().proxy_setting()),
             inner: RwLock::new(petalfall),
         }
+    }
+
+    /// 门面当前的代理设置。不经门面锁。
+    pub fn proxy_setting(&self) -> ProxySetting {
+        // 锁里只有克隆与赋值，不会在持锁时 panic；真中毒了里面的值也还是完整的。
+        self.proxy
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// 换进新门面之后调用，持着门面写锁：读到的代理设置与门面不会对不上。
+    fn sync_proxy(&self, petalfall: &Petalfall) {
+        *self.proxy.write().unwrap_or_else(PoisonError::into_inner) =
+            petalfall.config().proxy_setting();
     }
 
     /// 外置令牌轮换的闸。不经门面锁：退出时要关它，改配置的写者卡在落盘上也不能挡住。
@@ -56,6 +77,7 @@ impl Facade {
         let value = change(&mut next)?;
         next.save_config().await?;
         *current = next;
+        self.sync_proxy(&current);
         Ok(value)
     }
 
@@ -71,6 +93,7 @@ impl Facade {
         }
         next.save_config().await?;
         *current = next;
+        self.sync_proxy(&current);
         Ok(true)
     }
 
@@ -136,6 +159,42 @@ mod tests {
             .await;
         assert!(changed.is_err());
         assert!(facade.read().await.config().sidebar_pins.is_empty());
+    }
+
+    /// 不经门面锁读到的代理设置跟着成功的修改走；没存进去的修改不算。
+    #[tokio::test]
+    async fn proxy_setting_follows_committed_changes_only() {
+        use petalfall_base::proxy::{ManualProxy, ProxyProtocol};
+        use petalfall_core::ProxyMode;
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = Facade::new(
+            Petalfall::open(
+                PetalfallConfig::default(),
+                dir.path().to_path_buf(),
+                dir.path().join("config.json"),
+            )
+            .unwrap(),
+        );
+        assert_eq!(facade.proxy_setting(), ProxySetting::System);
+        facade
+            .update(|petalfall| {
+                petalfall.set_proxy(ProxyMode::Http, Some("127.0.0.1".into()), Some(7890))
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            facade.proxy_setting(),
+            ProxySetting::Manual(ManualProxy::new(ProxyProtocol::Http, "127.0.0.1", 7890).unwrap())
+        );
+
+        let blocked = facade_with_blocked_config(&dir.path().join("blocked"));
+        let err = blocked
+            .update(|petalfall| petalfall.set_proxy(ProxyMode::None, None, None))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CoreError::Base(_)), "实际：{err:?}");
+        assert_eq!(blocked.proxy_setting(), ProxySetting::System);
     }
 
     /// 失败的修改不会被之后一次成功的保存捎带写进文件；改到一半报错时前半截也不留。

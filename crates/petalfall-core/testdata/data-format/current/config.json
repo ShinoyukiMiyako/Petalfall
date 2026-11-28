@@ -59,6 +59,9 @@
       }
     ],
     "prefer_dedicated_gpu": true,
+    "proxy_host": "127.0.0.1",
+    "proxy_mode": "system",
+    "proxy_port": 7890,
     "seen_update_versions": {
       "beta": {
         "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IGJldGE=",
@@ -152,6 +155,9 @@
       }
     ],
     "prefer_dedicated_gpu": true,
+    "proxy_host": "127.0.0.1",
+    "proxy_mode": "none",
+    "proxy_port": 7890,
     "seen_update_versions": {
       "beta": {
         "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IGJldGE=",
@@ -245,6 +251,9 @@
       }
     ],
     "prefer_dedicated_gpu": true,
+    "proxy_host": "127.0.0.1",
+    "proxy_mode": "http",
+    "proxy_port": 7890,
     "seen_update_versions": {
       "beta": {
         "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IGJldGE=",
@@ -338,6 +347,9 @@
       }
     ],
     "prefer_dedicated_gpu": true,
+    "proxy_host": "127.0.0.1",
+    "proxy_mode": "socks5",
+    "proxy_port": 7890,
     "seen_update_versions": {
       "beta": {
         "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IGJldGE=",
@@ -431,6 +443,9 @@
       }
     ],
     "prefer_dedicated_gpu": true,
+    "proxy_host": "127.0.0.1",
+    "proxy_mode": "system",
+    "proxy_port": 7890,
     "seen_update_versions": {
       "beta": {
         "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IGJldGE=",

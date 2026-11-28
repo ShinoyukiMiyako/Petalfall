@@ -164,6 +164,122 @@ describe("自动下载受限的 CurseForge 文件", () => {
   });
 });
 
+describe("代理", () => {
+  const proxyOf = async () => {
+    const { proxy_mode, proxy_host, proxy_port } = await getConfig();
+    return { proxy_mode, proxy_host, proxy_port };
+  };
+
+  it("默认跟随系统、没有主机与端口；切到手动代理时三项同一次给，读回的主机去掉了空白与方括号", async () => {
+    expect(await proxyOf()).toEqual({ proxy_mode: "system", proxy_host: "", proxy_port: null });
+    await updateConfig({ proxyMode: "socks5", proxyHost: "  [::1]  ", proxyPort: 1080 });
+    expect(await proxyOf()).toEqual({ proxy_mode: "socks5", proxy_host: "::1", proxy_port: 1080 });
+    await updateConfig({ proxyMode: "http", proxyHost: " proxy.lan ", proxyPort: 65535 });
+    expect(await proxyOf()).toEqual({ proxy_mode: "http", proxy_host: "proxy.lan", proxy_port: 65535 });
+  });
+
+  it("切回跟随系统、不使用代理只给模式，主机与端口留着；再切回手动代理只给模式也行", async () => {
+    await updateConfig({ proxyMode: "http", proxyHost: "127.0.0.1", proxyPort: 7890 });
+    await updateConfig({ proxyMode: "none" });
+    expect(await proxyOf()).toEqual({ proxy_mode: "none", proxy_host: "127.0.0.1", proxy_port: 7890 });
+    await updateConfig({ proxyMode: "system" });
+    expect(await proxyOf()).toEqual({ proxy_mode: "system", proxy_host: "127.0.0.1", proxy_port: 7890 });
+    await updateConfig({ proxyMode: "socks5" });
+    expect(await proxyOf()).toEqual({ proxy_mode: "socks5", proxy_host: "127.0.0.1", proxy_port: 7890 });
+    // 不带代理的补丁不动它
+    await updateConfig({ checkUpdates: false });
+    expect(await proxyOf()).toEqual({ proxy_mode: "socks5", proxy_host: "127.0.0.1", proxy_port: 7890 });
+  });
+
+  it("从跟随系统切到手动代理缺主机或端口时整次拒绝，同一补丁里的别的字段也不生效", async () => {
+    const before = await getConfig();
+    for (const patch of [
+      { proxyMode: "http" },
+      { proxyMode: "socks5", proxyHost: "127.0.0.1" },
+      { proxyMode: "http", proxyPort: 7890 },
+      { proxyMode: "http", proxyHost: "   ", proxyPort: 7890 },
+    ] as const) {
+      const error = await rejection(updateConfig({ ...patch, checkUpdates: false }));
+      expect(error.code, JSON.stringify(patch)).toBe("invalid_argument");
+      expect(error.message, JSON.stringify(patch)).toBe("指定 HTTP 或 SOCKS5 代理时主机与端口都要填");
+    }
+    expect(await getConfig()).toEqual(before);
+  });
+
+  it("手动代理开着时清掉主机整次拒绝；跟随系统时清掉主机可以，之后只给模式切回手动代理就被拒", async () => {
+    await updateConfig({ proxyMode: "http", proxyHost: "127.0.0.1", proxyPort: 7890 });
+    expect((await rejection(updateConfig({ proxyHost: "" }))).code).toBe("invalid_argument");
+    expect(await proxyOf()).toEqual({ proxy_mode: "http", proxy_host: "127.0.0.1", proxy_port: 7890 });
+    await updateConfig({ proxyMode: "system" });
+    await updateConfig({ proxyHost: "" });
+    expect(await proxyOf()).toEqual({ proxy_mode: "system", proxy_host: "", proxy_port: 7890 });
+    expect((await rejection(updateConfig({ proxyMode: "http" }))).code).toBe("invalid_argument");
+    expect((await proxyOf()).proxy_mode).toBe("system");
+  });
+
+  it("不认识的代理方式报 invalid_argument 并带上收到的值，同一补丁里的主机、端口与别的字段都不生效", async () => {
+    const before = await getConfig();
+    for (const bad of ["https", "socks", "SOCKS5", "direct", ""]) {
+      const error = await rejection(updateConfig({ proxyMode: bad as never, proxyHost: "127.0.0.1", proxyPort: 7890, afterLaunch: "close" }));
+      expect(error.code, bad).toBe("invalid_argument");
+      expect(error.message, bad).toBe(`未知代理档位 ${bad}`);
+    }
+    expect(await getConfig()).toEqual(before);
+  });
+
+  it("主机里有空白、协议前缀、路径、账户、端口或多余的方括号时整次拒绝；253 字节以内的主机名可以，254 不行", async () => {
+    const before = await getConfig();
+    for (const host of [
+      "my proxy",
+      "http://127.0.0.1",
+      "127.0.0.1/proxy",
+      "proxy.lan?x=1",
+      "proxy.lan#a",
+      "user@proxy.lan",
+      "127.0.0.1:7890",
+      "[::1]:7890",
+      "localhost:",
+      "[]",
+      "[a]b",
+      "a".repeat(254),
+      // 按 UTF-8 字节算：85 个汉字是 255 字节
+      "代".repeat(85),
+    ]) {
+      const error = await rejection(updateConfig({ proxyMode: "http", proxyHost: host, proxyPort: 7890 }));
+      expect(error.code, host).toBe("invalid_argument");
+      expect(error.message, host).toBe(`代理主机 ${host.trim()} 不合法：只填主机名或 IP，端口另填`);
+    }
+    expect(await getConfig()).toEqual(before);
+
+    for (const [host, stored] of [
+      ["a".repeat(253), "a".repeat(253)],
+      ["2001:db8::7", "2001:db8::7"],
+      ["[2001:db8::7]", "2001:db8::7"],
+      ["::ffff:192.168.1.2", "::ffff:192.168.1.2"],
+      ["proxy-1.example.com", "proxy-1.example.com"],
+    ] as const) {
+      await updateConfig({ proxyMode: "socks5", proxyHost: host, proxyPort: 1080 });
+      expect((await getConfig()).proxy_host, host).toBe(stored);
+    }
+  });
+
+  it("端口 0 与 65536 是 invalid_argument 并带上收到的值；小数、负数、字符串是 Tauri 参数错误，归为 unknown", async () => {
+    const before = await getConfig();
+    for (const port of [0, 65536, 100000]) {
+      const error = await rejection(updateConfig({ proxyMode: "http", proxyHost: "127.0.0.1", proxyPort: port, checkUpdates: false }));
+      expect(error.code, String(port)).toBe("invalid_argument");
+      expect(error.message, String(port)).toBe(`代理端口须在 1 到 65535 之间，收到 ${port}`);
+    }
+    for (const port of [80.5, -1, "7890"]) {
+      const error = await rejection(invoke("update_config", { proxyMode: "http", proxyHost: "127.0.0.1", proxyPort: port }));
+      expect(error, String(port)).toMatchObject({ code: "unknown", message: "invalid args `proxyPort` for command `update_config`: expected u32" });
+    }
+    expect(await getConfig()).toEqual(before);
+    await updateConfig({ proxyMode: "http", proxyHost: "127.0.0.1", proxyPort: 1 });
+    expect((await getConfig()).proxy_port).toBe(1);
+  });
+});
+
 describe("游戏目录", () => {
   it("发现只报告盘上存在且未记录的目录，添加后不再出现", async () => {
     expect(await listGameDirectories()).toEqual([{ name: "默认目录", path: DEFAULT_DIR, is_current: true, available: true, version_count: 0 }]);

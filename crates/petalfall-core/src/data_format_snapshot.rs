@@ -46,7 +46,7 @@ use serde_json::json;
 use crate::appearance::{AccentColor, Appearance, AppearanceMode, CoverStyle};
 use crate::config::{
     AfterLaunch, CarriedOver, ConfigStore, DownloadSourcePolicy, MemorySettings, NamedDirectory,
-    ParkedDirectory, PetalfallConfig, PinnedServer, UiLanguage, WorldBackupSettings,
+    ParkedDirectory, PetalfallConfig, PinnedServer, ProxyMode, UiLanguage, WorldBackupSettings,
 };
 use crate::crashdiag::{
     CRASH_REPORT_FILE, CRASH_REPORT_FORMAT, CrashClue, CrashReport, CrashSource, CrashSuspect,
@@ -257,6 +257,22 @@ fn ui_language_spelling(value: UiLanguage) -> &'static str {
     match value {
         UiLanguage::ZhCn => "zh-CN",
         UiLanguage::EnUs => "en-US",
+    }
+}
+
+const PROXY_MODES: [ProxyMode; 4] = [
+    ProxyMode::System,
+    ProxyMode::None,
+    ProxyMode::Http,
+    ProxyMode::Socks5,
+];
+
+fn proxy_mode_spelling(value: ProxyMode) -> &'static str {
+    match value {
+        ProxyMode::System => "system",
+        ProxyMode::None => "none",
+        ProxyMode::Http => "http",
+        ProxyMode::Socks5 => "socks5",
     }
 }
 
@@ -482,6 +498,7 @@ fn config_samples() -> Vec<PetalfallConfig> {
         COVER_STYLES.len(),
         AFTER_LAUNCHES.len(),
         UI_LANGUAGES.len(),
+        PROXY_MODES.len(),
     ]
     .into_iter()
     .max()
@@ -567,6 +584,9 @@ fn config_samples() -> Vec<PetalfallConfig> {
             }),
             download_restricted_curseforge_files: true,
             follow_system_game_language: false,
+            proxy_mode: pick(&PROXY_MODES, i),
+            proxy_host: Some("127.0.0.1".into()),
+            proxy_port: Some(7890),
             unrecognized: unrecognized.clone(),
             // 不参与序列化：只由 ConfigStore 读入时收下各段不认识的键、落盘时写回，填不进样本。
             carried_over: CarriedOver::default(),
@@ -1157,6 +1177,11 @@ fn persisted_enum_arrays_cover_every_variant() {
         "UiLanguage",
         UI_LANGUAGES.map(ui_language_spelling).to_vec(),
         declared_variants::<UiLanguage>(json!("")),
+    );
+    check(
+        "ProxyMode",
+        PROXY_MODES.map(proxy_mode_spelling).to_vec(),
+        declared_variants::<ProxyMode>(json!("")),
     );
     check(
         "AccountType",

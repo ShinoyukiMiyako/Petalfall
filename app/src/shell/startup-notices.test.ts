@@ -100,10 +100,10 @@ describe("启动提示的呈现", () => {
   });
 
   it("每个可能退回的字段都有设置名", () => {
-    const fields: ConfigEnumField[] = ["download_source", "version_list_source", "isolation_policy", "appearance.mode", "appearance.accent", "appearance.cover_background", "after_launch", "language"];
+    const fields: ConfigEnumField[] = ["download_source", "version_list_source", "isolation_policy", "appearance.mode", "appearance.accent", "appearance.cover_background", "after_launch", "language", "proxy_mode"];
     const notice = describeStartupNotice({ kind: "config_fields_reset", fields: fields.map((field) => ({ field, value: "x" })) });
-    expect(notice.title).toBe("8 项设置已暂用默认值");
-    expect(notice.body).toBe("当前版本不认识原值：文件下载源 x、版本列表源 x、版本隔离 x、外观明暗 x、强调色 x、实例卡面默认背景 x、游戏启动后 x、界面语言 x");
+    expect(notice.title).toBe("9 项设置已暂用默认值");
+    expect(notice.body).toBe("当前版本不认识原值：文件下载源 x、版本列表源 x、版本隔离 x、外观明暗 x、强调色 x、实例卡面默认背景 x、游戏启动后 x、界面语言 x、代理方式 x");
   });
 
   it("设置名覆盖后端 ENUM_FIELDS 登记的全部字段，且不多出", () => {

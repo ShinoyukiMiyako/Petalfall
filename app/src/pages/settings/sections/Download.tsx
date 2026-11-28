@@ -1,10 +1,14 @@
-// 下载：文件下载源（三张单选卡）、版本列表源、同时下载的文件数与下载队列入口、CurseForge 上作者不允许第三方分发的文件要不要自动下载。
+// 下载：文件下载源（三张单选卡）、版本列表源、同时下载的文件数与下载队列入口、CurseForge 上作者不允许第三方分发的文件要不要自动下载、
+// 启动器自己联网走的代理。
 
-import { useState } from "react";
-import type { Settings } from "../../../domain/adapt";
+import { useEffect, useState } from "react";
+import type { Settings, SettingsPatch } from "../../../domain/adapt";
+import { checkProxyServer, type ProxyServerCheck } from "../../../domain/rules";
+import { cx } from "../../../lib/util";
 import { useNav } from "../../../shell/shell";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import { activeTasks } from "../../../state/selectors";
+import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
 import { Card } from "../../../ui/Card";
 import { CardHeader } from "../../../ui/CardHeader";
@@ -13,13 +17,19 @@ import { Select } from "../../../ui/Select";
 import { SettingRow } from "../../../ui/SettingRow";
 import { Slider } from "../../../ui/Slider";
 import { Tag } from "../../../ui/Tag";
+import { TextInput } from "../../../ui/TextInput";
 import { Toggle } from "../../../ui/Toggle";
-import { CONCURRENCY, DOWNLOAD_COPY, SOURCE_OPTIONS } from "../copy";
+import { NoteSlot } from "../../shared/NoteSlot";
+import { CONCURRENCY, DOWNLOAD_COPY, PROXY_COPY, PROXY_HOST_ERROR, PROXY_MODE_OPTIONS, PROXY_PORT_ERROR, SOURCE_OPTIONS } from "../copy";
 import { useLoadedSettings } from "../SettingsGate";
 import { useSettingWrite } from "../write";
 import s from "../settings.module.css";
 
 type SourcePolicy = Settings["downloadSource"];
+type ProxyMode = Settings["proxyMode"];
+type ManualProxyMode = Extract<ProxyMode, "http" | "socks5">;
+/** 一次代理写入：跟随系统、不使用代理只带模式；手动代理三项一起带，后端按补丁应用后的结果查主机与端口。 */
+type ProxyWrite = Pick<SettingsPatch, "proxyHost" | "proxyPort"> & { proxyMode: ProxyMode };
 
 const CONCURRENCY_MARKS = CONCURRENCY.marks.map((value) => ({ value, label: String(value) }));
 
@@ -125,6 +135,142 @@ function CurseForgeCard() {
   );
 }
 
+const isManualProxy = (mode: ProxyMode): mode is ManualProxyMode => mode === "http" || mode === "socks5";
+
+/** 端口输入框里的字：没设过端口时空着。 */
+const portField = (port: number | null): string => (port === null ? "" : String(port));
+
+function proxyModeOption(value: ProxyMode) {
+  const option = PROXY_MODE_OPTIONS.find((o) => o.value === value);
+  if (option === undefined) throw new Error(`未知的代理方式：${value}`);
+  return option;
+}
+
+/** 两格都有问题时先说主机的：它在左边，也是更常见的填法错误。 */
+function serverProblem(check: ProxyServerCheck): string | null {
+  if (check.hostProblem !== null) return PROXY_HOST_ERROR[check.hostProblem];
+  if (check.portProblem !== null) return PROXY_PORT_ERROR[check.portProblem];
+  return null;
+}
+
+/**
+ * 跟随系统、不使用代理选了就写；手动代理要等主机与端口填好、校验通过才写，在那之前只在界面上换过去、显示两个输入框。
+ * 后端保存时就换用新的网络设置，不用提示重启。
+ */
+function ProxyCard() {
+  const settings = useLoadedSettings();
+  const actions = useLauncherActions();
+  const write = useSettingWrite<ProxyWrite>({ proxyMode: settings.proxyMode }, PROXY_COPY.title, (patch) => actions.updateSettings(patch));
+  const [chosen, setChosen] = useState<ManualProxyMode | null>(null);
+  const [host, setHost] = useState(settings.proxyHost);
+  const [port, setPort] = useState(portField(settings.proxyPort));
+  // 后端存的是规整过的主机（去掉空白与方括号）：写入成功后输入框换成存下的值
+  useEffect(() => setHost(settings.proxyHost), [settings.proxyHost]);
+  useEffect(() => setPort(portField(settings.proxyPort)), [settings.proxyPort]);
+
+  const mode = chosen !== null ? chosen : write.value.proxyMode;
+  const server = checkProxyServer(host, port);
+  const problem = serverProblem(server);
+  const changed = mode !== settings.proxyMode || server.host !== settings.proxyHost || server.port !== settings.proxyPort;
+
+  /** 主机与端口没填好时不写，返回 false。 */
+  const send = (target: ManualProxyMode): boolean => {
+    if (server.host === null || server.port === null) return false;
+    setChosen(null);
+    write.set({ proxyMode: target, proxyHost: server.host, proxyPort: server.port });
+    return true;
+  };
+
+  const pick = (next: ProxyMode) => {
+    if (next === mode) return;
+    if (isManualProxy(next)) {
+      if (!send(next)) setChosen(next);
+      return;
+    }
+    setChosen(null);
+    // 后端只留着存下的主机与端口：没应用的改动随输入框一起收起，下次选手动代理时从存下的值开始
+    setHost(settings.proxyHost);
+    setPort(portField(settings.proxyPort));
+    // 还有一次写入没回来时照样写：它回来会把配置改成上一个选择
+    if (next !== settings.proxyMode || write.pending) write.set({ proxyMode: next });
+  };
+
+  // 输入框里的 Enter 不受按钮禁用与加载态的约束，写入回来之前、没改动时都要在这里挡住
+  const apply = () => {
+    if (!isManualProxy(mode) || write.pending || !changed) return;
+    send(mode);
+  };
+
+  return (
+    <Card>
+      <CardHeader title={PROXY_COPY.title} subtitle={PROXY_COPY.subtitle} icon="globe" />
+      {/* 换方式时说明换行、变高变矮，竖向居中的下拉会从指针下挪开：开让位。下拉定宽，满足让位的前提 */}
+      <SettingRow reflow title={PROXY_COPY.mode} description={proxyModeOption(mode).desc}>
+        <Select<ProxyMode>
+          className={s.select}
+          size="sm"
+          ariaLabel={PROXY_COPY.mode}
+          value={mode}
+          onChange={pick}
+          options={PROXY_MODE_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+        />
+      </SettingRow>
+      <Appear>
+        {isManualProxy(mode) && (
+          <SettingRow
+            key="server"
+            stackOnCompact
+            title={PROXY_COPY.server}
+            description={
+              <NoteSlot
+                current={problem === null ? PROXY_COPY.serverHint : problem}
+                options={problem === null ? [PROXY_COPY.serverHint] : [PROXY_COPY.serverHint, problem]}
+                tone={problem === null ? undefined : "danger"}
+              />
+            }
+          >
+            {(ids) => (
+              <div className={s.proxyServer}>
+                <TextInput
+                  className={cx(s.monoInput, s.proxyHost)}
+                  size="sm"
+                  value={host}
+                  onChange={setHost}
+                  onEnter={apply}
+                  invalid={server.hostProblem !== null}
+                  aria-label={PROXY_COPY.host}
+                  aria-describedby={ids.descriptionId}
+                  placeholder={PROXY_COPY.hostPlaceholder}
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+                <TextInput
+                  className={cx(s.monoInput, s.proxyPort)}
+                  size="sm"
+                  value={port}
+                  onChange={setPort}
+                  onEnter={apply}
+                  invalid={server.portProblem !== null}
+                  inputMode="numeric"
+                  aria-label={PROXY_COPY.port}
+                  aria-describedby={ids.descriptionId}
+                  placeholder={PROXY_COPY.portPlaceholder}
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+                {/* 按下以后写入成功就没有改动可应用了：保持可聚焦，焦点不随原生禁用丢回 body */}
+                <Button size="sm" disabled={server.host === null || server.port === null || !changed} focusableWhenDisabled loading={write.pending} onClick={apply}>
+                  {PROXY_COPY.apply}
+                </Button>
+              </div>
+            )}
+          </SettingRow>
+        )}
+      </Appear>
+    </Card>
+  );
+}
+
 export function DownloadSection() {
   return (
     <>
@@ -135,6 +281,7 @@ export function DownloadSection() {
         <TasksRow />
       </Card>
       <CurseForgeCard />
+      <ProxyCard />
     </>
   );
 }

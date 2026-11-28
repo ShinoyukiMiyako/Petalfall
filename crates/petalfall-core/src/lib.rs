@@ -94,7 +94,7 @@ pub use compat::{
 };
 pub use config::{
     AfterLaunch, ConfigFieldReset, ConfigRecovery, ConfigStore, DownloadSourcePolicy,
-    MemorySettings, NamedDirectory, ParkedDirectory, PetalfallConfig, PinnedServer,
+    MemorySettings, NamedDirectory, ParkedDirectory, PetalfallConfig, PinnedServer, ProxyMode,
     WorldBackupSettings,
 };
 pub use cover_image::CoverImageError;

@@ -99,6 +99,9 @@ pub enum CoreError {
     /// 资源安装的目标不成立（数据包没指明存档、非数据包却给了存档、整合包当单个资源装等）。
     #[error("安装目标不对：{0}")]
     InvalidResourceTarget(String),
+    /// 代理档位是指定 HTTP 或 SOCKS5 代理，主机与端口却没填全。
+    #[error("指定代理时主机与端口都要填")]
+    ProxyIncomplete,
     /// 数据包要装进的存档在该实例里不存在。
     #[error("实例 {version_id} 里没有存档 {world}")]
     WorldNotFound { version_id: String, world: String },

@@ -9,7 +9,7 @@ import type {
   NamedDirectoryDto,
   WorldBackupSettings,
 } from "../../config";
-import { UI_LANGUAGES } from "../../config";
+import { checkProxyHost, normalizeProxyHost, PROXY_MODES, PROXY_PORT_RANGE, UI_LANGUAGES } from "../../config";
 import { IpcError } from "../../errors";
 import type { UsageNoticeAcceptanceDto } from "../../system";
 import { GAME_DIR_CHANGED_ERROR_CODE } from "../../tasks";
@@ -86,6 +86,9 @@ function seedConfig(): ConfigDto {
     follow_system_game_language: true,
     new_instance_template: true,
     world_backup: { auto: true, keep_per_world: 5, max_total_gb: 20 },
+    proxy_mode: "system",
+    proxy_host: "",
+    proxy_port: null,
   };
 }
 
@@ -432,7 +435,30 @@ function updateConfig(args: MockArgs): void {
   if (args.followSystemGameLanguage !== undefined) next.follow_system_game_language = requireBoolean(args, "followSystemGameLanguage");
   if (args.newInstanceTemplate !== undefined) next.new_instance_template = requireBoolean(args, "newInstanceTemplate");
   if (args.worldBackup !== undefined) next.world_backup = parseWorldBackup(args.worldBackup);
+  if (args.proxyMode !== undefined) next.proxy_mode = oneOf(args.proxyMode, PROXY_MODES, "代理档位");
+  if (args.proxyHost !== undefined) next.proxy_host = parseProxyHost(requireString(args, "proxyHost", "update_config"));
+  if (args.proxyPort !== undefined) next.proxy_port = parseProxyPort(args.proxyPort);
+  // 与后端一致：补丁带了代理的任何一项时按应用后的结果查，手动代理缺主机或端口就整次拒绝，不留下用户以为开着、其实连不上的代理
+  const touchesProxy = args.proxyMode !== undefined || args.proxyHost !== undefined || args.proxyPort !== undefined;
+  if (touchesProxy && (next.proxy_mode === "http" || next.proxy_mode === "socks5") && (next.proxy_host === "" || next.proxy_port === null)) {
+    throw new IpcError("invalid_argument", "指定 HTTP 或 SOCKS5 代理时主机与端口都要填");
+  }
   config = next;
+}
+
+/** 与后端 parse_proxy_host 一致：去掉首尾空白与方括号后存，空串合法（表示没填）；拦下的写法不分哪一条，报同一句。 */
+function parseProxyHost(raw: string): string {
+  if (checkProxyHost(raw) !== null) throw new IpcError("invalid_argument", `代理主机 ${raw.trim()} 不合法：只填主机名或 IP，端口另填`);
+  return normalizeProxyHost(raw);
+}
+
+/** 与后端一致：入参按 u32 收，放不进 u32 是 Tauri 自己的参数错误；放得进但不在端口范围里是 invalid_argument。 */
+function parseProxyPort(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 0xffff_ffff) throw tauriArgError("update_config", "proxyPort", "expected u32");
+  if (value < PROXY_PORT_RANGE.min || value > PROXY_PORT_RANGE.max) {
+    throw new IpcError("invalid_argument", `代理端口须在 ${PROXY_PORT_RANGE.min} 到 ${PROXY_PORT_RANGE.max} 之间，收到 ${value}`);
+  }
+  return value;
 }
 
 /** 崩溃页改用独立显卡写成功之后打开独显偏好，与 update_config 改的是同一个字段。 */
@@ -535,7 +561,10 @@ type LaterConfigFields =
   | "skip_accessibility_onboarding"
   | "new_instance_template"
   | "download_restricted_curseforge_files"
-  | "follow_system_game_language";
+  | "follow_system_game_language"
+  | "proxy_mode"
+  | "proxy_host"
+  | "proxy_port";
 type StoredConfigSnapshot = Omit<ConfigSnapshot, "config" | "usageNotice"> & {
   config: Omit<ConfigDto, LaterConfigFields> & Partial<Pick<ConfigDto, LaterConfigFields>>;
   usageNotice?: UsageNoticeAcceptanceDto | null;
@@ -548,8 +577,8 @@ export const persist: MockPersist = {
   snapshot: (): ConfigSnapshot => ({ config, extras, disk: [...disk], withVersions: [...withVersions], versions: [...versions], firstRunCompleted, usageNotice }),
   restore: (data) => {
     const saved = data as StoredConfigSnapshot;
-    // 与后端配置的 serde(default) 一致：手动 Java、独显偏好、跳过无障碍引导、沿用默认设置、自动下载受限文件与游戏语言跟随
-    // 系统语言是后加的字段，之前存下的快照没有它们，按默认值读入
+    // 与后端配置的 serde(default) 一致：手动 Java、独显偏好、跳过无障碍引导、沿用默认设置、自动下载受限文件、游戏语言跟随
+    // 系统语言与代理是后加的字段，之前存下的快照没有它们，按默认值读入
     config = {
       extra_java_paths: [],
       prefer_dedicated_gpu: false,
@@ -557,6 +586,9 @@ export const persist: MockPersist = {
       new_instance_template: true,
       download_restricted_curseforge_files: false,
       follow_system_game_language: true,
+      proxy_mode: "system",
+      proxy_host: "",
+      proxy_port: null,
       ...saved.config,
     };
     extras = saved.extras;

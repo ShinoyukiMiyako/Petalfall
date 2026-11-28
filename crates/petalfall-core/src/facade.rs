@@ -38,6 +38,69 @@ use crate::ui_shape::{UiShape, UiShapePatch};
 /// 上千个小文件的资源批次若逐条转发，事件通道与前端 IPC 都会被灌满，按此间隔只留最新快照。
 pub(crate) const PROGRESS_EVENT_INTERVAL: Duration = Duration::from_millis(100);
 
+/// 共享客户端的构建参数：带应用版本的 User-Agent（还不知道应用版本时用兜底的），加上配置里的代理。
+fn http_config(
+    app_version: Option<&str>,
+    config: &PetalfallConfig,
+) -> petalfall_base::http::HttpConfig {
+    let base = match app_version {
+        Some(version) => petalfall_base::http::HttpConfig::for_app_version(version),
+        None => petalfall_base::http::HttpConfig::default(),
+    };
+    petalfall_base::http::HttpConfig {
+        proxy: config.proxy_setting(),
+        ..base
+    }
+}
+
+/// 下载引擎轮流用的客户端个数，也就是同一个 HTTP/2 主机上的连接数（见 `Downloader::with_lanes`）。
+///
+/// 取值来自 2026-11-28 在大陆家宽上直连实测（各约 50 个热门 Mod，64 路并发，每档 120 秒）：Modrinth（Fastly）与
+/// CurseForge（CloudFront）的吞吐都随连接数上升。一条连接时 Modrinth 只有 0.02 MiB/s，32 条时 0.36，
+/// 与 32、64 条 HTTP/1.1 持平；CurseForge 在 16 条以后不再明显提速。再多连接测不出收益，只多占对方的连接。
+const DOWNLOAD_LANES: usize = 32;
+
+/// 门面上的几个共享客户端，一起建、一起换：漏掉一个，同一个应用就会发出两种 UA、走两套代理。
+struct SharedClients {
+    http: reqwest::Client,
+    http_manual: reqwest::Client,
+    http_update: reqwest::Client,
+    /// 下载引擎轮流用的客户端，第一个就是 `http`。
+    download: Arc<[reqwest::Client]>,
+    /// 带凭据的下载轮流用的不跳转客户端，第一个就是 `http_manual`。
+    download_manual: Arc<[reqwest::Client]>,
+}
+
+impl SharedClients {
+    fn build(config: &petalfall_base::http::HttpConfig) -> petalfall_base::Result<Self> {
+        let http = petalfall_base::http::build_client_with(config)?;
+        let http_manual = petalfall_base::http::build_manual_redirect_client_with(config)?;
+        let mut download = vec![http.clone()];
+        let mut download_manual = vec![http_manual.clone()];
+        for _ in 1..DOWNLOAD_LANES {
+            download.push(petalfall_base::http::build_client_with(config)?);
+            download_manual.push(petalfall_base::http::build_manual_redirect_client_with(
+                config,
+            )?);
+        }
+        Ok(Self {
+            http,
+            http_manual,
+            http_update: petalfall_base::http::build_https_redirect_client_with(config)?,
+            download: download.into(),
+            download_manual: download_manual.into(),
+        })
+    }
+
+    fn install(self, petalfall: &mut Petalfall) {
+        petalfall.http = self.http;
+        petalfall.http_manual = self.http_manual;
+        petalfall.http_update = self.http_update;
+        petalfall.download_lanes = self.download;
+        petalfall.download_manual_lanes = self.download_manual;
+    }
+}
+
 /// 门面：组合下层 crate 的统一入口。
 #[derive(Clone)]
 pub struct Petalfall {
@@ -49,6 +112,10 @@ pub struct Petalfall {
     /// 跳转只跟到 https 的客户端，只给自更新的请求用（给更新包下载源测速）：明文那一跳会泄露在下哪个版本，
     /// 还能被中间人替源站作答。其余请求的下载源可能合法地跳到 http，不跟着收紧。
     http_update: reqwest::Client,
+    /// 下载池轮流用的客户端（同一主机分摊到几条连接），第一个就是 `http`。与三个共享客户端一起建、一起换。
+    download_lanes: Arc<[reqwest::Client]>,
+    /// 带凭据的下载轮流用的不跳转客户端，第一个就是 `http_manual`。
+    download_manual_lanes: Arc<[reqwest::Client]>,
     runtime: RuntimeContext,
     data_dir: PathBuf,
     game_dir: PathBuf,
@@ -161,18 +228,18 @@ impl Petalfall {
 
     /// 用显式配置与数据目录构造（供 CLI 应用命令行覆盖后调用，或测试注入）。
     pub fn open(config: PetalfallConfig, data_dir: PathBuf, config_path: PathBuf) -> Result<Self> {
-        let http = petalfall_base::http::build_client()?;
-        let http_manual = petalfall_base::http::build_manual_redirect_client()?;
-        let http_update = petalfall_base::http::build_https_redirect_client()?;
+        let clients = SharedClients::build(&http_config(None, &config))?;
         let game_dir = config
             .game_directory
             .clone()
             .unwrap_or_else(|| crate::folders::default_game_dir(&data_dir));
         Ok(Self {
             config,
-            http,
-            http_manual,
-            http_update,
+            http: clients.http,
+            http_manual: clients.http_manual,
+            http_update: clients.http_update,
+            download_lanes: clients.download,
+            download_manual_lanes: clients.download_manual,
             runtime: RuntimeContext::current(),
             data_dir,
             game_dir,
@@ -217,12 +284,32 @@ impl Petalfall {
     ///
     /// 版本同时记在门面上（随快照克隆），游戏目录的数据格式记号抬号时记成是哪个版本写的。
     pub fn with_app_version(mut self, version: &str) -> Result<Self> {
-        let config = petalfall_base::http::HttpConfig::for_app_version(version);
-        self.http = petalfall_base::http::build_client_with(&config)?;
-        self.http_manual = petalfall_base::http::build_manual_redirect_client_with(&config)?;
-        self.http_update = petalfall_base::http::build_https_redirect_client_with(&config)?;
+        SharedClients::build(&http_config(Some(version), &self.config))?.install(&mut self);
         self.app_version = Some(version.to_owned());
         Ok(self)
+    }
+
+    /// 设置联网代理，并按新设置重建三个共享客户端：之后取客户端的请求立刻按新代理走，已经在跑的长任务拿的是
+    /// 快照，照旧用开始时的客户端。落盘仍需调用 [`Petalfall::save_config`]。
+    ///
+    /// 主机与端口照存，档位不是指定代理时也留着。指定代理却没填全、或主机拼不成代理地址时报错，设置与客户端都不动：
+    /// 读配置时这种组合会退回跟随系统，用户以为开着的代理其实没开。
+    pub fn set_proxy(
+        &mut self,
+        mode: crate::config::ProxyMode,
+        host: Option<String>,
+        port: Option<u16>,
+    ) -> Result<()> {
+        let mut next = self.config.clone();
+        next.proxy_mode = mode;
+        next.proxy_host = host;
+        next.proxy_port = port;
+        if let Some(Err(err)) = next.manual_proxy() {
+            return Err(err);
+        }
+        SharedClients::build(&http_config(self.app_version.as_deref(), &next))?.install(self);
+        self.config = next;
+        Ok(())
     }
 
     /// 覆盖版本清单地址（默认官方地址）。用于本地 mock 与集成测试。
@@ -496,7 +583,10 @@ impl Petalfall {
         };
         let downloader =
             Downloader::with_health(self.http.clone(), config, self.source_health().clone())
-                .with_manual_redirect_client(self.http_manual.clone());
+                .with_lanes(
+                    self.download_lanes.clone(),
+                    self.download_manual_lanes.clone(),
+                );
         let pool = DownloadPool::new(downloader, self.config.download_concurrency);
         match &self.cancel {
             Some(token) => pool.with_cancel(token.clone()),
@@ -623,16 +713,15 @@ pub(crate) fn make_context<'a>(
 impl Petalfall {
     /// 测试构造：以显式配置、数据目录、游戏目录建门面，端点基址随后用 `with_*` 注入。
     pub(crate) fn for_test(config: PetalfallConfig, data_dir: PathBuf, game_dir: PathBuf) -> Self {
-        let http = petalfall_base::http::build_client().expect("构建测试 HTTP 客户端");
-        let http_manual =
-            petalfall_base::http::build_manual_redirect_client().expect("构建测试 HTTP 客户端");
-        let http_update =
-            petalfall_base::http::build_https_redirect_client().expect("构建测试 HTTP 客户端");
+        let clients =
+            SharedClients::build(&http_config(None, &config)).expect("构建测试 HTTP 客户端");
         Self {
             config,
-            http,
-            http_manual,
-            http_update,
+            http: clients.http,
+            http_manual: clients.http_manual,
+            http_update: clients.http_update,
+            download_lanes: clients.download,
+            download_manual_lanes: clients.download_manual,
             runtime: RuntimeContext::new(petalfall_version::OsName::Windows, "x86_64", 64),
             data_dir,
             config_path: game_dir.join("config.json"),
@@ -1078,6 +1167,133 @@ mod tests {
             .unwrap()
             .status();
         assert_eq!(default.as_u16(), 404);
+    }
+
+    /// 改成指定代理后三个共享客户端都经它走，带的仍是应用版本的 UA；改之前拿走的快照照旧直连。代理是一台本地 mock：
+    /// 经代理的明文请求以绝对地址到达它，目标主机用 .invalid 域名，没走代理的话连解析都过不去。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn set_proxy_rebuilds_every_shared_client() {
+        use wiremock::matchers::{header, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let proxy = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/via"))
+            .and(header("user-agent", "Petalfall/2.3.0-beta.1"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&proxy)
+            .await;
+        let mut petalfall = test_petalfall().with_app_version("2.3.0-beta.1").unwrap();
+        let before = petalfall.clone();
+        petalfall
+            .set_proxy(
+                crate::config::ProxyMode::Http,
+                Some("127.0.0.1".into()),
+                Some(proxy.address().port()),
+            )
+            .unwrap();
+        assert_eq!(
+            petalfall.config().proxy_mode,
+            crate::config::ProxyMode::Http
+        );
+        for client in [
+            petalfall.http(),
+            petalfall.http_manual(),
+            petalfall.http_update(),
+        ] {
+            let status = client
+                .get("http://petalfall-proxy-test.invalid/via")
+                .send()
+                .await
+                .unwrap()
+                .status();
+            assert_eq!(status.as_u16(), 204);
+        }
+        assert_eq!(proxy.received_requests().await.unwrap().len(), 3);
+
+        let local = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/here"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&local)
+            .await;
+        let status = before
+            .http()
+            .get(format!("{}/here", local.uri()))
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status.as_u16(), 204);
+        assert_eq!(
+            proxy.received_requests().await.unwrap().len(),
+            3,
+            "快照没换客户端"
+        );
+
+        // 下载池轮流用的那组客户端也换了：一批文件不论轮到哪个客户端，都经代理走。
+        Mock::given(method("GET"))
+            .and(path("/lane"))
+            .and(header("user-agent", "Petalfall/2.3.0-beta.1"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("via proxy"))
+            .mount(&proxy)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let tasks: Vec<_> = (0..DOWNLOAD_LANES + 1)
+            .map(|i| {
+                petalfall_download::DownloadTask::new(
+                    "http://petalfall-proxy-test.invalid/lane",
+                    dir.path().join(format!("lane-{i}")),
+                )
+            })
+            .collect();
+        let report = petalfall
+            .download_pool()
+            .download_all(tasks, None)
+            .await
+            .unwrap();
+        assert!(report.is_success(), "{:?}", report.failures);
+        for i in 0..=DOWNLOAD_LANES {
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join(format!("lane-{i}"))).unwrap(),
+                "via proxy"
+            );
+        }
+    }
+
+    /// 主机拼不成代理地址时报错，代理设置原样退回，客户端也没换。
+    #[test]
+    fn a_rejected_proxy_leaves_the_settings_as_they_were() {
+        let mut petalfall = test_petalfall();
+        petalfall
+            .set_proxy(
+                crate::config::ProxyMode::Socks5,
+                Some("127.0.0.1".into()),
+                Some(1080),
+            )
+            .unwrap();
+        let err = petalfall
+            .set_proxy(
+                crate::config::ProxyMode::Http,
+                Some("bad host".into()),
+                Some(8080),
+            )
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                CoreError::Base(petalfall_base::Error::InvalidProxy { .. })
+            ),
+            "{err:?}"
+        );
+        let err = petalfall
+            .set_proxy(crate::config::ProxyMode::Http, None, Some(8080))
+            .unwrap_err();
+        assert!(matches!(err, CoreError::ProxyIncomplete), "{err:?}");
+        let config = petalfall.config();
+        assert_eq!(config.proxy_mode, crate::config::ProxyMode::Socks5);
+        assert_eq!(config.proxy_host.as_deref(), Some("127.0.0.1"));
+        assert_eq!(config.proxy_port, Some(1080));
     }
 
     #[test]

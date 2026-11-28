@@ -5,7 +5,7 @@
 import { incompleteReason } from "../copy/flows";
 import type { AccountDto, AccountType, AuthServerDto, AuthlibProfileDto } from "../ipc/accounts";
 import type { SkinInfoDto } from "../ipc/art";
-import { UI_LANGUAGES, type AfterLaunch, type ConfigDto, type ConfigPatch, type DownloadSourcePolicy, type IsolationPolicy, type UiLanguage } from "../ipc/config";
+import { PROXY_MODES, UI_LANGUAGES, type AfterLaunch, type ConfigDto, type ConfigPatch, type DownloadSourcePolicy, type IsolationPolicy, type ProxyMode, type UiLanguage } from "../ipc/config";
 import type {
   DetectedLoaderKind,
   IncompleteDto,
@@ -465,6 +465,11 @@ export interface Settings {
   newInstanceTemplate: boolean;
   /** 存档备份：退出游戏后是否自动备份，自动备份每个存档留几份、全部备份的总量上限（GB）。 */
   worldBackup: WorldBackup;
+  /** 启动器自己联网走的代理。主机与端口在跟随系统、不使用代理时也留着上次填的值。 */
+  proxyMode: ProxyMode;
+  /** 空串表示没填。 */
+  proxyHost: string;
+  proxyPort: number | null;
 }
 
 export interface WorldBackup {
@@ -505,6 +510,9 @@ export function settingsFromDto(dto: ConfigDto): Settings {
     followSystemGameLanguage: dto.follow_system_game_language,
     newInstanceTemplate: dto.new_instance_template,
     worldBackup: { auto: dto.world_backup.auto, keepPerWorld: dto.world_backup.keep_per_world, maxTotalGb: dto.world_backup.max_total_gb },
+    proxyMode: oneOf(dto.proxy_mode, PROXY_MODES, "代理方式"),
+    proxyHost: dto.proxy_host,
+    proxyPort: dto.proxy_port,
   };
 }
 
@@ -532,6 +540,10 @@ export interface SettingsPatch {
   newInstanceTemplate?: boolean;
   /** 三项一起写：后端要求一次给全。 */
   worldBackup?: WorldBackup;
+  /** 切到手动代理时与主机、端口放在同一次补丁里：后端按补丁应用后的结果检查手动代理有没有主机与端口。 */
+  proxyMode?: ProxyMode;
+  proxyHost?: string;
+  proxyPort?: number;
 }
 
 export function settingsPatchToConfig(patch: SettingsPatch): ConfigPatch {

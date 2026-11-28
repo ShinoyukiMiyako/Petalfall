@@ -1,7 +1,9 @@
-// 校验与推算：实例名、离线用户名、崩溃一键尝试的内存目标、Java 主版本、本机 Java 的自动挑选、整合包没导入完、跟随全局时的版本隔离。
+// 校验与推算：实例名、离线用户名、崩溃一键尝试的内存目标、Java 主版本、本机 Java 的自动挑选、整合包没导入完、跟随全局时的版本隔离、
+// 代理服务器的主机与端口。
 // 纯函数，页面、流程、启动入口与状态层共用同一份。
 
 import { INSTANCE_NAME_ERROR, MODPACK_REIMPORT_COPY, OFFLINE_NAME_COPY } from "../copy/flows";
+import { checkProxyHost, normalizeProxyHost, PROXY_PORT_RANGE, type ProxyHostRule } from "../ipc/config";
 import { checkInstanceName, ILLEGAL_NAME_CHARS, INSTANCE_NAME_MAX_UNITS } from "../ipc/instances";
 import type { JavaInstallationDto } from "../ipc/java";
 import type { InstanceSummary, Settings } from "./adapt";
@@ -263,4 +265,41 @@ export function isolationByPolicy(policy: IsolationPolicyName, inst: Pick<Instan
     case "all":
       return true;
   }
+}
+
+// ---------------------------------------------------------------- 代理服务器
+
+type ProxyPortProblem = "not_number" | "out_of_range";
+
+export interface ProxyServerCheck {
+  /** 规整后的主机（去掉首尾空白与 IPv6 的方括号）；没填或不合法时为 null。 */
+  host: string | null;
+  /** 没填或不合法时为 null。 */
+  port: number | null;
+  hostProblem: ProxyHostRule | null;
+  portProblem: ProxyPortProblem | null;
+}
+
+/**
+ * 代理服务器主机、端口两格的校验，规则与后端一致（主机见 ipc 的 checkProxyHost）。没填的格不算错，值为 null，由调用方拦住提交。
+ * 端口只认十进制数字：后端收的是整数，「80.5」「-1」在这里就要拦下，不能交给数字转换。
+ */
+export function checkProxyServer(hostText: string, portText: string): ProxyServerCheck {
+  const host = normalizeProxyHost(hostText);
+  const hostProblem = checkProxyHost(hostText);
+
+  const digits = portText.trim();
+  let portProblem: ProxyPortProblem | null = null;
+  if (digits !== "") {
+    const port = Number(digits);
+    if (!/^\d+$/.test(digits)) portProblem = "not_number";
+    else if (port < PROXY_PORT_RANGE.min || port > PROXY_PORT_RANGE.max) portProblem = "out_of_range";
+  }
+
+  return {
+    host: hostProblem === null && host !== "" ? host : null,
+    port: portProblem === null && digits !== "" ? Number(digits) : null,
+    hostProblem,
+    portProblem,
+  };
 }

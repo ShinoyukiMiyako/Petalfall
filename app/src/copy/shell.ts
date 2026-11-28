@@ -198,6 +198,7 @@ export const STARTUP_NOTICE_COPY = {
       "appearance.cover_background": "实例卡面默认背景",
       after_launch: "游戏启动后",
       language: "界面语言",
+      proxy_mode: "代理方式",
     } satisfies Readonly<Record<ConfigEnumField, string>>,
   },
   credentialsReset: {

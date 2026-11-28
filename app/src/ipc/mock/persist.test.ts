@@ -169,6 +169,35 @@ describe("mock 持久化", () => {
     expect(await third.mockInvoke("get_config")).toMatchObject({ ...expected, follow_system_game_language: true });
   });
 
+  it("代理：填过的 SOCKS5 代理刷新后仍在；早先的快照没有这几个键时按跟随系统、空主机、没有端口读入", async () => {
+    type StoredConfig = { data: { config: Record<string, unknown> } };
+    const KEY = "slug.mock.config";
+    const storage = new MemoryStorage();
+    const first = await reload();
+    first.enableMockPersistence(storage, PREFIX);
+    await first.mockInvoke("update_config", { proxyMode: "socks5", proxyHost: "[::1]", proxyPort: 1080, downloadConcurrency: 40 });
+
+    const second = await reload();
+    second.enableMockPersistence(storage, PREFIX);
+    const expected = { proxy_mode: "socks5", proxy_host: "::1", proxy_port: 1080, download_concurrency: 40 };
+    expect(await second.mockInvoke("get_config")).toMatchObject(expected);
+
+    const raw = storage.getItem(KEY);
+    if (raw === null) throw new Error(`存储里没有 ${KEY}`);
+    const saved = JSON.parse(raw) as StoredConfig;
+    delete saved.data.config.proxy_mode;
+    delete saved.data.config.proxy_host;
+    delete saved.data.config.proxy_port;
+    storage.setItem(KEY, JSON.stringify(saved));
+
+    const third = await reload();
+    third.enableMockPersistence(storage, PREFIX);
+    expect(await third.mockInvoke("get_config")).toMatchObject({ download_concurrency: 40, proxy_mode: "system", proxy_host: "", proxy_port: null });
+    // 读入的默认值是能用的配置：之后只改别的设置照常写得进去
+    await third.mockInvoke("update_config", { checkUpdates: false });
+    expect(await third.mockInvoke("get_config")).toMatchObject({ check_updates: false, proxy_mode: "system" });
+  });
+
   it("自动下载受限的 CurseForge 文件：打开后刷新仍是开；早先的快照没有这个键时按默认关读入", async () => {
     type StoredConfig = { data: { config: Record<string, unknown> } };
     const KEY = "slug.mock.config";

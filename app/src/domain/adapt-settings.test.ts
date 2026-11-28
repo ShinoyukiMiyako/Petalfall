@@ -90,6 +90,36 @@ describe("全局设置的适配：自动下载受限的 CurseForge 文件", () =
   });
 });
 
+describe("全局设置的适配：代理", () => {
+  it("四种方式与主机、端口原样进 Settings；跟随系统时留着的主机与端口也照样带上", () => {
+    expect(settingsFromDto(configDto())).toMatchObject({ proxyMode: "system", proxyHost: "", proxyPort: null });
+    expect(settingsFromDto(configDto({ proxy_mode: "socks5", proxy_host: "::1", proxy_port: 1080 }))).toMatchObject({
+      proxyMode: "socks5",
+      proxyHost: "::1",
+      proxyPort: 1080,
+    });
+    expect(settingsFromDto(configDto({ proxy_mode: "none", proxy_host: "127.0.0.1", proxy_port: 7890 }))).toMatchObject({
+      proxyMode: "none",
+      proxyHost: "127.0.0.1",
+      proxyPort: 7890,
+    });
+    expect(settingsFromDto(configDto({ proxy_mode: "http", proxy_host: "proxy.lan", proxy_port: 65535 })).proxyMode).toBe("http");
+  });
+
+  it("契约外的代理方式直接抛错，不回落成跟随系统", () => {
+    for (const bad of ["socks", "HTTP", "socks5h", ""]) {
+      expect(() => settingsFromDto(configDto({ proxy_mode: bad as ConfigDto["proxy_mode"] }))).toThrow(`未知的代理方式：${bad}`);
+    }
+  });
+
+  it("补丁键是 proxyMode、proxyHost、proxyPort，原样交给 update_config；没给时不出现这几个键", () => {
+    expect(settingsPatchToConfig({ proxyMode: "http", proxyHost: "127.0.0.1", proxyPort: 7890 })).toEqual({ proxyMode: "http", proxyHost: "127.0.0.1", proxyPort: 7890 });
+    expect(settingsPatchToConfig({ proxyMode: "none" })).toEqual({ proxyMode: "none" });
+    const other = settingsPatchToConfig({ checkUpdates: false });
+    expect(["proxyMode", "proxyHost", "proxyPort"].filter((key) => key in other)).toEqual([]);
+  });
+});
+
 describe("全局设置的适配：存档备份", () => {
   it("三项转成驼峰进 Settings，取值原样", () => {
     expect(settingsFromDto(configDto({ world_backup: { auto: false, keep_per_world: 1, max_total_gb: 1000 } })).worldBackup).toEqual({

@@ -155,6 +155,9 @@ export function configDto(overrides: Partial<ConfigDto> = {}): ConfigDto {
     follow_system_game_language: true,
     new_instance_template: true,
     world_backup: { auto: true, keep_per_world: 5, max_total_gb: 20 },
+    proxy_mode: "system",
+    proxy_host: "",
+    proxy_port: null,
     ...overrides,
   };
 }

@@ -31,13 +31,13 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 
 | 层 | crate | 职责 | 依赖 |
 | --- | --- | --- | --- |
-| L0 | `petalfall-base` | reqwest + rustls 客户端工厂、官方域名到 BMCLAPI 的镜像改写、流式 sha1 校验与原子写入（写完先 flush 再 sync，后台写失败照实报错，不把半截的临时文件改名成正式文件）、数据目录定位、指数退避重试、品牌常量 | 无 |
+| L0 | `petalfall-base` | reqwest + rustls 客户端工厂（含联网代理）、官方域名到 BMCLAPI 的镜像改写、流式 sha1 校验与原子写入（写完先 flush 再 sync，后台写失败照实报错，不把半截的临时文件改名成正式文件）、数据目录定位、指数退避重试、品牌常量 | 无 |
 | L0 | `petalfall-release` | 发布规则的唯一实现：版本先后（标准 semver 优先级，`order`）、版本所属的发布通道与通道快慢、数据格式号与记号文件的读法（`data_format`）、安装引导程序的判定表（`install_policy`）、换通道交接记录的格式（`handoff`）。全是不碰磁盘与系统接口的纯函数，启动器、安装引导程序与打包工具共用 | 无 |
 | L1 | `petalfall-setup-payload` | 首装引导程序的载荷格式：载荷头 `PFSETUP2` 的读写与定位（`locate`，`PFSETUP1` 只读），打包工具 `pack-setup` 与只读的 `inspect-setup` | release |
 | L1 | `petalfall-version` | 版本清单与版本 JSON 的模型、规则求值、`inheritsFrom` 继承合并、加载器识别；纯解析，不联网也不读写磁盘 | 无 |
 | L1 | `petalfall-auth` | 微软登录（设备码、XBL、XSTS、Minecraft 令牌）、离线账户、Yggdrasil 外置登录、DPAPI 凭据存储 | base |
 | L1 | `petalfall-java` | 本机 Java 探测（托管目录、手动添加、注册表 HKLM 与 HKCU、JAVA_HOME、常见目录、PATH）与识别缓存、单次 `java -version` 限时 10 秒、运行时完整性检查、按主版本挑选（跳过不完整的）、Mojang 托管运行时的清单与安装计划 | base |
-| L1 | `petalfall-download` | 单文件下载引擎（Range 分块、分片续传、按源重试）、批量并发池、换源调度、测速、主机熔断、吞吐看门狗、带作用域的下载凭据、取消令牌 | base |
+| L1 | `petalfall-download` | 单文件下载引擎（Range 分块、分片续传、按源重试）、批量并发池（同主机多连接轮转）、换源调度、测速、主机熔断、吞吐看门狗、带作用域的下载凭据、取消令牌 | base |
 | L2 | `petalfall-instance` | 实例发现、命名规则、实例设置、未完成标记、版本隔离判定、存档与资源包读取、存档备份的文件层（打包、清单、保留策略、恢复、改名搬运）、移入回收站；只读写本地文件 | base, version |
 | L2 | `petalfall-install` | 原版、Fabric、Quilt、Forge、NeoForge 安装（含 Forge 处理器子进程），库、资源与 natives 补全 | base, version, download |
 | L2 | `petalfall-modplatform` | Modrinth v2（组织信息走 v3 的 `/organizations`，v2 没有组织路由）与 CurseForge v1 客户端、聚合搜索、本地 Mod 扫描与元数据缓存、CurseForge 的 CDN 下载凭据与文件指纹、平台不给下载地址的 CurseForge 文件按编号与文件名拼出 CDN 地址并探测能否下载 | base, download |
@@ -65,13 +65,34 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 
 `update` 的闭包里不碰磁盘：切换游戏目录先在快照上限时探测当前目录在不在（`Petalfall::probe_current_game_dir`，2 秒，跑在阻塞线程池），写锁里只看探测结果。当前目录在断开的网络盘上时，读配置的命令不会排在写锁后面等几十秒。
 
-门面构造时 HTTP 客户端的 User-Agent 用的是 `petalfall-base` 的 crate 版本；外壳在 setup 里用 `Petalfall::with_app_version` 按应用版本重建客户端（连同带凭据的下载用的 `http_manual`），之后的请求与快照都带 `Petalfall/<应用版本>`。
+门面构造时 HTTP 客户端的 User-Agent 用的是 `petalfall-base` 的 crate 版本；外壳在 setup 里用 `Petalfall::with_app_version` 按应用版本重建客户端（连同带凭据的下载用的 `http_manual`、更新用的 `http_update` 与下载池轮流用的两组客户端，由 `SharedClients` 一起建、一起换），之后的请求与快照都带 `Petalfall/<应用版本>`。
+
+### 联网代理
+
+联网代理在 `petalfall-base` 的 `proxy.rs`，配置项 `proxy_mode` 分四档：
+
+- `system`（默认）：设了 `ALL_PROXY`、`HTTPS_PROXY`、`HTTP_PROXY`（大小写皆可）时交给 reqwest 按环境变量走。没设时读 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 的 `ProxyEnable`、`ProxyServer`、`ProxyOverride`，Clash 一类工具开「系统代理」时写的就是这几项。
+  - 每新建一条连接查一次，读数缓存 2 秒（`SYSTEM_PROXY_TTL`）：启动器开着时打开或关掉系统代理，之后的新连接就跟上。
+  - 不用 reqwest 的 `system-proxy` 特性：hyper-util 读绕过列表时把 `127.*`、`192.168.*` 这类通配当域名比对，`<local>` 也不认，局域网地址会被送进代理。这里按 WinINet 的规则对主机名做通配比对。
+  - 只认手动填写的代理服务器。「自动检测设置」与 PAC 脚本（`AutoConfigURL`）不读，只开了这两样时按直连。
+  - 读注册表出错时记 warn、按直连，不让联网整个失败。
+- `none`：一律直连，环境变量也不看。
+- `http`、`socks5`：经 `proxy_host`、`proxy_port` 指定的代理。SOCKS5 以 `socks5h` 连，域名交给代理解析。
+
+哪一档都不代理回环地址（localhost、127.0.0.0/8、::1）。这项设置只管启动器自己联网：共享客户端、下载池，以及更新插件的客户端与通道探测（外壳经 `petalfall_base::proxy::apply` 装上同一份设置）；不传给游戏进程。
+
+改设置走 `Petalfall::set_proxy`：
+- 指定代理却缺主机或端口报 `ProxyIncomplete`，主机拼不成代理地址报 `InvalidProxy`，命令层都是 `invalid_argument`，设置与客户端都不动。
+- 成功后按新设置重建全部共享客户端：之后取客户端的请求立刻按新代理走，已在跑的长任务拿的是快照，照旧用开始时的客户端。外壳门面另存一份当前设置（`Facade::proxy_setting`）给更新插件用，只在配置提交成功后跟着换。
+
+读配置时宽松（`PetalfallConfig::proxy_setting`）：手改的配置里指定代理却缺主机或端口、或主机不合法，按跟随系统处理并记 warn，不让启动器因此起不来。
 
 ### 下载源与下载引擎
 
 下载源分三档（`DownloadSourcePolicy`）：`OfficialFirst`、`MirrorFirst` 是静态顺序，`Auto`（默认）按实测快慢排序。文件下载源（`download_source`）与版本列表源（`version_list_source`）各选一档，实际顺序都由门面的源计划给出（`petalfall-core` 的 `sources.rs`：`source_order`、`source_plan`）。
 
 - 测速共享：`petalfall-download` 的 `speed.rs`，`SourceSpeedCache` 对各源的版本清单地址发 `Range: bytes=0-0` 的探针，按首字节时间排序。单源探针超时 3 秒，结论保留 10 分钟，只在进程内，不落盘（玩家会换网络）。缓存经 `Arc` 挂在门面上（`source_speed`），随快照共享，同一时刻只测一轮：一次装机里各处共用一份结论，有效期内不再发探针。只有下载 Mojang 产物的长任务入口才测（`Petalfall::prepare_sources`：装版本、新建与补全实例、装 Java、启动前补文件）；元数据与界面列表只读缓存，新建实例页这类首屏不等探针。没有未过期的结论时取兜底顺序，`Auto` 的兜底是镜像在前：两个源都探不通多半是网络整体不佳，这时镜像的成功率更高。两个源都测不出时不写缓存。测速途中取消立即返回，丢下的那一轮不写缓存。
+- 同主机多连接：hyper-util 的连接池对一个 HTTP/2 主机只建一条连接，64 路下载全挤在一条 TCP 上。跨境线路上单条连接很慢，2026-11-28 直连实测 Modrinth 一条连接只有 0.02 MiB/s。所以门面给下载池一组 32 个客户端（`DOWNLOAD_LANES`，第一个就是共享客户端；带凭据的下载另有一组不跳转的），每个客户端有自己的连接池。引擎每发一个请求（每个文件、每个分片）轮到下一个客户端（`Downloader::with_lanes`），同一个 HTTP/2 主机最多分到 32 条连接。HTTP/1.1 主机本来就是一路一条连接，不受影响。
 - 主机熔断：`SourceHealth` 按主机与端口记连续失败，连续 3 次熔断 60 秒。熔断期间这个主机的候选排到末尾而不是剔除（全都熔断时仍要有东西可试），到期放行一次试探，任何一次成功清零。引擎对每个文件都按它重排候选，与测速顺序自然叠加。只有主机故障才记账：传输层失败、5xx、408、429 算，其余 4xx 只说明这个源没有这个文件，取消与下载密钥被拒也不算。健康表挂在门面上，跨池、跨任务共享。元数据请求（见下一条）也经 `SourcePlan::record_success` / `record_failure` 向这张表报告：成功清零，失败按同一条规则只记主机故障（迟迟不回响应头的 `NoResponse` 也算）；404 与内容读不懂只说明这个源没有这份文件或这一份报文坏了，不记。
 - 元数据回退：版本清单、版本 JSON、Fabric / Quilt meta、Forge / NeoForge 的 Maven 元数据经 `petalfall-install` 的 `get_json_from`、`get_decoded_from` 按源计划逐个候选尝试。连接失败、5xx 与解析失败都换下一个：镜像偶尔回 200 加一页错误提示。换源的代价要小：后面还有候选可换时，非末位候选只试一次、不退避重试，响应头限时 5 秒，超时报 `NoResponse` 换下一个；只限响应头，响应体慢是线路慢而不是不通，不换走；末位候选没得换，保留完整的退避重试。取消不换源，也不进错误汇总。全部失败时，两个及以上候选报 `AllSourcesFailed`（按尝试顺序带上每个候选的失败原因），只有一个候选时原样报它的错误。Java 运行时清单同样按源回退，`petalfall-java` 有自己的 `AllSourcesFailed`。
 - 吞吐看门狗（`petalfall-download` 的 `watchdog.rs`）：HTTP 客户端只有连接超时与读间隔超时，一个每秒只吐几 KB 的终点触发不了它们。看门狗盯声明大小超过 1 MiB 的文件（`WATCHDOG_MIN_FILE_SIZE`；大小未知的不盯），只管网络传输段，合并、校验、落位不计时。每秒采样一次（`WATCHDOG_TICK`），观察满 15 秒的窗口（`SLOW_WINDOW`）才可能判慢。判慢要同时满足两条：
@@ -1010,6 +1031,8 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 | `parked_directories` | 空 | 非当前游戏目录留下的侧栏固定与当前选中，按游戏目录各存一份（`path`、`sidebar_pins`、`selected_version`）。它们是实例名，只在所在目录里有意义，`sidebar_pins` 与 `selected_version` 只属于当前目录。切换游戏目录时把当前目录的收起、把目标目录上次留下的放回，两样都为空的不留记录，切回来的目录不留第二份；不收起的话，在新目录里固定一个实例（新建实例也会自动固定）就把原目录的固定整份冲掉了 |
 | `update_channel` | 无，不写出 | 用户选的启动器更新通道，取值 `dev`、`beta`、`stable`；不存在表示按安装包自带的通道。按原样的 JSON 值收下、不登记 `ENUM_FIELDS`，值认不出只影响这一项。只经 `set_update_channel`、检查时的跟随与安装引导程序的交接记录写，不进 `ConfigDto`、不经 `update_config`，见「自更新的清单与下载源」 |
 | `seen_update_versions` | 无，不写出 | 各通道见过的最高版本，形如 `{通道: {version, signature}}`，读时逐项按公钥重验，坏了只废那一项，见「自更新的清单与下载源」 |
+| `proxy_mode` | `system` | 联网代理：`system` 跟随系统、`none` 直连、`http` 与 `socks5` 指定代理，见「联网代理」。登记在 `ENUM_FIELDS`，认不出的值退回 `system`。经 `get_config` / `update_config` 读写（`proxyMode`、`proxyHost`、`proxyPort`）。三项可以分开改，补丁带了其中任何一项时按改完的组合检查。设置页「下载」分区的「代理」卡 |
+| `proxy_host`、`proxy_port` | 无 | 指定代理的主机（去掉首尾空白与 IPv6 的方括号后存）与端口（1 到 65535）。主机只收主机名或 IP，带协议、端口、路径、账号的报 `invalid_argument`。档位不是指定代理时也留着，切回来不用重填。`ConfigDto` 里没填的主机是空串 |
 | `ui_shape` | `{ recent_cards: 0, repair_banner: false }` | 界面形状缓存，前端首帧按它占位，见「动效与布局稳定」。`recent_cards` 取 0 到 6。只经 `get_ui_shape` / `set_ui_shape` 读写，不进 `ConfigDto`；`set_ui_shape` 只收要改的字段，未知键、`null`、类型不对或越界报 `invalid_argument`。段里不认识的键不保留；读不懂时只这一段退回默认，见「启动提示」 |
 | `usage_notice` | 无，不写出 | 用户同意过的使用须知，`{ version, accepted_at }`（版本从 1 起，时刻为 Unix 毫秒），见「使用须知的确认」。只经 `usage_notice_acceptance` / `accept_usage_notice` 读写，不进 `ConfigDto`。旧配置没有这一项按没确认过读入；读不懂（类型对不上、版本号是 0、缺了时刻）时同样按没确认过、记一条警告，不算配置损坏，下次启动重新展示须知。记录里不认识的键不保留。旧版本把它当未知顶层键原样保留，不加数据格式号 |
 | `download_restricted_curseforge_files` | `false` | 作者关掉了第三方分发、download-url 端点也不给地址的 CurseForge 文件，是否拼出 CDN 地址、探测能下就直接下载（见「下载源与下载引擎」的拼出的 CurseForge 地址）。默认关：作者没有允许经第三方取这个文件，要不要这样取由用户自己决定；关着时不拼地址、不发探测请求，照旧请用户到网页手动下载。老配置缺这个键按 `false` 读入。经 `get_config` / `update_config` 读写（出参字段同名，更新参数 `downloadRestrictedCurseforgeFiles`），门面上是 `set_download_restricted_curseforge_files`，读取用 `config().download_restricted_curseforge_files`。设置页「下载」分区的开关「自动下载受限的 CurseForge 文件」与首次启动向导的「下载」一步是同一项（向导共五步：游戏目录、Java、账户、下载、外观），切换它时前端让平台整合包摘要的缓存（`modpack-summary`）失效。发现页装单个 Mod 或资源的面板遇到作者关掉第三方分发的工程（`distribution_allowed` 为 false）：开关关着时照旧拦住安装、提示到网页下载；开着时不拦，提示会先尝试直接下载。手动下载清单的弹窗（`pages/discover/BlockedFilesModal.tsx`）按这一项的开关状态给出一条提示；从失败的任务打开且开关开着时，底栏有「重新安装」，不用先认领全部文件 |
