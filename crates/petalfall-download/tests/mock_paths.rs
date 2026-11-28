@@ -1086,3 +1086,107 @@ async fn body_cut_off_midway_is_retried_on_the_same_source() {
         "应恰好断开一次、重试一次"
     );
 }
+
+/// 各带一个 UA 的几个客户端：请求落在哪个客户端上，看 UA 就知道。
+fn lane_clients(count: usize) -> Vec<reqwest::Client> {
+    (0..count)
+        .map(|i| {
+            petalfall_base::http::build_client_with(&petalfall_base::http::HttpConfig {
+                user_agent: format!("lane-{i}"),
+                ..petalfall_base::http::HttpConfig::default()
+            })
+            .unwrap()
+        })
+        .collect()
+}
+
+fn user_agents(requests: &[Request]) -> Vec<String> {
+    requests
+        .iter()
+        .map(|r| {
+            r.headers
+                .get("user-agent")
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
+}
+
+/// 一批小文件的请求轮流落到各个客户端上，平均分开：开头核对能不能发请求的那一步不占轮次。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lanes_take_turns_across_a_batch_of_small_files() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("tiny"))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let tasks: Vec<_> = (0..6)
+        .map(|i| {
+            DownloadTask::new(
+                format!("{}/f{i}", server.uri()),
+                dir.path().join(format!("f{i}")),
+            )
+            .with_size(4)
+        })
+        .collect();
+    let downloader = Downloader::new(client(), single_source_config(small_chunk_config()))
+        .with_lanes(lane_clients(2), Vec::new());
+
+    let report = DownloadPool::new(downloader, 3)
+        .download_all(tasks, None)
+        .await
+        .unwrap();
+    assert!(report.is_success(), "{:?}", report.failures);
+
+    let agents = user_agents(&server.received_requests().await.unwrap());
+    assert_eq!(agents.len(), 6);
+    for lane in ["lane-0", "lane-1"] {
+        assert_eq!(
+            agents.iter().filter(|ua| *ua == lane).count(),
+            3,
+            "{agents:?}"
+        );
+    }
+}
+
+/// 一个大文件的分片也轮流落到各个客户端上，HTTP/2 下就是几条连接并行，而不是挤在一条连接上。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lanes_spread_the_chunks_of_one_file() {
+    let server = MockServer::start().await;
+    let payload = ascii_payload(1200);
+    let total = payload.len() as u64;
+    let sha1 = sha1_of(&payload).await;
+    let chunk = small_chunk_config();
+    let plan = ChunkPlan::compute(total, chunk.chunk_size, chunk.max_chunks);
+    assert_eq!(plan.chunks.len(), 4);
+    mount_whole_file(&server, "/big", &payload).await;
+    mount_ranges(&server, "/big", &payload, &plan).await;
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("big.bin");
+    let task = DownloadTask::new(format!("{}/big", server.uri()), &dest)
+        .with_size(total)
+        .with_sha1(&sha1);
+    let downloader = Downloader::new(client(), single_source_config(chunk))
+        .with_lanes(lane_clients(3), Vec::new());
+
+    downloader.download(&task).await.unwrap();
+    assert_eq!(tokio::fs::read(&dest).await.unwrap(), payload);
+
+    let requests = server.received_requests().await.unwrap();
+    let ranged: Vec<Request> = requests
+        .into_iter()
+        .filter(|r| r.headers.contains_key("range"))
+        .collect();
+    assert_eq!(ranged.len(), 4);
+    let mut lanes = user_agents(&ranged);
+    lanes.sort();
+    lanes.dedup();
+    assert_eq!(
+        lanes,
+        vec!["lane-0", "lane-1", "lane-2"],
+        "四个分片应摊到三个客户端上"
+    );
+}

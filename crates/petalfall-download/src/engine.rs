@@ -31,7 +31,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use petalfall_base::PathLocks;
 use petalfall_base::fs::Sha1Hasher;
@@ -66,9 +66,12 @@ pub struct DownloadConfig {
 /// 单文件下载引擎。可廉价克隆（内部 `reqwest::Client` 与配置均为 `Arc` 共享），供并发池分发。
 #[derive(Clone)]
 pub struct Downloader {
-    client: reqwest::Client,
-    /// 不自动跟随跳转的客户端，带凭据的任务全靠它发请求；没装时带凭据的任务直接报错。
-    manual_client: Option<reqwest::Client>,
+    /// 轮流发请求的客户端，至少一个，见 [`Downloader::with_lanes`]。
+    clients: Arc<[reqwest::Client]>,
+    /// 不自动跟随跳转的客户端，带凭据的任务全靠它们发请求；没装时带凭据的任务直接报错。
+    manual_clients: Option<Arc<[reqwest::Client]>>,
+    /// 下一个请求用第几个客户端。克隆出的引擎共用一个计数，一批文件整体轮转。
+    next_lane: Arc<AtomicUsize>,
     config: Arc<DownloadConfig>,
     /// 跨任务共享的源健康表：克隆出的引擎共用同一份，一个文件学到的教训整批受用。
     health: Arc<SourceHealth>,
@@ -88,8 +91,9 @@ impl Downloader {
         health: Arc<SourceHealth>,
     ) -> Self {
         Self {
-            client,
-            manual_client: None,
+            clients: Arc::from([client]),
+            manual_clients: None,
+            next_lane: Arc::new(AtomicUsize::new(0)),
             config: Arc::new(config),
             health,
         }
@@ -98,8 +102,33 @@ impl Downloader {
     /// 装上不自动跟随跳转的客户端，应由 [`petalfall_base::http::build_manual_redirect_client`] 构建。
     /// 共享客户端跟随跳转时会把自定义头原样带到下一跳，带凭据的任务因此只能走这个客户端。
     pub fn with_manual_redirect_client(mut self, client: reqwest::Client) -> Self {
-        self.manual_client = Some(client);
+        self.manual_clients = Some(Arc::from([client]));
         self
+    }
+
+    /// 换成几组轮流使用的客户端：`clients` 与 `manual` 各自轮转，每个请求（每次尝试、每个分片）取下一个。
+    ///
+    /// 为什么要多个客户端：HTTP/2 下一个客户端对同一个主机只建一条连接，一批几十个文件、一个大文件的几个分片全挤在
+    /// 这一条 TCP 上。跨境线路丢包时单条连接的吞吐很低，并发再多也提不上去；每个客户端有自己的连接池，分给 N 个客户端
+    /// 就是 N 条连接。只走 HTTP/1.1 的主机本来就一个请求一条连接，不受影响。
+    ///
+    /// `clients` 不能为空；`manual` 为空表示不装不跳转的客户端。
+    pub fn with_lanes(
+        mut self,
+        clients: impl Into<Arc<[reqwest::Client]>>,
+        manual: impl Into<Arc<[reqwest::Client]>>,
+    ) -> Self {
+        let clients = clients.into();
+        assert!(!clients.is_empty(), "下载引擎至少要一个客户端");
+        let manual = manual.into();
+        self.clients = clients;
+        self.manual_clients = (!manual.is_empty()).then_some(manual);
+        self
+    }
+
+    /// 这一个请求用第几号客户端。
+    fn lane(&self, of: usize) -> usize {
+        self.next_lane.fetch_add(1, Ordering::Relaxed) % of
     }
 
     /// 只读访问源健康表。
@@ -135,7 +164,7 @@ impl Downloader {
         }
         // 装配缺陷在碰磁盘、发请求之前就报出来：拖到请求时才发现，会在重试与换源里打转，
         // 还会被记成源的故障。
-        self.route_for(task)?;
+        self.check_routable(task)?;
         let _dest = lock_dest(&task.dest, cancel).await?;
         let file = FileProgress::on_link(progress, self.health.link().clone());
         if let Some(len) = self.already_complete(task).await? {
@@ -662,7 +691,15 @@ impl Downloader {
                 });
                 break;
             };
-            let route = route.clone();
+            // 每片各取一次路由：分片轮到不同的客户端，才落在不同的连接上并行。开头已取过一次，这里不会失败；
+            // 真失败也不能直接返回，理由同上。
+            let route = match self.route_for(task) {
+                Ok(route) => route,
+                Err(err) => {
+                    first_err = Some(err);
+                    break;
+                }
+            };
             let url = url.to_owned();
             let chunk_file = file.clone();
             let token = owned_cancel.clone();
@@ -844,19 +881,34 @@ impl Downloader {
     }
 
     /// 这个任务的请求怎么发：不带凭据走共享客户端，带凭据走不自动跳转的客户端。
+    /// 这个任务的下一个请求怎么发。每调一次轮到下一个客户端，见 [`Downloader::with_lanes`]。
     fn route_for(&self, task: &DownloadTask) -> Result<Route> {
         match &task.credential {
-            None => Ok(Route::Auto(self.client.clone())),
+            None => Ok(Route::Auto(
+                self.clients[self.lane(self.clients.len())].clone(),
+            )),
             Some(credential) => {
-                let client = self.manual_client.clone().ok_or(Error::Internal {
-                    what: "带下载凭据的任务需要不自动跳转的客户端",
-                })?;
+                let clients = self.manual_lanes()?;
                 Ok(Route::Credentialed {
-                    client,
+                    client: clients[self.lane(clients.len())].clone(),
                     credential: credential.clone(),
                 })
             }
         }
+    }
+
+    /// 只核对这个任务发得出请求，不占轮转的次序：开头核对也占一次的话，每个文件真正的请求总落在同一半客户端上。
+    fn check_routable(&self, task: &DownloadTask) -> Result<()> {
+        if task.credential.is_some() {
+            self.manual_lanes()?;
+        }
+        Ok(())
+    }
+
+    fn manual_lanes(&self) -> Result<&Arc<[reqwest::Client]>> {
+        self.manual_clients.as_ref().ok_or(Error::Internal {
+            what: "带下载凭据的任务需要不自动跳转的客户端",
+        })
     }
 
     /// 目标是否已存在且满足完整性契约：声明了大小先比大小，有 sha1 再校 sha1，两者都没有则不认为
