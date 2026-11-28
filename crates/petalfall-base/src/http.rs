@@ -1,12 +1,13 @@
 //! 统一 HTTP 客户端工厂。
 //!
-//! 全 workspace 只从这里取 [`reqwest::Client`]：统一 User-Agent、连接/读取超时与连接池，
+//! 全 workspace 只从这里取 [`reqwest::Client`]：统一 User-Agent、连接/读取超时、连接池与代理（见 [`crate::proxy`]），
 //! 走 rustls（禁用 native-tls，规避 Windows schannel 差异）。需要访问远端的模块自行注入
 //! `base_url` 以便单测走本地 mock。
 
 use std::time::Duration;
 
 use crate::error::{Error, Result};
+use crate::proxy::ProxySetting;
 
 /// 兜底 User-Agent，形如 `Petalfall/0.1.0`。
 ///
@@ -68,6 +69,8 @@ pub struct HttpConfig {
     pub total_timeout: Option<Duration>,
     /// 每个 host 的空闲连接池上限。
     pub pool_idle_per_host: usize,
+    /// 走不走代理，见 [`crate::proxy`]。
+    pub proxy: ProxySetting,
 }
 
 impl HttpConfig {
@@ -88,6 +91,7 @@ impl Default for HttpConfig {
             read_timeout: Duration::from_secs(30),
             total_timeout: None,
             pool_idle_per_host: 8,
+            proxy: ProxySetting::default(),
         }
     }
 }
@@ -104,7 +108,7 @@ pub fn build_client_with(config: &HttpConfig) -> Result<reqwest::Client> {
         .map_err(Error::HttpClientBuild)
 }
 
-/// 几种客户端共用的配置：带凭据的下载换用不跳转的客户端时，超时、UA 与连接池必须与共享客户端一致，
+/// 几种客户端共用的配置：带凭据的下载换用不跳转的客户端时，超时、UA、连接池与代理必须与共享客户端一致，
 /// 以后给 [`HttpConfig`] 加的项也只改这一处。
 fn configured_builder(config: &HttpConfig) -> reqwest::ClientBuilder {
     let builder = reqwest::Client::builder()
@@ -112,10 +116,11 @@ fn configured_builder(config: &HttpConfig) -> reqwest::ClientBuilder {
         .connect_timeout(config.connect_timeout)
         .read_timeout(config.read_timeout)
         .pool_max_idle_per_host(config.pool_idle_per_host);
-    match config.total_timeout {
+    let builder = match config.total_timeout {
         Some(total) => builder.timeout(total),
         None => builder,
-    }
+    };
+    crate::proxy::apply(builder, &config.proxy)
 }
 
 /// 用默认配置构建不自动跟随跳转的客户端，见 [`build_manual_redirect_client_with`]。
@@ -376,6 +381,7 @@ mod tests {
         assert_eq!(config.read_timeout, default.read_timeout);
         assert_eq!(config.total_timeout, default.total_timeout);
         assert_eq!(config.pool_idle_per_host, default.pool_idle_per_host);
+        assert_eq!(config.proxy, ProxySetting::System);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

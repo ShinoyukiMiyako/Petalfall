@@ -14,6 +14,14 @@ pub enum Error {
     #[error("构建 HTTP 客户端失败")]
     HttpClientBuild(#[source] reqwest::Error),
 
+    /// 指定的代理拼不成 reqwest 认得的代理地址。
+    #[error("代理地址不合法: {url}")]
+    InvalidProxy {
+        url: String,
+        #[source]
+        source: reqwest::Error,
+    },
+
     /// 待改写的 URL 无法解析为合法绝对 URL。
     #[error("URL 解析失败: {url}")]
     UrlParse {
@@ -74,6 +82,7 @@ impl RetryableError for Error {
             Error::Io { source, .. } => is_transient_io(source.kind()),
             // 配置 / 解析 / 环境类错误，重试也是同样结果
             Error::HttpClientBuild(_)
+            | Error::InvalidProxy { .. }
             | Error::UrlParse { .. }
             | Error::UrlMissingHost(_)
             | Error::MissingLocalAppData
