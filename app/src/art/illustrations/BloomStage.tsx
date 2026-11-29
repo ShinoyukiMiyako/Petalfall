@@ -1,4 +1,4 @@
-// 花期图形：按档取花枝里的一样精灵单独成图，供日历格子与按天排开的一行使用。颜色是花枝的固定调色板（base 色调），
+// 花期图形：按档取花枝素材里一段带枝的精灵单独成图，供日历格子与按天排开的一行使用。颜色是花枝的固定调色板（base 色调），
 // 日夜与强调色都不换，和账户页的花枝是同一套颜色。
 
 import { useMemo } from "react";
@@ -20,12 +20,15 @@ export interface BloomStageProps {
 
 const DEFAULT_CELL = 2;
 
-/** 花苞、半开、小花、大花：格数一档比一档多，花瓣一档比一档开，默认格宽下并排放也分得出档。 */
+/**
+ * 同一段斜枝，枝上先是花苞，再开一朵、两朵、三朵：单朵花拎出来认不出是樱花，带上枝才认得出。
+ * 四档都是 9 × 10 格，盒子一样大，档位只看开了几朵，日历里同一列的枝也对得齐。
+ */
 const LEVEL_SPRITES: readonly (readonly [BloomLevel, SpriteName])[] = [
-  [1, "bud"],
-  [2, "half"],
-  [3, "flower9"],
-  [4, "flower11"],
+  [1, "sprigStage1"],
+  [2, "sprigStage2"],
+  [3, "sprigStage3"],
+  [4, "sprigStage4"],
 ];
 
 // 四档的格值在模块加载时各展开一次：bloomSize 会在布局计算里被反复调用

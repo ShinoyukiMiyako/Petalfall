@@ -430,8 +430,8 @@ function TotalTile({ total }: { total: ReturnType<typeof totalPlaytime> }) {
 }
 
 /**
- * 近 7 天花期的格宽（CSS px）。最宽的一档 11 格合 33：wide 档最窄时（应用宽 1380）洞察卡里一个日位约 35，放得下；
- * 再大一档的格宽就要挤出日位。
+ * 近 7 天花期的格宽（CSS px）。四档都是 9 × 10 格，合 27 × 30：wide 档最窄时（应用宽 1380）洞察卡里一个日位约 35，放得下；
+ * 再大一档的格宽（4，合 36）就要挤出日位。
  */
 const WEEK_BLOOM_CELL = 3;
 const BLOOM_LEVELS: readonly BloomLevel[] = [1, 2, 3, 4];

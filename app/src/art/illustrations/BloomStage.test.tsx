@@ -14,10 +14,10 @@ type PaletteKey = keyof typeof data.palette;
 
 /** 每档该取的精灵与它的格数，写成字面表：档与精灵对错了，从同一份映射推出的期望值发现不了。 */
 const LEVELS: readonly (readonly [BloomLevel, SpriteName, number, number])[] = [
-  [1, "bud", 4, 6],
-  [2, "half", 7, 8],
-  [3, "flower9", 9, 8],
-  [4, "flower11", 11, 10],
+  [1, "sprigStage1", 9, 10],
+  [2, "sprigStage2", 9, 10],
+  [3, "sprigStage3", 9, 10],
+  [4, "sprigStage4", 9, 10],
 ];
 
 /** 直接从素材 JSON 逐格放大：不经产品代码的解析与调色板换算，色调换错、精灵取错都对不上。 */
@@ -54,14 +54,10 @@ describe("bloomSize", () => {
     }
   });
 
-  it("默认格宽 2 下四档一档比一档宽、面积一档比一档大", () => {
-    const sizes = LEVELS.map(([level]) => bloomSize(level));
-    expect(sizes).toEqual([
-      { width: 8, height: 12 },
-      { width: 14, height: 16 },
-      { width: 18, height: 16 },
-      { width: 22, height: 20 },
-    ]);
+  it("默认格宽 2 下四档的盒子一样大，都是 18 x 20；格宽 3 下都是 27 x 30", () => {
+    expect(LEVELS.map(([level]) => bloomSize(level))).toEqual(Array.from({ length: 4 }, () => ({ width: 18, height: 20 })));
+    expect(LEVELS.map(([level]) => bloomSize(level, 2))).toEqual(Array.from({ length: 4 }, () => ({ width: 18, height: 20 })));
+    expect(LEVELS.map(([level]) => bloomSize(level, 3))).toEqual(Array.from({ length: 4 }, () => ({ width: 27, height: 30 })));
   });
 
   it.each([0, 5, 2.5, -1, Number.NaN, "2", "toString"])("档 %o 不在 1 到 4 之间：抛错，不退回别的档", (level) => {
@@ -70,6 +66,15 @@ describe("bloomSize", () => {
 
   it.each([0, -2, Number.NaN, Number.POSITIVE_INFINITY])("格宽 %s 不是有限正数时抛错", (cell) => {
     expect(() => bloomSize(2, cell)).toThrow(`花期图形的格宽必须为有限正数：${cell}`);
+  });
+});
+
+describe("四档精灵", () => {
+  it("用到的调色板键是 C、L、M、S、d、m，每个都在调色板里有 #RRGGBB 色值，花心 C 是 #C73B7E", () => {
+    const used = new Set(LEVELS.flatMap(([, sprite]) => data.sprites[sprite].flatMap((row) => [...row].filter((ch) => ch !== "."))));
+    expect([...used].sort()).toEqual(["C", "L", "M", "S", "d", "m"]);
+    for (const key of used) expect(data.palette[key as PaletteKey], key).toMatch(/^#[0-9A-F]{6}$/);
+    expect(data.palette.C).toBe("#C73B7E");
   });
 });
 
@@ -117,6 +122,28 @@ describe("BloomStage", () => {
     expect([...puts(source).mock.calls[0][0].data]).toEqual(expectedRaster(sprite, 2));
   });
 
+  // 每格设备像素 1 只有这里用：四张都是现画，位图的一个像素就是精灵的一格
+  it("有颜色的格子一档比一档多：16、28、40、52", () => {
+    const shown = show(
+      <>
+        {LEVELS.map(([level]) => (
+          <BloomStage key={level} level={level} cell={1} />
+        ))}
+      </>,
+      1,
+    );
+    const counts = shown.map(({ canvas }) => {
+      const source = sourceOf(canvas);
+      expect([source.width, source.height]).toEqual([9, 10]);
+      expect(puts(source).mock.calls).toHaveLength(1);
+      const pixels = puts(source).mock.calls[0][0].data;
+      let opaque = 0;
+      for (let at = 3; at < pixels.length; at += 4) if (pixels[at] === 255) opaque++;
+      return opaque;
+    });
+    expect(counts).toEqual([16, 28, 40, 52]);
+  });
+
   // 缩放比、每格设备像素：不超过 2 × dpr 的最大整数
   it.each([
     [1, 2],
@@ -161,11 +188,11 @@ describe("BloomStage", () => {
     });
   });
 
-  it("125% 下第 4 档：27.5 x 25 设备像素的框里画 22 x 20，左、上各让出整 2 个设备像素，余下的在右、下", () => {
+  it("125% 下第 4 档：22.5 x 25 设备像素的框里画 18 x 20，左、上各让出整 2 个设备像素，余下的在右、下", () => {
     const [{ stage, canvas }] = show(<BloomStage level={4} />, 1.25);
-    expect([stage.style.width, stage.style.height]).toEqual(["22px", "20px"]);
+    expect([stage.style.width, stage.style.height]).toEqual(["18px", "20px"]);
     expect([stage.style.paddingLeft, stage.style.paddingTop]).toEqual(["1.6px", "1.6px"]);
-    expect([canvas.width, canvas.height]).toEqual([22, 20]);
+    expect([canvas.width, canvas.height]).toEqual([18, 20]);
   });
 
   it("100% 下格子正好放满，没有内边距", () => {
@@ -189,7 +216,7 @@ describe("BloomStage", () => {
     expect(flowers.size).toBe(1);
     const [flower] = flowers;
     expect(puts(flower).mock.calls).toHaveLength(1);
-    expect([...puts(flower).mock.calls[0][0].data]).toEqual(expectedRaster("flower9", 7));
+    expect([...puts(flower).mock.calls[0][0].data]).toEqual(expectedRaster("sprigStage3", 7));
     const big = sourceOf(shown[3].canvas);
     expect(big).not.toBe(flower);
     expect(puts(big).mock.calls).toHaveLength(1);
@@ -219,14 +246,14 @@ describe("BloomStage", () => {
 
   it("窗口拖到缩放不同的屏幕后按新的每格设备像素重画，外框不变", () => {
     const [{ stage, canvas }] = show(<BloomStage level={2} />, 1);
-    expect(canvas.width).toBe(7 * 2);
+    expect(canvas.width).toBe(9 * 2);
 
     vi.stubGlobal("devicePixelRatio", 1.5);
     media.set(true);
 
-    expect(stage.style.width).toBe("14px");
-    expect(canvas.width).toBe(7 * 3);
-    expect(sourceOf(canvas).width).toBe(7 * 3);
+    expect(stage.style.width).toBe("18px");
+    expect(canvas.width).toBe(9 * 3);
+    expect(sourceOf(canvas).width).toBe(9 * 3);
   });
 
   it("纯装饰：外框与画布对读屏隐藏，类名并到外框上", () => {

@@ -65,7 +65,10 @@ const SPRITES = Object.fromEntries((Object.keys(data.sprites) as SpriteName[]).m
 
 export type Tint = "base" | "pale" | "deep";
 
-/** 色调：同一枝上的花深浅不一。淡的花瓣色整体提一阶，深的整体压一阶，描边与木色不动。 */
+/**
+ * 色调：同一枝上的花深浅不一。淡的花瓣色整体提一阶，深的整体压一阶，描边与木色不动。
+ * 花心 C 也不动、不进花瓣阶：它比 S 还深，并进来的话深色调就得把 S 压成 C，整根花枝上深色的几朵都会跟着变。
+ */
 export const TINTS: Readonly<Record<Tint, Readonly<Record<string, string>>>> = {
   base: {},
   pale: { S: "M", M: "L", L: "H" },

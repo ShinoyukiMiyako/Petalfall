@@ -223,7 +223,7 @@ describe("CalendarHeatmap", () => {
     expect(day("2026-10-02").hasAttribute("aria-disabled")).toBe(false);
   });
 
-  it("有游玩的日子按档位放一枚花期图形，格宽 2 下四档的盒子一档比一档大；没玩与无记录的日子只留数字", () => {
+  it("有游玩的日子按档位放一枚花期图形，格宽 2 下四档的盒子都是 18 x 20；没玩与无记录的日子只留数字", () => {
     view = render(<Harness />);
     const shown = ["02", "03", "04", "05"].map((d) => {
       const bloom = bloomOf(`2026-10-${d}`);
@@ -231,10 +231,10 @@ describe("CalendarHeatmap", () => {
       return [bloom.dataset.level, bloom.style.width, bloom.style.height, bloom.getAttribute("aria-hidden")];
     });
     expect(shown).toEqual([
-      ["1", "8px", "12px", "true"],
-      ["2", "14px", "16px", "true"],
-      ["3", "18px", "16px", "true"],
-      ["4", "22px", "20px", "true"],
+      ["1", "18px", "20px", "true"],
+      ["2", "18px", "20px", "true"],
+      ["3", "18px", "20px", "true"],
+      ["4", "18px", "20px", "true"],
     ]);
     expect(day("2026-10-02").querySelectorAll("[data-level]")).toHaveLength(1);
     expect(bloomOf("2026-10-01")).toBeNull();
@@ -267,7 +267,7 @@ describe("CalendarHeatmap", () => {
     });
   });
 
-  it("图例是「少」、从小到大的 1 到 4 档花期图形、「多」，图形与日格里的同一尺寸", () => {
+  it("图例是「少」、依次 1 到 4 档的花期图形、「多」，图形与日格里的同一尺寸", () => {
     view = render(<Harness />);
     const legend = document.querySelector<HTMLElement>(`.${styles.legend}`);
     if (legend === null) throw new Error("没有图例");
@@ -275,7 +275,7 @@ describe("CalendarHeatmap", () => {
       const item = el as HTMLElement;
       return item.dataset.level === undefined ? item.textContent : `${item.dataset.level}:${item.style.width}x${item.style.height}`;
     });
-    expect(items).toEqual(["少", "1:8pxx12px", "2:14pxx16px", "3:18pxx16px", "4:22pxx20px", "多"]);
+    expect(items).toEqual(["少", "1:18pxx20px", "2:18pxx20px", "3:18pxx20px", "4:18pxx20px", "多"]);
     expect(legend.querySelectorAll('[data-level][aria-hidden="true"]')).toHaveLength(4);
     expect(legend.textContent).toBe("少多");
   });
@@ -452,31 +452,50 @@ describe("CalendarHeatmap 样式", () => {
     expect(decl(slot, "bottom")).toBe("var(--day-bloom-inset)");
   });
 
-  it("第 4 档连同左上角的数字放得进日格：槽不出格，精灵左上角空着的格子让开两位数字", () => {
+  it("四档连同左上角的数字放得进日格：图形从 (15, 9) 起、离右缘下缘各 1px，有颜色的格子一格都不压到两位数字", () => {
     view = render(<Harness />);
-    const bloom = bloomOf("2026-10-05");
-    const slot = bloom?.parentElement;
-    if (!bloom || !slot) throw new Error("10 月 5 日没有花期图形");
-    expect(bloom.dataset.level).toBe("4");
-    expect([slot.style.width, slot.style.height]).toEqual(["22px", "20px"]);
-    expect([bloom.style.width, bloom.style.height]).toEqual(["22px", "20px"]);
-
     const calendar = rule(".calendar");
     const [width, height, inset, padTop, padLeft] = ["--day-width", "--day-height", "--day-bloom-inset", "--day-pad-top", "--day-pad-left"].map((p) => px(decl(calendar, p)));
-    expect([width, height]).toEqual([34, 30]);
-    const slotLeft = width - inset - px(slot.style.width);
-    const slotTop = height - inset - px(slot.style.height);
-    expect(slotLeft).toBeGreaterThanOrEqual(0);
-    expect(slotTop).toBeGreaterThanOrEqual(0);
-
-    // 第 4 档是 flower11：前两行左起三格透明，格宽 2 时槽左上角空出 6 x 4
-    const rows = data.sprites.flower11;
-    expect(rows.slice(0, 2).map((r) => r.slice(0, 3))).toEqual(["...", "..."]);
-    const cell = px(bloom.style.width) / rows[0].length;
+    expect([width, height, inset, padTop, padLeft]).toEqual([34, 30, 1, 1, 3]);
     const fontSize = tokenPx("--sk-fs-micro");
-    // 数字的行框：行高 1，高等于字号；两位等宽数字按每位 0.6em 的上限估宽
-    expect(padLeft + 2 * 0.6 * fontSize).toBeLessThanOrEqual(slotLeft + 3 * cell);
-    expect(padTop + fontSize).toBeLessThanOrEqual(slotTop + 2 * cell);
+    expect(fontSize).toBe(11);
     expect(decl(rule(".day"), "line-height")).toBe("1");
+    // 数字的行框：行高 1，高等于字号；两位等宽数字按每位 0.6em 的上限估宽，合 x 3 到 16.2、y 1 到 12
+    const digitRight = padLeft + 2 * 0.6 * fontSize;
+    const digitBottom = padTop + fontSize;
+
+    // 10 月 2 日到 5 日依次是第 1 到第 4 档
+    const levels = [
+      ["02", "1", "sprigStage1"],
+      ["03", "2", "sprigStage2"],
+      ["04", "3", "sprigStage3"],
+      ["05", "4", "sprigStage4"],
+    ] as const;
+    for (const [d, level, sprite] of levels) {
+      const where = `10 月 ${d} 日`;
+      const bloom = bloomOf(`2026-10-${d}`);
+      const slot = bloom?.parentElement;
+      if (!bloom || !slot) throw new Error(`${where}没有花期图形`);
+      expect(bloom.dataset.level, where).toBe(level);
+      expect([slot.style.width, slot.style.height], where).toEqual(["18px", "20px"]);
+      expect([bloom.style.width, bloom.style.height], where).toEqual(["18px", "20px"]);
+
+      // 图形与槽一样大，槽里居中不再偏移，左上角就是槽的左上角
+      const left = width - inset - px(slot.style.width) + (px(slot.style.width) - px(bloom.style.width)) / 2;
+      const top = height - inset - px(slot.style.height) + (px(slot.style.height) - px(bloom.style.height)) / 2;
+      const rows = data.sprites[sprite];
+      const cell = px(bloom.style.width) / rows[0].length;
+      expect([left, top, cell], where).toEqual([15, 9, 2]);
+      expect([width - left - rows[0].length * cell, height - top - rows.length * cell], where).toEqual([1, 1]);
+
+      rows.forEach((row, gy) =>
+        [...row].forEach((ch, gx) => {
+          if (ch === ".") return;
+          const x = left + gx * cell;
+          const y = top + gy * cell;
+          expect(x >= digitRight || y >= digitBottom, `${where} (${gx}, ${gy}) 压到数字`).toBe(true);
+        }),
+      );
+    }
   });
 });

@@ -511,7 +511,7 @@ describe("游玩卡：加载前后是同一组元素，换内容只淡化", () =
       return stats.promise;
     });
     await mount();
-    // 图形区的高是最高一档（11 x 10 格、每格 3 px）的 30，加载前后一样
+    // 图形区的高是最高一档（9 x 10 格、每格 3 px）的 30，加载前后一样
     const slotHeights = () => weekDays().map((b) => b.querySelector<HTMLElement>(`.${s.weekSlot}`)?.style.height);
     const before = weekDays();
     expect(before.map((b) => b.querySelector(`.${s.weekLabel}`)?.textContent)).toEqual(["六", "日", "一", "二", "三", "四", "今"]);
@@ -535,9 +535,14 @@ describe("游玩卡：加载前后是同一组元素，换内容只淡化", () =
     expect(after.some((b) => b.hasAttribute("aria-hidden"))).toBe(false);
     expect(after[6].getAttribute("aria-label")).toBe("10月30日 周五，游玩 1 小时 35 分钟，今天");
     expect(after[5].getAttribute("aria-label")).toBe("10月29日 周四，没有游玩");
-    // 10-28 玩了 30 分钟是花苞（1 档），今天 95 分钟是半开（2 档），其余没玩的日子仍是圆点
+    // 10-28 玩了 30 分钟是花苞（1 档），今天 95 分钟开了一朵（2 档），其余没玩的日子仍是圆点
     expect(after.map(bloomOf)).toEqual(["dot", "dot", "dot", "dot", "1", "dot", "2"]);
     expect(slotHeights()).toEqual(Array.from({ length: 7 }, () => "30px"));
+    // 花的盒子 27 x 30，与图形区同高：圆点换成花，星期不上下跳
+    for (const i of [4, 6]) {
+      const art = after[i].querySelector<HTMLElement>(`.${s.weekSlot} [data-level]`);
+      expect([art?.style.width, art?.style.height]).toEqual(["27px", "30px"]);
+    }
     // 玩过的两天写上时长（30 分钟不足 1 小时写分钟，95 分钟写一位小数的小时）并去掉占位标记，由透明淡入；没玩的日子仍空着
     expect(after.map(valueOf)).toEqual([["", true], ["", true], ["", true], ["", true], ["30m", false], ["", true], ["1.6h", false]]);
     // 数据到了才换上的花带入场标记
