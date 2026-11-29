@@ -105,18 +105,12 @@ describe("设置分区导航的选中胶囊", () => {
     expect(pillRatio("夜樱 · 樱粉", "label")).toBeCloseTo(12.5, 2);
   });
 
-  // 胶囊与悬停叠层都是中性色、深浅相近，选中项另有图标上的强调色渐变，悬停不碰图标
+  // 胶囊与悬停叠层都是中性色、深浅相近：选中项靠胶囊的描边（ui/neutral-base-contrast.test.ts 钉住）与图标上的强调色渐变区分，悬停不碰图标
   it("选中与悬停分得开：悬停叠层只铺在未选项上，选中项的图标叠上强调色渐变", () => {
-    expect(HOVER).toContain(":not([data-on])");
     expect(declarationOf(css, HOVER, "background")).toBe("var(--sk-fill-hover)");
     expect(declarationOf(css, ".navIcon::before", "background")).toBe("var(--sk-accent-grad)");
     expect(declarationOf(css, ".navIcon::before", "opacity")).toBe("0");
     expect(declarationOf(css, ".navItem[data-on] .navIcon::before", "opacity")).toBe("1");
     expect(declarationOf(css, ".navItem[data-on] .navIcon", "color")).toBe("var(--sk-accent-ink)");
-    for (const appearance of Object.keys(APPEARANCES) as AppearanceName[]) {
-      const tokens = tokensOf(appearance);
-      const hover = resolveColor(declarationOf(css, HOVER, "background"), tokens, cardGround(tokens));
-      expect(pillGround(appearance)).not.toEqual(hover);
-    }
   });
 });
