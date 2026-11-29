@@ -417,7 +417,8 @@ describe("CalendarHeatmap 样式", () => {
     expect(css).not.toMatch(/--sk-heat-/);
     expect(css).not.toMatch(/--sk-accent-ink/);
     expect(decl(rule(".day"), "--day-bg")).toBe("var(--sk-bg-2)");
-    expect(decl(rule(".day"), "--day-ink")).toBe("var(--sk-text-2)");
+    expect(decl(rule(".day"), "color")).toBe("var(--sk-text-2)");
+    expect(css).not.toMatch(/--day-ink/);
     expect(decl(rule(':global(:root[data-sk-mode="night"]) .day'), "--day-bg")).toBe("var(--sk-bg-3)");
   });
 

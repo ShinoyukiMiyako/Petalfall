@@ -42,7 +42,6 @@
 
 .day {
   --day-bg: var(--sk-bg-2);
-  --day-ink: var(--sk-text-2);
   position: relative;
   display: grid;
   place-items: start;
@@ -53,7 +52,7 @@
   border: 0;
   border-radius: var(--sk-r-xs);
   background: var(--day-bg);
-  color: var(--day-ink);
+  color: var(--sk-text-2);
   font-family: inherit;
   font-size: var(--sk-fs-micro);
   font-weight: var(--sk-w-medium);
