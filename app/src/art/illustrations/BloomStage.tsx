@@ -38,7 +38,7 @@ function levelArt(level: BloomLevel): BranchArt {
 }
 
 function checkCell(cell: number): void {
-  if (!(cell > 0 && Number.isFinite(cell))) throw new Error(`花期图形的格宽必须为正：${cell}`);
+  if (!(cell > 0 && Number.isFinite(cell))) throw new Error(`花期图形的格宽必须为有限正数：${cell}`);
 }
 
 /** 图形占的盒子（CSS px）：精灵格数乘格宽，与渲染出的外框一致，日历与按天的一行据此留位。 */

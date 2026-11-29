@@ -1,9 +1,8 @@
 /* 内联的宽高就是 bloomSize 的盒子，居中用的内边距算在盒子里面 */
 .stage {
-  display: inline-block;
+  display: block;
   flex: none;
   box-sizing: border-box;
-  vertical-align: middle;
   pointer-events: none;
 }
 

@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, stubMatchMedia, type MediaQueryStub, type Rendered } from "../../test/dom";
@@ -35,6 +38,9 @@ function expectedRaster(sprite: SpriteName, cellDevice: number): number[] {
   return out;
 }
 
+// jsdom 环境里的 URL 是 jsdom 自己的实现，node:fs 不认，按文件路径读
+const CSS = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "BloomStage.module.css"), "utf8").replace(/\r\n/g, "\n").replace(/\/\*[\s\S]*?\*\//g, "");
+
 /** 位图里写像素的调用：每栅格化一次写一次。 */
 const puts = (source: unknown) => (source as OffscreenCanvas).getContext("2d")?.putImageData as unknown as { mock: { calls: [ImageData, number, number][] } };
 
@@ -63,7 +69,7 @@ describe("bloomSize", () => {
   });
 
   it.each([0, -2, Number.NaN, Number.POSITIVE_INFINITY])("格宽 %s 不是有限正数时抛错", (cell) => {
-    expect(() => bloomSize(2, cell)).toThrow(`花期图形的格宽必须为正：${cell}`);
+    expect(() => bloomSize(2, cell)).toThrow(`花期图形的格宽必须为有限正数：${cell}`);
   });
 });
 
@@ -235,5 +241,15 @@ describe("BloomStage", () => {
     vi.stubGlobal("devicePixelRatio", 1);
     expect(() => render(<BloomStage level={5 as BloomLevel} />)).toThrow("花期图形只有 1 到 4 档，收到 5");
     expect(canvases.draws).toHaveLength(0);
+  });
+});
+
+describe("BloomStage 样式", () => {
+  // 行内级的外框放进块级流时会撑出一个行框，占位高度取行高与外框高的较大者，可能比 bloomSize 的高多
+  it("外框是块级盒，与同目录其他美术件一致，不再设 vertical-align", () => {
+    const rule = /(?:^|\n)\.stage \{([^}]*)\}/.exec(CSS);
+    if (rule === null) throw new Error("没有 .stage 规则");
+    expect(rule[1]).toMatch(/\n {2}display: block;\n/);
+    expect(rule[1]).not.toMatch(/vertical-align/);
   });
 });
