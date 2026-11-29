@@ -1,6 +1,6 @@
 // 主页骨架与真实内容同尺寸：骨架的数值尺寸（SKELETON_SIZE）与骨架行的样式，必须和它们模仿的那个组件取同一个值。
 // jsdom 不做布局，这里直接读令牌与样式表核对；哪边改了另一边没跟上，加载完就会跳。
-// 另核对几条只能在样式表里看到的动效约定：柱填充不压扁、卡面换形态时字色过渡、悬停只抬人物。
+// 另核对几条只能在样式表里看到的动效约定：近 7 天花期的选中环与入场、卡面换形态时字色过渡、悬停只抬人物。
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { SKELETON_SIZE } from "./layout";
@@ -77,29 +77,20 @@ describe("骨架尺寸与真实内容取同一个值", () => {
 });
 
 describe("样式表里的动效约定", () => {
-  it("近 7 天柱的填充沿纵向平移推上来，不用 scaleY 压扁圆头与渐变", () => {
-    const fill = block(home, ".barFill");
-    expect(declaration(fill, "transform")).toBe("translateY(calc((1 - var(--fill)) * 100%))");
-    expect(fill).not.toMatch(/scale/);
-    expect(declaration(block(home, ".barTrack"), "overflow")).toBe("hidden");
-  });
-
-  it("柱子：柱槽与数值换色有过渡，按下缩一点，减少动画时不缩只降透明度", () => {
-    expect(declaration(block(home, ".barTrack"), "transition")).toMatch(/background-color var\(--sk-dur-hover\)/);
-    expect(declaration(block(home, ".barValue"), "transition")).toMatch(/color var\(--sk-dur-hover\)/);
-    expect(declaration(block(home, "button.bar:not(:disabled):active"), "scale")).toBe("0.97");
-    const reduced = block(home, ":global([data-sk-reduced]) button.bar:not(:disabled):active");
+  it("近 7 天花期的日位：悬停换底色有过渡，按下缩一点，减少动画时不缩只降透明度", () => {
+    expect(declaration(block(home, "button.weekDay"), "transition")).toMatch(/background-color var\(--sk-dur-hover\)/);
+    expect(declaration(block(home, "button.weekDay:not(:disabled):active"), "scale")).toBe("0.97");
+    const reduced = block(home, ":global([data-sk-reduced]) button.weekDay:not(:disabled):active");
     expect(declaration(reduced, "scale")).toBe("none");
     expect(declaration(reduced, "opacity")).toBe("0.85");
   });
 
-  it("近 7 天柱的选中环画在柱槽里常驻的 ::after 叠层上、只过渡透明度：柱槽自己裁切，环内收 2px，选中切换不碰阴影与描边", () => {
+  it("近 7 天花期的选中环画在日位常驻的 ::before 叠层上、只过渡透明度；键盘焦点环顶替它", () => {
     // 不落在伪元素上的选中规则一条都不碰 box-shadow、outline、border
     const picked = [...home.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => m[1].split(",").some((sel) => sel.includes("[data-picked]") && !sel.includes("::")));
-    expect(picked.length).toBeGreaterThan(0);
     for (const [, , body] of picked) expect(body).not.toMatch(/box-shadow|outline|border/);
 
-    const ring = block(home, ".barTrack::after");
+    const ring = block(home, ".weekDay::before");
     expect(declaration(ring, "position")).toBe("absolute");
     expect(declaration(ring, "inset")).toBe("0");
     expect(declaration(ring, "border-radius")).toBe("inherit");
@@ -107,15 +98,43 @@ describe("样式表里的动效约定", () => {
     expect(declaration(ring, "opacity")).toBe("0");
     expect(declaration(ring, "pointer-events")).toBe("none");
     expect(declaration(ring, "transition")).toBe("opacity var(--sk-dur-hover) var(--sk-ease)");
-    expect(declaration(block(home, ".bar[data-picked] .barTrack::after"), "opacity")).toBe("1");
-    // 外 1px 强调色、内 1px 表面色：填充是强调色渐变时也分得出边
-    expect(declaration(block(home, ".home"), "--home-picked-ring")).toBe("inset 0 0 0 1px var(--sk-accent-strong), inset 0 0 0 2px var(--sk-surface)");
-    expect(declaration(block(home, ".barTrack"), "overflow")).toBe("hidden");
+    expect(declaration(block(home, ".weekDay[data-picked]::before"), "opacity")).toBe("1");
+    expect(declaration(block(home, ".weekDay[data-picked]:focus-visible::before"), "opacity")).toBe("0");
+    // 环外扩的宽度正好是日位之间的间距：2px 表面色加 2px 强调色，压不到相邻日位
+    expect(declaration(block(home, ".home"), "--home-picked-ring")).toBe("0 0 0 2px var(--sk-surface), 0 0 0 4px var(--sk-accent-strong)");
+    expect(declaration(block(home, ".weekBloom"), "gap")).toBe("var(--sk-space-4)");
   });
 
-  it("柱子数值还没到时透明，到了按淡入时长过渡", () => {
-    expect(declaration(block(home, ".barValue[data-empty]"), "opacity")).toBe("0");
-    expect(declaration(block(home, ".barValue"), "transition")).toMatch(/opacity var\(--sk-dur-in\) var\(--sk-ease-out\)/);
+  it("近 7 天花期的今天只换字色与字重，不铺底色", () => {
+    const today = block(home, ".weekDay[data-today] .weekLabel");
+    expect(declaration(today, "color")).toBe("var(--sk-accent-strong)");
+    expect(declaration(today, "font-weight")).toBe("var(--sk-w-title)");
+    const rules = [...home.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => m[1].includes("[data-today]") && m[1].includes("week"));
+    expect(rules.length).toBeGreaterThan(0);
+    for (const [, , body] of rules) expect(body).not.toMatch(/background/);
+  });
+
+  it("近 7 天花期数据到了才换上的花：入场只动透明度与缩放，从底边长出来；减少动画时只淡入", () => {
+    const late = declaration(block(home, ".weekArt[data-late]"), "animation");
+    expect(late).toMatch(/^weekBloomIn var\(--sk-dur-in\) var\(--sk-ease-out\),\s*weekBloomGrow var\(--sk-spring-pop-dur\) var\(--sk-spring-pop\)$/);
+    expect(declaration(block(home, ":global([data-sk-reduced]) .weekArt[data-late]"), "animation")).toBe("weekBloomIn var(--sk-dur-in) var(--sk-ease-out)");
+    expect(block(home, "@keyframes weekBloomIn").replace(/\s+/g, " ").trim()).toBe("from { opacity: 0;");
+    expect(block(home, "@keyframes weekBloomGrow").replace(/\s+/g, " ").trim()).toBe("from { scale: 0.6;");
+    expect(declaration(block(home, ".weekArt"), "transform-origin")).toBe("50% 100%");
+  });
+
+  it("近 7 天花期整行固定高，日位的内容放得下：上下内边距、图形区（最高一档 30）、间距与星期一行", () => {
+    expect(declaration(block(home, ".weekBloom"), "height")).toBe("var(--home-week-height)");
+    expect(declaration(block(home, ".weekBloom"), "align-content")).toBe("end");
+    const row = customPx(block(home, ".home"), "--home-week-height");
+    const day = block(home, ".weekDay");
+    expect(declaration(day, "padding")).toBe("var(--sk-space-6) 0 var(--sk-space-4)");
+    expect(declaration(day, "gap")).toBe("var(--sk-space-4)");
+    expect(declaration(block(home, ".weekLabel"), "line-height")).toBe("var(--sk-lh-caption)");
+    const content = tokenPx("--sk-space-6") + 30 + tokenPx("--sk-space-4") + tokenPx("--sk-lh-caption") + tokenPx("--sk-space-4");
+    expect(content).toBe(62);
+    expect(row).toBe(106);
+    expect(content).toBeLessThanOrEqual(row);
   });
 
   it("大卡卡面换成平铺或图片时，名称、时间与信息行的字色随底图过渡", () => {
