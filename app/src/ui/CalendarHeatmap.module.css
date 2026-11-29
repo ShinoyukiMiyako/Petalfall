@@ -3,6 +3,10 @@
   --day-width: 34px;
   --day-height: 30px;
   --day-gap: 5px;
+  /* 日期数字贴左上角：11 号数字的字形顶上自带约 2px 空白，上内边距只留 1px，上、左两边看起来才一样宽 */
+  --day-pad-top: 1px;
+  --day-pad-left: 3px;
+  --day-bloom-inset: 1px;
   display: inline-flex;
   flex-direction: column;
   gap: var(--sk-space-10);
@@ -41,11 +45,11 @@
   --day-ink: var(--sk-text-2);
   position: relative;
   display: grid;
-  place-items: center;
+  place-items: start;
   width: 100%;
   height: 100%;
   margin: 0;
-  padding: 0;
+  padding: var(--day-pad-top) 0 0 var(--day-pad-left);
   border: 0;
   border-radius: var(--sk-r-xs);
   background: var(--day-bg);
@@ -60,24 +64,22 @@
   transition: scale var(--sk-spring-tap-dur) var(--sk-spring-tap);
 }
 
-.day[data-level="1"] {
-  --day-bg: var(--sk-heat-1);
-  --day-ink: var(--sk-text);
+/* 夜樱的卡面与 bg-2 几乎同色，日格改用更亮一级的 bg-3，格子才从卡面上分得出来 */
+:global(:root[data-sk-mode="night"]) .day {
+  --day-bg: var(--sk-bg-3);
 }
 
-.day[data-level="2"] {
-  --day-bg: var(--sk-heat-2);
-  --day-ink: var(--sk-text);
-}
-
-.day[data-level="3"] {
-  --day-bg: var(--sk-heat-3);
-  --day-ink: var(--sk-text);
-}
-
-.day[data-level="4"] {
-  --day-bg: var(--sk-heat-4);
-  --day-ink: var(--sk-accent-ink);
+/*
+ * 花期图形的槽位贴右下角，尺寸是第 4 档的盒子（组件按 bloomSize 写在行内，格宽 2 时 22 × 20）。
+ * 34 × 30 的日格里槽从 x = 11、y = 9 起；左上角两位数字（11 号字）的墨迹到 x = 16、y = 11，
+ * 第 4 档精灵左上角三列两行是空的，正好让开数字。今天的圆点在左下角，也在槽外
+ */
+.bloom {
+  position: absolute;
+  right: var(--day-bloom-inset);
+  bottom: var(--day-bloom-inset);
+  display: grid;
+  place-items: center;
 }
 
 /* 无记录：透明底 + 内描边，最弱的字色，不可点 */
@@ -88,7 +90,7 @@
   cursor: default;
 }
 
-/* 今天：加粗 + 格底部一个 3px 圆点，颜色随格内字色 */
+/* 今天：加粗 + 格底部一个 3px 圆点，颜色随格内字色。圆点放在左下角与数字对齐：格底正中会压在花期图形上 */
 .day[data-today] {
   font-weight: 700;
 }
@@ -97,10 +99,9 @@
   content: "";
   position: absolute;
   bottom: 3px;
-  left: 50%;
+  left: var(--day-pad-left);
   width: 3px;
   height: 3px;
-  margin-left: -1.5px;
   border-radius: var(--sk-r-pill);
   background: currentColor;
 }
@@ -152,7 +153,7 @@
   opacity: 0.85;
 }
 
-/* 图例：少 + 五档色块 + 多 */
+/* 图例：少 + 1 到 4 档花期图形 + 多，图形与日格里的同一格宽 */
 .legend {
   display: flex;
   align-items: center;
@@ -160,27 +161,4 @@
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   color: var(--sk-text-2);
-}
-
-.swatch {
-  width: 11px;
-  height: 11px;
-  border-radius: 3px;
-  background: var(--sk-bg-2);
-}
-
-.swatch[data-level="1"] {
-  background: var(--sk-heat-1);
-}
-
-.swatch[data-level="2"] {
-  background: var(--sk-heat-2);
-}
-
-.swatch[data-level="3"] {
-  background: var(--sk-heat-3);
-}
-
-.swatch[data-level="4"] {
-  background: var(--sk-heat-4);
 }

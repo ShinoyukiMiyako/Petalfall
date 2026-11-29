@@ -4,14 +4,23 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MotionConfig } from "framer-motion";
 import { act, useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { keydown, render, waitForFrames, type Rendered } from "../test/dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import data from "../art/blossom-branch.json";
+import { stubCanvas } from "../art/illustrations/test-canvas";
+import { keydown, render, stubMatchMedia, waitForFrames, type Rendered } from "../test/dom";
 import { addDays, addMonths, CALENDAR_WEEKS, CalendarHeatmap, calendarDayLabel, daysInMonth, heatLevel, shiftMonthKeepDay, weekdayIndex } from "./CalendarHeatmap";
+import styles from "./CalendarHeatmap.module.css";
 
 let view: Rendered | undefined;
+// 花期图形画在 canvas 上、按设备像素比取格：jsdom 两样都没有
+beforeEach(() => {
+  stubMatchMedia(false);
+  stubCanvas();
+});
 afterEach(() => {
   view?.unmount();
   view = undefined;
+  vi.unstubAllGlobals();
 });
 
 describe("热力分档", () => {
@@ -112,6 +121,9 @@ const day = (date: string) => {
   return el;
 };
 
+/** 日格里的花期图形；日格自己也带 data-level，querySelector 只在后代里找，拿到的是图形。 */
+const bloomOf = (date: string) => day(date).querySelector<HTMLElement>("[data-level]");
+
 describe("CalendarHeatmap", () => {
   it("网格结构：周一开始，2026 年 10 月前空 3 格、占 5 周，第 6 周整行空格补齐", () => {
     view = render(<Harness />);
@@ -209,6 +221,80 @@ describe("CalendarHeatmap", () => {
     expect(["01", "02", "03", "04", "05", "06"].map((d) => day(`2026-10-${d}`).dataset.level)).toEqual(["0", "1", "2", "3", "4", "none"]);
     expect(day("2026-10-06").getAttribute("aria-disabled")).toBe("true");
     expect(day("2026-10-02").hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  it("有游玩的日子按档位放一枚花期图形，格宽 2 下四档的盒子一档比一档大；没玩与无记录的日子只留数字", () => {
+    view = render(<Harness />);
+    const shown = ["02", "03", "04", "05"].map((d) => {
+      const bloom = bloomOf(`2026-10-${d}`);
+      if (bloom === null) throw new Error(`10 月 ${d} 日没有花期图形`);
+      return [bloom.dataset.level, bloom.style.width, bloom.style.height, bloom.getAttribute("aria-hidden")];
+    });
+    expect(shown).toEqual([
+      ["1", "8px", "12px", "true"],
+      ["2", "14px", "16px", "true"],
+      ["3", "18px", "16px", "true"],
+      ["4", "22px", "20px", "true"],
+    ]);
+    expect(day("2026-10-02").querySelectorAll("[data-level]")).toHaveLength(1);
+    expect(bloomOf("2026-10-01")).toBeNull();
+    expect(bloomOf("2026-10-06")).toBeNull();
+    expect(day("2026-10-01").children).toHaveLength(0);
+    expect(["01", "02", "05", "06"].map((d) => day(`2026-10-${d}`).textContent)).toEqual(["1", "2", "5", "6"]);
+  });
+
+  it("花期图形的档位跟着分钟分档走：分档边界上的分钟与随机分钟", () => {
+    const edges: [number, string | undefined][] = [
+      [0, undefined],
+      [0.5, "1"],
+      [59.9, "1"],
+      [60, "2"],
+      [119, "2"],
+      [120, "3"],
+      [199.9, "3"],
+      [200, "4"],
+      [100_000, "4"],
+    ];
+    const random = Array.from({ length: 20 }, () => Math.floor(Math.random() * 400));
+    const all = [...edges.map(([m]) => m), ...random];
+    const dateOf = (i: number) => `2026-10-${String(i + 1).padStart(2, "0")}`;
+    const minutes = new Map(all.map((m, i) => [dateOf(i), m]));
+    view = render(<CalendarHeatmap month="2026-10" minutes={minutes} today="2026-10-30" selected={null} onSelect={() => undefined} onMonthChange={() => undefined} minMonth="2026-10" maxMonth="2026-10" />);
+    edges.forEach(([m, level], i) => expect(bloomOf(dateOf(i))?.dataset.level, `${m} 分钟`).toBe(level));
+    random.forEach((m, k) => {
+      const level = heatLevel(m);
+      expect(bloomOf(dateOf(edges.length + k))?.dataset.level, `${m} 分钟`).toBe(level === 0 ? undefined : String(level));
+    });
+  });
+
+  it("图例是「少」、从小到大的 1 到 4 档花期图形、「多」，图形与日格里的同一尺寸", () => {
+    view = render(<Harness />);
+    const legend = document.querySelector<HTMLElement>(`.${styles.legend}`);
+    if (legend === null) throw new Error("没有图例");
+    const items = [...legend.children].map((el) => {
+      const item = el as HTMLElement;
+      return item.dataset.level === undefined ? item.textContent : `${item.dataset.level}:${item.style.width}x${item.style.height}`;
+    });
+    expect(items).toEqual(["少", "1:8pxx12px", "2:14pxx16px", "3:18pxx16px", "4:22pxx20px", "多"]);
+    expect(legend.querySelectorAll('[data-level][aria-hidden="true"]')).toHaveLength(4);
+    expect(legend.textContent).toBe("少多");
+  });
+
+  it("今天与选中的格子照样放花期图形，今天的标记与选中状态都还在，换选别的日子后跟着走", () => {
+    view = render(<Harness />);
+    const today = day("2026-10-30");
+    expect(bloomOf("2026-10-30")?.dataset.level).toBe("3");
+    expect(today.dataset.today).toBe("true");
+    expect(today.dataset.selected).toBe("true");
+    expect(today.getAttribute("aria-current")).toBe("date");
+    expect(today.getAttribute("aria-label")).toBe("10月30日 周五，游玩 2 小时 15 分钟，今天");
+    act(() => day("2026-10-05").click());
+    expect(day("2026-10-05").dataset.selected).toBe("true");
+    expect(day("2026-10-05").parentElement?.getAttribute("aria-selected")).toBe("true");
+    expect(bloomOf("2026-10-05")?.dataset.level).toBe("4");
+    expect(today.dataset.selected).toBeUndefined();
+    expect(today.dataset.today).toBe("true");
+    expect(bloomOf("2026-10-30")?.dataset.level).toBe("3");
   });
 
   it("今天与选中：aria-current、aria-selected，Tab 停在选中格", () => {
@@ -324,5 +410,72 @@ describe("CalendarHeatmap 样式", () => {
   it("选中格拿到键盘焦点：焦点环顶替选中环，叠层淡出，焦点环照旧画在日格自己身上", () => {
     expect(decl(rule(".day[data-selected]:focus-visible::before"), "opacity")).toBe("0");
     expect(decl(rule(".day:focus-visible"), "box-shadow")).toBe("var(--sk-focus)");
+  });
+
+  it("日格统一中性底：没有按档位换底色、字色的规则，日樱取 bg-2，夜樱取 bg-3", () => {
+    expect(css).not.toMatch(/data-level="[0-4]"/);
+    expect(css).not.toMatch(/--sk-heat-/);
+    expect(css).not.toMatch(/--sk-accent-ink/);
+    expect(decl(rule(".day"), "--day-bg")).toBe("var(--sk-bg-2)");
+    expect(decl(rule(".day"), "--day-ink")).toBe("var(--sk-text-2)");
+    expect(decl(rule(':global(:root[data-sk-mode="night"]) .day'), "--day-bg")).toBe("var(--sk-bg-3)");
+  });
+
+  const tokens = strip(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../styles/tokens.css"), "utf8"));
+  const px = (value: string) => {
+    const m = /^(\d+(?:\.\d+)?)px$/.exec(value);
+    if (m === null) throw new Error(`不是像素值：${value}`);
+    return Number(m[1]);
+  };
+  const tokenPx = (name: string) => {
+    const m = new RegExp(`${name}:\\s*([^;]+);`).exec(tokens);
+    if (m === null) throw new Error(`tokens.css 里没有 ${name}`);
+    return px(m[1].trim());
+  };
+
+  it("日期数字贴左上角、用最小一档字号；今天的圆点在左下角与数字左缘对齐；花期图形的槽贴右下角", () => {
+    const dayRule = rule(".day");
+    expect(decl(dayRule, "place-items")).toBe("start");
+    expect(decl(dayRule, "padding")).toBe("var(--day-pad-top) 0 0 var(--day-pad-left)");
+    expect(decl(dayRule, "font-size")).toBe("var(--sk-fs-micro)");
+    const sizes = [...tokens.split(":root[")[0].matchAll(/--sk-fs-[a-z0-9-]+:\s*([^;]+);/g)].map((m) => px(m[1].trim()));
+    expect(sizes.length).toBeGreaterThan(5);
+    expect(tokenPx("--sk-fs-micro")).toBe(Math.min(...sizes));
+
+    const dot = rule(".day[data-today]::after");
+    expect(decl(dot, "left")).toBe("var(--day-pad-left)");
+    expect(decl(dot, "bottom")).toBe("3px");
+    const slot = rule(".bloom");
+    expect(decl(slot, "position")).toBe("absolute");
+    expect(decl(slot, "right")).toBe("var(--day-bloom-inset)");
+    expect(decl(slot, "bottom")).toBe("var(--day-bloom-inset)");
+  });
+
+  it("第 4 档连同左上角的数字放得进日格：槽不出格，精灵左上角空着的格子让开两位数字", () => {
+    view = render(<Harness />);
+    const bloom = bloomOf("2026-10-05");
+    const slot = bloom?.parentElement;
+    if (!bloom || !slot) throw new Error("10 月 5 日没有花期图形");
+    expect(bloom.dataset.level).toBe("4");
+    expect([slot.style.width, slot.style.height]).toEqual(["22px", "20px"]);
+    expect([bloom.style.width, bloom.style.height]).toEqual(["22px", "20px"]);
+
+    const calendar = rule(".calendar");
+    const [width, height, inset, padTop, padLeft] = ["--day-width", "--day-height", "--day-bloom-inset", "--day-pad-top", "--day-pad-left"].map((p) => px(decl(calendar, p)));
+    expect([width, height]).toEqual([34, 30]);
+    const slotLeft = width - inset - px(slot.style.width);
+    const slotTop = height - inset - px(slot.style.height);
+    expect(slotLeft).toBeGreaterThanOrEqual(0);
+    expect(slotTop).toBeGreaterThanOrEqual(0);
+
+    // 第 4 档是 flower11：前两行左起三格透明，格宽 2 时槽左上角空出 6 x 4
+    const rows = data.sprites.flower11;
+    expect(rows.slice(0, 2).map((r) => r.slice(0, 3))).toEqual(["...", "..."]);
+    const cell = px(bloom.style.width) / rows[0].length;
+    const fontSize = tokenPx("--sk-fs-micro");
+    // 数字的行框：行高 1，高等于字号；两位等宽数字按每位 0.6em 的上限估宽
+    expect(padLeft + 2 * 0.6 * fontSize).toBeLessThanOrEqual(slotLeft + 3 * cell);
+    expect(padTop + fontSize).toBeLessThanOrEqual(slotTop + 2 * cell);
+    expect(decl(rule(".day"), "line-height")).toBe("1");
   });
 });

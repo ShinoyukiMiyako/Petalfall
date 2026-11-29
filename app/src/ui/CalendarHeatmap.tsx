@@ -1,12 +1,13 @@
 // 游玩日历：按月展示每日游玩时长，点某天查看当天详情。
 // 月份翻页按钮放在所在卡片的 CardHeader 操作区；当日详情由页面用 Inset 放在旁边。
 // 周一为首列。没有记录的日子（数据范围外、未来日期）不可选，但键盘仍能停在上面，方向键移动的节奏才可预期。
-// 颜色之外，时长同时写进每格的可访问名称。
+// 日格统一中性底，有游玩的日子按档位放一枚花期图形；图形之外，时长同时写进每格的可访问名称。
 // 网格固定画 6 周，不足的周用空格补齐：翻月时日历高度不变，图例与所在卡片不跟着跳。
 // 翻月与游玩数据到达时，日格整块淡入一次，翻月时还从所去月份的那一侧滑进来；日格本身不做颜色过渡，主题切换仍是一帧换完。
 
 import { useAnimate, useReducedMotionConfig } from "framer-motion";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { BloomStage, bloomSize } from "../art/illustrations/BloomStage";
 import { formatPlaytime } from "../domain/format";
 import { fade, springs, tabPanel, type PanelFrom } from "../lib/motion";
 import { cx } from "../lib/util";
@@ -23,6 +24,15 @@ function monthEnterX(dir: PanelFrom["dir"]): number {
 
 /** 一个月最多跨 6 周（首日在周日且有 31 天时恰好 6 周）。 */
 export const CALENDAR_WEEKS = 6;
+
+/**
+ * 日格与图例里花期图形的格宽（CSS px）。取整数：每格按整设备像素向下取，非整数格宽在 100% 缩放下画出来比留的盒子小一圈。
+ * 格宽 2 时第 4 档是 22 × 20，连同左上角的日期数字刚好放进 34 × 30 的日格，几何见样式表的 .bloom。
+ */
+const BLOOM_CELL = 2;
+
+/** 花期图形的槽位：取最大一档的盒子，各档在槽里居中，同一列的花心对得齐。 */
+const BLOOM_SLOT = bloomSize(4, BLOOM_CELL);
 
 export type HeatLevel = 0 | 1 | 2 | 3 | 4;
 
@@ -285,8 +295,8 @@ export function CalendarHeatmap({ month, minutes, today, selected, onSelect, onM
       </div>
       <div className={styles.legend}>
         <span>少</span>
-        {([0, 1, 2, 3, 4] as const).map((level) => (
-          <span key={level} className={styles.swatch} data-level={level} aria-hidden="true" />
+        {([1, 2, 3, 4] as const).map((level) => (
+          <BloomStage key={level} level={level} cell={BLOOM_CELL} />
         ))}
         <span>多</span>
       </div>
@@ -305,13 +315,14 @@ interface DayCellProps {
 
 function DayCell({ date, minutes, isToday, isSelected, tabbable, onPick }: DayCellProps) {
   const recorded = minutes !== undefined;
+  const level = recorded ? heatLevel(minutes) : null;
   return (
     <div className={styles.cell} role="gridcell" aria-selected={isSelected}>
       <button
         type="button"
         className={styles.day}
         data-date={date}
-        data-level={recorded ? heatLevel(minutes) : "none"}
+        data-level={level === null ? "none" : level}
         data-today={isToday || undefined}
         data-selected={isSelected || undefined}
         aria-label={calendarDayLabel(date, minutes, isToday)}
@@ -323,6 +334,11 @@ function DayCell({ date, minutes, isToday, isSelected, tabbable, onPick }: DayCe
         }}
       >
         {parseDate(date).d}
+        {level !== null && level !== 0 && (
+          <span className={styles.bloom} style={BLOOM_SLOT}>
+            <BloomStage level={level} cell={BLOOM_CELL} />
+          </span>
+        )}
       </button>
     </div>
   );
