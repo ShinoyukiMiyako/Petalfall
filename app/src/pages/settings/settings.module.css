@@ -81,8 +81,13 @@
   right: var(--sk-space-8);
   left: var(--sk-space-8);
   border-radius: var(--sk-r);
-  background: var(--sk-accent-soft);
+  background: var(--sk-bg-2);
   pointer-events: none;
+}
+
+/* 夜樱的 bg-2 与卡面几乎同色，选中胶囊改用更亮一级的 bg-3 */
+:global([data-sk-mode="night"]) .navPill {
+  background: var(--sk-bg-3);
 }
 
 .navIcon {

@@ -18,10 +18,11 @@
   height: var(--card-header-min);
 }
 
+/* 底座是中性的，与日志台头部图标的常态底座同色：强调色留给主操作、开关与进度 */
 .icon {
   border-radius: 9px;
-  background: var(--sk-accent-soft);
-  color: var(--sk-accent-strong);
+  background: var(--sk-bg-2);
+  color: var(--sk-text-2);
 }
 
 .text {
