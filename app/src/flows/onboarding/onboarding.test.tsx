@@ -746,7 +746,7 @@ describe("首次启动向导：推进与收尾", () => {
     for (let i = 0; i < 4; i++) await click(button("下一步"));
     expect(title()).toBe("挑一个你喜欢的样子");
     expect(text()).toContain("第 5 步，共 5 步");
-    // 与设置页同一组件、同一组选项：日樱、夜樱各画真实颜色，跟随系统叠画两幅（各按自己的明暗、当前强调色），三枚色块各画各的强调色
+    // 与设置页同一组件、同一组选项：日樱、夜樱各画真实颜色，跟随系统左右并排画两幅（各按自己的明暗、当前强调色），三枚色块各画各的强调色
     const previews = all('[role="radiogroup"][aria-label="明暗"] [data-mode]').map((p) => [p.getAttribute("data-mode"), p.getAttribute("data-tint")]);
     expect(previews).toEqual([
       ["day", "sakura"],

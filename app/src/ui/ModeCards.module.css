@@ -65,11 +65,14 @@
 
 /* ---- 迷你预览：颜色只取外观预览令牌，经组件私有变量分到各部件 ---- */
 .mini {
+  position: relative;
   box-sizing: border-box;
   display: flex;
-  gap: var(--sk-space-6);
+  flex-direction: column;
+  justify-content: flex-end;
   height: 118px;
   padding: var(--sk-space-8);
+  overflow: hidden;
   border: 1px solid var(--mini-line);
   border-radius: var(--sk-r-sm);
   background: var(--mini-bg);
@@ -77,14 +80,12 @@
 
 .mini[data-mode="day"] {
   --mini-bg: var(--sk-preview-day-bg);
-  --mini-surface: var(--sk-preview-day-surface);
   --mini-line: var(--sk-preview-day-line);
   --mini-line-2: var(--sk-preview-day-line-2);
 }
 
 .mini[data-mode="night"] {
   --mini-bg: var(--sk-preview-night-bg);
-  --mini-surface: var(--sk-preview-night-surface);
   --mini-line: var(--sk-preview-night-line);
   --mini-line-2: var(--sk-preview-night-line-2);
 }
@@ -113,84 +114,68 @@
   --mini-accent: var(--sk-preview-night-moss);
 }
 
-/* 跟随系统：日樱、夜樱两幅预览叠在同一格里，夜樱只露出对角线右下的一半 */
-.split {
-  display: grid;
-}
-
-.split > .mini {
-  grid-area: 1 / 1;
-}
-
-.split > .mini[data-mode="night"] {
-  clip-path: polygon(100% 0, 100% 100%, 0 100%);
-}
-
-.side {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--sk-space-4);
-  width: 22px;
-  padding-top: var(--sk-space-4);
-  border-radius: var(--sk-r-xs);
-  background: var(--mini-surface);
-}
-
-.side > i {
-  width: 10px;
-  height: 10px;
-  border-radius: var(--sk-space-2);
-  background: var(--mini-line-2);
-}
-
-.side > i[data-accent] {
-  background: var(--mini-accent);
-}
-
-.main {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--sk-space-4);
-  min-width: 0;
-}
-
-.bar {
-  height: 8px;
-  width: 46%;
-  border-radius: var(--sk-space-2);
-  background: var(--mini-line-2);
-}
-
-.hero {
-  position: relative;
-  flex: 1;
-  border-radius: var(--sk-r-xs);
-  background: var(--mini-surface);
-}
-
-.hero > b {
+/*
+ * 插画框挪出预览的右上角：主枝从框外伸进来，探出去的部分由预览的圆角裁掉。
+ * 两个类名才压得过插画组件自己的相对定位
+ */
+.mini .branch {
   position: absolute;
-  left: var(--sk-space-8);
-  bottom: var(--sk-space-8);
-  width: 32px;
+  top: -22px;
+  right: -8px;
+}
+
+/* 左下：两条中性文字线，下面一枚强调色胶囊 */
+.copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sk-space-4);
+}
+
+.copy > i {
+  height: 6px;
+  border-radius: var(--sk-space-2);
+  background: var(--mini-line-2);
+}
+
+.copy > i:first-child {
+  width: 58%;
+}
+
+.copy > i + i {
+  width: 36%;
+}
+
+.copy > b {
+  width: 30px;
   height: 10px;
+  margin-top: var(--sk-space-2);
   border-radius: var(--sk-r-pill);
   background: var(--mini-accent);
 }
 
-.row {
+/*
+ * 跟随系统：日樱在左、夜樱在右，两幅并排各占一半，每半都是完整的一小幅。
+ * 中间的分界是夜樱那半的左边框；外侧圆角只留在整块的四角
+ */
+.split {
   display: flex;
-  gap: var(--sk-space-4);
-  height: 22px;
 }
 
-.row > i {
+.split > .mini {
   flex: 1;
-  border-radius: var(--sk-r-xs);
-  background: var(--mini-surface);
+  min-width: 0;
+}
+
+.split > .mini[data-mode="day"] {
+  border-right: none;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.split > .mini[data-mode="night"] {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
 }
 
 /* ---- 标签行：图标 + 名称与说明 + 单选圆 ---- */

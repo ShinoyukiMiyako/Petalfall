@@ -1866,7 +1866,7 @@ describe("设置页：外观", () => {
   it("非当前的明暗与强调色也画出真实颜色：预览按各自的明暗与当前强调色，色块各画各的", async () => {
     await mount("appearance");
     const previews = () => all('[role="radiogroup"][aria-label="明暗"] [data-mode]').map((p) => [p.getAttribute("data-mode"), p.getAttribute("data-tint")]);
-    // 跟随系统那张卡叠画日樱、夜樱两幅
+    // 跟随系统那张卡左右并排画日樱、夜樱两幅
     expect(previews()).toEqual([
       ["day", "sakura"],
       ["night", "sakura"],
@@ -1886,7 +1886,8 @@ describe("设置页：外观", () => {
   });
 
   it("明暗三档：默认选中日樱；选跟随系统写 mode: system，按系统此刻的深浅色画，系统切换时当场换，卡头图标换成显示器", async () => {
-    const media = stubMediaQueries({ "(prefers-reduced-motion: reduce)": false, "(prefers-color-scheme: dark)": true });
+    // 明暗卡预览里的花枝按设备像素比现画，要听分辨率查询
+    const media = stubMediaQueries({ "(prefers-reduced-motion: reduce)": false, "(prefers-color-scheme: dark)": true, "(resolution: 1dppx)": false });
     await mount("appearance");
     expect(all('[role="radiogroup"][aria-label="明暗"] [role="radio"]').map((r) => [r.textContent?.slice(0, 4), r.getAttribute("aria-checked")])).toEqual([
       ["日樱浅粉", "true"],
