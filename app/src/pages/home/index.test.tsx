@@ -619,7 +619,7 @@ describe("游玩卡：要按实例列表算的几块等列表读完", () => {
     return card;
   }
 
-  /** 洞察卡里在场的数据块名称：退场中的（在带 inert 的层里）与近 7 天柱那一组不算。 */
+  /** 洞察卡里在场的数据块名称：退场中的（在带 inert 的层里）与近 7 天花期那一组不算。 */
   const tileLabels = () =>
     [...insightsCard().querySelectorAll<HTMLElement>('[role="group"][aria-label]')]
       .filter((el) => el.closest("[inert]") === null && el.getAttribute("aria-label") !== "近 7 天每日游玩时长")

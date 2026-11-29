@@ -10,12 +10,10 @@ import { addDays, addMonths, monthOf } from "../../ui/CalendarHeatmap";
 export const CALENDAR_LOOKBACK_MONTHS = 12;
 /** 常玩加载器的统计窗口。 */
 export const LOADER_WINDOW_DAYS = 30;
-/** 近 7 天柱的天数，也是环比的窗口。 */
+/** 近 7 天花期的日位数，也是环比的窗口。 */
 export const WEEK_DAYS = 7;
 /** 环比绝对值小于 3% 记为持平。 */
 export const FLAT_RATIO = 0.03;
-/** 近 7 天柱的最低填充：没玩的日子也留一截，柱槽读起来是「有这一天」。 */
-export const BAR_MIN_FILL = 0.04;
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
@@ -166,16 +164,10 @@ export function topLoader(activity: PlayActivity, instances: readonly InstanceSu
   return { loader: best.loader, share: best.minutes / all };
 }
 
-/** 近 7 天柱顶的数值：满 1 小时写「1.5h」（一位小数，整点不写 .0），否则写「42m」。 */
+/** 近 7 天花期日位上方的时长短写：满 1 小时写「1.5h」（一位小数，整点不写 .0），否则写「42m」。 */
 export function barValue(minutes: number): string {
   if (minutes >= 60) return `${(minutes / 60).toFixed(1).replace(/\.0$/, "")}h`;
   return `${Math.round(minutes)}m`;
-}
-
-/** 柱的填充比例：相对 7 天里的最大值，最低 4%。 */
-export function barFill(minutes: number, max: number): number {
-  if (max <= 0) return BAR_MIN_FILL;
-  return Math.max(BAR_MIN_FILL, Math.min(1, minutes / max));
 }
 
 /** 全部实例的累计时长（整小时）与实例数；新建、导入中的占位项不算。有实例的游玩记录读不出时加不出总数，hours 为 null。 */
