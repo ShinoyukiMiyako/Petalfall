@@ -1,5 +1,6 @@
 // 标签条胶囊变体的选中块与卡片头的图标底座用中性底，强调色只留在胶囊选中项的字上。
 // 两处的底都是不透明色，字与图标直接与底算对比度；图标与字同色，统一按 4.5:1 核。
+// 设置页分区导航的选中胶囊也是中性底，与悬停叠层深浅相近，靠一圈 1px 描边与悬停区分。
 import { describe, expect, it } from "vitest";
 import { APPEARANCES, contrast, declarationOf, declarationsOf, readCss, resolveColor, tokensOf, type AppearanceName, type Rgb } from "../test/contrast";
 
@@ -7,6 +8,9 @@ const tabsCss = readCss(new URL("./Tabs.module.css", import.meta.url));
 const segmentCss = readCss(new URL("./SegmentedControl.module.css", import.meta.url));
 const headerCss = readCss(new URL("./CardHeader.module.css", import.meta.url));
 const consoleCss = readCss(new URL("./LogConsole.module.css", import.meta.url));
+const cardCss = readCss(new URL("./Card.module.css", import.meta.url));
+const shellCss = readCss(new URL("../shell/AppShell.module.css", import.meta.url));
+const settingsCss = readCss(new URL("../pages/settings/settings.module.css", import.meta.url));
 
 const NIGHT = ':global([data-sk-mode="night"])';
 const PILL = '.list[data-variant="pill"]';
@@ -91,5 +95,64 @@ describe("卡片头的图标底座", () => {
 
   it("实际对比度不随强调色变：日樱 4.90，夜樱 5.94", () => {
     expect(APPEARANCE_NAMES.map((a) => round(iconRatio(a)))).toEqual([4.9, 4.9, 4.9, 5.94, 5.94, 5.94]);
+  });
+});
+
+describe("设置页分区导航的选中胶囊", () => {
+  const PILL_SELECTOR = ".navPill";
+  const NIGHT_PILL = `${NIGHT} ${PILL_SELECTOR}`;
+  const HOVER = ".navItem:hover:not([data-on])";
+
+  /** 导航卡的底：卡面叠在窗口底色上。 */
+  const cardGround = (tokens: Map<string, string>): Rgb =>
+    resolveColor(declarationOf(cardCss, ".card", "background"), tokens, resolveColor(declarationOf(shellCss, ".app", "background"), tokens, BLACK));
+
+  /** 分段控件选中块的外环是 box-shadow 的最后一层「0 0 0 1px 色」，取出其中的色。 */
+  const thumbRingColor = (selector: string): string => {
+    const shadow = declarationOf(segmentCss, selector, "box-shadow");
+    const m = /, 0 0 0 1px (var\(--sk-[a-z0-9-]+\))$/.exec(shadow);
+    if (m === null) throw new Error(`${selector} 的 box-shadow 末层不是 1px 外环：${shadow}`);
+    return m[1];
+  };
+
+  /** 某种外观下选中胶囊的描边色：日樱取 border 简写里的色，夜樱取覆盖它的 border-color。 */
+  const ringToken = (appearance: AppearanceName): string => {
+    if (isNight(appearance)) return declarationOf(settingsCss, NIGHT_PILL, "border-color");
+    const border = declarationOf(settingsCss, PILL_SELECTOR, "border");
+    const m = /^1px solid (var\(--sk-[a-z0-9-]+\))$/.exec(border);
+    if (m === null) throw new Error(`选中胶囊的描边不是 1px 实线：${border}`);
+    return m[1];
+  };
+
+  it("日樱 bg-2 加 1px line 描边，夜樱 bg-3 加 line-2，描边算在盒内；描边色与分段控件选中块的相同，不用强调色", () => {
+    const day = declarationsOf(settingsCss, PILL_SELECTOR);
+    expect([day.get("box-sizing"), day.get("border"), day.get("background")]).toEqual(["border-box", "1px solid var(--sk-line)", "var(--sk-bg-2)"]);
+    expect(declarationOf(settingsCss, NIGHT_PILL, "border-color")).toBe("var(--sk-line-2)");
+    expect(declarationOf(settingsCss, NIGHT_PILL, "background")).toBe("var(--sk-bg-3)");
+    expect(ringToken("日樱 · 樱粉")).toBe(thumbRingColor(".thumb"));
+    expect(ringToken("夜樱 · 樱粉")).toBe(thumbRingColor(`${NIGHT} .thumb`));
+    expect(accentFree(settingsCss, PILL_SELECTOR)).toEqual([]);
+    expect(accentFree(settingsCss, NIGHT_PILL)).toEqual([]);
+  });
+
+  it("选中与悬停分得开：悬停规则只铺 fill-hover 叠层，不带描边；描边只在选中胶囊上", () => {
+    expect([...declarationsOf(settingsCss, HOVER)]).toEqual([["background", "var(--sk-fill-hover)"]]);
+    expect(APPEARANCE_NAMES.map(ringToken)).toEqual(["var(--sk-line)", "var(--sk-line)", "var(--sk-line)", "var(--sk-line-2)", "var(--sk-line-2)", "var(--sk-line-2)"]);
+  });
+
+  // 胶囊底与卡面的对比低于悬停叠层与卡面的对比，单看底色选中项反而不如悬停项显眼；描边把选中项的边缘提到悬停叠层之上
+  const groundRatios = (appearance: AppearanceName) => {
+    const tokens = tokensOf(appearance);
+    const card = cardGround(tokens);
+    const pill = resolveColor(effective(settingsCss, PILL_SELECTOR, "background", appearance), tokens, card);
+    const ring = resolveColor(ringToken(appearance), tokens, pill);
+    const hover = resolveColor(declarationOf(settingsCss, HOVER, "background"), tokens, card);
+    return { pill: round(contrast(pill, card)), ring: round(contrast(ring, card)), hover: round(contrast(hover, card)) };
+  };
+
+  it("与卡面的对比：描边日樱 1.21、夜樱 1.47，高于悬停叠层的 1.18 / 1.35；胶囊底只有 1.14 / 1.09", () => {
+    const day = { pill: 1.14, ring: 1.21, hover: 1.18 };
+    const night = { pill: 1.09, ring: 1.47, hover: 1.35 };
+    expect(APPEARANCE_NAMES.map(groundRatios)).toEqual([day, day, day, night, night, night]);
   });
 });
