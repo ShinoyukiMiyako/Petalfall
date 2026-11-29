@@ -724,6 +724,31 @@ button.weekDay:focus-visible {
   opacity: 0;
 }
 
+/*
+ * 当天时长的短写。七个日位都有这一行、高固定：没玩的日子与加载期间空着、透明，下面的图形区与星期在每个日位里
+ * 落在同一高度，加载前后日位也不变高。数据到了玩过的日子淡入；选中的那天换强调色，与选中环一起标出是哪一天
+ */
+.weekValue {
+  flex: none;
+  height: var(--sk-lh-micro);
+  font-size: var(--sk-fs-micro);
+  line-height: var(--sk-lh-micro);
+  font-weight: var(--sk-w-medium);
+  color: var(--sk-text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+}
+
+.weekValue[data-empty] {
+  opacity: 0;
+}
+
+.weekDay[data-picked] .weekValue {
+  font-weight: var(--sk-w-title);
+  color: var(--sk-accent-strong);
+}
+
 /* 图形区：高由组件按最高的一档给出，花与圆点都落在底边上 */
 .weekSlot {
   display: flex;

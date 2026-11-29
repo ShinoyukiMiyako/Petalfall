@@ -86,8 +86,10 @@ describe("样式表里的动效约定", () => {
   });
 
   it("近 7 天花期的选中环画在日位常驻的 ::before 叠层上、只过渡透明度；键盘焦点环顶替它", () => {
-    // 不落在伪元素上的选中规则一条都不碰 box-shadow、outline、border
-    const picked = [...home.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => m[1].split(",").some((sel) => sel.includes("[data-picked]") && !sel.includes("::")));
+    // 环只写在常驻叠层的基础规则里：带选中标记的规则（叠层上的与时长一行的）只换透明度与字色，一条都不碰 box-shadow、outline、border，
+    // 选中切换不增删阴影，也不和焦点环争日位自己的 box-shadow
+    const picked = [...home.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => m[1].includes("[data-picked]"));
+    expect(picked.map((m) => m[1].trim()).sort()).toEqual([".weekDay[data-picked] .weekValue", ".weekDay[data-picked]::before", ".weekDay[data-picked]:focus-visible::before"].sort());
     for (const [, , body] of picked) expect(body).not.toMatch(/box-shadow|outline|border/);
 
     const ring = block(home, ".weekDay::before");
@@ -123,18 +125,40 @@ describe("样式表里的动效约定", () => {
     expect(declaration(block(home, ".weekArt"), "transform-origin")).toBe("50% 100%");
   });
 
-  it("近 7 天花期整行固定高，日位的内容放得下：上下内边距、图形区（最高一档 30）、间距与星期一行", () => {
+  it("近 7 天花期整行固定高，日位的内容放得下：上下内边距、时长一行、图形区（最高一档 30）、两道间距与星期一行", () => {
     expect(declaration(block(home, ".weekBloom"), "height")).toBe("var(--home-week-height)");
     expect(declaration(block(home, ".weekBloom"), "align-content")).toBe("end");
     const row = customPx(block(home, ".home"), "--home-week-height");
     const day = block(home, ".weekDay");
     expect(declaration(day, "padding")).toBe("var(--sk-space-6) 0 var(--sk-space-4)");
     expect(declaration(day, "gap")).toBe("var(--sk-space-4)");
+    // 时长一行的高写死、不随有没有字变：空着的日位与写了时长的日位同高，加载前后也同高
+    const value = block(home, ".weekValue");
+    expect(declaration(value, "height")).toBe("var(--sk-lh-micro)");
+    expect(declaration(value, "line-height")).toBe("var(--sk-lh-micro)");
+    expect(declaration(value, "flex")).toBe("none");
     expect(declaration(block(home, ".weekLabel"), "line-height")).toBe("var(--sk-lh-caption)");
-    const content = tokenPx("--sk-space-6") + 30 + tokenPx("--sk-space-4") + tokenPx("--sk-lh-caption") + tokenPx("--sk-space-4");
-    expect(content).toBe(62);
+    const content =
+      tokenPx("--sk-space-6") + tokenPx("--sk-lh-micro") + tokenPx("--sk-space-4") + 30 + tokenPx("--sk-space-4") + tokenPx("--sk-lh-caption") + tokenPx("--sk-space-4");
+    expect(content).toBe(80);
     expect(row).toBe(106);
     expect(content).toBeLessThanOrEqual(row);
+  });
+
+  it("近 7 天花期的时长一行：小号字阶、次级字色、等宽数字不换行；空着时透明，数据到了按淡入时长过渡；选中的那天换强调色", () => {
+    const value = block(home, ".weekValue");
+    expect(declaration(value, "font-size")).toBe("var(--sk-fs-micro)");
+    expect(declaration(value, "font-weight")).toBe("var(--sk-w-medium)");
+    expect(declaration(value, "color")).toBe("var(--sk-text-2)");
+    expect(declaration(value, "font-variant-numeric")).toBe("tabular-nums");
+    expect(declaration(value, "white-space")).toBe("nowrap");
+    expect(declaration(value, "transition")).toBe("opacity var(--sk-dur-in) var(--sk-ease-out)");
+    expect(declaration(block(home, ".weekValue[data-empty]"), "opacity")).toBe("0");
+    const picked = block(home, ".weekDay[data-picked] .weekValue");
+    expect(declaration(picked, "color")).toBe("var(--sk-accent-strong)");
+    expect(declaration(picked, "font-weight")).toBe("var(--sk-w-title)");
+    // 今天那一位的时长与别的日子同色：今天只靠星期一格的字色与字重标出
+    expect(() => block(home, ".weekDay[data-today] .weekValue")).toThrow();
   });
 
   it("大卡卡面换成平铺或图片时，名称、时间与信息行的字色随底图过渡", () => {

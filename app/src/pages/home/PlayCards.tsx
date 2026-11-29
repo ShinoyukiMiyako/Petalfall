@@ -2,7 +2,7 @@
 // 两张卡共享页面里的「选中日期」：点洞察里近 7 天的某一天，日历选中那一天并翻到它所在的月份。
 //
 // 加载态与内容同尺寸：骨架照真实内容逐行画（行高取同一处样式），数据到达时只交叉淡化、不撑高卡片。
-// 近 7 天花期与日历一样，加载期间就画出七个日位与星期（日期由今天算得出），数据到了玩过的日子换上对应档的花。
+// 近 7 天花期与日历一样，加载期间就画出七个日位与星期（日期由今天算得出），数据到了玩过的日子写上时长、换上对应档的花。
 // 常玩加载器、累计时长与当天玩过的实例还要等实例列表：游玩记录先到时只有这几块留在骨架里，列表读完再各自淡入。
 
 import { motion } from "framer-motion";
@@ -34,6 +34,7 @@ import { StatGrid, StatTile } from "../../ui/StatTile";
 import { Tooltip } from "../../ui/Tooltip";
 import {
   WEEK_DAYS,
+  barValue,
   lastDays,
   minutesOn,
   monthSummary,
@@ -446,8 +447,8 @@ interface WeekBloomProps {
 }
 
 /**
- * 近 7 天花期：每天一个日位，上面是这一天的花（按当天分钟数取档，与日历同一口径），下面是星期。加载前后是同一组元素：
- * 日期由今天就能算出，星期标签加载期间就是真的；数据到了，玩过的日子由圆点换成花。
+ * 近 7 天花期：每天一个日位，自上而下是当天时长的短写、这一天的花（按当天分钟数取档，与日历同一口径）、星期。
+ * 加载前后是同一组元素：日期由今天就能算出，星期标签加载期间就是真的；数据到了，玩过的日子写上时长、由圆点换成花。
  */
 function WeekBloom({ activity, today, selected, onPickDay }: WeekBloomProps) {
   const days = lastDays(today, WEEK_DAYS);
@@ -455,6 +456,7 @@ function WeekBloom({ activity, today, selected, onPickDay }: WeekBloomProps) {
     <div className={s.weekBloom} role="group" aria-label={HOME_COPY.barsLabel} aria-busy={activity === null || undefined}>
       {days.map((date) => {
         const minutes = activity === null ? null : minutesOn(activity, date);
+        const played = minutes !== null && minutes > 0;
         const isToday = date === today;
         const recorded = activity !== null && activity.calendar.has(date);
         const label = minutes === null ? undefined : calendarDayLabel(date, recorded ? minutes : undefined, isToday);
@@ -474,6 +476,10 @@ function WeekBloom({ activity, today, selected, onPickDay }: WeekBloomProps) {
               aria-label={label}
               onClick={() => onPickDay(date)}
             >
+              {/* 没玩的日子与加载期间这一行空着也占高：七个日位的花与星期才落在同一条线上，数据到了时长原位淡入 */}
+              <span className={s.weekValue} data-empty={!played || undefined}>
+                {played ? barValue(minutes) : null}
+              </span>
               <DayBloom level={minutes === null ? null : heatLevel(minutes)} />
               <span className={s.weekLabel}>{isToday ? HOME_COPY.barToday : WEEKDAY_CHAR[weekdayIndex(date)]}</span>
             </button>

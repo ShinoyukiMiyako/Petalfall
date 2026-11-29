@@ -21,6 +21,7 @@ import type { IpcArgs, IpcRecorder } from "../../test/fake-bridge";
 import { accountDto, bootOverrides, callsOf, configDto, deferred, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
 import { heatLevel } from "../../ui/CalendarHeatmap";
 import { RemoteImageProvider } from "../../ui/remote-image";
+import { barValue } from "./activity";
 import s from "./home.module.css";
 import HomePage from "./index";
 import { world } from "./test-data";
@@ -227,6 +228,15 @@ const bloomLevel = (day: HTMLElement): number => {
   const art = slot.querySelector("[data-level]");
   if ((dot === null) === (art === null)) throw new Error(`图形区里圆点与花应当二选一：${slot.innerHTML}`);
   return dot !== null ? 0 : Number(art?.getAttribute("data-level"));
+};
+/** 日位图形区上方那一行写的时长；没写时为空串。空着的一行必须带透明占位标记，写了字的不能带。 */
+const dayValue = (day: HTMLElement): string => {
+  const el = day.querySelector<HTMLElement>(`.${s.weekValue}`);
+  if (el === null) throw new Error("日位里没有时长一行");
+  const value = el.textContent;
+  if (value === null) throw new Error("时长一行没有文字内容");
+  if ((value === "") !== el.hasAttribute("data-empty")) throw new Error(`时长一行的文字与占位标记对不上：「${value}」`);
+  return value;
 };
 
 describe("主页：问候与继续游玩", () => {
@@ -738,7 +748,7 @@ describe("主页：游玩日历与洞察", () => {
     expect(weekDay("10月28日").hasAttribute("data-picked")).toBe(true);
   });
 
-  it("近 7 天花期：七个日位从左到右排到今天，档位按当天分钟数取、各档边界与日历一致，没玩的日子是圆点", async () => {
+  it("近 7 天花期：七个日位从左到右排到今天，档位按当天分钟数取、各档边界与日历一致，没玩的日子是圆点、不写时长", async () => {
     // 10-24 在第一条记录之前（无记录），其余六天依次压在各档的上下边界上
     const days = [
       day("2026-10-25", [["生存", 1]]),
@@ -764,6 +774,9 @@ describe("主页：游玩日历与洞察", () => {
       "10月30日 周五，游玩 3 小时 20 分钟，今天",
     ]);
     expect(week.map(bloomLevel)).toEqual([0, 1, 1, 2, 2, 3, 4]);
+    // 图形区上方是当天时长的短写：不足 1 小时写分钟，满 1 小时写一位小数的小时、整点不写 .0（119 分钟进位成 2h）；无记录那天空着
+    expect(week.map(dayValue)).toEqual(["", "1m", "59m", "1h", "2h", "2h", "3.3h"]);
+    for (const b of week) expect([...b.children].map((el) => el.className)).toEqual([s.weekValue, s.weekSlot, s.weekLabel]);
     // 只有今天带今天标记，星期写「今」；其余写星期
     expect(week.map((b) => b.hasAttribute("data-today"))).toEqual([false, false, false, false, false, false, true]);
     expect(week.map((b) => b.querySelector(`.${s.weekLabel}`)?.textContent)).toEqual(["六", "日", "一", "二", "三", "四", "今"]);
@@ -780,6 +793,7 @@ describe("主页：游玩日历与洞察", () => {
     });
     await mount();
     expect(weekDays().map(bloomLevel), `分钟数 ${minutes.join(", ")}`).toEqual(minutes.map(heatLevel));
+    expect(weekDays().map(dayValue), `分钟数 ${minutes.join(", ")}`).toEqual(minutes.map((m) => (m === 0 ? "" : barValue(m))));
   });
 
   it("悬停近 7 天里的一天：提示写出日期与时长", async () => {
