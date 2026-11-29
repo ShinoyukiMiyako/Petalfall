@@ -417,6 +417,20 @@ export function paintBranch(width: number, height: number, cell: number): Branch
   return { cols: layout.cols, rows: layout.rows, cells, blossoms, petals };
 }
 
+/** 单独一朵成图：画布正好是精灵的格数，没有枝干与花瓣；与整幅共用调色板和 rasterizeBranch。 */
+export function paintSprite(name: SpriteName, tint: Tint, mirror: boolean): BranchArt {
+  const grid = spriteVariant(name, tint, mirror);
+  const rows = grid.length;
+  const cols = grid[0].length;
+  const cells = new Uint8Array(cols * rows);
+  grid.forEach((line, y) =>
+    line.forEach((key, x) => {
+      if (key !== null) cells[y * cols + x] = cellOf(key);
+    }),
+  );
+  return { cols, rows, cells, blossoms: [{ sprite: name, tint, mirror, x: 0, y: 0, width: cols, height: rows }], petals: [] };
+}
+
 /** 放大成位图：每格 cellDevice × cellDevice 个设备像素整块复制，不产生调色板之外的颜色。 */
 export function rasterizeBranch(art: BranchArt, cellDevice: number): Pixels {
   if (!Number.isInteger(cellDevice) || cellDevice < 1) throw new Error(`每格设备像素必须是正整数：${cellDevice}`);
