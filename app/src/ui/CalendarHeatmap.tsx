@@ -31,7 +31,7 @@ export const CALENDAR_WEEKS = 6;
  */
 const BLOOM_CELL = 2;
 
-/** 花期图形的槽位：取最大一档的盒子，各档在槽里居中，同一列的花心对得齐。 */
+/** 花期图形的槽位：四档的盒子同大，取其一，图形正好填满槽，同一列的枝对得齐。 */
 const BLOOM_SLOT = bloomSize(4, BLOOM_CELL);
 
 export type HeatLevel = 0 | 1 | 2 | 3 | 4;

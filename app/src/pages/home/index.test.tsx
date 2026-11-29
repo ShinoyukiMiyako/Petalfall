@@ -511,7 +511,7 @@ describe("游玩卡：加载前后是同一组元素，换内容只淡化", () =
       return stats.promise;
     });
     await mount();
-    // 图形区的高是最高一档（9 x 10 格、每格 3 px）的 30，加载前后一样
+    // 图形区的高是一档的盒子高（9 x 10 格、每格 3 px）的 30，加载前后一样
     const slotHeights = () => weekDays().map((b) => b.querySelector<HTMLElement>(`.${s.weekSlot}`)?.style.height);
     const before = weekDays();
     expect(before.map((b) => b.querySelector(`.${s.weekLabel}`)?.textContent)).toEqual(["六", "日", "一", "二", "三", "四", "今"]);

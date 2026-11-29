@@ -435,7 +435,7 @@ function TotalTile({ total }: { total: ReturnType<typeof totalPlaytime> }) {
  */
 const WEEK_BLOOM_CELL = 3;
 const BLOOM_LEVELS: readonly BloomLevel[] = [1, 2, 3, 4];
-/** 图形区的高取四档里最高的一档：矮的花与没玩那天的圆点都落在这一格的底边上，七个日位的底线对齐，换档时星期不上下跳。 */
+/** 图形区的高取四档的盒子高（四档同高）：花与没玩那天的圆点都落在这一格的底边上，七个日位的底线对齐，换档时星期不上下跳。 */
 const WEEK_BLOOM_HEIGHT = Math.max(...BLOOM_LEVELS.map((level) => bloomSize(level, WEEK_BLOOM_CELL).height));
 
 interface WeekBloomProps {

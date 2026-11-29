@@ -765,7 +765,7 @@ button.weekDay:focus-visible {
   background: var(--sk-text-3);
 }
 
-/* 花期图形是 inline-block，直接放进块里会多出一个行框的高，底边对不齐，包一层 flex 让它贴底；缩放以底边中点为原点 */
+/* 包一层 flex 让花期图形贴着图形区的底边、水平居中；缩放以底边中点为原点 */
 .weekArt {
   display: flex;
   transform-origin: 50% 100%;
