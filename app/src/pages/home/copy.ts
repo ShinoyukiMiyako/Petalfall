@@ -91,8 +91,8 @@ export const HOME_COPY = {
   total: "累计时长",
   totalUnknown: "读不到",
   instanceCount: (n: number) => `${n} 个实例`,
-  barsLabel: "近 7 天每日游玩时长",
-  barToday: "今",
+  weekBloomLabel: "近 7 天每日游玩时长",
+  weekBloomToday: "今",
 
   // ---- 资讯
   newsTitle: "资讯",

@@ -453,7 +453,7 @@ interface WeekBloomProps {
 function WeekBloom({ activity, today, selected, onPickDay }: WeekBloomProps) {
   const days = lastDays(today, WEEK_DAYS);
   return (
-    <div className={s.weekBloom} role="group" aria-label={HOME_COPY.barsLabel} aria-busy={activity === null || undefined}>
+    <div className={s.weekBloom} role="group" aria-label={HOME_COPY.weekBloomLabel} aria-busy={activity === null || undefined}>
       {days.map((date) => {
         const minutes = activity === null ? null : minutesOn(activity, date);
         const played = minutes !== null && minutes > 0;
@@ -481,7 +481,7 @@ function WeekBloom({ activity, today, selected, onPickDay }: WeekBloomProps) {
                 {played ? barValue(minutes) : null}
               </span>
               <DayBloom level={minutes === null ? null : heatLevel(minutes)} />
-              <span className={s.weekLabel}>{isToday ? HOME_COPY.barToday : WEEKDAY_CHAR[weekdayIndex(date)]}</span>
+              <span className={s.weekLabel}>{isToday ? HOME_COPY.weekBloomToday : WEEKDAY_CHAR[weekdayIndex(date)]}</span>
             </button>
           </Tooltip>
         );
