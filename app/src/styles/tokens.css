@@ -57,15 +57,11 @@
   --sk-shadow: 0 1px 2px rgba(110, 50, 80, 0.05), 0 8px 24px -10px rgba(110, 50, 80, 0.18);
   --sk-shadow-lg: 0 2px 6px rgba(110, 50, 80, 0.06), 0 24px 60px -18px rgba(110, 50, 80, 0.32);
 
-  /* ---- 渐变、晕染、热力（日樱形式） ---- */
+  /* ---- 渐变、晕染（日樱形式） ---- */
   --sk-accent-grad: linear-gradient(140deg, color-mix(in srgb, var(--sk-accent-2) 35%, var(--sk-accent)) 0%, var(--sk-accent) 30%, var(--sk-accent) 100%);
   --sk-ambience:
     radial-gradient(60% 50% at 92% -8%, color-mix(in srgb, var(--sk-accent-2) 38%, transparent), transparent 70%),
     radial-gradient(50% 45% at 18% 108%, color-mix(in srgb, var(--sk-leaf) 14%, transparent), transparent 70%);
-  --sk-heat-1: color-mix(in srgb, var(--sk-accent) 20%, var(--sk-bg-2));
-  --sk-heat-2: color-mix(in srgb, var(--sk-accent) 42%, var(--sk-bg-2));
-  --sk-heat-3: color-mix(in srgb, var(--sk-accent) 68%, var(--sk-bg-2));
-  --sk-heat-4: var(--sk-accent);
   --sk-tex-dim: 0;
 
   /* ---- 色相底座分量（日樱） ---- */
@@ -127,11 +123,9 @@
    * 每个值都与下方主题块里对应的基础令牌相同，由主题测试逐个核对。强调色块固定画日樱值。
    */
   --sk-preview-day-bg: #FBF7F9;
-  --sk-preview-day-surface: #FFFFFF;
   --sk-preview-day-line: #F1E6EB;
   --sk-preview-day-line-2: #E6D6DE;
   --sk-preview-night-bg: #1B1620;
-  --sk-preview-night-surface: #262030;
   --sk-preview-night-line: #352C3F;
   --sk-preview-night-line-2: #43384E;
   --sk-preview-day-sakura: #CF3080;
@@ -318,9 +312,6 @@
   --sk-ambience:
     radial-gradient(60% 50% at 92% -8%, color-mix(in srgb, var(--sk-accent-2) 16%, transparent), transparent 70%),
     radial-gradient(50% 45% at 18% 108%, color-mix(in srgb, var(--sk-accent) 10%, transparent), transparent 70%);
-  --sk-heat-1: color-mix(in srgb, var(--sk-accent) 18%, var(--sk-bg-2));
-  --sk-heat-2: color-mix(in srgb, var(--sk-accent) 34%, var(--sk-bg-2));
-  --sk-heat-3: color-mix(in srgb, var(--sk-accent) 50%, var(--sk-bg-2));
   --sk-tex-dim: 0.12;
 
   --sk-hue-s: 20%;

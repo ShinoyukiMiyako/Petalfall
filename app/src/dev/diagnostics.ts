@@ -48,7 +48,7 @@ function px(value: string, what: string): number {
 export const ACCENT_GRID = 8;
 
 /**
- * 计入粉色面积的强调色族：强调色本身与它派生的实色、浅底、描边色，以及游玩热力的四阶。
+ * 计入粉色面积的强调色族：强调色本身与它派生的实色、浅底、描边色。
  * 不含 --sk-accent-ink：它是强调实底上的文字色（白或深墨），计入会把所有白底都算成粉色。
  * --sk-accent-grad 是渐变，按背景图里出现的颜色识别，它的色标里含 --sk-accent。
  */
@@ -59,10 +59,6 @@ export const ACCENT_FILL_TOKENS = [
   "--sk-accent-soft",
   "--sk-accent-soft-2",
   "--sk-accent-line",
-  "--sk-heat-1",
-  "--sk-heat-2",
-  "--sk-heat-3",
-  "--sk-heat-4",
 ] as const;
 
 /** 窗口氛围晕染规格固定，不计入粉色面积。 */

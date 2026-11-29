@@ -118,7 +118,7 @@ describe("外观预览令牌", () => {
   });
 
   it("两种明暗的中性色与对应主题块的基础令牌逐个相同", () => {
-    for (const name of ["bg", "surface", "line", "line-2"]) {
+    for (const name of ["bg", "line", "line-2"]) {
       expect(root.get(`--sk-preview-day-${name}`), name).toBe(DAY.get(`--sk-${name}`));
       expect(root.get(`--sk-preview-night-${name}`), name).toBe(NIGHT_VALUES.get(`--sk-${name}`));
     }
@@ -143,8 +143,8 @@ describe("外观预览令牌", () => {
     expect(root.get("--sk-preview-ink")).toBe(DAY.get("--sk-accent-ink"));
   });
 
-  it("声明齐全：4 种中性色 x 2 种明暗、6 种强调色、3 个亮端、1 个对勾色", () => {
-    expect([...root.keys()].filter((k) => PREVIEW.test(k))).toHaveLength(4 * 2 + 6 + 3 + 1);
+  it("声明齐全：3 种中性色 x 2 种明暗、6 种强调色、3 个亮端、1 个对勾色", () => {
+    expect([...root.keys()].filter((k) => PREVIEW.test(k))).toHaveLength(3 * 2 + 6 + 3 + 1);
   });
 });
 
@@ -159,7 +159,7 @@ describe("Tailwind 主题映射", () => {
   it("每个颜色令牌都有 --color-sk-* 工具色，且同名（外观预览令牌只供预览组件引用，不进工具色）", () => {
     const colorTokens = [...root].filter(([k, v]) => isColorValue(k, v) && !k.startsWith("--sk-preview-")).map(([k]) => k).sort();
     const colors = mapped("--color-");
-    expect(colorTokens.length).toBeGreaterThan(60);
+    expect(colorTokens).toHaveLength(58);
     expect([...colors.values()].sort()).toEqual(colorTokens);
     for (const [utility, tokenName] of colors) expect(utility).toBe(tokenName.replace("--sk-", "--color-sk-"));
   });
