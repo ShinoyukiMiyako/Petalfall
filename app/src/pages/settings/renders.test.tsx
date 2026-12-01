@@ -2,7 +2,7 @@
 // @module-tag heavy-page
 // 设置页按片订阅：下载进度每个任务约 100 ms 一次、游戏日志每 100 ms 一批。分区与载入门整份订阅状态时，
 // 整个分区（滑杆、单选卡、实例头像串、Java 列表）都随它们重渲染。这里在一个补全任务下载、另一个实例运行的场景下，
-// 逐个分区发 20 次进度与 20 批日志，数页面子树的提交次数。「常规」分区由界面语言的改动负责，不在这里数。
+// 逐个分区发 20 次进度与 20 批日志，数页面子树的提交次数。「常规」分区在 sections/General.test.tsx 里数，不在这里数。
 import { act, Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";

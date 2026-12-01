@@ -20,6 +20,7 @@ import { SettingRow } from "../../ui/SettingRow";
 import { Skeleton, type SkeletonRadius } from "../../ui/Skeleton";
 import { LOAD_COPY } from "./copy";
 import { SectionFlow } from "./Flow";
+import { INTERFACE_CARD_SHOWN } from "./sections/General";
 import s from "./settings.module.css";
 
 /**
@@ -34,8 +35,8 @@ type GatedSection = Exclude<SettingsSection, "appearance">;
 
 /** 走载入门的分区（外观不读配置）各自的骨架，照分区里真实的卡片排。 */
 const SECTION_SKELETON: Readonly<Record<GatedSection, readonly SkeletonShape[]>> = {
-  // 启动（两行）、界面、高级
-  general: [card(true, 2), card(false, 1), card(false, 1)],
+  // 启动（两行）、界面（可选的语言不止一种时才有）、高级
+  general: [card(true, 2), ...(INTERFACE_CARD_SHOWN ? [card(false, 1)] : []), card(false, 1)],
   // 下载源（三张单选卡与版本列表源）、速度（同时下载数、下载队列）、CurseForge（一行开关）、代理（一行下拉，手动代理才多出的一行不算）
   download: [card(true, 1, 90), card(false, 2), card(false, 1), card(true, 1)],
   // 运行时（自动下载与运行时列表）、下载运行时（一行下拉）、显卡（开关与说明）

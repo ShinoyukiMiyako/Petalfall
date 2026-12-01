@@ -342,9 +342,9 @@ describe("设置页：骨架与分区导航", () => {
       );
     };
     expect(skeleton()?.hasAttribute("data-pending")).toBe(true);
+    // 启动与高级两张：可选的语言只有简体中文，「界面」卡不渲染，骨架也不画它
     expect(shape()).toEqual([
       { subtitle: true, rows: 2 },
-      { subtitle: false, rows: 1 },
       { subtitle: false, rows: 1 },
     ]);
     await act(async () => {
