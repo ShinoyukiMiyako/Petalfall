@@ -334,7 +334,8 @@ export const COVER_STYLE_LABEL: Readonly<Record<CoverStyle, string>> = {
 // ---------------------------------------------------------------- 关于
 
 export const ABOUT_COPY = {
-  versionLine: (v: string, license: string) => `版本 ${v} · ${license}`,
+  /** 品牌卡的副标题只写版本号：素材另按素材许可授权，版本号旁只挂程序的协议会被读成整个应用都按它授权；两份许可由「版本信息」卡逐项写。 */
+  versionLine: (v: string) => `版本 ${v}`,
   infoTitle: "版本信息",
   copy: "复制",
   copied: "已复制",

@@ -2829,7 +2829,8 @@ describe("设置页：关于与启动器更新", () => {
     const writeText = vi.fn(async (_text: string) => undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     await mount("about");
-    expect(text()).toContain("版本 0.3.0-preview.2 · AGPL-3.0-only");
+    // 品牌卡只写版本号，不挂程序的协议名：素材另有许可，协议与素材许可由版本信息卡逐项写
+    expect(document.querySelector('[class*="brandSub"]')?.textContent).toBe("版本 0.3.0-preview.2");
     const card = section("版本信息");
     const rows = [...card.querySelectorAll("dl > div")].map((row) => [row.querySelector("dt")?.textContent, row.querySelector("dd")?.textContent]);
     expect(rows).toEqual([

@@ -57,7 +57,7 @@ function BrandCard({ build }: { build: BuildInfo }) {
           <span className={s.brandNameEn}>{APP_NAME_EN}</span>
           <Tag tone="accent">{channelLabel(build.channel)}</Tag>
         </span>
-        <span className={s.brandSub}>{ABOUT_COPY.versionLine(build.version, APP_LICENSE)}</span>
+        <span className={s.brandSub}>{ABOUT_COPY.versionLine(build.version)}</span>
       </span>
     </section>
   );
