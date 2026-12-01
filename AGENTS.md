@@ -35,7 +35,9 @@ Rust：
 - 命令里取门面照 architecture 的「门面快照与取消」：要联网、扫盘或跑子进程时先 `snapshot`，不要拿着读锁做慢操作。会改动实例目录的命令要经 `InstanceLocks` 占住实例，见 architecture 的「实例互斥」。
 - 远端给的相对路径、版本 id 等要拼进落点或请求地址时，先用 `petalfall-version` 的 `check_relative_path` / `check_path_segment` 校验，见 architecture 的「安装、补全与启动的约定」。
 - 改了写进数据目录或游戏目录的文件格式，先看 architecture 的「数据格式号」。
+- 改更新清单的地址或格式、签名与公钥、更新包的下载源、更新包的载荷头、安装引导程序的命令行、单实例事件名、卸载项与安装身份，或者安装引导程序与启动器共用的本机记录之前，先看 architecture 的「发出后不能改的格式」。
 - 仓库没有 rustfmt 配置，CI 也不查格式。改完先跑 `cargo fmt --all -- --check`：差异只在你改过的文件里，就跑 `cargo fmt --all`；别的文件也有差异时，不要整仓格式化，只排你改过的部分。
+- 在仓库目录内调用 cargo。根目录的 `.cargo/config.toml` 关掉了 aws-lc 的 CPU 抖动熵源，开着它时启动器会在第一条 HTTPS 连接上直接退出、不留日志；cargo 只从当前目录往上找这份配置，在仓库目录之外调用读不到。不要删这份配置，原因写在文件里的注释中。
 
 前端：
 
