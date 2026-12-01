@@ -1,11 +1,13 @@
 //! 落盘类型的快照守卫：改了写进数据目录或游戏目录的类型，却忘了判断要不要加数据格式号时，这里的测试会挂。
 //!
-//! 覆盖本 crate 写下的十种文件，每种在 `testdata/data-format/current/` 下有一份样本：
+//! 覆盖本 crate 写下的十一种文件，每种在 `testdata/data-format/current/` 下有一份样本：
 //! - 数据目录：全局配置 `config.json`、游玩记录 `playtime.json`、运行中游戏的记录 `running-game.json`、
 //!   模板元数据 `templates/default/template.json`、移动日志 `moves/<token>.json`（文件名随每次移动变，样本叫
 //!   `move-journal.json`）。
 //! - 游戏目录：依赖版本记录 `.petalfall/base-versions.json`；每个实例 `versions/<id>/.petalfall/` 下的最近一次
-//!   崩溃报告 `last-crash.json`、整合包信息 `modpack.json`、来源卷宗 `ledger.json`、变更历史 `history.json`。
+//!   崩溃报告 `last-crash.json`、整合包信息 `modpack.json`、来源卷宗 `ledger.json`、变更历史 `history.json`；
+//!   工作目录 `.petalfall/` 下补进模组默认设置的行的记账 `filled-options.json`（隔离实例在实例目录下，不隔离的
+//!   在游戏目录下）。
 //!
 //! 离线账户文件 `offline_accounts.json` 的文件名由本 crate 定，落盘类型与序列化却在 petalfall-auth，样本登记在
 //! 那边的快照守卫里，这里不重复。
@@ -44,13 +46,14 @@ use serde_json::json;
 use crate::appearance::{AccentColor, Appearance, AppearanceMode, CoverStyle};
 use crate::config::{
     AfterLaunch, CarriedOver, ConfigStore, DownloadSourcePolicy, MemorySettings, NamedDirectory,
-    ParkedDirectory, PetalfallConfig, PinnedServer, UiLanguage, WorldBackupSettings,
+    ParkedDirectory, PetalfallConfig, PinnedServer, ProxyMode, UiLanguage, WorldBackupSettings,
 };
 use crate::crashdiag::{
     CRASH_REPORT_FILE, CRASH_REPORT_FORMAT, CrashClue, CrashReport, CrashSource, CrashSuspect,
     ScannedFile, save_crash_report,
 };
 use crate::facade::Petalfall;
+use crate::game_lang::{FilledLines, record_filled_lines};
 use crate::history::{HistoryEvent, HistoryStore};
 use crate::instances::record_base_versions_in;
 use crate::launch::LaunchWarning;
@@ -257,6 +260,22 @@ fn ui_language_spelling(value: UiLanguage) -> &'static str {
     }
 }
 
+const PROXY_MODES: [ProxyMode; 4] = [
+    ProxyMode::System,
+    ProxyMode::None,
+    ProxyMode::Http,
+    ProxyMode::Socks5,
+];
+
+fn proxy_mode_spelling(value: ProxyMode) -> &'static str {
+    match value {
+        ProxyMode::System => "system",
+        ProxyMode::None => "none",
+        ProxyMode::Http => "http",
+        ProxyMode::Socks5 => "socks5",
+    }
+}
+
 const ACCOUNT_TYPES: [AccountType; 3] = [
     AccountType::Microsoft,
     AccountType::Offline,
@@ -271,7 +290,7 @@ fn account_type_spelling(value: AccountType) -> &'static str {
     }
 }
 
-const LAUNCH_WARNINGS: [LaunchWarning; 9] = [
+const LAUNCH_WARNINGS: [LaunchWarning; 10] = [
     LaunchWarning::GamePath,
     LaunchWarning::InstanceName,
     LaunchWarning::OnedriveFolder,
@@ -281,6 +300,7 @@ const LAUNCH_WARNINGS: [LaunchWarning; 9] = [
     LaunchWarning::JvmMemoryUnit,
     LaunchWarning::JvmMinOverMax,
     LaunchWarning::JvmMaxTooLow,
+    LaunchWarning::AutoMemoryShort,
 ];
 
 fn launch_warning_spelling(value: LaunchWarning) -> &'static str {
@@ -294,6 +314,7 @@ fn launch_warning_spelling(value: LaunchWarning) -> &'static str {
         LaunchWarning::JvmMemoryUnit => "jvm_memory_unit",
         LaunchWarning::JvmMinOverMax => "jvm_min_over_max",
         LaunchWarning::JvmMaxTooLow => "jvm_max_too_low",
+        LaunchWarning::AutoMemoryShort => "auto_memory_short",
     }
 }
 
@@ -477,6 +498,7 @@ fn config_samples() -> Vec<PetalfallConfig> {
         COVER_STYLES.len(),
         AFTER_LAUNCHES.len(),
         UI_LANGUAGES.len(),
+        PROXY_MODES.len(),
     ]
     .into_iter()
     .max()
@@ -560,6 +582,11 @@ fn config_samples() -> Vec<PetalfallConfig> {
                 version: NonZeroU32::new(2).expect("样本的须知版本号不是 0"),
                 accepted_at: 1_763_200_000_000,
             }),
+            download_restricted_curseforge_files: true,
+            follow_system_game_language: false,
+            proxy_mode: pick(&PROXY_MODES, i),
+            proxy_host: Some("127.0.0.1".into()),
+            proxy_port: Some(7890),
             unrecognized: unrecognized.clone(),
             // 不参与序列化：只由 ConfigStore 读入时收下各段不认识的键、落盘时写回，填不进样本。
             carried_over: CarriedOver::default(),
@@ -769,6 +796,23 @@ fn ledger_sample() -> Ledger {
                 update_hold: Some(holds[i % holds.len()].clone()),
             })
             .collect(),
+    }
+}
+
+/// 两份模组默认设置各记一种补法：开着跳过引导时补的语言与引导行；关着跳过引导、往空文件里补语言时，语言前面
+/// 先声明的数据版本。
+fn filled_lines_sample() -> FilledLines {
+    FilledLines {
+        files: BTreeMap::from([
+            (
+                "config/defaultoptions/options.txt".to_owned(),
+                vec!["version:3319".into(), "lang:zh_cn".into()],
+            ),
+            (
+                "config/yosbr/options.txt".to_owned(),
+                vec!["lang:zh_cn".into(), "onboardAccessibility:false".into()],
+            ),
+        ]),
     }
 }
 
@@ -1056,6 +1100,38 @@ async fn history_json_matches_snapshot() {
     assert_matches_snapshot("history.json", "history.json", &read_written(store.path()));
 }
 
+#[tokio::test]
+async fn filled_options_json_matches_snapshot() {
+    let dir = tempfile::tempdir().expect("建临时目录");
+    // 交给启动前补全写记账的同一个函数，按文件把样本里的行当成这次补上的：写法一变，快照跟着变。写函数收的是
+    // 增量，不收整份记账，所以这里穷举解构、不写 `..`：记账一加字段，这里先编译不过，逼人决定新字段怎么经写函数
+    // 落到盘上。
+    let sample = filled_lines_sample();
+    let FilledLines { files } = &sample;
+    let filled: Vec<(&str, Vec<String>)> = files
+        .iter()
+        .map(|(relative, lines)| (relative.as_str(), lines.clone()))
+        .collect();
+    record_filled_lines(dir.path(), &filled)
+        .await
+        .expect("写补行记账");
+    // 按元数据目录下的文件名读回：记账挪了位置或改了名，旧版本就找不到它，这里读不回来同样会挂。
+    let written = read_written(
+        &dir.path()
+            .join(PETALFALL_META_DIR)
+            .join("filled-options.json"),
+    );
+    // 样本本身不经写函数序列化：读回的整份与样本比对，样本里填的字段没写到盘上（或写了读不回来）就挂，不靠快照
+    // 碰巧与旧样本相同。
+    let read: FilledLines = serde_json::from_slice(&written).expect("读回补行记账");
+    assert_eq!(
+        serde_json::to_value(&read).expect("读回的记账能序列化"),
+        serde_json::to_value(&sample).expect("样本能序列化"),
+        "盘上的补行记账与样本对不上：样本里的字段没有全部经写函数落到盘上"
+    );
+    assert_matches_snapshot("filled-options.json", "filled-options.json", &written);
+}
+
 #[test]
 fn persisted_enum_arrays_cover_every_variant() {
     fn check(enum_name: &str, listed: Vec<&str>, declared: Vec<String>) {
@@ -1101,6 +1177,11 @@ fn persisted_enum_arrays_cover_every_variant() {
         "UiLanguage",
         UI_LANGUAGES.map(ui_language_spelling).to_vec(),
         declared_variants::<UiLanguage>(json!("")),
+    );
+    check(
+        "ProxyMode",
+        PROXY_MODES.map(proxy_mode_spelling).to_vec(),
+        declared_variants::<ProxyMode>(json!("")),
     );
     check(
         "AccountType",

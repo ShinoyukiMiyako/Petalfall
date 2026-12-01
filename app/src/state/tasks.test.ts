@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TASK_INTERRUPTED_CODE } from "../copy/flows";
-import type { InstallPhase, Task } from "../domain/types";
+import { INSTALL_PHASES, type InstallPhase, type Task } from "../domain/types";
 import { CORE_EVENT, type TaskRecordDto } from "../ipc/tasks";
 import { APP_NAME } from "../lib/app-info";
 import type { IpcRecorder } from "../test/fake-bridge";
@@ -11,6 +11,7 @@ import {
   applyTaskDownload,
   applyTaskPhase,
   batchRetryable,
+  batchTrack,
   commandGameDir,
   compositeProgress,
   completeCompositeStep,
@@ -18,6 +19,7 @@ import {
   findDuplicate,
   followMove,
   inGameDir,
+  isPhasedTask,
   markDone,
   markRunning,
   modFilesBeingUpdated,
@@ -30,6 +32,7 @@ import {
   retryGameDirReason,
   retryTask,
   sharedSavesKeys,
+  stageProgress,
   startComposite,
   strandedByMove,
   trimHistory,
@@ -320,6 +323,26 @@ describe("下载队列：纯函数", () => {
     expect(c[0].transferredBytes).toBe(2000);
   });
 
+  it("带批次号时按号分批：总量相同的重下一轮是新批次，同号里有效字节退回还是同一批；不带号的快照照旧按总量判", () => {
+    const snap = (batch: number | undefined, finished: number, bytes: number, transferred: number): DownloadSnapshot => ({ batch, total: 3, finished, bytes, totalBytes: 3000, transferred, speed: 5 });
+    let tasks = applyTaskDownload([task("t1", { status: "running" })], "t1#1", snap(4, 1, 1800, 1800));
+    const firstTrack = batchTrack(tasks[0]);
+    expect(firstTrack).toBe("t1#1:3000:3:b4");
+    // 主地址断流：同号里有效字节退回，仍是这一批，进度不退、累计字节跟着退
+    tasks = applyTaskDownload(tasks, "t1#1", snap(4, 3, 0, 2400));
+    expect(tasks[0]).toMatchObject({ progress: 0.6, doneBytes: 0, transferredBytes: 2400, batchId: 4 });
+    expect(batchTrack(tasks[0])).toBe(firstTrack);
+    // 换备用地址重下的一轮：总量一样、传输字节也不比上一轮少，只有号分得开，从这一轮自己的进度与传输字节算起
+    tasks = applyTaskDownload(tasks, "t1#1", snap(5, 0, 2500, 2500));
+    expect(tasks[0]).toMatchObject({ progress: 2500 / 3000, doneBytes: 2500, transferredBytes: 4900, batchId: 5 });
+    expect(batchTrack(tasks[0])).toBe("t1#1:3000:3:b5");
+    // 边界：同样两条快照不带号，第二轮被认成同一批，传输量少算了上一轮的 2400
+    let legacy = applyTaskDownload([task("t1", { status: "running" })], "t1#1", snap(undefined, 3, 0, 2400));
+    legacy = applyTaskDownload(legacy, "t1#1", snap(undefined, 0, 2500, 2500));
+    expect(legacy[0]).toMatchObject({ transferredBytes: 2500, batchId: null });
+    expect(batchTrack(legacy[0])).toBe("t1#1:3000:3");
+  });
+
   it("读回的旧记录没有传输量，不会再运行；运行中却没有是状态层的契约错误", () => {
     const broken = task("t1", { status: "running", transferredBytes: null });
     expect(() => applyTaskDownload([broken], "t1#1", { total: 1, finished: 0, bytes: 1, totalBytes: 2, transferred: 1, speed: 1 })).toThrow("没有传输量");
@@ -367,7 +390,7 @@ describe("下载队列：纯函数", () => {
       expect(seen.every((progress, i) => i === 0 || progress >= seen[i - 1])).toBe(true);
       expect([...tracks]).toEqual(["t1#1:phased"]);
       expect(tasks[0].doneBytes).toBe(174_035_014);
-      expect(tasks[0].phase).toEqual({ plan: VANILLA, index: 3, batch: null });
+      expect(tasks[0].phase).toEqual({ plan: VANILLA, index: 3, batch: null, fraction: 0 });
       expect(markDone(tasks, "t1", 1, T0)[0].progress).toBe(1);
     });
 
@@ -376,27 +399,223 @@ describe("下载队列：纯函数", () => {
       expect(tasks[0].progress).toBeCloseTo(0.05, 10);
       tasks = applyTaskDownload(tasks, "t1#1", snap(40, 40, 50e6, 50e6));
       expect(tasks[0].progress).toBeCloseTo(0.05, 10);
-      expect(tasks[0].phase).toEqual({ plan: VANILLA, index: 1, batch: null });
+      expect(tasks[0].phase).toEqual({ plan: VANILLA, index: 1, batch: null, fraction: 0 });
       expect(tasks[0].doneBytes).toBe(50e6);
       // 边界：一个文件都没有的空批次同样不算
       tasks = applyTaskDownload(tasks, "t1#1", snap(0, 0, 0, 0));
-      expect(tasks[0].phase).toEqual({ plan: VANILLA, index: 1, batch: null });
+      expect(tasks[0].phase).toEqual({ plan: VANILLA, index: 1, batch: null, fraction: 0 });
       tasks = applyTaskPhase(tasks, "t1#1", VANILLA, 2);
       expect(tasks[0].progress).toBeCloseTo(0.4, 10);
     });
 
-    it("步骤往回走、报两遍、越界或中途换表是后端的契约错误；别的尝试、已结束的任务不认", () => {
+    it("步骤往回走、报两遍、越界或改了已走过的步骤是后端的契约错误；别的尝试、已结束的任务不认", () => {
       const at2 = applyTaskPhase([task("t1", { status: "running" })], "t1#1", VANILLA, 2);
       expect(() => applyTaskPhase(at2, "t1#1", VANILLA, 1)).toThrow("已在第 2 步");
       expect(() => applyTaskPhase(at2, "t1#1", VANILLA, 2)).toThrow("已在第 2 步");
+      // 改写过的表同样不能停在原地或往回走
+      expect(() => applyTaskPhase(at2, "t1#1", ["metadata", "libraries", "assets", "java", "verify"], 2)).toThrow("已在第 2 步");
       const fresh = [task("t1", { status: "running" })];
       expect(() => applyTaskPhase(fresh, "t1#1", ["metadata", "libraries"], 2)).toThrow("只有 2 步");
       expect(() => applyTaskPhase(fresh, "t1#1", ["metadata", "libraries"], -1)).toThrow("只有 2 步");
       expect(() => applyTaskPhase(fresh, "t1#1", ["metadata", "libraries"], 0.5)).toThrow("只有 2 步");
-      expect(() => applyTaskPhase(at2, "t1#1", ["metadata", "loader_profile", "libraries", "assets", "natives"], 3)).toThrow("步骤表中途变了");
+      // 改写成只到已走过那几步的表，下一步就越界了
+      expect(() => applyTaskPhase(at2, "t1#1", ["metadata", "libraries", "assets"], 3)).toThrow("只有 3 步");
+      // 已走过的是第 0 到第 2 步：换掉头一步、在中间插一步、换掉当前这一步都不行
+      expect(() => applyTaskPhase(at2, "t1#1", ["loader_profile", "libraries", "assets", "natives"], 3)).toThrow("已走过的步骤变了：metadata,libraries,assets -> loader_profile,libraries,assets");
+      expect(() => applyTaskPhase(at2, "t1#1", ["metadata", "loader_profile", "libraries", "assets", "natives"], 3)).toThrow("已走过的步骤变了");
+      expect(() => applyTaskPhase(at2, "t1#1", ["metadata", "libraries", "java", "natives"], 3)).toThrow("已走过的步骤变了：metadata,libraries,assets -> metadata,libraries,java");
+      expect(at2[0].phase).toEqual({ plan: VANILLA, index: 2, batch: null, fraction: 0 });
+      // 边界：紧接着要进的那一步还没走到，可以换
+      const revised: readonly InstallPhase[] = ["metadata", "libraries", "assets", "java", "verify"];
+      expect(applyTaskPhase(at2, "t1#1", revised, 3)[0].phase).toEqual({ plan: revised, index: 3, batch: null, fraction: 0 });
       expect(applyTaskPhase(at2, "t1#2", VANILLA, 3)).toEqual(at2);
       const done = markDone(at2, "t1", 1, T0);
       expect(applyTaskPhase(done, "t1#1", VANILLA, 3)).toEqual(done);
+    });
+
+    it("导入整合包读完包后改写后面的步骤：已走过的原样不变，接受改写，之后按新表折算", () => {
+      // 平台整合包开工时预排的表，权重 2 / 1 / 1 / 7 / 11 / 1 / 12 / 2，共 37
+      const prelude: readonly InstallPhase[] = ["modpack_download", "modpack_read", "metadata", "libraries", "assets", "natives", "modpack_files", "modpack_overrides"];
+      // 读完包：Fabric、有远程文件、没有覆盖文件、套默认设置，权重 2 / 1 / 1 / 7 / 11 / 1 / 1 / 3 / 12 / 1，共 40
+      const exact: readonly InstallPhase[] = ["modpack_download", "modpack_read", "metadata", "libraries", "assets", "natives", "loader_profile", "loader_libraries", "modpack_files", "template"];
+      let tasks = applyTaskPhase([task("t1", { status: "running" })], "t1#1", prelude, 0);
+      expect(tasks[0].progress).toBe(0);
+      tasks = applyTaskDownload(tasks, "t1#1", snap(1, 0, 0, 80e6));
+      tasks = applyTaskDownload(tasks, "t1#1", snap(1, 1, 80e6, 80e6));
+      expect(tasks[0].progress).toBeCloseTo(2 / 37, 10);
+      tasks = applyTaskPhase(tasks, "t1#1", prelude, 1);
+      const before = tasks[0].progress;
+      expect(before).toBeCloseTo(2 / 37, 10);
+      tasks = applyTaskPhase(tasks, "t1#1", exact, 2);
+      expect(tasks[0].phase).toEqual({ plan: exact, index: 2, batch: null, fraction: 0 });
+      expect(tasks[0].progress).toBeCloseTo(3 / 40, 10);
+      expect(tasks[0].progress).toBeGreaterThan(before);
+      tasks = applyTaskPhase(tasks, "t1#1", exact, 6);
+      expect(tasks[0].progress).toBeCloseTo(23 / 40, 10);
+      // 改写之后，改写进来的步骤也算已走过
+      expect(() => applyTaskPhase(tasks, "t1#1", prelude, 7)).toThrow("已走过的步骤变了");
+    });
+
+    it("改写成更重的表、新起点比已走到的低：整体进度停在原处，等新表追上来", () => {
+      // 改写后的表权重 1 / 7 / 11 / 1 / 4 / 1 / 3 / 6 / 2，共 36
+      const heavier: readonly InstallPhase[] = ["metadata", "libraries", "assets", "natives", "java", "loader_installer", "loader_libraries", "loader_processors", "verify"];
+      let tasks = applyTaskPhase([task("t1", { status: "running" })], "t1#1", VANILLA, 1);
+      tasks = applyTaskDownload(tasks, "t1#1", snap(40, 0, 0, 50e6));
+      tasks = applyTaskDownload(tasks, "t1#1", snap(40, 40, 50e6, 50e6));
+      expect(tasks[0].progress).toBeCloseTo(0.4, 10);
+      // 新表里资源那一步从 8 / 36 起
+      tasks = applyTaskPhase(tasks, "t1#1", heavier, 2);
+      expect(tasks[0].progress).toBeCloseTo(0.4, 10);
+      tasks = applyTaskDownload(tasks, "t1#1", snap(3000, 1500, 62e6, 124e6));
+      expect(tasks[0].phase).toMatchObject({ index: 2, fraction: 0.5 });
+      expect(tasks[0].progress).toBeCloseTo(0.4, 10);
+      tasks = applyTaskDownload(tasks, "t1#1", snap(3000, 3000, 124e6, 124e6));
+      expect(tasks[0].progress).toBeCloseTo(19 / 36, 10);
+    });
+
+    it("恢复存档备份：校验只查条目名、转眼就过，进入解压时整体只走到一成，大头留给解压", () => {
+      // 权重 1 / 8 / 1，共 10
+      const RESTORE: readonly InstallPhase[] = ["restore_verify", "restore_extract", "restore_commit"];
+      let tasks = applyTaskPhase([task("t1", { status: "running" })], "t1#1", RESTORE, 0);
+      expect(tasks[0].progress).toBe(0);
+      tasks = applyTaskPhase(tasks, "t1#1", RESTORE, 1);
+      expect(tasks[0].progress).toBeCloseTo(1 / 10, 10);
+      tasks = applyTaskDownload(tasks, "t1#1", snap(24, 0, 0, 2e9));
+      tasks = applyTaskDownload(tasks, "t1#1", snap(24, 12, 1e9, 2e9));
+      expect(tasks[0].progress).toBeCloseTo((1 + 8 * 0.5) / 10, 10);
+      tasks = applyTaskDownload(tasks, "t1#1", snap(24, 24, 2e9, 2e9));
+      expect(tasks[0].progress).toBeCloseTo(9 / 10, 10);
+      tasks = applyTaskPhase(tasks, "t1#1", RESTORE, 2);
+      expect(tasks[0].progress).toBeCloseTo(9 / 10, 10);
+    });
+
+    describe("阶段进度", () => {
+      it("fraction：进新一步为 0；认下批次后取这条快照的比例，同一批内只进不退；上一步晚到的不算；同一步换了一批取新批次的比例", () => {
+        let tasks = applyTaskPhase([task("t1", { status: "running" })], "t1#1", VANILLA, 0);
+        const fraction = () => {
+          const phase = tasks[0].phase;
+          if (phase === null) throw new Error("任务没有步骤");
+          return phase.fraction;
+        };
+        const download = (...args: Parameters<typeof snap>) => {
+          tasks = applyTaskDownload(tasks, "t1#1", snap(...args));
+          return fraction();
+        };
+        expect(fraction()).toBe(0);
+        // 版本 JSON：没声明大小，按文件数
+        expect(download(1, 0, 0, null)).toBe(0);
+        expect(download(1, 1, 35_014, null)).toBe(1);
+        tasks = applyTaskPhase(tasks, "t1#1", VANILLA, 1);
+        expect(tasks[0].phase).toEqual({ plan: VANILLA, index: 1, batch: null, fraction: 0 });
+        // 上一步晚到的收尾快照
+        expect(download(1, 1, 35_014, null)).toBe(0);
+        expect(tasks[0].phase).toMatchObject({ batch: null });
+        expect(download(40, 16, 20e6, 50e6)).toBeCloseTo(0.4, 10);
+        // 一个文件校验不过、整份退回：还是同一批，不变小
+        expect(download(40, 15, 15e6, 50e6)).toBeCloseTo(0.4, 10);
+        expect(download(40, 30, 40e6, 50e6)).toBeCloseTo(0.8, 10);
+        tasks = applyTaskPhase(tasks, "t1#1", VANILLA, 2);
+        expect(fraction()).toBe(0);
+        expect(download(40, 40, 50e6, 50e6)).toBe(0);
+        expect(download(3000, 2400, 99.2e6, 124e6)).toBeCloseTo(0.8, 10);
+        // 这一步已认下自己的批次之后，上一步的收尾快照才到
+        expect(download(40, 40, 50e6, 50e6)).toBeCloseTo(0.8, 10);
+        const overall = tasks[0].progress;
+        expect(overall).toBeCloseTo(0.84, 10);
+        // 同一步里换了一批：总量不同、没下完，从这一批自己的比例算起，整体进度不退
+        expect(download(10, 1, 0.4e6, 4e6)).toBeCloseTo(0.1, 10);
+        expect(tasks[0].phase).toMatchObject({ batch: { total: 10, totalBytes: 4e6 } });
+        expect(tasks[0].progress).toBeCloseTo(overall, 10);
+        // 边界：换成没声明大小的一批，按文件数
+        expect(download(10, 3, 0, null)).toBeCloseTo(0.3, 10);
+      });
+
+      it("带批次号时：总量相同的重下一轮换了号，从这一轮自己的比例算起、标识也换；不带号时停在首轮的最高点", () => {
+        const MODPACK: readonly InstallPhase[] = ["modpack_read", "modpack_files"];
+        const files = (batch: number | undefined, finished: number, bytes: number): DownloadSnapshot => ({ batch, total: 40, finished, bytes, totalBytes: 80e6, transferred: bytes, speed: 0 });
+        let tasks = applyTaskPhase([task("t1", { status: "running" })], "t1#1", MODPACK, 1);
+        // 上一步晚到的收尾快照：别的号、已下完，不认
+        tasks = applyTaskDownload(tasks, "t1#1", { batch: 3, total: 1, finished: 1, bytes: 5e6, totalBytes: 5e6, transferred: 5e6, speed: 0 });
+        expect(tasks[0].phase).toMatchObject({ batch: null });
+        tasks = applyTaskDownload(tasks, "t1#1", files(7, 10, 48e6));
+        expect(stageProgress(tasks[0])).toEqual({ value: 0.6, track: "t1#1:stage:1:80000000:40:b7" });
+        // 主地址整体失败，下到一半的都退回：同号，不变小
+        tasks = applyTaskDownload(tasks, "t1#1", files(7, 40, 0));
+        expect(stageProgress(tasks[0])).toEqual({ value: 0.6, track: "t1#1:stage:1:80000000:40:b7" });
+        // 换备用地址重下的一轮
+        tasks = applyTaskDownload(tasks, "t1#1", files(8, 4, 8e6));
+        expect(stageProgress(tasks[0])).toEqual({ value: 0.1, track: "t1#1:stage:1:80000000:40:b8" });
+        expect(tasks[0].phase).toMatchObject({ batch: { id: 8, total: 40, totalBytes: 80e6 } });
+
+        // 边界：同样几条快照不带号，重下的一轮被认成同一批
+        let legacy = applyTaskPhase([task("t1", { status: "running" })], "t1#1", MODPACK, 1);
+        for (const [finished, bytes] of [[10, 48e6], [40, 0], [4, 8e6]]) legacy = applyTaskDownload(legacy, "t1#1", files(undefined, finished, bytes));
+        expect(stageProgress(legacy[0])).toEqual({ value: 0.6, track: "t1#1:stage:1:80000000:40" });
+      });
+
+      it("stageProgress：没有步骤时按是否完成；这一步没认下批次时给不出（null）；认下了取 fraction；完成为 1 且标识不变", () => {
+        expect(stageProgress(task("t1"))).toEqual({ value: 0, track: "t1#1:stage" });
+        const running = task("t1", { status: "running" });
+        expect(stageProgress(running)).toEqual({ value: 0, track: "t1#1:stage" });
+        expect(stageProgress(task("t1", { status: "done", progress: 1, finishedAt: T0 }))).toEqual({ value: 1, track: "t1#1:stage" });
+        let tasks = applyTaskPhase([running], "t1#1", VANILLA, 1);
+        expect(stageProgress(tasks[0])).toEqual({ value: null, track: "t1#1:stage:1" });
+        tasks = applyTaskDownload(tasks, "t1#1", snap(40, 10, 12.5e6, 50e6));
+        expect(stageProgress(tasks[0])).toEqual({ value: 0.25, track: "t1#1:stage:1:50000000:40" });
+        expect(stageProgress({ ...tasks[0], attempt: 2 }).track).toBe("t1#2:stage:1:50000000:40");
+        // 换到下一步：上一步的比例不带过来，又回到给不出
+        tasks = applyTaskPhase(tasks, "t1#1", VANILLA, 3);
+        expect(stageProgress(tasks[0])).toEqual({ value: null, track: "t1#1:stage:3" });
+        expect(stageProgress(markDone(tasks, "t1", 1, T0)[0])).toEqual({ value: 1, track: "t1#1:stage:3" });
+        // 通常不下文件的步骤（解压本地库）认下了批次也照常给出比例
+        tasks = applyTaskDownload(tasks, "t1#1", snap(4, 1, 100, null));
+        const measured = stageProgress(tasks[0]);
+        expect(measured).toEqual({ value: 0.25, track: "t1#1:stage:3:count:4" });
+        expect(stageProgress(markDone(tasks, "t1", 1, T0)[0])).toEqual({ value: 1, track: measured.track });
+      });
+
+      it("stageProgress：认下的批次只有一个没声明大小的文件时给不出（按文件数只能是 0）；声明了大小、或不止一个文件就给得出", () => {
+        const entered = applyTaskPhase([task("t1", { status: "running" })], "t1#1", ["metadata", "libraries", "assets", "natives", "java", "loader_installer"], 5);
+        // 加载器安装器：一个文件，没有声明大小，下了多少字节也折不出比例
+        let tasks = applyTaskDownload(entered, "t1#1", snap(1, 0, 3_500_000, null));
+        expect(tasks[0].phase).toMatchObject({ batch: { total: 1, totalBytes: null }, fraction: 0 });
+        expect(stageProgress(tasks[0])).toEqual({ value: null, track: "t1#1:stage:5:count:1" });
+        // 完成时照常换成满格，标识不变
+        expect(stageProgress(markDone(tasks, "t1", 1, T0)[0])).toEqual({ value: 1, track: "t1#1:stage:5:count:1" });
+        // 边界：一个文件但声明了大小，按字节给得出
+        tasks = applyTaskDownload(entered, "t1#1", snap(1, 0, 1_000_000, 4_000_000));
+        expect(stageProgress(tasks[0])).toEqual({ value: 0.25, track: "t1#1:stage:5:4000000:1" });
+        // 边界：没声明大小但有两个文件，按文件数给得出
+        tasks = applyTaskDownload(entered, "t1#1", snap(2, 1, 0, null));
+        expect(stageProgress(tasks[0])).toEqual({ value: 0.5, track: "t1#1:stage:5:count:2" });
+      });
+
+      it("stageProgress：换步即换标识；任何一种步骤没认下批次时都给不出", () => {
+        let tasks = applyTaskPhase([task("t1", { status: "running" })], "t1#1", VANILLA, 0);
+        const tracks = [stageProgress(tasks[0]).track];
+        for (const index of [1, 2, 3]) {
+          tasks = applyTaskPhase(tasks, "t1#1", VANILLA, index);
+          tracks.push(stageProgress(tasks[0]).track);
+        }
+        expect(tracks).toEqual(["t1#1:stage:0", "t1#1:stage:1", "t1#1:stage:2", "t1#1:stage:3"]);
+        for (const key of INSTALL_PHASES) {
+          const at = applyTaskPhase([task("t1", { status: "running" })], "t1#1", [key], 0)[0];
+          expect(stageProgress(at).value, key).toBeNull();
+        }
+      });
+    });
+
+    it("会报步骤的任务：新建、导入整合包、补全与移动实例，导出整合包，恢复存档备份；别的任务不报", () => {
+      const of = (command: string) => task("t1", { spec: { command, args: {} } });
+      expect(["install_version", "install_modpack", "repair_instance", "move_instance", "export_modpack", "restore_world_backup"].map((command) => isPhasedTask(of(command)))).toEqual([true, true, true, true, true, true]);
+      // 备份与导出存档只有打包一段，不分步
+      expect(["install_mod", "install_mods", "install_java", "update_mods", "export_world", "backup_world"].map((command) => isPhasedTask(of(command)))).toEqual([false, false, false, false, false, false]);
+    });
+
+    it("每一种步骤都有正的权重，导入整合包的四步也在内", () => {
+      expect(Object.keys(PHASE_WEIGHT).sort()).toEqual([...INSTALL_PHASES].sort());
+      for (const key of INSTALL_PHASES) expect(PHASE_WEIGHT[key], key).toBeGreaterThan(0);
+      expect(PHASE_WEIGHT).toMatchObject({ modpack_download: 2, modpack_read: 1, modpack_files: 12, modpack_overrides: 2 });
     });
 
     it("随机的批次、现成的批次与晚到快照：整体进度只进不退，每步都落在自己那一段里", () => {
@@ -606,13 +825,13 @@ describe("下载队列：纯函数", () => {
   });
 
   it("重试清掉上一次尝试的开始时刻、累计字节与传输量", () => {
-    const phase = { plan: ["metadata", "libraries"] as const, index: 1, batch: null };
+    const phase = { plan: ["metadata", "libraries"] as const, index: 1, batch: null, fraction: 0 };
     const failed = task("t1", { status: "failed", startedAt: T0 + 5, doneBytes: 4096, transferredBytes: 2048, batchTransferred: 1024, phase, finishedAt: T0 + 9, error: { code: "network_failed", message: "x" } });
     expect(retryTask([failed], "t1")[0]).toMatchObject({ status: "queued", startedAt: null, doneBytes: 0, transferredBytes: 0, batchTransferred: 0, phase: null });
   });
 
   it("开始运行时这一次尝试的进度全部从 0 算起", () => {
-    const phase = { plan: ["metadata", "libraries"] as const, index: 1, batch: { total: 3, totalBytes: 10 } };
+    const phase = { plan: ["metadata", "libraries"] as const, index: 1, batch: { id: null, total: 3, totalBytes: 10 }, fraction: 0.9 };
     const queued = task("t1", { progress: 0.5, bytes: 9, totalBytes: 10, doneBytes: 9, transferredBytes: 9, batchTransferred: 9, phase, speedBps: 9 });
     expect(markRunning([queued], "t1", T0 + 10)[0]).toMatchObject({ status: "running", progress: 0, bytes: 0, totalBytes: null, doneBytes: 0, transferredBytes: 0, batchTransferred: 0, phase: null, speedBps: 0, startedAt: T0 + 10 });
   });
@@ -703,6 +922,37 @@ describe("下载队列：发起时的游戏目录", () => {
     expect(retryBlockedReason(tasks[0], A, new Set(["创造"]))).toBeNull();
     // 目录对不上是切回去之前一直成立的原因，先说它
     expect(retryBlockedReason(backup(B), A, moving)).toBe(`这个任务发起于游戏目录 ${B}，切回去再重试`);
+  });
+
+  it("导入以包里的路径不安全失败：原样再试结果必然相同，重试带原因挡下、批量不收；版本目录被占与网络失败照常；发起于别的目录时也先说这个原因", () => {
+    const imported = (id: string, error: Task["error"], gameDir: string = A) =>
+      task(id, {
+        kind: "modpack",
+        instanceId: "周末包",
+        status: "failed",
+        error,
+        gameDir,
+        spec: { command: "install_modpack", args: { source: { kind: "file", path: "D:/packs/周末包.mrpack" }, name: "周末包", excludedOptional: [] } },
+      });
+    const collision = { code: "modpack_unsafe_path", message: "整合包里的 overrides/周末包.json 落在实例「周末包」自己的版本文件（版本 JSON、主 jar 或 natives 目录）上，换一个实例名再导入" };
+    const tasks = [
+      imported("collision", collision),
+      imported("traversal", { code: "modpack_unsafe_path", message: "整合包里的路径不安全：overrides/../evil.txt" }),
+      imported("occupied", { code: "modpack_base_occupied", message: "游戏目录里已有一个叫「1.20.1」的版本，它装着 Forge，不是这个整合包要用的原版 1.20.1。导入会把它的版本文件换掉，先给它改个名字再导入" }),
+      imported("network", { code: "network_failed", message: "连接超时" }),
+    ];
+    const repeats = "原样重试，结果不会变";
+    expect(tasks.map((t) => retryBlockedReason(t, A, new Set()))).toEqual([repeats, repeats, null, null]);
+    expect(tasks.filter((t) => batchRetryable(t, A, new Set())).map((t) => t.id)).toEqual(["occupied", "network"]);
+    // 读包阶段就定下来的几种同样挡；清单不合法（导出也会报）与包损坏（读盘的暂时故障也会报）照常给重试
+    const byCode = (code: string) => retryBlockedReason(imported(code, { code, message: "后端原文" }), A, new Set());
+    expect(["modpack_manifest_missing", "modpack_unsupported_extension", "modpack_unsupported_compression"].map(byCode)).toEqual([repeats, repeats, repeats]);
+    expect(["modpack_manifest_invalid", "modpack_corrupt", "instance_name_invalid", "download_failed"].map(byCode)).toEqual([null, null, null, null]);
+    // 原样重试必然同样失败的先说它：切回发起的目录、读到当前目录之后也不会变，先说目录的话玩家白切一次
+    expect(retryBlockedReason(imported("elsewhere", collision, B), A, new Set())).toBe(repeats);
+    expect(retryBlockedReason(imported("unknown", collision), null, new Set())).toBe(repeats);
+    // 别的失败照旧先看目录
+    expect(retryBlockedReason(imported("network-elsewhere", { code: "network_failed", message: "连接超时" }, B), A, new Set())).toBe(`这个任务发起于游戏目录 ${B}，切回去再重试`);
   });
 
   it("移动成功后已结束的失败与取消跟着实例记到目标目录：同一实例（不分大小写）、已知发起于源目录的才迁；新建导入、移动、已完成、排队中、别的实例、别的目录与旧记录不动", () => {
@@ -1001,7 +1251,7 @@ describe("下载队列：状态容器", () => {
     await settle();
     const t = store.getState().tasks[0];
     emit(CORE_EVENT, { kind: "phase", task_id: `${t.id}#1`, plan: ["metadata", "libraries", "assets", "natives"], index: 2 });
-    expect(store.getState().tasks[0].phase).toEqual({ plan: ["metadata", "libraries", "assets", "natives"], index: 2, batch: null });
+    expect(store.getState().tasks[0].phase).toEqual({ plan: ["metadata", "libraries", "assets", "natives"], index: 2, batch: null, fraction: 0 });
     expect(store.getState().tasks[0].progress).toBeCloseTo(0.4, 10);
     expect(() => emit(CORE_EVENT, { kind: "phase", task_id: `${t.id}#1`, plan: ["metadata", "libraries", "assets", "bogus"], index: 3 })).toThrow("未知的安装步骤：bogus");
     expect(store.getState().tasks[0].phase).toMatchObject({ index: 2 });

@@ -4,7 +4,7 @@
 import { ACTION_ERROR, lockReason } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { locksOf, type InstanceLocks } from "../../domain/instance-locks";
-import { instanceNameError } from "../../domain/rules";
+import { instanceNameError, repairExit, repairRefusal } from "../../domain/rules";
 import { useRunner } from "../../shell/useRunner";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { busyInstanceId } from "../../state/selectors";
@@ -41,6 +41,8 @@ export interface InstanceOps {
   exportSavesReason: string | undefined;
   /** 此刻不能移到别的游戏目录的原因；能移为 undefined。菜单项与移动弹窗的主按钮共用它。 */
   moveReason: string | undefined;
+  /** 此刻不能补全的原因；能补全为 undefined。头图菜单、概览横幅、设置页与崩溃页的补全入口共用它。 */
+  repairReason: string | undefined;
   /** 更新检查设置此刻改不了的原因：只写卷宗不碰 jar，游戏运行不挡；但要占住实例，安装、补全、改名、删除挡着。能改为 undefined。 */
   updateHoldReason: string | undefined;
   /** 此刻不能改动 Mod 的原因（启停、更新、移除、回滚）：既要换 jar（游戏运行、补全挡着），也要占住实例（改名、删除挡着）。能改动为 undefined。 */
@@ -51,13 +53,26 @@ export interface InstanceOps {
 }
 
 /**
+ * 损坏实例上导出、移动与进入存档被挡住的原因。修得好的照旧说修复后才能做（repairable）；修不好的不承诺修复，说的是 rules 的
+ * repairRefusal 那一句，与补全入口同一份判定，先后顺序不在这里另存一份。整合包没导入完的指向重新导入；版本 JSON 读不出来的文件
+ * 可能完好，后端原因自己就说清了是读不出来，不再冠上「文件不完整」；其余冠上 LOCK_REASON.unrepairable。
+ */
+export function brokenBlockReason(inst: Pick<InstanceSummary, "status" | "incomplete" | "unrepairableReason" | "unrepairableKind" | "renameTo">, repairable: string): string {
+  const refusal = repairRefusal(inst);
+  if (refusal === null) return repairable;
+  const exit = repairExit(inst);
+  if (exit === null) throw new Error(`补全被拒却判不出剩下的出路：${refusal}`);
+  return exit.kind === "reimport" || exit.kind === "rescan" ? refusal : LOCK_REASON.unrepairable(refusal);
+}
+
+/**
  * 导出读的是此刻的文件，与「改动中」同属一类：游戏运行、存档备份、装 Mod 都不挡；安装、补全、改名、删除会挪走或重写目录，挡住。
  * 占位项的目录还没落盘，损坏的实例写不出可用的整合包。
  */
 export function exportReason(inst: InstanceSummary, work: WorkLock | null): string | undefined {
   if (inst.placeholder) return LOCK_REASON.export.placeholder;
   if (work !== null) return LOCK_REASON.export[work];
-  if (inst.status === "broken") return LOCK_REASON.export.broken;
+  if (inst.status === "broken") return brokenBlockReason(inst, LOCK_REASON.export.broken);
   return undefined;
 }
 
@@ -78,7 +93,16 @@ export function moveReason(inst: InstanceSummary, locks: InstanceLocks): string 
   if (inst.placeholder) return LOCK_REASON.move.placeholder;
   const locked = lockReason(locks.move, "move");
   if (locked !== undefined) return locked;
-  return inst.status === "broken" ? LOCK_REASON.move.broken : undefined;
+  return inst.status === "broken" ? brokenBlockReason(inst, LOCK_REASON.move.broken) : undefined;
+}
+
+/**
+ * 补全：修不好的实例后端一律拒绝，不管此刻排不排得上，说法取 rules 的 repairRefusal（整合包半成品说重新导入，其余照后端原文）；
+ * 修得好的才看实例与基底的锁。整合包半成品在头图、概览与设置页先给重新导入，只有崩溃页的补全按钮不分这一支。
+ */
+export function repairReason(inst: InstanceSummary, locks: InstanceLocks): string | undefined {
+  const refusal = repairRefusal(inst);
+  return refusal === null ? lockReason(locks.repair, "repair") : refusal;
 }
 
 export function useInstanceOps(inst: InstanceSummary): InstanceOps {
@@ -151,6 +175,7 @@ export function useInstanceOps(inst: InstanceSummary): InstanceOps {
     exportReason: exportReason(inst, work),
     exportSavesReason: exportSavesReason(inst, busy),
     moveReason: moveReason(inst, locks),
+    repairReason: repairReason(inst, locks),
     updateHoldReason,
     modsReason: modsLock !== undefined ? modsLock : updateHoldReason,
     repair,

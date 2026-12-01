@@ -1,6 +1,7 @@
 // 设置页与启动器更新的文案。产品名一律经 APP_NAME 拼入。
 
 import type { IconName } from "../../art/Icon";
+import type { ProxyServerCheck } from "../../domain/rules";
 import type { CoverStyle } from "../../domain/types";
 import { APP_LICENSE, APP_NAME, APP_NAME_EN, ASSET_LICENSE, COPYRIGHT_HOLDER, FIRST_RELEASE_YEAR } from "../../lib/app-info";
 import type { SettingsSection } from "../../state/route";
@@ -14,7 +15,7 @@ export const saveFailed = (name: string) => `没能保存「${name}」`;
 
 export const SECTION_META: Readonly<Record<SettingsSection, { icon: IconName; hint: string }>> = {
   general: { icon: "sliders", hint: "启动后行为、语言" },
-  download: { icon: "download", hint: "下载源与速度" },
+  download: { icon: "download", hint: "下载源、速度与代理" },
   java: { icon: "java", hint: "运行时与自动选择" },
   game: { icon: "cpu", hint: "内存、隔离与目录" },
   appearance: { icon: "palette", hint: "明暗、强调色、花瓣、动画" },
@@ -37,6 +38,8 @@ export const GENERAL_COPY = {
   launchTitle: "启动",
   launchSubtitle: `按下「启动游戏」之后${APP_NAME}做什么`,
   afterLaunch: "游戏启动后",
+  followSystemGameLanguage: "游戏语言跟随系统语言",
+  followSystemGameLanguageDesc: "启动前给还没设过语言的实例设上 Windows 的显示语言，导入的整合包自带的默认英文也照此换掉；在游戏里选过的语言不动",
   skipAccessibilityOnboarding: "跳过首次无障碍引导",
   skipAccessibilityOnboardingDesc: "实例第一次启动时不显示 Minecraft 的讲述人与无障碍提示；只影响还没启动过游戏的目录，未隔离的实例共用一个目录，需要讲述人时关掉",
   advancedTitle: "高级",
@@ -89,6 +92,9 @@ export const DOWNLOAD_COPY = {
   tasksBusy: (n: number) => `现在有 ${n} 个任务在队列里`,
   tasksIdle: "队列空闲",
   viewTasks: "查看任务",
+  curseforgeTitle: "CurseForge",
+  restricted: "自动下载受限的 CurseForge 文件",
+  restrictedDesc: `有些作者不允许启动器下载自己的文件。打开后，${APP_NAME}按文件编号拼出地址直接下载；下不到的仍由你到 CurseForge 网页手动下载。`,
 } as const;
 
 export const SOURCE_OPTIONS = [
@@ -99,6 +105,45 @@ export const SOURCE_OPTIONS = [
 
 /** 同时下载的文件数：8 到 256，步进 8。 */
 export const CONCURRENCY = { min: 8, max: 256, step: 8, marks: [8, 64, 128, 256] } as const;
+
+export const PROXY_COPY = {
+  title: "代理",
+  subtitle: `下载、登录、资源搜索与${APP_NAME}更新经这里联网，游戏本身联网不受影响`,
+  mode: "代理方式",
+  server: "代理服务器",
+  host: "代理主机",
+  port: "代理端口",
+  hostPlaceholder: "主机，如 127.0.0.1",
+  portPlaceholder: "端口",
+  apply: "应用",
+  serverHint: "填好主机与端口后按「应用」生效",
+} as const;
+
+export const PROXY_MODE_OPTIONS = [
+  {
+    value: "system",
+    label: "跟随系统代理",
+    desc: "按 Windows 的代理设置走，Clash 一类工具开着「系统代理」时用的就是它；设了 HTTPS_PROXY 这类环境变量时以环境变量为准",
+  },
+  { value: "none", label: "不使用代理", desc: "一律直连，不看系统设置与环境变量" },
+  { value: "http", label: "HTTP 代理", desc: "经下面填的 HTTP 代理联网，本机地址（localhost、127.0.0.1）照常直连" },
+  { value: "socks5", label: "SOCKS5 代理", desc: "经下面填的 SOCKS5 代理联网，域名由代理那边解析；本机地址照常直连" },
+] as const;
+
+export const PROXY_HOST_ERROR: Readonly<Record<NonNullable<ProxyServerCheck["hostProblem"]>, string>> = {
+  whitespace: "主机里不能有空格",
+  scheme: "只填主机，不带 http:// 这类前缀",
+  path: "只填主机，不带 /、?、# 和后面的部分",
+  credentials: "不支持带用户名与密码的代理",
+  with_port: "端口填在右边的格子里",
+  malformed: "主机写得不对，IPv6 地址可以带一对方括号",
+  too_long: "主机名太长",
+};
+
+export const PROXY_PORT_ERROR: Readonly<Record<NonNullable<ProxyServerCheck["portProblem"]>, string>> = {
+  not_number: "端口只能是数字",
+  out_of_range: "端口要在 1 到 65535 之间",
+};
 
 // ---------------------------------------------------------------- Java
 
@@ -182,7 +227,7 @@ export const MEMORY_COPY = {
   title: "内存",
   subtitle: (total: string) => `本机共 ${total}，这里是所有实例的默认值`,
   auto: "自动分配",
-  autoDesc: (current: string) => `按每个实例的 Mod 数量、整合包推荐值与视距估算；${current}`,
+  autoDesc: (current: string) => `按每个实例的 Mod 数量与整合包推荐值估算；${current}`,
   currentInstance: (name: string, summary: string) => `当前实例「${name}」：${summary}`,
   noInstance: (recommended: string) => `没有当前实例，按原版估算，建议 ${recommended}`,
   max: "最大内存",
@@ -289,7 +334,8 @@ export const COVER_STYLE_LABEL: Readonly<Record<CoverStyle, string>> = {
 // ---------------------------------------------------------------- 关于
 
 export const ABOUT_COPY = {
-  versionLine: (v: string, license: string) => `版本 ${v} · ${license}`,
+  /** 品牌卡的副标题只写版本号：素材另按素材许可授权，版本号旁只挂程序的协议会被读成整个应用都按它授权；两份许可由「版本信息」卡逐项写。 */
+  versionLine: (v: string) => `版本 ${v}`,
   infoTitle: "版本信息",
   copy: "复制",
   copied: "已复制",

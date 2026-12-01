@@ -5,7 +5,7 @@
 //! [`is_safe_instance_id`]。
 //!
 //! 改名与删除会牵连两类引用：别的实例经 `inheritsFrom` 依赖它（传统布局的加载器版本），这种情况
-//! 直接拒绝；配置里的侧栏固定、当前选中与固定服务器记住的实例由调用方拿到写锁后经
+//! 直接拒绝（启动器自己落下、没人用的依赖版本目录不算，见 `blocking_dependents`）；配置里的侧栏固定、当前选中与固定服务器记住的实例由调用方拿到写锁后经
 //! [`Petalfall::rename_instance_refs`] / [`Petalfall::forget_instance`] 同步再落盘，文件操作本身在快照上做，不占门面锁。
 
 use std::collections::{HashMap, HashSet};
@@ -34,6 +34,7 @@ use crate::data_format::{GameDirCheck, GuardMode, is_missing};
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 use crate::folders::same_path;
+use crate::instance_install::Unrepairable;
 use crate::modfs::try_exists;
 use crate::modpack::{InstanceModpack, read_instance_modpack};
 use crate::workdir::read_version_json;
@@ -87,6 +88,14 @@ pub struct InstanceSummary {
     pub modpack: Readable<Option<InstanceModpack>>,
     /// 最近一次崩溃的时刻（Unix 毫秒）；`Read(None)` 表示没崩溃过。
     pub last_crash_at: Readable<Option<u64>>,
+    /// 补全修不好的判定：只有版本 JSON 用不了（`version` 为 [`InstanceVersion::Broken`]）且补全会被拒绝时才有，
+    /// 其中的原因与补全报的 [`InstanceError::NotRepairable`] 里的 `reason` 逐字相同；修得好的损坏实例为 `None`。
+    /// 版本 JSON 可用的实例不看，一律为 `None`（整合包没导入完这类拒绝从 `incomplete` 就看得出）。
+    ///
+    /// 版本 JSON 读不出来（[`BrokenReason::Unreadable`]）时，除了未完成标记是 modpack 的给重新导入那句，不论标记是不是
+    /// install、有没有安装记录都修不好，原因是「版本 JSON 读不出来：」后接读盘错误连同系统给的原因。这一段是列表
+    /// 扫描那一次读到的，补全时再读一次，系统给的原因可能不同（这一刻被占用、下一刻没有权限），两边只在这里可能差开。
+    pub unrepairable: Option<Unrepairable>,
 }
 
 /// 实例的版本状态。
@@ -131,7 +140,8 @@ pub struct DeletionPreview {
     pub worlds: Vec<WorldEntry>,
     pub size_bytes: u64,
     pub file_count: u64,
-    /// 经 `inheritsFrom` 依赖它的实例；非空时删除会被拒绝。
+    /// 经 `inheritsFrom` 依赖它、要玩家先处理的实例（启动器自己落下、没人用的依赖版本目录不算）；非空时删除
+    /// 会被拒绝。
     pub dependents: Vec<String>,
     /// 这个实例名下存档备份的目录。备份不随实例删除。
     pub backups_dir: PathBuf,
@@ -309,7 +319,7 @@ impl Petalfall {
             worlds,
             size_bytes,
             file_count,
-            dependents: dependents_in(&scan, id),
+            dependents: blocking_dependents(self.game_dir(), &scan, id).await,
             backups_dir: self.instance_backups_dir(id)?,
             backup_count: self.kept_backup_count(id).await?,
         })
@@ -329,10 +339,11 @@ impl Petalfall {
     }
 
     /// 把实例目录交给 `disposer`（生产是系统回收站）。返回目录原先是否存在：不存在时什么都不做，
-    /// 重复删除是幂等的。有别的实例依赖它时报 [`InstanceError::HasDependents`]。
+    /// 重复删除是幂等的。有别的实例依赖它时报 [`InstanceError::HasDependents`]；启动器自己落下、没人用的依赖
+    /// 版本目录不算（`blocking_dependents`）。
     ///
-    /// 只处理文件；配置里的引用由调用方随后经 [`Petalfall::forget_instance`] 清掉。先核对游戏目录的数据格式
-    /// 记号，规则同 [`Petalfall::set_instance_settings`]。
+    /// 只处理文件（依赖版本记录里的这个名字随之去掉，见 [`forget_departed_base_version`]）；配置里的引用由调用方
+    /// 随后经 [`Petalfall::forget_instance`] 清掉。先核对游戏目录的数据格式记号，规则同 [`Petalfall::set_instance_settings`]。
     pub async fn delete_instance_files(
         &self,
         id: &str,
@@ -347,9 +358,10 @@ impl Petalfall {
             Err(source) => return Err(petalfall_base::Error::Io { path: dir, source }.into()),
         }
         let scan = discover_versions(self.game_dir()).await?;
-        ensure_no_dependents(&scan, id)?;
+        ensure_no_dependents(self.game_dir(), &scan, id).await?;
         tracing::info!(id, dir = %dir.display(), "删除实例：移入回收站");
         tokio::task::spawn_blocking(move || disposer.dispose(&dir)).await??;
+        forget_departed_base_version(self.game_dir(), id).await;
         Ok(true)
     }
 
@@ -370,7 +382,7 @@ impl Petalfall {
         pins_changed || was_selected || servers_changed
     }
 
-    /// 实例 `id` 已不在游戏目录 `from_game_dir` 里时，去掉配置在那个目录名下对它的引用：实例移到了别的游戏目录，
+    /// 实例 `id` 已不在游戏目录 `from_game_dir` 里时，去掉配置在那个目录名下对它的引用：实例移到了其他游戏目录，
     /// 或整合包导入没成、半成品已删掉，都是这种情况。`from_game_dir` 是当前目录时同 [`Petalfall::forget_instance`]；
     /// 否则只改 `parked_directories` 里这个目录那条的固定与选中（固定服务器记的是当前目录的实例，不动），改完那条
     /// 固定与选中都空了就整条删掉，同切换目录时收起它们的规则。返回配置是否有变化，有变化时调用方落盘。
@@ -460,8 +472,9 @@ impl Petalfall {
 
     /// 改名：实例目录、版本 JSON（文件名与其中的 `id`）、客户端 jar 与 natives 目录一起改。
     ///
-    /// 新名字按命名规则校验（不分大小写重名，自己除外）；有实例依赖它时拒绝。中途失败时把已经改掉的
-    /// 逐项改回去再报错。只处理文件；配置里的引用由调用方随后经 [`Petalfall::rename_instance_refs`] 同步。
+    /// 新名字按命名规则校验（不分大小写重名，自己除外）；有实例依赖它时拒绝，启动器自己落下、没人用的依赖版本
+    /// 目录不算（`blocking_dependents`）。中途失败时把已经改掉的逐项改回去再报错。只处理文件；配置里的引用由调用方随后经 [`Petalfall::rename_instance_refs`] 同步。
+    /// 改成之后依赖版本记录里的旧名随之去掉（见 [`forget_departed_base_version`]），新名不记：改名后的实例是玩家的。
     /// 先核对游戏目录的数据格式记号，规则同 [`Petalfall::set_instance_settings`]。
     pub async fn rename_instance_files(&self, old: &str, new: &str) -> Result<()> {
         self.guard_game_dir(GuardMode::Use).await?;
@@ -477,12 +490,14 @@ impl Petalfall {
             return Ok(());
         }
         let scan = discover_versions(self.game_dir()).await?;
-        ensure_no_dependents(&scan, old)?;
+        ensure_no_dependents(self.game_dir(), &scan, old).await?;
         let new_dir = self.instance_dir(new)?;
         let (old, new) = (old.to_owned(), new.to_owned());
         tracing::info!(%old, %new, "实例改名");
+        let departed = old.clone();
         tokio::task::spawn_blocking(move || rename_blocking(&old_dir, &new_dir, &old, &new))
             .await??;
+        forget_departed_base_version(self.game_dir(), &departed).await;
         Ok(())
     }
 
@@ -761,8 +776,19 @@ async fn summarize(
         }
     };
 
+    let mut unrepairable = None;
     let version = match entry {
-        Entry::Broken(broken) => InstanceVersion::Broken(broken.reason),
+        Entry::Broken(broken) => {
+            // 这一项只对版本 JSON 用不了的实例给出，所以只在这里多读安装记录：列表是热路径，完好的实例一个文件也
+            // 不多读。读不出的标记当作没有，与补全同一口径。
+            let previous = match &incomplete {
+                Some(Readable::Read(marker)) => Some(marker),
+                Some(Readable::Unreadable(_)) | None => None,
+            };
+            unrepairable =
+                crate::instance_install::unrepairable(game_dir, &id, previous, &broken).await;
+            InstanceVersion::Broken(broken.reason)
+        }
         Entry::Found(version, java_major, quick_play, bases) => {
             let workdir = match &settings {
                 Readable::Read(settings) => {
@@ -803,6 +829,7 @@ async fn summarize(
         dir_error,
         modpack,
         last_crash_at,
+        unrepairable,
     }
 }
 
@@ -983,8 +1010,8 @@ pub(crate) fn inheritance_root(scan: &VersionScan, id: &str) -> String {
 }
 
 impl Petalfall {
-    /// `id` 继承链上除它自己以外的版本 id，由近及远，最后一个是客户端 jar 与 natives 所在的链根。
-    /// 没有 `inheritsFrom` 时为空。
+    /// `id` 继承链上除它自己以外的版本 id，由近及远；链完整时最后一个是客户端 jar 与 natives 所在的链根，
+    /// 链断开时最后一个是断开的那一环（见下文）。没有 `inheritsFrom` 时为空。
     ///
     /// 只读链上各环的版本 JSON，不扫整个 `versions/`：启动、接回游戏、补全与移动在开局就要它，用来在任务
     /// 期间占住这些基底版本。某一环的 JSON 不在或解析不了时停在那一环（它的 id 已经收进结果）：链断在哪、
@@ -993,6 +1020,19 @@ impl Petalfall {
     /// 失败原因换成笼统的错误。读文件本身出错（权限、磁盘）照实报错。`inheritsFrom` 来自盘上的文件，
     /// 指向不能安全拼进路径的 id 时不再往下读。
     pub async fn inheritance_chain(&self, id: &str) -> Result<Vec<String>> {
+        self.chain_of(id, false).await
+    }
+
+    /// 补全开局要占住的基底版本：同 [`inheritance_chain`](Self::inheritance_chain)，只是实例自己的版本 JSON
+    /// 读盘出错时直接报不可补全（[`InstanceError::NotRepairable`]），原因与实例列表给的同一句：整合包没导入完的是
+    /// 重新导入那句，其余是「版本 JSON 读不出来：」后接这一次读盘的错误连同系统给的原因。链读不出就不知道该占哪些
+    /// 基底，不能放行到后面：定补全怎么做时的探测走带缓存的 `probe_version`，文件被占用时仍可能拿到上次解析的
+    /// 结果，补全就会在基底没占住时去写基底目录。链上别的环读盘出错照实报错：基底占不全时同样不能开始补全。
+    pub async fn repair_chain(&self, id: &str) -> Result<Vec<String>> {
+        self.chain_of(id, true).await
+    }
+
+    async fn chain_of(&self, id: &str, refuse_unreadable_self: bool) -> Result<Vec<String>> {
         if !is_safe_instance_id(id) {
             return Err(InstanceError::InvalidId { id: id.to_owned() }.into());
         }
@@ -1008,6 +1048,21 @@ impl Petalfall {
             let json = match read_version_json(&versions_dir, &current).await {
                 Ok(Some(json)) => json,
                 Ok(None) | Err(CoreError::Version(_)) => break,
+                // 判环保证链上不会再出现实例自己的 id：与它相同的只有第一环。
+                Err(err) if refuse_unreadable_self && current == id => {
+                    let detail = error_with_causes(&err);
+                    tracing::warn!(
+                        id,
+                        error = %detail,
+                        "实例自己的版本 JSON 读不出来，补全在占锁这一步就拒绝"
+                    );
+                    return Err(crate::instance_install::unreadable_repair_refusal(
+                        &versions_dir.join(id),
+                        id,
+                        detail,
+                    )
+                    .await);
+                }
                 Err(err) => return Err(err),
             };
             let Some(parent) = json
@@ -1048,7 +1103,7 @@ async fn read_base_record(game_dir: &Path) -> Result<BaseRecord> {
     }
 }
 
-/// 改写记录。读不懂的旧内容作废重记：记录只管显示，不该让导入失败。
+/// 改写记录。读不懂的旧内容作废重记：记录只管哪些目录不当实例列出、不拦着别的版本，不该让导入失败。
 async fn update_base_record(game_dir: &Path, change: impl FnOnce(&mut Vec<String>)) -> Result<()> {
     let _turn = BASE_RECORD_LOCK.lock().await;
     let mut record = match read_base_record(game_dir).await {
@@ -1127,6 +1182,20 @@ pub(crate) async fn forget_base_versions_in(game_dir: &Path, ids: &[String]) -> 
     .await
 }
 
+/// 实例删掉或改了名之后，从 `game_dir` 的依赖版本记录里去掉它原来的名字：这个名字下已经没有目录了，留着的话，
+/// 日后别的启动器装出同名、没有实例痕迹的版本会被当成依赖版本藏起来。文件已经处理完，记录没改成不能让删除或
+/// 改名报失败（调用方随后还要改配置引用），只记日志。
+async fn forget_departed_base_version(game_dir: &Path, id: &str) {
+    if let Err(err) = forget_base_versions_in(game_dir, &[id.to_owned()]).await {
+        let error = error_with_causes(&err);
+        tracing::warn!(
+            id,
+            %error,
+            "依赖版本记录里没能去掉已不在的实例名，日后同名的版本可能被当成依赖版本藏起来"
+        );
+    }
+}
+
 /// 从扫描结果里去掉玩家没建过的依赖版本目录，列出来它们就像凭空多了实例。实例库、安装目标与侧栏固定都经这里取实例。
 ///
 /// 两种目录算这一类：依赖版本记录里的，没人用了也算；继承着别的版本、又被别的实例继承的加载器版本。这里只改这份
@@ -1175,6 +1244,46 @@ pub(crate) async fn hide_base_versions(game_dir: &Path, scan: &mut VersionScan) 
     scan.broken.retain(|broken| !hidden.contains(&broken.id));
 }
 
+/// `versions/<id>` 是不是启动器自己落下、玩家没拿来当实例用的依赖版本目录：记在依赖版本记录里，目录上又没有
+/// 实例痕迹，与 [`hide_base_versions`] 按记录藏起来的是同一类。记录或痕迹读不出来时按不是算：看不清的目录当成
+/// 玩家的。
+pub(crate) async fn is_unclaimed_base_version(game_dir: &Path, id: &str) -> bool {
+    let recorded = match read_base_record(game_dir).await {
+        Ok(record) => record.versions,
+        Err(err) => {
+            let error = error_with_causes(&err);
+            tracing::warn!(id, %error, "依赖版本记录读不出来，这个版本目录按玩家的算");
+            Vec::new()
+        }
+    };
+    is_unclaimed_in(game_dir, &recorded, id).await
+}
+
+/// 同 [`is_unclaimed_base_version`]，依赖版本记录由调用方读好传进来（`recorded`，读不出来时传空）：一次检查要看
+/// 好几个目录时只读一次记录，读不出来也只记一条日志。
+async fn is_unclaimed_in(game_dir: &Path, recorded: &[String], id: &str) -> bool {
+    if !recorded.iter().any(|recorded| recorded == id) {
+        return false;
+    }
+    let dir = petalfall_install::GameLayout::new(game_dir).version_dir(id);
+    match has_instance_traces(&dir).await {
+        Ok(traces) => !traces,
+        Err(err) => {
+            let error = error_with_causes(&err);
+            tracing::warn!(id, %error, "读不出实例痕迹，这个版本目录按玩家的算");
+            false
+        }
+    }
+}
+
+/// 游戏目录里经 `inheritsFrom` 直接继承 `versions/<id>`、要玩家先处理的版本（见 [`blocking_dependents`]），顺序同
+/// [`dependents_in`]。只算版本 JSON 读得懂的：读不出来或读不懂的版本说不清继承着谁，不算。版本目录扫不出来时
+/// 照实报错。
+pub(crate) async fn base_version_dependents(game_dir: &Path, id: &str) -> Result<Vec<String>> {
+    let scan = discover_versions(game_dir).await?;
+    Ok(blocking_dependents(game_dir, &scan, id).await)
+}
+
 /// 版本目录是不是加载器安装器落下的样子：继承着别的版本，目录名里带着加载器的版本号
 /// （`neoforge-21.1.265`、`1.20.1-forge-47.2.0`、`fabric-loader-0.16.10-1.21.1`）。
 fn is_natural_loader_version(version: &DiscoveredVersion) -> bool {
@@ -1216,8 +1325,70 @@ pub(crate) fn dependents_in(scan: &VersionScan, id: &str) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn ensure_no_dependents(scan: &VersionScan, id: &str) -> Result<()> {
+/// 直接继承 `id` 的版本里要玩家先处理的那些。改名、删除、移到其他游戏目录之前按这份名单拦；导入整合包要换掉
+/// 一个版本时，报文点的是这份名单，启动器自己落下的加载器目录重不重装也看它。
+///
+/// 启动器自己落下、没人玩过的依赖版本目录（见 [`is_unclaimed_base_version`]）不算，只要挂在它下面的每一层也都是
+/// 这样的目录（见 [`is_unused_subtree`]）。实例库不列它们（见 [`hide_base_versions`]），玩家找不到、也处理不了，
+/// 算上的话就成了挪不开的拦路项；它们也不托着谁：导入出的实例各有一份版本 JSON 的副本，移动实例带过来的基底
+/// 在那个实例走了之后没人用。它们继承的版本改名、删掉或移走之后悬空着，下次导入用到时原版与加载器都重新装上。
+///
+/// 下面挂着玩家的版本的照算，那个版本要靠它运行。依赖版本记录或实例痕迹读不出来时照算；版本 JSON 读不出来的
+/// 版本说不清继承着谁，同 [`dependents_in`] 不算。
+pub(crate) async fn blocking_dependents(
+    game_dir: &Path,
+    scan: &VersionScan,
+    id: &str,
+) -> Vec<String> {
     let dependents = dependents_in(scan, id);
+    if dependents.is_empty() {
+        return dependents;
+    }
+    // 每个继承者的每一层都要对照记录：在这里读一次，读不出来只记一条，不是每层各读各记。
+    let recorded = match read_base_record(game_dir).await {
+        Ok(record) => record.versions,
+        Err(err) => {
+            let error = error_with_causes(&err);
+            tracing::warn!(id, %error, "依赖版本记录读不出来，继承它的版本都按玩家的算");
+            Vec::new()
+        }
+    };
+    let mut blocking = Vec::new();
+    for dependent in dependents {
+        if !is_unused_subtree(game_dir, scan, &recorded, &dependent).await {
+            blocking.push(dependent);
+        }
+    }
+    blocking
+}
+
+/// `id` 与继承着它的各层是不是都是启动器自己落下、没人玩过的依赖版本目录（`recorded` 是读好的依赖版本记录）。
+/// 继承关系成环时按不是算：环里的版本说不清谁靠谁，当成玩家的。
+async fn is_unused_subtree(
+    game_dir: &Path,
+    scan: &VersionScan,
+    recorded: &[String],
+    id: &str,
+) -> bool {
+    let mut seen = HashSet::new();
+    let mut pending = vec![id.to_owned()];
+    while let Some(current) = pending.pop() {
+        if !seen.insert(current.to_lowercase())
+            || !is_unclaimed_in(game_dir, recorded, &current).await
+        {
+            return false;
+        }
+        pending.extend(dependents_in(scan, &current));
+    }
+    true
+}
+
+pub(crate) async fn ensure_no_dependents(
+    game_dir: &Path,
+    scan: &VersionScan,
+    id: &str,
+) -> Result<()> {
+    let dependents = blocking_dependents(game_dir, scan, id).await;
     if dependents.is_empty() {
         return Ok(());
     }
@@ -1421,7 +1592,7 @@ pub(crate) mod tests {
 
     /// 记下要处理的目录，然后真的删掉（测试里不往用户回收站里塞东西）。
     #[derive(Clone, Default)]
-    struct RecordingDisposer(Arc<Mutex<Vec<PathBuf>>>);
+    pub(crate) struct RecordingDisposer(Arc<Mutex<Vec<PathBuf>>>);
 
     impl Disposer for RecordingDisposer {
         fn dispose(&self, dir: &Path) -> petalfall_instance::Result<()> {
@@ -1888,7 +2059,8 @@ pub(crate) mod tests {
     }
 
     /// 导入 NeoForge 整合包后盘上的样子：原版与加载器版本是这次新落下的，都在记录里。玩家只建了一个实例，列表里
-    /// 就只有这一个；目录留着、名字占着，继承链与依赖检查照常算它们，实例的 Java 与直达方式穿过隐藏的原版算出来。
+    /// 就只有这一个；目录留着、名字占着，继承链照常算它们，实例的 Java 与直达方式穿过隐藏的原版算出来。依赖检查
+    /// 只点玩家处理得了的：继承着原版的加载器版本没人用、实例库里也找不到，不算。
     #[tokio::test]
     async fn recorded_base_versions_stay_out_of_the_list() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1934,7 +2106,7 @@ pub(crate) mod tests {
             ["1.21.1"]
         );
         let preview = petalfall.deletion_preview("1.21.1").await.unwrap();
-        assert_eq!(preview.dependents, [NATURAL_NEOFORGE, "周末整合包"]);
+        assert_eq!(preview.dependents, ["周末整合包"]);
     }
 
     /// 别的启动器的游戏目录里已有同款原版与加载器版本：导入时目录原本就在，不进记录，它们是玩家的，整合包用上它们
@@ -2321,6 +2493,141 @@ pub(crate) mod tests {
         assert!(!base_record_path(&fresh).exists());
     }
 
+    /// 记录里的名字下有个玩过的实例（带实例痕迹，所以列着），写一个这样的实例。
+    fn played_recorded_instance(game: &Path) {
+        let dir = write_version(game, "1.21.1", &vanilla_json("1.21.1"));
+        std::fs::create_dir_all(dir.join(PETALFALL_META_DIR)).unwrap();
+        write_base_record(game, &["1.21.1", NATURAL_NEOFORGE]);
+    }
+
+    /// 删掉记录里那个名字下的实例之后，记录里不再有这个名字，别的照留：日后别的启动器装出同名、没有实例痕迹的版本
+    /// 照常列出，不被当成依赖版本藏起来。
+    #[tokio::test]
+    async fn deleting_an_instance_drops_its_name_from_the_base_record() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        played_recorded_instance(&game);
+        assert_eq!(listed_ids(&petalfall).await, ["1.21.1"]);
+
+        assert!(
+            petalfall
+                .delete_instance_files("1.21.1", RecordingDisposer::default())
+                .await
+                .unwrap()
+        );
+
+        assert_eq!(
+            read_base_record(&game).await.unwrap().versions,
+            [NATURAL_NEOFORGE]
+        );
+        write_version(&game, "1.21.1", &vanilla_json("1.21.1"));
+        assert_eq!(listed_ids(&petalfall).await, ["1.21.1"]);
+    }
+
+    /// 改名之后记录里去掉旧名，新名不记，别的照留：旧名下日后别的启动器装出的版本照常列出，改了名的实例也照常列着。
+    #[tokio::test]
+    async fn renaming_an_instance_drops_its_old_name_from_the_base_record() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        played_recorded_instance(&game);
+
+        petalfall
+            .rename_instance_files("1.21.1", "生存服")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            read_base_record(&game).await.unwrap().versions,
+            [NATURAL_NEOFORGE]
+        );
+        write_version(&game, "1.21.1", &vanilla_json("1.21.1"));
+        let mut listed = listed_ids(&petalfall).await;
+        listed.sort();
+        assert_eq!(listed, ["1.21.1", "生存服"]);
+    }
+
+    /// 收下装上订阅器之后当前线程打出的日志（不带颜色）。
+    #[derive(Clone)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+
+    impl Captured {
+        /// tracing-core 只登记着一个调度器时，日志点头一回被走到就按走到它的那条线程的默认调度器定兴趣并全局缓存：
+        /// 并行的别的用例先走到同一个日志点，会把它缓存成「不启用」。先常驻登记一个级别上限为 OFF 的调度器，兴趣就
+        /// 按所有存活的调度器合起来算。
+        fn new() -> Self {
+            use tracing_subscriber::layer::SubscriberExt as _;
+            static GATE: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+            GATE.get_or_init(|| {
+                tracing::Dispatch::new(
+                    tracing_subscriber::registry()
+                        .with(tracing_subscriber::filter::LevelFilter::OFF),
+                )
+            });
+            Self(Arc::default())
+        }
+
+        /// 在当前线程上装一个把日志写到这里的订阅器，守卫放掉时卸下。
+        fn install(&self) -> tracing::subscriber::DefaultGuard {
+            let writer = self.clone();
+            tracing::subscriber::set_default(
+                tracing_subscriber::fmt()
+                    .with_ansi(false)
+                    .with_max_level(tracing::Level::INFO)
+                    .with_writer(move || writer.clone())
+                    .finish(),
+            )
+        }
+
+        fn lines_with(&self, needle: &str) -> Vec<String> {
+            String::from_utf8(self.0.lock().unwrap().clone())
+                .unwrap()
+                .lines()
+                .filter(|line| line.contains(needle))
+                .map(str::to_owned)
+                .collect()
+        }
+    }
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// 依赖版本记录读不懂时，一次依赖检查不管有几个继承者、几层，只读一次记录、只记一条 warn；继承者都按玩家的算。
+    #[tokio::test]
+    async fn an_unreadable_base_record_is_read_and_warned_once_per_dependency_check() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        write_version(&game, "1.21.1", &vanilla_json("1.21.1"));
+        for id in ["叠加甲", "叠加乙", "叠加丙"] {
+            write_version(&game, id, &fabric_json(id, "1.21.1"));
+        }
+        let meta = game.join(PETALFALL_META_DIR);
+        std::fs::create_dir_all(&meta).unwrap();
+        std::fs::write(meta.join("base-versions.json"), b"{oops").unwrap();
+        let scan = discover_versions(&game).await.unwrap();
+        let captured = Captured::new();
+
+        let mut blocking = {
+            let _guard = captured.install();
+            blocking_dependents(&game, &scan, "1.21.1").await
+        };
+
+        blocking.sort();
+        assert_eq!(blocking, ["叠加丙", "叠加乙", "叠加甲"]);
+        let warned = captured.lines_with("依赖版本记录读不出来");
+        assert_eq!(warned.len(), 1, "{warned:?}");
+    }
+
     /// 记录读不懂时认不出哪些是依赖版本：宁可多列一个，也不把看不清的目录藏起来；继承规则不看记录，列表照常返回。
     #[tokio::test]
     async fn unreadable_base_record_hides_nothing_of_its_own() {
@@ -2523,6 +2830,97 @@ pub(crate) mod tests {
         assert!(parent.exists());
     }
 
+    /// 启动器自己落下、没人玩过、自己也没人继承的依赖版本目录不拦它继承的实例：实例库不列它，玩家处理不了它，
+    /// 也没有实例靠它运行。不在依赖版本记录里、下面还挂着版本、或被当实例玩过的照样拦。
+    #[tokio::test]
+    async fn an_unused_launcher_dropped_dependency_version_does_not_hold_its_base() {
+        const LOADER: &str = "fabric-loader-0.16.10-1.21.1";
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        let base = write_version(&game, "1.21.1", &vanilla_json("1.21.1"));
+        let loader = write_version(&game, LOADER, &fabric_json(LOADER, "1.21.1"));
+        // 删除预览、删除与改名三处口径一致：要么都点出它，要么都不拦。
+        let held_by = || async {
+            let preview = petalfall.deletion_preview("1.21.1").await.unwrap();
+            for refused in [
+                petalfall
+                    .delete_instance_files("1.21.1", RecordingDisposer::default())
+                    .await
+                    .map(|_| ()),
+                petalfall.rename_instance_files("1.21.1", "原版").await,
+            ] {
+                match refused.unwrap_err() {
+                    CoreError::Instance(InstanceError::HasDependents { id, dependents }) => {
+                        assert_eq!(id, "1.21.1");
+                        assert_eq!(dependents, preview.dependents);
+                    }
+                    other => panic!("应报有依赖，实际：{other:?}"),
+                }
+            }
+            assert!(base.is_dir(), "目录不该被动过");
+            preview.dependents
+        };
+
+        // 不在依赖版本记录里：别的启动器装的加载器版本，玩家在实例库里看得见它。
+        assert_eq!(held_by().await, [LOADER]);
+
+        petalfall
+            .record_base_versions(&[LOADER.to_owned()])
+            .await
+            .unwrap();
+        // 记录里有它，可它下面挂着一个版本：那个版本靠它运行。
+        let child = write_version(&game, "叠加", &fabric_json("叠加", LOADER));
+        assert_eq!(held_by().await, [LOADER]);
+        // 挂在它下面的也是启动器落下、没人玩过的（移动实例带过来的多层基底，实例走了之后就是这样）：整串不拦。
+        petalfall
+            .record_base_versions(&["叠加".to_owned()])
+            .await
+            .unwrap();
+        let preview = petalfall.deletion_preview("1.21.1").await.unwrap();
+        assert!(preview.dependents.is_empty(), "{:?}", preview.dependents);
+        std::fs::remove_dir_all(&child).unwrap();
+        // 依赖版本记录读不出来：看不清哪些是启动器落下的，照样拦。
+        let record = game.join(PETALFALL_META_DIR).join("base-versions.json");
+        let recorded = std::fs::read(&record).unwrap();
+        std::fs::write(&record, b"{oops").unwrap();
+        assert_eq!(held_by().await, [LOADER]);
+        std::fs::write(&record, recorded).unwrap();
+        // 记录里有它，可被当实例玩过（有启动器的元数据目录）：按玩家的算。
+        let meta = loader.join(PETALFALL_META_DIR);
+        std::fs::create_dir_all(&meta).unwrap();
+        assert_eq!(held_by().await, [LOADER]);
+        std::fs::remove_dir_all(&meta).unwrap();
+
+        // 记录里有它、没人玩过、也没人继承：不拦。改名之后它留在原处悬空着。
+        assert!(
+            petalfall
+                .deletion_preview("1.21.1")
+                .await
+                .unwrap()
+                .dependents
+                .is_empty()
+        );
+        petalfall
+            .rename_instance_files("1.21.1", "原版")
+            .await
+            .unwrap();
+        assert!(!base.exists());
+        assert!(game.join("versions/原版/原版.json").is_file());
+        assert!(loader.join(format!("{LOADER}.json")).is_file());
+
+        // 删除同理。
+        let base = write_version(&game, "1.21.1", &vanilla_json("1.21.1"));
+        assert!(
+            petalfall
+                .delete_instance_files("1.21.1", RecordingDisposer::default())
+                .await
+                .unwrap()
+        );
+        assert!(!base.exists());
+        assert!(loader.join(format!("{LOADER}.json")).is_file());
+    }
+
     #[tokio::test]
     async fn inheritance_chain_lists_the_bases_up_to_the_root_and_stops_where_the_chain_breaks() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2606,10 +3004,102 @@ pub(crate) mod tests {
             err,
             CoreError::Instance(InstanceError::InvalidId { .. })
         ));
+        assert!(matches!(
+            petalfall.repair_chain("../x").await.unwrap_err(),
+            CoreError::Instance(InstanceError::InvalidId { .. })
+        ));
+
+        // 补全占基底用的链与上面相同：两者只在实例自己的版本 JSON 读盘出错时不同（见下一个用例）。
+        assert_eq!(
+            petalfall.repair_chain("叠层").await.unwrap(),
+            vec!["fabric-1.20.1".to_owned(), "1.20.1".to_owned()]
+        );
+        assert_eq!(
+            petalfall.repair_chain("坏子").await.unwrap(),
+            vec!["坏父".to_owned()]
+        );
     }
 
-    /// 列表的 `bases` 从扫描结果走、不逐个读版本 JSON，补全占基底走的是 `inheritance_chain`：两边要断在同一环，
-    /// 界面提前说的才是补全真会撞上的那个基底。
+    /// 版本 JSON 读盘出错（这里是那个位置上放了个目录）：启动、移动要的链照实报错；补全要的链在读不出来的是
+    /// 实例自己时报不可补全，原因与列表给的同一句（整合包没导入完的是重新导入那句），读不出来的是基底时照样报
+    /// 读盘错误。
+    #[tokio::test]
+    async fn repair_chain_refuses_when_the_instance_own_json_cannot_be_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        let versions = game.join("versions");
+        let own_json = versions.join("读不出").join("读不出.json");
+        std::fs::create_dir_all(&own_json).unwrap();
+        std::fs::create_dir_all(versions.join("导到一半").join("导到一半.json")).unwrap();
+        MarkerStore::for_version_dir(&versions.join("导到一半"))
+            .save(&IncompleteMarker::pending(
+                IncompleteKind::Modpack {
+                    task_id: "mp#1".into(),
+                },
+                1_700_000_000_000,
+            ))
+            .await
+            .unwrap();
+
+        let err = petalfall.inheritance_chain("读不出").await.unwrap_err();
+        assert!(
+            matches!(&err, CoreError::Base(petalfall_base::Error::Io { path, .. }) if *path == own_json),
+            "{err:?}"
+        );
+        let list = petalfall.list_instances().await.unwrap();
+        for (id, reason) in [
+            (
+                "读不出",
+                format!(
+                    "版本 JSON 读不出来：文件 IO 失败: {}：{}",
+                    own_json.display(),
+                    std::fs::read(&own_json).unwrap_err()
+                ),
+            ),
+            (
+                "导到一半",
+                "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入".to_owned(),
+            ),
+        ] {
+            let listed = list.iter().find(|i| i.id == id).unwrap();
+            assert_eq!(
+                listed.unrepairable.as_ref().map(|u| u.reason.as_str()),
+                Some(reason.as_str()),
+                "{id} 在列表上"
+            );
+            match petalfall.repair_chain(id).await {
+                Err(CoreError::Instance(InstanceError::NotRepairable {
+                    id: got,
+                    reason: why,
+                })) => {
+                    assert_eq!((got.as_str(), why), (id, reason), "{id} 补全读链");
+                }
+                other => panic!("{id} 补全读链应报不可补全：{other:?}"),
+            }
+        }
+
+        let base_json = versions.join("坏基底").join("坏基底.json");
+        std::fs::create_dir_all(&base_json).unwrap();
+        write_version(
+            &game,
+            "叠在坏基底上",
+            &fabric_json("叠在坏基底上", "坏基底"),
+        );
+        for chain in [
+            petalfall.inheritance_chain("叠在坏基底上").await,
+            petalfall.repair_chain("叠在坏基底上").await,
+        ] {
+            let err = chain.unwrap_err();
+            assert!(
+                matches!(&err, CoreError::Base(petalfall_base::Error::Io { path, .. }) if *path == base_json),
+                "{err:?}"
+            );
+        }
+    }
+
+    /// 列表的 `bases` 从扫描结果走、不逐个读版本 JSON，启动占基底走的是 `inheritance_chain`、补全走的是
+    /// `repair_chain`（读得出的链与前者相同）：几边要断在同一环，界面提前说的才是任务真会撞上的那个基底。
     #[tokio::test]
     async fn listed_bases_are_the_inheritance_chain_the_locks_are_taken_along() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2662,6 +3152,11 @@ pub(crate) mod tests {
                 bases_of(&list, id),
                 petalfall.inheritance_chain(id).await.unwrap(),
                 "{id}"
+            );
+            assert_eq!(
+                bases_of(&list, id),
+                petalfall.repair_chain(id).await.unwrap(),
+                "{id} 补全"
             );
         }
     }

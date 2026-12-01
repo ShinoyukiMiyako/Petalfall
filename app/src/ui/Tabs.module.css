@@ -138,8 +138,19 @@
   box-shadow: var(--sk-focus);
 }
 
+/*
+ * 选中块是中性的浮起块，与分段控件的选中块同一套取值；强调色只留在选中项的字上。
+ * 标签条是横向滚动容器，会裁掉标签外框以外的绘制：1px 描边画在块内（inset），外扩的描边在上下沿会被裁断
+ */
 .list[data-variant="pill"] .indicator {
   position: absolute;
   inset: 0;
-  background: var(--sk-accent-soft);
+  background: var(--sk-surface);
+  box-shadow: var(--sk-shadow-sm), inset 0 0 0 1px var(--sk-line);
+}
+
+/* 夜樱的 surface 与卡面几乎同色，选中块改用更亮一级的底与更明显的描边 */
+:global([data-sk-mode="night"]) .list[data-variant="pill"] .indicator {
+  background: var(--sk-bg-3);
+  box-shadow: var(--sk-shadow-sm), inset 0 0 0 1px var(--sk-line-2);
 }

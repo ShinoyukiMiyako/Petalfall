@@ -60,6 +60,12 @@ export const UPDATE_COPY = {
     pubkey_mismatch: "这个版本配的更新签名公钥与它所属的发布通道对不上，验不了更新包，所以不检查更新",
   } satisfies Readonly<Record<UpdaterUnsupportedReason, string>>,
   installingCard: "正在启动安装程序…",
+  /** 上次拉起安装程序去更新，这次打开时发现它根本没起来：更新卡上的说明块。拦下它的多半是安全软件，只说可能。 */
+  installerMissed: "安装程序没能启动，可能被安全软件拦截",
+  installerMissedSub: (v: string) => `上次更新到 ${v} 时安装程序没有运行起来，这次没有装上。可以到发布页手动下载安装包再安装。`,
+  manualDownload: "手动下载",
+  manualDownloadFailed: "没能打开发布页",
+  installerMissedFailed: "读不出上次更新的结果",
   // 更新通道：选项块的小标题也是组的读屏名与写入失败通知里的名字
   channelTitle: "更新通道",
   channelDesc: "从选的这条线接收更新。选了更稳的线时，现在的版本先留着，等那条线出了更新的版本再换过去。",
@@ -139,6 +145,10 @@ export const UPDATE_COPY = {
   channelNoteSwitches: (channel: UpdateChannel) => `这一版属于${updateChannelLabel(channel)}，装上以后就换到${updateChannelLabel(channel)}了。`,
   /** 面板里的通道说明行：偏好更快的人收到了更慢的线上更新的版本，装上以后仍按偏好收更新。 */
   channelNoteKeeps: (channel: UpdateChannel, preference: UpdateChannel) => `这一版属于${updateChannelLabel(channel)}，装上以后照常接收${updateChannelLabel(preference)}的更新。`,
+  /** 包被丢弃（签名不符、读不了数据）时替掉 channelNoteSwitches 的那一行：说明块写着不会安装，这一行不能再说「装上以后」。 */
+  channelNoteSwitchesDiscarded: (channel: UpdateChannel) => `这一版属于${updateChannelLabel(channel)}，没有装上，还没换到${updateChannelLabel(channel)}。`,
+  /** 包被丢弃时替掉 channelNoteKeeps 的那一行。 */
+  channelNoteKeepsDiscarded: (channel: UpdateChannel, preference: UpdateChannel) => `这一版属于${updateChannelLabel(channel)}，没有装上，照常接收${updateChannelLabel(preference)}的更新。`,
   /** 打包、备份这类本地任务不能说成下载：与关窗确认同一口径，有下载时取消键才写「继续下载」。 */
   restartConfirm: (tasks: number, downloads: number) => ({
     title: "重启并安装更新？",
@@ -220,11 +230,12 @@ export interface UpdateChannels {
 /**
  * 更新面板里放在安装说明之前的通道说明行：新版本属于包的通道时没有这一行（与只有一条线时一样）；
  * 属于偏好通道时说装上就换过去了；属于别的线（偏好更快的人收到更慢的线上更新的版本）时说装上以后照常按偏好收更新。
+ * discarded 为真（下好的包已丢弃、不会安装）时换成没有装上的说法，仍占原来那一行，正文不多出一行、也不跳。
  */
-export function updateChannelNote({ channel, preference, packageChannel }: UpdateChannels): string | null {
+export function updateChannelNote({ channel, preference, packageChannel }: UpdateChannels, discarded: boolean): string | null {
   if (channel === packageChannel) return null;
-  if (channel === preference) return UPDATE_COPY.channelNoteSwitches(channel);
-  return UPDATE_COPY.channelNoteKeeps(channel, preference);
+  if (channel === preference) return discarded ? UPDATE_COPY.channelNoteSwitchesDiscarded(channel) : UPDATE_COPY.channelNoteSwitches(channel);
+  return discarded ? UPDATE_COPY.channelNoteKeepsDiscarded(channel, preference) : UPDATE_COPY.channelNoteKeeps(channel, preference);
 }
 
 /** 自动检查发现新版本时的通知：每个版本只弹一次，动作打开更新面板。 */

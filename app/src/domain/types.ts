@@ -110,7 +110,7 @@ export interface Session {
 /**
  * world_backup：备份与导出存档（都是打包）；world_restore：用备份恢复存档。两者都不算安装；后端在任务期间把实例记为
  * backing_up，只与 Mod 改动、被当作基底兼容，启动、改名、删除都要等它结束。
- * instance_move：把实例移到另一个游戏目录，后端记为 moving，与一切互斥。
+ * instance_move：把实例移到其他游戏目录，后端记为 moving，与一切互斥。
  */
 export const TASK_KINDS = ["game", "loader", "mod", "modpack", "java", "resourcepack", "shader", "datapack", "repair", "world_backup", "world_restore", "modpack_export", "instance_move"] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
@@ -127,33 +127,54 @@ export interface TaskSpec {
   args: Record<string, unknown>;
 }
 
-/** 新建、补全实例的各步，取值与后端 InstallPhase::key 一一对应。移动实例借用同一套步骤事件，末尾四步只出现在移动的步骤表里。 */
+/**
+ * 分步任务的各步，取值与后端 InstallPhase::key 一一对应。不带前缀的是新建、补全实例的步骤，导入整合包也会走到；
+ * 别的任务借用同一套步骤事件，各自的步骤按前缀分：modpack_ 只出现在导入整合包的步骤表里，move_ 是移动实例，
+ * export_ 是导出整合包，restore_ 是恢复存档备份。
+ */
 export const INSTALL_PHASES = [
   "metadata",
   "loader_profile",
   "libraries",
   "assets",
   "natives",
+  "loader_queue",
   "java",
   "loader_installer",
   "loader_libraries",
   "loader_processors",
   "verify",
   "template",
+  "modpack_download",
+  "modpack_read",
+  "modpack_files",
+  "modpack_overrides",
   "move_dependencies",
   "move_copy",
   "move_verify",
   "move_commit",
+  "export_hash",
+  "export_identify",
+  "export_pack",
+  "export_verify",
+  "restore_verify",
+  "restore_extract",
+  "restore_commit",
 ] as const;
 export type InstallPhase = (typeof INSTALL_PHASES)[number];
 
 export interface TaskPhase {
-  /** 这次尝试的整份步骤表，开工时由后端排定、全程不变。 */
+  /**
+   * 这次尝试的整份步骤表，以最近一条步骤事件带来的为准。已走过的步骤全程不变，还没走到的部分后端可以改写：导入整合包开工时
+   * 还没读到包（平台整合包要先下载），加载器、有没有远程文件与覆盖文件都不知道，只能先预排一份，读完包再换成确切的。
+   */
   plan: readonly InstallPhase[];
   /** 当前一步在 plan 里的下标。 */
   index: number;
-  /** 这一步认下的那批下载；还没认下为 null。上一步晚到的收尾快照不会被认下。 */
-  batch: { total: number; totalBytes: number | null } | null;
+  /** 这一步认下的那批下载；还没认下为 null。上一步晚到的收尾快照不会被认下。id 是后端给的批次号，快照不带号时为 null。 */
+  batch: { id: number | null; total: number; totalBytes: number | null } | null;
+  /** 这一步认下的那批下载完成了多少（0-1），同一批内只进不退（失败的文件退回时有效字节会变少）；还没认下批次时为 0。 */
+  fraction: number;
 }
 
 /**
@@ -187,6 +208,11 @@ export interface Task {
   batchTransferred: number;
   /** 当前这一批的文件数：有文件没声明大小时 totalBytes 是 null，前后两批只能靠它区分，不落盘；组合任务不用它，恒为 0。 */
   batchFiles: number;
+  /**
+   * 当前这一批的批次号（core-event 的 batch），有它就只按它分批，不落盘。快照不带号（mock）或还没收到快照时为 null，
+   * 按总字节与文件数区分；组合任务的批次按项记在进度游标里，恒为 null。
+   */
+  batchId: number | null;
   /** 新建、补全实例这类分步任务当前在哪一步；别的任务或还没报第一步时为 null。不落盘：读回的任务都已结束。 */
   phase: TaskPhase | null;
   speedBps: number;
@@ -211,7 +237,7 @@ export interface Task {
  * 后端实例锁表里一个实例可能被占着做的事（instance_busy 的 detail.activity，实例列表的 activity 同一套取值）。
  * inherited：别的实例正以它为基底（那个实例启动到游戏退出、补全、导入整合包期间），它的启动、删除、改名、补全被拒。
  * backing_up：备份、恢复或导出存档（含游戏退出后的自动备份），只与 Mod 改动、被当作基底兼容。
- * moving：正在移到另一个游戏目录，与一切互斥。
+ * moving：正在移到其他游戏目录，与一切互斥。
  */
 export const BUSY_ACTIVITIES = ["installing", "repairing", "renaming", "deleting", "launching", "running", "modifying", "inherited", "backing_up", "moving"] as const;
 export type BusyActivity = (typeof BUSY_ACTIVITIES)[number];

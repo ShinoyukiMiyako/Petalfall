@@ -2,7 +2,7 @@
 // 跨页面共用的文案（启动、崩溃类别、确认框、通知）取自 copy/flows，这里只放本页私有的部分。
 // 插值一律经 domain/format 格式化；产品名取自 app-info。
 
-import { cluePointer, CRASH_SOURCE_LABEL, LOADER_NAME, RELEASE_CHANNEL_LABEL, SETTINGS_SECTION_LABEL } from "../../copy/flows";
+import { cluePointer, CRASH_SOURCE_LABEL, LAUNCH_COPY, LOADER_NAME, RELEASE_CHANNEL_LABEL, SETTINGS_SECTION_LABEL } from "../../copy/flows";
 import { formatBytes, formatMemory, formatPlaytime, formatRelative } from "../../domain/format";
 import type { LoaderKind } from "../../domain/types";
 import { APP_NAME } from "../../lib/app-info";
@@ -30,6 +30,8 @@ export const HERO_COPY = {
   renamed: (name: string) => `已重命名为「${name}」`,
   versionUnknown: "版本未知",
   broken: "文件不完整",
+  /** 补全修不好是因为版本 JSON 读不出来（被占用、没有权限）：文件可能完好，标签不说文件不完整。 */
+  brokenUnreadable: "版本 JSON 读不出来",
   installing: (pct: string) => `安装中 ${pct}`,
   installingQueued: "等待安装",
   /** 后端报告实例在备份、恢复或导出存档（游戏退出后的自动备份也算）。 */
@@ -97,6 +99,11 @@ export const LOCK_REASON = {
     placeholder: "新建的实例还没装好，装完后才能移动",
     broken: "实例文件不完整，修复后才能移动",
   },
+  /**
+   * 后端说补全修不好的损坏实例：导出、移动与进入存档的 broken 那句都承诺修复后就能做，对它兑现不了，改为写明后端给的原因。
+   * 原因原样接在末尾，它可能已带句末标点或跟着一句提示，不改写也不补句号。版本 JSON 读不出来的不用它：文件可能完好，直接用后端原因。
+   */
+  unrepairable: (reason: string) => `实例文件不完整，补全修不好：${reason}`,
 } as const;
 
 // ---------------------------------------------------------------- 移到其他游戏目录
@@ -195,6 +202,13 @@ export const EXPORT_COPY = {
 
 export const OVERVIEW_COPY = {
   brokenTitle: "实例文件不完整，暂时无法启动",
+  /** 后端说补全修不好：修复也起不来，不说暂时。 */
+  unrepairableTitle: "实例文件不完整，补全修不好",
+  /**
+   * 版本 JSON 读不出来（被占用、没有权限）：文件可能完好，放开占用或修好权限后重新扫描就读得出来（带着未完成标记的再修复一次），
+   * 所以说暂时，也不说文件不完整。
+   */
+  unreadableTitle: "版本 JSON 读不出来，暂时无法启动",
   repair: "修复实例",
   repairStarted: (name: string) => `开始补全「${name}」`,
   repairStartedBody: "进度见下载任务",
@@ -242,10 +256,13 @@ export const OVERVIEW_COPY = {
   openSaves: "打开存档文件夹",
   openWorld: (name: string) => `打开「${name}」所在文件夹`,
   enterWorld: (name: string) => `进入「${name}」`,
-  /** 「进入」不能点的原因，键与 enterWorldBlock 的结论一一对应；被当作基底的结论带着使用者，走 INSTANCE_IN_USE_COPY.launch。 */
+  /**
+   * 「进入」不能点的原因，键与 enterWorldBlock 的结论一一对应；被当作基底的结论带着使用者，走 INSTANCE_IN_USE_COPY.launch。
+   * broken 只给修得好的实例：整合包没导入完、补全修不好的经 ops 的 brokenBlockReason 换成各自的说法。
+   */
   enterWorldBlocked: {
-    installing: "实例还在安装",
-    broken: "实例需要先修复",
+    installing: LAUNCH_COPY.stillInstalling,
+    broken: LAUNCH_COPY.needsRepair,
     unknownVersion: "这个实例的版本信息不完整",
     legacy: "1.20 之前的版本不能直接进入存档",
     moving: "实例正在移到其他游戏目录，完成后才能启动",

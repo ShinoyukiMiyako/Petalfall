@@ -7,6 +7,7 @@ import { useState } from "react";
 import { INTERFACE_COPY, LANGUAGE_OPTIONS } from "../../../copy/settings";
 import type { Settings } from "../../../domain/adapt";
 import { autoBackupOutcome } from "../../../domain/rules";
+import { textLanguage } from "../../../domain/ui-language";
 import { springs } from "../../../lib/motion";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
@@ -39,6 +40,7 @@ function loaded(state: LauncherState): Settings {
 const selectAfterLaunch = (state: LauncherState): AfterLaunch => loaded(state).afterLaunch;
 const selectAutoBackup = (state: LauncherState): boolean => loaded(state).worldBackup.auto;
 const selectSkipAccessibilityOnboarding = (state: LauncherState): boolean => loaded(state).skipAccessibilityOnboarding;
+const selectFollowSystemGameLanguage = (state: LauncherState): boolean => loaded(state).followSystemGameLanguage;
 const selectLanguage = (state: LauncherState): Language => loaded(state).language;
 const selectHasClientId = (state: LauncherState): boolean => loaded(state).hasClientId;
 
@@ -81,6 +83,17 @@ function AfterLaunchRow() {
   );
 }
 
+function FollowSystemGameLanguageRow() {
+  const follow = useLauncherSelector(selectFollowSystemGameLanguage);
+  const actions = useLauncherActions();
+  const write = useSettingWrite(follow, GENERAL_COPY.followSystemGameLanguage, (followSystemGameLanguage: boolean) => actions.updateSettings({ followSystemGameLanguage }));
+  return (
+    <SettingRow title={GENERAL_COPY.followSystemGameLanguage} description={GENERAL_COPY.followSystemGameLanguageDesc}>
+      <Toggle checked={write.value} onChange={write.set} ariaLabel={GENERAL_COPY.followSystemGameLanguage} />
+    </SettingRow>
+  );
+}
+
 function SkipAccessibilityOnboardingRow() {
   const skip = useLauncherSelector(selectSkipAccessibilityOnboarding);
   const actions = useLauncherActions();
@@ -98,22 +111,58 @@ function languageOption(value: Language) {
   return option;
 }
 
-function LanguageRow() {
+/** 语言下拉里的一项。 */
+export interface LanguageChoice {
+  value: Language;
+  label: string;
+  hint: string;
+}
+
+/**
+ * 下拉里只给有译文的语言。English 还没有译文，选了以后界面照旧是中文、<html lang> 也还是 zh-CN，给出来只像是切换坏了，
+ * 所以先藏起来；译文落地、加进 domain/ui-language 的 TRANSLATED 之后它自己回到下拉里。
+ */
+const SHOWN_LANGUAGES: readonly LanguageChoice[] = LANGUAGE_OPTIONS.filter((o) => textLanguage(o.value) === o.value).map((o) => ({ value: o.value, label: o.label, hint: o.hint }));
+
+/** 只剩一种语言时下拉点开也换不了，摆出来只是一行没用的控件；「界面」卡里只有这一行，整张卡一起不渲染。 */
+const offersLanguageChoice = (languages: readonly LanguageChoice[]): boolean => languages.length > 1;
+
+/** 「界面」卡这次画不画；载入门的骨架照它决定画不画这张卡，换上内容时整列不变高变矮。 */
+export const INTERFACE_CARD_SHOWN = offersLanguageChoice(SHOWN_LANGUAGES);
+
+function LanguageRow({ languages }: { languages: readonly LanguageChoice[] }) {
   const language = useLauncherSelector(selectLanguage);
   const actions = useLauncherActions();
   const write = useSettingWrite(language, INTERFACE_COPY.language, (next: Language) => actions.updateSettings({ language: next }));
-  // 每个选项的说明用它自己的语言写：English 那句标 en-US，读屏按英文念
+  // 早先的版本里选过 English 的配置存着 en-US：下拉里没有它，按界面实际所用的语言显示，不然 Select 找不到当前值。
+  // 存的值不替用户改写，译文落地后他选过的语言照常生效
+  const shown = textLanguage(write.value);
+  // 每个选项的说明用它自己的语言写，标上那门语言，读屏按它念
   return (
-    <SettingRow title={INTERFACE_COPY.language} description={<span lang={write.value}>{languageOption(write.value).desc}</span>}>
+    <SettingRow title={INTERFACE_COPY.language} description={<span lang={shown}>{languageOption(shown).desc}</span>}>
       <Select<Language>
         className={s.select}
         size="sm"
         ariaLabel={INTERFACE_COPY.language}
-        value={write.value}
+        value={shown}
         onChange={write.set}
-        options={LANGUAGE_OPTIONS.map((o) => ({ value: o.value, label: o.label, hint: o.hint }))}
+        options={languages}
       />
     </SettingRow>
+  );
+}
+
+/**
+ * 「界面」卡：可选的语言有两种及以上时才渲染，补上译文后它自己回来。
+ * 可选的语言从外面传入、不在卡里过滤：卡回来时的样子不必等真有第二种译文才验得到。
+ */
+export function InterfaceCard({ languages }: { languages: readonly LanguageChoice[] }) {
+  if (!offersLanguageChoice(languages)) return null;
+  return (
+    <Card>
+      <CardHeader title={INTERFACE_COPY.title} icon="sliders" />
+      <LanguageRow languages={languages} />
+    </Card>
   );
 }
 
@@ -213,13 +262,11 @@ export function GeneralSection() {
         {/* 「游戏启动后」的说明随选项换行、提醒行出没时，下面一行滑过去 */}
         <RowFlow>
           <AfterLaunchRow />
+          <FollowSystemGameLanguageRow />
           <SkipAccessibilityOnboardingRow />
         </RowFlow>
       </Card>
-      <Card>
-        <CardHeader title={INTERFACE_COPY.title} icon="sliders" />
-        <LanguageRow />
-      </Card>
+      <InterfaceCard languages={SHOWN_LANGUAGES} />
       <Card>
         <CardHeader title={GENERAL_COPY.advancedTitle} icon="key" />
         <ClientIdRow />

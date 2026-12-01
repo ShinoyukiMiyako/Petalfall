@@ -15,17 +15,23 @@
 //! 安装链路。
 
 use std::collections::HashMap;
+use std::path::Path;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use petalfall_base::error_with_causes;
+use petalfall_install::forge::ForgeTurn;
+use petalfall_install::instance::place_json_for_processors;
 use petalfall_install::{
-    ForgeInstaller, LoaderFlavor, LoaderInstaller, VanillaInstaller, ensure_complete,
-    forge_installer_url, merge_for_instance, neoforge_installer_url, write_instance_json,
+    LoaderFlavor, LoaderInstaller, VanillaInstaller, ensure_complete, forge_installer_url,
+    merge_for_instance, neoforge_installer_url, write_instance_json,
 };
 use petalfall_instance::{
-    DiscoveredVersion, IncompleteKind, IncompleteMarker, IncompleteOutcome, InstallRecordStore,
-    InstallSpec, MarkerError, MarkerStore, NameViolation, PETALFALL_META_DIR, VersionProbe,
-    discover_versions, probe_version,
+    BrokenReason, BrokenVersion, DiscoveredVersion, IncompleteKind, IncompleteMarker,
+    IncompleteOutcome, InstallRecordStore, InstallSpec, MarkerError, MarkerStore, NameViolation,
+    PETALFALL_META_DIR, VersionProbe, check_instance_name, discover_versions, list_version_dirs,
+    probe_version,
 };
 use petalfall_version::{LoaderInfo, LoaderKind, VersionJson, identify_mc_version, resolve};
 
@@ -67,16 +73,25 @@ impl InstanceRequest {
 
     /// 从未完成标记里的安装内容还原；标记里的加载器键不认识时报不可补全。
     pub fn from_spec(id: &str, spec: &InstallSpec) -> Result<Self> {
-        let loader =
-            match spec.loader.as_deref() {
-                None => None,
-                Some(key) => Some(LoaderChoice::from_key(key).ok_or_else(|| {
-                    InstanceError::NotRepairable {
-                        id: id.to_owned(),
-                        reason: format!("未完成标记里记的加载器 {key} 不认识"),
-                    }
-                })?),
-            };
+        Self::recognize(spec, SpecSource::Marker).map_err(|reason| {
+            InstanceError::NotRepairable {
+                id: id.to_owned(),
+                reason,
+            }
+            .into()
+        })
+    }
+
+    /// 同 [`from_spec`](Self::from_spec)，加载器键不认识时只交回原因：补全定方案时要把它连同种类一起交给实例列表。
+    /// `source` 是 `spec` 读自哪份文件，原因里照实点出它。
+    fn recognize(spec: &InstallSpec, source: SpecSource) -> std::result::Result<Self, String> {
+        let loader = match spec.loader.as_deref() {
+            None => None,
+            Some(key) => Some(
+                LoaderChoice::from_key(key)
+                    .ok_or_else(|| format!("{}里记的加载器 {key} 不认识", source.file_name()))?,
+            ),
+        };
         Ok(Self {
             mc_version: spec.mc_version.clone(),
             loader,
@@ -107,6 +122,24 @@ impl InstanceRequest {
             })?;
         }
         Ok(())
+    }
+}
+
+/// 记着当初安装内容的那份文件。两份都在实例的元数据目录里，加载器认不出来时原因里点出是哪一份，玩家才找得到。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpecSource {
+    /// 未完成标记：安装没有走完时留着。
+    Marker,
+    /// 安装记录：实例装好时留下。
+    Record,
+}
+
+impl SpecSource {
+    fn file_name(self) -> &'static str {
+        match self {
+            SpecSource::Marker => "未完成标记",
+            SpecSource::Record => "安装记录",
+        }
     }
 }
 
@@ -263,8 +296,8 @@ impl Petalfall {
             .download_version_json(&entry, &staged)
             .await?;
 
-        let (merged, loader) = match request.loader {
-            None => (merge_for_instance(id, &vanilla, None)?, None),
+        let (merged, loader, placed) = match request.loader {
+            None => (merge_for_instance(id, &vanilla, None)?, None, None),
             Some(choice @ (LoaderChoice::Fabric | LoaderChoice::Quilt)) => {
                 let (flavor, base) = match choice {
                     LoaderChoice::Fabric => (LoaderFlavor::Fabric, self.fabric_base()),
@@ -283,6 +316,7 @@ impl Petalfall {
                 (
                     merge_for_instance(id, &vanilla, Some(&profile))?,
                     Some(InstalledLoader { choice, version }),
+                    None,
                 )
             }
             Some(choice) => {
@@ -292,13 +326,16 @@ impl Petalfall {
                     .expect("validate 已保证 Forge / NeoForge 带版本号");
                 // 处理器要读实例目录里的客户端 jar 与原版库，先把原版补齐。
                 emit(events, CoreEvent::stage(format!("补全原版 {mc} 的文件")));
-                ensure_complete(cx, &merge_for_instance(id, &vanilla, None)?, id).await?;
+                let base = merge_for_instance(id, &vanilla, None)?;
+                ensure_complete(cx, &base, id).await?;
                 let major = vanilla
                     .java_version
                     .as_ref()
                     .map_or(LEGACY_JAVA_MAJOR, |java| java.major_version);
+                // 同一时刻只装一个 Forge / NeoForge：先排到队再准备 Java，排队的时间报成单独一步，不算在 Java 上
+                let turn = ForgeTurn::acquire(&cx).await?;
                 announcer.enter(InstallPhase::Java);
-                let (_, java) = self.resolve_java(major, events).await?;
+                let (found, java) = self.resolve_java(major, events).await?;
                 let url = match choice {
                     LoaderChoice::Forge => forge_installer_url(mc, &version),
                     _ => neoforge_installer_url(&version),
@@ -310,10 +347,17 @@ impl Petalfall {
                         choice.display_name()
                     )),
                 );
+                // 有的老安装器处理器要从客户端 jar 旁边的版本 JSON 里读原版的库清单，实例自己的那份要到装完才合并
+                // 落盘，在的话也给不了处理器：先换成原版的。守卫活到下面写好合并结果才放下，中途失败、任务被丢弃
+                // 或 panic 都会还原。进程被硬杀时留下原版那份，未完成标记里记着这次要装的内容（新建由
+                // create_instance_dir、重装由 begin_repair / begin_loader_reinstall 在这之前写下），补全照它重装。
+                let placed = place_json_for_processors(&layout, &base)?;
                 // 处理器不看下载池的令牌，取消看的是上下文上挂的那个（make_context 已挂上）：
                 // 取消时正在跑的处理器要被结束，不能等宽限期满被丢下。
-                let (embedded, summary) = ForgeInstaller::new(cx, java)
-                    .with_sources(self.source_plan(self.config().download_source))
+                let java_major = found.first().map(|picked| picked.version.major);
+                let (embedded, summary) = self
+                    .forge_installer(cx, major, java, java_major, events)
+                    .with_turn(turn)
                     .install_for_instance(&url, id)
                     .await?;
                 emit(
@@ -328,11 +372,16 @@ impl Petalfall {
                 (
                     merge_for_instance(id, &vanilla, Some(&embedded))?,
                     Some(InstalledLoader { choice, version }),
+                    Some(placed),
                 )
             }
         };
 
         write_instance_json(&layout, &merged).await?;
+        if let Some(placed) = placed {
+            // 合并结果已经盖掉了给处理器换上的那份。
+            placed.keep();
+        }
         // 记实际装上的版本：Fabric / Quilt 没指定版本时装的是当时的推荐版，日后修复时推荐版可能已经变了。
         // 默认设置不记：重装时实例里已经有玩家自己的设置。
         InstallRecordStore::for_version_dir(&dir)
@@ -372,6 +421,8 @@ impl Petalfall {
         } else {
             None
         };
+        // 报乱了步骤的安装照失败处理：调用方据此把未完成标记记成失败，下次补全照标记重装。
+        announcer.check()?;
         emit(
             events,
             CoreEvent::stage(format!(
@@ -436,7 +487,12 @@ impl Petalfall {
 
     /// 定补全方案并写下新的未完成标记，返回方案与标记。
     ///
-    /// 标记文件损坏时当作没有标记：版本 JSON 可用就照它补全，不可用时照安装记录重装，连记录也没有才报不可补全。
+    /// 标记文件读不出来（写坏了、这一版不认识的格式、读盘出错）时不照它定方案：版本 JSON 缺失或损坏时照安装记录重装，
+    /// 连记录也没有才报不可补全；版本 JSON 可用就照它补全，只有版本 JSON 里一个加载器都探不出、安装记录里却记着加载器
+    /// 时照记录重装：重装 Forge、NeoForge 途中被打断时盘上是只合并了原版的那份，照它补全会把实例补成原版；版本 JSON
+    /// 里探得出加载器的不是那种现场，照旧按它补全。
+    /// 版本 JSON 读不出来（被占用、没有权限、那个位置是个目录）时，除了整合包没导入完的照旧报重新导入，不论标记与
+    /// 安装记录都报不可补全，标记不动。
     ///
     /// 动手之前先以「使用」方式核对当前游戏目录的数据格式记号：目录被更新的落樱用过、记号读不懂时报错，标记不动。
     /// 任务中心重试补全不经列实例，不能指望调用方已经核对过。
@@ -463,63 +519,20 @@ impl Petalfall {
     ) -> Result<(RepairPlan, IncompleteMarker)> {
         let dir = self.existing_instance_dir(id).await?;
         let store = MarkerStore::for_version_dir(&dir);
-        let previous = match store.load().await {
-            Ok(previous) => previous,
+        let loaded = store.load().await;
+        let previous = match &loaded {
+            Ok(Some(marker)) => PreviousMarker::Found(marker),
+            Ok(None) => PreviousMarker::Absent,
             Err(err) => {
-                tracing::warn!(id, error = %err, "未完成标记损坏，按现有版本 JSON 补全并覆盖标记");
-                None
+                tracing::warn!(
+                    id,
+                    error = %err,
+                    "未完成标记读不出来，按版本 JSON 与安装记录定方案，定下后覆盖它"
+                );
+                PreviousMarker::Unreadable
             }
         };
-        // 上次补全已经查实加载器自带的库只能重装补回：再照版本 JSON 补一遍只会原样失败，实例库、启动胶囊
-        // 与任务重试的入口都带不上「重装」这个意思，所以由看标记定方案的这一步替它们换掉。装不回的照旧补全：
-        // 玩家可能已经把文件放回去了，这是清掉标记的唯一办法；没放回去时照样报缺失。
-        let stuck = previous.as_ref().is_some_and(lost_loader_library);
-        let plan = match previous.map(|marker| marker.kind) {
-            Some(IncompleteKind::Install { spec }) => {
-                RepairPlan::Reinstall(InstanceRequest::from_spec(id, &spec)?)
-            }
-            // 导入写版本 JSON 在前、下载 Mod 与解出覆盖文件在后，中断时版本 JSON 往往已经可用；
-            // 照它补全只会补齐库文件，再把标记清掉，缺的 Mod 与配置却补不回来，实例就被当成了完好的。
-            Some(IncompleteKind::Modpack { .. }) => {
-                return Err(InstanceError::NotRepairable {
-                    id: id.to_owned(),
-                    reason: "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入"
-                        .to_owned(),
-                }
-                .into());
-            }
-            Some(IncompleteKind::Repair) | None => {
-                match probe_version(self.game_dir(), id).await? {
-                    VersionProbe::Found(version)
-                        if reinstall_loader
-                            || (stuck && reinstallable_loader(&version.loaders).is_ok()) =>
-                    {
-                        RepairPlan::Reinstall(self.loader_reinstall_request(&version).await?)
-                    }
-                    VersionProbe::Found(_) => RepairPlan::Complete,
-                    VersionProbe::Broken(broken) => {
-                        let record = match InstallRecordStore::for_version_dir(&dir).load().await {
-                            Ok(record) => record,
-                            Err(err) => {
-                                tracing::warn!(id, error = %err, "安装记录损坏，当作没有记录");
-                                None
-                            }
-                        };
-                        let Some(spec) = record else {
-                            return Err(InstanceError::NotRepairable {
-                                id: id.to_owned(),
-                                reason: format!(
-                                    "{}，也没有记下当初装的是什么",
-                                    broken_reason_text(&broken.reason)
-                                ),
-                            }
-                            .into());
-                        };
-                        RepairPlan::Reinstall(InstanceRequest::from_spec(id, &spec)?)
-                    }
-                }
-            }
-        };
+        let plan = decide_repair(self.game_dir(), id, previous, reinstall_loader).await?;
         let kind = match &plan {
             RepairPlan::Reinstall(request) => IncompleteKind::Install {
                 spec: request.spec(),
@@ -530,45 +543,6 @@ impl Petalfall {
         store.save(&marker).await?;
         tracing::info!(id, plan = ?plan, "开始补全实例");
         Ok((plan, marker))
-    }
-
-    /// 从现有版本 JSON 还原「把加载器原样装回」要的内容。在写标记之前调：定不出来的实例不留下一份照猜测写的
-    /// 安装标记，版本号不安全的也在这里拒掉。
-    async fn loader_reinstall_request(
-        &self,
-        version: &DiscoveredVersion,
-    ) -> Result<InstanceRequest> {
-        let id = version.id.as_str();
-        let refuse = |reason: String| -> CoreError {
-            InstanceError::NotRepairable {
-                id: id.to_owned(),
-                reason,
-            }
-            .into()
-        };
-        let (loader, loader_version) = reinstallable_loader(&version.loaders).map_err(refuse)?;
-        // 看继承链根而不是 inheritsFrom：加载器版本可能叠在另一个加载器版本上，改过名的原版基底 id 是玩家起的
-        // 名字，版本号只在 clientVersion 里。基底已经不在时只剩 inheritsFrom 写的那个 id 可用。
-        let scan = discover_versions(self.game_dir()).await?;
-        let root = inheritance_root(&scan, id);
-        let base = scan
-            .versions
-            .iter()
-            .find(|v| v.id == root)
-            .map_or(&version.json, |v| &v.json);
-        let mc = identify_mc_version(base);
-        let mc_version = mc
-            .value
-            .filter(|_| mc.reliable)
-            .ok_or_else(|| refuse("读不出游戏版本号，无法原样装回".to_owned()))?;
-        let request = InstanceRequest {
-            mc_version,
-            loader: Some(loader),
-            loader_version: Some(loader_version),
-            use_template: false,
-        };
-        request.validate()?;
-        Ok(request)
     }
 
     /// 按方案补全实例。
@@ -607,8 +581,13 @@ impl Petalfall {
                 let merged = resolve(&target.json, &provider)?;
                 // 传统布局的加载器版本，客户端 jar 与 natives 在继承链根（原版）的目录里。
                 let root = inheritance_root(&scan, id);
-                self.prepare_sources().await?;
                 let layout = self.layout();
+                // 安装器在本机生成的文件补全下不回来：缺了就照「加载器文件缺失」停下，不假装补全成功。命令层
+                // 把这个失败码记进未完成标记，下一次补全就改走重新安装加载器（见 decide_repair）。排在测速之前：
+                // 核对只看本地文件，注定失败的补全不该先发一轮测速探针、网络不佳时还要等它超时。
+                petalfall_install::complete::reject_missing_processor_outputs(&merged, &layout)
+                    .await?;
+                self.prepare_sources().await?;
                 let pool = self.download_pool_reporting(events);
                 let policy = self.retry_policy();
                 let http = self.http();
@@ -632,6 +611,7 @@ impl Petalfall {
                 .with_phases(Some(&report_phase));
                 emit(events, CoreEvent::stage(format!("补全实例 {id} 的文件")));
                 let report = ensure_complete(cx, &merged, &root).await?;
+                announcer.check()?;
                 emit(
                     events,
                     CoreEvent::stage(format!(
@@ -648,6 +628,393 @@ impl Petalfall {
             }
         }
     }
+}
+
+/// 补全修不好的判定：实例列表提前给出，对它发起补全时报的就是其中的原因。种类与原因由同一段判断一起定下，界面按
+/// 种类分支，不去解析原因的文字。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unrepairable {
+    pub kind: UnrepairableKind,
+    /// 与补全报的 [`InstanceError::NotRepairable`] 里的 `reason` 逐字相同。
+    pub reason: String,
+}
+
+/// 补全为什么修不好。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnrepairableKind {
+    /// 版本 JSON 读盘出错（被占用、没有权限、那个位置是个目录）：文件可能完好，放开占用或修好权限后重新扫描就读得
+    /// 出来。不带未完成标记的到这里就恢复了；带着 install 或 repair 标记的扫完还得再修复一次，扫描只重读版本 JSON，
+    /// 不动标记。
+    Unreadable,
+    /// 版本 JSON 缺失或损坏，又没有安装记录可照着重装（记录里的加载器认不出来也算：照它装不回去）。
+    NoRecord {
+        /// 原因里点出的改名目标：实例目录里恰有一份名字对不上的版本 JSON、实例又改得成那个名字时才有，把实例改成
+        /// 它就能认出那份文件。与原因里的提示出自同一处，两者同有同无。
+        rename_to: Option<String>,
+    },
+    /// 整合包没有导入完：缺的 Mod 与配置补不回来，只能删掉重新导入。
+    Modpack,
+}
+
+impl Unrepairable {
+    fn into_error(self, id: &str) -> CoreError {
+        InstanceError::NotRepairable {
+            id: id.to_owned(),
+            reason: self.reason,
+        }
+        .into()
+    }
+}
+
+/// 照未完成标记、版本 JSON 与安装记录定补全方案，不写盘。版本 JSON 用不了时的那一段（[`broken_verdict`]）与实例
+/// 列表共用：列表上说的修不好的原因就是真去补全时报的那句，两边不各写一套判断，不会一边说修得好、一边又拒绝。
+///
+/// `previous` 是读未完成标记的结果。读不出来的标记给不出结论：版本 JSON 用不了时与没有标记一样看安装记录；版本 JSON
+/// 读得出、里面探不出加载器、本来要照它补全时还要对一眼安装记录（见 [`reinstall_over_unreadable_marker`]），没有
+/// 标记时不看。标记是 install 时也要先探一次版本 JSON：读不出来的话，照标记重装最后也要把版本 JSON 写回那个位置（见
+/// [`unreadable_verdict`]）。
+pub(crate) async fn decide_repair(
+    game_dir: &Path,
+    id: &str,
+    previous: PreviousMarker<'_>,
+    reinstall_loader: bool,
+) -> Result<RepairPlan> {
+    let marker = previous.marker();
+    // 上次补全已经查实加载器自带的库只能重装补回：再照版本 JSON 补一遍只会原样失败，实例库、启动胶囊
+    // 与任务重试的入口都带不上「重装」这个意思，所以由看标记定方案的这一步替它们换掉。装不回的照旧补全：
+    // 玩家可能已经把文件放回去了，这是清掉标记的唯一办法；没放回去时照样报缺失。
+    let stuck = marker.is_some_and(lost_loader_library);
+    let version = match probe_version(game_dir, id).await {
+        Ok(VersionProbe::Found(version)) => version,
+        Ok(VersionProbe::Broken(broken)) => {
+            return broken_verdict(game_dir, id, marker, &broken)
+                .await
+                .map(RepairPlan::Reinstall)
+                .map_err(|refusal| refusal.into_error(id));
+        }
+        // 全量扫描把同样的读盘故障记成 `BrokenReason::Unreadable`，原因同样取 `error_with_causes`（见
+        // `discover_versions`）：照这个口径拼原因，列表上说的与这里报的才是同一句。
+        Err(err) => {
+            let detail = error_with_causes(&err);
+            tracing::warn!(id, error = %detail, "版本 JSON 读不出来");
+            return Err(unreadable_verdict(marker, detail).into_error(id));
+        }
+    };
+    if let Some(verdict) = marker_verdict(marker) {
+        return verdict
+            .map(RepairPlan::Reinstall)
+            .map_err(|refusal| refusal.into_error(id));
+    }
+    if reinstall_loader || (stuck && reinstallable_loader(&version.loaders).is_ok()) {
+        Ok(RepairPlan::Reinstall(
+            loader_reinstall_request(game_dir, &version).await?,
+        ))
+    } else if matches!(previous, PreviousMarker::Unreadable)
+        && let Some(request) = reinstall_over_unreadable_marker(id, &version).await
+    {
+        Ok(RepairPlan::Reinstall(request))
+    } else {
+        Ok(RepairPlan::Complete)
+    }
+}
+
+/// 补全定方案时读未完成标记的结果。
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum PreviousMarker<'a> {
+    Found(&'a IncompleteMarker),
+    /// 没有标记文件。
+    Absent,
+    /// 有标记文件却读不出来：写坏了、是这一版不认识的格式，或读盘出错。
+    Unreadable,
+}
+
+impl<'a> PreviousMarker<'a> {
+    /// 读到的标记；读不出来的与没有一样为 `None`。
+    fn marker(self) -> Option<&'a IncompleteMarker> {
+        match self {
+            PreviousMarker::Found(marker) => Some(marker),
+            PreviousMarker::Absent | PreviousMarker::Unreadable => None,
+        }
+    }
+}
+
+/// 未完成标记读不出来、版本 JSON 读得出时照安装记录重装的内容：版本 JSON 里一个加载器都探不出、记录里却记着加载器时
+/// 才有，其余为 `None`，照旧按版本 JSON 补全。
+///
+/// 重装 Forge、NeoForge 途中进程被结束时，盘上是只合并了原版的那份版本 JSON 加 install 标记（处理器要读原版那份，
+/// 见 `place_json_for_processors`）；标记又读不出来的话，照版本 JSON 补全会把加载器实例静默补成原版，这时说得出
+/// 当初装的是什么的只剩安装记录。只认这种现场的样子：原版那份里什么加载器都探不出。探出了任何一种（记录是 Forge
+/// 而版本 JSON 是 Fabric，或是只装着 OptiFine、LiteLoader 这类装不回的外部安装器产物）都不是被打断留下的，多半是
+/// 玩家自己换的文件，照记录重装会把它盖掉，所以不比种类，探出了就按版本 JSON 补全。读不出的记录当作没有；记录里的
+/// 加载器认不出来时照它装不回去，同样按版本 JSON 补全，不因此拒掉一个补得了的实例。
+async fn reinstall_over_unreadable_marker(
+    id: &str,
+    version: &DiscoveredVersion,
+) -> Option<InstanceRequest> {
+    if !version.loaders.is_empty() {
+        return None;
+    }
+    let spec = match InstallRecordStore::for_version_dir(&version.dir)
+        .load()
+        .await
+    {
+        Ok(spec) => spec?,
+        Err(err) => {
+            tracing::warn!(id, error = %err, "安装记录损坏，当作没有记录");
+            return None;
+        }
+    };
+    let request = match recorded_request(&spec, SpecSource::Record) {
+        Ok(request) => request,
+        Err(refusal) => {
+            tracing::warn!(id, reason = %refusal.reason, "照安装记录装不回去，按版本 JSON 补全");
+            return None;
+        }
+    };
+    request.loader.is_some().then_some(request)
+}
+
+/// 未完成标记自己就定得下的结论：照安装标记里记下的内容重装，或整合包没导入完修不好。标记是 repair 或没有标记时
+/// 为 `None`，要看版本 JSON 与安装记录。
+fn marker_verdict(
+    previous: Option<&IncompleteMarker>,
+) -> Option<std::result::Result<InstanceRequest, Unrepairable>> {
+    match previous.map(|marker| &marker.kind) {
+        Some(IncompleteKind::Install { spec }) => Some(recorded_request(spec, SpecSource::Marker)),
+        // 导入写版本 JSON 在前、下载 Mod 与解出覆盖文件在后，中断时版本 JSON 往往已经可用；
+        // 照它补全只会补齐库文件，再把标记清掉，缺的 Mod 与配置却补不回来，实例就被当成了完好的。
+        Some(IncompleteKind::Modpack { .. }) => Some(Err(modpack_refusal())),
+        Some(IncompleteKind::Repair) | None => None,
+    }
+}
+
+/// 版本 JSON 用不了（`broken`）时补全的结论：照未完成标记或安装记录重装的内容，或修不好的判定。实例列表与
+/// [`decide_repair`] 都经这里。
+///
+/// 不读版本 JSON；会读的只有安装记录（读不出来的不读），没有记录、缺的又是版本 JSON 时再看一眼实例目录顶层，在那里
+/// 找到一份名字对不上的版本 JSON 时再列一次 `versions/` 查重。这几样读不出都不报错：读不出的记录当作没有，改名
+/// 提示说不准就不提，所以列表拿到的一定是一个结论。
+async fn broken_verdict(
+    game_dir: &Path,
+    id: &str,
+    previous: Option<&IncompleteMarker>,
+    broken: &BrokenVersion,
+) -> std::result::Result<InstanceRequest, Unrepairable> {
+    if let BrokenReason::Unreadable(detail) = &broken.reason {
+        return Err(unreadable_verdict(previous, detail.clone()));
+    }
+    if let Some(verdict) = marker_verdict(previous) {
+        return verdict;
+    }
+    let record = match InstallRecordStore::for_version_dir(&broken.dir)
+        .load()
+        .await
+    {
+        Ok(record) => record,
+        Err(err) => {
+            tracing::warn!(id, error = %err, "安装记录损坏，当作没有记录");
+            None
+        }
+    };
+    match record {
+        Some(spec) => recorded_request(&spec, SpecSource::Record),
+        None => Err(no_record_refusal(game_dir, id, broken).await),
+    }
+}
+
+/// 照未完成标记或安装记录（`source`）里记下的内容重装。加载器认不出来时照它装不回去，与没有记录一样修不好。
+fn recorded_request(
+    spec: &InstallSpec,
+    source: SpecSource,
+) -> std::result::Result<InstanceRequest, Unrepairable> {
+    InstanceRequest::recognize(spec, source).map_err(|reason| Unrepairable {
+        kind: UnrepairableKind::NoRecord { rename_to: None },
+        reason,
+    })
+}
+
+fn modpack_refusal() -> Unrepairable {
+    Unrepairable {
+        kind: UnrepairableKind::Modpack,
+        reason: "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入".to_owned(),
+    }
+}
+
+/// 版本 JSON 读不出来（被占用、没有权限、那个位置是个目录）时补全的拒绝。不看安装记录：照记录重装最后也要把版本
+/// JSON 写回这个位置，读不出的位置多半也写不进去，白下一遍文件。
+///
+/// 原因只由 `detail`（读盘错误连同系统给的原因）拼出，列表与补全都经这里。两边各读一次盘，系统给的原因在两次读取
+/// 之间可能不同（这一刻被占用、下一刻没有权限），那时两句只差在冒号后面的那段，照实给出，不为凑成一句丢掉它。
+fn unreadable_refusal(detail: String) -> Unrepairable {
+    Unrepairable {
+        kind: UnrepairableKind::Unreadable,
+        reason: broken_reason_text(&BrokenReason::Unreadable(detail)),
+    }
+}
+
+/// 版本 JSON 读不出来时修不好的判定。整合包没导入完的照旧报重新导入：那件事与版本 JSON 读不读得出无关，放开占用
+/// 以后照样修不好。其余不论未完成标记是不是 install、有没有安装记录都报读不出来（见 [`unreadable_refusal`]）：照
+/// 标记重装同样要下完整套文件，最后在写回版本 JSON 时失败。
+fn unreadable_verdict(previous: Option<&IncompleteMarker>, detail: String) -> Unrepairable {
+    match previous.map(|marker| &marker.kind) {
+        Some(IncompleteKind::Modpack { .. }) => modpack_refusal(),
+        Some(IncompleteKind::Install { .. } | IncompleteKind::Repair) | None => {
+            unreadable_refusal(detail)
+        }
+    }
+}
+
+/// 补全开局读继承链时实例自己的版本 JSON 读盘出错（见 [`Petalfall::repair_chain`]）时的拒绝，与列表上给的同一句。
+/// `dir` 是实例目录，`detail` 是这一次读盘的错误连同系统给的原因；未完成标记照定补全怎么做时的口径读，读不出的
+/// 当作没有。
+pub(crate) async fn unreadable_repair_refusal(dir: &Path, id: &str, detail: String) -> CoreError {
+    let previous = match MarkerStore::for_version_dir(dir).load().await {
+        Ok(previous) => previous,
+        Err(err) => {
+            tracing::warn!(id, error = %err, "未完成标记损坏，当作没有标记");
+            None
+        }
+    };
+    unreadable_verdict(previous.as_ref(), detail).into_error(id)
+}
+
+/// 实例列表上一个版本 JSON 用不了的实例补全修不好的判定，原因与对它发起补全时报的逐字相同；修得好时为 `None`。
+/// 版本 JSON 读不出来时例外的只有系统给的那段原因：列表用的是扫描那一次读到的，补全时再读一次可能不同（见
+/// [`unreadable_refusal`]）。
+///
+/// `previous` 与 `broken` 是列表已经读到的未完成标记与探测结果，不再读一遍；还会读的见 [`broken_verdict`]。
+pub(crate) async fn unrepairable(
+    game_dir: &Path,
+    id: &str,
+    previous: Option<&IncompleteMarker>,
+    broken: &BrokenVersion,
+) -> Option<Unrepairable> {
+    broken_verdict(game_dir, id, previous, broken).await.err()
+}
+
+/// 版本 JSON 用不了、也没有安装记录时补全的拒绝。缺的是版本 JSON 时顺带看一眼实例目录：别人打包时把实例目录
+/// 改了名，里面的版本 JSON 还叫原来的名字，只说「缺少版本 JSON」的话，玩家想不到文件其实就在目录里。实例改不成那个
+/// 名字时不提（见 [`renamable_to`]）。提了的话，改名目标连同原因一起交回。
+async fn no_record_refusal(game_dir: &Path, id: &str, broken: &BrokenVersion) -> Unrepairable {
+    let reason = format!(
+        "{}，也没有记下当初装的是什么",
+        broken_reason_text(&broken.reason)
+    );
+    let unhinted = || Unrepairable {
+        kind: UnrepairableKind::NoRecord { rename_to: None },
+        reason: reason.clone(),
+    };
+    if broken.reason != BrokenReason::MissingJson {
+        return unhinted();
+    }
+    // 只是附带的提示：目录没读全就说不准是不是恰好一份、改不改得成，宁可不提，修不好的原因照样报。
+    let name = match misnamed_version_json(&broken.dir).await {
+        Ok(Some(name)) => name,
+        Ok(None) => return unhinted(),
+        Err(err) => {
+            tracing::warn!(id, dir = %broken.dir.display(), error = %err, "查找名字对不上的版本 JSON 失败");
+            return unhinted();
+        }
+    };
+    // 查重的名单与改名时的同一份（`Petalfall::instance_names`）：`versions/` 下全部目录名，含版本 JSON 用不了的。
+    let existing = match list_version_dirs(game_dir).await {
+        Ok(names) => names.unwrap_or_default(),
+        Err(err) => {
+            tracing::warn!(id, error = %error_with_causes(&err), "列不出实例名，不提改名");
+            return unhinted();
+        }
+    };
+    match renamable_to(id, name, &existing) {
+        Some(name) => Unrepairable {
+            reason: format!(
+                "{reason}；目录里有一份叫 {name}.json 的版本文件，把实例改名成 {name} 就能认出来"
+            ),
+            kind: UnrepairableKind::NoRecord {
+                rename_to: Some(name),
+            },
+        },
+        None => unhinted(),
+    }
+}
+
+/// `name` 过得了实例 `id` 改名时的校验才交回它：与 [`Petalfall::rename_instance_files`] 同一个
+/// [`check_instance_name`]，命名规则加上与 `existing` 不分大小写重名（自己除外）。过不了的名字提给玩家，照做只会被
+/// 改名拒绝。
+///
+/// 首尾带空白的名字也不交回：界面提交改名前照 JavaScript 的 `trim` 去掉首尾空白，照提示输进去的名字到后端已经是
+/// 另一个，永远改不成，这些空白在提示文字里也看不出来。后端的命名规则只拒段尾的半角空格，开头的空白与段尾的全角
+/// 空格、不换行空格都放行，所以要另看一遍。`trim` 去掉的比 Unicode 空白多一个 U+FEFF，这里一并算上。
+fn renamable_to(id: &str, name: String, existing: &[String]) -> Option<String> {
+    let submitted = name.trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}');
+    (submitted == name
+        && check_instance_name(&name, existing.iter().map(String::as_str), Some(id)).is_ok())
+    .then_some(name)
+}
+
+/// 实例目录顶层名字对不上的那份版本 JSON 的名字（不带 `.json`）：内容能解析成版本 JSON，`id` 又正好是自己的
+/// 文件名，实例改成这个名字就能按 `<id>/<id>.json` 认出来。不止一份时说不准该改成哪个，与没有一样给 `None`。
+async fn misnamed_version_json(dir: &Path) -> std::io::Result<Option<String>> {
+    let mut names = Vec::new();
+    let mut entries = tokio::fs::read_dir(dir).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        if !entry.file_type().await?.is_file() {
+            continue;
+        }
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        let bytes = tokio::fs::read(&path).await?;
+        let json = std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(|text| VersionJson::from_json_str(text).ok());
+        if json.is_some_and(|json| json.id == stem) {
+            names.push(stem.to_owned());
+        }
+    }
+    Ok(if names.len() == 1 { names.pop() } else { None })
+}
+
+/// 从现有版本 JSON 还原「把加载器原样装回」要的内容。在写标记之前调：定不出来的实例不留下一份照猜测写的
+/// 安装标记，版本号不安全的也在这里拒掉。
+async fn loader_reinstall_request(
+    game_dir: &Path,
+    version: &DiscoveredVersion,
+) -> Result<InstanceRequest> {
+    let id = version.id.as_str();
+    let refuse = |reason: String| -> CoreError {
+        InstanceError::NotRepairable {
+            id: id.to_owned(),
+            reason,
+        }
+        .into()
+    };
+    let (loader, loader_version) = reinstallable_loader(&version.loaders).map_err(refuse)?;
+    // 看继承链根而不是 inheritsFrom：加载器版本可能叠在另一个加载器版本上，改过名的原版基底 id 是玩家起的
+    // 名字，版本号只在 clientVersion 里。基底已经不在时只剩 inheritsFrom 写的那个 id 可用。
+    let scan = discover_versions(game_dir).await?;
+    let root = inheritance_root(&scan, id);
+    let base = scan
+        .versions
+        .iter()
+        .find(|v| v.id == root)
+        .map_or(&version.json, |v| &v.json);
+    let mc = identify_mc_version(base);
+    let mc_version = mc
+        .value
+        .filter(|_| mc.reliable)
+        .ok_or_else(|| refuse("读不出游戏版本号，无法原样装回".to_owned()))?;
+    let request = InstanceRequest {
+        mc_version,
+        loader: Some(loader),
+        loader_version: Some(loader_version),
+        use_template: false,
+    };
+    request.validate()?;
+    Ok(request)
 }
 
 /// 这份标记记着上次败在加载器自带的库上（码与命令报给前端的启动失败码同一个）。
@@ -710,6 +1077,7 @@ fn install_plan(request: &InstanceRequest) -> Vec<InstallPhase> {
             Libraries,
             Assets,
             Natives,
+            LoaderQueue,
             Java,
             LoaderInstaller,
             LoaderLibraries,
@@ -723,58 +1091,173 @@ fn install_plan(request: &InstanceRequest) -> Vec<InstallPhase> {
     plan
 }
 
-/// 按开工时排定的步骤表报步骤。报来的步骤不在表里、比上一步靠前或报了两遍，说明表排错了：前端拿到这样的
-/// 下标只会算出倒退的进度，直接崩。
-struct PhaseAnnouncer<'a> {
-    events: Option<&'a EventSink>,
+/// 按开工时排定的步骤表报步骤。报来的步骤不在表里、比上一步靠前或报了两遍，说明表排错了，是程序缺陷：前端
+/// 拿到这样的下标只会算出倒退的进度。测试与 debug 构建当场崩，排错的表混不过测试；正式构建不为一条进度崩掉
+/// 整个启动器，记 error 日志、这一步与之后的步骤都不再报，任务交出结果之前经 [`check`](Self::check) 以内部
+/// 错误失败。
+///
+/// 开工时还排不准的任务（导入整合包读到包之前不知道加载器与有没有远程文件）先按已知情况排一份，读清楚后经
+/// [`revise`](Self::revise) 改写还没报到的步骤，再经 [`resume`](Self::resume) 接着报。
+///
+/// 事件出口自己拿一份，不借用：导出整合包与恢复存档有的步骤是在阻塞线程里进入的（写完最后一个文件转校验、
+/// 校验通过转解压），播报器要能放进 `Arc` 带过去。
+pub(crate) struct PhaseAnnouncer {
+    events: Option<EventSink>,
     plan: Vec<InstallPhase>,
     /// 下一步最小的合法下标。
     next: AtomicUsize,
+    /// 第一次违约的说明。之后的违约都是它的连带，不再记。
+    broken: OnceLock<String>,
+    /// 违约时当场崩：测试与 debug 构建为真，正式构建为假。
+    strict: bool,
 }
 
-impl<'a> PhaseAnnouncer<'a> {
-    fn new(events: Option<&'a EventSink>, plan: Vec<InstallPhase>) -> Self {
-        Self {
+/// 报到一半的步骤表与下一步最小的合法下标：改写步骤表之后交给 [`PhaseAnnouncer::resume`] 接着报。
+#[derive(Debug, Clone)]
+pub(crate) struct PhaseCursor {
+    plan: Vec<InstallPhase>,
+    next: usize,
+    /// 改写之前或改写时违约过：接着报的播报器照样交出那次的错误。
+    broken: Option<String>,
+}
+
+impl PhaseAnnouncer {
+    pub(crate) fn new(events: Option<&EventSink>, plan: Vec<InstallPhase>) -> Self {
+        Self::resume(
             events,
-            plan,
-            next: AtomicUsize::new(0),
+            PhaseCursor {
+                plan,
+                next: 0,
+                broken: None,
+            },
+        )
+    }
+
+    /// 接着 `cursor` 报：已经报过的步骤不能再报，下标照旧只许变大。
+    pub(crate) fn resume(events: Option<&EventSink>, cursor: PhaseCursor) -> Self {
+        Self {
+            events: events.cloned(),
+            plan: cursor.plan,
+            next: AtomicUsize::new(cursor.next),
+            broken: cursor.broken.map_or_else(OnceLock::new, OnceLock::from),
+            strict: cfg!(any(test, debug_assertions)),
         }
     }
 
-    fn enter(&self, phase: InstallPhase) {
-        let index = self
-            .plan
-            .iter()
-            .position(|p| *p == phase)
-            .unwrap_or_else(|| panic!("步骤 {phase:?} 不在这次的步骤表 {:?} 里", self.plan));
+    /// 按正式构建的方式处理违约（不崩），测的就是正式构建里那条路。
+    #[cfg(test)]
+    fn lenient(mut self) -> Self {
+        self.strict = false;
+        self
+    }
+
+    /// 把还没报到的步骤改写成 `plan`。自己不发事件，下一次 [`enter`](Self::enter) 发出的事件带新表。
+    ///
+    /// 已经报过的步骤（前端据此算过进度、画过「第几步」）必须原样留在新表的同一位置，否则前端拿到的是一份
+    /// 前后对不上的表：新表的前 `next` 项与旧表不同就是违约，按类型文档处理，违约随返回的游标带下去。
+    pub(crate) fn revise(self, plan: Vec<InstallPhase>) -> PhaseCursor {
+        let next = self.next.load(Ordering::Relaxed);
+        if self.broken.get().is_none() && plan.get(..next) != self.plan.get(..next) {
+            self.violate(format!(
+                "改写步骤表动了已经报过的前 {next} 步：旧表 {:?}，新表 {plan:?}",
+                self.plan
+            ));
+        }
+        PhaseCursor {
+            plan,
+            next,
+            broken: self.broken.into_inner(),
+        }
+    }
+
+    /// 这次的表里有没有 `phase`。可有可无的步骤报不报照这个判断，不再读一遍排表时读过的状态：那份状态在
+    /// 排表之后可能变了，再读会报出表外的步骤。
+    pub(crate) fn plans(&self, phase: InstallPhase) -> bool {
+        self.plan.contains(&phase)
+    }
+
+    /// 不返回结果：安装链路经没有返回值的回调报步骤。违约由 [`check`](Self::check) 交出。
+    pub(crate) fn enter(&self, phase: InstallPhase) {
+        // 违约过之后表已经对不上，再报只会让前端算出更乱的进度。
+        if self.broken.get().is_some() {
+            return;
+        }
+        let Some(index) = self.plan.iter().position(|p| *p == phase) else {
+            self.violate(format!(
+                "步骤 {phase:?} 不在这次的步骤表 {:?} 里",
+                self.plan
+            ));
+            return;
+        };
         let floor = self.next.swap(index + 1, Ordering::Relaxed);
-        assert!(
-            index >= floor,
-            "步骤 {phase:?} 报在了它后面的步骤之后，或报了两遍：{:?}",
-            self.plan
-        );
+        // 两种违约分开报：一眼分得清是把刚报过的一步又报了一遍，还是退回了更早的一步。
+        if index + 1 == floor {
+            self.violate(format!(
+                "步骤 {phase:?} 报了两遍：上一步报的就是它，步骤表 {:?}",
+                self.plan
+            ));
+            return;
+        }
+        if index < floor {
+            self.violate(format!(
+                "步骤 {phase:?} 报在了它后面的步骤之后：步骤表 {:?}",
+                self.plan
+            ));
+            return;
+        }
         emit(
-            self.events,
+            self.events.as_ref(),
             CoreEvent::Phase {
                 plan: self.plan.clone(),
                 index,
             },
         );
     }
+
+    /// 报步骤违约过就交出那次的内部错误。任务在交出结果之前调它：回调里的违约只有在这里才报得出来，不调的话
+    /// 正式构建里违约的任务会带着报乱的进度显示成功。
+    pub(crate) fn check(&self) -> Result<()> {
+        match self.broken.get() {
+            Some(violation) => Err(CoreError::PhaseOrder(violation.clone())),
+            None => Ok(()),
+        }
+    }
+
+    fn violate(&self, violation: String) {
+        tracing::error!(%violation, "报步骤违反了开工时排定的步骤表（程序缺陷）");
+        if self.strict {
+            panic!("{violation}");
+        }
+        self.broken.get_or_init(|| violation);
+    }
 }
 
 /// 套默认设置这一步的进度文案。
 pub(crate) fn template_stage(outcome: &TemplateOutcome) -> String {
     match outcome {
-        TemplateOutcome::Applied { copied, kept } if copied.is_empty() => {
-            format!("沿用默认设置：已有的 {} 保留不动", kept.join("、"))
-        }
-        TemplateOutcome::Applied { copied, kept } => {
-            let mut text = format!("沿用默认设置：补上 {}", copied.join("、"));
+        TemplateOutcome::Applied {
+            copied,
+            kept,
+            left_to_mods,
+        } => {
+            let mut untouched = Vec::new();
             if !kept.is_empty() {
-                text.push_str(&format!("（已有的 {} 保留不动）", kept.join("、")));
+                untouched.push(format!("已有的 {} 保留不动", kept.join("、")));
             }
-            text
+            if !left_to_mods.is_empty() {
+                untouched.push(format!(
+                    "{} 留给整合包里模组的默认设置",
+                    left_to_mods.join("、")
+                ));
+            }
+            let untouched = untouched.join("；");
+            if copied.is_empty() {
+                format!("沿用默认设置：{untouched}")
+            } else if untouched.is_empty() {
+                format!("沿用默认设置：补上 {}", copied.join("、"))
+            } else {
+                format!("沿用默认设置：补上 {}（{untouched}）", copied.join("、"))
+            }
         }
         TemplateOutcome::Skipped(reason) => format!("没有沿用默认设置：{}", reason.describe()),
     }
@@ -970,6 +1453,7 @@ mod tests {
             Some(TemplateOutcome::Applied {
                 copied: vec!["options.txt", "servers.dat"],
                 kept: vec![],
+                left_to_mods: vec![],
             })
         );
         assert_eq!(
@@ -1146,6 +1630,7 @@ mod tests {
                         Libraries,
                         Assets,
                         Natives,
+                        LoaderQueue,
                         Java,
                         LoaderInstaller,
                         LoaderLibraries,
@@ -1172,6 +1657,304 @@ mod tests {
         let announcer =
             PhaseAnnouncer::new(None, vec![InstallPhase::Metadata, InstallPhase::Libraries]);
         announcer.enter(InstallPhase::Template);
+    }
+
+    fn phase_order_message(checked: Result<()>) -> String {
+        match checked {
+            Err(CoreError::PhaseOrder(message)) => message,
+            other => panic!("应以步骤顺序出错失败，实际是 {other:?}"),
+        }
+    }
+
+    /// 正式构建里违约不崩：违约的这一步与之后的步骤都不报，check 交出第一次违约的内部错误，后来的违约不覆盖它。
+    #[test]
+    fn a_lenient_announcer_stops_reporting_and_fails_on_the_first_violation() {
+        use InstallPhase::*;
+        let plan = vec![Metadata, Libraries, Assets];
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let announcer = PhaseAnnouncer::new(Some(&tx), plan.clone()).lenient();
+        announcer.enter(Metadata);
+        announcer.check().expect("还没违约");
+        announcer.enter(Template);
+        announcer.enter(Libraries);
+        announcer.enter(Libraries);
+        assert_eq!(
+            phase_order_message(announcer.check()),
+            format!("步骤 Template 不在这次的步骤表 {plan:?} 里")
+        );
+        drop(announcer);
+        drop(tx);
+        assert_eq!(phases_of(&drain(rx)), vec![(plan, 0)]);
+    }
+
+    /// 报两遍与往回报在正式构建里也各自交出说明，违约之前报的照常发出。
+    #[test]
+    fn a_lenient_announcer_names_each_kind_of_violation() {
+        use InstallPhase::*;
+        let plan = vec![Metadata, Libraries, Assets];
+        for (steps, expected, reported) in [
+            (
+                vec![Metadata, Metadata],
+                format!("步骤 Metadata 报了两遍：上一步报的就是它，步骤表 {plan:?}"),
+                vec![0],
+            ),
+            (
+                vec![Metadata, Assets, Libraries],
+                format!("步骤 Libraries 报在了它后面的步骤之后：步骤表 {plan:?}"),
+                vec![0, 2],
+            ),
+        ] {
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            let announcer = PhaseAnnouncer::new(Some(&tx), plan.clone()).lenient();
+            for phase in &steps {
+                announcer.enter(*phase);
+            }
+            assert_eq!(
+                phase_order_message(announcer.check()),
+                expected,
+                "{steps:?}"
+            );
+            drop(announcer);
+            drop(tx);
+            assert_eq!(
+                phases_of(&drain(rx)),
+                reported
+                    .into_iter()
+                    .map(|index| (plan.clone(), index))
+                    .collect::<Vec<_>>(),
+                "{steps:?}"
+            );
+        }
+    }
+
+    /// 正式构建里改写动了已报过的步骤同样不崩：违约随游标带给接着报的播报器，它一步都不再报，check 交出这次违约。
+    #[test]
+    fn a_lenient_revision_carries_the_violation_into_the_resumed_announcer() {
+        use InstallPhase::*;
+        let announcer = PhaseAnnouncer::new(None, prelude_plan()).lenient();
+        announcer.enter(ModpackDownload);
+        announcer.enter(ModpackRead);
+        let mut revised = prelude_plan();
+        revised[1] = Metadata;
+        let cursor = announcer.revise(revised.clone());
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let resumed = PhaseAnnouncer::resume(Some(&tx), cursor);
+        resumed.enter(Libraries);
+        assert_eq!(
+            phase_order_message(resumed.check()),
+            format!(
+                "改写步骤表动了已经报过的前 2 步：旧表 {:?}，新表 {revised:?}",
+                prelude_plan()
+            )
+        );
+        drop(resumed);
+        drop(tx);
+        assert_eq!(
+            phases_of(&drain(rx)),
+            Vec::<(Vec<InstallPhase>, usize)>::new()
+        );
+    }
+
+    /// 导入整合包开工时预排的表（加载器、远程文件与覆盖文件都还不知道）。
+    fn prelude_plan() -> Vec<InstallPhase> {
+        use InstallPhase::*;
+        vec![
+            ModpackDownload,
+            ModpackRead,
+            Metadata,
+            Libraries,
+            Assets,
+            Natives,
+            ModpackFiles,
+            ModpackOverrides,
+        ]
+    }
+
+    /// 改写本身不发事件；改写之后的每一条步骤事件都带新表，下标按新表算，跳过的步骤不占事件。
+    #[test]
+    fn steps_after_a_revision_carry_the_revised_plan() {
+        use InstallPhase::*;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let announcer = PhaseAnnouncer::new(Some(&tx), prelude_plan());
+        announcer.enter(ModpackDownload);
+        announcer.enter(ModpackRead);
+        let exact = vec![
+            ModpackDownload,
+            ModpackRead,
+            Metadata,
+            Libraries,
+            Assets,
+            Natives,
+            Java,
+            LoaderInstaller,
+            LoaderLibraries,
+            LoaderProcessors,
+            ModpackOverrides,
+            Template,
+        ];
+        let cursor = announcer.revise(exact.clone());
+        let before_resume = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
+        assert_eq!(
+            phases_of(&before_resume),
+            vec![(prelude_plan(), 0), (prelude_plan(), 1)]
+        );
+
+        let resumed = PhaseAnnouncer::resume(Some(&tx), cursor);
+        resumed.enter(Metadata);
+        resumed.enter(LoaderProcessors);
+        resumed.enter(Template);
+        drop(resumed);
+        drop(tx);
+        assert_eq!(
+            phases_of(&drain(rx)),
+            vec![(exact.clone(), 2), (exact.clone(), 9), (exact, 11)]
+        );
+    }
+
+    /// 只改还没报到的步骤都不算违约，紧挨着已报前缀的那一步也可以换掉；一步都没报时整张表随便改；表里每一步
+    /// 都报过之后还可以往后接。随机切一刀：前 `cut` 步报过，后面换成随机挑的另一些步骤，接着报的下标从 `cut` 起。
+    #[test]
+    fn revising_only_the_unreported_steps_is_allowed() {
+        use InstallPhase::*;
+        let seed = fastrand::get_seed();
+
+        // 一步都没报：从预排的表改成毫不相干的表，第一步的下标是 0。
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let cursor = PhaseAnnouncer::new(Some(&tx), prelude_plan()).revise(vec![Verify, Template]);
+        PhaseAnnouncer::resume(Some(&tx), cursor).enter(Verify);
+        drop(tx);
+        assert_eq!(phases_of(&drain(rx)), vec![(vec![Verify, Template], 0)]);
+
+        // 紧挨着已报前缀的那一步（ModpackRead）被删掉，Metadata 顶到下标 1。
+        let announcer = PhaseAnnouncer::new(None, prelude_plan());
+        announcer.enter(ModpackDownload);
+        let cursor = announcer.revise(vec![ModpackDownload, Metadata, Libraries]);
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        PhaseAnnouncer::resume(Some(&tx), cursor).enter(Metadata);
+        drop(tx);
+        assert_eq!(
+            phases_of(&drain(rx)),
+            vec![(vec![ModpackDownload, Metadata, Libraries], 1)]
+        );
+
+        // 整张表都报完了：新表原样保留全部旧步骤，再接一步。
+        let announcer = PhaseAnnouncer::new(None, vec![ModpackRead, Metadata]);
+        announcer.enter(ModpackRead);
+        announcer.enter(Metadata);
+        let cursor = announcer.revise(vec![ModpackRead, Metadata, Template]);
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        PhaseAnnouncer::resume(Some(&tx), cursor).enter(Template);
+        drop(tx);
+        assert_eq!(
+            phases_of(&drain(rx)),
+            vec![(vec![ModpackRead, Metadata, Template], 2)]
+        );
+
+        let prelude = prelude_plan();
+        let cut = fastrand::usize(0..=prelude.len());
+        let mut tail = vec![
+            Java,
+            LoaderProfile,
+            LoaderInstaller,
+            LoaderLibraries,
+            LoaderProcessors,
+            Verify,
+            Template,
+        ];
+        fastrand::shuffle(&mut tail);
+        tail.truncate(fastrand::usize(1..=tail.len()));
+        let revised = [&prelude[..cut], &tail[..]].concat();
+        let announcer = PhaseAnnouncer::new(None, prelude.clone());
+        for phase in &prelude[..cut] {
+            announcer.enter(*phase);
+        }
+        let cursor = announcer.revise(revised.clone());
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let resumed = PhaseAnnouncer::resume(Some(&tx), cursor);
+        for phase in &tail {
+            resumed.enter(*phase);
+        }
+        drop(resumed);
+        drop(tx);
+        assert_eq!(
+            phases_of(&drain(rx)),
+            (cut..revised.len())
+                .map(|i| (revised.clone(), i))
+                .collect::<Vec<_>>(),
+            "seed {seed}，切在 {cut}，后接 {tail:?}"
+        );
+    }
+
+    /// 表里有的步骤答有、没有的答没有，报没报过都不影响；改写之后按新表答：新加的答有，删掉的答没有。
+    #[test]
+    fn plans_answers_against_the_current_plan() {
+        use InstallPhase::*;
+        let announcer = PhaseAnnouncer::new(None, prelude_plan());
+        for phase in prelude_plan() {
+            assert!(announcer.plans(phase), "{phase:?}");
+        }
+        for phase in [Template, Verify, Java, LoaderProfile, LoaderProcessors] {
+            assert!(!announcer.plans(phase), "{phase:?}");
+        }
+        announcer.enter(ModpackDownload);
+        announcer.enter(ModpackRead);
+        assert!(announcer.plans(ModpackDownload), "报过的步骤仍在表里");
+
+        let revised = vec![ModpackDownload, ModpackRead, Metadata, Natives, Template];
+        let resumed = PhaseAnnouncer::resume(None, announcer.revise(revised.clone()));
+        for phase in &revised {
+            assert!(resumed.plans(*phase), "{phase:?}");
+        }
+        for phase in [Libraries, Assets, ModpackFiles, ModpackOverrides, Verify] {
+            assert!(!resumed.plans(phase), "{phase:?}");
+        }
+    }
+
+    /// 接着报时已报过的步骤不能再报：回到更早的一步。
+    #[test]
+    #[should_panic(expected = "报在了它后面的步骤之后：")]
+    fn a_resumed_announcer_refuses_to_go_back() {
+        use InstallPhase::*;
+        let announcer = PhaseAnnouncer::new(None, prelude_plan());
+        announcer.enter(ModpackDownload);
+        announcer.enter(ModpackRead);
+        let resumed = PhaseAnnouncer::resume(None, announcer.revise(prelude_plan()));
+        resumed.enter(ModpackDownload);
+    }
+
+    /// 接着报时已报过的步骤不能再报：把改写前最后报的那一步再报一遍。
+    #[test]
+    #[should_panic(expected = "报了两遍：上一步报的就是它")]
+    fn a_resumed_announcer_refuses_the_last_reported_step_again() {
+        use InstallPhase::*;
+        let announcer = PhaseAnnouncer::new(None, prelude_plan());
+        announcer.enter(ModpackRead);
+        let resumed = PhaseAnnouncer::resume(None, announcer.revise(prelude_plan()));
+        resumed.enter(ModpackRead);
+    }
+
+    /// 已报前缀的最后一步（下标 1）被换掉，哪怕后面原样不动也是违约。
+    #[test]
+    #[should_panic(expected = "改写步骤表动了已经报过的前 2 步")]
+    fn revising_the_last_reported_step_panics() {
+        use InstallPhase::*;
+        let announcer = PhaseAnnouncer::new(None, prelude_plan());
+        announcer.enter(ModpackDownload);
+        announcer.enter(ModpackRead);
+        let mut revised = prelude_plan();
+        revised[1] = Metadata;
+        announcer.revise(revised);
+    }
+
+    /// 新表比已报前缀还短，同样是动了已报过的步骤。
+    #[test]
+    #[should_panic(expected = "改写步骤表动了已经报过的前 3 步")]
+    fn revising_to_a_plan_shorter_than_the_reported_prefix_panics() {
+        use InstallPhase::*;
+        let announcer = PhaseAnnouncer::new(None, prelude_plan());
+        announcer.enter(ModpackDownload);
+        announcer.enter(Metadata);
+        announcer.revise(vec![ModpackDownload, ModpackRead]);
     }
 
     #[test]
@@ -1202,6 +1985,7 @@ mod tests {
             template_stage(&TemplateOutcome::Applied {
                 copied: vec!["servers.dat"],
                 kept: vec!["options.txt", "optionsof.txt"],
+                left_to_mods: vec![],
             }),
             "沿用默认设置：补上 servers.dat（已有的 options.txt、optionsof.txt 保留不动）"
         );
@@ -1209,8 +1993,41 @@ mod tests {
             template_stage(&TemplateOutcome::Applied {
                 copied: vec![],
                 kept: vec!["options.txt"],
+                left_to_mods: vec![],
             }),
             "沿用默认设置：已有的 options.txt 保留不动"
+        );
+        assert_eq!(
+            template_stage(&TemplateOutcome::Applied {
+                copied: vec!["options.txt", "servers.dat"],
+                kept: vec![],
+                left_to_mods: vec![],
+            }),
+            "沿用默认设置：补上 options.txt、servers.dat"
+        );
+        assert_eq!(
+            template_stage(&TemplateOutcome::Applied {
+                copied: vec!["optionsof.txt"],
+                kept: vec!["optionsshaders.txt"],
+                left_to_mods: vec!["options.txt", "servers.dat"],
+            }),
+            "沿用默认设置：补上 optionsof.txt（已有的 optionsshaders.txt 保留不动；options.txt、servers.dat 留给整合包里模组的默认设置）"
+        );
+        assert_eq!(
+            template_stage(&TemplateOutcome::Applied {
+                copied: vec!["servers.dat"],
+                kept: vec![],
+                left_to_mods: vec!["options.txt"],
+            }),
+            "沿用默认设置：补上 servers.dat（options.txt 留给整合包里模组的默认设置）"
+        );
+        assert_eq!(
+            template_stage(&TemplateOutcome::Applied {
+                copied: vec![],
+                kept: vec![],
+                left_to_mods: vec!["options.txt"],
+            }),
+            "沿用默认设置：options.txt 留给整合包里模组的默认设置"
         );
         assert_eq!(
             template_stage(&TemplateOutcome::Skipped(TemplateSkip::Empty)),
@@ -1537,6 +2354,506 @@ mod tests {
                 CoreError::Instance(InstanceError::NotRepairable { .. })
             ),
             "实际：{err:?}"
+        );
+    }
+
+    /// 对一个实例发起补全的结论：修得好时是定下的方案，修不好时是报的原因。
+    async fn repair_verdict(
+        petalfall: &Petalfall,
+        id: &str,
+    ) -> std::result::Result<RepairPlan, String> {
+        match petalfall.begin_repair(id).await {
+            Ok((plan, _)) => Ok(plan),
+            Err(CoreError::Instance(InstanceError::NotRepairable { reason, .. })) => Err(reason),
+            Err(other) => panic!("{id} 应定出方案或报不可补全：{other:?}"),
+        }
+    }
+
+    /// 实例列表说的修不好的原因就是补全报的那句：修不好的逐字相同，修得好的列表上为空、补全也不拒。
+    #[tokio::test]
+    async fn listed_unrepairable_reason_matches_what_repair_reports() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        let versions = game.join("versions");
+        let fabric = request("1.21.1", Some(LoaderChoice::Fabric), Some("0.16.10"));
+        // 装好之后版本 JSON 被删：只剩安装记录。
+        InstallRecordStore::for_version_dir(&versions.join("有记录"))
+            .save(&fabric.spec())
+            .await
+            .unwrap();
+        // 新建在写出版本 JSON 之前失败：带安装标记。
+        MarkerStore::for_version_dir(&versions.join("装到一半"))
+            .save(&IncompleteMarker::pending(
+                IncompleteKind::Install {
+                    spec: fabric.spec(),
+                },
+                1_700_000_000_000,
+            ))
+            .await
+            .unwrap();
+        // 整合包导入在写出版本 JSON 之前中断：带整合包标记。
+        MarkerStore::for_version_dir(&versions.join("导到一半"))
+            .save(&IncompleteMarker::pending(
+                IncompleteKind::Modpack {
+                    task_id: "mp#1".into(),
+                },
+                1_700_000_000_000,
+            ))
+            .await
+            .unwrap();
+        write_version(&game, "完好", &vanilla_json("完好"));
+        std::fs::create_dir_all(versions.join("空的")).unwrap();
+        write_version(&game, "写坏了", "{ not json");
+        // 安装记录里的加载器这一版认不出来：照它装不回去，与没有记录一样修不好。
+        InstallRecordStore::for_version_dir(&versions.join("认不出加载器"))
+            .save(&InstallSpec {
+                loader: Some("rift".into()),
+                ..fabric.spec()
+            })
+            .await
+            .unwrap();
+        // 安装标记里的加载器认不出来：原因点出的是未完成标记，不是安装记录。
+        MarkerStore::for_version_dir(&versions.join("标记里认不出"))
+            .save(&IncompleteMarker::pending(
+                IncompleteKind::Install {
+                    spec: InstallSpec {
+                        loader: Some("rift".into()),
+                        ..fabric.spec()
+                    },
+                },
+                1_700_000_000_000,
+            ))
+            .await
+            .unwrap();
+
+        let list = petalfall.list_instances().await.unwrap();
+
+        let expected = [
+            ("有记录", Ok(RepairPlan::Reinstall(fabric.clone()))),
+            ("装到一半", Ok(RepairPlan::Reinstall(fabric.clone()))),
+            (
+                "导到一半",
+                Err(refusal(
+                    UnrepairableKind::Modpack,
+                    "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入",
+                )),
+            ),
+            ("完好", Ok(RepairPlan::Complete)),
+            (
+                "空的",
+                Err(no_record("缺少版本 JSON，也没有记下当初装的是什么")),
+            ),
+            (
+                "写坏了",
+                Err(no_record(
+                    "版本 JSON 损坏：key must be a string at line 1 column 3，也没有记下当初装的是什么",
+                )),
+            ),
+            (
+                "认不出加载器",
+                Err(no_record("安装记录里记的加载器 rift 不认识")),
+            ),
+            (
+                "标记里认不出",
+                Err(no_record("未完成标记里记的加载器 rift 不认识")),
+            ),
+        ];
+        assert_eq!(list.len(), expected.len());
+        for (id, verdict) in expected {
+            let listed = list.iter().find(|i| i.id == id).unwrap();
+            assert_eq!(listed.unrepairable, verdict.clone().err(), "{id} 在列表上");
+            assert_eq!(
+                repair_verdict(&petalfall, id).await,
+                verdict.map_err(|refusal| refusal.reason),
+                "{id} 去补全"
+            );
+        }
+    }
+
+    fn refusal(kind: UnrepairableKind, reason: &str) -> Unrepairable {
+        Unrepairable {
+            kind,
+            reason: reason.to_owned(),
+        }
+    }
+
+    /// 没有安装记录、原因里也不带改名提示的那一种。
+    fn no_record(reason: &str) -> Unrepairable {
+        refusal(UnrepairableKind::NoRecord { rename_to: None }, reason)
+    }
+
+    /// 版本 JSON 读不出来（这里让 `<id>.json` 是个目录，读文件必报 IO 错）：有没有安装记录都修不好。列表上的原因与
+    /// 补全报的是同一句「版本 JSON 读不出来：」后接读盘错误与系统给的原因，不说「也没有记下当初装的是什么」；补全在
+    /// 写标记之前就拒绝，不会照安装记录去重装。
+    #[tokio::test]
+    async fn an_unreadable_version_json_is_not_repairable_with_or_without_an_install_record() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let versions = petalfall.game_dir().join("versions");
+        let fabric = request("1.21.1", Some(LoaderChoice::Fabric), Some("0.16.10"));
+        InstallRecordStore::for_version_dir(&versions.join("有记录"))
+            .save(&fabric.spec())
+            .await
+            .unwrap();
+        let ids = ["有记录", "没记录"];
+        for id in ids {
+            std::fs::create_dir_all(versions.join(id).join(format!("{id}.json"))).unwrap();
+        }
+
+        let list = petalfall.list_instances().await.unwrap();
+        assert_eq!(list.len(), ids.len());
+        for id in ids {
+            let json = versions.join(id).join(format!("{id}.json"));
+            let expected = format!(
+                "版本 JSON 读不出来：文件 IO 失败: {}：{}",
+                json.display(),
+                std::fs::read(&json).unwrap_err()
+            );
+            let listed = list.iter().find(|i| i.id == id).unwrap();
+            assert!(
+                matches!(
+                    &listed.version,
+                    crate::instances::InstanceVersion::Broken(BrokenReason::Unreadable(_))
+                ),
+                "{id}：{:?}",
+                listed.version
+            );
+            assert_eq!(
+                listed.unrepairable,
+                Some(refusal(UnrepairableKind::Unreadable, &expected)),
+                "{id} 在列表上"
+            );
+            assert_eq!(
+                repair_verdict(&petalfall, id).await,
+                Err(expected),
+                "{id} 去补全"
+            );
+            assert!(
+                !marker_path(&versions.join(id)).exists(),
+                "{id} 补全在写标记之前就拒绝"
+            );
+        }
+    }
+
+    /// 版本 JSON 读不出来、未完成标记是 install（新建在写出版本 JSON 之后失败）：照标记重装最后也要把版本 JSON 写回
+    /// 那个位置，同样修不好。列表上的原因与补全、重装加载器报的都是读不出来那句，两者在写标记之前就拒绝，原来的标记
+    /// 原样留着。整合包没导入完的照旧是重新导入那句。
+    #[tokio::test]
+    async fn an_unreadable_version_json_is_not_repairable_from_an_install_marker_either() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let versions = petalfall.game_dir().join("versions");
+        let fabric = request("1.21.1", Some(LoaderChoice::Fabric), Some("0.16.10"));
+        let install = IncompleteMarker {
+            error: Some(MarkerError {
+                code: "network_failed".into(),
+                message: "连不上".into(),
+            }),
+            outcome: IncompleteOutcome::Failed,
+            ..IncompleteMarker::pending(
+                IncompleteKind::Install {
+                    spec: fabric.spec(),
+                },
+                1_700_000_000_000,
+            )
+        };
+        let modpack = IncompleteMarker::pending(
+            IncompleteKind::Modpack {
+                task_id: "mp#1".into(),
+            },
+            1_700_000_000_000,
+        );
+        for (id, marker) in [("装到一半", &install), ("导到一半", &modpack)] {
+            std::fs::create_dir_all(versions.join(id).join(format!("{id}.json"))).unwrap();
+            MarkerStore::for_version_dir(&versions.join(id))
+                .save(marker)
+                .await
+                .unwrap();
+        }
+        let json = versions.join("装到一半").join("装到一半.json");
+        let expected = [
+            (
+                "装到一半",
+                &install,
+                refusal(
+                    UnrepairableKind::Unreadable,
+                    &format!(
+                        "版本 JSON 读不出来：文件 IO 失败: {}：{}",
+                        json.display(),
+                        std::fs::read(&json).unwrap_err()
+                    ),
+                ),
+            ),
+            (
+                "导到一半",
+                &modpack,
+                refusal(
+                    UnrepairableKind::Modpack,
+                    "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入",
+                ),
+            ),
+        ];
+
+        let list = petalfall.list_instances().await.unwrap();
+        assert_eq!(list.len(), expected.len());
+        for (id, marker, unrepairable) in expected {
+            let listed = list.iter().find(|i| i.id == id).unwrap();
+            assert!(
+                matches!(
+                    &listed.version,
+                    crate::instances::InstanceVersion::Broken(BrokenReason::Unreadable(_))
+                ),
+                "{id}：{:?}",
+                listed.version
+            );
+            assert_eq!(
+                listed.unrepairable.as_ref(),
+                Some(&unrepairable),
+                "{id} 在列表上"
+            );
+            assert_eq!(
+                repair_verdict(&petalfall, id).await,
+                Err(unrepairable.reason.clone()),
+                "{id} 去补全"
+            );
+            match petalfall.begin_loader_reinstall(id).await {
+                Err(CoreError::Instance(InstanceError::NotRepairable { reason, .. })) => {
+                    assert_eq!(reason, unrepairable.reason, "{id} 重装加载器");
+                }
+                other => panic!("{id} 重装加载器应报不可补全：{other:?}"),
+            }
+            assert_eq!(
+                MarkerStore::for_version_dir(&versions.join(id))
+                    .load()
+                    .await
+                    .unwrap()
+                    .as_ref(),
+                Some(marker),
+                "{id} 在写标记之前就拒绝"
+            );
+        }
+    }
+
+    /// 别人打包时把实例目录改了名、里面的版本 JSON 还叫原来的名字：恰好一份时列表与补全都点出它的名字，没有或不止
+    /// 一份时不提。只看缺版本 JSON 的实例目录顶层：id 对不上自己文件名的、不是版本 JSON 的、子目录里的都不算。
+    #[tokio::test]
+    async fn a_misnamed_version_json_is_named_only_when_there_is_exactly_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        let versions = game.join("versions");
+        let put = |dir: &std::path::Path, name: &str, contents: &str| {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join(name), contents).unwrap();
+        };
+        let one = versions.join("atm10");
+        put(
+            &one,
+            "All the Mods 10.json",
+            &vanilla_json("All the Mods 10"),
+        );
+        put(&one, "改过 id.json", &vanilla_json("别的名字"));
+        put(&one, "usercache.json", "[]");
+        put(&one.join("config"), "config.json", &vanilla_json("config"));
+        put(&versions.join("一份也没有"), "usercache.json", "[]");
+        let two = versions.join("两份");
+        put(&two, "甲.json", &vanilla_json("甲"));
+        put(&two, "乙.json", &vanilla_json("乙"));
+        // 版本 JSON 在、只是写坏了，不是名字对不上：旁边那份不提。
+        let corrupt = write_version(&game, "写坏了", "{ not json");
+        put(&corrupt, "丙.json", &vanilla_json("丙"));
+
+        let missing = "缺少版本 JSON，也没有记下当初装的是什么";
+        let expected = [
+            (
+                "atm10",
+                refusal(
+                    UnrepairableKind::NoRecord {
+                        rename_to: Some("All the Mods 10".to_owned()),
+                    },
+                    &format!(
+                        "{missing}；目录里有一份叫 All the Mods 10.json 的版本文件，把实例改名成 All the Mods 10 就能认出来"
+                    ),
+                ),
+            ),
+            ("一份也没有", no_record(missing)),
+            ("两份", no_record(missing)),
+            (
+                "写坏了",
+                no_record(
+                    "版本 JSON 损坏：key must be a string at line 1 column 3，也没有记下当初装的是什么",
+                ),
+            ),
+        ];
+        let list = petalfall.list_instances().await.unwrap();
+        assert_eq!(list.len(), expected.len());
+        for (id, unrepairable) in expected {
+            let listed = list.iter().find(|i| i.id == id).unwrap();
+            assert_eq!(
+                listed.unrepairable.as_ref(),
+                Some(&unrepairable),
+                "{id} 在列表上"
+            );
+            assert_eq!(
+                repair_verdict(&petalfall, id).await,
+                Err(unrepairable.reason),
+                "{id} 去补全"
+            );
+        }
+    }
+
+    /// 名字对不上的那份版本 JSON，只有实例改得成它的名字时才点出来：改名的校验（命名规则加不分大小写查重）过不了的，
+    /// 照做只会被改名拒绝，首尾带空白的在界面提交时会被去掉，同样改不成，原因里都不提改名，与零份、多份时一样。
+    #[tokio::test]
+    async fn a_misnamed_version_json_is_named_only_when_the_instance_can_take_that_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let versions = petalfall.game_dir().join("versions");
+        let put = |id: &str, name: &str| {
+            let dir = versions.join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(format!("{name}.json")), vanilla_json(name)).unwrap();
+        };
+        put("改得成", "All the Mods 10");
+        put("太长", &"樱".repeat(33));
+        put("段尾空格", "生存 ");
+        put("段尾点", "生存.");
+        put("点开头", ".atm");
+        put("开头空格", " 生存");
+        put("全角空格", "生存\u{3000}");
+        put("撞名", "atm10");
+        // 已有的实例，与撞名那份只差大小写：Windows 上是同一个文件夹。
+        std::fs::create_dir_all(versions.join("ATM10")).unwrap();
+
+        let missing = "缺少版本 JSON，也没有记下当初装的是什么";
+        let hinted = refusal(
+            UnrepairableKind::NoRecord {
+                rename_to: Some("All the Mods 10".to_owned()),
+            },
+            &format!(
+                "{missing}；目录里有一份叫 All the Mods 10.json 的版本文件，把实例改名成 All the Mods 10 就能认出来"
+            ),
+        );
+        let expected = [
+            ("改得成", hinted),
+            ("太长", no_record(missing)),
+            ("段尾空格", no_record(missing)),
+            ("段尾点", no_record(missing)),
+            ("点开头", no_record(missing)),
+            ("开头空格", no_record(missing)),
+            ("全角空格", no_record(missing)),
+            ("撞名", no_record(missing)),
+            ("ATM10", no_record(missing)),
+        ];
+        let list = petalfall.list_instances().await.unwrap();
+        assert_eq!(list.len(), expected.len());
+        for (id, unrepairable) in expected {
+            let listed = list.iter().find(|i| i.id == id).unwrap();
+            assert_eq!(
+                listed.unrepairable.as_ref(),
+                Some(&unrepairable),
+                "{id} 在列表上"
+            );
+            assert_eq!(
+                repair_verdict(&petalfall, id).await,
+                Err(unrepairable.reason),
+                "{id} 去补全"
+            );
+        }
+
+        // 命名规则或查重过不了、所以没给提示的，照着名字去改名确实被拒：提示与改名两边的判断由这里绑在一起。
+        for (id, name, violation) in [
+            ("撞名", "atm10".to_owned(), NameViolation::Duplicate),
+            ("太长", "樱".repeat(33), NameViolation::TooLong),
+            (
+                "段尾空格",
+                "生存 ".to_owned(),
+                NameViolation::ReservedByWindows,
+            ),
+            (
+                "段尾点",
+                "生存.".to_owned(),
+                NameViolation::ReservedByWindows,
+            ),
+            ("点开头", ".atm".to_owned(), NameViolation::LeadingDot),
+        ] {
+            match petalfall.rename_instance_files(id, &name).await {
+                Err(CoreError::Instance(InstanceError::InvalidName { violation: got, .. })) => {
+                    assert_eq!(got, violation, "{id}")
+                }
+                other => panic!("{id} 改名成 {name:?} 应被拒：{other:?}"),
+            }
+        }
+
+        // 照提示真的改一次名：改完那份版本 JSON 原样认得出来，重新列表时实例完好，不再有修不好的判定。
+        let original = std::fs::read(versions.join("改得成").join("All the Mods 10.json")).unwrap();
+        petalfall
+            .rename_instance_files("改得成", "All the Mods 10")
+            .await
+            .unwrap();
+        let renamed = versions
+            .join("All the Mods 10")
+            .join("All the Mods 10.json");
+        assert_eq!(std::fs::read(&renamed).unwrap(), original);
+        match probe_version(petalfall.game_dir(), "All the Mods 10")
+            .await
+            .unwrap()
+        {
+            VersionProbe::Found(version) => {
+                assert_eq!(version.json.id, "All the Mods 10");
+                assert_eq!(version.json_path, renamed);
+            }
+            VersionProbe::Broken(broken) => panic!("改名后应认得出：{broken:?}"),
+        }
+        let list = petalfall.list_instances().await.unwrap();
+        assert!(list.iter().all(|i| i.id != "改得成"));
+        let fixed = list.iter().find(|i| i.id == "All the Mods 10").unwrap();
+        assert!(
+            matches!(fixed.version, crate::instances::InstanceVersion::Ready(_)),
+            "{:?}",
+            fixed.version
+        );
+        assert_eq!(fixed.unrepairable, None);
+    }
+
+    /// Windows 的文件名里放不下的名字（保留字符、控制字符、设备名）在盘上造不出那样的版本 JSON，直接拿名字核对：过不了
+    /// 改名校验的不交回，过得了的原样交回。
+    #[test]
+    fn only_a_name_the_instance_can_be_renamed_to_is_suggested() {
+        let existing = ["atm10".to_owned(), "RLCraft".to_owned()];
+        assert_eq!(
+            renamable_to("atm10", "All the Mods 10".to_owned(), &existing).as_deref(),
+            Some("All the Mods 10")
+        );
+        let too_long = "樱".repeat(33);
+        for name in [
+            "a:b",
+            "a?b",
+            "a\u{7}b",
+            "CON",
+            "nul.tar",
+            too_long.as_str(),
+            "生存 ",
+            "生存.",
+            ".atm",
+            "rlcraft",
+            // 命名规则放行、界面提交时却会被去掉的首尾空白：开头的半角空格，段尾的全角空格、不换行空格与 U+FEFF。
+            " ATM10",
+            "生存\u{3000}",
+            "生存\u{a0}",
+            "\u{feff}生存",
+        ] {
+            assert_eq!(
+                renamable_to("atm10", name.to_owned(), &existing),
+                None,
+                "{name:?}"
+            );
+        }
+        // 中间的空白不受影响。
+        assert_eq!(
+            renamable_to("atm10", "All\u{3000}the Mods".to_owned(), &existing).as_deref(),
+            Some("All\u{3000}the Mods")
         );
     }
 
@@ -1906,6 +3223,214 @@ mod tests {
         assert_eq!(plan, RepairPlan::Complete);
     }
 
+    /// 重装 Forge 途中被打断，盘上是只合并了原版的那份版本 JSON，未完成标记又读不出来（写坏了，或是这一版不认识的
+    /// 格式）：安装记录里记着 Forge、版本 JSON 里一个加载器都探不出，照安装记录重装，不照原版那份补全把实例补成原版。
+    /// 标记读不出来时版本 JSON 里探得出加载器（记录里那一种、玩家换上的 Fabric、只装着的 OptiFine）、没有记录、记录读不出
+    /// 或记录里的加载器认不出来，都照旧补全；没有标记时不看安装记录，记录与版本 JSON 对不上也照旧补全。
+    #[tokio::test]
+    async fn an_unreadable_marker_reinstalls_from_the_record_only_when_the_json_has_no_loader() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        let forge_version = format!("47.2.{}", fastrand::u16(..));
+        let recorded = request(
+            "1.20.1",
+            Some(LoaderChoice::Forge),
+            Some(forge_version.as_str()),
+        );
+        let vanilla_only = |id: &str| {
+            format!(r#"{{"id":"{id}","type":"release","clientVersion":"1.20.1","mainClass":"M"}}"#)
+        };
+        let with_forge = |id: &str| {
+            format!(
+                r#"{{"id":"{id}","type":"release","clientVersion":"1.20.1","mainClass":"M",
+                    "libraries":[{{"name":"net.minecraftforge:forge:1.20.1-{forge_version}:client"}}]}}"#
+            )
+        };
+        let put_marker = |dir: &Path, bytes: &[u8]| {
+            let path = marker_path(dir);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let unreadable: [&[u8]; 2] = [
+            b"{ not json",
+            br#"{"kind":"migrate","outcome":"pending","started_at":1700000000000,"error":null}"#,
+        ];
+
+        let dir = write_version(&game, "重装到一半", &vanilla_only("重装到一半"));
+        InstallRecordStore::for_version_dir(&dir)
+            .save(&recorded.spec())
+            .await
+            .unwrap();
+        for bytes in unreadable {
+            put_marker(&dir, bytes);
+            let (plan, marker) = petalfall.begin_repair("重装到一半").await.unwrap();
+            assert_eq!(plan, RepairPlan::Reinstall(recorded.clone()));
+            assert_eq!(
+                marker.kind,
+                IncompleteKind::Install {
+                    spec: recorded.spec()
+                }
+            );
+            assert_eq!(
+                MarkerStore::for_version_dir(&dir).load().await.unwrap(),
+                Some(marker)
+            );
+        }
+
+        let forge_kept = write_version(&game, "Forge 还在", &with_forge("Forge 还在"));
+        put_marker(&forge_kept, unreadable[0]);
+        InstallRecordStore::for_version_dir(&forge_kept)
+            .save(&recorded.spec())
+            .await
+            .unwrap();
+        let fabric_swapped = write_version(
+            &game,
+            "换成了 Fabric",
+            &fabric_instance_json("换成了 Fabric", "0.16.10"),
+        );
+        put_marker(&fabric_swapped, unreadable[0]);
+        InstallRecordStore::for_version_dir(&fabric_swapped)
+            .save(&recorded.spec())
+            .await
+            .unwrap();
+        // 只装着 OptiFine 也算探出了加载器：被打断的现场探不出它，照记录重装会把玩家装的它盖掉。
+        let optifine_only = write_version(
+            &game,
+            "只装着 OptiFine",
+            r#"{"id":"只装着 OptiFine","type":"release","clientVersion":"1.20.1","mainClass":"M",
+                "libraries":[{"name":"optifine:OptiFine:1.20.1_HD_U_I6"}]}"#,
+        );
+        put_marker(&optifine_only, unreadable[0]);
+        InstallRecordStore::for_version_dir(&optifine_only)
+            .save(&recorded.spec())
+            .await
+            .unwrap();
+        let no_record = write_version(&game, "没有记录", &vanilla_only("没有记录"));
+        put_marker(&no_record, unreadable[0]);
+        let bad_record = write_version(&game, "记录写坏了", &vanilla_only("记录写坏了"));
+        put_marker(&bad_record, unreadable[0]);
+        std::fs::write(
+            bad_record
+                .join(PETALFALL_META_DIR)
+                .join("install-record.json"),
+            b"{ not json",
+        )
+        .unwrap();
+        assert!(
+            InstallRecordStore::for_version_dir(&bad_record)
+                .load()
+                .await
+                .is_err(),
+            "夹具里的安装记录要读不出来"
+        );
+        let unknown = write_version(&game, "记录认不出", &vanilla_only("记录认不出"));
+        put_marker(&unknown, unreadable[0]);
+        InstallRecordStore::for_version_dir(&unknown)
+            .save(&InstallSpec {
+                loader: Some("rift".into()),
+                ..recorded.spec()
+            })
+            .await
+            .unwrap();
+        let no_marker = write_version(&game, "没有标记", &vanilla_only("没有标记"));
+        InstallRecordStore::for_version_dir(&no_marker)
+            .save(&recorded.spec())
+            .await
+            .unwrap();
+
+        for (id, dir) in [
+            ("Forge 还在", forge_kept),
+            ("换成了 Fabric", fabric_swapped),
+            ("只装着 OptiFine", optifine_only),
+            ("没有记录", no_record),
+            ("记录写坏了", bad_record),
+            ("记录认不出", unknown),
+            ("没有标记", no_marker),
+        ] {
+            let (plan, marker) = petalfall.begin_repair(id).await.unwrap();
+            assert_eq!(plan, RepairPlan::Complete, "{id}");
+            assert_eq!(marker.kind, IncompleteKind::Repair, "{id}");
+            assert_eq!(
+                MarkerStore::for_version_dir(&dir).load().await.unwrap(),
+                Some(marker),
+                "{id}"
+            );
+        }
+    }
+
+    /// 安装器在本机生成的文件（这里是 NeoForge 补丁后的客户端 jar）补全下不回来：缺了它补全就照加载器文件缺失
+    /// 停下，不报成功，也不进任何下载步骤，连测速探针都不发；文件放回去后同一个方案照常补全，这时才测速。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn repair_stops_when_a_processor_output_of_the_loader_is_missing() {
+        use crate::sources::tests::probe_count;
+        // 测速的两个源钉到两台本地 mock 上，探针发没发出去看得见。
+        let official = MockServer::start().await;
+        let mirror = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path()).with_source_routes(
+            std::sync::Arc::new(crate::sources::tests::Routes {
+                official: official.uri(),
+                mirror: mirror.uri(),
+            }),
+            std::time::Duration::from_secs(600),
+            std::time::Duration::from_secs(30),
+        );
+        write_version(
+            petalfall.game_dir(),
+            "整合包",
+            r#"{"id":"整合包","type":"release","mainClass":"cpw.mods.bootstraplauncher.BootstrapLauncher",
+                "arguments":{"jvm":[],"game":["--fml.neoForgeVersion","21.1.250","--fml.fmlVersion","4.0.44",
+                "--fml.mcVersion","1.21.1","--fml.neoFormVersion","20240808.144430","--launchTarget","forgeclient"]}}"#,
+        );
+        let layout = petalfall.layout();
+        let patched =
+            layout.library_path("net/neoforged/neoforge/21.1.250/neoforge-21.1.250-client.jar");
+        let srg = layout.library_path(
+            "net/minecraft/client/1.21.1-20240808.144430/client-1.21.1-20240808.144430-srg.jar",
+        );
+        std::fs::create_dir_all(srg.parent().unwrap()).unwrap();
+        std::fs::write(&srg, b"srg").unwrap();
+        let (plan, _) = petalfall.begin_repair("整合包").await.unwrap();
+        assert_eq!(plan, RepairPlan::Complete);
+
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let err = petalfall
+            .repair_instance("整合包", &plan, Some(&tx))
+            .await
+            .unwrap_err();
+        drop(tx);
+        assert!(
+            matches!(
+                &err,
+                CoreError::Install(petalfall_install::Error::LoaderLibraryMissing { path })
+                    if *path == patched
+            ),
+            "{err:?}"
+        );
+        assert!(phases_of(&drain(rx)).is_empty(), "不该进到下载步骤");
+        for server in [&official, &mirror] {
+            assert_eq!(
+                server.received_requests().await.unwrap().len(),
+                0,
+                "核对没过时一个请求都不发"
+            );
+        }
+
+        std::fs::create_dir_all(patched.parent().unwrap()).unwrap();
+        std::fs::write(&patched, b"patched").unwrap();
+        let outcome = petalfall
+            .repair_instance("整合包", &plan, None)
+            .await
+            .unwrap();
+        assert!(!outcome.reinstalled);
+        // 核对过了才测速：两个源各收到一个探针，上面的 0 不是因为测速根本没接到这两台 mock 上。
+        assert_eq!(
+            (probe_count(&official).await, probe_count(&mirror).await),
+            (1, 1)
+        );
+    }
+
     #[tokio::test]
     async fn abandon_removes_the_directory_and_is_idempotent() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1925,10 +3450,35 @@ mod tests {
             use_template: false,
         };
         let err = InstanceRequest::from_spec("x", &spec).unwrap_err();
-        assert!(matches!(
-            err,
-            CoreError::Instance(InstanceError::NotRepairable { .. })
-        ));
+        assert!(
+            matches!(
+                &err,
+                CoreError::Instance(InstanceError::NotRepairable { id, reason })
+                    if id == "x" && reason == "未完成标记里记的加载器 rift 不认识"
+            ),
+            "{err:?}"
+        );
+    }
+
+    /// 加载器认不出来时原因照 spec 读自哪份文件说：未完成标记里的说未完成标记，安装记录里的说安装记录，种类都是
+    /// 照它装不回去的 no_record。
+    #[test]
+    fn an_unknown_loader_is_blamed_on_the_file_it_was_read_from() {
+        let key = format!("未来的加载器-{}", fastrand::u32(..));
+        let spec = InstallSpec {
+            mc_version: "1.21.1".into(),
+            loader: Some(key.clone()),
+            loader_version: Some("1.0".into()),
+            use_template: fastrand::bool(),
+        };
+        assert_eq!(
+            recorded_request(&spec, SpecSource::Marker),
+            Err(no_record(&format!("未完成标记里记的加载器 {key} 不认识")))
+        );
+        assert_eq!(
+            recorded_request(&spec, SpecSource::Record),
+            Err(no_record(&format!("安装记录里记的加载器 {key} 不认识")))
+        );
     }
 
     /// 加载器版本号来自远端版本列表，会拼进安装器地址、缓存文件名与版本 id：不是单个安全路径段时在动手之前
@@ -2383,6 +3933,380 @@ mod tests {
                 0,
                 "{entry}"
             );
+        }
+    }
+
+    /// 装 Forge 系加载器时处理器开跑前换上原版版本 JSON 的接线：假的 Forge 安装器加假 java 批处理，走真正的
+    /// create_instance_dir 与 install_instance。
+    ///
+    /// 假处理器只有一个参数 `{MINECRAFT_JAR}`，按它找客户端 jar 旁边的版本 JSON（官方启动器布局里那个位置的原版
+    /// 版本 JSON），找不到就非零退出；找到了照抄一份到 java 旁边的 seen.json，用例据此看它读到的是哪一份。java 旁边
+    /// 放着 fail.flag 时抄完再非零退出，当作处理器失败。批处理里只写相对脚本所在目录的路径（%~dp0、%~dpn4），临时
+    /// 目录在中文用户名下时脚本文字不会读成乱码。
+    #[cfg(windows)]
+    mod processor_json {
+        use super::*;
+        use crate::config::PetalfallConfig;
+        use crate::java::JavaEnv;
+        use std::io::Write;
+        use std::path::PathBuf;
+
+        /// 这个版本的安装器内嵌的版本 JSON 继承原版，合并得成。
+        const MERGEABLE: &str = "1.0";
+        /// 这个版本的安装器内嵌的版本 JSON 继承的是别的游戏版本：处理器跑完之后合并失败。
+        const UNMERGEABLE: &str = "2.0";
+        const FORGE_MAIN: &str = "net.minecraftforge.bootstrap.ForgeBootstrap";
+
+        struct Fixture {
+            _tmp: tempfile::TempDir,
+            _server: MockServer,
+            petalfall: Petalfall,
+            bin: PathBuf,
+            vanilla: VersionJson,
+        }
+
+        impl Fixture {
+            fn request(&self, forge: &str) -> InstanceRequest {
+                request("test", Some(LoaderChoice::Forge), Some(forge))
+            }
+
+            fn json_path(&self, id: &str) -> PathBuf {
+                self.petalfall
+                    .game_dir()
+                    .join("versions")
+                    .join(id)
+                    .join(format!("{id}.json"))
+            }
+
+            /// 实例 `id` 装加载器之前、只合并了原版的那份。
+            fn base(&self, id: &str) -> VersionJson {
+                merge_for_instance(id, &self.vanilla, None).unwrap()
+            }
+
+            fn fail_processors(&self, fail: bool) {
+                let flag = self.bin.join("fail.flag");
+                if fail {
+                    std::fs::write(flag, b"").unwrap();
+                } else if flag.exists() {
+                    std::fs::remove_file(flag).unwrap();
+                }
+            }
+
+            /// 跑一次安装，交回结果与处理器这一次读到的版本 JSON（没跑到处理器或读不到时为 `None`）。
+            async fn install(
+                &self,
+                id: &str,
+                forge: &str,
+            ) -> (Result<InstanceInstallOutcome>, Option<VersionJson>) {
+                let seen = self.bin.join("seen.json");
+                if seen.exists() {
+                    std::fs::remove_file(&seen).unwrap();
+                }
+                let outcome = self
+                    .petalfall
+                    .install_instance(id, &self.request(forge), None)
+                    .await;
+                let read = seen.exists().then(|| {
+                    VersionJson::from_json_str(&std::fs::read_to_string(&seen).unwrap()).unwrap()
+                });
+                (outcome, read)
+            }
+        }
+
+        async fn fixture() -> Fixture {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().to_path_buf();
+            let game = root.join("game");
+            let stored = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+
+            // 处理器 jar 只要 MANIFEST.MF 里有 Main-Class，真正执行的是假 java。
+            let processor = game.join(r"libraries\test\proc\1\proc-1.jar");
+            std::fs::create_dir_all(processor.parent().unwrap()).unwrap();
+            let mut jar = zip::ZipWriter::new(std::fs::File::create(&processor).unwrap());
+            jar.start_file("META-INF/MANIFEST.MF", stored).unwrap();
+            jar.write_all(b"Manifest-Version: 1.0\r\nMain-Class: test.Processor\r\n\r\n")
+                .unwrap();
+            jar.finish().unwrap();
+
+            let home = root.join("jdk-17");
+            for file in [home.join("release"), home.join(r"lib\modules")] {
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, b"stub").unwrap();
+            }
+            let bin = home.join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            let java = bin.join("java-17.cmd");
+            // 参数依次是 -cp、classpath、Main-Class、处理器自己的参数，所以客户端 jar 是 %4。
+            std::fs::write(
+                &java,
+                "@echo off\r\n\
+                 if not exist \"%~dpn4.json\" exit /b 2\r\n\
+                 copy /y \"%~dpn4.json\" \"%~dp0seen.json\" >nul\r\n\
+                 if exist \"%~dp0fail.flag\" exit /b 1\r\n\
+                 exit /b 0\r\n",
+            )
+            .unwrap();
+
+            let libs = [
+                format!("com.mojang:realms:1.{}", fastrand::u16(..)),
+                format!("org.lwjgl:lwjgl:3.{}", fastrand::u16(..)),
+            ];
+            let vanilla = serde_json::json!({
+                "id": "test", "type": "release", "mainClass": "net.minecraft.client.main.Main",
+                "javaVersion": { "component": "java-runtime-gamma", "majorVersion": 17 },
+                "libraries": libs.iter().map(|name| serde_json::json!({
+                    "name": name, "url": "https://libraries.minecraft.net/"
+                })).collect::<Vec<_>>(),
+            })
+            .to_string();
+
+            // 官方地址用解析不了的域名，经源计划落到 mock：接线断了也连不到真实网络。
+            let server = MockServer::start().await;
+            let base = "https://meta.invalid";
+            let mut routes = vec![
+                (
+                    "/manifest.json".to_owned(),
+                    format!(
+                        r#"{{"latest":{{"release":"test","snapshot":"test"}},
+                            "versions":[{{"id":"test","type":"release","url":"{base}/test.json",
+                            "time":"t","releaseTime":"t"}}]}}"#
+                    )
+                    .into_bytes(),
+                ),
+                ("/test.json".to_owned(), vanilla.clone().into_bytes()),
+            ];
+            for name in &libs {
+                let parts: Vec<&str> = name.split(':').collect();
+                let [group, artifact, version] = parts[..] else {
+                    unreachable!("坐标是三段")
+                };
+                routes.push((
+                    format!(
+                        "/{}/{artifact}/{version}/{artifact}-{version}.jar",
+                        group.replace('.', "/")
+                    ),
+                    format!("{name} 的字节").into_bytes(),
+                ));
+            }
+            for (forge, inherits) in [(MERGEABLE, "test"), (UNMERGEABLE, "其他版本")] {
+                let profile = serde_json::json!({
+                    "version": format!("test-forge-{forge}"),
+                    "minecraft": "test",
+                    "json": "/version.json",
+                    "processors": [{ "jar": "test:proc:1", "args": ["{MINECRAFT_JAR}"] }],
+                });
+                let embedded = serde_json::json!({
+                    "id": format!("test-forge-{forge}"), "inheritsFrom": inherits,
+                    "mainClass": FORGE_MAIN, "libraries": []
+                });
+                let mut installer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+                for (name, body) in [
+                    ("install_profile.json", profile),
+                    ("version.json", embedded),
+                ] {
+                    installer.start_file(name, stored).unwrap();
+                    installer.write_all(body.to_string().as_bytes()).unwrap();
+                }
+                routes.push((
+                    format!(
+                        "/net/minecraftforge/forge/test-{forge}/forge-test-{forge}-installer.jar"
+                    ),
+                    installer.finish().unwrap().into_inner(),
+                ));
+            }
+            for (route, body) in routes {
+                Mock::given(method("GET"))
+                    .and(path(route))
+                    .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+                    .mount(&server)
+                    .await;
+            }
+
+            let config = PetalfallConfig {
+                default_java: Some(java.clone()),
+                extra_java_paths: vec![java],
+                auto_download_java: false,
+                ..PetalfallConfig::default()
+            };
+            let petalfall = Petalfall::for_test(config, root.clone(), game)
+                .with_manifest_url(format!("{base}/manifest.json"))
+                .with_source_routes(
+                    std::sync::Arc::new(crate::sources::tests::Routes {
+                        official: server.uri(),
+                        mirror: server.uri(),
+                    }),
+                    std::time::Duration::from_secs(600),
+                    std::time::Duration::from_secs(2),
+                );
+            // 识别结果预先记进识别缓存：安装取 Java 时命中缓存，不拉起假 java，也不扫测试机上真装着的 Java。
+            let seeded = petalfall
+                .detect_java_with(&JavaEnv::for_test(
+                    |exe: &Path| {
+                        let home = exe.parent().and_then(Path::parent).and_then(Path::file_name);
+                        assert_eq!(home, Some(std::ffi::OsStr::new("jdk-17")), "夹具里没有 {}", exe.display());
+                        Ok("openjdk version \"17.0.8\" 2023-07-18\nOpenJDK 64-Bit Server VM (build 17.0.8+7-LTS, mixed mode)\n".to_owned())
+                    },
+                    String::new(),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(
+                seeded
+                    .iter()
+                    .map(|java| (java.version.major, java.is_complete()))
+                    .collect::<Vec<_>>(),
+                vec![(17, true)]
+            );
+
+            Fixture {
+                _tmp: tmp,
+                _server: server,
+                petalfall,
+                bin,
+                vanilla: VersionJson::from_json_str(&vanilla).unwrap(),
+            }
+        }
+
+        fn library_names(json: &VersionJson) -> Vec<&str> {
+            json.libraries.iter().map(|lib| lib.name.as_str()).collect()
+        }
+
+        /// 新建：处理器从客户端 jar 旁边读到的是只合并了原版的那份（原版的库清单），装成后那里是合并结果。
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_new_forge_instance_hands_processors_the_vanilla_json_and_keeps_the_merged_one() {
+            let f = fixture().await;
+            let id = "旧版铁砧";
+            f.petalfall
+                .create_instance_dir(id, &f.request(MERGEABLE))
+                .await
+                .unwrap();
+
+            let (outcome, seen) = f.install(id, MERGEABLE).await;
+
+            outcome.unwrap();
+            let seen = seen.expect("处理器应读到客户端 jar 旁边的版本 JSON");
+            assert_eq!(seen, f.base(id));
+            assert_eq!(library_names(&seen), library_names(&f.vanilla));
+            let installed =
+                VersionJson::from_json_str(&std::fs::read_to_string(f.json_path(id)).unwrap())
+                    .unwrap();
+            assert_eq!(installed.id, id);
+            assert_eq!(installed.main_class.as_deref(), Some(FORGE_MAIN));
+            assert_eq!(installed.inherits_from, None);
+        }
+
+        /// 新建没装成（处理器失败，或处理器跑完了合并不成）：实例目录里不留那份原版的版本 JSON。
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_failed_new_forge_instance_leaves_no_version_json() {
+            let f = fixture().await;
+
+            let id = "处理器失败";
+            f.petalfall
+                .create_instance_dir(id, &f.request(MERGEABLE))
+                .await
+                .unwrap();
+            f.fail_processors(true);
+            let (outcome, seen) = f.install(id, MERGEABLE).await;
+            let err = outcome.unwrap_err();
+            assert!(
+                matches!(
+                    &err,
+                    CoreError::Install(petalfall_install::Error::ProcessorFailed {
+                        status: Some(1),
+                        ..
+                    })
+                ),
+                "{err:?}"
+            );
+            assert_eq!(seen, Some(f.base(id)), "处理器跑的时候读得到原版那份");
+            assert!(!f.json_path(id).exists());
+
+            let id = "合并不成";
+            f.petalfall
+                .create_instance_dir(id, &f.request(UNMERGEABLE))
+                .await
+                .unwrap();
+            f.fail_processors(false);
+            let (outcome, seen) = f.install(id, UNMERGEABLE).await;
+            let err = outcome.unwrap_err();
+            assert!(
+                matches!(
+                    &err,
+                    CoreError::Install(petalfall_install::Error::UnsupportedInstallProfile { .. })
+                ),
+                "{err:?}"
+            );
+            assert_eq!(seen, Some(f.base(id)), "处理器已经跑完");
+            assert!(!f.json_path(id).exists());
+        }
+
+        /// 重新安装加载器、实例里是装好的合并结果（Forge 自己的库下载地址是空串，处理器读它会抛错）：处理器读到的是
+        /// 原版那份；装不成时合并结果逐字节回来，再装一次装成了就换成新的合并结果。
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn reinstalling_over_a_merged_json_hands_processors_the_vanilla_one() {
+            let f = fixture().await;
+            let id = "老整合包";
+            f.petalfall
+                .create_instance_dir(id, &f.request(MERGEABLE))
+                .await
+                .unwrap();
+            let forge = VersionJson::from_json_str(&format!(
+                r#"{{"id":"test-forge-{MERGEABLE}","inheritsFrom":"test","mainClass":"{FORGE_MAIN}",
+                    "libraries":[{{"name":"net.minecraftforge:forge:test-{MERGEABLE}:client",
+                    "downloads":{{"artifact":{{"path":"net/minecraftforge/forge/test-{MERGEABLE}/forge-test-{MERGEABLE}-client.jar",
+                    "url":"","sha1":"{}","size":{}}}}}}}]}}"#,
+                "0".repeat(40),
+                fastrand::u32(1..),
+            ))
+            .unwrap();
+            let merged = merge_for_instance(id, &f.vanilla, Some(&forge)).unwrap();
+            let before = serde_json::to_vec_pretty(&merged).unwrap();
+            assert!(
+                String::from_utf8_lossy(&before).contains(r#""url": """#),
+                "夹具要带着下载地址为空串的库"
+            );
+            std::fs::write(f.json_path(id), &before).unwrap();
+
+            f.fail_processors(true);
+            let (outcome, seen) = f.install(id, MERGEABLE).await;
+            assert!(outcome.is_err());
+            let seen = seen.expect("处理器应读到客户端 jar 旁边的版本 JSON");
+            assert_eq!(seen, f.base(id), "读到的不是实例原来的合并结果");
+            assert_eq!(library_names(&seen), library_names(&f.vanilla));
+            assert_eq!(std::fs::read(f.json_path(id)).unwrap(), before);
+
+            f.fail_processors(false);
+            let (outcome, seen) = f.install(id, MERGEABLE).await;
+            outcome.unwrap();
+            assert_eq!(seen, Some(f.base(id)));
+            let installed =
+                VersionJson::from_json_str(&std::fs::read_to_string(f.json_path(id)).unwrap())
+                    .unwrap();
+            assert_eq!(installed.main_class.as_deref(), Some(FORGE_MAIN));
+            assert_eq!(library_names(&installed), library_names(&f.vanilla));
+        }
+
+        /// 实例的版本 JSON 写坏了、照记下的内容重装：处理器读到的是原版那份，装不成时写坏的原字节逐字节回来。
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn reinstalling_over_a_corrupt_json_restores_its_bytes_on_failure() {
+            let f = fixture().await;
+            let id = "写坏了";
+            f.petalfall
+                .create_instance_dir(id, &f.request(MERGEABLE))
+                .await
+                .unwrap();
+            let corrupt: Vec<u8> = (0..fastrand::usize(1..4096))
+                .map(|_| fastrand::u8(..))
+                .collect();
+            std::fs::write(f.json_path(id), &corrupt).unwrap();
+
+            f.fail_processors(true);
+            let (outcome, seen) = f.install(id, MERGEABLE).await;
+
+            assert!(outcome.is_err());
+            assert_eq!(seen, Some(f.base(id)));
+            assert_eq!(std::fs::read(f.json_path(id)).unwrap(), corrupt);
         }
     }
 }

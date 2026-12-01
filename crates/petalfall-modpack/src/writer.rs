@@ -20,7 +20,7 @@ use crate::archive::read_pack;
 use crate::error::{Error, Result};
 use crate::manifest::{
     MODRINTH_DOCUMENT, MODRINTH_PLATFORM_HOSTS, PackFormat, PackLoader, RemoteFiles,
-    check_download_url, loader_dependency_key,
+    check_download_url, game_version, loader_dependency_key, loader_version,
 };
 use crate::path::SafeRelativePath;
 
@@ -66,8 +66,11 @@ pub struct IndexFile {
 pub struct OverrideFile {
     /// 相对实例目录的路径；包里落在 `overrides/<path>`。
     pub path: SafeRelativePath,
-    /// 本地源文件。
+    /// 本地源文件；`content` 有值时不读它。
     pub source: PathBuf,
+    /// 包里要写的内容与盘上的不一样时（调用方去掉了其中几行之类）由调用方给出，写包时照它写、不读 `source`，
+    /// 盘上的文件不动。`None` 时流式读 `source`。
+    pub content: Option<Vec<u8>>,
 }
 
 /// 一次导出要写的全部内容。
@@ -127,11 +130,16 @@ pub fn write_pack(
     let index = validate(pack)?;
     let mut sizes = Vec::with_capacity(pack.overrides.len());
     for file in &pack.overrides {
-        let meta = std::fs::metadata(&file.source).map_err(|source| Error::Io {
-            path: file.source.clone(),
-            source,
-        })?;
-        sizes.push(meta.len());
+        let size = match &file.content {
+            Some(content) => content.len() as u64,
+            None => std::fs::metadata(&file.source)
+                .map_err(|source| Error::Io {
+                    path: file.source.clone(),
+                    source,
+                })?
+                .len(),
+        };
+        sizes.push(size);
     }
     let bytes_total: u64 = sizes.iter().sum();
 
@@ -172,17 +180,23 @@ fn remove_failed(dest: &Path) {
     }
 }
 
-/// 写前校验，产出要写的清单 JSON。
+/// 写前校验，产出要写的清单 JSON。游戏版本号与加载器版本号按读包的同一套规则查：读包拒收的版本号要在写包前
+/// 就报出是哪个字段、为什么不行，而不是整包写完才在回读时笼统地报没通过校验。
 fn validate(pack: &ExportPack) -> Result<Vec<u8>> {
     let name = required(&pack.name, "name")?;
     let version_id = required(&pack.version_id, "versionId")?;
-    let minecraft = required(&pack.minecraft, "dependencies.minecraft")?;
+    let minecraft = game_version(MODRINTH_DOCUMENT, "dependencies.minecraft", &pack.minecraft)?;
     let loader = pack
         .loader
         .as_ref()
         .map(|loader| {
-            required(&loader.version, loader_dependency_key(loader.kind))
-                .map(|version| (loader_dependency_key(loader.kind), version))
+            let key = loader_dependency_key(loader.kind);
+            loader_version(
+                MODRINTH_DOCUMENT,
+                &format!("dependencies.{key}"),
+                &loader.version,
+            )
+            .map(|version| (key, version))
         })
         .transpose()?;
 
@@ -224,7 +238,12 @@ fn validate(pack: &ExportPack) -> Result<Vec<u8>> {
         name,
         summary: pack.summary.as_deref(),
         files: entries,
-        dependencies: Dependencies { minecraft, loader },
+        dependencies: Dependencies {
+            minecraft: &minecraft,
+            loader: loader
+                .as_ref()
+                .map(|(key, version)| (*key, version.as_str())),
+        },
     };
     serde_json::to_vec(&document).map_err(|err| Error::invalid(MODRINTH_DOCUMENT, err.to_string()))
 }
@@ -290,10 +309,13 @@ fn write_archive(
         writer
             .start_file(format!("{OVERRIDES_PREFIX}{}", file.path), options)
             .map_err(zip_error)?;
-        let mut source = File::open(&file.source).map_err(|source| Error::Io {
-            path: file.source.clone(),
-            source,
-        })?;
+        let mut source: Box<dyn Read + '_> = match &file.content {
+            Some(content) => Box::new(content.as_slice()),
+            None => Box::new(File::open(&file.source).map_err(|source| Error::Io {
+                path: file.source.clone(),
+                source,
+            })?),
+        };
         let mut copied = 0u64;
         loop {
             if is_cancelled() {
@@ -703,6 +725,7 @@ mod tests {
             with_override.overrides = vec![OverrideFile {
                 path: path("config/big.bin"),
                 source: source.clone(),
+                content: None,
             }];
             let dest = tmp.path().join(format!("cancel-{nth}.mrpack"));
             let calls = Cell::new(0u32);
@@ -728,6 +751,7 @@ mod tests {
         across.overrides = vec![OverrideFile {
             path: path("Mods/Sodium.jar"),
             source: source.clone(),
+            content: None,
         }];
         let err = write(&across, &dest).unwrap_err();
         assert!(
@@ -741,10 +765,12 @@ mod tests {
             OverrideFile {
                 path: path("config/a.toml"),
                 source: source.clone(),
+                content: None,
             },
             OverrideFile {
                 path: path("CONFIG/A.TOML"),
                 source,
+                content: None,
             },
         ];
         assert!(matches!(
@@ -834,6 +860,87 @@ mod tests {
         }
     }
 
+    /// 读包拒收的游戏版本号与加载器版本号，写包前就拒绝：报出字段与原因，不建文件。分隔符、反斜杠与冒号插在
+    /// 随机位置也一样拒；前后的空白照旧去掉，写进清单的是去掉之后的。
+    #[test]
+    fn unusable_version_numbers_are_refused_before_creating_the_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("bad.mrpack");
+        let seed = time_seed();
+        let mut rng = Rng(seed);
+        let mut spliced = |base: &str, bad: char| {
+            let at = (rng.next() % (base.len() as u64 + 1)) as usize;
+            format!("{}{bad}{}", &base[..at], &base[at..])
+        };
+        let loader = |kind, version: String| pack(Some(PackLoader { kind, version }));
+        let minecraft = |version: String| ExportPack {
+            minecraft: version,
+            ..pack(None)
+        };
+        let cases: Vec<(ExportPack, String)> = vec![
+            {
+                let v = spliced("1.21.1", '/');
+                let reason =
+                    format!("dependencies.minecraft 的游戏版本号「{v}」不能用：含路径分隔符");
+                (minecraft(v), reason)
+            },
+            {
+                let v = spliced("1.21.1", ':');
+                let reason = format!(
+                    "dependencies.minecraft 的游戏版本号「{v}」不能用：含冒号（盘符或备用数据流）"
+                );
+                (minecraft(v), reason)
+            },
+            (
+                minecraft("1.21.1.".into()),
+                "dependencies.minecraft 的游戏版本号「1.21.1.」不能用：有段以点或空格结尾".into(),
+            ),
+            (
+                minecraft("..".into()),
+                "dependencies.minecraft 的游戏版本号「..」不能用：含 . 或 .. 段".into(),
+            ),
+            {
+                let v = spliced("47.3.0", '\\');
+                let reason = format!("dependencies.forge 的加载器版本号「{v}」不能用：含反斜杠");
+                (loader(PackLoaderKind::Forge, v), reason)
+            },
+            {
+                let v = spliced("21.1.77", '/');
+                let reason =
+                    format!("dependencies.neoforge 的加载器版本号「{v}」不能用：含路径分隔符");
+                (loader(PackLoaderKind::NeoForge, v), reason)
+            },
+            (
+                loader(PackLoaderKind::Fabric, "0.16.9.".into()),
+                "dependencies.fabric-loader 的加载器版本号「0.16.9.」不能用：有段以点或空格结尾"
+                    .into(),
+            ),
+        ];
+        for (bad, expected) in cases {
+            let err = write(&bad, &dest).unwrap_err();
+            assert!(
+                matches!(
+                    &err,
+                    Error::ManifestInvalid {
+                        document: "modrinth.index.json",
+                        reason,
+                    } if *reason == expected
+                ),
+                "seed {seed}：{expected}：{err:?}"
+            );
+            assert!(!dest.exists(), "seed {seed}：{expected}");
+        }
+
+        let padded = ExportPack {
+            minecraft: " 1.21.1 ".into(),
+            ..loader(PackLoaderKind::Quilt, "\t0.27.1 ".into())
+        };
+        write(&padded, &dest).unwrap();
+        let dependencies = &index_json(&dest)["dependencies"];
+        assert_eq!(dependencies["minecraft"], "1.21.1");
+        assert_eq!(dependencies["quilt-loader"], "0.27.1");
+    }
+
     #[test]
     fn overrides_round_trip_with_progress_ending_at_the_total() {
         let tmp = tempfile::tempdir().unwrap();
@@ -862,6 +969,7 @@ mod tests {
             overrides.push(OverrideFile {
                 path: path(at),
                 source,
+                content: None,
             });
         }
         let mut with_overrides = pack(None);
@@ -940,6 +1048,7 @@ mod tests {
         broken.overrides = vec![OverrideFile {
             path: path("config/gone.txt"),
             source: gone.clone(),
+            content: None,
         }];
         let dest = tmp.path().join("x.mrpack");
         let err = write(&broken, &dest).unwrap_err();
@@ -948,6 +1057,59 @@ mod tests {
             "{err:?}"
         );
         assert!(!dest.exists());
+    }
+
+    /// 调用方给了内容的覆盖文件照内容写，不读盘：进度、回读校验与写成的条目都按给的内容算，盘上的文件不动；
+    /// 源文件不在也写得成。没给内容的照旧读盘。
+    #[test]
+    fn given_content_is_written_instead_of_the_file_on_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let on_disk = tmp.path().join("options.txt");
+        std::fs::write(&on_disk, b"fov:0.8\nlang:zh_cn\n").unwrap();
+        let plain = tmp.path().join("plain.toml");
+        std::fs::write(&plain, b"a = 1").unwrap();
+        let mut given = pack(None);
+        given.overrides = vec![
+            OverrideFile {
+                path: path("config/yosbr/options.txt"),
+                source: on_disk.clone(),
+                content: Some(b"fov:0.8\n".to_vec()),
+            },
+            OverrideFile {
+                path: path("config/gone.txt"),
+                source: tmp.path().join("gone.txt"),
+                content: Some(Vec::new()),
+            },
+            OverrideFile {
+                path: path("config/plain.toml"),
+                source: plain,
+                content: None,
+            },
+        ];
+        let dest = tmp.path().join("given.mrpack");
+        let mut seen = Vec::new();
+
+        let written = write_pack(&given, &dest, &never, &mut |p| seen.push(p)).unwrap();
+
+        assert_eq!(written.override_files, 3);
+        let last = *seen.last().unwrap();
+        assert_eq!((last.bytes_done, last.bytes_total), (13, 13));
+        assert_eq!(seen[0].bytes_total, 13, "开写前量的也按给的内容算");
+        let mut archive = zip::ZipArchive::new(File::open(&dest).unwrap()).unwrap();
+        for (name, expected) in [
+            ("overrides/config/yosbr/options.txt", &b"fov:0.8\n"[..]),
+            ("overrides/config/gone.txt", b""),
+            ("overrides/config/plain.toml", b"a = 1"),
+        ] {
+            let mut bytes = Vec::new();
+            archive
+                .by_name(name)
+                .unwrap()
+                .read_to_end(&mut bytes)
+                .unwrap();
+            assert_eq!(bytes, expected, "{name}");
+        }
+        assert_eq!(std::fs::read(&on_disk).unwrap(), b"fov:0.8\nlang:zh_cn\n");
     }
 
     fn time_seed() -> u64 {

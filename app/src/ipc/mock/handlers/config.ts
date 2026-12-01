@@ -9,7 +9,7 @@ import type {
   NamedDirectoryDto,
   WorldBackupSettings,
 } from "../../config";
-import { UI_LANGUAGES } from "../../config";
+import { checkProxyHost, normalizeProxyHost, PROXY_MODES, PROXY_PORT_RANGE, UI_LANGUAGES } from "../../config";
 import { IpcError } from "../../errors";
 import type { UsageNoticeAcceptanceDto } from "../../system";
 import { GAME_DIR_CHANGED_ERROR_CODE } from "../../tasks";
@@ -71,6 +71,7 @@ function seedConfig(): ConfigDto {
     has_client_id: true,
     microsoft_login_available: true,
     auto_download_java: true,
+    download_restricted_curseforge_files: false,
     default_java: DEFAULT_JAVA_AUTO,
     after_launch: "minimize",
     check_updates: true,
@@ -82,8 +83,12 @@ function seedConfig(): ConfigDto {
     extra_java_paths: [],
     prefer_dedicated_gpu: false,
     skip_accessibility_onboarding: true,
+    follow_system_game_language: true,
     new_instance_template: true,
     world_backup: { auto: true, keep_per_world: 5, max_total_gb: 20 },
+    proxy_mode: "system",
+    proxy_host: "",
+    proxy_port: null,
   };
 }
 
@@ -353,6 +358,11 @@ export function mockNewInstanceTemplate(): boolean {
   return config.new_instance_template;
 }
 
+/** 受限的 CurseForge 文件是否改从拼出的 CDN 地址下载；整合包 mock 的受限夹具按它决定报不报 distribution_blocked。 */
+export function mockDownloadRestrictedCurseforgeFiles(): boolean {
+  return config.download_restricted_curseforge_files;
+}
+
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], what: string): T {
   if (!allowed.includes(value as T)) throw new IpcError("invalid_argument", `未知${what} ${String(value)}`);
   return value as T;
@@ -396,6 +406,9 @@ function updateConfig(args: MockArgs): void {
   if (args.memory !== undefined) next.memory = parseMemory(args.memory);
   if (args.isolationPolicy !== undefined) next.isolation_policy = oneOf(args.isolationPolicy, ISOLATION_POLICIES, "隔离档位");
   if (args.autoDownloadJava !== undefined) next.auto_download_java = requireBoolean(args, "autoDownloadJava");
+  if (args.downloadRestrictedCurseforgeFiles !== undefined) {
+    next.download_restricted_curseforge_files = requireBoolean(args, "downloadRestrictedCurseforgeFiles");
+  }
   if (args.cacheDirectory !== undefined) next.cache_directory = requireString(args, "cacheDirectory", "update_config");
   const clearClientId = args.clearClientId !== undefined && requireBoolean(args, "clearClientId");
   if (args.clientId !== undefined && clearClientId) throw new IpcError("invalid_argument", "clientId 与 clearClientId 不能同时给");
@@ -419,9 +432,33 @@ function updateConfig(args: MockArgs): void {
   if (args.language !== undefined) next.language = oneOf(args.language, UI_LANGUAGES, "的界面语言");
   if (args.preferDedicatedGpu !== undefined) next.prefer_dedicated_gpu = requireBoolean(args, "preferDedicatedGpu");
   if (args.skipAccessibilityOnboarding !== undefined) next.skip_accessibility_onboarding = requireBoolean(args, "skipAccessibilityOnboarding");
+  if (args.followSystemGameLanguage !== undefined) next.follow_system_game_language = requireBoolean(args, "followSystemGameLanguage");
   if (args.newInstanceTemplate !== undefined) next.new_instance_template = requireBoolean(args, "newInstanceTemplate");
   if (args.worldBackup !== undefined) next.world_backup = parseWorldBackup(args.worldBackup);
+  if (args.proxyMode !== undefined) next.proxy_mode = oneOf(args.proxyMode, PROXY_MODES, "代理档位");
+  if (args.proxyHost !== undefined) next.proxy_host = parseProxyHost(requireString(args, "proxyHost", "update_config"));
+  if (args.proxyPort !== undefined) next.proxy_port = parseProxyPort(args.proxyPort);
+  // 与后端一致：补丁带了代理的任何一项时按应用后的结果查，手动代理缺主机或端口就整次拒绝，不留下用户以为开着、其实连不上的代理
+  const touchesProxy = args.proxyMode !== undefined || args.proxyHost !== undefined || args.proxyPort !== undefined;
+  if (touchesProxy && (next.proxy_mode === "http" || next.proxy_mode === "socks5") && (next.proxy_host === "" || next.proxy_port === null)) {
+    throw new IpcError("invalid_argument", "指定 HTTP 或 SOCKS5 代理时主机与端口都要填");
+  }
   config = next;
+}
+
+/** 与后端 parse_proxy_host 一致：去掉首尾空白与方括号后存，空串合法（表示没填）；拦下的写法不分哪一条，报同一句。 */
+function parseProxyHost(raw: string): string {
+  if (checkProxyHost(raw) !== null) throw new IpcError("invalid_argument", `代理主机 ${raw.trim()} 不合法：只填主机名或 IP，端口另填`);
+  return normalizeProxyHost(raw);
+}
+
+/** 与后端一致：入参按 u32 收，放不进 u32 是 Tauri 自己的参数错误；放得进但不在端口范围里是 invalid_argument。 */
+function parseProxyPort(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 0xffff_ffff) throw tauriArgError("update_config", "proxyPort", "expected u32");
+  if (value < PROXY_PORT_RANGE.min || value > PROXY_PORT_RANGE.max) {
+    throw new IpcError("invalid_argument", `代理端口须在 ${PROXY_PORT_RANGE.min} 到 ${PROXY_PORT_RANGE.max} 之间，收到 ${value}`);
+  }
+  return value;
 }
 
 /** 崩溃页改用独立显卡写成功之后打开独显偏好，与 update_config 改的是同一个字段。 */
@@ -518,7 +555,16 @@ interface ConfigSnapshot {
 }
 
 /** 后来才加进配置、早先存下的快照里没有的字段。 */
-type LaterConfigFields = "extra_java_paths" | "prefer_dedicated_gpu" | "skip_accessibility_onboarding" | "new_instance_template";
+type LaterConfigFields =
+  | "extra_java_paths"
+  | "prefer_dedicated_gpu"
+  | "skip_accessibility_onboarding"
+  | "new_instance_template"
+  | "download_restricted_curseforge_files"
+  | "follow_system_game_language"
+  | "proxy_mode"
+  | "proxy_host"
+  | "proxy_port";
 type StoredConfigSnapshot = Omit<ConfigSnapshot, "config" | "usageNotice"> & {
   config: Omit<ConfigDto, LaterConfigFields> & Partial<Pick<ConfigDto, LaterConfigFields>>;
   usageNotice?: UsageNoticeAcceptanceDto | null;
@@ -531,8 +577,20 @@ export const persist: MockPersist = {
   snapshot: (): ConfigSnapshot => ({ config, extras, disk: [...disk], withVersions: [...withVersions], versions: [...versions], firstRunCompleted, usageNotice }),
   restore: (data) => {
     const saved = data as StoredConfigSnapshot;
-    // 与后端配置的 serde(default) 一致：手动 Java、独显偏好、跳过无障碍引导与沿用默认设置是后加的字段，之前存下的快照没有它们，按默认值读入
-    config = { extra_java_paths: [], prefer_dedicated_gpu: false, skip_accessibility_onboarding: true, new_instance_template: true, ...saved.config };
+    // 与后端配置的 serde(default) 一致：手动 Java、独显偏好、跳过无障碍引导、沿用默认设置、自动下载受限文件、游戏语言跟随
+    // 系统语言与代理是后加的字段，之前存下的快照没有它们，按默认值读入
+    config = {
+      extra_java_paths: [],
+      prefer_dedicated_gpu: false,
+      skip_accessibility_onboarding: true,
+      new_instance_template: true,
+      download_restricted_curseforge_files: false,
+      follow_system_game_language: true,
+      proxy_mode: "system",
+      proxy_host: "",
+      proxy_port: null,
+      ...saved.config,
+    };
     extras = saved.extras;
     disk = new Set(saved.disk);
     withVersions = new Set(saved.withVersions);

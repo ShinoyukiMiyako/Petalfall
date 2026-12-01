@@ -3,7 +3,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
-import { CONFIRM_COPY, DELETE_INSTANCE_COPY, GAME_DIR_SWITCH_COPY, SLOW_LOADING_HINT, TOAST_COPY } from "../../copy/flows";
+import { ACTION_ERROR, CONFIRM_COPY, DELETE_INSTANCE_COPY, GAME_DIR_SWITCH_COPY, REPAIR_EXIT_COPY, SLOW_LOADING_HINT, TOAST_COPY } from "../../copy/flows";
 import { INSTANCE_RESCAN_MIN_MS } from "../../domain/limits";
 import type { GameDirectoryDto } from "../../ipc/config";
 import { IpcError } from "../../ipc/errors";
@@ -60,6 +60,33 @@ function sample(): InstanceDto[] {
     instanceDto("坏掉的", { status: "broken", broken_reason: "缺少版本 JSON", mc_version: null, created_at: NOW - 400 * 24 * HOUR }),
   ];
 }
+
+/** 后端对补全修不好的实例给的原因：列表里与补全拒绝时是同一句。 */
+const UNREPAIRABLE = "缺少版本 JSON，也没有记下当初装的是什么";
+/** 补全修不好的损坏实例：版本 JSON 缺失，也没有安装记录。 */
+const unrepairable = (id: string, overrides: Partial<InstanceDto> = {}) =>
+  instanceDto(id, { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: UNREPAIRABLE, unrepairable_kind: "no_record", mc_version: null, ...overrides });
+/** 版本 JSON 被别的程序占着、读不出来时后端给的原因：带着这个实例自己那份文件的路径。 */
+const unreadableReason = (id: string) =>
+  `版本 JSON 读不出来：文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\${id}\\${id}.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)`;
+/** 版本 JSON 读不出来的损坏实例：带着安装记录也修不好，文件可能完好。overrides 的 incomplete 为 null 时是没有未完成标记的。 */
+const unreadable = (id: string, overrides: Partial<InstanceDto> = {}) =>
+  instanceDto(id, {
+    status: "broken",
+    broken_reason: unreadableReason(id),
+    unrepairable_reason: unreadableReason(id),
+    unrepairable_kind: "unreadable",
+    incomplete: { kind: "install", outcome: "pending", started_at: null, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" }, error: null },
+    mc_version: null,
+    ...overrides,
+  });
+/** 目录里有一份叫 to.json 的版本文件时后端接在原因后面的改名提示，与后端同一个全角分号格式。 */
+const renameHint = (to: string) => `${UNREPAIRABLE}；目录里有一份叫 ${to}.json 的版本文件，把实例改名成 ${to} 就能认出来`;
+/** 缺版本 JSON、又没有安装记录，但改个名就能认出来的损坏实例。 */
+const renamable = (id: string, to: string, overrides: Partial<InstanceDto> = {}) =>
+  instanceDto(id, { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: renameHint(to), unrepairable_kind: "no_record", rename_to: to, mc_version: null, ...overrides });
+/** 此刻的错误通知：点了被拦住的按钮不该多出一条。 */
+const errorToasts = () => launcher.state.toasts.filter((t) => t.tone === "error");
 
 let instances: InstanceDto[];
 /** 启动时读到的界面形状：默认没记过。 */
@@ -311,6 +338,46 @@ describe("实例库：修复横幅按记下的形状占位", () => {
     expect(repairButtons()).toHaveLength(1);
     await advance(5 * UI_SHAPE_WRITE_DELAY_MS);
     expect(callsOf(ipc, "set_ui_shape")).toEqual([]);
+  });
+
+  it("列表到了、损坏实例全都补全修不好且不止一个：同一个外框里换上标题与说明，原因相同的并成一句，按钮位撤下，记下的没变，不写", async () => {
+    shape = { recentCards: 0, repairBanner: true };
+    instances = [...instances.map((i) => (i.id === "坏掉的" ? unrepairable("坏掉的") : i)), unrepairable("旧电脑拷来的")];
+    const list = deferred<InstanceDto[]>();
+    ipc.overrides.set("list_instances", () => list.promise);
+    await mount();
+    const [held] = liveBanners();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+      list.resolve(instances);
+      await settle();
+    });
+    expect(liveBanners()).toEqual([held]);
+    expect(held.textContent).toBe("2 个实例补全修不好「坏掉的」「旧电脑拷来的」补全修不好：缺少版本 JSON，也没有记下当初装的是什么。");
+    expect(held.querySelector("button")).toBeNull();
+    expect(held.querySelector(`.${bannerStyles.actions}`)).toBeNull();
+    await advance(5 * UI_SHAPE_WRITE_DELAY_MS);
+    expect(callsOf(ipc, "set_ui_shape")).toEqual([]);
+  });
+
+  it("列表到了、唯一的损坏实例补全修不好：按钮位不撤，换上它的「删除实例」", async () => {
+    shape = { recentCards: 0, repairBanner: true };
+    instances = instances.map((i) => (i.id === "坏掉的" ? unrepairable("坏掉的") : i));
+    const list = deferred<InstanceDto[]>();
+    ipc.overrides.set("list_instances", () => list.promise);
+    await mount();
+    const [held] = liveBanners();
+    const slot = held.querySelector(`.${bannerStyles.actions}`);
+    expect(slot).not.toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+      list.resolve(instances);
+      await settle();
+    });
+    expect(liveBanners()).toEqual([held]);
+    expect(held.textContent).toBe("1 个实例补全修不好「坏掉的」补全修不好：缺少版本 JSON，也没有记下当初装的是什么。删除实例");
+    expect(held.querySelector(`.${bannerStyles.actions}`)).toBe(slot);
+    expect(repairButtons()).toEqual([]);
   });
 
   it("列表到了、没有损坏实例：占位的横幅淡出让出位置，记下这次没有横幅", async () => {
@@ -1221,6 +1288,392 @@ describe("实例库：动作", () => {
     expect(callsOf(ipc, "repair_instance").map((a) => a.id)).toEqual(["坏掉的"]);
   });
 
+  it("修复横幅：补全修不好的另起一句写明后端给的原因，标题只数修得好的，「立即修复」只为修得好的那个排补全", async () => {
+    instances = [...instances, unrepairable("旧电脑拷来的")];
+    await mount();
+    const button = byText<HTMLButtonElement>("button", LIBRARY_COPY.repairOne);
+    const banner = button.closest(`.${bannerStyles.banner}`);
+    expect(banner?.textContent).toBe("1 个实例需要修复「坏掉的」缺少游戏文件，补全后就能启动。「旧电脑拷来的」补全修不好：缺少版本 JSON，也没有记下当初装的是什么。立即修复");
+    expect(button.getAttribute("aria-disabled")).toBeNull();
+    click(button);
+    await flush();
+    expect(callsOf(ipc, "repair_instance").map((a) => a.id)).toEqual(["坏掉的"]);
+    expect(launcher.state.tasks.filter((t) => t.spec.command === "repair_instance").map((t) => t.spec.args)).toEqual([{ id: "坏掉的" }]);
+  });
+
+  it("修复横幅：两个修得好、一个修不好时标题与「全部修复」都按修得好的个数，只为那两个排补全", async () => {
+    instances = [...instances, unrepairable("旧电脑拷来的"), instanceDto("也坏了", { status: "broken", broken_reason: "缺少客户端 jar" })];
+    await mount();
+    const button = byText<HTMLButtonElement>("button", LIBRARY_COPY.repairAll);
+    expect(button.closest(`.${bannerStyles.banner}`)?.textContent).toBe(
+      "2 个实例需要修复「坏掉的」「也坏了」缺少游戏文件，补全后就能启动。「旧电脑拷来的」补全修不好：缺少版本 JSON，也没有记下当初装的是什么。全部修复",
+    );
+    click(button);
+    await flush();
+    expect(callsOf(ipc, "repair_instance").map((a) => a.id)).toEqual(["坏掉的", "也坏了"]);
+  });
+
+  it("修复横幅：修得好的与一个修不好的同列时点了修复，按钮位换成重新挂上的「删除实例」，不是刚按过的那个节点，焦点也不在它上面", async () => {
+    // 补全一直不结束：修得好的那个停在安装中，横幅只剩修不好的那一个
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+    instances = [...instances, unrepairable("旧电脑拷来的")];
+    await mount();
+    const repair = byText<HTMLButtonElement>(`.${bannerStyles.banner} button`, LIBRARY_COPY.repairOne);
+    const banner = repair.closest(`.${bannerStyles.banner}`);
+    if (banner === null) throw new Error("没有修复横幅");
+    act(() => repair.focus());
+    expect(document.activeElement).toBe(repair);
+    click(repair);
+    await flush();
+    expect(callsOf(ipc, "repair_instance").map((a) => a.id)).toEqual(["坏掉的"]);
+    expect(banner.closest("[inert]")).toBeNull();
+    expect(banner.textContent).toBe("1 个实例补全修不好「旧电脑拷来的」补全修不好：缺少版本 JSON，也没有记下当初装的是什么。删除实例");
+    const remove = byText<HTMLButtonElement>("button", LIBRARY_COPY.menu.remove, banner);
+    expect(remove).not.toBe(repair);
+    expect(repair.isConnected).toBe(false);
+    expect(document.activeElement).not.toBe(remove);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("修复横幅：修得好的都被别的实例当作基底、另有修不好的时，按钮带锁的原因禁用，点了什么都不排", async () => {
+    instances = [...instances.map((i): InstanceDto => (i.id === "坏掉的" ? { ...i, activity: "inherited", used_by: "Fabric 整合" } : i)), unrepairable("旧电脑拷来的")];
+    await mount();
+    const button = byText<HTMLButtonElement>("button", LIBRARY_COPY.repairOne);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(await reasonOf(button)).toBe("实例「Fabric 整合」正在使用它，结束后才能补全");
+    click(button);
+    await flush();
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+  });
+
+  it("损坏实例全都补全修不好：横幅照样出现，标题不说需要修复，写明原因、不给修复按钮，记下这次有横幅", async () => {
+    instances = instances.map((i) => (i.id === "坏掉的" ? unrepairable("坏掉的") : i));
+    await mount();
+    const banners = [...document.querySelectorAll<HTMLElement>(`.${bannerStyles.banner}`)];
+    expect(banners.map((b) => b.textContent)).toEqual(["1 个实例补全修不好「坏掉的」补全修不好：缺少版本 JSON，也没有记下当初装的是什么。删除实例"]);
+    expect([...banners[0].querySelectorAll("button")].map((b) => b.textContent)).toEqual([LIBRARY_COPY.menu.remove]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UI_SHAPE_WRITE_DELAY_MS);
+    });
+    expect(callsOf(ipc, "set_ui_shape")).toEqual([{ patch: { repair_banner: true } }]);
+  });
+
+  it("唯一修不好的实例：横幅上的「删除实例」走删除确认，先问后端删除预览，不排补全；确认后删掉的是它，横幅淡出，记下这次没有横幅", async () => {
+    shape = { recentCards: 0, repairBanner: true };
+    instances = instances.map((i) => (i.id === "坏掉的" ? unrepairable("坏掉的") : i));
+    ipc.overrides.set("preview_instance_deletion", (args) => ({ id: args.id, worlds: [], size_bytes: 0, file_count: 0, dependents: [], activity: null }));
+    ipc.overrides.set("delete_instance", (args) => {
+      instances = instances.filter((i) => i.id !== args.id);
+      return { existed: true };
+    });
+    await mount();
+    const remove = byText<HTMLButtonElement>(`.${bannerStyles.banner} button`, LIBRARY_COPY.menu.remove);
+    const banner = remove.closest(`.${bannerStyles.banner}`);
+    if (banner === null) throw new Error("没有修复横幅");
+    expect(remove.getAttribute("aria-disabled")).toBeNull();
+    click(remove);
+    await flush();
+    expect(callsOf(ipc, "preview_instance_deletion")).toEqual([{ id: "坏掉的" }]);
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe(DELETE_INSTANCE_COPY.title("坏掉的"));
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+    // 预览落定后确认键才可按
+    await afterMotion();
+    const confirm = dialogButton("删除实例");
+    expect(confirm.getAttribute("aria-disabled")).toBeNull();
+    click(confirm);
+    await flush();
+    expect(callsOf(ipc, "delete_instance")).toEqual([{ id: "坏掉的" }]);
+    expect(banner.closest("[inert]")).not.toBeNull();
+    await afterMotion();
+    expect(cardNames()).toEqual(["樱花生存", "原版", "机械动力"]);
+    expect(banner.isConnected).toBe(false);
+    expect(document.querySelector(`.${bannerStyles.banner}`)).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UI_SHAPE_WRITE_DELAY_MS);
+    });
+    expect(callsOf(ipc, "set_ui_shape")).toEqual([{ patch: { repair_banner: false } }]);
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+  });
+
+  it("唯一修不好的实例正被别的实例当作基底：横幅上的「删除实例」带锁的原因禁用，点了不开确认", async () => {
+    instances = instances.map((i) => (i.id === "坏掉的" ? unrepairable("坏掉的", { activity: "inherited", used_by: "Fabric 整合" }) : i));
+    await mount();
+    const remove = byText<HTMLButtonElement>(`.${bannerStyles.banner} button`, LIBRARY_COPY.menu.remove);
+    expect(remove.getAttribute("aria-disabled")).toBe("true");
+    expect(await reasonOf(remove)).toBe("实例「Fabric 整合」正在使用它，结束后才能删除");
+    click(remove);
+    await flush();
+    expect(callsOf(ipc, "preview_instance_deletion")).toEqual([]);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("唯一修不好的实例是版本 JSON 读不出来：标题说暂时无法启动，正文接上怎么恢复，按钮位给「重新扫描」；占用放开后重读列表，横幅随之淡出", async () => {
+    // 没有未完成标记：版本 JSON 重新读得出来就是好的
+    instances = [...instances.filter((i) => i.id !== "坏掉的"), unreadable("网盘同步的", { incomplete: null })];
+    await mount();
+    const banner = document.querySelector<HTMLElement>(`.${bannerStyles.banner}`);
+    if (banner === null) throw new Error("没有修复横幅");
+    expect(banner.textContent).toBe(`1 个实例暂时无法启动「网盘同步的」暂时无法启动：${unreadableReason("网盘同步的")}。${REPAIR_EXIT_COPY.unreadableHint}${REPAIR_EXIT_COPY.rescan}`);
+    expect(banner.textContent).not.toContain("补全修不好");
+    expect([...banner.querySelectorAll("button")].map((b) => b.textContent)).toEqual([REPAIR_EXIT_COPY.rescan]);
+    const scans = callsOf(ipc, "list_instances").length;
+    const errorsBefore = errorToasts();
+    instances = instances.map((i) => (i.id === "网盘同步的" ? instanceDto("网盘同步的") : i));
+    click(byText<HTMLButtonElement>("button", REPAIR_EXIT_COPY.rescan, banner));
+    await flush();
+    expect(callsOf(ipc, "list_instances")).toHaveLength(scans + 1);
+    expect(errorToasts()).toEqual(errorsBefore);
+    expect(banner.closest("[inert]")).not.toBeNull();
+    await afterMotion();
+    expect(document.querySelector(`.${bannerStyles.banner}`)).toBeNull();
+    expect(callsOf(ipc, "preview_instance_deletion")).toEqual([]);
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+  });
+
+  it("读不出来的实例还带着安装没做完的标记：提示说扫描后还要再修复一次，不说扫描就能恢复；扫完版本 JSON 读得出来了，横幅换成要修复", async () => {
+    instances = [...instances.filter((i) => i.id !== "坏掉的"), unreadable("网盘同步的")];
+    await mount();
+    const banner = document.querySelector<HTMLElement>(`.${bannerStyles.banner}`);
+    if (banner === null) throw new Error("没有修复横幅");
+    expect(banner.textContent).toBe(`1 个实例暂时无法启动「网盘同步的」暂时无法启动：${unreadableReason("网盘同步的")}。关掉占用它的程序或修好读取权限后重新扫描，扫描后还要再修复一次。${REPAIR_EXIT_COPY.rescan}`);
+    expect(banner.textContent).not.toContain("重新扫描就能恢复");
+    // 网盘同步程序放开了版本 JSON：扫描读得出它，安装没做完的标记还在
+    const marker = instances.find((i) => i.id === "网盘同步的")?.incomplete;
+    if (marker === undefined || marker === null) throw new Error("读不出来的实例应当带着未完成标记");
+    instances = instances.map((i) => (i.id === "网盘同步的" ? instanceDto("网盘同步的", { incomplete: marker }) : i));
+    click(byText<HTMLButtonElement>("button", REPAIR_EXIT_COPY.rescan, banner));
+    await flush();
+    expect(banner.closest("[inert]")).toBeNull();
+    expect(banner.textContent).toBe(`1 个实例需要修复「网盘同步的」缺少游戏文件，补全后就能启动。${LIBRARY_COPY.repairOne}`);
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+  });
+
+  it("读不出来的有的带未完成标记、有的不带：两种提示各说各的，各自只说一次", async () => {
+    instances = [
+      ...instances.filter((i) => i.id !== "坏掉的"),
+      unreadable("网盘甲"),
+      unreadable("网盘乙", { incomplete: null }),
+      unreadable("网盘丙"),
+      unreadable("网盘丁", { incomplete: null }),
+    ];
+    await mount();
+    const banner = document.querySelector<HTMLElement>(`.${bannerStyles.banner}`);
+    if (banner === null) throw new Error("没有修复横幅");
+    const line = (id: string) => `「${id}」暂时无法启动：${unreadableReason(id)}。`;
+    expect(banner.textContent).toBe(
+      `4 个实例暂时无法启动${line("网盘甲")}${line("网盘丙")}关掉占用它的程序或修好读取权限后重新扫描，扫描后还要再修复一次。` +
+        `${line("网盘乙")}${line("网盘丁")}关掉占用它的程序或修好读取权限后，重新扫描就能恢复。${REPAIR_EXIT_COPY.rescan}`,
+    );
+    expect([...banner.querySelectorAll("button")].map((b) => b.textContent)).toEqual([REPAIR_EXIT_COPY.rescan]);
+  });
+
+  it("「重新扫描」读不出列表：按刷新失败报一条错误通知，实例列表与横幅都留着，不换成读取失败的整页", async () => {
+    instances = [...instances.filter((i) => i.id !== "坏掉的"), unreadable("网盘同步的")];
+    await mount();
+    ipc.overrides.set("list_instances", () => {
+      throw new IpcError("io_failed", "versions 目录读不出来");
+    });
+    click(byText<HTMLButtonElement>(`.${bannerStyles.banner} button`, REPAIR_EXIT_COPY.rescan));
+    await flush();
+    expect(toastTitles()).toContain(`error:${ACTION_ERROR.refreshInstances}`);
+    expect(launcher.state.status.instances.kind).toBe("ready");
+    expect(cardNames()).toContain("网盘同步的");
+    expect(document.querySelector(`.${bannerStyles.banner}`)?.textContent).toContain("1 个实例暂时无法启动");
+  });
+
+  it("「重新扫描」进行中：按钮转圈、连点不重复扫描；扫完复位，文件还锁着时照样能再扫一次", async () => {
+    instances = [...instances.filter((i) => i.id !== "坏掉的"), unreadable("网盘同步的", { incomplete: null })];
+    await mount();
+    const scan = deferred<InstanceDto[]>();
+    ipc.overrides.set("list_instances", () => scan.promise);
+    const rescan = () => byText<HTMLButtonElement>(`.${bannerStyles.banner} button`, REPAIR_EXIT_COPY.rescan);
+    const scans = callsOf(ipc, "list_instances").length;
+    expect(rescan().getAttribute("aria-busy")).toBeNull();
+    click(rescan());
+    await flush();
+    expect(rescan().getAttribute("aria-busy")).toBe("true");
+    expect(rescan().getAttribute("aria-disabled")).toBe("true");
+    click(rescan());
+    click(rescan());
+    await flush();
+    expect(callsOf(ipc, "list_instances")).toHaveLength(scans + 1);
+    // 扫回来还是读不出来：横幅原样，按钮复位
+    await act(async () => {
+      scan.resolve(instances);
+      await settle();
+    });
+    expect(rescan().getAttribute("aria-busy")).toBeNull();
+    expect(rescan().getAttribute("aria-disabled")).toBeNull();
+    ipc.overrides.set("list_instances", () => instances);
+    click(rescan());
+    await flush();
+    expect(callsOf(ipc, "list_instances")).toHaveLength(scans + 2);
+    expect(rescan().getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("唯一修不好的实例改个名就能认出来：正文照后端原因说改名，按钮位给「改名为「X」」，点了就地改名、不跳转也不删；进行中转圈、连点只改一次，改好后横幅淡出", async () => {
+    instances = [...instances.filter((i) => i.id !== "坏掉的"), renamable("朋友发来的", "1.20.1-NeoForge")];
+    const renamed = deferred<{ id: string }>();
+    ipc.overrides.set("rename_instance", (args) => {
+      const to = String(args.newName);
+      instances = instances.map((i) => (i.id === args.id ? instanceDto(to) : i));
+      return renamed.promise;
+    });
+    await mount();
+    const route = nav.route;
+    const banner = document.querySelector<HTMLElement>(`.${bannerStyles.banner}`);
+    if (banner === null) throw new Error("没有修复横幅");
+    expect(banner.textContent).toBe(`1 个实例补全修不好「朋友发来的」补全修不好：${renameHint("1.20.1-NeoForge")}。改名为「1.20.1-NeoForge」`);
+    const rename = byText<HTMLButtonElement>("button", REPAIR_EXIT_COPY.rename("1.20.1-NeoForge"), banner);
+    expect([...banner.querySelectorAll("button")]).toEqual([rename]);
+    expect(rename.getAttribute("aria-disabled")).toBeNull();
+    click(rename);
+    await flush();
+    expect(rename.getAttribute("aria-busy")).toBe("true");
+    click(rename);
+    await flush();
+    expect(callsOf(ipc, "rename_instance")).toEqual([{ id: "朋友发来的", newName: "1.20.1-NeoForge" }]);
+    expect(nav.route).toEqual(route);
+    expect(nav.route).not.toEqual({ page: "instance", id: "朋友发来的", tab: "overview" });
+    await act(async () => {
+      renamed.resolve({ id: "1.20.1-NeoForge" });
+      await settle();
+    });
+    expect(toastTitles()).toContain("success:已重命名为「1.20.1-NeoForge」");
+    expect(errorToasts()).toEqual([]);
+    expect(banner.closest("[inert]")).not.toBeNull();
+    await afterMotion();
+    expect(cardNames()).toContain("1.20.1-NeoForge");
+    expect(cardNames()).not.toContain("朋友发来的");
+    expect(document.querySelector(`.${bannerStyles.banner}`)).toBeNull();
+    expect(nav.route).toEqual(route);
+    expect(callsOf(ipc, "preview_instance_deletion")).toEqual([]);
+  });
+
+  it("「改名为「X」」此刻改不成：被占着时带锁的原因禁用；已有同名实例时带名字校验的原因禁用，两样都在时说名字；点了都不发改名", async () => {
+    instances = [...instances.filter((i) => i.id !== "坏掉的"), renamable("朋友发来的", "1.20.1-NeoForge", { activity: "backing_up" })];
+    await mount();
+    const rename = () => byText<HTMLButtonElement>(`.${bannerStyles.banner} button`, REPAIR_EXIT_COPY.rename("1.20.1-NeoForge"));
+    expect(rename().getAttribute("aria-disabled")).toBe("true");
+    expect(await reasonOf(rename())).toBe("正在备份或恢复这个实例的存档，完成后才能重命名");
+    click(rename());
+    await flush();
+    expect(callsOf(ipc, "rename_instance")).toEqual([]);
+    // 别处已有一个只差大小写的同名实例：实例名不分大小写唯一
+    instances = [...instances, instanceDto("1.20.1-neoforge")];
+    await act(async () => {
+      await launcher.actions.refreshInstances();
+      await settle();
+    });
+    expect(rename().getAttribute("aria-disabled")).toBe("true");
+    expect(await reasonOf(rename())).toBe("已经有同名的实例了，换一个吧");
+    instances = instances.map((i) => (i.id === "朋友发来的" ? { ...i, activity: null } : i));
+    await act(async () => {
+      await launcher.actions.refreshInstances();
+      await settle();
+    });
+    expect(rename().getAttribute("aria-disabled")).toBe("true");
+    expect(await reasonOf(rename())).toBe("已经有同名的实例了，换一个吧");
+    click(rename());
+    await flush();
+    expect(callsOf(ipc, "rename_instance")).toEqual([]);
+    expect(errorToasts()).toEqual([]);
+  });
+
+  it("同一句带改名提示的原因不合并：两份拷来的副本各自成句，横幅不给按钮", async () => {
+    instances = [...instances.filter((i) => i.id !== "坏掉的"), renamable("生存", "1.20.1"), renamable("创造", "1.20.1")];
+    await mount();
+    const banner = document.querySelector<HTMLElement>(`.${bannerStyles.banner}`);
+    if (banner === null) throw new Error("没有修复横幅");
+    expect(banner.textContent).toBe(`2 个实例补全修不好「生存」补全修不好：${renameHint("1.20.1")}。「创造」补全修不好：${renameHint("1.20.1")}。`);
+    expect(banner.querySelector("button")).toBeNull();
+  });
+
+  it("修不好的不止一个、其中有读不出来的：横幅给「重新扫描」，点了重读一次列表；全是读不出来的标题说暂时无法启动、各自说原因、怎么恢复只说一次；掺着只能删除的标题说无法启动", async () => {
+    instances = [...instances.filter((i) => i.id !== "坏掉的"), unreadable("网盘甲", { incomplete: null }), unreadable("网盘乙", { incomplete: null })];
+    await mount();
+    const banner = () => {
+      const live = [...document.querySelectorAll<HTMLElement>(`.${bannerStyles.banner}`)].filter((el) => el.closest("[inert]") === null);
+      if (live.length !== 1) throw new Error(`修复横幅应当恰有一条，实为 ${live.length} 条`);
+      return live[0];
+    };
+    const buttons = () => [...banner().querySelectorAll("button")].map((b) => b.textContent);
+    const hint = REPAIR_EXIT_COPY.unreadableHint;
+    expect(banner().textContent).toBe(`2 个实例暂时无法启动「网盘甲」暂时无法启动：${unreadableReason("网盘甲")}。「网盘乙」暂时无法启动：${unreadableReason("网盘乙")}。${hint}${REPAIR_EXIT_COPY.rescan}`);
+    expect(buttons()).toEqual([REPAIR_EXIT_COPY.rescan]);
+    // 网盘乙的占用放开了，网盘甲还锁着；这期间又拷进来一个没有安装记录的
+    instances = [...instances.filter((i) => i.id !== "网盘乙"), instanceDto("网盘乙"), unrepairable("旧电脑拷来的")];
+    const scans = callsOf(ipc, "list_instances").length;
+    click(byText<HTMLButtonElement>("button", REPAIR_EXIT_COPY.rescan, banner()));
+    await flush();
+    expect(callsOf(ipc, "list_instances")).toHaveLength(scans + 1);
+    expect(banner().textContent).toBe(`2 个实例无法启动「网盘甲」暂时无法启动：${unreadableReason("网盘甲")}。${hint}「旧电脑拷来的」补全修不好：${UNREPAIRABLE}。${REPAIR_EXIT_COPY.rescan}`);
+    expect(buttons()).toEqual([REPAIR_EXIT_COPY.rescan]);
+    expect(callsOf(ipc, "preview_instance_deletion")).toEqual([]);
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+  });
+
+  it("修得好的掺着读不出来的：「立即修复」旁边跟一个次一级的「重新扫描」，点了只重读一次列表、不排补全；修得好的转入安装后重新扫描升到主按钮位", async () => {
+    // 补全一直不结束：修得好的那个停在安装中，横幅只剩读不出来的那一个
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+    instances = [...instances, unreadable("网盘同步的", { incomplete: null })];
+    await mount();
+    const repair = byText<HTMLButtonElement>("button", LIBRARY_COPY.repairOne);
+    const banner = repair.closest<HTMLElement>(`.${bannerStyles.banner}`);
+    if (banner === null) throw new Error("没有修复横幅");
+    const unreadableLine = `「网盘同步的」暂时无法启动：${unreadableReason("网盘同步的")}。${REPAIR_EXIT_COPY.unreadableHint}`;
+    expect(banner.textContent).toBe(`1 个实例需要修复「坏掉的」缺少游戏文件，补全后就能启动。${unreadableLine}${LIBRARY_COPY.repairOne}${REPAIR_EXIT_COPY.rescan}`);
+    const rescan = byText<HTMLButtonElement>("button", REPAIR_EXIT_COPY.rescan, banner);
+    expect([...banner.querySelectorAll("button")]).toEqual([repair, rescan]);
+    expect([repair.getAttribute("data-variant"), rescan.getAttribute("data-variant")]).toEqual(["secondary", "ghost"]);
+    const scans = callsOf(ipc, "list_instances").length;
+    click(rescan);
+    await flush();
+    expect(callsOf(ipc, "list_instances")).toHaveLength(scans + 1);
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+    click(repair);
+    await flush();
+    expect(callsOf(ipc, "repair_instance").map((a) => a.id)).toEqual(["坏掉的"]);
+    expect(banner.closest("[inert]")).toBeNull();
+    expect(banner.textContent).toBe(`1 个实例暂时无法启动${unreadableLine}${REPAIR_EXIT_COPY.rescan}`);
+    expect(byText<HTMLButtonElement>("button", REPAIR_EXIT_COPY.rescan, banner).getAttribute("data-variant")).toBe("secondary");
+  });
+
+  it("修不好的不止一个：横幅不给批量删除，各自卡片菜单里的「删除实例」照常可用", async () => {
+    instances = [...instances.map((i) => (i.id === "坏掉的" ? unrepairable("坏掉的") : i)), unrepairable("旧电脑拷来的")];
+    await mount();
+    const banner = document.querySelector<HTMLElement>(`.${bannerStyles.banner}`);
+    if (banner === null) throw new Error("没有修复横幅");
+    expect(banner.textContent).toBe("2 个实例补全修不好「坏掉的」「旧电脑拷来的」补全修不好：缺少版本 JSON，也没有记下当初装的是什么。");
+    expect(banner.querySelector("button")).toBeNull();
+    for (const id of ["坏掉的", "旧电脑拷来的"]) {
+      click(byLabel(LIBRARY_COPY.moreLabel(id)));
+      expect(menuItem(LIBRARY_COPY.menu.remove).getAttribute("aria-disabled")).toBeNull();
+      keydown(document, "Escape");
+      await afterMotion();
+    }
+  });
+
+  it("补全修不好的卡片：底栏「修复并启动」以后端给的原因禁用，点了不排补全；被当作基底时也先说修不好", async () => {
+    instances = [...instances.filter((i) => i.id !== "坏掉的"), unrepairable("旧电脑拷来的"), unrepairable("坏掉的", { activity: "inherited", used_by: "Fabric 整合" })];
+    await mount();
+    // 点击漏进启动流程时，状态容器对修不好的实例先抛修不好的原因：既不排补全也不启动，只多一条错误通知
+    const errorsBefore = errorToasts();
+    for (const id of ["旧电脑拷来的", "坏掉的"]) {
+      const card = byText<HTMLButtonElement>("article button", id).closest("article");
+      if (card === null) throw new Error("找不到卡片");
+      const repair = byText<HTMLButtonElement>("button", "修复并启动", card);
+      expect(repair.getAttribute("aria-disabled")).toBe("true");
+      expect(await reasonOf(repair)).toBe(UNREPAIRABLE);
+      click(repair);
+      await flush();
+      expect(errorToasts()).toEqual(errorsBefore);
+    }
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+    expect(callsOf(ipc, "launch_game")).toEqual([]);
+    expect(launcher.state.tasks).toEqual([]);
+  });
+
   it("开始修复：横幅淡出并让出位置，卡身的损坏原因淡出、统计行在原处淡入，底栏换成安装面", async () => {
     ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
     await mount();
@@ -1760,14 +2213,23 @@ describe("实例库：动作", () => {
     expect(launcher.state.tasks).toEqual([]);
   });
 
-  it("修复横幅的「全部修复」：被占着的实例这轮不排，其余照排", async () => {
+  it("修复横幅的「全部修复」：两个修得好的、其中一个被占着时标题照样写 2 个，点了只为没被占着的排补全，被占着的留在横幅上带原因禁用", async () => {
+    // 补全一直不结束：排上的那个停在安装中，横幅只剩被占着的那一个
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
     instances = [...instances, instanceDto("也坏了", { status: "broken", broken_reason: "缺少客户端 jar", activity: "backing_up" })];
     await mount();
     const repairAll = byText<HTMLButtonElement>("button", LIBRARY_COPY.repairAll);
+    const banner = repairAll.closest<HTMLElement>(`.${bannerStyles.banner}`);
+    if (banner === null) throw new Error("没有修复横幅");
+    expect(banner.textContent).toBe("2 个实例需要修复「坏掉的」「也坏了」缺少游戏文件，补全后就能启动。全部修复");
     expect(repairAll.getAttribute("aria-disabled")).toBeNull();
     click(repairAll);
     await flush();
     expect(callsOf(ipc, "repair_instance").map((a) => a.id)).toEqual(["坏掉的"]);
+    expect(banner.textContent).toBe("1 个实例需要修复「也坏了」缺少游戏文件，补全后就能启动。立即修复");
+    const repairOne = byText<HTMLButtonElement>("button", LIBRARY_COPY.repairOne, banner);
+    expect(repairOne.getAttribute("aria-disabled")).toBe("true");
+    expect(await reasonOf(repairOne)).toBe("正在备份或恢复这个实例的存档，完成后才能补全");
   });
 
   it("整合包没导入完的实例在备份或恢复存档：底栏「删除」带原因禁用，不发删除预览", async () => {

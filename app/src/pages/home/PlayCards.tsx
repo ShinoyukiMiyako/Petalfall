@@ -1,27 +1,28 @@
-// 游玩日历（当月热力 + 选中那天玩了哪些实例）与游玩洞察（近 7 天、连续天数、常玩加载器、累计时长、近 7 天柱）。
-// 两张卡共享页面里的「选中日期」：点洞察里的柱子，日历选中那一天并翻到它所在的月份。
+// 游玩日历（当月热力 + 选中那天玩了哪些实例）与游玩洞察（近 7 天、连续天数、常玩加载器、累计时长、近 7 天花期）。
+// 两张卡共享页面里的「选中日期」：点洞察里近 7 天的某一天，日历选中那一天并翻到它所在的月份。
 //
 // 加载态与内容同尺寸：骨架照真实内容逐行画（行高取同一处样式），数据到达时只交叉淡化、不撑高卡片。
-// 近 7 天柱与日历一样，加载期间就画出柱槽与星期（日期由今天算得出），数据到了数值淡入、填充长出来。
+// 近 7 天花期与日历一样，加载期间就画出七个日位与星期（日期由今天算得出），数据到了玩过的日子写上时长、换上对应档的花。
 // 常玩加载器、累计时长与当天玩过的实例还要等实例列表：游玩记录先到时只有这几块留在骨架里，列表读完再各自淡入。
 
 import { motion } from "framer-motion";
 import { useState } from "react";
+import { BloomStage, bloomSize, type BloomLevel, type BloomMode } from "../../art/illustrations/BloomStage";
 import { BOOT_SLICE_ERROR, LOADER_NAME } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatCount, formatPlaytime } from "../../domain/format";
 import { InstanceAvatar } from "../../launch/InstanceAvatar";
 import type { LoadingView } from "../../lib/loading-gate";
 import { fade } from "../../lib/motion";
-import { cssVars } from "../../lib/util";
 import { useNav } from "../../shell/shell";
+import { useAppearance } from "../../state/appearance";
 import { describeError } from "../../state/errors";
 import { useLauncherSelector } from "../../state/launcher";
 import type { PlayDayDto } from "../../state/queries/home";
 import { findInstance } from "../../state/selectors";
 import { Appear } from "../../ui/Appear";
 import { Button } from "../../ui/Button";
-import { CalendarHeatmap, addMonths, calendarDayLabel, weekdayIndex } from "../../ui/CalendarHeatmap";
+import { CalendarHeatmap, addMonths, calendarDayLabel, heatLevel, weekdayIndex, type HeatLevel } from "../../ui/CalendarHeatmap";
 import { Card, type ResponsiveValue } from "../../ui/Card";
 import { CardHeader } from "../../ui/CardHeader";
 import { EmptyState } from "../../ui/EmptyState";
@@ -31,9 +32,9 @@ import { List, ListRow } from "../../ui/ListRow";
 import { Loadable } from "../../ui/Loadable";
 import { Skeleton } from "../../ui/Skeleton";
 import { StatGrid, StatTile } from "../../ui/StatTile";
+import { Tooltip } from "../../ui/Tooltip";
 import {
   WEEK_DAYS,
-  barFill,
   barValue,
   lastDays,
   minutesOn,
@@ -131,6 +132,7 @@ export interface CalendarCardProps {
 
 export function CalendarCard({ span, play, instances, today, month, onMonthChange, selected, onSelect }: CalendarCardProps) {
   const list = useLauncherSelector((s) => s.instances);
+  const { resolvedMode } = useAppearance();
   const ready = play.status === "ready" ? play.activity : null;
   const minMonth = ready === null ? month : ready.minMonth;
   const maxMonth = ready === null ? month : ready.maxMonth;
@@ -176,6 +178,7 @@ export function CalendarCard({ span, play, instances, today, month, onMonthChang
               onMonthChange={onMonthChange}
               minMonth={minMonth}
               maxMonth={maxMonth}
+              mode={resolvedMode}
             />
             <Inset className={s.dayDetail}>
               <span className={s.dayDate}>{dayLabel(selected)}</span>
@@ -315,7 +318,7 @@ export function InsightsCard({ span, play, instances, today, selected, onPickDay
   return (
     <Card span={span} className={className}>
       <CardHeader level={2} title={HOME_COPY.insightsTitle} subtitle={HOME_COPY.insightsSubtitle} icon="activity" />
-      {/* 出错与正文互换时交叉淡化；包裹层撑满卡片，卡片被同排拉高时近 7 天柱照常压在底边 */}
+      {/* 出错与正文互换时交叉淡化；包裹层撑满卡片，卡片被同排拉高时近 7 天花期照常压在底边 */}
       <Appear itemClassName={s.insightsFace}>
         {play.status === "error" ? (
           <StatsError key="error" play={play} />
@@ -342,7 +345,7 @@ function InsightsBody({ play, instances, list, today, selected, onPickDay }: Ins
       <Loadable view={loadView(play)} skeleton={<StatSkeletons />}>
         {() => <InsightStats activity={readyActivity(play)} instances={instances} list={list} />}
       </Loadable>
-      <WeekBars activity={play.status === "ready" ? play.activity : null} today={today} selected={selected} onPickDay={onPickDay} />
+      <WeekBloom activity={play.status === "ready" ? play.activity : null} today={today} selected={selected} onPickDay={onPickDay} />
     </div>
   );
 }
@@ -429,8 +432,17 @@ function TotalTile({ total }: { total: ReturnType<typeof totalPlaytime> }) {
   return <StatTile label={HOME_COPY.total} value={formatCount(total.hours)} unit={HOME_COPY.hours} delta={{ direction: "flat", text: HOME_COPY.instanceCount(total.count) }} />;
 }
 
-interface WeekBarsProps {
-  /** 游玩记录；还在加载时为 null：柱槽与星期照画，数值留空、填充为 0，柱子不可点。 */
+/**
+ * 近 7 天花期的格宽（CSS px）。四档都是 9 × 10 格，合 27 × 30：wide 档最窄时（应用宽 1380）洞察卡里一个日位约 35，放得下；
+ * 再大一档的格宽（4，合 36）就要挤出日位。
+ */
+const WEEK_BLOOM_CELL = 3;
+const BLOOM_LEVELS: readonly BloomLevel[] = [1, 2, 3, 4];
+/** 图形区的高取四档的盒子高（四档同高）：花与没玩那天的圆点都落在这一格的底边上，七个日位的底线对齐，换档时星期不上下跳。 */
+const WEEK_BLOOM_HEIGHT = Math.max(...BLOOM_LEVELS.map((level) => bloomSize(level, WEEK_BLOOM_CELL).height));
+
+interface WeekBloomProps {
+  /** 游玩记录；还在加载时为 null：七个日位与星期照画，图形区先放圆点，日位不可点。 */
   activity: PlayActivity | null;
   today: string;
   selected: string;
@@ -438,43 +450,68 @@ interface WeekBarsProps {
 }
 
 /**
- * 近 7 天柱。加载前后是同一组元素：日期由今天就能算出，星期标签加载期间就是真的；数据到了，数值淡入（样式里按 data-empty 过渡），
- * 填充沿 settle 从 0 长到各自的高度。挂载时数据就在的不播：样式过渡只在值变化时发生。
+ * 近 7 天花期：每天一个日位，自上而下是当天时长的短写、这一天的花（按当天分钟数取档，与日历同一口径）、星期。
+ * 加载前后是同一组元素：日期由今天就能算出，星期标签加载期间就是真的；数据到了，玩过的日子写上时长、由圆点换成花。
  */
-function WeekBars({ activity, today, selected, onPickDay }: WeekBarsProps) {
+function WeekBloom({ activity, today, selected, onPickDay }: WeekBloomProps) {
   const days = lastDays(today, WEEK_DAYS);
-  const max = activity === null ? 0 : Math.max(...days.map((d) => minutesOn(activity, d)));
+  const { resolvedMode } = useAppearance();
   return (
-    <div className={s.bars} role="group" aria-label={HOME_COPY.barsLabel} aria-busy={activity === null || undefined}>
+    <div className={s.weekBloom} role="group" aria-label={HOME_COPY.weekBloomLabel} aria-busy={activity === null || undefined}>
       {days.map((date) => {
         const minutes = activity === null ? null : minutesOn(activity, date);
+        const played = minutes !== null && minutes > 0;
         const isToday = date === today;
         const recorded = activity !== null && activity.calendar.has(date);
+        const label = minutes === null ? undefined : calendarDayLabel(date, recorded ? minutes : undefined, isToday);
         return (
-          <button
-            key={date}
-            type="button"
-            className={s.bar}
-            disabled={activity === null}
-            // 加载期间这几根是占位：时长还没到，按「无记录」给标签会把每一天都读成没玩。禁用的按钮不可聚焦，
-            // 整根从读屏里藏起来不会藏住焦点；读屏只读到组的名称与 aria-busy，和骨架一样
-            aria-hidden={activity === null || undefined}
-            data-today={isToday || undefined}
-            data-picked={date === selected || undefined}
-            aria-pressed={date === selected}
-            aria-label={minutes === null ? undefined : calendarDayLabel(date, recorded ? minutes : undefined, isToday)}
-            onClick={() => onPickDay(date)}
-          >
-            <span className={s.barValue} data-empty={minutes === null || undefined}>
-              {minutes === null ? null : barValue(minutes)}
-            </span>
-            <span className={s.barTrack}>
-              <span className={s.barFill} style={cssVars({ "--fill": minutes === null ? 0 : barFill(minutes, max) })} />
-            </span>
-            <span className={s.barLabel}>{isToday ? HOME_COPY.barToday : WEEKDAY_CHAR[weekdayIndex(date)]}</span>
-          </button>
+          // 提示的包裹层常驻、加载期间只禁用：数据到了才包上的话按钮会重挂，加载前后就不是同一组元素了
+          <Tooltip key={date} content={label} disabled={label === undefined}>
+            <button
+              type="button"
+              className={s.weekDay}
+              disabled={activity === null}
+              // 加载期间这几个日位是占位：时长还没到，按「无记录」给标签会把每一天都读成没玩。禁用的按钮不可聚焦，
+              // 整个日位从读屏里藏起来不会藏住焦点；读屏只读到组的名称与 aria-busy，和骨架一样
+              aria-hidden={activity === null || undefined}
+              data-today={isToday || undefined}
+              data-picked={date === selected || undefined}
+              aria-pressed={date === selected}
+              aria-label={label}
+              onClick={() => onPickDay(date)}
+            >
+              {/* 没玩的日子与加载期间这一行空着也占高：七个日位的花与星期才落在同一条线上，数据到了时长原位淡入 */}
+              <span className={s.weekValue} data-empty={!played || undefined}>
+                {played ? barValue(minutes) : null}
+              </span>
+              <DayBloom level={minutes === null ? null : heatLevel(minutes)} mode={resolvedMode} />
+              <span className={s.weekLabel}>{isToday ? HOME_COPY.weekBloomToday : WEEKDAY_CHAR[weekdayIndex(date)]}</span>
+            </button>
+          </Tooltip>
         );
       })}
     </div>
+  );
+}
+
+/**
+ * 一个日位的图形区：玩过的日子是对应档的花，没玩的日子与加载期间是一个中性的圆点。
+ * 挂载之后才换上的花（数据到达、当天玩到了下一档）带入场；挂载时就在的跟着卡片一起出现，不另播。
+ */
+function DayBloom({ level, mode }: { level: HeatLevel | null; mode: BloomMode }) {
+  const [mountedLevel] = useState(level);
+  const [changed, setChanged] = useState(false);
+  if (!changed && level !== mountedLevel) setChanged(true);
+  return (
+    <span className={s.weekSlot} style={{ height: WEEK_BLOOM_HEIGHT }}>
+      {level === null || level === 0 ? (
+        <span className={s.weekDot} />
+      ) : (
+        // 换档时按 key 换一朵，新的一档重新播入场
+        <span key={level} className={s.weekArt} data-late={changed || undefined}>
+          <BloomStage level={level} mode={mode} cell={WEEK_BLOOM_CELL} />
+        </span>
+      )}
+    </span>
   );
 }

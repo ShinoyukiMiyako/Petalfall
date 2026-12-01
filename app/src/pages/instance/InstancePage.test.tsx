@@ -22,7 +22,7 @@ import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, useLauncherSelector, type LauncherApi } from "../../state/launcher";
 import { routeKey, type InstanceTab } from "../../state/route";
-import { fakeAnimate, keydown, render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered, type ResizeObserverStub, type StubAnimation } from "../../test/dom";
+import { fakeAnimate, focusByKeyboard, keydown, render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered, type ResizeObserverStub, type StubAnimation } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { emulateFocusFixup } from "../../test/focus-fixup";
 import { CORE_EVENT } from "../../ipc/tasks";
@@ -1407,6 +1407,109 @@ describe("实例详情：新建与导入还没装好", () => {
     expect(text()).not.toContain("安装没有完成");
   });
 
+  it("失败后换了游戏目录：失败说明里的重试置灰、聚焦写明发起于哪个目录，点了不重排；切回去后照常可点", async () => {
+    const other = "E:\\HMCL\\.minecraft";
+    let attempts = 0;
+    ipc.overrides.set("install_version", () => {
+      attempts += 1;
+      return attempts === 1 ? Promise.reject(new IpcError("network_failed", "连接超时")) : new Promise(() => undefined);
+    });
+    function KeptPlaceholder() {
+      const creation = useLauncherSelector((s) => creationRef(s.tasks, NAME), creationRefEqual);
+      if (creation === null) return null;
+      const stage = installStage({ id: NAME, placeholder: true, activity: "installing" }, creation);
+      return stage.kind === "none" ? null : <InstallStageTab tab="crash" instanceId={NAME} stage={stage} />;
+    }
+    view = render(
+      <Providers>
+        <Probe />
+        <KeptPlaceholder />
+      </Providers>,
+    );
+    await flush();
+    await create(NAME);
+    const origin = launcher.state.tasks.find((t) => t.instanceId === NAME)?.gameDir;
+    if (origin === undefined || origin === null) throw new Error("新建任务没有记下发起时的游戏目录");
+    expect(button("重试").getAttribute("aria-disabled")).toBeNull();
+
+    ipc.overrides.set("set_game_directory", () => null);
+    ipc.overrides.set("get_config", () => configDto({ game_dir: other, memory: { max_mb: 4096, min_mb: null, auto: false } }));
+    await act(() => launcher.actions.setGameDirectory(other));
+    await flush();
+    expect(text()).toContain("安装没有完成");
+    const retry = button("重试");
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    focusByKeyboard(retry);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(`这个任务发起于游戏目录 ${origin}，切回去再重试`);
+    click(retry);
+    await flush();
+    expect(attempts).toBe(1);
+    expect(launcher.state.tasks.filter((t) => t.instanceId === NAME).map((t) => [t.status, t.attempt])).toEqual([["failed", 1]]);
+
+    ipc.overrides.set("get_config", () => configDto({ game_dir: origin, memory: { max_mb: 4096, min_mb: null, auto: false } }));
+    await act(() => launcher.actions.setGameDirectory(origin));
+    await flush();
+    expect(button("重试").getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("导入撞上实例自己的版本文件：说明块只写原因、不说可以重试，重试置灰写明结果不会变，点了不重排", async () => {
+    const message = `整合包里的 overrides/${NAME}.json 落在实例「${NAME}」自己的版本文件（版本 JSON、主 jar 或 natives 目录）上，换一个实例名再导入`;
+    let attempts = 0;
+    ipc.overrides.set("install_modpack", () => {
+      attempts += 1;
+      return Promise.reject(new IpcError("modpack_unsafe_path", message, { path: `overrides/${NAME}.json` }));
+    });
+    function KeptPlaceholder() {
+      const creation = useLauncherSelector((s) => creationRef(s.tasks, NAME), creationRefEqual);
+      if (creation === null) return null;
+      const stage = installStage({ id: NAME, placeholder: true, activity: "installing" }, creation);
+      return stage.kind === "none" ? null : <InstallStageTab tab="crash" instanceId={NAME} stage={stage} />;
+    }
+    view = render(
+      <Providers>
+        <Probe />
+        <KeptPlaceholder />
+      </Providers>,
+    );
+    await flush();
+    await act(async () => {
+      await launcher.actions.installModpack({
+        source: { kind: "file", path: `D:/整合包/${NAME}.mrpack` },
+        name: NAME,
+        cover: "grass",
+        packName: NAME,
+        packVersion: "1.0.0",
+        modCount: 12,
+        mcVersion: "1.21.1",
+        loader: "fabric",
+        loaderVersion: "0.16.10",
+        excludedOptional: [],
+      });
+      await settle();
+    });
+    expect(text()).toContain("导入没有完成");
+    expect(text()).toContain(`${message}。`);
+    expect(text()).not.toContain("可以重试");
+
+    const retry = button("重试");
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    focusByKeyboard(retry);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("原样重试，结果不会变");
+    click(retry);
+    await flush();
+    expect(attempts).toBe(1);
+    expect(launcher.state.tasks.filter((t) => t.instanceId === NAME).map((t) => [t.status, t.attempt])).toEqual([["failed", 1]]);
+
+    // 断网时说的仍是这个原因，不是「联网后才能重试」：联网之后它照样点不了
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    onTestFinished(() => onLine.mockRestore());
+    act(() => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    focusByKeyboard(button("重试"));
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("原样重试，结果不会变");
+  });
+
   it("没装成是因为有文件要手动下载：说明块不提重试，「查看这些文件」打开清单，都找到后重新安装", async () => {
     resetModpackMock();
     const FILE = {
@@ -1452,6 +1555,78 @@ describe("实例详情：新建与导入还没装好", () => {
     expect(attempts).toBe(2);
     expect(launcher.state.tasks.filter((t) => t.instanceId === NAME).map((t) => [t.status, t.attempt])).toEqual([["running", 2]]);
     expect(text()).not.toContain("安装没有完成");
+  });
+
+  it("清单里「重新安装」时断网：只提示联网后才能重试，任务不重排；联网后再点才重排", async () => {
+    resetModpackMock();
+    const FILE = {
+      project_id: 9,
+      file_id: 90,
+      file_name: "locked.jar",
+      web_url: "https://www.curseforge.com/minecraft/mc-mods/locked/files/90",
+      destination: "mods/locked.jar",
+      sha1: "a".repeat(40),
+      fingerprint: 0,
+      size: 3,
+    };
+    let attempts = 0;
+    ipc.overrides.set("install_version", () => {
+      attempts += 1;
+      return attempts === 1 ? Promise.reject(new IpcError("distribution_blocked", "原文", { files: [FILE] })) : new Promise(() => undefined);
+    });
+    function KeptPlaceholder() {
+      const creation = useLauncherSelector((s) => creationRef(s.tasks, NAME), creationRefEqual);
+      if (creation === null) return null;
+      const stage = installStage({ id: NAME, placeholder: true, activity: "installing" }, creation);
+      return stage.kind === "none" ? null : <InstallStageTab tab="crash" instanceId={NAME} stage={stage} />;
+    }
+    view = render(
+      <Providers>
+        <Probe />
+        <KeptPlaceholder />
+      </Providers>,
+    );
+    await flush();
+    await create(NAME);
+    const offlineToasts = () => launcher.state.toasts.filter((t) => t.body === "联网后才能重试").map((t) => [t.tone, t.title]);
+    // 测试里退场动画不会自己放完，上一次关掉的清单还留着退场的那一层：按钮只在开着的那层里找
+    const openLayer = () => {
+      const layer = document.querySelector<HTMLElement>("[data-sk-modal-layer]:not([data-exiting])");
+      if (layer === null) throw new Error("清单应当开着");
+      return layer;
+    };
+    const reachReinstall = async () => {
+      click(button("查看这些文件"));
+      await flush();
+      click(button("我已下载，重新检查", openLayer()));
+      await flush();
+    };
+    seedMockDownloads(["locked.jar"]);
+    await reachReinstall();
+
+    // 清单是联网时打开的，点「重新安装」那一刻已经断网：重排只会再失败一次
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    onTestFinished(() => onLine.mockRestore());
+    act(() => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    expect(offlineToasts()).toEqual([]);
+    click(button("重新安装", openLayer()));
+    await flush();
+    expect(attempts).toBe(1);
+    expect(launcher.state.tasks.filter((t) => t.instanceId === NAME).map((t) => [t.status, t.attempt])).toEqual([["failed", 1]]);
+    expect(offlineToasts()).toEqual([["warning", "没有网络连接"]]);
+
+    onLine.mockReturnValue(true);
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    await reachReinstall();
+    click(button("重新安装", openLayer()));
+    await flush();
+    expect(attempts).toBe(2);
+    expect(launcher.state.tasks.filter((t) => t.instanceId === NAME).map((t) => [t.status, t.attempt])).toEqual([["running", 2]]);
+    expect(offlineToasts()).toEqual([["warning", "没有网络连接"]]);
   });
 
   it("概览上「全部找到」后任务重新排队：说明卡不卸载，被拦文件的清单还挂着放完退场，不在同一帧连遮罩一起消失", async () => {
@@ -1899,9 +2074,18 @@ describe("实例详情：整合包没导入完", () => {
     );
   });
 
+  const NOTE = "整合包没有导入完，缺的 Mod 与配置补全补不回来，删掉这个实例后重新导入。";
+
+  /** 此刻在场（不在退场中）的重新导入横幅的正文；没有这条横幅时报错。 */
+  const reimportBody = (): string | null | undefined => {
+    const title = [...document.querySelectorAll("div")].find((el) => el.childElementCount === 0 && el.textContent === "实例文件不完整，暂时无法启动" && el.closest("[inert]") === null);
+    if (title === undefined) throw new Error("没有重新导入的横幅");
+    return title.nextElementSibling?.textContent;
+  };
+
   it("概览横幅与头图菜单不给补全，改为重新导入与删除", async () => {
     await open("overview");
-    expect(text()).toContain("整合包没有导入完，删掉这个实例后重新导入");
+    expect(reimportBody()).toBe(NOTE);
     expect(() => button("修复实例")).toThrow();
     click(button("更多操作"));
     const labels = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(textOf);
@@ -1911,6 +2095,35 @@ describe("实例详情：整合包没导入完", () => {
     click(button("重新导入"));
     expect(nav.route).toEqual({ page: "discover", kind: "modpack", open: { platform: "curseforge", projectId: "285109" } });
     expect(callsOf(ipc, "repair_instance")).toEqual([]);
+  });
+
+  it("导入在写版本 JSON 之前就被中断：损坏原因是缺少版本 JSON，横幅正文照样是重新导入的说明，与导出的禁用原因同一句", async () => {
+    instances = instances.map((i) =>
+      i.id === ID
+        ? {
+            ...i,
+            broken_reason: "缺少版本 JSON",
+            unrepairable_reason: "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入",
+            unrepairable_kind: "modpack",
+            mc_version: null,
+          }
+        : i,
+    );
+    await open("overview");
+    expect(reimportBody()).toBe(NOTE);
+    expect(text()).not.toContain("缺少版本 JSON");
+    click(button("更多操作"));
+    const exportItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "导出整合包");
+    if (exportItem === undefined) throw new Error("菜单里没有「导出整合包」");
+    act(() => {
+      exportItem.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const tipId = exportItem.getAttribute("aria-describedby");
+    if (tipId === null) throw new Error("「导出整合包」悬停后没有关联提示气泡");
+    expect(document.getElementById(tipId)?.textContent).toBe(NOTE);
   });
 
   it("头图启动胶囊写「重新导入整合包」，点了去发现页打开那个整合包，不发补全", async () => {
@@ -1929,6 +2142,428 @@ describe("实例详情：整合包没导入完", () => {
     expect(text()).toContain("整合包没有导入完，缺的 Mod 与配置补全补不回来，删掉这个实例后重新导入。");
     click(button("重新导入"));
     expect(nav.route).toEqual({ page: "discover", kind: "modpack", open: { platform: "curseforge", projectId: "285109" } });
+  });
+
+  it("崩溃页本地库缺失的一键尝试：「补全游戏文件」带重新导入的说明禁用，点了不发补全", async () => {
+    crash = report([{ category: "native_library_missing" }], NOW - 60_000);
+    await open("crash");
+    const repair = button("补全游戏文件");
+    expect(repair.getAttribute("aria-disabled")).toBe("true");
+    act(() => {
+      repair.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const tipId = repair.getAttribute("aria-describedby");
+    if (tipId === null) throw new Error("「补全游戏文件」悬停后没有关联提示气泡");
+    expect(document.getElementById(tipId)?.textContent).toBe("整合包没有导入完，缺的 Mod 与配置补全补不回来，删掉这个实例后重新导入。");
+    click(repair);
+    await flush();
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+  });
+});
+
+describe("实例详情：补全修不好的损坏实例", () => {
+  // 后端原文已带句号，后面还跟一句指向目录里别的版本文件的提示：各处原样照抄，不补句号、不改写
+  const UNREPAIRABLE = "缺少版本 JSON，也没有记下当初装的是什么。目录里有一份叫 1.20.1.json 的版本文件，可能是改名时没跟上";
+  const live = (el: Element) => el.closest("[inert]") === null;
+
+  /** 悬停后关联的提示气泡里的文字；没有关联气泡时报错。 */
+  const tipOf = async (el: HTMLElement): Promise<string | null | undefined> => {
+    act(() => {
+      el.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const tipId = el.getAttribute("aria-describedby");
+    if (tipId === null) throw new Error(`「${textOf(el)}」悬停后没有关联提示气泡`);
+    return document.getElementById(tipId)?.textContent;
+  };
+
+  beforeEach(() => {
+    instances = instances.map((i) => (i.id === ID ? instanceDto(ID, { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: UNREPAIRABLE, unrepairable_kind: "no_record", mc_version: null }) : i));
+  });
+
+  it("概览横幅：标题不说暂时，正文是后端给的原因原文而不是损坏原因，不给「修复实例」，给「删除实例」", async () => {
+    await open("overview");
+    const title = [...document.querySelectorAll("div")].find((el) => el.childElementCount === 0 && el.textContent === "实例文件不完整，补全修不好" && live(el));
+    if (title === undefined) throw new Error("没有损坏横幅");
+    expect(text()).not.toContain("暂时无法启动");
+    expect(title.nextElementSibling?.textContent).toBe(UNREPAIRABLE);
+    const banner = title.closest<HTMLElement>('[class*="_banner_"]');
+    if (banner === null) throw new Error("损坏横幅的标题不在横幅里");
+    expect([...banner.querySelectorAll("button")].map(textOf)).toEqual(["删除实例"]);
+    expect(() => button("修复实例")).toThrow("找不到按钮");
+  });
+
+  it("概览横幅的「删除实例」走删除确认：先问后端删除预览，确认框写着要删的实例，确认后删的就是它，不发补全", async () => {
+    await open("overview");
+    const title = [...document.querySelectorAll("div")].find((el) => el.childElementCount === 0 && el.textContent === "实例文件不完整，补全修不好" && live(el));
+    const banner = title === undefined ? null : title.closest<HTMLElement>('[class*="_banner_"]');
+    if (banner === null) throw new Error("没有损坏横幅");
+    const remove = button("删除实例", banner);
+    expect(remove.getAttribute("aria-disabled")).toBeNull();
+    click(remove);
+    await flush();
+    expect(callsOf(ipc, "preview_instance_deletion")).toEqual([{ id: ID }]);
+    expect(dialog().querySelector("h2")?.textContent).toBe(`删除「${ID}」？`);
+    expect(callsOf(ipc, "delete_instance")).toEqual([]);
+    click(button("删除实例和 2 个存档", dialog()));
+    await flush();
+    expect(callsOf(ipc, "delete_instance")).toEqual([{ id: ID }]);
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+  });
+
+  it("实例被别的实例当作基底时，概览横幅的「删除实例」带原因禁用：点了不问删除预览、不开确认框", async () => {
+    instances = instances.map((i) => (i.id === ID ? { ...i, activity: "inherited", used_by: "Fabric 整合" } : i));
+    await open("overview");
+    const title = [...document.querySelectorAll("div")].find((el) => el.childElementCount === 0 && el.textContent === "实例文件不完整，补全修不好" && live(el));
+    const banner = title === undefined ? null : title.closest<HTMLElement>('[class*="_banner_"]');
+    if (banner === null) throw new Error("没有损坏横幅");
+    const remove = button("删除实例", banner);
+    expect(remove.getAttribute("aria-disabled")).toBe("true");
+    expect(await tipOf(remove)).toBe("实例「Fabric 整合」正在使用它，结束后才能删除");
+    const errorsBefore = launcher.state.toasts.filter((t) => t.tone === "error");
+    click(remove);
+    await flush();
+    // 没占用时同一个按钮一点就问删除预览（见上一条）：这里没问、也没多出错误通知，说明点击在按钮上就被拦下了
+    expect(callsOf(ipc, "preview_instance_deletion")).toEqual([]);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(launcher.state.toasts.filter((t) => t.tone === "error")).toEqual(errorsBefore);
+  });
+
+  describe("修不好时按剩下的出路给按钮", () => {
+    const UNREADABLE = `版本 JSON 读不出来：文件 IO 失败: D:\\Games\\.minecraft\\versions\\${ID}\\${ID}.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)`;
+    const RENAMABLE = "缺少版本 JSON，也没有记下当初装的是什么；目录里有一份叫 1.20.1-NeoForge.json 的版本文件，把实例改名成 1.20.1-NeoForge 就能认出来";
+    // 有安装记录也修不好：读不出来时补全不照记录重装
+    const INSTALL_RECORD: InstanceDto["incomplete"] = {
+      kind: "install",
+      outcome: "pending",
+      started_at: NOW - DAY,
+      spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" },
+      error: null,
+    };
+    const unreadable = (over: Partial<InstanceDto> = {}) =>
+      instanceDto(ID, { status: "broken", broken_reason: UNREADABLE, unrepairable_reason: UNREADABLE, unrepairable_kind: "unreadable", incomplete: INSTALL_RECORD, mc_version: null, ...over });
+    const renamable = (over: Partial<InstanceDto> = {}) =>
+      instanceDto(ID, { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: RENAMABLE, unrepairable_kind: "no_record", rename_to: "1.20.1-NeoForge", mc_version: null, ...over });
+
+    /** 标题为 title、此刻在场（不在退场中）的横幅的标题节点；没有时报错。 */
+    const titleOf = (title: string): Element => {
+      const el = [...document.querySelectorAll("div")].find((d) => d.childElementCount === 0 && d.textContent === title && live(d));
+      if (el === undefined) throw new Error(`没有标题为「${title}」的横幅`);
+      return el;
+    };
+    const bannerOf = (title: string): HTMLElement => {
+      const banner = titleOf(title).closest<HTMLElement>('[class*="_banner_"]');
+      if (banner === null) throw new Error(`「${title}」不在横幅里`);
+      return banner;
+    };
+    const errorToasts = () => launcher.state.toasts.filter((t) => t.tone === "error").map((t) => [t.title, t.body]);
+
+    // 扫描只重读版本 JSON、不动未完成标记：带着标记的读得出来以后照样判成要修复，提示不能说扫描就恢复
+    it.each<[string, InstanceDto["incomplete"], string]>([
+      ["没有未完成标记：扫描就能恢复", null, "关掉占用它的程序或修好读取权限后，重新扫描就能恢复。"],
+      ["带着新建的未完成标记：扫描后还要再修复一次", INSTALL_RECORD, "关掉占用它的程序或修好读取权限后重新扫描，扫描后还要再修复一次。"],
+      [
+        "带着补全的未完成标记：同样要再修复一次",
+        { kind: "repair", outcome: "failed", started_at: NOW - DAY, spec: null, error: { code: "network_failed", message: "下载失败" } },
+        "关掉占用它的程序或修好读取权限后重新扫描，扫描后还要再修复一次。",
+      ],
+    ])("版本 JSON 读不出来、%s：标题说暂时无法启动、不说文件不完整，正文是后端原因接上这句提示，只给「重新扫描」", async (_name, incomplete, hint) => {
+      instances = instances.map((i) => (i.id === ID ? unreadable({ incomplete }) : i));
+      await open("overview");
+      expect(titleOf("版本 JSON 读不出来，暂时无法启动").nextElementSibling?.textContent).toBe(`${UNREADABLE}。${hint}`);
+      expect([...bannerOf("版本 JSON 读不出来，暂时无法启动").querySelectorAll("button")].map(textOf)).toEqual(["重新扫描"]);
+      expect(text()).not.toContain("实例文件不完整");
+      expect(text()).not.toContain("补全修不好");
+      expect(() => button("修复实例")).toThrow("找不到按钮");
+    });
+
+    it("带着未完成标记的「重新扫描」：版本 JSON 读得出来了，标记还在，横幅换成要修复的那条，给「修复实例」", async () => {
+      instances = instances.map((i) => (i.id === ID ? unreadable() : i));
+      await open("overview");
+      instances = instances.map((i) => (i.id === ID ? instanceDto(ID, { incomplete: INSTALL_RECORD }) : i));
+      click(button("重新扫描", bannerOf("版本 JSON 读不出来，暂时无法启动")));
+      await flush();
+      expect(() => titleOf("版本 JSON 读不出来，暂时无法启动")).toThrow("没有标题为");
+      expect(launcher.state.instances.find((i) => i.id === ID)?.status).toBe("broken");
+      expect(button("修复实例", bannerOf("实例文件不完整，暂时无法启动")).getAttribute("aria-disabled")).toBeNull();
+    });
+
+    it("头图的损坏标签：读不出来的写「版本 JSON 读不出来」，不写文件不完整；带改名目标的照旧写文件不完整", async () => {
+      const heroChips = () => [...document.querySelectorAll<HTMLElement>('section [class*="_heroChip_"]')].filter(live).map(textOf);
+      instances = instances.map((i) => (i.id === ID ? unreadable() : i));
+      await open("overview");
+      expect(heroChips()).toEqual(["版本 JSON 读不出来"]);
+      view?.unmount();
+      instances = instances.map((i) => (i.id === ID ? renamable() : i));
+      await open("overview");
+      expect(heroChips()).toEqual(["文件不完整"]);
+    });
+
+    it("「重新扫描」重读实例列表：占用放开后读得出来了，横幅撤下，不报错", async () => {
+      instances = instances.map((i) => (i.id === ID ? unreadable() : i));
+      await open("overview");
+      const scans = callsOf(ipc, "list_instances").length;
+      const errorsBefore = errorToasts();
+      instances = instances.map((i) => (i.id === ID ? instanceDto(ID) : i));
+      click(button("重新扫描", bannerOf("版本 JSON 读不出来，暂时无法启动")));
+      await flush();
+      expect(callsOf(ipc, "list_instances")).toHaveLength(scans + 1);
+      expect(() => titleOf("版本 JSON 读不出来，暂时无法启动")).toThrow("没有标题为");
+      expect(launcher.state.instances.find((i) => i.id === ID)?.status).toBe("ready");
+      expect(errorToasts()).toEqual(errorsBefore);
+    });
+
+    it("「重新扫描」读取失败：没回来时按钮转圈、再按不多扫一次；失败后按实例列表没能刷新报错，横幅留着，按钮又能按", async () => {
+      instances = instances.map((i) => (i.id === ID ? unreadable() : i));
+      await open("overview");
+      const errorsBefore = errorToasts();
+      const scans = callsOf(ipc, "list_instances").length;
+      const pending = deferred<InstanceDto[]>();
+      ipc.overrides.set("list_instances", () => pending.promise);
+      const rescan = button("重新扫描", bannerOf("版本 JSON 读不出来，暂时无法启动"));
+      click(rescan);
+      await flush();
+      expect(rescan.getAttribute("aria-busy")).toBe("true");
+      click(rescan);
+      await flush();
+      // 状态层的重读不合并并发请求：点击漏过去的话这里会是两次
+      expect(callsOf(ipc, "list_instances")).toHaveLength(scans + 1);
+      await act(async () => {
+        pending.reject(new IpcError("io", "游戏目录读不出来"));
+        await settle(20);
+      });
+      expect(errorToasts()).toEqual([...errorsBefore, ["实例列表没能刷新", "游戏目录读不出来"]]);
+      expect(button("重新扫描", bannerOf("版本 JSON 读不出来，暂时无法启动"))).toBe(rescan);
+      expect(rescan.getAttribute("aria-busy")).toBeNull();
+    });
+
+    it("目录里有一份改个名就认得出的版本 JSON：先给「改名为」，删除退到次一级；点了照改名流程改成那个名字，成了完好的实例", async () => {
+      instances = instances.map((i) => (i.id === ID ? renamable() : i));
+      ipc.overrides.set("rename_instance", (args) => {
+        const to = String(args.newName);
+        instances = instances.map((i) => (i.id === args.id ? instanceDto(to, { mc_version: "1.20.1", loaders: [{ kind: "neoforge", version: "47.1.106" }], java_major: 17 }) : i));
+        return { id: to };
+      });
+      await open("overview");
+      expect(titleOf("实例文件不完整，补全修不好").nextElementSibling?.textContent).toBe(RENAMABLE);
+      const banner = bannerOf("实例文件不完整，补全修不好");
+      expect([...banner.querySelectorAll("button")].map((b) => [textOf(b), b.dataset.variant])).toEqual([
+        ["改名为「1.20.1-NeoForge」", "secondary"],
+        ["删除实例", "ghost"],
+      ]);
+      click(button("改名为「1.20.1-NeoForge」", banner));
+      await flush();
+      expect(callsOf(ipc, "rename_instance")).toEqual([{ id: ID, newName: "1.20.1-NeoForge" }]);
+      expect(toastTitles()).toContain("已重命名为「1.20.1-NeoForge」");
+      expect(nav.route).toEqual({ page: "instance", id: "1.20.1-NeoForge", tab: "overview" });
+      expect(() => titleOf("实例文件不完整，补全修不好")).toThrow("没有标题为");
+      expect(callsOf(ipc, "preview_instance_deletion")).toEqual([]);
+    });
+
+    it("改名失败：没回来时按钮转圈、再按不多发一次改名；失败后按没能重命名实例报错，横幅留着，改名按钮又能按", async () => {
+      instances = instances.map((i) => (i.id === ID ? renamable() : i));
+      const pending = deferred<{ id: string }>();
+      ipc.overrides.set("rename_instance", () => pending.promise);
+      await open("overview");
+      const errorsBefore = errorToasts();
+      const rename = button("改名为「1.20.1-NeoForge」", bannerOf("实例文件不完整，补全修不好"));
+      click(rename);
+      await flush();
+      expect(rename.getAttribute("aria-busy")).toBe("true");
+      click(rename);
+      await flush();
+      expect(callsOf(ipc, "rename_instance")).toEqual([{ id: ID, newName: "1.20.1-NeoForge" }]);
+      await act(async () => {
+        pending.reject(new IpcError("io", "目标文件夹被占用"));
+        await settle(20);
+      });
+      expect(errorToasts()).toEqual([...errorsBefore, ["没能重命名实例", "目标文件夹被占用"]]);
+      expect(rename.isConnected).toBe(true);
+      expect(rename.getAttribute("aria-busy")).toBeNull();
+      expect(nav.route).toEqual({ page: "instance", id: ID, tab: "overview" });
+    });
+
+    it("被别的实例当作基底时：「改名为」与「删除实例」都带原因禁用，点了不改名、不开删除确认", async () => {
+      instances = instances.map((i) => (i.id === ID ? renamable({ activity: "inherited", used_by: "Fabric 整合" }) : i));
+      await open("overview");
+      const banner = bannerOf("实例文件不完整，补全修不好");
+      const rename = button("改名为「1.20.1-NeoForge」", banner);
+      const remove = button("删除实例", banner);
+      expect([rename.getAttribute("aria-disabled"), remove.getAttribute("aria-disabled")]).toEqual(["true", "true"]);
+      expect(await tipOf(rename)).toBe("实例「Fabric 整合」正在使用它，结束后才能重命名");
+      expect(await tipOf(remove)).toBe("实例「Fabric 整合」正在使用它，结束后才能删除");
+      const errorsBefore = errorToasts();
+      click(rename);
+      click(remove);
+      await flush();
+      expect(callsOf(ipc, "rename_instance")).toEqual([]);
+      expect(callsOf(ipc, "preview_instance_deletion")).toEqual([]);
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      // 点击漏下去的话改名与删除预览照常发出（没占用时同一按钮会发，见上面的用例）；也不该多出错误通知
+      expect(errorToasts()).toEqual(errorsBefore);
+    });
+
+    it("改名目标已被排队中的新建占着（盘上还没有它的目录）：「改名为」带重名的原因禁用，点了不改名、不弹错误；删除照常能按", async () => {
+      instances = instances.map((i) => (i.id === ID ? renamable() : i));
+      ipc.overrides.set("install_version", () => new Promise(() => undefined));
+      await open("overview");
+      await act(async () => {
+        await launcher.actions.createInstance({ name: "1.20.1-NeoForge", mcVersion: "1.21.1", loader: "vanilla", loaderVersion: null, cover: "cherry_planks" });
+        await settle();
+      });
+      expect(launcher.state.instances.find((i) => i.id === "1.20.1-NeoForge")?.placeholder).toBe(true);
+      const banner = bannerOf("实例文件不完整，补全修不好");
+      const rename = button("改名为「1.20.1-NeoForge」", banner);
+      // 带原因的禁用仍可聚焦，读屏读出不可用
+      expect([rename.disabled, rename.getAttribute("aria-disabled")]).toEqual([false, "true"]);
+      expect(await tipOf(rename)).toBe("已经有同名的实例了，换一个吧");
+      const errorsBefore = errorToasts();
+      click(rename);
+      await flush();
+      expect(callsOf(ipc, "rename_instance")).toEqual([]);
+      // 状态层改名前的校验同样拦得住，但会弹「没能重命名实例」：没有新的错误通知才说明点击在按钮上就被拦下了
+      expect(errorToasts()).toEqual(errorsBefore);
+      expect(button("删除实例", banner).getAttribute("aria-disabled")).toBeNull();
+    });
+
+    // 名字改不成是状态容器发请求之前先拒的，锁放开了照样改不成：两样都在时说名字，不让玩家白等备份结束；与实例库横幅同一个先后
+    it.each<[string, InstanceDto["activity"], boolean, string]>([
+      ["正在备份存档、同时改名目标已被排队中的新建占着：说重名，不说等备份完成", "backing_up", true, "已经有同名的实例了，换一个吧"],
+      ["只在备份存档：说等备份完成", "backing_up", false, "正在备份或恢复这个实例的存档，完成后才能重命名"],
+      ["只有改名目标被排队中的新建占着：说重名", null, true, "已经有同名的实例了，换一个吧"],
+    ])("「改名为」此刻改不成，%s；点了不改名", async (_name, activity, taken, reason) => {
+      instances = instances.map((i) => (i.id === ID ? renamable({ activity }) : i));
+      ipc.overrides.set("install_version", () => new Promise(() => undefined));
+      await open("overview");
+      if (taken) {
+        await act(async () => {
+          await launcher.actions.createInstance({ name: "1.20.1-NeoForge", mcVersion: "1.21.1", loader: "vanilla", loaderVersion: null, cover: "cherry_planks" });
+          await settle();
+        });
+      }
+      expect(launcher.state.instances.find((i) => i.id === ID)?.activity).toBe(activity);
+      expect(launcher.state.instances.some((i) => i.id === "1.20.1-NeoForge")).toBe(taken);
+      const rename = button("改名为「1.20.1-NeoForge」", bannerOf("实例文件不完整，补全修不好"));
+      expect(rename.getAttribute("aria-disabled")).toBe("true");
+      expect(await tipOf(rename)).toBe(reason);
+      click(rename);
+      await flush();
+      expect(callsOf(ipc, "rename_instance")).toEqual([]);
+    });
+  });
+
+  it("头图菜单的「补全游戏文件」带原因禁用，悬停写后端给的原因；点了不发补全、不留任务", async () => {
+    await open("overview");
+    click(button("更多操作"));
+    const repair = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "补全游戏文件");
+    if (repair === undefined) throw new Error("菜单里没有「补全游戏文件」");
+    expect(repair.getAttribute("aria-disabled")).toBe("true");
+    expect(await tipOf(repair)).toBe(UNREPAIRABLE);
+    click(repair);
+    await flush();
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+    expect(launcher.state.tasks).toEqual([]);
+  });
+
+  it("崩溃页本地库缺失的一键尝试：「补全游戏文件」带后端给的原因禁用，点了不发补全", async () => {
+    crash = report([{ category: "native_library_missing" }], NOW - 60_000);
+    await open("crash");
+    const repair = button("补全游戏文件");
+    expect(repair.getAttribute("aria-disabled")).toBe("true");
+    expect(await tipOf(repair)).toBe(UNREPAIRABLE);
+    click(repair);
+    await flush();
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+    expect(launcher.state.tasks).toEqual([]);
+  });
+
+  it("修得好的损坏实例照旧：崩溃页的「补全游戏文件」能点，发出补全", async () => {
+    instances = instances.map((i) => (i.id === ID ? { ...i, unrepairable_reason: null, unrepairable_kind: null } : i));
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+    crash = report([{ category: "native_library_missing" }], NOW - 60_000);
+    await open("crash");
+    const repair = button("补全游戏文件");
+    expect(repair.getAttribute("aria-disabled")).toBeNull();
+    click(repair);
+    await flush();
+    expect(callsOf(ipc, "repair_instance").map((a) => a.id)).toEqual([ID]);
+  });
+});
+
+describe("实例详情：损坏实例上进入存档、导出与移动的原因", () => {
+  const LOST = "缺少版本 JSON，也没有记下当初装的是什么";
+  const REIMPORT = "整合包没有导入完，缺的 Mod 与配置补全补不回来，删掉这个实例后重新导入。";
+  const UNREADABLE = `版本 JSON 读不出来：文件 IO 失败: D:\\Games\\.minecraft\\versions\\${ID}\\${ID}.json：拒绝访问。 (os error 5)`;
+
+  /** 悬停后关联的提示气泡里的文字；没有关联气泡时报错。 */
+  const tipOf = async (el: HTMLElement): Promise<string | null | undefined> => {
+    act(() => {
+      el.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const tipId = el.getAttribute("aria-describedby");
+    if (tipId === null) throw new Error(`「${nameOf(el)}」悬停后没有关联提示气泡`);
+    return document.getElementById(tipId)?.textContent;
+  };
+  const menuItem = (label: string): HTMLElement => {
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === label);
+    if (item === undefined) throw new Error(`菜单里没有「${label}」`);
+    return item;
+  };
+
+  it.each<[string, Partial<InstanceDto>, { enter: string; export: string; move: string }]>([
+    [
+      "补全修得好：照旧说修复后才能做",
+      { status: "broken", broken_reason: "缺少客户端 jar" },
+      { enter: "实例需要先修复", export: "实例文件不完整，修复后才能导出", move: "实例文件不完整，修复后才能移动" },
+    ],
+    [
+      "补全修不好：不承诺修复，写明后端给的原因",
+      { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: LOST, unrepairable_kind: "no_record", mc_version: null },
+      { enter: `实例文件不完整，补全修不好：${LOST}`, export: `实例文件不完整，补全修不好：${LOST}`, move: `实例文件不完整，补全修不好：${LOST}` },
+    ],
+    [
+      "整合包没导入完：指向重新导入",
+      { incomplete: { kind: "modpack", outcome: "pending", started_at: NOW - DAY, spec: null, error: null } },
+      { enter: REIMPORT, export: REIMPORT, move: REIMPORT },
+    ],
+    [
+      "版本 JSON 读不出来：不说文件不完整，直接用后端原因",
+      { status: "broken", broken_reason: UNREADABLE, unrepairable_reason: UNREADABLE, unrepairable_kind: "unreadable", mc_version: null },
+      { enter: UNREADABLE, export: UNREADABLE, move: UNREADABLE },
+    ],
+  ])("%s", async (_name, patch, expected) => {
+    instances = instances.map((i) => (i.id === ID ? { ...i, ...patch } : i));
+    await open("overview");
+    const play = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label") === "进入「新世界」");
+    if (play === undefined) throw new Error("找不到「进入「新世界」」");
+    expect(play.getAttribute("aria-disabled")).toBe("true");
+    // 图标按钮的提示气泡先写按钮名，再写禁用原因
+    expect(await tipOf(play)).toBe(`进入「新世界」${expected.enter}`);
+    // 点击漏进状态容器的话，启动拦截在发出 launch_game 之前就抛错，同样不启动，却会多一条启动失败的错误通知：
+    // 没有新的错误通知才说明点击在按钮上就被拦下了
+    const errorsBefore = launcher.state.toasts.filter((t) => t.tone === "error");
+    click(play);
+    await flush();
+    expect(callsOf(ipc, "launch_game")).toEqual([]);
+    expect(launcher.state.toasts.filter((t) => t.tone === "error")).toEqual(errorsBefore);
+
+    click(button("更多操作"));
+    for (const [label, reason] of [
+      ["导出整合包", expected.export],
+      ["移到其他游戏目录…", expected.move],
+    ]) {
+      const item = menuItem(label);
+      expect(item.getAttribute("aria-disabled")).toBe("true");
+      expect(await tipOf(item)).toBe(reason);
+    }
   });
 });
 
@@ -2903,6 +3538,20 @@ describe("实例详情：设置", () => {
     click(option("Java 21"));
     await flush();
     expect(callsOf(ipc, "set_instance_settings")).toEqual([]);
+  });
+
+  it("全局关了自动下载 Java、本机又没有要求的版本：自动选择项的提示写自动下载已关闭，与下面的说明一致，不说启动时下载", async () => {
+    bootOverrides(ipc, { instances, config: configDto({ auto_download_java: false, memory: { max_mb: 4096, min_mb: null, auto: false } }) });
+    ipc.overrides.set("list_instances", () => instances);
+    ipc.overrides.set("detect_java", () => [java("D:/Portable/jdk-17/bin/java.exe", 17, { source: "manual" })]);
+    await open("settings");
+    expect(text()).toContain("本机没有 Java 21，自动下载已关闭");
+    click(byRole("combobox", "Java 运行时"));
+    await flush();
+    const auto = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => textOf(o).startsWith("自动选择"));
+    if (auto === undefined) throw new Error("Java 下拉里没有「自动选择」");
+    expect(textOf(auto)).toContain("本机没有 Java 21，自动下载已关闭");
+    expect(textOf(auto)).not.toContain("启动时自动下载");
   });
 
   it("Java 下拉：实例已经固定成不完整的 Java 时照常显示为当前值", async () => {

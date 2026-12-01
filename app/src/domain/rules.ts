@@ -1,7 +1,9 @@
-// 校验与推算：实例名、离线用户名、崩溃一键尝试的内存目标、Java 主版本、本机 Java 的自动挑选、整合包没导入完、跟随全局时的版本隔离。
+// 校验与推算：实例名、离线用户名、崩溃一键尝试的内存目标、Java 主版本、本机 Java 的自动挑选、整合包没导入完、跟随全局时的版本隔离、
+// 代理服务器的主机与端口。
 // 纯函数，页面、流程、启动入口与状态层共用同一份。
 
-import { INSTANCE_NAME_ERROR, OFFLINE_NAME_COPY } from "../copy/flows";
+import { INSTANCE_NAME_ERROR, MODPACK_REIMPORT_COPY, OFFLINE_NAME_COPY } from "../copy/flows";
+import { checkProxyHost, normalizeProxyHost, PROXY_PORT_RANGE, type ProxyHostRule } from "../ipc/config";
 import { checkInstanceName, ILLEGAL_NAME_CHARS, INSTANCE_NAME_MAX_UNITS } from "../ipc/instances";
 import type { JavaInstallationDto } from "../ipc/java";
 import type { InstanceSummary, Settings } from "./adapt";
@@ -175,6 +177,43 @@ export function needsReimport(inst: Pick<InstanceSummary, "status" | "incomplete
   return inst.status === "broken" && inst.incomplete !== null && inst.incomplete.kind === "modpack";
 }
 
+// ---------------------------------------------------------------- 补全修不好
+
+/**
+ * 点修复（补全游戏文件）能不能把实例修好：整合包没导入完的、后端说补全修不好的（版本 JSON 缺失或损坏又没记下当初装的是什么，
+ * 或版本 JSON 读不出来），补全一律被拒，入口不该承诺「补全后就能启动」。只回答修不修得好，不管此刻排不排得上：实例或基底正忙由
+ * instance-locks 判定。
+ */
+export function canRepair(inst: Pick<InstanceSummary, "status" | "incomplete" | "unrepairableReason">): boolean {
+  return !needsReimport(inst) && inst.unrepairableReason === null;
+}
+
+/**
+ * 补全修不好时给玩家的那一句；修得好为 null，与 canRepair 一一对应。整合包没导入完的一律说前端的重新导入说明：
+ * 后端在它版本 JSON 不可用时也报一句原因，措辞与标点和前端的略有出入，先判它，同一种情况才不会随版本 JSON 在不在说成两样。
+ * 其余是后端给的原因原文，可能已带句末标点或跟着一句提示，不改写。
+ */
+export function repairRefusal(inst: Pick<InstanceSummary, "status" | "incomplete" | "unrepairableReason">): string | null {
+  if (needsReimport(inst)) return MODPACK_REIMPORT_COPY.note;
+  return inst.unrepairableReason;
+}
+
+/** 补全修不好的实例剩下的出路。rename 的 to 是要改成的名字。 */
+export type RepairExit = { kind: "reimport" } | { kind: "rescan" } | { kind: "rename"; to: string } | { kind: "delete" };
+
+/**
+ * 补全修不好的实例剩下的出路，实例库与实例详情页共用这一份；修得好或没坏为 null，与 canRepair、repairRefusal 一一对应。
+ * 整合包没导入完的先判，与 repairRefusal 同理：缺的 Mod 与配置只有重新导入补得回来。版本 JSON 读不出来的文件可能完好，
+ * 放开占用或修好权限后重新扫描就读得出来（带着未完成标记的还要再修复一次），不该引导玩家删掉它。目录里有一份改个名就认得出的版本 JSON 时给改名，其余只剩删除。
+ */
+export function repairExit(inst: Pick<InstanceSummary, "status" | "incomplete" | "unrepairableReason" | "unrepairableKind" | "renameTo">): RepairExit | null {
+  if (repairRefusal(inst) === null) return null;
+  if (needsReimport(inst)) return { kind: "reimport" };
+  if (inst.unrepairableKind === "unreadable") return { kind: "rescan" };
+  if (inst.renameTo !== null) return { kind: "rename", to: inst.renameTo };
+  return { kind: "delete" };
+}
+
 // ---------------------------------------------------------------- 重新安装加载器
 
 /**
@@ -226,4 +265,41 @@ export function isolationByPolicy(policy: IsolationPolicyName, inst: Pick<Instan
     case "all":
       return true;
   }
+}
+
+// ---------------------------------------------------------------- 代理服务器
+
+type ProxyPortProblem = "not_number" | "out_of_range";
+
+export interface ProxyServerCheck {
+  /** 规整后的主机（去掉首尾空白与 IPv6 的方括号）；没填或不合法时为 null。 */
+  host: string | null;
+  /** 没填或不合法时为 null。 */
+  port: number | null;
+  hostProblem: ProxyHostRule | null;
+  portProblem: ProxyPortProblem | null;
+}
+
+/**
+ * 代理服务器主机、端口两格的校验，规则与后端一致（主机见 ipc 的 checkProxyHost）。没填的格不算错，值为 null，由调用方拦住提交。
+ * 端口只认十进制数字：后端收的是整数，「80.5」「-1」在这里就要拦下，不能交给数字转换。
+ */
+export function checkProxyServer(hostText: string, portText: string): ProxyServerCheck {
+  const host = normalizeProxyHost(hostText);
+  const hostProblem = checkProxyHost(hostText);
+
+  const digits = portText.trim();
+  let portProblem: ProxyPortProblem | null = null;
+  if (digits !== "") {
+    const port = Number(digits);
+    if (!/^\d+$/.test(digits)) portProblem = "not_number";
+    else if (port < PROXY_PORT_RANGE.min || port > PROXY_PORT_RANGE.max) portProblem = "out_of_range";
+  }
+
+  return {
+    host: hostProblem === null && host !== "" ? host : null,
+    port: portProblem === null && digits !== "" ? Number(digits) : null,
+    hostProblem,
+    portProblem,
+  };
 }

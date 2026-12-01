@@ -1,4 +1,4 @@
-//! 实例：列表、设置、内容、侧栏固定、新建（按实例名安装）、补全、删除、改名、移到另一个游戏目录、打开文件夹、
+//! 实例：列表、设置、内容、侧栏固定、新建（按实例名安装）、补全、删除、改名、移到其他游戏目录、打开文件夹、
 //! 存档备份与恢复，以及新建页要的版本清单、加载器版本与所需 Java。
 //!
 //! 会改动实例目录的操作（新建、整合包导入、补全、改名、删除、移动，启动与运行中的游戏，装、删、启停、
@@ -7,12 +7,14 @@
 //! （运行中改不了的文件由门面的占用探测把关），与其余操作互斥。启动到游戏退出、补全、导入整合包与移动期间，实例继承链上的
 //! 基底版本（客户端 jar 与 natives 所在的原版，导入时还有它要写的加载器版本）以 inherited 一并占住，启动、删除、
 //! 改名、移动、补全基底报 `instance_busy` 并带上正在用它的实例；基底自己开着游戏时，这几件事反过来被基底挡住。
+//! 移动只读基底，基底的游戏已经跑起来时照样能移它上面的实例。
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use petalfall_core::folders::validate_game_dir;
+use petalfall_core::folders::{same_path, validate_game_dir};
+use petalfall_core::instance_install::{Unrepairable, UnrepairableKind};
 use petalfall_core::{
     is_safe_instance_id, BackupKind, CoreError, CoverBackground, CoverImageSlot, DeletionPreview,
     Disposer, EventSink, GameSlot, IncompleteKind, IncompleteMarker, IncompleteOutcome,
@@ -55,14 +57,15 @@ pub enum InstanceActivity {
     /// 删除存档备份，或为打开文件夹建出工作目录下的子目录。
     Modifying,
     /// 别的实例正以它为基底（在那个实例的 `inheritsFrom` 链上）：那个实例启动到游戏退出、补全、导入整合包
-    /// 期间都要读写这里的客户端 jar 与 natives，移到另一个游戏目录期间要把这里的版本 JSON 与客户端 jar 补到
-    /// 目标里。导入还以同样的名义占住要写的加载器版本：不在继承链上，但实例 JSON 抄自它。只经
-    /// [`InstanceLocks::acquire_with_bases`] 与 [`InstanceLocks::acquire_with_chain`] 占，占用里记着是哪个实例在用。
+    /// 期间都要读写这里的客户端 jar 与 natives，移到其他游戏目录期间要读这里的版本 JSON 与客户端 jar，补到
+    /// 目标里（只读，见 [`Hold::reads_only`]）。导入还以同样的名义占住要写的加载器版本：不在继承链上，但实例 JSON
+    /// 抄自它。只经 [`ScopedLocks::acquire_with_bases`] 与 [`ScopedLocks::acquire_with_chain`] 占，占用里记着是哪个
+    /// 实例在用。
     Inherited,
     /// 备份、恢复或导出存档；游戏退出后的自动备份由启动命令把「运行」转成它，备份完才释放，基底在转的时候
     /// 就放开（[`ChainGuard::into_backup`]）。
     BackingUp,
-    /// 移到另一个游戏目录：整个实例目录连同它的存档备份挪走。继承链上的基底以 inherited 一并占住：要读它们的
+    /// 移到其他游戏目录：整个实例目录连同它的存档备份挪走。继承链上的基底以 inherited 一并占住，只读：要读它们的
     /// 版本 JSON 与客户端 jar 补到目标里。
     Moving,
 }
@@ -91,7 +94,8 @@ impl InstanceActivity {
     /// 几个实例也可以同时以它为基底；挪走或重写它的目录则会让那些实例丢掉客户端 jar 与 natives。基底自己的
     /// 启动与运行也与基底占用互斥：游戏映射着 natives，补全或导入要重写它们时会写到一半报 IO 错误，提前报
     /// `instance_busy` 比让任务半路失败好。占用槽全局只跑一个游戏，「基底运行时启动加载器实例」本来就走不到，
-    /// 被挡住的只有补全、移动与导入；移动只读基底的版本 JSON 与客户端 jar，被挡是因为它同样以 inherited 占基底。
+    /// 被挡住的只有补全与导入。移动只读基底的版本 JSON 与客户端 jar，基底的游戏已经跑起来时与它并行，
+    /// 这张表之外另行放行（[`Hold::admits`]）。
     ///
     /// 备份与恢复只碰 saves 下的一个存档与游戏目录里的备份区，和 Mod 改动、基底占用都不相交；游戏开着时
     /// 存档随时在写，打包出来的是半截，恢复则会被游戏下次保存覆盖，所以与启动、运行互斥。它的兼容集合比
@@ -128,25 +132,70 @@ impl InstanceActivity {
     }
 }
 
-/// 一份占用。`used_by` 只在 [`InstanceActivity::Inherited`] 时有：正以这个实例为基底的那个实例。
-struct Hold {
-    token: u64,
-    activity: InstanceActivity,
-    used_by: Option<String>,
+/// 一份占用落在哪个游戏目录。实例的位置由名字决定（`<游戏目录>/versions/<id>`），同名实例在其他游戏目录里是另一个
+/// 实例：接回的游戏、切换游戏目录之前开工的任务占着原目录里的那个，不该挡住当前目录里的同名实例。
+#[derive(Debug, Clone)]
+enum Scope {
+    /// 这个游戏目录里的实例。目录经 [`same_path`] 比较：Windows 上不分大小写，`\` 与 `/` 混用、末尾的分隔符都算同一个。
+    Dir(PathBuf),
+    /// 调用方没说是哪个游戏目录（经 [`InstanceLocks`] 自己的方法占、查）：保守地与每个游戏目录里的同名实例都相交，
+    /// 与按 id 一个键时一样。
+    Any,
 }
 
-/// 一个实例上的全部占用。`next` 给每次占用发一个号，守卫凭号释放自己那一份。`ids` 记下每个键第一次占用时
-/// 的原样 id：按活动找实例时要拿它去解析工作目录、写进 `instance_busy` 的 detail，不能用小写键代替。
+impl Scope {
+    fn overlaps(&self, other: &Scope) -> bool {
+        match (self, other) {
+            (Scope::Dir(a), Scope::Dir(b)) => same_path(a, b),
+            (Scope::Any, _) | (_, Scope::Any) => true,
+        }
+    }
+}
+
+/// 一份占用。`id` 是占用时的原样 id：按活动找实例时要拿它去解析工作目录、写进 `instance_busy` 的 detail，不能用
+/// 小写键代替。`used_by` 只在 [`InstanceActivity::Inherited`] 时有：正以这个实例为基底的那个实例。
+struct Hold {
+    token: u64,
+    id: String,
+    scope: Scope,
+    activity: InstanceActivity,
+    used_by: Option<String>,
+    /// 用它当基底的那个实例只读这里的文件（移到其他游戏目录）；只在 [`InstanceActivity::Inherited`] 时可能为真。
+    reads_only: bool,
+}
+
+impl Hold {
+    /// 这份占用容不容得下再来一份做 `activity` 的（`reads_only` 同 [`Hold::reads_only`]）。
+    ///
+    /// 先看两件事本身（[`InstanceActivity::compatible_with`]）。移动只读基底的版本 JSON 与客户端 jar，基底自己的游戏
+    /// 已经跑起来时不再写这两样，这一对另外放行；基底在启动时仍互斥：启动会补下缺了或对不上的客户端 jar。「运行」
+    /// 只由「启动」原地转来，转的时候不会多出冲突。
+    fn admits(&self, activity: InstanceActivity, reads_only: bool) -> bool {
+        use InstanceActivity::Running;
+        activity.compatible_with(self.activity)
+            || (reads_only && self.activity == Running)
+            || (self.reads_only && activity == Running)
+    }
+}
+
+/// 一份「存档正被读走或写入」的记录：号、原样 id 与落在哪个游戏目录。
+struct SavesMark {
+    token: u64,
+    id: String,
+    scope: Scope,
+}
+
+/// 全部占用，按不分大小写的 id 归在一起，每份各记着落在哪个游戏目录。`next` 给每次占用发一个号，守卫凭号释放
+/// 自己那一份。
 #[derive(Default)]
 struct LockTable {
     next: u64,
     held: HashMap<String, Vec<Hold>>,
-    ids: HashMap<String, String>,
-    /// 存档正被整份读走的实例（导出整合包勾了存档），每份记下号与原样 id。与占用分开记：导出对外仍是
-    /// 「改动中」，与备份兼容，只有要替换存档的恢复需要看它。
-    saves_readers: HashMap<String, Vec<(u64, String)>>,
+    /// 存档正被整份读走的实例（导出整合包勾了存档）。与占用分开记：导出对外仍是「改动中」，与备份兼容，只有要替换
+    /// 存档的恢复需要看它。
+    saves_readers: HashMap<String, Vec<SavesMark>>,
     /// 正往存档目录里写东西的实例（装数据包），记法同上。对外同样是「改动中」，备份、恢复与带存档的导出看它。
-    saves_writers: HashMap<String, Vec<(u64, String)>>,
+    saves_writers: HashMap<String, Vec<SavesMark>>,
 }
 
 /// 存档正被做什么。
@@ -157,7 +206,7 @@ enum SavesUse {
 }
 
 impl LockTable {
-    fn saves_marks(&mut self, kind: SavesUse) -> &mut HashMap<String, Vec<(u64, String)>> {
+    fn saves_marks(&mut self, kind: SavesUse) -> &mut HashMap<String, Vec<SavesMark>> {
         match kind {
             SavesUse::Read => &mut self.saves_readers,
             SavesUse::Write => &mut self.saves_writers,
@@ -165,7 +214,11 @@ impl LockTable {
     }
 }
 
-/// 实例级互斥表（managed state）。键不分大小写：Windows 上 `ABC` 与 `abc` 是同一个目录。
+/// 实例级互斥表（managed state）。只有落在同一个游戏目录里（见 [`Scope`]）、id 不分大小写相同的占用才相交：
+/// Windows 上 `ABC` 与 `abc` 是同一个目录。
+///
+/// 按游戏目录占用、查询经 [`InstanceLocks::in_dir`]。这里直接给的同名方法不带目录，与每个游戏目录里的同名实例都
+/// 相交，留给还没交出游戏目录的调用方。
 #[derive(Default, Clone)]
 pub struct InstanceLocks {
     table: Arc<Mutex<LockTable>>,
@@ -177,6 +230,102 @@ fn lock_table(table: &Mutex<LockTable>) -> std::sync::MutexGuard<'_, LockTable> 
 }
 
 impl InstanceLocks {
+    /// 游戏目录 `game_dir` 里的实例：经它占的只挡同一目录里的同名实例，经它查的只看同一目录里的占用（以及没说
+    /// 目录的那些）。
+    pub fn in_dir(&self, game_dir: &Path) -> ScopedLocks<'_> {
+        ScopedLocks {
+            locks: self,
+            scope: Scope::Dir(game_dir.to_path_buf()),
+        }
+    }
+
+    fn unscoped(&self) -> ScopedLocks<'_> {
+        ScopedLocks {
+            locks: self,
+            scope: Scope::Any,
+        }
+    }
+
+    /// 同 [`ScopedLocks::acquire`]，不说是哪个游戏目录。
+    pub fn acquire(
+        &self,
+        id: &str,
+        activity: InstanceActivity,
+    ) -> Result<InstanceGuard, CommandError> {
+        self.unscoped().acquire(id, activity)
+    }
+
+    /// 同 [`ScopedLocks::acquire_with_bases`]，不说是哪个游戏目录。
+    pub fn acquire_with_bases(
+        &self,
+        id: &str,
+        activity: InstanceActivity,
+        bases: &[String],
+    ) -> Result<ChainGuard, CommandError> {
+        self.unscoped().acquire_with_bases(id, activity, bases)
+    }
+
+    /// 同 [`ScopedLocks::acquire_with_chain`]，不说是哪个游戏目录；读链的调用方都已交出游戏目录，只有用例还用它。
+    #[cfg(test)]
+    pub async fn acquire_with_chain(
+        &self,
+        id: &str,
+        activity: InstanceActivity,
+        chain: impl std::future::Future<Output = Result<Vec<String>, CommandError>>,
+    ) -> Result<ChainGuard, CommandError> {
+        self.unscoped()
+            .acquire_with_chain(id, activity, chain)
+            .await
+    }
+
+    /// 同 [`ScopedLocks::read_saves`]，不说是哪个游戏目录。
+    pub fn read_saves(&self, id: &str) -> SavesGuard {
+        self.unscoped().read_saves(id)
+    }
+
+    /// 同 [`ScopedLocks::write_saves`]，不说是哪个游戏目录。
+    pub fn write_saves(&self, id: &str) -> SavesGuard {
+        self.unscoped().write_saves(id)
+    }
+
+    /// 实例此刻在做的事，同 [`ScopedLocks::occupancy`] 的前一半，不分游戏目录；只有用例单看它。
+    #[cfg(test)]
+    pub fn activity(&self, id: &str) -> Option<InstanceActivity> {
+        self.occupancy(id).0
+    }
+
+    /// 同 [`ScopedLocks::occupancy`]，不分游戏目录。
+    #[cfg(test)]
+    pub fn occupancy(&self, id: &str) -> (Option<InstanceActivity>, Option<String>) {
+        self.unscoped().occupancy(id)
+    }
+
+    /// 同 [`ScopedLocks::reading_saves`]，不分游戏目录。
+    #[cfg(test)]
+    pub fn reading_saves(&self) -> Vec<String> {
+        self.unscoped().reading_saves()
+    }
+
+    /// 同 [`ScopedLocks::writing_saves`]，不分游戏目录。
+    #[cfg(test)]
+    pub fn writing_saves(&self) -> Vec<String> {
+        self.unscoped().writing_saves()
+    }
+
+    /// 同 [`ScopedLocks::holding`]，不分游戏目录。
+    #[cfg(test)]
+    pub fn holding(&self, activity: InstanceActivity) -> Vec<String> {
+        self.unscoped().holding(activity)
+    }
+}
+
+/// [`InstanceLocks`] 落在一个游戏目录上（[`InstanceLocks::in_dir`]），或不分目录。
+pub struct ScopedLocks<'a> {
+    locks: &'a InstanceLocks,
+    scope: Scope,
+}
+
+impl ScopedLocks<'_> {
     /// 占住实例 `id` 做 `activity`；已有与它不兼容的事在做时报 `instance_busy`。返回的守卫被丢弃即释放。
     ///
     /// 守卫自带表的引用、不借用 `self`，可以存进别的状态里跨命令持有（运行中的游戏会话）。
@@ -190,11 +339,12 @@ impl InstanceLocks {
             InstanceActivity::Inherited,
             "基底占用要记下使用者，只经 acquire_with_bases 或 acquire_with_chain 占"
         );
-        self.hold(id, activity, None)
+        self.hold(id, activity, None, false)
     }
 
     /// 占住实例 `id` 做 `activity`，同时以它的名义占住继承链上的基底版本 `bases`
-    /// （[`petalfall_core::Petalfall::inheritance_chain`] 的结果，或导入要写的自然版本目录）。
+    /// （[`petalfall_core::Petalfall::inheritance_chain`] 的结果，或导入要写的自然版本目录）。基底与实例在同一个
+    /// 游戏目录里。
     ///
     /// 先占实例自己，再依次占基底；任一处冲突都报 `instance_busy`（基底被占时 detail 里的 id 是那个基底），
     /// 已占到的随返回的错误一起放开。基底里与 `id` 同名（链成环）或彼此重复（不分大小写）的只占一次。
@@ -208,7 +358,7 @@ impl InstanceLocks {
         self.hold_bases(own, id, activity, bases)
     }
 
-    /// 同 [`InstanceLocks::acquire_with_bases`]，基底要读盘才知道（`chain` 读实例的继承链）：占住实例自己之后
+    /// 同 [`ScopedLocks::acquire_with_bases`]，基底要读盘才知道（`chain` 读实例的继承链）：占住实例自己之后
     /// 才去读。实例正被安装、补全、改名、删除或移走时它的版本 JSON 可能正被替换或挪走，先读的话报出来的会是读文件
     /// 的错误而不是 `instance_busy`；占住之后链也不会再被别的命令改掉。读链失败时实例自己的占用随错误放开。
     pub async fn acquire_with_chain(
@@ -231,9 +381,11 @@ impl InstanceLocks {
     ) -> Result<ChainGuard, CommandError> {
         let mut keys = HashSet::from([lock_key(id)]);
         let mut held = Vec::with_capacity(bases.len());
+        // 移动只把基底的版本 JSON 与客户端 jar 复制到目标，不写它们；启动、补全、导入都要写。
+        let reads_only = activity == InstanceActivity::Moving;
         for base in bases {
             if keys.insert(lock_key(base)) {
-                held.push(self.hold(base, InstanceActivity::Inherited, Some(id))?);
+                held.push(self.hold(base, InstanceActivity::Inherited, Some(id), reads_only)?);
             }
         }
         if !held.is_empty() {
@@ -247,49 +399,61 @@ impl InstanceLocks {
         id: &str,
         activity: InstanceActivity,
         used_by: Option<&str>,
+        reads_only: bool,
     ) -> Result<InstanceGuard, CommandError> {
         let key = lock_key(id);
-        let mut table = lock_table(&self.table);
-        // 冲突有几处时报列表里也报的那一件（实例自己的事、modifying、inherited 依次），不随哪份占用先到而变，
-        // 否则基底自己在运行时，被拒的删除会说成「正在被别的实例使用」，与界面上的状态对不上。
-        if let Some(conflict) = table.held.get(&key).and_then(|holds| {
-            holds
-                .iter()
-                .filter(|h| !activity.compatible_with(h.activity))
-                .min_by_key(|h| h.activity.report_rank())
-        }) {
+        let mut table = lock_table(&self.locks.table);
+        if let Some(conflict) = table
+            .held
+            .get(&key)
+            .and_then(|holds| self.conflict(holds, activity, reads_only))
+        {
             return Err(busy_by(id, conflict));
         }
         let token = table.next;
         table.next += 1;
         table.held.entry(key.clone()).or_default().push(Hold {
             token,
+            id: id.to_owned(),
+            scope: self.scope.clone(),
             activity,
             used_by: used_by.map(str::to_owned),
+            reads_only,
         });
-        table
-            .ids
-            .entry(key.clone())
-            .or_insert_with(|| id.to_owned());
-        tracing::debug!(id, ?activity, used_by, "占用实例");
+        tracing::debug!(id, ?activity, used_by, reads_only, scope = ?self.scope, "占用实例");
         Ok(InstanceGuard {
-            table: self.table.clone(),
+            table: self.locks.table.clone(),
             key,
             token,
         })
     }
 
-    /// `bases` 里第一个此刻容不下基底占用的基底，连同挡路的那件事：补全、重新安装加载器沿继承链依次占基底时，
-    /// 就停在它上面报 `instance_busy`，报的也是这一份。实例列表用它让界面提前禁用入口。
+    /// `holds`（同一个键下的全部占用）里落在这个目录、容不下再来一份 `activity` 的那一份。有几处时报列表里也报的
+    /// 那一件（实例自己的事、modifying、inherited 依次），不随哪份占用先到而变，否则基底自己在运行时，被拒的删除会
+    /// 说成「正在被别的实例使用」，与界面上的状态对不上。
+    fn conflict<'h>(
+        &self,
+        holds: &'h [Hold],
+        activity: InstanceActivity,
+        reads_only: bool,
+    ) -> Option<&'h Hold> {
+        holds
+            .iter()
+            .filter(|h| h.scope.overlaps(&self.scope) && !h.admits(activity, reads_only))
+            .min_by_key(|h| h.activity.report_rank())
+    }
+
+    /// `bases` 里第一个此刻容不下要写的基底占用的基底，连同挡路的那件事：补全与重新安装加载器沿继承链依次占基底时，
+    /// 就停在它上面报 `instance_busy`，报的也是这一份。实例列表用它让界面提前禁用入口。移动只读基底，报的是 running
+    /// 时不挡移动：基底的游戏在跑，它往上的基底都被这一局占着，只容得下改动、备份与别的基底占用，也都不挡。
     pub fn blocking_base(&self, bases: &[String]) -> Option<BaseBusyDto> {
-        let table = lock_table(&self.table);
+        let table = lock_table(&self.locks.table);
         bases.iter().find_map(|base| {
-            let conflict = table
-                .held
-                .get(&lock_key(base))?
-                .iter()
-                .filter(|h| !InstanceActivity::Inherited.compatible_with(h.activity))
-                .min_by_key(|h| h.activity.report_rank())?;
+            let conflict = self.conflict(
+                table.held.get(&lock_key(base))?,
+                InstanceActivity::Inherited,
+                false,
+            )?;
             Some(BaseBusyDto {
                 id: base.clone(),
                 activity: conflict.activity,
@@ -297,25 +461,19 @@ impl InstanceLocks {
         })
     }
 
-    /// 实例此刻在做的事，同 [`InstanceLocks::occupancy`] 的前一半；只有用例单看它。
-    #[cfg(test)]
-    pub fn activity(&self, id: &str) -> Option<InstanceActivity> {
-        self.occupancy(id).0
-    }
-
     /// 实例此刻在做的事（有几件并行时报最值得界面知道的那一件）与正以它为基底的实例（有几个时报最早占到的
     /// 那个，与 instance_busy 报的是同一个；没被当作基底时为 `None`），在同一次查表里取出。实例列表与删除预览
     /// 用它：分两次查的话，两次之间别的命令占上或放开基底，就会报出「inherited 却没有 used_by」这类对不上的一对。
     pub fn occupancy(&self, id: &str) -> (Option<InstanceActivity>, Option<String>) {
-        let table = lock_table(&self.table);
+        let table = lock_table(&self.locks.table);
         let Some(holds) = table.held.get(&lock_key(id)) else {
             return (None, None);
         };
-        let activity = holds
-            .iter()
+        let here = || holds.iter().filter(|h| h.scope.overlaps(&self.scope));
+        let activity = here()
             .map(|h| h.activity)
             .min_by_key(|activity| activity.report_rank());
-        (activity, holds.iter().find_map(|h| h.used_by.clone()))
+        (activity, here().find_map(|h| h.used_by.clone()))
     }
 
     /// 记下实例 `id` 的存档正被整份读走（导出整合包勾了存档）；返回的守卫被丢弃即撤销。恢复存档开始前经
@@ -335,16 +493,20 @@ impl InstanceLocks {
 
     fn mark_saves(&self, id: &str, kind: SavesUse) -> SavesGuard {
         let key = lock_key(id);
-        let mut table = lock_table(&self.table);
+        let mut table = lock_table(&self.locks.table);
         let token = table.next;
         table.next += 1;
         table
             .saves_marks(kind)
             .entry(key.clone())
             .or_default()
-            .push((token, id.to_owned()));
+            .push(SavesMark {
+                token,
+                id: id.to_owned(),
+                scope: self.scope.clone(),
+            });
         SavesGuard {
-            table: self.table.clone(),
+            table: self.locks.table.clone(),
             key,
             token,
             kind,
@@ -362,26 +524,28 @@ impl InstanceLocks {
     }
 
     fn marked_saves(&self, kind: SavesUse) -> Vec<String> {
-        lock_table(&self.table)
+        lock_table(&self.locks.table)
             .saves_marks(kind)
             .values()
-            .filter_map(|marks| marks.first().map(|(_, id)| id.clone()))
+            .filter_map(|marks| {
+                marks
+                    .iter()
+                    .find(|mark| mark.scope.overlaps(&self.scope))
+                    .map(|mark| mark.id.clone())
+            })
             .collect()
     }
 
-    /// 此刻占着 `activity` 的实例（原样的 id）。
+    /// 此刻占着 `activity` 的实例（原样的 id，每个实例一次）。
     pub fn holding(&self, activity: InstanceActivity) -> Vec<String> {
-        let table = lock_table(&self.table);
-        table
+        lock_table(&self.locks.table)
             .held
-            .iter()
-            .filter(|(_, holds)| holds.iter().any(|h| h.activity == activity))
-            .map(|(key, _)| {
-                table
-                    .ids
-                    .get(key)
-                    .expect("有占用的键一定记着原样 id")
-                    .clone()
+            .values()
+            .filter_map(|holds| {
+                holds
+                    .iter()
+                    .find(|h| h.activity == activity && h.scope.overlaps(&self.scope))
+                    .map(|h| h.id.clone())
             })
             .collect()
     }
@@ -421,7 +585,7 @@ impl Drop for SavesGuard {
         let mut table = lock_table(&self.table);
         let all = table.saves_marks(self.kind);
         if let Some(marks) = all.get_mut(&self.key) {
-            marks.retain(|(token, _)| *token != self.token);
+            marks.retain(|mark| mark.token != self.token);
             if marks.is_empty() {
                 all.remove(&self.key);
             }
@@ -436,7 +600,6 @@ impl Drop for InstanceGuard {
             holds.retain(|h| h.token != self.token);
             if holds.is_empty() {
                 table.held.remove(&self.key);
-                table.ids.remove(&self.key);
             }
         }
     }
@@ -462,6 +625,7 @@ impl ChainGuard {
     }
 }
 
+/// 占用表里归在一起的键：不分大小写的 id。游戏目录不进键，记在每份占用里，比较时经 [`Scope::overlaps`]。
 fn lock_key(id: &str) -> String {
     id.to_lowercase()
 }
@@ -599,6 +763,19 @@ pub struct InstanceDto {
     /// 判断能不能用要同时看 incomplete 为空。
     pub status: &'static str,
     pub broken_reason: Option<String>,
+    /// 补全修不好的原因，与对它发起补全时报的 `detail.reason` 逐字相同；只有 broken 且补全会被拒绝时非空，
+    /// 修得好的 broken 实例与 ready 实例为 null。版本 JSON 读不出来时一律非空：未完成标记是 modpack 的是重新导入
+    /// 那句，其余不论标记是不是 install、有没有安装记录都是「版本 JSON 读不出来：」后接读盘错误与系统给的原因；
+    /// 补全时再读一次，系统给的原因可能与列表那一次不同，两边只在这一段可能差开。
+    pub unrepairable_reason: Option<String>,
+    /// 补全为什么修不好，与 unrepairable_reason 同有同无：unreadable（版本 JSON 读盘出错，文件可能完好，放开占用或
+    /// 修好权限后重新扫描就读得出来；没有未完成标记的就此恢复，带着 install 或 repair 标记的扫完还要再修复一次）/
+    /// no_record（版本 JSON 缺失或损坏，又没有安装记录可照着重装）/ modpack（整合包
+    /// 没有导入完）。界面按它分支，不解析原因的文字。
+    pub unrepairable_kind: Option<&'static str>,
+    /// 原因里点出的改名目标：只在 unrepairable_kind 为 no_record、实例目录里恰有一份名字对不上的版本 JSON、实例又
+    /// 改得成那个名字时非空，把实例改成它就能认出那份文件。
+    pub rename_to: Option<String>,
     /// 原版版本号；识别不出或 broken 时为 null。
     pub mc_version: Option<String>,
     pub loaders: Vec<LoaderDto>,
@@ -823,7 +1000,7 @@ pub struct RenameOutcomeDto {
     pub id: String,
 }
 
-/// 移到另一个游戏目录前的预检。字段含义同 [`MovePreview`]。
+/// 移到其他游戏目录前的预检。字段含义同 [`MovePreview`]。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MovePreviewDto {
     pub id: String,
@@ -861,6 +1038,8 @@ pub enum MoveFollowUpDto {
     PlayRecords { reason: String },
     /// 存档备份没挪过去，留在原游戏目录。
     WorldBackups { reason: String },
+    /// 目标游戏目录的依赖版本记录里没能去掉它，那边的实例库可能不列它，下次启动再去。
+    BaseRecord { reason: String },
     /// 原游戏目录里的旧文件没删干净，下次启动再清。
     Cleanup { path: String, reason: String },
     /// 实例已经移好，配置没存上：原目录的侧栏固定与当前选中还在，目标也还没记进游戏目录列表，下次启动补上。
@@ -935,6 +1114,7 @@ pub enum TemplateOutcomeDto {
     Applied {
         copied: Vec<&'static str>,
         kept: Vec<&'static str>,
+        left_to_mods: Vec<&'static str>,
     },
     Skipped {
         reason: TemplateSkip,
@@ -944,7 +1124,15 @@ pub enum TemplateOutcomeDto {
 impl From<TemplateOutcome> for TemplateOutcomeDto {
     fn from(outcome: TemplateOutcome) -> Self {
         match outcome {
-            TemplateOutcome::Applied { copied, kept } => Self::Applied { copied, kept },
+            TemplateOutcome::Applied {
+                copied,
+                kept,
+                left_to_mods,
+            } => Self::Applied {
+                copied,
+                kept,
+                left_to_mods,
+            },
             TemplateOutcome::Skipped(reason) => Self::Skipped { reason },
         }
     }
@@ -1111,10 +1299,24 @@ fn instance_dto(
         ),
         Readable::Unreadable(error) => (None, None, Some(error)),
     };
+    let (unrepairable_reason, unrepairable_kind, rename_to) = match summary.unrepairable {
+        Some(Unrepairable { kind, reason }) => {
+            let (kind, rename_to) = match kind {
+                UnrepairableKind::Unreadable => ("unreadable", None),
+                UnrepairableKind::NoRecord { rename_to } => ("no_record", rename_to),
+                UnrepairableKind::Modpack => ("modpack", None),
+            };
+            (Some(reason), Some(kind), rename_to)
+        }
+        None => (None, None, None),
+    };
     let mut dto = InstanceDto {
         id: summary.id,
         status: "ready",
         broken_reason: None,
+        unrepairable_reason,
+        unrepairable_kind,
+        rename_to,
         mc_version: None,
         loaders: Vec::new(),
         release_type: None,
@@ -1234,9 +1436,13 @@ fn content_dto(content: InstanceContent) -> InstanceContentDto {
     }
 }
 
-/// 删除预览带上实例此刻的占用：它在做的事与正以它为基底的实例，删除确认据此提前说明为什么删不了。
-fn preview_dto(preview: DeletionPreview, locks: &InstanceLocks) -> DeletionPreviewDto {
-    let (activity, used_by) = locks.occupancy(&preview.id);
+/// 删除预览带上实例此刻在 `game_dir` 里的占用：它在做的事与正以它为基底的实例，删除确认据此提前说明为什么删不了。
+fn preview_dto(
+    preview: DeletionPreview,
+    locks: &InstanceLocks,
+    game_dir: &Path,
+) -> DeletionPreviewDto {
+    let (activity, used_by) = locks.in_dir(game_dir).occupancy(&preview.id);
     DeletionPreviewDto {
         activity,
         used_by,
@@ -1282,6 +1488,7 @@ fn move_follow_up_dto(follow_up: MoveFollowUp) -> MoveFollowUpDto {
     match follow_up {
         MoveFollowUp::PlayRecords(reason) => MoveFollowUpDto::PlayRecords { reason },
         MoveFollowUp::WorldBackups(reason) => MoveFollowUpDto::WorldBackups { reason },
+        MoveFollowUp::BaseRecord(reason) => MoveFollowUpDto::BaseRecord { reason },
         MoveFollowUp::Cleanup { path, reason } => MoveFollowUpDto::Cleanup {
             path: path.display().to_string(),
             reason,
@@ -1389,6 +1596,8 @@ pub(crate) async fn list_instances_with(
             Readable::Unreadable(reason)
         }
     };
+    // 列的是快照这个游戏目录里的实例：别的目录里同名实例的占用不算它的。
+    let locks = locks.in_dir(petalfall.game_dir());
     Ok(list
         .into_iter()
         .map(|summary| {
@@ -1489,8 +1698,10 @@ pub(crate) async fn set_instance_settings_with(
     let dto: InstanceSettingsDto = serde_json::from_value(settings).map_err(|err| {
         invalid_field("settings", "malformed", format!("实例设置格式不对：{err}"))
     })?;
-    let _guard = locks.acquire(id, InstanceActivity::Modifying)?;
     let petalfall = facade.snapshot().await;
+    let _guard = locks
+        .in_dir(petalfall.game_dir())
+        .acquire(id, InstanceActivity::Modifying)?;
     let settings = VersionSettings::from(dto);
     petalfall
         .set_instance_settings(id, &settings)
@@ -1532,8 +1743,10 @@ pub(crate) async fn import_cover_image_with(
             format!("图片路径须是绝对路径：{path}"),
         ));
     }
-    let _guard = locks.acquire(id, InstanceActivity::Modifying)?;
     let petalfall = facade.snapshot().await;
+    let _guard = locks
+        .in_dir(petalfall.game_dir())
+        .acquire(id, InstanceActivity::Modifying)?;
     Ok(petalfall
         .import_cover_image(id, slot, source)
         .await
@@ -1587,7 +1800,8 @@ pub(crate) async fn get_sidebar_pins_with(facade: &Facade) -> Result<Vec<String>
 }
 
 /// 整份设置侧栏固定列表并落盘，返回写下的列表。超过 5 个、重复或含不存在的实例报 `invalid_argument`，
-/// detail.reason 为 too_many / duplicate / not_found，detail.id 为出问题的实例。
+/// detail.reason 为 too_many / duplicate / not_found，detail.id 为出问题的实例。校验完、写入前切换了游戏目录报
+/// `game_dir_changed`，什么都不写。
 #[tauri::command]
 pub async fn set_sidebar_pins(
     pins: Vec<String>,
@@ -1600,19 +1814,51 @@ pub(crate) async fn set_sidebar_pins_with(
     facade: &Facade,
     pins: Vec<String>,
 ) -> Result<Vec<String>, CommandError> {
-    facade
-        .snapshot()
-        .await
+    let snapshot = facade.snapshot().await;
+    write_sidebar_pins(facade, &snapshot, pins).await
+}
+
+/// 在快照 `snapshot` 上校验 `pins`，再写进门面。校验扫的是快照那一刻的游戏目录，这期间切换了目录的话，这份列表说的是
+/// 原目录里的实例，照样写进来就成了新目录的固定，新目录原来的固定被冲掉，所以写入时核对（[`ensure_checked_game_dir`]）。
+async fn write_sidebar_pins(
+    facade: &Facade,
+    snapshot: &Petalfall,
+    pins: Vec<String>,
+) -> Result<Vec<String>, CommandError> {
+    snapshot
         .validate_sidebar_pins(&pins)
         .await
         .map_err(instance_error)?;
+    let checked_in = snapshot.game_dir();
     facade
         .update(|petalfall| {
+            ensure_checked_game_dir(petalfall, checked_in)?;
             petalfall.set_sidebar_pins(pins.clone());
             Ok::<_, CommandError>(())
         })
         .await?;
     Ok(pins)
+}
+
+/// 在快照上校验过的配置写入，换进门面之前的核对：校验时的游戏目录 `checked_in` 此刻已不是当前目录就报
+/// `game_dir_changed`（detail 同任务命令的核对），什么都不写。切换目录之后前端会重读，照当前目录再操作一次就能成。
+fn ensure_checked_game_dir(petalfall: &Petalfall, checked_in: &Path) -> Result<(), CommandError> {
+    let current = petalfall.game_dir();
+    if same_path(checked_in, current) {
+        return Ok(());
+    }
+    Err(CommandError::new(
+        code::GAME_DIR_CHANGED,
+        format!(
+            "游戏目录刚换过（原来是 {}，现在是 {}），这次没有保存，在当前目录里再操作一次",
+            checked_in.display(),
+            current.display()
+        ),
+    )
+    .with_detail(json!({
+        "expected": checked_in.display().to_string(),
+        "current": current.display().to_string(),
+    })))
 }
 
 /// 新建或导入把实例 `name` 建在了游戏目录 `game_dir` 里：去掉配置在那个目录名下与它同名的旧固定（见
@@ -1731,7 +1977,9 @@ pub(crate) async fn install_version_with(
         .check_new_instance_name(&name)
         .await
         .map_err(instance_error)?;
-    let _guard = locks.acquire(&name, InstanceActivity::Installing)?;
+    let _guard = locks
+        .in_dir(petalfall.game_dir())
+        .acquire(&name, InstanceActivity::Installing)?;
     let task = tasks.register(task_id)?;
     let petalfall = petalfall.with_cancel(task.token().clone());
     let marker = petalfall
@@ -1875,14 +2123,12 @@ async fn run_repair(
     let petalfall = facade.snapshot().await;
     // 先于占锁：换了目录时该报的是目录换了，而不是新目录里同名实例或它的基底在忙。
     ensure_game_dir(&petalfall, game_dir)?;
-    // 传统布局的加载器实例把客户端 jar 与 natives 补进继承链根的目录：补全期间基底不能被删、改名或补全。
-    // 依赖检查只在删除、改名动手那一刻扫一次，挡不住补全中途的这些操作。
+    // 传统布局的加载器实例把客户端 jar 与 natives 补进继承链根的目录：补全期间基底不能被删、改名、补全、移走或启动
+    // （游戏映射着 natives，补到一半会报 IO 错误）。依赖检查只在删除、改名、移动动手那一刻扫一次，挡不住补全中途的这些操作。
     let _guard = locks
+        .in_dir(petalfall.game_dir())
         .acquire_with_chain(id, InstanceActivity::Repairing, async {
-            petalfall
-                .inheritance_chain(id)
-                .await
-                .map_err(instance_error)
+            petalfall.repair_chain(id).await.map_err(instance_error)
         })
         .await?;
     let task = tasks.register(task_id)?;
@@ -1982,8 +2228,10 @@ pub(crate) async fn save_instance_as_template_with(
     if !is_safe_instance_id(id) {
         return Err(CoreError::from(InstanceError::InvalidId { id: id.to_owned() }).into());
     }
-    let _guard = locks.acquire(id, InstanceActivity::Modifying)?;
     let petalfall = facade.snapshot().await;
+    let _guard = locks
+        .in_dir(petalfall.game_dir())
+        .acquire(id, InstanceActivity::Modifying)?;
     Ok(petalfall
         .save_template_from_instance(id)
         .await
@@ -2021,7 +2269,7 @@ pub async fn preview_instance_deletion(
         .deletion_preview(&id)
         .await
         .map_err(instance_error)?;
-    Ok(preview_dto(preview, &locks))
+    Ok(preview_dto(preview, &locks, petalfall.game_dir()))
 }
 
 /// 把实例移入回收站，并从侧栏固定、当前选中与游玩记录里去掉它。实例在忙报 `instance_busy`，被依赖报
@@ -2045,8 +2293,10 @@ pub(crate) async fn delete_instance_with(
     id: &str,
     disposer: impl Disposer + 'static,
 ) -> Result<DeleteOutcomeDto, CommandError> {
-    let _guard = locks.acquire(id, InstanceActivity::Deleting)?;
     let snapshot = facade.snapshot().await;
+    let _guard = locks
+        .in_dir(snapshot.game_dir())
+        .acquire(id, InstanceActivity::Deleting)?;
     let existed = snapshot
         .delete_instance_files(id, disposer)
         .await
@@ -2158,6 +2408,8 @@ pub(crate) async fn rename_instance_with(
     id: &str,
     new_name: &str,
 ) -> Result<RenameOutcomeDto, CommandError> {
+    let snapshot = facade.snapshot().await;
+    let locks = locks.in_dir(snapshot.game_dir());
     let _old = locks.acquire(id, InstanceActivity::Renaming)?;
     // 新名字也要占住：改名进行中，别的命令不能抢先用这个名字新建实例。只改大小写时是同一个键。
     let _new = if lock_key(id) == lock_key(new_name) {
@@ -2165,7 +2417,6 @@ pub(crate) async fn rename_instance_with(
     } else {
         Some(locks.acquire(new_name, InstanceActivity::Renaming)?)
     };
-    let snapshot = facade.snapshot().await;
     // 备份没挪成时要告诉用户它留在哪：改名之前按旧名算好，此时还没有动任何东西。
     let old_backups = snapshot.instance_backups_dir(id).map_err(instance_error)?;
     snapshot
@@ -2197,7 +2448,7 @@ pub(crate) async fn rename_instance_with(
     })
 }
 
-// ---------------------------------------------------------------- 移到另一个游戏目录
+// ---------------------------------------------------------------- 移到其他游戏目录
 
 /// 把实例从当前游戏目录移到 `target` 前的预检，不写盘、不占实例：要搬多少、目标盘够不够、有没有拦着的问题。
 /// `target` 可以是还没记录、甚至还不存在的文件夹；不是绝对路径或含 `!` 时报 `invalid_game_directory`。
@@ -2289,12 +2540,25 @@ pub(crate) async fn move_instance_with(
     let target = validate_game_dir(args.target)?;
     let id = args.id;
     let snapshot = facade.snapshot().await;
-    // 基底的版本 JSON 与客户端 jar 要补到目标里：移动期间基底不能被删、改名或补全。
+    // 基底的版本 JSON 与客户端 jar 要补到目标里：移动期间基底不能被删、改名、补全、移走或启动（启动会补写客户端 jar）。
+    // 只读这两样，基底的游戏已经在跑时照样能移（见 `Hold::admits`）。
     let _guard = locks
+        .in_dir(snapshot.game_dir())
         .acquire_with_chain(id, InstanceActivity::Moving, async {
             snapshot.inheritance_chain(id).await.map_err(instance_error)
         })
         .await?;
+    // 目标目录里的同名实例也占住：提交之后到收尾做完之前，实例已经在目标里，切到目标目录的玩家不能改名、删除它，
+    // 也不能抢先用这个名字新建实例。目标就是当前目录时不另占，留给预检报 same_directory。
+    let _arrival = if same_path(&target, snapshot.game_dir()) {
+        None
+    } else {
+        Some(
+            locks
+                .in_dir(&target)
+                .acquire(id, InstanceActivity::Moving)?,
+        )
+    };
     let task = tasks.register(task_id)?;
     let petalfall = snapshot.with_cancel(task.token().clone());
     // 不走 TaskHandle::run：门面在提交开始前自己看令牌，提交一旦开始就要做完；宽限期满丢弃 future 只是不再等它，
@@ -2702,7 +2966,9 @@ pub(crate) async fn folder_path(
         "session_logs" => {
             let id = require_id()?;
             // 缺了要建出来：和工作子目录一样先占住实例，不然可能建进正在改名或删除的目录，留下一个空壳
-            let _guard = locks.acquire(id, InstanceActivity::Modifying)?;
+            let _guard = locks
+                .in_dir(petalfall.game_dir())
+                .acquire(id, InstanceActivity::Modifying)?;
             let dir = petalfall
                 .session_logs_dir(id)
                 .await
@@ -2736,7 +3002,9 @@ pub(crate) async fn folder_path(
         }
         sub if WORKING_SUBDIRS.contains(&sub) => {
             let id = require_id()?;
-            let _guard = locks.acquire(id, InstanceActivity::Modifying)?;
+            let _guard = locks
+                .in_dir(petalfall.game_dir())
+                .acquire(id, InstanceActivity::Modifying)?;
             let resolved = petalfall
                 .resolve_working_dir(id)
                 .await
@@ -2939,7 +3207,9 @@ pub(crate) async fn ensure_shared_worlds_settled(
     locks: &InstanceLocks,
     id: &str,
 ) -> Result<(), CommandError> {
+    // 只看同一个游戏目录里的：共用存档在游戏目录根下，别的目录里备份的不会是这一份。
     let others: Vec<String> = locks
+        .in_dir(petalfall.game_dir())
         .holding(InstanceActivity::BackingUp)
         .into_iter()
         .filter(|other| lock_key(other) != lock_key(id))
@@ -2979,7 +3249,7 @@ pub(crate) async fn ensure_saves_settled_for_reading(
             | InstanceActivity::BackingUp),
         ),
         _,
-    ) = locks.occupancy(id)
+    ) = locks.in_dir(petalfall.game_dir()).occupancy(id)
     {
         return Err(busy(id, activity));
     }
@@ -2995,7 +3265,7 @@ pub(crate) async fn ensure_saves_free_for_writing(
     locks: &InstanceLocks,
     id: &str,
 ) -> Result<(), CommandError> {
-    if locks.occupancy(id).0 == Some(InstanceActivity::BackingUp) {
+    if locks.in_dir(petalfall.game_dir()).occupancy(id).0 == Some(InstanceActivity::BackingUp) {
         return Err(busy(id, InstanceActivity::BackingUp));
     }
     ensure_shared_worlds_settled(petalfall, locks, id).await?;
@@ -3020,7 +3290,8 @@ async fn ensure_saves_not_read(
     locks: &InstanceLocks,
     id: &str,
 ) -> Result<(), CommandError> {
-    match saves_holder(petalfall, id, locks.reading_saves()).await? {
+    let readers = locks.in_dir(petalfall.game_dir()).reading_saves();
+    match saves_holder(petalfall, id, readers).await? {
         Some(reader) => Err(saves_busy(
             &reader,
             format!("实例 {reader} 正在导出带存档的整合包，请稍后再试"),
@@ -3036,7 +3307,8 @@ async fn ensure_saves_not_written(
     locks: &InstanceLocks,
     id: &str,
 ) -> Result<(), CommandError> {
-    match saves_holder(petalfall, id, locks.writing_saves()).await? {
+    let writers = locks.in_dir(petalfall.game_dir()).writing_saves();
+    match saves_holder(petalfall, id, writers).await? {
         Some(writer) => Err(saves_busy(
             &writer,
             format!("实例 {writer} 正在往存档里装数据包，请稍后再试"),
@@ -3099,7 +3371,10 @@ async fn begin_world_task<'a>(
 ) -> Result<(InstanceGuard, TaskHandle<'a>, Petalfall), CommandError> {
     let snapshot = env.facade.snapshot().await;
     ensure_game_dir(&snapshot, game_dir)?;
-    let guard = env.locks.acquire(id, InstanceActivity::BackingUp)?;
+    let guard = env
+        .locks
+        .in_dir(snapshot.game_dir())
+        .acquire(id, InstanceActivity::BackingUp)?;
     ensure_shared_world_free(&snapshot, env.game, id).await?;
     // 备份与导出存档只读，可以和读存档的导出整合包并行；恢复要替换存档，得等它读完。
     if replaces_saves {
@@ -3292,8 +3567,10 @@ pub(crate) async fn delete_world_backup_with(
     check_backup_file(file)?;
     // 备份目录按实例名放，改名时整个挪走，挪的时候不看存档锁：不占住实例的话，这边删到一半，清单会按旧路径
     // 重新写出来，挪过去的清单里却还记着删掉的那份。
-    let _guard = locks.acquire(id, InstanceActivity::Modifying)?;
     let petalfall = facade.snapshot().await;
+    let _guard = locks
+        .in_dir(petalfall.game_dir())
+        .acquire(id, InstanceActivity::Modifying)?;
     petalfall
         .delete_world_backup(id, world, file, disposer)
         .await
@@ -3990,11 +4267,17 @@ mod tests {
             Some(TemplateOutcomeDto::Applied {
                 copied: vec!["options.txt", "servers.dat"],
                 kept: vec![],
+                left_to_mods: vec![],
             })
         );
         assert_eq!(
             serde_json::to_value(&result).unwrap()["template"],
-            json!({ "status": "applied", "copied": ["options.txt", "servers.dat"], "kept": [] })
+            json!({
+                "status": "applied",
+                "copied": ["options.txt", "servers.dat"],
+                "kept": [],
+                "left_to_mods": []
+            })
         );
         let dir = env.game_dir().join("versions").join("沿用");
         assert_eq!(std::fs::read(dir.join("options.txt")).unwrap(), b"fov:90");
@@ -4023,6 +4306,25 @@ mod tests {
         assert!(dir.join("不沿用.json").is_file());
         assert!(!dir.join("options.txt").exists());
         assert!(!dir.join("servers.dat").exists());
+    }
+
+    /// 套了的出参三栏都写出来，空的也写：前端按固定的三个键读。
+    #[test]
+    fn applied_template_serializes_all_three_lists() {
+        let outcome = TemplateOutcome::Applied {
+            copied: vec!["servers.dat"],
+            kept: vec!["optionsof.txt"],
+            left_to_mods: vec!["options.txt"],
+        };
+        assert_eq!(
+            serde_json::to_value(TemplateOutcomeDto::from(outcome)).unwrap(),
+            json!({
+                "status": "applied",
+                "copied": ["servers.dat"],
+                "kept": ["optionsof.txt"],
+                "left_to_mods": ["options.txt"]
+            })
+        );
     }
 
     #[test]
@@ -4567,6 +4869,7 @@ mod tests {
                 .await
                 .unwrap(),
             &locks,
+            &game_dir,
         );
         assert_eq!(
             (preview.activity, preview.used_by.as_deref()),
@@ -4617,6 +4920,7 @@ mod tests {
                 .await
                 .unwrap(),
             &locks,
+            &env.game_dir(),
         );
         assert!(preview.dependents.is_empty());
         assert_eq!(preview.activity, None);
@@ -5436,6 +5740,41 @@ mod tests {
         assert_eq!(env.saved_config().await.sidebar_pins, five);
     }
 
+    /// 在快照上校验完、写入前切换了游戏目录：报 game_dir_changed，按原目录校验的列表不写进新目录，新目录自己的固定与
+    /// 收起的原目录固定都原样，配置文件也没动。
+    #[tokio::test]
+    async fn sidebar_pins_checked_in_one_directory_are_not_written_into_another() {
+        let env = Env::new();
+        env.vanilla("创造");
+        let (home, other) = twin_directories(&env, "生存");
+        env.vanilla("生存");
+        switch_game_dir(&env, &other).await;
+        pin_and_select(&env, "生存").await;
+        switch_game_dir(&env, &home).await;
+        set_sidebar_pins_with(&env.facade, vec!["创造".into()])
+            .await
+            .unwrap();
+        let checked = env.facade.snapshot().await;
+        switch_game_dir(&env, &other).await;
+        let before = env.saved_config().await;
+
+        let err = write_sidebar_pins(&env.facade, &checked, vec!["生存".into(), "创造".into()])
+            .await
+            .unwrap_err();
+
+        assert_game_dir_changed(&err, &home.display().to_string(), &other);
+        let config = env.facade.read().await.config().clone();
+        assert_eq!(config.sidebar_pins, vec!["生存".to_owned()]);
+        let parked: Vec<_> = config
+            .parked_directories
+            .iter()
+            .filter(|parked| petalfall_core::folders::same_path(&parked.path, &home))
+            .map(|parked| parked.sidebar_pins.clone())
+            .collect();
+        assert_eq!(parked, vec![vec!["创造".to_owned()]]);
+        assert_eq!(env.saved_config().await, before);
+    }
+
     #[tokio::test]
     async fn settings_are_written_whole_and_unknown_or_invalid_fields_are_rejected() {
         let env = Env::new();
@@ -5607,6 +5946,7 @@ mod tests {
             dir_error: None,
             modpack,
             last_crash_at,
+            unrepairable: None,
         };
         let pack = petalfall_core::InstanceModpack {
             schema: 1,
@@ -5656,6 +5996,9 @@ mod tests {
             value["quick_play"],
             json!({ "singleplayer": true, "multiplayer": true })
         );
+        assert_eq!(value["unrepairable_reason"], json!(null));
+        assert_eq!(value["unrepairable_kind"], json!(null));
+        assert_eq!(value["rename_to"], json!(null));
 
         let broken = instance_dto(
             summary(
@@ -5691,11 +6034,263 @@ mod tests {
             Readable::Read(VersionSettings::default()),
         );
         missing_json.version = InstanceVersion::Broken(petalfall_core::BrokenReason::MissingJson);
-        let value =
-            serde_json::to_value(instance_dto(missing_json, None, Readable::Read(None))).unwrap();
+        let value = serde_json::to_value(instance_dto(
+            missing_json.clone(),
+            None,
+            Readable::Read(None),
+        ))
+        .unwrap();
         assert_eq!(value["status"], json!("broken"));
         assert_eq!(value["quick_play"], json!(null));
         assert_eq!(value["resource_pack_count"], json!(null));
+
+        // 修不好的判定摊成三个键：原因原文、种类与改名目标，改名目标只跟着带改名提示的那一种。
+        let hinted = "缺少版本 JSON，也没有记下当初装的是什么；目录里有一份叫 All the Mods 10.json 的版本文件，把实例改名成 All the Mods 10 就能认出来";
+        let unreadable =
+            "版本 JSON 读不出来：文件 IO 失败: versions/整合包/整合包.json：拒绝访问。";
+        let pack = "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入";
+        for (kind, reason, expected) in [
+            (
+                UnrepairableKind::NoRecord { rename_to: None },
+                "缺少版本 JSON，也没有记下当初装的是什么",
+                json!(["no_record", null]),
+            ),
+            (
+                UnrepairableKind::NoRecord {
+                    rename_to: Some("All the Mods 10".into()),
+                },
+                hinted,
+                json!(["no_record", "All the Mods 10"]),
+            ),
+            (
+                UnrepairableKind::Unreadable,
+                unreadable,
+                json!(["unreadable", null]),
+            ),
+            (UnrepairableKind::Modpack, pack, json!(["modpack", null])),
+        ] {
+            let mut summary = missing_json.clone();
+            summary.unrepairable = Some(Unrepairable {
+                kind,
+                reason: reason.to_owned(),
+            });
+            let value =
+                serde_json::to_value(instance_dto(summary, None, Readable::Read(None))).unwrap();
+            assert_eq!(value["unrepairable_reason"], json!(reason));
+            assert_eq!(
+                json!([value["unrepairable_kind"], value["rename_to"]]),
+                expected,
+                "{reason}"
+            );
+        }
+    }
+
+    /// 列表上说的修不好的原因就是补全命令报的 `detail.reason`：前端照着它提前说清楚，不用等点了补全才知道。
+    /// 修得好的损坏实例与完好的实例都是 null。
+    #[tokio::test]
+    async fn listed_unrepairable_reason_is_what_the_repair_command_reports() {
+        let env = Env::new();
+        env.vanilla("1.21.1");
+        std::fs::create_dir_all(env.game_dir().join("versions").join("空的")).unwrap();
+        let installing = env.game_dir().join("versions").join("装到一半");
+        petalfall_core::MarkerStore::for_version_dir(&installing)
+            .save(&IncompleteMarker::pending(
+                IncompleteKind::Install {
+                    spec: petalfall_core::InstallSpec {
+                        mc_version: "1.21.1".into(),
+                        loader: None,
+                        loader_version: None,
+                        use_template: false,
+                    },
+                },
+                1_761_800_000_000,
+            ))
+            .await
+            .unwrap();
+        let locks = InstanceLocks::default();
+
+        let list = list_instances_with(&env.facade, &locks, &test_textures())
+            .await
+            .unwrap();
+        let entry = |id: &str| list.iter().find(|i| i.id == id).unwrap();
+        let verdict = |id: &str| {
+            let value = serde_json::to_value(entry(id)).unwrap();
+            json!([
+                value["status"],
+                value["unrepairable_reason"],
+                value["unrepairable_kind"],
+                value["rename_to"]
+            ])
+        };
+        assert_eq!(verdict("1.21.1"), json!(["ready", null, null, null]));
+        assert_eq!(verdict("装到一半"), json!(["broken", null, null, null]));
+        assert_eq!(
+            verdict("空的"),
+            json!([
+                "broken",
+                "缺少版本 JSON，也没有记下当初装的是什么",
+                "no_record",
+                null
+            ])
+        );
+        let empty = serde_json::to_value(entry("空的")).unwrap();
+
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel::<CoreEvent>();
+        let err = repair_instance_with(
+            &env.facade,
+            &TaskRegistry::default(),
+            &locks,
+            "r",
+            &current_game_dir(&env.facade).await,
+            "空的",
+            &sink,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, common::INSTANCE_FAILED);
+        assert_eq!(
+            err.detail.as_ref().unwrap()["reason"],
+            empty["unrepairable_reason"]
+        );
+    }
+
+    /// 实例目录改过名、里面的版本 JSON 还叫原来的名字：列表给出 rename_to，照它调改名命令，改完重新列表时那个实例
+    /// 完好，修不好的三个字段都是 null。
+    #[tokio::test]
+    async fn renaming_to_the_listed_rename_to_makes_the_instance_ready() {
+        let env = Env::new();
+        let dir = env.game_dir().join("versions").join("atm10");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("All the Mods 10.json"),
+            r#"{"id":"All the Mods 10","type":"release","mainClass":"M"}"#,
+        )
+        .unwrap();
+        let locks = InstanceLocks::default();
+        let fields = |list: &[InstanceDto], id: &str| {
+            let value = serde_json::to_value(list.iter().find(|i| i.id == id).unwrap()).unwrap();
+            json!([
+                value["status"],
+                value["unrepairable_reason"],
+                value["unrepairable_kind"],
+                value["rename_to"]
+            ])
+        };
+
+        let list = list_instances_with(&env.facade, &locks, &test_textures())
+            .await
+            .unwrap();
+        assert_eq!(
+            fields(&list, "atm10"),
+            json!([
+                "broken",
+                "缺少版本 JSON，也没有记下当初装的是什么；目录里有一份叫 All the Mods 10.json 的版本文件，把实例改名成 All the Mods 10 就能认出来",
+                "no_record",
+                "All the Mods 10"
+            ])
+        );
+        let rename_to = list[0].rename_to.clone().unwrap();
+
+        let outcome = rename_instance_with(&env.facade, &locks, "atm10", &rename_to)
+            .await
+            .unwrap();
+        assert_eq!(outcome.id, "All the Mods 10");
+
+        let list = list_instances_with(&env.facade, &locks, &test_textures())
+            .await
+            .unwrap();
+        assert_eq!(
+            list.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            ["All the Mods 10"]
+        );
+        assert_eq!(
+            fields(&list, "All the Mods 10"),
+            json!(["ready", null, null, null])
+        );
+    }
+
+    /// 版本 JSON 读盘出错的实例（这里是那个位置上放了个目录）：补全与重装加载器两条命令都在占锁读继承链这一步报成
+    /// 带原因的不可补全，而不是读盘错误；原因与列表给的是同一句，整合包没导入完的是重新导入那句。
+    #[tokio::test]
+    async fn an_unreadable_version_json_is_refused_by_the_repair_commands_with_the_listed_reason() {
+        let env = Env::new();
+        let versions = env.game_dir().join("versions");
+        let json = versions.join("读不出").join("读不出.json");
+        std::fs::create_dir_all(&json).unwrap();
+        std::fs::create_dir_all(versions.join("导到一半").join("导到一半.json")).unwrap();
+        petalfall_core::MarkerStore::for_version_dir(&versions.join("导到一半"))
+            .save(&IncompleteMarker::pending(
+                IncompleteKind::Modpack {
+                    task_id: "mp#1".into(),
+                },
+                1_700_000_000_000,
+            ))
+            .await
+            .unwrap();
+        let locks = InstanceLocks::default();
+
+        let list = list_instances_with(&env.facade, &locks, &test_textures())
+            .await
+            .unwrap();
+        let listed = |id: &str| {
+            let entry = list.iter().find(|i| i.id == id).unwrap();
+            assert_eq!(entry.status, "broken", "{id}");
+            assert_eq!(entry.rename_to, None, "{id}");
+            (
+                entry.unrepairable_kind,
+                entry.unrepairable_reason.clone().unwrap(),
+            )
+        };
+        let (kind, unreadable) = listed("读不出");
+        assert_eq!(kind, Some("unreadable"));
+        assert!(
+            unreadable.starts_with(&format!(
+                "版本 JSON 读不出来：文件 IO 失败: {}",
+                json.display()
+            )),
+            "{unreadable}"
+        );
+        assert_eq!(
+            listed("导到一半"),
+            (
+                Some("modpack"),
+                "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入".to_owned()
+            )
+        );
+
+        let game_dir = current_game_dir(&env.facade).await;
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel::<CoreEvent>();
+        let tasks = TaskRegistry::default();
+        for id in ["读不出", "导到一半"] {
+            let (_, reason) = listed(id);
+            // 同一个实例连拒两次：第二轮报的仍是 instance_failed 而不是 instance_busy，说明第一次拒绝之后锁已放开。
+            for (task_id, reinstall) in [("r", false), ("l", true)] {
+                let outcome = if reinstall {
+                    reinstall_loader_with(
+                        &env.facade,
+                        &tasks,
+                        &locks,
+                        task_id,
+                        &game_dir,
+                        id,
+                        &sink,
+                    )
+                    .await
+                } else {
+                    repair_instance_with(&env.facade, &tasks, &locks, task_id, &game_dir, id, &sink)
+                        .await
+                };
+                let err = outcome.unwrap_err();
+                assert_eq!(err.code, common::INSTANCE_FAILED, "{id} {task_id}: {err:?}");
+                let detail = err.detail.as_ref().unwrap();
+                assert_eq!(detail["id"], json!(id));
+                assert_eq!(detail["reason"], json!(reason), "{id} {task_id}");
+            }
+            assert!(
+                locks.acquire(id, InstanceActivity::Repairing).is_ok(),
+                "{id} 第二次拒绝之后锁也放开了"
+            );
+        }
     }
 
     /// 导入中断留下的整合包标记在列表里报为 modpack，而不是「标记读不出来」。
@@ -6513,6 +7108,122 @@ mod tests {
         assert_eq!(err.detail.unwrap()["activity"], "backing_up");
         drop(backup);
         assert!(locks.holding(BackingUp).is_empty());
+    }
+
+    /// 占用按游戏目录分开：两个目录里的同名实例互不阻挡，占用、基底、存档记录与按活动找实例都只看自己的目录；
+    /// 同一个目录里照旧互斥，路径写法不同（大小写、分隔符、末尾的分隔符）也是同一个目录。不说目录的占用与每个目录里
+    /// 的同名实例都相交。
+    #[test]
+    fn same_named_instances_in_different_game_dirs_do_not_block_each_other() {
+        use InstanceActivity::*;
+        let locks = InstanceLocks::default();
+        let home = locks.in_dir(Path::new(r"C:\Games\.minecraft"));
+        let same_home = locks.in_dir(Path::new("c:/games/.MINECRAFT/"));
+        let elsewhere = locks.in_dir(Path::new(r"D:\别处\.minecraft"));
+
+        let game = elsewhere
+            .acquire_with_bases("Pack", Running, &["1.20.1".to_owned()])
+            .unwrap();
+        assert_eq!(home.occupancy("pack"), (None, None));
+        assert_eq!(home.occupancy("1.20.1"), (None, None));
+        assert_eq!(elsewhere.occupancy("PACK"), (Some(Running), None));
+        assert_eq!(
+            elsewhere.occupancy("1.20.1"),
+            (Some(Inherited), Some("Pack".to_owned()))
+        );
+        drop(home.acquire("pack", Deleting).unwrap());
+        drop(home.acquire("1.20.1", Repairing).unwrap());
+
+        let renaming = home.acquire("PACK", Renaming).unwrap();
+        let err = same_home.acquire("pack", Deleting).err().unwrap();
+        assert_eq!(
+            err.detail.unwrap(),
+            json!({ "id": "pack", "activity": "renaming" })
+        );
+        let err = elsewhere.acquire("pack", Deleting).err().unwrap();
+        assert_eq!(
+            err.detail.unwrap(),
+            json!({ "id": "pack", "activity": "running" })
+        );
+        let err = locks.acquire("pack", Modifying).err().unwrap();
+        assert_eq!(
+            err.detail.unwrap()["activity"],
+            "renaming",
+            "不说目录的占用挡在每个目录里"
+        );
+        drop(renaming);
+        drop(game);
+
+        let base_game = elsewhere.acquire("1.20.1", Running).unwrap();
+        let bases = ["1.20.1".to_owned()];
+        assert_eq!(home.blocking_base(&bases), None);
+        assert_eq!(
+            elsewhere.blocking_base(&bases),
+            Some(BaseBusyDto {
+                id: "1.20.1".to_owned(),
+                activity: Running,
+            })
+        );
+        drop(base_game);
+
+        let backup = elsewhere.acquire("共用", BackingUp).unwrap();
+        let _reading = elsewhere.read_saves("导出");
+        let _writing = locks.write_saves("装包");
+        assert!(home.holding(BackingUp).is_empty());
+        assert_eq!(elsewhere.holding(BackingUp), vec!["共用".to_owned()]);
+        assert!(home.reading_saves().is_empty());
+        assert_eq!(same_home.writing_saves(), vec!["装包".to_owned()]);
+        assert_eq!(locks.holding(BackingUp), vec!["共用".to_owned()]);
+        drop(backup);
+    }
+
+    /// 别的游戏目录里的游戏（接回的那一局、切换目录之前开的游戏）占着的是那边的同名实例：当前目录里的这个在列表与
+    /// 删除预览里是空闲的，照样能改名；当前目录里的游戏仍然挡着改名。
+    #[tokio::test]
+    async fn a_game_in_another_game_dir_leaves_the_same_named_instance_here_free() {
+        let env = Env::new();
+        env.vanilla("生存");
+        let locks = InstanceLocks::default();
+        let elsewhere = env.dir.path().join("别处").join(".minecraft");
+        let game = locks
+            .in_dir(&elsewhere)
+            .acquire("生存", InstanceActivity::Running)
+            .unwrap();
+
+        let listed = list_instances_with(&env.facade, &locks, &test_textures())
+            .await
+            .unwrap();
+        let here = listed.iter().find(|i| i.id == "生存").unwrap();
+        assert_eq!((here.activity, here.used_by.as_deref()), (None, None));
+        let preview = preview_dto(
+            env.facade
+                .snapshot()
+                .await
+                .deletion_preview("生存")
+                .await
+                .unwrap(),
+            &locks,
+            &env.game_dir(),
+        );
+        assert_eq!(preview.activity, None);
+        rename_instance_with(&env.facade, &locks, "生存", "生存二")
+            .await
+            .unwrap();
+        drop(game);
+
+        let game = locks
+            .in_dir(&env.game_dir())
+            .acquire("生存二", InstanceActivity::Running)
+            .unwrap();
+        let err = rename_instance_with(&env.facade, &locks, "生存二", "生存三")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.detail.unwrap(),
+            json!({ "id": "生存二", "activity": "running" })
+        );
+        assert!(env.game_dir().join("versions").join("生存二").is_dir());
+        drop(game);
     }
 
     // ---- 存档备份的命令 ----
@@ -8141,7 +8852,7 @@ mod tests {
             .unwrap();
     }
 
-    /// 按活动找实例时给出原样的 id（键是小写的），放开后不再列出。
+    /// 按活动找实例时给出占着这件事的那一份的原样 id（键是小写的），放开后不再列出。
     #[test]
     fn holders_are_reported_by_their_original_id() {
         let locks = InstanceLocks::default();
@@ -8160,12 +8871,16 @@ mod tests {
             locks.holding(InstanceActivity::Running),
             vec!["创造".to_owned()]
         );
+        assert_eq!(
+            locks.holding(InstanceActivity::Modifying),
+            vec!["survival".to_owned()],
+            "同一个键下各份占用各记各的写法"
+        );
         drop(first);
         assert!(locks.holding(InstanceActivity::BackingUp).is_empty());
         assert_eq!(
             locks.holding(InstanceActivity::Modifying),
-            vec!["Survival".to_owned()],
-            "同一个键还有占用时原样 id 不变"
+            vec!["survival".to_owned()]
         );
         drop((second, other));
         assert!(locks.holding(InstanceActivity::Modifying).is_empty());
@@ -8218,6 +8933,7 @@ mod tests {
                 .await
                 .unwrap(),
             &w.locks,
+            &env.game_dir(),
         );
         assert_eq!(preview.backup_count, 1);
         assert_eq!(PathBuf::from(&preview.backups_dir), moved);
@@ -8427,10 +9143,11 @@ mod tests {
         assert_eq!(dto.latest.snapshot, "24w14a");
     }
 
-    // ---------------------------------------------------------------- 移到另一个游戏目录
+    // ---------------------------------------------------------------- 移到其他游戏目录
 
     /// 移动与一切互斥，两个方向都是：别的事碰到正在移动的实例报 moving，移动碰到在忙的实例报那件事，被别的实例
-    /// 当作基底时报 inherited 与使用者。移动以 inherited 占住继承链上的基底，基底这时只能改动、备份。
+    /// 当作基底时报 inherited 与使用者。移动以 inherited 只读地占住继承链上的基底，基底这时只能改动、备份，游戏已经
+    /// 跑起来的也照跑（两个方向对称）；启动、补全、改名、删除、移走、新建都被挡住。
     #[tokio::test]
     async fn moving_excludes_everything_and_holds_its_bases_as_inherited() {
         use InstanceActivity::*;
@@ -8498,9 +9215,7 @@ mod tests {
             locks.occupancy("1.20.1"),
             (Some(Inherited), Some("FAB".to_owned()))
         );
-        for activity in [
-            Installing, Repairing, Renaming, Deleting, Moving, Launching, Running,
-        ] {
+        for activity in [Installing, Repairing, Renaming, Deleting, Moving, Launching] {
             let err = locks.acquire("1.20.1", activity).err().unwrap();
             assert_eq!(
                 err.detail.unwrap(),
@@ -8508,12 +9223,119 @@ mod tests {
                 "{activity:?}"
             );
         }
-        for activity in [Modifying, BackingUp] {
+        for activity in [Modifying, BackingUp, Running] {
             drop(locks.acquire("1.20.1", activity).unwrap());
         }
         drop(chain);
         assert_eq!(locks.occupancy("1.20.1"), (None, None));
         assert_eq!(locks.activity("FAB"), None);
+    }
+
+    /// 移动只读基底：基底的游戏在跑时照样能移它上面的实例（几个一起移也行），基底报的仍是运行，used_by 是移动的
+    /// 实例；基底还在启动时不行，启动会补写客户端 jar。要写基底的补全照旧被运行中的基底挡住；游戏退出后基底只剩
+    /// 移动的占用，启动、删除、补全基底都要等移动做完，别的实例以它为基底的补全照常。
+    #[test]
+    fn moving_only_reads_its_bases_so_a_running_base_does_not_stop_it() {
+        use InstanceActivity::*;
+        let locks = InstanceLocks::default();
+        let bases = ["1.20.1".to_owned()];
+
+        let game = locks.acquire("1.20.1", Launching).unwrap();
+        let err = locks
+            .acquire_with_bases("FAB", Moving, &bases)
+            .err()
+            .unwrap();
+        assert_eq!(
+            err.detail.unwrap(),
+            json!({ "id": "1.20.1", "activity": "launching" })
+        );
+        assert_eq!(locks.activity("FAB"), None);
+
+        game.set_activity(Running);
+        let moving = locks.acquire_with_bases("FAB", Moving, &bases).unwrap();
+        let also = locks.acquire_with_bases("叠层", Moving, &bases).unwrap();
+        assert_eq!(
+            locks.occupancy("1.20.1"),
+            (Some(Running), Some("FAB".to_owned()))
+        );
+        let err = locks
+            .acquire_with_bases("Quilt", Repairing, &bases)
+            .err()
+            .unwrap();
+        assert_eq!(
+            err.detail.unwrap(),
+            json!({ "id": "1.20.1", "activity": "running" })
+        );
+        drop(game);
+
+        for activity in [Launching, Deleting, Repairing] {
+            let err = locks.acquire("1.20.1", activity).err().unwrap();
+            assert_eq!(
+                err.detail.unwrap(),
+                json!({ "id": "1.20.1", "activity": "inherited", "used_by": "FAB" }),
+                "{activity:?}"
+            );
+        }
+        let repair = locks
+            .acquire_with_bases("Quilt", Repairing, &bases)
+            .unwrap();
+        drop((moving, also, repair));
+        assert_eq!(locks.occupancy("1.20.1"), (None, None));
+    }
+
+    /// 基底的游戏在跑时照样能把它上面的实例移走，基底的版本 JSON 与客户端 jar 带到目标，基底的游戏照旧占着它；
+    /// 基底还在启动时报 instance_busy，什么都没动。
+    #[tokio::test]
+    async fn a_running_base_does_not_stop_moving_the_instance_above_it() {
+        let env = Env::new();
+        let base = env.vanilla("1.20.1");
+        std::fs::write(base.join("1.20.1.jar"), b"client").unwrap();
+        env.version(
+            "FAB",
+            r#"{"id":"FAB","inheritsFrom":"1.20.1","type":"release","mainClass":"K"}"#,
+        );
+        let target = new_home(&env);
+        let (tasks, locks) = (TaskRegistry::default(), InstanceLocks::default());
+        let (events, _rx) = sink();
+        let (source_text, target_text) = (path_text(&env.game_dir()), path_text(&target));
+        let args = || MoveArgs {
+            id: "FAB",
+            source: &source_text,
+            target: &target_text,
+        };
+
+        let game = locks
+            .in_dir(&env.game_dir())
+            .acquire("1.20.1", InstanceActivity::Launching)
+            .unwrap();
+        let err = move_instance_with(&env.facade, &tasks, &locks, "mv", args(), &events)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.detail.unwrap(),
+            json!({ "id": "1.20.1", "activity": "launching" })
+        );
+        assert!(env.game_dir().join("versions").join("FAB").is_dir());
+        assert!(!target.exists());
+
+        game.set_activity(InstanceActivity::Running);
+        move_instance_with(&env.facade, &tasks, &locks, "mv", args(), &events)
+            .await
+            .unwrap();
+        let versions = target.join("versions");
+        assert!(versions.join("FAB").join("FAB.json").is_file());
+        assert!(versions.join("1.20.1").join("1.20.1.json").is_file());
+        assert_eq!(
+            std::fs::read(versions.join("1.20.1").join("1.20.1.jar")).unwrap(),
+            b"client"
+        );
+        assert!(!env.game_dir().join("versions").join("FAB").exists());
+        assert_eq!(
+            locks.occupancy("1.20.1"),
+            (Some(InstanceActivity::Running), None),
+            "基底的游戏照旧占着它，移动的占用已放开"
+        );
+        drop(game);
     }
 
     /// 还没记录、也还不存在的 `<临时目录>/新家/.minecraft`：显示名按叶子是 .minecraft 取上一级。
@@ -8539,6 +9361,7 @@ mod tests {
     /// 预检的每一种拦截项按 kind 出 JSON，带上各自的参数，顺序照门面给的；其余字段原样搬过来。
     #[test]
     fn move_preview_dto_carries_every_blocker_kind() {
+        use petalfall_core::instance_move::{BaseConflict, BaseConflictReason};
         let preview = MovePreview {
             id: "生存".into(),
             source_game_dir: PathBuf::from(r"C:\Games\.minecraft"),
@@ -8562,7 +9385,31 @@ mod tests {
                 MoveBlocker::NameTaken,
                 MoveBlocker::HasDependents(vec!["fab".into()]),
                 MoveBlocker::Links(vec![PathBuf::from("mods").join("link")]),
-                MoveBlocker::BaseConflict(vec!["1.20.1".into()]),
+                MoveBlocker::BaseConflict(vec![
+                    BaseConflict {
+                        id: "1.20.1".into(),
+                        dir: PathBuf::from(r"D:\新家\.minecraft\versions\1.20.1"),
+                        reason: BaseConflictReason::Differs,
+                        listed: false,
+                        dependents: Vec::new(),
+                    },
+                    BaseConflict {
+                        id: "fabric-loader-0.16.10-1.20.1".into(),
+                        dir: PathBuf::from(
+                            r"D:\新家\.minecraft\versions\fabric-loader-0.16.10-1.20.1",
+                        ),
+                        reason: BaseConflictReason::MissingJson,
+                        listed: true,
+                        dependents: vec!["生存".into()],
+                    },
+                    BaseConflict {
+                        id: "1.19.4".into(),
+                        dir: PathBuf::from(r"D:\新家\.minecraft\versions\1.19.4"),
+                        reason: BaseConflictReason::UnreadableJson,
+                        listed: true,
+                        dependents: Vec::new(),
+                    },
+                ]),
                 MoveBlocker::InsufficientSpace {
                     needed: 339_091_456,
                     available: 9,
@@ -8609,7 +9456,33 @@ mod tests {
                     { "kind": "name_taken" },
                     { "kind": "has_dependents", "dependents": ["fab"] },
                     { "kind": "links", "paths": [path_text(&PathBuf::from("mods").join("link"))] },
-                    { "kind": "base_conflict", "bases": ["1.20.1"] },
+                    {
+                        "kind": "base_conflict",
+                        "bases": ["1.20.1", "fabric-loader-0.16.10-1.20.1", "1.19.4"],
+                        "conflicts": [
+                            {
+                                "id": "1.20.1",
+                                "path": r"D:\新家\.minecraft\versions\1.20.1",
+                                "reason": "differs",
+                                "listed": false,
+                                "dependents": [],
+                            },
+                            {
+                                "id": "fabric-loader-0.16.10-1.20.1",
+                                "path": r"D:\新家\.minecraft\versions\fabric-loader-0.16.10-1.20.1",
+                                "reason": "missing_json",
+                                "listed": true,
+                                "dependents": ["生存"],
+                            },
+                            {
+                                "id": "1.19.4",
+                                "path": r"D:\新家\.minecraft\versions\1.19.4",
+                                "reason": "unreadable_json",
+                                "listed": true,
+                                "dependents": [],
+                            },
+                        ],
+                    },
                     { "kind": "insufficient_space", "needed": 339_091_456, "available": 9 },
                     { "kind": "pending" },
                     { "kind": "source_changed" },
@@ -8653,6 +9526,7 @@ mod tests {
         let follow_ups: Vec<MoveFollowUpDto> = [
             MoveFollowUp::PlayRecords("游玩记录读不出来".into()),
             MoveFollowUp::WorldBackups("备份目录被占用".into()),
+            MoveFollowUp::BaseRecord("依赖版本记录写不进去".into()),
             MoveFollowUp::Cleanup {
                 path: PathBuf::from(r"C:\Games\.minecraft\.petalfall\moving\t1"),
                 reason: "拒绝访问".into(),
@@ -8666,6 +9540,7 @@ mod tests {
             json!([
                 { "kind": "play_records", "reason": "游玩记录读不出来" },
                 { "kind": "world_backups", "reason": "备份目录被占用" },
+                { "kind": "base_record", "reason": "依赖版本记录写不进去" },
                 {
                     "kind": "cleanup",
                     "path": r"C:\Games\.minecraft\.petalfall\moving\t1",
@@ -8793,6 +9668,68 @@ mod tests {
         assert_eq!(err.detail.unwrap()["problem"], "not_absolute");
         assert!(dir.join("生存.json").is_file());
         assert_eq!(locks.activity("生存"), None, "源不合法时同样不占实例");
+    }
+
+    /// 移动连目标目录里的同名实例一起占：那边正有事占着这个名字时报 instance_busy，什么都没动；第三个目录里的
+    /// 同名占用不相干，照常移过去。
+    #[tokio::test]
+    async fn a_move_also_holds_the_same_name_in_the_target() {
+        let env = Env::new();
+        let dir = env.vanilla("生存");
+        let target = new_home(&env);
+        let (tasks, locks) = (TaskRegistry::default(), InstanceLocks::default());
+        let (events, _rx) = sink();
+        let args = MoveArgs {
+            id: "生存",
+            source: &path_text(&env.game_dir()),
+            target: &path_text(&target),
+        };
+
+        let arriving = locks
+            .in_dir(&target)
+            .acquire("生存", InstanceActivity::Installing)
+            .unwrap();
+        let err = move_instance_with(&env.facade, &tasks, &locks, "mv", args, &events)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.detail.unwrap(),
+            json!({ "id": "生存", "activity": "installing" })
+        );
+        assert!(dir.join("生存.json").is_file());
+        assert!(!target.exists());
+        assert_eq!(
+            locks.in_dir(&env.game_dir()).occupancy("生存"),
+            (None, None),
+            "被目标挡住时原目录里的占用一并放开"
+        );
+        drop(arriving);
+
+        let third = locks
+            .in_dir(&env.dir.path().join("第三处").join(".minecraft"))
+            .acquire("生存", InstanceActivity::Running)
+            .unwrap();
+        move_instance_with(
+            &env.facade,
+            &tasks,
+            &locks,
+            "mv",
+            MoveArgs {
+                id: "生存",
+                source: &path_text(&env.game_dir()),
+                target: &path_text(&target),
+            },
+            &events,
+        )
+        .await
+        .unwrap();
+        assert!(target
+            .join("versions")
+            .join("生存")
+            .join("生存.json")
+            .is_file());
+        assert_eq!(locks.in_dir(&target).occupancy("生存"), (None, None));
+        drop(third);
     }
 
     /// 移到还没记录的文件夹：实例目录整个过去，原目录里它的侧栏固定与当前选中去掉、别的实例不动，目标以推出的

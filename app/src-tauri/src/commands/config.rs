@@ -9,7 +9,7 @@ use petalfall_core::folders::{
 };
 use petalfall_core::{
     AfterLaunch, CoreError, DownloadSourcePolicy, GameDirProblem, GameDirectoryEntry,
-    IsolationPolicy, MemorySettings, NamedDirectory, Petalfall, WorldBackupSettings,
+    IsolationPolicy, MemorySettings, NamedDirectory, Petalfall, ProxyMode, WorldBackupSettings,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -87,6 +87,16 @@ pub struct ConfigDto {
     pub new_instance_template: bool,
     /// 存档自动备份：`{ auto, keep_per_world, max_total_gb }`。
     pub world_backup: WorldBackupSettings,
+    /// 作者关掉了第三方分发的 CurseForge 文件拿不到下载地址时，是否拼出 CDN 地址直接下载。
+    pub download_restricted_curseforge_files: bool,
+    /// 游戏语言是否跟随系统显示语言。
+    pub follow_system_game_language: bool,
+    /// 联网代理档位：`system`、`none`、`http`、`socks5`。
+    pub proxy_mode: ProxyMode,
+    /// 指定代理的主机；没填为空串。档位不是指定代理时也照样回传，界面切回来时不必重填。
+    pub proxy_host: String,
+    /// 指定代理的端口；没填为 null。
+    pub proxy_port: Option<u16>,
 }
 
 pub(crate) fn config_dto(petalfall: &Petalfall) -> ConfigDto {
@@ -126,6 +136,11 @@ pub(crate) fn config_dto(petalfall: &Petalfall) -> ConfigDto {
         skip_accessibility_onboarding: config.skip_accessibility_onboarding,
         new_instance_template: config.new_instance_template,
         world_backup: config.world_backup,
+        download_restricted_curseforge_files: config.download_restricted_curseforge_files,
+        follow_system_game_language: config.follow_system_game_language,
+        proxy_mode: config.proxy_mode,
+        proxy_host: config.proxy_host.clone().unwrap_or_default(),
+        proxy_port: config.proxy_port,
     }
 }
 
@@ -183,6 +198,12 @@ pub(crate) struct ConfigPatch {
     skip_accessibility_onboarding: Option<bool>,
     new_instance_template: Option<bool>,
     world_backup: Option<WorldBackupSettings>,
+    download_restricted_curseforge_files: Option<bool>,
+    follow_system_game_language: Option<bool>,
+    proxy_mode: Option<ProxyMode>,
+    /// `Some(None)` 是清掉填过的主机（入参为空串）。
+    proxy_host: Option<Option<String>>,
+    proxy_port: Option<u16>,
 }
 
 /// 未解析的配置修改，字段与 `update_config` 的入参一一对应。
@@ -208,6 +229,12 @@ pub(crate) struct RawConfigPatch {
     pub skip_accessibility_onboarding: Option<bool>,
     pub new_instance_template: Option<bool>,
     pub world_backup: Option<WorldBackupInput>,
+    pub download_restricted_curseforge_files: Option<bool>,
+    pub follow_system_game_language: Option<bool>,
+    pub proxy_mode: Option<String>,
+    pub proxy_host: Option<String>,
+    /// 收成比 u16 宽的整数：越界的端口要报 invalid_argument，不能在反序列化那一层就以别的错误失败。
+    pub proxy_port: Option<u32>,
 }
 
 /// 更新全局配置：字段全可选，未提供者不动。先把全部参数校验完再拿写锁：有一个非法就整体拒绝，
@@ -235,6 +262,11 @@ pub async fn update_config(
     skip_accessibility_onboarding: Option<bool>,
     new_instance_template: Option<bool>,
     world_backup: Option<WorldBackupInput>,
+    download_restricted_curseforge_files: Option<bool>,
+    follow_system_game_language: Option<bool>,
+    proxy_mode: Option<String>,
+    proxy_host: Option<String>,
+    proxy_port: Option<u32>,
     facade: State<'_, Facade>,
 ) -> Result<(), CommandError> {
     let raw = RawConfigPatch {
@@ -258,6 +290,11 @@ pub async fn update_config(
         skip_accessibility_onboarding,
         new_instance_template,
         world_backup,
+        download_restricted_curseforge_files,
+        follow_system_game_language,
+        proxy_mode,
+        proxy_host,
+        proxy_port,
     };
     update_config_with(&facade, raw).await
 }
@@ -316,6 +353,19 @@ async fn parse_patch(raw: RawConfigPatch) -> Result<ConfigPatch, CommandError> {
         skip_accessibility_onboarding: raw.skip_accessibility_onboarding,
         new_instance_template: raw.new_instance_template,
         world_backup: raw.world_backup.map(validate_world_backup).transpose()?,
+        download_restricted_curseforge_files: raw.download_restricted_curseforge_files,
+        follow_system_game_language: raw.follow_system_game_language,
+        proxy_mode: raw
+            .proxy_mode
+            .as_deref()
+            .map(parse_proxy_mode)
+            .transpose()?,
+        proxy_host: raw
+            .proxy_host
+            .as_deref()
+            .map(parse_proxy_host)
+            .transpose()?,
+        proxy_port: raw.proxy_port.map(validate_proxy_port).transpose()?,
     })
 }
 
@@ -379,6 +429,22 @@ fn apply_patch(petalfall: &mut Petalfall, patch: ConfigPatch) -> Result<(), Comm
     if let Some(settings) = patch.world_backup {
         petalfall.set_world_backup(settings);
     }
+    if let Some(enabled) = patch.download_restricted_curseforge_files {
+        petalfall.set_download_restricted_curseforge_files(enabled);
+    }
+    if let Some(enabled) = patch.follow_system_game_language {
+        petalfall.set_follow_system_game_language(enabled);
+    }
+    if patch.proxy_mode.is_some() || patch.proxy_host.is_some() || patch.proxy_port.is_some() {
+        let config = petalfall.config();
+        let mode = patch.proxy_mode.unwrap_or(config.proxy_mode);
+        let host = patch
+            .proxy_host
+            .unwrap_or_else(|| config.proxy_host.clone());
+        let port = patch.proxy_port.or(config.proxy_port);
+        // 三项可以分开改，按改完之后的组合交给门面判断：指定代理却缺主机或端口时它报错，整个补丁不生效。
+        petalfall.set_proxy(mode, host, port)?;
+    }
     Ok(())
 }
 
@@ -426,6 +492,54 @@ fn parse_language(name: &str) -> Result<UiLanguage, CommandError> {
         "en-US" => Ok(UiLanguage::EnUs),
         other => Err(CommandError::invalid_argument(format!(
             "未知的界面语言 {other}（支持 zh-CN/en-US）"
+        ))),
+    }
+}
+
+fn parse_proxy_mode(name: &str) -> Result<ProxyMode, CommandError> {
+    match name {
+        "system" => Ok(ProxyMode::System),
+        "none" => Ok(ProxyMode::None),
+        "http" => Ok(ProxyMode::Http),
+        "socks5" => Ok(ProxyMode::Socks5),
+        other => Err(CommandError::invalid_argument(format!(
+            "未知代理档位 {other}（支持 system/none/http/socks5）"
+        ))),
+    }
+}
+
+/// 代理主机：去掉首尾空白，空串表示清掉；IPv6 可带方括号，存的时候去掉。只收主机名或 IP，协议、端口、路径、
+/// 账号都不收：拼代理地址时它们会拼出另一个地址。
+fn parse_proxy_host(raw: &str) -> Result<Option<String>, CommandError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let host = trimmed
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    let malformed = host.is_empty()
+        || host.len() > 253
+        || host.contains("://")
+        || host
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '/' | '@' | '[' | ']' | '?' | '#'))
+        // 带冒号的只能是 IPv6 地址；`127.0.0.1:7890` 是把端口填进了主机。
+        || (host.contains(':') && host.parse::<std::net::Ipv6Addr>().is_err());
+    if malformed {
+        return Err(CommandError::invalid_argument(format!(
+            "代理主机 {trimmed} 不合法：只填主机名或 IP，端口另填"
+        )));
+    }
+    Ok(Some(host.to_owned()))
+}
+
+fn validate_proxy_port(value: u32) -> Result<u16, CommandError> {
+    match u16::try_from(value) {
+        Ok(port) if port != 0 => Ok(port),
+        _ => Err(CommandError::invalid_argument(format!(
+            "代理端口须在 1 到 65535 之间，收到 {value}"
         ))),
     }
 }
@@ -1254,6 +1368,265 @@ mod tests {
         .await
         .unwrap();
         assert!(read_config(&facade).await.skip_accessibility_onboarding);
+    }
+
+    /// 受限的 CurseForge 文件默认不自动下载；update_config 带 downloadRestrictedCurseforgeFiles 打开后 get_config
+    /// 回读为开，并落了盘。同一补丁里别的参数非法时整体拒绝，这一项也不生效。
+    #[tokio::test]
+    async fn download_restricted_curseforge_files_patch_reads_back_and_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path());
+        let path = dir.path().join("config.json");
+        let initial = serde_json::to_value(read_config(&facade).await).unwrap();
+        assert_eq!(initial["download_restricted_curseforge_files"], false);
+
+        let err = update_config_with(
+            &facade,
+            RawConfigPatch {
+                download_restricted_curseforge_files: Some(true),
+                download_source: Some("fastest".into()),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, code::INVALID_ARGUMENT);
+        assert!(
+            !read_config(&facade)
+                .await
+                .download_restricted_curseforge_files
+        );
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                download_restricted_curseforge_files: Some(true),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        let dto = serde_json::to_value(read_config(&facade).await).unwrap();
+        assert_eq!(dto["download_restricted_curseforge_files"], true);
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["download_restricted_curseforge_files"], true);
+        let reloaded = petalfall_core::ConfigStore::at(&path).load().await.unwrap();
+        assert!(reloaded.download_restricted_curseforge_files);
+
+        // 不带这一项的补丁不动它。
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                check_updates: Some(false),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            read_config(&facade)
+                .await
+                .download_restricted_curseforge_files
+        );
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                download_restricted_curseforge_files: Some(false),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            !read_config(&facade)
+                .await
+                .download_restricted_curseforge_files
+        );
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["download_restricted_curseforge_files"], false);
+    }
+
+    /// 游戏语言默认跟随系统语言；update_config 带 followSystemGameLanguage 关掉后 get_config 回读为关，并落了盘。
+    /// 同一补丁里别的参数非法时整体拒绝，这一项也不生效；不带这一项的补丁不动它。
+    #[tokio::test]
+    async fn follow_system_game_language_patch_reads_back_and_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path());
+        let path = dir.path().join("config.json");
+        let initial = serde_json::to_value(read_config(&facade).await).unwrap();
+        assert_eq!(initial["follow_system_game_language"], true);
+
+        let err = update_config_with(
+            &facade,
+            RawConfigPatch {
+                follow_system_game_language: Some(false),
+                download_source: Some("fastest".into()),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, code::INVALID_ARGUMENT);
+        assert!(read_config(&facade).await.follow_system_game_language);
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                follow_system_game_language: Some(false),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        let dto = serde_json::to_value(read_config(&facade).await).unwrap();
+        assert_eq!(dto["follow_system_game_language"], false);
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["follow_system_game_language"], false);
+        let reloaded = petalfall_core::ConfigStore::at(&path).load().await.unwrap();
+        assert!(!reloaded.follow_system_game_language);
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                check_updates: Some(false),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!read_config(&facade).await.follow_system_game_language);
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                follow_system_game_language: Some(true),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(read_config(&facade).await.follow_system_game_language);
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["follow_system_game_language"], true);
+    }
+
+    fn proxy_patch(mode: Option<&str>, host: Option<&str>, port: Option<u32>) -> RawConfigPatch {
+        RawConfigPatch {
+            proxy_mode: mode.map(str::to_owned),
+            proxy_host: host.map(str::to_owned),
+            proxy_port: port,
+            ..RawConfigPatch::default()
+        }
+    }
+
+    /// 代理默认跟随系统；改成指定代理后读回、落盘，切回跟随系统时主机端口留着；指定代理缺主机或端口、档位与端口
+    /// 非法、主机带了端口时整体拒绝，什么都不改。
+    #[tokio::test]
+    async fn proxy_patch_reads_back_validates_and_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path());
+        let path = dir.path().join("config.json");
+        let dto = serde_json::to_value(read_config(&facade).await).unwrap();
+        assert_eq!(dto["proxy_mode"], "system");
+        assert_eq!(dto["proxy_host"], "");
+        assert_eq!(dto["proxy_port"], serde_json::Value::Null);
+
+        for rejected in [
+            proxy_patch(Some("http"), None, None),
+            proxy_patch(Some("socks5"), Some("127.0.0.1"), None),
+            proxy_patch(Some("http"), None, Some(7890)),
+            proxy_patch(Some("https"), Some("127.0.0.1"), Some(7890)),
+            proxy_patch(Some("http"), Some("127.0.0.1"), Some(0)),
+            proxy_patch(Some("http"), Some("127.0.0.1"), Some(65536)),
+            proxy_patch(Some("http"), Some("127.0.0.1:7890"), Some(7890)),
+            proxy_patch(Some("http"), Some("http://127.0.0.1"), Some(7890)),
+            proxy_patch(Some("http"), Some("user@proxy"), Some(7890)),
+            proxy_patch(Some("http"), Some("my proxy"), Some(7890)),
+        ] {
+            let err = update_config_with(&facade, rejected).await.unwrap_err();
+            assert_eq!(err.code, code::INVALID_ARGUMENT);
+        }
+        let unchanged = serde_json::to_value(read_config(&facade).await).unwrap();
+        assert_eq!(unchanged["proxy_mode"], "system");
+        assert_eq!(unchanged["proxy_host"], "");
+        assert!(!path.exists(), "被拒的补丁不落盘");
+
+        update_config_with(
+            &facade,
+            proxy_patch(Some("socks5"), Some("  [::1]  "), Some(1080)),
+        )
+        .await
+        .unwrap();
+        let dto = serde_json::to_value(read_config(&facade).await).unwrap();
+        assert_eq!(dto["proxy_mode"], "socks5");
+        assert_eq!(dto["proxy_host"], "::1");
+        assert_eq!(dto["proxy_port"], 1080);
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["proxy_mode"], "socks5");
+        assert_eq!(raw["proxy_host"], "::1");
+        assert_eq!(raw["proxy_port"], 1080);
+
+        // 已经填全时可以只改其中一项。
+        update_config_with(&facade, proxy_patch(None, None, Some(7891)))
+            .await
+            .unwrap();
+        assert_eq!(read_config(&facade).await.proxy_port, Some(7891));
+
+        update_config_with(&facade, proxy_patch(Some("system"), None, None))
+            .await
+            .unwrap();
+        let dto = read_config(&facade).await;
+        assert_eq!(dto.proxy_mode, ProxyMode::System);
+        assert_eq!(dto.proxy_host, "::1");
+        assert_eq!(dto.proxy_port, Some(7891));
+
+        // 跟随系统时清掉主机可以；再要切回指定代理就得重新填主机。
+        update_config_with(&facade, proxy_patch(None, Some(""), None))
+            .await
+            .unwrap();
+        assert_eq!(read_config(&facade).await.proxy_host, "");
+        let err = update_config_with(&facade, proxy_patch(Some("http"), None, None))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, code::INVALID_ARGUMENT);
+        let reloaded = petalfall_core::ConfigStore::at(&path).load().await.unwrap();
+        assert_eq!(reloaded.proxy_mode, ProxyMode::System);
+        assert_eq!(reloaded.proxy_host, None);
+        assert_eq!(reloaded.proxy_port, Some(7891));
+    }
+
+    /// 老配置文件里没有 follow_system_game_language：读回按开着（加开关之前启动前就一直在补语言），改别的设置
+    /// 落盘后键按开着写进文件。
+    #[tokio::test]
+    async fn old_config_without_the_key_follows_the_system_language() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        std::fs::write(&path, br#"{"download_concurrency": 12}"#).unwrap();
+        let config = petalfall_core::ConfigStore::at(&path).load().await.unwrap();
+        let petalfall = Petalfall::open(config, dir.path().to_path_buf(), path.clone()).unwrap();
+        let facade = Facade::new(petalfall);
+
+        let dto = serde_json::to_value(read_config(&facade).await).unwrap();
+        assert_eq!(dto["follow_system_game_language"], true);
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                check_updates: Some(false),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["follow_system_game_language"], true);
     }
 
     /// 老配置文件里没有这个键：读回按开着，改别的设置落盘后键按开着写进文件。

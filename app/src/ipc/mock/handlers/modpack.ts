@@ -5,8 +5,17 @@
 // 记在 mockDownloads（测试经 seedMockDownloads 放），认领过的记在 claimed，导入时只有都认领了才能成。
 // 目录里标了 bodyBlocked 的平台版本，整合包文件本身也要手动下载：认领前摘要和导入都读不到清单。
 // 这两份状态只在内存里，不进浏览器里的持久化快照。
+// 设置里打开「自动下载受限的 CurseForge 文件」后，真后端在 download-url 端点拿不到地址时改用拼出的 CDN 地址，
+// 拿到地址就照常下载、不再看认领过的副本；这里把两种受限夹具都当作探得到，预览不列受限文件、导入直接成功，
+// 认领状态不影响结果。探不到（401、403、404、410）仍要手动下载的那一支不在夹具里。
+// 导入成功时步骤表与后端同一规则；整合包自己那几步（拿包、读包、放文件、解覆盖文件、导入完成）推不推下载快照、报什么
+// 阶段文字也照后端。与后端不同的有三处：装原版与加载器那几步后端还有各自的阶段文字（开始安装原版、安装器执行完成之类），
+// 这里只报步骤与快照；后端先拿包、读包（报过这几步、平台整合包还下载过本体）再查跳过的可选文件与实例名、再占住名字，
+// 本体受限没认领时也是进了拿包那一步才失败，这里在报任何步骤之前就查这些、占名字，跳过的不是可选文件、名字不合格、重名
+// 与本体没认领时一条事件都不推；默认设置不真的套，只按配置报那一步，后端套上了文件时的那句阶段文字没有。
 // 导出读 Mod mock 里的同一份 mods 目录与卷宗，额外项的文件数与体积用固定表（浏览器里没有磁盘）。
 
+import type { InstallPhase } from "../../../domain/types";
 import type { PlatformId } from "../../discover";
 import { IpcError } from "../../errors";
 import { checkInstanceName, type InstanceDto, type NameRule } from "../../instances";
@@ -24,6 +33,7 @@ import type {
   ModpackPreviewDto,
   ModpackSource,
   ModpackSummaryDto,
+  PackFileAvailability,
   PackFormat,
   PackLoader,
   PackLoaderKind,
@@ -32,9 +42,9 @@ import type {
 import { DISTRIBUTION_BLOCKED, EXPORT_EXTRAS, parseBlockedFiles } from "../../modpack";
 import { findMockSource, type MockPackManifest } from "../catalog";
 import type { MockArgs, MockHandlers } from "../types";
-import { ensureMockGameDir, MOCK_DATA_DIR, tauriArgError } from "./config";
-import { MOCK_GAME_DIR, argReader, emitCoreEvent, parsePlatform, runMockTask, simulateDownload } from "./discover";
-import { NAME_MESSAGES, acquireMockInstance, acquireMockInstanceWithBases, addMockInstance, ensureMockSavesSettledForReading, handlers as instanceHandlers, markMockSavesRead, recordMockExport, mockInstanceIds, mockInstanceWorlds, type MockInstanceHold } from "./instances";
+import { ensureMockGameDir, MOCK_DATA_DIR, mockDownloadRestrictedCurseforgeFiles, mockNewInstanceTemplate, tauriArgError } from "./config";
+import { MOCK_GAME_DIR, argReader, emitCoreEvent, parsePlatform, runMockTask } from "./discover";
+import { NAME_MESSAGES, acquireMockInstance, acquireMockInstanceWithBases, addMockInstance, ensureMockSavesSettledForReading, handlers as instanceHandlers, markMockSavesRead, recordMockExport, mockInstanceIds, mockInstanceWorlds, MOCK_INSTALL_STEPS, MOCK_STEP_MS, phase, type MockInstanceHold } from "./instances";
 import { DISABLED_SUFFIX, ledgerKey, mockInstance, mockModsDir, placeMockPackMods } from "./mods";
 import { isMockTaskCancelled } from "./tasks";
 
@@ -117,9 +127,14 @@ function formatOf(path: string): PackFormat {
   throw new IpcError("modpack_unsupported_extension", `只认 .mrpack 和 CurseForge 导出的 .zip：${path}`, { path });
 }
 
-function stemOf(path: string): string {
+function fileOf(path: string): string {
   const file = path.split(/[\\/]/).pop();
   if (file === undefined) throw new Error("split 至少返回一段");
+  return file;
+}
+
+function stemOf(path: string): string {
+  const file = fileOf(path);
   const dot = file.lastIndexOf(".");
   return dot > 0 ? file.slice(0, dot) : file;
 }
@@ -152,7 +167,7 @@ function fixtureMods(fixture: LocalFixture): PackModDto[] {
   let special: PackModDto[] = [];
   if (fixture === "mrpack") special = [packEntry(OPTIONAL_MOD, null, true)];
   if (fixture === "blocked") {
-    special = BLOCKED_FIXTURE.map((f) => ({ ...packEntry(f.destination, f, false), availability: claimed.has(f.file_id) ? "claimed" : "blocked" }));
+    special = BLOCKED_FIXTURE.map((f) => ({ ...packEntry(f.destination, f, false), availability: restrictedAvailability(f.file_id) }));
   }
   const plain = LOCAL_MANIFEST.modFiles - bundled.length - special.length;
   const remote = Array.from({ length: plain }, (_, i) => {
@@ -167,8 +182,20 @@ function fixtureOptional(fixture: LocalFixture): readonly string[] {
   return fixture === "mrpack" ? [OPTIONAL_MOD, OPTIONAL_EXTRA] : [];
 }
 
+/** 受限夹具里一个文件的大小：夹具都写了，没写是夹具本身的错。 */
+function fixtureSize(file: BlockedFileDto): number {
+  if (file.size === null) throw new Error(`mock 受限夹具 ${file.file_name} 缺少 size`);
+  return file.size;
+}
+
 function unclaimedBlocked(): BlockedFileDto[] {
   return BLOCKED_FIXTURE.filter((f) => !claimed.has(f.file_id)).map((f) => ({ ...f }));
+}
+
+/** 受限夹具里一个文件的到手方式：开关打开时拼出的地址优先，认领过的副本用不上。 */
+function restrictedAvailability(fileId: number): PackFileAvailability {
+  if (mockDownloadRestrictedCurseforgeFiles()) return "download";
+  return claimed.has(fileId) ? "claimed" : "blocked";
 }
 
 /** 命令自己校验的空白值报 invalid_argument（与后端 non_blank 一致）。 */
@@ -209,6 +236,8 @@ interface PackFacts {
   minecraft: string;
   /** 卷宗外的 Mod 文件名前缀。 */
   slug: string;
+  /** 整合包本体的文件名：平台整合包是目录里这个版本的文件，本地包是选的那个文件。 */
+  packFile: string;
   packBytes: number;
   manifest: MockPackManifest;
   /** 整合包文件本身受限时的那一项，其余 null。 */
@@ -224,6 +253,7 @@ function packOf(source: ModpackSource): PackFacts {
       version: LOCAL_VERSION,
       minecraft: LOCAL_MINECRAFT,
       slug: "pack",
+      packFile: fileOf(source.path),
       packBytes: 0,
       manifest: LOCAL_MANIFEST,
       blockedBody: null,
@@ -250,6 +280,7 @@ function packOf(source: ModpackSource): PackFacts {
     version: version.info.version_number,
     minecraft,
     slug: found.source.slug,
+    packFile: version.info.file_name,
     packBytes: version.info.file_size,
     manifest: version.manifest,
     blockedBody: version.bodyBlocked
@@ -267,10 +298,10 @@ function packOf(source: ModpackSource): PackFacts {
   };
 }
 
-/** 与后端一样，读包之前就要拿到文件：没认领过的受限本体报只有这个包的清单。 */
+/** 与后端一样，读包之前就要拿到文件：没认领过的受限本体报只有这个包的清单；开关打开时本体同样从拼出的地址下载。 */
 function assertBodyClaimed(pack: PackFacts): void {
   const body = pack.blockedBody;
-  if (body === null || claimed.has(body.file_id)) return;
+  if (body === null || claimed.has(body.file_id) || mockDownloadRestrictedCurseforgeFiles()) return;
   throw new IpcError(DISTRIBUTION_BLOCKED, `这些文件的作者不允许启动器直接下载，需要到 CurseForge 网页手动下载：${body.file_name}`, { files: [body] });
 }
 
@@ -293,7 +324,7 @@ function previewModpack(args: MockArgs): ModpackPreviewDto {
     override_bytes: LOCAL_MANIFEST.overrideBytes,
     mods: fixtureMods(fixture),
     optional_extras: fixture === "mrpack" ? [packEntry(OPTIONAL_EXTRA, null, true)] : [],
-    blocked_files: fixture === "blocked" ? unclaimedBlocked() : [],
+    blocked_files: fixture === "blocked" && !mockDownloadRestrictedCurseforgeFiles() ? unclaimedBlocked() : [],
   };
 }
 
@@ -314,6 +345,133 @@ function checkExcluded(excluded: readonly string[], optional: readonly string[])
 
 function loaderDto(loader: PackLoader | null) {
   return loader === null ? null : { kind: loader.kind, version: loader.version };
+}
+
+// ---------------------------------------------------------------- 导入与导出共用的节奏
+
+/**
+ * 假导入与假导出的节奏。默认的快节奏给 vitest：一次导入要走三四十拍，几十次导入、导出大多跑在真实计时器上，而 Windows 上的
+ * 计时器哪怕设 0 ms 也要等约 15 ms，所以快节奏每拍只让出一次事件循环、不经计时器。浏览器预览由 mock 的入口换成与假安装
+ * 同一拍（MOCK_STEP_MS）：导入里报下载的一步走 1.5 秒、整次十几秒，导出整次 3 秒，总进度与阶段进度两条都看得清。
+ */
+export type MockModpackPace = "fast" | "preview";
+/** 每一拍的毫秒数；0 是只让出一次事件循环。 */
+const PACE_STEP_MS: Readonly<Record<MockModpackPace, number>> = { fast: 0, preview: MOCK_STEP_MS };
+/** 一批假下载推的快照条数，与假安装一致。 */
+const BATCH_SNAPSHOTS = MOCK_INSTALL_STEPS;
+/** 不报下载的一步停的拍数：预览里看得见它，又比报下载的步骤短。 */
+const IDLE_STEPS = 2;
+let paceStepMs = PACE_STEP_MS.fast;
+
+/** 换假导入与假导出的节奏。不随 reset 复位：它与命令延迟一样是看界面用的开关，不是假数据。 */
+export function setMockModpackPace(pace: MockModpackPace): void {
+  paceStepMs = PACE_STEP_MS[pace];
+}
+
+/**
+ * 等一拍，等完查取消。快节奏在 Node 里用 setImmediate：开着假计时器的用例照样要推时钟才走，假时钟上每拍约 1 ms，
+ * 一次导入或导出都不超过原来的 4 拍 x 15 ms；浏览器里没有 setImmediate，退回 0 ms 的计时器。
+ */
+async function paceTick(taskId: string): Promise<void> {
+  await new Promise<void>((resolve) => {
+    if (paceStepMs > 0) setTimeout(resolve, paceStepMs);
+    else if (typeof setImmediate === "function") setImmediate(resolve);
+    else setTimeout(resolve, 0);
+  });
+  cancelledCheck(taskId);
+}
+
+/** 不报进度的一步：停 IDLE_STEPS 拍，期间被取消即以 cancelled 拒绝。 */
+async function idleStep(taskId: string): Promise<void> {
+  for (let tick = 0; tick < IDLE_STEPS; tick++) await paceTick(taskId);
+}
+
+// ---------------------------------------------------------------- 导入的步骤
+
+interface MockBatch {
+  files: number;
+  bytes: number;
+}
+
+/**
+ * 一批假下载：BATCH_SNAPSHOTS 条快照，每条之前等一拍。字节按拍匀速走，单个文件的一批也看得出在走；文件数跟着取整，
+ * 最后一条才全部下完（前端不认一出现就下完的批次）。速度按预览的节奏算，测试不看它。
+ */
+async function fakeBatch(taskId: string, batch: MockBatch): Promise<void> {
+  const speed = Math.round(batch.bytes / ((BATCH_SNAPSHOTS * MOCK_STEP_MS) / 1000));
+  for (let step = 1; step <= BATCH_SNAPSHOTS; step++) {
+    await paceTick(taskId);
+    const bytes = Math.round((batch.bytes * step) / BATCH_SNAPSHOTS);
+    const finished = step === BATCH_SNAPSHOTS ? batch.files : Math.floor((batch.files * step) / BATCH_SNAPSHOTS);
+    emitCoreEvent({ task_id: taskId, kind: "download", total: batch.files, finished, bytes, total_bytes: batch.bytes, transferred: bytes, speed });
+  }
+}
+
+/** 装原版与加载器那几步。 */
+type RuntimeStep = "metadata" | "libraries" | "assets" | "natives" | "loader_profile" | "loader_queue" | "java" | "loader_installer" | "loader_libraries" | "loader_processors";
+
+/**
+ * 装原版与加载器各步的假下载，null 是这一步不报下载。同一次导入里任意两批的文件数与总字节不会都相同：前端按这两项认批次。
+ * Java 按本机已有合适的版本走，不下载。
+ */
+const RUNTIME_BATCHES: Readonly<Record<RuntimeStep, MockBatch | null>> = {
+  metadata: { files: 2, bytes: 196_608 },
+  libraries: { files: 40, bytes: 20_971_520 },
+  assets: { files: 1_200, bytes: 24_576_000 },
+  natives: null,
+  loader_profile: null,
+  // 假后端里没有别的 Forge 安装在跑，不用等
+  loader_queue: null,
+  java: null,
+  loader_installer: { files: 1, bytes: 6_291_456 },
+  loader_libraries: { files: 24, bytes: 7_864_320 },
+  loader_processors: null,
+};
+
+function isRuntimeStep(key: InstallPhase): key is RuntimeStep {
+  return key in RUNTIME_BATCHES;
+}
+
+/** 拿到包与读包：平台整合包先下载本体。读完包也改不了这两步，预排的表与确切的表都以它们开头。 */
+function packSteps(source: ModpackSource): InstallPhase[] {
+  return source.kind === "platform" ? ["modpack_download", "modpack_read"] : ["modpack_read"];
+}
+
+/** 与后端 import_prelude_plan 一致：读到包之前只知道来源，加载器、有没有远程文件与覆盖文件都不知道，按没有加载器、两样都有预排。 */
+function preludePlan(source: ModpackSource): InstallPhase[] {
+  return [...packSteps(source), "metadata", "libraries", "assets", "natives", "modpack_files", "modpack_overrides"];
+}
+
+/** 与后端 install_reporting 同一顺序：Fabric、Quilt 先取 profile 再下库；Forge、NeoForge 先排队、再找 Java，再下安装器、下库、跑处理器。 */
+function loaderSteps(loader: PackLoader | null): InstallPhase[] {
+  if (loader === null) return [];
+  switch (loader.kind) {
+    case "fabric":
+    case "quilt":
+      return ["loader_profile", "loader_libraries"];
+    case "forge":
+    case "neoforge":
+      return ["loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors"];
+  }
+}
+
+/** 读完包之后的确切步骤表，与后端同一规则；claimedFiles 是要放入的手动下载的文件数。 */
+function exactPlan(source: ModpackSource, manifest: MockPackManifest, claimedFiles: number): InstallPhase[] {
+  const plan: InstallPhase[] = [...packSteps(source), "metadata", "libraries", "assets", "natives", ...loaderSteps(manifest.loader)];
+  if (claimedFiles > 0 || manifest.remoteFiles > 0) plan.push("modpack_files");
+  if (manifest.overrideFiles > 0) plan.push("modpack_overrides");
+  if (mockNewInstanceTemplate()) plan.push("template");
+  return plan;
+}
+
+/** 进入一步：有假下载的推一批快照，没有的停 IDLE_STEPS 拍；期间被取消即以 cancelled 拒绝。 */
+async function walk(taskId: string, plan: readonly InstallPhase[], key: InstallPhase, batch: MockBatch | null): Promise<void> {
+  phase(taskId, plan, key);
+  if (batch !== null) {
+    await fakeBatch(taskId, batch);
+    return;
+  }
+  await idleStep(taskId);
 }
 
 function installModpack(args: MockArgs): Promise<ModpackInstallOutcomeDto> {
@@ -343,17 +501,51 @@ function installModpack(args: MockArgs): Promise<ModpackInstallOutcomeDto> {
     hold = acquireMockInstanceWithBases(name, "installing", [pack.minecraft]);
 
     const { manifest } = pack;
+    // 与后端一样，读到包之前先按来源预排一份步骤表，读完再把还没走到的步骤换成确切的
+    const prelude = preludePlan(source);
+    if (source.kind === "platform") {
+      // 与后端 download_platform_pack 一样先报一句再下载；本体受限、关着自动下载时用的是认领到的副本（没认领的上面已经拒了），
+      // 只报这一句、不推下载快照
+      phase(taskId, prelude, "modpack_download");
+      const fromClaim = pack.blockedBody !== null && !mockDownloadRestrictedCurseforgeFiles();
+      emitCoreEvent({ task_id: taskId, kind: "stage", message: fromClaim ? `使用手动下载的整合包 ${pack.packFile}` : `下载整合包 ${pack.packFile}` });
+      if (fromClaim) await idleStep(taskId);
+      else await fakeBatch(taskId, { files: 1, bytes: pack.packBytes });
+    }
+    await walk(taskId, prelude, "modpack_read", null);
     emitCoreEvent({ task_id: taskId, kind: "stage", message: `读取整合包 ${pack.name}：${manifest.remoteFiles} 个远程文件，${manifest.overrideFiles} 个覆盖文件` });
-    if (fixture === "blocked") {
+    // 开关打开时受限文件与其余远程文件一起下载，没有放入手动下载文件这一步
+    let claimedFiles = 0;
+    let claimedBytes = 0;
+    if (fixture === "blocked" && !mockDownloadRestrictedCurseforgeFiles()) {
       // 与后端一样在读包时判定：还有没认领到的受限文件就整体失败，不建实例
       const missing = unclaimedBlocked();
       if (missing.length > 0) {
         const names = missing.map((f) => f.file_name).join("、");
         throw new IpcError(DISTRIBUTION_BLOCKED, `这些文件的作者不允许启动器直接下载，需要到 CurseForge 网页手动下载：${names}`, { files: missing });
       }
-      emitCoreEvent({ task_id: taskId, kind: "stage", message: `放入 ${BLOCKED_FIXTURE.length} 个手动下载的文件` });
+      claimedFiles = BLOCKED_FIXTURE.length;
+      claimedBytes = BLOCKED_FIXTURE.reduce((sum, f) => sum + fixtureSize(f), 0);
     }
-    await simulateDownload(taskId, `${pack.name} 的 ${manifest.remoteFiles} 个文件`, manifest.remoteBytes);
+    const plan = exactPlan(source, manifest, claimedFiles);
+    for (const key of plan) if (isRuntimeStep(key)) await walk(taskId, plan, key, RUNTIME_BATCHES[key]);
+    if (plan.includes("modpack_files")) {
+      phase(taskId, plan, "modpack_files");
+      if (claimedFiles > 0) emitCoreEvent({ task_id: taskId, kind: "stage", message: `放入 ${claimedFiles} 个手动下载的文件` });
+      // 认领到的文件从暂存位复制，与后端一样不算进下载的那一批
+      const downloads = manifest.remoteFiles - claimedFiles;
+      if (downloads > 0) {
+        emitCoreEvent({ task_id: taskId, kind: "stage", message: `下载 ${downloads} 个整合包文件` });
+        await fakeBatch(taskId, { files: downloads, bytes: manifest.remoteBytes - claimedBytes });
+      }
+    }
+    if (plan.includes("modpack_overrides")) {
+      phase(taskId, plan, "modpack_overrides");
+      emitCoreEvent({ task_id: taskId, kind: "stage", message: `解出 ${manifest.overrideFiles} 个覆盖文件` });
+      await idleStep(taskId);
+    }
+    // mock 不真的套默认设置，只按配置报这一步，步骤表与后端一致
+    if (plan.includes("template")) await walk(taskId, plan, "template", null);
     const modpack = {
       platform: pack.platform,
       project_id: source.kind === "platform" ? source.project_id : null,
@@ -626,7 +818,8 @@ function validateExport(id: string, options: ModpackExportOptions): ModpackExpor
   return { destination, name, version, summary: summaryText === "" ? null : summaryText, extras, include_disabled: options.include_disabled };
 }
 
-const exportTick = () => new Promise<void>((resolve) => setTimeout(resolve, 15));
+/** 与后端同一份步骤表：每次导出都按这四步报全，没有 Mod 时认 Mod 那一步也照报。 */
+const EXPORT_PLAN: readonly InstallPhase[] = ["export_hash", "export_identify", "export_pack", "export_verify"];
 
 function cancelledCheck(taskId: string): void {
   if (isMockTaskCancelled(taskId)) throw new IpcError("cancelled", "已取消");
@@ -657,19 +850,25 @@ function exportModpack(args: MockArgs): Promise<ModpackExportOutcomeDto> {
     }
   }
   return runMockTask(taskId, async () => {
+    // 与后端同一规则：实例不在、导不出这类拒绝在规划时报出，过了才报第一步，被拒的导出一步都不报
     const plan = planExport(id);
+    phase(taskId, EXPORT_PLAN, "export_hash");
     emitCoreEvent({ task_id: taskId, kind: "stage", message: `读取 ${plan.indexed.length + plan.bundled.length} 个 Mod 文件` });
-    cancelledCheck(taskId);
+    await idleStep(taskId);
+    phase(taskId, EXPORT_PLAN, "export_identify");
     emitCoreEvent({ task_id: taskId, kind: "stage", message: `向 Modrinth 查询 ${plan.indexed.length + plan.bundled.length} 个 Mod` });
-    if (plan.bundled.length > 0) emitCoreEvent({ task_id: taskId, kind: "warning", message: `${plan.bundled.length} 个 Mod 不在 Modrinth 上，已直接打包进文件` });
+    await idleStep(taskId);
 
     const extras = plan.extras.filter((e) => options.extras.includes(e.extra));
     const carried = options.include_disabled ? plan.disabled : [];
     const files = extras.reduce((n, e) => n + e.files, 0) + plan.bundled.length + carried.length;
     const bytes = extras.reduce((n, e) => n + e.bytes, 0) + [...plan.bundled, ...carried].reduce((n, m) => n + m.size, 0);
+    phase(taskId, EXPORT_PLAN, "export_pack");
+    // 与后端同一先后：查询回来、进了打包这一步之后才报哪些 Mod 不在 Modrinth 上，排在「打包」阶段文字之前
+    if (plan.bundled.length > 0) emitCoreEvent({ task_id: taskId, kind: "warning", message: `${plan.bundled.length} 个 Mod 不在 Modrinth 上，已直接打包进文件` });
     emitCoreEvent({ task_id: taskId, kind: "stage", message: `打包 ${files} 个文件` });
     for (let quarter = 0; quarter <= 4; quarter++) {
-      cancelledCheck(taskId);
+      if (quarter > 0) await paceTick(taskId);
       emitCoreEvent({
         task_id: taskId,
         kind: "download",
@@ -680,10 +879,10 @@ function exportModpack(args: MockArgs): Promise<ModpackExportOutcomeDto> {
         transferred: 0,
         speed: quarter === 0 ? 0 : 8 * MB,
       });
-      if (quarter < 4) await exportTick();
     }
+    phase(taskId, EXPORT_PLAN, "export_verify");
     emitCoreEvent({ task_id: taskId, kind: "stage", message: "校验导出的整合包" });
-    cancelledCheck(taskId);
+    await idleStep(taskId);
     emitCoreEvent({ task_id: taskId, kind: "stage", message: `已导出到 ${options.destination}` });
     return {
       path: options.destination,

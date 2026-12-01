@@ -5,11 +5,12 @@
 // 减少动画时直接重排。
 
 import { AnimatePresence, motion, useAnimate, useReducedMotionConfig, type Variants } from "framer-motion";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../../art/Icon";
-import { ACTION_ERROR, GAME_DIR_SWITCH_COPY, gameDirSwitchReason, LOADER_NAME, lockReason, SLOW_LOADING_HINT } from "../../copy/flows";
+import { ACTION_ERROR, GAME_DIR_SWITCH_COPY, gameDirSwitchReason, LOADER_NAME, lockReason, REPAIR_EXIT_COPY, SLOW_LOADING_HINT } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { locksOf } from "../../domain/instance-locks";
+import { instanceNameError } from "../../domain/rules";
 import { useMounted } from "../../lib/useMounted";
 import { useLoadingGate, type LoadingView } from "../../lib/loading-gate";
 import { fade, springs } from "../../lib/motion";
@@ -33,9 +34,11 @@ import { SearchInput } from "../../ui/SearchInput";
 import { SegmentedControl, type SegmentOption } from "../../ui/SegmentedControl";
 import { Select } from "../../ui/Select";
 import { Skeleton } from "../../ui/Skeleton";
+import { HERO_COPY } from "../instance/copy";
+import { useDeleteInstance } from "../instance/delete";
 import { switchSuggestion } from "../shared/switch-suggestion";
 import { useSwitchDirectory } from "../shared/useSwitchDirectory";
-import { LIBRARY_COPY } from "./copy";
+import { LIBRARY_COPY, type UnrepairableLine } from "./copy";
 import { CARD_COVER_HEIGHT, InstanceCard } from "./InstanceCard";
 import styles from "./library.module.css";
 import {
@@ -47,12 +50,14 @@ import {
   isFiltered,
   loaderCounts,
   normalizedQuery,
+  repairBannerTitle,
   SORT_KEYS,
   totalPlaytime,
   visibleInstances,
   type GridShape,
   type LoaderFilter,
   type SortKey,
+  type UnrepairableInstance,
 } from "./model";
 import { useLibraryView } from "./view-state";
 
@@ -98,6 +103,16 @@ export default function LibraryPage() {
   const switchTo = useSwitchDirectory();
   const mounted = useMounted();
   const { shape, report } = useUiShape();
+  const [rescanning, setRescanning] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  // 横幅上的动作回来时页面可能已经离开：卸载之后不再写状态
+  const alive = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   // 目录列表是缓存的，盘上的版本却可能被别的启动器改过：回到这一页时后台重读一次
   const refreshDirs = dirs.refresh;
@@ -128,13 +143,17 @@ export default function LibraryPage() {
   const counts = useMemo(() => loaderCounts(all), [all]);
   const shown = useMemo(() => visibleInstances(all, view), [all, view]);
   const broken = useMemo(() => brokenInstances(all), [all]);
+  // 改名校验要全部实例名，与状态容器发请求前校验用的是同一张列表
+  const ids = useMemo(() => all.map((inst) => inst.id), [all]);
+  // 补全修不好的也进横幅：它们同样启动不了，横幅写明修不好的原因
+  const brokenCount = broken.repairable.length + broken.unrepairable.length;
   const filtered = isFiltered(view);
 
   // 横幅在不在：读完以后看有没有损坏实例；还在读时按上次读完时记下的。占位与真实横幅同一个 key、同一个外框，
   // 数据到了只把里面的骨架换成文字与按钮；记下有、这次却没有时整条淡出，下面由页面的让位滑上来
-  const repairShown = gate.view === "content" ? broken.length > 0 : shape.repairBanner;
+  const repairShown = gate.view === "content" ? brokenCount > 0 : shape.repairBanner;
   // 读完、读成功才记：读取失败时的空列表不是「没有损坏实例」
-  const repairSettled = gate.view === "content" && ready ? broken.length > 0 : null;
+  const repairSettled = gate.view === "content" && ready ? brokenCount > 0 : null;
   useEffect(() => {
     if (repairSettled !== null) report({ repairBanner: repairSettled });
   }, [repairSettled, report]);
@@ -146,11 +165,81 @@ export default function LibraryPage() {
   ];
   const sortOptions = SORT_KEYS.map((key) => ({ value: key, label: LIBRARY_COPY.sort[key] }));
 
-  // 被基底占用、备份或改动占着的这轮不排：补全排上也只会被 instance_busy 拒绝，留下一个失败的任务
+  // 只为补全修得好的排；被基底占用、备份或改动占着的这轮也不排：补全排上也只会被 instance_busy 拒绝，留下一个失败的任务
   const repairReason = (inst: InstanceSummary) => lockReason(locksOf(inst, inst.id === sessionInstance).repair, "repair");
-  const repairable = broken.filter((inst) => repairReason(inst) === undefined);
+  const queueable = broken.repairable.filter((inst) => repairReason(inst) === undefined);
   const repairAll = () => {
-    for (const inst of repairable) void run(() => actions.repairInstance(inst.id), ACTION_ERROR.repair);
+    for (const inst of queueable) void run(() => actions.repairInstance(inst.id), ACTION_ERROR.repair);
+  };
+  // 读不出来的文件可能完好，占用放开或权限修好后重读一次列表，版本 JSON 就读得出来。重新扫描重读的是整张列表，不是逐个实例的批量动作，
+  // 横幅里有一个读不出来的就给，不论旁边还列着什么
+  const unreadable = broken.unrepairable.some((u) => u.exit.kind === "rescan");
+  // 后端每扫一次都要把每个实例的设置、未完成标记、崩溃记录、工作目录读一遍，版本目录在网络盘或机械盘上时要几秒：进行中转圈并挡住
+  // 重复点击，扫完结果没变时玩家也看得出扫过了。状态记在页面上：扫描期间按钮在主次位之间换位置重挂，转圈不断
+  const rescan = () => {
+    setRescanning(true);
+    void run(() => actions.refreshInstances(), ACTION_ERROR.refreshInstances).then(() => {
+      if (alive.current) setRescanning(false);
+    });
+  };
+  const rescanButton = (variant: "secondary" | "ghost") => (
+    <Button key="rescan" size="sm" variant={variant} icon="refresh" loading={rescanning} onClick={rescan}>
+      {REPAIR_EXIT_COPY.rescan}
+    </Button>
+  );
+  // 与详情页横幅的改名同一个状态容器动作、同一个失败标题与成功通知。改好后状态容器重读列表，横幅随之更新
+  const rename = (id: string, to: string) => {
+    setRenaming(true);
+    void run(() => actions.renameInstance(id, to), ACTION_ERROR.renameInstance).then((outcome) => {
+      if (outcome.ok) actions.toast("success", HERO_COPY.renamed(outcome.value));
+      if (alive.current) setRenaming(false);
+    });
+  };
+  // 只列着一个修不好的实例时，横幅按它剩下的出路给一个按钮；列着多个时删除与改名留在各自卡片的菜单与详情页上，横幅不做批量操作
+  const lone = broken.repairable.length === 0 && broken.unrepairable.length === 1 ? broken.unrepairable[0] : null;
+  const deleteInstance = useDeleteInstance();
+  // 每种按钮各带一个 key：点了修复、修得好的转入安装后按钮位换成另一个实例的出路时整个重挂，
+  // 刚按过「立即修复」的指针与键盘焦点不会原地落到一个删除按钮上
+  const loneAction = ({ inst, exit }: UnrepairableInstance) => {
+    switch (exit.kind) {
+      case "delete":
+        return (
+          <Button key="delete" size="sm" variant="danger" icon="trash" disabledReason={lockReason(locksOf(inst, inst.id === sessionInstance).delete, "delete")} onClick={() => void deleteInstance(inst)}>
+            {LIBRARY_COPY.menu.remove}
+          </Button>
+        );
+      case "rescan":
+        return rescanButton("secondary");
+      case "rename": {
+        // 就地改名，不带去详情页：概览一次只画一条横幅，有启动失败或上次崩溃时画的是那一条，带改名按钮的横幅不在。
+        // 改不成时带原因禁用：名字校验排在锁前面，它是状态容器发请求之前先拒的，锁放开了照样改不成
+        const nameError = instanceNameError(exit.to, ids, inst.id);
+        const reason = nameError !== null ? nameError : lockReason(locksOf(inst, inst.id === sessionInstance).rename, "rename");
+        return (
+          <Button key="rename" size="sm" icon="edit" loading={renaming} disabledReason={reason} onClick={() => rename(inst.id, exit.to)}>
+            {REPAIR_EXIT_COPY.rename(exit.to)}
+          </Button>
+        );
+      }
+    }
+  };
+  // 有修得好的给修复，掺着读不出来的时重新扫描作为次一级的按钮跟在旁边；一个都修不好时按出路给，修不好的不止一个时只在
+  // 有读不出来的时给重新扫描。修复与旁边的重新扫描包在同一层里：重新扫描随列表变化出现、消失时，修复按钮不重挂
+  const hasRepairActions = broken.repairable.length > 0 || lone !== null || unreadable;
+  const repairActions = () => {
+    if (broken.repairable.length > 0) {
+      return (
+        <div key="repair" className={styles.repairActions}>
+          <Button key="repair" size="sm" disabledReason={queueable.length === 0 ? repairReason(broken.repairable[0]) : undefined} onClick={repairAll}>
+            {broken.repairable.length > 1 ? LIBRARY_COPY.repairAll : LIBRARY_COPY.repairOne}
+          </Button>
+          {unreadable && rescanButton("ghost")}
+        </div>
+      );
+    }
+    if (lone !== null) return loneAction(lone);
+    if (unreadable) return rescanButton("secondary");
+    throw new Error("修复横幅没有按钮可给，却占着按钮位");
   };
 
   const clearFilter = () => setView({ loader: "all", query: "" });
@@ -228,21 +317,28 @@ export default function LibraryPage() {
             icon="wrench"
             title={
               <Loadable view={gate.view} skeleton={<Skeleton shape="text" width={REPAIR_SKELETON.title} />}>
-                {() => LIBRARY_COPY.repairTitle(broken.length)}
+                {() => repairBannerTitle(broken)}
               </Loadable>
             }
             actions={
-              <Loadable view={gate.view} skeleton={<Skeleton shape="block" width={REPAIR_SKELETON.actionWidth} height={REPAIR_SKELETON.actionHeight} radius="sm" />}>
-                {() => (
-                  <Button size="sm" disabledReason={repairable.length === 0 ? repairReason(broken[0]) : undefined} onClick={repairAll}>
-                    {broken.length > 1 ? LIBRARY_COPY.repairAll : LIBRARY_COPY.repairOne}
-                  </Button>
-                )}
-              </Loadable>
+              // 全都修不好时不给修复按钮：补全一律被拒；只剩一个修不好的换成它的出路，多个时只在有读不出来的时给重新扫描。
+              // 还在读时不知道，按记下的形状先占着按钮位
+              gate.view === "content" && !hasRepairActions ? undefined : (
+                <Loadable view={gate.view} skeleton={<Skeleton shape="block" width={REPAIR_SKELETON.actionWidth} height={REPAIR_SKELETON.actionHeight} radius="sm" />}>
+                  {repairActions}
+                </Loadable>
+              )
             }
           >
             <Loadable view={gate.view} skeleton={<Skeleton shape="text" width={REPAIR_SKELETON.body} />}>
-              {() => LIBRARY_COPY.repairBody(broken.map((inst) => inst.name))}
+              {() =>
+                LIBRARY_COPY.repairBody(
+                  broken.repairable.map((inst) => inst.name),
+                  broken.unrepairable.map(({ inst, reason, exit, pending }): UnrepairableLine =>
+                    exit.kind === "rescan" ? { name: inst.name, reason, exit: exit.kind, pending } : { name: inst.name, reason, exit: exit.kind },
+                  ),
+                )
+              }
             </Loadable>
           </Banner>
         )}

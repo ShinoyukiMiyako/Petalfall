@@ -27,19 +27,16 @@ import s from "./home.module.css";
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
 
-// 记下每个让位容器挂的是哪条弹簧；实际的观察照常交给 lib/reflow（jsdom 里它什么也不做）
+// 记下每个让位容器挂的是哪条弹簧；挂载与游玩卡交给启动胶囊的 sync 都照常交给 lib/reflow（jsdom 里它什么也不做）
 const reflowSprings = vi.hoisted(() => new Map<Element, string>());
 vi.mock("../../lib/reflow", async (orig) => {
   const actual = await orig<typeof import("../../lib/reflow")>();
+  const { spyUseReflow } = await import("../../test/reflow-spy");
   return {
     ...actual,
-    useReflow: <T extends HTMLElement>(spring: Parameters<typeof actual.useReflow>[0] = "settle") => {
-      const ref = actual.useReflow<T>(spring);
-      return (el: T | null) => {
-        if (el !== null) reflowSprings.set(el, spring);
-        return ref(el);
-      };
-    },
+    useReflow: spyUseReflow(actual, (el, spring) => {
+      reflowSprings.set(el, spring);
+    }),
   };
 });
 
@@ -167,8 +164,26 @@ function slowHints(): HTMLElement[] {
   return [...document.querySelectorAll<HTMLElement>(`.${s.slowHint}`)].filter((el) => el.textContent === SLOW_LOADING_HINT);
 }
 
-function weekBars(): HTMLButtonElement[] {
-  return [...document.querySelectorAll<HTMLButtonElement>('[aria-label="近 7 天每日游玩时长"] > button')];
+/** 近 7 天花期的日位：每个按钮外面包着一层常驻的提示包裹，不是组的直接子元素。 */
+function weekDays(): HTMLButtonElement[] {
+  return [...document.querySelectorAll<HTMLButtonElement>('[aria-label="近 7 天每日游玩时长"] button')];
+}
+
+/** 日位图形区里画的是什么：花期图形的档位，或没玩那天的圆点。两样都在、都不在都算错。 */
+function bloomOf(day: HTMLElement): string {
+  const slot = day.querySelector<HTMLElement>(`.${s.weekSlot}`);
+  if (slot === null) throw new Error("日位里没有图形区");
+  const dot = slot.querySelector(`.${s.weekDot}`);
+  const art = slot.querySelector("[data-level]");
+  if ((dot === null) === (art === null)) throw new Error(`图形区里圆点与花应当二选一：${slot.innerHTML}`);
+  return dot !== null ? "dot" : (art?.getAttribute("data-level") as string);
+}
+
+/** 日位图形区上方的时长一行：写的字与是否带透明占位标记。 */
+function valueOf(day: HTMLElement): [string, boolean] {
+  const el = day.querySelector<HTMLElement>(`.${s.weekValue}`);
+  if (el === null || el.textContent === null) throw new Error("日位里没有时长一行");
+  return [el.textContent, el.hasAttribute("data-empty")];
 }
 
 describe("继续游玩大卡：加载、空态与实例之间始终是同一张卡", () => {
@@ -488,7 +503,7 @@ describe("问候卡：账户与下载", () => {
 });
 
 describe("游玩卡：加载前后是同一组元素，换内容只淡化", () => {
-  it("近 7 天柱：加载期间就是这 7 根，星期是真的、不可点；数据到了原地填上数值与填充", async () => {
+  it("近 7 天花期：加载期间就是这 7 个日位，星期是真的、图形区是圆点、时长一行空着、不可点；数据到了原地写上时长、换上花，图形区不变高", async () => {
     const stats = deferred<ReturnType<typeof playStats>>();
     let pendingArgs: IpcArgs = {};
     ipc.overrides.set("play_stats", (args: IpcArgs) => {
@@ -496,27 +511,60 @@ describe("游玩卡：加载前后是同一组元素，换内容只淡化", () =
       return stats.promise;
     });
     await mount();
-    const before = weekBars();
-    expect(before.map((b) => b.querySelector(`.${s.barLabel}`)?.textContent)).toEqual(["六", "日", "一", "二", "三", "四", "今"]);
+    // 图形区的高是一档的盒子高（9 x 10 格、每格 3 px）的 30，加载前后一样
+    const slotHeights = () => weekDays().map((b) => b.querySelector<HTMLElement>(`.${s.weekSlot}`)?.style.height);
+    const before = weekDays();
+    expect(before.map((b) => b.querySelector(`.${s.weekLabel}`)?.textContent)).toEqual(["六", "日", "一", "二", "三", "四", "今"]);
     expect(before.every((b) => b.disabled)).toBe(true);
-    expect(before.every((b) => b.querySelector(`.${s.barValue}`)?.hasAttribute("data-empty"))).toBe(true);
-    // 时长没到时不给每一天贴「无记录」：整根不朗读，读屏只读到组的名称与 aria-busy
+    expect(before.map(bloomOf)).toEqual(Array.from({ length: 7 }, () => "dot"));
+    expect(slotHeights()).toEqual(Array.from({ length: 7 }, () => "30px"));
+    // 时长一行在加载期间就在、空着且透明：数据到了原位写字，日位不变高
+    expect(before.map(valueOf)).toEqual(Array.from({ length: 7 }, () => ["", true]));
+    // 时长没到时不给每一天贴「无记录」：整个日位不朗读，读屏只读到组的名称与 aria-busy
     expect(before.map((b) => [b.getAttribute("aria-hidden"), b.getAttribute("aria-label")])).toEqual(Array.from({ length: 7 }, () => ["true", null]));
-    expect(before[0].parentElement?.getAttribute("aria-busy")).toBe("true");
+    const group = before[0].closest('[role="group"]');
+    expect(group?.getAttribute("aria-busy")).toBe("true");
 
     stats.resolve(playStats(pendingArgs));
     await flush();
-    const after = weekBars();
+    const after = weekDays();
     expect(after).toEqual(before);
     after.forEach((b, i) => expect(b).toBe(before[i]));
+    expect(group?.hasAttribute("aria-busy")).toBe(false);
     expect(after.some((b) => b.disabled)).toBe(false);
     expect(after.some((b) => b.hasAttribute("aria-hidden"))).toBe(false);
     expect(after[6].getAttribute("aria-label")).toBe("10月30日 周五，游玩 1 小时 35 分钟，今天");
     expect(after[5].getAttribute("aria-label")).toBe("10月29日 周四，没有游玩");
-    const today = after[6];
-    expect(today.querySelector(`.${s.barValue}`)?.textContent).toBe("1.6h");
-    expect(today.querySelector(`.${s.barValue}`)?.hasAttribute("data-empty")).toBe(false);
-    expect(today.querySelector<HTMLElement>(`.${s.barFill}`)?.style.getPropertyValue("--fill")).toBe("1");
+    // 10-28 玩了 30 分钟是花苞（1 档），今天 95 分钟开了一朵（2 档），其余没玩的日子仍是圆点
+    expect(after.map(bloomOf)).toEqual(["dot", "dot", "dot", "dot", "1", "dot", "2"]);
+    expect(slotHeights()).toEqual(Array.from({ length: 7 }, () => "30px"));
+    // 花的盒子 27 x 30，与图形区同高：圆点换成花，星期不上下跳
+    for (const i of [4, 6]) {
+      const art = after[i].querySelector<HTMLElement>(`.${s.weekSlot} [data-level]`);
+      expect([art?.style.width, art?.style.height]).toEqual(["27px", "30px"]);
+    }
+    // 玩过的两天写上时长（30 分钟不足 1 小时写分钟，95 分钟写一位小数的小时）并去掉占位标记，由透明淡入；没玩的日子仍空着
+    expect(after.map(valueOf)).toEqual([["", true], ["", true], ["", true], ["", true], ["30m", false], ["", true], ["1.6h", false]]);
+    // 数据到了才换上的花带入场标记
+    for (const i of [4, 6]) expect(after[i].querySelector(`.${s.weekArt}`)?.hasAttribute("data-late")).toBe(true);
+  });
+
+  it("近 7 天花期：回到主页时游玩记录已在，花跟着页面出现，不另播入场", async () => {
+    await mount();
+    expect(weekDays().map(bloomOf)).toEqual(["dot", "dot", "dot", "dot", "1", "dot", "2"]);
+
+    view?.rerender(<Shell page={false} />);
+    await flush();
+    view?.rerender(<Shell page />);
+    await flush();
+    const days = weekDays();
+    expect(days.map(bloomOf)).toEqual(["dot", "dot", "dot", "dot", "1", "dot", "2"]);
+    // 时长挂载时就写着、不带占位标记：样式过渡只在标记变化时发生，不另播淡入
+    expect(days.map(valueOf)).toEqual([["", true], ["", true], ["", true], ["", true], ["30m", false], ["", true], ["1.6h", false]]);
+    expect(days.every((b) => !b.disabled)).toBe(true);
+    const arts = days.flatMap((b) => [...b.querySelectorAll(`.${s.weekArt}`)]);
+    expect(arts).toHaveLength(2);
+    for (const art of arts) expect(art.hasAttribute("data-late")).toBe(false);
   });
 
   it("洞察数据块骨架每块三行（标签、数值、环比）", async () => {
@@ -554,10 +602,10 @@ describe("游玩卡：加载前后是同一组元素，换内容只淡化", () =
     await mount();
     const first = document.querySelector<HTMLElement>(`.${s.dayDetail} .${s.dayBody}`);
     expect(first?.style.opacity).not.toBe("0");
-    const bar = weekBars().find((b) => b.getAttribute("aria-label")?.startsWith("10月28日"));
-    if (bar === undefined) throw new Error("找不到 10月28日 的柱子");
+    const day = weekDays().find((b) => b.getAttribute("aria-label")?.startsWith("10月28日"));
+    if (day === undefined) throw new Error("找不到 10月28日 的日位");
     act(() => {
-      bar.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+      day.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
     });
     const days = [...document.querySelectorAll<HTMLElement>(`.${s.dayDetail} .${s.dayBody}`)];
     const next = days.find((el) => el.textContent?.includes("30 分钟"));
@@ -576,7 +624,7 @@ describe("游玩卡：要按实例列表算的几块等列表读完", () => {
     return card;
   }
 
-  /** 洞察卡里在场的数据块名称：退场中的（在带 inert 的层里）与近 7 天柱那一组不算。 */
+  /** 洞察卡里在场的数据块名称：退场中的（在带 inert 的层里）与近 7 天花期那一组不算。 */
   const tileLabels = () =>
     [...insightsCard().querySelectorAll<HTMLElement>('[role="group"][aria-label]')]
       .filter((el) => el.closest("[inert]") === null && el.getAttribute("aria-label") !== "近 7 天每日游玩时长")

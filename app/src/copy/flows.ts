@@ -6,7 +6,7 @@ import { formatBytes, formatElapsed, formatMemory, formatRelative, formatSpeed }
 import type { BaseBusyLock, InstanceLock } from "../domain/instance-locks";
 import type { AccountKind, FailureCode, InstallPhase, LoaderKind, SessionPhase, StopReason, TaskError, TaskKind, TaskPhase, TaskStatus } from "../domain/types";
 import type { CrashSource, ExitCodeKind, ExitCodeNoteDto, LaunchWarningCode } from "../ipc/diagnostics";
-import type { MoveBlockerDto, MoveFollowUpDto, NameRule, TemplateSkipReason } from "../ipc/instances";
+import type { BaseConflictDto, BaseConflictReason, MoveBlockerDto, MoveFollowUpDto, NameRule, TemplateSkipReason } from "../ipc/instances";
 import type { UpdateChannel } from "../ipc/system";
 import { APP_NAME, type ReleaseChannel } from "../lib/app-info";
 import { DATA_FORMAT_TASK_FAILURE, moveTargetDataFormatUnreadableReason, moveTargetDataTooNewReason } from "./data-format";
@@ -246,8 +246,19 @@ export const LAUNCH_COPY = {
   busyElsewhere: "另一个游戏在运行",
   /** 存档备份或恢复进行中，启动入口的禁用原因。 */
   savesBusy: "正在备份或恢复存档，完成后再启动",
-  /** 实例正在移到别的游戏目录（排着的移动任务也算），启动入口的禁用原因。 */
+  /** 实例正在移到其他游戏目录（排着的移动任务也算），启动入口的禁用原因。 */
   moving: "实例正在移到其他游戏目录，完成后才能启动",
+  /**
+   * 补全修得好的损坏实例：直达与以离线方式进单人都要先修复，补全完成后的自动启动是普通启动，带不上这两样。
+   * 存档行「进入」的禁用原因，与失败通知上的重试、以离线方式进单人遇上已重扫成损坏的实例时报的，都是这一句。
+   */
+  needsRepair: "实例需要先修复",
+  /**
+   * 实例还在安装。失败通知会一直留着，失败卡在补全开工时也不收起：点它们上面的重试或以离线方式进单人时实例恰好在安装、补全，
+   * 走到启动拦截报的是这一句。失败、已结束的会话视图排在安装中之前，侧栏菜单的「重新启动」「启动」带着这一句禁用，
+   * 命令面板不给「启动「X」」。存档行「进入」的禁用原因也是它。
+   */
+  stillInstalling: "实例还在安装",
   group: (name: string) => `启动「${name}」`,
 } as const;
 
@@ -260,7 +271,14 @@ export const AVATAR_LINE = {
   crashed: "已崩溃，点开查看诊断",
   queued: (position: number) => `等待安装 · 第 ${position} 位`,
   installing: (pct: string) => `安装中 · ${pct}`,
+  /** 只给修得好的损坏实例。 */
   broken: "需要修复",
+  /** 整合包没导入完：补全补不回整合包里的 Mod 与配置，菜单第一项是重新导入。 */
+  brokenReimport: "整合包没导入完，需要重新导入",
+  /** 后端说补全修不好：不说需要修复，后端给的原因在启动入口与实例页的提示里，这一行放不下。 */
+  brokenUnrepairable: "文件不完整，补全修不好",
+  /** 补全修不好是因为版本 JSON 读不出来（被占用、没有权限）：文件可能完好，不说文件不完整。 */
+  brokenUnreadable: "版本 JSON 读不出来",
   playUnknown: "上次游玩读不到",
 } as const;
 
@@ -309,8 +327,8 @@ function strParam(params: FailureParams, key: string, code: FailureCode): string
   return String(param(params, key, code));
 }
 
-/** 句末补句号；原因原文自己已带句末标点时不重复。 */
-function sentence(text: string): string {
+/** 句末补句号；原因原文自己已带句末标点时不重复。后端给的原因有的已带句末标点、有的后面还跟着一句提示，各页拼句时共用这一份。 */
+export function sentence(text: string): string {
   return /[。！？.!?]$/.test(text) ? text : `${text}。`;
 }
 
@@ -732,6 +750,7 @@ export const LAUNCH_WARNING_CODES = [
   "jvm_memory_unit",
   "jvm_min_over_max",
   "jvm_max_too_low",
+  "auto_memory_short",
 ] as const satisfies readonly LaunchWarningCode[];
 
 /** 提醒上的动作：更换游戏目录去设置的「游戏」分区，重命名实例在头图就地改名，管理账户去账户页，打开实例设置切到实例的「设置」标签。 */
@@ -793,6 +812,12 @@ export const LAUNCH_WARNING: Readonly<Record<LaunchWarningCode, LaunchWarningCop
   jvm_max_too_low: {
     title: "最大内存低于 512 MB",
     body: "游戏多半进不了主界面，可以调高 -Xmx，或删掉它改用内存设置。",
+    action: OPEN_INSTANCE_SETTINGS,
+  },
+  // 封顶与空闲不足合成一条，具体的数写在启动日志里
+  auto_memory_short: {
+    title: "自动分配的内存可能不够",
+    body: "这个实例估计要的内存超过了本机能给的上限，或启动时空闲内存少于分配的量，内存吃紧时可能卡顿或崩溃。可以关掉些程序、减少 Mod；用的是 32 位 Java 时换成 64 位。",
     action: OPEN_INSTANCE_SETTINGS,
   },
 };
@@ -899,23 +924,37 @@ export const TASK_TEXT = {
   attempt: (k: number) => `第 ${k} 次尝试`,
 } as const;
 
-/** 新建、补全实例的各步；键与后端 InstallPhase::key 一致。「校验游戏文件」「解压本地库」与启动阶段表同一说法。 */
+/** 新建、补全、导入与移动实例，导出整合包，恢复存档备份的各步；键与后端 InstallPhase::key 一致。「校验游戏文件」「解压本地库」与启动阶段表同一说法，「包内自带」与导入预览同一说法。 */
 export const INSTALL_PHASE_LABEL: Readonly<Record<InstallPhase, string>> = {
   metadata: "获取版本信息",
   loader_profile: "获取加载器信息",
   libraries: "下载游戏本体与库文件",
   assets: "下载资源文件",
   natives: "解压本地库",
+  // Forge 与 NeoForge 同一时刻只装一个；前面没有在装的时候这一步转眼就过
+  loader_queue: "等前一个 Forge / NeoForge 安装完成",
   java: "准备 Java",
   loader_installer: "下载加载器安装器",
   loader_libraries: "下载加载器的库文件",
   loader_processors: "执行加载器安装器",
   verify: "校验游戏文件",
   template: "沿用默认设置",
+  modpack_download: "下载整合包",
+  modpack_read: "读取整合包",
+  // 这一步除了下载远程文件，也放入认领过的手动下载文件；全都认领过时一个都不下载
+  modpack_files: "获取 Mod 与其他文件",
+  modpack_overrides: "解出包内自带的文件",
   move_dependencies: "补齐共用的游戏文件",
   move_copy: "复制实例与存档备份",
   move_verify: "校验复制出的文件",
   move_commit: "移入目标游戏目录",
+  export_hash: "读取 Mod 文件",
+  export_identify: "向 Modrinth 查询 Mod",
+  export_pack: "打包文件",
+  export_verify: "校验导出的整合包",
+  restore_verify: "校验备份",
+  restore_extract: "解压备份",
+  restore_commit: "换上恢复出的存档",
 };
 
 /** 分步任务当前在第几步。long 用在横幅这类整句处，short 用在胶囊、任务行这类窄处。 */
@@ -947,6 +986,13 @@ export const RETRY_GAME_DIR_REASON = {
   currentUnknown: "还没读到当前的游戏目录，读到后再重试",
 } as const;
 
+/**
+ * 原样再跑一次结果必然相同的失败，重试被挡住的原因：任务行、发现页的安装面板与实例页的失败说明上重试按钮的置灰说明，与点了
+ * 重试之后的报错共用。只说为什么不给重试，不提该换什么：落点撞名的要换实例名（失败原因里写着），其余几种是包本身导入不了，
+ * 换实例名没有用，一句话里说不全。
+ */
+export const RETRY_REPEATS_REASON = "原样重试，结果不会变";
+
 function namedList(names: readonly string[], limit: number): string {
   const named = names
     .slice(0, limit)
@@ -956,18 +1002,39 @@ function namedList(names: readonly string[], limit: number): string {
 }
 
 /** 移动完成后要提示的一项，reason 是后端原文。 */
-function moveFollowUpText(item: MoveFollowUpDto): string {
+function moveFollowUpText(item: MoveFollowUpDto, instance: string): string {
   switch (item.kind) {
     case "play_records":
       return `游玩记录没跟过去：${item.reason}`;
     case "world_backups":
       return `存档备份没跟过去：${item.reason}`;
+    // 记录里还留着这个名字时，实例目录里没有 Mod、存档这些痕迹的实例会被那边的实例库当成依赖版本不列；后端下次打开时
+    // 按移动日志再去掉，玩家不用做什么，只是切过去一时找不到它
+    case "base_record":
+      return `目标游戏目录的依赖版本记录里没能去掉「${instance}」，切过去后实例库里可能看不到它，下次打开${APP_NAME}时会重试：${item.reason}`;
     case "cleanup":
       return `原处还留着 ${item.path}，没能删掉：${item.reason}`;
     // 实例已经在目标里，没存上的只是配置；下次打开时后端按移动日志补上，玩家不用做什么
     case "config":
       return `配置没存上，下次打开${APP_NAME}时会补上：${item.reason}`;
   }
+}
+
+const BASE_CONFLICT_WHY: Record<BaseConflictReason, string> = {
+  differs: "内容却不同",
+  missing_json: "里面却缺版本 JSON",
+  unreadable_json: "里面的版本 JSON 却读不懂",
+};
+
+/**
+ * 目标里挡着一个基底版本的同名目录：哪个文件夹、为什么挡，以及玩家能怎么处理。有实例靠它运行时动不得它；实例库列着的
+ * 切过去在界面里处理；不列的是早先落下、没人用的依赖版本，界面里找不到，只能到文件夹里处理。不替玩家删。
+ */
+function baseConflictText(conflict: BaseConflictDto): string {
+  const blocked = `目标游戏目录里的文件夹 ${conflict.path} 和它依赖的版本「${conflict.id}」同名，${BASE_CONFLICT_WHY[conflict.reason]}，放不过去`;
+  if (conflict.dependents.length > 0) return `${blocked}。那边的实例${namedList(conflict.dependents, 2)}靠它运行，不能替换，可以改移到其他游戏目录`;
+  if (conflict.listed) return `${blocked}。它在那边的实例库里，切过去给它改个名字或删掉后再移`;
+  return `${blocked}。它是${APP_NAME}早先落下的依赖版本，没有实例在用，实例库里也看不到；手动删掉或改名这个文件夹后再移`;
 }
 
 /** 拦着一次移动的原因：预检弹窗逐条列出，执行时被拦下的失败原因也用它。 */
@@ -986,8 +1053,11 @@ export function moveBlockerReason(blocker: MoveBlockerDto): string {
       const listed = blocker.paths.length > 3 ? joinMixed(shown, `等 ${blocker.paths.length} 处`) : shown;
       return `实例里有符号链接或目录联接：${listed}。复制与删除原件都处理不了它们，先换成普通文件夹`;
     }
+    // 较早的任务日志只记了基底的 id
     case "base_conflict":
-      return `目标游戏目录里已有同名、内容却不同的版本：${blocker.bases.join("、")}。它依赖的版本放不过去`;
+      return blocker.conflicts === undefined
+        ? `目标游戏目录里已有同名、内容却不同的版本：${blocker.bases.join("、")}。它依赖的版本放不过去`
+        : blocker.conflicts.map(baseConflictText).join("。");
     case "insufficient_space":
       return `目标盘空间不够：需要 ${formatBytes(blocker.needed)}，只剩 ${formatBytes(blocker.available)}`;
     case "pending":
@@ -1023,6 +1093,9 @@ export function taskFailureReason(error: TaskError): string {
       return "下载到的文件和官方记录不一致";
     case "install_unsafe_path":
       return "版本文件里有指向游戏目录之外的路径，已拒绝写入";
+    // 主项或前置有一个不是 .jar 就整份不装，是哪个文件在后端原文里
+    case "mod_file_unsupported":
+      return "要装的文件不是 .jar，这一版只支持 .jar 格式的 Mod";
     case "loader_library_missing":
       return LOADER_LIBRARY_MISSING_REASON;
     case "curseforge_key_rejected":
@@ -1080,6 +1153,11 @@ function unsettled(cover: boolean, pin: boolean): string | null {
   return pin ? "没有固定到侧栏" : null;
 }
 
+/** 备份完成通知正文里的大小，清掉了旧的自动备份时带上份数。 */
+function backupSizeLine(size: number, pruned: number): string {
+  return pruned > 0 ? `${formatBytes(size)} · 清理了 ${pruned} 份旧的自动备份` : formatBytes(size);
+}
+
 export const TASK_TOAST = {
   ready: (name: string) => ({ title: `「${name}」已就绪`, body: "可以启动游戏了" }),
   readyElsewhere: (name: string, dir: string, cover: boolean, pin: boolean) => ({ title: `「${name}」已就绪`, body: landedElsewhere(dir, unsettled(cover, pin)) }),
@@ -1112,6 +1190,14 @@ export const TASK_TOAST = {
   java: (major: number) => ({ title: `Java ${major} 已就绪`, body: "需要它的实例会自动使用" }),
   /** 下载完已固定给某个实例（崩溃诊断里的「下载 Java N」）。 */
   javaPinned: (major: number, instance: string) => ({ title: `Java ${major} 已就绪`, body: `「${instance}」下次启动会用它` }),
+  /**
+   * 要固定给它、或通知上要带启动的实例在发起下载时的游戏目录里，当前已换到别的目录：按实例名做会落到这边的同名实例上，
+   * 所以没做。pinned 为 true 时是没固定上。
+   */
+  javaElsewhere: (major: number, instance: string, dir: string, pinned: boolean) => ({
+    title: `Java ${major} 已就绪`,
+    body: pinned ? `「${instance}」在游戏目录 ${dir} 里，当前已换到别的目录，没有固定给它；切回去后在它的设置里选 Java ${major}` : `「${instance}」在游戏目录 ${dir} 里，切回去再启动`,
+  }),
   /** 从任务日志恢复后重试成功、已没有入队时上下文的任务。 */
   finished: (title: string) => ({ title: `已完成：${title}` }),
   failed: (title: string, reason: string) => ({ title: `下载失败：${title}`, body: reason }),
@@ -1129,7 +1215,7 @@ export const TASK_TOAST = {
   /** 移动已经完成、有几项没跟过去：完成通知之后补一条，正文逐项写原因。 */
   moveFollowUps: (instance: string, items: readonly MoveFollowUpDto[]) => ({
     title: `「${instance}」已移过去，有 ${items.length} 项要留意`,
-    body: items.map(moveFollowUpText).join("；"),
+    body: items.map((item) => moveFollowUpText(item, instance)).join("；"),
   }),
   /**
    * 移动完成时还排在队里、挂在这个实例上的任务开始了也做不成，已随之取消：完成通知之后补一条。正文最多显示三行，
@@ -1150,9 +1236,11 @@ export const TASK_TOAST = {
   /** 备份、导出、恢复存档的任务失败：它们不是下载，不并进「n 个下载失败」。 */
   worldFailed: (title: string, reason: string) => ({ title: `${title}没有完成`, body: reason }),
   backupStarted: (world: string) => ({ title: `已开始备份「${world}」`, body: "进度见下载任务" }),
-  worldBackedUp: (world: string, size: number, pruned: number) => ({
+  worldBackedUp: (world: string, size: number, pruned: number) => ({ title: `已备份「${world}」`, body: backupSizeLine(size, pruned) }),
+  /** 备份途中切了游戏目录：备份在发起时那个目录里，「查看备份」按实例名跳会跳到这边的同名实例上，所以不带。 */
+  worldBackedUpElsewhere: (world: string, size: number, pruned: number, dir: string) => ({
     title: `已备份「${world}」`,
-    body: pruned > 0 ? `${formatBytes(size)} · 清理了 ${pruned} 份旧的自动备份` : formatBytes(size),
+    body: `${backupSizeLine(size, pruned)} · 备份在游戏目录 ${dir} 里，切回去再查看`,
   }),
   worldExported: (world: string, path: string) => ({ title: `已导出「${world}」`, body: path }),
   worldRestored: (world: string, previousInRecycleBin: boolean) =>
@@ -1634,6 +1722,28 @@ export const MODPACK_REIMPORT_COPY = {
   note: "整合包没有导入完，缺的 Mod 与配置补全补不回来，删掉这个实例后重新导入。",
 } as const;
 
+// ---------------------------------------------------------------- 补全修不好时的出路
+
+/** 补全修不好的实例另外两条出路（见 rules 的 repairExit）的说法，实例库与实例详情页共用。 */
+export const REPAIR_EXIT_COPY = {
+  /** 版本 JSON 读不出来时的按钮：重读实例列表。 */
+  rescan: "重新扫描",
+  /** 目录里有一份名字对不上的版本 JSON 时的按钮。 */
+  rename: (name: string) => `改名为「${name}」`,
+  /** 版本 JSON 读不出来时接在后端给的原因之后：文件可能完好，要让玩家知道等占用放开或权限修好就行，不必删掉实例。 */
+  unreadableHint: "关掉占用它的程序或修好读取权限后，重新扫描就能恢复。",
+  /**
+   * 同上，但实例还带着未完成标记（装到一半，或上次补全没做完）：扫描只让版本 JSON 重新读得出来，标记还在，接着还得修复一次，
+   * 不能说扫描就恢复。
+   */
+  unreadablePendingHint: "关掉占用它的程序或修好读取权限后重新扫描，扫描后还要再修复一次。",
+} as const;
+
+/** 版本 JSON 读不出来的实例接在原因后面的那句提示；pending：实例还带着未完成标记。 */
+export function unreadableHint(pending: boolean): string {
+  return pending ? REPAIR_EXIT_COPY.unreadablePendingHint : REPAIR_EXIT_COPY.unreadableHint;
+}
+
 /** 整合包的显示名：「RLCraft 2.9.3」；整合包没写版本时只写名字。实例库卡片、头图标签与实例信息共用。 */
 export function modpackLabel(pack: { name: string; version: string | null }): string {
   return pack.version === null ? pack.name : `${pack.name} ${pack.version}`;
@@ -1692,7 +1802,7 @@ const INSTANCE_LOCK_REASON = {
     delete: "正在备份或恢复这个实例的存档，完成后才能删除",
     move: "正在备份或恢复这个实例的存档，完成后才能移动",
   },
-  /** 移到别的游戏目录进行中（排着的移动任务也算），与一切互斥。 */
+  /** 移到其他游戏目录进行中（排着的移动任务也算），与一切互斥。 */
   moving: {
     mods: "实例正在移到其他游戏目录，完成后才能改动 Mod",
     rename: "实例正在移到其他游戏目录，完成后才能重命名",

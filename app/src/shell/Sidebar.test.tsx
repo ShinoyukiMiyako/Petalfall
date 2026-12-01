@@ -9,14 +9,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../art/illustrations/test-canvas";
 import { AVATAR_LINE, LAUNCH_COPY, PAGE_LABEL, STOPPED_LABEL } from "../copy/flows";
 import type { InstanceSummary } from "../domain/adapt";
+import type { InstanceDto } from "../ipc/instances";
 import type { LaunchView } from "../launch/launchView";
 import { fade, springs, TOOLTIP_TIMING } from "../lib/motion";
 import { startSession } from "../state/session";
 import type { Task } from "../domain/types";
-import { LauncherProvider, useLauncherActions } from "../state/launcher";
+import { LauncherProvider, useLauncherActions, useLauncherSelector } from "../state/launcher";
+import type { LauncherState } from "../state/store";
 import { keydown, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { bootOverrides, callsOf, configDto, instanceDto, resetRecorder, settle } from "../test/launcher";
+import { IpcError } from "../ipc/errors";
+import { bootOverrides, callsOf, cancelledError, configDto, instanceDto, resetRecorder, settle } from "../test/launcher";
 import { ChromeProvider, type ChromeApi } from "./chrome";
 import { SIDEBAR_COPY } from "../copy/shell";
 import { OverlayRoot } from "./overlay";
@@ -40,7 +43,7 @@ vi.mock("framer-motion", async (importOriginal) => {
 });
 
 const T0 = 1_700_000_000_000;
-const inst = { id: "生存", name: "生存", lastPlayedAt: null, playError: null } as InstanceSummary;
+const inst = { id: "生存", name: "生存", lastPlayedAt: null, playError: null, unrepairableReason: null } as InstanceSummary;
 const session = startSession("生存", "launch-1", { uuid: "u", name: "Steve", kind: "microsoft" }, T0, null);
 
 describe("侧栏选中项", () => {
@@ -71,10 +74,18 @@ describe("固定实例名称提示的第二行", () => {
     ["排队安装写名次", { kind: "installing", task: queuedTask, queuePosition: 2 }, AVATAR_LINE.queued(2)],
     ["安装中写百分比", { kind: "installing", task: { ...queuedTask, status: "running", progress: 0.5 }, queuePosition: null }, AVATAR_LINE.installing("50%")],
     ["后端在装、前端没有任务", { kind: "installing", task: null, queuePosition: null }, SIDEBAR_COPY.waitingInstall],
-    ["损坏", { kind: "broken", reason: "x", reimport: false }, AVATAR_LINE.broken],
+    ["损坏、补全修得好", { kind: "broken", reason: "x", reimport: false }, "需要修复"],
   ];
   it.each(cases)("%s", (_name, view, expected) => {
     expect(pinLine(view, inst, T0)).toBe(expected);
+  });
+
+  it("损坏但修复没用的不说需要修复：整合包没导入完的指向重新导入，补全修不好的照实说", () => {
+    const lost = { ...inst, unrepairableReason: "缺少版本 JSON，也没有记下当初装的是什么" };
+    expect(pinLine({ kind: "broken", reason: "整合包没有导入完", reimport: true }, inst, T0)).toBe("整合包没导入完，需要重新导入");
+    expect(pinLine({ kind: "broken", reason: "缺少版本 JSON", reimport: false }, lost, T0)).toBe("文件不完整，补全修不好");
+    // 整合包没导入完、后端也报了修不好：菜单第一项是重新导入，这一行跟着它
+    expect(pinLine({ kind: "broken", reason: "整合包没有导入完", reimport: true }, lost, T0)).toBe("整合包没导入完，需要重新导入");
   });
 
   it("游玩记录读不出：就绪时写读不到，不说从未游玩；别的状态照常", () => {
@@ -186,14 +197,19 @@ let view: Rendered | undefined;
 let nav: NavApi;
 let shell: ShellApi;
 let launcher: ReturnType<typeof useLauncherActions>;
+let toasts: LauncherState["toasts"] = [];
 const chrome: ChromeApi = { scrollContentToTop: vi.fn(), focusContent: vi.fn() };
 
 function Probe() {
   nav = useNav();
   shell = useShell();
   launcher = useLauncherActions();
+  toasts = useLauncherSelector((s) => s.toasts);
   return null;
 }
+
+/** 此刻的错误通知：标题与正文。入口的点击漏进状态容器时，启动拦截报的错会多出一条。 */
+const errorToasts = () => toasts.filter((t) => t.tone === "error").map((t) => [t.title, t.body]);
 
 const flush = () =>
   act(async () => {
@@ -296,6 +312,38 @@ afterEach(() => {
   view = undefined;
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("版本 JSON 读不出来的固定实例：名称提示第二行不说文件不完整", () => {
+  const UNREADABLE = "版本 JSON 读不出来：文件 IO 失败: D:\\Games\\.minecraft\\versions\\生存\\生存.json：拒绝访问。 (os error 5)";
+  const RENAMABLE = "缺少版本 JSON，也没有记下当初装的是什么；目录里有一份叫 1.20.1.json 的版本文件，把实例改名成 1.20.1 就能认出来";
+
+  it("照后端给的种类说读不出来；同样修不好、种类是没有记录（带不带改名目标）的照旧说文件不完整", () => {
+    expect(pinLine({ kind: "broken", reason: UNREADABLE, reimport: false }, { ...inst, unrepairableReason: UNREADABLE, unrepairableKind: "unreadable", renameTo: null }, T0)).toBe(
+      "版本 JSON 读不出来",
+    );
+    const missing: LaunchView = { kind: "broken", reason: "缺少版本 JSON", reimport: false };
+    expect(pinLine(missing, { ...inst, unrepairableReason: RENAMABLE, unrepairableKind: "no_record", renameTo: "1.20.1" }, T0)).toBe("文件不完整，补全修不好");
+    expect(pinLine(missing, { ...inst, unrepairableReason: "缺少版本 JSON，也没有记下当初装的是什么", unrepairableKind: "no_record", renameTo: null }, T0)).toBe("文件不完整，补全修不好");
+  });
+
+  it("悬停固定着的读不出来的实例：名称提示第二行写版本 JSON 读不出来", async () => {
+    ipc.overrides.set("list_instances", () => [
+      instanceDto("生存", { status: "broken", broken_reason: UNREADABLE, unrepairable_reason: UNREADABLE, unrepairable_kind: "unreadable", mc_version: null }),
+      instanceDto("创造"),
+      instanceDto("空岛"),
+    ]);
+    await mount();
+    act(() => {
+      item("pin:生存").dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(TOOLTIP_TIMING.sidebarDelay);
+    });
+    const tip = document.querySelector("[role='tooltip']");
+    if (tip === null) throw new Error("悬停后没有出现名称提示");
+    expect(tip.querySelector("[class*='pinLine']")?.textContent).toBe("版本 JSON 读不出来");
+  });
 });
 
 describe("设置上的更新点", () => {
@@ -1242,6 +1290,24 @@ describe("侧栏", () => {
     expect(line?.textContent).toBe(AVATAR_LINE.ready(null, Date.now()));
   });
 
+  it.each<[string, Partial<InstanceDto>, string]>([
+    ["补全修得好", { status: "broken", broken_reason: "缺少客户端 jar" }, "需要修复"],
+    ["补全修不好", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: "缺少版本 JSON，也没有记下当初装的是什么", unrepairable_kind: "no_record", mc_version: null }, "文件不完整，补全修不好"],
+    ["整合包没导入完", { incomplete: { kind: "modpack", outcome: "pending", started_at: 1_699_000_000_000, spec: null, error: null } }, "整合包没导入完，需要重新导入"],
+  ])("损坏的固定实例（%s）：名称提示第二行按修不修得好换说法", async (_name, over, expected) => {
+    ipc.overrides.set("list_instances", () => [instanceDto("生存", over), instanceDto("创造"), instanceDto("空岛")]);
+    await mount();
+    act(() => {
+      item("pin:生存").dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(TOOLTIP_TIMING.sidebarDelay);
+    });
+    const tip = document.querySelector("[role='tooltip']");
+    if (tip === null) throw new Error("悬停后没有出现名称提示");
+    expect(tip.querySelector("[class*='pinLine']")?.textContent).toBe(expected);
+  });
+
   it("主导航条目的名称写页面名，快捷键写在 aria-keyshortcuts 上", async () => {
     await mount();
     expect(item("discover").getAttribute("aria-label")).toBe(PAGE_LABEL.discover);
@@ -1344,6 +1410,168 @@ describe("侧栏", () => {
       await flush();
       expect(first()).toBe(LAUNCH_COPY.repairAndLaunch);
       expect(menuOf("生存")?.closest("[data-exiting]")).toBeNull();
+    });
+
+    it("补全修不好的固定实例：第一项「修复并启动」带原因禁用，原因是后端给的原文，按下不排补全", async () => {
+      const reason = "缺少版本 JSON，也没有记下当初装的是什么";
+      ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: reason, unrepairable_kind: "no_record", mc_version: null }), instanceDto("创造"), instanceDto("空岛")]);
+      await mount();
+      await openMenu("生存");
+      const first = menuOf("生存")?.querySelector<HTMLElement>("[role='menuitem']");
+      if (first === null || first === undefined) throw new Error("菜单里没有条目");
+      expect(first.textContent).toBe(LAUNCH_COPY.repairAndLaunch);
+      expect(first.getAttribute("aria-disabled")).toBe("true");
+      const tipId = first.getAttribute("aria-describedby");
+      if (tipId === null) throw new Error("键盘高亮着的禁用项没有关联原因");
+      expect(document.getElementById(tipId)?.textContent).toBe(reason);
+      const errorsBefore = errorToasts();
+      const active = document.activeElement;
+      if (!(active instanceof HTMLElement)) throw new Error("菜单打开后焦点不在元素上");
+      keydown(active, "Enter");
+      await flush();
+      expect(callsOf(ipc, "repair_instance")).toEqual([]);
+      // 按键漏到状态容器的话，启动拦截同样不排补全，却会报一条错：没有新的错误通知才说明按键在菜单项上就被拦下了
+      expect(errorToasts()).toEqual(errorsBefore);
+    });
+
+    it.each<[string, () => unknown, string]>([
+      ["启动失败", () => new IpcError("files_offline", "还缺文件", { count: 3 }), LAUNCH_COPY.relaunch],
+      ["启动被取消", () => cancelledError(), LAUNCH_COPY.launch],
+    ])("%s后实例被重扫成补全修不好：第一项带那一句原因禁用，按下不启动、不多报错", async (_name, failure, label) => {
+      const reason = "缺少版本 JSON，也没有记下当初装的是什么";
+      ipc.overrides.set("launch_game", () => {
+        throw failure();
+      });
+      await mount();
+      await act(async () => {
+        await launcher.launch("生存");
+      });
+      await flush();
+      ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: reason, unrepairable_kind: "no_record", mc_version: null }), instanceDto("创造"), instanceDto("空岛")]);
+      await act(async () => {
+        await launcher.refreshInstances();
+      });
+      await flush();
+      await openMenu("生存");
+      const first = menuOf("生存")?.querySelector<HTMLElement>("[role='menuitem']");
+      if (first === null || first === undefined) throw new Error("菜单里没有条目");
+      // 会话视图排在损坏之前：第一项仍是启动类的说法，只是带原因禁用
+      expect(first.textContent).toBe(label);
+      expect(first.getAttribute("aria-disabled")).toBe("true");
+      const tipId = first.getAttribute("aria-describedby");
+      if (tipId === null) throw new Error("键盘高亮着的禁用项没有关联原因");
+      expect(document.getElementById(tipId)?.textContent).toBe(reason);
+      const errorsBefore = errorToasts();
+      const active = document.activeElement;
+      if (!(active instanceof HTMLElement)) throw new Error("菜单打开后焦点不在元素上");
+      keydown(active, "Enter");
+      await flush();
+      expect(callsOf(ipc, "launch_game")).toHaveLength(1);
+      expect(callsOf(ipc, "repair_instance")).toEqual([]);
+      expect(errorToasts()).toEqual(errorsBefore);
+    });
+
+    it("启动失败后实例照旧完好：第一项「重新启动」能按，按下再启动一次", async () => {
+      ipc.overrides.set("launch_game", () => {
+        throw new IpcError("files_offline", "还缺文件", { count: 3 });
+      });
+      await mount();
+      await act(async () => {
+        await launcher.launch("生存");
+      });
+      await flush();
+      await openMenu("生存");
+      const first = menuOf("生存")?.querySelector<HTMLElement>("[role='menuitem']");
+      if (first === null || first === undefined) throw new Error("菜单里没有条目");
+      expect(first.textContent).toBe(LAUNCH_COPY.relaunch);
+      expect(first.getAttribute("aria-disabled")).toBeNull();
+      const active = document.activeElement;
+      if (!(active instanceof HTMLElement)) throw new Error("菜单打开后焦点不在元素上");
+      keydown(active, "Enter");
+      await flush();
+      expect(callsOf(ipc, "launch_game")).toHaveLength(2);
+    });
+
+    it.each<[string, () => unknown, (repair: () => Promise<void>) => Promise<void>, string]>([
+      [
+        "启动失败后点了失败卡上的修复实例",
+        () => new IpcError("version_broken", "版本 JSON 读不出来"),
+        async () => {
+          const target = launcher.failureFix("repair");
+          if (!("run" in target)) throw new Error("修复实例应是命令类修复动作");
+          await target.run();
+        },
+        LAUNCH_COPY.relaunch,
+      ],
+      ["启动被取消后补全了实例", () => cancelledError(), (repair) => repair(), LAUNCH_COPY.launch],
+    ])("%s、补全进行中：第一项带「实例还在安装」禁用，按下不启动、不多报错", async (_name, failure, startRepair, label) => {
+      ipc.overrides.set("launch_game", () => {
+        throw failure();
+      });
+      // 补全一直不返回：实例停在安装中，会话视图仍排在它前面
+      ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+      await mount();
+      await act(async () => {
+        await launcher.launch("生存");
+      });
+      await flush();
+      await act(async () => {
+        await startRepair(() => launcher.repairInstance("生存"));
+      });
+      await flush();
+      expect(callsOf(ipc, "repair_instance")).toHaveLength(1);
+      await openMenu("生存");
+      const first = menuOf("生存")?.querySelector<HTMLElement>("[role='menuitem']");
+      if (first === null || first === undefined) throw new Error("菜单里没有条目");
+      expect(first.textContent).toBe(label);
+      expect(first.getAttribute("aria-disabled")).toBe("true");
+      const tipId = first.getAttribute("aria-describedby");
+      if (tipId === null) throw new Error("键盘高亮着的禁用项没有关联原因");
+      expect(document.getElementById(tipId)?.textContent).toBe("实例还在安装");
+      const errorsBefore = errorToasts();
+      const active = document.activeElement;
+      if (!(active instanceof HTMLElement)) throw new Error("菜单打开后焦点不在元素上");
+      keydown(active, "Enter");
+      await flush();
+      expect(callsOf(ipc, "launch_game")).toHaveLength(1);
+      // 按键漏到状态容器的话，启动拦截会以「实例还在安装」报一条错：没有新的错误通知才说明按键在菜单项上就被拦下了
+      expect(errorToasts()).toEqual(errorsBefore);
+    });
+
+    it.each<[string, Partial<InstanceDto>, string]>([
+      ["它依赖的实例正在运行", { base_busy: { id: "创造", activity: "running" } }, "它依赖的实例「创造」正在运行，结束后才能补全"],
+      ["后端正在改动它的 Mod", { activity: "modifying" }, "正在改动这个实例的 Mod、资源或设置，完成后才能补全"],
+    ])("启动失败后实例被重扫成修得好的损坏、%s：第一项带补全的锁原因禁用，按下不排补全、不启动", async (_name, busy, reason) => {
+      ipc.overrides.set("launch_game", () => {
+        throw new IpcError("files_offline", "还缺文件", { count: 3 });
+      });
+      await mount();
+      await act(async () => {
+        await launcher.launch("生存");
+      });
+      await flush();
+      ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: "缺少客户端 jar", ...busy }), instanceDto("创造"), instanceDto("空岛")]);
+      await act(async () => {
+        await launcher.refreshInstances();
+      });
+      await flush();
+      await openMenu("生存");
+      const first = menuOf("生存")?.querySelector<HTMLElement>("[role='menuitem']");
+      if (first === null || first === undefined) throw new Error("菜单里没有条目");
+      expect(first.textContent).toBe(LAUNCH_COPY.relaunch);
+      expect(first.getAttribute("aria-disabled")).toBe("true");
+      const tipId = first.getAttribute("aria-describedby");
+      if (tipId === null) throw new Error("键盘高亮着的禁用项没有关联原因");
+      expect(document.getElementById(tipId)?.textContent).toBe(reason);
+      const errorsBefore = errorToasts();
+      const active = document.activeElement;
+      if (!(active instanceof HTMLElement)) throw new Error("菜单打开后焦点不在元素上");
+      keydown(active, "Enter");
+      await flush();
+      // 按键漏到状态容器的话，启动拦截会把它转成修复并启动、排上补全
+      expect(callsOf(ipc, "repair_instance")).toEqual([]);
+      expect(callsOf(ipc, "launch_game")).toHaveLength(1);
+      expect(errorToasts()).toEqual(errorsBefore);
     });
 
     it("焦点交给侧栏里原来的下一项", async () => {

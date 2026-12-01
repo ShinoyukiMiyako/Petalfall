@@ -1,12 +1,15 @@
 // 明暗单选卡：迷你预览 + 图标 + 名称 + 说明 + 单选圆，有几个选项就一行几等分。设置的外观分区与首次启动向导的外观步骤共用。
 //
-// 迷你预览都画出各自明暗的真实样子，不画占位：颜色取外观预览令牌（--sk-preview-*，与当前主题无关的静态色值），
-// 不在子树上重设 data-sk-mode / data-sk-accent（主题令牌只在 <html> 上切换，子树重设会让派生令牌失效）。
+// 迷你预览画这套外观自己的一小幅：底色、右上角伸进来的花枝、左下两条文字线与一枚强调色胶囊，不画缩小的应用界面：
+// 卡片只有一百来像素宽，缩小的界面只剩一堆细碎色块；认出是哪一套靠的是底色与强调色，预览只留这两样加一点插画。
+// 颜色取外观预览令牌（--sk-preview-*，与当前主题无关的静态色值），不在子树上重设 data-sk-mode / data-sk-accent
+// （主题令牌只在 <html> 上切换，子树重设会让派生令牌失效）。花枝用插画自己的固定调色板，各幅共用同一尺寸、同一张位图。
 // 预览里的强调色跟着当前选中的强调色走：同一强调色在日樱、夜樱下取值不同，各张卡各画各的。
-// 跟随系统没有自己的一套颜色：日樱、夜樱两幅预览叠在一起，夜樱只露出对角线右下的一半。
+// 跟随系统没有自己的一套颜色：日樱、夜樱两幅左右并排，每半各带花枝与胶囊，单看一半也认得出是哪一套。
 // 卡片本身的边框、选中描边与焦点环属于控件，跟随当前主题。
 
 import { Icon, type IconName } from "../art/Icon";
+import { BlossomBranch } from "../art/illustrations/BlossomBranch";
 import styles from "./ModeCards.module.css";
 import { useRovingGroup } from "./roving";
 
@@ -32,23 +35,18 @@ export interface ModeCardsProps {
   ariaLabel: string;
 }
 
+/** 预览里花枝插画框的尺寸（CSS px）。只有这一档：跟随系统的两半与整幅共用，位图只画一次。 */
+const PREVIEW_BRANCH = { width: 108, height: 72 } as const;
+
 function MiniPreview({ mode, accent }: { mode: Exclude<PreviewMode, "system">; accent: PreviewAccent }) {
   return (
     <span className={styles.mini} data-mode={mode} data-tint={accent} aria-hidden="true">
-      <span className={styles.side}>
-        <i data-accent="" />
+      {/* 镜像后主枝从右缘伸进来 */}
+      <BlossomBranch width={PREVIEW_BRANCH.width} height={PREVIEW_BRANCH.height} mirror className={styles.branch} />
+      <span className={styles.copy}>
         <i />
         <i />
-      </span>
-      <span className={styles.main}>
-        <i className={styles.bar} />
-        <i className={styles.hero}>
-          <b />
-        </i>
-        <span className={styles.row}>
-          <i />
-          <i />
-        </span>
+        <b data-accent="" />
       </span>
     </span>
   );

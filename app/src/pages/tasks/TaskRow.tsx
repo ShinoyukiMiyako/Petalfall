@@ -1,11 +1,12 @@
-// 任务行：类型图标（带结局角标）、标题与类别标、详情、进度条（仅活动任务）、元信息行、右侧操作。
+// 任务行：类型图标（带结局角标）、标题与类别标、详情、进度条（仅活动任务；分步任务两条，上面整体、下面这一步）、元信息行、右侧操作。
 
 import { Icon, type IconName } from "../../art/Icon";
 import { TASK_KIND_LABEL, taskStatusLabel } from "../../copy/flows";
 import type { Task, TaskStatus } from "../../domain/types";
+import { useLoadingGate } from "../../lib/loading-gate";
 import { useDisplayCount, useDisplaySpeed } from "../../lib/progress-display";
 import { cx } from "../../lib/util";
-import { isActiveTask, progressTrack, settledOnRestart } from "../../state/tasks";
+import { isActiveTask, isPhasedTask, progressTrack, settledOnRestart, stageProgress } from "../../state/tasks";
 import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
 import { ListRow } from "../../ui/ListRow";
@@ -69,6 +70,22 @@ function TaskMeta({ task, context }: { task: Task; context: TaskMetaContext }) {
   );
 }
 
+/**
+ * 分步任务这一步走了多少。整体进度条在一步里只挪一小段，装到「执行加载器安装器」这类给不出进度的步骤还会停住不动，
+ * 单看它分不清是在干活还是卡住了：这一条照当前这一步的那批进度走，这一步给不出进度时画不定进度。
+ * 排队中与整体进度条一样是静态空轨道。
+ *
+ * 给不出进度不马上换成不定进度：多数步骤进来几十毫秒就有第一条快照，换过去再换回来只是闪一下（减少动画时不定进度是
+ * 整条满宽的脉冲，闪得更显眼）。用全站加载态的那个门：等够 LOADING_DELAY_MS 仍给不出才换，换了至少停留同样长；
+ * 接连几步都给不出时一直是不定进度，不逐步重新等。
+ */
+function StageBar({ task }: { task: Task }) {
+  const stage = stageProgress(task);
+  const gate = useLoadingGate(task.status === "running" && stage.value === null);
+  const value = task.status === "queued" ? 0 : gate.view === "skeleton" ? null : stage.value === null ? 0 : stage.value;
+  return <ProgressBar className={styles.stageBar} value={value} size="sm" track={stage.track} label={TASKS_COPY.row.stageLabel(task.title)} />;
+}
+
 export interface TaskRowProps {
   task: Task;
   /**
@@ -79,7 +96,7 @@ export interface TaskRowProps {
   meta: TaskMetaContext;
   /** 关联的实例还在实例列表里（新建被取消后实例已撤掉，就不给「查看实例」）。 */
   hasInstance: boolean;
-  /** 重试不行时的原因（发起于别的游戏目录，或断网时必然失败）：按钮置灰并在悬停时说明；能重试为 undefined。 */
+  /** 重试不行时的原因（原样重试必然同样失败、发起于别的游戏目录、实例正在移动，或断网时必然失败）：按钮置灰并在悬停时说明；能重试为 undefined。 */
   retryBlocked: string | undefined;
   onCancel(): void;
   onRetry(): void;
@@ -129,6 +146,8 @@ export function TaskRow({ task, finishing, meta, hasInstance, retryBlocked, onCa
               label={TASKS_COPY.row.progressLabel(task.title)}
             />
           )}
+          {/* 按任务的命令给，不等第一条步骤事件：槽位从排队起就占着，轮到运行、步骤报来时行高不变，下面的行不被顶开 */}
+          {active && isPhasedTask(task) && <StageBar task={task} />}
           <TaskMeta task={task} context={meta} />
         </span>
       }
@@ -144,7 +163,8 @@ export function TaskRow({ task, finishing, meta, hasInstance, retryBlocked, onCa
           {/* 收尾期任务已经完成：取消键留在原位、尾部不变宽，但不可用，读屏不会听到一个点了没反应的操作；
               焦点可能正停在它上面，所以保持可聚焦，不用原生禁用把焦点丢回页面开头 */}
           {active && <IconButton icon="x" label={TASKS_COPY.row.cancel} size="sm" disabled={finishing} focusableWhenDisabled onClick={onCancel} />}
-          {/* 文件没到手时重试必然还是这个结果：清单找齐后由它重排任务。关闭时中断的移动已由后端收尾，没有可重试的 */}
+          {/* 带手动下载清单的失败不给重试，重排走清单：「自动下载受限的 CurseForge 文件」关着时原样重跑只会再失败，文件找齐后
+              由清单重排；开着时清单里随时能点「重新安装」。关闭时中断的移动已由后端收尾，没有可重试的 */}
           {task.status === "failed" &&
             !settledOnRestart(task) &&
             (task.error?.blocked_files === undefined ? (

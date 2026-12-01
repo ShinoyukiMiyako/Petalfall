@@ -74,15 +74,28 @@
   box-shadow: var(--sk-focus);
 }
 
-/* 选中胶囊：全导航只有一块，排在各项之前、画在它们底下；位置由 lib/slide 写在 translate 上，高度在摆放时按选中项取 */
+/*
+ * 选中胶囊：全导航只有一块，排在各项之前、画在它们底下；位置由 lib/slide 写在 translate 上，高度在摆放时按选中项取。
+ * 胶囊底与悬停叠层都是中性色、深浅相近，只有胶囊带一圈 1px 描边，选中态因此比悬停态更明确。
+ * 描边色与分段控件选中块的相同；画在胶囊内侧（border-box）：高度按选中项的 offsetHeight 写入，描边不让胶囊比项高，
+ * 也不伸进项与项之间 2px 的间距
+ */
 .navPill {
   position: absolute;
   top: 0;
   right: var(--sk-space-8);
   left: var(--sk-space-8);
+  box-sizing: border-box;
+  border: 1px solid var(--sk-line);
   border-radius: var(--sk-r);
-  background: var(--sk-accent-soft);
+  background: var(--sk-bg-2);
   pointer-events: none;
+}
+
+/* 夜樱的 bg-2 与卡面几乎同色，选中胶囊改用更亮一级的 bg-3，描边也提到 line-2 */
+:global([data-sk-mode="night"]) .navPill {
+  border-color: var(--sk-line-2);
+  background: var(--sk-bg-3);
 }
 
 .navIcon {
@@ -295,6 +308,27 @@
 
 .monoInput input {
   font-family: var(--sk-mono);
+}
+
+/*
+ * 代理服务器一行的主机、端口与「应用」：包成一组，compact 档折到说明下方时整组撑满、多出的宽度给主机格，
+ * 不让设置行把三样各拉成一样宽
+ */
+.proxyServer {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.proxyHost {
+  flex: 1 1 180px;
+}
+
+/* 放得下五位数 */
+.proxyPort {
+  flex: none;
+  width: 84px;
 }
 
 .avatarStack {

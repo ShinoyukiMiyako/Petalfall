@@ -2,8 +2,11 @@
 // 所选版本的清单摘要（只读远端包末尾的目录与清单，不下载整包）给出游戏版本、加载器、Mod 数与下载量；
 // 摘要还没到或读不出来时，游戏版本与加载器退回平台版本信息，Mod 数与下载量不显示。
 // 平台整合包不提供可选文件勾选，可选文件照装。导入因有文件需要到 CurseForge 网页手动下载而失败时，
-// 主按钮改为「查看这些文件」打开清单，全部找到后在清单里「重新安装」重排这个任务。
+// 主按钮改为「查看这些文件」打开清单，全部找到后在清单里「重新安装」重排这个任务；
+// 「自动下载受限的 CurseForge 文件」开着时，没找齐也能在清单里「重新安装」。
 // 摘要就报整合包文件本身要手动下载时，提前说明上也能打开清单；认领后摘要读得到了，面板回到正常的安装前状态。
+// 原样重试必然同样失败的导入失败（如包里的文件落在实例自己的版本文件上），表单与取消后一样放开，改好再「重新安装」；
+// 其余失败表单只读。
 
 import { useState } from "react";
 import { createPortal } from "react-dom";
@@ -23,7 +26,7 @@ import { blockedFilesOf, useModpackSummary, type ModpackSummaryDto, type ModVers
 import type { ResourceResult } from "../../../state/resource";
 import { findInstance } from "../../../state/selectors";
 import type { BlockedFileDto } from "../../../state/store";
-import { progressTrack } from "../../../state/tasks";
+import { movingKeys, progressTrack, retryBlockedReason, retryRepeatsReason } from "../../../state/tasks";
 import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
 import { Callout } from "../../../ui/Callout";
@@ -98,10 +101,12 @@ function summaryBlockedFiles(summary: ResourceResult<ModpackSummaryDto>): readon
 /**
  * 要不要提前说明整合包文件得手动下载。工程标记只是工程级的默认说法：这个版本的摘要读到了就说明文件拿得到，
  * 摘要报受限时不管标记怎么写都算；摘要没到时先按标记说。这里不禁用安装：没先手动下载就点了，失败态同样给清单。
+ * 打开了自动下载受限的 CurseForge 文件时标记不再作数：包本体多半能按拼出的地址直接下，只认摘要报出的清单。
  */
-function packFileBlocked(detail: ProjectDetail, summary: ResourceResult<ModpackSummaryDto>): boolean {
+function packFileBlocked(detail: ProjectDetail, summary: ResourceResult<ModpackSummaryDto>, restrictedDownloads: boolean): boolean {
   if (summary.status === "ready") return false;
-  return !detail.distribution_allowed || summaryBlockedFiles(summary) !== null;
+  if (summaryBlockedFiles(summary) !== null) return true;
+  return !restrictedDownloads && !detail.distribution_allowed;
 }
 
 /**
@@ -112,6 +117,7 @@ function packNotices(
   detail: ProjectDetail,
   versions: ResourceResult<ModVersionList>,
   summary: ResourceResult<ModpackSummaryDto>,
+  restrictedDownloads: boolean,
   noGameVersion: boolean,
   fromPack: readonly { name: string }[],
   openBlocked: (files: readonly BlockedFileDto[]) => void,
@@ -120,7 +126,7 @@ function packNotices(
   const warn = { tone: "warn", reason: null, action: null } as const;
   const blockedFiles = summaryBlockedFiles(summary);
   if (noGameVersion) notices.push({ ...warn, key: "no-game-version", text: MODPACK_COPY.noGameVersion });
-  if (packFileBlocked(detail, summary)) {
+  if (packFileBlocked(detail, summary, restrictedDownloads)) {
     notices.push(
       blockedFiles === null
         ? { ...warn, key: "pack-blocked", text: MODPACK_COPY.packBlocked }
@@ -152,8 +158,12 @@ type Progress =
   | { kind: "downloading"; progress: number }
   | { kind: "ready" }
   | { kind: "cancelled" }
-  /** blocked：以需要手动下载的文件失败时的清单，其余失败为 null。 */
-  | { kind: "failed"; reason: string; taskId: string; blocked: readonly BlockedFileDto[] | null };
+  /**
+   * blocked：以需要手动下载的文件失败时的清单，其余失败为 null。repeats：原样重试必然同样失败（见 retryRepeatsReason，
+   * 失败通知对这类失败不给重试），这时不给重试、放开表单。retryBlocked：重试此刻被挡住时置灰的原因（见 retryBlockedReason：
+   * 游戏目录对不上），不挡为 null。
+   */
+  | { kind: "failed"; reason: string; taskId: string; blocked: readonly BlockedFileDto[] | null; repeats: boolean; retryBlocked: string | null };
 
 export interface ModpackPanelProps {
   detail: ProjectDetail;
@@ -201,6 +211,10 @@ function CreatedLaunch({ instanceId }: { instanceId: string }) {
 
 export function ModpackPanel({ detail, origins, versions, pinned, onPin, online, showingPrevious, footerHost, onClose }: ModpackPanelProps) {
   const instances = useLauncherSelector((s) => s.instances);
+  // 设置还没读到时按关着算，与没有这个设置时一样按工程标记提前说明
+  const restrictedDownloads = useLauncherSelector((s) => s.settings !== null && s.settings.downloadRestrictedCurseforgeFiles);
+  // 重试与任务行同一口径要比对当前游戏目录：状态层重试前按它拒绝，这里先置灰
+  const gameDir = useLauncherSelector((s) => (s.settings === null ? null : s.settings.gameDir));
   const actions = useLauncherActions();
   const run = useRunner();
   const nav = useNav();
@@ -257,6 +271,8 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
           reason: taskFailureReason(task.error),
           taskId: task.id,
           blocked: task.error.blocked_files === undefined ? null : task.error.blocked_files,
+          repeats: retryRepeatsReason(task) !== null,
+          retryBlocked: retryBlockedReason(task, gameDir, movingKeys(instances)),
         };
     }
   })();
@@ -307,15 +323,17 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
 
   const installDisabled = version === null || facts.mcVersion === null || nameError !== null || showingPrevious;
   const failedBlocked = progress !== null && progress.kind === "failed" ? progress.blocked : null;
+  // 原样重试必然同样失败时出路只有改了再装（如换一个实例名）：表单与取消后一样放开，不让玩家关掉面板重开才改得了
+  const editable = progress === null || progress.kind === "cancelled" || (progress.kind === "failed" && progress.repeats);
   // 开始安装后版本选择已经收起，这些提醒都管不到这次安装了；进度态自己的说明块是这一步唯一的一条
   const notices =
     progress === null
-      ? packNotices(detail, versions, summary, version !== null && facts.mcVersion === null, fromPack, (files) => setBlocked({ open: true, files, taskId: null }))
+      ? packNotices(detail, versions, summary, restrictedDownloads, version !== null && facts.mcVersion === null, fromPack, (files) => setBlocked({ open: true, files, taskId: null }))
       : [];
   const footer = (
     <>
       <span className={styles.footNote}>{packFootNote(facts)}</span>
-      {progress === null || progress.kind === "cancelled" ? (
+      {editable ? (
         <>
           <Button variant="ghost" onClick={onClose}>
             {MODPACK_COPY.cancel}
@@ -330,7 +348,8 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
             {MODPACK_COPY.close}
           </Button>
           {failedBlocked === null ? (
-            <Button variant="primary" icon="refresh" onClick={() => retry(progress.taskId)}>
+            // 状态层会拒绝的重试置灰并说明，与任务行同一口径（见 retryBlockedReason）；有出路的写在上面的失败原因里
+            <Button variant="primary" icon="refresh" disabledReason={progress.retryBlocked === null ? undefined : progress.retryBlocked} onClick={() => retry(progress.taskId)}>
               {MODPACK_COPY.retry}
             </Button>
           ) : (
@@ -386,7 +405,7 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
           onCover={setCover}
           version={versionRow}
           facts={listedFacts}
-          readOnly={progress !== null && progress.kind !== "cancelled"}
+          readOnly={!editable}
         />
         <PanelNotices notices={notices} />
         <Appear>

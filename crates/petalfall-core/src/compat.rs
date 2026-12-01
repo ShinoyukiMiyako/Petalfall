@@ -15,7 +15,7 @@
 //! （光影由 Iris / OptiFine）读取，与实例装的 Mod 加载器无关。
 
 use std::borrow::Borrow;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -140,58 +140,315 @@ fn join_loader_names(loaders: &[ModLoader]) -> String {
         .join("/")
 }
 
-/// 装着这些加载器的实例能跑哪些加载器的 Mod。
-///
-/// Quilt 能加载 Fabric Mod，而平台上大量 Fabric Mod 从不标 quilt：只认标签会判成不兼容，再退到还标着
-/// quilt 的旧版上。判定与下推过滤共用这一处，否则落位矩阵放行的版本会被版本列表先筛掉。
-fn runnable_loaders(installed: &[ModLoader]) -> Vec<ModLoader> {
-    let mut runnable = installed.to_vec();
-    if installed.contains(&ModLoader::Quilt) && !installed.contains(&ModLoader::Fabric) {
-        runnable.push(ModLoader::Fabric);
-    }
-    runnable
+/// 实例借着自己装的加载器去跑的另一家：`own` 能加载为 `borrowed` 写的 Mod，反过来不行。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BorrowedLoader {
+    /// 实例自己装的加载器。
+    pub(crate) own: ModLoader,
+    /// 借来跑的那一家。
+    pub(crate) borrowed: ModLoader,
 }
 
-/// 版本号去掉加载器字样后的各段。
+const QUILT_RUNS_FABRIC: BorrowedLoader = BorrowedLoader {
+    own: ModLoader::Quilt,
+    borrowed: ModLoader::Fabric,
+};
+
+const NEOFORGE_RUNS_FORGE: BorrowedLoader = BorrowedLoader {
+    own: ModLoader::NeoForge,
+    borrowed: ModLoader::Forge,
+};
+
+/// NeoForge 还能加载 Forge Mod 的唯一一代 MC 版本。NeoForge 从 Forge 47.1 分出来，1.20.1 上与同版本的 Forge
+/// 二进制兼容；从 20.2 起两边分道，之后的 NeoForge 不认 Forge 的 jar。
+const NEOFORGE_RUNS_FORGE_ON: &str = "1.20.1";
+
+impl BorrowedLoader {
+    /// 版本号去掉这一对加载器字样后的各段。
+    ///
+    /// 同一发布分加载器各传一份时，版本号只差这个字样（`1.4.0-fabric` 与 `1.4.0-quilt`、`fabric-1.4.0` 与
+    /// `quilt-1.4.0`、`1.4.0` 与 `1.4.0+quilt`、`1.4.0-forge` 与 `1.4.0-neoforge`），两份都不写字样的版本号
+    /// 完全相同。按分隔符切开比删子串稳：字样前的分隔符各家不一，有的工程只有一份带字样。
+    ///
+    /// CurseForge 的版本号取的是文件名，字样写在末尾时最后一段连着扩展名（`2.1.0-forge.jar`），不先去掉就
+    /// 认不出。只去 `.jar`：会成对比较的是 Quilt 与 Fabric、1.20.1 的 NeoForge 与 Forge 的 Mod 构建，文件都是 jar。
+    ///
+    /// 各段相同还不够认同一发布，剩下的段里要有一段像 Mod 自己的版本号（见 [`names_mod_version`]）：有的作者不在
+    /// 文件名里写 Mod 版本号（`examplemod-1.20.1-neoforge.jar`），每个发布去掉字样后都是同样几段，两个发布会被认成
+    /// 一个，真更新被当成「换过去什么都没更新」挡掉。认不出 Mod 版本号时不认同一发布，按发布时间照常比：最坏是
+    /// 同一发布晚传的另一份被当成一次更新，好过把真更新挡掉。
+    fn release_parts(self, version: &ModVersionInfo) -> Vec<String> {
+        let names = [self.own.modrinth_facet(), self.borrowed.modrinth_facet()];
+        let number = version.version_number.to_ascii_lowercase();
+        number
+            .strip_suffix(".jar")
+            .unwrap_or(&number)
+            .split(['-', '+', '_'])
+            .filter(|part| !names.contains(part))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// 这份构建在这一对里站哪一边：只标被借那一家的、标着实例那一家的，或两边都不是。
+    fn side(self, version: &ModVersionInfo) -> Option<Side> {
+        if version.loaders.contains(&self.own) {
+            Some(Side::Own)
+        } else if version.loaders.contains(&self.borrowed) {
+            Some(Side::Borrowed)
+        } else {
+            None
+        }
+    }
+
+    /// `other` 是不是 `own_build` 这份构建在同一发布里给被借那一家传的构建。
+    fn is_twin(self, other: &ModVersionInfo, own_build: &ModVersionInfo) -> bool {
+        if self.side(other) != Some(Side::Borrowed) || self.side(own_build) != Some(Side::Own) {
+            return false;
+        }
+        let parts = self.release_parts(other);
+        parts == self.release_parts(own_build) && same_release(&parts, other, own_build)
+    }
+}
+
+/// 一份构建在一对借用关系里的哪一边，见 [`BorrowedLoader::side`]。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Own,
+    Borrowed,
+}
+
+/// 去掉字样后各段同为 `parts` 的两份构建 `a`、`b` 能不能认成同一发布：两份要能跑在同一个 MC 版本上，各段里
+/// 还要有 Mod 自己的版本号。
 ///
-/// 同一发布分加载器各传一份时，版本号只差这个字样（`1.4.0-fabric` 与 `1.4.0-quilt`、`fabric-1.4.0` 与
-/// `quilt-1.4.0`、`1.4.0` 与 `1.4.0+quilt`），两份都不写字样的版本号完全相同。按分隔符切开比删子串稳：
-/// 字样前的分隔符各家不一，有的工程只有 quilt 那份带字样。
-fn release_parts(version: &ModVersionInfo) -> Vec<String> {
-    version
-        .version_number
-        .to_ascii_lowercase()
-        .split(['-', '+', '_'])
-        .filter(|part| !matches!(*part, "fabric" | "quilt"))
-        .map(str::to_owned)
+/// 版本号不带 MC 版本的工程，同一个 Mod 版本号在不同 MC 版本上各有构建（只支持 1.21.1 的 `2.0.0-neoforge`、回移到
+/// 1.20.1 的 `2.0.0-forge`）。落位矩阵拿的是不分 MC 版本的整份列表，这两份配成同一发布的话，实例能用的那份的
+/// 发布时间被拉到另一份的上传时间，更新的发布反排到旧发布后面。
+fn same_release(parts: &[String], a: &ModVersionInfo, b: &ModVersionInfo) -> bool {
+    share_a_game_version(a, b) && names_a_release(parts, a, b)
+}
+
+/// 两份构建声明的 MC 版本有没有交集。有一份没声明时不拿这个挡：平台没给的不当成对不上，与
+/// [`classify_game_version`] 把缺失归到「不知道」同一口径。
+fn share_a_game_version(a: &ModVersionInfo, b: &ModVersionInfo) -> bool {
+    a.game_versions.is_empty()
+        || b.game_versions.is_empty()
+        || a.game_versions
+            .iter()
+            .any(|game| b.game_versions.contains(game))
+}
+
+/// 去掉字样后各段同为 `parts` 的两份构建 `a`、`b` 的版本号认不认得出同一发布：各段里要有 Mod 自己的版本号。
+fn names_a_release(parts: &[String], a: &ModVersionInfo, b: &ModVersionInfo) -> bool {
+    parts.iter().any(|part| names_mod_version(part, a, b))
+}
+
+/// 版本号里的这一段像不像 Mod 自己的版本号：以数字开头（前面可带一个 `v`）、含点号，且不是两份构建声明的
+/// MC 版本，也不是哪个声明的 MC 版本按点号截出的前缀（`1.20`、`1.20.x` 之于 `1.20.1`）。文件名里的 MC 版本每个
+/// 发布都一样，拿它当发布的标识会把不同发布认成一个。
+fn names_mod_version(part: &str, a: &ModVersionInfo, b: &ModVersionInfo) -> bool {
+    let number = part.strip_prefix('v').unwrap_or(part);
+    number.starts_with(|c: char| c.is_ascii_digit())
+        && number.contains('.')
+        && !a
+            .game_versions
+            .iter()
+            .chain(&b.game_versions)
+            .any(|game| names_game_version(number, game))
+}
+
+/// `part` 说的是不是 MC 版本 `game`，或它按点号截出的前缀（可带 `.x`）。
+fn names_game_version(part: &str, game: &str) -> bool {
+    let stem = part.strip_suffix(".x").unwrap_or(part);
+    stem.eq_ignore_ascii_case(game)
+        || game
+            .match_indices('.')
+            .any(|(at, _)| stem.eq_ignore_ascii_case(&game[..at]))
+}
+
+/// 实例能跑哪些加载器的 Mod。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RunnableLoaders {
+    /// 自己装的在前、借来的在后，下推给平台过滤版本用（OptiFine 这类不是 Mod 加载器的不在其中）。
+    pub(crate) all: Vec<ModLoader>,
+    /// 其中借着自己装的加载器去跑的那几家。
+    pub(crate) borrowed: Vec<BorrowedLoader>,
+}
+
+/// 装着这些加载器、基于这个 MC 版本的实例能跑哪些加载器的 Mod。
+///
+/// 平台上大量 Mod 只标写它时针对的那一家：Quilt 能加载 Fabric Mod，大量 Fabric Mod 从不标 quilt；1.20.1 的
+/// NeoForge 能加载 Forge Mod，大量 1.20.1 的 Mod 只标 forge。只认标签会判成不兼容，再退到还标着实例那一家的
+/// 旧版上。判定与下推过滤共用这一处，否则落位矩阵放行的版本会被版本列表先筛掉。实例真装着被借的那一家时
+/// 不算借，照它自己装的判。MC 版本认不出时不放行 Forge 的 Mod：不是 1.20.1 的 NeoForge 加载不了它们。
+pub(crate) fn runnable_loaders(
+    installed: &[ModLoader],
+    mc_version: Option<&str>,
+) -> RunnableLoaders {
+    let mut borrowed = Vec::new();
+    if installed.contains(&ModLoader::Quilt) && !installed.contains(&ModLoader::Fabric) {
+        borrowed.push(QUILT_RUNS_FABRIC);
+    }
+    if installed.contains(&ModLoader::NeoForge)
+        && !installed.contains(&ModLoader::Forge)
+        && mc_version == Some(NEOFORGE_RUNS_FORGE_ON)
+    {
+        borrowed.push(NEOFORGE_RUNS_FORGE);
+    }
+    let all = installed
+        .iter()
+        .copied()
+        .chain(borrowed.iter().map(|pair| pair.borrowed))
+        .collect();
+    RunnableLoaders { all, borrowed }
+}
+
+/// `other` 是不是 `own_build` 在同一发布里给被借那一家传的构建（Quilt 构建的 Fabric 构建、NeoForge 构建的
+/// Forge 构建）。
+pub(crate) fn is_borrowed_twin(other: &ModVersionInfo, own_build: &ModVersionInfo) -> bool {
+    [QUILT_RUNS_FABRIC, NEOFORGE_RUNS_FORGE]
+        .into_iter()
+        .any(|pair| pair.is_twin(other, own_build))
+}
+
+/// 一份构建所属发布的时间，见 [`release_times`]。
+struct ReleaseTime<'v> {
+    /// 这个发布最早传上来的时间；构建自己与孪生都没有发布时间时为空串。
+    published: &'v str,
+    /// 这份是给被借那一家传的、列表里有它同一发布的自家构建。
+    borrowed_twin: bool,
+}
+
+/// 列表里每份构建所属发布的时间，与 `versions` 同序，按 `pairs` 这几对借用关系配孪生。
+///
+/// 平台只给每份构建的发布时间，没有可比的版本号。作者先发了新版、回头给旧发布补传另一家的构建时，补传那份的
+/// 时间说的不是它的发布有多新：按它比，补传的旧发布会排到更新的发布前面，更新检查把它报成更新（实为降级），
+/// 挑版本时更新的发布被挤下去。所以一个发布的时间取它最早传上来的那份：构建自己与它在列表里的孪生里最早的发布
+/// 时间，没有孪生的就是它自己的时间。没有发布时间的构建不参与取最早。
+///
+/// 孪生是一份被借构建与一份自家构建：各段相同、认得成同一发布（[`same_release`]），且两边在列表里都只有对方这一份
+/// 能配。版本号跨发布不变（每个发布都叫 `1.0-forge` / `1.0-neoforge`），或作者用同一个版本号重传了修正构建时，
+/// 一份构建能配上另一家的好几份，版本号认不出哪两份是同一发布；全配上的话各发布的时间都塌到最早那份上，彼此比
+/// 不出先后，真更新报不出来，所以这几份都不配，按各自的上传时间比。数的只是能配的：别的 MC 版本上的同号构建配
+/// 不上，不算在内，不分 MC 版本的落位矩阵与按 MC 版本筛过的更新检查才配得一样。[`BorrowedLoader::is_twin`] 只看
+/// 两份构建、看不到列表里还有几份能配，所以仍只按各段与 [`same_release`] 判。
+///
+/// 列表可能有几百项：每份构建的各段只切一次，按各段分组后只在组内配对。
+fn release_times<'v, V: Borrow<ModVersionInfo>>(
+    versions: &'v [V],
+    pairs: &[BorrowedLoader],
+) -> Vec<ReleaseTime<'v>> {
+    let mut times: Vec<ReleaseTime<'v>> = versions
+        .iter()
+        .map(|version| ReleaseTime {
+            published: version.borrow().date_published.as_str(),
+            borrowed_twin: false,
+        })
+        .collect();
+    for pair in pairs {
+        // 各段 -> (只标被借那一家的构建, 标着实例那一家的构建)，存下标。
+        let mut by_parts: HashMap<Vec<String>, (Vec<usize>, Vec<usize>)> = HashMap::new();
+        for (at, version) in versions.iter().enumerate() {
+            let version = version.borrow();
+            let Some(side) = pair.side(version) else {
+                continue;
+            };
+            let builds = by_parts.entry(pair.release_parts(version)).or_default();
+            match side {
+                Side::Borrowed => builds.0.push(at),
+                Side::Own => builds.1.push(at),
+            }
+        }
+        // 先数清每份构建能配上几份另一家的构建：不止一份的不配，见上。
+        let mut partners = vec![0_usize; versions.len()];
+        let mut links = Vec::new();
+        for (parts, (borrowed, own)) in &by_parts {
+            for &b in borrowed {
+                for &o in own {
+                    if same_release(parts, versions[b].borrow(), versions[o].borrow()) {
+                        partners[b] += 1;
+                        partners[o] += 1;
+                        links.push((b, o));
+                    }
+                }
+            }
+        }
+        for (b, o) in links {
+            if partners[b] != 1 || partners[o] != 1 {
+                continue;
+            }
+            let (other, own_build) = (versions[b].borrow(), versions[o].borrow());
+            times[b].borrowed_twin = true;
+            times[b].published = earliest(times[b].published, &own_build.date_published);
+            times[o].published = earliest(times[o].published, &other.date_published);
+        }
+    }
+    times
+}
+
+/// 两个发布时间里早的那个；空串不算一个时间。
+fn earliest<'v>(a: &'v str, b: &'v str) -> &'v str {
+    if b.is_empty() || (!a.is_empty() && a <= b) {
+        a
+    } else {
+        b
+    }
+}
+
+/// 列表里每份构建所属发布的时间（这个发布最早传上来的时间，口径见 [`release_times`]），与 `versions` 同序。
+///
+/// 两对借用关系都试，与 [`is_borrowed_twin`] 同一口径：给不知道实例借了哪家的调用方（更新检查在版本列表上挑更新）
+/// 用。没有孪生的构建就是它自己的发布时间。
+pub(crate) fn release_dates(versions: &[ModVersionInfo]) -> Vec<&str> {
+    release_times(versions, &[QUILT_RUNS_FABRIC, NEOFORGE_RUNS_FORGE])
+        .into_iter()
+        .map(|time| time.published)
         .collect()
 }
 
-/// `fabric` 是不是 `quilt` 这份构建在同一发布里的 Fabric 构建。
-pub(crate) fn is_fabric_twin(fabric: &ModVersionInfo, quilt: &ModVersionInfo) -> bool {
-    fabric.loaders.contains(&ModLoader::Fabric)
-        && !fabric.loaders.contains(&ModLoader::Quilt)
-        && quilt.loaders.contains(&ModLoader::Quilt)
-        && release_parts(fabric) == release_parts(quilt)
-}
-
-/// Quilt 实例上，把同一发布的 quilt 构建排到它的 fabric 构建前面；别的实例不动。`versions` 按发布时间倒序。
+/// 借着别家跑的实例上，按发布排好版本列表：发布的时间（这个发布最早传上来的时间，见 [`release_times`]）新的在前，
+/// 同一发布里给实例那一家传的构建排在被借那一家的构建前面，其余保持传入的先后；没借的实例不动。`versions` 按
+/// 发布时间倒序传入。
 ///
-/// 只在同一发布内换位，不是带 quilt 标的一律优先：不少 Mod 后来不再标 quilt，AppleSkin 的 quilt 标停在
-/// 2023 年的 2.5.0，一律优先就是把 Quilt 玩家钉在那个旧版上。
-pub(crate) fn prefer_quilt_builds<V: Borrow<ModVersionInfo>>(
+/// 补传的那份排回它的自家孪生后面，而不是把自家孪生提到补传那份的位置上：作者先发了新版、回头给旧发布补传
+/// 另一家的构建时，提上来的是旧发布，更新的发布反被挤到后面。
+///
+/// 只在同一发布内让自家构建优先，不是带实例那一家标的一律优先：不少 Mod 后来不再标 quilt，AppleSkin 的 quilt 标停在
+/// 2023 年的 2.5.0，一律优先就是把 Quilt 玩家钉在那个旧版上；1.20.1 上后来只标 forge 的 Mod 同理。
+pub(crate) fn prefer_own_builds<V: Borrow<ModVersionInfo>>(
     versions: &mut [V],
-    loaders: &[ModLoader],
+    borrowed: &[BorrowedLoader],
 ) {
-    if !loaders.contains(&ModLoader::Quilt) {
+    if borrowed.is_empty() {
         return;
     }
-    for at in 0..versions.len() {
-        let twin = versions[at + 1..]
-            .iter()
-            .position(|later| is_fabric_twin(versions[at].borrow(), later.borrow()));
-        if let Some(offset) = twin {
-            versions[at..=at + 1 + offset].rotate_right(1);
+    let times = release_times(versions, borrowed);
+    let mut order: Vec<usize> = (0..versions.len()).collect();
+    // 与 sort_by_published_desc 同一口径：没有时间的沉底。排序是稳定的：同一时间里除了被借那一家的孪生排到后面，
+    // 先后不变。
+    order.sort_by(|&a, &b| {
+        let (a, b) = (&times[a], &times[b]);
+        a.published
+            .is_empty()
+            .cmp(&b.published.is_empty())
+            .then_with(|| b.published.cmp(a.published))
+            .then_with(|| a.borrowed_twin.cmp(&b.borrowed_twin))
+    });
+    permute(versions, &order);
+}
+
+/// 按 `order` 重排：重排后第 k 位是原来的第 `order[k]` 项。逐个环交换，元素不必能克隆。
+fn permute<V>(items: &mut [V], order: &[usize]) {
+    let mut placed = vec![false; items.len()];
+    for start in 0..items.len() {
+        let mut at = start;
+        while !placed[at] {
+            placed[at] = true;
+            let from = order[at];
+            if from == start {
+                break;
+            }
+            items.swap(at, from);
+            at = from;
         }
     }
 }
@@ -199,7 +456,8 @@ pub(crate) fn prefer_quilt_builds<V: Borrow<ModVersionInfo>>(
 /// 纯函数：判定某个版本能否用于给定的实例事实。
 ///
 /// `instance_loaders` 取实例已装的加载器名（大小写不敏感，非 Mod 加载器如 OptiFine 会被忽略）。
-/// Quilt 实例同时接受 Fabric 的版本，放行范围见 [`runnable_loaders`]。
+/// Quilt 实例同时接受 Fabric 的版本，1.20.1 的 NeoForge 实例同时接受 Forge 的版本，放行范围见
+/// [`runnable_loaders`]。
 /// 判定顺序按「越确凿越先判」排：先看加载器（对不上一定装不了），再看 MC 版本，最后才把
 /// 元数据缺失归到 [`Compatibility::Unknown`]。
 /// `instance_mc_version` 传 `None` 表示「认不出这个实例基于哪个 MC 版本」。此时只判加载器，
@@ -224,7 +482,7 @@ pub fn classify(
                 reason: "该实例未安装 Mod 加载器".to_owned(),
             };
         }
-        let runnable = runnable_loaders(&instance_kinds);
+        let runnable = runnable_loaders(&instance_kinds, instance_mc_version).all;
         let intersects = version
             .loaders
             .iter()
@@ -330,7 +588,10 @@ fn pick_best(
         .filter_map(|name| parse_loader_name(name))
         .collect();
     let mut ordered: Vec<&ModVersionInfo> = versions.iter().collect();
-    prefer_quilt_builds(&mut ordered, &kinds);
+    prefer_own_builds(
+        &mut ordered,
+        &runnable_loaders(&kinds, instance_mc_version).borrowed,
+    );
 
     for version in ordered {
         match judge(
@@ -427,14 +688,15 @@ pub(crate) fn instance_loaders(version: &DiscoveredVersion) -> Vec<String> {
         .collect()
 }
 
-/// 实例能跑哪些加载器的 Mod，下推给平台过滤版本用（认不出的名字，即 OptiFine 这类非 Mod 加载器，已剔除）。
-pub(crate) fn instance_mod_loaders(version: &DiscoveredVersion) -> Vec<ModLoader> {
+/// 实例能跑哪些加载器的 Mod：`all` 下推给平台过滤版本用（认不出的名字，即 OptiFine 这类非 Mod 加载器，
+/// 已剔除），`borrowed` 给同一发布里挑哪份构建用。MC 版本与 [`classify`] 同一口径取自 [`instance_mc_version`]。
+pub(crate) fn instance_mod_loaders(version: &DiscoveredVersion) -> RunnableLoaders {
     let installed: Vec<ModLoader> = version
         .loaders
         .iter()
         .filter_map(|info| parse_loader_name(info.kind.as_str()))
         .collect();
-    runnable_loaders(&installed)
+    runnable_loaders(&installed, instance_mc_version(version).as_deref())
 }
 
 /// 按 MC 版本补拉 CurseForge 文件页时同时在途的请求数：实例用到的 MC 版本可能有十来种，
@@ -956,6 +1218,79 @@ mod tests {
         );
     }
 
+    /// 1.20.1 的 NeoForge 能跑 Forge Mod：平台上只标 forge 的版本不能因此判成不兼容，标 neoforge 的照常兼容。
+    #[test]
+    fn neoforge_1_20_1_instance_runs_forge_only_version() {
+        let forge_only = version(&[ModLoader::Forge], &["1.20.1"]);
+        assert_eq!(
+            classify(&forge_only, Some("1.20.1"), &names(&["neoforge"])),
+            Compatibility::Match
+        );
+        let neoforge = version(&[ModLoader::NeoForge], &["1.20.1"]);
+        assert_eq!(
+            classify(&neoforge, Some("1.20.1"), &names(&["neoforge"])),
+            Compatibility::Match
+        );
+    }
+
+    /// 放行只到 Forge：Fabric 的版本照旧不兼容，原因只说实例真正装的 NeoForge，不把借来的 Forge 也列进去。
+    #[test]
+    fn neoforge_1_20_1_instance_still_rejects_fabric_only_version() {
+        let v = version(&[ModLoader::Fabric], &["1.20.1"]);
+        assert_eq!(
+            classify(&v, Some("1.20.1"), &names(&["neoforge"])),
+            mismatch("需要 Fabric，该实例装的是 NeoForge")
+        );
+    }
+
+    /// 20.2 起 NeoForge 与 Forge 分道，之后的 NeoForge 不认 Forge 的 jar。
+    #[test]
+    fn later_neoforge_instances_still_reject_forge_only_versions() {
+        for mc in ["1.20.2", "1.20.4", "1.21.1"] {
+            let v = version(&[ModLoader::Forge], &[mc]);
+            assert_eq!(
+                classify(&v, Some(mc), &names(&["neoforge"])),
+                mismatch("需要 Forge，该实例装的是 NeoForge"),
+                "MC {mc}"
+            );
+        }
+    }
+
+    /// 认不出 MC 版本就不知道是不是 1.20.1，不放行 Forge 的版本。
+    #[test]
+    fn neoforge_instance_of_unknown_game_version_rejects_forge_only_version() {
+        let v = version(&[ModLoader::Forge], &["1.20.1"]);
+        assert_eq!(
+            classify(&v, None, &names(&["neoforge"])),
+            mismatch("需要 Forge，该实例装的是 NeoForge")
+        );
+    }
+
+    /// 同时装着 Forge 与 NeoForge 的实例照它自己装的判，不算借：两家的版本都兼容，Fabric 的照旧不兼容。
+    #[test]
+    fn forge_and_neoforge_instance_is_judged_by_what_it_has() {
+        let both = names(&["forge", "neoforge"]);
+        for loader in [ModLoader::Forge, ModLoader::NeoForge] {
+            let v = version(&[loader], &["1.20.1"]);
+            assert_eq!(classify(&v, Some("1.20.1"), &both), Compatibility::Match);
+        }
+        assert_eq!(
+            classify(
+                &version(&[ModLoader::Fabric], &["1.20.1"]),
+                Some("1.20.1"),
+                &both
+            ),
+            mismatch("需要 Fabric，该实例装的是 Forge/NeoForge")
+        );
+        assert_eq!(
+            runnable_loaders(&[ModLoader::Forge, ModLoader::NeoForge], Some("1.20.1")),
+            RunnableLoaders {
+                all: vec![ModLoader::Forge, ModLoader::NeoForge],
+                borrowed: Vec::new(),
+            }
+        );
+    }
+
     #[test]
     fn vanilla_instance_rejects_loader_requiring_version() {
         let v = version(&[ModLoader::Forge], &["1.20.1"]);
@@ -1219,7 +1554,7 @@ mod tests {
     }
 
     /// 同一发布分加载器各传一份时 Quilt 实例拿 quilt 那份，哪怕 fabric 那份传得晚。版本号的写法都取自
-    /// 平台上的真实工程。
+    /// 平台上的真实工程。更旧的发布不受影响。
     #[test]
     fn quilt_instance_takes_the_quilt_build_of_the_same_release() {
         use ModLoader::{Fabric, Quilt};
@@ -1232,11 +1567,15 @@ mod tests {
             ("6.3.29+1.19.2+fabric", "6.3.29+1.19.2+quilt"),
             ("1.1.0+1.20.1", "1.1.0+1.20.1-quilt"),
             ("7.5.3+1.20.1-Fabric", "7.5.3+1.20.1-Quilt"),
+            // CurseForge 的版本号是文件名，字样在末尾时连着扩展名。
+            ("examplemod-2.1.0-fabric.jar", "examplemod-2.1.0-quilt.jar"),
+            ("examplemod-2.1.0.jar", "examplemod-2.1.0-quilt.jar"),
+            ("ExampleMod-2.1.0-Fabric.JAR", "ExampleMod-2.1.0-Quilt.JAR"),
         ] {
             let versions = vec![
                 release("fabric", fabric, 2026, &[Fabric], &["1.20.1"]),
-                release("patch", "0.9.0", 2025, &[Fabric], &["1.20.1"]),
-                release("quilt", quilt, 2024, &[Quilt], &["1.20.1"]),
+                release("quilt", quilt, 2025, &[Quilt], &["1.20.1"]),
+                release("older", "0.9.0", 2024, &[Fabric], &["1.20.1"]),
             ];
             assert_eq!(
                 best_for(&versions, "1.20.1", "quilt").as_deref(),
@@ -1296,6 +1635,447 @@ mod tests {
             best_for(&versions, "1.20.2", "quilt").as_deref(),
             Some("fabric")
         );
+    }
+
+    /// 1.20.1 的 NeoForge 实例上，同一发布分 forge、neoforge 各传一份时拿 neoforge 那份，哪怕 forge 那份传得晚。
+    #[test]
+    fn neoforge_1_20_1_instance_takes_the_neoforge_build_of_the_same_release() {
+        use ModLoader::{Forge, NeoForge};
+        for (forge, neoforge) in [
+            ("1.4.0-forge", "1.4.0-neoforge"),
+            ("forge-1.20.1-2.1.0", "neoforge-1.20.1-2.1.0"),
+            ("2.1.0+1.20.1", "2.1.0+1.20.1-neoforge"),
+            ("1.20.1-Forge-3.2.0", "1.20.1-NeoForge-3.2.0"),
+            (
+                "jei-1.20.1-forge-15.2.0.27.jar",
+                "jei-1.20.1-neoforge-15.2.0.27.jar",
+            ),
+            (
+                "examplemod-2.1.0-forge.jar",
+                "examplemod-2.1.0-neoforge.jar",
+            ),
+            (
+                "ExampleMod-2.1.0-Forge.JAR",
+                "ExampleMod-2.1.0-NeoForge.jar",
+            ),
+        ] {
+            let versions = vec![
+                release("forge", forge, 2026, &[Forge], &["1.20.1"]),
+                release("neoforge", neoforge, 2025, &[NeoForge], &["1.20.1"]),
+                release("older", "0.9.0", 2024, &[Forge], &["1.20.1"]),
+            ];
+            assert_eq!(
+                best_for(&versions, "1.20.1", "neoforge").as_deref(),
+                Some("neoforge"),
+                "{forge} 与 {neoforge} 是同一发布"
+            );
+        }
+    }
+
+    /// 偏好只在同一发布内：更新的 forge 构建不让位给旧发布的 neoforge 构建，只有 forge 构建时就用它。
+    #[test]
+    fn neoforge_1_20_1_instance_keeps_the_newest_release_and_falls_back_to_forge_builds() {
+        use ModLoader::{Forge, NeoForge};
+        let versions = vec![
+            release("forge", "2.0.1-forge", 2026, &[Forge], &["1.20.1"]),
+            release("neoforge", "2.0.0-neoforge", 2025, &[NeoForge], &["1.20.1"]),
+        ];
+        assert_eq!(
+            best_for(&versions, "1.20.1", "neoforge").as_deref(),
+            Some("forge")
+        );
+        let forge_only = vec![
+            release("newer", "2.0.1-forge", 2026, &[Forge], &["1.20.1"]),
+            release("older", "2.0.0-forge", 2025, &[Forge], &["1.20.1"]),
+        ];
+        assert_eq!(
+            best_for(&forge_only, "1.20.1", "neoforge").as_deref(),
+            Some("newer")
+        );
+    }
+
+    /// 同时装着 Forge 与 NeoForge 的实例不算借 Forge，不换位：照旧取最新的那份。
+    #[test]
+    fn neoforge_preference_leaves_forge_and_neoforge_instances_alone() {
+        use ModLoader::{Forge, NeoForge};
+        let versions = vec![
+            release("forge", "1.4.0-forge", 2026, &[Forge], &["1.20.1"]),
+            release("neoforge", "1.4.0-neoforge", 2025, &[NeoForge], &["1.20.1"]),
+        ];
+        let (_, best) = pick_best(
+            ResourceType::Mod,
+            &versions,
+            Some("1.20.1"),
+            &names(&["forge", "neoforge"]),
+        );
+        assert_eq!(best.unwrap().version_id, "forge");
+    }
+
+    /// 指定发布时间的 [`release`]，标的 MC 版本是 1.20.1。
+    fn uploaded(id: &str, date: &str, loaders: &[ModLoader]) -> ModVersionInfo {
+        ModVersionInfo {
+            date_published: date.to_owned(),
+            ..release(id, id, 2026, loaders, &["1.20.1"])
+        }
+    }
+
+    fn ids(versions: &[&ModVersionInfo]) -> Vec<String> {
+        versions.iter().map(|v| v.version_id.clone()).collect()
+    }
+
+    /// 作者先发了新版、回头给旧发布补传被借那一家的构建：补传那份排回它的自家构建后面，不把旧发布的自家构建提到
+    /// 更新的发布前面，挑中的是更新的发布。
+    #[test]
+    fn a_late_upload_for_an_older_release_does_not_outrank_a_newer_release() {
+        use ModLoader::{Fabric, Forge, NeoForge, Quilt};
+        for (borrowed, own, instance) in [(Forge, NeoForge, "neoforge"), (Fabric, Quilt, "quilt")] {
+            let (b, o) = (borrowed.modrinth_facet(), own.modrinth_facet());
+            let late = format!("1.5.0-{b}");
+            let newer = format!("1.6.0-{o}");
+            let older = format!("1.5.0-{o}");
+            let versions = vec![
+                uploaded(&late, "2026-04-01T00:00:00Z", &[borrowed]),
+                uploaded(&newer, "2026-03-01T00:00:00Z", &[own]),
+                uploaded(&older, "2026-02-01T00:00:00Z", &[own]),
+            ];
+            assert_eq!(best_for(&versions, "1.20.1", instance), Some(newer.clone()));
+
+            let mut ordered: Vec<&ModVersionInfo> = versions.iter().collect();
+            prefer_own_builds(
+                &mut ordered,
+                &runnable_loaders(&[own], Some("1.20.1")).borrowed,
+            );
+            assert_eq!(ids(&ordered), [newer, older, late]);
+        }
+    }
+
+    /// 没有孪生的构建保持传入的先后；同一发布的两份构建排在一起，按最早传上来的那份定位置。
+    #[test]
+    fn prefer_own_builds_keeps_unrelated_builds_in_place() {
+        use ModLoader::{Forge, NeoForge};
+        let versions = [
+            uploaded("2.0.0-forge", "2026-05-01T00:00:00Z", &[Forge]),
+            uploaded("1.4.0-forge", "2026-04-01T00:00:00Z", &[Forge]),
+            uploaded("1.9.0-neoforge", "2026-03-01T00:00:00Z", &[NeoForge]),
+            uploaded("1.8.0-forge", "2026-02-01T00:00:00Z", &[Forge]),
+            uploaded("1.4.0-neoforge", "2026-01-01T00:00:00Z", &[NeoForge]),
+            uploaded("undated-forge", "", &[Forge]),
+        ];
+        let mut ordered: Vec<&ModVersionInfo> = versions.iter().collect();
+        prefer_own_builds(
+            &mut ordered,
+            &runnable_loaders(&[NeoForge], Some("1.20.1")).borrowed,
+        );
+        assert_eq!(
+            ids(&ordered),
+            [
+                "2.0.0-forge",
+                "1.9.0-neoforge",
+                "1.8.0-forge",
+                "1.4.0-neoforge",
+                "1.4.0-forge",
+                "undated-forge",
+            ]
+        );
+
+        // 没借的实例不动。
+        let mut untouched: Vec<&ModVersionInfo> = versions.iter().collect();
+        prefer_own_builds(
+            &mut untouched,
+            &runnable_loaders(&[Forge, NeoForge], Some("1.20.1")).borrowed,
+        );
+        assert_eq!(ids(&untouched), ids(&versions.iter().collect::<Vec<_>>()));
+    }
+
+    /// 认同一发布要去掉字样后各段相同，且其中有一段像 Mod 自己的版本号：只剩 MC 版本、或什么都不剩的不算，
+    /// 那是每个发布都一样的几段。
+    #[test]
+    fn twins_need_a_mod_version_besides_the_game_version() {
+        use ModLoader::{Fabric, Forge, NeoForge, Quilt};
+        let build = |loader: ModLoader, number: &str, mc: &[&str]| ModVersionInfo {
+            version_number: number.to_owned(),
+            ..version(&[loader], mc)
+        };
+        let mc = ["1.20.1"];
+        for (borrowed, own, twin) in [
+            ((Fabric, "1.4.0-fabric"), (Quilt, "1.4.0-quilt"), true),
+            ((Fabric, "fabric-1.4.0"), (Quilt, "quilt-1.4.0"), true),
+            ((Fabric, "1.4.0"), (Quilt, "1.4.0+quilt"), true),
+            ((Fabric, "1.16.1_fabric"), (Quilt, "1.16.1_quilt"), true),
+            ((Forge, "1.4.0-forge"), (NeoForge, "1.4.0-neoforge"), true),
+            ((Forge, "v1.4.0-forge"), (NeoForge, "v1.4.0-neoforge"), true),
+            (
+                (Forge, "examplemod-2.1.0-forge.jar"),
+                (NeoForge, "examplemod-2.1.0-neoforge.jar"),
+                true,
+            ),
+            (
+                (Forge, "examplemod-1.20.1-2.1.0-forge.jar"),
+                (NeoForge, "examplemod-1.20.1-2.1.0-neoforge.jar"),
+                true,
+            ),
+            (
+                (Forge, "examplemod-1.20.1-forge.jar"),
+                (NeoForge, "examplemod-1.20.1-neoforge.jar"),
+                false,
+            ),
+            (
+                (Fabric, "examplemod-1.20.1-fabric.jar"),
+                (Quilt, "examplemod-1.20.1-quilt.jar"),
+                false,
+            ),
+            (
+                (Forge, "examplemod-1.20-forge.jar"),
+                (NeoForge, "examplemod-1.20-neoforge.jar"),
+                false,
+            ),
+            (
+                (Forge, "examplemod-1.20.x-forge.jar"),
+                (NeoForge, "examplemod-1.20.X-neoforge.jar"),
+                false,
+            ),
+            (
+                (Forge, "examplemod-mc1.20.1-forge.jar"),
+                (NeoForge, "examplemod-mc1.20.1-neoforge.jar"),
+                false,
+            ),
+            (
+                (Forge, "examplemod-forge.jar"),
+                (NeoForge, "examplemod-neoforge.jar"),
+                false,
+            ),
+            (
+                (Forge, "examplemod-7-forge.jar"),
+                (NeoForge, "examplemod-7-neoforge.jar"),
+                false,
+            ),
+            ((Forge, "1.4.0-forge"), (NeoForge, "1.5.0-neoforge"), false),
+        ] {
+            let (other, own_build) = (build(borrowed.0, borrowed.1, &mc), build(own.0, own.1, &mc));
+            assert_eq!(
+                is_borrowed_twin(&other, &own_build),
+                twin,
+                "{} 与 {}",
+                borrowed.1,
+                own.1
+            );
+            assert!(
+                !is_borrowed_twin(&own_build, &other),
+                "{} 不是给被借那一家传的",
+                own.1
+            );
+        }
+
+        // 只有其中一份声明了的 MC 版本同样不算 Mod 版本号；两份都没声明时它就是 Mod 版本号。
+        let wider = |loader: ModLoader, number: &str| build(loader, number, &["1.20.1", "1.20.2"]);
+        let fabric = build(Fabric, "1.20.2-fabric", &mc);
+        let quilt = build(Quilt, "1.20.2-quilt", &mc);
+        assert!(!is_borrowed_twin(&wider(Fabric, "1.20.2-fabric"), &quilt));
+        assert!(!is_borrowed_twin(&fabric, &wider(Quilt, "1.20.2-quilt")));
+        assert!(is_borrowed_twin(&fabric, &quilt));
+    }
+
+    /// 版本号与 MC 版本都由调用方给的 [`uploaded`]：同一版本号的几份构建靠 `id` 区分。
+    fn uploaded_for(
+        id: &str,
+        number: &str,
+        date: &str,
+        loaders: &[ModLoader],
+        mc: &[&str],
+    ) -> ModVersionInfo {
+        ModVersionInfo {
+            version_number: number.to_owned(),
+            game_versions: mc.iter().map(|v| (*v).to_owned()).collect(),
+            ..uploaded(id, date, loaders)
+        }
+    }
+
+    /// 版本号不带 MC 版本的工程：只支持 1.21.1 的 2.0.0 自家构建与回移到 1.20.1 的 2.0.0 被借构建跑不到同一个 MC
+    /// 版本上，不算同一发布。回移那份照它自己的上传时间排在 1.9.1 前面，1.20.1 的实例挑中它。
+    #[test]
+    fn a_same_numbered_build_for_another_game_version_is_not_a_twin() {
+        use ModLoader::{Fabric, Forge, NeoForge, Quilt};
+        for (borrowed, own, instance) in [(Forge, NeoForge, "neoforge"), (Fabric, Quilt, "quilt")] {
+            let (b, o) = (borrowed.modrinth_facet(), own.modrinth_facet());
+            let build = |number: String, date: &str, loader: ModLoader, mc: &str| {
+                uploaded_for(&number, &number, date, &[loader], &[mc])
+            };
+            let versions = vec![
+                build(
+                    format!("2.0.0-{b}"),
+                    "2026-03-01T00:00:00Z",
+                    borrowed,
+                    "1.20.1",
+                ),
+                build(
+                    format!("1.9.1-{b}"),
+                    "2026-02-01T00:00:00Z",
+                    borrowed,
+                    "1.20.1",
+                ),
+                build(format!("2.0.0-{o}"), "2026-01-15T00:00:00Z", own, "1.21.1"),
+            ];
+            assert_eq!(
+                best_for(&versions, "1.20.1", instance),
+                Some(format!("2.0.0-{b}"))
+            );
+            assert!(!is_borrowed_twin(&versions[0], &versions[2]));
+            assert_eq!(
+                release_dates(&versions),
+                [
+                    "2026-03-01T00:00:00Z",
+                    "2026-02-01T00:00:00Z",
+                    "2026-01-15T00:00:00Z"
+                ]
+            );
+        }
+    }
+
+    /// 两份构建声明的 MC 版本有交集、或有一份没声明时照旧是同一发布：补传那份取它自家构建的时间。
+    #[test]
+    fn twins_sharing_a_game_version_or_missing_one_still_pair() {
+        use ModLoader::{Fabric, Forge, NeoForge, Quilt};
+        let none: &[&str] = &[];
+        for (borrowed, own) in [(Forge, NeoForge), (Fabric, Quilt)] {
+            let (b, o) = (borrowed.modrinth_facet(), own.modrinth_facet());
+            for (borrowed_mc, own_mc) in [
+                (&["1.20.1", "1.20.2"][..], &["1.20.1"][..]),
+                (&["1.20.1"][..], &["1.19.4", "1.20.1"][..]),
+                (none, &["1.20.1"][..]),
+                (&["1.20.1"][..], none),
+            ] {
+                let late = uploaded_for(
+                    "late",
+                    &format!("1.5.0-{b}"),
+                    "2026-04-01T00:00:00Z",
+                    &[borrowed],
+                    borrowed_mc,
+                );
+                let own_build = uploaded_for(
+                    "own",
+                    &format!("1.5.0-{o}"),
+                    "2026-02-01T00:00:00Z",
+                    &[own],
+                    own_mc,
+                );
+                assert!(
+                    is_borrowed_twin(&late, &own_build),
+                    "{borrowed_mc:?} 与 {own_mc:?}"
+                );
+                assert_eq!(
+                    release_dates(&[late, own_build]),
+                    ["2026-02-01T00:00:00Z"; 2],
+                    "{borrowed_mc:?} 与 {own_mc:?}"
+                );
+            }
+        }
+    }
+
+    /// 每个发布都叫 1.0 时版本号认不出哪两份是同一发布，六份构建各按自己的上传时间算。全配上的话三个发布的时间都
+    /// 塌到最早那份上，装着 2 月那份自家构建时，3 月的新发布比不出更新。
+    #[test]
+    fn builds_sharing_one_number_across_releases_keep_their_own_times() {
+        use ModLoader::{Fabric, Forge, NeoForge, Quilt};
+        let dates = [
+            "2026-03-01T00:01:00Z",
+            "2026-03-01T00:00:00Z",
+            "2026-02-01T00:01:00Z",
+            "2026-02-01T00:00:00Z",
+            "2026-01-01T00:01:00Z",
+            "2026-01-01T00:00:00Z",
+        ];
+        for (borrowed, own) in [(Forge, NeoForge), (Fabric, Quilt)] {
+            let versions: Vec<ModVersionInfo> = dates
+                .iter()
+                .enumerate()
+                .map(|(at, date)| {
+                    let loader = if at % 2 == 0 { borrowed } else { own };
+                    let number = format!("1.0-{}", loader.modrinth_facet());
+                    uploaded_for(&format!("r{at}"), &number, date, &[loader], &["1.20.1"])
+                })
+                .collect();
+            assert_eq!(release_dates(&versions), dates);
+        }
+    }
+
+    /// 作者用同一个版本号重传了修正构建：被借那份能配上两份自家构建，认不出哪份与它同一发布，三份各按自己的上传时间
+    /// 算，重传的那份比先传的新。只有一对一时照旧取最早的那份。
+    #[test]
+    fn a_reuploaded_build_keeps_its_own_time() {
+        use ModLoader::{Fabric, Forge, NeoForge, Quilt};
+        for (borrowed, own) in [(Forge, NeoForge), (Fabric, Quilt)] {
+            let (b, o) = (borrowed.modrinth_facet(), own.modrinth_facet());
+            let build = |id: &str, number: String, date: &str, loader: ModLoader| {
+                uploaded_for(id, &number, date, &[loader], &["1.20.1"])
+            };
+            let reupload = build(
+                "reupload",
+                format!("2.1.0-{o}"),
+                "2026-01-10T00:00:00Z",
+                own,
+            );
+            let first = build("first", format!("2.1.0-{o}"), "2026-01-01T00:01:00Z", own);
+            let other = build(
+                "other",
+                format!("2.1.0-{b}"),
+                "2026-01-01T00:00:00Z",
+                borrowed,
+            );
+            assert_eq!(
+                release_dates(&[reupload, first.clone(), other.clone()]),
+                [
+                    "2026-01-10T00:00:00Z",
+                    "2026-01-01T00:01:00Z",
+                    "2026-01-01T00:00:00Z"
+                ]
+            );
+            assert_eq!(release_dates(&[first, other]), ["2026-01-01T00:00:00Z"; 2]);
+        }
+    }
+
+    /// 同号的自家构建分属不同 MC 版本时，数的只是能配的：被借构建只能与同在 1.20.1 上的那份配，照旧是同一发布，
+    /// 与按 1.20.1 筛过的列表配得一样，1.20.1 的实例拿自家那份。
+    #[test]
+    fn a_same_numbered_build_for_another_game_version_does_not_block_a_twin() {
+        use ModLoader::{Fabric, Forge, NeoForge, Quilt};
+        for (borrowed, own, instance) in [(Forge, NeoForge, "neoforge"), (Fabric, Quilt, "quilt")] {
+            let (b, o) = (borrowed.modrinth_facet(), own.modrinth_facet());
+            let late = uploaded_for(
+                "late",
+                &format!("2.0.0-{b}"),
+                "2026-03-01T00:00:00Z",
+                &[borrowed],
+                &["1.20.1"],
+            );
+            let own_build = uploaded_for(
+                "own",
+                &format!("2.0.0-{o}"),
+                "2026-02-01T00:00:00Z",
+                &[own],
+                &["1.20.1"],
+            );
+            let newer_game = uploaded_for(
+                "newer-game",
+                &format!("2.0.0-{o}"),
+                "2026-01-15T00:00:00Z",
+                &[own],
+                &["1.21.1"],
+            );
+            let all = [late.clone(), own_build.clone(), newer_game];
+            assert_eq!(
+                release_dates(&all),
+                [
+                    "2026-02-01T00:00:00Z",
+                    "2026-02-01T00:00:00Z",
+                    "2026-01-15T00:00:00Z"
+                ]
+            );
+            assert_eq!(
+                release_dates(&[late, own_build]),
+                ["2026-02-01T00:00:00Z"; 2]
+            );
+            assert_eq!(best_for(&all, "1.20.1", instance).as_deref(), Some("own"));
+        }
     }
 
     /// 工程压根没有这个 MC 版本的文件时，说「需要 NeoForge」等于让玩家去换加载器，换了也没得装。
@@ -1599,7 +2379,7 @@ mod tests {
         // 探测顺序固定为 Forge 先于 OptiFine；非 Mod 加载器也如实列出，取舍交给 classify。
         assert_eq!(instance_loaders(&v), names(&["forge", "optifine"]));
         // Mod 加载器视图剔除 OptiFine。
-        assert_eq!(instance_mod_loaders(&v), vec![ModLoader::Forge]);
+        assert_eq!(instance_mod_loaders(&v).all, vec![ModLoader::Forge]);
 
         let vanilla = discovered("1.21", r#"{"id":"1.21","type":"release"}"#);
         assert!(instance_loaders(&vanilla).is_empty());
@@ -1614,10 +2394,77 @@ mod tests {
                 "libraries":[{"name":"org.quiltmc:quilt-loader:0.26.0"}]}"#,
         );
         assert_eq!(
-            instance_mod_loaders(&v),
+            instance_mod_loaders(&v).all,
             vec![ModLoader::Quilt, ModLoader::Fabric]
         );
         assert_eq!(instance_loaders(&v), names(&["quilt"]));
+    }
+
+    /// 1.20.1 的 NeoForge 47.1.106 安装器实际写出的版本 JSON：没有 `net.neoforged:forge` 坐标，也不写
+    /// `--fml.forgeGroup`，库清单里是 NeoForge 自己的 FML。
+    const NEOFORGE_1_20_1_JSON: &str = r#"{"id":"我的整合包",
+        "mainClass":"cpw.mods.bootstraplauncher.BootstrapLauncher",
+        "arguments":{"game":["--launchTarget","forgeclient","--fml.forgeVersion","47.1.106",
+                             "--fml.fmlVersion","47.2.2","--fml.mcVersion","1.20.1",
+                             "--fml.mcpVersion","20230612.114412"],"jvm":[]},
+        "libraries":[{"name":"net.neoforged.fancymodloader:loader:47.2.2"},
+                     {"name":"net.neoforged.fancymodloader:earlydisplay:47.2.2"},
+                     {"name":"net.minecraftforge:accesstransformers:8.0.4"},
+                     {"name":"net.minecraftforge:JarJarSelector:0.3.19"}]}"#;
+
+    /// 下推过滤要带上 Forge、排在 NeoForge 后面，否则平台先把只标 forge 的版本筛掉；实例事实仍只有 neoforge。
+    /// 落位矩阵取的是同一份实例事实，只标 forge 的版本在这里判兼容，只标 fabric 的照旧不兼容。
+    #[test]
+    fn neoforge_1_20_1_instance_pushes_forge_down_after_neoforge() {
+        let v = discovered("我的整合包", NEOFORGE_1_20_1_JSON);
+        let mc = instance_mc_version(&v);
+        assert_eq!(mc.as_deref(), Some("1.20.1"));
+        let loaders = instance_loaders(&v);
+        assert_eq!(loaders, names(&["neoforge"]));
+        assert_eq!(
+            instance_mod_loaders(&v).all,
+            vec![ModLoader::NeoForge, ModLoader::Forge]
+        );
+
+        let versions = vec![
+            dated("fabric", 2026, &[ModLoader::Fabric], &["1.20.1"]),
+            dated("forge", 2025, &[ModLoader::Forge], &["1.20.1"]),
+        ];
+        let (compat, best) = pick_best(ResourceType::Mod, &versions, mc.as_deref(), &loaders);
+        assert_eq!(compat, Compatibility::Match);
+        assert_eq!(best.unwrap().version_id, "forge");
+        let (compat, best) = pick_best(ResourceType::Mod, &versions[..1], mc.as_deref(), &loaders);
+        assert_eq!(compat, mismatch("需要 Fabric，该实例装的是 NeoForge"));
+        assert!(best.is_none());
+    }
+
+    /// 20.2 以后的 NeoForge、认不出 MC 版本的 NeoForge 都只下推 neoforge。
+    #[test]
+    fn other_neoforge_instances_push_down_only_neoforge() {
+        let later = discovered(
+            "nf-21.1.265",
+            r#"{"id":"nf-21.1.265","mainClass":"cpw.mods.bootstraplauncher.BootstrapLauncher",
+                "arguments":{"game":["--fml.neoForgeVersion","21.1.265","--fml.mcVersion","1.21.1",
+                                     "--launchTarget","forgeclient"],"jvm":[]},
+                "libraries":[{"name":"net.neoforged.fancymodloader:loader:4.0.45"},
+                             {"name":"net.neoforged:bus:8.0.5"},
+                             {"name":"net.minecraftforge:srgutils:0.4.15"}]}"#,
+        );
+        assert_eq!(instance_mc_version(&later).as_deref(), Some("1.21.1"));
+        assert_eq!(instance_mod_loaders(&later).all, vec![ModLoader::NeoForge]);
+
+        let unknown = discovered(
+            "nf",
+            &NEOFORGE_1_20_1_JSON
+                .replace(r#""--fml.mcVersion","1.20.1","#, "")
+                .replace("我的整合包", "nf"),
+        );
+        assert_eq!(instance_mc_version(&unknown), None);
+        assert_eq!(instance_loaders(&unknown), names(&["neoforge"]));
+        assert_eq!(
+            instance_mod_loaders(&unknown).all,
+            vec![ModLoader::NeoForge]
+        );
     }
 
     // ---- 实例匹配矩阵（端到端，平台走本地 mock）----

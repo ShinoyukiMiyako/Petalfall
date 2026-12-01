@@ -1,4 +1,4 @@
-// 假后端的「移到另一个游戏目录」：预检的数字与拦截项、执行的步骤事件与提交后的盘面。全部落在内存里的假磁盘上，不碰真实目录。
+// 假后端的「移到其他游戏目录」：预检的数字与拦截项、执行的步骤事件与提交后的盘面。全部落在内存里的假磁盘上，不碰真实目录。
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addGameDirectory, getConfig, listGameDirectories } from "../config";
 import { IpcError } from "../errors";
@@ -6,7 +6,7 @@ import { getSidebarPins, listInstances, moveBlockerOf, moveInstance, parseMoveBl
 import { cancelTask, CORE_EVENT } from "../tasks";
 import { resetMocks } from ".";
 import { clearMockEventListeners, subscribeMockEvent } from "./events";
-import { addMockInstance, failNextMockBackupsMove, failNextMockMoveConfig, MOCK_INSTALL_STEPS, MOCK_STEP_MS, setMockGameDirDataProblem } from "./handlers/instances";
+import { addMockInstance, failNextMockBackupsMove, failNextMockMoveBaseRecord, failNextMockMoveConfig, MOCK_INSTALL_STEPS, MOCK_STEP_MS, setMockGameDirDataProblem } from "./handlers/instances";
 import { failNextMockPlayRecords } from "./handlers/launch";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -161,6 +161,17 @@ describe("拦截项的形状", () => {
     expect(() => parseMoveBlocker({ kind: "insufficient_space", needed: -1, available: 3 }, "x")).toThrow("x.needed 应是非负整数");
   });
 
+  it("基底冲突逐个读回挡路的目录；较早任务日志里没有 conflicts 的照样读回；字段不对都抛错", () => {
+    const conflict = { id: "1.21", path: "D:\\新家\\.minecraft\\versions\\1.21", reason: "missing_json", listed: false, dependents: ["老存档"] };
+    expect(parseMoveBlocker({ kind: "base_conflict", bases: ["1.21"], conflicts: [conflict] }, "x")).toEqual({ kind: "base_conflict", bases: ["1.21"], conflicts: [conflict] });
+    expect(parseMoveBlocker({ kind: "base_conflict", bases: ["1.21"] }, "x")).toEqual({ kind: "base_conflict", bases: ["1.21"] });
+    expect(() => parseMoveBlocker({ kind: "base_conflict", bases: ["1.21"], conflicts: conflict }, "x")).toThrow("x.conflicts 应是数组");
+    expect(() => parseMoveBlocker({ kind: "base_conflict", bases: ["1.21"], conflicts: [{ ...conflict, reason: "gone" }] }, "x")).toThrow("x.conflicts[0].reason 不认识");
+    expect(() => parseMoveBlocker({ kind: "base_conflict", bases: ["1.21"], conflicts: [{ ...conflict, listed: "no" }] }, "x")).toThrow("x.conflicts[0].listed 应是布尔值");
+    expect(() => parseMoveBlocker({ kind: "base_conflict", bases: ["1.21"], conflicts: [{ ...conflict, path: null }] }, "x")).toThrow("x.conflicts[0].path 应是字符串");
+    expect(() => parseMoveBlocker({ kind: "base_conflict", bases: ["1.21"], conflicts: [{ ...conflict, dependents: "老存档" }] }, "x")).toThrow("x.conflicts[0].dependents 应是字符串数组");
+  });
+
   it("目标游戏目录的数据格式两种：字段原样读回，版本与通道可以同为 null；字段缺失、类型不对或通道不认识都抛错", () => {
     const tooNew = { kind: "data_too_new", path: HMCL, found: 2, supported: 1, written_by: "1.1.0-dev.57", written_by_channel: "dev" };
     expect(parseMoveBlocker(tooNew, "x")).toEqual(tooNew);
@@ -289,6 +300,27 @@ describe("执行", () => {
       { kind: "play_records", reason: "记录文件被占用" },
       { kind: "world_backups", reason: "拒绝访问。 (os error 5)" },
     ]);
+  });
+
+  it("目标的依赖版本记录没改上：照成功返回，follow_ups 带一项 base_record，实例照样移走；开关只管一次", async () => {
+    vi.useFakeTimers();
+    failNextMockMoveBaseRecord("另一个程序正在使用此文件，进程无法访问。 (os error 32)");
+    const target = "D:\\新家\\.minecraft";
+    const first = moveInstance("t-base", "1.21", SOURCE, target);
+    await vi.advanceTimersByTimeAsync(PHASE_MS + 2 * MOCK_STEP_MS);
+    expect(await first).toEqual({
+      id: "1.21",
+      source: SOURCE,
+      target,
+      target_name: "新家",
+      registered: true,
+      follow_ups: [{ kind: "base_record", reason: "另一个程序正在使用此文件，进程无法访问。 (os error 32)" }],
+    });
+    expect((await listInstances()).map((i) => i.id)).not.toContain("1.21");
+
+    const second = moveInstance("t-base-2", "1.21.1", SOURCE, target);
+    await vi.advanceTimersByTimeAsync(PHASE_MS + 2 * MOCK_STEP_MS);
+    expect(await second).toMatchObject({ follow_ups: [] });
   });
 
   it("配置没存上：照成功返回，follow_ups 多一项 config；新目标没记进游戏目录列表，开关只管一次", async () => {

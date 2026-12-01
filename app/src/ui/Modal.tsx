@@ -6,6 +6,9 @@
 // - 退场一开始（open 变 false，或父级 AnimatePresence 开始退场）整层带 inert，焦点当场归还：退场中的面板画的是关上
 //   那一刻的样子，处理函数也停在那一刻，按钮还接得住回车、空格或点击的话，没有自带判断的动作（复制并打开网页）会再跑一次。
 //   归还没有着落（打开前焦点在 body 上）时由浏览器把焦点从 inert 子树挪回 body，读屏也不再读到它。
+//   焦点还到菜单触发器上时，退场期间那里的回车与空格不打开菜单（isModalExiting，见 MenuButton）：这一下多半是冲着弹窗按的
+//   第二下，打开的菜单会叠在淡出中的弹窗上。指针点击照常打开：整层 inert，点击本来就穿过退场中的面板落在下面的页面上，
+//   点的就是那个按钮。
 // - closeOnScrim（默认 true）：展示类点遮罩关闭；含输入的流程类传 false，点遮罩不关，Esc 与关闭按钮照常可关。
 //   遮罩点击只在指针按下与抬起都落在遮罩上时成立，在弹窗里拖选文字、松手落在遮罩上不会误关。
 // - dismissible=false 只用于误关会丢失不可恢复进度的流程：Esc 与点遮罩无效、不显示关闭按钮，底栏必须有显式的取消。
@@ -56,6 +59,14 @@ export const AUTOFOCUS_ATTR = "data-autofocus";
 
 /** 弹窗层的标记属性，叠放判定按它在浮层根里查找其他弹窗。 */
 const MODAL_LAYER_ATTR = "data-sk-modal-layer";
+
+/**
+ * 此刻有弹窗正在播退场。按 DOM 判定：退场一开始弹窗层就带上 data-exiting，播完才连层移除，与退场同起同止，
+ * 随父级退场的也算，不用另记状态。
+ */
+export function isModalExiting(): boolean {
+  return document.querySelector(`[${MODAL_LAYER_ATTR}][data-exiting]`) !== null;
+}
 
 /** 面板与它的直接子项共用的布局过渡：子项的位移与面板的形变同一条弹簧，才严丝合缝。 */
 const MORPH: Transition = { layout: springs.morph };

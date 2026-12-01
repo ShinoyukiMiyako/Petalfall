@@ -168,9 +168,9 @@ describe("resolveAccentFamily", () => {
     });
     const family = resolveAccentFamily(probe);
     expect(resolved).toEqual(
-      ["--sk-accent", "--sk-accent-2", "--sk-accent-strong", "--sk-accent-soft", "--sk-accent-soft-2", "--sk-accent-line", "--sk-heat-1", "--sk-heat-2", "--sk-heat-3", "--sk-heat-4"].map((t) => `var(${t})`),
+      ["--sk-accent", "--sk-accent-2", "--sk-accent-strong", "--sk-accent-soft", "--sk-accent-soft-2", "--sk-accent-line"].map((t) => `var(${t})`),
     );
-    expect(family.colors).toHaveLength(10);
+    expect(family.colors).toHaveLength(6);
     expect(family.ambienceImage).toBe(AMBIENCE);
     expect(probe.getAttribute("style")).toBe("");
 

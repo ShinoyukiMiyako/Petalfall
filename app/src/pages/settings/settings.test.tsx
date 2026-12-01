@@ -248,7 +248,7 @@ describe("设置页：骨架与分区导航", () => {
   it("分区导航每项写名称与一行说明，「常规」的说明涵盖启动后行为与语言", async () => {
     await mount();
     const items = all<HTMLButtonElement>('nav[aria-label="设置分区"] button').slice(0, 5);
-    expect(items.map((b) => b.textContent)).toEqual(["常规启动后行为、语言", "下载下载源与速度", "Java运行时与自动选择", "游戏内存、隔离与目录", "外观明暗、强调色、花瓣、动画"]);
+    expect(items.map((b) => b.textContent)).toEqual(["常规启动后行为、语言", "下载下载源、速度与代理", "Java运行时与自动选择", "游戏内存、隔离与目录", "外观明暗、强调色、花瓣、动画"]);
   });
 
   it("卡头下挂着让位列、行会变高变矮的卡片，外框下沿跟着让位走：常规「启动」、外观「背景与动效」、关于「更新」；别的卡片不开", async () => {
@@ -342,9 +342,9 @@ describe("设置页：骨架与分区导航", () => {
       );
     };
     expect(skeleton()?.hasAttribute("data-pending")).toBe(true);
+    // 启动与高级两张：可选的语言只有简体中文，「界面」卡不渲染，骨架也不画它
     expect(shape()).toEqual([
       { subtitle: true, rows: 2 },
-      { subtitle: false, rows: 1 },
       { subtitle: false, rows: 1 },
     ]);
     await act(async () => {
@@ -353,7 +353,7 @@ describe("设置页：骨架与分区导航", () => {
     expect(skeleton()?.hasAttribute("data-pending")).toBe(false);
 
     await click(navItem("关于"));
-    expect(shape()).toEqual(["plain", { subtitle: false, rows: 1 }, { subtitle: false, rows: 0 }, { subtitle: false, rows: 6 }, "plain"]);
+    expect(shape()).toEqual(["plain", { subtitle: false, rows: 1 }, { subtitle: false, rows: 0 }, { subtitle: false, rows: 8 }, "plain"]);
     // 换分区不让加载门从头计时：新面板里的骨架接着显着，不先隐身再等一个出现延迟
     expect([skeleton()?.hasAttribute("data-pending"), skeleton()?.style.opacity]).toEqual([false, "1"]);
     expect(text()).not.toContain("检查更新");
@@ -368,6 +368,8 @@ describe("设置页：骨架与分区导航", () => {
     });
     expect(text()).toContain("检查更新");
     expect(document.querySelector('[role="region"] [aria-busy="true"]')).toBeNull();
+    // 支持卡的骨架行数就是读到后真实的设置行数，换上内容时这张卡不变高变矮
+    expect(section("支持").querySelectorAll(':scope > [class*="row"]').length).toBe(8);
   });
 
   it("配置读不出来：内容列是错误卡，导航照常可点；重试成功后显示分区", async () => {
@@ -489,6 +491,59 @@ describe("设置页：常规", () => {
     });
   });
 
+  describe("游戏语言跟随系统语言", () => {
+    const FOLLOW = "游戏语言跟随系统语言";
+    const SKIP = "跳过首次无障碍引导";
+    const stored = async () => (await mockInvoke<{ follow_system_game_language: boolean }>("get_config")).follow_system_game_language;
+
+    it("放在「启动」卡里、排在跳过无障碍引导上面、默认开，说明写清对哪些实例生效", async () => {
+      await mount("general");
+      const toggle = button(FOLLOW);
+      expect(section("启动").contains(toggle)).toBe(true);
+      expect(toggle.getAttribute("role")).toBe("switch");
+      expect(toggle.getAttribute("aria-checked")).toBe("true");
+      expect(toggle.compareDocumentPosition(button(SKIP)) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(section("启动").textContent).toContain("启动前给还没设过语言的实例设上 Windows 的显示语言，导入的整合包自带的默认英文也照此换掉；在游戏里选过的语言不动");
+    });
+
+    it("关掉写入 followSystemGameLanguage: false，再打开写回 true；控件、状态层与 mock 读回都跟着变，相邻的跳过无障碍引导不动", async () => {
+      await mount("general");
+      await click(button(FOLLOW));
+      expect(callsOf(ipc, "update_config")).toEqual([{ followSystemGameLanguage: false }]);
+      expect(button(FOLLOW).getAttribute("aria-checked")).toBe("false");
+      expect(button(SKIP).getAttribute("aria-checked")).toBe("true");
+      expect(launcher.state.settings).toMatchObject({ followSystemGameLanguage: false, skipAccessibilityOnboarding: true });
+      expect(await stored()).toBe(false);
+
+      await click(button(FOLLOW));
+      expect(callsOf(ipc, "update_config")).toEqual([{ followSystemGameLanguage: false }, { followSystemGameLanguage: true }]);
+      expect(button(FOLLOW).getAttribute("aria-checked")).toBe("true");
+      expect(await stored()).toBe(true);
+    });
+
+    it("配置里已经关掉：打开设置页时开关就是关的", async () => {
+      await mockInvoke("update_config", { followSystemGameLanguage: false });
+      await mount("general");
+      expect(button(FOLLOW).getAttribute("aria-checked")).toBe("false");
+      expect(button(SKIP).getAttribute("aria-checked")).toBe("true");
+    });
+
+    it("写入中开关先显示关；失败后回到开，error 通知标题点名设置项、正文给原因，配置没变", async () => {
+      const write = deferred<null>();
+      ipc.overrides.set("update_config", () => write.promise);
+      await mount("general");
+      await click(button(FOLLOW));
+      expect(callsOf(ipc, "update_config")).toEqual([{ followSystemGameLanguage: false }]);
+      expect(button(FOLLOW).getAttribute("aria-checked")).toBe("false");
+
+      write.reject(new IpcError("config_io", "磁盘已满"));
+      await flush();
+      expect(button(FOLLOW).getAttribute("aria-checked")).toBe("true");
+      expect(toasts()).toContainEqual({ tone: "error", title: `没能保存「${FOLLOW}」`, body: "磁盘已满" });
+      expect(await stored()).toBe(true);
+    });
+  });
+
   it("client_id：展开输入、保存后写入并提示，不回显已保存的值", async () => {
     await mount("general");
     expect(text()).toContain("已配置");
@@ -579,6 +634,268 @@ describe("设置页：下载", () => {
     expect(text()).toContain("队列空闲");
     await click(button("查看任务"));
     expect(nav.route).toEqual({ page: "tasks" });
+  });
+
+  it("配置还在读：骨架与读到后的分区逐张对应，卡头有没有副标题、几行设置行都一样", async () => {
+    const config = deferred<unknown>();
+    ipc.overrides.set("get_config", () => config.promise);
+    await mount("download");
+    /** 逐张卡片的样子：卡头有没有副标题、卡里直接排着几行设置行。 */
+    const shapes = (root: Element) =>
+      [...root.querySelectorAll("[data-pad]")].map((card) => ({
+        subtitle: card.querySelector('[class*="subtitle"]') !== null,
+        rows: card.querySelectorAll(':scope > [class*="row"]').length,
+      }));
+    const layer = document.querySelector('[role="region"] [aria-busy="true"] > [aria-hidden="true"]');
+    if (layer === null) throw new Error("内容列里没有骨架");
+    const skeleton = shapes(layer);
+    expect(skeleton).toEqual([
+      { subtitle: true, rows: 1 },
+      { subtitle: false, rows: 2 },
+      { subtitle: false, rows: 1 },
+      { subtitle: true, rows: 1 },
+    ]);
+
+    await act(async () => {
+      config.resolve(await mockInvoke("get_config", {}));
+      await settle(20);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    const region = document.querySelector('[role="region"]');
+    if (region === null || region.querySelector('[aria-busy="true"]') !== null) throw new Error("分区内容还没换上");
+    expect(shapes(region)).toEqual(skeleton);
+  });
+
+  describe("自动下载受限的 CurseForge 文件", () => {
+    const RESTRICTED = "自动下载受限的 CurseForge 文件";
+    const stored = async () => (await mockInvoke<{ download_restricted_curseforge_files: boolean }>("get_config")).download_restricted_curseforge_files;
+
+    it("在「CurseForge」卡里，卡排在「速度」之后；默认关，说明写清作者不允许、打开后怎么下、下不到的怎么办", async () => {
+      await mount("download");
+      const toggle = button(RESTRICTED);
+      expect(section("CurseForge").contains(toggle)).toBe(true);
+      expect(toggle.getAttribute("role")).toBe("switch");
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      expect(all('[role="region"] h3').map((h) => h.textContent)).toEqual(["下载源", "速度", "CurseForge", "代理"]);
+      expect(section("CurseForge").textContent).toContain(
+        `有些作者不允许启动器下载自己的文件。打开后，${APP_NAME}按文件编号拼出地址直接下载；下不到的仍由你到 CurseForge 网页手动下载。`,
+      );
+    });
+
+    it("打开写入 downloadRestrictedCurseforgeFiles: true，再关掉写回 false；控件、状态层与 mock 读回都跟着变", async () => {
+      await mount("download");
+      await click(button(RESTRICTED));
+      expect(callsOf(ipc, "update_config")).toEqual([{ downloadRestrictedCurseforgeFiles: true }]);
+      expect(button(RESTRICTED).getAttribute("aria-checked")).toBe("true");
+      expect(launcher.state.settings?.downloadRestrictedCurseforgeFiles).toBe(true);
+      expect(await stored()).toBe(true);
+
+      await click(button(RESTRICTED));
+      expect(callsOf(ipc, "update_config")).toEqual([{ downloadRestrictedCurseforgeFiles: true }, { downloadRestrictedCurseforgeFiles: false }]);
+      expect(button(RESTRICTED).getAttribute("aria-checked")).toBe("false");
+      expect(launcher.state.settings?.downloadRestrictedCurseforgeFiles).toBe(false);
+      expect(await stored()).toBe(false);
+    });
+
+    it("配置里已经打开：打开设置页时开关就是开的", async () => {
+      await mockInvoke("update_config", { downloadRestrictedCurseforgeFiles: true });
+      await mount("download");
+      expect(button(RESTRICTED).getAttribute("aria-checked")).toBe("true");
+    });
+
+    it("写入中开关先显示开；失败后回到关，error 通知标题点名设置项、正文给原因，配置没变", async () => {
+      const write = deferred<null>();
+      ipc.overrides.set("update_config", () => write.promise);
+      await mount("download");
+      await click(button(RESTRICTED));
+      expect(callsOf(ipc, "update_config")).toEqual([{ downloadRestrictedCurseforgeFiles: true }]);
+      expect(button(RESTRICTED).getAttribute("aria-checked")).toBe("true");
+
+      write.reject(new IpcError("config_io", "磁盘已满"));
+      await flush();
+      expect(button(RESTRICTED).getAttribute("aria-checked")).toBe("false");
+      expect(toasts()).toContainEqual({ tone: "error", title: `没能保存「${RESTRICTED}」`, body: "磁盘已满" });
+      expect(await stored()).toBe(false);
+    });
+  });
+
+  describe("代理", () => {
+    const MODE = "代理方式";
+    const HINT = "填好主机与端口后按「应用」生效";
+    const stored = async () => {
+      const config = await mockInvoke<{ proxy_mode: string; proxy_host: string; proxy_port: number | null }>("get_config");
+      return { proxy_mode: config.proxy_mode, proxy_host: config.proxy_host, proxy_port: config.proxy_port };
+    };
+    // 收起的那一行在退场中（假定时器下走不完）还留在文档里，只认不在退场中的
+    const hostInput = () => live<HTMLInputElement>('input[aria-label="代理主机"]')[0] as HTMLInputElement | undefined;
+    const portInput = () => live<HTMLInputElement>('input[aria-label="代理端口"]')[0] as HTMLInputElement | undefined;
+    const applyButton = () => {
+      const found = live<HTMLButtonElement>("button").find((b) => shownText(b) === "应用");
+      if (found === undefined) throw new Error("没有「应用」按钮");
+      return found;
+    };
+    const card = () => liveText(section("代理"));
+    const shownMode = () => button(MODE).textContent;
+    const choose = async (label: string) => {
+      await click(button(MODE));
+      const option = all('[role="option"]').find((o) => o.closest("[data-exiting]") === null && o.textContent?.startsWith(label));
+      if (option === undefined) throw new Error(`代理方式里没有「${label}」`);
+      await click(option);
+    };
+    const type = (input: HTMLInputElement | undefined, value: string) => {
+      if (input === undefined) throw new Error("代理的输入框没有显示");
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    const enter = async (input: HTMLInputElement | undefined) => {
+      if (input === undefined) throw new Error("代理的输入框没有显示");
+      act(() => void input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+      await flush();
+    };
+
+    it("「代理」卡排在 CurseForge 之后；默认跟随系统，说明写清管哪些联网、按 Windows 设置与环境变量走，不显示主机与端口", async () => {
+      await mount("download");
+      expect(all('[role="region"] h3').map((h) => h.textContent)).toEqual(["下载源", "速度", "CurseForge", "代理"]);
+      expect(section("代理").contains(button(MODE))).toBe(true);
+      expect(shownMode()).toBe("跟随系统代理");
+      expect(card()).toContain(`下载、登录、资源搜索与${APP_NAME}更新经这里联网，游戏本身联网不受影响`);
+      expect(card()).toContain("按 Windows 的代理设置走，Clash 一类工具开着「系统代理」时用的就是它；设了 HTTPS_PROXY 这类环境变量时以环境变量为准");
+      expect([hostInput(), portInput()]).toEqual([undefined, undefined]);
+    });
+
+    it("切到 HTTP 先不写、显示主机与端口；填好按「应用」，模式、主机、端口同一次写入，状态层与 mock 读回都跟着变", async () => {
+      await mount("download");
+      await choose("HTTP 代理");
+      expect(callsOf(ipc, "update_config")).toEqual([]);
+      expect(shownMode()).toBe("HTTP 代理");
+      expect([hostInput()?.value, portInput()?.value]).toEqual(["", ""]);
+      expect(card()).toContain(HINT);
+      expect(card()).toContain("经下面填的 HTTP 代理联网，本机地址（localhost、127.0.0.1）照常直连");
+      expect(applyButton().getAttribute("aria-disabled")).toBe("true");
+
+      type(hostInput(), " 127.0.0.1 ");
+      type(portInput(), "7890");
+      expect(applyButton().getAttribute("aria-disabled")).toBeNull();
+      await click(applyButton());
+      expect(callsOf(ipc, "update_config")).toEqual([{ proxyMode: "http", proxyHost: "127.0.0.1", proxyPort: 7890 }]);
+      expect(launcher.state.settings).toMatchObject({ proxyMode: "http", proxyHost: "127.0.0.1", proxyPort: 7890 });
+      expect(await stored()).toEqual({ proxy_mode: "http", proxy_host: "127.0.0.1", proxy_port: 7890 });
+      expect(shownMode()).toBe("HTTP 代理");
+      // 输入框换成存下的值；没有改动可应用了，回车也不再写
+      expect([hostInput()?.value, portInput()?.value]).toEqual(["127.0.0.1", "7890"]);
+      expect(applyButton().getAttribute("aria-disabled")).toBe("true");
+      await enter(portInput());
+      expect(callsOf(ipc, "update_config")).toHaveLength(1);
+    });
+
+    it("主机空着、主机带了端口或前缀、端口越界或不是整数时不写，就地提示并标出哪一格；改对之后回车就写入", async () => {
+      await mount("download");
+      await choose("SOCKS5 代理");
+      expect(card()).toContain("经下面填的 SOCKS5 代理联网，域名由代理那边解析；本机地址照常直连");
+      type(portInput(), "1080");
+      await enter(portInput());
+      expect(card()).toContain(HINT);
+      expect(applyButton().getAttribute("aria-disabled")).toBe("true");
+
+      const cases: [host: string, port: string, message: string, invalid: "host" | "port"][] = [
+        ["127.0.0.1:7890", "1080", "端口填在右边的格子里", "host"],
+        ["socks5://127.0.0.1", "1080", "只填主机，不带 http:// 这类前缀", "host"],
+        ["user@127.0.0.1", "1080", "不支持带用户名与密码的代理", "host"],
+        ["127.0.0.1", "65536", "端口要在 1 到 65535 之间", "port"],
+        ["127.0.0.1", "0", "端口要在 1 到 65535 之间", "port"],
+        ["127.0.0.1", "80.5", "端口只能是数字", "port"],
+        ["127.0.0.1", "-1", "端口只能是数字", "port"],
+      ];
+      for (const [host, port, message, invalid] of cases) {
+        type(hostInput(), host);
+        type(portInput(), port);
+        expect(card(), `${host} ${port}`).toContain(message);
+        expect(card(), `${host} ${port}`).not.toContain(HINT);
+        expect([hostInput()?.getAttribute("aria-invalid"), portInput()?.getAttribute("aria-invalid")], `${host} ${port}`).toEqual(
+          invalid === "host" ? ["true", null] : [null, "true"],
+        );
+        expect(applyButton().getAttribute("aria-disabled"), `${host} ${port}`).toBe("true");
+        await enter(hostInput());
+        await click(applyButton());
+      }
+      expect(callsOf(ipc, "update_config")).toEqual([]);
+      expect(await stored()).toEqual({ proxy_mode: "system", proxy_host: "", proxy_port: null });
+
+      type(portInput(), " 1080 ");
+      expect(card()).toContain(HINT);
+      await enter(portInput());
+      expect(callsOf(ipc, "update_config")).toEqual([{ proxyMode: "socks5", proxyHost: "127.0.0.1", proxyPort: 1080 }]);
+      expect(await stored()).toEqual({ proxy_mode: "socks5", proxy_host: "127.0.0.1", proxy_port: 1080 });
+    });
+
+    it("IPv6 地址带着方括号填：写入去掉方括号，输入框换成存下的写法", async () => {
+      await mount("download");
+      await choose("SOCKS5 代理");
+      type(hostInput(), "[::1]");
+      type(portInput(), "1080");
+      await click(applyButton());
+      expect(callsOf(ipc, "update_config")).toEqual([{ proxyMode: "socks5", proxyHost: "::1", proxyPort: 1080 }]);
+      expect(hostInput()?.value).toBe("::1");
+    });
+
+    it("切回跟随系统或不使用代理只写 proxyMode，主机与端口收起、配置里留着；再选手动代理直接用留着的值三项一起写", async () => {
+      await mockInvoke("update_config", { proxyMode: "http", proxyHost: "127.0.0.1", proxyPort: 7890 });
+      await mount("download");
+      expect(shownMode()).toBe("HTTP 代理");
+      expect([hostInput()?.value, portInput()?.value]).toEqual(["127.0.0.1", "7890"]);
+
+      await choose("不使用代理");
+      expect(callsOf(ipc, "update_config")).toEqual([{ proxyMode: "none" }]);
+      expect([hostInput(), portInput()]).toEqual([undefined, undefined]);
+      expect(card()).toContain("一律直连，不看系统设置与环境变量");
+      expect(await stored()).toEqual({ proxy_mode: "none", proxy_host: "127.0.0.1", proxy_port: 7890 });
+
+      await choose("跟随系统代理");
+      expect(callsOf(ipc, "update_config")).toEqual([{ proxyMode: "none" }, { proxyMode: "system" }]);
+
+      await choose("SOCKS5 代理");
+      expect(callsOf(ipc, "update_config")).toEqual([{ proxyMode: "none" }, { proxyMode: "system" }, { proxyMode: "socks5", proxyHost: "127.0.0.1", proxyPort: 7890 }]);
+      expect(await stored()).toEqual({ proxy_mode: "socks5", proxy_host: "127.0.0.1", proxy_port: 7890 });
+      expect(shownMode()).toBe("SOCKS5 代理");
+    });
+
+    it("选了手动代理、没应用就改回原来的方式：不写，没应用的主机与端口一起收起，下次从存下的值开始", async () => {
+      await mount("download");
+      await choose("HTTP 代理");
+      type(hostInput(), "10.0.0.2");
+      type(portInput(), "3128x");
+      await choose("跟随系统代理");
+      expect(shownMode()).toBe("跟随系统代理");
+      expect(hostInput()).toBeUndefined();
+      await choose("HTTP 代理");
+      expect([hostInput()?.value, portInput()?.value]).toEqual(["", ""]);
+      expect(callsOf(ipc, "update_config")).toEqual([]);
+    });
+
+    it("写入中按钮转圈、回车不重复写；失败后下拉回到原来的方式，error 通知点名「代理」、正文给原因，配置没变", async () => {
+      const write = deferred<null>();
+      ipc.overrides.set("update_config", () => write.promise);
+      await mount("download");
+      await choose("HTTP 代理");
+      type(hostInput(), "127.0.0.1");
+      type(portInput(), "7890");
+      await click(applyButton());
+      await enter(hostInput());
+      expect(callsOf(ipc, "update_config")).toEqual([{ proxyMode: "http", proxyHost: "127.0.0.1", proxyPort: 7890 }]);
+      expect(shownMode()).toBe("HTTP 代理");
+      expect(applyButton().getAttribute("aria-busy")).toBe("true");
+
+      write.reject(new IpcError("invalid_argument", "代理主机 127.0.0.1 不合法：只填主机名或 IP，端口另填"));
+      await flush();
+      expect(shownMode()).toBe("跟随系统代理");
+      expect(hostInput()).toBeUndefined();
+      expect(toasts()).toContainEqual({ tone: "error", title: "没能保存「代理」", body: "代理主机 127.0.0.1 不合法：只填主机名或 IP，端口另填" });
+      expect(await stored()).toEqual({ proxy_mode: "system", proxy_host: "", proxy_port: null });
+    });
   });
 });
 
@@ -1242,7 +1559,7 @@ describe("设置页：游戏", () => {
   it("内存：数据来自内存建议；关掉自动分配写入整组内存设置", async () => {
     await mount("game");
     expect(text()).toContain("本机共 16 GB，这里是所有实例的默认值");
-    expect(text()).toContain("按每个实例的 Mod 数量、整合包推荐值与视距估算；没有当前实例，按原版估算，建议 2.5 GB");
+    expect(text()).toContain("按每个实例的 Mod 数量与整合包推荐值估算；没有当前实例，按原版估算，建议 2.5 GB");
     expect(text()).toContain("现在空闲 9 GB");
     await click(button("自动分配"));
     expect(callsOf(ipc, "update_config")).toEqual([{ memory: { max_mb: 4096, min_mb: null, auto: false } }]);
@@ -1299,7 +1616,6 @@ describe("设置页：游戏", () => {
       factors: [
         { kind: "base", loader: "modded", mb: 2765 },
         { kind: "mods", count: 120, mb: 2457 },
-        { kind: "render_distance", distance: 16, mb: 46 },
       ],
     };
 
@@ -1326,9 +1642,9 @@ describe("设置页：游戏", () => {
       ipc.overrides.set("memory_advice", () => ADVICE);
       await mount("game");
       const card = section("内存");
-      expect(card.textContent).toContain("按每个实例的 Mod 数量、整合包推荐值与视距估算；当前实例「整合包A」：Forge 1.20.1 · 120 个 Mod · 视距 16，建议 5.5 GB");
+      expect(card.textContent).toContain("按每个实例的 Mod 数量与整合包推荐值估算；当前实例「整合包A」：Forge 1.20.1 · 120 个 Mod，建议 5.5 GB");
       expect(card.querySelector('[data-tone="warn"]')).toBeNull();
-      expect(await markerTip()).toBe("Forge 1.20.1 · 120 个 Mod · 视距 16，建议 5.5 GB");
+      expect(await markerTip()).toBe("Forge 1.20.1 · 120 个 Mod，建议 5.5 GB");
     });
 
     it("按当前实例的 id 取内存建议，没有当前实例时不带 id", async () => {
@@ -1347,7 +1663,7 @@ describe("设置页：游戏", () => {
     it("当前实例在实例列表里找不到：加载器与版本不编，从组成项写起", async () => {
       ipc.overrides.set("memory_advice", () => ({ ...ADVICE, version_id: "已删" }));
       await mount("game");
-      expect(section("内存").textContent).toContain("当前实例「已删」：120 个 Mod · 视距 16，建议 5.5 GB");
+      expect(section("内存").textContent).toContain("当前实例「已删」：120 个 Mod，建议 5.5 GB");
     });
 
     it("被封顶：开着自动分配时提示需要多少、本机最多给多少，提示整句补上原因；关掉后不再提示", async () => {
@@ -1550,7 +1866,7 @@ describe("设置页：外观", () => {
   it("非当前的明暗与强调色也画出真实颜色：预览按各自的明暗与当前强调色，色块各画各的", async () => {
     await mount("appearance");
     const previews = () => all('[role="radiogroup"][aria-label="明暗"] [data-mode]').map((p) => [p.getAttribute("data-mode"), p.getAttribute("data-tint")]);
-    // 跟随系统那张卡叠画日樱、夜樱两幅
+    // 跟随系统那张卡左右并排画日樱、夜樱两幅
     expect(previews()).toEqual([
       ["day", "sakura"],
       ["night", "sakura"],
@@ -1570,7 +1886,8 @@ describe("设置页：外观", () => {
   });
 
   it("明暗三档：默认选中日樱；选跟随系统写 mode: system，按系统此刻的深浅色画，系统切换时当场换，卡头图标换成显示器", async () => {
-    const media = stubMediaQueries({ "(prefers-reduced-motion: reduce)": false, "(prefers-color-scheme: dark)": true });
+    // 明暗卡预览里的花枝按设备像素比现画，要听分辨率查询
+    const media = stubMediaQueries({ "(prefers-reduced-motion: reduce)": false, "(prefers-color-scheme: dark)": true, "(resolution: 1dppx)": false });
     await mount("appearance");
     expect(all('[role="radiogroup"][aria-label="明暗"] [role="radio"]').map((r) => [r.textContent?.slice(0, 4), r.getAttribute("aria-checked")])).toEqual([
       ["日樱浅粉", "true"],
@@ -2000,6 +2317,47 @@ describe("设置页：关于与启动器更新", () => {
     expect(all("button").some((b) => b.textContent === "重试")).toBe(false);
   });
 
+  describe("上次拉起的安装程序没起来", () => {
+    const missedNotice = () => section(`${APP_NAME}更新`).querySelector('[data-tone="warn"]');
+
+    it("卡片在状态行上面说明可能被安全软件拦截，「手动下载」交给 opener 插件打开发布页", async () => {
+      ipc.overrides.set("update_installer_missed", () => "0.2.0");
+      ipc.overrides.set("plugin:opener|open_url", () => null);
+      await mount("about");
+      const notice = missedNotice();
+      if (notice === null) throw new Error("更新卡上没有说明块");
+      expect(notice.querySelector('[class*="calloutTitle"]')?.textContent).toBe("安装程序没能启动，可能被安全软件拦截");
+      expect(notice.textContent).toContain("上次更新到 0.2.0 时安装程序没有运行起来，这次没有装上。可以到发布页手动下载安装包再安装。");
+      // 排在状态行之前：先读到没装上，再看状态行
+      expect(notice.compareDocumentPosition(button("检查更新")) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      await click(button("手动下载"));
+      expect(callsOf(ipc, "plugin:opener|open_url")).toEqual([{ url: `${REPO_URL}/releases` }]);
+    });
+
+    it("没有这回事时没有说明块", async () => {
+      await mount("about");
+      expect(callsOf(ipc, "update_installer_missed")).toHaveLength(1);
+      expect(missedNotice()).toBeNull();
+      expect(text()).not.toContain("安装程序没能启动");
+    });
+
+    it("读不出来时写明原因、给重试，重试成功就收起", async () => {
+      let calls = 0;
+      ipc.overrides.set("update_installer_missed", () => {
+        calls += 1;
+        if (calls === 1) throw new IpcError("internal", "后端没有回应");
+        return null;
+      });
+      await mount("about");
+      const alert = section(`${APP_NAME}更新`).querySelector('[data-tone="danger"]');
+      expect(alert?.querySelector('[class*="calloutTitle"]')?.textContent).toBe("读不出上次更新的结果");
+      expect(alert?.querySelector('[class*="errorText"]')?.textContent).toBe("后端没有回应");
+      await click(button("重试"));
+      expect(calls).toBe(2);
+      expect(section(`${APP_NAME}更新`).querySelector('[data-tone="danger"]')).toBeNull();
+    });
+  });
+
   describe("更新通道", () => {
     const card = () => section(`${APP_NAME}更新`);
     /** 卡里在场的状态行（退场中的旧内容层带 inert）。 */
@@ -2291,7 +2649,8 @@ describe("设置页：关于与启动器更新", () => {
       await mount("about");
       await click(rowButton(title, "查看"));
       const [dialog] = openDialogs();
-      expect(dialog.querySelector('[role="alert"] [class*="errorText"]')?.textContent).toBe(`${title}的文首应是一行「# 标题」，接着一行「版本：N」（N 是从 1 起的整数）`);
+      // 标题已点名是哪份，原文只给原因
+      expect(dialog.querySelector('[role="alert"] [class*="errorText"]')?.textContent).toBe("文首应是一行「# 标题」，接着一行「版本：N」（N 是从 1 起的整数）");
       expect(dialog.querySelector('[role="region"]')).toBeNull();
     });
   });
@@ -2470,7 +2829,8 @@ describe("设置页：关于与启动器更新", () => {
     const writeText = vi.fn(async (_text: string) => undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     await mount("about");
-    expect(text()).toContain("版本 0.3.0-preview.2 · AGPL-3.0-only");
+    // 品牌卡只写版本号，不挂程序的协议名：素材另有许可，协议与素材许可由版本信息卡逐项写
+    expect(document.querySelector('[class*="brandSub"]')?.textContent).toBe("版本 0.3.0-preview.2");
     const card = section("版本信息");
     const rows = [...card.querySelectorAll("dl > div")].map((row) => [row.querySelector("dt")?.textContent, row.querySelector("dd")?.textContent]);
     expect(rows).toEqual([

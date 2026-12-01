@@ -1,6 +1,7 @@
 // 发现页的筛选模型：界面上的筛选状态、它与后端搜索参数的换算、条件说明、分页累积。纯函数，测试直接驱动。
 
 import type { InstanceSummary } from "../../domain/adapt";
+import { runnableLoaders } from "../../domain/runnable-loaders";
 import type { LoaderKind, Platform, ResourceKind } from "../../domain/types";
 import type { LoaderChoice } from "../../state/queries/catalog";
 import type { DiscoverableType, InstanceSources, ResourceType, SearchArgs, SearchEntry, SearchResultDto, SortField } from "../../state/queries/discover";
@@ -125,11 +126,28 @@ export function toggleCategory(filters: DiscoverFilters, key: string): DiscoverF
   return { ...filters, category: filters.category === key ? null : key };
 }
 
+/** 适配实例写进筛选的加载器：原版实例没有加载器，为不限。选中时与核对它是否还成立时同一种取法。 */
+function fitLoaderOf(instance: InstanceSummary): LoaderChoice | null {
+  return instance.loader === "vanilla" ? null : instance.loader;
+}
+
 /** 选中适配实例 = 版本与加载器取它的值；原版实例没有加载器，加载器筛选回到不限。 */
 export function withFitInstance(filters: DiscoverFilters, instance: InstanceSummary | null): DiscoverFilters {
   if (instance === null) return { ...filters, fitInstance: null };
   if (instance.mcVersion === null) throw new Error(`实例 ${instance.id} 认不出游戏版本，不能作为适配实例`);
-  return { ...filters, fitInstance: instance.id, gameVersion: instance.mcVersion, loader: instance.loader === "vanilla" ? null : instance.loader };
+  return { ...filters, fitInstance: instance.id, gameVersion: instance.mcVersion, loader: fitLoaderOf(instance) };
+}
+
+/**
+ * 适配实例此刻还成立时给出它，否则为 null。筛选里的版本与加载器是选中那一刻从实例抄下来的，说明行、浮层与条件数都照它写：
+ * 实例不在候选里（刚被删、开始重装），或同一个 id 的实例换了加载器、游戏版本（换了游戏目录后恰好同名、被别的启动器原地改装），
+ * 抄下来的就不再代表这个实例，再按实时的实例借加载器，搜的就和说明行写的不是一回事。
+ */
+export function liveFitInstance(filters: DiscoverFilters, candidates: readonly InstanceSummary[]): InstanceSummary | null {
+  if (filters.fitInstance === null) return null;
+  const fit = candidates.find((i) => i.id === filters.fitInstance);
+  if (fit === undefined) return null;
+  return fitLoaderOf(fit) === filters.loader && fit.mcVersion === filters.gameVersion ? fit : null;
 }
 
 /** 手动改了版本或加载器：适配实例回到不限。 */
@@ -164,15 +182,34 @@ export function hasConditions(filters: DiscoverFilters): boolean {
   return filters.category !== null || filters.fitInstance !== null || popoverFilterCount(filters) > 0;
 }
 
-/** 一页搜索的参数。query 为防抖后的关键词；首页 cursor 为 null。 */
-export function searchArgsOf(filters: DiscoverFilters, query: string): SearchArgs {
+/**
+ * 下推给平台的加载器。选了适配实例时按这个实例现算它能跑的全部加载器，借来的那一家一并下推：只标 forge、只标 fabric
+ * 的 Mod 在平台那一步就会被筛掉，详情里判得再准也搜不到。借来的不进筛选状态，浮层、说明行与条件数只认实例自己的那一家。
+ *
+ * 借用说的是实例的加载器能加载另一家写的 Mod。整合包导入后按它自己声明的加载器新建实例，不装进适配实例，「整合包」下不借。
+ * 「全部」里 Mod 与整合包混在一起，平台只收一份加载器条件，照 Mod 借：「全部」是默认类型，不借就把只标被借那一家、却装得进
+ * 适配实例的 Mod 在平台那一步筛掉，正是借用要解决的问题；代价是结果里混进只标被借那一家的整合包，它们的版本在详情里
+ * 不算适配（fitsInstance 对整合包不借），不会被默认当成「能装进我的实例」。
+ */
+function searchLoaders(filters: DiscoverFilters, candidates: readonly InstanceSummary[]): LoaderChoice[] {
+  if (filters.loader === null || !loaderFilterApplies(filters.kind)) return [];
+  if (filters.kind === "modpack") return [filters.loader];
+  const fit = liveFitInstance(filters, candidates);
+  // 适配实例这一刻已不成立（不在候选里，或加载器、游戏版本与筛选里的对不上）：页面在同一次渲染里就把适配清掉，
+  // 这一次照筛选里的加载器搜、不借
+  if (fit === null) return [filters.loader];
+  return runnableLoaders(fit.loader, fit.mcVersion);
+}
+
+/** 一页搜索的参数。query 为防抖后的关键词；首页 cursor 为 null。candidates 是能当适配实例的实例（fitCandidates）。 */
+export function searchArgsOf(filters: DiscoverFilters, query: string, candidates: readonly InstanceSummary[]): SearchArgs {
   const trimmed = query.trim();
   return {
     query: trimmed === "" ? null : trimmed,
     resourceTypes: resourceTypesOf(filters.kind),
     category: filters.category,
     platform: filters.platform,
-    loaders: filters.loader !== null && loaderFilterApplies(filters.kind) ? [filters.loader] : [],
+    loaders: searchLoaders(filters, candidates),
     gameVersions: filters.gameVersion === null ? [] : [filters.gameVersion],
     sort: filters.sort,
     limit: PAGE_SIZE,

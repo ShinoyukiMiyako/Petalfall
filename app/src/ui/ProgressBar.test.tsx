@@ -1,25 +1,15 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { MotionConfig, type MotionValue } from "framer-motion";
-import { describe, expect, it, vi } from "vitest";
-import { drainFrames, render, stepFrames, waitForFrames, type Rendered } from "../test/dom";
+import { describe, expect, it } from "vitest";
+import { render, SETTLE_FRAMES, startFrameClock, stepFrames, waitForFrames, type Rendered } from "../test/dom";
 import { fillOffset, MIN_VISIBLE_PROGRESS, nextProgressTarget, ProgressBar, useSmoothProgress } from "./ProgressBar";
 import { ProgressRing, RING_EMPTY_TEXT, RING_PLACEHOLDER, RING_STROKE, ringHasLabel } from "./ProgressRing";
 
 let view: Rendered | undefined;
 
-/**
- * 逐帧数填充走过几个中间值的用例让帧跟着假时钟走，用 stepFrames 逐帧推进。按真实时间走的话，机器满载时帧来得稀，
- * 弹簧落定之前录到的中间帧就少；弹簧起步那一帧与下一帧隔得比整段平滑还长时，一个中间值也录不到。
- * 换之前先在真实计时器上把帧循环排空（见 test/dom 的 drainFrames）。
- */
-async function startFrameClock() {
-  await drainFrames();
-  vi.useFakeTimers();
-}
-
-/** 进度平滑（settle 弹簧）在这么多帧（约 1 秒）之内落定。 */
-const SETTLE_FRAMES = 60;
+// 逐帧数填充走过几个中间值的用例走假时钟（startFrameClock），用 stepFrames 逐帧推进。按真实时间走的话，机器满载时帧来得稀，
+// 弹簧落定之前录到的中间帧就少；弹簧起步那一帧与下一帧隔得比整段平滑还长时，一个中间值也录不到。
 
 describe("进度推演", () => {
   it("同一标识内只增不减：小于当前目标的新值被忽略", () => {
@@ -442,6 +432,25 @@ describe("ProgressRing", () => {
     expect(offsetOf(fill)).toBeCloseTo(circumference * 0.4, 5);
   });
 
+  // 下载任务页的总进度环：空闲时调用方在同一次渲染里把进度换成 null、色调换成灰
+  it("转为没有进度、色调同时换成灰：退场中的弧留着原来的色调淡出；弧还在时换色调照常换到弧上", () => {
+    const tree = (value: number | null, tone: "accent" | "ok" | "muted") => <ProgressRing value={value} size={84} tone={tone} label="下载总进度" />;
+    const fill = () => {
+      const el = view?.container.querySelectorAll("circle")[1];
+      if (el === undefined) throw new Error("进度环没有填充弧");
+      return el;
+    };
+    view = render(tree(0.6, "accent"));
+    expect(fill().getAttribute("data-tone")).toBe("accent");
+    view.rerender(tree(0.6, "ok"));
+    const arc = fill();
+    expect(arc.getAttribute("data-tone")).toBe("ok");
+    view.rerender(tree(null, "muted"));
+    expect(emptyRing().dataset.tone).toBe("muted");
+    expect(fill()).toBe(arc);
+    expect(arc.getAttribute("data-tone")).toBe("ok");
+  });
+
   it("挂载时就有进度的填充弧直接显示；挂载之后才出现的从透明淡入", () => {
     // SVG 元素上 framer-motion 把透明度写成属性
     view = render(<ProgressRing value={0.5} size={36} label="下载" />);
@@ -470,5 +479,14 @@ describe("进度填充的样式", () => {
   it("进度环换色调时描边色与圆心字色一次性过渡", () => {
     expect(ruleOf("./ProgressRing.module.css", ".fill")).toContain("transition: stroke var(--sk-dur-hover) var(--sk-ease)");
     expect(ruleOf("./ProgressRing.module.css", ".label")).toContain("transition: color var(--sk-dur-hover) var(--sk-ease)");
+  });
+
+  it("进度环的描边色按填充弧自己的色调标记取，不跟根：退场中的弧不随根换色", () => {
+    // 地址经变量给出，同 ruleOf：字面量写在 new URL 里会被构建当成资源地址改写成 http
+    const file = "./ProgressRing.module.css";
+    const css = strip(readFileSync(new URL(file, import.meta.url), "utf8"));
+    expect(css).not.toMatch(/\.ring\[data-tone=/);
+    expect(css).toMatch(/\n\.fill\[data-tone="muted"\] \{\s*--ring-fill: var\(--sk-line-strong\);\s*\}/);
+    expect(css).toMatch(/\n\.fill\[data-tone="ok"\] \{\s*--ring-fill: var\(--sk-ok\);\s*\}/);
   });
 });

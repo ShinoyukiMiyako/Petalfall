@@ -42,7 +42,7 @@
 
 import { useMemo, useRef, type RefCallback } from "react";
 import { springAt, type SpringName } from "./motion";
-import { elapsedSeconds, springTrack } from "./slide";
+import { elapsedSeconds, springTrack, timelineNow } from "./slide";
 
 /**
  * 每一趟至多给这么多子项起动画：一次变化挪动的再多，既看不清谁在动，逐项起动画（每项一个合成层）的开销也不值。
@@ -94,6 +94,20 @@ interface Shift {
   top: number;
   tx: number;
   ty: number;
+}
+
+/** 一趟里最低的那一项：顶边（与 Spot 同一坐标）与量到的下沿。 */
+interface Floor {
+  el: HTMLElement;
+  top: number;
+  bottom: number;
+}
+
+/** 顶边最低的那一项（一样低时取先量到的）；没有项时为 null。只走登记表，不读布局。 */
+function lowestOf(spots: Map<HTMLElement, Spot>): { el: HTMLElement; top: number } | null {
+  let lowest: { el: HTMLElement; top: number } | null = null;
+  for (const [el, spot] of spots) if (lowest === null || spot.top > lowest.top) lowest = { el, top: spot.top };
+  return lowest;
 }
 
 /**
@@ -179,7 +193,7 @@ function tick(view: Window, holds: Hold[]): void {
     // 有途中接续要换成整段的一批，整批钉在这一帧的时间上：换上的整段不能等引擎定（定在下一帧的话，接着走的旧轨迹
     // 在那一帧停住）；只钉它又不行，钉了起步时刻的一段新上合成线程时，同一批里还没定时刻、只在主线程上播的（叠加模式）
     // 要等到下一帧才定，里外两层又错开一帧（Chromium 实测，外层分组钉在这一帧、里面叠加模式的行晚一帧起步）
-    const pinned = due.some((hold) => hold.starts.length > 0) ? timelineNow(view) : null;
+    const pinned = due.some((hold) => hold.starts.length > 0) ? timelineNow(view.document) : null;
     if (pinned !== null) {
       for (const hold of due) {
         for (const start of hold.starts) {
@@ -257,16 +271,6 @@ export function startWhenPainted(start: (at: number) => void, view: Window, wait
 }
 
 /**
- * 文档时间轴此刻的时间。途中接续时旧动画走了多久（currentTime）就是相对它算的，接着走的那一截起步时刻钉在这里才与读数同一刻。
- * 它在帧与帧之间停在上一帧的帧时间上，比 performance.now() 早：钉在后者上，旧轨迹要等到那时才接着走，在动的东西先顿一截。
- */
-function timelineNow(view: Window): number {
-  const time = view.document.timeline.currentTime;
-  if (typeof time !== "number") throw new Error(`文档时间轴没有可用的时间（${String(time)}），接续的起步时刻无从钉起`);
-  return time;
-}
-
-/**
  * 途中接续里等新排布画出来的那一截：一条采样好的轨迹（lib/slide 的 springTrack 一类，旧轨迹接着走、这次的位移原样留着）
  * 交给 Web Animations 播，起步时刻钉在文档时间轴此刻，不先停在起点；fill 为 both，播完也停在留着位移的末帧，等着换成整段。
  * 与让位里带着速度接着走的同一个做法。给自己按解析解算接续的元素用（ui/Card 的 reflowEdge 外框），换的时机交给 startWhenPainted。
@@ -274,7 +278,7 @@ function timelineNow(view: Window): number {
 export function playContinuing(el: HTMLElement, track: { frames: Keyframe[]; duration: number }): Animation {
   const view = el.ownerDocument.defaultView;
   if (view === null) throw new Error("元素不在窗口里，没有文档时间轴可钉");
-  const at = timelineNow(view);
+  const at = timelineNow(view.document);
   const animation = el.animate(track.frames, { duration: track.duration, easing: "linear", fill: "both" });
   animation.startTime = at;
   return animation;
@@ -408,6 +412,9 @@ export function observeReflow(container: HTMLElement, spring: SpringName = "sett
   let width: number | null = null;
   // 容器上一趟的高度，只有传 morph 的才读：长高时认出新开的一行。超限的那几趟作废，回到上限以内的第一趟只记
   let height: number | null = null;
+  // 传 morph 的容器上一趟最低的那一项与它当时的下沿，没有项时为 null；作废的时机同 height。下沿每趟都量：
+  // 那一项在下一趟之前被移走时已离开文档，到时再量只得到 0
+  let floor: Floor | null = null;
   let viewport = { width: view.innerWidth, height: view.innerHeight };
   let scroll = readScroll();
   // 提交后挂上的等待：还没经过动画帧回调的，等容器的尺寸观察报到时改成只等一帧，见 HOLD_AFTER_MUTATION
@@ -453,7 +460,12 @@ export function observeReflow(container: HTMLElement, spring: SpringName = "sett
    */
   const launch = (planned: Launch, afterCommit: boolean, at: number) => {
     const { el, additive } = planned;
-    planned.replaces?.cancel();
+    if (planned.replaces !== null) {
+      // 登记当场清掉，同 land：下面建新的一段抛异常时元素已落到新位置，取消事件又不是当场派发的，这期间再来一趟会按已取消的
+      // 那一段记下的位置与速度当作在动的接着走，起点偏掉它走过的距离，还把它留着的位移累加进来
+      flights.delete(el);
+      planned.replaces.cancel();
+    }
     // 跟着 framer 形变走的与形变同一个时钟，见 observeReflow。钉了起步时刻，接下来那一帧的帧时间可能早于它
     // （尺寸观察报在这一帧的渲染步骤里，帧时间是这一帧开始时定的；长提交之后的第一帧，帧时间是长任务之前排下的）：
     // 不留住首帧，那一帧会画成终点
@@ -474,7 +486,7 @@ export function observeReflow(container: HTMLElement, spring: SpringName = "sett
       // 途中再被挤（被顶替的那段已在播）：旧轨迹不停（停下等就是在动的东西顿一下），起步时刻钉在读旧轨迹的这一刻；这一趟的新位移原样留着，
       // 与别处从静止起步的让位一样等新排布画出来，到期时在开播它们的同一个回调里，按那一刻的位置与速度换成整段，
       // 与它们钉同一个起步时刻（见 tick）
-      const flight = begin(el, planned, additive, "both", timelineNow(view), true);
+      const flight = begin(el, planned, additive, "both", timelineNow(view.document), true);
       hold = enqueue([], view, wait);
       flight.hold = hold;
       hold.starts.push((pinned) => {
@@ -547,6 +559,7 @@ export function observeReflow(container: HTMLElement, spring: SpringName = "sett
     if (items.length > REFLOW_HARD_MAX_ITEMS) {
       spots = new Map();
       height = null;
+      floor = null;
       for (const item of items) land(item);
       return;
     }
@@ -574,6 +587,7 @@ export function observeReflow(container: HTMLElement, spring: SpringName = "sett
     if (count > REFLOW_HARD_MAX_ITEMS) {
       spots = new Map();
       height = null;
+      floor = null;
       for (const item of items) land(item);
       return;
     }
@@ -588,6 +602,8 @@ export function observeReflow(container: HTMLElement, spring: SpringName = "sett
     }
     const nextWidth = container.clientWidth;
     const nextHeight = morphSynced ? container.clientHeight : null;
+    const lowest = morphSynced ? lowestOf(next) : null;
+    const nextFloor = lowest === null ? null : { ...lowest, bottom: lowest.top + lowest.el.offsetHeight };
     const nextViewport = { width: view.innerWidth, height: view.innerHeight };
     const nextScroll = readScroll();
 
@@ -600,9 +616,11 @@ export function observeReflow(container: HTMLElement, spring: SpringName = "sett
     const before = spots;
     const drift = { x: nextScroll.left - scroll.left, y: nextScroll.top - scroll.top };
     const grown = height === null || nextHeight === null ? 0 : nextHeight - height;
+    const floorBefore = floor;
     spots = next;
     width = nextWidth;
     height = nextHeight;
+    floor = nextFloor;
     viewport = nextViewport;
     scroll = nextScroll;
 
@@ -627,21 +645,20 @@ export function observeReflow(container: HTMLElement, spring: SpringName = "sett
     // 起点不高于原有最低一项的下沿，也不高于 -Δh：不跟的话它从第一帧就在终点，下沿还没到，被外框裁掉半截；
     // 一律从 -Δh 起步又会从上一行的位置出发，行没有底色时两行字叠着画到淡入完。
     // 紧贴着上一项的（列表末尾追加一行）补不到 1px，就地淡入，由长高的外框下沿逐步露出。
-    // 下沿取上一趟最低一项的顶边加它此刻的高度：只在真有新行时多读这一次。
+    // 下沿取上一趟最低一项的顶边加它此刻的高度：同一次提交里它变高了，新行也不压到它长出来的那截上，这一次只在真有新行时多读。
+    // 它这一趟已被移走（或没了盒子）时取上一趟记下的下沿：离开文档的元素高度为 0，下沿会退成它的顶边，
+    // 同一次提交里删掉末行再追加两行，第二行就从第一行的位置起步、两行叠着滑下来。
     // settle 的容器（卡片、页面）下沿是一步到位的，新的一行就地淡入：滑下来只会压在上一行上
     const opened: typeof moved = [];
     if (grown >= MOVE_EPSILON_PX) {
-      let lowest: HTMLElement | null = null;
-      let lowestTop = -Infinity;
-      for (const [el, spot] of before) {
-        if (spot.top <= lowestTop) continue;
-        lowest = el;
-        lowestTop = spot.top;
-      }
+      const lowestTop = floorBefore === null ? -Infinity : floorBefore.top;
       let lowestBottom: number | null = null;
       for (const f of fresh) {
         if (f.top - lowestTop < MOVE_EPSILON_PX) continue;
-        if (lowestBottom === null) lowestBottom = lowest === null ? -Infinity : lowestTop + lowest.offsetHeight;
+        if (lowestBottom === null) {
+          if (floorBefore === null) lowestBottom = -Infinity;
+          else lowestBottom = next.has(floorBefore.el) ? floorBefore.top + floorBefore.el.offsetHeight : floorBefore.bottom;
+        }
         const rise = Math.min(grown, f.top - lowestBottom);
         if (rise >= MOVE_EPSILON_PX) opened.push({ el: f.el, top: f.top, dx: 0, dy: -rise });
       }

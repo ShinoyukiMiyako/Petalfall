@@ -7,7 +7,8 @@ license.workspace = true
 [dependencies]
 # 统一 HTTP 客户端工厂：禁用 native-tls 走 rustls，规避 Windows schannel 差异。
 # http2/gzip/json/stream 是下游 download/modplatform crate 的共用刚需，集中在共享工厂里开一次。
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip", "json", "stream"] }
+# socks 给用户指定的 SOCKS5 代理用。不开 system-proxy：系统代理由 proxy 模块自己读，见那里的说明。
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip", "json", "stream", "socks"] }
 # 库内只用 spawn_blocking(rt) + 异步文件 IO(fs/io-util) + 退避 sleep(time)；运行时风格由上层选择，不强制 rt-multi-thread。
 tokio = { version = "1", default-features = false, features = ["rt", "sync", "fs", "io-util", "time"] }
 thiserror = "2"
@@ -20,6 +21,10 @@ fastrand = "2"
 tracing = "0.1"
 # 数据目录定位时要判断 config.json 读不读得进来，与核心读配置用同一个解析器，结论才一致。
 serde_json = "1"
+
+# 跟随系统代理时读当前用户的「Internet 选项」；与 petalfall-core 同一版本。
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
 
 [dev-dependencies]
 # wiremock 需要真正的后台运行时，测试用 multi_thread flavor，故 dev 侧补 macros/rt-multi-thread。

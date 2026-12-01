@@ -1,4 +1,4 @@
-//! 把实例移到另一个游戏目录。
+//! 把实例移到其他游戏目录。
 //!
 //! 实例的位置由名字决定（`<游戏目录>/versions/<id>`），所以「移到别处」只有一种意思：换一个游戏目录。实例目录里的
 //! 东西（设置、卷宗、日志、崩溃记录、回滚历史）整体带走；不在里面的三类要迁：游玩记录（全局文件里按游戏目录
@@ -36,7 +36,7 @@ use crate::event::{CoreEvent, DownloadProgress, EventSink, InstallPhase, emit};
 use crate::facade::Petalfall;
 use crate::folders::{DIR_PROBE_TIMEOUT, same_path, validate_game_dir};
 use crate::instances::{
-    dependents_in, forget_base_versions_in, forget_unlanded_base_versions_in,
+    blocking_dependents, forget_base_versions_in, forget_unlanded_base_versions_in,
     record_base_versions_in,
 };
 use crate::move_copy::{
@@ -57,13 +57,13 @@ pub enum MoveBlocker {
     TargetInsideSource,
     /// 目标里已有同名（不分大小写）的版本目录，含隐藏的依赖版本目录。
     NameTaken,
-    /// 别的实例经 `inheritsFrom` 依赖它。
+    /// 别的实例经 `inheritsFrom` 依赖它；启动器自己落下、没人用的依赖版本目录不算（`blocking_dependents`）。
     HasDependents(Vec<String>),
     /// 实例目录或它的备份目录里有符号链接、目录联接（相对实例目录或备份目录的路径）。复制会把链接指向的
     /// 内容复制一份，删原件时又可能顺着链接删到别处。
     Links(Vec<PathBuf>),
-    /// 目标里已有同名、内容不同的基底版本。
-    BaseConflict(Vec<String>),
+    /// 目标里已有同名、却不能当成同一个基底复用的版本目录，挡着要带过去的基底版本。
+    BaseConflict(Vec<BaseConflict>),
     /// 目标盘空间不够：这次要写的字节加上余量，与目标盘剩余的字节。
     InsufficientSpace { needed: u64, available: u64 },
     /// 同名（不分大小写）实例有一次移动还没彻底完成（没收拾完，或调用方还没确认），它的源或目标就是这次的源或
@@ -97,8 +97,16 @@ impl fmt::Display for MoveBlocker {
                 let listed: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
                 write!(f, "里面有链接：{}", listed.join("、"))
             }
-            MoveBlocker::BaseConflict(ids) => {
-                write!(f, "目标里的同名基底版本内容不同：{}", ids.join("、"))
+            MoveBlocker::BaseConflict(conflicts) => {
+                let listed: Vec<String> = conflicts
+                    .iter()
+                    .map(|c| format!("{}（{}）", c.dir.display(), c.reason))
+                    .collect();
+                write!(
+                    f,
+                    "目标里的同名版本目录挡着它依赖的版本：{}",
+                    listed.join("、")
+                )
             }
             MoveBlocker::InsufficientSpace { needed, available } => {
                 write!(f, "目标盘空间不够：要 {needed} 字节，剩 {available} 字节")
@@ -113,6 +121,43 @@ impl fmt::Display for MoveBlocker {
                 write!(f, "目标游戏目录里的数据格式记录读不懂：{reason}")
             }
         }
+    }
+}
+
+/// 目标里挡着一个基底版本的同名目录：要带过去的基底版本放不进去，又不能当成同一个复用。不替玩家删，报清是哪个
+/// 目录、为什么挡，以及玩家能不能在界面里处理它。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseConflict {
+    /// 要带过去的基底版本（`inheritsFrom` 里的写法）。
+    pub id: String,
+    /// 目标里挡路的目录，`<目标游戏目录>/versions/<id>`。
+    pub dir: PathBuf,
+    pub reason: BaseConflictReason,
+    /// 目标的实例库列不列它。不列的是启动器早先落下、没当实例用过的依赖版本目录，界面里找不到，只能到文件夹里处理。
+    pub listed: bool,
+    /// 目标里靠它运行、要玩家先处理的版本，与删除、改名前拦着的是同一份名单。不为空时删掉或改名它，那些版本就
+    /// 启动不了。
+    pub dependents: Vec<String>,
+}
+
+/// 目标里的同名目录为什么不能当成要带过去的基底复用。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BaseConflictReason {
+    /// 版本 JSON 读得懂，与要带过去的不是同一个版本。
+    Differs,
+    /// 目录里没有版本 JSON，多半是装到一半或复制到一半留下的。
+    MissingJson,
+    /// 版本 JSON 读不懂。
+    UnreadableJson,
+}
+
+impl fmt::Display for BaseConflictReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            BaseConflictReason::Differs => "内容不同",
+            BaseConflictReason::MissingJson => "缺版本 JSON",
+            BaseConflictReason::UnreadableJson => "版本 JSON 读不懂",
+        })
     }
 }
 
@@ -169,6 +214,9 @@ pub enum MoveFollowUp {
     /// 备份没全部挪过去：原备份按这次移动收在原游戏目录的 `.petalfall/moving/<token>/backups`（原因里带着路径），
     /// 没并过去之前不删。
     WorldBackups(String),
+    /// 目标游戏目录的依赖版本记录里没能去掉它：那边同名的陈旧记录会把没有实例痕迹的它当成依赖版本、不在实例库里
+    /// 列出。日志停在已提交，下次启动再去。
+    BaseRecord(String),
     /// 移动留下的旧文件没删干净（路径），下次启动时再清。
     Cleanup { path: PathBuf, reason: String },
 }
@@ -434,7 +482,7 @@ impl Petalfall {
             move || take_footprint(&instance_dir, &backups_dir, &source, &target)
         });
         let plan = plan_dependencies(&source, &target, id, self.runtime()).await?;
-        let dependents = dependents_in(&discover_versions(&source).await?, id);
+        let dependents = blocking_dependents(&source, &discover_versions(&source).await?, id).await;
         let name_taken = name_taken(&target, id).await?;
         let isolated = self.resolve_working_dir(id).await?.isolated;
         let pending = move_journal::is_held(self.data_dir(), id, &source, &target).await?;
@@ -735,7 +783,9 @@ impl Petalfall {
         );
 
         let steps = Steps::new(events, preview.same_volume);
-        steps.enter(InstallPhase::MoveDependencies);
+        if let Err(err) = steps.enter(InstallPhase::MoveDependencies) {
+            return Err(self.abandon(&journal, err).await);
+        }
         if let Err(err) = self
             .copy_dependencies(&inspection.plan, &preview.target_game_dir, events, env)
             .await
@@ -743,13 +793,17 @@ impl Petalfall {
             return Err(self.abandon(&journal, err).await);
         }
         if !preview.same_volume {
-            steps.enter(InstallPhase::MoveCopy);
+            if let Err(err) = steps.enter(InstallPhase::MoveCopy) {
+                return Err(self.abandon(&journal, err).await);
+            }
             let staged = match self.stage_copies(&inspection, &journal, events, env).await {
                 Ok(staged) => staged,
                 Err(err) => return Err(self.abandon(&journal, err).await),
             };
             journal.backups_staged = staged.backups.is_some();
-            steps.enter(InstallPhase::MoveVerify);
+            if let Err(err) = steps.enter(InstallPhase::MoveVerify) {
+                return Err(self.abandon(&journal, err).await);
+            }
             if let Err(err) = self
                 .verify_copies(&inspection, &journal, staged, events, env)
                 .await
@@ -758,7 +812,9 @@ impl Petalfall {
             }
         }
 
-        steps.enter(InstallPhase::MoveCommit);
+        if let Err(err) = steps.enter(InstallPhase::MoveCommit) {
+            return Err(self.abandon(&journal, err).await);
+        }
         if self.is_cancelled() {
             return Err(self
                 .abandon(&journal, InstanceError::Cancelled.into())
@@ -779,6 +835,7 @@ impl Petalfall {
         }
         self.commit(&inspection, &journal).await?;
         tracing::info!(id = %journal.id, token = %journal.token, "实例移动已提交");
+        flush_committed_target(&journal, env).await;
         journal.stage = MoveStage::Committed;
         if let Err(err) = move_journal::write(self.data_dir(), &journal).await {
             // 实例已经在目标里，不能再报失败。日志停在「提交中」，启动收尾看盘面认得出已经提交。
@@ -1019,9 +1076,10 @@ impl Petalfall {
                 Ok(()) => true,
                 Err(err) => {
                     // 目标那边陈旧的同名依赖版本记录会把移过去的实例藏起来；没去掉就停在已提交，下次启动再去。
+                    // 玩家切过去可能在实例库里找不到它，所以与记录、备份一样记跟进项告诉他；日志仍因阶段停在已提交而留着。
                     let error = error_with_causes(&err);
                     tracing::warn!(id = %journal.id, %error, "目标的依赖版本记录没去掉它，下次启动再去");
-                    unfinished.push(format!("目标的依赖版本记录里还记着它：{error}"));
+                    follow_ups.push(MoveFollowUp::BaseRecord(error));
                     false
                 }
             };
@@ -1235,6 +1293,25 @@ async fn settle_backups(
     }
     remove_leftover(id, original, follow_ups).await;
     true
+}
+
+/// 写「已提交」之前把目标里的实例目录与它所在的 `versions` 刷到盘上。日志在数据目录里，与目标不一定在一个卷上：
+/// 日志先落了盘、目标里的改名还在系统缓存里时断电，同卷的收尾看到原位置有、目标里没有，分不清只能不动；跨卷的要
+/// 靠暂存副本往前补。刷不下去（有的文件系统不支持刷目录）只记日志、照旧往下走，由启动收尾按上面的办法兜底，
+/// 与删原件前刷不下去时一样不让移动失败：实例已经在目标里了。
+async fn flush_committed_target(journal: &MoveJournal, env: &MoveEnv) {
+    let versions = journal.target_game_dir.join(VERSIONS_DIR);
+    let dest = versions.join(&journal.id);
+    let env = env.clone();
+    let flushed = blocking(move || {
+        env.flush_dir(&dest)?;
+        env.flush_dir(&versions)
+    })
+    .await;
+    if let Err(err) = flushed {
+        let error = error_with_causes(&err);
+        tracing::warn!(id = %journal.id, %error, "提交后目标没能刷到盘上，照旧记已提交，断电时由启动收尾兜底");
+    }
 }
 
 /// 删旧目录与暂存里能删的，返回还有没有残留。原件（旧目录里的 `instance/`）要等目标里的实例刷到盘上才删：两边不在
@@ -1782,6 +1859,8 @@ async fn blocking<T: Send + 'static>(
 struct Steps<'a> {
     sink: Option<&'a EventSink>,
     plan: Vec<InstallPhase>,
+    /// 报错步骤时当场崩（测试与 debug 构建）还是让这次移动失败（正式构建）。
+    strict: bool,
 }
 
 impl<'a> Steps<'a> {
@@ -1796,15 +1875,24 @@ impl<'a> Steps<'a> {
                 InstallPhase::MoveCommit,
             ]
         };
-        Self { sink, plan }
+        Self {
+            sink,
+            plan,
+            strict: cfg!(any(test, debug_assertions)),
+        }
     }
 
-    fn enter(&self, phase: InstallPhase) {
-        let index = self
-            .plan
-            .iter()
-            .position(|planned| *planned == phase)
-            .expect("只进入步骤表里排定的步骤");
+    /// 报进到哪一步。报的步骤不在表里是程序缺陷：测试与 debug 构建当场崩；正式构建记 error 并让这次移动以内部
+    /// 错误失败（照常走收拾暂存的路），不把整个程序带崩。
+    fn enter(&self, phase: InstallPhase) -> Result<()> {
+        let Some(index) = self.plan.iter().position(|planned| *planned == phase) else {
+            let violation = format!("移动报了步骤表里没有的一步 {phase:?}，表是 {:?}", self.plan);
+            tracing::error!(%violation, "报步骤违反了开工时排定的步骤表（程序缺陷）");
+            if self.strict {
+                panic!("{violation}");
+            }
+            return Err(CoreError::PhaseOrder(violation));
+        };
         emit(
             self.sink,
             CoreEvent::Phase {
@@ -1812,6 +1900,7 @@ impl<'a> Steps<'a> {
                 index,
             },
         );
+        Ok(())
     }
 }
 
@@ -1973,6 +2062,12 @@ fn judge_cross_volume(stage: MoveStage, disk: Disk) -> Verdict {
         Committed | Settled if !disk.target && disk.old => {
             Verdict::Stuck("日志说已提交，可目标里没有这个实例，原件的旧目录还在")
         }
+        // 第二步改名成了，暂存里的副本就成了目标里的实例，两处不会都在。都在，是这一步没落盘（断电、拔盘），目标里那个
+        // 是之后才建出来的同名实例（导入、改名都不看移动日志）：补完会删掉旧目录里的原件与暂存里的副本，两份都不剩，
+        // 备份与游玩记录还会并给那个同名实例。
+        Committed | Settled if disk.target && disk.staged => {
+            Verdict::Stuck("日志说已提交，可目标里和暂存里都有这个实例")
+        }
         Committed | Settled => Verdict::Finish,
         Committing if disk.target && !disk.staged && !disk.source => Verdict::Finish,
         // 「提交中」写在校验通过之后，暂存副本是校验过的。
@@ -2092,6 +2187,9 @@ impl Petalfall {
                         }
                         MoveFollowUp::PlayRecords(reason) | MoveFollowUp::WorldBackups(reason) => {
                             reason.clone()
+                        }
+                        MoveFollowUp::BaseRecord(reason) => {
+                            format!("目标的依赖版本记录里还记着它：{reason}")
                         }
                     })
                     .chain(settlement.unfinished)
@@ -2373,6 +2471,35 @@ mod tests {
             events.push(event);
         }
         events
+    }
+
+    /// 同卷移动的表里没有复制一步：正式构建里报它不崩，以内部错误交回、不发步骤事件；表里有的步骤照常报。
+    #[test]
+    fn a_step_outside_the_plan_fails_the_move_instead_of_panicking_in_release() {
+        let (tx, mut rx) = unbounded_channel();
+        let mut steps = Steps::new(Some(&tx), true);
+        steps.strict = false;
+        match steps.enter(InstallPhase::MoveCopy) {
+            Err(CoreError::PhaseOrder(message)) => {
+                assert!(message.contains("MoveCopy"), "{message}")
+            }
+            other => panic!("应以步骤顺序出错交回：{other:?}"),
+        }
+        assert!(drain(&mut rx).is_empty());
+        steps.enter(InstallPhase::MoveCommit).unwrap();
+        assert_eq!(
+            steps_of(&drain(&mut rx))
+                .iter()
+                .map(|(phase, _)| *phase)
+                .collect::<Vec<_>>(),
+            vec![InstallPhase::MoveCommit]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "步骤表里没有的一步")]
+    fn a_step_outside_the_plan_panics_in_tests() {
+        let _ = Steps::new(None, true).enter(InstallPhase::MoveVerify);
     }
 
     /// 按步骤分好的下载进度：`(步骤, 这一步的全部进度快照)`。
@@ -2982,6 +3109,44 @@ mod tests {
             &[MoveBlocker::HasDependents(vec!["Child".to_owned()])],
         )
         .await;
+    }
+
+    /// 继承着它的只有启动器自己落下、没人玩过、自己也没人继承的依赖版本目录时不拦：实例库不列那个目录，玩家没法
+    /// 先把它移走或删掉。那个目录下面还挂着版本时照样拦。
+    #[tokio::test]
+    async fn an_unused_launcher_dropped_dependency_version_inheriting_from_it_does_not_block() {
+        const DROPPED: &str = "fabric-loader-0.16.10-pack";
+        let dirs = Dirs::new();
+        build_instance(&dirs).await;
+        write_version(
+            &dirs.source,
+            DROPPED,
+            &json!({"id": DROPPED, "inheritsFrom": "pack", "type": "release", "mainClass": "m"})
+                .to_string(),
+        );
+        record_base_versions_in(&dirs.source, &[DROPPED.to_owned()])
+            .await
+            .unwrap();
+        let blockers = || async {
+            dirs.petalfall()
+                .inspect_move(ID, &dirs.target, &MoveEnv::default())
+                .await
+                .unwrap()
+                .preview
+                .blockers
+        };
+        assert_eq!(blockers().await, []);
+
+        write_version(
+            &dirs.source,
+            "Child",
+            &json!({"id": "Child", "inheritsFrom": DROPPED, "type": "release", "mainClass": "m"})
+                .to_string(),
+        );
+        assert_eq!(
+            blockers().await,
+            [MoveBlocker::HasDependents(vec![DROPPED.to_owned()])]
+        );
     }
 
     #[cfg(windows)]
@@ -3901,6 +4066,92 @@ mod tests {
         }
     }
 
+    /// 跨卷提交的改名都做了、日志也记上了已提交，可目标卷上「暂存改名到目标」那一步没落盘（断电、拔盘），暂存里校验过
+    /// 的副本还在；收尾推迟期间，玩家在目标里导入或改名出一个同名实例。目标里那个不是移过去的：补完会删掉旧目录里的
+    /// 原件与暂存里的副本，两份都不剩，备份与游玩记录还会并给那个新实例。所以不动，日志留着、原因里带上各处路径。
+    #[tokio::test]
+    async fn a_newcomer_in_the_target_beside_the_intact_staging_is_left_alone() {
+        let dirs = Dirs::new();
+        build_instance(&dirs).await;
+        let instance = snapshot(&dirs.instance_in(&dirs.source));
+        let backups = snapshot(&dirs.backups_in(&dirs.source));
+        let source_minutes = minutes(&dirs, &dirs.source).await;
+        assert!(source_minutes.is_some());
+        let mut journal = dirs.journal(false);
+        journal.stage = MoveStage::Committed;
+        journal.backups_staged = true;
+        let (staged, staged_backups) = (
+            journal.staged_instance().unwrap(),
+            journal.staged_backups().unwrap(),
+        );
+        copy_all(&dirs.instance_in(&dirs.source), &staged);
+        copy_all(&dirs.backups_in(&dirs.source), &staged_backups);
+        rename(&dirs.instance_in(&dirs.source), &journal.old_instance());
+        rename(&dirs.backups_in(&dirs.source), &journal.old_backups());
+        move_journal::write(&dirs.data, &journal).await.unwrap();
+        // 别人在目标里新建的同名实例：自己的设置与存档，没有备份。
+        let newcomer_dir = write_version(&dirs.target, ID, &instance_json());
+        put(&newcomer_dir.join("options.txt"), b"lang:en_us\n");
+        put(
+            &newcomer_dir.join("saves").join("w").join("level.dat"),
+            b"newcomer-level",
+        );
+        let newcomer = snapshot(&newcomer_dir);
+
+        let recovered = dirs.petalfall().recover_instance_moves().await.unwrap();
+
+        let [MoveRecovery::Deferred { id, reason }] = &recovered[..] else {
+            panic!("{recovered:?}");
+        };
+        assert_eq!(id, ID);
+        assert!(
+            reason.starts_with("日志说已提交，可目标里和暂存里都有这个实例"),
+            "{reason}"
+        );
+        for path in [
+            dirs.instance_in(&dirs.source),
+            dirs.instance_in(&dirs.target),
+            journal.old_dir.clone(),
+            staged.clone(),
+        ] {
+            assert!(
+                reason.contains(&path.display().to_string()),
+                "原因里应有 {}：{reason}",
+                path.display()
+            );
+        }
+        let left_alone = || {
+            assert_eq!(
+                snapshot(&journal.old_instance()),
+                instance,
+                "旧目录里的原件"
+            );
+            assert_eq!(snapshot(&staged), instance, "暂存里的副本");
+            assert_eq!(snapshot(&newcomer_dir), newcomer, "目标里的新实例");
+            assert_eq!(snapshot(&journal.old_backups()), backups, "原备份");
+            assert_eq!(snapshot(&staged_backups), backups, "暂存里的备份副本");
+            assert!(
+                !dirs.backups_in(&dirs.target).exists(),
+                "备份不能并给目标里的新实例"
+            );
+            assert_eq!(
+                journals(&dirs),
+                [journal_file(&journal.token)],
+                "日志要留着"
+            );
+        };
+        left_alone();
+        assert_eq!(minutes(&dirs, &dirs.source).await, source_minutes);
+        assert_eq!(minutes(&dirs, &dirs.target).await, None);
+
+        // 再收一遍结果相同，什么都不动。
+        let again = dirs.petalfall().recover_instance_moves().await.unwrap();
+        assert_eq!(again, recovered);
+        left_alone();
+        assert_eq!(minutes(&dirs, &dirs.source).await, source_minutes);
+        assert_eq!(minutes(&dirs, &dirs.target).await, None);
+    }
+
     /// 复制阶段中断时暂存看着齐全也没校验过：删暂存，原件不动，绝不往前补完。
     #[tokio::test]
     async fn an_interrupted_copy_is_never_rolled_forward() {
@@ -4035,6 +4286,59 @@ mod tests {
         assert_eq!(snapshot(&dirs.backups_in(&dirs.source)), newcomer_backups);
         assert_eq!(minutes(&dirs, &dirs.source).await, Some(30));
         assert_eq!(minutes(&dirs, &dirs.target).await, Some(60));
+    }
+
+    /// 数据目录里唯一那份移动日志此刻在盘上记的进度。
+    fn stage_on_disk(data: &Path) -> MoveStage {
+        let files: Vec<PathBuf> = std::fs::read_dir(data.join("moves"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        let [file] = &files[..] else {
+            panic!("应当正好一份日志：{files:?}");
+        };
+        serde_json::from_slice::<MoveJournal>(&std::fs::read(file).unwrap())
+            .unwrap()
+            .stage
+    }
+
+    /// 同卷、跨卷提交之后，头两次刷盘都是目标里的实例目录与 versions，那时盘上的日志还停在提交中：「已提交」写在
+    /// 目标里的改名落盘之后。
+    #[tokio::test]
+    async fn the_target_is_flushed_before_the_journal_says_committed() {
+        for (label, env) in [("同卷", MoveEnv::default()), ("跨卷", cross_volume())] {
+            let dirs = Dirs::new();
+            build_instance(&dirs).await;
+            let flushed: Arc<Mutex<Vec<(PathBuf, MoveStage)>>> = Arc::default();
+            let (log, data) = (flushed.clone(), dirs.data.clone());
+            let env = MoveEnv {
+                flush_fault: Some(Arc::new(move |path: &Path| {
+                    let stage = stage_on_disk(&data);
+                    log.lock().unwrap().push((path.to_path_buf(), stage));
+                    Ok(())
+                })),
+                ..env
+            };
+
+            let moved = dirs
+                .petalfall()
+                .move_instance_files_with(&dirs.request(), None, &env)
+                .await
+                .unwrap();
+
+            assert_eq!(moved, outcome(&dirs, &moved.token), "{label}");
+            let flushed = flushed.lock().unwrap();
+            assert_eq!(
+                flushed.get(..2),
+                Some(
+                    &[
+                        (dirs.instance_in(&dirs.target), MoveStage::Committing),
+                        (dirs.target.join(VERSIONS_DIR), MoveStage::Committing),
+                    ][..]
+                ),
+                "{label}：{flushed:?}"
+            );
+        }
     }
 
     /// 回滚时，要带的基底版本里只复制了 jar、还没有版本 JSON 的目录整个删掉、记录收回；JSON 已经落下的留着。
@@ -4240,6 +4544,86 @@ mod tests {
         );
     }
 
+    /// 目标的依赖版本记录改不了（记录文件的位置被一个同名目录占着）：实例、备份与游玩记录照常补完，跟进项里带着这
+    /// 一项、原因写明记录文件；日志停在已提交。确认之后再收尾仍改不了时，留着日志、原因里说是依赖版本记录；能改了
+    /// 就去掉陈旧的同名记录，收尾完成、删掉日志。
+    #[tokio::test]
+    async fn a_base_record_that_cannot_be_updated_is_reported_and_retried() {
+        let dirs = Dirs::new();
+        build_instance(&dirs).await;
+        let instance = snapshot(&dirs.instance_in(&dirs.source));
+        let backups = snapshot(&dirs.backups_in(&dirs.source));
+        let mut journal = dirs.journal(true);
+        journal.stage = MoveStage::Committed;
+        rename(&dirs.backups_in(&dirs.source), &journal.old_backups());
+        rename(
+            &dirs.instance_in(&dirs.source),
+            &dirs.instance_in(&dirs.target),
+        );
+        move_journal::write(&dirs.data, &journal).await.unwrap();
+        let record = at(&dirs.target, ".petalfall/base-versions.json");
+        std::fs::create_dir_all(&record).unwrap();
+
+        let recovered = dirs.petalfall().recover_instance_moves().await.unwrap();
+
+        let [MoveRecovery::Completed(outcome)] = &recovered[..] else {
+            panic!("{recovered:?}");
+        };
+        assert!(
+            matches!(&outcome.follow_ups[..], [MoveFollowUp::BaseRecord(reason)]
+                if reason.contains(&record.display().to_string())),
+            "{:?}",
+            outcome.follow_ups
+        );
+        assert_eq!(snapshot(&dirs.instance_in(&dirs.target)), instance);
+        assert_eq!(snapshot(&dirs.backups_in(&dirs.target)), backups);
+        assert_eq!(minutes(&dirs, &dirs.target).await, Some(60));
+        assert_eq!(minutes(&dirs, &dirs.source).await, None);
+        let left = move_journal::read(&dirs.data, &journal.token)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (left.stage, left.records_moved),
+            (MoveStage::Committed, true)
+        );
+
+        dirs.petalfall()
+            .confirm_instance_move(&journal.token)
+            .await
+            .unwrap();
+        let recovered = dirs.petalfall().recover_instance_moves().await.unwrap();
+        let [MoveRecovery::Deferred { id, reason }] = &recovered[..] else {
+            panic!("{recovered:?}");
+        };
+        assert_eq!(id, ID);
+        assert!(
+            reason.contains("目标的依赖版本记录里还记着它")
+                && reason.contains(&record.display().to_string()),
+            "{reason}"
+        );
+        assert_eq!(journals(&dirs), [journal_file(&journal.token)]);
+
+        std::fs::remove_dir(&record).unwrap();
+        record_base_versions_in(&dirs.target, &[ID.to_owned(), "别人的".to_owned()])
+            .await
+            .unwrap();
+        let recovered = dirs.petalfall().recover_instance_moves().await.unwrap();
+        assert_eq!(
+            recovered,
+            [MoveRecovery::Settled {
+                id: ID.to_owned(),
+                source_game_dir: dirs.source.clone(),
+                target_game_dir: dirs.target.clone(),
+            }]
+        );
+        assert_eq!(
+            base_record(&dirs.target),
+            Some(json!({"versions": ["别人的"]}))
+        );
+        assert!(journals(&dirs).is_empty(), "{:?}", journals(&dirs));
+    }
+
     /// 执行完日志留着、挡住同一个实例再移，等调用方确认；没确认就退出的，启动收尾再交出 Completed；确认后日志删掉，
     /// 再收尾什么都没有。重复确认算成功，不像日志编号的确认报错。
     #[tokio::test]
@@ -4419,6 +4803,7 @@ mod tests {
         };
         let only_staged = Verdict::Stuck("原位置和旧目录里都没有这个实例，只剩暂存里的副本");
         let target_gone = Verdict::Stuck("日志说已提交，可目标游戏目录已经不在了");
+        let target_and_staged = Verdict::Stuck("日志说已提交，可目标里和暂存里都有这个实例");
         let cases = [
             // 同卷：一次改名，在目标且不在原位才算提交了。
             (
@@ -4593,6 +4978,44 @@ mod tests {
                 false,
                 disk(true, false, false, true),
                 Verdict::RollForward,
+            ),
+            // 已提交、目标里有、暂存里也还有：第二步改名没落盘，目标里那个是后来别人建的同名实例。补完会删掉旧目录里的
+            // 原件与暂存里的副本，不动；原件在不在旧目录、原目录里有没有同名的新实例都一样。
+            (
+                Committed,
+                false,
+                disk(false, true, true, true),
+                target_and_staged,
+            ),
+            (
+                Committed,
+                false,
+                disk(false, true, false, true),
+                target_and_staged,
+            ),
+            (
+                Committed,
+                false,
+                disk(true, true, false, true),
+                target_and_staged,
+            ),
+            (
+                Committed,
+                false,
+                disk(true, true, true, true),
+                target_and_staged,
+            ),
+            (
+                Settled,
+                false,
+                disk(false, true, true, true),
+                target_and_staged,
+            ),
+            (
+                Settled,
+                false,
+                disk(false, true, false, true),
+                target_and_staged,
             ),
             // 目标游戏目录整个不在：回滚照常，补完一律不做；只剩清理的照常清理。
             (Copying, false, no_target(true, false), Verdict::Discard),

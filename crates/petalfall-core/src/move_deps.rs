@@ -13,9 +13,8 @@ use std::path::{Path, PathBuf};
 
 use petalfall_install::GameLayout;
 use petalfall_install::natives::native_jar_relpath;
-use petalfall_install::plan::{asset_object_tasks, library_tasks, logging_task};
-use petalfall_instance::is_safe_instance_id;
-use petalfall_version::loader::{arg_tokens, flag_value};
+use petalfall_install::plan::{asset_object_tasks, library_tasks, logging_task, processor_outputs};
+use petalfall_instance::{discover_versions, is_safe_instance_id};
 use petalfall_version::{
     RuntimeContext, VersionJson, check_path_segment, resolve, select_libraries,
 };
@@ -23,15 +22,14 @@ use serde_json::Value;
 
 use crate::InstanceError;
 use crate::error::{CoreError, Result};
+use crate::instance_move::{BaseConflict, BaseConflictReason};
+use crate::instances::{blocking_dependents, hide_base_versions};
 use crate::launch::read_asset_index;
 use crate::modfs::try_exists;
 use crate::workdir::read_version_json;
 
 /// 继承链的长度上限，与 `instances.rs` 里给实例锁取链的上限相同：两边取到的基底要一致。
 const MAX_INHERIT_DEPTH: usize = 16;
-
-/// 启动参数没写 `--fml.forgeGroup` 时 FML 按这个组找自己的库，处理器产物也落在这个组下。
-const DEFAULT_FORGE_GROUP: &str = "net.minecraftforge";
 
 /// 一个要补到目标的文件。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,8 +54,8 @@ pub(crate) struct DependencyPlan {
     pub bases: Vec<BaseVersionCopy>,
     /// 目标里已有、可以当成同一个基底复用的基底版本（判法见 [`same_base`]）。
     pub reused_bases: Vec<String>,
-    /// 目标里已有同名目录、不能复用（或缺版本 JSON、版本 JSON 坏了）的基底版本。
-    pub conflicting_bases: Vec<String>,
+    /// 目标里已有同名目录、不能复用（内容不同、缺版本 JSON 或版本 JSON 坏了）的基底版本，由近及远。
+    pub conflicting_bases: Vec<BaseConflict>,
     /// 源里也缺的共用文件数。
     pub missing_in_source: u64,
 }
@@ -126,8 +124,12 @@ pub(crate) async fn plan_dependencies(
         missing_in_source,
         ..DependencyPlan::default()
     };
+    let mut blocked = Vec::new();
     for base in &chain.bases {
-        classify_base(&source, &target, base, &mut plan).await?;
+        blocked.extend(classify_base(&source, &target, base, &mut plan).await?);
+    }
+    if !blocked.is_empty() {
+        plan.conflicting_bases = describe_conflicts(&target, blocked).await?;
     }
     Ok(plan)
 }
@@ -229,64 +231,23 @@ fn native_jars(
     Ok(jars)
 }
 
-/// 加载器处理器产物所在的库目录，按合并后版本 JSON 的 `--fml.*` 启动参数推出。处理器的产物按 `[坐标]` 落到
-/// 坐标对应的库路径（见 forge.rs 的 `resolve_outputs`），Forge 的补丁 jar 是 `<组>:forge:<mc>-<forge>:client`，
-/// NeoForge 的是 `net.neoforged:neoforge:<版本>:client`，反混淆产物是 `net.minecraft:client:<mc>-<mcp 或 neoform>:*`。
-/// 不是 Forge 系的版本没有这些参数，得到空表。
+/// 加载器处理器产物所在的库目录：[`processor_outputs`] 按合并后版本 JSON 的 `--fml.*` 启动参数推出的补丁 jar
+/// 所在的目录，以及反混淆目录，都整目录带上。反混淆目录里有一个只在 1.13 到 1.15 的 Forge 上才有，别的版本
+/// 源里没有它，由 [`collect_files`] 跳过。不是 Forge 系的版本没有这些参数，得到空表。
 fn processor_output_dirs(merged: &VersionJson, layout: &GameLayout) -> Result<Vec<PathBuf>> {
-    let tokens = arg_tokens(merged);
-    let mc = fml_arg(&tokens, "--fml.mcVersion")?;
-    let mut dirs = Vec::new();
-    if let (Some(mc), Some(forge)) = (&mc, fml_arg(&tokens, "--fml.forgeVersion")?) {
-        let group =
-            fml_arg(&tokens, "--fml.forgeGroup")?.unwrap_or_else(|| DEFAULT_FORGE_GROUP.to_owned());
-        dirs.push(library_dir(
-            layout,
-            &group,
-            "forge",
-            &format!("{mc}-{forge}"),
-        )?);
-    }
-    if let (Some(mc), Some(mcp)) = (&mc, fml_arg(&tokens, "--fml.mcpVersion")?) {
-        dirs.push(library_dir(
-            layout,
-            "net.minecraft",
-            "client",
-            &format!("{mc}-{mcp}"),
-        )?);
-    }
-    if let Some(neoforge) = fml_arg(&tokens, "--fml.neoForgeVersion")? {
-        dirs.push(library_dir(layout, "net.neoforged", "neoforge", &neoforge)?);
-    }
-    if let (Some(mc), Some(neoform)) = (&mc, fml_arg(&tokens, "--fml.neoFormVersion")?) {
-        dirs.push(library_dir(
-            layout,
-            "net.minecraft",
-            "client",
-            &format!("{mc}-{neoform}"),
-        )?);
-    }
-    Ok(dirs)
-}
-
-/// 一个 `--fml.*` 参数的取值。它要拼进库目录的路径：拼成 `<mc>-<版本>` 之后 `..` 就不再是一个点段，查不出来，
-/// 所以拼之前逐个按单个路径段检查。
-fn fml_arg(tokens: &[String], flag: &str) -> Result<Option<String>> {
-    let Some(value) = flag_value(tokens, flag) else {
-        return Ok(None);
-    };
-    check_path_segment(&value).map_err(|problem| petalfall_install::Error::UnsafePath {
-        entry: format!("启动参数 {flag}"),
-        path: value.clone(),
-        problem,
-    })?;
-    Ok(Some(value))
-}
-
-/// maven 坐标 `group:artifact:version` 的目录 `libraries/<group 路径>/<artifact>/<version>`。
-fn library_dir(layout: &GameLayout, group: &str, artifact: &str, version: &str) -> Result<PathBuf> {
-    let relative = format!("{}/{artifact}/{version}", group.replace('.', "/"));
-    Ok(layout.checked_library_path(&format!("{group}:{artifact}:{version}"), &relative)?)
+    let outputs = processor_outputs(merged)?;
+    let patched_dirs = outputs.patched_jars.iter().map(|jar| {
+        layout
+            .library_path(jar)
+            .parent()
+            .expect("补丁 jar 的路径带着坐标目录")
+            .to_path_buf()
+    });
+    let deobf_dirs = outputs
+        .deobf_dirs
+        .iter()
+        .map(|dir| layout.library_path(dir));
+    Ok(patched_dirs.chain(deobf_dirs).collect())
 }
 
 /// 把清单里的文件与处理器产物目录下的文件落到目标，去掉目标已有的。清单里源也缺的计数；产物目录在源里不存在
@@ -396,25 +357,40 @@ fn files_under(dir: &Path) -> Result<Vec<(PathBuf, u64)>> {
     Ok(files)
 }
 
-/// 一个基底版本在目标里的处境：没有就带过去，有同名目录时按 [`same_base`] 比较两份版本 JSON。
+/// 目标里挡着一个基底版本的同名目录，还没看实例库列不列它、谁靠它运行（见 [`describe_conflicts`]）。
+struct Blocked {
+    id: String,
+    dir: PathBuf,
+    reason: BaseConflictReason,
+}
+
+/// 一个基底版本在目标里的处境：没有就带过去，有同名目录时按 [`same_base`] 比较两份版本 JSON，能复用就记下复用，
+/// 不能就交回挡路的目录。
 async fn classify_base(
     source: &GameLayout,
     target: &GameLayout,
     id: &str,
     plan: &mut DependencyPlan,
-) -> Result<()> {
+) -> Result<Option<Blocked>> {
     let source_json = source.version_json(id);
-    if try_exists(&target.version_dir(id)).await? {
-        let same = match target_json_value(&target.version_json(id)).await? {
-            Some(theirs) => same_base(theirs, source_json_value(&source_json).await?),
-            None => false,
+    let dir = target.version_dir(id);
+    if try_exists(&dir).await? {
+        let reason = match target_json(&target.version_json(id)).await? {
+            TargetJson::Parsed(theirs) => {
+                if same_base(theirs, source_json_value(&source_json).await?) {
+                    plan.reused_bases.push(id.to_owned());
+                    return Ok(None);
+                }
+                BaseConflictReason::Differs
+            }
+            TargetJson::Missing => BaseConflictReason::MissingJson,
+            TargetJson::Unreadable => BaseConflictReason::UnreadableJson,
         };
-        if same {
-            plan.reused_bases.push(id.to_owned());
-        } else {
-            plan.conflicting_bases.push(id.to_owned());
-        }
-        return Ok(());
+        return Ok(Some(Blocked {
+            id: id.to_owned(),
+            dir,
+            reason,
+        }));
     }
     let mut files = Vec::new();
     for src in [source_json, source.version_jar(id)] {
@@ -430,7 +406,7 @@ async fn classify_base(
         id: id.to_owned(),
         files,
     });
-    Ok(())
+    Ok(None)
 }
 
 /// 目标里的同名基底能不能当成源里的那个复用。同一个原版 id 的 JSON Mojang 会重发（2021-12 的 log4j 修补改了
@@ -465,18 +441,57 @@ fn without_times(mut json: Value) -> Value {
     json
 }
 
-/// 目标里同名基底的版本 JSON 解析成的值；文件不存在或解析不了时为 `None`。解析不了的那份已经坏了，和缺了一样
-/// 不能拿来复用，也不能覆盖（它属于目标里的别的实例），按冲突交给玩家处理。
-async fn target_json_value(path: &Path) -> Result<Option<Value>> {
+/// 目标里同名基底的版本 JSON。
+enum TargetJson {
+    Parsed(Value),
+    Missing,
+    /// 解析不了：那份已经坏了，和缺了一样不能拿来复用，也不能覆盖（它可能属于目标里的别的实例），按冲突交给玩家处理。
+    Unreadable,
+}
+
+async fn target_json(path: &Path) -> Result<TargetJson> {
     match tokio::fs::read(path).await {
-        Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Ok(bytes) => Ok(match serde_json::from_slice(&bytes) {
+            Ok(value) => TargetJson::Parsed(value),
+            Err(_) => TargetJson::Unreadable,
+        }),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(TargetJson::Missing),
         Err(source) => Err(petalfall_base::Error::Io {
             path: path.to_path_buf(),
             source,
         }
         .into()),
     }
+}
+
+/// 给挡路的同名目录补上玩家处理它要知道的两件事：目标的实例库列不列它，目标里有没有版本靠它运行。口径同实例库
+/// （[`hide_base_versions`]）与删除、改名前的依赖检查（[`blocking_dependents`]）：启动器早先落下、没当实例用过的
+/// 依赖版本目录实例库不列，玩家在界面里找不到它，只能到文件夹里删掉或改名。
+async fn describe_conflicts(
+    target: &GameLayout,
+    blocked: Vec<Blocked>,
+) -> Result<Vec<BaseConflict>> {
+    let scan = discover_versions(target.root()).await?;
+    let mut listed = scan.clone();
+    hide_base_versions(target.root(), &mut listed).await;
+    // 目录名与 inheritsFrom 的写法可能只差大小写，Windows 上是同一个目录。
+    let listed: HashSet<String> = listed
+        .versions
+        .iter()
+        .map(|version| version.id.to_lowercase())
+        .chain(listed.broken.iter().map(|broken| broken.id.to_lowercase()))
+        .collect();
+    let mut conflicts = Vec::with_capacity(blocked.len());
+    for Blocked { id, dir, reason } in blocked {
+        conflicts.push(BaseConflict {
+            listed: listed.contains(&id.to_lowercase()),
+            dependents: blocking_dependents(target.root(), &scan, &id).await,
+            id,
+            dir,
+            reason,
+        });
+    }
+    Ok(conflicts)
 }
 
 /// 源里基底的版本 JSON 解析成的值。读继承链时已经解析过一次，这里再出错照实报。比较解析后的值而不是字节：
@@ -535,6 +550,14 @@ mod tests {
         plan_dependencies(source, target, id, &runtime())
             .await
             .unwrap()
+    }
+
+    /// 挡路的基底版本 id 与原因，由近及远。
+    fn conflicts_of(plan: &DependencyPlan) -> Vec<(String, BaseConflictReason)> {
+        plan.conflicting_bases
+            .iter()
+            .map(|c| (c.id.clone(), c.reason))
+            .collect()
     }
 
     /// 文件清单换成目标下的相对路径与大小，按路径排序；同时核对源与目标是同一个相对位置。
@@ -671,8 +694,9 @@ mod tests {
         assert_eq!(plan.total_bytes(), 0);
     }
 
-    /// 1.20.4 之前的 Forge：补丁 jar 与反混淆产物不在库清单里，按 `--fml.*` 参数推出的两个目录整个带上（递归），
-    /// 库清单里也有的 universal jar 只列一次，目标已有的跳过。没写 `--fml.forgeGroup` 时按 net.minecraftforge。
+    /// 1.20.4 之前的 Forge：补丁 jar 与反混淆产物不在库清单里，按 `--fml.*` 参数推出的目录整个带上（递归），
+    /// 库清单里也有的 universal jar 只列一次，目标已有的跳过。没写 `--fml.forgeGroup` 时看版本带的是哪一家的
+    /// FML：Forge 的按 net.minecraftforge，NeoForge 自己的 FML 按 net.neoforged。
     #[tokio::test]
     async fn forge_1_20_1_brings_the_processor_output_dirs() {
         let (_tmp, source, target) = game_dirs();
@@ -733,22 +757,78 @@ mod tests {
         assert_eq!(plan.missing_in_source, 0);
         assert_eq!(plan.total_bytes(), 5 + 3 + 3 + 4 + 7 + 9 + 5);
 
-        // 1.20.1 的 NeoForge 沿用 Forge 的参数、组名换成 net.neoforged；推出来的目录源里没有就跳过，不算缺失。
+        // 1.20.1 的 NeoForge 沿用 Forge 的参数但不写组，带的是它自己的 FML，补丁 jar 在 net.neoforged 下；
+        // 推出来的目录源里没有就跳过，不算缺失。
+        let fork_fml = "libraries/net/neoforged/fancymodloader/loader/47.2.2/loader-47.2.2.jar";
         let fork = json!({
             "id": "新森林",
             "arguments": forge_args(&[
-                "--fml.forgeVersion", "47.1.106", "--fml.mcVersion", "1.20.1",
-                "--fml.forgeGroup", "net.neoforged", "--fml.mcpVersion", "20230612.999999"
-            ])
+                "--fml.forgeVersion", "47.1.106", "--fml.fmlVersion", "47.2.2",
+                "--fml.mcVersion", "1.20.1", "--fml.mcpVersion", "20230612.999999"
+            ]),
+            "libraries": [artifact(
+                "net.neoforged.fancymodloader:loader:47.2.2",
+                "net/neoforged/fancymodloader/loader/47.2.2/loader-47.2.2.jar"
+            )]
         });
         put_version(&source, "新森林", &fork.to_string());
         let fork_jar =
             "libraries/net/neoforged/forge/1.20.1-47.1.106/forge-1.20.1-47.1.106-client.jar";
         put(&at(&source, fork_jar), b"fork");
+        put(&at(&source, fork_fml), b"fml");
+        // 同版本号的 Forge 目录不是它的，不带。
+        put(
+            &at(
+                &source,
+                "libraries/net/minecraftforge/forge/1.20.1-47.1.106/forge-1.20.1-47.1.106-client.jar",
+            ),
+            b"not mine",
+        );
         let plan = plan_between(&source, &target, "新森林").await;
         assert_eq!(
             relative(&plan.files, &source, &target),
-            vec![(fork_jar.to_owned(), 4)]
+            vec![(fork_fml.to_owned(), 3), (fork_jar.to_owned(), 4)]
+        );
+        assert_eq!(plan.missing_in_source, 0);
+    }
+
+    /// 1.13 到 1.15 的 Forge：extra、slim 生成在不带 mcp 版本号的 client 目录里，带 mcp 版本号的目录里只有 srg，
+    /// 两个目录都带。别的游戏版本的 client 目录不带。
+    #[tokio::test]
+    async fn old_forge_brings_the_unversioned_client_dir() {
+        let (_tmp, source, target) = game_dirs();
+        let instance = json!({
+            "id": "老存档",
+            "mainClass": "cpw.mods.modlauncher.Launcher",
+            "arguments": forge_args(&[
+                "--fml.forgeVersion", "31.2.62", "--fml.mcVersion", "1.15.2",
+                "--fml.forgeGroup", "net.minecraftforge", "--fml.mcpVersion", "20200515.085601"
+            ])
+        });
+        put_version(&source, "老存档", &instance.to_string());
+        let client = "libraries/net/minecraft/client";
+        let patched =
+            "libraries/net/minecraftforge/forge/1.15.2-31.2.62/forge-1.15.2-31.2.62-client.jar";
+        let srg = format!("{client}/1.15.2-20200515.085601/client-1.15.2-20200515.085601-srg.jar");
+        let extra = format!("{client}/1.15.2/client-1.15.2-extra.jar");
+        let slim = format!("{client}/1.15.2/client-1.15.2-slim.jar");
+        put(&at(&source, patched), b"patched");
+        put(&at(&source, &srg), b"srg");
+        put(&at(&source, &extra), b"extra");
+        put(&at(&source, &slim), b"slim");
+        put(
+            &at(
+                &source,
+                &format!("{client}/1.14.4/client-1.14.4-extra-stable.jar"),
+            ),
+            b"other version",
+        );
+
+        let plan = plan_between(&source, &target, "老存档").await;
+
+        assert_eq!(
+            relative(&plan.files, &source, &target),
+            vec![(srg, 3), (extra, 5), (slim, 4), (patched.to_owned(), 7)]
         );
         assert_eq!(plan.missing_in_source, 0);
     }
@@ -890,14 +970,25 @@ mod tests {
         put_version(&differs, "1.20.1", &VANILLA.replace("release", "snapshot"));
         let plan = plan_between(&source, &differs, "整合包").await;
         assert_eq!(plan.reused_bases, vec![FORGE_ID.to_owned()]);
-        assert_eq!(plan.conflicting_bases, vec!["1.20.1".to_owned()]);
+        assert_eq!(
+            conflicts_of(&plan),
+            vec![("1.20.1".to_owned(), BaseConflictReason::Differs)]
+        );
+        assert_eq!(
+            plan.conflicting_bases[0].dir,
+            at(&differs, "versions/1.20.1"),
+            "报的是目标里挡路的那个目录"
+        );
         assert!(plan.bases.is_empty());
 
         // 加载器版本只有空目录（缺 JSON）：算冲突；原版没有就照常带。
         let broken = tmp.path().join("缺 JSON 的目标");
         std::fs::create_dir_all(at(&broken, &format!("versions/{FORGE_ID}"))).unwrap();
         let plan = plan_between(&source, &broken, "整合包").await;
-        assert_eq!(plan.conflicting_bases, vec![FORGE_ID.to_owned()]);
+        assert_eq!(
+            conflicts_of(&plan),
+            vec![(FORGE_ID.to_owned(), BaseConflictReason::MissingJson)]
+        );
         assert_eq!(
             plan.bases.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(),
             vec!["1.20.1"]
@@ -906,10 +997,58 @@ mod tests {
         put_version(&broken, "1.20.1", "{ not json");
         let plan = plan_between(&source, &broken, "整合包").await;
         assert_eq!(
-            plan.conflicting_bases,
-            vec![FORGE_ID.to_owned(), "1.20.1".to_owned()]
+            conflicts_of(&plan),
+            vec![
+                (FORGE_ID.to_owned(), BaseConflictReason::MissingJson),
+                ("1.20.1".to_owned(), BaseConflictReason::UnreadableJson),
+            ]
         );
         assert!(plan.bases.is_empty() && plan.reused_bases.is_empty());
+    }
+
+    /// 挡路的同名目录带上玩家处理它要知道的：没记成依赖版本的是玩家的实例，实例库列着；启动器早先落下、没人用的
+    /// 依赖版本目录实例库不列，也没有版本靠它；有实例继承它时照删除前的依赖检查列出来，实例库照旧不列它。
+    #[tokio::test]
+    async fn conflicting_bases_say_whether_the_library_lists_them_and_who_runs_on_them() {
+        use crate::instances::record_base_versions_in;
+        let (_tmp, source, target) = game_dirs();
+        put_version(
+            &source,
+            "1.20.1",
+            r#"{"id":"1.20.1","type":"release","mainClass":"M"}"#,
+        );
+        put_version(
+            &source,
+            "整合包",
+            r#"{"id":"整合包","inheritsFrom":"1.20.1","mainClass":"M"}"#,
+        );
+        put_version(
+            &target,
+            "1.20.1",
+            r#"{"id":"1.20.1","type":"snapshot","mainClass":"M"}"#,
+        );
+        let describe = async || {
+            let plan = plan_between(&source, &target, "整合包").await;
+            let [conflict] = plan.conflicting_bases.as_slice() else {
+                panic!("应恰有一处冲突：{:?}", plan.conflicting_bases);
+            };
+            assert_eq!(conflict.dir, at(&target, "versions/1.20.1"));
+            (conflict.listed, conflict.dependents.clone())
+        };
+
+        assert_eq!(describe().await, (true, Vec::new()));
+
+        record_base_versions_in(&target, &["1.20.1".to_owned()])
+            .await
+            .unwrap();
+        assert_eq!(describe().await, (false, Vec::new()));
+
+        put_version(
+            &target,
+            "老存档",
+            r#"{"id":"老存档","inheritsFrom":"1.20.1","mainClass":"M"}"#,
+        );
+        assert_eq!(describe().await, (false, vec!["老存档".to_owned()]));
     }
 
     /// 1.12.2 的原版 JSON：日志配置与 time 随 Mojang 重发而变，releaseTime 与客户端 jar 不变。
@@ -949,10 +1088,15 @@ mod tests {
         let classify = async |target: &Path| {
             let plan = plan_between(&source, target, "空岛").await;
             assert!(plan.bases.is_empty());
-            (plan.reused_bases, plan.conflicting_bases)
+            (plan.reused_bases.clone(), conflicts_of(&plan))
         };
-        let reused = || (vec!["1.12.2".to_owned()], Vec::<String>::new());
-        let conflicting = || (Vec::<String>::new(), vec!["1.12.2".to_owned()]);
+        let reused = || (vec!["1.12.2".to_owned()], Vec::new());
+        let conflicting = || {
+            (
+                Vec::<String>::new(),
+                vec![("1.12.2".to_owned(), BaseConflictReason::Differs)],
+            )
+        };
 
         let old = tmp.path().join("2021 年前装的");
         put_version(
@@ -1063,7 +1207,10 @@ mod tests {
         );
         let plan = plan_between(&source, &differs, "格雷科技").await;
         assert_eq!(plan.reused_bases, vec!["1.12.2".to_owned()]);
-        assert_eq!(plan.conflicting_bases, vec![forge_id.to_owned()]);
+        assert_eq!(
+            conflicts_of(&plan),
+            vec![(forge_id.to_owned(), BaseConflictReason::Differs)]
+        );
     }
 
     /// 只给别的平台的库按规则筛掉，源里有文件也不列。

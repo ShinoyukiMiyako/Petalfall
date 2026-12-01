@@ -31,7 +31,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use petalfall_base::PathLocks;
 use petalfall_base::fs::Sha1Hasher;
@@ -48,7 +48,7 @@ use crate::health::SourceHealth;
 use crate::progress::{FileProgress, ProgressReporter};
 use crate::source::SourcePlan;
 use crate::task::DownloadTask;
-use crate::watchdog::{Armed, Slow, WatchdogConfig};
+use crate::watchdog::{Armed, Carrier, Lane, Slow, WatchdogConfig};
 
 /// 下载引擎的运行参数。
 #[derive(Clone, Default)]
@@ -66,9 +66,12 @@ pub struct DownloadConfig {
 /// 单文件下载引擎。可廉价克隆（内部 `reqwest::Client` 与配置均为 `Arc` 共享），供并发池分发。
 #[derive(Clone)]
 pub struct Downloader {
-    client: reqwest::Client,
-    /// 不自动跟随跳转的客户端，带凭据的任务全靠它发请求；没装时带凭据的任务直接报错。
-    manual_client: Option<reqwest::Client>,
+    /// 轮流发请求的客户端，至少一个，见 [`Downloader::with_lanes`]。
+    clients: Arc<[reqwest::Client]>,
+    /// 不自动跟随跳转的客户端，带凭据的任务全靠它们发请求；没装时带凭据的任务直接报错。
+    manual_clients: Option<Arc<[reqwest::Client]>>,
+    /// 下一个请求用第几个客户端。克隆出的引擎共用一个计数，一批文件整体轮转。
+    next_lane: Arc<AtomicUsize>,
     config: Arc<DownloadConfig>,
     /// 跨任务共享的源健康表：克隆出的引擎共用同一份，一个文件学到的教训整批受用。
     health: Arc<SourceHealth>,
@@ -88,8 +91,9 @@ impl Downloader {
         health: Arc<SourceHealth>,
     ) -> Self {
         Self {
-            client,
-            manual_client: None,
+            clients: Arc::from([client]),
+            manual_clients: None,
+            next_lane: Arc::new(AtomicUsize::new(0)),
             config: Arc::new(config),
             health,
         }
@@ -98,8 +102,33 @@ impl Downloader {
     /// 装上不自动跟随跳转的客户端，应由 [`petalfall_base::http::build_manual_redirect_client`] 构建。
     /// 共享客户端跟随跳转时会把自定义头原样带到下一跳，带凭据的任务因此只能走这个客户端。
     pub fn with_manual_redirect_client(mut self, client: reqwest::Client) -> Self {
-        self.manual_client = Some(client);
+        self.manual_clients = Some(Arc::from([client]));
         self
+    }
+
+    /// 换成几组轮流使用的客户端：`clients` 与 `manual` 各自轮转，每个请求（每次尝试、每个分片）取下一个。
+    ///
+    /// 为什么要多个客户端：HTTP/2 下一个客户端对同一个主机只建一条连接，一批几十个文件、一个大文件的几个分片全挤在
+    /// 这一条 TCP 上。跨境线路丢包时单条连接的吞吐很低，并发再多也提不上去；每个客户端有自己的连接池，分给 N 个客户端
+    /// 就是 N 条连接。只走 HTTP/1.1 的主机本来就一个请求一条连接，不受影响。
+    ///
+    /// `clients` 不能为空；`manual` 为空表示不装不跳转的客户端。
+    pub fn with_lanes(
+        mut self,
+        clients: impl Into<Arc<[reqwest::Client]>>,
+        manual: impl Into<Arc<[reqwest::Client]>>,
+    ) -> Self {
+        let clients = clients.into();
+        assert!(!clients.is_empty(), "下载引擎至少要一个客户端");
+        let manual = manual.into();
+        self.clients = clients;
+        self.manual_clients = (!manual.is_empty()).then_some(manual);
+        self
+    }
+
+    /// 这一个请求用第几号客户端。
+    fn lane(&self, of: usize) -> usize {
+        self.next_lane.fetch_add(1, Ordering::Relaxed) % of
     }
 
     /// 只读访问源健康表。
@@ -135,7 +164,7 @@ impl Downloader {
         }
         // 装配缺陷在碰磁盘、发请求之前就报出来：拖到请求时才发现，会在重试与换源里打转，
         // 还会被记成源的故障。
-        self.route_for(task)?;
+        self.check_routable(task)?;
         let _dest = lock_dest(&task.dest, cancel).await?;
         let file = FileProgress::on_link(progress, self.health.link().clone());
         if let Some(len) = self.already_complete(task).await? {
@@ -452,7 +481,17 @@ impl Downloader {
                         status: status.as_u16(),
                     });
                 }
-                match stream_to_file(resp, &temp, job.file, net, landing.hasher(), durable).await {
+                match stream_to_file(
+                    resp,
+                    route.lane(),
+                    &temp,
+                    job.file,
+                    net,
+                    landing.hasher(),
+                    durable,
+                )
+                .await
+                {
                     Ok(len) => Ok(len),
                     Err(err) => {
                         // 单流不做续传，失败即清掉半截临时文件，下次从头再来。
@@ -618,8 +657,16 @@ impl Downloader {
             let resp0 = ranged_get(&route, url, first.start, first.end, cancel).await?;
             if resp0.status() == reqwest::StatusCode::OK {
                 // 服务器忽略了 Range、返回整体 200：此响应即完整文件，直接落到合并临时文件。
-                return match stream_to_file(resp0, &temp, file, cancel, landing.hasher(), durable)
-                    .await
+                return match stream_to_file(
+                    resp0,
+                    route.lane(),
+                    &temp,
+                    file,
+                    cancel,
+                    landing.hasher(),
+                    durable,
+                )
+                .await
                 {
                     Ok(len) => Ok(Fetched::Whole(len)),
                     Err(err) => {
@@ -632,7 +679,8 @@ impl Downloader {
             // 206：写首片。首片每次尝试都重下（一个块尺寸，代价可忽略），确保 Range 支持性判定可靠。
             // 分片不算摘要：合并时按序读回来一次性算，乱序到达的分片没法边写边算。
             let part0 = part_path(&task.dest, first.index);
-            let written0 = stream_to_file(resp0, &part0, file, cancel, None, durable).await?;
+            let written0 =
+                stream_to_file(resp0, route.lane(), &part0, file, cancel, None, durable).await?;
             if written0 != first.byte_len() {
                 let _ = tokio::fs::remove_file(&part0).await;
                 return Err(Error::IncompleteBody {
@@ -662,7 +710,15 @@ impl Downloader {
                 });
                 break;
             };
-            let route = route.clone();
+            // 每片各取一次路由：分片轮到不同的客户端，才落在不同的连接上并行。开头已取过一次，这里不会失败；
+            // 真失败也不能直接返回，理由同上。
+            let route = match self.route_for(task) {
+                Ok(route) => route,
+                Err(err) => {
+                    first_err = Some(err);
+                    break;
+                }
+            };
             let url = url.to_owned();
             let chunk_file = file.clone();
             let token = owned_cancel.clone();
@@ -844,19 +900,40 @@ impl Downloader {
     }
 
     /// 这个任务的请求怎么发：不带凭据走共享客户端，带凭据走不自动跳转的客户端。
+    /// 这个任务的下一个请求怎么发。每调一次轮到下一个客户端，见 [`Downloader::with_lanes`]。
     fn route_for(&self, task: &DownloadTask) -> Result<Route> {
         match &task.credential {
-            None => Ok(Route::Auto(self.client.clone())),
+            None => {
+                let lane = self.lane(self.clients.len());
+                Ok(Route::Auto {
+                    client: self.clients[lane].clone(),
+                    lane,
+                })
+            }
             Some(credential) => {
-                let client = self.manual_client.clone().ok_or(Error::Internal {
-                    what: "带下载凭据的任务需要不自动跳转的客户端",
-                })?;
+                let clients = self.manual_lanes()?;
+                let lane = self.lane(clients.len());
                 Ok(Route::Credentialed {
-                    client,
+                    client: clients[lane].clone(),
                     credential: credential.clone(),
+                    lane,
                 })
             }
         }
+    }
+
+    /// 只核对这个任务发得出请求，不占轮转的次序：开头核对也占一次的话，每个文件真正的请求总落在同一半客户端上。
+    fn check_routable(&self, task: &DownloadTask) -> Result<()> {
+        if task.credential.is_some() {
+            self.manual_lanes()?;
+        }
+        Ok(())
+    }
+
+    fn manual_lanes(&self) -> Result<&Arc<[reqwest::Client]>> {
+        self.manual_clients.as_ref().ok_or(Error::Internal {
+            what: "带下载凭据的任务需要不自动跳转的客户端",
+        })
     }
 
     /// 目标是否已存在且满足完整性契约：声明了大小先比大小，有 sha1 再校 sha1，两者都没有则不认为
@@ -1003,16 +1080,34 @@ const MAX_REDIRECTS: usize = 10;
 /// 一个任务的请求怎么发。克隆只是增加引用计数，分片任务各持一份。
 #[derive(Clone)]
 enum Route {
-    /// 共享客户端，跳转由 reqwest 自动跟随。
-    Auto(reqwest::Client),
+    /// 共享客户端，跳转由 reqwest 自动跟随。`lane` 是它在组内的序号。
+    Auto {
+        client: reqwest::Client,
+        lane: usize,
+    },
     /// 不自动跳转的客户端加凭据：跳转由引擎逐跳跟随，见 [`follow_redirects`]。
     Credentialed {
         client: reqwest::Client,
         credential: DownloadCredential,
+        lane: usize,
     },
 }
 
 impl Route {
+    /// 发请求的是哪个客户端：每个客户端各有连接池，看门狗靠它认出 HTTP/2 下共用的连接。
+    fn lane(&self) -> Lane {
+        match self {
+            Route::Auto { lane, .. } => Lane {
+                credentialed: false,
+                index: *lane,
+            },
+            Route::Credentialed { lane, .. } => Lane {
+                credentialed: true,
+                index: *lane,
+            },
+        }
+    }
+
     /// 发一次 GET，返回跳转链末端的响应；状态码交给调用方判定。`range` 每一跳都带同一个值。
     async fn get(
         &self,
@@ -1021,7 +1116,7 @@ impl Route {
         cancel: Option<&CancellationToken>,
     ) -> Result<reqwest::Response> {
         match self {
-            Route::Auto(client) => {
+            Route::Auto { client, .. } => {
                 let mut request = client.get(url);
                 if let Some(range) = range {
                     request = request.header(reqwest::header::RANGE, range);
@@ -1033,9 +1128,9 @@ impl Route {
                         source,
                     })
             }
-            Route::Credentialed { client, credential } => {
-                follow_redirects(client, credential, url, range, cancel).await
-            }
+            Route::Credentialed {
+                client, credential, ..
+            } => follow_redirects(client, credential, url, range, cancel).await,
         }
     }
 }
@@ -1274,7 +1369,7 @@ async fn download_one_chunk(
             url: url.to_owned(),
         });
     }
-    let written = stream_to_file(resp, part, file, cancel, None, durable).await?;
+    let written = stream_to_file(resp, route.lane(), part, file, cancel, None, durable).await?;
     if written != chunk.byte_len() {
         let _ = tokio::fs::remove_file(part).await;
         return Err(Error::IncompleteBody {
@@ -1291,12 +1386,13 @@ async fn download_one_chunk(
 const WRITE_BUFFER: usize = 128 * 1024;
 
 /// 流式把响应体写入文件（覆盖），逐段累加进度；`hasher` 提供时同时喂给摘要，`durable` 时写完 fsync。
-/// 返回写入字节数。
+/// 返回写入字节数。`lane` 是发出这个请求的客户端。
 ///
 /// 取消只在读下一段响应体时观察；返回任何错误前都先等在途的写完成，半截文件交给调用方清理时
 /// 不会与那次写赛跑。
 async fn stream_to_file(
     mut resp: reqwest::Response,
+    lane: Lane,
     path: &Path,
     progress: &FileProgress,
     cancel: Option<&CancellationToken>,
@@ -1304,6 +1400,7 @@ async fn stream_to_file(
     durable: bool,
 ) -> Result<u64> {
     let url = resp.url().as_str().to_owned();
+    let carrier = Carrier::of(&resp, lane);
     let file = tokio::fs::File::create(path)
         .await
         .map_err(|source| io_error(path, source))?;
@@ -1311,7 +1408,7 @@ async fn stream_to_file(
     let mut written = 0u64;
     let pumped: Result<()> = async {
         // 落盘时的 fsync 不占带宽，这条连接只算到响应体读完。
-        let _reading = progress.open_stream();
+        let _reading = progress.open_stream(carrier);
         loop {
             match until_cancelled(cancel, resp.chunk()).await? {
                 Ok(Some(bytes)) => {
@@ -1451,17 +1548,33 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(raw)
 }
 
+/// 合并临时文件的后缀。公开只为让上层用例能拼出这类名字；判断一个名字是不是中间文件用
+/// [`is_download_scratch`]，不要自己比后缀。
+pub const SCRATCH_TEMP_SUFFIX: &str = concat!(".", petalfall_base::app_slug!(), "-tmp");
+/// 分块文件的后缀，后面紧跟分块序号。公开的理由同 [`SCRATCH_TEMP_SUFFIX`]。
+pub const SCRATCH_PART_SUFFIX: &str = concat!(".", petalfall_base::app_slug!(), "-part");
+
 /// 合并临时文件路径：`<dest>.petalfall-tmp`。
 fn temp_path(dest: &Path) -> PathBuf {
-    append_suffix(dest, concat!(".", petalfall_base::app_slug!(), "-tmp"))
+    append_suffix(dest, SCRATCH_TEMP_SUFFIX)
 }
 
 /// 分片文件路径：`<dest>.petalfall-partN`（确定性命名，供断点续传定位）。
 fn part_path(dest: &Path, index: usize) -> PathBuf {
-    append_suffix(
-        dest,
-        &format!(".{}-part{index}", petalfall_base::brand::APP_SLUG),
-    )
+    append_suffix(dest, &format!("{SCRATCH_PART_SUFFIX}{index}"))
+}
+
+/// 文件名是不是下载引擎留在目标旁边的合并临时文件或分块文件。下载把重试用完仍没成、或进程被杀时，
+/// 分块文件留在资源包、光影等目录里供下次续传，进程被杀时合并临时文件也可能留下；导出整合包这类按目录
+/// 收文件的地方要靠它把它们挑出去。判断与上面的命名放在一处，命名改了判断跟着改，别的 crate 不必知道
+/// 后缀长什么样。
+pub fn is_download_scratch(file_name: &str) -> bool {
+    file_name.ends_with(SCRATCH_TEMP_SUFFIX)
+        || file_name
+            .rsplit_once(SCRATCH_PART_SUFFIX)
+            .is_some_and(|(_, index)| {
+                !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit())
+            })
 }
 
 #[cfg(test)]
@@ -1674,5 +1787,29 @@ mod tests {
             part_path(dest, 3),
             PathBuf::from("C:/data/lib.jar.petalfall-part3")
         );
+    }
+
+    /// 上层（导出整合包）靠它认出引擎留在目标旁边的中间文件：命名函数写出的名字都要认，
+    /// 正常文件和只是长得像的名字都不能认，否则导出会漏掉用户自己的文件。
+    #[test]
+    fn download_scratch_matches_exactly_the_names_the_engine_writes() {
+        let dest = Path::new("C:/data/Foo.zip");
+        let name = |path: PathBuf| path.file_name().unwrap().to_str().unwrap().to_owned();
+        assert!(is_download_scratch(&name(temp_path(dest))));
+        for index in [0usize, 1, 37, usize::MAX] {
+            assert!(
+                is_download_scratch(&name(part_path(dest, index))),
+                "part{index}"
+            );
+        }
+        for kept in [
+            "Foo.zip".to_owned(),
+            format!("Foo.zip{SCRATCH_PART_SUFFIX}x"),
+            format!("Foo.zip{SCRATCH_PART_SUFFIX}"),
+            format!("Foo.zip{SCRATCH_PART_SUFFIX}1x"),
+            format!("Foo.zip{SCRATCH_TEMP_SUFFIX}.zip"),
+        ] {
+            assert!(!is_download_scratch(&kept), "{kept}");
+        }
     }
 }

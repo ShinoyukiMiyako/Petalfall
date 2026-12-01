@@ -45,6 +45,13 @@ function cellOf(key: string): number {
   return value;
 }
 
+/** 换掉其中几个键的颜色，下标与 BRANCH_PALETTE 一致，交给 rasterizeBranch；键不在调色板里时抛错。BRANCH_PALETTE 本身不动。 */
+export function paletteWith(overrides: Readonly<Record<string, string>>): readonly Rgb[] {
+  const palette = [...BRANCH_PALETTE];
+  for (const [key, hex] of Object.entries(overrides)) palette[cellOf(key) - 1] = hexToRgb(hex);
+  return palette;
+}
+
 /** 精灵格：调色板键或透明。 */
 export type SpriteGrid = readonly (readonly (string | null)[])[];
 
@@ -65,7 +72,10 @@ const SPRITES = Object.fromEntries((Object.keys(data.sprites) as SpriteName[]).m
 
 export type Tint = "base" | "pale" | "deep";
 
-/** 色调：同一枝上的花深浅不一。淡的花瓣色整体提一阶，深的整体压一阶，描边与木色不动。 */
+/**
+ * 色调：同一枝上的花深浅不一。淡的花瓣色整体提一阶，深的整体压一阶，描边与木色不动。
+ * 花心 C 也不动、不进花瓣阶：它比 S 还深，并进来的话深色调就得把 S 压成 C，整根花枝上深色的几朵都会跟着变。
+ */
 export const TINTS: Readonly<Record<Tint, Readonly<Record<string, string>>>> = {
   base: {},
   pale: { S: "M", M: "L", L: "H" },
@@ -417,15 +427,33 @@ export function paintBranch(width: number, height: number, cell: number): Branch
   return { cols: layout.cols, rows: layout.rows, cells, blossoms, petals };
 }
 
-/** 放大成位图：每格 cellDevice × cellDevice 个设备像素整块复制，不产生调色板之外的颜色。 */
-export function rasterizeBranch(art: BranchArt, cellDevice: number): Pixels {
+/** 单独一朵成图：画布正好是精灵的格数，没有枝干与花瓣；与整幅共用调色板和 rasterizeBranch。 */
+export function paintSprite(name: SpriteName, tint: Tint, mirror: boolean): BranchArt {
+  const grid = spriteVariant(name, tint, mirror);
+  const rows = grid.length;
+  const cols = grid[0].length;
+  const cells = new Uint8Array(cols * rows);
+  grid.forEach((line, y) =>
+    line.forEach((key, x) => {
+      if (key !== null) cells[y * cols + x] = cellOf(key);
+    }),
+  );
+  return { cols, rows, cells, blossoms: [{ sprite: name, tint, mirror, x: 0, y: 0, width: cols, height: rows }], petals: [] };
+}
+
+/**
+ * 放大成位图：每格 cellDevice × cellDevice 个设备像素整块复制，不产生调色板之外的颜色。
+ * palette 默认是花枝的固定调色板；按场合换色的图形传 paletteWith 换过的一套。
+ */
+export function rasterizeBranch(art: BranchArt, cellDevice: number, palette: readonly Rgb[] = BRANCH_PALETTE): Pixels {
   if (!Number.isInteger(cellDevice) || cellDevice < 1) throw new Error(`每格设备像素必须是正整数：${cellDevice}`);
+  if (palette.length !== BRANCH_PALETTE.length) throw new Error(`调色板应有 ${BRANCH_PALETTE.length} 色，实为 ${palette.length}`);
   const pixels = blankPixels(art.cols * cellDevice, art.rows * cellDevice);
   for (let y = 0; y < art.rows; y++) {
     for (let x = 0; x < art.cols; x++) {
       const value = art.cells[y * art.cols + x];
       if (value === 0) continue;
-      const [r, g, b] = BRANCH_PALETTE[value - 1];
+      const [r, g, b] = palette[value - 1];
       for (let dy = 0; dy < cellDevice; dy++) {
         const row = (y * cellDevice + dy) * pixels.width;
         for (let dx = 0; dx < cellDevice; dx++) pixels.data.set([r, g, b, 255], (row + x * cellDevice + dx) * 4);

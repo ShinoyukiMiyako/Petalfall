@@ -19,10 +19,13 @@
   /* 日历当日详情的最小宽与实例列表的最大高 */
   --home-day-detail-min: 150px;
   --home-day-list-max: 168px;
-  /* 近 7 天柱的柱槽与选中描边。描边在槽内：外 1px 强调色、内 1px 表面色，填充是强调色渐变（今天）时也分得出边 */
-  --home-bar-track-width: 14px;
-  --home-bar-track-height: 58px;
-  --home-picked-ring: inset 0 0 0 1px var(--sk-accent-strong), inset 0 0 0 2px var(--sk-surface);
+  /*
+   * 近 7 天花期：整行的高、没玩那天的圆点、选中环。行高 106 定着洞察卡的自然高度：wide 档它与问候、继续游玩同排，
+   * 窄档与日历同排，行高一变整排跟着变；日位只占底部，上面留白。选中环与日历的选中环同一画法，两处选的是同一天
+   */
+  --home-week-height: 106px;
+  --home-week-dot: 4px;
+  --home-picked-ring: 0 0 0 2px var(--sk-surface), 0 0 0 4px var(--sk-accent-strong);
   /* 服务器信号格：4 格依次增高 */
   --home-signal-height: 16px;
   --home-signal-bar-width: 4px;
@@ -607,7 +610,7 @@
 
 /* ---------------------------------------------------------------- 游玩洞察 */
 
-/* 出错与正文互换的包裹层：撑满卡片的余高，卡片被同排拉高时正文里的近 7 天柱照常压在底边 */
+/* 出错与正文互换的包裹层：撑满卡片的余高，卡片被同排拉高时正文里的近 7 天花期照常压在底边 */
 .insightsFace {
   display: flex;
   flex: 1;
@@ -640,20 +643,24 @@
   height: calc(var(--sk-fs-title) * 1.15);
 }
 
-.bars {
+/* 行高固定，七个日位按自己的内容高排在行的底部，花与星期都贴着卡片底边 */
+.weekBloom {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
+  align-content: end;
   gap: var(--sk-space-4);
+  height: var(--home-week-height);
   margin-top: auto;
 }
 
-.bar {
+.weekDay {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: var(--sk-space-4);
   min-width: 0;
-  padding: var(--sk-space-4) 0;
+  padding: var(--sk-space-6) 0 var(--sk-space-4);
   border: 0;
   border-radius: var(--sk-r-sm);
   background: transparent;
@@ -662,79 +669,42 @@
   outline: none;
 }
 
-button.bar {
+button.weekDay {
   cursor: pointer;
   transition:
     background-color var(--sk-dur-hover) var(--sk-ease),
     scale var(--sk-spring-tap-dur) var(--sk-spring-tap);
 }
 
-/* 加载期间柱子不可点，没有悬停与按压 */
-button.bar:disabled {
+/* 加载期间日位不可点，没有悬停与按压 */
+button.weekDay:disabled {
   cursor: default;
 }
 
-button.bar:not(:disabled):hover {
+button.weekDay:not(:disabled):hover {
   background: var(--sk-bg-2);
 }
 
 /* 按下缩到 0.97，像被按进卡片；减少动画时不缩，瞬时降到 0.85 不透明度 */
-button.bar:not(:disabled):active {
+button.weekDay:not(:disabled):active {
   scale: 0.97;
 }
 
-:global([data-sk-reduced]) button.bar:not(:disabled):active {
+:global([data-sk-reduced]) button.weekDay:not(:disabled):active {
   scale: none;
   opacity: 0.85;
   transition: none;
 }
 
-button.bar:focus-visible {
+button.weekDay:focus-visible {
   box-shadow: var(--sk-focus);
 }
 
-/* 数值没到时空着也占一行；到了淡入 */
-.barValue {
-  min-height: var(--sk-lh-micro);
-  font-size: var(--sk-fs-micro);
-  line-height: var(--sk-lh-micro);
-  font-weight: var(--sk-w-medium);
-  color: var(--sk-text-2);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  transition:
-    color var(--sk-dur-hover) var(--sk-ease),
-    opacity var(--sk-dur-in) var(--sk-ease-out);
-}
-
-.barValue[data-empty] {
-  opacity: 0;
-}
-
-.bar[data-picked] .barValue {
-  font-weight: var(--sk-w-title);
-  color: var(--sk-accent-strong);
-}
-
-.barTrack {
-  position: relative;
-  width: var(--home-bar-track-width);
-  height: var(--home-bar-track-height);
-  overflow: hidden;
-  border-radius: var(--sk-r-pill);
-  background: var(--sk-bg-2);
-  transition: background-color var(--sk-dur-hover) var(--sk-ease);
-}
-
-button.bar:not(:disabled):hover .barTrack {
-  background: var(--sk-bg-3);
-}
-
 /*
- * 选中环：柱槽要裁出填充、外扩的环画不出来，改画在槽内常驻的 ::after 叠层上（DOM 末位，压在填充之上），
- * 只过渡透明度，不随选中增删 box-shadow
+ * 选中环画在常驻的 ::before 叠层上，只过渡透明度，不随选中增删 box-shadow，也不和焦点环争日位自己的 box-shadow。
+ * 环往外扩 4px，正好是日位之间的间距，不压到相邻日位
  */
-.barTrack::after {
+.weekDay::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -745,34 +715,93 @@ button.bar:not(:disabled):hover .barTrack {
   transition: opacity var(--sk-dur-hover) var(--sk-ease);
 }
 
-.bar[data-picked] .barTrack::after {
+.weekDay[data-picked]::before {
   opacity: 1;
 }
 
-/* 填充是整根柱高的胶囊，从底下推上来、由柱槽裁出：不用 scaleY，那会把顶端的圆头与今日柱的渐变一起压扁 */
-.barFill {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: var(--sk-accent-2);
-  transform: translateY(calc((1 - var(--fill)) * 100%));
+/* 键盘焦点环顶替选中环 */
+.weekDay[data-picked]:focus-visible::before {
+  opacity: 0;
 }
 
-:global(:root:not([data-sk-reduced])) .barFill {
-  transition: transform var(--sk-spring-settle-dur) var(--sk-spring-settle);
+/*
+ * 当天时长的短写。七个日位都有这一行、高固定：没玩的日子与加载期间空着、透明，下面的图形区与星期在每个日位里
+ * 落在同一高度，加载前后日位也不变高。数据到了玩过的日子淡入；选中的那天换强调色，与选中环一起标出是哪一天
+ */
+.weekValue {
+  flex: none;
+  height: var(--sk-lh-micro);
+  font-size: var(--sk-fs-micro);
+  line-height: var(--sk-lh-micro);
+  font-weight: var(--sk-w-medium);
+  color: var(--sk-text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
 }
 
-.bar[data-today] .barFill {
-  background: var(--sk-accent-grad);
+.weekValue[data-empty] {
+  opacity: 0;
 }
 
-.barLabel {
+.weekDay[data-picked] .weekValue {
+  font-weight: var(--sk-w-title);
+  color: var(--sk-accent-strong);
+}
+
+/* 图形区：高由组件按最高的一档给出，花与圆点都落在底边上 */
+.weekSlot {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+}
+
+.weekDot {
+  width: var(--home-week-dot);
+  height: var(--home-week-dot);
+  border-radius: var(--sk-r-pill);
+  background: var(--sk-text-3);
+}
+
+/* 包一层 flex 让花期图形贴着图形区的底边、水平居中；缩放以底边中点为原点 */
+.weekArt {
+  display: flex;
+  transform-origin: 50% 100%;
+}
+
+/* 数据到了才换上的花从底边长出来并淡入；减少动画时只淡入 */
+.weekArt[data-late] {
+  animation:
+    weekBloomIn var(--sk-dur-in) var(--sk-ease-out),
+    weekBloomGrow var(--sk-spring-pop-dur) var(--sk-spring-pop);
+}
+
+:global([data-sk-reduced]) .weekArt[data-late] {
+  animation: weekBloomIn var(--sk-dur-in) var(--sk-ease-out);
+}
+
+@keyframes weekBloomIn {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes weekBloomGrow {
+  from {
+    scale: 0.6;
+  }
+}
+
+.weekLabel {
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   color: var(--sk-text-2);
 }
 
-.bar[data-today] .barLabel {
+/* 今天只换字色与字重，不铺底色：底色留给悬停 */
+.weekDay[data-today] .weekLabel {
   font-weight: var(--sk-w-title);
   color: var(--sk-accent-strong);
 }

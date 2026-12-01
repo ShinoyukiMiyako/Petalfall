@@ -149,13 +149,17 @@ pub enum SettledRotations {
 /// 关闸与登记在同一把锁里改：一次轮换要么在关闸前登记、退出等它落盘，要么在关闸后被拒、根本不发刷新请求。
 /// 只计数不关闸的话，还在校验令牌的那一程没有计数，退出读到 0 就往下走，随后发出的刷新让旧令牌作废，
 /// 新令牌赶不上落盘。
+///
+/// 关闸按次数记：自更新拉起安装程序之前关一次，没拉起来时 [`RotationGate::resume`] 只撤销自己那一次。
+/// 只记关没关的话，正常退出这时已经关上的闸会被它打开，退出还没走完就又能发刷新，新令牌赶不上进程退出。
 #[derive(Clone)]
 pub struct RotationGate(Arc<tokio::sync::watch::Sender<Rotations>>);
 
 #[derive(Default)]
 struct Rotations {
     running: usize,
-    stopped: bool,
+    /// 还没撤销的关闸次数，大于 0 就是关着。
+    stops: usize,
 }
 
 impl Default for RotationGate {
@@ -170,7 +174,7 @@ impl RotationGate {
     /// 登记一次轮换；闸已关就不登记，交回 `None`。
     fn try_begin(&self) -> Option<RotationInFlight> {
         let begun = self.0.send_if_modified(|rotations| {
-            if rotations.stopped {
+            if rotations.stops > 0 {
                 return false;
             }
             rotations.running += 1;
@@ -186,7 +190,7 @@ impl RotationGate {
         let mut idle = self.0.subscribe();
         let mut running = 0;
         self.0.send_modify(|rotations| {
-            rotations.stopped = true;
+            rotations.stops += 1;
             running = rotations.running;
         });
         if running == 0 {
@@ -203,9 +207,19 @@ impl RotationGate {
         }
     }
 
-    /// 重新开闸：关闸之后没有退成（拉起安装程序失败，进程接着跑）时调。
+    /// 撤销自己先前的一次 [`RotationGate::stop`]：关闸之后没有退成（拉起安装程序失败，进程接着跑）时调。
+    /// 每次关闸都撤销了才重新开闸，别处（正常退出）关上的闸仍关着。没有可撤销的关闸是调用方配错了对，直接 panic。
     pub fn resume(&self) {
-        self.0.send_modify(|rotations| rotations.stopped = false);
+        let mut unpaired = false;
+        self.0
+            .send_modify(|rotations| match rotations.stops.checked_sub(1) {
+                Some(left) => rotations.stops = left,
+                None => unpaired = true,
+            });
+        assert!(
+            !unpaired,
+            "重新开闸之前没有关过闸：resume 要与先前的一次 stop 成对"
+        );
     }
 }
 
@@ -2580,12 +2594,11 @@ mod tests {
             assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), attempts);
         }
 
-        /// 外置服务器：校验判失效（扣 `validate_delay`），刷新给出新令牌（扣 `refresh_delay`），档案接口扣
-        /// `profile_delay`。交回以旧令牌存进库的账户。
+        /// 外置服务器：校验判失效，刷新给出新令牌（扣 `refresh_delay`），档案接口扣 `profile_delay`。交回以旧令牌
+        /// 存进库的账户。
         async fn authlib_needing_refresh(
             server: &MockServer,
             petalfall: &Petalfall,
-            validate_delay: Duration,
             refresh_delay: Duration,
             profile_delay: Duration,
         ) -> Account {
@@ -2598,13 +2611,7 @@ mod tests {
                 .await;
             Mock::given(method("POST"))
                 .and(path("/authserver/validate"))
-                .respond_with(
-                    ResponseTemplate::new(403)
-                        .set_body_json(json!({
-                            "error": "ForbiddenOperationException", "errorMessage": "Invalid token."
-                        }))
-                        .set_delay(validate_delay),
-                )
+                .respond_with(token_invalid())
                 .mount(server)
                 .await;
             Mock::given(method("POST"))
@@ -2646,6 +2653,13 @@ mod tests {
                 .unwrap()
         }
 
+        /// 外置服务器的校验判令牌失效时的回答。
+        fn token_invalid() -> ResponseTemplate {
+            ResponseTemplate::new(403).set_body_json(json!({
+                "error": "ForbiddenOperationException", "errorMessage": "Invalid token."
+            }))
+        }
+
         /// 退出前只等外置令牌的轮换：没有在跑的立即返回；外置刷新在跑，时限内没完就放弃，时限够就等到新令牌
         /// 落盘。微软续期不算：中断它不丢账户，退出不该为它多等。删掉轮换登记，第三段会当成没有在跑的；
         /// 把微软续期也算进去，第二段即挂。
@@ -2682,7 +2696,6 @@ mod tests {
             let stale = authlib_needing_refresh(
                 &server,
                 &petalfall,
-                Duration::ZERO,
                 Duration::from_secs(1),
                 Duration::ZERO,
             )
@@ -2719,16 +2732,20 @@ mod tests {
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
         async fn a_stopped_gate_refuses_the_refresh_after_a_validation_in_flight() {
             let server = MockServer::start().await;
+            // 第一次校验扣在 mock 里，关闸之后才放回去：校验一定落在关闸之后，不靠响应延迟凑窗口。
+            // 只扣这一次，重新开闸后的那次校验落到下面挂的普通回答上。
+            let (reply, mut validation) = hold(token_invalid());
+            Mock::given(method("POST"))
+                .and(path("/authserver/validate"))
+                .respond_with(reply)
+                .up_to_n_times(1)
+                .with_priority(1)
+                .mount(&server)
+                .await;
             let tmp = tempfile::tempdir().unwrap();
             let petalfall = petalfall_at(tmp.path());
-            let stale = authlib_needing_refresh(
-                &server,
-                &petalfall,
-                Duration::from_millis(500),
-                Duration::ZERO,
-                Duration::ZERO,
-            )
-            .await;
+            let stale =
+                authlib_needing_refresh(&server, &petalfall, Duration::ZERO, Duration::ZERO).await;
             let gate = petalfall.rotation_gate();
 
             let renewal = {
@@ -2736,11 +2753,12 @@ mod tests {
                 let stale = stale.clone();
                 tokio::spawn(async move { petalfall.ensure_account_fresh(&stale).await })
             };
-            until_requested(&server, "/authserver/validate").await;
+            validation.arrived().await;
             assert_eq!(
                 gate.stop(Duration::from_secs(10)).await,
                 SettledRotations::Idle
             );
+            validation.release();
             let refused = renewal.await.unwrap();
             assert!(
                 refused.as_ref().is_err_and(CoreError::is_cancelled),
@@ -2774,7 +2792,6 @@ mod tests {
                 &server,
                 &petalfall,
                 Duration::ZERO,
-                Duration::ZERO,
                 Duration::from_secs(30),
             )
             .await;
@@ -2792,6 +2809,35 @@ mod tests {
                 SettledRotations::Idle
             );
             renewal.abort();
+        }
+
+        /// 正常退出关了闸，自更新也关了一次、没拉起安装程序就撤销自己那一次：闸仍关着，新的轮换照样被拒；
+        /// 两次都撤销才重新开闸，之后登记的轮换照常计数。只记关没关的话，第一次撤销就开了闸。
+        #[tokio::test]
+        async fn a_resume_undoes_only_its_own_stop() {
+            let gate = RotationGate::default();
+            let exit = gate.clone();
+            assert_eq!(exit.stop(Duration::ZERO).await, SettledRotations::Idle);
+            assert_eq!(gate.stop(Duration::ZERO).await, SettledRotations::Idle);
+
+            gate.resume();
+            assert!(gate.try_begin().is_none(), "正常退出关上的闸被打开了");
+            assert!(exit.try_begin().is_none(), "正常退出关上的闸被打开了");
+
+            gate.resume();
+            let rotating = gate.try_begin().expect("每次关闸都撤销了，应当重新开闸");
+            assert_eq!(
+                exit.stop(Duration::from_millis(20)).await,
+                SettledRotations::TimedOut
+            );
+            drop(rotating);
+            assert_eq!(exit.stop(Duration::ZERO).await, SettledRotations::Idle);
+        }
+
+        #[test]
+        #[should_panic(expected = "重新开闸之前没有关过闸")]
+        fn a_resume_without_a_stop_is_a_bug() {
+            RotationGate::default().resume();
         }
 
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

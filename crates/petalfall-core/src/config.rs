@@ -66,6 +66,22 @@ impl DownloadSourcePolicy {
     }
 }
 
+/// 联网代理的档位。指定代理的主机与端口另存在 [`PetalfallConfig::proxy_host`] 与
+/// [`PetalfallConfig::proxy_port`]，切到别的档位时留着，切回来不必重填。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMode {
+    /// 跟随系统（默认）：环境变量优先，其次 Windows 的系统代理。
+    #[default]
+    System,
+    /// 不用代理，一律直连。
+    None,
+    /// 指定的 HTTP 代理。
+    Http,
+    /// 指定的 SOCKS5 代理，域名交给代理解析。
+    Socks5,
+}
+
 /// 内存分配设置。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -259,6 +275,20 @@ pub struct PetalfallConfig {
         skip_serializing_if = "Option::is_none"
     )]
     pub usage_notice: Option<UsageNoticeAcceptance>,
+    /// 作者关掉了第三方分发的 CurseForge 文件，download-url 端点也给不出地址时，是否按文件编号与文件名拼出 CDN
+    /// 地址直接下载。默认关：作者没有允许经第三方取这个文件，要不要这样取由用户自己决定；关着时照旧请用户到网页
+    /// 手动下载。旧配置没有这一项时按关着读入。
+    pub download_restricted_curseforge_files: bool,
+    /// 游戏语言是否跟随系统显示语言：启动前给还没有 `lang:` 的 options.txt 补上语言，导入整合包时去掉包里写着
+    /// 游戏默认语言的那一行。关掉后两处都不做，已经写进文件的语言不跟着改。旧配置没有这一项时按开着读入：
+    /// 加这个开关之前启动前就一直在补语言。
+    pub follow_system_game_language: bool,
+    /// 联网走不走代理。旧配置没有这一项时按跟随系统读入：加这个设置之前一直是只认环境变量，跟随系统是它的超集。
+    pub proxy_mode: ProxyMode,
+    /// 指定代理的主机名或 IP，IPv6 不带方括号；没填为 `None`。
+    pub proxy_host: Option<String>,
+    /// 指定代理的端口；没填为 `None`。
+    pub proxy_port: Option<u16>,
     /// 这个版本不认识的顶层设置（多半是更新的版本写的），原样留着、落盘时原样写回。
     ///
     /// 配置整份按内存里的值落盘：不留着的话，降级之后随便改一项设置，新版本的设置就从文件里消失了，
@@ -304,9 +334,59 @@ impl Default for PetalfallConfig {
             world_backup: WorldBackupSettings::default(),
             ui_shape: UiShape::default(),
             usage_notice: None,
+            download_restricted_curseforge_files: false,
+            follow_system_game_language: true,
+            proxy_mode: ProxyMode::default(),
+            proxy_host: None,
+            proxy_port: None,
             unrecognized: serde_json::Map::new(),
             carried_over: CarriedOver::default(),
         }
+    }
+}
+
+impl PetalfallConfig {
+    /// 共享客户端该装的代理设置。
+    ///
+    /// 指定代理却没填全、或主机拼不成代理地址，只会出现在手改的配置里（设置页与命令层不放行）：这时按跟随系统联网并
+    /// 记一条警告。门面构造时就要用它，报错的话启动器整个打不开；也不在用户没说的时候一律直连。
+    pub fn proxy_setting(&self) -> petalfall_base::proxy::ProxySetting {
+        use petalfall_base::proxy::ProxySetting;
+
+        match self.manual_proxy() {
+            None => match self.proxy_mode {
+                ProxyMode::None => ProxySetting::Direct,
+                ProxyMode::System | ProxyMode::Http | ProxyMode::Socks5 => ProxySetting::System,
+            },
+            Some(Ok(manual)) => ProxySetting::Manual(manual),
+            Some(Err(err)) => {
+                tracing::warn!(
+                    mode = ?self.proxy_mode,
+                    host = ?self.proxy_host,
+                    port = ?self.proxy_port,
+                    error = %err,
+                    "配置里指定的代理用不了，按跟随系统联网"
+                );
+                ProxySetting::System
+            }
+        }
+    }
+
+    /// 档位是指定代理时按主机与端口造出的代理；档位不是指定代理时为 `None`。没填全报 [`CoreError::ProxyIncomplete`]。
+    pub(crate) fn manual_proxy(&self) -> Option<Result<petalfall_base::proxy::ManualProxy>> {
+        use petalfall_base::proxy::{ManualProxy, ProxyProtocol};
+
+        let protocol = match self.proxy_mode {
+            ProxyMode::System | ProxyMode::None => return None,
+            ProxyMode::Http => ProxyProtocol::Http,
+            ProxyMode::Socks5 => ProxyProtocol::Socks5,
+        };
+        Some(match (self.proxy_host.as_deref(), self.proxy_port) {
+            (Some(host), Some(port)) if !host.is_empty() => {
+                ManualProxy::new(protocol, host, port).map_err(CoreError::from)
+            }
+            _ => Err(CoreError::ProxyIncomplete),
+        })
     }
 }
 
@@ -486,6 +566,7 @@ const ENUM_FIELDS: &[EnumField] = &[
     EnumField::of::<crate::appearance::CoverStyle>("appearance.cover_background"),
     EnumField::of::<AfterLaunch>("after_launch"),
     EnumField::of::<UiLanguage>("language"),
+    EnumField::of::<ProxyMode>("proxy_mode"),
 ];
 
 struct EnumField {
@@ -742,6 +823,11 @@ mod tests {
         assert!(c.extra_java_paths.is_empty());
         assert!(!c.prefer_dedicated_gpu, "独显偏好默认关");
         assert!(c.skip_accessibility_onboarding, "默认跳过无障碍引导");
+        assert!(
+            !c.download_restricted_curseforge_files,
+            "受限的 CurseForge 文件默认不自动下载"
+        );
+        assert!(c.follow_system_game_language, "游戏语言默认跟随系统语言");
         assert_eq!(
             (c.ui_shape.recent_cards, c.ui_shape.repair_banner),
             (0, false),
@@ -884,6 +970,90 @@ mod tests {
             serde_json::from_slice(&tokio::fs::read(&path).await.unwrap()).unwrap();
         assert_eq!(raw["skip_accessibility_onboarding"], false);
         assert_eq!(store.load().await.unwrap(), loaded);
+    }
+
+    /// 旧配置没有 download_restricted_curseforge_files 时按关着载入；打开后整份落盘，文件顶层写着这个键，
+    /// 再读回还是开着，且由字段认领、不落进不认识的设置里。
+    #[tokio::test]
+    async fn download_restricted_curseforge_files_defaults_off_and_roundtrips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let store = ConfigStore::at(&path);
+
+        tokio::fs::write(
+            &path,
+            br#"{"download_concurrency": 12, "auto_download_java": false}"#,
+        )
+        .await
+        .unwrap();
+        let mut loaded = store.load().await.unwrap();
+        assert!(!loaded.download_restricted_curseforge_files);
+        assert_eq!(loaded.download_concurrency, 12);
+        assert!(!loaded.auto_download_java);
+
+        loaded.download_restricted_curseforge_files = true;
+        store.save(&loaded).await.unwrap();
+        let raw: serde_json::Value =
+            serde_json::from_slice(&tokio::fs::read(&path).await.unwrap()).unwrap();
+        assert_eq!(raw["download_restricted_curseforge_files"], true);
+        assert_eq!(raw["download_concurrency"], 12);
+
+        let reloaded = store.load().await.unwrap();
+        assert!(reloaded.download_restricted_curseforge_files);
+        assert!(
+            reloaded.unrecognized.is_empty(),
+            "这个键由字段认领，不该当作不认识的设置：{:?}",
+            reloaded.unrecognized
+        );
+        assert_eq!(reloaded, loaded);
+
+        tokio::fs::write(&path, br#"{"download_restricted_curseforge_files": false}"#)
+            .await
+            .unwrap();
+        assert!(
+            !store
+                .load()
+                .await
+                .unwrap()
+                .download_restricted_curseforge_files
+        );
+    }
+
+    /// 旧配置没有 follow_system_game_language 时按开着载入；关掉后整份落盘，文件顶层写着这个键，再读回还是关着，
+    /// 且由字段认领、不落进不认识的设置里。
+    #[tokio::test]
+    async fn follow_system_game_language_defaults_on_and_roundtrips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let store = ConfigStore::at(&path);
+
+        tokio::fs::write(&path, br#"{"download_concurrency": 12}"#)
+            .await
+            .unwrap();
+        let mut loaded = store.load().await.unwrap();
+        assert!(loaded.follow_system_game_language);
+        assert_eq!(loaded.download_concurrency, 12);
+
+        loaded.follow_system_game_language = false;
+        store.save(&loaded).await.unwrap();
+        let raw: serde_json::Value =
+            serde_json::from_slice(&tokio::fs::read(&path).await.unwrap()).unwrap();
+        assert_eq!(raw["follow_system_game_language"], false);
+        assert_eq!(raw["download_concurrency"], 12);
+
+        let reloaded = store.load().await.unwrap();
+        assert!(!reloaded.follow_system_game_language);
+        assert!(
+            reloaded.unrecognized.is_empty(),
+            "这个键由字段认领，不该当作不认识的设置：{:?}",
+            reloaded.unrecognized
+        );
+        assert_eq!(reloaded, loaded);
+
+        tokio::fs::write(&path, br#"{"follow_system_game_language": true}"#)
+            .await
+            .unwrap();
+        assert!(store.load().await.unwrap().follow_system_game_language);
     }
 
     /// 旧配置没有 world_backup 时按默认值载入：自动备份开、每个存档 5 份、总量 20 GB。
@@ -1489,6 +1659,7 @@ mod tests {
             ("appearance.cover_background", &["art", "texture"]),
             ("after_launch", &["keep", "minimize", "close"]),
             ("language", &["zh-CN", "en-US"]),
+            ("proxy_mode", &["system", "none", "http", "socks5"]),
         ];
         assert_eq!(variants.len(), ENUM_FIELDS.len());
         for (field, (path, names)) in ENUM_FIELDS.iter().zip(variants) {
@@ -2181,6 +2352,8 @@ mod tests {
         assert_eq!(raw["prefer_dedicated_gpu"], false);
         assert_eq!(raw["skip_accessibility_onboarding"], true);
         assert_eq!(raw["new_instance_template"], true);
+        assert_eq!(raw["download_restricted_curseforge_files"], false);
+        assert_eq!(raw["follow_system_game_language"], true);
         assert_eq!(
             raw["world_backup"],
             serde_json::json!({"auto": true, "keep_per_world": 5, "max_total_gb": 20})
@@ -2646,5 +2819,65 @@ mod tests {
             raw["ui_shape"],
             serde_json::json!({ "recent_cards": 2, "repair_banner": true })
         );
+    }
+
+    /// 加代理设置之前的配置没有这三项：按跟随系统读入，主机与端口都是没填。
+    #[tokio::test]
+    async fn configs_without_proxy_keys_follow_the_system() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        tokio::fs::write(&path, br#"{"download_concurrency": 16}"#)
+            .await
+            .unwrap();
+        let config = ConfigStore::at(&path).load().await.unwrap();
+        assert_eq!(config.proxy_mode, ProxyMode::System);
+        assert_eq!(config.proxy_host, None);
+        assert_eq!(config.proxy_port, None);
+        assert_eq!(
+            config.proxy_setting(),
+            petalfall_base::proxy::ProxySetting::System
+        );
+    }
+
+    #[test]
+    fn proxy_mode_maps_to_the_client_setting() {
+        use petalfall_base::proxy::{ManualProxy, ProxyProtocol, ProxySetting};
+
+        let with = |mode, host: Option<&str>, port| PetalfallConfig {
+            proxy_mode: mode,
+            proxy_host: host.map(str::to_owned),
+            proxy_port: port,
+            ..PetalfallConfig::default()
+        };
+        // 不用代理时留着的主机端口不起作用。
+        assert_eq!(
+            with(ProxyMode::None, Some("127.0.0.1"), Some(7890)).proxy_setting(),
+            ProxySetting::Direct
+        );
+        assert_eq!(
+            with(ProxyMode::System, Some("127.0.0.1"), Some(7890)).proxy_setting(),
+            ProxySetting::System
+        );
+        assert_eq!(
+            with(ProxyMode::Http, Some("127.0.0.1"), Some(7890)).proxy_setting(),
+            ProxySetting::Manual(ManualProxy::new(ProxyProtocol::Http, "127.0.0.1", 7890).unwrap())
+        );
+        assert_eq!(
+            with(ProxyMode::Socks5, Some("::1"), Some(1080)).proxy_setting(),
+            ProxySetting::Manual(ManualProxy::new(ProxyProtocol::Socks5, "::1", 1080).unwrap())
+        );
+        // 手改出来的半截设置、拼不成地址的主机按跟随系统，不一律直连、也不报错断网。
+        for (host, port) in [
+            (None, Some(7890)),
+            (Some(""), Some(7890)),
+            (Some("h"), None),
+            (Some("bad host"), Some(7890)),
+        ] {
+            assert_eq!(
+                with(ProxyMode::Http, host, port).proxy_setting(),
+                ProxySetting::System,
+                "{host:?} {port:?}"
+            );
+        }
     }
 }

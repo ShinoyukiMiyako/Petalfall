@@ -32,6 +32,7 @@ use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use petalfall_base::http::NetworkFailure;
+use petalfall_base::proxy::ProxySetting;
 use petalfall_core::data_format::DATA_FORMAT;
 use petalfall_core::release::order::{compare_versions, Channel};
 use petalfall_core::update_prefs::{
@@ -407,7 +408,15 @@ impl UpdaterState {
             channel = ready.channel.as_str(),
             "开始安装更新"
         );
+        // 拉起成功时插件当场结束进程，只能赶在之前记下；安装程序没起来的话，下次启动据它告诉用户（update_attempt）
+        if let Err(err) = crate::update_attempt::record(current, &ready.update.version) {
+            tracing::warn!(error = %err, "没能记下这次更新，安装程序要是没起来，下次启动不会提示");
+        }
         ready.update.install(&ready.bytes).map_err(|err| {
+            // 没拉起来的错误当场就报给用户了，记录留着的话下次启动会再报一遍
+            if let Err(withdraw) = crate::update_attempt::withdraw() {
+                tracing::warn!(error = %withdraw, "安装程序没拉起来，更新记录也没撤掉，下次启动会再提示一次");
+            }
             updater_error(code::UPDATE_INSTALL_FAILED, "启动更新安装失败", None, err)
         })
     }
@@ -529,6 +538,15 @@ pub async fn updater_info(
     Ok(info_now(&facade, &updater, &app.package_info().version).await)
 }
 
+/// 上次拉起安装程序去更新到的那一版，安装程序却没有起来（多半被安全软件拦下了）时为它的版本号，否则为 `null`。
+/// 启动时读一次更新记录得出（[`crate::update_attempt`]），整个会话不变。
+#[tauri::command]
+pub async fn update_installer_missed(
+    missed: State<'_, crate::update_attempt::MissedInstall>,
+) -> Result<Option<String>, CommandError> {
+    Ok(missed.version().map(str::to_owned))
+}
+
 /// 设置更新通道偏好，返回设置之后的 `updater_info`。`channel` 不是 `dev`、`beta`、`stable` 之一时报
 /// `invalid_argument`；不支持自更新报 `updater_unsupported`；有下载或安装正在进行报 `update_busy`。偏好照写进配置，
 /// 生效值变了才清掉本次会话的更新进度（[`apply_update_channel`]）。
@@ -642,6 +660,9 @@ struct CheckPlan {
     seen: HashMap<Channel, VerifiedHead>,
     /// 重验见过的版本用的公钥，落盘前在写锁里再比一次时（[`supersedes_stored`]）还要用。
     key_of: fn(Channel) -> &'static str,
+    /// 再问状态码的请求走的代理，与插件检查清单走同一份（[`channel_builder`]）。[`CheckPlan::new`] 给直连，
+    /// 生产经 [`CheckPlan::with_proxy`] 换成门面当前的设置。
+    proxy: ProxySetting,
 }
 
 impl CheckPlan {
@@ -688,7 +709,12 @@ impl CheckPlan {
             preference,
             seen,
             key_of,
+            proxy: ProxySetting::Direct,
         })
+    }
+
+    fn with_proxy(self, proxy: ProxySetting) -> Self {
+        Self { proxy, ..self }
     }
 
     /// 通道 `channel` 见过的最高版本；没有有效记录时为 `None`。
@@ -710,7 +736,8 @@ async fn read_check_plan(
             petalfall.seen_update_entries(),
         )
     };
-    CheckPlan::new(current.clone(), stored, &entries, key_of)
+    Ok(CheckPlan::new(current.clone(), stored, &entries, key_of)?
+        .with_proxy(facade.proxy_setting()))
 }
 
 /// 本包的通道。认不出时报 `updater_unsupported`：[`detect_support`] 已把这种版本判为不支持、各命令先过
@@ -828,13 +855,14 @@ fn channel_builder(
 ) -> tauri_plugin_updater::Result<UpdaterBuilder> {
     let http = petalfall_base::http::HttpConfig::default();
     let (connect, read) = (http.connect_timeout, http.read_timeout);
+    let proxy = app.state::<Facade>().proxy_setting();
     Ok(app
         .updater_builder()
         .pubkey(channel_pubkey(channel))
         // 插件把这个回调放进上下文、随检查结果带进 Update，下载更新包也用它建客户端。插件自己的客户端一个超时
         // 都不设，终点不再送数据时下载会一直挂着；这里只补连接与读取超时，不设总时限：慢网下二十多兆的包要
-        // 下好几分钟，总时限会把正常下载掐断。检查的总时限另由 CHECK_TIMEOUT 设。
-        .configure_client(move |client| plugin_client(client, connect, read))
+        // 下好几分钟，总时限会把正常下载掐断。检查的总时限另由 CHECK_TIMEOUT 设。代理跟门面当前的设置走。
+        .configure_client(move |client| plugin_client(client, connect, read, &proxy))
         // 同样随检查结果带进 Update，「立即安装」与「退出时安装」装的都是它。
         .on_before_exit(before_installer_launch(app.clone()))
         .endpoints(endpoint_urls(&[endpoint.to_owned()]))?
@@ -911,12 +939,18 @@ fn with_transfer_timeouts(
     client.connect_timeout(connect).read_timeout(read)
 }
 
-/// 插件检查清单与下载更新包共用的客户端：传输超时见 [`with_transfer_timeouts`]，另外只走 https。插件的客户端
+/// 插件检查清单与下载更新包共用的客户端：传输超时见 [`with_transfer_timeouts`]，代理与共享客户端同一份，另外只走 https。插件的客户端
 /// 沿用 reqwest 默认的跳转策略，清单端点或白名单下载源回一个指向 http 的跳转，后面的请求就成了明文：链路上的人
 /// 看得到在下哪个版本，能替换包的字节，清单端点被跳过去时还能直接改写清单。`https_only` 让请求地址和跟的每一跳
 /// 都必须是 https，不是的报错。不放进 [`with_transfer_timeouts`]：卡住下载的那条单测要连本地的 http 服务。
-fn plugin_client(client: ClientBuilder, connect: Duration, read: Duration) -> ClientBuilder {
-    with_transfer_timeouts(client, connect, read).https_only(true)
+fn plugin_client(
+    client: ClientBuilder,
+    connect: Duration,
+    read: Duration,
+    proxy: &ProxySetting,
+) -> ClientBuilder {
+    petalfall_base::proxy::apply(with_transfer_timeouts(client, connect, read), proxy)
+        .https_only(true)
 }
 
 /// 一个端点问下来、核验清单头之前的样子。
@@ -955,7 +989,15 @@ where
     let app_version = plan.current.to_string();
     let channels = groups
         .iter()
-        .map(|group| fetch_channel(group, plan.seen_version(group.channel), &app_version, &ask))
+        .map(|group| {
+            fetch_channel(
+                group,
+                plan.seen_version(group.channel),
+                &app_version,
+                &plan.proxy,
+                &ask,
+            )
+        })
         .collect();
     all_of(channels).await.into_iter().collect()
 }
@@ -999,6 +1041,7 @@ async fn fetch_channel<'g, U, Fut>(
     group: &'g ChannelEndpoints,
     seen: Option<&Version>,
     app_version: &str,
+    proxy: &ProxySetting,
     ask: &impl Fn(Channel, &'g str) -> Fut,
 ) -> Result<ChannelFetch<U>, CommandError>
 where
@@ -1090,7 +1133,10 @@ where
     let probe = (found.is_none() && asked.iter().any(|one| matches!(one, Asked::Unsuccessful)))
         .then(|| {
             petalfall_base::http::build_https_redirect_client_with(
-                &petalfall_base::http::HttpConfig::for_app_version(app_version),
+                &petalfall_base::http::HttpConfig {
+                    proxy: proxy.clone(),
+                    ..petalfall_base::http::HttpConfig::for_app_version(app_version)
+                },
             )
         })
         .transpose()?;
@@ -1812,7 +1858,8 @@ async fn reshow_after_failed_install(app: &AppHandle) {
 
 /// 先做退出收尾里的落盘（[`crate::exit::persist_before_exit`]：关闸并等进行中的外置令牌轮换、补写游玩记录）
 /// 再安装：Windows 上更新插件拉起安装程序后直接结束进程，不经过 `RunEvent::Exit`，退出收尾赶不上。等不到或
-/// 补写失败都只记日志、照样安装，与正常退出时一致。安装程序没拉起来时进程接着跑，重新开闸，外置令牌照常刷新。
+/// 补写失败都只记日志、照样安装，与正常退出时一致。安装程序没拉起来时进程接着跑，只撤销这里关的那一次闸：
+/// 别处没关过闸时外置令牌照常刷新，正常退出已经关上的闸仍关着。
 ///
 /// 插件拉起安装程序之前已经把窗口藏了，没拉起来时不重新显示，用户就看不到报错、以为落樱自己退出了。
 /// 所以失败时先等 `reshow` 跑完再返回错误；`reshow` 只在失败时才被 await，拉起成功时进程随即退出，不必显示。
@@ -2358,6 +2405,47 @@ mod tests {
 
         account.renew().await.unwrap();
         assert_eq!(account.stored_token(), "rotated");
+    }
+
+    /// 正常退出已经关上闸时「立即安装」没拉起安装程序：只撤销自己关的那一次，退出关上的闸仍关着，退出走完之前
+    /// 续期发不出刷新，旧令牌原样留着。撤销时直接开闸的话刷新照样发出，旧令牌作废，新令牌赶不上进程退出。
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failed_install_keeps_the_gate_an_exit_already_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = crate::exit::tests::stale_authlib_account(
+            dir.path(),
+            std::time::Duration::ZERO,
+            std::time::Duration::ZERO,
+        )
+        .await;
+        crate::exit::persist_before_exit(&account.facade).await;
+
+        let failed = install_after_persisting(
+            &account.facade,
+            || {
+                Err(CommandError::new(
+                    code::UPDATE_INSTALL_FAILED,
+                    "启动更新安装失败",
+                ))
+            },
+            async {},
+        )
+        .await;
+        assert_eq!(failed.unwrap_err().code, code::UPDATE_INSTALL_FAILED);
+
+        let refused = account.renew().await;
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(petalfall_core::CoreError::is_cancelled),
+            "{refused:?}"
+        );
+        assert!(
+            !account.requested("/authserver/refresh").await,
+            "退出关上的闸不该被安装失败打开"
+        );
+        assert_eq!(account.stored_token(), "stale");
     }
 
     /// 插件拉起安装程序之前已经把窗口藏了：没拉起来时先把窗口重新显示出来再报错，否则用户看不到报错、
@@ -3165,9 +3253,14 @@ mod tests {
         let reached = plain.get(&url).send().await.unwrap();
         assert_eq!(reached.status().as_u16(), 200);
 
-        let client = plugin_client(ClientBuilder::new(), timeouts.0, timeouts.1)
-            .build()
-            .unwrap();
+        let client = plugin_client(
+            ClientBuilder::new(),
+            timeouts.0,
+            timeouts.1,
+            &ProxySetting::Direct,
+        )
+        .build()
+        .unwrap();
         let refused = client.get(&url).send().await.unwrap_err();
         assert!(refused.is_builder(), "{refused:?}");
         assert_eq!(
@@ -3175,6 +3268,30 @@ mod tests {
             1,
             "明文请求不该发到服务端"
         );
+    }
+
+    /// 插件的客户端也走门面的代理：指定代理时，到更新源的 https 请求先向代理发 CONNECT。代理是一台本地 mock，
+    /// 它不会建隧道，请求随之失败；看的只是请求有没有落到代理上。目标用 .invalid 域名，没走代理的话连解析都过不去。
+    #[tokio::test]
+    async fn the_plugin_client_goes_through_the_configured_proxy() {
+        use petalfall_base::proxy::{ManualProxy, ProxyProtocol};
+        use wiremock::MockServer;
+
+        let proxy = MockServer::start().await;
+        let manual = ProxySetting::Manual(
+            ManualProxy::new(ProxyProtocol::Http, "127.0.0.1", proxy.address().port()).unwrap(),
+        );
+        let timeouts = (Duration::from_secs(5), Duration::from_secs(5));
+        let client = plugin_client(ClientBuilder::new(), timeouts.0, timeouts.1, &manual)
+            .build()
+            .unwrap();
+        let _ = client
+            .get("https://petalfall-update-test.invalid/latest.json")
+            .send()
+            .await;
+        let seen = proxy.received_requests().await.unwrap();
+        assert_eq!(seen.len(), 1, "{seen:?}");
+        assert_eq!(seen[0].method.as_str(), "CONNECT");
     }
 
     /// 测试用的卡死判定：10 秒窗口里不到 1000 字节算卡住。
@@ -4283,8 +4400,9 @@ mod tests {
         }
         let checker = top_level_fn(source, "fn channel_builder(");
         assert!(
-            checker
-                .contains(".configure_client(move |client| plugin_client(client, connect, read))"),
+            checker.contains(
+                ".configure_client(move |client| plugin_client(client, connect, read, &proxy))"
+            ),
             "{checker}"
         );
         let fetch = top_level_fn(source, "async fn fetch_conclusion(");
@@ -4362,6 +4480,19 @@ mod tests {
             "{state}"
         );
         assert!(!state.contains("slot.ready()"), "{state}");
+        // 拉起成功时插件当场结束进程：更新记录只能写在拉起之前，没拉起来时撤掉
+        let launch = at(&state, "ready.update.install(&ready.bytes)");
+        assert!(
+            at(
+                &state,
+                "crate::update_attempt::record(current, &ready.update.version)"
+            ) < launch,
+            "{state}"
+        );
+        assert!(
+            launch < at(&state, "crate::update_attempt::withdraw()"),
+            "{state}"
+        );
     }
 
     /// 等这个进程退出的后来者只在更新插件的退出前钩子里放走：插件 2.12.0 解包成功之后、拉起安装程序之前才调它，
@@ -4997,9 +5128,15 @@ mod tests {
                 .expect("同一个端点问了两次");
             std::future::ready(answer)
         };
-        let fetch = fetch_channel(&group, seen.as_ref(), AGENT_VERSION, &ask)
-            .await
-            .expect("建再问状态码用的客户端失败");
+        let fetch = fetch_channel(
+            &group,
+            seen.as_ref(),
+            AGENT_VERSION,
+            &ProxySetting::Direct,
+            &ask,
+        )
+        .await
+        .expect("建再问状态码用的客户端失败");
         let failed = matches!(
             fetch.outcome,
             ChannelOutcome::Failed | ChannelOutcome::Stale { .. }

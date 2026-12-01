@@ -465,7 +465,7 @@ function JavaBody({ editor, java }: { editor: SettingsEditor; java: ReturnType<t
     const info: JavaInfo = java.value;
     const value = editor.value.java;
     const options: SelectOption<string>[] = [
-      { value: JAVA_AUTO, label: SETTINGS_COPY.javaAuto, icon: "sparkle", hint: autoHint(info) },
+      { value: JAVA_AUTO, label: SETTINGS_COPY.javaAuto, icon: "sparkle", hint: autoHint(info, global.autoDownloadJava) },
       ...info.runtimes.map((r) => {
         const fit = javaFit(r.version.major, info.required);
         const label = SETTINGS_COPY.javaOption(r.version.major, r.vendor);
@@ -496,12 +496,15 @@ function JavaBody({ editor, java }: { editor: SettingsEditor; java: ReturnType<t
   return <div className={styles.cardBody}>{body}</div>;
 }
 
-/** 「自动选择」项的提示：会用哪个、跟随全局指定的、或启动时下载。实例固定了 Java 时也照实写出自动会选谁。 */
-function autoHint(info: JavaInfo): string {
+/**
+ * 「自动选择」项的提示：会用哪个、跟随全局指定的、或启动时下载。实例固定了 Java 时也照实写出自动会选谁。
+ * 本机没有合适的 Java 时看全局的自动下载：关着就不会下载，与下面说明块的结论同一句。
+ */
+function autoHint(info: JavaInfo, autoDownload: boolean): string {
   const pick = info.autoPick;
   if (pick.kind === "global") return SETTINGS_COPY.javaAutoGlobal;
   if (pick.kind === "local") return SETTINGS_COPY.javaAutoPick(pick.runtime.version.major, pick.runtime.vendor);
-  return SETTINGS_COPY.javaAutoDownload(info.required);
+  return autoDownload ? SETTINGS_COPY.javaAutoDownload(info.required) : SETTINGS_COPY.fitNoDownload(info.required);
 }
 
 function JavaState({ info, autoDownload, locked, onUseAuto }: { info: JavaInfo; autoDownload: boolean; locked: string | undefined; onUseAuto(): void }) {
@@ -510,12 +513,12 @@ function JavaState({ info, autoDownload, locked, onUseAuto }: { info: JavaInfo; 
   // 实例跟随全局、全局固定了默认 Java：实例本来就是自动选择，「改用自动」改不了任何东西，出路在设置里的默认 Java
   const globalPin = info.choice.auto && info.choice.pick.kind === "global";
   const useAuto = info.choice.auto ? undefined : (
-    <Button size="sm" disabledReason={locked} onClick={onUseAuto}>
+    <Button variant="ghost" size="sm" disabledReason={locked} onClick={onUseAuto}>
       {SETTINGS_COPY.useAuto}
     </Button>
   );
   const fix = globalPin ? (
-    <Button size="sm" iconRight="arrow-right" onClick={() => go({ page: "settings", section: "java" })}>
+    <Button variant="ghost" size="sm" iconRight="arrow-right" onClick={() => go({ page: "settings", section: "java" })}>
       {SETTINGS_COPY.openJavaSettings}
     </Button>
   ) : (
@@ -841,9 +844,13 @@ function ManageCard({ inst, ops }: { inst: InstanceSummary; ops: InstanceOps }) 
   const changed = name.trim() !== inst.name;
   const error = changed ? ops.nameError(name) : null;
   const renameReason = lockReason(ops.locks.rename, "rename");
-  const repairReason = lockReason(ops.locks.repair, "repair");
+  const repairReason = ops.repairReason;
   const deleteReason = lockReason(ops.locks.delete, "delete");
   const folder = gameDir === null ? null : instanceFolderPath(gameDir, inst.id);
+  // 补全修不好时说明直接写后端给的原因，不再说补全会做什么；它也进候选一起占位
+  const unrepairable = inst.unrepairableReason;
+  const repairNote = unrepairable !== null ? unrepairable : ops.locks.repair === "running" ? SETTINGS_COPY.repairRunning : SETTINGS_COPY.repairNote;
+  const repairNotes = unrepairable === null ? [SETTINGS_COPY.repairNote, SETTINGS_COPY.repairRunning] : [SETTINGS_COPY.repairNote, SETTINGS_COPY.repairRunning, unrepairable];
 
   const saveName = () => {
     if (!changed || error !== null || renaming) return;
@@ -903,7 +910,7 @@ function ManageCard({ inst, ops }: { inst: InstanceSummary; ops: InstanceOps }) 
             {/* 游戏启动、退出时说明在两条之间换：说明槽按长的那条占位，这一行与下面的行不跟着变高变矮 */}
             <SettingRow
               title={SETTINGS_COPY.repairTitle}
-              description={<NoteSlot current={ops.locks.repair === "running" ? SETTINGS_COPY.repairRunning : SETTINGS_COPY.repairNote} options={[SETTINGS_COPY.repairNote, SETTINGS_COPY.repairRunning]} />}
+              description={<NoteSlot current={repairNote} options={repairNotes} />}
             >
               <Button size="sm" icon="wrench" disabled={ops.locks.repair === "installing"} focusableWhenDisabled disabledReason={ops.locks.repair === "installing" ? undefined : repairReason} onClick={ops.repair}>
                 <SwapLabel busy={ops.locks.repair === "installing"} idle={SETTINGS_COPY.repair} />

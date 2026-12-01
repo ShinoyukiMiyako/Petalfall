@@ -54,10 +54,11 @@ export interface SetupCopy {
     minimize: string;
     close: string;
     closeBlocked: string;
-    /** 左栏底部一行：版本和协议。 */
+    /**
+     * 左栏底部一行，只写版本号。不跟许可名：代码与美术素材的许可不同，单写一个许可名读起来像整个程序都按它授权，
+     * 两份许可由下面的「协议与源代码」交代。
+     */
     versionLine(version: string): string;
-    /** 探测之前就崩溃时没有版本，只写协议。 */
-    license: string;
     legalLink: string;
   };
   welcome: {
@@ -243,8 +244,7 @@ const ZH: SetupCopy = {
     minimize: "最小化",
     close: "关闭",
     closeBlocked: "安装中不能关闭",
-    versionLine: (version) => `版本 ${version} · ${APP_LICENSE}`,
-    license: APP_LICENSE,
+    versionLine: (version) => `版本 ${version}`,
     legalLink: "协议与源代码",
   },
   welcome: {
@@ -318,7 +318,7 @@ const ZH: SetupCopy = {
     firstRun: `第一次打开时，${APP_NAME}会带你设置游戏目录、Java 和账户。`,
     kept: "设置、账户和游戏文件都还在。",
     switchKept: SWITCH_KEPT_ZH,
-    elevated: `安装程序是以管理员身份运行的，从开始菜单打开${APP_NAME}才是普通权限。`,
+    elevated: `安装程序是以管理员身份运行的，这里不直接打开${APP_NAME}，从开始菜单打开它。`,
     open: `打开${APP_NAME}`,
     close: "关闭",
   },
@@ -424,8 +424,7 @@ const EN: SetupCopy = {
     minimize: "Minimize",
     close: "Close",
     closeBlocked: "Can't close while installing",
-    versionLine: (version) => `Version ${version} · ${APP_LICENSE}`,
-    license: APP_LICENSE,
+    versionLine: (version) => `Version ${version}`,
     legalLink: "License and source",
   },
   welcome: {
@@ -499,7 +498,7 @@ const EN: SetupCopy = {
     firstRun: `${APP_NAME_EN} will walk you through the game folder, Java and accounts on first launch.`,
     kept: "Your settings, accounts and game files are untouched.",
     switchKept: SWITCH_KEPT_EN,
-    elevated: `Setup is running as administrator. Open ${APP_NAME_EN} from the Start menu so it runs with normal rights.`,
+    elevated: `Setup is running as administrator, so it won't open ${APP_NAME_EN} for you. Open it from the Start menu.`,
     open: `Open ${APP_NAME_EN}`,
     close: "Close",
   },

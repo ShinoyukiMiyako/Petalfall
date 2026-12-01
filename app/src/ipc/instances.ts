@@ -21,8 +21,8 @@ export type DetectedLoaderKind = LoaderChoice | "optifine" | "liteloader";
 
 /**
  * 实例此刻在做的事。inherited：别的实例正以它为基底（在那个实例的 inheritsFrom 链上），那个实例启动到游戏退出、
- * 补全、导入整合包或移到别的游戏目录期间，这个实例的启动、删除、改名、补全以 instance_busy 拒绝，detail.used_by 是正在用它的实例。
- * moving：正在移到另一个游戏目录，与一切互斥。
+ * 补全、导入整合包或移到其他游戏目录期间，这个实例的启动、删除、改名、补全以 instance_busy 拒绝，detail.used_by 是正在用它的实例。
+ * moving：正在移到其他游戏目录，与一切互斥。
  */
 export type InstanceActivity = "installing" | "repairing" | "renaming" | "deleting" | "launching" | "running" | "modifying" | "inherited" | "backing_up" | "moving";
 
@@ -71,6 +71,25 @@ export interface InstanceDto {
   /** ready：版本 JSON 可用；broken：缺失或损坏，原因见 broken_reason。只说版本 JSON，安装写到一半时也是 ready：判断能不能用要同时看 incomplete 为空。 */
   status: "ready" | "broken";
   broken_reason: string | null;
+  /**
+   * 补全会被拒绝时（以 instance_failed 报不可补全）的原因，与补全报的 detail.reason 是同一句，可能还带一句指向目录里别的版本文件的提示。
+   * 只在 broken 且补全修不好时非空：版本 JSON 缺失或损坏、又没有记下当初装的是什么，或版本 JSON 读不出来（不论有没有记下）。
+   * 读不出来时是「版本 JSON 读不出来：」后接读盘错误与系统给的原因；补全时再读一次盘，系统给的那段可能与列表这次不同，
+   * 两边只在这一段可能差开。补全修得好的损坏实例与 ready 的实例都为 null。
+   */
+  unrepairable_reason: string | null;
+  /**
+   * 补全为什么修不好；unrepairable_reason 非空时非空，否则为 null。unreadable：版本 JSON 读盘出错（被占用、没有权限、那个位置是个目录），
+   * 文件可能完好，这时不论有没有安装记录、未完成标记是不是 install 都修不好；放开占用或修好权限后重新扫描，没有未完成标记的就恢复，
+   * 带着标记的扫描不动标记，版本 JSON 读得出来以后还要再修复一次；no_record：版本 JSON 缺失或损坏，又没有安装记录可照着重装；
+   * modpack：整合包没有导入完（未完成标记是 modpack）。
+   */
+  unrepairable_kind: "unreadable" | "no_record" | "modpack" | null;
+  /**
+   * 改成这个名字实例就能认出来：只在 unrepairable_kind 为 no_record、实例目录里恰有一份名字对不上的版本 JSON、且实例改得成那个名字时非空，
+   * 这时 unrepairable_reason 里照旧带那句改名提示。
+   */
+  rename_to: string | null;
   /** 原版版本号；识别不出或 broken 时为 null。 */
   mc_version: string | null;
   loaders: LoaderDto[];
@@ -310,8 +329,13 @@ export interface TemplateInfoDto {
 /** 没有套上的原因：配置里关了、模板是空的、新实例与别的实例共用游戏目录根下的设置。 */
 export type TemplateSkipReason = "disabled" | "empty" | "shared_working_dir";
 
-/** 套模板的结果：copied 是补进实例的文件，kept 是实例里本来就有、原样保留的文件。 */
-export type TemplateOutcomeDto = { status: "applied"; copied: string[]; kept: string[] } | { status: "skipped"; reason: TemplateSkipReason };
+/**
+ * 套模板的结果：copied 是补进实例的文件，kept 是实例里本来就有、原样保留的文件，left_to_mods 是实例里还没有、
+ * 但整合包在 YOSBR 或 Default Options 的默认设置里带了同名且不是空的文件、留给模组第一次启动时去铺的。
+ */
+export type TemplateOutcomeDto =
+  | { status: "applied"; copied: string[]; kept: string[]; left_to_mods: string[] }
+  | { status: "skipped"; reason: TemplateSkipReason };
 
 export interface RepairResultDto {
   /** 是否按记下的安装内容重装（新建没装完的实例）。 */
@@ -453,7 +477,7 @@ export const templateInfo = (): Promise<TemplateInfoDto> => invoke<TemplateInfoD
 
 /**
  * 把实例工作目录里的白名单文件整份存为默认设置（实例没有的文件，新模板里也没有），返回存完之后的状态。
- * 实例正在安装、补全、改名或删除时以 instance_busy 拒绝；游戏运行中可以保存。工作目录里一个白名单文件都没有时
+ * 实例正在安装、补全、改名、删除或移到其他游戏目录时以 instance_busy 拒绝；游戏运行中可以保存。工作目录里一个白名单文件都没有时
  * 以 TEMPLATE_SOURCE_EMPTY_ERROR_CODE 拒绝，原来的默认设置不动。
  */
 export const saveInstanceAsTemplate = (id: string): Promise<TemplateInfoDto> => invoke<TemplateInfoDto>("save_instance_as_template", { id });
@@ -464,7 +488,9 @@ export const clearTemplate = (): Promise<TemplateInfoDto> => invoke<TemplateInfo
 /**
  * 长任务：补全实例文件；新建没装完的实例照当初的内容重装。可取消。reinstallLoader 把版本 JSON 里读出的加载器原样重装一遍，
  * 版本号、Mod、配置与存档不变；读不出能原样装回的内容（原版、叠着 OptiFine 或 LiteLoader、版本号读不出来）时报 instance_failed。
- * 上次补全败在 loader_library_missing 时，不带它也走重装。
+ * 上次补全败在 loader_library_missing 时，不带它也走重装。列表上补全修不好的实例（unrepairable_reason 非空，含版本 JSON 读不出来的）
+ * 补全与重装加载器都以 instance_failed 拒绝，detail 为 { id, reason }，reason 与列表的 unrepairable_reason 同一句（读不出来时系统给的
+ * 那段原因可能不同，见该字段）。
  */
 export const repairInstance = (taskId: string, gameDir: string, id: string, opts: { reinstallLoader?: true } = {}): Promise<RepairResultDto> =>
   invoke<RepairResultDto>("repair_instance", { taskId, gameDir, id, ...opts });
@@ -550,13 +576,14 @@ export const openFolder = (target: FolderTarget, id: string | null, world: strin
  */
 export const revealInFolder = (path: string): Promise<void> => invoke<void>("reveal_in_folder", { path });
 
-// ---------------------------------------------------------------- 移到另一个游戏目录
+// ---------------------------------------------------------------- 移到其他游戏目录
 
 /**
  * 拦着一次移动的问题。预检把它们全列出来；执行前后端重新预检，遇到的第一个以 instance_move_blocked 拒绝，
  * detail.blocker 是同一形状。same_directory：目标就是实例现在所在的游戏目录；target_inside_source：目标在实例目录里面；
  * name_taken：目标里已有同名（不分大小写）的版本；has_dependents：别的实例经 inheritsFrom 依赖它；links：实例目录或它的
- * 备份目录里有符号链接、目录联接；base_conflict：目标里已有同名、内容不同的基底版本；insufficient_space：要写的字节加
+ * 备份目录里有符号链接、目录联接；base_conflict：目标里已有同名、却不能当成同一个复用的基底版本目录，bases 是这些基底的
+ * id，conflicts 逐个说明（较早的任务日志里没有 conflicts）；insufficient_space：要写的字节加
  * 256 MiB 余量超过目标盘剩余；pending：上一次移动中断后还没收尾；source_changed：只在执行时出现，当前游戏目录已不是
  * 发起移动时带上的 source（发起之后切换过），不动当前目录里同名的实例；data_too_new：目标游戏目录被更新的版本用过，
  * 字段同 game_dir_data_too_new 的 detail；data_format_unreadable：目标游戏目录里记数据格式的文件读不懂，字段同
@@ -568,12 +595,27 @@ export type MoveBlockerDto =
   | { kind: "name_taken" }
   | { kind: "has_dependents"; dependents: string[] }
   | { kind: "links"; paths: string[] }
-  | { kind: "base_conflict"; bases: string[] }
+  | { kind: "base_conflict"; bases: string[]; conflicts?: BaseConflictDto[] }
   | { kind: "insufficient_space"; needed: number; available: number }
   | { kind: "pending" }
   | { kind: "source_changed" }
   | ({ kind: "data_too_new" } & GameDirDataTooNewDto)
   | ({ kind: "data_format_unreadable" } & DataFormatUnreadableDto);
+
+/**
+ * 目标里挡着一个基底版本的同名目录。path 是那个目录；reason：differs 版本 JSON 内容不同，missing_json 目录里没有版本 JSON，
+ * unreadable_json 版本 JSON 读不懂；listed 为 false 时目标的实例库不列它（启动器早先落下、没当实例用过的依赖版本目录，
+ * 界面里找不到）；dependents 是目标里靠它运行的版本，同删除、改名前拦着的那份名单。
+ */
+export interface BaseConflictDto {
+  id: string;
+  path: string;
+  reason: BaseConflictReason;
+  listed: boolean;
+  dependents: string[];
+}
+
+export type BaseConflictReason = "differs" | "missing_json" | "unreadable_json";
 
 /** 移动前的预检，不写盘、不占实例。源是当前游戏目录，目标可以还不存在。 */
 export interface MovePreviewDto {
@@ -613,11 +655,13 @@ export interface MovePreviewDto {
 
 /**
  * 移动已经完成、只是有一项没跟过去要告诉玩家；reason 是人读的原因。config：实例已经移好，配置（原目录里对它的引用、
- * 目标记进游戏目录列表）没存上，下次打开时后端按移动日志补上。
+ * 目标记进游戏目录列表）没存上，下次打开时后端按移动日志补上。base_record：目标游戏目录的依赖版本记录里没能去掉它，
+ * 那边的实例库可能不列它，下次打开时后端按移动日志再去。
  */
 export type MoveFollowUpDto =
   | { kind: "play_records"; reason: string }
   | { kind: "world_backups"; reason: string }
+  | { kind: "base_record"; reason: string }
   | { kind: "cleanup"; path: string; reason: string }
   | { kind: "config"; reason: string };
 
@@ -661,6 +705,26 @@ function byteCount(raw: unknown, what: string): number {
   return raw;
 }
 
+const BASE_CONFLICT_REASONS: readonly BaseConflictReason[] = ["differs", "missing_json", "unreadable_json"];
+
+function parseBaseConflict(raw: unknown, where: string): BaseConflictDto {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error(`${where} 应是对象，实为 ${JSON.stringify(raw)}`);
+  const r = raw as Record<string, unknown>;
+  if (typeof r.id !== "string") throw new Error(`${where}.id 应是字符串，实为 ${JSON.stringify(r.id)}`);
+  if (typeof r.path !== "string") throw new Error(`${where}.path 应是字符串，实为 ${JSON.stringify(r.path)}`);
+  const reason = BASE_CONFLICT_REASONS.find((known) => known === r.reason);
+  if (reason === undefined) throw new Error(`${where}.reason 不认识：${JSON.stringify(r.reason)}`);
+  if (typeof r.listed !== "boolean") throw new Error(`${where}.listed 应是布尔值，实为 ${JSON.stringify(r.listed)}`);
+  return { id: r.id, path: r.path, reason, listed: r.listed, dependents: stringList(r.dependents, `${where}.dependents`) };
+}
+
+/** base_conflict 的 conflicts：较早的任务日志里没有这一项，原样不带。 */
+function baseConflicts(raw: unknown, where: string): { conflicts?: BaseConflictDto[] } {
+  if (raw === undefined) return {};
+  if (!Array.isArray(raw)) throw new Error(`${where} 应是数组，实为 ${JSON.stringify(raw)}`);
+  return { conflicts: raw.map((item, index) => parseBaseConflict(item, `${where}[${index}]`)) };
+}
+
 /** 逐项校验一个拦截项（来自错误详情或任务日志），形状不对就抛错。 */
 export function parseMoveBlocker(raw: unknown, where: string): MoveBlockerDto {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error(`${where} 应是对象，实为 ${JSON.stringify(raw)}`);
@@ -677,7 +741,7 @@ export function parseMoveBlocker(raw: unknown, where: string): MoveBlockerDto {
     case "links":
       return { kind: r.kind, paths: stringList(r.paths, `${where}.paths`) };
     case "base_conflict":
-      return { kind: r.kind, bases: stringList(r.bases, `${where}.bases`) };
+      return { kind: r.kind, bases: stringList(r.bases, `${where}.bases`), ...baseConflicts(r.conflicts, `${where}.conflicts`) };
     case "insufficient_space":
       return { kind: r.kind, needed: byteCount(r.needed, `${where}.needed`), available: byteCount(r.available, `${where}.available`) };
     case "data_too_new":

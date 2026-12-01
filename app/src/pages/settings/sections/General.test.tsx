@@ -1,21 +1,22 @@
 // @vitest-environment jsdom
 // @module-tag heavy-page
-// 设置页常规分区：界面语言的选择与写入，以及分区按片订阅（游戏运行时每批日志都换一次状态，设置行不该跟着重渲染）。
+// 设置页常规分区：「界面」卡只在可选的语言不止一种时出现、语言的选择与写入，以及分区按片订阅（游戏运行时每批日志都换一次状态，设置行不该跟着重渲染）。
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../../art/illustrations/test-canvas";
+import { LANGUAGE_OPTIONS } from "../../../copy/settings";
 import type { ConfigDto } from "../../../ipc/config";
-import { IpcError } from "../../../ipc/errors";
 import { GAME_LOG_EVENT } from "../../../ipc/launch";
 import { APP_NAME } from "../../../lib/app-info";
 import { OverlayRoot } from "../../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../../state/appearance";
-import { LauncherProvider, useLauncher, type LauncherApi } from "../../../state/launcher";
+import { LauncherProvider, useLauncher, useLauncherSelector, type LauncherApi } from "../../../state/launcher";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, emit, instanceDto, resetRecorder, settle } from "../../../test/launcher";
 import SettingsPage from "../index";
+import { InterfaceCard, type LanguageChoice } from "./General";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../../ipc/bridge", async (orig) => (await import("../../../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -60,7 +61,9 @@ vi.mock("../../../ui/SettingRow", async (orig) => {
 });
 
 const ZH_DESC = "界面、Toast 与崩溃诊断的文案语言";
-const EN_DESC = "English UI is in preview; untranslated strings stay in Chinese.";
+
+/** 两种语言都给出来：等哪天补上 English 的译文，「界面」卡回来时就是这样。 */
+const BOTH_LANGUAGES: readonly LanguageChoice[] = LANGUAGE_OPTIONS.map(({ value, label, hint }) => ({ value, label, hint }));
 
 let view: Rendered | undefined;
 let nav: NavApi;
@@ -100,13 +103,40 @@ async function mountGeneral() {
   await flush();
 }
 
+/** 「界面」卡里的语言行要读设置，设置读到之后再挂。 */
+function InterfaceCardHarness({ languages }: { languages: readonly LanguageChoice[] }) {
+  const loaded = useLauncherSelector((state) => state.settings !== null);
+  return loaded ? <InterfaceCard languages={languages} /> : null;
+}
+
+/** 只挂「界面」卡，可选的语言由用例给。 */
+async function mountInterfaceCard(languages: readonly LanguageChoice[]) {
+  view = render(
+    <AppearanceProvider initial={DEFAULT_APPEARANCE}>
+      <LauncherProvider>
+        <ShellProvider>
+          <Probe />
+          <InterfaceCardHarness languages={languages} />
+          <OverlayRoot />
+        </ShellProvider>
+      </LauncherProvider>
+    </AppearanceProvider>,
+  );
+  await flush();
+}
+
 const all = <E extends Element = HTMLElement>(selector: string): E[] => [...document.querySelectorAll<E>(selector)];
 
+const languageTriggers = () => all<HTMLButtonElement>('button[aria-haspopup="listbox"]').filter((b) => b.getAttribute("aria-label") === "语言");
+
 function languageTrigger(): HTMLButtonElement {
-  const found = all<HTMLButtonElement>('button[aria-haspopup="listbox"]').find((b) => b.getAttribute("aria-label") === "语言");
+  const [found] = languageTriggers();
   if (found === undefined) throw new Error("找不到语言下拉");
   return found;
 }
+
+/** 常规分区里逐张卡片的标题。 */
+const cardTitles = () => all('[role="region"][aria-label="常规"] h3').map((h) => h.textContent);
 
 /** 语言所在的卡片：卡片标题「界面」。 */
 function interfaceCard(): HTMLElement {
@@ -131,13 +161,6 @@ const click = async (el: HTMLElement) => {
 
 /** 打开着的下拉里的选项（退场动画中的不算：假定时器下动画不会走完，上一次的列表会留在文档里）。 */
 const openOptions = () => all('[role="option"]').filter((o) => o.closest("[data-exiting]") === null);
-
-async function pickLanguage(label: string) {
-  await click(languageTrigger());
-  const option = openOptions().find((o) => o.textContent?.startsWith(label));
-  if (option === undefined) throw new Error(`下拉里没有「${label}」`);
-  await click(option);
-}
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -167,50 +190,41 @@ afterEach(() => {
 });
 
 describe("设置页常规分区：界面语言", () => {
-  it("「界面」卡片里是语言下拉，默认简体中文；两个选项各带提示，English 标为预览", async () => {
+  it("有译文的只有简体中文：没得选，「界面」卡连同语言这一行都不出现，分区只有启动与高级两张卡", async () => {
     await mountGeneral();
+    expect(cardTitles()).toEqual(["启动", "高级"]);
+    expect(languageTriggers()).toEqual([]);
+    expect(all('[id$="-title"]').map((t) => t.textContent)).not.toContain("语言");
+    expect(document.body.textContent).not.toContain(ZH_DESC);
+  });
+
+  it("配置里存着早先选的 English：分区照常渲染、不报错，也不替用户改写存的 en-US", async () => {
+    config = configDto({ language: "en-US" });
+    await mountGeneral();
+    expect(launcher.state.settings?.language).toBe("en-US");
+    expect(cardTitles()).toEqual(["启动", "高级"]);
+    expect(languageTriggers()).toEqual([]);
+    expect(callsOf(ipc, "update_config")).toEqual([]);
+    expect(config.language).toBe("en-US");
+  });
+
+  it("可选的语言有两种时「界面」卡回来：卡里是语言下拉，两种语言都在、当前的简体中文选中，选另一种照常写进配置", async () => {
+    await mountInterfaceCard(BOTH_LANGUAGES);
     const card = interfaceCard();
+    expect(languageTriggers()).toHaveLength(1);
     expect(card.contains(languageTrigger())).toBe(true);
     expect(languageTrigger().textContent).toBe("简体中文");
-    expect(card.textContent).toContain(ZH_DESC);
+    expect(descLang(ZH_DESC)).toBe("zh-CN");
+
     await click(languageTrigger());
-    const options = openOptions().map((o) => ({ text: o.textContent, selected: o.getAttribute("aria-selected") }));
-    expect(options).toEqual([
+    const options = openOptions();
+    expect(options.map((o) => ({ text: o.textContent, selected: o.getAttribute("aria-selected") }))).toEqual([
       { text: "简体中文zh-CN", selected: "true" },
       { text: "English预览", selected: "false" },
     ]);
-  });
-
-  it("选 English：立即写入 language、控件与说明跟着换，状态层读回 en-US；再切回简体中文同样立即生效", async () => {
-    await mountGeneral();
-    await pickLanguage("English");
+    await click(options[1]);
     expect(callsOf(ipc, "update_config")).toEqual([{ language: "en-US" }]);
-    expect(launcher.state.settings?.language).toBe("en-US");
-    expect(languageTrigger().textContent).toBe("English");
-    expect(interfaceCard().textContent).toContain(EN_DESC);
-    expect(interfaceCard().textContent).not.toContain(ZH_DESC);
-    // 每个选项的说明用它自己的语言写：English 那句标 en-US，读屏按英文念，周围的中文照旧按中文
-    expect(descLang(EN_DESC)).toBe("en-US");
-
-    await pickLanguage("简体中文");
-    expect(callsOf(ipc, "update_config")).toEqual([{ language: "en-US" }, { language: "zh-CN" }]);
-    expect(launcher.state.settings?.language).toBe("zh-CN");
-    expect(languageTrigger().textContent).toBe("简体中文");
-  });
-
-  it("写入失败：控件回到原值，error 通知标题点名「语言」、正文给原因", async () => {
-    ipc.overrides.set("update_config", () => {
-      throw new IpcError("config_io", "磁盘已满");
-    });
-    await mountGeneral();
-    await pickLanguage("English");
-    expect(languageTrigger().textContent).toBe("简体中文");
-    expect(launcher.state.settings?.language).toBe("zh-CN");
-    expect(launcher.state.toasts.map((t) => ({ tone: t.tone, title: t.title, body: t.body }))).toContainEqual({
-      tone: "error",
-      title: "没能保存「语言」",
-      body: "磁盘已满",
-    });
+    expect(config.language).toBe("en-US");
   });
 });
 
@@ -288,6 +302,7 @@ describe("设置页常规分区：游戏启动后关闭与自动备份", () => {
     const afterLaunch = row("游戏启动后");
     expect(afterLaunch.querySelector('[role="radiogroup"]')?.getAttribute("aria-label")).toBe("游戏启动后");
     expect(reflowing.has(afterLaunch)).toBe(true);
+    expect(reflowing.has(row("游戏语言跟随系统语言"))).toBe(false);
     expect(reflowing.has(row("跳过首次无障碍引导"))).toBe(false);
     // 换到会多出提醒行的选项后让位仍挂在同一行上
     await choose(`关闭${APP_NAME}`);
@@ -297,10 +312,10 @@ describe("设置页常规分区：游戏启动后关闭与自动备份", () => {
 });
 
 describe("设置页常规分区：按片订阅", () => {
-  it("游戏运行中 20 批日志：四个设置行一次都不重渲染；改了语言之后才重渲染", async () => {
+  it("游戏运行中 20 批日志：四个设置行一次都不重渲染；改了「游戏启动后」之后才重渲染", async () => {
     ipc.overrides.set("launch_game", () => ({ pid: 4242 }));
     await mountGeneral();
-    expect(languageTrigger().textContent).toBe("简体中文");
+    expect(all('[role="radiogroup"]').map((g) => g.getAttribute("aria-label"))).toEqual(["游戏启动后"]);
     await act(async () => {
       await launcher.actions.launch("创造");
       await settle();
@@ -315,7 +330,11 @@ describe("设置页常规分区：按片订阅", () => {
     expect(launcher.state.session?.logs).toHaveLength(20);
     expect(renders.SettingRow).toBe(before);
 
-    await pickLanguage("English");
+    // 经状态层改：「游戏启动后」一行订阅着这一项，计数确实数得到重渲染
+    await act(async () => {
+      await launcher.actions.updateSettings({ afterLaunch: "minimize" });
+      await settle();
+    });
     expect(renders.SettingRow).toBeGreaterThan(before);
   });
 });

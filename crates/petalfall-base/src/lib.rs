@@ -8,9 +8,10 @@
 //! 整个 workspace 的地基：所有访问网络、落盘、校验、重试的上层 crate 都从这里取统一实现，
 //! 避免各处各写一份 reqwest 客户端、各拼一套 BMCLAPI 改写规则。
 //!
-//! 五个子模块：
+//! 子模块：
 //! - [`brand`]：产品名常量（中文名、英文名、slug）的唯一定义点。
-//! - [`http`]：reqwest + rustls 客户端工厂，统一 User-Agent 与超时策略。
+//! - [`http`]：reqwest + rustls 客户端工厂，统一 User-Agent、超时策略与代理。
+//! - [`proxy`]：联网代理的三档（跟随系统、直连、指定代理）与 Windows 系统代理的解析。
 //! - [`mirror`]：官方下载域名到 BMCLAPI 镜像域名的 URL 改写。
 //! - [`fs`]：流式 sha1 校验、临时文件 + rename 的原子写入、数据目录定位。
 //! - [`path_lock`]：按路径串行的进程内锁表。
@@ -24,6 +25,7 @@ pub mod fs;
 pub mod http;
 pub mod mirror;
 pub mod path_lock;
+pub mod proxy;
 pub mod retry;
 
 pub use error::{Error, Result, error_with_causes};

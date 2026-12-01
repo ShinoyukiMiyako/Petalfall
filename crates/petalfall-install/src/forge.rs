@@ -14,8 +14,10 @@
 //! java 子进程执行与库下载是集成层，本模块负责把它们按 install_profile 的语义正确编排。
 
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::ExitStatus;
 
 use petalfall_download::{CancellationToken, SourcePlan};
@@ -24,7 +26,9 @@ use tokio::process::{Child, Command};
 
 use crate::complete;
 use crate::context::{InstallContext, InstallPhase};
-use crate::error::{Error, ProcessorOutput, Result, io_err, zip_err};
+use crate::error::{
+    Error, JavaExecutable, ProcessorOutput, ProcessorOutputMismatch, Result, io_err, zip_err,
+};
 use crate::layout::checked_segment;
 use crate::net;
 use crate::plan;
@@ -305,6 +309,67 @@ enum Target<'t> {
 /// 随后读它就失败。串行的代价只是后来的那个多等一会儿。
 static FORGE_INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// 等到 [`FORGE_INSTALL`] 轮到自己；等待期间照样响应取消。
+async fn wait_forge_turn(
+    cancel: Option<&CancellationToken>,
+) -> Result<tokio::sync::MutexGuard<'static, ()>> {
+    // 锁是公平的：放锁时直接交给排在最前的等待者，空着才拿得到，不会插到排队的前面。
+    if let Ok(guard) = FORGE_INSTALL.try_lock() {
+        return Ok(guard);
+    }
+    tracing::info!("前面有 Forge / NeoForge 安装在跑，排队等它装完");
+    let Some(token) = cancel else {
+        return Ok(FORGE_INSTALL.lock().await);
+    };
+    tokio::select! {
+        guard = FORGE_INSTALL.lock() => Ok(guard),
+        () = token.cancelled() => Err(petalfall_download::Error::Cancelled.into()),
+    }
+}
+
+/// 轮到这一个 Forge / NeoForge 安装的凭据，持有期间别的安装都在排队（见 [`FORGE_INSTALL`]）。
+///
+/// 安装器自己也会排队，但那是在调用方备好 Java 之后：调用方要先报排队、拿到凭据再进 Java 一步，就先经
+/// [`ForgeTurn::acquire`] 拿凭据，再经 [`ForgeInstaller::with_turn`] 交给安装器，凭据随安装器一起放下。
+pub struct ForgeTurn {
+    _guard: tokio::sync::MutexGuard<'static, ()>,
+}
+
+impl ForgeTurn {
+    /// 先报 [`InstallPhase::LoaderQueue`]，再等到轮到自己；等待期间照样响应上下文里的取消令牌。前面没有安装在跑时
+    /// 转眼就过，这一步也照报：步骤表里排了它，前端不该看到跳步。
+    pub async fn acquire(cx: &InstallContext<'_>) -> Result<Self> {
+        cx.enter(InstallPhase::LoaderQueue);
+        Ok(Self {
+            _guard: wait_forge_turn(cx.cancel).await?,
+        })
+    }
+}
+
+/// 处理器产物校验不过时换用的 Java 从哪里取，交回 java 可执行文件与它的主版本（主版本只用来写报错正文）。按需
+/// 求值：只有真的对不上才去取，取的时候可能要下载一个运行时；一次安装最多求值一次。取回的就是注入的那个 Java 时
+/// 交回 [`FallbackJavaError::SameJava`]，是不是同一个由来源判断（见那一项）。
+pub type FallbackJava<'a> = Box<dyn Fn() -> FallbackJavaFuture<'a> + Send + Sync + 'a>;
+
+/// [`FallbackJava`] 每次求值交回的 future。
+pub type FallbackJavaFuture<'a> = Pin<
+    Box<dyn Future<Output = std::result::Result<JavaExecutable, FallbackJavaError>> + Send + 'a>,
+>;
+
+/// 没能取到另一个可以换上的 Java。
+#[derive(Debug)]
+pub enum FallbackJavaError {
+    /// 取的途中被取消：安装照常以取消结束。
+    Cancelled,
+    /// 取回的就是处理器正在用的那个 Java：同一个 Java 再跑一遍只会生成同样的字节，安装器不重跑，照没换 Java 报。
+    /// 同一个 java 可执行文件会以不同写法到来源手里（大小写不同、一边是符号链接），认不认得出要按来源认 Java 的
+    /// 口径，安装器自己不另做一套路径规范化，所以由来源判断。
+    SameJava,
+    /// 取不到（本机没有、关着自动下载、下载失败等）：原因挂进 [`Error::ProcessorOutputMismatch`]，玩家据此知道补上
+    /// 什么就能装上。
+    Unavailable(Box<dyn std::error::Error + Send + Sync>),
+}
+
 /// Forge/NeoForge 安装器。需注入 java 可执行文件路径以运行处理器。
 ///
 /// 取消看上下文里的令牌（[`InstallContext::with_cancel`]）：触发后 `.sha1` 抓取与排队立刻停下，
@@ -312,9 +377,11 @@ static FORGE_INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(())
 /// [`petalfall_download::Error::Cancelled`] 返回。下载阶段的取消由上下文里的下载池自己负责。
 pub struct ForgeInstaller<'a> {
     cx: InstallContext<'a>,
-    java_path: PathBuf,
+    java: JavaExecutable,
     side: String,
     sources: Option<SourcePlan>,
+    fallback_java: Option<FallbackJava<'a>>,
+    turn: Option<ForgeTurn>,
 }
 
 impl<'a> ForgeInstaller<'a> {
@@ -322,10 +389,27 @@ impl<'a> ForgeInstaller<'a> {
     pub fn new(cx: InstallContext<'a>, java_path: impl Into<PathBuf>) -> Self {
         Self {
             cx,
-            java_path: java_path.into(),
+            java: JavaExecutable {
+                path: java_path.into(),
+                major: None,
+            },
             side: "client".to_owned(),
             sources: None,
+            fallback_java: None,
+            turn: None,
         }
+    }
+
+    /// 用调用方已经拿到的凭据安装，不再自己排队（锁不可重入，自己再排就等不到了）。凭据随安装器放下。
+    pub fn with_turn(mut self, turn: ForgeTurn) -> Self {
+        self.turn = Some(turn);
+        self
+    }
+
+    /// 注入的 java 的主版本，只用来在产物对不上的报错里写成「Java 8」；`None` 时写可执行文件的文件名。
+    pub fn with_java_major(mut self, major: Option<u32>) -> Self {
+        self.java.major = major;
+        self
     }
 
     /// installer 旁的 `.sha1` 校验文件按此方案在官方与镜像之间兜底抓取。
@@ -334,15 +418,21 @@ impl<'a> ForgeInstaller<'a> {
         self
     }
 
-    /// 等到轮到自己安装（见 [`FORGE_INSTALL`]）；等待期间照样响应取消。
-    async fn exclusive(&self) -> Result<tokio::sync::MutexGuard<'static, ()>> {
-        let Some(token) = self.cx.cancel else {
-            return Ok(FORGE_INSTALL.lock().await);
-        };
-        tokio::select! {
-            guard = FORGE_INSTALL.lock() => Ok(guard),
-            () = token.cancelled() => Err(petalfall_download::Error::Cancelled.into()),
+    /// 处理器跑完后产物校验不过时，按 `fallback` 取另一个 Java 把这个处理器重跑一次，本次安装余下的处理器也改用
+    /// 它；传 `None` 表示不换，直接报 [`Error::ProcessorOutputMismatch`]。处理器只是安装期的工具，不必与游戏用同
+    /// 一个 Java。
+    pub fn with_fallback_java(mut self, fallback: Option<FallbackJava<'a>>) -> Self {
+        self.fallback_java = fallback;
+        self
+    }
+
+    /// 等到轮到自己安装（见 [`FORGE_INSTALL`]）；等待期间照样响应取消。带着调用方给的凭据时不排，返回 `None`。
+    /// 不报排队一步：没经 [`ForgeTurn::acquire`] 的调用方，步骤表里没有那一步。
+    async fn exclusive(&self) -> Result<Option<tokio::sync::MutexGuard<'static, ()>>> {
+        if self.turn.is_some() {
+            return Ok(None);
         }
+        Ok(Some(wait_forge_turn(self.cx.cancel).await?))
     }
 
     /// 下载 installer 到缓存目录再安装，版本 JSON 写到 `versions/<forge 版本 id>/`。
@@ -545,6 +635,10 @@ impl<'a> ForgeInstaller<'a> {
         // 组装占位符表：解析后的 data + 安装器注入的特殊变量。
         let values = self.build_values(profile, minecraft, minecraft_jar, installer, extracted)?;
 
+        let mut java = ProcessorJava {
+            current: self.java.clone(),
+            fallback: self.fallback_java.as_ref(),
+        };
         let mut ran = 0usize;
         for processor in &profile.processors {
             if !side_applies(processor.sides.as_ref(), &self.side) {
@@ -553,7 +647,7 @@ impl<'a> ForgeInstaller<'a> {
             if self.cx.cancel.is_some_and(CancellationToken::is_cancelled) {
                 return Err(petalfall_download::Error::Cancelled.into());
             }
-            if self.run_processor(processor, &values).await? {
+            if self.run_processor(processor, &values, &mut java).await? {
                 ran += 1;
             }
         }
@@ -583,11 +677,12 @@ impl<'a> ForgeInstaller<'a> {
         Ok(values)
     }
     /// 执行单个处理器：产物都已就绪时跳过（返回 `false`），否则读 Main-Class、组 classpath、替换参数、
-    /// 调 java、校验 outputs（返回 `true`）。
+    /// 调 java、校验 outputs（返回 `true`）。产物对不上时换备用 Java 重跑一次（见 [`Self::with_fallback_java`]）。
     async fn run_processor(
         &self,
         processor: &Processor,
         values: &BTreeMap<String, String>,
+        java: &mut ProcessorJava<'_, 'a>,
     ) -> Result<bool> {
         let outputs = resolve_outputs(processor, values, self.cx.layout)?;
         if outputs_ready(&processor.jar, &outputs).await? {
@@ -609,16 +704,94 @@ impl<'a> ForgeInstaller<'a> {
             args.push(substitute_arg(arg, values, self.cx.layout)?);
         }
 
+        let first = java.current.clone();
+        self.execute_processor(
+            processor,
+            &first.path,
+            &classpath,
+            &main_class,
+            &args,
+            &outputs,
+        )
+        .await?;
+        let mismatches = mismatched_outputs(&outputs).await?;
+        let Some(mismatch) = mismatches.first() else {
+            return Ok(true);
+        };
+        log_mismatches(&processor.jar, &mismatches, &first.path);
+
+        // 不报新的一步：已经在处理器这一步了，Java 那一步早就报过，再报会让步骤倒退。取备用 Java 时要是下载运行时，
+        // 下载进度就算在处理器这一步里。
+        let Some(fetch) = java.fallback.take() else {
+            return Err(mismatch.to_error(&processor.jar, &first, None, None));
+        };
+        // 取消之后不再去取：取的时候要发阶段事件，还可能要探测、下载一个运行时。
+        if self.cx.cancel.is_some_and(CancellationToken::is_cancelled) {
+            return Err(petalfall_download::Error::Cancelled.into());
+        }
+        let fetched = fetch().await;
+        // 取 Java 可能花了几分钟：这期间取消了就不再删产物、不再起第二个处理器。来源因为被打断而报取不到（探测被打断
+        // 之类）时也照样以取消结束，不报成产物不符。
+        if self.cx.cancel.is_some_and(CancellationToken::is_cancelled) {
+            return Err(petalfall_download::Error::Cancelled.into());
+        }
+        let fallback = match fetched {
+            Ok(java) => java,
+            Err(FallbackJavaError::Cancelled) => {
+                return Err(petalfall_download::Error::Cancelled.into());
+            }
+            Err(FallbackJavaError::Unavailable(reason)) => {
+                return Err(mismatch.to_error(&processor.jar, &first, None, Some(reason)));
+            }
+            Err(FallbackJavaError::SameJava) => {
+                tracing::warn!(jar = %processor.jar, java = %first.path.display(), "取到的备用 Java 就是正在用的这个，处理器不重跑");
+                return Err(mismatch.to_error(&processor.jar, &first, None, None));
+            }
+        };
+        tracing::warn!(
+            jar = %processor.jar,
+            from = %first.path.display(),
+            to = %fallback.path.display(),
+            "处理器生成的产物与安装器声明的不符，换用备用 Java 重跑，本次安装余下的处理器也用它"
+        );
+        // 对不上的产物先删掉（被占着时照样报占用）：jarsplitter 带自己的缓存文件，产物还在就不会重新生成。
+        for stale in &mismatches {
+            discard_stale_output(&processor.jar, &stale.path).await?;
+        }
+        java.current = fallback;
+        self.execute_processor(
+            processor,
+            &java.current.path,
+            &classpath,
+            &main_class,
+            &args,
+            &outputs,
+        )
+        .await?;
+        let mismatches = mismatched_outputs(&outputs).await?;
+        let Some(mismatch) = mismatches.first() else {
+            return Ok(true);
+        };
+        log_mismatches(&processor.jar, &mismatches, &java.current.path);
+        Err(mismatch.to_error(&processor.jar, &first, Some(&java.current), None))
+    }
+
+    /// 用 `java` 起一次处理器子进程并等它跑完；非零退出时报处理器失败（要写的文件被占着时报占用），取消时结束它。
+    async fn execute_processor(
+        &self,
+        processor: &Processor,
+        java: &Path,
+        classpath: &str,
+        main_class: &str,
+        args: &[String],
+        outputs: &[(PathBuf, String)],
+    ) -> Result<()> {
         let launch_error = |source| Error::JavaLaunch {
-            path: self.java_path.clone(),
+            path: java.to_path_buf(),
             source,
         };
-        let mut command = processor_command(&self.java_path);
-        command
-            .arg("-cp")
-            .arg(&classpath)
-            .arg(&main_class)
-            .args(&args);
+        let mut command = processor_command(java);
+        command.arg("-cp").arg(classpath).arg(main_class).args(args);
         let mut child = command.spawn().map_err(launch_error)?;
         // 放不进去只是退回到只结束处理器本身，不值得因此让安装失败
         let _tree = ProcessTree::adopt(&child)
@@ -649,7 +822,7 @@ impl<'a> ForgeInstaller<'a> {
             let touched = outputs
                 .iter()
                 .map(|(path, _)| path.clone())
-                .chain(library_files_in(&args, self.cx.layout))
+                .chain(library_files_in(args, self.cx.layout))
                 .collect();
             if let Some(path) = first_held_open(touched).await {
                 return Err(Error::ProcessorOutputLocked {
@@ -669,15 +842,7 @@ impl<'a> ForgeInstaller<'a> {
             lines = output.lines.len() + output.dropped,
             "处理器执行完成"
         );
-
-        // 校验产物 sha1（占位符替换后）。sha1 值为空则跳过。
-        for (path, sha1) in &outputs {
-            if sha1.is_empty() {
-                continue;
-            }
-            petalfall_base::fs::verify_sha1(path, sha1).await?;
-        }
-        Ok(true)
+        Ok(())
     }
 
     /// legacy 安装：解出通用 jar、下 versionInfo 里的库，全部成功后 versionInfo 才落盘（传统布局）。
@@ -1004,6 +1169,76 @@ async fn discard_stale_output(jar: &str, path: &Path) -> Result<()> {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(source) => Err(io_err(path, source)),
+    }
+}
+
+/// 本次安装跑处理器用的 Java：起初是注入的那个，换过备用的之后余下的处理器都用备用的。
+struct ProcessorJava<'f, 'a> {
+    current: JavaExecutable,
+    /// 还没取过的备用来源；取过一次就清掉，一次安装只换一次。
+    fallback: Option<&'f FallbackJava<'a>>,
+}
+
+/// 处理器跑完后一项产物与期望 sha1 的不符。
+struct OutputMismatch {
+    path: PathBuf,
+    expected: String,
+    actual: String,
+}
+
+impl OutputMismatch {
+    fn to_error(
+        &self,
+        jar: &str,
+        java: &JavaExecutable,
+        retried_with: Option<&JavaExecutable>,
+        fallback_error: Option<Box<dyn std::error::Error + Send + Sync>>,
+    ) -> Error {
+        Error::ProcessorOutputMismatch(Box::new(ProcessorOutputMismatch {
+            jar: jar.to_owned(),
+            path: self.path.clone(),
+            expected: self.expected.clone(),
+            actual: self.actual.clone(),
+            java: java.clone(),
+            retried_with: retried_with.cloned(),
+            fallback_error,
+        }))
+    }
+}
+
+/// 处理器跑完后逐个核对声明了 sha1 的产物（占位符替换后），交回全部对不上的；sha1 值为空的不核对。读不了产物
+/// （没生成出来、读盘失败）照原样报错。
+async fn mismatched_outputs(outputs: &[(PathBuf, String)]) -> Result<Vec<OutputMismatch>> {
+    let mut mismatches = Vec::new();
+    for (path, sha1) in outputs {
+        if sha1.is_empty() {
+            continue;
+        }
+        match petalfall_base::fs::verify_sha1(path, sha1).await {
+            Ok(()) => {}
+            Err(petalfall_base::Error::HashMismatch {
+                expected, actual, ..
+            }) => mismatches.push(OutputMismatch {
+                path: path.clone(),
+                expected,
+                actual,
+            }),
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(mismatches)
+}
+
+fn log_mismatches(jar: &str, mismatches: &[OutputMismatch], java: &Path) {
+    for mismatch in mismatches {
+        tracing::warn!(
+            jar,
+            path = %mismatch.path.display(),
+            expected = %mismatch.expected,
+            actual = %mismatch.actual,
+            java = %java.display(),
+            "处理器生成的产物与安装器声明的 sha1 不符"
+        );
     }
 }
 
@@ -1866,6 +2101,95 @@ mod tests {
         assert!(!server.received_requests().await.unwrap().is_empty());
     }
 
+    /// 调用方在准备 Java 之前先排队：排队一步在轮到之前就报出来，前一个安装没结束时一直等着，等待中照样能取消。
+    /// 拿到的凭据交给安装器，安装器不再自己排（锁不可重入，再排就永远等不到），装完凭据随安装器放下。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_turn_taken_ahead_reports_the_queue_and_is_handed_to_the_installer() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let installer = legacy_installer_bytes();
+        Mock::given(method("GET"))
+            .and(path("/forge-installer.jar"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(installer.clone()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/forge-installer.jar.sha1"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(sha1_hex(&installer)))
+            .mount(&server)
+            .await;
+        let url = format!("{}/forge-installer.jar", server.uri());
+        let f = fixture();
+        let entered = std::sync::Mutex::new(Vec::new());
+        let record = |phase: InstallPhase| entered.lock().unwrap().push(phase);
+        let running = FORGE_INSTALL.lock().await;
+
+        let token = CancellationToken::new();
+        let cx = InstallContext::new(&f.client, &f.pool, &f.layout, &f.runtime, &f.policy)
+            .with_cancel(Some(&token))
+            .with_phases(Some(&record));
+        let attempt = ForgeTurn::acquire(&cx);
+        tokio::pin!(attempt);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), &mut attempt)
+                .await
+                .is_err(),
+            "前一个安装没结束时不该轮到"
+        );
+        token.cancel();
+        assert!(matches!(
+            attempt.await.err(),
+            Some(Error::Download(petalfall_download::Error::Cancelled))
+        ));
+        assert_eq!(*entered.lock().unwrap(), [InstallPhase::LoaderQueue]);
+        entered.lock().unwrap().clear();
+
+        let cx = InstallContext::new(&f.client, &f.pool, &f.layout, &f.runtime, &f.policy)
+            .with_phases(Some(&record));
+        let waiting = ForgeTurn::acquire(&cx);
+        tokio::pin!(waiting);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), &mut waiting)
+                .await
+                .is_err()
+        );
+        assert_eq!(*entered.lock().unwrap(), [InstallPhase::LoaderQueue]);
+        drop(running);
+        let turn = waiting.await.unwrap();
+        assert!(
+            FORGE_INSTALL.try_lock().is_err(),
+            "凭据在手时别的安装进不来"
+        );
+
+        let (_, summary) = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            ForgeInstaller::new(cx, "java")
+                .with_turn(turn)
+                .install_for_instance(&url, "排队的"),
+        )
+        .await
+        .expect("带着凭据的安装器不该再排队")
+        .unwrap();
+        assert_eq!(summary.id, "1.12.2-forge-14.23.5.2860");
+        assert_eq!(
+            *entered.lock().unwrap(),
+            [
+                InstallPhase::LoaderQueue,
+                InstallPhase::LoaderInstaller,
+                InstallPhase::LoaderLibraries,
+                InstallPhase::LoaderProcessors,
+            ]
+        );
+        // 同一 crate 里别的用例也排这把锁，只能等它空出来，不能要求此刻就是空的。
+        drop(
+            tokio::time::timeout(std::time::Duration::from_secs(30), FORGE_INSTALL.lock())
+                .await
+                .expect("安装器放下后凭据应随之放下"),
+        );
+    }
+
     /// 按给定条目造一个 installer zip，写到 `dir/installer.jar`。
     fn write_installer(dir: &Path, entries: &[(&str, &[u8])]) -> PathBuf {
         use std::io::Write;
@@ -2575,13 +2899,17 @@ mod tests {
     /// 不能靠子命令拖时间：结束的只是脚本本身，还活着的子命令占着管道，Windows 上读管道在阻塞线程
     /// 里，测试运行时收尾时要等它退出。
     fn hanging_java(dir: &Path, started: &Path) -> PathBuf {
-        let started = started.display();
         #[cfg(windows)]
         {
+            // cmd 按控制台代码页读批处理，绝对路径里的中文会读成乱码；%~dp0 由 cmd 从 Unicode 的命令行得出，不受影响。
+            let started = started
+                .strip_prefix(dir)
+                .expect("标记文件在脚本所在目录下")
+                .display();
             let path = dir.join("hanging-java.cmd");
             std::fs::write(
                 &path,
-                format!("@echo off\r\necho up> \"{started}\"\r\n:spin\r\ngoto spin\r\n"),
+                format!("@echo off\r\necho up> \"%~dp0{started}\"\r\n:spin\r\ngoto spin\r\n"),
             )
             .unwrap();
             path
@@ -2589,6 +2917,7 @@ mod tests {
         #[cfg(not(windows))]
         {
             use std::os::unix::fs::PermissionsExt;
+            let started = started.display();
             let path = dir.join("hanging-java");
             std::fs::write(
                 &path,
@@ -2799,13 +3128,10 @@ mod tests {
         std::fs::create_dir_all(&cwd).unwrap();
         let started = f.root.join("processor-started");
         let java = f.root.join("spawning-java.cmd");
+        // 两个位置都在脚本所在目录下，经 %~dp0 取：绝对路径写进批处理的话，临时目录带中文时 cmd 会读成乱码。
         std::fs::write(
             &java,
-            format!(
-                "@echo off\r\ncd /d \"{}\"\r\necho up> \"{}\"\r\nping -n 60 127.0.0.1 > nul\r\n",
-                cwd.display(),
-                started.display()
-            ),
+            "@echo off\r\ncd /d \"%~dp0grandchild-cwd\"\r\necho up> \"%~dp0processor-started\"\r\nping -n 60 127.0.0.1 > nul\r\n",
         )
         .unwrap();
         let token = CancellationToken::new();
@@ -3080,6 +3406,653 @@ mod tests {
                 .any(|c| c.contains("java.lang.IllegalStateException: bad patch")),
             "{chain:?}"
         );
+    }
+
+    // ---- 处理器：产物对不上时换 Java 重跑 ----
+
+    const OUT_C: &str = "test:out:1:c";
+    const OUTPUTS: [&str; 3] = [OUT_A, OUT_B, OUT_C];
+
+    /// 安装器声明的那一份产物字节。
+    fn declared_bytes(coordinate: &str) -> Vec<u8> {
+        format!("{coordinate} as declared").into_bytes()
+    }
+
+    /// 名为 `java` 的假 java 生成的、与声明不符的那一份。带上生成它的 Java：两个 Java 生成的坏字节各不相同，报错里
+    /// 的实际 sha1 才分得出是哪一次运行留下的。
+    fn wrong_bytes(coordinate: &str, java: &str) -> Vec<u8> {
+        format!("{coordinate} made by {java}").into_bytes()
+    }
+
+    /// 两个处理器的现代 installer：第一个生成 A、B（像 jarsplitter 拆出 slim 与 extra），第二个生成 C；期望 sha1
+    /// 都按 [`declared_bytes`] 算。处理器的参数是 `first` / `second`，假 java 据此决定写哪几个产物。
+    fn regeneration_installer(f: &Fixture) -> PathBuf {
+        let sided = |value: String| serde_json::json!({ "client": value, "server": value });
+        let sha = |coordinate: &str| sided(format!("'{}'", sha1_hex(&declared_bytes(coordinate))));
+        let profile = serde_json::json!({
+            "version": "1.13.2-forge-25.0.223",
+            "minecraft": "1.13.2",
+            "json": "/version.json",
+            "data": {
+                "OUT_A": sided(format!("[{OUT_A}]")),
+                "OUT_A_SHA": sha(OUT_A),
+                "OUT_B_SHA": sha(OUT_B),
+                "OUT_C_SHA": sha(OUT_C),
+            },
+            "processors": [
+                {
+                    "jar": PROCESSOR_JAR,
+                    "classpath": [],
+                    "args": ["first"],
+                    "outputs": { "{OUT_A}": "{OUT_A_SHA}", format!("[{OUT_B}]"): "{OUT_B_SHA}" },
+                },
+                {
+                    "jar": PROCESSOR_JAR,
+                    "classpath": [],
+                    "args": ["second"],
+                    "outputs": { format!("[{OUT_C}]"): "{OUT_C_SHA}" },
+                },
+            ],
+            "libraries": []
+        });
+        let version = serde_json::json!({
+            "id": "1.13.2-forge-25.0.223", "inheritsFrom": "1.13.2", "libraries": []
+        });
+        for coordinate in OUTPUTS {
+            std::fs::create_dir_all(library(f, coordinate).parent().unwrap()).unwrap();
+        }
+        write_installer(
+            &f.root,
+            &[
+                ("install_profile.json", profile.to_string().as_bytes()),
+                ("version.json", version.to_string().as_bytes()),
+            ],
+        )
+    }
+
+    /// 代替 java 的脚本：每跑一次往 `log` 里记一行 `name`，再按参数里的 `first` / `second` 写对应的产物：`wrong` 里
+    /// 列出的写它自己的那份坏字节（[`wrong_bytes`]），其余写声明的那份。产物已在时不重写：jarsplitter 带着自己的
+    /// 缓存文件，产物不删就不会重新生成。
+    fn producing_java(f: &Fixture, name: &str, log: &Path, wrong: &[&str]) -> PathBuf {
+        let [a, b, c] = OUTPUTS.map(|coordinate| {
+            let source = f
+                .root
+                .join("produced")
+                .join(format!("{name}-{}", coordinate.replace(':', "-")));
+            let bytes = if wrong.contains(&coordinate) {
+                wrong_bytes(coordinate, name)
+            } else {
+                declared_bytes(coordinate)
+            };
+            put(&source, &bytes);
+            (source, library(f, coordinate))
+        });
+        #[cfg(windows)]
+        {
+            // cmd 按控制台代码页读批处理，绝对路径里的中文（系统临时目录在中文用户名下）会读成乱码。脚本与它用到的
+            // 文件都在夹具根目录下，写成 `%~dp0` 加相对路径：%~dp0 由 cmd 从 Unicode 的命令行得出，不受代码页影响。
+            let here = |path: &Path| {
+                format!(
+                    "%~dp0{}",
+                    path.strip_prefix(&f.root)
+                        .expect("假 java 用到的文件都在夹具根目录下")
+                        .display()
+                )
+            };
+            let copy = |(source, dest): &(PathBuf, PathBuf)| {
+                format!(
+                    "    if not exist \"{dest}\" copy /y \"{source}\" \"{dest}\" >nul\r\n",
+                    dest = here(dest),
+                    source = here(source)
+                )
+            };
+            let path = f.root.join(format!("{name}.cmd"));
+            std::fs::write(
+                &path,
+                format!(
+                    "@echo off\r\n>>\"{log}\" echo {name}\r\nfor %%a in (%*) do (\r\n  if \"%%~a\"==\"first\" (\r\n{}{}  )\r\n  if \"%%~a\"==\"second\" (\r\n{}  )\r\n)\r\nexit /b 0\r\n",
+                    copy(&a),
+                    copy(&b),
+                    copy(&c),
+                    log = here(log)
+                ),
+            )
+            .unwrap();
+            path
+        }
+        #[cfg(not(windows))]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let copy = |(source, dest): &(PathBuf, PathBuf)| {
+                format!(
+                    "[ -e '{dest}' ] || cp '{source}' '{dest}'; ",
+                    dest = dest.display(),
+                    source = source.display()
+                )
+            };
+            let path = f.root.join(name);
+            std::fs::write(
+                &path,
+                format!(
+                    "#!/bin/sh\necho '{name}' >> '{log}'\nfor arg in \"$@\"; do\n  case \"$arg\" in\n    first) {}{};;\n    second) {};;\n  esac\ndone\nexit 0\n",
+                    copy(&a),
+                    copy(&b),
+                    copy(&c),
+                    log = log.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        }
+    }
+
+    /// 假 java 按先后跑过的名字。
+    fn java_runs(log: &Path) -> Vec<String> {
+        match std::fs::read_to_string(log) {
+            Ok(text) => text.lines().map(|line| line.trim().to_owned()).collect(),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(err) => panic!("读不了假 java 的运行记录：{err}"),
+        }
+    }
+
+    /// 每次求值都记一笔、交回 `outcome()` 的备用 Java 来源。
+    fn fallback_from<'a>(
+        calls: &'a std::sync::atomic::AtomicUsize,
+        outcome: impl Fn() -> std::result::Result<JavaExecutable, FallbackJavaError> + Send + Sync + 'a,
+    ) -> FallbackJava<'a> {
+        Box::new(move || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let result = outcome();
+            Box::pin(async move { result })
+        })
+    }
+
+    fn java_of(path: &Path, major: u32) -> JavaExecutable {
+        JavaExecutable {
+            path: path.to_path_buf(),
+            major: Some(major),
+        }
+    }
+
+    /// 处理器先用 `java` 跑，主版本照样交给安装器。
+    async fn install_with_fallback<'a>(
+        f: &'a Fixture,
+        java: &JavaExecutable,
+        installer: &Path,
+        fallback: Option<FallbackJava<'a>>,
+    ) -> Result<ForgeSummary> {
+        let cx = InstallContext::new(&f.client, &f.pool, &f.layout, &f.runtime, &f.policy);
+        ForgeInstaller::new(cx, &java.path)
+            .with_java_major(java.major)
+            .with_fallback_java(fallback)
+            .install_from_installer(installer)
+            .await
+    }
+
+    fn mismatch_of(
+        err: &Error,
+    ) -> (
+        &str,
+        &Path,
+        &str,
+        &str,
+        &JavaExecutable,
+        Option<&JavaExecutable>,
+    ) {
+        match err {
+            Error::ProcessorOutputMismatch(mismatch) => (
+                mismatch.jar.as_str(),
+                mismatch.path.as_path(),
+                mismatch.expected.as_str(),
+                mismatch.actual.as_str(),
+                &mismatch.java,
+                mismatch.retried_with.as_ref(),
+            ),
+            other => panic!("应为 ProcessorOutputMismatch，实际 {other:?}"),
+        }
+    }
+
+    /// 老的 Java 生成的产物对不上：取一次备用 Java，删掉对不上的产物后用它重跑这个处理器，产物换成它生成的那份；
+    /// 后面的处理器也用它跑（老的 Java 生成的 C 同样对不上，用老的跑就装不上）。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mismatched_outputs_are_regenerated_with_the_fallback_java() {
+        let f = fixture();
+        put_processor_jar(&f);
+        let installer = regeneration_installer(&f);
+        let log = f.root.join("java-runs.log");
+        let old = producing_java(&f, "java-8", &log, &OUTPUTS);
+        let new = producing_java(&f, "java-17", &log, &[]);
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let fallback = fallback_from(&calls, || Ok(java_of(&new, 17)));
+
+        let summary = install_with_fallback(&f, &java_of(&old, 8), &installer, Some(fallback))
+            .await
+            .unwrap();
+
+        assert_eq!(summary.processors, 2);
+        for coordinate in OUTPUTS {
+            assert_eq!(
+                std::fs::read(library(&f, coordinate)).unwrap(),
+                declared_bytes(coordinate),
+                "{coordinate}"
+            );
+        }
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(java_runs(&log), ["java-8", "java-17", "java-17"]);
+        assert!(f.layout.version_json("1.13.2-forge-25.0.223").is_file());
+    }
+
+    /// 产物都对得上时不去取备用 Java：取的时候可能要下载一个运行时。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_fallback_java_is_not_fetched_while_outputs_match() {
+        let f = fixture();
+        put_processor_jar(&f);
+        let installer = regeneration_installer(&f);
+        let log = f.root.join("java-runs.log");
+        let java = producing_java(&f, "java-17", &log, &[]);
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let fallback = fallback_from(&calls, || panic!("产物对得上，不该去取备用 Java"));
+
+        let summary = install_with_fallback(&f, &java_of(&java, 17), &installer, Some(fallback))
+            .await
+            .unwrap();
+
+        assert_eq!(summary.processors, 2);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(java_runs(&log), ["java-17", "java-17"]);
+    }
+
+    /// 没有备用来源：报产物对不上，指认处理器、对不上的产物与两边的 sha1，后面的处理器不再跑，版本不算装上。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mismatch_without_a_fallback_names_the_processor_and_the_output() {
+        let f = fixture();
+        put_processor_jar(&f);
+        let installer = regeneration_installer(&f);
+        let log = f.root.join("java-runs.log");
+        let old = producing_java(&f, "java-8", &log, &OUTPUTS);
+
+        let err = install_with_fallback(&f, &java_of(&old, 8), &installer, None)
+            .await
+            .unwrap_err();
+
+        // 产物按声明的键排序核对，`[坐标]` 写法的 B 排在 `{占位符}` 写法的 A 前面。
+        let path = library(&f, OUT_B);
+        let expected = sha1_hex(&declared_bytes(OUT_B));
+        let actual = sha1_hex(&wrong_bytes(OUT_B, "java-8"));
+        assert_eq!(
+            mismatch_of(&err),
+            (
+                PROCESSOR_JAR,
+                path.as_path(),
+                expected.as_str(),
+                actual.as_str(),
+                &java_of(&old, 8),
+                None
+            )
+        );
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "处理器 {PROCESSOR_JAR} 用 Java 8 生成的 out-1-b.jar 与安装器声明的不符；文件 {}，期望 sha1 {expected}，实际 {actual}；Java 在 {}",
+                path.display(),
+                old.display()
+            )
+        );
+        assert!(std::error::Error::source(&err).is_none());
+        assert_eq!(java_runs(&log), ["java-8"]);
+        assert!(!library(&f, OUT_C).exists(), "后面的处理器不该再跑");
+        assert!(!f.layout.version_dir("1.13.2-forge-25.0.223").exists());
+    }
+
+    /// 备用 Java 重跑之后仍对不上：报的是重跑之后的结果，两个 Java 都写进正文。Java 8 把 A、B 都生成错了（先对不上
+    /// 的是 B），Java 17 只错了 A、生成的坏字节也与 Java 8 的不同：报出的是 A 与 Java 17 那份坏字节的 sha1。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_fallback_java_that_also_mismatches_reports_both_javas() {
+        let f = fixture();
+        put_processor_jar(&f);
+        let installer = regeneration_installer(&f);
+        let log = f.root.join("java-runs.log");
+        let old = producing_java(&f, "java-8", &log, &OUTPUTS);
+        let new = producing_java(&f, "java-17", &log, &[OUT_A]);
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let fallback = fallback_from(&calls, || Ok(java_of(&new, 17)));
+
+        let err = install_with_fallback(&f, &java_of(&old, 8), &installer, Some(fallback))
+            .await
+            .unwrap_err();
+
+        let path = library(&f, OUT_A);
+        let expected = sha1_hex(&declared_bytes(OUT_A));
+        let actual = sha1_hex(&wrong_bytes(OUT_A, "java-17"));
+        assert_ne!(actual, sha1_hex(&wrong_bytes(OUT_A, "java-8")));
+        assert_eq!(
+            mismatch_of(&err),
+            (
+                PROCESSOR_JAR,
+                path.as_path(),
+                expected.as_str(),
+                actual.as_str(),
+                &java_of(&old, 8),
+                Some(&java_of(&new, 17))
+            )
+        );
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "处理器 {PROCESSOR_JAR} 用 Java 8 生成的 out-1-a.jar 与安装器声明的不符；又换 Java 17 重跑，两次都对不上；文件 {}，期望 sha1 {expected}，实际 {actual}；先用的 Java 在 {}，重跑用的在 {}",
+                path.display(),
+                old.display(),
+                new.display()
+            )
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(java_runs(&log), ["java-8", "java-17"]);
+        assert!(!petalfall_base::retry::RetryableError::is_retryable(&err));
+    }
+
+    /// 一次安装最多取一次备用 Java：第一个处理器换上 Java 17 之后对上了，第二个处理器在 Java 17 上又对不上时不再去
+    /// 取，直接报错，报的 Java 是 Java 17、没有重跑。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_fallback_java_is_fetched_at_most_once_per_install() {
+        let f = fixture();
+        put_processor_jar(&f);
+        let installer = regeneration_installer(&f);
+        let log = f.root.join("java-runs.log");
+        let old = producing_java(&f, "java-8", &log, &OUTPUTS);
+        let new = producing_java(&f, "java-17", &log, &[OUT_C]);
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let fallback = fallback_from(&calls, || Ok(java_of(&new, 17)));
+
+        let err = install_with_fallback(&f, &java_of(&old, 8), &installer, Some(fallback))
+            .await
+            .unwrap_err();
+
+        let path = library(&f, OUT_C);
+        let expected = sha1_hex(&declared_bytes(OUT_C));
+        let actual = sha1_hex(&wrong_bytes(OUT_C, "java-17"));
+        assert_eq!(
+            mismatch_of(&err),
+            (
+                PROCESSOR_JAR,
+                path.as_path(),
+                expected.as_str(),
+                actual.as_str(),
+                &java_of(&new, 17),
+                None
+            )
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(java_runs(&log), ["java-8", "java-17", "java-17"]);
+        for coordinate in [OUT_A, OUT_B] {
+            assert_eq!(
+                std::fs::read(library(&f, coordinate)).unwrap(),
+                declared_bytes(coordinate),
+                "{coordinate}"
+            );
+        }
+    }
+
+    /// 来源认出取回的备用 Java 就是正在用的那个：不删产物、不重跑，照没换 Java 报产物对不上。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_fallback_that_is_the_same_java_is_not_rerun() {
+        let f = fixture();
+        put_processor_jar(&f);
+        let installer = regeneration_installer(&f);
+        let log = f.root.join("java-runs.log");
+        let old = producing_java(&f, "java-8", &log, &OUTPUTS);
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let fallback = fallback_from(&calls, || Err(FallbackJavaError::SameJava));
+
+        let err = install_with_fallback(&f, &java_of(&old, 8), &installer, Some(fallback))
+            .await
+            .unwrap_err();
+
+        let path = library(&f, OUT_B);
+        let expected = sha1_hex(&declared_bytes(OUT_B));
+        let actual = sha1_hex(&wrong_bytes(OUT_B, "java-8"));
+        assert_eq!(
+            mismatch_of(&err),
+            (
+                PROCESSOR_JAR,
+                path.as_path(),
+                expected.as_str(),
+                actual.as_str(),
+                &java_of(&old, 8),
+                None
+            )
+        );
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "处理器 {PROCESSOR_JAR} 用 Java 8 生成的 out-1-b.jar 与安装器声明的不符；文件 {}，期望 sha1 {expected}，实际 {actual}；Java 在 {}",
+                path.display(),
+                old.display()
+            )
+        );
+        assert!(std::error::Error::source(&err).is_none());
+        assert_first_run_outputs_kept(&f);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(java_runs(&log), ["java-8"]);
+    }
+
+    /// 取不到备用 Java：不重跑，报产物对不上，取不到的原因原文写进正文，原因链上不再挂同一句。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unavailable_fallback_java_is_reported_with_its_reason() {
+        let f = fixture();
+        put_processor_jar(&f);
+        let installer = regeneration_installer(&f);
+        let log = f.root.join("java-runs.log");
+        let old = producing_java(&f, "java-8", &log, &OUTPUTS);
+        let reason = "未找到匹配 Java 17 的运行时，且自动下载已关闭";
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let fallback = fallback_from(&calls, || {
+            Err(FallbackJavaError::Unavailable(Box::new(
+                std::io::Error::other(reason),
+            )))
+        });
+
+        let err = install_with_fallback(&f, &java_of(&old, 8), &installer, Some(fallback))
+            .await
+            .unwrap_err();
+
+        let (jar, path, expected, actual, java, retried_with) = mismatch_of(&err);
+        assert_eq!(
+            (jar, path, java, retried_with),
+            (
+                PROCESSOR_JAR,
+                library(&f, OUT_B).as_path(),
+                &java_of(&old, 8),
+                None
+            )
+        );
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "处理器 {PROCESSOR_JAR} 用 Java 8 生成的 out-1-b.jar 与安装器声明的不符；想换一个 Java 重跑，但没能取到：{reason}；文件 {}，期望 sha1 {expected}，实际 {actual}；Java 在 {}",
+                path.display(),
+                old.display()
+            )
+        );
+        assert!(std::error::Error::source(&err).is_none());
+        assert_eq!(java_runs(&log), ["java-8"]);
+    }
+
+    /// 取备用 Java 的途中被取消：安装以取消结束，不报成产物对不上。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelling_while_fetching_the_fallback_java_ends_as_cancelled() {
+        let f = fixture();
+        put_processor_jar(&f);
+        let installer = regeneration_installer(&f);
+        let log = f.root.join("java-runs.log");
+        let old = producing_java(&f, "java-8", &log, &OUTPUTS);
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let fallback = fallback_from(&calls, || Err(FallbackJavaError::Cancelled));
+
+        let err = install_with_fallback(&f, &java_of(&old, 8), &installer, Some(fallback))
+            .await
+            .unwrap_err();
+
+        assert!(err.is_cancelled(), "实际：{err:?}");
+        assert_eq!(java_runs(&log), ["java-8"]);
+        assert!(!f.layout.version_dir("1.13.2-forge-25.0.223").exists());
+    }
+
+    /// 带取消令牌跑 [`regeneration_installer`]，处理器先用 Java 8。
+    async fn install_cancellable<'a>(
+        f: &'a Fixture,
+        token: &'a CancellationToken,
+        java: &Path,
+        installer: &Path,
+        fallback: FallbackJava<'a>,
+    ) -> Result<ForgeSummary> {
+        let cx = InstallContext::new(&f.client, &f.pool, &f.layout, &f.runtime, &f.policy)
+            .with_cancel(Some(token));
+        ForgeInstaller::new(cx, java)
+            .with_java_major(Some(8))
+            .with_fallback_java(Some(fallback))
+            .install_from_installer(installer)
+            .await
+    }
+
+    /// 第一次运行留下的、对不上的 A 与 B 原样还在：取消之后不删产物。
+    fn assert_first_run_outputs_kept(f: &Fixture) {
+        for coordinate in [OUT_A, OUT_B] {
+            assert_eq!(
+                std::fs::read(library(f, coordinate)).unwrap(),
+                wrong_bytes(coordinate, "java-8"),
+                "{coordinate}"
+            );
+        }
+    }
+
+    /// 取备用 Java 的途中被取消，来源报的却是取不到：以取消结束，不报成产物对不上。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unavailable_fallback_after_cancelling_ends_as_cancelled() {
+        let f = fixture();
+        put_processor_jar(&f);
+        let installer = regeneration_installer(&f);
+        let log = f.root.join("java-runs.log");
+        let old = producing_java(&f, "java-8", &log, &OUTPUTS);
+        let token = CancellationToken::new();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let fallback = fallback_from(&calls, || {
+            token.cancel();
+            Err(FallbackJavaError::Unavailable(Box::new(
+                std::io::Error::other("探测被打断"),
+            )))
+        });
+
+        let err = install_cancellable(&f, &token, &old, &installer, fallback)
+            .await
+            .unwrap_err();
+
+        assert!(err.is_cancelled(), "实际：{err:?}");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(java_runs(&log), ["java-8"]);
+        assert_first_run_outputs_kept(&f);
+    }
+
+    /// 取到备用 Java 时已经取消了：不删对不上的产物，也不再用它起处理器。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_fallback_java_fetched_after_cancelling_is_not_run() {
+        let f = fixture();
+        put_processor_jar(&f);
+        let installer = regeneration_installer(&f);
+        let log = f.root.join("java-runs.log");
+        let old = producing_java(&f, "java-8", &log, &OUTPUTS);
+        let new = producing_java(&f, "java-17", &log, &[]);
+        let token = CancellationToken::new();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let fallback = fallback_from(&calls, || {
+            token.cancel();
+            Ok(java_of(&new, 17))
+        });
+
+        let err = install_cancellable(&f, &token, &old, &installer, fallback)
+            .await
+            .unwrap_err();
+
+        assert!(err.is_cancelled(), "实际：{err:?}");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(java_runs(&log), ["java-8"]);
+        assert_first_run_outputs_kept(&f);
+        assert!(!f.layout.version_dir("1.13.2-forge-25.0.223").exists());
+    }
+
+    /// 第一次运行结束、发现产物对不上之后才取消：不再去取备用 Java（取的时候要发阶段事件、可能要下载）。
+    ///
+    /// 处理器自己已经退出，留下的孙进程占着输出管道，读剩余输出要等满时限：在这段时间里取消，取消落在「处理器
+    /// 跑完之后、取备用 Java 之前」。
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelling_after_the_first_run_does_not_fetch_the_fallback_java() {
+        use std::time::Duration;
+
+        let f = fixture();
+        put_processor_jar(&f);
+        let installer = regeneration_installer(&f);
+        let log = f.root.join("java-runs.log");
+        let here = |path: &Path| {
+            format!(
+                "%~dp0{}",
+                path.strip_prefix(&f.root)
+                    .expect("假 java 用到的文件都在夹具根目录下")
+                    .display()
+            )
+        };
+        let mut copies = String::new();
+        for coordinate in [OUT_A, OUT_B] {
+            let source = f
+                .root
+                .join("produced")
+                .join(format!("lingering-{}", coordinate.replace(':', "-")));
+            put(&source, &wrong_bytes(coordinate, "java-8"));
+            copies.push_str(&format!(
+                "copy /y \"{}\" \"{}\" >nul\r\n",
+                here(&source),
+                here(&library(&f, coordinate))
+            ));
+        }
+        let finished = f.root.join("first-run-finished");
+        let old = f.root.join("lingering-java-8.cmd");
+        std::fs::write(
+            &old,
+            format!(
+                "@echo off\r\n>>\"{}\" echo java-8\r\n{copies}start \"\" /b ping -n 6 127.0.0.1\r\necho done> \"{}\"\r\nexit /b 0\r\n",
+                here(&log),
+                here(&finished)
+            ),
+        )
+        .unwrap();
+        let token = CancellationToken::new();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let fallback = fallback_from(&calls, || {
+            Err(FallbackJavaError::Unavailable(Box::new(
+                std::io::Error::other("取消之后不该来取"),
+            )))
+        });
+        let attempt = install_cancellable(&f, &token, &old, &installer, fallback);
+        tokio::pin!(attempt);
+
+        // 一边等一边接着推进安装：处理器退出要被安装这边先看到，取消才落在它跑完之后。
+        let first_run_over = async {
+            while !finished.exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        };
+        tokio::select! {
+            outcome = &mut attempt => panic!("输出管道还被占着，安装不该结束：{outcome:?}"),
+            () = first_run_over => {}
+        }
+        token.cancel();
+        let err = attempt.await.unwrap_err();
+
+        assert!(err.is_cancelled(), "实际：{err:?}");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(java_runs(&log), ["java-8"]);
+        assert_first_run_outputs_kept(&f);
     }
 
     const OUTPUT_LINE_CAP: usize = 16 * 1024;

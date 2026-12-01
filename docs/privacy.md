@@ -33,6 +33,7 @@
 - `api.modrinth.com`、`api.curseforge.com`：搜索、浏览与安装。你输入的搜索词，以及游戏版本、加载器这类筛选条件，会作为查询条件发给它们。访问 CurseForge 时带着落樱的 API 密钥。
 - 打开装了加载器的实例时，落樱会检查其中的 Mod 有没有更新；导出整合包时，会查哪些 Mod 能在 Modrinth 上找到。这时落樱把 Mod 文件的哈希值（SHA-1，或 CurseForge 用的文件指纹）连同实例的游戏版本与加载器发给 Modrinth 与 CurseForge，查出它们是哪个 Mod、有没有更新。哈希值是按文件内容算出的一小段特征值，内容相同的文件算出来也相同，平台凭它认出是哪个文件；发出去的是哈希值，不是文件本身。
 - 文件与图片：`cdn.modrinth.com`、`edge.forgecdn.net`、`mediafilez.forgecdn.net`、`media.forgecdn.net`。导入 Modrinth 整合包时，还可能访问包里写着的 `github.com`、`raw.githubusercontent.com`、`gitlab.com` 上的文件。
+- 「自动下载受限的 CurseForge 文件」开着时（默认关），作者不允许经 CurseForge 接口分发的文件，落樱会按文件编号与文件名拼出 `edge.forgecdn.net` 上的地址直接下载；关着时，这类文件要你自己在浏览器里下载后交给落樱。
 
 ### 主页
 
@@ -79,7 +80,7 @@
 其他位置：
 
 - 界面的 WebView2 数据：`%LOCALAPPDATA%\org.petalfall.launcher`。
-- 安装程序的文件夹 `%LOCALAPPDATA%\Petalfall-Setup`：安装日志 `setup.log`，每次安装往后追加，不会自动清理；安装进行中的记录 `journal.json`，记着安装位置与版本，装好并核对过文件后删掉，安装被打断时留着，下次运行安装程序时靠它认出上次没装完；在安装程序里换通道时写下的 `channel-handoff.json`，记着换到的通道与版本，落樱下次打开时按它改好「更新通道」，随后删掉。
+- 安装程序的文件夹 `%LOCALAPPDATA%\Petalfall-Setup`：安装日志 `setup.log`，每次安装往后追加，不会自动清理；安装进行中的记录 `journal.json`，记着安装位置与版本，装好并核对过文件后删掉，安装被打断时留着，下次运行安装程序时靠它认出上次没装完；在安装程序里换通道时写下的 `channel-handoff.json`，记着换到的通道与版本，落樱下次打开时按它改好「更新通道」，随后删掉；落樱拉起安装程序更新之前写下的 `update-attempt.json`，记着从哪一版更新到哪一版，安装程序一启动就删掉，没删掉时落樱下次打开读一次，用来说明上次的更新没有装上，随后删掉。
 - 自动更新下载的安装包：放在系统临时文件夹 `%TEMP%` 里名字以 `Petalfall-` 开头、带 `-updater-` 的文件夹中，落樱每次打开时清掉放了一小时以上的。
 - 显卡偏好：开了「设置 · Java」里的「让游戏用独立显卡」时，落樱在启动游戏前把这次用的 Java 写进 Windows 图形设置（注册表 `HKCU\Software\Microsoft\DirectX\UserGpuPreferences`），设成「高性能」。关掉这个选项不会把已经写进去的改回来。
 

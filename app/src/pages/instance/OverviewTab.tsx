@@ -6,11 +6,24 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefOb
 import { Icon } from "../../art/Icon";
 import { KindTile, WorldModeTile, type WorldMode } from "../../art/illustrations/FeatureTile";
 import { hueOf } from "../../art/illustrations/seed";
-import { ACTION_ERROR, CRASH_COPY, crashCategoryLabel, INSTANCE_IN_USE_COPY, lockReason, MODPACK_REIMPORT_COPY, modpackLabel, REINSTALL_LOADER_LABEL, taskPhaseText } from "../../copy/flows";
+import {
+  ACTION_ERROR,
+  CRASH_COPY,
+  crashCategoryLabel,
+  INSTANCE_IN_USE_COPY,
+  lockReason,
+  MODPACK_REIMPORT_COPY,
+  modpackLabel,
+  REINSTALL_LOADER_LABEL,
+  REPAIR_EXIT_COPY,
+  sentence,
+  taskPhaseText,
+  unreadableHint,
+} from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatBytes, formatDate, formatMemory, formatRelative, formatSpeed } from "../../domain/format";
 import type { TaskPhase } from "../../domain/types";
-import { canReinstallLoader, lostLoaderLibrary, needsReimport } from "../../domain/rules";
+import { canReinstallLoader, lostLoaderLibrary, repairExit, repairRefusal, type RepairExit } from "../../domain/rules";
 import type { LaunchView } from "../../launch/launchView";
 import { useLaunch } from "../../launch/useLaunch";
 import { useMounted } from "../../lib/useMounted";
@@ -79,7 +92,7 @@ import {
   WORLDS_PREVIEW,
   type ModRow,
 } from "./model";
-import type { InstanceOps } from "./ops";
+import { brokenBlockReason, type InstanceOps } from "./ops";
 import { FolderButton, loadableView, ModuleError, SlowHint, useModuleView } from "./parts";
 import { useWorldOps, WorldBackupsModal, worldRef, type WorldRef } from "./WorldBackupsModal";
 import { UpdatePreviewModal } from "./UpdatePreviewModal";
@@ -115,6 +128,8 @@ export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashAct
   const install = useInstallingBanner(inst.id, banner === "installing" && view.kind === "installing");
   const holdInstall = install.holding && (banner === null || banner === "broken");
   const installing = (banner === "installing" && view.kind === "installing") || holdInstall;
+  // 修不好时剩下的出路：整合包没导入完的换一种横幅，其余由损坏横幅按出路给按钮
+  const exit = repairExit(inst);
 
   return (
     <div ref={stack} className={styles.stack}>
@@ -125,7 +140,11 @@ export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashAct
         {banner === "broken" &&
           !holdInstall &&
           view.kind === "broken" &&
-          (needsReimport(inst) ? <ReimportBanner key="reimport" inst={inst} reason={view.reason} ops={ops} /> : <BrokenBanner key="broken" inst={inst} reason={view.reason} ops={ops} />)}
+          (exit !== null && exit.kind === "reimport" ? (
+            <ReimportBanner key="reimport" inst={inst} ops={ops} />
+          ) : (
+            <BrokenBanner key="broken" inst={inst} reason={view.reason} exit={exit} ops={ops} />
+          ))}
         {installing && <InstallingBanner key="installing" instanceId={inst.id} held={install.held} />}
       </BannerSlot>
       <StatsCard inst={inst} content={content} mods={mods} outdated={outdated} />
@@ -201,7 +220,72 @@ function CrashBanner({ at, report, onTab }: { at: number | null; report: CrashRe
   );
 }
 
-function BrokenBanner({ inst, reason, ops }: { inst: InstanceSummary; reason: string; ops: InstanceOps }) {
+/** exit：rules 的 repairExit，修得好为 null；整合包没导入完的由 ReimportBanner 画，不进这里。 */
+function BrokenBanner({ inst, reason, exit, ops }: { inst: InstanceSummary; reason: string; exit: Exclude<RepairExit, { kind: "reimport" }> | null; ops: InstanceOps }) {
+  const actions = useLauncherActions();
+  const run = useRunner();
+  const [rescanning, setRescanning] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  // 补全修不好：不给修复按钮，正文写补全被拒的那一句，按钮照剩下的出路给。重装加载器走的也是补全，同样会被拒，所以排在它前面判
+  if (exit !== null) {
+    const refusal = repairRefusal(inst);
+    if (refusal === null) throw new Error(`实例 ${inst.id} 补全修不好，却没有被拒的原因`);
+    if (exit.kind === "rescan") {
+      // 版本 JSON 读不出来时文件可能完好：放开占用或修好权限后重读列表就读得出来，不在这里引人删除（删除照旧在头图菜单与设置页）。
+      // 还带着未完成标记的，重读不动标记，读得出来以后照样判成要修复，提示不能说扫描就恢复
+      const rescan = () => {
+        setRescanning(true);
+        void run(() => actions.refreshInstances(), ACTION_ERROR.refreshInstances).then(() => setRescanning(false));
+      };
+      return (
+        <Banner
+          tone="warn"
+          icon="alert"
+          title={OVERVIEW_COPY.unreadableTitle}
+          actions={
+            <Button icon="refresh" loading={rescanning} onClick={rescan}>
+              {REPAIR_EXIT_COPY.rescan}
+            </Button>
+          }
+        >
+          {`${sentence(refusal)}${unreadableHint(inst.incomplete !== null)}`}
+        </Banner>
+      );
+    }
+    // 目录里有一份改个名就认得出的版本 JSON：改名不丢数据，排在前面；删除会把存档一起移进回收站，退到次一级的样式
+    const to = exit.kind === "rename" ? exit.to : null;
+    // 改名目标是后端按盘上的目录查重给的，排队中还没建出目录的新建、导入占位项它看不到：与设置页、头图的改名同一份校验，
+    // 此刻改不成就带原因禁用，不让玩家点了才弹错误。名字校验的原因排在锁前面，与实例库横幅的改名一致：名字是状态容器发请求
+    // 之前先拒的，锁放开了照样改不成，先说锁会让玩家白等
+    const renameLock = lockReason(ops.locks.rename, "rename");
+    const toError = to === null ? null : ops.nameError(to);
+    const renameReason = toError !== null ? toError : renameLock;
+    const rename = (name: string) => {
+      setRenaming(true);
+      void ops.rename(name).then(() => setRenaming(false));
+    };
+    return (
+      <Banner
+        tone="warn"
+        icon="alert"
+        title={OVERVIEW_COPY.unrepairableTitle}
+        actions={
+          <>
+            {to !== null && (
+              <Button icon="edit" loading={renaming} disabledReason={renameReason} onClick={() => rename(to)}>
+                {REPAIR_EXIT_COPY.rename(to)}
+              </Button>
+            )}
+            <Button variant={to === null ? "danger" : "ghost"} icon="trash" disabledReason={lockReason(ops.locks.delete, "delete")} onClick={ops.remove}>
+              {HERO_COPY.delete}
+            </Button>
+          </>
+        }
+      >
+        {refusal}
+      </Banner>
+    );
+  }
   // 原因写着要重新安装加载器时按钮照着说：普通的「修复实例」看上去又是刚失败过的那件事
   const reinstall = lostLoaderLibrary(inst) && canReinstallLoader(inst);
   return (
@@ -215,7 +299,7 @@ function BrokenBanner({ inst, reason, ops }: { inst: InstanceSummary; reason: st
             {REINSTALL_LOADER_LABEL}
           </Button>
         ) : (
-          <Button icon="wrench" disabledReason={lockReason(ops.locks.repair, "repair")} onClick={ops.repair}>
+          <Button icon="wrench" disabledReason={ops.repairReason} onClick={ops.repair}>
             {OVERVIEW_COPY.repair}
           </Button>
         )
@@ -226,8 +310,11 @@ function BrokenBanner({ inst, reason, ops }: { inst: InstanceSummary; reason: st
   );
 }
 
-/** 整合包没导入完：补全补不回来，横幅改给重新导入与删除。 */
-function ReimportBanner({ inst, reason, ops }: { inst: InstanceSummary; reason: string; ops: InstanceOps }) {
+/**
+ * 整合包没导入完：补全补不回来，横幅改给重新导入与删除。正文是重新导入的说明，与 repairRefusal、导出移动的禁用原因同一句：
+ * 损坏原因会随版本 JSON 在不在变成「缺少版本 JSON」之类，不提整合包，玩家看不出为什么叫他重新导入。
+ */
+function ReimportBanner({ inst, ops }: { inst: InstanceSummary; ops: InstanceOps }) {
   const { go } = useNav();
   return (
     <Banner
@@ -245,7 +332,7 @@ function ReimportBanner({ inst, reason, ops }: { inst: InstanceSummary; reason: 
         </>
       }
     >
-      {reason}
+      {MODPACK_REIMPORT_COPY.note}
     </Banner>
   );
 }
@@ -464,7 +551,14 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
   const [expanded, setExpanded] = useState(false);
   const worldOps = useWorldOps(inst, ops);
   const block = enterWorldBlock(inst, view.kind, worldOps.busyWorlds.length > 0);
-  const enterReason = block === null ? undefined : typeof block === "object" ? INSTANCE_IN_USE_COPY.launch(block.usedBy) : OVERVIEW_COPY.enterWorldBlocked[block];
+  const enterReason =
+    block === null
+      ? undefined
+      : typeof block === "object"
+        ? INSTANCE_IN_USE_COPY.launch(block.usedBy)
+        : block === "broken"
+          ? brokenBlockReason(inst, OVERVIEW_COPY.enterWorldBlocked.broken)
+          : OVERVIEW_COPY.enterWorldBlocked[block];
   // 弹窗关上后仍记着最近看的那个存档：退场动画期间标题与列表不变成空的
   const [backupsOf, setBackupsOf] = useState<WorldRef | null>(null);
   const [backupsOpen, setBackupsOpen] = useState(false);

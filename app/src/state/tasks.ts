@@ -4,7 +4,7 @@
 // 「重试排到队尾」都不需要改写 createdAt。每次尝试的命令 taskId 是「任务 id + 尝试次数」：后端会记住
 // 「取消时不在运行」的 id，同 id 再登记会直接是已取消状态，重试必须换新 id。
 
-import { MOVE_INTERRUPTED_CODE, RETRY_GAME_DIR_REASON, RETRY_MOVING_REASON, TASK_INTERRUPTED_CODE, taskFailureReason } from "../copy/flows";
+import { MOVE_INTERRUPTED_CODE, RETRY_GAME_DIR_REASON, RETRY_MOVING_REASON, RETRY_REPEATS_REASON, TASK_INTERRUPTED_CODE, taskFailureReason } from "../copy/flows";
 import type { InstanceSummary } from "../domain/adapt";
 import { MAX_PARALLEL_TASKS, TASK_HISTORY_LIMIT } from "../domain/limits";
 import { sameGameDir } from "../domain/paths";
@@ -42,7 +42,17 @@ export function attemptTaskId(task: Pick<Task, "id" | "attempt">): string {
  */
 export function progressTrack(task: Task): string {
   if (task.phase !== null) return `${attemptTaskId(task)}:phased`;
-  return `${attemptTaskId(task)}:${task.totalBytes === null ? "count" : task.totalBytes}:${task.batchFiles}`;
+  return batchTrack(task);
+}
+
+/**
+ * 任务当前这一批的标识：同一次尝试里总字节与文件数不变即同一批，后端给了批次号时再带上它（总量相同的先后两批靠它分开）。
+ * 按「这一批的字节」画的地方（下载任务页的总进度环）用它，分步任务也一样：它的 progress 是整次尝试的，bytes 与 totalBytes
+ * 却仍是当前这一批的，拿 progressTrack 当标识的话换批次时标识不变，环只增不减，第一批下完就停在满格不动了。
+ */
+export function batchTrack(task: Task): string {
+  const base = `${attemptTaskId(task)}:${task.totalBytes === null ? "count" : task.totalBytes}:${task.batchFiles}`;
+  return task.batchId === null ? base : `${base}:b${task.batchId}`;
 }
 
 /**
@@ -117,6 +127,7 @@ export function newTask(draft: TaskDraft, now: number): Task {
     transferredBytes: 0,
     batchTransferred: 0,
     batchFiles: 0,
+    batchId: null,
     phase: null,
     speedBps: 0,
     startedAt: null,
@@ -158,6 +169,13 @@ export const WORLD_TASK_COMMANDS: ReadonlySet<string> = new Set(["backup_world",
  * 后端记为 moving，与这个实例上的一切互斥；执行时当前游戏目录已不是 source 就拒绝。
  */
 export const MOVE_TASK_COMMAND = "move_instance";
+
+/** 会报步骤的任务命令（新建、导入整合包、补全与移动实例，导出整合包，恢复存档备份）。开工到第一条步骤事件之间 phase 还是 null，只能靠命令认出它分步。 */
+export const PHASED_TASK_COMMANDS: ReadonlySet<string> = new Set([...INSTANCE_TASK_COMMANDS, MOVE_TASK_COMMAND, "export_modpack", "restore_world_backup"]);
+
+export function isPhasedTask(task: Pick<Task, "spec">): boolean {
+  return PHASED_TASK_COMMANDS.has(task.spec.command);
+}
 
 /**
  * 共用一份存档的实例（不隔离）的锁键。隔离结果读不出来的（null）不算：拿不准时不排，撞上了后端照样拒绝，
@@ -228,18 +246,34 @@ function update(tasks: readonly Task[], id: string, fn: (task: Task) => Task): T
 
 export function markRunning(tasks: readonly Task[], id: string, now: number): Task[] {
   return update(tasks, id, (t) =>
-    t.status === "queued" ? { ...t, status: "running", progress: 0, bytes: 0, totalBytes: null, doneBytes: 0, transferredBytes: 0, batchTransferred: 0, batchFiles: 0, phase: null, speedBps: 0, startedAt: now } : t,
+    t.status === "queued" ? { ...t, status: "running", progress: 0, bytes: 0, totalBytes: null, doneBytes: 0, transferredBytes: 0, batchTransferred: 0, batchFiles: 0, batchId: null, phase: null, speedBps: 0, startedAt: now } : t,
   );
 }
 
 /** 后端推来的一批下载的进度快照。 */
 export interface DownloadSnapshot {
+  /** 后端给的批次号（core-event 的 batch）；mock 不带。 */
+  batch?: number;
   total: number;
   finished: number;
   bytes: number;
   totalBytes: number | null;
   transferred: number;
   speed: number;
+}
+
+/** 快照带的批次号，不带为 null。 */
+function batchIdOf(event: DownloadSnapshot): number | null {
+  return event.batch === undefined ? null : event.batch;
+}
+
+/**
+ * 按批次号判这条快照是不是 mark 那一批的：两边都有号时只看号；有一边没有（mock 的快照，或还没收到过快照）时为 null，
+ * 由调用方按总量的旧规则判。总量相同的先后两批（整合包文件整批下载失败、换备用地址重下的那一轮）只有号分得开。
+ */
+function sameBatchById(mark: number | null, event: DownloadSnapshot): boolean | null {
+  const id = batchIdOf(event);
+  return mark === null || id === null ? null : mark === id;
 }
 
 /** 这一批完成了多少：总字节已知按字节，否则按文件数。 */
@@ -249,11 +283,13 @@ function snapshotFraction(event: DownloadSnapshot): number {
 }
 
 /**
- * 这条快照比上一条多传了多少。传输字节在一批内只增不减，判同一批不看有效字节：失败的文件退回时有效字节变少，
+ * 这条快照比上一条多传了多少。传输字节在一批内只增不减，没有批次号时判同一批不看有效字节：失败的文件退回时有效字节变少，
  * 那还是同一批，按新批次算会把这一批已传的再算一遍。
  */
-function transferredSince(mark: { totalBytes: number | null; transferred: number }, event: DownloadSnapshot): number {
-  return event.totalBytes === mark.totalBytes && event.transferred >= mark.transferred ? event.transferred - mark.transferred : event.transferred;
+function transferredSince(mark: { batch: number | null; totalBytes: number | null; transferred: number }, event: DownloadSnapshot): number {
+  const byId = sameBatchById(mark.batch, event);
+  const same = byId === null ? event.totalBytes === mark.totalBytes && event.transferred >= mark.transferred : byId;
+  return same ? event.transferred - mark.transferred : event.transferred;
 }
 
 /** 运行中的任务都从 0 算起；只有读回的旧记录没有这个数，它们已经结束，重试时也从 0 开始。 */
@@ -263,28 +299,30 @@ function transferredAfter(task: Task, added: number): number {
 }
 
 /**
- * 一批下载的进度快照。一次安装连跑好几批，每批从 0 重新计。分步任务按步折成整体进度，只进不退（见 phaseBatch）；
- * 其余任务按当前批次如实显示，批次内只进不退，新批次（已下字节变少，或批次大小、文件数变了）从头开始。
- * 累计字节跨批次往上加，分步任务不算进当前一步的快照也照样记账。
+ * 一批下载的进度快照。一次安装连跑好几批，每批从 0 重新计。分步任务按步折成整体进度，只进不退，这一步那批的比例另记在
+ * phase.fraction（见 phaseBatch）；其余任务按当前批次如实显示，批次内只进不退，新批次从头开始。有批次号时按号分批；没有时
+ * 已下字节变少、或批次大小、文件数变了就算新批次。累计字节跨批次往上加，分步任务不算进当前一步的快照也照样记账。
  */
 export function applyTaskDownload(tasks: readonly Task[], attemptId: string, event: DownloadSnapshot): Task[] {
   return tasks.map((t) => {
     if (t.status !== "running" || attemptTaskId(t) !== attemptId) return t;
     const fraction = snapshotFraction(event);
-    const sameBatch = event.totalBytes === t.totalBytes && event.total === t.batchFiles && event.bytes >= t.bytes;
+    const byId = sameBatchById(t.batchId, event);
+    const sameBatch = byId === null ? event.totalBytes === t.totalBytes && event.total === t.batchFiles && event.bytes >= t.bytes : byId;
     const counted: Task = {
       ...t,
       bytes: event.bytes,
       totalBytes: event.totalBytes,
       doneBytes: t.doneBytes + (sameBatch ? event.bytes - t.bytes : event.bytes),
-      transferredBytes: transferredAfter(t, transferredSince({ totalBytes: t.totalBytes, transferred: t.batchTransferred }, event)),
+      transferredBytes: transferredAfter(t, transferredSince({ batch: t.batchId, totalBytes: t.totalBytes, transferred: t.batchTransferred }, event)),
       batchTransferred: event.transferred,
       batchFiles: event.total,
+      batchId: batchIdOf(event),
       speedBps: event.speed,
     };
     if (t.phase === null) return { ...counted, progress: sameBatch ? Math.max(t.progress, fraction) : fraction };
-    const phase = phaseBatch(t.phase, event);
-    return phase === null ? counted : { ...counted, phase, progress: Math.max(t.progress, phaseProgress(phase, fraction)) };
+    const phase = phaseBatch(t.phase, event, fraction);
+    return phase === null ? counted : { ...counted, phase, progress: Math.max(t.progress, phaseProgress(phase, phase.fraction)) };
   });
 }
 
@@ -297,16 +335,30 @@ export const PHASE_WEIGHT: Readonly<Record<InstallPhase, number>> = {
   libraries: 7,
   assets: 11,
   natives: 1,
+  // 通常不用等；等的时候也没有进度可言，只占最小的一份
+  loader_queue: 1,
   java: 4,
   loader_installer: 1,
   loader_libraries: 3,
   loader_processors: 6,
   verify: 2,
   template: 1,
+  modpack_download: 2,
+  modpack_read: 1,
+  modpack_files: 12,
+  modpack_overrides: 2,
   move_dependencies: 2,
   move_copy: 6,
   move_verify: 3,
   move_commit: 1,
+  export_hash: 3,
+  export_identify: 2,
+  export_pack: 8,
+  export_verify: 3,
+  // 校验只看条目名与目录结构、不解压，再大的备份也转眼就过
+  restore_verify: 1,
+  restore_extract: 8,
+  restore_commit: 1,
 };
 
 function phaseProgress(phase: TaskPhase, fraction: number): number {
@@ -316,40 +368,83 @@ function phaseProgress(phase: TaskPhase, fraction: number): number {
   return (before + weights[phase.index] * fraction) / whole;
 }
 
-/** 进入下一步：整体进度推到这一步的起点。步骤表中途变了、越界或没往前走是后端的契约错误，直接报错。 */
+/**
+ * 进入下一步：整体进度推到这一步的起点。后来的步骤事件可以带一份改写过的步骤表：导入整合包开工时还没读到包，只能先按已知情况
+ * 预排，读完包才把后面的步骤换成确切的。表的总权重随之变了，新起点可能比已走到的低，整体进度照样不退，等新表追上来。
+ * 越界、没往前走、或改了已走过的步骤（上一条的第 0 步到当前一步）是后端的契约错误，直接报错。
+ */
 export function applyTaskPhase(tasks: readonly Task[], attemptId: string, plan: readonly InstallPhase[], index: number): Task[] {
   return tasks.map((t) => {
     if (t.status !== "running" || attemptTaskId(t) !== attemptId) return t;
     if (!Number.isInteger(index) || index < 0 || index >= plan.length) throw new Error(`任务 ${t.id} 的步骤表只有 ${plan.length} 步，收到了第 ${index} 步`);
-    if (t.phase !== null && t.phase.plan.join() !== plan.join()) throw new Error(`任务 ${t.id} 的步骤表中途变了：${t.phase.plan.join()} -> ${plan.join()}`);
     if (t.phase !== null && index <= t.phase.index) throw new Error(`任务 ${t.id} 已在第 ${t.phase.index} 步，又收到了第 ${index} 步`);
-    const phase: TaskPhase = { plan, index, batch: null };
+    const walked = t.phase === null ? [] : t.phase.plan.slice(0, t.phase.index + 1);
+    if (walked.some((key, i) => plan[i] !== key)) throw new Error(`任务 ${t.id} 已走过的步骤变了：${walked.join()} -> ${plan.slice(0, walked.length).join()}`);
+    const phase: TaskPhase = { plan, index, batch: null, fraction: 0 };
     return { ...t, phase, progress: Math.max(t.progress, phaseProgress(phase, 0)) };
   });
 }
 
 /**
- * 这条快照算不算进当前这一步，算的话返回认下它那批之后的步骤，不算为 null。后端只在上一批返回之后才报下一步，
- * 上一批晚到的快照都已下完：已下完、又不是这一步认下的那批，就是上一步的，不算。
+ * 这条快照算不算进当前这一步，算的话返回认下它那批、记下比例（fraction 是这条快照完成了多少）之后的步骤，不算为 null。
+ * 后端只在上一批返回之后才报下一步，上一批晚到的快照都已下完：已下完、又不是这一步认下的那批，就是上一步的，不算。
  * 一出现就已下完的批次（文件全都现成）同样不算，它那一步的份额在下一步开始时一并补上。
+ * 续的是认下的那批时比例只进不退：失败的文件退回时有效字节变少，那还是同一批。换了一批就从这一批自己的比例算起。
+ * 是不是认下的那批，有批次号时按号判，没有时看文件数与总字节：整合包文件整批下载失败、换备用地址重下的那一轮与首轮总量相同，
+ * 只按总量判会认成同一批，比例停在首轮的最高点，等新一轮追上来才动。
  */
-function phaseBatch(phase: TaskPhase, event: DownloadSnapshot): TaskPhase | null {
-  if (phase.batch !== null && phase.batch.total === event.total && phase.batch.totalBytes === event.totalBytes) return phase;
+function phaseBatch(phase: TaskPhase, event: DownloadSnapshot, fraction: number): TaskPhase | null {
+  if (phase.batch !== null && continuesPhaseBatch(phase.batch, event)) return { ...phase, fraction: Math.max(phase.fraction, fraction) };
   if (event.finished >= event.total) return null;
-  return { ...phase, batch: { total: event.total, totalBytes: event.totalBytes } };
+  return { ...phase, batch: { id: batchIdOf(event), total: event.total, totalBytes: event.totalBytes }, fraction };
+}
+
+function continuesPhaseBatch(batch: NonNullable<TaskPhase["batch"]>, event: DownloadSnapshot): boolean {
+  const byId = sameBatchById(batch.id, event);
+  return byId === null ? batch.total === event.total && batch.totalBytes === event.totalBytes : byId;
+}
+
+/** 阶段进度条画什么：value 是当前这一步完成了多少，给不出为 null；track 是它的平滑标识，用法同 progressTrack。 */
+export interface StageProgress {
+  value: number | null;
+  track: string;
+}
+
+/**
+ * 分步任务当前这一步的进度。这一步还没认下批次时给不出（null）：不按步骤的种类去猜它会不会报批次，同一步在不同情形下
+ * 两样都有（校验只在缺文件时下载；打包先要遍历一遍要收的文件；准备 Java 时本机有就不下载）。
+ * 刚进一步就马上有批次的情形由界面去抹平，见任务行的 StageBar。
+ * 认下的批次只有一个文件、又没声明大小时同样给不出：这一批按文件数算，一个文件下完之前比例只能是 0，画出来是一条
+ * 不动的空轨道（版本 JSON、加载器安装器都是这样的一批，网慢时会停很久）。
+ * 换步、同一步里换了一批或换了尝试，进度都从新的起点算，track 随之变，进度条直接跳过去，不从上一步（上一批）的满格往回走。
+ * 完成时 track 不变：这一步有批次的从原处走满，给不出进度的直接换成满格。
+ */
+export function stageProgress(task: Task): StageProgress {
+  const attempt = attemptTaskId(task);
+  if (task.phase === null) return { value: task.status === "done" ? 1 : 0, track: `${attempt}:stage` };
+  const { index, batch, fraction } = task.phase;
+  const track =
+    batch === null
+      ? `${attempt}:stage:${index}`
+      : `${attempt}:stage:${index}:${batch.totalBytes === null ? "count" : batch.totalBytes}:${batch.total}${batch.id === null ? "" : `:b${batch.id}`}`;
+  if (task.status === "done") return { value: 1, track };
+  const measurable = batch !== null && (batch.totalBytes !== null || batch.total > 1);
+  return { value: measurable ? fraction : null, track };
 }
 
 // ---------------------------------------------------------------- 组合任务的进度
 
-/** 一批下载的标识：批次总量相同、已下字节没有变少即同一批。 */
+/** 一批下载的标识：有批次号时同号即同一批，没有时批次总量相同、已下字节没有变少即同一批。 */
 interface BatchMark {
+  batch: number | null;
   bytes: number;
   totalBytes: number | null;
   transferred: number;
 }
 
 function continues(mark: BatchMark, event: DownloadSnapshot): boolean {
-  return event.totalBytes === mark.totalBytes && event.bytes >= mark.bytes;
+  const byId = sameBatchById(mark.batch, event);
+  return byId === null ? event.totalBytes === mark.totalBytes && event.bytes >= mark.bytes : byId;
 }
 
 /**
@@ -439,7 +534,7 @@ export function applyCompositeDownload(
   const mark = cursor.batches[step];
   const added = mark !== null && continues(mark, event) ? event.bytes - mark.bytes : event.bytes;
   const itemBytes = replaced(cursor.itemBytes, step, cursor.itemBytes[step] + added);
-  const next: CompositeProgress = { ...cursor, batches: replaced(cursor.batches, step, { bytes: event.bytes, totalBytes: event.totalBytes, transferred: event.transferred }), itemBytes };
+  const next: CompositeProgress = { ...cursor, batches: replaced(cursor.batches, step, { batch: batchIdOf(event), bytes: event.bytes, totalBytes: event.totalBytes, transferred: event.transferred }), itemBytes };
   const doneBytes = task.doneBytes + added;
   const transferredBytes = transferredAfter(task, mark === null ? event.transferred : transferredSince(mark, event));
   if (step < cursor.index) {
@@ -488,7 +583,11 @@ export function markCancelled(tasks: readonly Task[], id: string, now: number): 
   return update(tasks, id, (t) => (isActiveTask(t) ? { ...t, status: "cancelled", speedBps: 0, finishedAt: now } : t));
 }
 
-/** 失败里带着手动下载清单的任务：文件没到手，原样重跑只会再失败一次，不进通知的重试与「全部重试」，要走清单。 */
+/**
+ * 失败里带着手动下载清单的任务：不进通知的重试与「全部重试」，要走清单。「自动下载受限的 CurseForge 文件」关着时文件没到手，
+ * 原样重跑只会再失败一次；开着时重跑会先试直接下载，可分不出清单是打开这一项之前留下的、还是试过也下不到的，
+ * 批量里不替玩家再跑一遍，由玩家在清单里点「重新安装」。
+ */
 export function awaitsManualFiles(task: Task): boolean {
   return task.error !== null && task.error.blocked_files !== undefined;
 }
@@ -499,6 +598,32 @@ export function awaitsManualFiles(task: Task): boolean {
  */
 export function settledOnRestart(task: Task): boolean {
   return task.error !== null && task.error.code === MOVE_INTERRUPTED_CODE;
+}
+
+/**
+ * 原样再跑一次结果必然相同的错误码，都只有导入整合包会报，结果只取决于包的字节与实例名：重试带的是同一份参数，本地的包
+ * 读的是同一个路径，平台的包重新下载后核对过大小与哈希，还是同一份字节。
+ * - modpack_unsafe_path：包里的路径不安全、有符号链接条目，或包里的文件落在实例自己的版本文件上（这一种换一个实例名就能导入）。
+ * - modpack_manifest_missing、modpack_unsupported_extension、modpack_unsupported_compression：包里没有清单、文件不是
+ *   认得的扩展名、要解的条目用了不支持的压缩方式。平台的包每次重试都要把整包再下一遍。
+ * 不在内的：modpack_manifest_invalid，导出整合包也会报它，导出的重试按那一刻盘上的文件重新规划；modpack_corrupt，读盘的
+ * 暂时故障也报它，平台的包重新下载正是它的出路；modpack_base_occupied，玩家照原文处理完占着那个版本目录名的版本（改名；
+ * 有别的版本继承它时先把它们移走或删掉）之后，原样重试就能成。
+ */
+export const REPEATS_ON_RETRY_CODES: ReadonlySet<string> = new Set([
+  "modpack_unsafe_path",
+  "modpack_manifest_missing",
+  "modpack_unsupported_extension",
+  "modpack_unsupported_compression",
+]);
+
+/**
+ * 原样重试必然同样失败时重试被挡住的原因，不挡为 null。任务行的重试按钮、单条重试、「全部重试」与断网恢复的计数、
+ * 发现页安装面板与实例页失败说明里的重试按钮经 retryBlockedReason 按它；失败通知据此不给重试，实例页的失败说明据此
+ * 不说可以重试，发现页的整合包安装面板据此不给重试、把表单放开让玩家改了再装。只看错误记录：失败通知手里只有它。
+ */
+export function retryRepeatsReason(task: Pick<Task, "error">): string | null {
+  return task.error !== null && REPEATS_ON_RETRY_CODES.has(task.error.code) ? RETRY_REPEATS_REASON : null;
 }
 
 /** Java 运行时装在数据目录里，与游戏目录无关：这些任务的重试不看游戏目录，命令也不带它。 */
@@ -557,12 +682,16 @@ export function movingKeys(instances: readonly Pick<InstanceSummary, "id" | "act
 
 /**
  * 此刻重试被挡住的原因，不挡为 null。current 是当前游戏目录，moving 是正在移到别的游戏目录的实例（见 movingKeys）。
- * 先看游戏目录（见 retryGameDirReason）：切回去之前一直成立，目录对上了，moving 里的才是这个目录里的那个实例。
- * 再看实例在不在移动：重试的任务与移动互斥，只能排在它后面，移动成功时被取消（见 strandedByMove），移动期间重试没有意义；
+ * 先看原样重试是不是必然同样失败（见 retryRepeatsReason）：它只看错误记录，在哪个游戏目录都成立、不随时间变；排在目录后面
+ * 的话，玩家照着「切回去再重试」切回去，重试仍然点不了。
+ * 再看游戏目录（见 retryGameDirReason）：切回去之前一直成立，目录对上了，moving 里的才是这个目录里的那个实例。
+ * 最后看实例在不在移动：重试的任务与移动互斥，只能排在它后面，移动成功时被取消（见 strandedByMove），移动期间重试没有意义；
  * 移动有了结局就不挡。新建与导入不看移动，它们不找移走的这个实例。
- * 单条重试、「全部重试」、断网恢复的计数与任务行的重试按钮都按它。
+ * 单条重试、「全部重试」、断网恢复的计数、任务行的重试按钮，以及发现页安装面板与实例页失败说明里的重试按钮都按它。
  */
 export function retryBlockedReason(task: Task, current: string | null, moving: ReadonlySet<string>): string | null {
+  const repeats = retryRepeatsReason(task);
+  if (repeats !== null) return repeats;
   const dir = retryGameDirReason(task, current);
   if (dir !== null) return dir;
   if (task.instanceId === null || CREATES_INSTANCE.has(task.spec.command)) return null;
@@ -571,7 +700,7 @@ export function retryBlockedReason(task: Task, current: string | null, moving: R
 
 /**
  * 「全部重试」与断网恢复的批量重试收不收这个任务，current 与 moving 同 retryBlockedReason。要走手动下载清单的不收（见 awaitsManualFiles）；
- * 游戏目录对不上、不知道或实例正在移动的不收（见 retryBlockedReason），断网恢复的通知也不数它们。移动一律不收：它不需要网络，
+ * 游戏目录对不上、不知道、原样重试必然同样失败或实例正在移动的不收（见 retryBlockedReason），断网恢复的通知也不数它们。移动一律不收：它不需要网络，
  * 是玩家逐个确认过的大动作，批量里没人看着它从哪移到哪。
  */
 export function batchRetryable(task: Task, current: string | null, moving: ReadonlySet<string>): boolean {
@@ -596,6 +725,7 @@ export function retryTask(tasks: readonly Task[], id: string): Task[] {
     transferredBytes: 0,
     batchTransferred: 0,
     batchFiles: 0,
+    batchId: null,
     phase: null,
     speedBps: 0,
     startedAt: null,

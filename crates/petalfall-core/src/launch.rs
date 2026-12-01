@@ -154,6 +154,9 @@ pub enum LaunchWarning {
     JvmMinOverMax,
     /// 生效的最大堆低于 512 MB。
     JvmMaxTooLow,
+    /// 自动分配的内存可能不够：估计的需求被本机上限（物理内存的一半或 32 位 Java）封顶，或启动时的空闲内存
+    /// 少于这次分配的量（见 [`crate::memory::auto_memory_warnings`]）。
+    AutoMemoryShort,
 }
 
 impl LaunchWarning {
@@ -171,7 +174,7 @@ impl LaunchWarning {
             | LaunchWarning::JvmMemoryUnit
             | LaunchWarning::JvmMinOverMax
             | LaunchWarning::JvmMaxTooLow => true,
-            LaunchWarning::PlayerNameChars => false,
+            LaunchWarning::PlayerNameChars | LaunchWarning::AutoMemoryShort => false,
         }
     }
 
@@ -187,7 +190,8 @@ impl LaunchWarning {
             | LaunchWarning::IcloudFolder => LaunchStage::VerifyFiles,
             LaunchWarning::JvmMemoryUnit
             | LaunchWarning::JvmMinOverMax
-            | LaunchWarning::JvmMaxTooLow => LaunchStage::BuildArguments,
+            | LaunchWarning::JvmMaxTooLow
+            | LaunchWarning::AutoMemoryShort => LaunchStage::BuildArguments,
         }
     }
 }
@@ -638,10 +642,12 @@ async fn read_chain_member(
         })
 }
 
-/// 启动前查出加载器自带的库缺失：玩家能针对性处理（重新安装加载器），收敛成失败码；完整路径放进参数，
-/// 与任务失败时的错误详情同一个键。
+/// 启动前查出加载器自带的库或安装器生成的目录缺失：玩家能针对性处理（重新安装加载器），收敛成失败码；完整
+/// 路径放进参数，与任务失败时的错误详情同一个键。
 fn loader_library_missing(err: petalfall_install::Error) -> LaunchFailed {
-    let petalfall_install::Error::LoaderLibraryMissing { path } = &err else {
+    let (petalfall_install::Error::LoaderLibraryMissing { path }
+    | petalfall_install::Error::LoaderOutputDirMissing { path }) = &err
+    else {
         return LaunchFailed::Core(err.into());
     };
     let path = path.display().to_string();
@@ -1043,6 +1049,9 @@ impl Petalfall {
         };
         petalfall_install::complete::reject_missing_bundled(&plan.files)
             .map_err(loader_library_missing)?;
+        petalfall_install::complete::reject_missing_processor_outputs(merged, &layout)
+            .await
+            .map_err(loader_library_missing)?;
 
         // -- 4 下载缺失文件（游戏文件、托管 Java、authlib-injector）
         reporter.stage(LaunchStage::DownloadMissing).await;
@@ -1146,7 +1155,12 @@ impl Petalfall {
             reporter
                 .info(crate::memory::auto_memory_log(estimate))
                 .await;
-            for text in crate::memory::auto_memory_warnings(estimate, *system) {
+            let texts = crate::memory::auto_memory_warnings(estimate, *system);
+            // 两种情况可能同时出现，卡片上一条说清就够，具体的数留在启动日志里。
+            if !texts.is_empty() {
+                warnings.push(LaunchWarning::AutoMemoryShort);
+            }
+            for text in texts {
                 reporter.warn(text).await;
             }
         }
@@ -1277,6 +1291,7 @@ impl Petalfall {
             system: system.as_deref(),
             asset_index_id: merged.asset_index.as_ref().map(|index| index.id.as_str()),
             skip_onboarding: self.config().skip_accessibility_onboarding,
+            follow_system: self.config().follow_system_game_language,
         };
         let report = crate::game_lang::fill_missing_options(&inputs, layout, working_dir).await;
         for note in report.notes {
@@ -4791,6 +4806,7 @@ mod tests {
             LaunchWarning::JvmMemoryUnit,
             LaunchWarning::JvmMinOverMax,
             LaunchWarning::JvmMaxTooLow,
+            LaunchWarning::AutoMemoryShort,
         ];
         let json = serde_json::to_value(all).unwrap();
         assert_eq!(
@@ -4803,7 +4819,8 @@ mod tests {
                 "player_name_chars",
                 "jvm_memory_unit",
                 "jvm_min_over_max",
-                "jvm_max_too_low"
+                "jvm_max_too_low",
+                "auto_memory_short"
             ])
         );
         let back: Vec<LaunchWarning> = serde_json::from_value(json).unwrap();
@@ -4877,12 +4894,29 @@ mod tests {
             serde_json::json!(["player_name_chars"])
         );
         assert_eq!(read_back(json), record);
+
+        // 自动内存的提醒与自定义 JVM 参数的同属生成启动参数阶段，读回时接在它们后面、不越到前面去。
+        let record = noted(vec![
+            LaunchWarning::OnedriveFolder,
+            LaunchWarning::JvmMaxTooLow,
+            LaunchWarning::AutoMemoryShort,
+        ]);
+        let json = stored_json(record.clone());
+        assert_eq!(
+            json["warnings"],
+            serde_json::json!(["onedrive_folder", "jvm_max_too_low"])
+        );
+        assert_eq!(
+            json["added_warnings"],
+            serde_json::json!(["auto_memory_short"])
+        );
+        assert_eq!(read_back(json), record);
     }
 
     /// 启动按阶段先后记提醒，任一组合存下再读回都与原样相同。
     #[test]
     fn every_combination_of_warnings_survives_the_round_trip() {
-        const LAUNCH_ORDER: [LaunchWarning; 9] = [
+        const LAUNCH_ORDER: [LaunchWarning; 10] = [
             LaunchWarning::LongPlayerName,
             LaunchWarning::PlayerNameChars,
             LaunchWarning::GamePath,
@@ -4892,6 +4926,7 @@ mod tests {
             LaunchWarning::JvmMemoryUnit,
             LaunchWarning::JvmMinOverMax,
             LaunchWarning::JvmMaxTooLow,
+            LaunchWarning::AutoMemoryShort,
         ];
         for mask in 0u32..(1 << LAUNCH_ORDER.len()) {
             let warnings: Vec<LaunchWarning> = LAUNCH_ORDER
@@ -5040,7 +5075,8 @@ mod tests {
         );
     }
 
-    /// 自动内存生效时启动日志写明来由，32 位 Java 封顶并提醒换 64 位；自定义 -Xmx 盖过它时不再说自动给了多少。
+    /// 自动内存生效时启动日志写明来由，32 位 Java 封顶并提醒换 64 位，启动提醒里也记一条；自定义 -Xmx 盖过它时
+    /// 不再说自动给了多少，也不记这条提醒。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn auto_memory_is_explained_in_the_launch_log_only_when_it_applies() {
         let tmp = tempfile::tempdir().unwrap();
@@ -5059,13 +5095,15 @@ mod tests {
         };
 
         let (result, _) = launch(&petalfall, java.clone()).await;
-        result.expect("32 位 Java 照常启动").finish().await;
+        let run = result.expect("32 位 Java 照常启动");
+        // 日志里的那句之外，启动提醒里也记一条，崩溃页的卡片才看得到。
+        assert_eq!(run.info().warnings, vec![LaunchWarning::AutoMemoryShort]);
+        run.finish().await;
         let system = crate::memory::read_system_memory().await.unwrap();
         let vanilla = petalfall_launch::MemoryProfile {
             loader: petalfall_launch::LoaderClass::Vanilla,
             enabled_mods: 0,
             modpack_recommended_mb: None,
-            render_distance: None,
             distant_horizons: false,
         };
         let estimate = estimate_memory(&vanilla, system, false);
@@ -5103,7 +5141,9 @@ mod tests {
         .await
         .unwrap();
         let (result, _) = launch(&petalfall, java).await;
-        result.expect("自定义 -Xmx 照常启动").finish().await;
+        let run = result.expect("自定义 -Xmx 照常启动");
+        assert_eq!(run.info().warnings, Vec::<LaunchWarning>::new());
+        run.finish().await;
         let lines = texts(petalfall.last_launch_log(VERSION).await.unwrap().unwrap());
         assert!(
             !lines
@@ -5647,6 +5687,92 @@ mod tests {
         );
     }
 
+    /// NeoForge 21.1 的处理器产物不在库清单里：补丁 jar 缺失时启动停在补全库文件这一步，报加载器文件缺失、带上
+    /// 补丁 jar 的完整路径，不下载、不拉起游戏；反混淆目录不在或是空的同样拦下，路径给目录。都在时照常启动。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn missing_processor_outputs_stop_launch_while_completing_libraries() {
+        let fx = fixture();
+        let mc = fx.root.join(".minecraft");
+        let json = serde_json::json!({
+            "id": VERSION,
+            "type": "release",
+            "mainClass": "cpw.mods.bootstraplauncher.BootstrapLauncher",
+            "javaVersion": {"component": "java-runtime-gamma", "majorVersion": 17},
+            "arguments": {"game": [
+                "--fml.neoForgeVersion", "21.1.250", "--fml.fmlVersion", "4.0.44",
+                "--fml.mcVersion", "1.21.1", "--fml.neoFormVersion", "20240808.144430",
+                "--launchTarget", "forgeclient"
+            ], "jvm": []}
+        });
+        install_json(&mc, VERSION, &json.to_string());
+        let java = echo_java(&fx.root);
+        let libraries = mc.join("libraries");
+        let patched =
+            libraries.join("net/neoforged/neoforge/21.1.250/neoforge-21.1.250-client.jar");
+        let deobf = libraries.join("net/minecraft/client/1.21.1-20240808.144430");
+        let stopped_at = |events: &[LaunchEvent], failure: &LaunchFailure, path: &Path| {
+            assert_eq!(failure.code, FailureCode::LoaderLibraryMissing);
+            assert_eq!(failure.params["path"].as_str().map(Path::new), Some(path));
+            assert_eq!(stage_indices(events), vec![0, 1, 2, 3]);
+            assert!(
+                !events.iter().any(|e| matches!(e, LaunchEvent::Download(_))),
+                "不该推出下载进度：{events:?}"
+            );
+            assert!(!fx.root.join(ECHO_JAVA_ARGS).exists(), "不该拉起游戏");
+        };
+
+        let (result, events) = launch(&fx.petalfall, java.clone()).await;
+        let failure = expect_failure(result);
+        stopped_at(&events, &failure, &patched);
+        assert_eq!(
+            failure.message,
+            "加载器自带的库 neoforge-21.1.250-client.jar 缺失或已损坏，它只能由加载器安装器生成，需要重新安装加载器"
+        );
+
+        std::fs::create_dir_all(patched.parent().unwrap()).unwrap();
+        std::fs::write(&patched, b"patched").unwrap();
+        let (result, events) = launch(&fx.petalfall, java.clone()).await;
+        stopped_at(&events, &expect_failure(result), &deobf);
+
+        std::fs::create_dir_all(&deobf).unwrap();
+        let (result, events) = launch(&fx.petalfall, java.clone()).await;
+        let failure = expect_failure(result);
+        stopped_at(&events, &failure, &deobf);
+        assert_eq!(
+            failure.message,
+            "加载器生成的目录 1.21.1-20240808.144430 缺失或是空的，它只能由加载器安装器生成，需要重新安装加载器"
+        );
+
+        std::fs::write(deobf.join("client-1.21.1-20240808.144430-srg.jar"), b"srg").unwrap();
+        let (result, events) = launch(&fx.petalfall, java).await;
+        let run = expect_run(result);
+        assert_eq!(stage_indices(&events), vec![0, 1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(run.finish().await.exit.exit_code, Some(0));
+        assert!(fx.root.join(ECHO_JAVA_ARGS).exists());
+    }
+
+    /// 没有 `--fml.*` 参数的旧式 Forge 不推处理器产物，库目录是空的也照常启动。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn versions_without_fml_arguments_launch_without_processor_outputs() {
+        let fx = fixture();
+        let mc = fx.root.join(".minecraft");
+        let json = serde_json::json!({
+            "id": VERSION,
+            "type": "release",
+            "mainClass": "net.minecraft.launchwrapper.Launch",
+            "javaVersion": {"component": "java-runtime-gamma", "majorVersion": 17},
+            "minecraftArguments": "--username ${auth_player_name} --tweakClass net.minecraftforge.fml.common.launcher.FMLTweaker"
+        });
+        install_json(&mc, VERSION, &json.to_string());
+
+        let (result, _) = launch(&fx.petalfall, echo_java(&fx.root)).await;
+
+        let run = expect_run(result);
+        assert_eq!(run.finish().await.exit.exit_code, Some(0));
+        assert!(fx.root.join(ECHO_JAVA_ARGS).exists());
+        assert!(!mc.join("libraries").exists());
+    }
+
     #[test]
     fn failure_codes_match_the_wire_names() {
         let all = [
@@ -6060,6 +6186,66 @@ mod tests {
         assert_eq!(
             std::fs::read(mc.join("options.txt")).unwrap(),
             b"onboardAccessibility:false\n"
+        );
+    }
+
+    /// 关掉「游戏语言跟随系统语言」：中文系统也不写语言，引导那一行照补。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn language_switch_off_writes_no_language() {
+        let fx = fixture();
+        let mc = fx.root.join(".minecraft");
+        install_with_language(&mc, VERSION, "release", "minecraft/lang/zh_cn.json");
+        let java = fake_java(&fx.root, 17, 0);
+        let mut petalfall = chinese_system(&fx);
+        petalfall.set_follow_system_game_language(false);
+
+        let (_, events) = play_to_exit(&petalfall, VERSION, java).await;
+
+        assert_eq!(
+            std::fs::read(mc.join("options.txt")).unwrap(),
+            b"onboardAccessibility:false\n"
+        );
+        let info = log_texts(&events, LauncherLevel::Info);
+        assert!(
+            info.contains(&"「游戏语言跟随系统语言」已在设置里关闭，游戏语言保持默认".to_owned()),
+            "{info:?}"
+        );
+    }
+
+    /// 整合包带着模组的默认设置：语言补进那份文件，不抢先建 options.txt，模组才会把作者的设置铺过去。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mod_defaults_get_the_language_and_no_options_file_is_created() {
+        let fx = fixture();
+        let mc = fx.root.join(".minecraft");
+        install_with_language(&mc, "14w21b", "snapshot", "minecraft/lang/zh_CN.lang");
+        let instance = mc.join("versions").join("14w21b");
+        let defaults = instance
+            .join("config")
+            .join("defaultoptions")
+            .join("options.txt");
+        std::fs::create_dir_all(defaults.parent().unwrap()).unwrap();
+        std::fs::write(
+            &defaults,
+            b"version:3955\nfov:0.8\nonboardAccessibility:false\n",
+        )
+        .unwrap();
+        let java = fake_java(&fx.root, 17, 0);
+
+        let (_, events) = play_to_exit(&chinese_system(&fx), "14w21b", java).await;
+
+        assert_eq!(
+            std::fs::read(&defaults).unwrap(),
+            b"version:3955\nfov:0.8\nonboardAccessibility:false\nlang:zh_CN\n"
+        );
+        assert!(!instance.join("options.txt").exists());
+        assert!(!mc.join("options.txt").exists());
+        let info = log_texts(&events, LauncherLevel::Info);
+        assert!(
+            info.contains(
+                &"options.txt 还没有，config/defaultoptions/options.txt 会在第一次启动时铺过去，缺的行补进这份文件"
+                    .to_owned()
+            ),
+            "{info:?}"
         );
     }
 

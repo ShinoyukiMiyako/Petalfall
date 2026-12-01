@@ -16,8 +16,6 @@ export type MemoryNeedFactor =
   | { kind: "mods"; count: number; mb: number }
   /** 整合包作者写的推荐内存（CurseForge recommendedRam），替代 base 与 mods。 */
   | { kind: "modpack"; mb: number }
-  /** options.txt 的视距超过默认 12 时多出来的区块折算；distance 是视距。 */
-  | { kind: "render_distance"; distance: number; mb: number }
   /** 检测到 Distant Horizons：需求至少 floor_mb。 */
   | { kind: "distant_horizons"; floor_mb: number };
 
@@ -305,6 +303,12 @@ export interface UpdaterInfoDto {
 
 /** 不支持时也能调，据 supported 决定是否显示更新入口。 */
 export const updaterInfo = (): Promise<UpdaterInfoDto> => invoke<UpdaterInfoDto>("updater_info");
+
+/**
+ * 上次拉起安装程序去更新到的那一版，安装程序却没有起来（多半被安全软件拦下了）时为它的版本号，否则为 null。
+ * 后端在启动时读一次拉起之前留下的记录得出，整个会话不变；不支持自更新时恒为 null。
+ */
+export const updateInstallerMissed = (): Promise<string | null> => invoke<string | null>("update_installer_missed");
 
 /**
  * 检查更新，没有新版本返回 null。更新源上还没有发布（所有端点的清单都回 404）不算失败：本次会话已知的版本仍在就返回它，否则同样是 null。

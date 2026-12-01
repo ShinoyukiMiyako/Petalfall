@@ -3,11 +3,14 @@
 //! 来源有两种：平台上某整合包的一个版本（先下载到缓存目录），或用户选的本地 `.mrpack` / `.zip`。
 //! 导入总是新建一个实例目录 `versions/<实例名>/`，按顺序：
 //!
-//! 1. 读清单、去掉用户选择跳过的可选文件、校验实例名并查重；CurseForge 包先把全部文件 id 换成下载
-//!    地址——有作者禁止第三方分发、用户也还没手动下载认领的文件就在这一步整体报错，不先装几百 MB 游戏再
-//!    告诉用户装不完。这一步不动游戏目录（[`Petalfall::prepare_modpack`]），调用方可以在这之后占住实例名再往下走。
-//! 2. 核对游戏目录的数据格式记号，原子地建目录（同名即报错），写下带任务 id 的未完成标记
-//!    （[`Petalfall::import_modpack`] 从这里开始）。
+//! 1. 读清单、去掉用户选择跳过的可选文件、校验实例名并查重、确认包里没有文件落在实例自己的版本文件上
+//!    （`ensure_pack_spares_instance_files`）、确认原版与加载器要落的版本目录名下不是别的东西
+//!    （`Petalfall::ensure_natural_versions_usable`）；CurseForge 包先把全部文件 id 换成下载
+//!    地址——有作者禁止第三方分发、（设置打开时）拼出的地址也下不了、用户也还没手动下载认领的文件就在这
+//!    一步整体报错，不先装几百 MB 游戏再告诉用户装不完。这一步不动游戏目录（[`Petalfall::prepare_modpack`]），调用方可以在这之后占住实例名再往下走。
+//! 2. 核对游戏目录的数据格式记号，把原版与加载器要落的版本目录再查一遍（准备之后可能有实例被改名或移到
+//!    那个名字下），原子地建目录（同名即报错），写下带任务 id 的未完成标记（[`Petalfall::import_modpack`]
+//!    从这里开始）。
 //! 3. 装整合包要求的原版与加载器（与「安装版本」同一条路径，落在它们自然的版本目录里）。这次新落下的目录
 //!    记进依赖版本记录，不进实例库；目录原本就在的是玩家的，不记。
 //! 4. 在实例目录写一份以实例名为 id 的版本 JSON：有加载器时是加载器 JSON 的副本，原版时只
@@ -17,34 +20,49 @@
 //!    下载来的默认值）。
 //! 7. 写整合包信息，去掉未完成标记。
 //!
-//! 任何一步失败或取消，都按未完成标记删掉这个实例目录；标记里的任务 id 保证只删本次建的目录。
+//! 写下未完成标记之后任何一步失败或取消，导入自己删掉这次建出的实例目录；标记没写下、删不掉或导入的 future
+//! 被丢弃时，由调用方经 [`Petalfall::discard_modpack_import`] 再清。名下的目录是不是这次建的只认
+//! [`InstanceDirCreated`]，不看未完成标记；建目录时撞上已有目录的，什么都不删。
 //! 原版与加载器的自然版本目录留着：它们是完整可用的版本，别的实例也可能在用。
+//!
+//! 进度按步骤报（`CoreEvent::Phase`）。开工时还没读到包（平台整合包要先下载），加载器、有没有要放的文件与覆盖
+//! 文件都不知道，只能先按原版包预排一份表（`import_prelude_plan`）；读完包把还没报到的步骤改写成确切的表
+//! （`import_plan`），已经报过的拿包、读包两步原样不动。准备与落盘分两步调时，报到哪随准备结果交给落盘一步
+//! 接着报，不从头报。
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use petalfall_download::{CredentialScope, DownloadCredential, DownloadTask};
+use petalfall_install::GameLayout;
 use petalfall_instance::{
-    IncompleteKind, IncompleteMarker, IsolationOverride, MarkerStore, NameViolation,
-    PETALFALL_META_DIR, VERSIONS_DIR, VersionSettings, VersionSettingsStore, check_name_format,
+    DiscoveredVersion, IncompleteKind, IncompleteMarker, IsolationOverride, MarkerStore,
+    NameViolation, PETALFALL_META_DIR, VERSIONS_DIR, VersionSettings, VersionSettingsStore,
+    check_name_format, discover_version,
 };
 use petalfall_modpack::{
     CurseForgeFileRef, ModrinthFile, PackArchive, PackFormat, PackLoader, PackLoaderKind,
-    PackManifest, RemoteFiles,
+    PackManifest, RemoteFiles, SafeRelativePath,
 };
 use petalfall_modplatform::{CurseForgeClient, CurseForgeFile, CurseForgeMod, Platform};
+use petalfall_version::LoaderKind;
 use serde::{Deserialize, Serialize};
 
 use crate::blocked::{BlockedFile, CLAIMS_DIR, ClaimedCopy, PACK_CACHE_DIR, place_claimed};
 use crate::data_format::{GameDirCheck, GuardMode};
 use crate::error::{CoreError, Result};
-use crate::event::{CoreEvent, EventSink, emit};
+use crate::event::{CoreEvent, EventSink, InstallPhase, emit};
 use crate::facade::Petalfall;
 use crate::install::LoaderChoice;
-use crate::instance_install::{MarkerSettlement, now_millis, template_stage};
+use crate::instance_install::{
+    MarkerSettlement, PhaseAnnouncer, PhaseCursor, now_millis, template_stage,
+};
 use crate::resources::{
-    curseforge_download_url, is_safe_file_name, join_landing, task_for_file_url,
+    curseforge_fallback_url, is_safe_file_name, is_safe_platform_file_name, join_landing,
+    task_for_file_url,
 };
 
 /// 实例目录里的整合包信息文件名（在启动器元数据目录下）。
@@ -101,7 +119,8 @@ pub struct ModpackPreview {
     pub mods: Vec<PackModEntry>,
     /// 不直接落进 `mods/` 的可选远程文件（资源包、光影、配置等），排序同上。
     pub optional_extras: Vec<PackModEntry>,
-    /// 作者不允许启动器直接下载、暂存位里也还没有校验通过的副本的文件：导入前要用户手动下载。
+    /// 作者不允许启动器直接下载、（设置打开时）拼出的 CDN 地址也下不了、暂存位里也还没有校验通过的副本的
+    /// 文件：导入前要用户手动下载。
     pub blocked_files: Vec<BlockedFile>,
 }
 
@@ -260,6 +279,60 @@ pub struct PreparedModpack {
     claimed: Vec<ClaimedCopy>,
     /// 平台整合包下载到的缓存目录，只属于这一次导入；本地文件为 `None`。
     cache_dir: Option<PathBuf>,
+    /// 步骤报到了哪，表已改写成确切的：落盘一步接着报，前端看到的是同一个任务的下一步。
+    phases: PhaseCursor,
+    /// 落盘一步建出实例目录时置位，见 [`InstanceDirCreated`]。
+    dir_created: InstanceDirCreated,
+}
+
+/// 这次导入有没有建出实例目录。准备结果交给落盘一步之前先取一份（[`PreparedModpack::dir_created`]）。
+///
+/// 导入失败或被放弃之后，调用方要按实例名清掉半成品（[`Petalfall::discard_modpack_import`]）。名字查过重、
+/// 占住了，也不等于名下的目录就是这次建的：Windows 上同一个目录可以有不止一个名字（生成 8.3 短名的卷上，
+/// `ALLTHE~1` 指向「All the Mods 10」；文件系统把「Σ」与「σ」折叠成同一个字母，查重按整串小写比却认不出
+/// 词尾的那一个），按目录列表查重看不出来，建目录时才撞上；查重与建目录之间，别的程序也可能抢先建出同名
+/// 目录。所以清理只认这个记号：建目录那一步成功才置位，没置位时名下的目录是别人的，一个字节都不能动。
+///
+/// 置了位也不等于名下的目录永远是这次的：导入失败时自己会把建出来的目录删掉，删成了就再记一笔。那之后名下
+/// 再出现的目录是别人的（别的命令把实例改名或移到了这个名字的另一种写法下，或别的程序建的），同样不能动。
+#[derive(Debug, Clone, Default)]
+pub struct InstanceDirCreated(Arc<AtomicU8>);
+
+/// 建出来了，还没有被导入自己删掉：名下的目录是这次导入的半成品。
+const DIR_CREATED: u8 = 1;
+/// 建出来过，导入自己的失败路径已经把它删掉。
+const DIR_REMOVED_BY_IMPORT: u8 = 2;
+
+impl InstanceDirCreated {
+    /// 实例目录是不是这次导入建出来的（后来有没有被导入自己删掉不论）。
+    pub fn get(&self) -> bool {
+        self.0.load(Ordering::SeqCst) != 0
+    }
+
+    fn set(&self) {
+        self.0.store(DIR_CREATED, Ordering::SeqCst);
+    }
+
+    fn set_removed_by_import(&self) {
+        self.0.store(DIR_REMOVED_BY_IMPORT, Ordering::SeqCst);
+    }
+
+    fn removed_by_import(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == DIR_REMOVED_BY_IMPORT
+    }
+}
+
+/// [`Petalfall::discard_modpack_import`] 清理的结果。前两种都说明这次导入建出过实例目录、它的半成品现在已经
+/// 不在，调用方接着清配置里对这个名字的引用；第三种什么都没动，引用也不该动。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscardedImport {
+    /// 这次导入建的实例目录还留着（导入的 future 被丢弃了，或导入自己没删掉），已经删掉。
+    Removed,
+    /// 这次导入建过实例目录，它已经不在：导入自己的失败路径删掉了（这时不再看盘，名下后来出现的目录不是
+    /// 这次的），或来清的时候名下已经没有目录。
+    AlreadyGone,
+    /// 这次导入没建出实例目录：名下有没有目录都与它无关，没有查也没有动。
+    NotCreated,
 }
 
 /// 清单里的远程文件准备成的样子：要下载的，与认领到暂存位、直接复制的。
@@ -267,6 +340,13 @@ pub struct PreparedModpack {
 struct RemotePlan {
     downloads: Vec<RemoteDownload>,
     claimed: Vec<ClaimedCopy>,
+}
+
+impl RemotePlan {
+    /// 导入时有没有文件要放进实例：排步骤表与报这一步看的是同一个条件，两处不能各算各的。
+    fn places_files(&self) -> bool {
+        !self.downloads.is_empty() || !self.claimed.is_empty()
+    }
 }
 
 impl PreparedModpack {
@@ -280,6 +360,12 @@ impl PreparedModpack {
     /// 调用方据此在导入期间占住它们，不必等实例 JSON 写出来再扫。
     pub fn natural_versions(&self) -> Vec<String> {
         natural_versions(&self.archive.manifest)
+    }
+
+    /// 落盘一步有没有建出实例目录的记号。导入的 future 可能被丢弃，调用方要在交出准备结果之前取走这一份，
+    /// 之后才知道名下的目录该不该由自己清。
+    pub fn dir_created(&self) -> InstanceDirCreated {
+        self.dir_created.clone()
     }
 
     /// 不导入了：删掉平台整合包的下载缓存，本地文件不动。
@@ -297,6 +383,75 @@ fn natural_versions(manifest: &PackManifest) -> Vec<String> {
         ));
     }
     versions
+}
+
+/// 拿到包与读包两步。读包之前就要报，预排的表与确切的表在这一段必须相同，两张表都从这里起头。
+fn pack_phases(source: &ModpackSource) -> Vec<InstallPhase> {
+    let mut plan = Vec::new();
+    if matches!(source, ModpackSource::Platform { .. }) {
+        plan.push(InstallPhase::ModpackDownload);
+    }
+    plan.push(InstallPhase::ModpackRead);
+    plan
+}
+
+/// 开工时预排的步骤表：包还没读，加载器不知道，先按原版包排，放文件与解覆盖文件都算上。读完包由
+/// [`import_plan`] 改写成确切的。
+fn import_prelude_plan(source: &ModpackSource) -> Vec<InstallPhase> {
+    use InstallPhase::*;
+    let mut plan = pack_phases(source);
+    plan.extend([
+        Metadata,
+        Libraries,
+        Assets,
+        Natives,
+        ModpackFiles,
+        ModpackOverrides,
+    ]);
+    plan
+}
+
+/// 读完包之后确切的步骤表。装游戏走的是 [`Petalfall::install_reporting`]，原版与加载器的几步照它实际报的顺序
+/// 排：原版四步在前，加载器各步在后（Fabric / Quilt 是 LoaderProfile、LoaderLibraries，Forge / NeoForge 是
+/// LoaderQueue、Java、LoaderInstaller、LoaderLibraries、LoaderProcessors），没有 Verify。新建实例的表（`install_plan`）走的是
+/// 另一条路，不能照搬：那里 Fabric / Quilt 的 LoaderProfile 排在 Libraries 之前、没有 LoaderLibraries，
+/// Forge / NeoForge 末尾还有 Verify。没有文件要放、包里没有覆盖文件、配置没开默认设置时，对应的一步不排，
+/// 免得前端画出一步永远走不到的步骤。
+fn import_plan(
+    source: &ModpackSource,
+    loader: Option<PackLoaderKind>,
+    places_files: bool,
+    has_overrides: bool,
+    template: bool,
+) -> Vec<InstallPhase> {
+    use InstallPhase::*;
+    let mut plan = pack_phases(source);
+    plan.extend([Metadata, Libraries, Assets, Natives]);
+    match loader {
+        None => {}
+        Some(PackLoaderKind::Fabric | PackLoaderKind::Quilt) => {
+            plan.extend([LoaderProfile, LoaderLibraries]);
+        }
+        Some(PackLoaderKind::Forge | PackLoaderKind::NeoForge) => {
+            plan.extend([
+                LoaderQueue,
+                Java,
+                LoaderInstaller,
+                LoaderLibraries,
+                LoaderProcessors,
+            ]);
+        }
+    }
+    if places_files {
+        plan.push(ModpackFiles);
+    }
+    if has_overrides {
+        plan.push(ModpackOverrides);
+    }
+    if template {
+        plan.push(Template);
+    }
+    plan
 }
 
 /// 下载来的包只是导入的中间产物；删不掉不影响任何实例，留日志即可。下载在建目录之前就失败时目录不存在。
@@ -357,9 +512,10 @@ impl Petalfall {
     /// 预览本地整合包文件：只读清单与条目表，不解压。CurseForge 清单有远程文件时要问两个批量接口才
     /// 数得出 Mod、算得出下载量（导入同样要问），没配 API key 或断网时与导入报同样的错。
     ///
-    /// CurseForge 包里没给下载地址的文件逐个问 download-url 端点，作者不允许直接下载的列进
+    /// CurseForge 包里没给下载地址的文件逐个问 download-url 端点，设置 `download_restricted_curseforge_files`
+    /// 打开时端点也不给的再拼 CDN 地址探测（能下的导入时直接下载，不列），都拿不到地址的列进
     /// `blocked_files`，暂存位里已有校验通过副本的记为已认领，落点被覆盖层盖住的不用下载、也不列。受限文件
-    /// 不让预览失败：用户要在这一步就看到要手动下载哪些。
+    /// 不让预览失败：用户要在这一步就看到要手动下载哪些；探测本身出错（网络不通、CDN 回 5xx）照常报错。
     pub async fn preview_modpack_file(&self, path: &Path) -> Result<ModpackPreview> {
         let archive = read_pack_blocking(path.to_path_buf()).await?;
         let remote = self
@@ -402,8 +558,12 @@ impl Petalfall {
     }
 
     /// 导入的第一步：拿到整合包（平台整合包先下载到缓存目录）、读清单、去掉 `selection` 里跳过的可选
-    /// 文件、定下实例名并查重，把远程文件换成下载任务（CurseForge 禁止分发、又没认领到副本的文件在这里
-    /// 整体报错，认领到的改为从暂存位复制）。`name` 缺省用整合包自己的名字。
+    /// 文件、定下实例名并查重，把远程文件换成下载任务（CurseForge 禁止分发、落点又没被覆盖层盖住的文件在
+    /// 设置打开时先拼 CDN 地址探测，能下就直接下载；还拿不到、又没认领到副本的文件在这里整体报错，认领到的
+    /// 改为从暂存位复制）。
+    /// `name` 缺省用整合包自己的名字。
+    ///
+    /// 步骤报到读包为止；读完包把步骤表改写成确切的，报到哪随准备结果交给落盘一步接着报。
     ///
     /// 不动游戏目录。之后交给 [`Petalfall::import_modpack`]，不导入了就 [`PreparedModpack::discard`]。
     pub async fn prepare_modpack(
@@ -413,6 +573,7 @@ impl Petalfall {
         selection: &ImportSelection,
         events: Option<&EventSink>,
     ) -> Result<PreparedModpack> {
+        let announcer = PhaseAnnouncer::new(events, import_prelude_plan(source));
         let (pack_path, cache_dir) = match source {
             ModpackSource::File { path } => (path.clone(), None),
             ModpackSource::Platform {
@@ -420,23 +581,37 @@ impl Petalfall {
                 project_id,
                 version_id,
             } => {
+                // 用认领到的手动下载副本时这一步也照报：表是读包之前排的，这一步瞬间就过去。
+                announcer.enter(InstallPhase::ModpackDownload);
                 self.download_platform_pack(*platform, project_id, version_id, events)
                     .await?
             }
         };
+        announcer.enter(InstallPhase::ModpackRead);
         match self
             .read_prepared(source, name, selection, &pack_path, events)
             .await
         {
-            Ok((name, archive, remote)) => Ok(PreparedModpack {
-                source: source.clone(),
-                name,
-                pack_path,
-                archive,
-                remote: remote.downloads,
-                claimed: remote.claimed,
-                cache_dir,
-            }),
+            Ok((name, archive, remote)) => {
+                let phases = announcer.revise(import_plan(
+                    source,
+                    archive.manifest.loader.as_ref().map(|loader| loader.kind),
+                    remote.places_files(),
+                    !archive.overrides.is_empty(),
+                    self.config().new_instance_template,
+                ));
+                Ok(PreparedModpack {
+                    source: source.clone(),
+                    name,
+                    pack_path,
+                    archive,
+                    remote: remote.downloads,
+                    claimed: remote.claimed,
+                    cache_dir,
+                    phases,
+                    dir_created: InstanceDirCreated::default(),
+                })
+            }
             Err(err) => {
                 remove_pack_cache(cache_dir.as_deref()).await;
                 Err(err)
@@ -445,9 +620,13 @@ impl Petalfall {
     }
 
     /// 导入的第二步：建实例目录、写下带 `task_id` 的未完成标记，装游戏与加载器、下载远程文件、
-    /// 解出覆盖文件、写整合包信息。任何一步失败都删掉这个实例目录；任务被强行放弃（future 被丢弃）
-    /// 或这里删不掉时，由调用方经 [`Petalfall::discard_modpack_import`] 按实例名再清一次。平台整合包的
-    /// 下载缓存不论成败都删掉。
+    /// 解出覆盖文件、写整合包信息。写下标记之后任何一步失败都删掉这个实例目录；目录建成了、标记却没写下，
+    /// 任务被强行放弃（future 被丢弃），或这里删不掉时，目录还留着，由调用方经
+    /// [`Petalfall::discard_modpack_import`] 再清一次。平台整合包的下载缓存不论成败都删掉。步骤接着准备一步
+    /// 报到的地方往下报。
+    ///
+    /// 实例目录由这一步原子地建出来，名下已经有目录就报重名、什么都不动；建成时置位准备结果带的
+    /// [`InstanceDirCreated`]，调用方凭它判断名下的目录是不是这次建的。
     ///
     /// 动手之前先以「使用」方式核对当前游戏目录的数据格式记号：目录被更新的落樱用过、记号读不懂时报错，不下载、
     /// 不建实例目录。游戏目录原本不在时，建好 `versions/` 就补写记号，之后才建实例目录、落任何数据。
@@ -465,7 +644,10 @@ impl Petalfall {
             remote,
             claimed,
             cache_dir,
+            phases,
+            dir_created,
         } = prepared;
+        let announcer = PhaseAnnouncer::resume(events, phases);
         let outcome = self
             .import_into_new_dir(
                 &archive,
@@ -476,7 +658,9 @@ impl Petalfall {
                     downloads: remote,
                     claimed,
                 },
+                &dir_created,
                 task_id,
+                &announcer,
                 events,
             )
             .await;
@@ -484,30 +668,48 @@ impl Petalfall {
         outcome
     }
 
-    /// 删掉一次没成的导入留下的实例目录 `versions/<name>`，返回目录原先是否存在。
+    /// 删掉一次没成的导入留下的实例目录 `versions/<name>`，结果分三种，见 [`DiscardedImport`]。
     ///
-    /// 调用方从定下实例名起就占住这个名字，并在占住之后经 [`Petalfall::ensure_modpack_name_free`] 确认过
-    /// 名字仍然空闲：这期间名下出现的目录只可能是这次导入建的，所以不看未完成标记——标记可能还没
-    /// 来得及写下，也可能读不出来，按标记找会漏掉这两种半成品。
+    /// 目录是不是这次导入建的只认 `created`（[`PreparedModpack::dir_created`]）：没置位就立刻返回
+    /// [`DiscardedImport::NotCreated`]，游戏目录不核对、名字不校验、盘上什么都不看。调用方占住了名字、查过重也
+    /// 不够，见 [`InstanceDirCreated`]。导入自己已经把目录删掉的，同样立刻返回
+    /// [`DiscardedImport::AlreadyGone`]、不看盘：从它删掉到这里之间，名下再出现的目录不是这次的，而占住名字的
+    /// 守卫按名字的字面比，挡不住名字的另一种写法。不看未完成标记：标记可能还没来得及写下，也可能读不出来，
+    /// 按标记找会漏掉这两种半成品。
     ///
     /// 只处理文件，配置里对这个名字的引用不在这里清：导入跑在门面快照上，这里改了配置也到不了门面。半成品目录在的
-    /// 时候侧栏固定的校验认这个名字，配置里也可能本来就留着同名的旧固定，所以返回 `Ok`（不论目录原先在不在）之后，
-    /// 调用方要趁还占着这个名字，在门面上经 [`Petalfall::forget_moved_instance`] 按导入所在的游戏目录清掉（导入途中
-    /// 当前目录可能已经切走），否则之后再建或再导入同名实例时它一出现就是已固定。返回错误时半成品还在、仍列在实例库里，
-    /// 引用不清。
+    /// 时候侧栏固定的校验认这个名字，配置里也可能本来就留着同名的旧固定，所以返回 [`DiscardedImport::Removed`]
+    /// 或 [`DiscardedImport::AlreadyGone`] 之后，调用方要趁还占着这个名字，在门面上经
+    /// [`Petalfall::forget_moved_instance`] 按导入所在的游戏目录清掉（导入途中当前目录可能已经切走），否则之后
+    /// 再建或再导入同名实例时它一出现就是已固定。返回 [`DiscardedImport::NotCreated`] 时名下的目录与这些引用都是
+    /// 别人的，不清；返回错误时半成品还在、仍列在实例库里，引用也不清。
     ///
-    /// 动手之前先以「使用」方式核对当前游戏目录的数据格式记号：目录被更新的落樱用过、记号读不懂时报错，什么都不删。
-    pub async fn discard_modpack_import(&self, name: &str) -> Result<bool> {
+    /// 记号停在「建了」时，动手之前先以「使用」方式核对当前游戏目录的数据格式记号：目录被更新的落樱用过、
+    /// 记号读不懂时报错，什么都不删。
+    pub async fn discard_modpack_import(
+        &self,
+        name: &str,
+        created: &InstanceDirCreated,
+    ) -> Result<DiscardedImport> {
+        // 放在最前面：没置位时连报错都不该有，调用方拿到错误会去改写名下那个目录的未完成标记。
+        if !created.get() {
+            return Ok(DiscardedImport::NotCreated);
+        }
+        if created.removed_by_import() {
+            return Ok(DiscardedImport::AlreadyGone);
+        }
         self.guard_game_dir(GuardMode::Use).await?;
         let dir = self.instance_dir(name)?;
         match tokio::fs::metadata(&dir).await {
             Ok(meta) if meta.is_dir() => {}
-            Ok(_) => return Ok(false),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Ok(_) => return Ok(DiscardedImport::AlreadyGone),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(DiscardedImport::AlreadyGone);
+            }
             Err(source) => return Err(petalfall_base::Error::Io { path: dir, source }.into()),
         }
         remove_instance_dir(&dir).await?;
-        Ok(true)
+        Ok(DiscardedImport::Removed)
     }
 
     /// 半成品删不掉时（文件被占用）把它的未完成标记落成这次导入的结局：否则标记一直停在进行中，
@@ -560,6 +762,8 @@ impl Petalfall {
             return Err(name_error(&name, NameViolation::Duplicate));
         }
         self.ensure_modpack_name_free(&name).await?;
+        ensure_pack_spares_instance_files(&self.layout(), &name, &archive)?;
+        self.ensure_natural_versions_usable(manifest).await?;
         let version_dir = self.game_dir().join(VERSIONS_DIR).join(&name);
 
         emit(
@@ -578,6 +782,59 @@ impl Petalfall {
         Ok((name, archive, remote))
     }
 
+    /// 整合包要用的原版与加载器装在各自的自然版本目录里（[`natural_versions`]）。那个名字下已经有一个别的版本时
+    /// 不能导入：安装会把它的版本 JSON 换成原版或那个加载器的。玩家给一个装了加载器的实例起了游戏版本号当名字
+    /// （别的启动器里这是常见的默认名），导入一个同游戏版本的整合包，那个实例的加载器就没了、Mod 不再加载。
+    ///
+    /// 只在认得出它是别的东西时才拦（[`occupied_by`]）。不拦的还有两种：目录不在、缺版本 JSON 或 JSON 读不懂
+    /// 的，那里没有认得出的版本可丢，安装会补上；启动器自己落下、玩家没拿来当实例用的依赖版本目录。后一种在
+    /// 加载器的位置上，导入出的实例各有一份版本 JSON 的副本，重装它不影响它们（1.20.1 上 Forge 与 NeoForge 的
+    /// 版本号撞上时，两个整合包就共用这样一个目录名）；可要是有别的版本直接继承着它、要玩家先处理（别的启动器
+    /// 建的叠加版本，或移动实例时带过来、上面还挂着实例的基底），换掉它就换了那个版本的底，照样拦；继承它的
+    /// 只有启动器自己落下、没人用的依赖版本目录时不算（见 `blocking_dependents`）。在原版的位置上，导入出的
+    /// 实例本来就直接继承它，重装等于把它还原成这些实例要的那个原版，不看有没有人继承。
+    ///
+    /// 查两遍。准备阶段一遍：这时还没占名字、没建目录，平台整合包虽然已经下载，游戏与加载器都还没装，早一步
+    /// 报出来。落盘一步建实例目录之前再一遍：准备阶段查过之后还要解析、探测远程文件，调用方再去占名字，这期间
+    /// 别的命令可能把一个实例改名或移到这个名字下；到了落盘，调用方已经占住这几个名字，改名、新建、删除这些
+    /// 命令进不来。
+    async fn ensure_natural_versions_usable(&self, manifest: &PackManifest) -> Result<()> {
+        let wanted = std::iter::once(None).chain(manifest.loader.as_ref().map(Some));
+        for (id, loader) in natural_versions(manifest).iter().zip(wanted) {
+            let Some(found) = discover_version(self.game_dir(), id).await? else {
+                continue;
+            };
+            let Some(found) = occupied_by(&found, loader) else {
+                continue;
+            };
+            let unclaimed = crate::instances::is_unclaimed_base_version(self.game_dir(), id).await;
+            if unclaimed && loader.is_none() {
+                continue;
+            }
+            // 拒收的报文要点出继承着它的版本：有人继承时改名会被拒，「改个名字」的出路走不通。
+            let inherited_by =
+                crate::instances::base_version_dependents(self.game_dir(), id).await?;
+            if unclaimed && inherited_by.is_empty() {
+                continue;
+            }
+            return Err(CoreError::BaseVersionOccupied {
+                id: id.clone(),
+                wanted: match loader {
+                    None => format!("原版 {}", manifest.minecraft),
+                    Some(loader) => format!(
+                        "加载器 {} {}",
+                        detected_kind(loader.kind).as_str(),
+                        strip_minecraft_prefix(&loader.version, &manifest.minecraft)
+                    ),
+                },
+                found,
+                inherited_by,
+                claimed: !unclaimed,
+            });
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn import_into_new_dir(
         &self,
@@ -586,7 +843,9 @@ impl Petalfall {
         source: &ModpackSource,
         name: String,
         remote: RemotePlan,
+        created: &InstanceDirCreated,
         task_id: &str,
+        announcer: &PhaseAnnouncer,
         events: Option<&EventSink>,
     ) -> Result<ModpackInstallOutcome> {
         let checked = self.guard_game_dir(GuardMode::Use).await?;
@@ -602,8 +861,10 @@ impl Petalfall {
         if checked == GameDirCheck::Absent {
             self.guard_game_dir(GuardMode::Use).await?;
         }
+        self.ensure_natural_versions_usable(&archive.manifest)
+            .await?;
         let version_dir = versions.join(&name);
-        create_instance_dir(&version_dir, &name).await?;
+        create_instance_dir(&version_dir, &name, created)?;
         // 名字下还留着的记录属于在启动器之外被删掉的同名旧实例，与新建实例同一处理：放在目录建成之后，
         // 撞名时那份记录是现有实例的；清不掉不拦导入，改动已记下待补，在这个实例的第一局记下之前一定先补上。
         if let Err(err) = self.forget_play_records(&name).await {
@@ -618,6 +879,7 @@ impl Petalfall {
                 &name,
                 &version_dir,
                 remote,
+                announcer,
                 events,
             )
             .await;
@@ -628,8 +890,12 @@ impl Petalfall {
                 modpack,
             }),
             Err(err) => {
-                if let Err(cleanup) = remove_instance_dir(&version_dir).await {
-                    tracing::error!(dir = %version_dir.display(), error = %cleanup, "导入失败后未能删除半成品实例");
+                match remove_instance_dir(&version_dir).await {
+                    // 删成了就当场记下，与上一行之间没有让出点：调用方凭它知道不必、也不该再按名字删一次。
+                    Ok(()) => created.set_removed_by_import(),
+                    Err(cleanup) => {
+                        tracing::error!(dir = %version_dir.display(), error = %cleanup, "导入失败后未能删除半成品实例");
+                    }
                 }
                 Err(err)
             }
@@ -645,6 +911,7 @@ impl Petalfall {
         name: &str,
         version_dir: &Path,
         remote: RemotePlan,
+        announcer: &PhaseAnnouncer,
         events: Option<&EventSink>,
     ) -> Result<InstanceModpack> {
         let manifest = &archive.manifest;
@@ -665,12 +932,14 @@ impl Petalfall {
             .filter(is_new)
             .collect();
         self.record_base_versions(&landing).await?;
+        let report_phase = |phase| announcer.enter(phase);
         let installed = self
-            .install(
+            .install_reporting(
                 &manifest.minecraft,
                 loader.map(|l| loader_choice(l.kind)),
                 loader_version,
                 events,
+                Some(&report_phase),
             )
             .await;
         // 成败都核对一遍：装失败时后面的目录没落下；早期 Forge 的 legacy 安装器不一定按算出的 id 落目录。
@@ -718,6 +987,9 @@ impl Petalfall {
                 source,
             })?;
 
+        if remote.places_files() {
+            announcer.enter(InstallPhase::ModpackFiles);
+        }
         if !remote.claimed.is_empty() {
             emit(
                 events,
@@ -738,6 +1010,7 @@ impl Petalfall {
 
         let override_files = archive.overrides.len();
         if override_files > 0 {
+            announcer.enter(InstallPhase::ModpackOverrides);
             emit(
                 events,
                 CoreEvent::stage(format!("解出 {override_files} 个覆盖文件")),
@@ -753,14 +1026,40 @@ impl Petalfall {
             .await??;
         }
 
+        // 包里写着游戏默认语言的那一行不算作者的选择：去掉之后，启动前的补全才会按系统语言来（见
+        // game_lang）。放在套默认设置之前：模板里的语言是玩家自己存下的，不在此列。
+        if self.config().follow_system_game_language {
+            let changed = crate::game_lang::drop_pack_default_language(version_dir).await?;
+            if !changed.is_empty() {
+                tracing::info!(name, files = ?changed, "已去掉整合包自带的默认语言行");
+            }
+        }
+        // 空的 options.txt（本来就空，或上一步去掉默认语言行后变空）不是谁的设置，留着却会挡住模组的默认
+        // 设置与下面的套默认设置，还让游戏把首次无障碍引导标成走过。不看语言开关。
+        if crate::game_lang::remove_blank_options_file(version_dir).await? {
+            tracing::info!(name, "整合包带来的 options.txt 是空的，已删掉");
+        }
+
         // 覆盖文件之后才补：包里自带的 options.txt 是作者调好的，按只补缺的规则原样留着，缺的服务器列表
         // 之类由默认设置补上。导入的实例一律隔离，套不套只看配置这一道闸。失败与其他步骤一样让导入失败。
+        // 报不报这一步只看准备时排定的表、不看配置：准备与落盘是两次调用，调用方可以在两次之间改配置或换一个门面，
+        // 再读一遍配置会报出表外的步骤。表里有而配置已关时照报这一步，套默认设置自己按配置跳过。
+        if announcer.plans(InstallPhase::Template) {
+            announcer.enter(InstallPhase::Template);
+        }
         let template = self.apply_template(name).await?;
-        if let crate::template::TemplateOutcome::Applied { copied, .. } = &template
-            && !copied.is_empty()
+        // 留给模组的也要说：模板的文件一个都没补进来时，不说玩家就看不出默认设置为什么没生效。
+        if let crate::template::TemplateOutcome::Applied {
+            copied,
+            left_to_mods,
+            ..
+        } = &template
+            && (!copied.is_empty() || !left_to_mods.is_empty())
         {
             emit(events, CoreEvent::stage(template_stage(&template)));
         }
+        // 报乱了步骤就在写下整合包信息、清掉未完成标记之前失败，与别的失败一样删掉半成品。
+        announcer.check()?;
 
         let (platform, project_id, version_id) = match source {
             ModpackSource::Platform {
@@ -853,8 +1152,9 @@ impl Petalfall {
 
     /// 不区分大小写地检查 `versions/` 下有没有同名目录；有就报与准备阶段相同的重名错误。
     ///
-    /// 准备阶段已经查过一次；调用方占住实例名之后要再查一次：两次之间别的命令可能抢先建了同名实例，
-    /// 而只有占住之后仍然空闲，名下的目录才能认定是这次导入建的（见 [`Petalfall::discard_modpack_import`]）。
+    /// 准备阶段已经查过一次；调用方占住实例名之后再查一次，两次之间别的命令可能抢先建了同名实例，早一步
+    /// 报重名。查过了也只说明目录列表里此刻没有这个名字：别名认不出来，之后才冒出来的目录也挡不住。名下的目录
+    /// 是不是这次导入建的不看这里，只认 [`InstanceDirCreated`]。
     pub async fn ensure_modpack_name_free(&self, name: &str) -> Result<()> {
         let versions = self.game_dir().join(VERSIONS_DIR);
         let mut entries = match tokio::fs::read_dir(&versions).await {
@@ -890,8 +1190,9 @@ impl Petalfall {
     /// 目录每次导入一个、名字带随机后缀：同一个版本同时导入两次时，先结束的一路删目录不能动另一路手里的包。
     /// 代价是下载失败后分片没有下一次来续传，当场连目录删掉。
     ///
-    /// CurseForge 包本体也可能不允许启动器直接下载：这时报的受限清单里只有这个包，用户从网页下载、认领进
-    /// 暂存位后，重新安装直接读暂存副本，不再向 CDN 要，也没有要删的临时目录（暂存副本留给下次用）。
+    /// CurseForge 包本体也可能不允许启动器直接下载。设置 `download_restricted_curseforge_files` 打开、拼出的
+    /// 地址能下时照常下载到缓存目录；拿不到能下的地址时报的受限清单里只有这个包，用户从网页下载、认领进
+    /// 暂存位后，重新安装仍拿不到地址就读暂存副本，没有要删的临时目录（暂存副本留给下次用）。
     async fn download_platform_pack(
         &self,
         platform: Platform,
@@ -945,8 +1246,8 @@ impl Petalfall {
         Ok((dest, Some(dir)))
     }
 
-    /// 把清单里的远程文件变成下载任务（落点都在实例目录下）；CurseForge 的受限文件认领到了就从暂存位复制，
-    /// 落点在 `covered`（见 [`override_landings`]）里的不用管。
+    /// 把清单里的远程文件变成下载任务（落点都在实例目录下）；CurseForge 的受限文件拿不到能下的地址时，
+    /// 认领到了就从暂存位复制，落点在 `covered`（见 [`override_landings`]）里的不用管。
     async fn remote_downloads(
         &self,
         remote: &RemoteFiles,
@@ -997,9 +1298,15 @@ impl Petalfall {
         }
     }
 
-    /// CurseForge 清单里的文件 id 换成下载任务：落点按 [`CurseForgeIndex::locate`]，没给下载地址的再问
-    /// download-url 端点，任务都挂上 CDN 下载凭据。作者禁止第三方分发的文件，落点被覆盖层盖住的跳过，暂存位
-    /// 里有校验通过的副本就改为复制；还有没认领到的就汇总成一个错误，只列这些。
+    /// CurseForge 清单里的文件 id 换成下载任务：落点按 [`CurseForgeIndex::locate`]，地址先用文件对象自带的，
+    /// 没给的再问 download-url 端点，这两种任务挂上 CDN 下载凭据。设置 `download_restricted_curseforge_files`
+    /// 打开时，端点也不给、落点又没被覆盖层盖住的再按文件编号与文件名拼出 CDN 地址、探测能下就用（见
+    /// [`curseforge_fallback_url`]），这种任务不挂凭据：作者没把文件开放给第三方分发，不以落樱的 key 去取。
+    ///
+    /// 都拿不到地址的是作者禁止第三方分发的文件：落点被覆盖层盖住的跳过，暂存位里有校验通过的副本就改为复制；
+    /// 还有没认领到的就汇总成一个错误，只列这些。落点被盖住的文件不拼地址、不探测：它导入后反正会被包里自带
+    /// 的那份盖掉，为它探测只会多依赖一次 CDN，探测出错还会让整个导入失败；端点给了地址的被盖住文件照旧下载
+    /// （随后被盖掉）。认领副本排在拼地址之后，所以设置开着时能下的受限文件不再用认领过的副本。
     async fn curseforge_downloads(
         &self,
         client: &CurseForgeClient,
@@ -1009,21 +1316,34 @@ impl Petalfall {
     ) -> Result<RemotePlan> {
         let index = CurseForgeIndex::fetch(client, refs).await?;
         let credential = self.curseforge_credential(client)?;
+        let derive_restricted = self.config().download_restricted_curseforge_files;
         let mut plan = RemotePlan::default();
         let mut blocked = Vec::new();
+        // 逐个串行地要地址就够了：没给地址的只有作者禁止第三方分发的那几个文件，每个多一次端点请求、
+        // 设置开着时再多一次 HEAD，并发省不下多少时间。
         for reference in refs {
             let (file, sub) = index.locate(reference)?;
             let dest = version_dir.join(sub).join(&file.file_name);
             let task = match file.to_download_task(&dest) {
-                Some(task) => task,
+                Some(task) => task.with_credential(credential.clone()),
                 None => {
-                    match curseforge_download_url(client, reference.project_id, reference.file_id)
-                        .await?
+                    let landing_covered =
+                        covered.contains(&join_landing(sub, &file.file_name).to_lowercase());
+                    match curseforge_fallback_url(
+                        client,
+                        reference.project_id,
+                        reference.file_id,
+                        &file.file_name,
+                        derive_restricted && !landing_covered,
+                    )
+                    .await?
                     {
-                        Some(url) => task_for_file_url(url, &dest, file),
+                        Some(url) => {
+                            url.into_task(|url| task_for_file_url(url, &dest, file), &credential)
+                        }
                         None => {
                             let item = index.blocked(reference, file, sub)?;
-                            if covered.contains(&item.destination.to_lowercase()) {
+                            if landing_covered {
                                 continue;
                             }
                             match self.claimed_copy(&item).await? {
@@ -1036,7 +1356,7 @@ impl Petalfall {
                 }
             };
             plan.downloads.push(RemoteDownload {
-                task: task.with_credential(credential.clone()),
+                task,
                 fallbacks: Vec::new(),
             });
         }
@@ -1047,7 +1367,9 @@ impl Petalfall {
     }
 
     /// 远程文件的落点与总字节数。Modrinth 清单自带；CurseForge 要多问两个批量接口，没配 API key 时
-    /// 与导入一样报 key 缺失（该源被禁用），没有远程文件时不问。`probe` 决定要不要逐个探出受限文件。
+    /// 与导入一样报 key 缺失（该源被禁用），没有远程文件时不问。`probe` 决定要不要逐个探出受限文件；探的时候
+    /// 按设置 `download_restricted_curseforge_files` 决定要不要再拼 CDN 地址探测，与导入同一口径（落点被
+    /// 覆盖层盖住的文件除外，见 [`curseforge_remote_facts`]）。
     pub(crate) async fn remote_facts(
         &self,
         remote: &RemoteFiles,
@@ -1072,7 +1394,13 @@ impl Petalfall {
                 bytes: Some(0),
             }),
             RemoteFiles::CurseForge(refs) => {
-                curseforge_remote_facts(&self.curseforge_client()?, refs, probe).await
+                curseforge_remote_facts(
+                    &self.curseforge_client()?,
+                    refs,
+                    probe,
+                    self.config().download_restricted_curseforge_files,
+                )
+                .await
             }
         }
     }
@@ -1125,9 +1453,9 @@ fn on_cdn(scope: &CredentialScope, url: &str) -> bool {
 }
 
 /// Modrinth 清单文件要用的 CDN 凭据。别的启动器导出的 .mrpack 会把 CurseForge 上的 Mod 写成 forgecdn 地址，
-/// 这类地址与平台下载一样不带 key 就回 401；清单里没有这类地址时不去要 key，没配 key 也照常导入。
+/// 这类地址与平台给出的地址一样，下载时带 key；清单里没有这类地址时不去要 key，没配 key 也照常导入。
 ///
-/// 没配 key 时，每个文件都还有别的地址可换就只记日志（CDN 那个地址回 401 后换下一个）；有文件只能从 CDN
+/// 没配 key 时，每个文件都还有别的地址可换就只记日志（CDN 那个地址下不成时换下一个）；有文件只能从 CDN
 /// 下载就在这里报错，不先装几百 MB 游戏再告诉用户装不完。key 配了但不合法是用户要改的错，不在此列。
 fn modrinth_cdn_credential(
     files: &[ModrinthFile],
@@ -1201,7 +1529,7 @@ impl CurseForgeIndex {
                     project_id: reference.project_id.to_string(),
                     version_id: reference.file_id.to_string(),
                 })?;
-        if !is_safe_file_name(&file.file_name) {
+        if !is_safe_platform_file_name(&file.file_name) {
             return Err(CoreError::UnsafeFileName {
                 platform: Platform::CurseForge.display_name(),
                 file_name: file.file_name.clone(),
@@ -1286,21 +1614,41 @@ pub(crate) struct RemoteEntry {
 }
 
 /// CurseForge 清单只有工程与文件 id：落点与大小经 [`CurseForgeIndex`] 向批量接口要。`probe` 为
-/// [`BlockedProbe::Probe`] 时，没给下载地址的文件再逐个问 download-url 端点，判定与导入相同。
+/// [`BlockedProbe::Probe`] 时，没给下载地址的文件再经 [`curseforge_fallback_url`] 逐个判定，与导入同一口径：
+/// 先问 download-url 端点，`derive_restricted`（配置里的 `download_restricted_curseforge_files`）为真时端点
+/// 也不给的再拼 CDN 地址探测，能下的不算受限，探测出错照常报错。这里不知道覆盖层，落点被盖住的受限文件
+/// 照样要问、设置开着时照样探测，由调用方再筛掉；导入那边不为被盖住的文件探测（见
+/// `Petalfall::curseforge_downloads`）。[`BlockedProbe::Skip`] 时一个都不问，`derive_restricted` 不起作用。
 pub(crate) async fn curseforge_remote_facts(
     client: &CurseForgeClient,
     refs: &[CurseForgeFileRef],
     probe: BlockedProbe,
+    derive_restricted: bool,
 ) -> Result<RemoteFacts> {
     let index = CurseForgeIndex::fetch(client, refs).await?;
     let mut entries = Vec::with_capacity(refs.len());
     let mut bytes = Some(0u64);
+    // 逐个串行地问就够了：要问的只有作者禁止第三方分发的那几个文件，每个多一次端点请求、设置开着时
+    // 再多一次 HEAD，并发省不下多少时间。
     for reference in refs {
         let (file, sub) = index.locate(reference)?;
         let blocked = match probe {
-            BlockedProbe::Probe if file.download_url.is_none() => {
-                match curseforge_download_url(client, reference.project_id, reference.file_id)
-                    .await?
+            // 空白地址算没给：这条规则要与 `CurseForgeFile::to_download_task` 保持一致，导入按它决定要不要
+            // 问端点，两边口径一岔开，预览说能下的文件导入时就会报受限。
+            BlockedProbe::Probe
+                if file
+                    .download_url
+                    .as_deref()
+                    .is_none_or(|url| url.trim().is_empty()) =>
+            {
+                match curseforge_fallback_url(
+                    client,
+                    reference.project_id,
+                    reference.file_id,
+                    &file.file_name,
+                    derive_restricted,
+                )
+                .await?
                 {
                     Some(_) => None,
                     None => Some(index.blocked(reference, file, sub)?),
@@ -1330,6 +1678,66 @@ fn override_landings(archive: &PackArchive) -> HashSet<String> {
         .iter()
         .map(|entry| entry.path.as_str().to_lowercase())
         .collect()
+}
+
+/// 整合包的落点不许撞上实例自己的版本文件：实例目录里与实例同名的版本 JSON、主 jar 与 natives 目录。
+///
+/// 导入先写版本 JSON，再下清单文件、解覆盖文件，落在同一个名字上的那份会把它盖掉，实例从此按包里那份 JSON
+/// 启动。主 jar 与 natives 目录这次导入不写，名下的位置却归日后的补全与改装用，一并不让占。撞上就整包拒收，
+/// 不悄悄跳过那一个文件：包里放了它，说明作者以为它会生效。实例名是导入时才定的，换一个名字同一个包就能装。
+///
+/// 只看落点的第一段，路径校验（[`SafeRelativePath`]）已经挡掉了 `..`、短文件名与结尾的点和空格这些别名写法。
+/// CurseForge 清单里的文件落在按类型定的子目录里，到不了实例目录这一层，不用查。
+///
+/// 比较不分大小写，而且逐个字符先转大写再转小写，不用整串的 `to_lowercase`：文件系统折叠大小写不看上下文，
+/// 整串转小写却会把词尾的「Σ」写成「ς」，实例名里有以「Σ」收尾的词、后面跟着空格或连字符时（natives 目录
+/// 就是名字后面接连字符），包里写成「σ」的同一个文件就比不上了。各个卷的折叠表不一样（格式化时写下的，文件
+/// 系统之间也不同），所以往宽里折：多认了只是让人换个实例名，少认了丢的是版本 JSON。「ς」与「Σ」、「ſ」与
+/// 「s」这类有的卷认、有的卷不认的一律当成同名；「ß」与「ss」这类没有哪个卷认的也跟着多认了。
+fn ensure_pack_spares_instance_files(
+    layout: &GameLayout,
+    name: &str,
+    archive: &PackArchive,
+) -> Result<()> {
+    let key = |path: PathBuf| -> String {
+        let path = path.to_string_lossy();
+        path.chars()
+            .flat_map(char::to_uppercase)
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let version_dir = layout.version_dir(name);
+    let owned = [
+        layout.version_json(name),
+        layout.version_jar(name),
+        layout.natives_dir(name),
+    ]
+    .map(key);
+    let lands_on_owned =
+        |path: &SafeRelativePath| owned.contains(&key(version_dir.join(path.top_level())));
+    let remote = match &archive.manifest.remote {
+        RemoteFiles::Modrinth(files) => files.as_slice(),
+        RemoteFiles::CurseForge(_) => &[],
+    };
+    let collision = remote
+        .iter()
+        .find(|file| lands_on_owned(&file.path))
+        .map(|file| file.path.as_str())
+        .or_else(|| {
+            archive
+                .overrides
+                .iter()
+                .find(|entry| lands_on_owned(&entry.path))
+                .map(|entry| entry.entry_name.as_str())
+        });
+    match collision {
+        Some(path) => Err(petalfall_modpack::Error::InstanceFileCollision {
+            path: path.to_owned(),
+            instance: name.to_owned(),
+        }
+        .into()),
+        None => Ok(()),
+    }
 }
 
 fn file_name_of(path: &str) -> String {
@@ -1440,6 +1848,57 @@ fn loader_choice(kind: PackLoaderKind) -> LoaderChoice {
     }
 }
 
+/// 整合包清单里的加载器种类，对应到版本 JSON 上探测出的种类。
+fn detected_kind(kind: PackLoaderKind) -> LoaderKind {
+    match kind {
+        PackLoaderKind::Fabric => LoaderKind::Fabric,
+        PackLoaderKind::Quilt => LoaderKind::Quilt,
+        PackLoaderKind::Forge => LoaderKind::Forge,
+        PackLoaderKind::NeoForge => LoaderKind::NeoForge,
+    }
+}
+
+/// 盘上这个版本若认得出不是整合包要装在这个名字下的东西，说出它是什么（接在「它」后面的短语）；是同一个东西、
+/// 或认不出它是别的东西时为 `None`。`loader` 为 `None` 表示这个名字下要装的是原版。
+///
+/// 原版的位置上，装着任何加载器、或继承着别的版本的都不是原版。加载器的位置上，探得到的加载器不是这一种、或
+/// 除了它还装着别的（比如 OptiFine）才算；一个加载器都探不出来的版本 JSON 说不清是什么，照常重装。
+fn occupied_by(found: &DiscoveredVersion, loader: Option<&PackLoader>) -> Option<String> {
+    let kinds: Vec<LoaderKind> = found.loaders.iter().map(|loader| loader.kind).collect();
+    let names = |kinds: &[LoaderKind]| {
+        let names: Vec<&str> = kinds.iter().map(|kind| kind.as_str()).collect();
+        names.join("、")
+    };
+    match loader {
+        None if !kinds.is_empty() => Some(format!("装着 {}", names(&kinds))),
+        None => found
+            .json
+            .inherits_from
+            .as_deref()
+            .map(str::trim)
+            .filter(|parent| !parent.is_empty())
+            .map(|parent| format!("继承自 {parent}")),
+        Some(loader) => {
+            let wanted = detected_kind(loader.kind);
+            let others: Vec<LoaderKind> = kinds
+                .iter()
+                .copied()
+                .filter(|kind| *kind != wanted)
+                .collect();
+            match others.len() {
+                0 => None,
+                // 要的那种也在：只说「装着 A、B」读起来像它已经是这个加载器了，把多出来的点出来。
+                extra if extra < kinds.len() => Some(format!(
+                    "除了 {} 还装着 {}",
+                    wanted.as_str(),
+                    names(&others)
+                )),
+                _ => Some(format!("装着 {}", names(&kinds))),
+            }
+        }
+    }
+}
+
 /// 有的导出工具把 Forge 版本写成 `1.20.1-47.2.0`，安装器地址要的是不带 MC 前缀的部分。
 fn strip_minecraft_prefix<'a>(version: &'a str, minecraft: &str) -> &'a str {
     version
@@ -1448,10 +1907,17 @@ fn strip_minecraft_prefix<'a>(version: &'a str, minecraft: &str) -> &'a str {
         .unwrap_or(version)
 }
 
-/// 原子地建实例目录（`versions/` 由调用方先建好）：同名目录已存在（含并发导入抢先建好）即报重名。
-async fn create_instance_dir(version_dir: &Path, name: &str) -> Result<()> {
-    match tokio::fs::create_dir(version_dir).await {
-        Ok(()) => Ok(()),
+/// 原子地建实例目录（`versions/` 由调用方先建好）：同名目录已存在（含并发导入抢先建好，含名字是另一个目录
+/// 的别名）即报重名。建成才置位 `created`。
+///
+/// 同步建：建目录与置位之间不能有让出点。导入的 future 随时可能被丢弃，异步建的话目录也许已经建出来、记号却
+/// 没来得及置位，半成品就没人清了。只是一次建目录的系统调用，不值得为它挪到阻塞线程上。
+fn create_instance_dir(version_dir: &Path, name: &str, created: &InstanceDirCreated) -> Result<()> {
+    match std::fs::create_dir(version_dir) {
+        Ok(()) => {
+            created.set();
+            Ok(())
+        }
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
             Err(name_error(name, NameViolation::Duplicate))
         }
@@ -1541,8 +2007,8 @@ mod tests {
             .await;
     }
 
-    /// 别的启动器导出的 .mrpack 会把 CurseForge 上的 Mod 写成 forgecdn 地址，读包时放行。这些任务要带上
-    /// 与 CurseForge 包同一份下载凭据，否则 CDN 回 401、整个导入失败；只有 Modrinth 地址的任务不带。
+    /// 别的启动器导出的 .mrpack 会把 CurseForge 上的 Mod 写成 forgecdn 地址，读包时放行。这些任务与平台
+    /// 给出的 CurseForge 地址一样，挂上同一份下载凭据；只有 Modrinth 地址的任务不带。
     #[tokio::test]
     async fn forgecdn_files_in_a_modrinth_pack_carry_the_download_credential() {
         const EDGE: &str = "https://edge.forgecdn.net/files/3040/523/jei.jar";
@@ -1831,6 +2297,7 @@ mod tests {
     }
 
     /// 包里自带的 options.txt 压过默认设置，包里没有的服务器列表由默认设置补上；配置里关掉时一个都不补。
+    /// 包里写着游戏默认语言的那一行在套默认设置之前就去掉了，文件还在，所以默认设置的 options.txt 照样不进来。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn imported_instance_gets_missing_files_from_the_template() {
         let server = MockServer::start().await;
@@ -1840,7 +2307,7 @@ mod tests {
         write_pack(
             &pack,
             &index(serde_json::json!({"minecraft": "test"})),
-            &[("overrides/options.txt", b"lang:en_us")],
+            &[("overrides/options.txt", b"guiScale:3\nlang:en_us\n")],
         );
         let petalfall = petalfall(tmp.path(), &server);
         let servers: Vec<u8> = (0..fastrand::usize(1..2048))
@@ -1866,7 +2333,7 @@ mod tests {
         let dir = outcome.version_dir;
         assert_eq!(
             std::fs::read(dir.join("options.txt")).unwrap(),
-            b"lang:en_us"
+            b"guiScale:3\n"
         );
         assert_eq!(std::fs::read(dir.join("servers.dat")).unwrap(), servers);
         let mut stages = Vec::new();
@@ -1905,9 +2372,519 @@ mod tests {
         let dir = outcome.version_dir;
         assert_eq!(
             std::fs::read(dir.join("options.txt")).unwrap(),
-            b"lang:en_us"
+            b"guiScale:3\n"
         );
         assert!(!dir.join("servers.dat").exists());
+    }
+
+    /// 整合包里写着游戏默认语言的那一行在导入时去掉：游戏自己的 options.txt 与两个模组的默认设置一起看，其余
+    /// 字节不动；写着别的语言的是作者有意选的，原样留着。关掉「游戏语言跟随系统语言」时三份文件都与包里的
+    /// 逐字节相同。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn imported_pack_loses_its_default_language_lines() {
+        const OPTIONS: &[u8] = b"version:3955\nlang:en_us\nfov:0.5\n";
+        const DEFAULT_OPTIONS: &[u8] =
+            b"version:3955\r\nfov:0.8\r\nlang:en_us\r\nonboardAccessibility:false\r\n";
+        const YOSBR: &[u8] = b"lang:ja_jp\nfov:0.6\n";
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = tmp.path().join("测试包.mrpack");
+        write_pack(
+            &pack,
+            &index(serde_json::json!({"minecraft": "test"})),
+            &[
+                ("overrides/options.txt", OPTIONS),
+                (
+                    "overrides/config/defaultoptions/options.txt",
+                    DEFAULT_OPTIONS,
+                ),
+                ("overrides/config/yosbr/options.txt", YOSBR),
+            ],
+        );
+        let read = |dir: &Path, relative: &str| std::fs::read(dir.join(relative)).unwrap();
+
+        let outcome = petalfall(tmp.path(), &server)
+            .install_modpack(
+                &ModpackSource::File { path: pack.clone() },
+                Some("跟随系统"),
+                &ImportSelection::default(),
+                "task-l",
+                None,
+            )
+            .await
+            .unwrap();
+        let dir = outcome.version_dir;
+        assert_eq!(read(&dir, "options.txt"), b"version:3955\nfov:0.5\n");
+        assert_eq!(
+            read(&dir, "config/defaultoptions/options.txt"),
+            b"version:3955\r\nfov:0.8\r\nonboardAccessibility:false\r\n"
+        );
+        assert_eq!(read(&dir, "config/yosbr/options.txt"), YOSBR);
+
+        let mut off = Petalfall::for_test(
+            PetalfallConfig {
+                follow_system_game_language: false,
+                ..PetalfallConfig::default()
+            },
+            tmp.path().join("data-off"),
+            tmp.path().join("mc-off"),
+        )
+        .with_manifest_url(format!("{}/manifest.json", server.uri()));
+        off.set_isolation_policy(IsolationPolicy::Disabled);
+        let outcome = off
+            .install_modpack(
+                &ModpackSource::File { path: pack },
+                Some("不跟随"),
+                &ImportSelection::default(),
+                "task-m",
+                None,
+            )
+            .await
+            .unwrap();
+        let dir = outcome.version_dir;
+        assert_eq!(read(&dir, "options.txt"), OPTIONS);
+        assert_eq!(
+            read(&dir, "config/defaultoptions/options.txt"),
+            DEFAULT_OPTIONS
+        );
+        assert_eq!(read(&dir, "config/yosbr/options.txt"), YOSBR);
+    }
+
+    /// 整合包带着 Default Options 的默认设置时，默认设置（模板）里的 options.txt 不补进实例：补了，模组就不再铺
+    /// 作者的那份。包里没有的服务器列表照常由模板补上，进度里写明 options.txt 留给了模组。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn template_leaves_the_options_file_to_the_mod_defaults_of_the_pack() {
+        const DEFAULT_OPTIONS: &[u8] = b"version:3955\nfov:0.8\nlang:zh_cn\n";
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = tmp.path().join("测试包.mrpack");
+        write_pack(
+            &pack,
+            &index(serde_json::json!({"minecraft": "test"})),
+            &[(
+                "overrides/config/defaultoptions/options.txt",
+                DEFAULT_OPTIONS,
+            )],
+        );
+        let petalfall = petalfall(tmp.path(), &server);
+        let template = petalfall.template_dir();
+        std::fs::create_dir_all(&template).unwrap();
+        std::fs::write(template.join("options.txt"), b"fov:90").unwrap();
+        std::fs::write(template.join("servers.dat"), b"mine").unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let outcome = petalfall
+            .install_modpack(
+                &ModpackSource::File { path: pack },
+                Some("带模组默认设置"),
+                &ImportSelection::default(),
+                "task-d",
+                Some(&tx),
+            )
+            .await
+            .unwrap();
+        drop(tx);
+
+        let dir = outcome.version_dir;
+        assert!(!dir.join("options.txt").exists());
+        assert_eq!(
+            std::fs::read(dir.join("config/defaultoptions/options.txt")).unwrap(),
+            DEFAULT_OPTIONS
+        );
+        assert_eq!(std::fs::read(dir.join("servers.dat")).unwrap(), b"mine");
+        let mut stages = Vec::new();
+        while let Some(event) = rx.recv().await {
+            if let CoreEvent::Stage(stage) = event {
+                stages.push(stage);
+            }
+        }
+        assert!(
+            stages
+                .iter()
+                .any(|s| s
+                    == "沿用默认设置：补上 servers.dat（options.txt 留给整合包里模组的默认设置）"),
+            "{stages:?}"
+        );
+    }
+
+    /// 模板里只有 options.txt、又整份留给了模组时，一个文件都没补进来。这时进度里照样要说，不然玩家看不出
+    /// 默认设置为什么没生效。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn template_left_entirely_to_the_mods_is_still_announced() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = tmp.path().join("测试包.mrpack");
+        write_pack(
+            &pack,
+            &index(serde_json::json!({"minecraft": "test"})),
+            &[("overrides/config/yosbr/options.txt", b"fov:0.8\n")],
+        );
+        let petalfall = petalfall(tmp.path(), &server);
+        let template = petalfall.template_dir();
+        std::fs::create_dir_all(&template).unwrap();
+        std::fs::write(template.join("options.txt"), b"fov:90").unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let outcome = petalfall
+            .install_modpack(
+                &ModpackSource::File { path: pack },
+                Some("只留给模组"),
+                &ImportSelection::default(),
+                "task-e",
+                Some(&tx),
+            )
+            .await
+            .unwrap();
+        drop(tx);
+
+        assert!(!outcome.version_dir.join("options.txt").exists());
+        let mut stages = Vec::new();
+        while let Some(event) = rx.recv().await {
+            if let CoreEvent::Stage(stage) = event {
+                stages.push(stage);
+            }
+        }
+        assert!(
+            stages
+                .iter()
+                .any(|s| s == "沿用默认设置：options.txt 留给整合包里模组的默认设置"),
+            "{stages:?}"
+        );
+    }
+
+    /// 整合包带着 YOSBR 自动建的那份空 options.txt 时，它不是作者的设置：模板的 options.txt 照常补进实例，
+    /// 空文件原样留着。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn blank_mod_defaults_in_the_pack_do_not_hold_the_template_back() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = tmp.path().join("测试包.mrpack");
+        write_pack(
+            &pack,
+            &index(serde_json::json!({"minecraft": "test"})),
+            &[("overrides/config/yosbr/options.txt", b"")],
+        );
+        let petalfall = petalfall(tmp.path(), &server);
+        let template = petalfall.template_dir();
+        std::fs::create_dir_all(&template).unwrap();
+        std::fs::write(template.join("options.txt"), b"fov:90").unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let outcome = petalfall
+            .install_modpack(
+                &ModpackSource::File { path: pack },
+                Some("带空占位"),
+                &ImportSelection::default(),
+                "task-f",
+                Some(&tx),
+            )
+            .await
+            .unwrap();
+        drop(tx);
+
+        let dir = outcome.version_dir;
+        assert_eq!(std::fs::read(dir.join("options.txt")).unwrap(), b"fov:90");
+        assert_eq!(
+            std::fs::read(dir.join("config/yosbr/options.txt")).unwrap(),
+            b""
+        );
+        let mut stages = Vec::new();
+        while let Some(event) = rx.recv().await {
+            if let CoreEvent::Stage(stage) = event {
+                stages.push(stage);
+            }
+        }
+        assert!(
+            stages.iter().any(|s| s == "沿用默认设置：补上 options.txt"),
+            "{stages:?}"
+        );
+    }
+
+    /// 模板的文件实例里都已经有、一个没补也没有留给模组的时不发这条进度：包里自带的设置原样留着本来就是
+    /// 常态，不用每次导入都说一遍。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn template_with_nothing_to_add_is_not_announced() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = tmp.path().join("测试包.mrpack");
+        write_pack(
+            &pack,
+            &index(serde_json::json!({"minecraft": "test"})),
+            &[("overrides/options.txt", b"fov:0.8\n")],
+        );
+        let petalfall = petalfall(tmp.path(), &server);
+        let template = petalfall.template_dir();
+        std::fs::create_dir_all(&template).unwrap();
+        std::fs::write(template.join("options.txt"), b"fov:90").unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let outcome = petalfall
+            .install_modpack(
+                &ModpackSource::File { path: pack },
+                Some("自带设置"),
+                &ImportSelection::default(),
+                "task-h",
+                Some(&tx),
+            )
+            .await
+            .unwrap();
+        drop(tx);
+
+        assert_eq!(
+            std::fs::read(outcome.version_dir.join("options.txt")).unwrap(),
+            b"fov:0.8\n"
+        );
+        let mut stages = Vec::new();
+        while let Some(event) = rx.recv().await {
+            if let CoreEvent::Stage(stage) = event {
+                stages.push(stage);
+            }
+        }
+        assert!(
+            !stages.iter().any(|s| s.contains("沿用默认设置")),
+            "{stages:?}"
+        );
+    }
+
+    /// 整合包自带的 options.txt 里只有一行游戏默认语言：去掉后这份文件整个删掉，不留一个空文件冒充包里自带的
+    /// 设置，模板的 options.txt 照常补进实例；没有模板时实例里就没有 options.txt，留给启动前的补全去建。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_options_file_holding_only_the_default_language_does_not_hold_the_template_back() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = tmp.path().join("测试包.mrpack");
+        write_pack(
+            &pack,
+            &index(serde_json::json!({"minecraft": "test"})),
+            &[("overrides/options.txt", b"lang:en_us\n")],
+        );
+        let petalfall = petalfall(tmp.path(), &server);
+
+        let bare = petalfall
+            .install_modpack(
+                &ModpackSource::File { path: pack.clone() },
+                Some("没有模板"),
+                &ImportSelection::default(),
+                "task-i",
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(!bare.version_dir.join("options.txt").exists());
+
+        let template = petalfall.template_dir();
+        std::fs::create_dir_all(&template).unwrap();
+        std::fs::write(template.join("options.txt"), b"fov:90").unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let outcome = petalfall
+            .install_modpack(
+                &ModpackSource::File { path: pack },
+                Some("有模板"),
+                &ImportSelection::default(),
+                "task-j",
+                Some(&tx),
+            )
+            .await
+            .unwrap();
+        drop(tx);
+
+        assert_eq!(
+            std::fs::read(outcome.version_dir.join("options.txt")).unwrap(),
+            b"fov:90"
+        );
+        let mut stages = Vec::new();
+        while let Some(event) = rx.recv().await {
+            if let CoreEvent::Stage(stage) = event {
+                stages.push(stage);
+            }
+        }
+        assert!(
+            stages.iter().any(|s| s == "沿用默认设置：补上 options.txt"),
+            "{stages:?}"
+        );
+    }
+
+    /// 整合包自带的 options.txt 本来就是空的也一样删掉，与语言开关无关：关掉「游戏语言跟随系统语言」时
+    /// 模板照样补得进来；写着默认语言的那份这时不去行，原样留着。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_blank_options_file_in_the_pack_is_removed_whatever_the_language_switch() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let blank_pack = tmp.path().join("空设置.mrpack");
+        write_pack(
+            &blank_pack,
+            &index(serde_json::json!({"minecraft": "test"})),
+            &[("overrides/options.txt", b"\r\n \r\n")],
+        );
+        let english_pack = tmp.path().join("英文设置.mrpack");
+        write_pack(
+            &english_pack,
+            &index(serde_json::json!({"minecraft": "test"})),
+            &[("overrides/options.txt", b"lang:en_us\n")],
+        );
+        let mut off = Petalfall::for_test(
+            PetalfallConfig {
+                follow_system_game_language: false,
+                ..PetalfallConfig::default()
+            },
+            tmp.path().join("data"),
+            tmp.path().join("mc"),
+        )
+        .with_manifest_url(format!("{}/manifest.json", server.uri()));
+        off.set_isolation_policy(IsolationPolicy::Disabled);
+        let template = off.template_dir();
+        std::fs::create_dir_all(&template).unwrap();
+        std::fs::write(template.join("options.txt"), b"fov:90").unwrap();
+
+        let blank = off
+            .install_modpack(
+                &ModpackSource::File { path: blank_pack },
+                Some("空设置"),
+                &ImportSelection::default(),
+                "task-k",
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(blank.version_dir.join("options.txt")).unwrap(),
+            b"fov:90"
+        );
+
+        let english = off
+            .install_modpack(
+                &ModpackSource::File { path: english_pack },
+                Some("英文设置"),
+                &ImportSelection::default(),
+                "task-l",
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(english.version_dir.join("options.txt")).unwrap(),
+            b"lang:en_us\n"
+        );
+    }
+
+    /// 编辑器存成 UTF-8 时会在开头带上 BOM：整合包自带的 options.txt 只有它（或它加空白）时同样是空的，导入时
+    /// 删掉；BOM 后面有内容的原样留着。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_options_file_holding_only_a_bom_is_removed_on_import() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall(tmp.path(), &server);
+        let cases: [(&str, &[u8], bool); 3] = [
+            ("BOM", b"\xef\xbb\xbf", false),
+            ("BOM-blank", b"\xef\xbb\xbf\r\n \r\n", false),
+            ("BOM-fov", b"\xef\xbb\xbffov:0.8\n", true),
+        ];
+        for (name, pack_options, kept) in cases {
+            let pack = tmp.path().join(format!("{name}.mrpack"));
+            write_pack(
+                &pack,
+                &index(serde_json::json!({"minecraft": "test"})),
+                &[("overrides/options.txt", pack_options)],
+            );
+
+            let outcome = petalfall
+                .install_modpack(
+                    &ModpackSource::File { path: pack },
+                    Some(name),
+                    &ImportSelection::default(),
+                    &format!("task-{name}"),
+                    None,
+                )
+                .await
+                .unwrap();
+
+            let written = match std::fs::read(outcome.version_dir.join("options.txt")) {
+                Ok(bytes) => Some(bytes),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+                Err(err) => panic!("读 {name} 的 options.txt 失败：{err}"),
+            };
+            assert_eq!(written.as_deref(), kept.then_some(pack_options), "{name}");
+        }
+    }
+
+    /// 整合包的模组默认设置里只有一行游戏默认语言：那一行在套模板之前就去掉了，剩下的空文件不挡模板。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mod_defaults_emptied_of_the_default_language_do_not_hold_the_template_back() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = tmp.path().join("测试包.mrpack");
+        write_pack(
+            &pack,
+            &index(serde_json::json!({"minecraft": "test"})),
+            &[("overrides/config/yosbr/options.txt", b"lang:en_us\n")],
+        );
+        let petalfall = petalfall(tmp.path(), &server);
+        let template = petalfall.template_dir();
+        std::fs::create_dir_all(&template).unwrap();
+        std::fs::write(template.join("options.txt"), b"fov:90").unwrap();
+
+        let outcome = petalfall
+            .install_modpack(
+                &ModpackSource::File { path: pack },
+                Some("只有默认语言"),
+                &ImportSelection::default(),
+                "task-g",
+                None,
+            )
+            .await
+            .unwrap();
+
+        let dir = outcome.version_dir;
+        assert_eq!(std::fs::read(dir.join("options.txt")).unwrap(), b"fov:90");
+        assert_eq!(
+            std::fs::read(dir.join("config/yosbr/options.txt")).unwrap(),
+            b""
+        );
+    }
+
+    /// 去掉默认语言行只针对整合包带来的文件：默认设置里的 options.txt 是玩家自己存下的，补进实例时连同里面的
+    /// 语言原样进来。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn language_in_the_template_survives_the_import() {
+        const TEMPLATE: &[u8] = b"lang:en_us\nfov:0.9\n";
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = tmp.path().join("测试包.mrpack");
+        write_pack(
+            &pack,
+            &index(serde_json::json!({"minecraft": "test"})),
+            &[("overrides/config/a.txt", b"config-a")],
+        );
+        let petalfall = petalfall(tmp.path(), &server);
+        let template = petalfall.template_dir();
+        std::fs::create_dir_all(&template).unwrap();
+        std::fs::write(template.join("options.txt"), TEMPLATE).unwrap();
+
+        let outcome = petalfall
+            .install_modpack(
+                &ModpackSource::File { path: pack },
+                Some("带模板"),
+                &ImportSelection::default(),
+                "task-n",
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            std::fs::read(outcome.version_dir.join("options.txt")).unwrap(),
+            TEMPLATE
+        );
     }
 
     /// 同名旧实例在启动器之外被删掉后，名字下的游玩记录还留着；导入同名整合包得到的是一个没玩过的新实例。
@@ -2128,6 +3105,16 @@ mod tests {
             .await
     }
 
+    /// `versions/` 下现有的目录名，按名字排好。
+    fn listed_dirs(petalfall: &Petalfall) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(petalfall.game_dir().join("versions"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
     async fn listed_ids(petalfall: &Petalfall) -> Vec<String> {
         let list = petalfall.list_instances().await.unwrap();
         list.into_iter().map(|instance| instance.id).collect()
@@ -2206,6 +3193,404 @@ mod tests {
         );
         std::fs::remove_dir_all(&outcome.version_dir).unwrap();
         assert_eq!(listed_ids(&petalfall).await, [NATURAL_FABRIC, "test"]);
+    }
+
+    /// 一个装着 Fabric 的版本 JSON，id 由调用方定：玩家给装了加载器的实例起的名字。
+    fn fabric_instance_json(id: &str) -> String {
+        format!(
+            r#"{{"id":"{id}","type":"release","mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient",
+                "libraries":[{{"name":"net.fabricmc:fabric-loader:0.14.0"}}]}}"#
+        )
+    }
+
+    /// 玩家有一个装了 Fabric 的实例，名字正好是游戏版本号（别的启动器里这是常见的默认名）。整合包要把原版装进
+    /// 这个名字的目录，照装会把那个实例的版本 JSON 换成原版，它的加载器就没了。导入在准备阶段就拒收，说明是哪个
+    /// 版本、它是什么、该怎么办；那个实例的版本 JSON 一个字节不变，新实例的目录也不建。继承着别的版本的同名目录
+    /// 同样不是原版，同样拒收。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_pack_whose_game_version_names_a_modded_instance_is_refused() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall(tmp.path(), &server);
+        let pack = tmp.path().join("pack.mrpack");
+        write_pack(&pack, &index(serde_json::json!({"minecraft": "test"})), &[]);
+        let versions = petalfall.game_dir().join("versions");
+        let theirs = versions.join("test").join("test.json");
+
+        for (json, found) in [
+            (fabric_instance_json("test"), "装着 Fabric"),
+            (
+                r#"{"id":"test","inheritsFrom":"1.20.1","mainClass":"net.minecraft.client.main.Main"}"#
+                    .to_owned(),
+                "继承自 1.20.1",
+            ),
+        ] {
+            write_game_version(&petalfall, "test", &json);
+
+            let err = import_as(&petalfall, pack.clone(), "周末包")
+                .await
+                .unwrap_err();
+
+            assert!(
+                matches!(&err, CoreError::BaseVersionOccupied { id, .. } if id == "test"),
+                "{err:?}"
+            );
+            assert_eq!(
+                err.to_string(),
+                format!(
+                    "游戏目录里已有一个叫「test」的版本，它{found}，不是这个整合包要用的原版 test。导入会把它的版本文件换掉，先给它改个名字再导入"
+                )
+            );
+            assert_eq!(std::fs::read_to_string(&theirs).unwrap(), json);
+            assert!(!versions.join("周末包").exists());
+        }
+
+        // 那个装着 Fabric 的实例还被别的版本直接继承着：改名要求没人继承它，照着「改个名字」做不下去。报文点出
+        // 是谁继承着它，出路写全：先把它们移走或删掉，再给它改名。
+        let json = fabric_instance_json("test");
+        write_game_version(&petalfall, "test", &json);
+        let stacked = ["叠加一", "叠加二"];
+        for id in stacked {
+            write_game_version(
+                &petalfall,
+                id,
+                &format!(r#"{{"id":"{id}","inheritsFrom":"test","mainClass":"M"}}"#),
+            );
+        }
+        // 落樱以前导入同版本的整合包时落下的加载器版本也继承着它：记在依赖版本记录里、没人玩过、也没人继承。
+        // 实例库不列它，玩家处理不了它，报文不点它的名，它也不拦后面的改名。
+        const DROPPED: &str = "fabric-loader-0.15.0-test";
+        write_game_version(
+            &petalfall,
+            DROPPED,
+            &format!(
+                r#"{{"id":"{DROPPED}","inheritsFrom":"test","mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient",
+                    "libraries":[{{"name":"net.fabricmc:fabric-loader:0.15.0"}}]}}"#
+            ),
+        );
+        // 还没记进记录时它就是一个普通的继承者，照样点名。
+        let err = import_as(&petalfall, pack.clone(), "周末包")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, CoreError::BaseVersionOccupied { inherited_by, .. }
+                if inherited_by == &[DROPPED, "叠加一", "叠加二"]),
+            "{err:?}"
+        );
+        petalfall
+            .record_base_versions(&[DROPPED.to_owned()])
+            .await
+            .unwrap();
+        let err = import_as(&petalfall, pack.clone(), "周末包")
+            .await
+            .unwrap_err();
+        let CoreError::BaseVersionOccupied {
+            id,
+            inherited_by,
+            claimed,
+            ..
+        } = &err
+        else {
+            panic!("{err:?}");
+        };
+        assert_eq!(id, "test");
+        assert_eq!(inherited_by, &stacked);
+        assert!(*claimed);
+        assert_eq!(
+            err.to_string(),
+            "游戏目录里已有一个叫「test」的版本，它装着 Fabric，不是这个整合包要用的原版 test。它被「叠加一」、「叠加二」继承着，导入会把它的版本文件换掉；要导入这个整合包，得先把继承它的版本移走或删掉，再给它改个名字"
+        );
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), json);
+        assert!(!versions.join("周末包").exists());
+        // 照报文做第一步：用启动器的删除把继承它的版本删掉。
+        for id in stacked {
+            let disposer = crate::instances::tests::RecordingDisposer::default();
+            assert!(petalfall.delete_instance_files(id, disposer).await.unwrap());
+        }
+        // 只做完第一步再导入还是拒收，这回说的是改名：所以上面那句把两步一起说了。
+        let err = import_as(&petalfall, pack.clone(), "周末包")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "游戏目录里已有一个叫「test」的版本，它装着 Fabric，不是这个整合包要用的原版 test。导入会把它的版本文件换掉，先给它改个名字再导入"
+        );
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), json);
+        assert!(!versions.join("周末包").exists());
+        // 第二步：给它改名。两步做完导入就成，原版装回这个名字下，改了名的那个还装着 Fabric。
+        petalfall
+            .rename_instance_files("test", "改了名的")
+            .await
+            .unwrap();
+        import_as(&petalfall, pack.clone(), "照做之后")
+            .await
+            .unwrap();
+        let restored = std::fs::read_to_string(&theirs).unwrap();
+        assert!(!restored.contains("fabric-loader"), "{restored}");
+        assert!(versions.join("照做之后").is_dir());
+        let renamed = std::fs::read_to_string(versions.join("改了名的").join("改了名的.json"));
+        assert!(renamed.unwrap().contains("fabric-loader:0.14.0"));
+
+        // 同一个目录要是落樱自己落下的（记在依赖版本记录里、没人在里面玩过），装着什么都照常还原成原版；
+        // 原版的位置上实例本来就直接继承它，有人继承也不拦。
+        write_game_version(&petalfall, "test", &fabric_instance_json("test"));
+        write_game_version(
+            &petalfall,
+            "继承原版的",
+            r#"{"id":"继承原版的","inheritsFrom":"test","mainClass":"M"}"#,
+        );
+        petalfall
+            .record_base_versions(&["test".to_owned()])
+            .await
+            .unwrap();
+        import_as(&petalfall, pack, "周末包").await.unwrap();
+        let restored = std::fs::read_to_string(&theirs).unwrap();
+        assert!(!restored.contains("fabric-loader"), "{restored}");
+        assert!(versions.join("周末包").is_dir());
+    }
+
+    /// 继承着被占的版本的有一长串时，报文只点前三个、写明总数；正好三个时全点出来，不写总数。目录是玩家的，
+    /// 出路说到改名为止；是启动器落下的，说到把继承它的版本移走或删掉为止。
+    #[test]
+    fn a_long_list_of_versions_inheriting_an_occupied_base_is_cut_to_three_and_counted() {
+        let message = |inherited_by: &[&str], claimed: bool| {
+            CoreError::BaseVersionOccupied {
+                id: "1.20.1".to_owned(),
+                wanted: "原版 1.20.1".to_owned(),
+                found: "装着 Forge".to_owned(),
+                inherited_by: inherited_by.iter().map(|id| (*id).to_owned()).collect(),
+                claimed,
+            }
+            .to_string()
+        };
+        let head =
+            "游戏目录里已有一个叫「1.20.1」的版本，它装着 Forge，不是这个整合包要用的原版 1.20.1。";
+        let tail =
+            "继承着，导入会把它的版本文件换掉；要导入这个整合包，得先把继承它的版本移走或删掉";
+        let rename = "，再给它改个名字";
+
+        assert_eq!(
+            message(&["甲", "乙", "丙"], true),
+            format!("{head}它被「甲」、「乙」、「丙」{tail}{rename}")
+        );
+        assert_eq!(
+            message(&["甲", "乙", "丙", "丁"], true),
+            format!("{head}它被「甲」、「乙」、「丙」等 4 个版本{tail}{rename}")
+        );
+        let many: Vec<String> = (1..=12).map(|n| format!("叠加{n}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert_eq!(
+            message(&many, true),
+            format!("{head}它被「叠加1」、「叠加2」、「叠加3」等 12 个版本{tail}{rename}")
+        );
+        assert_eq!(
+            message(&["甲", "乙", "丙", "丁"], false),
+            format!("{head}它被「甲」、「乙」、「丙」等 4 个版本{tail}")
+        );
+        assert_eq!(
+            message(&[], true),
+            format!("{head}导入会把它的版本文件换掉，先给它改个名字再导入")
+        );
+    }
+
+    /// 加载器的位置同理：整合包要的加载器版本目录名下认得出是别的东西时拒收，装着另一种加载器、或除了要的那种
+    /// 还多装了别的都算。一个加载器都探不出来的版本 JSON 说不清是什么，照常重装。那个目录要是落樱自己上次导入时
+    /// 落下的、玩家没拿它当实例用，装着什么都照常重装：导入出的实例各有一份版本 JSON 的副本，换掉它不影响它们。
+    /// 有别的版本直接继承着它的、玩家在里面玩过的，照样拒收。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_loader_version_directory_holding_something_else_is_refused_unless_the_launcher_put_it_there()
+     {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        mount_fabric(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = fabric_pack(tmp.path());
+        let petalfall = petalfall(tmp.path(), &server);
+        let theirs = petalfall
+            .game_dir()
+            .join("versions")
+            .join(NATURAL_FABRIC)
+            .join(format!("{NATURAL_FABRIC}.json"));
+        let main_class = || -> String {
+            let landed: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&theirs).unwrap()).unwrap();
+            landed["mainClass"].as_str().unwrap().to_owned()
+        };
+        const KNOT: &str = "net.fabricmc.loader.impl.launch.knot.KnotClient";
+        let quilt = format!(
+            r#"{{"id":"{NATURAL_FABRIC}","inheritsFrom":"test","mainClass":"org.quiltmc.loader.impl.launch.knot.KnotClient",
+                "libraries":[{{"name":"org.quiltmc:quilt-loader:0.26.0"}}]}}"#
+        );
+        let fabric_with_optifine = format!(
+            r#"{{"id":"{NATURAL_FABRIC}","inheritsFrom":"test","mainClass":"{KNOT}",
+                "libraries":[{{"name":"net.fabricmc:fabric-loader:0.15.0"}},{{"name":"optifine:OptiFine:1.20.1_HD_U_I6"}}]}}"#
+        );
+
+        for (json, found) in [
+            (&quilt, "装着 Quilt"),
+            (&fabric_with_optifine, "除了 Fabric 还装着 OptiFine"),
+        ] {
+            write_game_version(&petalfall, NATURAL_FABRIC, json);
+            let err = import_as(&petalfall, pack.clone(), "周末包")
+                .await
+                .unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                format!(
+                    "游戏目录里已有一个叫「{NATURAL_FABRIC}」的版本，它{found}，不是这个整合包要用的加载器 Fabric 0.15.0。导入会把它的版本文件换掉，先给它改个名字再导入"
+                )
+            );
+            assert_eq!(&std::fs::read_to_string(&theirs).unwrap(), json);
+            // 拒收在装任何东西之前：原版没落下，实例目录也没建。
+            assert_eq!(listed_dirs(&petalfall), [NATURAL_FABRIC]);
+        }
+
+        write_game_version(
+            &petalfall,
+            NATURAL_FABRIC,
+            &format!(r#"{{"id":"{NATURAL_FABRIC}","inheritsFrom":"test","mainClass":"M"}}"#),
+        );
+        import_as(&petalfall, pack.clone(), "认不出的照装")
+            .await
+            .unwrap();
+        assert_eq!(main_class(), KNOT);
+
+        write_game_version(&petalfall, NATURAL_FABRIC, &quilt);
+        petalfall
+            .record_base_versions(&[NATURAL_FABRIC.to_owned()])
+            .await
+            .unwrap();
+        import_as(&petalfall, pack.clone(), "落樱落下的照装")
+            .await
+            .unwrap();
+        assert_eq!(main_class(), KNOT);
+
+        // 记录里有它、没人在里面玩过，却有别的版本直接继承它（别的启动器建的叠加版本，或移动实例时连基底一起
+        // 带过来的）：换掉它就换了那个版本的底，照样拒收。落樱自己导入的实例拿的是副本，不继承它。
+        write_game_version(&petalfall, NATURAL_FABRIC, &quilt);
+        write_game_version(
+            &petalfall,
+            "叠在上面的",
+            &format!(r#"{{"id":"叠在上面的","inheritsFrom":"{NATURAL_FABRIC}","mainClass":"M"}}"#),
+        );
+        let err = import_as(&petalfall, pack.clone(), "有人继承的不动")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, CoreError::BaseVersionOccupied { id, found, inherited_by, claimed, .. }
+                if id == NATURAL_FABRIC && found == "装着 Quilt" && inherited_by == &["叠在上面的"] && !claimed),
+            "{err:?}"
+        );
+        // 它是落樱落下的，不列在实例库里，玩家改不了它的名：出路只说到把继承它的版本移走或删掉。
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "游戏目录里已有一个叫「{NATURAL_FABRIC}」的版本，它装着 Quilt，不是这个整合包要用的加载器 Fabric 0.15.0。它被「叠在上面的」继承着，导入会把它的版本文件换掉；要导入这个整合包，得先把继承它的版本移走或删掉"
+            )
+        );
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), quilt);
+        // 照报文做完再导入就成：没人继承了，落樱落下的照常重装。
+        let stacked = petalfall.game_dir().join("versions").join("叠在上面的");
+        std::fs::remove_dir_all(&stacked).unwrap();
+        import_as(&petalfall, pack.clone(), "继承者走了照装")
+            .await
+            .unwrap();
+        assert_eq!(main_class(), KNOT);
+
+        // 继承它的只有启动器自己落下、没人用的依赖版本目录：不算有人继承，照常重装。
+        write_game_version(&petalfall, NATURAL_FABRIC, &quilt);
+        write_game_version(
+            &petalfall,
+            "落下没人用的",
+            &format!(
+                r#"{{"id":"落下没人用的","inheritsFrom":"{NATURAL_FABRIC}","mainClass":"M"}}"#
+            ),
+        );
+        petalfall
+            .record_base_versions(&["落下没人用的".to_owned()])
+            .await
+            .unwrap();
+        import_as(&petalfall, pack.clone(), "没人用的不拦")
+            .await
+            .unwrap();
+        assert_eq!(main_class(), KNOT);
+
+        // 记录里有它，可玩家拿它当实例玩过（里面有存档）：按玩家的算，照样拒收。
+        write_game_version(&petalfall, NATURAL_FABRIC, &quilt);
+        let save = theirs.parent().unwrap().join("saves").join("世界");
+        std::fs::create_dir_all(&save).unwrap();
+        std::fs::write(save.join("level.dat"), b"level").unwrap();
+        let err = import_as(&petalfall, pack.clone(), "玩过的不动")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, CoreError::BaseVersionOccupied { id, found, inherited_by, claimed, .. }
+                if id == NATURAL_FABRIC && found == "装着 Quilt" && inherited_by.is_empty() && *claimed),
+            "{err:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), quilt);
+
+        // 玩家的目录又被别的版本继承着：要两步，报文一起说。
+        write_game_version(
+            &petalfall,
+            "叠在上面的",
+            &format!(r#"{{"id":"叠在上面的","inheritsFrom":"{NATURAL_FABRIC}","mainClass":"M"}}"#),
+        );
+        let err = import_as(&petalfall, pack, "玩过又被继承的不动")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "游戏目录里已有一个叫「{NATURAL_FABRIC}」的版本，它装着 Quilt，不是这个整合包要用的加载器 Fabric 0.15.0。它被「叠在上面的」继承着，导入会把它的版本文件换掉；要导入这个整合包，得先把继承它的版本移走或删掉，再给它改个名字"
+            )
+        );
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), quilt);
+    }
+
+    /// 准备阶段查过之后、落盘之前，自然版本目录下冒出了一个别的版本（准备还要解析远程文件，这期间别的命令把
+    /// 一个装着加载器的实例改名或移到了这个名字下）：落盘一步建实例目录之前再查一遍，照样拒收，那个版本的
+    /// JSON 一个字节不变，实例目录不建，建目录的记号不置位。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_base_version_taken_between_preparing_and_importing_is_still_refused() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall(tmp.path(), &server);
+        let pack = tmp.path().join("pack.mrpack");
+        write_pack(&pack, &index(serde_json::json!({"minecraft": "test"})), &[]);
+        let versions = petalfall.game_dir().join("versions");
+
+        let prepared = petalfall
+            .prepare_modpack(
+                &ModpackSource::File { path: pack },
+                Some("周末包"),
+                &ImportSelection::default(),
+                None,
+            )
+            .await
+            .unwrap();
+        let created = prepared.dir_created();
+        let json = fabric_instance_json("test");
+        write_game_version(&petalfall, "test", &json);
+
+        let err = petalfall
+            .import_modpack(prepared, "task-late", None)
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&err, CoreError::BaseVersionOccupied { id, found, .. }
+                if id == "test" && found == "装着 Fabric"),
+            "{err:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(versions.join("test").join("test.json")).unwrap(),
+            json
+        );
+        assert!(!versions.join("周末包").exists());
+        assert!(!created.get());
     }
 
     /// 一个整合包落下基底后，下一个用同样基底的整合包看到的是「目录原本就在」：记录不因此变，基底照样不列出。
@@ -2747,6 +4132,282 @@ mod tests {
         ));
     }
 
+    const PLANTED_JSON: &[u8] = br#"{"id":"planted","mainClass":"planted.Main"}"#;
+
+    /// 清单里一个落在 `file_path` 上的远程文件，内容是 [`PLANTED_JSON`]。
+    fn planted_remote(file_path: &str, optional: bool) -> serde_json::Value {
+        let mut entry = serde_json::json!({
+            "path": file_path, "hashes": { "sha1": sha1_hex(PLANTED_JSON) },
+            "downloads": ["https://cdn.modrinth.com/data/x/planted.bin"],
+            "fileSize": PLANTED_JSON.len()
+        });
+        if optional {
+            entry["env"] = serde_json::json!({"client": "optional", "server": "optional"});
+        }
+        entry
+    }
+
+    /// 包里与实例同名的版本 JSON、主 jar、natives 目录不许落进实例：导入先写版本 JSON、后下清单文件并解覆盖
+    /// 文件，放行的话实例从此按包里那份 JSON 启动。覆盖文件（两层都算）与清单文件都查，名字不分大小写；撞上时
+    /// 报出撞上的那一条与实例名，游戏目录里什么都不建。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pack_files_landing_on_the_instances_own_version_files_are_refused() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall(tmp.path(), &server);
+
+        let overrides = [
+            "overrides/weekend.JSON",
+            "overrides/Weekend.jar",
+            "overrides/WEEKEND-natives/lwjgl.dll",
+            "client-overrides/Weekend.json",
+        ];
+        let remotes = ["Weekend.json", "weekend.JAR", "weekend-natives/planted.dll"];
+        let cases = overrides
+            .iter()
+            .map(|entry| (*entry, None))
+            .chain(remotes.iter().map(|file| (*file, Some(*file))));
+        for (reported, remote) in cases {
+            let mut manifest = index(serde_json::json!({"minecraft": "test"}));
+            let entries: Vec<(&str, &[u8])> = match remote {
+                Some(file) => {
+                    manifest["files"] = serde_json::json!([planted_remote(file, false)]);
+                    vec![("overrides/config/keep.txt", b"keep".as_slice())]
+                }
+                None => vec![(reported, PLANTED_JSON)],
+            };
+            let pack = tmp.path().join("planted.mrpack");
+            write_pack(&pack, &manifest, &entries);
+
+            let err = import_as(&petalfall, pack, "Weekend").await.unwrap_err();
+
+            assert!(
+                matches!(
+                    &err,
+                    CoreError::Modpack(petalfall_modpack::Error::InstanceFileCollision { path, instance })
+                        if path == reported && instance == "Weekend"
+                ),
+                "{reported}: {err:?}"
+            );
+            assert_eq!(
+                err.to_string(),
+                format!(
+                    "整合包里的 {reported} 落在实例「Weekend」自己的版本文件（版本 JSON、主 jar 或 natives 目录）上，换一个实例名再导入"
+                )
+            );
+            assert!(
+                !petalfall.game_dir().exists(),
+                "{reported}: 拒收发生在动游戏目录之前"
+            );
+        }
+    }
+
+    /// 名字撞没撞上不能比文件系统认得少：它折叠大小写不看上下文，「Σ」与「σ」是同一个名字。整串转小写却会把
+    /// 词尾的「Σ」写成「ς」，与包里写的「σ」对不上；这样的落点在磁盘上仍是实例自己的那个文件，一样拒收。「ς」
+    /// 与「Σ」、长 s 与「s」是不是同一个名字各个卷不一样，往宽里算，也拒收；字母不同的名字照常导入。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pack_files_matching_the_version_files_up_to_case_folding_are_refused() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall(tmp.path(), &server);
+
+        for (name, entry) in [
+            ("ΑΣ 1", "overrides/Ασ 1.json"),
+            ("ΚΟΣΜΟΣ", "overrides/ΚΟΣΜΟσ-natives/lwjgl.dll"),
+            ("ΑΣ 1", "overrides/Ας 1.json"),
+            ("Masse", "overrides/Maſſe.jar"),
+        ] {
+            let pack = tmp.path().join("sigma.mrpack");
+            write_pack(
+                &pack,
+                &index(serde_json::json!({"minecraft": "test"})),
+                &[(entry, PLANTED_JSON)],
+            );
+
+            let err = import_as(&petalfall, pack, name).await.unwrap_err();
+
+            assert!(
+                matches!(
+                    &err,
+                    CoreError::Modpack(petalfall_modpack::Error::InstanceFileCollision { path, instance })
+                        if path == entry && instance == name
+                ),
+                "{entry}: {err:?}"
+            );
+            assert!(
+                !petalfall.game_dir().exists(),
+                "{entry}: 拒收发生在动游戏目录之前"
+            );
+        }
+
+        let pack = tmp.path().join("other-letter.mrpack");
+        write_pack(
+            &pack,
+            &index(serde_json::json!({"minecraft": "test"})),
+            &[("overrides/ΑΤ 1.json", PLANTED_JSON)],
+        );
+        let outcome = import_as(&petalfall, pack, "ΑΣ 1").await.unwrap();
+        assert_eq!(
+            std::fs::read(outcome.version_dir.join("ΑΤ 1.json")).unwrap(),
+            PLANTED_JSON
+        );
+        let own: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(outcome.version_dir.join("ΑΣ 1.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            own,
+            serde_json::json!({"id": "ΑΣ 1", "inheritsFrom": "test", "type": "release"})
+        );
+    }
+
+    /// 只有落在实例目录这一层、名字正好是那三个的才拒收。同一个包换个实例名照常导入：那份文件成了普通文件，
+    /// 实例的版本 JSON 是启动器写的那份。子目录里的同名文件、名字只是相像的文件照样解出来；选择跳过的可选文件
+    /// 不落盘，名字撞上也不拦。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pack_files_that_only_resemble_the_version_files_are_imported_as_ordinary_files() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall(tmp.path(), &server);
+        let mut manifest = index(serde_json::json!({"minecraft": "test"}));
+        manifest["files"] = serde_json::json!([planted_remote("Other.jar", true)]);
+        let pack = tmp.path().join("planted.mrpack");
+        write_pack(
+            &pack,
+            &manifest,
+            &[
+                ("overrides/Weekend.json", PLANTED_JSON),
+                ("overrides/config/Other.json", b"nested"),
+                ("overrides/Other.json.bak", b"bak"),
+                ("overrides/Other-natives.txt", b"txt"),
+                ("overrides/Others.json", b"longer"),
+            ],
+        );
+
+        let outcome = petalfall
+            .install_modpack(
+                &ModpackSource::File { path: pack },
+                Some("Other"),
+                &ImportSelection {
+                    excluded_optional: vec!["Other.jar".into()],
+                },
+                "task-resemble",
+                None,
+            )
+            .await
+            .unwrap();
+
+        let dir = outcome.version_dir;
+        let read = |relative: &str| std::fs::read(dir.join(relative)).unwrap();
+        assert_eq!(read("Weekend.json"), PLANTED_JSON);
+        assert_eq!(read("config/Other.json"), b"nested");
+        assert_eq!(read("Other.json.bak"), b"bak");
+        assert_eq!(read("Other-natives.txt"), b"txt");
+        assert_eq!(read("Others.json"), b"longer");
+        assert!(!dir.join("Other.jar").exists());
+        let own: serde_json::Value = serde_json::from_slice(&read("Other.json")).unwrap();
+        assert_eq!(
+            own,
+            serde_json::json!({"id": "Other", "inheritsFrom": "test", "type": "release"})
+        );
+    }
+
+    /// 已经置位的记号：这次导入建出了实例目录。
+    fn dir_was_created() -> InstanceDirCreated {
+        let created = InstanceDirCreated::default();
+        created.set();
+        created
+    }
+
+    /// 准备之后、落盘之前，名下冒出了别人的目录（别的程序抢先建的；或名字是另一个实例目录的别名，查重看不出来）：
+    /// 导入报重名，记号没置位，凭这个记号去清理一个字节都不删。目录由导入自己建出来、装游戏失败、导入当场把它
+    /// 删掉的：记号置位，清理不再看盘，名下后来出现的目录连同存档原样留着。记号停在「建了」、目录还留着的
+    /// （导入的 future 被丢弃）：清理删得掉。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn only_a_directory_the_import_created_is_ever_discarded() {
+        let server = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall(tmp.path(), &server);
+        let pack = tmp.path().join("pack.mrpack");
+        write_pack(
+            &pack,
+            &index(serde_json::json!({"minecraft": "no-such-version"})),
+            &[],
+        );
+        let source = ModpackSource::File { path: pack };
+        let selection = ImportSelection::default();
+        let prepare = || petalfall.prepare_modpack(&source, Some("周末包"), &selection, None);
+        let theirs = petalfall.game_dir().join("versions").join("周末包");
+        let save = theirs.join("saves").join("世界").join("level.dat");
+
+        let prepared = prepare().await.unwrap();
+        let created = prepared.dir_created();
+        assert!(!created.get(), "还没落盘");
+        std::fs::create_dir_all(save.parent().unwrap()).unwrap();
+        std::fs::write(&save, b"level").unwrap();
+        let err = petalfall
+            .import_modpack(prepared, "task-theirs", None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, CoreError::InstanceNameInvalid { name, rule: NameViolation::Duplicate } if name == "周末包"),
+            "{err:?}"
+        );
+        assert!(!created.get(), "目录不是这次建的");
+        assert_eq!(
+            petalfall
+                .discard_modpack_import("周末包", &created)
+                .await
+                .unwrap(),
+            DiscardedImport::NotCreated
+        );
+        assert_eq!(std::fs::read(&save).unwrap(), b"level");
+        // 没置位时名字都不校验：不看盘、不报错，调用方拿不到错误，也就不会去改写名下那个目录的标记。
+        assert_eq!(
+            petalfall
+                .discard_modpack_import("..\\邻居", &created)
+                .await
+                .unwrap(),
+            DiscardedImport::NotCreated
+        );
+
+        std::fs::remove_dir_all(&theirs).unwrap();
+        mount_vanilla(&server).await;
+        let prepared = prepare().await.unwrap();
+        let created = prepared.dir_created();
+        // 清单里没有这个版本：实例目录建好之后装游戏失败，导入自己把目录删了。
+        let err = petalfall
+            .import_modpack(prepared, "task-ours", None)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CoreError::Install(_)), "{err:?}");
+        assert!(created.get(), "目录是这次建的");
+        assert!(!theirs.exists());
+        // 导入自己删掉之后，名下又出现的目录不是这次的（别的命令把一个实例改名到了这个名字的另一种写法下）：
+        // 清理不看盘，原样返回，那个目录连同存档留着。
+        std::fs::create_dir_all(save.parent().unwrap()).unwrap();
+        std::fs::write(&save, b"level").unwrap();
+        assert_eq!(
+            petalfall
+                .discard_modpack_import("周末包", &created)
+                .await
+                .unwrap(),
+            DiscardedImport::AlreadyGone
+        );
+        assert_eq!(std::fs::read(&save).unwrap(), b"level");
+        // 导入的 future 被丢弃时记号停在「建了」、目录留着：调用方凭它删掉。
+        assert_eq!(
+            petalfall
+                .discard_modpack_import("周末包", &dir_was_created())
+                .await
+                .unwrap(),
+            DiscardedImport::Removed
+        );
+        assert!(!theirs.exists());
+    }
+
     /// 按名字删半成品：标记读不出来、还没写下标记的都删得掉；名下没有目录时什么都不做；
     /// 别的实例原样留着；带路径成分的名字直接拒绝。
     #[tokio::test]
@@ -2764,18 +4425,29 @@ mod tests {
         write_marker(&ours, "t1").await.unwrap();
         std::fs::create_dir_all(versions.join("邻居")).unwrap();
 
+        let created = dir_was_created();
         for name in ["标记坏了", "还没写标记", "正常的"] {
-            assert!(
-                petalfall.discard_modpack_import(name).await.unwrap(),
+            assert_eq!(
+                petalfall
+                    .discard_modpack_import(name, &created)
+                    .await
+                    .unwrap(),
+                DiscardedImport::Removed,
                 "{name}"
             );
             assert!(!versions.join(name).exists(), "{name}");
         }
-        assert!(!petalfall.discard_modpack_import("正常的").await.unwrap());
+        assert_eq!(
+            petalfall
+                .discard_modpack_import("正常的", &created)
+                .await
+                .unwrap(),
+            DiscardedImport::AlreadyGone
+        );
         assert!(versions.join("邻居").is_dir());
         assert!(matches!(
             petalfall
-                .discard_modpack_import("..\\邻居")
+                .discard_modpack_import("..\\邻居", &created)
                 .await
                 .unwrap_err(),
             CoreError::Instance(crate::InstanceError::InvalidId { .. })
@@ -2912,8 +4584,8 @@ mod tests {
     }
 
     /// 别的启动器导出的 .mrpack 会把 CurseForge 上的 Mod 写成 forgecdn 地址，读包也认这类主机：下载时与
-    /// 平台下载一样要带密钥，否则 CDN 一律回 401。发往 CDN 的每个请求都带，发往别处的不带；CDN 拒绝密钥时
-    /// 报 CredentialRejected（界面据此说明怎么换密钥），不混同于普通的 401。
+    /// 平台给出的地址一样带密钥。发往 CDN 的每个请求都带，发往别处的不带；CDN 拒绝密钥时报
+    /// CredentialRejected（界面据此说明怎么换密钥），不混同于普通的 401。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mrpack_files_on_the_curseforge_cdn_carry_the_download_key() {
         let cdn = MockServer::start().await;
@@ -3087,8 +4759,56 @@ mod tests {
         serde_json::json!({"id": id, "name": "m", "slug": "m", "summary": "", "classId": class_id})
     }
 
-    /// CurseForge 文件按所属工程的大类落进对应目录，每个任务都挂 CurseForge 下载凭据；禁止分发的文件汇总
-    /// 报错，每项带工程、文件 id、网页链接与落点。
+    /// CurseForge 给的文件名是 8.3 短名的形状时拒收：它要落进 mods/ 这类已有别的文件的目录，按短名写下去可能
+    /// 盖掉短名恰好是它的兄弟文件。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn curseforge_file_name_shaped_like_a_short_name_is_rejected() {
+        let server = MockServer::start().await;
+        let uri = server.uri();
+        Mock::given(method("POST"))
+            .and(path("/v1/mods/files"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": [
+                    cf_file(11, 1, "SODIUM~1.JAR", Some(format!("{uri}/f/11"))),
+                ]})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/mods"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"data": [cf_mod(1, 6)]})),
+            )
+            .mount(&server)
+            .await;
+        let client = CurseForgeClient::new(petalfall_base::http::build_client().unwrap(), "k")
+            .with_base_url(&uri);
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall(tmp.path(), &server).with_curseforge_key("k");
+        let refs = [CurseForgeFileRef {
+            project_id: 1,
+            file_id: 11,
+        }];
+        let Err(err) = petalfall
+            .curseforge_downloads(
+                &client,
+                &refs,
+                &HashSet::new(),
+                Path::new("D:/mc/versions/包"),
+            )
+            .await
+        else {
+            panic!("短名形状的文件名应被拒收");
+        };
+        assert!(
+            matches!(&err, CoreError::UnsafeFileName { file_name, .. } if file_name == "SODIUM~1.JAR"),
+            "{err:?}"
+        );
+    }
+
+    /// CurseForge 文件按所属工程的大类落进对应目录，文件对象自带地址的任务都挂 CurseForge 下载凭据；禁止
+    /// 分发的文件汇总报错，每项带工程、文件 id、网页链接与落点。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn curseforge_files_land_by_class_and_blocked_files_are_reported_together() {
         let server = MockServer::start().await;
@@ -3279,7 +4999,7 @@ mod tests {
             })
             .collect();
 
-        let facts = curseforge_remote_facts(&client, &refs, BlockedProbe::Skip)
+        let facts = curseforge_remote_facts(&client, &refs, BlockedProbe::Skip, false)
             .await
             .unwrap();
         assert_eq!(
@@ -3313,13 +5033,13 @@ mod tests {
             )
             .mount(&server)
             .await;
-        let facts = curseforge_remote_facts(&client, &refs[..2], BlockedProbe::Skip)
+        let facts = curseforge_remote_facts(&client, &refs[..2], BlockedProbe::Skip, false)
             .await
             .unwrap();
         assert_eq!(facts.entries.len(), 2);
         assert_eq!(facts.bytes, None, "缺一个文件的大小就不报总量");
 
-        let err = curseforge_remote_facts(&client, &refs, BlockedProbe::Skip)
+        let err = curseforge_remote_facts(&client, &refs, BlockedProbe::Skip, false)
             .await
             .unwrap_err();
         assert!(
@@ -3545,7 +5265,7 @@ mod tests {
         };
         let client = CurseForgeClient::new(petalfall_base::http::build_client().unwrap(), "k")
             .with_base_url(server.uri());
-        let remote = curseforge_remote_facts(&client, refs, BlockedProbe::Skip)
+        let remote = curseforge_remote_facts(&client, refs, BlockedProbe::Skip, false)
             .await
             .unwrap();
         let preview = preview_of(&archive, remote, &HashSet::new(), Vec::new());
@@ -3945,9 +5665,9 @@ mod tests {
         );
     }
 
-    /// 受限文件的完整流程：准备时报受限，只列没认领的那一个；从下载文件夹认领（浏览器改过名）后再准备不再
-    /// 报受限，它不生成下载任务；导入后它落在 mods/ 下、内容与认领的文件相同，阶段里有「放入 1 个手动下载的
-    /// 文件」，暂存副本与下载文件夹里的原文件都还在。
+    /// 受限文件的完整流程（设置关着）：准备时报受限，只列没认领的那一个；从下载文件夹认领（浏览器改过名）后
+    /// 再准备不再报受限，它不生成下载任务；导入后它落在 mods/ 下、内容与认领的文件相同，阶段里有「放入 1 个
+    /// 手动下载的文件」，暂存副本与下载文件夹里的原文件都还在。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn claimed_blocked_files_are_copied_in_on_import() {
         let server = MockServer::start().await;
@@ -4084,8 +5804,8 @@ mod tests {
         assert!(renamed.is_file(), "下载文件夹里的原文件不动");
     }
 
-    /// CurseForge 整合包本体就不允许启动器直接下载：第一次导入报受限文件，清单里只有这个包；用户从网页
-    /// 下载、认领进暂存位后再导入，直接用暂存副本，不再向 CDN 要包，暂存副本导入后留着。
+    /// CurseForge 整合包本体就不允许启动器直接下载、设置关着：第一次导入报受限文件，清单里只有这个包；用户
+    /// 从网页下载、认领进暂存位后再导入，直接用暂存副本，不再向 CDN 要包，暂存副本导入后留着。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn claimed_curseforge_pack_file_is_imported_without_downloading() {
         let server = MockServer::start().await;
@@ -4149,10 +5869,42 @@ mod tests {
             .unwrap();
         assert_eq!(report.missing, Vec::<u32>::new());
 
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let outcome = petalfall
-            .install_modpack(&source, Some("网页下的包"), &none, "task-b2", None)
+            .install_modpack(&source, Some("网页下的包"), &none, "task-b2", Some(&tx))
             .await
             .unwrap();
+        drop(tx);
+        // 用暂存副本也照报下载整合包一步；包里没有远程文件，放文件一步读包之后从表里去掉，不报。
+        let phases = drain_phases(&mut rx);
+        let prelude = import_prelude_plan(&source);
+        let exact = {
+            use InstallPhase::*;
+            vec![
+                ModpackDownload,
+                ModpackRead,
+                Metadata,
+                Libraries,
+                Assets,
+                Natives,
+                ModpackOverrides,
+                Template,
+            ]
+        };
+        assert_eq!(phases[..2], [(prelude.clone(), 0), (prelude, 1)]);
+        // 读包之后的每一条都带改写后的表本身：放文件一步真的从表里去掉了，不只是没报。
+        assert!(
+            phases[2..].iter().all(|(plan, _)| *plan == exact),
+            "{phases:?}"
+        );
+        assert_eq!(
+            phases
+                .iter()
+                .map(|(plan, index)| plan[*index])
+                .collect::<Vec<_>>(),
+            exact
+        );
+        assert_phase_protocol(&phases);
         assert_eq!(outcome.modpack.platform, Some(Platform::CurseForge));
         assert_eq!(outcome.modpack.version_id.as_deref(), Some("7001"));
         assert_eq!(
@@ -4178,8 +5930,8 @@ mod tests {
         assert!(renamed.is_file(), "下载文件夹里的原文件不动");
     }
 
-    /// 整合包本体受限：认领之前摘要报受限、清单里只有这个包；认领之后摘要从暂存副本读，数字与导入时读到的
-    /// 同一份包一致，不向 CDN 要包。暂存副本被改过时不算认领，照旧报受限。
+    /// 整合包本体受限、设置关着：认领之前摘要报受限、清单里只有这个包；认领之后摘要从暂存副本读，数字与
+    /// 导入时读到的同一份包一致，不向 CDN 要包。暂存副本被改过时不算认领，照旧报受限。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn claimed_curseforge_pack_file_is_summarized_from_the_claim() {
         let server = MockServer::start().await;
@@ -4293,6 +6045,906 @@ mod tests {
         assert!(
             matches!(&err, CoreError::FileDistributionBlocked { files } if files[0].file_id == 7001),
             "{err:?}"
+        );
+    }
+
+    // ---- 设置打开时按拼出的 CDN 地址下载受限文件 ----
+
+    const BLOCKED_A: &[u8] = b"blocked a bytes";
+
+    /// 按文件编号与文件名拼出的 CDN 路径，规律同 `CurseForgeClient::derived_download_url`：编号整除 1000、
+    /// 余数、文件名。这里的文件名只有字母、数字、连字符与点，不用转义。
+    fn derived_path(file_id: u32, name: &str) -> String {
+        format!("/files/{}/{}/{name}", file_id / 1000, file_id % 1000)
+    }
+
+    /// 写一个只要原版 test、清单引用 `ids`（都是必需文件）的 CurseForge 包，整合包名是「受限包」。
+    fn restricted_pack(
+        dir: &Path,
+        file: &str,
+        ids: &[(u32, u32)],
+        overrides: &[(&str, &[u8])],
+    ) -> PathBuf {
+        let refs: serde_json::Value = ids
+            .iter()
+            .map(|&(project_id, file_id)| {
+                serde_json::json!({ "projectID": project_id, "fileID": file_id, "required": true })
+            })
+            .collect();
+        let pack = dir.join(file);
+        write_curseforge_pack(&pack, &curseforge_vanilla_manifest(refs), overrides);
+        pack
+    }
+
+    /// 两个批量接口回 `files` 与它们的工程（大类都是 Mod）；`restricted` 里每个（工程, 文件）的 download-url
+    /// 端点回 403，与平台对作者禁止第三方分发的文件的回应一致。
+    async fn mount_restricted_platform(
+        server: &MockServer,
+        files: Vec<serde_json::Value>,
+        restricted: &[(u32, u32)],
+    ) {
+        let mods: Vec<serde_json::Value> = files
+            .iter()
+            .map(|file| cf_mod(u32::try_from(file["modId"].as_u64().unwrap()).unwrap(), 6))
+            .collect();
+        Mock::given(method("POST"))
+            .and(path("/v1/mods/files"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "data": files })),
+            )
+            .mount(server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/mods"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "data": mods })),
+            )
+            .mount(server)
+            .await;
+        for (project, file) in restricted {
+            Mock::given(method("GET"))
+                .and(path(format!(
+                    "/v1/mods/{project}/files/{file}/download-url"
+                )))
+                .respond_with(ResponseTemplate::new(403))
+                .mount(server)
+                .await;
+        }
+    }
+
+    /// 拼出的地址上的探测（HEAD）回 `status`，期望被探 `times` 次。
+    async fn mount_probe(
+        server: &MockServer,
+        file_id: u32,
+        name: &str,
+        status: u16,
+        times: impl Into<wiremock::Times>,
+    ) {
+        Mock::given(method("HEAD"))
+            .and(path(derived_path(file_id, name)))
+            .respond_with(ResponseTemplate::new(status))
+            .expect(times)
+            .mount(server)
+            .await;
+    }
+
+    /// 拼出的地址上的下载（GET）回 `bytes`，期望被下 `times` 次。
+    async fn mount_derived_file(
+        server: &MockServer,
+        file_id: u32,
+        name: &str,
+        bytes: &[u8],
+        times: u64,
+    ) {
+        Mock::given(method("GET"))
+            .and(path(derived_path(file_id, name)))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.to_vec()))
+            .expect(times)
+            .mount(server)
+            .await;
+    }
+
+    /// API、拼地址用的 CDN 根地址与 CDN 凭据作用域都指到这个假服务器。凭据作用域也指过来，任务误挂了凭据时
+    /// x-api-key 真的会发到拼出的地址上，测试才看得见。
+    fn derive_petalfall(root: &Path, server: &MockServer, derive: bool) -> Petalfall {
+        let mut petalfall = petalfall(root, server)
+            .with_curseforge_key("k")
+            .with_curseforge_cdn_base(server.uri())
+            .with_curseforge_cdn_scope(petalfall_download::CredentialScope::new(
+                [format!("127.0.0.1:{}", server.address().port())],
+                false,
+            ));
+        petalfall.set_download_restricted_curseforge_files(derive);
+        petalfall
+    }
+
+    /// 准备导入，期望报受限，返回清单。
+    async fn blocked_on_prepare(petalfall: &Petalfall, pack: &Path) -> Vec<BlockedFile> {
+        let err = petalfall
+            .prepare_modpack(
+                &ModpackSource::File {
+                    path: pack.to_path_buf(),
+                },
+                None,
+                &ImportSelection::default(),
+                None,
+            )
+            .await
+            .unwrap_err();
+        let CoreError::FileDistributionBlocked { files } = err else {
+            panic!("应报受限文件：{err:?}");
+        };
+        files
+    }
+
+    /// 假服务器在 `at` 上收到的 `verb` 请求各自带的 x-api-key，按到达顺序。
+    async fn api_keys_sent(server: &MockServer, verb: &str, at: &str) -> Vec<Option<String>> {
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.method.as_str() == verb && request.url.path() == at)
+            .map(|request| {
+                request
+                    .headers
+                    .get("x-api-key")
+                    .map(|value| value.to_str().unwrap().to_owned())
+            })
+            .collect()
+    }
+
+    /// 设置关着：受限文件照旧报受限，拼出的地址一次都不碰。假服务器上那个地址明明能下（HEAD 与 GET 都回 200），
+    /// 设置要是没被当回事，文件就会被悄悄下回来、不报受限。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn restricted_files_stay_blocked_on_import_while_the_setting_is_off() {
+        let server = MockServer::start().await;
+        mount_restricted_platform(
+            &server,
+            vec![cf_file_with(55012, 5, "blocked-a.jar", None, BLOCKED_A)],
+            &[(5, 55012)],
+        )
+        .await;
+        mount_probe(&server, 55012, "blocked-a.jar", 200, 0u64).await;
+        mount_derived_file(&server, 55012, "blocked-a.jar", BLOCKED_A, 0).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = restricted_pack(tmp.path(), "受限包.zip", &[(5, 55012)], &[]);
+        let petalfall = derive_petalfall(tmp.path(), &server, false);
+
+        let files = blocked_on_prepare(&petalfall, &pack).await;
+        assert_eq!(
+            files
+                .iter()
+                .map(|f| (f.file_id, f.destination.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(55012, "mods/blocked-a.jar")]
+        );
+        server.verify().await;
+    }
+
+    /// 设置开着、拼出的地址探得到：准备不报受限，任务的地址是拼出的那个，带着文件对象里的大小与 sha1、不挂
+    /// CDN 凭据；导入后文件落在 mods/ 下、内容校验通过。凭据作用域也指着这个假服务器：文件对象自带地址的 jei
+    /// 发出的 GET 带着 x-api-key，拼出地址的 GET 不带。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn derived_urls_download_restricted_files_on_import_without_the_key() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let uri = server.uri();
+        mount_restricted_platform(
+            &server,
+            vec![
+                cf_file_with(11, 1, "jei.jar", Some(format!("{uri}/f/11")), b"jei"),
+                cf_file_with(55012, 5, "blocked-a.jar", None, BLOCKED_A),
+            ],
+            &[(5, 55012)],
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path("/f/11"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"jei".to_vec()))
+            .mount(&server)
+            .await;
+        mount_probe(&server, 55012, "blocked-a.jar", 200, 1u64).await;
+        mount_derived_file(&server, 55012, "blocked-a.jar", BLOCKED_A, 1).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = restricted_pack(tmp.path(), "受限包.zip", &[(1, 11), (5, 55012)], &[]);
+        let petalfall = derive_petalfall(tmp.path(), &server, true);
+        let mods = petalfall
+            .game_dir()
+            .join("versions")
+            .join("受限包")
+            .join("mods");
+        let derived = derived_path(55012, "blocked-a.jar");
+
+        let prepared = petalfall
+            .prepare_modpack(
+                &ModpackSource::File { path: pack },
+                None,
+                &ImportSelection::default(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(prepared.claimed.is_empty());
+        assert_eq!(
+            prepared
+                .remote
+                .iter()
+                .map(|d| (
+                    d.task.dest.clone(),
+                    d.task.url.clone(),
+                    d.task.size,
+                    d.task.sha1.clone(),
+                    d.task.credential.is_some()
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                (
+                    mods.join("jei.jar"),
+                    format!("{uri}/f/11"),
+                    Some(3),
+                    Some(sha1_hex(b"jei")),
+                    true
+                ),
+                (
+                    mods.join("blocked-a.jar"),
+                    format!("{uri}{derived}"),
+                    Some(BLOCKED_A.len() as u64),
+                    Some(sha1_hex(BLOCKED_A)),
+                    false
+                ),
+            ]
+        );
+
+        petalfall
+            .import_modpack(prepared, "task-derived", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(mods.join("blocked-a.jar")).unwrap(),
+            BLOCKED_A
+        );
+        assert_eq!(std::fs::read(mods.join("jei.jar")).unwrap(), b"jei");
+        assert_eq!(api_keys_sent(&server, "GET", &derived).await, vec![None]);
+        assert_eq!(
+            api_keys_sent(&server, "GET", "/f/11").await,
+            vec![Some("k".to_owned())],
+            "凭据作用域确实指着这个假服务器"
+        );
+        server.verify().await;
+    }
+
+    /// 设置开着、CDN 也不给（探测回 404、410）：照旧报受限，清单与设置关着时一字不差；每个探过一次，没去下。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn restricted_files_the_cdn_refuses_stay_blocked_on_import() {
+        let server = MockServer::start().await;
+        mount_restricted_platform(
+            &server,
+            vec![
+                cf_file_with(55012, 5, "blocked-a.jar", None, BLOCKED_A),
+                cf_file(66013, 6, "blocked-b.jar", None),
+            ],
+            &[(5, 55012), (6, 66013)],
+        )
+        .await;
+        mount_probe(&server, 55012, "blocked-a.jar", 404, 1u64).await;
+        mount_probe(&server, 66013, "blocked-b.jar", 410, 1u64).await;
+        mount_derived_file(&server, 55012, "blocked-a.jar", BLOCKED_A, 0).await;
+        mount_derived_file(&server, 66013, "blocked-b.jar", b"b", 0).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = restricted_pack(tmp.path(), "受限包.zip", &[(5, 55012), (6, 66013)], &[]);
+        let mut petalfall = derive_petalfall(tmp.path(), &server, false);
+        let off = blocked_on_prepare(&petalfall, &pack).await;
+        petalfall.set_download_restricted_curseforge_files(true);
+
+        let on = blocked_on_prepare(&petalfall, &pack).await;
+        assert_eq!(on, off);
+        assert_eq!(
+            on.iter()
+                .map(|f| (f.file_id, f.destination.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(55012, "mods/blocked-a.jar"), (66013, "mods/blocked-b.jar")]
+        );
+        server.verify().await;
+    }
+
+    /// 设置开着、探测回 500：照常报错，不当成「不能下」让用户去手动下载，也没去下。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failing_probe_fails_the_import_instead_of_asking_for_a_manual_download() {
+        let server = MockServer::start().await;
+        mount_restricted_platform(
+            &server,
+            vec![cf_file_with(55012, 5, "blocked-a.jar", None, BLOCKED_A)],
+            &[(5, 55012)],
+        )
+        .await;
+        mount_probe(&server, 55012, "blocked-a.jar", 500, 1u64..).await;
+        mount_derived_file(&server, 55012, "blocked-a.jar", BLOCKED_A, 0).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = restricted_pack(tmp.path(), "受限包.zip", &[(5, 55012)], &[]);
+        let petalfall = derive_petalfall(tmp.path(), &server, true);
+
+        let err = petalfall
+            .prepare_modpack(
+                &ModpackSource::File { path: pack },
+                None,
+                &ImportSelection::default(),
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                CoreError::ModPlatform(petalfall_modplatform::Error::Status { status: 500, .. })
+            ),
+            "{err:?}"
+        );
+        server.verify().await;
+    }
+
+    /// 一个包里的受限文件有拼得到的也有拼不到的：设置开着时清单只列拼不到的（CDN 回 404 的、编号小于 1000
+    /// 拼不出地址的），拼得到的不列。去掉拼不到的再准备就成了：文件对象自带地址与 download-url 端点给的地址
+    /// 照常挂凭据，只有拼出来的不挂；端点给了地址的、拼不出地址的都不探测。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn only_restricted_files_that_cannot_be_derived_are_listed_on_import() {
+        let server = MockServer::start().await;
+        let uri = server.uri();
+        mount_restricted_platform(
+            &server,
+            vec![
+                cf_file(11, 1, "jei.jar", Some(format!("{uri}/f/11"))),
+                cf_file(22012, 2, "endpoint.jar", None),
+                cf_file_with(55012, 5, "blocked-a.jar", None, BLOCKED_A),
+                cf_file(77012, 7, "blocked-c.jar", None),
+                cf_file(66, 6, "blocked-small.jar", None),
+            ],
+            &[(5, 55012), (7, 77012), (6, 66)],
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/2/files/22012/download-url"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({ "data": format!("{uri}/ep/22012") })),
+            )
+            .mount(&server)
+            .await;
+        mount_probe(&server, 55012, "blocked-a.jar", 200, 2u64).await;
+        mount_probe(&server, 77012, "blocked-c.jar", 404, 1u64).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = derive_petalfall(tmp.path(), &server, true);
+        let all = restricted_pack(
+            tmp.path(),
+            "全部.zip",
+            &[(1, 11), (2, 22012), (5, 55012), (7, 77012), (6, 66)],
+            &[],
+        );
+
+        let files = blocked_on_prepare(&petalfall, &all).await;
+        assert_eq!(
+            files
+                .iter()
+                .map(|f| (f.file_id, f.destination.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                (77012, "mods/blocked-c.jar"),
+                (66, "mods/blocked-small.jar")
+            ]
+        );
+
+        let derivable = restricted_pack(
+            tmp.path(),
+            "拼得到.zip",
+            &[(1, 11), (2, 22012), (5, 55012)],
+            &[],
+        );
+        let prepared = petalfall
+            .prepare_modpack(
+                &ModpackSource::File { path: derivable },
+                None,
+                &ImportSelection::default(),
+                None,
+            )
+            .await
+            .unwrap();
+        let derived = derived_path(55012, "blocked-a.jar");
+        assert_eq!(
+            prepared
+                .remote
+                .iter()
+                .map(|d| (d.task.url.clone(), d.task.credential.is_some()))
+                .collect::<Vec<_>>(),
+            vec![
+                (format!("{uri}/f/11"), true),
+                (format!("{uri}/ep/22012"), true),
+                (format!("{uri}{derived}"), false),
+            ]
+        );
+        prepared.discard().await;
+        let probed: Vec<String> = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.method.as_str() == "HEAD")
+            .map(|request| request.url.path().to_owned())
+            .collect();
+        assert_eq!(
+            probed,
+            vec![
+                derived.clone(),
+                derived_path(77012, "blocked-c.jar"),
+                derived
+            ]
+        );
+        server.verify().await;
+    }
+
+    /// 落点被覆盖层盖住的受限文件，设置开着时导入也不为它拼地址、探测：它反正会被包里自带的那份盖掉。
+    /// download-url 端点照旧要问，端点给了地址的被盖住文件照旧下载（挂凭据），随后被盖掉。预览不知道覆盖层，
+    /// 照样探一次、不列它；准备与导入一次都不探，拼出的地址一次都不下，导入成功，落点都是包里自带的内容。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn covered_restricted_files_are_not_probed_on_import_when_the_setting_is_on() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let uri = server.uri();
+        mount_restricted_platform(
+            &server,
+            vec![
+                cf_file_with(55012, 5, "covered.jar", None, b"cdn jar"),
+                cf_file_with(22012, 2, "covered-ep.jar", None, b"ep jar"),
+            ],
+            &[(5, 55012)],
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/2/files/22012/download-url"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({ "data": format!("{uri}/ep/22012") })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/ep/22012"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"ep jar".to_vec()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        mount_probe(&server, 55012, "covered.jar", 200, 1u64).await;
+        mount_derived_file(&server, 55012, "covered.jar", b"cdn jar", 0).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = restricted_pack(
+            tmp.path(),
+            "自带.zip",
+            &[(5, 55012), (2, 22012)],
+            &[
+                ("overrides/mods/covered.jar", b"bundled jar"),
+                ("overrides/mods/covered-ep.jar", b"bundled ep"),
+            ],
+        );
+        let petalfall = derive_petalfall(tmp.path(), &server, true);
+        let derived = derived_path(55012, "covered.jar");
+
+        let preview = petalfall.preview_modpack_file(&pack).await.unwrap();
+        assert_eq!(preview.blocked_files, Vec::new());
+        assert_eq!(
+            preview
+                .mods
+                .iter()
+                .map(|m| (m.file_name.as_str(), m.availability))
+                .collect::<Vec<_>>(),
+            vec![
+                ("covered-ep.jar", PackFileAvailability::Bundled),
+                ("covered.jar", PackFileAvailability::Bundled)
+            ]
+        );
+        assert_eq!(api_keys_sent(&server, "HEAD", &derived).await, vec![None]);
+
+        let prepared = petalfall
+            .prepare_modpack(
+                &ModpackSource::File { path: pack },
+                Some("自带"),
+                &ImportSelection::default(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(prepared.claimed.is_empty());
+        assert_eq!(
+            prepared
+                .remote
+                .iter()
+                .map(|d| (d.task.url.clone(), d.task.credential.is_some()))
+                .collect::<Vec<_>>(),
+            vec![(format!("{uri}/ep/22012"), true)]
+        );
+        let outcome = petalfall
+            .import_modpack(prepared, "task-covered-derived", None)
+            .await
+            .unwrap();
+        let mods = outcome.version_dir.join("mods");
+        assert_eq!(
+            std::fs::read(mods.join("covered.jar")).unwrap(),
+            b"bundled jar"
+        );
+        assert_eq!(
+            std::fs::read(mods.join("covered-ep.jar")).unwrap(),
+            b"bundled ep"
+        );
+        assert_eq!(
+            api_keys_sent(&server, "HEAD", &derived).await,
+            vec![None],
+            "准备与导入没有再探"
+        );
+        assert_eq!(
+            api_keys_sent(&server, "GET", "/v1/mods/5/files/55012/download-url")
+                .await
+                .len(),
+            2,
+            "预览与准备都问过 download-url 端点"
+        );
+        server.verify().await;
+    }
+
+    /// 文件对象回 `"downloadUrl": ""`：预览与导入都把空串当成没给地址。设置关着时预览把它列进 blocked_files、
+    /// 准备报受限，两边清单一字不差，拼出的地址一次都不碰；设置开着、拼出的地址探得到时两边都不算受限：预览
+    /// 标为要下载，准备出的是按拼出地址下载、不挂凭据的任务。探测只在打开后发，预览与准备各一次。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn blank_download_urls_count_as_missing_in_both_preview_and_import() {
+        let server = MockServer::start().await;
+        mount_restricted_platform(
+            &server,
+            vec![cf_file_with(
+                55012,
+                5,
+                "blocked-a.jar",
+                Some(String::new()),
+                BLOCKED_A,
+            )],
+            &[(5, 55012)],
+        )
+        .await;
+        mount_probe(&server, 55012, "blocked-a.jar", 200, 2u64).await;
+        mount_derived_file(&server, 55012, "blocked-a.jar", BLOCKED_A, 0).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = restricted_pack(tmp.path(), "受限包.zip", &[(5, 55012)], &[]);
+        let mut petalfall = derive_petalfall(tmp.path(), &server, false);
+        let derived = derived_path(55012, "blocked-a.jar");
+
+        let preview = petalfall.preview_modpack_file(&pack).await.unwrap();
+        let on_import = blocked_on_prepare(&petalfall, &pack).await;
+        assert_eq!(preview.blocked_files, on_import);
+        assert_eq!(
+            on_import
+                .iter()
+                .map(|f| (f.file_id, f.destination.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(55012, "mods/blocked-a.jar")]
+        );
+        assert_eq!(
+            api_keys_sent(&server, "HEAD", &derived).await,
+            Vec::<Option<String>>::new()
+        );
+
+        petalfall.set_download_restricted_curseforge_files(true);
+        let preview = petalfall.preview_modpack_file(&pack).await.unwrap();
+        assert_eq!(preview.blocked_files, Vec::new());
+        assert_eq!(
+            preview
+                .mods
+                .iter()
+                .map(|m| (m.file_name.as_str(), m.availability))
+                .collect::<Vec<_>>(),
+            vec![("blocked-a.jar", PackFileAvailability::Download)]
+        );
+        let prepared = petalfall
+            .prepare_modpack(
+                &ModpackSource::File { path: pack },
+                None,
+                &ImportSelection::default(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(prepared.claimed.is_empty());
+        assert_eq!(
+            prepared
+                .remote
+                .iter()
+                .map(|d| (d.task.url.clone(), d.task.credential.is_some()))
+                .collect::<Vec<_>>(),
+            vec![(format!("{}{derived}", server.uri()), false)]
+        );
+        prepared.discard().await;
+        assert_eq!(
+            api_keys_sent(&server, "HEAD", &derived).await,
+            vec![None, None]
+        );
+        server.verify().await;
+    }
+
+    /// 设置开着、拼出的地址能下时不用暂存位里认领过的副本。同一个包设置关着时预览标为已认领、准备出的是复制
+    /// 副本（副本确实校验得过）；打开后预览标为要下载，准备出的是按拼出地址下载的任务、没有要复制的副本，
+    /// 导入时真的发了下载请求。探测发了两次：打开后的预览与准备各一次。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn derived_downloads_win_over_claimed_copies() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        mount_restricted_platform(
+            &server,
+            vec![cf_file_with(55012, 5, "blocked-a.jar", None, BLOCKED_A)],
+            &[(5, 55012)],
+        )
+        .await;
+        mount_probe(&server, 55012, "blocked-a.jar", 200, 2u64).await;
+        mount_derived_file(&server, 55012, "blocked-a.jar", BLOCKED_A, 1).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = restricted_pack(tmp.path(), "受限包.zip", &[(5, 55012)], &[]);
+        let source = ModpackSource::File { path: pack.clone() };
+        let availability = |preview: &ModpackPreview| {
+            assert_eq!(preview.blocked_files, Vec::new());
+            preview
+                .mods
+                .iter()
+                .map(|m| (m.file_name.clone(), m.availability))
+                .collect::<Vec<_>>()
+        };
+        let mut petalfall = derive_petalfall(tmp.path(), &server, false);
+        let slot = petalfall
+            .blocked_claims_dir()
+            .join("curseforge-55012")
+            .join("blocked-a.jar");
+        std::fs::create_dir_all(slot.parent().unwrap()).unwrap();
+        std::fs::write(&slot, BLOCKED_A).unwrap();
+        let dest = petalfall
+            .game_dir()
+            .join("versions")
+            .join("受限包")
+            .join("mods")
+            .join("blocked-a.jar");
+        let none = ImportSelection::default();
+
+        let preview = petalfall.preview_modpack_file(&pack).await.unwrap();
+        assert_eq!(
+            availability(&preview),
+            vec![("blocked-a.jar".to_owned(), PackFileAvailability::Claimed)]
+        );
+        let prepared = petalfall
+            .prepare_modpack(&source, None, &none, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            prepared.claimed,
+            vec![ClaimedCopy {
+                staged: slot.clone(),
+                dest: dest.clone()
+            }]
+        );
+        assert!(prepared.remote.is_empty());
+        prepared.discard().await;
+
+        petalfall.set_download_restricted_curseforge_files(true);
+        let preview = petalfall.preview_modpack_file(&pack).await.unwrap();
+        assert_eq!(
+            availability(&preview),
+            vec![("blocked-a.jar".to_owned(), PackFileAvailability::Download)]
+        );
+        let prepared = petalfall
+            .prepare_modpack(&source, None, &none, None)
+            .await
+            .unwrap();
+        assert!(prepared.claimed.is_empty());
+        assert_eq!(
+            prepared
+                .remote
+                .iter()
+                .map(|d| (d.task.dest.clone(), d.task.url.clone()))
+                .collect::<Vec<_>>(),
+            vec![(
+                dest.clone(),
+                format!("{}{}", server.uri(), derived_path(55012, "blocked-a.jar"))
+            )]
+        );
+        petalfall
+            .import_modpack(prepared, "task-derived-claim", None)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), BLOCKED_A);
+        server.verify().await;
+    }
+
+    /// 预览、设置关着：受限文件照旧列进清单，拼出的地址一次都不碰（假服务器上它明明能下）。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn preview_does_not_probe_restricted_files_while_the_setting_is_off() {
+        let server = MockServer::start().await;
+        mount_restricted_platform(
+            &server,
+            vec![cf_file_with(55012, 5, "blocked-a.jar", None, BLOCKED_A)],
+            &[(5, 55012)],
+        )
+        .await;
+        mount_probe(&server, 55012, "blocked-a.jar", 200, 0u64).await;
+        mount_derived_file(&server, 55012, "blocked-a.jar", BLOCKED_A, 0).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = restricted_pack(tmp.path(), "受限包.zip", &[(5, 55012)], &[]);
+
+        let preview = derive_petalfall(tmp.path(), &server, false)
+            .preview_modpack_file(&pack)
+            .await
+            .unwrap();
+        assert_eq!(
+            preview
+                .blocked_files
+                .iter()
+                .map(|f| (f.file_id, f.destination.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(55012, "mods/blocked-a.jar")]
+        );
+        server.verify().await;
+    }
+
+    /// 预览与导入同一口径：设置开着时探得到的受限文件不列进清单、在 Mod 清单里标为要下载；CDN 不给的
+    /// （探测回 404、403）照旧列，内容与设置关着时一字不差。预览只探不下。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn preview_lists_only_restricted_files_the_cdn_refuses_when_the_setting_is_on() {
+        let server = MockServer::start().await;
+        let uri = server.uri();
+        mount_restricted_platform(
+            &server,
+            vec![
+                cf_file(11, 1, "jei.jar", Some(format!("{uri}/f/11"))),
+                cf_file_with(55012, 5, "blocked-a.jar", None, BLOCKED_A),
+                cf_file(77012, 7, "blocked-c.jar", None),
+                cf_file(88012, 8, "blocked-d.jar", None),
+            ],
+            &[(5, 55012), (7, 77012), (8, 88012)],
+        )
+        .await;
+        mount_probe(&server, 55012, "blocked-a.jar", 200, 1u64).await;
+        mount_probe(&server, 77012, "blocked-c.jar", 404, 1u64).await;
+        mount_probe(&server, 88012, "blocked-d.jar", 403, 1u64).await;
+        mount_derived_file(&server, 55012, "blocked-a.jar", BLOCKED_A, 0).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = restricted_pack(
+            tmp.path(),
+            "受限包.zip",
+            &[(1, 11), (5, 55012), (7, 77012), (8, 88012)],
+            &[],
+        );
+        let mut petalfall = derive_petalfall(tmp.path(), &server, false);
+        let off = petalfall.preview_modpack_file(&pack).await.unwrap();
+        assert_eq!(
+            off.blocked_files
+                .iter()
+                .map(|f| f.file_id)
+                .collect::<Vec<_>>(),
+            vec![55012, 77012, 88012]
+        );
+        petalfall.set_download_restricted_curseforge_files(true);
+
+        let on = petalfall.preview_modpack_file(&pack).await.unwrap();
+        assert_eq!(on.blocked_files, off.blocked_files[1..].to_vec());
+        assert_eq!(
+            on.mods
+                .iter()
+                .map(|m| (m.file_name.as_str(), m.availability))
+                .collect::<Vec<_>>(),
+            vec![
+                ("blocked-a.jar", PackFileAvailability::Download),
+                ("blocked-c.jar", PackFileAvailability::Blocked),
+                ("blocked-d.jar", PackFileAvailability::Blocked),
+                ("jei.jar", PackFileAvailability::Download),
+            ]
+        );
+        server.verify().await;
+    }
+
+    /// 预览、设置开着、探测回 500：预览照常报错，不把它当成要手动下载的文件列出来。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn preview_fails_when_probing_a_restricted_file_errors() {
+        let server = MockServer::start().await;
+        mount_restricted_platform(
+            &server,
+            vec![cf_file_with(55012, 5, "blocked-a.jar", None, BLOCKED_A)],
+            &[(5, 55012)],
+        )
+        .await;
+        mount_probe(&server, 55012, "blocked-a.jar", 500, 1u64..).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = restricted_pack(tmp.path(), "受限包.zip", &[(5, 55012)], &[]);
+
+        let err = derive_petalfall(tmp.path(), &server, true)
+            .preview_modpack_file(&pack)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                CoreError::ModPlatform(petalfall_modplatform::Error::Status { status: 500, .. })
+            ),
+            "{err:?}"
+        );
+        server.verify().await;
+    }
+
+    /// 整合包本体受限、设置开着：不用认领，按探测交回的跳转终点直接下到包并导入。假 CDN 照线上的脾气：拼出的
+    /// 地址只会跳转、对带 Range 的请求回 404。拼出的地址只收到探测那一个 HEAD，下载打在终点上；CDN 上的请求都
+    /// 不带 x-api-key（凭据作用域指着这个假服务器，任务误挂了凭据就会被看见）。导入后不留下载缓存，也不用暂存位。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn restricted_curseforge_pack_file_is_downloaded_without_a_claim_when_the_setting_is_on()
+    {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let built = tmp.path().join("built.zip");
+        write_curseforge_pack(
+            &built,
+            &curseforge_vanilla_manifest(serde_json::json!([])),
+            &[("overrides/options.txt", b"fov:70")],
+        );
+        let pack_bytes = std::fs::read(&built).unwrap();
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/700/files/7001"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": cf_file_with(7001, 700, "locked-pack-1.0.zip", None, &pack_bytes)
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/700/files/7001/download-url"))
+            .respond_with(ResponseTemplate::new(403))
+            .mount(&server)
+            .await;
+        let edge = derived_path(7001, "locked-pack-1.0.zip");
+        let media = format!("/mediafilez{edge}");
+        crate::modpack_summary::tests::mount_edge_cdn(&server, &edge, &media, pack_bytes).await;
+        let petalfall = derive_petalfall(tmp.path(), &server, true);
+        let source = ModpackSource::Platform {
+            platform: Platform::CurseForge,
+            project_id: "700".into(),
+            version_id: "7001".into(),
+        };
+
+        let outcome = petalfall
+            .install_modpack(
+                &source,
+                Some("拼地址下的包"),
+                &ImportSelection::default(),
+                "task-derived-pack",
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(outcome.modpack.platform, Some(Platform::CurseForge));
+        assert_eq!(outcome.modpack.version_id.as_deref(), Some("7001"));
+        assert_eq!(
+            std::fs::read(outcome.version_dir.join("options.txt")).unwrap(),
+            b"fov:70"
+        );
+        let cdn = crate::modpack_summary::tests::cdn_requests(&server, &[&edge, &media]).await;
+        assert_eq!(
+            cdn,
+            vec![
+                ("HEAD".to_owned(), edge.clone(), false, false),
+                ("HEAD".to_owned(), media.clone(), false, false),
+                ("GET".to_owned(), media.clone(), false, false),
+            ],
+            "拼出的地址只被探测，包从跳转终点下载"
+        );
+        assert_eq!(
+            pack_cache_entries(tmp.path()),
+            Vec::<String>::new(),
+            "导入后不留下载缓存"
+        );
+        assert!(
+            !petalfall
+                .blocked_claims_dir()
+                .join("curseforge-7001")
+                .exists(),
+            "没走认领"
         );
     }
 
@@ -4636,7 +7288,10 @@ mod tests {
 
     async fn call_cleanup(petalfall: &Petalfall, entry: &str) -> Result<()> {
         match entry {
-            "discard_modpack_import" => petalfall.discard_modpack_import("半成品").await.map(drop),
+            "discard_modpack_import" => petalfall
+                .discard_modpack_import("半成品", &dir_was_created())
+                .await
+                .map(drop),
             "settle_modpack_import" => {
                 petalfall
                     .settle_modpack_import("半成品", "task-h", MarkerSettlement::Cancelled)
@@ -4690,7 +7345,7 @@ mod tests {
         let before = disk_state(tmp.path());
 
         let err = petalfall
-            .discard_modpack_import("半成品")
+            .discard_modpack_import("半成品", &dir_was_created())
             .await
             .unwrap_err();
 
@@ -4738,5 +7393,658 @@ mod tests {
         );
         assert_eq!(server.received_requests().await.unwrap().len(), 0);
         assert_eq!(disk_state(tmp.path()), before);
+    }
+
+    /// 收下通道里已到的步骤事件：(步骤表, 下标)，按发出顺序；别的事件不要。
+    fn drain_phases(
+        rx: &mut tokio::sync::mpsc::UnboundedReceiver<CoreEvent>,
+    ) -> Vec<(Vec<InstallPhase>, usize)> {
+        let mut phases = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            if let CoreEvent::Phase { plan, index } = event {
+                phases.push((plan, index));
+            }
+        }
+        phases
+    }
+
+    /// 步骤事件守协议：下标落在表内且严格变大；后一条可以带改写过的表，但前一条走到的那一段（`..=index`）原样不变。
+    fn assert_phase_protocol(phases: &[(Vec<InstallPhase>, usize)]) {
+        for (plan, index) in phases {
+            assert!(*index < plan.len(), "下标越界：{phases:?}");
+        }
+        for pair in phases.windows(2) {
+            let ((before, at), (after, next)) = (&pair[0], &pair[1]);
+            assert!(next > at, "下标没有变大：{phases:?}");
+            assert_eq!(
+                after[..=*at],
+                before[..=*at],
+                "改写动了走过的步骤：{phases:?}"
+            );
+        }
+    }
+
+    /// 两张表逐项照契约的顺序：预排的表按原版包排、放文件与解覆盖文件都算上；确切的表在原版四步之后接加载器各步，
+    /// 没有的步骤不排。
+    #[test]
+    fn import_plans_list_the_steps_in_contract_order() {
+        use InstallPhase::*;
+        let local = ModpackSource::File {
+            path: PathBuf::from("pack.mrpack"),
+        };
+        let platform = platform_source("pv");
+        assert_eq!(
+            import_prelude_plan(&local),
+            [
+                ModpackRead,
+                Metadata,
+                Libraries,
+                Assets,
+                Natives,
+                ModpackFiles,
+                ModpackOverrides
+            ]
+        );
+        assert_eq!(
+            import_prelude_plan(&platform),
+            [
+                ModpackDownload,
+                ModpackRead,
+                Metadata,
+                Libraries,
+                Assets,
+                Natives,
+                ModpackFiles,
+                ModpackOverrides
+            ]
+        );
+        assert_eq!(
+            import_plan(&local, None, false, true, false),
+            [
+                ModpackRead,
+                Metadata,
+                Libraries,
+                Assets,
+                Natives,
+                ModpackOverrides
+            ]
+        );
+        assert_eq!(
+            import_plan(&platform, Some(PackLoaderKind::Fabric), true, true, true),
+            [
+                ModpackDownload,
+                ModpackRead,
+                Metadata,
+                Libraries,
+                Assets,
+                Natives,
+                LoaderProfile,
+                LoaderLibraries,
+                ModpackFiles,
+                ModpackOverrides,
+                Template
+            ]
+        );
+        assert_eq!(
+            import_plan(&local, Some(PackLoaderKind::NeoForge), true, false, true),
+            [
+                ModpackRead,
+                Metadata,
+                Libraries,
+                Assets,
+                Natives,
+                LoaderQueue,
+                Java,
+                LoaderInstaller,
+                LoaderLibraries,
+                LoaderProcessors,
+                ModpackFiles,
+                Template
+            ]
+        );
+        // 没有文件要放、没有覆盖文件、不套默认设置：只剩拿包、读包与装原版。
+        assert_eq!(
+            import_plan(&platform, None, false, false, false),
+            [
+                ModpackDownload,
+                ModpackRead,
+                Metadata,
+                Libraries,
+                Assets,
+                Natives
+            ]
+        );
+    }
+
+    /// 每种来源、加载器与有无文件、覆盖文件、模板的组合：确切的表与预排的表在拿包、读包一段相同（平台 2 步、
+    /// 本地 1 步），其后是原版四步、加载器各步与按有无排的收尾几步；读包之后改写得了，改写后整张表能按顺序
+    /// 报完（某步重复出现或改动了走过的步骤都会在这里崩）。
+    #[test]
+    fn import_plans_keep_the_prelude_prefix_for_every_pack_shape() {
+        use InstallPhase::*;
+        let local = ModpackSource::File {
+            path: PathBuf::from("pack.mrpack"),
+        };
+        let platform = platform_source("pv");
+        let loaders = [
+            None,
+            Some(PackLoaderKind::Fabric),
+            Some(PackLoaderKind::Quilt),
+            Some(PackLoaderKind::Forge),
+            Some(PackLoaderKind::NeoForge),
+        ];
+        for (source, fetched) in [
+            (&local, vec![ModpackRead]),
+            (&platform, vec![ModpackDownload, ModpackRead]),
+        ] {
+            let prelude = import_prelude_plan(source);
+            assert_eq!(prelude[..fetched.len()], fetched[..]);
+            for loader in loaders {
+                for shape in 0..8u8 {
+                    let (files, overrides, template) =
+                        (shape & 1 != 0, shape & 2 != 0, shape & 4 != 0);
+                    let plan = import_plan(source, loader, files, overrides, template);
+                    let case = format!(
+                        "{source:?} {loader:?} files={files} overrides={overrides} template={template}"
+                    );
+                    assert_eq!(plan[..fetched.len()], prelude[..fetched.len()], "{case}");
+                    let rest = &plan[fetched.len()..];
+                    assert_eq!(rest[..4], [Metadata, Libraries, Assets, Natives], "{case}");
+                    let loader_steps: &[InstallPhase] = match loader {
+                        None => &[],
+                        Some(PackLoaderKind::Fabric | PackLoaderKind::Quilt) => {
+                            &[LoaderProfile, LoaderLibraries]
+                        }
+                        Some(PackLoaderKind::Forge | PackLoaderKind::NeoForge) => &[
+                            LoaderQueue,
+                            Java,
+                            LoaderInstaller,
+                            LoaderLibraries,
+                            LoaderProcessors,
+                        ],
+                    };
+                    let tail: Vec<InstallPhase> = [
+                        (files, ModpackFiles),
+                        (overrides, ModpackOverrides),
+                        (template, Template),
+                    ]
+                    .into_iter()
+                    .filter_map(|(on, phase)| on.then_some(phase))
+                    .collect();
+                    assert_eq!(
+                        rest[4..],
+                        [loader_steps, tail.as_slice()].concat()[..],
+                        "{case}"
+                    );
+
+                    let announcer = PhaseAnnouncer::new(None, prelude.clone());
+                    for phase in &fetched {
+                        announcer.enter(*phase);
+                    }
+                    let announcer = PhaseAnnouncer::resume(None, announcer.revise(plan.clone()));
+                    for phase in rest {
+                        announcer.enter(*phase);
+                    }
+                }
+            }
+        }
+    }
+
+    /// 一步到位导入带远程文件与覆盖文件的包：读包一步带预排的表，之后带确切的表一路报到最后一步（套默认设置），
+    /// 每一步都报到、下标逐个变大，走过的步骤不被改写。不给事件出口时同一个包照常导入。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn importing_a_pack_reports_each_step_against_the_revised_plan() {
+        use InstallPhase::*;
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let uri = server.uri();
+        Mock::given(method("POST"))
+            .and(path("/v1/mods/files"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": [
+                    cf_file_with(11, 1, "jei.jar", Some(format!("{uri}/f/11")), b"jei"),
+                ]})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/mods"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"data": [cf_mod(1, 6)]})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/f/11"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"jei".to_vec()))
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = tmp.path().join("步骤包.zip");
+        write_curseforge_pack(
+            &pack,
+            &curseforge_vanilla_manifest(serde_json::json!([
+                { "projectID": 1, "fileID": 11, "required": true }
+            ])),
+            &[("overrides/config/a.txt", b"cfg")],
+        );
+        let petalfall = petalfall(tmp.path(), &server).with_curseforge_key("k");
+        let source = ModpackSource::File { path: pack };
+        let none = ImportSelection::default();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let outcome = petalfall
+            .install_modpack(&source, Some("报步骤"), &none, "task-steps", Some(&tx))
+            .await
+            .unwrap();
+        drop(tx);
+        let phases = drain_phases(&mut rx);
+
+        let prelude = import_prelude_plan(&source);
+        let exact = vec![
+            ModpackRead,
+            Metadata,
+            Libraries,
+            Assets,
+            Natives,
+            ModpackFiles,
+            ModpackOverrides,
+            Template,
+        ];
+        assert_ne!(
+            prelude, exact,
+            "确切的表要与预排的不同，才看得出读包之后改写了"
+        );
+        assert_eq!(phases[0], (prelude, 0));
+        assert!(
+            phases[1..].iter().all(|(plan, _)| *plan == exact),
+            "{phases:?}"
+        );
+        assert_eq!(
+            phases.iter().map(|(_, index)| *index).collect::<Vec<_>>(),
+            (0..exact.len()).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            phases.last().map(|(plan, index)| plan[*index]),
+            Some(Template)
+        );
+        assert_phase_protocol(&phases);
+        let dir = outcome.version_dir;
+        assert_eq!(
+            std::fs::read(dir.join("mods").join("jei.jar")).unwrap(),
+            b"jei"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("config").join("a.txt")).unwrap(),
+            b"cfg"
+        );
+
+        let quiet = petalfall
+            .install_modpack(&source, Some("不报步骤"), &none, "task-quiet", None)
+            .await
+            .unwrap();
+        let dir = quiet.version_dir;
+        assert_eq!(
+            std::fs::read(dir.join("mods").join("jei.jar")).unwrap(),
+            b"jei"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("config").join("a.txt")).unwrap(),
+            b"cfg"
+        );
+        assert_eq!(
+            (quiet.modpack.remote_files, quiet.modpack.override_files),
+            (1, 1)
+        );
+    }
+
+    /// 准备与落盘分两步调：准备一步只报下载整合包、读包（带预排的表），落盘一步带确切的表从装原版接着报，不从头
+    /// 报；Fabric 的两步排在原版四步之后，一直报到套默认设置。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn prepare_then_import_continues_the_steps_instead_of_restarting() {
+        use InstallPhase::*;
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        mount_fabric(&server).await;
+        let uri = server.uri();
+        let mut manifest =
+            index(serde_json::json!({"minecraft": "test", "fabric-loader": "0.15.0"}));
+        manifest["files"] = serde_json::json!([{
+            "path": "mods/core.jar", "hashes": { "sha1": sha1_hex(b"core") },
+            "downloads": ["https://cdn.modrinth.com/data/x/core.jar"], "fileSize": 4
+        }]);
+        Mock::given(method("GET"))
+            .and(path("/cdn/core.jar"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"core".to_vec()))
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let built = tmp.path().join("built.mrpack");
+        write_pack(&built, &manifest, &[("overrides/config/a.txt", b"cfg")]);
+        let bytes = std::fs::read(&built).unwrap();
+        mount_platform_pack(&server, "pv-steps", &sha1_hex(&bytes), bytes).await;
+        let petalfall = petalfall(tmp.path(), &server);
+        let source = platform_source("pv-steps");
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let mut prepared = petalfall
+            .prepare_modpack(
+                &source,
+                Some("分两步"),
+                &ImportSelection::default(),
+                Some(&tx),
+            )
+            .await
+            .unwrap();
+        let prelude = import_prelude_plan(&source);
+        let prepared_phases = drain_phases(&mut rx);
+        assert_eq!(prepared_phases, vec![(prelude.clone(), 0), (prelude, 1)]);
+        // 清单只认 https 地址，准备好之后把任务地址换到本地 mock 再导入。
+        for download in &mut prepared.remote {
+            download.task.url = format!("{uri}/cdn/core.jar");
+        }
+        let outcome = petalfall
+            .import_modpack(prepared, "task-two-steps", Some(&tx))
+            .await
+            .unwrap();
+        drop(tx);
+        let imported = drain_phases(&mut rx);
+
+        let exact = vec![
+            ModpackDownload,
+            ModpackRead,
+            Metadata,
+            Libraries,
+            Assets,
+            Natives,
+            LoaderProfile,
+            LoaderLibraries,
+            ModpackFiles,
+            ModpackOverrides,
+            Template,
+        ];
+        assert!(
+            imported.iter().all(|(plan, _)| *plan == exact),
+            "{imported:?}"
+        );
+        assert_eq!(
+            imported.iter().map(|(_, index)| *index).collect::<Vec<_>>(),
+            (2..exact.len()).collect::<Vec<_>>(),
+            "落盘一步从装原版接着报"
+        );
+        let all: Vec<_> = prepared_phases.into_iter().chain(imported).collect();
+        assert_phase_protocol(&all);
+        let dir = outcome.version_dir;
+        assert_eq!(
+            std::fs::read(dir.join("mods").join("core.jar")).unwrap(),
+            b"core"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("config").join("a.txt")).unwrap(),
+            b"cfg"
+        );
+        assert_eq!(
+            outcome.modpack.loader.map(|loader| loader.kind),
+            Some(PackLoaderKind::Fabric)
+        );
+    }
+
+    /// 早期 Forge 的旧式安装器：install_profile 声明通用 jar 的坐标与它在安装器里的路径，versionInfo 内联版本
+    /// JSON（继承原版 `mc`）。没有处理器，装的时候不拉起 Java。
+    fn legacy_forge_installer(mc: &str, forge: &str) -> Vec<u8> {
+        let coordinate = format!("net.minecraftforge:forge:{mc}-{forge}");
+        let profile = serde_json::json!({
+            "install": { "path": coordinate, "filePath": "/forge-universal.jar" },
+            "versionInfo": {
+                "id": format!("{mc}-forge-{forge}"),
+                "inheritsFrom": mc,
+                "mainClass": "net.minecraft.launchwrapper.Launch",
+                "libraries": [{ "name": coordinate }]
+            }
+        });
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let stored = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("install_profile.json", stored).unwrap();
+        writer.write_all(profile.to_string().as_bytes()).unwrap();
+        writer.start_file("forge-universal.jar", stored).unwrap();
+        writer.write_all(b"universal-jar").unwrap();
+        writer.finish().unwrap().into_inner()
+    }
+
+    /// 导入 Forge 包走真实的安装链路（旧式安装器，见 [`legacy_forge_installer`]）：读包一步带预排的表，之后带确切的
+    /// 表从装原版一路报到套默认设置，Forge 的 Java、安装器、库、处理器四步排在原版四步之后、解覆盖文件之前；实例的
+    /// 版本 JSON 抄自装出的 Forge 版本，通用 jar 落在库目录里。安装器的 Maven 地址经下载源方案落到 mock；设置里固定的
+    /// 假 Java 8 预先记进识别缓存，取 Java 时不拉起它。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn importing_a_forge_pack_reports_every_step_through_the_installer() {
+        use InstallPhase::*;
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        Mock::given(method("GET"))
+            .and(path(
+                "/net/minecraftforge/forge/test-1.0/forge-test-1.0-installer.jar",
+            ))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_bytes(legacy_forge_installer("test", "1.0")),
+            )
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("jdk-8");
+        let java8 = petalfall_java::java_exe_in_home(&home);
+        for file in [
+            java8.clone(),
+            home.join("release"),
+            home.join("lib").join("rt.jar"),
+        ] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"stub").unwrap();
+        }
+        let config = PetalfallConfig {
+            default_java: Some(java8.clone()),
+            extra_java_paths: vec![java8],
+            auto_download_java: false,
+            ..PetalfallConfig::default()
+        };
+        let mc = tmp.path().join("mc");
+        let petalfall = Petalfall::for_test(config, tmp.path().join("data"), mc.clone())
+            .with_manifest_url(format!("{}/manifest.json", server.uri()))
+            .with_source_routes(
+                Arc::new(crate::sources::tests::Routes {
+                    official: server.uri(),
+                    mirror: server.uri(),
+                }),
+                Duration::from_secs(600),
+                Duration::from_secs(2),
+            );
+        let seeded = petalfall
+            .detect_java_with(&crate::java::JavaEnv::for_test(
+                |_: &Path| {
+                    Ok("java version \"1.8.0_51\"\nJava HotSpot(TM) 64-Bit Server VM (build 25.51-b03, mixed mode)\n".to_owned())
+                },
+                String::new(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            seeded
+                .iter()
+                .map(|java| (java.version.major, java.is_complete()))
+                .collect::<Vec<_>>(),
+            vec![(8, true)]
+        );
+        let pack = tmp.path().join("锻造包.mrpack");
+        write_pack(
+            &pack,
+            &index(serde_json::json!({"minecraft": "test", "forge": "1.0"})),
+            &[("overrides/config/a.txt", b"cfg")],
+        );
+        let source = ModpackSource::File { path: pack };
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let outcome = petalfall
+            .install_modpack(
+                &source,
+                Some("锻造"),
+                &ImportSelection::default(),
+                "task-forge",
+                Some(&tx),
+            )
+            .await
+            .unwrap();
+        drop(tx);
+        let phases = drain_phases(&mut rx);
+
+        let exact = vec![
+            ModpackRead,
+            Metadata,
+            Libraries,
+            Assets,
+            Natives,
+            LoaderQueue,
+            Java,
+            LoaderInstaller,
+            LoaderLibraries,
+            LoaderProcessors,
+            ModpackOverrides,
+            Template,
+        ];
+        assert_eq!(phases[0], (import_prelude_plan(&source), 0));
+        assert!(
+            phases[1..].iter().all(|(plan, _)| *plan == exact),
+            "{phases:?}"
+        );
+        assert_eq!(
+            phases
+                .iter()
+                .map(|(plan, index)| plan[*index])
+                .collect::<Vec<_>>(),
+            exact
+        );
+        assert_phase_protocol(&phases);
+
+        assert_eq!(
+            outcome.modpack.loader,
+            Some(PackLoader {
+                kind: PackLoaderKind::Forge,
+                version: "1.0".to_owned(),
+            })
+        );
+        let dir = outcome.version_dir;
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join("锻造.json")).unwrap()).unwrap();
+        assert_eq!(
+            (&json["id"], &json["inheritsFrom"], &json["mainClass"]),
+            (
+                &serde_json::json!("锻造"),
+                &serde_json::json!("test"),
+                &serde_json::json!("net.minecraft.launchwrapper.Launch")
+            )
+        );
+        assert!(
+            mc.join("versions")
+                .join("test-forge-1.0")
+                .join("test-forge-1.0.json")
+                .is_file()
+        );
+        assert_eq!(
+            std::fs::read(
+                mc.join("libraries")
+                    .join("net/minecraftforge/forge/test-1.0/forge-test-1.0.jar")
+            )
+            .unwrap(),
+            b"universal-jar"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("config").join("a.txt")).unwrap(),
+            b"cfg"
+        );
+    }
+
+    /// 准备与落盘用的是同一游戏目录上两个配置不同的门面：报不报套默认设置只看准备时排定的表，套不套照旧看落盘
+    /// 时的配置。准备时关、落盘时开：表里没有这一步，一路不报（不崩），默认设置照样补上；准备时开、落盘时关：
+    /// 这一步照表报到，默认设置不补。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn template_step_follows_the_prepared_plan_when_the_config_changes_before_import() {
+        use InstallPhase::*;
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = tmp.path().join("测试包.mrpack");
+        write_pack(
+            &pack,
+            &index(serde_json::json!({"minecraft": "test"})),
+            &[("overrides/options.txt", b"guiScale:3\nlang:en_us\n")],
+        );
+        let source = ModpackSource::File { path: pack };
+        let none = ImportSelection::default();
+        let mut off = petalfall(tmp.path(), &server);
+        off.set_new_instance_template(false);
+        let on = petalfall(tmp.path(), &server);
+        assert!(on.config().new_instance_template);
+        let servers: Vec<u8> = (0..fastrand::usize(1..2048))
+            .map(|_| fastrand::u8(..))
+            .collect();
+        let template = on.template_dir();
+        assert_eq!(template, off.template_dir());
+        std::fs::create_dir_all(&template).unwrap();
+        std::fs::write(template.join("servers.dat"), &servers).unwrap();
+        let without_template = vec![
+            ModpackRead,
+            Metadata,
+            Libraries,
+            Assets,
+            Natives,
+            ModpackOverrides,
+        ];
+        let with_template = [&without_template[..], &[Template][..]].concat();
+
+        for (prepare_with, import_with, name, exact, applied) in [
+            (&off, &on, "准备时关", without_template, true),
+            (&on, &off, "准备时开", with_template, false),
+        ] {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let prepared = prepare_with
+                .prepare_modpack(&source, Some(name), &none, Some(&tx))
+                .await
+                .unwrap();
+            let outcome = import_with
+                .import_modpack(prepared, &format!("task-{name}"), Some(&tx))
+                .await
+                .unwrap();
+            drop(tx);
+            let phases = drain_phases(&mut rx);
+
+            assert_eq!(phases[0], (import_prelude_plan(&source), 0), "{name}");
+            assert!(
+                phases[1..].iter().all(|(plan, _)| *plan == exact),
+                "{name}：{phases:?}"
+            );
+            // 报到的步骤与准备时排定的表逐项相同：准备时关的一路里没有 Template，准备时开的一路最后一步是它。
+            assert_eq!(
+                phases
+                    .iter()
+                    .map(|(plan, index)| plan[*index])
+                    .collect::<Vec<_>>(),
+                exact,
+                "{name}"
+            );
+            assert_phase_protocol(&phases);
+            let dir = outcome.version_dir;
+            // 包里的设置留着，写着游戏默认语言的那一行在导入时去掉了。
+            assert_eq!(
+                std::fs::read(dir.join("options.txt")).unwrap(),
+                b"guiScale:3\n",
+                "{name}"
+            );
+            let copied = dir.join("servers.dat");
+            if applied {
+                assert_eq!(std::fs::read(&copied).unwrap(), servers, "{name}");
+            } else {
+                assert!(!copied.exists(), "{name}");
+            }
+        }
     }
 }

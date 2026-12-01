@@ -14,6 +14,7 @@
 use std::error::Error as StdError;
 use std::path::Path;
 
+use petalfall_core::instance_move::{BaseConflict, BaseConflictReason};
 use petalfall_core::{
     AuthError, BaseError, CoreError, CoverImageError, CredentialRealm, DownloadError, InstallError,
     InstanceError, JavaError, LaunchError, ModPlatformError, ModpackError, MoveBlocker,
@@ -96,6 +97,9 @@ pub mod code {
     pub const WORLD_NAME_UNENCODABLE: &str = "world_name_unencodable";
     /// 平台给出的文件名不能安全落盘（detail.platform、file_name）。
     pub const UNSAFE_FILE_NAME: &str = "unsafe_file_name";
+    /// 要装的 Mod 文件（主项或前置）不是 .jar，这一版只支持 .jar 格式的 Mod，一个文件都没下
+    /// （detail.platform、file_name）。
+    pub const MOD_FILE_UNSUPPORTED: &str = "mod_file_unsupported";
     /// CurseForge 作者禁止第三方分发，文件只能去网页手动下载。detail.files 为对象数组，每项
     /// `{ project_id, file_id, file_name, web_url, destination, sha1, fingerprint, size }`。
     pub const DISTRIBUTION_BLOCKED: &str = "distribution_blocked";
@@ -109,11 +113,15 @@ pub mod code {
     pub const MODPACK_CORRUPT: &str = "modpack_corrupt";
     /// 整合包里有条目用了不支持的压缩方式（detail.path、entry、method）。
     pub const MODPACK_UNSUPPORTED_COMPRESSION: &str = "modpack_unsupported_compression";
-    /// 整合包里有越出实例目录、写进启动器元数据目录或符号链接的条目（detail.path）。
+    /// 整合包里有越出实例目录、写进启动器元数据目录、落在实例自己的版本文件上或符号链接的条目（detail.path）。
     pub const MODPACK_UNSAFE_PATH: &str = "modpack_unsafe_path";
     /// 新实例名不可用（detail.name、rule：empty / too_long / illegal_char / reserved / leading_dot /
     /// duplicate）。
     pub const INSTANCE_NAME_INVALID: &str = "instance_name_invalid";
+    /// 整合包要用的原版或加载器的版本目录名下已经有一个别的版本，装了会换掉它的版本 JSON（detail.id 为那个
+    /// 版本，detail.inherited_by 为直接继承它、要玩家先处理的版本，启动器自己落下、没人用的依赖版本目录不算，
+    /// 没有时为空数组）。前端没有统一说法，显示后端原文。
+    pub const MODPACK_BASE_OCCUPIED: &str = "modpack_base_occupied";
     /// 启动器写在实例里的 JSON 文件读不懂（detail.path）。
     pub const JSON_FILE_INVALID: &str = "json_file_invalid";
     /// 系统时钟早于 1970 年。
@@ -210,14 +218,15 @@ pub mod code {
     /// 要改的服务器不在固定列表里。detail：`{ address }`。
     pub const SERVER_NOT_PINNED: &str = "server_not_pinned";
     /// 实例移不了：执行前重新预检遇到的第一个问题。detail：`{ id, blocker }`，blocker 的形状同预检结果里的
-    /// 一项（[`move_blocker_json`]）。
+    /// 一项（[`move_blocker_json`](super::move_blocker_json)）。
     pub const INSTANCE_MOVE_BLOCKED: &str = "instance_move_blocked";
     /// 跨盘移动时复制出的文件读回比对不上，整次移动已回滚，原件没动。detail：`{ path }`，为对不上的副本。
     pub const INSTANCE_MOVE_VERIFY_FAILED: &str = "instance_move_verify_failed";
     /// 实例的版本不支持这种直达方式。detail：`{ version_id, mode: "singleplayer" | "multiplayer" }`。
     pub const QUICK_PLAY_UNSUPPORTED: &str = "quick_play_unsupported";
     /// 任务发起时的游戏目录已经不是当前目录（切换目录之后重试）：同名实例在别的目录里是另一个实例，什么都没动。
-    /// detail：`{ expected, current }`，expected 是任务带来的发起时目录，current 是此刻的当前目录。
+    /// 写侧栏固定时校验完、写入前切换了目录也报它，什么都没写。detail：`{ expected, current }`，expected 是任务带来的
+    /// 发起时目录（写固定时是校验时的目录），current 是此刻的当前目录。
     pub const GAME_DIR_CHANGED: &str = "game_dir_changed";
 }
 
@@ -330,7 +339,11 @@ pub(crate) fn move_blocker_json(blocker: &MoveBlocker) -> Value {
             "kind": "links",
             "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
         }),
-        MoveBlocker::BaseConflict(ids) => json!({ "kind": "base_conflict", "bases": ids }),
+        MoveBlocker::BaseConflict(conflicts) => json!({
+            "kind": "base_conflict",
+            "bases": conflicts.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            "conflicts": conflicts.iter().map(base_conflict_json).collect::<Vec<_>>(),
+        }),
         MoveBlocker::InsufficientSpace { needed, available } => json!({
             "kind": "insufficient_space",
             "needed": needed,
@@ -352,6 +365,22 @@ pub(crate) fn move_blocker_json(blocker: &MoveBlocker) -> Value {
             data_format_unreadable_fields(path, reason),
         ),
     }
+}
+
+/// base_conflict 里的一处：挡路的目录、为什么挡、目标的实例库列不列它、谁靠它运行，前端据此说清怎么处理。
+fn base_conflict_json(conflict: &BaseConflict) -> Value {
+    let reason = match conflict.reason {
+        BaseConflictReason::Differs => "differs",
+        BaseConflictReason::MissingJson => "missing_json",
+        BaseConflictReason::UnreadableJson => "unreadable_json",
+    };
+    json!({
+        "id": conflict.id,
+        "path": conflict.dir.display().to_string(),
+        "reason": reason,
+        "listed": conflict.listed,
+        "dependents": conflict.dependents,
+    })
 }
 
 /// 两种数据格式拦截项与同名错误的 detail 只差一个 `kind`，字段由同一个函数给出。
@@ -429,17 +458,21 @@ fn core_code(err: &CoreError) -> &'static str {
         CoreError::NoJava { .. } => code::JAVA_MISSING,
         CoreError::PrecheckFailed(_) => code::PRECHECK_FAILED,
         CoreError::TaskJoin(_) => code::INTERNAL,
+        CoreError::PhaseOrder(_) => code::INTERNAL,
         CoreError::PlatformUnsupported => code::PLATFORM_UNSUPPORTED,
         CoreError::InvalidProjectId { .. } => code::INVALID_ARGUMENT,
         CoreError::InvalidResourceTarget(_) => code::INVALID_ARGUMENT,
+        CoreError::ProxyIncomplete => code::INVALID_ARGUMENT,
         CoreError::WorldNotFound { .. } => code::WORLD_NOT_FOUND,
         CoreError::WorldNameUnencodable { .. } => code::WORLD_NAME_UNENCODABLE,
         CoreError::WorldBackupNotFound { .. } => code::WORLD_BACKUP_NOT_FOUND,
         CoreError::UnsafeFileName { .. } => code::UNSAFE_FILE_NAME,
+        CoreError::ModFileUnsupported { .. } => code::MOD_FILE_UNSUPPORTED,
         CoreError::FileDistributionBlocked { .. } => code::DISTRIBUTION_BLOCKED,
         CoreError::ClaimFolderInvalid { .. } => code::IO,
         CoreError::Modpack(e) => modpack_code(e),
         CoreError::InstanceNameInvalid { .. } => code::INSTANCE_NAME_INVALID,
+        CoreError::BaseVersionOccupied { .. } => code::MODPACK_BASE_OCCUPIED,
         CoreError::JsonFileInvalid { .. } => code::JSON_FILE_INVALID,
         CoreError::JsonSerialize(_) => code::INTERNAL,
         CoreError::SystemClock(_) => code::SYSTEM_CLOCK,
@@ -504,9 +537,9 @@ fn modpack_code(err: &ModpackError) -> &'static str {
         ModpackError::Corrupt { .. } => code::MODPACK_CORRUPT,
         ModpackError::UnsupportedCompression { .. } => code::MODPACK_UNSUPPORTED_COMPRESSION,
         ModpackError::NotOptional { .. } => code::INVALID_ARGUMENT,
-        ModpackError::UnsafePath { .. } | ModpackError::SymlinkEntry { .. } => {
-            code::MODPACK_UNSAFE_PATH
-        }
+        ModpackError::UnsafePath { .. }
+        | ModpackError::InstanceFileCollision { .. }
+        | ModpackError::SymlinkEntry { .. } => code::MODPACK_UNSAFE_PATH,
         ModpackError::Io { .. } => code::IO,
         ModpackError::Cancelled => code::CANCELLED,
         ModpackError::ExportCheckFailed { .. } => code::MODPACK_EXPORT_CHECK_FAILED,
@@ -518,6 +551,7 @@ fn base_code(err: &BaseError) -> &'static str {
         BaseError::Io { .. } => code::IO,
         BaseError::HashMismatch { .. } => code::HASH_MISMATCH,
         BaseError::MissingLocalAppData => code::DATA_DIR_MISSING,
+        BaseError::InvalidProxy { .. } => code::INVALID_ARGUMENT,
         BaseError::HttpClientBuild(_)
         | BaseError::UrlParse { .. }
         | BaseError::UrlMissingHost(_)
@@ -530,7 +564,9 @@ fn install_code(err: &InstallError) -> &'static str {
         InstallError::LoaderVersionNotFound { .. } => code::LOADER_VERSION_NOT_FOUND,
         InstallError::Download(_) => code::DOWNLOAD_FAILED,
         InstallError::UnsafePath { .. } => code::INSTALL_UNSAFE_PATH,
-        InstallError::LoaderLibraryMissing { .. } => code::LOADER_LIBRARY_MISSING,
+        InstallError::LoaderLibraryMissing { .. } | InstallError::LoaderOutputDirMissing { .. } => {
+            code::LOADER_LIBRARY_MISSING
+        }
         _ => code::INSTALL_FAILED,
     }
 }
@@ -750,6 +786,10 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
         CoreError::UnsafeFileName {
             platform,
             file_name,
+        }
+        | CoreError::ModFileUnsupported {
+            platform,
+            file_name,
         } => {
             detail.insert("platform".to_owned(), json!(platform));
             detail.insert("file_name".to_owned(), json!(file_name));
@@ -764,6 +804,12 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
         CoreError::InstanceNameInvalid { name, rule } => {
             detail.insert("name".to_owned(), json!(name));
             detail.insert("rule".to_owned(), json!(rule.code()));
+        }
+        CoreError::BaseVersionOccupied {
+            id, inherited_by, ..
+        } => {
+            detail.insert("id".to_owned(), json!(id));
+            detail.insert("inherited_by".to_owned(), json!(inherited_by));
         }
         CoreError::JsonFileInvalid { path, .. } => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
@@ -780,6 +826,7 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
                 detail.insert("reason".to_owned(), json!(reason));
             }
             ModpackError::UnsafePath { path, .. }
+            | ModpackError::InstanceFileCollision { path, .. }
             | ModpackError::SymlinkEntry { path }
             | ModpackError::DuplicatePath { path }
             | ModpackError::NotOptional { path } => {
@@ -866,7 +913,10 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             detail.insert("entry".to_owned(), json!(entry));
             detail.insert("path".to_owned(), json!(path));
         }
-        CoreError::Install(InstallError::LoaderLibraryMissing { path }) => {
+        CoreError::Install(
+            InstallError::LoaderLibraryMissing { path }
+            | InstallError::LoaderOutputDirMissing { path },
+        ) => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
         }
         CoreError::JavaPathInvalid { path, reason, .. } => {
@@ -1142,6 +1192,20 @@ mod tests {
         assert_eq!(unsafe_name.code, code::UNSAFE_FILE_NAME);
         assert_eq!(unsafe_name.detail.unwrap()["file_name"], json!("../x.jar"));
 
+        let not_jar: CommandError = CoreError::ModFileUnsupported {
+            platform: "CurseForge",
+            file_name: "voxelmap-1.12.2.litemod".into(),
+        }
+        .into();
+        assert_eq!(not_jar.code, code::MOD_FILE_UNSUPPORTED);
+        assert_eq!(
+            not_jar.message,
+            "CurseForge 给出的文件 voxelmap-1.12.2.litemod 不是 .jar，这一版只支持 .jar 格式的 Mod，已拒绝安装"
+        );
+        let detail = not_jar.detail.unwrap();
+        assert_eq!(detail["platform"], json!("CurseForge"));
+        assert_eq!(detail["file_name"], json!("voxelmap-1.12.2.litemod"));
+
         let target: CommandError =
             CoreError::InvalidResourceTarget("数据包要指明存档".into()).into();
         assert_eq!(target.code, code::INVALID_ARGUMENT);
@@ -1153,6 +1217,24 @@ mod tests {
         .into();
         assert_eq!(project.code, code::INVALID_ARGUMENT);
         assert_eq!(project.detail.unwrap()["project_id"], json!("jei"));
+    }
+
+    /// 前端认得「Mod 文件不是 .jar」这个码：ipc 里声明了同一个码，任务失败原因给了它的说法。两边各写一份，改了一边这里就失败。
+    #[test]
+    fn front_end_knows_the_mod_file_unsupported_code() {
+        let ipc = include_str!("../../../src/ipc/mods.ts");
+        assert!(
+            ipc.contains(&format!(
+                "export const MOD_FILE_UNSUPPORTED_ERROR_CODE = \"{}\";",
+                code::MOD_FILE_UNSUPPORTED
+            )),
+            "app/src/ipc/mods.ts 里的错误码与后端不一致"
+        );
+        let flows = include_str!("../../../src/copy/flows.ts");
+        assert!(
+            flows.contains(&format!("case \"{}\":", code::MOD_FILE_UNSUPPORTED)),
+            "app/src/copy/flows.ts 的任务失败原因里没有这个码的说法"
+        );
     }
 
     #[test]
@@ -1176,6 +1258,61 @@ mod tests {
         let detail = unsafe_path.detail.unwrap();
         assert_eq!(detail["path"], json!("overrides/../evil.txt"));
         assert_eq!(detail["causes"], json!(["路径含父目录组件 '..'"]));
+
+        // 前端对这个错误码没有统一说法，界面上显示的就是这句原文：出路要写在里面。
+        let collision: CommandError = CoreError::from(ModpackError::InstanceFileCollision {
+            path: "overrides/周末包.json".into(),
+            instance: "周末包".into(),
+        })
+        .into();
+        assert_eq!(collision.code, code::MODPACK_UNSAFE_PATH);
+        assert_eq!(
+            collision.message,
+            "整合包里的 overrides/周末包.json 落在实例「周末包」自己的版本文件（版本 JSON、主 jar 或 natives 目录）上，换一个实例名再导入"
+        );
+        assert_eq!(
+            collision.detail.unwrap()["path"],
+            json!("overrides/周末包.json")
+        );
+
+        // 同样没有统一说法、显示原文的一条：是哪个版本、它是什么、该怎么办都要在这句里。
+        let occupied: CommandError = CoreError::BaseVersionOccupied {
+            id: "1.20.1".into(),
+            wanted: "原版 1.20.1".into(),
+            found: "装着 Forge".into(),
+            inherited_by: Vec::new(),
+            claimed: true,
+        }
+        .into();
+        assert_eq!(occupied.code, code::MODPACK_BASE_OCCUPIED);
+        assert_eq!(
+            occupied.message,
+            "游戏目录里已有一个叫「1.20.1」的版本，它装着 Forge，不是这个整合包要用的原版 1.20.1。导入会把它的版本文件换掉，先给它改个名字再导入"
+        );
+        let detail = occupied.detail.unwrap();
+        assert_eq!(detail["id"], json!("1.20.1"));
+        assert_eq!(detail["inherited_by"], json!([]));
+        assert_eq!(detail.as_object().unwrap().len(), 2);
+
+        // 有别的版本直接继承着它时它改不了名，原文里的出路换成先把继承它的版本移走或删掉，detail 带上是哪些。
+        let inherited: CommandError = CoreError::BaseVersionOccupied {
+            id: "fabric-loader-0.15.0-1.20.1".into(),
+            wanted: "加载器 Fabric 0.15.0".into(),
+            found: "装着 Quilt".into(),
+            inherited_by: vec!["叠加一".into(), "叠加二".into()],
+            claimed: false,
+        }
+        .into();
+        assert_eq!(inherited.code, code::MODPACK_BASE_OCCUPIED);
+        assert_eq!(
+            inherited.message,
+            "游戏目录里已有一个叫「fabric-loader-0.15.0-1.20.1」的版本，它装着 Quilt，不是这个整合包要用的加载器 Fabric 0.15.0。它被「叠加一」、「叠加二」继承着，导入会把它的版本文件换掉；要导入这个整合包，得先把继承它的版本移走或删掉"
+        );
+        let detail = inherited.detail.unwrap();
+        assert_eq!(detail["id"], json!("fabric-loader-0.15.0-1.20.1"));
+        assert_eq!(detail["inherited_by"], json!(["叠加一", "叠加二"]));
+        // 目录是玩家的还是启动器落下的只写进原文，detail 里没有这一项。
+        assert_eq!(detail.as_object().unwrap().len(), 2);
 
         let invalid: CommandError = CoreError::from(ModpackError::ManifestInvalid {
             document: "manifest.json",
@@ -1443,6 +1580,14 @@ mod tests {
 
         let memory: CommandError = CoreError::MemoryUnavailable.into();
         assert_eq!(memory.code, code::MEMORY_UNAVAILABLE);
+
+        let phase: CommandError =
+            CoreError::PhaseOrder("步骤 Template 不在这次的步骤表 [Metadata] 里".into()).into();
+        assert_eq!(phase.code, code::INTERNAL);
+        assert_eq!(
+            phase.message,
+            "任务的步骤顺序出错（程序缺陷）：步骤 Template 不在这次的步骤表 [Metadata] 里"
+        );
 
         let feed: CommandError = CoreError::FeedParse {
             url: "https://x/news.json".into(),
@@ -1720,6 +1865,20 @@ mod tests {
         assert_eq!(
             missing.detail,
             Some(json!({ "path": path.display().to_string() }))
+        );
+
+        // 安装器生成的反混淆目录缺失归同一个码，正文说的是目录。
+        let dir = PathBuf::from("C:/mc/libraries/net/minecraft/client/1.21.1-20240808.144430");
+        let missing: CommandError =
+            InstallError::LoaderOutputDirMissing { path: dir.clone() }.into();
+        assert_eq!(missing.code, code::LOADER_LIBRARY_MISSING);
+        assert_eq!(
+            missing.message,
+            "加载器生成的目录 1.21.1-20240808.144430 缺失或是空的，它只能由加载器安装器生成，需要重新安装加载器"
+        );
+        assert_eq!(
+            missing.detail,
+            Some(json!({ "path": dir.display().to_string() }))
         );
     }
 

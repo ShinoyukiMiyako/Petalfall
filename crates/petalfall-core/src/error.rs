@@ -83,6 +83,10 @@ pub enum CoreError {
     /// 后台阻塞任务异常结束（如 Java 探测子任务 panic）。
     #[error("后台任务异常结束")]
     TaskJoin(#[from] tokio::task::JoinError),
+    /// 长任务报步骤违反了开工时排定的步骤表：程序缺陷，玩家处理不了。正式构建里不崩，让这个任务以内部错误失败，
+    /// 见 `instance_install::PhaseAnnouncer`。
+    #[error("任务的步骤顺序出错（程序缺陷）：{0}")]
+    PhaseOrder(String),
     /// 该操作在当前平台不受支持（微软登录凭据加密仅限 Windows）。
     #[error("该操作在当前平台不受支持（微软登录的凭据加密仅限 Windows）")]
     PlatformUnsupported,
@@ -95,6 +99,9 @@ pub enum CoreError {
     /// 资源安装的目标不成立（数据包没指明存档、非数据包却给了存档、整合包当单个资源装等）。
     #[error("安装目标不对：{0}")]
     InvalidResourceTarget(String),
+    /// 代理档位是指定 HTTP 或 SOCKS5 代理，主机与端口却没填全。
+    #[error("指定代理时主机与端口都要填")]
+    ProxyIncomplete,
     /// 数据包要装进的存档在该实例里不存在。
     #[error("实例 {version_id} 里没有存档 {world}")]
     WorldNotFound { version_id: String, world: String },
@@ -120,6 +127,14 @@ pub enum CoreError {
         platform: &'static str,
         file_name: String,
     },
+    /// 要装进 mods 的平台文件不是 .jar（.litemod、.zip 之类）：Mod 列表与启停只认 .jar，装进去既列不出来也启停不了。
+    #[error(
+        "{platform} 给出的文件 {file_name} 不是 .jar，这一版只支持 .jar 格式的 Mod，已拒绝安装"
+    )]
+    ModFileUnsupported {
+        platform: &'static str,
+        file_name: String,
+    },
     /// CurseForge 作者禁止第三方分发，这些文件拿不到下载地址，只能去网页手动下载。
     #[error(
         "这些文件的作者不允许启动器直接下载，需要到 CurseForge 网页手动下载：{}",
@@ -136,6 +151,24 @@ pub enum CoreError {
     InstanceNameInvalid {
         name: String,
         rule: petalfall_instance::NameViolation,
+    },
+    /// 整合包要把原版或加载器装进 `versions/<id>`，那个名字下却已经有一个别的版本：玩家或别的启动器给一个
+    /// 装着别的东西的版本起了这个名字。照装会把它的版本 JSON 换掉。都是给人看的短语：`wanted` 是整合包要装在
+    /// 这里的东西；`found` 接在「它」后面，说现在在这里的是什么（「装着 Forge」「继承自 1.20.1」）。
+    /// `inherited_by` 是经 `inheritsFrom` 直接继承它、要玩家先处理的版本（口径同 `blocking_dependents`，启动器
+    /// 自己落下、没人用的依赖版本目录不算），按 id 排序。`claimed` 说这个目录是不是玩家的：不在
+    /// 依赖版本记录里，或者被当实例用过，记录或痕迹读不出来时也算；启动器自己落下、没人玩过的为假。它只决定
+    /// 原文里的出路怎么写。
+    #[error(
+        "游戏目录里已有一个叫「{id}」的版本，它{found}，不是这个整合包要用的{wanted}。{}",
+        occupied_way_out(inherited_by, *claimed)
+    )]
+    BaseVersionOccupied {
+        id: String,
+        wanted: String,
+        found: String,
+        inherited_by: Vec<String>,
+        claimed: bool,
     },
     /// 启动器写在实例里的 JSON 文件（整合包信息、未完成标记、版本 JSON）读不懂。
     #[error("读不懂 {path}")]
@@ -298,6 +331,35 @@ fn blocked_names(files: &[crate::blocked::BlockedFile]) -> String {
         .map(|file| file.file_name.as_str())
         .collect::<Vec<_>>()
         .join("、")
+}
+
+/// [`CoreError::BaseVersionOccupied`] 报文的后半句，把到能导入为止要做的事说全。没人继承时给它改个名字就行。
+/// 有要玩家先处理的版本继承着它时改名会被拒，得先把那些版本移走或删掉。那之后目录是玩家的（`claimed`）导入
+/// 照样拒收，还得改名，所以两步一起说：只说第一步的话，玩家照做完再导入还是失败。启动器自己落下的目录没有
+/// 这样的继承者了就照常重装，它不列在实例库里、玩家也改不了它的名，不提改名。
+fn occupied_way_out(inherited_by: &[String], claimed: bool) -> String {
+    // 名单嵌在一句话中间，全列出来这句话就长得读不下去；全量在 detail 里。
+    const NAMED: usize = 3;
+    if inherited_by.is_empty() {
+        return "导入会把它的版本文件换掉，先给它改个名字再导入".to_owned();
+    }
+    let mut named = inherited_by
+        .iter()
+        .take(NAMED)
+        .map(|id| format!("「{id}」"))
+        .collect::<Vec<_>>()
+        .join("、");
+    if inherited_by.len() > NAMED {
+        named = format!("{named}等 {} 个版本", inherited_by.len());
+    }
+    let rename = if claimed {
+        "，再给它改个名字"
+    } else {
+        ""
+    };
+    format!(
+        "它被{named}继承着，导入会把它的版本文件换掉；要导入这个整合包，得先把继承它的版本移走或删掉{rename}"
+    )
 }
 
 /// 游戏目录不能用的具体原因。[`GameDirProblem::code`] 是给前端分支用的稳定码。

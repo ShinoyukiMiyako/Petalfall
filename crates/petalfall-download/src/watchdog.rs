@@ -7,14 +7,15 @@
 //!
 //! 低于阈值不一定是终点的错：一批几十个文件同时下时，带宽被大家分走，每个文件分到的速度都可能
 //! 低于阈值。这时放弃终点只会白丢在途分片，还把正常的主机记成故障，最后全落到恰恰更慢的源上。
-//! 所以 `LinkMeter` 记下整条链路的总字节与连接数，判慢前先分清这笔账算谁的（见 `Tally::blame`）。
+//! 所以 `LinkMeter` 记下整条链路的总字节与各传输占着的连接，判慢前先分清这笔账算谁的（见 `Tally::blame`）。
 //!
 //! 只盯声明大小超过 [`WATCHDOG_MIN_FILE_SIZE`] 的文件：小文件一个往返就下完了，窗口都攒不满，
 //! 判慢只会白白多发请求。大小未知的文件同样不盯，因为无法排除它是小文件。
 
-use std::collections::VecDeque;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use tokio::time::MissedTickBehavior;
@@ -93,12 +94,85 @@ pub enum SlowCause {
     Link,
 }
 
-/// 整条下载链路的吞吐计量。所有传输共用一份，只增减原子计数，不起后台任务：
-/// 每个看门狗按自己的窗口采样，总速率与本传输的速度就落在同一段时间上。
+/// 发请求的是哪个客户端。下载引擎轮流用一组客户端，带凭据的下载另用一组不跳转的，每个客户端
+/// 各有自己的连接池，见 `Downloader::with_lanes`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Lane {
+    /// 是不是带凭据的那一组。
+    pub(crate) credentialed: bool,
+    /// 组内第几个。
+    pub(crate) index: usize,
+}
+
+/// 一条 HTTP/2 连接：哪个客户端连的哪个源站。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Connection {
+    pub(crate) lane: Lane,
+    /// 协议、主机与端口。
+    pub(crate) origin: String,
+}
+
+/// 一条响应体走在哪条连接上，算份额用。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Carrier {
+    /// 独占一条连接：HTTP/1.1 的连接同一时刻只答一个请求。
+    Dedicated,
+    /// HTTP/2 连接，可能与别的传输多路共用。
+    Multiplexed(Connection),
+}
+
+impl Carrier {
+    /// `response` 的响应体走在哪条连接上；`lane` 是发出这个请求的客户端。
+    ///
+    /// 连接池不报告连接数，这里按它的建连规则推：hyper-util 的连接池以协议加主机端口为键，对 HTTP/2
+    /// 同一时刻只让一条连接在建，建好后这个键上的请求都在它上面多路复用；HTTP/1.1 则每个在途请求各占
+    /// 一条。所以 HTTP/2 的响应由「哪个客户端」加「哪个源站」认出连接。跟随跳转时真正送数据的是最后
+    /// 一跳，取响应自己的地址。
+    pub(crate) fn of(response: &reqwest::Response, lane: Lane) -> Self {
+        if response.version() == reqwest::Version::HTTP_2 {
+            Carrier::Multiplexed(Connection {
+                lane,
+                origin: response.url().origin().ascii_serialization(),
+            })
+        } else {
+            Carrier::Dedicated
+        }
+    }
+}
+
+/// 一个文件此刻在链路上占的连接。份额按 TCP 连接分：拥塞控制是在连接之间分带宽的。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Occupancy {
+    /// 本文件在读的响应体条数。
+    pub(crate) streams: u64,
+    /// 只有本文件在用的连接数。
+    ///
+    /// 与别的传输多路共用的 HTTP/2 连接一份也不算：同一条连接上几路怎么分带宽由服务端调度，协议不要求
+    /// 平分。RFC 9218 建议同一紧急度的非增量响应一个接一个发，不带优先级信号的请求默认就是这一级；
+    /// 排在后面的那一路可能整个窗口一个字节都拿不到，终点却一直在满速给同一条连接上的别人送数据。
+    /// 只跑着本文件自己几路的连接整条归它，按一条算。
+    pub(crate) own: u64,
+    /// 整条链路的连接数：独占的一路一条，HTTP/2 连接不论跑着几路都只算一条。
+    pub(crate) link: u64,
+}
+
+/// 整条下载链路的吞吐计量。所有传输共用一份，不起后台任务：每个看门狗按自己的窗口采样，
+/// 总速率与本传输的速度就落在同一段时间上。
+///
+/// 几个引擎共用一份计量时，连接按客户端在组内的序号认：门面给每批引擎装的是同一组客户端。
 #[derive(Debug, Default)]
 pub(crate) struct LinkMeter {
     wire: AtomicU64,
-    streams: AtomicU64,
+    /// 发给下一个文件的编号：共用连接上的几路靠它分清是谁的。
+    next_file: AtomicU64,
+    riders: Mutex<Riders>,
+}
+
+/// 此刻在读的响应体占着哪些连接，按文件编号记路数。只留在读的：读完最后一路即移除。
+#[derive(Debug, Default)]
+struct Riders {
+    dedicated: HashMap<u64, u64>,
+    multiplexed: HashMap<Connection, HashMap<u64, u64>>,
 }
 
 impl LinkMeter {
@@ -112,19 +186,77 @@ impl LinkMeter {
         self.wire.load(Ordering::Relaxed)
     }
 
-    /// 一条连接开始读响应体。
-    pub(crate) fn stream_opened(&self) {
-        self.streams.fetch_add(1, Ordering::Relaxed);
+    /// 给一个新文件发编号。
+    pub(crate) fn enroll(&self) -> u64 {
+        self.next_file.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// 一条连接读完或放弃了响应体。
-    pub(crate) fn stream_closed(&self) {
-        self.streams.fetch_sub(1, Ordering::Relaxed);
+    /// 文件 `file` 开始在 `carrier` 上读一条响应体。
+    pub(crate) fn stream_opened(&self, file: u64, carrier: &Carrier) {
+        let mut riders = self.riders();
+        let counts = match carrier {
+            Carrier::Dedicated => &mut riders.dedicated,
+            Carrier::Multiplexed(connection) => {
+                riders.multiplexed.entry(connection.clone()).or_default()
+            }
+        };
+        *counts.entry(file).or_default() += 1;
     }
 
-    /// 此刻正在读响应体的连接数。
-    pub(crate) fn streams(&self) -> u64 {
-        self.streams.load(Ordering::Relaxed)
+    /// 文件 `file` 在 `carrier` 上读完或放弃了一条响应体。
+    pub(crate) fn stream_closed(&self, file: u64, carrier: &Carrier) {
+        let mut riders = self.riders();
+        match carrier {
+            Carrier::Dedicated => alight(&mut riders.dedicated, file),
+            Carrier::Multiplexed(connection) => {
+                let Some(files) = riders.multiplexed.get_mut(connection) else {
+                    unreachable!("先上车才有守卫，下车时连接一定在表里");
+                };
+                alight(files, file);
+                if files.is_empty() {
+                    riders.multiplexed.remove(connection);
+                }
+            }
+        }
+    }
+
+    /// 文件 `file` 此刻占着的连接，与整条链路的连接数。
+    pub(crate) fn occupancy(&self, file: u64) -> Occupancy {
+        let riders = self.riders();
+        let mut seen = Occupancy {
+            streams: 0,
+            own: 0,
+            link: riders.dedicated.values().sum::<u64>() + riders.multiplexed.len() as u64,
+        };
+        if let Some(&streams) = riders.dedicated.get(&file) {
+            seen.streams += streams;
+            seen.own += streams;
+        }
+        for files in riders.multiplexed.values() {
+            if let Some(&streams) = files.get(&file) {
+                seen.streams += streams;
+                if files.len() == 1 {
+                    seen.own += 1;
+                }
+            }
+        }
+        seen
+    }
+
+    fn riders(&self) -> MutexGuard<'_, Riders> {
+        // 表里只有计数，持锁的人中途 panic 也不会留下拼了一半的结构。
+        self.riders.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// 文件 `file` 在这里少读一路，读完最后一路就把它移出去。
+fn alight(counts: &mut HashMap<u64, u64>, file: u64) {
+    let Entry::Occupied(mut riding) = counts.entry(file) else {
+        unreachable!("先上车才有守卫，下车时文件一定在表里");
+    };
+    *riding.get_mut() -= 1;
+    if *riding.get() == 0 {
+        riding.remove();
     }
 }
 
@@ -146,10 +278,10 @@ pub(crate) struct Tally {
     own: u64,
     /// 整条链路读到的字节。
     link: u64,
-    /// 本传输的连接数之和。
-    own_streams: u64,
-    /// 整条链路的连接数之和。
-    link_streams: u64,
+    /// 只有本传输在用的连接数之和，见 [`Occupancy::own`]。
+    own_conns: u64,
+    /// 整条链路的连接数之和，见 [`Occupancy::link`]。
+    link_conns: u64,
 }
 
 impl Tally {
@@ -157,8 +289,8 @@ impl Tally {
         Tally {
             own: self.own.saturating_sub(anchor.own),
             link: self.link.saturating_sub(anchor.link),
-            own_streams: self.own_streams.saturating_sub(anchor.own_streams),
-            link_streams: self.link_streams.saturating_sub(anchor.link_streams),
+            own_conns: self.own_conns.saturating_sub(anchor.own_conns),
+            link_conns: self.link_conns.saturating_sub(anchor.link_conns),
         }
     }
 
@@ -166,10 +298,12 @@ impl Tally {
     ///
     /// 份额按连接数分而不按文件数分：TCP 公平的单位是连接，开八条连接的大文件会挤掉单连接的小文件，
     /// 按文件数算，1 到 4 MiB 的单连接文件在大文件旁边永远拿不到「文件数份额」的一半，又成了误判。
-    /// 本传输开几条连接就该分几份，开一条时就是「总速率除以活跃数」。
+    /// 连接也不按路数算：HTTP/2 下几路共用一条 TCP 连接，链路上的份额是按连接分的，一条连接上的几路
+    /// 再怎么分由服务端定。本传输独占几条连接就该分几份；它的几路全挤在与别人共用的连接上时份额为零，
+    /// 份额判定不到它头上，只剩总速率见底这一条。
     fn blame(&self, elapsed: Duration, link_floor: u64) -> Option<SlowCause> {
         // 窗口里只有它自己：没有可比的对象，只能按它自己判。
-        if self.link_streams <= self.own_streams {
+        if self.link_conns <= self.own_conns {
             return Some(SlowCause::Endpoint);
         }
         // 总量见底时先算链路的账：这种线路上各条的份额抖得厉害，谁落后都说明不了主机的好坏。
@@ -177,8 +311,8 @@ impl Tally {
             return Some(SlowCause::Link);
         }
         // 用乘法比较而不先除出份额：整除取整会把恰好等于一半的情形算成「不到一半」。
-        let entitled = u128::from(self.link) * u128::from(self.own_streams);
-        (2 * u128::from(self.own) * u128::from(self.link_streams) < entitled)
+        let entitled = u128::from(self.link) * u128::from(self.own_conns);
+        (2 * u128::from(self.own) * u128::from(self.link_conns) < entitled)
             .then_some(SlowCause::Endpoint)
     }
 }
@@ -341,12 +475,14 @@ async fn watch(
             return;
         }
         let now = Instant::now();
-        // 武装着就至少算一条：响应头迟迟不回的终点还没有连接在读响应体，它照样在占着这个文件。
-        let own_streams = file.open_streams().max(1);
+        let seen = file.occupancy();
+        // 还没有在读的响应体时算它独占一条：响应头迟迟不回的终点还没有连接在读响应体，它照样在占着
+        // 这个文件。在读却全挤在共用连接上的不补这一条，见 [`Occupancy::own`]。
+        let own_conns = if seen.streams == 0 { 1 } else { seen.own };
         tally.own = file.wire_bytes().saturating_sub(baseline);
         tally.link = file.link_bytes().saturating_sub(link_baseline);
-        tally.own_streams += own_streams;
-        tally.link_streams += file.link_streams().max(own_streams);
+        tally.own_conns += own_conns;
+        tally.link_conns += seen.link.max(own_conns);
         window.record(now, tally);
         if let Some(slow) = window.verdict(now, &config) {
             // 先记结论再取消：观察到取消的一方读 fired 时它一定已经写好。
@@ -360,6 +496,7 @@ async fn watch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::progress::OpenStream;
 
     const KIB: u64 = 1024;
     const MIB: u64 = 1024 * KIB;
@@ -377,29 +514,24 @@ mod tests {
         }
     }
 
-    /// 窗口内的读数：本传输 `own` 字节开 `own_streams` 条连接，整条链路 `link` 字节开 `link_streams` 条。
-    fn seen(own: u64, own_streams: u64, link: u64, link_streams: u64) -> Tally {
+    /// 窗口内的读数：本传输 `own` 字节、独占 `own_conns` 条连接，整条链路 `link` 字节、`link_conns` 条连接。
+    fn seen(own: u64, own_conns: u64, link: u64, link_conns: u64) -> Tally {
         Tally {
             own,
             link,
-            own_streams,
-            link_streams,
+            own_conns,
+            link_conns,
         }
     }
 
     /// 15 秒窗口下，按平均速度与平均连接数算账。
-    fn blame(
-        own_rate: u64,
-        own_streams: u64,
-        link_rate: u64,
-        link_streams: u64,
-    ) -> Option<SlowCause> {
+    fn blame(own_rate: u64, own_conns: u64, link_rate: u64, link_conns: u64) -> Option<SlowCause> {
         const WINDOW: u64 = 15;
         seen(
             own_rate * WINDOW,
-            own_streams * WINDOW,
+            own_conns * WINDOW,
             link_rate * WINDOW,
-            link_streams * WINDOW,
+            link_conns * WINDOW,
         )
         .blame(secs(WINDOW), LINK_FLOOR_BYTES_PER_SEC)
     }
@@ -585,6 +717,170 @@ mod tests {
         assert_eq!(blame(link / 176, 8, link, 176), Some(SlowCause::Endpoint));
     }
 
+    /// 第 `index` 个客户端连到 `origin` 的 HTTP/2 连接。
+    fn h2_at(credentialed: bool, index: usize, origin: &str) -> Carrier {
+        Carrier::Multiplexed(Connection {
+            lane: Lane {
+                credentialed,
+                index,
+            },
+            origin: origin.to_owned(),
+        })
+    }
+
+    /// 第 `index` 个共享客户端连到测试源站的 HTTP/2 连接。
+    fn h2(index: usize) -> Carrier {
+        h2_at(false, index, "https://cdn.example")
+    }
+
+    /// 默认的 64 路并发、32 个客户端都打同一个 HTTP/2 源站：大文件的 8 个分片落在前 8 个客户端上，
+    /// `others` 是另外 56 个单流文件各自落在第几个客户端上。返回大文件与全部守卫。
+    fn chunks_among_others(
+        link: &Arc<LinkMeter>,
+        others: impl IntoIterator<Item = usize>,
+    ) -> (FileProgress, Vec<OpenStream>) {
+        let big = FileProgress::on_link(None, link.clone());
+        let mut reading: Vec<_> = (0..8).map(|lane| big.open_stream(h2(lane))).collect();
+        for lane in others {
+            reading.push(FileProgress::on_link(None, link.clone()).open_stream(h2(lane)));
+        }
+        assert_eq!(reading.len(), 64);
+        (big, reading)
+    }
+
+    #[test]
+    fn chunks_sharing_connections_with_other_files_earn_no_share() {
+        let link = Arc::new(LinkMeter::default());
+        // 每个客户端上两路：前 8 个各是一个分片加一个别的文件，后 24 个各是两个别的文件。
+        let others = (0..8).chain((8..32).flat_map(|lane| [lane, lane]));
+        let (big, _reading) = chunks_among_others(&link, others);
+        let seen = big.occupancy();
+        assert_eq!(
+            seen,
+            Occupancy {
+                streams: 8,
+                own: 0,
+                link: 32
+            }
+        );
+        // 总速率 160 KiB/s，刚过 128 KiB/s 的下限；大文件 8 个分片合计 4 KiB/s。
+        let (own_rate, link_rate) = (4 * KIB, 160 * KIB);
+        // 按一路一条连接算：64 路里它占 8 路，份额 20 KiB/s，4 KiB/s 不到一半。
+        assert_eq!(
+            blame(own_rate, seen.streams, link_rate, 64),
+            Some(SlowCause::Endpoint)
+        );
+        // 按实际连接算：32 条连接没有一条归它独占，几路之间怎么分是服务端的调度，不算终点的账。
+        assert_eq!(blame(own_rate, seen.own, link_rate, seen.link), None);
+    }
+
+    #[test]
+    fn connections_held_alone_earn_a_whole_connection_share_each() {
+        let link = Arc::new(LinkMeter::default());
+        // 前 8 个客户端只跑大文件的分片；56 个别的文件挤在后 24 个客户端上（16 个两路、8 个三路）。
+        let others = (8..32).flat_map(|lane| [lane, lane]).chain(8..16);
+        let (big, _reading) = chunks_among_others(&link, others);
+        let seen = big.occupancy();
+        assert_eq!(
+            seen,
+            Occupancy {
+                streams: 8,
+                own: 8,
+                link: 32
+            }
+        );
+        let link_rate = 160 * KIB;
+        // 32 条里独占 8 条，份额 40 KiB/s：4 KiB/s 不到一半，确实是终点慢。
+        assert_eq!(
+            blame(4 * KIB, seen.own, link_rate, seen.link),
+            Some(SlowCause::Endpoint)
+        );
+        // 15 KiB/s 够按路数算的份额（20 KiB/s）的一半，不够按连接算的（40 KiB/s）：别的文件几路挤一条
+        // 连接，独占的连接各拿满一条的份额。
+        assert_eq!(blame(15 * KIB, seen.streams, link_rate, 64), None);
+        assert_eq!(
+            blame(15 * KIB, seen.own, link_rate, seen.link),
+            Some(SlowCause::Endpoint)
+        );
+    }
+
+    #[test]
+    fn an_http2_connection_counts_once_and_belongs_to_a_file_only_alone() {
+        let link = Arc::new(LinkMeter::default());
+        let file = FileProgress::on_link(None, link.clone());
+        let other = FileProgress::on_link(None, link.clone());
+
+        // 同一个文件的两个分片挤在一条连接上：整条归它，算一条。
+        let first = file.open_stream(h2(0));
+        let second = file.clone().open_stream(h2(0));
+        assert_eq!(
+            file.occupancy(),
+            Occupancy {
+                streams: 2,
+                own: 1,
+                link: 1
+            }
+        );
+
+        // 别的文件也上了这条连接：谁都不独占它，链路上仍是一条。
+        let shared = other.open_stream(h2(0));
+        assert_eq!(
+            file.occupancy(),
+            Occupancy {
+                streams: 2,
+                own: 0,
+                link: 1
+            }
+        );
+        assert_eq!(
+            other.occupancy(),
+            Occupancy {
+                streams: 1,
+                own: 0,
+                link: 1
+            }
+        );
+
+        // 换个客户端、换个源站、带凭据那一组的同号客户端、HTTP/1.1，各是另一条连接。
+        let elsewhere = [
+            other.open_stream(h2(1)),
+            other.open_stream(h2_at(false, 0, "https://mirror.example")),
+            other.open_stream(h2_at(true, 0, "https://cdn.example")),
+            other.open_stream(Carrier::Dedicated),
+        ];
+        assert_eq!(
+            other.occupancy(),
+            Occupancy {
+                streams: 5,
+                own: 4,
+                link: 5
+            }
+        );
+
+        // 别的文件读完共用的那一路，这条连接又整条归本文件。
+        drop(shared);
+        assert_eq!(
+            file.occupancy(),
+            Occupancy {
+                streams: 2,
+                own: 1,
+                link: 5
+            }
+        );
+        drop(elsewhere);
+        drop(first);
+        drop(second);
+        assert_eq!(
+            file.occupancy(),
+            Occupancy {
+                streams: 0,
+                own: 0,
+                link: 0
+            },
+            "读完的连接都移出表"
+        );
+    }
+
     #[test]
     fn others_finishing_mid_window_do_not_inflate_the_share() {
         let t0 = Instant::now();
@@ -600,8 +896,8 @@ mod tests {
             };
             tally.own += 30 * KIB;
             tally.link += others_rate + 30 * KIB;
-            tally.own_streams += 1;
-            tally.link_streams += streams;
+            tally.own_conns += 1;
+            tally.link_conns += streams;
             window.record(t0 + secs(n), tally);
         }
         let now = t0 + secs(10);
@@ -691,7 +987,7 @@ mod tests {
         let link = Arc::new(LinkMeter::default());
         let file = FileProgress::on_link(None, link.clone());
         let other = FileProgress::on_link(None, link.clone());
-        let _reading = other.open_stream();
+        let _reading = other.open_stream(Carrier::Dedicated);
         let armed = Armed::arm(quick(Duration::from_millis(100)), &file, None);
         let feeder = tokio::spawn(async move {
             loop {
@@ -713,7 +1009,10 @@ mod tests {
         let files: Vec<_> = (0..4)
             .map(|_| FileProgress::on_link(None, link.clone()))
             .collect();
-        let _reading: Vec<_> = files.iter().map(FileProgress::open_stream).collect();
+        let _reading: Vec<_> = files
+            .iter()
+            .map(|file| file.open_stream(Carrier::Dedicated))
+            .collect();
         let config = WatchdogConfig {
             min_bytes_per_sec: 100 * MIB,
             link_floor_bytes_per_sec: KIB,
@@ -738,5 +1037,98 @@ mod tests {
         }
         assert!(!armed.token().is_cancelled(), "大家一样慢不该判慢");
         assert_eq!(armed.disarm(), None);
+    }
+
+    /// 一直往 `file` 灌字节，总速率远高于下限。
+    fn feed(file: FileProgress) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            loop {
+                file.transferred(MIB);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+    }
+
+    /// 两个文件挤在同一条 HTTP/2 连接上，服务端只给其中一个送数据：另一个一个字节都没收到，
+    /// 但终点一直在满速送，这条连接也不归它独占，不判慢。
+    #[tokio::test]
+    async fn a_transfer_starved_on_a_shared_connection_is_not_fired() {
+        let link = Arc::new(LinkMeter::default());
+        let file = FileProgress::on_link(None, link.clone());
+        let other = FileProgress::on_link(None, link.clone());
+        let _starved = file.open_stream(h2(0));
+        let _served = other.open_stream(h2(0));
+        let armed = Armed::arm(quick(Duration::from_millis(200)), &file, None);
+        let feeder = feed(other);
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        feeder.abort();
+        assert!(
+            !armed.token().is_cancelled(),
+            "共用连接上分不到字节不该判慢"
+        );
+        assert_eq!(armed.disarm(), None);
+    }
+
+    /// 同样一个字节没收到，连接却是它独占的：份额是一整条连接，终点不送就算终点的账。
+    #[tokio::test]
+    async fn a_transfer_starved_on_its_own_connection_is_fired() {
+        let link = Arc::new(LinkMeter::default());
+        let file = FileProgress::on_link(None, link.clone());
+        let other = FileProgress::on_link(None, link.clone());
+        let _starved = file.open_stream(h2(1));
+        let _served = other.open_stream(h2(0));
+        let armed = Armed::arm(quick(Duration::from_millis(200)), &file, None);
+        let feeder = feed(other);
+        tokio::time::timeout(secs(2), armed.token().cancelled())
+            .await
+            .expect("独占连接上一个字节没收到应判慢");
+        feeder.abort();
+        assert_eq!(armed.disarm(), Some(silent()));
+    }
+
+    async fn fetch(client: reqwest::Client, url: &str) -> reqwest::Response {
+        client.get(url).send().await.expect("请求本地服务器")
+    }
+
+    /// HTTP/2 的响应认作这个客户端到这个源站的那条共用连接，HTTP/1.1 的认作独占一条。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn carrier_follows_the_negotiated_protocol() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![0u8; 16]))
+            .mount(&server)
+            .await;
+        let url = format!("{}/file", server.uri());
+        let lane = Lane {
+            credentialed: true,
+            index: 5,
+        };
+
+        let h2 = reqwest::Client::builder()
+            .no_proxy()
+            .http2_prior_knowledge()
+            .build()
+            .expect("构建客户端");
+        let response = fetch(h2, &url).await;
+        assert_eq!(response.version(), reqwest::Version::HTTP_2);
+        assert_eq!(
+            Carrier::of(&response, lane),
+            Carrier::Multiplexed(Connection {
+                lane,
+                origin: server.uri(),
+            })
+        );
+
+        let h1 = reqwest::Client::builder()
+            .no_proxy()
+            .http1_only()
+            .build()
+            .expect("构建客户端");
+        let response = fetch(h1, &url).await;
+        assert_eq!(response.version(), reqwest::Version::HTTP_11);
+        assert_eq!(Carrier::of(&response, lane), Carrier::Dedicated);
     }
 }

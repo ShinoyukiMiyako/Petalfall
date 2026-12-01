@@ -15,6 +15,7 @@ use petalfall_setup_lib::boot::{self, Claim, DesktopUser, Notice, Webview};
 use petalfall_setup_lib::cli;
 use petalfall_setup_lib::commands::{self, FallenBack, SetupContext};
 use petalfall_setup_lib::extract::WEBVIEW_DATA_PREFIX;
+use petalfall_setup_lib::launcher;
 use petalfall_setup_lib::log::{self, SetupLog};
 use petalfall_setup_lib::overlay;
 use petalfall_setup_lib::runner::Session;
@@ -126,11 +127,28 @@ fn run(webview: Webview, log: &Arc<SetupLog>) -> Result<ExitCode, Box<dyn Error>
             parsed.ignored
         ));
     }
+    // 启动器拉起安装程序前记下了这次更新，起来了就删：留着的话落樱下次启动会说安装程序没能启动。排在互斥那关之前：
+    // 被转发掉的后来者也起来过，没更新的原因由它自己说（boot::forwarded_notice）
+    match log::default_root().and_then(|root| launcher::acknowledge_update_attempt(&root)) {
+        Ok(true) => log.info("删掉了启动器记下的更新记录"),
+        Ok(false) => {}
+        Err(err) => log.warn(format_args!(
+            "删不掉启动器记下的更新记录，落樱下次启动会误报安装程序没能启动：{err}"
+        )),
+    }
     let instance = match boot::claim()? {
         Claim::First(instance) => Arc::new(instance),
         Claim::Forwarded => {
             log.info("已有实例在运行，这个进程退出");
-            return Ok(ExitCode::SUCCESS);
+            // 插件拉起之后不等退出码，非零退出本身没人看得到：带着更新请求来的要自己告诉用户这次没更新
+            return Ok(match boot::forwarded_notice(&parsed.launch) {
+                None => ExitCode::SUCCESS,
+                Some(notice) => {
+                    log.warn("这次是更新拉起的，已有实例接不了更新请求，提示用户后以失败退出");
+                    boot::alert(&notice);
+                    ExitCode::FAILURE
+                }
+            });
         }
     };
     match boot::desktop_user()? {
@@ -163,13 +181,13 @@ fn run(webview: Webview, log: &Arc<SetupLog>) -> Result<ExitCode, Box<dyn Error>
     ));
 
     if let Webview::Unavailable { reason } = &webview {
-        log.warn(format_args!("WebView2 不可用，改走原生向导：{reason}"));
+        log.warn(format_args!("WebView2 不可用，改走原生安装程序：{reason}"));
         return fall_back(&context);
     }
     match Interface::start(&context) {
         Ok(interface) => interface.run(&context, instance, log),
         Err(err) => {
-            log.error(format_args!("建窗失败，改走原生向导：{err}"));
+            log.error(format_args!("建窗失败，改走原生安装程序：{err}"));
             fall_back(&context)
         }
     }

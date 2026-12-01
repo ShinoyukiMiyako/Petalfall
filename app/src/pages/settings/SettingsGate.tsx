@@ -20,6 +20,7 @@ import { SettingRow } from "../../ui/SettingRow";
 import { Skeleton, type SkeletonRadius } from "../../ui/Skeleton";
 import { LOAD_COPY } from "./copy";
 import { SectionFlow } from "./Flow";
+import { INTERFACE_CARD_SHOWN } from "./sections/General";
 import s from "./settings.module.css";
 
 /**
@@ -34,16 +35,16 @@ type GatedSection = Exclude<SettingsSection, "appearance">;
 
 /** 走载入门的分区（外观不读配置）各自的骨架，照分区里真实的卡片排。 */
 const SECTION_SKELETON: Readonly<Record<GatedSection, readonly SkeletonShape[]>> = {
-  // 启动（两行）、界面、高级
-  general: [card(true, 2), card(false, 1), card(false, 1)],
-  // 下载源（三张单选卡与版本列表源）、速度（同时下载数、下载队列）
-  download: [card(true, 1, 90), card(false, 2)],
+  // 启动（两行）、界面（可选的语言不止一种时才有）、高级
+  general: [card(true, 2), ...(INTERFACE_CARD_SHOWN ? [card(false, 1)] : []), card(false, 1)],
+  // 下载源（三张单选卡与版本列表源）、速度（同时下载数、下载队列）、CurseForge（一行开关）、代理（一行下拉，手动代理才多出的一行不算）
+  download: [card(true, 1, 90), card(false, 2), card(false, 1), card(true, 1)],
   // 运行时（自动下载与运行时列表）、下载运行时（一行下拉）、显卡（开关与说明）
   java: [card(true, 1, 158), card(false, 0, 30), card(true, 1, 30)],
   // 内存（自动分配与滑杆）、版本隔离、新实例（一行开关）、游戏目录（路径、其他文件夹、数据目录）、存档备份（三行）
   game: [card(true, 1, 76), card(true, 1), card(false, 1), card(true, 0, 200), card(true, 3)],
-  // 品牌卡、启动器更新（状态行与自动检查）、版本信息（六行键值）、支持（六行）、页尾声明
-  about: [{ kind: "plain", height: 126, radius: "lg" }, card(false, 1, 46), card(false, 0, 160), card(false, 6), { kind: "plain", height: 220, radius: "md" }],
+  // 品牌卡、启动器更新（状态行与自动检查）、版本信息（六行键值）、支持（八行）、页尾声明
+  about: [{ kind: "plain", height: 126, radius: "lg" }, card(false, 1, 46), card(false, 0, 160), card(false, 8), { kind: "plain", height: 220, radius: "md" }],
 };
 
 /** 骨架卡用真实的卡头与设置行承载骨架条：行高、内边距、分隔线都与真实卡片一致。 */

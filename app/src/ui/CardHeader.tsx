@@ -15,7 +15,7 @@ export interface CardHeaderProps {
    * 文案到了再淡入，头部不因数据晚到而变高、把下面的内容挤下去。
    */
   subtitle?: ReactNode;
-  /** 图标名放进 30px 的强调色底座；也可以传 30px 的任意节点（实例头像、缩略图）。 */
+  /** 图标名放进 30px 的中性底座；也可以传 30px 的任意节点（实例头像、缩略图）。 */
   icon?: IconName | ReactElement;
   actions?: ReactNode;
   /** 标题的语义层级，按页面大纲选。 */

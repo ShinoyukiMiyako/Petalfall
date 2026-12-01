@@ -8,10 +8,11 @@ import { INSTALL_STAGE_COPY } from "../../copy/install-stage";
 import { useReflow } from "../../lib/reflow";
 import { useNav } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
-import { useLauncherActions } from "../../state/launcher";
+import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { useOnline } from "../../state/online";
 import type { InstanceTab } from "../../state/route";
 import type { BlockedFileDto } from "../../state/store";
+import { movingKeys, retryBlockedReason, retryRepeatsReason } from "../../state/tasks";
 import { BannerSlot } from "../../ui/Banner";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
@@ -36,7 +37,7 @@ export function InstallStageTab({ tab, instanceId, stage }: InstallStageTabProps
 /**
  * 概览在任务排队或在跑时顶上是安装横幅：标题、进度与「查看下载任务」都在横幅里，下面的说明不再重复。
  * 各阶段共用同一副结构（横幅槽 + 说明卡）：任务结束时横幅淡出、说明卡原位换字并滑上去，不整块换掉；
- * 被拦文件的清单「全部找到」后任务重新排队，说明卡也不卸载，清单的退场才放得完。
+ * 被拦文件的清单里点「重新安装」后任务重新排队，说明卡也不卸载，清单的退场才放得完。
  */
 function OverviewStage({ instanceId, stage }: { instanceId: string; stage: InstallStageTabProps["stage"] }) {
   const reflow = useReflow<HTMLDivElement>();
@@ -57,6 +58,14 @@ function StagePanel({ stage, banner }: { stage: InstallStageTabProps["stage"]; b
   const actions = useLauncherActions();
   const run = useRunner();
   const online = useOnline();
+  // 重试此刻被挡住的原因，与任务行、单条重试同一口径（见 retryBlockedReason）：游戏目录换过之后状态层拒绝重试，
+  // 这里先置灰并说明，不让点了再弹错误。失败阶段只带着任务 id，按 id 取任务本身
+  const retryBlocked = useLauncherSelector((s) => {
+    if (stage.kind !== "failed") return null;
+    const task = s.tasks.find((t) => t.id === stage.taskId);
+    if (task === undefined) throw new Error(`失败的新建或导入任务 ${stage.taskId} 已不在任务表里`);
+    return retryBlockedReason(task, s.settings === null ? null : s.settings.gameDir, movingKeys(s.instances));
+  });
   // 清单关掉、重排之后任务就不是失败态了，它得留在这一层才放得完退场动画
   const [blocked, setBlocked] = useState<{ open: boolean; files: readonly BlockedFileDto[]; taskId: string } | null>(null);
   const blockedModal = blocked !== null && (
@@ -67,6 +76,11 @@ function StagePanel({ stage, banner }: { stage: InstallStageTabProps["stage"]; b
       onClose={() => setBlocked({ ...blocked, open: false })}
       onAllFound={() => {
         setBlocked({ ...blocked, open: false });
+        // 与下面的「重试」同一口径：断网时重排必然又失败一次，白白多出一次尝试
+        if (!online) {
+          actions.toast("warning", TASKS_COPY.offline.title, TASKS_COPY.offline.retryReason);
+          return;
+        }
         void run(() => actions.retryTask(blocked.taskId), ACTION_ERROR.install);
       }}
     />
@@ -81,6 +95,8 @@ function StagePanel({ stage, banner }: { stage: InstallStageTabProps["stage"]; b
     const taskId = stage.taskId;
     const files = stage.error.blocked_files;
     const reason = taskFailureReason(stage.error);
+    const repeats = retryRepeatsReason(stage);
+    const body = files !== undefined ? INSTALL_STAGE_COPY.failedBlockedBody(reason) : repeats !== null ? INSTALL_STAGE_COPY.failedRepeatsBody(reason) : INSTALL_STAGE_COPY.failedBody(reason);
     return (
       <>
         <Card padding="lg">
@@ -88,12 +104,13 @@ function StagePanel({ stage, banner }: { stage: InstallStageTabProps["stage"]; b
             scene="error"
             titleAs="h2"
             title={stage.modpack ? INSTALL_STAGE_COPY.failedTitle.modpack : INSTALL_STAGE_COPY.failedTitle.create}
-            body={files === undefined ? INSTALL_STAGE_COPY.failedBody(reason) : INSTALL_STAGE_COPY.failedBlockedBody(reason)}
+            body={body}
             action={
               <>
                 {files === undefined ? (
-                  // 与下载任务页同一个口径：断网时重试必然又失败一次
-                  <Button icon="refresh" disabledReason={online ? undefined : TASKS_COPY.offline.retryReason} onClick={() => void run(() => actions.retryTask(taskId), ACTION_ERROR.install)}>
+                  // 与下载任务页同一个口径：原样重试必然同样失败、游戏目录对不上、断网时重试必然又失败一次，都置灰并说明；
+                  // 前两种联网也不会变，先说它们
+                  <Button icon="refresh" disabledReason={retryBlocked !== null ? retryBlocked : online ? undefined : TASKS_COPY.offline.retryReason} onClick={() => void run(() => actions.retryTask(taskId), ACTION_ERROR.install)}>
                     {INSTALL_STAGE_COPY.retry}
                   </Button>
                 ) : (

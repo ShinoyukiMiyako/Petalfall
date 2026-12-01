@@ -10,6 +10,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use petalfall_instance::is_dos_short_name;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 /// 已通过词法安全校验的实例根相对路径。
@@ -34,6 +35,13 @@ impl SafeRelativePath {
         self.0
             .split('/')
             .fold(root.to_path_buf(), |path, part| path.join(part))
+    }
+
+    /// 路径的第一段：落在实例目录这一层的那个名字。
+    pub fn top_level(&self) -> &str {
+        self.0
+            .split_once('/')
+            .map_or(self.0.as_str(), |(top, _)| top)
     }
 
     /// Windows 文件系统比较键，用于拒绝仅大小写不同的别名路径。
@@ -192,18 +200,6 @@ fn has_drive_prefix(path: &str) -> bool {
 /// 记账的元数据目录。Windows 不区分大小写，比较也不区分。
 fn is_protected_top_level(component: &str) -> bool {
     component.eq_ignore_ascii_case(petalfall_instance::PETALFALL_META_DIR)
-}
-
-fn is_dos_short_name(component: &str) -> bool {
-    let stem = component.split('.').next().unwrap_or(component);
-    let Some((prefix, suffix)) = stem.rsplit_once('~') else {
-        return false;
-    };
-    !prefix.is_empty()
-        && prefix.chars().count() <= 6
-        && !prefix.contains('~')
-        && !suffix.is_empty()
-        && suffix.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn is_reserved_windows_name(component: &str) -> bool {

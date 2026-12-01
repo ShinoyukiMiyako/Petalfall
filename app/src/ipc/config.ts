@@ -14,6 +14,12 @@ export type AfterLaunch = "keep" | "minimize" | "close";
 /** 界面语言：BCP 47 语言标签。外壳按它与已有译文推出 <html lang>（没有译文的语言落回中文）。 */
 export type UiLanguage = "zh-CN" | "en-US";
 export const UI_LANGUAGES: readonly UiLanguage[] = ["zh-CN", "en-US"];
+/** 启动器自己联网（下载、登录、资源搜索、启动器更新）走的代理；游戏本身联网不受它管。 */
+export type ProxyMode = "system" | "none" | "http" | "socks5";
+export const PROXY_MODES: readonly ProxyMode[] = ["system", "none", "http", "socks5"];
+export const PROXY_PORT_RANGE = { min: 1, max: 65535 } as const;
+/** 主机名的长度上限（DNS 名字的上限），按去掉方括号之后的 UTF-8 字节数算。 */
+const PROXY_HOST_MAX_LENGTH = 253;
 
 /**
  * config.json 里取值是枚举的字段，嵌套用点号连接。这些字段遇到这个版本不认识的取值时只退回默认，
@@ -27,7 +33,8 @@ export type ConfigEnumField =
   | "appearance.accent"
   | "appearance.cover_background"
   | "after_launch"
-  | "language";
+  | "language"
+  | "proxy_mode";
 
 /** default_java 取这个值表示按版本自动选择。 */
 export const DEFAULT_JAVA_AUTO = "auto";
@@ -64,6 +71,11 @@ export interface ConfigDto {
   /** 配置、环境变量、构建时内嵌三处至少有一个微软登录 client_id；fork 与自行构建没有内嵌时为 false。 */
   microsoft_login_available: boolean;
   auto_download_java: boolean;
+  /**
+   * CurseForge 上作者不允许第三方分发的文件，download-url 端点也拿不到地址时按文件编号与文件名拼出 CDN 地址，
+   * 探得到就直接下载；探不到仍要手动下载。缺省关，较早的 config.json 没有这个键时读成关。
+   */
+  download_restricted_curseforge_files: boolean;
   /** "auto" 或 java 可执行文件绝对路径。 */
   default_java: string;
   after_launch: AfterLaunch;
@@ -82,9 +94,19 @@ export interface ConfigDto {
   prefer_dedicated_gpu: boolean;
   /** 实例第一次启动时不显示 Minecraft 的讲述人与无障碍提示；已经启动过的实例不受影响。 */
   skip_accessibility_onboarding: boolean;
+  /**
+   * 游戏语言跟随系统显示语言：启动前给还没设过语言的实例补上语言，导入整合包时去掉包里写着默认英文的那一行。
+   * 缺省开，较早的 config.json 没有这个键时读成开。
+   */
+  follow_system_game_language: boolean;
   /** 新建实例与导入整合包时沿用默认设置（数据目录里的模板）；与 template_info 的 enabled 是同一项。 */
   new_instance_template: boolean;
   world_backup: WorldBackupSettings;
+  /** 缺省 system；较早的 config.json 没有这几个键时读成 system、空主机、没有端口。 */
+  proxy_mode: ProxyMode;
+  /** 去掉首尾空白与 IPv6 的方括号后存下；空串表示没填。切回 system 或 none 时保留上次填的值。 */
+  proxy_host: string;
+  proxy_port: number | null;
 }
 
 /**
@@ -100,6 +122,7 @@ export interface ConfigPatch {
   memory?: MemorySettings;
   isolationPolicy?: IsolationPolicy;
   autoDownloadJava?: boolean;
+  downloadRestrictedCurseforgeFiles?: boolean;
   cacheDirectory?: string;
   clientId?: string;
   /** 清掉填过的 client_id，回到运行期环境变量或构建时内嵌的值；与 clientId 同时给报 invalid_argument。 */
@@ -114,9 +137,57 @@ export interface ConfigPatch {
   language?: UiLanguage;
   preferDedicatedGpu?: boolean;
   skipAccessibilityOnboarding?: boolean;
+  followSystemGameLanguage?: boolean;
   newInstanceTemplate?: boolean;
   /** 三个字段都必须给出；越界报 invalid_argument，detail.field 为 world_backup.keep_per_world 或 world_backup.max_total_gb。 */
   worldBackup?: WorldBackupSettings;
+  /**
+   * 不认识的取值报 invalid_argument。补丁带了三项里任何一项时，按应用后的结果查：模式是 http 或 socks5 而主机或端口没有，
+   * 整次报 invalid_argument。从 system、none 切到手动代理时三项放在同一次补丁里给。
+   */
+  proxyMode?: ProxyMode;
+  /** 按 checkProxyHost 的规则校验，不合法报 invalid_argument；空串表示清空。 */
+  proxyHost?: string;
+  /** PROXY_PORT_RANGE 以内的整数；越界报 invalid_argument，不是非负整数是 Tauri 参数错误。 */
+  proxyPort?: number;
+}
+
+/** with_port：带冒号却不是 IPv6 地址，多半是把端口填进了主机；malformed：去掉方括号后是空的，或里面还有方括号。 */
+export type ProxyHostRule = "whitespace" | "scheme" | "path" | "credentials" | "with_port" | "malformed" | "too_long";
+
+/** 去掉首尾空白，两边成对的方括号也去掉（IPv6 地址可以带着填）：后端照这样存，读回来的就是它。 */
+export function normalizeProxyHost(raw: string): string {
+  const host = raw.trim();
+  const bracketed = /^\[([\s\S]*)\]$/.exec(host);
+  return bracketed === null ? host : bracketed[1];
+}
+
+/** 与后端按 std::net::Ipv6Addr 解析同一口径：不带方括号、不带区域编号的 IPv6 地址。 */
+function isIpv6(host: string): boolean {
+  try {
+    new URL(`http://[${host}]/`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 代理主机的校验，返回第一条不满足的规则，全部满足为 null；与后端 update_config 的 parse_proxy_host 拦下的写法一致
+ * （后端不分哪一条，统一报 invalid_argument）。空串（含只有空白）合法，表示没填；手动代理缺主机由补丁应用后的整体检查拒绝。
+ * 长度按 UTF-8 字节算，与后端一致。
+ */
+export function checkProxyHost(raw: string): ProxyHostRule | null {
+  if (raw.trim() === "") return null;
+  const host = normalizeProxyHost(raw);
+  if (/\s/.test(host)) return "whitespace";
+  if (host.includes("://")) return "scheme";
+  if (/[/?#]/.test(host)) return "path";
+  if (host.includes("@")) return "credentials";
+  if (host.includes(":") && !isIpv6(host)) return "with_port";
+  if (host === "" || /[[\]]/.test(host)) return "malformed";
+  if (new TextEncoder().encode(host).length > PROXY_HOST_MAX_LENGTH) return "too_long";
+  return null;
 }
 
 export const getConfig = (): Promise<ConfigDto> => invoke<ConfigDto>("get_config");

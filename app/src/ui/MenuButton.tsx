@@ -1,10 +1,12 @@
 // 任意触发器 + 菜单。trigger 是渲染函数，把给出的属性原样铺到触发按钮上：
 // 点击切换开合（键盘 Enter / Space 触发的点击会高亮第一项），↓ / ↑ 打开并高亮第一 / 最后一项。
+// 有弹窗正在退场时，键盘 Enter / Space 触发的点击不打开菜单。
 
 import { useId, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { isImeComposing } from "../lib/util";
 import type { Placement } from "../shell/overlay";
 import { Menu, type MenuEntry, type MenuOpenedBy } from "./Menu";
+import { isModalExiting } from "./Modal";
 
 export interface MenuTriggerProps {
   id: string;
@@ -49,7 +51,10 @@ export function MenuButton({ items, placement = "bottom-start", offset, trigger 
             return;
           }
           // 键盘 Enter / Space 激活按钮产生的点击 detail 为 0，指针点击为点击次数
-          show(event.currentTarget, event.detail === 0 ? "keyboard" : "pointer");
+          const by = event.detail === 0 ? "keyboard" : "pointer";
+          // 弹窗退场一开始就把焦点还到了这里，退场途中的回车、空格多半是冲着弹窗按的第二下；指针点击照常，见 Modal 的头注释
+          if (by === "keyboard" && isModalExiting()) return;
+          show(event.currentTarget, by);
         },
         onKeyDown: (event) => {
           if (open || isImeComposing(event)) return;

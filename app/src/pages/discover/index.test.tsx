@@ -14,7 +14,7 @@ import { WindowPortProvider, browserWindowPort, type WindowDropEvent, type Windo
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import type { ProjectDetail, SearchArgs, SearchEntry, SearchResultDto } from "../../state/queries/discover";
 import type { BlockedFileDto, PackModDto } from "../../state/store";
-import { keydown, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
+import { focusByKeyboard, keydown, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../test/fake-bridge";
 import { emulateFocusFixup, refuseHiddenFocus } from "../../test/focus-fixup";
 import { bootOverrides, callsOf, cancelledError, configDto, deferred, instanceDto, resetRecorder, settle, type Deferred } from "../../test/launcher";
@@ -328,6 +328,83 @@ describe("发现页：搜索", () => {
     expect(lastSearch()).toMatchObject({ gameVersions: ["1.21.1"], loaders: ["fabric"] });
   });
 
+  it("适配 1.20.1 的 NeoForge 实例：搜索把借来的 Forge 排在后面一并下推，说明行只写实例自己的加载器", async () => {
+    bootOverrides(ipc, { instances: [instanceDto("整合", { mc_version: "1.20.1", loaders: [{ kind: "neoforge", version: "47.1.106" }] })], config: configDto({ selected_version: "整合" }) });
+    await mount({ page: "discover", kind: "mod", forInstance: "整合" });
+    expect(document.body.textContent).toContain("适配：整合");
+    expect(lastSearch()).toMatchObject({ gameVersions: ["1.20.1"], loaders: ["neoforge", "forge"] });
+    const info = document.querySelector('section[aria-label="搜索资源"] [aria-live="polite"]');
+    if (info === null) throw new Error("找不到结果说明行");
+    // 说明行里除了计数槽与「清除筛选」，剩下的就是条件片段
+    const parts = [...info.children].filter((el) => el.tagName === "SPAN" && el.querySelector("[data-current], button") === null).map((el) => el.textContent);
+    expect(parts).toEqual(["1.20.1", "NeoForge"]);
+  });
+
+  it("「整合包」下适配 1.20.1 的 NeoForge 实例：只下推实例自己的加载器，切到 Mod 才把 Forge 借上", async () => {
+    bootOverrides(ipc, { instances: [instanceDto("整合", { mc_version: "1.20.1", loaders: [{ kind: "neoforge", version: "47.1.106" }] })], config: configDto({ selected_version: "整合" }) });
+    await mount({ page: "discover", kind: "modpack", forInstance: "整合" });
+    expect(document.body.textContent).toContain("适配：整合");
+    expect(lastSearch()).toMatchObject({ resourceTypes: ["modpack"], gameVersions: ["1.20.1"], loaders: ["neoforge"] });
+    const modTab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === "Mod");
+    if (modTab === undefined) throw new Error("找不到 Mod 标签");
+    act(() => modTab.click());
+    await flush();
+    expect(lastSearch()).toMatchObject({ resourceTypes: ["mod"], gameVersions: ["1.20.1"], loaders: ["neoforge", "forge"] });
+  });
+
+  describe("同一个 id 的适配实例换了加载器或游戏版本：适配回到不限，搜索与说明行都照筛选里的版本与加载器", () => {
+    const NEO = instanceDto("整合", { mc_version: "1.20.1", loaders: [{ kind: "neoforge", version: "47.1.106" }] });
+    const fitTrigger = () => {
+      const el = document.querySelector<HTMLButtonElement>('button[role="combobox"][aria-label="适配实例"]');
+      if (el === null) throw new Error("找不到适配实例下拉");
+      return el;
+    };
+    const infoParts = () => {
+      const info = document.querySelector('section[aria-label="搜索资源"] [aria-live="polite"]');
+      if (info === null) throw new Error("找不到结果说明行");
+      return [...info.children].filter((el) => el.tagName === "SPAN" && el.querySelector("[data-current], button") === null).map((el) => el.textContent);
+    };
+
+    // 按实时的实例借，前一种会搜 Fabric；后一种搜的仍是 NeoForge，但工具条会一直写着适配一个已经不是 1.20.1 的实例
+    it.each([
+      ["换了加载器", instanceDto("整合", { mc_version: "1.20.1", loaders: [{ kind: "fabric", version: "0.16.5" }] })],
+      ["换了游戏版本", instanceDto("整合", { mc_version: "1.21.1", loaders: [{ kind: "neoforge", version: "21.1.77" }] })],
+    ])("被别的启动器原地改装（%s）、重扫之后", async (_, changed) => {
+      bootOverrides(ipc, { instances: [NEO], config: configDto({ selected_version: "整合" }) });
+      await mount({ page: "discover", kind: "mod", forInstance: "整合" });
+      expect(labelOf(fitTrigger())).toBe("适配：整合");
+      expect(lastSearch()).toMatchObject({ gameVersions: ["1.20.1"], loaders: ["neoforge", "forge"] });
+
+      ipc.overrides.set("list_instances", () => [changed]);
+      await act(async () => {
+        await launcher.actions.refreshInstances();
+        await settle();
+      });
+      await flush();
+      expect(labelOf(fitTrigger())).toBe("适配：不限");
+      expect(searchCalls().map((a) => [a.gameVersions, a.loaders])).toEqual([
+        [["1.20.1"], ["neoforge", "forge"]],
+        [["1.20.1"], ["neoforge"]],
+      ]);
+      expect(infoParts()).toEqual(["1.20.1", "NeoForge"]);
+    });
+
+    it("换了游戏目录、新目录里恰好有同名的 Fabric 实例，回到发现页恢复上次的筛选时", async () => {
+      bootOverrides(ipc, { instances: [NEO], config: configDto({ selected_version: "整合" }) });
+      await mount({ page: "discover", kind: "mod", forInstance: "整合" });
+      expect(lastSearch()).toMatchObject({ gameVersions: ["1.20.1"], loaders: ["neoforge", "forge"] });
+      view?.unmount();
+      view = undefined;
+
+      ipc.overrides.set("list_instances", () => [instanceDto("整合", { mc_version: "1.20.1", loaders: [{ kind: "fabric", version: "0.16.5" }] })]);
+      await mount();
+      expect(labelOf(fitTrigger())).toBe("适配：不限");
+      expect(searchCalls().map((a) => a.loaders)).not.toContainEqual(["fabric"]);
+      expect(lastSearch()).toMatchObject({ resourceTypes: ["mod"], gameVersions: ["1.20.1"], loaders: ["neoforge"] });
+      expect(infoParts()).toEqual(["1.20.1", "NeoForge"]);
+    });
+  });
+
   it("输入停 300 ms 才搜；生效的关键词写回路由", async () => {
     await mount();
     expect(lastSearch().query).toBeNull();
@@ -422,6 +499,33 @@ describe("发现页：搜索", () => {
     keydown(panel, "Escape");
     expect(filter.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(filter);
+  });
+
+  it("筛选按钮向读屏说明它弹出对话框：开着时指向面板，关上后不再指向", async () => {
+    await mount();
+    const filter = document.querySelector<HTMLButtonElement>('button[aria-label="筛选"]');
+    if (filter === null) throw new Error("找不到筛选按钮");
+    expect([filter.getAttribute("aria-haspopup"), filter.getAttribute("aria-expanded"), filter.getAttribute("aria-controls")]).toEqual(["dialog", "false", null]);
+    act(() => filter.click());
+    await flush();
+    const panel = document.querySelector<HTMLElement>('[role="dialog"][aria-label="筛选条件"]');
+    if (panel === null) throw new Error("筛选浮层没有打开");
+    expect(panel.id).not.toBe("");
+    expect([filter.getAttribute("aria-expanded"), filter.getAttribute("aria-controls")]).toEqual(["true", panel.id]);
+    keydown(panel, "Escape");
+    expect([filter.getAttribute("aria-expanded"), filter.getAttribute("aria-controls")]).toEqual(["false", null]);
+  });
+
+  it("筛选浮层的宽度上限放到窗口内：不受浮层默认 360 的上限，加载器一行排满五项时最后一项不被面板裁掉", async () => {
+    await mount({ page: "discover", kind: "mod" });
+    const filter = document.querySelector<HTMLButtonElement>('button[aria-label="筛选"]');
+    if (filter === null) throw new Error("找不到筛选按钮");
+    act(() => filter.click());
+    await flush();
+    const panel = document.querySelector<HTMLElement>('[role="dialog"][aria-label="筛选条件"]');
+    if (panel === null) throw new Error("筛选浮层没有打开");
+    expect([...panel.querySelectorAll('[role="radiogroup"][aria-label="加载器"] [role="radio"]')].map((item) => item.textContent)).toEqual(["不限", "Fabric", "Forge", "NeoForge", "Quilt"]);
+    expect(panel.getAttribute("data-max-width")).toBe("window");
   });
 
   /** 触发器里叠着撑宽的候选文案（不进文字内容）。 */
@@ -1309,6 +1413,83 @@ describe("发现页：整合包", () => {
       "没装成：有文件只能从 CurseForge 下载，需要先设置环境变量 PETALFALL_CURSEFORGE_API_KEY",
     ]);
     expect(buttonByText("重试", dialog())).toBeDefined();
+  });
+
+  it("平台整合包导入撞上实例自己的版本文件：面板写后端原文，不给重试；表单放开，改名后「重新安装」排新任务，失败的那个不重排", async () => {
+    const { IpcError } = await import("../../ipc/errors");
+    const pack = entry("M1", { title: "樱落", resource_type: "modpack", loaders: ["fabric"] });
+    const v = modVersion("mp-1", { project_id: "M1", version_number: "2.0.0", loaders: ["fabric"], game_versions: ["1.20.1"] });
+    const message = "整合包里的 overrides/樱落.json 落在实例「樱落」自己的版本文件（版本 JSON、主 jar 或 natives 目录）上，换一个实例名再导入";
+    pages = () => result([pack]);
+    ipc.overrides.set("project_detail", () => detailOf(pack, { latest_version: v }));
+    ipc.overrides.set("list_mod_versions", () => ({ versions: [v], truncated: false }));
+    ipc.overrides.set("summarize_platform_modpack", () => new Promise(() => {}));
+    ipc.overrides.set("install_modpack", (args: IpcArgs) => {
+      if (args.name === "樱落") throw new IpcError("modpack_unsafe_path", message, { path: "overrides/樱落.json" });
+      return new Promise(() => {});
+    });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await mount();
+    act(() => card("樱落").click());
+    await flush();
+    act(() => buttonByText("安装为新实例", dialog()).click());
+    await flush();
+    expect(dialog().textContent).toContain(`没装成：${message}`);
+    expect(() => buttonByText("重试", dialog())).toThrow("找不到按钮 重试");
+
+    // 退场中的旧名称框还挂着（带 inert），取在场的那一个
+    const nameInput = [...dialog().querySelectorAll<HTMLInputElement>("aside input")].find((el) => el.closest("[inert]") === null);
+    if (nameInput === undefined) throw new Error("失败后面板没有放开名称框");
+    typeInto(nameInput, "樱落 2");
+    await flush();
+    act(() => buttonByText("重新安装", dialog()).click());
+    await flush();
+    expect(callsOf(ipc, "install_modpack").map((a) => a.name)).toEqual(["樱落", "樱落 2"]);
+    expect(launcher.state.tasks.map((t) => [t.instanceId, t.status, t.attempt])).toEqual([
+      ["樱落", "failed", 1],
+      ["樱落 2", "running", 1],
+    ]);
+  });
+
+  it("平台整合包导入失败后换了游戏目录：面板里的重试置灰、聚焦写明发起于哪个目录，点了不重排；切回去后照常可点", async () => {
+    const { IpcError } = await import("../../ipc/errors");
+    const other = "E:\\HMCL\\.minecraft";
+    const pack = entry("M1", { title: "樱落", resource_type: "modpack", loaders: ["fabric"] });
+    const v = modVersion("mp-1", { project_id: "M1", version_number: "2.0.0", loaders: ["fabric"], game_versions: ["1.20.1"] });
+    pages = () => result([pack]);
+    ipc.overrides.set("project_detail", () => detailOf(pack, { latest_version: v }));
+    ipc.overrides.set("list_mod_versions", () => ({ versions: [v], truncated: false }));
+    ipc.overrides.set("summarize_platform_modpack", () => new Promise(() => {}));
+    ipc.overrides.set("install_modpack", () => {
+      throw new IpcError("network_failed", "连接超时");
+    });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await mount();
+    act(() => card("樱落").click());
+    await flush();
+    act(() => buttonByText("安装为新实例", dialog()).click());
+    await flush();
+    const origin = launcher.state.tasks.find((t) => t.spec.command === "install_modpack")?.gameDir;
+    if (origin === undefined || origin === null) throw new Error("导入任务没有记下发起时的游戏目录");
+    expect(buttonByText("重试", dialog()).getAttribute("aria-disabled")).toBeNull();
+
+    ipc.overrides.set("set_game_directory", () => null);
+    ipc.overrides.set("get_config", () => configDto({ game_dir: other }));
+    await act(() => launcher.actions.setGameDirectory(other));
+    await flush();
+    const retry = buttonByText("重试", dialog());
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    focusByKeyboard(retry);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(`这个任务发起于游戏目录 ${origin}，切回去再重试`);
+    act(() => retry.click());
+    await flush();
+    expect(callsOf(ipc, "install_modpack")).toHaveLength(1);
+    expect(launcher.state.tasks.map((t) => [t.status, t.attempt])).toEqual([["failed", 1]]);
+
+    ipc.overrides.set("get_config", () => configDto({ game_dir: origin }));
+    await act(() => launcher.actions.setGameDirectory(origin));
+    await flush();
+    expect(buttonByText("重试", dialog()).getAttribute("aria-disabled")).toBeNull();
   });
 
   it("平台整合包的名称按去掉首尾空格后的样子校验：前面多个空格撞上已有实例就报重名，末尾多个空格照常装、装成去掉空格的名字", async () => {
@@ -2616,6 +2797,49 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     expect(launcher.state.toasts.find((t) => t.title === "没能打开网页")?.body).toBe("没有默认浏览器");
   });
 
+  it("打开了「自动下载受限的 CurseForge 文件」：作者不允许的 Mod 照样能装，按勾选的实例发起安装；说明块只说明会先试着直接下载，打开网页还在", async () => {
+    vi.stubGlobal("open", vi.fn());
+    const mod = entry("M1", { platform: "curseforge", title: "受限 Mod", resource_type: "mod", loaders: ["fabric"] });
+    const url = "https://www.curseforge.com/minecraft/mc-mods/locked";
+    const main = modVersion("cf-7001", { project_id: "M1", platform: "curseforge", version_number: "2.1.0", file_size: 4096 });
+    ipc.overrides.set("get_config", () => configDto({ selected_version: "生存", download_restricted_curseforge_files: true }));
+    pages = () => result([mod]);
+    ipc.overrides.set("project_detail", () => detailOf(mod, { distribution_allowed: false, page_url: url, latest_version: main }));
+    ipc.overrides.set("list_mod_versions", () => ({ versions: [main], truncated: false }));
+    ipc.overrides.set("match_instances", () => [
+      match("生存", { best_version: main }),
+      match("创造", { state: "incompatible", compatibility: { kind: "mismatch", reason: "需要 1.20.1" }, best_version: null }),
+    ]);
+    ipc.overrides.set("plan_install", () => ({ items: [{ version: main, title: "受限 Mod", icon_url: null, required_by: null, already_satisfied: false }], skipped: [] }));
+    // 下载一直在跑：只看发出去的参数
+    ipc.overrides.set("install_mod", () => new Promise(() => undefined));
+    await mount();
+    act(() => card("受限 Mod").click());
+    await flush();
+
+    const panel = dialog().querySelector("aside") as HTMLElement;
+    const callouts = () => [...panel.querySelectorAll<HTMLElement>('[class*="_callout_"]')].filter((el) => el.closest("[inert]") === null);
+    expect(callouts().map((el) => [el.dataset.tone, el.textContent])).toEqual([
+      ["info", "作者不允许启动器直接下载这个资源。已经打开「自动下载受限的 CurseForge 文件」，安装时会先尝试直接下载，下不到再列出要手动下载的文件。打开网页"],
+    ]);
+    expect(liveText(dialog())).not.toContain("只能去 CurseForge 网页下载");
+    expect(dialog().querySelector('[role="checkbox"][aria-label^="生存，兼容"]')?.getAttribute("aria-checked")).toBe("true");
+
+    await clickIn(dialog(), "打开网页");
+    expect(callsOf(ipc, "plugin:opener|open_url")).toEqual([{ url }]);
+
+    const install = buttonByText("安装", dialog());
+    expect(install.disabled).toBe(false);
+    await clickIn(dialog(), "安装");
+    await flush();
+    // 预览算一次，点安装时按计划排任务再算一次
+    const plan = { versionId: "生存", platform: "curseforge", projectId: "M1", modVersionId: "cf-7001" };
+    expect(callsOf(ipc, "plan_install")).toEqual([plan, plan]);
+    expect(callsOf(ipc, "install_mod")).toMatchObject([{ gameDir: "D:/Games/.minecraft", versionId: "生存", platform: "curseforge", projectId: "M1", modVersionId: "cf-7001" }]);
+    expect(launcher.state.tasks.map((t) => [t.spec.command, t.instanceId, t.status])).toEqual([["install_mods", "生存", "running"]]);
+    expect(openDialogs()).toHaveLength(0);
+  });
+
   it("Mod 的安装面板一步至多一条说明块：判断失败留作说明块，手动下载写成行，重试与打开网页的入口都还在", async () => {
     const { IpcError } = await import("../../ipc/errors");
     vi.stubGlobal("open", vi.fn());
@@ -2649,6 +2873,8 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
 
   it("介绍末尾的「在网页上打开」用系统浏览器打开工程页，打不开时报出来", async () => {
     const { IpcError } = await import("../../ipc/errors");
+    // 第一次点击走到假后端的 opener，它在浏览器预览里真开标签页；jsdom 没有实现 window.open
+    vi.stubGlobal("open", vi.fn());
     const mod = entry("M1", { title: "有工程页", resource_type: "mod", loaders: ["fabric"] });
     const url = "https://modrinth.com/mod/sodium";
     pages = () => result([mod]);
@@ -2787,6 +3013,57 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
       await openPack(false, () => new Promise(() => {}));
       expect(dialog().textContent).toContain(NOTE);
       expect([...dialog().querySelectorAll("button")].some((b) => b.textContent === "查看这些文件")).toBe(false);
+    });
+
+    describe("打开了「自动下载受限的 CurseForge 文件」", () => {
+      beforeEach(() => {
+        ipc.overrides.set("get_config", () => configDto({ selected_version: "生存", download_restricted_curseforge_files: true }));
+      });
+
+      it("工程标着不允许、摘要还没到：不按工程标记预告，面板照常", async () => {
+        await openPack(false, () => new Promise(() => {}));
+        expect(liveText(dialog())).toContain("整合包总是单独建一个实例");
+        expect(liveText(dialog())).not.toContain(NOTE);
+        expect(liveText(dialog())).not.toContain(LISTED);
+        expect(buttonByText("安装为新实例", dialog()).disabled).toBe(false);
+      });
+
+      it("摘要报本体受限（拼出的地址也下不到）：照旧按摘要给的清单说明，清单打得开", async () => {
+        await openPack(false, blockedSummary);
+        expect(liveText(dialog())).toContain(LISTED);
+        expect(liveText(dialog())).not.toContain(NOTE);
+        await clickIn(dialog(), "查看这些文件");
+        expect([...blockedDialog().querySelectorAll("li")].map((li) => li.textContent?.startsWith("生存 2.0.0.zip"))).toEqual([true]);
+      });
+    });
+
+    it("切换「自动下载受限的 CurseForge 文件」后摘要重读：打开后本体读得到，说明收起；关回去又报要手动下载", async () => {
+      let restricted = false;
+      ipc.overrides.set("get_config", () => configDto({ selected_version: "生存", download_restricted_curseforge_files: restricted }));
+      // 假后端：摘要按配置里的开关决定本体受限时报不报 distribution_blocked
+      ipc.overrides.set("update_config", (args) => {
+        if (typeof args.downloadRestrictedCurseforgeFiles === "boolean") restricted = args.downloadRestrictedCurseforgeFiles;
+        return null;
+      });
+      await openPack(false, () => (restricted ? READY_SUMMARY : blockedSummary()));
+      expect(liveText(dialog())).toContain(LISTED);
+      expect(callsOf(ipc, "summarize_platform_modpack")).toHaveLength(1);
+
+      await act(async () => {
+        await launcher.actions.updateSettings({ downloadRestrictedCurseforgeFiles: true });
+        await settle(20);
+      });
+      expect(callsOf(ipc, "summarize_platform_modpack")).toHaveLength(2);
+      expect(liveText(dialog())).not.toContain(LISTED);
+      expect(liveText(dialog())).toContain("2 个 Mod");
+
+      await act(async () => {
+        await launcher.actions.updateSettings({ downloadRestrictedCurseforgeFiles: false });
+        await settle(20);
+      });
+      expect(callsOf(ipc, "summarize_platform_modpack")).toHaveLength(3);
+      expect(liveText(dialog())).toContain(LISTED);
+      expect(callsOf(ipc, "update_config")).toEqual([{ downloadRestrictedCurseforgeFiles: true }, { downloadRestrictedCurseforgeFiles: false }]);
     });
 
     it("工程标着不允许、这个版本的摘要读到了：本体拿得到，不说明", async () => {

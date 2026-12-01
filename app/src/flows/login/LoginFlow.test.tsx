@@ -17,7 +17,7 @@ import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { MANUAL_LOGIN } from "../../state/login";
 import type { ModalProps } from "../../ui/Modal";
-import { render, stepFrames, stubMatchMedia, stubResizeObserver, stubSpanAnimations } from "../../test/dom";
+import { press, render, stepFrames, stubMatchMedia, stubResizeObserver, stubSpanAnimations } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { accountDto, bootOverrides, callsOf, configDto, deferred, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
 import { AUTHLIB_DIALOG_COPY, DEVICE_DIALOG_COPY, OFFLINE_DIALOG_COPY } from "../../copy/login";
@@ -25,7 +25,7 @@ import { NO_ART, setArtStatus } from "../../mc/art";
 import { setBlockCatalog } from "../../mc/catalog";
 import { clearArtCache } from "../../mc/useArt";
 import { getArtDownloadState } from "../../state/art-download";
-import { DEFAULT_SKINS } from "./default-skin";
+import { DEFAULT_SKINS, defaultSkin } from "./default-skin";
 import LoginFlow from "./index";
 import { offlineUuid } from "./offline-uuid";
 import { FIGURE_DEBOUNCE_MS, nameDisplay } from "./OfflineDialog";
@@ -314,6 +314,37 @@ describe("离线账户弹窗", () => {
       expect(nameLine()).toBe(OFFLINE_NAME_COPY.ok);
     });
 
+    it("添加成功后退场途中又打开离线账户：接回的弹窗不再转圈，换个名字能再添加一个", async () => {
+      await mount({ presence: true });
+      await act(async () => {
+        await launcher.actions.openLogin("offline");
+      });
+      await flush();
+      typeInto(inputs()[0], "Steve");
+      pressEnter(inputs()[0]);
+      await flush();
+      expect(launcher.state.login).toBeNull();
+      expect(button(OFFLINE_NAME_COPY.submit).getAttribute("aria-busy")).toBe("true");
+
+      // jsdom 里退场播不完：再打开时同一个 key 回来，接回的是还在退场的那个流程
+      await act(async () => {
+        await launcher.actions.openLogin("offline");
+      });
+      await flush();
+      expect(launcher.state.login).toEqual({ kind: "offline", intent: MANUAL_LOGIN });
+      // 不是新挂一个弹窗叠在退场的旧弹窗上：浮层根里只有接回的这一层
+      expect(document.querySelectorAll("[data-sk-modal-layer]")).toHaveLength(1);
+      const submit = button(OFFLINE_NAME_COPY.submit);
+      expect(submit.hasAttribute("aria-busy")).toBe(false);
+
+      typeInto(inputs()[0], "Herobrine");
+      pressEnter(inputs()[0]);
+      await flush();
+      expect(callsOf(ipc, "create_offline_account")).toEqual([{ name: "Steve" }, { name: "Herobrine" }]);
+      expect(launcher.state.accounts.map((a) => a.name)).toEqual(["Alex", "Steve", "Herobrine"]);
+      expect(launcher.state.login).toBeNull();
+    });
+
     it("由启动触发：加上账户后接着启动，启动还没回来与随后失败时，退场途中都不报同名、主按钮一直转圈", async () => {
       stored = [];
       const launching = deferred<never>();
@@ -480,6 +511,44 @@ describe("离线账户弹窗", () => {
       expect(fetched).toEqual([]);
     });
 
+    /** 与 name 落在同一套默认皮肤、离线 UUID 不同的另一个名字。 */
+    const sameSkinAs = (name: string) => {
+      const pathOf = (n: string) => defaultSkin(offlineUuid(n), "modern").path;
+      const twin = Array.from({ length: 200 }, (_, i) => `${name}${i}`).find((n) => pathOf(n) === pathOf(name));
+      if (twin === undefined) throw new Error(`找不到与 ${name} 同一套默认皮肤的名字`);
+      return twin;
+    };
+
+    async function retype(name: string) {
+      typeInto(inputs()[0], name);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(FIGURE_DEBOUNCE_MS);
+        await settle();
+      });
+    }
+
+    it("名字换成落在同一套默认皮肤的另一个：真皮肤时立绘不动，还是同一个节点", async () => {
+      await openWithName("Steve");
+      const before = figure();
+      expect(before.dataset.art).toBe("skin");
+      await retype(sameSkinAs("Steve"));
+      expect(figure()).toBe(before);
+      expect(before.closest("[inert]")).toBeNull();
+    });
+
+    it("本机没有可用的游戏文件：名字换成同一套默认皮肤的另一个，人偶颜色跟着 UUID 变，新旧交叉淡化而不是原地瞬换", async () => {
+      ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
+      await openWithName("Steve");
+      const before = figure();
+      expect(before.dataset.art).toBe("mannequin");
+      const twin = sameSkinAs("Steve");
+      await retype(twin);
+      // 旧的那位带 inert 留在原处淡出
+      expect(before.closest("[inert]")).not.toBeNull();
+      expect(figure()).not.toBe(before);
+      expect(fallbackDrawn(canvas, figure())).toBe(mannequinFigure(offlineUuid(twin), defaultSkin(offlineUuid(twin), "modern").model, 5));
+    });
+
     it("本机游戏文件里读不到选中的那套默认皮肤：退回人偶", async () => {
       missing.add("/art/entity/player/slim/makena.png");
       const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -552,20 +621,6 @@ describe("微软设备码弹窗", () => {
     expect(writeText).toHaveBeenCalledWith("PF7Q-X2LM");
     expect(opened).toEqual(["https://www.microsoft.com/link"]);
   });
-
-  /**
-   * 按浏览器的样子在焦点所在处按一次回车或空格（同 ui/Modal.test.tsx 的 press）。jsdom 只派发事件，这两样都不做：
-   * 焦点所在的子树带上 inert 后，浏览器在下一个输入事件到来之前把焦点挪回 body；聚焦着的按钮收到没被取消的回车或空格时触发 click。
-   */
-  const press = (key: "Enter" | " ") => {
-    const focused = document.activeElement;
-    if (focused instanceof HTMLElement && focused.closest("[inert]") !== null) act(() => focused.blur());
-    const target = document.activeElement ?? document.body;
-    const down = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
-    act(() => void target.dispatchEvent(down));
-    if (key === " ") act(() => void target.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true, cancelable: true })));
-    if (target instanceof HTMLButtonElement && !target.disabled && !down.defaultPrevented) act(() => target.click());
-  };
 
   // 退场中的面板处理函数停在关上那一刻：「复制并打开网页」没有自带判断，退场途中还按得到的话会再复制一次、再开一次网页
   it("关掉登录后的退场途中：整层带 inert，回车与空格不再复制代码、不再打开网页", async () => {
@@ -874,6 +929,15 @@ describe("微软设备码弹窗", () => {
 
     it("本机有材质源：成功区没有这一行，头像直接画默认皮肤", async () => {
       ipc.overrides.set("art_status", () => MODERN);
+      await loginSucceeds();
+      expect(note()).toBeUndefined();
+      expect(buttons().some((b) => labelOf(b) === "下载原版材质")).toBe(false);
+      expect(modalLayoutKeys.at(-1)).toBe("microsoft:success:content");
+      expect(avatar()?.dataset.art).toBe("skin");
+    });
+
+    it("登录的账户有自己的皮肤：本机没有材质源也不放这一行，别的账户画默认皮肤不算", async () => {
+      ipc.overrides.set("skin_info", (args) => (args.accountUuid === sakura.uuid ? { kind: "remote", sha1: "ab".repeat(20), model: "wide", hat: true } : FALLBACK));
       await loginSucceeds();
       expect(note()).toBeUndefined();
       expect(buttons().some((b) => labelOf(b) === "下载原版材质")).toBe(false);

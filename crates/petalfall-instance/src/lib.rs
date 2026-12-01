@@ -57,7 +57,7 @@ pub use discovery::{
 
 pub use naming::{
     ILLEGAL_NAME_CHARS, MAX_NAME_UNITS, NameViolation, check_instance_name, check_name_format,
-    is_safe_instance_id,
+    is_dos_short_name, is_safe_instance_id,
 };
 
 pub use settings::{
@@ -78,7 +78,7 @@ pub use isolation::{
 pub use content::{
     InstanceContent, LevelInfo, PackEntry, ResourcePackEntry, ShaderPackEntry, WorldEntry,
     count_mod_files, count_resource_packs, count_worlds, dir_footprint, list_worlds,
-    read_instance_content, read_render_distance,
+    read_instance_content,
 };
 
 pub use level::{GameMode, LevelSummary};

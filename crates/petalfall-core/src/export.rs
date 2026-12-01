@@ -10,16 +10,25 @@
 //!    的再一起按哈希反查（`/version_files`）。查到、且平台给的 sha512、大小与下载地址都能写进清单的，
 //!    只写索引，导入的人从 Modrinth 下载；其余的原样打包进文件。
 //! 3. 额外项（配置、资源包、光影、存档……）只从白名单目录收集，跳过启动器元数据目录、`.old` 备份、
-//!    存档的 `session.lock`、符号链接与目录联接；日志、崩溃报告、natives、版本 jar 与 JSON 不在白名单里，结构上就进不了包。
+//!    存档的 `session.lock`、下载没完成留下的续传分块与合并临时文件（见 [`is_download_scratch`]）、
+//!    存档根下恢复备份没完成留下的临时目录（以 [`RESTORE_SUFFIX`] 结尾）、符号链接与目录联接；日志、崩溃报告、
+//!    natives、版本 jar 与 JSON 不在白名单里，结构上就进不了包。
+//!    配置里模组的默认设置去掉启动器补进去的行再写（见 [`crate::game_lang::FilledLines`]），盘上的文件不动。
 //!
 //! 写包在阻塞线程里进行，先写到目标旁边的临时文件，回读校验通过后才换到目标位置。
+//!
+//! 导出按固定的四步报步骤（`CoreEvent::Phase`）：读取 Mod 文件并算哈希、向 Modrinth 认 Mod、收集要打包的文件并
+//! 写包、回读校验，每次都报全。实例找不到、导不出这类动手前就拒绝的一步都不报：第一步在这些检查都过了之后才进。
+//! 预览不属于任何任务，同一次规划走下来不报步骤。
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
-use petalfall_instance::{DiscoveredVersion, MarkerStore, PETALFALL_META_DIR};
+use petalfall_download::is_download_scratch;
+use petalfall_instance::{DiscoveredVersion, MarkerStore, PETALFALL_META_DIR, RESTORE_SUFFIX};
 use petalfall_modpack::{
     ExportPack, IndexFile, OverrideFile, PackLoader, PackLoaderKind, SafeRelativePath,
     WriteProgress, is_export_download_url,
@@ -30,8 +39,10 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::error::{CoreError, Result};
-use crate::event::{CoreEvent, DownloadProgress, EventSink, emit};
+use crate::event::{CoreEvent, DownloadProgress, EventSink, InstallPhase, emit};
 use crate::facade::{PROGRESS_EVENT_INTERVAL, Petalfall};
+use crate::game_lang::{FilledLines, filled_lines_path, read_filled_lines, without_lines};
+use crate::instance_install::PhaseAnnouncer;
 use crate::modfs::{BACKUP_SUFFIX, MODS_DIR, bounded_map, local_concurrency, try_exists};
 use crate::modpack::read_instance_modpack;
 
@@ -45,6 +56,14 @@ const HASHES_BATCH: usize = 500;
 const OPTIONS_FILE: &str = "options.txt";
 /// 存档的占用锁文件。
 const SESSION_LOCK: &str = "session.lock";
+/// 导出的步骤表。表是固定的，每一步都报：哪一步瞬间过去（没有启用的 Mod 时认 Mod 那一步）也照报，
+/// 跳过一步前端写的步号会断档。
+const EXPORT_PHASES: [InstallPhase; 4] = [
+    InstallPhase::ExportHash,
+    InstallPhase::ExportIdentify,
+    InstallPhase::ExportPack,
+    InstallPhase::ExportVerify,
+];
 
 /// 可以一起打包的额外内容。顺序即界面顺序。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -345,7 +364,10 @@ impl ExportBlock {
 struct PlannedFile {
     path: SafeRelativePath,
     source: PathBuf,
+    /// 预览报的字节数；`content` 有值时是它的长度。
     size: u64,
+    /// 包里写的内容与盘上的不同时为规划时定下的内容（见 [`leave_out_filled_lines`]），写包时不再读盘。
+    content: Option<Vec<u8>>,
 }
 
 impl PlannedFile {
@@ -353,6 +375,7 @@ impl PlannedFile {
         OverrideFile {
             path: self.path,
             source: self.source,
+            content: self.content,
         }
     }
 }
@@ -431,7 +454,7 @@ impl Petalfall {
     /// 只读，要联网问 Modrinth。
     pub async fn preview_modpack_export(&self, id: &str) -> Result<ModpackExportPreview> {
         Ok(self
-            .plan_export(id, &ExportExtra::ALL, None, None)
+            .plan_export(id, &ExportExtra::ALL, None, None, None, true)
             .await?
             .preview())
     }
@@ -440,6 +463,8 @@ impl Petalfall {
     ///
     /// 先按此刻的盘面重新规划，再在阻塞线程里写到临时文件并回读校验，通过后改名到目标位置。取消在
     /// 算哈希时按文件、联网时立即、写包时按 64 KiB 观察。失败时临时文件已删，目标文件不动。
+    ///
+    /// 步骤按 `EXPORT_PHASES` 四步报全；开工前就已取消的，实例找不到、导不出这类动手前就拒绝的，不报任何一步。
     pub async fn export_modpack(
         &self,
         id: &str,
@@ -448,8 +473,17 @@ impl Petalfall {
         events: Option<&EventSink>,
     ) -> Result<ModpackExportOutcome> {
         self.ensure_not_cancelled()?;
+        // 校验那一步是在写包的阻塞线程里进入的，播报器要能带过去。
+        let phases = Arc::new(PhaseAnnouncer::new(events, EXPORT_PHASES.to_vec()));
         let plan = self
-            .plan_export(id, &options.extras, Some(target), events)
+            .plan_export(
+                id,
+                &options.extras,
+                Some(target),
+                events,
+                Some(&*phases),
+                false,
+            )
             .await?;
 
         let mut skipped = plan.mod_skipped.clone();
@@ -514,8 +548,19 @@ impl Petalfall {
             CoreEvent::stage(format!("打包 {override_count} 个文件")),
         );
         let written = self
-            .write_pack_reporting(pack, target.part_path(), bytes_total, events)
+            .write_pack_reporting(
+                pack,
+                target.part_path(),
+                bytes_total,
+                events,
+                Arc::clone(&phases),
+            )
             .await?;
+        // 报乱了步骤就不换上导出的文件，与改名失败一样丢掉临时文件。
+        if let Err(err) = phases.check() {
+            target.discard().await;
+            return Err(err);
+        }
 
         if let Err(source) = tokio::fs::rename(target.part_path(), target.destination()).await {
             target.discard().await;
@@ -542,13 +587,14 @@ impl Petalfall {
         })
     }
 
-    /// 在阻塞线程里写包，把写包进度节流成下载进度事件（结束时补发终值）。
+    /// 在阻塞线程里写包，把写包进度节流成下载进度事件（结束时补发终值）；写完最后一个文件时进入校验这一步。
     async fn write_pack_reporting(
         &self,
         pack: ExportPack,
         part: &Path,
         bytes_total: u64,
         events: Option<&EventSink>,
+        phases: Arc<PhaseAnnouncer>,
     ) -> Result<petalfall_modpack::WrittenPack> {
         let (tx, rx) = watch::channel(DownloadProgress {
             total: pack.overrides.len() as u64,
@@ -566,7 +612,7 @@ impl Petalfall {
         let part = part.to_path_buf();
         let written = tokio::task::spawn_blocking(move || {
             let started = Instant::now();
-            let mut verifying = false;
+            let mut last_file = LastFileWritten::default();
             let is_cancelled = || cancel.as_ref().is_some_and(|t| t.is_cancelled());
             let mut on_progress = |p: WriteProgress| {
                 let secs = started.elapsed().as_secs_f64();
@@ -584,8 +630,8 @@ impl Petalfall {
                     speed,
                 });
                 // 最后一个文件写完之后紧接着收尾与回读校验。
-                if !verifying && p.files_done == p.files_total {
-                    verifying = true;
+                if last_file.reached(p) {
+                    phases.enter(InstallPhase::ExportVerify);
                     emit(verify_sink.as_ref(), CoreEvent::stage("校验导出的整合包"));
                 }
             };
@@ -616,13 +662,16 @@ impl Petalfall {
         }
     }
 
-    /// `extras` 是要遍历的额外项，别的额外项不碰盘。
+    /// `extras` 是要遍历的额外项，别的额外项不碰盘。`phases` 是导出任务的步骤播报器，这里报算哈希、认 Mod 与凑包
+    /// 三步；预览不属于任何任务，传 `None`。`previewing` 为真时是给预览规划，记账读不出来不让它失败（见下）。
     async fn plan_export(
         &self,
         id: &str,
         extras: &[ExportExtra],
         target: Option<&ModpackExportTarget>,
         events: Option<&EventSink>,
+        phases: Option<&PhaseAnnouncer>,
+        previewing: bool,
     ) -> Result<ExportPlan> {
         let version = self.resolve_instance(id).await?;
         let (minecraft, loader) = exportable(&version).await?;
@@ -637,6 +686,11 @@ impl Petalfall {
         let dirs = self.instance_dirs(&version).await?;
         let listing = list_mods(&dirs.mods_dir).await?;
 
+        // 实例找不到、导不出这类拒绝都在上面报出：被拒的导出一步都不报，与恢复存档同一约定，前端不会先看到
+        // 第一步再看到拒绝。
+        if let Some(phases) = phases {
+            phases.enter(InstallPhase::ExportHash);
+        }
         emit(
             events,
             CoreEvent::stage(format!("读取 {} 个 Mod 文件", listing.enabled.len())),
@@ -658,8 +712,15 @@ impl Petalfall {
         )
         .await?;
 
+        if let Some(phases) = phases {
+            phases.enter(InstallPhase::ExportIdentify);
+        }
         let (indexed, bundled) = self.identify_on_modrinth(id, hashed, events).await?;
 
+        // 认完 Mod 起就是在凑要打包的文件（停用的 jar、额外项）并写包，额外项里的存档可能要走很久。
+        if let Some(phases) = phases {
+            phases.enter(InstallPhase::ExportPack);
+        }
         let disabled = listing
             .disabled
             .into_iter()
@@ -686,10 +747,36 @@ impl Petalfall {
             .unwrap_or_default();
         let working_dir = dirs.working_dir.clone();
         let wanted: BTreeSet<ExportExtra> = extras.iter().copied().collect();
+        // 记账与启动前补全看的是同一个工作目录。模组的默认设置都在配置里，没要配置就不读。记账读不出来时只有
+        // 带配置的导出照实报错，不能悄悄把补的行带出去；预览只报统计，按没有记账算并记一条警告：导出弹窗要等
+        // 预览成功才出表单，预览一失败，连不带配置的导出也发不出去。
+        let filled = if !wanted.contains(&ExportExtra::Config) {
+            FilledLines::default()
+        } else if previewing {
+            match read_filled_lines(&working_dir).await {
+                Ok(filled) => filled,
+                Err(err) => {
+                    tracing::warn!(
+                        path = %filled_lines_path(&working_dir).display(),
+                        error = %err,
+                        cause = ?std::error::Error::source(&err),
+                        "补行记账读不出来，预览按没有记账统计配置"
+                    );
+                    FilledLines::default()
+                }
+            }
+        } else {
+            read_filled_lines(&working_dir).await?
+        };
         let extras = tokio::task::spawn_blocking(move || {
             wanted
                 .into_iter()
-                .map(|extra| Ok((extra, collect_extra(&working_dir, extra, &excluded)?)))
+                .map(|extra| {
+                    Ok((
+                        extra,
+                        collect_extra(&working_dir, extra, &excluded, &filled)?,
+                    ))
+                })
                 .collect::<std::result::Result<BTreeMap<_, _>, petalfall_base::Error>>()
         })
         .await??;
@@ -922,6 +1009,7 @@ async fn list_mods(mods_dir: &Path) -> Result<ModListing> {
                 path: safe,
                 source: path,
                 size,
+                content: None,
             },
         };
         if enabled {
@@ -1004,11 +1092,12 @@ fn path_key(path: &Path) -> String {
         .join("/")
 }
 
-/// 收集一个额外项的文件。阻塞 IO。
+/// 收集一个额外项的文件。`filled` 是工作目录里的记账，导出配置时用。阻塞 IO。
 fn collect_extra(
     working_dir: &Path,
     extra: ExportExtra,
     excluded: &HashSet<String>,
+    filled: &FilledLines,
 ) -> std::result::Result<CollectedExtra, petalfall_base::Error> {
     let mut collected = CollectedExtra::default();
     let root = working_dir.join(extra.relative());
@@ -1024,6 +1113,7 @@ fn collect_extra(
                     .expect("options.txt 是合法的实例相对路径"),
                 source: root,
                 size: meta.len(),
+                content: None,
             });
         }
         return Ok(collected);
@@ -1036,9 +1126,32 @@ fn collect_extra(
         Err(source) => return Err(petalfall_base::Error::Io { path: root, source }),
     }
     walk(&root, extra.relative(), excluded, &mut collected)?;
+    for file in &mut collected.files {
+        leave_out_filled_lines(file, filled)?;
+    }
     collected.files.sort_by(|a, b| a.path.cmp(&b.path));
     collected.skipped.sort();
     Ok(collected)
+}
+
+/// 启动器补进模组默认设置的行不随包带走（见 [`FilledLines`]）：包里写去掉它们之后的内容，盘上的文件不动。大小
+/// 跟着换成去掉之后的，预览报的才与写进包里的一致。记账里没有这份文件的不读它。阻塞 IO。
+fn leave_out_filled_lines(
+    file: &mut PlannedFile,
+    filled: &FilledLines,
+) -> std::result::Result<(), petalfall_base::Error> {
+    let Some(lines) = filled.lines_for(file.path.as_str()) else {
+        return Ok(());
+    };
+    let bytes = std::fs::read(&file.source).map_err(|source| petalfall_base::Error::Io {
+        path: file.source.clone(),
+        source,
+    })?;
+    if let Some(kept) = without_lines(&bytes, lines) {
+        file.size = kept.len() as u64;
+        file.content = Some(kept);
+    }
+    Ok(())
 }
 
 /// 递归收集目录里的普通文件。符号链接与目录联接（Windows 上 `is_symlink` 对两者都为真）一律不跟随：
@@ -1068,13 +1181,20 @@ fn walk(
         }
         let child = format!("{relative}/{name}");
         if file_type.is_dir() {
+            // 恢复存档备份时在存档根下解压用的临时目录，恢复中途断电、被杀或就位失败时会留下。它不是存档，
+            // 启动器的存档列表也不认它；带进包里，导入的人的游戏里会多出一个与原存档同名的世界。
+            if relative == ExportExtra::Saves.relative() && name.ends_with(RESTORE_SUFFIX) {
+                continue;
+            }
             walk(&path, &child, excluded, out)?;
             continue;
         }
         // session.lock 是游戏打开存档时的锁文件：游戏开着时对它持有排他锁，读它会失败；导入的人也用不上。
+        // 下载没完成时引擎留在目标旁边等续传的分块文件与合并临时文件，是启动器自己的中间产物。
         if !file_type.is_file()
             || name.to_lowercase().ends_with(BACKUP_SUFFIX)
             || name.eq_ignore_ascii_case(SESSION_LOCK)
+            || is_download_scratch(&name)
             || excluded.contains(&path_key(&path))
         {
             continue;
@@ -1091,6 +1211,7 @@ fn walk(
             path: safe,
             source: path,
             size,
+            content: None,
         });
     }
     Ok(())
@@ -1107,16 +1228,34 @@ async fn forward_progress(mut rx: watch::Receiver<DownloadProgress>, sink: Event
     }
 }
 
+/// 写包进度里最后一个文件写完的那一刻，写包回调据此转入校验一步。写包在每块之后、每个文件写完时与收尾时都回调，
+/// 文件数追平总数之后收尾还要再回调一次，只认第一次追平；没有要打包的文件时收尾那一下就追平，校验这一步照样报到。
+#[derive(Debug, Default)]
+struct LastFileWritten {
+    seen: bool,
+}
+
+impl LastFileWritten {
+    fn reached(&mut self, progress: WriteProgress) -> bool {
+        if self.seen || progress.files_done != progress.files_total {
+            return false;
+        }
+        self.seen = true;
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Read;
     use std::sync::Arc;
+    use std::time::Duration;
 
     use super::*;
     use crate::config::PetalfallConfig;
     use crate::ledger::{Ledger, LedgerEntry, UpdateHold};
     use crate::modpack::{InstanceModpack, ModpackSource};
-    use petalfall_download::CancellationToken;
+    use petalfall_download::{CancellationToken, SCRATCH_PART_SUFFIX, SCRATCH_TEMP_SUFFIX};
     use petalfall_instance::{IsolationOverride, VersionSettings, VersionSettingsStore};
     use petalfall_modpack::PackFormat;
     use sha1::{Digest, Sha1};
@@ -2209,7 +2348,10 @@ mod tests {
         mount_modrinth(&fixture, &cdn("pc", "vc", "c.jar")).await;
         let walked = |plan: &ExportPlan| plan.extras.keys().copied().collect::<Vec<_>>();
 
-        let none = fixture.petalfall.plan_export(ID, &[], None, None).await;
+        let none = fixture
+            .petalfall
+            .plan_export(ID, &[], None, None, None, false)
+            .await;
         assert_eq!(walked(&none.unwrap()), Vec::<ExportExtra>::new());
 
         let some = fixture
@@ -2223,6 +2365,8 @@ mod tests {
                 ],
                 None,
                 None,
+                None,
+                false,
             )
             .await
             .unwrap();
@@ -2232,7 +2376,7 @@ mod tests {
 
         let all = fixture
             .petalfall
-            .plan_export(ID, &ExportExtra::ALL, None, None);
+            .plan_export(ID, &ExportExtra::ALL, None, None, None, true);
         assert_eq!(walked(&all.await.unwrap()), ExportExtra::ALL);
     }
 
@@ -2337,6 +2481,89 @@ mod tests {
         assert!(leftovers(&fixture.root).is_empty());
     }
 
+    /// 下载没完成时引擎把续传分块与合并临时文件留在目标旁边（资源包、光影、存档的数据包目录），恢复存档备份
+    /// 中途断掉会在存档根下留下解压用的临时目录。它们是启动器自己的中间产物：不进包，也不算跳过，预览的计数
+    /// 同样不算；旁边正常的文件与存档照常带上。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn launcher_scratch_files_and_unfinished_restores_stay_out_of_the_pack() {
+        let fixture = fixture().await;
+        mount_modrinth(&fixture, &cdn("pc", "vc", "c.jar")).await;
+        let staged = format!("saves/World{RESTORE_SUFFIX}");
+        fixture.write(
+            &format!("resourcepacks/pack.zip{SCRATCH_PART_SUFFIX}1"),
+            b"half a pack",
+        );
+        fixture.write("shaderpacks/s.zip", b"PK-shader");
+        fixture.write(
+            &format!("shaderpacks/s.zip{SCRATCH_TEMP_SUFFIX}"),
+            b"merging",
+        );
+        fixture.write(
+            &format!("saves/World/datapacks/dp.zip{SCRATCH_PART_SUFFIX}0"),
+            b"half a datapack",
+        );
+        fixture.write("saves/World/region/r.0.0.mca", b"region");
+        fixture.write(&format!("{staged}/level.dat"), b"staged level");
+        fixture.write(&format!("{staged}/region/r.0.0.mca"), b"staged region");
+        // 只有存档根这一层的才是恢复用的临时目录：存档里面叫这个名字的目录是玩家的，照常带上。
+        let inner = format!("saves/World/old{RESTORE_SUFFIX}/keep.txt");
+        fixture.write(&inner, b"inner");
+
+        let preview = fixture.petalfall.preview_modpack_export(ID).await.unwrap();
+        let stat = |extra: ExportExtra| {
+            let stat = preview.extras.iter().find(|s| s.extra == extra).unwrap();
+            (stat.files, stat.bytes, stat.skipped.clone())
+        };
+        assert_eq!(
+            stat(ExportExtra::ResourcePacks),
+            (1, b"PK-pack".len() as u64, Vec::<String>::new())
+        );
+        assert_eq!(
+            stat(ExportExtra::ShaderPacks),
+            (1, b"PK-shader".len() as u64, Vec::<String>::new())
+        );
+        assert_eq!(
+            stat(ExportExtra::Saves),
+            (
+                3,
+                (b"level".len() + b"region".len() + b"inner".len()) as u64,
+                Vec::<String>::new()
+            )
+        );
+
+        let target = ModpackExportTarget::new(fixture.root.join("中间产物.mrpack"));
+        let extras = vec![
+            ExportExtra::ResourcePacks,
+            ExportExtra::ShaderPacks,
+            ExportExtra::Saves,
+        ];
+        let outcome = fixture
+            .petalfall
+            .export_modpack(ID, &options(extras, false), &target, None)
+            .await
+            .unwrap();
+        assert!(outcome.skipped.is_empty(), "{:?}", outcome.skipped);
+        assert_eq!(
+            outcome.override_files, 7,
+            "d、e 两个 jar，资源包、光影各一个，三个存档文件"
+        );
+        let extra_entries: Vec<String> = entry_names(target.destination())
+            .into_iter()
+            .filter(|n| n.starts_with("overrides/") && !n.starts_with("overrides/mods/"))
+            .collect();
+        assert_eq!(
+            extra_entries,
+            vec![
+                "overrides/resourcepacks/pack.zip",
+                "overrides/saves/World/level.dat",
+                format!("overrides/{inner}").as_str(),
+                "overrides/saves/World/region/r.0.0.mca",
+                "overrides/shaderpacks/s.zip",
+            ]
+        );
+        assert!(leftovers(&fixture.root).is_empty());
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_pre_cancelled_export_leaves_neither_destination_nor_part() {
         let fixture = fixture().await;
@@ -2354,6 +2581,491 @@ mod tests {
         assert!(!target.part_path().exists());
         assert!(leftovers(&fixture.root).is_empty());
         assert!(fixture.server.received_requests().await.unwrap().is_empty());
+    }
+
+    // ---- 导出的步骤 ----
+
+    /// 收下通道里的全部事件；发送端要先全部释放。
+    async fn drain(mut rx: tokio::sync::mpsc::UnboundedReceiver<CoreEvent>) -> Vec<CoreEvent> {
+        let mut events = Vec::new();
+        while let Some(event) = rx.recv().await {
+            events.push(event);
+        }
+        events
+    }
+
+    /// 步骤事件的下标，按出现先后；每一条带的都必须是导出那张完整的表。
+    fn export_steps(events: &[CoreEvent]) -> Vec<usize> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                CoreEvent::Phase { plan, index } => {
+                    assert_eq!(plan.as_slice(), EXPORT_PHASES.as_slice());
+                    Some(*index)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// 进入 `phase` 那条步骤事件在事件序列里的位置。
+    fn step_at(events: &[CoreEvent], phase: InstallPhase) -> usize {
+        events
+            .iter()
+            .position(|e| matches!(e, CoreEvent::Phase { plan, index } if plan[*index] == phase))
+            .unwrap_or_else(|| panic!("没有报 {phase:?}：{events:?}"))
+    }
+
+    /// 以 `prefix` 开头的那条阶段文字在事件序列里的位置。
+    fn stage_at(events: &[CoreEvent], prefix: &str) -> usize {
+        events
+            .iter()
+            .position(|e| matches!(e, CoreEvent::Stage(s) if s.starts_with(prefix)))
+            .unwrap_or_else(|| panic!("没有「{prefix}」：{events:?}"))
+    }
+
+    /// 四步报全，每一步落在它盖住的那段工作开头：算哈希是开工后的第一条事件，认 Mod 在读完 Mod 之后、问
+    /// Modrinth 之前，凑包在问完之后、两条告警与「打包」之前，校验在「打包」之后、「校验」与「已导出」之前。
+    /// 写包进度都落在「打包」与「已导出」之间；节流转发的终值快照常常晚于进入校验一步，所以不要求它们排在校验之前。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_export_announces_its_four_steps_in_order() {
+        use InstallPhase::*;
+        let fixture = fixture().await;
+        mount_modrinth(&fixture, &cdn("pc", "vc", "c.jar")).await;
+        let target = ModpackExportTarget::new(fixture.root.join("分步.mrpack"));
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let outcome = fixture
+            .petalfall
+            .export_modpack(
+                ID,
+                &options(vec![ExportExtra::Config], false),
+                &target,
+                Some(&tx),
+            )
+            .await
+            .unwrap();
+        drop(tx);
+        let events = drain(rx).await;
+
+        assert_eq!((outcome.indexed_files, outcome.override_files), (3, 4));
+        assert_eq!(export_steps(&events), [0, 1, 2, 3]);
+        let (hash, identify, pack, verify) = (
+            step_at(&events, ExportHash),
+            step_at(&events, ExportIdentify),
+            step_at(&events, ExportPack),
+            step_at(&events, ExportVerify),
+        );
+        let reading = stage_at(&events, "读取 5 个 Mod 文件");
+        let querying = stage_at(&events, "向 Modrinth 查询 5 个 Mod");
+        let packing = stage_at(&events, "打包 4 个文件");
+        let verifying = stage_at(&events, "校验导出的整合包");
+        let done = stage_at(
+            &events,
+            &format!("已导出到 {}", target.destination().display()),
+        );
+        assert_eq!(hash, 0, "开工后的第一条事件就是第一步：{events:?}");
+        assert!(
+            hash < reading && reading < identify && identify < querying,
+            "{events:?}"
+        );
+        assert!(querying < pack && pack < packing, "{events:?}");
+        assert!(
+            packing < verify && verify < verifying && verifying < done,
+            "{events:?}"
+        );
+        assert_eq!(done, events.len() - 1, "{events:?}");
+
+        let warnings: Vec<usize> = (0..events.len())
+            .filter(|&i| matches!(events[i], CoreEvent::Warning(_)))
+            .collect();
+        assert_eq!(warnings.len(), 2, "{events:?}");
+        assert!(
+            warnings.iter().all(|&i| pack < i && i < packing),
+            "{events:?}"
+        );
+        let downloads: Vec<usize> = (0..events.len())
+            .filter(|&i| matches!(events[i], CoreEvent::Download(_)))
+            .collect();
+        assert!(!downloads.is_empty(), "应有打包进度");
+        assert!(
+            downloads.iter().all(|&i| packing < i && i < done),
+            "{events:?}"
+        );
+    }
+
+    /// 没有启用的 Mod 时不问 Modrinth，认 Mod 这一步瞬间过去也照报：表是固定的，跳过一步步号会断档。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_instance_without_enabled_mods_still_announces_every_step() {
+        use InstallPhase::*;
+        let fixture = fixture().await;
+        for name in ["a.jar", "b.jar", "c.jar", "d.jar", "e.jar"] {
+            std::fs::remove_file(fixture.dir.join("mods").join(name)).unwrap();
+        }
+        let target = ModpackExportTarget::new(fixture.root.join("没有 Mod.mrpack"));
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let outcome = fixture
+            .petalfall
+            .export_modpack(
+                ID,
+                &options(vec![ExportExtra::Config], true),
+                &target,
+                Some(&tx),
+            )
+            .await
+            .unwrap();
+        drop(tx);
+        let events = drain(rx).await;
+
+        assert_eq!(
+            (
+                outcome.indexed_files,
+                outcome.override_files,
+                outcome.disabled_mods
+            ),
+            (0, 3, 1),
+            "停用的 x.jar 加两个配置文件"
+        );
+        assert_eq!(export_steps(&events), [0, 1, 2, 3]);
+        let identify = step_at(&events, ExportIdentify);
+        assert!(
+            stage_at(&events, "读取 0 个 Mod 文件") < identify,
+            "{events:?}"
+        );
+        assert!(identify < step_at(&events, ExportPack), "{events:?}");
+        assert!(
+            step_at(&events, ExportPack) < stage_at(&events, "打包 3 个文件"),
+            "{events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, CoreEvent::Stage(s) if s.starts_with("向 Modrinth"))),
+            "{events:?}"
+        );
+        assert!(fixture.server.received_requests().await.unwrap().is_empty());
+    }
+
+    /// 没有要打包的文件（Mod 全在 Modrinth 上、不带额外项）时写包不进逐个文件的循环，收尾后的那一下回调照样
+    /// 转到校验：这一步与「校验导出的整合包」都报到。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_export_with_nothing_to_bundle_still_reaches_verification() {
+        use InstallPhase::*;
+        let fixture = fixture().await;
+        mount_modrinth(&fixture, &cdn("pc", "vc", "c.jar")).await;
+        for name in ["d.jar", "e.jar"] {
+            std::fs::remove_file(fixture.dir.join("mods").join(name)).unwrap();
+        }
+        let target = ModpackExportTarget::new(fixture.root.join("只有清单.mrpack"));
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let outcome = fixture
+            .petalfall
+            .export_modpack(ID, &options(Vec::new(), false), &target, Some(&tx))
+            .await
+            .unwrap();
+        drop(tx);
+        let events = drain(rx).await;
+
+        assert_eq!((outcome.indexed_files, outcome.override_files), (3, 0));
+        assert!(outcome.bundled_mods.is_empty());
+        assert_eq!(
+            entry_names(target.destination()),
+            vec!["modrinth.index.json"]
+        );
+        assert_eq!(export_steps(&events), [0, 1, 2, 3]);
+        let verify = step_at(&events, ExportVerify);
+        assert!(stage_at(&events, "打包 0 个文件") < verify, "{events:?}");
+        let verifying = stage_at(&events, "校验导出的整合包");
+        assert!(verify < verifying, "{events:?}");
+        assert!(verifying < stage_at(&events, "已导出到 "), "{events:?}");
+    }
+
+    fn write_progress(
+        files_done: u64,
+        files_total: u64,
+        bytes_done: u64,
+        bytes_total: u64,
+    ) -> WriteProgress {
+        WriteProgress {
+            files_done,
+            files_total,
+            bytes_done,
+            bytes_total,
+        }
+    }
+
+    /// 按写包回调的先后把进度逐份喂给同一个 [`LastFileWritten`]，记下每一份是否转入校验。
+    fn verify_turns(progress: &[WriteProgress]) -> Vec<bool> {
+        let mut last_file = LastFileWritten::default();
+        progress.iter().map(|p| last_file.reached(*p)).collect()
+    }
+
+    /// 只在第一次写完的文件数追平总数时转入校验，收尾那一下再追平不算。
+    #[test]
+    fn verification_starts_once_when_the_last_file_is_written() {
+        // 两个文件各 8 字节、每块 4 字节：前一个的两块、写完它、后一个的两块、写完它、收尾（终点换成实际写入的）。
+        let two = [
+            write_progress(0, 2, 4, 16),
+            write_progress(0, 2, 8, 16),
+            write_progress(1, 2, 8, 16),
+            write_progress(1, 2, 12, 16),
+            write_progress(1, 2, 16, 16),
+            write_progress(2, 2, 16, 16),
+            write_progress(2, 2, 16, 16),
+        ];
+        assert_eq!(
+            verify_turns(&two),
+            [false, false, false, false, false, true, false]
+        );
+        // 没有要打包的文件：只有收尾那一下，它就追平。
+        assert_eq!(verify_turns(&[write_progress(0, 0, 0, 0)]), [true]);
+        // 只有一个文件：两块、写完、收尾。
+        let one = [
+            write_progress(0, 1, 5, 9),
+            write_progress(0, 1, 9, 9),
+            write_progress(1, 1, 9, 9),
+            write_progress(1, 1, 9, 9),
+        ];
+        assert_eq!(verify_turns(&one), [false, false, true, false]);
+    }
+
+    /// 随机的文件数（含 0）与每个文件的块数（含 0，空文件不回调块），照写包回调的形状造序列：恰好一次转入校验，
+    /// 落在最后一个文件写完那一下；没有文件时落在收尾那一下。
+    #[test]
+    fn verification_starts_right_after_the_last_file_for_any_pack_shape() {
+        let seed = fastrand::get_seed();
+        let chunks: Vec<Vec<u64>> = (0..fastrand::usize(0..=6))
+            .map(|_| {
+                (0..fastrand::usize(0..=4))
+                    .map(|_| fastrand::u64(1..=4096))
+                    .collect()
+            })
+            .collect();
+        let files = chunks.len() as u64;
+        let total: u64 = chunks.iter().flatten().sum();
+        let mut sequence = Vec::new();
+        let mut bytes = 0;
+        for (done, file) in (0..).zip(&chunks) {
+            for chunk in file {
+                bytes += chunk;
+                sequence.push(write_progress(done, files, bytes, total));
+            }
+            sequence.push(write_progress(done + 1, files, bytes, total));
+        }
+        sequence.push(write_progress(files, files, bytes, bytes));
+
+        let expected = sequence.len() - if files == 0 { 1 } else { 2 };
+        let turned: Vec<usize> = verify_turns(&sequence)
+            .into_iter()
+            .enumerate()
+            .filter_map(|(at, turned)| turned.then_some(at))
+            .collect();
+        assert_eq!(turned, vec![expected], "seed {seed}：{sequence:?}");
+    }
+
+    /// 预览不属于任何任务，规划时不带播报器：事件出口在，也只有两条阶段文字，一条步骤都不报。
+    /// 预览本身连事件出口都没有，这里直接走它用的那次规划。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn planning_for_a_preview_announces_no_steps() {
+        let fixture = fixture().await;
+        mount_modrinth(&fixture, &cdn("pc", "vc", "c.jar")).await;
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let plan = fixture
+            .petalfall
+            .plan_export(ID, &ExportExtra::ALL, None, Some(&tx), None, true)
+            .await
+            .unwrap();
+        drop(tx);
+
+        assert_eq!((plan.indexed.len(), plan.bundled.len()), (3, 2));
+        assert_eq!(
+            drain(rx).await,
+            vec![
+                CoreEvent::stage("读取 5 个 Mod 文件"),
+                CoreEvent::stage("向 Modrinth 查询 5 个 Mod"),
+            ]
+        );
+    }
+
+    /// 在认 Mod 这一步取消：联网的等待立即放弃，以取消错误返回，后面的步骤一条都不再报。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelling_during_a_step_announces_no_later_steps() {
+        let fixture = fixture().await;
+        Mock::given(method("GET"))
+            .and(path("/versions"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!([]))
+                    .set_delay(Duration::from_secs(30)),
+            )
+            .mount(&fixture.server)
+            .await;
+        let token = CancellationToken::new();
+        let petalfall = fixture.petalfall.clone().with_cancel(token.clone());
+        let target = ModpackExportTarget::new(fixture.root.join("中途取消.mrpack"));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let watcher = tokio::spawn(async move {
+            let mut events = Vec::new();
+            while let Some(event) = rx.recv().await {
+                if matches!(&event, CoreEvent::Phase { plan, index } if plan[*index] == InstallPhase::ExportIdentify)
+                {
+                    token.cancel();
+                }
+                events.push(event);
+            }
+            events
+        });
+
+        let started = Instant::now();
+        let err = petalfall
+            .export_modpack(
+                ID,
+                &options(vec![ExportExtra::Config], false),
+                &target,
+                Some(&tx),
+            )
+            .await
+            .unwrap_err();
+        let elapsed = started.elapsed();
+        drop(tx);
+        let events = watcher.await.unwrap();
+
+        assert!(err.is_cancelled(), "{err:?}");
+        assert!(
+            elapsed < Duration::from_secs(10),
+            "取消后应立即放弃等待 Modrinth：{elapsed:?}"
+        );
+        assert_eq!(
+            events,
+            vec![
+                CoreEvent::Phase {
+                    plan: EXPORT_PHASES.to_vec(),
+                    index: 0
+                },
+                CoreEvent::stage("读取 5 个 Mod 文件"),
+                CoreEvent::Phase {
+                    plan: EXPORT_PHASES.to_vec(),
+                    index: 1
+                },
+                CoreEvent::stage("向 Modrinth 查询 5 个 Mod"),
+            ]
+        );
+        assert!(!target.destination().exists());
+        assert!(!target.part_path().exists());
+    }
+
+    /// 开工前就已取消的导出连第一步都不报，一条事件都没有。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_pre_cancelled_export_announces_no_step() {
+        let fixture = fixture().await;
+        let token = CancellationToken::new();
+        token.cancel();
+        let petalfall = fixture.petalfall.clone().with_cancel(token);
+        let target = ModpackExportTarget::new(fixture.root.join("先取消.mrpack"));
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let err = petalfall
+            .export_modpack(ID, &options(Vec::new(), false), &target, Some(&tx))
+            .await
+            .unwrap_err();
+        drop(tx);
+
+        assert!(err.is_cancelled(), "{err:?}");
+        assert_eq!(drain(rx).await, Vec::<CoreEvent>::new());
+    }
+
+    /// 动手之前就拒绝的导出（实例不在、带光影、没装完整）连第一步都不报，一条事件都没有，也不留文件。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_rejected_export_announces_no_step() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = bare_petalfall(tmp.path());
+        bare_instance(
+            tmp.path(),
+            "带光影",
+            r#"{"id":"带光影","inheritsFrom":"1.20.1","type":"release","mainClass":"M",
+                "libraries":[{"name":"optifine:OptiFine:1.20.1_HD_U_I6"}]}"#,
+        );
+        let unfinished = bare_instance(
+            tmp.path(),
+            "装了一半",
+            r#"{"id":"装了一半","inheritsFrom":"1.21.1","type":"release","mainClass":"M"}"#,
+        );
+        MarkerStore::for_version_dir(&unfinished)
+            .save(&petalfall_instance::IncompleteMarker::pending(
+                petalfall_instance::IncompleteKind::Repair,
+                1,
+            ))
+            .await
+            .unwrap();
+
+        for id in ["没有这个", "带光影", "装了一半"] {
+            let target = ModpackExportTarget::new(tmp.path().join(format!("{id}.mrpack")));
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+
+            let err = petalfall
+                .export_modpack(id, &options(Vec::new(), false), &target, Some(&tx))
+                .await
+                .unwrap_err();
+            drop(tx);
+
+            let expected = match id {
+                "没有这个" => matches!(err, CoreError::VersionNotInstalled { .. }),
+                "带光影" => matches!(
+                    err,
+                    CoreError::ModpackExportUnsupported {
+                        reason: ExportBlock::LoaderUnsupported,
+                        ..
+                    }
+                ),
+                _ => matches!(
+                    err,
+                    CoreError::ModpackExportUnsupported {
+                        reason: ExportBlock::Incomplete,
+                        ..
+                    }
+                ),
+            };
+            assert!(expected, "{id}: {err:?}");
+            assert_eq!(drain(rx).await, Vec::<CoreEvent>::new(), "{id}");
+            assert!(!target.destination().exists(), "{id}");
+            assert!(!target.part_path().exists(), "{id}");
+        }
+    }
+
+    /// 没有事件出口时播报器照样按表推进、只是不发：校验那一步在阻塞线程里进入也不出错，导出照常成功。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_export_without_an_event_sink_succeeds() {
+        let fixture = fixture().await;
+        mount_modrinth(&fixture, &cdn("pc", "vc", "c.jar")).await;
+        let target = ModpackExportTarget::new(fixture.root.join("无出口.mrpack"));
+
+        let outcome = fixture
+            .petalfall
+            .export_modpack(
+                ID,
+                &options(vec![ExportExtra::Config], false),
+                &target,
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!((outcome.indexed_files, outcome.override_files), (3, 4));
+        assert_eq!(outcome.bundled_mods, vec!["d.jar", "e.jar"]);
+        assert_eq!(
+            entry_names(target.destination()),
+            vec![
+                "modrinth.index.json",
+                "overrides/config/sodium-options.json",
+                "overrides/config/sub/deep.toml",
+                "overrides/mods/d.jar",
+                "overrides/mods/e.jar",
+            ]
+        );
+        assert!(leftovers(&fixture.root).is_empty());
     }
 
     /// 把清单里的正式 CDN 地址改写到本地 mock，导入侧对清单地址的白名单校验不变。
@@ -2490,5 +3202,349 @@ mod tests {
             .filter(|r| r.url.path().starts_with("/cdn/"))
             .count();
         assert_eq!(cdn_hits, 3, "走索引的三个 Mod 各下载一次");
+    }
+
+    // ---- 启动器补进模组默认设置的行 ----
+
+    const YOSBR: &str = "config/yosbr/options.txt";
+    const DEFAULT_OPTIONS: &str = "config/defaultoptions/options.txt";
+    const EXTRA_OPTIONS: &str = "config/defaultoptions/extra/options.txt";
+
+    /// 照启动前那样补全 options.txt：工作目录取启动用的同一个解析（`resolve_working_dir`），系统语言是简体中文，
+    /// 跳过引导。返回工作目录。
+    async fn fill_like_a_launch(petalfall: &Petalfall, id: &str, scratch: &Path) -> PathBuf {
+        let layout = petalfall_install::GameLayout::new(scratch.join("assets-root"));
+        let index = layout.asset_index_json("lang-test").unwrap();
+        std::fs::create_dir_all(index.parent().unwrap()).unwrap();
+        let objects = BTreeMap::from([(
+            "minecraft/lang/zh_cn.json".to_owned(),
+            petalfall_version::AssetObject {
+                hash: "ab".repeat(20),
+                size: 1,
+            },
+        )]);
+        let index_json = petalfall_version::AssetObjectsIndex {
+            objects,
+            ..petalfall_version::AssetObjectsIndex::default()
+        };
+        std::fs::write(&index, serde_json::to_vec(&index_json).unwrap()).unwrap();
+        let working_dir = petalfall.resolve_working_dir(id).await.unwrap().working_dir;
+        let inputs = crate::game_lang::OptionsInputs {
+            system: Some("zh-CN"),
+            asset_index_id: Some("lang-test"),
+            skip_onboarding: true,
+            follow_system: true,
+        };
+        let report = crate::game_lang::fill_missing_options(&inputs, &layout, &working_dir).await;
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        working_dir
+    }
+
+    /// 包里 `overrides/<prefix>` 下的条目与各自的字节数。
+    fn entry_sizes(pack: &Path, prefix: &str) -> BTreeMap<String, u64> {
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(pack).unwrap()).unwrap();
+        (0..archive.len())
+            .map(|at| {
+                let entry = archive.by_index(at).unwrap();
+                (entry.name().to_owned(), entry.size())
+            })
+            .filter(|(name, _)| name.starts_with(&format!("overrides/{prefix}")))
+            .collect()
+    }
+
+    fn read_all(dir: &Path, files: &[&str]) -> Vec<Vec<u8>> {
+        files
+            .iter()
+            .map(|file| std::fs::read(dir.join(file)).unwrap())
+            .collect()
+    }
+
+    /// 启动前补进模组默认设置的语言与引导行是按本机补的，不随包带走：包里那几份是作者原来的字节，作者自己写的
+    /// `lang:zh_cn` 照留；玩家自己的 options.txt 照原样带上。盘上的文件不动，记账文件不进包，预览报的配置大小
+    /// 与写进包里的一致。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn lines_the_launcher_filled_into_mod_defaults_stay_out_of_the_pack() {
+        let fixture = fixture().await;
+        mount_modrinth(&fixture, &cdn("pc", "vc", "c.jar")).await;
+        std::fs::remove_file(fixture.dir.join(OPTIONS_FILE)).unwrap();
+        let authored: [(&str, &[u8]); 3] = [
+            (YOSBR, b"version:3955\r\nfov:0.8\r\n\xff\xfe:1\r\n"),
+            (DEFAULT_OPTIONS, b"lang:zh_cn\nfov:0.6\n"),
+            (EXTRA_OPTIONS, b"fov:0.7\n"),
+        ];
+        for (file, bytes) in authored {
+            fixture.write(file, bytes);
+        }
+
+        let working_dir = fill_like_a_launch(&fixture.petalfall, ID, &fixture.root).await;
+
+        assert_eq!(working_dir, fixture.dir);
+        assert_eq!(
+            read_all(&fixture.dir, &[YOSBR, DEFAULT_OPTIONS, EXTRA_OPTIONS]),
+            [
+                &b"version:3955\r\nfov:0.8\r\n\xff\xfe:1\r\nlang:zh_cn\r\nonboardAccessibility:false\r\n"[..],
+                b"lang:zh_cn\nfov:0.6\nonboardAccessibility:false\n",
+                b"fov:0.7\nlang:zh_cn\nonboardAccessibility:false\n",
+            ]
+        );
+        let record = crate::game_lang::filled_lines_path(&fixture.dir);
+        assert!(record.is_file(), "补行之后应有记账");
+        fixture.write(OPTIONS_FILE, b"lang:zh_cn\nonboardAccessibility:false\n");
+        let on_disk = read_all(
+            &fixture.dir,
+            &[YOSBR, DEFAULT_OPTIONS, EXTRA_OPTIONS, OPTIONS_FILE],
+        );
+        let record_bytes = std::fs::read(&record).unwrap();
+
+        let preview = fixture.petalfall.preview_modpack_export(ID).await.unwrap();
+        let target = ModpackExportTarget::new(fixture.root.join("补行.mrpack"));
+        fixture
+            .petalfall
+            .export_modpack(
+                ID,
+                &options(vec![ExportExtra::Config, ExportExtra::Options], false),
+                &target,
+                None,
+            )
+            .await
+            .unwrap();
+
+        let pack = target.destination();
+        for (file, bytes) in authored {
+            assert_eq!(
+                read_entry(pack, &format!("overrides/{file}")),
+                bytes,
+                "{file}"
+            );
+        }
+        assert_eq!(
+            read_entry(pack, "overrides/options.txt"),
+            b"lang:zh_cn\nonboardAccessibility:false\n",
+            "options.txt 是玩家自己的设置，原样带上"
+        );
+        let record_name = record.file_name().unwrap().to_string_lossy().to_lowercase();
+        for name in entry_names(pack) {
+            let lower = name.to_lowercase();
+            assert!(
+                !lower.contains(PETALFALL_META_DIR) && !lower.ends_with(&record_name),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            read_all(
+                &fixture.dir,
+                &[YOSBR, DEFAULT_OPTIONS, EXTRA_OPTIONS, OPTIONS_FILE]
+            ),
+            on_disk
+        );
+        assert_eq!(std::fs::read(&record).unwrap(), record_bytes);
+
+        let config = preview
+            .extras
+            .iter()
+            .find(|stat| stat.extra == ExportExtra::Config)
+            .unwrap();
+        let written = entry_sizes(pack, "config/");
+        assert_eq!(config.files, written.len() as u64);
+        assert_eq!(config.bytes, written.values().sum::<u64>());
+    }
+
+    /// 记账之后文件被人改过：记着的行不在了就不去，不拿别的行顶替；记账里没有的文件，作者写的同样的行也照留。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn lines_that_changed_since_they_were_filled_stay_in_the_pack() {
+        let fixture = fixture().await;
+        mount_modrinth(&fixture, &cdn("pc", "vc", "c.jar")).await;
+        std::fs::remove_file(fixture.dir.join(OPTIONS_FILE)).unwrap();
+        fixture.write(YOSBR, b"fov:0.8\n");
+        fill_like_a_launch(&fixture.petalfall, ID, &fixture.root).await;
+        assert_eq!(
+            std::fs::read(fixture.dir.join(YOSBR)).unwrap(),
+            b"fov:0.8\nlang:zh_cn\nonboardAccessibility:false\n"
+        );
+
+        fixture.write(
+            YOSBR,
+            b"fov:0.8\nlang:ja_jp\nonboardAccessibility:false\r\n",
+        );
+        fixture.write(EXTRA_OPTIONS, b"lang:zh_cn\nonboardAccessibility:false\n");
+        let target = ModpackExportTarget::new(fixture.root.join("改过.mrpack"));
+        fixture
+            .petalfall
+            .export_modpack(
+                ID,
+                &options(vec![ExportExtra::Config], false),
+                &target,
+                None,
+            )
+            .await
+            .unwrap();
+
+        let pack = target.destination();
+        assert_eq!(
+            read_entry(pack, &format!("overrides/{YOSBR}")),
+            b"fov:0.8\nlang:ja_jp\n"
+        );
+        assert_eq!(
+            read_entry(pack, &format!("overrides/{EXTRA_OPTIONS}")),
+            b"lang:zh_cn\nonboardAccessibility:false\n"
+        );
+    }
+
+    /// 不隔离的实例工作目录是游戏目录：补行与记账都落在游戏目录下，导出从同一处读，两边对得上。实例目录里不出现
+    /// 记账。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_shared_working_dir_keeps_its_record_next_to_the_shared_config() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = bare_petalfall(tmp.path());
+        let dir = bare_instance(
+            tmp.path(),
+            "共用",
+            r#"{"id":"共用","inheritsFrom":"1.21.1","type":"release","mainClass":"M"}"#,
+        );
+        VersionSettingsStore::for_version_dir(&dir)
+            .save(&VersionSettings {
+                isolation: IsolationOverride::Disabled,
+                ..VersionSettings::default()
+            })
+            .await
+            .unwrap();
+        let mc = tmp.path().join("mc");
+        std::fs::create_dir_all(mc.join("config/yosbr")).unwrap();
+        std::fs::write(mc.join(YOSBR), b"fov:0.8\r\n").unwrap();
+
+        let working_dir = fill_like_a_launch(&petalfall, "共用", tmp.path()).await;
+
+        assert_eq!(working_dir, mc);
+        assert!(crate::game_lang::filled_lines_path(&mc).is_file());
+        assert!(!crate::game_lang::filled_lines_path(&dir).exists());
+        let filled = b"fov:0.8\r\nlang:zh_cn\r\nonboardAccessibility:false\r\n";
+        assert_eq!(std::fs::read(mc.join(YOSBR)).unwrap(), filled);
+
+        let target = ModpackExportTarget::new(tmp.path().join("共用.mrpack"));
+        petalfall
+            .export_modpack(
+                "共用",
+                &options(vec![ExportExtra::Config], false),
+                &target,
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            entry_names(target.destination()),
+            ["modrinth.index.json", "overrides/config/yosbr/options.txt"]
+        );
+        assert_eq!(
+            read_entry(target.destination(), "overrides/config/yosbr/options.txt"),
+            b"fov:0.8\r\n"
+        );
+        assert_eq!(std::fs::read(mc.join(YOSBR)).unwrap(), filled);
+    }
+
+    /// 记账读不懂时带配置的导出照实报错，不当成没记过（那样补的行就随包带走了）；不带配置的导出不读它，照常
+    /// 导出。预览只报统计，不为它失败（导出弹窗要等预览成功才出表单）：配置按盘上的原样算，补过行的那份也是。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unreadable_record_fails_only_exports_that_take_the_config() {
+        let fixture = fixture().await;
+        mount_modrinth(&fixture, &cdn("pc", "vc", "c.jar")).await;
+        fixture.write(YOSBR, b"fov:0.8\nlang:zh_cn\nonboardAccessibility:false\n");
+        let record = crate::game_lang::filled_lines_path(&fixture.dir);
+        std::fs::write(&record, b"{not json").unwrap();
+
+        let preview = fixture.petalfall.preview_modpack_export(ID).await.unwrap();
+        let config = preview
+            .extras
+            .iter()
+            .find(|stat| stat.extra == ExportExtra::Config)
+            .unwrap();
+        // sodium-options.json 13 字节、sub/deep.toml 11 字节；YOSBR 那份按盘上整份的 46 字节算，不扣补的两行。
+        assert_eq!((config.files, config.bytes), (3, 13 + 11 + 46));
+
+        let with_config = ModpackExportTarget::new(fixture.root.join("带配置.mrpack"));
+        let err = fixture
+            .petalfall
+            .export_modpack(
+                ID,
+                &options(vec![ExportExtra::Config], false),
+                &with_config,
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, CoreError::JsonFileInvalid { path, .. } if path == &record),
+            "{err:?}"
+        );
+        assert!(!with_config.destination().exists());
+
+        let without = ModpackExportTarget::new(fixture.root.join("不带配置.mrpack"));
+        fixture
+            .petalfall
+            .export_modpack(
+                ID,
+                &options(vec![ExportExtra::Options], false),
+                &without,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            read_entry(without.destination(), "overrides/options.txt"),
+            b"lang:zh_cn"
+        );
+    }
+
+    /// 记账读盘就出错（位置上是个目录，Windows 上与没有读权限一样报拒绝访问）时与读不懂一样：带配置的导出照实
+    /// 报读盘的错，预览照常出统计，不带配置的导出照常。只容忍读不懂的话，这种情形下导出弹窗又打不开了。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_record_that_fails_to_read_fails_only_exports_that_take_the_config() {
+        let fixture = fixture().await;
+        mount_modrinth(&fixture, &cdn("pc", "vc", "c.jar")).await;
+        fixture.write(YOSBR, b"fov:0.8\nlang:zh_cn\nonboardAccessibility:false\n");
+        let record = crate::game_lang::filled_lines_path(&fixture.dir);
+        std::fs::create_dir_all(&record).unwrap();
+
+        let preview = fixture.petalfall.preview_modpack_export(ID).await.unwrap();
+        let config = preview
+            .extras
+            .iter()
+            .find(|stat| stat.extra == ExportExtra::Config)
+            .unwrap();
+        // sodium-options.json 13 字节、sub/deep.toml 11 字节；YOSBR 那份按盘上整份的 46 字节算，不扣补的两行。
+        assert_eq!((config.files, config.bytes), (3, 13 + 11 + 46));
+
+        let with_config = ModpackExportTarget::new(fixture.root.join("带配置.mrpack"));
+        let err = fixture
+            .petalfall
+            .export_modpack(
+                ID,
+                &options(vec![ExportExtra::Config], false),
+                &with_config,
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, CoreError::Base(petalfall_base::Error::Io { path, .. }) if path == &record),
+            "{err:?}"
+        );
+        assert!(!with_config.destination().exists());
+
+        let without = ModpackExportTarget::new(fixture.root.join("不带配置.mrpack"));
+        fixture
+            .petalfall
+            .export_modpack(
+                ID,
+                &options(vec![ExportExtra::Options], false),
+                &without,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            read_entry(without.destination(), "overrides/options.txt"),
+            b"lang:zh_cn"
+        );
     }
 }

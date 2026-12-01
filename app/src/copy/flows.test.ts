@@ -5,9 +5,10 @@ import { CREATE_COPY } from "../flows/create-instance/copy";
 import { FOOTER_COPY } from "../flows/onboarding/copy";
 import { INSTALL_COPY, SEARCH_COPY } from "../pages/discover/copy";
 import { HERO_COPY, OVERVIEW_COPY } from "../pages/instance/copy";
+import type { BaseConflictDto, MoveBlockerDto } from "../ipc/instances";
 import { GPU_COPY } from "../pages/settings/copy";
 import { TASKS_COPY } from "../pages/tasks/copy";
-import { ACTION_ERROR, CONFIRM_COPY, DELETE_INSTANCE_COPY, failureCopy, failureToastLabel, INSTALL_PHASE_LABEL, lockReason, microsoftLoginFailure, moveBlockerReason, TASK_TEXT, TASK_TOAST, taskFailureReason, taskPhaseText, taskStatusLabel, TOAST_COPY, withoutSettingsAction, type FailureContext } from "./flows";
+import { ACTION_ERROR, CONFIRM_COPY, DELETE_INSTANCE_COPY, failureCopy, failureToastLabel, INSTALL_PHASE_LABEL, lockReason, microsoftLoginFailure, moveBlockerReason, sentence, TASK_TEXT, TASK_TOAST, taskFailureReason, taskPhaseText, taskStatusLabel, TOAST_COPY, withoutSettingsAction, type FailureContext } from "./flows";
 import { PEEK_COPY } from "./shell";
 
 /** 文案禁用词：语气词、客套、空泛的结果与按钮、归因措辞、占位说法、错别字与旧称，以及账户相关术语的禁用叫法。 */
@@ -107,6 +108,17 @@ describe("通知正文", () => {
   });
 });
 
+describe("拼句时的句末标点", () => {
+  it("没有句末标点才补句号；已带中西文句末标点的原样返回，不出现两个句号", () => {
+    expect(sentence("缺少版本 JSON，也没有记下当初装的是什么")).toBe("缺少版本 JSON，也没有记下当初装的是什么。");
+    for (const ended of ["已补全。", "已补全！", "已补全？", "Version JSON is missing.", "Missing!", "Missing?"]) expect(sentence(ended)).toBe(ended);
+  });
+
+  it("只看末尾：句中带句号、后面跟着一句没收尾的提示时照样补上", () => {
+    expect(sentence("缺少版本 JSON。目录里有一份叫 1.20.1.json 的版本文件")).toBe("缺少版本 JSON。目录里有一份叫 1.20.1.json 的版本文件。");
+  });
+});
+
 describe("进行中的状态", () => {
   it.each([
     ["概览崩溃横幅读报告时", OVERVIEW_COPY.crashBodyPending],
@@ -125,15 +137,17 @@ describe("进行中的状态", () => {
 
 describe("分步任务的步骤", () => {
   const VANILLA = ["metadata", "libraries", "assets", "natives"] as const;
-  const FORGE = ["metadata", "libraries", "assets", "natives", "java", "loader_installer", "loader_libraries", "loader_processors", "verify"] as const;
+  const FORGE = ["metadata", "libraries", "assets", "natives", "loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors", "verify"] as const;
 
   it("横幅写整句，胶囊与任务行这类窄处写短的；首末两步与长表一样", () => {
     expect(taskPhaseText({ plan: VANILLA, index: 2 }, "long")).toBe("第 3 步，共 4 步：下载资源文件");
     expect(taskPhaseText({ plan: VANILLA, index: 2 }, "short")).toBe("下载资源文件 · 第 3/4 步");
     expect(taskPhaseText({ plan: VANILLA, index: 0 }, "short")).toBe("获取版本信息 · 第 1/4 步");
     expect(taskPhaseText({ plan: VANILLA, index: 3 }, "long")).toBe("第 4 步，共 4 步：解压本地库");
-    expect(taskPhaseText({ plan: FORGE, index: 8 }, "long")).toBe("第 9 步，共 9 步：校验游戏文件");
-    expect(taskPhaseText({ plan: FORGE, index: 4 }, "short")).toBe("准备 Java · 第 5/9 步");
+    expect(taskPhaseText({ plan: FORGE, index: 9 }, "long")).toBe("第 10 步，共 10 步：校验游戏文件");
+    expect(taskPhaseText({ plan: FORGE, index: 5 }, "short")).toBe("准备 Java · 第 6/10 步");
+    // 等别的 Forge / NeoForge 安装时停在排队这一步，不停在准备 Java 上
+    expect(taskPhaseText({ plan: FORGE, index: 4 }, "long")).toBe("第 5 步，共 10 步：等前一个 Forge / NeoForge 安装完成");
   });
 
   it("下标越出步骤表是调用方的错，不写出一句缺了步骤名的话", () => {
@@ -143,6 +157,12 @@ describe("分步任务的步骤", () => {
 
   it("各步的文案不含禁用词", () => {
     expect(bannedIn(Object.values(INSTALL_PHASE_LABEL))).toEqual([]);
+  });
+
+  it("整合包文件这一步也放入认领过的手动下载文件，全认领时不下载任何东西：步骤名不说下载", () => {
+    const PACK = ["modpack_read", "metadata", "libraries", "assets", "natives", "modpack_files", "modpack_overrides"] as const;
+    expect(taskPhaseText({ plan: PACK, index: 5 }, "long")).toBe("第 6 步，共 7 步：获取 Mod 与其他文件");
+    expect(INSTALL_PHASE_LABEL.modpack_files).not.toContain("下载");
   });
 });
 
@@ -212,6 +232,44 @@ describe("移动的拦截项：目标游戏目录的数据格式", () => {
   });
 });
 
+describe("移动的拦截项：目标里同名的基底版本目录挡路", () => {
+  const DIR = "D:\\新家\\.minecraft\\versions\\1.20.1";
+  const conflict: BaseConflictDto = { id: "1.20.1", path: DIR, reason: "differs", listed: false, dependents: [] };
+  const reasonOf = (...conflicts: BaseConflictDto[]) => moveBlockerReason({ kind: "base_conflict", bases: conflicts.map((c) => c.id), conflicts });
+
+  it("早先落下、没人用、实例库里看不到的依赖版本：说出是哪个文件夹，让玩家手动删掉或改名", () => {
+    expect(reasonOf(conflict)).toBe(
+      `目标游戏目录里的文件夹 ${DIR} 和它依赖的版本「1.20.1」同名，内容却不同，放不过去。它是${APP_NAME}早先落下的依赖版本，没有实例在用，实例库里也看不到；手动删掉或改名这个文件夹后再移`,
+    );
+  });
+
+  it("为什么挡：缺版本 JSON、版本 JSON 读不懂各有说法", () => {
+    expect(reasonOf({ ...conflict, reason: "missing_json" })).toContain("同名，里面却缺版本 JSON，放不过去");
+    expect(reasonOf({ ...conflict, reason: "unreadable_json" })).toContain("同名，里面的版本 JSON 却读不懂，放不过去");
+  });
+
+  it("实例库列着的：切过去在界面里改名或删掉；有实例靠它运行时动不得，改移别处", () => {
+    expect(reasonOf({ ...conflict, listed: true })).toBe(`目标游戏目录里的文件夹 ${DIR} 和它依赖的版本「1.20.1」同名，内容却不同，放不过去。它在那边的实例库里，切过去给它改个名字或删掉后再移`);
+    expect(reasonOf({ ...conflict, listed: true, dependents: ["老存档", "空岛", "周末"] })).toBe(
+      `目标游戏目录里的文件夹 ${DIR} 和它依赖的版本「1.20.1」同名，内容却不同，放不过去。那边的实例「老存档」「空岛」等 3 个靠它运行，不能替换，可以改移到其他游戏目录`,
+    );
+    expect(reasonOf({ ...conflict, dependents: ["老存档"] })).toContain("那边的实例「老存档」靠它运行");
+  });
+
+  it("几处一起挡路时逐个说明；较早的任务日志只有 id，照旧说法", () => {
+    const forge: BaseConflictDto = { id: "1.20.1-forge-47.3.0", path: "D:\\新家\\.minecraft\\versions\\1.20.1-forge-47.3.0", reason: "missing_json", listed: true, dependents: [] };
+    expect(reasonOf(conflict, forge).split("。").length).toBe(4);
+    expect(reasonOf(conflict, forge)).toContain(`。目标游戏目录里的文件夹 ${forge.path} 和它依赖的版本「1.20.1-forge-47.3.0」同名`);
+    expect(moveBlockerReason({ kind: "base_conflict", bases: ["1.20.1", "1.19.4"] })).toBe("目标游戏目录里已有同名、内容却不同的版本：1.20.1、1.19.4。它依赖的版本放不过去");
+  });
+
+  it("执行时被拦下的失败原因用同一句，不含禁用词", () => {
+    const move_blocker: MoveBlockerDto = { kind: "base_conflict", bases: ["1.20.1"], conflicts: [conflict] };
+    expect(taskFailureReason({ code: "instance_move_blocked", message: "后端原文", move_blocker })).toBe(reasonOf(conflict));
+    expect(bannedIn([reasonOf(conflict), reasonOf({ ...conflict, listed: true }), reasonOf({ ...conflict, dependents: ["老存档"] })])).toEqual([]);
+  });
+});
+
 describe("取消实例级任务的确认", () => {
   it("标题里的任务标题带直角引号时换成『』，外层仍是「」", () => {
     const copy = CONFIRM_COPY.cancelRepair(TASK_TEXT.repairTitle("生存"), "生存");
@@ -246,6 +304,14 @@ describe("任务状态标签", () => {
     expect(taskStatusLabel({ kind: "repair", status: "running" })).toBe("下载中");
     expect(taskStatusLabel({ kind: "world_backup", status: "queued" })).toBe("排队中");
     expect(taskStatusLabel({ kind: "world_restore", status: "failed" })).toBe("失败");
+  });
+});
+
+describe("任务失败原因：要装的 Mod 文件不是 .jar", () => {
+  it("给统一说法，说明这一版只支持 .jar；不含禁用词", () => {
+    const reason = taskFailureReason({ code: "mod_file_unsupported", message: "Modrinth 给出的文件 lib-1.0.zip 不是 .jar，这一版只支持 .jar 格式的 Mod，已拒绝安装" });
+    expect(reason).toBe("要装的文件不是 .jar，这一版只支持 .jar 格式的 Mod");
+    expect(bannedIn([reason])).toEqual([]);
   });
 });
 

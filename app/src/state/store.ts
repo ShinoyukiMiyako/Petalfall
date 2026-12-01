@@ -15,6 +15,7 @@ import {
   DEVICE_CODE_TIMEOUT_CODE,
   GAME_DIR_SWITCH_COPY,
   isCrashCategory,
+  LAUNCH_COPY,
   MSA_CLIENT_ID_MISSING,
   NEXT_LAUNCH_SUFFIX,
   TASK_INTERRUPTED_CODE,
@@ -64,7 +65,7 @@ import {
   TASK_JOURNAL_DEBOUNCE_MS,
 } from "../domain/limits";
 import { sameGameDir } from "../domain/paths";
-import { instanceNameError, validateOfflineName } from "../domain/rules";
+import { instanceNameError, repairRefusal, validateOfflineName } from "../domain/rules";
 import type { FailureCode, LoaderKind, Platform, Task, TaskError, TaskKind } from "../domain/types";
 import * as accountsIpc from "../ipc/accounts";
 import { invoke, type UnlistenFn } from "../ipc/bridge";
@@ -145,6 +146,7 @@ import {
   newTask,
   restoreJournal,
   retryBlockedReason,
+  retryRepeatsReason,
   retryTask,
   sharedSavesKeys,
   startComposite,
@@ -515,7 +517,7 @@ export interface LauncherActions {
   cancelTask(id: string): Promise<void>;
   cancelAllTasks(): Promise<void>;
   retryTask(id: string): void;
-  /** 把失败的任务重新排进队列（已有同一件事在队列里的跳过；移动、要手动下载的、游戏目录对不上的与实例正在移动的不收，见 batchRetryable），返回重新排进去的个数。 */
+  /** 把失败的任务重新排进队列（已有同一件事在队列里的跳过；移动、要手动下载的、游戏目录对不上的、原样重试必然同样失败的与实例正在移动的不收，见 batchRetryable），返回重新排进去的个数。 */
   retryFailedTasks(): number;
   clearFinishedTasks(): void;
   /** 打开下载快览或进入下载任务页时调用：此刻的失败都算看过了。 */
@@ -696,10 +698,17 @@ function nullableStrArg(args: Record<string, unknown>, key: string, command: str
   return value;
 }
 
+/**
+ * 后端原样下发的加载器键（命令参数、未完成标记里记下的安装内容）这一版认不认得；null 是原版。类型上只有这几种，盘上的标记却可能是
+ * 新版写下的（降级后读到），渲染期的派生不能为它抛错，要先问这一句。
+ */
+function isKnownLoaderKey(value: string | null): value is Exclude<LoaderKind, "vanilla"> | null {
+  return value === null || value === "fabric" || value === "quilt" || value === "forge" || value === "neoforge";
+}
+
 function loaderOfArg(value: string | null): LoaderKind {
-  if (value === null) return "vanilla";
-  if (value === "fabric" || value === "quilt" || value === "forge" || value === "neoforge") return value;
-  throw new Error(`未知的加载器：${value}`);
+  if (!isKnownLoaderKey(value)) throw new Error(`未知的加载器：${value}`);
+  return value === null ? "vanilla" : value;
 }
 
 /** 重启后恢复的任务没有入队时的上下文，按命令参数推出能推出的部分。 */
@@ -1066,13 +1075,40 @@ type TaskEffect = "installing" | "moving" | "backing_up" | "modifying" | null;
 type CreationMeta = Extract<TaskMeta, { type: "create" | "modpack" }>;
 
 /**
- * creation：正在新建或导入这个实例的任务的入队上下文。装到一半被重扫扫到的半成品目录还没写版本 JSON，
- * 扫出来既没有版本也没有加载器；这时沿用入队时的内容，与占位项说的一致，不写成「原版 · 版本未知」。
+ * install 标记里记下的这次要装的内容，换成实例摘要的说法。别的种类的标记、没有标记或标记里没记安装内容时为 null；标记里的加载器
+ * 这一版认不出时（降级后读到新版写下的标记）也为 null，由调用方用扫到的内容，不把类型之外的键带进实例摘要。
+ */
+function markedInstall(inst: InstanceSummary): { mcVersion: string; loader: LoaderKind; loaderVersion: string | null } | null {
+  if (inst.incomplete === null || inst.incomplete.kind !== "install" || inst.incomplete.spec === null) return null;
+  const spec = inst.incomplete.spec;
+  if (!isKnownLoaderKey(spec.loader)) return null;
+  return { mcVersion: spec.mcVersion, loader: spec.loader === null ? "vanilla" : spec.loader, loaderVersion: spec.loaderVersion };
+}
+
+/**
+ * creation：正在新建或导入这个实例的任务的入队上下文。装到一半被重扫扫到的目录里，版本 JSON 说的不是这个实例装好后的样子：
+ * 新建时还没写，扫出来既没有版本也没有加载器；装 Forge、NeoForge 期间盘上是只合并了原版的那份（给安装器的处理器读的），
+ * 扫出来是原版。新建安装中一律沿用入队时的内容，与占位项说的一致，不写成「原版 · 版本未知」，也不在装到半路时变成原版。
+ * 导入整合包不经换原版 JSON 那一步，版本 JSON 在下载 Mod 之前就写成了真实内容，入队上下文反而不一定准（重启后恢复的导入不知道
+ * 版本与加载器，发现页没读到清单摘要时不知道加载器版本），所以只在扫描项还没有版本时沿用。
+ * 补全里照记录重装、重新安装加载器没有入队上下文，沿用未完成标记里记下的这次要装的内容；标记里的加载器认不出时保持扫到的。
+ *
+ * 没有任务在跑（以及别的 effect）时，版本与加载器一律是扫到的，即便带着 install 标记、盘上是装到一半留下的原版 JSON 也不按标记显示。
+ * 实例页与设置页的 Mod 列表、拖放、启停、删除、检查更新、重新安装加载器等入口按这里的 loader 是不是原版放开，后端的 Mod 命令却按
+ * 盘上的版本 JSON 解析实例目录：那份原版 JSON 在默认隔离档位下解析到游戏根目录共用的 mods，版本 JSON 还没写下时直接报未安装。
+ * 显示成标记里的加载器会让这些入口去列、删、放别的实例的文件，所以空闲时两边要看同一份盘上的事实；补全会装回什么，由排补全时的
+ * 任务详情去说。安装中 Mod 的改动按安装上锁（见 instance-locks），按要装的内容显示不会放开它们。
  */
 function applyTaskEffect(base: InstanceSummary, pinned: boolean, effect: TaskEffect, creation: CreationMeta | null): InstanceSummary {
   if (effect === "installing") {
-    const facts = creation !== null && base.mcVersion === null ? { mcVersion: creation.mcVersion, loader: creation.loader, loaderVersion: creation.loaderVersion } : {};
-    return { ...base, ...facts, pinned, status: "installing", brokenReason: null };
+    const marked = markedInstall(base);
+    const facts =
+      creation !== null && (creation.type === "create" || base.mcVersion === null)
+        ? { mcVersion: creation.mcVersion, loader: creation.loader, loaderVersion: creation.loaderVersion }
+        : marked !== null
+          ? marked
+          : {};
+    return { ...base, ...facts, pinned, status: "installing", brokenReason: null, unrepairableReason: null, unrepairableKind: null, renameTo: null };
   }
   if (effect === null) return { ...base, pinned };
   // 列表是任务开始前扫的，后端那时还没记下占用；后端报的活动（例如运行中）比前端推断的更准，留着它。
@@ -1113,6 +1149,9 @@ function placeholderOf(meta: Extract<TaskMeta, { type: "create" | "modpack" }>, 
     pinned,
     status: "installing",
     brokenReason: null,
+    unrepairableReason: null,
+    unrepairableKind: null,
+    renameTo: null,
     createdAt,
     lastPlayedAt: null,
     playtimeMin: 0,
@@ -1825,7 +1864,7 @@ export class LauncherStore {
     }
     if (event.kind === "download") {
       const attemptId = event.task_id;
-      const snapshot: DownloadSnapshot = { total: event.total, finished: event.finished, bytes: event.bytes, totalBytes: event.total_bytes, transferred: event.transferred, speed: event.speed };
+      const snapshot: DownloadSnapshot = { batch: event.batch, total: event.total, finished: event.finished, bytes: event.bytes, totalBytes: event.total_bytes, transferred: event.transferred, speed: event.speed };
       const cursor = this.composites.get(attemptId);
       if (cursor === undefined) {
         this.set((raw) => ({ tasks: applyTaskDownload(raw.tasks, attemptId, snapshot) }));
@@ -1848,7 +1887,7 @@ export class LauncherStore {
   }
 
   /**
-   * 任务占着基底的话，基底的改名、补全、删除要按「被使用」禁用，而占用只有后端知道，列表是开工前扫的。补全与导入
+   * 任务占着基底的话，基底的改名、补全、删除、移动与启动要按「被使用」禁用，而占用只有后端知道，列表是开工前扫的。补全与导入
    * 的进度阶段都推在占住基底之后（导入下载整合包那几条在占住之前，所以每个阶段都重扫，不止第一个），结束时
    * rescanHeld 再读一遍放开。阶段一个任务只有几条，下载进度不走这里。
    */
@@ -1882,10 +1921,11 @@ export class LauncherStore {
 
   /**
    * 后端在后台改写了账户记录（提前续期、启动前的验证、外置角色档案的后台同步）：重读账户列表，名字、状态与验证时刻跟着换；
-   * 档案里的皮肤可能也换了，这个账户的皮肤重取。界面自己发起的刷新与登录做完就重读，后端不为它们推这个事件。
+   * 档案里的皮肤可能也换了，这个账户的皮肤重取。不知道是哪个账户（后端的通知积压挤掉了几条）时所有账户的皮肤都重取。
+   * 界面自己发起的刷新与登录做完就重读，后端不为它们推这个事件。
    */
   private onAccountChanged(event: accountsIpc.AccountChangedEvent): void {
-    invalidateResources(`skin:${event.uuid}`);
+    invalidateResources(event.uuid === null ? "skin" : `skin:${event.uuid}`);
     this.background(ACTION_ERROR.refreshAccounts, this.fetchAccounts());
   }
 
@@ -1937,7 +1977,7 @@ export class LauncherStore {
     // 玩家常常在资源管理器里往 mods 目录放了文件就直接启动：诊断页要拿日志点名的 Mod 对列表，旧列表里没有它，
     // 开关与「停用」就都出不来
     invalidateResources(`mods:${id}`);
-    // 游戏里调过的视距写在 options.txt，自动内存按它估算
+    // 自动内存按启用的 Mod 估算，上面说的手动放进 mods 目录的文件同样改了它；建议里的空闲内存也随游戏退出变了
     invalidateResources(`memory-advice:${id}`);
     invalidateResources("play-stats");
     // 启动时缺 Java，后端也会自己下载运行时
@@ -2410,9 +2450,13 @@ export class LauncherStore {
     this.failureBatch = { toastId, startedAt: now, reasons: [reason] };
   }
 
-  /** 文件没到手时重试必然再失败一次，通知上不给重试，转去失败筛选看清单。 */
+  /**
+   * 带手动下载清单的失败，通知上不给重试，转去失败筛选看清单：「自动下载受限的 CurseForge 文件」关着时原样重跑只会再失败；
+   * 开着时清单里能直接点「重新安装」再试。原样重试必然同样失败的（见 retryRepeatsReason）同样不给重试、转去失败筛选：出路写在
+   * 原因的末尾（如「换一个实例名再导入」），通知正文最多三行，长的原因到那里被截掉；任务行按页面宽度排一行，悬停时给出全文。
+   */
   private failedTaskAction(task: Task, error: TaskError): ToastAction {
-    return error.blocked_files === undefined
+    return error.blocked_files === undefined && retryRepeatsReason({ error }) === null
       ? { label: TASK_TOAST.retryAction, run: () => this.actions.retryTask(task.id), errorTitle: ACTION_ERROR.install }
       : { label: TASK_TOAST.viewAction, to: { page: "tasks", filter: "failed" } };
   }
@@ -2426,8 +2470,8 @@ export class LauncherStore {
   }
 
   /**
-   * 新建、导入、补全落地时，发起它的游戏目录已经不是当前目录：返回那个目录；还是当前目录时为 null。跟着要做的事（写封面、
-   * 自动固定、接着启动、通知上的启动按钮）都按实例名作用在当前目录上，目录换了还照做就落到这边的同名实例上。
+   * 新建、导入、补全、存档备份以及带着实例的 Java 下载落地时，发起它的游戏目录已经不是当前目录：返回那个目录；还是当前目录时为 null。
+   * 跟着要做的事（写封面、自动固定、接着启动、固定 Java、通知上的启动与查看备份按钮）都按实例名作用在当前目录上，目录换了还照做就落到这边的同名实例上。
    * 还没读到当前目录时同样不做：说不准是哪个目录。
    */
   private landedElsewhere(task: Task): string | null {
@@ -2634,7 +2678,9 @@ export class LauncherStore {
           return;
         }
         if (meta.launchAfter && !isSessionActive(this.raw.session)) {
-          await this.actions.launch(id);
+          // 接着的启动不并进落地：落地失败的标题是「补全已完成，后续设置没有写入」，启动被拒或出错时与事实对不上。
+          // 与登录后接着启动一样转到后台，失败按启动自己的标题报
+          this.background(ACTION_ERROR.launch(id), this.actions.launch(id));
           return;
         }
         const copy = task.spec.args.reinstallLoader === true ? TASK_TOAST.loaderReinstalled(id) : TASK_TOAST.repaired(id);
@@ -2646,6 +2692,14 @@ export class LauncherStore {
         this.set((raw) => ({ tasks: raw.tasks.map((t) => (t.id === task.id ? { ...t, detail: TASK_TEXT.javaDetail(runtime.version.raw) } : t)) }));
         this.scheduleJournal();
         invalidateResources("java");
+        // 运行时装在数据目录里、哪个目录都能用；固定与通知上的启动却按实例名作用在当前目录上，下载途中切了目录就落到这边的同名实例上
+        const target = meta.pinFor !== null ? meta.pinFor : meta.launchAfter;
+        const elsewhere = target === null ? null : this.landedElsewhere(task);
+        if (target !== null && elsewhere !== null) {
+          const copy = TASK_TOAST.javaElsewhere(meta.major, target, elsewhere, meta.pinFor !== null);
+          this.pushToast("success", copy.title, copy.body);
+          return;
+        }
         const mark = this.renames.length;
         if (meta.pinFor !== null) await this.actions.updateInstanceSettings(meta.pinFor, { java: runtime.java_executable });
         const copy = meta.pinFor === null ? TASK_TOAST.java(meta.major) : TASK_TOAST.javaPinned(meta.major, this.renamedSince(meta.pinFor, mark));
@@ -2716,6 +2770,13 @@ export class LauncherStore {
         await this.fetchInstances();
         if (meta.op === "backup") {
           const outcome = result as BackupResultDto;
+          // 「查看备份」按实例名跳实例页：备份途中切了目录，就跳到这边的同名实例上。按推通知这一刻比对，读实例列表期间切的也算
+          const elsewhere = this.landedElsewhere(task);
+          if (elsewhere !== null) {
+            const copy = TASK_TOAST.worldBackedUpElsewhere(meta.name, outcome.backup.size_bytes, outcome.pruned, elsewhere);
+            this.pushToast("success", copy.title, copy.body);
+            return;
+          }
           const copy = TASK_TOAST.worldBackedUp(meta.name, outcome.backup.size_bytes, outcome.pruned);
           this.pushToast("success", copy.title, copy.body, { label: TASK_TOAST.viewBackupsAction, to: { page: "instance", id: this.renamedSince(meta.instanceId, mark), tab: "overview" } });
           return;
@@ -2849,22 +2910,25 @@ export class LauncherStore {
   // ---------------------------------------------------------------- 启动内部
 
   /**
-   * 普通启动与直达共用的拦截链：同一实例已在加载或运行时直接返回；别的实例占着游戏进程时弹替换确认；
-   * 安装中抛错；损坏的普通启动转成「修复并启动」，直达抛错；没有账户先登录，登录后带着同一个 quickPlay 继续。
+   * 普通启动与直达共用的拦截链：同一实例已在加载或运行时直接返回；安装中抛错；损坏的：补全修不好的报出原因，
+   * 直达抛错；别的实例占着游戏进程时弹替换确认；修得好的损坏实例的普通启动转成「修复并启动」；没有账户先登录，
+   * 登录后带着同一个 quickPlay 继续。
    */
   private async requestLaunch(id: string, quickPlay: launchIpc.QuickPlayArg | null): Promise<void> {
     const inst = this.instance(id);
     const s = this.raw.session;
-    if (s !== null && isSessionActive(s)) {
-      // 同一实例在多个入口上点启动，只有第一次生效
-      if (s.instanceId === id) return;
-      this.set({ launchPrompt: { instanceId: id, occupantId: s.instanceId, occupantPhase: s.phase === "running" ? "running" : "loading", quickPlay } });
+    const occupant = s !== null && isSessionActive(s) ? s : null;
+    // 同一实例在多个入口上点启动，只有第一次生效
+    if (occupant !== null && occupant.instanceId === id) return;
+    // 这几项拒绝与此刻谁占着游戏进程无关，排在替换确认之前：失败通知会一直留着，另一个实例在跑时点它的重试，
+    // 先问替换的话，玩家确认后那一局已被结束，这里才报出起不来，两头落空
+    const refusal = this.launchRefusal(inst, quickPlay);
+    if (refusal !== null) throw new Error(refusal);
+    if (occupant !== null) {
+      this.set({ launchPrompt: { instanceId: id, occupantId: occupant.instanceId, occupantPhase: occupant.phase === "running" ? "running" : "loading", quickPlay } });
       return;
     }
-    if (inst.status === "installing") throw new Error(`「${id}」还在安装，入口不应提供启动`);
     if (inst.status === "broken") {
-      // 修复完成后的自动启动是普通启动，带不上直达目标：入口按损坏禁用直达
-      if (quickPlay !== null) throw new Error(`「${id}」需要先修复，入口不应提供直达`);
       await this.actions.repairInstance(id, { launchAfter: true });
       return;
     }
@@ -2874,6 +2938,23 @@ export class LauncherStore {
       return;
     }
     await this.startLaunch(id, account, quickPlay, false);
+  }
+
+  /**
+   * 启动拦截里与谁占着游戏进程无关的拒绝，能往下走为 null。替换确认挂出之前判一次，玩家点了确认、结束那一局之前
+   * 再判一次：确认框开着的工夫实例可能开始重装，或被重扫成修不好。
+   */
+  private launchRefusal(inst: InstanceSummary, quickPlay: launchIpc.QuickPlayArg | null): string | null {
+    if (inst.status === "installing") return LAUNCH_COPY.stillInstalling;
+    if (inst.status !== "broken") return null;
+    // 入口都按原因禁用了修复并启动，还走到这里的是边角路径：失败通知上的重试点下去时实例已重扫成修不好、补全完成后
+    // 接着启动时仍修不好。排上补全也只会被后端拒，不排任务，与「修复实例」一样把原因交给调用方的错误处理。
+    // 排在直达之前，直达的重试也走到这里
+    const refusal = repairRefusal(inst);
+    if (refusal !== null) return refusal;
+    // 修复完成后的自动启动是普通启动，带不上直达目标：入口按损坏禁用直达。直达失败后点重试、实例已重扫成修得好的
+    // 损坏时会走到这里，报给玩家的是先修复，标题沿用调用方的启动失败
+    return quickPlay !== null ? LAUNCH_COPY.needsRepair : null;
   }
 
   /** offlineFallback：失败卡上的「以离线方式进单人」，这一局不刷新登录；能否放行由后端凭它记下的上一次失败判定。 */
@@ -2963,7 +3044,15 @@ export class LauncherStore {
         return { run: () => this.requestLaunch(instanceId, quickPlay), errorTitle: ACTION_ERROR.launch(instanceId) };
       }
       case "repair":
-        return { run: () => this.actions.repairInstance(instanceId), errorTitle: ACTION_ERROR.repair };
+        return {
+          run: async () => {
+            // 启动失败后会重扫，实例此刻可能已是补全修不好的：排上也会被后端拒，不排任务，把原因报出来
+            const refusal = repairRefusal(this.instance(instanceId));
+            if (refusal !== null) throw new Error(refusal);
+            await this.actions.repairInstance(instanceId);
+          },
+          errorTitle: ACTION_ERROR.repair,
+        };
       case "reinstall_loader":
         return { run: () => this.actions.repairInstance(instanceId, { reinstallLoader: true }), errorTitle: ACTION_ERROR.reinstallLoader };
       case "download_java": {
@@ -3009,8 +3098,12 @@ export class LauncherStore {
               throw new Error(`「${active.instanceId}」的游戏正在运行，先结束游戏`);
             }
             const inst = this.instance(instanceId);
-            if (inst.status === "installing") throw new Error(`「${instanceId}」还在安装，入口不应提供启动`);
-            if (inst.status === "broken") throw new Error(`「${instanceId}」文件不完整，入口不应提供以离线方式进单人`);
+            if (inst.status === "installing") throw new Error(LAUNCH_COPY.stillInstalling);
+            if (inst.status === "broken") {
+              // 失败通知留着时实例可能已被重扫成损坏：以离线方式进单人带不上补全，修不好的说为什么修不好，修得好的叫玩家先修复
+              const refusal = repairRefusal(inst);
+              throw new Error(refusal === null ? LAUNCH_COPY.needsRepair : refusal);
+            }
             const account = this.raw.accounts.find((a) => a.uuid === accountUuid);
             if (account === undefined) throw new Error(`账户 ${accountUuid} 不存在`);
             // 以离线方式进单人只能玩单人：失败的那一局是直达存档时照旧直达那个存档，直达服务器的目标丢掉，进标题画面
@@ -3477,6 +3570,9 @@ export class LauncherStore {
         if (prompt === null) return;
         store.set({ launchPrompt: null });
         if (!accept) return;
+        // 先结束那一局、再由启动拦截报起不来的话两头落空，所以结束之前按此刻的实例再判一次
+        const refusal = store.launchRefusal(store.instance(prompt.instanceId), prompt.quickPlay);
+        if (refusal !== null) throw new Error(refusal);
         await actions.stop();
         // 替换时不等已结束会话的 1500 ms 停留，直接开始新的
         store.set({ session: null });
@@ -3852,6 +3948,8 @@ export class LauncherStore {
         await configIpc.updateConfig(settingsPatchToConfig(patch));
         // 实例页与新建确认步经默认设置的查询读这一项（template_info 的 enabled），不读配置
         if ("newInstanceTemplate" in patch) invalidateResources("template");
+        // 平台整合包的摘要按这个开关决定本体受限时报不报 distribution_blocked：缓存里的是切换前的结论
+        if ("downloadRestrictedCurseforgeFiles" in patch) invalidateResources(MODPACK_SUMMARY_RESOURCE);
         await store.fetchSettings();
       },
       async addJavaPath(path) {
@@ -3935,17 +4033,24 @@ export class LauncherStore {
   /**
    * 排一个补全任务；同一件事已在队列里时提示重复并返回 null。starter 为补全好之后接着装的开局 Mod。reinstallLoader 记在命令
    * 参数里，任务重试、重启后恢复都原样带着；不重装时不写这个键，后端按缺省的补全处理。
+   *
+   * 详情先取 install 标记里记下的安装内容：后端补全见到 install 标记就照它记下的内容重装，而空闲时的实例摘要是扫到的
+   * （可能是装到一半留下的原版，见 applyTaskEffect），照它写会说成原版。标记里的加载器认不出时后端照它装不回去，不取它。
+   * 没有这样的标记时，扫到版本就写扫到的，扫不到再看标记里记下的，都没有时写读不出来。
    */
   private enqueueRepair(id: string, launchAfter: boolean, starter: StarterPick[], reinstallLoader: boolean): Task | null {
     const inst = this.instance(id);
+    const marked = markedInstall(inst);
     const spec = inst.incomplete === null ? null : inst.incomplete.spec;
     const mcVersion = inst.mcVersion !== null ? inst.mcVersion : spec === null ? null : spec.mcVersion;
     const detail =
-      mcVersion === null
-        ? TASK_TEXT.repairDetailUnknown
-        : inst.mcVersion !== null
-          ? TASK_TEXT.repairDetail(mcVersion, inst.loader, inst.loaderVersion)
-          : TASK_TEXT.repairDetail(mcVersion, loaderOfArg(spec === null ? null : spec.loader), spec === null ? null : spec.loaderVersion);
+      marked !== null
+        ? TASK_TEXT.repairDetail(marked.mcVersion, marked.loader, marked.loaderVersion)
+        : mcVersion === null
+          ? TASK_TEXT.repairDetailUnknown
+          : inst.mcVersion !== null
+            ? TASK_TEXT.repairDetail(mcVersion, inst.loader, inst.loaderVersion)
+            : TASK_TEXT.repairDetail(mcVersion, loaderOfArg(spec === null ? null : spec.loader), spec === null ? null : spec.loaderVersion);
     return this.enqueue(
       {
         kind: "repair",

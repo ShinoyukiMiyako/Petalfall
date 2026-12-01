@@ -10,8 +10,10 @@
 //! 原版实例（未装任何 Mod 加载器）直接返回空：没有加载器就不会有 Mod 在跑，扫它纯属浪费一轮网络请求。
 //!
 //! 请求量是这里的头号约束：一个实例几十上百个 Mod，逐个问平台立刻撞上限流。Modrinth 侧是一次按哈希
-//! 取当前版本，加上按当前发布通道分组、每组一次的按哈希取最新版本（全是正式版时就是一次）；CurseForge
-//! 侧与锁定了版本的 Mod 逐工程查版本列表，有界并发且走版本列表缓存。
+//! 取当前版本，加上按当前发布通道分组、每组一次的按哈希取最新版本（全是正式版时就是一次）；借着别家跑的
+//! 实例上，组里有只标被借那一家的结果时，这一组再按实例自己那一家多问一次，问出有自家构建的那几个 Mod 改走
+//! 版本列表；回的本身标着实例那一家、又比当前版本新的也改走版本列表。CurseForge 侧与锁定了版本的 Mod 逐工程查
+//! 版本列表，有界并发且走版本列表缓存。
 //!
 //! 玩家的更新设置在这里生效：忽略更新的 Mod 不进任何查询；锁定版本的只报不晚于锁定版本的更新；推给
 //! 玩家的候选只能与当前装的同一发布通道或更稳定（装正式版只报正式版）。
@@ -20,12 +22,13 @@ use std::collections::{BTreeMap, HashMap};
 
 use petalfall_modplatform::{
     BodyFormat, CurseForgeClient, CurseForgeFile, CurseForgeFingerprintMatch, InstalledMod,
-    ModHashes, ModLoader, ModVersionInfo, ModrinthVersion, Platform, ReleaseChannel, hash_mod_file,
+    ModHashes, ModVersionInfo, ModrinthVersion, Platform, ReleaseChannel, hash_mod_file,
 };
 use serde::Serialize;
 
 use crate::compat::{
-    instance_mc_version, instance_mod_loaders, is_fabric_twin, prefer_quilt_builds,
+    RunnableLoaders, instance_mc_version, instance_mod_loaders, is_borrowed_twin,
+    prefer_own_builds, release_dates,
 };
 use crate::data_format::GuardMode;
 use crate::deps::project_gone;
@@ -36,6 +39,7 @@ use crate::modfs::{
     NETWORK_CONCURRENCY, bounded_map, ledger_key, local_concurrency, lock_mods_dir, present, refuse,
 };
 use crate::mods::{InstanceDirs, mod_file_path, scan_installed};
+use crate::modversions::sort_by_published_desc;
 
 /// 一个可更新项。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -114,7 +118,7 @@ impl Petalfall {
         let instance = self.resolve_instance(version_id).await?;
         // 只装了 OptiFine 的实例同样没有 Mod 加载器：OptiFine 不认 mods 目录里的 Mod。
         let loaders = instance_mod_loaders(&instance);
-        if loaders.is_empty() {
+        if loaders.all.is_empty() {
             return Ok(Vec::new());
         }
         // 认不出实例的 MC 版本就没有兼容判定的基准，任何「最新版」都只是猜测。宁可不报，也不推一个
@@ -139,7 +143,7 @@ impl Petalfall {
         version_id: &str,
         dirs: &InstanceDirs,
         installed: &[InstalledMod],
-        loaders: Vec<ModLoader>,
+        loaders: RunnableLoaders,
         mc_version: String,
         curseforge: impl FnOnce() -> Result<CurseForgeClient>,
     ) -> Result<Vec<UpdateCandidate>> {
@@ -222,7 +226,8 @@ impl Petalfall {
         // 按当前发布通道分组：同组的放行通道相同，一次请求即可下推过滤。组按通道从稳到不稳排列，请求
         // 顺序因此固定。
         let mut modrinth_groups: Vec<(ReleaseChannel, BatchTargets)> = Vec::new();
-        let mut listed_targets: Vec<(String, LedgerEntry)> = Vec::new();
+        // 走版本列表的条目：(启用态文件名, 卷宗条目, 这一轮按哈希查回的当前版本)。第三项只有从批量改走版本列表的才有。
+        let mut listed_targets: Vec<(String, LedgerEntry, Option<ModVersionInfo>)> = Vec::new();
         for key in files.keys() {
             let Some(entry) = ledger.find(key) else {
                 continue;
@@ -239,7 +244,7 @@ impl Petalfall {
                 .filter(|sha1| lookup.binary_search(sha1).is_ok())
                 .cloned();
             let (true, Some(sha1)) = (batch_update_target(entry), asked_sha1) else {
-                listed_targets.push((key.clone(), entry.clone()));
+                listed_targets.push((key.clone(), entry.clone(), None));
                 continue;
             };
             let channel = current_channel(by_hash.get(&sha1));
@@ -256,68 +261,107 @@ impl Petalfall {
         }
         modrinth_groups.sort_by_key(|(channel, _)| channel.admitted().len());
 
+        // 实例自己装的那几家：借着别家跑的实例拿到只标被借那一家的结果时，按它们再问一次。
+        let own_loaders: Vec<_> = loaders
+            .all
+            .iter()
+            .copied()
+            .filter(|loader| !loaders.borrowed.iter().any(|pair| pair.borrowed == *loader))
+            .collect();
         let mut candidates = Vec::new();
         for (channel, targets) in &modrinth_groups {
             let hashes: Vec<String> = targets.keys().cloned().collect();
             let latest = modrinth
                 .latest_versions_by_hashes(
                     &hashes,
-                    &loaders,
+                    &loaders.all,
                     &[mc_version.as_str()],
                     channel.admitted(),
                 )
                 .await?;
+            let mut borrowed_builds = Vec::new();
             for (hash, version) in latest {
-                let Some((file_name, entry)) = targets.get(&hash) else {
+                let Some(target) = targets.get(&hash) else {
                     continue;
                 };
-                // 端点返回的是该文件在本实例加载器/版本下的最新兼容版本，可能正是当前这个。
-                if version.id == entry.version_id {
-                    continue;
-                }
-                let Some(info) = version.to_version_info() else {
+                let Some(info) = version
+                    .to_version_info()
+                    .filter(|info| offers_update(info, &target.1, by_hash.get(&hash), *channel))
+                else {
                     continue;
                 };
-                // 通道过滤已经下推，这里再校一遍：服务端忽略了过滤条件时，不能因此把测试版推给正式版玩家。
-                if !channel.admits(info.release_channel) {
+                // 端点按时间只给一个，分不出同一发布里给实例那一家传的构建：借着别家跑的实例拿到只标被借那一家
+                // 的结果时（Quilt 实例拿到只标 fabric 的、1.20.1 的 NeoForge 实例拿到只标 forge 的），留到下面
+                // 按实例自己那一家再问一次。
+                if loaders.borrowed.iter().any(|pair| {
+                    info.loaders.contains(&pair.borrowed) && !info.loaders.contains(&pair.own)
+                }) {
+                    borrowed_builds.push((hash, target, info));
                     continue;
                 }
-                // 玩家装的可能是比「最新兼容」更新的测试版或别的加载器的构建：平台给回的那个反而更旧，
-                // 推给他就是一次降级。
-                if let Some(current) = by_hash.get(&hash)
-                    && info.date_published <= current.date_published
+                // 回的标着实例那一家时，这个 Mod 显然有自家构建，单凭这一份同样定不了：它是两家里传得最晚的一份，
+                // 可能是给旧发布补传的自家构建（装着 1.6.0-forge 时补传的 1.5.0-neoforge，换过去是降级），也可能只是
+                // 当前版本同一发布的另一份构建，要在版本列表上按发布的时间挑。已是最新的（回的就是当前版本）上面已经
+                // 跳过，不多取版本列表；没借的实例只下推自己那一家，结果里没有另一家的构建，照旧直接用。
+                if !loaders.borrowed.is_empty() {
+                    let current = by_hash
+                        .get(&hash)
+                        .and_then(ModrinthVersion::to_version_info);
+                    listed_targets.push((target.0.clone(), target.1.clone(), current));
+                    continue;
+                }
+                candidates.push(update_candidate(target, info));
+            }
+            if borrowed_builds.is_empty() {
+                continue;
+            }
+            // 整组只多这一次请求，只用来分辨这个 Mod 在这个 MC 版本与通道下有没有自家构建。没有的占绝大多数
+            // （1.20.1 上只标 forge、只标 fabric 的 Mod），借来那份就是答案，不逐个走版本列表：逐个请求会占满令牌桶。
+            let hashes: Vec<String> = borrowed_builds
+                .iter()
+                .map(|(hash, _, _)| hash.clone())
+                .collect();
+            let own = modrinth
+                .latest_versions_by_hashes(
+                    &hashes,
+                    &own_loaders,
+                    &[mc_version.as_str()],
+                    channel.admitted(),
+                )
+                .await?;
+            for (hash, target, borrowed) in borrowed_builds {
+                let current = by_hash
+                    .get(&hash)
+                    .and_then(ModrinthVersion::to_version_info);
+                // 有自家构建时只凭借来那份与自家最新那份定不了：补传的旧发布孪生、只标被借那一家的中间发布都夹在
+                // 两者之间看不到，要在整份版本列表上按发布的时间挑。
+                if own.contains_key(&hash) {
+                    listed_targets.push((target.0.clone(), target.1.clone(), current));
+                    continue;
+                }
+                // 同一发布的另一份构建只是传得晚，换过去什么都没更新。
+                if !current
+                    .as_ref()
+                    .is_some_and(|current| is_borrowed_twin(&borrowed, current))
                 {
-                    continue;
+                    candidates.push(update_candidate(target, borrowed));
                 }
-                // 端点按时间只给一个，分不出同一发布的 quilt 构建：Quilt 实例拿到只标 fabric 的结果时，
-                // 改走版本列表在本地挑。
-                if loaders.contains(&ModLoader::Quilt) && !info.loaders.contains(&ModLoader::Quilt)
-                {
-                    listed_targets.push((file_name.clone(), entry.clone()));
-                    continue;
-                }
-                candidates.push(UpdateCandidate {
-                    file_name: file_name.clone(),
-                    title: entry.title.clone(),
-                    current_version_id: entry.version_id.clone(),
-                    current_version_number: entry.version_number.clone(),
-                    latest: info,
-                });
             }
         }
 
         // 走版本列表的还有锁定了版本的 Modrinth 来源，没有 key 时查不了的只是 CurseForge 那几个。
         let curseforge_pending = listed_targets
             .iter()
-            .filter(|(_, entry)| entry.platform == Platform::CurseForge)
+            .filter(|(_, entry, _)| entry.platform == Platform::CurseForge)
             .count();
         if curseforge_pending > 0 && !curseforge_ready(curseforge, curseforge_pending)? {
-            listed_targets.retain(|(_, entry)| entry.platform != Platform::CurseForge);
+            listed_targets.retain(|(_, entry, _)| entry.platform != Platform::CurseForge);
         }
 
         if !listed_targets.is_empty() {
             let petalfall = self.clone();
-            let found = bounded_map(listed_targets, NETWORK_CONCURRENCY, move |(key, entry)| {
+            let found = bounded_map(listed_targets, NETWORK_CONCURRENCY, move |target| {
+                let (key, entry, current) = target;
                 let petalfall = petalfall.clone();
                 let mc_version = mc_version.clone();
                 let loaders = loaders.clone();
@@ -327,7 +371,7 @@ impl Petalfall {
                             entry.platform,
                             &entry.project_id,
                             &[mc_version],
-                            &loaders,
+                            &loaders.all,
                         )
                         .await;
                     let mut versions = match listed {
@@ -344,7 +388,15 @@ impl Petalfall {
                         }
                         Err(err) => return Err(err),
                     };
-                    prefer_quilt_builds(&mut versions, &loaders);
+                    // 版本列表按实例的 MC 版本筛过，当前版本在平台上只标了 1.20 这类时不在里面，比不出新旧：补上按哈希
+                    // 查回的那一份。
+                    if let Some(current) = current
+                        && !versions.iter().any(|v| v.version_id == current.version_id)
+                    {
+                        versions.push(current);
+                        sort_by_published_desc(&mut versions);
+                    }
+                    prefer_own_builds(&mut versions, &loaders.borrowed);
                     Ok(
                         pick_update(&versions, &entry.version_id, entry.update_hold.as_ref()).map(
                             |latest| UpdateCandidate {
@@ -605,40 +657,75 @@ fn curseforge_ready(
     }
 }
 
-/// 从版本列表（已按发布时间倒序）里挑出该推给玩家的更新；没有返回 `None`。
+/// Modrinth 批量端点给回的 `info` 能不能当 `entry` 的更新推给玩家。`current` 是这一轮按哈希查回的当前版本，
+/// `channel` 是它所在的通道组。
 ///
-/// 候选必须同时满足：不是当前版本、通道被当前版本的通道放行、发布时间严格晚于当前版本、锁定了版本时
-/// 不晚于锁定版本。当前版本不在列表里（平台下架，或当初就装错了版本）或没有发布时间时无从证明「更新」，
+/// 端点返回的是该文件在本实例加载器、版本下的最新兼容版本，可能正是当前这个。通道过滤已经下推，这里再校
+/// 一遍：服务端忽略了过滤条件时，不能因此把测试版推给正式版玩家。玩家装的可能是比「最新兼容」更新的测试版
+/// 或别的加载器的构建：平台给回的那个反而更旧，推给他就是一次降级。
+fn offers_update(
+    info: &ModVersionInfo,
+    entry: &LedgerEntry,
+    current: Option<&ModrinthVersion>,
+    channel: ReleaseChannel,
+) -> bool {
+    info.version_id != entry.version_id
+        && channel.admits(info.release_channel)
+        && current.is_none_or(|current| info.date_published > current.date_published)
+}
+
+fn update_candidate(
+    (file_name, entry): &(String, LedgerEntry),
+    latest: ModVersionInfo,
+) -> UpdateCandidate {
+    UpdateCandidate {
+        file_name: file_name.clone(),
+        title: entry.title.clone(),
+        current_version_id: entry.version_id.clone(),
+        current_version_number: entry.version_number.clone(),
+        latest,
+    }
+}
+
+/// 从版本列表（已按发布时间倒序，借着别家跑的实例先经 [`prefer_own_builds`] 排过）里挑出该推给玩家的更新；
+/// 没有返回 `None`。
+///
+/// 新旧比的是所属发布的时间（这个发布最早传上来的时间，见 [`release_dates`]），不是两份构建各自的发布时间：
+/// 给旧发布补传的另一家构建传得晚，按它自己的时间比会被当成更新，换过去就是降级。候选必须同时满足：不是当前
+/// 版本、通道被当前版本的通道放行、有发布时间、所属发布严格晚于当前版本所属的发布、锁定了版本时所属发布不晚于
+/// 锁定版本所属的发布。当前版本不在列表里（平台下架，或当初就装错了版本）或没有发布时间时无从证明「更新」，
 /// 不猜；锁定的版本不在列表里同理，没有上限就不报，不当作没锁。
+///
+/// 当前版本同一发布的另一份构建不必另外排除：配成同一发布的两份，发布的时间相同，过不了「严格晚于」。也不能
+/// 另外按两份构建的版本号去排除：版本号跨发布不变的工程里，发布的时间那边已经认定这些同号构建认不出发布、各按
+/// 上传时间比，这里再按版本号把同号的新构建当成当前版本的另一份跳过，新发布只传了被借那一家时就报不出来。
 pub(crate) fn pick_update<'a>(
     versions: &'a [ModVersionInfo],
     current_version_id: &str,
     hold: Option<&UpdateHold>,
 ) -> Option<&'a ModVersionInfo> {
+    if matches!(hold, Some(UpdateHold::Ignored)) {
+        return None;
+    }
+    let released = release_dates(versions);
+    let position = |id: &str| versions.iter().position(|v| v.version_id == id);
     let ceiling = match hold {
-        Some(UpdateHold::Ignored) => return None,
-        Some(UpdateHold::Pinned { version_id }) => Some(
-            versions
-                .iter()
-                .find(|v| v.version_id == *version_id)?
-                .date_published
-                .as_str(),
-        ),
-        None => None,
+        Some(UpdateHold::Pinned { version_id }) => Some(released[position(version_id)?]),
+        _ => None,
     };
-    let current = versions
+    let at = position(current_version_id).filter(|&at| !versions[at].date_published.is_empty())?;
+    let current = &versions[at];
+    versions
         .iter()
-        .find(|v| v.version_id == current_version_id)
-        .filter(|v| !v.date_published.is_empty())?;
-    versions.iter().find(|candidate| {
-        candidate.version_id != current.version_id
-            // 同一发布的另一份构建只是传得晚，换过去什么都没更新。
-            && !is_fabric_twin(candidate, current)
-            && current.release_channel.admits(candidate.release_channel)
-            && !candidate.date_published.is_empty()
-            && candidate.date_published > current.date_published
-            && ceiling.is_none_or(|limit| candidate.date_published.as_str() <= limit)
-    })
+        .zip(&released)
+        .find(|&(candidate, &release)| {
+            candidate.version_id != current.version_id
+                && current.release_channel.admits(candidate.release_channel)
+                && !candidate.date_published.is_empty()
+                && release > released[at]
+                && ceiling.is_none_or(|limit| release <= limit)
+        })
+        .map(|(candidate, _)| candidate)
 }
 
 /// 把指纹匹配结果整理成「指纹 -> 命中文件」。
@@ -659,12 +746,13 @@ fn index_by_fingerprint(matches: Vec<CurseForgeFingerprintMatch>) -> HashMap<u32
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compat::runnable_loaders;
     use crate::config::PetalfallConfig;
     use crate::data_format::testing::with_fixture;
     use crate::instances::tests::{NEWER_STAMP, NEWER_WRITER, disk_state, own_format, write_stamp};
     use crate::ledger::Ledger;
     use petalfall_instance::IsolationPolicy;
-    use petalfall_modplatform::ReleaseChannel;
+    use petalfall_modplatform::{ModLoader, ReleaseChannel};
     use petalfall_release::data_format::{StampFile, StampRead, parse_stamp};
     use sha1::{Digest, Sha1};
     use std::path::{Path, PathBuf};
@@ -889,16 +977,102 @@ mod tests {
         )
     }
 
-    /// Quilt 实例上跑一次更新检查：玩家装着 `current`，批量端点回 `latest`，版本列表回 `listed`。
+    /// 把版本 JSON 标的 MC 版本换成 `game_versions`（JSON 数组）。
+    fn on_game_versions(version: String, game_versions: &str) -> String {
+        version.replace(
+            r#""game_versions":["1.20.1"]"#,
+            &format!(r#""game_versions":{game_versions}"#),
+        )
+    }
+
+    /// 挂一个批量查更新的回答：只认下推的加载器恰好是 `loaders`（顺序也算）、MC 版本是 1.20.1 的请求。
+    /// 按前缀比的 `body_partial_json` 分不出只带 neoforge 与带着 neoforge、forge 两家的请求。
+    async fn mount_update(server: &MockServer, loaders: serde_json::Value, body: String) {
+        Mock::given(method("POST"))
+            .and(path("/version_files/update"))
+            .and(move |request: &wiremock::Request| {
+                serde_json::from_slice::<serde_json::Value>(&request.body).is_ok_and(|sent| {
+                    sent["loaders"] == loaders
+                        && sent["game_versions"] == serde_json::json!(["1.20.1"])
+                })
+            })
+            .respond_with(ResponseTemplate::new(200).set_body_string(body))
+            .mount(server)
+            .await;
+    }
+
+    /// Quilt 实例上跑一次更新检查：玩家装着 `current`，带 quilt、fabric 两家的批量查询回 `latest`，只带 quilt 的
+    /// 回 `own`（`None` 即这一家没有结果），工程的版本列表是 `listed`，应当恰好取 `listings` 次。
     async fn quilt_updates(
         current: impl FnOnce(&str) -> String,
         latest: String,
+        own: impl FnOnce(&str) -> Option<String>,
         listed: impl FnOnce(&str) -> Vec<String>,
+        listings: usize,
+    ) -> Vec<UpdateCandidate> {
+        borrowed_updates(
+            ("1.20.1-quilt", QUILT_JSON),
+            (
+                serde_json::json!(["quilt", "fabric"]),
+                serde_json::json!(["quilt"]),
+            ),
+            current,
+            latest,
+            own,
+            listed,
+            listings,
+        )
+        .await
+    }
+
+    /// 1.20.1 的 NeoForge 实例：NeoForge 47.1.106 安装器实际写出的版本 JSON，MC 版本只在 `--fml.mcVersion` 里。
+    const NEOFORGE_1_20_1_JSON: &str = r#"{"id":"my-pack",
+        "mainClass":"cpw.mods.bootstraplauncher.BootstrapLauncher",
+        "arguments":{"game":["--launchTarget","forgeclient","--fml.forgeVersion","47.1.106",
+                             "--fml.fmlVersion","47.2.2","--fml.mcVersion","1.20.1",
+                             "--fml.mcpVersion","20230612.114412"],"jvm":[]},
+        "libraries":[{"name":"net.neoforged.fancymodloader:loader:47.2.2"},
+                     {"name":"net.minecraftforge:accesstransformers:8.0.4"}]}"#;
+
+    /// 1.20.1 的 NeoForge 实例上跑一次更新检查，参数同 [`quilt_updates`]，只带 neoforge 的查询回 `own`。
+    async fn neoforge_1_20_1_updates(
+        current: impl FnOnce(&str) -> String,
+        latest: String,
+        own: impl FnOnce(&str) -> Option<String>,
+        listed: impl FnOnce(&str) -> Vec<String>,
+        listings: usize,
+    ) -> Vec<UpdateCandidate> {
+        borrowed_updates(
+            ("my-pack", NEOFORGE_1_20_1_JSON),
+            (
+                serde_json::json!(["neoforge", "forge"]),
+                serde_json::json!(["neoforge"]),
+            ),
+            current,
+            latest,
+            own,
+            listed,
+            listings,
+        )
+        .await
+    }
+
+    /// 在 `instance`（实例 id 与版本 JSON）上跑一次更新检查：下推 `all` 这组加载器的批量查询回 `latest`，只下推
+    /// 实例自己那一家（`own_only`）的回 `own`，工程的版本列表是 `listed`（参数都是装着的文件的 SHA-1），应当恰好
+    /// 取 `listings` 次。
+    async fn borrowed_updates(
+        (instance, json): (&str, &str),
+        (all, own_only): (serde_json::Value, serde_json::Value),
+        current: impl FnOnce(&str) -> String,
+        latest: String,
+        own: impl FnOnce(&str) -> Option<String>,
+        listed: impl FnOnce(&str) -> Vec<String>,
+        listings: usize,
     ) -> Vec<UpdateCandidate> {
         let tmp = tempfile::tempdir().unwrap();
         let mc = tmp.path();
-        put_version(mc, "1.20.1-quilt", QUILT_JSON).await;
-        let (_, sha1) = put_mod(mc, "1.20.1-quilt", "installed.jar", b"installed").await;
+        put_version(mc, instance, json).await;
+        let (_, sha1) = put_mod(mc, instance, "installed.jar", b"installed").await;
 
         let server = MockServer::start().await;
         mount_post(
@@ -907,17 +1081,12 @@ mod tests {
             format!(r#"{{"{sha1}":{}}}"#, current(&sha1)),
         )
         .await;
-        Mock::given(method("POST"))
-            .and(path("/version_files/update"))
-            .and(body_partial_json(serde_json::json!({
-                "loaders": ["quilt", "fabric"],
-                "game_versions": ["1.20.1"]
-            })))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_string(format!(r#"{{"{sha1}":{latest}}}"#)),
-            )
-            .mount(&server)
-            .await;
+        mount_update(&server, all, format!(r#"{{"{sha1}":{latest}}}"#)).await;
+        let own = match own(&sha1) {
+            Some(own) => format!(r#"{{"{sha1}":{own}}}"#),
+            None => "{}".to_owned(),
+        };
+        mount_update(&server, own_only, own).await;
         Mock::given(method("GET"))
             .and(path("/project/AANobbMI/version"))
             .respond_with(
@@ -930,7 +1099,7 @@ mod tests {
         let petalfall = petalfall_at(mc, &server.uri());
         save_ledger(
             &petalfall,
-            "1.20.1-quilt",
+            instance,
             vec![ledger_entry(
                 "installed.jar",
                 "AANobbMI",
@@ -939,7 +1108,22 @@ mod tests {
             )],
         )
         .await;
-        petalfall.check_updates("1.20.1-quilt").await.unwrap()
+        let found = petalfall.check_updates(instance).await.unwrap();
+        let requests = server.received_requests().await.unwrap();
+        let listing = "/project/AANobbMI/version";
+        assert!(
+            requests
+                .iter()
+                .all(|r| r.url.path().starts_with("/version_files") || r.url.path() == listing),
+            "只该有批量请求与这个工程的版本列表：{:?}",
+            requests.iter().map(|r| r.url.path()).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            count_requests(&requests, listing),
+            listings,
+            "版本列表取的次数"
+        );
+        found
     }
 
     /// 真实数据：AppleSkin 2.5.0+mc1.20 之后的版本只标 fabric，只拿 quilt 去问平台就报不出更新。
@@ -967,8 +1151,15 @@ mod tests {
             "bb",
         );
 
-        let found =
-            quilt_updates(current, newest.clone(), |sha1| vec![newest, current(sha1)]).await;
+        // 只带 quilt 问到的最新版就是装着的这个 2.5.0。
+        let found = quilt_updates(
+            current,
+            newest.clone(),
+            |sha1| Some(current(sha1)),
+            |sha1| vec![newest, current(sha1)],
+            1,
+        )
+        .await;
 
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].current_version_id, "current");
@@ -1000,7 +1191,14 @@ mod tests {
             "bb",
         );
 
-        let found = quilt_updates(current, twin.clone(), |sha1| vec![twin, current(sha1)]).await;
+        let found = quilt_updates(
+            current,
+            twin.clone(),
+            |sha1| Some(current(sha1)),
+            |sha1| vec![twin, current(sha1)],
+            1,
+        )
+        .await;
 
         assert_eq!(found, Vec::new());
     }
@@ -1041,13 +1239,693 @@ mod tests {
             r#"["quilt"]"#,
         );
 
-        let found = quilt_updates(current, fabric.clone(), |sha1| {
-            vec![fabric, quilt, current(sha1)]
-        })
+        let found = quilt_updates(
+            current,
+            fabric.clone(),
+            |_| Some(quilt.clone()),
+            |sha1| vec![fabric, quilt.clone(), current(sha1)],
+            1,
+        )
         .await;
 
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].latest.version_id, "quilt");
+    }
+
+    /// 装着 neoforge 构建的 1.20.1 实例上，只标 forge 的新发布照报更新：查询带着 neoforge、forge 两家下推。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn neoforge_1_20_1_instance_is_offered_a_forge_only_update() {
+        let current = |sha1: &str| {
+            on_loaders(
+                modrinth_version(
+                    "current",
+                    "AANobbMI",
+                    "1.3.0-neoforge",
+                    "2025-01-01T00:00:00Z",
+                    "installed.jar",
+                    sha1,
+                ),
+                r#"["neoforge"]"#,
+            )
+        };
+        let newest = on_loaders(
+            modrinth_version(
+                "newest",
+                "AANobbMI",
+                "1.4.0-forge",
+                "2026-01-01T00:00:00Z",
+                "newest.jar",
+                "bb",
+            ),
+            r#"["forge"]"#,
+        );
+
+        let found = neoforge_1_20_1_updates(
+            current,
+            newest.clone(),
+            |sha1| Some(current(sha1)),
+            |sha1| vec![newest, current(sha1)],
+            1,
+        )
+        .await;
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].current_version_id, "current");
+        assert_eq!(found[0].latest.version_id, "newest");
+    }
+
+    /// 装着 neoforge 构建时，同一发布晚几分钟传的 forge 构建不是更新。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn neoforge_build_is_not_updated_to_its_forge_twin() {
+        let current = |sha1: &str| {
+            on_loaders(
+                modrinth_version(
+                    "current",
+                    "AANobbMI",
+                    "1.4.0-neoforge",
+                    "2026-01-01T00:00:00Z",
+                    "installed.jar",
+                    sha1,
+                ),
+                r#"["neoforge"]"#,
+            )
+        };
+        let twin = on_loaders(
+            modrinth_version(
+                "twin",
+                "AANobbMI",
+                "1.4.0-forge",
+                "2026-01-01T00:05:00Z",
+                "twin.jar",
+                "bb",
+            ),
+            r#"["forge"]"#,
+        );
+
+        let found = neoforge_1_20_1_updates(
+            current,
+            twin.clone(),
+            |sha1| Some(current(sha1)),
+            |sha1| vec![twin, current(sha1)],
+            1,
+        )
+        .await;
+
+        assert_eq!(found, Vec::new());
+    }
+
+    /// 同一发布的 neoforge 构建被更晚传的 forge 构建压住：1.20.1 的 NeoForge 实例要报 neoforge 那份。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn neoforge_1_20_1_instance_updates_to_the_neoforge_build_of_a_new_release() {
+        let current = |sha1: &str| {
+            on_loaders(
+                modrinth_version(
+                    "current",
+                    "AANobbMI",
+                    "1.3.0-neoforge",
+                    "2025-01-01T00:00:00Z",
+                    "installed.jar",
+                    sha1,
+                ),
+                r#"["neoforge"]"#,
+            )
+        };
+        let forge = on_loaders(
+            modrinth_version(
+                "forge",
+                "AANobbMI",
+                "1.4.0-forge",
+                "2026-01-01T00:05:00Z",
+                "forge.jar",
+                "bb",
+            ),
+            r#"["forge"]"#,
+        );
+        let neoforge = on_loaders(
+            modrinth_version(
+                "neoforge",
+                "AANobbMI",
+                "1.4.0-neoforge",
+                "2026-01-01T00:00:00Z",
+                "neoforge.jar",
+                "cc",
+            ),
+            r#"["neoforge"]"#,
+        );
+
+        let found = neoforge_1_20_1_updates(
+            current,
+            forge.clone(),
+            |_| Some(neoforge.clone()),
+            |sha1| vec![forge, neoforge.clone(), current(sha1)],
+            1,
+        )
+        .await;
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].latest.version_id, "neoforge");
+    }
+
+    /// 装着的版本在平台上只标了 1.20（整合包带进来、按哈希认出的那种），按实例的 MC 版本筛过的版本列表里没有它；
+    /// 只标 forge 的 1.20.1 新版照样报：当前版本取自按哈希查回的那一份。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn forge_only_update_is_offered_when_the_installed_version_lacks_the_game_version() {
+        let current = |sha1: &str| {
+            on_game_versions(
+                on_loaders(
+                    modrinth_version(
+                        "current",
+                        "AANobbMI",
+                        "1.0.0",
+                        "2025-01-01T00:00:00Z",
+                        "installed.jar",
+                        sha1,
+                    ),
+                    r#"["forge"]"#,
+                ),
+                r#"["1.20"]"#,
+            )
+        };
+        let newest = on_loaders(
+            modrinth_version(
+                "newest",
+                "AANobbMI",
+                "1.2.0",
+                "2026-01-01T00:00:00Z",
+                "newest.jar",
+                "bb",
+            ),
+            r#"["forge"]"#,
+        );
+
+        let found =
+            neoforge_1_20_1_updates(current, newest.clone(), |_| None, |_| vec![newest], 0).await;
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].current_version_id, "current");
+        assert_eq!(found[0].latest.version_id, "newest");
+    }
+
+    /// 同上，但这个 Mod 有自家构建、改走版本列表：列表里没有只标 1.20 的当前版本，补上按哈希查回的那一份照样比得出。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn listed_check_keeps_an_installed_version_that_lacks_the_game_version() {
+        let current = |sha1: &str| {
+            on_game_versions(
+                on_loaders(
+                    modrinth_version(
+                        "current",
+                        "AANobbMI",
+                        "1.0.0-neoforge",
+                        "2025-01-01T00:00:00Z",
+                        "installed.jar",
+                        sha1,
+                    ),
+                    r#"["neoforge"]"#,
+                ),
+                r#"["1.20"]"#,
+            )
+        };
+        let newest = on_loaders(
+            modrinth_version(
+                "newest",
+                "AANobbMI",
+                "1.2.0-forge",
+                "2026-01-01T00:00:00Z",
+                "newest.jar",
+                "bb",
+            ),
+            r#"["forge"]"#,
+        );
+        let own = on_loaders(
+            modrinth_version(
+                "own",
+                "AANobbMI",
+                "1.1.0-neoforge",
+                "2025-06-01T00:00:00Z",
+                "own.jar",
+                "cc",
+            ),
+            r#"["neoforge"]"#,
+        );
+
+        let found = neoforge_1_20_1_updates(
+            current,
+            newest.clone(),
+            |_| Some(own.clone()),
+            |_| vec![newest, own.clone()],
+            1,
+        )
+        .await;
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].current_version_id, "current");
+        assert_eq!(found[0].latest.version_id, "newest");
+    }
+
+    /// 晚传的 forge 构建只是装着的这份 neoforge 构建的孪生，算不上更新；比装着的新的 neoforge 发布照样报。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_late_forge_twin_does_not_hide_a_newer_neoforge_release() {
+        let current = |sha1: &str| {
+            on_loaders(
+                modrinth_version(
+                    "current",
+                    "AANobbMI",
+                    "1.4.0-neoforge",
+                    "2026-01-01T00:00:00Z",
+                    "installed.jar",
+                    sha1,
+                ),
+                r#"["neoforge"]"#,
+            )
+        };
+        let late_twin = on_loaders(
+            modrinth_version(
+                "late-twin",
+                "AANobbMI",
+                "1.4.0-forge",
+                "2026-03-01T00:00:00Z",
+                "late-twin.jar",
+                "bb",
+            ),
+            r#"["forge"]"#,
+        );
+        let newer = on_loaders(
+            modrinth_version(
+                "newer",
+                "AANobbMI",
+                "1.5.0-neoforge",
+                "2026-02-01T00:00:00Z",
+                "newer.jar",
+                "cc",
+            ),
+            r#"["neoforge"]"#,
+        );
+
+        let found = neoforge_1_20_1_updates(
+            current,
+            late_twin.clone(),
+            |_| Some(newer.clone()),
+            |sha1| vec![late_twin, newer.clone(), current(sha1)],
+            1,
+        )
+        .await;
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].latest.version_id, "newer");
+    }
+
+    /// 一条 1.20.1 上的 Modrinth 版本 JSON，加载器为 `loader`；版本 id 与版本号同为 `number`。
+    fn build_on(number: &str, date: &str, loader: &str) -> String {
+        on_loaders(
+            modrinth_version(
+                number,
+                "AANobbMI",
+                number,
+                date,
+                &format!("{number}.jar"),
+                "bb",
+            ),
+            &format!(r#"["{loader}"]"#),
+        )
+    }
+
+    /// 装着的构建，加载器为 `loader`（`id` 固定为 `current`，卷宗里记的就是它）。
+    fn current_on(
+        number: &'static str,
+        date: &'static str,
+        loader: &'static str,
+    ) -> impl Fn(&str) -> String + Copy {
+        move |sha1: &str| {
+            on_loaders(
+                modrinth_version("current", "AANobbMI", number, date, "installed.jar", sha1),
+                &format!(r#"["{loader}"]"#),
+            )
+        }
+    }
+
+    /// 之后发的新发布只标了 forge，又给装着的这个发布补传了 forge 构建：批量端点给回补传的那份（它是当前版本的
+    /// 孪生），自家最新的仍是装着的这份，中间那个只标 forge 的新发布照样报。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_late_forge_twin_does_not_hide_a_newer_forge_only_release() {
+        let current = current_on("1.4.0-neoforge", "2026-01-01T00:00:00Z", "neoforge");
+        let late_twin = build_on("1.4.0-forge", "2026-03-01T00:00:00Z", "forge");
+        let newer = build_on("1.5.0-forge", "2026-02-01T00:00:00Z", "forge");
+
+        let found = neoforge_1_20_1_updates(
+            current,
+            late_twin.clone(),
+            |sha1| Some(current(sha1)),
+            |sha1| vec![late_twin, newer, current(sha1)],
+            1,
+        )
+        .await;
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].latest.version_id, "1.5.0-forge");
+    }
+
+    /// 补传的是中间某个发布的 forge 构建，它传得最晚：报的是最新的 neoforge 发布，不是那个中间发布。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_late_forge_twin_of_a_middle_release_is_not_offered_over_the_newest_release() {
+        let current = current_on("1.4.0-neoforge", "2026-01-01T00:00:00Z", "neoforge");
+        let late_twin = build_on("1.5.0-forge", "2026-04-01T00:00:00Z", "forge");
+        let newest = build_on("1.6.0-neoforge", "2026-03-01T00:00:00Z", "neoforge");
+        let middle = build_on("1.5.0-neoforge", "2026-02-01T00:00:00Z", "neoforge");
+
+        let found = neoforge_1_20_1_updates(
+            current,
+            late_twin.clone(),
+            |_| Some(newest.clone()),
+            |sha1| vec![late_twin, newest.clone(), middle, current(sha1)],
+            1,
+        )
+        .await;
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].latest.version_id, "1.6.0-neoforge");
+    }
+
+    /// 给更旧的发布补传的 forge 构建传得比装着的晚，但它的发布比装着的旧：换过去就是降级，不报。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_late_forge_twin_of_an_older_release_is_not_an_update() {
+        let current = current_on("1.5.0-neoforge", "2026-02-01T00:00:00Z", "neoforge");
+        let late_twin = build_on("1.4.0-forge", "2026-03-01T00:00:00Z", "forge");
+        let older = build_on("1.4.0-neoforge", "2026-01-01T00:00:00Z", "neoforge");
+
+        let found = neoforge_1_20_1_updates(
+            current,
+            late_twin.clone(),
+            |sha1| Some(current(sha1)),
+            |sha1| vec![late_twin, current(sha1), older],
+            1,
+        )
+        .await;
+
+        assert_eq!(found, Vec::new());
+    }
+
+    /// 装着只标 forge 的 1.6.0，作者回头给更旧的 1.5.0 补传了 neoforge 构建，它是两家里传得最晚的一份：第一次批量回
+    /// 的就是它，标着 neoforge、传得比装着的晚，但 1.5.0 这个发布早于 1.6.0，换过去是降级，不报。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_late_neoforge_build_of_an_older_release_is_not_an_update() {
+        let current = current_on("1.6.0-forge", "2026-02-01T00:00:00Z", "forge");
+        let late_own = build_on("1.5.0-neoforge", "2026-03-01T00:00:00Z", "neoforge");
+        let older = build_on("1.5.0-forge", "2026-01-01T00:00:00Z", "forge");
+
+        let found = neoforge_1_20_1_updates(
+            current,
+            late_own.clone(),
+            |_| Some(late_own.clone()),
+            |sha1| vec![late_own.clone(), current(sha1), older],
+            1,
+        )
+        .await;
+
+        assert_eq!(found, Vec::new());
+    }
+
+    /// 装着 1.4.0 的 forge 构建，之后补传的 1.4.0 neoforge 构建是最新传上来的一份：它与装着的同属一个发布，换过去什么
+    /// 都没更新，不报，与这个 Mod 一开始就走版本列表时同一结论。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_late_neoforge_twin_of_the_installed_forge_build_is_not_an_update() {
+        let current = current_on("1.4.0-forge", "2026-01-01T00:00:00Z", "forge");
+        let late_twin = build_on("1.4.0-neoforge", "2026-03-01T00:00:00Z", "neoforge");
+
+        let found = neoforge_1_20_1_updates(
+            current,
+            late_twin.clone(),
+            |_| Some(late_twin.clone()),
+            |sha1| vec![late_twin.clone(), current(sha1)],
+            1,
+        )
+        .await;
+
+        assert_eq!(found, Vec::new());
+    }
+
+    /// 第一次批量回的是自家构建，它确实属于更新的发布：照样报它，代价是这个 Mod 多取一次版本列表。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_newer_neoforge_release_is_offered_after_one_version_list() {
+        let current = current_on("1.4.0-neoforge", "2026-01-01T00:00:00Z", "neoforge");
+        let newer = build_on("1.5.0-neoforge", "2026-02-01T00:00:00Z", "neoforge");
+
+        let found = neoforge_1_20_1_updates(
+            current,
+            newer.clone(),
+            |_| Some(newer.clone()),
+            |sha1| vec![newer.clone(), current(sha1)],
+            1,
+        )
+        .await;
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].current_version_id, "current");
+        assert_eq!(found[0].latest.version_id, "1.5.0-neoforge");
+    }
+
+    /// 借着别家跑的实例上已经是最新的 Mod：端点在最新版就是装着的这个时照样回它（键是问的哈希，值是当前版本自己），
+    /// 这时不报，也不取版本列表。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_up_to_date_mod_fetches_no_version_list_on_a_borrowing_instance() {
+        let current = current_on("1.5.0-neoforge", "2026-02-01T00:00:00Z", "neoforge");
+        let older = build_on("1.4.0-neoforge", "2026-01-01T00:00:00Z", "neoforge");
+
+        // 认的是版本 id，回的文件哈希不参与比较。
+        let found = neoforge_1_20_1_updates(
+            current,
+            current("bb"),
+            |sha1| Some(current(sha1)),
+            |sha1| vec![current(sha1), older],
+            0,
+        )
+        .await;
+
+        assert_eq!(found, Vec::new());
+    }
+
+    /// 1.20.1 的 NeoForge 实例上 60 个 Mod 的新版只标 forge：整次检查只多一次批量请求，只带 neoforge、只问这 60
+    /// 个，这 60 个一个版本列表都不问；新版标着 neoforge 的两个不进这次请求，各取一次版本列表后照常报。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn forge_only_updates_cost_one_more_batch_request_not_one_per_mod() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path();
+        put_version(mc, "my-pack", NEOFORGE_1_20_1_JSON).await;
+        let mut entries = Vec::new();
+        let mut current = Vec::new();
+        let mut latest = Vec::new();
+        let mut forge_only = Vec::new();
+        let mut listings = Vec::new();
+        let mut expected = Vec::new();
+        for i in 0..62 {
+            let file_name = format!("mod{i}.jar");
+            let project = format!("project{i}");
+            let payload = format!("payload-{i}");
+            let (_, sha1) = put_mod(mc, "my-pack", &file_name, payload.as_bytes()).await;
+            let installed = on_loaders(
+                modrinth_version(
+                    &format!("current{i}"),
+                    &project,
+                    "1.0.0",
+                    "2025-01-01T00:00:00Z",
+                    &file_name,
+                    &sha1,
+                ),
+                r#"["forge"]"#,
+            );
+            let loaders = if i < 60 {
+                forge_only.push(sha1.clone());
+                r#"["forge"]"#
+            } else {
+                r#"["neoforge"]"#
+            };
+            let newest = on_loaders(
+                modrinth_version(
+                    &format!("newest{i}"),
+                    &project,
+                    "1.1.0",
+                    "2026-01-01T00:00:00Z",
+                    &format!("mod{i}-1.1.0.jar"),
+                    "bb",
+                ),
+                loaders,
+            );
+            if i >= 60 {
+                listings.push((project.clone(), format!("[{newest},{installed}]")));
+            }
+            current.push(format!(r#""{sha1}":{installed}"#));
+            latest.push(format!(r#""{sha1}":{newest}"#));
+            expected.push((file_name.clone(), format!("newest{i}")));
+            entries.push(ledger_entry(
+                &file_name,
+                &project,
+                &format!("current{i}"),
+                Some(&sha1),
+            ));
+        }
+
+        let server = MockServer::start().await;
+        mount_post(
+            &server,
+            "/version_files",
+            format!("{{{}}}", current.join(",")),
+        )
+        .await;
+        mount_update(
+            &server,
+            serde_json::json!(["neoforge", "forge"]),
+            format!("{{{}}}", latest.join(",")),
+        )
+        .await;
+        mount_update(&server, serde_json::json!(["neoforge"]), "{}".to_owned()).await;
+        for (project, body) in listings {
+            Mock::given(method("GET"))
+                .and(path(format!("/project/{project}/version")))
+                .respond_with(ResponseTemplate::new(200).set_body_string(body))
+                .mount(&server)
+                .await;
+        }
+        let petalfall = petalfall_at(mc, &server.uri());
+        save_ledger(&petalfall, "my-pack", entries).await;
+
+        let found = petalfall.check_updates("my-pack").await.unwrap();
+
+        expected.sort();
+        assert_eq!(
+            found
+                .iter()
+                .map(|c| (c.file_name.clone(), c.latest.version_id.clone()))
+                .collect::<Vec<_>>(),
+            expected
+        );
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(count_requests(&requests, "/version_files"), 1);
+        assert_eq!(count_requests(&requests, "/version_files/update"), 2);
+        for i in 0..62 {
+            assert_eq!(
+                count_requests(&requests, &format!("/project/project{i}/version")),
+                usize::from(i >= 60),
+                "project{i}"
+            );
+        }
+        assert_eq!(requests.len(), 5);
+        let own: Vec<serde_json::Value> = requests
+            .iter()
+            .filter(|r| r.url.path() == "/version_files/update")
+            .map(|r| serde_json::from_slice::<serde_json::Value>(&r.body).unwrap())
+            .filter(|body| body["loaders"] == serde_json::json!(["neoforge"]))
+            .collect();
+        assert_eq!(own.len(), 1);
+        let mut asked: Vec<String> = serde_json::from_value(own[0]["hashes"].clone()).unwrap();
+        asked.sort();
+        forge_only.sort();
+        assert_eq!(asked, forge_only);
+    }
+
+    /// 同一组里只有问得出自家构建的那几个 Mod 各取一次版本列表，其余的直接用借来那份，一次不取。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn only_mods_with_own_builds_fetch_their_version_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path();
+        put_version(mc, "my-pack", NEOFORGE_1_20_1_JSON).await;
+        let server = MockServer::start().await;
+        let mut entries = Vec::new();
+        let mut current = Vec::new();
+        let mut latest = Vec::new();
+        let mut own = Vec::new();
+        for i in 0..4 {
+            let file_name = format!("mod{i}.jar");
+            let project = format!("project{i}");
+            let payload = format!("payload-{i}");
+            let (_, sha1) = put_mod(mc, "my-pack", &file_name, payload.as_bytes()).await;
+            let installed = on_loaders(
+                modrinth_version(
+                    &format!("current{i}"),
+                    &project,
+                    "1.0.0-neoforge",
+                    "2025-01-01T00:00:00Z",
+                    &file_name,
+                    &sha1,
+                ),
+                r#"["neoforge"]"#,
+            );
+            let newest = on_loaders(
+                modrinth_version(
+                    &format!("newest{i}"),
+                    &project,
+                    "1.1.0-forge",
+                    "2026-01-01T00:00:00Z",
+                    &format!("mod{i}-1.1.0.jar"),
+                    "bb",
+                ),
+                r#"["forge"]"#,
+            );
+            current.push(format!(r#""{sha1}":{installed}"#));
+            latest.push(format!(r#""{sha1}":{newest}"#));
+            // 后两个 Mod 有自家构建：只带 neoforge 问回的是装着的这份。
+            if i >= 2 {
+                own.push(format!(r#""{sha1}":{installed}"#));
+                Mock::given(method("GET"))
+                    .and(path(format!("/project/{project}/version")))
+                    .respond_with(
+                        ResponseTemplate::new(200)
+                            .set_body_string(format!("[{newest},{installed}]")),
+                    )
+                    .mount(&server)
+                    .await;
+            }
+            entries.push(ledger_entry(
+                &file_name,
+                &project,
+                &format!("current{i}"),
+                Some(&sha1),
+            ));
+        }
+        mount_post(
+            &server,
+            "/version_files",
+            format!("{{{}}}", current.join(",")),
+        )
+        .await;
+        mount_update(
+            &server,
+            serde_json::json!(["neoforge", "forge"]),
+            format!("{{{}}}", latest.join(",")),
+        )
+        .await;
+        mount_update(
+            &server,
+            serde_json::json!(["neoforge"]),
+            format!("{{{}}}", own.join(",")),
+        )
+        .await;
+        let petalfall = petalfall_at(mc, &server.uri());
+        save_ledger(&petalfall, "my-pack", entries).await;
+
+        let found = petalfall.check_updates("my-pack").await.unwrap();
+
+        assert_eq!(
+            found
+                .iter()
+                .map(|c| (c.file_name.as_str(), c.latest.version_id.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("mod0.jar", "newest0"),
+                ("mod1.jar", "newest1"),
+                ("mod2.jar", "newest2"),
+                ("mod3.jar", "newest3"),
+            ]
+        );
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(count_requests(&requests, "/version_files"), 1);
+        assert_eq!(count_requests(&requests, "/version_files/update"), 2);
+        for i in 0..4 {
+            assert_eq!(
+                count_requests(&requests, &format!("/project/project{i}/version")),
+                usize::from(i >= 2),
+                "project{i}"
+            );
+        }
+        assert_eq!(requests.len(), 5);
     }
 
     /// 平台给回的「最新兼容版」比玩家正在用的还旧：不报更新，否则就是一次降级。
@@ -1161,7 +2039,7 @@ mod tests {
         );
     }
 
-    /// 响应里没有某个哈希：代表该文件无更新（或平台未收录），不是错误，也不该报更新。
+    /// 响应里没有某个哈希：平台未收录，或这个文件在这组加载器与游戏版本下一个版本都没有。不是错误，也不该报更新。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn check_updates_treats_missing_hash_in_response_as_no_update() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1461,7 +2339,7 @@ mod tests {
                 "1.20.1-fabric",
                 &dirs,
                 &scanned,
-                vec![ModLoader::Fabric],
+                runnable_loaders(&[ModLoader::Fabric], Some("1.20.1")),
                 "1.20.1".to_owned(),
                 key_missing,
             )
@@ -1711,6 +2589,154 @@ mod tests {
         assert_eq!(found[0].title.as_deref(), Some("JEI"));
     }
 
+    /// 一个 CurseForge 文件，加载器写在 `gameVersions` 里。
+    fn cf_file(
+        id: u32,
+        mod_id: u32,
+        file_name: &str,
+        date: &str,
+        loader: &str,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "id": id, "modId": mod_id, "displayName": file_name, "fileName": file_name,
+            "releaseType": 1, "fileDate": date, "gameVersions": ["1.20.1", loader]
+        })
+    }
+
+    /// 1.20.1 的 NeoForge 实例上的 CurseForge 来源：版本号是文件名，字样连着扩展名写在末尾。装着 neoforge
+    /// 那份时，同一发布晚几分钟传的 forge 文件不是更新；另一个 Mod 只标 forge 的新发布照报。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn curseforge_neoforge_file_is_not_updated_to_its_later_forge_twin() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path();
+        put_version(mc, "my-pack", NEOFORGE_1_20_1_JSON).await;
+        put_mod(mc, "my-pack", "examplemod.jar", b"examplemod").await;
+        put_mod(mc, "my-pack", "othermod.jar", b"othermod").await;
+
+        let server = MockServer::start().await;
+        for (mod_id, files) in [
+            (
+                300_001,
+                vec![
+                    cf_file(
+                        101,
+                        300_001,
+                        "examplemod-2.1.0-forge.jar",
+                        "2026-01-01T00:05:00Z",
+                        "Forge",
+                    ),
+                    cf_file(
+                        100,
+                        300_001,
+                        "examplemod-2.1.0-neoforge.jar",
+                        "2026-01-01T00:00:00Z",
+                        "NeoForge",
+                    ),
+                ],
+            ),
+            (
+                300_002,
+                vec![
+                    cf_file(
+                        202,
+                        300_002,
+                        "othermod-1.1.0-forge.jar",
+                        "2026-03-01T00:00:00Z",
+                        "Forge",
+                    ),
+                    cf_file(
+                        200,
+                        300_002,
+                        "othermod-1.0.0-neoforge.jar",
+                        "2026-01-01T00:00:00Z",
+                        "NeoForge",
+                    ),
+                ],
+            ),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(format!("/v1/mods/{mod_id}/files")))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(serde_json::json!({ "data": files })),
+                )
+                .mount(&server)
+                .await;
+        }
+        let petalfall = petalfall_at(mc, &server.uri()).with_curseforge_key("test-key");
+        let curseforge = |file_name: &str, project_id: &str, version_id: &str| LedgerEntry {
+            platform: Platform::CurseForge,
+            ..ledger_entry(file_name, project_id, version_id, None)
+        };
+        save_ledger(
+            &petalfall,
+            "my-pack",
+            vec![
+                curseforge("examplemod.jar", "300001", "100"),
+                curseforge("othermod.jar", "300002", "200"),
+            ],
+        )
+        .await;
+
+        let found = petalfall.check_updates("my-pack").await.unwrap();
+
+        let names: Vec<(&str, &str)> = found
+            .iter()
+            .map(|c| (c.file_name.as_str(), c.latest.version_id.as_str()))
+            .collect();
+        assert_eq!(names, vec![("othermod.jar", "202")]);
+    }
+
+    /// 文件名里不写 Mod 版本号、只差加载器字样的两个 CurseForge 文件认不出是不是同一发布，不当孪生：晚发的那份
+    /// 照常报更新，不被当成「换过去什么都没更新」挡掉。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn curseforge_files_without_a_mod_version_are_compared_by_date() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path();
+        put_version(mc, "my-pack", NEOFORGE_1_20_1_JSON).await;
+        put_mod(mc, "my-pack", "examplemod.jar", b"examplemod").await;
+
+        let server = MockServer::start().await;
+        let files = vec![
+            cf_file(
+                201,
+                300_001,
+                "examplemod-1.20.1-forge.jar",
+                "2026-03-01T00:00:00Z",
+                "Forge",
+            ),
+            cf_file(
+                100,
+                300_001,
+                "examplemod-1.20.1-neoforge.jar",
+                "2026-01-01T00:00:00Z",
+                "NeoForge",
+            ),
+        ];
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/300001/files"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "data": files })),
+            )
+            .mount(&server)
+            .await;
+        let petalfall = petalfall_at(mc, &server.uri()).with_curseforge_key("test-key");
+        save_ledger(
+            &petalfall,
+            "my-pack",
+            vec![LedgerEntry {
+                platform: Platform::CurseForge,
+                ..ledger_entry("examplemod.jar", "300001", "100", None)
+            }],
+        )
+        .await;
+
+        let found = petalfall.check_updates("my-pack").await.unwrap();
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].current_version_id, "100");
+        assert_eq!(found[0].latest.version_id, "201");
+    }
+
     /// 走版本列表的工程在平台上没了（CurseForge 来源、锁定了版本的 Modrinth 来源）：这一项没有更新可报，
     /// 别的 Mod 查到的更新照常给出。一个下架的 Mod 不能让整个实例查不了更新。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1900,6 +2926,115 @@ mod tests {
         assert_eq!(picked(&list, "v1", Some(&pin("ghost"))), None);
         // 锁定到 v3：上限放开到最新。
         assert_eq!(picked(&list, "v1", Some(&pin("v3"))), Some("v3"));
+    }
+
+    /// 1.20.1 的 NeoForge 实例上更新检查挑版本的完整过程：版本列表先经 [`prefer_own_builds`] 排过，再挑更新。
+    fn picked_on_neoforge_1_20_1(
+        list: &[ModVersionInfo],
+        current: &str,
+        hold: Option<&UpdateHold>,
+    ) -> Option<String> {
+        let mut ordered = list.to_vec();
+        prefer_own_builds(
+            &mut ordered,
+            &runnable_loaders(&[ModLoader::NeoForge], Some("1.20.1")).borrowed,
+        );
+        pick_update(&ordered, current, hold).map(|v| v.version_id.clone())
+    }
+
+    /// 新旧比的是所属发布的时间（这个发布最早传上来的那份），不是各份构建自己的发布时间：给旧发布补传的构建传得
+    /// 再晚也不比装着的新；装着的是补传那份时，更新的发布照样报；锁定的上限同样按所属发布算。
+    #[test]
+    fn pick_update_compares_the_dates_of_releases_not_of_uploads() {
+        use ModLoader::{Forge, NeoForge};
+        let build = |id: &str, date: &str, loader: ModLoader| ModVersionInfo {
+            loaders: vec![loader],
+            ..cf_version(id, date)
+        };
+
+        // 装着 1.5.0：补传的 1.4.0 forge 构建是降级。
+        let list = vec![
+            build("1.4.0-forge", "2026-03-01T00:00:00Z", Forge),
+            build("1.5.0-neoforge", "2026-02-01T00:00:00Z", NeoForge),
+            build("1.4.0-neoforge", "2026-01-01T00:00:00Z", NeoForge),
+        ];
+        assert_eq!(
+            picked_on_neoforge_1_20_1(&list, "1.5.0-neoforge", None),
+            None
+        );
+        // 装着补传的 1.4.0 forge 构建：1.5.0 比它所属的发布新。
+        assert_eq!(
+            picked_on_neoforge_1_20_1(&list, "1.4.0-forge", None).as_deref(),
+            Some("1.5.0-neoforge")
+        );
+
+        // 补传的是中间发布的 forge 构建：报最新的发布。
+        let list = vec![
+            build("1.5.0-forge", "2026-04-01T00:00:00Z", Forge),
+            build("1.6.0-neoforge", "2026-03-01T00:00:00Z", NeoForge),
+            build("1.5.0-neoforge", "2026-02-01T00:00:00Z", NeoForge),
+            build("1.4.0-neoforge", "2026-01-01T00:00:00Z", NeoForge),
+        ];
+        assert_eq!(
+            picked_on_neoforge_1_20_1(&list, "1.4.0-neoforge", None).as_deref(),
+            Some("1.6.0-neoforge")
+        );
+
+        // 锁定到补传的 1.5.0 forge 构建：上限是 1.5.0 这个发布，更新的 1.6.0 不报。
+        let pin = UpdateHold::Pinned {
+            version_id: "1.5.0-forge".to_owned(),
+        };
+        assert_eq!(
+            picked_on_neoforge_1_20_1(&list, "1.4.0-neoforge", Some(&pin)).as_deref(),
+            Some("1.5.0-neoforge")
+        );
+    }
+
+    /// 版本号跨发布不变的工程：发布的时间那边认不出哪两份是同一发布、各按上传时间比，挑更新时也不能再按版本号把
+    /// 同号的新构建当成当前版本的另一份构建跳过，否则只传了被借那一家的新发布报不出来。
+    #[test]
+    fn pick_update_offers_a_same_numbered_build_when_the_number_names_no_release() {
+        use ModLoader::{Forge, NeoForge};
+        let build = |id: &str, number: &str, date: &str, loader: ModLoader| ModVersionInfo {
+            loaders: vec![loader],
+            version_number: number.to_owned(),
+            ..cf_version(id, date)
+        };
+
+        // 每个发布都叫 1.0，3 月的新发布只传了 forge 构建。
+        let list = vec![
+            build("forge-march", "1.0-forge", "2026-03-01T00:00:00Z", Forge),
+            build("forge-february", "1.0-forge", "2026-02-01T00:01:00Z", Forge),
+            build(
+                "neoforge-february",
+                "1.0-neoforge",
+                "2026-02-01T00:00:00Z",
+                NeoForge,
+            ),
+            build("forge-january", "1.0-forge", "2026-01-01T00:01:00Z", Forge),
+            build(
+                "neoforge-january",
+                "1.0-neoforge",
+                "2026-01-01T00:00:00Z",
+                NeoForge,
+            ),
+        ];
+        assert_eq!(
+            picked_on_neoforge_1_20_1(&list, "neoforge-february", None).as_deref(),
+            Some("forge-march")
+        );
+
+        // 版本号认得出发布、一对一配得上时，同一发布晚传的 forge 构建照旧不算更新。
+        let list = vec![
+            build("forge", "1.4.0-forge", "2026-01-02T00:00:00Z", Forge),
+            build(
+                "neoforge",
+                "1.4.0-neoforge",
+                "2026-01-01T00:00:00Z",
+                NeoForge,
+            ),
+        ];
+        assert_eq!(picked_on_neoforge_1_20_1(&list, "neoforge", None), None);
     }
 
     /// 忽略更新的 Mod 不出现在结果里，任何查询都不带它；实例里只剩它时一个请求都不发。

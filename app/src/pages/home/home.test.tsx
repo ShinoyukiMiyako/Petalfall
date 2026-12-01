@@ -3,21 +3,25 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
+import { LAUNCH_COPY } from "../../copy/flows";
 import type { InstanceDto } from "../../ipc/instances";
 import { IpcError } from "../../ipc/errors";
 import { GAME_EXIT_EVENT } from "../../ipc/launch";
 import { CORE_EVENT } from "../../ipc/tasks";
 import { APP_NAME } from "../../lib/app-info";
+import { TOOLTIP_TIMING } from "../../lib/motion";
 import type { KnownServerDto, NewsItemDto, PinnedServerDto, PlayDayDto, ServerStatusDto } from "../../state/queries/home";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, useShell, type NavApi, type ShellApi } from "../../shell/shell";
-import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
+import { AppearanceProvider, DEFAULT_APPEARANCE, useAppearance, type AppearanceApi } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { DEFAULT_UI_SHAPE, UI_SHAPE_WRITE_DELAY_MS, UiShapeProvider, type UiShape } from "../../state/ui-shape";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../test/fake-bridge";
 import { accountDto, bootOverrides, callsOf, configDto, deferred, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import { heatLevel } from "../../ui/CalendarHeatmap";
 import { RemoteImageProvider } from "../../ui/remote-image";
+import { barValue } from "./activity";
 import s from "./home.module.css";
 import HomePage from "./index";
 import { world } from "./test-data";
@@ -35,6 +39,7 @@ let view: Rendered | undefined;
 let nav: NavApi;
 let shell: ShellApi;
 let launcher: LauncherApi;
+let appearance: AppearanceApi;
 let instances: InstanceDto[];
 let pinned: PinnedServerDto[];
 let writeText: ReturnType<typeof vi.fn>;
@@ -45,6 +50,7 @@ function Probe() {
   nav = useNav();
   shell = useShell();
   launcher = useLauncher();
+  appearance = useAppearance();
   return null;
 }
 
@@ -53,9 +59,9 @@ const flush = () =>
     await settle();
   });
 
-async function mount() {
+async function mount(initialAppearance: typeof DEFAULT_APPEARANCE = DEFAULT_APPEARANCE) {
   view = render(
-    <AppearanceProvider initial={DEFAULT_APPEARANCE}>
+    <AppearanceProvider initial={initialAppearance}>
       <UiShapeProvider initial={shape}>
         <LauncherProvider>
           <ShellProvider>
@@ -209,10 +215,30 @@ const statLabel = (prefix: string) => {
   if (el === undefined) throw new Error(`找不到数据块 ${prefix}`);
   return el.getAttribute("aria-label");
 };
-const bar = (datePrefix: string) => {
-  const el = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="近 7 天每日游玩时长"] button')].find((b) => b.getAttribute("aria-label")?.startsWith(datePrefix));
-  if (el === undefined) throw new Error(`找不到 ${datePrefix} 的柱子`);
+/** 近 7 天花期的七个日位，按页面上的先后。 */
+const weekDays = () => [...document.querySelectorAll<HTMLButtonElement>('[aria-label="近 7 天每日游玩时长"] button')];
+const weekDay = (datePrefix: string) => {
+  const el = weekDays().find((b) => b.getAttribute("aria-label")?.startsWith(datePrefix));
+  if (el === undefined) throw new Error(`找不到 ${datePrefix} 的日位`);
   return el;
+};
+/** 日位图形区里画的是什么：花期图形的档位（数字），或没玩那天的圆点（0）。两样都在、都不在都算错。 */
+const bloomLevel = (day: HTMLElement): number => {
+  const slot = day.querySelector<HTMLElement>(`.${s.weekSlot}`);
+  if (slot === null) throw new Error("日位里没有图形区");
+  const dot = slot.querySelector(`.${s.weekDot}`);
+  const art = slot.querySelector("[data-level]");
+  if ((dot === null) === (art === null)) throw new Error(`图形区里圆点与花应当二选一：${slot.innerHTML}`);
+  return dot !== null ? 0 : Number(art?.getAttribute("data-level"));
+};
+/** 日位图形区上方那一行写的时长；没写时为空串。空着的一行必须带透明占位标记，写了字的不能带。 */
+const dayValue = (day: HTMLElement): string => {
+  const el = day.querySelector<HTMLElement>(`.${s.weekValue}`);
+  if (el === null) throw new Error("日位里没有时长一行");
+  const value = el.textContent;
+  if (value === null) throw new Error("时长一行没有文字内容");
+  if ((value === "") !== el.hasAttribute("data-empty")) throw new Error(`时长一行的文字与占位标记对不上：「${value}」`);
+  return value;
 };
 
 describe("主页：问候与继续游玩", () => {
@@ -624,6 +650,33 @@ describe("主页：最近游玩", () => {
     expect(leaving).toHaveLength(1);
     expect(leaving[0].querySelector("button")).not.toBeNull();
   });
+
+  it("最近卡上的实例补全修不好：角上的修复按钮带原因禁用，提示第二行是后端给的原因，点了不发补全", async () => {
+    const reason = "缺少版本 JSON，也没有记下当初装的是什么";
+    instances = instances.map((i) => (i.id === "创造" ? { ...i, status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: reason, unrepairable_kind: "no_record", mc_version: null, world_count: null, mod_count: null } : i));
+    await mount();
+    const card = buttonByLabel("打开「创造」").closest<HTMLElement>("[data-clip]");
+    if (card === null) throw new Error("找不到「创造」的最近卡");
+    const fix = card.querySelector<HTMLButtonElement>(`button[aria-label="${LAUNCH_COPY.repairAndLaunch}"]`);
+    if (fix === null) throw new Error("最近卡角上没有修复按钮");
+    expect(fix.getAttribute("aria-disabled")).toBe("true");
+    act(() => {
+      fix.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const tipId = fix.getAttribute("aria-describedby");
+    if (tipId === null) throw new Error("悬停后没有关联提示气泡");
+    expect(document.getElementById(tipId)?.lastElementChild?.textContent).toBe(reason);
+    const errorsBefore = launcher.state.toasts.filter((t) => t.tone === "error");
+    click(fix);
+    await flush();
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+    expect(launcher.state.tasks).toEqual([]);
+    // 点击漏到状态容器的话，启动拦截同样不排补全，却会报一条错：没有新的错误通知才说明点击在入口就被拦下了
+    expect(launcher.state.toasts.filter((t) => t.tone === "error")).toEqual(errorsBefore);
+  });
 });
 
 describe("主页：游玩日历与洞察", () => {
@@ -669,16 +722,108 @@ describe("主页：游玩日历与洞察", () => {
     expect(document.querySelector("h2")?.textContent).toBe("生存");
   });
 
-  it("点柱子在日历里选中那天：实例已删除与没玩的日子各有说明", async () => {
+  it("点近 7 天里的一天在日历里选中那天：选中标记跟着走，实例已删除与没玩的日子各有说明", async () => {
     await mount();
-    click(bar("10月28日"));
-    expect(bar("10月28日").getAttribute("aria-pressed")).toBe("true");
+    const picked = () => weekDays().flatMap((b) => (b.hasAttribute("data-picked") ? [b.getAttribute("aria-label")] : []));
+    // 打开主页时选中的是今天
+    expect(picked()).toEqual(["10月30日 周五，游玩 1 小时 35 分钟，今天"]);
+    click(weekDay("10月28日"));
+    expect(picked()).toEqual(["10月28日 周三，游玩 30 分钟"]);
+    expect(weekDays().map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "false", "false", "false", "true", "false", "false"]);
     expect(text()).toContain("10月28日 · 周三");
     expect(text()).toContain("30 分钟");
     expect(text()).toContain("当天玩的实例已被删除");
-    click(bar("10月27日"));
+    click(weekDay("10月27日"));
+    expect(picked()).toEqual(["10月27日 周二，没有游玩"]);
     expect(text()).toContain("这天没有游玩");
     expect(text()).toContain("休息也是游戏的一部分。");
+  });
+
+  it("近 7 天花期：今天是月初时点上个月的那天，日历选中它并翻到上个月", async () => {
+    vi.setSystemTime(new Date(2026, 10, 2, 15, 0, 0));
+    await mount();
+    expect(weekDays().map((b) => b.getAttribute("aria-label")?.split(" ")[0])).toEqual(["10月27日", "10月28日", "10月29日", "10月30日", "10月31日", "11月1日", "11月2日"]);
+    expect(text()).toContain("11月2日 · 周一");
+    click(weekDay("10月28日"));
+    expect(text()).toContain("2026年10月 · 5 天 · 共 5 小时");
+    expect(text()).toContain("10月28日 · 周三");
+    expect(weekDay("10月28日").hasAttribute("data-picked")).toBe(true);
+  });
+
+  it("近 7 天花期：七个日位从左到右排到今天，档位按当天分钟数取、各档边界与日历一致，没玩的日子是圆点、不写时长", async () => {
+    // 10-24 在第一条记录之前（无记录），其余六天依次压在各档的上下边界上
+    const days = [
+      day("2026-10-25", [["生存", 1]]),
+      day("2026-10-26", [["生存", 59]]),
+      day("2026-10-27", [["生存", 60]]),
+      day("2026-10-28", [["生存", 119]]),
+      day("2026-10-29", [["生存", 120]]),
+      day("2026-10-30", [["生存", 200]]),
+    ];
+    ipc.overrides.set("play_stats", (args: IpcArgs) => {
+      const range = args.range as { from: string; to: string };
+      return { from: range.from, to: range.to, days, total_minutes: 559, instances: [] };
+    });
+    await mount();
+    const week = weekDays();
+    expect(week.map((b) => b.getAttribute("aria-label"))).toEqual([
+      "10月24日 周六，无记录",
+      "10月25日 周日，游玩 1 分钟",
+      "10月26日 周一，游玩 59 分钟",
+      "10月27日 周二，游玩 1 小时",
+      "10月28日 周三，游玩 1 小时 59 分钟",
+      "10月29日 周四，游玩 2 小时",
+      "10月30日 周五，游玩 3 小时 20 分钟，今天",
+    ]);
+    expect(week.map(bloomLevel)).toEqual([0, 1, 1, 2, 2, 3, 4]);
+    // 图形区上方是当天时长的短写：不足 1 小时写分钟，满 1 小时写一位小数的小时、整点不写 .0（119 分钟进位成 2h）；无记录那天空着
+    expect(week.map(dayValue)).toEqual(["", "1m", "59m", "1h", "2h", "2h", "3.3h"]);
+    for (const b of week) expect([...b.children].map((el) => el.className)).toEqual([s.weekValue, s.weekSlot, s.weekLabel]);
+    // 只有今天带今天标记，星期写「今」；其余写星期
+    expect(week.map((b) => b.hasAttribute("data-today"))).toEqual([false, false, false, false, false, false, true]);
+    expect(week.map((b) => b.querySelector(`.${s.weekLabel}`)?.textContent)).toEqual(["六", "日", "一", "二", "三", "四", "今"]);
+  });
+
+  it("夜樱下日历格、图例与近 7 天的花期图形都按夜樱画，切回日樱一起换回来", async () => {
+    ipc.overrides.set("set_appearance", (args: IpcArgs) => ({ mode: "night", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", ...(args.patch as object) }));
+    await mount({ ...DEFAULT_APPEARANCE, mode: "night" });
+    // 带 data-level 又带 data-mode 的只有花期图形：日历里玩过的 5 天、图例 4 枚、近 7 天里玩过的 4 天
+    const modes = () => [...document.querySelectorAll<HTMLElement>("[data-level][data-mode]")].map((el) => el.dataset.mode);
+    expect(modes()).toEqual(Array(13).fill("night"));
+    expect(weekDays().map(bloomLevel)).toEqual([0, 0, 3, 0, 1, 1, 2]);
+
+    await act(async () => {
+      await appearance.setAppearance({ mode: "day" });
+    });
+    expect(appearance.resolvedMode).toBe("day");
+    expect(modes()).toEqual(Array(13).fill("day"));
+  });
+
+  it("近 7 天花期：随机的时长下每个日位的档位都与日历的分档一致", async () => {
+    const dates = ["2026-10-24", "2026-10-25", "2026-10-26", "2026-10-27", "2026-10-28", "2026-10-29", "2026-10-30"];
+    // 约四分之一的日子没玩；玩了的在 1 到 400 分钟之间，四档都落得到
+    const minutes = dates.map(() => (Math.random() < 0.25 ? 0 : 1 + Math.floor(Math.random() * 400)));
+    const days = dates.flatMap((date, i) => (minutes[i] === 0 ? [] : [day(date, [["生存", minutes[i]]])]));
+    ipc.overrides.set("play_stats", (args: IpcArgs) => {
+      const range = args.range as { from: string; to: string };
+      return { from: range.from, to: range.to, days, total_minutes: minutes.reduce((t, m) => t + m, 0), instances: [] };
+    });
+    await mount();
+    expect(weekDays().map(bloomLevel), `分钟数 ${minutes.join(", ")}`).toEqual(minutes.map(heatLevel));
+    expect(weekDays().map(dayValue), `分钟数 ${minutes.join(", ")}`).toEqual(minutes.map((m) => (m === 0 ? "" : barValue(m))));
+  });
+
+  it("悬停近 7 天里的一天：提示写出日期与时长", async () => {
+    await mount();
+    act(() => {
+      weekDay("10月28日").dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(TOOLTIP_TIMING.delay);
+    });
+    const tip = document.querySelector("[role='tooltip']");
+    if (tip === null) throw new Error("悬停后没有出现提示");
+    expect(tip.textContent).toBe("10月28日 周三，游玩 30 分钟");
   });
 
   it("停在主页时重扫因数据格式被拒：常玩加载器、累计时长与当日实例换成读不到，淡出中的旧层留着最后一次的值，不按清空的列表重算", async () => {
