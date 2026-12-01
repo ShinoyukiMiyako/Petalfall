@@ -25,7 +25,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::MissedTickBehavior;
 
-use crate::watchdog::LinkMeter;
+use crate::watchdog::{Carrier, LinkMeter, Occupancy};
 
 /// 面向前端进度条的进度快照。字段语义见模块文档。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -178,9 +178,9 @@ pub(crate) struct FileProgress {
     /// 该文件在网络上读到的原始字节：只增不减，不随 reset 退回，有没有观察者都计。
     /// 吞吐看门狗读它算速度；有效字节会随换终点、重试退回，拿它算速度会算出负数。
     wire: Arc<AtomicU64>,
-    /// 该文件正在读响应体的连接数。
-    streams: Arc<AtomicU64>,
-    /// 整条下载链路的计量，该文件读到的字节与开的连接都计入。
+    /// 该文件在链路计量里的编号，克隆出的分片共用：同一个文件的几路算一家。
+    id: u64,
+    /// 整条下载链路的计量，该文件读到的字节与占的连接都计入。
     link: Arc<LinkMeter>,
 }
 
@@ -191,7 +191,7 @@ impl FileProgress {
             reporter: reporter.cloned(),
             credited: Arc::new(AtomicU64::new(0)),
             wire: Arc::new(AtomicU64::new(0)),
-            streams: Arc::new(AtomicU64::new(0)),
+            id: link.enroll(),
             link,
         }
     }
@@ -212,24 +212,19 @@ impl FileProgress {
         self.link.wire_bytes()
     }
 
-    /// 该文件此刻正在读响应体的连接数。
-    pub(crate) fn open_streams(&self) -> u64 {
-        self.streams.load(Ordering::Relaxed)
+    /// 该文件此刻在链路上占着的连接，与整条链路的连接数。
+    pub(crate) fn occupancy(&self) -> Occupancy {
+        self.link.occupancy(self.id)
     }
 
-    /// 整条链路此刻正在读响应体的连接数。
-    pub(crate) fn link_streams(&self) -> u64 {
-        self.link.streams()
-    }
-
-    /// 开始读一条响应体；返回的守卫释放即下线。走守卫是因为读响应体的路径上有好几处提前返回，
-    /// 漏减一次，这条链路此后每个传输的份额都会偏低。
-    pub(crate) fn open_stream(&self) -> OpenStream {
-        self.streams.fetch_add(1, Ordering::Relaxed);
-        self.link.stream_opened();
+    /// 开始在 `carrier` 上读一条响应体；返回的守卫释放即下线。走守卫是因为读响应体的路径上有好几处
+    /// 提前返回，漏减一次，这条链路此后每个传输的份额都会偏低。
+    pub(crate) fn open_stream(&self, carrier: Carrier) -> OpenStream {
+        self.link.stream_opened(self.id, &carrier);
         OpenStream {
-            streams: self.streams.clone(),
             link: self.link.clone(),
+            file: self.id,
+            carrier,
         }
     }
 
@@ -270,16 +265,16 @@ impl FileProgress {
     }
 }
 
-/// 一条正在读响应体的连接，释放即下线。
+/// 一条正在读的响应体，释放即下线。
 pub(crate) struct OpenStream {
-    streams: Arc<AtomicU64>,
     link: Arc<LinkMeter>,
+    file: u64,
+    carrier: Carrier,
 }
 
 impl Drop for OpenStream {
     fn drop(&mut self) {
-        self.streams.fetch_sub(1, Ordering::Relaxed);
-        self.link.stream_closed();
+        self.link.stream_closed(self.file, &self.carrier);
     }
 }
 
@@ -445,20 +440,47 @@ mod tests {
         assert_eq!(first.link_bytes(), 1024);
         assert_eq!(first.wire_bytes(), 1000);
 
-        let one = first.open_stream();
-        let two = first.clone().open_stream();
-        let three = second.open_stream();
-        assert_eq!(first.open_streams(), 2, "克隆出的分片算同一个文件的连接");
-        assert_eq!(second.open_streams(), 1);
-        assert_eq!(first.link_streams(), 3);
+        let one = first.open_stream(Carrier::Dedicated);
+        let two = first.clone().open_stream(Carrier::Dedicated);
+        let three = second.open_stream(Carrier::Dedicated);
+        assert_eq!(
+            first.occupancy(),
+            Occupancy {
+                streams: 2,
+                own: 2,
+                link: 3
+            },
+            "克隆出的分片算同一个文件的连接"
+        );
+        assert_eq!(
+            second.occupancy(),
+            Occupancy {
+                streams: 1,
+                own: 1,
+                link: 3
+            }
+        );
 
         drop(one);
         drop(three);
-        assert_eq!(first.open_streams(), 1);
-        assert_eq!(second.open_streams(), 0);
-        assert_eq!(second.link_streams(), 1);
+        assert_eq!(
+            first.occupancy(),
+            Occupancy {
+                streams: 1,
+                own: 1,
+                link: 1
+            }
+        );
+        assert_eq!(
+            second.occupancy(),
+            Occupancy {
+                streams: 0,
+                own: 0,
+                link: 1
+            }
+        );
         drop(two);
-        assert_eq!(link.streams(), 0);
+        assert_eq!(first.occupancy().link, 0);
     }
 
     #[test]

@@ -48,7 +48,7 @@ use crate::health::SourceHealth;
 use crate::progress::{FileProgress, ProgressReporter};
 use crate::source::SourcePlan;
 use crate::task::DownloadTask;
-use crate::watchdog::{Armed, Slow, WatchdogConfig};
+use crate::watchdog::{Armed, Carrier, Lane, Slow, WatchdogConfig};
 
 /// 下载引擎的运行参数。
 #[derive(Clone, Default)]
@@ -481,7 +481,17 @@ impl Downloader {
                         status: status.as_u16(),
                     });
                 }
-                match stream_to_file(resp, &temp, job.file, net, landing.hasher(), durable).await {
+                match stream_to_file(
+                    resp,
+                    route.lane(),
+                    &temp,
+                    job.file,
+                    net,
+                    landing.hasher(),
+                    durable,
+                )
+                .await
+                {
                     Ok(len) => Ok(len),
                     Err(err) => {
                         // 单流不做续传，失败即清掉半截临时文件，下次从头再来。
@@ -647,8 +657,16 @@ impl Downloader {
             let resp0 = ranged_get(&route, url, first.start, first.end, cancel).await?;
             if resp0.status() == reqwest::StatusCode::OK {
                 // 服务器忽略了 Range、返回整体 200：此响应即完整文件，直接落到合并临时文件。
-                return match stream_to_file(resp0, &temp, file, cancel, landing.hasher(), durable)
-                    .await
+                return match stream_to_file(
+                    resp0,
+                    route.lane(),
+                    &temp,
+                    file,
+                    cancel,
+                    landing.hasher(),
+                    durable,
+                )
+                .await
                 {
                     Ok(len) => Ok(Fetched::Whole(len)),
                     Err(err) => {
@@ -661,7 +679,8 @@ impl Downloader {
             // 206：写首片。首片每次尝试都重下（一个块尺寸，代价可忽略），确保 Range 支持性判定可靠。
             // 分片不算摘要：合并时按序读回来一次性算，乱序到达的分片没法边写边算。
             let part0 = part_path(&task.dest, first.index);
-            let written0 = stream_to_file(resp0, &part0, file, cancel, None, durable).await?;
+            let written0 =
+                stream_to_file(resp0, route.lane(), &part0, file, cancel, None, durable).await?;
             if written0 != first.byte_len() {
                 let _ = tokio::fs::remove_file(&part0).await;
                 return Err(Error::IncompleteBody {
@@ -884,14 +903,20 @@ impl Downloader {
     /// 这个任务的下一个请求怎么发。每调一次轮到下一个客户端，见 [`Downloader::with_lanes`]。
     fn route_for(&self, task: &DownloadTask) -> Result<Route> {
         match &task.credential {
-            None => Ok(Route::Auto(
-                self.clients[self.lane(self.clients.len())].clone(),
-            )),
+            None => {
+                let lane = self.lane(self.clients.len());
+                Ok(Route::Auto {
+                    client: self.clients[lane].clone(),
+                    lane,
+                })
+            }
             Some(credential) => {
                 let clients = self.manual_lanes()?;
+                let lane = self.lane(clients.len());
                 Ok(Route::Credentialed {
-                    client: clients[self.lane(clients.len())].clone(),
+                    client: clients[lane].clone(),
                     credential: credential.clone(),
+                    lane,
                 })
             }
         }
@@ -1055,16 +1080,34 @@ const MAX_REDIRECTS: usize = 10;
 /// 一个任务的请求怎么发。克隆只是增加引用计数，分片任务各持一份。
 #[derive(Clone)]
 enum Route {
-    /// 共享客户端，跳转由 reqwest 自动跟随。
-    Auto(reqwest::Client),
+    /// 共享客户端，跳转由 reqwest 自动跟随。`lane` 是它在组内的序号。
+    Auto {
+        client: reqwest::Client,
+        lane: usize,
+    },
     /// 不自动跳转的客户端加凭据：跳转由引擎逐跳跟随，见 [`follow_redirects`]。
     Credentialed {
         client: reqwest::Client,
         credential: DownloadCredential,
+        lane: usize,
     },
 }
 
 impl Route {
+    /// 发请求的是哪个客户端：每个客户端各有连接池，看门狗靠它认出 HTTP/2 下共用的连接。
+    fn lane(&self) -> Lane {
+        match self {
+            Route::Auto { lane, .. } => Lane {
+                credentialed: false,
+                index: *lane,
+            },
+            Route::Credentialed { lane, .. } => Lane {
+                credentialed: true,
+                index: *lane,
+            },
+        }
+    }
+
     /// 发一次 GET，返回跳转链末端的响应；状态码交给调用方判定。`range` 每一跳都带同一个值。
     async fn get(
         &self,
@@ -1073,7 +1116,7 @@ impl Route {
         cancel: Option<&CancellationToken>,
     ) -> Result<reqwest::Response> {
         match self {
-            Route::Auto(client) => {
+            Route::Auto { client, .. } => {
                 let mut request = client.get(url);
                 if let Some(range) = range {
                     request = request.header(reqwest::header::RANGE, range);
@@ -1085,9 +1128,9 @@ impl Route {
                         source,
                     })
             }
-            Route::Credentialed { client, credential } => {
-                follow_redirects(client, credential, url, range, cancel).await
-            }
+            Route::Credentialed {
+                client, credential, ..
+            } => follow_redirects(client, credential, url, range, cancel).await,
         }
     }
 }
@@ -1326,7 +1369,7 @@ async fn download_one_chunk(
             url: url.to_owned(),
         });
     }
-    let written = stream_to_file(resp, part, file, cancel, None, durable).await?;
+    let written = stream_to_file(resp, route.lane(), part, file, cancel, None, durable).await?;
     if written != chunk.byte_len() {
         let _ = tokio::fs::remove_file(part).await;
         return Err(Error::IncompleteBody {
@@ -1343,12 +1386,13 @@ async fn download_one_chunk(
 const WRITE_BUFFER: usize = 128 * 1024;
 
 /// 流式把响应体写入文件（覆盖），逐段累加进度；`hasher` 提供时同时喂给摘要，`durable` 时写完 fsync。
-/// 返回写入字节数。
+/// 返回写入字节数。`lane` 是发出这个请求的客户端。
 ///
 /// 取消只在读下一段响应体时观察；返回任何错误前都先等在途的写完成，半截文件交给调用方清理时
 /// 不会与那次写赛跑。
 async fn stream_to_file(
     mut resp: reqwest::Response,
+    lane: Lane,
     path: &Path,
     progress: &FileProgress,
     cancel: Option<&CancellationToken>,
@@ -1356,6 +1400,7 @@ async fn stream_to_file(
     durable: bool,
 ) -> Result<u64> {
     let url = resp.url().as_str().to_owned();
+    let carrier = Carrier::of(&resp, lane);
     let file = tokio::fs::File::create(path)
         .await
         .map_err(|source| io_error(path, source))?;
@@ -1363,7 +1408,7 @@ async fn stream_to_file(
     let mut written = 0u64;
     let pumped: Result<()> = async {
         // 落盘时的 fsync 不占带宽，这条连接只算到响应体读完。
-        let _reading = progress.open_stream();
+        let _reading = progress.open_stream(carrier);
         loop {
             match until_cancelled(cancel, resp.chunk()).await? {
                 Ok(Some(bytes)) => {
