@@ -1038,6 +1038,8 @@ pub enum MoveFollowUpDto {
     PlayRecords { reason: String },
     /// 存档备份没挪过去，留在原游戏目录。
     WorldBackups { reason: String },
+    /// 目标游戏目录的依赖版本记录里没能去掉它，那边的实例库可能不列它，下次启动再去。
+    BaseRecord { reason: String },
     /// 原游戏目录里的旧文件没删干净，下次启动再清。
     Cleanup { path: String, reason: String },
     /// 实例已经移好，配置没存上：原目录的侧栏固定与当前选中还在，目标也还没记进游戏目录列表，下次启动补上。
@@ -1486,6 +1488,7 @@ fn move_follow_up_dto(follow_up: MoveFollowUp) -> MoveFollowUpDto {
     match follow_up {
         MoveFollowUp::PlayRecords(reason) => MoveFollowUpDto::PlayRecords { reason },
         MoveFollowUp::WorldBackups(reason) => MoveFollowUpDto::WorldBackups { reason },
+        MoveFollowUp::BaseRecord(reason) => MoveFollowUpDto::BaseRecord { reason },
         MoveFollowUp::Cleanup { path, reason } => MoveFollowUpDto::Cleanup {
             path: path.display().to_string(),
             reason,
@@ -9523,6 +9526,7 @@ mod tests {
         let follow_ups: Vec<MoveFollowUpDto> = [
             MoveFollowUp::PlayRecords("游玩记录读不出来".into()),
             MoveFollowUp::WorldBackups("备份目录被占用".into()),
+            MoveFollowUp::BaseRecord("依赖版本记录写不进去".into()),
             MoveFollowUp::Cleanup {
                 path: PathBuf::from(r"C:\Games\.minecraft\.petalfall\moving\t1"),
                 reason: "拒绝访问".into(),
@@ -9536,6 +9540,7 @@ mod tests {
             json!([
                 { "kind": "play_records", "reason": "游玩记录读不出来" },
                 { "kind": "world_backups", "reason": "备份目录被占用" },
+                { "kind": "base_record", "reason": "依赖版本记录写不进去" },
                 {
                     "kind": "cleanup",
                     "path": r"C:\Games\.minecraft\.petalfall\moving\t1",

@@ -214,6 +214,9 @@ pub enum MoveFollowUp {
     /// 备份没全部挪过去：原备份按这次移动收在原游戏目录的 `.petalfall/moving/<token>/backups`（原因里带着路径），
     /// 没并过去之前不删。
     WorldBackups(String),
+    /// 目标游戏目录的依赖版本记录里没能去掉它：那边同名的陈旧记录会把没有实例痕迹的它当成依赖版本、不在实例库里
+    /// 列出。日志停在已提交，下次启动再去。
+    BaseRecord(String),
     /// 移动留下的旧文件没删干净（路径），下次启动时再清。
     Cleanup { path: PathBuf, reason: String },
 }
@@ -1073,9 +1076,10 @@ impl Petalfall {
                 Ok(()) => true,
                 Err(err) => {
                     // 目标那边陈旧的同名依赖版本记录会把移过去的实例藏起来；没去掉就停在已提交，下次启动再去。
+                    // 玩家切过去可能在实例库里找不到它，所以与记录、备份一样记跟进项告诉他；日志仍因阶段停在已提交而留着。
                     let error = error_with_causes(&err);
                     tracing::warn!(id = %journal.id, %error, "目标的依赖版本记录没去掉它，下次启动再去");
-                    unfinished.push(format!("目标的依赖版本记录里还记着它：{error}"));
+                    follow_ups.push(MoveFollowUp::BaseRecord(error));
                     false
                 }
             };
@@ -2183,6 +2187,9 @@ impl Petalfall {
                         }
                         MoveFollowUp::PlayRecords(reason) | MoveFollowUp::WorldBackups(reason) => {
                             reason.clone()
+                        }
+                        MoveFollowUp::BaseRecord(reason) => {
+                            format!("目标的依赖版本记录里还记着它：{reason}")
                         }
                     })
                     .chain(settlement.unfinished)
@@ -4535,6 +4542,86 @@ mod tests {
             base_record(&dirs.target),
             Some(json!({"versions": ["别人的", BASE]}))
         );
+    }
+
+    /// 目标的依赖版本记录改不了（记录文件的位置被一个同名目录占着）：实例、备份与游玩记录照常补完，跟进项里带着这
+    /// 一项、原因写明记录文件；日志停在已提交。确认之后再收尾仍改不了时，留着日志、原因里说是依赖版本记录；能改了
+    /// 就去掉陈旧的同名记录，收尾完成、删掉日志。
+    #[tokio::test]
+    async fn a_base_record_that_cannot_be_updated_is_reported_and_retried() {
+        let dirs = Dirs::new();
+        build_instance(&dirs).await;
+        let instance = snapshot(&dirs.instance_in(&dirs.source));
+        let backups = snapshot(&dirs.backups_in(&dirs.source));
+        let mut journal = dirs.journal(true);
+        journal.stage = MoveStage::Committed;
+        rename(&dirs.backups_in(&dirs.source), &journal.old_backups());
+        rename(
+            &dirs.instance_in(&dirs.source),
+            &dirs.instance_in(&dirs.target),
+        );
+        move_journal::write(&dirs.data, &journal).await.unwrap();
+        let record = at(&dirs.target, ".petalfall/base-versions.json");
+        std::fs::create_dir_all(&record).unwrap();
+
+        let recovered = dirs.petalfall().recover_instance_moves().await.unwrap();
+
+        let [MoveRecovery::Completed(outcome)] = &recovered[..] else {
+            panic!("{recovered:?}");
+        };
+        assert!(
+            matches!(&outcome.follow_ups[..], [MoveFollowUp::BaseRecord(reason)]
+                if reason.contains(&record.display().to_string())),
+            "{:?}",
+            outcome.follow_ups
+        );
+        assert_eq!(snapshot(&dirs.instance_in(&dirs.target)), instance);
+        assert_eq!(snapshot(&dirs.backups_in(&dirs.target)), backups);
+        assert_eq!(minutes(&dirs, &dirs.target).await, Some(60));
+        assert_eq!(minutes(&dirs, &dirs.source).await, None);
+        let left = move_journal::read(&dirs.data, &journal.token)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (left.stage, left.records_moved),
+            (MoveStage::Committed, true)
+        );
+
+        dirs.petalfall()
+            .confirm_instance_move(&journal.token)
+            .await
+            .unwrap();
+        let recovered = dirs.petalfall().recover_instance_moves().await.unwrap();
+        let [MoveRecovery::Deferred { id, reason }] = &recovered[..] else {
+            panic!("{recovered:?}");
+        };
+        assert_eq!(id, ID);
+        assert!(
+            reason.contains("目标的依赖版本记录里还记着它")
+                && reason.contains(&record.display().to_string()),
+            "{reason}"
+        );
+        assert_eq!(journals(&dirs), [journal_file(&journal.token)]);
+
+        std::fs::remove_dir(&record).unwrap();
+        record_base_versions_in(&dirs.target, &[ID.to_owned(), "别人的".to_owned()])
+            .await
+            .unwrap();
+        let recovered = dirs.petalfall().recover_instance_moves().await.unwrap();
+        assert_eq!(
+            recovered,
+            [MoveRecovery::Settled {
+                id: ID.to_owned(),
+                source_game_dir: dirs.source.clone(),
+                target_game_dir: dirs.target.clone(),
+            }]
+        );
+        assert_eq!(
+            base_record(&dirs.target),
+            Some(json!({"versions": ["别人的"]}))
+        );
+        assert!(journals(&dirs).is_empty(), "{:?}", journals(&dirs));
     }
 
     /// 执行完日志留着、挡住同一个实例再移，等调用方确认；没确认就退出的，启动收尾再交出 Completed；确认后日志删掉，
