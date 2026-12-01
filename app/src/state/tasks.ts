@@ -620,7 +620,7 @@ export const REPEATS_ON_RETRY_CODES: ReadonlySet<string> = new Set([
 /**
  * 原样重试必然同样失败时重试被挡住的原因，不挡为 null。任务行的重试按钮、单条重试、「全部重试」与断网恢复的计数、
  * 发现页安装面板与实例页失败说明里的重试按钮经 retryBlockedReason 按它；失败通知据此不给重试，实例页的失败说明据此
- * 不说可以重试。只看错误记录：失败通知手里只有它。
+ * 不说可以重试，发现页的整合包安装面板据此不给重试、把表单放开让玩家改了再装。只看错误记录：失败通知手里只有它。
  */
 export function retryRepeatsReason(task: Pick<Task, "error">): string | null {
   return task.error !== null && REPEATS_ON_RETRY_CODES.has(task.error.code) ? RETRY_REPEATS_REASON : null;
