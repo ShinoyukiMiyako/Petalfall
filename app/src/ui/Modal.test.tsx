@@ -11,7 +11,7 @@ import { keydown, press, render, SETTLE_FRAMES, startFrameClock, stepFrames, stu
 import { Button } from "./Button";
 import { ConfirmDialog } from "./ConfirmDialog";
 import confirmStyles from "./ConfirmDialog.module.css";
-import { Modal } from "./Modal";
+import { isModalExiting, Modal } from "./Modal";
 import { SearchInput } from "./SearchInput";
 import { TextInput } from "./TextInput";
 
@@ -1106,6 +1106,40 @@ describe("退场中的弹窗", () => {
 
     act(() => handles.hide?.());
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it("isModalExiting：开着时为假；关上那一刻起为真，退场播完复为假；随父级退场的同样算", async () => {
+    const handles: { setOpen?: (open: boolean) => void; hide?: () => void } = {};
+    function Flow() {
+      const [open, setOpen] = useState(true);
+      handles.setOpen = setOpen;
+      return (
+        <Modal open={open} onClose={() => setOpen(false)} title="详情">
+          正文
+        </Modal>
+      );
+    }
+    function Host() {
+      const [shown, setShown] = useState(true);
+      handles.hide = () => setShown(false);
+      return <AnimatePresence>{shown && <Flow key="flow" />}</AnimatePresence>;
+    }
+    mount(<Host />);
+    expect(dialogs()).toHaveLength(1);
+    expect(isModalExiting()).toBe(false);
+
+    act(() => handles.setOpen?.(false));
+    expect(isModalExiting()).toBe(true);
+    await waitForFrames(() => expect(dialogs()).toHaveLength(0));
+    expect(isModalExiting()).toBe(false);
+
+    act(() => handles.setOpen?.(true));
+    expect(dialogs()).toHaveLength(1);
+    expect(isModalExiting()).toBe(false);
+    act(() => handles.hide?.());
+    expect(isModalExiting()).toBe(true);
+    await waitForFrames(() => expect(dialogs()).toHaveLength(0));
+    expect(isModalExiting()).toBe(false);
   });
 });
 
