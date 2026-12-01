@@ -7,7 +7,7 @@
 
 import { motion } from "framer-motion";
 import { useState } from "react";
-import { BloomStage, bloomSize, type BloomLevel } from "../../art/illustrations/BloomStage";
+import { BloomStage, bloomSize, type BloomLevel, type BloomMode } from "../../art/illustrations/BloomStage";
 import { BOOT_SLICE_ERROR, LOADER_NAME } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatCount, formatPlaytime } from "../../domain/format";
@@ -15,6 +15,7 @@ import { InstanceAvatar } from "../../launch/InstanceAvatar";
 import type { LoadingView } from "../../lib/loading-gate";
 import { fade } from "../../lib/motion";
 import { useNav } from "../../shell/shell";
+import { useAppearance } from "../../state/appearance";
 import { describeError } from "../../state/errors";
 import { useLauncherSelector } from "../../state/launcher";
 import type { PlayDayDto } from "../../state/queries/home";
@@ -131,6 +132,7 @@ export interface CalendarCardProps {
 
 export function CalendarCard({ span, play, instances, today, month, onMonthChange, selected, onSelect }: CalendarCardProps) {
   const list = useLauncherSelector((s) => s.instances);
+  const { resolvedMode } = useAppearance();
   const ready = play.status === "ready" ? play.activity : null;
   const minMonth = ready === null ? month : ready.minMonth;
   const maxMonth = ready === null ? month : ready.maxMonth;
@@ -176,6 +178,7 @@ export function CalendarCard({ span, play, instances, today, month, onMonthChang
               onMonthChange={onMonthChange}
               minMonth={minMonth}
               maxMonth={maxMonth}
+              mode={resolvedMode}
             />
             <Inset className={s.dayDetail}>
               <span className={s.dayDate}>{dayLabel(selected)}</span>
@@ -452,6 +455,7 @@ interface WeekBloomProps {
  */
 function WeekBloom({ activity, today, selected, onPickDay }: WeekBloomProps) {
   const days = lastDays(today, WEEK_DAYS);
+  const { resolvedMode } = useAppearance();
   return (
     <div className={s.weekBloom} role="group" aria-label={HOME_COPY.weekBloomLabel} aria-busy={activity === null || undefined}>
       {days.map((date) => {
@@ -480,7 +484,7 @@ function WeekBloom({ activity, today, selected, onPickDay }: WeekBloomProps) {
               <span className={s.weekValue} data-empty={!played || undefined}>
                 {played ? barValue(minutes) : null}
               </span>
-              <DayBloom level={minutes === null ? null : heatLevel(minutes)} />
+              <DayBloom level={minutes === null ? null : heatLevel(minutes)} mode={resolvedMode} />
               <span className={s.weekLabel}>{isToday ? HOME_COPY.weekBloomToday : WEEKDAY_CHAR[weekdayIndex(date)]}</span>
             </button>
           </Tooltip>
@@ -494,7 +498,7 @@ function WeekBloom({ activity, today, selected, onPickDay }: WeekBloomProps) {
  * 一个日位的图形区：玩过的日子是对应档的花，没玩的日子与加载期间是一个中性的圆点。
  * 挂载之后才换上的花（数据到达、当天玩到了下一档）带入场；挂载时就在的跟着卡片一起出现，不另播。
  */
-function DayBloom({ level }: { level: HeatLevel | null }) {
+function DayBloom({ level, mode }: { level: HeatLevel | null; mode: BloomMode }) {
   const [mountedLevel] = useState(level);
   const [changed, setChanged] = useState(false);
   if (!changed && level !== mountedLevel) setChanged(true);
@@ -505,7 +509,7 @@ function DayBloom({ level }: { level: HeatLevel | null }) {
       ) : (
         // 换档时按 key 换一朵，新的一档重新播入场
         <span key={level} className={s.weekArt} data-late={changed || undefined}>
-          <BloomStage level={level} cell={WEEK_BLOOM_CELL} />
+          <BloomStage level={level} mode={mode} cell={WEEK_BLOOM_CELL} />
         </span>
       )}
     </span>

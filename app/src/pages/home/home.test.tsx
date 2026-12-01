@@ -13,7 +13,7 @@ import { TOOLTIP_TIMING } from "../../lib/motion";
 import type { KnownServerDto, NewsItemDto, PinnedServerDto, PlayDayDto, ServerStatusDto } from "../../state/queries/home";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, useShell, type NavApi, type ShellApi } from "../../shell/shell";
-import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
+import { AppearanceProvider, DEFAULT_APPEARANCE, useAppearance, type AppearanceApi } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { DEFAULT_UI_SHAPE, UI_SHAPE_WRITE_DELAY_MS, UiShapeProvider, type UiShape } from "../../state/ui-shape";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
@@ -39,6 +39,7 @@ let view: Rendered | undefined;
 let nav: NavApi;
 let shell: ShellApi;
 let launcher: LauncherApi;
+let appearance: AppearanceApi;
 let instances: InstanceDto[];
 let pinned: PinnedServerDto[];
 let writeText: ReturnType<typeof vi.fn>;
@@ -49,6 +50,7 @@ function Probe() {
   nav = useNav();
   shell = useShell();
   launcher = useLauncher();
+  appearance = useAppearance();
   return null;
 }
 
@@ -57,9 +59,9 @@ const flush = () =>
     await settle();
   });
 
-async function mount() {
+async function mount(initialAppearance: typeof DEFAULT_APPEARANCE = DEFAULT_APPEARANCE) {
   view = render(
-    <AppearanceProvider initial={DEFAULT_APPEARANCE}>
+    <AppearanceProvider initial={initialAppearance}>
       <UiShapeProvider initial={shape}>
         <LauncherProvider>
           <ShellProvider>
@@ -780,6 +782,21 @@ describe("主页：游玩日历与洞察", () => {
     // 只有今天带今天标记，星期写「今」；其余写星期
     expect(week.map((b) => b.hasAttribute("data-today"))).toEqual([false, false, false, false, false, false, true]);
     expect(week.map((b) => b.querySelector(`.${s.weekLabel}`)?.textContent)).toEqual(["六", "日", "一", "二", "三", "四", "今"]);
+  });
+
+  it("夜樱下日历格、图例与近 7 天的花期图形都按夜樱画，切回日樱一起换回来", async () => {
+    ipc.overrides.set("set_appearance", (args: IpcArgs) => ({ mode: "night", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", ...(args.patch as object) }));
+    await mount({ ...DEFAULT_APPEARANCE, mode: "night" });
+    // 带 data-level 又带 data-mode 的只有花期图形：日历里玩过的 5 天、图例 4 枚、近 7 天里玩过的 4 天
+    const modes = () => [...document.querySelectorAll<HTMLElement>("[data-level][data-mode]")].map((el) => el.dataset.mode);
+    expect(modes()).toEqual(Array(13).fill("night"));
+    expect(weekDays().map(bloomLevel)).toEqual([0, 0, 3, 0, 1, 1, 2]);
+
+    await act(async () => {
+      await appearance.setAppearance({ mode: "day" });
+    });
+    expect(appearance.resolvedMode).toBe("day");
+    expect(modes()).toEqual(Array(13).fill("day"));
   });
 
   it("近 7 天花期：随机的时长下每个日位的档位都与日历的分档一致", async () => {

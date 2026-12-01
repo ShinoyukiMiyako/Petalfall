@@ -7,7 +7,7 @@
 
 import { useAnimate, useReducedMotionConfig } from "framer-motion";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { BloomStage, bloomSize } from "../art/illustrations/BloomStage";
+import { BloomStage, bloomSize, type BloomMode } from "../art/illustrations/BloomStage";
 import { formatPlaytime } from "../domain/format";
 import { fade, springs, tabPanel, type PanelFrom } from "../lib/motion";
 import { cx } from "../lib/util";
@@ -143,10 +143,12 @@ export interface CalendarHeatmapProps {
   /** 可翻到的月份范围（含两端），YYYY-MM。 */
   minMonth: string;
   maxMonth: string;
+  /** 画出来的明暗，日格与图例里的花期图形按它取枝色；通用组件不读外观状态，由页面传入。 */
+  mode: BloomMode;
   className?: string;
 }
 
-export function CalendarHeatmap({ month, minutes, today, selected, onSelect, onMonthChange, minMonth, maxMonth, className }: CalendarHeatmapProps) {
+export function CalendarHeatmap({ month, minutes, today, selected, onSelect, onMonthChange, minMonth, maxMonth, mode, className }: CalendarHeatmapProps) {
   const { y, m } = parseMonth(month);
   parseMonth(minMonth);
   parseMonth(maxMonth);
@@ -282,6 +284,7 @@ export function CalendarHeatmap({ month, minutes, today, selected, onSelect, onM
                     isToday={date === today}
                     isSelected={date === selected}
                     tabbable={date === tabStop}
+                    mode={mode}
                     onPick={() => {
                       setFocusDate(date);
                       onSelect(date);
@@ -296,7 +299,7 @@ export function CalendarHeatmap({ month, minutes, today, selected, onSelect, onM
       <div className={styles.legend}>
         <span>少</span>
         {([1, 2, 3, 4] as const).map((level) => (
-          <BloomStage key={level} level={level} cell={BLOOM_CELL} />
+          <BloomStage key={level} level={level} mode={mode} cell={BLOOM_CELL} />
         ))}
         <span>多</span>
       </div>
@@ -310,10 +313,11 @@ interface DayCellProps {
   isToday: boolean;
   isSelected: boolean;
   tabbable: boolean;
+  mode: BloomMode;
   onPick: () => void;
 }
 
-function DayCell({ date, minutes, isToday, isSelected, tabbable, onPick }: DayCellProps) {
+function DayCell({ date, minutes, isToday, isSelected, tabbable, mode, onPick }: DayCellProps) {
   const recorded = minutes !== undefined;
   const level = recorded ? heatLevel(minutes) : null;
   return (
@@ -336,7 +340,7 @@ function DayCell({ date, minutes, isToday, isSelected, tabbable, onPick }: DayCe
         {parseDate(date).d}
         {level !== null && level !== 0 && (
           <span className={styles.bloom} style={BLOOM_SLOT}>
-            <BloomStage level={level} cell={BLOOM_CELL} />
+            <BloomStage level={level} mode={mode} cell={BLOOM_CELL} />
           </span>
         )}
       </button>

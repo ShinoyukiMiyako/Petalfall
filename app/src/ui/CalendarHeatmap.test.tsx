@@ -6,16 +6,18 @@ import { MotionConfig } from "framer-motion";
 import { act, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import data from "../art/blossom-branch.json";
-import { stubCanvas } from "../art/illustrations/test-canvas";
+import type { BloomMode } from "../art/illustrations/BloomStage";
+import { stubCanvas, type CanvasStub } from "../art/illustrations/test-canvas";
 import { keydown, render, stubMatchMedia, waitForFrames, type Rendered } from "../test/dom";
 import { addDays, addMonths, CALENDAR_WEEKS, CalendarHeatmap, calendarDayLabel, daysInMonth, heatLevel, shiftMonthKeepDay, weekdayIndex } from "./CalendarHeatmap";
 import styles from "./CalendarHeatmap.module.css";
 
 let view: Rendered | undefined;
+let canvases: CanvasStub;
 // 花期图形画在 canvas 上、按设备像素比取格：jsdom 两样都没有
 beforeEach(() => {
   stubMatchMedia(false);
-  stubCanvas();
+  canvases = stubCanvas();
 });
 afterEach(() => {
   view?.unmount();
@@ -92,7 +94,7 @@ const DATA = new Map<string, number>([
   ["2026-11-02", 10],
 ]);
 
-function Harness({ onSelect, onMonthChange, max = "2026-11" }: { onSelect?: (d: string) => void; onMonthChange?: (m: string) => void; max?: string }) {
+function Harness({ onSelect, onMonthChange, max = "2026-11", mode = "day" }: { onSelect?: (d: string) => void; onMonthChange?: (m: string) => void; max?: string; mode?: BloomMode }) {
   const [month, setMonth] = useState("2026-10");
   const [selected, setSelected] = useState<string | null>("2026-10-30");
   return (
@@ -111,6 +113,7 @@ function Harness({ onSelect, onMonthChange, max = "2026-11" }: { onSelect?: (d: 
       }}
       minMonth="2026-09"
       maxMonth={max}
+      mode={mode}
     />
   );
 }
@@ -141,7 +144,7 @@ describe("CalendarHeatmap", () => {
   });
 
   it("只占 4 周的二月也画满 6 周：翻月时日历高度不变", () => {
-    const base = { minutes: new Map<string, number>(), today: "2021-02-10", selected: null, onSelect: () => undefined, onMonthChange: () => undefined };
+    const base = { minutes: new Map<string, number>(), today: "2021-02-10", selected: null, onSelect: () => undefined, onMonthChange: () => undefined, mode: "day" as const };
     view = render(<CalendarHeatmap {...base} month="2021-02" minMonth="2021-01" maxMonth="2021-03" />);
     const grid = document.querySelector('[role="grid"]') as HTMLElement;
     expect(grid.querySelectorAll('[role="row"]')).toHaveLength(1 + CALENDAR_WEEKS);
@@ -162,7 +165,7 @@ describe("CalendarHeatmap", () => {
   });
 
   it("翻月时日格从所去月份的那一侧滑进来：往后翻从右侧，往前翻从左侧；数据到达只淡入不横移；减少动画时翻月也只淡入", async () => {
-    const base = { minutes: DATA, today: "2026-10-30", selected: null, onSelect: () => undefined, onMonthChange: () => undefined, minMonth: "2026-09", maxMonth: "2026-11" };
+    const base = { minutes: DATA, today: "2026-10-30", selected: null, onSelect: () => undefined, onMonthChange: () => undefined, minMonth: "2026-09", maxMonth: "2026-11", mode: "day" as const };
     const weeks = () => document.querySelector<HTMLElement>('[role="rowgroup"]') as HTMLElement;
     view = render(<CalendarHeatmap {...base} month="2026-10" />);
     view.rerender(<CalendarHeatmap {...base} month="2026-11" />);
@@ -194,7 +197,7 @@ describe("CalendarHeatmap", () => {
   });
 
   it("游玩数据从无到有（加载完成）时日格整块淡入一次，之后数据刷新不再淡入", async () => {
-    const base = { today: "2026-10-30", selected: null, onSelect: () => undefined, onMonthChange: () => undefined, month: "2026-10", minMonth: "2026-09", maxMonth: "2026-11" };
+    const base = { today: "2026-10-30", selected: null, onSelect: () => undefined, onMonthChange: () => undefined, month: "2026-10", minMonth: "2026-09", maxMonth: "2026-11", mode: "day" as const };
     view = render(<CalendarHeatmap {...base} minutes={new Map()} />);
     const weeks = () => document.querySelector<HTMLElement>('[role="rowgroup"]') as HTMLElement;
     expect(weeks().style.opacity).toBe("");
@@ -207,7 +210,7 @@ describe("CalendarHeatmap", () => {
   });
 
   it("数据到达时键盘停在日格上：日格原地换内容，焦点不掉到 body", () => {
-    const base = { today: "2026-10-30", selected: null, onSelect: () => undefined, onMonthChange: () => undefined, month: "2026-10", minMonth: "2026-09", maxMonth: "2026-11" };
+    const base = { today: "2026-10-30", selected: null, onSelect: () => undefined, onMonthChange: () => undefined, month: "2026-10", minMonth: "2026-09", maxMonth: "2026-11", mode: "day" as const };
     view = render(<CalendarHeatmap {...base} minutes={new Map()} />);
     const waiting = day("2026-10-15");
     act(() => waiting.focus());
@@ -259,7 +262,7 @@ describe("CalendarHeatmap", () => {
     const all = [...edges.map(([m]) => m), ...random];
     const dateOf = (i: number) => `2026-10-${String(i + 1).padStart(2, "0")}`;
     const minutes = new Map(all.map((m, i) => [dateOf(i), m]));
-    view = render(<CalendarHeatmap month="2026-10" minutes={minutes} today="2026-10-30" selected={null} onSelect={() => undefined} onMonthChange={() => undefined} minMonth="2026-10" maxMonth="2026-10" />);
+    view = render(<CalendarHeatmap month="2026-10" minutes={minutes} today="2026-10-30" selected={null} onSelect={() => undefined} onMonthChange={() => undefined} minMonth="2026-10" maxMonth="2026-10" mode="day" />);
     edges.forEach(([m, level], i) => expect(bloomOf(dateOf(i))?.dataset.level, `${m} 分钟`).toBe(level));
     random.forEach((m, k) => {
       const level = heatLevel(m);
@@ -278,6 +281,25 @@ describe("CalendarHeatmap", () => {
     expect(items).toEqual(["少", "1:18pxx20px", "2:18pxx20px", "3:18pxx20px", "4:18pxx20px", "多"]);
     expect(legend.querySelectorAll('[data-level][aria-hidden="true"]')).toHaveLength(4);
     expect(legend.textContent).toBe("少多");
+  });
+
+  it("日格与图例里的花期图形都按传入的明暗画；换成夜樱时每一枚原地换一张位图重贴，节点不换", () => {
+    view = render(<Harness mode="day" />);
+    // 只有花期图形带 data-mode：10 月有 6 天玩过（2 到 5 日、29 日、30 日），加图例 4 枚
+    const stages = () => [...document.querySelectorAll<HTMLElement>("[data-mode]")];
+    const before = stages();
+    expect(before.map((el) => el.dataset.mode)).toEqual(Array(10).fill("day"));
+    const sourceOf = (stage: HTMLElement) => canvases.draws.filter((d) => d.canvas === stage.querySelector("canvas")).at(-1)?.source;
+    const daySources = before.map(sourceOf);
+    expect(daySources.every((source) => source !== undefined)).toBe(true);
+    const drawn = canvases.draws.length;
+
+    view.rerender(<Harness mode="night" />);
+    const after = stages();
+    expect(after.map((el) => el.dataset.mode)).toEqual(Array(10).fill("night"));
+    expect(after.every((el, i) => el === before[i])).toBe(true);
+    expect(canvases.draws.length - drawn).toBe(10);
+    after.forEach((stage, i) => expect(sourceOf(stage), `第 ${i + 1} 枚`).not.toBe(daySources[i]));
   });
 
   it("今天与选中的格子照样放花期图形，今天的标记与选中状态都还在，换选别的日子后跟着走", () => {
@@ -358,7 +380,7 @@ describe("CalendarHeatmap", () => {
   });
 
   it("月份超出范围、范围颠倒、数据里有非法值都抛错", () => {
-    const base = { minutes: new Map<string, number>(), today: "2026-10-30", selected: null, onSelect: () => undefined, onMonthChange: () => undefined };
+    const base = { minutes: new Map<string, number>(), today: "2026-10-30", selected: null, onSelect: () => undefined, onMonthChange: () => undefined, mode: "day" as const };
     expect(() => render(<CalendarHeatmap {...base} month="2026-12" minMonth="2026-01" maxMonth="2026-10" />)).toThrow(/不在/);
     expect(() => render(<CalendarHeatmap {...base} month="2026-10" minMonth="2026-11" maxMonth="2026-10" />)).toThrow(/颠倒/);
     expect(() => render(<CalendarHeatmap {...base} minutes={new Map([["2026-10-01", -5]])} month="2026-10" minMonth="2026-01" maxMonth="2026-10" />)).toThrow(/非负/);

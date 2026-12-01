@@ -1,21 +1,42 @@
-// 花期图形：按档取花枝素材里一段带枝的精灵单独成图，供日历格子与按天排开的一行使用。颜色是花枝的固定调色板（base 色调），
-// 日夜与强调色都不换，和账户页的花枝是同一套颜色。
+// 花期图形：按档取花枝素材里一段带枝的精灵单独成图，供日历格子与按天排开的一行使用。日樱是花枝的固定调色板（base 色调），
+// 和账户页的花枝是同一套颜色；夜樱只把枝的木色换成素材里 sprigNight 那一套更亮的，花与花苞不变。强调色不影响颜色。
 
 import { useMemo } from "react";
 import { cx } from "../../lib/util";
+import data from "../blossom-branch.json";
 import { LruCache } from "../iso/render";
 import { BitmapCanvas } from "./BitmapCanvas";
-import { paintSprite, rasterizeBranch, type BranchArt, type SpriteName } from "./branch-art";
+import { BRANCH_PALETTE, paintSprite, paletteWith, rasterizeBranch, type BranchArt, type SpriteName } from "./branch-art";
 import styles from "./BloomStage.module.css";
 import { pixelsToCanvas, useDevicePixelRatio } from "./canvas";
+import type { Rgb } from "./color";
 
 export type BloomLevel = 1 | 2 | 3 | 4;
 
+/** 画出来的明暗，即 <html> 上 data-sk-mode 的取值。美术件不读外观状态，由上层按外观传入。 */
+export type BloomMode = "day" | "night";
+
 export interface BloomStageProps {
   level: BloomLevel;
+  mode: BloomMode;
   /** 一个像素格在 CSS 像素里的边长，默认 2。 */
   cell?: number;
   className?: string;
+}
+
+/**
+ * 两种明暗各用的调色板。夜樱的日格底比日樱暗得多，原木色的枝落在上面几乎看不见，夜樱这一套只把木色提亮，
+ * 花与花苞的颜色两边相同，枝不抢花。别处的花枝插画仍用固定调色板，不跟着换。
+ */
+const PALETTES: ReadonlyMap<BloomMode, readonly Rgb[]> = new Map([
+  ["day", BRANCH_PALETTE],
+  ["night", paletteWith(data.sprigNight)],
+]);
+
+function paletteOf(mode: BloomMode): readonly Rgb[] {
+  const palette = PALETTES.get(mode);
+  if (palette === undefined) throw new Error(`花期图形只有日樱、夜樱两种明暗，收到 ${String(mode)}`);
+  return palette;
 }
 
 const DEFAULT_CELL = 2;
@@ -62,18 +83,18 @@ function deviceCell(cell: number, dpr: number): number {
 }
 
 /**
- * 栅格化好的位图按 档 | 每格设备像素 共用：一个月历同时挂四十来朵，同一档只画一次。位图只取决于这两样，dpr 只影响贴上去的
- * CSS 尺寸，所以缩放比不同而每格设备像素相同时也共用。四档乘上几种格宽、再算上窗口拖到另一块屏幕后的一套，到不了上限；
+ * 栅格化好的位图按 明暗 | 档 | 每格设备像素 共用：一个月历同时挂四十来朵，同一档只画一次。位图只取决于这三样，dpr 只影响贴上去的
+ * CSS 尺寸，所以缩放比不同而每格设备像素相同时也共用。两种明暗乘四档乘几种格宽、再算上窗口拖到另一块屏幕后的一套，到不了上限；
  * 超出时丢最久没用的一张，还挂着的图形照样拿着它，交给垃圾回收。
  */
-const BLOOM_CACHE_LIMIT = 16;
+const BLOOM_CACHE_LIMIT = 32;
 const rasterized = new LruCache<string, OffscreenCanvas>(BLOOM_CACHE_LIMIT);
 
-function bloomBitmap(level: BloomLevel, cellDevice: number): OffscreenCanvas {
-  const key = `${level}|${cellDevice}`;
+function bloomBitmap(level: BloomLevel, cellDevice: number, mode: BloomMode): OffscreenCanvas {
+  const key = `${mode}|${level}|${cellDevice}`;
   const hit = rasterized.get(key);
   if (hit !== undefined) return hit;
-  const made = pixelsToCanvas(rasterizeBranch(levelArt(level), cellDevice));
+  const made = pixelsToCanvas(rasterizeBranch(levelArt(level), cellDevice, paletteOf(mode)));
   rasterized.set(key, made);
   return made;
 }
@@ -81,17 +102,18 @@ function bloomBitmap(level: BloomLevel, cellDevice: number): OffscreenCanvas {
 /**
  * 花期图形，纯装饰。外框正好是 bloomSize 的尺寸；画布只占整格覆盖到的部分，在外框里居中，余量按整设备像素分配，
  * 外框落在设备像素网格上时画布也落在网格上，位图一比一贴上，不再被浏览器缩放。
+ * 换明暗时取另一张位图，BitmapCanvas 在这次提交的布局阶段重贴，画布节点不换。
  */
-export function BloomStage({ level, cell = DEFAULT_CELL, className }: BloomStageProps) {
+export function BloomStage({ level, mode, cell = DEFAULT_CELL, className }: BloomStageProps) {
   const { width, height } = bloomSize(level, cell);
   const { cols, rows } = levelArt(level);
   const dpr = useDevicePixelRatio();
   const cellDevice = deviceCell(cell, dpr);
-  const bitmap = useMemo(() => bloomBitmap(level, cellDevice), [level, cellDevice]);
+  const bitmap = useMemo(() => bloomBitmap(level, cellDevice, mode), [level, cellDevice, mode]);
   const insetX = Math.max(0, Math.floor((width * dpr - cols * cellDevice) / 2)) / dpr;
   const insetY = Math.max(0, Math.floor((height * dpr - rows * cellDevice) / 2)) / dpr;
   return (
-    <span className={cx(styles.stage, className)} style={{ width, height, paddingLeft: insetX, paddingTop: insetY }} aria-hidden="true" data-level={level}>
+    <span className={cx(styles.stage, className)} style={{ width, height, paddingLeft: insetX, paddingTop: insetY }} aria-hidden="true" data-level={level} data-mode={mode}>
       <BitmapCanvas bitmap={bitmap} cssWidth={(cols * cellDevice) / dpr} cssHeight={(rows * cellDevice) / dpr} dpr={dpr} className={styles.art} />
     </span>
   );
