@@ -45,6 +45,13 @@ function cellOf(key: string): number {
   return value;
 }
 
+/** 换掉其中几个键的颜色，下标与 BRANCH_PALETTE 一致，交给 rasterizeBranch；键不在调色板里时抛错。BRANCH_PALETTE 本身不动。 */
+export function paletteWith(overrides: Readonly<Record<string, string>>): readonly Rgb[] {
+  const palette = [...BRANCH_PALETTE];
+  for (const [key, hex] of Object.entries(overrides)) palette[cellOf(key) - 1] = hexToRgb(hex);
+  return palette;
+}
+
 /** 精灵格：调色板键或透明。 */
 export type SpriteGrid = readonly (readonly (string | null)[])[];
 
@@ -434,15 +441,19 @@ export function paintSprite(name: SpriteName, tint: Tint, mirror: boolean): Bran
   return { cols, rows, cells, blossoms: [{ sprite: name, tint, mirror, x: 0, y: 0, width: cols, height: rows }], petals: [] };
 }
 
-/** 放大成位图：每格 cellDevice × cellDevice 个设备像素整块复制，不产生调色板之外的颜色。 */
-export function rasterizeBranch(art: BranchArt, cellDevice: number): Pixels {
+/**
+ * 放大成位图：每格 cellDevice × cellDevice 个设备像素整块复制，不产生调色板之外的颜色。
+ * palette 默认是花枝的固定调色板；按场合换色的图形传 paletteWith 换过的一套。
+ */
+export function rasterizeBranch(art: BranchArt, cellDevice: number, palette: readonly Rgb[] = BRANCH_PALETTE): Pixels {
   if (!Number.isInteger(cellDevice) || cellDevice < 1) throw new Error(`每格设备像素必须是正整数：${cellDevice}`);
+  if (palette.length !== BRANCH_PALETTE.length) throw new Error(`调色板应有 ${BRANCH_PALETTE.length} 色，实为 ${palette.length}`);
   const pixels = blankPixels(art.cols * cellDevice, art.rows * cellDevice);
   for (let y = 0; y < art.rows; y++) {
     for (let x = 0; x < art.cols; x++) {
       const value = art.cells[y * art.cols + x];
       if (value === 0) continue;
-      const [r, g, b] = BRANCH_PALETTE[value - 1];
+      const [r, g, b] = palette[value - 1];
       for (let dy = 0; dy < cellDevice; dy++) {
         const row = (y * cellDevice + dy) * pixels.width;
         for (let dx = 0; dx < cellDevice; dx++) pixels.data.set([r, g, b, 255], (row + x * cellDevice + dx) * 4);

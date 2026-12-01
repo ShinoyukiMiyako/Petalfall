@@ -7,6 +7,7 @@ import {
   branchCell,
   branchLayout,
   paintBranch,
+  paletteWith,
   placeBlossoms,
   placePetals,
   rasterizeBranch,
@@ -79,7 +80,7 @@ describe("blossom-branch.json", () => {
   // 其余断言的期望值大多从这份 JSON 现算，改了精灵照样通过，只有摘要守得住。按解析后的对象算，不受换行符与缩进影响；
   // 摘要不是素材本身，钉在代码里不会把素材数据带回来
   it("内容摘要钉死：改动素材即有意重绘，须同时更新摘要，新素材按素材许可另行发布", () => {
-    expect(createHash("sha256").update(JSON.stringify(data)).digest("hex")).toBe("cca004a87901735ba4b8ca8893fd7ba36527bf0db719384b024d3fc9c9a78cf5");
+    expect(createHash("sha256").update(JSON.stringify(data)).digest("hex")).toBe("291a75267c7c6894e047218877ff5e729bff36376f5d49edfde274592924a21d");
   });
 
   it("调色板全是 #RRGGBB，精灵每行等宽、只用调色板里的键", () => {
@@ -354,5 +355,55 @@ describe("rasterizeBranch", () => {
     const art = paintBranch(150, 96, 3);
     expect(() => rasterizeBranch(art, 0)).toThrow("每格设备像素必须是正整数：0");
     expect(() => rasterizeBranch(art, 2.5)).toThrow("每格设备像素必须是正整数：2.5");
+  });
+
+  it("传入换过色的调色板：换掉的键画成新颜色，其余格子与默认调色板逐像素相同", () => {
+    const art = paintBranch(210, 150, 3);
+    const cell = 2;
+    const base = rasterizeBranch(art, cell);
+    const pixels = rasterizeBranch(art, cell, paletteWith({ m: "#123456", S: "#ABCDEF" }));
+    const changed = { m: 0, S: 0 };
+    for (let gy = 0; gy < art.rows; gy++) {
+      for (let gx = 0; gx < art.cols; gx++) {
+        const key = keyOf(art.cells[gy * art.cols + gx]);
+        const at = (gy * cell * pixels.width + gx * cell) * 4;
+        const rgba = [...pixels.data.slice(at, at + 4)];
+        const where = `(${gx}, ${gy}) ${String(key)}`;
+        if (key === "m" || key === "S") {
+          changed[key]++;
+          expect(rgba, where).toEqual(key === "m" ? [0x12, 0x34, 0x56, 255] : [0xab, 0xcd, 0xef, 255]);
+        } else {
+          expect(rgba, where).toEqual([...base.data.slice(at, at + 4)]);
+        }
+      }
+    }
+    // 这幅图里树皮的中间色与花瓣的最深一阶都有，两种换色都确实落到了格子上
+    expect(changed.m).toBeGreaterThan(0);
+    expect(changed.S).toBeGreaterThan(0);
+  });
+
+  it("调色板色数与花枝调色板不同时抛错", () => {
+    const art = paintBranch(150, 96, 3);
+    expect(() => rasterizeBranch(art, 2, BRANCH_PALETTE.slice(1))).toThrow(`调色板应有 ${KEYS.length} 色，实为 ${KEYS.length - 1}`);
+  });
+});
+
+describe("paletteWith", () => {
+  it("只换列出的键，下标不变，花枝调色板本身不动", () => {
+    const before = BRANCH_PALETTE.map((rgb) => [...rgb]);
+    const palette = paletteWith({ d: "#010203", h: "#FFFEFD" });
+    expect(palette).toHaveLength(KEYS.length);
+    KEYS.forEach((key, i) => {
+      if (key === "d") expect(palette[i]).toEqual([1, 2, 3]);
+      else if (key === "h") expect(palette[i]).toEqual([255, 254, 253]);
+      else expect(palette[i], key).toEqual(BRANCH_PALETTE[i]);
+    });
+    expect(BRANCH_PALETTE.map((rgb) => [...rgb])).toEqual(before);
+    expect(paletteWith({})).toEqual(BRANCH_PALETTE);
+  });
+
+  it("键不在调色板里、色值不是 #RRGGBB 时抛错", () => {
+    expect(() => paletteWith({ q: "#000000" })).toThrow("花枝调色板里没有「q」");
+    expect(() => paletteWith({ m: "#12345" })).toThrow("调色板颜色应为 #RRGGBB，实为 #12345");
   });
 });

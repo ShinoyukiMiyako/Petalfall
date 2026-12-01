@@ -17,6 +17,10 @@
     "p4": "#CF3080",
     "C": "#C73B7E"
   },
+  "sprigNight": {
+    "d": "#964C71",
+    "m": "#AC6789"
+  },
   "sprites": {
     "flower13": [
       "...OOO.OOO...",
