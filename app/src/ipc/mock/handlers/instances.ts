@@ -2012,6 +2012,17 @@ export function failNextMockMoveConfig(cause = "拒绝访问。 (os error 5)"): 
   pendingMoveConfigFailure = cause;
 }
 
+/** 下一次移动提交后目标的依赖版本记录改不了的原因；null 为照常。 */
+let pendingMoveBaseRecordFailure: string | null = null;
+
+/**
+ * 下一次移动提交后目标的依赖版本记录里去不掉它（模拟记录文件被占用）：与后端一样照成功返回，跟进项多一项
+ * base_record。假后端不模拟依赖版本记录，移过去的实例照常记在目标目录名下。
+ */
+export function failNextMockMoveBaseRecord(cause = "拒绝访问。 (os error 5)"): void {
+  pendingMoveBaseRecordFailure = cause;
+}
+
 /** 一步里的假复制：文件数为 0 时这一步没有可报的下载。 */
 async function fakeCopy(taskId: string, files: number, bytes: number): Promise<void> {
   if (files === 0) return;
@@ -2068,6 +2079,9 @@ async function moveInstance(args: MockArgs): Promise<MoveOutcomeDto> {
     pendingBackupsMoveFailure = null;
     if (stuck === null) delete backups[id];
     else followUps.push({ kind: "world_backups", reason: stuck });
+    const baseRecordFailure = pendingMoveBaseRecordFailure;
+    pendingMoveBaseRecordFailure = null;
+    if (baseRecordFailure !== null) followUps.push({ kind: "base_record", reason: baseRecordFailure });
     recordMockMovedVersions(preview.target, [id, ...preview.bases_to_copy]);
     // 配置在文件与记录都移好之后才改、才存；存不上同样照成功返回，原目录里的引用与目录列表都还是移动前的样子
     const configFailure = pendingMoveConfigFailure;
@@ -2355,6 +2369,7 @@ export function reset(): void {
   holds.clear();
   pendingBackupsMoveFailure = null;
   pendingMoveConfigFailure = null;
+  pendingMoveBaseRecordFailure = null;
   gameDirDataProblems = [];
   savesReaders.length = 0;
   savesWriters.length = 0;

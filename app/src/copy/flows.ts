@@ -1002,12 +1002,16 @@ function namedList(names: readonly string[], limit: number): string {
 }
 
 /** 移动完成后要提示的一项，reason 是后端原文。 */
-function moveFollowUpText(item: MoveFollowUpDto): string {
+function moveFollowUpText(item: MoveFollowUpDto, instance: string): string {
   switch (item.kind) {
     case "play_records":
       return `游玩记录没跟过去：${item.reason}`;
     case "world_backups":
       return `存档备份没跟过去：${item.reason}`;
+    // 记录里还留着这个名字时，实例目录里没有 Mod、存档这些痕迹的实例会被那边的实例库当成依赖版本不列；后端下次打开时
+    // 按移动日志再去掉，玩家不用做什么，只是切过去一时找不到它
+    case "base_record":
+      return `目标游戏目录的依赖版本记录里没能去掉「${instance}」，切过去后实例库里可能看不到它，下次打开${APP_NAME}时会重试：${item.reason}`;
     case "cleanup":
       return `原处还留着 ${item.path}，没能删掉：${item.reason}`;
     // 实例已经在目标里，没存上的只是配置；下次打开时后端按移动日志补上，玩家不用做什么
@@ -1211,7 +1215,7 @@ export const TASK_TOAST = {
   /** 移动已经完成、有几项没跟过去：完成通知之后补一条，正文逐项写原因。 */
   moveFollowUps: (instance: string, items: readonly MoveFollowUpDto[]) => ({
     title: `「${instance}」已移过去，有 ${items.length} 项要留意`,
-    body: items.map(moveFollowUpText).join("；"),
+    body: items.map((item) => moveFollowUpText(item, instance)).join("；"),
   }),
   /**
    * 移动完成时还排在队里、挂在这个实例上的任务开始了也做不成，已随之取消：完成通知之后补一条。正文最多显示三行，

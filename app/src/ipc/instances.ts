@@ -655,11 +655,13 @@ export interface MovePreviewDto {
 
 /**
  * 移动已经完成、只是有一项没跟过去要告诉玩家；reason 是人读的原因。config：实例已经移好，配置（原目录里对它的引用、
- * 目标记进游戏目录列表）没存上，下次打开时后端按移动日志补上。
+ * 目标记进游戏目录列表）没存上，下次打开时后端按移动日志补上。base_record：目标游戏目录的依赖版本记录里没能去掉它，
+ * 那边的实例库可能不列它，下次打开时后端按移动日志再去。
  */
 export type MoveFollowUpDto =
   | { kind: "play_records"; reason: string }
   | { kind: "world_backups"; reason: string }
+  | { kind: "base_record"; reason: string }
   | { kind: "cleanup"; path: string; reason: string }
   | { kind: "config"; reason: string };
 

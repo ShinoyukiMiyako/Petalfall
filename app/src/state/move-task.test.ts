@@ -300,6 +300,25 @@ describe("完成", () => {
     ]);
   });
 
+  it("目标的依赖版本记录没改上：任务按完成落地，补一条 warning 点名这个实例、说切过去可能看不到它与下次打开时重试", async () => {
+    ipc.overrides.set("move_instance", () => {
+      instances = instances.filter((i) => i.id !== "生存");
+      return outcome({ follow_ups: [{ kind: "base_record", reason: `文件 IO 失败: ${TARGET}\\.petalfall\\base-versions.json：拒绝访问。 (os error 5)` }] });
+    });
+    const id = await store.actions.moveInstance("生存", SOURCE, TARGET, "HMCL");
+    await settle();
+    expect(store.getState().tasks.find((t) => t.id === id)).toMatchObject({ status: "done", error: null });
+    expect(store.getState().toasts.map((t) => [t.tone, t.title, t.body])).toEqual([
+      ["info", "已开始移动「生存」", "进度见下载任务"],
+      ["success", "已移到「HMCL」", "「生存」已不在当前游戏目录里，切换过去就能玩"],
+      [
+        "warning",
+        "「生存」已移过去，有 1 项要留意",
+        `目标游戏目录的依赖版本记录里没能去掉「生存」，切过去后实例库里可能看不到它，下次打开${APP_NAME}时会重试：文件 IO 失败: ${TARGET}\\.petalfall\\base-versions.json：拒绝访问。 (os error 5)`,
+      ],
+    ]);
+  });
+
   it("配置没存上：后端照成功返回、跟进项里多一项 config；任务按完成落地，补一条 warning 写清下次打开时补上", async () => {
     ipc.overrides.set("move_instance", () => {
       instances = instances.filter((i) => i.id !== "生存");
