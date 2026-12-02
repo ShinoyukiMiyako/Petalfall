@@ -84,6 +84,13 @@ pub async fn snapshot(
     ledger: Option<&SyncState>,
 ) -> Result<DiskSnapshot> {
     let recorded = ledger.map(SyncState::index).unwrap_or_default();
+    // 本次请求或账本里已经把 <name>.disabled 当作独立落点时，原名找不到不能再退到它，
+    // 否则两个比较键会指向盘上同一个物理文件，计划会排出互相冲突的步骤。
+    let claimed: HashSet<PathKey> = requests
+        .iter()
+        .map(|request| request.key.clone())
+        .chain(recorded.keys().cloned())
+        .collect();
     let mut tree = DirTree::new(version_dir);
     let mut files = HashMap::new();
     let mut jobs = Vec::new();
@@ -99,7 +106,9 @@ pub async fn snapshot(
                 &format!("落点 {} 不是安全的相对路径：{err}", request.path),
             )
         })?;
-        let Some(found) = tree.locate(&relative).await? else {
+        let disabled_key = PathKey::of(&format!("{}{DISABLED_SUFFIX}", request.path));
+        let allow_disabled = !claimed.contains(&disabled_key);
+        let Some(found) = tree.locate(&relative, allow_disabled).await? else {
             continue;
         };
         let trusted = recorded
@@ -296,7 +305,11 @@ async fn count_extra_mods(tree: &mut DirTree<'_>, known: &HashSet<PathKey>) -> R
         .flatten()
         .filter(|entry| entry.kind != Kind::Dir)
         .map(|entry| format!("{}/{}", mods.name, entry.name))
-        .filter(|path| is_mod_path(path) && !known.contains(&PathKey::of(strip_disabled(path))))
+        .filter(|path| {
+            is_mod_path(path)
+                && !known.contains(&PathKey::of(path))
+                && !known.contains(&PathKey::of(strip_disabled(path)))
+        })
         .count())
 }
 
@@ -392,7 +405,11 @@ impl<'a> DirTree<'a> {
         Ok(Some(listing))
     }
 
-    async fn locate(&mut self, relative: &SafeRelativePath) -> Result<Option<Found>> {
+    async fn locate(
+        &mut self,
+        relative: &SafeRelativePath,
+        allow_disabled: bool,
+    ) -> Result<Option<Found>> {
         let (dirs, name) = relative
             .as_str()
             .rsplit_once('/')
@@ -413,10 +430,13 @@ impl<'a> DirTree<'a> {
         };
         let (entry, disabled) = match pick(listing, name, |_| true) {
             Some(entry) => (entry, false),
-            None => match pick(listing, &format!("{name}{DISABLED_SUFFIX}"), |_| true) {
-                Some(entry) => (entry, true),
-                None => return Ok(None),
-            },
+            None if allow_disabled => {
+                match pick(listing, &format!("{name}{DISABLED_SUFFIX}"), |_| true) {
+                    Some(entry) => (entry, true),
+                    None => return Ok(None),
+                }
+            }
+            None => return Ok(None),
         };
         let on_disk = join(&dir, &entry.name);
         let absolute = native(self.root, &on_disk);
@@ -1096,6 +1116,108 @@ mod tests {
         assert!(
             matches!(&err, CoreError::PackSync(SyncError::AliasInPath { path }) if *path == scene.dir.join("mods")),
             "{err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn disabled_fallback_does_not_alias_a_file_claimed_by_its_own_disabled_key() {
+        use petalfall_install::GameLayout;
+
+        use crate::pack_sync::model::{Action, Attributions, PlanChoices, StashClass};
+        use crate::pack_sync::planner::{PlanInput, plan};
+
+        // 方向一：v1 账本自带 mods/x.jar.disabled，v2 改成启用名 mods/x.jar（同字节与异字节都不冲突）。
+        for v2_bytes in [&b"v1-mod"[..], &b"v2-mod"[..]] {
+            let scene = Scene::new();
+            scene.write("mods/x.jar.disabled", b"v1-mod");
+            let state = ledger(vec![recorded_as_on_disk(
+                &scene,
+                "mods/x.jar.disabled",
+                FileOrigin::Remote,
+                sha1(b"v1-mod"),
+            )]);
+            let target = desired(vec![remote("mods/x.jar", v2_bytes)]);
+            let requests = requests_for(&target, Some(&state));
+            let snap = snapshot(&scene.dir, &requests, Some(&state)).await.unwrap();
+
+            assert!(!snap.files.contains_key(&PathKey::of("mods/x.jar")));
+            let disabled_entry = &snap.files[&PathKey::of("mods/x.jar.disabled")];
+            assert!(!disabled_entry.disabled);
+            assert_eq!(snap.extra_mods, 0);
+
+            let planned = plan(PlanInput {
+                instance_name: "Pack",
+                layout: &GameLayout::new(scene._temp.path()),
+                desired: &target,
+                from: None,
+                ledger: &state,
+                disk: &snap,
+                attributions: &Attributions::default(),
+                content_gates: &HashMap::new(),
+                choices: &PlanChoices::default(),
+                backfill: None,
+            })
+            .unwrap();
+            let actions: Vec<(&str, Action, bool)> = planned
+                .items
+                .iter()
+                .map(|item| (item.path.as_str(), item.action, item.as_disabled))
+                .collect();
+            assert_eq!(
+                actions,
+                vec![
+                    ("mods/x.jar", Action::Add, false),
+                    ("mods/x.jar.disabled", Action::Remove, false),
+                ]
+            );
+        }
+
+        // 方向二：v1 账本是 mods/x.jar，玩家把它停用成 mods/x.jar.disabled；v2 改为自带 mods/x.jar.disabled。
+        let scene = Scene::new();
+        scene.write("mods/x.jar.disabled", b"v1-mod");
+        let meta = std::fs::metadata(native(&scene.dir, "mods/x.jar.disabled")).unwrap();
+        let state = ledger(vec![recorded(
+            "mods/x.jar",
+            FileOrigin::Remote,
+            sha1(b"v1-mod"),
+            meta.len(),
+            mtime_ms(&meta),
+        )]);
+        let target = desired(vec![remote("mods/x.jar.disabled", b"v2-mod")]);
+        let requests = requests_for(&target, Some(&state));
+        let snap = snapshot(&scene.dir, &requests, Some(&state)).await.unwrap();
+
+        assert!(!snap.files.contains_key(&PathKey::of("mods/x.jar")));
+        let disabled_entry = &snap.files[&PathKey::of("mods/x.jar.disabled")];
+        assert!(!disabled_entry.disabled);
+
+        let planned = plan(PlanInput {
+            instance_name: "Pack",
+            layout: &GameLayout::new(scene._temp.path()),
+            desired: &target,
+            from: None,
+            ledger: &state,
+            disk: &snap,
+            attributions: &Attributions::default(),
+            content_gates: &HashMap::new(),
+            choices: &PlanChoices::default(),
+            backfill: None,
+        })
+        .unwrap();
+        let actions: Vec<(&str, Action, bool)> = planned
+            .items
+            .iter()
+            .map(|item| (item.path.as_str(), item.action, item.as_disabled))
+            .collect();
+        assert_eq!(
+            actions,
+            vec![(
+                "mods/x.jar.disabled",
+                Action::Replace {
+                    stash: StashClass::Player,
+                },
+                false,
+            )]
         );
     }
 }

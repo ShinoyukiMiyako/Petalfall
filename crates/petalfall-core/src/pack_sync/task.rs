@@ -4,7 +4,7 @@
 //! 没确认过，就不更新，不改用「此刻的最新」。应用日志写下之前随时可以取消，实例不动，暂存区留给下次接着用；写下
 //! 之后不看取消，做完为止，中途出错日志留着，由续做收尾。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -20,10 +20,11 @@ use super::error::SyncError;
 use super::loader::natural_versions_for;
 use super::model::{
     Action, Binding, ConfirmReason, DesiredState, DiskSnapshot, LineChange, PackFile, PackLine,
-    PlanChoices, PlanItem, PlannedUpdate, StagingDir, SyncOutcome, UpdateRequest, UpdateTarget,
-    VersionRef,
+    PathKey, PlanChoices, PlanItem, PlannedUpdate, StagingDir, SyncOutcome, UpdateRequest,
+    UpdateTarget, VersionRef,
 };
 use super::planner::{self, PlanInput};
+use super::policy::DISABLED_SUFFIX;
 use super::probe::{ProbeSource, needs_local};
 use super::staging::{discard_staging, sweep_stale_staging};
 use super::store::{
@@ -442,10 +443,11 @@ async fn snapshot_after_backfill(
     ledger: &SyncState,
     read: DiskSnapshot,
 ) -> Result<DiskSnapshot> {
-    let (known, rest): (Vec<DiskRequest>, Vec<DiskRequest>) =
-        disk::requests_for(desired, Some(ledger))
-            .into_iter()
-            .partition(|request| already_read(&read, request));
+    let requests = disk::requests_for(desired, Some(ledger));
+    let all_keys: HashSet<PathKey> = requests.iter().map(|request| request.key.clone()).collect();
+    let (known, rest): (Vec<DiskRequest>, Vec<DiskRequest>) = requests
+        .into_iter()
+        .partition(|request| already_read(&read, request, &all_keys));
     let mut snapshot = disk::snapshot(version_dir, &rest, Some(ledger)).await?;
     for request in known {
         if let Some(file) = read.files.get(&request.key) {
@@ -456,9 +458,17 @@ async fn snapshot_after_backfill(
 }
 
 /// 先前那次读盘已经按 `request` 要的算法算过这个落点（要 sha1 的也算了 sha1）。
-fn already_read(read: &DiskSnapshot, request: &DiskRequest) -> bool {
+/// 若此前靠停用名退回找到的文件在新版里成了独立落点，不能沿用退回结果，改由本轮按原名归属重新对盘。
+fn already_read(read: &DiskSnapshot, request: &DiskRequest, all_keys: &HashSet<PathKey>) -> bool {
     read.files.get(&request.key).is_some_and(|file| {
-        file.checksum.algo() == Some(request.algo) && (!request.want_sha1 || file.sha1.is_some())
+        let collided = file.disabled
+            && all_keys.contains(&PathKey::of(&format!(
+                "{}{DISABLED_SUFFIX}",
+                request.key.as_str()
+            )));
+        !collided
+            && file.checksum.algo() == Some(request.algo)
+            && (!request.want_sha1 || file.sha1.is_some())
     })
 }
 
@@ -902,27 +912,49 @@ mod tests {
             files: HashMap::from([(PathKey::of("mods/a.jar"), file)]),
             extra_mods: 0,
         };
+        let keys = HashSet::from([PathKey::of("mods/a.jar")]);
         let crc = read(file(Checksum::crc32(7), None));
-        assert!(already_read(&crc, &request(ChecksumAlgo::Crc32, false)));
+        assert!(already_read(
+            &crc,
+            &request(ChecksumAlgo::Crc32, false),
+            &keys
+        ));
         assert!(
-            !already_read(&crc, &request(ChecksumAlgo::Sha1, false)),
+            !already_read(&crc, &request(ChecksumAlgo::Sha1, false), &keys),
             "算法不同"
         );
         assert!(
-            !already_read(&crc, &request(ChecksumAlgo::Crc32, true)),
+            !already_read(&crc, &request(ChecksumAlgo::Crc32, true), &keys),
             "还要 sha1"
         );
         let with_sha1 = read(file(Checksum::crc32(7), Some("ab")));
         assert!(already_read(
             &with_sha1,
-            &request(ChecksumAlgo::Crc32, true)
+            &request(ChecksumAlgo::Crc32, true),
+            &keys
         ));
         assert!(
             !already_read(
                 &DiskSnapshot::default(),
-                &request(ChecksumAlgo::Crc32, false)
+                &request(ChecksumAlgo::Crc32, false),
+                &keys
             ),
             "那次没读到（盘上没有）的落点照常再看"
+        );
+        let mut disabled_file = file(Checksum::crc32(7), None);
+        disabled_file.disabled = true;
+        let disabled_snap = read(disabled_file);
+        let keys_with_disabled = HashSet::from([
+            PathKey::of("mods/a.jar"),
+            PathKey::of("mods/a.jar.disabled"),
+        ]);
+        assert!(
+            !already_read(
+                &disabled_snap,
+                &request(ChecksumAlgo::Crc32, false),
+                &keys_with_disabled
+            ),
+            "新版把停用名当作独立落点时，不能沿用之前按停用名退回找到的快照"
         );
     }
 
