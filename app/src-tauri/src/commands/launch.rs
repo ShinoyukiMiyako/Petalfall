@@ -1,18 +1,20 @@
 //! 启动与结束游戏、游戏退出监控、游玩统计。
 //!
-//! 同一时间只运行一个游戏，加载中也算占用：第二次 `launch_game` 返回 [`BUSY`]。前端会先按占用者所处
-//! 阶段确认替换（加载中先取消、运行中先结束），这里是第二道防线。
+//! 加载中与运行中的各局登记在会话表（[`GameSessions`]）里，同时开几局、同一时刻加载几局都由它把关，加载中也算
+//! 一局。表不收时 `launch_game` 返回 [`BUSY`]，`detail.reason` 说明为什么。前端会先按占用者所处阶段确认替换
+//! （加载中先取消、运行中先结束），这里是第二道防线。
 //!
-//! 启动的 `task_id` 只是取消句柄：加载阶段可经 `cancel_task` 取消，启动不进前端下载队列。阶段经
-//! [`LAUNCH_PHASE_EVENT`] 推送，启动器日志与游戏输出一并经 [`GAME_LOG_EVENT`] 成批推送；进程起来后
-//! 命令即返回，监控任务等它退出，收尾记账写完后先放开占用槽、再推 [`GAME_EXIT_EVENT`]——前端收到退出
-//! 事件就可能立刻启动下一个实例。开着自动备份时，实例占用在退出事件之前转成「备份」、基底随之放开，把这次
-//! 玩过的存档各备份一份后才放开实例，结果经 [`WORLD_BACKUP_EVENT`] 推送。
+//! 启动的 `task_id` 既是取消句柄，也是这一局的会话 id：加载阶段可经 `cancel_task` 取消，跑起来后凭它经
+//! [`stop_game`] 结束，日志、退出与备份事件都带着它；开机接回的那一局由后端按进程凭据起会话 id。启动不进前端
+//! 下载队列。阶段经 [`LAUNCH_PHASE_EVENT`] 推送，启动器日志与游戏输出一并经 [`GAME_LOG_EVENT`] 成批推送；
+//! 进程起来后命令即返回，监控任务等它退出，收尾记账写完后先从会话表放开这一局、再推 [`GAME_EXIT_EVENT`]——
+//! 前端收到退出事件就可能立刻启动下一个实例。开着自动备份时，实例占用在退出事件之前转成「备份」、基底随之
+//! 放开，把这次玩过的存档各备份一份后才放开实例，结果经 [`WORLD_BACKUP_EVENT`] 推送。
 //!
-//! 游戏进程起来后写下接回记录（[`petalfall_core::reattach`]），收尾记账做完后删掉：落樱在游戏运行中关闭、
-//! 再打开时，启动期间在后台按记录接回那一局（[`reattach_in_background`]），之后与这次启动的游戏一样被监控。
-//! 前端开机时用 [`running_game`] 问此刻有没有在跑的游戏，渲染进程重载后也凭它找回运行态。落樱退出时先在
-//! 会话日志里留一行说明并落盘（[`mark_on_exit`]）。
+//! 游戏进程起来后写下这一局的接回记录（[`petalfall_core::reattach`]），收尾记账做完后只删它自己那一份：落樱在
+//! 游戏运行中关闭、再打开时，启动期间在后台逐份接回（[`reattach_in_background`]），之后与这次启动的游戏一样被
+//! 监控；接回做完之前 `launch_game` 先等着。前端开机时用 [`running_game`] 问此刻在跑的各局，渲染进程重载后也
+//! 凭它找回运行态。落樱退出时先在各局的会话日志里留一行说明并落盘（[`mark_on_exit`]）。
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -23,9 +25,10 @@ use petalfall_base::error_with_causes;
 use petalfall_core::data_format::GuardMode;
 use petalfall_core::{
     game_line_level, AccountType, AutoBackupOutcome, DownloadProgress, Finished, GameExit, GameRun,
-    GameSlot, LaunchAccount, LaunchEvent, LaunchFailed, LaunchPhase, LaunchRequest, LaunchStage,
-    LauncherLevel, LogLine, LogMarker, LogSource, Petalfall, PlayRange, PlayStats, QuickPlay,
-    RecordLoad, SlotBusy, SlotReservation, SlotTicket,
+    GameSessions, LaunchAccount, LaunchEvent, LaunchFailed, LaunchPhase, LaunchRequest,
+    LaunchStage, LauncherLevel, LogBatchSink, LogLine, LogSource, Petalfall, PlayRange, PlayStats,
+    QuickPlay, RecordFile, RecordSlot, ReserveRefused, RunningRecord, RunningSnapshot,
+    ScannedRecord, SessionBusy, SessionReservation, SessionTicket,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -40,7 +43,7 @@ use crate::commands::instances::{
 use crate::commands::CommandError;
 use crate::events::{self, GAME_LOG_EVENT};
 use crate::facade::Facade;
-use crate::tasks::TaskRegistry;
+use crate::tasks::{TaskHandle, TaskRegistry};
 
 /// 启动阶段推进与阶段 4 的下载进度。
 pub const LAUNCH_PHASE_EVENT: &str = "petalfall://launch-phase";
@@ -52,88 +55,81 @@ pub const GAME_EXIT_EVENT: &str = "petalfall://game-exit";
 /// 记着 backing_up，前端要靠这条事件知道它已放开、重读实例列表。
 pub const WORLD_BACKUP_EVENT: &str = "petalfall://world-backup";
 
-/// 运行中游戏的占用槽，连同前端开机时要问的那一局的样子。与门面分列两个 managed state：会话生命周期独立于
-/// 门面，启动后门面锁应立即可用。
-pub struct RunningGame {
-    slot: GameSlot,
-    current: Mutex<Option<Current>>,
-    /// 开机时的接回尝试做完了没有。前端开机就来问，要等它做完才答得准。
-    startup_done: tokio::sync::watch::Sender<bool>,
-    /// 开机时读不出的接回记录，只交给第一个来问的。
-    broken_record: Mutex<Option<BrokenRecordDto>>,
-}
+/// 同时加载与运行的局数上限，开机接回不受它约束。
+const SESSION_LIMIT: Option<usize> = Some(1);
 
-/// 已经跑起来的那一局。
-struct Current {
-    ticket: SlotTicket,
-    info: RunningGameInfoDto,
-    marker: LogMarker,
-    game_log_file: PathBuf,
+/// launch_game 等开机接回做完最多等这么久；到点报 BUSY，detail.reason 为 reattaching，不登记任务。
+const REATTACH_WAIT: Duration = Duration::from_secs(5);
+
+/// 加载中与运行中的各局，连同开机接回的进度与读不出的接回记录。与门面分列两个 managed state：会话生命周期
+/// 独立于门面，启动后门面锁应立即可用。
+pub struct RunningGame {
+    sessions: GameSessions,
+    /// 开机时的接回尝试做完了没有。前端开机就来问、玩家抢先点启动，都要等它做完。
+    startup_done: tokio::sync::watch::Sender<bool>,
+    /// 开机时读不出的接回记录，整份只交给第一个来问的。
+    broken_records: Mutex<Vec<BrokenRecordDto>>,
 }
 
 impl Default for RunningGame {
     fn default() -> Self {
         Self {
-            slot: GameSlot::default(),
-            current: Mutex::new(None),
+            sessions: GameSessions::new(SESSION_LIMIT),
             startup_done: tokio::sync::watch::channel(false).0,
-            broken_record: Mutex::new(None),
+            broken_records: Mutex::new(Vec::new()),
         }
     }
 }
 
 impl RunningGame {
-    /// 槽本身：存档备份要看此刻是哪个实例在跑游戏。
-    pub(crate) fn slot(&self) -> &GameSlot {
-        &self.slot
-    }
-
-    fn current(&self) -> MutexGuard<'_, Option<Current>> {
-        // 临界区里只有字段赋值与克隆，不会 panic；真中毒说明程序已处于未知状态，直接崩。
-        self.current.lock().expect("运行中游戏的锁已中毒")
-    }
-
-    /// 进程起来、占用转为运行中之后记下这一局。
-    fn set_running(&self, ticket: SlotTicket, run: &GameRun) {
-        let account = run.account();
-        *self.current() = Some(Current {
-            ticket,
-            info: RunningGameInfoDto {
-                version_id: run.version_id().to_owned(),
-                pid: run.pid(),
-                started_at: run.started_at(),
-                running_since: run.running_since(),
-                offline: run.offline(),
-                reattached: run.reattached(),
-                account: RunningGameAccountDto {
-                    uuid: account.uuid.clone(),
-                    name: account.name.clone(),
-                    account_type: account.account_type,
-                },
-            },
-            marker: run.log_marker(),
-            game_log_file: run.game_log_file(),
-        });
-    }
-
-    /// 放开运行中的占用。凭据过期（槽已换了主人）时什么都不做。
-    fn release(&self, ticket: SlotTicket) {
-        {
-            let mut current = self.current();
-            if current.as_ref().is_some_and(|c| c.ticket == ticket) {
-                *current = None;
-            }
-        }
-        self.slot.release(ticket);
+    /// 会话表本身：存档备份要看此刻有哪些实例在跑游戏。
+    pub(crate) fn sessions(&self) -> &GameSessions {
+        &self.sessions
     }
 
     fn mark_startup_done(&self) {
         self.startup_done.send_replace(true);
     }
 
-    fn broken_record(&self) -> MutexGuard<'_, Option<BrokenRecordDto>> {
-        self.broken_record.lock().expect("接回记录的锁已中毒")
+    fn broken_records(&self) -> MutexGuard<'_, Vec<BrokenRecordDto>> {
+        // 临界区里只有追加与整份取走，不会 panic；真中毒说明程序已处于未知状态，直接崩。
+        self.broken_records
+            .lock()
+            .expect("读不出的接回记录的锁已中毒")
     }
+
+    /// 等开机接回做完。接回的各局要先进会话表、先占住实例：抢先进表的启动会把它们挤在上限之外，或占住它们的
+    /// 实例让接回落空。接回卡住（进程或磁盘迟迟不应）时只等 [`REATTACH_WAIT`]，到点报 BUSY 让前端稍后重试。
+    async fn wait_for_reattach(&self) -> Result<(), CommandError> {
+        let mut done = self.startup_done.subscribe();
+        let waited = tokio::time::timeout(REATTACH_WAIT, done.wait_for(|done| *done))
+            .await
+            .map(|signal| signal.map(|_| ()));
+        match waited {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(_)) => Err(startup_signal_gone()),
+            Err(_) => {
+                tracing::warn!(
+                    wait_ms = REATTACH_WAIT.as_millis() as u64,
+                    "开机接回迟迟没做完，这次启动报忙"
+                );
+                Err(
+                    CommandError::new(BUSY, "正在重新连接落樱关闭前运行的游戏，请稍后重试")
+                        .with_detail(
+                            json!({ "reason": "reattaching", "version_id": null, "phase": null }),
+                        ),
+                )
+            }
+        }
+    }
+}
+
+/// 开机接回的完成信号随 [`RunningGame`] 一起活着，等它时信号不在只会是装配出了错。
+fn startup_signal_gone() -> CommandError {
+    CommandError::new(
+        crate::commands::error::code::INTERNAL,
+        "启动时重新连接游戏的完成信号已不存在",
+    )
 }
 
 /// 此刻在跑的那一局的账户。
@@ -144,9 +140,11 @@ pub struct RunningGameAccountDto {
     pub account_type: AccountType,
 }
 
-/// 此刻已经跑起来的那一局。
+/// 此刻已经跑起来的一局。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RunningGameInfoDto {
+    /// 这一局的会话 id：这次启动的是启动时的 task_id，接回的是 `reattach-<pid>-<created>`。
+    pub session_id: String,
     pub version_id: String,
     pub pid: Option<u32>,
     /// 这次启动开始（会话日志开始）的 Unix 毫秒。
@@ -169,11 +167,42 @@ pub struct BrokenRecordDto {
     pub message: String,
 }
 
+impl RunningGameInfoDto {
+    fn of(session_id: String, game: RunningSnapshot) -> Self {
+        let RunningSnapshot {
+            version_id,
+            pid,
+            started_at,
+            running_since,
+            offline,
+            reattached,
+            account,
+            ..
+        } = game;
+        Self {
+            session_id,
+            version_id,
+            pid,
+            started_at,
+            running_since,
+            offline,
+            reattached,
+            account: RunningGameAccountDto {
+                uuid: account.uuid,
+                name: account.name,
+                account_type: account.account_type,
+            },
+        }
+    }
+}
+
 /// [`running_game`] 的结果。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RunningGameDto {
-    pub game: Option<RunningGameInfoDto>,
-    pub broken_record: Option<BrokenRecordDto>,
+    /// 此刻已经跑起来的各局，按开局先后；还在加载的不算。
+    pub games: Vec<RunningGameInfoDto>,
+    /// 开机时读不出的接回记录，只交给整个后端进程里的第一次调用。
+    pub broken_records: Vec<BrokenRecordDto>,
 }
 
 /// 启动成功：进程已经起来。
@@ -230,9 +259,11 @@ pub struct LogLineDto {
     pub text: String,
 }
 
-/// [`GAME_LOG_EVENT`] 的负载：一批按发生顺序排列的日志行。
+/// [`GAME_LOG_EVENT`] 的负载：一局的一批按发生顺序排列的日志行。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GameLogDto {
+    /// 这些行属于哪一局。
+    pub session_id: String,
     pub version_id: String,
     pub lines: Vec<LogLineDto>,
 }
@@ -240,6 +271,8 @@ pub struct GameLogDto {
 /// [`GAME_EXIT_EVENT`] 的负载。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GameExitDto {
+    /// 退出的是哪一局。
+    pub session_id: String,
     pub version_id: String,
     pub exit_code: Option<i32>,
     /// 退出码非 0、拿不到退出码或日志有崩溃标记，且不是玩家结束的。
@@ -249,8 +282,8 @@ pub struct GameExitDto {
     pub duration_ms: u64,
 }
 
-impl From<GameExit> for GameExitDto {
-    fn from(exit: GameExit) -> Self {
+impl GameExitDto {
+    fn new(session_id: String, exit: GameExit) -> Self {
         let GameExit {
             version_id,
             exit_code,
@@ -259,6 +292,7 @@ impl From<GameExit> for GameExitDto {
             duration_ms,
         } = exit;
         Self {
+            session_id,
             version_id,
             exit_code,
             crashed,
@@ -279,6 +313,8 @@ pub struct WorldBackupFailureDto {
 /// [`WORLD_BACKUP_EVENT`] 的负载。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct WorldBackupEventDto {
+    /// 备份的是哪一局玩过的存档。
+    pub session_id: String,
     pub instance_id: String,
     /// 备份成的存档文件夹名。
     pub backed_up: Vec<String>,
@@ -290,6 +326,7 @@ const ALL_WORLDS: &str = "*";
 
 /// 自动备份的结果译成事件负载。失败都记 error：自动备份是后台进行的，前端只拿到一条通知，排查要靠日志。
 fn world_backup_event(
+    session_id: &str,
     instance_id: &str,
     outcome: petalfall_core::Result<AutoBackupOutcome>,
 ) -> WorldBackupEventDto {
@@ -317,6 +354,7 @@ fn world_backup_event(
         }
     };
     WorldBackupEventDto {
+        session_id: session_id.to_owned(),
         instance_id: instance_id.to_owned(),
         backed_up,
         failed,
@@ -354,7 +392,7 @@ pub struct PlayRangeArg {
     pub to: String,
 }
 
-/// 把启动事件译成推给前端的负载。阶段事件之外的进度归到当前所在阶段。
+/// 把启动事件译成推给前端的负载。阶段事件之外的进度归到当前所在阶段。启动器日志行的会话 id 就是 `task_id`。
 struct PhaseTranslator {
     task_id: String,
     version_id: String,
@@ -383,15 +421,13 @@ impl PhaseTranslator {
                 Outgoing::Phase(self.phase(None))
             }
             LaunchEvent::Download(progress) => Outgoing::Phase(self.phase(Some(progress.into()))),
-            LaunchEvent::Log { at, level, text } => Outgoing::Log(GameLogDto {
-                version_id: self.version_id.clone(),
-                lines: vec![LogLineDto {
-                    at,
-                    source: LogSource::Launcher,
-                    level,
-                    text,
-                }],
-            }),
+            LaunchEvent::Log { at, level, text } => Outgoing::Log(launcher_line(
+                &self.task_id,
+                &self.version_id,
+                at,
+                level,
+                text,
+            )),
         }
     }
 
@@ -406,8 +442,9 @@ impl PhaseTranslator {
 }
 
 /// 一批游戏输出转成日志行。级别只看文本不看来自哪条流：会话日志不记流，读回时也只能看文本。
-fn game_log(version_id: &str, batch: Vec<LogLine>) -> GameLogDto {
+fn game_log(session_id: &str, version_id: &str, batch: Vec<LogLine>) -> GameLogDto {
     GameLogDto {
+        session_id: session_id.to_owned(),
         version_id: version_id.to_owned(),
         lines: batch
             .into_iter()
@@ -421,10 +458,19 @@ fn game_log(version_id: &str, batch: Vec<LogLine>) -> GameLogDto {
     }
 }
 
-fn busy(err: SlotBusy) -> CommandError {
+fn busy(err: SessionBusy) -> CommandError {
     let phase = if err.running { "running" } else { "loading" };
     CommandError::new(BUSY, err.to_string())
-        .with_detail(json!({ "version_id": err.version_id, "phase": phase }))
+        .with_detail(json!({ "reason": err.reason, "version_id": err.version_id, "phase": phase }))
+}
+
+/// 会话表不收这次启动。会话 id 就是前端给的 task_id，重复只会是前端复用了还在进行的那一次的 id。
+fn refused(err: ReserveRefused) -> CommandError {
+    match err {
+        ReserveRefused::Busy(err) => busy(err),
+        ReserveRefused::Duplicate(err) => CommandError::invalid_argument(err.to_string())
+            .with_detail(json!({ "field": "taskId" })),
+    }
 }
 
 /// 启动失败转成命令错误：可处理的失败用失败码，插值参数平铺进 `detail`，原因链放 `detail.causes`。
@@ -454,58 +500,65 @@ fn launch_error(err: LaunchFailed) -> CommandError {
 
 /// 等游戏退出并译成退出事件。等待进程本身失败时门面照样给出这一局的结局（退出码无从得知按崩溃判定，
 /// 玩家点过结束的算结束），那次失败与记账失败一起只记进启动器日志：前端总要有一个结局才能离开运行态。
-async fn settle(finish: impl Future<Output = Finished>) -> GameExitDto {
+async fn settle(session_id: &str, finish: impl Future<Output = Finished>) -> GameExitDto {
     let Finished { exit, problems } = finish.await;
     for problem in &problems {
-        tracing::error!(version = %exit.version_id, error = %problem, "游戏收尾出现问题");
+        tracing::error!(session = session_id, version = %exit.version_id, error = %problem, "游戏收尾出现问题");
     }
-    exit.into()
+    GameExitDto::new(session_id.to_owned(), exit)
 }
 
-/// 被监控的一局游戏：哪个实例、会话从何时算起（自动备份只挑这之后写过 level.dat 的存档）、启动时的游戏目录、
-/// 它连同基底的占用。
+/// 被监控的一局游戏：哪一局、哪个实例、会话从何时算起（自动备份只挑这之后写过 level.dat 的存档）、启动时的
+/// 游戏目录、它连同基底的占用、它自己那一份接回记录。
 struct Watched {
+    session_id: String,
     version_id: String,
     session_started: SystemTime,
     /// 自动备份认它：游戏运行期间可以切换当前目录，切走之后按实例名解析到的是新目录里另一个同名实例。
     game_dir: PathBuf,
     instance: ChainGuard,
+    /// 收尾时只删这一份：别的局的记录各归各的。没写成时为 `None`，什么都不删。
+    record: Option<RecordFile>,
 }
 
-/// 监控一局游戏：收尾后先放开占用槽，再推退出事件。
+/// 监控一局游戏：收尾后先从会话表放开这一局，再推退出事件。
 ///
-/// 关着自动备份时实例与基底的占用同占用槽一起放开。开着时实例自己的占用先原地转成「备份」、基底放开，再放开
-/// 占用槽：中间不留空档，备份期间实例不会被改名、删除或再次启动，基底却能启动；退出事件照常先推（前端据此离开
+/// 关着自动备份时实例与基底的占用同这一局一起放开。开着时实例自己的占用先原地转成「备份」、基底放开，再从会话表
+/// 放开：中间不留空档，备份期间实例不会被改名、删除或再次启动，基底却能启动；退出事件照常先推（前端据此离开
 /// 运行态），备份做完才放开实例、推备份事件。
 async fn watch(
     facade: &Facade,
     watched: Watched,
     finish: impl Future<Output = Finished>,
-    release_slot: impl FnOnce(),
+    release_session: impl FnOnce(),
     emit_exit: impl FnOnce(GameExitDto),
     emit_backup: impl FnOnce(WorldBackupEventDto),
 ) {
     let Watched {
+        session_id,
         version_id,
         session_started,
         game_dir,
         instance,
+        record,
     } = watched;
-    let exit = settle(finish).await;
+    let exit = settle(&session_id, finish).await;
     // 收尾记账做完才删：删在前面的话，这期间落樱退出，下次打开就既认不出这一局、也补不上它的记账。
     // 删不掉的记录指向一个已经退出的进程，下次打开时按「进程已退出」丢弃。
-    if let Err(err) = facade.snapshot().await.remove_running_record().await {
-        tracing::error!(version = %version_id, error = %err, "删除接回记录失败");
+    if let Some(record) = &record {
+        if let Err(err) = facade.snapshot().await.remove_running_record(record).await {
+            tracing::error!(session = %session_id, version = %version_id, error = %err, "删除接回记录失败");
+        }
     }
     let auto = facade.read().await.config().world_backup.auto;
     if !auto {
         drop(instance);
-        release_slot();
+        release_session();
         emit_exit(exit);
         return;
     }
     let instance = instance.into_backup();
-    release_slot();
+    release_session();
     emit_exit(exit);
     // 不挂取消令牌：自动备份不是前端发起的任务，没有能取消它的入口。设置照此刻的，目录照这一局的：
     // 存档与备份都按游戏目录放，指回这一局的目录就是备份它玩过的那个实例。
@@ -517,32 +570,19 @@ async fn watch(
         .auto_backup_after_session(&version_id, session_started)
         .await;
     drop(instance);
-    emit_backup(world_backup_event(&version_id, outcome));
+    emit_backup(world_backup_event(&session_id, &version_id, outcome));
 }
 
 /// 实例与它基底的占用随进程寿命：游戏退出、收尾记账做完后放开基底，开着自动备份时实例留到备份做完。删除、
-/// 改名、补全它们在这期间被拒绝。
-fn spawn_watch(
-    app: AppHandle,
-    ticket: SlotTicket,
-    instance: ChainGuard,
-    run: GameRun,
-    session_started: SystemTime,
-) {
-    let version_id = run.version_id().to_owned();
-    let game_dir = run.game_dir().to_path_buf();
+/// 改名、补全它们在这期间被拒绝。凭据留在放开会话的闭包里：凭据只有会话表发得出。
+fn spawn_watch(app: AppHandle, ticket: SessionTicket, watched: Watched, run: GameRun) {
     tauri::async_runtime::spawn(async move {
         let facade = app.state::<Facade>();
         watch(
             &facade,
-            Watched {
-                version_id,
-                session_started,
-                game_dir,
-                instance,
-            },
+            watched,
             run.finish(),
-            || app.state::<RunningGame>().release(ticket),
+            || app.state::<RunningGame>().sessions.release(ticket),
             |exit| events::emit(&app, GAME_EXIT_EVENT, exit),
             |backup| events::emit(&app, WORLD_BACKUP_EVENT, backup),
         )
@@ -550,10 +590,10 @@ fn spawn_watch(
     });
 }
 
-/// 启动前的两道占用：全局只跑一个游戏（[`BUSY`]），目标实例此刻没有在安装、补全、改名或删除，
-/// 它继承链上的基底版本也没有在做这几件事（`instance_busy`）。加载器实例的客户端 jar 与 natives 在
-/// 基底的目录里，基底跟着实例一直占到游戏退出。后一道失败时前一道的预留随返回值一起丢弃，不会把
-/// 占用槽留在加载中。
+/// 启动前的两道占用：会话表收下这一局（不收时 [`BUSY`]，会话 id 重复时 `invalid_argument`），目标实例此刻
+/// 没有在安装、补全、改名或删除，它继承链上的基底版本也没有在做这几件事（`instance_busy`）。加载器实例的客户端
+/// jar 与 natives 在基底的目录里，基底跟着实例一直占到游戏退出。后一道失败时前一道的预留随返回值一起丢弃，
+/// 不会把这一局留在表里。
 ///
 /// 两道占用都只看内存；占住实例自己之后、读它的继承链之前，先以「使用」方式核对游戏目录的数据格式记号
 /// （[`Petalfall::guard_game_dir`]），这是启动碰游戏目录的第一下。核对有时限，游戏目录在断开的网络共享上时
@@ -564,9 +604,13 @@ async fn reserve_launch<'a>(
     running: &'a RunningGame,
     locks: &InstanceLocks,
     petalfall: &Petalfall,
+    task_id: &str,
     version_id: &str,
-) -> Result<(SlotReservation<'a>, ChainGuard), CommandError> {
-    let reservation = running.slot.reserve(version_id).map_err(busy)?;
+) -> Result<(SessionReservation<'a>, ChainGuard), CommandError> {
+    let reservation = running
+        .sessions
+        .reserve_loading(task_id, version_id, petalfall.game_dir())
+        .map_err(refused)?;
     let instance = locks
         .in_dir(petalfall.game_dir())
         .acquire_with_chain(version_id, InstanceActivity::Launching, async {
@@ -575,6 +619,42 @@ async fn reserve_launch<'a>(
         })
         .await?;
     Ok((reservation, instance))
+}
+
+/// 拉起进程之前占下的一切，失败时随丢弃一起放开。
+struct Admitted<'a> {
+    reservation: SessionReservation<'a>,
+    instance: ChainGuard,
+    task: TaskHandle<'a>,
+    /// 挂着这次启动的取消令牌。
+    petalfall: Petalfall,
+}
+
+/// 拉起进程之前的准入，依次：等开机接回做完，取门面快照，进会话表，占实例与它的基底，查共用存档，登记任务。
+/// 快照排在等待之后：等的这几秒里当前游戏目录可能已经换了。任何一步被拒，前面占下的随返回值一起放开，任务也
+/// 不登记。
+async fn admit_launch<'a>(
+    running: &'a RunningGame,
+    facade: &Facade,
+    locks: &InstanceLocks,
+    tasks: &'a TaskRegistry,
+    task_id: &str,
+    version_id: &str,
+) -> Result<Admitted<'a>, CommandError> {
+    running.wait_for_reattach().await?;
+    let petalfall = facade.snapshot().await;
+    let (reservation, instance) =
+        reserve_launch(running, locks, &petalfall, task_id, version_id).await?;
+    // 共用存档的实例：先占住自己再查别人，查完之后再有别的实例想备份共用存档，会被会话表那一侧的检查挡住。
+    ensure_saves_free_for_launch(&petalfall, locks, version_id).await?;
+    let task = tasks.register(task_id)?;
+    let petalfall = petalfall.with_cancel(task.token().clone());
+    Ok(Admitted {
+        reservation,
+        instance,
+        task,
+        petalfall,
+    })
 }
 
 /// 用哪个账户启动。
@@ -592,6 +672,10 @@ enum AccountArg {
 /// `offline_fallback` 为真时以离线方式进单人：不刷新登录，用账户上次登录时的档案名进游戏。能否放行由
 /// 后端凭这个账户上一次启动的失败判定，不能放行时报 `invalid_argument`（`detail.field` 为
 /// `offlineFallback`，`detail.reason` 为拒绝原因）。取消、占用与互斥的语义与普通启动相同。
+///
+/// 开机接回上次关闭前在跑的游戏还没做完时先等它，最多等 [`REATTACH_WAIT`]，等不到报 BUSY（`detail.reason`
+/// 为 `reattaching`）。会话表不收时报 BUSY（`detail.reason` 为 `limit` 或 `loading`，`version_id` 与 `phase`
+/// 是挡住它的那一局）；`task_id` 与表里某一局的会话 id 重复时报 `invalid_argument`（`detail.field` 为 `taskId`）。
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn launch_game(
@@ -616,13 +700,13 @@ pub async fn launch_game(
             ))
         }
     };
-    let petalfall = facade.snapshot().await;
     // 实例与它基底的占用从这里一直持有到游戏退出。
-    let (reservation, instance) = reserve_launch(&running, &locks, &petalfall, &version_id).await?;
-    // 共用存档的实例：先占住自己再查别人，查完之后再有别的实例想备份共用存档，会被占用槽那一侧的检查挡住。
-    ensure_saves_free_for_launch(&petalfall, &locks, &version_id).await?;
-    let task = tasks.register(&task_id)?;
-    let petalfall = petalfall.with_cancel(task.token().clone());
+    let Admitted {
+        reservation,
+        instance,
+        task,
+        petalfall,
+    } = admit_launch(&running, &facade, &locks, &tasks, &task_id, &version_id).await?;
 
     let (events_tx, mut events_rx) = mpsc::unbounded_channel::<LaunchEvent>();
     let phase_app = app.clone();
@@ -637,7 +721,7 @@ pub async fn launch_game(
     });
     // 游戏输出的转发寿命随进程：管道关闭后汇流任务放掉发送端，循环自然结束，所以这里不 await。
     let (log_tx, log_rx) = mpsc::unbounded_channel::<Vec<LogLine>>();
-    forward_game_log(&app, version_id.clone(), log_rx);
+    forward_game_log(&app, task_id.clone(), version_id.clone(), log_rx);
 
     // 在拉起进程之前取：这之后被写过 level.dat 的存档，就是这一局进过的存档。
     let session_started = SystemTime::now();
@@ -669,56 +753,76 @@ pub async fn launch_game(
         tracing::error!(error = %err, "启动阶段转发任务异常结束");
     }
     let run = launched?;
-    if let Err(err) = save_record(&petalfall, &run, session_started).await {
-        // 写不成不挡这一局：游戏照常运行、照常监控，只是落樱在这期间关掉的话，再打开时认不出它。
-        let text = format!(
-            "本次游戏的重新连接记录未能写入（{}）。如在游戏运行中关闭落樱，再次打开后将无法识别本次游戏",
-            error_with_causes(&err)
-        );
-        tracing::warn!(version = %version_id, "{text}");
-        if let Err(mark_err) = run
-            .log_marker()
-            .mark(LauncherLevel::Warn, text.clone())
-            .await
-        {
-            tracing::warn!(error = %mark_err, "会话日志里记不下接回记录没写成");
+    let record = match save_record(&petalfall, &reservation, &run, session_started).await {
+        Ok(record) => Some(record),
+        Err(err) => {
+            // 写不成不挡这一局：游戏照常运行、照常监控，只是落樱在这期间关掉的话，再打开时认不出它。
+            let text = format!(
+                "本次游戏的重新连接记录未能写入（{}）。如在游戏运行中关闭落樱，再次打开后将无法识别本次游戏",
+                error_with_causes(&err)
+            );
+            tracing::warn!(session = %task_id, version = %version_id, "{text}");
+            if let Err(mark_err) = run
+                .log_marker()
+                .mark(LauncherLevel::Warn, text.clone())
+                .await
+            {
+                tracing::warn!(error = %mark_err, "会话日志里记不下接回记录没写成");
+            }
+            events::emit(
+                &app,
+                GAME_LOG_EVENT,
+                launcher_line(&task_id, &version_id, run.now(), LauncherLevel::Warn, text),
+            );
+            None
         }
-        events::emit(
-            &app,
-            GAME_LOG_EVENT,
-            launcher_line(&version_id, run.now(), LauncherLevel::Warn, text),
-        );
-    }
+    };
 
     let launched = LaunchedDto {
         pid: run.pid(),
         offline: run.offline(),
     };
-    let ticket = reservation.occupy(run.kill_switch());
-    running.set_running(ticket, &run);
+    let ticket = reservation.occupy(run.kill_switch(), run.snapshot());
     instance.set_activity(InstanceActivity::Running);
-    spawn_watch(app, ticket, instance, run, session_started);
+    let watched = Watched {
+        session_id: task_id,
+        version_id,
+        session_started,
+        game_dir: run.game_dir().to_path_buf(),
+        instance,
+        record,
+    };
+    spawn_watch(app, ticket, watched, run);
     Ok(launched)
 }
 
-/// 写下这一局的接回记录。
+/// 写下这一局的接回记录，交回写进了哪份文件。写在哪由会话表在表锁内定：旧位置同一时刻只归一局。
 async fn save_record(
     petalfall: &Petalfall,
+    reservation: &SessionReservation<'_>,
     run: &GameRun,
     session_started: SystemTime,
-) -> petalfall_core::Result<()> {
+) -> petalfall_core::Result<RecordFile> {
     let backup_since = session_started
         .duration_since(UNIX_EPOCH)
         .map_err(petalfall_core::CoreError::SystemClock)?;
     let backup_since = u64::try_from(backup_since.as_millis()).expect("毫秒数在 u64 范围内");
+    let record = run.running_record(backup_since)?;
     petalfall
-        .save_running_record(&run.running_record(backup_since)?)
+        .save_running_record(reservation.claim_record_slot(), &record)
         .await
 }
 
 /// 一行启动器日志，推给前端。
-fn launcher_line(version_id: &str, at: u64, level: LauncherLevel, text: String) -> GameLogDto {
+fn launcher_line(
+    session_id: &str,
+    version_id: &str,
+    at: u64,
+    level: LauncherLevel,
+    text: String,
+) -> GameLogDto {
     GameLogDto {
+        session_id: session_id.to_owned(),
         version_id: version_id.to_owned(),
         lines: vec![LogLineDto {
             at,
@@ -729,8 +833,8 @@ fn launcher_line(version_id: &str, at: u64, level: LauncherLevel, text: String) 
     }
 }
 
-/// 此刻已经跑起来的那一局（这次启动的与开机接回的都算，还在加载的不算），连同开机时读不出的接回记录
-/// （只交给第一次调用）。先等开机时的接回尝试做完，否则开机就来问的前端会错过接回的那一局。
+/// 此刻已经跑起来的各局（这次启动的与开机接回的都算，还在加载的不算），连同开机时读不出的接回记录
+/// （只交给第一次调用）。先等开机时的接回尝试做完，否则开机就来问的前端会错过接回的那几局。
 #[tauri::command]
 pub async fn running_game(running: State<'_, RunningGame>) -> Result<RunningGameDto, CommandError> {
     running_game_now(&running).await
@@ -738,104 +842,192 @@ pub async fn running_game(running: State<'_, RunningGame>) -> Result<RunningGame
 
 async fn running_game_now(running: &RunningGame) -> Result<RunningGameDto, CommandError> {
     let mut done = running.startup_done.subscribe();
-    done.wait_for(|done| *done).await.map_err(|_| {
-        CommandError::new(
-            crate::commands::error::code::INTERNAL,
-            "启动时重新连接游戏的完成信号已不存在",
-        )
-    })?;
-    let game = running
-        .current()
-        .as_ref()
-        .map(|current| current.info.clone());
-    let broken_record = running.broken_record().take();
+    done.wait_for(|done| *done)
+        .await
+        .map_err(|_| startup_signal_gone())?;
+    let games = running
+        .sessions
+        .running()
+        .into_iter()
+        .map(|(session_id, game)| RunningGameInfoDto::of(session_id, game))
+        .collect();
+    let broken_records = std::mem::take(&mut *running.broken_records());
     Ok(RunningGameDto {
-        game,
-        broken_record,
+        games,
+        broken_records,
     })
 }
 
-/// 开机时在后台按接回记录接回落樱关闭前启动、此刻仍在运行的游戏。在 setup 里调：前端加载要几百毫秒，这期间
-/// 已经接回并占住槽，玩家抢先点启动也会被「正在运行」挡住。
+/// 开机时在后台逐份接回落樱关闭前启动、此刻仍在运行的游戏，全部试完才放行 `launch_game` 与
+/// [`running_game`]。在 setup 里调：前端加载要几百毫秒，这期间接回的各局已经进了会话表。
 pub fn reattach_in_background(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        let petalfall = app.state::<Facade>().snapshot().await;
         let running = app.state::<RunningGame>();
-        if let Err(err) = reattach_recorded(&app).await {
-            tracing::error!(error = %err, causes = ?crate::commands::error::source_chain(&err), "接回上次关闭前在跑的游戏失败");
-        }
+        reattach_records(
+            &petalfall,
+            &running,
+            &app.state::<InstanceLocks>(),
+            |session_id, version_id| {
+                let (log_tx, log_rx) = mpsc::unbounded_channel::<Vec<LogLine>>();
+                forward_game_log(&app, session_id.to_owned(), version_id.to_owned(), log_rx);
+                Some(log_tx)
+            },
+            |ticket, watched, run| spawn_watch(app.clone(), ticket, watched, run),
+        )
+        .await;
         running.mark_startup_done();
     });
 }
 
-/// 读接回记录、核对进程、接回并开始监控。记录读不出时留给 [`running_game`] 交给前端；进程已不在或对不上时
-/// 删掉记录。文件本身读不了等意外的失败冒泡：记录留着，下次打开再试。
-async fn reattach_recorded(app: &AppHandle) -> petalfall_core::Result<()> {
-    let facade = app.state::<Facade>();
-    let petalfall = facade.snapshot().await;
-    let running = app.state::<RunningGame>();
-    let record = match petalfall.load_running_record().await {
-        Ok(RecordLoad::Missing) => return Ok(()),
-        Ok(RecordLoad::Loaded(record)) => record,
-        Ok(RecordLoad::Broken {
-            path,
-            moved_to,
-            error,
-        }) => {
-            tracing::error!(path = %path.display(), moved_to = ?moved_to, error = %error_with_causes(&error), "接回记录读不出来，改名留存");
-            *running.broken_record() = Some(BrokenRecordDto {
-                path: path.display().to_string(),
-                moved_to: moved_to.map(|path| path.display().to_string()),
-                message: error_with_causes(&error),
-            });
-            return Ok(());
+/// 接回的那一局的会话 id。进程凭据在系统里唯一，渲染进程重载后再问也是同一个 id。
+fn reattach_session_id(record: &RunningRecord) -> String {
+    format!("reattach-{}-{}", record.process.pid, record.process.created)
+}
+
+/// 开机时读到的接回记录逐份处理，一份出错只记日志、不挡别的。接回的各局进会话表（不看上限）后交给 `watch`；
+/// `forward` 给接回的那一局一条推游戏输出的通道。读不出、读不了的记录收进 [`RunningGame`]，留给
+/// [`running_game`] 交给前端。旧位置上的记录没接回却还留在原处时钉住旧位置：之后的新局都写新目录，不盖掉它。
+async fn reattach_records(
+    petalfall: &Petalfall,
+    running: &RunningGame,
+    locks: &InstanceLocks,
+    mut forward: impl FnMut(&str, &str) -> Option<LogBatchSink>,
+    mut watch: impl FnMut(SessionTicket, Watched, GameRun),
+) {
+    for scanned in petalfall.load_running_records().await {
+        let (file, record) = match scanned {
+            ScannedRecord::Loaded { file, record } => (file, record),
+            ScannedRecord::Broken {
+                file,
+                moved_to,
+                error,
+            } => {
+                tracing::error!(path = %file.path.display(), moved_to = ?moved_to, error = %error_with_causes(&error), "接回记录读不出来，改名留存");
+                // 改名没成时它还在原处。
+                if moved_to.is_none() {
+                    pin_if_legacy(running, file.slot);
+                }
+                running.broken_records().push(BrokenRecordDto {
+                    path: file.path.display().to_string(),
+                    moved_to: moved_to.map(|path| path.display().to_string()),
+                    message: error_with_causes(&error),
+                });
+                continue;
+            }
+            ScannedRecord::Unreadable { file, error } => {
+                // 文件在、却读不了（权限、磁盘），或新目录列不出来：原样留着，下次打开再试；告诉前端这一局不会补记。
+                tracing::error!(path = %file.path.display(), error = %error_with_causes(&error), "接回记录读取失败，留着下次再试");
+                pin_if_legacy(running, file.slot);
+                running.broken_records().push(BrokenRecordDto {
+                    path: file.path.display().to_string(),
+                    moved_to: None,
+                    message: error_with_causes(&error),
+                });
+                continue;
+            }
+        };
+        let slot = file.slot;
+        match reattach_one(petalfall, running, locks, file, &record, &mut forward).await {
+            Ok(Reattach::Adopted(adopted)) => {
+                let Adopted {
+                    ticket,
+                    watched,
+                    run,
+                } = *adopted;
+                watch(ticket, watched, run);
+            }
+            Ok(Reattach::Gone) => {}
+            Ok(Reattach::Kept) => pin_if_legacy(running, slot),
+            Err(err) => {
+                tracing::error!(version = %record.instance_id, pid = record.process.pid, error = %err, causes = ?crate::commands::error::source_chain(&err), "接回上次关闭前在跑的游戏失败，记录留着下次再试");
+                pin_if_legacy(running, slot);
+            }
         }
-        Err(err) => {
-            // 文件在、却读不了（权限、磁盘）：没有移走，告诉前端这一局不会补记。
-            *running.broken_record() = Some(BrokenRecordDto {
-                path: petalfall.running_record_path().display().to_string(),
-                moved_to: None,
-                message: error_with_causes(&err),
-            });
-            return Err(err);
-        }
-    };
+    }
+}
+
+fn pin_if_legacy(running: &RunningGame, slot: RecordSlot) {
+    if slot == RecordSlot::Legacy {
+        running.sessions.pin_legacy_record();
+    }
+}
+
+/// 一份读得出的接回记录处理到了哪一步。
+enum Reattach {
+    /// 接回了，已进会话表。
+    Adopted(Box<Adopted>),
+    /// 进程已不在或对不上，记录已删。
+    Gone,
+    /// 没接回，记录留着，下次打开再试。
+    Kept,
+}
+
+/// 接回的一局，交给监控。
+struct Adopted {
+    ticket: SessionTicket,
+    watched: Watched,
+    run: GameRun,
+}
+
+/// 接回一份记录：核对进程（对不上删掉这一份）、占实例（占不住跳过、留着）、接上会话日志与输出、进会话表。
+/// 出错时记录留着，下次打开再试。
+async fn reattach_one(
+    petalfall: &Petalfall,
+    running: &RunningGame,
+    locks: &InstanceLocks,
+    file: RecordFile,
+    record: &RunningRecord,
+    forward: &mut impl FnMut(&str, &str) -> Option<LogBatchSink>,
+) -> petalfall_core::Result<Reattach> {
+    let session_id = reattach_session_id(record);
     let process = match record.open_process()? {
         Ok(process) => process,
         Err(refusal) => {
-            tracing::info!(version = %record.instance_id, pid = record.process.pid, %refusal, "上次关闭前在跑的游戏没有接回");
-            return petalfall.remove_running_record().await;
+            tracing::info!(session = %session_id, version = %record.instance_id, %refusal, "上次关闭前在跑的游戏没有接回");
+            petalfall.remove_running_record(&file).await?;
+            return Ok(Reattach::Gone);
         }
     };
-    let reservation = match running.slot.reserve(&record.instance_id) {
-        Ok(reservation) => reservation,
-        Err(busy) => {
-            // 开机时还没有前端，没有谁能先占住槽；真走到这里说明装配顺序出了问题。记录留着，下次再接。
-            tracing::error!(version = %record.instance_id, error = %busy, "开机接回时占用槽已被占着，不接回");
-            return Ok(());
-        }
-    };
-    let Some(instance) = hold_reattached(
-        &app.state::<InstanceLocks>(),
-        &petalfall,
-        &record.instance_id,
-        &record.game_dir,
-    )
-    .await
+    let Some(instance) =
+        hold_reattached(locks, petalfall, &record.instance_id, &record.game_dir).await
     else {
         // 开机时不该有人占着实例；占不住就不接，记录留着，下次打开再试。
-        return Ok(());
+        return Ok(Reattach::Kept);
     };
-    let (log_tx, log_rx) = mpsc::unbounded_channel::<Vec<LogLine>>();
-    forward_game_log(app, record.instance_id.clone(), log_rx);
-    let run = petalfall.reattach(&record, process, Some(log_tx)).await?;
-    let ticket = reservation.occupy(run.kill_switch());
-    running.set_running(ticket, &run);
+    let run = petalfall
+        .reattach(record, process, forward(&session_id, &record.instance_id))
+        .await?;
+    let ticket = match running.sessions.adopt(
+        &session_id,
+        &record.game_dir,
+        file.slot,
+        run.kill_switch(),
+        run.snapshot(),
+    ) {
+        Ok(ticket) => ticket,
+        Err(err) => {
+            // 同一个进程的记录读的时候已经去重，表里此刻也只有接回的各局；真走到这里说明装配出了问题。
+            tracing::error!(session = %session_id, error = %err, "接回的这一局已在会话表里，不再接一次");
+            return Ok(Reattach::Kept);
+        }
+    };
     instance.set_activity(InstanceActivity::Running);
-    tracing::info!(version = %record.instance_id, pid = record.process.pid, "接回了上次关闭前在跑的游戏");
-    let session_started = UNIX_EPOCH + Duration::from_millis(record.backup_since);
-    spawn_watch(app.clone(), ticket, instance, run, session_started);
-    Ok(())
+    tracing::info!(session = %session_id, version = %record.instance_id, pid = record.process.pid, "接回了上次关闭前在跑的游戏");
+    let watched = Watched {
+        session_id,
+        version_id: record.instance_id.clone(),
+        session_started: UNIX_EPOCH + Duration::from_millis(record.backup_since),
+        game_dir: record.game_dir.clone(),
+        instance,
+        record: Some(file),
+    };
+    Ok(Reattach::Adopted(Box::new(Adopted {
+        ticket,
+        watched,
+        run,
+    })))
 }
 
 /// 接回的那一局占住实例与基底，与启动时一样防它在运行期间被改名、删除、补全、移走。基底按当前游戏目录读继承链：
@@ -883,38 +1075,71 @@ async fn hold_reattached(
 /// 之后的进程一直挂着。
 pub const EXIT_MARK_DEADLINE: Duration = Duration::from_secs(2);
 
-/// 落樱退出时游戏还在跑：在会话日志里留一行说明并把写缓冲落盘。不落盘的话缓冲里最后几行随进程没了，日志里也
-/// 看不出从哪一刻起不再记录。在 `RunEvent::Exit` 里调，结果只进启动器日志。
+/// 落樱退出时还有游戏在跑：在各局的会话日志里留一行说明并把写缓冲落盘。不落盘的话缓冲里最后几行随进程没了，
+/// 日志里也看不出从哪一刻起不再记录。在 `RunEvent::Exit` 里调，结果只进启动器日志。
 pub fn mark_on_exit(app: &AppHandle) {
-    let marked = app
-        .state::<RunningGame>()
-        .current()
-        .as_ref()
-        .map(|current| {
-            (
-                current.marker.clone(),
-                current.game_log_file.clone(),
-                current.info.version_id.clone(),
-            )
-        });
-    let Some((marker, game_log, version)) = marked else {
-        return;
-    };
-    let text = format!(
-        "落樱已关闭，游戏仍在运行。后续游戏输出不在此日志中，见 {}。游戏结束前重新打开落樱，将重新连接本次游戏",
-        game_log.display()
+    mark_games_on_exit(
+        app.state::<RunningGame>().sessions.running(),
+        EXIT_MARK_DEADLINE,
     );
-    match block_on_within(EXIT_MARK_DEADLINE, marker.mark(LauncherLevel::Warn, text)) {
-        Ok(Ok(true)) => tracing::info!(version, "落樱退出时游戏仍在运行，会话日志已留下说明并落盘"),
-        Ok(Ok(false)) => tracing::info!(version, "落樱退出时游戏仍在运行，这一局没有会话日志可写"),
-        Ok(Err(err)) => {
-            tracing::warn!(version, error = %err, "落樱退出时会话日志写入失败，缓冲里最后的输出随退出丢失")
+}
+
+/// 各局的说明并行写，整体只等 `deadline`：挨个等的话，几局卡在同一块磁盘上时退出会被拖成几倍时长。
+fn mark_games_on_exit(games: Vec<(String, RunningSnapshot)>, deadline: Duration) {
+    if games.is_empty() {
+        return;
+    }
+    // 到点时还没写完的那几局，超时只能报出它们。
+    let pending = std::cell::RefCell::new(
+        games
+            .iter()
+            .map(|(session_id, game)| (session_id.clone(), game.version_id.clone()))
+            .collect::<Vec<_>>(),
+    );
+    let marked = block_on_within(deadline, async {
+        let mut marks = tokio::task::JoinSet::new();
+        for (session_id, game) in games {
+            let text = format!(
+                "落樱已关闭，游戏仍在运行。后续游戏输出不在此日志中，见 {}。游戏结束前重新打开落樱，将重新连接本次游戏",
+                game.game_log_file.display()
+            );
+            marks.spawn(async move {
+                let outcome = game.marker.mark(LauncherLevel::Warn, text).await;
+                (session_id, game.version_id, outcome)
+            });
         }
-        Err(_) => tracing::warn!(
-            version,
-            deadline_ms = EXIT_MARK_DEADLINE.as_millis() as u64,
-            "落樱退出时会话日志落盘超时，缓冲里最后的输出随退出丢失"
-        ),
+        while let Some(joined) = marks.join_next().await {
+            let (session, version, outcome) = match joined {
+                Ok(done) => done,
+                Err(err) => {
+                    tracing::error!(error = %err, "落樱退出时给会话日志留说明的任务异常结束");
+                    continue;
+                }
+            };
+            pending.borrow_mut().retain(|(id, _)| *id != session);
+            match outcome {
+                Ok(true) => tracing::info!(
+                    session,
+                    version,
+                    "落樱退出时游戏仍在运行，会话日志已留下说明并落盘"
+                ),
+                Ok(false) => tracing::info!(
+                    session,
+                    version,
+                    "落樱退出时游戏仍在运行，这一局没有会话日志可写"
+                ),
+                Err(err) => {
+                    tracing::warn!(session, version, error = %err, "落樱退出时会话日志写入失败，缓冲里最后的输出随退出丢失")
+                }
+            }
+        }
+    });
+    if marked.is_err() {
+        tracing::warn!(
+            pending = ?pending.into_inner(),
+            deadline_ms = deadline.as_millis() as u64,
+            "落樱退出时会话日志落盘超时，这几局缓冲里最后的输出随退出丢失"
+        );
     }
 }
 
@@ -927,30 +1152,42 @@ fn block_on_within<F: Future>(
     tauri::async_runtime::block_on(async move { tokio::time::timeout(deadline, work).await })
 }
 
-/// 把一批批游戏输出推给前端。寿命随汇流任务：会话结束后发送端放掉，循环自然结束。
+/// 把一局的一批批游戏输出推给前端。寿命随汇流任务：会话结束后发送端放掉，循环自然结束。
 fn forward_game_log(
     app: &AppHandle,
+    session_id: String,
     version_id: String,
     mut rx: mpsc::UnboundedReceiver<Vec<LogLine>>,
 ) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(batch) = rx.recv().await {
-            events::emit(&app, GAME_LOG_EVENT, game_log(&version_id, batch));
+            events::emit(
+                &app,
+                GAME_LOG_EVENT,
+                game_log(&session_id, &version_id, batch),
+            );
         }
     });
 }
 
-/// 结束运行中的游戏，等结束动作执行完才返回；退出结果经 [`GAME_EXIT_EVENT`] 推送。没有运行中的游戏时
-/// 为空操作（加载中的启动用 `cancel_task` 取消）。
+/// 结束运行中的一局，等结束动作执行完才返回；退出结果经 [`GAME_EXIT_EVENT`] 推送。表里查不到这个会话 id
+/// 或那一局还在加载时为空操作（加载中的启动用 `cancel_task` 取消）。
 #[tauri::command]
-pub async fn stop_game(running: State<'_, RunningGame>) -> Result<(), CommandError> {
-    let Some(kill) = running.slot.kill_switch() else {
-        tracing::info!("结束游戏：没有运行中的游戏");
+pub async fn stop_game(
+    session_id: String,
+    running: State<'_, RunningGame>,
+) -> Result<(), CommandError> {
+    stop_session(&running, &session_id).await
+}
+
+async fn stop_session(running: &RunningGame, session_id: &str) -> Result<(), CommandError> {
+    let Some(kill) = running.sessions.kill_switch(session_id) else {
+        tracing::info!(session = session_id, "结束游戏：没有这一局，或它还在加载");
         return Ok(());
     };
     let killed = kill.kill().await?;
-    tracing::info!(killed, "结束游戏");
+    tracing::info!(session = session_id, killed, "结束游戏");
     Ok(())
 }
 
@@ -969,6 +1206,108 @@ pub async fn play_stats(
     })?;
     let petalfall = facade.snapshot().await;
     Ok(petalfall.play_stats(parsed).await?)
+}
+
+/// 用例里当作游戏的真进程。接回要核对 pid、创建时刻与映像路径，记录只能照真进程写。
+#[cfg(all(test, windows))]
+pub(crate) mod test_games {
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, Command, Stdio};
+
+    use petalfall_core::{GameRun, Petalfall, RunningRecord};
+    use serde_json::json;
+
+    /// 一个跑着的假游戏，半分钟后自己退出；测完由调用方结束掉。
+    pub(crate) fn spawn() -> Child {
+        Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    /// `child` 的接回记录：实例 `instance_id` 在 `game_dir` 里，会话从 `started_at`（Unix 毫秒）算起。
+    pub(crate) fn record(
+        child: &Child,
+        instance_id: &str,
+        game_dir: &Path,
+        session_log: Option<&Path>,
+        started_at: u64,
+    ) -> RunningRecord {
+        let (created, exe) = identity(child.id());
+        serde_json::from_value(json!({
+            "format": petalfall_core::reattach::RECORD_FORMAT,
+            "pid": child.id(),
+            "created": created,
+            "exe": exe,
+            "instance_id": instance_id,
+            "game_dir": game_dir,
+            "version_dir": game_dir.join("versions").join(instance_id),
+            "working_dir": game_dir,
+            "session_started_at": started_at,
+            "running_since": started_at,
+            "backup_since": started_at,
+            "session_log": session_log,
+            "java": { "major": 21, "path": "java", "is_64bit": true },
+            "max_memory_mb": 4096,
+            "warnings": [],
+            "offline": false,
+            "account": {
+                "uuid": "0123456789abcdef0123456789abcdef",
+                "name": "Steve",
+                "account_type": "microsoft"
+            }
+        }))
+        .unwrap()
+    }
+
+    /// 按记录接回那个进程，得到它的一局（不推输出）。
+    pub(crate) async fn reattached(petalfall: &Petalfall, record: &RunningRecord) -> GameRun {
+        let process = record
+            .open_process()
+            .unwrap()
+            .expect("记录照真进程写，应对得上");
+        petalfall.reattach(record, process, None).await.unwrap()
+    }
+
+    /// 创建时刻（FILETIME 拼成的 u64）与系统报告的映像路径，取法与接回时核对的一致。
+    fn identity(pid: u32) -> (u64, PathBuf) {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
+        use windows::core::PWSTR;
+        use windows::Win32::Foundation::{CloseHandle, FILETIME};
+        use windows::Win32::System::Threading::{
+            GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+            PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+
+        // SAFETY: 句柄打开后只用于两次查询，随即关闭；出参都是可写的局部变量。
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).unwrap();
+            let mut created = FILETIME::default();
+            let (mut exited, mut kernel, mut user) = (
+                FILETIME::default(),
+                FILETIME::default(),
+                FILETIME::default(),
+            );
+            GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user).unwrap();
+            let mut buf = vec![0u16; 32_768];
+            let mut len = u32::try_from(buf.len()).unwrap();
+            QueryFullProcessImageNameW(
+                handle,
+                PROCESS_NAME_WIN32,
+                PWSTR(buf.as_mut_ptr()),
+                &mut len,
+            )
+            .unwrap();
+            CloseHandle(handle).unwrap();
+            buf.truncate(len as usize);
+            (
+                (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime),
+                PathBuf::from(OsString::from_wide(&buf)),
+            )
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1074,6 +1413,7 @@ mod tests {
         assert_eq!(
             launcher,
             Outgoing::Log(GameLogDto {
+                session_id: "t".into(),
                 version_id: "1.21".into(),
                 lines: vec![LogLineDto {
                     at: 1_700,
@@ -1084,6 +1424,7 @@ mod tests {
             })
         );
         let batch = game_log(
+            "reattach-4242-133000000000000000",
             "1.21",
             vec![
                 LogLine {
@@ -1101,6 +1442,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&batch).unwrap(),
             json!({
+                "session_id": "reattach-4242-133000000000000000",
                 "version_id": "1.21",
                 "lines": [
                     { "at": 10, "source": "game", "level": "info", "text": "[main/INFO]: hi" },
@@ -1110,30 +1452,403 @@ mod tests {
         );
     }
 
-    /// 开机就来问的前端要等接回尝试做完；读不出的记录只交给第一次调用。
-    #[tokio::test]
-    async fn running_game_waits_for_the_startup_attempt_and_hands_the_broken_record_once() {
-        let running = std::sync::Arc::new(RunningGame::default());
-        *running.broken_record() = Some(BrokenRecordDto {
-            path: "C:/Petalfall/running-game.json".into(),
-            moved_to: Some("C:/Petalfall/running-game.broken.json".into()),
-            message: "无法解析 running-game.json：missing field `pid`".into(),
-        });
-        let asking = tokio::spawn({
-            let running = running.clone();
-            async move { running_game_now(&running).await.unwrap() }
-        });
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        assert!(!asking.is_finished(), "接回尝试做完之前不应作答");
+    /// 推进 `work` 一下：还没做完为真。
+    async fn pending<F: Future + Unpin>(work: &mut F) -> bool {
+        tokio::select! {
+            biased;
+            _ = work => false,
+            () = std::future::ready(()) => true,
+        }
+    }
+
+    fn unix_now() -> u64 {
+        let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        u64::try_from(elapsed.as_millis()).unwrap()
+    }
+
+    /// 测完（含失败）结束掉还在跑的假游戏，不留给系统等它自己退出。
+    struct Games(Vec<std::process::Child>);
+
+    impl Drop for Games {
+        fn drop(&mut self) {
+            for child in &mut self.0 {
+                if let Err(err) = child.kill() {
+                    eprintln!("结束假游戏 {} 失败：{err}", child.id());
+                }
+            }
+        }
+    }
+
+    /// 两个跑着的假游戏：甲的记录在旧位置，乙的在新目录，两个实例都在当前游戏目录里。
+    struct TwoRecords {
+        _dir: tempfile::TempDir,
+        facade: Facade,
+        petalfall: Petalfall,
+        files: [RecordFile; 2],
+        ids: [String; 2],
+        _games: Games,
+    }
+
+    async fn two_records() -> TwoRecords {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_with(dir.path(), &[("甲", None), ("乙", None)]);
+        let petalfall = facade.snapshot().await;
+        let game_dir = petalfall.game_dir().to_path_buf();
+        let games = Games(vec![test_games::spawn(), test_games::spawn()]);
+        let started = unix_now();
+        let a = test_games::record(&games.0[0], "甲", &game_dir, None, started);
+        let b = test_games::record(&games.0[1], "乙", &game_dir, None, started);
+        let files = [
+            petalfall
+                .save_running_record(RecordSlot::Legacy, &a)
+                .await
+                .unwrap(),
+            petalfall
+                .save_running_record(RecordSlot::Dir, &b)
+                .await
+                .unwrap(),
+        ];
+        TwoRecords {
+            _dir: dir,
+            facade,
+            petalfall,
+            files,
+            ids: [reattach_session_id(&a), reattach_session_id(&b)],
+            _games: games,
+        }
+    }
+
+    /// 开机接回，交回接回的各局。
+    async fn boot(
+        petalfall: &Petalfall,
+        running: &RunningGame,
+        locks: &InstanceLocks,
+    ) -> Vec<Adopted> {
+        let mut adopted = Vec::new();
+        reattach_records(
+            petalfall,
+            running,
+            locks,
+            |_, _| None,
+            |ticket, watched, run| {
+                adopted.push(Adopted {
+                    ticket,
+                    watched,
+                    run,
+                })
+            },
+        )
+        .await;
+        adopted
+    }
+
+    /// 开机时旧位置与新目录各有一份对得上的记录：两局都接回、都进会话表，上限为 1 也照样接回，两局都在时新的
+    /// 一局进不了表。坏记录改名留存后交给前端。开机就来问的前端要等接回全部做完才答，答两局，坏记录只交第一次。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn startup_reattaches_both_records_and_answers_only_once_done() {
+        let t = two_records().await;
+        std::fs::write(
+            t.petalfall.running_records_dir().join("1-2.json"),
+            b"{ broken",
+        )
+        .unwrap();
+        let running = RunningGame::default();
+        let locks = InstanceLocks::default();
+
+        let asking = running_game_now(&running);
+        tokio::pin!(asking);
+        assert!(pending(&mut asking).await, "接回开始之前不应作答");
+        let adopted = boot(&t.petalfall, &running, &locks).await;
+        assert!(pending(&mut asking).await, "放行之前不应作答");
         running.mark_startup_done();
         let first = asking.await.unwrap();
-        assert_eq!(first.game, None);
         assert_eq!(
-            first.broken_record.map(|broken| broken.moved_to),
-            Some(Some("C:/Petalfall/running-game.broken.json".to_owned()))
+            first
+                .games
+                .iter()
+                .map(|game| (
+                    game.session_id.as_str(),
+                    game.version_id.as_str(),
+                    game.reattached
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (t.ids[0].as_str(), "甲", true),
+                (t.ids[1].as_str(), "乙", true)
+            ]
+        );
+        assert_eq!(
+            first
+                .broken_records
+                .iter()
+                .map(|broken| broken.moved_to.clone())
+                .collect::<Vec<_>>(),
+            [Some(
+                t.petalfall
+                    .running_records_dir()
+                    .join("1-2.broken.json")
+                    .display()
+                    .to_string()
+            )]
         );
         let second = running_game_now(&running).await.unwrap();
-        assert_eq!(second.broken_record, None);
+        assert_eq!(second.games.len(), 2);
+        assert!(second.broken_records.is_empty(), "坏记录只交一次");
+
+        assert_eq!(
+            adopted
+                .iter()
+                .map(|game| game.watched.record.clone())
+                .collect::<Vec<_>>(),
+            [Some(t.files[0].clone()), Some(t.files[1].clone())]
+        );
+        assert_eq!(locks.activity("甲"), Some(InstanceActivity::Running));
+        assert_eq!(locks.activity("乙"), Some(InstanceActivity::Running));
+        let err = reserve_launch(&running, &locks, &t.petalfall, "t-丙", "丙")
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.code, BUSY);
+        assert_eq!(
+            err.detail,
+            Some(json!({ "reason": "limit", "version_id": "乙", "phase": "running" }))
+        );
+    }
+
+    /// 按会话 id 结束一局：查不到的 id 什么都不动；结束甲之后乙还在表里、还在跑，甲收尾只删它自己那份记录。
+    /// 两局都退出之前开不了新的一局，都退出后才行。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stopping_a_game_ends_only_that_game_and_deletes_only_its_record() {
+        let t = two_records().await;
+        let running = RunningGame::default();
+        let locks = InstanceLocks::default();
+        let mut adopted = boot(&t.petalfall, &running, &locks).await.into_iter();
+        running.mark_startup_done();
+
+        stop_session(&running, "reattach-0-0").await.unwrap();
+        assert_eq!(
+            running.sessions.running().len(),
+            2,
+            "查不到的 id 不动任何一局"
+        );
+
+        for (index, game) in [0, 1].into_iter().zip(adopted.by_ref()) {
+            let Adopted {
+                ticket,
+                watched,
+                run,
+            } = game;
+            let exits = std::cell::RefCell::new(Vec::new());
+            let (_, stopped) = tokio::join!(
+                watch(
+                    &t.facade,
+                    watched,
+                    run.finish(),
+                    || running.sessions.release(ticket),
+                    |exit| exits.borrow_mut().push(exit),
+                    |_| {},
+                ),
+                stop_session(&running, &t.ids[index]),
+            );
+            stopped.unwrap();
+            let exits = exits.into_inner();
+            assert_eq!(exits.len(), 1);
+            assert_eq!(exits[0].session_id, t.ids[index]);
+            assert!(exits[0].killed);
+            assert!(!t.files[index].path.exists(), "这一局的记录已删");
+            if index == 0 {
+                assert!(t.files[1].path.exists(), "另一局的记录还在");
+                assert_eq!(
+                    running
+                        .sessions
+                        .running()
+                        .into_iter()
+                        .map(|(id, _)| id)
+                        .collect::<Vec<_>>(),
+                    [t.ids[1].clone()]
+                );
+                let err = reserve_launch(&running, &locks, &t.petalfall, "t-甲", "甲")
+                    .await
+                    .err()
+                    .unwrap();
+                assert_eq!(err.detail.unwrap()["reason"], "limit");
+            }
+        }
+        assert!(running.sessions.occupants().is_empty());
+        assert!(reserve_launch(&running, &locks, &t.petalfall, "t-甲", "甲")
+            .await
+            .is_ok());
+    }
+
+    /// 旧位置那份记录的实例开机时被占着：只跳过它，记录原样留着，新目录那一局照接。旧位置随即被钉住：乙退出、
+    /// 表空出来之后新的一局照样写新目录，旧位置那份逐字节不变。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_legacy_record_left_behind_pins_the_legacy_place() {
+        let t = two_records().await;
+        let running = RunningGame::default();
+        let locks = InstanceLocks::default();
+        let legacy = std::fs::read(&t.files[0].path).unwrap();
+
+        let held = locks.acquire("甲", InstanceActivity::Installing).unwrap();
+        let mut adopted = boot(&t.petalfall, &running, &locks).await;
+        running.mark_startup_done();
+        assert_eq!(
+            adopted
+                .iter()
+                .map(|game| game.watched.session_id.as_str())
+                .collect::<Vec<_>>(),
+            [t.ids[1].as_str()]
+        );
+        assert_eq!(std::fs::read(&t.files[0].path).unwrap(), legacy);
+        assert_eq!(locks.activity("甲"), Some(InstanceActivity::Installing));
+        drop(held);
+
+        let Adopted { ticket, run, .. } = adopted.pop().unwrap();
+        let waiting = tokio::spawn(run.finish());
+        stop_session(&running, &t.ids[1]).await.unwrap();
+        assert!(waiting.await.unwrap().exit.killed);
+        running.sessions.release(ticket);
+
+        let third = Games(vec![test_games::spawn()]);
+        let record =
+            test_games::record(&third.0[0], "甲", t.petalfall.game_dir(), None, unix_now());
+        let run = test_games::reattached(&t.petalfall, &record).await;
+        let (reservation, _instance) = reserve_launch(&running, &locks, &t.petalfall, "t-甲", "甲")
+            .await
+            .unwrap();
+        let saved = save_record(&t.petalfall, &reservation, &run, SystemTime::now())
+            .await
+            .unwrap();
+        assert_eq!(saved.slot, RecordSlot::Dir);
+        assert_eq!(
+            saved.path.parent(),
+            Some(t.petalfall.running_records_dir().as_path())
+        );
+        assert_eq!(std::fs::read(&t.files[0].path).unwrap(), legacy);
+    }
+
+    /// 旧位置的记录读不了（这里被一个同名目录占着）：原样留着下次再试，钉住旧位置，并交给前端。
+    #[tokio::test]
+    async fn an_unreadable_legacy_record_stays_pinned_and_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_with(dir.path(), &[("生存", None)]);
+        let petalfall = facade.snapshot().await;
+        std::fs::create_dir_all(petalfall.running_record_path()).unwrap();
+        let running = RunningGame::default();
+        let locks = InstanceLocks::default();
+
+        assert!(boot(&petalfall, &running, &locks).await.is_empty());
+        let broken = std::mem::take(&mut *running.broken_records());
+        assert_eq!(
+            broken
+                .iter()
+                .map(|broken| (broken.path.clone(), broken.moved_to.clone()))
+                .collect::<Vec<_>>(),
+            [(petalfall.running_record_path().display().to_string(), None)]
+        );
+        assert!(petalfall.running_record_path().is_dir());
+        let (reservation, _instance) =
+            reserve_launch(&running, &locks, &petalfall, "t-生存", "生存")
+                .await
+                .unwrap();
+        assert_eq!(reservation.claim_record_slot(), RecordSlot::Dir);
+    }
+
+    /// 开机接回还没做完时启动先等着，会话表与任务表都不动，放行后才进表、登记任务。接回一直不做完时到
+    /// REATTACH_WAIT 报 BUSY（reason 为 reattaching），会话表、任务表、实例占用都没留下东西。
+    #[tokio::test]
+    async fn launch_waits_for_the_reattach_attempt_and_gives_up_at_the_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_with(dir.path(), &[("生存", None)]);
+        let locks = InstanceLocks::default();
+        let tasks = TaskRegistry::default();
+
+        let running = RunningGame::default();
+        let admitting = admit_launch(&running, &facade, &locks, &tasks, "t1", "生存");
+        tokio::pin!(admitting);
+        assert!(pending(&mut admitting).await);
+        assert!(running.sessions.occupants().is_empty());
+        assert!(!tasks.is_running("t1"));
+        running.mark_startup_done();
+        let admitted = admitting.await.unwrap();
+        assert_eq!(
+            running
+                .sessions
+                .occupants()
+                .into_iter()
+                .map(|occupant| occupant.key)
+                .collect::<Vec<_>>(),
+            ["t1"]
+        );
+        assert!(tasks.is_running("t1"));
+        assert_eq!(locks.activity("生存"), Some(InstanceActivity::Launching));
+        drop(admitted);
+
+        let stuck = RunningGame::default();
+        tokio::time::pause();
+        let begun = tokio::time::Instant::now();
+        let err = admit_launch(&stuck, &facade, &locks, &tasks, "t2", "生存")
+            .await
+            .err()
+            .unwrap();
+        let waited = begun.elapsed();
+        assert!(
+            waited >= REATTACH_WAIT && waited < REATTACH_WAIT + Duration::from_millis(10),
+            "{waited:?}"
+        );
+        assert_eq!(err.code, BUSY);
+        assert_eq!(
+            err.detail,
+            Some(json!({ "reason": "reattaching", "version_id": null, "phase": null }))
+        );
+        assert!(stuck.sessions.occupants().is_empty());
+        assert!(!tasks.is_running("t2"));
+        assert_eq!(locks.activity("生存"), None);
+    }
+
+    /// 落樱退出时两局都在跑：两份会话日志都留下说明，并行写、总共只花一个时限以内。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn exit_marks_every_running_game_within_one_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_with(dir.path(), &[("甲", None), ("乙", None)]);
+        let petalfall = facade.snapshot().await;
+        let games = Games(vec![test_games::spawn(), test_games::spawn()]);
+        let started = unix_now();
+        let mut runs = Vec::new();
+        let mut logs = Vec::new();
+        for (child, id) in games.0.iter().zip(["甲", "乙"]) {
+            let log = dir.path().join(format!("{id}.log"));
+            std::fs::write(
+                &log,
+                format!(
+                    "{}\n# started_at {started}\n# instance {id}\n",
+                    concat!("# ", petalfall_base::app_slug!(), "-launch-log 1")
+                ),
+            )
+            .unwrap();
+            let record = test_games::record(child, id, petalfall.game_dir(), Some(&log), started);
+            runs.push(test_games::reattached(&petalfall, &record).await);
+            logs.push(log);
+        }
+        let snapshots: Vec<_> = runs
+            .iter()
+            .zip(["s-甲", "s-乙"])
+            .map(|(run, id)| (id.to_owned(), run.snapshot()))
+            .collect();
+
+        let begun = std::time::Instant::now();
+        tokio::task::spawn_blocking(move || mark_games_on_exit(snapshots, EXIT_MARK_DEADLINE))
+            .await
+            .unwrap();
+        assert!(
+            begun.elapsed() < EXIT_MARK_DEADLINE,
+            "{:?}",
+            begun.elapsed()
+        );
+        for log in &logs {
+            let text = std::fs::read_to_string(log).unwrap();
+            assert!(text.contains("落樱已关闭，游戏仍在运行"), "{text}");
+        }
     }
 
     /// 退出钩子跑在主线程上、不在运行时里：限时等待照样能用，超时如实报超时，而不是因为在运行时之外建计时器 panic。
@@ -1150,7 +1865,8 @@ mod tests {
     #[test]
     fn running_game_payload_matches_the_frontend_contract() {
         let dto = RunningGameDto {
-            game: Some(RunningGameInfoDto {
+            games: vec![RunningGameInfoDto {
+                session_id: "reattach-4242-133000000000000000".into(),
                 version_id: "1.20.1-fabric".into(),
                 pid: Some(4242),
                 started_at: 1_798_000_000_123,
@@ -1162,13 +1878,18 @@ mod tests {
                     name: "Steve".into(),
                     account_type: AccountType::AuthlibInjector,
                 },
-            }),
-            broken_record: None,
+            }],
+            broken_records: vec![BrokenRecordDto {
+                path: "C:/Petalfall/running-games/7-8.json".into(),
+                moved_to: Some("C:/Petalfall/running-games/7-8.broken.json".into()),
+                message: "无法解析 7-8.json：missing field `pid`".into(),
+            }],
         };
         assert_eq!(
             serde_json::to_value(&dto).unwrap(),
             json!({
-                "game": {
+                "games": [{
+                    "session_id": "reattach-4242-133000000000000000",
                     "version_id": "1.20.1-fabric",
                     "pid": 4242,
                     "started_at": 1_798_000_000_123_u64,
@@ -1180,8 +1901,12 @@ mod tests {
                         "name": "Steve",
                         "account_type": "authlib_injector"
                     }
-                },
-                "broken_record": null
+                }],
+                "broken_records": [{
+                    "path": "C:/Petalfall/running-games/7-8.json",
+                    "moved_to": "C:/Petalfall/running-games/7-8.broken.json",
+                    "message": "无法解析 7-8.json：missing field `pid`"
+                }]
             })
         );
     }
@@ -1247,7 +1972,7 @@ mod tests {
             .await
             .expect("别的目录里的那一局占得住");
         let running = RunningGame::default();
-        let launched = reserve_launch(&running, &locks, &petalfall, "生存")
+        let launched = reserve_launch(&running, &locks, &petalfall, "t-生存", "生存")
             .await
             .expect("别的目录里的同名那一局不挡这里的启动");
         drop(launched);
@@ -1257,7 +1982,7 @@ mod tests {
             .await
             .expect("当前目录里的那一局占得住");
         let running = RunningGame::default();
-        let err = reserve_launch(&running, &locks, &petalfall, "生存")
+        let err = reserve_launch(&running, &locks, &petalfall, "t-生存", "生存")
             .await
             .err()
             .unwrap();
@@ -1267,7 +1992,7 @@ mod tests {
 
     /// 实例自己正被占着（安装、补全、改名、删除）时先报 instance_busy，不先去读它的版本 JSON：安装途中 JSON
     /// 正被替换、一时读不出来时，启动该说「正在安装」，而不是一个读文件的错误。没人占着时读不出来照实报错，
-    /// 占用槽与实例占用一并放开。
+    /// 会话表里的这一局与实例占用一并放开。
     #[tokio::test]
     async fn a_busy_instance_is_reported_before_its_chain_is_read() {
         let dir = tempfile::tempdir().unwrap();
@@ -1288,7 +2013,7 @@ mod tests {
         let installing = locks
             .acquire("装到 一半", InstanceActivity::Installing)
             .unwrap();
-        let err = reserve_launch(&running, &locks, &petalfall, "装到 一半")
+        let err = reserve_launch(&running, &locks, &petalfall, "t-装到", "装到 一半")
             .await
             .err()
             .unwrap();
@@ -1299,19 +2024,21 @@ mod tests {
         );
         drop(installing);
 
-        let err = reserve_launch(&running, &locks, &petalfall, "装到 一半")
+        let err = reserve_launch(&running, &locks, &petalfall, "t-装到", "装到 一半")
             .await
             .err()
             .unwrap();
         assert_eq!(err.code, crate::commands::error::code::IO, "{err:?}");
         assert_eq!(locks.activity("装到 一半"), None);
-        assert!(reserve_launch(&running, &locks, &petalfall, "生存")
-            .await
-            .is_ok());
+        assert!(
+            reserve_launch(&running, &locks, &petalfall, "t-生存", "生存")
+                .await
+                .is_ok()
+        );
     }
 
-    /// 游戏目录的数据格式关卡排在读继承链之前：关卡不放行时报它的错，版本 JSON 碰都不碰，占用槽与实例占用一并
-    /// 放开；关卡放行了才读。版本 JSON 的位置被一个目录占着，读了必出 IO 错误，报的是哪个错就说明读没读。
+    /// 游戏目录的数据格式关卡排在读继承链之前：关卡不放行时报它的错，版本 JSON 碰都不碰，会话表里的这一局与实例
+    /// 占用一并放开；关卡放行了才读。版本 JSON 的位置被一个目录占着，读了必出 IO 错误，报的是哪个错就说明读没读。
     #[tokio::test]
     async fn the_data_format_gate_runs_before_the_chain_is_read() {
         use crate::commands::error::code;
@@ -1341,7 +2068,7 @@ mod tests {
             ("[2]".to_owned(), code::DATA_FORMAT_UNREADABLE),
         ] {
             std::fs::write(&stamp, &contents).unwrap();
-            let err = reserve_launch(&running, &locks, &petalfall, "生存")
+            let err = reserve_launch(&running, &locks, &petalfall, "t-生存", "生存")
                 .await
                 .err()
                 .unwrap();
@@ -1352,16 +2079,14 @@ mod tests {
                 "{contents}"
             );
             assert_eq!(locks.activity("生存"), None, "{contents}：实例占用随之放开");
-            drop(
-                running
-                    .slot
-                    .reserve("创造")
-                    .unwrap_or_else(|_| panic!("{contents}：占用槽没被留下")),
+            assert!(
+                running.sessions.occupants().is_empty(),
+                "{contents}：这一局没被留在会话表里"
             );
         }
 
         std::fs::remove_file(&stamp).unwrap();
-        let err = reserve_launch(&running, &locks, &petalfall, "生存")
+        let err = reserve_launch(&running, &locks, &petalfall, "t-生存", "生存")
             .await
             .err()
             .unwrap();
@@ -1460,16 +2185,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn launch_reserves_the_slot_and_the_instance_or_neither() {
+    async fn launch_reserves_the_session_and_the_instance_or_neither() {
         let dir = tempfile::tempdir().unwrap();
         let facade = facade_with(dir.path(), &[("生存", None), ("创造", None)]);
         let petalfall = facade.snapshot().await;
         let running = RunningGame::default();
         let locks = InstanceLocks::default();
 
-        // 实例正在安装：报 instance_busy，占用槽的预留随之放开，别的实例照常能启动。
+        // 实例正在安装：报 instance_busy，会话表里的预留随之放开，别的实例照常能启动。
         let installing = locks.acquire("生存", InstanceActivity::Installing).unwrap();
-        let err = reserve_launch(&running, &locks, &petalfall, "生存")
+        let err = reserve_launch(&running, &locks, &petalfall, "t-生存", "生存")
             .await
             .err()
             .unwrap();
@@ -1477,16 +2202,26 @@ mod tests {
         assert_eq!(err.detail.unwrap()["activity"], json!("installing"));
         drop(installing);
 
-        let (reservation, instance) = reserve_launch(&running, &locks, &petalfall, "生存")
-            .await
-            .unwrap();
+        let (reservation, instance) =
+            reserve_launch(&running, &locks, &petalfall, "t-生存", "生存")
+                .await
+                .unwrap();
         assert_eq!(locks.activity("生存"), Some(InstanceActivity::Launching));
-        // 加载中：另一个实例拿不到占用槽，也不会被占住实例。
-        let err = reserve_launch(&running, &locks, &petalfall, "创造")
+        // 加载中：另一个实例进不了会话表，也不会被占住实例。
+        let err = reserve_launch(&running, &locks, &petalfall, "t-创造", "创造")
             .await
             .err()
             .unwrap();
         assert_eq!(err.code, BUSY);
+        assert_eq!(locks.activity("创造"), None);
+        // 会话 id 与表里那一局重复：先于忙不忙报出来，表与实例占用都不动。
+        let err = reserve_launch(&running, &locks, &petalfall, "t-生存", "创造")
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.code, crate::commands::error::code::INVALID_ARGUMENT);
+        assert_eq!(err.detail, Some(json!({ "field": "taskId" })));
+        assert_eq!(running.sessions.occupants().len(), 1);
         assert_eq!(locks.activity("创造"), None);
 
         instance.set_activity(InstanceActivity::Running);
@@ -1494,13 +2229,15 @@ mod tests {
         drop(reservation);
         drop(instance);
         assert_eq!(locks.activity("生存"), None);
-        assert!(reserve_launch(&running, &locks, &petalfall, "创造")
-            .await
-            .is_ok());
+        assert!(
+            reserve_launch(&running, &locks, &petalfall, "t-创造", "创造")
+                .await
+                .is_ok()
+        );
     }
 
     /// 加载器实例从启动到游戏退出都占着它继承的原版：补全、删除、改名原版都以 instance_busy 拒绝，
-    /// detail 指出是哪个实例在用它。基底被占着做这几件事时，启动反过来被拒，占用槽一并放开。
+    /// detail 指出是哪个实例在用它。基底被占着做这几件事时，启动反过来被拒，会话表里的这一局一并放开。
     #[tokio::test]
     async fn a_running_loader_instance_holds_its_base_until_the_game_exits() {
         use crate::commands::instances::{
@@ -1517,9 +2254,10 @@ mod tests {
         let tasks = TaskRegistry::default();
         let (sink, _rx) = mpsc::unbounded_channel::<petalfall_core::CoreEvent>();
 
-        let (reservation, instance) = reserve_launch(&running, &locks, &petalfall, "Fabric 生存")
-            .await
-            .unwrap();
+        let (reservation, instance) =
+            reserve_launch(&running, &locks, &petalfall, "t-fabric", "Fabric 生存")
+                .await
+                .unwrap();
         instance.set_activity(InstanceActivity::Running);
         assert_eq!(locks.activity("1.20.1"), Some(InstanceActivity::Inherited));
         let in_use = json!({ "id": "1.20.1", "activity": "inherited", "used_by": "Fabric 生存" });
@@ -1564,11 +2302,11 @@ mod tests {
         .unwrap();
         assert!(!repaired.reinstalled);
 
-        // 原版正在补全：启动以它为基底的实例被拒，detail 说的是原版在做什么，占用槽没被留下。
+        // 原版正在补全：启动以它为基底的实例被拒，detail 说的是原版在做什么，会话表里没留下这一局。
         let repairing = locks
             .acquire("1.20.1", InstanceActivity::Repairing)
             .unwrap();
-        let err = reserve_launch(&running, &locks, &petalfall, "Fabric 生存")
+        let err = reserve_launch(&running, &locks, &petalfall, "t-fabric", "Fabric 生存")
             .await
             .err()
             .unwrap();
@@ -1582,13 +2320,15 @@ mod tests {
             "实例自己的占用随之放开"
         );
         drop(repairing);
-        assert!(reserve_launch(&running, &locks, &petalfall, "Fabric 生存")
-            .await
-            .is_ok());
+        assert!(
+            reserve_launch(&running, &locks, &petalfall, "t-fabric", "Fabric 生存")
+                .await
+                .is_ok()
+        );
     }
 
     /// 基底自己开着游戏时，补全以它为基底的实例在动文件之前报 instance_busy，detail 说的是基底在做什么；反过来
-    /// 基底的启动在实例补全期间被拒，detail 指出是谁在用它，占用槽没被留下。互斥之前要等写到 natives 才报 IO 错误。
+    /// 基底的启动在实例补全期间被拒，detail 指出是谁在用它，会话表里没留下这一局。互斥之前要等写到 natives 才报 IO 错误。
     #[tokio::test]
     async fn a_base_with_its_own_game_and_an_instance_on_top_of_it_exclude_each_other() {
         use crate::commands::instances::repair_instance_with;
@@ -1603,9 +2343,10 @@ mod tests {
         let tasks = TaskRegistry::default();
         let (sink, _rx) = mpsc::unbounded_channel::<petalfall_core::CoreEvent>();
 
-        let (reservation, game) = reserve_launch(&running, &locks, &petalfall, "1.20.1")
-            .await
-            .unwrap();
+        let (reservation, game) =
+            reserve_launch(&running, &locks, &petalfall, "t-1.20.1", "1.20.1")
+                .await
+                .unwrap();
         let err = repair_instance_with(
             &facade,
             &tasks,
@@ -1654,7 +2395,7 @@ mod tests {
                 &["1.20.1".to_owned()],
             )
             .unwrap();
-        let err = reserve_launch(&running, &locks, &petalfall, "1.20.1")
+        let err = reserve_launch(&running, &locks, &petalfall, "t-1.20.1", "1.20.1")
             .await
             .err()
             .unwrap();
@@ -1664,15 +2405,15 @@ mod tests {
         );
         drop(repairing);
         assert!(
-            reserve_launch(&running, &locks, &petalfall, "1.20.1")
+            reserve_launch(&running, &locks, &petalfall, "t-1.20.1", "1.20.1")
                 .await
                 .is_ok(),
-            "占用槽没被留下"
+            "会话表里没留下这一局"
         );
     }
 
-    /// 同一个原版上的两个加载器实例各自占着它，互不冲突；两边都结束后原版才放开。前端与占用槽保证
-    /// 同一时间只跑一个游戏，这里各用一个占用槽，单看实例互斥这一层。
+    /// 同一个原版上的两个加载器实例各自占着它，互不冲突；两边都结束后原版才放开。会话表的上限另有用例，
+    /// 这里各用一张会话表，单看实例互斥这一层。
     #[tokio::test]
     async fn loader_instances_sharing_a_base_do_not_conflict() {
         use crate::commands::instances::delete_instance_with;
@@ -1691,10 +2432,10 @@ mod tests {
         let locks = InstanceLocks::default();
         let (first_slot, second_slot) = (RunningGame::default(), RunningGame::default());
 
-        let first = reserve_launch(&first_slot, &locks, &petalfall, "Fabric")
+        let first = reserve_launch(&first_slot, &locks, &petalfall, "t-1", "Fabric")
             .await
             .unwrap();
-        let second = reserve_launch(&second_slot, &locks, &petalfall, "OptiFabric")
+        let second = reserve_launch(&second_slot, &locks, &petalfall, "t-2", "OptiFabric")
             .await
             .unwrap();
         assert_eq!(locks.activity("1.20.1"), Some(InstanceActivity::Inherited));
@@ -1754,7 +2495,7 @@ mod tests {
         let locks = InstanceLocks::default();
         let slot = RunningGame::default();
 
-        let launching = reserve_launch(&slot, &locks, &petalfall, "OptiFabric")
+        let launching = reserve_launch(&slot, &locks, &petalfall, "t-1", "OptiFabric")
             .await
             .unwrap();
 
@@ -1795,19 +2536,31 @@ mod tests {
 
     #[test]
     fn busy_names_the_occupant_and_its_phase() {
-        let slot = GameSlot::default();
-        let _loading = slot.reserve("1.20.1-fabric").unwrap();
-        let err = busy(slot.reserve("1.21").err().unwrap());
+        let dir = Path::new(r"C:\games\.minecraft");
+        let limited = GameSessions::new(Some(1));
+        let _loading = limited.reserve_loading("t1", "1.20.1-fabric", dir).unwrap();
+        let err = refused(limited.reserve_loading("t2", "1.21", dir).err().unwrap());
         assert_eq!(err.code, BUSY);
         assert_eq!(
             err.detail,
-            Some(json!({ "version_id": "1.20.1-fabric", "phase": "loading" }))
+            Some(json!({ "reason": "limit", "version_id": "1.20.1-fabric", "phase": "loading" }))
+        );
+
+        let unlimited = GameSessions::new(None);
+        let _loading = unlimited
+            .reserve_loading("t1", "1.20.1-fabric", dir)
+            .unwrap();
+        let err = refused(unlimited.reserve_loading("t2", "1.21", dir).err().unwrap());
+        assert_eq!(err.code, BUSY);
+        assert_eq!(
+            err.detail,
+            Some(json!({ "reason": "loading", "version_id": "1.20.1-fabric", "phase": "loading" }))
         );
     }
 
     #[tokio::test]
     async fn crash_and_kill_exits_map_to_the_event_payload() {
-        let crashed = settle(async {
+        let crashed = settle("t-1", async {
             Finished {
                 exit: exit("1.21", Some(3), true, false),
                 problems: Vec::new(),
@@ -1816,10 +2569,10 @@ mod tests {
         .await;
         assert_eq!(
             serde_json::to_value(&crashed).unwrap(),
-            json!({ "version_id": "1.21", "exit_code": 3, "crashed": true, "killed": false, "duration_ms": 61_000 })
+            json!({ "session_id": "t-1", "version_id": "1.21", "exit_code": 3, "crashed": true, "killed": false, "duration_ms": 61_000 })
         );
         // 收尾出了问题（例如等待进程失败）也照门面给的结局推出去，玩家点过结束的仍是 killed。
-        let killed = settle(async {
+        let killed = settle("reattach-4242-133000000000000000", async {
             Finished {
                 exit: exit("1.21", None, false, true),
                 problems: vec![petalfall_core::CoreError::PlatformUnsupported],
@@ -1828,7 +2581,7 @@ mod tests {
         .await;
         assert_eq!(
             serde_json::to_value(&killed).unwrap(),
-            json!({ "version_id": "1.21", "exit_code": null, "crashed": false, "killed": true, "duration_ms": 61_000 })
+            json!({ "session_id": "reattach-4242-133000000000000000", "version_id": "1.21", "exit_code": null, "crashed": false, "killed": true, "duration_ms": 61_000 })
         );
     }
 
@@ -1871,8 +2624,8 @@ mod tests {
         level.set_modified(modified).unwrap();
     }
 
-    /// 关着自动备份：实例与占用槽在退出事件之前一起放开，不转成「备份」，也不推备份事件。前端收到退出事件
-    /// 就可能立即启动下一个实例，放开必须先于推送。
+    /// 关着自动备份：实例与会话表里的这一局在退出事件之前一起放开，不转成「备份」，也不推备份事件。前端收到
+    /// 退出事件就可能立即启动下一个实例，放开必须先于推送。
     #[tokio::test]
     async fn without_auto_backup_everything_is_released_before_the_exit_event() {
         let dir = tempfile::tempdir().unwrap();
@@ -1888,21 +2641,34 @@ mod tests {
         let guard = locks
             .acquire_with_bases("1.21", InstanceActivity::Running, &["原版".to_owned()])
             .unwrap();
-        // 这一局的接回记录：收尾做完、放开占用槽之前就该删掉，下次打开落樱不再去认一个已经退出的进程。
-        let record = dir.path().join(petalfall_core::reattach::RUNNING_GAME_FILE);
-        std::fs::write(&record, b"{}").unwrap();
+        // 这一局的接回记录在新目录：收尾做完、从会话表放开之前就该删掉，下次打开落樱不再去认一个已经退出的
+        // 进程。旧位置那份是别的局的，不动。
+        let others = dir.path().join(petalfall_core::reattach::RUNNING_GAME_FILE);
+        std::fs::write(&others, b"{}").unwrap();
+        let own = dir
+            .path()
+            .join(petalfall_core::reattach::RUNNING_GAMES_DIR)
+            .join("4242-133000000000000000.json");
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(&own, b"{}").unwrap();
         let order = std::cell::RefCell::new(Vec::new());
         watch(
             &facade,
             Watched {
+                session_id: "t-1".into(),
                 version_id: "1.21".into(),
                 session_started: started,
                 game_dir: dir.path().join(".minecraft"),
                 instance: guard,
+                record: Some(RecordFile {
+                    slot: RecordSlot::Dir,
+                    path: own.clone(),
+                }),
             },
             async { finished("1.21") },
             || {
-                assert!(!record.exists(), "放开占用槽之前接回记录已删");
+                assert!(!own.exists(), "放开这一局之前它的接回记录已删");
+                assert!(others.exists(), "别的局的接回记录不动");
                 order.borrow_mut().push("release".to_owned())
             },
             |exit| {
@@ -1925,8 +2691,8 @@ mod tests {
         assert!(!backups.exists(), "关着自动备份不碰盘");
     }
 
-    /// 开着自动备份：占用槽放开、退出事件推出时实例正在「备份」，只备份这一局写过 level.dat 的存档，
-    /// 备份事件在退出事件之后，推出时实例已放开。
+    /// 开着自动备份：从会话表放开、退出事件推出时实例正在「备份」，只备份这一局写过 level.dat 的存档，
+    /// 备份事件在退出事件之后，推出时实例已放开，带着这一局的会话 id。
     #[tokio::test]
     async fn auto_backup_runs_after_the_exit_event_and_releases_the_instance_last() {
         let dir = tempfile::tempdir().unwrap();
@@ -1945,10 +2711,12 @@ mod tests {
         watch(
             &facade,
             Watched {
+                session_id: "t-1".into(),
                 version_id: "1.21".into(),
                 session_started: started,
                 game_dir: dir.path().join(".minecraft"),
                 instance: guard,
+                record: None,
             },
             async { finished("1.21") },
             || {
@@ -1976,6 +2744,7 @@ mod tests {
         assert_eq!(order.into_inner(), vec!["release", "exit", "backup"]);
         assert_eq!(locks.activity("1.21"), None);
         let payload = delivered.into_inner().unwrap();
+        assert_eq!(payload.session_id, "t-1");
         assert_eq!(payload.instance_id, "1.21");
         assert_eq!(payload.backed_up, vec!["这局玩的".to_owned()]);
         assert!(payload.failed.is_empty(), "{:?}", payload.failed);
@@ -2017,10 +2786,12 @@ mod tests {
         watch(
             &facade,
             Watched {
+                session_id: "t-1".into(),
                 version_id: "1.21".into(),
                 session_started: started,
                 game_dir: dir.path().join(".minecraft"),
                 instance: guard,
+                record: None,
             },
             async { finished("1.21") },
             || {},
@@ -2046,10 +2817,10 @@ mod tests {
         assert!(list.backups.is_empty(), "会话前写过的存档不备份");
     }
 
-    /// 加载器实例退出后转去自动备份：备份只读实例自己的版本 JSON、设置与存档，基底在占用槽放开之前就放开，基底
-    /// 这时能启动；实例自己一直占到备份做完。
+    /// 加载器实例退出后转去自动备份：备份只读实例自己的版本 JSON、设置与存档，基底在这一局从会话表放开之前就
+    /// 放开，基底这时能启动；实例自己一直占到备份做完。
     #[tokio::test]
-    async fn auto_backup_frees_the_base_before_the_slot_and_holds_only_the_instance() {
+    async fn auto_backup_frees_the_base_before_the_session_and_holds_only_the_instance() {
         let dir = tempfile::tempdir().unwrap();
         let facade = facade_in(dir.path(), true);
         let started = SystemTime::now();
@@ -2071,13 +2842,15 @@ mod tests {
         watch(
             &facade,
             Watched {
+                session_id: "t-1".into(),
                 version_id: "Fabric 生存".into(),
                 session_started: started,
                 game_dir: dir.path().join(".minecraft"),
                 instance: guard,
+                record: None,
             },
             async { finished("Fabric 生存") },
-            || assert_eq!(locks.activity("1.20.1"), None, "放开占用槽时基底已放开"),
+            || assert_eq!(locks.activity("1.20.1"), None, "放开这一局时基底已放开"),
             |_| {
                 assert_eq!(
                     locks.activity("Fabric 生存"),
@@ -2124,10 +2897,12 @@ mod tests {
         watch(
             &facade,
             Watched {
+                session_id: "t-1".into(),
                 version_id: "1.21".into(),
                 session_started: started,
                 game_dir: home.clone(),
                 instance: guard,
+                record: None,
             },
             async {
                 facade
@@ -2176,6 +2951,7 @@ mod tests {
     #[test]
     fn auto_backup_failures_keep_their_codes() {
         let payload = world_backup_event(
+            "t-1",
             "生存",
             Ok(AutoBackupOutcome {
                 backed_up: vec!["a".into()],
@@ -2195,8 +2971,10 @@ mod tests {
         let json = serde_json::to_value(&payload).unwrap();
         assert_eq!(json["failed"][0]["error"]["code"], "world_not_found");
         assert_eq!(json["instance_id"], "生存");
+        assert_eq!(json["session_id"], "t-1");
 
         let whole = world_backup_event(
+            "t-1",
             "生存",
             Err(petalfall_core::CoreError::VersionNotInstalled {
                 id: "生存".into()
