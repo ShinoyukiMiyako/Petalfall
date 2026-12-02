@@ -26,6 +26,9 @@ const SETTINGS_SECTION: &str = "设置";
 const ACCOUNTS_SECTION: &str = "账户";
 const JAVA_SECTION: &str = "Java";
 const INSTANCES_SECTION: &str = "实例概况";
+/// 外壳采集失败时记进未收入的项名。
+const WEBVIEW2_ITEM: &str = "WebView2 版本";
+const GPUS_ITEM: &str = "显卡";
 
 /// 设置一节照写取值的字段（config.json 里的键名）。代理的主机与端口不在其中：可能是私有地址或带着个人域名。
 const SETTINGS_FIELDS: [&str; 15] = [
@@ -89,6 +92,13 @@ async fn collect_with(
     match system_lines(petalfall, &request.host).await {
         Ok(lines) => bundle.add_section(SYSTEM_SECTION, lines),
         Err(err) => bundle.skip(SYSTEM_SECTION, &error_with_causes(&err)),
+    }
+    // 外壳没采到的两项在系统一节里写了原因，也和别的缺项一样列进未收入，导出结果里看得到。
+    if let Err(reason) = &request.host.webview2 {
+        bundle.skip(WEBVIEW2_ITEM, reason);
+    }
+    if let Err(reason) = &request.host.gpus {
+        bundle.skip(GPUS_ITEM, reason);
     }
     match settings_lines(petalfall) {
         Ok(lines) => bundle.add_section(SETTINGS_SECTION, lines),
@@ -513,17 +523,26 @@ mod tests {
             ]
         );
 
-        let failing = HostFacts {
+        let failing = || HostFacts {
             app_version: "1.0.0".into(),
             webview2: Err("找不到 WebView2 运行时".into()),
             gpus: Err("DXGI 枚举失败：0x887A0004".into()),
         };
-        let lines = system_lines(&petalfall, &failing).await.unwrap();
+        let lines = system_lines(&petalfall, &failing()).await.unwrap();
         assert_eq!(
             &lines[6..],
             [
                 "WebView2：无法获取：找不到 WebView2 运行时",
                 "显卡：无法获取：DXGI 枚举失败：0x887A0004",
+            ]
+        );
+        std::fs::create_dir_all(root.join("logs")).unwrap();
+        let bundle = collected(&petalfall, root, failing()).await;
+        assert_eq!(
+            bundle.skipped,
+            [
+                "WebView2 版本：找不到 WebView2 运行时",
+                "显卡：DXGI 枚举失败：0x887A0004",
             ]
         );
 
