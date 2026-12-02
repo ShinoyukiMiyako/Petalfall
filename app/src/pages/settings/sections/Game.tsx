@@ -55,6 +55,7 @@ import { InstanceStack } from "../InstanceStack";
 import { useLoadedSettings } from "../SettingsGate";
 import { useSettingWrite, type SettingWrite } from "../write";
 import s from "../settings.module.css";
+import { HiddenVersionsCard } from "./HiddenVersions";
 
 type Isolation = Settings["isolationPolicy"];
 
@@ -565,6 +566,7 @@ export function GameSection() {
       <IsolationCard />
       <NewInstanceCard />
       <GameDirectoryCard />
+      <HiddenVersionsCard />
       <WorldBackupCard />
     </>
   );

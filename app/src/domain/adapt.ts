@@ -223,7 +223,7 @@ export interface InstanceSummary {
   placeholder: boolean;
 }
 
-const LOADER_PRIORITY: readonly LoaderChoice[] = ["neoforge", "forge", "fabric", "quilt"];
+export const LOADER_PRIORITY: readonly LoaderChoice[] = ["neoforge", "forge", "fabric", "quilt"];
 const DETECTED_LOADERS: readonly DetectedLoaderKind[] = ["fabric", "quilt", "forge", "neoforge", "optifine", "liteloader"];
 
 const RELEASE_TYPES: Readonly<Record<string, ReleaseType>> = {
