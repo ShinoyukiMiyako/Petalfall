@@ -2,8 +2,8 @@
 //! `<实例>/.petalfall/plugins/<id>.json`，格式都是 [`KvFile`]。
 //!
 //! 配额按 `values` 紧凑序列化后的字节数算（全局 [`limits::STORAGE_GLOBAL_BYTES`]、每实例
-//! [`limits::STORAGE_INSTANCE_BYTES`]），超了的写入整次拒绝、文件不动；删除总是允许。落盘用 pretty JSON，
-//! 磁盘上的大小比配额略大。读不懂的文件（不是合法 JSON、`kv_version` 不认识）不覆盖、不当空表，
+//! [`limits::STORAGE_INSTANCE_BYTES`]），超了的写入整次拒绝、文件不动；删除总是允许。落盘同样用紧凑 JSON，
+//! 与配额口径一致，避免深层嵌套值因缩进把落盘体积放大数十倍。读不懂的文件（不是合法 JSON、`kv_version` 不认识）不覆盖、不当空表，
 //! 读写都报 `unavailable`：插件的数据由插件自己负责，宿主不替它丢。
 
 use std::path::Path;
@@ -55,7 +55,7 @@ async fn read(path: &Path) -> Result<KvFile, HostError> {
 }
 
 async fn write(path: &Path, file: &KvFile) -> Result<(), HostError> {
-    let bytes = serde_json::to_vec_pretty(file).expect("键值文件总能序列化");
+    let bytes = serde_json::to_vec(file).expect("键值文件总能序列化");
     petalfall_base::fs::atomic_write(path, &bytes)
         .await
         .map_err(|err| {
@@ -212,5 +212,33 @@ mod tests {
             ));
             assert_eq!(std::fs::read(path).unwrap(), before);
         }
+    }
+
+    #[tokio::test]
+    async fn deeply_nested_value_does_not_amplify_disk_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested.json");
+        let store = KvStore::default();
+
+        // 100 层嵌套数组、最内层 1000 个 0：紧凑 JSON 约 2.2 KiB，若按缩进落盘会被放大到 200 KiB 以上。
+        let mut nested = Value::Array(vec![json!(0); 1000]);
+        for _ in 0..100 {
+            nested = Value::Array(vec![nested]);
+        }
+        let quota = 8 * 1024;
+        store
+            .set(target(&path, quota), "a".into(), nested.clone())
+            .await
+            .unwrap();
+
+        let disk_len = std::fs::metadata(&path).unwrap().len();
+        assert!(
+            disk_len <= quota + 128,
+            "深层嵌套值落盘不应远超紧凑配额：{disk_len} 字节"
+        );
+        assert_eq!(
+            store.get(target(&path, quota), "a").await.unwrap(),
+            json!({"found": true, "value": nested})
+        );
     }
 }
