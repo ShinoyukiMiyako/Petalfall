@@ -317,4 +317,78 @@ mod tests {
             "https://www.mcmod.cn/modpack/7.html"
         );
     }
+
+    /// 首次解析与单次匹配的耗时，在正式数据的规模（约 1.1 万行）上量。预算：解析不超过 50 ms，单次匹配
+    /// 不超过 10 ms。计时只在 release 下有意义，所以默认不跑：
+    /// `cargo test -p petalfall-modplatform --release --lib zh_names::tests::timing -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn timing_on_full_scale_table() {
+        use std::fmt::Write as _;
+        use std::time::{Duration, Instant};
+
+        const HAN: [char; 40] = [
+            '机', '械', '动', '力', '应', '用', '能', '源', '格', '雷', '科', '技', '新', '视',
+            '野', '暮', '色', '森', '林', '工', '业', '时', '代', '魔', '法', '植', '物', '冰',
+            '火', '传', '说', '更', '多', '矿', '石', '星', '系', '农', '夫', '乐',
+        ];
+        // 线性同余发生器：用例要可复现，不为它引入随机数依赖。
+        let mut seed: u64 = 0x2545_F491_4F6C_DD1D;
+        let mut next = move || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize
+        };
+        let mut name =
+            |len: usize| -> String { (0..len).map(|_| HAN[next() % HAN.len()]).collect() };
+
+        let mut table = String::new();
+        let mut queries = Vec::new();
+        for id in 1..=11_000u32 {
+            let kind = if id % 30 == 0 { 'p' } else { 'm' };
+            let zh = name(2 + id as usize % 6);
+            let alias = name(2 + id as usize % 3);
+            if id % 220 == 0 {
+                queries.push(zh.clone());
+            }
+            writeln!(
+                table,
+                "{kind}\t{id}\tproject-{id}\tproj{id}\t{zh}/{alias}\tProject Number {id}\tP{id}"
+            )
+            .unwrap();
+        }
+
+        let started = Instant::now();
+        let index = ZhIndex::parse(&table).unwrap();
+        let parse = started.elapsed();
+
+        let kinds = [ZhKind::Mod, ZhKind::Modpack];
+        let mut slowest = Duration::ZERO;
+        let mut total = Duration::ZERO;
+        for query in &queries {
+            let started = Instant::now();
+            let ranked = index.rank(query, &kinds);
+            let took = started.elapsed();
+            assert!(!ranked.is_empty(), "{query} 应当至少命中它自己");
+            slowest = slowest.max(took);
+            total += took;
+        }
+        println!(
+            "{} 行：解析 {parse:?}；{} 次匹配，平均 {:?}，最慢 {slowest:?}",
+            index.len(),
+            queries.len(),
+            total / queries.len() as u32
+        );
+        if !cfg!(debug_assertions) {
+            assert!(
+                parse <= Duration::from_millis(50),
+                "解析 {parse:?} 超出预算"
+            );
+            assert!(
+                slowest <= Duration::from_millis(10),
+                "匹配最慢 {slowest:?} 超出预算"
+            );
+        }
+    }
 }
