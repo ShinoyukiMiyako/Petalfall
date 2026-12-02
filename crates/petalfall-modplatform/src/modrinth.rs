@@ -201,6 +201,27 @@ impl ModrinthClient {
         }
     }
 
+    /// 按工程（id 或 slug）与版本（id 或版本号）取单个版本；平台上不存在返回 `None`。
+    ///
+    /// 对应 `GET /v2/project/{id|slug}/version/{id|number}`。版本号可能含空格或保留字符，
+    /// 经路径段拼接转义，避免截断或改写请求路径。
+    pub async fn project_version(
+        &self,
+        project: &str,
+        id_or_number: &str,
+    ) -> Result<Option<ModrinthVersion>> {
+        let url = build_project_version_url(&self.base_url, project, id_or_number);
+        let result = send_json(&self.retry, "modrinth.project_version", || {
+            self.http.get(url.as_str())
+        })
+        .await;
+        match result {
+            Ok(version) => Ok(Some(version)),
+            Err(Error::Status { status: 404, .. }) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
     /// 取单个版本的更新日志；版本不存在返回 `None`。
     ///
     /// 与 [`Self::version`] 同一个端点，但只解析日志相关的几个字段：更新预览里玩家展开哪一项才取哪一项，
@@ -403,6 +424,21 @@ fn build_facets(query: &SearchQuery) -> Result<String> {
         context: "modrinth facets".to_string(),
         source,
     })
+}
+
+/// 拼接 `/project/{project}/version/{id_or_number}` 路径，确保每段按路径段转义。
+fn build_project_version_url(base_url: &str, project: &str, id_or_number: &str) -> String {
+    if let Ok(mut parsed) = reqwest::Url::parse(base_url) {
+        if let Ok(mut segments) = parsed.path_segments_mut() {
+            segments
+                .pop_if_empty()
+                .extend(["project", project, "version", id_or_number]);
+        } else {
+            return format!("{base_url}/project/{project}/version/{id_or_number}");
+        }
+        return parsed.to_string();
+    }
+    format!("{base_url}/project/{project}/version/{id_or_number}")
 }
 
 /// 把字符串切片序列化为 JSON 数组串（Modrinth 的 `loaders` / `game_versions` 查询参数格式）。
@@ -665,6 +701,9 @@ pub struct ModrinthProject {
     /// 维基地址。
     #[serde(default)]
     pub wiki_url: Option<String>,
+    /// 工程状态（`approved`、`unlisted` 等原样字符串）。
+    #[serde(default)]
+    pub status: Option<String>,
 }
 
 impl ModrinthProject {
@@ -1658,5 +1697,134 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(with.status.as_deref(), Some("listed"));
+    }
+
+    #[test]
+    fn project_status_is_read_when_present_and_none_when_absent() {
+        let without: ModrinthProject = serde_json::from_value(serde_json::json!({
+            "id": "1KVo5zza",
+            "title": "Fabulously Optimized",
+            "description": "优化整合包",
+            "project_type": "modpack",
+            "downloads": 100
+        }))
+        .unwrap();
+        assert_eq!(without.status, None);
+
+        for status in ["approved", "unlisted"] {
+            let with: ModrinthProject = serde_json::from_value(serde_json::json!({
+                "id": "1KVo5zza",
+                "title": "Fabulously Optimized",
+                "description": "优化整合包",
+                "project_type": "modpack",
+                "downloads": 100,
+                "status": status
+            }))
+            .unwrap();
+            assert_eq!(with.status.as_deref(), Some(status));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn project_version_fetches_by_number_or_id_and_maps_404_to_none() {
+        let server = MockServer::start().await;
+        let body = serde_json::json!({
+            "id": "ver12345",
+            "project_id": "1KVo5zza",
+            "name": "5.4.1+1.20.1",
+            "version_number": "5.4.1+1.20.1",
+            "version_type": "release",
+            "date_published": "2026-03-01T00:00:00Z",
+            "status": "listed",
+            "author_id": "user42",
+            "files": [{
+                "hashes": {"sha1": "aaa", "sha512": "bbb"},
+                "url": "https://cdn.modrinth.com/fo.mrpack",
+                "filename": "fo.mrpack",
+                "primary": true,
+                "size": 1024
+            }]
+        });
+        Mock::given(method("GET"))
+            .and(path("/project/fabulously-optimized/version/5.4.1+1.20.1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/project/1KVo5zza/version/ver12345"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/project/fabulously-optimized/version/missing"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let c = client(&server);
+        let by_number = c
+            .project_version("fabulously-optimized", "5.4.1+1.20.1")
+            .await
+            .unwrap()
+            .expect("应按版本号命中");
+        assert_eq!(by_number.id, "ver12345");
+        assert_eq!(by_number.version_number, "5.4.1+1.20.1");
+        assert_eq!(by_number.status.as_deref(), Some("listed"));
+        assert_eq!(by_number.author_id.as_deref(), Some("user42"));
+
+        let by_id = c
+            .project_version("1KVo5zza", "ver12345")
+            .await
+            .unwrap()
+            .expect("应按版本 id 命中");
+        assert_eq!(by_id.id, "ver12345");
+
+        assert!(
+            c.project_version("fabulously-optimized", "missing")
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn project_version_encodes_reserved_segment_characters() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/project/my-pack/version/1.0%20beta%232%3Fv=1"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let got = client(&server)
+            .project_version("my-pack", "1.0 beta#2?v=1")
+            .await
+            .unwrap();
+        assert!(got.is_none());
+        let reqs = server.received_requests().await.unwrap();
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(reqs[0].url.query(), None);
+        assert_eq!(reqs[0].url.fragment(), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn project_version_client_error_bubbles_instead_of_none() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/project/my-pack/version/boom"))
+            .respond_with(ResponseTemplate::new(400))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let err = client(&server)
+            .project_version("my-pack", "boom")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Status { status: 400, .. }));
     }
 }

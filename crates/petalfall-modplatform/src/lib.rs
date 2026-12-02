@@ -71,10 +71,11 @@ pub use modrinth::{
 };
 
 pub use curseforge::{
-    API_KEY_ENV, CURSEFORGE_BASE, CurseForgeClient, CurseForgeFile, CurseForgeFileDependency,
-    CurseForgeFileHash, CurseForgeFileIndex, CurseForgeFileList, CurseForgeFingerprintMatch,
-    CurseForgeMod, CurseForgeSearchPlan, CurseForgeSearchResponse, MINECRAFT_GAME_ID,
-    MOD_FILES_MAX_PAGES, MOD_FILES_PAGE_SIZE, normalize_curseforge_game_versions, search_plan,
+    API_KEY_ENV, CLASS_MODPACKS, CURSEFORGE_BASE, CurseForgeClient, CurseForgeFile,
+    CurseForgeFileDependency, CurseForgeFileHash, CurseForgeFileIndex, CurseForgeFileList,
+    CurseForgeFileState, CurseForgeFingerprintMatch, CurseForgeMod, CurseForgeSearchPlan,
+    CurseForgeSearchResponse, MINECRAFT_GAME_ID, MOD_FILES_MAX_PAGES, MOD_FILES_PAGE_SIZE,
+    file_status, normalize_curseforge_game_versions, search_plan,
 };
 
 pub use local::{
