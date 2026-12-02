@@ -48,6 +48,7 @@ pub mod event;
 pub mod export;
 pub mod facade;
 pub mod folders;
+pub mod foreign;
 mod game_lang;
 mod gpu;
 pub mod history;
@@ -119,6 +120,12 @@ pub use export::{
 };
 pub use facade::Petalfall;
 pub use folders::{GameDirectoryEntry, GameDirectoryInspection};
+pub use foreign::{
+    ForeignBroken, ForeignImportOutcome, ForeignImportPreview, ForeignInstance, ForeignInstanceRef,
+    ForeignLaunchSettings, ForeignLauncher, ForeignSource, IgnoredSetting, LauncherSettingsBroken,
+    LauncherSettingsEntry, LauncherSettingsPreview, MappedSettings, PreparedForeignImport,
+    SettingField, SettingsSource,
+};
 pub use history::{History, HistoryEvent, HistoryStore, RollbackCheck};
 pub use install::{InstallOutcome, LoaderChoice};
 pub use instance_move::{

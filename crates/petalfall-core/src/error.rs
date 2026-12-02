@@ -302,6 +302,13 @@ pub enum CoreError {
     /// 要清理的版本目录不是启动器落下、没当实例用过的依赖版本：不在依赖版本记录里，或目录上有实例痕迹。什么都不动。
     #[error("版本 {id} 不是可清理的依赖版本")]
     NotHiddenVersion { id: String },
+    /// 其他启动器的实例或数据读不懂（instance.cfg、mmc-pack.json、minecraftinstance.json、Modrinth App 的库、
+    /// PCL 的 Setup.ini、HMCL 的版本设置）。`reason` 只说出了什么错，不照抄文件内容。
+    #[error("无法解析 {path}：{reason}")]
+    ForeignInstanceInvalid { path: PathBuf, reason: String },
+    /// 读得懂但导入不了：加载器不支持、缺游戏版本、实例尚未安装完成、文件夹里认不出实例、与新实例的版本文件同名等。
+    #[error("无法导入 {dir}：{reason}")]
+    ForeignInstanceUnsupported { dir: PathBuf, reason: String },
 }
 
 /// 不能换皮肤的原因。[`SkinChangeRefusal::as_str`] 是给前端分支用的稳定码。

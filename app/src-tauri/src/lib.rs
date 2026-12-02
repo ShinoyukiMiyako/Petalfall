@@ -310,6 +310,13 @@ pub fn run() {
             commands::modpack::preview_modpack_export,
             commands::modpack::export_modpack,
             commands::modpack::check_modpack_update,
+            // -- 从其他启动器导入 --
+            commands::foreign::scan_foreign_launchers,
+            commands::foreign::scan_foreign_folder,
+            commands::foreign::preview_foreign_import,
+            commands::foreign::import_foreign_instance,
+            commands::foreign::preview_launcher_settings,
+            commands::foreign::apply_launcher_settings,
             // -- system --
             commands::system::memory_advice,
             commands::system::is_first_run,
