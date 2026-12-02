@@ -25,6 +25,7 @@ import {
   installedSources,
   listMods,
   matchInstances,
+  modDependencyReport,
   modUpdateChangelog,
   modVersionList,
   planInstall,
@@ -735,5 +736,69 @@ describe("开局 Mod", () => {
       const empty = await failure(starterMods("fabric", blank));
       expect([empty.code, empty.detail]).toEqual(["invalid_argument", { field: "mc_version", reason: "empty" }]);
     }
+  });
+});
+
+describe("依赖体检", () => {
+  const SODIUM = "AANobbMI-0.5.3.jar";
+  const FABRIC_API = "P7dR8mSH-0.92.2.jar";
+
+  it("种子实例没有问题：节点与 list_mods 同序，Sodium 以 Fabric API 为前置，卷宗带入的 Fabric API 不是孤儿", async () => {
+    const report = await modDependencyReport(MOCK_MOD_INSTANCE);
+    expect(report.nodes.map((n) => n.file_name)).toEqual((await listMods(MOCK_MOD_INSTANCE)).map((m) => m.file_name));
+    expect(report.issues).toEqual([]);
+    expect(report.orphans).toEqual([]);
+    expect(report.nodes.find((n) => n.file_name === SODIUM)).toEqual({
+      file_name: SODIUM,
+      enabled: true,
+      mod_id: "sodium",
+      requires: [FABRIC_API],
+      required_by: [],
+      dependency_of: null,
+    });
+    expect(report.nodes.find((n) => n.file_name === FABRIC_API)).toMatchObject({ required_by: [SODIUM], dependency_of: "AANobbMI" });
+  });
+
+  it("前置被移除时报缺并点名要求方；停用时一并给出停用的文件，关系图仍连着它", async () => {
+    await setModEnabled(MOCK_MOD_INSTANCE, FABRIC_API, false);
+    const parked = await modDependencyReport(MOCK_MOD_INSTANCE);
+    expect(parked.issues).toEqual([{ kind: "missing", id: "fabric-api", required_by: [SODIUM], disabled_providers: [`${FABRIC_API}.disabled`] }]);
+    expect(parked.nodes.find((n) => n.file_name === SODIUM)?.requires).toEqual([`${FABRIC_API}.disabled`]);
+
+    await removeMod(MOCK_MOD_INSTANCE, `${FABRIC_API}.disabled`);
+    const gone = await modDependencyReport(MOCK_MOD_INSTANCE);
+    expect(gone.issues).toEqual([{ kind: "missing", id: "fabric-api", required_by: [SODIUM], disabled_providers: [] }]);
+  });
+
+  it("停用的要求方不报缺前置", async () => {
+    await setModEnabled(MOCK_MOD_INSTANCE, SODIUM, false);
+    await removeMod(MOCK_MOD_INSTANCE, FABRIC_API);
+    expect((await modDependencyReport(MOCK_MOD_INSTANCE)).issues).toEqual([]);
+  });
+
+  it("要求方移除后，卷宗带入的前置成为孤儿", async () => {
+    await removeMod(MOCK_MOD_INSTANCE, SODIUM);
+    const report = await modDependencyReport(MOCK_MOD_INSTANCE);
+    expect(report.orphans).toEqual([FABRIC_API]);
+    expect(report.issues).toEqual([]);
+  });
+
+  it("同一个 mod id 两个已启用的文件报重复，其中一个停用就不报；平台 id 不算", async () => {
+    const jar = (fileName: string, modId: string) => ({
+      file_name: fileName,
+      size: 1,
+      modified_ms: 0,
+      metadata: { mod_id: modId, name: null, version: "1.0.0", description: null, authors: [], depends: ["fabricloader"], minecraft_version: null, icon: null, loader: "fabric" as const, format: "fabric" as const },
+    });
+    mockInstance(MOCK_MOD_INSTANCE).files.push(jar("sodium-0.5.8.jar", "Sodium"), jar("mixinextras-a.jar", "mixinextras"), jar("mixinextras-b.jar", "mixinextras"));
+
+    expect((await modDependencyReport(MOCK_MOD_INSTANCE)).issues).toEqual([{ kind: "duplicate", id: "sodium", files: [SODIUM, "sodium-0.5.8.jar"] }]);
+
+    await setModEnabled(MOCK_MOD_INSTANCE, "sodium-0.5.8.jar", false);
+    expect((await modDependencyReport(MOCK_MOD_INSTANCE)).issues).toEqual([]);
+  });
+
+  it("未安装的实例报 version_not_installed", async () => {
+    expect(await failure(modDependencyReport("ghost"))).toMatchObject({ code: "version_not_installed" });
   });
 });

@@ -18,6 +18,7 @@
 //! - [`detail`]：工程详情（介绍、图库、最新版本、必需前置）的跨平台统一视图。
 //! - [`local`]：`mods/` 目录扫描（有界并发 + 元数据缓存）、四格式（fabric.mod.json / quilt.mod.json /
 //!   mods.toml / neoforge.mods.toml）元数据解析、`.disabled` 后缀启禁切换。
+//! - [`depcheck`]：已装 Mod 的依赖体检（缺前置、版本不符、重复）与依赖关系图，纯函数。
 //! - [`version`]：跨平台统一版本模型 [`ModVersionInfo`]——两个平台形状迥异的版本/文件对象归一到
 //!   同一份视图，兼容判定、依赖解析、更新检查都只面向它。
 //! - [`hash`]：Modrinth SHA-1 与 CurseForge MurmurHash2 指纹双通道，供已装模组的联网匹配与更新检测。
@@ -28,6 +29,7 @@
 pub mod aggregate;
 pub mod category_map;
 pub mod curseforge;
+pub mod depcheck;
 pub mod detail;
 pub mod error;
 pub mod hash;
@@ -54,6 +56,8 @@ pub use aggregate::{
 pub use detail::{
     BodyFormat, DependencyProject, ProjectDetail, curseforge_detail, modrinth_detail,
 };
+
+pub use depcheck::{DependencyCheck, DependencyIssue, ModNode, PLATFORM_IDS, check_dependencies};
 
 pub use version::{ModDependency, ModVersionInfo, ReleaseChannel, parse_loader_name};
 

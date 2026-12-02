@@ -1,5 +1,5 @@
-//! 实例内的 Mod：列表、启停（含批量）、添加本地 jar、移除、更新检查设置、更新检查、更新日志与更新；下载页的
-//! 版本列表、落位矩阵与安装计划。
+//! 实例内的 Mod：列表、依赖体检、启停（含批量）、添加本地 jar、移除、更新检查设置、更新检查、更新日志与更新；
+//! 下载页的版本列表、落位矩阵与安装计划。
 //!
 //! 改动 mods 目录的命令（启停、移除、更新）在后端再守一道「游戏运行中不许改」：门面在动第一个文件前
 //! 探测占用，命中时这里报 [`MOD_FILE_BUSY`]，前端据此提示先关游戏，而不是把它当成普通 IO 故障。
@@ -10,6 +10,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use petalfall_core::mod_health::ModDependencyReport;
 use petalfall_core::modversions::ModVersionList;
 use petalfall_core::{
     is_mod_file_busy, BaseError, BodyFormat, CoreError, EventSink, InstallPlan, InstalledSource,
@@ -59,6 +60,16 @@ pub async fn list_mods(
 ) -> Result<Vec<InstanceMod>, CommandError> {
     let petalfall = facade.snapshot().await;
     Ok(petalfall.list_mods(&version_id).await?)
+}
+
+/// 实例的依赖体检（只读本地：重扫 mods 目录、读卷宗）；与 `list_mods` 一样不占实例。
+#[tauri::command]
+pub async fn mod_dependency_report(
+    version_id: String,
+    facade: State<'_, Facade>,
+) -> Result<ModDependencyReport, CommandError> {
+    let petalfall = facade.snapshot().await;
+    Ok(petalfall.mod_dependency_report(&version_id).await?)
 }
 
 /// 启用/禁用指定实例里的某个 Mod，返回切换后的磁盘路径。
@@ -1487,6 +1498,99 @@ mod tests {
         assert_eq!(source["installed_at"], 1_700_000_123);
         assert!(source.as_object().unwrap().contains_key("update_hold"));
         assert_eq!(source["update_hold"], Value::Null);
+    }
+
+    /// 在 mods 目录里写一个只带 fabric.mod.json 的 jar。
+    fn put_fabric_jar(mods_dir: &Path, file_name: &str, descriptor: Value) {
+        use std::io::Write;
+        let mut writer =
+            zip::ZipWriter::new(std::fs::File::create(mods_dir.join(file_name)).unwrap());
+        writer
+            .start_file("fabric.mod.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(descriptor.to_string().as_bytes()).unwrap();
+        writer.finish().unwrap();
+    }
+
+    /// 依赖体检的出参：节点把关系图与卷宗来源摊平成一层，问题带 kind，孤儿按卷宗判。
+    #[tokio::test]
+    async fn dependency_report_serializes_flat_nodes_issues_and_orphans() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (facade, mods_dir) = facade_with_instance(tmp.path()).await;
+        put_fabric_jar(
+            &mods_dir,
+            "rei.jar",
+            json!({
+                "schemaVersion": 1, "id": "roughlyenoughitems", "version": "12.0.0",
+                "depends": { "fabricloader": ">=0.14", "cloth-config": ">=11" }
+            }),
+        );
+        put_fabric_jar(
+            &mods_dir,
+            "indium.jar",
+            json!({ "schemaVersion": 1, "id": "indium", "version": "1.0.27" }),
+        );
+        let petalfall = facade.snapshot().await;
+        let mut ledger = Ledger::default();
+        ledger.upsert(LedgerEntry {
+            file_name: "indium.jar".to_owned(),
+            platform: Platform::Modrinth,
+            project_id: "Orvt0mRa".to_owned(),
+            version_id: "v1".to_owned(),
+            version_number: None,
+            title: None,
+            icon_url: None,
+            sha1: None,
+            installed_at: 1_700_000_000,
+            installed_as_dependency_of: Some("AANobbMI".to_owned()),
+            update_hold: None,
+        });
+        petalfall
+            .ledger_store(VERSION_ID)
+            .save(&ledger)
+            .await
+            .unwrap();
+
+        let report =
+            serde_json::to_value(petalfall.mod_dependency_report(VERSION_ID).await.unwrap())
+                .unwrap();
+
+        assert_eq!(
+            report,
+            json!({
+                "nodes": [
+                    {
+                        "file_name": "indium.jar", "enabled": true, "mod_id": "indium",
+                        "requires": [], "required_by": [], "dependency_of": "AANobbMI"
+                    },
+                    {
+                        "file_name": "rei.jar", "enabled": true, "mod_id": "roughlyenoughitems",
+                        "requires": [], "required_by": [], "dependency_of": null
+                    }
+                ],
+                "issues": [{
+                    "kind": "missing", "id": "cloth-config",
+                    "required_by": ["rei.jar"], "disabled_providers": []
+                }],
+                "orphans": ["indium.jar"]
+            })
+        );
+    }
+
+    /// 依赖体检对没装的实例报 version_not_installed，与 list_mods 同一错误码。
+    #[tokio::test]
+    async fn dependency_report_of_a_missing_instance_keeps_the_regular_code() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (facade, _) = facade_with_instance(tmp.path()).await;
+        let petalfall = facade.snapshot().await;
+
+        let err: CommandError = petalfall
+            .mod_dependency_report("ghost")
+            .await
+            .unwrap_err()
+            .into();
+
+        assert_eq!(err.code, code::VERSION_NOT_INSTALLED);
     }
 
     #[test]

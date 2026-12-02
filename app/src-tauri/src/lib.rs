@@ -278,6 +278,7 @@ pub fn run() {
             commands::diagnostics::export_diagnostic_bundle,
             // -- mods --
             commands::mods::list_mods,
+            commands::mods::mod_dependency_report,
             commands::mods::set_mod_enabled,
             commands::mods::set_mods_enabled,
             commands::mods::add_local_mods,

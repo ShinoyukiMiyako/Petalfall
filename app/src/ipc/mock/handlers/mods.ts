@@ -7,6 +7,7 @@ import { IpcError } from "../../errors";
 import type { HistoryEvent } from "../../history";
 import type {
   Compatibility,
+  DependencyIssue,
   InstallPlan,
   InstalledCopy,
   InstalledMod,
@@ -15,6 +16,7 @@ import type {
   InstanceSources,
   LocalModResult,
   MatchState,
+  ModDependencyReport,
   ModLoader,
   ModMetadata,
   ModUpdateOutcomeDto,
@@ -79,14 +81,14 @@ export interface MockInstance {
   history: HistoryEvent[];
 }
 
-function metadata(modId: string, name: string, ver: string, minecraft = "~1.20.1"): ModMetadata {
+function metadata(modId: string, name: string, ver: string, minecraft = "~1.20.1", requires: string[] = []): ModMetadata {
   return {
     mod_id: modId,
     name,
     version: ver,
     description: null,
     authors: [],
-    depends: ["fabricloader", "minecraft"],
+    depends: ["fabricloader", "minecraft", ...requires],
     minecraft_version: minecraft,
     icon: `assets/${modId}/icon.png`,
     loader: "fabric",
@@ -120,7 +122,8 @@ function ledgerRow(file: DiskFile, projectId: string, versionId: string, version
 function seedInstances(): Map<string, MockInstance> {
   const day = 86_400_000;
   const base = Date.UTC(2026, 9, 1);
-  const sodium: DiskFile = { file_name: "AANobbMI-0.5.3.jar", size: 1_048_576, modified_ms: base - 30 * day, metadata: metadata("sodium", "Sodium", "0.5.3") };
+  // 卷宗记 Fabric API 随 Sodium 带入，Sodium 的描述文件也就得声明它，依赖体检才不把它当成孤儿前置。
+  const sodium: DiskFile = { file_name: "AANobbMI-0.5.3.jar", size: 1_048_576, modified_ms: base - 30 * day, metadata: metadata("sodium", "Sodium", "0.5.3", "~1.20.1", ["fabric-api"]) };
   const fabricApi: DiskFile = { file_name: "P7dR8mSH-0.92.2.jar", size: 2_097_152, modified_ms: base - 30 * day, metadata: metadata("fabric-api", "Fabric API", "0.92.2") };
   const lithium: DiskFile = { file_name: "gvQqBUqZ-0.11.2.jar.disabled", size: 524_288, modified_ms: base - 10 * day, metadata: metadata("lithium", "Lithium", "0.11.2") };
   return new Map<string, MockInstance>([
@@ -711,6 +714,70 @@ function listMods(versionId: string, instance: MockInstance): InstalledMod[] {
     });
 }
 
+/** 加载器与游戏自己提供的 id：不当成要另装的前置，不算重复。与后端依赖体检同一张表。 */
+const PLATFORM_IDS: ReadonlySet<string> = new Set(["minecraft", "java", "fabricloader", "quilt_loader", "forge", "neoforge", "fml", "javafml", "mixinextras"]);
+
+/**
+ * 依赖体检，口径同后端：id 不分大小写，平台 id 与自己提供的不算前置；缺前置只看已启用的要求方，关系图启用停用都进。
+ * 种子的元数据只有 mod_id 与 depends，没有 provides、内嵌与版本约束，所以只产出缺前置与重复，不产出版本不符。
+ */
+function dependencyReport(instance: MockInstance): ModDependencyReport {
+  const files = modFiles(instance).sort((a, b) => byCodeUnit(a.file_name, b.file_name));
+  const enabled = (f: DiskFile): boolean => !f.file_name.endsWith(DISABLED_SUFFIX);
+  const sorted = (names: Iterable<string>): string[] => [...names].sort(byCodeUnit);
+  const providersOf = (id: string): DiskFile[] => files.filter((f) => f.metadata !== null && f.metadata.mod_id.toLowerCase() === id);
+
+  const requires = files.map(() => new Set<string>());
+  const requiredBy = new Map<string, Set<string>>();
+  const missing = new Map<string, { requiredBy: Set<string>; disabled: Set<string> }>();
+  files.forEach((f, i) => {
+    if (f.metadata === null) return;
+    const own = f.metadata.mod_id.toLowerCase();
+    for (const id of new Set(f.metadata.depends.map((d) => d.toLowerCase()))) {
+      if (PLATFORM_IDS.has(id) || id === own) continue;
+      const found = providersOf(id);
+      for (const p of found) {
+        requires[i].add(p.file_name);
+        requiredBy.set(p.file_name, (requiredBy.get(p.file_name) ?? new Set<string>()).add(f.file_name));
+      }
+      if (!enabled(f) || found.some(enabled)) continue;
+      const entry = missing.get(id) ?? { requiredBy: new Set<string>(), disabled: new Set<string>() };
+      entry.requiredBy.add(f.file_name);
+      for (const p of found) entry.disabled.add(p.file_name);
+      missing.set(id, entry);
+    }
+  });
+
+  const topLevel = new Map<string, string[]>();
+  for (const f of files) {
+    if (f.metadata === null || !enabled(f)) continue;
+    const id = f.metadata.mod_id.toLowerCase();
+    if (!PLATFORM_IDS.has(id)) topLevel.set(id, [...(topLevel.get(id) ?? []), f.file_name]);
+  }
+
+  const byId = <T>(map: Map<string, T>): [string, T][] => [...map.entries()].sort(([a], [b]) => byCodeUnit(a, b));
+  const issues: DependencyIssue[] = [
+    ...byId(missing).map(([id, entry]): DependencyIssue => ({ kind: "missing", id, required_by: sorted(entry.requiredBy), disabled_providers: sorted(entry.disabled) })),
+    ...byId(topLevel)
+      .filter(([, owners]) => owners.length >= 2)
+      .map(([id, owners]): DependencyIssue => ({ kind: "duplicate", id, files: sorted(owners) })),
+  ];
+
+  const nodes = files.map((f, i) => {
+    const row = instance.ledger.find((r) => r.file_name === ledgerKey(f.file_name));
+    return {
+      file_name: f.file_name,
+      enabled: enabled(f),
+      mod_id: f.metadata === null ? null : f.metadata.mod_id,
+      requires: sorted(requires[i]),
+      required_by: sorted(requiredBy.get(f.file_name) ?? []),
+      dependency_of: row ? row.dependency_of : null,
+    };
+  });
+  const orphans = sorted(nodes.filter((n) => n.mod_id !== null && n.dependency_of !== null && n.required_by.length === 0).map((n) => n.file_name));
+  return { nodes, issues, orphans };
+}
+
 /** 通道的稳定程度：正式版 0、测试版 1、预览版 2。 */
 const CHANNEL_RANK: Readonly<Record<ReleaseChannel, number>> = { release: 0, beta: 1, alpha: 2 };
 
@@ -941,6 +1008,8 @@ export const handlers: MockHandlers = {
     const id = requireString(args.versionId, "versionId");
     return listMods(id, mockInstance(id));
   },
+  // 只读：不占实例，与 list_mods 一样
+  mod_dependency_report: (args): ModDependencyReport => dependencyReport(mockInstance(requireString(args.versionId, "versionId"))),
   // 改动 Mod 与后端一样先校验参数、再占住实例（modifying）：与改名、删除、新建、补全互斥，与运行中的游戏兼容
   set_mod_enabled: (args) => {
     const id = requireString(args.versionId, "versionId");
