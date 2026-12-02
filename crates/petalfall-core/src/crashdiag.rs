@@ -49,7 +49,7 @@ const HS_ERR_PROCESS_SECTION: &str = "---------------  P R O C E S S  ----------
 /// 判断「在会话开始之后写下」时放宽的毫秒数：FAT / exFAT 的修改时间只精确到 2 秒。
 const MTIME_SLACK_MS: u64 = 2000;
 /// 游戏把崩溃报告写在工作目录下的这个目录里，文件名形如 `crash-2026-10-29_19.04.12-client.txt`。
-const CRASH_REPORTS_DIR: &str = "crash-reports";
+pub(crate) const CRASH_REPORTS_DIR: &str = "crash-reports";
 /// 日志页一次给出的最大行数，与界面内存里保留的行数一致。
 pub const LAUNCH_LOG_MAX_LINES: usize = 5000;
 /// 日志页读末尾多少字节；按每行平均两三百字节估，足够装下 [`LAUNCH_LOG_MAX_LINES`] 行。
