@@ -3,6 +3,9 @@
 //
 // 换阶段时只换正文末尾的状态块（新块淡入、旧块同帧移除）与底栏按钮，更新说明一直留着；开始安装也不把正文换成转圈，
 // 按下的那个按钮转圈、状态块说明正在安装，弹窗尺寸不塌。
+//
+// 切换到更慢的通道（update.switch）共用这一套阶段与底栏的换法，只换说法：标题写切换到哪条线，常驻一段后果说明；
+// 是用户自己点「切换到…」要来的，没有「跳过此版本」；切换包只能立即安装，没有「退出时安装」，已下载时左下给「取消切换」。
 
 import { motion, useComposedRefs } from "framer-motion";
 import { isValidElement, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -17,7 +20,17 @@ import { cx } from "../lib/util";
 import { useLauncherActions, useLauncherSelector } from "../state/launcher";
 import { useOnline } from "../state/online";
 import { busyInstanceId } from "../state/selectors";
-import { downloadFraction, hasPanel, phaseUpdate, supportedChannels, type DownloadRefusal, type UpdateInfo, type UpdaterChannels, type UpdaterPhase } from "../state/updater/machine";
+import {
+  downloadFraction,
+  hasPanel,
+  phaseUpdate,
+  supportedChannels,
+  type DownloadRefusal,
+  type SupportedChannels,
+  type UpdateInfo,
+  type UpdaterChannels,
+  type UpdaterPhase,
+} from "../state/updater/machine";
 import { useDownloadHold } from "../state/updater/useDownloadHold";
 import { useUpdater } from "../state/updater/useUpdater";
 import { Appear } from "../ui/Appear";
@@ -32,12 +45,12 @@ import s from "./UpdatePanel.module.css";
 import { useRunner } from "./useRunner";
 
 /** 更新说明是发布时写的 Markdown，按受限规则渲染：只画标题、段落、列表、强调、代码与 http(s) 链接，不注入原始 HTML。 */
-function Notes({ notes }: { notes: string | null }) {
+function Notes({ title, notes }: { title: string; notes: string | null }) {
   const text = notes === null ? "" : notes.trim();
   const blocks = useMemo(() => (text === "" ? [] : parseMarkdown(text)), [text]);
   return (
     <section className={s.notes}>
-      <h3 className={s.notesTitle}>{UPDATE_COPY.notesTitle}</h3>
+      <h3 className={s.notesTitle}>{title}</h3>
       {blocks.length === 0 ? (
         <p className={s.muted}>{UPDATE_COPY.notesEmpty}</p>
       ) : (
@@ -50,6 +63,7 @@ function Notes({ notes }: { notes: string | null }) {
 }
 
 function DownloadProgress({ phase }: { phase: Extract<UpdaterPhase, { kind: "downloading" }> }) {
+  const { update } = phase;
   const fraction = downloadFraction(phase.bytes, phase.totalBytes);
   // 进度条按每条进度事件平滑地走；已下大小的字照事件原样换，一秒跳十次读不清，按速度文字的节拍换
   const bytes = useDisplayCount(phase.bytes, phase.totalBytes);
@@ -63,7 +77,13 @@ function DownloadProgress({ phase }: { phase: Extract<UpdaterPhase, { kind: "dow
   return (
     <div>
       <div className={s.progressRow}>
-        <ProgressBar value={fraction} size="md" track={track} label={UPDATE_COPY.downloading(phase.update.version)} className={s.progressBar} />
+        <ProgressBar
+          value={fraction}
+          size="md"
+          track={track}
+          label={update.switch ? UPDATE_COPY.switchDownloading(update.channel, update.version) : UPDATE_COPY.downloading(update.version)}
+          className={s.progressBar}
+        />
         <span className={s.progressText}>{label}</span>
       </div>
       <p className={cx(s.muted, s.sourceNote)} role="status">
@@ -88,13 +108,18 @@ function PhaseStatus({ phaseKey, children }: { phaseKey: string; children: React
   );
 }
 
+/** 面板用到的通道信息。有可查看的版本时更新信息早已到达，包的通道与偏好只在不支持自更新时为空，空了是后端违约。 */
+function panelChannels(update: UpdateInfo, channels: UpdaterChannels | null): SupportedChannels {
+  if (channels === null) throw new Error(`有可查看的 ${update.version} 时更新信息应当已经到达`);
+  return supportedChannels(channels);
+}
+
 /**
  * 安装说明之前的通道说明行：新版本不属于包的通道时说清装上之后在哪条线上；属于包的通道时为 null，不占这一行。
- * 有可查看的版本时更新信息早已到达，包的通道与偏好只在不支持自更新时为空，空了是后端违约。
+ * 切换目标也没有这一行：标题已写明切换到哪条线，后果说明写明切换之后怎样，再说一句「安装后将切换到…」只是重复。
  */
-function channelNoteOf(update: UpdateInfo, channels: UpdaterChannels | null, discarded: boolean): string | null {
-  if (channels === null) throw new Error(`有可查看的 ${update.version} 时更新信息应当已经到达`);
-  const { packageChannel, preference } = supportedChannels(channels);
+function channelNoteOf(update: UpdateInfo, { packageChannel, preference }: SupportedChannels, discarded: boolean): string | null {
+  if (update.switch) return null;
   return updateChannelNote({ channel: update.channel, preference, packageChannel }, discarded);
 }
 
@@ -171,7 +196,8 @@ function refusalNote(refusal: DownloadRefusal, update: UpdateInfo): string {
  * 弹窗形变的依赖（Modal 的 layoutKey）：只放会改变弹窗高度的东西。下载进度约每 100 ms 回调一次、整个面板跟着重渲染，
  * 不传的话每次回调都要量一遍面板与头部、主体、底栏；已下大小在定宽的槽里，进度条长度固定，都不改高度。
  * 阶段决定状态块与底栏；已就绪时游戏在不在跑换两种说明；下载失败时有后端原文就多一段，被拒装时只有一句说明、底栏只剩关闭；
- * 下载中换过源多一行提示；新一轮检查换了一版时更新说明整段换掉；通道说明行有没有、说的是哪一句（channelNote）。
+ * 下载中换过源多一行提示；新一轮检查换了一版时更新说明整段换掉；通道说明行有没有、说的是哪一句（channelNote）；
+ * 是不是切换目标（多一段后果说明，标题、底栏也不同）。
  * 这几样一变，面板沿 morph 弹簧形变过去，上下沿不再各跳高度差的一半。
  */
 export function updatePanelLayoutKey(phase: UpdaterPhase, gameRunning: boolean, channelNote: string | null): string {
@@ -179,7 +205,7 @@ export function updatePanelLayoutKey(phase: UpdaterPhase, gameRunning: boolean, 
   const refused = phase.kind === "download_failed" && phase.refusal !== null;
   const failureRaw = phase.kind === "download_failed" && !refused && downloadFailureCopy(phase).raw !== null;
   const switched = phase.kind === "downloading" && sourceSwitchedCopy(phase.source) !== null;
-  return JSON.stringify([phase.kind, update === null ? null : update.version, gameRunning, failureRaw, refused, switched, channelNote]);
+  return JSON.stringify([phase.kind, update === null ? null : update.version, update === null ? null : update.switch, gameRunning, failureRaw, refused, switched, channelNote]);
 }
 
 export interface UpdatePanelProps {
@@ -205,38 +231,50 @@ export function UpdatePanel({ open, onClose }: UpdatePanelProps) {
   if ((phase.kind === "ready" || phase.kind === "install_on_exit") && phase.kind !== installFrom) setInstallFrom(phase.kind);
   const update = current !== null ? current : last;
   if (update === null) return null;
-  const channelNote = channelNoteOf(update, updater.state.channels, packageDiscarded(phase));
+  const channels = panelChannels(update, updater.state.channels);
+  const channelNote = channelNoteOf(update, channels, packageDiscarded(phase));
+  const switching = update.switch;
 
   const installReason = gameRunning ? UPDATE_COPY.gameRunningReason : undefined;
   const offlineReason = online ? undefined : UPDATE_COPY.offlineReason;
-  const download = () => void run(() => updater.download(), UPDATE_COPY.downloadStartFailed);
+  // 切换目标要带着面板上的版本走自己的下载命令，后端据此核对目标没变；普通下载从不碰它
+  const download = () => void run(() => (switching ? updater.downloadSwitch() : updater.download()), UPDATE_COPY.downloadStartFailed);
+  // 只丢已下载的切换包、不改偏好，丢掉的包再点「切换到…」随时能重新下，所以不确认；失败时面板与包都不动
+  const cancelSwitch = () =>
+    void run(async () => {
+      await updater.cancelSwitch();
+      onClose();
+    }, UPDATE_COPY.cancelSwitchFailed);
 
   let status: ReactNode = null;
   let footer: ReactNode[] = [];
   let footerStart: ReactNode = null;
   switch (phase.kind) {
     case "available":
-      footerStart = (
-        <Button
-          key="skip"
-          size="sm"
-          variant="ghost"
-          onClick={() =>
-            void run(async () => {
-              await actions.updateSettings({ skippedUpdateVersion: update.version });
-              onClose();
-            }, UPDATE_COPY.skipFailed)
-          }
-        >
-          {UPDATE_COPY.skip}
-        </Button>
-      );
+      // 切换是用户自己点「切换到…」要来的，没有可跳过的
+      if (!switching) {
+        footerStart = (
+          <Button
+            key="skip"
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              void run(async () => {
+                await actions.updateSettings({ skippedUpdateVersion: update.version });
+                onClose();
+              }, UPDATE_COPY.skipFailed)
+            }
+          >
+            {UPDATE_COPY.skip}
+          </Button>
+        );
+      }
       footer = [
         <Button key="later" variant="ghost" onClick={onClose}>
           {UPDATE_COPY.later}
         </Button>,
         <Button key="download" {...MAIN_KEY} variant="primary" icon="download" disabledReason={offlineReason} onClick={download}>
-          {UPDATE_COPY.download}
+          {switching ? UPDATE_COPY.switchDownload : UPDATE_COPY.download}
         </Button>,
       ];
       break;
@@ -297,9 +335,26 @@ export function UpdatePanel({ open, onClose }: UpdatePanelProps) {
         </Callout>
       ) : (
         <Callout tone="ok" announce>
-          {UPDATE_COPY.readyNote}
+          {switching ? UPDATE_COPY.switchReadyNote : UPDATE_COPY.readyNote}
         </Callout>
       );
+      if (switching) {
+        // 后端拒绝在退出时装切换包；「稍后」只关面板，包留到本次会话结束
+        footerStart = (
+          <Button key="cancel-switch" size="sm" variant="ghost" onClick={cancelSwitch}>
+            {UPDATE_COPY.cancelSwitch}
+          </Button>
+        );
+        footer = [
+          <Button key="later" variant="ghost" onClick={onClose}>
+            {UPDATE_COPY.later}
+          </Button>,
+          <Button key="restart" {...MAIN_KEY} variant="primary" disabledReason={installReason} onClick={() => void installUpdate()}>
+            {UPDATE_COPY.restartSwitch}
+          </Button>,
+        ];
+        break;
+      }
       footer = [
         <Button key="install-on-exit" onClick={() => void run(() => updater.setInstallOnExit(true), UPDATE_COPY.installOnExitFailed)}>
           {UPDATE_COPY.installOnExit}
@@ -330,6 +385,23 @@ export function UpdatePanel({ open, onClose }: UpdatePanelProps) {
           {UPDATE_COPY.installing}
         </Callout>
       );
+      if (switching) {
+        // 切换包只从已下载那一面发起安装：沿用那一面的三个键，「重启并切换」转圈，另两个不可用
+        footerStart = (
+          <Button key="cancel-switch" size="sm" variant="ghost" disabled>
+            {UPDATE_COPY.cancelSwitch}
+          </Button>
+        );
+        footer = [
+          <Button key="later" variant="ghost" disabled>
+            {UPDATE_COPY.later}
+          </Button>,
+          <Button key="restart" {...MAIN_KEY} variant="primary" loading>
+            {UPDATE_COPY.restartSwitch}
+          </Button>,
+        ];
+        break;
+      }
       footer =
         installFrom === "ready"
           ? [
@@ -353,6 +425,7 @@ export function UpdatePanel({ open, onClose }: UpdatePanelProps) {
 
   // 已就绪时游戏开始或结束，提示在两种说法间换，也算换了一块
   const statusKey = phase.kind === "ready" ? `ready:${gameRunning}` : phase.kind;
+  const date = update.date === null ? null : formatDate(update.date);
   return (
     <Modal
       open={open && current !== null}
@@ -360,15 +433,17 @@ export function UpdatePanel({ open, onClose }: UpdatePanelProps) {
       layoutKey={updatePanelLayoutKey(phase, gameRunning, channelNote)}
       size="md"
       icon={<PetalMark size={32} />}
-      title={UPDATE_COPY.panelTitle(update.version)}
-      subtitle={UPDATE_COPY.panelSubtitle(update.current_version, update.date === null ? null : formatDate(update.date))}
+      title={switching ? UPDATE_COPY.switchPanelTitle(update.channel, update.version) : UPDATE_COPY.panelTitle(update.version)}
+      subtitle={switching ? UPDATE_COPY.switchPanelSubtitle(channels.packageChannel, update.current_version, date) : UPDATE_COPY.panelSubtitle(update.current_version, date)}
       dismissible={phase.kind !== "installing"}
       footer={<FooterRow start={footerStart} end={footer} />}
     >
       <div className={s.panelBody}>
-        <Notes notes={update.notes} />
+        <Notes title={switching ? UPDATE_COPY.switchNotesTitle : UPDATE_COPY.notesTitle} notes={update.notes} />
         {channelNote !== null && <p className={s.muted}>{channelNote}</p>}
-        <p className={s.muted}>{UPDATE_COPY.installNote}</p>
+        {/* 切换到的版本比当前旧：切换之后少了哪些功能、哪些设置可能回到默认值，各阶段都写着 */}
+        {switching && <p className={s.muted}>{UPDATE_COPY.switchConsequence(channels.packageChannel, update.channel)}</p>}
+        <p className={s.muted}>{switching ? UPDATE_COPY.switchInstallNote : UPDATE_COPY.installNote}</p>
         <PhaseStatus phaseKey={statusKey}>{status}</PhaseStatus>
       </div>
     </Modal>
