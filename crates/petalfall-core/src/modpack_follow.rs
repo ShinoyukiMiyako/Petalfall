@@ -16,7 +16,7 @@ use std::path::Path;
 
 use petalfall_modpack::PackLoaderKind;
 use petalfall_modplatform::{ModLoader, ModVersionInfo, ModrinthVersion, Platform, ReleaseChannel};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
 use crate::facade::Petalfall;
@@ -45,25 +45,75 @@ pub struct ModpackVersionBrief {
     pub loaders: Vec<ModLoader>,
 }
 
+/// 连不上平台的原因，决定展示文案与处理策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnreachableReason {
+    Network,
+    RateLimited,
+    ServerError,
+    KeyMissing,
+    KeyRejected,
+    Incomplete,
+}
+
+/// 平台整合包最新版本的统一检查结果，供启动前门禁、预取缓存与平台来源适配共用。
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LatestOutcome {
+    /// 检查完成，当前版本仍在平台上（公开列出或被作者收起）。
+    Checked {
+        /// 同一条版本线上发布时刻晚于当前版本的最新可用候选。
+        newer: Option<ModpackVersionBrief>,
+        /// 其他版本线上发布时刻晚于当前版本的最新可用候选（只作提示）。
+        other_line: Option<ModpackVersionBrief>,
+        /// 当前版本是否在版本列表里且公开可用。
+        current_listed: bool,
+        /// 当前版本在平台上的包文件校验值与本地账本记录不一致（发布后被改动）。
+        content_changed: bool,
+    },
+    /// 当前版本或整个工程已从平台撤下（删除或归档）。
+    Withdrawn {
+        /// 整个工程已不可访问；为假表示仅当前版本撤下。
+        project_gone: bool,
+        /// 工程仍在时，同一条版本线上可用的最新候选（供下架提示提供切换入口）。
+        latest: Option<ModpackVersionBrief>,
+    },
+    /// 平台把实例当前版本标成检出恶意。
+    PlatformMalware { version_id: String },
+    /// 本次检查连不上平台或无法取得完整列表。
+    Unreachable { reason: UnreachableReason },
+}
+
 /// 一次检查的结果。
 // 每次检查只造一个、随即序列化给前端，不成批存放，变体大小不一不值得为它装箱。
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ModpackUpdateCheck {
-    /// 不检查：不是整合包实例，从本地文件导入，整合包记录缺平台、工程或版本 id，或来源平台这一版不检查（CurseForge）。
+    /// 不检查：不是整合包实例，从本地文件导入，整合包记录缺平台、工程或版本 id，或来源平台暂不检查。
     /// 这种结果不发任何请求。
     NotChecked,
     /// 当前版本在平台上查不到：版本没了，或整个工程没了（版本列表请求回 404）。
     CurrentMissing { checked_at_ms: u64 },
-    /// 查过了。`newer`：同一条版本线上、平台状态为 listed、发布类型被当前版本放行、发布时刻晚于当前版本的最新一个。
-    /// `other_line`：别的版本线上同样条件的最新一个。`current_listed`：当前版本在版本列表里且平台状态为 listed；
-    /// 只靠按 id 直查取到（作者收起了），或在列表里但状态不是 listed，为假。
+    /// 查过了。`newer`：同一条版本线上、平台状态公开可用、发布类型被当前版本放行、发布时刻晚于当前版本的最新一个。
+    /// `other_line`：别的版本线上同样条件的最新一个。`current_listed`：当前版本在版本列表里且公开可用；
+    /// 只靠按 id 直查取到（作者收起了），或在列表里但状态非公开，为假。
     Checked {
         checked_at_ms: u64,
         newer: Option<ModpackVersionBrief>,
         other_line: Option<ModpackVersionBrief>,
         current_listed: bool,
+    },
+    /// 本次检查连不上平台或未能取得完整列表。
+    Unreachable {
+        checked_at_ms: u64,
+        reason: UnreachableReason,
+    },
+    /// 平台把当前版本标成检出恶意。
+    PlatformMalware {
+        checked_at_ms: u64,
+        version_id: String,
     },
 }
 
@@ -1105,5 +1155,42 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), &server.uri());
         petalfall.check_modpack_update(INSTANCE).await.unwrap();
         assert_eq!(load_subscription(&dir).await.unwrap(), None);
+    }
+
+    #[test]
+    fn unreachable_and_platform_malware_serialize_with_snake_case_tags() {
+        let unreachable = ModpackUpdateCheck::Unreachable {
+            checked_at_ms: 1_767_225_600_000,
+            reason: UnreachableReason::KeyMissing,
+        };
+        assert_eq!(
+            serde_json::to_value(&unreachable).unwrap(),
+            json!({
+                "kind": "unreachable",
+                "checked_at_ms": 1_767_225_600_000u64,
+                "reason": "key_missing",
+            })
+        );
+        let malware = ModpackUpdateCheck::PlatformMalware {
+            checked_at_ms: 1_767_225_600_000,
+            version_id: "5512345".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&malware).unwrap(),
+            json!({
+                "kind": "platform_malware",
+                "checked_at_ms": 1_767_225_600_000u64,
+                "version_id": "5512345",
+            })
+        );
+        let outcome = LatestOutcome::PlatformMalware {
+            version_id: "5512345".into(),
+        };
+        assert_eq!(
+            outcome,
+            LatestOutcome::PlatformMalware {
+                version_id: "5512345".into(),
+            }
+        );
     }
 }

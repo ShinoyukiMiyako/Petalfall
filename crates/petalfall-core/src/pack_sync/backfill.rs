@@ -71,7 +71,7 @@ pub fn backfill(
             platform: Some(desired_old.binding.platform),
             project_id: Some(desired_old.binding.project_id.clone()),
             version: Some(desired_old.version.clone()),
-            sha512: Some(desired_old.pack.sha512.clone()),
+            sha512: desired_old.pack.sha512.clone(),
             size: Some(desired_old.pack.size),
             // 当初导入的那份包没有留下，只能信平台此刻给的校验值。
             hash_source: Lenient::Known(HashSource::PlatformNow),
@@ -225,7 +225,7 @@ mod tests {
                 url: "https://cdn.modrinth.com/data/1KVo5zza/versions/OldVer01/pack.mrpack".into(),
                 file_name: "pack.mrpack".into(),
                 sha1: Some("0123456789abcdef0123456789abcdef01234567".into()),
-                sha512: "cd".repeat(64),
+                sha512: Some("cd".repeat(64)),
                 size: 4096,
             },
             name: "Petal Pack".into(),

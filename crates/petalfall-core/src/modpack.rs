@@ -182,10 +182,14 @@ pub struct PackModEntry {
 }
 
 /// 导入时用户的选择。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportSelection {
     /// 跳过不装的可选文件，取清单里的落点写法。
+    #[serde(default)]
     pub excluded_optional: Vec<String>,
+    /// 平台链接片段要求的包文件 SHA-512 前缀（小写十六进制）；下载完成后核对，不符则中止导入。
+    #[serde(default)]
+    pub expected_pack_hash: Option<String>,
 }
 
 /// 落点是否直接在 `mods/` 下（加载器只读这一层）。`key` 已转小写。
@@ -1690,15 +1694,18 @@ fn modrinth_cdn_credential(
 
 /// CurseForge 清单引用的文件与各自所属工程的大类。导入换下载任务、摘要与预览数 Mod 和算下载量都从这里
 /// 取落点，保证「预先报的数」与「导入后真正落进去的」是同一条规则。
-struct CurseForgeIndex {
-    files: HashMap<u32, CurseForgeFile>,
+pub(crate) struct CurseForgeIndex {
+    pub(crate) files: HashMap<u32, CurseForgeFile>,
     /// 批量工程接口回的整份工程：落点要它的大类，受限文件的网页链接要它的 links 与 slug。
-    projects: HashMap<u32, CurseForgeMod>,
+    pub(crate) projects: HashMap<u32, CurseForgeMod>,
 }
 
 impl CurseForgeIndex {
     /// 全部文件 id 走批量文件接口、去重后的工程 id 走批量工程接口，各一个请求（超过一批时分批）。
-    async fn fetch(client: &CurseForgeClient, refs: &[CurseForgeFileRef]) -> Result<Self> {
+    pub(crate) async fn fetch(
+        client: &CurseForgeClient,
+        refs: &[CurseForgeFileRef],
+    ) -> Result<Self> {
         let file_ids: Vec<u32> = refs.iter().map(|r| r.file_id).collect();
         let mut files: HashMap<u32, CurseForgeFile> = HashMap::with_capacity(refs.len());
         for chunk in file_ids.chunks(CURSEFORGE_BATCH) {
@@ -1724,7 +1731,10 @@ impl CurseForgeIndex {
 
     /// 清单引用的文件与它在实例里的落点目录（工程的大类决定落进哪个目录）。平台响应里没有这个文件报
     /// 版本不存在，文件名带路径成分报不安全：两者导入都装不了，预先报数时也不该装作没事。
-    fn locate(&self, reference: &CurseForgeFileRef) -> Result<(&CurseForgeFile, &'static str)> {
+    pub(crate) fn locate(
+        &self,
+        reference: &CurseForgeFileRef,
+    ) -> Result<(&CurseForgeFile, &'static str)> {
         let file =
             self.files
                 .get(&reference.file_id)
@@ -1759,7 +1769,7 @@ impl CurseForgeIndex {
 
     /// 把一个受限文件拼成清单项。网页链接要工程信息：批量工程接口没回这个工程时，拼不出能打开的页面，
     /// 与文件缺失一样报不存在。
-    fn blocked(
+    pub(crate) fn blocked(
         &self,
         reference: &CurseForgeFileRef,
         file: &CurseForgeFile,
@@ -4547,6 +4557,7 @@ pub(crate) mod tests {
                 Some("Other"),
                 &ImportSelection {
                     excluded_optional: vec!["Other.jar".into()],
+                    expected_pack_hash: None,
                 },
                 "task-resemble",
                 None,
@@ -5794,6 +5805,7 @@ pub(crate) mod tests {
                 "mods/optional-helper.jar".into(),
                 "resourcepacks/optional-pack.zip".into(),
             ],
+            expected_pack_hash: None,
         };
         let dir = petalfall.game_dir().join("versions").join("可选");
         let mut prepared = petalfall
@@ -5847,6 +5859,7 @@ pub(crate) mod tests {
                 Some("必需"),
                 &ImportSelection {
                     excluded_optional: vec!["mods/core.jar".into()],
+                    expected_pack_hash: None,
                 },
                 None,
             )

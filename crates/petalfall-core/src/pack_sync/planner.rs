@@ -236,7 +236,7 @@ fn on_platform_cdn(file: &DesiredFile) -> bool {
                     })
                 })
         }
-        FileFetch::PackEntry(_) => false,
+        FileFetch::CurseForge { .. } | FileFetch::PackEntry(_) => false,
     }
 }
 
@@ -354,7 +354,7 @@ fn merge(input: PlanInput<'_>, line_change: LineChange) -> Result<Plan> {
         platform: Some(desired.binding.platform),
         project_id: Some(desired.binding.project_id.clone()),
         version: Some(desired.version.clone()),
-        sha512: Some(desired.pack.sha512.clone()),
+        sha512: desired.pack.sha512.clone(),
         size: Some(desired.pack.size),
         // 落地之前暂存会把下下来的包与平台给的 sha512 核一遍，对不上就不更新：账本写下时这份值是自己算过的。
         hash_source: Lenient::Known(HashSource::Computed),
@@ -862,7 +862,7 @@ mod tests {
                     url: cdn("pack.mrpack"),
                     file_name: "pack.mrpack".into(),
                     sha1: None,
-                    sha512: "ab".repeat(64),
+                    sha512: Some("ab".repeat(64)),
                     size: 4096,
                 },
                 name: "测试包".into(),

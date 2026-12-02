@@ -640,7 +640,7 @@ mod tests {
                 url: "https://cdn.modrinth.com/data/Sakura01/versions/v2/pack.mrpack".into(),
                 file_name: "pack.mrpack".into(),
                 sha1: None,
-                sha512: "abcdef12".repeat(16),
+                sha512: Some("abcdef12".repeat(16)),
                 size: 4096,
             },
             name: "樱花整合包（新名）".into(),

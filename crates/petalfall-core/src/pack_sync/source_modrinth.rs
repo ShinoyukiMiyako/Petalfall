@@ -127,7 +127,7 @@ impl Petalfall {
             url: file.url.clone(),
             file_name: file.filename.clone(),
             sha1: file.hashes.sha1.as_deref().map(str::to_ascii_lowercase),
-            sha512,
+            sha512: Some(sha512),
             size: file.size,
         };
 
@@ -168,6 +168,9 @@ impl Petalfall {
                 }
                 FileFetch::Remote { urls } => {
                     fetch_rewrite_target(&self.http(), urls, &file.pack, file.size).await?
+                }
+                FileFetch::CurseForge { .. } => {
+                    unreachable!("Modrinth 期望状态里不会出现 CurseForge 文件")
                 }
             };
             file.rewrite = Some(rewrite_of(file, &bytes, drop_language));
@@ -811,7 +814,7 @@ mod tests {
                 url: format!("{}{PACK_ROUTE}", server.uri()),
                 file_name: "petal-2.0.0.mrpack".to_owned(),
                 sha1: Some("abcdef0123456789abcdef0123456789abcdef01".to_owned()),
-                sha512: "f0".repeat(64),
+                sha512: Some("f0".repeat(64)),
                 size: total as u64,
             }
         );

@@ -357,6 +357,32 @@ pub enum CoreError {
     /// 整合包就地更新。
     #[error(transparent)]
     PackSync(#[from] crate::pack_sync::SyncError),
+    /// 整合包的这一版引用了平台上已经不可用的文件。`state`："malware" | "withdrawn" | "unusable" | "missing"。
+    #[error("{platform} 上的文件 {project_id}/{file_id} 已不可用（{state}）")]
+    PackFileUnavailable {
+        platform: &'static str,
+        project_id: String,
+        file_id: String,
+        state: &'static str,
+    },
+    /// 整合包平台链接无效或暂不支持。`reason`："not_url" | "not_https" | "unknown_host" | "not_modpack" | "unrecognized" | "bad_pack_hash" | "signed_subscription"。
+    #[error("无法识别整合包链接 {url}：{reason}")]
+    PackLinkInvalid { url: String, reason: &'static str },
+    /// 平台链接片段里的包哈希前缀与实际下载到的整合包不符。
+    #[error("整合包校验值不符：链接要求前缀 {expected}，实际为 {actual}")]
+    PackHashMismatch { expected: String, actual: String },
+    /// 远程开关暂停了对应范围的整合包跟随或更新。`scope`："auto" | "apply" | "source"。
+    #[error("整合包更新当前已暂停（{scope}）")]
+    PackUpdatesSuspended {
+        scope: &'static str,
+        platform: Option<petalfall_modplatform::Platform>,
+    },
+    /// 开启自动更新时，玩家确认的预览内容与此刻重新计算的不一致。
+    #[error("实例 {id} 的自动更新预览已过期，请重新确认")]
+    PackPreviewStale { id: String },
+    /// 目标整合包工程、版本或文件命中吊销列表。`scope`："project" | "version" | "file"。
+    #[error("实例 {id} 关联的整合包已被吊销（{scope}）")]
+    PackRevoked { id: String, scope: &'static str },
 }
 
 /// 不能换皮肤或披风的原因。[`SkinChangeRefusal::as_str`] 是给前端分支用的稳定码。
@@ -807,5 +833,38 @@ mod tests {
             .to_string(),
             "Steve 无法以离线方式进单人：离线账户本身不经过验证"
         );
+    }
+
+    #[test]
+    fn pack_follow_and_revocation_errors_are_not_cancelled() {
+        let cases = [
+            CoreError::PackFileUnavailable {
+                platform: "CurseForge",
+                project_id: "123".into(),
+                file_id: "456".into(),
+                state: "withdrawn",
+            },
+            CoreError::PackLinkInvalid {
+                url: "http://example.com".into(),
+                reason: "not_https",
+            },
+            CoreError::PackHashMismatch {
+                expected: "0123456789abcdef0123456789abcdef".into(),
+                actual: "fedcba9876543210fedcba9876543210".into(),
+            },
+            CoreError::PackUpdatesSuspended {
+                scope: "source",
+                platform: Some(petalfall_modplatform::Platform::CurseForge),
+            },
+            CoreError::PackPreviewStale { id: "Pack".into() },
+            CoreError::PackRevoked {
+                id: "Pack".into(),
+                scope: "version",
+            },
+        ];
+        for err in cases {
+            assert!(!err.is_cancelled());
+            assert!(!err.to_string().is_empty());
+        }
     }
 }

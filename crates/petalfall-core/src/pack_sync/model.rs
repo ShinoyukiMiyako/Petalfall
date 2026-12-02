@@ -51,13 +51,28 @@ pub struct VersionRef {
     pub published_at: Option<String>,
 }
 
-/// 版本的标识：默认档是平台版本 id 加包文件的 sha512。进阶档以后另加一种。
+/// 版本的标识：默认档是平台版本 id 加包文件的校验标识（优先 sha512，无 sha512 时退回 `sha1:<值>` 或空串）。进阶档以后另加一种。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VersionKey {
     Platform {
         version_id: String,
         pack_sha512: String,
     },
+}
+
+/// 开启「自动」时记下的工程归属快照，供来源信号核对归属是否变化。
+/// 落盘时复用 [`super::store::AutoConsent`] 中的对应字段。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerSnapshot {
+    /// Modrinth 团队 id。
+    #[serde(default)]
+    pub team_id: Option<String>,
+    /// Modrinth 组织 id。
+    #[serde(default)]
+    pub organization_id: Option<String>,
+    /// CurseForge 工程的作者 id 列表（升序）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub author_ids: Vec<u32>,
 }
 
 /// 版本线：游戏版本加加载器种类，不含加载器版本。
@@ -92,8 +107,19 @@ pub struct PackFile {
     pub url: String,
     pub file_name: String,
     pub sha1: Option<String>,
-    pub sha512: String,
+    /// 平台给出的包文件 SHA-512（小写十六进制）；CurseForge 平台不提供，为 `None`。
+    pub sha512: Option<String>,
     pub size: u64,
+}
+
+impl PackFile {
+    /// 用于暂存目录名与版本标识的校验令牌：优先 sha512，缺失时退回 sha1。
+    pub fn hash_token(&self) -> Option<&str> {
+        self.sha512
+            .as_deref()
+            .filter(|hash| !hash.is_empty())
+            .or_else(|| self.sha1.as_deref().filter(|hash| !hash.is_empty()))
+    }
 }
 
 /// 一个文件从哪取。
@@ -101,6 +127,14 @@ pub struct PackFile {
 pub enum FileFetch {
     /// 清单里的远程文件，按顺序换地址。
     Remote { urls: Vec<String> },
+    /// CurseForge 清单里的远程文件：地址可能为空，下载阶段走平台兜底与认领副本。
+    CurseForge {
+        project_id: u32,
+        file_id: u32,
+        file_name: String,
+        sub: &'static str,
+        download_url: Option<String>,
+    },
     /// 包里的覆盖文件（序号、条目名、落点、大小、CRC32，取自本地或远端读到的目录）。
     PackEntry(OverrideEntry),
 }
@@ -157,9 +191,14 @@ impl DesiredState {
     }
 
     pub fn key(&self) -> VersionKey {
+        let pack_sha512 = match (&self.pack.sha512, &self.pack.sha1) {
+            (Some(sha512), _) if !sha512.is_empty() => sha512.clone(),
+            (_, Some(sha1)) if !sha1.is_empty() => format!("sha1:{sha1}"),
+            _ => String::new(),
+        };
         VersionKey::Platform {
             version_id: self.version.version_id.clone(),
-            pack_sha512: self.pack.sha512.clone(),
+            pack_sha512,
         }
     }
 }
@@ -316,16 +355,42 @@ pub struct Plan {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ConfirmReason {
-    Content { path: String, rule: GateRule },
-    MassDelete { removed: usize, tracked: usize },
-    LargeDownload { bytes: u64 },
-    LineChange { from: PackLine, to: PackLine },
-    Downgrade { older_mods: Vec<String> },
-    ModifiedAfterPublish { version_id: String },
+    Content {
+        path: String,
+        rule: GateRule,
+    },
+    MassDelete {
+        removed: usize,
+        tracked: usize,
+    },
+    LargeDownload {
+        bytes: u64,
+    },
+    LineChange {
+        from: PackLine,
+        to: PackLine,
+    },
+    Downgrade {
+        older_mods: Vec<String>,
+    },
+    ModifiedAfterPublish {
+        version_id: String,
+    },
+    NewDependency {
+        platform: Platform,
+        project_id: String,
+        title: String,
+        created_at: Option<String>,
+        downloads: u64,
+    },
+    NewUploader {
+        uploader_id: String,
+    },
 }
 
 impl ConfirmReason {
-    /// "content:<落点比较键>"、"mass_delete"、"large_download"、"line_change"、"downgrade"、"modified_after_publish"。
+    /// "content:<落点比较键>"、"mass_delete"、"large_download"、"line_change"、"downgrade"、
+    /// "modified_after_publish"、"new_dependency:<平台>:<工程 id>"、"new_uploader:<上传者 id>"。
     pub fn key(&self) -> String {
         match self {
             ConfirmReason::Content { path, .. } => {
@@ -336,6 +401,18 @@ impl ConfirmReason {
             ConfirmReason::LineChange { .. } => "line_change".to_owned(),
             ConfirmReason::Downgrade { .. } => "downgrade".to_owned(),
             ConfirmReason::ModifiedAfterPublish { .. } => "modified_after_publish".to_owned(),
+            ConfirmReason::NewDependency {
+                platform,
+                project_id,
+                ..
+            } => {
+                let plat = match platform {
+                    Platform::Modrinth => "modrinth",
+                    Platform::CurseForge => "curseforge",
+                };
+                format!("new_dependency:{plat}:{project_id}")
+            }
+            ConfirmReason::NewUploader { uploader_id } => format!("new_uploader:{uploader_id}"),
         }
     }
 }
@@ -384,7 +461,7 @@ pub struct PlanSummary {
     pub recently_delisted: bool,
 }
 
-/// 一次更新的暂存目录（sync-staging/<版本 id>-<包 sha512 前 8 位>）。
+/// 一次更新的暂存目录（sync-staging/<版本 id>-<包校验前 8 位>；无校验值时为 <版本 id>）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StagingDir {
     pub root: PathBuf,
@@ -392,11 +469,15 @@ pub struct StagingDir {
 
 impl StagingDir {
     pub fn for_target(version_dir: &Path, desired: &DesiredState) -> Self {
-        let sha_prefix: String = desired.pack.sha512.chars().take(8).collect();
+        let dir_name = match desired.pack.hash_token() {
+            Some(hash) => {
+                let prefix: String = hash.chars().take(8).collect();
+                format!("{}-{prefix}", desired.version.version_id)
+            }
+            None => desired.version.version_id.clone(),
+        };
         Self {
-            root: meta_dir(version_dir)
-                .join(SYNC_STAGING_DIR)
-                .join(format!("{}-{sha_prefix}", desired.version.version_id)),
+            root: meta_dir(version_dir).join(SYNC_STAGING_DIR).join(dir_name),
         }
     }
 
@@ -629,6 +710,22 @@ mod tests {
                 },
                 "modified_after_publish",
             ),
+            (
+                ConfirmReason::NewDependency {
+                    platform: Platform::CurseForge,
+                    project_id: "925200".into(),
+                    title: "Example Mod".into(),
+                    created_at: Some("2026-01-01T00:00:00Z".into()),
+                    downloads: 120,
+                },
+                "new_dependency:curseforge:925200",
+            ),
+            (
+                ConfirmReason::NewUploader {
+                    uploader_id: "User99".into(),
+                },
+                "new_uploader:User99",
+            ),
         ] {
             assert_eq!(reason.key(), key);
         }
@@ -643,6 +740,91 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&reason).unwrap(),
             serde_json::json!({ "kind": "content", "path": "config/a.exe", "rule": "executable_ext" })
+        );
+        let new_dep = ConfirmReason::NewDependency {
+            platform: Platform::Modrinth,
+            project_id: "AANobbMI".into(),
+            title: "Sodium".into(),
+            created_at: None,
+            downloads: 50,
+        };
+        assert_eq!(
+            serde_json::to_value(&new_dep).unwrap(),
+            serde_json::json!({
+                "kind": "new_dependency",
+                "platform": "modrinth",
+                "project_id": "AANobbMI",
+                "title": "Sodium",
+                "created_at": null,
+                "downloads": 50,
+            })
+        );
+        let new_uploader = ConfirmReason::NewUploader {
+            uploader_id: "U1".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&new_uploader).unwrap(),
+            serde_json::json!({
+                "kind": "new_uploader",
+                "uploader_id": "U1",
+            })
+        );
+    }
+
+    #[test]
+    fn staging_dir_and_version_key_tolerate_missing_sha512() {
+        let version_dir = Path::new("D:/mc/versions/Pack");
+        let make = |sha1: Option<&str>, sha512: Option<&str>| DesiredState {
+            binding: Binding {
+                platform: Platform::CurseForge,
+                project_id: "123".into(),
+            },
+            version: VersionRef {
+                version_id: "456".into(),
+                version_number: None,
+                name: None,
+                published_at: None,
+            },
+            pack: PackFile {
+                url: String::new(),
+                file_name: "pack.zip".into(),
+                sha1: sha1.map(str::to_owned),
+                sha512: sha512.map(str::to_owned),
+                size: 10,
+            },
+            name: "Pack".into(),
+            minecraft: "1.21.1".into(),
+            loader: None,
+            recommended_ram_mb: None,
+            files: Vec::new(),
+            remote_files: 0,
+            override_files: 0,
+        };
+        let with_sha1 = make(Some("0123456789abcdef"), None);
+        assert_eq!(
+            with_sha1.key(),
+            VersionKey::Platform {
+                version_id: "456".into(),
+                pack_sha512: "sha1:0123456789abcdef".into(),
+            }
+        );
+        assert_eq!(
+            StagingDir::for_target(version_dir, &with_sha1).root,
+            meta_dir(version_dir)
+                .join(SYNC_STAGING_DIR)
+                .join("456-01234567")
+        );
+        let no_hash = make(None, None);
+        assert_eq!(
+            no_hash.key(),
+            VersionKey::Platform {
+                version_id: "456".into(),
+                pack_sha512: String::new(),
+            }
+        );
+        assert_eq!(
+            StagingDir::for_target(version_dir, &no_hash).root,
+            meta_dir(version_dir).join(SYNC_STAGING_DIR).join("456")
         );
     }
 

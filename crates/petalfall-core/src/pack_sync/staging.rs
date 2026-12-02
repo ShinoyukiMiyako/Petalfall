@@ -16,7 +16,7 @@ use sha1::{Digest, Sha1};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use super::error::SyncError;
-use super::hash::{Checksum, ChecksumAlgo, FileMark, checksum_bytes, mark_bytes};
+use super::hash::{Checksum, ChecksumAlgo, FileMark, checksum_bytes, checksum_file, mark_bytes};
 use super::model::{
     Action, DesiredFile, DesiredState, FileFetch, PackFile, PathKey, Plan, StagedFile, StagedSet,
     StagingDir,
@@ -105,14 +105,16 @@ impl Petalfall {
             events,
         )
         .await?;
-        let actual = petalfall_base::fs::sha512_hex(&dest).await?;
-        if !actual.eq_ignore_ascii_case(&pack.sha512) {
-            remove_if_present(&dest).await?;
-            return Err(SyncError::PackHashMismatch {
-                expected: pack.sha512.clone(),
-                actual,
+        if let Some(expected) = &pack.sha512 {
+            let actual = petalfall_base::fs::sha512_hex(&dest).await?;
+            if !actual.eq_ignore_ascii_case(expected) {
+                remove_if_present(&dest).await?;
+                return Err(SyncError::PackHashMismatch {
+                    expected: expected.clone(),
+                    actual,
+                }
+                .into());
             }
-            .into());
         }
         Ok(dest)
     }
@@ -142,6 +144,7 @@ impl Petalfall {
             let blob = staging.blob_path(&file.key);
             match &file.fetch {
                 FileFetch::Remote { urls } => remote.push(remote_fetch(file, urls, blob)?),
+                FileFetch::CurseForge { .. } => return Err(CoreError::PlatformUnsupported),
                 FileFetch::PackEntry(entry) => {
                     entries.push((file.key.clone(), entry.clone(), blob))
                 }
@@ -300,20 +303,26 @@ pub async fn sweep_stale_staging(version_dir: &Path, now: SystemTime) {
     }
 }
 
-/// 暂存区里的包与平台给的大小、sha512 都对得上。对不上的旧副本删掉，免得下载引擎只凭大小把它当成下完了。
+/// 暂存区里的包与平台给的大小、校验值（优先 sha512，缺失时退回 sha1）都对得上。对不上的旧副本删掉，免得下载引擎只凭大小把它当成下完了。
 async fn pack_in_place(dest: &Path, pack: &PackFile) -> Result<bool> {
     let meta = match tokio::fs::symlink_metadata(dest).await {
         Ok(meta) => meta,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(source) => return Err(io_error(dest, source)),
     };
-    if meta.is_file()
-        && meta.len() == pack.size
-        && petalfall_base::fs::sha512_hex(dest)
-            .await?
-            .eq_ignore_ascii_case(&pack.sha512)
-    {
-        return Ok(true);
+    if meta.is_file() && meta.len() == pack.size {
+        if let Some(expected) = &pack.sha512 {
+            if petalfall_base::fs::sha512_hex(dest)
+                .await?
+                .eq_ignore_ascii_case(expected)
+            {
+                return Ok(true);
+            }
+        } else if let Some(expected) = &pack.sha1
+            && checksum_file(dest, ChecksumAlgo::Sha1).await? == Checksum::sha1(expected)
+        {
+            return Ok(true);
+        }
     }
     remove_if_present(dest).await?;
     Ok(false)
@@ -471,7 +480,7 @@ async fn rewrite_staged(
         .await
         .map_err(|source| io_error(&staged.blob, source))?;
     let algo = match file.fetch {
-        FileFetch::Remote { .. } => ChecksumAlgo::Sha1,
+        FileFetch::Remote { .. } | FileFetch::CurseForge { .. } => ChecksumAlgo::Sha1,
         FileFetch::PackEntry(_) => ChecksumAlgo::Crc32,
     };
     staged.mark = mark_bytes(&content);
@@ -541,7 +550,7 @@ mod tests {
             url,
             file_name: "测试包-2.mrpack".into(),
             sha1: Some(hex(bytes, ChecksumAlgo::Sha1)),
-            sha512: hex(bytes, ChecksumAlgo::Sha512),
+            sha512: Some(hex(bytes, ChecksumAlgo::Sha512)),
             size: bytes.len() as u64,
         }
     }
@@ -593,7 +602,7 @@ mod tests {
                 url: String::new(),
                 file_name: "测试包-2.mrpack".into(),
                 sha1: None,
-                sha512: "0123abcd".repeat(16),
+                sha512: Some("0123abcd".repeat(16)),
                 size: 0,
             },
             name: "测试包".into(),
@@ -733,7 +742,7 @@ mod tests {
         let petalfall = facade(tmp.path(), PetalfallConfig::default());
         let staging = StagingDir::for_target(&version_dir(tmp.path()), &desired(Vec::new()));
         let mut pack = pack_file(format!("{}/pack.mrpack", server.uri()), &bytes);
-        pack.sha512 = "ab".repeat(64);
+        pack.sha512 = Some("ab".repeat(64));
 
         let err = petalfall
             .stage_pack(&staging, &pack, None)

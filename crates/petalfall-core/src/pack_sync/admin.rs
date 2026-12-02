@@ -207,8 +207,7 @@ impl Petalfall {
         let target = rollback_target_named(&dir, &modpack, backup_id).await?;
         if !allow_unlisted {
             let binding = modrinth_binding(&modpack, id)?;
-            let client = self.modrinth_client();
-            if !target_visible(&client, &binding, &target.version.version_id).await? {
+            if !target_visible(self, &binding, &target.version.version_id).await? {
                 return Err(SyncError::RollbackTargetUnlisted {
                     version_id: target.version.version_id.clone(),
                 }

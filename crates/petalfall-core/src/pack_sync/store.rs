@@ -15,7 +15,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use super::hash::{Checksum, FileMark};
-use super::model::{PathKey, VersionRef};
+use super::model::{OwnerSnapshot, PathKey, VersionRef};
 use super::policy::FilePolicy;
 use crate::error::{CoreError, Result};
 use crate::modpack::InstanceModpack;
@@ -186,6 +186,15 @@ pub struct Subscription {
     /// 「新版本发布满 24 小时再自动应用」。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub delay_24h: bool,
+    /// 下架卡上选了「仍然按现有文件启动」，到这个时刻（Unix 毫秒）之前不再问。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takedown_ack_until_ms: Option<u64>,
+    /// 最近一次放行启动时实例所在的版本 id（判断「用这一版启动过没有」）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launched_version_id: Option<String>,
+    /// 平台把该版本标记为恶意软件时记下的版本 id。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform_malware_version_id: Option<String>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -204,6 +213,9 @@ impl Subscription {
             modified_versions: Vec::new(),
             auto_consent: None,
             delay_24h: false,
+            takedown_ack_until_ms: None,
+            launched_version_id: None,
+            platform_malware_version_id: None,
             extra: Extra::new(),
         }
     }
@@ -252,8 +264,22 @@ pub struct AutoConsent {
     pub organization_id: Option<String>,
     #[serde(default)]
     pub members: Vec<String>,
+    /// CurseForge 工程的作者 id 列表（升序）；Modrinth 为空。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub author_ids: Vec<u32>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+impl AutoConsent {
+    /// 取出用于来源信号核对的工程归属快照视图。
+    pub fn owner_snapshot(&self) -> OwnerSnapshot {
+        OwnerSnapshot {
+            team_id: self.team_id.clone(),
+            organization_id: self.organization_id.clone(),
+            author_ids: self.author_ids.clone(),
+        }
+    }
 }
 
 /// sync-state.json：归属账本。
@@ -795,5 +821,46 @@ mod tests {
             .collect();
         let expected: Vec<String> = (2..HISTORY_KEEP + 2).map(|i| i.to_string()).collect();
         assert_eq!(ids, expected);
+    }
+
+    #[test]
+    fn subscription_new_optional_fields_default_and_skip_when_empty() {
+        let legacy = serde_json::json!({
+            "format": 1,
+            "source": "platform",
+            "level": "auto",
+            "auto_consent": {
+                "at": 1_767_240_000_000u64,
+                "team_id": "Team0001",
+                "organization_id": "Org00001",
+                "members": ["User0001"]
+            },
+            "delay_24h": false
+        });
+        let sub: Subscription = serde_json::from_value(legacy).unwrap();
+        assert_eq!(sub.takedown_ack_until_ms, None);
+        assert_eq!(sub.launched_version_id, None);
+        assert_eq!(sub.platform_malware_version_id, None);
+        let consent = sub.auto_consent.as_ref().unwrap();
+        assert!(consent.author_ids.is_empty());
+        assert_eq!(
+            consent.owner_snapshot(),
+            OwnerSnapshot {
+                team_id: Some("Team0001".into()),
+                organization_id: Some("Org00001".into()),
+                author_ids: Vec::new(),
+            }
+        );
+        let serialized = serde_json::to_value(&sub).unwrap();
+        let obj = serialized.as_object().unwrap();
+        assert!(!obj.contains_key("takedown_ack_until_ms"));
+        assert!(!obj.contains_key("launched_version_id"));
+        assert!(!obj.contains_key("platform_malware_version_id"));
+        assert!(
+            !obj["auto_consent"]
+                .as_object()
+                .unwrap()
+                .contains_key("author_ids")
+        );
     }
 }

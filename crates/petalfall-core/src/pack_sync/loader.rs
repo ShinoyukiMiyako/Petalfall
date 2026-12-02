@@ -197,7 +197,7 @@ mod tests {
                 url: "https://cdn.modrinth.com/data/proj/versions/v2/pack.mrpack".into(),
                 file_name: "pack.mrpack".into(),
                 sha1: None,
-                sha512: "ab".repeat(64),
+                sha512: Some("ab".repeat(64)),
                 size: 1,
             },
             name: "测试包".into(),

@@ -1166,9 +1166,13 @@ fn subscription_samples() -> Vec<Subscription> {
                     team_id: Some("Team0001".into()),
                     organization_id: Some("Org00001".into()),
                     members: vec!["User0001".into(), "User0002".into()],
+                    author_ids: vec![1001, 2002],
                     extra: future_keys(),
                 }),
                 delay_24h: true,
+                takedown_ack_until_ms: Some(1_767_844_800_000),
+                launched_version_id: Some("Ver12345".into()),
+                platform_malware_version_id: Some("Ver99999".into()),
                 extra: future_keys(),
             }
         })

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use petalfall_modpack::SafeRelativePath;
-use petalfall_modplatform::ModrinthClient;
+use petalfall_modplatform::{ModrinthClient, Platform};
 
 use super::apply::{mod_default_key, snapshot_filled_lines};
 use super::error::SyncError;
@@ -25,6 +25,7 @@ use super::store::{
     list_backups, meta_dir, remove_backup,
 };
 use crate::error::{CoreError, Result};
+use crate::facade::Petalfall;
 use crate::game_lang::MOD_DEFAULT_OPTIONS;
 use crate::modpack::InstanceModpack;
 
@@ -186,9 +187,23 @@ pub async fn rollback_target(
     Ok(None)
 }
 
-/// 版本在平台上取得到、属于绑定的工程、状态为 listed 才算看得见。平台说没有这个版本（404）是看不见；
+/// 版本在平台上取得到、属于绑定的工程、且公开可用才算看得见。平台说没有这个版本（404）是看不见；
 /// 其余请求失败照实报错，不当成看不见。
 pub async fn target_visible(
+    petalfall: &Petalfall,
+    binding: &Binding,
+    version_id: &str,
+) -> Result<bool> {
+    match binding.platform {
+        Platform::Modrinth => {
+            let client = petalfall.modrinth_client();
+            target_visible_modrinth(&client, binding, version_id).await
+        }
+        Platform::CurseForge => target_visible_curseforge(petalfall, binding, version_id).await,
+    }
+}
+
+async fn target_visible_modrinth(
     client: &ModrinthClient,
     binding: &Binding,
     version_id: &str,
@@ -197,6 +212,15 @@ pub async fn target_visible(
         return Ok(false);
     };
     Ok(version.project_id == binding.project_id && version.status.as_deref() == Some("listed"))
+}
+
+/// CurseForge 平台的回滚目标可见性判定钩子，待 CurseForge 来源适配接入实现。
+async fn target_visible_curseforge(
+    _petalfall: &Petalfall,
+    _binding: &Binding,
+    _version_id: &str,
+) -> Result<bool> {
+    Err(CoreError::PlatformUnsupported)
 }
 
 /// 回到上一版的应用日志与这次要写的备份记录（还没落盘）。
@@ -1330,19 +1354,46 @@ mod tests {
             project_id: "proj".into(),
         };
 
-        assert!(target_visible(&client, &binding, "listed").await.unwrap());
+        assert!(
+            target_visible_modrinth(&client, &binding, "listed")
+                .await
+                .unwrap()
+        );
         for id in ["other", "unlisted", "archived", "bare", "gone"] {
             assert!(
-                !target_visible(&client, &binding, id).await.unwrap(),
+                !target_visible_modrinth(&client, &binding, id)
+                    .await
+                    .unwrap(),
                 "{id}"
             );
         }
-        let err = target_visible(&client, &binding, "broken")
+        let err = target_visible_modrinth(&client, &binding, "broken")
             .await
             .unwrap_err();
         assert!(matches!(
             err,
             CoreError::ModPlatform(petalfall_modplatform::Error::Status { status: 500, .. })
+        ));
+
+        let temp = tempfile::tempdir().unwrap();
+        let petalfall = Petalfall::for_test(
+            crate::config::PetalfallConfig::default(),
+            temp.path().to_path_buf(),
+            temp.path().to_path_buf(),
+        )
+        .with_modrinth_base(server.uri());
+        assert!(
+            target_visible(&petalfall, &binding, "listed")
+                .await
+                .unwrap()
+        );
+        let cf_binding = Binding {
+            platform: Platform::CurseForge,
+            project_id: "12345".into(),
+        };
+        assert!(matches!(
+            target_visible(&petalfall, &cf_binding, "67890").await,
+            Err(CoreError::PlatformUnsupported)
         ));
     }
 
@@ -1771,7 +1822,7 @@ mod tests {
                 url: "https://cdn.modrinth.com/pack.mrpack".into(),
                 file_name: "pack.mrpack".into(),
                 sha1: None,
-                sha512: "abcdef12".repeat(16),
+                sha512: Some("abcdef12".repeat(16)),
                 size: 100,
             },
             name: "Pack".into(),
