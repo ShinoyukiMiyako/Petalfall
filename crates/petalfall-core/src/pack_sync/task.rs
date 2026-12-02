@@ -1,0 +1,1491 @@
+//! 更新任务：计划命令、开工前取目标、更新本身（复核计划、暂存、换加载器、应用、收尾）。
+//!
+//! 计划命令与更新任务算的是同一份计划：更新开工时照计划命令的口径重算，摘要哈希与玩家确认时看到的不同、或有理由
+//! 没确认过，就不更新，不改用「此刻的最新」。应用日志写下之前随时可以取消，实例不动，暂存区留给下次接着用；写下
+//! 之后不看取消，做完为止，中途出错日志留着，由续做收尾。
+
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use petalfall_modpack::PackLoaderKind;
+use petalfall_modplatform::Platform;
+
+use super::apply::{self, JournalInputs};
+use super::backfill::backfill;
+use super::backups::{ensure_space, rotate_backups};
+use super::disk::{self, DiskRequest};
+use super::error::SyncError;
+use super::loader::natural_versions_for;
+use super::model::{
+    Action, Binding, ConfirmReason, DesiredState, DiskSnapshot, LineChange, PackFile, PackLine,
+    PathKey, PlanChoices, PlanItem, PlannedUpdate, StagingDir, SyncOutcome, UpdateRequest,
+    UpdateTarget, VersionRef,
+};
+use super::planner::{self, PlanInput};
+use super::policy::DISABLED_SUFFIX;
+use super::probe::{ProbeSource, needs_local};
+use super::staging::{discard_staging, sweep_stale_staging};
+use super::store::{
+    self, HistoryKind, JournalKind, Lenient, ModifiedVersion, Pause, PauseReason, Subscription,
+    SyncState,
+};
+use super::summary;
+use crate::data_format::GuardMode;
+use crate::error::{CoreError, Result};
+use crate::event::{EventSink, InstallPhase};
+use crate::facade::Petalfall;
+use crate::instance_install::{PhaseAnnouncer, now_millis};
+use crate::modpack::{InstanceModpack, base_and_loader_phases, read_instance_modpack};
+use crate::modpack_summary::RemotePackReader;
+
+impl Petalfall {
+    /// 对实例 `id` 算一份更新到 `version_id` 的计划：没有账本的老实例先对着当初导入的那一版补账（只在内存里，更新
+    /// 任务开头才落盘），再合并期望状态、账本与盘上，带出要确认的理由、给玩家看的摘要与摘要哈希。
+    ///
+    /// 不改实例里的文件。要核对内容的条目多、或其中有资源包与光影时先把整包下到暂存区，更新时直接用这一份。
+    pub async fn plan_modpack_update(
+        &self,
+        id: &str,
+        version_id: &str,
+        choices: &PlanChoices,
+        events: Option<&EventSink>,
+    ) -> Result<PlannedUpdate> {
+        until_cancelled(self, async {
+            let bound = preflight(self, id).await?;
+            let (desired, reader) = self.modrinth_desired(&bound.binding, version_id).await?;
+            let computed = compute_plan(
+                self,
+                &bound,
+                &desired,
+                ContentSource::Remote(&reader),
+                choices,
+                events,
+            )
+            .await?;
+            Ok(computed.planned)
+        })
+        .await
+    }
+
+    /// 更新开工前取目标：命令层要先知道目标的原版与加载器目录，连同实例与继承链一起占住。
+    pub async fn begin_modpack_update(&self, id: &str, version_id: &str) -> Result<UpdateTarget> {
+        until_cancelled(self, async {
+            let bound = preflight(self, id).await?;
+            let (desired, _) = self.modrinth_desired(&bound.binding, version_id).await?;
+            let natural_versions = natural_versions_for(&desired);
+            Ok(UpdateTarget {
+                desired,
+                natural_versions,
+            })
+        })
+        .await
+    }
+
+    /// 把实例 `id` 更新到 `target`。
+    ///
+    /// 步骤：复核计划（重算，内容核对一律先把整包下到暂存区再读）→ 下载与解出要放入的文件 → 版本线或加载器版本
+    /// 变了时装目标的原版与加载器 → 先写备份记录与应用日志，再逐步同卷改名。复核出的摘要哈希与 `request.digest`
+    /// 不同、或有理由不在 `request.confirmed` 里，报 [`SyncError::PlanChanged`]，带上新的哈希与没确认的理由。
+    /// 补账得出的账本在复核通过后先落盘，应用日志与备份记录里的「更新之前」都是它。
+    ///
+    /// 做完收尾：降级时写暂停，目标不是下架信号指向的版本时清掉信号，记下见过的最晚发布时刻；轮换备份，删暂存区。
+    pub async fn update_modpack(
+        &self,
+        id: &str,
+        target: UpdateTarget,
+        request: &UpdateRequest,
+        task_id: &str,
+        events: Option<&EventSink>,
+    ) -> Result<SyncOutcome> {
+        let desired = target.desired;
+        // 开工时还不知道要不要换加载器，先按不换排；复核出计划后改写还没走到的部分。
+        let announcer = PhaseAnnouncer::new(events, update_phases(&LineChange::Same, None));
+        announcer.enter(InstallPhase::ModpackSyncPlan);
+        let (bound, computed) = until_cancelled(self, async {
+            let bound = preflight(self, id).await?;
+            let computed = compute_plan(
+                self,
+                &bound,
+                &desired,
+                ContentSource::Staged,
+                &request.choices,
+                events,
+            )
+            .await?;
+            Ok((bound, computed))
+        })
+        .await?;
+        let Computed {
+            planned,
+            ledger,
+            backfilled,
+            staging,
+            pack_path,
+        } = computed;
+        let unconfirmed = summary::unconfirmed(&planned.reasons, &request.confirmed);
+        if planned.digest != request.digest || !unconfirmed.is_empty() {
+            return Err(SyncError::PlanChanged {
+                digest: planned.digest,
+                unconfirmed,
+            }
+            .into());
+        }
+        let PlannedUpdate {
+            plan,
+            summary: overview,
+            reasons,
+            ..
+        } = planned;
+        let pack_path = pack_path.expect("更新任务复核计划时总先把整包下到暂存区");
+        let loader_moves = !matches!(plan.line_change, LineChange::Same);
+        let announcer = PhaseAnnouncer::resume(
+            events,
+            announcer.revise(update_phases(
+                &plan.line_change,
+                desired.loader.as_ref().map(|loader| loader.kind),
+            )),
+        );
+        let version_dir = bound.version_dir.as_path();
+        stop_if_cancelled(self)?;
+        if backfilled {
+            store::save_state(version_dir, &ledger).await?;
+        }
+        ensure_space(version_dir, staged_bytes(&plan.items)).await?;
+
+        announcer.enter(InstallPhase::ModpackSyncFetch);
+        let staged = self
+            .stage_files(&staging, &pack_path, &plan, &desired, events)
+            .await?;
+        let loader = if loader_moves {
+            let report_phase = |phase| announcer.enter(phase);
+            Some(
+                self.prepare_pack_loader(id, &desired, &staging, events, Some(&report_phase))
+                    .await?,
+            )
+        } else {
+            None
+        };
+        stop_if_cancelled(self)?;
+
+        announcer.enter(InstallPhase::ModpackSyncApply);
+        let now = now_millis();
+        let update_id = now.to_string();
+        let history =
+            summary::history_entry(&update_id, now, HistoryKind::Update, &plan, &overview);
+        let (journal, backups) = until_cancelled(
+            self,
+            apply::build_journal(
+                version_dir,
+                id,
+                JournalInputs {
+                    update_id: &update_id,
+                    task_id,
+                    kind: JournalKind::Update,
+                    plan: &plan,
+                    staged: &staged,
+                    staging: &staging,
+                    loader: loader.as_ref(),
+                    ledger_before: Some(&ledger),
+                    modpack_before: &bound.modpack,
+                    desired: &desired,
+                    history,
+                    now,
+                },
+            ),
+        )
+        .await?;
+        // 报乱了步骤与取消一样，都在写下应用日志之前停：日志一写下，实例就只能做完或移回。
+        announcer.check()?;
+        stop_if_cancelled(self)?;
+        let outcome = apply::run_journal_with(version_dir, id, journal, backups, || {
+            self.mark_apply_committed();
+        })
+        .await?;
+
+        let downgrade = reasons
+            .iter()
+            .any(|reason| matches!(reason, ConfirmReason::Downgrade { .. }));
+        store::update_subscription(version_dir, |subscription| {
+            settle_subscription(subscription, &desired.version, downgrade, now);
+        })
+        .await?;
+        rotate_backups(version_dir, now).await?;
+        // 暂存区只是这次更新的中间产物，删不掉不影响实例，过期清理会再删一次。
+        if let Err(err) = discard_staging(&staging).await {
+            tracing::warn!(
+                path = %staging.root.display(),
+                error = %err,
+                "删除这次整合包更新的暂存区失败"
+            );
+        }
+        Ok(outcome)
+    }
+}
+
+/// 前置核对过的实例。
+struct Bound {
+    /// 实例名，也是版本目录名。
+    name: String,
+    version_dir: PathBuf,
+    modpack: InstanceModpack,
+    binding: Binding,
+    /// 实例此刻对齐到的整合包版本 id（`modpack.json` 的 `version_id`）。
+    current: String,
+}
+
+/// 计划与更新共同的前置：游戏目录的记号、实例在、隔离着、没有没做完的更新、是 Modrinth 上的整合包。
+///
+/// 隔离着指实例的工作目录就是实例目录：不隔离时游戏读的 `mods/`、`config/` 是别的实例共用的，按这个实例的账本去
+/// 改会改到别人的文件。
+async fn preflight(petalfall: &Petalfall, id: &str) -> Result<Bound> {
+    petalfall.guard_game_dir(GuardMode::Use).await?;
+    let version_dir = petalfall.existing_instance_dir(id).await?;
+    let resolved = petalfall.resolve_working_dir(id).await?;
+    if !resolved.isolated || resolved.working_dir != version_dir {
+        return Err(SyncError::IsolationOff { id: id.to_owned() }.into());
+    }
+    petalfall.ensure_no_pending_apply(id).await?;
+    let modpack = read_instance_modpack(&version_dir)
+        .await?
+        .ok_or_else(|| SyncError::NotPlatformPack { id: id.to_owned() })?;
+    let (binding, current) = binding_of(id, &modpack)?;
+    Ok(Bound {
+        name: id.to_owned(),
+        version_dir,
+        modpack,
+        binding,
+        current,
+    })
+}
+
+/// `modpack.json` 里的平台来源与当前版本。本地文件导入的、记录缺工程或版本 id 的不是平台整合包；CurseForge 上的
+/// 整合包这一版还不就地更新。
+fn binding_of(
+    id: &str,
+    modpack: &InstanceModpack,
+) -> std::result::Result<(Binding, String), SyncError> {
+    match (modpack.platform, &modpack.project_id, &modpack.version_id) {
+        (Some(Platform::CurseForge), _, _) => Err(SyncError::PlatformUnsupported {
+            platform: Platform::CurseForge.display_name(),
+        }),
+        (Some(platform @ Platform::Modrinth), Some(project_id), Some(version_id)) => Ok((
+            Binding {
+                platform,
+                project_id: project_id.clone(),
+            },
+            version_id.clone(),
+        )),
+        _ => Err(SyncError::NotPlatformPack { id: id.to_owned() }),
+    }
+}
+
+/// 内容核对从哪读。
+#[derive(Clone, Copy)]
+enum ContentSource<'a> {
+    /// 计划命令：远端按范围读；要核对的条目多、或有资源包与光影时先下整包。
+    Remote(&'a RemotePackReader),
+    /// 更新任务：后面暂存文件总要用整包，一开始就下好，一律读本地。
+    Staged,
+}
+
+/// 算好的计划，连同更新任务接着要用的事实。
+struct Computed {
+    planned: PlannedUpdate,
+    /// 计划所依据的账本；没有账本的实例是补账得出、还没落盘的那一份。
+    ledger: SyncState,
+    backfilled: bool,
+    staging: StagingDir,
+    /// 整包已在暂存区时的位置。
+    pack_path: Option<PathBuf>,
+}
+
+/// 计划命令与更新任务共用的一次计划：补账（需要时）→ 对盘 → 平台归属 → 内容核对 → 合并，再出理由、摘要与哈希。
+async fn compute_plan(
+    petalfall: &Petalfall,
+    bound: &Bound,
+    desired: &DesiredState,
+    content: ContentSource<'_>,
+    choices: &PlanChoices,
+    events: Option<&EventSink>,
+) -> Result<Computed> {
+    let version_dir = bound.version_dir.as_path();
+    sweep_stale_staging(version_dir, SystemTime::now()).await;
+    let staging = StagingDir::for_target(version_dir, desired);
+    let mut pack_path = match content {
+        ContentSource::Staged => Some(
+            petalfall
+                .stage_pack(&staging, &desired.pack, events)
+                .await?,
+        ),
+        ContentSource::Remote(_) => None,
+    };
+    let subscription = store::load_subscription(version_dir).await?;
+    let modified: &[ModifiedVersion] = subscription.as_ref().map_or(&[], |subscription| {
+        subscription.modified_versions.as_slice()
+    });
+
+    let (ledger, backfill_report, disk) = match store::load_state(version_dir).await? {
+        Some(ledger) => {
+            let requests = disk::requests_for(desired, Some(&ledger));
+            let disk = disk::snapshot(version_dir, &requests, Some(&ledger)).await?;
+            (ledger, None, disk)
+        }
+        None => {
+            let imported = match petalfall
+                .modrinth_desired(&bound.binding, &bound.current)
+                .await
+            {
+                Err(CoreError::PackSync(SyncError::VersionUnavailable { .. })) => {
+                    return Err(SyncError::BackfillUnavailable {
+                        version_id: bound.current.clone(),
+                    }
+                    .into());
+                }
+                other => other?.0,
+            };
+            let read =
+                disk::snapshot(version_dir, &disk::requests_for(&imported, None), None).await?;
+            let (ledger, report) = backfill(&imported, &read, choices, now_millis());
+            let disk = snapshot_after_backfill(version_dir, desired, &ledger, read).await?;
+            (ledger, Some(report), disk)
+        }
+    };
+    let backfilled = backfill_report.is_some();
+
+    let from = match &ledger.pack.version {
+        Some(version) => Some(
+            with_published_at(
+                petalfall,
+                &bound.binding,
+                &ledger,
+                version.clone(),
+                modified,
+            )
+            .await?,
+        ),
+        None => None,
+    };
+    let attributions = petalfall
+        .modrinth_attribute(&planner::attribution_requests(desired, &ledger, &disk))
+        .await?;
+    let keys = planner::content_fact_requests(desired, &ledger, &disk, &attributions);
+    let content_gates = if keys.is_empty() {
+        HashMap::new()
+    } else {
+        match content {
+            ContentSource::Remote(reader) if !needs_local(desired, &keys) => {
+                petalfall
+                    .probe_pack_content(
+                        desired,
+                        &keys,
+                        ProbeSource::Remote(reader),
+                        &staging,
+                        events,
+                    )
+                    .await?
+            }
+            _ => {
+                let path = match pack_path.take() {
+                    Some(path) => path,
+                    None => {
+                        petalfall
+                            .stage_pack(&staging, &desired.pack, events)
+                            .await?
+                    }
+                };
+                let gates = petalfall
+                    .probe_pack_content(desired, &keys, ProbeSource::Local(&path), &staging, events)
+                    .await?;
+                pack_path = Some(path);
+                gates
+            }
+        }
+    };
+
+    let plan = planner::plan(PlanInput {
+        instance_name: &bound.name,
+        layout: &petalfall.layout(),
+        desired,
+        from: from.as_ref(),
+        ledger: &ledger,
+        disk: &disk,
+        attributions: &attributions,
+        content_gates: &content_gates,
+        choices,
+        backfill: backfill_report,
+    })?;
+    let reasons = summary::reasons(&plan, modified);
+    let recently_delisted = subscription
+        .as_ref()
+        .is_some_and(|subscription| subscription.delisted.is_some());
+    let overview = summary::summarize(&plan, &disk, recently_delisted);
+    let digest = summary::digest(&plan, choices);
+    let pack_bytes = pack_bytes_to_fetch(&staging, &desired.pack).await?;
+    Ok(Computed {
+        planned: PlannedUpdate {
+            plan,
+            summary: overview,
+            reasons,
+            digest,
+            pack_bytes,
+        },
+        ledger,
+        backfilled,
+        staging,
+        pack_path,
+    })
+}
+
+/// 补账刚按当初那一版的口径把盘整份读过一遍：账本里的文件就是那一版的文件，校验值的算法也相同（written 与 pack
+/// 同算法），直接沿用，不读第二遍。补账写下的大小与修改时间也就不会让玩家改过的文件走「没变就信账本」的快路径。
+async fn snapshot_after_backfill(
+    version_dir: &Path,
+    desired: &DesiredState,
+    ledger: &SyncState,
+    read: DiskSnapshot,
+) -> Result<DiskSnapshot> {
+    let requests = disk::requests_for(desired, Some(ledger));
+    let all_keys: HashSet<PathKey> = requests.iter().map(|request| request.key.clone()).collect();
+    let (known, rest): (Vec<DiskRequest>, Vec<DiskRequest>) = requests
+        .into_iter()
+        .partition(|request| already_read(&read, request, &all_keys));
+    let mut snapshot = disk::snapshot(version_dir, &rest, Some(ledger)).await?;
+    for request in known {
+        if let Some(file) = read.files.get(&request.key) {
+            snapshot.files.insert(request.key, file.clone());
+        }
+    }
+    Ok(snapshot)
+}
+
+/// 先前那次读盘已经按 `request` 要的算法算过这个落点（要 sha1 的也算了 sha1）。
+/// 若此前靠停用名退回找到的文件在新版里成了独立落点，不能沿用退回结果，改由本轮按原名归属重新对盘。
+fn already_read(read: &DiskSnapshot, request: &DiskRequest, all_keys: &HashSet<PathKey>) -> bool {
+    read.files.get(&request.key).is_some_and(|file| {
+        let collided = file.disabled
+            && all_keys.contains(&PathKey::of(&format!(
+                "{}{DISABLED_SUFFIX}",
+                request.key.as_str()
+            )));
+        !collided
+            && file.checksum.algo() == Some(request.algo)
+            && (!request.want_sha1 || file.sha1.is_some())
+    })
+}
+
+/// 补上当前版本的发布时刻：导入时还不知道，从版本列表里找；判降级要拿它与目标比。当前版本已不在列表里就缺着，
+/// 不判降级。
+async fn with_published_at(
+    petalfall: &Petalfall,
+    binding: &Binding,
+    ledger: &SyncState,
+    mut current: VersionRef,
+    modified: &[ModifiedVersion],
+) -> Result<VersionRef> {
+    if current.published_at.is_some() {
+        return Ok(current);
+    }
+    let line = PackLine {
+        minecraft: ledger.pack.minecraft.clone(),
+        loader: ledger.pack.loader.as_ref().map(|loader| loader.kind),
+    };
+    let published = petalfall
+        .modrinth_pack_versions(binding, Some(&current), &line, modified)
+        .await?
+        .into_iter()
+        .find(|choice| choice.brief.version_id == current.version_id)
+        .map(|choice| choice.brief.date_published);
+    current.published_at = published;
+    Ok(current)
+}
+
+/// 整包还要下多少字节：暂存区里已有同样大小的一份（计划时为核对内容下过，或上次更新取消后留下的）时，更新核对
+/// 校验值后直接用它，不再下载。
+async fn pack_bytes_to_fetch(staging: &StagingDir, pack: &PackFile) -> Result<u64> {
+    let path = staging.pack_path();
+    match tokio::fs::metadata(&path).await {
+        Ok(meta) if meta.is_file() && meta.len() == pack.size => Ok(0),
+        Ok(_) => Ok(pack.size),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(pack.size),
+        Err(source) => Err(petalfall_base::Error::Io { path, source }.into()),
+    }
+}
+
+/// 更新任务的步骤表。版本线或加载器版本变了时在下载与替换之间插入装原版与加载器的各步，与导入同一段。
+fn update_phases(line: &LineChange, loader: Option<PackLoaderKind>) -> Vec<InstallPhase> {
+    use InstallPhase::*;
+    let mut plan = vec![ModpackSyncPlan, ModpackSyncFetch];
+    if !matches!(line, LineChange::Same) {
+        plan.extend(base_and_loader_phases(loader));
+    }
+    plan.push(ModpackSyncApply);
+    plan
+}
+
+/// 暂存区还要放下的字节：要放入的文件，远程下载的与从包里解出的都算。整包在复核时已经下好；换下来的旧文件同卷
+/// 改名进备份，不占新的空间。
+fn staged_bytes(items: &[PlanItem]) -> u64 {
+    items
+        .iter()
+        .filter(|item| matches!(item.action, Action::Add | Action::Replace { .. }))
+        .map(|item| item.size)
+        .sum()
+}
+
+/// 更新做完后改订阅：降级写暂停，免得之后的检查又把玩家刚选的旧版本推回新版；下架信号指向别的版本时清掉，
+/// 换走之后它说的已不是当前版本；见过的最晚发布时刻取较晚的（发布时刻按字符串比，与新版本检查同一口径）。
+pub(crate) fn settle_subscription(
+    subscription: &mut Subscription,
+    target: &VersionRef,
+    downgrade: bool,
+    now: u64,
+) {
+    if downgrade {
+        subscription.paused = Some(Pause {
+            reason: Lenient::Known(PauseReason::Downgrade),
+            at: now,
+            extra: Default::default(),
+        });
+    }
+    if subscription
+        .delisted
+        .as_ref()
+        .is_some_and(|signal| signal.version_id != target.version_id)
+    {
+        subscription.delisted = None;
+    }
+    if let Some(published) = &target.published_at
+        && subscription
+            .latest_seen_published_at
+            .as_deref()
+            .is_none_or(|seen| seen < published.as_str())
+    {
+        subscription.latest_seen_published_at = Some(published.clone());
+    }
+}
+
+/// 应用日志写下之前的几段里，平台请求不经下载池、自己不看令牌：取消后立即放弃等待，不等平台慢慢回。只包丢下也不
+/// 留半截改动的段落（读盘、问平台、往暂存区里下、排日志步骤）；暂存文件与装加载器经下载池自己响应取消，收拾完再
+/// 返回，不在这里丢。
+async fn until_cancelled<T>(
+    petalfall: &Petalfall,
+    work: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    match petalfall.cancel_token() {
+        Some(token) => token
+            .run_until_cancelled(work)
+            .await
+            .unwrap_or_else(|| Err(cancelled())),
+        None => work.await,
+    }
+}
+
+fn stop_if_cancelled(petalfall: &Petalfall) -> Result<()> {
+    if petalfall.is_cancelled() {
+        return Err(cancelled());
+    }
+    Ok(())
+}
+
+fn cancelled() -> CoreError {
+    petalfall_modpack::Error::Cancelled.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use petalfall_instance::IsolationPolicy;
+    use petalfall_modpack::{PackFormat, PackLoader};
+    use sha1::{Digest, Sha1};
+    use sha2::Sha512;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::config::PetalfallConfig;
+    use crate::event::CoreEvent;
+    use crate::instances::tests::{petalfall_at, vanilla_json, write_version};
+    use crate::modpack::{ImportSelection, ModpackSource};
+    use crate::modpack_summary::tests::mount_edge_cdn;
+    use crate::pack_sync::hash::{Checksum, ChecksumAlgo};
+    use crate::pack_sync::model::{DiskFile, PathKey, StashClass};
+    use crate::pack_sync::policy::FilePolicy;
+    use crate::pack_sync::store::{DelistKind, DelistSignal, FileOrigin, Provenance};
+
+    // ---- 只看本文件逻辑的用例 ----
+
+    #[test]
+    fn loader_steps_are_inserted_only_when_the_loader_moves() {
+        use InstallPhase::*;
+        assert_eq!(
+            update_phases(&LineChange::Same, Some(PackLoaderKind::Fabric)),
+            [ModpackSyncPlan, ModpackSyncFetch, ModpackSyncApply]
+        );
+        let loader_version = LineChange::LoaderVersion {
+            from: "0.15.0".into(),
+            to: "0.16.0".into(),
+        };
+        assert_eq!(
+            update_phases(&loader_version, Some(PackLoaderKind::Quilt)),
+            [
+                ModpackSyncPlan,
+                ModpackSyncFetch,
+                Metadata,
+                Libraries,
+                Assets,
+                Natives,
+                LoaderProfile,
+                LoaderLibraries,
+                ModpackSyncApply
+            ]
+        );
+        assert_eq!(
+            update_phases(&loader_version, Some(PackLoaderKind::NeoForge)),
+            [
+                ModpackSyncPlan,
+                ModpackSyncFetch,
+                Metadata,
+                Libraries,
+                Assets,
+                Natives,
+                LoaderQueue,
+                Java,
+                LoaderInstaller,
+                LoaderLibraries,
+                LoaderProcessors,
+                ModpackSyncApply
+            ]
+        );
+        let to_vanilla = LineChange::Line {
+            from: PackLine {
+                minecraft: "1.20.1".into(),
+                loader: Some(PackLoaderKind::Forge),
+            },
+            to: PackLine {
+                minecraft: "1.21.1".into(),
+                loader: None,
+            },
+            loader_from: Some("47.2.0".into()),
+            loader_to: None,
+        };
+        assert_eq!(
+            update_phases(&to_vanilla, None),
+            [
+                ModpackSyncPlan,
+                ModpackSyncFetch,
+                Metadata,
+                Libraries,
+                Assets,
+                Natives,
+                ModpackSyncApply
+            ]
+        );
+    }
+
+    #[test]
+    fn rewriting_the_step_table_keeps_the_step_already_announced() {
+        // 开工时只报了复核计划这一步，改写后的表必须在同一位置留着它，否则播报器按违约处理。
+        let announcer = PhaseAnnouncer::new(None, update_phases(&LineChange::Same, None));
+        announcer.enter(InstallPhase::ModpackSyncPlan);
+        let line = LineChange::LoaderVersion {
+            from: "21.1.1".into(),
+            to: "21.1.9".into(),
+        };
+        let announcer = PhaseAnnouncer::resume(
+            None,
+            announcer.revise(update_phases(&line, Some(PackLoaderKind::NeoForge))),
+        );
+        for phase in [
+            InstallPhase::ModpackSyncFetch,
+            InstallPhase::LoaderQueue,
+            InstallPhase::LoaderProcessors,
+            InstallPhase::ModpackSyncApply,
+        ] {
+            announcer.enter(phase);
+        }
+        announcer.check().unwrap();
+    }
+
+    fn item(path: &str, action: Action, size: u64) -> PlanItem {
+        PlanItem {
+            key: PathKey::of(path),
+            path: path.into(),
+            action,
+            policy: FilePolicy::Managed,
+            origin: FileOrigin::Override,
+            provenance: Provenance::Bundled,
+            project_id: None,
+            title: None,
+            as_disabled: false,
+            expect: None,
+            size,
+            notes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn only_files_put_into_place_need_room_in_the_staging_area() {
+        let items = [
+            item("mods/a.jar", Action::Add, 100),
+            item(
+                "mods/b.jar",
+                Action::Replace {
+                    stash: StashClass::Player,
+                },
+                20,
+            ),
+            item("mods/c.jar", Action::Remove, 4_000),
+            item("mods/d.jar", Action::Unlink, 4_000),
+            item("mods/e.jar", Action::Adopt, 4_000),
+            item("mods/f.jar", Action::Keep, 4_000),
+            item("mods/g.exe", Action::Skip, 4_000),
+        ];
+        assert_eq!(staged_bytes(&items), 120);
+        assert_eq!(staged_bytes(&[]), 0);
+    }
+
+    fn version_ref(id: &str, published_at: Option<&str>) -> VersionRef {
+        VersionRef {
+            version_id: id.into(),
+            version_number: None,
+            name: None,
+            published_at: published_at.map(str::to_owned),
+        }
+    }
+
+    fn signal(version_id: &str) -> DelistSignal {
+        DelistSignal {
+            kind: Lenient::Known(DelistKind::Version),
+            version_id: version_id.into(),
+            seen_at: 1,
+            extra: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_downgrade_pauses_following_and_an_ordinary_update_leaves_the_pause_alone() {
+        let mut subscription = Subscription::platform_default();
+        settle_subscription(
+            &mut subscription,
+            &version_ref("old", Some("2026-01-01T00:00:00Z")),
+            true,
+            42,
+        );
+        let pause = subscription.paused.clone().unwrap();
+        assert_eq!(pause.reason, Lenient::Known(PauseReason::Downgrade));
+        assert_eq!(pause.at, 42);
+
+        // 回滚留下的暂停：普通的更新不替玩家恢复，也不改原因。
+        let mut subscription = Subscription::platform_default();
+        subscription.paused = Some(Pause {
+            reason: Lenient::Known(PauseReason::Rollback),
+            at: 7,
+            extra: Default::default(),
+        });
+        settle_subscription(&mut subscription, &version_ref("new", None), false, 42);
+        assert_eq!(
+            subscription.paused.unwrap().reason,
+            Lenient::Known(PauseReason::Rollback)
+        );
+    }
+
+    #[test]
+    fn a_delist_signal_is_cleared_once_the_instance_moves_off_that_version() {
+        let mut subscription = Subscription::platform_default();
+        subscription.delisted = Some(signal("gone"));
+        settle_subscription(&mut subscription, &version_ref("gone", None), false, 1);
+        assert_eq!(
+            subscription.delisted,
+            Some(signal("gone")),
+            "换到的就是被撤下的那一版"
+        );
+
+        settle_subscription(&mut subscription, &version_ref("other", None), false, 1);
+        assert_eq!(subscription.delisted, None);
+    }
+
+    #[test]
+    fn the_latest_seen_publish_time_only_moves_forward() {
+        let mut subscription = Subscription::platform_default();
+        settle_subscription(
+            &mut subscription,
+            &version_ref("b", Some("2026-02-01T00:00:00Z")),
+            false,
+            1,
+        );
+        assert_eq!(
+            subscription.latest_seen_published_at.as_deref(),
+            Some("2026-02-01T00:00:00Z")
+        );
+        settle_subscription(
+            &mut subscription,
+            &version_ref("a", Some("2026-01-01T00:00:00Z")),
+            true,
+            1,
+        );
+        assert_eq!(
+            subscription.latest_seen_published_at.as_deref(),
+            Some("2026-02-01T00:00:00Z"),
+            "降级不把见过的最晚时刻往回拨"
+        );
+        settle_subscription(&mut subscription, &version_ref("c", None), false, 1);
+        assert_eq!(
+            subscription.latest_seen_published_at.as_deref(),
+            Some("2026-02-01T00:00:00Z")
+        );
+    }
+
+    fn modpack(
+        platform: Option<Platform>,
+        project_id: Option<&str>,
+        version_id: Option<&str>,
+    ) -> InstanceModpack {
+        InstanceModpack {
+            schema: 1,
+            format: PackFormat::Modrinth,
+            platform,
+            project_id: project_id.map(str::to_owned),
+            version_id: version_id.map(str::to_owned),
+            name: "测试包".into(),
+            version: Some("1.0.0".into()),
+            minecraft: "1.21.1".into(),
+            loader: None,
+            remote_files: 0,
+            override_files: 0,
+            installed_at: 0,
+            recommended_ram_mb: None,
+        }
+    }
+
+    #[test]
+    fn only_modrinth_packs_with_a_project_and_version_are_bound() {
+        let (binding, current) = binding_of(
+            "包",
+            &modpack(Some(Platform::Modrinth), Some("proj"), Some("v1")),
+        )
+        .unwrap();
+        assert_eq!(
+            binding,
+            Binding {
+                platform: Platform::Modrinth,
+                project_id: "proj".into()
+            }
+        );
+        assert_eq!(current, "v1");
+
+        for record in [
+            modpack(None, None, None),
+            modpack(Some(Platform::Modrinth), None, Some("v1")),
+            modpack(Some(Platform::Modrinth), Some("proj"), None),
+        ] {
+            assert!(
+                matches!(binding_of("包", &record), Err(SyncError::NotPlatformPack { id }) if id == "包"),
+                "{record:?}"
+            );
+        }
+        let curseforge = modpack(Some(Platform::CurseForge), Some("700"), Some("7001"));
+        assert!(matches!(
+            binding_of("包", &curseforge),
+            Err(SyncError::PlatformUnsupported {
+                platform: "CurseForge"
+            })
+        ));
+    }
+
+    #[test]
+    fn a_backfill_read_is_reused_only_where_it_answers_the_request() {
+        let file = |checksum: Checksum, sha1: Option<&str>| DiskFile {
+            path: "mods/a.jar".into(),
+            disabled: false,
+            size: 3,
+            mtime_ms: Some(1),
+            checksum,
+            sha1: sha1.map(str::to_owned),
+        };
+        let request = |algo, want_sha1| DiskRequest {
+            key: PathKey::of("mods/a.jar"),
+            path: "mods/a.jar".into(),
+            algo,
+            want_sha1,
+        };
+        let read = |file: DiskFile| DiskSnapshot {
+            files: HashMap::from([(PathKey::of("mods/a.jar"), file)]),
+            extra_mods: 0,
+        };
+        let keys = HashSet::from([PathKey::of("mods/a.jar")]);
+        let crc = read(file(Checksum::crc32(7), None));
+        assert!(already_read(
+            &crc,
+            &request(ChecksumAlgo::Crc32, false),
+            &keys
+        ));
+        assert!(
+            !already_read(&crc, &request(ChecksumAlgo::Sha1, false), &keys),
+            "算法不同"
+        );
+        assert!(
+            !already_read(&crc, &request(ChecksumAlgo::Crc32, true), &keys),
+            "还要 sha1"
+        );
+        let with_sha1 = read(file(Checksum::crc32(7), Some("ab")));
+        assert!(already_read(
+            &with_sha1,
+            &request(ChecksumAlgo::Crc32, true),
+            &keys
+        ));
+        assert!(
+            !already_read(
+                &DiskSnapshot::default(),
+                &request(ChecksumAlgo::Crc32, false),
+                &keys
+            ),
+            "那次没读到（盘上没有）的落点照常再看"
+        );
+        let mut disabled_file = file(Checksum::crc32(7), None);
+        disabled_file.disabled = true;
+        let disabled_snap = read(disabled_file);
+        let keys_with_disabled = HashSet::from([
+            PathKey::of("mods/a.jar"),
+            PathKey::of("mods/a.jar.disabled"),
+        ]);
+        assert!(
+            !already_read(
+                &disabled_snap,
+                &request(ChecksumAlgo::Crc32, false),
+                &keys_with_disabled
+            ),
+            "新版把停用名当作独立落点时，不能沿用之前按停用名退回找到的快照"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_instance_running_from_the_shared_game_dir_is_not_updated_in_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut petalfall = petalfall_at(tmp.path());
+        petalfall.set_isolation_policy(IsolationPolicy::Disabled);
+        write_version(petalfall.game_dir(), "原版", &vanilla_json("原版"));
+
+        let err = petalfall
+            .plan_modpack_update("原版", "pv2", &PlanChoices::default(), None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, CoreError::PackSync(SyncError::IsolationOff { id }) if id == "原版"),
+            "{err:?}"
+        );
+        let err = petalfall
+            .begin_modpack_update("原版", "pv2")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, CoreError::PackSync(SyncError::IsolationOff { .. })),
+            "{err:?}"
+        );
+    }
+
+    // ---- 整条路径：导入一个 Modrinth 夹具包再就地更新（依赖计划、暂存、应用等各模块的实现） ----
+
+    const INSTANCE: &str = "樱花包";
+    const PROJECT: &str = "proj";
+
+    /// 假平台上的一个整合包版本。覆盖文件都是文本，内容就是字节。
+    struct Release {
+        id: &'static str,
+        number: &'static str,
+        published: &'static str,
+        fabric: Option<&'static str>,
+        overrides: &'static [(&'static str, &'static str)],
+    }
+
+    const V1: Release = Release {
+        id: "pv1",
+        number: "1.0.0",
+        published: "2026-01-01T00:00:00Z",
+        fabric: None,
+        overrides: &[("mods/a-1.jar", "a1"), ("config/a.toml", "x=1")],
+    };
+
+    /// 换掉一个 Mod、多一个 Mod、改一份配置。
+    const V2: Release = Release {
+        id: "pv2",
+        number: "2.0.0",
+        published: "2026-02-01T00:00:00Z",
+        fabric: None,
+        overrides: &[
+            ("mods/a-2.jar", "a2"),
+            ("mods/b.jar", "b"),
+            ("config/a.toml", "x=2"),
+        ],
+    };
+
+    const FABRIC_OLD: Release = Release {
+        id: "pf1",
+        number: "1.0.0",
+        published: "2026-01-01T00:00:00Z",
+        fabric: Some("0.15.0"),
+        overrides: &[("mods/a.jar", "a")],
+    };
+
+    /// 只升 Fabric 版本，文件不变。
+    const FABRIC_NEW: Release = Release {
+        id: "pf2",
+        number: "1.0.1",
+        published: "2026-02-01T00:00:00Z",
+        fabric: Some("0.16.0"),
+        overrides: &[("mods/a.jar", "a")],
+    };
+
+    fn pack_bytes(release: &Release) -> Vec<u8> {
+        let mut dependencies = serde_json::json!({ "minecraft": "test" });
+        if let Some(fabric) = release.fabric {
+            dependencies["fabric-loader"] = fabric.into();
+        }
+        let index = serde_json::json!({
+            "formatVersion": 1, "game": "minecraft", "versionId": release.number, "name": "测试包",
+            "files": [], "dependencies": dependencies
+        });
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file("modrinth.index.json", options).unwrap();
+        writer
+            .write_all(&serde_json::to_vec(&index).unwrap())
+            .unwrap();
+        for (path, text) in release.overrides {
+            writer
+                .start_file(format!("overrides/{path}"), options)
+                .unwrap();
+            writer.write_all(text.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn version_json(server: &MockServer, release: &Release, pack: &[u8]) -> serde_json::Value {
+        let loaders: Vec<&str> = release.fabric.map(|_| "fabric").into_iter().collect();
+        serde_json::json!({
+            "id": release.id, "project_id": PROJECT, "name": release.number,
+            "version_number": release.number, "version_type": "release", "status": "listed",
+            "date_published": release.published, "game_versions": ["test"], "loaders": loaders,
+            "files": [{
+                "hashes": { "sha1": hex(&Sha1::digest(pack)), "sha512": hex(&Sha512::digest(pack)) },
+                "url": format!("{}/edge/{}.mrpack", server.uri(), release.id),
+                "filename": format!("{}.mrpack", release.id), "primary": true, "size": pack.len()
+            }]
+        })
+    }
+
+    /// 在假平台上挂出这几个版本：逐个版本的信息与包（包地址照线上 CDN 的脾气：只跳转，跳转终点认 Range），工程的
+    /// 版本列表，以及按哈希反查与取工程标题（覆盖文件没有 SHA-512，反查不到什么）。
+    async fn mount_releases(server: &MockServer, releases: &[&Release]) {
+        let mut listed = Vec::new();
+        for release in releases {
+            let pack = pack_bytes(release);
+            let json = version_json(server, release, &pack);
+            Mock::given(method("GET"))
+                .and(path(format!("/version/{}", release.id)))
+                .respond_with(ResponseTemplate::new(200).set_body_json(&json))
+                .mount(server)
+                .await;
+            mount_edge_cdn(
+                server,
+                &format!("/edge/{}.mrpack", release.id),
+                &format!("/media/{}.mrpack", release.id),
+                pack,
+            )
+            .await;
+            listed.push(json);
+        }
+        Mock::given(method("GET"))
+            .and(path(format!("/project/{PROJECT}/version")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(listed))
+            .mount(server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/version_files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/projects"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+            .mount(server)
+            .await;
+    }
+
+    /// 空壳原版 test：版本 JSON 没有下载与库，装原版只落版本 JSON。
+    async fn mount_vanilla(server: &MockServer) {
+        let base = server.uri();
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+                r#"{{"latest":{{"release":"test","snapshot":"test"}},
+                    "versions":[{{"id":"test","type":"release","url":"{base}/test.json",
+                    "time":"t","releaseTime":"t"}}]}}"#
+            )))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/test.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                r#"{"id":"test","type":"release","mainClass":"net.minecraft.client.main.Main"}"#,
+            ))
+            .mount(server)
+            .await;
+    }
+
+    /// Fabric `version` 的 profile；JVM 参数里带上版本号，好从实例 JSON 认出用的是哪一版。
+    async fn mount_fabric(server: &MockServer, version: &str) {
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/v2/versions/loader/test/{version}/profile/json"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+                r#"{{"id":"fabric-loader-{version}-test","inheritsFrom":"test","type":"release",
+                    "mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient",
+                    "arguments":{{"game":[],"jvm":["-Dpetalfall.test.loader={version}"]}},
+                    "libraries":[]}}"#
+            )))
+            .mount(server)
+            .await;
+    }
+
+    fn petalfall_on(root: &Path, server: &MockServer) -> Petalfall {
+        let mut petalfall = Petalfall::for_test(
+            PetalfallConfig::default(),
+            root.join("data"),
+            root.join("mc"),
+        )
+        .with_manifest_url(format!("{}/manifest.json", server.uri()))
+        .with_fabric_base(server.uri())
+        .with_modrinth_base(server.uri());
+        // 全局不隔离：实例靠导入时强制打开的隔离过前置核对。
+        petalfall.set_isolation_policy(IsolationPolicy::Disabled);
+        petalfall
+    }
+
+    async fn import(petalfall: &Petalfall, version_id: &str) -> PathBuf {
+        petalfall
+            .install_modpack(
+                &ModpackSource::Platform {
+                    platform: Platform::Modrinth,
+                    project_id: PROJECT.into(),
+                    version_id: version_id.into(),
+                },
+                Some(INSTANCE),
+                &ImportSelection::default(),
+                "task-import",
+                None,
+            )
+            .await
+            .unwrap()
+            .version_dir
+    }
+
+    fn reason_keys(planned: &PlannedUpdate) -> Vec<String> {
+        let mut keys: Vec<String> = planned.reasons.iter().map(ConfirmReason::key).collect();
+        keys.sort();
+        keys
+    }
+
+    /// 照界面的做法更新：取计划，确认它给出的全部理由，带着摘要哈希开工。
+    async fn update_to(
+        petalfall: &Petalfall,
+        version_id: &str,
+        events: Option<&EventSink>,
+    ) -> Result<(PlannedUpdate, SyncOutcome)> {
+        let planned = petalfall
+            .plan_modpack_update(INSTANCE, version_id, &PlanChoices::default(), None)
+            .await?;
+        let target = petalfall.begin_modpack_update(INSTANCE, version_id).await?;
+        let request = UpdateRequest {
+            digest: planned.digest.clone(),
+            confirmed: reason_keys(&planned),
+            choices: PlanChoices::default(),
+        };
+        let outcome = petalfall
+            .update_modpack(INSTANCE, target, &request, "task-update", events)
+            .await?;
+        Ok((planned, outcome))
+    }
+
+    fn put(path: &Path, bytes: &[u8]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    fn read(path: &Path) -> Vec<u8> {
+        std::fs::read(path).unwrap_or_else(|err| panic!("读 {} 失败：{err}", path.display()))
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_imported_pack_is_updated_in_place_to_the_next_version() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        mount_releases(&server, &[&V1, &V2]).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_on(tmp.path(), &server);
+        let dir = import(&petalfall, "pv1").await;
+        // 账本外的文件：玩家自己放的 Mod 与存档。
+        put(&dir.join("mods/mine.jar"), b"mine");
+        put(&dir.join("saves/world/level.dat"), b"world");
+
+        let planned = petalfall
+            .plan_modpack_update(INSTANCE, "pv2", &PlanChoices::default(), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            reason_keys(&planned),
+            ["content:mods/a-2.jar", "content:mods/b.jar"],
+            "整合包自带、不在平台上的 Mod 要先问"
+        );
+        let target = petalfall
+            .begin_modpack_update(INSTANCE, "pv2")
+            .await
+            .unwrap();
+        assert_eq!(
+            planned.pack_bytes, target.desired.pack.size,
+            "只有一份配置要核对，远端读就够，整包留到更新时再下"
+        );
+        assert_eq!(target.natural_versions, ["test"]);
+        let staging = StagingDir::for_target(&dir, &target.desired);
+        let request = UpdateRequest {
+            digest: planned.digest.clone(),
+            confirmed: reason_keys(&planned),
+            choices: PlanChoices::default(),
+        };
+        let outcome = petalfall
+            .update_modpack(INSTANCE, target, &request, "task-update", None)
+            .await
+            .unwrap();
+
+        assert_eq!(outcome.version.version_id, "pv2");
+        assert!(!outcome.loader_changed);
+        assert!(outcome.unlinked.is_empty());
+        assert!(!dir.join("mods/a-1.jar").exists(), "新版不再带的 Mod 移走");
+        assert_eq!(read(&dir.join("mods/a-2.jar")), b"a2");
+        assert_eq!(read(&dir.join("mods/b.jar")), b"b");
+        assert_eq!(
+            read(&dir.join("config/a.toml")),
+            b"x=2",
+            "没改过的配置换成新版"
+        );
+        assert_eq!(read(&dir.join("mods/mine.jar")), b"mine");
+        assert_eq!(read(&dir.join("saves/world/level.dat")), b"world");
+
+        let modpack = read_instance_modpack(&dir).await.unwrap().unwrap();
+        assert_eq!(modpack.version_id.as_deref(), Some("pv2"));
+        assert_eq!(modpack.version.as_deref(), Some("2.0.0"));
+        let ledger = store::load_state(&dir).await.unwrap().unwrap();
+        assert_eq!(
+            ledger.pack.version.map(|version| version.version_id),
+            Some("pv2".to_owned())
+        );
+        let mut tracked: Vec<String> = ledger.files.into_iter().map(|file| file.path).collect();
+        tracked.sort();
+        assert_eq!(tracked, ["config/a.toml", "mods/a-2.jar", "mods/b.jar"]);
+        assert!(store::load_journal(&dir).await.unwrap().is_none());
+        let history = store::load_history(&dir).await.unwrap();
+        assert_eq!(history.entries.len(), 1);
+        let entry = &history.entries[0];
+        assert_eq!(entry.id, outcome.history_id);
+        assert_eq!(entry.kind, Lenient::Known(HistoryKind::Update));
+        assert_eq!(
+            entry.from.as_ref().map(|from| from.version_id.as_str()),
+            Some("pv1")
+        );
+        assert_eq!(entry.to.version_id, "pv2");
+        assert!(!staging.root.exists(), "做完删掉这次的暂存区");
+        let subscription = store::load_subscription(&dir).await.unwrap().unwrap();
+        assert_eq!(subscription.paused, None);
+        assert_eq!(
+            subscription.latest_seen_published_at.as_deref(),
+            Some(V2.published)
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_update_whose_plan_no_longer_matches_what_was_confirmed_is_refused() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        mount_releases(&server, &[&V1, &V2]).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_on(tmp.path(), &server);
+        let dir = import(&petalfall, "pv1").await;
+        let planned = petalfall
+            .plan_modpack_update(INSTANCE, "pv2", &PlanChoices::default(), None)
+            .await
+            .unwrap();
+        let keys = reason_keys(&planned);
+        assert!(!keys.is_empty());
+
+        for (digest, confirmed, unconfirmed_expected) in [
+            ("0".repeat(64), keys.clone(), Vec::new()),
+            (planned.digest.clone(), Vec::new(), keys.clone()),
+        ] {
+            let target = petalfall
+                .begin_modpack_update(INSTANCE, "pv2")
+                .await
+                .unwrap();
+            let request = UpdateRequest {
+                digest,
+                confirmed,
+                choices: PlanChoices::default(),
+            };
+            let err = petalfall
+                .update_modpack(INSTANCE, target, &request, "task-update", None)
+                .await
+                .unwrap_err();
+            match err {
+                CoreError::PackSync(SyncError::PlanChanged {
+                    digest,
+                    mut unconfirmed,
+                }) => {
+                    assert_eq!(digest, planned.digest, "带回此刻的哈希");
+                    unconfirmed.sort();
+                    assert_eq!(unconfirmed, unconfirmed_expected);
+                }
+                other => panic!("应报计划已变：{other:?}"),
+            }
+        }
+
+        assert_eq!(read(&dir.join("mods/a-1.jar")), b"a1", "被拒的更新不动实例");
+        assert!(!dir.join("mods/a-2.jar").exists());
+        assert_eq!(read(&dir.join("config/a.toml")), b"x=1");
+        let modpack = read_instance_modpack(&dir).await.unwrap().unwrap();
+        assert_eq!(modpack.version_id.as_deref(), Some("pv1"));
+        assert!(store::load_journal(&dir).await.unwrap().is_none());
+        assert!(store::load_history(&dir).await.unwrap().entries.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn updating_to_an_older_version_pauses_following() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        mount_releases(&server, &[&V1, &V2]).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_on(tmp.path(), &server);
+        let dir = import(&petalfall, "pv2").await;
+
+        let (planned, outcome) = update_to(&petalfall, "pv1", None).await.unwrap();
+
+        assert!(
+            reason_keys(&planned).contains(&"downgrade".to_owned()),
+            "{:?}",
+            planned.reasons
+        );
+        assert_eq!(outcome.version.version_id, "pv1");
+        assert_eq!(read(&dir.join("mods/a-1.jar")), b"a1");
+        assert!(!dir.join("mods/b.jar").exists());
+        let pause = store::load_subscription(&dir)
+            .await
+            .unwrap()
+            .and_then(|subscription| subscription.paused)
+            .expect("降级之后应写下暂停");
+        assert_eq!(pause.reason, Lenient::Known(PauseReason::Downgrade));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_loader_version_bump_is_carried_out_by_the_update() {
+        use InstallPhase::*;
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        mount_fabric(&server, "0.15.0").await;
+        mount_fabric(&server, "0.16.0").await;
+        mount_releases(&server, &[&FABRIC_OLD, &FABRIC_NEW]).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_on(tmp.path(), &server);
+        let dir = import(&petalfall, "pf1").await;
+        let target = petalfall
+            .begin_modpack_update(INSTANCE, "pf2")
+            .await
+            .unwrap();
+        assert_eq!(
+            target.natural_versions,
+            ["test", "fabric-loader-0.16.0-test"]
+        );
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_, outcome) = update_to(&petalfall, "pf2", Some(&tx)).await.unwrap();
+        drop(tx);
+
+        let mut announced = None;
+        while let Ok(event) = rx.try_recv() {
+            if let CoreEvent::Phase { plan, .. } = event {
+                announced = Some(plan);
+            }
+        }
+        assert_eq!(
+            announced.expect("更新任务应报步骤"),
+            [
+                ModpackSyncPlan,
+                ModpackSyncFetch,
+                Metadata,
+                Libraries,
+                Assets,
+                Natives,
+                LoaderProfile,
+                LoaderLibraries,
+                ModpackSyncApply
+            ]
+        );
+        assert!(outcome.loader_changed);
+        let json: serde_json::Value =
+            serde_json::from_slice(&read(&dir.join(format!("{INSTANCE}.json")))).unwrap();
+        assert_eq!(json["id"], INSTANCE);
+        assert_eq!(
+            json["arguments"]["jvm"][0],
+            "-Dpetalfall.test.loader=0.16.0"
+        );
+        let modpack = read_instance_modpack(&dir).await.unwrap().unwrap();
+        assert_eq!(
+            modpack.loader,
+            Some(PackLoader {
+                kind: PackLoaderKind::Fabric,
+                version: "0.16.0".into()
+            })
+        );
+        assert!(
+            petalfall
+                .game_dir()
+                .join("versions/fabric-loader-0.16.0-test")
+                .is_dir()
+        );
+        assert_eq!(read(&dir.join("mods/a.jar")), b"a");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_instance_without_a_ledger_whose_imported_version_is_gone_cannot_be_planned() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        mount_releases(&server, &[&V1, &V2]).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_on(tmp.path(), &server);
+        let dir = import(&petalfall, "pv1").await;
+        // 这项功能之前导入的实例没有账本；当初那一版之后被作者删了。
+        std::fs::remove_file(store::meta_dir(&dir).join(store::SYNC_STATE_FILE)).unwrap();
+        server.reset().await;
+        mount_releases(&server, &[&V2]).await;
+
+        let err = petalfall
+            .plan_modpack_update(INSTANCE, "pv2", &PlanChoices::default(), None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                CoreError::PackSync(SyncError::BackfillUnavailable { version_id }) if version_id == "pv1"
+            ),
+            "{err:?}"
+        );
+        assert!(
+            store::load_state(&dir).await.unwrap().is_none(),
+            "计划不落账"
+        );
+    }
+}

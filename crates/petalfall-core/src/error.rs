@@ -354,6 +354,9 @@ pub enum CoreError {
     /// 读得懂但导入不了：加载器不支持、缺游戏版本、实例尚未安装完成、文件夹里认不出实例、与新实例的版本文件同名等。
     #[error("无法导入 {dir}：{reason}")]
     ForeignInstanceUnsupported { dir: PathBuf, reason: String },
+    /// 整合包就地更新。
+    #[error(transparent)]
+    PackSync(#[from] crate::pack_sync::SyncError),
 }
 
 /// 不能换皮肤或披风的原因。[`SkinChangeRefusal::as_str`] 是给前端分支用的稳定码。

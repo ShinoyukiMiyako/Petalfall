@@ -15,13 +15,15 @@
 //! 「不下载整包」的前提。ZIP64（中央目录或条目超过 4 GiB）同样报错：整合包远到不了这个体量。
 //!
 //! CurseForge 清单只有工程与文件 id，Mod 数与下载量要再问批量文件、批量工程两个接口，与导入同一套落点规则。
+//!
+//! 同一套读法公开为 [`RemotePackReader`]：整合包就地更新靠它列覆盖文件、读个别小文件与文件开头，同样不下载整包。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use petalfall_download::DownloadCredential;
-use petalfall_modpack::{PackFormat, PackLoader, PackManifest};
+use petalfall_modpack::{EntryMeta, OverrideEntry, PackFormat, PackLoader, PackManifest};
 use petalfall_modplatform::Platform;
 use zip::result::ZipError;
 
@@ -79,24 +81,49 @@ pub struct ModpackSummary {
 /// 按平台选用的清单解析函数。
 type ManifestParser = fn(&[u8]) -> petalfall_modpack::Result<PackManifest>;
 
+/// 读条目开头时，随本地头一并取这么多条目数据。
+const HEAD_DATA_BYTES: u64 = 4 * 1024;
+/// 读条目开头时给本地头里的名字与扩展字段预留的字节数。它们一般不过几百字节；超出时数据没取够，按实际的数据
+/// 起点补取一次。
+const HEAD_NAME_ALLOWANCE: u64 = 1024;
+
 /// 中央目录里的一个条目。
-#[derive(Debug)]
-struct CentralEntry {
-    name: String,
-    flags: u16,
-    method: u16,
-    crc32: u32,
-    compressed: u64,
-    uncompressed: u64,
-    local_offset: u64,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteEntry {
+    /// 在中央目录里的序号，与本地读包的条目序号一致。
+    pub index: usize,
+    /// 条目名，与本地读包同一套解码。
+    pub name: String,
+    pub flags: u16,
+    pub method: u16,
+    pub crc32: u32,
+    pub compressed: u64,
+    pub uncompressed: u64,
+    pub local_offset: u64,
+    pub is_symlink: bool,
 }
 
-/// 按范围读出来的平台整合包：文件总长、清单与中央目录。
-#[derive(Debug)]
-struct RemotePack {
-    total: u64,
-    manifest: PackManifest,
-    entries: Vec<CentralEntry>,
+/// 按范围读的平台整合包：地址已定、清单已读、目录已列。之后的范围读取都打在定下来的地址上。
+pub struct RemotePackReader {
+    http: RangeClient,
+    url: String,
+    /// 包文件的总字节数。
+    pub total: u64,
+    pub manifest: PackManifest,
+    /// 中央目录，按序号排。
+    pub entries: Vec<RemoteEntry>,
+}
+
+impl std::fmt::Debug for RemotePackReader {
+    // 客户端可能带着下载密钥，不打出来；目录可能有几千项，只给个数。
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemotePackReader")
+            .field("url", &self.url)
+            .field("total", &self.total)
+            .field("manifest", &self.manifest)
+            .field("entries", &self.entries.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Petalfall {
@@ -136,6 +163,16 @@ impl Petalfall {
             .remote_facts(&pack.manifest.remote, BlockedProbe::Skip)
             .await?;
         Ok(pack.summarize(remote))
+    }
+
+    /// 打开一个不带凭据的平台包地址（Modrinth 的 cdn.modrinth.com）：问出总长、读出中央目录与清单，不下载整包。
+    /// 取址、跳转与单次读取上限与摘要同一套；报错也同摘要（[`CoreError::RemotePack`]、[`CoreError::Modpack`]）。
+    pub async fn open_remote_pack(
+        &self,
+        url: &str,
+        platform: Platform,
+    ) -> Result<RemotePackReader> {
+        read_remote_pack(&RangeClient::Shared(self.http()), url, platform).await
     }
 
     /// 认领到暂存位的包本体：包已经在本地，与预览本地文件一样读，不发范围请求。
@@ -180,6 +217,7 @@ impl Petalfall {
 }
 
 /// 范围请求怎么发：不带凭据走共享客户端；带凭据走不自动跳转的客户端，跳转逐跳判定带不带密钥。
+#[derive(Clone)]
 enum RangeClient {
     Shared(reqwest::Client),
     Credentialed {
@@ -189,7 +227,11 @@ enum RangeClient {
 }
 
 /// 取尾部找到中央目录，再只取清单那一个条目解析。
-async fn read_remote_pack(http: &RangeClient, url: &str, platform: Platform) -> Result<RemotePack> {
+async fn read_remote_pack(
+    http: &RangeClient,
+    url: &str,
+    platform: Platform,
+) -> Result<RemotePackReader> {
     let (endpoint, total) = locate(http, url).await?;
     // 之后的范围读取都打在定下来的地址上，报错里写的也是它：真正应答的是那台主机。
     let url = endpoint.as_str();
@@ -214,8 +256,10 @@ async fn read_remote_pack(http: &RangeClient, url: &str, platform: Platform) -> 
         .iter()
         .find(|entry| entry.name == manifest_name)
         .ok_or_else(|| remote(url, format!("包中缺少 {manifest_name}")))?;
-    let manifest = parse(&read_entry(http, url, entry).await?)?;
-    Ok(RemotePack {
+    let manifest = parse(&read_entry(http, url, entry, MANIFEST_MAX_BYTES).await?)?;
+    Ok(RemotePackReader {
+        http: http.clone(),
+        url: url.to_owned(),
         total,
         manifest,
         entries,
@@ -297,11 +341,97 @@ async fn redirect_target(http: &RangeClient, url: &str) -> Result<Option<String>
     Ok(Some(endpoint))
 }
 
-impl RemotePack {
+impl RemotePackReader {
+    /// 覆盖文件：与本地读包同一套分层规则（[`petalfall_modpack::overrides_from_entries`]），同一个包两边叠出
+    /// 同样的落点、序号与 CRC32。
+    pub fn overrides(&self) -> Result<Vec<OverrideEntry>> {
+        let metas: Vec<EntryMeta> = self
+            .entries
+            .iter()
+            .map(|entry| EntryMeta {
+                index: entry.index,
+                name: entry.name.clone(),
+                // 与 zip 的判法一致：名字以正斜杠或反斜杠结尾即目录。
+                is_dir: entry.name.ends_with(['/', '\\']),
+                is_symlink: entry.is_symlink,
+                size: entry.uncompressed,
+                crc32: entry.crc32,
+            })
+            .collect();
+        Ok(petalfall_modpack::overrides_from_entries(
+            &metas,
+            &self.manifest.override_layers,
+        )?)
+    }
+
+    /// 整个条目解压后的字节（小文件用）。解压后超过 `limit` 字节、CRC 对不上都报错。
+    pub async fn read_entry_bytes(&self, entry: &RemoteEntry, limit: u64) -> Result<Vec<u8>> {
+        read_entry(&self.http, &self.url, entry, limit).await
+    }
+
+    /// 条目解压后的前 `n` 字节（条目更短就是整个条目）。一次取本地头（名字与扩展字段预留 [`HEAD_NAME_ALLOWANCE`]）
+    /// 加 [`HEAD_DATA_BYTES`] 的数据（`n` 更大时取 `n`），名字与扩展字段超出预留、数据没取够时再补取一次。只读了
+    /// 开头，不校验 CRC。
+    pub async fn read_entry_head(&self, entry: &RemoteEntry, n: usize) -> Result<Vec<u8>> {
+        let url = self.url.as_str();
+        if entry.uncompressed == 0 {
+            return Ok(Vec::new());
+        }
+        if entry.local_offset >= self.total {
+            return Err(remote(url, format!("{} 的本地头偏移超出文件", entry.name)));
+        }
+        let window = entry.compressed.min(HEAD_DATA_BYTES.max(n as u64));
+        let start = entry.local_offset;
+        let end = (start + LOCAL_HEADER_LEN + HEAD_NAME_ALLOWANCE + window - 1).min(self.total - 1);
+        let (bytes, _) = fetch_range(
+            &self.http,
+            url,
+            format!("bytes={start}-{end}"),
+            end - start + 1,
+        )
+        .await?;
+        if bytes.len() < LOCAL_HEADER_LEN as usize || le32(&bytes, 0) != LOCAL_SIGNATURE {
+            return Err(remote(url, format!("{} 的本地头无效", entry.name)));
+        }
+        let skip = LOCAL_HEADER_LEN + u64::from(le16(&bytes, 26)) + u64::from(le16(&bytes, 28));
+        let fetched = usize::try_from(skip)
+            .ok()
+            .zip(usize::try_from(window).ok())
+            .and_then(|(from, len)| bytes.get(from..from + len));
+        let data = match fetched {
+            Some(data) => data.to_vec(),
+            None if window == 0 => Vec::new(),
+            None => {
+                let data_start = start + skip;
+                fetch_range(
+                    &self.http,
+                    url,
+                    format!("bytes={data_start}-{}", data_start + window - 1),
+                    window,
+                )
+                .await?
+                .0
+            }
+        };
+        petalfall_modpack::decompress_entry_head(
+            entry.method,
+            entry.flags,
+            &data,
+            entry.uncompressed,
+            n,
+        )
+        .map_err(|err| decompress_error(url, entry, err))
+    }
+
+    /// 按序号找中央目录里的条目。
+    pub fn entry(&self, index: usize) -> Option<&RemoteEntry> {
+        self.entries.get(index).filter(|entry| entry.index == index)
+    }
+
     fn summarize(self, remote: RemoteFacts) -> ModpackSummary {
         // 覆盖文件与它去掉覆盖层前缀后、相对实例目录的落点。按落点去重、后面的层盖掉前面的，与本地读包
         // 列覆盖文件同一规则（比较不分大小写），同一个包在发现页与导入弹窗报的覆盖文件数与大小才一致。
-        let mut landed: HashMap<String, (&CentralEntry, &str)> = HashMap::new();
+        let mut landed: HashMap<String, (&RemoteEntry, &str)> = HashMap::new();
         for layer in &self.manifest.override_layers {
             for entry in self
                 .entries
@@ -315,7 +445,7 @@ impl RemotePack {
                 }
             }
         }
-        let overrides: Vec<(&CentralEntry, &str)> = landed.into_values().collect();
+        let overrides: Vec<(&RemoteEntry, &str)> = landed.into_values().collect();
         let override_files = overrides.len();
         let override_bytes = overrides.iter().map(|(entry, _)| entry.uncompressed).sum();
         let mod_files = count_pack_mods(
@@ -447,7 +577,7 @@ async fn central_directory(
     url: &str,
     tail: &[u8],
     tail_start: u64,
-) -> Result<Vec<CentralEntry>> {
+) -> Result<Vec<RemoteEntry>> {
     let eocd = (0..=tail.len().saturating_sub(EOCD_LEN))
         .rev()
         .find(|&at| tail.len() >= at + EOCD_LEN && le32(tail, at) == EOCD_SIGNATURE)
@@ -483,7 +613,9 @@ async fn central_directory(
 fn parse_central_directory(
     directory: &[u8],
     count: u16,
-) -> std::result::Result<Vec<CentralEntry>, String> {
+) -> std::result::Result<Vec<RemoteEntry>, String> {
+    /// Unix 文件类型里的符号链接。
+    const S_IFLNK: u32 = 0o120_000;
     let mut entries = Vec::with_capacity(usize::from(count));
     let mut at = 0;
     for index in 0..count {
@@ -498,6 +630,7 @@ fn parse_central_directory(
         let name_len = usize::from(le16(directory, at + 28));
         let extra_len = usize::from(le16(directory, at + 30));
         let comment_len = usize::from(le16(directory, at + 32));
+        let external_attributes = le32(directory, at + 38);
         let local_offset = le32(directory, at + 42);
         if [compressed, uncompressed, local_offset].contains(&ZIP64_MARKER) {
             return Err(format!("目录第 {} 项是 ZIP64 条目，暂不支持", index + 1));
@@ -506,8 +639,10 @@ fn parse_central_directory(
         let name = directory
             .get(name_start..name_start + name_len)
             .ok_or_else(|| format!("目录第 {} 项的文件名越界", index + 1))?;
-        entries.push(CentralEntry {
-            // 与本地读包同一套解码；两步都解不了的才退成替换字符，摘要只拿名字数文件，不落盘。
+        entries.push(RemoteEntry {
+            index: usize::from(index),
+            // 与本地读包同一套解码；两步都解不了的才退成替换字符。本地读包这时按 CP437 解，两边名字不同：摘要只拿
+            // 名字数文件，从包里解出这个条目时按序号核对名字会报包损坏，不会落到错的地方。
             name: petalfall_modpack::decode_entry_name(name)
                 .unwrap_or_else(|| String::from_utf8_lossy(name).into_owned()),
             flags,
@@ -516,15 +651,24 @@ fn parse_central_directory(
             compressed: u64::from(compressed),
             uncompressed: u64::from(uncompressed),
             local_offset: u64::from(local_offset),
+            // 与本地读包（zip）同一判法：外部属性的高 16 位当 Unix 权限看，类型是链接即链接。高位为 0 时 zip 不论
+            // 哪个系统都推不出链接，所以不看 version_made_by。
+            is_symlink: (external_attributes >> 16) & S_IFLNK == S_IFLNK,
         });
         at = name_start + name_len + extra_len + comment_len;
     }
     Ok(entries)
 }
 
-/// 取一个条目的数据并解压。本地头里的扩展字段长度可能与目录里的不同，所以先读本地头再定数据起点。
-async fn read_entry(http: &RangeClient, url: &str, entry: &CentralEntry) -> Result<Vec<u8>> {
-    if entry.uncompressed > MANIFEST_MAX_BYTES {
+/// 取一个条目的数据并解压，解压后最多 `limit` 字节。本地头里的扩展字段长度可能与目录里的不同，所以先读本地头再定
+/// 数据起点。
+async fn read_entry(
+    http: &RangeClient,
+    url: &str,
+    entry: &RemoteEntry,
+    limit: u64,
+) -> Result<Vec<u8>> {
+    if entry.uncompressed > limit {
         return Err(remote(
             url,
             format!(
@@ -566,9 +710,14 @@ async fn read_entry(http: &RangeClient, url: &str, entry: &CentralEntry) -> Resu
         entry.crc32,
         &data,
         entry.uncompressed,
-        MANIFEST_MAX_BYTES,
+        limit,
     )
-    .map_err(|err| match err {
+    .map_err(|err| decompress_error(url, entry, err))
+}
+
+/// 解压失败的归类：压缩方式不支持与本地读包报同一个错，其余算远端的包读不出来。
+fn decompress_error(url: &str, entry: &RemoteEntry, err: ZipError) -> CoreError {
+    match err {
         ZipError::CompressionMethodNotSupported(method) => {
             petalfall_modpack::Error::UnsupportedCompression {
                 path: PathBuf::from(url),
@@ -578,7 +727,7 @@ async fn read_entry(http: &RangeClient, url: &str, entry: &CentralEntry) -> Resu
             .into()
         }
         other => remote(url, format!("解压 {} 失败：{other}", entry.name)),
-    })
+    }
 }
 
 #[cfg(test)]
@@ -1840,6 +1989,166 @@ pub(crate) mod tests {
             served.load(Ordering::SeqCst),
             1 + TAIL_BYTES as usize,
             "只问了总长、取了尾部，没有去取 {total} 字节的包里那段伪造的目录"
+        );
+    }
+
+    /// 发到 `path` 上的范围请求，按到达顺序。
+    async fn ranges_on(server: &MockServer, path: &str) -> Vec<String> {
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.url.path() == path)
+            .filter_map(|request| request.headers.get("range"))
+            .map(|value| value.to_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// 只读目录叠出的覆盖文件与本地读包完全相同（序号、条目名、落点、大小、CRC32）；包里的链接两边同样拒收。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn remote_overrides_match_the_local_reader() {
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let stored = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        let deflated = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        writer.add_directory("overrides/config/", stored).unwrap();
+        for (name, bytes, options) in [
+            ("overrides/config/Sodium.json", &b"base"[..], deflated),
+            ("overrides/options.txt", b"fov:70", stored),
+            ("client-overrides/config/sodium.json", b"client", deflated),
+            ("server-overrides/server.properties", b"motd=x", stored),
+            ("overrides/mods/bundled.jar", b"PK\x03\x04jar", stored),
+        ] {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(bytes).unwrap();
+        }
+        writer.start_file("modrinth.index.json", deflated).unwrap();
+        writer.write_all(manifest().to_string().as_bytes()).unwrap();
+        let pack = writer.finish().unwrap().into_inner();
+        let tmp = tempfile::tempdir().unwrap();
+        let local = tmp.path().join("pack.mrpack");
+        std::fs::write(&local, &pack).unwrap();
+        let (server, _, _) = serve(pack, true).await;
+        let petalfall = petalfall_at(tmp.path());
+
+        let reader = petalfall
+            .open_remote_pack(&format!("{}/pack.mrpack", server.uri()), Platform::Modrinth)
+            .await
+            .unwrap();
+        let overrides = reader.overrides().unwrap();
+        let expected = petalfall_modpack::read_pack(&local).unwrap().overrides;
+        assert_eq!(overrides, expected);
+        let landed: Vec<&str> = overrides.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(
+            landed,
+            vec!["options.txt", "config/sodium.json", "mods/bundled.jar"],
+            "client-overrides 的那份盖掉 overrides 里只差大小写的同一个文件"
+        );
+        assert_eq!(
+            reader.entry(2).map(|e| e.name.as_str()),
+            Some("overrides/options.txt")
+        );
+        assert_eq!(reader.entry(reader.entries.len()), None);
+
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        writer
+            .add_symlink("overrides/mods/link.jar", "../../elsewhere.jar", stored)
+            .unwrap();
+        writer.start_file("modrinth.index.json", stored).unwrap();
+        writer.write_all(manifest().to_string().as_bytes()).unwrap();
+        let linked = writer.finish().unwrap().into_inner();
+        std::fs::write(&local, &linked).unwrap();
+        let (server, _, _) = serve(linked, true).await;
+        let reader = petalfall
+            .open_remote_pack(&format!("{}/pack.mrpack", server.uri()), Platform::Modrinth)
+            .await
+            .unwrap();
+        assert!(reader.entries[0].is_symlink);
+        assert!(!reader.entries[1].is_symlink);
+        assert!(
+            matches!(
+                reader.overrides(),
+                Err(CoreError::Modpack(petalfall_modpack::Error::SymlinkEntry { path })) if path == "overrides/mods/link.jar"
+            ),
+            "远端"
+        );
+        assert!(
+            matches!(
+                petalfall_modpack::read_pack(&local),
+                Err(petalfall_modpack::Error::SymlinkEntry { path }) if path == "overrides/mods/link.jar"
+            ),
+            "本地"
+        );
+    }
+
+    /// 读文件开头：一次范围请求取本地头加数据开头，解出前几个字节；条目名长到本地头之后放不下数据时补取一次。
+    /// 整个小条目照样读得出，超过上限的不去取。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn entry_heads_and_small_entries_are_read_by_range() {
+        let long_name = format!("overrides/{}.bin", "n".repeat(5000));
+        let mut body = b"MZ\x90\x00".to_vec();
+        body.extend((0..32 * 1024u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8));
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let deflated = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        let stored = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("overrides/mods/a.txt", deflated).unwrap();
+        writer.write_all(&body).unwrap();
+        writer.start_file(long_name.as_str(), stored).unwrap();
+        writer.write_all(b"PK\x05\x06tail").unwrap();
+        writer
+            .start_file("overrides/options.txt", deflated)
+            .unwrap();
+        writer.write_all(b"lang:en_us\nfov:70\n").unwrap();
+        writer.start_file("modrinth.index.json", stored).unwrap();
+        writer.write_all(manifest().to_string().as_bytes()).unwrap();
+        let pack = writer.finish().unwrap().into_inner();
+        let (server, _, _) = serve(pack, true).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let reader = petalfall
+            .open_remote_pack(&format!("{}/pack.mrpack", server.uri()), Platform::Modrinth)
+            .await
+            .unwrap();
+        let named = |name: &str| reader.entries.iter().find(|e| e.name == name).unwrap();
+        let opened = ranges_on(&server, "/pack.mrpack").await.len();
+
+        assert_eq!(
+            reader
+                .read_entry_head(named("overrides/mods/a.txt"), 8)
+                .await
+                .unwrap(),
+            &body[..8]
+        );
+        assert_eq!(ranges_on(&server, "/pack.mrpack").await.len(), opened + 1);
+        assert_eq!(
+            reader.read_entry_head(named(&long_name), 8).await.unwrap(),
+            b"PK\x05\x06tail",
+            "条目比要的短：给整个条目"
+        );
+        assert_eq!(
+            ranges_on(&server, "/pack.mrpack").await.len(),
+            opened + 3,
+            "名字占满了第一次取的范围，数据再取一次"
+        );
+
+        let options = named("overrides/options.txt");
+        assert_eq!(
+            reader.read_entry_bytes(options, 1024).await.unwrap(),
+            b"lang:en_us\nfov:70\n"
+        );
+        let before = ranges_on(&server, "/pack.mrpack").await.len();
+        assert!(matches!(
+            reader.read_entry_bytes(options, 4).await,
+            Err(CoreError::RemotePack { reason, .. }) if reason.contains("超出上限")
+        ));
+        assert_eq!(
+            ranges_on(&server, "/pack.mrpack").await.len(),
+            before,
+            "超过上限的不去取"
         );
     }
 

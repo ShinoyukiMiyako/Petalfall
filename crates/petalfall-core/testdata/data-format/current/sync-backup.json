@@ -1,0 +1,536 @@
+[
+  {
+    "format": 1,
+    "backup_id": "1767229200000-pack",
+    "update_id": "1767229200000",
+    "class": "pack",
+    "origin": "update",
+    "created_at": 1767229200000,
+    "version": {
+      "version_id": "Ver12345",
+      "version_number": "1.2.0",
+      "name": "樱花整合包 1.2.0",
+      "published_at": "2026-01-01T10:00:00.000000Z"
+    },
+    "replaced_by": "Ver67890",
+    "files": [
+      {
+        "path": "mods/sodium.jar",
+        "blob": "blobs/0.bak",
+        "mark": {
+          "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "size": 1048576
+        },
+        "disabled": true,
+        "future_field": {
+          "enabled": true,
+          "level": 3
+        }
+      }
+    ],
+    "added": [
+      "mods/iris.jar"
+    ],
+    "ledger_before": {
+      "format": 1,
+      "established": "import",
+      "established_at": 1767225600000,
+      "pack": {
+        "platform": "modrinth",
+        "project_id": "Sakura01",
+        "version": {
+          "version_id": "Ver12345",
+          "version_number": "1.2.0",
+          "name": "樱花整合包 1.2.0",
+          "published_at": "2026-01-01T10:00:00.000000Z"
+        },
+        "sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+        "size": 52428800,
+        "hash_source": "computed",
+        "minecraft": "1.21.1",
+        "loader": {
+          "kind": "fabric",
+          "version": "0.16.10"
+        },
+        "future_field": {
+          "enabled": true,
+          "level": 3
+        }
+      },
+      "files": [
+        {
+          "path": "mods/mod-0.jar",
+          "origin": "remote",
+          "policy": "managed",
+          "pack": "sha1:da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "pack_size": 1048576,
+          "written": "crc32:1234abcd",
+          "size": 1048577,
+          "mtime_ms": 1767225600123,
+          "sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+          "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "provenance": "platform",
+          "project_id": "project-0",
+          "version_id": "version-0",
+          "from_version": "Ver12345",
+          "kept_away": true,
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-1.jar",
+          "origin": "override",
+          "policy": "soft",
+          "pack": "sha1:da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "pack_size": 1048576,
+          "written": "crc32:1234abcd",
+          "size": 1048577,
+          "mtime_ms": 1767225600123,
+          "sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+          "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "provenance": "bundled",
+          "project_id": "project-1",
+          "version_id": "version-1",
+          "from_version": "Ver12345",
+          "kept_away": true,
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-2.jar",
+          "origin": "remote",
+          "policy": "seed",
+          "pack": "sha1:da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "pack_size": 1048576,
+          "written": "crc32:1234abcd",
+          "size": 1048577,
+          "mtime_ms": 1767225600123,
+          "sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+          "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "provenance": "unknown",
+          "project_id": "project-2",
+          "version_id": "version-2",
+          "from_version": "Ver12345",
+          "kept_away": true,
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-3.jar",
+          "origin": "override",
+          "policy": "other",
+          "pack": "sha1:da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "pack_size": 1048576,
+          "written": "crc32:1234abcd",
+          "size": 1048577,
+          "mtime_ms": 1767225600123,
+          "sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+          "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "provenance": "platform",
+          "project_id": "project-3",
+          "version_id": "version-3",
+          "from_version": "Ver12345",
+          "kept_away": true,
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        }
+      ],
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    "modpack_before": {
+      "schema": 1,
+      "format": "modrinth",
+      "platform": "modrinth",
+      "project_id": "Sakura01",
+      "version_id": "Ver12345",
+      "name": "樱花整合包",
+      "version": "1.2.0",
+      "minecraft": "1.21.1",
+      "loader": {
+        "kind": "fabric",
+        "version": "0.16.10"
+      },
+      "remote_files": 120,
+      "override_files": 35,
+      "installed_at": 1767225600,
+      "recommended_ram_mb": 6144
+    },
+    "instance_json_blob": "blobs/1.bak",
+    "filled_lines_before": {
+      "config/yosbr/options.txt": [
+        "lang:zh_cn"
+      ]
+    },
+    "future_field": {
+      "enabled": true,
+      "level": 3
+    }
+  },
+  {
+    "format": 1,
+    "backup_id": "1767229200000-pack",
+    "update_id": "1767229200000",
+    "class": "player",
+    "origin": "rollback",
+    "created_at": 1767229200000,
+    "version": {
+      "version_id": "Ver12345",
+      "version_number": "1.2.0",
+      "name": "樱花整合包 1.2.0",
+      "published_at": "2026-01-01T10:00:00.000000Z"
+    },
+    "replaced_by": "Ver67890",
+    "files": [
+      {
+        "path": "mods/sodium.jar",
+        "blob": "blobs/0.bak",
+        "mark": {
+          "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "size": 1048576
+        },
+        "disabled": true,
+        "future_field": {
+          "enabled": true,
+          "level": 3
+        }
+      }
+    ],
+    "added": [
+      "mods/iris.jar"
+    ],
+    "ledger_before": {
+      "format": 1,
+      "established": "import",
+      "established_at": 1767225600000,
+      "pack": {
+        "platform": "modrinth",
+        "project_id": "Sakura01",
+        "version": {
+          "version_id": "Ver12345",
+          "version_number": "1.2.0",
+          "name": "樱花整合包 1.2.0",
+          "published_at": "2026-01-01T10:00:00.000000Z"
+        },
+        "sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+        "size": 52428800,
+        "hash_source": "computed",
+        "minecraft": "1.21.1",
+        "loader": {
+          "kind": "fabric",
+          "version": "0.16.10"
+        },
+        "future_field": {
+          "enabled": true,
+          "level": 3
+        }
+      },
+      "files": [
+        {
+          "path": "mods/mod-0.jar",
+          "origin": "remote",
+          "policy": "managed",
+          "pack": "sha1:da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "pack_size": 1048576,
+          "written": "crc32:1234abcd",
+          "size": 1048577,
+          "mtime_ms": 1767225600123,
+          "sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+          "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "provenance": "platform",
+          "project_id": "project-0",
+          "version_id": "version-0",
+          "from_version": "Ver12345",
+          "kept_away": true,
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-1.jar",
+          "origin": "override",
+          "policy": "soft",
+          "pack": "sha1:da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "pack_size": 1048576,
+          "written": "crc32:1234abcd",
+          "size": 1048577,
+          "mtime_ms": 1767225600123,
+          "sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+          "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "provenance": "bundled",
+          "project_id": "project-1",
+          "version_id": "version-1",
+          "from_version": "Ver12345",
+          "kept_away": true,
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-2.jar",
+          "origin": "remote",
+          "policy": "seed",
+          "pack": "sha1:da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "pack_size": 1048576,
+          "written": "crc32:1234abcd",
+          "size": 1048577,
+          "mtime_ms": 1767225600123,
+          "sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+          "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "provenance": "unknown",
+          "project_id": "project-2",
+          "version_id": "version-2",
+          "from_version": "Ver12345",
+          "kept_away": true,
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-3.jar",
+          "origin": "override",
+          "policy": "other",
+          "pack": "sha1:da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "pack_size": 1048576,
+          "written": "crc32:1234abcd",
+          "size": 1048577,
+          "mtime_ms": 1767225600123,
+          "sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+          "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "provenance": "platform",
+          "project_id": "project-3",
+          "version_id": "version-3",
+          "from_version": "Ver12345",
+          "kept_away": true,
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        }
+      ],
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    "modpack_before": {
+      "schema": 1,
+      "format": "modrinth",
+      "platform": "modrinth",
+      "project_id": "Sakura01",
+      "version_id": "Ver12345",
+      "name": "樱花整合包",
+      "version": "1.2.0",
+      "minecraft": "1.21.1",
+      "loader": {
+        "kind": "fabric",
+        "version": "0.16.10"
+      },
+      "remote_files": 120,
+      "override_files": 35,
+      "installed_at": 1767225600,
+      "recommended_ram_mb": 6144
+    },
+    "instance_json_blob": "blobs/1.bak",
+    "filled_lines_before": {
+      "config/yosbr/options.txt": [
+        "lang:zh_cn"
+      ]
+    },
+    "future_field": {
+      "enabled": true,
+      "level": 3
+    }
+  },
+  {
+    "format": 1,
+    "backup_id": "1767229200000-pack",
+    "update_id": "1767229200000",
+    "class": "future_value",
+    "origin": "future_value",
+    "created_at": 1767229200000,
+    "version": {
+      "version_id": "Ver12345",
+      "version_number": "1.2.0",
+      "name": "樱花整合包 1.2.0",
+      "published_at": "2026-01-01T10:00:00.000000Z"
+    },
+    "replaced_by": "Ver67890",
+    "files": [
+      {
+        "path": "mods/sodium.jar",
+        "blob": "blobs/0.bak",
+        "mark": {
+          "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "size": 1048576
+        },
+        "disabled": true,
+        "future_field": {
+          "enabled": true,
+          "level": 3
+        }
+      }
+    ],
+    "added": [
+      "mods/iris.jar"
+    ],
+    "ledger_before": {
+      "format": 1,
+      "established": "import",
+      "established_at": 1767225600000,
+      "pack": {
+        "platform": "modrinth",
+        "project_id": "Sakura01",
+        "version": {
+          "version_id": "Ver12345",
+          "version_number": "1.2.0",
+          "name": "樱花整合包 1.2.0",
+          "published_at": "2026-01-01T10:00:00.000000Z"
+        },
+        "sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+        "size": 52428800,
+        "hash_source": "computed",
+        "minecraft": "1.21.1",
+        "loader": {
+          "kind": "fabric",
+          "version": "0.16.10"
+        },
+        "future_field": {
+          "enabled": true,
+          "level": 3
+        }
+      },
+      "files": [
+        {
+          "path": "mods/mod-0.jar",
+          "origin": "remote",
+          "policy": "managed",
+          "pack": "sha1:da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "pack_size": 1048576,
+          "written": "crc32:1234abcd",
+          "size": 1048577,
+          "mtime_ms": 1767225600123,
+          "sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+          "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "provenance": "platform",
+          "project_id": "project-0",
+          "version_id": "version-0",
+          "from_version": "Ver12345",
+          "kept_away": true,
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-1.jar",
+          "origin": "override",
+          "policy": "soft",
+          "pack": "sha1:da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "pack_size": 1048576,
+          "written": "crc32:1234abcd",
+          "size": 1048577,
+          "mtime_ms": 1767225600123,
+          "sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+          "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "provenance": "bundled",
+          "project_id": "project-1",
+          "version_id": "version-1",
+          "from_version": "Ver12345",
+          "kept_away": true,
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-2.jar",
+          "origin": "remote",
+          "policy": "seed",
+          "pack": "sha1:da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "pack_size": 1048576,
+          "written": "crc32:1234abcd",
+          "size": 1048577,
+          "mtime_ms": 1767225600123,
+          "sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+          "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "provenance": "unknown",
+          "project_id": "project-2",
+          "version_id": "version-2",
+          "from_version": "Ver12345",
+          "kept_away": true,
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-3.jar",
+          "origin": "override",
+          "policy": "other",
+          "pack": "sha1:da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "pack_size": 1048576,
+          "written": "crc32:1234abcd",
+          "size": 1048577,
+          "mtime_ms": 1767225600123,
+          "sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+          "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "provenance": "platform",
+          "project_id": "project-3",
+          "version_id": "version-3",
+          "from_version": "Ver12345",
+          "kept_away": true,
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        }
+      ],
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    "modpack_before": {
+      "schema": 1,
+      "format": "modrinth",
+      "platform": "modrinth",
+      "project_id": "Sakura01",
+      "version_id": "Ver12345",
+      "name": "樱花整合包",
+      "version": "1.2.0",
+      "minecraft": "1.21.1",
+      "loader": {
+        "kind": "fabric",
+        "version": "0.16.10"
+      },
+      "remote_files": 120,
+      "override_files": 35,
+      "installed_at": 1767225600,
+      "recommended_ram_mb": 6144
+    },
+    "instance_json_blob": "blobs/1.bak",
+    "filled_lines_before": {
+      "config/yosbr/options.txt": [
+        "lang:zh_cn"
+      ]
+    },
+    "future_field": {
+      "enabled": true,
+      "level": 3
+    }
+  }
+]

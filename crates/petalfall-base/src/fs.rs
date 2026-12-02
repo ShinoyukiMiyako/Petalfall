@@ -1,6 +1,6 @@
 //! 文件校验、原子写入与目录定位。
 //!
-//! - 流式 sha1 / sha256：分块读取，不把整文件读进内存；CPU 侧计算丢进 `spawn_blocking`，
+//! - 流式 sha1 / sha256 / sha512：分块读取，不把整文件读进内存；CPU 侧计算丢进 `spawn_blocking`，
 //!   避免阻塞异步 worker。
 //! - 增量 sha1（[`Sha1Hasher`]）：数据边到边算，供下载引擎在写盘的同时校验，省掉写完再读一遍。
 //! - 原子写入：同目录临时文件写完 fsync 后 rename 覆盖目标，杜绝写一半留下损坏文件。
@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use sha1::{Digest, Sha1};
-use sha2::Sha256;
+use sha2::{Sha256, Sha512};
 
 use crate::error::{Error, Result};
 
@@ -32,6 +32,11 @@ pub async fn sha1_hex(path: impl AsRef<Path>) -> Result<String> {
 /// 计算文件的 SHA-256，返回小写十六进制串。
 pub async fn sha256_hex(path: impl AsRef<Path>) -> Result<String> {
     spawn_hash::<Sha256>(path.as_ref().to_owned()).await
+}
+
+/// 计算文件的 SHA-512，返回小写十六进制串。Modrinth 给整合包与其中文件的另一种校验值是它。
+pub async fn sha512_hex(path: impl AsRef<Path>) -> Result<String> {
+    spawn_hash::<Sha512>(path.as_ref().to_owned()).await
 }
 
 /// 校验文件 SHA-1 是否等于 `expected`（大小写不敏感）。不符返回 [`Error::HashMismatch`]。
@@ -411,6 +416,12 @@ mod tests {
         assert_eq!(
             sha256_hex(&file).await.unwrap(),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        // 已知向量：SHA-512("abc")。
+        assert_eq!(
+            sha512_hex(&file).await.unwrap(),
+            "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a\
+             2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
         );
     }
 

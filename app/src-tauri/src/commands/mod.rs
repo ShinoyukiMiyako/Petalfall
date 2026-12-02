@@ -24,6 +24,7 @@ pub mod instances;
 pub mod java;
 pub mod launch;
 pub mod modpack;
+pub mod modpack_sync;
 pub mod mods;
 pub mod news;
 pub mod servers;

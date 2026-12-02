@@ -22,6 +22,22 @@ use crate::version::{ModDependency, ModVersionInfo, ReleaseChannel, parse_loader
 /// Modrinth v2 API 根地址。
 pub const MODRINTH_BASE: &str = "https://api.modrinth.com/v2";
 
+/// 按哈希反查版本时用的算法，对应请求体里的 `algorithm`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HashAlgorithm {
+    Sha1,
+    Sha512,
+}
+
+impl HashAlgorithm {
+    fn api_name(self) -> &'static str {
+        match self {
+            Self::Sha1 => "sha1",
+            Self::Sha512 => "sha512",
+        }
+    }
+}
+
 /// Modrinth v2 客户端。
 #[derive(Debug, Clone)]
 pub struct ModrinthClient {
@@ -210,7 +226,19 @@ impl ModrinthClient {
         &self,
         sha1s: &[String],
     ) -> Result<std::collections::HashMap<String, ModrinthVersion>> {
-        if sha1s.is_empty() {
+        self.versions_by_hashes_with(sha1s, HashAlgorithm::Sha1)
+            .await
+    }
+
+    /// 按一批哈希反查版本（POST /version_files），返回「哈希 -> 版本」；只回平台上看得见的版本，查不到的哈希缺席。
+    ///
+    /// 整合包清单里的远程文件同时给了 SHA-1 与 SHA-512，按 SHA-512 查撞车的余地更小。空批次不发请求。
+    pub async fn versions_by_hashes_with(
+        &self,
+        hashes: &[String],
+        algorithm: HashAlgorithm,
+    ) -> Result<std::collections::HashMap<String, ModrinthVersion>> {
+        if hashes.is_empty() {
             return Ok(std::collections::HashMap::new());
         }
         #[derive(serde::Serialize)]
@@ -219,8 +247,8 @@ impl ModrinthClient {
             algorithm: &'a str,
         }
         let body = HashList {
-            hashes: sha1s,
-            algorithm: "sha1",
+            hashes,
+            algorithm: algorithm.api_name(),
         };
         let url = format!("{}/version_files", self.base_url);
         send_json(&self.retry, "modrinth.version_files", || {
@@ -692,6 +720,9 @@ pub struct ModrinthVersion {
     /// 整合包的新版本检查按不可用处理。
     #[serde(default)]
     pub status: Option<String>,
+    /// 上传这个版本的账户 id；响应里没有为 None。
+    #[serde(default)]
+    pub author_id: Option<String>,
 }
 
 impl ModrinthVersion {
@@ -1227,6 +1258,59 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!(got["hash-a"].id, "verA");
         assert!(!got.contains_key("hash-b"));
+    }
+
+    /// 按 SHA-512 反查：请求体的 algorithm 为 sha512，上传者 id 随版本读回，缺这一项的为 None。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn versions_by_hashes_with_sha512_sends_sha512_algorithm() {
+        let server = MockServer::start().await;
+        let file = serde_json::json!([{ "hashes": {"sha512": "h512"}, "url": "https://cdn/a.jar", "filename": "a.jar", "primary": true, "size": 1 }]);
+        let body = serde_json::json!({
+            "h512-a": {
+                "id": "verA",
+                "project_id": "AANobbMI",
+                "name": "Sodium 0.6.5",
+                "version_number": "0.6.5",
+                "version_type": "release",
+                "date_published": "2026-03-04T05:06:07Z",
+                "author_id": "u1",
+                "files": file.clone()
+            },
+            "h512-c": {
+                "id": "verC",
+                "project_id": "P7dR8mSH",
+                "name": "Lithium 0.14",
+                "version_number": "0.14",
+                "version_type": "release",
+                "date_published": "2026-03-04T05:06:07Z",
+                "files": file
+            }
+        });
+        Mock::given(method("POST"))
+            .and(path("/version_files"))
+            .and(body_partial_json(serde_json::json!({
+                "hashes": ["h512-a", "h512-b", "h512-c"],
+                "algorithm": "sha512"
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let hashes = vec![
+            "h512-a".to_owned(),
+            "h512-b".to_owned(),
+            "h512-c".to_owned(),
+        ];
+        let got = client(&server)
+            .versions_by_hashes_with(&hashes, HashAlgorithm::Sha512)
+            .await
+            .unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got["h512-a"].id, "verA");
+        assert_eq!(got["h512-a"].author_id.as_deref(), Some("u1"));
+        assert_eq!(got["h512-c"].author_id, None);
+        assert!(!got.contains_key("h512-b"));
     }
 
     /// 批量查更新：一次请求带走整批哈希与实例条件，平台没给回的哈希不出现在结果里（未收录，或这组条件下没有任何版本）。

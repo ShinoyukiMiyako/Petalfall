@@ -44,6 +44,11 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # 原版材质服务：校验客户端 jar 与全景对象的哈希、给远程皮肤与缩略图按地址取缓存键。
 sha1 = "0.11"
+# 整合包就地更新：内存里的字节算 SHA-512（Modrinth 给的另一种校验值），计划摘要取 SHA-256；
+# 与 petalfall-base 同一版本。
+sha2 = "0.11"
+# 整合包就地更新：覆盖文件按压缩包中央目录里的 CRC32 记账与比较，不必为每个覆盖文件另算一遍强哈希。
+crc32fast = "1"
 # 取系统显示语言，新实例第一次启动时让游戏语言跟随它。
 sys-locale = "0.3"
 # 诊断包写系统版本；与 petalfall-launch 同一版本、同一特性，不多编一份。

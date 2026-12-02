@@ -22,9 +22,10 @@ use crate::layout::GameLayout;
 /// 报出，其余由门面报；整份步骤表由门面开工前按请求排定，导入整合包读完包后再改写还没走到的步骤。
 ///
 /// 把实例移到另一个游戏目录也是一份多步任务，借用同一套步骤事件让前端写「第几步，共几步」：`Move*` 四步只出现在
-/// 移动的步骤表里，安装与补全不会排到它们。导入整合包同理，`Modpack*` 四步只出现在导入的步骤表里；导出整合包的
-/// `Export*` 四步、恢复存档备份的 `Restore*` 三步也各自只出现在自己的步骤表里。`Clone*` 两步只出现在复制实例的
-/// 步骤表里，`Upgrade*` 两步只出现在升级游戏版本的步骤表里。
+/// 移动的步骤表里，安装与补全不会排到它们。导入整合包同理，`ModpackDownload` 等四步只出现在导入的步骤表里；
+/// 就地更新整合包的 `ModpackSync*` 五步、导出整合包的 `Export*` 四步、恢复存档备份的 `Restore*` 三步也各自只出现在
+/// 自己的步骤表里（更新整合包换加载器时，安装那几步照常插进它的表里）。`Clone*` 两步只出现在复制实例的步骤表里，
+/// `Upgrade*` 两步只出现在升级游戏版本的步骤表里，`Foreign*` 两步只出现在从其他启动器导入的步骤表里。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallPhase {
     Metadata,
@@ -83,6 +84,16 @@ pub enum InstallPhase {
     UpgradeBackup,
     /// 升级游戏版本：按预检的选择更新、停用 Mod。
     UpgradeMods,
+    /// 就地更新整合包：复核计划（含把整包下到暂存区与内容核对）。
+    ModpackSyncPlan,
+    /// 就地更新整合包：下载新版本的文件、解出覆盖文件到暂存区。
+    ModpackSyncFetch,
+    /// 就地更新整合包：替换实例里的文件。
+    ModpackSyncApply,
+    /// 回到整合包的上一版：把备份里的文件换回实例。
+    ModpackSyncRestore,
+    /// 完成或撤回上次中断的整合包更新。
+    ModpackSyncResume,
 }
 
 impl InstallPhase {
@@ -122,6 +133,11 @@ impl InstallPhase {
             Self::CloneCommit => "clone_commit",
             Self::UpgradeBackup => "upgrade_backup",
             Self::UpgradeMods => "upgrade_mods",
+            Self::ModpackSyncPlan => "modpack_sync_plan",
+            Self::ModpackSyncFetch => "modpack_sync_fetch",
+            Self::ModpackSyncApply => "modpack_sync_apply",
+            Self::ModpackSyncRestore => "modpack_sync_restore",
+            Self::ModpackSyncResume => "modpack_sync_resume",
         }
     }
 }

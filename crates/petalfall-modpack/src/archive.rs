@@ -31,6 +31,24 @@ pub struct OverrideEntry {
     pub path: SafeRelativePath,
     /// 解压后的字节数。
     pub size: u64,
+    /// 中央目录里的 CRC32。
+    pub crc32: u32,
+}
+
+/// 列覆盖文件要的条目元数据。本地读包与远端只读目录共用一套分层规则（[`overrides_from_entries`]），两边数出
+/// 同样的结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntryMeta {
+    /// 压缩包内的条目序号。
+    pub index: usize,
+    /// 条目名，按 [`entry_name`] 的规则解码。
+    pub name: String,
+    pub is_dir: bool,
+    pub is_symlink: bool,
+    /// 解压后的字节数。
+    pub size: u64,
+    /// 中央目录里的 CRC32。
+    pub crc32: u32,
 }
 
 /// 读出来的整合包。
@@ -106,64 +124,122 @@ pub fn extract_overrides(
         if is_cancelled() {
             return Err(Error::Cancelled);
         }
-        let mut file = archive
-            .by_index(entry.index)
-            .map_err(|source| zip_error(pack_path, &entry.entry_name, source))?;
-        if entry_name(&file) != entry.entry_name {
-            return Err(corrupt(
-                pack_path,
-                ZipError::InvalidArchive(
-                    format!("第 {} 个条目已不是 {}", entry.index, entry.entry_name).into(),
-                ),
-            ));
-        }
+        let mut file = open_entry(&mut archive, pack_path, entry)?;
         let target = entry.path.resolve_under(dest_root);
-        if let Some(parent) = target.parent()
-            && !created.contains(parent)
-        {
-            std::fs::create_dir_all(parent).map_err(|source| Error::Io {
-                path: parent.to_path_buf(),
-                source,
-            })?;
-            created.insert(parent.to_path_buf());
-        }
+        ensure_parent(&target, &mut created)?;
         let mut out = File::create(&target).map_err(|source| Error::Io {
             path: target.clone(),
             source,
         })?;
-        // 读侧（解压、CRC 校验）和写侧的错误分开报：前者是包坏了，后者是磁盘的问题。
-        let mut buffer = [0u8; 64 * 1024];
-        let mut written = 0u64;
-        let mut next_check = CANCEL_CHECK_BYTES;
-        loop {
-            let n = file
-                .read(&mut buffer)
-                .map_err(|source| read_error(pack_path, &entry.entry_name, source))?;
-            if n == 0 {
-                break;
-            }
-            written += n as u64;
-            if written >= next_check {
-                if is_cancelled() {
-                    return Err(Error::Cancelled);
-                }
-                next_check = written + CANCEL_CHECK_BYTES;
-            }
-            if written > entry.size {
-                return Err(corrupt(
-                    pack_path,
-                    ZipError::InvalidArchive(
-                        format!("{} 解压后超过声明的大小", entry.entry_name).into(),
-                    ),
-                ));
-            }
-            io::Write::write_all(&mut out, &buffer[..n]).map_err(|source| Error::Io {
+        copy_entry(&mut file, pack_path, entry, &mut out, &target, is_cancelled)?;
+    }
+    Ok(entries.len())
+}
+
+/// 把条目解到调用方各自给定的位置，不要求镜像实例目录的树（暂存区按扁平的名字放）。读法、大小上限与取消检查
+/// 同 [`extract_overrides`]；目标已存在即报 [`Error::Io`]：暂存区是新建的，那里已有文件说明调用方排错了位置，
+/// 截断它会毁掉别的东西。返回写出的文件数。
+pub fn extract_entries_to(
+    pack_path: &Path,
+    entries: &[(OverrideEntry, PathBuf)],
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<usize> {
+    let mut archive = open(pack_path)?;
+    let mut created: HashSet<PathBuf> = HashSet::new();
+    for (entry, target) in entries {
+        if is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let mut file = open_entry(&mut archive, pack_path, entry)?;
+        ensure_parent(target, &mut created)?;
+        let mut out = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(target)
+            .map_err(|source| Error::Io {
                 path: target.clone(),
                 source,
             })?;
-        }
+        copy_entry(&mut file, pack_path, entry, &mut out, target, is_cancelled)?;
     }
     Ok(entries.len())
+}
+
+/// 按序号打开条目，核对它仍是列表时的那一个：同一个包被换掉时序号会错位。
+fn open_entry<'a>(
+    archive: &'a mut ZipArchive<BufReader<File>>,
+    pack_path: &Path,
+    entry: &OverrideEntry,
+) -> Result<ZipFile<'a, BufReader<File>>> {
+    let file = archive
+        .by_index(entry.index)
+        .map_err(|source| zip_error(pack_path, &entry.entry_name, source))?;
+    if entry_name(&file) != entry.entry_name {
+        return Err(corrupt(
+            pack_path,
+            ZipError::InvalidArchive(
+                format!("第 {} 个条目已不是 {}", entry.index, entry.entry_name).into(),
+            ),
+        ));
+    }
+    Ok(file)
+}
+
+/// 建好 `target` 的父目录；`created` 记着这一轮建过的，不重复建。
+fn ensure_parent(target: &Path, created: &mut HashSet<PathBuf>) -> Result<()> {
+    if let Some(parent) = target.parent()
+        && !created.contains(parent)
+    {
+        std::fs::create_dir_all(parent).map_err(|source| Error::Io {
+            path: parent.to_path_buf(),
+            source,
+        })?;
+        created.insert(parent.to_path_buf());
+    }
+    Ok(())
+}
+
+/// 把打开的条目写进 `out`：大文件解压途中每隔 [`CANCEL_CHECK_BYTES`] 看一次取消，解出的字节超过声明大小即报包
+/// 损坏。读到结尾时 zip 顺带核对 CRC。
+fn copy_entry(
+    file: &mut ZipFile<'_, BufReader<File>>,
+    pack_path: &Path,
+    entry: &OverrideEntry,
+    out: &mut File,
+    target: &Path,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
+    // 读侧（解压、CRC 校验）和写侧的错误分开报：前者是包坏了，后者是磁盘的问题。
+    let mut buffer = [0u8; 64 * 1024];
+    let mut written = 0u64;
+    let mut next_check = CANCEL_CHECK_BYTES;
+    loop {
+        let n = file
+            .read(&mut buffer)
+            .map_err(|source| read_error(pack_path, &entry.entry_name, source))?;
+        if n == 0 {
+            return Ok(());
+        }
+        written += n as u64;
+        if written >= next_check {
+            if is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            next_check = written + CANCEL_CHECK_BYTES;
+        }
+        if written > entry.size {
+            return Err(corrupt(
+                pack_path,
+                ZipError::InvalidArchive(
+                    format!("{} 解压后超过声明的大小", entry.entry_name).into(),
+                ),
+            ));
+        }
+        io::Write::write_all(out, &buffer[..n]).map_err(|source| Error::Io {
+            path: target.to_path_buf(),
+            source,
+        })?;
+    }
 }
 
 fn open(path: &Path) -> Result<ZipArchive<BufReader<File>>> {
@@ -243,11 +319,82 @@ pub fn decompress_entry(
     uncompressed: u64,
     limit: u64,
 ) -> std::result::Result<Vec<u8>, ZipError> {
+    let header = minimal_local_header(method, flags, crc32, data.len(), uncompressed)?;
+    let mut stream = header.as_slice().chain(data);
+    let file = read_zipfile_from_stream(&mut stream)?
+        .ok_or_else(|| ZipError::InvalidArchive("拼接出的本地头无法识别".into()))?;
+    let mut out = Vec::new();
+    file.take(limit + 1).read_to_end(&mut out)?;
+    if out.len() as u64 > limit {
+        return Err(ZipError::InvalidArchive(
+            format!("解压后超过 {limit} 字节").into(),
+        ));
+    }
+    Ok(out)
+}
+
+/// 解压一段只有开头的条目数据，返回解压后的前 `n` 字节（条目比 `n` 短就是整个条目）。远端读文件头用：只按范围取了
+/// 条目数据的开头。存储方式直接切；其余方式与 [`decompress_entry`] 同一套解压实现，读够就停。
+///
+/// 不校验 CRC：没读到条目结尾，无从核对。zip 只在读到结尾时比 CRC，这里读满要的字节数就停手，不会走到那一步，
+/// 所以拼头时 CRC 填 0。给的数据不够解出这么多字节、或数据本身解不开时报 [`ZipError::InvalidArchive`]。
+pub fn decompress_entry_head(
+    method: u16,
+    flags: u16,
+    data_prefix: &[u8],
+    uncompressed: u64,
+    n: usize,
+) -> std::result::Result<Vec<u8>, ZipError> {
+    const STORED: u16 = 0;
+    const ENCRYPTED: u16 = 1;
+    let want = usize::try_from(uncompressed).map_or(n, |size| size.min(n));
+    let short = |reason: String| {
+        ZipError::InvalidArchive(
+            format!(
+                "{} 字节的条目数据解不出开头的 {want} 字节：{reason}",
+                data_prefix.len()
+            )
+            .into(),
+        )
+    };
+    if method == STORED {
+        // 加密条目的原始字节不是明文；与经解压器读的方式同样拒收。
+        if flags & ENCRYPTED != 0 {
+            return Err(ZipError::UnsupportedArchive(
+                "Encrypted files are not supported",
+            ));
+        }
+        return data_prefix
+            .get(..want)
+            .map(<[u8]>::to_vec)
+            .ok_or_else(|| short("数据不够".to_owned()));
+    }
+    let header = minimal_local_header(method, flags, 0, data_prefix.len(), uncompressed)?;
+    let mut stream = header.as_slice().chain(data_prefix);
+    let file = read_zipfile_from_stream(&mut stream)?
+        .ok_or_else(|| ZipError::InvalidArchive("拼接出的本地头无法识别".into()))?;
+    let mut out = Vec::with_capacity(want);
+    // 数据用完时 zip 会去比 CRC 并报校验和不符：那其实是数据不够，统一报成上面那句。
+    match file.take(want as u64).read_to_end(&mut out) {
+        Ok(_) if out.len() == want => Ok(out),
+        Ok(_) => Err(short("数据不够".to_owned())),
+        Err(err) => Err(short(err.to_string())),
+    }
+}
+
+/// 按中央目录的字段拼出 [`decompress_entry`] 所说的最小本地头。
+fn minimal_local_header(
+    method: u16,
+    flags: u16,
+    crc32: u32,
+    compressed: usize,
+    uncompressed: u64,
+) -> std::result::Result<Vec<u8>, ZipError> {
     const LOCAL_SIGNATURE: u32 = 0x0403_4b50;
     const VERSION_NEEDED: u16 = 20;
     const USES_DATA_DESCRIPTOR: u16 = 1 << 3;
     let too_large = || ZipError::InvalidArchive("条目超过 4 GiB".into());
-    let compressed = u32::try_from(data.len()).map_err(|_| too_large())?;
+    let compressed = u32::try_from(compressed).map_err(|_| too_large())?;
     let size = u32::try_from(uncompressed).map_err(|_| too_large())?;
 
     let mut header = Vec::with_capacity(31);
@@ -262,18 +409,7 @@ pub fn decompress_entry(
     header.extend(1u16.to_le_bytes()); // 文件名长度
     header.extend(0u16.to_le_bytes()); // 扩展字段长度
     header.push(b'x');
-
-    let mut stream = header.as_slice().chain(data);
-    let file = read_zipfile_from_stream(&mut stream)?
-        .ok_or_else(|| ZipError::InvalidArchive("拼接出的本地头无法识别".into()))?;
-    let mut out = Vec::new();
-    file.take(limit + 1).read_to_end(&mut out)?;
-    if out.len() as u64 > limit {
-        return Err(ZipError::InvalidArchive(
-            format!("解压后超过 {limit} 字节").into(),
-        ));
-    }
-    Ok(out)
+    Ok(header)
 }
 
 fn read_manifest(
@@ -295,14 +431,6 @@ fn read_manifest(
     Ok(bytes)
 }
 
-/// 列覆盖文件时需要的条目元数据。
-struct EntryMeta {
-    name: String,
-    is_dir: bool,
-    is_symlink: bool,
-    size: u64,
-}
-
 fn list_overrides(
     archive: &mut ZipArchive<BufReader<File>>,
     path: &Path,
@@ -316,18 +444,37 @@ fn list_overrides(
             .by_index_raw(index)
             .map_err(|source| corrupt(path, source))?;
         metas.push(EntryMeta {
+            index,
             name: entry_name(&file),
             is_dir: file.is_dir(),
             is_symlink: file.is_symlink(),
             size: file.size(),
+            crc32: file.crc32(),
         });
     }
+    let entries = overrides_from_entries(&metas, layers)?;
 
+    // 真正要解的条目先按解压方式打开一次：压缩方式不支持、加密这类问题在读包时就报，不拖到装到一半。
+    for entry in &entries {
+        archive
+            .by_index(entry.index)
+            .map_err(|source| zip_error(path, &entry.entry_name, source))?;
+    }
+    Ok(entries)
+}
+
+/// 按覆盖层叠出覆盖文件，按条目序号排列：上层盖下层（落点按 [`SafeRelativePath::comparison_key`] 比），同一层里
+/// 撞车报 [`Error::DuplicatePath`]，链接报 [`Error::SymlinkEntry`]，落点过不了路径校验报 [`Error::UnsafePath`]。
+/// 本地读包与远端只读目录都走这里，两边叠出同样的结果。
+pub fn overrides_from_entries(
+    entries: &[EntryMeta],
+    layers: &[String],
+) -> Result<Vec<OverrideEntry>> {
     // 落点比较键 -> 条目。上层覆盖下层，同一层里撞车说明包本身有问题。
     let mut merged: HashMap<String, OverrideEntry> = HashMap::new();
     for layer in layers {
         let mut in_layer: HashSet<String> = HashSet::new();
-        for (index, meta) in metas.iter().enumerate() {
+        for meta in entries {
             let Some(relative) = meta.name.strip_prefix(layer.as_str()) else {
                 continue;
             };
@@ -353,24 +500,18 @@ fn list_overrides(
             merged.insert(
                 key,
                 OverrideEntry {
-                    index,
+                    index: meta.index,
                     entry_name: meta.name.clone(),
                     path: safe,
                     size: meta.size,
+                    crc32: meta.crc32,
                 },
             );
         }
     }
-    let mut entries: Vec<OverrideEntry> = merged.into_values().collect();
-    entries.sort_by_key(|e| e.index);
-
-    // 真正要解的条目先按解压方式打开一次：压缩方式不支持、加密这类问题在读包时就报，不拖到装到一半。
-    for entry in &entries {
-        archive
-            .by_index(entry.index)
-            .map_err(|source| zip_error(path, &entry.entry_name, source))?;
-    }
-    Ok(entries)
+    let mut overrides: Vec<OverrideEntry> = merged.into_values().collect();
+    overrides.sort_by_key(|e| e.index);
+    Ok(overrides)
 }
 
 #[cfg(test)]
@@ -422,6 +563,137 @@ mod tests {
         assert!(matches!(
             decompress_entry(93, 0, crc, data, 10_000, 10_000),
             Err(ZipError::CompressionMethodNotSupported(93))
+        ));
+    }
+
+    /// 一个条目压缩后的数据与解压后的字节数，取自中央目录。
+    fn raw_entry(body: &[u8], method: zip::CompressionMethod) -> (Vec<u8>, u64) {
+        let mut writer = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default().compression_method(method);
+        writer.start_file("a", options).unwrap();
+        io::Write::write_all(&mut writer, body).unwrap();
+        let bytes = writer.finish().unwrap().into_inner();
+        let mut archive = ZipArchive::new(io::Cursor::new(&bytes)).unwrap();
+        let file = archive.by_index_raw(0).unwrap();
+        let start = usize::try_from(file.data_start().unwrap()).unwrap();
+        let len = usize::try_from(file.compressed_size()).unwrap();
+        (bytes[start..start + len].to_vec(), file.size())
+    }
+
+    /// 只给条目数据的开头也解得出前几个字节；条目比要的短就给整个条目；给的数据不够时报错，不拿半截充数。
+    #[test]
+    fn entry_heads_decompress_from_a_data_prefix() {
+        const STORED: u16 = 0;
+        const DEFLATED: u16 = 8;
+        const ENCRYPTED: u16 = 1;
+        // 前 8 字节是 zip 头，后面 64 KiB 压不太动的字母，压缩后仍远比给的开头长。
+        let mut body = b"PK\x03\x04head".to_vec();
+        let mut state = 0x2545_f491_u32;
+        body.extend((0..64 * 1024).map(|_| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            b'a' + (state >> 16) as u8 % 26
+        }));
+        let (data, size) = raw_entry(&body, zip::CompressionMethod::Deflated);
+        assert!(data.len() > 16 * 1024, "压缩后 {} 字节", data.len());
+
+        assert_eq!(
+            decompress_entry_head(DEFLATED, 0, &data[..1024], size, 8).unwrap(),
+            b"PK\x03\x04head"
+        );
+        assert_eq!(
+            decompress_entry_head(DEFLATED, 0, &data, size, 1 << 20).unwrap(),
+            body,
+            "要的比条目长：给整个条目"
+        );
+        assert!(matches!(
+            decompress_entry_head(DEFLATED, 0, &[], size, 8),
+            Err(ZipError::InvalidArchive(_))
+        ));
+
+        let (stored, stored_size) = raw_entry(b"MZ\x90\x00rest", zip::CompressionMethod::Stored);
+        assert_eq!(
+            decompress_entry_head(STORED, 0, &stored[..4], stored_size, 4).unwrap(),
+            b"MZ\x90\x00"
+        );
+        assert_eq!(
+            decompress_entry_head(STORED, 0, &stored, stored_size, 64).unwrap(),
+            b"MZ\x90\x00rest"
+        );
+        assert!(matches!(
+            decompress_entry_head(STORED, 0, &stored[..2], stored_size, 4),
+            Err(ZipError::InvalidArchive(_))
+        ));
+        assert!(matches!(
+            decompress_entry_head(STORED, ENCRYPTED, &stored, stored_size, 4),
+            Err(ZipError::UnsupportedArchive(_))
+        ));
+        assert!(matches!(
+            decompress_entry_head(93, 0, &data, size, 8),
+            Err(ZipError::CompressionMethodNotSupported(93))
+        ));
+    }
+
+    fn meta(index: usize, name: &str, size: u64) -> EntryMeta {
+        EntryMeta {
+            index,
+            name: name.to_owned(),
+            is_dir: name.ends_with('/'),
+            is_symlink: false,
+            size,
+            crc32: 0x1000 + index as u32,
+        }
+    }
+
+    /// 序号与 CRC32 取自条目元数据本身（远端目录的序号不靠位置推）；上层盖下层，结果按序号排。
+    #[test]
+    fn overrides_are_layered_from_entry_metadata() {
+        let layers = ["overrides/".to_owned(), "client-overrides/".to_owned()];
+        let entries = [
+            meta(7, "client-overrides/config/A.json", 3),
+            meta(2, "overrides/", 0),
+            meta(3, "overrides/config/a.json", 5),
+            meta(4, "overrides/options.txt", 9),
+            meta(5, "modlist.html", 1),
+        ];
+        let layered = overrides_from_entries(&entries, &layers).unwrap();
+        let landed: Vec<_> = layered
+            .iter()
+            .map(|e| {
+                (
+                    e.index,
+                    e.entry_name.as_str(),
+                    e.path.as_str(),
+                    e.size,
+                    e.crc32,
+                )
+            })
+            .collect();
+        assert_eq!(
+            landed,
+            vec![
+                (4, "overrides/options.txt", "options.txt", 9, 0x1004),
+                (
+                    7,
+                    "client-overrides/config/A.json",
+                    "config/A.json",
+                    3,
+                    0x1007
+                ),
+            ]
+        );
+
+        let mut linked = meta(9, "overrides/mods/link.jar", 0);
+        linked.is_symlink = true;
+        assert!(matches!(
+            overrides_from_entries(&[linked], &layers),
+            Err(Error::SymlinkEntry { path }) if path == "overrides/mods/link.jar"
+        ));
+        assert!(matches!(
+            overrides_from_entries(
+                &[meta(0, "overrides/A.txt", 1), meta(1, "overrides/a.txt", 1)],
+                &layers
+            ),
+            Err(Error::DuplicatePath { path }) if path == "overrides/a.txt"
         ));
     }
 

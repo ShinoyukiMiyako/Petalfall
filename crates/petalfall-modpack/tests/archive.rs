@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use petalfall_modpack::{
-    Error, PackFormat, PathValidationError, RemoteFiles, extract_overrides, read_pack,
+    Error, OverrideEntry, PackFormat, PathValidationError, RemoteFiles, extract_entries_to,
+    extract_overrides, read_pack,
 };
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -335,6 +336,56 @@ fn extraction_stops_when_cancelled_and_detects_a_swapped_pack() {
         extract_overrides(&path, &archive.overrides, &dest, &never),
         Err(Error::Corrupt { .. })
     ));
+}
+
+/// 覆盖文件带着中央目录里的 CRC32。解到调用方给的扁平位置，不按实例目录的树铺；目标已在时不截断它，报错。
+#[test]
+fn entries_extract_to_given_targets_and_never_overwrite() {
+    let tmp = tempfile::tempdir().unwrap();
+    let body = sample_bytes(256 * 1024, 3);
+    let path = pack(
+        tmp.path(),
+        "pack.mrpack",
+        &[
+            Entry::File("modrinth.index.json", MRPACK_INDEX),
+            Entry::File("overrides/config/check.txt", b"123456789"),
+            Entry::Compressed(
+                "overrides/mods/bundled.jar",
+                &body,
+                CompressionMethod::Deflated,
+            ),
+        ],
+    );
+    let archive = read_pack(&path).unwrap();
+    let check = archive
+        .overrides
+        .iter()
+        .find(|e| e.path.as_str() == "config/check.txt")
+        .unwrap();
+    assert_eq!(check.crc32, 0xCBF4_3926, "标准校验串 123456789 的 CRC32");
+
+    let files = tmp.path().join("staging").join("files");
+    let targets: Vec<(OverrideEntry, PathBuf)> = archive
+        .overrides
+        .iter()
+        .enumerate()
+        .map(|(n, entry)| (entry.clone(), files.join(format!("{n}.bin"))))
+        .collect();
+    assert_eq!(extract_entries_to(&path, &targets, &never).unwrap(), 2);
+    let contents: Vec<Vec<u8>> = targets
+        .iter()
+        .map(|(_, target)| fs::read(target).unwrap())
+        .collect();
+    assert_eq!(contents, vec![b"123456789".to_vec(), body]);
+    assert!(!files.join("config").exists(), "不镜像实例目录的树");
+
+    fs::write(&targets[1].1, b"left here").unwrap();
+    let err = extract_entries_to(&path, &targets[1..], &never).unwrap_err();
+    assert!(
+        matches!(&err, Error::Io { path, source } if path == &targets[1].1 && source.kind() == std::io::ErrorKind::AlreadyExists),
+        "{err:?}"
+    );
+    assert_eq!(fs::read(&targets[1].1).unwrap(), b"left here");
 }
 
 /// 取消宽限期满时任务的 future 被丢弃，解压线程却还在跑；一个大文件解到底才停的话，它会一直往调用方

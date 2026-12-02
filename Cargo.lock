@@ -3114,6 +3114,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "crc32fast",
  "fastrand",
  "flate2",
  "fs2",
@@ -3135,6 +3136,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1",
+ "sha2 0.11.1",
  "sys-locale",
  "sysinfo",
  "tempfile",
