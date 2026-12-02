@@ -1,0 +1,13 @@
+{
+  "manifest_version": 1,
+  "id": "org.example.probe.busy-loop",
+  "name": "死循环探针",
+  "description": "渲染面板时进入死循环。",
+  "version": "1.0.0",
+  "api": 1,
+  "main": "main.js",
+  "license": "MIT",
+  "contributes": {
+    "instance_panels": [{ "id": "spin", "title": "死循环", "estimated_rows": 1 }]
+  }
+}

@@ -1,0 +1,143 @@
+name: 插件运行时
+
+# 内置 JS 运行时模块的可复现构建、插件 crate 的测试与门槛测量、安装包体积增量估计。
+# 插件运行时还没接进外壳与安装包，这条工作流与发布流水线互不相干：只读权限，不挂环境，不引用任何机密。
+# 不加 pull_request 触发：PR 上只跑 CLA 检查。
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "plugin-runtime/**"
+      - "crates/petalfall-plugin/**"
+      - ".github/workflows/plugin-runtime.yml"
+
+permissions:
+  contents: read
+
+# 门槛与体积只看同一分支上最新的提交，新的推送取消旧的运行。
+concurrency:
+  group: plugin-runtime-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # 检出到两个不同的目录各构建一遍再逐字节比对：既查两次构建之间没有时间戳、随机数这类差异，
+  # 也查产物不随源码所在的绝对路径变。打印的 sha256 用来与 Windows 上 Git Bash 构建出的比对。
+  module:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: first
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: second
+          persist-credentials: false
+
+      - name: 第一遍构建
+        working-directory: first
+        run: bash plugin-runtime/build.sh
+
+      # 下载缓存原样带过去，省掉第二次下载；缓存里的文件构建脚本照样核对 sha256。
+      - name: 第二遍构建
+        run: |
+          cp -a first/plugin-runtime/.cache second/plugin-runtime/.cache
+          cd second
+          bash plugin-runtime/build.sh
+
+      - name: 逐字节比对两遍的产物
+        run: |
+          first=first/plugin-runtime/out/petalfall-js.wasm
+          second=second/plugin-runtime/out/petalfall-js.wasm
+          if ! cmp -- "$first" "$second"; then
+            echo "::error::两遍构建的 petalfall-js.wasm 不相同"
+            exit 1
+          fi
+          size="$(wc -c < "$first")"
+          digest="$(cat "$first.sha256")"
+          echo "petalfall-js.wasm：$size 字节；$digest"
+          echo "petalfall-js.wasm：$size 字节；\`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: petalfall-js-wasm
+          path: |
+            first/plugin-runtime/out/petalfall-js.wasm
+            first/plugin-runtime/out/petalfall-js.wasm.sha256
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+  # 门槛测试带 #[ignore]，单独用 release 构建、单线程跑；测得的数字写在标准错误里，运行记录里直接可见。
+  test:
+    needs: module
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 取它装的钉住版本的 rustc；它另装的 Windows 交叉编译工具这个作业用不到。
+      - uses: ./.github/actions/xwin-toolchain
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: petalfall-js-wasm
+          path: plugin-runtime/out
+
+      - name: 测试
+        run: cargo test --locked -p petalfall-plugin
+
+      - name: 门槛测量
+        run: cargo test --release --locked -p petalfall-plugin --test gates -- --ignored --test-threads=1
+
+  # 安装包用 LZMA 压缩，这里用 xz -9e 近似：增量估计 = 体积探针 − 体积下界 + 运行时模块，都取压缩后的字节数。
+  size:
+    needs: module
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/xwin-toolchain
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: petalfall-js-wasm
+          path: plugin-runtime/out
+
+      - name: 交叉编译体积探针与下界
+        run: cargo xwin build --release --locked --target x86_64-pc-windows-msvc -p petalfall-plugin --example size_probe --example size_floor
+
+      - name: 估算安装包体积增量
+        run: |
+          examples=target/x86_64-pc-windows-msvc/release/examples
+          packed() { xz -9e -c -- "$1" | wc -c; }
+          probe="$(packed "$examples/size_probe.exe")"
+          floor="$(packed "$examples/size_floor.exe")"
+          module="$(packed plugin-runtime/out/petalfall-js.wasm)"
+          delta=$((probe - floor + module))
+          limit=4194304
+          {
+            echo "| 项 | xz -9e 后的字节数 |"
+            echo "| --- | ---: |"
+            echo "| size_probe.exe | $probe |"
+            echo "| size_floor.exe | $floor |"
+            echo "| petalfall-js.wasm | $module |"
+            echo "| 增量估计 | $delta |"
+            echo "| 上限 | $limit |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "size_probe.exe $probe，size_floor.exe $floor，petalfall-js.wasm $module；增量估计 $delta 字节，上限 $limit 字节"
+          if [ "$delta" -gt "$limit" ]; then
+            echo "::error::安装包体积增量估计 $delta 字节，超过上限 $limit 字节"
+            exit 1
+          fi
