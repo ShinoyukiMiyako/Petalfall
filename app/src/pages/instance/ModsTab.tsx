@@ -435,9 +435,10 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
     setRelationsOpen(true);
   };
 
-  /** 依赖检查卡上的「启用」：把停用的提供方启用，与批量启用同一条命令。 */
-  const enableProviders = (missing: MissingView) => {
-    const targets = missing.disabledProviders.map((r) => ({ listed: r.fileName, onDisk: diskName(r) }));
+  /** 依赖检查卡上的「启用」：只启用挑出的那一份停用的提供方（见 depsView），与批量启用同一条命令。 */
+  const enableProvider = (missing: MissingView) => {
+    if (missing.enable === null) throw new Error(`缺少的 ${missing.id} 没有停用的提供方可启用`);
+    const targets = [{ listed: missing.enable.fileName, onDisk: diskName(missing.enable) }];
     const base = modsData;
     setDepsBusy({ kind: "enable", id: missing.id });
     void run(async () => {
@@ -781,7 +782,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
             error={depsError}
             lock={lock}
             busy={depsBusy}
-            onEnable={enableProviders}
+            onEnable={enableProvider}
             onSearch={(modId) => go({ page: "discover", kind: "mod", forInstance: id, query: modId })}
             onRepair={repairDeps}
             onRemoveOrphans={removeOrphans}

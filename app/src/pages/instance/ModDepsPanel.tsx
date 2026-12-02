@@ -77,11 +77,11 @@ export function ModDepsPanel({ view, error, lock, busy, onEnable, onSearch, onRe
                         )
                       : DEPS_COPY.missingRow(m.id, m.requiredBy)}
                   </span>
-                  {m.disabledProviders.length > 0 ? (
+                  {m.enable !== null ? (
                     <Button
                       size="sm"
                       className={styles.itemAction}
-                      aria-label={DEPS_COPY.enableLabel(m.disabledProviders.map((r) => r.name))}
+                      aria-label={DEPS_COPY.enableLabel(m.enable.name)}
                       disabledReason={lock}
                       loading={busy !== null && busy.kind === "enable" && busy.id === m.id}
                       onClick={() => onEnable(m)}

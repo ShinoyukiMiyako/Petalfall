@@ -11,6 +11,8 @@ export interface MissingView {
   requiredBy: string[];
   /** 能提供它、但已停用的文件（列表里的行，启用时按行取盘上的文件名）。 */
   disabledProviders: ModRow[];
+  /** 「启用」要启用的那一份，见 providerToEnable；没有停用的提供方时为 null。 */
+  enable: ModRow | null;
 }
 
 export interface VersionView {
@@ -62,6 +64,25 @@ function rowsOf(index: ReadonlyMap<string, ModRow>, fileNames: readonly string[]
   });
 }
 
+function compareRowVersion(a: ModRow, b: ModRow): number {
+  const va = a.version === null ? "" : a.version;
+  const vb = b.version === null ? "" : b.version;
+  return va.localeCompare(vb, undefined, { numeric: true }) || a.addedAt - b.addedAt;
+}
+
+/**
+ * 停用的提供方里只挑一份来启用：体检把能提供这个 id 的停用文件全列出来，同一个 Mod 的几份停用副本一起启用就成了重复 Mod。
+ * 顶层 mod id 就是这个 id 的文件优先，靠内嵌或 provides 提供它的外层 Mod 次之；同一档里取版本较新的一份，版本相同取加进来较晚的
+ * （与崩溃页处理重复 Mod 时留下哪一份同一个比法）。
+ */
+function providerToEnable(id: string, providers: readonly ModRow[]): ModRow | null {
+  if (providers.length === 0) return null;
+  const key = id.toLowerCase();
+  const direct = providers.filter((r) => r.modId !== null && r.modId.toLowerCase() === key);
+  const pool = direct.length > 0 ? direct : providers;
+  return pool.reduce((a, b) => (compareRowVersion(b, a) > 0 ? b : a));
+}
+
 export function depsView(report: ModDependencyReport, rows: readonly ModRow[]): DepsView {
   const index = rowIndex(rows);
   const missing: MissingView[] = [];
@@ -69,13 +90,16 @@ export function depsView(report: ModDependencyReport, rows: readonly ModRow[]): 
   const duplicates: DuplicateView[] = [];
   for (const issue of report.issues) {
     switch (issue.kind) {
-      case "missing":
+      case "missing": {
+        const disabledProviders = rowsOf(index, issue.disabled_providers);
         missing.push({
           id: issue.id,
           requiredBy: issue.required_by.map((f) => nameOf(index, f)),
-          disabledProviders: rowsOf(index, issue.disabled_providers),
+          disabledProviders,
+          enable: providerToEnable(issue.id, disabledProviders),
         });
         break;
+      }
       case "version_unsatisfied":
         versions.push({
           id: issue.id,

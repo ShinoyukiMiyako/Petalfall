@@ -489,7 +489,7 @@ export const DEPS_COPY = {
   missingRow: (id: string, requiredBy: readonly string[]) => `${requiredBy.join("、")} 需要 ${id}，当前未安装`,
   disabledRow: (id: string, requiredBy: readonly string[], files: readonly string[]) => `${requiredBy.join("、")} 需要 ${id}，${files.join("、")} 已停用`,
   enable: "启用",
-  enableLabel: (files: readonly string[]) => `启用 ${files.join("、")}`,
+  enableLabel: (name: string) => `启用 ${name}`,
   search: (id: string) => `搜索 ${id}`,
   repair: "安装缺少的前置",
   repairTitle: "安装缺少的前置？",

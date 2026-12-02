@@ -2310,6 +2310,20 @@ describe("依赖检查", () => {
     expect(callsOf(ipc, "set_mods_enabled")).toEqual([{ versionId: ID, fileNames: ["cloth.jar.disabled"], enabled: true }]);
   });
 
+  it("同一个前置停用了两份：「启用」只启用版本较新的一份，两份一起启用就成了重复 Mod", async () => {
+    const copy = (fileName: string, version: string) => {
+      const dto = modDto(fileName, "Cloth Config");
+      if (dto.metadata === null) throw new Error("modDto 总带元数据");
+      return { ...dto, metadata: { ...dto.metadata, version } };
+    };
+    mods = [...mods, copy("cloth-11.1.jar.disabled", "11.1.0"), copy("cloth-15.0.jar.disabled", "15.0.130")];
+    depIssues = [{ kind: "missing", id: "cloth_config", required_by: ["iris.jar"], disabled_providers: ["cloth-11.1.jar.disabled", "cloth-15.0.jar.disabled"] }];
+    await open();
+    click(button("启用 Cloth Config", panel()));
+    await flush();
+    expect(callsOf(ipc, "set_mods_enabled")).toEqual([{ versionId: ID, fileNames: ["cloth-15.0.jar.disabled"], enabled: true }]);
+  });
+
   it("版本不符与重复各成一组：点名要求方、约束与已安装的版本，重复列出文件名；没有缺前置时不给安装", async () => {
     depIssues = [
       { kind: "version_unsatisfied", id: "fabric_api", version: ">=0.100.0", found: "0.92.0", provider: "fabric-api.jar", required_by: "sodium.jar" },

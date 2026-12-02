@@ -80,12 +80,40 @@ describe("depsView", () => {
       ROWS,
     );
     expect(view.missing).toEqual([
-      { id: "sodium", requiredBy: ["Iris"], disabledProviders: [ROWS[1]] },
+      { id: "sodium", requiredBy: ["Iris"], disabledProviders: [ROWS[1]], enable: ROWS[1] },
       // 两次读取之间被挪走的要求方对不上列表行：显示名退回文件名去掉扩展名
-      { id: "trinkets", requiredBy: ["Iris", "gone"], disabledProviders: [] },
+      { id: "trinkets", requiredBy: ["Iris", "gone"], disabledProviders: [], enable: null },
     ]);
     expect(view.repairable).toBe(true);
     expect(hasDepsFindings(view)).toBe(true);
+  });
+
+  it("几份停用的文件都能提供缺的 id：「启用」只挑一份，顶层就是这个 id 的优先，同档取版本较新的", () => {
+    const rows = [
+      row("iris.jar", "Iris"),
+      row("sodium-0.5.3.jar.disabled", "Sodium", { modId: "sodium", version: "0.5.3", addedAt: 2 }),
+      row("sodium-0.5.10.jar.disabled", "Sodium", { modId: "sodium", version: "0.5.10", addedAt: 1 }),
+      row("create.jar.disabled", "Create", { modId: "create", version: "6.0.4" }),
+      row("flywheel.jar.disabled", "Flywheel", { modId: "Flywheel", version: "1.0.0" }),
+    ];
+    const view = depsView(
+      report({
+        issues: [
+          { kind: "missing", id: "flywheel", required_by: ["iris.jar"], disabled_providers: ["create.jar.disabled", "flywheel.jar.disabled"] },
+          { kind: "missing", id: "sodium", required_by: ["iris.jar"], disabled_providers: ["sodium-0.5.3.jar.disabled", "sodium-0.5.10.jar.disabled"] },
+        ],
+      }),
+      rows,
+    );
+    // 两份 Sodium 一起启用就成了重复 Mod；内嵌 Flywheel 的 Create 不跟单独的 Flywheel 抢
+    expect(view.missing.map((m) => [m.id, m.disabledProviders.length, m.enable])).toEqual([
+      ["flywheel", 2, rows[4]],
+      ["sodium", 2, rows[2]],
+    ]);
+
+    // 只有外层 Mod 内嵌提供时启用它
+    const nested = depsView(report({ issues: [{ kind: "missing", id: "flywheel", required_by: ["iris.jar"], disabled_providers: ["create.jar.disabled"] }] }), rows);
+    expect(nested.missing[0].enable).toBe(rows[3]);
   });
 
   it("缺的前置都只是停用了：没有可安装的，不给补装", () => {
