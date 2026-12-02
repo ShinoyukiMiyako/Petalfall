@@ -172,7 +172,10 @@ pub mod code {
     /// 下载并验过签的更新包认得的数据格式比正在运行的这一版旧（不带格式号的旧包按 0 算），装上读不了现有数据，
     /// 已丢弃。detail：`{ version, channel }`，是被拒的那一版与它所属的通道。
     pub const UPDATE_DATA_TOO_NEW: &str = "update_data_too_new";
-    /// 已有游戏在加载或运行，同一时间只跑一个游戏。detail：`{ version_id, phase: loading | running }`。
+    /// 会话表不收这次启动，或开机接回上次的游戏还没做完。detail：`{ reason, version_id, phase }`，reason 为
+    /// limit（加载与运行中的局数到了上限）/ loading（另一局正在加载）/ reattaching（等开机接回到了时限）；
+    /// version_id 与 phase（loading | running）是挡住它的那一局，reattaching 时两项都为 null。会话 id（task_id）
+    /// 与表里某一局重复时不报这个码，报 invalid_argument，detail 为 `{ field: "taskId" }`。
     pub const BUSY: &str = "busy";
     /// 实例正在安装、补全、改名、删除、启动、运行、改动、备份或恢复存档，或正被别的实例当作基底，暂时不能做
     /// 这件事。detail：`{ id, activity, used_by? }`，used_by 只在 activity 为 inherited 时给出。
