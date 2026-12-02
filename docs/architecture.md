@@ -1309,6 +1309,73 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 - 新增错误码 `pack_file_unavailable`（`CoreError::PackFileUnavailable`，`detail` 为 `{ platform, project_id, file_id, state }`，`state` 取 `malware`、`withdrawn`、`unusable`、`missing`），用于目标或引用文件不可用时阻断更新计划。
 - 前端放开 CurseForge 实例的整合包卡与版本检查，文案集中在 `app/src/copy/pack-source.ts`：`key_missing` 与 `key_rejected` 统一提示未能连接 CurseForge、更新落樱后可能恢复（未内嵌密钥的构建打开 CurseForge 实例正常显示该提示，不报错不崩溃）；`pack_file_unavailable` 说明该版本引用了平台上已经不可用的文件；`platform_malware` 在整合包卡上显示停用说明。
 
+### 整合包启动前自动对齐、平台链接与吊销列表
+
+在整合包就地更新基础上，接入启动前自动检查与对齐、「自动」跟随级别、平台链接订阅与维护者吊销列表。本节涵盖的新文件与可选字段均不增加数据格式号。
+
+**启动入口的「检查中」状态与会话之前的卡**（`app/src/launch/launchView.ts`、`app/src/state/store.ts`、`app/src/state/pack-gate.ts`、`app/src/launch/useLaunch.ts`、`app/src/launch/PackGateDialog.tsx`）：
+
+- 启动视图：`LaunchView` 新增 `{ kind: "checking"; since: number }`，在 `launchView()` 中排在多会话分支（`sessionOf`）之后、`installing` 之前；接进全部按 `kind` 分支的入口与页面组件（`LaunchCapsule`、`InstanceAvatar`、`Sidebar`、`CommandPalette`、`CardStatus`、`RecentStrip`、`Hero`、`OverviewTab`、`CrashTab`、`pages/instance/model.ts`、`pages/instance/index.tsx` 与 `useLaunch.ts`）。`LaunchEntry` 补 `skipCheck()`、`cancelCheck()` 与 `hint: string | null`。
+- 状态编排：`LauncherState` 新增 `packChecks` 与 `packEntryHints`（检查不是游戏会话，不占游戏进程）。`requestLaunch` 在多开准入与账户检查之后、`startLaunch` 之前，对带有平台与工程 id 的整合包实例写入 `packChecks[id]` 并调用 `pack_gate_check(id, "full")`；同一实例已在检查中直接返回（重入保护），取消或跳过检查（`skipPackCheck` 改调 `local_only`）靠递增 token 丢弃过期回音。
+- 预取与联网记忆：首次实例列表读到后与打开实例页时由 `pack_gate_prefetch` 后台预查「自动」实例（只做 latest、不出计划，并顺带补取过期的吊销列表）；外壳 `PackGateCache` 保留 10 分钟（`PREFETCH_FRESH`）预取结果与 20 分钟（`UNREACHABLE_MEMO`）平台连不上记忆；网络由离线恢复在线时调 `pack_gate_forget_unreachable` 清空记忆；平台连不上的通知按平台每次运行只发一次。
+- 门禁判定与预算（`crates/petalfall-core/src/pack_gate.rs`）：首字节预算 3 秒（`GATE_FIRST_BYTE_BUDGET`）、latest 总计 5 秒（`GATE_LATEST_BUDGET`，单次请求不退避重试 `max_attempts: 1`）、有新版本后的计划与来源信号核对总计 15 秒（`GATE_PLAN_BUDGET`，超时按「没能核对」照常启动当前版本）。判定按固定优先顺序执行：吊销命中或已记平台检出恶意 → `Blocked`；下架未确认或超过 7 天确认期（`TAKEDOWN_ACK`）→ `Takedown`；确认期内 → `Proceed(TakedownAcknowledged)` 并在入口下方留一行提示；非「自动」、已暂停或远程开关生效 → `Proceed`（开关生效带 `UpdatesPaused`）；`LocalOnly` 模式到此为止；否则按缓存、记忆期或限时拉取检查新版本、24 小时发布延迟（`DEFER_AFTER_PUBLISH`）、计划与来源信号。放行时在 `subscription.json` 记下 `launched_version_id`。
+- 会话之前的卡与续接：`state/pack-gate.ts` 外部小容器（`askPackGate`）同一时刻只挂一张卡，挂载在 `AppShell.tsx` 的 `CreateInstanceMount` 旁，绘制三种卡：`confirm`（展示确认理由与差异摘要，可选更新并启动、按当前版本启动或取消）、`takedown`（按是否用该版本启动过 `launched_version_id` 区分普通警告与带微软账户安全页链接的安全提示，选「仍然按现有文件启动」调 `pack_gate_acknowledge_takedown` 记 7 天）、`blocked`（**不提供「仍然启动」**；版本吊销且可回滚时允许回到上一版，工程吊销只能转成普通实例）。结论为 `Update` 或玩家确认更新时排更新任务并在 `TaskMeta` 带上 `launchAfter`（保留 `quickPlay` 直达目标），任务落地后以 `local_only` 复核并接着启动；更新任务失败通知提供「重试」「按当前版本启动」「查看详情」。
+
+**「自动」级别、来源信号与转成普通实例**（`crates/petalfall-core/src/pack_signals.rs`、`pack_follow.rs`、`pack_detach.rs`、`pack_sync/store.rs`）：
+
+- 绑定扩展字段：沿用 `Subscription` 既有的 `auto_consent`、`delay_24h` 与 `extra`，为 `AutoConsent` 补 `author_ids: Vec<u32>`（CurseForge 作者 id 升序）并与 `OwnerSnapshot` 桥接，为 `Subscription` 补可选字段 `takedown_ack_until_ms`、`launched_version_id`、`platform_malware_version_id`。
+- 开启「自动」确认页（`app/src/pages/instance/follow/`）：由 `auto_follow_preview` 返回工程事实、归属、版本、按来源类别分开统计的文件数、先问项与规范化 JSON 的 SHA-256 `digest`。确认页由宿主绘制、不可跳过、没有「以后不再询问」，展示风险说明与「新版本发布满 24 小时再自动应用」勾选项；`enable_auto_follow` 重算预览核对 `digest`，不符报 `pack_preview_stale`，通过后落盘确认时刻、归属快照与延迟选项。
+- 来源信号（`pack_signals.rs`）：自动更新核对计划时追加三项判定——新引入依赖工程创建不足 `NEW_PROJECT_DAYS`（30 天）或下载量低于 `SMALL_DOWNLOADS`（1000）出 `ConfirmReason::NewDependency`；Modrinth 新版本 `author_id` 未在更早版本上传者中出现出 `ConfirmReason::NewUploader`；归属（Modrinth 的 `team`/`organization`，CurseForge 的 `author_ids` 集合）与快照不同或老绑定缺快照时，直接将跟随级别降回「提示」并报 `OwnershipChanged`。任一核对请求未完整成功按「没能核对」放行当前版本。
+- 转成普通实例（`pack_detach.rs`）：在实例 `modifying` 锁内先停用账本里的受管 Mod（`set_mods_enabled`），再将 `modpack.json`、`subscription.json` 与账本文件移进 `<实例目录>/.petalfall/detached/<Unix 毫秒>/`（移动中途失败把已移文件移回）；完成后实例不再识别为平台整合包。
+
+**维护者吊销列表与远程总开关**（`crates/petalfall-core/src/revocation.rs`、`app/src-tauri/src/revocation.rs`、`.github/workflows/revocations.yml`）：
+
+- 格式与兼容读法：UTF-8 JSON 文件 `revocations.json`（上限 1 MiB，`REVOCATION_MAX_BYTES`）配同名签名 `revocations.json.sig`（两层 base64 包装的 minisign 签名，上限 4 KiB，`REVOCATION_SIGNATURE_MAX_BYTES`）。顶层需满足 `format == "petalfall-revocations"`、`serial` 为正整数、`issued_at` 与 `entries` 数组（忽略不认识的顶层键，顶层不合规则整份拒收并沿用缓存）。条目支持 `project`、`version`、`file`（`sha1`、`sha512` 至少一栏，任一匹配即命中）与 `switch`（`stop_auto`、`stop_apply`、`stop_source` 须带 `platform`，按语义化版本闭区间 `[from, to]` 生效，省略或解析不了的版本端按不设限）。不认识的 `kind` 整条跳过并记 warn；认识种类里不认识的 `action` 按最严处理（`project`/`version`/`file` 按 `block`，`switch` 按 `stop_apply`）；缺必需字段或畸形哈希跳过并记 warn。匹配先后为工程、版本、文件哈希。
+- 三级远程开关：`stop_auto` 停「自动」级别与开启自动跟随；`stop_apply` 停一切新的计划、更新与续做完成（报 `pack_updates_suspended`），回滚照常可用（目标被吊销时仍拒绝），中断续做只允许「移回」；`stop_source` 按平台停用该来源适配的检查与应用。
+- 公钥、验签与防回放：所有通道共用测试版与正式版的发布公钥（`.github/release-updater.pub`，密钥号 `aeeab33bdc36d624`，`revocation_public_key()` 取 `channel_pubkey(Channel::Stable)`），使用 `minisign_verify::PublicKey::verify` 同时校验正文与全局签名（接受 `Ed` 与 `ED` 算法标记），不复用只验头部的 `verify_head`。签发命令不带 `--app-version`，可信注释按 tab 分隔的 `键:值` 解析（忽略未知键），要求 `file` 键恰好出现一次且等于 `revocations.json`——与自更新清单签名要求恰好一个 `version:` 互相隔离。本机保存见过的最高 `serial` 的原始字节与签名，首次加载重验；新取到的 `serial` 低于缓存则按回放拒收并记日志，等于缓存只刷新拉取时刻。
+- 分发地址与拉取时机：按顺序问三处地址（`REVOCATION_ENDPOINTS`），签名在同名加 `.sig`，任一处取到并验过即止：
+  - `https://petalfall.org/updates/revocations/revocations.json`
+  - `https://petalfall-dl-cn.oss-cn-hangzhou.aliyuncs.com/revocations/revocations.json`
+  - `https://github.com/ShinoyukiMiyako/Petalfall/releases/download/revocations/revocations.json`
+  拉取共用门面 HTTP 客户端并跟随联网代理，不受自更新 `check_updates` 开关控制；缓存超过 24 小时（`REVOCATION_REFRESH_AFTER`）时在启动前检查或预取中限时 3 秒（`REVOCATION_FETCH_BUDGET`）补取，取不到时沿用缓存。「设置 · 关于」通过 `revocation_status` 展示安全列表更新日期。发布流水线 `.github/workflows/revocations.yml` 配合 `.github/scripts/revocations.mjs` 与契约测试 `.github/scripts/revocations.test.mjs`，校验 `serial` 严格递增、签名不含 `--app-version`、仅在 `release-signing` 环境拿私钥且三处地址与客户端逐字一致。
+
+**平台链接订阅、包哈希校验与窗口拖放**（`crates/petalfall-core/src/pack_link.rs`、`crates/petalfall-core/src/modpack.rs`、`app/src-tauri/src/drop.rs`、`app/src/shell/file-drop.ts`）：
+
+- 链接解析与校验：`parse_pack_link` 只认 `https://` 下的 `modrinth.com`、`www.modrinth.com`、`curseforge.com`、`www.curseforge.com` 整合包工程页与版本/文件页路径（非整合包路径报 `not_modpack`）。识别片段 `#petalfall-pack=<32 位十六进制>`（包文件 SHA-512 前 16 字节，`PACK_HASH_PREFIX_BYTES = 16`），格式不对报 `bad_pack_hash`；识别 `#petalfall-key=` 报 `signed_subscription`（提示需要更新的落樱）；其余片段忽略。`resolve_pack_link` 解析工程与版本事实（Modrinth 走 `project` / `project_version`，CurseForge 走 `mod_by_slug(CLASS_MODPACKS, slug)` / `mod_file`），短名解析出的标 `resolved_from_slug`（界面提示「请与服主核对」）。`pack_version_link` 为整合包卡生成版本链接，账本有包 SHA-512 时附带 `#petalfall-pack=` 片段。`install_modpack` 新增可选参数 `expectedPackHash`，下载整包后、写任何实例文件前核对 SHA-512 前缀，不符报 `pack_hash_mismatch` 并删缓存；Modrinth 在预览阶段即先算出 `pack_hash_matches`，不符时直接停下并禁用安装。
+- 订阅入口与窗口拖放：实例库页头新增「订阅整合包」按钮，打开 `SubscribeDialog`；已有同工程实例时提供「让现有实例跟随」与「另建一个」二选一，新装一律先开发现页详情并挂载 `SubscribeFacts` 展示工程 id、创建时刻、下载量、团队/组织与完整网址（工程链接导入后通知引导开启「自动」，版本链接保持「提示」）。路由 `library` 新增 `subscribe?: string`，`discover` 新增 `subscribe` 上下文。窗口拖放 `DropContent` 新增 `PackLink { url }`（非文件、非外置登录链接且去空白后为允许四个主机的 `https://` 链接），拖入提示「松开以订阅整合包」，松开后路由至 `{ page: "library", subscribe: url }`。
+
+**发出后不能改的格式与磁盘布局补充**（接「发出后不能改的格式」与「磁盘布局」，均不加数据格式号）：
+
+- 发出后不能改的格式新增两项：吊销列表格式 `petalfall-revocations`、三个分发地址（`REVOCATION_ENDPOINTS`）、签名规则（不带 `--app-version`、可信注释 `file` 键唯一且等于 `revocations.json`）与验签公钥（复用发布公钥 `aeeab33bdc36d624`）；版本链接片段 `#petalfall-pack=<32 位十六进制>`。
+- 数据目录新增 `<数据目录>/revocations/`：`list.json`（原样字节）、`list.json.sig`（原样签名）、`fetched.json`（`{"fetched_at_ms": <Unix 毫秒>}`），原子写。
+- 游戏目录的实例 `.petalfall/` 新增 `detached/<Unix 毫秒>/`：转成普通实例时移出的 `modpack.json`、`subscription.json` 与账本文件。
+
+**IPC 命令、错误码与禁词守卫**（命令在 `app/src-tauri/src/lib.rs` 分为 `// -- pack_gate --`、`// -- pack_follow --`、`// -- revocation --` 三块，前端封装在 `app/src/ipc/pack-gate.ts`，假后端在 `app/src/ipc/mock/handlers/pack-gate.ts`）：
+
+| 命令 | 分块 | 职责与占用 |
+| --- | --- | --- |
+| `pack_gate_check(id, mode)` | `pack_gate` | 补取过期吊销列表，结合缓存、记忆期与门禁规则返回 `PackGateVerdict` |
+| `pack_gate_prefetch(ids?)` | `pack_gate` | 后台预查「自动」实例（`ids` 为空时查当前游戏目录全部「自动」实例）并顺带补取吊销列表 |
+| `pack_gate_forget_unreachable()` | `pack_gate` | 清空平台连不上记忆期（网络由离线转在线时调用） |
+| `pack_gate_acknowledge_takedown(id)` | `pack_gate` | 记下 7 天下架确认期并返回到期 Unix 毫秒 |
+| `revocation_status()` | `revocation` | 返回当前本机已验签安全列表的 `serial`、`issued_at`、`fetched_at_ms` |
+| `resolve_pack_link(url)` | `pack_follow` | 解析并向平台核对整合包工程/版本链接，返回 `PackLinkPreview` |
+| `pack_version_link(id)` | `pack_follow` | 生成带可选 `#petalfall-pack=` 片段的版本链接 |
+| `auto_follow_preview(id)` | `pack_follow` | 返回开启「自动」确认页所需的工程事实、先问项与摘要 `digest` |
+| `enable_auto_follow(id, digest, delay24h)` | `pack_follow` | 核对 `digest` 与 `stop_auto` 开关后开启「自动」级别并记归属快照 |
+| `set_auto_follow_delay(id, delay24h)` | `pack_follow` | 切换「新版本发布满 24 小时再自动应用」开关 |
+| `detach_modpack(id)` | `pack_follow` | 占实例 `modifying` 锁，停用受管 Mod 并将整合包记录移入 `.petalfall/detached/` |
+
+| 新增错误码 | 触发时机 | `detail` |
+| --- | --- | --- |
+| `pack_link_invalid` | 整合包链接不合法、非整合包路径或进阶档链接 | `{ url, reason }`（`not_url` / `not_https` / `unknown_host` / `not_modpack` / `unrecognized` / `bad_pack_hash` / `signed_subscription`） |
+| `pack_hash_mismatch` | 导入时下载的整包 SHA-512 前缀与链接片段不符 | `{ expected, actual }` |
+| `pack_updates_suspended` | 远程开关暂停自动更新、更新应用或对应来源平台 | `{ scope, platform }`（`scope` 为 `auto` / `apply` / `source`） |
+| `pack_preview_stale` | 开启「自动」时确认的预览与当前远端状态不同 | `{ id }` |
+| `pack_revoked` | 更新或回滚目标命中维护者吊销列表 | `{ id, scope }`（`project` / `version` / `file`） |
+
+文案守卫（`app/src/copy/copy-lint.test.ts`）同时限定 `AUTO_FOLLOW_COPY`、`PACK_LINK_COPY` 与 `PACK_GATE_COPY.confirm*` 中不得出现「已过审」「已验证」「安全」（下架安全提示与吊销拦截卡涉及账户安全，不在此列）。
+
 ### 崩溃诊断与启动提醒
 
 诊断不只看会话日志，还扫这一局留下的两份文件（`crashdiag.rs`）：工作目录下 pid 对得上、修改时间不早于会话开始的 `hs_err_pid<pid>.log`，以及 `crash-reports/` 下会话开始后最新的一份崩溃报告。Forge 崩溃报告的 Suspected Mods 段并入可疑 Mod，对到 mods 目录里的文件。文件损坏线索（`corrupted_jar`）的命中行里写着路径时同样：路径落在 mods 目录下、且文件名紧跟在路径分隔符之后对得上已装文件的（不分大小写，停用态的文件也认；子串匹配会把 `pfbad-1.0.0.jar` 认成 `bad-1.0.0.jar`，所以文件名要紧跟分隔符；盘上没有的不猜），该文件也并入可疑 Mod 并排在最前，已被点名并对上同一个文件时不重复；点名为空时也去 mods 目录认，损坏的 jar 读不出 mod id，日志本身点不了它的名。这样的 jar 没有元数据时 `mod_id` 用去掉 `.jar` 后缀的文件名。`last_crash` 的报告带 `exit_code_note`（退出码对照：`0xC0000005`、`0xC0000409` 与 1，表外的码为 null）与 `scanned_files`（参与扫描的文件），线索带来源。规则一条都没命中时按顺序兜底：先看 JVM 致命错误头（`#  EXCEPTION_ACCESS_VIOLATION (0xc0000005) at …`，`jvm_exception_clue`）。JVM 自己接住原生异常时写完 hs_err 就以退出码 1 结束，退出码看不出它死在原生代码里，异常码只留在错误头里，所以给出类别 `native_crash` 的线索，`detail` 是十六进制异常码并指到那一行；没有错误头再看退出码，是访问冲突或紧急中止时给出同一类别的线索；退出码 1 太笼统，只给说明不给线索。规则表的写法：每条规则取第一条命中、且没被更高优先级规则占用的行，并占下它命中的全部行，免得 Fabric 一次版本不符报错的好几行再被算成一条「缺少前置」；新增类别 `jvm_args_invalid`（Java 不接受自定义的 JVM 参数，虚拟机没能起来；一个开关没写 `-` 时 Java 把它当成主类，报的是找不到主类，主类名不带点的才算，真缺主类是文件问题）；新增类别 `loopback_unavailable`（Java 建不起本机回环连接，用到网络选择器的 Mod 起不来）：Windows 上 NIO 的 Selector 靠 TEMP 下的 AF_UNIX 套接字建回环管道，TEMP 缺失、不可写或路径过长时绑定失败，JDK 退回 TCP，不会走到这条报错；产生它的是绑定成功、连接失败（`Invalid argument: connect`），来自带文件系统写虚拟化的打包应用把写进 AppData 的套接字文件重定向了，它的子进程都一样。所以建议指向启动方式（从开始菜单直接打开，或把 TEMP 改到 AppData 之外），不让玩家去查 TEMP 存不存在。Fabric Loader 给玩家看的说明按系统语言翻译，规则认不出，所以也认它同一次失败写的不翻译的原因行（`HARD_DEP_INCOMPATIBLE_PRESELECTED sodium 0.8.13 {depends minecraft @ …}`）：依赖方是游戏或加载器的归版本不符，是 Java 的归 Java 版本不匹配，Mod 之间版本不对的归 `dependency_version_mismatch`，没装的归缺少前置；另认 Fabric 现行的措辞（`Incompatible mods found!`、`Some of your mods are incompatible`，说不清是哪一类不兼容时它们是唯一的线索）、中文系统上的详情行（`模组 'X' (id) 需要 …`）与入口崩溃时的 `provided by 'id'`，后者用来点名 Mod。Fabric Loader 的 `HARD_DEP_NO_CANDIDATE` 在没装和版本不对时写法相同，要看同一次失败的 `Fix:` 行：`add` 是没装，`replace` 且被原因行点名的才是版本不对，这两行都不翻译。`Incompatible mod set`、`Missing or unsupported mandatory dependencies` 和加载不了的连带行，在已有版本线索时让位，不再算一条缺少前置。Quilt Loader 把加载器版本不够也写成 `requires version … of quilt_loader, which is missing`，归为版本不符，不当成缺少前置。Forge 的依赖报错里 `Mod ID: 'fml'` 与 `forge`、`neoforge`、`minecraft` 一样是平台自己，要求没满足归版本不符（加载器版本不够，到发现页搜不到，不是缺前置；没登记成 Mod 时实际版本写 `[MISSING]`，同样如此）；要求方（`Requested by`）是平台 id 时线索不点名它，点名了界面就会让玩家去找 Minecraft 这个 Mod 的新版本，往下取得到 Mod 就取，取不到 `detail` 为空。缺少前置的 `which is missing` 只认 `requires`：Fabric Loader 解析成功之后打的 `recommends` 警告（`Warnings were found!`）游戏照常启动，没装的推荐项不算缺少前置，提取 `detail` 时跳过它，也不会被当成日志指向的 Mod，别的原因崩溃时同样不会因此多出一条缺少前置。Fabric 的 `Mod 'X' (id)` 与中文系统上的 `模组 'X' (id)` 里显示名可能带撇号（`Xaero's Minimap`），点名用懒惰匹配，一行里的依赖方和前置都取得到，不因前置的显示名带撇号让线索消失。崩溃判定（`detect_crash`）里，退出码 1 且输出里有 `Someone is closing me!` 的算玩家关窗，不算崩溃：1.5.2 这一代的窗口关闭回调打这一行再 `System.exit(1)`；日志里另有明确的崩溃标记（崩溃画面关闭时也打这一行）或退出码不是 1 时不开脱。`CrashReport.max_memory_mb` 是这一局实际生效的最大堆，不再是内存设置：自定义 JVM 参数排在启动器的内存参数之后，同一参数 JVM 取最后一次，所以取自定义参数里最后一个写法合法的 `-Xmx`，没写才用内存设置（`effective_max_heap_mb`），启动日志里的「最大内存」同口径，诊断解释内存耗尽时说的是这一局真正用上的数。`last-crash.json` 的格式版本是 2，旧的 1 版照常读。
