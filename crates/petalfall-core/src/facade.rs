@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use petalfall_auth::MsaEndpoints;
@@ -134,6 +135,8 @@ pub struct Petalfall {
     msa_fallback_client_id: Option<String>,
     /// 长任务快照上挂的取消令牌；常驻门面上恒为 `None`。
     cancel: Option<CancellationToken>,
+    /// 整合包更新或回滚任务跨过「写下应用日志」后的单调标记；常驻门面上恒为 `None`。
+    apply_committed: Option<Arc<AtomicBool>>,
     /// 应用版本，写数据格式记号时记成「是哪个版本写的」。只有桌面应用经 [`Petalfall::with_app_version`]
     /// 给得出；命令行与测试的门面为 `None`，写出的记号不带这一项。
     pub(crate) app_version: Option<String>,
@@ -253,6 +256,7 @@ impl Petalfall {
             msa_endpoints: MsaEndpoints::default(),
             msa_fallback_client_id: crate::auth::fallback_msa_client_id(),
             cancel: None,
+            apply_committed: None,
             app_version: None,
             mod_versions: Default::default(),
             source_speed: Arc::new(SourceSpeedCache::new(VERSION_MANIFEST_V2)),
@@ -342,6 +346,21 @@ impl Petalfall {
     pub fn with_cancel(mut self, token: CancellationToken) -> Self {
         self.cancel = Some(token);
         self
+    }
+
+    /// 给整合包更新或回到上一版的快照挂上「应用日志已写下」单调标记。
+    ///
+    /// 日志写下即置为真，即使随后收尾删掉了日志文件也保持为真；命令层据此保证收尾阶段收到取消不会再
+    /// 丢弃任务或把收尾错误改报为 `cancelled`。
+    pub fn with_apply_committed(mut self, committed: Arc<AtomicBool>) -> Self {
+        self.apply_committed = Some(committed);
+        self
+    }
+
+    pub(crate) fn mark_apply_committed(&self) {
+        if let Some(committed) = &self.apply_committed {
+            committed.store(true, Ordering::Release);
+        }
     }
 
     /// 挂着的取消令牌是否已触发；常驻门面上恒为 `false`。供不经下载池、却必须在某一点前响应取消的
@@ -740,6 +759,7 @@ impl Petalfall {
             msa_endpoints: MsaEndpoints::default(),
             msa_fallback_client_id: None,
             cancel: None,
+            apply_committed: None,
             app_version: None,
             mod_versions: Default::default(),
             // 默认测速指向一个不会应答的本机地址且 1 毫秒即超时：走到生成下载计划的既有测试不连真实网络，

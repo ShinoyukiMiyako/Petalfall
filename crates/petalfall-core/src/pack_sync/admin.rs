@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use petalfall_modpack::SafeRelativePath;
 use petalfall_modplatform::Platform;
 
-use super::apply::run_journal;
+use super::apply::run_journal_with;
 use super::backups::{
     backup_usage, clear_backups, rollback_journal, rollback_target, rotate_backups, target_visible,
 };
@@ -226,7 +226,10 @@ impl Petalfall {
         if self.is_cancelled() {
             return Err(petalfall_modpack::Error::Cancelled.into());
         }
-        let outcome = run_journal(&dir, id, journal, backups).await?;
+        let outcome = run_journal_with(&dir, id, journal, backups, || {
+            self.mark_apply_committed();
+        })
+        .await?;
         pause_after_rollback(&dir, now).await?;
         rotate_backups(&dir, now).await?;
         phases.check()?;
@@ -1268,11 +1271,15 @@ mod tests {
             ]
         );
         let (tx, mut rx) = mpsc::unbounded_channel();
+        let committed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let outcome = fx
             .petalfall
+            .clone()
+            .with_apply_committed(std::sync::Arc::clone(&committed))
             .rollback_modpack(INSTANCE, PACK_BACKUP, false, "task-rollback", Some(&tx))
             .await
             .unwrap();
+        assert!(committed.load(std::sync::atomic::Ordering::Acquire));
 
         assert_eq!(outcome.version.version_id, "Ver1");
         assert_before_update(&fx.dir).await;

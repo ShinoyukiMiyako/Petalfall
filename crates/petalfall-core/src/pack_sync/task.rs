@@ -199,7 +199,10 @@ impl Petalfall {
         // 报乱了步骤与取消一样，都在写下应用日志之前停：日志一写下，实例就只能做完或移回。
         announcer.check()?;
         stop_if_cancelled(self)?;
-        let outcome = apply::run_journal(version_dir, id, journal, backups).await?;
+        let outcome = apply::run_journal_with(version_dir, id, journal, backups, || {
+            self.mark_apply_committed();
+        })
+        .await?;
 
         let downgrade = reasons
             .iter()

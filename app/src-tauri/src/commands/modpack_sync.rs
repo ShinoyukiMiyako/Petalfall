@@ -7,6 +7,8 @@
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use petalfall_core::data_format::GuardMode;
 use petalfall_core::modpack::strip_minecraft_prefix;
@@ -618,11 +620,12 @@ fn journal_path(petalfall: &Petalfall, id: &str) -> Result<PathBuf, CommandError
 /// 还没停下就放弃主体，这时实例还没动过。日志写下之后改名已经开始，半途放弃会把实例留在两版之间，所以不再看取消、
 /// 等主体做完，结果原样返回：成功照常成功，失败报失败本身，日志留给 finish_modpack_update 收尾。
 ///
-/// 日志写没写下按 `journal` 在不在判：主体开工先确认实例没有别的日志，成功收尾时删掉自己的日志，所以主体还在跑或
-/// 刚失败时它在，就是这次写下的。
+/// 日志写没写下优先看单调标记 `committed`（日志落盘后即置为真，即使收尾阶段已经删掉日志仍保持为真），
+/// 未置位时再查日志文件在不在，兜住写盘完成到置位之间的极窄窗口。
 async fn run_until_applied<T>(
     task: &TaskHandle<'_>,
     journal: &Path,
+    committed: &AtomicBool,
     work: impl Future<Output = Result<T, CommandError>>,
 ) -> Result<T, CommandError> {
     let token = task.token();
@@ -630,14 +633,14 @@ async fn run_until_applied<T>(
     let outcome = match token.run_until_cancelled(work.as_mut()).await {
         Some(outcome) => outcome,
         None => {
-            if journal_written(journal).await {
+            if apply_committed(journal, committed).await {
                 return work.await;
             }
             match tokio::time::timeout(CANCEL_GRACE, work.as_mut()).await {
                 Ok(outcome) => outcome,
                 Err(_) => {
                     // 宽限期里可能刚写下日志：这时同样做完为止。
-                    if journal_written(journal).await {
+                    if apply_committed(journal, committed).await {
                         return work.await;
                     }
                     tracing::warn!(
@@ -650,7 +653,8 @@ async fn run_until_applied<T>(
         }
     };
     if let Err(err) = &outcome {
-        if token.is_cancelled() && !err.is_cancelled() && !journal_written(journal).await {
+        if token.is_cancelled() && !err.is_cancelled() && !apply_committed(journal, committed).await
+        {
             tracing::info!(
                 code = err.code,
                 "取消后任务在写下应用日志之前失败，按取消上报"
@@ -659,6 +663,10 @@ async fn run_until_applied<T>(
         }
     }
     outcome
+}
+
+async fn apply_committed(journal: &Path, committed: &AtomicBool) -> bool {
+    committed.load(Ordering::Acquire) || journal_written(journal).await
 }
 
 /// 应用日志在不在。判断不了（权限、磁盘出错）时按已写下处理：宁可等主体做完，也不在改名途中放弃。
@@ -862,8 +870,11 @@ async fn update_modpack_with(
     ensure_game_dir(&snapshot, game_dir)?;
     let journal = journal_path(&snapshot, id)?;
     let task = tasks.register(task_id)?;
-    let petalfall = snapshot.with_cancel(task.token().clone());
-    let outcome = run_until_applied(&task, &journal, async {
+    let committed = Arc::new(AtomicBool::new(false));
+    let petalfall = snapshot
+        .with_cancel(task.token().clone())
+        .with_apply_committed(Arc::clone(&committed));
+    let outcome = run_until_applied(&task, &journal, &committed, async {
         // 读继承链与整合包记录之前先过游戏目录的数据格式关卡，理由同启动。
         petalfall.guard_game_dir(GuardMode::Use).await?;
         // 取目标要问平台，放在占住实例之后：实例正被改名、删除时先报 instance_busy，而不是读整合包记录的错误。
@@ -949,8 +960,11 @@ async fn rollback_modpack_with(
     ensure_game_dir(&snapshot, game_dir)?;
     let journal = journal_path(&snapshot, id)?;
     let task = tasks.register(task_id)?;
-    let petalfall = snapshot.with_cancel(task.token().clone());
-    let outcome = run_until_applied(&task, &journal, async {
+    let committed = Arc::new(AtomicBool::new(false));
+    let petalfall = snapshot
+        .with_cancel(task.token().clone())
+        .with_apply_committed(Arc::clone(&committed));
+    let outcome = run_until_applied(&task, &journal, &committed, async {
         petalfall.guard_game_dir(GuardMode::Use).await?;
         let _guard = locks
             .in_dir(petalfall.game_dir())
@@ -1833,10 +1847,12 @@ mod tests {
             assert!(registry.cancel("u"));
             Instant::now()
         };
+        let committed = AtomicBool::new(false);
         let (outcome, cancelled_at) = tokio::join!(
             run_until_applied(
                 &task,
                 &journal,
+                &committed,
                 std::future::pending::<Result<(), CommandError>>()
             ),
             cancel
@@ -1865,7 +1881,9 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
             registry.cancel("u");
         };
-        let (outcome, ()) = tokio::join!(run_until_applied(&task, &journal, work), cancel);
+        let committed = AtomicBool::new(false);
+        let (outcome, ()) =
+            tokio::join!(run_until_applied(&task, &journal, &committed, work), cancel);
         assert!(outcome.unwrap_err().is_cancelled());
     }
 
@@ -1877,8 +1895,10 @@ mod tests {
         let written = tokio::sync::Notify::new();
         let registry = TaskRegistry::default();
         let task = registry.register("u").unwrap();
+        let committed = AtomicBool::new(false);
         let work = async {
             tokio::fs::write(&journal, b"{}").await.unwrap();
+            committed.store(true, Ordering::Release);
             written.notify_one();
             tokio::time::sleep(CANCEL_DEADLINE + Duration::from_millis(300)).await;
             tokio::fs::remove_file(&journal).await.unwrap();
@@ -1889,7 +1909,8 @@ mod tests {
             assert!(registry.cancel("u"));
         };
         let started = Instant::now();
-        let (outcome, ()) = tokio::join!(run_until_applied(&task, &journal, work), cancel);
+        let (outcome, ()) =
+            tokio::join!(run_until_applied(&task, &journal, &committed, work), cancel);
         assert_eq!(outcome.unwrap(), "Ver67890");
         assert!(started.elapsed() >= CANCEL_DEADLINE);
     }
@@ -1902,8 +1923,10 @@ mod tests {
         let written = tokio::sync::Notify::new();
         let registry = TaskRegistry::default();
         let task = registry.register("u").unwrap();
+        let committed = AtomicBool::new(false);
         let work = async {
             tokio::fs::write(&journal, b"{}").await.unwrap();
+            committed.store(true, Ordering::Release);
             written.notify_one();
             tokio::time::sleep(Duration::from_millis(100)).await;
             Err::<(), _>(CommandError::new(code::IO, "改名失败"))
@@ -1912,9 +1935,65 @@ mod tests {
             written.notified().await;
             registry.cancel("u");
         };
-        let (outcome, ()) = tokio::join!(run_until_applied(&task, &journal, work), cancel);
+        let (outcome, ()) =
+            tokio::join!(run_until_applied(&task, &journal, &committed, work), cancel);
         assert_eq!(outcome.unwrap_err().code, code::IO);
         assert!(journal.is_file());
+    }
+
+    /// 日志已写下并在收尾里删掉，但后续轮换备份或写订阅仍在跑：此时取消仍等收尾做完并返回真实结果。
+    #[tokio::test]
+    async fn cancelling_during_post_journal_cleanup_still_waits_for_work_to_finish() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join(store::SYNC_JOURNAL_FILE);
+        let entered_cleanup = tokio::sync::Notify::new();
+        let registry = TaskRegistry::default();
+        let task = registry.register("u").unwrap();
+        let committed = AtomicBool::new(false);
+        let work = async {
+            tokio::fs::write(&journal, b"{}").await.unwrap();
+            committed.store(true, Ordering::Release);
+            // settle_journal 删掉应用日志，随后进入轮换备份等收尾阶段。
+            tokio::fs::remove_file(&journal).await.unwrap();
+            entered_cleanup.notify_one();
+            tokio::time::sleep(CANCEL_DEADLINE + Duration::from_millis(300)).await;
+            Ok::<_, CommandError>("Ver67890")
+        };
+        let cancel = async {
+            entered_cleanup.notified().await;
+            assert!(registry.cancel("u"));
+        };
+        let started = Instant::now();
+        let (outcome, ()) =
+            tokio::join!(run_until_applied(&task, &journal, &committed, work), cancel);
+        assert_eq!(outcome.unwrap(), "Ver67890");
+        assert!(started.elapsed() >= CANCEL_DEADLINE);
+    }
+
+    /// 日志删掉后的收尾阶段遇到 IO 错误且同时已收到取消：仍报真实错误码，不能改报 cancelled。
+    #[tokio::test]
+    async fn a_failure_during_post_journal_cleanup_keeps_its_own_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join(store::SYNC_JOURNAL_FILE);
+        let entered_cleanup = tokio::sync::Notify::new();
+        let registry = TaskRegistry::default();
+        let task = registry.register("u").unwrap();
+        let committed = AtomicBool::new(false);
+        let work = async {
+            tokio::fs::write(&journal, b"{}").await.unwrap();
+            committed.store(true, Ordering::Release);
+            tokio::fs::remove_file(&journal).await.unwrap();
+            entered_cleanup.notify_one();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            Err::<(), _>(CommandError::new(code::IO, "轮换备份失败"))
+        };
+        let cancel = async {
+            entered_cleanup.notified().await;
+            registry.cancel("u");
+        };
+        let (outcome, ()) =
+            tokio::join!(run_until_applied(&task, &journal, &committed, work), cancel);
+        assert_eq!(outcome.unwrap_err().code, code::IO);
     }
 
     /// 走 core 就地更新引擎的用例：实例要是从 Modrinth 导入的样子。

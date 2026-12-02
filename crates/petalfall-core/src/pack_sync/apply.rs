@@ -244,6 +244,17 @@ pub async fn run_journal(
     journal: ApplyJournal,
     backups: Vec<BackupRecord>,
 ) -> Result<SyncOutcome> {
+    run_journal_with(version_dir, instance_name, journal, backups, || {}).await
+}
+
+/// 同 [`run_journal`]，在应用日志写盘后立即调用 `on_committed`，让外层单调记住这次改动已越过不可取消点。
+pub(crate) async fn run_journal_with(
+    version_dir: &Path,
+    instance_name: &str,
+    journal: ApplyJournal,
+    backups: Vec<BackupRecord>,
+    on_committed: impl FnOnce(),
+) -> Result<SyncOutcome> {
     for step in &journal.steps {
         guard_target(version_dir, step).await?;
     }
@@ -251,6 +262,7 @@ pub async fn run_journal(
         save_backup_record(version_dir, record).await?;
     }
     save_journal(version_dir, &journal).await?;
+    on_committed();
 
     let cx = StepContext {
         version_dir,
