@@ -116,8 +116,10 @@ export function useLaunch(instanceId: string): LaunchEntry {
   const dismiss = useCallback(() => actions.dismissSession(requireSessionId(sessionId, instanceId)), [actions, instanceId, sessionId]);
   const openCrash = useCallback(() => host.go({ page: "instance", id: instanceId, tab: "crash" }), [host, instanceId]);
   const openLogs = useCallback(() => host.go({ page: "instance", id: instanceId, tab: "logs" }), [host, instanceId]);
-  const skipCheck = useCallback(() => undefined, []);
-  const cancelCheck = useCallback(() => undefined, []);
+  const skipCheck = useCallback(() => {
+    void host.run(() => actions.skipPackCheck(instanceId), ACTION_ERROR.launch(name));
+  }, [actions, host, instanceId, name]);
+  const cancelCheck = useCallback(() => actions.cancelPackCheck(instanceId), [actions, instanceId]);
 
   const fix = useCallback(
     (kind: FailureFixKind) => {
