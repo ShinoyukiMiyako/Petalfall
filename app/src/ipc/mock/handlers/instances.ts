@@ -1861,7 +1861,7 @@ async function exportWorld(args: MockArgs): Promise<ExportResultDto> {
  */
 export const mockRevealedPaths: string[] = [];
 
-/** 这次运行里导出存档、导出整合包写成的文件；与后端一样，「打开所在文件夹」只放行这些与备份区里的路径。 */
+/** 这次运行里导出存档、整合包与诊断包写成的文件；与后端一样，「打开所在文件夹」只放行这些与备份区里的路径。 */
 const exportedFiles = new Set<string>();
 
 export function recordMockExport(path: string): void {

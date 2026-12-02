@@ -2829,7 +2829,7 @@ pub async fn open_folder(
     })
 }
 
-/// 这次运行里导出存档、导出整合包写成的文件（managed state）。「打开所在文件夹」只放行这些与存档备份区里的路径。
+/// 这次运行里导出存档、导出整合包、导出诊断包写成的文件（managed state）。「打开所在文件夹」只放行这些与存档备份区里的路径。
 /// 只在进程内有意义：重启后导出完成的通知已经不在，没有入口再要求定位它们。
 #[derive(Default)]
 pub struct ExportedFiles(Mutex<HashSet<PathBuf>>);
@@ -2848,7 +2848,7 @@ impl ExportedFiles {
 }
 
 /// 在系统文件管理器里定位并选中一个启动器自己产出的文件或文件夹：当前游戏目录存档备份区里的路径（备份列表给的
-/// 目录、改名后没挪过来的旧备份目录），或这次运行里导出存档、导出整合包写成的文件。别的路径报 `invalid_argument`
+/// 目录、改名后没挪过来的旧备份目录），或这次运行里导出存档、导出整合包、导出诊断包写成的文件。别的路径报 `invalid_argument`
 /// （detail.reason 为 `relative` 或 `not_launcher_output`），系统打不开报 `open_failed`。
 ///
 /// opener 插件的 reveal_item_in_dir 不受路径范围约束，授予前端的话，页面里注入的脚本就能让资源管理器定位到任意
@@ -2872,7 +2872,7 @@ pub async fn reveal_in_folder(
 
 /// 定位目标是否是启动器自己产出的路径。导出写成的文件按记下的原样比；备份区里的按真实路径比，挡住 `..` 与
 /// 链接绕出备份区。路径或备份区不在时它不可能在备份区里。
-fn reveal_target(
+pub(crate) fn reveal_target(
     path: &str,
     backups_root: &Path,
     exports: &ExportedFiles,
@@ -3145,7 +3145,7 @@ fn check_backup_file(file: &str) -> Result<(), CommandError> {
 }
 
 /// 导出位置来自系统保存对话框，这里先挡住词法上就不对的：父目录在不在、是否落在存档里面由门面判断。
-fn check_export_dest(dest: &str) -> Result<PathBuf, CommandError> {
+pub(crate) fn check_export_dest(dest: &str) -> Result<PathBuf, CommandError> {
     let path = PathBuf::from(dest);
     if !path.is_absolute() {
         return Err(invalid_field(

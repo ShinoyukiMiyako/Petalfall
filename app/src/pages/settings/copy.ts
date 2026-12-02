@@ -351,8 +351,10 @@ export const ABOUT_COPY = {
   infoText: (rows: { name: string; version: string; channel: string; built: string; license: string; assetLicense: string; source: string }) =>
     [`${rows.name} ${rows.version}`, `发布通道：${rows.channel}`, `构建日期：${rows.built}`, `开源协议：${rows.license}`, `素材许可：${rows.assetLicense}`, `源代码：${rows.source}`].join("\n"),
   supportTitle: "支持",
+  /** 「导出诊断包」一行的按钮字；行标题与说明在 DIAG_BUNDLE_COPY，与崩溃诊断页共用。 */
+  exportDiagnostics: "导出",
   openLogs: "打开日志目录",
-  openLogsDesc: "反馈问题时请一并附上此处的最新日志",
+  openLogsDesc: "原始日志文件，含玩家名与本机路径。反馈问题时请附上诊断包",
   open: "打开",
   openLogsFailed: "无法打开日志目录",
   licenses: "第三方许可",

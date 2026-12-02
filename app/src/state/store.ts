@@ -13,6 +13,7 @@ import {
   BOOT_SLICE_ERROR,
   CONFIRM_COPY,
   DEVICE_CODE_TIMEOUT_CODE,
+  DIAG_BUNDLE_COPY,
   GAME_DIR_SWITCH_COPY,
   isCrashCategory,
   LAUNCH_COPY,
@@ -70,7 +71,7 @@ import type { FailureCode, LoaderKind, Platform, Task, TaskError, TaskKind } fro
 import * as accountsIpc from "../ipc/accounts";
 import { invoke, type UnlistenFn } from "../ipc/bridge";
 import * as configIpc from "../ipc/config";
-import { lastCrash, lastLaunchLog } from "../ipc/diagnostics";
+import { exportDiagnosticBundle, lastCrash, lastLaunchLog } from "../ipc/diagnostics";
 import { installMod, type InstallableResourceType, type ResourceInstallOutcomeDto } from "../ipc/discover";
 import { CANCELLED_ERROR_CODE, IpcError, isCancelled, isIpcError } from "../ipc/errors";
 import { listHistory, rollback as rollbackIpc, rollbackChecks } from "../ipc/history";
@@ -551,6 +552,9 @@ export interface LauncherActions {
   /** 记住（instance 为 id）或忘掉（null）某台固定服务器「加入」时用的实例；与固定的读改写排在同一条链上。 */
   setPinnedServerInstance(address: string, instance: string | null): Promise<void>;
   reload(slice: Slice): Promise<void>;
+  // 诊断包
+  /** 把诊断包写到 dest（保存对话框选定的 .zip）；instanceId 为 null 时只收落樱自身。成功后发通知，带「打开所在文件夹」。失败原样抛出。 */
+  exportDiagnosticBundle(instanceId: string | null, dest: string): Promise<void>;
 }
 
 // ---------------------------------------------------------------- 常量与工具
@@ -3562,6 +3566,16 @@ export class LauncherStore {
       },
       async refreshInstances() {
         await store.fetchInstances();
+      },
+      async exportDiagnosticBundle(instanceId, dest) {
+        // 只读、不改实例：没有要更新的状态，也没有要失效的缓存
+        const outcome = await exportDiagnosticBundle(instanceId, dest);
+        const copy = DIAG_BUNDLE_COPY.exported(outcome.path, outcome.skipped.length);
+        store.pushToast("success", copy.title, copy.body, {
+          label: TASK_TOAST.revealAction,
+          run: () => store.actions.revealPath(outcome.path),
+          errorTitle: ACTION_ERROR.revealExport,
+        });
       },
 
       // ---- 启动会话

@@ -21,7 +21,7 @@ import { REFLOW_SKIP_ATTR } from "../../lib/reflow";
 import { NO_ART, setArtStatus } from "../../mc/art";
 import { catalogFromDto, setBlockCatalog } from "../../mc/catalog";
 import { OverlayRoot } from "../../shell/overlay";
-import { pickFile } from "../../shell/platform";
+import { pickFile, pickSaveFile } from "../../shell/platform";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { UpdatePanelMount } from "../../shell/UpdatePanel";
 import panelStyles from "../../shell/UpdatePanel.module.css";
@@ -39,10 +39,10 @@ import settingsStyles from "./settings.module.css";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
-// 系统选择文件对话框只在 Tauri 里有：默认照真实实现在测试里拒绝，「添加 Java」的用例改成返回选中的文件
+// 系统选择文件与保存文件对话框只在 Tauri 里有：默认照真实实现在测试里拒绝，「添加 Java」「导出诊断包」的用例改成返回选中的文件
 vi.mock("../../shell/platform", async (orig) => {
   const actual = await orig<typeof import("../../shell/platform")>();
-  return { ...actual, pickFile: vi.fn(actual.pickFile) };
+  return { ...actual, pickFile: vi.fn(actual.pickFile), pickSaveFile: vi.fn(actual.pickSaveFile) };
 });
 // 分区导航自己不订阅状态，只随设置页根一起渲染：包一层计数，数设置页根渲染了几次
 const navRenders = vi.hoisted(() => ({ count: 0 }));
@@ -353,7 +353,7 @@ describe("设置页：骨架与分区导航", () => {
     expect(skeleton()?.hasAttribute("data-pending")).toBe(false);
 
     await click(navItem("关于"));
-    expect(shape()).toEqual(["plain", { subtitle: false, rows: 1 }, { subtitle: false, rows: 0 }, { subtitle: false, rows: 8 }, "plain"]);
+    expect(shape()).toEqual(["plain", { subtitle: false, rows: 1 }, { subtitle: false, rows: 0 }, { subtitle: false, rows: 9 }, "plain"]);
     // 换分区不让加载门从头计时：新面板里的骨架接着显着，不先隐身再等一个出现延迟
     expect([skeleton()?.hasAttribute("data-pending"), skeleton()?.style.opacity]).toEqual([false, "1"]);
     expect(text()).not.toContain("检查更新");
@@ -369,7 +369,7 @@ describe("设置页：骨架与分区导航", () => {
     expect(text()).toContain("检查更新");
     expect(document.querySelector('[role="region"] [aria-busy="true"]')).toBeNull();
     // 支持卡的骨架行数就是读到后真实的设置行数，换上内容时这张卡不变高变矮
-    expect(section("支持").querySelectorAll(':scope > [class*="row"]').length).toBe(8);
+    expect(section("支持").querySelectorAll(':scope > [class*="row"]').length).toBe(9);
   });
 
   it("配置无法读取：内容列是错误卡，导航照常可点；重试成功后显示分区", async () => {
@@ -2557,6 +2557,18 @@ describe("设置页：关于与启动器更新", () => {
     expect(commands.calls).toEqual(["open-logs"]);
   });
 
+  it("支持卡：导出诊断包不选实例，默认文件名不带实例段，写成后通知带路径", async () => {
+    const dest = "D:\\反馈\\诊断包.zip";
+    vi.mocked(pickSaveFile).mockResolvedValueOnce(dest);
+    await mount("about");
+    await click(rowButton("导出诊断包", "导出"));
+    expect(vi.mocked(pickSaveFile).mock.calls).toEqual([
+      [{ title: "导出诊断包", filter: { name: "诊断包（*.zip）", extensions: ["zip"] }, defaultPath: expect.stringMatching(new RegExp(`^${APP_NAME_EN}-diagnostics-\\d{8}-\\d{6}\\.zip$`)) }],
+    ]);
+    expect(callsOf(ipc, "export_diagnostic_bundle")).toEqual([{ versionId: null, dest }]);
+    expect(toasts()).toContainEqual({ tone: "success", title: "已导出诊断包", body: dest });
+  });
+
   // AGPL 第 5(d) 条要界面上有版权声明、无担保与可按协议转发的说明，以及看协议全文的入口（入口见下面的协议全文用例）；
   // 素材不按 AGPL 授权，所以自由软件一句只说程序代码，素材许可与名称商标另起两句
   it("页尾依次写版权声明、代码的自由软件与无担保声明、素材许可、名称商标、Minecraft 商标与数据来源声明", async () => {
@@ -2571,10 +2583,10 @@ describe("设置页：关于与启动器更新", () => {
     ]);
   });
 
-  it("支持卡依次列出日志目录、使用须知、隐私说明、协议全文、附加条款、素材许可、第三方许可与问题反馈", async () => {
+  it("支持卡依次列出诊断包、日志目录、使用须知、隐私说明、协议全文、附加条款、素材许可、第三方许可与问题反馈", async () => {
     await mount("about");
     const titles = [...section("支持").querySelectorAll("button")].map((b) => b.closest('[class*="row"]')?.firstElementChild?.firstElementChild?.textContent);
-    expect(titles).toEqual(["打开日志目录", "使用须知", "隐私说明", "协议全文", "附加条款", "素材许可", "第三方许可", "问题反馈"]);
+    expect(titles).toEqual(["导出诊断包", "打开日志目录", "使用须知", "隐私说明", "协议全文", "附加条款", "素材许可", "第三方许可", "问题反馈"]);
   });
 
   describe.each([

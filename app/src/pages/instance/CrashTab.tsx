@@ -1,6 +1,7 @@
 // 崩溃诊断：顶部是这次崩溃的摘要（参与扫描的文件、这次启动时的提醒）；左列逐条线索（类别、解释、命中的日志行与前两行，
 // 只有退出码时改写退出码），右列是按线索推出的一键尝试与「日志指向」的 Mod。规则命中只是线索，文案一律写「日志指向」，不写「导致」；
 // 线索全部只来自退出码时摘要写「退出码指向」。手动触发的崩溃不是故障，只留摘要卡，不画线索和一键尝试。
+// 摘要卡与从没崩溃过的空状态都有「导出诊断包」：启动失败没留下崩溃报告时也要能导。
 // 本页不放第二个启动胶囊：重新启动用头图的胶囊。
 
 import { AnimatePresence, motion, useReducedMotionConfig } from "framer-motion";
@@ -15,6 +16,7 @@ import {
   CRASH_COPY,
   CRASH_SOURCE_LABEL,
   crashCategoryLabel,
+  DIAG_BUNDLE_COPY,
   EXIT_CODE_COPY,
   launchWarningCopy,
   lockReason,
@@ -38,7 +40,7 @@ import { useInstanceMods, useInstanceSettings, type CrashClueDto, type CrashRepo
 import type { ResourceResult } from "../../state/resource";
 import type { InstanceTab } from "../../state/route";
 import { Appear } from "../../ui/Appear";
-import { Button, GlyphSlot } from "../../ui/Button";
+import { Button, GlyphSlot, type ButtonVariant, type ControlSize } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { Card } from "../../ui/Card";
 import { CardHeader } from "../../ui/CardHeader";
@@ -50,6 +52,7 @@ import { Tag } from "../../ui/Tag";
 import { Thumb } from "../../ui/Thumb";
 import { Toggle } from "../../ui/Toggle";
 import { Tooltip } from "../../ui/Tooltip";
+import { useExportDiagnosticBundle } from "../shared/useExportDiagnosticBundle";
 import { CRASH_PAGE_COPY, MODS_COPY, SETTINGS_COPY } from "./copy";
 import { useMemoryInfo, useRequiredMajor } from "./hooks";
 import styles from "./instance.module.css";
@@ -108,9 +111,12 @@ export function CrashTab({ inst, queryId, ops, view, crash, crashActive, onTab, 
                   title={CRASH_PAGE_COPY.emptyTitle}
                   body={CRASH_PAGE_COPY.emptyBody}
                   action={
-                    <Button icon="terminal" onClick={() => onTab("logs")}>
-                      {CRASH_PAGE_COPY.viewLogs}
-                    </Button>
+                    <div className={styles.emptyActions}>
+                      <Button icon="terminal" onClick={() => onTab("logs")}>
+                        {CRASH_PAGE_COPY.viewLogs}
+                      </Button>
+                      <ExportBundleButton instanceId={inst.id} />
+                    </div>
                   }
                 />
               </Card>
@@ -259,12 +265,30 @@ function SummaryCard({ inst, ops, view, report, crashActive, onTab, onRename }: 
             {report.scanned_files.length > 0 && <ScannedFiles files={report.scanned_files} />}
             {report.warnings.length > 0 && <LaunchWarnings warnings={report.warnings} ops={ops} onTab={onTab} onRename={onRename} />}
           </div>
-          <Button variant="ghost" size="sm" icon="terminal" onClick={() => onTab("logs")}>
-            {CRASH_PAGE_COPY.fullLog}
-          </Button>
+          <div className={styles.crashActions}>
+            <Button variant="ghost" size="sm" icon="terminal" onClick={() => onTab("logs")}>
+              {CRASH_PAGE_COPY.fullLog}
+            </Button>
+            <ExportBundleButton instanceId={inst.id} variant="ghost" size="sm" />
+          </div>
         </div>
       </div>
     </Card>
+  );
+}
+
+/**
+ * 导出诊断包：收此实例与落樱自身的日志和环境，脱敏后写成一个 zip。实例尚未装好（queryId 为 null）时崩溃报告不读，
+ * 摘要卡与空状态都不出现，按钮随之不画，所以这里不另判。
+ */
+function ExportBundleButton({ instanceId, variant, size }: { instanceId: string; variant?: ButtonVariant; size?: ControlSize }) {
+  const bundle = useExportDiagnosticBundle();
+  return (
+    <Tooltip content={DIAG_BUNDLE_COPY.instanceHint} wrap>
+      <Button variant={variant} size={size} icon="archive" loading={bundle.busy} onClick={() => void bundle.start(instanceId)}>
+        {DIAG_BUNDLE_COPY.action}
+      </Button>
+    </Tooltip>
   );
 }
 

@@ -138,3 +138,19 @@ export const lastLaunchLog = (versionId: string): Promise<LaunchLogDto | null> =
 /** 把一条前端诊断写进启动器日志文件，不弹任何界面。没有附加字段时传 {}。 */
 export const logDiagnostic = (level: DiagnosticLevel, message: string, fields: Record<string, unknown>): Promise<void> =>
   invoke<void>("log_diagnostic", { level, message, fields });
+
+/** 导出诊断包的结果。 */
+export interface DiagnosticBundleDto {
+  path: string;
+  size_bytes: number;
+  /** 没能收进包的内容，每条一句、已脱敏；全部收齐时为空数组。 */
+  skipped: string[];
+}
+
+/**
+ * 把诊断信息脱敏后打包写到 dest（保存对话框选定的 .zip，已存在则覆盖）。versionId 为 null 时只收落樱自身的日志与环境。
+ * dest 不是绝对路径或不是 .zip 时以 invalid_argument 拒绝（detail.field 为 dest，detail.reason 为 not_absolute / not_zip）；
+ * 实例不存在时以 version_not_installed 拒绝。
+ */
+export const exportDiagnosticBundle = (versionId: string | null, dest: string): Promise<DiagnosticBundleDto> =>
+  invoke<DiagnosticBundleDto>("export_diagnostic_bundle", { versionId, dest });

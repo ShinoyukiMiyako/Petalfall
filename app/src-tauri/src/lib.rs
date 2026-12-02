@@ -272,6 +272,7 @@ pub fn run() {
             commands::diagnostics::last_crash,
             commands::diagnostics::last_launch_log,
             commands::diagnostics::log_diagnostic,
+            commands::diagnostics::export_diagnostic_bundle,
             // -- mods --
             commands::mods::list_mods,
             commands::mods::set_mod_enabled,

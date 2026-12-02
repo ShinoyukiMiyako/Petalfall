@@ -41,6 +41,7 @@ pub mod data_format;
 #[cfg(test)]
 mod data_format_snapshot;
 pub mod deps;
+pub mod diag_bundle;
 pub mod error;
 pub mod event;
 pub mod export;
@@ -74,6 +75,7 @@ pub mod news;
 pub mod pack_landing;
 pub mod playtime;
 pub mod reattach;
+pub mod redact;
 pub mod resources;
 pub mod search;
 pub mod servers;
@@ -103,6 +105,7 @@ pub use config::{
 pub use cover_image::CoverImageError;
 pub use crashdiag::{CrashClue, CrashReport, CrashSource, CrashSuspect, LaunchLog, ScannedFile};
 pub use deps::{InstallPlan, PlannedItem};
+pub use diag_bundle::{DiagnosticBundleOutcome, DiagnosticBundleRequest, HostFacts};
 pub use error::{
     CoreError, GameDirProblem, JavaPathProblem, OfflineFallbackRefusal, Result, SkinChangeRefusal,
 };

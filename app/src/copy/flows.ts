@@ -1845,3 +1845,17 @@ export function lockReason(lock: InstanceLock | BaseBusyLock | null, kind: "mods
 
 /** 整合包名全是 Windows 不允许的字符、整理完什么都不剩时，新实例的默认名。 */
 export const MODPACK_FALLBACK_NAME = "整合包";
+
+/** 导出诊断包：实例的崩溃诊断页与「设置 · 关于」共用。 */
+export const DIAG_BUNDLE_COPY = {
+  action: "导出诊断包",
+  dialogTitle: "导出诊断包",
+  filter: "诊断包（*.zip）",
+  failed: "无法导出诊断包",
+  /** 实例页按钮的说明气泡。 */
+  instanceHint: "打包此实例的日志、崩溃报告与 Mod 列表，令牌、玩家名、用户目录与 IP 地址已隐藏。分享前请检查文件内容",
+  /** 关于页那一行的说明：这里只收落樱自身。 */
+  launcherHint: `打包${APP_NAME}的日志与系统信息，令牌、玩家名、用户目录与 IP 地址已隐藏。分享前请检查文件内容`,
+  exported: (path: string, skipped: number) =>
+    skipped === 0 ? { title: "已导出诊断包", body: path } : { title: "已导出诊断包", body: `有 ${skipped} 项未能收入，原因见包内的 summary.txt` },
+} as const;

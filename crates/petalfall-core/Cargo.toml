@@ -45,6 +45,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 sha1 = "0.11"
 # 取系统显示语言，新实例第一次启动时让游戏语言跟随它。
 sys-locale = "0.3"
+# 诊断包写系统版本；与 petalfall-launch 同一版本、同一特性，不多编一份。
+sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }
 
 # 启动前写 Windows 图形设置里的按程序显卡偏好（当前用户的注册表）；与 petalfall-java 同一版本。
 [target.'cfg(windows)'.dependencies]
