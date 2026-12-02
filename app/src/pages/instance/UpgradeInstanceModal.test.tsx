@@ -1,0 +1,528 @@
+// @vitest-environment jsdom
+// 升级游戏版本弹窗：选目标即预检、Mod 按结论分组与默认去留、「在副本上升级」开关前后的说明、主按钮的禁用原因、
+// 提交后入队的任务与参数。
+import { MotionGlobalConfig } from "framer-motion";
+import { act, type ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { stubCanvas } from "../../art/illustrations/test-canvas";
+import { formatBytes } from "../../domain/format";
+import type { ModMigrationItemDto, UpgradePreviewDto, UpgradeTargetArg } from "../../ipc/clone-upgrade";
+import type { InstanceDto, ManifestDto } from "../../ipc/instances";
+import type { ModVersionInfo } from "../../ipc/mods";
+import { OverlayRoot } from "../../shell/overlay";
+import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
+import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
+import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
+import { routeKey } from "../../state/route";
+import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
+import type { IpcRecorder } from "../../test/fake-bridge";
+import { bootOverrides, callsOf, deferred, instanceDto, resetRecorder, settle, type Deferred } from "../../test/launcher";
+import { RemoteImageProvider } from "../../ui/remote-image";
+import InstancePage from "./index";
+
+const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
+vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
+
+const ID = "樱花生存";
+const NOW = new Date(2026, 11, 2, 12, 0, 0).getTime();
+const MENU_LABEL = "升级游戏版本…";
+const TARGET: UpgradeTargetArg = { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.14" };
+
+const MANIFEST: ManifestDto = {
+  latest: { release: "1.21.1", snapshot: "24w14a" },
+  versions: [
+    { id: "24w14a", release_type: "snapshot", release_time: "2024-04-03T00:00:00Z", loaders: ["fabric"] },
+    { id: "1.21.1", release_type: "release", release_time: "2024-08-08T00:00:00Z", loaders: ["fabric", "quilt", "forge", "neoforge"] },
+    { id: "1.20.1", release_type: "release", release_time: "2023-06-12T00:00:00Z", loaders: ["fabric", "quilt", "forge"] },
+    { id: "1.19.2", release_type: "release", release_time: "2022-08-05T00:00:00Z", loaders: ["fabric", "forge"] },
+  ],
+  loader_errors: [],
+  stale_since: null,
+  fetch_error: null,
+};
+
+let view: Rendered | undefined;
+let nav: NavApi;
+let launcher: LauncherApi;
+let instances: InstanceDto[];
+let previews: Map<string, Deferred<UpgradePreviewDto>>;
+
+function versionInfo(id: string, number: string): ModVersionInfo {
+  return {
+    version_id: id,
+    project_id: id,
+    platform: "modrinth",
+    name: number,
+    version_number: number,
+    release_channel: "release",
+    game_versions: ["1.21.1"],
+    loaders: ["fabric"],
+    file_name: `${id}.jar`,
+    file_size: null,
+    sha1: null,
+    download_url: null,
+    date_published: "",
+    dependencies: [],
+  };
+}
+
+function mod(fileName: string, title: string | null, migration: ModMigrationItemDto["migration"], enabled = true): ModMigrationItemDto {
+  const identified = migration.kind !== "unidentified";
+  return {
+    file_name: fileName,
+    enabled,
+    title,
+    source: identified
+      ? { platform: "modrinth", project_id: fileName, version_id: `${fileName}-v1`, version_number: "1.0.0", title, dependency_of: null, installed_at: 1_700_000_000, update_hold: null }
+      : null,
+    migration,
+  };
+}
+
+const MODS: ModMigrationItemDto[] = [
+  mod("sodium.jar", "Sodium", { kind: "migrate", to: versionInfo("sodium-new", "0.6.0"), unverified: false }),
+  mod("lithium.jar.disabled", "Lithium", { kind: "migrate", to: versionInfo("lithium-new", "0.14.0"), unverified: true }, false),
+  mod("modmenu.jar", "Mod Menu", { kind: "keep" }),
+  mod("old.jar", "Old Mod", { kind: "unadapted" }),
+  mod("local.jar", null, { kind: "unidentified" }),
+  mod("cf.jar", "CF Mod", { kind: "lookup_failed", reason: "未配置 CurseForge API Key" }),
+];
+
+function previewDto(target: UpgradeTargetArg, over: Partial<UpgradePreviewDto> = {}): UpgradePreviewDto {
+  return {
+    id: ID,
+    current: { mc_version: "1.20.1", loader: "fabric", loader_version: "0.16.10" },
+    target,
+    isolated: true,
+    worlds: ["主世界", "空岛"],
+    saves_bytes: 300 * 1_048_576,
+    mods: MODS,
+    blockers: [],
+    clone: { id: ID, bytes: 420 * 1_048_576, files: 1830, available_bytes: 100 * 1_073_741_824, isolated: true, blockers: [] },
+    ...over,
+  };
+}
+
+function Probe() {
+  nav = useNav();
+  launcher = useLauncher();
+  return null;
+}
+
+function Routed() {
+  const { route } = useNav();
+  return route.page === "instance" ? <InstancePage key={routeKey(route)} route={route} /> : null;
+}
+
+function Providers({ children }: { children: ReactNode }) {
+  return (
+    <AppearanceProvider initial={DEFAULT_APPEARANCE}>
+      <LauncherProvider>
+        <ShellProvider>
+          <RemoteImageProvider resolve={(url) => Promise.resolve(url)}>
+            {children}
+            <OverlayRoot />
+          </RemoteImageProvider>
+        </ShellProvider>
+      </LauncherProvider>
+    </AppearanceProvider>
+  );
+}
+
+const flush = () =>
+  act(async () => {
+    await settle(20);
+  });
+
+/** 等退场走完（收起的下拉、换掉的说明行）、加载门放行。 */
+const elapse = () =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+
+async function openPage() {
+  view = render(
+    <Providers>
+      <Probe />
+      <Routed />
+    </Providers>,
+  );
+  await flush();
+  act(() => nav.go({ page: "instance", id: ID, tab: "overview" }));
+  await flush();
+}
+
+function textOf(node: Node): string {
+  const t = node.textContent;
+  if (t === null) throw new Error("节点没有文本内容");
+  return t;
+}
+
+function dialog(): HTMLElement {
+  const el = document.querySelector<HTMLElement>('[role="dialog"]');
+  if (el === null) throw new Error("没有打开的对话框");
+  return el;
+}
+
+function button(name: string, root: ParentNode = document): HTMLButtonElement {
+  const found = [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label") === name || b.textContent === name);
+  if (found === undefined) throw new Error(`找不到按钮 ${name}`);
+  return found;
+}
+
+function click(el: HTMLElement) {
+  act(() => el.click());
+}
+
+function menuItem(label: string): HTMLElement {
+  const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === label);
+  if (found === undefined) throw new Error(`菜单里没有「${label}」`);
+  return found;
+}
+
+/** 悬停后关联的提示气泡写着什么：禁用原因放在气泡里。 */
+async function reasonOf(el: HTMLElement): Promise<string | null | undefined> {
+  act(() => {
+    el.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  const tipId = el.getAttribute("aria-describedby");
+  if (tipId === null) throw new Error(`「${textOf(el)}」悬停后没有关联提示气泡`);
+  return document.getElementById(tipId)?.textContent;
+}
+
+function typeInto(el: HTMLInputElement, value: string) {
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+  if (descriptor === undefined || descriptor.set === undefined) throw new Error("取不到 value 的 setter");
+  const setter = descriptor.set;
+  act(() => {
+    setter.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+/** 表单里某个标签指向的控件。 */
+function control(label: string): HTMLElement {
+  const found = [...dialog().querySelectorAll<HTMLLabelElement>("label")].find((l) => textOf(l) === label);
+  if (found === undefined) throw new Error(`弹窗里没有「${label}」`);
+  const el = document.getElementById(found.htmlFor);
+  if (el === null) throw new Error(`「${label}」没有关联控件`);
+  return el;
+}
+
+async function pick(label: string, option: string) {
+  click(control(label));
+  await flush();
+  const found = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => textOf(o) === option);
+  if (found === undefined) throw new Error(`「${label}」的下拉里没有「${option}」`);
+  click(found);
+  await flush();
+}
+
+async function optionLabels(label: string): Promise<string[]> {
+  click(control(label));
+  const labels = [...document.querySelectorAll<HTMLElement>('[role="option"]')].map(textOf);
+  click(control(label));
+  await elapse();
+  return labels;
+}
+
+async function openUpgrade() {
+  click(button("更多操作"));
+  click(menuItem(MENU_LABEL));
+  await flush();
+}
+
+function targetKey(target: UpgradeTargetArg): string {
+  return `${target.mc_version}|${target.loader === null ? "vanilla" : target.loader}|${target.loader_version === null ? "" : target.loader_version}`;
+}
+
+/** 让某个目标的预检回来。 */
+async function answer(target: UpgradeTargetArg, dto: UpgradePreviewDto) {
+  const pending = previews.get(targetKey(target));
+  if (pending === undefined) throw new Error(`没有对 ${targetKey(target)} 发过预检`);
+  pending.resolve(dto);
+  await flush();
+  // 加载门的骨架至少停留一段时间，等它放行
+  await elapse();
+}
+
+/** 选 1.21.1、加载器版本取推荐的 0.16.14，预检回来。 */
+async function previewTo(dto: UpgradePreviewDto = previewDto(TARGET)) {
+  await pick("游戏版本", "1.21.1");
+  await answer(TARGET, dto);
+}
+
+/** 各组的标题，按出现的次序。 */
+function groupTitles(): string[] {
+  return [...dialog().querySelectorAll("h4")].map(textOf);
+}
+
+/** 某个 Mod 那一行的去留控件。 */
+function choiceGroup(name: string): HTMLElement {
+  const found = dialog().querySelector<HTMLElement>(`[role="radiogroup"][aria-label="「${name}」的处理方式"]`);
+  if (found === null) throw new Error(`「${name}」没有去留控件`);
+  return found;
+}
+
+function choiceOf(name: string): { options: string[]; checked: string } {
+  const group = choiceGroup(name);
+  const radios = [...group.querySelectorAll<HTMLElement>('[role="radio"]')];
+  const checked = radios.find((r) => r.getAttribute("aria-checked") === "true");
+  if (checked === undefined) throw new Error(`「${name}」没有选中项`);
+  return { options: radios.map(textOf), checked: textOf(checked) };
+}
+
+function choose(name: string, option: string) {
+  const radio = [...choiceGroup(name).querySelectorAll<HTMLElement>('[role="radio"]')].find((r) => textOf(r) === option);
+  if (radio === undefined) throw new Error(`「${name}」没有「${option}」`);
+  click(radio);
+}
+
+function cloneSwitch(): HTMLElement {
+  const found = dialog().querySelector<HTMLElement>('[role="switch"]');
+  if (found === null) throw new Error("没有「在副本上升级」开关");
+  return found;
+}
+
+beforeEach(() => {
+  MotionGlobalConfig.skipAnimations = true;
+  vi.useFakeTimers({ now: NOW });
+  resetRecorder(ipc);
+  stubMatchMedia(false);
+  stubResizeObserver();
+  stubCanvas();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  instances = [instanceDto(ID, { mc_version: "1.20.1", loaders: [{ kind: "fabric", version: "0.16.10" }], isolated: true, world_count: 2 }), instanceDto("创造")];
+  previews = new Map();
+  bootOverrides(ipc, { instances, pins: [ID] });
+  ipc.overrides.set("list_instances", () => instances);
+  ipc.overrides.set("list_manifest", () => MANIFEST);
+  ipc.overrides.set("list_loader_versions", (args) =>
+    args.loader === "fabric"
+      ? [
+          { version: "0.17.0-beta.1", stable: false },
+          { version: "0.16.14", stable: true },
+          { version: "0.16.10", stable: true },
+        ]
+      : [{ version: "1.0.0", stable: true }],
+  );
+  ipc.overrides.set("preview_instance_upgrade", (args) => {
+    const pending = deferred<UpgradePreviewDto>();
+    previews.set(targetKey(args.target as UpgradeTargetArg), pending);
+    return pending.promise;
+  });
+  ipc.overrides.set("clone_instance", () => new Promise(() => undefined));
+  ipc.overrides.set("upgrade_instance", () => new Promise(() => undefined));
+  ipc.overrides.set("get_upgrade_record", () => null);
+  ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
+  ipc.overrides.set("get_instance_settings", () => ({
+    description: null,
+    cover: null,
+    cover_image: null,
+    background: "follow",
+    background_image: null,
+    isolation: "follow_global",
+    memory_mb: null,
+    java: "auto",
+    jvm_args: "",
+    resolution: { width: 854, height: 480 },
+    fullscreen: false,
+  }));
+  ipc.overrides.set("list_mods", () => []);
+  ipc.overrides.set("check_updates", () => []);
+  ipc.overrides.set("list_instance_content", () => ({ resource_packs: [], shader_packs: [], worlds: [] }));
+  ipc.overrides.set("last_crash", () => null);
+  ipc.overrides.set("last_launch_log", () => null);
+});
+
+afterEach(() => {
+  MotionGlobalConfig.skipAnimations = false;
+  view?.unmount();
+  view = undefined;
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("升级游戏版本：选目标与预检", () => {
+  it("游戏版本列正式版并标出当前版本，勾「显示快照」再列快照；加载器默认是当前的，所选版本不支持的禁用", async () => {
+    await openPage();
+    await openUpgrade();
+    expect(textOf(dialog())).toContain("「樱花生存」· 当前版本 1.20.1 · Fabric 0.16.10");
+    expect(await optionLabels("游戏版本")).toEqual(["1.21.1", "1.20.1（当前）", "1.19.2"]);
+    click(dialog().querySelector<HTMLElement>('[role="checkbox"]') as HTMLElement);
+    expect(await optionLabels("游戏版本")).toEqual(["24w14a", "1.21.1", "1.20.1（当前）", "1.19.2"]);
+    expect(textOf(control("加载器"))).toContain("Fabric");
+    await pick("游戏版本", "1.19.2");
+    click(control("加载器"));
+    const quilt = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => textOf(o).startsWith("Quilt"));
+    if (quilt === undefined) throw new Error("加载器下拉里没有 Quilt");
+    expect(quilt.getAttribute("aria-disabled")).toBe("true");
+    expect(textOf(quilt)).toContain("不支持所选游戏版本");
+    click(control("加载器"));
+    // 早于当前版本：提醒降级可能损坏存档
+    expect(textOf(dialog())).toContain("降级可能损坏存档。");
+  });
+
+  it("选定游戏版本即按推荐的加载器版本预检；Mod 按结论分组，默认去留与标签对，查询失败写原因", async () => {
+    await openPage();
+    await openUpgrade();
+    expect(callsOf(ipc, "preview_instance_upgrade")).toEqual([]);
+    await pick("游戏版本", "1.21.1");
+    expect(textOf(control("加载器版本"))).toContain("0.16.14（推荐）");
+    expect(callsOf(ipc, "preview_instance_upgrade")).toEqual([{ id: ID, target: TARGET }]);
+    expect(await reasonOf(button("升级", dialog()))).toBe("正在检查升级");
+    await answer(TARGET, previewDto(TARGET));
+    expect(textOf(dialog())).not.toContain("降级可能损坏存档。");
+
+    expect(groupTitles()).toEqual(["将更新 · 2", "保持不变 · 1", "未适配 · 1", "无法识别 · 1", "查询失败 · 1"]);
+    expect(choiceOf("Sodium")).toEqual({ options: ["更新", "停用", "保留"], checked: "更新" });
+    // 已停用的不再给「停用」，照样默认更新；平台没注明支持目标版本的带「未核实」，组下说明它的意思
+    expect(choiceOf("Lithium")).toEqual({ options: ["更新", "保留"], checked: "更新" });
+    expect(textOf(dialog())).toContain("标有「未核实」的版本未在平台上注明支持目标游戏版本与加载器。");
+    expect(choiceOf("Mod Menu")).toEqual({ options: ["停用", "保留"], checked: "保留" });
+    expect(choiceOf("Old Mod")).toEqual({ options: ["停用", "保留"], checked: "停用" });
+    // 没有标题的写文件名
+    expect(choiceOf("local.jar")).toEqual({ options: ["停用", "保留"], checked: "保留" });
+    expect(choiceOf("CF Mod")).toEqual({ options: ["停用", "保留"], checked: "保留" });
+    const lithium = choiceGroup("Lithium").closest("li");
+    if (lithium === null) throw new Error("Lithium 不在列表行里");
+    expect(textOf(lithium)).toContain("已停用");
+    expect(textOf(lithium)).toContain("未核实");
+    expect(textOf(lithium)).toContain("1.0.0 → 0.14.0");
+    const failed = choiceGroup("CF Mod").closest("li");
+    expect(failed === null ? "" : textOf(failed)).toContain("未配置 CurseForge API Key");
+    expect(button("升级", dialog()).getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("预检失败：写出原因并给重试，重试再发一次预检；失败期间主按钮禁用", async () => {
+    await openPage();
+    await openUpgrade();
+    await pick("游戏版本", "1.21.1");
+    const pending = previews.get(targetKey(TARGET));
+    if (pending === undefined) throw new Error("没有发预检");
+    pending.reject(new Error("Modrinth 无响应"));
+    await flush();
+    await elapse();
+    expect(textOf(dialog())).toContain("升级检查失败：Modrinth 无响应");
+    expect(await reasonOf(button("升级", dialog()))).toBe("升级检查失败。请重试后再升级");
+    click(button("重试", dialog()));
+    await flush();
+    expect(callsOf(ipc, "preview_instance_upgrade")).toHaveLength(2);
+  });
+});
+
+describe("升级游戏版本：升级方式与禁用原因", () => {
+  it("默认在副本上升级：说明原实例不变、给默认的副本名；关掉后说明先备份几个存档再就地升级；资源包说明一直在", async () => {
+    await openPage();
+    await openUpgrade();
+    expect(cloneSwitch().getAttribute("aria-checked")).toBe("true");
+    expect(textOf(dialog())).toContain("先复制此实例，再升级副本。原实例保持不变。");
+    expect((control("副本名称") as HTMLInputElement).value).toBe("樱花生存 副本");
+    expect(textOf(dialog())).toContain("资源包、光影与数据包不随升级更新。");
+    click(cloneSwitch());
+    await elapse();
+    // 预检还没回来：不知道几个存档
+    expect(textOf(dialog())).toContain("将先备份每个存档，再就地升级。");
+    expect(() => control("副本名称")).toThrow();
+    await previewTo();
+    expect(textOf(dialog())).toContain(`将先备份 2 个存档（约 ${formatBytes(300 * 1_048_576)}），再就地升级。`);
+    expect(textOf(dialog())).toContain("资源包、光影与数据包不随升级更新。");
+    click(cloneSwitch());
+    await elapse();
+    expect(textOf(dialog())).not.toContain("再就地升级");
+    expect((control("副本名称") as HTMLInputElement).value).toBe("樱花生存 副本");
+  });
+
+  it("没选游戏版本时说请选择；被依赖只在就地升级时挡住；副本名重名时说重名", async () => {
+    await openPage();
+    await openUpgrade();
+    expect(await reasonOf(button("升级", dialog()))).toBe("请选择游戏版本");
+    await previewTo(previewDto(TARGET, { blockers: [{ kind: "has_dependents", dependents: ["樱花生存 光影版"] }] }));
+    expect(button("升级", dialog()).getAttribute("aria-disabled")).toBeNull();
+    click(cloneSwitch());
+    expect(await reasonOf(button("升级", dialog()))).toBe("实例「樱花生存 光影版」依赖此实例，无法升级");
+    expect(textOf(dialog())).toContain("当前无法升级");
+    click(cloneSwitch());
+    await elapse();
+    expect(textOf(dialog())).not.toContain("当前无法升级");
+    typeInto(control("副本名称") as HTMLInputElement, "创造");
+    expect(await reasonOf(button("升级", dialog()))).toBe("已存在同名实例，请使用其他名称");
+    expect(textOf(dialog())).toContain("已存在同名实例，请使用其他名称");
+  });
+
+  it("复制的拦截项在副本上升级时挡住，原因取第一条", async () => {
+    await openPage();
+    await openUpgrade();
+    await previewTo(previewDto(TARGET, { clone: { id: ID, bytes: 420 * 1_048_576, files: 1830, available_bytes: 0, isolated: true, blockers: [{ kind: "links", paths: ["mods/link"] }] } }));
+    expect(await reasonOf(button("升级", dialog()))).toBe("实例文件夹中有符号链接或目录联接，无法复制");
+    click(cloneSwitch());
+    expect(button("升级", dialog()).getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("游戏在运行时菜单项禁用，原因放进提示气泡", async () => {
+    instances = instances.map((i) => (i.id === ID ? { ...i, activity: "running" } : i));
+    await openPage();
+    click(button("更多操作"));
+    const item = menuItem(MENU_LABEL);
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    expect(await reasonOf(item)).toBe("游戏正在运行，结束后才能升级");
+  });
+});
+
+describe("升级游戏版本：提交", () => {
+  it("在副本上升级：先入队复制、再在副本上入队升级（不备份存档），参数按每个 Mod 的去留；弹窗关上", async () => {
+    await openPage();
+    await openUpgrade();
+    await previewTo();
+    choose("Sodium", "保留");
+    choose("Mod Menu", "停用");
+    click(button("升级", dialog()));
+    await flush();
+    const clone = launcher.state.tasks.find((t) => t.kind === "instance_clone");
+    const upgrade = launcher.state.tasks.find((t) => t.kind === "instance_upgrade");
+    if (clone === undefined || upgrade === undefined) throw new Error("没有入队复制与升级两个任务");
+    expect(clone.spec.args).toEqual({ id: ID, newName: "樱花生存 副本" });
+    expect(upgrade.spec.args).toEqual({
+      id: "樱花生存 副本",
+      target: TARGET,
+      migrations: [{ file_name: "lithium.jar.disabled", mod_version_id: "lithium-new" }],
+      disable: ["modmenu.jar", "old.jar"],
+      backupWorlds: false,
+    });
+    await elapse();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("就地升级：只入队一个升级任务，先备份存档；副本名改过也不带", async () => {
+    await openPage();
+    await openUpgrade();
+    typeInto(control("副本名称") as HTMLInputElement, "不会用到");
+    click(cloneSwitch());
+    await previewTo();
+    click(button("升级", dialog()));
+    await flush();
+    expect(launcher.state.tasks.filter((t) => t.kind === "instance_clone")).toEqual([]);
+    const upgrade = launcher.state.tasks.find((t) => t.kind === "instance_upgrade");
+    if (upgrade === undefined) throw new Error("没有入队升级任务");
+    expect(upgrade.spec.args).toEqual({
+      id: ID,
+      target: TARGET,
+      migrations: [
+        { file_name: "sodium.jar", mod_version_id: "sodium-new" },
+        { file_name: "lithium.jar.disabled", mod_version_id: "lithium-new" },
+      ],
+      disable: ["old.jar"],
+      backupWorlds: true,
+    });
+  });
+});
