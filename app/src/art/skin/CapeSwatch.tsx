@@ -8,6 +8,7 @@ import { useArt } from "../../mc/useArt";
 import { ArtCrossfade } from "../illustrations/ArtCrossfade";
 import { BitmapCanvas } from "../illustrations/BitmapCanvas";
 import { context2d, offscreen, useDevicePixelRatio } from "../illustrations/canvas";
+import { capeFormat } from "./layout";
 
 export type CapeSwatchSource = { kind: "cape"; sha1: string } | { kind: "draft"; key: string };
 
@@ -54,7 +55,7 @@ export function CapeSwatch({ source, scale, label }: CapeSwatchProps) {
   const art = useArt(url);
   const bitmap = art.kind === "ready" ? art.bitmap : null;
   // 高清披风与 22 × 17 的旧披风不画，与立绘同一口径
-  const usable = bitmap !== null && bitmap.width === 64 && bitmap.height === 32;
+  const usable = bitmap !== null && capeFormat(bitmap.width, bitmap.height);
   if (bitmap !== null && !usable && !warnedSizes.has(url)) {
     warnedSizes.add(url);
     console.warn(`[art] 披风尺寸 ${bitmap.width}x${bitmap.height} 不是 64x32，显示占位块：${url}`);

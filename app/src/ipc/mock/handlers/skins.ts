@@ -50,8 +50,8 @@ function fileName(path: string): string {
 function changeableAccount(uuid: string) {
   if (!hasMockAccount(uuid)) throw new IpcError("AccountNotFound", `账户不存在: ${uuid}`, { uuid });
   const account = mockCredentialAccount(uuid);
-  if (account === undefined) throw invalid("accountUuid", "offline", "离线账户不能更换皮肤", { uuid });
-  if (account.status === "expired") throw invalid("accountUuid", "expired", "账户登录已失效，请重新登录后再更换皮肤", { uuid });
+  if (account === undefined) throw invalid("accountUuid", "offline", "离线账户不能更换皮肤或披风", { uuid });
+  if (account.status === "expired") throw invalid("accountUuid", "expired", "账户登录已失效，请重新登录后再更换皮肤或披风", { uuid });
   return account;
 }
 

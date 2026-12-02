@@ -215,7 +215,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - 读拥有的披风：`fetch_minecraft_profile` 读一次完整档案（`MinecraftProfile`：名字、此刻的皮肤与披风、拥有的全部披风 `OwnedCape { id, alias, url, active }`），与令牌链的「获取游戏档案」同一请求、重试与错误映射。`state` 既不是 `ACTIVE` 也不是 `INACTIVE` 的照样列出，算没在穿，记一条 warn。
 - 外置：`PUT {API 根地址}api/user/profile/{无连字符的 uuid}/cape`，multipart 只有 `file` 一段，文件名固定 `cape.png`、`Content-Type: image/png`，理由同皮肤的 `skin.png`；清除是对同一路径 `DELETE`。规范规定成功回 204。
 
-门面的 `set_cape`（正版）、`upload_cape`、`reset_cape`（外置）与换皮肤走同一套流程：排这个账户的续期闸，进闸后看冷却，读库并拒离线与已失效，确保令牌，写请求只发一次，401 至多再发一次，回音是 `Accepted` 或超时、断开时读回档案判定，写回用 `update_credential_account`，等回音期间账户被删时不写回、结果带 `account_removed`。写请求的失败同样不判令牌失效：外置站点积分不够时回的 403 `ForbiddenOperationException` 原样报出。冷却与换皮肤共用这个账户的同一格：披风收到 429 之后，冷却期内同一账户换皮肤也一个请求都不发，反过来同样，否则换个材质就能再撞一次限流。判定：
+门面的 `set_cape`（正版）、`upload_cape`、`reset_cape`（外置）与换皮肤走同一套流程：排这个账户的续期闸，进闸后看冷却，读库并拒离线与已失效，再拒账户类型对不上的（`SkinChangeRefusal::UnsupportedAccount`：正版没有上传、清除披风的接口，外置没有拥有的披风可选），确保令牌，写请求只发一次，401 至多再发一次，回音是 `Accepted` 或超时、断开时读回档案判定，写回用 `update_credential_account`，等回音期间账户被删时不写回、结果带 `account_removed`。写请求的失败同样不判令牌失效：外置站点积分不够时回的 403 `ForbiddenOperationException` 原样报出。冷却与换皮肤共用这个账户的同一格：披风收到 429 之后，冷却期内同一账户换皮肤也一个请求都不发，反过来同样，否则换个材质就能再撞一次限流。判定：
 
 - 切换：回音或读回的档案里，此刻启用的那件的 id 等于所求算已生效；不显示披风时，档案里没有启用的披风算已生效。
 - 上传：进闸后再读一次会话档案，`uploadableTextures` 不含 `cape` 时报 `TextureUploadNotAllowed`（`texture` 为 `cape`），一个写请求都不发。204 之后读回会话档案：披风地址非空且不同于换之前算已生效；地址没变时拿草稿与旧披风缓存比像素，相同（同一张图再传一次）算已生效，不同带 `stale`。
@@ -243,7 +243,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 
 | `field` | `reason` |
 | --- | --- |
-| `accountUuid` | `offline`、`expired`（另带 `uuid`，同换皮肤）；`unsupported_account`：账户类型不对，`list_owned_capes`、`set_cape` 只收正版，`upload_cape`、`reset_cape` 只收外置 |
+| `accountUuid` | `offline`、`expired`（同换皮肤）；`unsupported_account`：账户类型不对，`list_owned_capes`、`set_cape` 只收正版，`upload_cape`、`reset_cape` 只收外置。三者都由门面的 `SkinChangeRefused` 报出，另带 `uuid` |
 | `draftKey` | `unknown_draft`；`bad_size`（另带 `width`、`height`）：草稿不是 64 × 32 |
 | `path` | 同 `prepare_skin_file`，`bad_size` 指不是 64 × 32 |
 

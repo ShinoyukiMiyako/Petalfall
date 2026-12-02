@@ -1,6 +1,6 @@
 // 披风：正版切换与隐藏，外置上传与清除。命令只回答结果，图片走材质协议的 /cape/ 与 /draft/。
 // 参数错误一律 invalid_argument，detail 为 { field, reason }：accountUuid 的 offline、expired、unsupported_account
-// （正版账户调外置命令或反过来）；draftKey 的 unknown_draft、bad_size（草稿不是 64 × 32，另带 width、height）；
+// （正版账户调外置命令或反过来），三者都另带 uuid；draftKey 的 unknown_draft、bad_size（草稿不是 64 × 32，另带 width、height）；
 // path 的错误同 prepareSkinFile。账户不存在报 AccountNotFound；账户与服务的失败用 AuthErrorCode，同换皮肤。
 
 import type { CapeInfoDto } from "./art";

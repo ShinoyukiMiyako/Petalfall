@@ -37,18 +37,17 @@ function fileName(path: string): string {
 }
 
 /**
- * 与后端同一先后：账户不存在报 AccountNotFound；离线账户报 offline；正版、外置对不上命令报 unsupported_account；
- * 最后才看登录是否已失效。
+ * 与后端同一先后：账户不存在报 AccountNotFound；离线账户报 offline；登录已失效报 expired；最后才看正版、外置
+ * 对不上命令，报 unsupported_account。三种拒绝都另带 uuid，原文同后端。
  */
 function capeAccount(uuid: string, kind: "microsoft" | "authlib_injector"): AccountDto {
   if (!hasMockAccount(uuid)) throw new IpcError("AccountNotFound", `账户不存在: ${uuid}`, { uuid });
   const account = mockCredentialAccount(uuid);
-  if (account === undefined) throw invalid("accountUuid", "offline", "离线账户不能更换皮肤", { uuid });
+  if (account === undefined) throw invalid("accountUuid", "offline", "离线账户不能更换皮肤或披风", { uuid });
+  if (account.status === "expired") throw invalid("accountUuid", "expired", "账户登录已失效，请重新登录后再更换皮肤或披风", { uuid });
   if (account.account_type !== kind) {
-    const message = kind === "microsoft" ? "外置登录账户的披风只能上传或清除" : "正版账户的披风只能在已拥有的披风里切换";
-    throw invalid("accountUuid", "unsupported_account", message);
+    throw invalid("accountUuid", "unsupported_account", "正版账户只能在已拥有的披风中切换，外置登录账户只能上传或清除披风", { uuid });
   }
-  if (account.status === "expired") throw invalid("accountUuid", "expired", "账户登录已失效，请重新登录后再更换皮肤", { uuid });
   return account;
 }
 
