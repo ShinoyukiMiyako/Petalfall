@@ -2,7 +2,8 @@
 // 文件有四个来源：拖进投放区（第一步期间独占窗口拖放）、「选择文件」的系统对话框、路径输入框，
 // 以及外壳在没有接收方时把拖进窗口的整合包经路由带进来（打开弹窗即读取）。
 // 确认的内容与资源详情里的整合包面板相同（共用 PackForm），版本只读；其后列出包内每个 Mod 与其他可选文件，
-// 可选文件默认勾上，取消勾选的不下载。还有需要到 CurseForge 网页手动下载的文件时不能导入：打开清单认领完，
+// 可选文件默认勾上，取消勾选的不下载。覆盖层里随包自带的 jar（任意深度）在包内 Mod 之后单独成节，标明未经平台验证。
+// 还有需要到 CurseForge 网页手动下载的文件时不能导入：打开清单认领完，
 // 回到确认步原地重新读一次（名字、封面、勾选都保留），受限数为 0 后才能提交。
 
 import { AnimatePresence, motion, useIsPresent } from "framer-motion";
@@ -32,6 +33,7 @@ import { SectionTitle } from "../../ui/SectionTitle";
 import { Tag } from "../../ui/Tag";
 import { TextInput } from "../../ui/TextInput";
 import { Tooltip } from "../../ui/Tooltip";
+import { WarnNote } from "../../ui/WarnNote";
 import { BlockedFilesModal, Fade } from "./BlockedFilesModal";
 import { IMPORT_COPY, MODPACK_COPY, SEARCH_COPY } from "./copy";
 import { uniqueName } from "./names";
@@ -136,21 +138,22 @@ export function shownChooseError(face: ReadFace | null, settled: string | null, 
   return face === "pending" ? held : null;
 }
 
-/** 确认步里随重读与认领变化的那一处、以及包里有没有其他可选文件；选文件步时为 null。 */
+/** 确认步里随重读与认领变化的那一处、以及包里有没有其他可选文件与随包自带的 jar；选文件步时为 null。 */
 export interface ConfirmShape {
   /** 那一处已换成「正在重新读取」（重读过了等待期才换，等待期照旧是受限说明）。 */
   reread: boolean;
   blocked: number;
   extras: number;
+  bundled: number;
 }
 
 /**
  * 弹窗的布局签名，交给 Modal 的 layoutKey：弹窗随输入与读取频繁重渲染，只在步骤、确认步底部那一处说明、
- * 有没有其他可选文件、选文件步的错误变了时才量布局、播形变。
+ * 有没有其他可选文件、有没有随包自带的 jar、选文件步的错误变了时才量布局、播形变。
  */
 export function importLayoutKey(confirm: ConfirmShape | null, error: string | null): string {
   if (confirm === null) return `choose:${error === null ? "" : error}`;
-  return `confirm:${confirm.reread ? "reread" : `blocked:${confirm.blocked}`}:${confirm.extras > 0}`;
+  return `confirm:${confirm.reread ? "reread" : `blocked:${confirm.blocked}`}:${confirm.extras > 0}:${confirm.bundled > 0}`;
 }
 
 /** 打开导入弹窗的请求：带着文件时打开即读取它。每次打开都是新对象，弹窗据此重置。 */
@@ -244,7 +247,9 @@ export function ImportModpackDialog({ request, onClose, online }: ImportModpackD
   if (settled && heldError !== settledError) setHeldError(settledError);
   const chooseError = shownChooseError(face, settledError, heldError);
   const layoutKey = importLayoutKey(
-    confirming ? { reread: rereadFace === "shown", blocked: preview.data.blocked_files.length, extras: preview.data.optional_extras.length } : null,
+    confirming
+      ? { reread: rereadFace === "shown", blocked: preview.data.blocked_files.length, extras: preview.data.optional_extras.length, bundled: preview.data.bundled_jars.length }
+      : null,
     chooseError,
   );
   const step = confirming ? "confirm" : "choose";
@@ -474,6 +479,46 @@ function PackFileRow({ entry, included, narrow, disabled, onToggle }: PackFileRo
   );
 }
 
+export type BundledJar = ModpackPreviewDto["bundled_jars"][number];
+
+/** 随包自带的一个 jar：落点与大小；不直接在 mods/ 下的（加载器不加载）标出来，窄档里标签换到落点下一行。 */
+function BundledJarRow({ jar, narrow }: { jar: BundledJar; narrow: boolean }) {
+  const tag = jar.loaded ? null : (
+    <Tag tone="neutral" size="sm">
+      {IMPORT_COPY.tagNotLoaded}
+    </Tag>
+  );
+  return (
+    <ListRow
+      size="sm"
+      title={
+        <Tooltip content={jar.path}>
+          <span className={styles.modName}>{jar.path}</span>
+        </Tooltip>
+      }
+      meta={narrow && tag !== null ? <span className={styles.modTagBelow}>{tag}</span> : undefined}
+      trailing={
+        <span className={styles.modTrailing}>
+          {narrow ? null : tag}
+          <span>{IMPORT_COPY.bundledJarSize(jar.size)}</span>
+        </span>
+      }
+    />
+  );
+}
+
+/** 随包自带的 jar 的清单。导入确认步的那一节与平台整合包面板的清单弹窗共用。 */
+export function BundledJarList({ jars }: { jars: readonly BundledJar[] }) {
+  const narrow = useShell().tier === "compact";
+  return (
+    <List aria-label={IMPORT_COPY.bundledJarsLabel}>
+      {jars.map((jar) => (
+        <BundledJarRow key={jar.path} jar={jar} narrow={narrow} />
+      ))}
+    </List>
+  );
+}
+
 interface ImportConfirmProps {
   path: string;
   preview: ModpackPreviewDto;
@@ -579,6 +624,15 @@ function ImportConfirm({ path, preview, refreshing, rereadFace, online, footerHo
           </List>
         </div>
       </section>
+      {preview.bundled_jars.length > 0 && (
+        <section className={styles.modSection} aria-label={IMPORT_COPY.bundledJarsLabel}>
+          <SectionTitle level={3}>{IMPORT_COPY.bundledJarsTitle(preview.bundled_jars.length)}</SectionTitle>
+          <WarnNote>{IMPORT_COPY.bundledJarsNote}</WarnNote>
+          <div className={styles.modList}>
+            <BundledJarList jars={preview.bundled_jars} />
+          </div>
+        </section>
+      )}
       {preview.optional_extras.length > 0 && (
         <section className={styles.modSection} aria-label={IMPORT_COPY.extrasTitle}>
           <SectionTitle level={3}>{IMPORT_COPY.extrasTitle}</SectionTitle>

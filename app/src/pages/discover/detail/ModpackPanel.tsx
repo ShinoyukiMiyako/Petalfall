@@ -7,6 +7,7 @@
 // 摘要就报整合包文件本身要手动下载时，提前说明上也能打开清单；认领后摘要读得到了，面板回到正常的安装前状态。
 // 原样重试必然同样失败的导入失败（如包里的文件落在实例自己的版本文件上），表单与取消后一样放开，改好再「重新安装」；
 // 其余失败表单只读。
+// 摘要列出覆盖层里随包自带的 jar 时，清单下多一行未经平台验证的提醒，「查看」打开与导入确认步同样的清单。
 
 import { useState } from "react";
 import { createPortal } from "react-dom";
@@ -31,11 +32,14 @@ import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
 import { Callout } from "../../../ui/Callout";
 import { Inset } from "../../../ui/Inset";
+import { Modal } from "../../../ui/Modal";
 import { ProgressBar } from "../../../ui/ProgressBar";
 import { Select } from "../../../ui/Select";
 import { SmoothPercent } from "../../../ui/SmoothPercent";
+import { WarnNote } from "../../../ui/WarnNote";
 import { BlockedFilesModal } from "../BlockedFilesModal";
-import { DETAIL_COPY, MODPACK_COPY, SEARCH_COPY } from "../copy";
+import { DETAIL_COPY, IMPORT_COPY, MODPACK_COPY, SEARCH_COPY } from "../copy";
+import { BundledJarList, type BundledJar } from "../ImportModpackDialog";
 import { instancesFromPack, type ProjectOrigin } from "../model";
 import { uniqueName } from "../names";
 import { PackForm, packFootNote, type PackFacts } from "../PackForm";
@@ -226,6 +230,8 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
   const [submitting, setSubmitting] = useState(false);
   // 打开过的清单留着它的文件与任务：重新安装后面板离开失败态，清单仍要播完退场。安装前打开的没有任务
   const [blocked, setBlocked] = useState<{ open: boolean; files: readonly BlockedFileDto[]; taskId: string | null } | null>(null);
+  // 打开过的自带 jar 清单留着打开时的那一份：开着时换了版本、摘要重读，清单不跟着变空，关上时照常播完退场
+  const [jarList, setJarList] = useState<{ open: boolean; jars: readonly BundledJar[] } | null>(null);
   // 清单摘要晚到、提醒出没、点安装后表单收起与进度块出现时，排在后面的从原位置滑过去
   const panelReflow = useReflow<HTMLDivElement>();
 
@@ -241,6 +247,7 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
   const facts = packFacts(version, summary.status === "ready" ? summary.data : null, releases);
   // 清单在读：Mod 数与下载量各占一行骨架，读到后在同一行换上文字，下面的内存与固定行不被推下去
   const listedFacts: PackFacts = summary.status === "loading" && version !== null ? { ...facts, pending: true } : facts;
+  const bundledJars = summary.status === "ready" ? summary.data.bundled_jars : [];
   // 提交的是去掉首尾空格的名字，校验也按它：否则前面多个空格就躲过重名检查，末尾多个空格又被当成 Windows 不允许的名字
   const nameError = instanceNameError(name.trim(), existing);
   const fromPack = instancesFromPack(origins, instances);
@@ -412,6 +419,38 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
           facts={listedFacts}
           readOnly={!editable}
         />
+        {/* 清单事实的一部分，摘要读到才有：不随开始安装收起，也不与安装前的提醒争第一条说明块 */}
+        <Appear>
+          {bundledJars.length > 0 && (
+            <WarnNote
+              key="bundled-jars"
+              action={
+                <Button size="sm" variant="ghost" onClick={() => setJarList({ open: true, jars: bundledJars })}>
+                  {MODPACK_COPY.viewBundledJars}
+                </Button>
+              }
+            >
+              {MODPACK_COPY.bundledJars(bundledJars.length)}
+            </WarnNote>
+          )}
+        </Appear>
+        {jarList !== null && (
+          <Modal
+            open={jarList.open}
+            onClose={() => setJarList({ ...jarList, open: false })}
+            title={IMPORT_COPY.bundledJarsTitle(jarList.jars.length)}
+            subtitle={IMPORT_COPY.bundledJarsNote}
+            icon="archive"
+            size="md"
+            footer={
+              <Button variant="secondary" onClick={() => setJarList({ ...jarList, open: false })}>
+                {MODPACK_COPY.close}
+              </Button>
+            }
+          >
+            <BundledJarList jars={jarList.jars} />
+          </Modal>
+        )}
         <PanelNotices notices={notices} />
         <Appear>
           {progress === null && versions.status === "ready" && versions.data.truncated && (

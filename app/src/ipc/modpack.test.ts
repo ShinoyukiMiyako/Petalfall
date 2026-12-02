@@ -9,7 +9,7 @@ import { resetMocks } from "./mock";
 import { clearMockEventListeners } from "./mock/events";
 import { acquireMockInstance } from "./mock/handlers/instances";
 import { reset as resetLaunchMock } from "./mock/handlers/launch";
-import { MOCK_DOWNLOADS_DIR, seedMockDownloads, setMockModpackPace } from "./mock/handlers/modpack";
+import { MOCK_DOWNLOADS_DIR, mockBundledJars, seedMockDownloads, setMockModpackPace } from "./mock/handlers/modpack";
 import { mockRevealedPaths } from "./mock/handlers/instances";
 import {
   EXPORT_EXTRAS,
@@ -24,6 +24,7 @@ import {
   previewModpackExport,
   summarizePlatformModpack,
   type BlockedFileDto,
+  type BundledJarDto,
   type ModpackExportOptions,
   type ModpackSource,
 } from "./modpack";
@@ -35,6 +36,13 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
 const local: ModpackSource = { kind: "file", path: "D:/下载/我的整合包.mrpack" };
+/** 假后端夹具覆盖层里的 jar：client-overrides 的 mods/pack-tweaks.jar 盖掉 overrides 的 mods/Pack-Tweaks.jar。 */
+const MOCK_PACK_JARS: BundledJarDto[] = [
+  { path: "kubejs/libs/Script-Utils.JAR", size: 30_720, loaded: false },
+  { path: "mods/config-helper.jar", size: 48_128, loaded: true },
+  { path: "mods/legacy/old-helper.jar", size: 20_480, loaded: false },
+  { path: "mods/pack-tweaks.jar", size: 13_312, loaded: true },
+];
 const platform: ModpackSource = { kind: "platform", platform: "modrinth", project_id: "1KVo5zza", version_id: "v14" };
 
 beforeEach(() => {
@@ -123,6 +131,7 @@ describe("整合包 mock", () => {
       remote_bytes: 96_468_992,
       override_files: 57,
       override_bytes: 364_233,
+      bundled_jars: MOCK_PACK_JARS,
     });
     // 同一个包的旧版本是另一份清单
     expect(await summarizePlatformModpack("modrinth", "1KVo5zza", "fo-5120")).toMatchObject({ version: "5.12.0", minecraft: "1.20.1", mod_files: 38 });
@@ -352,6 +361,30 @@ describe("整合包 mock：可选文件与需要手动下载的文件", () => {
     expect(zip.mods.some((m) => m.optional)).toBe(false);
     expect(zip.optional_extras).toEqual([]);
     expect(zip.blocked_files).toEqual([]);
+  });
+
+  it("随包自带的 jar：本地预览与平台摘要给出同一份清单，mods/ 直下的那几个与 Mod 清单里标「包内自带」的一一对应", async () => {
+    const mrpack = await previewModpack("D:\\Downloads\\生存.mrpack");
+    expect(mrpack.bundled_jars).toEqual(MOCK_PACK_JARS);
+    expect((await previewModpack("D:\\Downloads\\Pack.zip")).bundled_jars).toEqual(MOCK_PACK_JARS);
+    expect((await summarizePlatformModpack("curseforge", "396246", "5880001")).bundled_jars).toEqual(MOCK_PACK_JARS);
+    expect(mrpack.bundled_jars.filter((j) => j.loaded).map((j) => j.path)).toEqual(mrpack.mods.filter((m) => m.availability === "bundled").map((m) => m.path));
+  });
+
+  it("随包自带的 jar 与后端同一口径：任意深度、扩展名不分大小写，上层按落点不分大小写盖掉下层，只有 mods/ 直下的会加载", () => {
+    const jars = mockBundledJars([
+      { layer: "client-overrides/", path: "mods/A.jar", size: 4 },
+      { layer: "overrides/", path: "mods/a.jar", size: 1 },
+      { layer: "overrides/", path: "config/b.JAR", size: 2 },
+      { layer: "overrides/", path: "mods/sub/c.jar", size: 3 },
+      { layer: "overrides/", path: "README.md", size: 5 },
+      { layer: "overrides/", path: "mods/notes.txt", size: 6 },
+    ]);
+    expect(jars).toEqual([
+      { path: "config/b.JAR", size: 2, loaded: false },
+      { path: "mods/A.jar", size: 4, loaded: true },
+      { path: "mods/sub/c.jar", size: 3, loaded: false },
+    ]);
   });
 
   it("带受限文件的包：两个文件进 blocked_files，Mod 清单里标 blocked；认领一个后只剩另一个，那一个标 claimed", async () => {
