@@ -27,7 +27,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::account::{GameProfile, SkinModel, SkinRef};
 use crate::error::{AuthError, Result};
-use crate::texture::WriteReply;
+use crate::texture::{WriteReply, png_part, retry_after_secs};
 
 /// 设备码流请求的 OAuth scope。
 const SCOPE: &str = "XboxLive.signin offline_access";
@@ -556,30 +556,123 @@ impl MicrosoftAuth {
         model: SkinModel,
         timeout: Duration,
     ) -> Result<WriteReply> {
-        let _ = (minecraft_token, png, model, timeout);
-        Err(AuthError::Response {
-            context: "更换皮肤",
-            detail: "skin-upload 占位：正版上传皮肤尚未实现".into(),
-        })
+        let url = format!("{}/minecraft/profile/skins", self.endpoints.minecraft_base);
+        let form = reqwest::multipart::Form::new()
+            .text("variant", skin_variant(model))
+            .part("file", png_part(png));
+        let request = self.client.post(url).multipart(form);
+        self.send_skin_write(request, minecraft_token, timeout, "更换皮肤")
+            .await
     }
 
     /// 恢复默认皮肤：DELETE {minecraft_base}/minecraft/profile/skins/active。只发一次。
     pub async fn reset_skin(&self, minecraft_token: &str, timeout: Duration) -> Result<WriteReply> {
-        let _ = (minecraft_token, timeout);
-        Err(AuthError::Response {
-            context: "恢复默认皮肤",
-            detail: "skin-upload 占位：正版恢复默认皮肤尚未实现".into(),
-        })
+        let url = format!(
+            "{}/minecraft/profile/skins/active",
+            self.endpoints.minecraft_base
+        );
+        let request = self.client.delete(url);
+        self.send_skin_write(request, minecraft_token, timeout, "恢复默认皮肤")
+            .await
     }
 
     /// 读档案里此刻启用的皮肤（换皮肤之后读回用）：GET /minecraft/profile，经令牌链同样的重试；
     /// 404 报 MinecraftProfileNotFound。
     pub async fn active_profile_skin(&self, minecraft_token: &str) -> Result<Option<SkinRef>> {
-        let _ = minecraft_token;
-        Err(AuthError::Response {
-            context: "读回游戏档案",
-            detail: "skin-upload 占位：读回正版档案皮肤尚未实现".into(),
-        })
+        let read = self.chain_step("读回游戏档案", || self.fetch_profile(minecraft_token));
+        let (_, skin) = self.cancellable(read).await?;
+        Ok(skin)
+    }
+
+    /// 发一次换皮肤的写请求并把回音翻成 [`WriteReply`]。
+    ///
+    /// 不经重试策略：写请求重发一次就可能多换一次，或在限流时把账户推向更长的封禁；401 之后换不换令牌、
+    /// 超时之后读不读回由调用方决定。也不挂取消令牌：请求发出后半途丢弃，服务器那边换没换就无从得知。
+    async fn send_skin_write(
+        &self,
+        request: reqwest::RequestBuilder,
+        minecraft_token: &str,
+        timeout: Duration,
+        step: &'static str,
+    ) -> Result<WriteReply> {
+        let started = Instant::now();
+        let resp = request
+            .bearer_auth(minecraft_token)
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(|source| AuthError::Http {
+                context: step,
+                source,
+            })?;
+        let status = resp.status();
+        tracing::info!(
+            step,
+            status = status.as_u16(),
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "换皮肤的写请求已回应"
+        );
+        if status == StatusCode::UNAUTHORIZED {
+            return Ok(WriteReply::Unauthorized);
+        }
+        // 429 要单独报：service_unavailable 把它与 5xx 归在一起，而这里 429 不重试、要按 Retry-After 冷却。
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            return Err(AuthError::RateLimited {
+                step,
+                retry_after: retry_after_secs(resp.headers()),
+            });
+        }
+        if let Some(err) = service_unavailable(status, step) {
+            return Err(err);
+        }
+        let text = resp.text().await.map_err(|source| AuthError::Http {
+            context: step,
+            source,
+        })?;
+        // 与 login_with_xbox 同一认法：拒绝未获批准的应用时回包结构没有公开，只按原文子串认。
+        if status == StatusCode::FORBIDDEN
+            && text
+                .to_ascii_lowercase()
+                .contains("invalid app registration")
+        {
+            return Err(AuthError::AppNotApproved);
+        }
+        if status.is_success() {
+            // 成功回包按文档是整份档案；空正文或别的形状只说明服务器收下了，此刻的皮肤要调用方读回。
+            return Ok(match serde_json::from_str::<ProfileBody>(&text) {
+                Ok(body) => WriteReply::Profile(active_skin(&body.skins)),
+                Err(_) => WriteReply::Accepted,
+            });
+        }
+        Err(write_rejection(status, &text, step))
+    }
+}
+
+/// 写接口非 2xx（已排除 401、429、5xx 与未获批准）的报错：正文带 `errorMessage` 或 `error` 时把服务器原文
+/// 交给玩家（尺寸不对、图片不合规这类只有服务器说得清），都没有时只报状态码。
+fn write_rejection(status: StatusCode, text: &str, step: &'static str) -> AuthError {
+    let body = serde_json::from_str::<WriteErrorBody>(text).ok();
+    match body {
+        Some(WriteErrorBody {
+            error,
+            error_message: Some(message),
+        }) => AuthError::TextureRejected {
+            status: status.as_u16(),
+            error,
+            message,
+        },
+        Some(WriteErrorBody {
+            error: Some(error),
+            error_message: None,
+        }) => AuthError::TextureRejected {
+            status: status.as_u16(),
+            message: error.clone(),
+            error: Some(error),
+        },
+        _ => AuthError::Response {
+            context: step,
+            detail: format!("HTTP {status}"),
+        },
     }
 }
 
@@ -754,6 +847,15 @@ struct SkinBody {
     url: String,
     #[serde(default)]
     variant: Option<String>,
+}
+
+/// 写接口错误回包里读得到的两项；别的字段不读。
+#[derive(serde::Deserialize)]
+struct WriteErrorBody {
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default, rename = "errorMessage")]
+    error_message: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -1958,5 +2060,438 @@ mod tests {
         assert!(failed[0].contains(r#"step="XSTS 授权""#), "{}", failed[0]);
         assert!(failed[0].contains("attempts=1"), "{}", failed[0]);
         assert_eq!(captured.lines_with(STEP_DONE).len(), 1, "XBL 那一步走完了");
+    }
+
+    // --- 换皮肤的写接口 ---
+
+    /// 测试用的图片字节：带 CR LF 与零字节，切段或转码出错时逐字节比对会露出来。
+    const SKIN_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\r\n\r\nskin-pixels\0\xff";
+    const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+    const NEW_SKIN_URL: &str = "http://textures.minecraft.net/texture/new";
+
+    fn profile_reply(skins: serde_json::Value) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({
+            "id": "0123456789abcdef0123456789abcdef",
+            "name": "PetalfallPlayer",
+            "skins": skins,
+            "capes": []
+        }))
+    }
+
+    /// multipart 的一段：头部原文与正文字节。
+    struct FormPart {
+        headers: String,
+        body: Vec<u8>,
+    }
+
+    fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+        haystack.windows(needle.len()).position(|w| w == needle)
+    }
+
+    /// 按 Content-Type 里的 boundary 把请求体切成段。只认规整的写法：首行是分隔行，每段头部与正文隔一个空行，
+    /// 段与段之间是 CR LF 加分隔行，最后一个分隔行带 `--` 收尾。
+    fn form_parts(request: &wiremock::Request) -> Vec<FormPart> {
+        let content_type = request
+            .headers
+            .get("content-type")
+            .expect("请求带 Content-Type")
+            .to_str()
+            .unwrap();
+        let boundary = content_type
+            .strip_prefix("multipart/form-data; boundary=")
+            .unwrap_or_else(|| panic!("不是 multipart 请求：{content_type}"));
+        let delimiter = format!("\r\n--{boundary}");
+        let mut rest = request
+            .body
+            .strip_prefix(format!("--{boundary}\r\n").as_bytes())
+            .expect("请求体以分隔行开头");
+        let mut parts = Vec::new();
+        loop {
+            let end = find(rest, delimiter.as_bytes()).expect("每段之后都有分隔行");
+            let segment = &rest[..end];
+            let gap = find(segment, b"\r\n\r\n").expect("头部与正文之间有空行");
+            parts.push(FormPart {
+                headers: String::from_utf8(segment[..gap].to_vec()).unwrap(),
+                body: segment[gap + 4..].to_vec(),
+            });
+            rest = &rest[end + delimiter.len()..];
+            if rest == b"--\r\n" {
+                return parts;
+            }
+            rest = rest.strip_prefix(b"\r\n").expect("分隔行之后换行");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn upload_skin_posts_variant_and_png_as_two_form_parts() {
+        for (model, variant) in [(SkinModel::Wide, "classic"), (SkinModel::Slim, "slim")] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/minecraft/profile/skins"))
+                .and(header("authorization", "Bearer MC-TOKEN"))
+                .respond_with(ResponseTemplate::new(200))
+                .expect(1)
+                .mount(&server)
+                .await;
+
+            let reply = auth_for(&server)
+                .upload_skin("MC-TOKEN", SKIN_PNG.to_vec(), model, WRITE_TIMEOUT)
+                .await
+                .unwrap();
+            // 空正文：服务器收下了，但此刻的皮肤要读回才知道。
+            assert_eq!(reply, WriteReply::Accepted);
+
+            let requests = server.received_requests().await.unwrap();
+            let parts = form_parts(&requests[0]);
+            assert_eq!(parts.len(), 2, "只该有 variant 与 file 两段");
+            assert_eq!(
+                parts[0].headers,
+                r#"Content-Disposition: form-data; name="variant""#
+            );
+            assert_eq!(parts[0].body, variant.as_bytes());
+            assert_eq!(
+                parts[1].headers,
+                "Content-Disposition: form-data; name=\"file\"; filename=\"skin.png\"\r\n\
+                 Content-Type: image/png"
+            );
+            assert_eq!(parts[1].body, SKIN_PNG, "文件段要与传入的字节逐字节相同");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn upload_skin_takes_the_active_skin_from_a_profile_reply() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/minecraft/profile/skins"))
+            .respond_with(profile_reply(json!([
+                { "id": "old", "state": "INACTIVE", "url": "http://textures.minecraft.net/texture/old", "variant": "CLASSIC" },
+                { "id": "new", "state": "ACTIVE", "url": NEW_SKIN_URL, "variant": "SLIM" }
+            ])))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let reply = auth_for(&server)
+            .upload_skin(
+                "MC-TOKEN",
+                SKIN_PNG.to_vec(),
+                SkinModel::Slim,
+                WRITE_TIMEOUT,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            reply,
+            WriteReply::Profile(Some(SkinRef {
+                url: NEW_SKIN_URL.into(),
+                model: SkinModel::Slim,
+            }))
+        );
+        assert_eq!(
+            hits(&server, "/minecraft/profile").await,
+            0,
+            "回包已是档案，不读回"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn upload_skin_treats_a_reply_that_is_not_a_profile_as_accepted() {
+        let reply = upload_once(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
+            .await
+            .unwrap();
+        assert_eq!(reply, WriteReply::Accepted);
+    }
+
+    /// 上传端点回 `response`，只许收到一次请求，返回 upload_skin 的结果。客户端带着会重试的策略：
+    /// 写请求若误走了重试，`expect(1)` 在服务器释放时就挂。
+    async fn upload_once(response: ResponseTemplate) -> Result<WriteReply> {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/minecraft/profile/skins"))
+            .respond_with(response)
+            .expect(1)
+            .mount(&server)
+            .await;
+        auth_for(&server)
+            .with_retry(three_attempts())
+            .upload_skin(
+                "MC-TOKEN",
+                SKIN_PNG.to_vec(),
+                SkinModel::Wide,
+                WRITE_TIMEOUT,
+            )
+            .await
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn upload_skin_rate_limit_is_reported_once_with_retry_after() {
+        let err = upload_once(ResponseTemplate::new(429).insert_header("Retry-After", "90"))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                AuthError::RateLimited {
+                    step: "更换皮肤",
+                    retry_after: Some(90)
+                }
+            ),
+            "{err:?}"
+        );
+        assert!(!err.is_retryable());
+
+        let err = upload_once(ResponseTemplate::new(429)).await.unwrap_err();
+        assert!(
+            matches!(
+                err,
+                AuthError::RateLimited {
+                    retry_after: None,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn upload_skin_server_error_is_not_retried() {
+        for status in [500u16, 503] {
+            let err =
+                upload_once(ResponseTemplate::new(status).set_body_string("<html>down</html>"))
+                    .await
+                    .unwrap_err();
+            match err {
+                AuthError::ServiceUnavailable { step, status: got } => {
+                    assert_eq!(step, "更换皮肤");
+                    assert_eq!(got, status);
+                }
+                other => panic!("HTTP {status} 期望 ServiceUnavailable，得到 {other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn upload_skin_unauthorized_is_handed_back_to_the_caller() {
+        let reply = upload_once(ResponseTemplate::new(401)).await.unwrap();
+        assert_eq!(reply, WriteReply::Unauthorized);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn upload_skin_maps_invalid_app_registration_to_app_not_approved() {
+        let err = upload_once(ResponseTemplate::new(403).set_body_json(json!({
+            "path": "/minecraft/profile/skins",
+            "errorMessage": "Invalid app registration, see https://aka.ms/AppRegInfo for more information"
+        })))
+        .await
+        .unwrap_err();
+        assert!(matches!(err, AuthError::AppNotApproved), "{err:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn upload_skin_rejection_carries_the_server_message() {
+        let err = upload_once(ResponseTemplate::new(400).set_body_json(json!({
+            "path": "/minecraft/profile/skins",
+            "error": "IllegalArgumentException",
+            "errorMessage": "Could not validate image data."
+        })))
+        .await
+        .unwrap_err();
+        match &err {
+            AuthError::TextureRejected {
+                status,
+                error,
+                message,
+            } => {
+                assert_eq!(*status, 400);
+                assert_eq!(error.as_deref(), Some("IllegalArgumentException"));
+                assert_eq!(message, "Could not validate image data.");
+            }
+            other => panic!("期望 TextureRejected，得到 {other:?}"),
+        }
+        assert!(
+            err.to_string().contains("Could not validate image data."),
+            "{err}"
+        );
+
+        // 只有 error 一项时，原文取它。
+        let err = upload_once(ResponseTemplate::new(400).set_body_json(json!({
+            "error": "Bad image"
+        })))
+        .await
+        .unwrap_err();
+        match err {
+            AuthError::TextureRejected { error, message, .. } => {
+                assert_eq!(error.as_deref(), Some("Bad image"));
+                assert_eq!(message, "Bad image");
+            }
+            other => panic!("期望 TextureRejected，得到 {other:?}"),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn upload_skin_other_failures_report_the_status_code() {
+        let err = upload_once(ResponseTemplate::new(404)).await.unwrap_err();
+        match err {
+            AuthError::Response { context, detail } => {
+                assert_eq!(context, "更换皮肤");
+                assert!(detail.contains("404"), "{detail}");
+            }
+            other => panic!("期望 Response，得到 {other:?}"),
+        }
+
+        // 403 但不是未获批准、正文也没有错误字段：同样只报状态码。
+        let err = upload_once(ResponseTemplate::new(403).set_body_string("Forbidden"))
+            .await
+            .unwrap_err();
+        match err {
+            AuthError::Response { detail, .. } => assert!(detail.contains("403"), "{detail}"),
+            other => panic!("期望 Response，得到 {other:?}"),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn upload_skin_gives_up_at_the_timeout_without_retrying() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/minecraft/profile/skins"))
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(5)))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let started = Instant::now();
+        let err = auth_for(&server)
+            .with_retry(three_attempts())
+            .upload_skin(
+                "MC-TOKEN",
+                SKIN_PNG.to_vec(),
+                SkinModel::Wide,
+                Duration::from_millis(300),
+            )
+            .await
+            .unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(3), "时限没有生效");
+        match err {
+            AuthError::Http { context, source } => {
+                assert_eq!(context, "更换皮肤");
+                assert!(source.is_timeout(), "{source:?}");
+            }
+            other => panic!("期望 Http 超时，得到 {other:?}"),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn reset_skin_deletes_the_active_skin_once() {
+        let server = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .and(path("/minecraft/profile/skins/active"))
+            .and(header("authorization", "Bearer MC-TOKEN"))
+            .respond_with(profile_reply(json!([])))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let reply = auth_for(&server)
+            .with_retry(three_attempts())
+            .reset_skin("MC-TOKEN", WRITE_TIMEOUT)
+            .await
+            .unwrap();
+        assert_eq!(reply, WriteReply::Profile(None));
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1, "只发一次 DELETE，不读回");
+        assert!(requests[0].body.is_empty(), "恢复默认不带请求体");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn reset_skin_names_its_own_step_in_errors() {
+        let server = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .and(path("/minecraft/profile/skins/active"))
+            .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "30"))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let err = auth_for(&server)
+            .with_retry(three_attempts())
+            .reset_skin("MC-TOKEN", WRITE_TIMEOUT)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                AuthError::RateLimited {
+                    step: "恢复默认皮肤",
+                    retry_after: Some(30)
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn active_profile_skin_reads_back_with_the_chain_retry() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/minecraft/profile"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/minecraft/profile"))
+            .and(header("authorization", "Bearer MC-TOKEN"))
+            .respond_with(profile_reply(json!([
+                { "id": "new", "state": "ACTIVE", "url": NEW_SKIN_URL, "variant": "CLASSIC" }
+            ])))
+            .mount(&server)
+            .await;
+
+        let skin = auth_for(&server)
+            .with_retry(three_attempts())
+            .active_profile_skin("MC-TOKEN")
+            .await
+            .unwrap();
+        assert_eq!(
+            skin,
+            Some(SkinRef {
+                url: NEW_SKIN_URL.into(),
+                model: SkinModel::Wide,
+            })
+        );
+        assert_eq!(hits(&server, "/minecraft/profile").await, 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn active_profile_skin_without_a_profile_is_profile_not_found() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/minecraft/profile"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+
+        let err = auth_for(&server)
+            .active_profile_skin("MC-TOKEN")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, AuthError::MinecraftProfileNotFound),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn skin_variant_and_active_skin_are_inverse() {
+        let vectors = [(SkinModel::Wide, "classic"), (SkinModel::Slim, "slim")];
+        for (model, variant) in vectors {
+            assert_eq!(skin_variant(model), variant);
+            let body = SkinBody {
+                state: "ACTIVE".into(),
+                url: NEW_SKIN_URL.into(),
+                variant: Some(variant.into()),
+            };
+            assert_eq!(active_skin(&[body]).map(|skin| skin.model), Some(model));
+        }
     }
 }
