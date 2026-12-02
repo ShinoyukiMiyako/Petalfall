@@ -179,12 +179,21 @@ describe("常玩加载器", () => {
 });
 
 describe("近 7 天时长短写与累计", () => {
-  it("日位上方的时长短写：满 60 分钟写小时（一位小数，整点不写 .0），否则写分钟", () => {
+  it("日位上方的时长短写只舍不入：满 60 分钟写小时（一位小数，整点不写 .0），否则写分钟", () => {
     expect(barValue(0)).toBe("0m");
     expect(barValue(59)).toBe("59m");
+    // 59.6 分钟取整为 60，与悬停提示的「1 小时」一致
+    expect(barValue(59.6)).toBe("1h");
     expect(barValue(60)).toBe("1h");
+    expect(barValue(65)).toBe("1h");
+    expect(barValue(66)).toBe("1.1h");
     expect(barValue(90)).toBe("1.5h");
-    expect(barValue(125)).toBe("2.1h");
+    expect(barValue(119)).toBe("1.9h");
+    expect(barValue(120)).toBe("2h");
+    expect(barValue(125)).toBe("2h");
+    expect(barValue(131)).toBe("2.1h");
+    expect(barValue(179)).toBe("2.9h");
+    expect(barValue(600)).toBe("10h");
   });
 
   it("累计时长按整小时四舍五入，占位项不计", () => {

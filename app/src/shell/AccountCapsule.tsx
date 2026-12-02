@@ -7,9 +7,10 @@
 //
 // 切换菜单的行带头像与两行文字，通用菜单画不了，这里自己实现同一套键盘约定：
 // 打开即聚焦当前账户，↑↓ 循环移动，Home / End 到首尾，Enter / Space 执行，Esc 关闭并把焦点还给胶囊。
+// 有弹窗正在退场时，胶囊上键盘 Enter / Space 触发的点击不打开菜单，口径同 MenuButton。
 
 import { AnimatePresence, motion, useReducedMotionConfig, type HTMLMotionProps } from "framer-motion";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { Icon } from "../art/Icon";
 import type { SkinSource } from "../art/skin/layout";
 import { AccountAvatar } from "../art/skin/AccountAvatar";
@@ -21,6 +22,7 @@ import { isImeComposing } from "../lib/util";
 import { useLauncherActions, useLauncherSelector } from "../state/launcher";
 import { skinSource, useSkinInfo } from "../state/queries/home";
 import { activeAccount, anyGameActive } from "../state/selectors";
+import { isModalExiting } from "../ui/Modal";
 import { Popover, usePopoverInitialFocus } from "../ui/Popover";
 import { Skeleton } from "../ui/Skeleton";
 import { Tooltip } from "../ui/Tooltip";
@@ -130,9 +132,15 @@ export function AccountCapsule() {
     close();
     go({ page: "accounts" });
   };
-  const onClick = () => {
-    if (account === null) go({ page: "accounts" });
-    else setOpen((v) => !v);
+  const onClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    if (account === null) {
+      go({ page: "accounts" });
+      return;
+    }
+    // 焦点停在胶囊上时按快捷键打开的弹窗（Ctrl+N 新建实例等）关上时把焦点还回胶囊，退场途中的回车、空格（click 的 detail 为 0）
+    // 多半是冲着弹窗按的第二下，打开的菜单会叠在淡出中的弹窗上。指针点击与收起菜单照常
+    if (!open && event.detail === 0 && isModalExiting()) return;
+    setOpen((v) => !v);
   };
 
   return (

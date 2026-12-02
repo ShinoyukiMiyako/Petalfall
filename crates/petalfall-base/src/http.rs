@@ -74,10 +74,15 @@ pub struct HttpConfig {
 }
 
 impl HttpConfig {
-    /// 默认参数，User-Agent 换成 `Petalfall/<应用版本>`。
+    /// 默认参数，User-Agent 换成 `Petalfall/<应用版本> (<仓库地址>)`：Modrinth 要求 UA 能认出是哪个应用并带联系途径，
+    /// 联系途径只给仓库地址，不留邮箱。
     pub fn for_app_version(version: &str) -> Self {
         Self {
-            user_agent: format!("{}/{version}", crate::brand::APP_NAME_EN),
+            user_agent: format!(
+                "{}/{version} ({})",
+                crate::brand::APP_NAME_EN,
+                crate::brand::REPO_URL
+            ),
             ..Self::default()
         }
     }
@@ -375,7 +380,10 @@ mod tests {
     #[test]
     fn app_version_config_only_replaces_user_agent() {
         let config = HttpConfig::for_app_version("2.3.0-beta.1");
-        assert_eq!(config.user_agent, "Petalfall/2.3.0-beta.1");
+        assert_eq!(
+            config.user_agent,
+            "Petalfall/2.3.0-beta.1 (https://github.com/ShinoyukiMiyako/Petalfall)"
+        );
         let default = HttpConfig::default();
         assert_eq!(config.connect_timeout, default.connect_timeout);
         assert_eq!(config.read_timeout, default.read_timeout);

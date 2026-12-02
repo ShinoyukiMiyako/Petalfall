@@ -293,6 +293,7 @@ export const OVERVIEW_COPY = {
   createdUnknown: "文件系统未记录",
   javaAutoFound: (major: number) => `自动 · Java ${major}`,
   javaAutoDownload: "自动 · 启动时下载",
+  javaAutoNoDownload: "自动 · 本机未安装，自动下载已关闭",
   javaPinned: (major: number) => `Java ${major}`,
   javaPinnedMissing: "之前选择的 Java 已不在本机",
   javaGlobalPinned: (major: number) => `跟随默认 · Java ${major}`,

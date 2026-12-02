@@ -1389,7 +1389,12 @@ export class LauncherStore {
    * 写入没有返回整份配置，晚到的旧读取不能整份丢掉（里面可能有改设置之后读到的别的字段），只把当前实例按写入改正。
    */
   private selectionWrite: { id: string; readsIssued: number } | null = null;
-  private failureBatch: { toastId: string; startedAt: number; reasons: string[] } | null = null;
+  private failureBatch: { toastId: string; startedAt: number; reasons: string[]; taskIds: string[] } | null = null;
+  /**
+   * 任务失败通知报的是哪些任务：通知 id 到任务 id。这些任务都离开失败（重试排回队列、改排补全、被接替或中断前已装完而撤下、
+   * 被清除）之后撤下这条通知：它说的失败已经不成立，上面的「重试」再点会因任务不在失败态被拒。
+   */
+  private readonly failureToasts = new Map<string, Set<string>>();
   private renameSeq = 0;
   private moveSeq = 0;
   /** 这次运行里落盘过的改名，按先后：等着 IPC 的流程把手里的 id 跟到现在的名字（见 renamedSince）。 */
@@ -2142,10 +2147,11 @@ export class LauncherStore {
     );
   }
 
-  /** 任务表变化后：防抖写日志、调度空出来的通道。 */
+  /** 任务表变化后：防抖写日志、调度空出来的通道、撤下所报任务都已离开失败的失败通知。 */
   private tasksChanged(): void {
     this.scheduleJournal();
     this.pump();
+    this.settleFailureToasts();
   }
 
   private scheduleJournal(): void {
@@ -2445,7 +2451,10 @@ export class LauncherStore {
   /** 备份、导出、恢复存档失败：各自一条，不并进下载失败的合并通知（它们不是下载）。 */
   private worldFailureToast(task: Task, reason: string): void {
     const copy = TASK_TOAST.worldFailed(task.title, reason);
-    this.pushToast("error", copy.title, copy.body, { label: TASK_TOAST.retryAction, run: () => this.actions.retryTask(task.id), errorTitle: ACTION_ERROR.install });
+    this.trackFailureToast(
+      this.pushToast("error", copy.title, copy.body, { label: TASK_TOAST.retryAction, run: () => this.actions.retryTask(task.id), errorTitle: ACTION_ERROR.install }),
+      [task.id],
+    );
   }
 
   /**
@@ -2457,31 +2466,67 @@ export class LauncherStore {
     const now = Date.now();
     if (task.kind === "modpack_export") {
       const copy = TASK_TOAST.exportFailed(task.title, reason);
-      this.pushToast("error", copy.title, copy.body, { label: TASK_TOAST.retryAction, run: () => this.actions.retryTask(task.id), errorTitle: ACTION_ERROR.exportModpack });
+      this.trackFailureToast(
+        this.pushToast("error", copy.title, copy.body, { label: TASK_TOAST.retryAction, run: () => this.actions.retryTask(task.id), errorTitle: ACTION_ERROR.exportModpack }),
+        [task.id],
+      );
       return;
     }
     if (task.kind === "instance_move") {
       const copy = TASK_TOAST.moveFailed(task.title, reason);
-      this.pushToast("error", copy.title, copy.body, { label: TASK_TOAST.retryAction, run: () => this.actions.retryTask(task.id), errorTitle: ACTION_ERROR.moveInstance });
+      this.trackFailureToast(
+        this.pushToast("error", copy.title, copy.body, { label: TASK_TOAST.retryAction, run: () => this.actions.retryTask(task.id), errorTitle: ACTION_ERROR.moveInstance }),
+        [task.id],
+      );
       return;
     }
     if (task.kind === "modpack") {
       const copy = TASK_TOAST.importFailed(strArg(task.spec.args, "name", task.spec.command), reason);
-      this.pushToast("error", copy.title, copy.body, this.failedTaskAction(task, error));
+      this.trackFailureToast(this.pushToast("error", copy.title, copy.body, this.failedTaskAction(task, error)), [task.id]);
       return;
     }
     const batch = this.failureBatch;
     if (batch !== null && now - batch.startedAt <= FAILURE_TOAST_MERGE_MS) {
+      this.failureToasts.delete(batch.toastId);
       this.set({ toasts: dismissToast(this.raw.toasts, batch.toastId) });
       const reasons = [...batch.reasons, reason];
+      const taskIds = [...batch.taskIds, task.id];
       const merged = TASK_TOAST.failedMany(reasons.length, reasons);
       const toastId = this.pushToast("error", merged.title, merged.body, { label: TASK_TOAST.viewAction, to: { page: "tasks", filter: "failed" } });
-      this.failureBatch = { toastId, startedAt: batch.startedAt, reasons };
+      this.trackFailureToast(toastId, taskIds);
+      this.failureBatch = { toastId, startedAt: batch.startedAt, reasons, taskIds };
       return;
     }
     const single = task.kind === "repair" ? TASK_TOAST.repairFailed(task.title, reason) : TASK_TOAST.failed(task.title, reason);
     const toastId = this.pushToast("error", single.title, single.body, this.failedTaskAction(task, error));
-    this.failureBatch = { toastId, startedAt: now, reasons: [reason] };
+    this.trackFailureToast(toastId, [task.id]);
+    this.failureBatch = { toastId, startedAt: now, reasons: [reason], taskIds: [task.id] };
+  }
+
+  private trackFailureToast(toastId: string, taskIds: readonly string[]): void {
+    // 文案相同的通知会并进同一条（toasts.ts 的去重），同一个通知 id 可能先后对应几个任务
+    const tracked = this.failureToasts.get(toastId);
+    const set = tracked === undefined ? new Set<string>() : tracked;
+    for (const id of taskIds) set.add(id);
+    this.failureToasts.set(toastId, set);
+  }
+
+  /** 见 failureToasts。任务表变化之后调用；玩家自己关掉的、被挤出的通知顺手忘掉。 */
+  private settleFailureToasts(): void {
+    if (this.failureToasts.size === 0) return;
+    let toasts = this.raw.toasts;
+    for (const [toastId, taskIds] of this.failureToasts) {
+      if (!toasts.items.some((t) => t.id === toastId)) {
+        this.failureToasts.delete(toastId);
+        continue;
+      }
+      if ([...taskIds].some((id) => this.raw.tasks.some((t) => t.id === id && t.status === "failed"))) continue;
+      this.failureToasts.delete(toastId);
+      toasts = dismissToast(toasts, toastId);
+      // 合并窗口里的那条撤了，下一个失败另起一条，不把已经重试的原因并进去
+      if (this.failureBatch !== null && this.failureBatch.toastId === toastId) this.failureBatch = null;
+    }
+    if (toasts !== this.raw.toasts) this.set({ toasts });
   }
 
   /**
@@ -3982,6 +4027,7 @@ export class LauncherStore {
       clearFinishedTasks() {
         store.set((raw) => ({ tasks: clearFinished(raw.tasks, raw.landing), unseenFailures: [] }));
         store.scheduleJournal();
+        store.settleFailureToasts();
       },
       markFailuresSeen() {
         if (store.raw.unseenFailures.length === 0) return;
@@ -4139,6 +4185,7 @@ export class LauncherStore {
   private retireTask(task: Task): void {
     this.set((raw) => ({ tasks: raw.tasks.filter((t) => t.id !== task.id) }));
     this.scheduleJournal();
+    this.settleFailureToasts();
   }
 
   /**

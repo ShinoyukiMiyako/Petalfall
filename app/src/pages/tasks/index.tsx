@@ -389,6 +389,7 @@ function TaskListRow({ task: placed, finishing, queuePosition, now, handlers }: 
       meta={{ queuePosition, etaSpeed: running ? etaSpeed(readThroughputHistory(), task) : 0, now }}
       hasInstance={task.instanceId !== null && handlers.hasInstance(task.instanceId)}
       retryBlocked={blockedReason !== null ? blockedReason : retryNeedsNetwork(task) ? handlers.retryBlocked : undefined}
+      viewBlockedReason={blockedReason !== null ? blockedReason : undefined}
       onCancel={() => handlers.onCancel(task)}
       onRetry={() => handlers.onRetry(task)}
       onViewBlocked={() => handlers.onViewBlocked(task)}

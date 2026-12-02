@@ -776,8 +776,8 @@ describe("主页：游玩日历与洞察", () => {
       "10月30日 周五，游玩 3 小时 20 分钟，今天",
     ]);
     expect(week.map(bloomLevel)).toEqual([0, 1, 1, 2, 2, 3, 4]);
-    // 图形区上方是当天时长的短写：不足 1 小时写分钟，满 1 小时写一位小数的小时、整点不写 .0（119 分钟进位成 2h）；无记录那天空着
-    expect(week.map(dayValue)).toEqual(["", "1m", "59m", "1h", "2h", "2h", "3.3h"]);
+    // 图形区上方是当天时长的短写：不足 1 小时写分钟，满 1 小时写一位小数的小时、整点不写 .0、只舍不入（119 分钟写 1.9h，不进位）；无记录那天空着
+    expect(week.map(dayValue)).toEqual(["", "1m", "59m", "1h", "1.9h", "2h", "3.3h"]);
     for (const b of week) expect([...b.children].map((el) => el.className)).toEqual([s.weekValue, s.weekSlot, s.weekLabel]);
     // 只有今天带今天标记，星期写「今」；其余写星期
     expect(week.map((b) => b.hasAttribute("data-today"))).toEqual([false, false, false, false, false, false, true]);

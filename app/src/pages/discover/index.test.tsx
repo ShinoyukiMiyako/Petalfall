@@ -2773,6 +2773,46 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["warning", "无网络连接", "请在网络恢复后安装"]);
   });
 
+  it("以 distribution_blocked 失败后换了游戏目录：「查看这些文件」置灰、聚焦写明发起于哪个目录，点了不开清单；切回去后照常打开", async () => {
+    const { IpcError } = await import("../../ipc/errors");
+    const other = "E:\\HMCL\\.minecraft";
+    const pack = entry("M1", { title: "生存", resource_type: "modpack", loaders: ["fabric"] });
+    const v = modVersion("mp-1", { project_id: "M1", version_number: "2.0.0", loaders: ["fabric"], game_versions: ["1.20.1"] });
+    pages = () => result([pack]);
+    ipc.overrides.set("project_detail", () => detailOf(pack, { latest_version: v }));
+    ipc.overrides.set("list_mod_versions", () => ({ versions: [v], truncated: false }));
+    ipc.overrides.set("summarize_platform_modpack", () => new Promise(() => {}));
+    ipc.overrides.set("install_modpack", () => {
+      throw new IpcError("distribution_blocked", "这些文件的作者不允许启动器直接下载，请在 CurseForge 网页手动下载：blocked-a.jar、blocked-b.jar", { files: FILES });
+    });
+    await mount();
+    act(() => card("生存").click());
+    await flush();
+    await clickIn(dialog(), "安装为新实例");
+    const origin = launcher.state.tasks.find((t) => t.spec.command === "install_modpack")?.gameDir;
+    if (origin === undefined || origin === null) throw new Error("导入任务没有记下发起时的游戏目录");
+    expect(buttonByText("查看这些文件", dialog()).getAttribute("aria-disabled")).toBeNull();
+
+    ipc.overrides.set("set_game_directory", () => null);
+    ipc.overrides.set("get_config", () => configDto({ game_dir: other }));
+    await act(() => launcher.actions.setGameDirectory(other));
+    await flush();
+    const view = buttonByText("查看这些文件", dialog());
+    expect(view.getAttribute("aria-disabled")).toBe("true");
+    focusByKeyboard(view);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(`此任务发起于游戏目录 ${origin}，请切换回该目录后重试`);
+    await clickIn(dialog(), "查看这些文件");
+    expect(openDialogs()).toHaveLength(1);
+    expect(() => blockedDialog()).toThrow("需要手动下载的文件清单没有打开");
+
+    ipc.overrides.set("get_config", () => configDto({ game_dir: origin }));
+    await act(() => launcher.actions.setGameDirectory(origin));
+    await flush();
+    expect(buttonByText("查看这些文件", dialog()).getAttribute("aria-disabled")).toBeNull();
+    await clickIn(dialog(), "查看这些文件");
+    expect(blockedDialog().textContent).toContain("blocked-a.jar");
+  });
+
   it("作者不允许启动器下载的 Mod：说明块里的「打开网页」用系统浏览器打开工程页，打不开时报出来；安装按钮禁用", async () => {
     const { IpcError } = await import("../../ipc/errors");
     vi.stubGlobal("open", vi.fn());

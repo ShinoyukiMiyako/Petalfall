@@ -344,7 +344,7 @@ describe("设置页：骨架与分区导航", () => {
     expect(skeleton()?.hasAttribute("data-pending")).toBe(true);
     // 启动与高级两张：可选的语言只有简体中文，「界面」卡不渲染，骨架也不画它
     expect(shape()).toEqual([
-      { subtitle: true, rows: 2 },
+      { subtitle: true, rows: 3 },
       { subtitle: false, rows: 1 },
     ]);
     await act(async () => {
@@ -370,6 +370,10 @@ describe("设置页：骨架与分区导航", () => {
     expect(document.querySelector('[role="region"] [aria-busy="true"]')).toBeNull();
     // 支持卡的骨架行数就是读到后真实的设置行数，换上内容时这张卡不变高变矮
     expect(section("支持").querySelectorAll(':scope > [class*="row"]').length).toBe(9);
+    // 「启动」卡的设置行包在让位的 RowFlow 里，不是卡片的直接子元素；读到后的行数同样要等于骨架画的三行
+    await click(navItem("常规"));
+    const launchRows = [...section("启动").querySelectorAll<HTMLElement>('[class*="flow"] > [class*="row"]')];
+    expect(launchRows.map((row) => row.querySelector('[class*="title"]')?.textContent)).toEqual(["游戏启动后", "游戏语言跟随系统语言", "跳过首次无障碍引导"]);
   });
 
   it("配置无法读取：内容列是错误卡，导航照常可点；重试成功后显示分区", async () => {

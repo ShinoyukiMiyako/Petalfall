@@ -65,7 +65,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 
 `update` 的闭包里不碰磁盘：切换游戏目录先在快照上限时探测当前目录在不在（`Petalfall::probe_current_game_dir`，2 秒，跑在阻塞线程池），写锁里只看探测结果。当前目录在断开的网络盘上时，读配置的命令不会排在写锁后面等几十秒。
 
-门面构造时 HTTP 客户端的 User-Agent 用的是 `petalfall-base` 的 crate 版本；外壳在 setup 里用 `Petalfall::with_app_version` 按应用版本重建客户端（连同带凭据的下载用的 `http_manual`、更新用的 `http_update` 与下载池轮流用的两组客户端，由 `SharedClients` 一起建、一起换），之后的请求与快照都带 `Petalfall/<应用版本>`。
+门面构造时 HTTP 客户端的 User-Agent 用的是 `petalfall-base` 的 crate 版本；外壳在 setup 里用 `Petalfall::with_app_version` 按应用版本重建客户端（连同带凭据的下载用的 `http_manual`、更新用的 `http_update` 与下载池轮流用的两组客户端，由 `SharedClients` 一起建、一起换），之后的请求与快照都带 `Petalfall/<应用版本> (<仓库地址>)`。
 
 ### 联网代理
 
