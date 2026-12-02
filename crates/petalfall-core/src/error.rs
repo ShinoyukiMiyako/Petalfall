@@ -262,6 +262,18 @@ pub enum CoreError {
     /// 回滚升级的前提不满足，或升级记录读不懂。`reason` 是一句原因。
     #[error("无法回滚实例「{id}」的升级：{reason}")]
     UpgradeNotRevertible { id: String, reason: String },
+    /// 升级失败或被取消后，按升级记录退回或清除未完成标记也失败了：原本导致升级中止的原因与退回本身的
+    /// 错误一并交回，两者都不只留在日志里。`cause` 是引起退回的原因（取消为
+    /// [`petalfall_instance::Error::Cancelled`]），`revert` 是退回或清除标记的错误，`reverted` 为真表示
+    /// 退回本身已做完、只是未能清除未完成标记。
+    #[error("{}", upgrade_revert_failed_message(id, cause, revert, *reverted))]
+    UpgradeRevertFailed {
+        id: String,
+        #[source]
+        cause: Box<CoreError>,
+        revert: Box<CoreError>,
+        reverted: bool,
+    },
     /// 跨盘移动时暂存副本读回比对不上（大小或 SHA-1），整次移动回滚。
     #[error("复制出的 {path} 与原文件不一致")]
     InstanceMoveVerifyFailed { path: PathBuf },
@@ -376,6 +388,29 @@ impl OfflineFallbackRefusal {
                 "未找到此账户最近一次验证失败的记录，请先重试启动"
             }
         }
+    }
+}
+
+fn upgrade_revert_failed_message(
+    id: &str,
+    cause: &CoreError,
+    revert: &CoreError,
+    reverted: bool,
+) -> String {
+    let revert_text = petalfall_base::error_with_causes(revert);
+    match (cause.is_cancelled(), reverted) {
+        (false, false) => format!(
+            "升级实例「{id}」失败：{}。退回升级前的版本也失败：{revert_text}",
+            petalfall_base::error_with_causes(cause)
+        ),
+        (true, false) => format!("升级实例「{id}」已取消，但未能退回升级前的版本：{revert_text}"),
+        (false, true) => format!(
+            "升级实例「{id}」失败：{}。实例已退回升级前的版本，但未能清除未完成标记：{revert_text}",
+            petalfall_base::error_with_causes(cause)
+        ),
+        (true, true) => format!(
+            "升级实例「{id}」已取消，实例已退回升级前的版本，但未能清除未完成标记：{revert_text}"
+        ),
     }
 }
 
@@ -565,6 +600,86 @@ mod tests {
                 status: 404,
             })
             .is_cancelled()
+        );
+        // 取消升级后退回失败不能当成已取消：实例还停在半途，必须按失败报出。
+        let cancelled_revert_failed = CoreError::UpgradeRevertFailed {
+            id: "生存".into(),
+            cause: Box::new(petalfall_instance::Error::Cancelled.into()),
+            revert: Box::new(
+                petalfall_base::Error::Io {
+                    path: PathBuf::from("client.jar"),
+                    source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "被占用"),
+                }
+                .into(),
+            ),
+            reverted: false,
+        };
+        assert!(!cancelled_revert_failed.is_cancelled());
+        assert_eq!(
+            cancelled_revert_failed.to_string(),
+            "升级实例「生存」已取消，但未能退回升级前的版本：文件 IO 失败: client.jar：被占用"
+        );
+        let failed_revert_failed = CoreError::UpgradeRevertFailed {
+            id: "生存".into(),
+            cause: Box::new(
+                petalfall_download::Error::Status {
+                    url: "http://x/installer.jar".into(),
+                    status: 503,
+                }
+                .into(),
+            ),
+            revert: Box::new(
+                petalfall_base::Error::Io {
+                    path: PathBuf::from("client.jar"),
+                    source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "被占用"),
+                }
+                .into(),
+            ),
+            reverted: false,
+        };
+        assert_eq!(
+            failed_revert_failed.to_string(),
+            "升级实例「生存」失败：HTTP 状态码 503: http://x/installer.jar。退回升级前的版本也失败：文件 IO 失败: client.jar：被占用"
+        );
+        assert!(std::error::Error::source(&failed_revert_failed).is_some());
+        let failed_clear_failed = CoreError::UpgradeRevertFailed {
+            id: "生存".into(),
+            cause: Box::new(
+                petalfall_download::Error::Status {
+                    url: "http://x/installer.jar".into(),
+                    status: 503,
+                }
+                .into(),
+            ),
+            revert: Box::new(
+                petalfall_instance::Error::Io {
+                    path: PathBuf::from("incomplete.json"),
+                    source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "被占用"),
+                }
+                .into(),
+            ),
+            reverted: true,
+        };
+        assert_eq!(
+            failed_clear_failed.to_string(),
+            "升级实例「生存」失败：HTTP 状态码 503: http://x/installer.jar。实例已退回升级前的版本，但未能清除未完成标记：文件 IO 失败: incomplete.json：被占用"
+        );
+        let cancelled_clear_failed = CoreError::UpgradeRevertFailed {
+            id: "生存".into(),
+            cause: Box::new(petalfall_instance::Error::Cancelled.into()),
+            revert: Box::new(
+                petalfall_instance::Error::Io {
+                    path: PathBuf::from("incomplete.json"),
+                    source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "被占用"),
+                }
+                .into(),
+            ),
+            reverted: true,
+        };
+        assert!(!cancelled_clear_failed.is_cancelled());
+        assert_eq!(
+            cancelled_clear_failed.to_string(),
+            "升级实例「生存」已取消，实例已退回升级前的版本，但未能清除未完成标记：文件 IO 失败: incomplete.json：被占用"
         );
     }
 

@@ -357,8 +357,13 @@ async fn revert_instance_upgrade_with(
 mod tests {
     use std::path::PathBuf;
 
-    use petalfall_core::{CoreEvent, InstallSpec, IsolationPolicy, Petalfall, PetalfallConfig};
+    use petalfall_core::{
+        CoreEvent, IncompleteOutcome, InstallSpec, IsolationPolicy, MarkerError, MarkerStore,
+        Petalfall, PetalfallConfig,
+    };
     use serde_json::json;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
     use super::*;
     use crate::commands::error::code;
@@ -622,6 +627,87 @@ mod tests {
         );
         assert_eq!(locks.activity(ID), None);
         assert_eq!(env.versions(), before);
+    }
+
+    /// 升级安装失败且退回也失败：命令错误归 instance_failed、正文带齐原失败与退回失败、未完成标记写成 Failed
+    /// 且码与正文同命令错误完全一致，实例列表读到的也是这份 Failed 标记而不是 Pending。
+    #[tokio::test]
+    async fn upgrade_failure_with_failed_revert_settles_marker_matching_command_error() {
+        struct BreakSnapshot(PathBuf);
+        impl Respond for BreakSnapshot {
+            fn respond(&self, _request: &Request) -> ResponseTemplate {
+                let _ = std::fs::remove_file(&self.0);
+                ResponseTemplate::new(500)
+            }
+        }
+
+        let server = MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let game_dir = dir.path().join(".minecraft");
+        let mut petalfall = Petalfall::open(
+            PetalfallConfig {
+                game_directory: Some(game_dir.clone()),
+                ..PetalfallConfig::default()
+            },
+            dir.path().to_path_buf(),
+            dir.path().join("config.json"),
+        )
+        .unwrap()
+        .with_manifest_url(format!("{}/manifest.json", server.uri()));
+        petalfall.set_isolation_policy(IsolationPolicy::All);
+        let instance = game_dir.join("versions").join(ID);
+        std::fs::create_dir_all(&instance).unwrap();
+        std::fs::write(
+            instance.join(format!("{ID}.json")),
+            format!(r#"{{"id":"{ID}","type":"release","clientVersion":"{ID}","mainClass":"M"}}"#),
+        )
+        .unwrap();
+        std::fs::write(instance.join(format!("{ID}.jar")), b"client").unwrap();
+        let snapshot_jar = instance
+            .join(".petalfall")
+            .join("upgrade")
+            .join("client.jar");
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(BreakSnapshot(snapshot_jar))
+            .mount(&server)
+            .await;
+
+        let env = Env {
+            facade: Facade::new(petalfall),
+            dir,
+        };
+        let current_dir = current_game_dir(&env.facade).await;
+        let (tasks, locks) = (TaskRegistry::default(), InstanceLocks::default());
+
+        let err = upgrade(&env, &tasks, &locks, &current_dir, request(&[], &[]))
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.code, code::INSTANCE_FAILED, "{err:?}");
+        assert!(!err.is_cancelled());
+        assert!(err.message.contains("manifest.json"), "{}", err.message);
+        assert!(err.message.contains("client.jar"), "{}", err.message);
+        let detail = err.detail.as_ref().expect("detail 应带退回失败与原因链");
+        assert_eq!(detail["id"], json!(ID));
+        assert!(detail["revert"]
+            .as_str()
+            .is_some_and(|text| text.contains("client.jar")));
+        let marker = MarkerStore::for_version_dir(&instance)
+            .load()
+            .await
+            .unwrap()
+            .expect("退回失败时未完成标记仍留在盘上");
+        assert_eq!(marker.outcome, IncompleteOutcome::Failed);
+        assert_eq!(
+            marker.error,
+            Some(MarkerError {
+                code: err.code.to_owned(),
+                message: err.message.clone(),
+            })
+        );
+        assert_eq!(locks.activity(ID), None);
+        assert!(!tasks.is_running("t"));
     }
 
     /// 记录转给前端：更新与停用只给条数，安装内容不带 use_template，阶段与备份按前端约定的拼写。

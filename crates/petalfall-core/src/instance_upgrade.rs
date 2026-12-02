@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 
 use petalfall_base::error_with_causes;
 use petalfall_instance::{
-    BackupKind, BrokenReason, IncompleteKind, IncompleteMarker, InstallSpec, IsolationOverride,
-    MarkerStore, VersionProbe, VersionSettingsStore, dir_footprint, discover_versions, list_worlds,
-    probe_version,
+    BackupKind, BrokenReason, IncompleteKind, IncompleteMarker, IncompleteOutcome, InstallSpec,
+    IsolationOverride, MarkerError, MarkerStore, VersionProbe, VersionSettingsStore, dir_footprint,
+    discover_versions, list_worlds, probe_version,
 };
 use petalfall_version::{LoaderKind, identify_mc_version};
 
@@ -31,6 +31,10 @@ use crate::modfs::{MODS_DIR, ledger_key, try_exists};
 use crate::upgrade_record::{
     RecordedBackup, UpgradeRecord, UpgradeStage, begin_upgrade_record, save_upgrade_record,
 };
+
+/// 退回升级或清除未完成标记失败时写进未完成标记的错误码，与命令层对
+/// [`CoreError::UpgradeRevertFailed`] 映射出的码（`instance_failed`）一致。
+const UPGRADE_REVERT_FAILED_MARKER_CODE: &str = "instance_failed";
 
 /// 拦着升级的问题（不联网判定）。预检全列；执行前重新判定，遇到的第一个以
 /// [`CoreError::InstanceUpgradeBlocked`](crate::CoreError::InstanceUpgradeBlocked) 报。
@@ -279,36 +283,41 @@ impl Petalfall {
         .await?;
         tracing::info!(id, ?from, to = ?install.spec(), "升级游戏版本：快照已存好，开始安装");
         let markers = MarkerStore::for_version_dir(&instance_dir);
-        let installed = match markers
-            .save(&IncompleteMarker::pending(
-                IncompleteKind::Install { spec: from.clone() },
-                now_millis(),
-            ))
-            .await
-        {
-            Ok(()) => {
+        let pending =
+            IncompleteMarker::pending(IncompleteKind::Install { spec: from.clone() }, now_millis());
+        let (active_marker, installed) = match markers.save(&pending).await {
+            Ok(()) => (
+                Some(pending),
                 self.install_instance_reporting(id, &install, events, &announcer)
-                    .await
-            }
-            Err(err) => Err(err.into()),
+                    .await,
+            ),
+            Err(err) => (None, Err(err.into())),
         };
         let installed = match installed {
             Ok(outcome) => outcome,
-            Err(err) => return Err(self.abandon_upgrade(id, &instance_dir, &record, err).await),
+            Err(err) => {
+                return Err(self
+                    .abandon_upgrade(id, &instance_dir, &record, active_marker, err)
+                    .await);
+            }
         };
         // 在清掉未完成标记之前：进程在这两步之间被结束时，补全照标记装回升级前的版本，隔离随之回到原样。
         if let Err(err) = self.keep_isolated(id, &instance_dir).await {
-            return Err(self.abandon_upgrade(id, &instance_dir, &record, err).await);
+            return Err(self
+                .abandon_upgrade(id, &instance_dir, &record, active_marker, err)
+                .await);
         }
         if let Err(err) = markers.clear().await {
             return Err(self
-                .abandon_upgrade(id, &instance_dir, &record, err.into())
+                .abandon_upgrade(id, &instance_dir, &record, active_marker, err.into())
                 .await);
         }
         record.to = installed_spec(&installed);
         record.stage = UpgradeStage::Migrating;
         if let Err(err) = save_upgrade_record(&instance_dir, &record).await {
-            return Err(self.abandon_upgrade(id, &instance_dir, &record, err).await);
+            return Err(self
+                .abandon_upgrade(id, &instance_dir, &record, None, err)
+                .await);
         }
 
         if migrating {
@@ -319,15 +328,23 @@ impl Petalfall {
             .await
         {
             Ok(migration) => migration,
-            Err(err) => return Err(self.abandon_upgrade(id, &instance_dir, &record, err).await),
+            Err(err) => {
+                return Err(self
+                    .abandon_upgrade(id, &instance_dir, &record, None, err)
+                    .await);
+            }
         };
         // 报乱了步骤是程序缺陷，照失败退回：记录还没标完成，退回之后实例与升级前一致。
         if let Err(err) = announcer.check() {
-            return Err(self.abandon_upgrade(id, &instance_dir, &record, err).await);
+            return Err(self
+                .abandon_upgrade(id, &instance_dir, &record, None, err)
+                .await);
         }
         record.stage = UpgradeStage::Done;
         if let Err(err) = save_upgrade_record(&instance_dir, &record).await {
-            return Err(self.abandon_upgrade(id, &instance_dir, &record, err).await);
+            return Err(self
+                .abandon_upgrade(id, &instance_dir, &record, None, err)
+                .await);
         }
         tracing::info!(
             id,
@@ -528,13 +545,16 @@ impl Petalfall {
         save_upgrade_record(instance_dir, record).await
     }
 
-    /// 开工之后的失败或取消：照升级记录退回、清掉未完成标记，交回要报的错（取消一律报 Cancelled）。退回本身失败时
-    /// 交回退回的错：实例这时与升级前不一致，标记与记录都留着，补全或「回滚升级」照它们接着收拾。
+    /// 开工之后的失败或取消：照升级记录退回、清掉未完成标记，交回要报的错（取消一律报 Cancelled）。退回本身
+    /// 或清除标记失败时把原本的失败原因与退回失败一并交回（[`CoreError::UpgradeRevertFailed`]），标记若还在
+    /// 盘上则落成 Failed 并写上同一份错误码与原文，不再停在 Pending（停在 Pending 会让实例列表说成关闭时
+    /// 中断）；标记与记录仍留着，补全或「回滚升级」照它们接着收拾。
     async fn abandon_upgrade(
         &self,
         id: &str,
         instance_dir: &Path,
         record: &UpgradeRecord,
+        active_marker: Option<IncompleteMarker>,
         cause: CoreError,
     ) -> CoreError {
         let cause = if cause.is_cancelled() || self.is_cancelled() {
@@ -543,20 +563,71 @@ impl Petalfall {
             cause
         };
         tracing::warn!(id, error = %error_with_causes(&cause), "升级游戏版本没有完成，按升级记录退回");
-        if let Err(err) = self.revert_with_record(id, record).await {
+        if let Err(revert) = self.revert_with_record(id, record).await {
+            tracing::error!(
+                id,
+                cause = %error_with_causes(&cause),
+                error = %error_with_causes(&revert),
+                "升级没有完成，按升级记录退回也失败"
+            );
+            let combined = CoreError::UpgradeRevertFailed {
+                id: id.to_owned(),
+                cause: Box::new(cause),
+                revert: Box::new(revert),
+                reverted: false,
+            };
+            if let Some(marker) = active_marker {
+                settle_failed_marker(id, instance_dir, marker, &combined).await;
+            }
+            return combined;
+        }
+        if let Err(err) = MarkerStore::for_version_dir(instance_dir).clear().await {
             tracing::error!(
                 id,
                 cause = %error_with_causes(&cause),
                 error = %error_with_causes(&err),
-                "升级没有完成，按升级记录退回也失败"
+                "升级已退回，清掉未完成标记失败"
             );
-            return err;
-        }
-        if let Err(err) = MarkerStore::for_version_dir(instance_dir).clear().await {
-            tracing::error!(id, cause = %error_with_causes(&cause), error = %error_with_causes(&err), "升级已退回，清掉未完成标记失败");
-            return err.into();
+            let combined = CoreError::UpgradeRevertFailed {
+                id: id.to_owned(),
+                cause: Box::new(cause),
+                revert: Box::new(err.into()),
+                reverted: true,
+            };
+            if let Some(marker) = active_marker {
+                settle_failed_marker(id, instance_dir, marker, &combined).await;
+            }
+            return combined;
         }
         cause
+    }
+}
+
+/// 退回升级或清除未完成标记失败后，把盘上留着的未完成标记从 Pending 改写成 Failed，避免实例列表显示为
+/// 「关闭时中断」。写标记本身再失败只能留日志，不能盖过要交回的错误。
+async fn settle_failed_marker(
+    id: &str,
+    instance_dir: &Path,
+    marker: IncompleteMarker,
+    err: &CoreError,
+) {
+    let settled = IncompleteMarker {
+        outcome: IncompleteOutcome::Failed,
+        error: Some(MarkerError {
+            code: UPGRADE_REVERT_FAILED_MARKER_CODE.to_owned(),
+            message: err.to_string(),
+        }),
+        ..marker
+    };
+    if let Err(save_err) = MarkerStore::for_version_dir(instance_dir)
+        .save(&settled)
+        .await
+    {
+        tracing::error!(
+            id,
+            error = %error_with_causes(&save_err),
+            "升级退回失败后，更新未完成标记也失败"
+        );
     }
 }
 
@@ -669,13 +740,11 @@ mod tests {
     use std::collections::BTreeMap;
 
     use petalfall_download::CancellationToken;
-    use petalfall_instance::{
-        IncompleteOutcome, InstallRecordStore, MarkerError, PETALFALL_META_DIR,
-    };
+    use petalfall_instance::{InstallRecordStore, PETALFALL_META_DIR};
     use petalfall_modplatform::Platform;
     use sha1::{Digest, Sha1};
     use wiremock::matchers::{method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
+    use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
     use super::*;
     use crate::event::CoreEvent;
@@ -1435,6 +1504,187 @@ mod tests {
                 .exists()
         );
         assert!(!dir.join(PETALFALL_META_DIR).join("vanilla.json").exists());
+    }
+
+    /// 模拟升级期间安装走到这一步时把快照里的 `client.jar` 删掉，让退回放回客户端 jar 必然失败；
+    /// 同时返回错误状态或触发取消，复现「升级失败/取消后退回本身也失败」。
+    struct BreakSnapshotOnHit {
+        snapshot_jar: PathBuf,
+        cancel: Option<CancellationToken>,
+    }
+
+    impl Respond for BreakSnapshotOnHit {
+        fn respond(&self, _request: &Request) -> ResponseTemplate {
+            let _ = std::fs::remove_file(&self.snapshot_jar);
+            if let Some(token) = &self.cancel {
+                token.cancel();
+            }
+            ResponseTemplate::new(500)
+        }
+    }
+
+    /// 安装失败且退回也失败：返回的错误同时保留安装失败原因与退回失败原因，不再丢掉安装失败；
+    /// 盘上留着的未完成标记从 Pending 改写成 Failed 并带上错误码与原文，不再被说成关闭时中断。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn failed_install_with_failed_revert_keeps_both_causes_and_settles_marker() {
+        let server = MockServer::start().await;
+        mock_meta(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = facade(tmp.path(), &server);
+        let dir = install_fabric(&petalfall, "生存", "1.20.1", "0.15.11").await;
+        std::fs::write(dir.join("生存.jar"), b"client 1.20.1").unwrap();
+        let snapshot_jar = dir
+            .join(PETALFALL_META_DIR)
+            .join(UPGRADE_SNAPSHOT_DIR)
+            .join("client.jar");
+        Mock::given(method("GET"))
+            .and(path(
+                "/net/fabricmc/fabric-loader/0.16.9/fabric-loader-0.16.9.jar",
+            ))
+            .respond_with(BreakSnapshotOnHit {
+                snapshot_jar,
+                cancel: None,
+            })
+            .mount(&server)
+            .await;
+
+        let err = petalfall
+            .upgrade_instance_files(
+                &UpgradeRequest {
+                    id: "生存".into(),
+                    target: fabric("1.21.1", Some("0.16.9")),
+                    migrations: vec![],
+                    disable: vec![],
+                    backup_worlds: false,
+                },
+                None,
+            )
+            .await
+            .unwrap_err();
+
+        assert!(!err.is_cancelled(), "{err:?}");
+        let message = err.to_string();
+        match &err {
+            CoreError::UpgradeRevertFailed {
+                id,
+                cause,
+                revert,
+                reverted,
+            } => {
+                assert_eq!(id, "生存");
+                assert!(!reverted);
+                assert!(!cause.is_cancelled(), "{cause:?}");
+                let cause_text = error_with_causes(cause.as_ref());
+                let revert_text = error_with_causes(revert.as_ref());
+                assert!(
+                    cause_text.contains("fabric-loader-0.16.9.jar"),
+                    "{cause_text}"
+                );
+                assert!(revert_text.contains("client.jar"), "{revert_text}");
+                assert!(message.contains(&cause_text), "{message}");
+                assert!(message.contains(&revert_text), "{message}");
+            }
+            other => panic!("期望返回 UpgradeRevertFailed，得到 {other:?}"),
+        }
+        let marker = MarkerStore::for_version_dir(&dir)
+            .load()
+            .await
+            .unwrap()
+            .expect("退回失败时未完成标记仍留在盘上");
+        assert_eq!(
+            marker.kind,
+            IncompleteKind::Install {
+                spec: spec("1.20.1", Some("fabric"), Some("0.15.11")),
+            }
+        );
+        assert_eq!(marker.outcome, IncompleteOutcome::Failed);
+        assert_eq!(
+            marker.error,
+            Some(MarkerError {
+                code: UPGRADE_REVERT_FAILED_MARKER_CODE.to_owned(),
+                message: message.clone(),
+            })
+        );
+        let reason = incomplete_reason(Ok(&marker));
+        assert_eq!(reason, format!("安装未完成：{message}"));
+        assert!(!reason.contains("关闭时中断"), "{reason}");
+        assert!(record_path(&dir).exists());
+    }
+
+    /// 取消升级后退回也失败：不能再按取消返回（实例处于半途），未完成标记记成 Failed 而不是 Pending。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_install_with_failed_revert_reports_failure_and_settles_marker() {
+        let server = MockServer::start().await;
+        mock_meta(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = facade(tmp.path(), &server);
+        let dir = install_fabric(&petalfall, "生存", "1.20.1", "0.15.11").await;
+        std::fs::write(dir.join("生存.jar"), b"client 1.20.1").unwrap();
+        let snapshot_jar = dir
+            .join(PETALFALL_META_DIR)
+            .join(UPGRADE_SNAPSHOT_DIR)
+            .join("client.jar");
+        let token = CancellationToken::new();
+        Mock::given(method("GET"))
+            .and(path(
+                "/net/fabricmc/fabric-loader/0.16.9/fabric-loader-0.16.9.jar",
+            ))
+            .respond_with(BreakSnapshotOnHit {
+                snapshot_jar,
+                cancel: Some(token.clone()),
+            })
+            .mount(&server)
+            .await;
+
+        let err = petalfall
+            .with_cancel(token)
+            .upgrade_instance_files(
+                &UpgradeRequest {
+                    id: "生存".into(),
+                    target: fabric("1.21.1", Some("0.16.9")),
+                    migrations: vec![],
+                    disable: vec![],
+                    backup_worlds: false,
+                },
+                None,
+            )
+            .await
+            .unwrap_err();
+
+        assert!(!err.is_cancelled(), "{err:?}");
+        let message = err.to_string();
+        match &err {
+            CoreError::UpgradeRevertFailed {
+                id,
+                cause,
+                revert,
+                reverted,
+            } => {
+                assert_eq!(id, "生存");
+                assert!(!reverted);
+                assert!(cause.is_cancelled(), "{cause:?}");
+                assert!(error_with_causes(revert.as_ref()).contains("client.jar"));
+                assert!(message.contains("已取消"), "{message}");
+                assert!(message.contains("client.jar"), "{message}");
+            }
+            other => panic!("期望返回 UpgradeRevertFailed，得到 {other:?}"),
+        }
+        let marker = MarkerStore::for_version_dir(&dir)
+            .load()
+            .await
+            .unwrap()
+            .expect("退回失败时未完成标记仍留在盘上");
+        assert_eq!(marker.outcome, IncompleteOutcome::Failed);
+        assert_eq!(
+            marker.error,
+            Some(MarkerError {
+                code: UPGRADE_REVERT_FAILED_MARKER_CODE.to_owned(),
+                message: message.clone(),
+            })
+        );
+        let reason = incomplete_reason(Ok(&marker));
+        assert_eq!(reason, format!("安装未完成：{message}"));
+        assert!(!reason.contains("关闭时中断"), "{reason}");
     }
 
     /// 迁移进行到一半时取消：已更新的 Mod 与目标版本一并退回升级前，报已取消。

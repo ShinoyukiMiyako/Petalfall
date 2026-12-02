@@ -538,6 +538,9 @@ fn core_code(err: &CoreError) -> &'static str {
         CoreError::InstanceCloneBlocked { .. } => code::INSTANCE_CLONE_BLOCKED,
         CoreError::InstanceUpgradeBlocked { .. } => code::INSTANCE_UPGRADE_BLOCKED,
         CoreError::UpgradeNotRevertible { .. } => code::UPGRADE_NOT_REVERTIBLE,
+        // 退回失败时原文已带上原错误与退回错误，前端按默认分支原样展示；不拆独立码，但绝不能沿用
+        // cause 的码（例如 cancelled 会被当成已取消，hash_mismatch 会被统一说法盖掉退回失败）。
+        CoreError::UpgradeRevertFailed { .. } => code::INSTANCE_FAILED,
         CoreError::InstanceMoveVerifyFailed { .. } => code::INSTANCE_MOVE_VERIFY_FAILED,
         CoreError::MemoryUnavailable => code::MEMORY_UNAVAILABLE,
         CoreError::JavaPathInvalid { .. } => code::JAVA_PATH_INVALID,
@@ -993,6 +996,13 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
         CoreError::UpgradeNotRevertible { id, reason } => {
             detail.insert("id".to_owned(), json!(id));
             detail.insert("reason".to_owned(), json!(reason));
+        }
+        CoreError::UpgradeRevertFailed { id, revert, .. } => {
+            detail.insert("id".to_owned(), json!(id));
+            detail.insert(
+                "revert".to_owned(),
+                json!(petalfall_base::error_with_causes(revert.as_ref())),
+            );
         }
         CoreError::InstanceMoveVerifyFailed { path } => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
@@ -2550,6 +2560,54 @@ mod tests {
             refused.detail,
             Some(json!({ "id": "生存", "reason": "此实例没有可回滚的升级" }))
         );
+
+        // 升级失败或取消后退回也失败：报 instance_failed（取消时也不报 cancelled），message 与 detail 同时保留两边。
+        let revert_io = || {
+            Box::new(
+                BaseError::Io {
+                    path: PathBuf::from("client.jar"),
+                    source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "被占用"),
+                }
+                .into(),
+            )
+        };
+        let both: CommandError = CoreError::UpgradeRevertFailed {
+            id: "生存".into(),
+            cause: Box::new(
+                DownloadError::Status {
+                    url: "http://x/installer.jar".into(),
+                    status: 503,
+                }
+                .into(),
+            ),
+            revert: revert_io(),
+            reverted: false,
+        }
+        .into();
+        assert_eq!(both.code, code::INSTANCE_FAILED);
+        assert!(!both.is_cancelled());
+        assert!(both.message.contains("installer.jar"), "{}", both.message);
+        assert!(both.message.contains("client.jar"), "{}", both.message);
+        let detail = both.detail.unwrap();
+        assert_eq!(detail["id"], json!("生存"));
+        assert!(detail["revert"]
+            .as_str()
+            .is_some_and(|text| text.contains("client.jar") && text.contains("被占用")));
+        assert!(detail["causes"].as_array().is_some_and(|causes| causes
+            .iter()
+            .any(|c| c.as_str().is_some_and(|s| s.contains("installer.jar")))));
+
+        let cancelled_both: CommandError = CoreError::UpgradeRevertFailed {
+            id: "生存".into(),
+            cause: Box::new(InstanceError::Cancelled.into()),
+            revert: revert_io(),
+            reverted: false,
+        }
+        .into();
+        assert_eq!(cancelled_both.code, code::INSTANCE_FAILED);
+        assert!(!cancelled_both.is_cancelled());
+        assert!(cancelled_both.message.contains("已取消"));
+        assert!(cancelled_both.message.contains("client.jar"));
     }
 
     /// 游戏目录的两种数据格式错误，从盘上的记号经关卡一路到命令错误：detail 的 path 是游戏目录而不是记号文件；
