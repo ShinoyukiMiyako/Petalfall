@@ -1956,10 +1956,11 @@ export class LauncherStore {
   /**
    * 实例升级过、升级被退回或回滚过：游戏版本、加载器、Mod 与历史都可能变了。Mod 一族照 modsChanged 失效，资源与存档列表、
    * 升级记录与升级预检也一并失效。就地升级开工前给每个存档写了一份手动备份，无论升级成败都已在盘上，存档备份列表同样失效。
+   * 升到按全局档位不再隔离的版本时后端把实例的隔离设为开启，实例设置跟着重读。
    */
   private upgradeChanged(instanceId: string): void {
     this.modsChanged(instanceId);
-    for (const prefix of ["content", UPGRADE_RECORD_RESOURCE, UPGRADE_PREVIEW_RESOURCE]) invalidateResources(`${prefix}:${instanceId}`);
+    for (const prefix of ["content", "settings", UPGRADE_RECORD_RESOURCE, UPGRADE_PREVIEW_RESOURCE]) invalidateResources(`${prefix}:${instanceId}`);
     invalidateResources(WORLD_BACKUPS_RESOURCE);
   }
 

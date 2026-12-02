@@ -166,6 +166,8 @@ describe("落地", () => {
     "history:生存",
     "mod-updates:生存",
     "content:生存",
+    // 升级可能把实例的隔离设为开启
+    "settings:生存",
     "upgrade-record:生存",
     "upgrade-preview:生存:1.21.1|fabric|0.16.10",
     // 开工前写的存档备份要在备份列表里看得到

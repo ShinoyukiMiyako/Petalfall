@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 
 use petalfall_base::error_with_causes;
 use petalfall_instance::{
-    BackupKind, BrokenReason, IncompleteKind, IncompleteMarker, InstallSpec, MarkerStore,
-    VersionProbe, dir_footprint, discover_versions, list_worlds, probe_version,
+    BackupKind, BrokenReason, IncompleteKind, IncompleteMarker, InstallSpec, IsolationOverride,
+    MarkerStore, VersionProbe, VersionSettingsStore, dir_footprint, discover_versions, list_worlds,
+    probe_version,
 };
 use petalfall_version::{LoaderKind, identify_mc_version};
 
@@ -295,6 +296,10 @@ impl Petalfall {
             Ok(outcome) => outcome,
             Err(err) => return Err(self.abandon_upgrade(id, &instance_dir, &record, err).await),
         };
+        // 在清掉未完成标记之前：进程在这两步之间被结束时，补全照标记装回升级前的版本，隔离随之回到原样。
+        if let Err(err) = self.keep_isolated(id, &instance_dir).await {
+            return Err(self.abandon_upgrade(id, &instance_dir, &record, err).await);
+        }
         if let Err(err) = markers.clear().await {
             return Err(self
                 .abandon_upgrade(id, &instance_dir, &record, err.into())
@@ -487,6 +492,23 @@ impl Petalfall {
             disabled: record.disabled.clone(),
             failed,
         })
+    }
+
+    /// 目标版本装好之后保住隔离。升级前实例一定是隔离的（不隔离的被拦下），但跟随全局档位时，隔离是按版本事实
+    /// （装没装加载器、是不是正式版）判出来的：Fabric 升到原版、快照升到正式版，事实一变，实例就悄悄改用游戏目录根下
+    /// 共用的设置、存档与资源包，自己目录里的都不再生效，Mod 的更新也会写到根下的 mods。装好后重新判定，不再隔离时
+    /// 把版本级覆盖写成开启。回滚不撤这项：回到升级前的版本时它本来就隔离，覆盖只是把同一个结论写死。
+    async fn keep_isolated(&self, id: &str, instance_dir: &Path) -> Result<()> {
+        if self.resolve_working_dir(id).await?.isolated {
+            return Ok(());
+        }
+        let _write = crate::cover_image::SETTINGS_WRITE.lock().await;
+        let store = VersionSettingsStore::for_version_dir(instance_dir);
+        let mut settings = store.load().await?;
+        settings.isolation = IsolationOverride::Enabled;
+        store.save(&settings).await?;
+        tracing::info!(id, "升级后的版本按全局档位不再隔离，已把实例的隔离设为开启");
+        Ok(())
     }
 
     /// 把历史里这次升级写下的事件 id 记进升级记录并落盘。
@@ -1299,6 +1321,67 @@ mod tests {
         assert_eq!(
             plan,
             install_plan(&fabric("1.21.1", Some("0.16.10")).request())
+        );
+    }
+
+    /// 默认档位下 Fabric 实例因装了加载器而隔离，mods 与 saves 都是空的：升到原版后按事实已不再隔离，升级把隔离
+    /// 设为开启，实例照旧用自己目录里的设置；仍按事实隔离的升级（Fabric 升 Fabric）不动设置。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn upgrading_to_vanilla_keeps_the_instance_isolated() {
+        let server = MockServer::start().await;
+        mock_meta(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = facade(tmp.path(), &server);
+        let dir = install_fabric(&petalfall, "生存", "1.20.1", "0.15.11").await;
+        let kept = install_fabric(&petalfall, "整合", "1.20.1", "0.15.11").await;
+        std::fs::write(dir.join("options.txt"), b"lang:zh_cn").unwrap();
+        assert!(petalfall.resolve_working_dir("生存").await.unwrap().isolated);
+
+        petalfall
+            .upgrade_instance_files(
+                &UpgradeRequest {
+                    id: "生存".into(),
+                    target: UpgradeTarget {
+                        mc_version: "1.21.1".into(),
+                        loader: None,
+                        loader_version: None,
+                    },
+                    migrations: vec![],
+                    disable: vec![],
+                    backup_worlds: true,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        petalfall
+            .upgrade_instance_files(
+                &UpgradeRequest {
+                    id: "整合".into(),
+                    target: fabric("1.21.1", Some("0.16.10")),
+                    migrations: vec![],
+                    disable: vec![],
+                    backup_worlds: true,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+
+        let resolved = petalfall.resolve_working_dir("生存").await.unwrap();
+        assert!(resolved.isolated);
+        assert_eq!(resolved.working_dir, dir);
+        assert_eq!(
+            petalfall.version_settings("生存").await.unwrap().isolation,
+            IsolationOverride::Enabled
+        );
+        assert_eq!(
+            petalfall.resolve_working_dir("整合").await.unwrap().working_dir,
+            kept
+        );
+        assert_eq!(
+            petalfall.version_settings("整合").await.unwrap().isolation,
+            IsolationOverride::FollowGlobal
         );
     }
 
