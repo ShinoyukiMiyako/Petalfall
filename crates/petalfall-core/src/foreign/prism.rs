@@ -452,15 +452,18 @@ fn resolve_pack(components: &[RawComponent], dir: &Path, path: &Path) -> Result<
         .version()
         .ok_or_else(|| invalid(path, format!("缺少 {MINECRAFT_UID} 的版本号")))?
         .to_owned();
+    check_version_segment(path, MINECRAFT_UID, &minecraft)?;
     let loader = match loaders.as_slice() {
         [] => None,
         [(kind, component)] => {
             let version = component
                 .version()
                 .ok_or_else(|| invalid(path, format!("缺少 {} 的版本号", component.uid)))?;
+            let version = strip_minecraft_prefix(version, &minecraft);
+            check_version_segment(path, &component.uid, version)?;
             Some(PackLoader {
                 kind: *kind,
-                version: strip_minecraft_prefix(version, &minecraft).to_owned(),
+                version: version.to_owned(),
             })
         }
         several => {
@@ -479,6 +482,12 @@ fn resolve_pack(components: &[RawComponent], dir: &Path, path: &Path) -> Result<
         loader,
         unsupported,
     })
+}
+
+/// 游戏与加载器的版本号会拼成 `versions/<版本号>` 去读盘、装原版，也会拼进安装器的下载地址，必须是单个安全的路径段。
+fn check_version_segment(path: &Path, uid: &str, version: &str) -> Result<()> {
+    petalfall_version::check_path_segment(version)
+        .map_err(|problem| invalid(path, format!("{uid} 的版本号「{version}」无效：{problem}")))
 }
 
 // ---- cfg ----
@@ -1413,6 +1422,44 @@ mod tests {
 
         write(temp.path(), PACK_FILE, "{ \"components\": [");
         assert_invalid(read_pack(temp.path()).err().unwrap(), &path, "line 1");
+    }
+
+    /// 版本号会拼进 `versions/<版本号>` 与安装器地址：带分隔符或为 `..` 的读不出，去掉 MC 前缀后再查加载器版本。
+    #[test]
+    fn versions_that_are_not_a_single_path_segment_are_invalid() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(PACK_FILE);
+
+        for minecraft in ["..", "1.20.1/../..", "1.20.1\\x", "C:"] {
+            let err = pack_of(
+                temp.path(),
+                json!([{ "uid": "net.minecraft", "version": minecraft }]),
+            )
+            .err()
+            .unwrap();
+            assert_invalid(
+                err,
+                &path,
+                &format!("net.minecraft 的版本号「{minecraft}」无效"),
+            );
+        }
+
+        for (forge, stripped) in [("1.20.1-..", ".."), ("47.2.0/../x", "47.2.0/../x")] {
+            let err = pack_of(
+                temp.path(),
+                json!([
+                    { "uid": "net.minecraft", "version": "1.20.1" },
+                    { "uid": "net.minecraftforge", "version": forge }
+                ]),
+            )
+            .err()
+            .unwrap();
+            assert_invalid(
+                err,
+                &path,
+                &format!("net.minecraftforge 的版本号「{stripped}」无效"),
+            );
+        }
     }
 
     #[test]

@@ -319,6 +319,10 @@ impl RawInstance {
             .game_version
             .filter(|version| !version.trim().is_empty())
             .ok_or_else(|| invalid("实例缺少游戏版本".to_owned()))?;
+        // 游戏与加载器的版本号会拼成 `versions/<版本号>` 去读盘、装原版，也会拼进安装器的下载地址，必须是单个安全的
+        // 路径段。
+        petalfall_version::check_path_segment(&minecraft)
+            .map_err(|problem| invalid(format!("游戏版本号「{minecraft}」无效：{problem}")))?;
         let loader = match self.loader.as_deref().unwrap_or_default() {
             "vanilla" => None,
             "fabric" => Some(PackLoaderKind::Fabric),
@@ -336,6 +340,9 @@ impl RawInstance {
                 if version.is_empty() {
                     return Err(invalid("实例缺少加载器版本".to_owned()));
                 }
+                petalfall_version::check_path_segment(version).map_err(|problem| {
+                    invalid(format!("加载器版本号「{version}」无效：{problem}"))
+                })?;
                 Some(PackLoader {
                     kind,
                     version: version.to_owned(),
@@ -766,6 +773,32 @@ mod tests {
             None,
             true,
         );
+        // 版本号会拼进 `versions/<版本号>` 与安装器地址，不是单个安全路径段的读不出。
+        add_instance(
+            &conn,
+            &profiles,
+            "unsafe-loader",
+            INSTALLED,
+            "加载器版本越界",
+            ("forge", Some("1.20.1-../../x")),
+            None,
+            true,
+        );
+        add_instance(
+            &conn,
+            &profiles,
+            "unsafe-game",
+            INSTALLED,
+            "游戏版本越界",
+            ("vanilla", None),
+            None,
+            true,
+        );
+        conn.execute(
+            "UPDATE instance_content_sets SET game_version = '..' WHERE instance_id = 'id:unsafe-game'",
+            [],
+        )
+        .unwrap();
         drop(conn);
 
         let source = scan_root(&data).unwrap();
@@ -774,7 +807,22 @@ mod tests {
         let reasons = broken_reasons(&source);
         assert_eq!(
             reasons.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["gone", "installing", "liteloader", "no-version"]
+            [
+                "gone",
+                "installing",
+                "liteloader",
+                "no-version",
+                "unsafe-game",
+                "unsafe-loader"
+            ]
+        );
+        assert!(
+            reasons["unsafe-game"].contains("游戏版本号「..」无效"),
+            "{reasons:?}"
+        );
+        assert!(
+            reasons["unsafe-loader"].contains("加载器版本号「../../x」无效"),
+            "{reasons:?}"
         );
         assert!(
             reasons["installing"].ends_with("Modrinth App 中尚未安装完成"),
