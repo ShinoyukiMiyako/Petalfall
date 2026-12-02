@@ -83,6 +83,25 @@ pub async fn snapshot(
     requests: &[DiskRequest],
     ledger: Option<&SyncState>,
 ) -> Result<DiskSnapshot> {
+    snapshot_with(version_dir, requests, ledger, LinkPolicy::Reject).await
+}
+
+/// 同 [`snapshot`]，但遇到目录联接或符号链接时不报错而是跳过：供只读状态展示统计受管 Mod，
+/// 不因 `mods/` 或其中个别条目是链接而让整条状态查询失败。
+pub(crate) async fn snapshot_skipping_links(
+    version_dir: &Path,
+    requests: &[DiskRequest],
+    ledger: Option<&SyncState>,
+) -> Result<DiskSnapshot> {
+    snapshot_with(version_dir, requests, ledger, LinkPolicy::Skip).await
+}
+
+async fn snapshot_with(
+    version_dir: &Path,
+    requests: &[DiskRequest],
+    ledger: Option<&SyncState>,
+    links: LinkPolicy,
+) -> Result<DiskSnapshot> {
     let recorded = ledger.map(SyncState::index).unwrap_or_default();
     // 本次请求或账本里已经把 <name>.disabled 当作独立落点时，原名找不到不能再退到它，
     // 否则两个比较键会指向盘上同一个物理文件，计划会排出互相冲突的步骤。
@@ -91,7 +110,7 @@ pub async fn snapshot(
         .map(|request| request.key.clone())
         .chain(recorded.keys().cloned())
         .collect();
-    let mut tree = DirTree::new(version_dir);
+    let mut tree = DirTree::new(version_dir, links);
     let mut files = HashMap::new();
     let mut jobs = Vec::new();
     let mut seen = HashSet::new();
@@ -314,6 +333,12 @@ async fn count_extra_mods(tree: &mut DirTree<'_>, known: &HashSet<PathKey>) -> R
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LinkPolicy {
+    Reject,
+    Skip,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Dir,
     /// 符号链接或目录联接（Windows 上两者都算）。
@@ -333,14 +358,16 @@ type Listing = HashMap<String, Vec<Entry>>;
 /// 实例目录下按需列出的目录。
 struct DirTree<'a> {
     root: &'a Path,
+    links: LinkPolicy,
     /// 实际写法的相对目录（实例目录本身为空串）到它的条目；不在为 None。
     listings: HashMap<String, Option<Listing>>,
 }
 
 impl<'a> DirTree<'a> {
-    fn new(root: &'a Path) -> Self {
+    fn new(root: &'a Path, links: LinkPolicy) -> Self {
         Self {
             root,
+            links,
             listings: HashMap::new(),
         }
     }
@@ -366,7 +393,10 @@ impl<'a> DirTree<'a> {
                 )
             })?;
             if let Some(level) = first_link_level(self.root, &relative).await? {
-                return Err(alias(self.root, &level));
+                return match self.links {
+                    LinkPolicy::Reject => Err(alias(self.root, &level)),
+                    LinkPolicy::Skip => Ok(None),
+                };
             }
         }
         let mut reader = match tokio::fs::read_dir(&path).await {
@@ -441,7 +471,10 @@ impl<'a> DirTree<'a> {
         let on_disk = join(&dir, &entry.name);
         let absolute = native(self.root, &on_disk);
         if entry.kind == Kind::Link {
-            return Err(alias(self.root, &on_disk));
+            return match self.links {
+                LinkPolicy::Reject => Err(alias(self.root, &on_disk)),
+                LinkPolicy::Skip => Ok(None),
+            };
         }
         let meta = match tokio::fs::symlink_metadata(&absolute).await {
             Ok(meta) => meta,
@@ -449,7 +482,10 @@ impl<'a> DirTree<'a> {
             Err(source) => return Err(io_error(&absolute, source)),
         };
         if meta.file_type().is_symlink() {
-            return Err(alias(self.root, &on_disk));
+            return match self.links {
+                LinkPolicy::Reject => Err(alias(self.root, &on_disk)),
+                LinkPolicy::Skip => Ok(None),
+            };
         }
         if meta.is_dir() {
             return Err(io_error(

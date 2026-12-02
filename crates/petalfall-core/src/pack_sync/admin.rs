@@ -13,7 +13,7 @@ use super::apply::run_journal_with;
 use super::backups::{
     backup_usage, clear_backups, rollback_journal, rollback_target, rotate_backups, target_visible,
 };
-use super::disk::{DiskRequest, ledger_request, snapshot};
+use super::disk::{DiskRequest, ledger_request, snapshot_skipping_links};
 use super::error::SyncError;
 use super::model::{
     BackupClear, BackupUsage, Binding, FinishMode, ManagedMod, PackLine, PathKey, RollbackTarget,
@@ -446,7 +446,7 @@ async fn managed_mods(dir: &Path, state: &SyncState) -> Result<Vec<ManagedMod>> 
             ..ledger_request(file)
         })
         .collect();
-    let disk = snapshot(dir, &requests, Some(state)).await?;
+    let disk = snapshot_skipping_links(dir, &requests, Some(state)).await?;
     let mut mods: Vec<ManagedMod> = tracked
         .into_iter()
         .filter_map(|file| {
@@ -1777,5 +1777,52 @@ mod tests {
         assert!(!status.pack_sha512_known);
         assert_eq!(status.rollback_target, None);
         assert!(status.managed_mods.is_empty());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn status_skips_links_in_mods_instead_of_failing_with_alias() {
+        let make_junction = |link: &Path, target: &Path| {
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::fs::create_dir_all(target).unwrap();
+            let out = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        };
+
+        // 1. 整个 mods/ 目录是目录联接：状态查询照常成功，managed_mods 为空，其余状态字段齐全。
+        let fx = fixture(OFFLINE).await;
+        updated_instance(&fx.dir).await;
+        std::fs::remove_dir_all(fx.dir.join("mods")).unwrap();
+        let shared = fx._tmp.path().join("shared-mods");
+        make_junction(&fx.dir.join("mods"), &shared);
+        std::fs::write(shared.join("a.jar"), A2).unwrap();
+
+        let status = fx.petalfall.modpack_sync_status(INSTANCE).await.unwrap();
+        assert_eq!(status.current, Some(v2()));
+        assert_eq!(status.level, FollowLevel::Prompt);
+        assert!(status.rollback_target.is_some());
+        assert!(status.managed_mods.is_empty());
+
+        // 2. mods/ 是正常目录，其中个别条目是联接：只跳过链接条目，其余正常 Mod 仍照常列出。
+        let fx = fixture(OFFLINE).await;
+        updated_instance(&fx.dir).await;
+        std::fs::remove_file(fx.dir.join("mods/b.jar")).unwrap();
+        make_junction(
+            &fx.dir.join("mods/b.jar"),
+            &fx._tmp.path().join("linked-mod"),
+        );
+
+        let status = fx.petalfall.modpack_sync_status(INSTANCE).await.unwrap();
+        let names: Vec<&str> = status
+            .managed_mods
+            .iter()
+            .map(|m| m.file_name.as_str())
+            .collect();
+        assert_eq!(names, vec!["a.jar", "new.jar"]);
     }
 }
