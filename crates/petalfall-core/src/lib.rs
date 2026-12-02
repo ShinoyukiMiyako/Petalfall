@@ -184,8 +184,8 @@ pub use auth::{SkinChange, SkinChangeOutcome};
 pub use petalfall_auth::UploadableTextures;
 pub use petalfall_auth::{Account, AccountType, DeviceCodeResponse, GameProfile};
 pub use petalfall_auth::{
-    AccountCredentials, AccountStatus, MicrosoftCredentials, SkinModel, SkinRef,
-    YggdrasilCredentials,
+    AccountCredentials, AccountStatus, CapeRef, MicrosoftCredentials, MinecraftProfile, OwnedCape,
+    ProfileTextures, SkinModel, SkinRef, YggdrasilCredentials,
 };
 pub use petalfall_install::{LoaderSummary, VanillaSummary};
 pub use petalfall_instance::{

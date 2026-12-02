@@ -25,7 +25,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 
-use crate::account::{GameProfile, SkinModel, SkinRef};
+use crate::account::{GameProfile, ProfileTextures, SkinModel, SkinRef};
 use crate::error::{AuthError, Result};
 use crate::texture::{WriteReply, png_part, retry_after_secs};
 
@@ -114,6 +114,26 @@ pub struct MicrosoftSession {
     pub skin: Option<SkinRef>,
     /// XSTS 声明里的 Xbox 用户 id（`xid`）；响应没带时为 None。
     pub xuid: Option<String>,
+}
+
+/// 账户拥有的一件披风（档案 `capes[]` 的一项）。不落盘。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnedCape {
+    /// 切换时原样发回：`PUT capes/active {"capeId": id}`。
+    pub id: String,
+    /// 披风名（档案的 alias）；没给时为 None。
+    pub alias: Option<String>,
+    pub url: String,
+    /// 档案里 state 为 ACTIVE。
+    pub active: bool,
+}
+
+/// 一份完整的 Minecraft 档案：GET /minecraft/profile，或换皮肤、换披风的回包。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MinecraftProfile {
+    pub profile: GameProfile,
+    pub textures: ProfileTextures,
+    pub capes: Vec<OwnedCape>,
 }
 
 /// 单次轮询设备码令牌的结果。
