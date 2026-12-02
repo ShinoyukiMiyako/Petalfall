@@ -338,6 +338,29 @@ describe("插件分区：详情", () => {
     expect(() => toggle("可发出通知", dialog())).toThrow();
   });
 
+  it("因已知缺陷停用的插件重新启用前先弹确认，取消不写入，确认后才启用", async () => {
+    const overview = await boardOverview((plugin) => ({ ...plugin, enabled: false, status: "revoked_defect" }));
+    ipc.overrides.set("plugin_overview", () => overview);
+    await mount();
+    await openDetail(BOARD_NAME);
+
+    const enable = toggle("启用", dialog());
+    expect(enable.getAttribute("aria-checked")).toBe("false");
+    await click(enable);
+    expect(dialogTitle()).toBe(`重新启用插件「${BOARD_NAME}」？`);
+    expect(dialog().textContent).toContain("已知缺陷");
+    expect(callsOf(ipc, "set_plugin_enabled")).toEqual([]);
+
+    await click(button("取消", dialog()));
+    expect(dialogTitle()).toBe(BOARD_NAME);
+    expect(callsOf(ipc, "set_plugin_enabled")).toEqual([]);
+    expect(toggle("启用", dialog()).getAttribute("aria-checked")).toBe("false");
+
+    await click(toggle("启用", dialog()));
+    await click(button("重新启用", dialog()));
+    expect(callsOf(ipc, "set_plugin_enabled")).toEqual([{ id: BOARD, enabled: true }]);
+  });
+
   it("启用开关停用插件；逐项收回权限，读类权限收回后组合提示随之消失", async () => {
     await enableSystem();
     await installBoard();

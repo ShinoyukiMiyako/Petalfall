@@ -56,6 +56,11 @@ export const PLUGIN_DETAIL_COPY = {
   subtitle: (version: string, source: string) => `版本 ${version} · ${source}`,
   enable: "启用",
   enableDesc: "停用后此插件不再运行，设置与数据保留",
+  reEnableDefectConfirm: {
+    title: (name: string) => `重新启用插件「${name}」？`,
+    body: "此插件存在已知缺陷，已被维护者停用。重新启用后将继续运行，已知缺陷仍然存在，风险需自行承担。",
+    confirm: "重新启用",
+  },
   enableBlocked: {
     revoked_malicious: "此插件已被标记为恶意插件，无法重新启用",
     needs_newer_launcher: `需要更新版本的${APP_NAME}`,

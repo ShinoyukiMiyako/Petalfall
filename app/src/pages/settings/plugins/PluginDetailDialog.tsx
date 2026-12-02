@@ -88,10 +88,25 @@ function PendingUpdate({ plugin }: { plugin: PluginSummaryDto }) {
 }
 
 function EnableRow({ plugin, overview }: { plugin: PluginSummaryDto; overview: PluginOverviewDto }) {
+  const { confirm } = useShell();
   const write = useSettingWrite(plugin.status === "ok", c.enable, (next: boolean) => setEnabled(plugin.id, next));
+  const onChange = (next: boolean) => {
+    if (next && plugin.status === "revoked_defect") {
+      void confirm({
+        title: c.reEnableDefectConfirm.title(plugin.name),
+        body: c.reEnableDefectConfirm.body,
+        confirmLabel: c.reEnableDefectConfirm.confirm,
+        tone: "danger",
+      }).then((ok) => {
+        if (ok) write.set(true);
+      });
+      return;
+    }
+    write.set(next);
+  };
   return (
     <SettingRow title={c.enable} description={c.enableDesc}>
-      <Toggle checked={write.value} onChange={write.set} ariaLabel={c.enable} disabledReason={enableBlockedReason(plugin, overview)} />
+      <Toggle checked={write.value} onChange={onChange} ariaLabel={c.enable} disabledReason={enableBlockedReason(plugin, overview)} />
     </SettingRow>
   );
 }
