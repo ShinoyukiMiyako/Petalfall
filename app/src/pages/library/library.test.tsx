@@ -2213,6 +2213,26 @@ describe("实例库：动作", () => {
     expect(launcher.state.tasks).toEqual([]);
   });
 
+  it("另一个实例正在启动：修得好的损坏实例底栏「修复并启动」写明那个实例正在启动并禁用，点了不排补全也不报错", async () => {
+    ipc.overrides.set("launch_game", () => deferred<{ pid: number | null }>().promise);
+    await mount();
+    const card = byText<HTMLButtonElement>("article button", "原版").closest("article");
+    if (card === null) throw new Error("找不到卡片");
+    click(byText("button", "启动", card));
+    await flush();
+    const broken = byText<HTMLButtonElement>("article button", "坏掉的").closest("article");
+    if (broken === null) throw new Error("找不到卡片");
+    const repair = byText<HTMLButtonElement>("button", "修复并启动", broken);
+    expect(repair.getAttribute("aria-disabled")).toBe("true");
+    expect(await reasonOf(repair)).toBe("「原版」正在启动，完成后才能启动其他实例");
+    const errorsBefore = errorToasts();
+    click(repair);
+    await flush();
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+    expect(launcher.state.tasks).toEqual([]);
+    expect(errorToasts()).toEqual(errorsBefore);
+  });
+
   it("修复横幅的「全部修复」：两个修得好的、其中一个被占着时标题照样写 2 个，点了只为没被占着的排补全，被占着的留在横幅上带原因禁用", async () => {
     // 补全一直不结束：排上的那个停在安装中，横幅只剩被占着的那一个
     ipc.overrides.set("repair_instance", () => new Promise(() => undefined));

@@ -663,6 +663,45 @@ describe("别的局挡住启动时：入口带原因禁用，那一局的取消�
     expect(sessionOf(launcher.state, "生存")?.phase).toBe("stopped");
     expect(otherBlocked).toBeNull();
   });
+
+  it("生存在加载、创造是修得好的损坏实例：创造的「修复并启动」带准入的原因禁用，点了不排补全也不报错；生存取消后放开，点了才排补全", async () => {
+    ipc.overrides.set("list_instances", () => [instanceDto("生存"), instanceDto("创造", { status: "broken", broken_reason: "版本 JSON 不可用" })]);
+    await act(async () => {
+      await launcher.actions.refreshInstances();
+      await settle();
+    });
+    const launched = deferred<{ pid: number }>();
+    ipc.overrides.set("launch_game", () => launched.promise);
+    ipc.overrides.set("cancel_task", () => {
+      launched.reject(cancelledError());
+      return null;
+    });
+    const repair = buttonIn(capsuleOf("创造"), LAUNCH_COPY.repairAndLaunch);
+    expect(repair.getAttribute("aria-disabled")).toBeNull();
+    act(() => {
+      void launcher.actions.launch("生存");
+    });
+    await flush();
+
+    expect(buttonIn(capsuleOf("创造"), LAUNCH_COPY.repairAndLaunch)).toBe(repair);
+    expect(repair.getAttribute("aria-disabled")).toBe("true");
+    expect(await tipOf(repair)).toBe(LAUNCH_COPY.admission({ kind: "loading", by: "生存" }));
+    const errorsBefore = errorToasts();
+    pressEnter(repair);
+    await flush();
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+    expect(launcher.state.tasks).toEqual([]);
+    expect(errorToasts()).toEqual(errorsBefore);
+
+    act(() => cancelButton().click());
+    await flush();
+    expect(sessionOf(launcher.state, "生存")?.phase).toBe("stopped");
+    expect(buttonIn(capsuleOf("创造"), LAUNCH_COPY.repairAndLaunch)).toBe(repair);
+    expect(repair.getAttribute("aria-disabled")).toBeNull();
+    pressEnter(repair);
+    await flush();
+    expect(launcher.state.tasks.map((t) => t.spec.command)).toEqual(["repair_instance"]);
+  });
 });
 
 describe("换面与文字", () => {
