@@ -32,6 +32,7 @@ import { invalidate, resources } from "../../state/resource";
 import { RemoteImageProvider } from "../../ui/remote-image";
 import type { ModpackSyncOutcomeDto } from "../../ipc/modpack-sync";
 import { modpackSyncOutcomeDto } from "../../test/modpack-update";
+import { INSTALL_STAGE_COPY } from "../../copy/install-stage";
 import { HERO_COPY } from "./copy";
 import InstancePage from "./index";
 import { InstallStageTab } from "./InstallStage";
@@ -1374,7 +1375,7 @@ describe("实例详情：新建与导入还没装好", () => {
     function KeptPlaceholder() {
       const creation = useLauncherSelector((s) => creationRef(s.tasks, NAME), creationRefEqual);
       if (creation === null) return null;
-      const stage = installStage({ id: NAME, placeholder: true, activity: "installing" }, creation);
+      const stage = installStage({ id: NAME, placeholder: true, activity: "installing" }, creation, false);
       return stage.kind === "none" ? null : <InstallStageTab tab="crash" instanceId={NAME} stage={stage} />;
     }
     view = render(
@@ -1422,7 +1423,7 @@ describe("实例详情：新建与导入还没装好", () => {
     function KeptPlaceholder() {
       const creation = useLauncherSelector((s) => creationRef(s.tasks, NAME), creationRefEqual);
       if (creation === null) return null;
-      const stage = installStage({ id: NAME, placeholder: true, activity: "installing" }, creation);
+      const stage = installStage({ id: NAME, placeholder: true, activity: "installing" }, creation, false);
       return stage.kind === "none" ? null : <InstallStageTab tab="crash" instanceId={NAME} stage={stage} />;
     }
     view = render(
@@ -1467,7 +1468,7 @@ describe("实例详情：新建与导入还没装好", () => {
     function KeptPlaceholder() {
       const creation = useLauncherSelector((s) => creationRef(s.tasks, NAME), creationRefEqual);
       if (creation === null) return null;
-      const stage = installStage({ id: NAME, placeholder: true, activity: "installing" }, creation);
+      const stage = installStage({ id: NAME, placeholder: true, activity: "installing" }, creation, false);
       return stage.kind === "none" ? null : <InstallStageTab tab="crash" instanceId={NAME} stage={stage} />;
     }
     view = render(
@@ -1535,7 +1536,7 @@ describe("实例详情：新建与导入还没装好", () => {
     function KeptPlaceholder() {
       const creation = useLauncherSelector((s) => creationRef(s.tasks, NAME), creationRefEqual);
       if (creation === null) return null;
-      const stage = installStage({ id: NAME, placeholder: true, activity: "installing" }, creation);
+      const stage = installStage({ id: NAME, placeholder: true, activity: "installing" }, creation, false);
       return stage.kind === "none" ? null : <InstallStageTab tab="crash" instanceId={NAME} stage={stage} />;
     }
     view = render(
@@ -1582,7 +1583,7 @@ describe("实例详情：新建与导入还没装好", () => {
     function KeptPlaceholder() {
       const creation = useLauncherSelector((s) => creationRef(s.tasks, NAME), creationRefEqual);
       if (creation === null) return null;
-      const stage = installStage({ id: NAME, placeholder: true, activity: "installing" }, creation);
+      const stage = installStage({ id: NAME, placeholder: true, activity: "installing" }, creation, false);
       return stage.kind === "none" ? null : <InstallStageTab tab="crash" instanceId={NAME} stage={stage} />;
     }
     view = render(
@@ -1651,7 +1652,7 @@ describe("实例详情：新建与导入还没装好", () => {
     function KeptPlaceholder() {
       const creation = useLauncherSelector((s) => creationRef(s.tasks, NAME), creationRefEqual);
       if (creation === null) return null;
-      const stage = installStage({ id: NAME, placeholder: true, activity: "installing" }, creation);
+      const stage = installStage({ id: NAME, placeholder: true, activity: "installing" }, creation, false);
       return stage.kind === "none" ? null : <InstallStageTab tab="crash" instanceId={NAME} stage={stage} />;
     }
     view = render(
@@ -1719,7 +1720,7 @@ describe("实例详情：新建与导入还没装好", () => {
     function KeptPlaceholder() {
       const creation = useLauncherSelector((s) => creationRef(s.tasks, NAME), creationRefEqual);
       if (creation === null) return null;
-      const stage = installStage({ id: NAME, placeholder: true, activity: "installing" }, creation);
+      const stage = installStage({ id: NAME, placeholder: true, activity: "installing" }, creation, false);
       return stage.kind === "none" ? null : <InstallStageTab tab="overview" instanceId={NAME} stage={stage} />;
     }
     view = render(
@@ -1892,6 +1893,30 @@ describe("实例详情：整合包的更新与回滚借安装中的占用", () =
     await flush();
     expect(installChips()).toHaveLength(1);
     expect(tagOptions()).toEqual([label("40%"), label("100%")]);
+  });
+
+  it.each([
+    ["更新", "update_modpack", update, ["modpack_sync_plan", "modpack_sync_fetch", "modpack_sync_apply"]],
+    ["回滚", "rollback_modpack", () => launcher.actions.rollbackModpack({ ...PACK, fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false }), ["modpack_sync_restore"]],
+    ["中断后的收尾", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), ["modpack_sync_resume"]],
+  ])("%s的第一步到达、重扫报着 installing：标签照常画，不换成安装说明", async (_name, command, start, plan) => {
+    ipc.overrides.set(command, () => new Promise(() => undefined));
+    await open("overview");
+    await act(async () => {
+      await start();
+      await settle(20);
+    });
+    const task = launcher.state.tasks.find((t) => t.instanceId === ID);
+    if (task === undefined || task.status !== "running") throw new Error(`${command} 应在进行中`);
+    // 后端占住实例之后才报第一步，第一步一到状态层重扫，扫到的就是 installing
+    instances = instances.map((i) => (i.id === ID ? { ...i, activity: "installing" } : i));
+    act(() => emit(CORE_EVENT, { kind: "phase", task_id: `${task.id}#1`, plan, index: 0 }));
+    await flush();
+    expect(launcher.state.instances.find((i) => i.id === ID)?.activity).toBe("installing");
+    expect(text()).not.toContain(INSTALL_STAGE_COPY.landing);
+    expect(text()).not.toContain(INSTALL_STAGE_COPY.title);
+    // 概览照常画：安装横幅写着这条任务
+    expect(document.querySelector(`[role="progressbar"][aria-label="${task.title}"]`)).not.toBeNull();
   });
 
   it("更新做完、落地重扫回来之前写「更新中 100%」，不翻回「等待安装」；重扫回来后退场", async () => {

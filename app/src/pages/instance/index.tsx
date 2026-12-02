@@ -24,7 +24,7 @@ import { Hero } from "./Hero";
 import { InstallStageTab } from "./InstallStage";
 import styles from "./instance.module.css";
 import { LogsTab } from "./LogsTab";
-import { crashRanAfter, creationFinished, creationRef, creationRefEqual, heldInstallStage, installStage, isCrashActive, pageViewEqual, tabStep } from "./model";
+import { crashRanAfter, creationFinished, creationRef, creationRefEqual, heldInstallStage, installStage, isCrashActive, modpackSyncHolds, pageViewEqual, tabStep } from "./model";
 import { ModsTab } from "./ModsTab";
 import { useInstanceOps } from "./ops";
 import { OverviewTab } from "./OverviewTab";
@@ -51,7 +51,8 @@ export default function InstancePage({ route }: PageProps<"instance">) {
   const ops = useInstanceOps(inst);
   const [renaming, setRenaming] = useState(false);
   const creation = useLauncherSelector((s) => creationRef(s.tasks, route.id), creationRefEqual);
-  const actual = installStage(inst, creation);
+  const modpackSync = useLauncherSelector((s) => modpackSyncHolds(s.tasks, route.id));
+  const actual = installStage(inst, creation, modpackSync);
   // 新建或导入还没装好：占位项盘上没有目录，扫到了的也只是装了一半的现场，按需查询一律不发
   const queryId = actual.kind === "none" ? inst.id : null;
   // 刚装完的那一拍照旧按在跑画：概览的安装横幅把进度推满、停一拍，再换成落地说明或正常内容
