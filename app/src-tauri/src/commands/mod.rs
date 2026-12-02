@@ -21,6 +21,7 @@ pub mod launch;
 pub mod modpack;
 pub mod mods;
 pub mod news;
+pub mod plugins;
 pub mod servers;
 pub mod skins;
 pub mod system;

@@ -5,7 +5,7 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
-# 登记表的原子写入（fs::atomic_write）与禁用词里的品牌名（brand）。
+# 登记表的原子写入（fs::atomic_write）、禁用词里的品牌名（brand）、验签（sign）、文字过滤（screen）与代理设置（proxy）。
 petalfall-base = { path = "../petalfall-base" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -15,8 +15,22 @@ tracing = "0.1"
 semver = "1"
 # 联网与打开网址的地址解析、主机比对。
 url = "2"
-# 沙箱里的执行步骤放进阻塞线程池，宿主调用在异步一侧等。
-tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }
+# 沙箱里的执行步骤放进阻塞线程池，宿主调用在异步一侧等；插件目录下的文件读写（fs）。
+tokio = { version = "1", default-features = false, features = ["rt", "sync", "fs", "time"] }
+# 按发布通道判定本构建有没有插件系统。
+petalfall-release = { path = "../petalfall-release" }
+# 插件包的包内路径与整合包共用同一套校验（validate_relative_path）。
+petalfall-modpack = { path = "../petalfall-modpack" }
+# 插件包与索引的 sha256。
+sha2 = "0.11"
+# 插件包是 zip；只留纯 Rust 的 deflate 后端，与 core 同一选择。
+zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
+# 图标解码后重新编码成规范 PNG，原始字节不交前端。
+image = { version = "0.25", default-features = false, features = ["png"] }
+# 插件联网与索引下载的客户端由 petalfall-base 的工厂构建，这里只用类型与核心方法。
+reqwest = { version = "0.13", default-features = false }
+# 读不出的登记表改名留存时带本地时间，与 config.json 的留存名同一写法。
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # 与 core 同一个取消令牌类型。
 tokio-util = { version = "0.7", default-features = false }
 # 关掉默认特性：wat 文本格式解析与 memory64 用不上，白占体积。

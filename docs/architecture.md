@@ -31,19 +31,19 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 
 | 层 | crate | 职责 | 依赖 |
 | --- | --- | --- | --- |
-| L0 | `petalfall-base` | reqwest + rustls 客户端工厂（含联网代理）、官方域名到 BMCLAPI 的镜像改写、流式 sha1 校验与原子写入（写完先 flush 再 sync，后台写失败照实报错，不把半截的临时文件改名成正式文件）、数据目录定位、指数退避重试、品牌常量 | 无 |
+| L0 | `petalfall-base` | reqwest + rustls 客户端工厂（含联网代理）、官方域名到 BMCLAPI 的镜像改写、流式 sha1 校验与原子写入（写完先 flush 再 sync，后台写失败照实报错，不把半截的临时文件改名成正式文件）、数据目录定位、指数退避重试、品牌常量、minisign 验签与公钥指纹（`sign`）、第三方文字过滤（`screen`） | 无 |
 | L0 | `petalfall-release` | 发布规则的唯一实现：版本先后（标准 semver 优先级，`order`）、版本所属的发布通道与通道快慢、数据格式号与记号文件的读法（`data_format`）、安装引导程序的判定表（`install_policy`）、换通道交接记录的格式（`handoff`）。全是不碰磁盘与系统接口的纯函数，启动器、安装引导程序与打包工具共用 | 无 |
 | L1 | `petalfall-setup-payload` | 首装引导程序的载荷格式：载荷头 `PFSETUP2` 的读写与定位（`locate`，`PFSETUP1` 只读），打包工具 `pack-setup` 与只读的 `inspect-setup` | release |
 | L1 | `petalfall-version` | 版本清单与版本 JSON 的模型、规则求值、`inheritsFrom` 继承合并、加载器识别；纯解析，不联网也不读写磁盘 | 无 |
 | L1 | `petalfall-auth` | 微软登录（设备码、XBL、XSTS、Minecraft 令牌）、离线账户、Yggdrasil 外置登录、DPAPI 凭据存储 | base |
 | L1 | `petalfall-java` | 本机 Java 探测（托管目录、手动添加、注册表 HKLM 与 HKCU、JAVA_HOME、常见目录、PATH）与识别缓存、单次 `java -version` 限时 10 秒、运行时完整性检查、按主版本挑选（跳过不完整的）、Mojang 托管运行时的清单与安装计划 | base |
 | L1 | `petalfall-download` | 单文件下载引擎（Range 分块、分片续传、按源重试）、批量并发池（同主机多连接轮转）、换源调度、测速、主机熔断、吞吐看门狗、带作用域的下载凭据、取消令牌 | base |
-| L1 | `petalfall-plugin` | 插件的契约与沙箱运行时：清单与权限、接口级别与能力表、界面描述的校验、插件登记表，以及在 wasmi 里跑内置 JS 引擎的运行时（见「插件运行时」）；宿主能力由上层实现 `HostServices` 提供。还没有 crate 依赖它，外壳、调试命令行与安装包里都没有插件运行时 | base |
 | L2 | `petalfall-instance` | 实例发现、命名规则、实例设置、未完成标记、版本隔离判定、存档与资源包读取、存档备份的文件层（打包、清单、保留策略、恢复、改名搬运）、移入回收站；只读写本地文件 | base, version |
 | L2 | `petalfall-install` | 原版、Fabric、Quilt、Forge、NeoForge 安装（含 Forge 处理器子进程），库、资源与 natives 补全 | base, version, download |
 | L2 | `petalfall-modplatform` | Modrinth v2（组织信息走 v3 的 `/organizations`，v2 没有组织路由）与 CurseForge v1 客户端、聚合搜索、本地 Mod 扫描与元数据缓存、CurseForge 的 CDN 下载凭据与文件指纹、平台不给下载地址的 CurseForge 文件按编号与文件名拼出 CDN 地址并探测能否下载 | base, download |
 | L2 | `petalfall-modpack` | 读取 `.mrpack` 与 CurseForge `.zip`，统一成一份清单；把覆盖文件安全地解压到实例目录；把导出清单写成 `.mrpack` 并回读校验 | instance, version |
 | L3 | `petalfall-launch` | 启动命令拼装（参数、classpath、natives、authlib-injector、Quick Play）、游戏进程管理、会话日志、崩溃判定与退出码对照、启动前提醒的判断、分享前的脱敏规则（`redact`） | base, auth, version, instance |
+| L3 | `petalfall-plugin` | 插件的契约与沙箱运行时：清单与权限、接口级别与能力表、界面描述的校验，以及在 wasmi 里跑内置 JS 引擎的运行时（见「插件运行时」），宿主能力由上层实现 `HostServices` 提供；插件系统的总入口 `PluginSystem`：可用性判定、登记表、概览与各部分的接线（见「插件系统」），启动器一侧的能力由上层实现 `LauncherServices` 提供。包内路径的校验取 modpack 的 `validate_relative_path` | base, release, modpack |
 | L4 | `petalfall-core` | 门面 `Petalfall`：配置、实例、安装、下载源计划、整合包导入与导出、受限文件认领与自动下载（默认关闭的设置）、Mod 与历史、发现、Java、账户、启动、崩溃诊断、诊断包导出、存档备份、新实例默认设置与开局 Mod、游玩统计、新闻、服务器状态、外观、自更新包的选源、更新通道偏好与见过的最高版本的存取、数据格式号的把关（数据目录、游戏目录、更新包的载荷头） | 以上全部（含 release、setup-payload） |
 | 外层 | `petalfall-cli` | 调试命令行，用于端到端冒烟 | core, base |
 | 外层 | `petalfall-tauri` | 桌面外壳 | core, base |
@@ -272,6 +272,22 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
   - 界面：渲染与事件的输出先过 `validate_view`（512 KiB、2000 个节点、深 12 层、单个字符串 4 KiB、事件负载 4 KiB，`openUrl` 的主机须落在清单 `open_url` 权限声明的范围内），不合格报 `InvalidView`。嵌套超过约 63 层时 serde_json 自带的递归上限先拦下，报 `Malformed` 而不是 `TooDeep`，宿主进程不会因此爆栈。
 - 引擎与版本：wasmi 2.0.5，关掉默认特性，只开 `std`、`validate`、`auto-dispatch`：`Module::new` 只在开了 `validate` 时存在；不开 `auto-dispatch` 会无条件走尾调用分派，不优化的测试构建里深调用有爆原生栈的风险。编译模式用默认的惰性翻译，加载时只校验，函数第一次被调用时才翻译。wasmi 是纯 Rust，没有 C 代码与调外部工具的 build.rs，cargo-xwin 交叉编译不用额外准备。门槛测试（见「测试与守卫」）不过时，依次试模块改用 `-O2`、换 wasmi 的编译模式、prelude 预编译成字节码、构建期预初始化 JS 运行时，仍不过再换 wasmtime 预编译，不留双引擎。参考机（Windows）与 CI 上测得的门槛数字写在引入 `petalfall-plugin` 的那个 PR 的说明里。
   - 根 `Cargo.toml` 给 `wasmi`、`wasmi_core`、`wasmi_ir`、`wasmi_collections` 在 dev 配置下开 `opt-level = 3`，测试配置随之继承。不优化时解释器跑内置 JS 引擎慢一个数量级：debug 测试里激活一个插件要 1.6 至 1.8 秒、一次面板事件往返约 2 秒，贴着 2 秒的沙箱预算，CI 运行机稍慢就判超时；开了之后分别约 50 毫秒与 45 毫秒。别的依赖照旧不优化。
+
+### 插件系统
+
+`petalfall-plugin` 的 `system.rs` 是插件系统的总入口 `PluginSystem`：可用性判定、登记表、概览，以及运行时、联网出口、安装与索引之间的接线。外壳在 setup 的 `-- plugins --` 块里打开它并托管，命令在 `commands/plugins.rs` 与它下面的子模块里。启动器一侧的能力经 `LauncherServices`（`launcher.rs`，外壳的 `plugin_host.rs` 实现）交给它：实例概况（门面的 `plugin_instances`、`plugin_instance_detail`，只有 id、游戏版本、加载器与 Mod 的公开信息，不带路径）、实例里的私有键值目录、推事件与当前的代理设置。它与运行时的 `HostServices` 方向相反：那边是插件发出的调用交给宿主，这边是插件系统向启动器取数据。落点一律经 `paths.rs` 的 `PluginPaths` 拼，插件 id 与版本只收校验过的类型。
+
+- 可用性：`gate(版本, 是否官方构建)`。官方构建（编译时设了 `PETALFALL_OFFICIAL_BUILD`，即 `petalfall_core::plugins::OFFICIAL_BUILD`）只有预发布段是 `dev.N` 的预览版有插件系统，本机与 fork 构建都有；实验接口同一判定。前端的 `pluginsAvailable(buildInfo())` 是同一条规则。不可用的构建不读登记表：概览返回 `available: false`、列表为空，其余命令报 `plugin_unavailable`，`update_registry` 一律拒绝，登记表一个字节都不改（坏表也不改名），换回预览版自动恢复。
+- 默认关闭：登记表的 `system_enabled` 默认 `false`。关着时不激活、不联网，除 `plugin_overview` 与 `set_plugin_system` 外的命令都报 `plugin_system_disabled`，远程开关关了报 `plugin_runtime_off`（各入口先调 `ensure_running`）。开发者模式也记在登记表里（`developer_mode`），不进 `config.json`；关掉时文件夹来源的插件写上停用原因 `developer_mode_off`。
+- 登记表（`registry.rs`）：启动时只读它一次，会话日志记读表耗时；不初始化引擎、不跑插件代码、不联网。读不懂（不是合法 JSON、类型不对、`registry_version` 不是 1）时改名为 `plugins.json.broken-<本地时间>` 留作现场、按空表继续，概览的 `registry_recovered` 为真；读盘本身失败照样冒泡终止，与 `config.json` 一致。改登记表一律经 `update_registry`：在锁内的副本上改、原子落盘成功才换进内存，随后广播 `Change`（运行时据此丢掉相关实例，自动更新在 `IndexRefreshed` 后跑）并推 `registry_changed`。来源（`index`、`package`、`folder`）与停用原因（`crashed`、`revoked_malicious`、`revoked_defect`、`needs_newer_launcher`、`developer_mode_off`）存字符串，不认识的取值原样写回、按停用处理，来源不认识的插件不进概览。授权按种类存 `{ kind, hosts }`，经 `grants_from_records` 换成运行时的 `Grants`，不认识的种类与解析不了的主机不算授予；前端收回、重新授予权限用权限键（`network:<主机模式>`、`open_url:<主机模式>`、`instances.read`、`notify`）。
+- 概览：读各插件当前版本（或文件夹）的清单合成状态（先看停用原因，再看远程开关、开发者模式、用户自己的开关，最后看接口兼容）、按主机逐项列出权限、取索引缓存里本机够得着的更高版本、取 `cache/shapes.json` 里记下的面板行数给首帧占位。作者写的权限理由命中设备码过滤时不显示。
+- 接线：跨模块的依赖只经 `PluginNet`（联网出口）、`PluginIndex`（索引）两个 trait 与 `subscribe` 的变更广播。外壳 setup 里经 `install_net`、`install_index` 装上，漏装时第一次取用即 panic。
+- 激活与限额：第一次渲染面板或执行带代码的命令时激活，10 分钟无调用释放，同一插件的调用串行；限额与失败归类见上节。5 分钟内崩溃 3 次写停用原因 `crashed` 并推 `disabled`，要用户手动重新启用。
+- 联网出口：只收 https，不收 IP 字面量与带用户名、口令的网址，主机按授予的模式匹配（`*.example.net` 匹配子域、不匹配它本身）。先在本机解析，任一地址落在回环、私网（含 IPv6 ULA）、链路本地、CGNAT、未指定、组播或广播即拒，198.18.0.0/15 不拒（许多代理工具用它做假 IP）。跟随用户的代理设置：直连时把连接钉在这次解析出的地址上，防 DNS 重绑定；走代理时由代理解析，这一层防护变弱。跳转手动跟、每跳重判，至多 5 跳；不带 Cookie 与落樱的任何凭据，User-Agent 固定为 `Petalfall/<版本> plugin/<插件 id>`。客户端同样从 `petalfall_base::http` 取。
+- 索引与吊销：索引在 `https://petalfall.org/plugins/v1/index.json` 与 cn 桶的同名路径，各带 `.minisig`，用编进程序的公钥验签，可信注释带单调递增的 `serial`，低于缓存的不用；验过的缓存在 `plugins/cache/`，读时重验。系统开着时启动 60 秒后在后台拉一次（缓存超过 12 小时才真去取），之后每 12 小时一次，打开「插件」分区时缓存超过 10 分钟也刷新。包只从编进程序的主机白名单取、只收 https、按 sha256 与大小核对。维护者吊销列表有四个插件种类：`plugin_version`、`plugin_publisher`（按公钥的 SHA-256 匹配）、`plugin_package`（按包的 sha256 匹配）与远程开关 `plugin_switch`（运行时整体停用）；标为恶意的写 `revoked_malicious`、不可重新启用，标为缺陷的写 `revoked_defect`。
+- 签名：插件包、索引与吊销列表共用 `petalfall_base::sign`：只认 minisign 的预哈希签名，可信注释按「键:值」取要的字段，不认识的键忽略；吊销匹配与给人看的指纹（前 128 位，4 位一组）用公钥 32 字节的 SHA-256，不用 8 字节的密钥号。自更新的验签另有一份（外壳的 `update_head.rs`），不共用。
+- 宿主函数（第 1 级）：`has`、`log`、`notify`（权限 `notify`，通知标题固定为「插件「名称」」，正文过 `petalfall_base::screen` 的文字过滤）、`storage` 与 `instanceStorage`、`settings.get`、`instances.list` 与 `instances.get`（权限 `instances.read`）、`panels.invalidate`、`net.fetch`（权限 `network`）。每个入口先判权限，被拒返回「权限被拒绝」，插件可以降级。界面由宿主代绘，插件只交界面描述；插件给的链接一律先弹确认框显示完整网址，再由 Rust 核对 https 与 `open_url` 授权后用系统浏览器打开。
+- 安装、更新与卸载不登记任务、不写 `tasks.json`。
 
 ## Tauri 外壳（app/src-tauri）
 
@@ -666,6 +682,8 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 - `config.json` 的 `update_channel` 与 `seen_update_versions`：键名、取值与形状不改，按原样的 JSON 值收下、不登记 `ENUM_FIELDS`，启动时不顺手写偏好（见「自更新的清单与下载源」的通道偏好与交接记录、见过的最高版本）。
 - 凭据库 `credentials.bin` 的 DPAPI 参数（按当前用户加密、不带 entropy，`petalfall-auth` 的 `dpapi.rs`）不改：已发出的版本解不开换了参数加密的凭据库，会把它改名留存（见「启动提示」），这台电脑上的账户都要重新登录。这是号更低的版本读不了的改动，按「数据格式号」的规则处理；快照比对的是加密之前的明文，抓不到它。
 
+**插件的公开格式。** 插件系统现在只在预览版里有，预览版随推送自更新，下面这些在第一个带插件的测试版发出之前还能改；发出之后只能加，不能改名、删除或改含义（见「插件系统」）：插件清单 `petalfall-plugin.json` 的字段、`.pfplugin` 包的结构与签名可信注释的键（`id`、`version`、`api`）、索引地址（`https://petalfall.org/plugins/v1/index.json` 与 cn 桶的同名路径）与索引格式、索引可信注释的 `serial`、编进程序的索引公钥、维护者吊销列表的四个插件种类与字段（`plugin_version`、`plugin_publisher`、`plugin_package`、`plugin_switch`）、第 1 级接口的语义与界面节点、权限名与权限键的写法。登记表与键值文件自带格式版本 1、永不升（见「数据格式号」）。`petalfall://plugin` 事件只在本机，不算公开格式。
+
 ## IPC 约定
 
 ### 命令
@@ -714,6 +732,23 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 | `update_superseded` | 检查或下载开始之后更新通道的生效值改过，这次的结果作废、没有落下（见「自更新的清单与下载源」的代号） | 无 |
 | `update_source_stale` | 偏好通道的每个端点都给出了验过的清单头，版本却全都低于这台电脑记下的这个通道见过的最高版本 | `{ channel, offered: [{ endpoint, version }], seen }`，前端读 `channel` |
 | `update_data_too_new` | 下载并验过签的更新包认得的数据格式号比正在运行的这一版小（不带这个号的旧包按 0 算），装上读不了现有数据；包已丢弃，这一版记进 `updater_info` 的 `refused` | `{ version, channel }` |
+| `plugin_unavailable` | 此构建不含插件系统（测试版与正式版的官方构建），`plugin_overview` 之外的插件命令都报它 | 无 |
+| `plugin_system_disabled` | 插件系统没开，`plugin_overview`、`set_plugin_system` 之外的插件命令都报它 | 无 |
+| `plugin_runtime_off` | 维护者的远程开关停用了插件运行时 | 无 |
+| `plugin_developer_mode_required` | 旁加载、界面校验、插件日志与重新启用文件夹来源的插件要先开开发者模式 | 无 |
+| `plugin_not_found` | 没装这个插件 | `{ id }` |
+| `plugin_disabled` | 插件已停用 | `{ id, reason }`，`reason` 是停用原因，用户自己关的为 null |
+| `plugin_permission_denied` | 插件没有获得这项权限（含打开不在 `open_url` 授权内的网址） | `{ id, permission }`，`permission` 是权限键 |
+| `plugin_package_invalid` | 插件包或已装插件的文件不合规 | `{ reason }` |
+| `plugin_signature_invalid` | 插件包、索引或吊销列表的签名验不过 | `{ reason }` |
+| `plugin_publisher_changed` | 同一插件换了发布者密钥，拒装 | `{ id }` |
+| `plugin_needs_newer_launcher` | 插件要更高的接口级别、本构建不认的实验接口或不认识的贡献种类与权限 | `{ reason }` |
+| `plugin_revoked` | 插件已被撤回，恶意撤回的不能重新启用 | `{ id, malicious }` |
+| `plugin_call_failed` | 插件调用失败 | `{ id, failure }`，`failure` 取 `timeout`、`memory`、`exception`、`crashed`、`cancelled` |
+| `plugin_invalid_view` | 插件给出的界面描述无效 | `{ id, reason }` |
+| `plugin_index_unavailable` | 取不到插件索引，也没有缓存 | `{ reason }` |
+
+插件错误的参数无效归 `invalid_argument`，读写与底层失败走门面错误的映射（`io` 等），与别处同一种失败同一个码。
 
 前端的 `ipc/errors.ts` 把所有 rejection 统一成 `IpcError`。Tauri 自身产生的纯字符串错误归为 `unknown`。
 
@@ -1020,6 +1055,7 @@ IP 地址（规则 12）：四段式的版本号（Java 的 `17.0.8.1`、Forge �
 | `petalfall://account-changed` | 后台改写了账户记录（后台提前续期、启动前的验证与续期、启动时顺带同步的外置档案）：`{ uuid }`，前端重读账户列表并让这个账户的皮肤查询失效；通知积压时 `uuid` 为 null，前端整份重读、全部皮肤查询失效；界面自己发起的账户操作不推，见「账户续期」 |
 | `petalfall://art-changed` | 原版材质源或全景的可用性变化，前端据此清空位图缓存并重绘 |
 | `petalfall://window-drop` | 拖进、拖出、松开在主窗口上：`{ type: "enter" \| "drop", content }` 或 `{ type: "leave" }`，`content` 为 `{ kind: "files", paths }` 或 `{ kind: "auth_server", url }` |
+| `petalfall://plugin` | 插件系统的事件（`PluginEvent`），按 `kind` 分：`notify`（`{ plugin_id, plugin_name, tone, text, screened }`，限流与文字过滤已在后端做完，`screened` 为 `device_code` 时前端不显示原文）、`panel_changed`（`{ plugin_id, panel_id, instance_id }`）、`registry_changed`（登记表改过，前端让插件概览失效）、`disabled`（`{ plugin_id, plugin_name, reason }`，`reason` 是停用原因或 `runtime_off`） |
 
 事件名前缀 `petalfall` 在前后端各写一份字面量，不引用品牌常量：事件不落盘，两边在同一份构建里对得上即可。
 
@@ -1040,6 +1076,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 - 页面没有 `<img>`，远程图片一律由后端下载进缓存，前端经 `petalfall-tex` 的 `/thumb/`、`/skin/` 路径 fetch 字节再画进 canvas；服务器图标是 `data:` 地址，同样走 fetch，所以 `connect-src` 放 `data:`。换皮肤时玩家选的本机图片也不由页面读：后端读入、重新编码后登记成草稿，页面经同一个协议的 `/draft/` 路径取回，策略与能力文件都不用为它改。之后新增任何运行期来源（新的自定义协议、页面直连的远端主机、`<img>` / `<video>` / `<iframe>`、Worker、内联脚本或内联事件处理器、`eval` 或字符串定时器）都要同步改策略，否则会被拦下并触发 `securitypolicyviolation`。
 - `style-src` 保留 `'unsafe-inline'`：framer-motion 的 `AnimatePresence mode="popLayout"` 会插入一个空 `<style>` 再 `insertRule`，严格策略下退出中的元素不再脱离文档流。React 与 framer-motion 改行内样式走 CSSOM，不受 `style-src` 约束。
 - 桌面端 `pnpm tauri dev` 直接加载开发服务器，不注入策略；涉及策略的改动要用 `pnpm tauri build --debug --no-bundle` 产出的构建验证。
+- 插件不进 WebView：插件代码只在后端的沙箱里跑，界面由页面按插件交来的界面描述代绘，插件图标经 `plugin_icon` 命令回 PNG 字节再画进 canvas。插件系统没有新增 WebView、自定义协议与能力项，策略与能力文件都不为它改。
 
 主窗口的能力文件（`capabilities/default.json`）不用 `core:default`，只逐条授予前端实际调用的命令：事件的 listen、unlisten；窗口的 is_maximized、is_minimized、is_focused、minimize、toggle_maximize、internal_toggle_maximize（拖动区双击）、close、destroy、start_dragging、show、request_user_attention；webview 的 internal_toggle_devtools（只编译进调试构建）；opener 与 dialog 见下文。其余命令都会被拒（`<plugin>.<cmd> not allowed`）：新调用 `@tauri-apps/api` 的其他接口（例如 setTitle、emit、path、app.getVersion）时要在能力文件里加上对应的 allow 项，并同步 `window.rs` 的能力测试：它把能力文件的全集与期望清单（现为 18 条）比对，多一条少一条都挂。`window.rs` 另有一条策略回归测试，删掉策略或误放开时必挂。
 
@@ -1218,6 +1255,14 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 | `cache/` | 缓存。`modpacks/<平台>-<版本 id>-<8 位十六进制随机后缀>/` 是平台整合包的下载缓存，每次导入一个（同一版本同时导入两次时，先结束的一路不能删掉另一路手里的包），导入结束或下载失败即删；进程被杀或取消宽限期满留下的目录，在下次下载平台整合包时按七天清掉（修改时间比七天老的算残留，认领暂存位不动）。`modpacks/claims/curseforge-<文件 id>/<文件名>` 是认领到的受限文件，导入后不删。`meta/` 是版本清单与加载器列表的元数据缓存，拉取失败时新建实例页退回它。这两项在设了 `cache_directory` 时改在那里；其余几项始终在数据目录下：`vanilla-art/` 是从原版客户端 jar 抽出的材质，`skins/` 与 `thumbs/` 是下载来的远程皮肤与缩略图，`news.json` 是主页资讯，`server-history.json` 是固定服务器最近一次连通的时刻与在线人数 |
 | `templates/default/` | 新实例的默认设置：白名单里的文件加元数据 `template.json`（来源实例、保存时刻） |
 | `moves/<token>.json` | 移实例的日志（`move_journal.rs`），token 形如 `<unix 毫秒>-<序号>`：这次移动走到了哪一步，以及两边游戏目录里暂存与旧目录的位置。`move_instance` 开工时写下、每过一步改写，调用方改好配置确认之后、残留也清完才删；启动时后台的 `recover_instance_moves` 按它与盘面把中断的移动回滚或补完，移动的预检见到同一实例、涉及同一游戏目录的未收尾日志就拦下。启动收尾读不懂的日志改名为 `<token>.json.broken` 留着、不删：里面可能有人工收尾要用的路径 |
+| `plugins/plugins.json` | 插件登记表（自带格式版本 `registry_version`，恒为 1）：插件系统与开发者模式的开关、装了哪些插件、来源、发布者公钥、授权、停用原因、设置取值与待确认的更新，见「插件系统」。只有带插件系统的构建读写它 |
+| `plugins/plugins.json.broken-<本地时间>` | 读不懂的插件登记表原样留存 |
+| `plugins/packages/<插件 id>/<版本>/` | 解开的插件包，只留当前与上一版；文件夹来源的插件不在这里 |
+| `plugins/icons/<插件 id>/<版本>.png` | 安装时重新编码的插件图标 |
+| `plugins/data/<插件 id>/storage.json` | 插件的全局键值（自带格式版本 `kv_version`，恒为 1），卸载时删 |
+| `plugins/logs/<插件 id>.log` | 插件日志，封顶 1 MiB，满了改名为 `<插件 id>.log.1` 再写新的 |
+| `plugins/cache/` | `index.json` 与 `index.json.minisig` 是验过签的插件索引缓存，读时重验；`shapes.json` 是面板形状缓存（派生数据，`{ shapes_version: 1, rows: { "<插件 id>/<面板 id>": 行数 } }`） |
+| `plugins/staging/` | 安装预览的暂存，启动时与每次新预览前清掉超过 10 分钟的 |
 | `.minecraft/` | 默认游戏目录（`default_game_dir`）：配置没设 `game_directory` 时用它，首次启动向导也把它作为默认位置给出，布局见「游戏目录」。卸载时勾了「删除应用程序数据」也不删 |
 | `.<文件名>.<16 位十六进制>.tmp`、`.petalfall-write-probe` | 原子写入的临时文件（写完改名成目标）与判数据目录可不可写的探针（写进就删）。只有进程在两步之间被结束、或探针删不掉时才留下；卸载时勾了「删除应用程序数据」一并删 |
 
@@ -1261,6 +1306,7 @@ versions/<实例名>/
     ├── modpack.json       从整合包导入的实例记录的整合包信息
     ├── filled-options.json 启动前补进模组默认设置的行，导出整合包时据此去掉（不隔离的实例这份在游戏目录下的 .petalfall/filled-options.json）
     ├── last-crash.json    最近一次崩溃报告
+    ├── plugins/<插件 id>.json 插件在这个实例上的私有键值（格式同插件的全局键值）：随实例改名、移动、删除，导出整合包时随元数据目录一起跳过，卸载插件不删
     └── staging/           装 Mod 时的暂存区（不隔离的实例改用游戏目录下的 .petalfall/staging）
 ```
 
@@ -1363,13 +1409,14 @@ versions/<实例名>/
 
 **防忘守卫：**
 
-- 快照绊线：每种落盘类型都有一份完整的样本（每个字段都填上非默认值，每个持久化枚举的每个取值都出现），按生产代码的写法序列化，与所在包根下 `testdata/data-format/current/` 里的样本逐字节比对。落盘形状一变测试就挂，失败信息里写着上面的判断规则与新内容：不需要加号就把新内容存进样本，需要就按上面的步骤做。很多落盘类型是私有的，所以快照都写在各自包内的测试模块里，共四处：
+- 快照绊线：每种落盘类型都有一份完整的样本（每个字段都填上非默认值，每个持久化枚举的每个取值都出现），按生产代码的写法序列化，与所在包根下 `testdata/data-format/current/` 里的样本逐字节比对。落盘形状一变测试就挂，失败信息里写着上面的判断规则与新内容：不需要加号就把新内容存进样本，需要就按上面的步骤做。很多落盘类型是私有的，所以快照都写在各自包内的测试模块里，共五处：
   - `crates/petalfall-core/src/data_format_snapshot.rs`：`config.json`、`playtime.json`、`running-game.json`、模板元数据 `template.json`、移动日志、`.petalfall/base-versions.json`，实例元数据里的 `last-crash.json`、`modpack.json`、`ledger.json`、`history.json`，以及工作目录 `.petalfall/` 下的补行记账 `filled-options.json`；
   - `crates/petalfall-auth/src/data_format_snapshot.rs`：凭据库（比对的是 DPAPI 加密之前的明文）与 `offline_accounts.json`；
   - `crates/petalfall-instance/src/data_format_snapshot.rs`：实例设置、未完成标记、安装记录与存档备份清单 `index.json`；
-  - `app/src-tauri/src/tasks.rs` 测试模块里的 `data_format_snapshot`：`tasks.json`。
+  - `app/src-tauri/src/tasks.rs` 测试模块里的 `data_format_snapshot`：`tasks.json`；
+  - `crates/petalfall-plugin/src/data_format_snapshot.rs`：插件登记表 `plugins/plugins.json` 与插件键值文件（全局的与实例里的同一形状）。两者都是旧版本不读的新文件，自带格式版本且永不升，没有加号，也没有冻结目录。
 - 枚举穷举：样本里用不带通配分支的 match 列出每个持久化枚举的全部取值，新增取值时先编译不过；补上分支、把新取值加进样本，再按上面的规则判断。
-- 自带格式版本的常量登记：`PLAYTIME_FORMAT`、`RECORD_FORMAT`（`running-game.json` 与 `running-games/` 里的记录）、`CRASH_REPORT_FORMAT`、`MODPACK_INFO_SCHEMA`、`BACKUP_INDEX_VERSION`、`TASK_JOURNAL_VERSION` 各自要等于快照模块里的登记值。改了常量就是升了文件自带的版本，旧版本会拒读，按上面的步骤加号之后再改登记值。
+- 自带格式版本的常量登记：`PLAYTIME_FORMAT`、`RECORD_FORMAT`（`running-game.json` 与 `running-games/` 里的记录）、`CRASH_REPORT_FORMAT`、`MODPACK_INFO_SCHEMA`、`BACKUP_INDEX_VERSION`、`TASK_JOURNAL_VERSION`、插件的 `REGISTRY_VERSION` 与 `KV_VERSION` 各自要等于快照模块里的登记值。改了常量就是升了文件自带的版本，旧版本会拒读，按上面的步骤加号之后再改登记值。
 - 号连续：`petalfall-release` 断言 `FORMAT_HISTORY` 的号恰好是 1 到 `DATA_FORMAT` 的连续整数，`format_history_docs.rs` 断言上面的登记表与它逐行相同；四处快照各自断言 `testdata/data-format/` 下的冻结目录恰好是 1 到 `DATA_FORMAT - 1`。号不能悄悄变小，也不能跳号。
 - 载荷头两端一致：`pack-setup` 的测试断言写出的号等于 `DATA_FORMAT`，流水线的「核对载荷头」从产物读回再比一次（见「自更新的清单与下载源」的发布链路）。
 

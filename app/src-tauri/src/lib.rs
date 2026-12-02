@@ -26,6 +26,7 @@ mod gpu;
 mod logging;
 #[cfg(windows)]
 mod page_visibility;
+mod plugin_host;
 mod renderer;
 #[cfg(windows)]
 mod single_instance;
@@ -171,6 +172,21 @@ pub fn run() {
             if updater_support == UpdaterSupport::Supported {
                 update_leftovers::sweep_in_background(app.package_info().name.clone());
             }
+            // -- plugins --
+            // 只读登记表；引擎、索引与吊销列表都不在这里碰（冷启动不跑插件代码）。登记表读不了（坏表改名留存
+            // 之外的读盘失败）照样冒泡终止，与 config.json 一致。
+            let plugins =
+                tauri::async_runtime::block_on(petalfall_core::plugin::PluginSystem::open(
+                    petalfall_core::plugin::PluginSystemConfig {
+                        data_dir: data_dir.clone(),
+                        app_version: app.package_info().version.clone(),
+                        official_build: petalfall_core::plugins::OFFICIAL_BUILD,
+                        host: std::sync::Arc::new(plugin_host::ShellPluginHost::new(
+                            app.handle().clone(),
+                        )),
+                    },
+                ))?;
+            app.manage(plugins);
             // -- window --
             // 排在兜底显示之前：显示时要按这里记下的状态决定是否最大化
             app.manage(window_state::install(app, &data_dir)?);
@@ -331,6 +347,9 @@ pub fn run() {
             commands::updater::install_update,
             commands::updater::set_install_on_exit,
             commands::updater::set_update_channel,
+            // -- plugins --
+            commands::plugins::plugin_overview,
+            commands::plugins::set_plugin_system,
             // -- window --
             commands::window::restore_window_without_focus,
             commands::window::reveal_main_window,

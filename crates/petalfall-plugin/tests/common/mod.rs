@@ -128,6 +128,12 @@ pub fn registry_with_50_plugins() -> Registry {
             ],
             disabled_reason: disabled.then(|| "user".to_owned()),
             previous_version: (index > 0).then(|| format!("1.{}.0", index - 1)),
+            folder: None,
+            package_sha256: Some(format!("{index:064x}")),
+            crashes: Vec::new(),
+            settings: Map::from_iter([("show_closed".to_owned(), serde_json::json!(true))]),
+            pending_update: None,
+            installed_at: Some(1_733_000_000_000 + u64::from(index)),
             extra: Map::new(),
         };
         registry

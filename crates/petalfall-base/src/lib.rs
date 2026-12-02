@@ -16,6 +16,8 @@
 //! - [`fs`]：流式 sha1 校验、临时文件 + rename 的原子写入、数据目录定位。
 //! - [`path_lock`]：按路径串行的进程内锁表。
 //! - [`retry`]：指数退避重试包装。
+//! - [`sign`]：minisign 分离签名的校验、可信注释的字段解析与公钥指纹。
+//! - [`screen`]：第三方文字的过滤判定（设备码钓鱼、诱导运行命令）。
 //!
 //! 错误统一归口到 [`Error`]，下游 crate 直接 `#[from]` 冒泡即可。
 
@@ -27,6 +29,8 @@ pub mod mirror;
 pub mod path_lock;
 pub mod proxy;
 pub mod retry;
+pub mod screen;
+pub mod sign;
 
 pub use error::{Error, Result, error_with_causes};
 pub use path_lock::PathLocks;

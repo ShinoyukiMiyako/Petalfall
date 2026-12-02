@@ -161,11 +161,17 @@ async fn save_creates_the_plugins_directory_and_leaves_only_the_registry() {
         RegistryEntry {
             version: "0.1.0".to_owned(),
             enabled: true,
-            source: "sideload".to_owned(),
+            source: "package".to_owned(),
             publisher_key: None,
             granted: vec![grant("notify", &[])],
             disabled_reason: None,
             previous_version: None,
+            folder: None,
+            package_sha256: None,
+            crashes: Vec::new(),
+            settings: Map::new(),
+            pending_update: None,
+            installed_at: None,
             extra: Map::new(),
         },
     );
@@ -188,7 +194,7 @@ async fn save_creates_the_plugins_directory_and_leaves_only_the_registry() {
                 "org.example.hello": {
                     "version": "0.1.0",
                     "enabled": true,
-                    "source": "sideload",
+                    "source": "package",
                     "granted": [{ "kind": "notify" }]
                 }
             }
