@@ -17,6 +17,7 @@ import type {
   InstanceSources,
   LocalModResult,
   MatchState,
+  MissingDependenciesOutcomeDto,
   ModDependencyReport,
   ModLoader,
   ModMetadata,
@@ -993,6 +994,37 @@ function installMod(args: MockArgs): Promise<ModInstallOutcomeDto> {
   }).finally(() => hold.release());
 }
 
+/** 与后端 install_missing_dependencies 同一口径：要求方仍装着这一版才补它缺的前置，主项不动；已不是这一版时什么都不装，只回一条说明。 */
+function installMissingDependencies(args: MockArgs): Promise<MissingDependenciesOutcomeDto> {
+  const read = argReader("install_missing_dependencies", args);
+  const taskId = read.string("taskId");
+  const step = read.nullableInteger("step");
+  const versionId = read.string("versionId");
+  const platform = parsePlatformArg(read.string("platform"));
+  const projectId = read.string("projectId");
+  const modVersionId = read.string("modVersionId");
+  ensureMockGameDir(args, "install_missing_dependencies");
+  const hold = acquireMockInstance(versionId, "modifying");
+  return runMockTask(taskId, async () => {
+    const instance = mockInstance(versionId);
+    const result = plan(instance, findVersion(platform, projectId, modVersionId));
+    const root = result.items[0];
+    if (!root.already_satisfied) {
+      const name = root.title === null ? root.version.file_name : root.title;
+      return { skipped: [`${name} 在补装前已更换版本或已移除，未安装它缺少的前置`] };
+    }
+    const pending = result.items.filter((i) => !i.already_satisfied);
+    const bytes = pending.reduce((sum, i) => {
+      if (i.version.file_size === null) throw new Error(`mock 目录里的版本 ${i.version.version_id} 缺少 file_size`);
+      return sum + i.version.file_size;
+    }, 0);
+    if (pending.length > 0) await simulateDownload(taskId, root.version.file_name, bytes, step);
+    assertNotBusy(versionId, pending.map((i) => i.version.file_name));
+    place(instance, result.items);
+    return { skipped: result.unmet };
+  }).finally(() => hold.release());
+}
+
 // ---- 开局 Mod ----
 
 interface StarterEntry {
@@ -1292,6 +1324,7 @@ export const handlers: MockHandlers = {
   },
   // 只读：不占实例，与 plan_install 一样
   plan_dependency_repair: (args): DependencyRepairPlan => dependencyRepairPlan(mockInstance(requireString(args.versionId, "versionId"))),
+  install_missing_dependencies: installMissingDependencies,
 };
 
 export function reset(): void {

@@ -292,6 +292,7 @@ pub fn run() {
             commands::mods::installed_sources,
             commands::mods::plan_install,
             commands::mods::plan_dependency_repair,
+            commands::mods::install_missing_dependencies,
             commands::mods::starter_mods,
             // -- history --
             commands::history::list_history,

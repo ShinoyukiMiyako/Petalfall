@@ -359,7 +359,7 @@ export interface ModDependencyReport {
 export const modDependencyReport = (versionId: string): Promise<ModDependencyReport> =>
   invoke<ModDependencyReport>("mod_dependency_report", { versionId });
 
-/** 补装时要重跑一次 install_mod 的要求方：它的当前版本已装，计划里只剩它缺的必需前置。 */
+/** 补装时要按当前版本补一次前置（installMissingDependencies）的要求方：它的当前版本已装，计划里只剩它缺的必需前置。 */
 export interface RepairTarget {
   platform: PlatformId;
   project_id: string;
@@ -394,3 +394,23 @@ export interface DependencyRepairPlan {
 /** 联网：对每个缺前置的要求方按它当前版本算一次安装计划。只读，不占实例。 */
 export const planDependencyRepair = (versionId: string): Promise<DependencyRepairPlan> =>
   invoke<DependencyRepairPlan>("plan_dependency_repair", { versionId });
+
+export interface MissingDependenciesOutcomeDto {
+  /** 没有照办的必需前置，每条一句中文；要求方在补装前已被更新或移除时只有说明这件事的一句。 */
+  skipped: string[];
+}
+
+/**
+ * 长任务，「安装缺少的前置」组合任务的一项：按要求方在补装计划里的平台版本补它缺的必需前置，主项不动。这一版此刻已不在实例里
+ * （之后被更新或移除）时什么都不装，只在 skipped 里说明，不会把它降回计划时的版本或重新装回来。gameDir 与 step 的口径同 updateMod。
+ */
+export const installMissingDependencies = (
+  taskId: string,
+  gameDir: string,
+  versionId: string,
+  platform: PlatformId,
+  projectId: string,
+  modVersionId: string,
+  step: number,
+): Promise<MissingDependenciesOutcomeDto> =>
+  invoke<MissingDependenciesOutcomeDto>("install_missing_dependencies", { taskId, gameDir, versionId, platform, projectId, modVersionId, step });

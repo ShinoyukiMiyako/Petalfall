@@ -504,8 +504,8 @@ export interface LauncherActions {
   /** 逐项移除；被拒的那几项记为失败、不中断其余的，结束后按结果给一条通知。 */
   removeMods(instanceId: string, files: readonly { fileName: string; name: string }[]): Promise<void>;
   /**
-   * 安装缺少的前置：按补装计划排一个组合任务，对每个要求方按它当前版本调一次 install_mod，后端认出主项已装，只装它缺的前置，
-   * 前置以要求方工程记进卷宗。plan.targets 为空时直接报错（界面在没有可装项时不调它）。
+   * 安装缺少的前置：按补装计划排一个组合任务，对每个要求方按它当前版本调一次 install_missing_dependencies，只装它缺的前置，
+   * 前置以要求方工程记进卷宗；执行时要求方已不是这个版本的跳过并说明。plan.targets 为空时直接报错（界面在没有可装项时不调它）。
    */
   repairModDependencies(instanceId: string, plan: modsIpc.DependencyRepairPlan): Promise<void>;
   /** 忽略（或锁定）这个 Mod 的更新；hold 为 null 恢复检查。只改记录不碰文件，游戏运行中也可用。 */
@@ -2246,7 +2246,11 @@ export class LauncherStore {
           modItems(args).map((item) => ({
             size: item.fileSize,
             run: async (step) => {
-              const outcome = await installMod(taskId, dir, versionId, item.platform, item.projectId, item.modVersionId, step);
+              // 补装的一项只补要求方缺的前置：执行时它已不是计划里的版本（被更新或移除）就跳过，按 installMod 的口径会降级或装回来
+              const outcome =
+                args.depRepair === true
+                  ? await modsIpc.installMissingDependencies(taskId, dir, versionId, item.platform, item.projectId, item.modVersionId, step)
+                  : await installMod(taskId, dir, versionId, item.platform, item.projectId, item.modVersionId, step);
               skipped.push(...outcome.skipped);
             },
           })),

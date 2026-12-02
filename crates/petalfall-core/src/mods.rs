@@ -242,6 +242,51 @@ impl Petalfall {
         .await
     }
 
+    /// 补装一个已装 Mod 缺的必需前置：按它装着的平台版本 `mod_version_id` 算安装计划，只安装计划里的前置，
+    /// 主项一概不动。返回没有照办的必需前置说明，见 [`InstallPlan::unmet`]。
+    ///
+    /// 补装计划在确认时算好、任务稍后才执行，中间这个 Mod 可能已被更新、换了版本或移除。此时它的这一版已不在
+    /// 实例里，什么都不装，只返回一条说明：照 [`Petalfall::install_mod`] 的口径继续，就会把它降回计划时的版本，
+    /// 或把已移除的 Mod 当成新装重新装回来。
+    pub async fn install_missing_dependencies(
+        &self,
+        version_id: &str,
+        platform: Platform,
+        project_id: &str,
+        mod_version_id: &str,
+        events: Option<&EventSink>,
+    ) -> Result<Vec<String>> {
+        self.guard_game_dir(GuardMode::Use).await?;
+        let plan = self
+            .plan_install(version_id, platform, project_id, mod_version_id)
+            .await?;
+        let Some(root) = plan.items.first() else {
+            return Err(CoreError::ModVersionNotFound {
+                platform: platform.display_name(),
+                project_id: project_id.to_owned(),
+                version_id: mod_version_id.to_owned(),
+            });
+        };
+        if !root.already_satisfied {
+            let name = root
+                .title
+                .clone()
+                .unwrap_or_else(|| root.version.file_name.clone());
+            let note = format!("{name} 在补装前已更换版本或已移除，未安装它缺少的前置");
+            emit(events, CoreEvent::warning(note.clone()));
+            return Ok(vec![note]);
+        }
+        let outcome = self
+            .install_planned(
+                version_id,
+                plan,
+                (platform, project_id, mod_version_id),
+                events,
+            )
+            .await?;
+        Ok(outcome.skipped)
+    }
+
     /// 把实例里某个已识别来源的 Mod 换成同工程的 `mod_version_id`（通常取自
     /// [`Petalfall::check_updates`] 给出的最新版）。
     ///
@@ -1959,6 +2004,110 @@ mod tests {
             }
             other => panic!("期望安装事件，得到 {other:?}"),
         }
+    }
+
+    /// 补装前置只认要求方计划时装着的那一版：这一版已被更新或移除时什么都不装、主项不动，只回一条说明；
+    /// 仍装着时只补它缺的前置，记为被它带入。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn missing_dependencies_follow_only_the_planned_version_of_the_requirer() {
+        let server = MockServer::start().await;
+        let requires_api = r#"{"project_id":"fabric-api","dependency_type":"required"}"#;
+        for (id, file, bytes) in [
+            ("v1", "sodium-v1.jar", b"sodium one".to_vec()),
+            ("v2", "sodium-v2.jar", b"sodium two".to_vec()),
+        ] {
+            let body = modrinth_version(
+                id,
+                "sodium",
+                "2026-01-01T00:00:00Z",
+                file,
+                &format!("{}/{file}", server.uri()),
+                &format!(r#"{{"sha1":"{}"}}"#, sha1_hex(&bytes)),
+                bytes.len(),
+                requires_api,
+            );
+            mount_version(&server, id, &body).await;
+            mount_jar(&server, file, bytes).await;
+        }
+        let dep_jar = b"dependency".to_vec();
+        let dep = modrinth_version(
+            "d1",
+            "fabric-api",
+            "2026-01-01T00:00:00Z",
+            "fabric-api-d1.jar",
+            &format!("{}/fabric-api-d1.jar", server.uri()),
+            &format!(r#"{{"sha1":"{}"}}"#, sha1_hex(&dep_jar)),
+            dep_jar.len(),
+            "",
+        );
+        mount_versions(&server, "fabric-api", format!("[{dep}]")).await;
+        mount_jar(&server, "fabric-api-d1.jar", dep_jar).await;
+        mount_projects(
+            &server,
+            &[("sodium", "Sodium"), ("fabric-api", "Fabric API")],
+        )
+        .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        put_version(tmp.path(), "1.21").await;
+        let petalfall = isolated_petalfall(tmp.path(), server.uri());
+        let mods_dir = petalfall.resolve_mods_dir("1.21").await.unwrap();
+        petalfall
+            .install_mod("1.21", Platform::Modrinth, "sodium", "v2", None)
+            .await
+            .unwrap();
+        petalfall
+            .remove_mod("1.21", "fabric-api-d1.jar")
+            .await
+            .unwrap();
+        let stale = "Sodium 在补装前已更换版本或已移除，未安装它缺少的前置".to_owned();
+
+        // 计划时装着 v1、执行前已更新到 v2：不降级，也不补 v1 的前置
+        let notes = petalfall
+            .install_missing_dependencies("1.21", Platform::Modrinth, "sodium", "v1", None)
+            .await
+            .unwrap();
+        assert_eq!(notes, vec![stale.clone()]);
+        assert_eq!(dir_names(&mods_dir).await, vec!["sodium-v2.jar"]);
+        let ledger = petalfall.ledger_store("1.21").load().await.unwrap();
+        assert_eq!(ledger.find("sodium-v2.jar").unwrap().version_id, "v2");
+
+        let notes = petalfall
+            .install_missing_dependencies("1.21", Platform::Modrinth, "sodium", "v2", None)
+            .await
+            .unwrap();
+        assert!(notes.is_empty());
+        assert_eq!(
+            dir_names(&mods_dir).await,
+            vec!["fabric-api-d1.jar", "sodium-v2.jar"]
+        );
+        let ledger = petalfall.ledger_store("1.21").load().await.unwrap();
+        assert_eq!(
+            ledger
+                .find("fabric-api-d1.jar")
+                .unwrap()
+                .installed_as_dependency_of
+                .as_deref(),
+            Some("sodium")
+        );
+        assert_eq!(ledger.find("sodium-v2.jar").unwrap().version_id, "v2");
+
+        // 要求方已移除：不当成新装把它连同前置装回来
+        petalfall.remove_mod("1.21", "sodium-v2.jar").await.unwrap();
+        petalfall
+            .remove_mod("1.21", "fabric-api-d1.jar")
+            .await
+            .unwrap();
+        let notes = petalfall
+            .install_missing_dependencies("1.21", Platform::Modrinth, "sodium", "v2", None)
+            .await
+            .unwrap();
+        assert_eq!(notes, vec![stale]);
+        assert!(dir_names(&mods_dir).await.is_empty());
+        assert_eq!(
+            petalfall.ledger_store("1.21").load().await.unwrap(),
+            Ledger::default()
+        );
     }
 
     /// 平台给的文件不是 .jar：主项是 .litemod、或主项是 jar 而必需前置是 .zip，都在下载之前整份拒绝，报出是哪个文件；

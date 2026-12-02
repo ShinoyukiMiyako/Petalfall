@@ -448,6 +448,83 @@ pub(crate) async fn update_mod_with(
     Ok(outcome.into())
 }
 
+/// 补装一个已装 Mod 缺的前置的结果 DTO。
+#[derive(Debug, Serialize)]
+pub struct MissingDependenciesOutcomeDto {
+    /// 没有照办的必需前置，每条一句给玩家看的说明；这个 Mod 在补装前已被更新或移除时只有说明这件事的一句。
+    pub skipped: Vec<String>,
+}
+
+/// 「安装缺少的前置」组合任务的一项：按要求方在补装计划里的平台版本补它缺的必需前置，主项不动；这一版已不在
+/// 实例里（之后被更新或移除）时什么都不装。长任务，进度经 core-event 推送并带 `task_id`，可经
+/// `cancel_task(taskId)` 取消；`step` 是它在组合任务里的序号（从 0 计），原样标在每条事件上。
+///
+/// 与 `install_mod` 一样全程以「改动 Mod 与资源」占住实例；`game_dir`（前端传 `gameDir`）是入队那一刻的游戏目录，
+/// 当前目录已经不是它就报 `game_dir_changed`，什么都不动。
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn install_missing_dependencies(
+    app: AppHandle,
+    task_id: String,
+    game_dir: String,
+    step: Option<u32>,
+    version_id: String,
+    platform: String,
+    project_id: String,
+    mod_version_id: String,
+    facade: State<'_, Facade>,
+    tasks: State<'_, TaskRegistry>,
+    locks: State<'_, InstanceLocks>,
+) -> Result<MissingDependenciesOutcomeDto, CommandError> {
+    let platform = parse_platform(&platform)?;
+    require_non_empty("project_id", &project_id)?;
+    require_non_empty("mod_version_id", &mod_version_id)?;
+    let events = CoreEventForwarder::to_app_step(&app, Some(task_id.clone()), step);
+    let outcome = install_missing_dependencies_with(
+        &facade,
+        &tasks,
+        &locks,
+        &task_id,
+        &game_dir,
+        (&version_id, platform, &project_id, &mod_version_id),
+        events.sink(),
+    )
+    .await;
+    events.finish().await;
+    outcome
+}
+
+async fn install_missing_dependencies_with(
+    facade: &Facade,
+    tasks: &TaskRegistry,
+    locks: &InstanceLocks,
+    task_id: &str,
+    game_dir: &str,
+    (version_id, platform, project_id, mod_version_id): (&str, Platform, &str, &str),
+    events: &EventSink,
+) -> Result<MissingDependenciesOutcomeDto, CommandError> {
+    let snapshot = facade.snapshot().await;
+    ensure_game_dir(&snapshot, game_dir)?;
+    let _guard = locks.acquire(version_id, InstanceActivity::Modifying)?;
+    let task = tasks.register(task_id)?;
+    let petalfall: Petalfall = snapshot.with_cancel(task.token().clone());
+    let skipped = task
+        .run(async {
+            petalfall
+                .install_missing_dependencies(
+                    version_id,
+                    platform,
+                    project_id,
+                    mod_version_id,
+                    Some(events),
+                )
+                .await
+                .map_err(mods_error)
+        })
+        .await?;
+    Ok(MissingDependenciesOutcomeDto { skipped })
+}
+
 /// 某工程的版本列表。
 #[derive(Debug, Serialize)]
 pub struct ModVersionListDto {

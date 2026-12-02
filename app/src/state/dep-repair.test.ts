@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Mod 页的「安装缺少的前置」：按补装计划排一个 install_mods 组合任务，逐个要求方按当前版本调 install_mod，后端只补它缺的前置。
+// Mod 页的「安装缺少的前置」：按补装计划排一个 install_mods 组合任务，逐个要求方按当前版本调 install_missing_dependencies，后端只补它缺的前置。
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IpcError } from "../ipc/errors";
 import type { DependencyRepairPlan, RepairTarget } from "../ipc/mods";
@@ -25,14 +25,14 @@ function repairPlan(targets: RepairTarget[]): DependencyRepairPlan {
 let store: LauncherStore;
 
 const toastList = () => store.getState().toasts.map((t) => [t.tone, t.title, t.body]);
-const installed = () => callsOf(ipc, "install_mod").map((a) => [a.versionId, a.platform, a.projectId, a.modVersionId, a.step, a.gameDir]);
+const installed = () => callsOf(ipc, "install_missing_dependencies").map((a) => [a.versionId, a.platform, a.projectId, a.modVersionId, a.step, a.gameDir]);
 
 beforeEach(async () => {
   vi.useFakeTimers();
   vi.setSystemTime(1_720_000_000_000);
   resetRecorder(ipc);
   bootOverrides(ipc);
-  ipc.overrides.set("install_mod", (args) => ({ file_name: `${String(args.projectId)}.jar`, path: "", platform: args.platform, skipped: [] }));
+  ipc.overrides.set("install_missing_dependencies", () => ({ skipped: [] }));
   store = await startedStore();
 });
 afterEach(() => {
@@ -41,7 +41,7 @@ afterEach(() => {
 });
 
 describe("安装缺少的前置", () => {
-  it("排一个组合任务：参数带 depRepair，每个要求方按当前版本各占一项；跑完逐项调 install_mod 并按补装的口径通知", async () => {
+  it("排一个组合任务：参数带 depRepair，每个要求方按当前版本各占一项；跑完逐项调 install_missing_dependencies（不走 install_mod）并按补装的口径通知", async () => {
     await store.actions.repairModDependencies("生存", repairPlan([IRIS, JEI]));
 
     const [task] = store.getState().tasks;
@@ -63,25 +63,27 @@ describe("安装缺少的前置", () => {
       ["生存", "modrinth", "YL57xq9U", "iris-180", 0, GAME_DIR],
       ["生存", "curseforge", "238222", "5101366", 1, GAME_DIR],
     ]);
+    // install_mod 遇到要求方已换成别的版本会把它换回计划时的版本，补装不走它
+    expect(callsOf(ipc, "install_mod")).toEqual([]);
     expect(toastList()).toContainEqual(["success", "「生存」缺少的前置已安装完成", undefined]);
   });
 
   it("计划里没有可重装的要求方时报错，不排任务", async () => {
     await expect(store.actions.repairModDependencies("生存", repairPlan([]))).rejects.toThrow("补装计划里没有可重装的要求方");
     expect(store.getState().tasks).toEqual([]);
-    expect(callsOf(ipc, "install_mod")).toEqual([]);
+    expect(callsOf(ipc, "install_missing_dependencies")).toEqual([]);
   });
 
   it("没有照办的前置：跑完时补一条 warning 并记进任务详情；中途失败时已装的几项照样说", async () => {
-    ipc.overrides.set("install_mod", (args) => ({ file_name: "x.jar", path: "", platform: args.platform, skipped: [NOTE] }));
+    ipc.overrides.set("install_missing_dependencies", () => ({ skipped: [NOTE] }));
     await store.actions.repairModDependencies("生存", repairPlan([IRIS]));
     await settle();
     expect(toastList()).toContainEqual(["warning", "「生存」有 1 个前置需要注意", NOTE]);
     expect(store.getState().tasks[0].detail).toContain(NOTE);
 
-    ipc.overrides.set("install_mod", (args) => {
+    ipc.overrides.set("install_missing_dependencies", (args) => {
       if (args.step === 1) throw new IpcError("mod_platform_failed", "CurseForge 请求失败: HTTP 503");
-      return { file_name: "x.jar", path: "", platform: args.platform, skipped: [NOTE] };
+      return { skipped: [NOTE] };
     });
     await store.actions.repairModDependencies("创造", repairPlan([IRIS, JEI]));
     await settle();
@@ -121,7 +123,7 @@ describe("安装缺少的前置", () => {
       },
     };
     bootOverrides(ipc, { journal: [record] });
-    ipc.overrides.set("install_mod", (args) => ({ file_name: "x.jar", path: "", platform: args.platform, skipped: [] }));
+    ipc.overrides.set("install_missing_dependencies", () => ({ skipped: [] }));
     store = await startedStore();
     expect(store.getState().tasks.map((t) => t.status)).toEqual(["failed"]);
 
