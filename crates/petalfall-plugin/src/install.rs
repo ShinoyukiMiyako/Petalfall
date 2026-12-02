@@ -29,7 +29,8 @@ use crate::manifest::{
     parse_manifest,
 };
 use crate::model::{
-    IndexVersion, InstallPreview, PermissionView, PluginError, PluginSummary, permission_key,
+    IndexVersion, InstallPreview, PermissionView, PluginError, PluginEvent, PluginSummary,
+    permission_key,
 };
 use crate::package::{
     self, IMAGE_MAX_BYTES, PACKAGE_MAX_BYTES, Package, PackageError, SIGNATURE_SUFFIX, Signature,
@@ -320,6 +321,7 @@ impl PluginSystem {
                 Ok(kept_versions(current))
             })
             .await?;
+        self.panels_changed(id, &manifest);
         prune_versions(self.paths(), &plugin_id, &keep).await;
         self.summary_of(id).await
     }
@@ -355,6 +357,7 @@ impl PluginSystem {
                 Ok(kept_versions(current))
             })
             .await?;
+        self.panels_changed(id, &manifest);
         prune_versions(self.paths(), &plugin_id, &keep).await;
         self.summary_of(id).await
     }
@@ -674,6 +677,9 @@ impl PluginSystem {
             .await;
         match result {
             Ok((outcome, keep)) => {
+                if matches!(outcome, AutoUpdate::Installed { .. }) {
+                    self.panels_changed(id, &package.manifest);
+                }
                 prune_versions(self.paths(), &plugin_id, &keep).await;
                 Ok(outcome)
             }
@@ -751,6 +757,7 @@ impl PluginSystem {
             .await;
         match result {
             Ok(keep) => {
+                self.panels_changed(&staged.id, &manifest);
                 prune_versions(self.paths(), &plugin_id, &keep).await;
                 self.summary_of(&staged.id).await
             }
@@ -760,6 +767,19 @@ impl PluginSystem {
                 }
                 Err(err)
             }
+        }
+    }
+
+    /// 换了版本之后，界面上挂着的面板还是旧代码渲染的：按新版本清单逐个面板推一条不带实例的 PanelChanged，
+    /// 前端据此让这张面板在所有实例上重新渲染（首次安装时还没有挂着的面板，推了不起作用）。
+    /// 不能靠 RegistryChanged 统一失效，渲染崩溃同样会改登记表。
+    fn panels_changed(&self, id: &str, manifest: &Manifest) {
+        for panel in &manifest.contributes.instance_panels {
+            self.host().emit(PluginEvent::PanelChanged {
+                plugin_id: id.to_owned(),
+                panel_id: panel.id.as_str().to_owned(),
+                instance_id: None,
+            });
         }
     }
 
@@ -1622,7 +1642,9 @@ mod tests {
     const NOW: u64 = 1_800_000_000_000;
 
     #[derive(Default)]
-    struct FakeLauncher;
+    struct FakeLauncher {
+        events: StdMutex<Vec<PluginEvent>>,
+    }
 
     impl LauncherServices for FakeLauncher {
         fn list_instances(&self) -> BoxFuture<'_, Result<Vec<InstanceInfo>, LauncherError>> {
@@ -1640,7 +1662,9 @@ mod tests {
         ) -> BoxFuture<'a, Result<Option<PathBuf>, LauncherError>> {
             Box::pin(async { Ok(None) })
         }
-        fn emit(&self, _event: PluginEvent) {}
+        fn emit(&self, event: PluginEvent) {
+            self.events.lock().unwrap().push(event);
+        }
         fn proxy_setting(&self) -> ProxySetting {
             ProxySetting::Direct
         }
@@ -1688,16 +1712,18 @@ mod tests {
         data: tempfile::TempDir,
         system: PluginSystem,
         index: Arc<FakeIndex>,
+        launcher: Arc<FakeLauncher>,
     }
 
     impl Harness {
         async fn new(developer_mode: bool) -> Self {
             let data = tempfile::tempdir().unwrap();
+            let launcher = Arc::new(FakeLauncher::default());
             let system = PluginSystem::open(PluginSystemConfig {
                 data_dir: data.path().to_owned(),
                 app_version: semver::Version::new(1, 0, 0),
                 official_build: false,
-                host: Arc::new(FakeLauncher),
+                host: launcher.clone(),
             })
             .await
             .unwrap();
@@ -1711,7 +1737,16 @@ mod tests {
                 data,
                 system,
                 index,
+                launcher,
             }
+        }
+
+        /// 取走到此为止推过的 PanelChanged，其余事件一并清掉。
+        fn take_panel_changes(&self) -> Vec<PluginEvent> {
+            std::mem::take(&mut *self.launcher.events.lock().unwrap())
+                .into_iter()
+                .filter(|event| matches!(event, PluginEvent::PanelChanged { .. }))
+                .collect()
         }
 
         /// 索引里放一个条目：`versions` 是（版本、发布时刻、包字节）。
@@ -1794,6 +1829,15 @@ mod tests {
 
     fn id() -> PluginId {
         PluginId::parse(ID).unwrap()
+    }
+
+    /// `board()` 的清单只有一张面板 `board`。
+    fn board_panel_changed() -> Vec<PluginEvent> {
+        vec![PluginEvent::PanelChanged {
+            plugin_id: ID.into(),
+            panel_id: "board".into(),
+            instance_id: None,
+        }]
     }
 
     fn v(text: &str) -> semver::Version {
@@ -2015,6 +2059,7 @@ mod tests {
         let v1 = board("1.0.0", &[NET_AB, NOTIFY]);
         h.publish(ID, KEY_A, &[("1.0.0", old, &v1)]);
         h.install_from_index(ID, "1.0.0").await;
+        h.take_panel_changes();
 
         // 只收窄：静默切换，授权跟着收窄。
         let v2 = board("1.1.0", &[NET_A, NOTIFY]);
@@ -2033,6 +2078,7 @@ mod tests {
         assert_eq!(entry.version, "1.1.0");
         assert_eq!(entry.previous_version.as_deref(), Some("1.0.0"));
         assert_eq!(keys(&entry.granted), ["network:api.example.org", "notify"]);
+        assert_eq!(h.take_panel_changes(), board_panel_changed());
 
         // 新增权限：包解好放着，旧版本照常工作。
         let v3 = board("1.2.0", &[NET_AB, NOTIFY]);
@@ -2069,6 +2115,8 @@ mod tests {
         assert_eq!(shown.version, "1.2.0");
         assert_eq!(shown.added_permissions[0].key, "network:*.cdn.example.org");
         assert!(shown.added_permissions[0].wide);
+        // 还在跑旧版本，面板不用重画。
+        assert!(h.take_panel_changes().is_empty());
         // 再跑一遍不重复下载。
         let downloads = h.index.downloads.load(Ordering::SeqCst);
         h.system.auto_update(NOW).await.unwrap();
@@ -2076,6 +2124,7 @@ mod tests {
 
         let summary = h.system.accept_update(ID).await.unwrap();
         assert_eq!(summary.version, "1.2.0");
+        assert_eq!(h.take_panel_changes(), board_panel_changed());
         let entry = h.entry();
         assert_eq!(entry.previous_version.as_deref(), Some("1.1.0"));
         assert_eq!(entry.pending_update, None);
@@ -2108,9 +2157,15 @@ mod tests {
         h.install_from_index(ID, "1.0.0").await;
         h.install_from_index(ID, "1.1.0").await;
         assert_eq!(keys(&h.entry().granted), ["network:api.example.org"]);
+        // 两次安装各推一次：第二次是手动装上更新的一版，同样换了代码。
+        assert_eq!(
+            h.take_panel_changes(),
+            [board_panel_changed(), board_panel_changed()].concat()
+        );
 
         let summary = h.system.rollback(ID).await.unwrap();
 
+        assert_eq!(h.take_panel_changes(), board_panel_changed());
         assert_eq!(summary.version, "1.0.0");
         assert_eq!(summary.previous_version.as_deref(), Some("1.1.0"));
         let entry = h.entry();

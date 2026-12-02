@@ -337,6 +337,11 @@ function registryChanged(): void {
   emit({ kind: "registry_changed" });
 }
 
+/** 换了版本：后端按新版本清单给每个面板推一条不带实例的 panel_changed。 */
+function versionChanged(def: MockPluginDef): void {
+  for (const panel of def.panels) emit({ kind: "panel_changed", plugin_id: def.id, panel_id: panel.id, instance_id: null });
+}
+
 // ---------------------------------------------------------------- 索引与安装
 
 function indexEntry(def: MockPluginDef): PluginIndexEntryDto {
@@ -435,6 +440,7 @@ function install(args: MockArgs): PluginSummaryDto {
   };
   state.installed.set(def.id, plugin);
   registryChanged();
+  versionChanged(def);
   return summary(plugin);
 }
 
@@ -756,6 +762,7 @@ export const handlers: MockHandlers = {
     if (plugin.previousVersion === null) throw invalidArgument(`插件 ${plugin.def.id} 没有可回退的版本`);
     [plugin.version, plugin.previousVersion] = [plugin.previousVersion, plugin.version];
     registryChanged();
+    versionChanged(plugin.def);
     return summary(plugin);
   },
 
