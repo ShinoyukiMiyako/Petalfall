@@ -1,0 +1,100 @@
+/* 整合包差异摘要与确认 */
+
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-16);
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-16);
+  min-width: 0;
+}
+
+/* 需要确认的理由：说明块里一行标题、逐条一句、块尾一句提醒 */
+.reasonsTitle {
+  margin: 0;
+  color: var(--sk-text);
+  font-weight: var(--sk-w-medium);
+}
+
+.reasons {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  margin: var(--sk-space-6) 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 路径排在句子后面：太长时整段折到下一行再出省略号，句子本身不被截断 */
+.reason {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.trust {
+  margin: 0;
+}
+
+.note,
+.backfill,
+.noChanges {
+  margin: 0;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+}
+
+.noChanges,
+.backfill {
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.missing {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-6);
+  min-width: 0;
+}
+
+.missingTitle {
+  margin: 0;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-body);
+  font-weight: var(--sk-w-medium);
+  line-height: var(--sk-lh-body);
+}
+
+.missingList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.missingRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.failTitle {
+  margin: 0;
+  color: var(--sk-text);
+  font-weight: var(--sk-w-medium);
+}
+
+.failMessage {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
