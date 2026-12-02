@@ -149,6 +149,48 @@ describe("取值校验", () => {
     expect(check).toThrow(/不在 .* 之中/);
   });
 
+  it("来源信号的新确认理由通过校验，平台不在集合里时抛错", () => {
+    const p = plan({
+      reasons: [
+        {
+          key: "new_dependency:modrinth:NewMod01",
+          kind: "new_dependency",
+          platform: "modrinth",
+          project_id: "NewMod01",
+          title: "Fresh Helper",
+          created_at: "2026-11-28T00:00:00Z",
+          downloads: 120,
+        },
+        {
+          key: "new_uploader:user-42",
+          kind: "new_uploader",
+          uploader_id: "user-42",
+        },
+      ],
+    });
+    expect(checkedPlan(p)).toBe(p);
+    expect(() =>
+      checkedPlan(
+        plan({
+          reasons: [
+            corrupt(
+              {
+                key: "new_dependency:modrinth:NewMod01",
+                kind: "new_dependency" as const,
+                platform: "modrinth" as const,
+                project_id: "NewMod01",
+                title: "Fresh Helper",
+                created_at: null,
+                downloads: 0,
+              },
+              (r) => (r.platform = "github"),
+            ),
+          ],
+        }),
+      ),
+    ).toThrow(/不在 .* 之中/);
+  });
+
   it("读命令的返回经过校验：认不出的取值不交给界面", async () => {
     vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
     vi.mocked(tauriInvoke).mockResolvedValueOnce(corrupt(status(), (r) => (r.level = "always")));

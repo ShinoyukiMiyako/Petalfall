@@ -20,7 +20,18 @@ export const FILE_PROVENANCES = ["platform", "bundled", "unknown"] as const;
 export type FileProvenance = (typeof FILE_PROVENANCES)[number];
 export const GATE_RULES = ["mods_dir", "binary_header", "code_in_pack", "executable_ext"] as const;
 export type GateRule = (typeof GATE_RULES)[number];
-export const CONFIRM_REASON_KINDS = ["content", "mass_delete", "large_download", "line_change", "downgrade", "modified_after_publish"] as const;
+export const UNREACHABLE_REASONS = ["network", "rate_limited", "server_error", "key_missing", "key_rejected", "incomplete"] as const;
+export type UnreachableReason = (typeof UNREACHABLE_REASONS)[number];
+export const CONFIRM_REASON_KINDS = [
+  "content",
+  "mass_delete",
+  "large_download",
+  "line_change",
+  "downgrade",
+  "modified_after_publish",
+  "new_dependency",
+  "new_uploader",
+] as const;
 export const LINE_CHANGES = ["same", "loader_version", "line"] as const;
 export const HISTORY_KINDS = ["update", "rollback", "finish", "revert", "unknown"] as const;
 export type HistoryKind = (typeof HISTORY_KINDS)[number];
@@ -146,20 +157,11 @@ export type ConfirmReasonDto =
   | { key: string; kind: "large_download"; bytes: number }
   | { key: string; kind: "line_change"; from: PackLineDto; to: PackLineDto }
   | { key: string; kind: "downgrade"; older_mods: string[] }
-  | { key: string; kind: "modified_after_publish"; version_id: string };
+  | { key: string; kind: "modified_after_publish"; version_id: string }
+  | { key: string; kind: "new_dependency"; platform: Platform; project_id: string; title: string; created_at: string | null; downloads: number }
+  | { key: string; kind: "new_uploader"; uploader_id: string };
 
-export interface ModpackPlanDto {
-  from: PackVersionRefDto | null;
-  target: PackVersionRefDto;
-  pack_sha512: string;
-  pack_bytes: number;
-  /** 交回 update_modpack 的 planDigest。 */
-  digest: string;
-  line: PlanLineDto;
-  /** 要下载的远程文件字节，不含整合包文件本身（pack_bytes）。 */
-  download_bytes: number;
-  /** 这次要先补账；补账按平台此刻给的那一版。 */
-  backfill: BackfillDto | null;
+export interface PlanSummaryDto {
   counts: PlanCountsDto;
   added: PlanModDto[];
   updated: PlanModDto[];
@@ -175,6 +177,20 @@ export interface ModpackPlanDto {
   disabled_maybe_reenabled: string[];
   extra_mods: number;
   recently_delisted: boolean;
+}
+
+export interface ModpackPlanDto extends PlanSummaryDto {
+  from: PackVersionRefDto | null;
+  target: PackVersionRefDto;
+  pack_sha512: string;
+  pack_bytes: number;
+  /** 交回 update_modpack 的 planDigest。 */
+  digest: string;
+  line: PlanLineDto;
+  /** 要下载的远程文件字节，不含整合包文件本身（pack_bytes）。 */
+  download_bytes: number;
+  /** 这次要先补账；补账按平台此刻给的那一版。 */
+  backfill: BackfillDto | null;
   /** 逐条显示；确认时全部 key 原样交回 confirmed。为空也照常经摘要确认。 */
   reasons: ConfirmReasonDto[];
 }
@@ -268,9 +284,10 @@ export const setModpackFollowLevel = (id: string, level: SettableFollowLevel): P
 
 // ---------------------------------------------------------------- 取值校验
 
-// 版本表里的两个枚举在 ipc/mods.ts 只有类型；这里各列一份，satisfies 保证与类型同步。
+// 版本表与来源信号里的枚举在其他模块只有类型；这里各列一份，satisfies 保证与类型同步。
 const RELEASE_CHANNELS = ["release", "beta", "alpha"] as const satisfies readonly ReleaseChannel[];
 const MOD_LOADERS = ["fabric", "quilt", "forge", "neoforge", "liteloader"] as const satisfies readonly ModLoader[];
+const PLATFORMS = ["modrinth", "curseforge"] as const satisfies readonly Platform[];
 
 function member(value: unknown, allowed: readonly string[], what: string): void {
   if (typeof value !== "string" || !allowed.includes(value)) throw new Error(`${what} 的取值 ${JSON.stringify(value)} 不在 ${allowed.join("、")} 之中`);
@@ -307,6 +324,7 @@ export function checkedPlan(plan: ModpackPlanDto): ModpackPlanDto {
   plan.reasons.forEach((r, i) => {
     member(r.kind, CONFIRM_REASON_KINDS, `整合包更新计划的 reasons[${i}].kind`);
     if (r.kind === "content") member(r.rule, GATE_RULES, `整合包更新计划的 reasons[${i}].rule`);
+    if (r.kind === "new_dependency") member(r.platform, PLATFORMS, `整合包更新计划的 reasons[${i}].platform`);
   });
   checkedProvenances(plan.added, "整合包更新计划的 added");
   checkedProvenances(plan.updated, "整合包更新计划的 updated");

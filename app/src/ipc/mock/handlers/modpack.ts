@@ -549,6 +549,8 @@ function installModpack(args: MockArgs): Promise<ModpackInstallOutcomeDto> {
   const source = parseSource(args.source);
   const requested = read.nullableString("name");
   const excluded = parseExcluded(args);
+  // 可选包哈希前缀：浏览器假后端不核对真实包文件，只校验参数类型。
+  read.nullableString("expectedPackHash");
   ensureMockGameDir(args, "install_modpack");
   // 与后端一样，占用放在导入主体之外，导入无论怎样结束都在最后放开
   let hold: MockInstanceHold | null = null;

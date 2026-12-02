@@ -3,7 +3,10 @@
 import type { Platform } from "../domain/types";
 import { invoke } from "./bridge";
 import { isIpcError } from "./errors";
+import type { UnreachableReason } from "./modpack-sync";
 import type { ModLoader, ReleaseChannel } from "./mods";
+
+export type { UnreachableReason } from "./modpack-sync";
 
 export type PackFormat = "modrinth" | "curseforge";
 export type PackLoaderKind = "fabric" | "quilt" | "forge" | "neoforge";
@@ -154,6 +157,8 @@ export const DISTRIBUTION_BLOCKED = "distribution_blocked";
 export const CURSEFORGE_KEY_REJECTED = "curseforge_key_rejected";
 /** 整合包用了不支持的压缩方式（detail.path、entry、method）。 */
 export const MODPACK_UNSUPPORTED_COMPRESSION = "modpack_unsupported_compression";
+/** 整合包的这一版引用了平台上已经不可用的文件（detail.platform、project_id、file_id、state）。 */
+export const PACK_FILE_UNAVAILABLE = "pack_file_unavailable";
 
 /**
  * 读本地整合包的清单与条目表（不解压）。CurseForge 清单有远程文件时后端另问两个批量接口来数 Mod、算下载量，
@@ -179,8 +184,22 @@ export const summarizePlatformModpack = (platform: Platform, projectId: string, 
  * 一个别的版本报 modpack_base_occupied（detail.id、detail.inherited_by）。这两种的出路写在错误原文里，界面显示原文。
  * modpack_unsafe_path 与读包阶段的几种失败原样重试必然同样失败，界面上的重试置灰（见 state/tasks.ts 的 retryRepeatsReason）。
  */
-export const installModpack = (taskId: string, gameDir: string, source: ModpackSource, name: string | null, excludedOptional: readonly string[]): Promise<ModpackInstallOutcomeDto> =>
-  invoke<ModpackInstallOutcomeDto>("install_modpack", { taskId, gameDir, source, name, excludedOptional });
+export const installModpack = (
+  taskId: string,
+  gameDir: string,
+  source: ModpackSource,
+  name: string | null,
+  excludedOptional: readonly string[],
+  expectedPackHash: string | null = null,
+): Promise<ModpackInstallOutcomeDto> =>
+  invoke<ModpackInstallOutcomeDto>("install_modpack", {
+    taskId,
+    gameDir,
+    source,
+    name,
+    excludedOptional,
+    ...(expectedPackHash === null ? {} : { expectedPackHash }),
+  });
 
 /**
  * 从用户选的文件夹里认领手动下载的文件：只看文件夹顶层，按文件名或大小挑候选，再按 sha1 或指纹校验，
@@ -223,7 +242,9 @@ export type ModpackUpdateCheckDto =
       other_line: ModpackVersionBriefDto | null;
       /** 当前版本在平台的原始版本列表里且状态为 listed；只靠按 id 直查取到、或在列表里但已被作者收起时为 false。 */
       current_listed: boolean;
-    };
+    }
+  | { kind: "unreachable"; checked_at_ms: number; reason: UnreachableReason }
+  | { kind: "platform_malware"; checked_at_ms: number; version_id: string };
 
 /** 整合包实例在平台上有没有新版本；只读。 */
 export const checkModpackUpdate = (versionId: string): Promise<ModpackUpdateCheckDto> =>
