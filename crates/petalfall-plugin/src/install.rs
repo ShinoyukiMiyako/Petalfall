@@ -233,6 +233,7 @@ impl PluginSystem {
         if !is_token(token) {
             return Err(PluginError::InvalidArgument("安装凭据无效".to_owned()));
         }
+        let _token_guard = self.lock_install_key(&format!("token:{token}")).await;
         let dir = self.paths().staging().join(token);
         let staged_path = dir.join(STAGED_FILE);
         let bytes = match tokio::fs::read(&staged_path).await {
@@ -249,7 +250,10 @@ impl PluginSystem {
             Ok(staged) if now_ms().saturating_sub(staged.created_at) > millis(STAGING_TTL) => {
                 Err(expired())
             }
-            Ok(staged) => self.commit_staged(&dir, &staged).await,
+            Ok(staged) => {
+                let _plugin_guard = self.lock_install_key(&format!("plugin:{}", staged.id)).await;
+                self.commit_staged(&dir, &staged).await
+            }
             Err(err) => Err(PluginError::PackageInvalid {
                 reason: format!("预览暂存记录无法解析：{err}"),
             }),
@@ -262,6 +266,7 @@ impl PluginSystem {
     pub async fn uninstall(&self, id: &str) -> Result<(), PluginError> {
         self.ensure_running().await?;
         let plugin_id = plugin_id(id)?;
+        let _plugin_guard = self.lock_install_key(&format!("plugin:{id}")).await;
         let removed = self
             .update_registry(Change::Plugin(id.to_owned()), |registry| {
                 registry
@@ -294,6 +299,7 @@ impl PluginSystem {
     pub async fn rollback(&self, id: &str) -> Result<PluginSummary, PluginError> {
         self.ensure_running().await?;
         let plugin_id = plugin_id(id)?;
+        let _plugin_guard = self.lock_install_key(&format!("plugin:{id}")).await;
         let entry = self.entry(id).await?;
         let previous = entry
             .previous_version
@@ -330,6 +336,7 @@ impl PluginSystem {
     pub async fn accept_update(&self, id: &str) -> Result<PluginSummary, PluginError> {
         self.ensure_running().await?;
         let plugin_id = plugin_id(id)?;
+        let _plugin_guard = self.lock_install_key(&format!("plugin:{id}")).await;
         let entry = self.entry(id).await?;
         let pending = entry
             .pending_update
@@ -627,6 +634,7 @@ impl PluginSystem {
             .filter(|key| !granted.contains(key))
             .collect();
 
+        let _plugin_guard = self.lock_install_key(&format!("plugin:{id}")).await;
         let dir = self.paths().staging().join(new_token());
         let placed = async {
             write_package(&dir, &package).await?;
@@ -634,7 +642,7 @@ impl PluginSystem {
         }
         .await;
         remove_quietly(&dir).await;
-        let existed = placed?;
+        let placed = placed?;
 
         let result = self
             .update_registry(Change::Plugin(id.to_owned()), |registry| {
@@ -677,6 +685,7 @@ impl PluginSystem {
             .await;
         match result {
             Ok((outcome, keep)) => {
+                placed.commit().await;
                 if matches!(outcome, AutoUpdate::Installed { .. }) {
                     self.panels_changed(id, &package.manifest);
                 }
@@ -684,9 +693,7 @@ impl PluginSystem {
                 Ok(outcome)
             }
             Err(err) => {
-                if !existed {
-                    discard_version(self.paths(), &plugin_id, &candidate.version).await;
-                }
+                placed.rollback().await;
                 Err(err)
             }
         }
@@ -722,7 +729,7 @@ impl PluginSystem {
         } else {
             read_manifest(&dir.join(STAGED_PACKAGE_DIR)).await?
         };
-        let existed = if from_folder {
+        let placed = if from_folder {
             None
         } else {
             Some(place_package(self.paths(), &plugin_id, &version, dir).await?)
@@ -757,13 +764,16 @@ impl PluginSystem {
             .await;
         match result {
             Ok(keep) => {
+                if let Some(placed) = placed {
+                    placed.commit().await;
+                }
                 self.panels_changed(&staged.id, &manifest);
                 prune_versions(self.paths(), &plugin_id, &keep).await;
                 self.summary_of(&staged.id).await
             }
             Err(err) => {
-                if existed == Some(false) {
-                    discard_version(self.paths(), &plugin_id, &version).await;
+                if let Some(placed) = placed {
+                    placed.rollback().await;
                 }
                 Err(err)
             }
@@ -1413,56 +1423,143 @@ async fn stage(dir: &Path, package: &Package, staged: &Staged) -> Result<(), Plu
         .map_err(|source| PluginError::Io { path, source })
 }
 
-/// 把 `<dir>/package/`、`<dir>/icon.png` 与包摘要挪到 `packages/<id>/<版本>/`、`icons/<id>/<版本>.png`、
-/// `packages/<id>/<版本>.sha256`。同版本已在时整个换掉。返回原先有没有这一版。
-async fn place_package(
-    paths: &PluginPaths,
-    id: &PluginId,
-    version: &semver::Version,
-    dir: &Path,
-) -> Result<bool, PluginError> {
-    let target = paths.package_dir(id, version);
-    let parent = target.parent().expect("包目录总在 packages/<id>/ 下");
-    tokio::fs::create_dir_all(parent)
-        .await
-        .map_err(|source| PluginError::Io {
-            path: parent.to_owned(),
-            source,
-        })?;
+/// 单个目标路径（包目录、图标或摘要）的原子替换记录：提交时删除旧备份，失败时清掉新落盘并恢复旧备份。
+struct PlacedSlot {
+    target: PathBuf,
+    backup: Option<PathBuf>,
+}
+
+impl PlacedSlot {
+    async fn commit(self) {
+        if let Some(backup) = self.backup {
+            remove_quietly(&backup).await;
+        }
+    }
+
+    async fn rollback(self) {
+        remove_quietly(&self.target).await;
+        if let Some(backup) = self.backup
+            && let Err(err) = rename(&backup, &self.target).await
+        {
+            tracing::warn!(
+                from = %backup.display(),
+                to = %self.target.display(),
+                error = %err,
+                "恢复被替换的插件文件失败"
+            );
+        }
+    }
+}
+
+/// 一次包落盘事务：持有包目录、图标与摘要的备份；调用方登记成功后 [`commit`](Self::commit)，失败则 [`rollback`](Self::rollback)。
+struct PlacedPackage {
+    slots: Vec<PlacedSlot>,
+}
+
+impl PlacedPackage {
+    async fn commit(self) {
+        for slot in self.slots {
+            slot.commit().await;
+        }
+    }
+
+    async fn rollback(self) {
+        for slot in self.slots.into_iter().rev() {
+            slot.rollback().await;
+        }
+    }
+}
+
+/// 把 `from` 换进 `target`（`from` 为 `None` 表示移除旧 `target`）。旧 `target` 存在时先挪到 `backup_path` 并记入 `slots`，
+/// 确保后续任意步骤失败都能把旧内容完整挪回、不留半成品。
+async fn swap_in(
+    slots: &mut Vec<PlacedSlot>,
+    target: PathBuf,
+    backup_path: PathBuf,
+    from: Option<&Path>,
+) -> Result<(), PluginError> {
+    if from.is_some() {
+        create_parent(&target).await?;
+    }
     let existed = tokio::fs::try_exists(&target)
         .await
         .map_err(|source| PluginError::Io {
             path: target.clone(),
             source,
         })?;
-    let from = dir.join(STAGED_PACKAGE_DIR);
     if existed {
-        let aside = parent.join(format!("{REPLACED_PREFIX}{}", new_token()));
-        rename(&target, &aside).await?;
-        rename(&from, &target).await?;
-        remove_quietly(&aside).await;
-    } else {
-        rename(&from, &target).await?;
+        rename(&target, &backup_path).await?;
+        slots.push(PlacedSlot {
+            target: target.clone(),
+            backup: Some(backup_path),
+        });
     }
+    if let Some(from) = from {
+        rename(from, &target).await?;
+        if !existed {
+            slots.push(PlacedSlot {
+                target,
+                backup: None,
+            });
+        }
+    }
+    Ok(())
+}
 
-    let icon = paths.icon(id, version);
-    let staged_icon = dir.join(STAGED_ICON);
-    if tokio::fs::try_exists(&staged_icon)
-        .await
-        .map_err(|source| PluginError::Io {
-            path: staged_icon.clone(),
-            source,
-        })?
-    {
-        create_parent(&icon).await?;
-        rename(&staged_icon, &icon).await?;
-    } else {
-        remove_path(&icon).await?;
+/// 把 `<dir>/package/`、`<dir>/icon.png` 与包摘要挪到 `packages/<id>/<版本>/`、`icons/<id>/<版本>.png`、
+/// `packages/<id>/<版本>.sha256`。任意一步失败都会回滚恢复旧文件并清理未登记残留；成功后返回事务句柄，
+/// 待登记表提交后再清理旧备份。
+async fn place_package(
+    paths: &PluginPaths,
+    id: &PluginId,
+    version: &semver::Version,
+    dir: &Path,
+) -> Result<PlacedPackage, PluginError> {
+    let mut slots = Vec::with_capacity(3);
+    let result = async {
+        let target_dir = paths.package_dir(id, version);
+        let pkg_parent = target_dir
+            .parent()
+            .expect("包目录总在 packages/<id>/ 下")
+            .to_owned();
+        let dir_backup = pkg_parent.join(format!("{REPLACED_PREFIX}{}", new_token()));
+        let from_dir = dir.join(STAGED_PACKAGE_DIR);
+        swap_in(&mut slots, target_dir, dir_backup, Some(&from_dir)).await?;
+
+        let target_icon = paths.icon(id, version);
+        let icon_parent = target_icon.parent().expect("图标总在 icons/<id>/ 下");
+        let icon_backup = icon_parent.join(format!("{REPLACED_PREFIX}{}.png", new_token()));
+        let staged_icon = dir.join(STAGED_ICON);
+        let has_staged_icon = tokio::fs::try_exists(&staged_icon)
+            .await
+            .map_err(|source| PluginError::Io {
+                path: staged_icon.clone(),
+                source,
+            })?;
+        swap_in(
+            &mut slots,
+            target_icon,
+            icon_backup,
+            has_staged_icon.then_some(staged_icon.as_path()),
+        )
+        .await?;
+
+        let target_sha256 = sha256_path(paths, id, version);
+        let sha_backup =
+            pkg_parent.join(format!("{REPLACED_PREFIX}{}{SHA256_SUFFIX}", new_token()));
+        let staged_sha256 = dir.join(format!("{STAGED_PACKAGE_DIR}{SHA256_SUFFIX}"));
+        swap_in(&mut slots, target_sha256, sha_backup, Some(&staged_sha256)).await?;
+        Ok(())
     }
-    let sha256 = sha256_path(paths, id, version);
-    let staged_sha256 = dir.join(format!("{STAGED_PACKAGE_DIR}{SHA256_SUFFIX}"));
-    rename(&staged_sha256, &sha256).await?;
-    Ok(existed)
+    .await;
+
+    match result {
+        Ok(()) => Ok(PlacedPackage { slots }),
+        Err(err) => {
+            PlacedPackage { slots }.rollback().await;
+            Err(err)
+        }
+    }
 }
 
 async fn read_sha256(
@@ -1475,17 +1572,6 @@ async fn read_sha256(
         Ok(text) => Ok(Some(text.trim().to_owned())),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(source) => Err(PluginError::Io { path, source }),
-    }
-}
-
-/// 某一版落进来又登记失败：删掉它的包、图标与摘要。
-async fn discard_version(paths: &PluginPaths, id: &PluginId, version: &semver::Version) {
-    for path in [
-        paths.package_dir(id, version),
-        paths.icon(id, version),
-        sha256_path(paths, id, version),
-    ] {
-        remove_quietly(&path).await;
     }
 }
 
@@ -2670,5 +2756,129 @@ mod tests {
         .await
         .unwrap();
         assert!(!stale.exists());
+    }
+
+    #[tokio::test]
+    async fn place_package_rolls_back_aside_and_partial_files_on_failure() {
+        let data = tempfile::tempdir().unwrap();
+        let paths = PluginPaths::new(data.path());
+        let pid = id();
+        let ver1 = v("1.0.0");
+
+        // 先落好 1.0.0 的旧包、图标与摘要。
+        let old_dir = paths.package_dir(&pid, &ver1);
+        std::fs::create_dir_all(&old_dir).unwrap();
+        std::fs::write(old_dir.join("main.js"), b"old-main").unwrap();
+        let old_icon = paths.icon(&pid, &ver1);
+        std::fs::create_dir_all(old_icon.parent().unwrap()).unwrap();
+        std::fs::write(&old_icon, b"old-icon").unwrap();
+        let old_sha = sha256_path(&paths, &pid, &ver1);
+        std::fs::write(&old_sha, "old-sha256").unwrap();
+
+        // 场景一：第二步 rename(from -> target) 失败（暂存目录缺 package/），旧目录必须从 aside 恢复且不留 .replaced-*。
+        let broken_stage1 = paths.staging().join("broken1");
+        std::fs::create_dir_all(&broken_stage1).unwrap();
+        assert!(
+            place_package(&paths, &pid, &ver1, &broken_stage1)
+                .await
+                .is_err()
+        );
+        assert_eq!(std::fs::read(old_dir.join("main.js")).unwrap(), b"old-main");
+        assert_eq!(std::fs::read(&old_icon).unwrap(), b"old-icon");
+        assert_eq!(std::fs::read_to_string(&old_sha).unwrap(), "old-sha256");
+        assert!(
+            dir_names(&package_root(&paths, &pid))
+                .await
+                .iter()
+                .all(|name| !name.starts_with(REPLACED_PREFIX))
+        );
+
+        // 场景二：包目录与图标已替换后，.sha256 替换失败（缺 package.sha256），三者均须恢复为旧版本。
+        let broken_stage2 = paths.staging().join("broken2");
+        std::fs::create_dir_all(broken_stage2.join(STAGED_PACKAGE_DIR)).unwrap();
+        std::fs::write(
+            broken_stage2.join(STAGED_PACKAGE_DIR).join("main.js"),
+            b"new-main",
+        )
+        .unwrap();
+        std::fs::write(broken_stage2.join(STAGED_ICON), b"new-icon").unwrap();
+        assert!(
+            place_package(&paths, &pid, &ver1, &broken_stage2)
+                .await
+                .is_err()
+        );
+        assert_eq!(std::fs::read(old_dir.join("main.js")).unwrap(), b"old-main");
+        assert_eq!(std::fs::read(&old_icon).unwrap(), b"old-icon");
+        assert_eq!(std::fs::read_to_string(&old_sha).unwrap(), "old-sha256");
+        assert!(
+            dir_names(&package_root(&paths, &pid))
+                .await
+                .iter()
+                .all(|name| !name.starts_with(REPLACED_PREFIX))
+        );
+        assert!(
+            dir_names(&icon_root(&paths, &pid))
+                .await
+                .iter()
+                .all(|name| !name.starts_with(REPLACED_PREFIX))
+        );
+
+        // 场景三：全新版本 2.0.0 在 .sha256 步骤失败时，不得留下未登记的包目录与图标半成品。
+        let ver2 = v("2.0.0");
+        let broken_stage3 = paths.staging().join("broken3");
+        std::fs::create_dir_all(broken_stage3.join(STAGED_PACKAGE_DIR)).unwrap();
+        std::fs::write(
+            broken_stage3.join(STAGED_PACKAGE_DIR).join("main.js"),
+            b"v2-main",
+        )
+        .unwrap();
+        std::fs::write(broken_stage3.join(STAGED_ICON), b"v2-icon").unwrap();
+        assert!(
+            place_package(&paths, &pid, &ver2, &broken_stage3)
+                .await
+                .is_err()
+        );
+        assert!(!paths.package_dir(&pid, &ver2).exists());
+        assert!(!paths.icon(&pid, &ver2).exists());
+        assert!(!sha256_path(&paths, &pid, &ver2).exists());
+    }
+
+    #[tokio::test]
+    async fn concurrent_install_previewed_with_same_token_preserves_installed_version() {
+        let h = Harness::new(false).await;
+        let bytes = board("1.0.0", &[NET_A]);
+        h.publish(ID, KEY_A, &[("1.0.0", NOW, &bytes)]);
+        h.install_from_index(ID, "1.0.0").await;
+
+        let preview = h
+            .system
+            .preview_install(InstallSource::Index {
+                id: ID.into(),
+                version: "1.0.0".into(),
+            })
+            .await
+            .unwrap();
+        let (first, second) = tokio::join!(
+            h.system.install_previewed(&preview.token),
+            h.system.install_previewed(&preview.token),
+        );
+        let ok_count = usize::from(first.is_ok()) + usize::from(second.is_ok());
+        assert_eq!(ok_count, 1, "同一 token 并发安装只能成功一次：{first:?} / {second:?}");
+        let err = first.err().or_else(|| second.err()).unwrap();
+        assert!(
+            matches!(err, PluginError::InvalidArgument(_)),
+            "第二次并发调用应干净报凭据已过期：{err:?}"
+        );
+        // 已装版本目录、图标、摘要均保持完整，不留 .replaced-* 残留。
+        assert!(h.paths().package_dir(&id(), &v("1.0.0")).join(MANIFEST_FILE).is_file());
+        assert!(h.paths().icon(&id(), &v("1.0.0")).is_file());
+        assert!(sha256_path(h.paths(), &id(), &v("1.0.0")).is_file());
+        assert!(
+            dir_names(&package_root(h.paths(), &id()))
+                .await
+                .iter()
+                .all(|name| !name.starts_with(REPLACED_PREFIX))
+        );
+        assert_eq!(h.system.installed(ID).await.unwrap().manifest.version, v("1.0.0"));
     }
 }

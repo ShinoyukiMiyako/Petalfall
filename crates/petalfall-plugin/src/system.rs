@@ -6,13 +6,13 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use petalfall_base::screen::{Screen, screen};
 use petalfall_release::order::Channel;
 use serde_json::{Map, Value};
-use tokio::sync::{Mutex, broadcast};
+use tokio::sync::{Mutex, OwnedMutexGuard, broadcast};
 use tokio_util::sync::CancellationToken;
 
 use crate::capability::{API_LEVEL, ApiSurface};
@@ -141,6 +141,8 @@ struct Inner {
     net: OnceLock<Arc<dyn PluginNet>>,
     index: OnceLock<Arc<dyn PluginIndex>>,
     changes: broadcast::Sender<Change>,
+    /// 按安装凭据或插件 id 串行化落盘与目录替换，防止并发重命名撞车。
+    install_locks: std::sync::Mutex<BTreeMap<String, Weak<Mutex<()>>>>,
 }
 
 impl PluginSystem {
@@ -176,6 +178,7 @@ impl PluginSystem {
                 net: OnceLock::new(),
                 index: OnceLock::new(),
                 changes,
+                install_locks: std::sync::Mutex::new(BTreeMap::new()),
             }),
         })
     }
@@ -421,6 +424,26 @@ impl PluginSystem {
             .lock()
             .expect("恶意条目表的锁不会在持锁时崩溃")
             .clone()
+    }
+
+    /// 获取同键（token 或插件 id）的串行互斥锁，释放后由后续调用自动回收弱引用。
+    pub(crate) async fn lock_install_key(&self, key: &str) -> OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self
+                .inner
+                .install_locks
+                .lock()
+                .expect("安装互斥表的锁不会在持锁时崩溃");
+            locks.retain(|_, weak| weak.strong_count() > 0);
+            if let Some(existing) = locks.get(key).and_then(Weak::upgrade) {
+                existing
+            } else {
+                let fresh = Arc::new(Mutex::new(()));
+                locks.insert(key.to_owned(), Arc::downgrade(&fresh));
+                fresh
+            }
+        };
+        lock.lock_owned().await
     }
 
     /// 重复装是 setup 接线写重了，直接 panic。
