@@ -353,7 +353,7 @@ describe("设置页：骨架与分区导航", () => {
     expect(skeleton()?.hasAttribute("data-pending")).toBe(false);
 
     await click(navItem("关于"));
-    expect(shape()).toEqual(["plain", { subtitle: false, rows: 1 }, { subtitle: false, rows: 0 }, { subtitle: false, rows: 8 }, "plain"]);
+    expect(shape()).toEqual(["plain", { subtitle: false, rows: 1 }, { subtitle: false, rows: 0 }, { subtitle: false, rows: 9 }, "plain"]);
     // 换分区不让加载门从头计时：新面板里的骨架接着显着，不先隐身再等一个出现延迟
     expect([skeleton()?.hasAttribute("data-pending"), skeleton()?.style.opacity]).toEqual([false, "1"]);
     expect(text()).not.toContain("检查更新");
