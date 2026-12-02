@@ -127,8 +127,8 @@ pub use instance_move::{
 pub use java::RemovedJavaPath;
 pub use launch::{
     FailureCode, InstanceLaunchSettings, JavaChoice, LaunchAccount, LaunchEvent, LaunchEventSink,
-    LaunchFailed, LaunchFailure, LaunchPhase, LaunchRequest, LaunchStage, LaunchWarning, QuickPlay,
-    resolve_memory,
+    LaunchFailed, LaunchFailure, LaunchPhase, LaunchRequest, LaunchStage, LaunchWarning,
+    OtherSession, OtherSessions, QuickPlay, resolve_memory,
 };
 pub use launcher_update::{PackageCandidate, SourceRegion, order_package_sources};
 pub use ledger::{Ledger, LedgerEntry, LedgerStore, UpdateHold};

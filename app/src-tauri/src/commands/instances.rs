@@ -8826,6 +8826,7 @@ mod tests {
                         RecordSlot::Dir,
                         run.kill_switch(),
                         run.snapshot(),
+                        None,
                     )
                     .unwrap();
             }

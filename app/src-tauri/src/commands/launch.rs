@@ -26,9 +26,9 @@ use petalfall_core::data_format::GuardMode;
 use petalfall_core::{
     game_line_level, AccountType, AutoBackupOutcome, DownloadProgress, Finished, GameExit, GameRun,
     GameSessions, LaunchAccount, LaunchEvent, LaunchFailed, LaunchPhase, LaunchRequest,
-    LaunchStage, LauncherLevel, LogBatchSink, LogLine, LogSource, Petalfall, PlayRange, PlayStats,
-    QuickPlay, RecordFile, RecordSlot, ReserveRefused, RunningRecord, RunningSnapshot,
-    ScannedRecord, SessionBusy, SessionReservation, SessionTicket,
+    LaunchStage, LauncherLevel, LogBatchSink, LogLine, LogSource, OtherSessions, Petalfall,
+    PlayRange, PlayStats, QuickPlay, RecordFile, RecordSlot, ReserveRefused, RunningRecord,
+    RunningSnapshot, ScannedRecord, SessionBusy, SessionReservation, SessionTicket,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -739,6 +739,8 @@ pub async fn launch_game(
                 launcher_version: app.package_info().version.to_string(),
                 game_log: Some(log_tx),
                 quick_play: quick_play.map(QuickPlay::from),
+                resolved_isolation: None,
+                others: OtherSessions::default(),
             };
             let launched = if offline_fallback {
                 petalfall.launch_offline_fallback(request, &events_tx).await
@@ -1005,6 +1007,7 @@ async fn reattach_one(
         file.slot,
         run.kill_switch(),
         run.snapshot(),
+        None,
     ) {
         Ok(ticket) => ticket,
         Err(err) => {

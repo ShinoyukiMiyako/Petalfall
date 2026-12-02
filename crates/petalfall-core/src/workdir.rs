@@ -22,6 +22,12 @@ impl Petalfall {
         self.game_dir().join(VERSIONS_DIR).join(version_id)
     }
 
+    /// 继承链根为 `chain_root` 的版本在用的 natives 目录（`versions/<root>/<root>-natives`）；加载器版本复用基底的
+    /// 这个目录。
+    pub fn natives_dir_for(&self, chain_root: &str) -> PathBuf {
+        self.layout().natives_dir(chain_root)
+    }
+
     /// 读取版本级设置：缺文件即全默认，文件损坏则冒泡——悄悄重置会丢掉用户的设置，比报错更糟。
     pub async fn version_settings(&self, version_id: &str) -> Result<VersionSettings> {
         Ok(

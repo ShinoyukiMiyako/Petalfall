@@ -22,7 +22,8 @@ use petalfall_base::error_with_causes;
 use petalfall_download::{BatchReport, DownloadTask};
 use petalfall_install::GameLayout;
 use petalfall_instance::{
-    DiscoveredVersion, IsolationOverride, JavaSelection, VERSIONS_DIR, VersionSettings,
+    DiscoveredVersion, IsolationOverride, JavaSelection, ResolvedIsolation, VERSIONS_DIR,
+    VersionSettings,
 };
 use petalfall_java::{DetectSource, JavaInstallation, select_for_major};
 use petalfall_launch::logfile::{SessionOutcome, logs_dir};
@@ -302,6 +303,46 @@ pub struct LaunchRequest {
     pub game_log: Option<LogBatchSink>,
     /// 启动后直接进入存档或加入服务器；`None` 为停在标题画面。
     pub quick_play: Option<QuickPlay>,
+    /// 调用方占住实例之后解析好的工作目录与隔离结果。给出时校验游戏文件阶段照用、不再解析：加载期间实例设置
+    /// 可以改（改动与启动兼容），两处各解析一次会对不上，工作目录互斥按的是调用方这一份。`None` 时自己解析。
+    pub resolved_isolation: Option<ResolvedIsolation>,
+    /// 此刻在跑的别的局：内存合计提醒、natives 是否被占、文件被占用的说明要用。没有别的局时为默认值。
+    pub others: OtherSessions,
+}
+
+/// 这次启动之外、此刻在跑的各局，按开局先后。core 不认识会话表，由调用方取出交进来。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OtherSessions {
+    pub running: Vec<OtherSession>,
+}
+
+/// 在跑的另一局。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtherSession {
+    pub version_id: String,
+    /// 这一局生效的最大堆，MB。
+    pub max_heap_mb: u32,
+    /// 这一局在用的 natives 目录（继承链根的）；接回时读不出继承链为 `None`。
+    pub natives_dir: Option<PathBuf>,
+}
+
+impl OtherSessions {
+    /// 各局最大堆之和，MB。
+    pub fn heap_mb(&self) -> u64 {
+        self.running.iter().map(|s| u64::from(s.max_heap_mb)).sum()
+    }
+
+    /// 正在用 `dir` 这个 natives 目录的那一局（最早开的）。
+    pub fn natives_holder(&self, dir: &Path) -> Option<&str> {
+        self.running
+            .iter()
+            .find(|s| {
+                s.natives_dir
+                    .as_deref()
+                    .is_some_and(|d| crate::folders::same_path(d, dir))
+            })
+            .map(|s| s.version_id.as_str())
+    }
 }
 
 /// 各账户最近一次账户类启动失败，键为账户 uuid。只在内存里：降级放行要的是「刚才亲眼看到验证失败」，
@@ -366,6 +407,9 @@ pub enum FailureCode {
     /// 路径里有系统代码页表示不了的字符，Java 收不到这个路径。
     PathUnsupported,
     SpawnFailed,
+    /// 这次启动要重新解压 natives，而同一个 natives 目录正被运行中的另一局用着（游戏映射着其中的动态库，覆盖会
+    /// 写到一半失败）。动文件之前就报，目录原样不动。参数：`instance`（在用的那一局）、`dir`。
+    NativesInUse,
 }
 
 impl FailureCode {
@@ -386,6 +430,7 @@ impl FailureCode {
             FailureCode::LoaderLibraryMissing => "loader_library_missing",
             FailureCode::PathUnsupported => "path_unsupported",
             FailureCode::SpawnFailed => "spawn_failed",
+            FailureCode::NativesInUse => "natives_in_use",
         }
     }
 }
@@ -887,6 +932,8 @@ impl Petalfall {
             launcher_version,
             game_log,
             quick_play,
+            resolved_isolation: _,
+            others: _,
         } = request;
         let merged = &chain.merged;
         // 继承链根就是原版：加载器版本的 inheritsFrom 可能指向另一个加载器版本，不能直接当游戏版本号。
@@ -2437,6 +2484,8 @@ mod tests {
             launcher_version: "9.9.9".to_owned(),
             game_log: None,
             quick_play: None,
+            resolved_isolation: None,
+            others: OtherSessions::default(),
         }
     }
 
@@ -5800,6 +5849,7 @@ mod tests {
             (FailureCode::LoaderLibraryMissing, "loader_library_missing"),
             (FailureCode::PathUnsupported, "path_unsupported"),
             (FailureCode::SpawnFailed, "spawn_failed"),
+            (FailureCode::NativesInUse, "natives_in_use"),
         ];
         for (code, name) in all {
             assert_eq!(code.as_str(), name);

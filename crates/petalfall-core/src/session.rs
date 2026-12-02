@@ -23,7 +23,7 @@ use crate::crashdiag::{
     read_tail_for_diagnosis, save_crash_report,
 };
 use crate::error::{CoreError, Result};
-use crate::launch::LaunchWarning;
+use crate::launch::{LaunchWarning, OtherSession, OtherSessions};
 use crate::reattach::{RecordAccount, RecordSlot};
 
 /// 这次启动实际用的 Java，崩溃诊断里「这次用的是 Java N」「32 位 Java」靠它。
@@ -160,6 +160,16 @@ impl GameRun {
         self.info.running_since
     }
 
+    /// 这一局生效的最大堆，MB。
+    pub fn max_memory_mb(&self) -> u32 {
+        self.info.max_memory_mb
+    }
+
+    /// 这一局的工作目录。
+    pub fn working_dir(&self) -> &Path {
+        &self.info.working_dir
+    }
+
     /// 结束游戏的句柄。
     pub fn kill_switch(&self) -> KillSwitch {
         match &self.session {
@@ -180,6 +190,8 @@ impl GameRun {
             account: self.info.account.clone(),
             marker: self.log_marker(),
             game_log_file: self.game_log_file(),
+            working_dir: self.info.working_dir.clone(),
+            max_memory_mb: self.info.max_memory_mb,
         }
     }
 
@@ -337,6 +349,8 @@ async fn settle(info: RunInfo, end: SessionEnd) -> Finished {
 pub enum BusyReason {
     /// 另一局正在加载：同一时刻只放一局加载。两局同时走加载阶段会争同一批文件下载。
     Loading,
+    /// 另一局在用同一个工作目录（同一游戏目录里两个不隔离的实例）：两局会写同一份存档、配置与日志。
+    WorkingDir,
     /// 加载与运行中的局数到了上限。
     Limit,
 }
@@ -346,25 +360,27 @@ pub enum BusyReason {
 #[error("{}", busy_text(self))]
 pub struct SessionBusy {
     pub reason: BusyReason,
-    /// 挡住它的那一局：Limit 时是表里最后一条，Loading 时是正在加载的那一条。
+    /// 挡住它的那一局：Limit 时是表里最后一条，Loading 时是正在加载的那一条，WorkingDir 时是占着同一工作目录的
+    /// 那一条。
     pub version_id: String,
     /// 挡住它的那一局已经跑起来（否则还在加载）。
     pub running: bool,
 }
 
 fn busy_text(busy: &SessionBusy) -> String {
+    let state = if busy.running {
+        "正在运行"
+    } else {
+        "正在启动"
+    };
     match busy.reason {
         // 上限只会是 1，沿用单局时的说法，界面与日志里看到的报错不变。
-        BusyReason::Limit => format!(
-            "{} {}，同一时间只能运行一个游戏",
-            busy.version_id,
-            if busy.running {
-                "正在运行"
-            } else {
-                "正在启动"
-            }
+        BusyReason::Limit => format!("{} {state}，同一时间只能运行一个游戏", busy.version_id),
+        BusyReason::Loading => format!("{} 正在启动，完成后才能启动其他实例", busy.version_id),
+        BusyReason::WorkingDir => format!(
+            "{} {state}，与此实例共用工作目录。请为其中一个实例开启隔离后再同时运行",
+            busy.version_id
         ),
-        BusyReason::Loading => format!("{} 正在启动，请在启动完成后重试", busy.version_id),
     }
 }
 
@@ -404,10 +420,14 @@ pub struct RunningSnapshot {
     pub account: RecordAccount,
     pub marker: LogMarker,
     pub game_log_file: PathBuf,
+    /// 这一局的工作目录：接回的一局按它进会话表的工作目录互斥。
+    pub working_dir: PathBuf,
+    /// 这一局生效的最大堆，MB：之后的启动按在跑各局之和给内存合计提醒。
+    pub max_memory_mb: u32,
 }
 
 /// 运行中与加载中的各局。从开始启动起就登记：加载阶段同样要占住名额，否则两次启动会同时走加载。
-/// 锁里只做字段赋值与克隆。
+/// 锁里只做比较、字段赋值与克隆。
 pub struct GameSessions {
     table: Mutex<Table>,
     limit: Option<usize>,
@@ -426,6 +446,11 @@ struct Entry {
     key: String,
     version_id: String,
     game_dir: PathBuf,
+    /// 这一局的工作目录：加载中由 [`SessionReservation::bind_working_dir`] 登记，接回的取自记录。还没登记时为
+    /// `None`，不参与工作目录互斥。
+    working_dir: Option<PathBuf>,
+    /// 这一局在用的 natives 目录（继承链根的）；没登记或接回时读不出继承链为 `None`。
+    natives_dir: Option<PathBuf>,
     /// 这一局的接回记录写在哪；加载中还没定时为 `None`。
     record: Option<RecordSlot>,
     /// 进程起来后才有；`None` 表示还在加载。
@@ -442,24 +467,9 @@ impl Table {
         self.entries.iter().any(|entry| entry.key == key)
     }
 
-    fn push(
-        &mut self,
-        key: &str,
-        version_id: String,
-        game_dir: &Path,
-        record: Option<RecordSlot>,
-        run: Option<Running>,
-    ) -> u64 {
+    fn issue_ticket(&mut self) -> u64 {
         let ticket = self.next_ticket;
         self.next_ticket += 1;
-        self.entries.push(Entry {
-            ticket,
-            key: key.to_owned(),
-            version_id,
-            game_dir: game_dir.to_path_buf(),
-            record,
-            run,
-        });
         ticket
     }
 
@@ -530,7 +540,17 @@ impl GameSessions {
             }
             .into());
         }
-        let ticket = table.push(key, version_id.to_owned(), game_dir, None, None);
+        let ticket = table.issue_ticket();
+        table.entries.push(Entry {
+            ticket,
+            key: key.to_owned(),
+            version_id: version_id.to_owned(),
+            game_dir: game_dir.to_path_buf(),
+            working_dir: None,
+            natives_dir: None,
+            record: None,
+            run: None,
+        });
         Ok(SessionReservation {
             sessions: self,
             ticket,
@@ -538,7 +558,8 @@ impl GameSessions {
         })
     }
 
-    /// 开机接回的一局直接记为运行中，不看上限与加载中的局：游戏已经在跑，拒收也停不下它。
+    /// 开机接回的一局直接记为运行中，不看上限、加载中的局与工作目录：游戏已经在跑，拒收也停不下它。它的工作目录
+    /// （取自快照）与 `natives_dir`（继承链根的，读不出继承链时为 `None`）照样登记，之后的启动按它们判。
     pub fn adopt(
         &self,
         key: &str,
@@ -546,19 +567,23 @@ impl GameSessions {
         record: RecordSlot,
         kill: KillSwitch,
         snapshot: RunningSnapshot,
+        natives_dir: Option<PathBuf>,
     ) -> std::result::Result<SessionTicket, DuplicateSession> {
         let mut table = self.table();
         if table.has_key(key) {
             return Err(DuplicateSession(key.to_owned()));
         }
-        let version_id = snapshot.version_id.clone();
-        let ticket = table.push(
-            key,
-            version_id,
-            game_dir,
-            Some(record),
-            Some(Running { kill, snapshot }),
-        );
+        let ticket = table.issue_ticket();
+        table.entries.push(Entry {
+            ticket,
+            key: key.to_owned(),
+            version_id: snapshot.version_id.clone(),
+            game_dir: game_dir.to_path_buf(),
+            working_dir: Some(snapshot.working_dir.clone()),
+            natives_dir,
+            record: Some(record),
+            run: Some(Running { kill, snapshot }),
+        });
         Ok(SessionTicket(ticket))
     }
 
@@ -599,6 +624,25 @@ impl GameSessions {
             .collect()
     }
 
+    /// 此刻已跑起来的各局（加载中的不算，`except_key` 那一局不算），按登记先后，交给
+    /// [`crate::LaunchRequest::others`]。
+    pub fn others(&self, except_key: &str) -> OtherSessions {
+        let running = self
+            .table()
+            .entries
+            .iter()
+            .filter(|entry| entry.key != except_key)
+            .filter_map(|entry| {
+                entry.run.as_ref().map(|run| OtherSession {
+                    version_id: entry.version_id.clone(),
+                    max_heap_mb: run.snapshot.max_memory_mb,
+                    natives_dir: entry.natives_dir.clone(),
+                })
+            })
+            .collect();
+        OtherSessions { running }
+    }
+
     /// 按 key 取运行中那一局的结束句柄；没有这一局或还在加载时为 None。
     pub fn kill_switch(&self, key: &str) -> Option<KillSwitch> {
         self.table()
@@ -633,6 +677,37 @@ impl SessionReservation<'_> {
             entry.record = Some(slot);
         }
         slot
+    }
+
+    /// 登记这一局解析出的工作目录：与表里别的局（加载中、在跑、接回的）登记过的逐个按
+    /// [`crate::folders::same_path`] 比对，撞上时报 `WorkingDir`（挡路的是按登记先后的第一局），这一条不登记。
+    /// 被拒后丢弃预留即放开，同一 key 能再预留。
+    pub fn bind_working_dir(&self, dir: PathBuf) -> std::result::Result<(), SessionBusy> {
+        let mut table = self.sessions.table();
+        if let Some(holder) = table.entries.iter().find(|entry| {
+            entry.ticket != self.ticket
+                && entry
+                    .working_dir
+                    .as_deref()
+                    .is_some_and(|other| crate::folders::same_path(other, &dir))
+        }) {
+            return Err(SessionBusy {
+                reason: BusyReason::WorkingDir,
+                version_id: holder.version_id.clone(),
+                running: holder.run.is_some(),
+            });
+        }
+        if let Some(entry) = table.entry_mut(self.ticket) {
+            entry.working_dir = Some(dir);
+        }
+        Ok(())
+    }
+
+    /// 登记这一局要用的 natives 目录（继承链根的）：之后的启动按它判 natives 是否被占。
+    pub fn set_natives_dir(&self, dir: PathBuf) {
+        if let Some(entry) = self.sessions.table().entry_mut(self.ticket) {
+            entry.natives_dir = Some(dir);
+        }
     }
 
     /// 进程已经起来：转为运行中，此后凭凭据释放。
@@ -873,7 +948,7 @@ mod tests {
         let loading = sessions.reserve_loading("t1", "a", dir_a).unwrap();
         let refused = sessions.reserve_loading("t2", "b", dir_b).err().unwrap();
         assert_eq!(refused, busy(BusyReason::Loading, "a", false));
-        assert_eq!(refused.to_string(), "a 正在启动，请在启动完成后重试");
+        assert_eq!(refused.to_string(), "a 正在启动，完成后才能启动其他实例");
 
         let started = running_game().await;
         let _ticket = loading.occupy(started.run.kill_switch(), started.run.snapshot());
@@ -989,6 +1064,7 @@ mod tests {
                 RecordSlot::Legacy,
                 a.run.kill_switch(),
                 a.run.snapshot(),
+                None,
             )
             .unwrap();
         sessions
@@ -998,6 +1074,7 @@ mod tests {
                 RecordSlot::Dir,
                 b.run.kill_switch(),
                 b.run.snapshot(),
+                None,
             )
             .unwrap();
         assert_eq!(
@@ -1007,6 +1084,7 @@ mod tests {
                 RecordSlot::Dir,
                 a.run.kill_switch(),
                 a.run.snapshot(),
+                None,
             ),
             Err(DuplicateSession("reattach-a".to_owned()))
         );
@@ -1054,11 +1132,163 @@ mod tests {
                 RecordSlot::Legacy,
                 a.run.kill_switch(),
                 a.run.snapshot(),
+                None,
             )
             .unwrap();
         let _loading = sessions.reserve_loading("t1", "b", dir).unwrap();
         assert!(sessions.kill_switch("t1").is_none());
         assert_eq!(sessions.running().len(), 1);
+        end(&sessions, "reattach-a", a).await;
+    }
+
+    fn working_dir_busy(version_id: &str, running: bool) -> SessionBusy {
+        SessionBusy {
+            reason: BusyReason::WorkingDir,
+            version_id: version_id.to_owned(),
+            running,
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_working_dir_already_bound_or_adopted_is_refused_and_leaves_the_table_as_it_was() {
+        let game_dir = Path::new(r"C:\games\.minecraft");
+        let sessions = GameSessions::new(None);
+        let first = sessions.reserve_loading("t-a", "a", game_dir).unwrap();
+        first
+            .bind_working_dir(PathBuf::from(r"C:\games\.minecraft"))
+            .unwrap();
+        let a = running_game().await;
+        let _ticket_a = first.occupy(a.run.kill_switch(), a.run.snapshot());
+        // 接回的一局按快照里的工作目录登记。
+        let b = running_game().await;
+        let b_dir = b.run.working_dir().to_path_buf();
+        sessions
+            .adopt(
+                "reattach-b",
+                game_dir,
+                RecordSlot::Dir,
+                b.run.kill_switch(),
+                b.run.snapshot(),
+                None,
+            )
+            .unwrap();
+        let before = sessions.occupants();
+
+        let third = sessions.reserve_loading("t-c", "c", game_dir).unwrap();
+        // 大小写与末尾分隔符不同仍是同一个目录。
+        let refused = third
+            .bind_working_dir(PathBuf::from(r"c:/GAMES/.minecraft/"))
+            .unwrap_err();
+        assert_eq!(refused, working_dir_busy("a", true));
+        assert_eq!(
+            refused.to_string(),
+            "a 正在运行，与此实例共用工作目录。请为其中一个实例开启隔离后再同时运行"
+        );
+        assert_eq!(
+            serde_json::to_value(BusyReason::WorkingDir).unwrap(),
+            "working_dir"
+        );
+        assert_eq!(
+            third.bind_working_dir(b_dir.clone()),
+            Err(working_dir_busy("1.21", true))
+        );
+        drop(third);
+        assert_eq!(sessions.occupants(), before);
+
+        // 被拒之后同一个 key 照样能再预留，换一个目录就放行；登记下的目录随后同样挡别人。
+        let third = sessions.reserve_loading("t-c", "c", game_dir).unwrap();
+        third
+            .bind_working_dir(PathBuf::from(r"C:\games\.minecraft\versions\c"))
+            .unwrap();
+        let c = running_game().await;
+        let _ticket_c = third.occupy(c.run.kill_switch(), c.run.snapshot());
+        let fourth = sessions.reserve_loading("t-d", "d", game_dir).unwrap();
+        assert_eq!(
+            fourth.bind_working_dir(PathBuf::from(r"C:\games\.minecraft\versions\C")),
+            Err(working_dir_busy("c", true))
+        );
+        drop(fourth);
+
+        end(&sessions, "t-c", c).await;
+        end(&sessions, "reattach-b", b).await;
+        end(&sessions, "t-a", a).await;
+    }
+
+    #[test]
+    fn the_working_dir_message_names_a_game_still_loading() {
+        assert_eq!(
+            working_dir_busy("a", false).to_string(),
+            "a 正在启动，与此实例共用工作目录。请为其中一个实例开启隔离后再同时运行"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn others_lists_the_running_games_in_order_without_the_loading_or_excepted_one() {
+        let game_dir = Path::new(r"C:\games\.minecraft");
+        let vanilla = PathBuf::from(r"C:\games\.minecraft\versions\1.21\1.21-natives");
+        let older = PathBuf::from(r"C:\games\.minecraft\versions\1.20.1\1.20.1-natives");
+        let sessions = GameSessions::new(None);
+        let a = running_game().await;
+        sessions
+            .adopt(
+                "reattach-a",
+                game_dir,
+                RecordSlot::Legacy,
+                a.run.kill_switch(),
+                a.run.snapshot(),
+                Some(vanilla.clone()),
+            )
+            .unwrap();
+        let second = sessions.reserve_loading("t-b", "b", game_dir).unwrap();
+        second.set_natives_dir(older.clone());
+        let b = running_game().await;
+        let _ticket_b = second.occupy(b.run.kill_switch(), b.run.snapshot());
+        let third = sessions.reserve_loading("t-c", "c", game_dir).unwrap();
+        third.set_natives_dir(vanilla.clone());
+
+        let others = sessions.others("t-c");
+        assert_eq!(
+            others,
+            OtherSessions {
+                running: vec![
+                    OtherSession {
+                        version_id: "1.21".to_owned(),
+                        max_heap_mb: 4096,
+                        natives_dir: Some(vanilla.clone()),
+                    },
+                    OtherSession {
+                        version_id: "b".to_owned(),
+                        max_heap_mb: 4096,
+                        natives_dir: Some(older.clone()),
+                    },
+                ],
+            }
+        );
+        assert_eq!(others.heap_mb(), 8192);
+        assert_eq!(
+            others.natives_holder(Path::new(
+                r"c:/games/.MINECRAFT/versions/1.21/1.21-natives/"
+            )),
+            Some("1.21")
+        );
+        assert_eq!(others.natives_holder(&older), Some("b"));
+        assert_eq!(
+            others.natives_holder(Path::new(r"C:\games\.minecraft\versions\26.1\26.1-natives")),
+            None
+        );
+        assert_eq!(
+            sessions
+                .others("t-b")
+                .running
+                .iter()
+                .map(|other| other.version_id.as_str())
+                .collect::<Vec<_>>(),
+            ["1.21"]
+        );
+        assert_eq!(OtherSessions::default().heap_mb(), 0);
+
+        drop(third);
+        end(&sessions, "t-b", b).await;
         end(&sessions, "reattach-a", a).await;
     }
 
