@@ -11,3 +11,11 @@
   contain: strict;
   pointer-events: none;
 }
+
+/* 系统对比度主题不改画布里的颜色，花瓣会按原配色压在系统底色上，所以整层不显示。
+ * 画布量到的尺寸随之为 0，引擎按「没有面积」停掉帧循环，不需要另外通知它。 */
+@media (forced-colors: active) {
+  .canvas {
+    display: none;
+  }
+}
