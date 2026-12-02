@@ -61,9 +61,9 @@ function textBlocks(blocks: readonly Block[]): Block[] {
   });
 }
 
-/** 说明块：按受限 Markdown 解析，图片换成替代文字。插件内容不能让界面去取远程图片。 */
+/** 说明块：按受限 Markdown 解析，只允许 https 链接，图片换成替代文字。插件内容不能让界面去取远程图片。 */
 export function noteBlocks(markdown: string): Block[] {
-  return textBlocks(parseMarkdown(markdown));
+  return textBlocks(parseMarkdown(markdown, { httpsOnly: true }));
 }
 
 export type PluginCallFailure = "timeout" | "memory" | "exception" | "crashed" | "cancelled";

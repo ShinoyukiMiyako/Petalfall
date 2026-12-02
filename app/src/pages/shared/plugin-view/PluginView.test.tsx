@@ -259,4 +259,12 @@ describe("说明块", () => {
     expect(resolved).toEqual([]);
     expect(text()).toBe("地图：新版本地图");
   });
+
+  it("http 链接只画成纯文本，不生成可点击链接也不触发外链打开", () => {
+    mount({ type: "note", markdown: "见[明文链接](http://127.0.0.1/admin)与 http://example.net/login" });
+    expect(document.querySelectorAll("a")).toHaveLength(0);
+    expect(text()).toContain("明文链接");
+    expect(text()).toContain("http://example.net/login");
+    expect(opened).toEqual([]);
+  });
 });

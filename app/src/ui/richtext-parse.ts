@@ -24,10 +24,16 @@ export type Block =
   | { t: "list"; ordered: boolean; items: Block[][] }
   | { t: "code"; v: string };
 
-/** 只放行 http(s)：javascript:、相对路径、file: 一律不当链接。 */
-export function safeUrl(raw: string): string | null {
+export interface MarkdownOptions {
+  /** 只放行 https:// 链接（插件说明块等只允许加密外链的场景）；默认为 false，同时放行 http:// 与 https://。 */
+  httpsOnly?: boolean;
+}
+
+/** 只放行 http(s)（httpsOnly 为 true 时只放行 https）：javascript:、相对路径、file: 一律不当链接。 */
+export function safeUrl(raw: string, options?: MarkdownOptions): string | null {
   const url = raw.trim();
-  return /^https?:\/\/\S+$/i.test(url) ? url : null;
+  const pattern = options?.httpsOnly === true ? /^https:\/\/\S+$/i : /^https?:\/\/\S+$/i;
+  return pattern.test(url) ? url : null;
 }
 
 function pushText(out: Inline[], v: string): void {
@@ -90,7 +96,7 @@ const LINK = new RegExp(String.raw`^\[((?:[^[\]]|\[[^\]]*\])*)\]\(` + DESTINATIO
 const AUTOLINK = /^https?:\/\/[^\s<>()　-〿＀-￯]*[^\s<>().,;:!?'"　-〿＀-￯]/i;
 
 /** 行内解析：转义、反引号代码、图片、链接、粗体、斜体、裸链接；换行转成 br。 */
-export function parseInline(s: string): Inline[] {
+export function parseInline(s: string, options?: MarkdownOptions): Inline[] {
   const out: Inline[] = [];
   let i = 0;
   while (i < s.length) {
@@ -112,7 +118,7 @@ export function parseInline(s: string): Inline[] {
     if (ch === "!") {
       const m = IMAGE.exec(rest);
       if (m !== null) {
-        const src = safeUrl(m[2]);
+        const src = safeUrl(m[2], options);
         if (src !== null) out.push({ t: "image", src, alt: m[1] });
         else pushText(out, m[1]);
         i += m[0].length;
@@ -122,8 +128,8 @@ export function parseInline(s: string): Inline[] {
     if (ch === "[") {
       const m = LINK.exec(rest);
       if (m !== null) {
-        const href = safeUrl(m[2]);
-        const children = parseInline(m[1]);
+        const href = safeUrl(m[2], options);
+        const children = parseInline(m[1], options);
         if (href !== null) out.push({ t: "link", href, c: children });
         else pushAll(out, children);
         i += m[0].length;
@@ -133,7 +139,7 @@ export function parseInline(s: string): Inline[] {
     if ((ch === "*" || ch === "_") && s[i + 1] === ch) {
       const end = s.indexOf(ch + ch, i + 2);
       if (end > i + 2) {
-        out.push({ t: "strong", c: parseInline(s.slice(i + 2, end)) });
+        out.push({ t: "strong", c: parseInline(s.slice(i + 2, end), options) });
         i = end + 2;
         continue;
       }
@@ -143,7 +149,7 @@ export function parseInline(s: string): Inline[] {
       // 下划线夹在单词中间（snake_case）与后接空格的星号（列表、算式）不算强调
       const inWord = ch === "_" && i > 0 && /\w/.test(s[i - 1]);
       if (end > i + 1 && !inWord && s[i + 1] !== " ") {
-        out.push({ t: "em", c: parseInline(s.slice(i + 1, end)) });
+        out.push({ t: "em", c: parseInline(s.slice(i + 1, end), options) });
         i = end + 1;
         continue;
       }
@@ -154,10 +160,12 @@ export function parseInline(s: string): Inline[] {
       continue;
     }
     // 裸链接只认前面不是英文字母、数字或下划线的位置：中文正文里地址常紧贴汉字或全角括号，不一定隔着空格
-    if (ch === "h" && (i === 0 || !/[A-Za-z0-9_]/.test(s[i - 1]))) {
+    if ((ch === "h" || ch === "H") && (i === 0 || !/[A-Za-z0-9_]/.test(s[i - 1]))) {
       const m = AUTOLINK.exec(rest);
       if (m !== null) {
-        out.push({ t: "link", href: m[0], c: [{ t: "text", v: m[0] }] });
+        const href = safeUrl(m[0], options);
+        if (href !== null) out.push({ t: "link", href, c: [{ t: "text", v: href }] });
+        else pushText(out, m[0]);
         i += m[0].length;
         continue;
       }
@@ -176,18 +184,18 @@ const RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const SETEXT = /^ {0,3}(?:=+|-+)\s*$/;
 const QUOTE = /^ {0,3}>\s?/;
 
-function inlineOf(text: string): Inline[] {
-  return trimInline(parseInline(decodeEntities(stripInlineHtml(text))));
+function inlineOf(text: string, options?: MarkdownOptions): Inline[] {
+  return trimInline(parseInline(decodeEntities(stripInlineHtml(text)), options));
 }
 
 /** Markdown 正文到受限节点树。引用块按普通段落、分隔线与表格外的装饰一律不画。 */
-export function parseMarkdown(markdown: string): Block[] {
+export function parseMarkdown(markdown: string, options?: MarkdownOptions): Block[] {
   const lines = markdown.replace(/\r\n?/g, "\n").replace(HTML_COMMENT, "").split("\n");
   const blocks: Block[] = [];
   let paragraph: string[] = [];
 
   const flush = () => {
-    const c = inlineOf(paragraph.join("\n"));
+    const c = inlineOf(paragraph.join("\n"), options);
     paragraph = [];
     if (c.length > 0) blocks.push({ t: "p", c });
   };
@@ -208,7 +216,7 @@ export function parseMarkdown(markdown: string): Block[] {
     if (line.trim() === "" || RULE.test(line)) {
       // 段落后紧跟的 --- 是 setext 二级标题，不是分隔线
       if (RULE.test(line) && SETEXT.test(line) && paragraph.length > 0) {
-        const c = inlineOf(paragraph.join("\n"));
+        const c = inlineOf(paragraph.join("\n"), options);
         paragraph = [];
         if (c.length > 0) blocks.push({ t: "heading", c });
       } else flush();
@@ -218,13 +226,13 @@ export function parseMarkdown(markdown: string): Block[] {
     const heading = HEADING.exec(line);
     if (heading !== null) {
       flush();
-      const c = inlineOf(heading[1]);
+      const c = inlineOf(heading[1], options);
       if (c.length > 0) blocks.push({ t: "heading", c });
       i++;
       continue;
     }
     if (SETEXT.test(line) && paragraph.length > 0) {
-      const c = inlineOf(paragraph.join("\n"));
+      const c = inlineOf(paragraph.join("\n"), options);
       paragraph = [];
       if (c.length > 0) blocks.push({ t: "heading", c });
       i++;
@@ -238,14 +246,14 @@ export function parseMarkdown(markdown: string): Block[] {
       while (i < lines.length) {
         const m = pattern.exec(lines[i]);
         if (m !== null) {
-          items.push(inlineOf(m[1]));
+          items.push(inlineOf(m[1], options));
           i++;
           continue;
         }
         // 缩进的续行并进上一项；空行、别的块结束列表
         const cont = lines[i];
         if (cont.trim() !== "" && /^\s+\S/.test(cont) && BULLET.exec(cont) === null && ORDERED.exec(cont) === null) {
-          items[items.length - 1].push({ t: "br" }, ...inlineOf(cont));
+          items[items.length - 1].push({ t: "br" }, ...inlineOf(cont, options));
           i++;
           continue;
         }

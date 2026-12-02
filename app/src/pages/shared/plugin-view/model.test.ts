@@ -42,6 +42,21 @@ describe("noteBlocks", () => {
       { t: "p", c: [{ t: "text", v: "活动规则见" }, { t: "link", href: "https://www.example.net/rules", c: [{ t: "text", v: "服务器网站" }] }, { t: "text", v: "。" }] },
     ]);
   });
+
+  it("说明块只允许 https 链接，拒绝 http 的 Markdown 链接与裸链接", () => {
+    const blocks = noteBlocks("见[公告](http://127.0.0.1/)、**http://example.net/**、*https://example.net/?*http://127.0.0.1/ 与 http://example.net/?u=https://evil.example/");
+    const hrefs: string[] = [];
+    const collect = (nodes: readonly Inline[]) => {
+      for (const n of nodes) {
+        if (n.t === "link") {
+          hrefs.push(n.href);
+          collect(n.c);
+        } else if (n.t === "strong" || n.t === "em") collect(n.c);
+      }
+    };
+    for (const b of blocks) if (b.t === "p" || b.t === "heading") collect(b.c);
+    expect(hrefs).toEqual(["https://example.net/"]);
+  });
 });
 
 describe("panelFailureOf", () => {
