@@ -438,6 +438,39 @@ describe("披风区：外置登录账户", () => {
     expect(skinDialogOpen()).toBe(true);
   });
 
+  it("上传途中做好了一张新草稿：上传成功只清掉传上去的那张，新草稿留着、可以接着上传", async () => {
+    ipc.overrides.set("skin_upload_options", (): SkinUploadOptionsDto => ({ skin: true, cape: true }));
+    const next: CapeDraftDto = { key: "89abcdef0123456789abcdef0123456789abcdef" };
+    await mount();
+    await openFromSpotlight();
+    vi.mocked(pickFile).mockResolvedValueOnce(PATH);
+    await click(buttonIn(capeArea(), "选择图片"));
+
+    // 第二张还在做草稿时点了上传：传的是第一张
+    const preparing = deferred<CapeDraftDto>();
+    capes.prepareCapeFile.mockImplementationOnce(() => preparing.promise);
+    vi.mocked(pickFile).mockResolvedValueOnce("C:\\Capes\\next.png");
+    await click(buttonIn(capeArea(), "选择图片"));
+    const reply = deferred<CapeChangeDto>();
+    capes.uploadCape.mockImplementationOnce(() => reply.promise);
+    await click(buttonIn(capeArea(), "上传披风"));
+    expect(capes.uploadCape.mock.calls).toEqual([[kumo.uuid, DRAFT.key]]);
+
+    preparing.resolve(next);
+    await flush();
+    expect(fetched).toContain(`http://petalfall-tex.localhost/draft/${next.key}.png`);
+    reply.resolve(DONE);
+    await flush();
+    expect(toasts()).toEqual([["success", "披风已更换", "游戏中需重新进入世界或服务器后才能显示新披风。"]]);
+    expect(capeArea().querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("新披风");
+
+    await click(buttonIn(capeArea(), "上传披风"));
+    expect(capes.uploadCape.mock.calls).toEqual([
+      [kumo.uuid, DRAFT.key],
+      [kumo.uuid, next.key],
+    ]);
+  });
+
   it("图片不能用：原因写在选择按钮旁，不弹通知，仍不能上传", async () => {
     ipc.overrides.set("skin_upload_options", (): SkinUploadOptionsDto => ({ skin: true, cape: true }));
     capes.prepareCapeFile.mockImplementation(async () => {

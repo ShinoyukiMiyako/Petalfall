@@ -252,7 +252,11 @@ export function useCapeSection({ account, upload, online, cooldown, onAccountPro
           onAccountProblem(result.kind);
           return;
         }
-        if (request.kind === "upload") setDraft(null);
+        if (request.kind === "upload") {
+          // 只清传上去的那张：上传途中可能又选了一张新图，那张还没传，不能跟着清掉
+          const uploaded = request.draftKey;
+          setDraft((current) => (current?.key === uploaded ? null : current));
+        }
         setSettling(tileKeyOf(request));
         announce(actions, account, request, result.change);
       } finally {
