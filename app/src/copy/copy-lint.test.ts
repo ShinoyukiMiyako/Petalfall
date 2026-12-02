@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { APP_NAME } from "../lib/app-info";
 import { REPEATS_ON_RETRY_CODES } from "../state/tasks";
 import { MOVE_INTERRUPTED_CODE, TASK_INTERRUPTED_CODE, taskFailureReason } from "./flows";
+import { AUTO_FOLLOW_COPY, PACK_GATE_COPY, PACK_LINK_COPY } from "./pack-follow";
 
 /** 插值位的占位符。 */
 const HOLE = "◇";
@@ -424,7 +425,7 @@ describe("全站文案表", () => {
   const files = Object.keys(COPY_SOURCES).sort();
 
   it("收齐了公共文案与各页、各流程的文案表", () => {
-    for (const file of ["./flows.ts", "./shell.ts", "./settings.ts", "../pages/instance/copy.ts", "../pages/home/copy.ts", "../pages/discover/copy.ts", "../pages/settings/copy.ts", "../flows/create-instance/copy.ts"])
+    for (const file of ["./flows.ts", "./shell.ts", "./settings.ts", "./pack-follow.ts", "../pages/instance/copy.ts", "../pages/home/copy.ts", "../pages/discover/copy.ts", "../pages/settings/copy.ts", "../flows/create-instance/copy.ts"])
       expect(files).toContain(file);
     expect(files.filter((f) => /\.test\.tsx?$|\.gallery\.tsx$|\/ipc\/mock\//.test(f))).toEqual([]);
     expect(files).toContain("../shell/shell.tsx");
@@ -460,6 +461,47 @@ describe("整合包就地更新的文案不暗示审核过", () => {
       stringLiterals(COPY_SOURCES[file]).flatMap(({ line, text }) => PROMISES.filter((word) => text.includes(word)).map((word) => `${file}:${line}：「${word}」：${text}`)),
     );
     expect(issues).toEqual([]);
+  });
+
+  /** 递归收集文案对象里的字符串值，以及函数体内的全部字符串字面量（覆盖所有分支）。 */
+  function collectCopyStrings(value: unknown, path: string): { path: string; text: string }[] {
+    if (typeof value === "string") return [{ path, text: value }];
+    if (typeof value === "function") return stringLiterals(value.toString()).map(({ text }) => ({ path, text }));
+    if (typeof value === "object" && value !== null) {
+      return Object.entries(value).flatMap(([key, entry]) => collectCopyStrings(entry, `${path}.${key}`));
+    }
+    return [];
+  }
+
+  function findAuditPromises(entries: readonly { path: string; text: string }[]): string[] {
+    return entries.flatMap(({ path, text }) => PROMISES.filter((word) => text.includes(word)).map((word) => `${path}：「${word}」：${text}`));
+  }
+
+  // 下架安全提示与吊销拦截卡涉及账户安全与安全列表，不在此列；自动跟随确认页、链接订阅与启动前确认卡严禁暗示审核过。
+  it("自动跟随、链接订阅与启动前确认卡文案不含「已过审」「已验证」「安全」「审核通过」", () => {
+    const confirmEntries = Object.entries(PACK_GATE_COPY).filter(([key]) => key.startsWith("confirm"));
+    expect(confirmEntries.length).toBeGreaterThan(0);
+    const entries = [
+      ...collectCopyStrings(AUTO_FOLLOW_COPY, "AUTO_FOLLOW_COPY"),
+      ...collectCopyStrings(PACK_LINK_COPY, "PACK_LINK_COPY"),
+      ...confirmEntries.flatMap(([key, value]) => collectCopyStrings(value, `PACK_GATE_COPY.${key}`)),
+    ];
+    expect(entries.length).toBeGreaterThan(0);
+    expect(findAuditPromises(entries)).toEqual([]);
+  });
+
+  it("文案对象禁词守卫能检出嵌套字符串与函数分支里的禁用说法", () => {
+    const sample = {
+      plain: "此整合包已过审",
+      nested: { note: "已验证无异常" },
+      fn: (ok: boolean) => (ok ? "安全可用" : "审核通过"),
+    };
+    expect(findAuditPromises(collectCopyStrings(sample, "SAMPLE"))).toEqual([
+      "SAMPLE.plain：「已过审」：此整合包已过审",
+      "SAMPLE.nested.note：「已验证」：已验证无异常",
+      "SAMPLE.fn：「安全」：安全可用",
+      "SAMPLE.fn：「审核通过」：审核通过",
+    ]);
   });
 });
 
