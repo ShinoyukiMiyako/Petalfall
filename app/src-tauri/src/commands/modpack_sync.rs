@@ -30,10 +30,15 @@ use serde_json::json;
 use tauri::{AppHandle, State};
 
 use crate::commands::instances::{InstanceActivity, InstanceLocks};
+use crate::commands::pack_gate::{
+    active_revocations_and_switches, ensure_apply_allowed, ensure_source_allowed,
+    ensure_target_not_revoked, instance_platform_binding,
+};
 use crate::commands::tasks::ensure_game_dir;
 use crate::commands::CommandError;
 use crate::events::CoreEventForwarder;
 use crate::facade::Facade;
+use crate::revocation::RevocationState;
 use crate::tasks::{TaskHandle, TaskRegistry, CANCEL_GRACE};
 
 // ---------------------------------------------------------------- DTO
@@ -697,15 +702,31 @@ pub async fn modpack_sync_status(
 }
 
 /// 版本下拉的数据：平台上状态为 listed、有主文件的版本，发布时刻新到旧。当前版本不在里面时没有一条 `current` 为真。
-/// 不看跟随级别，不占实例。平台请求失败照常报错，网络层失败带 `detail.network`。
+/// 不看跟随级别，不占实例。远程开关停用本平台时报 `pack_updates_suspended`。
+/// 平台请求失败照常报错，网络层失败带 `detail.network`。
 #[tauri::command]
 pub async fn list_modpack_versions(
+    app: AppHandle,
     id: String,
     facade: State<'_, Facade>,
+    revocations: State<'_, RevocationState>,
+) -> Result<Vec<ModpackVersionDto>, CommandError> {
+    list_modpack_versions_with(&facade, &revocations, &app.package_info().version, &id).await
+}
+
+async fn list_modpack_versions_with(
+    facade: &Facade,
+    revocations: &RevocationState,
+    launcher_version: &semver::Version,
+    id: &str,
 ) -> Result<Vec<ModpackVersionDto>, CommandError> {
     let petalfall = facade.snapshot().await;
+    let binding = instance_platform_binding(&petalfall, id).await;
+    let (_list, switches) =
+        active_revocations_and_switches(facade, revocations, launcher_version).await;
+    ensure_source_allowed(&switches, binding.as_ref().map(|(platform, _)| *platform))?;
     Ok(petalfall
-        .list_modpack_versions(&id)
+        .list_modpack_versions(id)
         .await?
         .into_iter()
         .map(Into::into)
@@ -744,12 +765,15 @@ pub async fn plan_modpack_update(
     version_id: String,
     choices: Option<PlanChoices>,
     facade: State<'_, Facade>,
+    revocations: State<'_, RevocationState>,
     tasks: State<'_, TaskRegistry>,
     locks: State<'_, InstanceLocks>,
 ) -> Result<ModpackPlanDto, CommandError> {
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
-    let outcome = plan_modpack_update_with(
+    let outcome = plan_modpack_update_with_revocations(
         &facade,
+        &revocations,
+        &app.package_info().version,
         &tasks,
         &locks,
         &task_id,
@@ -764,8 +788,39 @@ pub async fn plan_modpack_update(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 async fn plan_modpack_update_with(
     facade: &Facade,
+    tasks: &TaskRegistry,
+    locks: &InstanceLocks,
+    task_id: &str,
+    id: &str,
+    version_id: &str,
+    choices: Option<PlanChoices>,
+    events: &EventSink,
+) -> Result<ModpackPlanDto, CommandError> {
+    let revocations = RevocationState::for_test(String::new(), vec![]);
+    let version = semver::Version::new(1, 0, 0);
+    plan_modpack_update_with_revocations(
+        facade,
+        &revocations,
+        &version,
+        tasks,
+        locks,
+        task_id,
+        id,
+        version_id,
+        choices,
+        events,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn plan_modpack_update_with_revocations(
+    facade: &Facade,
+    revocations: &RevocationState,
+    launcher_version: &semver::Version,
     tasks: &TaskRegistry,
     locks: &InstanceLocks,
     task_id: &str,
@@ -778,6 +833,19 @@ async fn plan_modpack_update_with(
     let choices = choices.unwrap_or_default();
     let snapshot = facade.snapshot().await;
     snapshot.instance_dir(id)?;
+    let binding = instance_platform_binding(&snapshot, id).await;
+    let (revocation_list, switches) =
+        active_revocations_and_switches(facade, revocations, launcher_version).await;
+    ensure_apply_allowed(&switches, binding.as_ref().map(|(platform, _)| *platform))?;
+    if let Some((platform, project_id)) = binding.as_ref() {
+        ensure_target_not_revoked(
+            revocation_list.as_deref(),
+            id,
+            *platform,
+            project_id,
+            version_id,
+        )?;
+    }
     let _guard = locks
         .in_dir(snapshot.game_dir())
         .acquire(id, InstanceActivity::Modifying)?;
@@ -825,12 +893,15 @@ pub async fn update_modpack(
     confirmed: Vec<String>,
     choices: Option<PlanChoices>,
     facade: State<'_, Facade>,
+    revocations: State<'_, RevocationState>,
     tasks: State<'_, TaskRegistry>,
     locks: State<'_, InstanceLocks>,
 ) -> Result<ModpackSyncOutcomeDto, CommandError> {
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
-    let outcome = update_modpack_with(
+    let outcome = update_modpack_with_revocations(
         &facade,
+        &revocations,
+        &app.package_info().version,
         &tasks,
         &locks,
         &task_id,
@@ -850,8 +921,37 @@ pub async fn update_modpack(
     outcome
 }
 
+#[cfg(test)]
 async fn update_modpack_with(
     facade: &Facade,
+    tasks: &TaskRegistry,
+    locks: &InstanceLocks,
+    task_id: &str,
+    game_dir: &str,
+    args: UpdateArgs<'_>,
+    events: &EventSink,
+) -> Result<ModpackSyncOutcomeDto, CommandError> {
+    let revocations = RevocationState::for_test(String::new(), vec![]);
+    let version = semver::Version::new(1, 0, 0);
+    update_modpack_with_revocations(
+        facade,
+        &revocations,
+        &version,
+        tasks,
+        locks,
+        task_id,
+        game_dir,
+        args,
+        events,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn update_modpack_with_revocations(
+    facade: &Facade,
+    revocations: &RevocationState,
+    launcher_version: &semver::Version,
     tasks: &TaskRegistry,
     locks: &InstanceLocks,
     task_id: &str,
@@ -869,6 +969,19 @@ async fn update_modpack_with(
     let snapshot = facade.snapshot().await;
     ensure_game_dir(&snapshot, game_dir)?;
     let journal = journal_path(&snapshot, id)?;
+    let binding = instance_platform_binding(&snapshot, id).await;
+    let (revocation_list, switches) =
+        active_revocations_and_switches(facade, revocations, launcher_version).await;
+    ensure_apply_allowed(&switches, binding.as_ref().map(|(platform, _)| *platform))?;
+    if let Some((platform, project_id)) = binding.as_ref() {
+        ensure_target_not_revoked(
+            revocation_list.as_deref(),
+            id,
+            *platform,
+            project_id,
+            version_id,
+        )?;
+    }
     let task = tasks.register(task_id)?;
     let committed = Arc::new(AtomicBool::new(false));
     let petalfall = snapshot
@@ -921,12 +1034,14 @@ pub async fn rollback_modpack(
     backup_id: String,
     allow_unlisted: Option<bool>,
     facade: State<'_, Facade>,
+    revocations: State<'_, RevocationState>,
     tasks: State<'_, TaskRegistry>,
     locks: State<'_, InstanceLocks>,
 ) -> Result<ModpackSyncOutcomeDto, CommandError> {
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
-    let outcome = rollback_modpack_with(
+    let outcome = rollback_modpack_with_revocations(
         &facade,
+        &revocations,
         &tasks,
         &locks,
         &task_id,
@@ -944,8 +1059,34 @@ pub async fn rollback_modpack(
     outcome
 }
 
+#[cfg(test)]
 async fn rollback_modpack_with(
     facade: &Facade,
+    tasks: &TaskRegistry,
+    locks: &InstanceLocks,
+    task_id: &str,
+    game_dir: &str,
+    args: RollbackArgs<'_>,
+    events: &EventSink,
+) -> Result<ModpackSyncOutcomeDto, CommandError> {
+    let revocations = RevocationState::for_test(String::new(), vec![]);
+    rollback_modpack_with_revocations(
+        facade,
+        &revocations,
+        tasks,
+        locks,
+        task_id,
+        game_dir,
+        args,
+        events,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn rollback_modpack_with_revocations(
+    facade: &Facade,
+    revocations: &RevocationState,
     tasks: &TaskRegistry,
     locks: &InstanceLocks,
     task_id: &str,
@@ -959,6 +1100,25 @@ async fn rollback_modpack_with(
     let snapshot = facade.snapshot().await;
     ensure_game_dir(&snapshot, game_dir)?;
     let journal = journal_path(&snapshot, id)?;
+    // 远程开关不拦回滚；仅当要回到的目标版本或工程命中吊销列表时拒绝。
+    if let (Some(list), Ok(status)) = (
+        revocations.current(facade).await,
+        snapshot.modpack_sync_status(id).await,
+    ) {
+        if let (Some(binding), Some(target)) =
+            (status.binding.as_ref(), status.rollback_target.as_ref())
+        {
+            if target.pack_backup == backup_id {
+                ensure_target_not_revoked(
+                    Some(list.as_ref()),
+                    id,
+                    binding.platform,
+                    &binding.project_id,
+                    &target.version.version_id,
+                )?;
+            }
+        }
+    }
     let task = tasks.register(task_id)?;
     let committed = Arc::new(AtomicBool::new(false));
     let petalfall = snapshot
@@ -997,12 +1157,15 @@ pub async fn finish_modpack_update(
     id: String,
     mode: String,
     facade: State<'_, Facade>,
+    revocations: State<'_, RevocationState>,
     tasks: State<'_, TaskRegistry>,
     locks: State<'_, InstanceLocks>,
 ) -> Result<ModpackSyncOutcomeDto, CommandError> {
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
-    let outcome = finish_modpack_update_with(
+    let outcome = finish_modpack_update_with_revocations(
         &facade,
+        &revocations,
+        &app.package_info().version,
         &tasks,
         &locks,
         &task_id,
@@ -1018,8 +1181,39 @@ pub async fn finish_modpack_update(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 async fn finish_modpack_update_with(
     facade: &Facade,
+    tasks: &TaskRegistry,
+    locks: &InstanceLocks,
+    task_id: &str,
+    game_dir: &str,
+    id: &str,
+    mode: &str,
+    events: &EventSink,
+) -> Result<ModpackSyncOutcomeDto, CommandError> {
+    let revocations = RevocationState::for_test(String::new(), vec![]);
+    let version = semver::Version::new(1, 0, 0);
+    finish_modpack_update_with_revocations(
+        facade,
+        &revocations,
+        &version,
+        tasks,
+        locks,
+        task_id,
+        game_dir,
+        id,
+        mode,
+        events,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn finish_modpack_update_with_revocations(
+    facade: &Facade,
+    revocations: &RevocationState,
+    launcher_version: &semver::Version,
     tasks: &TaskRegistry,
     locks: &InstanceLocks,
     task_id: &str,
@@ -1032,6 +1226,31 @@ async fn finish_modpack_update_with(
     let petalfall = facade.snapshot().await;
     ensure_game_dir(&petalfall, game_dir)?;
     petalfall.instance_dir(id)?;
+    // 远程开关生效时，中断续做只允许「移回」（Revert），拒绝继续做完（Complete）；目标被吊销同样拒绝 Complete。
+    if mode == FinishMode::Complete {
+        let binding = instance_platform_binding(&petalfall, id).await;
+        let (revocation_list, switches) =
+            active_revocations_and_switches(facade, revocations, launcher_version).await;
+        ensure_apply_allowed(&switches, binding.as_ref().map(|(platform, _)| *platform))?;
+        if let (Some(list), Ok(status)) = (
+            revocation_list.as_deref(),
+            petalfall.modpack_sync_status(id).await,
+        ) {
+            if let (Some(binding), Some(pending)) =
+                (status.binding.as_ref(), status.pending.as_ref())
+            {
+                if matches!(pending.kind, Lenient::Known(JournalKind::Update)) {
+                    ensure_target_not_revoked(
+                        Some(list),
+                        id,
+                        binding.platform,
+                        &binding.project_id,
+                        &pending.to.version_id,
+                    )?;
+                }
+            }
+        }
+    }
     // 登记只为任务 id 不重复、cancel_task 认得它；取消令牌不挂到快照上，也不走 TaskHandle::run。
     let _task = tasks.register(task_id)?;
     petalfall.guard_game_dir(GuardMode::Use).await?;
@@ -2252,6 +2471,272 @@ mod tests {
             assert_eq!(outcome.version.version_id, "Ver12345");
             assert!(server.received_requests().await.unwrap().is_empty());
             assert_eq!(locks.activity("樱花"), None);
+        }
+
+        /// 远程开关与吊销拦截：
+        /// - `stop_apply` 拒绝计划、更新与续做 `complete`，放行回滚与续做 `revert`；
+        /// - `stop_source(Modrinth)` 拒绝版本列表、计划与更新；
+        /// - 目标版本命中吊销列表时拒绝更新与回滚。
+        #[tokio::test]
+        async fn kill_switches_and_revocations_gate_sync_commands() {
+            let server = MockServer::start().await;
+            let dir = tempfile::tempdir().unwrap();
+            let facade = facade_in(dir.path(), &server.uri());
+            let game_dir = current_game_dir(&facade).await;
+            let previous = modpack("Ver12345", "1.2.0");
+            let instance =
+                pack_instance(Path::new(&game_dir), "樱花", &modpack("Ver67890", "1.3.0"));
+            let ledger = |at: VersionRef| SyncState {
+                format: SYNC_STATE_FORMAT,
+                established: Lenient::Known(Established::Import),
+                established_at: 1_767_225_600_000,
+                pack: PackRecord {
+                    version: Some(at),
+                    loader: Some(fabric("0.16.10")),
+                    ..pack_record("0.16.10")
+                },
+                files: Vec::new(),
+                extra: Default::default(),
+            };
+            let older = version("Ver12345", "1.2.0", "2026-01-01T10:00:00Z");
+            store::save_state(
+                &instance,
+                &ledger(version("Ver67890", "1.3.0", "2026-01-02T10:00:00Z")),
+            )
+            .await
+            .unwrap();
+            store::save_backup_record(
+                &instance,
+                &BackupRecord {
+                    format: SYNC_BACKUP_FORMAT,
+                    backup_id: "1767229200000-pack".into(),
+                    update_id: "1767229200000".into(),
+                    class: Lenient::Known(BackupClass::Pack),
+                    origin: Lenient::Known(BackupOrigin::Update),
+                    created_at: 1_767_229_200_000,
+                    version: Some(older.clone()),
+                    replaced_by: Some("Ver67890".into()),
+                    files: Vec::new(),
+                    added: Vec::new(),
+                    ledger_before: Some(ledger(older)),
+                    modpack_before: Some(previous),
+                    instance_json_blob: None,
+                    filled_lines_before: Default::default(),
+                    extra: Default::default(),
+                },
+            )
+            .await
+            .unwrap();
+
+            let registry = TaskRegistry::default();
+            let locks = InstanceLocks::default();
+            let (sink, _rx) = tokio::sync::mpsc::unbounded_channel::<CoreEvent>();
+            let ver = semver::Version::new(1, 0, 0);
+
+            // 1. stop_apply 拒绝 plan / update / finish(complete)，放行 rollback。
+            let stop_apply = RevocationState::with_list(
+                petalfall_core::RevocationList {
+                    serial: 1,
+                    issued_at: "2026-12-20T00:00:00Z".into(),
+                    projects: Vec::new(),
+                    versions: Vec::new(),
+                    hashes: Vec::new(),
+                    switches: vec![petalfall_core::RevocationKillSwitch {
+                        level: petalfall_core::SwitchLevel::StopApply,
+                        from: None,
+                        to: None,
+                    }],
+                },
+                Some(1_700_000_000_000),
+            );
+            let plan_err = plan_modpack_update_with_revocations(
+                &facade,
+                &stop_apply,
+                &ver,
+                &registry,
+                &locks,
+                "p1",
+                "樱花",
+                "Ver99999",
+                None,
+                &sink,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(plan_err.code, code::PACK_UPDATES_SUSPENDED);
+            assert_eq!(
+                plan_err.detail.unwrap(),
+                json!({ "scope": "apply", "platform": null })
+            );
+
+            let update_err = update_modpack_with_revocations(
+                &facade,
+                &stop_apply,
+                &ver,
+                &registry,
+                &locks,
+                "u1",
+                &game_dir,
+                UpdateArgs {
+                    id: "樱花",
+                    version_id: "Ver99999",
+                    plan_digest: "digest",
+                    confirmed: Vec::new(),
+                    choices: None,
+                },
+                &sink,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(update_err.code, code::PACK_UPDATES_SUSPENDED);
+
+            let finish_err = finish_modpack_update_with_revocations(
+                &facade,
+                &stop_apply,
+                &ver,
+                &registry,
+                &locks,
+                "f1",
+                &game_dir,
+                "樱花",
+                "complete",
+                &sink,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(finish_err.code, code::PACK_UPDATES_SUSPENDED);
+
+            // stop_apply 生效时 finish(revert) 不被开关拦截（因当前无未完成日志而正常报 nothing_pending）。
+            let revert_err = finish_modpack_update_with_revocations(
+                &facade,
+                &stop_apply,
+                &ver,
+                &registry,
+                &locks,
+                "f2",
+                &game_dir,
+                "樱花",
+                "revert",
+                &sink,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(revert_err.code, code::MODPACK_SYNC_NOTHING_PENDING);
+
+            // 2. stop_source(Modrinth) 拒绝 list_modpack_versions。
+            let stop_modrinth = RevocationState::with_list(
+                petalfall_core::RevocationList {
+                    serial: 2,
+                    issued_at: "2026-12-20T00:00:00Z".into(),
+                    projects: Vec::new(),
+                    versions: Vec::new(),
+                    hashes: Vec::new(),
+                    switches: vec![petalfall_core::RevocationKillSwitch {
+                        level: petalfall_core::SwitchLevel::StopSource(Platform::Modrinth),
+                        from: None,
+                        to: None,
+                    }],
+                },
+                Some(1_700_000_000_000),
+            );
+            let list_err = list_modpack_versions_with(&facade, &stop_modrinth, &ver, "樱花")
+                .await
+                .unwrap_err();
+            assert_eq!(list_err.code, code::PACK_UPDATES_SUSPENDED);
+            assert_eq!(
+                list_err.detail.unwrap(),
+                json!({ "scope": "source", "platform": "modrinth" })
+            );
+
+            // 3. 目标版本被吊销时拒绝更新与回滚。
+            let revoked = RevocationState::with_list(
+                petalfall_core::RevocationList {
+                    serial: 3,
+                    issued_at: "2026-12-20T00:00:00Z".into(),
+                    projects: Vec::new(),
+                    versions: vec![
+                        petalfall_core::RevokedVersion {
+                            platform: Platform::Modrinth,
+                            project_id: "Sakura01".into(),
+                            version_id: "Ver99999".into(),
+                        },
+                        petalfall_core::RevokedVersion {
+                            platform: Platform::Modrinth,
+                            project_id: "Sakura01".into(),
+                            version_id: "Ver12345".into(),
+                        },
+                    ],
+                    hashes: Vec::new(),
+                    switches: Vec::new(),
+                },
+                Some(1_700_000_000_000),
+            );
+            let update_revoked = update_modpack_with_revocations(
+                &facade,
+                &revoked,
+                &ver,
+                &registry,
+                &locks,
+                "u2",
+                &game_dir,
+                UpdateArgs {
+                    id: "樱花",
+                    version_id: "Ver99999",
+                    plan_digest: "digest",
+                    confirmed: Vec::new(),
+                    choices: None,
+                },
+                &sink,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(update_revoked.code, code::PACK_REVOKED);
+            assert_eq!(
+                update_revoked.detail.unwrap(),
+                json!({ "id": "樱花", "scope": "version" })
+            );
+
+            let rollback_revoked = rollback_modpack_with_revocations(
+                &facade,
+                &revoked,
+                &registry,
+                &locks,
+                "r1",
+                &game_dir,
+                RollbackArgs {
+                    id: "樱花",
+                    backup_id: "1767229200000-pack",
+                    allow_unlisted: Some(true),
+                },
+                &sink,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(rollback_revoked.code, code::PACK_REVOKED);
+            assert_eq!(
+                rollback_revoked.detail.unwrap(),
+                json!({ "id": "樱花", "scope": "version" })
+            );
+
+            // 4. stop_apply 生效但回滚目标未吊销时，回滚照常放行成功。
+            let rollback_ok = rollback_modpack_with_revocations(
+                &facade,
+                &stop_apply,
+                &registry,
+                &locks,
+                "r2",
+                &game_dir,
+                RollbackArgs {
+                    id: "樱花",
+                    backup_id: "1767229200000-pack",
+                    allow_unlisted: Some(true),
+                },
+                &sink,
+            )
+            .await
+            .unwrap();
+            assert_eq!(rollback_ok.version.version_id, "Ver12345");
+            assert!(server.received_requests().await.unwrap().is_empty());
         }
     }
 }
