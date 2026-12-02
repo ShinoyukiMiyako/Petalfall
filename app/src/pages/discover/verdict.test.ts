@@ -103,6 +103,25 @@ describe("单个目标的判定", () => {
     }
   });
 
+  it("实例正在复制：与移动一样不论矩阵与资源类型都不可用，写「正在复制」，不会被默认勾上", () => {
+    const cloning = summary("生存", { activity: "cloning" });
+    for (const resourceType of ["mod", "resource_pack"] as const) {
+      const v = targetVerdict({ instance: cloning, match: match("生存"), resourceType });
+      expect([v.kind, v.selectable, v.reason, v.version]).toEqual(["unavailable", false, "正在复制", null]);
+    }
+    expect(targetVerdict({ instance: cloning, match: null, resourceType: "mod" }).reason).toBe("正在复制");
+    expect(targetVerdict({ instance: cloning, match: match("生存"), resourceType: "data_pack", worlds: { status: "loading" } }).reason).toBe("正在复制");
+    expect(targetVerdict({ instance: cloning, match: match("生存"), resourceType: "shader", shaderLoader: false }).reason).toBe("正在复制");
+    const rows = [{ instance: cloning, verdict: targetVerdict({ instance: cloning, match: match("生存"), resourceType: "mod" }) }];
+    expect(defaultPick(rows, null, "生存")).toEqual([]);
+    expect(effectiveSelection(rows, new Set(["生存"]))).toEqual([]);
+  });
+
+  it("实例正在升级游戏版本：实例摘要已是安装中，按「实例正在安装」判不可用", () => {
+    const v = targetVerdict({ instance: summary("生存", { status: "installing", activity: "upgrading" }), match: match("生存"), resourceType: "mod" });
+    expect([v.kind, v.selectable, v.reason, v.version]).toEqual(["unavailable", false, "实例正在安装", null]);
+  });
+
   it("数据包：存档读取中、读不出、没有存档都不可用；有存档才按矩阵判定", () => {
     const base = { instance: summary("a"), match: match("a"), resourceType: "data_pack" as const };
     expect(targetVerdict({ ...base, worlds: { status: "loading" } }).reason).toBe("正在读取存档…");

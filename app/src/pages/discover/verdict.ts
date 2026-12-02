@@ -1,5 +1,5 @@
 // 安装目标的判定：后端落位矩阵（matchInstances）给出兼容性与已装情况，界面在它之上叠加本机才知道的事
-// （实例正在安装、已损坏或正在移到别的游戏目录，数据包要有存档、光影要有 Iris 或 OptiFine），映射成六种判定与可勾选性。纯函数。
+// （实例正在安装、已损坏、正在移到别的游戏目录或正在复制，数据包要有存档、光影要有 Iris 或 OptiFine），映射成六种判定与可勾选性。纯函数。
 
 import type { InstanceSummary } from "../../domain/adapt";
 import { needsReimport } from "../../domain/rules";
@@ -93,6 +93,8 @@ export function targetVerdict(input: TargetInput): TargetVerdict {
   if (instance.status === "broken") return verdict(id, "unavailable", brokenReason(instance), null);
   // 与启动胶囊、存档行「进入」同一口径看 activity（排着的移动任务也算）：任务会排在移动后面，移动成功后实例已不在当前目录，开不了工
   if (instance.activity === "moving") return verdict(id, "unavailable", INSTALL_COPY.instanceMoving, null);
+  // 复制整份读实例目录，后端在复制期间拒绝改动它的文件（排着的复制任务也算）
+  if (instance.activity === "cloning") return verdict(id, "unavailable", INSTALL_COPY.instanceCloning, null);
   if (match === null) return verdict(id, "unavailable", INSTALL_COPY.judging, null);
 
   if (resourceType === "data_pack") {

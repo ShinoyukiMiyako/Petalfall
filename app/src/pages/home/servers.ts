@@ -202,20 +202,21 @@ export function sameBusySessions(a: readonly BusySession[], b: readonly BusySess
 }
 
 /**
- * 某个实例此刻为什么不能拿来加入：它自己正在启动或运行，正在移到别的游戏目录（排着的移动任务也算），存档正在备份、恢复或导出，
- * 或者别的实例正以它为基底（后三种后端拒绝启动）。
+ * 某个实例此刻为什么不能拿来加入：它自己正在启动或运行，正在移到别的游戏目录或正在复制（排着的任务也算），存档正在备份、恢复或导出，
+ * 或者别的实例正以它为基底（后四种后端拒绝启动）。
  */
-export type JoinBlock = { kind: "busy"; phase: BusySession["phase"] } | { kind: "moving" } | { kind: "backingUp" } | { kind: "inherited"; usedBy: string };
+export type JoinBlock = { kind: "busy"; phase: BusySession["phase"] } | { kind: "moving" } | { kind: "cloning" } | { kind: "backingUp" } | { kind: "inherited"; usedBy: string };
 
 /**
  * 能拿来加入为 null。busy 是加载或运行中的各局，只看这个实例自己的那一局；别的实例占着游戏进程不算：照常启动，
  * 由启动拦截弹替换确认。savesBusy 是存档正忙的实例 id。
- * 移动与启动胶囊、存档行「进入」同一口径：看实例的 activity，排在存档与基底之前。
+ * 移动、复制与启动胶囊、存档行「进入」同一口径：看实例的 activity，排在存档与基底之前。
  */
 export function joinBlock(inst: Pick<InstanceSummary, "id" | "usedBy" | "activity">, busy: readonly BusySession[], savesBusy: readonly string[]): JoinBlock | null {
   const own = busy.find((session) => session.instanceId === inst.id);
   if (own !== undefined) return { kind: "busy", phase: own.phase };
   if (inst.activity === "moving") return { kind: "moving" };
+  if (inst.activity === "cloning") return { kind: "cloning" };
   if (savesBusy.includes(inst.id)) return { kind: "backingUp" };
   if (inst.usedBy !== null) return { kind: "inherited", usedBy: inst.usedBy };
   return null;
@@ -236,6 +237,8 @@ export type JoinPlan =
   | { kind: "busy"; instanceId: string; phase: BusySession["phase"] }
   /** 记住的实例正在移到别的游戏目录：按钮带原因禁用。 */
   | { kind: "moving"; instanceId: string }
+  /** 记住的实例正在复制：按钮带原因禁用。 */
+  | { kind: "cloning"; instanceId: string }
   /** 记住的实例正在备份、恢复或导出存档：按钮带原因禁用。 */
   | { kind: "backingUp"; instanceId: string }
   /** 记住的实例正被别的实例当作基底：按钮带原因禁用。 */

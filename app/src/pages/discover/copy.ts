@@ -237,6 +237,7 @@ export const INSTALL_COPY = {
   instanceNeedsReimport: "整合包导入未完成，请删除后重新导入",
   /** 目标行里放得下，不截断；说的是哪个实例，行上已经写着。 */
   instanceMoving: "正在移动到其他游戏目录",
+  instanceCloning: "正在复制",
   judging: "正在判断能否安装…",
   readingWorlds: "正在读取存档…",
   worldsFailed: (message: string) => `无法读取存档：${message}`,
