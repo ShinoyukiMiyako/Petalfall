@@ -1990,6 +1990,33 @@ describe("状态岛上的多局", () => {
     expect(document.activeElement).toBe(rowButton(ISLAND_COPY.label("生存", SESSION_COPY.running(65_000))));
   });
 
+  it("在单局详情里收起正在看的那一局、还剩两局：退回列表，焦点落在列表的第一行，不掉回页面", async () => {
+    vi.setSystemTime(NOW);
+    const third = runningGameInfo({ session_id: "reattach-6262-133000000000000002", version_id: "冒险", pid: 6262, started_at: NOW - 10_000, running_since: NOW - 5_000 });
+    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造"), instanceDto("冒险")], runningGame: { games: [GAME, OTHER, third], broken_records: [] } });
+    ipc.overrides.set("last_launch_log", () => null);
+    mount();
+    await flush();
+    act(() => emit(GAME_EXIT_EVENT, { session_id: third.session_id, version_id: "冒险", exit_code: 1, crashed: true, killed: false, duration_ms: 10_000 }));
+    await flush();
+    await openIsland();
+    act(() => rowButton(ISLAND_COPY.label("冒险", PHASE_LABEL.crashed)).click());
+    await flush();
+    expect(liveDetail().getAttribute("aria-label")).toBe(ISLAND_COPY.detailsLabel("冒险"));
+    const actions = liveDetail().querySelector(`.${styles.actions}`);
+    if (actions === null) throw new Error("单局详情里没有动作行");
+    const dismiss = buttonIn(actions, LAUNCH_COPY.dismiss);
+    act(() => {
+      dismiss.focus();
+      dismiss.click();
+    });
+    await flush();
+    expect(launcher.state.sessions.map((s) => s.instanceId)).toEqual(["生存", "创造"]);
+    expect(liveDetail().getAttribute("aria-label")).toBe(ISLAND_COPY.listLabel);
+    expect(rows().map(([name]) => name)).toEqual(["生存", "创造"]);
+    expect(document.activeElement).toBe(rowButton(ISLAND_COPY.label("生存", SESSION_COPY.running(65_000))));
+  });
+
   it("逐局结束：确认后只给 stop_game 那一局的会话 id；它退出后行尾的「结束游戏」留在原位改为不可用、另一局照旧，停留到点后回到单局", async () => {
     await bootTwo();
     ipc.overrides.set("stop_game", (args) => {

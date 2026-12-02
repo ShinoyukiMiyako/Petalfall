@@ -196,8 +196,11 @@ const FADE_OUT = { opacity: 0, transition: fade.out };
 const ISLAND_FROM = { opacity: 0, scale: 0.92 } as const;
 const ISLAND_SHOW = { opacity: 1, scale: 1, transition: { ...springs.base, opacity: fade.in } } as const;
 
-/** 列表与单局详情互换后焦点落在哪：点进一局落在「返回列表」，返回时落回刚才那一行。 */
-type SwapFocus = { to: "back" } | { to: "row"; taskId: string };
+/**
+ * 列表与单局详情互换后焦点落在哪：点进一局落在「返回列表」，返回时落回刚才那一行；正在看的那一局被拿掉、自动退回列表时
+ * 那一行已经不在，落在列表的第一行。
+ */
+type SwapFocus = { to: "back" } | { to: "row"; taskId: string } | { to: "first" };
 
 /** 详情的哪一层：多于一局时的列表，或一局的详情。 */
 type DetailView = "list" | "detail";
@@ -240,7 +243,11 @@ function Island({ session, others }: { session: SessionState; others: number }) 
   // 多于一局时详情先是列表，点了哪一行才是哪一局；那一局被收起或停留到点拿掉了就回到列表。浮层关上即忘掉选过哪一局
   const [picked, setPicked] = useState<string | null>(null);
   const pickedSession = useLauncherSelector((s) => (picked === null ? null : sessionById(s, picked)), sameSessionExceptLogs);
-  if (picked !== null && (!open || pickedSession === null)) setPicked(null);
+  if (picked !== null && (!open || pickedSession === null)) {
+    // 浮层开着、退回的是列表时，焦点原在那一局的详情里（多半是刚点的「收起」），跟着落到列表里，不掉回页面
+    if (open && multi) swapFocus.current = { to: "first" };
+    setPicked(null);
+  }
   const shown = multi ? pickedSession : session;
   const shownInstance = useLauncherSelector((s) => (shown === null ? undefined : findInstance(s, shown.instanceId)));
   // 详情里画的那一局；为 null 时详情是列表
@@ -421,7 +428,7 @@ function Island({ session, others }: { session: SessionState; others: number }) 
               stopping={stopping}
               controlsFor={controlsFor}
               onPick={pick}
-              focusRow={(taskId) => focusOnSwap((want) => want.to === "row" && want.taskId === taskId)}
+              focusRow={(taskId) => focusOnSwap((want) => want.to === "first" || (want.to === "row" && want.taskId === taskId))}
               loading={loading ? { taskId: session.taskId, progress: bar.smooth } : null}
               onSettled={markSettled}
             />
