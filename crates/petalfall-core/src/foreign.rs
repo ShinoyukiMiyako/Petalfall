@@ -2,6 +2,8 @@
 //! 启动参数读进落樱的实例设置。只读来源启动器的文件，不改它们。导入复用整合包导入的落盘流程（见 `import`）。
 
 mod curseforge;
+#[cfg(test)]
+mod e2e_tests;
 mod hmcl;
 mod import;
 mod modrinth_app;
