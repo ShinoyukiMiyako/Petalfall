@@ -6,7 +6,7 @@ import { formatBytes, formatElapsed, formatMemory, formatRelative, formatSpeed }
 import type { BaseBusyLock, InstanceLock } from "../domain/instance-locks";
 import type { AccountKind, FailureCode, InstallPhase, LoaderKind, SessionPhase, StopReason, TaskError, TaskKind, TaskPhase, TaskStatus } from "../domain/types";
 import type { CrashSource, ExitCodeKind, ExitCodeNoteDto, LaunchWarningCode } from "../ipc/diagnostics";
-import type { ForeignLauncher } from "../ipc/foreign";
+import type { ForeignLauncher, SettingField } from "../ipc/foreign";
 import type { BaseConflictDto, BaseConflictReason, MoveBlockerDto, MoveFollowUpDto, NameRule, TemplateSkipReason } from "../ipc/instances";
 import type { UpdateChannel } from "../ipc/system";
 import { APP_NAME, type ReleaseChannel } from "../lib/app-info";
@@ -1869,6 +1869,17 @@ export const FOREIGN_LAUNCHER_LABEL: Readonly<Record<ForeignLauncher, string>> =
   multimc: "MultiMC",
   modrinth_app: "Modrinth App",
   curseforge: "CurseForge",
+};
+
+/** 从其他启动器迁移的实例设置项，叫法与实例设置页一致。导入弹窗与读取版本设置的弹窗共用这一份。 */
+export const FOREIGN_SETTING_FIELD_LABEL: Readonly<Record<SettingField, string>> = {
+  isolation: "版本隔离",
+  memory_mb: "最大内存",
+  java: "Java",
+  jvm_args: "JVM 参数",
+  resolution: "窗口大小",
+  fullscreen: "全屏",
+  description: "介绍",
 };
 
 /** 从其他启动器导入的任务行。标题接在「正在」后面也要通顺（见 INSTALL_STAGE_COPY.running）。 */

@@ -3,13 +3,14 @@
 // 这里列的只是预览：写入时后端按此刻的盘面逐个重算，只改仍是默认值的项。
 
 import { useState } from "react";
-import { FOREIGN_ACTION_ERROR } from "../../copy/flows";
+import { FOREIGN_ACTION_ERROR, FOREIGN_SETTING_FIELD_LABEL as SETTING_FIELD_LABEL } from "../../copy/flows";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { cx } from "../../lib/util";
 import { useRunner } from "../../shell/useRunner";
 import { describeError } from "../../state/errors";
 import { useLauncherActions } from "../../state/launcher";
 import {
+  LAUNCHER_SETTINGS_RESOURCE,
   useLauncherSettingsPreview,
   type LauncherSettingsEntryDto,
   type LauncherSettingsPreviewDto,
@@ -24,11 +25,8 @@ import { Loadable } from "../../ui/Loadable";
 import { Modal } from "../../ui/Modal";
 import { Skeleton } from "../../ui/Skeleton";
 import { Tag } from "../../ui/Tag";
-import { LAUNCHER_SETTINGS_COPY as COPY, SETTING_FIELD_LABEL, SETTINGS_SOURCE_LABEL, settingValue } from "./launcher-settings-copy";
+import { LAUNCHER_SETTINGS_COPY as COPY, SETTINGS_SOURCE_LABEL, settingValue } from "./launcher-settings-copy";
 import css from "./launcher-settings.module.css";
-
-/** 预览的查询 key（见 state/queries/foreign 的 useLauncherSettingsPreview）。 */
-const PREVIEW_KEY = "foreign:launcher-settings";
 
 /** 各项的列出顺序，与说明里的顺序一致。 */
 const FIELD_ORDER: readonly SettingField[] = ["isolation", "memory_mb", "java", "jvm_args", "resolution", "fullscreen", "description"];
@@ -52,7 +50,7 @@ export function LauncherSettingsEntry() {
   const show = () => {
     // 关着时预览没人订阅，失效即丢弃，打开后按此刻的游戏目录重新读取。不丢的话，切换游戏目录或在实例页改过设置后
     // 再打开，列的还是上一次读到的实例与取值
-    invalidate(PREVIEW_KEY);
+    invalidate(LAUNCHER_SETTINGS_RESOURCE);
     setOpen(true);
   };
   return (

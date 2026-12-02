@@ -43,9 +43,12 @@ export function useForeignPreview(source: ForeignInstanceRef | null): ResourceRe
   return useResource(source === null ? null : `foreign:preview:${JSON.stringify(source)}`, () => previewForeignImport(need(source)));
 }
 
+/** 版本设置预览的查询 key：store 写入后与切换游戏目录时让它失效，弹窗打开前也让它失效，三处共用这一个常量。 */
+export const LAUNCHER_SETTINGS_RESOURCE = "foreign:launcher-settings";
+
 /** foreign:launcher-settings —— 当前游戏目录里各实例由其他启动器单独保存的版本设置；enabled 为假时不请求。 */
 export function useLauncherSettingsPreview(enabled: boolean): ResourceResult<LauncherSettingsPreviewDto> {
-  return useResource(enabled ? "foreign:launcher-settings" : null, previewLauncherSettings);
+  return useResource(enabled ? LAUNCHER_SETTINGS_RESOURCE : null, previewLauncherSettings);
 }
 
 /** key 为 null 时 useResource 不会调 fetcher；真被调到说明 key 与参数脱节，当场报错。 */

@@ -102,6 +102,7 @@ import { describeError, errorRecord, gameDirDataRejectionOf, itemFailureReason }
 import { MANUAL_LOGIN, type DeviceLogin, type LoginIntent, type LoginKind, type LoginState } from "./login";
 import { network as appNetwork, type NetworkMonitor } from "./online";
 import { MODPACK_SUMMARY_RESOURCE } from "./queries/discover";
+import { LAUNCHER_SETTINGS_RESOURCE } from "./queries/foreign";
 import { MODPACK_UPDATE_RESOURCE } from "./queries/modpack-follow";
 import { invalidate as invalidateResources, resources } from "./resource";
 import type { Route } from "./route";
@@ -336,9 +337,6 @@ export const WORLD_BACKUPS_RESOURCE = "world-backups";
 
 /** 游戏目录列表的查询 key（见 queries/catalog）。按前缀失效，连带发现与检查的条目。 */
 const GAME_DIRS_RESOURCE = "game-dirs";
-
-/** 当前游戏目录里各实例的 PCL、HMCL 版本设置预览的查询 key（见 queries/foreign）。 */
-const LAUNCHER_SETTINGS_RESOURCE = "foreign:launcher-settings";
 
 export function worldBackupsKey(instanceId: string, world: string): string {
   return `${WORLD_BACKUPS_RESOURCE}:${instanceId}:${world}`;

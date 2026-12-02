@@ -11,7 +11,7 @@ import { Icon } from "../../art/Icon";
 import { defaultModpackCover, type InstanceCover } from "../../art/iso/covers";
 import { InstanceAvatarBase } from "../../art/iso/InstanceAvatarBase";
 import { Spinner } from "../../art/Spinner";
-import { FOREIGN_ACTION_ERROR, FOREIGN_LAUNCHER_LABEL, LOADER_NAME } from "../../copy/flows";
+import { FOREIGN_ACTION_ERROR, FOREIGN_LAUNCHER_LABEL, FOREIGN_SETTING_FIELD_LABEL, LOADER_NAME } from "../../copy/flows";
 import { instanceNameError } from "../../domain/rules";
 import type { LoaderKind } from "../../domain/types";
 import { useLoadingGate, type LoadingView } from "../../lib/loading-gate";
@@ -90,12 +90,13 @@ function hasRows(source: ForeignSourceDto): boolean {
 /** 将写进新实例的设置，按设置页的顺序。版本隔离不列：导入的实例一律隔离。 */
 function migratedSettings(mapped: MappedSettingsDto): { label: string; value: string }[] {
   const rows: { label: string; value: string }[] = [];
-  if (mapped.memory_mb !== null) rows.push({ label: COPY.field.memory_mb, value: COPY.memory(mapped.memory_mb) });
-  if (mapped.java !== null) rows.push({ label: COPY.field.java, value: mapped.java });
-  if (mapped.jvm_args !== null) rows.push({ label: COPY.field.jvm_args, value: mapped.jvm_args });
-  if (mapped.resolution !== null) rows.push({ label: COPY.field.resolution, value: COPY.resolution(mapped.resolution.width, mapped.resolution.height) });
-  if (mapped.fullscreen !== null) rows.push({ label: COPY.field.fullscreen, value: COPY.fullscreen(mapped.fullscreen) });
-  if (mapped.description !== null) rows.push({ label: COPY.field.description, value: mapped.description });
+  const label = FOREIGN_SETTING_FIELD_LABEL;
+  if (mapped.memory_mb !== null) rows.push({ label: label.memory_mb, value: COPY.memory(mapped.memory_mb) });
+  if (mapped.java !== null) rows.push({ label: label.java, value: mapped.java });
+  if (mapped.jvm_args !== null) rows.push({ label: label.jvm_args, value: mapped.jvm_args });
+  if (mapped.resolution !== null) rows.push({ label: label.resolution, value: COPY.resolution(mapped.resolution.width, mapped.resolution.height) });
+  if (mapped.fullscreen !== null) rows.push({ label: label.fullscreen, value: COPY.fullscreen(mapped.fullscreen) });
+  if (mapped.description !== null) rows.push({ label: label.description, value: mapped.description });
   return rows;
 }
 

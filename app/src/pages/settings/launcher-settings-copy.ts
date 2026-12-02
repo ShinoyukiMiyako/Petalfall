@@ -34,17 +34,6 @@ export const SETTINGS_SOURCE_LABEL: Readonly<Record<SettingsSource, string>> = {
   hmcl: "HMCL",
 };
 
-/** 映射到的实例设置项，叫法与实例设置页一致。 */
-export const SETTING_FIELD_LABEL: Readonly<Record<SettingField, string>> = {
-  isolation: "版本隔离",
-  memory_mb: "最大内存",
-  java: "Java",
-  jvm_args: "JVM 参数",
-  resolution: "窗口大小",
-  fullscreen: "全屏",
-  description: "介绍",
-};
-
 /** 一项将写入的设置给人看的取值；这一项不写入时为 null。 */
 export function settingValue(field: SettingField, mapped: MappedSettingsDto): string | null {
   const c = LAUNCHER_SETTINGS_COPY;

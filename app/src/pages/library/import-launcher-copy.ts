@@ -3,7 +3,6 @@
 
 import { FOREIGN_LAUNCHER_LABEL } from "../../copy/flows";
 import { formatBytes, formatCount, formatMemory } from "../../domain/format";
-import type { SettingField } from "../../state/queries/foreign";
 
 const { prism, multimc, modrinth_app: modrinthApp, curseforge } = FOREIGN_LAUNCHER_LABEL;
 
@@ -41,15 +40,7 @@ export const IMPORT_LAUNCHER_COPY = {
   keepSource: "导入将复制实例文件，其他启动器中的原实例保持不变。",
   previewFailed: "无法读取此实例",
 
-  /** 迁移的设置项。版本隔离不在其中：导入的实例一律隔离，来源的这一项不用。 */
-  field: {
-    memory_mb: "最大内存",
-    java: "Java",
-    jvm_args: "JVM 参数",
-    resolution: "窗口大小",
-    fullscreen: "全屏",
-    description: "介绍",
-  } satisfies Readonly<Record<Exclude<SettingField, "isolation">, string>>,
+  /** 迁移的设置项的取值；项名取 copy/flows 的 FOREIGN_SETTING_FIELD_LABEL。 */
   memory: (mb: number) => formatMemory(mb),
   resolution: (width: number, height: number) => `${width} × ${height}`,
   fullscreen: (on: boolean) => (on ? "开启" : "关闭"),
