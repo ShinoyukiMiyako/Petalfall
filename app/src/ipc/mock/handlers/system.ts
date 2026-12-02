@@ -12,8 +12,12 @@ import {
   type RefusedUpdateDto,
   type ServerStatusDto,
   type StartupNoticeDto,
+  type SwitchJudgmentDto,
+  type SwitchPreparationDto,
+  type SwitchState,
   type UpdateChannel,
   type UpdateDto,
+  type UpdateIntent,
   type UpdaterInfoDto,
   type UpdaterUnsupportedReason,
 } from "../../system";
@@ -508,11 +512,62 @@ let dataTooNew: ReadonlySet<string> = new Set();
 
 /**
  * 模拟这几个版本的包认得的数据格式比这台电脑上的数据旧（测试与界面调试用）：和后端一样下完、验完签才发现，
- * 下载报 update_data_too_new，那一版记进 refused。reset 后清空。
+ * 普通更新与立即切换的下载都报 update_data_too_new，那一版按下载的用意记进 refused。reset 后清空。
  */
 export function setMockUpdateDataTooNew(versions: readonly string[]): void {
   for (const version of versions) parseVersion(version);
   dataTooNew = new Set(versions);
+}
+
+let switchUnsupported: ReadonlySet<string> = new Set();
+
+/**
+ * 模拟这几个版本的包载荷头没有切换能力位（测试与界面调试用）：和后端一样下完、验完签才发现，立即切换的下载报
+ * update_switch_target_unsupported，那一版记进 refused（intent 为 switch）。先于读不了本机数据判，普通更新不看它。
+ * reset 后清空。
+ */
+export function setMockSwitchTargetUnsupported(versions: readonly string[]): void {
+  for (const version of versions) parseVersion(version);
+  switchUnsupported = new Set(versions);
+}
+
+/** 出厂底线：键是比本包慢的通道，值是构建时那个通道验过签的最高版本；null 或不写为那时还没有发布，不设下限。 */
+export type MockReleaseFloors = Partial<Record<UpdateChannel, string | null>>;
+
+let releaseFloors: MockReleaseFloors | null = {};
+
+/**
+ * 这个包的出厂底线（测试与界面调试用）：立即切换的目标低于它所属通道的底线时判为 below_floor。null 为构建时没写入
+ * 底线（本机与 fork 构建），立即切换一律判为 below_floor。底线版本要属于键所指的通道。reset 后为都不设下限。
+ */
+export function setMockReleaseFloors(floors: MockReleaseFloors | null): void {
+  if (floors !== null) {
+    for (const [channel, floor] of Object.entries(floors)) {
+      if (typeof floor === "string" && channelOf(floor) !== channel) throw new Error(`出厂底线里 ${channel} 的「${floor}」不属于这个通道`);
+    }
+  }
+  releaseFloors = floors === null ? null : { ...floors };
+}
+
+let seenVersions: Partial<Record<UpdateChannel, string>> = {};
+
+/**
+ * 这台电脑记下的一个通道见过的最高版本（测试与界面调试用），null 为没有记录。只进立即切换的判定：目标低于它时判为
+ * below_floor。假后端检查时不拿它比清单头、也不往上记，清单头旧于本机记录用 stale 清单模拟。它在后端存在配置里，
+ * 装上新版本后仍在；reset 后清空。
+ */
+export function setMockSeenUpdateVersion(channel: UpdateChannel, version: string | null): void {
+  if (version !== null && channelOf(version) !== channel) throw new Error(`${channel} 见过的版本「${version}」不属于这个通道`);
+  const next = { ...seenVersions };
+  if (version === null) delete next[channel];
+  else next[channel] = version;
+  seenVersions = next;
+}
+
+interface DownloadedPackage {
+  version: string;
+  channel: UpdateChannel;
+  intent: UpdateIntent;
 }
 
 interface UpdaterMockState {
@@ -522,7 +577,7 @@ interface UpdaterMockState {
   available: UpdateDto | null;
   heads: ChannelHeadDto[];
   refused: RefusedUpdateDto[];
-  downloaded: { version: string; channel: UpdateChannel } | null;
+  downloaded: DownloadedPackage | null;
   installOnExit: boolean;
   /** 有更新包正在下载。 */
   busy: boolean;
@@ -581,6 +636,7 @@ function updaterInfo(): UpdaterInfoDto {
   const current = support();
   const packageChannel = channelOf(updater.current);
   const preference = packageChannel === null ? null : effectivePreference(packageChannel);
+  const relation = packageChannel === null || preference === null ? null : relationOf(preference, packageChannel);
   const downloaded = updater.downloaded;
   return {
     current_version: updater.current,
@@ -588,16 +644,90 @@ function updaterInfo(): UpdaterInfoDto {
     unsupported_reason: current.supported ? null : current.reason,
     package_channel: packageChannel,
     preference,
-    relation: packageChannel === null || preference === null ? null : relationOf(preference, packageChannel),
+    relation,
     available: updater.available,
     channel_heads: updater.heads,
     refused: updater.refused,
     downloaded_version: downloaded === null ? null : downloaded.version,
     downloaded_channel: downloaded === null ? null : downloaded.channel,
-    downloaded_intent: downloaded === null ? null : "update",
+    downloaded_intent: downloaded === null ? null : downloaded.intent,
     install_on_exit: updater.installOnExit,
-    switch: null,
+    switch: preference !== null && relation === "waiting" ? judgeSwitch(preference) : null,
   };
+}
+
+/**
+ * 等待中立即切换到偏好通道 target 的判定，与后端同一套，只读本次会话的结果，按先后命中即停：没取过 target 的清单为
+ * unknown；取清单失败或旧于本机记录为 check_failed；404 为 not_published；清单头 h 不比当前旧、或已有自动更新候选为
+ * caught_up；出厂底线缺失、h 低于 target 的底线或见过的版本为 below_floor；本次会话因读不了本机数据、没有切换能力
+ * 拒过 h 为 data_too_new、target_unsupported；其余为 ready。
+ */
+function judgeSwitch(target: UpdateChannel): SwitchJudgmentDto {
+  const head = updater.heads.find((h) => h.channel === target);
+  const judged = (state: SwitchState): SwitchJudgmentDto => ({
+    target_channel: target,
+    state,
+    version: head === undefined ? null : head.version,
+    date: head === undefined ? null : head.date,
+  });
+  if (head === undefined) return judged("unknown");
+  if (head.state === "failed" || head.state === "stale") return judged("check_failed");
+  if (head.state === "not_published") return judged("not_published");
+  const h = head.version;
+  if (h === null) throw new Error(`${target} 已发布却没有清单头版本`);
+  if (compareVersions(h, updater.current) >= 0 || updater.available !== null) return judged("caught_up");
+  if (belowFloor(h, target)) return judged("below_floor");
+  const refusedFor = (reason: RefusedUpdateDto["reason"]) => updater.refused.some((r) => r.channel === target && r.reason === reason && compareVersions(r.version, h) === 0);
+  if (refusedFor("data_too_new")) return judged("data_too_new");
+  if (refusedFor("target_unsupported")) return judged("target_unsupported");
+  return judged("ready");
+}
+
+function belowFloor(h: string, target: UpdateChannel): boolean {
+  if (releaseFloors === null) return true;
+  const under = (bound: string | null | undefined) => typeof bound === "string" && compareVersions(h, bound) < 0;
+  return under(releaseFloors[target]) || under(seenVersions[target]);
+}
+
+/** 下载切换包前重判不是 ready 时报的错，码、说法与 detail 同后端；ready 时为 null。 */
+function switchDownloadError(judgment: SwitchJudgmentDto): IpcError | null {
+  const { target_channel: channel, version } = judgment;
+  switch (judgment.state) {
+    case "ready":
+      return null;
+    case "not_published":
+      return new IpcError("update_not_available", `${channel} 通道的清单不存在，暂无可切换的版本`);
+    case "caught_up":
+      return new IpcError("update_not_available", `${channel} 通道的 ${version} 已不比当前版本旧，或已检查到可用更新，无需切换`);
+    case "below_floor":
+      return new IpcError("update_below_floor", `${channel} 通道清单中的 ${version} 低于此构建的出厂底线或此电脑已记录的版本，更新源尚未同步`);
+    case "data_too_new":
+      return new IpcError("update_data_too_new", `${version} 无法读取此电脑上的数据，本次会话不再切换到此版本`, { version, channel });
+    case "target_unsupported":
+      return new IpcError("update_switch_target_unsupported", `${version} 不支持直接切换通道，本次会话不再切换到此版本`, { version, channel });
+    case "unknown":
+    case "check_failed":
+      // 下载开头刚取过清单：偏好通道的清单旧于本机记录时检查已经报错，走不到这里
+      throw new Error(`刚取过 ${channel} 的清单，判定不该是 ${judgment.state}`);
+  }
+}
+
+/** 偏好比包的通道慢才谈得上立即切换，否则报 update_not_available；返回目标通道。 */
+function switchTarget(packageChannel: UpdateChannel): UpdateChannel {
+  const preference = effectivePreference(packageChannel);
+  if (relationOf(preference, packageChannel) !== "waiting") {
+    throw new IpcError("update_not_available", `当前偏好的更新通道 ${preference} 不比此版本所属的 ${packageChannel} 慢，无需切换`);
+  }
+  return preference;
+}
+
+/** 判定为 ready 时要切换到的版本：版本、说明与日期取自目标通道此刻的清单。 */
+function switchCandidate(judgment: SwitchJudgmentDto): UpdateDto {
+  const channel = judgment.target_channel;
+  const manifest = manifests[channel];
+  // 判定与取清单在同一次调用里，ready 的版本必是此刻清单头的版本
+  if (manifest.state !== "published" || manifest.version !== judgment.version) throw new Error(`${channel} 的判定与此刻的清单对不上`);
+  return { version: manifest.version, current_version: updater.current, notes: manifest.notes, date: manifest.date, channel, switch: true };
 }
 
 function headOf(channel: UpdateChannel): ChannelHeadDto {
@@ -624,13 +754,25 @@ function isCandidate(version: string, channel: UpdateChannel, packageChannel: Up
   return !updater.refused.some((r) => r.version === version && r.channel === channel);
 }
 
-/** 与后端一致：已下载的包只有与新结果同版本才保留，否则丢弃并撤销「退出时安装」。 */
+/** 与后端一致：已下载的包按用意决定去留，丢弃时一并撤销「退出时安装」。 */
 function settle(found: UpdateDto | null): void {
-  if (updater.downloaded !== null && updater.downloaded.version !== found?.version) {
+  if (updater.downloaded !== null && !keepsDownloaded(updater.downloaded, found)) {
     updater.downloaded = null;
     updater.installOnExit = false;
   }
   updater.available = found;
+}
+
+/**
+ * 挑出候选时，普通更新包只有与候选同一版才保留，切换包丢掉（已有比当前新的版本可装）；已是最新时普通更新包丢掉，
+ * 切换包保留，除非它所属的通道这次取到的清单头已严格高于它（目标变了，要重新切换）。
+ */
+function keepsDownloaded(downloaded: DownloadedPackage, found: UpdateDto | null): boolean {
+  if (found !== null) return downloaded.intent === "update" && downloaded.version === found.version;
+  if (downloaded.intent === "update") return false;
+  return !updater.heads.some(
+    (head) => head.channel === downloaded.channel && head.state === "published" && head.version !== null && compareVersions(head.version, downloaded.version) > 0,
+  );
 }
 
 /**
@@ -677,6 +819,21 @@ function checkUpdate(): UpdateDto | null {
   return found;
 }
 
+/** 按设定逐个试下载源、推进度，下完推一条校验签名的阶段：普通更新与切换包同一套。 */
+async function simulateUpdatePackage(taskId: string): Promise<void> {
+  for (let index = 0; index < failingUpdateSources; index++) {
+    emitUpdateSource(taskId, index);
+    await simulateBrokenSource(taskId);
+  }
+  emitUpdateSource(taskId, failingUpdateSources);
+  await simulateMockDownload(taskId, 1, UPDATE_SIZE);
+  emitCore({ task_id: taskId, kind: "stage", message: "更新包下载完成，正在校验签名" });
+}
+
+function dataTooNewError(update: UpdateDto): IpcError {
+  return new IpcError("update_data_too_new", `${update.version} 可识别的数据格式旧于此电脑上的数据，安装后将无法读取现有数据，已丢弃`, { version: update.version, channel: update.channel });
+}
+
 async function downloadUpdate(args: MockArgs): Promise<UpdateDto> {
   const taskId = requireString(args, "taskId", "download_update");
   requireSupported();
@@ -687,18 +844,12 @@ async function downloadUpdate(args: MockArgs): Promise<UpdateDto> {
     if (update === null) throw new IpcError("update_not_available", "尚未检查到可用更新");
     updater.busy = true;
     try {
-      for (let index = 0; index < failingUpdateSources; index++) {
-        emitUpdateSource(taskId, index);
-        await simulateBrokenSource(taskId);
-      }
-      emitUpdateSource(taskId, failingUpdateSources);
-      await simulateMockDownload(taskId, 1, UPDATE_SIZE);
-      emitCore({ task_id: taskId, kind: "stage", message: "更新包下载完成，正在校验签名" });
+      await simulateUpdatePackage(taskId);
       if (dataTooNew.has(update.version)) {
         updater.refused = [...updater.refused, { version: update.version, channel: update.channel, reason: "data_too_new", intent: "update" }];
-        throw new IpcError("update_data_too_new", `${update.version} 可识别的数据格式旧于此电脑上的数据，安装后将无法读取现有数据，已丢弃`, { version: update.version, channel: update.channel });
+        throw dataTooNewError(update);
       }
-      updater.downloaded = { version: update.version, channel: update.channel };
+      updater.downloaded = { version: update.version, channel: update.channel, intent: "update" };
       return update;
     } finally {
       updater.busy = false;
@@ -708,7 +859,80 @@ async function downloadUpdate(args: MockArgs): Promise<UpdateDto> {
   }
 }
 
-/** 真后端装完即退出或重启；mock 直接切到新版本，相当于重启后的状态：本次会话的结果都没了，配置里的偏好还在。 */
+/**
+ * 与后端同序：先认支不支持自更新，再看有没有下载在进行，再看偏好是否比包的通道慢；之后与 check_update 同样取一次
+ * 清单并落下结果（检查本身的失败原样报），按落下的结果判定。判定结果不当错误报。
+ */
+function prepareChannelSwitch(): SwitchPreparationDto {
+  const packageChannel = requireSupported();
+  if (updater.busy) throw busy();
+  const target = switchTarget(packageChannel);
+  checkUpdate();
+  const judgment = judgeSwitch(target);
+  return { judgment, candidate: judgment.state === "ready" ? switchCandidate(judgment) : null };
+}
+
+/**
+ * 与后端同序：重查、重判，不是 ready 时按判定报错，清单头已不是 expectedVersion 报 update_not_available；之后下载，
+ * 下完先看切换能力位、再看数据格式，被拒的记进 refused（intent 为 switch）。下载期间检查出了自动更新候选时不收。
+ */
+async function downloadChannelSwitch(args: MockArgs): Promise<UpdateDto> {
+  const taskId = requireString(args, "taskId", "download_channel_switch");
+  const expectedVersion = requireString(args, "expectedVersion", "download_channel_switch");
+  const packageChannel = requireSupported();
+  beginMockTask(taskId);
+  try {
+    if (updater.busy) throw busy();
+    const target = switchTarget(packageChannel);
+    checkUpdate();
+    const judgment = judgeSwitch(target);
+    const refusal = switchDownloadError(judgment);
+    if (refusal !== null) throw refusal;
+    if (judgment.version !== expectedVersion) {
+      throw new IpcError("update_not_available", `${target} 通道的版本已变为 ${judgment.version}，不再是要切换到的 ${expectedVersion}`);
+    }
+    const update = switchCandidate(judgment);
+    updater.busy = true;
+    try {
+      await simulateUpdatePackage(taskId);
+      if (switchUnsupported.has(update.version)) {
+        updater.refused = [...updater.refused, { version: update.version, channel: update.channel, reason: "target_unsupported", intent: "switch" }];
+        throw new IpcError("update_switch_target_unsupported", `${update.version} 的安装包不支持直接切换通道，已丢弃`, { version: update.version, channel: update.channel });
+      }
+      if (dataTooNew.has(update.version)) {
+        updater.refused = [...updater.refused, { version: update.version, channel: update.channel, reason: "data_too_new", intent: "switch" }];
+        throw dataTooNewError(update);
+      }
+      const latest = updater.available;
+      if (latest !== null) {
+        throw new IpcError("update_not_available", `下载期间检查到更高版本 ${latest.version}，本次下载的 ${update.version} 已作废，请重新下载`);
+      }
+      updater.downloaded = { version: update.version, channel: update.channel, intent: "switch" };
+      updater.installOnExit = false;
+      return update;
+    } finally {
+      updater.busy = false;
+    }
+  } finally {
+    endMockTask(taskId);
+  }
+}
+
+/** 丢掉已下载的切换包，返回之后的更新信息；没有切换包时什么都不做，普通更新包不动。 */
+function cancelChannelSwitch(): UpdaterInfoDto {
+  requireSupported();
+  if (updater.busy) throw busy();
+  if (updater.downloaded !== null && updater.downloaded.intent === "switch") {
+    updater.downloaded = null;
+    updater.installOnExit = false;
+  }
+  return updaterInfo();
+}
+
+/**
+ * 真后端装完即退出或重启；mock 直接切到新版本，相当于重启后的状态：本次会话的结果都没了，配置里的偏好还在。
+ * 切换包装上之后包的通道就是偏好，关系回到 same。
+ */
 function installUpdate(): void {
   requireSupported();
   const downloaded = updater.downloaded;
@@ -721,12 +945,14 @@ function setInstallOnExit(args: MockArgs): void {
   if (typeof enabled !== "boolean") throw tauriArgError("set_install_on_exit", "enabled", "missing required key enabled");
   requireSupported();
   if (enabled && updater.downloaded === null) throw notReady();
+  if (enabled && updater.downloaded !== null && updater.downloaded.intent === "switch") throw new IpcError("update_not_ready", "切换通道的安装包只能立即安装");
   updater.installOnExit = enabled;
 }
 
 /**
  * 与后端同序：先认通道名，再看支不支持自更新，再看有没有更新包在下载。生效的偏好变了才作废本次会话按旧偏好得出的结果。
- * 后端这时还会清掉 refused 里 preference_unsaved 的条目；假后端不模拟写不进偏好，refused 里只有 data_too_new，它不随改通道清掉。
+ * 后端这时还会清掉 refused 里 preference_unsaved 的条目；假后端不模拟写不进偏好，refused 里只有 data_too_new 与
+ * target_unsupported，它们不随改通道清掉。已下载的包不论用意都作废。
  */
 function setUpdateChannel(args: MockArgs): UpdaterInfoDto {
   const channel = requireString(args, "channel", "set_update_channel");
@@ -766,6 +992,9 @@ export const handlers: MockHandlers = {
   install_update: () => installUpdate(),
   set_install_on_exit: (args) => setInstallOnExit(args),
   set_update_channel: (args) => setUpdateChannel(args),
+  prepare_channel_switch: () => prepareChannelSwitch(),
+  download_channel_switch: (args) => downloadChannelSwitch(args),
+  cancel_channel_switch: () => cancelChannelSwitch(),
 };
 
 export function reset(): void {
@@ -777,6 +1006,9 @@ export function reset(): void {
   manifests = seedManifests();
   forcedUnsupported = null;
   dataTooNew = new Set();
+  switchUnsupported = new Set();
+  releaseFloors = {};
+  seenVersions = {};
 }
 
 // 固定的服务器在后端是配置的一部分；启动提示与更新状态每次启动重新得出，不存。
