@@ -197,23 +197,22 @@ pub fn run() {
             tauri::async_runtime::spawn(plugin_runtime.housekeeping());
             app.manage(plugin_runtime);
             // 插件联网的出口：逐跳核对主机、解析后拒内网地址、直连钉住地址。拒绝原因与「经代理，未钉地址」交给
-            // 日志闭包，这里记进会话日志。
+            // 日志闭包，写进插件自己的日志；会话日志只记激活、崩溃、停用与限额命中。
             {
                 let plugins = app.state::<petalfall_core::plugin::PluginSystem>();
+                let paths = plugins.paths().clone();
                 let net = petalfall_core::plugin::net::NetGate::new(
                     plugins.host().clone(),
                     &app.package_info().version,
                     std::sync::Arc::new(
-                        |plugin: &petalfall_core::plugin::PluginId,
-                         level: petalfall_core::plugin::LogLevel,
-                         line: &str| match level {
-                            petalfall_core::plugin::LogLevel::Warn
-                            | petalfall_core::plugin::LogLevel::Error => {
-                                tracing::warn!(plugin = plugin.as_str(), "{line}")
-                            }
-                            petalfall_core::plugin::LogLevel::Info
-                            | petalfall_core::plugin::LogLevel::Debug => {
-                                tracing::info!(plugin = plugin.as_str(), "{line}")
+                        move |plugin: &petalfall_core::plugin::PluginId,
+                              level: petalfall_core::plugin::LogLevel,
+                              line: &str| {
+                            // 写不进插件日志不影响这次联网，只能记进会话日志。
+                            if let Err(err) = petalfall_core::plugin::api::append_plugin_log(
+                                &paths, plugin, level, line,
+                            ) {
+                                tracing::warn!(plugin = plugin.as_str(), error = %err, "写插件日志失败");
                             }
                         },
                     ),
