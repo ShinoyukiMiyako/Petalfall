@@ -21,6 +21,7 @@ import { popMark } from "../../lib/motion";
 import { useNav } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
+import { checksModpackUpdate, useKnownModpackUpdate } from "../../state/queries/modpack-follow";
 import { busyInstanceId, canPinMore, findInstance } from "../../state/selectors";
 import { Appear } from "../../ui/Appear";
 import { Card, CardTitleButton } from "../../ui/Card";
@@ -31,7 +32,7 @@ import type { MenuEntry } from "../../ui/Menu";
 import { MoreMenu } from "../../ui/MoreMenu";
 import { Tag } from "../../ui/Tag";
 import { Tooltip } from "../../ui/Tooltip";
-import { LOCK_REASON } from "../instance/copy";
+import { LOCK_REASON, MODPACK_CARD_COPY } from "../instance/copy";
 import { useDeleteInstance } from "../instance/delete";
 import { isCrashActive } from "../instance/model";
 import { MoveInstanceModal } from "../instance/MoveInstanceModal";
@@ -55,8 +56,12 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
   // 每张卡只订阅自己用到的几样判定结果（都是布尔值或字符串）：下载进度与游戏日志不让实例库的卡片跟着重渲染
   const live = useLauncherSelector((s) => findInstance(s, id) !== undefined);
   const current = useLauncherSelector((s) => s.selectedInstanceId === id);
-  // 「当前」标签：设为当前实例时弹出（标签出现本身就是消息），旧的那张卡上淡出，与卡片描边、选中外圈的过渡同时发生
-  const currentTag = useReducedMotionConfig() === true ? popMark.reduced : popMark.tag;
+  // 「当前」标签：设为当前实例时弹出（标签出现本身就是消息），旧的那张卡上淡出，与卡片描边、选中外圈的过渡同时发生。
+  // 「有新版本」标签同样进出场
+  const markMotion = useReducedMotionConfig() === true ? popMark.reduced : popMark.tag;
+  // 实例库不为它发请求、也不后台轮询：只看这次会话里打开实例页时查到的结果。与头图同一个判定，损坏或没装好的实例不标
+  const known = useKnownModpackUpdate(id);
+  const hasNewer = checksModpackUpdate(inst) && known !== undefined && known.kind === "checked" && known.newer !== null;
   const busy = useLauncherSelector((s) => busyInstanceId(s) === id);
   const canPin = useLauncherSelector(canPinMore);
   // 崩溃报告不会被之后的正常启动清空：菜单项按「崩溃过」出现，提示只在之后没再正常玩过时给出；
@@ -178,9 +183,16 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
             {/* 标签是叶子，里面没有之后才挂载的动画元素：initial={false} 只让挂载时就在的不弹 */}
             <AnimatePresence initial={false}>
               {current && (
-                <motion.span key="current" className={styles.currentSlot} {...currentTag}>
-                  <Tag tone="accent" size="sm" className={styles.currentTag}>
+                <motion.span key="current" className={styles.markSlot} {...markMotion}>
+                  <Tag tone="accent" size="sm" className={styles.markTag}>
                     {LIBRARY_COPY.current}
+                  </Tag>
+                </motion.span>
+              )}
+              {hasNewer && (
+                <motion.span key="newer" className={styles.markSlot} {...markMotion}>
+                  <Tag tone="accent" size="sm" className={styles.markTag}>
+                    {MODPACK_CARD_COPY.newerTag}
                   </Tag>
                 </motion.span>
               )}

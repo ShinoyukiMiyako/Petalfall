@@ -4,7 +4,7 @@ import type { InstanceSummary } from "../../domain/adapt";
 import type { Platform } from "../../domain/types";
 import { projectDetail } from "../../ipc/discover";
 import { checkModpackUpdate, type ModpackUpdateCheckDto } from "../../ipc/modpack";
-import { resources, useResource, type ResourceResult } from "../resource";
+import { resources, usePeekResource, useResource, type ResourceResult } from "../resource";
 
 export type { ModpackUpdateCheckDto, ModpackVersionBriefDto } from "../../ipc/modpack";
 
@@ -31,6 +31,14 @@ export function checksModpackUpdate(inst: Pick<InstanceSummary, "modpack" | "pla
 export function useModpackUpdate(inst: InstanceSummary): ResourceResult<ModpackUpdateCheckDto> {
   const id = inst.id;
   return useResource(checksModpackUpdate(inst) ? modpackUpdateKey(id) : null, () => checkModpackUpdate(id));
+}
+
+/**
+ * 这个实例此刻已知的检查结果，只看不取：实例库的卡片用。检查不做后台轮询，结果来自这次会话里打开过的实例页；
+ * 没打开过、或结果已随失效丢掉时为 undefined。
+ */
+export function useKnownModpackUpdate(id: string): ModpackUpdateCheckDto | undefined {
+  return usePeekResource<ModpackUpdateCheckDto>(modpackUpdateKey(id));
 }
 
 /** 「在平台上查看」用：取工程详情里的网址，与发现页同一个缓存键 project:<平台>:<工程 id>；平台没给网址时抛错。 */
