@@ -34,12 +34,20 @@ export function wideSuffix(permission: Pick<PluginPermissionDto, "host" | "wide"
   return permission.host.slice(2);
 }
 
+function hasReadsAndSends(permissions: readonly Pick<PluginPermissionDto, "kind">[]): boolean {
+  const reads = permissions.some((permission) => permission.kind === "instances.read");
+  const sends = permissions.some((permission) => permission.kind === "network" || permission.kind === "open_url");
+  return reads && sends;
+}
+
 /** 读类权限与联网（含打开网址）同时授予：可以把读到的内容外传，详情里单独写一行。 */
 export function grantedReadsAndSends(permissions: readonly PluginPermissionDto[]): boolean {
-  const granted = permissions.filter((permission) => permission.granted);
-  const reads = granted.some((permission) => permission.kind === "instances.read");
-  const sends = granted.some((permission) => permission.kind === "network" || permission.kind === "open_url");
-  return reads && sends;
+  return hasReadsAndSends(permissions.filter((permission) => permission.granted));
+}
+
+/** 待确认更新合并已授予权限与新增权限后是否构成读类与联网组合：确认前即需给出外传提示。 */
+export function pendingReadsAndSends(current: readonly PluginPermissionDto[], added: readonly PluginPermissionDto[]): boolean {
+  return hasReadsAndSends([...current.filter((permission) => permission.granted), ...added]);
 }
 
 export type StatusTone = "neutral" | "warn" | "danger";

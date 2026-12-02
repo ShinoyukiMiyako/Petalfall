@@ -19,7 +19,7 @@ import { Toggle } from "../../../ui/Toggle";
 import { PluginIcon } from "../../shared/PluginIcon";
 import { useSettingWrite } from "../write";
 import { PLUGIN_DETAIL_COPY as c, SOURCE_LABEL } from "./copy";
-import { enableBlockedReason, grantedReadsAndSends, pastPermissions, permissionTitle, publisherChanged, statusNote } from "./model";
+import { enableBlockedReason, grantedReadsAndSends, pastPermissions, pendingReadsAndSends, permissionTitle, publisherChanged, statusNote } from "./model";
 import { PermissionList, PermissionToggleRow, ReadsAndSendsNote } from "./PermissionViews";
 import { PluginSettingsForm } from "./PluginSettingsForm";
 import styles from "./plugins.module.css";
@@ -78,6 +78,7 @@ function PendingUpdate({ plugin }: { plugin: PluginSummaryDto }) {
       <SectionTitle level={3}>{c.pendingTitle(pending.version)}</SectionTitle>
       <p className={styles.text}>{c.pendingBody}</p>
       <PermissionList permissions={pending.added_permissions} label={c.pendingTitle(pending.version)} />
+      {pendingReadsAndSends(plugin.permissions, pending.added_permissions) && <ReadsAndSendsNote />}
       <div className={styles.controls}>
         <Button size="sm" variant="primary" loading={accepting} onClick={() => void accept()}>
           {c.acceptUpdate}

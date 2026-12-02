@@ -7,6 +7,7 @@ import {
   grantedReadsAndSends,
   indexEntryAction,
   pastPermissions,
+  pendingReadsAndSends,
   permissionTitle,
   pluginSystemRunning,
   publisherChanged,
@@ -111,6 +112,13 @@ describe("权限的说法", () => {
     expect(grantedReadsAndSends([permission("instances.read", null), permission("network", "a.example.net", false)])).toBe(false);
     expect(grantedReadsAndSends([permission("instances.read", null, false), permission("network", "a.example.net")])).toBe(false);
     expect(grantedReadsAndSends([permission("notify", null), permission("network", "a.example.net")])).toBe(false);
+  });
+
+  it("待确认更新合并当前已授予权限与新增权限判定读发组合；已收回的旧权限不计入", () => {
+    expect(pendingReadsAndSends([permission("instances.read", null)], [permission("network", "api.example.net", false)])).toBe(true);
+    expect(pendingReadsAndSends([], [permission("instances.read", null, false), permission("open_url", "*.example.net", false)])).toBe(true);
+    expect(pendingReadsAndSends([permission("instances.read", null, false)], [permission("network", "api.example.net", false)])).toBe(false);
+    expect(pendingReadsAndSends([permission("notify", null)], [permission("network", "api.example.net", false)])).toBe(false);
   });
 
   it("恶意插件曾获得的权限只列已授予的那些", () => {

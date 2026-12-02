@@ -453,6 +453,23 @@ describe("插件分区：详情", () => {
     expect(toastTitles()).toEqual([`success:插件「${BOARD_NAME}」已更新到 1.3.0`]);
   });
 
+  it("待确认更新的新增权限与已授予权限凑成读发组合时，在待确认区块展示外传提示", async () => {
+    const overview = await boardOverview((plugin) => ({
+      ...plugin,
+      permissions: [{ key: "instances.read", kind: "instances.read", host: null, reason: "读取实例信息", granted: true, wide: false }],
+      pending_update: {
+        version: "1.3.0",
+        added_permissions: [{ key: "network:api.example.net", kind: "network", host: "api.example.net", reason: "上报统计", granted: false, wide: false }],
+      },
+    }));
+    ipc.overrides.set("plugin_overview", () => overview);
+    await mount();
+    await openDetail(BOARD_NAME);
+
+    const pendingSection = dialog().querySelector('ul[aria-label="新版本 1.3.0 需要更多权限"]')?.closest("section");
+    expect(pendingSection?.textContent).toContain("可将读取到的内容发送到上述地址");
+  });
+
   it("索引里换了发布者钥：说明后续版本不会安装，不给更新入口", async () => {
     const overview = await boardOverview((plugin) => ({ ...plugin, update_available: "1.3.0" }));
     const index = await mockInvoke<{ updated_at: number; stale: boolean; entries: { id: string; publisher_fingerprint: string }[] }>("plugin_index", { refresh: false });
