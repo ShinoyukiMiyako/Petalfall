@@ -2,7 +2,7 @@
 // 每个模块各自加载、各自出错，不互相等待。
 
 import { AnimatePresence, motion, useIsPresent } from "framer-motion";
-import { useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { Icon } from "../../art/Icon";
 import { KindTile, WorldModeTile, type WorldMode } from "../../art/illustrations/FeatureTile";
 import { hueOf } from "../../art/illustrations/seed";
@@ -46,6 +46,7 @@ import {
   type UpdateCandidate,
   type WorldDto,
 } from "../../state/queries/instance";
+import { useModpackSyncStatus } from "../../state/queries/modpack";
 import type { ResourceResult } from "../../state/resource";
 import { reimportRoute, type InstanceTab } from "../../state/route";
 import { activeInstallTask } from "../../state/selectors";
@@ -77,6 +78,7 @@ import {
   chosenRuntime,
   enterWorldBlock,
   isPendingModUpdate,
+  markPackRows,
   modRows,
   modTotals,
   overviewBanner,
@@ -92,7 +94,7 @@ import {
   WORLDS_PREVIEW,
   type ModRow,
 } from "./model";
-import { ModpackCard } from "./ModpackCard";
+import { ModpackSection } from "./modpack/ModpackSection";
 import { brokenBlockReason, type InstanceOps } from "./ops";
 import { FolderButton, loadableView, ModuleError, SlowHint, useModuleView } from "./parts";
 import { useWorldOps, WorldBackupsModal, worldRef, type WorldRef } from "./WorldBackupsModal";
@@ -109,9 +111,13 @@ export interface OverviewTabProps {
   crashActive: boolean;
   updates: ResourceResult<UpdateCandidate[]>;
   onTab(tab: InstanceTab): void;
+  /** 路由要求打开整合包卡的更新记录（整合包更新、回滚完成通知的「查看」）。 */
+  openModpackHistory: boolean;
+  /** 已接手 openModpackHistory：页面把它从路由里去掉。 */
+  onModpackHistoryOpened(): void;
 }
 
-export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashActive, updates, onTab }: OverviewTabProps) {
+export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashActive, updates, onTab, openModpackHistory, onModpackHistoryOpened }: OverviewTabProps) {
   const modded = inst.loader !== "vanilla";
   const content = useInstanceContent(queryId);
   const mods = useInstanceMods(modded ? queryId : null);
@@ -131,6 +137,12 @@ export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashAct
   const installing = (banner === "installing" && view.kind === "installing") || holdInstall;
   // 修不好时剩下的出路：整合包没导入完的换一种横幅，其余由损坏横幅按出路给按钮
   const exit = repairExit(inst);
+  // 打开更新记录只有可更新的整合包卡接得住（见 ModpackSection）；实例已不是 Modrinth 整合包时直接去掉，不留在路由里
+  const historyHost = inst.modpack !== null && inst.modpack.platform === "modrinth";
+  useEffect(() => {
+    if (openModpackHistory && !historyHost) onModpackHistoryOpened();
+    // 交回的回调每次渲染都是新的，只在要求出现或实例的整合包来源变了时判一次
+  }, [openModpackHistory, historyHost]);
 
   return (
     <div ref={stack} className={styles.stack}>
@@ -149,7 +161,7 @@ export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashAct
         {installing && <InstallingBanner key="installing" instanceId={inst.id} held={install.held} />}
       </BannerSlot>
       <StatsCard inst={inst} content={content} mods={mods} outdated={outdated} />
-      {inst.modpack !== null && <ModpackCard inst={inst} />}
+      {inst.modpack !== null && <ModpackSection inst={inst} queryId={queryId} ops={ops} openHistory={openModpackHistory} onHistoryOpened={onModpackHistoryOpened} />}
       <div ref={grid} className={styles.overviewGrid}>
         <WorldsCard inst={inst} view={view} content={content} ops={ops} />
         <InfoCard inst={inst} queryId={queryId} onTab={onTab} />
@@ -854,7 +866,10 @@ function ModsPeekCard({
   const vanilla = inst.loader === "vanilla";
   const updating = useLauncherSelector((s) => s.tasks.some((t) => isPendingModUpdate(t, inst.id)));
   const load = useModuleView(mods);
-  const rows: ModRow[] = mods.status === "ready" ? modRows(mods.data, updates.status === "ready" ? updates.data : null) : [];
+  // 与 Mod 页同一份整合包记录（与整合包卡同一个 key）：「全部更新」的预览据此说明其中几个来自整合包；读不出时不标
+  const packStatus = useModpackSyncStatus(inst.modpack !== null && inst.modpack.platform === "modrinth" ? queryId : null);
+  const listed: ModRow[] = mods.status === "ready" ? modRows(mods.data, updates.status === "ready" ? updates.data : null) : [];
+  const rows = packStatus.data === undefined ? listed : markPackRows(listed, packStatus.data.managed_mods);
   const { total, partial } = modTotals(inst, rows.length);
   const outdated = rows.filter((r) => r.update !== null);
   // 「全部更新」先打开更新预览，与 Mod 标签同一个弹窗；key 每次打开递增，勾选从默认全选重新开始
