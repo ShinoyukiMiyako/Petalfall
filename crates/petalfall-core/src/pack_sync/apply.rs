@@ -7,10 +7,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 use petalfall_modpack::SafeRelativePath;
 
+use super::disk::mtime_ms;
 use super::error::SyncError;
 use super::hash::{Checksum, FileMark, mark_file};
 use super::model::{
@@ -22,7 +22,7 @@ use super::steps::{INSTANCE_JSON_TARGET, StepContext, forward};
 use super::store::{
     ApplyJournal, BackupClass, BackupFile, BackupOrigin, BackupRecord, HistoryEntry, JournalKind,
     JournalStep, Lenient, SYNC_BACKUP_FORMAT, SYNC_BACKUPS_DIR, SYNC_JOURNAL_FORMAT, SyncState,
-    append_history, remove_journal, save_backup_record, save_journal, save_state,
+    append_history_once, remove_journal, save_backup_record, save_journal, save_state,
 };
 use crate::error::Result;
 use crate::game_lang::{MOD_DEFAULT_OPTIONS, forget_filled_lines};
@@ -265,7 +265,8 @@ pub async fn run_journal(
 /// 去掉被换掉的模组默认设置名下的补行记录，追加日志里的那条更新记录，最后删日志。续做完成时改好 `ledger_after`
 /// 与记录之后也走这里。
 ///
-/// 删日志排在最后：在它之前断掉，日志还在，续做会把这几步再走一遍，账本与 `modpack.json` 照样写成同样的内容。
+/// 删日志排在最后：在它之前断掉，日志还在，续做会把这几步再走一遍，账本与 `modpack.json` 照样写成同样的内容，
+/// 记录按 id 认出已经记过，不再追加。
 pub async fn settle_journal(version_dir: &Path, journal: &ApplyJournal) -> Result<()> {
     save_state(version_dir, &journal.ledger_after).await?;
     write_instance_modpack(version_dir, &journal.modpack_after).await?;
@@ -273,7 +274,7 @@ pub async fn settle_journal(version_dir: &Path, journal: &ApplyJournal) -> Resul
     for relative in &journal.refreshed_mod_defaults {
         forget_filled_lines(version_dir, relative).await?;
     }
-    append_history(version_dir, journal.history.clone()).await?;
+    append_history_once(version_dir, journal.history.clone()).await?;
     remove_journal(version_dir).await
 }
 
@@ -426,16 +427,10 @@ impl Landed {
     }
 }
 
-/// 修改时刻的 Unix 毫秒（截断）；平台给不出修改时刻时为 None，对盘时就不走快路径。
-fn mtime_ms(meta: &std::fs::Metadata) -> Option<i64> {
-    let since_epoch = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-    i64::try_from(since_epoch.as_millis()).ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use std::time::{Duration, UNIX_EPOCH};
 
     use petalfall_modpack::{PackFormat, PackLoader, PackLoaderKind};
     use petalfall_modplatform::Platform;

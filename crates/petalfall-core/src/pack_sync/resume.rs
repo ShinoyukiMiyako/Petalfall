@@ -4,21 +4,19 @@
 //! 目标处既不是应用前、也不是应用后的样子（两次核对都对不上，多半是中断之后被玩家改过）的那一步不碰，落点移出账本，
 //! 记进更新记录的 `unlinked`。收尾中途再断掉时日志还在，下次从头核对一遍得到同样的结果，记录也不会重复追加。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
-use std::time::UNIX_EPOCH;
 
+use super::apply::settle_journal;
 use super::error::SyncError;
-use super::hash::{Checksum, ChecksumAlgo, FileMark, checksum_file};
 use super::model::{FinishMode, PathKey, PendingApply, SyncOutcome, VersionRef};
 use super::policy::strip_disabled;
 use super::steps::{self, INSTANCE_JSON_TARGET, StepContext, StepState};
 use super::store::{
     self, ApplyJournal, HistoryEntry, HistoryKind, JournalStep, Lenient, SYNC_JOURNAL_FILE,
-    SYNC_STATE_FILE, SyncState,
+    SYNC_STATE_FILE,
 };
 use crate::error::{CoreError, Result};
-use crate::game_lang::forget_filled_lines;
 use crate::modpack::{InstanceModpack, write_instance_modpack};
 
 /// from、to 取日志的 from_version、to_version。
@@ -56,6 +54,9 @@ pub async fn finish_journal(
 }
 
 /// 照日志做完：没做的与做了一半的往前走，再照应用的收尾写账本、modpack.json 与记录，删日志。
+///
+/// 日志里的 `ledger_after` 排日志时已经按要放进来的那份补齐（回到上一版的则是备份记着的那份账本），这里只去掉对不上
+/// 的落点，不再按盘重算：回到上一版放回的玩家文件若按盘重算，会被记成整合包的原样。
 async fn complete(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Result<SyncOutcome> {
     let mut diverged = Vec::new();
     for step in &journal.steps {
@@ -68,31 +69,24 @@ async fn complete(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Resu
     let dropped = dropped_keys(&diverged);
     let unlinked = unlinked_paths(cx, &diverged);
 
-    let mut ledger = journal.ledger_after.clone();
-    ledger
+    let mut settled = journal.clone();
+    settled
+        .ledger_after
         .files
         .retain(|file| !dropped.contains(&PathKey::of(&file.path)));
-    fill_landed(cx, &journal.steps, &dropped, &mut ledger).await?;
-    store::save_state(cx.version_dir, &ledger).await?;
-    write_instance_modpack(cx.version_dir, &journal.modpack_after).await?;
     // 没换成的那份（玩家改过、不碰）还是旧文件，旧记录里的行仍是落樱补的，导出时要靠它去掉。
-    for relative in &journal.refreshed_mod_defaults {
-        if !dropped.contains(&PathKey::of(relative)) {
-            forget_filled_lines(cx.version_dir, relative).await?;
-        }
-    }
-
-    let mut entry = journal.history.clone();
-    entry.kind = Lenient::Known(HistoryKind::Finish);
-    entry.at = now;
-    entry.unlinked = unlinked.clone();
-    entry.backup_ids = journal.backup_ids.clone();
-    append_once(cx.version_dir, &entry).await?;
-    store::remove_journal(cx.version_dir).await?;
+    settled
+        .refreshed_mod_defaults
+        .retain(|relative| !dropped.contains(&PathKey::of(relative)));
+    settled.history.kind = Lenient::Known(HistoryKind::Finish);
+    settled.history.at = now;
+    settled.history.unlinked = unlinked.clone();
+    settled.history.backup_ids = journal.backup_ids.clone();
+    settle_journal(cx.version_dir, &settled).await?;
 
     Ok(SyncOutcome {
-        version: entry.to,
-        history_id: entry.id,
+        version: settled.history.to,
+        history_id: settled.history.id,
         loader_changed: line_or_loader_changed(&journal.modpack_before, &journal.modpack_after),
         backup_ids: journal.backup_ids,
         unlinked,
@@ -163,7 +157,7 @@ async fn revert(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Result
         backup_ids: Vec::new(),
         extra: Default::default(),
     };
-    append_once(cx.version_dir, &entry).await?;
+    store::append_history_once(cx.version_dir, entry.clone()).await?;
     store::remove_journal(cx.version_dir).await?;
 
     Ok(SyncOutcome {
@@ -196,73 +190,6 @@ fn unlinked_paths(cx: &StepContext<'_>, diverged: &[&JournalStep]) -> Vec<String
             }
         })
         .collect()
-}
-
-/// 落地后才知道的几项按盘补齐：written（算法同 pack）、size、修改时间，以及 .jar、.zip 的 sha1。
-/// 只补这次放进来的文件；没动过的条目原样留着，玩家改过的文件不能拿此刻的修改时间去顶账本的。
-async fn fill_landed(
-    cx: &StepContext<'_>,
-    journal_steps: &[JournalStep],
-    dropped: &HashSet<PathKey>,
-    ledger: &mut SyncState,
-) -> Result<()> {
-    let landed: HashMap<PathKey, (&JournalStep, &FileMark)> = journal_steps
-        .iter()
-        .filter(|step| step.target != INSTANCE_JSON_TARGET)
-        .filter_map(|step| {
-            let after = step.after.as_ref()?;
-            let key = PathKey::of(strip_disabled(&step.target));
-            (!dropped.contains(&key)).then_some((key, (step, after)))
-        })
-        .collect();
-    for file in &mut ledger.files {
-        let Some((step, after)) = landed.get(&PathKey::of(&file.path)) else {
-            continue;
-        };
-        let path = cx.target_path(step);
-        let meta = tokio::fs::symlink_metadata(&path)
-            .await
-            .map_err(|source| io_error(&path, source))?;
-        file.size = after.size;
-        file.mtime_ms = Some(mtime_ms(&path, &meta)?);
-        file.written = match file.pack.algo() {
-            Some(ChecksumAlgo::Sha1) => Checksum::sha1(&after.sha1),
-            Some(algo) => checksum_file(&path, algo).await?,
-            // 认不出的算法是更新的版本写的，算不出来，原样留着。
-            None => file.written.clone(),
-        };
-        if file.sha1.is_some() || is_archive(&file.path) {
-            file.sha1 = Some(after.sha1.clone());
-        }
-    }
-    Ok(())
-}
-
-fn is_archive(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    lower.ends_with(".jar") || lower.ends_with(".zip")
-}
-
-/// Unix 毫秒；早于 1970 年的为负。i64 的毫秒数能表示上亿年，转换不会截断。
-fn mtime_ms(path: &Path, meta: &std::fs::Metadata) -> Result<i64> {
-    let modified = meta.modified().map_err(|source| io_error(path, source))?;
-    Ok(match modified.duration_since(UNIX_EPOCH) {
-        Ok(since) => since.as_millis() as i64,
-        Err(before) => -(before.duration().as_millis() as i64),
-    })
-}
-
-/// 收尾在追加记录之后、删日志之前断掉时，重来不再追加同一条。
-async fn append_once(version_dir: &Path, entry: &HistoryEntry) -> Result<()> {
-    let history = store::load_history(version_dir).await?;
-    if history
-        .entries
-        .iter()
-        .any(|recorded| recorded.id == entry.id)
-    {
-        return Ok(());
-    }
-    store::append_history(version_dir, entry.clone()).await
 }
 
 /// 已经不在也算删掉了：收尾可能在删完之后中断。
@@ -308,19 +235,19 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
-    use std::time::Duration;
+    use std::time::{Duration, UNIX_EPOCH};
 
     use petalfall_modpack::{PackFormat, PackLoader, PackLoaderKind};
     use petalfall_modplatform::Platform;
 
     use crate::game_lang::{read_filled_lines, record_filled_lines};
     use crate::modpack::{MODPACK_INFO_SCHEMA, read_instance_modpack};
-    use crate::pack_sync::hash::{checksum_bytes, mark_bytes};
+    use crate::pack_sync::hash::{Checksum, ChecksumAlgo, checksum_bytes, mark_bytes};
     use crate::pack_sync::policy::policy_for;
     use crate::pack_sync::store::{
         BackupClass, BackupOrigin, BackupRecord, Established, FileOrigin, HashSource, HistoryMod,
         JournalKind, LedgerFile, PackRecord, Provenance, SYNC_BACKUP_FORMAT, SYNC_JOURNAL_FORMAT,
-        SYNC_STATE_FORMAT,
+        SYNC_STATE_FORMAT, SyncState,
     };
 
     const NAME: &str = "Pack";
@@ -509,7 +436,7 @@ mod tests {
         )
     }
 
-    /// 补齐之后应有的账本。
+    /// 日志里的账本：排日志时已按暂存那份补齐落地后的 written、大小、修改时间与 sha1。
     fn ledger_after_landed() -> SyncState {
         let mut ledger = ledger_after_planned();
         for file in &mut ledger.files {
@@ -599,7 +526,7 @@ mod tests {
                 })
                 .collect(),
             ledger_before: Some(ledger_before()),
-            ledger_after: ledger_after_planned(),
+            ledger_after: ledger_after_landed(),
             modpack_before: modpack("v1", "1.0", fabric("0.15.11")),
             modpack_after: modpack("v2", "2.0", fabric("0.16.10")),
             history: journal_history(),
@@ -1022,6 +949,44 @@ mod tests {
                 FinishMode::Revert => assert_reverted(&fx, &second, (2, false)).await,
             }
         }
+    }
+
+    /// 完成时账本照日志里的写，不按盘重算：回到上一版放回的玩家文件与账本记的整合包原样不同，完成后账本仍记原样，
+    /// 之后对盘才认得出它改过。
+    #[tokio::test]
+    async fn completing_keeps_the_ledger_written_in_the_journal() {
+        let fx = Fixture::new().await;
+        let mut journal = fx.journal.clone();
+        journal.kind = Lenient::Known(JournalKind::Rollback);
+        let baseline = sha1(b"a-pack");
+        let a = journal
+            .ledger_after
+            .files
+            .iter_mut()
+            .find(|file| file.path == "mods/a.jar")
+            .unwrap();
+        a.written = baseline.clone();
+        store::save_journal(&fx.version_dir, &journal)
+            .await
+            .unwrap();
+        fx.interrupt(3, false).await;
+
+        finish_journal(&fx.version_dir, NAME, FinishMode::Complete, NOW)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            read(&fx.version_dir.join("mods/a.jar")).as_deref(),
+            Some(&b"a-new"[..])
+        );
+        let ledger = store::load_state(&fx.version_dir).await.unwrap().unwrap();
+        assert_eq!(ledger, journal.ledger_after);
+        let a = ledger
+            .files
+            .iter()
+            .find(|file| file.path == "mods/a.jar")
+            .unwrap();
+        assert_eq!(a.written, baseline);
     }
 
     #[tokio::test]

@@ -256,11 +256,18 @@ pub async fn rollback_journal(
     // 已经排了一步的盘上落点（按比较键）：同一个位置不排两步。
     let mut seen: HashSet<PathKey> = HashSet::new();
 
-    let restorable = pack.files.iter().map(|file| (pack, file)).chain(
-        player
-            .into_iter()
-            .flat_map(|record| record.files.iter().map(move |file| (record, file))),
-    );
+    // 先收成 Vec 再遍历：带闭包的迭代器跨 await 存活时，编译器证不出闭包对任意生命周期都成立，
+    // 命令层要求的 Send future 就过不了。
+    let restorable: Vec<(&BackupRecord, &BackupFile)> = pack
+        .files
+        .iter()
+        .map(|file| (pack, file))
+        .chain(
+            player
+                .into_iter()
+                .flat_map(|record| record.files.iter().map(move |file| (record, file))),
+        )
+        .collect();
     for (record, file) in restorable {
         check_path(version_dir, record, &file.path)?;
         let staged = meta_relative(version_dir, record, &file.blob)?;

@@ -544,7 +544,28 @@ pub async fn load_history(version_dir: &Path) -> Result<SyncHistory> {
 
 /// 追加到末尾（旧的在前），只留最近 [`HISTORY_KEEP`] 条。
 pub async fn append_history(version_dir: &Path, entry: HistoryEntry) -> Result<()> {
-    let mut history = load_history(version_dir).await?;
+    let history = load_history(version_dir).await?;
+    push_history(version_dir, history, entry).await
+}
+
+/// 同 [`append_history`]，已有同一 id 的记录时不再追加：应用日志的收尾在追加之后、删日志之前断掉，重来时不重复记。
+pub async fn append_history_once(version_dir: &Path, entry: HistoryEntry) -> Result<()> {
+    let history = load_history(version_dir).await?;
+    if history
+        .entries
+        .iter()
+        .any(|recorded| recorded.id == entry.id)
+    {
+        return Ok(());
+    }
+    push_history(version_dir, history, entry).await
+}
+
+async fn push_history(
+    version_dir: &Path,
+    mut history: SyncHistory,
+    entry: HistoryEntry,
+) -> Result<()> {
     history.entries.push(entry);
     let overflow = history.entries.len().saturating_sub(HISTORY_KEEP);
     history.entries.drain(..overflow);
