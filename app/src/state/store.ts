@@ -3686,7 +3686,8 @@ export class LauncherStore {
           throw error;
         });
         store.upgradeChanged(id);
-        await store.fetchInstances();
+        // 回滚已经落盘，之后读不出来不是回滚失败：照成功返回，读取的失败按刷新失败另发通知
+        await store.fetchInstances().catch((error: unknown) => store.report(ACTION_ERROR.refreshInstances, error));
         return outcome;
       },
       async previewInstanceDeletion(id) {

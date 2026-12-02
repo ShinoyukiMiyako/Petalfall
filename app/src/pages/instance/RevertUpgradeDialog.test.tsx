@@ -190,6 +190,23 @@ describe("回滚升级的确认框：确认", () => {
     expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["success", done.title, done.body]);
   });
 
+  it("回滚已做完、随后重扫实例失败：照样发完成通知，重扫的失败按刷新实例列表另报，不说成无法回滚", async () => {
+    ipc.overrides.set("revert_instance_upgrade", (): RevertOutcomeDto => ({ id: ID, rolled_back: 3, removed: [], enabled: [] }));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await open(record());
+    ipc.overrides.set("list_instances", () => {
+      throw new IpcError("io", "网络位置不可用");
+    });
+    act(() => confirmKey().click());
+    await flush();
+    expect(callsOf(ipc, "revert_instance_upgrade")).toEqual([{ id: ID }]);
+    const toasts = launcher.state.toasts.map((t) => [t.tone, t.title, t.body]);
+    const done = TASK_TOAST.reverted(ID);
+    expect(toasts).toContainEqual(["success", done.title, done.body]);
+    expect(toasts).toContainEqual(["error", ACTION_ERROR.refreshInstances, "网络位置不可用"]);
+    expect(toasts.map(([, title]) => title)).not.toContain(ACTION_ERROR.revertUpgrade);
+  });
+
   it("后端拒绝：经统一错误处理报「无法回滚升级」与后端原文，不发完成通知", async () => {
     const message = "无法回滚实例「生存」的升级：升级之后游戏版本或加载器已改动，无法回滚";
     ipc.overrides.set("revert_instance_upgrade", () => {
