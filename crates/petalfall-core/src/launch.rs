@@ -28,7 +28,7 @@ use petalfall_java::{DetectSource, JavaInstallation, select_for_major};
 use petalfall_launch::logfile::{SessionOutcome, logs_dir};
 use petalfall_launch::{
     AuthValues, AuthlibInjector, CommandBuilder, GamePaths, GameSession, JvmMemoryIssue,
-    LaunchCommand, LauncherLevel, LoaderClass, LogBatchSink, LogSource, MemoryConfig, PathWarning,
+    LaunchCommand, LauncherLevel, LogBatchSink, LogSource, MemoryConfig, PathWarning,
     QuickPlayMode, QuickPlayTarget, SessionClock, SessionLog, SyncProvider, effective_max_heap_mb,
     estimate_memory, jvm_memory_issue, long_player_name, non_ascii_path_at_risk,
     path_char_outside_code_page, path_warnings, player_name_chars_rejected, quick_play_support,
@@ -47,7 +47,7 @@ use crate::data_format::GuardMode;
 use crate::error::{CoreError, OfflineFallbackRefusal};
 use crate::event::{CoreEvent, DownloadProgress};
 use crate::facade::Petalfall;
-use crate::mods::{InstanceDirs, scan_installed};
+use crate::memory::scan_loaded_mods;
 use crate::session::GameRun;
 use crate::workdir::{discovered, read_version_json};
 
@@ -1062,19 +1062,17 @@ impl Petalfall {
                 ))
                 .await;
         }
-        // 口径同自动内存：只有装了 Mod 加载器才扫 mods 目录，原版与只装 OptiFine 的实例游戏根本不读它。
+        // 依赖体检与生成启动参数时的自动内存共用这一次扫描。启动期间 Mod 仍可改动，到那时再扫一次也只是
+        // 换个时刻的快照，游戏实际加载的是它自己启动那一刻的目录。
+        let loaded_mods = scan_loaded_mods(&chain.target, &working_dir).await?;
         // 体检只提醒、不阻断：判定是近似的，误报时挡下一局本能进得去的游戏，代价比漏报大。
-        if LoaderClass::of(&chain.target.loaders) == LoaderClass::Modded {
-            let installed =
-                scan_installed(&InstanceDirs::in_working_dir(working_dir.clone())).await?;
-            for issue in &check_dependencies(&installed).issues {
-                let (warning, text) = dependency_warning(issue);
-                // 同一种问题在崩溃页只占一张卡，逐条的细节留在启动日志里。
-                if !warnings.contains(&warning) {
-                    warnings.push(warning);
-                }
-                reporter.warn(text).await;
+        for issue in &check_dependencies(&loaded_mods).issues {
+            let (warning, text) = dependency_warning(issue);
+            // 同一种问题在崩溃页只占一张卡，逐条的细节留在启动日志里。
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
             }
+            reporter.warn(text).await;
         }
         if merged.main_class.is_none() {
             return Err(LaunchFailure::new(
@@ -1202,7 +1200,7 @@ impl Petalfall {
         reporter.stage(LaunchStage::BuildArguments).await;
         let global_memory = self.config().memory;
         let auto = if settings.memory_mb.is_none() && global_memory.auto {
-            let profile = self.memory_profile(&chain.target, &working_dir).await?;
+            let profile = self.memory_profile(&chain.target, &loaded_mods).await?;
             let system = crate::memory::read_system_memory().await?;
             Some((estimate_memory(&profile, system, java.is_64bit), system))
         } else {
@@ -2417,6 +2415,7 @@ mod tests {
 
     use crate::data_format::testing::with_fixture;
     use crate::instances::tests::{NEWER_STAMP, NEWER_WRITER, disk_state, own_format, write_stamp};
+    use crate::mods::InstanceDirs;
 
     const VERSION: &str = "1.20.1";
 
