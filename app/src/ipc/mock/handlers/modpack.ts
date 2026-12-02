@@ -33,6 +33,7 @@ import type {
   ModpackPreviewDto,
   ModpackSource,
   ModpackSummaryDto,
+  ModpackUpdateCheckDto,
   PackFileAvailability,
   PackFormat,
   PackLoader,
@@ -40,11 +41,12 @@ import type {
   PackModDto,
 } from "../../modpack";
 import { DISTRIBUTION_BLOCKED, EXPORT_EXTRAS, parseBlockedFiles } from "../../modpack";
+import type { ModLoader } from "../../mods";
 import { findMockSource, type MockPackManifest } from "../catalog";
 import type { MockArgs, MockHandlers } from "../types";
 import { ensureMockGameDir, MOCK_DATA_DIR, mockDownloadRestrictedCurseforgeFiles, mockNewInstanceTemplate, tauriArgError } from "./config";
 import { MOCK_GAME_DIR, argReader, emitCoreEvent, parsePlatform, runMockTask } from "./discover";
-import { NAME_MESSAGES, acquireMockInstance, acquireMockInstanceWithBases, addMockInstance, ensureMockSavesSettledForReading, handlers as instanceHandlers, markMockSavesRead, recordMockExport, mockInstanceIds, mockInstanceWorlds, MOCK_INSTALL_STEPS, MOCK_STEP_MS, phase, type MockInstanceHold } from "./instances";
+import { NAME_MESSAGES, acquireMockInstance, acquireMockInstanceWithBases, addMockInstance, ensureMockSavesSettledForReading, handlers as instanceHandlers, markMockSavesRead, recordMockExport, mockInstanceFacts, mockInstanceIds, mockInstanceModpack, mockInstanceWorlds, MOCK_INSTALL_STEPS, MOCK_STEP_MS, phase, type MockInstanceHold } from "./instances";
 import { DISABLED_SUFFIX, ledgerKey, mockInstance, mockModsDir, placeMockPackMods } from "./mods";
 import { isMockTaskCancelled } from "./tasks";
 
@@ -649,6 +651,46 @@ function summarizeModpack(args: MockArgs): ModpackSummaryDto {
   };
 }
 
+// ---------------------------------------------------------------- 新版本检查
+
+const MOD_LOADERS: readonly ModLoader[] = ["fabric", "quilt", "forge", "neoforge", "liteloader"];
+
+function isModLoader(kind: string): kind is ModLoader {
+  return (MOD_LOADERS as readonly string[]).includes(kind);
+}
+
+/**
+ * 与后端同一个分支：实例不存在或损坏报 version_not_installed；没有整合包记录、不是 Modrinth、缺工程或版本 id 时不检查。
+ * 其余一律报同一条版本线上有一个确定的新版本（版本号在原版本号后加 .1，游戏版本与加载器取实例自己的），另一条线没有。
+ */
+function checkModpackUpdate(args: MockArgs): ModpackUpdateCheckDto {
+  const read = argReader("check_modpack_update", args);
+  const id = nonBlank("version_id", read.string("versionId"));
+  const facts = mockInstanceFacts(id);
+  if (facts === null) throw new IpcError("version_not_installed", `本地未安装版本 ${id}`, { id });
+  const modpack = mockInstanceModpack(id);
+  if (modpack === null || modpack.platform !== "modrinth" || modpack.project_id === null || modpack.version_id === null) {
+    return { kind: "not_checked" };
+  }
+  // .mrpack 的清单必带版本号，Modrinth 来源的记录不会缺它
+  if (modpack.version === null) throw new Error(`mock 实例 ${id} 的 Modrinth 整合包记录缺版本号`);
+  const versionNumber = `${modpack.version}.1`;
+  return {
+    kind: "checked",
+    checked_at_ms: Date.now(),
+    newer: {
+      version_id: `${modpack.version_id}-next`,
+      version_number: versionNumber,
+      name: `${modpack.name} ${versionNumber}`,
+      release_channel: "release",
+      date_published: "2026-11-30T00:00:00Z",
+      game_versions: [facts.mc_version],
+      loaders: facts.loaders.filter(isModLoader),
+    },
+    other_line: null,
+  };
+}
+
 // ---------------------------------------------------------------- 导出
 
 const KB = 1024;
@@ -911,4 +953,5 @@ export const handlers: MockHandlers = {
   downloads_folder: () => MOCK_DOWNLOADS_DIR,
   preview_modpack_export: previewModpackExport,
   export_modpack: exportModpack,
+  check_modpack_update: checkModpackUpdate,
 };

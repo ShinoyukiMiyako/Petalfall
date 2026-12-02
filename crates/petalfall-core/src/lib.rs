@@ -57,10 +57,12 @@ pub mod java;
 pub mod launch;
 pub mod launcher_update;
 pub mod ledger;
+pub mod link_guard;
 pub mod loaders;
 pub mod memory;
 mod modfs;
 pub mod modpack;
+pub mod modpack_follow;
 pub mod modpack_summary;
 pub mod mods;
 pub mod modversions;
@@ -69,6 +71,7 @@ mod move_deps;
 mod move_journal;
 pub mod network;
 pub mod news;
+pub mod pack_landing;
 pub mod playtime;
 pub mod reattach;
 pub mod resources;
@@ -130,6 +133,7 @@ pub use modpack::{
     ModpackPreview, ModpackSource, PackFileAvailability, PackFileOrigin, PackModEntry,
     PreparedModpack, read_instance_modpack, validate_instance_name,
 };
+pub use modpack_follow::{ModpackUpdateCheck, ModpackVersionBrief};
 pub use modpack_summary::ModpackSummary;
 pub use mods::{InstanceMod, LocalModOutcome, ModInstallOutcome, ModSource, ModToggleOutcome};
 pub use modversions::ProjectInfo;

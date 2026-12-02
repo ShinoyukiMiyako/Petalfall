@@ -811,3 +811,23 @@ export const CRASH_PAGE_COPY = {
   },
   retry: "重试",
 } as const;
+
+export const MODPACK_CARD_COPY = {
+  title: "整合包",
+  kvSource: "来源",
+  kvPack: "名称与版本",
+  kvUpdate: "更新",
+  checkUpdates: "检查更新",
+  checking: "正在检查…",
+  openOnPlatform: (platform: string) => `在 ${platform} 上查看`,
+  openFailed: "无法打开整合包的平台页面",
+  newer: (version: string) => `有新版本 ${version}`,
+  upToDate: "已是最新版本",
+  otherLine: (line: string, version: string) => `另有面向 ${line} 的版本 ${version}`,
+  currentMissing: (platform: string) => `在 ${platform} 上未找到当前版本`,
+  offline: (platform: string) => `上次检查未能连接到 ${platform}`,
+  lastChecked: (when: string) => `上次检查：${when}`,
+  notCheckedLocal: "从本地文件导入，不检查更新",
+  notCheckedPlatform: (platform: string) => `${platform} 整合包不检查更新`,
+  newerTag: "有新版本",
+} as const;

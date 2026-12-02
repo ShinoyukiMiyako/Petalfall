@@ -153,8 +153,8 @@
   overflow: hidden;
 }
 
-/* 「当前」标签外面那层弹入弹出的包裹：它才是这一行的弹性项 */
-.currentSlot {
+/* 「当前」「有新版本」标签外面那层弹入弹出的包裹：它才是这一行的弹性项 */
+.markSlot {
   display: inline-flex;
   flex: none;
 }
@@ -217,7 +217,7 @@
   --icon-button-base: var(--sk-surface);
 }
 
-.coverArea:has(> .cover:is([data-source="texture"], [data-source="remote"])) :is(.chip, .currentTag) {
+.coverArea:has(> .cover:is([data-source="texture"], [data-source="remote"])) :is(.chip, .markTag) {
   background-color: var(--sk-surface);
 }
 

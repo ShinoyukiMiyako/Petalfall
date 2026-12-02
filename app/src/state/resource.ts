@@ -5,6 +5,8 @@
 //   没人看的直接丢弃，下次有人要时再取。key 用冒号分段，「history:1.21」不会误伤「history:1.21.1」。
 // - 失效后旧请求晚到的结果按版本号丢弃，界面不会被旧数据覆盖。
 // - 错误进入 error 状态由页面原位呈现（模块级错误），不吞、不转成空数据。出错的条目没人看了就丢掉，下次有人要时重新请求。
+// - 只看不取（watch、usePeekResource）：读别处已经取到的数据，不建条目、不发请求、不算订阅者。用在顺带显示、
+//   不值得为它发请求的位置，数据有没有、新不新全由真正订阅它的页面决定。
 
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 
@@ -31,6 +33,7 @@ export type ResourceResult<T> = (
 };
 
 interface Entry {
+  key: string;
   snapshot: ResourceSnapshot<unknown>;
   fetcher: () => Promise<unknown>;
   listeners: Set<() => void>;
@@ -57,6 +60,8 @@ export class ResourceCache {
   private entries = new Map<string, Entry>();
   private clock = 0;
   private errorObservers = new Set<(error: Error) => void>();
+  /** 只看不取的一方，按 key 存。与条目分开放：key 上还没有条目时也能看，条目丢掉时它们也不跟着丢。 */
+  private watchers = new Map<string, Set<() => void>>();
 
   /** 旁听请求失败（错误照常进入条目的 error 状态）：联网状态据此判断要不要探测连通性。返回退订函数。 */
   observeErrors(observer: (error: Error) => void): () => void {
@@ -69,7 +74,7 @@ export class ResourceCache {
   private entry(key: string, fetcher: () => Promise<unknown>): Entry {
     let entry = this.entries.get(key);
     if (entry === undefined) {
-      entry = { snapshot: LOADING_SNAPSHOT, fetcher, listeners: new Set(), version: 0, inFlight: false, lastUsed: ++this.clock };
+      entry = { key, snapshot: LOADING_SNAPSHOT, fetcher, listeners: new Set(), version: 0, inFlight: false, lastUsed: ++this.clock };
       this.entries.set(key, entry);
     }
     return entry;
@@ -78,6 +83,18 @@ export class ResourceCache {
   private set(entry: Entry, snapshot: ResourceSnapshot<unknown>): void {
     entry.snapshot = snapshot;
     for (const listener of [...entry.listeners]) listener();
+    this.notifyWatchers(entry.key);
+  }
+
+  /** 丢掉条目：看着它的一方读到的数据随之没了，一并通知。 */
+  private drop(key: string): void {
+    this.entries.delete(key);
+    this.notifyWatchers(key);
+  }
+
+  private notifyWatchers(key: string): void {
+    const watchers = this.watchers.get(key);
+    if (watchers !== undefined) for (const watcher of [...watchers]) watcher();
   }
 
   private fetch(key: string, entry: Entry, fetcher: () => Promise<unknown> = entry.fetcher): void {
@@ -113,7 +130,7 @@ export class ResourceCache {
   private sweepIfAbandoned(key: string, entry: Entry): void {
     if (entry.listeners.size > 0 || entry.snapshot.status !== "error") return;
     setTimeout(() => {
-      if (this.entries.get(key) === entry && entry.listeners.size === 0 && entry.snapshot.status === "error") this.entries.delete(key);
+      if (this.entries.get(key) === entry && entry.listeners.size === 0 && entry.snapshot.status === "error") this.drop(key);
     }, 0);
   }
 
@@ -129,6 +146,24 @@ export class ResourceCache {
       entry.lastUsed = ++this.clock;
       this.sweepIfAbandoned(key, entry);
       this.evictIdle();
+    };
+  }
+
+  /**
+   * 只看不取：key 上的条目取到数据、重取、被丢掉时通知 listener，此刻的数据用 snapshot 读。不建条目、不发请求，
+   * 也不算订阅者：失效时不会因为它重取，最久未用淘汰与出错条目的清理都照常把条目算作没人看。返回退订函数。
+   */
+  watch(key: string, listener: () => void): () => void {
+    let watchers = this.watchers.get(key);
+    if (watchers === undefined) {
+      watchers = new Set();
+      this.watchers.set(key, watchers);
+    }
+    const own = watchers;
+    own.add(listener);
+    return () => {
+      own.delete(listener);
+      if (own.size === 0 && this.watchers.get(key) === own) this.watchers.delete(key);
     };
   }
 
@@ -167,7 +202,7 @@ export class ResourceCache {
     for (const [key, entry] of [...this.entries]) {
       if (!matchesPrefix(key, prefix)) continue;
       if (entry.listeners.size > 0) this.fetch(key, entry);
-      else this.entries.delete(key);
+      else this.drop(key);
     }
   }
 
@@ -199,7 +234,7 @@ export class ResourceCache {
     const idle = [...this.entries].filter(([, e]) => e.listeners.size === 0 && !e.inFlight);
     if (idle.length <= IDLE_ENTRY_LIMIT) return;
     idle.sort(([, a], [, b]) => a.lastUsed - b.lastUsed);
-    for (const [key] of idle.slice(0, idle.length - IDLE_ENTRY_LIMIT)) this.entries.delete(key);
+    for (const [key] of idle.slice(0, idle.length - IDLE_ENTRY_LIMIT)) this.drop(key);
   }
 }
 
@@ -234,4 +269,14 @@ export function useResource<T>(key: string | null, fetcher: () => Promise<T>, ca
     cache.refresh(key);
   }, [cache, key]);
   return { ...snap, reload, refresh } as ResourceResult<T>;
+}
+
+/**
+ * 只看某个 key 上此刻已有的数据（见 ResourceCache.watch），自己从不请求：别处取到之前、条目被丢掉之后为 undefined；
+ * 重取期间与重取失败时是上一次成功的数据，与快照的 data 同一口径。key 为 null 时不看。
+ */
+export function usePeekResource<T>(key: string | null, cache: ResourceCache = resources): T | undefined {
+  const subscribe = useCallback((listener: () => void) => (key === null ? () => undefined : cache.watch(key, listener)), [cache, key]);
+  const getSnapshot = useCallback(() => (key === null ? undefined : (cache.snapshot(key).data as T | undefined)), [cache, key]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
