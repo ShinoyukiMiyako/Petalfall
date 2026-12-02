@@ -924,7 +924,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 - 位置：`<游戏目录>/.petalfall/bisect`（`Sandbox::root_in`），工作目录 `work/`，第 n 轮的会话日志目录 `trials/<n>/`。同一时间整台机器只有一次排查，开始时先删掉整个 `bisect/` 再建。
 - 复制源是原实例此刻的工作目录（`resolve_working_dir`：隔离实例是 `versions/<id>/`，不隔离的就是游戏目录本身）。不复制的（顶层名不分大小写比较）：`.petalfall`（不隔离时它还是 `bisect` 自己的上级）、`saves`、`logs`、`crash-reports`、`screenshots`、`backups`、`versions`、`libraries`、`assets`、`<id>.jar`、`<id>.json`、`<id>-natives`、名字形如 `hs_err_pid*.log` 的文件；`mods/` 下以 `.disabled` 结尾的文件；符号链接与目录联接（`scan_tree` 单列，不跟随也不复制）。其余照抄，包括 `config`、`defaultconfigs`、`kubejs`、`resourcepacks`、`shaderpacks`、`options.txt` 与整合包自带的任意目录：启动崩溃常与它们有关，按白名单复制会漏。
-- 复制前按过滤后的总字节加 512 MiB 余量与 `available_space(游戏目录)` 比，不够报 `bisect_no_space`。逐个文件 `std::fs::copy`，每个文件之后看一次取消、报一次进度；不算哈希、不读回比对，副本用完即删，用不着移动实例那套校验。
+- 复制前按过滤后的总字节加 512 MiB 余量与 `available_space(游戏目录)` 比，不够报 `bisect_no_space`。逐个文件 `std::fs::copy`，每个文件之后看一次取消、报一次进度；不算哈希、不读回比对，副本用完即删，用不着移动实例那套校验。排查只占 `modifying`，复制期间玩家照样能启停、删除、更新 Mod：盘点之后从原实例里消失的文件（复制报找不到、回头看源也不在）跳过，不让整次排查失败，副本照原实例此刻的样子。
 - 候选：复制完扫 `work/mods`（`scan_mods_dir`，不带缓存），启用的 jar 全是候选（停用的没复制进来）。每轮的启停只改候选，只在 `work/mods` 里改名（`a.jar` 与 `a.jar.disabled` 互换，幂等，`apply_enabled`），原实例一个字节都不动。
 - 清理：无论怎样结束（含出错与取消）都删 `work/`；`trials/` 留给玩家查看，下次排查开始或落樱下次打开时删掉（`discard_bisect_leftovers`，开机由 `crash_bisect::sweep_in_background` 在后台调，失败只记 warn）。退出时没等完、或落樱被强行结束时留下的副本也由它删。清扫与排查都整棵树地删、建，`CrashBisectSlot` 管着 `bisect/` 的使用权：清扫在 setup 里同步占住、删完放开，清扫没删完时开始的排查登记任务后先等它（等的时候照样能取消），免得两边撞上对方刚删掉的项、或清扫删掉新副本里刚复制进去的文件。副本没建成（复制失败或中途取消）时调用方拿不到 `Sandbox`，编排改删整个 `bisect/`（`Sandbox::remove_all`）：开始时已清掉上一次留下的，里面只有这一次的半成品。得出结论之后删 `work/` 失败只记 warn，报告照常交回，不为删不掉的副本丢掉结论。`bisect/` 是临时目录，旧版本打开这个游戏目录时不读它，不加数据格式号。
 

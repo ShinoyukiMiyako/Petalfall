@@ -221,7 +221,8 @@ impl CopyPlan {
         self.files.push(TreeFile { rel, size });
     }
 
-    /// 在 `work` 下建目录、逐个复制文件：每个文件之前看一次取消，之后报一次进度。阻塞函数。
+    /// 在 `work` 下建目录、逐个复制文件：每个文件之前看一次取消，之后报一次进度。盘点之后从原实例里消失的文件
+    /// （排查只占 `modifying`，复制期间玩家照样能启停、删除、更新 Mod）跳过，副本照原实例此刻的样子。阻塞函数。
     fn copy(
         &self,
         source: &Path,
@@ -240,8 +241,13 @@ impl CopyPlan {
         for file in &self.files {
             check_cancel(cancel)?;
             let src = source.join(&file.rel);
-            fs::copy(&src, work.join(&file.rel)).map_err(|err| io_error(&src, err))?;
-            // 按盘点时的大小累计：文件在盘点之后变了，进度也不会超过总数。
+            if let Err(err) = fs::copy(&src, work.join(&file.rel)) {
+                if !vanished(&src, &err)? {
+                    return Err(io_error(&src, err));
+                }
+                tracing::debug!(path = %src.display(), "盘点之后原实例里的文件已不在，不进副本");
+            }
+            // 按盘点时的大小累计：文件在盘点之后变了或不在了，进度也照样走到总数。
             copied += file.size;
             progress(copied, self.total_bytes);
         }
@@ -277,6 +283,18 @@ fn skipped(rel: &Path, version_id: &str) -> bool {
         && names
             .next()
             .is_some_and(|child| child.ends_with(DISABLED_SUFFIX))
+}
+
+/// 复制 `src` 失败是不是因为它已不在原实例里。找不到文件也可能是副本那头的目录不在，所以回头再看一眼源。
+fn vanished(src: &Path, err: &io::Error) -> Result<bool> {
+    if err.kind() != ErrorKind::NotFound {
+        return Ok(false);
+    }
+    match fs::symlink_metadata(src) {
+        Ok(_) => Ok(false),
+        Err(source) if source.kind() == ErrorKind::NotFound => Ok(true),
+        Err(source) => Err(io_error(src, source)),
+    }
 }
 
 /// 把 `mods` 里的候选 `name` 改到启用或停用的文件名；已是目标状态不动。阻塞函数。
@@ -590,6 +608,48 @@ mod tests {
         assert!(err.is_cancelled(), "{err:?}");
         let work = Sandbox::root_in(&game).join(WORK_DIR);
         assert_eq!(files_in(&work).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn files_gone_from_the_instance_after_the_scan_are_left_out_of_the_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (game, working) = isolated(tmp.path());
+        let total: u64 = ISOLATED_COPIED
+            .iter()
+            .map(|rel| fs::metadata(working.join(rel)).unwrap().len())
+            .sum();
+        let last = Arc::new(Mutex::new(None));
+        // 盘点完、文件还没开始复制时，玩家在 Mod 页停用了 b.jar（改名），又删掉了一份配置。
+        let progress: CopyProgress = {
+            let working = working.clone();
+            let last = Arc::clone(&last);
+            Arc::new(move |copied, total| {
+                if copied == 0 {
+                    let mods = working.join("mods");
+                    fs::rename(mods.join("b.jar"), mods.join("b.jar.disabled")).unwrap();
+                    fs::remove_file(working.join("config").join("x.toml")).unwrap();
+                }
+                *last.lock().unwrap() = Some((copied, total));
+            })
+        };
+
+        let sandbox = Sandbox::create(&game, ID, &working, None, progress)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            files_in(sandbox.work_dir()),
+            [
+                "defaultconfigs/y.toml",
+                "kubejs/startup_scripts/s.js",
+                "mods/1.20.1/e.jar",
+                "mods/1.20.1/f.jar.disabled",
+                "mods/a.jar",
+                "options.txt",
+                "resourcepacks/r.zip",
+            ]
+        );
+        assert_eq!(*last.lock().unwrap(), Some((total, total)));
     }
 
     #[tokio::test]
