@@ -3081,6 +3081,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sys-locale",
+ "sysinfo",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
