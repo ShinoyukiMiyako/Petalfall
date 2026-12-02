@@ -257,7 +257,8 @@ export const OVERVIEW_COPY = {
   openWorld: (name: string) => `打开「${name}」所在文件夹`,
   enterWorld: (name: string) => `进入「${name}」`,
   /**
-   * 「进入」不能点的原因，键与 enterWorldBlock 的结论一一对应；被当作基底的结论带着使用者，走 INSTANCE_IN_USE_COPY.launch。
+   * 「进入」不能点的原因，键与 enterWorldBlock 的字符串结论一一对应；带对象的结论（被当作基底、依赖的实例正忙、准入规则）
+   * 与启动入口说同一句，分别走 INSTANCE_IN_USE_COPY.launch、LAUNCH_COPY.baseBusy 与 LAUNCH_COPY.admission。
    * broken 只给修得好的实例：整合包没导入完、补全修不好的经 ops 的 brokenBlockReason 换成各自的说法。
    */
   enterWorldBlocked: {

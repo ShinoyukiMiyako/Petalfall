@@ -4717,6 +4717,22 @@ describe("实例详情：存档直达", () => {
     ]);
   });
 
+  it("另一个实例在运行、两者都不隔离：「进入」写明共用游戏目录，点了不发 launch_game", async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+    await open("overview");
+    await act(async () => {
+      await launcher.actions.launch("创造");
+    });
+    await flush();
+    const play = playButton("旧世界");
+    expect(play.getAttribute("aria-disabled")).toBe("true");
+    expect(await hoverTip(play)).toContain("「创造」正在运行，与此实例共用游戏目录。请为其中一个实例开启隔离后再同时运行");
+    click(play);
+    await flush();
+    expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["创造"]);
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([["创造", "running"]]);
+  });
+
   it("启动时发现版本文件没了：重扫实例列表，入口才换得成修复并启动", async () => {
     ipc.overrides.set("launch_game", () => {
       throw new IpcError("version_not_installed", `本地未安装版本 ${ID}`, { id: ID });
