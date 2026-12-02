@@ -5500,20 +5500,29 @@ mod tests {
         // endpoint_groups 定义在 update_channels.rs，用处只有 fetch_conclusion 这一处。
         assert_eq!(total("endpoint_groups("), 2);
         assert_eq!(in_updater("endpoint_groups("), 1);
-        // channel_endpoints 除了定义，在这个文件里只交给 endpoint_groups；别处只有立即切换的下载在
-        // download_channel_switch 里按偏好通道的端点逐个再问，问的就是生效的偏好。
+        // channel_endpoints 除了定义，在这个文件里只交给 endpoint_groups；别处只有 update_switch.rs：
+        // 导入一处，加上立即切换的下载在 download_channel_switch 里按偏好通道的端点逐个再问的一处，问的就是生效的偏好。
         let (switch_source, _) = include_str!("update_switch.rs")
             .split_once("#[cfg(test)]")
             .unwrap();
+        let switch_rs = lines
+            .iter()
+            .map(|(file, _)| file)
+            .find(|file| file.ends_with("update_switch.rs"))
+            .expect("没读到 update_switch.rs 的源码")
+            .clone();
         let in_switch_download = code_of(&top_level_fn_named(
             switch_source,
             "download_channel_switch",
         ))
         .matches("channel_endpoints")
         .count();
-        assert!(in_switch_download <= 1, "{in_switch_download}");
-        assert_eq!(total("channel_endpoints"), 2 + in_switch_download);
-        assert_eq!(in_updater("channel_endpoints"), 2);
+        assert_eq!(in_switch_download, 1);
+        let mut endpoints = occurrences(&lines, "channel_endpoints");
+        endpoints.sort();
+        let mut expected = vec![(updater_rs.clone(), 2), (switch_rs, 1 + in_switch_download)];
+        expected.sort();
+        assert_eq!(endpoints, expected);
         assert_eq!(fetch.matches("channel_endpoints").count(), 1, "{fetch}");
         let channels_source = include_str!("update_channels.rs");
         let groups = top_level_fn(channels_source, "pub(crate) fn endpoint_groups(");

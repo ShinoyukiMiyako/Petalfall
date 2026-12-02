@@ -320,6 +320,9 @@ pub fn run() {
             commands::updater::install_update,
             commands::updater::set_install_on_exit,
             commands::updater::set_update_channel,
+            commands::update_switch::prepare_channel_switch,
+            commands::update_switch::download_channel_switch,
+            commands::update_switch::cancel_channel_switch,
             // -- window --
             commands::window::restore_window_without_focus,
             commands::window::reveal_main_window,
