@@ -4,7 +4,7 @@
 // 偏好比包的通道慢时，选项块下面条件出现「立即切换到…」一行，同在这个加载门里；它在加载前不知道有没有，不占骨架。
 // 上次拉起的安装程序没起来时，状态行上面另有一块说明，给出到发布页手动下载的出路；它晚到，由让位把下面的行滑下去。
 
-import { memo, useCallback, useState, type ReactNode } from "react";
+import { memo, useCallback, useRef, useState, type ReactNode, type Ref } from "react";
 import { REPO_URL } from "../../../lib/app-info";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { useDisplayCount } from "../../../lib/progress-display";
@@ -20,7 +20,7 @@ import { CardHeader } from "../../../ui/CardHeader";
 import { ConfirmDialog } from "../../../ui/ConfirmDialog";
 import { LabelSlot } from "../../../ui/LabelSlot";
 import { Loadable } from "../../../ui/Loadable";
-import { RadioTile, type RadioTileOption } from "../../../ui/RadioTile";
+import { RadioTile, type RadioTileHandle, type RadioTileOption } from "../../../ui/RadioTile";
 import { SettingRow } from "../../../ui/SettingRow";
 import { Skeleton } from "../../../ui/Skeleton";
 import { SmoothPercent } from "../../../ui/SmoothPercent";
@@ -167,6 +167,8 @@ function StatusSkeleton() {
 }
 
 interface ChannelPickerProps {
+  /** 选项块组的聚焦句柄：「更改为…」写完后那一行收起，焦点交给选回的那一块。 */
+  tilesRef?: Ref<RadioTileHandle<ChannelId>>;
   preference: ChannelId;
   packageChannel: ChannelId;
   locked: boolean;
@@ -187,7 +189,7 @@ interface PendingChange {
  * 选更慢的线不另确认，代价由状态行当场写明；正在下载或已下好时先确认，取消则选项回到原值。
  * 方向键在单选组里是移动并立即选中，每按一下都写一次；检查只在停下来之后由外壳发起。
  */
-export const ChannelPicker = memo(function ChannelPicker({ preference, packageChannel, locked, costOf, setChannel }: ChannelPickerProps) {
+export const ChannelPicker = memo(function ChannelPicker({ tilesRef, preference, packageChannel, locked, costOf, setChannel }: ChannelPickerProps) {
   const write = useSettingWrite(preference, UPDATE_COPY.channelTitle, setChannel);
   const [pending, setPending] = useState<PendingChange | null>(null);
   // 确认框开着时选项先停在要改成的那一项上，取消才回到原值
@@ -221,6 +223,7 @@ export const ChannelPicker = memo(function ChannelPicker({ preference, packageCh
         <span className={s.channelDesc}>{UPDATE_COPY.channelDesc}</span>
       </span>
       <RadioTile<ChannelId>
+        ref={tilesRef}
         ariaLabel={UPDATE_COPY.channelTitle}
         columns={3}
         value={asking === null ? write.value : asking}
@@ -289,6 +292,17 @@ export function UpdateCard() {
   const missed = useUpdateInstallerMissed();
   // 「切换到…」发起的检查加判定还没回来：那一行的按钮转圈，状态行同时是检查中
   const [judging, setJudging] = useState(false);
+  const channelTiles = useRef<RadioTileHandle<ChannelId>>(null);
+
+  const changeBack = async (packageChannel: ChannelId) => {
+    // 只改本地偏好、不装任何东西，随时能再选回去，所以不确认；写入失败的说法与选项块相同
+    const result = await run(() => updater.setChannel(packageChannel), saveFailed(UPDATE_COPY.channelTitle));
+    if (!result.ok) return;
+    // 偏好回到包的通道，「立即切换到…」一行连同按下的按钮一起收起：焦点交给选项块里选回的那一块，不落回 body
+    const tiles = channelTiles.current;
+    if (tiles === null) throw new Error("「立即切换到…」一行在场时更新通道选项块应当也在");
+    tiles.focus(packageChannel);
+  };
 
   const prepareSwitch = async () => {
     setJudging(true);
@@ -306,8 +320,7 @@ export function UpdateCard() {
         void prepareSwitch();
         return;
       case "change_back":
-        // 只改本地偏好、不装任何东西，随时能再选回去，所以不确认；写入失败的说法与选项块相同
-        void run(() => updater.setChannel(packageChannel), saveFailed(UPDATE_COPY.channelTitle));
+        void changeBack(packageChannel);
         return;
       case "open_panel":
         void run(openUpdatePanel, UPDATE_COPY.openPanelFailed);
@@ -385,7 +398,14 @@ export function UpdateCard() {
         <RowFlow>
           <StatusLine view={view} onAction={onAction} />
           {choice !== null && (
-            <ChannelPicker preference={choice.preference} packageChannel={choice.packageChannel} locked={choice.locked} costOf={changeCost} setChannel={updater.setChannel} />
+            <ChannelPicker
+              tilesRef={channelTiles}
+              preference={choice.preference}
+              packageChannel={choice.packageChannel}
+              locked={choice.locked}
+              costOf={changeCost}
+              setChannel={updater.setChannel}
+            />
           )}
           <Appear>{switchRow !== null && <SwitchRow key="switch" view={switchRow} onAction={(action) => onSwitchAction(action, switchRow.packageChannel)} />}</Appear>
         </RowFlow>

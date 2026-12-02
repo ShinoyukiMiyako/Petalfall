@@ -2652,7 +2652,7 @@ describe("设置页：关于与启动器更新", () => {
         expect(toasts()).toEqual([]);
       });
 
-      it("读不了本机数据：按钮是「更改为预览版」，点了直接把偏好改回包的通道、不弹确认，那一行随之收起", async () => {
+      it("读不了本机数据：按钮是「更改为预览版」，点了直接把偏好改回包的通道、不弹确认，那一行随之收起，焦点交给选回的那一块", async () => {
         setMockUpdatePreference("beta");
         judgment = { target_channel: "beta", state: "data_too_new", version: "1.0.0-beta.5", date: null };
         await mount("about");
@@ -2667,6 +2667,7 @@ describe("设置页：关于与启动器更新", () => {
         expect(openDialogs()).toEqual([]);
         expect(checkedTiles()).toEqual(["预览版"]);
         expect(switchRows()).toEqual([]);
+        expect(document.activeElement).toBe(radio("预览版"));
         expect(status()).toEqual(["当前版本 1.0.0-dev.60", "已开启启动时自动检查"]);
       });
 
