@@ -311,7 +311,7 @@ describe("会话：状态容器里的启动与结束", () => {
     await pending;
     expect(store.getState().session).toMatchObject({ phase: "failed", failure: { code: "java_missing", params: { major: 21, mc_version: "1.21.1" } } });
     const toast = store.getState().toasts.find((t) => t.tone === "error");
-    expect(toast).toMatchObject({ title: "「生存」启动失败", body: "找不到 Java 21", action: { label: "下载 Java 21" } });
+    expect(toast).toMatchObject({ title: "「生存」启动失败", body: "未找到 Java 21", action: { label: "下载 Java 21" } });
     store.stop();
   });
 });

@@ -37,7 +37,7 @@ export interface MoveInstanceModalProps {
   inst: InstanceSummary;
   /** 实例此刻不能移的原因（与菜单项同一条）；能移为 undefined。 */
   lockReason: string | undefined;
-  /** 目标里已有同名版本时的「去重命名」：头图就地改名，实例库去设置页。 */
+  /** 目标里已有同名版本时的「重命名实例」：头图就地改名，实例库去设置页。 */
   onRename(): void;
   onClose(): void;
 }

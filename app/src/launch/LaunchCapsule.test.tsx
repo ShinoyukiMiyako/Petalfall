@@ -329,7 +329,7 @@ describe("损坏面的带原因禁用", () => {
     ["没被占着", null],
     ["同时正在备份（修不好排在被占着之前说）", "backing_up" as const],
   ])("补全修不好、%s：「修复并启动」保持可聚焦、读出不可用，提示是后端给的原因，点了不发补全", async (_name, activity) => {
-    const reason = "缺少版本 JSON，也没有记下当初装的是什么";
+    const reason = "缺少版本 JSON，且未记录原先安装的内容";
     await refreshWith({ activity, unrepairable_reason: reason, unrepairable_kind: "no_record" });
     const go = repair();
     act(() => go.focus());
@@ -355,11 +355,11 @@ describe("损坏面的带原因禁用", () => {
 });
 
 describe("失败面的「修复实例」", () => {
-  it("版本文件不完整、失败后重扫出实例补全修不好：点了不发补全，按补全的标题报出后端给的原因", async () => {
+  it("版本文件不完整、失败后重扫出实例无法通过补全修复：点了不发补全，按补全的标题报出后端给的原因", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const reason = "缺少版本 JSON，也没有记下当初装的是什么";
+    const reason = "缺少版本 JSON，且未记录原先安装的内容";
     ipc.overrides.set("launch_game", () => {
-      throw new IpcError("version_broken", "版本 JSON 读不出来");
+      throw new IpcError("version_broken", "无法读取版本 JSON");
     });
     await act(async () => {
       await launcher.actions.launch("生存");

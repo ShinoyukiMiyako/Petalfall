@@ -219,7 +219,7 @@ describe("停在实例页时游戏目录因数据格式打不开", () => {
 
     // 重读实例列表，这次读不到（不是数据格式的拒绝）：切片出错，旧列表留着
     ipc.overrides.set("list_instances", () => {
-      throw new IpcError("invalid_game_directory", `游戏目录 ${GAME_DIR} 不能用：找不到网络路径`, { path: GAME_DIR, problem: "unavailable" });
+      throw new IpcError("invalid_game_directory", `游戏目录 ${GAME_DIR} 不可用：找不到网络路径`, { path: GAME_DIR, problem: "unavailable" });
     });
     await act(async () => {
       await launcher.actions.reload("instances");

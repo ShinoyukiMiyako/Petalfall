@@ -143,12 +143,12 @@ export function validateGameDir(raw: string): string {
 const PROBLEM_TEXT: Record<GameDirectoryProblem, string> = {
   empty: "路径为空",
   not_absolute: "不是绝对路径",
-  contains_bang: "路径里有「!」，Java 会读不出里面的游戏文件",
-  unavailable: "这个位置现在访问不到",
+  contains_bang: "路径中包含「!」，Java 将无法读取该目录中的游戏文件",
+  unavailable: "当前无法访问此位置",
 };
 
 function invalidGameDir(path: string, problem: GameDirectoryProblem): IpcError {
-  return new IpcError("invalid_game_directory", `游戏目录 ${path} 不能用：${PROBLEM_TEXT[problem]}`, { path, problem });
+  return new IpcError("invalid_game_directory", `游戏目录 ${path} 不可用：${PROBLEM_TEXT[problem]}`, { path, problem });
 }
 
 function directoryName(path: string): string {
@@ -175,7 +175,7 @@ export function ensureMockGameDir(args: MockArgs, command: string): void {
   if (typeof expected !== "string") throw tauriArgError(command, "gameDir", "missing required key gameDir");
   const current = config.game_dir;
   if (samePath(expected, current)) return;
-  throw new IpcError(GAME_DIR_CHANGED_ERROR_CODE, `当前游戏目录已经换了，不是发起任务时的那个（发起于 ${expected}，当前是 ${current}）`, { expected, current });
+  throw new IpcError(GAME_DIR_CHANGED_ERROR_CODE, `当前游戏目录与发起任务时的目录不一致（发起时为 ${expected}，当前为 ${current}）`, { expected, current });
 }
 
 /** 游戏目录的显示名，与目录列表同一规则；还没记录的文件夹也按它推。 */
@@ -284,7 +284,7 @@ export function parseNamedDirectory(raw: unknown, command: string): NamedDirecto
   if (typeof dto.name !== "string" || typeof dto.path !== "string") throw tauriArgError(command, "extraDirectories", "name 与 path 须为字符串");
   const path = validateGameDir(dto.path);
   const name = dto.name.trim();
-  if (name === "") throw new IpcError("invalid_argument", `目录 ${path} 的名字不能为空`);
+  if (name === "") throw new IpcError("invalid_argument", `目录 ${path} 的名称不能为空`);
   return { name, path };
 }
 
@@ -411,7 +411,7 @@ function updateConfig(args: MockArgs): void {
   }
   if (args.cacheDirectory !== undefined) next.cache_directory = requireString(args, "cacheDirectory", "update_config");
   const clearClientId = args.clearClientId !== undefined && requireBoolean(args, "clearClientId");
-  if (args.clientId !== undefined && clearClientId) throw new IpcError("invalid_argument", "clientId 与 clearClientId 不能同时给");
+  if (args.clientId !== undefined && clearClientId) throw new IpcError("invalid_argument", "clientId 与 clearClientId 不能同时提供");
   if (args.clientId !== undefined) {
     if (requireString(args, "clientId", "update_config").trim() === "") throw new IpcError("invalid_argument", "client_id 不能为空");
     next.has_client_id = true;
@@ -441,14 +441,14 @@ function updateConfig(args: MockArgs): void {
   // 与后端一致：补丁带了代理的任何一项时按应用后的结果查，手动代理缺主机或端口就整次拒绝，不留下用户以为开着、其实连不上的代理
   const touchesProxy = args.proxyMode !== undefined || args.proxyHost !== undefined || args.proxyPort !== undefined;
   if (touchesProxy && (next.proxy_mode === "http" || next.proxy_mode === "socks5") && (next.proxy_host === "" || next.proxy_port === null)) {
-    throw new IpcError("invalid_argument", "指定 HTTP 或 SOCKS5 代理时主机与端口都要填");
+    throw new IpcError("invalid_argument", "指定代理时请同时填写主机与端口");
   }
   config = next;
 }
 
 /** 与后端 parse_proxy_host 一致：去掉首尾空白与方括号后存，空串合法（表示没填）；拦下的写法不分哪一条，报同一句。 */
 function parseProxyHost(raw: string): string {
-  if (checkProxyHost(raw) !== null) throw new IpcError("invalid_argument", `代理主机 ${raw.trim()} 不合法：只填主机名或 IP，端口另填`);
+  if (checkProxyHost(raw) !== null) throw new IpcError("invalid_argument", `代理主机 ${raw.trim()} 不合法：请只填写主机名或 IP，端口单独填写`);
   return normalizeProxyHost(raw);
 }
 

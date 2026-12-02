@@ -92,7 +92,7 @@ where
     for name in objects.keys() {
         if let Err(problem) = check_relative_path(name) {
             return Err(serde::de::Error::custom(format!(
-                "资源逻辑名 {name:?} {problem}，会落到资源目录之外"
+                "资源逻辑名 {name:?} {problem}，将落到资源目录之外"
             )));
         }
     }

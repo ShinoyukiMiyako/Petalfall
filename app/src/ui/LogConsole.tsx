@@ -601,7 +601,7 @@ export function LogConsole({
             {omittedShown && (
               <div ref={omittedRef} className={styles.omitted}>
                 <span className={styles.omittedText}>
-                  较早的 <span className={styles.omittedCount}>{omitted}</span> 行已省略，完整日志在 latest.log
+                  较早的 <span className={styles.omittedCount}>{omitted}</span> 行已省略，完整日志见 latest.log
                 </span>
                 {onOpenLogFile !== undefined && (
                   <Button variant="ghost" size="sm" icon="file-text" onClick={onOpenLogFile}>

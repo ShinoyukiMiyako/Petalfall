@@ -119,9 +119,9 @@ fn refusal_prompt(
 ) -> Prompt {
     let (headline, body, question, on_yes) = match refusal {
         DataRootRefusal::TooNew { written_by, .. } => {
-            let headline = format!("{APP_NAME} {app_version} 读不了这里的数据");
+            let headline = format!("{APP_NAME} {app_version} 无法读取此处的数据");
             let root = data_root.display();
-            let kept = "为了不读错、不弄坏，这次没有打开，也没有改动这里的设置、账户和其他数据。";
+            let kept = "为避免误读或损坏，本次未打开，也未更改此处的设置、账户与其他数据。";
             match written_by.as_deref().and_then(trusted_written_by) {
                 Some(writer) => {
                     let label = channel_label(writer.channel);
@@ -129,39 +129,39 @@ fn refusal_prompt(
                     (
                         headline,
                         format!(
-                            "{root} 里的设置和账户已经被{named} 用过，这个版本读不了。{kept}装上{named} 或更新的版本，就能接着用这些数据。"
+                            "{root} 中的设置与账户已被{named} 使用过，此版本无法读取。{kept}如需继续使用这些数据，请安装{named} 或更高版本。"
                         ),
-                        format!("现在打开{label}的下载页吗？"),
+                        format!("是否打开{label}的下载页？"),
                         FollowUp::OpenUrl(download_page(Some(writer.channel))),
                     )
                 }
                 None => (
                     headline,
                     format!(
-                        "{root} 里的设置和账户已经被更新的{APP_NAME}用过，这个版本读不了。{kept}装上更新的{APP_NAME}，就能接着用这些数据。"
+                        "{root} 中的设置与账户已被更高版本的{APP_NAME}使用过，此版本无法读取。{kept}如需继续使用这些数据，请安装更高版本的{APP_NAME}。"
                     ),
-                    "现在打开下载页吗？".to_owned(),
+                    "是否打开下载页？".to_owned(),
                     FollowUp::OpenUrl(download_page(None)),
                 ),
             }
         }
         DataRootRefusal::Unreadable { path, reason } => (
-            format!("{APP_NAME}读不懂这里的数据格式记录"),
+            format!("{APP_NAME}无法解析此处的数据格式记录"),
             format!(
-                "{}：{reason}。为了不读错、不弄坏这里的数据，这次没有打开，也没有改动这里的设置、账户和其他数据。这个文件多半被别的程序改过，反馈问题时带上上面的路径和原因。",
+                "{}：{reason}。为避免误读或损坏此处的数据，本次未打开，也未更改此处的设置、账户与其他数据。该文件很可能已被其他程序修改。反馈问题时请附上上方的路径与原因。",
                 path.display()
             ),
-            "现在打开它所在的文件夹吗？".to_owned(),
+            "是否打开该文件所在的文件夹？".to_owned(),
             FollowUp::Reveal(path.clone()),
         ),
         DataRootRefusal::NotRecorded { path, source } => (
-            format!("{APP_NAME}没能记下数据格式"),
+            format!("{APP_NAME}无法记录数据格式"),
             format!(
-                "{}：{}。为了不让更早的版本读错这里的数据，这次没有打开。腾出磁盘空间或放行杀毒软件后再打开{APP_NAME}。",
+                "{}：{}。为避免更早的版本误读此处的数据，本次未打开。请释放磁盘空间或在杀毒软件中放行后，再打开{APP_NAME}。",
                 path.display(),
                 petalfall_base::error_with_causes(source)
             ),
-            "现在打开它所在的文件夹吗？".to_owned(),
+            "是否打开该文件所在的文件夹？".to_owned(),
             if stamp_present {
                 FollowUp::Reveal(path.clone())
             } else {
@@ -271,7 +271,7 @@ mod tests {
     /// 数据比这一版新、认不出是哪一版写的时候的全文。
     fn newer_petalfall_text(root: &Path) -> String {
         format!(
-            "{APP_NAME} {APP_VERSION} 读不了这里的数据\n\n{} 里的设置和账户已经被更新的{APP_NAME}用过，这个版本读不了。为了不读错、不弄坏，这次没有打开，也没有改动这里的设置、账户和其他数据。装上更新的{APP_NAME}，就能接着用这些数据。\n\n现在打开下载页吗？",
+            "{APP_NAME} {APP_VERSION} 无法读取此处的数据\n\n{} 中的设置与账户已被更高版本的{APP_NAME}使用过，此版本无法读取。为避免误读或损坏，本次未打开，也未更改此处的设置、账户与其他数据。如需继续使用这些数据，请安装更高版本的{APP_NAME}。\n\n是否打开下载页？",
             root.display()
         )
     }
@@ -286,7 +286,7 @@ mod tests {
             Prompt {
                 title: APP_NAME,
                 text: format!(
-                    "{APP_NAME} 1.0.0-beta.5 读不了这里的数据\n\nD:\\Petalfall 里的设置和账户已经被预览版 1.1.0-dev.57 用过，这个版本读不了。为了不读错、不弄坏，这次没有打开，也没有改动这里的设置、账户和其他数据。装上预览版 1.1.0-dev.57 或更新的版本，就能接着用这些数据。\n\n现在打开预览版的下载页吗？"
+                    "{APP_NAME} 1.0.0-beta.5 无法读取此处的数据\n\nD:\\Petalfall 中的设置与账户已被预览版 1.1.0-dev.57 使用过，此版本无法读取。为避免误读或损坏，本次未打开，也未更改此处的设置、账户与其他数据。如需继续使用这些数据，请安装预览版 1.1.0-dev.57 或更高版本。\n\n是否打开预览版的下载页？"
                 ),
                 on_yes: FollowUp::OpenUrl(format!("{REPO_URL}/releases/tag/dev-build")),
             }
@@ -302,7 +302,7 @@ mod tests {
                 Prompt {
                     title: APP_NAME,
                     text: format!(
-                        "{APP_NAME} {APP_VERSION} 读不了这里的数据\n\nD:\\Petalfall 里的设置和账户已经被{label} {written_by} 用过，这个版本读不了。为了不读错、不弄坏，这次没有打开，也没有改动这里的设置、账户和其他数据。装上{label} {written_by} 或更新的版本，就能接着用这些数据。\n\n现在打开{label}的下载页吗？"
+                        "{APP_NAME} {APP_VERSION} 无法读取此处的数据\n\nD:\\Petalfall 中的设置与账户已被{label} {written_by} 使用过，此版本无法读取。为避免误读或损坏，本次未打开，也未更改此处的设置、账户与其他数据。如需继续使用这些数据，请安装{label} {written_by} 或更高版本。\n\n是否打开{label}的下载页？"
                     ),
                     on_yes: FollowUp::OpenUrl(format!("{REPO_URL}{page}")),
                 },
@@ -361,7 +361,7 @@ mod tests {
             Prompt {
                 title: APP_NAME,
                 text: format!(
-                    "{APP_NAME}读不懂这里的数据格式记录\n\n{}：不是 JSON：expected value at line 1 column 1。为了不读错、不弄坏这里的数据，这次没有打开，也没有改动这里的设置、账户和其他数据。这个文件多半被别的程序改过，反馈问题时带上上面的路径和原因。\n\n现在打开它所在的文件夹吗？",
+                    "{APP_NAME}无法解析此处的数据格式记录\n\n{}：不是 JSON：expected value at line 1 column 1。为避免误读或损坏此处的数据，本次未打开，也未更改此处的设置、账户与其他数据。该文件很可能已被其他程序修改。反馈问题时请附上上方的路径与原因。\n\n是否打开该文件所在的文件夹？",
                     stamp.display()
                 ),
                 on_yes: FollowUp::Reveal(stamp),
@@ -382,7 +382,7 @@ mod tests {
             },
         };
         let text = format!(
-            "{APP_NAME}没能记下数据格式\n\n{}：文件 IO 失败: {}：磁盘已满。为了不让更早的版本读错这里的数据，这次没有打开。腾出磁盘空间或放行杀毒软件后再打开{APP_NAME}。\n\n现在打开它所在的文件夹吗？",
+            "{APP_NAME}无法记录数据格式\n\n{}：文件 IO 失败: {}：磁盘已满。为避免更早的版本误读此处的数据，本次未打开。请释放磁盘空间或在杀毒软件中放行后，再打开{APP_NAME}。\n\n是否打开该文件所在的文件夹？",
             stamp.display(),
             temp.display()
         );
@@ -532,7 +532,7 @@ mod tests {
             assert_eq!(run.asked[0].title, APP_NAME);
             assert!(
                 run.asked[0].text.starts_with(&format!(
-                    "{APP_NAME} {APP_VERSION} 读不了这里的数据\n\n{} 里的设置和账户已经被预览版 1.1.0-dev.57 用过",
+                    "{APP_NAME} {APP_VERSION} 无法读取此处的数据\n\n{} 中的设置与账户已被预览版 1.1.0-dev.57 使用过",
                     tmp.path().display()
                 )),
                 "{}",
@@ -559,7 +559,7 @@ mod tests {
         assert_eq!(run.asked.len(), 1);
         assert!(
             run.asked[0].text.starts_with(&format!(
-                "{APP_NAME}读不懂这里的数据格式记录\n\n{}：data_format 是字符串，不是整数。",
+                "{APP_NAME}无法解析此处的数据格式记录\n\n{}：data_format 是字符串，不是整数。",
                 stamp.display()
             )),
             "{}",
@@ -585,7 +585,7 @@ mod tests {
         assert_eq!(run.asked.len(), 1);
         assert!(
             run.asked[0].text.starts_with(&format!(
-                "{APP_NAME}没能记下数据格式\n\n{}：",
+                "{APP_NAME}无法记录数据格式\n\n{}：",
                 root.join(STAMP_FILE).display()
             )),
             "{}",

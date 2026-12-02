@@ -68,7 +68,7 @@ pub fn parse_server_address(raw: &str) -> Result<ServerAddress> {
                 host,
                 Some(
                     tail.strip_prefix(':')
-                        .ok_or_else(|| invalid("「]」之后只能跟端口"))?,
+                        .ok_or_else(|| invalid("「]」后只能接端口"))?,
                 ),
             ),
         }
@@ -674,7 +674,7 @@ mod tests {
             matches!(&err, CoreError::ServerNotPinned { address } if address == "play.example.cn:25566"),
             "{err:?}"
         );
-        assert_eq!(err.to_string(), "服务器「play.example.cn:25566」没有固定");
+        assert_eq!(err.to_string(), "服务器「play.example.cn:25566」未固定");
 
         let err = petalfall
             .set_pinned_server_instance("play.example.cn", Some("../x".to_owned()))

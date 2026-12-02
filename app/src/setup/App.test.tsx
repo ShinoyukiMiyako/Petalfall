@@ -237,25 +237,25 @@ describe("发起安装", () => {
     expect(fake.callsOf("install")).toHaveLength(1);
   });
 
-  it("「换到」更慢通道的确认按换通道计划装回登记目录，安装中与完成页都说换到", async () => {
+  it("「换到」更慢通道的确认按换通道计划装回登记目录，安装中与完成页都说切换到", async () => {
     const fake = start({ probe: switchProbe(), progress: [] });
     await seeHeading(copy.installed.kind.switch.title("测试版"));
     button(copy.installed.switchTo("测试版")).click();
-    await seeHeading("正在换到测试版 1.0.0-beta.5");
-    await seeHeading("已换到测试版 1.0.0-beta.5");
+    await seeHeading("正在切换到测试版 1.0.0-beta.5");
+    await seeHeading("已切换到测试版 1.0.0-beta.5");
     // 装回的是更早的版本，完成页照「换到」页说预览版里新加的设置项可能回到默认
-    expect(document.querySelector("h1")?.nextElementSibling?.textContent).toBe("账户和游戏文件都留着；预览版里新加的设置项，在测试版里改过设置后可能回到默认值。");
+    expect(document.querySelector("h1")?.nextElementSibling?.textContent).toBe("账户与游戏文件保持不变。预览版中新增的设置项，在测试版中更改设置后可能重置为默认值。");
     expect(fake.callsOf("install")).toEqual([[{ mode: "switch", dir: null, desktopShortcut: false }]]);
     expect(fake.callsOf("checkDir")).toEqual([]);
     // 交互确认的那次停在完成页，由用户自己点打开
     expect(fake.callsOf("openLauncher")).toEqual([]);
   });
 
-  it("「换到」更快通道的确认按升级计划发起，标题照样说换到", async () => {
+  it("「换到」更快通道的确认按升级计划发起，标题照样说切换到", async () => {
     const fake = start({ probe: fasterProbe(), outcome: "hang", progress: [] });
     await seeHeading(copy.installed.kind.switch.title("预览版"));
     button(copy.installed.switchTo("预览版")).click();
-    await seeHeading("正在换到预览版 1.0.0-dev.60");
+    await seeHeading("正在切换到预览版 1.0.0-dev.60");
     await vi.waitFor(() => expect(fake.callsOf("install")).toEqual([[{ mode: "upgrade", dir: null, desktopShortcut: false }]]), WAIT);
   });
 
@@ -616,10 +616,10 @@ describe("更新模式", () => {
 
   describe("带换通道开关", () => {
     const SWITCH_PLAN: InstallPlan = { mode: "switch", dir: null, desktopShortcut: false };
-    const switching = "正在换到测试版 1.0.0-beta.5";
-    const switched = "已换到测试版 1.0.0-beta.5";
+    const switching = "正在切换到测试版 1.0.0-beta.5";
+    const switched = "已切换到测试版 1.0.0-beta.5";
 
-    it("不经已安装页直接换过去：准备页起标题就说换到，按换通道计划装回登记目录，装完重开", async () => {
+    it("不经已安装页直接换过去：准备页起标题就说切换到，按换通道计划装回登记目录，装完重开", async () => {
       const seen = recordHeadings();
       const fake = start({ probe: switchProbe({ update: { relaunch: true } }), progress: [] });
       await seeHeading(switched);
@@ -640,7 +640,7 @@ describe("更新模式", () => {
     it("装失败时失败页补上怎么回到原来的通道，重试仍按换通道计划，成功后照样重开", async () => {
       const fake = start({ probe: switchProbe({ update: { relaunch: true } }), outcome: FAILURE, progress: [] });
       await seeHeading(copy.failed.reason.verify_failed.title);
-      expect(document.querySelector('[role="alert"]')?.textContent).toBe(`${copy.failed.reason.verify_failed.body("", "retry")}想留在原来的通道，到${APP_NAME}的「设置 · 关于」把更新通道改回去。`);
+      expect(document.querySelector('[role="alert"]')?.textContent).toBe(`${copy.failed.reason.verify_failed.body("", "retry")}如需留在原来的通道，请在${APP_NAME}的「设置 · 关于」中将更新通道改回。`);
       expect(buttonNamed(copy.failed.standardInstaller)).toBeUndefined();
 
       fake.scenario.outcome = "ok";
@@ -659,7 +659,7 @@ describe("更新模式", () => {
     const fake = start({ probe });
     await seeHeading(copy.installed.dataTooNew.title);
     expect(document.querySelector("header p")?.textContent).toBe(
-      `这台电脑上的数据已经被预览版 1.1.0-dev.61 用过，这个安装包（${payload}）读不了，所以没有安装，${APP_NAME}的程序和数据都没有改动。要接着用这些数据，装预览版 1.1.0-dev.61 或更新的版本。${APP_NAME}刚才为更新关掉了，可以从这里重新打开。`,
+      `此电脑上的数据已由预览版 1.1.0-dev.61 使用，此安装包（${payload}）无法读取，因此未安装。${APP_NAME}的程序与数据均未改动。如需继续使用这些数据，请安装预览版 1.1.0-dev.61 或更高版本。${APP_NAME}已为此次更新关闭，可在此处重新打开。`,
     );
     expect([...document.querySelectorAll("footer button")].map((b) => b.textContent)).toEqual([copy.installed.open]);
     await settle();

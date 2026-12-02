@@ -154,8 +154,8 @@ describe("游戏 · 内存卡的加载", () => {
     await wait(LOADING_DELAY_MS);
     expect(memory.querySelector('input[type="range"]')).not.toBeNull();
     expect(memory.querySelector("[data-reserve]")).toBeNull();
-    expect(memory.textContent).toContain("本机共 16 GB，这里是所有实例的默认值");
-    expect(memory.textContent).toContain("按每个实例的 Mod 数量与整合包推荐值估算；没有当前实例，按原版估算，建议 4 GB");
+    expect(memory.textContent).toContain("本机共 16 GB，此处为所有实例的默认值");
+    expect(memory.textContent).toContain("按每个实例的 Mod 数量与整合包推荐值估算。暂无当前实例，按原版估算，建议 4 GB");
     expect(memory.querySelector('[aria-busy="true"]')).toBeNull();
   });
 
@@ -166,7 +166,7 @@ describe("游戏 · 内存卡的加载", () => {
     await mountGame();
     const memory = card("内存");
     expect(memory.querySelector("[data-reserve]")).toBeNull();
-    expect(memory.querySelector('[data-tone="danger"]')?.textContent).toContain("读不到本机内存信息查询内存失败");
+    expect(memory.querySelector('[data-tone="danger"]')?.textContent).toContain("无法读取本机内存信息查询内存失败");
     expect(toggle("自动分配").disabled).toBe(true);
     expect(memory.querySelector('[aria-busy="true"]')).toBeNull();
     // 说明块里的操作是文字之后的幽灵小按钮，不是自成一块的次按钮
@@ -189,7 +189,7 @@ describe("游戏 · 内存提醒的进出", () => {
     await mountGame();
     const memory = card("内存");
     const notices = () => live<HTMLElement>(memory, '[data-tone="warn"]').map((el) => el.textContent);
-    expect(notices()).toEqual(["需要 13 GB，本机最多给 8 GB（物理内存的一半），内存可能不够用。"]);
+    expect(notices()).toEqual(["需要 13 GB，本机最多可分配 8 GB（物理内存的一半），内存可能不足。"]);
     // 封顶提示随估算晚到才出现，入场停在起点、等画出第一帧才起步；起步之前就撤掉的还看不见，不播退场、随即移除。
     // 要看它关掉自动分配后原地淡出，先推几帧让它起步
     await stepFrames(3);
@@ -199,8 +199,8 @@ describe("游戏 · 内存提醒的进出", () => {
 
     await click(toggle("自动分配"));
     const leaving = [...memory.querySelectorAll<HTMLElement>("[inert]")];
-    expect(leaving.map((el) => el.textContent)).toEqual(["需要 13 GB，本机最多给 8 GB（物理内存的一半），内存可能不够用。"]);
-    expect(notices()).toEqual(["给游戏 6 GB 已经超过现在的空闲内存 4 GB，浏览器、语音软件开多了容易卡顿。"]);
+    expect(leaving.map((el) => el.textContent)).toEqual(["需要 13 GB，本机最多可分配 8 GB（物理内存的一半），内存可能不足。"]);
+    expect(notices()).toEqual(["分配给游戏的 6 GB 已超过当前空闲内存 4 GB。浏览器、语音软件等开启过多时容易卡顿。"]);
     const entering = live<HTMLElement>(memory, '[data-tone="warn"]')[0].parentElement;
     expect(entering?.style.opacity).toBe("0");
   });
@@ -234,7 +234,7 @@ describe("游戏 · 其他文件夹", () => {
     expect(live(games, "li").map((li) => li.textContent)).toEqual([expect.stringContaining("HMCL")]);
   });
 
-  it("目录列表读不出来：说明块写出原因，重试是文字之后的幽灵小按钮，点了重读一次，读到后列出目录", async () => {
+  it("目录列表无法读取：说明块写出原因，重试是文字之后的幽灵小按钮，点了重读一次，读到后列出目录", async () => {
     ipc.overrides.set("list_game_directories", () => {
       throw new Error("拒绝访问 game_dirs.json");
     });
@@ -242,7 +242,7 @@ describe("游戏 · 其他文件夹", () => {
     await mountGame();
     const games = card("游戏目录");
     const alert = live<HTMLElement>(games, '[data-tone="danger"]');
-    expect(alert.map((el) => el.textContent)).toEqual(["游戏目录列表读不出来拒绝访问 game_dirs.json重试"]);
+    expect(alert.map((el) => el.textContent)).toEqual(["无法读取游戏目录列表拒绝访问 game_dirs.json重试"]);
     const retry = buttonIn(alert[0], "重试");
     expect([retry.dataset.variant, retry.dataset.size]).toEqual(["ghost", "sm"]);
 

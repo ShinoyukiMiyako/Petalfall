@@ -334,7 +334,7 @@ describe("提示按优先级只显示一条", () => {
   it("正常时写需要多少、这块盘还剩多少，不带色调", async () => {
     mount();
     await settle();
-    expect(noticeLine()).toBe("需要约 40 MB，这块盘还剩 12.0 GB");
+    expect(noticeLine()).toBe("需要约 40 MB，此磁盘可用 12.0 GB");
     expect(noticeHint()?.dataset.tone).toBeUndefined();
   });
 
@@ -357,9 +357,9 @@ describe("被数据关拦下", () => {
   const blocked = (dataBlock: DataBlock): DirCheck => okCheck({ issue: "data_incompatible", dataBlock, hasConfig: true, notEmpty: true, appended: true });
 
   it.each<[string, DataBlock, string]>([
-    ["用过这份数据的那一版写得出来", tooNew("1.1.0-dev.61", "dev"), `这里的数据被更新的${APP_NAME}用过，这个安装包读不了。换一个位置，或者装预览版 1.1.0-dev.61 或更新的版本`],
-    ["那一版写不出来", tooNew(null, null), `这里的数据被更新的${APP_NAME}用过，这个安装包读不了。换一个位置，或者装更新的版本`],
-    ["数据格式记录读不懂", UNREADABLE, "这里的数据格式记录读不懂，换一个位置"],
+    ["用过这份数据的那一版写得出来", tooNew("1.1.0-dev.61", "dev"), `此处的数据已由更高版本的${APP_NAME}使用，此安装包无法读取。请选择其他位置，或安装预览版 1.1.0-dev.61 或更高版本`],
+    ["那一版写不出来", tooNew(null, null), `此处的数据已由更高版本的${APP_NAME}使用，此安装包无法读取。请选择其他位置，或安装更高版本`],
+    ["数据格式记录无法解析", UNREADABLE, "无法解析此处的数据格式记录，请选择其他位置"],
   ])("%s：只显示这一句，挡住点击和回车，按钮的原因也是这一句", async (_, block, message) => {
     const { onInstall } = mount({ checkDir: vi.fn(async () => blocked(block)) });
     await settle();
@@ -401,7 +401,7 @@ describe("被数据关拦下", () => {
     act(() => button(copy.welcome.install).click());
     await pass(0);
     expect(presentHeading()).toBe(text.title);
-    expect(noticeLine()).toBe(`这里的数据被更新的${APP_NAME}用过，这个安装包读不了。换一个位置，或者装预览版 1.1.0-dev.61 或更新的版本`);
+    expect(noticeLine()).toBe(`此处的数据已由更高版本的${APP_NAME}使用，此安装包无法读取。请选择其他位置，或安装预览版 1.1.0-dev.61 或更高版本`);
     expect(fake.callsOf("install")).toEqual([]);
   });
 

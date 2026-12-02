@@ -61,7 +61,7 @@ fn recycle(dir: &Path) -> Result<()> {
     if op.fAnyOperationsAborted != 0 {
         return Err(Error::Recycle {
             path: dir.to_path_buf(),
-            reason: "移入回收站的操作被取消".into(),
+            reason: "移至回收站的操作已取消".into(),
         });
     }
     Ok(())
@@ -71,7 +71,7 @@ fn recycle(dir: &Path) -> Result<()> {
 fn recycle(dir: &Path) -> Result<()> {
     Err(Error::Recycle {
         path: dir.to_path_buf(),
-        reason: "当前平台不支持移入回收站".into(),
+        reason: "当前平台不支持移至回收站".into(),
     })
 }
 

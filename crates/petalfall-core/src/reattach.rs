@@ -245,7 +245,7 @@ fn parse_record(bytes: &[u8]) -> std::result::Result<RunningRecord, serde_json::
     let Format { format } = serde_json::from_slice(bytes)?;
     if format != RECORD_FORMAT {
         return Err(serde::de::Error::custom(format!(
-            "格式版本是 {format}，这个版本的落樱只认 {RECORD_FORMAT}"
+            "格式版本是 {format}，此版本的落樱只能识别 {RECORD_FORMAT}"
         )));
     }
     serde_json::from_slice::<WithAddedWarnings<RunningRecord>>(bytes)
@@ -273,13 +273,13 @@ async fn resume_log(
         }
     };
     let mut text = format!(
-        "落樱重新打开，接回了这一局（pid {}）。落樱关着期间的游戏输出不在这份日志里，见 {}；之后的输出从那份文件读取",
+        "落樱重新打开后已重新连接本次游戏（pid {}）。落樱关闭期间的游戏输出不在此日志中，见 {}。此后的输出从该文件读取",
         record.process.pid,
         game_log.display()
     );
     if dropped > 0 {
         text.push_str(&format!(
-            "。落樱上次没能正常关闭，这份日志末尾有 {dropped} 字节没写完，已截掉"
+            "。落樱上次未能正常关闭，此日志末尾有 {dropped} 字节未写完，已截断"
         ));
     }
     // 说明立刻落盘：界面接回后读这份文件垫日志面板，说明还在写缓冲里的话就看不到这一行，也看不出中间断过。
@@ -532,7 +532,7 @@ mod tests {
             on_disk
                 .lines()
                 .last()
-                .is_some_and(|line| line.contains("落樱重新打开，接回了这一局")),
+                .is_some_and(|line| line.contains("落樱重新打开后已重新连接本次游戏")),
             "{on_disk}"
         );
         assert!(run.reattached());
@@ -583,7 +583,7 @@ mod tests {
         assert_eq!(texts.len(), 4, "{texts:?}");
         assert_eq!(texts[0], "[main/INFO]: 关闭前");
         assert!(
-            texts[1].starts_with("落樱重新打开，接回了这一局"),
+            texts[1].starts_with("落樱重新打开后已重新连接本次游戏"),
             "{}",
             texts[1]
         );

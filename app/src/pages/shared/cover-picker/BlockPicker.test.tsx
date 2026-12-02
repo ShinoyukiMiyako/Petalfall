@@ -205,7 +205,7 @@ describe("有材质源", () => {
 
   it("七个页签，按方块所在的页打开，选中格标为已选", () => {
     mount({ block: "white_wool", image: false });
-    expect(tabs()).toEqual(["推荐", "建筑", "彩色", "自然", "功能", "搜索", "我的图片"]);
+    expect(tabs()).toEqual(["推荐", "建筑", "彩色", "自然", "功能", "搜索", "自定义图片"]);
     expect(selectedTab()).toBe("彩色");
     expect(blocksShown()).toEqual(["white_wool", "red_wool", "red_concrete"]);
     expect(options().filter((o) => o.getAttribute("aria-selected") === "true").map((o) => o.dataset.block)).toEqual(["white_wool"]);
@@ -296,8 +296,8 @@ describe("有材质源", () => {
     if (input === null) throw new Error("没有搜索框");
     typeInto(input, "钻石");
     expect(dialog().querySelector('[role="listbox"]')).toBeNull();
-    expect(dialog().textContent).toContain("没有找到「钻石」");
-    expect(dialog().textContent).toContain("中文名、英文名和方块 id 都能搜");
+    expect(dialog().textContent).toContain("未找到「钻石」");
+    expect(dialog().textContent).toContain("可按中文名、英文名或方块 id 搜索");
   });
 
   it("四百块的页只渲染可见行与余量，滚动后换成新的行", () => {
@@ -334,14 +334,14 @@ describe("有材质源", () => {
     expect(g.scrollTop).toBe(52);
   });
 
-  it("方块在用玩家图片：从我的图片页打开，没有已选格，按钮交给调用方选图", () => {
+  it("方块在用玩家图片：从自定义图片页打开，没有已选格，按钮交给调用方选图", () => {
     mount({ block: "white_wool", image: true });
-    expect(selectedTab()).toBe("我的图片");
-    expect(dialog().textContent).toContain("正在用你的图片");
+    expect(selectedTab()).toBe("自定义图片");
+    expect(dialog().textContent).toContain("正在使用自定义图片");
     act(() => tab("彩色").click());
     expect(options().some((o) => o.getAttribute("aria-selected") === "true")).toBe(false);
-    act(() => tab("我的图片").click());
-    const button = [...dialog().querySelectorAll("button")].find((b) => b.textContent === "换一张图片");
+    act(() => tab("自定义图片").click());
+    const button = [...dialog().querySelectorAll("button")].find((b) => b.textContent === "更换图片");
     if (button === undefined) throw new Error("没有换图按钮");
     act(() => button.click());
     expect(props.onPickImage).toHaveBeenCalledTimes(1);
@@ -350,8 +350,8 @@ describe("有材质源", () => {
 
   it("调用方的选图与导入还没结束：选图按钮转圈，点了不再交给调用方", () => {
     mount({ block: "cherry_planks", image: false }, true);
-    act(() => tab("我的图片").click());
-    const button = [...dialog().querySelectorAll("button")].find((b) => b.textContent === "选一张图片");
+    act(() => tab("自定义图片").click());
+    const button = [...dialog().querySelectorAll("button")].find((b) => b.textContent === "选择图片");
     if (button === undefined) throw new Error("没有选图按钮");
     expect(button.getAttribute("aria-busy")).toBe("true");
     act(() => button.click());
@@ -366,13 +366,13 @@ describe("有材质源", () => {
 });
 
 describe("没有材质源", () => {
-  it("只有推荐与我的图片两页，没有搜索框，顶部是下载部件，预设画成徽记", () => {
+  it("只有推荐与自定义图片两页，没有搜索框，顶部是下载部件，预设画成徽记", () => {
     mount({ block: "cherry_planks", image: false });
-    expect(tabs()).toEqual(["推荐", "我的图片"]);
+    expect(tabs()).toEqual(["推荐", "自定义图片"]);
     expect(search()).toBeNull();
     const text = dialog().textContent ?? "";
-    expect(text).toContain("本机还没有原版材质");
-    expect(text.indexOf("本机还没有原版材质")).toBeLessThan(text.indexOf("推荐"));
+    expect(text).toContain("本机暂无原版材质");
+    expect(text.indexOf("本机暂无原版材质")).toBeLessThan(text.indexOf("推荐"));
     expect(blocksShown()).toEqual(COVER_PRESETS.map((p) => p.block));
     expect([...grid().querySelectorAll<HTMLElement>("[data-sk-art='iso']")].every((b) => b.dataset.art === "emblem")).toBe(true);
     // 下载部件占掉的高度由网格让出一行：可见 5 行，外框 266（内容区 264 加上下描边），空槽位只补到 5 行
@@ -381,9 +381,9 @@ describe("没有材质源", () => {
     expect(grid().querySelectorAll('[role="presentation"] > [aria-hidden="true"]').length).toBe(5 * 9 - COVER_PRESETS.length);
   });
 
-  it("我的图片页与 5 行的网格视口同高，换页签时弹窗不跳动", () => {
+  it("自定义图片页与 5 行的网格视口同高，换页签时弹窗不跳动", () => {
     mount({ block: "cherry_planks", image: false });
-    act(() => tab("我的图片").click());
+    act(() => tab("自定义图片").click());
     const page = [...dialog().querySelectorAll<HTMLElement>("div")].find((d) => d.style.minHeight !== "");
     expect(page?.style.minHeight).toBe("266px");
   });
@@ -410,15 +410,15 @@ describe("没有材质源", () => {
     act(() => setBlockCatalog(catalog()));
     // 目录载入的那次渲染里弹窗就拿到新的版式键：面板在这一次量布局、形变过去
     expect(modal.layoutKeys.at(-1)).toBe(pickerLayoutKey(catalog(), false));
-    expect(tabs()).toEqual(["推荐", "建筑", "彩色", "自然", "功能", "搜索", "我的图片"]);
+    expect(tabs()).toEqual(["推荐", "建筑", "彩色", "自然", "功能", "搜索", "自定义图片"]);
     expect(search()).not.toBeNull();
     // 退场中的部件留着最后一帧淡出：它在不可交互的退场层里，框里其余部分已经没有它
     const leaving = [...dialog().querySelectorAll<HTMLElement>("[inert]")];
     expect(leaving).toHaveLength(1);
-    expect(leaving[0].textContent).toContain("本机还没有原版材质");
+    expect(leaving[0].textContent).toContain("本机暂无原版材质");
     const live = dialog().cloneNode(true) as HTMLElement;
     for (const node of live.querySelectorAll("[inert]")) node.remove();
-    expect(live.textContent).not.toContain("本机还没有原版材质");
+    expect(live.textContent).not.toContain("本机暂无原版材质");
     // 之后才出现的搜索框淡入并从略小处落到位
     const searchItem = search()?.closest<HTMLElement>('[style*="opacity"]');
     expect(searchItem?.style.opacity).toBe("0");
@@ -437,7 +437,7 @@ describe("材质源是 1.20 之前的降级集", () => {
       blocks: [dto("red_wool", "Red Wool", "红色羊毛"), dto("grass_block", "Grass Block", "草方块"), dto("stone", "Stone", "石头")],
     });
   }
-  const downloadPart = () => [...dialog().querySelectorAll<HTMLElement>("p")].find((p) => p.textContent === "本机的原版材质不全") ?? null;
+  const downloadPart = () => [...dialog().querySelectorAll<HTMLElement>("p")].find((p) => p.textContent === "本机的原版材质不完整") ?? null;
 
   beforeEach(() => {
     setArtStatus({ source: { versionId: "1.16.5", degraded: true, legacySkins: true }, panorama: false });
@@ -447,13 +447,13 @@ describe("材质源是 1.20 之前的降级集", () => {
 
   it("七个页签与搜索框照常，顶部照样有下载部件：说明写不全、大小照已有入口，按钮在", () => {
     mount({ block: "cherry_planks", image: false });
-    expect(tabs()).toEqual(["推荐", "建筑", "彩色", "自然", "功能", "搜索", "我的图片"]);
+    expect(tabs()).toEqual(["推荐", "建筑", "彩色", "自然", "功能", "搜索", "自定义图片"]);
     expect(search()).not.toBeNull();
     const text = dialog().textContent ?? "";
     expect(text).toContain("本机最新的原版早于 1.20");
-    expect(text).toContain("整包约 20 到 40 MB，下完只留方块相关的部分，不到 1 MB");
-    expect(text).not.toContain("本机还没有原版材质");
-    expect(text.indexOf("本机的原版材质不全")).toBeLessThan(text.indexOf("推荐"));
+    expect(text).toContain("整包约 20 到 40 MB。下载完成后只保留方块相关的部分，不足 1 MB");
+    expect(text).not.toContain("本机暂无原版材质");
+    expect(text.indexOf("本机的原版材质不完整")).toBeLessThan(text.indexOf("推荐"));
     expect([...dialog().querySelectorAll("button")].some((b) => b.textContent === "下载原版材质")).toBe(true);
     // 推荐页仍是 16 种预设，本机版本没有的那些由方块自己画成徽记
     expect(blocksShown()).toEqual(COVER_PRESETS.map((p) => p.block));
@@ -469,7 +469,7 @@ describe("材质源是 1.20 之前的降级集", () => {
     });
     const leaving = [...dialog().querySelectorAll<HTMLElement>("[inert]")];
     expect(leaving).toHaveLength(1);
-    expect(leaving[0].textContent).toContain("本机的原版材质不全");
+    expect(leaving[0].textContent).toContain("本机的原版材质不完整");
     const live = dialog().cloneNode(true) as HTMLElement;
     for (const node of live.querySelectorAll("[inert]")) node.remove();
     expect(live.textContent).not.toContain("下载原版材质");

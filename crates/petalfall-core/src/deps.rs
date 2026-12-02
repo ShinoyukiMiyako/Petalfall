@@ -158,7 +158,7 @@ impl SkipNote {
     fn render(&self, name: impl Fn(Option<&str>) -> String) -> String {
         match self {
             SkipNote::MissingProjectId { file_name } => {
-                format!("{file_name} 的一条必需前置没有给出工程标识，无法自动解析")
+                format!("{file_name} 的一条必需前置未提供工程标识，无法自动解析")
             }
             SkipNote::PinnedGone {
                 project_id,
@@ -179,25 +179,25 @@ impl SkipNote {
                 project_id,
                 file_name,
             } => format!(
-                "前置 {} 按你的更新设置保留现有版本，未换成 {file_name} 指定的版本",
+                "前置 {} 已按更新设置保留现有版本，未更换为 {file_name} 指定的版本",
                 name(Some(project_id))
             ),
             SkipNote::PinOlderThanInstalled {
                 project_id,
                 file_name,
             } => format!(
-                "前置 {} 保留现有的较新版本，未换成 {file_name} 指定的旧版本",
+                "前置 {} 已保留现有的较新版本，未更换为 {file_name} 指定的旧版本",
                 name(Some(project_id))
             ),
             SkipNote::PinIncompatible {
                 project_id,
                 file_name,
             } => format!(
-                "{file_name} 指定的前置 {} 版本不适配这个实例，已改用适配的版本",
+                "{file_name} 指定的前置 {} 版本不适配此实例，已改用适配的版本",
                 name(Some(project_id))
             ),
             SkipNote::Optional { project_id } => format!(
-                "可选前置 {} 未自动安装，需要时手动添加",
+                "可选前置 {} 未自动安装，需要时请手动添加",
                 name(project_id.as_deref())
             ),
             SkipNote::Incompatible {
@@ -900,7 +900,7 @@ mod tests {
                     delisted: false,
                 },
             ],
-            skipped: vec!["可选前置 Mod Menu 未自动安装，需要时手动添加".to_owned()],
+            skipped: vec!["可选前置 Mod Menu 未自动安装，需要时请手动添加".to_owned()],
             unmet: vec!["前置 Lib 没有适配该实例的版本，未加入计划".to_owned()],
         };
 
@@ -920,7 +920,7 @@ mod tests {
         assert_eq!(json["items"][1]["title"], serde_json::Value::Null);
         assert_eq!(
             json["skipped"][0],
-            "可选前置 Mod Menu 未自动安装，需要时手动添加"
+            "可选前置 Mod Menu 未自动安装，需要时请手动添加"
         );
     }
 
@@ -950,7 +950,7 @@ mod tests {
                 project_id: Some("modmenu".to_owned())
             }
             .render(name),
-            "可选前置 Mod Menu 未自动安装，需要时手动添加"
+            "可选前置 Mod Menu 未自动安装，需要时请手动添加"
         );
         assert_eq!(
             SkipNote::Tool {
@@ -1178,7 +1178,7 @@ mod tests {
         assert_eq!(
             plan.skipped,
             vec![
-                "可选前置 Mod Menu 未自动安装，需要时手动添加".to_owned(),
+                "可选前置 Mod Menu 未自动安装，需要时请手动添加".to_owned(),
                 "sodium-v1.jar 声明与 optifabric 不兼容，未做任何处理".to_owned(),
                 "内嵌前置 cloth-config 已打包在 sodium-v1.jar 内，无需单独安装".to_owned(),
             ]
@@ -1663,7 +1663,7 @@ mod tests {
         assert_eq!(plan.items.len(), 1);
         assert_eq!(
             plan.skipped,
-            vec!["sodium-v1.jar 的一条必需前置没有给出工程标识，无法自动解析".to_owned()]
+            vec!["sodium-v1.jar 的一条必需前置未提供工程标识，无法自动解析".to_owned()]
         );
     }
 
@@ -1965,7 +1965,7 @@ mod tests {
         assert_eq!(
             plan.skipped,
             vec![
-                "前置 fabric-api 按你的更新设置保留现有版本，未换成 sodium-v1.jar 指定的版本"
+                "前置 fabric-api 已按更新设置保留现有版本，未更换为 sodium-v1.jar 指定的版本"
                     .to_owned()
             ]
         );
@@ -2066,7 +2066,7 @@ mod tests {
         assert_eq!(
             plan.skipped,
             vec![
-                "前置 fabric-api 保留现有的较新版本，未换成 appleskin-v1.jar 指定的旧版本"
+                "前置 fabric-api 已保留现有的较新版本，未更换为 appleskin-v1.jar 指定的旧版本"
                     .to_owned()
             ]
         );
@@ -2095,7 +2095,7 @@ mod tests {
         assert_eq!(
             plan.skipped,
             vec![
-                "appleskin-v1.jar 指定的前置 fabric-api 版本不适配这个实例，已改用适配的版本"
+                "appleskin-v1.jar 指定的前置 fabric-api 版本不适配此实例，已改用适配的版本"
                     .to_owned()
             ]
         );
@@ -2786,7 +2786,7 @@ mod tests {
         assert_eq!(
             judge(&forge_only, &unknown_mc),
             Compatibility::Mismatch {
-                reason: "需要 Forge，该实例装的是 Fabric".to_owned()
+                reason: "需要 Forge，该实例安装的是 Fabric".to_owned()
             }
         );
 

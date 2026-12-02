@@ -250,15 +250,15 @@ describe("mock：列表、内容与元数据", () => {
     const broken = list.find((i) => i.id === "没装完");
     expect(broken).toMatchObject({ status: "broken", mod_count: null, world_count: null, resource_pack_count: null, isolated: null, mc_version: null });
     expect(broken?.incomplete).toMatchObject({ kind: "install", outcome: "failed", spec: { loader: "neoforge" } });
-    // 记着当初装的是什么，补全照着重装就能修好；没记下的、版本 JSON 读不出来的补全修不好，就绪的实例一律不报
+    // 记着当初装的是什么，补全照着重装就能修好；没记下的、无法读取版本 JSON的补全修不好，就绪的实例一律不报
     expect(broken).toMatchObject({ unrepairable_reason: null, unrepairable_kind: null, rename_to: null });
     expect(list.filter((i) => i.unrepairable_reason !== null).map((i) => [i.id, i.status, i.unrepairable_reason, i.unrepairable_kind, i.rename_to])).toEqual([
-      ["旧电脑拷来的", "broken", "缺少版本 JSON，也没有记下当初装的是什么", "no_record", null],
-      ["朋友发来的", "broken", "缺少版本 JSON，也没有记下当初装的是什么；目录里有一份叫 1.20.1-NeoForge.json 的版本文件，把实例改名成 1.20.1-NeoForge 就能认出来", "no_record", "1.20.1-NeoForge"],
+      ["旧电脑拷来的", "broken", "缺少版本 JSON，且未记录原先安装的内容", "no_record", null],
+      ["朋友发来的", "broken", "缺少版本 JSON，且未记录原先安装的内容。目录中有名为 1.20.1-NeoForge.json 的版本文件，将实例重命名为 1.20.1-NeoForge 后即可识别", "no_record", "1.20.1-NeoForge"],
       [
         "网盘同步的",
         "broken",
-        "版本 JSON 读不出来：文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)",
+        "无法读取版本 JSON：文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)",
         "unreadable",
         null,
       ],
@@ -473,16 +473,16 @@ describe("mock：新建与补全", () => {
     expect(listed).toMatchObject({ status: "broken", broken_reason: "缺少版本 JSON", incomplete: null, unrepairable_kind: "no_record", rename_to: null });
     const error = await rejection(repairInstance("t-lost", mockGameDir(), ID));
     expect(error.code).toBe("instance_failed");
-    expect(error.message).toBe(`实例 ${ID} 无法补全：缺少版本 JSON，也没有记下当初装的是什么`);
+    expect(error.message).toBe(`实例 ${ID} 无法补全：缺少版本 JSON，且未记录原先安装的内容`);
     expect(detail(error)).toEqual({ id: ID, reason: listed?.unrepairable_reason });
     expect((await listInstances()).find((i) => i.id === ID)).toMatchObject({ status: "broken", incomplete: null, activity: null, unrepairable_reason: listed?.unrepairable_reason });
     // 被拒后既不占着实例也不留下任务：同一个 taskId 再来一次还是同一个拒绝，不是 instance_busy 或 task_conflict
     expect((await rejection(repairInstance("t-lost", mockGameDir(), ID))).code).toBe("instance_failed");
   });
 
-  it("版本 JSON 读不出来的实例：记着安装内容也修不好，补全与重新安装加载器都以 instance_failed 拒绝，原因就是读盘那句、不接没有记录的后缀", async () => {
+  it("无法读取版本 JSON的实例：记着安装内容也修不好，补全与重新安装加载器都以 instance_failed 拒绝，原因就是读盘那句、不接没有记录的后缀", async () => {
     const ID = "网盘同步的";
-    const reason = "版本 JSON 读不出来：文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)";
+    const reason = "无法读取版本 JSON：文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)";
     const listed = (await listInstances()).find((i) => i.id === ID);
     expect(listed).toMatchObject({
       status: "broken",
@@ -492,7 +492,7 @@ describe("mock：新建与补全", () => {
       rename_to: null,
       incomplete: { kind: "install", outcome: "pending", spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" } },
     });
-    expect(listed?.unrepairable_reason).not.toContain("也没有记下当初装的是什么");
+    expect(listed?.unrepairable_reason).not.toContain("且未记录原先安装的内容");
     for (const opts of [{}, { reinstallLoader: true as const }]) {
       const error = await rejection(repairInstance("t-locked", mockGameDir(), ID, opts));
       expect(error.code, JSON.stringify(opts)).toBe("instance_failed");
@@ -506,7 +506,7 @@ describe("mock：新建与补全", () => {
   it("名字对不上的版本 JSON：列表给出改名目标、原因里带那句提示，补全照样拒绝；改成别的名字认不出，照提示改名后成了完好的实例", async () => {
     const ID = "朋友发来的";
     const TARGET = "1.20.1-NeoForge";
-    const hint = `缺少版本 JSON，也没有记下当初装的是什么；目录里有一份叫 ${TARGET}.json 的版本文件，把实例改名成 ${TARGET} 就能认出来`;
+    const hint = `缺少版本 JSON，且未记录原先安装的内容。目录中有名为 ${TARGET}.json 的版本文件，将实例重命名为 ${TARGET} 后即可识别`;
     expect((await listInstances()).find((i) => i.id === ID)).toMatchObject({ status: "broken", unrepairable_reason: hint, unrepairable_kind: "no_record", rename_to: TARGET });
     const refused = await rejection(repairInstance("t-moved", mockGameDir(), ID));
     expect([refused.code, detail(refused)]).toEqual(["instance_failed", { id: ID, reason: hint }]);
@@ -533,7 +533,7 @@ describe("mock：新建与补全", () => {
   it("改名目标已被别的实例占了（不分大小写）就不提改名，原因只说没有记录", async () => {
     addMockInstance("1.20.1-neoforge", "1.20.1", { kind: "neoforge", version: "47.1.106" }, null);
     expect((await listInstances()).find((i) => i.id === "朋友发来的")).toMatchObject({
-      unrepairable_reason: "缺少版本 JSON，也没有记下当初装的是什么",
+      unrepairable_reason: "缺少版本 JSON，且未记录原先安装的内容",
       unrepairable_kind: "no_record",
       rename_to: null,
     });
@@ -606,8 +606,8 @@ describe("mock：新建与补全", () => {
       const error = await rejection(repairInstance("t-vanilla", mockGameDir(), "1.21.1", { reinstallLoader: true }));
       expect(error).toMatchObject({
         code: "instance_failed",
-        message: "实例 1.21.1 无法补全：没有装加载器，不需要重新安装",
-        detail: { id: "1.21.1", reason: "没有装加载器，不需要重新安装" },
+        message: "实例 1.21.1 无法补全：未安装加载器，无需重新安装",
+        detail: { id: "1.21.1", reason: "未安装加载器，无需重新安装" },
       });
       expect(await find("1.21.1")).toMatchObject({ incomplete: null, activity: null });
     });
@@ -837,7 +837,7 @@ describe("mock：新实例的默认设置", () => {
     expect(error.code).toBe("template_source_empty");
     expect(detail(error)).toEqual({ id: "樱花生存", files: ["options.txt", "servers.dat", "optionsof.txt", "optionsshaders.txt"] });
     expect(TEMPLATE_FILES).toEqual(detail(error).files);
-    expect(error.message).toContain("进一次游戏后再保存");
+    expect(error.message).toContain("启动一次游戏后再保存");
     expect((await templateInfo()).present).toBe(false);
     expect((await rejection(saveInstanceAsTemplate("ghost"))).code).toBe("version_not_installed");
   });
@@ -877,7 +877,7 @@ describe("mock：新实例的默认设置", () => {
     await onCoreEvent((e) => events.push(e));
     expect((await install("关了沿用", "1.21.1", "fabric", true)).template).toEqual({ status: "skipped", reason: "disabled" });
     const stages = events.flatMap((e) => (e.kind === "stage" && e.task_id === "t-关了沿用" ? [e.message] : []));
-    expect(stages).toContain("没有沿用默认设置：新建实例时沿用默认设置已在设置的「游戏」分区关闭");
+    expect(stages).toContain("未沿用默认设置：新建实例时沿用默认设置已在设置的「游戏」分区关闭");
   });
 
   it("useTemplate 只收布尔：别的类型在登记任务之前就以 invalid_argument 拒绝", async () => {
@@ -1039,7 +1039,7 @@ describe("mock：存档备份", () => {
     const exporting = exportModpack("ex", mockGameDir(), ID, { destination: "D:/out/樱花.mrpack", name: "樱花", version: "1.0.0", summary: null, extras: ["saves"], include_disabled: false });
     const refused = await rejection(restoreWorldBackup("rs", mockGameDir(), ID, WORLD, first.file));
     expect(refused.code).toBe("instance_busy");
-    expect(refused.message).toBe(`实例 ${ID} 正在导出带存档的整合包，请稍后再试`);
+    expect(refused.message).toBe(`实例 ${ID} 正在导出带存档的整合包，请稍后重试`);
     expect(detail(refused)).toEqual({ id: ID, activity: "modifying" });
     expect(await cancelTask("rs")).toBe(false);
     // 备份只读存档，照常进行
@@ -1168,7 +1168,7 @@ describe("mock：存档备份", () => {
         step("t-steps", 1),
         stage("t-steps", "正在解压备份"),
         step("t-steps", 2),
-        stage("t-steps", "正在把现在的存档移入回收站"),
+        stage("t-steps", "正在将当前存档移至回收站"),
       ]);
       const at = (index: number) => events.findIndex((e) => e.kind === "phase" && e.index === index);
       const extracting = events.slice(at(1) + 2, at(2));
@@ -1206,7 +1206,7 @@ describe("mock：存档备份", () => {
       await vi.advanceTimersByTimeAsync(MOCK_STEP_MS);
       expect(isCancelled(await failed)).toBe(true);
       expect(events.filter((e) => e.kind === "phase")).toEqual([step("t-cancel-restore", 0), step("t-cancel-restore", 1)]);
-      expect(events.some((e) => e.kind === "stage" && e.message === "正在把现在的存档移入回收站")).toBe(false);
+      expect(events.some((e) => e.kind === "stage" && e.message === "正在将当前存档移至回收站")).toBe(false);
       expect((await listInstanceContent(ID)).worlds.find((w) => w.dir_name === WORLD)).toMatchObject({ name: "樱花谷" });
     });
   });

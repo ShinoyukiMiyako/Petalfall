@@ -31,7 +31,7 @@ pub async fn reveal_main_window(window: WebviewWindow) -> Result<(), CommandErro
         .map_err(reveal_error)?;
     outcome
         .await
-        .map_err(|_| CommandError::new(code::INTERNAL, "事件循环已退出，窗口没有显示"))?
+        .map_err(|_| CommandError::new(code::INTERNAL, "显示窗口失败：事件循环已退出"))?
 }
 
 #[cfg(windows)]
@@ -48,7 +48,7 @@ async fn restore(window: WebviewWindow) -> Result<(), CommandError> {
         .map_err(window_error)?;
     outcome
         .await
-        .map_err(|_| CommandError::new(code::INTERNAL, "事件循环已退出，窗口没有恢复"))?
+        .map_err(|_| CommandError::new(code::INTERNAL, "还原窗口失败：事件循环已退出"))?
 }
 
 #[cfg(windows)]
@@ -73,7 +73,7 @@ async fn restore(window: WebviewWindow) -> Result<(), CommandError> {
 
 /// 窗口操作失败只在窗口已销毁或事件循环已退出时发生，不是用户能处理的情况。
 fn window_error(err: tauri::Error) -> CommandError {
-    let message = format!("恢复窗口失败：{err}");
+    let message = format!("还原窗口失败：{err}");
     tracing::warn!(%message, "窗口命令失败");
     CommandError::new(code::INTERNAL, message)
 }

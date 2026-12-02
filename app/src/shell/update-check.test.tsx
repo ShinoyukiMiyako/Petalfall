@@ -104,7 +104,7 @@ describe("启动器更新：自动检查", () => {
     await advance(1);
     expect(callsOf(ipc, "check_update")).toHaveLength(1);
     expect(foundToasts().map((t) => ({ tone: t.tone, body: t.body, action: t.action?.label }))).toEqual([
-      { tone: "info", body: UPDATE_FOUND_TOAST.body, action: UPDATE_FOUND_TOAST.action },
+      { tone: "info", body: undefined, action: UPDATE_FOUND_TOAST.action },
     ]);
     expect(callsOf(ipc, "update_config")).toEqual([{ notifiedUpdateVersion: "0.2.0" }]);
 
@@ -202,7 +202,7 @@ describe("启动器更新：跨通道的通知正文", () => {
       preference: "beta",
       relation: "following",
       update: { version: "0.3.0-beta.1", current_version: "0.1.0", notes: "测试版的更新", date: null, channel: "beta" },
-      body: "装上以后就换到测试版了，点「查看」了解更新内容",
+      body: "安装后将切换到测试版",
     },
     {
       name: "偏好更快、新版本属于更慢的线：装上以后仍按偏好收更新，正文照旧",
@@ -210,7 +210,7 @@ describe("启动器更新：跨通道的通知正文", () => {
       preference: "beta",
       relation: "waiting",
       update: { version: "1.0.0", current_version: "1.0.0-dev.60", notes: "正式版发布", date: null, channel: "stable" },
-      body: "点「查看」了解更新内容",
+      body: undefined,
     },
   ] as const)("$name", async ({ packageChannel, preference, relation, update, body }) => {
     info = { ...info, current_version: update.current_version, package_channel: packageChannel, preference, relation };
@@ -425,6 +425,6 @@ describe("启动器更新：外壳 API", () => {
       await settle();
     });
     expect(openDialogTitles()).toEqual(["更新到 0.2.0"]);
-    expect(document.body.textContent).toContain("这个版本没有附更新说明");
+    expect(document.body.textContent).toContain("此版本未附更新说明");
   });
 });

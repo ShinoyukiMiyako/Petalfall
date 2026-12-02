@@ -73,7 +73,7 @@ export function installableType(detail: ProjectDetail): InstallableResourceType 
       return detail.resource_type;
     case "modpack":
     case "plugin":
-      throw new Error(`${detail.resource_type} 不能作为单个资源装进实例`);
+      throw new Error(`${detail.resource_type} 不能作为单个资源安装到实例`);
   }
 }
 

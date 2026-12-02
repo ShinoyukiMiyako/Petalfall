@@ -226,7 +226,7 @@ impl Petalfall {
         emit(
             events,
             CoreEvent::stage(format!(
-                "准备从 {} 安装模组到 {version_id}",
+                "准备从 {} 安装 Mod 到 {version_id}",
                 platform.display_name()
             )),
         );
@@ -263,13 +263,13 @@ impl Petalfall {
             refuse(
                 &path,
                 std::io::ErrorKind::NotFound,
-                format!("{file_name} 没有平台来源记录，无法自动更新（先检查更新识别它）"),
+                format!("{file_name} 没有平台来源记录，无法自动更新。请先检查更新以识别此文件"),
             )
         })?;
         let (platform, project_id) = (entry.platform, entry.project_id.clone());
         emit(
             events,
-            CoreEvent::stage(format!("准备把 {file_name} 更新到版本 {mod_version_id}")),
+            CoreEvent::stage(format!("准备将 {file_name} 更新到版本 {mod_version_id}")),
         );
         let plan = self
             .plan_install(version_id, platform, &project_id, mod_version_id)
@@ -422,7 +422,7 @@ impl Petalfall {
             refuse(
                 &path,
                 std::io::ErrorKind::NotFound,
-                format!("{file_name} 没有平台来源记录，不能设置更新检查"),
+                format!("{file_name} 没有平台来源记录，无法设置更新检查"),
             )
         })?;
         if entry.update_hold == hold {
@@ -618,7 +618,7 @@ impl Petalfall {
         let dest = dirs.mods_dir.join(&main_file);
         emit(
             events,
-            CoreEvent::stage(format!("模组 {main_file} 已安装到 {}", dest.display())),
+            CoreEvent::stage(format!("Mod {main_file} 已安装到 {}", dest.display())),
         );
         Ok(ModInstallOutcome {
             file_name: main_file,
@@ -647,7 +647,7 @@ impl Petalfall {
             return Err(refuse(
                 staging_dir,
                 std::io::ErrorKind::InvalidInput,
-                format!("平台给出的文件名 {file_name} 不是合法的纯文件名，已拒绝安装"),
+                format!("平台返回的文件名 {file_name} 不是合法的纯文件名，已拒绝安装"),
             ));
         }
         let dest = staging_dir.join(&file_name);
@@ -1044,7 +1044,7 @@ fn ensure_unique_targets(staged: &[StagedItem], mods_dir: &Path) -> Result<()> {
                 &mods_dir.join(&item.file_name),
                 std::io::ErrorKind::AlreadyExists,
                 format!(
-                    "计划里有多个工程都要写入同一个文件 {}，无法同时安装",
+                    "计划中有多个工程需要写入同一个文件 {}，无法同时安装",
                     item.file_name
                 ),
             ));
@@ -1070,7 +1070,7 @@ async fn verify_staged(task: &DownloadTask) -> Result<()> {
         return Err(refuse(
             &task.dest,
             std::io::ErrorKind::InvalidData,
-            format!("下载得到的文件是 0 字节，来源 {}", task.url),
+            format!("下载的文件为 0 字节，来源 {}", task.url),
         ));
     }
     if let Some(expected) = task.size
@@ -1108,7 +1108,7 @@ async fn plan_placement(
             &mods_dir.join(&item.file_name),
             std::io::ErrorKind::AlreadyExists,
             format!(
-                "mods 目录里已有文件 {}，它不属于本次要更新的 {}，为避免覆盖已中止安装",
+                "mods 目录中已有文件 {}，该文件不属于本次更新的 {}。为避免覆盖，已中止安装",
                 item.file_name, previous.old_file
             ),
         ));
@@ -1244,7 +1244,7 @@ fn local_jar_name(source: &Path) -> Result<String> {
     if !is_plain_file_name(&file_name) {
         return Err(local_refusal(
             source,
-            format!("{name} 这个文件名放不进 mods 目录"),
+            format!("{name} 不是可放入 mods 目录的文件名"),
         ));
     }
     Ok(file_name)
@@ -1274,14 +1274,14 @@ async fn add_local_jar(
     if present(mods_dir, &file_name).await? {
         return Err(local_refusal(
             source,
-            format!("mods 目录里已有 {file_name}，先移除它再添加"),
+            format!("mods 目录中已有 {file_name}。请先移除该文件再添加"),
         ));
     }
     let mod_id = mod_id_of(source).await;
     if let Some(existing) = mod_id.as_ref().and_then(|id| taken.get(id)) {
         return Err(local_refusal(
             source,
-            format!("实例里已有同一个 Mod（{existing}），先移除它再添加"),
+            format!("实例中已有同一个 Mod（{existing}）。请先移除该 Mod 再添加"),
         ));
     }
 
@@ -1413,7 +1413,7 @@ async fn backup_previous(mods_dir: &Path, old_file: &str) -> Result<(String, boo
     Err(refuse(
         &mods_dir.join(old_file),
         std::io::ErrorKind::NotFound,
-        format!("待备份的旧文件 {old_file} 在备份前消失了，已中止安装"),
+        format!("待备份的旧文件 {old_file} 在备份前已不存在，已中止安装"),
     ))
 }
 
@@ -2335,7 +2335,7 @@ mod tests {
         assert_eq!(
             outcome.skipped,
             vec![
-                "前置 Lib 按你的更新设置保留现有版本，未换成 sodium-v2.jar 指定的版本".to_owned(),
+                "前置 Lib 已按更新设置保留现有版本，未更换为 sodium-v2.jar 指定的版本".to_owned(),
                 "前置 gone 在平台上已不存在，未加入计划".to_owned(),
                 "前置 No Fit 没有适配该实例的版本，未加入计划".to_owned(),
             ]
@@ -3000,7 +3000,7 @@ mod tests {
         assert!(
             refusal(&err)
                 .1
-                .contains("manual.jar 没有平台来源记录，不能设置更新检查"),
+                .contains("manual.jar 没有平台来源记录，无法设置更新检查"),
             "{err:?}"
         );
         let err = petalfall
@@ -3139,7 +3139,7 @@ mod tests {
             .unwrap();
         let err = petalfall.remove_mod("1.21", "a.jar").await.unwrap_err();
         assert!(crate::modfs::is_mod_file_busy(&err), "实得 {err:?}");
-        assert!(refusal(&err).1.contains("正被其它程序占用"));
+        assert!(refusal(&err).1.contains("正被其他程序占用"));
         let err = petalfall
             .set_mod_enabled("1.21", "a.jar", false)
             .await
@@ -3279,11 +3279,11 @@ mod tests {
 
         assert_eq!(
             refused_reason(&outcomes[0]),
-            "mods 目录里已有 taken.jar，先移除它再添加"
+            "mods 目录中已有 taken.jar。请先移除该文件再添加"
         );
         assert_eq!(
             refused_reason(&outcomes[1]),
-            "mods 目录里已有 off.jar，先移除它再添加"
+            "mods 目录中已有 off.jar。请先移除该文件再添加"
         );
         assert_eq!(refused_reason(&outcomes[2]), "blank.jar 是空文件");
         assert_eq!(refused_reason(&outcomes[3]), "notes.txt 不是 .jar 文件");
@@ -3362,16 +3362,16 @@ mod tests {
 
         assert_eq!(
             refused_reason(&outcomes[0]),
-            "实例里已有同一个 Mod（sodium-manual.jar），先移除它再添加"
+            "实例中已有同一个 Mod（sodium-manual.jar）。请先移除该 Mod 再添加"
         );
         assert_eq!(
             refused_reason(&outcomes[1]),
-            "实例里已有同一个 Mod（iris-old.jar.disabled），先移除它再添加"
+            "实例中已有同一个 Mod（iris-old.jar.disabled）。请先移除该 Mod 再添加"
         );
         assert_eq!(added_name(&outcomes[2]), "twin-a.jar");
         assert_eq!(
             refused_reason(&outcomes[3]),
-            "实例里已有同一个 Mod（twin-a.jar），先移除它再添加"
+            "实例中已有同一个 Mod（twin-a.jar）。请先移除该 Mod 再添加"
         );
         assert_eq!(
             dir_names(&mods_dir).await,
@@ -3518,7 +3518,7 @@ mod tests {
             .update_mod("1.21", "sodium-v1.jar", "v2", None)
             .await
             .unwrap_err();
-        assert!(refusal(&err).1.contains("为避免覆盖已中止安装"));
+        assert!(refusal(&err).1.contains("为避免覆盖，已中止安装"));
         assert_eq!(
             tokio::fs::read(mods_dir.join("sodium-v2.jar"))
                 .await

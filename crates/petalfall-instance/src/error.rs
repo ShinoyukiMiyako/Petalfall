@@ -62,7 +62,7 @@ pub enum Error {
     },
 
     /// 有别的实例经 inheritsFrom 依赖这个实例，改名或删除会让它们坏掉。
-    #[error("实例 {id} 被 {} 依赖，不能改名或删除", .dependents.join("、"))]
+    #[error("实例 {id} 被 {} 依赖，无法重命名或删除", .dependents.join("、"))]
     HasDependents { id: String, dependents: Vec<String> },
 
     /// 实例缺少可用的版本 JSON，也没有记下当初的安装内容，无从补全。
@@ -70,7 +70,7 @@ pub enum Error {
     NotRepairable { id: String, reason: String },
 
     /// 移入回收站失败。
-    #[error("移入回收站失败：{path}（{reason}）")]
+    #[error("移至回收站失败：{path}（{reason}）")]
     Recycle { path: PathBuf, reason: String },
 
     /// 实例目录在，但版本 JSON 缺失或损坏，读不出它是什么版本、该用哪个目录运行。
@@ -82,7 +82,7 @@ pub enum Error {
     BackupArchive { path: PathBuf, reason: String },
 
     /// 备份里有不能安全解出的条目；`reason` 是稳定的规则码，见 [`crate::world_backup::stage_restore`]。
-    #[error("备份 {path} 里的条目「{entry}」不能解出：{}", crate::world_backup::unsafe_entry_text(.reason))]
+    #[error("备份 {path} 中的条目「{entry}」无法解压：{}", crate::world_backup::unsafe_entry_text(.reason))]
     BackupEntryUnsafe {
         path: PathBuf,
         entry: String,
@@ -90,19 +90,19 @@ pub enum Error {
     },
 
     /// 备份解出来了，但里面没有 level.dat 或读不懂，不像一个能玩的存档。
-    #[error("备份 {path} 里的 level.dat 读不出来：{reason}")]
+    #[error("无法读取备份 {path} 中的 level.dat：{reason}")]
     BackupLevelUnreadable { path: PathBuf, reason: String },
 
     /// 某个存档的备份清单（index.json）读不懂。
-    #[error("存档备份清单 {path} 读不懂：{reason}")]
+    #[error("无法解析存档备份清单 {path}：{reason}")]
     BackupIndexInvalid { path: PathBuf, reason: String },
 
     /// 存档正被游戏打开（游戏对 session.lock 持有排他锁）。
-    #[error("存档 {path} 正被游戏打开，结束游戏后再试")]
+    #[error("存档 {path} 正被游戏打开，请结束游戏后重试")]
     WorldInUse { path: PathBuf },
 
     /// 原来的存档已移入回收站，恢复出的副本却没能改名就位；副本留在 `staged`，那是用户唯一的新副本。
-    #[error("原来的存档已移入回收站，但恢复出的存档没能放到 {world_dir}，它还在 {staged}")]
+    #[error("原存档已移至回收站，但恢复出的存档未能移动到 {world_dir}，仍在 {staged}")]
     RestoreNotPlaced { world_dir: PathBuf, staged: PathBuf },
 
     /// 存档备份的参数不成立（存档文件夹名不安全、导出位置不对）；`field` 指出是哪个参数。

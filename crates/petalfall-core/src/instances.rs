@@ -695,7 +695,7 @@ pub fn broken_reason_text(reason: &BrokenReason) -> String {
     match reason {
         BrokenReason::MissingJson => "缺少版本 JSON".to_owned(),
         BrokenReason::Parse(detail) => format!("版本 JSON 损坏：{detail}"),
-        BrokenReason::Unreadable(detail) => format!("版本 JSON 读不出来：{detail}"),
+        BrokenReason::Unreadable(detail) => format!("无法读取版本 JSON：{detail}"),
     }
 }
 
@@ -1838,7 +1838,7 @@ pub(crate) mod tests {
             panic!("应为损坏：{:?}", list[1].version);
         };
         let text = broken_reason_text(reason);
-        assert!(text.starts_with("版本 JSON 读不出来："), "{text}");
+        assert!(text.starts_with("无法读取版本 JSON："), "{text}");
         assert!(text.contains("被占.json"), "{text}");
     }
 
@@ -3052,14 +3052,14 @@ pub(crate) mod tests {
             (
                 "读不出",
                 format!(
-                    "版本 JSON 读不出来：文件 IO 失败: {}：{}",
+                    "无法读取版本 JSON：文件 IO 失败: {}：{}",
                     own_json.display(),
                     std::fs::read(&own_json).unwrap_err()
                 ),
             ),
             (
                 "导到一半",
-                "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入".to_owned(),
+                "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入".to_owned(),
             ),
         ] {
             let listed = list.iter().find(|i| i.id == id).unwrap();

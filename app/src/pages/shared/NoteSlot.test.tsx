@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, type Rendered } from "../../test/dom";
 import { NoteSlot } from "./NoteSlot";
 
-const A = "存档、配置与资源包放在实例自己的文件夹里。";
+const A = "存档、配置与资源包存放在实例自己的文件夹中。";
 const B = "与其他未隔离的实例共用 .minecraft 下的存档与配置。";
 const C = "跟随全局：仅快照与远古版本隔离。这个实例与其他未隔离的实例共用存档与配置。";
 

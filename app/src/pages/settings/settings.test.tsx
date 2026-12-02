@@ -235,11 +235,11 @@ describe("设置页：骨架与分区导航", () => {
   it("缺省进「常规」；点导航换分区用 replace，后退直接回到进设置之前的页面", async () => {
     await mount();
     expect(document.querySelector("#settings-title")?.textContent).toBe("设置");
-    expect(text()).toContain("常规 · 改动立即生效");
+    expect(text()).toContain("常规 · 更改立即生效");
     expect(navItem("常规").getAttribute("aria-current")).toBe("page");
     await click(navItem("Java"));
     expect(nav.route).toEqual({ page: "settings", section: "java" });
-    expect(text()).toContain("Java · 改动立即生效");
+    expect(text()).toContain("Java · 更改立即生效");
     expect(text()).toContain("Java 运行时");
     act(() => nav.back());
     expect(nav.route).toEqual({ page: "home" });
@@ -372,7 +372,7 @@ describe("设置页：骨架与分区导航", () => {
     expect(section("支持").querySelectorAll(':scope > [class*="row"]').length).toBe(8);
   });
 
-  it("配置读不出来：内容列是错误卡，导航照常可点；重试成功后显示分区", async () => {
+  it("配置无法读取：内容列是错误卡，导航照常可点；重试成功后显示分区", async () => {
     let fail = true;
     ipc.overrides.set("get_config", async (args) => {
       if (fail) throw new IpcError("config_invalid", "config.json 第 3 行格式不对");
@@ -428,7 +428,7 @@ describe("设置页：常规", () => {
     expect(callsOf(ipc, "update_config")).toEqual([{ afterLaunch: "close" }]);
     expect(radio(`关闭${APP_NAME}`).getAttribute("aria-checked")).toBe("true");
     const desc = all("span[data-tone='warn']").map((e) => e.textContent);
-    expect(desc).toContain(`游戏启动后${APP_NAME}退出；游戏结束前重新打开${APP_NAME}可接回这一局，否则这一局的游玩时长与崩溃诊断不会记下`);
+    expect(desc).toContain(`游戏启动后${APP_NAME}退出。游戏结束前重新打开${APP_NAME}可重新连接本次游戏，否则本次游戏的游玩时长与崩溃诊断将不会记录`);
   });
 
   it("写入失败：控件回到原值，error 通知标题点名设置项、正文给原因", async () => {
@@ -439,7 +439,7 @@ describe("设置页：常规", () => {
     await click(radio("保持打开"));
     expect(radio("最小化").getAttribute("aria-checked")).toBe("true");
     expect(radio("保持打开").getAttribute("aria-checked")).toBe("false");
-    expect(toasts()).toContainEqual({ tone: "error", title: "没能保存「游戏启动后」", body: "磁盘已满" });
+    expect(toasts()).toContainEqual({ tone: "error", title: "无法保存「游戏启动后」", body: "磁盘已满" });
   });
 
   describe("跳过首次无障碍引导", () => {
@@ -452,7 +452,7 @@ describe("设置页：常规", () => {
       expect(section("启动").contains(toggle)).toBe(true);
       expect(toggle.getAttribute("role")).toBe("switch");
       expect(toggle.getAttribute("aria-checked")).toBe("true");
-      expect(section("启动").textContent).toContain("实例第一次启动时不显示 Minecraft 的讲述人与无障碍提示；只影响还没启动过游戏的目录，未隔离的实例共用一个目录，需要讲述人时关掉");
+      expect(section("启动").textContent).toContain("实例首次启动时不显示 Minecraft 的讲述人与无障碍提示。只影响尚未启动过游戏的目录，未隔离的实例共用一个目录。需要讲述人时请关闭此项");
     });
 
     it("关掉写入 skipAccessibilityOnboarding: false，再打开写回 true，控件、状态层与 mock 读回都跟着变", async () => {
@@ -486,7 +486,7 @@ describe("设置页：常规", () => {
       write.reject(new IpcError("config_io", "磁盘已满"));
       await flush();
       expect(button(SKIP).getAttribute("aria-checked")).toBe("true");
-      expect(toasts()).toContainEqual({ tone: "error", title: `没能保存「${SKIP}」`, body: "磁盘已满" });
+      expect(toasts()).toContainEqual({ tone: "error", title: `无法保存「${SKIP}」`, body: "磁盘已满" });
       expect(await stored()).toBe(true);
     });
   });
@@ -503,7 +503,7 @@ describe("设置页：常规", () => {
       expect(toggle.getAttribute("role")).toBe("switch");
       expect(toggle.getAttribute("aria-checked")).toBe("true");
       expect(toggle.compareDocumentPosition(button(SKIP)) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-      expect(section("启动").textContent).toContain("启动前给还没设过语言的实例设上 Windows 的显示语言，导入的整合包自带的默认英文也照此换掉；在游戏里选过的语言不动");
+      expect(section("启动").textContent).toContain("启动前为尚未设置语言的实例应用 Windows 的显示语言，导入的整合包自带的默认英文也照此替换。已在游戏中选择的语言保持不变");
     });
 
     it("关掉写入 followSystemGameLanguage: false，再打开写回 true；控件、状态层与 mock 读回都跟着变，相邻的跳过无障碍引导不动", async () => {
@@ -539,7 +539,7 @@ describe("设置页：常规", () => {
       write.reject(new IpcError("config_io", "磁盘已满"));
       await flush();
       expect(button(FOLLOW).getAttribute("aria-checked")).toBe("true");
-      expect(toasts()).toContainEqual({ tone: "error", title: `没能保存「${FOLLOW}」`, body: "磁盘已满" });
+      expect(toasts()).toContainEqual({ tone: "error", title: `无法保存「${FOLLOW}」`, body: "磁盘已满" });
       expect(await stored()).toBe(true);
     });
   });
@@ -587,7 +587,7 @@ describe("设置页：常规", () => {
 
     await click(clear());
     expect(openDialogs()[0]?.querySelector("h2")?.textContent).toBe("清除自定义的 client_id？");
-    expect(openDialogs()[0]?.textContent).toContain("用自定义 client_id 登录的微软账户之后续期会被拒，需要重新登录");
+    expect(openDialogs()[0]?.textContent).toContain("使用自定义 client_id 登录的微软账户此后续期将被拒绝，需要重新登录");
     await click(dialogButton("取消"));
     expect(callsOf(ipc, "update_config")).toEqual([]);
 
@@ -680,7 +680,7 @@ describe("设置页：下载", () => {
       expect(toggle.getAttribute("aria-checked")).toBe("false");
       expect(all('[role="region"] h3').map((h) => h.textContent)).toEqual(["下载源", "速度", "CurseForge", "代理"]);
       expect(section("CurseForge").textContent).toContain(
-        `有些作者不允许启动器下载自己的文件。打开后，${APP_NAME}按文件编号拼出地址直接下载；下不到的仍由你到 CurseForge 网页手动下载。`,
+        `部分作者不允许启动器下载自己的文件。开启后，${APP_NAME}将按文件编号生成地址直接下载。仍无法下载的文件，请到 CurseForge 网页手动下载。`,
       );
     });
 
@@ -716,14 +716,14 @@ describe("设置页：下载", () => {
       write.reject(new IpcError("config_io", "磁盘已满"));
       await flush();
       expect(button(RESTRICTED).getAttribute("aria-checked")).toBe("false");
-      expect(toasts()).toContainEqual({ tone: "error", title: `没能保存「${RESTRICTED}」`, body: "磁盘已满" });
+      expect(toasts()).toContainEqual({ tone: "error", title: `无法保存「${RESTRICTED}」`, body: "磁盘已满" });
       expect(await stored()).toBe(false);
     });
   });
 
   describe("代理", () => {
     const MODE = "代理方式";
-    const HINT = "填好主机与端口后按「应用」生效";
+    const HINT = "填写主机与端口后按「应用」生效";
     const stored = async () => {
       const config = await mockInvoke<{ proxy_mode: string; proxy_host: string; proxy_port: number | null }>("get_config");
       return { proxy_mode: config.proxy_mode, proxy_host: config.proxy_host, proxy_port: config.proxy_port };
@@ -762,8 +762,8 @@ describe("设置页：下载", () => {
       expect(all('[role="region"] h3').map((h) => h.textContent)).toEqual(["下载源", "速度", "CurseForge", "代理"]);
       expect(section("代理").contains(button(MODE))).toBe(true);
       expect(shownMode()).toBe("跟随系统代理");
-      expect(card()).toContain(`下载、登录、资源搜索与${APP_NAME}更新经这里联网，游戏本身联网不受影响`);
-      expect(card()).toContain("按 Windows 的代理设置走，Clash 一类工具开着「系统代理」时用的就是它；设了 HTTPS_PROXY 这类环境变量时以环境变量为准");
+      expect(card()).toContain(`下载、登录、资源搜索与${APP_NAME}更新按此设置联网，游戏本身联网不受影响`);
+      expect(card()).toContain("使用 Windows 代理设置，Clash 等工具开启「系统代理」后即通过此设置生效。如已设置 HTTPS_PROXY 等环境变量，则以环境变量为准");
       expect([hostInput(), portInput()]).toEqual([undefined, undefined]);
     });
 
@@ -774,7 +774,7 @@ describe("设置页：下载", () => {
       expect(shownMode()).toBe("HTTP 代理");
       expect([hostInput()?.value, portInput()?.value]).toEqual(["", ""]);
       expect(card()).toContain(HINT);
-      expect(card()).toContain("经下面填的 HTTP 代理联网，本机地址（localhost、127.0.0.1）照常直连");
+      expect(card()).toContain("经下方填写的 HTTP 代理联网，本机地址（localhost、127.0.0.1）照常直连");
       expect(applyButton().getAttribute("aria-disabled")).toBe("true");
 
       type(hostInput(), " 127.0.0.1 ");
@@ -795,18 +795,18 @@ describe("设置页：下载", () => {
     it("主机空着、主机带了端口或前缀、端口越界或不是整数时不写，就地提示并标出哪一格；改对之后回车就写入", async () => {
       await mount("download");
       await choose("SOCKS5 代理");
-      expect(card()).toContain("经下面填的 SOCKS5 代理联网，域名由代理那边解析；本机地址照常直连");
+      expect(card()).toContain("经下方填写的 SOCKS5 代理联网，域名由代理服务器解析。本机地址照常直连");
       type(portInput(), "1080");
       await enter(portInput());
       expect(card()).toContain(HINT);
       expect(applyButton().getAttribute("aria-disabled")).toBe("true");
 
       const cases: [host: string, port: string, message: string, invalid: "host" | "port"][] = [
-        ["127.0.0.1:7890", "1080", "端口填在右边的格子里", "host"],
-        ["socks5://127.0.0.1", "1080", "只填主机，不带 http:// 这类前缀", "host"],
+        ["127.0.0.1:7890", "1080", "请将端口填在右侧的输入框中", "host"],
+        ["socks5://127.0.0.1", "1080", "请只填写主机，不要包含 http:// 等前缀", "host"],
         ["user@127.0.0.1", "1080", "不支持带用户名与密码的代理", "host"],
-        ["127.0.0.1", "65536", "端口要在 1 到 65535 之间", "port"],
-        ["127.0.0.1", "0", "端口要在 1 到 65535 之间", "port"],
+        ["127.0.0.1", "65536", "端口需要在 1 到 65535 之间", "port"],
+        ["127.0.0.1", "0", "端口需要在 1 到 65535 之间", "port"],
         ["127.0.0.1", "80.5", "端口只能是数字", "port"],
         ["127.0.0.1", "-1", "端口只能是数字", "port"],
       ];
@@ -851,7 +851,7 @@ describe("设置页：下载", () => {
       await choose("不使用代理");
       expect(callsOf(ipc, "update_config")).toEqual([{ proxyMode: "none" }]);
       expect([hostInput(), portInput()]).toEqual([undefined, undefined]);
-      expect(card()).toContain("一律直连，不看系统设置与环境变量");
+      expect(card()).toContain("一律直连，忽略系统设置与环境变量");
       expect(await stored()).toEqual({ proxy_mode: "none", proxy_host: "127.0.0.1", proxy_port: 7890 });
 
       await choose("跟随系统代理");
@@ -889,11 +889,11 @@ describe("设置页：下载", () => {
       expect(shownMode()).toBe("HTTP 代理");
       expect(applyButton().getAttribute("aria-busy")).toBe("true");
 
-      write.reject(new IpcError("invalid_argument", "代理主机 127.0.0.1 不合法：只填主机名或 IP，端口另填"));
+      write.reject(new IpcError("invalid_argument", "代理主机 127.0.0.1 不合法：请只填写主机名或 IP，端口单独填写"));
       await flush();
       expect(shownMode()).toBe("跟随系统代理");
       expect(hostInput()).toBeUndefined();
-      expect(toasts()).toContainEqual({ tone: "error", title: "没能保存「代理」", body: "代理主机 127.0.0.1 不合法：只填主机名或 IP，端口另填" });
+      expect(toasts()).toContainEqual({ tone: "error", title: "无法保存「代理」", body: "代理主机 127.0.0.1 不合法：请只填写主机名或 IP，端口单独填写" });
       expect(await stored()).toEqual({ proxy_mode: "system", proxy_host: "", proxy_port: null });
     });
   });
@@ -918,20 +918,20 @@ describe("设置页：Java", () => {
   it("列出探测到的运行时与需要它的实例数；缺的主版本按自动下载开关给出提醒", async () => {
     await mount("java");
     expect(radio("自动选择").getAttribute("aria-checked")).toBe("true");
-    expect(text()).toContain("按每个实例的游戏版本挑选匹配的主版本：Java 25 / Java 21 / Java 8，缺哪个就自动下载哪个。");
+    expect(text()).toContain("按每个实例的游戏版本选择匹配的主版本：Java 25 / Java 21 / Java 8，缺少时自动下载。");
     expect(text()).toContain("1 个实例需要 Java 21");
-    expect(text()).toContain("还缺 Java 25，首次启动对应实例时会自动下载。");
+    expect(text()).toContain("缺少 Java 25，首次启动对应实例时将自动下载。");
     await click(button("自动下载 Java"));
     expect(callsOf(ipc, "update_config")).toEqual([{ autoDownloadJava: false }]);
-    expect(text()).toContain("还缺 Java 25，对应实例会启动失败。可以在下面手动下载，或打开「自动下载 Java」。");
+    expect(text()).toContain("缺少 Java 25，对应实例将启动失败。请在下方手动下载，或开启「自动下载 Java」。");
   });
 
   it("一个运行时都没扫到：列表位置换成空状态，缺版本的提醒照常出现", async () => {
     ipc.overrides.set("detect_java", () => []);
     await mount("java");
-    expect(text()).toContain("没有在本机找到 Java");
-    expect(text()).toContain("首次启动时会自动下载");
-    expect(text()).toContain("还缺 Java 25、Java 21、Java 8，首次启动对应实例时会自动下载。");
+    expect(text()).toContain("未在本机找到 Java");
+    expect(text()).toContain("首次启动时将自动下载");
+    expect(text()).toContain("缺少 Java 25、Java 21、Java 8，首次启动对应实例时将自动下载。");
     expect(all('[role="radio"]')).toEqual([]);
   });
 
@@ -976,7 +976,7 @@ describe("设置页：Java", () => {
     await click(radio("Java 8"));
     expect(callsOf(ipc, "update_config")).toEqual([{ defaultJava: "C:\\Program Files\\Java\\jre1.8.0_421\\bin\\java.exe" }]);
     expect(radio("Java 8").getAttribute("aria-checked")).toBe("true");
-    expect(text()).toContain("固定成单一 Java 后，要求其他主版本的实例");
+    expect(text()).toContain("固定为单一 Java 后，需要其他主版本的实例");
   });
 
   describe("固定的默认 Java 已不在扫描结果里", () => {
@@ -990,7 +990,7 @@ describe("设置页：Java", () => {
       source: "registry",
       missing_files: [],
     };
-    const warnTitle = "默认 Java 已经找不到了，跟随全局的实例会启动失败";
+    const warnTitle = "未找到默认 Java，跟随全局的实例将启动失败";
 
     beforeEach(async () => {
       // 「重新选择」把选项平滑地带进视口；jsdom 没有 scrollIntoView
@@ -1010,7 +1010,7 @@ describe("设置页：Java", () => {
       const alert = all('[role="alert"]').find((el) => el.textContent?.includes(warnTitle));
       if (alert === undefined) throw new Error("没有出现固定 Java 找不到的提醒");
       expect(alert.textContent).toContain(JRE8);
-      expect(text()).not.toContain("固定成单一 Java 后");
+      expect(text()).not.toContain("固定为单一 Java 后");
       expect([...alert.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["改回自动选择", "重新选择"]);
 
       await click(button("改回自动选择"));
@@ -1056,7 +1056,7 @@ describe("设置页：Java", () => {
     it("一个运行时都没扫到：只给「改回自动选择」，没有可重新选的", async () => {
       ipc.overrides.set("detect_java", () => []);
       await mount("java");
-      expect(text()).toContain("没有在本机找到 Java");
+      expect(text()).toContain("未在本机找到 Java");
       const alert = all('[role="alert"]').find((el) => el.textContent?.includes(warnTitle));
       if (alert === undefined) throw new Error("没有出现固定 Java 找不到的提醒");
       expect(alert.textContent).toContain(JRE8);
@@ -1078,17 +1078,17 @@ describe("设置页：Java", () => {
     /** 说明块带色调，提醒行没有；两者都要播报。 */
     const callouts = () => live('[role="alert"][data-tone]');
     const reminderRows = () => live('[role="alert"]:not([data-tone])').map((el) => el.textContent);
-    const missingPinned = "还缺 Java 25、Java 21。默认 Java 固定后不会自动下载，可以在下面手动下载，再到实例设置里单独指定。";
-    const bits32 = "32 位 Java 最多只能用约 1.5 GB 内存，装 Mod 的实例很容易内存不足。";
+    const missingPinned = "缺少 Java 25、Java 21。默认 Java 固定后不会自动下载。请在下方手动下载，再到实例设置中单独指定。";
+    const bits32 = "32 位 Java 最多只能使用约 1.5 GB 内存，已安装 Mod 的实例很容易内存不足。";
 
     it("固定了 32 位 Java 又缺版本：只有一条说明块写固定的后果，其余逐行列在下面", async () => {
       ipc.overrides.set("detect_java", () => [x86]);
       await mockInvoke("update_config", { defaultJava: X86 });
       await mount("java");
       expect(callouts().map((el) => el.dataset.tone)).toEqual(["warn"]);
-      expect(callouts()[0].textContent).toContain("固定成单一 Java 后");
+      expect(callouts()[0].textContent).toContain("固定为单一 Java 后");
       expect(reminderRows()).toEqual([missingPinned, bits32]);
-      expect(text()).not.toContain("首次启动对应实例时会自动下载");
+      expect(text()).not.toContain("首次启动对应实例时将自动下载");
     });
 
     it("固定的 Java 找不到又缺版本：说明块留给找不到，两个按钮还在，缺版本写成提醒行", async () => {
@@ -1096,10 +1096,10 @@ describe("设置页：Java", () => {
       await mockInvoke("update_config", { defaultJava: X86 });
       await mount("java");
       expect(callouts()).toHaveLength(1);
-      expect(callouts()[0].textContent).toContain("默认 Java 已经找不到了，跟随全局的实例会启动失败");
+      expect(callouts()[0].textContent).toContain("未找到默认 Java，跟随全局的实例将启动失败");
       expect(callouts()[0].textContent).toContain(X86);
       expect([...callouts()[0].querySelectorAll("button")].map((b) => b.textContent)).toEqual(["改回自动选择"]);
-      expect(reminderRows()).toEqual(["还缺 Java 25、Java 21、Java 8。默认 Java 固定后不会自动下载，可以在下面手动下载，再到实例设置里单独指定。"]);
+      expect(reminderRows()).toEqual(["缺少 Java 25、Java 21、Java 8。默认 Java 固定后不会自动下载。请在下方手动下载，再到实例设置中单独指定。"]);
     });
 
     it("改回自动选择后只剩缺版本一条，回到说明块，也回到按开关写的文案", async () => {
@@ -1107,7 +1107,7 @@ describe("设置页：Java", () => {
       await mockInvoke("update_config", { defaultJava: X86 });
       await mount("java");
       await click(radio("自动选择"));
-      expect(callouts().map((el) => el.textContent)).toEqual(["还缺 Java 25、Java 21，首次启动对应实例时会自动下载。"]);
+      expect(callouts().map((el) => el.textContent)).toEqual(["缺少 Java 25、Java 21，首次启动对应实例时将自动下载。"]);
       expect(reminderRows()).toEqual([]);
     });
   });
@@ -1215,7 +1215,7 @@ describe("设置页：Java", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1000);
       });
-      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("正在扫描本机的 Java，扫完才知道缺哪个");
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("正在扫描本机的 Java，扫描完成后才能得知缺少的版本");
       await click(contentButton("下载"));
       expect(javaTasks()).toEqual([]);
 
@@ -1354,7 +1354,7 @@ describe("设置页：Java · 手动添加与不完整的运行时", () => {
     expect(toasts()).toContainEqual({ tone: "success", title: "已添加 Java 21", body: "Eclipse Adoptium 21.0.2" });
   });
 
-  it("添加 Java：后端拒绝时报「没能添加 Java」、正文是后端原文，列表与记录都不变", async () => {
+  it("添加 Java：后端拒绝时报「无法添加 Java」、正文是后端原文，列表与记录都不变", async () => {
     await mount("java");
     pickNext("D:\\Tools\\launcher.exe");
     await click(button("添加 Java"));
@@ -1362,8 +1362,8 @@ describe("设置页：Java · 手动添加与不完整的运行时", () => {
     await click(button("添加 Java"));
     expect(callsOf(ipc, "add_java_path")).toEqual([{ path: "D:\\Tools\\launcher.exe" }, { path: "D:\\broken\\jdk-21\\bin\\java.exe" }]);
     expect(toasts().filter((t) => t.tone === "error")).toEqual([
-      { tone: "error", title: "没能添加 Java", body: "只能添加 java.exe 或 javaw.exe：D:\\Tools\\launcher.exe" },
-      { tone: "error", title: "没能添加 Java", body: "这个 Java 缺少 release、lib/modules，可能没装完整：D:\\broken\\jdk-21\\bin\\java.exe" },
+      { tone: "error", title: "无法添加 Java", body: "只能添加 java.exe 或 javaw.exe：D:\\Tools\\launcher.exe" },
+      { tone: "error", title: "无法添加 Java", body: "此 Java 缺少 release、lib/modules，可能未完整安装：D:\\broken\\jdk-21\\bin\\java.exe" },
     ]);
     expect(callsOf(ipc, "detect_java")).toHaveLength(1);
     expect(document.querySelector(MANUAL_LIST)).toBeNull();
@@ -1374,9 +1374,9 @@ describe("设置页：Java · 手动添加与不完整的运行时", () => {
     await mockInvoke("add_java_path", { path: gone });
     setMockJavaInstallations([]);
     await mount("java");
-    expect(text()).toContain("没有在本机找到 Java");
+    expect(text()).toContain("未在本机找到 Java");
     expect(all('[role="radio"]')).toEqual([]);
-    expect(manualRow(gone).textContent).toContain("识别不出");
+    expect(manualRow(gone).textContent).toContain("无法识别");
     await click(removeButton(gone));
     expect(callsOf(ipc, "remove_java_path")).toEqual([{ path: gone }]);
     expect(live(MANUAL_LIST)).toEqual([]);
@@ -1389,10 +1389,10 @@ describe("设置页：Java · 手动添加与不完整的运行时", () => {
     await mount("java");
     const tile = radio("Java 21");
     expect(tile.textContent).toContain("不完整");
-    expect(tile.textContent).toContain("缺少 release、lib/modules，自动选择会跳过它");
+    expect(tile.textContent).toContain("缺少 release、lib/modules，自动选择将跳过此运行时");
     expect(tile.disabled).toBe(true);
     expect(radio("Java 8").disabled).toBe(false);
-    expect(text()).toContain("还缺 Java 25、Java 21，首次启动对应实例时会自动下载。");
+    expect(text()).toContain("缺少 Java 25、Java 21，首次启动对应实例时将自动下载。");
     const row = manualRow(broken);
     expect(row.textContent).toContain("Java 21 · Eclipse Adoptium 21.0.5");
     expect(row.textContent).toContain("不完整");
@@ -1445,7 +1445,7 @@ describe("设置页：Java · 手动添加与不完整的运行时", () => {
 
     await click(removeButton(pinned));
     expect(callsOf(ipc, "remove_java_path")).toEqual([{ path: plain }, { path: pinned }]);
-    expect(toasts()).toContainEqual({ tone: "success", title: "已移除手动添加的 Java", body: "默认 Java 改回了自动选择" });
+    expect(toasts()).toContainEqual({ tone: "success", title: "已移除手动添加的 Java", body: "默认 Java 已改回自动选择" });
     expect(radio("自动选择").getAttribute("aria-checked")).toBe("true");
     expect(live(MANUAL_LIST)).toEqual([]);
     expect(liveText()).not.toContain(pinned);
@@ -1457,15 +1457,15 @@ describe("设置页：Java · 手动添加与不完整的运行时", () => {
     setMockJavaInstallations([installation(JRE8, 8)]);
     await mount("java");
     const row = manualRow(gone);
-    expect(row.textContent).toContain("识别不出");
-    expect(row.textContent).toContain("这个位置现在识别不出 Java，文件可能被移走了");
+    expect(row.textContent).toContain("无法识别");
+    expect(row.textContent).toContain("此位置当前无法识别 Java，文件可能已被移动");
     expect(all('[role="radio"]').some((r) => r.textContent?.includes(gone))).toBe(false);
     await click(removeButton(gone));
     expect(callsOf(ipc, "remove_java_path")).toEqual([{ path: gone }]);
     expect(live(MANUAL_LIST)).toEqual([]);
   });
 
-  it("移除失败：报「没能移除 Java」、正文是原文，记录还在", async () => {
+  it("移除失败：报「无法移除 Java」、正文是原文，记录还在", async () => {
     const path = "D:\\Java\\jdk-17\\bin\\java.exe";
     await mockInvoke("add_java_path", { path });
     ipc.overrides.set("remove_java_path", () => {
@@ -1473,7 +1473,7 @@ describe("设置页：Java · 手动添加与不完整的运行时", () => {
     });
     await mount("java");
     await click(removeButton(path));
-    expect(toasts()).toContainEqual({ tone: "error", title: "没能移除 Java", body: "写入 config.json 失败: 拒绝访问" });
+    expect(toasts()).toContainEqual({ tone: "error", title: "无法移除 Java", body: "写入 config.json 失败: 拒绝访问" });
     expect(manualRow(path).textContent).toContain("Java 17");
   });
 });
@@ -1486,16 +1486,16 @@ describe("设置页：Java · 显卡", () => {
   it("两块显卡：说明块写出两块的名字，开关说明写出会用哪块；打开开关写入 preferDedicatedGpu", async () => {
     await mount("java");
     const card = section("显卡");
-    expect(card.textContent).toContain(`让${APP_NAME}启动的游戏用哪块显卡`);
+    expect(card.textContent).toContain(`${APP_NAME}启动的游戏所使用的显卡`);
     const note = card.querySelector('[data-tone="info"]');
-    expect(note?.textContent).toBe("这台电脑有两块显卡：Intel(R) UHD Graphics 和 NVIDIA GeForce RTX 4060 Laptop GPU。笔记本常默认用省电的那块跑游戏，帧数会低不少。");
-    expect(card.textContent).toContain("启动前把这次用的 Java 设为 Windows 图形设置里的「高性能」，游戏会用 NVIDIA GeForce RTX 4060 Laptop GPU");
-    expect(card.textContent).toContain("关掉后，已经写进 Windows 的设置不会自动改回");
-    const toggle = button("让游戏用独立显卡");
+    expect(note?.textContent).toBe("本机有两块显卡：Intel(R) UHD Graphics 与 NVIDIA GeForce RTX 4060 Laptop GPU。笔记本电脑常默认使用省电的显卡运行游戏，帧数明显偏低。");
+    expect(card.textContent).toContain("启动前将本次使用的 Java 设为 Windows 图形设置中的「高性能」，游戏将使用 NVIDIA GeForce RTX 4060 Laptop GPU");
+    expect(card.textContent).toContain("关闭后，已写入 Windows 的设置不会自动改回");
+    const toggle = button("游戏使用独立显卡");
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     await click(toggle);
     expect(callsOf(ipc, "update_config")).toEqual([{ preferDedicatedGpu: true }]);
-    expect(button("让游戏用独立显卡").getAttribute("aria-checked")).toBe("true");
+    expect(button("游戏使用独立显卡").getAttribute("aria-checked")).toBe("true");
     expect((await mockInvoke<{ prefer_dedicated_gpu: boolean }>("get_config")).prefer_dedicated_gpu).toBe(true);
   });
 
@@ -1504,8 +1504,8 @@ describe("设置页：Java · 显卡", () => {
     await mount("java");
     const card = section("显卡");
     expect(card.querySelector('[data-tone="info"]')).toBeNull();
-    expect(card.textContent).not.toContain("这台电脑有两块显卡");
-    expect(card.textContent).toContain("这台电脑只找到一块显卡，开着也不会换显卡");
+    expect(card.textContent).not.toContain("本机有两块显卡");
+    expect(card.textContent).toContain("本机只找到一块显卡，开启后也不会更换显卡");
   });
 
   it("两块显卡挑的是同一块：不提示切换，也不写会用哪块", async () => {
@@ -1516,8 +1516,8 @@ describe("设置页：Java · 显卡", () => {
     await mount("java");
     const card = section("显卡");
     expect(card.querySelector('[data-tone="info"]')).toBeNull();
-    expect(card.textContent).toContain("启动前把这次用的 Java 设为 Windows 图形设置里的「高性能」");
-    expect(card.textContent).not.toContain("游戏会用");
+    expect(card.textContent).toContain("启动前将本次使用的 Java 设为 Windows 图形设置中的「高性能」");
+    expect(card.textContent).not.toContain("游戏将使用");
     expect(card.textContent).not.toContain("只找到一块显卡");
   });
 
@@ -1529,7 +1529,7 @@ describe("设置页：Java · 显卡", () => {
     expect(card.querySelector('[aria-busy="true"]')).not.toBeNull();
     expect(card.querySelector('[class*="skeleton"]')).toBeNull();
     expect(card.textContent).toContain("正在读取显卡信息");
-    await click(button("让游戏用独立显卡"));
+    await click(button("游戏使用独立显卡"));
     expect(callsOf(ipc, "update_config")).toEqual([{ preferDedicatedGpu: true }]);
   });
 
@@ -1539,10 +1539,10 @@ describe("设置页：Java · 显卡", () => {
     });
     await mount("java");
     const card = section("显卡");
-    expect(card.querySelector('[data-tone="danger"]')?.textContent).toContain("读不到显卡信息枚举显卡失败: 不支持的接口");
-    expect(card.textContent).toContain("启动前把这次用的 Java 设为 Windows 图形设置里的「高性能」");
-    expect(card.textContent).not.toContain("游戏会用");
-    await click(button("让游戏用独立显卡"));
+    expect(card.querySelector('[data-tone="danger"]')?.textContent).toContain("无法读取显卡信息枚举显卡失败: 不支持的接口");
+    expect(card.textContent).toContain("启动前将本次使用的 Java 设为 Windows 图形设置中的「高性能」");
+    expect(card.textContent).not.toContain("游戏将使用");
+    await click(button("游戏使用独立显卡"));
     expect(callsOf(ipc, "update_config")).toEqual([{ preferDedicatedGpu: true }]);
 
     ipc.overrides.delete("gpu_adapters");
@@ -1551,16 +1551,16 @@ describe("设置页：Java · 显卡", () => {
     expect([retry.dataset.variant, retry.dataset.size]).toEqual(["ghost", "sm"]);
     await click(retry);
     expect(callsOf(ipc, "gpu_adapters")).toHaveLength(2);
-    expect(section("显卡").querySelector('[data-tone="info"]')?.textContent).toContain("Intel(R) UHD Graphics 和 NVIDIA GeForce RTX 4060 Laptop GPU");
+    expect(section("显卡").querySelector('[data-tone="info"]')?.textContent).toContain("Intel(R) UHD Graphics 与 NVIDIA GeForce RTX 4060 Laptop GPU");
   });
 });
 
 describe("设置页：游戏", () => {
   it("内存：数据来自内存建议；关掉自动分配写入整组内存设置", async () => {
     await mount("game");
-    expect(text()).toContain("本机共 16 GB，这里是所有实例的默认值");
-    expect(text()).toContain("按每个实例的 Mod 数量与整合包推荐值估算；没有当前实例，按原版估算，建议 2.5 GB");
-    expect(text()).toContain("现在空闲 9 GB");
+    expect(text()).toContain("本机共 16 GB，此处为所有实例的默认值");
+    expect(text()).toContain("按每个实例的 Mod 数量与整合包推荐值估算。暂无当前实例，按原版估算，建议 2.5 GB");
+    expect(text()).toContain("当前空闲 9 GB");
     await click(button("自动分配"));
     expect(callsOf(ipc, "update_config")).toEqual([{ memory: { max_mb: 4096, min_mb: null, auto: false } }]);
   });
@@ -1642,7 +1642,7 @@ describe("设置页：游戏", () => {
       ipc.overrides.set("memory_advice", () => ADVICE);
       await mount("game");
       const card = section("内存");
-      expect(card.textContent).toContain("按每个实例的 Mod 数量与整合包推荐值估算；当前实例「整合包A」：Forge 1.20.1 · 120 个 Mod，建议 5.5 GB");
+      expect(card.textContent).toContain("按每个实例的 Mod 数量与整合包推荐值估算。当前实例「整合包A」：Forge 1.20.1 · 120 个 Mod，建议 5.5 GB");
       expect(card.querySelector('[data-tone="warn"]')).toBeNull();
       expect(await markerTip()).toBe("Forge 1.20.1 · 120 个 Mod，建议 5.5 GB");
     });
@@ -1671,17 +1671,17 @@ describe("设置页：游戏", () => {
       await mount("game");
       const card = section("内存");
       expect(card.textContent).toContain("当前实例「整合包A」：Forge 1.20.1 · 1100 个 Mod，建议 8 GB");
-      expect(card.querySelector('[data-tone="warn"]')?.textContent).toBe("需要 13 GB，本机最多给 8 GB（物理内存的一半），内存可能不够用。");
-      expect(await markerTip()).toBe("Forge 1.20.1 · 1100 个 Mod，建议 8 GB。需要 13 GB，本机最多给 8 GB（物理内存的一半）");
+      expect(card.querySelector('[data-tone="warn"]')?.textContent).toBe("需要 13 GB，本机最多可分配 8 GB（物理内存的一半），内存可能不足。");
+      expect(await markerTip()).toBe("Forge 1.20.1 · 1100 个 Mod，建议 8 GB。需要 13 GB，本机最多可分配 8 GB（物理内存的一半）");
       await click(button("自动分配"));
-      expect(liveText(section("内存"))).not.toContain("内存可能不够用");
+      expect(liveText(section("内存"))).not.toContain("内存可能不足");
     });
   });
 
   it("版本隔离：关闭档的例外写目录里有内容，不写已有目录（隔离时启动一次就会建出空目录，空目录不强制隔离）", async () => {
     await mockInvoke("update_config", { isolationPolicy: "disabled" });
     await mount("game");
-    expect(text()).toContain("所有实例共用同一个目录，Mod 与配置可能互相串味（mods 或 saves 里有内容的实例仍会单独存放）");
+    expect(text()).toContain("所有实例共用同一目录，Mod 与配置可能互相干扰（mods 或 saves 中有内容的实例仍单独存放）");
     expect(text()).not.toContain("已有 mods 或 saves");
   });
 
@@ -1699,7 +1699,7 @@ describe("设置页：游戏", () => {
       const titles = all('[role="region"] h3').map((h) => h.textContent);
       expect(titles.slice(titles.indexOf("版本隔离"), titles.indexOf("游戏目录") + 1)).toEqual(["版本隔离", "新实例", "游戏目录"]);
       expect(section("新实例").textContent).toContain(
-        "新建实例与导入整合包时，把在实例设置里保存的默认设置（键位、视距、服务器列表）补进新实例，实例里已有的文件不动。关掉后一律不沿用，已保存的默认设置仍然留着。",
+        "新建实例与导入整合包时，将实例设置中保存的默认设置（键位、视距、服务器列表）补充到新实例，实例中已有的文件保持不变。关闭后一律不沿用，已保存的默认设置仍保留。",
       );
     });
 
@@ -1734,7 +1734,7 @@ describe("设置页：游戏", () => {
       write.reject(new IpcError("config_io", "磁盘已满"));
       await flush();
       expect(button(TEMPLATE).getAttribute("aria-checked")).toBe("true");
-      expect(toasts()).toContainEqual({ tone: "error", title: `没能保存「${TEMPLATE}」`, body: "磁盘已满" });
+      expect(toasts()).toContainEqual({ tone: "error", title: `无法保存「${TEMPLATE}」`, body: "磁盘已满" });
       expect(await stored()).toBe(true);
     });
   });
@@ -1774,7 +1774,7 @@ describe("设置页：游戏", () => {
       instanceDto("坏掉的", { memory_mb: null, settings_error: "settings.json 第 1 行格式不对" }),
     ]);
     await mount("game");
-    expect(text()).toContain("2 个实例用自定义内存，不受这里影响");
+    expect(text()).toContain("2 个实例使用自定义内存，不受此设置影响");
     expect(callsOf(ipc, "get_instance_settings")).toEqual([]);
   });
 
@@ -1816,14 +1816,14 @@ describe("设置页：游戏", () => {
     // jsdom 不排版，截不截成两行只能看文字容器上的 data-full
     const body = callouts[0].querySelector<HTMLElement>("[data-full]");
     expect(body?.getAttribute("data-full")).toBe("true");
-    expect(body?.textContent).toBe(`没能探测其他启动器的文件夹${reason}`);
+    expect(body?.textContent).toBe(`无法探测其他启动器的文件夹${reason}`);
   });
 
   it("更改目录：选到带「!」的路径直接拒绝，不切换", async () => {
     commands.pickDirectory = async () => "D:\\Hi!\\.minecraft";
     await mount("game");
     await click(button("更改"));
-    expect(toasts()).toContainEqual({ tone: "error", title: "没能切换游戏目录", body: "路径里不能有「!」，Java 会读不出里面的游戏文件" });
+    expect(toasts()).toContainEqual({ tone: "error", title: "无法切换游戏目录", body: "路径中不能包含「!」，否则 Java 无法读取该位置的游戏文件" });
     expect(callsOf(ipc, "set_game_directory")).toEqual([]);
   });
 
@@ -1917,7 +1917,7 @@ describe("设置页：外观", () => {
     expect(callsOf(ipc, "set_appearance")).toEqual([{ patch: { mode: "night" } }]);
     expect(document.documentElement.getAttribute("data-sk-mode")).toBe("night");
     expect(button("樱花林全景背景").disabled).toBe(true);
-    expect(text()).toContain("本机还没有带樱花林全景的游戏版本");
+    expect(text()).toContain("本机暂无带樱花林全景的游戏版本");
     await click(button("飘落花瓣"));
     expect(callsOf(ipc, "set_appearance")).toEqual([{ patch: { mode: "night" } }, { patch: { petals: false } }]);
   });
@@ -1927,7 +1927,7 @@ describe("设置页：外观", () => {
     const row = button("减少动画").closest('[class*="row"]');
     // 页面换场时旧页直接卸下、只有新页淡入，所以不能写成「页面过渡停掉」或「淡入淡出」
     expect(row?.querySelector('[class*="description"]')?.textContent).toBe(
-      "花瓣不再飘落，卡面视差、按下时的收缩等各处的位移缩放都停掉，页面切换只留淡入。系统开了「减少动态效果」时无论这里怎么设都会生效。",
+      "花瓣不再飘落，卡面视差、按下时的收缩等各处的位移与缩放全部停止，页面切换只保留淡入。系统已开启「减少动态效果」时，无论此处如何设置均生效。",
     );
   });
 
@@ -1935,15 +1935,15 @@ describe("设置页：外观", () => {
     onTestFinished(() => setBlockCatalog(null));
     await mount("appearance");
     expect(radio("方块平铺").getAttribute("aria-checked")).toBe("true");
-    expect(text()).toContain("本机还没有原版材质，方块平铺先画成渐变花瓣。");
+    expect(text()).toContain("本机暂无原版材质，方块平铺暂以渐变花瓣显示。");
     const download = all("[data-art-download]");
     expect(download.map((d) => d.getAttribute("data-art-download"))).toEqual(["compact"]);
     // 下载块包在一层出入场的外壳里，外壳紧跟在这一行后面
     const host = download[0].parentElement;
     expect(host?.previousElementSibling?.textContent).toMatch(/^实例卡面默认背景/);
     // 这一行的说明已经写了没有材质：下载块不加标题，只有一句说明
-    expect([...download[0].querySelectorAll("p")].map((p) => p.textContent)).toEqual(["从 Mojang 官方源或镜像下载原版材质，整包约 20 到 40 MB，下完只留不到 1 MB。"]);
-    expect(text()).not.toContain("本机的原版材质不全");
+    expect([...download[0].querySelectorAll("p")].map((p) => p.textContent)).toEqual(["从 Mojang 官方源或镜像下载原版材质，整包约 20 到 40 MB。下载完成后只保留不足 1 MB。"]);
+    expect(text()).not.toContain("本机的原版材质不完整");
 
     await click(radio("渐变花瓣"));
     expect(callsOf(ipc, "set_appearance")).toEqual([{ patch: { cover_background: "art" } }]);
@@ -1955,7 +1955,7 @@ describe("设置页：外观", () => {
     // 收起是退场：淡出期间不可交互，不再算作页面上的下载块
     expect(host?.hasAttribute("inert")).toBe(true);
     expect(live("[data-art-download]")).toEqual([]);
-    expect(text()).toContain("方块平铺取封面方块的材质，读取自你本机的游戏文件。");
+    expect(text()).toContain("方块平铺采用封面方块的材质，读取自本机的游戏文件。");
   });
 
   it("本机最新的原版早于 1.20：卡面默认背景下面同样放紧凑的材质下载，标题与说明写材质不全，与方块选择框同一份文案", async () => {
@@ -1967,13 +1967,13 @@ describe("设置页：外观", () => {
     ipc.overrides.set("art_status", () => ({ source: { version_id: "1.16.5", degraded: true, legacy_skins: true }, panorama: false }));
     ipc.overrides.set("art_blocks", () => ({ version_id: "1.16.5", blocks: [] }));
     await mount("appearance");
-    expect(text()).toContain("方块平铺取封面方块的材质，读取自你本机的游戏文件。");
+    expect(text()).toContain("方块平铺采用封面方块的材质，读取自本机的游戏文件。");
     const download = live("[data-art-download]");
     expect(download.map((d) => d.getAttribute("data-art-download"))).toEqual(["compact"]);
     expect(download[0].parentElement?.previousElementSibling?.textContent).toMatch(/^实例卡面默认背景/);
     const paragraphs = [...download[0].querySelectorAll("p")].map((p) => p.textContent);
-    expect(paragraphs).toEqual(["本机的原版材质不全", ART_DOWNLOAD_COPY.degradedBody]);
-    expect(paragraphs[1]).toMatch(/^本机最新的原版早于 1\.20，推荐里有些方块那时还没有，只能画成实例徽记。下载最新正式版的材质就能补齐：/);
+    expect(paragraphs).toEqual(["本机的原版材质不完整", ART_DOWNLOAD_COPY.degradedBody]);
+    expect(paragraphs[1]).toMatch(/^本机最新的原版早于 1\.20，推荐中的部分方块当时尚未加入，只能显示为实例徽记。下载最新正式版的材质即可补齐。/);
     expect([...download[0].querySelectorAll("button")].map((b) => b.textContent)).toEqual(["下载原版材质"]);
   });
 
@@ -1985,7 +1985,7 @@ describe("设置页：外观", () => {
     ipc.overrides.set("art_status", () => ({ source: { version_id: "1.21.4", degraded: false, legacy_skins: false }, panorama: false }));
     ipc.overrides.set("art_blocks", () => ({ version_id: "1.21.4", blocks: [] }));
     await mount("appearance");
-    expect(text()).toContain("方块平铺取封面方块的材质，读取自你本机的游戏文件。");
+    expect(text()).toContain("方块平铺采用封面方块的材质，读取自本机的游戏文件。");
     expect(all("[data-art-download]")).toEqual([]);
     expect(all("button").filter((b) => b.textContent === "下载原版材质")).toEqual([]);
   });
@@ -2001,7 +2001,7 @@ describe("设置页：关于与启动器更新", () => {
 
   it("未检查：写当前版本；检查到更新后导航挂提示点并改写新版本号", async () => {
     await mount("about");
-    expect(text()).toContain("当前是 0.1.0");
+    expect(text()).toContain("当前版本 0.1.0");
     expect(navItem("关于").textContent).toContain("版本 0.1.0");
     expect(document.querySelector<HTMLCanvasElement>('[class*="brandMark"] canvas')?.style.width).toBe("48px");
     await click(button("检查更新"));
@@ -2046,13 +2046,13 @@ describe("设置页：关于与启动器更新", () => {
     // 假后端 600 ms 时报完。完成后卡片与面板都先按下载中留一拍：已下大小立即到总量，百分数与进度条推满，再换成已下好
     expect(text()).toContain("12.0 MB / 12.0 MB");
     expect(text()).toContain("正在下载 0.2.0 · ");
-    expect(text()).not.toContain("新版本已经下好了。");
-    expect(text()).not.toContain("0.2.0 已下好，等待安装");
+    expect(text()).not.toContain("新版本已下载。");
+    expect(text()).not.toContain("0.2.0 已下载，等待安装");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(COMPLETION_HOLD_S * 1000);
     });
-    expect(text()).toContain("新版本已经下好了。");
-    expect(text()).toContain("0.2.0 已下好，等待安装");
+    expect(text()).toContain("新版本已下载。");
+    expect(text()).toContain("0.2.0 已下载，等待安装");
     expect(callsOf(ipc, "save_task_journal")).toHaveLength(0);
 
     const install = all<HTMLButtonElement>(OPEN_DIALOG + ' button').find((b) => b.textContent === "重启并安装");
@@ -2060,9 +2060,9 @@ describe("设置页：关于与启动器更新", () => {
     await click(install);
     expect(callsOf(ipc, "save_task_journal")).toHaveLength(1);
     expect(callsOf(ipc, "install_update")).toHaveLength(1);
-    // 假后端装完不退出，直接切到新版本：面板收起，卡片回到「当前是」
+    // 假后端装完不退出，直接切到新版本：面板收起，卡片回到「当前版本」
     expect(openDialogs()).toEqual([]);
-    expect(text()).toContain("当前是 0.2.0");
+    expect(text()).toContain("当前版本 0.2.0");
   });
 
   it("已下载时设为退出时安装，卡片随之改写；有下载任务时重启前先确认", async () => {
@@ -2076,13 +2076,13 @@ describe("设置页：关于与启动器更新", () => {
     await flush();
     await click(all<HTMLButtonElement>(OPEN_DIALOG + ' button').find((b) => b.textContent === "退出时安装") as HTMLButtonElement);
     expect(callsOf(ipc, "set_install_on_exit")).toEqual([{ enabled: true }]);
-    expect(text()).toContain("会自动安装 0.2.0。");
-    expect(text()).toContain("时会安装 0.2.0");
+    expect(text()).toContain("将自动安装 0.2.0。");
+    expect(text()).toContain("时将安装 0.2.0");
 
     await act(async () => {
       await launcher.actions.installJava(17);
     });
-    const switchNow = () => all<HTMLButtonElement>(OPEN_DIALOG + ' button').find((b) => b.textContent === "改为现在安装") as HTMLButtonElement;
+    const switchNow = () => all<HTMLButtonElement>(OPEN_DIALOG + ' button').find((b) => b.textContent === "改为立即安装") as HTMLButtonElement;
     const confirmButton = (label: string) => {
       // 更新面板换阶段时退场的那一组键还在原处淡出，同名的「重启并安装」不算
       const found = live<HTMLButtonElement>(OPEN_DIALOG + ' button').find((b) => b.textContent === label);
@@ -2091,7 +2091,7 @@ describe("设置页：关于与启动器更新", () => {
     };
     await click(switchNow());
     expect(all(OPEN_DIALOG + ' h2').map((h) => h.textContent)).toContain("重启并安装更新？");
-    expect(text()).toContain("还有 1 个下载任务，重启会中断它们，之后需要重新开始。");
+    expect(text()).toContain("仍有 1 个下载任务。重启将中断这些任务，中断后需要重新开始。");
     expect(confirmButton("重启并安装").dataset.variant).toBe("danger");
     expect(callsOf(ipc, "install_update")).toHaveLength(0);
 
@@ -2110,7 +2110,7 @@ describe("设置页：关于与启动器更新", () => {
     await click(button("跳过此版本"));
     expect(callsOf(ipc, "update_config")).toEqual([{ skippedUpdateVersion: "0.2.0" }]);
     expect(openDialogs()).toEqual([]);
-    expect(text()).toContain("发布于 2026年10月29日 · 你跳过了这个版本");
+    expect(text()).toContain("发布于 2026年10月29日 · 已跳过此版本");
   });
 
   it("更新信息还没到：状态行先放同结构的骨架、只占位不显形；到了原位换成当前版本", async () => {
@@ -2134,7 +2134,7 @@ describe("设置页：关于与启动器更新", () => {
       info.resolve(await mockInvoke("updater_info", {}));
       await settle(20);
     });
-    expect(card.textContent).toContain("当前是 0.1.0");
+    expect(card.textContent).toContain("当前版本 0.1.0");
     expect(card.querySelector('[aria-busy="true"]')).toBeNull();
     expect(card.querySelector('[role="radiogroup"]')?.closest(`.${settingsStyles.channelBlock}`)).not.toBeNull();
   });
@@ -2142,14 +2142,14 @@ describe("设置页：关于与启动器更新", () => {
   it("检查失败：卡内如实显示后端原因并给出重试，重试成功后显示新版本", async () => {
     let fail = true;
     ipc.overrides.set("check_update", async (args) => {
-      if (fail) throw new IpcError("update_check_failed", "连不上更新服务器：连接超时");
+      if (fail) throw new IpcError("update_check_failed", "无法连接更新服务器：连接超时");
       const { mockInvoke } = await import("../../ipc/mock");
       return mockInvoke("check_update", args);
     });
     await mount("about");
     await click(button("检查更新"));
     expect(text()).toContain("检查更新失败");
-    expect(text()).toContain("连不上更新服务器：连接超时");
+    expect(text()).toContain("无法连接更新服务器：连接超时");
     fail = false;
     await click(button("重试"));
     expect(callsOf(ipc, "check_update")).toHaveLength(2);
@@ -2163,7 +2163,7 @@ describe("设置页：关于与启动器更新", () => {
     });
     await mount("about");
     await click(button("检查更新"));
-    expect(text()).toContain("连不上更新服务器");
+    expect(text()).toContain("无法连接更新服务器");
     expect(all("[data-selectable]").map((el) => el.textContent)).toContain(raw);
     expect(button("重试").textContent).toBe("重试");
   });
@@ -2180,12 +2180,12 @@ describe("设置页：关于与启动器更新", () => {
     await flush();
 
     const panel = openDialogs()[0];
-    expect(panel?.querySelector('[role="alert"]')?.textContent).toBe("下载失败：连不上更新服务器");
+    expect(panel?.querySelector('[role="alert"]')?.textContent).toBe("下载失败：无法连接更新服务器");
     expect(panel?.querySelector("[data-selectable]")?.textContent).toBe(raw);
     expect(text()).not.toContain(`下载失败：${raw}`);
 
     await click(button("稍后"));
-    expect(text()).toContain("下载失败：连不上更新服务器");
+    expect(text()).toContain("下载失败：无法连接更新服务器");
     // 面板还在退场动画里，节点没卸载；这里只看卡片
     const inCard = all("[data-selectable]").filter((el) => el.closest("[data-sk-modal-layer]") === null);
     expect(inCard.map((el) => el.textContent)).toEqual([raw]);
@@ -2226,16 +2226,16 @@ describe("设置页：关于与启动器更新", () => {
     await flush();
 
     const panel = openDialogs()[0];
-    expect(panel?.querySelector('[role="alert"]')?.textContent).toBe("下载失败：所有下载源都连不上或没有响应");
+    expect(panel?.querySelector('[role="alert"]')?.textContent).toBe("下载失败：所有下载源均无法连接或无响应");
     const panelRaw = panel?.querySelector("[data-selectable]");
     expect(panelRaw?.textContent?.split("\n")).toEqual(lines);
     // textContent 里的换行不论样式都在，屏幕上逐行显示靠 white-space: pre-line（update-failure-layout.test.ts 读样式表核对）；
     // 这里核对原文节点挂的正是声明了它的那条规则的类
     expect(panelRaw?.classList.contains(panelStyles.failureRaw)).toBe(true);
-    expect(text()).not.toContain("连不上更新服务器");
+    expect(text()).not.toContain("无法连接更新服务器");
 
     await click(button("稍后"));
-    expect(text()).toContain("下载失败：所有下载源都连不上或没有响应");
+    expect(text()).toContain("下载失败：所有下载源均无法连接或无响应");
     const inCard = all("[data-selectable]").filter((el) => el.closest("[data-sk-modal-layer]") === null);
     expect(inCard.map((el) => el.textContent)).toEqual([raw]);
     expect(inCard[0]?.classList.contains(settingsStyles.errorText)).toBe(true);
@@ -2255,7 +2255,7 @@ describe("设置页：关于与启动器更新", () => {
     // 已下大小从 0 开始传的第一条立即换上，与卡片主句的百分数同时到
     expect(text()).toContain("正在下载 0.2.0 · 20%");
     expect(text()).toContain("2.4 MB / 12.0 MB");
-    expect(text()).not.toContain("已换用备用下载源");
+    expect(text()).not.toContain("已切换到备用下载源");
     // 换源提示要让读屏念出来：status 节点在第一个源时就挂着、是空的，换源时只换文字
     const panel = openDialogs()[0];
     const liveRegions = Array.from(panel?.querySelectorAll('[role="status"]') ?? []);
@@ -2266,31 +2266,31 @@ describe("设置页：关于与启动器更新", () => {
     });
     expect(openDialogs()[0]).toBe(panel);
     expect(panel?.querySelector('[role="status"]')).toBe(liveRegions[0]);
-    expect(liveRegions[0]?.textContent).toBe("已换用备用下载源（2/4）");
+    expect(liveRegions[0]?.textContent).toBe("已切换到备用下载源（2/4）");
     expect(panel?.textContent).not.toContain("2.4 MB");
-    expect(text()).toContain("0 B · 已换用备用下载源（2/4）");
+    expect(text()).toContain("0 B · 已切换到备用下载源（2/4）");
 
     // 换源那一刻字回到 0 B；新源报上来的第一条立即换上，之后按 500 ms 的节拍换
     await act(async () => {
       await vi.advanceTimersByTimeAsync(120);
     });
-    expect(text()).toContain("2.4 MB / 12.0 MB · 已换用备用下载源（2/4）");
+    expect(text()).toContain("2.4 MB / 12.0 MB · 已切换到备用下载源（2/4）");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(380);
     });
-    expect(text()).toContain("2.4 MB / 12.0 MB · 已换用备用下载源（2/4）");
+    expect(text()).toContain("2.4 MB / 12.0 MB · 已切换到备用下载源（2/4）");
     expect(text()).not.toContain("9.6 MB");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(150);
     });
     await flush();
     // 下完后留住的那一拍里换源说明还在，与推满的进度同处一句
-    expect(text()).toContain("12.0 MB / 12.0 MB · 已换用备用下载源（2/4）");
+    expect(text()).toContain("12.0 MB / 12.0 MB · 已切换到备用下载源（2/4）");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(COMPLETION_HOLD_S * 1000);
     });
-    expect(text()).toContain("新版本已经下好了。");
-    expect(text()).not.toContain("已换用备用下载源");
+    expect(text()).toContain("新版本已下载。");
+    expect(text()).not.toContain("已切换到备用下载源");
   });
 
   it("签名不符：说明块写固定原因，没有另放的原文", async () => {
@@ -2304,7 +2304,7 @@ describe("设置页：关于与启动器更新", () => {
     await flush();
 
     const panel = openDialogs()[0];
-    expect(panel?.querySelector('[role="alert"]')?.textContent).toBe("下载失败：更新包签名校验不通过，已丢弃，不会安装");
+    expect(panel?.querySelector('[role="alert"]')?.textContent).toBe("下载失败：更新包签名校验未通过，已丢弃，不会安装");
     expect(panel?.querySelector("[data-selectable]")).toBeNull();
   });
 
@@ -2326,8 +2326,8 @@ describe("设置页：关于与启动器更新", () => {
       await mount("about");
       const notice = missedNotice();
       if (notice === null) throw new Error("更新卡上没有说明块");
-      expect(notice.querySelector('[class*="calloutTitle"]')?.textContent).toBe("安装程序没能启动，可能被安全软件拦截");
-      expect(notice.textContent).toContain("上次更新到 0.2.0 时安装程序没有运行起来，这次没有装上。可以到发布页手动下载安装包再安装。");
+      expect(notice.querySelector('[class*="calloutTitle"]')?.textContent).toBe("安装程序未能启动，可能被安全软件拦截");
+      expect(notice.textContent).toContain("上次更新到 0.2.0 时安装程序未能运行，更新未安装。请从发布页手动下载安装包并安装。");
       // 排在状态行之前：先读到没装上，再看状态行
       expect(notice.compareDocumentPosition(button("检查更新")) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
       await click(button("手动下载"));
@@ -2338,7 +2338,7 @@ describe("设置页：关于与启动器更新", () => {
       await mount("about");
       expect(callsOf(ipc, "update_installer_missed")).toHaveLength(1);
       expect(missedNotice()).toBeNull();
-      expect(text()).not.toContain("安装程序没能启动");
+      expect(text()).not.toContain("安装程序未能启动");
     });
 
     it("读不出来时写明原因、给重试，重试成功就收起", async () => {
@@ -2350,7 +2350,7 @@ describe("设置页：关于与启动器更新", () => {
       });
       await mount("about");
       const alert = section(`${APP_NAME}更新`).querySelector('[data-tone="danger"]');
-      expect(alert?.querySelector('[class*="calloutTitle"]')?.textContent).toBe("读不出上次更新的结果");
+      expect(alert?.querySelector('[class*="calloutTitle"]')?.textContent).toBe("无法读取上次更新的结果");
       expect(alert?.querySelector('[class*="errorText"]')?.textContent).toBe("后端没有回应");
       await click(button("重试"));
       expect(calls).toBe(2);
@@ -2379,7 +2379,7 @@ describe("设置页：关于与启动器更新", () => {
         await vi.advanceTimersByTimeAsync(ms);
       });
 
-    it("放在状态行之下、「自动检查更新」之上；勾选生效的偏好，「现在装的」标在包的通道上", async () => {
+    it("放在状态行之下、「自动检查更新」之上；勾选生效的偏好，「当前安装」标在包的通道上", async () => {
       await mount("about");
       const group = card().querySelector<HTMLElement>('[role="radiogroup"]');
       const toggle = card().querySelector<HTMLElement>('[role="switch"]');
@@ -2388,11 +2388,11 @@ describe("设置页：关于与启动器更新", () => {
       expect(statusLine().compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(group.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(group.closest(`.${settingsStyles.channelBlock}`)?.textContent).toContain(
-        "更新通道从选的这条线接收更新。选了更稳的线时，现在的版本先留着，等那条线出了更新的版本再换过去。",
+        "更新通道从所选通道接收更新。选择更稳定的通道时，将保留当前版本，待该通道发布更高版本后再切换。",
       );
       expect(checkedTiles()).toEqual(["正式版"]);
-      expect(radio("正式版").textContent).toContain("现在装的");
-      expect([radio("预览版").textContent, radio("测试版").textContent].some((t) => t?.includes("现在装的"))).toBe(false);
+      expect(radio("正式版").textContent).toContain("当前安装");
+      expect([radio("预览版").textContent, radio("测试版").textContent].some((t) => t?.includes("当前安装"))).toBe(false);
     });
 
     it("选更快的线：马上写入、不弹确认；检查后状态行写出新版本属于哪条线", async () => {
@@ -2401,7 +2401,7 @@ describe("设置页：关于与启动器更新", () => {
       expect(callsOf(ipc, "set_update_channel")).toEqual([{ channel: "beta" }]);
       expect(openDialogs()).toEqual([]);
       expect(checkedTiles()).toEqual(["测试版"]);
-      expect(status()).toEqual(["当前是 0.1.0", "已开启启动时自动检查"]);
+      expect(status()).toEqual(["当前版本 0.1.0", "已开启启动时自动检查"]);
 
       await click(button("检查更新"));
       expect(status()).toEqual(["有新版本 0.3.0-beta.1", "属于测试版 · 发布于 2026年10月30日"]);
@@ -2411,30 +2411,30 @@ describe("设置页：关于与启动器更新", () => {
       setMockUpdaterVersion("1.0.0-dev.60");
       await mount("about");
       expect(checkedTiles()).toEqual(["预览版"]);
-      expect(radio("预览版").textContent).toContain("现在装的");
+      expect(radio("预览版").textContent).toContain("当前安装");
       await click(radio("测试版"));
       expect(callsOf(ipc, "set_update_channel")).toEqual([{ channel: "beta" }]);
       expect(openDialogs()).toEqual([]);
-      expect(status()).toEqual(["在等测试版追上来", "要等到正式版 1.0.0 发布，在那之前收不到预览版的更新"]);
+      expect(status()).toEqual(["测试版暂无可升级版本", "需要等待正式版 1.0.0 发布，在此之前不会收到预览版的更新"]);
 
       await click(button("检查更新"));
       const [title, sub] = status();
-      expect(title).toBe("在等测试版追上来");
-      expect(sub).toMatch(/^要等到正式版 1\.0\.0 发布，在那之前收不到预览版的更新 · .+检查过$/);
+      expect(title).toBe("测试版暂无可升级版本");
+      expect(sub).toMatch(/^需要等待正式版 1\.0\.0 发布，在此之前不会收到预览版的更新 · 上次检查：.+$/);
     });
 
-    it("偏好选成还没发布的正式版：允许选，检查后状态行说发布之前收不到任何更新", async () => {
+    it("偏好选成还没发布的正式版：允许选，检查后状态行说发布前不会收到任何更新", async () => {
       setMockUpdaterVersion("1.0.0-beta.3");
       setMockUpdateManifest("stable", { state: "not_published" });
       await mount("about");
       await click(radio("正式版"));
       expect(callsOf(ipc, "set_update_channel")).toEqual([{ channel: "stable" }]);
-      expect(status()).toEqual(["在等正式版追上来", "要等到正式版 1.0.0 发布，在那之前收不到测试版的更新"]);
+      expect(status()).toEqual(["正式版暂无可升级版本", "需要等待正式版 1.0.0 发布，在此之前不会收到测试版的更新"]);
 
       await click(button("检查更新"));
       const [title, sub] = status();
-      expect(title).toBe("正式版还没有发布");
-      expect(sub).toMatch(/^发布之前收不到任何更新 · .+检查过$/);
+      expect(title).toBe("正式版尚未发布");
+      expect(sub).toMatch(/^发布前不会收到任何更新 · 上次检查：.+$/);
     });
 
     it("正在下载时改通道：先确认，继续下载则不写、下载照旧；确认后先取消下载、等它返回再写，状态行回到未检查", async () => {
@@ -2448,8 +2448,8 @@ describe("设置页：关于与启动器更新", () => {
       expect(status()[0]).toBe("正在下载 0.2.0 · 20%");
 
       await click(radio("测试版"));
-      expect(all(OPEN_DIALOG + " h2").map((h) => h.textContent)).toEqual(["把更新通道改成测试版？"]);
-      expect(openDialogs()[0]?.textContent).toContain("正在下载的 0.2.0 会被取消，之后按测试版检查更新。");
+      expect(all(OPEN_DIALOG + " h2").map((h) => h.textContent)).toEqual(["将更新通道更改为测试版？"]);
+      expect(openDialogs()[0]?.textContent).toContain("正在下载的 0.2.0 将被取消。更改后按测试版检查更新。");
       await click(dialogButton("继续下载"));
       expect(callsOf(ipc, "set_update_channel")).toEqual([]);
       expect(callsOf(ipc, "cancel_task")).toEqual([]);
@@ -2457,14 +2457,14 @@ describe("设置页：关于与启动器更新", () => {
       expect(status()[0]).toMatch(/^正在下载 0\.2\.0/);
 
       await click(radio("测试版"));
-      await click(dialogButton("改成测试版"));
+      await click(dialogButton("更改为测试版"));
       // 假后端每 120 ms 才看一次取消，走过这一步下载命令才返回
       await advance(150);
       await flush();
       expect(commandOrder("cancel_task", "set_update_channel")).toEqual(["cancel_task", "set_update_channel"]);
       expect(callsOf(ipc, "set_update_channel")).toEqual([{ channel: "beta" }]);
       expect(checkedTiles()).toEqual(["测试版"]);
-      expect(status()).toEqual(["当前是 0.1.0", "已开启启动时自动检查"]);
+      expect(status()).toEqual(["当前版本 0.1.0", "已开启启动时自动检查"]);
     });
 
     it("已下好时改通道：确认框说丢掉下好的那一版；确认后写入，不取消任何下载，状态行回到未检查", async () => {
@@ -2476,16 +2476,16 @@ describe("设置页：关于与启动器更新", () => {
       await click(button("后台下载"));
       await advance(1000);
       await flush();
-      expect(status()[0]).toBe("0.2.0 已下好，等待安装");
+      expect(status()[0]).toBe("0.2.0 已下载，等待安装");
 
       await click(radio("预览版"));
-      expect(openDialogs()[0]?.textContent).toContain("已下好的 0.2.0 会被丢掉，之后按预览版检查更新。");
-      expect(all<HTMLButtonElement>(OPEN_DIALOG + " button").map((b) => b.textContent)).toEqual(["取消", "改成预览版"]);
-      await click(dialogButton("改成预览版"));
+      expect(openDialogs()[0]?.textContent).toContain("已下载的 0.2.0 将被丢弃。更改后按预览版检查更新。");
+      expect(all<HTMLButtonElement>(OPEN_DIALOG + " button").map((b) => b.textContent)).toEqual(["取消", "更改为预览版"]);
+      await click(dialogButton("更改为预览版"));
       expect(callsOf(ipc, "set_update_channel")).toEqual([{ channel: "dev" }]);
       expect(callsOf(ipc, "cancel_task")).toEqual([]);
       expect(checkedTiles()).toEqual(["预览版"]);
-      expect(status()).toEqual(["当前是 0.1.0", "已开启启动时自动检查"]);
+      expect(status()).toEqual(["当前版本 0.1.0", "已开启启动时自动检查"]);
     });
 
     it("下好的那一版读不了这台电脑上的数据：状态行说暂时没有能装的、已丢弃；再检查时写被拒的那一版", async () => {
@@ -2498,39 +2498,39 @@ describe("设置页：关于与启动器更新", () => {
       await click(button("后台下载"));
       await advance(1000);
       await flush();
-      expect(status()).toEqual(["暂时没有能装的新版本", "0.2.0 读不了这台电脑上的数据，已丢弃"]);
+      expect(status()).toEqual(["暂无可安装的新版本", "0.2.0 无法读取本机数据，已丢弃"]);
       expect(statusLine().querySelector("button")?.textContent).toBe("检查更新");
 
       await click(statusLine().querySelector("button") as HTMLButtonElement);
       expect(callsOf(ipc, "check_update")).toHaveLength(2);
       const [title, sub] = status();
-      expect(title).toBe("暂时没有能装的新版本");
-      expect(sub).toMatch(/^0\.2\.0 读不了这台电脑上的数据 · .+检查过$/);
+      expect(title).toBe("暂无可安装的新版本");
+      expect(sub).toMatch(/^0\.2\.0 无法读取本机数据 · 上次检查：.+$/);
     });
 
     it("偏好通道的更新源还没跟上：状态行用中性的说法，按钮是重试", async () => {
       setMockUpdateManifest("stable", { state: "stale", version: "0.1.0", seen: "0.2.0" });
       await mount("about");
       await click(button("检查更新"));
-      expect(status()).toEqual(["正式版的更新源还没跟上", "它给出的版本比这台电脑以前拿到过的旧，过一阵再查"]);
+      expect(status()).toEqual(["正式版的更新源尚未同步", "该更新源返回的版本比本机此前获取的版本旧。请稍后重试"]);
       expect(statusLine().querySelector("button")?.textContent).toBe("重试");
       expect(all("[data-selectable]").filter((el) => card().contains(el))).toEqual([]);
     });
 
-    it("写入失败：弹「没能保存「更新通道」」，选项回到原值", async () => {
+    it("写入失败：弹「无法保存「更新通道」」，选项回到原值", async () => {
       ipc.overrides.set("set_update_channel", () => {
         throw new IpcError("config_write_failed", "配置文件写不进去");
       });
       await mount("about");
       await click(radio("测试版"));
-      expect(toasts()).toContainEqual({ tone: "error", title: "没能保存「更新通道」", body: "配置文件写不进去" });
+      expect(toasts()).toContainEqual({ tone: "error", title: "无法保存「更新通道」", body: "配置文件写不进去" });
       expect(checkedTiles()).toEqual(["正式版"]);
-      expect(status()).toEqual(["当前是 0.1.0", "已开启启动时自动检查"]);
+      expect(status()).toEqual(["当前版本 0.1.0", "已开启启动时自动检查"]);
     });
 
     it.each([
-      { name: "没配签名公钥", setup: () => setMockUpdaterUnsupported("missing_pubkey"), sub: "这个版本没有配置更新签名公钥，验不了更新包，所以不检查更新" },
-      { name: "版本号认不出通道", setup: () => setMockUpdaterVersion("0.1.0-alpha.1"), sub: "这个版本的版本号认不出是哪个发布通道，不知道该从哪里取更新，所以不检查更新" },
+      { name: "没配签名公钥", setup: () => setMockUpdaterUnsupported("missing_pubkey"), sub: "此版本未配置更新签名公钥，无法校验更新包，因此不检查更新" },
+      { name: "版本号认不出通道", setup: () => setMockUpdaterVersion("0.1.0-alpha.1"), sub: "无法从此版本的版本号识别发布通道，更新来源未知，因此不检查更新" },
     ])("不支持自更新（$name）：没有选项块，状态行照旧说明原因", async ({ setup, sub }) => {
       setup();
       await mount("about");
@@ -2539,12 +2539,12 @@ describe("设置页：关于与启动器更新", () => {
       expect(card().querySelector(`.${settingsStyles.channelBlock}`)).toBeNull();
     });
 
-    it("更新信息读不出来：换成带重试的说明块，没有选项块", async () => {
+    it("更新信息无法读取：换成带重试的说明块，没有选项块", async () => {
       ipc.overrides.set("updater_info", () => {
         throw new IpcError("io", "读不到更新信息");
       });
       await mount("about");
-      expect(card().textContent).toContain("版本信息读不出来");
+      expect(card().textContent).toContain("无法读取版本信息");
       expect(card().querySelector('[role="radiogroup"]')).toBeNull();
       const retry = [...card().querySelectorAll<HTMLButtonElement>('[data-tone="danger"] button')];
       expect(retry.map((b) => [b.textContent, b.dataset.variant, b.dataset.size])).toEqual([["重试", "ghost", "sm"]]);
@@ -2563,11 +2563,11 @@ describe("设置页：关于与启动器更新", () => {
     await mount("about");
     expect(all('[class*="disclaimer"]').map((p) => p.textContent)).toEqual([
       "Copyright \u00A9 2026 Shinoyuki_Miyako",
-      `${APP_NAME}的程序代码是自由软件，你可以按 AGPL-3.0-only 及其附加条款转发和修改它。它按现状提供，不提供任何担保。`,
-      "应用图标、像素花瓣徽记等列在素材许可里的美术素材另按 CC BY-NC-ND 4.0 授权：可以非商业地原样转发并署名，不能商用，也不能改作后发布。",
-      `「${APP_NAME}」「${APP_NAME_EN}」的名称与徽记不授予商标权。向他人提供修改版的构建产物时，须改用不会混淆的名称与图标，并写明它不出自原作者。`,
-      `Minecraft 是 Mojang Studios 的商标。实例图标、皮肤与全景图这些原版图案读取自你本机的游戏文件，不随${APP_NAME}分发。` +
-        `Mod 与整合包的信息和文件来自 Modrinth 与 CurseForge。${APP_NAME}是社区开源项目，与 Mojang Studios 和 Microsoft 没有关联。`,
+      `${APP_NAME}的程序代码是自由软件，可按 AGPL-3.0-only 及附加条款转发与修改。程序代码按现状提供，不提供任何担保。`,
+      "应用图标、像素花瓣徽记等列于素材许可中的美术素材另按 CC BY-NC-ND 4.0 授权：可非商业地原样转发并署名，不可商用，也不可改作后发布。",
+      `「${APP_NAME}」「${APP_NAME_EN}」的名称与徽记不授予商标权。向他人提供修改版的构建产物时，须改用不会混淆的名称与图标，并注明该版本不出自原作者。`,
+      `Minecraft 是 Mojang Studios 的商标。实例图标、皮肤与全景图等原版图案读取自本机的游戏文件，不随${APP_NAME}分发。` +
+        `Mod 与整合包的信息和文件来自 Modrinth 与 CurseForge。${APP_NAME}是社区开源项目，与 Mojang Studios 和 Microsoft 无关联。`,
     ]);
   });
 
@@ -2632,7 +2632,7 @@ describe("设置页：关于与启动器更新", () => {
 
       const [dialog] = openDialogs();
       const alert = dialog.querySelector('[role="alert"]');
-      expect(alert?.querySelector('[class*="calloutTitle"]')?.textContent).toBe(`${title}读不出来`);
+      expect(alert?.querySelector('[class*="calloutTitle"]')?.textContent).toBe(`无法读取${title}`);
       // 标题已点名是哪份，原文只给原因
       expect(alert?.querySelector('[class*="errorText"]')?.textContent).toBe(`${url} 返回 404`);
       expect(dialog.querySelector("h2 + p")).toBeNull();
@@ -2650,7 +2650,7 @@ describe("设置页：关于与启动器更新", () => {
       await click(rowButton(title, "查看"));
       const [dialog] = openDialogs();
       // 标题已点名是哪份，原文只给原因
-      expect(dialog.querySelector('[role="alert"] [class*="errorText"]')?.textContent).toBe("文首应是一行「# 标题」，接着一行「版本：N」（N 是从 1 起的整数）");
+      expect(dialog.querySelector('[role="alert"] [class*="errorText"]')?.textContent).toBe("文首应为一行「# 标题」，下一行为「版本：N」（N 为从 1 起的整数）");
       expect(dialog.querySelector('[role="region"]')).toBeNull();
     });
   });
@@ -2696,7 +2696,7 @@ describe("设置页：关于与启动器更新", () => {
 
       const [dialog] = openDialogs();
       const alert = dialog.querySelector('[role="alert"]');
-      expect(alert?.querySelector('[class*="calloutTitle"]')?.textContent).toBe(`${title}读不出来`);
+      expect(alert?.querySelector('[class*="calloutTitle"]')?.textContent).toBe(`无法读取${title}`);
       // 标题已点名是哪份，原文只给原因
       expect(alert?.querySelector('[class*="errorText"]')?.textContent).toBe(`${url} 返回 404`);
       expect(dialog.querySelector("pre")).toBeNull();
@@ -2802,7 +2802,7 @@ describe("设置页：关于与启动器更新", () => {
     expect(openDialogs()[0]?.querySelector('pre[role="region"]')?.textContent).toBe(license);
   });
 
-  it("协议全文读不出来：弹窗里写明原因与请求地址，不留白；重试再读一次", async () => {
+  it("无法读取协议全文：弹窗里写明原因与请求地址，不留白；重试再读一次", async () => {
     const license = "GNU AFFERO GENERAL PUBLIC LICENSE\n";
     const fetchMock = vi
       .fn(async (_url: string) => ({ ok: true, status: 200, text: async () => license }))
@@ -2813,7 +2813,7 @@ describe("设置页：关于与启动器更新", () => {
 
     const [dialog] = openDialogs();
     const alert = dialog.querySelector('[role="alert"]');
-    expect(alert?.querySelector('[class*="calloutTitle"]')?.textContent).toBe("协议全文读不出来");
+    expect(alert?.querySelector('[class*="calloutTitle"]')?.textContent).toBe("无法读取协议全文");
     // 标题已点名是哪份，原文只给原因
     expect(alert?.querySelector('[class*="errorText"]')?.textContent).toBe("/LICENSE.txt 返回 404");
     expect(dialog.querySelector("pre")).toBeNull();
@@ -2910,7 +2910,7 @@ describe("设置页：关于与启动器更新", () => {
     expect(licenseCell.textContent).toBe(longLicense);
   });
 
-  it("第三方许可清单读不出来：弹窗里写明原因，重试再读一次", async () => {
+  it("无法读取第三方许可清单：弹窗里写明原因，重试再读一次", async () => {
     const fetchMock = vi
       .fn(async (_url: string) => ({ ok: true, status: 200, json: async () => MANIFEST }))
       .mockResolvedValueOnce({ ok: false, status: 404, json: async () => MANIFEST });
@@ -2919,7 +2919,7 @@ describe("设置页：关于与启动器更新", () => {
     await click(rowButton("第三方许可", "查看"));
     const [dialog] = openDialogs();
     const alert = dialog.querySelector('[role="alert"]');
-    expect(alert?.querySelector('[class*="calloutTitle"]')?.textContent).toBe("第三方许可清单读不出来");
+    expect(alert?.querySelector('[class*="calloutTitle"]')?.textContent).toBe("无法读取第三方许可清单");
     expect(alert?.querySelector('[class*="errorText"]')?.textContent).toBe("/third-party-licenses.json 返回 404");
     await click(all<HTMLButtonElement>(OPEN_DIALOG + " button").find((b) => b.textContent === "重试") as HTMLButtonElement);
     expect(fetchMock).toHaveBeenCalledTimes(2);

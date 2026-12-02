@@ -141,7 +141,7 @@ impl MoveJournal {
     /// 核对从盘上读来的日志：id 与基底版本能拼进路径，token 是文件名，两个中间目录正是按约定推出来的。
     fn check(&self, file_stem: &str) -> std::result::Result<(), String> {
         if !is_safe_token(&self.token) || self.token != file_stem {
-            return Err(format!("token {:?} 与文件名对不上", self.token));
+            return Err(format!("token {:?} 与文件名不一致", self.token));
         }
         if !is_safe_instance_id(&self.id) {
             return Err(format!("实例 id {:?} 不合法", self.id));
@@ -161,7 +161,7 @@ impl MoveJournal {
             self.started_at,
         );
         if self.staging_dir != expected.staging_dir || self.old_dir != expected.old_dir {
-            return Err("暂存或旧目录不是按约定推出来的".to_owned());
+            return Err("暂存或旧目录不在约定的位置".to_owned());
         }
         Ok(())
     }

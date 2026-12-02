@@ -1013,7 +1013,7 @@ impl Petalfall {
             announcer.enter(InstallPhase::ModpackOverrides);
             emit(
                 events,
-                CoreEvent::stage(format!("解出 {override_files} 个覆盖文件")),
+                CoreEvent::stage(format!("解压 {override_files} 个覆盖文件")),
             );
             let pack = pack_path.to_path_buf();
             let entries = archive.overrides.clone();
@@ -1870,7 +1870,7 @@ fn occupied_by(found: &DiscoveredVersion, loader: Option<&PackLoader>) -> Option
         names.join("、")
     };
     match loader {
-        None if !kinds.is_empty() => Some(format!("装着 {}", names(&kinds))),
+        None if !kinds.is_empty() => Some(format!("已安装 {}", names(&kinds))),
         None => found
             .json
             .inherits_from
@@ -1889,11 +1889,11 @@ fn occupied_by(found: &DiscoveredVersion, loader: Option<&PackLoader>) -> Option
                 0 => None,
                 // 要的那种也在：只说「装着 A、B」读起来像它已经是这个加载器了，把多出来的点出来。
                 extra if extra < kinds.len() => Some(format!(
-                    "除了 {} 还装着 {}",
+                    "除 {} 外还安装了 {}",
                     wanted.as_str(),
                     names(&others)
                 )),
-                _ => Some(format!("装着 {}", names(&kinds))),
+                _ => Some(format!("已安装 {}", names(&kinds))),
             }
         }
     }
@@ -2345,7 +2345,7 @@ mod tests {
         assert!(
             stages
                 .iter()
-                .any(|s| s == "沿用默认设置：补上 servers.dat（已有的 options.txt 保留不动）"),
+                .any(|s| s == "沿用默认设置：补充 servers.dat（保留已有的 options.txt）"),
             "{stages:?}"
         );
 
@@ -2501,10 +2501,8 @@ mod tests {
             }
         }
         assert!(
-            stages
-                .iter()
-                .any(|s| s
-                    == "沿用默认设置：补上 servers.dat（options.txt 留给整合包里模组的默认设置）"),
+            stages.iter().any(|s| s
+                == "沿用默认设置：补充 servers.dat（options.txt 交由整合包中 Mod 的默认设置处理）"),
             "{stages:?}"
         );
     }
@@ -2550,7 +2548,7 @@ mod tests {
         assert!(
             stages
                 .iter()
-                .any(|s| s == "沿用默认设置：options.txt 留给整合包里模组的默认设置"),
+                .any(|s| s == "沿用默认设置：options.txt 交由整合包中 Mod 的默认设置处理"),
             "{stages:?}"
         );
     }
@@ -2599,7 +2597,7 @@ mod tests {
             }
         }
         assert!(
-            stages.iter().any(|s| s == "沿用默认设置：补上 options.txt"),
+            stages.iter().any(|s| s == "沿用默认设置：补充 options.txt"),
             "{stages:?}"
         );
     }
@@ -2705,7 +2703,7 @@ mod tests {
             }
         }
         assert!(
-            stages.iter().any(|s| s == "沿用默认设置：补上 options.txt"),
+            stages.iter().any(|s| s == "沿用默认设置：补充 options.txt"),
             "{stages:?}"
         );
     }
@@ -3219,7 +3217,7 @@ mod tests {
         let theirs = versions.join("test").join("test.json");
 
         for (json, found) in [
-            (fabric_instance_json("test"), "装着 Fabric"),
+            (fabric_instance_json("test"), "已安装 Fabric"),
             (
                 r#"{"id":"test","inheritsFrom":"1.20.1","mainClass":"net.minecraft.client.main.Main"}"#
                     .to_owned(),
@@ -3239,7 +3237,7 @@ mod tests {
             assert_eq!(
                 err.to_string(),
                 format!(
-                    "游戏目录里已有一个叫「test」的版本，它{found}，不是这个整合包要用的原版 test。导入会把它的版本文件换掉，先给它改个名字再导入"
+                    "游戏目录中已存在名为「test」的版本，该版本{found}，不是此整合包需要的原版 test。导入将替换该版本的文件。请先重命名该版本再导入"
                 )
             );
             assert_eq!(std::fs::read_to_string(&theirs).unwrap(), json);
@@ -3299,7 +3297,7 @@ mod tests {
         assert!(*claimed);
         assert_eq!(
             err.to_string(),
-            "游戏目录里已有一个叫「test」的版本，它装着 Fabric，不是这个整合包要用的原版 test。它被「叠加一」、「叠加二」继承着，导入会把它的版本文件换掉；要导入这个整合包，得先把继承它的版本移走或删掉，再给它改个名字"
+            "游戏目录中已存在名为「test」的版本，该版本已安装 Fabric，不是此整合包需要的原版 test。该版本被「叠加一」、「叠加二」继承，导入将替换该版本的文件。如需导入此整合包，请先移走或删除继承它的版本，再重命名该版本"
         );
         assert_eq!(std::fs::read_to_string(&theirs).unwrap(), json);
         assert!(!versions.join("周末包").exists());
@@ -3314,7 +3312,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             err.to_string(),
-            "游戏目录里已有一个叫「test」的版本，它装着 Fabric，不是这个整合包要用的原版 test。导入会把它的版本文件换掉，先给它改个名字再导入"
+            "游戏目录中已存在名为「test」的版本，该版本已安装 Fabric，不是此整合包需要的原版 test。导入将替换该版本的文件。请先重命名该版本再导入"
         );
         assert_eq!(std::fs::read_to_string(&theirs).unwrap(), json);
         assert!(!versions.join("周末包").exists());
@@ -3358,39 +3356,37 @@ mod tests {
             CoreError::BaseVersionOccupied {
                 id: "1.20.1".to_owned(),
                 wanted: "原版 1.20.1".to_owned(),
-                found: "装着 Forge".to_owned(),
+                found: "已安装 Forge".to_owned(),
                 inherited_by: inherited_by.iter().map(|id| (*id).to_owned()).collect(),
                 claimed,
             }
             .to_string()
         };
-        let head =
-            "游戏目录里已有一个叫「1.20.1」的版本，它装着 Forge，不是这个整合包要用的原版 1.20.1。";
-        let tail =
-            "继承着，导入会把它的版本文件换掉；要导入这个整合包，得先把继承它的版本移走或删掉";
-        let rename = "，再给它改个名字";
+        let head = "游戏目录中已存在名为「1.20.1」的版本，该版本已安装 Forge，不是此整合包需要的原版 1.20.1。";
+        let tail = "继承，导入将替换该版本的文件。如需导入此整合包，请先移走或删除继承它的版本";
+        let rename = "，再重命名该版本";
 
         assert_eq!(
             message(&["甲", "乙", "丙"], true),
-            format!("{head}它被「甲」、「乙」、「丙」{tail}{rename}")
+            format!("{head}该版本被「甲」、「乙」、「丙」{tail}{rename}")
         );
         assert_eq!(
             message(&["甲", "乙", "丙", "丁"], true),
-            format!("{head}它被「甲」、「乙」、「丙」等 4 个版本{tail}{rename}")
+            format!("{head}该版本被「甲」、「乙」、「丙」等 4 个版本{tail}{rename}")
         );
         let many: Vec<String> = (1..=12).map(|n| format!("叠加{n}")).collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
         assert_eq!(
             message(&many, true),
-            format!("{head}它被「叠加1」、「叠加2」、「叠加3」等 12 个版本{tail}{rename}")
+            format!("{head}该版本被「叠加1」、「叠加2」、「叠加3」等 12 个版本{tail}{rename}")
         );
         assert_eq!(
             message(&["甲", "乙", "丙", "丁"], false),
-            format!("{head}它被「甲」、「乙」、「丙」等 4 个版本{tail}")
+            format!("{head}该版本被「甲」、「乙」、「丙」等 4 个版本{tail}")
         );
         assert_eq!(
             message(&[], true),
-            format!("{head}导入会把它的版本文件换掉，先给它改个名字再导入")
+            format!("{head}导入将替换该版本的文件。请先重命名该版本再导入")
         );
     }
 
@@ -3428,8 +3424,8 @@ mod tests {
         );
 
         for (json, found) in [
-            (&quilt, "装着 Quilt"),
-            (&fabric_with_optifine, "除了 Fabric 还装着 OptiFine"),
+            (&quilt, "已安装 Quilt"),
+            (&fabric_with_optifine, "除 Fabric 外还安装了 OptiFine"),
         ] {
             write_game_version(&petalfall, NATURAL_FABRIC, json);
             let err = import_as(&petalfall, pack.clone(), "周末包")
@@ -3438,7 +3434,7 @@ mod tests {
             assert_eq!(
                 err.to_string(),
                 format!(
-                    "游戏目录里已有一个叫「{NATURAL_FABRIC}」的版本，它{found}，不是这个整合包要用的加载器 Fabric 0.15.0。导入会把它的版本文件换掉，先给它改个名字再导入"
+                    "游戏目录中已存在名为「{NATURAL_FABRIC}」的版本，该版本{found}，不是此整合包需要的加载器 Fabric 0.15.0。导入将替换该版本的文件。请先重命名该版本再导入"
                 )
             );
             assert_eq!(&std::fs::read_to_string(&theirs).unwrap(), json);
@@ -3479,14 +3475,14 @@ mod tests {
             .unwrap_err();
         assert!(
             matches!(&err, CoreError::BaseVersionOccupied { id, found, inherited_by, claimed, .. }
-                if id == NATURAL_FABRIC && found == "装着 Quilt" && inherited_by == &["叠在上面的"] && !claimed),
+                if id == NATURAL_FABRIC && found == "已安装 Quilt" && inherited_by == &["叠在上面的"] && !claimed),
             "{err:?}"
         );
         // 它是落樱落下的，不列在实例库里，玩家改不了它的名：出路只说到把继承它的版本移走或删掉。
         assert_eq!(
             err.to_string(),
             format!(
-                "游戏目录里已有一个叫「{NATURAL_FABRIC}」的版本，它装着 Quilt，不是这个整合包要用的加载器 Fabric 0.15.0。它被「叠在上面的」继承着，导入会把它的版本文件换掉；要导入这个整合包，得先把继承它的版本移走或删掉"
+                "游戏目录中已存在名为「{NATURAL_FABRIC}」的版本，该版本已安装 Quilt，不是此整合包需要的加载器 Fabric 0.15.0。该版本被「叠在上面的」继承，导入将替换该版本的文件。如需导入此整合包，请先移走或删除继承它的版本"
             )
         );
         assert_eq!(std::fs::read_to_string(&theirs).unwrap(), quilt);
@@ -3526,7 +3522,7 @@ mod tests {
             .unwrap_err();
         assert!(
             matches!(&err, CoreError::BaseVersionOccupied { id, found, inherited_by, claimed, .. }
-                if id == NATURAL_FABRIC && found == "装着 Quilt" && inherited_by.is_empty() && *claimed),
+                if id == NATURAL_FABRIC && found == "已安装 Quilt" && inherited_by.is_empty() && *claimed),
             "{err:?}"
         );
         assert_eq!(std::fs::read_to_string(&theirs).unwrap(), quilt);
@@ -3543,7 +3539,7 @@ mod tests {
         assert_eq!(
             err.to_string(),
             format!(
-                "游戏目录里已有一个叫「{NATURAL_FABRIC}」的版本，它装着 Quilt，不是这个整合包要用的加载器 Fabric 0.15.0。它被「叠在上面的」继承着，导入会把它的版本文件换掉；要导入这个整合包，得先把继承它的版本移走或删掉，再给它改个名字"
+                "游戏目录中已存在名为「{NATURAL_FABRIC}」的版本，该版本已安装 Quilt，不是此整合包需要的加载器 Fabric 0.15.0。该版本被「叠在上面的」继承，导入将替换该版本的文件。如需导入此整合包，请先移走或删除继承它的版本，再重命名该版本"
             )
         );
         assert_eq!(std::fs::read_to_string(&theirs).unwrap(), quilt);
@@ -3582,7 +3578,7 @@ mod tests {
 
         assert!(
             matches!(&err, CoreError::BaseVersionOccupied { id, found, .. }
-                if id == "test" && found == "装着 Fabric"),
+                if id == "test" && found == "已安装 Fabric"),
             "{err:?}"
         );
         assert_eq!(
@@ -4193,7 +4189,7 @@ mod tests {
             assert_eq!(
                 err.to_string(),
                 format!(
-                    "整合包里的 {reported} 落在实例「Weekend」自己的版本文件（版本 JSON、主 jar 或 natives 目录）上，换一个实例名再导入"
+                    "整合包中的 {reported} 与实例「Weekend」自身的版本文件（版本 JSON、主 jar 或 natives 目录）冲突。请更换实例名后重新导入"
                 )
             );
             assert!(

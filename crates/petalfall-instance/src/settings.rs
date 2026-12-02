@@ -215,7 +215,7 @@ impl VersionSettings {
             if self.cover_image.is_none() {
                 return violation(
                     "cover_image_hue",
-                    format!("没有封面方块图片时不该记着它的色调：{hue}"),
+                    format!("未设置封面方块图片时不应记录色调：{hue}"),
                 );
             }
             if hue >= HUE_DEGREES {

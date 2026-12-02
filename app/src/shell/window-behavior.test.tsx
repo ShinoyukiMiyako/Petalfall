@@ -137,19 +137,19 @@ describe("关闭确认的文案", () => {
 
   it("只有任务：正文写任务数，取消键是「继续下载」", () => {
     const options = closeConfirmOptions({ session: false, tasks: 2, downloads: 2, backups: 0 });
-    expect(options?.body).toBe("还有 2 个下载没完成，关闭后会中断，下次打开可以重试。");
+    expect(options?.body).toBe("仍有 2 个下载未完成，关闭后将中断。下次打开时可重试。");
     expect(options?.cancelLabel).toBe(CONFIRM_COPY.keepDownloading);
   });
 
   it("只有本地任务：不说成下载，取消键是「取消」", () => {
     const options = closeConfirmOptions({ session: false, tasks: 2, downloads: 0, backups: 0 });
-    expect(options?.body).toBe("还有 2 个任务没完成，关闭后会中断，下次打开可以重试。");
+    expect(options?.body).toBe("仍有 2 个任务未完成，关闭后将中断。下次打开时可重试。");
     expect(options?.cancelLabel).toBe(CONFIRM_COPY.cancel);
   });
 
   it("下载与本地任务都有：正文写任务，取消键仍是「继续下载」", () => {
     const options = closeConfirmOptions({ session: false, tasks: 3, downloads: 1, backups: 0 });
-    expect(options?.body).toBe("还有 3 个任务没完成，关闭后会中断，下次打开可以重试。");
+    expect(options?.body).toBe("仍有 3 个任务未完成，关闭后将中断。下次打开时可重试。");
     expect(options?.cancelLabel).toBe(CONFIRM_COPY.keepDownloading);
   });
 
@@ -164,7 +164,7 @@ describe("关闭确认：自动备份", () => {
   it("只有自动备份在跑：正文说备份会中断，取消键是「取消」", () => {
     expect(closeConfirmOptions({ session: false, tasks: 0, downloads: 0, backups: 2 })).toEqual({
       title: CONFIRM_COPY.closeTitle,
-      body: "有 2 个实例正在自动备份存档，关闭后这次备份不会完成。",
+      body: "有 2 个实例正在自动备份存档，关闭后此次备份将无法完成。",
       confirmLabel: CONFIRM_COPY.closeConfirm,
       cancelLabel: CONFIRM_COPY.cancel,
       tone: "danger",
@@ -184,7 +184,7 @@ describe("游戏启动后的窗口动作", () => {
     expect(afterLaunchMove("minimize", 0)).toBe("minimize");
   });
 
-  it("关闭启动器：没有进行中的任务时退出，有任务时降级为最小化", () => {
+  it("关闭启动器：暂无进行中的任务时退出，有任务时降级为最小化", () => {
     expect(afterLaunchMove("close", 0)).toBe("exit");
     expect(afterLaunchMove("close", 1)).toBe("minimize");
   });
@@ -303,7 +303,7 @@ describe("关闭请求", () => {
       await settle();
     });
     const body = document.querySelector('[role="dialog"]')?.textContent;
-    expect(body).toContain("还有 1 个任务没完成");
+    expect(body).toContain("仍有 1 个任务未完成");
     expect(body).not.toContain("自动备份");
   });
 

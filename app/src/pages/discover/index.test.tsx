@@ -601,7 +601,7 @@ describe("发现页：搜索", () => {
     await mount();
     expect(callsOf(ipc, "installed_sources")).toEqual([{}]);
     expect(callsOf(ipc, "list_mods")).toEqual([]);
-    expect(card("资源 A").textContent).toContain("已装入 1 个实例");
+    expect(card("资源 A").textContent).toContain("已安装到 1 个实例");
     expect(card("资源 B").textContent).not.toContain("已装入");
   });
 
@@ -618,9 +618,9 @@ describe("发现页：搜索", () => {
       sourcesOf("盘上还有但列表里没有", ["A", "B"]),
     ]);
     await mount();
-    expect(card("资源 A").textContent).toContain("已装入 2 个实例");
-    expect(card("资源 B").textContent).toContain("已装入 1 个实例");
-    expect(warn.mock.calls.map((c) => c[0])).toContain("「乙」的已装 Mod 来源读不出来，发现页的「已装入」不计这个实例");
+    expect(card("资源 A").textContent).toContain("已安装到 2 个实例");
+    expect(card("资源 B").textContent).toContain("已安装到 1 个实例");
+    expect(warn.mock.calls.map((c) => c[0])).toContain("「乙」的已装 Mod 来源读不出来，发现页的「已安装到」不计这个实例");
   });
 
   it("移除 Mod 后已装来源失效重取，「已装入」随之更新", async () => {
@@ -631,7 +631,7 @@ describe("发现页：搜索", () => {
       return null;
     });
     await mount();
-    expect(installedTag("资源 A")?.textContent).toBe("已装入 1 个实例");
+    expect(installedTag("资源 A")?.textContent).toBe("已安装到 1 个实例");
     await act(async () => {
       await launcher.actions.removeMod("生存", "A.jar", "资源 A");
       await settle();
@@ -677,7 +677,7 @@ describe("发现页：搜索", () => {
     expect(searchCalls()).toHaveLength(2);
     expect(lastSearch().cursor).toEqual(CURSOR);
     expect(cardTitles()).toEqual(["资源 A，查看详情", "资源 B，查看详情", "资源 C，查看详情"]);
-    expect(document.body.textContent).toContain("已经到底了");
+    expect(document.body.textContent).toContain("已显示全部结果");
     // 翻页接上来的卡各自淡入，首页的卡随结果区整块出现、不再逐张动
     const fresh = (title: string) => card(title).className.split(" ").some((c) => c.includes("fresh"));
     expect(["资源 A", "资源 B", "资源 C"].map(fresh)).toEqual([false, false, true]);
@@ -805,7 +805,7 @@ describe("发现页：加载态的时机", () => {
     expect(document.body.textContent).not.toContain("请求超时");
     await advance(1);
     expect(document.body.textContent).toContain("请求超时");
-    expect(document.body.textContent).toContain("资源平台 20 秒内没有回应。");
+    expect(document.body.textContent).toContain("资源平台 20 秒内未响应。");
   });
 
   it("超时后点重试：重新开始一轮加载，超时说明立即收起；新一轮照样 10 s 提示慢、20 s 超时", async () => {
@@ -993,7 +993,7 @@ describe("发现页：加载态的时机", () => {
       await settle();
     });
     expect(foot()).not.toContain("比平时慢一些");
-    expect(foot()).toContain("已经到底了");
+    expect(foot()).toContain("已显示全部结果");
     expect(cardTitles()).toEqual(["资源 A，查看详情", "资源 B，查看详情", "资源 C，查看详情"]);
   });
 });
@@ -1098,7 +1098,7 @@ describe("发现页：失败与离线", () => {
       return result([entry("A")]);
     };
     await mount();
-    expect(document.body.textContent).toContain("暂时连不上资源平台");
+    expect(document.body.textContent).toContain("暂时无法连接资源平台");
     expect(document.body.textContent).toContain("Modrinth 返回 502");
     fail = false;
     act(() => buttonByText("重试").click());
@@ -1111,20 +1111,20 @@ describe("发现页：失败与离线", () => {
     pages = () => result([entry("A")], { errors: [{ platform: "curseforge", message: "503" }] });
     await mount();
     expect(cardTitles()).toEqual(["资源 A，查看详情"]);
-    expect(document.body.textContent).toContain("CurseForge 暂时没有响应，下面只有 Modrinth 的结果。");
+    expect(document.body.textContent).toContain("CurseForge 暂无响应，下方只显示 Modrinth 的结果。");
   });
 
   it("一个平台失败、另一个平台确实一条都没有：空状态上方照样说明失败的平台并可重试，不让人以为两个平台都没有", async () => {
     let fail = true;
     pages = () => (fail ? result([], { errors: [{ platform: "modrinth", message: "502" }] }) : result([entry("A")]));
     await mount();
-    expect(document.body.textContent).toContain("Modrinth 暂时没有响应，下面只有 CurseForge 的结果。");
-    expect(document.body.textContent).toContain("没有符合条件的资源");
+    expect(document.body.textContent).toContain("Modrinth 暂无响应，下方只显示 CurseForge 的结果。");
+    expect(document.body.textContent).toContain("暂无符合条件的资源");
     fail = false;
     act(() => buttonByText("重试").click());
     await flush();
     expect(cardTitles()).toEqual(["资源 A，查看详情"]);
-    expect(liveText()).not.toContain("暂时没有响应");
+    expect(liveText()).not.toContain("暂无响应");
     expect(searchCalls()).toHaveLength(2);
   });
 
@@ -1135,13 +1135,13 @@ describe("发现页：失败与离线", () => {
     act(() => {
       window.dispatchEvent(new Event("offline"));
     });
-    expect(document.body.textContent).toContain("没有网络连接");
+    expect(document.body.textContent).toContain("无网络连接");
     online = true;
     await act(async () => {
       window.dispatchEvent(new Event("online"));
       await settle();
     });
-    expect(liveText()).not.toContain("搜索和安装需要联网");
+    expect(liveText()).not.toContain("搜索与安装需要联网");
     expect(searchCalls()).toHaveLength(2);
   });
 });
@@ -1173,7 +1173,7 @@ describe("发现页：资源详情与安装", () => {
     expect(creative.getAttribute("aria-checked")).toBe("false");
     expect(creative.hasAttribute("disabled")).toBe(true);
     expect(dialog().textContent).toContain("已选 1 个实例");
-    expect(liveText(dialog())).not.toContain("只列出了其中一部分");
+    expect(liveText(dialog())).not.toContain("只列出其中一部分");
 
     act(() => buttonByText("安装", dialog()).click());
     await flush();
@@ -1209,13 +1209,13 @@ describe("发现页：资源详情与安装", () => {
     act(() => card("钠").click());
     await flush();
     const rows = [...dialog().querySelectorAll<HTMLElement>("[data-satisfied]")].map((row) => row.textContent);
-    expect(rows).toEqual(["织布机钠 的前置已安装，平台上已找不到这个版本", "线团钠 的前置已满足，跳过"]);
+    expect(rows).toEqual(["织布机钠 的前置已安装，平台上未找到此版本", "线团钠 的前置已满足，跳过"]);
     expect(dialog().textContent).not.toContain("0.9.1");
     expect(dialog().textContent).toContain("已选 1 个实例 · 共 1 个文件待下载");
   });
 
   it("版本列表截断时，安装面板的版本下拉与版本标签都说明列表不全", async () => {
-    const note = "CurseForge 上的文件太多，这里只列出了其中一部分，没找到的版本请到 CurseForge 网页查看";
+    const note = "CurseForge 上的文件过多，此处只列出其中一部分。未找到的版本请到 CurseForge 网页查看";
     const notes = () => liveText(dialog()).split(note).length - 1;
     ipc.overrides.set("list_mod_versions", () => ({ versions: [v], truncated: true }));
     await mount();
@@ -1242,7 +1242,7 @@ describe("发现页：资源详情与安装", () => {
     act(() => buttonByText("安装", dialog()).click());
     await flush();
     expect(callsOf(ipc, "install_resource")).toHaveLength(0);
-    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["warning", "没有网络连接", "恢复联网后再安装"]);
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["warning", "无网络连接", "请在网络恢复后安装"]);
     expect(openDialogs()).toHaveLength(1);
   });
 
@@ -1293,7 +1293,7 @@ describe("发现页：资源详情与安装", () => {
     expect(callsOf(ipc, "list_instance_content").map((a) => a.id)).toEqual(ids);
     expect(peak).toBe(2);
     expect(dialog().querySelector('[role="checkbox"][aria-label^="甲，兼容"]')?.getAttribute("aria-checked")).toBe("true");
-    expect(dialog().querySelector('[role="checkbox"][aria-label^="乙，不可用，还没有存档"]')).not.toBeNull();
+    expect(dialog().querySelector('[role="checkbox"][aria-label^="乙，不可用，暂无存档"]')).not.toBeNull();
   });
 
   it("数据包可更新：新版本默认装进旧版本所在的存档，不是最近游玩的那个", async () => {
@@ -1312,7 +1312,7 @@ describe("发现页：资源详情与安装", () => {
     await mount();
     act(() => card("地形扩展").click());
     await flush();
-    expect(dialog().querySelector('[role="checkbox"][aria-label^="甲，可更新，已装 1.0.0，将换成 1.1.0"]')?.getAttribute("aria-checked")).toBe("true");
+    expect(dialog().querySelector('[role="checkbox"][aria-label^="甲，可更新，已安装 1.0.0，将更换为 1.1.0"]')?.getAttribute("aria-checked")).toBe("true");
 
     act(() => buttonByText("更新", dialog()).click());
     await flush();
@@ -1386,10 +1386,10 @@ describe("发现页：整合包", () => {
     await flush();
     expect(launcher.state.tasks.map((t) => [t.status, t.attempt])).toEqual([["failed", 1]]);
     expect(callsOf(ipc, "install_modpack")).toHaveLength(1);
-    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["warning", "没有网络连接", "恢复联网后再安装"]);
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["warning", "无网络连接", "请在网络恢复后安装"]);
   });
 
-  it("平台整合包缺下载密钥：面板写「没装成」加规定的原因，主按钮仍是重试", async () => {
+  it("平台整合包缺下载密钥：面板写「安装失败」加规定的原因，主按钮仍是重试", async () => {
     const { IpcError } = await import("../../ipc/errors");
     const pack = entry("M1", { title: "樱落", resource_type: "modpack", loaders: ["fabric"] });
     const v = modVersion("mp-1", { project_id: "M1", version_number: "2.0.0", loaders: ["fabric"], game_versions: ["1.20.1"] });
@@ -1406,11 +1406,11 @@ describe("发现页：整合包", () => {
     await flush();
     act(() => buttonByText("安装为新实例", dialog()).click());
     await flush();
-    expect(dialog().textContent).toContain("没装成：有文件只能从 CurseForge 下载，需要先设置环境变量 PETALFALL_CURSEFORGE_API_KEY");
+    expect(dialog().textContent).toContain("安装失败：部分文件只能从 CurseForge 下载。请先设置环境变量 PETALFALL_CURSEFORGE_API_KEY");
     expect(dialog().textContent).not.toContain("该源已禁用");
     // jsdom 不排版，截不截成两行只能看文字容器上的 data-full；这条原因最长，截成两行就看不到要设的环境变量名
     expect([...dialog().querySelectorAll('[data-tone="danger"] [data-full]')].map((el) => el.textContent)).toEqual([
-      "没装成：有文件只能从 CurseForge 下载，需要先设置环境变量 PETALFALL_CURSEFORGE_API_KEY",
+      "安装失败：部分文件只能从 CurseForge 下载。请先设置环境变量 PETALFALL_CURSEFORGE_API_KEY",
     ]);
     expect(buttonByText("重试", dialog())).toBeDefined();
   });
@@ -1434,7 +1434,7 @@ describe("发现页：整合包", () => {
     await flush();
     act(() => buttonByText("安装为新实例", dialog()).click());
     await flush();
-    expect(dialog().textContent).toContain(`没装成：${message}`);
+    expect(dialog().textContent).toContain(`安装失败：${message}`);
     expect(() => buttonByText("重试", dialog())).toThrow("找不到按钮 重试");
 
     // 退场中的旧名称框还挂着（带 inert），取在场的那一个
@@ -1480,7 +1480,7 @@ describe("发现页：整合包", () => {
     const retry = buttonByText("重试", dialog());
     expect(retry.getAttribute("aria-disabled")).toBe("true");
     focusByKeyboard(retry);
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(`这个任务发起于游戏目录 ${origin}，切回去再重试`);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(`此任务发起于游戏目录 ${origin}，请切换回该目录后重试`);
     act(() => retry.click());
     await flush();
     expect(callsOf(ipc, "install_modpack")).toHaveLength(1);
@@ -1508,7 +1508,7 @@ describe("发现页：整合包", () => {
 
     typeInto(nameInput, " 生存");
     await flush();
-    expect(dialog().textContent).toContain("已经有同名的实例了，换一个吧");
+    expect(dialog().textContent).toContain("已存在同名实例，请使用其他名称");
     expect(buttonByText("安装为新实例", dialog()).disabled).toBe(true);
 
     typeInto(nameInput, "樱落 ");
@@ -1551,7 +1551,7 @@ describe("发现页：整合包", () => {
 
     typeInto(nameInput, " 创造");
     await flush();
-    expect(dialog().textContent).toContain("已经有同名的实例了，换一个吧");
+    expect(dialog().textContent).toContain("已存在同名实例，请使用其他名称");
     expect(buttonByText("导入为新实例").disabled).toBe(true);
 
     typeInto(nameInput, "樱落 ");
@@ -1573,7 +1573,7 @@ describe("发现页：整合包", () => {
   it("换封面：选中的勾标在新的一格弹出，旧的一格淡出；面板打开时已选中的那一格不弹", async () => {
     await mount({ page: "discover", importFile: "D:\\Downloads\\生存.mrpack" });
     await act(async () => {
-      buttonByText("换封面", dialog()).click();
+      buttonByText("更换封面", dialog()).click();
       await settle();
     });
     const grid = document.querySelector<HTMLElement>('[role="radiogroup"]');
@@ -1659,12 +1659,12 @@ describe("发现页：整合包", () => {
     act(() => buttonByText("读取", dialog()).click());
     await flush();
     expect(callsOf(ipc, "preview_modpack")).toEqual([{ path: "D:\\Downloads\\pack.mrpack" }]);
-    expect(dialog().textContent).toContain("这个压缩包里没有 modrinth.index.json 或 manifest.json，不像是整合包");
+    expect(dialog().textContent).toContain("此压缩包中未找到 modrinth.index.json 或 manifest.json，可能不是整合包");
 
     broken = false;
     act(() => buttonByText("读取", dialog()).click());
     await flush();
-    expect(dialog().textContent).toContain("整合包没有写版本号");
+    expect(dialog().textContent).toContain("整合包未标注版本号");
     expect(dialog().textContent).toContain("120 个文件需要下载");
     // 120 个待下载文件里只有一部分是 Mod：Mod 数取预览给的口径，不拿文件数充数
     expect(dialog().textContent).toContain("96 个 Mod");
@@ -1678,7 +1678,7 @@ describe("发现页：整合包", () => {
     const installs = callsOf(ipc, "install_modpack");
     expect(installs).toHaveLength(1);
     expect(installs[0]).toMatchObject({ source: { kind: "file", path: "D:\\Downloads\\pack.mrpack" }, name: "创造 2", excludedOptional: [] });
-    expect(launcher.state.tasks.map((t) => [t.title, t.detail])).toEqual([["导入整合包 创造", "未写版本号 · 96 个 Mod"]]);
+    expect(launcher.state.tasks.map((t) => [t.title, t.detail])).toEqual([["导入整合包 创造", "未标注版本号 · 96 个 Mod"]]);
     expect(launcher.state.toasts.map((t) => t.title)).toContain("已开始导入「创造 2」");
     expect(openDialogs()).toHaveLength(0);
   });
@@ -1747,7 +1747,7 @@ describe("发现页：平台整合包的清单摘要与同包提醒", () => {
     expect(dialog().textContent).not.toContain("个文件需要下载");
   });
 
-  it("清单读不出来：说明原因可重试，仍可按平台版本信息安装", async () => {
+  it("清单无法读取：说明原因可重试，仍可按平台版本信息安装", async () => {
     const { IpcError } = await import("../../ipc/errors");
     let fail = true;
     ipc.overrides.set("summarize_platform_modpack", () => {
@@ -1755,7 +1755,7 @@ describe("发现页：平台整合包的清单摘要与同包提醒", () => {
       return summary();
     });
     await openPack();
-    expect(dialog().textContent).toContain("整合包清单没能提前读出来");
+    expect(dialog().textContent).toContain("无法预先读取整合包清单");
     expect(dialog().textContent).toContain("服务器不支持分段下载");
     expect(dialog().textContent).toContain("1.20.1 · Fabric");
     fail = false;
@@ -1764,7 +1764,7 @@ describe("发现页：平台整合包的清单摘要与同包提醒", () => {
     act(() => retry[0].click());
     await flush();
     expect(dialog().textContent).toContain("41 个 Mod");
-    expect(liveText(dialog())).not.toContain("整合包清单没能提前读出来");
+    expect(liveText(dialog())).not.toContain("无法预先读取整合包清单");
   });
 
   it("CurseForge 拒绝了下载密钥：摘要失败处写出怎么换密钥，不只给后端原文", async () => {
@@ -1777,8 +1777,8 @@ describe("发现页：平台整合包的清单摘要与同包提醒", () => {
       });
     });
     await openPack();
-    expect(dialog().textContent).toContain("整合包清单没能提前读出来");
-    expect(dialog().textContent).toContain("CurseForge 拒绝了下载密钥。设置环境变量 PETALFALL_CURSEFORGE_API_KEY 换一个可用的密钥后重试");
+    expect(dialog().textContent).toContain("无法预先读取整合包清单");
+    expect(dialog().textContent).toContain("CurseForge 拒绝了下载密钥。请在环境变量 PETALFALL_CURSEFORGE_API_KEY 中设置可用的密钥后重试");
     expect(dialog().textContent).not.toContain("HTTP 401");
   });
 
@@ -1788,8 +1788,8 @@ describe("发现页：平台整合包的清单摘要与同包提醒", () => {
       throw new IpcError("modpack_unsupported_compression", "整合包条目 manifest.json 用了不支持的压缩方法 93", { method: 93, entry: "manifest.json" });
     });
     await openPack();
-    expect(dialog().textContent).toContain("整合包清单没能提前读出来");
-    expect(dialog().textContent).toContain("整合包用了不支持的压缩方式，用整合包作者发布的原始文件再试");
+    expect(dialog().textContent).toContain("无法预先读取整合包清单");
+    expect(dialog().textContent).toContain("整合包使用了不支持的压缩方式。请使用整合包作者发布的原始文件重试");
     expect(dialog().textContent).not.toContain("方法 93");
     expect(dialog().textContent).not.toContain("manifest.json");
   });
@@ -1802,17 +1802,17 @@ describe("发现页：平台整合包的清单摘要与同包提醒", () => {
       config: configDto({ selected_version: "樱落周目" }),
     });
     await mount();
-    expect(card("樱落").textContent).toContain("已有 2 个实例来自它");
+    expect(card("樱落").textContent).toContain("已有 2 个实例来自此整合包");
     act(() => card("樱落").click());
     await flush();
-    expect(dialog().textContent).toContain("你已经有 2 个来自这个整合包的实例（「樱落周目」），再装一次会得到一个独立的新实例。");
+    expect(dialog().textContent).toContain("已有 2 个来自此整合包的实例（「樱落周目」）。再次安装将创建一个独立的新实例。");
   });
 
   it("没有来自它的实例时卡片与面板都不提", async () => {
     ipc.overrides.set("summarize_platform_modpack", () => summary());
     await openPack();
-    expect(card("樱落").textContent).not.toContain("实例来自它");
-    expect(liveText(dialog())).not.toContain("来自这个整合包");
+    expect(card("樱落").textContent).not.toContain("实例来自此整合包");
+    expect(liveText(dialog())).not.toContain("来自此整合包");
   });
 
   describe("一步至多一条说明块", () => {
@@ -1827,10 +1827,10 @@ describe("发现页：平台整合包的清单摘要与同包提醒", () => {
     const rows = () => live('[class*="_warnNote_"]').map((el) => el.textContent);
     const fromPack = { platform: "modrinth" as const, project_id: "M1", version_id: "mp-2", name: "樱落", version: "2.0.0" };
     const hasInstanceFromPack = () => bootOverrides(ipc, { instances: [instanceDto("樱落周目", { modpack: fromPack })], config: configDto({ selected_version: "樱落周目" }) });
-    const DUPLICATE = "你已经有 1 个来自这个整合包的实例（「樱落周目」），再装一次会得到一个独立的新实例。";
-    const BLOCKED = "作者不允许启动器直接下载这个整合包。开始安装后会列出要到 CurseForge 网页手动下载的文件。";
-    const VERSIONS_FAILED = "整合包的版本列表没加载出来，只能装最新版本";
-    const SUMMARY_FAILED = "整合包清单没能提前读出来，Mod 数和下载大小要到导入时才知道";
+    const DUPLICATE = "已有 1 个来自此整合包的实例（「樱落周目」）。再次安装将创建一个独立的新实例。";
+    const BLOCKED = "作者不允许启动器直接下载此整合包。开始安装后将列出需要从 CurseForge 网页手动下载的文件。";
+    const VERSIONS_FAILED = "无法加载整合包的版本列表，只能安装最新版本";
+    const SUMMARY_FAILED = "无法预先读取整合包清单。Mod 数与下载大小在导入时才能得知";
 
     it("四条同时成立：手动下载说明留作说明块，其余按版本列表、清单、重名的顺序写成行，读取失败的重试都还在", async () => {
       const { IpcError } = await import("../../ipc/errors");
@@ -1861,7 +1861,7 @@ describe("发现页：平台整合包的清单摘要与同包提醒", () => {
       ipc.overrides.set("list_mod_versions", () => ({ versions: [unlabeled], truncated: false }));
       ipc.overrides.set("summarize_platform_modpack", () => new Promise(() => {}));
       await openPack();
-      expect(callouts()).toEqual(["这个版本没有标注游戏版本，没法建实例"]);
+      expect(callouts()).toEqual(["此版本未标注游戏版本，无法创建实例"]);
       expect(rows()).toEqual([DUPLICATE]);
       expect(buttonByText("安装为新实例", dialog()).disabled).toBe(true);
     });
@@ -1874,8 +1874,8 @@ describe("发现页：平台整合包的清单摘要与同包提醒", () => {
       ipc.overrides.set("list_mod_versions", () => ({ versions: [unlabeled], truncated: false }));
       ipc.overrides.set("summarize_platform_modpack", () => Promise.reject(new IpcError("distribution_blocked", "原文", { files: [body] })));
       await openPack();
-      expect(callouts()).toEqual(["这个版本没有标注游戏版本，没法建实例"]);
-      expect(rows()).toEqual(["作者不允许启动器直接下载这个整合包，需要到 CurseForge 网页手动下载。查看这些文件"]);
+      expect(callouts()).toEqual(["此版本未标注游戏版本，无法创建实例"]);
+      expect(rows()).toEqual(["作者不允许启动器直接下载此整合包。请从 CurseForge 网页手动下载。查看这些文件"]);
 
       act(() => buttonByText("查看这些文件", panel()).click());
       await flush();
@@ -1905,8 +1905,8 @@ describe("发现页：平台整合包的清单摘要与同包提醒", () => {
       expect(callouts()).toEqual([expect.stringContaining(VERSIONS_FAILED)]);
       act(() => buttonByText("安装为新实例", dialog()).click());
       await flush();
-      expect(callouts()).toEqual(["没装成：网络连接失败"]);
-      expect([...panel().querySelectorAll('[data-tone="danger"] [data-full]')].map((el) => el.textContent)).toEqual(["没装成：网络连接失败"]);
+      expect(callouts()).toEqual(["安装失败：网络连接失败"]);
+      expect([...panel().querySelectorAll('[data-tone="danger"] [data-full]')].map((el) => el.textContent)).toEqual(["安装失败：网络连接失败"]);
       expect(rows()).toEqual([]);
     });
   });
@@ -1982,7 +1982,7 @@ describe("发现页：本地整合包的三种入口", () => {
     vi.mocked(pickFile).mockResolvedValueOnce(null);
     await clickInDialog("选择文件");
     expect(callsOf(ipc, "preview_modpack")).toEqual([]);
-    expect(dialog().textContent).toContain("把整合包文件拖到这里");
+    expect(dialog().textContent).toContain("将整合包文件拖放到此处");
 
     vi.mocked(pickFile).mockResolvedValueOnce("C:\\packs\\创造.zip");
     await clickInDialog("选择文件");
@@ -1999,11 +1999,11 @@ describe("发现页：本地整合包的三种入口", () => {
     act(() => buttonByText("导入整合包文件").click());
     await flush();
     await clickInDialog("选择文件");
-    const toast = launcher.state.toasts.find((t) => t.title === "没能打开文件选择");
+    const toast = launcher.state.toasts.find((t) => t.title === "无法打开文件选择");
     expect(toast?.tone).toBe("error");
     expect(toast?.body).toContain("浏览器预览里没有系统的选择文件对话框");
     expect(callsOf(ipc, "preview_modpack")).toEqual([]);
-    expect(dialog().textContent).toContain("把整合包文件拖到这里");
+    expect(dialog().textContent).toContain("将整合包文件拖放到此处");
   });
 
   it("弹窗打开时拖进文件：投放区高亮，松开读第一个整合包，外壳不再自己导航", async () => {
@@ -2043,7 +2043,7 @@ describe("发现页：本地整合包的三种入口", () => {
   it("读失败后关掉弹窗，外壳再带入同一个文件：重新读取，不直接显示上次的错误", async () => {
     await failOnceThenRead();
     await mount({ page: "discover", importFile: PACK });
-    expect(dialog().textContent).toContain("文件不完整或已损坏，重新下载一份再试");
+    expect(dialog().textContent).toContain("文件不完整或已损坏，请重新下载后重试");
     await closeDialog();
     expect(openDialogs()).toHaveLength(0);
 
@@ -2063,7 +2063,7 @@ describe("发现页：本地整合包的三种入口", () => {
     act(() => buttonByText("导入整合包文件").click());
     await flush();
     await fire({ type: "drop", content: { kind: "files", paths: [PACK] } });
-    expect(dialog().textContent).toContain("文件不完整或已损坏，重新下载一份再试");
+    expect(dialog().textContent).toContain("文件不完整或已损坏，请重新下载后重试");
     await closeDialog();
 
     act(() => buttonByText("导入整合包文件").click());
@@ -2101,7 +2101,7 @@ describe("发现页：本地整合包的三种入口", () => {
     await flush();
     await fire({ type: "drop", content: { kind: "files", paths: ["D:\\a.png", "D:\\b.jar"] } });
     expect(callsOf(ipc, "preview_modpack")).toEqual([{ path: "D:\\a.png" }]);
-    expect(dialog().textContent).toContain("只认 .mrpack 和 CurseForge 导出的 .zip");
+    expect(dialog().textContent).toContain("只支持 .mrpack 与 CurseForge 导出的 .zip");
     expect(dropZone()).toBeDefined();
   });
 
@@ -2162,8 +2162,8 @@ describe("发现页：本地整合包的三种入口", () => {
 
   it("已有读取错误时再读：等待期错误照旧留着，很快又失败就原地换成新原因；读得慢时读取面露出才收起", async () => {
     const { IpcError } = await import("../../ipc/errors");
-    const CORRUPT = "文件不完整或已损坏，重新下载一份再试";
-    const EXTENSION = "只认 .mrpack 和 CurseForge 导出的 .zip";
+    const CORRUPT = "文件不完整或已损坏，请重新下载后重试";
+    const EXTENSION = "只支持 .mrpack 与 CurseForge 导出的 .zip";
     let gate = deferred<void>();
     let code = "modpack_corrupt";
     ipc.overrides.set("preview_modpack", () =>
@@ -2215,7 +2215,7 @@ describe("发现页：本地整合包的三种入口", () => {
     expect(name).not.toBeNull();
     expect(document.activeElement).toBe(name);
 
-    await clickInDialog("换一个文件");
+    await clickInDialog("更换文件");
     expect(document.activeElement).toBe(buttonByText("选择文件", dialog()));
 
     // 自己点「选择文件」读进来的同样落在名称框
@@ -2310,11 +2310,11 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     expect(rowsTagged("包内自带")).toEqual(["config-helper.jar", "pack-tweaks.jar"]);
     expect(rowsTagged("可选")).toEqual(["optional-helper.jar"]);
     expect(dialog().textContent).toContain("其他可选文件");
-    expect(checkbox("装上 optional-helper.jar").getAttribute("aria-checked")).toBe("true");
-    expect(checkbox("装上 optional-pack.zip").getAttribute("aria-checked")).toBe("true");
+    expect(checkbox("安装 optional-helper.jar").getAttribute("aria-checked")).toBe("true");
+    expect(checkbox("安装 optional-pack.zip").getAttribute("aria-checked")).toBe("true");
 
-    act(() => checkbox("装上 optional-helper.jar").click());
-    expect(checkbox("装上 optional-helper.jar").getAttribute("aria-checked")).toBe("false");
+    act(() => checkbox("安装 optional-helper.jar").click());
+    expect(checkbox("安装 optional-helper.jar").getAttribute("aria-checked")).toBe("false");
     // 勾选只决定下不下载，清单里的 Mod 数与下载量照整包写
     expect(dialog().textContent).toContain("包内 Mod · 41");
     expect(dialog().textContent).toContain("1.21.1 · Fabric · 41 个 Mod");
@@ -2331,23 +2331,23 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     seedMockDownloads(["blocked-a.jar"]);
     await mount({ page: "discover", importFile: BLOCKED_PACK }, "always");
     await clickIn(dialog(), "查看这些文件");
-    await clickIn(blockedDialog(), "我已下载，重新检查");
-    expect(shownText(blockedRow("blocked-b.jar"))).toBe("blocked-b.jar装到 mods/还没找到打开网页");
+    await clickIn(blockedDialog(), "已下载，重新检查");
+    expect(shownText(blockedRow("blocked-b.jar"))).toBe("blocked-b.jar安装到 mods/尚未找到打开网页");
 
     seedMockDownloads(["blocked-b.jar"]);
-    await clickIn(blockedDialog(), "我已下载，重新检查");
+    await clickIn(blockedDialog(), "已下载，重新检查");
     const row = blockedRow("blocked-b.jar");
-    expect([...row.querySelectorAll("[data-exiting]")].map((el) => el.textContent)).toEqual(["还没找到打开网页"]);
-    expect(shownText(row)).toBe("blocked-b.jar装到 mods/已找到");
-    expect([...blockedDialog().querySelectorAll("[data-exiting]")].map((el) => el.textContent)).toContain("找到 1 个，还差 1 个。文件要和网页上的完全一致，改过名也能认出来。");
+    expect([...row.querySelectorAll("[data-exiting]")].map((el) => el.textContent)).toEqual(["尚未找到打开网页"]);
+    expect(shownText(row)).toBe("blocked-b.jar安装到 mods/已找到");
+    expect([...blockedDialog().querySelectorAll("[data-exiting]")].map((el) => el.textContent)).toContain("已找到 1 个，仍缺 1 个。文件需与网页上的完全一致，重命名后也可识别。");
   });
 
-  it("受限文件挡住导入；清单里检查下载文件夹：只下了 a 时 a 已找到、b 还没找到，都找到后继续导入，确认步原地重新读取", async () => {
+  it("受限文件挡住导入；清单里检查下载文件夹：只下了 a 时 a 已找到、b 尚未找到，都找到后继续导入，确认步原地重新读取", async () => {
     seedMockDownloads(["blocked-a.jar"]);
     await mount({ page: "discover", importFile: BLOCKED_PACK });
     expect(modRows()).toHaveLength(41);
     expect(rowsTagged("需手动下载")).toEqual(["blocked-a.jar", "blocked-b.jar"]);
-    expect(dialog().textContent).toContain("有 2 个文件需要到 CurseForge 网页手动下载，下载好之前不能导入。");
+    expect(dialog().textContent).toContain("2 个文件需要从 CurseForge 网页手动下载。下载完成前无法导入。");
     // 说明块里的操作只用小号幽灵按钮
     expect(buttonByText("查看这些文件", dialog())).toMatchObject({ dataset: { variant: "ghost", size: "sm" } });
     expect(submitButton().getAttribute("aria-disabled")).toBe("true");
@@ -2360,33 +2360,33 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     typeInto(nameInput, "周末联机");
 
     await clickIn(dialog(), "查看这些文件");
-    expect(blockedDialog().textContent).toContain("这 2 个文件的作者不允许启动器直接下载。到 CurseForge 网页下载后，回到这里重新检查。");
-    expect(blockedRow("blocked-a.jar").textContent).toBe("blocked-a.jar装到 mods/打开网页");
-    expect(blockedDialog().textContent).toContain("下载好后选文件所在的文件夹");
+    expect(blockedDialog().textContent).toContain("这 2 个文件的作者不允许启动器直接下载。请从 CurseForge 网页下载后，返回此处重新检查。");
+    expect(blockedRow("blocked-a.jar").textContent).toBe("blocked-a.jar安装到 mods/打开网页");
+    expect(blockedDialog().textContent).toContain("下载完成后请选择文件所在的文件夹");
     // 底栏说明叠上清单自己的 12 号 text-2 样式，不沿用共用说明的 text-3
-    const footNote = [...blockedDialog().querySelectorAll("span")].find((s) => s.textContent === "下载好后选文件所在的文件夹");
+    const footNote = [...blockedDialog().querySelectorAll("span")].find((s) => s.textContent === "下载完成后请选择文件所在的文件夹");
     expect(footNote?.className.split(" ").some((c) => c.includes("blockedFootNote"))).toBe(true);
 
-    await clickIn(blockedDialog(), "我已下载，重新检查");
-    expect(pickFolder.mock.calls).toEqual([[MOCK_DOWNLOADS_DIR, "选择下载好的文件所在的文件夹"]]);
+    await clickIn(blockedDialog(), "已下载，重新检查");
+    expect(pickFolder.mock.calls).toEqual([[MOCK_DOWNLOADS_DIR, "选择已下载文件所在的文件夹"]]);
     expect(callsOf(ipc, "claim_blocked_files").map((c) => [c.folder, (c.files as BlockedFileDto[]).map((f) => f.file_id)])).toEqual([[MOCK_DOWNLOADS_DIR, [5000001, 5000002]]]);
-    expect(shownText(blockedRow("blocked-a.jar"))).toBe("blocked-a.jar装到 mods/已找到");
-    expect(blockedRow("blocked-b.jar").textContent).toBe("blocked-b.jar装到 mods/还没找到打开网页");
-    expect(blockedDialog().textContent).toContain("找到 1 个，还差 1 个。文件要和网页上的完全一致，改过名也能认出来。");
-    expect(buttonByText("我已下载，重新检查", blockedDialog())).toBeDefined();
+    expect(shownText(blockedRow("blocked-a.jar"))).toBe("blocked-a.jar安装到 mods/已找到");
+    expect(blockedRow("blocked-b.jar").textContent).toBe("blocked-b.jar安装到 mods/尚未找到打开网页");
+    expect(blockedDialog().textContent).toContain("已找到 1 个，仍缺 1 个。文件需与网页上的完全一致，重命名后也可识别。");
+    expect(buttonByText("已下载，重新检查", blockedDialog())).toBeDefined();
 
     seedMockDownloads(["blocked-b.jar"]);
-    await clickIn(blockedDialog(), "我已下载，重新检查");
-    expect(shownText(blockedRow("blocked-b.jar"))).toBe("blocked-b.jar装到 mods/已找到");
+    await clickIn(blockedDialog(), "已下载，重新检查");
+    expect(shownText(blockedRow("blocked-b.jar"))).toBe("blocked-b.jar安装到 mods/已找到");
     expect(shownText(blockedDialog())).toContain("2 个文件都已找到。");
-    expect(shownText(blockedDialog())).not.toContain("还差");
+    expect(shownText(blockedDialog())).not.toContain("仍缺");
 
     // 第二次读取挂起：确认步原地等新结果，主按钮不能点；等待期界面照旧，受限说明还在，但不再打开那份旧清单
     const gate = deferred<void>();
     ipc.overrides.set("preview_modpack", (args) => gate.promise.then(() => mockInvoke("preview_modpack", args)));
     await clickIn(blockedDialog(), "继续导入");
     expect(openDialogs()).toHaveLength(1);
-    expect(shownText(dialog())).toContain("下载好之前不能导入");
+    expect(shownText(dialog())).toContain("下载完成前无法导入");
     expect(dialog().textContent).not.toContain("正在重新读取");
     expect(submitButton().disabled).toBe(true);
     await clickIn(dialog(), "查看这些文件");
@@ -2399,7 +2399,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     expect(dialog().textContent).not.toContain("正在重新读取");
     expect(rowsTagged("已找到")).toEqual(["blocked-a.jar", "blocked-b.jar"]);
     // 读得快：受限说明在结果出来后才原地淡出（不可交互），只收起这一次
-    expect(shownText(dialog())).not.toContain("下载好之前不能导入");
+    expect(shownText(dialog())).not.toContain("下载完成前无法导入");
     expect(nameInput.isConnected && nameInput.value).toBe("周末联机");
     expect(submitButton().getAttribute("aria-disabled")).toBeNull();
 
@@ -2421,7 +2421,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     const view = buttonByText("查看这些文件", dialog());
     act(() => view.focus());
     await clickIn(dialog(), "查看这些文件");
-    await clickIn(blockedDialog(), "我已下载，重新检查");
+    await clickIn(blockedDialog(), "已下载，重新检查");
 
     const gate = deferred<void>();
     ipc.overrides.set("preview_modpack", (args) => gate.promise.then(() => mockInvoke("preview_modpack", args)));
@@ -2443,7 +2443,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     const view = buttonByText("查看这些文件", dialog());
     act(() => view.focus());
     await clickIn(dialog(), "查看这些文件");
-    await clickIn(blockedDialog(), "我已下载，重新检查");
+    await clickIn(blockedDialog(), "已下载，重新检查");
     const gate = deferred<void>();
     ipc.overrides.set("preview_modpack", (args) => gate.promise.then(() => mockInvoke("preview_modpack", args)));
     await clickIn(blockedDialog(), "继续导入");
@@ -2468,12 +2468,12 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     seedMockDownloads(["blocked-a.jar", "blocked-b.jar"]);
     await mount({ page: "discover", importFile: BLOCKED_PACK });
     await clickIn(dialog(), "查看这些文件");
-    await clickIn(blockedDialog(), "我已下载，重新检查");
+    await clickIn(blockedDialog(), "已下载，重新检查");
     const gate = deferred<void>();
     ipc.overrides.set("preview_modpack", (args) => gate.promise.then(() => mockInvoke("preview_modpack", args)));
     await clickIn(blockedDialog(), "继续导入");
 
-    const notice = "有 2 个文件需要到 CurseForge 网页手动下载，下载好之前不能导入。";
+    const notice = "2 个文件需要从 CurseForge 网页手动下载。下载完成前无法导入。";
     const lines = () => [...dialog().querySelectorAll<HTMLElement>("[aria-busy]")].filter((el) => el.textContent === "正在重新读取 blocked-pack.zip…" && el.closest("[inert]") === null);
     expect(shownText(dialog())).toContain(notice);
     expect(lines()).toHaveLength(0);
@@ -2493,7 +2493,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     expect(lines()).toHaveLength(1);
     await advance(300);
     expect(lines()).toHaveLength(0);
-    expect(shownText(dialog())).not.toContain("下载好之前不能导入");
+    expect(shownText(dialog())).not.toContain("下载完成前无法导入");
   });
 
   it("选文件夹时取消什么都不变；选的文件夹读不了时原位写出后端原文，列表状态不变；别的失败交给外层通知", async () => {
@@ -2501,40 +2501,40 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     await mount({ page: "discover", importFile: BLOCKED_PACK });
     await clickIn(dialog(), "查看这些文件");
     pickFolder.mockResolvedValueOnce(null);
-    await clickIn(blockedDialog(), "我已下载，重新检查");
+    await clickIn(blockedDialog(), "已下载，重新检查");
     expect(callsOf(ipc, "claim_blocked_files")).toEqual([]);
-    expect(blockedRow("blocked-a.jar").textContent).toBe("blocked-a.jar装到 mods/打开网页");
+    expect(blockedRow("blocked-a.jar").textContent).toBe("blocked-a.jar安装到 mods/打开网页");
 
     ipc.overrides.set("claim_blocked_files", () => {
       throw new IpcError("io", "选的文件夹不存在：D:\\nope", { path: "D:\\nope" });
     });
     pickFolder.mockResolvedValueOnce("D:\\nope");
-    await clickIn(blockedDialog(), "我已下载，重新检查");
+    await clickIn(blockedDialog(), "已下载，重新检查");
     expect(blockedDialog().textContent).toContain("选的文件夹不存在：D:\\nope");
-    expect(blockedRow("blocked-a.jar").textContent).toBe("blocked-a.jar装到 mods/打开网页");
+    expect(blockedRow("blocked-a.jar").textContent).toBe("blocked-a.jar安装到 mods/打开网页");
     expect(launcher.state.toasts.filter((t) => t.tone === "error")).toEqual([]);
 
     ipc.overrides.set("claim_blocked_files", () => {
       throw new IpcError("invalid_argument", "file_id 5000001 出现了不止一次");
     });
-    await clickIn(blockedDialog(), "我已下载，重新检查");
-    expect(launcher.state.toasts.find((t) => t.title === "没能检查下载好的文件")?.body).toBe("file_id 5000001 出现了不止一次");
+    await clickIn(blockedDialog(), "已下载，重新检查");
+    expect(launcher.state.toasts.find((t) => t.title === "无法检查已下载的文件")?.body).toBe("file_id 5000001 出现了不止一次");
   });
 
-  it("系统对话框弹出之前连点「我已下载，重新检查」只弹一个；用户取消后可以再检查一次", async () => {
+  it("系统对话框弹出之前连点「已下载，重新检查」只弹一个；用户取消后可以再检查一次", async () => {
     const picked = deferred<string | null>();
     pickFolder.mockImplementationOnce(() => picked.promise);
     await mount({ page: "discover", importFile: BLOCKED_PACK });
     await clickIn(dialog(), "查看这些文件");
-    await clickIn(blockedDialog(), "我已下载，重新检查");
-    await clickIn(blockedDialog(), "我已下载，重新检查");
+    await clickIn(blockedDialog(), "已下载，重新检查");
+    await clickIn(blockedDialog(), "已下载，重新检查");
     expect(pickFolder).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       picked.resolve(null);
       await settle();
     });
-    await clickIn(blockedDialog(), "我已下载，重新检查");
+    await clickIn(blockedDialog(), "已下载，重新检查");
     expect(pickFolder).toHaveBeenCalledTimes(2);
     expect(callsOf(ipc, "claim_blocked_files")).toHaveLength(1);
   });
@@ -2546,12 +2546,12 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     });
     await mount({ page: "discover", importFile: BLOCKED_PACK });
     await clickIn(dialog(), "查看这些文件");
-    await clickIn(blockedDialog(), "我已下载，重新检查");
-    expect(launcher.state.toasts.find((t) => t.title === "没能检查下载好的文件")?.body).toBe("找不到系统的下载文件夹");
+    await clickIn(blockedDialog(), "已下载，重新检查");
+    expect(launcher.state.toasts.find((t) => t.title === "无法检查已下载的文件")?.body).toBe("找不到系统的下载文件夹");
     expect(pickFolder).not.toHaveBeenCalled();
 
     ipc.overrides.set("downloads_folder", () => MOCK_DOWNLOADS_DIR);
-    await clickIn(blockedDialog(), "我已下载，重新检查");
+    await clickIn(blockedDialog(), "已下载，重新检查");
     expect(pickFolder).toHaveBeenCalledTimes(1);
   });
 
@@ -2560,7 +2560,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     pickFolder.mockImplementationOnce(() => picked.promise);
     await mount({ page: "discover", importFile: BLOCKED_PACK });
     await clickIn(dialog(), "查看这些文件");
-    await clickIn(blockedDialog(), "我已下载，重新检查");
+    await clickIn(blockedDialog(), "已下载，重新检查");
     await clickIn(blockedDialog(), "关闭");
     await act(async () => {
       picked.resolve(MOCK_DOWNLOADS_DIR);
@@ -2574,7 +2574,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     ipc.overrides.set("claim_blocked_files", () => gate.promise);
     await mount({ page: "discover", importFile: BLOCKED_PACK });
     await clickIn(dialog(), "查看这些文件");
-    await clickIn(blockedDialog(), "我已下载，重新检查");
+    await clickIn(blockedDialog(), "已下载，重新检查");
     expect(buttonByText("正在检查…", blockedDialog()).getAttribute("aria-busy")).toBe("true");
     const openButtons = [...blockedDialog().querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "打开网页");
     expect(openButtons.map((b) => b.getAttribute("aria-disabled"))).toEqual(["true", "true"]);
@@ -2587,28 +2587,28 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
       await settle();
     });
     await clickIn(dialog(), "查看这些文件");
-    expect(blockedRow("blocked-a.jar").textContent).toBe("blocked-a.jar装到 mods/打开网页");
-    expect(blockedRow("blocked-b.jar").textContent).toBe("blocked-b.jar装到 mods/打开网页");
-    expect(buttonByText("我已下载，重新检查", blockedDialog()).getAttribute("aria-busy")).toBeNull();
+    expect(blockedRow("blocked-a.jar").textContent).toBe("blocked-a.jar安装到 mods/打开网页");
+    expect(blockedRow("blocked-b.jar").textContent).toBe("blocked-b.jar安装到 mods/打开网页");
+    expect(buttonByText("已下载，重新检查", blockedDialog()).getAttribute("aria-busy")).toBeNull();
   });
 
-  it("主按钮在「我已下载，重新检查」「正在检查…」「继续导入」之间换字时按最宽那条留宽：三条始终叠在同一格，看得见的只有当前这条，也不重挂", async () => {
+  it("主按钮在「已下载，重新检查」「正在检查…」「继续导入」之间换字时按最宽那条留宽：三条始终叠在同一格，看得见的只有当前这条，也不重挂", async () => {
     seedMockDownloads(["blocked-a.jar", "blocked-b.jar"]);
     const gate = deferred<void>();
     ipc.overrides.set("claim_blocked_files", (args) => gate.promise.then(() => mockInvoke("claim_blocked_files", args)));
     await mount({ page: "discover", importFile: BLOCKED_PACK });
     await clickIn(dialog(), "查看这些文件");
-    const primary = buttonByText("我已下载，重新检查", blockedDialog());
-    const ALL = ["我已下载，重新检查", "正在检查…", "继续导入"];
+    const primary = buttonByText("已下载，重新检查", blockedDialog());
+    const ALL = ["已下载，重新检查", "正在检查…", "继续导入"];
     /** 文案槽：当前显示的那条，与叠在同一格里撑宽的全部候选。 */
     const slot = () => {
       const shown = primary.querySelector<HTMLElement>("[data-current]");
       if (shown === null || shown.parentElement === null) throw new Error("主按钮的文案没有留宽");
       return [shown.textContent, [...shown.parentElement.children].map((el) => el.textContent)];
     };
-    expect(slot()).toEqual(["我已下载，重新检查", ALL]);
+    expect(slot()).toEqual(["已下载，重新检查", ALL]);
 
-    await clickIn(blockedDialog(), "我已下载，重新检查");
+    await clickIn(blockedDialog(), "已下载，重新检查");
     expect(slot()).toEqual(["正在检查…", ALL]);
 
     await act(async () => {
@@ -2624,15 +2624,15 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     seedMockDownloads(["blocked-a.jar"]);
     await mount({ page: "discover", importFile: BLOCKED_PACK });
     await clickIn(dialog(), "查看这些文件");
-    await clickIn(blockedDialog(), "我已下载，重新检查");
-    const partial = "找到 1 个，还差 1 个。文件要和网页上的完全一致，改过名也能认出来。";
+    await clickIn(blockedDialog(), "已下载，重新检查");
+    const partial = "已找到 1 个，仍缺 1 个。文件需与网页上的完全一致，重命名后也可识别。";
     expect(shownText(blockedDialog())).toContain(partial);
 
     ipc.overrides.set("claim_blocked_files", () => {
       throw new IpcError("io", "选的文件夹不存在：D:\\nope", { path: "D:\\nope" });
     });
     pickFolder.mockResolvedValueOnce("D:\\nope");
-    await clickIn(blockedDialog(), "我已下载，重新检查");
+    await clickIn(blockedDialog(), "已下载，重新检查");
     expect(shownText(blockedDialog())).toContain("选的文件夹不存在：D:\\nope");
     expect(shownText(blockedDialog())).not.toContain(partial);
     const leaving = [...blockedDialog().querySelectorAll<HTMLElement>("[data-exiting]")].find((el) => el.textContent === partial);
@@ -2648,7 +2648,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     await clickIn(dialog(), "查看这些文件");
     const web = buttonByText("打开网页", blockedRow("blocked-a.jar"));
     act(() => web.focus());
-    await clickIn(blockedDialog(), "我已下载，重新检查");
+    await clickIn(blockedDialog(), "已下载，重新检查");
     expect(web.disabled).toBe(false);
     expect(document.activeElement).toBe(web);
 
@@ -2656,15 +2656,15 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
       gate.resolve();
       await settle();
     });
-    expect(shownText(blockedRow("blocked-a.jar"))).toBe("blocked-a.jar装到 mods/已找到");
-    expect(document.activeElement).toBe(buttonByText("我已下载，重新检查", blockedDialog()));
+    expect(shownText(blockedRow("blocked-a.jar"))).toBe("blocked-a.jar安装到 mods/已找到");
+    expect(document.activeElement).toBe(buttonByText("已下载，重新检查", blockedDialog()));
 
     // 还在的那一行不受影响：焦点在它上面时检查完留在原处
     const other = buttonByText("打开网页", blockedRow("blocked-b.jar"));
     act(() => other.focus());
     ipc.overrides.delete("claim_blocked_files");
-    await clickIn(blockedDialog(), "我已下载，重新检查");
-    expect(shownText(blockedRow("blocked-b.jar"))).toBe("blocked-b.jar装到 mods/还没找到打开网页");
+    await clickIn(blockedDialog(), "已下载，重新检查");
+    expect(shownText(blockedRow("blocked-b.jar"))).toBe("blocked-b.jar安装到 mods/尚未找到打开网页");
     expect(document.activeElement).toBe(other);
   });
 
@@ -2681,14 +2681,14 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     let attempts = 0;
     ipc.overrides.set("install_modpack", () => {
       attempts += 1;
-      if (attempts === 1) throw new IpcError("distribution_blocked", "这些文件的作者不允许启动器直接下载，需要到 CurseForge 网页手动下载：blocked-a.jar、blocked-b.jar", { files: FILES });
+      if (attempts === 1) throw new IpcError("distribution_blocked", "这些文件的作者不允许启动器直接下载，请在 CurseForge 网页手动下载：blocked-a.jar、blocked-b.jar", { files: FILES });
       return new Promise(() => {});
     });
     await mount();
     act(() => card("生存").click());
     await flush();
     await clickIn(dialog(), "安装为新实例");
-    expect(dialog().textContent).toContain("没装成：有 2 个文件需要到 CurseForge 网页手动下载");
+    expect(dialog().textContent).toContain("安装失败：有 2 个文件需要到 CurseForge 网页手动下载");
     expect(launcher.state.tasks[0].error).toEqual({ code: "distribution_blocked", message: expect.any(String), blocked_files: FILES });
     expect([...dialog().querySelectorAll("button")].some((b) => b.textContent === "重试")).toBe(false);
 
@@ -2698,7 +2698,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     expect(opened).toHaveBeenCalledWith(FILES[1].web_url, "_blank", "noopener,noreferrer");
 
     seedMockDownloads(["Blocked-A.jar", "blocked-b.JAR"]);
-    await clickIn(blockedDialog(), "我已下载，重新检查");
+    await clickIn(blockedDialog(), "已下载，重新检查");
     expect(blockedDialog().textContent).toContain("2 个文件都已找到。");
     await clickIn(blockedDialog(), "重新安装");
     const installs = callsOf(ipc, "install_modpack");
@@ -2731,7 +2731,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     await clickIn(dialog(), "安装为新实例");
     await clickIn(dialog(), "查看这些文件");
     seedMockDownloads(["blocked-a.jar", "blocked-b.jar"]);
-    await clickIn(blockedDialog(), "我已下载，重新检查");
+    await clickIn(blockedDialog(), "已下载，重新检查");
 
     const { id } = launcher.state.tasks[0];
     await act(async () => {
@@ -2740,7 +2740,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     });
     expect(launcher.state.tasks[0].status).toBe("cancelled");
     await clickIn(blockedDialog(), "重新安装");
-    expect(launcher.state.toasts.find((t) => t.title === "没能加入下载队列")?.body).toBe(`任务 ${id} 是 cancelled，只有失败的任务能重试`);
+    expect(launcher.state.toasts.find((t) => t.title === "无法加入下载队列")?.body).toBe(`任务 ${id} 是 cancelled，只有失败的任务能重试`);
   });
 
   it("清单里的文件都找到后断网：重新安装与面板的重试同一口径，只提示恢复联网后再装，不把任务重新排进队列", async () => {
@@ -2752,7 +2752,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     ipc.overrides.set("list_mod_versions", () => ({ versions: [v], truncated: false }));
     ipc.overrides.set("summarize_platform_modpack", () => new Promise(() => {}));
     ipc.overrides.set("install_modpack", () => {
-      throw new IpcError("distribution_blocked", "这些文件的作者不允许启动器直接下载，需要到 CurseForge 网页手动下载：blocked-a.jar、blocked-b.jar", { files: FILES });
+      throw new IpcError("distribution_blocked", "这些文件的作者不允许启动器直接下载，请在 CurseForge 网页手动下载：blocked-a.jar、blocked-b.jar", { files: FILES });
     });
     await mount();
     act(() => card("生存").click());
@@ -2760,7 +2760,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     await clickIn(dialog(), "安装为新实例");
     await clickIn(dialog(), "查看这些文件");
     seedMockDownloads(["blocked-a.jar", "blocked-b.jar"]);
-    await clickIn(blockedDialog(), "我已下载，重新检查");
+    await clickIn(blockedDialog(), "已下载，重新检查");
     expect(blockedDialog().textContent).toContain("2 个文件都已找到。");
 
     online = false;
@@ -2770,7 +2770,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     await clickIn(blockedDialog(), "重新安装");
     expect(launcher.state.tasks.map((t) => [t.status, t.attempt])).toEqual([["failed", 1]]);
     expect(callsOf(ipc, "install_modpack")).toHaveLength(1);
-    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["warning", "没有网络连接", "恢复联网后再安装"]);
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["warning", "无网络连接", "请在网络恢复后安装"]);
   });
 
   it("作者不允许启动器下载的 Mod：说明块里的「打开网页」用系统浏览器打开工程页，打不开时报出来；安装按钮禁用", async () => {
@@ -2784,7 +2784,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     await mount();
     act(() => card("受限 Mod").click());
     await flush();
-    expect(dialog().textContent).toContain("作者不允许在启动器里下载这个资源，只能去 CurseForge 网页下载。");
+    expect(dialog().textContent).toContain("作者不允许在启动器中下载此资源，只能从 CurseForge 网页下载。");
     expect(buttonByText("安装", dialog()).disabled).toBe(true);
 
     await clickIn(dialog(), "打开网页");
@@ -2794,7 +2794,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
       throw new IpcError("internal", "没有默认浏览器");
     });
     await clickIn(dialog(), "打开网页");
-    expect(launcher.state.toasts.find((t) => t.title === "没能打开网页")?.body).toBe("没有默认浏览器");
+    expect(launcher.state.toasts.find((t) => t.title === "无法打开网页")?.body).toBe("没有默认浏览器");
   });
 
   it("打开了「自动下载受限的 CurseForge 文件」：作者不允许的 Mod 照样能装，按勾选的实例发起安装；说明块只说明会先试着直接下载，打开网页还在", async () => {
@@ -2820,9 +2820,9 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     const panel = dialog().querySelector("aside") as HTMLElement;
     const callouts = () => [...panel.querySelectorAll<HTMLElement>('[class*="_callout_"]')].filter((el) => el.closest("[inert]") === null);
     expect(callouts().map((el) => [el.dataset.tone, el.textContent])).toEqual([
-      ["info", "作者不允许启动器直接下载这个资源。已经打开「自动下载受限的 CurseForge 文件」，安装时会先尝试直接下载，下不到再列出要手动下载的文件。打开网页"],
+      ["info", "作者不允许启动器直接下载此资源。已开启「自动下载受限的 CurseForge 文件」。安装时将先尝试直接下载，无法下载时再列出需要手动下载的文件。打开网页"],
     ]);
-    expect(liveText(dialog())).not.toContain("只能去 CurseForge 网页下载");
+    expect(liveText(dialog())).not.toContain("只能从 CurseForge 网页下载");
     expect(dialog().querySelector('[role="checkbox"][aria-label^="生存，兼容"]')?.getAttribute("aria-checked")).toBe("true");
 
     await clickIn(dialog(), "打开网页");
@@ -2861,13 +2861,13 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     const live = (selector: string) => [...panel.querySelectorAll<HTMLElement>(selector)].filter((el) => el.closest("[inert]") === null);
     const callouts = () => live('[class*="_callout_"]');
     const rows = () => live('[class*="_warnNote_"]');
-    expect(callouts().map((el) => [el.dataset.tone, el.textContent])).toEqual([["danger", "没能判断能装进哪些实例连接超时重试"]]);
-    expect(rows().map((el) => el.textContent)).toEqual(["作者不允许在启动器里下载这个资源，只能去 CurseForge 网页下载。打开网页"]);
+    expect(callouts().map((el) => [el.dataset.tone, el.textContent])).toEqual([["danger", "无法判断可安装到哪些实例连接超时重试"]]);
+    expect(rows().map((el) => el.textContent)).toEqual(["作者不允许在启动器中下载此资源，只能从 CurseForge 网页下载。打开网页"]);
 
     failing = false;
     act(() => buttonByText("重试", panel).click());
     await flush();
-    expect(callouts().map((el) => [el.dataset.tone, el.textContent])).toEqual([["warn", "作者不允许在启动器里下载这个资源，只能去 CurseForge 网页下载。打开网页"]]);
+    expect(callouts().map((el) => [el.dataset.tone, el.textContent])).toEqual([["warn", "作者不允许在启动器中下载此资源，只能从 CurseForge 网页下载。打开网页"]]);
     expect(rows()).toEqual([]);
   });
 
@@ -2892,13 +2892,13 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
       throw new IpcError("internal", "没有默认浏览器");
     });
     await clickIn(dialog(), "在网页上打开");
-    expect(launcher.state.toasts.filter((t) => t.tone === "error").map((t) => [t.title, t.body])).toEqual([["没能打开网页", "没有默认浏览器"]]);
+    expect(launcher.state.toasts.filter((t) => t.tone === "error").map((t) => [t.title, t.body])).toEqual([["无法打开网页", "没有默认浏览器"]]);
   });
 
   describe("整合包本体要手动下载时的提前说明", () => {
-    const NOTE = "作者不允许启动器直接下载这个整合包。开始安装后会列出要到 CurseForge 网页手动下载的文件。";
-    const LISTED = "作者不允许启动器直接下载这个整合包，需要到 CurseForge 网页手动下载。";
-    const SUMMARY_FAILED = "整合包清单没能提前读出来";
+    const NOTE = "作者不允许启动器直接下载此整合包。开始安装后将列出需要从 CurseForge 网页手动下载的文件。";
+    const LISTED = "作者不允许启动器直接下载此整合包。请从 CurseForge 网页手动下载。";
+    const SUMMARY_FAILED = "无法预先读取整合包清单";
     const BODY = {
       project_id: 700,
       file_id: 7001,
@@ -2938,7 +2938,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
 
     const blockedSummary = async () => {
       const { IpcError } = await import("../../ipc/errors");
-      throw new IpcError("distribution_blocked", "这些文件的作者不允许启动器直接下载，需要到 CurseForge 网页手动下载：生存 2.0.0.zip", { files: [BODY] });
+      throw new IpcError("distribution_blocked", "这些文件的作者不允许启动器直接下载，请在 CurseForge 网页手动下载：生存 2.0.0.zip", { files: [BODY] });
     };
 
     it("摘要报本体受限：只说要手动下载，不当成清单读不出来，也不给重试；安装照常能点，点了走手动下载", async () => {
@@ -2953,7 +2953,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
         throw new IpcError("distribution_blocked", "原文", { files: [BODY] });
       });
       await clickIn(dialog(), "安装为新实例");
-      expect(dialog().textContent).toContain("没装成：有 1 个文件需要到 CurseForge 网页手动下载");
+      expect(dialog().textContent).toContain("安装失败：有 1 个文件需要到 CurseForge 网页手动下载");
       expect(liveText(dialog())).not.toContain(LISTED);
       expect(buttonByText("查看这些文件", dialog())).toBeDefined();
     });
@@ -2974,7 +2974,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
 
       await clickIn(dialog(), "查看这些文件");
       expect(blockedRow("生存 2.0.0.zip").textContent).not.toContain("装到");
-      await clickIn(blockedDialog(), "我已下载，重新检查");
+      await clickIn(blockedDialog(), "已下载，重新检查");
       expect(callsOf(ipc, "summarize_platform_modpack")).toHaveLength(2);
       await clickIn(blockedDialog(), "继续导入");
 
@@ -2992,7 +2992,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
       });
 
       await clickIn(dialog(), "查看这些文件");
-      await clickIn(blockedDialog(), "我已下载，重新检查");
+      await clickIn(blockedDialog(), "已下载，重新检查");
       await clickIn(blockedDialog(), "关闭");
 
       expect(liveText(dialog())).not.toContain(LISTED);
@@ -3003,7 +3003,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
       ipc.overrides.set("claim_blocked_files", () => ({ claimed: [], missing: [7001] }));
 
       await clickIn(dialog(), "查看这些文件");
-      await clickIn(blockedDialog(), "我已下载，重新检查");
+      await clickIn(blockedDialog(), "已下载，重新检查");
 
       expect(callsOf(ipc, "summarize_platform_modpack")).toHaveLength(1);
       expect(dialog().textContent).toContain(LISTED);
@@ -3022,7 +3022,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
 
       it("工程标着不允许、摘要还没到：不按工程标记预告，面板照常", async () => {
         await openPack(false, () => new Promise(() => {}));
-        expect(liveText(dialog())).toContain("整合包总是单独建一个实例");
+        expect(liveText(dialog())).toContain("整合包始终单独创建一个实例");
         expect(liveText(dialog())).not.toContain(NOTE);
         expect(liveText(dialog())).not.toContain(LISTED);
         expect(buttonByText("安装为新实例", dialog()).disabled).toBe(false);
@@ -3104,7 +3104,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     let attempts = 0;
     ipc.overrides.set("install_modpack", () => {
       attempts += 1;
-      if (attempts === 1) throw new IpcError("distribution_blocked", "这些文件的作者不允许启动器直接下载，需要到 CurseForge 网页手动下载：生存 2.0.0.zip", { files: PACK });
+      if (attempts === 1) throw new IpcError("distribution_blocked", "这些文件的作者不允许启动器直接下载，请在 CurseForge 网页手动下载：生存 2.0.0.zip", { files: PACK });
       return new Promise(() => {});
     });
     ipc.overrides.set("claim_blocked_files", () => ({ claimed: [{ file_id: 7001, source_path: `${MOCK_DOWNLOADS_DIR}\\生存 2.0.0 (1).zip` }], missing: [] }));
@@ -3112,12 +3112,12 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     act(() => card("生存").click());
     await flush();
     await clickIn(dialog(), "安装为新实例");
-    expect(dialog().textContent).toContain("没装成：有 1 个文件需要到 CurseForge 网页手动下载");
+    expect(dialog().textContent).toContain("安装失败：有 1 个文件需要到 CurseForge 网页手动下载");
 
     await clickIn(dialog(), "查看这些文件");
     const row = blockedRow("生存 2.0.0.zip");
     expect(row.textContent).not.toContain("装到");
-    await clickIn(blockedDialog(), "我已下载，重新检查");
+    await clickIn(blockedDialog(), "已下载，重新检查");
     expect(blockedDialog().textContent).toContain("1 个文件都已找到。");
     await clickIn(blockedDialog(), "重新安装");
     expect(callsOf(ipc, "install_modpack")).toHaveLength(2);

@@ -1344,7 +1344,7 @@ impl OutputCapture {
                     reader.abort();
                     push_line(
                         &self.tail,
-                        "（处理器已退出，管道仍被占着，后面的输出没有读完）".to_owned(),
+                        "（处理器已退出，管道仍被占用，后续输出未读完）".to_owned(),
                     );
                 }
             }
@@ -1415,7 +1415,7 @@ impl PendingLine {
             tail,
             match self.cut {
                 0 => text.to_owned(),
-                cut => format!("{text}（这一行太长，略去后面 {cut} 字节）"),
+                cut => format!("{text}（此行过长，已略去后面 {cut} 字节）"),
             },
         );
         self.kept.clear();
@@ -3694,7 +3694,7 @@ mod tests {
         assert_eq!(
             err.to_string(),
             format!(
-                "处理器 {PROCESSOR_JAR} 用 Java 8 生成的 out-1-b.jar 与安装器声明的不符；文件 {}，期望 sha1 {expected}，实际 {actual}；Java 在 {}",
+                "处理器 {PROCESSOR_JAR} 使用 Java 8 生成的 out-1-b.jar 与安装器声明的不符。文件 {}，期望 sha1 {expected}，实际 {actual}。Java 位于 {}",
                 path.display(),
                 old.display()
             )
@@ -3740,7 +3740,7 @@ mod tests {
         assert_eq!(
             err.to_string(),
             format!(
-                "处理器 {PROCESSOR_JAR} 用 Java 8 生成的 out-1-a.jar 与安装器声明的不符；又换 Java 17 重跑，两次都对不上；文件 {}，期望 sha1 {expected}，实际 {actual}；先用的 Java 在 {}，重跑用的在 {}",
+                "处理器 {PROCESSOR_JAR} 使用 Java 8 生成的 out-1-a.jar 与安装器声明的不符。已换用 Java 17 重新运行，两次均不符。文件 {}，期望 sha1 {expected}，实际 {actual}。首次使用的 Java 位于 {}，重新运行使用的位于 {}",
                 path.display(),
                 old.display(),
                 new.display()
@@ -3825,7 +3825,7 @@ mod tests {
         assert_eq!(
             err.to_string(),
             format!(
-                "处理器 {PROCESSOR_JAR} 用 Java 8 生成的 out-1-b.jar 与安装器声明的不符；文件 {}，期望 sha1 {expected}，实际 {actual}；Java 在 {}",
+                "处理器 {PROCESSOR_JAR} 使用 Java 8 生成的 out-1-b.jar 与安装器声明的不符。文件 {}，期望 sha1 {expected}，实际 {actual}。Java 位于 {}",
                 path.display(),
                 old.display()
             )
@@ -3869,7 +3869,7 @@ mod tests {
         assert_eq!(
             err.to_string(),
             format!(
-                "处理器 {PROCESSOR_JAR} 用 Java 8 生成的 out-1-b.jar 与安装器声明的不符；想换一个 Java 重跑，但没能取到：{reason}；文件 {}，期望 sha1 {expected}，实际 {actual}；Java 在 {}",
+                "处理器 {PROCESSOR_JAR} 使用 Java 8 生成的 out-1-b.jar 与安装器声明的不符。无法获取用于重新运行的其他 Java：{reason}。文件 {}，期望 sha1 {expected}，实际 {actual}。Java 位于 {}",
                 path.display(),
                 old.display()
             )
@@ -4058,7 +4058,7 @@ mod tests {
     const OUTPUT_LINE_CAP: usize = 16 * 1024;
 
     fn cut_line(kept: &str, cut: usize) -> String {
-        format!("{kept}（这一行太长，略去后面 {cut} 字节）")
+        format!("{kept}（此行过长，已略去后面 {cut} 字节）")
     }
 
     /// 单行超过上限时只留开头并标明略去多少；下一行不受影响。正好到上限的不算超。
@@ -4186,7 +4186,7 @@ mod tests {
                 && waited < OUTPUT_DRAIN_GRACE + std::time::Duration::from_secs(1),
             "实际等了 {waited:?}"
         );
-        let unfinished = "（处理器已退出，管道仍被占着，后面的输出没有读完）";
+        let unfinished = "（处理器已退出，管道仍被占用，后续输出未读完）";
         assert_eq!(output.lines, vec!["already read", unfinished, unfinished]);
     }
 
@@ -4212,7 +4212,7 @@ mod tests {
             output.lines,
             vec![
                 "from the second pipe",
-                "（处理器已退出，管道仍被占着，后面的输出没有读完）"
+                "（处理器已退出，管道仍被占用，后续输出未读完）"
             ]
         );
     }
@@ -4238,7 +4238,7 @@ mod tests {
             dropped: 3,
         };
         assert_eq!(shown.to_string(), "处理器输出（略去前 3 行）：\na\nb");
-        assert_eq!(ProcessorOutput::default().to_string(), "处理器没有任何输出");
+        assert_eq!(ProcessorOutput::default().to_string(), "处理器无任何输出");
     }
 
     fn collected() -> std::sync::Arc<std::sync::Mutex<OutputTail>> {
@@ -4341,7 +4341,7 @@ mod tests {
             other => panic!("应为 ProcessorOutputLocked，实际 {other:?}"),
         }
         assert!(!petalfall_base::retry::RetryableError::is_retryable(&err));
-        assert!(err.to_string().contains("正被别的程序占用"), "{err}");
+        assert!(err.to_string().contains("正被其他程序占用"), "{err}");
         assert_eq!(
             std::fs::read(library(&f, OUT_A)).unwrap(),
             b"older-slim-jar"
@@ -4448,7 +4448,7 @@ mod tests {
         assert!(!petalfall_base::retry::RetryableError::is_retryable(&err));
         let shown = err.to_string();
         assert!(shown.contains(&universal.display().to_string()), "{shown}");
-        assert!(shown.contains("正被别的程序占用"), "{shown}");
+        assert!(shown.contains("正被其他程序占用"), "{shown}");
         assert_eq!(std::fs::read(&universal).unwrap(), b"older-universal");
         assert!(!f.layout.version_dir(id).exists());
     }

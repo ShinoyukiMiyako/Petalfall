@@ -22,7 +22,7 @@ import styles from "./Toast.module.css";
 export type ToastTone = "info" | "success" | "warning" | "error";
 
 export const TOAST_CLOSE_LABEL = "关闭通知";
-export const TOAST_ACTION_BLOCKED_REASON = "先完成或关闭当前弹窗";
+export const TOAST_ACTION_BLOCKED_REASON = "请先完成或关闭当前弹窗";
 
 const TONE_ICON: Readonly<Record<ToastTone, IconName>> = { info: "info", success: "check-circle", warning: "alert", error: "x-circle" };
 

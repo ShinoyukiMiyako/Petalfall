@@ -521,7 +521,7 @@ describe("新建实例：完整走一遍", () => {
     expect(text).toContain("1.20.1 · 正式版");
     expect(text).toContain("Fabric 0.16.10");
     expect(text).toContain("草方块");
-    expect(text).toContain("需要 Java 17，会自动下载");
+    expect(text).toContain("需要 Java 17，将自动下载");
     expect(text).toContain("预计下载约 655 MB · 不含加载器");
     expect(text).toContain("D:/Games/.minecraft/versions/周末生存");
     expect(text).toContain(CREATE_COPY.confirm.autoPin);
@@ -530,7 +530,7 @@ describe("新建实例：完整走一遍", () => {
     await flush();
     // 没有默认设置时不沿用；Fabric API 默认勾着，装好实例后再装
     expect(callsOf(ipc, "install_version")).toEqual([{ taskId: expect.any(String), gameDir: "D:/Games/.minecraft", id: "1.20.1", loader: "fabric", loaderVersion: "0.16.10", targetName: "周末生存", useTemplate: false }]);
-    expect(launcher.state.toasts.map((t) => `${t.tone}:${t.title}:${t.body}`)).toContain(`info:开始安装「周末生存」:${CREATE_COPY.startedBody}`);
+    expect(launcher.state.toasts.map((t) => `${t.tone}:${t.title}:${t.body}`)).toContain(`info:已开始安装「周末生存」:${CREATE_COPY.startedBody}`);
     expect(callsOf(ipc, "update_config")).toEqual([{ selectedVersion: "周末生存" }]);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(nav.route).toEqual({ page: "instance", id: "周末生存", tab: "overview" });
@@ -588,7 +588,7 @@ describe("新建实例：完整走一遍", () => {
   it("确认步的 Java：同主版本只有不完整的，按要下载写", async () => {
     ipc.overrides.set("detect_java", () => [java21("Eclipse Adoptium", 9, ["lib/modules"])]);
     const text = await confirmJavaText();
-    expect(text).toContain("需要 Java 21，会自动下载");
+    expect(text).toContain("需要 Java 21，将自动下载");
     expect(text).not.toContain("已安装");
   });
 
@@ -752,7 +752,7 @@ describe("新建实例：版本与加载器的联动", () => {
     click(radio("1.5.2"));
     await next();
     expect(radios().map((r) => r.getAttribute("aria-checked"))).toEqual(["true"]);
-    expect(dialog().textContent).toContain("1.5.2 没有 Fabric、Quilt、Forge、NeoForge 可用，换个游戏版本就能看到。");
+    expect(dialog().textContent).toContain("1.5.2 暂无 Fabric、Quilt、Forge、NeoForge 可用。如需使用，请更换游戏版本。");
     expect(subtitle()).toBe("第 3 步，共 5 步 · 加载器");
     expect(stepButton("加载器版本").textContent).toContain(CREATE_COPY.skippedValue);
   });
@@ -792,13 +792,13 @@ describe("新建实例：版本与加载器的联动", () => {
       ],
     }));
     await mount();
-    await fillName("拉不到");
+    await fillName("无法获取");
     click(radio("1.5.2"));
     await next();
     expect(dialog().querySelectorAll('[class*="_callout_"]')).toHaveLength(1);
-    expect(dialog().textContent).toContain("1.5.2 没有 Fabric、Quilt 可用，换个游戏版本就能看到。");
+    expect(dialog().textContent).toContain("1.5.2 暂无 Fabric、Quilt 可用。如需使用，请更换游戏版本。");
     const rows = [...dialog().querySelectorAll('[class*="_warnNote_"]')].map((el) => el.textContent);
-    expect(rows).toEqual([`暂时拉不到 Forge 的版本信息：${offline}`, `暂时拉不到 NeoForge 的版本信息：${offline}`]);
+    expect(rows).toEqual([`暂时无法获取 Forge 的版本信息：${offline}`, `暂时无法获取 NeoForge 的版本信息：${offline}`]);
   });
 
   it("带预设版本打开：选中预设版本并按它的类型打开快照显示", async () => {
@@ -821,7 +821,7 @@ describe("新建实例：版本与加载器的联动", () => {
     expect(radios().map((r) => r.textContent?.split("正式版")[0])).toEqual(["1.20.1"]);
     expect(dialog().textContent).toContain("共 1 个版本");
     setInput(search(), "1.19.5");
-    expect(dialog().textContent).toContain("没有叫「1.19.5」的版本");
+    expect(dialog().textContent).toContain("未找到名为「1.19.5」的版本");
   });
 
   it("「随机一块」从其余 15 块里取，不会抽到当前这块", async () => {
@@ -876,9 +876,9 @@ describe("新建实例：确认步的 Java 与全局固定的默认 Java", () =>
 
   it("固定的 Java 低于要求：这一行显示 warn，写明会用 Java 8、需要 Java 21，并指向实例设置", async () => {
     await confirmWith(JRE8, null);
-    expect(javaRow().textContent).toBe("会用固定的 Java 8，这个版本需要 Java 21");
+    expect(javaRow().textContent).toBe("将使用固定的 Java 8，此版本需要 Java 21");
     expect(isWarn()).toBe(true);
-    expect(dialog().textContent).toContain("设置里固定的 Java 8 低于要求，这个实例启动时会失败。创建后可以在实例设置里给它单独指定 Java 21。");
+    expect(dialog().textContent).toContain("设置中固定的 Java 8 低于要求，此实例启动时将失败。创建后，请在实例设置中为此实例单独指定 Java 21。");
     expect(dialog().textContent).not.toContain("Java 21 · 已安装");
     // 只是提醒，不挡创建
     expect(button(CREATE_COPY.create).disabled).toBe(false);
@@ -886,23 +886,23 @@ describe("新建实例：确认步的 Java 与全局固定的默认 Java", () =>
 
   it("固定的 Java 高于要求：同样 warn，说明旧版 Forge 与部分 Mod 会报错", async () => {
     await confirmWith(JDK21, "1.5.2", true);
-    expect(javaRow().textContent).toBe("会用固定的 Java 21，这个版本需要 Java 8");
+    expect(javaRow().textContent).toBe("将使用固定的 Java 21，此版本需要 Java 8");
     expect(isWarn()).toBe(true);
-    expect(dialog().textContent).toContain("设置里固定的 Java 21 比要求的新，旧版 Forge 与部分 Mod 会直接报错。创建后可以在实例设置里给它单独指定 Java 8。");
+    expect(dialog().textContent).toContain("设置中固定的 Java 21 高于要求，旧版 Forge 与部分 Mod 将直接报错。创建后，请在实例设置中为此实例单独指定 Java 8。");
   });
 
   it("要求的主版本本机没有：先下载再到实例设置里指定", async () => {
     await confirmWith(JRE8, "1.20.1");
-    expect(javaRow().textContent).toBe("会用固定的 Java 8，这个版本需要 Java 17");
-    expect(dialog().textContent).toContain("先在设置里下载 Java 17，创建后到实例设置里给它单独指定。");
-    expect(dialog().textContent).not.toContain("会自动下载");
+    expect(javaRow().textContent).toBe("将使用固定的 Java 8，此版本需要 Java 17");
+    expect(dialog().textContent).toContain("请先在设置中下载 Java 17，创建后在实例设置中为此实例单独指定。");
+    expect(dialog().textContent).not.toContain("将自动下载");
   });
 
   it("固定的路径已不在扫描结果里：不写已安装，说明启动会失败", async () => {
     await confirmWith("E:\\portable\\jdk-21\\bin\\java.exe", null);
-    expect(javaRow().textContent).toBe("会用固定的默认 Java，但它已经找不到了");
+    expect(javaRow().textContent).toBe("将使用固定的默认 Java，但未找到该 Java");
     expect(isWarn()).toBe(true);
-    expect(dialog().textContent).toContain("设置里固定的默认 Java 已经找不到了，这个实例启动时会失败。创建后可以在实例设置里给它单独指定 Java 21。");
+    expect(dialog().textContent).toContain("未找到设置中固定的默认 Java，此实例启动时将失败。创建后，请在实例设置中为此实例单独指定 Java 21。");
   });
 
   it("Java 不符、快照与开局选项并存：只有一条说明块，自上而下是键值表、说明块、快照注记、开局选项、创建后打开", async () => {
@@ -919,12 +919,12 @@ describe("新建实例：确认步的 Java 与全局固定的默认 Java", () =>
     expect(button(CREATE_COPY.create).disabled).toBe(false);
 
     const callouts = [...dialog().querySelectorAll('[class*="_callout_"]')];
-    expect(callouts.map((el) => el.textContent)).toEqual(["设置里固定的 Java 8 低于要求，这个实例启动时会失败。创建后可以在实例设置里给它单独指定 Java 21。"]);
+    expect(callouts.map((el) => el.textContent)).toEqual(["设置中固定的 Java 8 低于要求，此实例启动时将失败。创建后，请在实例设置中为此实例单独指定 Java 21。"]);
     expect([...dialog().querySelectorAll('[class*="_warnNote_"]')].map((el) => el.textContent)).toEqual([CREATE_COPY.confirm.snapshotWarning]);
 
     const body = dialog().textContent;
     if (body === null) throw new Error("确认步没有内容");
-    const order = ["存放位置", "设置里固定的 Java 8", CREATE_COPY.confirm.snapshotWarning, CREATE_COPY.confirm.starter.template, "一并装上 Fabric API", CREATE_COPY.confirm.openAfter].map((part) => body.indexOf(part));
+    const order = ["存放位置", "设置中固定的 Java 8",CREATE_COPY.confirm.snapshotWarning, CREATE_COPY.confirm.starter.template, "同时安装 Fabric API", CREATE_COPY.confirm.openAfter].map((part) => body.indexOf(part));
     expect(order).not.toContain(-1);
     expect(order).toEqual([...order].sort((x, y) => x - y));
   });
@@ -933,7 +933,7 @@ describe("新建实例：确认步的 Java 与全局固定的默认 Java", () =>
     await confirmWith(JDK21, null);
     expect(javaRow().textContent).toBe("Java 21 · 已安装（Eclipse Adoptium）");
     expect(isWarn()).toBe(false);
-    expect(dialog().textContent).not.toContain("实例设置里给它单独指定");
+    expect(dialog().textContent).not.toContain("实例设置中为此实例单独指定");
   });
 
   const runtime = (path: string, major: number, missing: string[]): JavaInstallationDto => ({
@@ -948,8 +948,8 @@ describe("新建实例：确认步的 Java 与全局固定的默认 Java", () =>
   it("要求的主版本只有不完整的：不算本机有，出路写先下载再指定", async () => {
     ipc.overrides.set("detect_java", () => [runtime(JRE8, 8, []), runtime(JDK21, 21, ["lib/modules"])]);
     await confirmWith(JRE8, null);
-    expect(javaRow().textContent).toBe("会用固定的 Java 8，这个版本需要 Java 21");
-    expect(dialog().textContent).toContain("先在设置里下载 Java 21，创建后到实例设置里给它单独指定。");
+    expect(javaRow().textContent).toBe("将使用固定的 Java 8，此版本需要 Java 21");
+    expect(dialog().textContent).toContain("请先在设置中下载 Java 21，创建后在实例设置中为此实例单独指定。");
   });
 
   it("固定的 Java 本身不完整但主版本一致：后端照用固定路径，写已安装、不提醒", async () => {
@@ -991,12 +991,12 @@ describe("新建实例：确认步的开局选项", () => {
 
   it("Fabric 默认勾选 Fabric API、不勾性能组合；组合标签只数能装的 4 个；勾上后提交的 starterMods 依次是 5 项", async () => {
     await toConfirm("周末生存", "Fabric");
-    expect(checkboxLabels()).toEqual([s.template, "一并装上 Fabric API", "装上性能优化组合（Sodium、Lithium 等 4 个）", CREATE_COPY.confirm.openAfter]);
-    const api = checkbox("一并装上 Fabric API");
-    const performance = checkbox("装上性能优化组合（Sodium、Lithium 等 4 个）");
+    expect(checkboxLabels()).toEqual([s.template, "同时安装 Fabric API", "安装性能优化组合（Sodium、Lithium 等 4 个）", CREATE_COPY.confirm.openAfter]);
+    const api = checkbox("同时安装 Fabric API");
+    const performance = checkbox("安装性能优化组合（Sodium、Lithium 等 4 个）");
     expect([isChecked(api), isBlocked(api)]).toEqual([true, false]);
     expect([isChecked(performance), isBlocked(performance)]).toEqual([false, false]);
-    expect(dialog().textContent).toContain("大多数 Fabric Mod 都要它");
+    expect(dialog().textContent).toContain("大多数 Fabric Mod 都需要它");
     expect(dialog().textContent).toContain("Sodium、Lithium、FerriteCore、ModernFix");
     expect(dialog().textContent).toContain(s.footnote);
 
@@ -1021,8 +1021,8 @@ describe("新建实例：确认步的开局选项", () => {
 
   it("取消勾选 Fabric API 后只提交性能组合；原版实例没有 API 与性能组合两项，也不查开局 Mod", async () => {
     await toConfirm("轻量", "Fabric");
-    click(checkbox("一并装上 Fabric API"));
-    click(checkbox("装上性能优化组合（Sodium、Lithium 等 4 个）"));
+    click(checkbox("同时安装 Fabric API"));
+    click(checkbox("安装性能优化组合（Sodium、Lithium 等 4 个）"));
     const spy = vi.spyOn(launcher.actions, "createInstance");
     click(button(CREATE_COPY.create));
     await flush();
@@ -1041,16 +1041,16 @@ describe("新建实例：确认步的开局选项", () => {
 
   it("Quilt 显示 QFAPI：1.21.1 没有适配的版本时不勾并说明原因；性能组合只剩 Lithium 一项，缺的写在警示行里", async () => {
     await toConfirm("拼布", "Quilt");
-    const api = checkbox("一并装上 QFAPI");
+    const api = checkbox("同时安装 QFAPI");
     expect([isChecked(api), isBlocked(api)]).toEqual([false, true]);
-    expect(dialog().textContent).toContain("大多数 Quilt Mod 都要它");
-    const performance = checkbox("装上性能优化组合（Lithium）");
+    expect(dialog().textContent).toContain("大多数 Quilt Mod 都需要它");
+    const performance = checkbox("安装性能优化组合（Lithium）");
     expect([isChecked(performance), isBlocked(performance)]).toEqual([false, false]);
-    expect(dialog().textContent).toContain("Sodium、FerriteCore 还没有适配 1.21.1，不会装上");
+    expect(dialog().textContent).toContain("Sodium、FerriteCore 尚未适配 1.21.1，将不会安装");
     // 禁用原因在键盘聚焦时立即给出，经 aria-describedby 关联到复选框上
     focusByKeyboard(api);
     const tip = document.getElementById(api.getAttribute("aria-describedby") ?? "");
-    expect(tip?.textContent).toBe("QFAPI 还没有适配 1.21.1 的版本");
+    expect(tip?.textContent).toBe("QFAPI 暂无适配 1.21.1 的版本");
     click(api);
     expect(isChecked(api)).toBe(false);
   });
@@ -1059,7 +1059,7 @@ describe("新建实例：确认步的开局选项", () => {
     await toConfirm("无模板", "Fabric");
     const none = checkbox(s.template);
     expect([isChecked(none), isBlocked(none)]).toEqual([false, true]);
-    expect(dialog().textContent).toContain("还没有默认设置。可以在任一实例的设置里把它保存为默认。");
+    expect(dialog().textContent).toContain("暂无默认设置。可在任一实例的设置中保存为默认设置。");
     click(none);
     expect(isChecked(none)).toBe(false);
     view?.unmount();
@@ -1090,7 +1090,7 @@ describe("新建实例：确认步的开局选项", () => {
     await toConfirm("关了沿用", "Fabric");
     const off = checkbox(s.template);
     expect([isChecked(off), isBlocked(off)]).toEqual([false, true]);
-    expect(dialog().textContent).toContain("新建实例时沿用默认设置已关闭，可以在设置的「游戏」分区打开。");
+    expect(dialog().textContent).toContain("新建实例时沿用默认设置已关闭。可在设置的「游戏」分区开启。");
     expect(dialog().textContent).not.toContain("取自「樱花生存」");
     click(button(CREATE_COPY.create));
     await flush();
@@ -1102,7 +1102,7 @@ describe("新建实例：确认步的开局选项", () => {
     await toConfirm("原版", null);
     const shared = checkbox(s.template);
     expect([isChecked(shared), isBlocked(shared)]).toEqual([false, true]);
-    expect(dialog().textContent).toContain("这个实例与其他未隔离的实例共用 .minecraft 里的设置，用不上默认设置。");
+    expect(dialog().textContent).toContain("此实例与其他未隔离的实例共用 .minecraft 中的设置，无法使用默认设置。");
     click(button(CREATE_COPY.back));
     await flush();
     click(button(CREATE_COPY.back));
@@ -1113,7 +1113,7 @@ describe("新建实例：确认步的开局选项", () => {
     await next();
     await next();
     expect(isChecked(checkbox(s.template))).toBe(true);
-    expect(dialog().textContent).toContain("取自数据目录里的默认设置");
+    expect(dialog().textContent).toContain("取自数据目录中的默认设置");
   });
 
   it("开局 Mod 查不到：两项禁用并给出后端原文，说明行有「重试」，重查成功后恢复；创建不受影响", async () => {
@@ -1123,20 +1123,20 @@ describe("新建实例：确认步的开局选项", () => {
       return { loader: "fabric", mc_version: "1.21.1", available: [], missing: [{ group: "api", project_id: "P7dR8mSH", name: "Fabric API", reason: "no_version" }] };
     });
     await toConfirm("断网", "Fabric");
-    const api = checkbox("一并装上 Fabric API");
-    const performance = checkbox("装上性能优化组合");
+    const api = checkbox("同时安装 Fabric API");
+    const performance = checkbox("安装性能优化组合");
     expect([isBlocked(api), isChecked(api), isBlocked(performance), isChecked(performance)]).toEqual([true, false, true, false]);
-    expect(dialog().textContent).toContain("查不到能装的版本：Modrinth 请求失败: HTTP 503");
+    expect(dialog().textContent).toContain("无法查询可安装的版本：Modrinth 请求失败: HTTP 503");
     expect(button(CREATE_COPY.create).disabled).toBe(false);
 
     fail = false;
     click(button(CREATE_COPY.retry, dialog()));
     await flush();
     expect(callsOf(ipc, "starter_mods")).toHaveLength(2);
-    expect(dialog().textContent).not.toContain("查不到能装的版本");
+    expect(dialog().textContent).not.toContain("无法查询可安装的版本");
     // 这个版本一项都装不了：两项仍禁用，原因换成缺版本
-    expect(isBlocked(checkbox("一并装上 Fabric API"))).toBe(true);
-    expect(isBlocked(checkbox("装上性能优化组合"))).toBe(true);
+    expect(isBlocked(checkbox("同时安装 Fabric API"))).toBe(true);
+    expect(isBlocked(checkbox("安装性能优化组合"))).toBe(true);
   });
 });
 
@@ -1617,7 +1617,7 @@ describe("新建实例：占位与换态", () => {
       return el;
     };
     expect(note().getAttribute("aria-hidden")).toBeNull();
-    const api = [...dialog().querySelectorAll<HTMLButtonElement>('[role="checkbox"]')].find((b) => b.textContent === "一并装上 Fabric API");
+    const api = [...dialog().querySelectorAll<HTMLButtonElement>('[role="checkbox"]')].find((b) => b.textContent === "同时安装 Fabric API");
     if (api === undefined) throw new Error("确认步没有 Fabric API 一项");
     click(api);
     expect(note().getAttribute("aria-hidden")).toBe("true");

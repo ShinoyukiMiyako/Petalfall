@@ -36,7 +36,7 @@ describe("崩溃诊断文案", () => {
       "JVM 参数有误",
       "缺少语言支持",
       "版本不符",
-      "前置版本不对",
+      "前置版本不匹配",
       "缺少前置",
       "OptiFine 不兼容",
       "Mixin 注入失败",
@@ -48,10 +48,10 @@ describe("崩溃诊断文案", () => {
       "本机连接失败",
       "进程异常退出",
     ]);
-    expect(CRASH_CATEGORY.out_of_memory.title).toBe("游戏内存不够用了");
+    expect(CRASH_CATEGORY.out_of_memory.title).toBe("游戏内存不足");
     expect(CRASH_CATEGORY.graphics_driver.title).toBe("显卡驱动或 OpenGL 不可用");
-    expect(CRASH_CATEGORY.missing_language_provider.title).toBe("Mod 需要的语言支持库没装");
-    expect(CRASH_CATEGORY.game_version_mismatch.title).toBe("Mod 要求别的游戏或加载器版本");
+    expect(CRASH_CATEGORY.missing_language_provider.title).toBe("Mod 需要的语言支持库未安装");
+    expect(CRASH_CATEGORY.game_version_mismatch.title).toBe("Mod 要求其他游戏或加载器版本");
     expect(CRASH_CATEGORY.optifine_incompatible.title).toBe("OptiFine 与当前加载器不兼容");
     expect(CRASH_CATEGORY.intel_graphics_driver.title).toBe("Intel 集成显卡驱动出错");
     expect(CRASH_CATEGORY.native_crash.title).toBe("游戏进程异常退出");
@@ -59,22 +59,22 @@ describe("崩溃诊断文案", () => {
 
   it("本机连接失败：指向启动方式，不再让玩家去查 TEMP 存不存在", () => {
     expect(CRASH_CATEGORY.loopback_unavailable.explain(BLANK)).toBe(
-      `用到网络的 Mod 起不来。从 AI 工具、打包版终端这类打包应用里拉起${APP_NAME}时，写进临时目录的文件会被系统重定向，Java 连不上自己。从开始菜单直接打开${APP_NAME}再试，或把环境变量 TEMP 改到 AppData 之外；安全软件拦截时也会这样。`,
+      `使用网络的 Mod 无法启动。从 AI 工具、打包版终端等打包应用中启动${APP_NAME}时，写入临时目录的文件将被系统重定向，Java 无法连接自身。请从开始菜单直接打开${APP_NAME}后重试，或将环境变量 TEMP 更改到 AppData 之外。安全软件拦截时也会出现此问题。`,
     );
   });
 
   it("JVM 自己接住原生异常时按错误头里的异常码解释，不拿退出码 1 说事", () => {
     const generic: ExitCodeNoteDto = { code: 1, hex: "0x00000001", kind: "generic_failure", summary: "报错退出" };
     const fromHeader = CRASH_CATEGORY.native_crash.explain({ ...BLANK, detail: "0xC0000005", exitCode: 1, exitNote: generic });
-    expect(fromHeader).toContain("JVM 记下了异常 0xC0000005（访问冲突）");
+    expect(fromHeader).toContain("JVM 记录了异常 0xC0000005（访问冲突）");
     expect(fromHeader).not.toContain("退出码");
-    expect(CRASH_CATEGORY.native_crash.explain({ ...BLANK, detail: "0xC000001D", exitCode: 1, exitNote: generic })).toContain("JVM 记下了异常 0xC000001D，");
+    expect(CRASH_CATEGORY.native_crash.explain({ ...BLANK, detail: "0xC000001D", exitCode: 1, exitNote: generic })).toContain("JVM 记录了异常 0xC000001D，");
     // 退出码本身就是这个异常码：沿用退出码的写法
     expect(CRASH_CATEGORY.native_crash.explain({ ...BLANK, detail: "0xC0000005", exitCode: ACCESS_VIOLATION.code, exitNote: ACCESS_VIOLATION })).toMatch(/^退出码 0xC0000005（访问冲突）/);
   });
 
   it("JVM 参数被拒：点名那个参数，指向实例设置", () => {
-    expect(CRASH_CATEGORY.jvm_args_invalid.explain({ ...BLANK, detail: "NotARealFlag" })).toBe("日志指向 JVM 参数 NotARealFlag，Java 不认它，没能起来。可以到实例设置里改掉或删掉再试。");
+    expect(CRASH_CATEGORY.jvm_args_invalid.explain({ ...BLANK, detail: "NotARealFlag" })).toBe("日志指向 JVM 参数 NotARealFlag。Java 无法识别该参数，未能启动。请在实例设置中更正或删除该参数后重试。");
     expect(CRASH_CATEGORY.jvm_args_invalid.explain(BLANK)).toContain("实例设置");
   });
 
@@ -85,14 +85,14 @@ describe("崩溃诊断文案", () => {
 
   it("解释缺少必要插值时抛错，给了就写进句子", () => {
     expect(() => CRASH_CATEGORY.out_of_memory.explain(BLANK)).toThrow("需要 最大内存");
-    expect(CRASH_CATEGORY.java_version_mismatch.explain({ ...BLANK, currentJava: 17, requiredJava: 21 })).toBe("这次用的是 Java 17，日志里有内容需要 Java 21。");
+    expect(CRASH_CATEGORY.java_version_mismatch.explain({ ...BLANK, currentJava: 17, requiredJava: 21 })).toBe("本次使用的是 Java 17，日志中有内容需要 Java 21。");
   });
 
   it("缺少语言支持：Forge 自带的 javafml / lowcodefml 说的是 Forge 版本不对，其余是缺一个 Mod", () => {
     const explain = CRASH_CATEGORY.missing_language_provider.explain;
-    expect(explain({ ...BLANK, detail: "javafml" })).toBe("日志指向有 Mod 是给另一个版本的 Forge 做的，它要的是 javafml。");
-    expect(explain({ ...BLANK, detail: "lowcodefml" })).toBe("日志指向有 Mod 是给另一个版本的 Forge 做的，它要的是 lowcodefml。");
-    expect(explain({ ...BLANK, detail: "kotlinforforge" })).toBe("日志指向缺少语言支持库 kotlinforforge，它本身也是一个 Mod。");
+    expect(explain({ ...BLANK, detail: "javafml" })).toBe("日志指向有 Mod 是为另一个版本的 Forge 制作的，该 Mod 需要 javafml。");
+    expect(explain({ ...BLANK, detail: "lowcodefml" })).toBe("日志指向有 Mod 是为另一个版本的 Forge 制作的，该 Mod 需要 lowcodefml。");
+    expect(explain({ ...BLANK, detail: "kotlinforforge" })).toBe("日志指向缺少语言支持库 kotlinforforge。该库本身也是一个 Mod。");
     expect(explain(BLANK)).toBe("日志指向有 Mod 缺少语言支持库。");
     // 只认完全相等（不分大小写）：名字里带 fml 的第三方语言支持不算自带
     expect(isForgeBuiltinProvider("JavaFML")).toBe(true);
@@ -102,23 +102,23 @@ describe("崩溃诊断文案", () => {
 
   it("版本不符、OptiFine、Intel 显卡驱动：有 detail 插进句子，没有时用通用句", () => {
     expect(CRASH_CATEGORY.game_version_mismatch.explain({ ...BLANK, detail: "sodium" })).toBe("日志指向 sodium 需要另一个版本的 Minecraft 或加载器。");
-    expect(CRASH_CATEGORY.game_version_mismatch.explain(BLANK)).toBe("日志里有 Mod 不支持当前的游戏版本或加载器版本。");
-    expect(CRASH_CATEGORY.dependency_version_mismatch.title).toBe("前置 Mod 的版本不对");
-    expect(CRASH_CATEGORY.dependency_version_mismatch.explain({ ...BLANK, detail: "fabric-api" })).toBe("日志指向 fabric-api 已经装了，只是版本不对。");
-    expect(CRASH_CATEGORY.dependency_version_mismatch.explain(BLANK)).toBe("日志里有前置 Mod 已经装了，只是版本不对。");
+    expect(CRASH_CATEGORY.game_version_mismatch.explain(BLANK)).toBe("日志中有 Mod 不支持当前的游戏版本或加载器版本。");
+    expect(CRASH_CATEGORY.dependency_version_mismatch.title).toBe("前置 Mod 版本不匹配");
+    expect(CRASH_CATEGORY.dependency_version_mismatch.explain({ ...BLANK, detail: "fabric-api" })).toBe("日志指向 fabric-api 已安装，但版本不匹配。");
+    expect(CRASH_CATEGORY.dependency_version_mismatch.explain(BLANK)).toBe("日志中有前置 Mod 已安装，但版本不匹配。");
     expect(CRASH_CATEGORY.optifine_incompatible.explain({ ...BLANK, detail: "OptiFine_1.20.1_HD_U_I6" })).toBe(
-      "日志指向 OptiFine 与这个实例的加载器版本对不上。OptiFine 只支持特定版本的 Forge，在 Fabric 与 Quilt 上还要另装转接 Mod。",
+      "日志指向 OptiFine 与此实例的加载器版本不匹配。OptiFine 只支持特定版本的 Forge，在 Fabric 与 Quilt 上还需额外安装转接 Mod。",
     );
     expect(CRASH_CATEGORY.intel_graphics_driver.explain({ ...BLANK, detail: "ig9icd64.dll" })).toBe(
-      "日志指向 Intel 集成显卡的驱动文件 ig9icd64.dll。可以先更新驱动，再试试让游戏改用独立显卡。",
+      "日志指向 Intel 集成显卡的驱动文件 ig9icd64.dll。请先更新驱动，再尝试让游戏改用独立显卡。",
     );
-    expect(CRASH_CATEGORY.intel_graphics_driver.explain(BLANK)).toBe("日志指向 Intel 集成显卡的驱动。可以先更新驱动，再试试让游戏改用独立显卡。");
+    expect(CRASH_CATEGORY.intel_graphics_driver.explain(BLANK)).toBe("日志指向 Intel 集成显卡的驱动。请先更新驱动，再尝试让游戏改用独立显卡。");
   });
 
   it("进程异常退出：按退出码说明写出十六进制与短语；缺说明或与退出码对不上时抛错", () => {
     const explain = CRASH_CATEGORY.native_crash.explain;
     expect(explain({ ...BLANK, detail: "0xC0000005", exitCode: -1073741819, exitNote: ACCESS_VIOLATION })).toBe(
-      "退出码 0xC0000005（访问冲突），日志里没有匹配到已知原因。常见于显卡驱动、Java 本体或带本地库的 Mod，可以先更新显卡驱动，再换一个 Java 版本试试。",
+      "退出码 0xC0000005（访问冲突），日志中未匹配到已知原因。此问题常见于显卡驱动、Java 本体或带本地库的 Mod。可先更新显卡驱动，再更换 Java 版本重试。",
     );
     expect(explain({ ...BLANK, exitCode: -1073740791, exitNote: STACK_OVERRUN })).toContain("退出码 0xC0000409（进程紧急中止）");
     expect(() => explain({ ...BLANK, exitCode: -1073741819 })).toThrow("需要 退出码说明");
@@ -135,7 +135,7 @@ describe("崩溃诊断文案", () => {
   });
 
   it("头条与会话副行", () => {
-    expect(CRASH_COPY.headline([])).toBe("没有匹配到已知原因");
+    expect(CRASH_COPY.headline([])).toBe("未匹配到已知原因");
     expect(CRASH_COPY.headline(["out_of_memory"])).toBe("找到 1 条线索，日志指向内存不足");
     expect(CRASH_COPY.headline(["optifine_incompatible", "native_crash"])).toBe("找到 2 条线索，日志指向 OptiFine 不兼容与进程异常退出");
     expect(SESSION_COPY.crashClue(crashCategoryLabel("java_version_mismatch"))).toBe("日志指向 Java 版本不匹配");
@@ -143,7 +143,7 @@ describe("崩溃诊断文案", () => {
 
   it("手动触发的崩溃写彩蛋，不说日志指向，其余类别照旧", () => {
     expect(crashClueLine("manual_debug_crash")).toBe("你认真的吗...?");
-    expect(CRASH_COPY.manualNote).toBe("这是按住 F3+C 十秒手动触发的崩溃，游戏本身没有问题。");
+    expect(CRASH_COPY.manualNote).toBe("此崩溃由按住 F3+C 十秒手动触发，游戏本身没有问题。");
     expect(CRASH_CATEGORY.manual_debug_crash.explain(BLANK)).toBe(CRASH_COPY.manualNote);
     expect(crashClueLine("out_of_memory")).toBe("日志指向内存不足");
   });
@@ -152,21 +152,21 @@ describe("崩溃诊断文案", () => {
     const label = crashCategoryLabel("native_crash");
     expect(CRASH_COPY.headline(["native_crash"])).toBe("找到 1 条线索，退出码指向进程异常退出");
     expect(SESSION_COPY.crashClue(label)).toBe("退出码指向进程异常退出");
-    expect(OVERVIEW_COPY.crashBody(label)).toBe("退出码指向进程异常退出，诊断里有可以一键尝试的办法。");
+    expect(OVERVIEW_COPY.crashBody(label)).toBe("退出码指向进程异常退出，诊断中有可一键尝试的处理办法。");
     expect(CRASH_PAGE_COPY.clueTail([label])).toBe("，退出码指向进程异常退出");
   });
 
   it("线索里有命中日志的类别时仍写「日志指向」，混排空格照旧", () => {
     const labels = [crashCategoryLabel("mixin_failure"), crashCategoryLabel("native_crash")];
     expect(CRASH_PAGE_COPY.clueTail(labels)).toBe("，日志指向 Mixin 注入失败与进程异常退出");
-    expect(OVERVIEW_COPY.crashBody(crashCategoryLabel("mixin_failure"))).toBe("日志指向 Mixin 注入失败，诊断里有可以一键尝试的办法。");
+    expect(OVERVIEW_COPY.crashBody(crashCategoryLabel("mixin_failure"))).toBe("日志指向 Mixin 注入失败，诊断中有可一键尝试的处理办法。");
     expect(() => CRASH_PAGE_COPY.clueTail([])).toThrow("类别列表为空");
   });
 });
 
 describe("显卡驱动的处理办法", () => {
   it("游戏由 java.exe 拉起，步骤与复制按钮都写 java.exe，不写 javaw.exe", () => {
-    expect(CRASH_PAGE_COPY.driverStep2).toContain("把 java.exe 设为「高性能」");
+    expect(CRASH_PAGE_COPY.driverStep2).toContain("将 java.exe 设为「高性能」");
     expect(CRASH_PAGE_COPY.copyJava).toBe("复制 java.exe 路径");
   });
 });
@@ -182,9 +182,9 @@ describe("退出码说明", () => {
   });
 
   it("三种退出码各有短语与悬停说明", () => {
-    expect(EXIT_CODE_COPY.access_violation.explain).toBe("游戏进程读写了不允许访问的内存，多出现在显卡驱动、Java 本体或带本地库的 Mod 里。");
-    expect(EXIT_CODE_COPY.stack_buffer_overrun.explain).toBe("进程自己触发了紧急中止，Java 遇到致命错误后常以这个码退出，JVM 错误日志里通常有更多线索。");
-    expect(EXIT_CODE_COPY.generic_failure.explain).toBe("退出码 1 只说明进程报错退出，具体原因要看日志。");
+    expect(EXIT_CODE_COPY.access_violation.explain).toBe("游戏进程读写了不允许访问的内存，多见于显卡驱动、Java 本体或带本地库的 Mod。");
+    expect(EXIT_CODE_COPY.stack_buffer_overrun.explain).toBe("进程自行触发了紧急中止，Java 遇到致命错误后常以此退出码退出。JVM 错误日志中通常有更多线索。");
+    expect(EXIT_CODE_COPY.generic_failure.explain).toBe("退出码 1 只表示进程报错退出，具体原因请查看日志。");
     expect(CRASH_SOURCE_LABEL).toEqual({ session_log: "会话日志", crash_report: "崩溃报告", hs_err: "JVM 错误日志", exit_code: "退出码" });
   });
 });
@@ -193,19 +193,19 @@ describe("启动提醒", () => {
   it("每种提醒都有标题、正文与动作，动作只分四类去处", () => {
     expect([...LAUNCH_WARNING_CODES].sort()).toEqual(Object.keys(LAUNCH_WARNING).sort());
     expect(LAUNCH_WARNING.onedrive_folder).toEqual({
-      title: "游戏目录在 OneDrive 里",
-      body: "OneDrive 同步时会占用或替换正在读写的文件，存档与 Mod 可能读不全。可以换一个不在 OneDrive 里的游戏目录。",
+      title: "游戏目录位于 OneDrive 中",
+      body: "OneDrive 同步时会占用或替换正在读写的文件，存档与 Mod 可能无法完整读取。请更换为不在 OneDrive 中的游戏目录。",
       action: { kind: "change_game_dir", label: "更换游戏目录" },
     });
     expect(LAUNCH_WARNING.long_player_name.action).toEqual({ kind: "manage_accounts", label: "管理账户" });
     expect(LAUNCH_WARNING.player_name_chars).toEqual({
       title: "角色名含空格或非 ASCII 字符",
-      body: "Minecraft 1.20.2 与 1.20.3 进不了存档与服务器。可以换一个只用英文字母、数字与下划线的角色名：离线账户新建一个，皮肤站的到皮肤站改。",
+      body: "Minecraft 1.20.2 与 1.20.3 无法进入存档与服务器。请更换为只含英文字母、数字与下划线的角色名：离线账户需新建账户，外置登录账户需到皮肤站更改。",
       action: { kind: "manage_accounts", label: "管理账户" },
     });
-    expect(LAUNCH_WARNING.jvm_min_over_max.body).toBe("JVM 参数里 -Xms 比 -Xmx 大，Java 会拒绝启动。");
+    expect(LAUNCH_WARNING.jvm_min_over_max.body).toBe("JVM 参数中 -Xms 大于 -Xmx，Java 将拒绝启动。");
     // 单位与后端的判定一致：HotSpot 认 k、m、g、t 四种。
-    expect(LAUNCH_WARNING.jvm_memory_unit.body).toBe("-Xmx、-Xms 的数字后面只能跟 k、m、g、t，例如 -Xmx4g。");
+    expect(LAUNCH_WARNING.jvm_memory_unit.body).toBe("-Xmx、-Xms 的数字后只能接 k、m、g、t，例如 -Xmx4g。");
     const byAction = (kind: string) => LAUNCH_WARNING_CODES.filter((c) => LAUNCH_WARNING[c].action.kind === kind);
     expect(byAction("change_game_dir")).toEqual(["game_path", "onedrive_folder", "icloud_folder"]);
     expect(byAction("rename_instance")).toEqual(["instance_name"]);
@@ -214,8 +214,8 @@ describe("启动提醒", () => {
     expect(LAUNCH_WARNING.jvm_max_too_low.action.label).toBe("打开实例设置");
     // 封顶与空闲不足共用一条：两种去处都要说到，32 位 Java 的出路也在
     expect(LAUNCH_WARNING.auto_memory_short).toEqual({
-      title: "自动分配的内存可能不够",
-      body: "这个实例估计要的内存超过了本机能给的上限，或启动时空闲内存少于分配的量，内存吃紧时可能卡顿或崩溃。可以关掉些程序、减少 Mod；用的是 32 位 Java 时换成 64 位。",
+      title: "自动分配的内存可能不足",
+      body: "此实例预计所需的内存超过本机可分配的上限，或启动时空闲内存少于分配量。内存紧张时可能出现卡顿或崩溃。请关闭部分程序或减少 Mod。如使用 32 位 Java，请更换为 64 位。",
       action: { kind: "instance_settings", label: "打开实例设置" },
     });
   });
@@ -223,18 +223,18 @@ describe("启动提醒", () => {
   it("路径提醒分开说：游戏目录指向换目录，实例名指向重命名，都不点名加载器", () => {
     expect(LAUNCH_WARNING.game_path).toEqual({
       title: "游戏目录含中文或特殊字符",
-      body: "这个版本在这样的路径下可能读不出文件，可以换到纯英文路径再试。",
+      body: "此版本在这类路径下可能无法读取文件。请更换为纯英文路径后重试。",
       action: { kind: "change_game_dir", label: "更换游戏目录" },
     });
     expect(LAUNCH_WARNING.instance_name).toEqual({
       title: "实例名含中文或特殊字符",
-      body: "实例目录用的就是这个名字，这个版本在这样的路径下可能读不出文件，可以改成纯英文名字再试。",
+      body: "实例目录与实例同名。此版本在这类路径下可能无法读取文件。请更改为纯英文名称后重试。",
       action: { kind: "rename_instance", label: "重命名实例" },
     });
   });
 
   it("未知的提醒直接抛错，不回落成空白", () => {
-    expect(launchWarningCopy("icloud_folder").title).toBe("游戏目录在 iCloud 里");
+    expect(launchWarningCopy("icloud_folder").title).toBe("游戏目录位于 iCloud 中");
     expect(() => launchWarningCopy("dropbox_folder")).toThrow("未知的启动提醒：dropbox_folder");
   });
 });

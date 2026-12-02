@@ -38,7 +38,7 @@ describe("须知的文首约定", () => {
     ["文首有空行", "\n# 标题\n\n版本：1\n\n正文\n"],
   ])("%s时报错，不猜一个版本号：算这份文件读不出来，整句带上文件的称呼，原因单独一份不带称呼", (_name, text) => {
     const what = Math.random() < 0.5 ? "使用须知" : "隐私说明";
-    const reason = "文首应是一行「# 标题」，接着一行「版本：N」（N 是从 1 起的整数）";
+    const reason = "文首应为一行「# 标题」，下一行为「版本：N」（N 为从 1 起的整数）";
     let thrown: unknown = null;
     try {
       parseLegalNotice(text, what);
@@ -46,7 +46,7 @@ describe("须知的文首约定", () => {
       thrown = error;
     }
     if (!(thrown instanceof BundledFileError)) throw new Error(`文首不合约定时抛的不是 BundledFileError：${String(thrown)}`);
-    expect(thrown.message).toBe(`${what}读不出来：${reason}`);
+    expect(thrown.message).toBe(`无法读取${what}：${reason}`);
     expect(thrown.reason).toBe(reason);
   });
 });

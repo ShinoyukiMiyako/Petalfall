@@ -137,10 +137,10 @@ describe("统计与签名", () => {
     expect(LIBRARY_COPY.subtitle(3, 2, totalPlaytime(list))).toBe("共 3 个实例 · 2 个固定在侧栏 · 累计 2 小时");
   });
 
-  it("有实例的游玩记录读不出时加不出总数，页头明说读不到，不写 0 也不只加读得出的部分", () => {
+  it("有实例的游玩记录读不出时加不出总数，页头明说无法读取，不写 0 也不只加读得出的部分", () => {
     const list = [inst("a", { playtimeMin: 90 }), inst("b", { playtimeMin: null })];
     expect(totalPlaytime(list)).toBeNull();
-    expect(LIBRARY_COPY.subtitle(2, 1, totalPlaytime(list))).toBe("共 2 个实例 · 1 个固定在侧栏 · 累计时长读不到");
+    expect(LIBRARY_COPY.subtitle(2, 1, totalPlaytime(list))).toBe("共 2 个实例 · 1 个固定在侧栏 · 无法读取累计时长");
     expect(totalPlaytime([])).toBe(0);
   });
 
@@ -148,8 +148,8 @@ describe("统计与签名", () => {
     const marker = (kind: "install" | "repair" | "modpack") => ({ kind, outcome: "failed" as const, startedAt: null, spec: null, error: null });
     const list = [
       inst("pack", { status: "broken", brokenReason: "整合包没有导入完", incomplete: marker("modpack") }),
-      inst("install", { status: "broken", brokenReason: "安装没有完成", incomplete: marker("install") }),
-      inst("repair", { status: "broken", brokenReason: "补全没有完成", incomplete: marker("repair") }),
+      inst("install", { status: "broken", brokenReason: "安装失败", incomplete: marker("install") }),
+      inst("repair", { status: "broken", brokenReason: "补全失败", incomplete: marker("repair") }),
       // 正在重新补全的不算损坏
       inst("busy", { status: "installing", incomplete: marker("modpack") }),
     ];
@@ -158,7 +158,7 @@ describe("统计与签名", () => {
   });
 
   it("修复横幅把补全修不好的另列一拨，带上后端给的原因；修得好的、整合包没导入完的、没坏的都不进这一拨", () => {
-    const reason = "缺少版本 JSON，也没有记下当初装的是什么";
+    const reason = "缺少版本 JSON，且未记录原先安装的内容";
     const marker = { kind: "modpack" as const, outcome: "failed" as const, startedAt: null, spec: null, error: null };
     const list = [
       inst("旧电脑拷来的", { status: "broken", brokenReason: "缺少版本 JSON", unrepairableReason: reason, mcVersion: null }),
@@ -172,9 +172,9 @@ describe("统计与签名", () => {
   });
 
   it("修不好的一拨各带出路：读不出来的重新扫描（有安装记录也一样），带改名目标的改名，其余删除", () => {
-    const unreadable = "版本 JSON 读不出来：文件 IO 失败: D:\\v\\网盘\\网盘.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)";
-    const lost = "缺少版本 JSON，也没有记下当初装的是什么";
-    const hinted = `${lost}；目录里有一份叫 1.20.1-NeoForge.json 的版本文件，把实例改名成 1.20.1-NeoForge 就能认出来`;
+    const unreadable = "无法读取版本 JSON：文件 IO 失败: D:\\v\\网盘\\网盘.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)";
+    const lost = "缺少版本 JSON，且未记录原先安装的内容";
+    const hinted = `${lost}。目录中有名为 1.20.1-NeoForge.json 的版本文件，将实例重命名为 1.20.1-NeoForge 后即可识别`;
     const install = { kind: "install" as const, outcome: "pending" as const, startedAt: null, spec: null, error: null };
     const list = [
       inst("网盘同步的", { status: "broken", brokenReason: unreadable, unrepairableReason: unreadable, unrepairableKind: "unreadable", incomplete: install, mcVersion: null }),
@@ -190,7 +190,7 @@ describe("统计与签名", () => {
 
   it("修不好的一拨带上有没有未完成标记：读不出来的扫描后要不要再修复一次看它，安装与补全的标记都算", () => {
     const unreadable = (id: string, incomplete: InstanceSummary["incomplete"]) => {
-      const reason = `版本 JSON 读不出来：文件 IO 失败: D:\\v\\${id}\\${id}.json：拒绝访问。 (os error 5)`;
+      const reason = `无法读取版本 JSON：文件 IO 失败: D:\\v\\${id}\\${id}.json：拒绝访问。 (os error 5)`;
       return inst(id, { status: "broken", brokenReason: reason, unrepairableReason: reason, unrepairableKind: "unreadable", incomplete, mcVersion: null });
     };
     const marker = (kind: "install" | "repair", outcome: "pending" | "failed") => ({ kind, outcome, startedAt: null, spec: null, error: null });
@@ -203,7 +203,7 @@ describe("统计与签名", () => {
   });
 
   it("修复横幅的标题：有修得好的只数修得好的，此刻被锁着、修复按钮这一轮跳过的也算", () => {
-    const lost = "缺少版本 JSON，也没有记下当初装的是什么";
+    const lost = "缺少版本 JSON，且未记录原先安装的内容";
     // 第一个正在备份存档：「全部修复」这一轮不排它，标题照样数它
     const fixable = Array.from({ length: 1 + Math.floor(Math.random() * 4) }, (_, i) =>
       inst(`修得好${i}`, { status: "broken", brokenReason: "缺少客户端 jar", activity: i === 0 ? "backing_up" : null }),
@@ -212,20 +212,20 @@ describe("统计与签名", () => {
     expect(repairBannerTitle(brokenInstances(list))).toBe(`${fixable.length} 个实例需要修复`);
   });
 
-  it("修复横幅的标题：一个都修不好时，全是读不出来的说暂时无法启动，没有读不出来的说补全修不好，两样掺着说无法启动", () => {
+  it("修复横幅的标题：一个都修不好时，全是读不出来的说暂时无法启动，没有读不出来的说无法通过补全修复，两样掺着说无法启动", () => {
     const unreadable = (id: string) => {
-      const reason = `版本 JSON 读不出来：文件 IO 失败: D:\\v\\${id}\\${id}.json：拒绝访问。 (os error 5)`;
+      const reason = `无法读取版本 JSON：文件 IO 失败: D:\\v\\${id}\\${id}.json：拒绝访问。 (os error 5)`;
       return inst(id, { status: "broken", brokenReason: reason, unrepairableReason: reason, unrepairableKind: "unreadable", mcVersion: null });
     };
-    const lost = inst("旧档", { status: "broken", brokenReason: "缺少版本 JSON", unrepairableReason: "缺少版本 JSON，也没有记下当初装的是什么", unrepairableKind: "no_record", mcVersion: null });
-    const hinted = "缺少版本 JSON，也没有记下当初装的是什么；目录里有一份叫 1.20.1.json 的版本文件，把实例改名成 1.20.1 就能认出来";
+    const lost = inst("旧档", { status: "broken", brokenReason: "缺少版本 JSON", unrepairableReason: "缺少版本 JSON，且未记录原先安装的内容", unrepairableKind: "no_record", mcVersion: null });
+    const hinted = "缺少版本 JSON，且未记录原先安装的内容。目录中有名为 1.20.1.json 的版本文件，将实例重命名为 1.20.1 后即可识别";
     const renamable = inst("拷来的", { status: "broken", brokenReason: "缺少版本 JSON", unrepairableReason: hinted, unrepairableKind: "no_record", renameTo: "1.20.1", mcVersion: null });
     expect(repairBannerTitle(brokenInstances([unreadable("甲")]))).toBe("1 个实例暂时无法启动");
     expect(repairBannerTitle(brokenInstances([unreadable("甲"), inst("好的"), unreadable("乙")]))).toBe("2 个实例暂时无法启动");
     expect(repairBannerTitle(brokenInstances([unreadable("甲"), lost]))).toBe("2 个实例无法启动");
     expect(repairBannerTitle(brokenInstances([lost, unreadable("甲"), renamable, unreadable("乙")]))).toBe("4 个实例无法启动");
-    expect(repairBannerTitle(brokenInstances([lost, renamable]))).toBe("2 个实例补全修不好");
-    expect(repairBannerTitle(brokenInstances([lost]))).toBe("1 个实例补全修不好");
+    expect(repairBannerTitle(brokenInstances([lost, renamable]))).toBe("2 个实例无法通过补全修复");
+    expect(repairBannerTitle(brokenInstances([lost]))).toBe("1 个实例无法通过补全修复");
     expect(() => repairBannerTitle(brokenInstances([inst("好的")]))).toThrow("修复横幅没有要列的实例");
   });
 
@@ -303,9 +303,9 @@ describe("switchSuggestion", () => {
 
   it("访问不到的目录切不过去，版本数读不到与 0 个版本都不算有东西", () => {
     expect(switchSuggestion([current, dir("移动硬盘", 30, { available: false })])).toBeNull();
-    expect(switchSuggestion([current, dir("读不到", null)])).toBeNull();
+    expect(switchSuggestion([current, dir("无法读取", null)])).toBeNull();
     expect(switchSuggestion([current, dir("空的", 0)])).toBeNull();
-    expect(switchSuggestion([current, dir("移动硬盘", 30, { available: false }), dir("读不到", null), dir("官方", 1)])?.dir.name).toBe("官方");
+    expect(switchSuggestion([current, dir("移动硬盘", 30, { available: false }), dir("无法读取", null), dir("官方", 1)])?.dir.name).toBe("官方");
   });
 
   it("没有目录记录时没有可推荐的", () => {
@@ -314,14 +314,14 @@ describe("switchSuggestion", () => {
 });
 
 describe("directoryOptions", () => {
-  const list = [dir("默认目录", 7, { is_current: true }), dir("PCL2", 12), dir("读不到", null), dir("移动硬盘", null, { available: false })];
+  const list = [dir("默认目录", 7, { is_current: true }), dir("PCL2", 12), dir("无法读取", null), dir("移动硬盘", null, { available: false })];
 
   it("标签只写目录名，版本数放第二行，读不到时明说，不写 0", () => {
     expect(directoryOptions(list, false, null).map((o) => [o.label, o.hint, o.disabled])).toEqual([
       ["默认目录", "7 个版本", undefined],
       ["PCL2", "12 个版本", undefined],
-      ["读不到", "版本数读不到", undefined],
-      ["移动硬盘", "位置访问不到，无法切过去", true],
+      ["无法读取", "无法读取版本数", undefined],
+      ["移动硬盘", "位置不可访问，无法切换", true],
     ]);
   });
 
@@ -338,72 +338,72 @@ describe("directoryOptions", () => {
   it("有游戏或任务在进行时别的目录都切不了，原因优先于访问不到；当前目录不受影响", () => {
     expect(directoryOptions(list, true, 7).map((o) => [o.hint, o.disabled])).toEqual([
       ["7 个版本", undefined],
-      ["有游戏或下载在进行，结束后再切换", true],
-      ["有游戏或下载在进行，结束后再切换", true],
-      ["有游戏或下载在进行，结束后再切换", true],
+      ["有游戏或下载正在进行，结束后才能切换", true],
+      ["有游戏或下载正在进行，结束后才能切换", true],
+      ["有游戏或下载正在进行，结束后才能切换", true],
     ]);
   });
 
   it("当前目录访问不到也不禁用：它不是切过去的目标", () => {
     const [option] = directoryOptions([dir("默认目录", null, { is_current: true, available: false })], false, null);
-    expect([option.hint, option.disabled]).toEqual(["版本数读不到", undefined]);
+    expect([option.hint, option.disabled]).toEqual(["无法读取版本数", undefined]);
   });
 
   it("当前目录的版本数读不到时不跟实例列表走：盘拔掉时实例列表读到的是空，不等于 0 个版本", () => {
     const [option] = directoryOptions([dir("移动硬盘", null, { is_current: true, available: false }), dir("PCL2", 12)], false, 0);
-    expect(option.hint).toBe("版本数读不到");
+    expect(option.hint).toBe("无法读取版本数");
   });
 });
 
 describe("文案", () => {
   it("目录空状态的主按钮：中西文之间留空格，中文名不留", () => {
-    expect(GAME_DIR_SWITCH_COPY.emptyAction("PCL2")).toBe("切到 PCL2");
-    expect(GAME_DIR_SWITCH_COPY.emptyAction("官方启动器")).toBe("切到官方启动器");
-    expect(GAME_DIR_SWITCH_COPY.emptyBody("PCL2", 12)).toBe("「PCL2」里有 12 个版本，切过去就能玩，文件不会被移动。");
+    expect(GAME_DIR_SWITCH_COPY.emptyAction("PCL2")).toBe("切换到 PCL2");
+    expect(GAME_DIR_SWITCH_COPY.emptyAction("官方启动器")).toBe("切换到官方启动器");
+    expect(GAME_DIR_SWITCH_COPY.emptyBody("PCL2", 12)).toBe("「PCL2」中有 12 个版本。切换时不会移动文件。");
   });
 
   it("筛选无结果的正文：带加载器时中西文之间留空格，原版不留", () => {
-    expect(LIBRARY_COPY.noMatchQuery("abc", "fabric")).toBe("没有名字里带「abc」的 Fabric 实例。");
-    expect(LIBRARY_COPY.noMatchQuery("abc", null)).toBe("没有名字里带「abc」的实例。");
-    expect(LIBRARY_COPY.noMatchLoader("quilt")).toBe("还没有 Quilt 实例。");
-    expect(LIBRARY_COPY.noMatchLoader("vanilla")).toBe("还没有原版实例。");
+    expect(LIBRARY_COPY.noMatchQuery("abc", "fabric")).toBe("未找到名称包含「abc」的 Fabric 实例。");
+    expect(LIBRARY_COPY.noMatchQuery("abc", null)).toBe("未找到名称包含「abc」的实例。");
+    expect(LIBRARY_COPY.noMatchLoader("quilt")).toBe("暂无 Quilt 实例。");
+    expect(LIBRARY_COPY.noMatchLoader("vanilla")).toBe("暂无原版实例。");
   });
 
   it("修复横幅逐个列出实例名", () => {
-    expect(LIBRARY_COPY.repairBody(["GT: New Horizons", "RLCraft"], [])).toBe("「GT: New Horizons」「RLCraft」缺少游戏文件，补全后就能启动。");
+    expect(LIBRARY_COPY.repairBody(["GT: New Horizons", "RLCraft"], [])).toBe("「GT: New Horizons」「RLCraft」缺少游戏文件，补全后即可启动。");
   });
 
-  it("修复横幅：修不好的另起一句、各带自己的原因，不说补全后就能启动；只有修不好的时只出这一句", () => {
-    const reason = "缺少版本 JSON，也没有记下当初装的是什么";
-    expect(LIBRARY_COPY.repairBody(["坏掉的"], [{ name: "旧电脑拷来的", reason, exit: "delete" }])).toBe("「坏掉的」缺少游戏文件，补全后就能启动。「旧电脑拷来的」补全修不好：缺少版本 JSON，也没有记下当初装的是什么。");
+  it("修复横幅：修不好的另起一句、各带自己的原因，不说补全后即可启动；只有修不好的时只出这一句", () => {
+    const reason = "缺少版本 JSON，且未记录原先安装的内容";
+    expect(LIBRARY_COPY.repairBody(["坏掉的"], [{ name: "旧电脑拷来的", reason, exit: "delete" }])).toBe("「坏掉的」缺少游戏文件，补全后即可启动。「旧电脑拷来的」无法通过补全修复：缺少版本 JSON，且未记录原先安装的内容。");
     const both = [
       { name: "甲", reason, exit: "delete" as const },
-      { name: "乙", reason: "版本 JSON 损坏，也没有记下当初装的是什么", exit: "delete" as const },
+      { name: "乙", reason: "版本 JSON 损坏，且未记录原先安装的内容", exit: "delete" as const },
     ];
-    expect(LIBRARY_COPY.repairBody([], both)).toBe("「甲」补全修不好：缺少版本 JSON，也没有记下当初装的是什么。「乙」补全修不好：版本 JSON 损坏，也没有记下当初装的是什么。");
+    expect(LIBRARY_COPY.repairBody([], both)).toBe("「甲」无法通过补全修复：缺少版本 JSON，且未记录原先安装的内容。「乙」无法通过补全修复：版本 JSON 损坏，且未记录原先安装的内容。");
   });
 
   it("修复横幅：原因相同的修不好的实例并成一句，按各原因第一次出现的先后排，不逐个重复", () => {
-    const lost = "缺少版本 JSON，也没有记下当初装的是什么";
-    const broken = "版本 JSON 损坏，也没有记下当初装的是什么";
+    const lost = "缺少版本 JSON，且未记录原先安装的内容";
+    const broken = "版本 JSON 损坏，且未记录原先安装的内容";
     const list = [
       { name: "甲", reason: lost, exit: "delete" as const },
       { name: "乙", reason: broken, exit: "delete" as const },
       { name: "丙", reason: lost, exit: "delete" as const },
     ];
-    expect(LIBRARY_COPY.repairBody([], list)).toBe(`「甲」「丙」补全修不好：${lost}。「乙」补全修不好：${broken}。`);
-    expect(LIBRARY_COPY.repairBody(["坏掉的"], list.slice(0, 1).concat(list.slice(2)))).toBe(`「坏掉的」缺少游戏文件，补全后就能启动。「甲」「丙」补全修不好：${lost}。`);
+    expect(LIBRARY_COPY.repairBody([], list)).toBe(`「甲」「丙」无法通过补全修复：${lost}。「乙」无法通过补全修复：${broken}。`);
+    expect(LIBRARY_COPY.repairBody(["坏掉的"], list.slice(0, 1).concat(list.slice(2)))).toBe(`「坏掉的」缺少游戏文件，补全后即可启动。「甲」「丙」无法通过补全修复：${lost}。`);
     // 随机多少个同一原因的实例：原因只出现一次，名字按列表顺序一个不少
     const names = Array.from({ length: 2 + Math.floor(Math.random() * 6) }, (_, i) => `旧档${i}`);
     const merged = LIBRARY_COPY.repairBody([], names.map((name) => ({ name, reason: lost, exit: "delete" as const })));
-    expect(merged).toBe(`${names.map((n) => `「${n}」`).join("")}补全修不好：${lost}。`);
+    expect(merged).toBe(`${names.map((n) => `「${n}」`).join("")}无法通过补全修复：${lost}。`);
     expect(merged.split(lost)).toHaveLength(2);
   });
 
-  it("修复横幅：同一句带改名提示的原因不合并，按后端真实的全角分号格式各自成句；只能删除的照旧合并，先后不乱", () => {
-    const lost = "缺少版本 JSON，也没有记下当初装的是什么";
+  it("修复横幅：同一句带改名提示的原因不合并，按后端真实的句号格式各自成句；只能删除的照旧合并，先后不乱", () => {
+    const lost = "缺少版本 JSON，且未记录原先安装的内容";
     // 两份拷来的副本目录里都只有 1.20.1.json：后端给两者同一句原因，但实例名唯一，最多一个改得成
-    const hinted = `${lost}；目录里有一份叫 1.20.1.json 的版本文件，把实例改名成 1.20.1 就能认出来`;
+    const hinted = `${lost}。目录中有名为 1.20.1.json 的版本文件，将实例重命名为 1.20.1 后即可识别`;
     const body = LIBRARY_COPY.repairBody(
       [],
       [
@@ -413,16 +413,16 @@ describe("文案", () => {
         { name: "旧档乙", reason: lost, exit: "delete" },
       ],
     );
-    expect(body).toBe(`「生存」补全修不好：${hinted}。「旧档甲」「旧档乙」补全修不好：${lost}。「创造」补全修不好：${hinted}。`);
-    expect(body.split("把实例改名成 1.20.1 就能认出来")).toHaveLength(3);
+    expect(body).toBe(`「生存」无法通过补全修复：${hinted}。「旧档甲」「旧档乙」无法通过补全修复：${lost}。「创造」无法通过补全修复：${hinted}。`);
+    expect(body.split("将实例重命名为 1.20.1 后即可识别")).toHaveLength(3);
   });
 
   it("修复横幅：读不出来的说暂时无法启动，原因句末补上句号后接怎么恢复；同一句原因也不合并", () => {
-    const reason = "版本 JSON 读不出来：文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)";
+    const reason = "无法读取版本 JSON：文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)";
     expect(LIBRARY_COPY.repairBody([], [{ name: "网盘同步的", reason, exit: "rescan", pending: false }])).toBe(
-      `「网盘同步的」暂时无法启动：${reason}。关掉占用它的程序或修好读取权限后，重新扫描就能恢复。`,
+      `「网盘同步的」暂时无法启动：${reason}。请关闭占用该文件的程序或修复读取权限，重新扫描后即可恢复。`,
     );
-    const same = "版本 JSON 读不出来：拒绝访问。";
+    const same = "无法读取版本 JSON：拒绝访问。";
     expect(
       LIBRARY_COPY.repairBody(
         ["坏掉的"],
@@ -431,12 +431,12 @@ describe("文案", () => {
           { name: "乙", reason: same, exit: "rescan", pending: false },
         ],
       ),
-    ).toBe(`「坏掉的」缺少游戏文件，补全后就能启动。「甲」暂时无法启动：${same}「乙」暂时无法启动：${same}${REPAIR_EXIT_COPY.unreadableHint}`);
+    ).toBe(`「坏掉的」缺少游戏文件，补全后即可启动。「甲」暂时无法启动：${same}「乙」暂时无法启动：${same}${REPAIR_EXIT_COPY.unreadableHint}`);
   });
 
   it("修复横幅：几个读不出来的各自说原因、排在一起，怎么恢复只在末尾说一次；中间夹着的只能删除的排到它们后面", () => {
-    const lost = "缺少版本 JSON，也没有记下当初装的是什么";
-    const locked = (id: string) => `版本 JSON 读不出来：文件 IO 失败: D:\\v\\${id}\\${id}.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)`;
+    const lost = "缺少版本 JSON，且未记录原先安装的内容";
+    const locked = (id: string) => `无法读取版本 JSON：文件 IO 失败: D:\\v\\${id}\\${id}.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)`;
     const names = Array.from({ length: 2 + Math.floor(Math.random() * 4) }, (_, i) => `网盘${i}`);
     // 每个读不出来的后面都夹一个只能删除的：读不出来的仍按第一次出现的位置排成一段
     const lines = names.flatMap((name, i) => [
@@ -445,14 +445,14 @@ describe("文案", () => {
     ]);
     const body = LIBRARY_COPY.repairBody([], lines);
     const unreadable = names.map((name) => `「${name}」暂时无法启动：${locked(name)}。`).join("");
-    expect(body).toBe(`${unreadable}${REPAIR_EXIT_COPY.unreadableHint}${names.map((_, i) => `「旧档${i}」`).join("")}补全修不好：${lost}。`);
+    expect(body).toBe(`${unreadable}${REPAIR_EXIT_COPY.unreadableHint}${names.map((_, i) => `「旧档${i}」`).join("")}无法通过补全修复：${lost}。`);
     expect(body.split(REPAIR_EXIT_COPY.unreadableHint)).toHaveLength(2);
   });
 
   it("修复横幅：读不出来的还带着未完成标记时提示说扫描后还要再修复一次；与不带标记的各成一段、各说一次，按第一次出现的先后排", () => {
-    const reason = (id: string) => `版本 JSON 读不出来：文件 IO 失败: D:\\v\\${id}\\${id}.json：拒绝访问。 (os error 5)`;
+    const reason = (id: string) => `无法读取版本 JSON：文件 IO 失败: D:\\v\\${id}\\${id}.json：拒绝访问。 (os error 5)`;
     expect(LIBRARY_COPY.repairBody([], [{ name: "装到一半的", reason: reason("装到一半的"), exit: "rescan", pending: true }])).toBe(
-      `「装到一半的」暂时无法启动：${reason("装到一半的")}。关掉占用它的程序或修好读取权限后重新扫描，扫描后还要再修复一次。`,
+      `「装到一半的」暂时无法启动：${reason("装到一半的")}。请关闭占用该文件的程序或修复读取权限，然后重新扫描。扫描后需要再修复一次。`,
     );
     const body = LIBRARY_COPY.repairBody(
       [],
@@ -464,25 +464,25 @@ describe("文案", () => {
       ],
     );
     expect(body).toBe(
-      `「甲」暂时无法启动：${reason("甲")}。「丙」暂时无法启动：${reason("丙")}。关掉占用它的程序或修好读取权限后，重新扫描就能恢复。` +
-        `「乙」暂时无法启动：${reason("乙")}。「丁」暂时无法启动：${reason("丁")}。关掉占用它的程序或修好读取权限后重新扫描，扫描后还要再修复一次。`,
+      `「甲」暂时无法启动：${reason("甲")}。「丙」暂时无法启动：${reason("丙")}。请关闭占用该文件的程序或修复读取权限，重新扫描后即可恢复。` +
+        `「乙」暂时无法启动：${reason("乙")}。「丁」暂时无法启动：${reason("丁")}。请关闭占用该文件的程序或修复读取权限，然后重新扫描。扫描后需要再修复一次。`,
     );
     expect(body.split(REPAIR_EXIT_COPY.unreadableHint)).toHaveLength(2);
     expect(body.split(REPAIR_EXIT_COPY.unreadablePendingHint)).toHaveLength(2);
   });
 
-  it("修复横幅的标题：一个都修不好时说补全修不好，全是读不出来的说暂时无法启动，两样掺着说无法启动，不说需要修复；有修得好的照旧", () => {
-    expect(LIBRARY_COPY.unrepairableTitle(1)).toBe("1 个实例补全修不好");
-    expect(LIBRARY_COPY.unrepairableTitle(3)).toBe("3 个实例补全修不好");
+  it("修复横幅的标题：一个都修不好时说无法通过补全修复，全是读不出来的说暂时无法启动，两样掺着说无法启动，不说需要修复；有修得好的照旧", () => {
+    expect(LIBRARY_COPY.unrepairableTitle(1)).toBe("1 个实例无法通过补全修复");
+    expect(LIBRARY_COPY.unrepairableTitle(3)).toBe("3 个实例无法通过补全修复");
     expect(LIBRARY_COPY.unreadableTitle(2)).toBe("2 个实例暂时无法启动");
     expect(LIBRARY_COPY.mixedTitle(2)).toBe("2 个实例无法启动");
     expect(LIBRARY_COPY.repairTitle(2)).toBe("2 个实例需要修复");
   });
 
   it("修复横幅：原因已带句末标点或后跟一句提示时照原文接上，不再补句号", () => {
-    const withHint = "缺少版本 JSON，也没有记下当初装的是什么。目录里还有一份别的版本文件，可能是改名时留下的。";
-    expect(LIBRARY_COPY.repairBody([], [{ name: "甲", reason: withHint, exit: "delete" }])).toBe(`「甲」补全修不好：${withHint}`);
-    expect(LIBRARY_COPY.repairBody([], [{ name: "乙", reason: "Version JSON is missing.", exit: "delete" }])).toBe("「乙」补全修不好：Version JSON is missing.");
+    const withHint = "缺少版本 JSON，且未记录原先安装的内容。目录里还有一份别的版本文件，可能是改名时留下的。";
+    expect(LIBRARY_COPY.repairBody([], [{ name: "甲", reason: withHint, exit: "delete" }])).toBe(`「甲」无法通过补全修复：${withHint}`);
+    expect(LIBRARY_COPY.repairBody([], [{ name: "乙", reason: "Version JSON is missing.", exit: "delete" }])).toBe("「乙」无法通过补全修复：Version JSON is missing.");
   });
 
   it("修复横幅两拨都空时是调用错了：横幅不该出现", () => {

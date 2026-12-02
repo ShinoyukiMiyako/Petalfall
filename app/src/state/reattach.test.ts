@@ -60,7 +60,7 @@ describe("开机找回运行中的游戏", () => {
       quickPlay: null,
       reattached: true,
     });
-    expect(toasts(s)).toEqual([["info", "已接回还在运行的「生存」", undefined]]);
+    expect(toasts(s)).toEqual([["info", "已重新连接仍在运行的「生存」", undefined]]);
   });
 
   it("接回的一局能结束：走 stop_game 而不是取消，退出事件把会话结算为已结束", async () => {
@@ -83,8 +83,8 @@ describe("开机找回运行中的游戏", () => {
     expect(s.getState().session).toMatchObject({ phase: "crashed", crash: { status: "unavailable" } });
     expect(callsOf(ipc, "last_crash")).toEqual([{ versionId: "生存" }]);
     expect(toasts(s).map(([tone, title]) => [tone, title])).toEqual([
-      ["info", "已接回还在运行的「生存」"],
-      ["error", "「生存」崩溃了"],
+      ["info", "已重新连接仍在运行的「生存」"],
+      ["error", "「生存」已崩溃"],
     ]);
   });
 
@@ -173,7 +173,7 @@ describe("读不出的游戏记录", () => {
     const broken = { path: "D:/Games/data/running-game.json", moved_to: "D:/Games/data/running-game.broken-1720000000.json", message: "expected value at line 1 column 1" };
     const s = await boot({ game: null, broken_record: broken });
     expect(toasts(s)).toEqual([
-      ["warning", "上次关闭前那局游戏的记录读不出来", "记录已移到 D:/Games/data/running-game.broken-1720000000.json，这一局的游玩时长与崩溃诊断不会补记"],
+      ["warning", "无法读取上次关闭时运行中的游戏记录", "记录已移至 D:/Games/data/running-game.broken-1720000000.json。该次游戏的游玩时长与崩溃诊断将不会补记"],
     ]);
     const action = s.getState().toasts[0].action;
     if (action === undefined || !("run" in action)) throw new Error("通知没有可执行的操作");
@@ -183,15 +183,15 @@ describe("读不出的游戏记录", () => {
     expect(warn).toHaveBeenCalledWith("expected value at line 1 column 1", broken);
   });
 
-  it("改名也失败了：正文说没能移走、还在原处，复制的只有原文与原路径；同时接回的游戏照常建会话", async () => {
+  it("改名也失败了：正文说未能移走、仍在原处，复制的只有原文与原路径；同时接回的游戏照常建会话", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const writeText = vi.fn(() => Promise.resolve());
     vi.stubGlobal("navigator", { clipboard: { writeText } });
     const broken = { path: "D:/Games/data/running-game.json", moved_to: null, message: "拒绝访问。 (os error 5)" };
     const s = await boot({ game: runningGameInfo({ version_id: "创造" }), broken_record: broken });
     expect(toasts(s)).toEqual([
-      ["warning", "上次关闭前那局游戏的记录读不出来", "记录没能移走，还在 D:/Games/data/running-game.json，这一局的游玩时长与崩溃诊断不会补记"],
-      ["info", "已接回还在运行的「创造」", undefined],
+      ["warning", "无法读取上次关闭时运行中的游戏记录", "记录未能移走，仍在 D:/Games/data/running-game.json。该次游戏的游玩时长与崩溃诊断将不会补记"],
+      ["info", "已重新连接仍在运行的「创造」", undefined],
     ]);
     const action = s.getState().toasts[0].action;
     if (action === undefined || !("run" in action)) throw new Error("通知没有可执行的操作");
@@ -244,7 +244,7 @@ describe("找回的会话垫上之前的日志", () => {
     expect(s.getState().session).toMatchObject({ phase: "preparing", logs: [] });
   });
 
-  it("日志读不出来：会话照样在运行，发一条 error 通知", async () => {
+  it("日志无法读取：会话照样在运行，发一条 error 通知", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     ipc.overrides.set("last_launch_log", () => {
       throw { code: "io", message: "日志文件被占用" };
@@ -252,7 +252,7 @@ describe("找回的会话垫上之前的日志", () => {
     const s = await boot({ game: GAME, broken_record: null });
     expect(s.getState().session).toMatchObject({ phase: "running", logs: [] });
     expect(toasts(s)).toEqual([
-      ["info", "已接回还在运行的「生存」", undefined],
+      ["info", "已重新连接仍在运行的「生存」", undefined],
       ["error", ACTION_ERROR.backfillSessionLog, "日志文件被占用"],
     ]);
   });

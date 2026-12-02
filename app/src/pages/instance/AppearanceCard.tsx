@@ -179,7 +179,7 @@ function AppearanceBody({ inst, editor }: { inst: InstanceSummary; editor: Setti
     else void editor.save({ background: next });
   };
 
-  // 四种背景各有一条说明，说明槽却只能另占两条：跟随与平铺两条常驻占位，渐变花瓣与我的图片的说明不比它们宽（copy.test 守着），
+  // 四种背景各有一条说明，说明槽却只能另占两条：跟随与平铺两条常驻占位，渐变花瓣与自定义图片的说明不比它们宽（copy.test 守着），
   // 槽高始终是常驻两条里高的那条，四种背景之间切换时这一行不变高
   const followNote = SETTINGS_COPY.backgroundFollowNote(COVER_STYLE_LABEL[appearance.coverBackground]);
   const backgroundNote = {

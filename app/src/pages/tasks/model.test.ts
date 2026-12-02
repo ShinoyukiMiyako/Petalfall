@@ -465,7 +465,7 @@ describe("本地任务的措辞", () => {
   });
 
   it("并行通道的说明对下载和本地任务都成立", () => {
-    expect(TASKS_COPY.lanes.subtitle).toBe(`同一时间最多 ${MAX_PARALLEL_TASKS} 个任务在跑`);
+    expect(TASKS_COPY.lanes.subtitle).toBe(`最多同时运行 ${MAX_PARALLEL_TASKS} 个任务`);
   });
 });
 
@@ -476,13 +476,13 @@ describe("取消前的确认", () => {
   it("只有运行中的新建、导入、修复要确认，确认键是取消任务、取消键是继续下载", () => {
     expect(cancelConfirm(instanceTask("install_version", "running"))).toEqual({
       title: "取消「安装 1.21.1」？",
-      body: "「生存整合」还没装好，取消后这个实例会被删除。",
+      body: "「生存整合」尚未安装完成，取消后此实例将被删除。",
       confirmLabel: "取消任务",
       cancelLabel: "继续下载",
       tone: "danger",
     });
-    expect(cancelConfirm(instanceTask("install_modpack", "running"))?.body).toBe("「生存整合」还没装好，取消后这个实例会被删除。");
-    expect(cancelConfirm(instanceTask("repair_instance", "running"))?.body).toBe("「生存整合」会停在文件不完整的状态，之后可以再点「修复实例」。");
+    expect(cancelConfirm(instanceTask("install_modpack", "running"))?.body).toBe("「生存整合」尚未安装完成，取消后此实例将被删除。");
+    expect(cancelConfirm(instanceTask("repair_instance", "running"))?.body).toBe("「生存整合」的文件将保持不完整。之后可再次点击「修复实例」。");
   });
 
   it("排队中的任意任务、运行中的 Mod / Java 任务直接取消", () => {
@@ -505,26 +505,26 @@ describe("取消前的确认", () => {
     ];
     expect(cancelAllConfirm(active)).toEqual({
       title: "取消全部 4 个任务？",
-      body: "正在新建的 2 个实例会被删除，正在修复的 1 个实例会保持文件不完整。",
+      body: "正在新建的 2 个实例将被删除，正在修复的 1 个实例将保持文件不完整。",
       confirmLabel: "全部取消",
       cancelLabel: "继续下载",
       tone: "danger",
     });
-    expect(cancelAllConfirm([task("a", { status: "running" }), task("b")]).body).toBe("已下载的部分会被丢弃。");
-    expect(cancelAllConfirm([instanceTask("repair_instance", "running"), task("b")]).body).toBe("正在修复的 1 个实例会保持文件不完整。");
+    expect(cancelAllConfirm([task("a", { status: "running" }), task("b")]).body).toBe("已下载的部分将被丢弃。");
+    expect(cancelAllConfirm([instanceTask("repair_instance", "running"), task("b")]).body).toBe("正在修复的 1 个实例将保持文件不完整。");
   });
 
   it("全部取消：队列里只有本地任务时不提下载，取消键写「不取消」；混着下载类仍写「继续下载」", () => {
     const local = [task("e", { kind: "modpack_export", status: "running" }), task("w", { kind: "world_backup", status: "running" })];
     expect(cancelAllConfirm(local)).toEqual({
       title: "取消全部 2 个任务？",
-      body: "还没完成的部分会被丢弃。",
+      body: "尚未完成的部分将被丢弃。",
       confirmLabel: "全部取消",
       cancelLabel: "不取消",
       tone: "danger",
     });
-    expect(cancelAllConfirm([...local, task("m", { kind: "mod" })])).toMatchObject({ body: "已下载的部分会被丢弃。", cancelLabel: "继续下载" });
-    expect(cancelAllConfirm([task("r", { kind: "world_restore" })])).toMatchObject({ body: "还没完成的部分会被丢弃。", cancelLabel: "不取消" });
+    expect(cancelAllConfirm([...local, task("m", { kind: "mod" })])).toMatchObject({ body: "已下载的部分将被丢弃。", cancelLabel: "继续下载" });
+    expect(cancelAllConfirm([task("r", { kind: "world_restore" })])).toMatchObject({ body: "尚未完成的部分将被丢弃。", cancelLabel: "不取消" });
   });
 });
 
@@ -565,7 +565,7 @@ describe("页头副标题", () => {
   const queued = (kind: TaskKind) => task(`queued-${kind}`, { kind, status: "queued" });
 
   it("没有活动任务：写队列空闲", () => {
-    expect(subtitleOf(bucketTasks([task("d", { status: "done", finishedAt: T0 })]))).toBe("队列空闲 · 新建实例、装 Mod、导入整合包都会排到这里");
+    expect(subtitleOf(bucketTasks([task("d", { status: "done", finishedAt: T0 })]))).toBe("队列空闲 · 新建实例、安装 Mod、导入整合包的任务将在此处排队");
   });
 
   it("「下载中」只算下载类：导出整合包、备份与恢复存档夹在下载之间时不计入", () => {

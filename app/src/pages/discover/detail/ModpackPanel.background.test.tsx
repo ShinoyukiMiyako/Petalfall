@@ -23,8 +23,8 @@ vi.mock("../../../ipc/bridge", async (orig) => (await import("../../../test/fake
 
 const PACK = "樱落";
 const VERSION = modVersion("mp-1", { project_id: "MP1", version_number: "2.0.0", loaders: ["fabric"], game_versions: ["1.21.1"] });
-const IN_SIDEBAR = "已出现在侧栏与实例库里，关掉这个窗口不影响下载。";
-const LIBRARY_ONLY = "已出现在实例库里，关掉这个窗口不影响下载。";
+const IN_SIDEBAR = "已显示在侧栏与实例库中。关闭此窗口不影响下载。";
+const LIBRARY_ONLY = "已显示在实例库中。关闭此窗口不影响下载。";
 const EXISTING = ["生存", "创造", "空岛", "机械", "魔法"];
 
 const DETAIL: ProjectDetail = {

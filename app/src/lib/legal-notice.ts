@@ -21,6 +21,6 @@ const HEAD = /^# \S[^\n]*\n+版本：([1-9][0-9]*)\n/;
 export function parseLegalNotice(text: string, what: string): LegalNotice {
   const normalized = text.replace(/\r\n?/g, "\n");
   const head = HEAD.exec(normalized);
-  if (head === null) throw new BundledFileError(what, "文首应是一行「# 标题」，接着一行「版本：N」（N 是从 1 起的整数）");
+  if (head === null) throw new BundledFileError(what, "文首应为一行「# 标题」，下一行为「版本：N」（N 为从 1 起的整数）");
   return { version: Number(head[1]), body: normalized.slice(head[0].length).trim() };
 }

@@ -1,6 +1,6 @@
 // 实例头图：代码绘制的实例封面为底，左侧等距方块与名称，右侧图钉、更多菜单与启动胶囊（本页唯一的主按钮）。
 // 名称就地改名：点改名或按 F2，回车保存、Esc 只取消改名；校验与新建、设置页共用一套规则。
-// 更多菜单的「导出整合包」「移到其他游戏目录」各打开一个弹窗，弹窗只在打开期间挂载。
+// 更多菜单的「导出整合包」「移动到其他游戏目录」各打开一个弹窗，弹窗只在打开期间挂载。
 
 import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig } from "framer-motion";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";

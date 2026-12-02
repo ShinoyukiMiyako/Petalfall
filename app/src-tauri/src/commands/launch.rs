@@ -672,7 +672,7 @@ pub async fn launch_game(
     if let Err(err) = save_record(&petalfall, &run, session_started).await {
         // 写不成不挡这一局：游戏照常运行、照常监控，只是落樱在这期间关掉的话，再打开时认不出它。
         let text = format!(
-            "这一局的接回记录没写成（{}），游戏运行中关闭落樱后再打开将认不出这一局",
+            "本次游戏的重新连接记录未能写入（{}）。如在游戏运行中关闭落樱，再次打开后将无法识别本次游戏",
             error_with_causes(&err)
         );
         tracing::warn!(version = %version_id, "{text}");
@@ -741,7 +741,7 @@ async fn running_game_now(running: &RunningGame) -> Result<RunningGameDto, Comma
     done.wait_for(|done| *done).await.map_err(|_| {
         CommandError::new(
             crate::commands::error::code::INTERNAL,
-            "开机接回的完成信号已经不在了",
+            "启动时重新连接游戏的完成信号已不存在",
         )
     })?;
     let game = running
@@ -901,7 +901,7 @@ pub fn mark_on_exit(app: &AppHandle) {
         return;
     };
     let text = format!(
-        "落樱已关闭，游戏仍在运行；之后的游戏输出不在这份日志里，见 {}。游戏结束前重新打开落樱会接回这一局",
+        "落樱已关闭，游戏仍在运行。后续游戏输出不在此日志中，见 {}。游戏结束前重新打开落樱，将重新连接本次游戏",
         game_log.display()
     );
     match block_on_within(EXIT_MARK_DEADLINE, marker.mark(LauncherLevel::Warn, text)) {
@@ -1117,7 +1117,7 @@ mod tests {
         *running.broken_record() = Some(BrokenRecordDto {
             path: "C:/Petalfall/running-game.json".into(),
             moved_to: Some("C:/Petalfall/running-game.broken.json".into()),
-            message: "读不懂 running-game.json：missing field `pid`".into(),
+            message: "无法解析 running-game.json：missing field `pid`".into(),
         });
         let asking = tokio::spawn({
             let running = running.clone();

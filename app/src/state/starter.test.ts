@@ -87,7 +87,7 @@ describe("新实例起步：沿用默认设置与开局 Mod", () => {
 
     expect(instance(NAME)?.status).toBe("ready");
     const before = store.getState().tasks.filter((t) => t.spec.command !== "install_version");
-    expect(before.map((t) => [t.kind, t.spec.command, t.title, t.detail, t.instanceId, t.status])).toEqual([["mod", "install_mods", "装上 5 个开局 Mod", "「周末生存」", NAME, "done"]]);
+    expect(before.map((t) => [t.kind, t.spec.command, t.title, t.detail, t.instanceId, t.status])).toEqual([["mod", "install_mods", "安装 5 个开局 Mod", "「周末生存」", NAME, "done"]]);
     expect(before[0].spec.args).toMatchObject({ versionId: NAME, platform: "modrinth", projectId: "P7dR8mSH", starter: true });
     expect(installed(callsOf(ipc, "install_mod"))).toEqual([
       [NAME, "P7dR8mSH", "fapi-0115", 0],
@@ -98,10 +98,10 @@ describe("新实例起步：沿用默认设置与开局 Mod", () => {
     ]);
     expect((await listMods(NAME)).map((m) => m.source?.project_id)).toEqual(["AANobbMI", "P7dR8mSH", "gvQqBUqZ", "nmDcB62a", "uXXizFIs"]);
     expect(instance(NAME)?.modCount).toBe(5);
-    // 套上了默认设置就不补「没有沿用」的提示；就绪与装好各一条
-    expect(toasts()).toContain(`success:「${NAME}」已就绪:可以启动游戏了`);
-    expect(toasts()).toContain(`success:已给「${NAME}」装上 5 个 Mod`);
-    expect(toasts().some((t) => t.includes("没有沿用默认设置"))).toBe(false);
+    // 套上了默认设置就不补「未沿用」的提示；就绪与装好各一条
+    expect(toasts()).toContain(`success:「${NAME}」已安装完成`);
+    expect(toasts()).toContain(`success:已为「${NAME}」安装 5 个 Mod`);
+    expect(toasts().some((t) => t.includes("未沿用默认设置"))).toBe(false);
   });
 
   it("第 2 项装失败：组合任务记为失败，已经装上的第 1 项留着，实例照常是就绪", async () => {
@@ -124,8 +124,8 @@ describe("新实例起步：沿用默认设置与开局 Mod", () => {
     expect((await listMods(NAME)).map((m) => m.source?.project_id)).toEqual(["P7dR8mSH"]);
     // 组合任务停下前装上的那一项要反映到列表的 Mod 数上
     expect(instance(NAME)?.modCount).toBe(1);
-    expect(toasts()).toContain("error:下载失败：装上 5 个开局 Mod:Modrinth 请求失败: HTTP 503");
-    expect(toasts().some((t) => t.includes("装上 5 个 Mod"))).toBe(false);
+    expect(toasts()).toContain("error:下载失败：安装 5 个开局 Mod:Modrinth 请求失败: HTTP 503");
+    expect(toasts().some((t) => t.includes("安装 5 个 Mod"))).toBe(false);
   });
 
   it("开局 Mod 不走确认计划：没有照办的必需前置在装完后补一条通知，任务行留着全文", async () => {
@@ -135,8 +135,8 @@ describe("新实例起步：沿用默认设置与开局 Mod", () => {
     await store.actions.createInstance({ name: NAME, mcVersion: "1.21.1", loader: "fabric", loaderVersion: "0.16.10", cover: "grass", useTemplate: false, starterMods: picks });
     await runTasks();
 
-    expect(toasts()).toContain(`success:已给「${NAME}」装上 2 个 Mod`);
-    expect(toasts()).toContain(`warning:「${NAME}」有 1 个前置要留意:${NOTE}`);
+    expect(toasts()).toContain(`success:已为「${NAME}」安装 2 个 Mod`);
+    expect(toasts()).toContain(`warning:「${NAME}」有 1 个前置需要注意:${NOTE}`);
     expect(tasksOf("install_mods")[0].detail).toContain(NOTE);
   });
 
@@ -153,7 +153,7 @@ describe("新实例起步：沿用默认设置与开局 Mod", () => {
     await runTasks();
 
     expect(tasksOf("install_mods")[0].status).toBe("failed");
-    expect(toasts()).toContain(`warning:「${NAME}」有 1 个前置要留意:${NOTE}`);
+    expect(toasts()).toContain(`warning:「${NAME}」有 1 个前置需要注意:${NOTE}`);
   });
 
   it("新建失败、盘上留下目录：重试改排补全，补全好了照样接着装当初勾的开局 Mod", async () => {
@@ -170,12 +170,12 @@ describe("新实例起步：沿用默认设置与开局 Mod", () => {
     await runTasks();
     expect(callsOf(ipc, "repair_instance").map((a) => a.id)).toEqual([NAME]);
     expect(tasksOf("repair_instance").map((t) => t.status)).toEqual(["done"]);
-    expect(tasksOf("install_mods").map((t) => [t.title, t.status])).toEqual([["装上 2 个开局 Mod", "done"]]);
+    expect(tasksOf("install_mods").map((t) => [t.title, t.status])).toEqual([["安装 2 个开局 Mod", "done"]]);
     expect(installed(callsOf(ipc, "install_mod"))).toEqual([
       [NAME, "P7dR8mSH", "fapi-0115", 0],
       [NAME, "AANobbMI", "sodium-121", 1],
     ]);
-    expect(toasts()).toContain(`success:已给「${NAME}」装上 2 个 Mod`);
+    expect(toasts()).toContain(`success:已为「${NAME}」安装 2 个 Mod`);
   });
 
   it("没勾开局 Mod、也没勾沿用默认设置：只有新建任务，不调装 Mod，也不补提示", async () => {
@@ -191,14 +191,14 @@ describe("新实例起步：沿用默认设置与开局 Mod", () => {
     await store.actions.createInstance({ name: NAME, mcVersion: "1.21.1", loader: "fabric", loaderVersion: "0.16.10", cover: "grass", useTemplate: true, starterMods: [] });
     await runTasks();
     const list = toasts();
-    const ready = list.indexOf(`success:「${NAME}」已就绪:可以启动游戏了`);
+    const ready = list.indexOf(`success:「${NAME}」已安装完成`);
     expect(ready).toBeGreaterThanOrEqual(0);
-    expect(list[ready + 1]).toBe(`info:「${NAME}」没有沿用默认设置:安装时没有找到默认设置，可能已被清除`);
+    expect(list[ready + 1]).toBe(`info:「${NAME}」未沿用默认设置:安装时未找到默认设置，可能已被清除`);
 
     await saveInstanceAsTemplate("1.21");
     await store.actions.createInstance({ name: "原版", mcVersion: "1.21.1", loader: "vanilla", loaderVersion: null, cover: "grass", useTemplate: true, starterMods: [] });
     await runTasks();
-    expect(toasts()).toContain("info:「原版」没有沿用默认设置:这个实例与其他未隔离的实例共用 .minecraft 里的设置");
+    expect(toasts()).toContain("info:「原版」未沿用默认设置:此实例与其他未隔离的实例共用 .minecraft 中的设置");
     expect(store.getState().tasks.filter((t) => t.spec.command === "install_mods")).toEqual([]);
   });
 
@@ -207,7 +207,7 @@ describe("新实例起步：沿用默认设置与开局 Mod", () => {
     const record: TaskRecordDto = {
       id: "task-old",
       kind: "mod",
-      title: "装上 2 个开局 Mod",
+      title: "安装 2 个开局 Mod",
       detail: "「1.21.1-Fabric」",
       instance_id: "1.21.1-Fabric",
       status: "running",
@@ -247,7 +247,7 @@ describe("新实例起步：沿用默认设置与开局 Mod", () => {
       ["1.21.1-Fabric", "uXXizFIs", "fc-702-fabric", 0],
       ["1.21.1-Fabric", "nmDcB62a", "mfix-5194-fabric", 1],
     ]);
-    expect(toasts()).toContain("success:已给「1.21.1-Fabric」装上 2 个 Mod");
+    expect(toasts()).toContain("success:已为「1.21.1-Fabric」安装 2 个 Mod");
   });
 
   /** 把一条任务记录当成上次退出前写下的任务表，重启 store 读回来。 */
@@ -298,13 +298,13 @@ describe("新实例起步：沿用默认设置与开局 Mod", () => {
     await runTasks();
 
     expect(tasksOf("install_version").map((t) => t.status)).toEqual(["done"]);
-    expect(tasksOf("install_mods").map((t) => [t.title, t.status])).toEqual([["装上 3 个开局 Mod", "done"]]);
+    expect(tasksOf("install_mods").map((t) => [t.title, t.status])).toEqual([["安装 3 个开局 Mod", "done"]]);
     expect(installed(callsOf(ipc, "install_mod"))).toEqual([
       [other, "P7dR8mSH", "fapi-0115", 0],
       [other, "AANobbMI", "sodium-121", 1],
       [other, "gvQqBUqZ", "lith-0143", 2],
     ]);
-    expect(toasts()).toContain(`success:已给「${other}」装上 3 个 Mod`);
+    expect(toasts()).toContain(`success:已为「${other}」安装 3 个 Mod`);
   });
 
   it("改排的补全装到一半退出了启动器：重启后重试补全，补全好了照样接着装当初勾的开局 Mod", async () => {
@@ -316,7 +316,7 @@ describe("新实例起步：沿用默认设置与开局 Mod", () => {
     await runTasks();
 
     expect(tasksOf("repair_instance").map((t) => t.status)).toEqual(["done"]);
-    expect(tasksOf("install_mods").map((t) => [t.title, t.status])).toEqual([["装上 2 个开局 Mod", "done"]]);
+    expect(tasksOf("install_mods").map((t) => [t.title, t.status])).toEqual([["安装 2 个开局 Mod", "done"]]);
     expect(installed(callsOf(ipc, "install_mod"))).toEqual([
       ["1.21.1-Fabric", "uXXizFIs", "fc-702-fabric", 0],
       ["1.21.1-Fabric", "nmDcB62a", "mfix-5194-fabric", 1],
@@ -333,7 +333,7 @@ describe("新实例起步：沿用默认设置与开局 Mod", () => {
 
   it("保存为默认与清除：成功后默认设置的查询失效重取，并各自通知；没进过游戏的实例保存失败原样抛出", async () => {
     await store.actions.saveInstanceAsTemplate("1.21");
-    expect(toasts()).toContain("success:已把「1.21」的设置保存为默认:新建实例时可以在确认步沿用");
+    expect(toasts()).toContain("success:已将「1.21」的设置保存为默认:新建实例时可在确认步沿用");
     expect(callsOf(ipc, "save_instance_as_template")).toEqual([{ id: "1.21" }]);
     await store.actions.clearTemplate();
     expect(toasts()).toContain("info:已清除默认设置");

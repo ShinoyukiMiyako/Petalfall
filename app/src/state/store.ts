@@ -1817,7 +1817,7 @@ export class LauncherStore {
   /**
    * 实例里的 Mod 变了：该实例的列表、历史、可更新项与安装计划失效。发现页的落位矩阵按「装没装、装的哪一版」判定可装与否，
    * 它的 key 按工程而不是按实例划分，装上的前置也会改变别的工程的判定，所以整个 match 前缀一起失效。
-   * 「已装入 n 个实例」一次读全部实例的已装来源，同样整个前缀失效。自动内存按启用的 Mod 估算，内存建议跟着失效。
+   * 「已安装到 n 个实例」一次读全部实例的已装来源，同样整个前缀失效。自动内存按启用的 Mod 估算，内存建议跟着失效。
    */
   private modsChanged(instanceId: string): void {
     for (const prefix of ["mods", "history", "mod-updates", "plan", "memory-advice"]) invalidateResources(`${prefix}:${instanceId}`);
@@ -2630,7 +2630,7 @@ export class LauncherStore {
         if (elsewhere === null) {
           await this.settleNewInstance(task.id, id, meta.cover, meta.autoPin);
           const copy = TASK_TOAST.ready(id);
-          this.pushToast("success", copy.title, copy.body, this.launchAction(id));
+          this.pushToast("success", copy.title, undefined, this.launchAction(id));
         } else {
           await this.fetchInstances((raw) => this.withoutLanding(raw, task.id));
           const copy = TASK_TOAST.readyElsewhere(id, elsewhere, meta.cover !== null, meta.autoPin);
@@ -2678,7 +2678,7 @@ export class LauncherStore {
           return;
         }
         if (meta.launchAfter && !isSessionActive(this.raw.session)) {
-          // 接着的启动不并进落地：落地失败的标题是「补全已完成，后续设置没有写入」，启动被拒或出错时与事实对不上。
+          // 接着的启动不并进落地：落地失败的标题是「补全已完成，后续设置未写入」，启动被拒或出错时与事实对不上。
           // 与登录后接着启动一样转到后台，失败按启动自己的标题报
           this.background(ACTION_ERROR.launch(id), this.actions.launch(id));
           return;
@@ -2894,7 +2894,7 @@ export class LauncherStore {
   /**
    * 登录或添加账户成功后关掉对应弹窗并发通知；由启动拦截触发的，通知正文改为「正在启动」并继续这次启动。
    * 只关同一种登录的弹窗：从向导等别处直接添加账户时，不误关此刻开着的其他登录弹窗。
-   * 接着的启动不并进添加动作：添加在这里就已做完，调用方等启动回来的话，启动的失败会按「没能添加离线账户」这类标题报，
+   * 接着的启动不并进添加动作：添加在这里就已做完，调用方等启动回来的话，启动的失败会按「无法添加离线账户」这类标题报，
    * 与账户已经加上的事实相反。所以启动转到后台，失败按启动自己的标题报。
    */
   private afterAccountAdded(kind: LoginState["kind"], intent: LoginIntent, toast: { title: string; body?: string }): void {
@@ -3209,7 +3209,7 @@ export class LauncherStore {
           store.set({
             login: {
               ...login,
-              device: { status: "failed", code: DEVICE_CODE_TIMEOUT_CODE, message: `${DEVICE_CODE_FETCH_TIMEOUT_MS / 1000} 秒内没有收到代码`, detail: null },
+              device: { status: "failed", code: DEVICE_CODE_TIMEOUT_CODE, message: `${DEVICE_CODE_FETCH_TIMEOUT_MS / 1000} 秒内未收到代码`, detail: null },
             },
           });
           store.background(ACTION_ERROR.cancelLogin, accountsIpc.cancelMicrosoftLogin());
@@ -3795,7 +3795,7 @@ export class LauncherStore {
         // 只有一个没排上时原样抛出它的错误，错误码与联网判定照旧；几个时合成一句，逐个写明实例与原因
         if (failures.length === 1) throw failures[0].error;
         if (failures.length > 1) {
-          throw new Error(`${failures.length} 个实例没能加入下载队列：${failures.map((f) => `「${f.instanceId}」${describeError(f.error)}`).join("；")}`);
+          throw new Error(`${failures.length} 个实例无法加入下载队列：${failures.map((f) => `「${f.instanceId}」${describeError(f.error)}`).join("；")}`);
         }
       },
       async rollback(instanceId, eventId) {

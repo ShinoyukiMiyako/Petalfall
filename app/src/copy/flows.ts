@@ -16,12 +16,12 @@ export const BOOT_FAILURE_COPY = {
   /** WebView2 运行时过旧，缺少界面依赖的 color-mix 与容器查询。 */
   unsupported: {
     title: "需要更新 WebView2 运行时",
-    body: `当前的 Microsoft Edge WebView2 运行时版本过旧，缺少界面需要的样式能力。更新后重新打开${APP_NAME}。`,
+    body: `当前 Microsoft Edge WebView2 运行时版本过旧，缺少界面所需的样式能力。请更新后重新打开${APP_NAME}。`,
   },
   /** 读取外观设置、加载字体等启动步骤出错。 */
   failed: {
-    title: `${APP_NAME}没能启动`,
-    body: "启动时出了错，错误信息在下方。可以重新加载；问题反复出现时，把错误信息附在反馈里。",
+    title: `${APP_NAME}无法启动`,
+    body: "启动时出错，错误信息见下方。问题反复出现时，请在反馈中附上错误信息。",
   },
 } as const;
 
@@ -148,27 +148,27 @@ export function coverLabel(block: string): string {
 
 /** 实例名校验的错误文案，按后端规则码一一对应。leading_dot 是后端额外拒绝的一条，文案按同一语气补写。 */
 export const INSTANCE_NAME_ERROR: Readonly<Record<NameRule, string>> = {
-  empty: "先给实例起个名字",
+  empty: "请输入实例名称",
   too_long: "名称最多 32 个字",
-  illegal_char: '名称里不能有 \\ / : * ? " < > | 这些字符',
-  reserved: "这个名字 Windows 不允许用作文件夹名",
+  illegal_char: '名称中不能包含 \\ / : * ? " < > | 这些字符',
+  reserved: "Windows 不允许将此名称用作文件夹名",
   leading_dot: "名称不能以 . 开头",
-  duplicate: "已经有同名的实例了，换一个吧",
+  duplicate: "已存在同名实例，请使用其他名称",
 };
 
 export const OFFLINE_NAME_COPY = {
   /** 未输入时的默认提示。 */
-  hint: "推荐 3 到 16 位英文字母、数字或下划线，进服务器时显示的就是它",
-  empty: "输入用户名",
+  hint: "推荐使用 3 到 16 位英文字母、数字或下划线，进入服务器时将显示此名称",
+  empty: "请输入用户名",
   tooLong: "最多 16 个字符",
   quote: "不能包含双引号",
-  duplicate: "已经有同名账户了",
+  duplicate: "已存在同名账户",
   /** 与后端校验的提示同一句：1.20.2、1.20.3 的游戏拒收这类角色名。 */
-  spaceOrNonAscii: "含空格或非 ASCII 字符，Minecraft 1.20.2 与 1.20.3 进不了存档与服务器",
+  spaceOrNonAscii: "含空格或非 ASCII 字符，Minecraft 1.20.2 与 1.20.3 将无法进入存档与服务器",
   /** 只剩 ASCII 标点一类的符号：没有核对到哪个游戏版本拒收，不写版本号。 */
   nonStandard: "含英文字母、数字与下划线以外的符号，部分服务器可能不接受",
-  tooShort: "少于 3 个字符，多数服务器会拒绝",
-  ok: "可以使用",
+  tooShort: "少于 3 个字符，多数服务器将拒绝",
+  ok: "可使用",
   submit: "添加并设为当前",
 } as const;
 
@@ -217,10 +217,10 @@ export const SESSION_COPY = {
   running: (elapsedMs: number) => `${RUNNING_LABEL} ${formatElapsed(elapsedMs)}`,
   /** 单独取出是给状态岛：文字与计时分开放，文字部分才不会每秒变。 */
   runningLabel: RUNNING_LABEL,
-  cancelledDetail: "已下载的文件会保留",
+  cancelledDetail: "已下载的文件将保留",
   played: (minutes: number) => (minutes < 1 ? "本次游玩不到 1 分钟" : `本次游玩 ${Math.floor(minutes)} 分钟`),
   crashClue: (label: string) => cluePointer([label]),
-  noClue: "没有匹配到已知原因",
+  noClue: "未匹配到已知原因",
   /** 阶段清单里跳过下载时该行右侧的说明。 */
   noDownload: "无需下载",
   stageWarnings: (count: number) => `${count} 条提醒`,
@@ -237,17 +237,17 @@ export const LAUNCH_COPY = {
   stopGame: "结束游戏",
   viewCrash: "查看诊断",
   dismiss: "收起",
-  crashedTitle: "游戏崩溃了",
+  crashedTitle: "游戏已崩溃",
   failedTitle: "启动失败",
   runningTitle: (elapsedMs: number) => `游戏中 · ${formatElapsed(elapsedMs)}`,
   queuedTitle: "等待安装",
   queuedDetail: (position: number) => `排队中 · 第 ${position} 位`,
   installingTitle: (pct: string) => `正在安装 ${pct}`,
-  busyElsewhere: "另一个游戏在运行",
+  busyElsewhere: "另一个游戏正在运行",
   /** 存档备份或恢复进行中，启动入口的禁用原因。 */
-  savesBusy: "正在备份或恢复存档，完成后再启动",
+  savesBusy: "正在备份或恢复存档，完成后才能启动",
   /** 实例正在移到其他游戏目录（排着的移动任务也算），启动入口的禁用原因。 */
-  moving: "实例正在移到其他游戏目录，完成后才能启动",
+  moving: "实例正在移动到其他游戏目录，完成后才能启动",
   /**
    * 补全修得好的损坏实例：直达与以离线方式进单人都要先修复，补全完成后的自动启动是普通启动，带不上这两样。
    * 存档行「进入」的禁用原因，与失败通知上的重试、以离线方式进单人遇上已重扫成损坏的实例时报的，都是这一句。
@@ -258,7 +258,7 @@ export const LAUNCH_COPY = {
    * 走到启动拦截报的是这一句。失败、已结束的会话视图排在安装中之前，侧栏菜单的「重新启动」「启动」带着这一句禁用，
    * 命令面板不给「启动「X」」。存档行「进入」的禁用原因也是它。
    */
-  stillInstalling: "实例还在安装",
+  stillInstalling: "实例仍在安装",
   group: (name: string) => `启动「${name}」`,
 } as const;
 
@@ -267,19 +267,19 @@ export const AVATAR_LINE = {
   ready: (lastPlayedAt: number | null, now: number) => (lastPlayedAt === null ? formatRelative(null) : `上次游玩 ${formatRelative(lastPlayedAt, now)}`),
   loading: (phase: "preparing" | "downloading" | "launching", pct: string) => `${PHASE_LABEL[phase]} · ${pct}`,
   running: (elapsedMs: number) => `游戏中 · ${formatElapsed(elapsedMs)}`,
-  failed: "启动失败，点开查看",
-  crashed: "已崩溃，点开查看诊断",
+  failed: "启动失败，点击查看",
+  crashed: "已崩溃，点击查看诊断",
   queued: (position: number) => `等待安装 · 第 ${position} 位`,
   installing: (pct: string) => `安装中 · ${pct}`,
   /** 只给修得好的损坏实例。 */
   broken: "需要修复",
   /** 整合包没导入完：补全补不回整合包里的 Mod 与配置，菜单第一项是重新导入。 */
-  brokenReimport: "整合包没导入完，需要重新导入",
+  brokenReimport: "整合包未完成导入，需要重新导入",
   /** 后端说补全修不好：不说需要修复，后端给的原因在启动入口与实例页的提示里，这一行放不下。 */
-  brokenUnrepairable: "文件不完整，补全修不好",
+  brokenUnrepairable: "文件不完整，补全无法修复",
   /** 补全修不好是因为版本 JSON 读不出来（被占用、没有权限）：文件可能完好，不说文件不完整。 */
-  brokenUnreadable: "版本 JSON 读不出来",
-  playUnknown: "上次游玩读不到",
+  brokenUnreadable: "无法读取版本 JSON",
+  playUnknown: "无法读取上次游玩时间",
 } as const;
 
 // ---------------------------------------------------------------- 启动失败
@@ -347,16 +347,16 @@ const OFFLINE_ONCE: FailureFix = { kind: "launch_offline_once", label: "以离�
 /** 启动时续期与登录弹窗碰到的是同一个拒绝，标题、正文与去设置的按钮共用。 */
 export const APP_NOT_APPROVED = {
   title: "登录应用未获批准",
-  body: `${APP_NAME}使用的微软应用（client_id）还没有获准访问 Minecraft 服务，不是你的账户或网络的问题。可以在「设置 · 常规 · 高级」里换成已获批准的 client_id。`,
+  body: `${APP_NAME}使用的微软应用（client_id）尚未获准访问 Minecraft 服务，与账户或网络无关。可在「设置 · 常规 · 高级」中更换为已获批准的 client_id。`,
   fixLabel: "打开设置",
 } as const;
 /** 构建时没有内嵌微软登录 client_id（fork 与自行构建）：登录失败卡与各登录入口的不可用原因共用。 */
 export const MSA_CLIENT_ID_MISSING = {
-  title: "这个版本没有内置微软登录",
-  body: `这个版本的${APP_NAME}没有内置微软应用的 client_id，自行构建和 fork 的版本都是这样。在「设置 · 常规 · 高级」里填入你自己注册并获准的 client_id 后就能登录。`,
-  reason: "这个版本没有内置微软登录，在设置里填入 client_id 后可用",
+  title: "此版本未内置微软登录",
+  body: `此版本的${APP_NAME}未内置微软应用的 client_id，自行构建与 fork 的版本都是这样。如需登录，请在「设置 · 常规 · 高级」中填入自行注册并获准的 client_id。`,
+  reason: "此版本未内置微软登录，在设置中填入 client_id 后可用",
   /** 首次启动向导里设置页还去不了。 */
-  onboardingReason: "这个版本没有内置微软登录，先走完向导，再到设置里填入 client_id",
+  onboardingReason: "此版本未内置微软登录，请先完成向导，再到设置中填入 client_id",
   fixLabel: "打开设置",
 } as const;
 
@@ -386,7 +386,7 @@ export function failureCopy(code: FailureCode, params: FailureParams, ctx: Failu
     case "java_missing": {
       const major = numParam(params, "major", code);
       return {
-        title: `找不到 Java ${major}`,
+        title: `未找到 Java ${major}`,
         body: `Minecraft ${strParam(params, "mc_version", code)} 需要 Java ${major}，自动下载已关闭。`,
         fix: { kind: "download_java", label: `下载 Java ${major}` },
         secondary: PICK_JAVA,
@@ -395,9 +395,9 @@ export function failureCopy(code: FailureCode, params: FailureParams, ctx: Failu
     case "java_pinned_missing": {
       const path = strParam(params, "path", code);
       if (pinnedGlobally(params, code)) {
-        return { title: "默认 Java 不存在", body: `设置里固定的默认 Java 已经找不到了：${path}。`, fix: AUTO_DEFAULT_JAVA, secondary: PICK_JAVA };
+        return { title: "默认 Java 不存在", body: `未找到设置中固定的默认 Java：${path}。`, fix: AUTO_DEFAULT_JAVA, secondary: PICK_JAVA };
       }
-      return { title: "指定的 Java 不存在", body: `实例设置里选的 Java 已经找不到了：${path}。`, fix: AUTO_JAVA, secondary: null };
+      return { title: "指定的 Java 不存在", body: `未找到实例设置中指定的 Java：${path}。`, fix: AUTO_JAVA, secondary: null };
     }
     case "java_too_old": {
       const mc = strParam(params, "mc_version", code);
@@ -405,7 +405,7 @@ export function failureCopy(code: FailureCode, params: FailureParams, ctx: Failu
       const title = `Java ${current} 无法运行 ${mc}`;
       const need = `Minecraft ${mc} 至少需要 Java ${numParam(params, "major", code)}`;
       if (pinnedGlobally(params, code)) {
-        return { title, body: `${need}，设置里把默认 Java 固定成了 Java ${current}。`, fix: AUTO_DEFAULT_JAVA, secondary: PICK_JAVA };
+        return { title, body: `${need}。设置中的默认 Java 已固定为 Java ${current}。`, fix: AUTO_DEFAULT_JAVA, secondary: PICK_JAVA };
       }
       return { title, body: `${need}。`, fix: AUTO_JAVA, secondary: null };
     }
@@ -415,7 +415,7 @@ export function failureCopy(code: FailureCode, params: FailureParams, ctx: Failu
     case "account_refresh_network":
       return {
         title: "无法验证账户",
-        body: "网络连接失败，暂时无法刷新登录。联网后重试；只玩单人游戏的话，可以先以离线方式进入。",
+        body: "网络连接失败，暂时无法刷新登录。请联网后重试。",
         fix: RETRY,
         secondary: OFFLINE_ONCE,
       };
@@ -424,7 +424,7 @@ export function failureCopy(code: FailureCode, params: FailureParams, ctx: Failu
       const microsoft = ctx.accountKind === "microsoft";
       return {
         title: microsoft ? "微软登录服务暂时不可用" : "登录服务暂时不可用",
-        body: `${microsoft ? "微软的" : ""}登录服务出了故障，不是 ${ctx.accountName} 这个账户的问题。稍后重试；想先玩单人游戏，可以选择以离线方式进入。`,
+        body: `${microsoft ? "微软" : ""}登录服务出现故障，与账户 ${ctx.accountName} 无关。请稍后重试。`,
         fix: RETRY,
         secondary: OFFLINE_ONCE,
       };
@@ -436,7 +436,7 @@ export function failureCopy(code: FailureCode, params: FailureParams, ctx: Failu
     case "account_client_id_missing":
       return { title: MSA_CLIENT_ID_MISSING.title, body: MSA_CLIENT_ID_MISSING.body, fix: { kind: "open_client_id_settings", label: MSA_CLIENT_ID_MISSING.fixLabel }, secondary: null };
     case "files_offline":
-      return { title: "需要联网补全文件", body: `还缺 ${numParam(params, "count", code)} 个文件，当前没有网络连接。`, fix: RETRY, secondary: null };
+      return { title: "需要联网补全文件", body: `仍缺少 ${numParam(params, "count", code)} 个文件，当前无网络连接。`, fix: RETRY, secondary: null };
     case "files_failed":
       return {
         title: `有 ${numParam(params, "count", code)} 个文件下载失败`,
@@ -447,7 +447,7 @@ export function failureCopy(code: FailureCode, params: FailureParams, ctx: Failu
     case "disk_full":
       return {
         title: "磁盘空间不足",
-        body: `${strParam(params, "drive", code)} 还需要 ${formatBytes(numParam(params, "needed_bytes", code))}。`,
+        body: `${strParam(params, "drive", code)} 仍需 ${formatBytes(numParam(params, "needed_bytes", code))}。`,
         fix: RETRY,
         secondary: { kind: "open_game_dir", label: "打开游戏目录" },
       };
@@ -455,7 +455,7 @@ export function failureCopy(code: FailureCode, params: FailureParams, ctx: Failu
       return {
         title: "版本文件不完整",
         // reason 只有这一个固定值，其余是解析器的原话：文件写坏时说缺 mainClass 就说错了
-        body: params.reason === "missing_main_class" ? "找不到启动入口（mainClass），版本 JSON 可能没有正确合并。" : "版本 JSON 读不出来，可能写坏了或被改动过。",
+        body: params.reason === "missing_main_class" ? "未找到启动入口（mainClass），版本 JSON 可能未正确合并。" : "无法解析版本 JSON，文件可能已损坏或被改动。",
         fix: { kind: "repair", label: "修复实例" },
         secondary: null,
       };
@@ -463,14 +463,14 @@ export function failureCopy(code: FailureCode, params: FailureParams, ctx: Failu
       return { title: "加载器文件缺失", body: sentence(LOADER_LIBRARY_MISSING_REASON), fix: { kind: "reinstall_loader", label: REINSTALL_LOADER_LABEL }, secondary: null };
     case "path_unsupported":
       return {
-        title: "路径里有 Java 读不了的字符",
-        body: `「${strParam(params, "char", code)}」不在这台电脑的系统编码里，Java 读不了 ${strParam(params, "path", code)}。给实例改个名字或换一个游戏目录，避开这个字符。`,
+        title: "路径含 Java 无法读取的字符",
+        body: `「${strParam(params, "char", code)}」不在此电脑的系统编码中，Java 无法读取 ${strParam(params, "path", code)}。请更改实例名称或更换游戏目录，避开该字符。`,
         fix: { kind: "open_logs", label: "完整日志" },
         secondary: null,
       };
     case "spawn_failed":
       return {
-        title: "游戏进程没能启动",
+        title: "游戏进程无法启动",
         body: strParam(params, "message", code),
         fix: { kind: "open_logs", label: "完整日志" },
         secondary: ctx.javaPinned ? { kind: "auto_java", label: "改为自动选择 Java" } : null,
@@ -547,15 +547,15 @@ export const CRASH_SOURCE_LABEL: Readonly<Record<CrashSource, string>> = {
 export const EXIT_CODE_COPY: Readonly<Record<ExitCodeKind, { phrase: string; explain: string }>> = {
   access_violation: {
     phrase: "访问冲突",
-    explain: "游戏进程读写了不允许访问的内存，多出现在显卡驱动、Java 本体或带本地库的 Mod 里。",
+    explain: "游戏进程读写了不允许访问的内存，多见于显卡驱动、Java 本体或带本地库的 Mod。",
   },
   stack_buffer_overrun: {
     phrase: "进程紧急中止",
-    explain: "进程自己触发了紧急中止，Java 遇到致命错误后常以这个码退出，JVM 错误日志里通常有更多线索。",
+    explain: "进程自行触发了紧急中止，Java 遇到致命错误后常以此退出码退出。JVM 错误日志中通常有更多线索。",
   },
   generic_failure: {
     phrase: "报错退出",
-    explain: "退出码 1 只说明进程报错退出，具体原因要看日志。",
+    explain: "退出码 1 只表示进程报错退出，具体原因请查看日志。",
   },
 };
 
@@ -564,7 +564,7 @@ const NATIVE_EXCEPTION_CODE = /^0x[0-9A-F]{8}$/;
 const NATIVE_EXCEPTION_KIND: Readonly<Record<string, ExitCodeKind | undefined>> = { "0xC0000005": "access_violation", "0xC0000409": "stack_buffer_overrun" };
 
 /** 手动触发的崩溃不是故障，这句话顶替「日志指向」的句式。 */
-const MANUAL_CRASH_NOTE = "这是按住 F3+C 十秒手动触发的崩溃，游戏本身没有问题。";
+const MANUAL_CRASH_NOTE = "此崩溃由按住 F3+C 十秒手动触发，游戏本身没有问题。";
 
 export const CRASH_CATEGORY: Readonly<Record<CrashCategoryName, CrashCategoryCopy>> = {
   manual_debug_crash: {
@@ -576,22 +576,22 @@ export const CRASH_CATEGORY: Readonly<Record<CrashCategoryName, CrashCategoryCop
     label: "Java 版本不匹配",
     title: "Java 版本与游戏或 Mod 不匹配",
     explain: (c) =>
-      `这次用的是 Java ${need(c.currentJava, "当前 Java 主版本", "java_version_mismatch")}，日志里有内容需要 Java ${need(c.requiredJava, "要求的 Java 主版本", "java_version_mismatch")}。`,
+      `本次使用的是 Java ${need(c.currentJava, "当前 Java 主版本", "java_version_mismatch")}，日志中有内容需要 Java ${need(c.requiredJava, "要求的 Java 主版本", "java_version_mismatch")}。`,
   },
   out_of_memory: {
     label: "内存不足",
-    title: "游戏内存不够用了",
-    explain: (c) => `这次的最大内存是 ${formatMemory(need(c.maxMemoryMb, "最大内存", "out_of_memory"))}，日志里出现了内存耗尽。`,
+    title: "游戏内存不足",
+    explain: (c) => `本次的最大内存为 ${formatMemory(need(c.maxMemoryMb, "最大内存", "out_of_memory"))}，日志中出现了内存耗尽。`,
   },
   dependency_version_mismatch: {
-    label: "前置版本不对",
-    title: "前置 Mod 的版本不对",
-    explain: (c) => (c.detail === null ? "日志里有前置 Mod 已经装了，只是版本不对。" : `日志指向 ${c.detail} 已经装了，只是版本不对。`),
+    label: "前置版本不匹配",
+    title: "前置 Mod 版本不匹配",
+    explain: (c) => (c.detail === null ? "日志中有前置 Mod 已安装，但版本不匹配。" : `日志指向 ${c.detail} 已安装，但版本不匹配。`),
   },
   missing_dependency: {
     label: "缺少前置",
     title: "缺少前置 Mod",
-    explain: (c) => (c.detail === null ? "日志里有 Mod 缺少前置，或前置的版本不满足要求。" : `日志指向缺少 ${c.detail}。`),
+    explain: (c) => (c.detail === null ? "日志中有 Mod 缺少前置，或前置版本不满足要求。" : `日志指向缺少 ${c.detail}。`),
   },
   mixin_failure: {
     label: "Mixin 注入失败",
@@ -600,46 +600,46 @@ export const CRASH_CATEGORY: Readonly<Record<CrashCategoryName, CrashCategoryCop
   },
   duplicate_mod: {
     label: "重复的 Mod",
-    title: "同一个 Mod 装了不止一份",
-    explain: (c) => `日志指向 ${need(c.detail, "重复的 Mod 名", "duplicate_mod")} 有多个文件，只需要保留一个版本。`,
+    title: "同一个 Mod 安装了多份",
+    explain: (c) => `日志指向 ${need(c.detail, "重复的 Mod 名", "duplicate_mod")} 有多个文件。请只保留一个版本。`,
   },
   missing_language_provider: {
     label: "缺少语言支持",
-    title: "Mod 需要的语言支持库没装",
+    title: "Mod 需要的语言支持库未安装",
     explain: (c) => {
       if (c.detail === null) return "日志指向有 Mod 缺少语言支持库。";
       // javafml、lowcodefml 是 Forge 自带的语言支持：缺它说明 Mod 是给另一个版本的 Forge 做的，而不是少装了什么
-      if (isForgeBuiltinProvider(c.detail)) return `日志指向有 Mod 是给另一个版本的 Forge 做的，它要的是 ${c.detail}。`;
-      return `日志指向缺少语言支持库 ${c.detail}，它本身也是一个 Mod。`;
+      if (isForgeBuiltinProvider(c.detail)) return `日志指向有 Mod 是为另一个版本的 Forge 制作的，该 Mod 需要 ${c.detail}。`;
+      return `日志指向缺少语言支持库 ${c.detail}。该库本身也是一个 Mod。`;
     },
   },
   game_version_mismatch: {
     label: "版本不符",
-    title: "Mod 要求别的游戏或加载器版本",
-    explain: (c) => (c.detail === null ? "日志里有 Mod 不支持当前的游戏版本或加载器版本。" : `日志指向 ${c.detail} 需要另一个版本的 Minecraft 或加载器。`),
+    title: "Mod 要求其他游戏或加载器版本",
+    explain: (c) => (c.detail === null ? "日志中有 Mod 不支持当前的游戏版本或加载器版本。" : `日志指向 ${c.detail} 需要另一个版本的 Minecraft 或加载器。`),
   },
   optifine_incompatible: {
     label: "OptiFine 不兼容",
     title: "OptiFine 与当前加载器不兼容",
-    explain: () => "日志指向 OptiFine 与这个实例的加载器版本对不上。OptiFine 只支持特定版本的 Forge，在 Fabric 与 Quilt 上还要另装转接 Mod。",
+    explain: () => "日志指向 OptiFine 与此实例的加载器版本不匹配。OptiFine 只支持特定版本的 Forge，在 Fabric 与 Quilt 上还需额外安装转接 Mod。",
   },
   native_library_missing: {
     label: "本地库缺失",
     title: "本地库加载失败",
-    explain: () => "游戏需要的本地库没有正确解压或加载。游戏目录路径含中文或特殊字符时也常出现这条线索。",
+    explain: () => "游戏所需的本地库未正确解压或加载。游戏目录路径含中文或特殊字符时也常出现此线索。",
   },
   intel_graphics_driver: {
     label: "Intel 显卡驱动",
     title: "Intel 集成显卡驱动出错",
     explain: (c) =>
       c.detail === null
-        ? "日志指向 Intel 集成显卡的驱动。可以先更新驱动，再试试让游戏改用独立显卡。"
-        : `日志指向 Intel 集成显卡的驱动文件 ${c.detail}。可以先更新驱动，再试试让游戏改用独立显卡。`,
+        ? "日志指向 Intel 集成显卡的驱动。请先更新驱动，再尝试让游戏改用独立显卡。"
+        : `日志指向 Intel 集成显卡的驱动文件 ${c.detail}。请先更新驱动，再尝试让游戏改用独立显卡。`,
   },
   graphics_driver: {
     label: "显卡驱动",
     title: "显卡驱动或 OpenGL 不可用",
-    explain: () => "游戏没能创建窗口，多半是显卡驱动过旧，或游戏跑在了集成显卡上。",
+    explain: () => "游戏未能创建窗口，多见于显卡驱动过旧，或游戏运行在集成显卡上。",
   },
   corrupted_jar: {
     label: "文件损坏",
@@ -648,17 +648,17 @@ export const CRASH_CATEGORY: Readonly<Record<CrashCategoryName, CrashCategoryCop
   },
   loopback_unavailable: {
     label: "本机连接失败",
-    title: "Java 建不起本机连接",
+    title: "Java 无法建立本机连接",
     explain: () =>
-      `用到网络的 Mod 起不来。从 AI 工具、打包版终端这类打包应用里拉起${APP_NAME}时，写进临时目录的文件会被系统重定向，Java 连不上自己。从开始菜单直接打开${APP_NAME}再试，或把环境变量 TEMP 改到 AppData 之外；安全软件拦截时也会这样。`,
+      `使用网络的 Mod 无法启动。从 AI 工具、打包版终端等打包应用中启动${APP_NAME}时，写入临时目录的文件将被系统重定向，Java 无法连接自身。请从开始菜单直接打开${APP_NAME}后重试，或将环境变量 TEMP 更改到 AppData 之外。安全软件拦截时也会出现此问题。`,
   },
   jvm_args_invalid: {
     label: "JVM 参数有误",
     title: "Java 不接受这些 JVM 参数",
     explain: (c) =>
       c.detail === null
-        ? "日志指向自定义的 JVM 参数，Java 没能起来。可以到实例设置里改掉或删掉写错的参数再试。"
-        : `日志指向 JVM 参数 ${c.detail}，Java 不认它，没能起来。可以到实例设置里改掉或删掉再试。`,
+        ? "日志指向自定义的 JVM 参数，Java 未能启动。请在实例设置中更正或删除有误的参数后重试。"
+        : `日志指向 JVM 参数 ${c.detail}。Java 无法识别该参数，未能启动。请在实例设置中更正或删除该参数后重试。`,
   },
   native_crash: {
     label: "进程异常退出",
@@ -668,12 +668,12 @@ export const CRASH_CATEGORY: Readonly<Record<CrashCategoryName, CrashCategoryCop
       if (c.detail !== null && NATIVE_EXCEPTION_CODE.test(c.detail) && (c.exitNote === null || c.exitNote.hex !== c.detail)) {
         const kind = NATIVE_EXCEPTION_KIND[c.detail];
         const phrase = kind === undefined ? "" : `（${EXIT_CODE_COPY[kind].phrase}）`;
-        return `JVM 记下了异常 ${c.detail}${phrase}，它死在原生代码里，日志里没有更具体的线索。常见于显卡驱动、Java 本体或带本地库的 Mod，可以先更新显卡驱动，再换一个 Java 版本试试。`;
+        return `JVM 记录了异常 ${c.detail}${phrase}，进程在原生代码中崩溃。日志中没有更具体的线索。此问题常见于显卡驱动、Java 本体或带本地库的 Mod。可先更新显卡驱动，再更换 Java 版本重试。`;
       }
       const code = need(c.exitCode, "退出码", "native_crash");
       const note = need(c.exitNote, "退出码说明", "native_crash");
       if (note.code !== code) throw new Error(`退出码说明 ${note.code} 与退出码 ${code} 对不上`);
-      return `退出码 ${note.hex}（${EXIT_CODE_COPY[note.kind].phrase}），日志里没有匹配到已知原因。常见于显卡驱动、Java 本体或带本地库的 Mod，可以先更新显卡驱动，再换一个 Java 版本试试。`;
+      return `退出码 ${note.hex}（${EXIT_CODE_COPY[note.kind].phrase}），日志中未匹配到已知原因。此问题常见于显卡驱动、Java 本体或带本地库的 Mod。可先更新显卡驱动，再更换 Java 版本重试。`;
     },
   },
 };
@@ -701,7 +701,7 @@ export function joinCrashLabels(labels: readonly string[]): string {
 
 /**
  * 崩溃通用句式的主干：「日志指向 A 与 B」。native_crash 是退出码兜底，不来自任何一行日志，
- * 线索只有它时写「退出码指向」，否则紧接着的解释「日志里没有匹配到已知原因」就和这句对不上。
+ * 线索只有它时写「退出码指向」，否则紧接着的解释「日志中未匹配到已知原因」就和这句对不上。
  */
 export function cluePointer(labels: readonly string[]): string {
   const onlyExitCode = labels.every((label) => label === CRASH_CATEGORY.native_crash.label);
@@ -715,10 +715,10 @@ export function crashClueLine(category: CrashCategoryName): string {
 
 export const CRASH_COPY = {
   manualNote: MANUAL_CRASH_NOTE,
-  noClueTitle: "没有匹配到已知原因",
-  noClueExplain: "可以对照完整日志排查，崩溃前的警告往往能找到更早的源头。",
+  noClueTitle: "未匹配到已知原因",
+  noClueExplain: "请对照完整日志排查。崩溃前的警告中往往能找到更早的源头。",
   headline: (categories: readonly string[]) =>
-    categories.length === 0 ? "没有匹配到已知原因" : `找到 ${categories.length} 条线索，${cluePointer(categories.map(crashCategoryLabel))}`,
+    categories.length === 0 ? "未匹配到已知原因" : `找到 ${categories.length} 条线索，${cluePointer(categories.map(crashCategoryLabel))}`,
   exitLine: (relative: string, exitCode: number | null, note: ExitCodeNoteDto | null) => {
     if (exitCode === null) return `${relative}崩溃 · 退出码未知`;
     if (note === null) return `${relative}崩溃 · 退出码 ${exitCode}`;
@@ -729,8 +729,8 @@ export const CRASH_COPY = {
   /** 一键尝试 · 内存。 */
   raiseMemory: (targetMb: number) => `调到 ${formatMemory(targetMb)}`,
   memoryNote: (currentMb: number, followsGlobal: boolean) =>
-    followsGlobal ? `当前最大内存 ${formatMemory(currentMb)}（跟随全局），只改这个实例` : `当前最大内存 ${formatMemory(currentMb)}，只改这个实例`,
-  memoryAtCap: (totalMb: number) => `已到建议上限（本机 ${formatMemory(totalMb)} 的一半），可以关闭其他程序，或减少 Mod 与高清资源包`,
+    followsGlobal ? `当前最大内存 ${formatMemory(currentMb)}（跟随全局），只更改此实例` : `当前最大内存 ${formatMemory(currentMb)}，只更改此实例`,
+  memoryAtCap: (totalMb: number) => `已达建议上限（本机 ${formatMemory(totalMb)} 的一半）。请关闭其他程序，或减少 Mod 与高清资源包`,
   lowerMemory: (targetMb: number) => `调低到 ${formatMemory(targetMb)}`,
   lowerMemoryNote: (currentMb: number) => `本机剩余内存不足以分配 ${formatMemory(currentMb)}`,
   use64BitJava: "改用 64 位 Java",
@@ -771,53 +771,53 @@ export const LAUNCH_WARNING: Readonly<Record<LaunchWarningCode, LaunchWarningCop
   // 后端只在这个版本真受影响时才记这两条，受影响的原因不止一种，这里不点名加载器
   game_path: {
     title: "游戏目录含中文或特殊字符",
-    body: "这个版本在这样的路径下可能读不出文件，可以换到纯英文路径再试。",
+    body: "此版本在这类路径下可能无法读取文件。请更换为纯英文路径后重试。",
     action: CHANGE_GAME_DIR,
   },
   instance_name: {
     title: "实例名含中文或特殊字符",
-    body: "实例目录用的就是这个名字，这个版本在这样的路径下可能读不出文件，可以改成纯英文名字再试。",
+    body: "实例目录与实例同名。此版本在这类路径下可能无法读取文件。请更改为纯英文名称后重试。",
     action: { kind: "rename_instance", label: "重命名实例" },
   },
   onedrive_folder: {
-    title: "游戏目录在 OneDrive 里",
-    body: "OneDrive 同步时会占用或替换正在读写的文件，存档与 Mod 可能读不全。可以换一个不在 OneDrive 里的游戏目录。",
+    title: "游戏目录位于 OneDrive 中",
+    body: "OneDrive 同步时会占用或替换正在读写的文件，存档与 Mod 可能无法完整读取。请更换为不在 OneDrive 中的游戏目录。",
     action: CHANGE_GAME_DIR,
   },
   icloud_folder: {
-    title: "游戏目录在 iCloud 里",
-    body: "iCloud 同步时会占用或替换正在读写的文件，存档与 Mod 可能读不全。可以换一个不在 iCloud 里的游戏目录。",
+    title: "游戏目录位于 iCloud 中",
+    body: "iCloud 同步时会占用或替换正在读写的文件，存档与 Mod 可能无法完整读取。请更换为不在 iCloud 中的游戏目录。",
     action: CHANGE_GAME_DIR,
   },
   long_player_name: {
     title: "角色名超过 16 个字符",
-    body: "Minecraft 1.20.3 及更新的版本进不了存档与服务器。可以到皮肤站换一个不超过 16 个字符的角色名。",
+    body: "Minecraft 1.20.3 及更高版本无法进入存档与服务器。请到皮肤站更换不超过 16 个字符的角色名。",
     action: MANAGE_ACCOUNTS,
   },
   player_name_chars: {
     title: "角色名含空格或非 ASCII 字符",
-    body: "Minecraft 1.20.2 与 1.20.3 进不了存档与服务器。可以换一个只用英文字母、数字与下划线的角色名：离线账户新建一个，皮肤站的到皮肤站改。",
+    body: "Minecraft 1.20.2 与 1.20.3 无法进入存档与服务器。请更换为只含英文字母、数字与下划线的角色名：离线账户需新建账户，外置登录账户需到皮肤站更改。",
     action: MANAGE_ACCOUNTS,
   },
   jvm_memory_unit: {
-    title: "JVM 参数里的内存写法不对",
-    body: "-Xmx、-Xms 的数字后面只能跟 k、m、g、t，例如 -Xmx4g。",
+    title: "JVM 参数中的内存写法无效",
+    body: "-Xmx、-Xms 的数字后只能接 k、m、g、t，例如 -Xmx4g。",
     action: OPEN_INSTANCE_SETTINGS,
   },
   jvm_min_over_max: {
     title: "最小内存大于最大内存",
-    body: "JVM 参数里 -Xms 比 -Xmx 大，Java 会拒绝启动。",
+    body: "JVM 参数中 -Xms 大于 -Xmx，Java 将拒绝启动。",
     action: OPEN_INSTANCE_SETTINGS,
   },
   jvm_max_too_low: {
     title: "最大内存低于 512 MB",
-    body: "游戏多半进不了主界面，可以调高 -Xmx，或删掉它改用内存设置。",
+    body: "游戏很可能无法进入主界面。请调高 -Xmx，或删除该参数并改用内存设置。",
     action: OPEN_INSTANCE_SETTINGS,
   },
   // 封顶与空闲不足合成一条，具体的数写在启动日志里
   auto_memory_short: {
-    title: "自动分配的内存可能不够",
-    body: "这个实例估计要的内存超过了本机能给的上限，或启动时空闲内存少于分配的量，内存吃紧时可能卡顿或崩溃。可以关掉些程序、减少 Mod；用的是 32 位 Java 时换成 64 位。",
+    title: "自动分配的内存可能不足",
+    body: "此实例预计所需的内存超过本机可分配的上限，或启动时空闲内存少于分配量。内存紧张时可能出现卡顿或崩溃。请关闭部分程序或减少 Mod。如使用 32 位 Java，请更换为 64 位。",
     action: OPEN_INSTANCE_SETTINGS,
   },
 };
@@ -889,7 +889,7 @@ export const TASK_TEXT = {
   repairDetail: (mcVersion: string, loader: LoaderKind, loaderVersion: string | null) =>
     loader !== "vanilla" && loaderVersion === null ? `${mcVersion} · ${LOADER_NAME[loader]}` : versionWithLoader(mcVersion, loader, loaderVersion, " · "),
   /** 损坏到连游戏版本都读不出来的实例。 */
-  repairDetailUnknown: "游戏版本读不出来",
+  repairDetailUnknown: "无法读取游戏版本",
   installTitle: (name: string) => `安装 ${name}`,
   installDetail: (instance: string, dependencies: number) =>
     dependencies > 0 ? `到${instanceMention(instance)}，含 ${dependencies} 个前置` : `到${instanceMention(instance)}`,
@@ -900,7 +900,7 @@ export const TASK_TEXT = {
   /** 更新任务的详情后面跟上没有照办的前置：通知会消失，这里留一份全文。 */
   updateDetailWithDeps: (detail: string, deps: string) => `${detail} · ${deps}`,
   /** 新实例就绪后接着装的开局 Mod（一个组合任务）。 */
-  starterTitle: (count: number) => `装上 ${count} 个开局 Mod`,
+  starterTitle: (count: number) => `安装 ${count} 个开局 Mod`,
   starterDetail: instanceMention,
   javaTitle: (major: number) => `下载 Java ${major}`,
   javaDetailPending: "Mojang 运行时 · 手动",
@@ -914,7 +914,7 @@ export const TASK_TEXT = {
   exportDetail: (version: string, instance: string) => `${version} · ${instanceMention(instance)}`,
   moveTitle: (instance: string) => `移动${instanceMention(instance)}`,
   /** 移动任务的详情：目标目录的显示名与路径。不写实例名，改名时 renamedDetail 不会把与实例同名的目录名也换掉。 */
-  moveDetail: (targetName: string, target: string) => `${joinMixed("移到", targetName)} · ${target}`,
+  moveDetail: (targetName: string, target: string) => `${joinMixed("移至", targetName)} · ${target}`,
   /**
    * 实例改名后的详情：只换句子里的实例名。详情是写进任务日志的整句文案，版本号与前置数没有全都留在命令参数里，
    * 重启恢复的任务也没有入队上下文，所以不能按新名字重新生成。
@@ -932,7 +932,7 @@ export const INSTALL_PHASE_LABEL: Readonly<Record<InstallPhase, string>> = {
   assets: "下载资源文件",
   natives: "解压本地库",
   // Forge 与 NeoForge 同一时刻只装一个；前面没有在装的时候这一步转眼就过
-  loader_queue: "等前一个 Forge / NeoForge 安装完成",
+  loader_queue: "等待前一个 Forge / NeoForge 安装完成",
   java: "准备 Java",
   loader_installer: "下载加载器安装器",
   loader_libraries: "下载加载器的库文件",
@@ -943,7 +943,7 @@ export const INSTALL_PHASE_LABEL: Readonly<Record<InstallPhase, string>> = {
   modpack_read: "读取整合包",
   // 这一步除了下载远程文件，也放入认领过的手动下载文件；全都认领过时一个都不下载
   modpack_files: "获取 Mod 与其他文件",
-  modpack_overrides: "解出包内自带的文件",
+  modpack_overrides: "解压包内自带的文件",
   move_dependencies: "补齐共用的游戏文件",
   move_copy: "复制实例与存档备份",
   move_verify: "校验复制出的文件",
@@ -954,7 +954,7 @@ export const INSTALL_PHASE_LABEL: Readonly<Record<InstallPhase, string>> = {
   export_verify: "校验导出的整合包",
   restore_verify: "校验备份",
   restore_extract: "解压备份",
-  restore_commit: "换上恢复出的存档",
+  restore_commit: "替换为恢复出的存档",
 };
 
 /** 分步任务当前在第几步。long 用在横幅这类整句处，short 用在胶囊、任务行这类窄处。 */
@@ -981,9 +981,9 @@ export const MOVE_INTERRUPTED_CODE = "move_interrupted";
  * 同名实例在别的游戏目录里是另一个实例，所以目录对不上、或者不知道发起于哪个目录时都不重试。
  */
 export const RETRY_GAME_DIR_REASON = {
-  elsewhere: (dir: string) => `这个任务发起于游戏目录 ${dir}，切回去再重试`,
-  unknownOrigin: "这条任务记录是旧版本留下的，不知道发起于哪个游戏目录，不能重试；需要的话重新发起",
-  currentUnknown: "还没读到当前的游戏目录，读到后再重试",
+  elsewhere: (dir: string) => `此任务发起于游戏目录 ${dir}，请切换回该目录后重试`,
+  unknownOrigin: "此任务记录来自旧版本，缺少发起时的游戏目录，因此不能重试。如有需要，请重新发起",
+  currentUnknown: "尚未读取到当前游戏目录，请在读取完成后重试",
 } as const;
 
 /**
@@ -991,7 +991,7 @@ export const RETRY_GAME_DIR_REASON = {
  * 重试之后的报错共用。只说为什么不给重试，不提该换什么：落点撞名的要换实例名（失败原因里写着），其余几种是包本身导入不了，
  * 换实例名没有用，一句话里说不全。
  */
-export const RETRY_REPEATS_REASON = "原样重试，结果不会变";
+export const RETRY_REPEATS_REASON = "按原样重试将得到相同结果";
 
 function namedList(names: readonly string[], limit: number): string {
   const named = names
@@ -1005,25 +1005,25 @@ function namedList(names: readonly string[], limit: number): string {
 function moveFollowUpText(item: MoveFollowUpDto, instance: string): string {
   switch (item.kind) {
     case "play_records":
-      return `游玩记录没跟过去：${item.reason}`;
+      return `游玩记录未能随实例移动：${item.reason}`;
     case "world_backups":
-      return `存档备份没跟过去：${item.reason}`;
+      return `存档备份未能随实例移动：${item.reason}`;
     // 记录里还留着这个名字时，实例目录里没有 Mod、存档这些痕迹的实例会被那边的实例库当成依赖版本不列；后端下次打开时
     // 按移动日志再去掉，玩家不用做什么，只是切过去一时找不到它
     case "base_record":
-      return `目标游戏目录的依赖版本记录里没能去掉「${instance}」，切过去后实例库里可能看不到它，下次打开${APP_NAME}时会重试：${item.reason}`;
+      return `未能从目标游戏目录的依赖版本记录中移除「${instance}」，切换过去后实例库中可能不显示该实例，下次打开${APP_NAME}时将重试：${item.reason}`;
     case "cleanup":
-      return `原处还留着 ${item.path}，没能删掉：${item.reason}`;
+      return `原位置仍留有 ${item.path}，未能删除：${item.reason}`;
     // 实例已经在目标里，没存上的只是配置；下次打开时后端按移动日志补上，玩家不用做什么
     case "config":
-      return `配置没存上，下次打开${APP_NAME}时会补上：${item.reason}`;
+      return `配置未能保存，下次打开${APP_NAME}时将重新保存：${item.reason}`;
   }
 }
 
 const BASE_CONFLICT_WHY: Record<BaseConflictReason, string> = {
-  differs: "内容却不同",
-  missing_json: "里面却缺版本 JSON",
-  unreadable_json: "里面的版本 JSON 却读不懂",
+  differs: "但内容不同",
+  missing_json: "但缺少版本 JSON",
+  unreadable_json: "但版本 JSON 无法解析",
 };
 
 /**
@@ -1031,40 +1031,40 @@ const BASE_CONFLICT_WHY: Record<BaseConflictReason, string> = {
  * 切过去在界面里处理；不列的是早先落下、没人用的依赖版本，界面里找不到，只能到文件夹里处理。不替玩家删。
  */
 function baseConflictText(conflict: BaseConflictDto): string {
-  const blocked = `目标游戏目录里的文件夹 ${conflict.path} 和它依赖的版本「${conflict.id}」同名，${BASE_CONFLICT_WHY[conflict.reason]}，放不过去`;
-  if (conflict.dependents.length > 0) return `${blocked}。那边的实例${namedList(conflict.dependents, 2)}靠它运行，不能替换，可以改移到其他游戏目录`;
-  if (conflict.listed) return `${blocked}。它在那边的实例库里，切过去给它改个名字或删掉后再移`;
-  return `${blocked}。它是${APP_NAME}早先落下的依赖版本，没有实例在用，实例库里也看不到；手动删掉或改名这个文件夹后再移`;
+  const blocked = `目标游戏目录中的文件夹 ${conflict.path} 与此实例依赖的版本「${conflict.id}」同名，${BASE_CONFLICT_WHY[conflict.reason]}，无法放入`;
+  if (conflict.dependents.length > 0) return `${blocked}。目标游戏目录中的实例${namedList(conflict.dependents, 2)}依赖该文件夹运行，无法替换。可改为移至其他游戏目录`;
+  if (conflict.listed) return `${blocked}。该版本显示在目标游戏目录的实例库中，请切换过去重命名或删除后再移动`;
+  return `${blocked}。该文件夹是${APP_NAME}早先留下的依赖版本，未被任何实例使用，也不显示在实例库中。请手动删除或重命名该文件夹后再移动`;
 }
 
 /** 拦着一次移动的原因：预检弹窗逐条列出，执行时被拦下的失败原因也用它。 */
 export function moveBlockerReason(blocker: MoveBlockerDto): string {
   switch (blocker.kind) {
     case "same_directory":
-      return "目标就是它现在所在的游戏目录";
+      return "目标与实例当前所在的游戏目录相同";
     case "target_inside_source":
-      return "目标文件夹在这个实例的文件夹里面";
+      return "目标文件夹位于此实例的文件夹内";
     case "name_taken":
-      return "目标游戏目录里已有同名的版本，先给这个实例改个名字再移";
+      return "目标游戏目录中已存在同名版本，请先重命名此实例再移动";
     case "has_dependents":
-      return `实例${namedList(blocker.dependents, 2)}依赖它，先把依赖它的实例移走或删除`;
+      return `实例${namedList(blocker.dependents, 2)}依赖此实例，请先移动或删除这些实例`;
     case "links": {
       const shown = blocker.paths.slice(0, 3).join("、");
       const listed = blocker.paths.length > 3 ? joinMixed(shown, `等 ${blocker.paths.length} 处`) : shown;
-      return `实例里有符号链接或目录联接：${listed}。复制与删除原件都处理不了它们，先换成普通文件夹`;
+      return `实例中有符号链接或目录联接：${listed}。复制与删除原件均无法处理此类链接，请先替换为普通文件夹`;
     }
     // 较早的任务日志只记了基底的 id
     case "base_conflict":
       return blocker.conflicts === undefined
-        ? `目标游戏目录里已有同名、内容却不同的版本：${blocker.bases.join("、")}。它依赖的版本放不过去`
+        ? `目标游戏目录中已存在同名但内容不同的版本：${blocker.bases.join("、")}。此实例依赖的版本无法放入`
         : blocker.conflicts.map(baseConflictText).join("。");
     case "insufficient_space":
-      return `目标盘空间不够：需要 ${formatBytes(blocker.needed)}，只剩 ${formatBytes(blocker.available)}`;
+      return `目标磁盘空间不足：需要 ${formatBytes(blocker.needed)}，剩余 ${formatBytes(blocker.available)}`;
     case "pending":
-      return `这个实例上次的移动中断后还没收尾，两个游戏目录都能访问时重新打开${APP_NAME}，会自动收尾`;
+      return `此实例上次移动中断后尚未收尾。请在两个游戏目录均可访问时重新打开${APP_NAME}以自动收尾`;
     // 只在执行时出现：任务带着发起时的游戏目录，切换之后重试会被后端拦下，不去动新目录里同名的实例
     case "source_changed":
-      return "当前游戏目录已经换了，切回发起移动时的游戏目录再重试";
+      return "当前游戏目录已更换，请切换回发起移动时的游戏目录后重试";
     case "data_too_new":
       return moveTargetDataTooNewReason(blocker);
     case "data_format_unreadable":
@@ -1078,46 +1078,46 @@ export function taskFailureReason(error: TaskError): string {
     case TASK_INTERRUPTED_CODE:
       return `${APP_NAME}关闭时中断`;
     case MOVE_INTERRUPTED_CODE:
-      return `${APP_NAME}关闭时中断，重新打开时已自动收尾：实例要么已在目标游戏目录，要么留在原处`;
+      return `${APP_NAME}关闭时中断，重新打开时已自动收尾：实例已在目标游戏目录，或仍在原处`;
     // 较早的任务日志没有 move_blocker，照后端原文给出
     case "instance_move_blocked":
       return error.move_blocker === undefined ? error.message : moveBlockerReason(error.move_blocker);
     case "instance_move_verify_failed":
-      return "复制出的文件和原件对不上，这次移动已放弃，原件没动";
+      return "复制出的文件与原件不一致，已放弃本次移动，原件未改动";
     // 前端重试前已经比对过，后端还是拦下：切换目录与重试撞在了一起
     case "game_dir_changed":
-      return "当前游戏目录已经换了，切回发起任务时的游戏目录再重试";
+      return "当前游戏目录已更换，请切换回发起任务时的游戏目录后重试";
     case "network_failed":
       return "网络连接失败";
     case "hash_mismatch":
-      return "下载到的文件和官方记录不一致";
+      return "下载的文件与官方记录不一致";
     case "install_unsafe_path":
-      return "版本文件里有指向游戏目录之外的路径，已拒绝写入";
+      return "版本文件中有指向游戏目录以外的路径，已拒绝写入";
     // 主项或前置有一个不是 .jar 就整份不装，是哪个文件在后端原文里
     case "mod_file_unsupported":
-      return "要装的文件不是 .jar，这一版只支持 .jar 格式的 Mod";
+      return "要安装的文件不是 .jar，当前版本只支持 .jar 格式的 Mod";
     case "loader_library_missing":
       return LOADER_LIBRARY_MISSING_REASON;
     case "curseforge_key_rejected":
-      return "CurseForge 拒绝了下载密钥。设置环境变量 PETALFALL_CURSEFORGE_API_KEY 换一个可用的密钥后重试";
+      return "CurseForge 拒绝了下载密钥。请在环境变量 PETALFALL_CURSEFORGE_API_KEY 中设置可用的密钥后重试";
     case "curseforge_key_missing":
-      return "有文件只能从 CurseForge 下载，需要先设置环境变量 PETALFALL_CURSEFORGE_API_KEY";
+      return "部分文件只能从 CurseForge 下载。请先设置环境变量 PETALFALL_CURSEFORGE_API_KEY";
     case "distribution_blocked":
       // 较早的任务日志只存了错误码与原文（原文里列着文件名），没有清单时照原文给出
       return error.blocked_files === undefined ? error.message : `有 ${error.blocked_files.length} 个文件需要到 CurseForge 网页手动下载`;
     case "modpack_unsupported_compression":
-      return "整合包用了不支持的压缩方式，用整合包作者发布的原始文件再试";
+      return "整合包使用了不支持的压缩方式。请使用整合包作者发布的原始文件重试";
     case "world_in_use":
-      return "这个存档正被游戏打开";
+      return "此存档正被游戏打开";
     case "world_backup_corrupt":
       return "备份文件已损坏，无法恢复";
     case "world_backup_not_found":
-      return "这份备份已经不在了";
+      return "此备份已不存在";
     // 原存档已进回收站、恢复出的副本留在临时目录：两个位置都在后端原文里，统一说法会把它们丢掉
     case "world_restore_incomplete":
       return error.message;
     case "modpack_export_check_failed":
-      return "导出的文件没通过校验，已删除";
+      return "导出的文件未通过校验，已删除";
     case "game_dir_data_too_new":
     case "data_format_unreadable":
       return DATA_FORMAT_TASK_FAILURE[error.code];
@@ -1129,13 +1129,13 @@ export function taskFailureReason(error: TaskError): string {
 /** 目标实例正在运行时，任务完成 Toast 正文末尾追加。 */
 export const NEXT_LAUNCH_SUFFIX = "，下次启动生效";
 
-const ALL_MODS_LATEST = "所有 Mod 都是最新的";
+const ALL_MODS_LATEST = "所有 Mod 均已是最新版本";
 
 /** 安装时没有套上默认设置的原因（通知正文）。 */
 const TEMPLATE_SKIP_REASON: Readonly<Record<TemplateSkipReason, string>> = {
   disabled: "新建实例时沿用默认设置已在设置的「游戏」分区关闭",
-  empty: "安装时没有找到默认设置，可能已被清除",
-  shared_working_dir: "这个实例与其他未隔离的实例共用 .minecraft 里的设置",
+  empty: "安装时未找到默认设置，可能已被清除",
+  shared_working_dir: "此实例与其他未隔离的实例共用 .minecraft 中的设置",
 };
 
 /**
@@ -1143,78 +1143,78 @@ const TEMPLATE_SKIP_REASON: Readonly<Record<TemplateSkipReason, string>> = {
  * 当前目录的同名实例上，所以没做。missed 是因此没做的事，没有为 null。
  */
 function landedElsewhere(dir: string, missed: string | null): string {
-  return missed === null ? `它在游戏目录 ${dir} 里，切回去再启动` : `它在游戏目录 ${dir} 里，当前已换到别的目录，${missed}；切回去再启动`;
+  return missed === null ? `该实例位于游戏目录 ${dir}，请切换回该目录后启动` : `该实例位于游戏目录 ${dir}，当前已切换到其他目录，${missed}。请切换回该目录后启动`;
 }
 
 /** 新建、导入落地时目录已换：没写上的封面与侧栏固定。 */
 function unsettled(cover: boolean, pin: boolean): string | null {
-  if (cover && pin) return "封面与侧栏固定没有写上";
-  if (cover) return "封面没有写上";
-  return pin ? "没有固定到侧栏" : null;
+  if (cover && pin) return "封面与侧栏固定均未设置";
+  if (cover) return "封面未设置";
+  return pin ? "未固定到侧栏" : null;
 }
 
 /** 备份完成通知正文里的大小，清掉了旧的自动备份时带上份数。 */
 function backupSizeLine(size: number, pruned: number): string {
-  return pruned > 0 ? `${formatBytes(size)} · 清理了 ${pruned} 份旧的自动备份` : formatBytes(size);
+  return pruned > 0 ? `${formatBytes(size)} · 已清理 ${pruned} 份旧的自动备份` : formatBytes(size);
 }
 
 export const TASK_TOAST = {
-  ready: (name: string) => ({ title: `「${name}」已就绪`, body: "可以启动游戏了" }),
+  ready: (name: string) => ({ title: `「${name}」已安装完成` }),
   readyElsewhere: (name: string, dir: string, cover: boolean, pin: boolean) => ({ title: `「${name}」已就绪`, body: landedElsewhere(dir, unsettled(cover, pin)) }),
   importedElsewhere: (name: string, dir: string, cover: boolean, pin: boolean) => ({ title: `「${name}」已导入`, body: landedElsewhere(dir, unsettled(cover, pin)) }),
   repairedElsewhere: (name: string, dir: string, reinstalledLoader: boolean, launchAfter: boolean) => ({
     title: reinstalledLoader ? `「${name}」的加载器已重新安装` : `「${name}」已修复`,
-    body: landedElsewhere(dir, launchAfter ? "没有接着启动" : null),
+    body: landedElsewhere(dir, launchAfter ? "未继续启动" : null),
   }),
   imported: (name: string, modCount: number | null) => (modCount === null ? { title: `「${name}」已导入` } : { title: `「${name}」已导入`, body: `含 ${modCount} 个 Mod` }),
   repaired: (name: string) => ({ title: `「${name}」已修复` }),
   loaderReinstalled: (name: string) => ({ title: `「${name}」的加载器已重新安装` }),
   /** 重试「关闭时中断」的新建时，发现它在中断之前已经装完了。 */
-  installFinishedBeforeInterrupt: (name: string) => ({ title: `「${name}」已经装好了` }),
+  installFinishedBeforeInterrupt: (name: string) => ({ title: `「${name}」已安装完成` }),
   modInstalled: (mod: string, dependencies: number, instance: string) => ({
     title: dependencies > 0 ? `已安装 ${mod} 及 ${dependencies} 个前置` : `已安装 ${mod}`,
-    body: `装入「${instance}」`,
+    body: `安装到「${instance}」`,
   }),
-  modUpdated: (mod: string, instance: string) => ({ title: `已更新 ${mod}`, body: `「${instance}」· 旧版本已保留，可以回滚` }),
-  modsUpdated: (count: number, instance: string) => ({ title: `已更新 ${count} 个 Mod`, body: `「${instance}」· 旧版本已保留，可以回滚` }),
+  modUpdated: (mod: string, instance: string) => ({ title: `已更新 ${mod}`, body: `「${instance}」· 旧版本已保留，可回滚` }),
+  modsUpdated: (count: number, instance: string) => ({ title: `已更新 ${count} 个 Mod`, body: `「${instance}」· 旧版本已保留，可回滚` }),
   /** 更新不走确认计划：新版本要的必需前置没有照办时，完成通知之后补一条，正文写后端原文。 */
-  updateDepsSkipped: (instance: string, notes: readonly string[]) => ({ title: `「${instance}」有 ${notes.length} 个前置要留意`, body: notes.join("；") }),
+  updateDepsSkipped: (instance: string, notes: readonly string[]) => ({ title: `「${instance}」有 ${notes.length} 个前置需要注意`, body: notes.join("；") }),
   /** 「全部更新」重试时，上一次已经全部换好（或玩家另行更新、移除了），这一次没有要换的。 */
   modsAlreadyLatest: (instance: string) => ({ title: ALL_MODS_LATEST, body: `「${instance}」` }),
-  resourcePack: (name: string) => ({ title: `已安装资源包 ${name}`, body: "进入游戏后在「选项 → 资源包」里启用" }),
+  resourcePack: (name: string) => ({ title: `已安装资源包 ${name}`, body: "请进入游戏后在「选项 → 资源包」中启用" }),
   shader: (name: string, instance: string) => ({ title: `已安装光影 ${name}`, body: `已设为「${instance}」的当前光影` }),
   datapack: (name: string, world: string | null) => ({
     title: `已安装数据包 ${name}`,
-    body: world === null ? "这个实例还没有存档，创建新世界时在「数据包」里选择它" : `已放入存档「${world}」`,
+    body: world === null ? "此实例尚无存档。创建新世界时，请在「数据包」中选择此数据包" : `已放入存档「${world}」`,
   }),
-  java: (major: number) => ({ title: `Java ${major} 已就绪`, body: "需要它的实例会自动使用" }),
+  java: (major: number) => ({ title: `Java ${major} 已就绪`, body: "需要此 Java 的实例将自动使用" }),
   /** 下载完已固定给某个实例（崩溃诊断里的「下载 Java N」）。 */
-  javaPinned: (major: number, instance: string) => ({ title: `Java ${major} 已就绪`, body: `「${instance}」下次启动会用它` }),
+  javaPinned: (major: number, instance: string) => ({ title: `Java ${major} 已就绪`, body: `「${instance}」将在下次启动时使用` }),
   /**
    * 要固定给它、或通知上要带启动的实例在发起下载时的游戏目录里，当前已换到别的目录：按实例名做会落到这边的同名实例上，
    * 所以没做。pinned 为 true 时是没固定上。
    */
   javaElsewhere: (major: number, instance: string, dir: string, pinned: boolean) => ({
     title: `Java ${major} 已就绪`,
-    body: pinned ? `「${instance}」在游戏目录 ${dir} 里，当前已换到别的目录，没有固定给它；切回去后在它的设置里选 Java ${major}` : `「${instance}」在游戏目录 ${dir} 里，切回去再启动`,
+    body: pinned ? `「${instance}」位于游戏目录 ${dir}，当前已切换到其他目录，未为该实例固定此 Java。请切换回该目录后在实例设置中选择 Java ${major}` : `「${instance}」位于游戏目录 ${dir}，请切换回该目录后启动`,
   }),
   /** 从任务日志恢复后重试成功、已没有入队时上下文的任务。 */
   finished: (title: string) => ({ title: `已完成：${title}` }),
   failed: (title: string, reason: string) => ({ title: `下载失败：${title}`, body: reason }),
   /** 补全不止下载：还要解压、校验、跑安装器，标题不说下载。 */
-  repairFailed: (title: string, reason: string) => ({ title: `${title}没有完成`, body: reason }),
+  repairFailed: (title: string, reason: string) => ({ title: `${title}失败`, body: reason }),
   /** 导入同样不止下载，还可能没开工就被占用拒绝。名字用实例名，与开始、完成通知一致；任务标题写的是整合包自己的名字。 */
-  importFailed: (instance: string, reason: string) => ({ title: `导入「${instance}」没有完成`, body: reason }),
+  importFailed: (instance: string, reason: string) => ({ title: `导入「${instance}」失败`, body: reason }),
   exportStarted: (name: string) => ({ title: `已开始导出「${name}」`, body: "进度见下载任务" }),
   /** bundled：打包进文件的 Mod 数；没有时不写正文。 */
   exported: (name: string, bundled: number) =>
-    bundled > 0 ? { title: `已导出「${name}」`, body: `${bundled} 个 Mod 打包进了文件，分享前确认作者允许转载` } : { title: `已导出「${name}」` },
+    bundled > 0 ? { title: `已导出「${name}」`, body: `${bundled} 个 Mod 已打包进文件。分享前请确认作者允许转载` } : { title: `已导出「${name}」` },
   exportFailed: (title: string, reason: string) => ({ title: `导出失败：${title}`, body: reason }),
   moveStarted: (instance: string) => ({ title: `已开始移动「${instance}」`, body: "进度见下载任务" }),
-  moved: (instance: string, targetName: string) => ({ title: `已移到「${targetName}」`, body: `「${instance}」已不在当前游戏目录里，切换过去就能玩` }),
+  moved: (instance: string, targetName: string) => ({ title: `已移至「${targetName}」`, body: `「${instance}」已不在当前游戏目录中` }),
   /** 移动已经完成、有几项没跟过去：完成通知之后补一条，正文逐项写原因。 */
   moveFollowUps: (instance: string, items: readonly MoveFollowUpDto[]) => ({
-    title: `「${instance}」已移过去，有 ${items.length} 项要留意`,
+    title: `「${instance}」已移动，有 ${items.length} 项需要注意`,
     body: items.map((item) => moveFollowUpText(item, instance)).join("；"),
   }),
   /**
@@ -1223,10 +1223,10 @@ export const TASK_TOAST = {
    */
   moveQueueCancelled: (instance: string, titles: readonly string[]) => ({
     title: `已取消 ${titles.length} 个排队中的任务`,
-    body: `「${instance}」已不在当前游戏目录里，这些任务开始了也会失败，切换过去后重新发起：${titles.join("、")}`,
+    body: `「${instance}」已不在当前游戏目录中，这些任务开始后也将失败。请切换过去后重新发起：${titles.join("、")}`,
   }),
   /** 移动不是下载，失败不并进「n 个下载失败」。 */
-  moveFailed: (title: string, reason: string) => ({ title: `${title}没有完成`, body: reason }),
+  moveFailed: (title: string, reason: string) => ({ title: `${title}失败`, body: reason }),
   switchAction: "切换过去",
   failedMany: (count: number, reasons: readonly string[]) => ({
     title: `${count} 个下载失败`,
@@ -1234,28 +1234,28 @@ export const TASK_TOAST = {
   }),
   cancelled: (title: string) => ({ title: `已取消：${title}` }),
   /** 备份、导出、恢复存档的任务失败：它们不是下载，不并进「n 个下载失败」。 */
-  worldFailed: (title: string, reason: string) => ({ title: `${title}没有完成`, body: reason }),
+  worldFailed: (title: string, reason: string) => ({ title: `${title}失败`, body: reason }),
   backupStarted: (world: string) => ({ title: `已开始备份「${world}」`, body: "进度见下载任务" }),
   worldBackedUp: (world: string, size: number, pruned: number) => ({ title: `已备份「${world}」`, body: backupSizeLine(size, pruned) }),
   /** 备份途中切了游戏目录：备份在发起时那个目录里，「查看备份」按实例名跳会跳到这边的同名实例上，所以不带。 */
   worldBackedUpElsewhere: (world: string, size: number, pruned: number, dir: string) => ({
     title: `已备份「${world}」`,
-    body: `${backupSizeLine(size, pruned)} · 备份在游戏目录 ${dir} 里，切回去再查看`,
+    body: `${backupSizeLine(size, pruned)} · 备份位于游戏目录 ${dir}，请切换回该目录后查看`,
   }),
   worldExported: (world: string, path: string) => ({ title: `已导出「${world}」`, body: path }),
   worldRestored: (world: string, previousInRecycleBin: boolean) =>
-    previousInRecycleBin ? { title: `已恢复「${world}」`, body: "原来的存档已移入回收站" } : { title: `已恢复「${world}」` },
+    previousInRecycleBin ? { title: `已恢复「${world}」`, body: "原存档已移至回收站" } : { title: `已恢复「${world}」` },
   viewBackupsAction: "查看备份",
   openContainingAction: "打开所在文件夹",
-  duplicate: (name: string) => ({ title: `${name} 已在下载队列里` }),
-  starterInstalled: (instance: string, count: number) => ({ title: `已给「${instance}」装上 ${count} 个 Mod` }),
+  duplicate: (name: string) => ({ title: `${name} 已在下载队列中` }),
+  starterInstalled: (instance: string, count: number) => ({ title: `已为「${instance}」安装 ${count} 个 Mod` }),
   /** 新建时勾了沿用默认设置、安装结果却是跳过：就绪通知之后补一条，正文说原因。 */
-  templateSkipped: (instance: string, reason: TemplateSkipReason) => ({ title: `「${instance}」没有沿用默认设置`, body: TEMPLATE_SKIP_REASON[reason] }),
+  templateSkipped: (instance: string, reason: TemplateSkipReason) => ({ title: `「${instance}」未沿用默认设置`, body: TEMPLATE_SKIP_REASON[reason] }),
   /** 要装的 Mod 连同前置都已在实例里，不入队。 */
-  alreadyInstalled: (name: string, instance: string) => ({ title: `${name} 已经装在「${instance}」里了` }),
+  alreadyInstalled: (name: string, instance: string) => ({ title: `${name} 已安装在「${instance}」中` }),
   enqueued: (name: string, instances: readonly string[]) => ({
     title: `已加入下载队列：${name}`,
-    body: instances.length === 1 ? `装入「${instances[0]}」` : `装入 ${instances.length} 个实例，进度见下载任务`,
+    body: instances.length === 1 ? `安装到「${instances[0]}」` : `安装到 ${instances.length} 个实例，进度见下载任务`,
   }),
   launchAction: "启动",
   /** 在资源管理器里选中刚生成的文件。 */
@@ -1267,57 +1267,57 @@ export const TASK_TOAST = {
 // ---------------------------------------------------------------- 通知目录
 
 export const TOAST_COPY = {
-  crashed: (name: string) => `「${name}」崩溃了`,
+  crashed: (name: string) => `「${name}」已崩溃`,
   launchFailed: (name: string) => `「${name}」启动失败`,
   stopFailed: "无法结束游戏进程",
   allModsLatest: ALL_MODS_LATEST,
   modRemoved: (name: string) => `已移除 ${name}`,
   modsEnabled: (count: number) => `已启用 ${count} 个 Mod`,
-  modsDisabled: (count: number) => ({ title: `已停用 ${count} 个 Mod`, body: "文件名后加了 .disabled，随时可以再启用" }),
-  modsToggleFailed: (count: number, enabled: boolean) => (enabled ? `${count} 个 Mod 没能启用` : `${count} 个 Mod 没能停用`),
+  modsDisabled: (count: number) => ({ title: `已停用 ${count} 个 Mod`, body: "文件名后已添加 .disabled" }),
+  modsToggleFailed: (count: number, enabled: boolean) => (enabled ? `${count} 个 Mod 启用失败` : `${count} 个 Mod 停用失败`),
   modAdded: (fileName: string) => `已添加 ${fileName}`,
   modsAdded: (count: number) => `已添加 ${count} 个 Mod`,
-  modsAddFailed: (added: number, failed: number) => (added === 0 ? `${failed} 个 Mod 没能添加` : `已添加 ${added} 个 Mod，${failed} 个没能添加`),
+  modsAddFailed: (added: number, failed: number) => (added === 0 ? `${failed} 个 Mod 添加失败` : `已添加 ${added} 个 Mod，${failed} 个添加失败`),
   modsRemoved: (count: number) => `已移除 ${count} 个 Mod`,
-  modsRemoveFailed: (count: number) => `${count} 个 Mod 没能移除`,
+  modsRemoveFailed: (count: number) => `${count} 个 Mod 移除失败`,
   /** 批量动作里失败的几项原因不止一种时的正文；只有一种时直接写后端原文。 */
   mixedReasons: "原因各不相同",
-  updateIgnored: (name: string) => ({ title: `已忽略 ${name} 的更新`, body: "检查更新时会跳过它，可以在更多菜单里恢复" }),
+  updateIgnored: (name: string) => ({ title: `已忽略 ${name} 的更新`, body: "检查更新时将跳过此项，可在更多菜单中恢复" }),
   updateRestored: (name: string) => `已恢复检查 ${name} 的更新`,
   rolledBack: (name: string, from: string, to: string) => ({ title: `已回滚 ${name}`, body: `${to} → ${from}` }),
-  cannotRollback: "这条记录不能回滚",
+  cannotRollback: "此记录无法回滚",
   instanceDeleted: (name: string, worlds: number) =>
-    worlds > 0 ? { title: `已删除「${name}」`, body: `${worlds} 个存档已移入回收站` } : { title: `已删除「${name}」` },
-  playRecordsLagging: (name: string) => ({ title: `「${name}」的游玩记录没能跟着改`, body: "之后会自动补上" }),
+    worlds > 0 ? { title: `已删除「${name}」`, body: `${worlds} 个存档已移至回收站` } : { title: `已删除「${name}」` },
+  playRecordsLagging: (name: string) => ({ title: `「${name}」的游玩记录未能同步更新`, body: "后续将自动补全" }),
   accountDeleted: (name: string) => `已删除账户 ${name}`,
   accountSwitched: (name: string) => `已切换到 ${name}`,
-  instanceSelected: (name: string) => ({ title: `「${name}」已设为当前实例`, body: "主页的「继续游玩」会显示它" }),
-  settingChanged: (name: string, item: string, value: string) => ({ title: joinMixed(`「${name}」的`, item, `已改为 ${value}`), body: "下次启动生效" }),
+  instanceSelected: (name: string) => ({ title: `「${name}」已设为当前实例`, body: "主页的「继续游玩」将显示此实例" }),
+  settingChanged: (name: string, item: string, value: string) => ({ title: joinMixed(`「${name}」的`, item, `已更改为 ${value}`), body: "下次启动生效" }),
   networkRestored: (failed: number) => (failed === 0 ? { title: "网络已恢复" } : { title: "网络已恢复", body: `有 ${failed} 个下载失败` }),
   retryAllAction: "全部重试",
   copyFailed: "复制失败",
-  pinLimit: "侧栏最多固定 5 个实例，先取消固定一个",
+  pinLimit: "侧栏最多固定 5 个实例，请先取消固定一个实例",
   loggedIn: (name: string) => `已登录 ${name}`,
   offlineAdded: (name: string) => `已添加离线账户 ${name}`,
   authlibAdded: (name: string, server: string) => ({ title: `已添加 ${name}`, body: `外置登录 · ${server}` }),
   /** 由启动拦截触发的登录或添加账户成功后，Toast 正文。 */
   continuingLaunch: (instance: string) => `正在启动「${instance}」`,
-  templateSaved: (instance: string) => ({ title: `已把「${instance}」的设置保存为默认`, body: "新建实例时可以在确认步沿用" }),
+  templateSaved: (instance: string) => ({ title: `已将「${instance}」的设置保存为默认`, body: "新建实例时可在确认步沿用" }),
   templateCleared: "已清除默认设置",
   /** 失败卡上选了「以离线方式进单人」，游戏起来之后。 */
-  offlineLaunched: (name: string) => ({ title: `「${name}」以离线方式启动`, body: "这一局只能玩单人游戏，多人服务器与 Realms 用不了" }),
+  offlineLaunched: (name: string) => ({ title: `「${name}」以离线方式启动`, body: "本次游戏只能进入单人游戏，多人服务器与 Realms 不可用" }),
   viewCrashAction: "查看诊断",
   /** 游戏退出后的自动备份有存档没备份成：正文是第一个失败存档的后端原文。 */
-  autoBackupFailed: (instance: string, message: string) => ({ title: `「${instance}」的自动备份没有完成`, body: message }),
+  autoBackupFailed: (instance: string, message: string) => ({ title: `「${instance}」的自动备份未完成`, body: message }),
   /** 改名已完成，存档备份还留在旧名下。 */
-  backupsNotMoved: (name: string, path: string) => ({ title: `「${name}」的存档备份没能跟着改名`, body: `备份还在 ${path}` }),
-  backupDeleted: { title: "已删除一份备份", body: "已移入回收站" },
+  backupsNotMoved: (name: string, path: string) => ({ title: `「${name}」的存档备份未能同步重命名`, body: `备份仍在 ${path}` }),
+  backupDeleted: { title: "已删除一份备份", body: "已移至回收站" },
   /** 关闭前启动的游戏还在运行，这次打开后接了回来。 */
-  gameReattached: (name: string) => `已接回还在运行的「${name}」`,
+  gameReattached: (name: string) => `已重新连接仍在运行的「${name}」`,
   /** 上次关闭前在跑的那局游戏的记录读不出来：后端把它改名留存到 movedTo，改名也失败时为 null，记录还在 path。 */
   brokenGameRecord: (path: string, movedTo: string | null) => ({
-    title: "上次关闭前那局游戏的记录读不出来",
-    body: `${movedTo === null ? `记录没能移走，还在 ${path}` : `记录已移到 ${movedTo}`}，这一局的游玩时长与崩溃诊断不会补记`,
+    title: "无法读取上次关闭时运行中的游戏记录",
+    body: `${movedTo === null ? `记录未能移走，仍在 ${path}` : `记录已移至 ${movedTo}`}。该次游戏的游玩时长与崩溃诊断将不会补记`,
   }),
   copyErrorAction: "复制错误信息",
   openFolderAction: "打开文件夹",
@@ -1332,78 +1332,78 @@ export function accountKindLabel(kind: AccountKind, authServer: string | null): 
 
 /** 外层统一错误处理（useRunner）用的标题：说清「什么没成功」。 */
 export const ACTION_ERROR = {
-  discardExportLeftovers: "没能清理上次没写完的导出文件",
+  discardExportLeftovers: "无法清理上次未完成的导出文件",
   launch: (name: string) => `「${name}」启动失败`,
   stop: "无法结束游戏进程",
-  selectAccount: "没能切换账户",
-  removeAccount: "没能删除账户",
-  refreshAccount: "没能刷新账户",
-  addOffline: "没能添加离线账户",
-  microsoftLogin: "没能开始微软登录",
-  authlib: "外置登录没有完成",
-  createInstance: "没能开始新建实例",
-  importModpack: "没能开始导入整合包",
-  exportModpack: "没能开始导出整合包",
-  moveInstance: "没能开始移动实例",
-  revealExport: "没能打开导出文件所在的文件夹",
-  repair: "没能开始补全游戏文件",
-  reinstallLoader: `没能开始${REINSTALL_LOADER_LABEL}`,
-  deleteInstance: (name: string) => `没能删除「${name}」`,
-  renameInstance: "没能重命名实例",
-  instanceSettings: "实例设置没有保存",
-  importCoverImage: "图片没能用到卡面上",
-  settings: "设置没有保存",
-  gameDirectory: "没能切换游戏目录",
-  pin: "侧栏固定没有保存",
-  selectInstance: "没能设为当前实例",
-  toggleMod: "Mod 开关没有生效",
-  addMod: "没能添加 Mod",
-  removeMod: "没能移除 Mod",
-  updateMods: "没能检查 Mod 更新",
-  updateHold: "更新检查设置没有保存",
-  install: "没能加入下载队列",
-  probeNetwork: "没能检测网络连接",
-  rollback: "没能回滚",
-  saveTemplate: "没能保存默认设置",
-  clearTemplate: "没能清除默认设置",
-  cancelTask: "没能取消任务",
-  openFolder: "没能打开文件夹",
-  backupWorld: "没能开始备份存档",
-  restoreWorld: "没能开始恢复存档",
-  exportWorld: "没能开始导出存档",
-  deleteWorldBackup: "没能删除这份备份",
-  installJava: "没能开始下载 Java",
-  dedicatedGpu: "没能改用独立显卡",
-  servers: "服务器列表没有保存",
-  firstRun: "首次设置没有保存",
-  saveJournal: "下载任务记录没有保存",
-  loadCrash: "崩溃报告读不出来",
+  selectAccount: "无法切换账户",
+  removeAccount: "无法删除账户",
+  refreshAccount: "无法刷新账户",
+  addOffline: "无法添加离线账户",
+  microsoftLogin: "无法开始微软登录",
+  authlib: "外置登录未完成",
+  createInstance: "无法开始新建实例",
+  importModpack: "无法开始导入整合包",
+  exportModpack: "无法开始导出整合包",
+  moveInstance: "无法开始移动实例",
+  revealExport: "无法打开导出文件所在的文件夹",
+  repair: "无法开始补全游戏文件",
+  reinstallLoader: `无法开始${REINSTALL_LOADER_LABEL}`,
+  deleteInstance: (name: string) => `无法删除「${name}」`,
+  renameInstance: "无法重命名实例",
+  instanceSettings: "实例设置未保存",
+  importCoverImage: "无法将图片应用到卡面",
+  settings: "设置未保存",
+  gameDirectory: "无法切换游戏目录",
+  pin: "侧栏固定未保存",
+  selectInstance: "无法设为当前实例",
+  toggleMod: "Mod 开关未生效",
+  addMod: "无法添加 Mod",
+  removeMod: "无法移除 Mod",
+  updateMods: "无法检查 Mod 更新",
+  updateHold: "更新检查设置未保存",
+  install: "无法加入下载队列",
+  probeNetwork: "无法检测网络连接",
+  rollback: "无法回滚",
+  saveTemplate: "无法保存默认设置",
+  clearTemplate: "无法清除默认设置",
+  cancelTask: "无法取消任务",
+  openFolder: "无法打开文件夹",
+  backupWorld: "无法开始备份存档",
+  restoreWorld: "无法开始恢复存档",
+  exportWorld: "无法开始导出存档",
+  deleteWorldBackup: "无法删除此备份",
+  installJava: "无法开始下载 Java",
+  dedicatedGpu: "无法改用独立显卡",
+  servers: "服务器列表未保存",
+  firstRun: "无法保存首次设置",
+  saveJournal: "下载任务记录未保存",
+  loadCrash: "无法读取崩溃报告",
   /** 开机时问后端有没有还在运行的游戏，没问出结果。 */
-  recoverGame: "没能接回还在运行的游戏",
+  recoverGame: "无法重新连接仍在运行的游戏",
   /** 接回的一局，接回之前的日志没能垫进日志面板。 */
-  backfillSessionLog: "这一局接回之前的日志读不出来",
-  refreshInstances: "实例列表没能刷新",
-  refreshAccounts: "账户列表没能刷新",
-  artStatus: "原版材质状态读不出来",
-  cancelLogin: "没能取消微软登录",
-  relogin: "没能重新登录",
-  readInstanceSettings: "实例设置读不出来",
+  backfillSessionLog: "无法读取本次游戏重新连接前的日志",
+  refreshInstances: "无法刷新实例列表",
+  refreshAccounts: "无法刷新账户列表",
+  artStatus: "无法读取原版材质状态",
+  cancelLogin: "无法取消微软登录",
+  relogin: "无法重新登录",
+  readInstanceSettings: "无法读取实例设置",
   subscribe: "后端事件订阅失败",
   /** 任务本身已完成，完成后的落地（写封面、固定、刷新列表）出错。 */
-  landTask: (title: string) => joinMixed(title, "已完成，后续设置没有写入"),
+  landTask: (title: string) => joinMixed(title, "已完成，后续设置未写入"),
 } as const;
 
 /** 切换游戏目录：设置页的其他文件夹、实例库的目录选择与空状态走同一个流程，说法也是同一套。 */
 export const GAME_DIR_SWITCH_COPY = {
-  busyReason: "有游戏或下载在进行，结束后再切换",
-  unavailableReason: "位置访问不到，无法切过去",
-  bangError: "路径里不能有「!」，Java 会读不出里面的游戏文件",
+  busyReason: "有游戏或下载正在进行，结束后才能切换",
+  unavailableReason: "位置不可访问，无法切换",
+  bangError: "路径中不能包含「!」，否则 Java 无法读取该位置的游戏文件",
   confirmTitle: (name: string) => `切换到「${name}」？`,
-  confirmBody: "实例库会换成这个目录里的实例，原目录的文件不会被移动或删除。",
+  confirmBody: "实例库将切换为此目录中的实例。原目录中的文件不会被移动或删除。",
   confirmLabel: "切换",
-  emptyTitle: "这个目录还没有实例",
-  emptyBody: (name: string, versions: number) => `「${name}」里有 ${versions} 个版本，切过去就能玩，文件不会被移动。`,
-  emptyAction: (name: string) => joinMixed("切到", name),
+  emptyTitle: "此目录中暂无实例",
+  emptyBody: (name: string, versions: number) => `「${name}」中有 ${versions} 个版本。切换时不会移动文件。`,
+  emptyAction: (name: string) => joinMixed("切换到", name),
 } as const;
 
 /** 此刻切不到这个目录的原因，可以直接交给 disabledReason；能切时为 undefined。先说进行中的游戏与任务：等它们结束就能切。 */
@@ -1414,12 +1414,12 @@ export function gameDirSwitchReason(busy: boolean, available: boolean): string |
 
 /** 启动时首查各切片失败的通知标题。 */
 export const BOOT_SLICE_ERROR = {
-  settings: "设置读不出来",
-  accounts: "账户列表读不出来",
-  instances: "实例列表读不出来",
-  pins: "侧栏固定读不出来",
-  tasks: "下载任务记录读不出来",
-  firstRun: "首次启动状态读不出来",
+  settings: "无法读取设置",
+  accounts: "无法读取账户列表",
+  instances: "无法读取实例列表",
+  pins: "无法读取侧栏固定",
+  tasks: "无法读取下载任务记录",
+  firstRun: "无法读取首次启动状态",
 } as const;
 
 // ---------------------------------------------------------------- 确认对话框
@@ -1436,53 +1436,53 @@ export const CONFIRM_COPY = {
   keepTasks: "不取消",
   stopGame: (name: string) => ({
     title: "结束游戏？",
-    body: `会直接结束「${name}」的游戏进程，没保存的进度可能丢失。正常退出请在游戏菜单里保存并退出。`,
+    body: `将直接结束「${name}」的游戏进程，未保存的进度可能丢失。如需正常退出，请在游戏菜单中保存并退出。`,
     confirmLabel: "结束游戏",
   }),
   replaceLoading: (next: string, occupant: string) => ({
     title: `改为启动「${next}」？`,
-    body: `「${occupant}」还在启动，会先取消它。`,
+    body: `「${occupant}」正在启动，将先取消此次启动。`,
     confirmLabel: "改为启动",
   }),
   replaceRunning: (next: string, occupant: string) => ({
     title: `结束「${occupant}」并启动「${next}」？`,
-    body: `${APP_NAME}同一时间只运行一个游戏。没保存的进度可能丢失，建议先在游戏菜单里保存并退出。`,
+    body: `${APP_NAME}同一时间只运行一个游戏。未保存的进度可能丢失。建议先在游戏菜单中保存并退出。`,
     confirmLabel: "结束并启动",
   }),
   occupantGone: (next: string, occupant: string) => ({
     title: `启动「${next}」？`,
-    body: `「${occupant}」已经退出了。`,
+    body: `「${occupant}」已退出。`,
     confirmLabel: "启动",
   }),
   cancelCreate: (taskTitle: string, instance: string) => ({
     title: `取消${quoted(taskTitle)}？`,
-    body: `「${instance}」还没装好，取消后这个实例会被删除。`,
+    body: `「${instance}」尚未安装完成，取消后此实例将被删除。`,
     confirmLabel: "取消任务",
   }),
   cancelRepair: (taskTitle: string, instance: string) => ({
     title: `取消${quoted(taskTitle)}？`,
-    body: `「${instance}」会停在文件不完整的状态，之后可以再点「修复实例」。`,
+    body: `「${instance}」的文件将保持不完整。之后可再次点击「修复实例」。`,
     confirmLabel: "取消任务",
   }),
   cancelAll: (count: number, creating: number, repairing: number, downloads: number) => {
     const parts: string[] = [];
-    if (creating > 0) parts.push(`正在新建的 ${creating} 个实例会被删除`);
-    if (repairing > 0) parts.push(`正在修复的 ${repairing} 个实例会保持文件不完整`);
+    if (creating > 0) parts.push(`正在新建的 ${creating} 个实例将被删除`);
+    if (repairing > 0) parts.push(`正在修复的 ${repairing} 个实例将保持文件不完整`);
     return {
       title: `取消全部 ${count} 个任务？`,
-      body: parts.length > 0 ? `${parts.join("，")}。` : downloads > 0 ? "已下载的部分会被丢弃。" : "还没完成的部分会被丢弃。",
+      body: parts.length > 0 ? `${parts.join("，")}。` : downloads > 0 ? "已下载的部分将被丢弃。" : "尚未完成的部分将被丢弃。",
       confirmLabel: "全部取消",
     };
   },
   /** moment 为备份时刻「2026年10月31日 14:02」，标题限 20 字，所以时刻写在正文里。 */
   restoreWorld: (world: string, moment: string) => ({
     title: `恢复「${world}」的备份？`,
-    body: `存档会回到 ${moment} 备份时的样子，现在的存档会移入回收站，需要时可以从回收站找回。`,
+    body: `存档将恢复到 ${moment} 备份时的状态。当前存档将移至回收站，需要时可从回收站还原。`,
     confirmLabel: "恢复备份",
   }),
-  closeWithSession: `游戏会继续运行。游戏结束前重新打开${APP_NAME}可以接回这一局，否则这一局的游玩时长与崩溃诊断不会记下。`,
-  closeWithTasks: (count: number, downloads: number) => `还有 ${count} 个${downloads === count ? "下载" : "任务"}没完成，关闭后会中断，下次打开可以重试。`,
-  closeWithBackups: (count: number) => `有 ${count} 个实例正在自动备份存档，关闭后这次备份不会完成。`,
+  closeWithSession: `游戏将继续运行。游戏结束前重新打开${APP_NAME}可重新连接本次游戏，否则本次游戏的游玩时长与崩溃诊断将不会记录。`,
+  closeWithTasks: (count: number, downloads: number) => `仍有 ${count} 个${downloads === count ? "下载" : "任务"}未完成，关闭后将中断。下次打开时可重试。`,
+  closeWithBackups: (count: number) => `有 ${count} 个实例正在自动备份存档，关闭后此次备份将无法完成。`,
   closeTitle: `关闭${APP_NAME}？`,
   closeConfirm: `关闭${APP_NAME}`,
 } as const;
@@ -1493,9 +1493,9 @@ export const MICROSOFT_LOGIN_COPY = {
   fetching: "正在向微软获取登录代码…",
   stepOpen: "打开验证页面",
   copyLink: "复制链接",
-  stepCode: "输入下面的代码",
+  stepCode: "输入下方的代码",
   copyAndOpen: "复制并打开网页",
-  waiting: "正在等待你在浏览器里完成登录…",
+  waiting: "正在等待在浏览器中完成登录…",
   expiresIn: (remainingMs: number) => `${formatElapsed(remainingMs)} 后过期`,
   expired: "代码已过期",
   reacquire: "重新获取代码",
@@ -1546,38 +1546,38 @@ export function microsoftLoginFailure(code: string, message: string, detail: unk
     case DEVICE_CODE_TIMEOUT_CODE:
       return plain("无法连接微软登录服务", null, LOGIN_RETRY);
     case "DeviceCodeExpired":
-      return plain("代码已过期", "重新获取一个代码再试。", { kind: "retry", label: "重新获取代码" });
+      return plain("代码已过期", "请重新获取代码后重试。", { kind: "retry", label: "重新获取代码" });
     case "AuthorizationDeclined":
-      return plain("授权被拒绝了", "你在浏览器里拒绝了这次登录。", { kind: "retry", label: "重新登录" });
+      return plain("授权被拒绝", "已在浏览器中拒绝此次登录。", { kind: "retry", label: "重新登录" });
     case "Http":
-      return plain("网络连接失败", "检查网络后重试。", LOGIN_RETRY);
+      return plain("网络连接失败", "请检查网络后重试。", LOGIN_RETRY);
     case "XstsNoXboxAccount":
       return plain(
-        "还没有 Xbox 档案",
-        "这个微软账户还没创建 Xbox 档案。先在浏览器登录一次 xbox.com，再回来重试。",
+        "尚未创建 Xbox 档案",
+        "此微软账户尚未创建 Xbox 档案。请先在浏览器中登录一次 xbox.com，然后重试。",
         LOGIN_RETRY,
         { kind: "open_xbox", label: "打开 xbox.com" },
       );
     case "XstsChildAccount":
-      return plain("未成年账户需要家长许可", "请家庭组管理员在 Microsoft 家庭中把这个账户加入家庭组，再回来重试。", LOGIN_RETRY);
+      return plain("未成年账户需要家长许可", "请家庭组管理员在 Microsoft 家庭中将此账户加入家庭组，然后重试。", LOGIN_RETRY);
     case "XstsRegionUnavailable":
-      return plain("所在地区不支持 Xbox Live", "这个账户所在的国家或地区无法使用 Xbox Live 服务。", null);
+      return plain("所在地区不支持 Xbox Live", "此账户所在的国家或地区无法使用 Xbox Live 服务。", null);
     case "XstsAdultVerificationRequired": {
       const xerr = xerrOf(detail);
       const suffix = xerr === null ? "" : `（XErr ${xerr}）`;
-      return plain("需要完成成人身份验证", `先在 Xbox 官网完成身份验证，再回来重试${suffix}。`, LOGIN_RETRY);
+      return plain("需要完成成人身份验证", `请先在 Xbox 官网完成身份验证，然后重试${suffix}。`, LOGIN_RETRY);
     }
     case "XstsBanned":
-      return plain("这个 Xbox 账户已被封禁", "无法用它登录 Minecraft（XErr 2148916227）。", null);
+      return plain("此 Xbox 账户已被封禁", "无法使用该账户登录 Minecraft（XErr 2148916227）。", null);
     case "MinecraftProfileNotFound":
       return plain(
-        "这个账户没有 Minecraft",
-        "没有找到 Minecraft Java 版的购买记录或游戏档案。买过的话，先在官方启动器里创建一次档案。",
+        "此账户没有 Minecraft",
+        "未找到 Minecraft Java 版的购买记录或游戏档案。如已购买，请先在官方启动器中创建一次档案。",
         LOGIN_RETRY,
         { kind: "use_offline", label: "改用离线账户" },
       );
     case "ServiceUnavailable":
-      return plain("微软登录服务暂时不可用", "微软那边的服务出了故障，不是你的账户或网络的问题。稍后重试。", LOGIN_RETRY);
+      return plain("微软登录服务暂时不可用", "微软服务出现故障，并非账户或网络问题。请稍后重试。", LOGIN_RETRY);
     // 不给「重试」：同一个 client_id 重试只会得到同样的结果
     case "AppNotApproved":
       return plain(APP_NOT_APPROVED.title, APP_NOT_APPROVED.body, { kind: "open_client_id_settings", label: APP_NOT_APPROVED.fixLabel }, { kind: "copy_error", label: "复制错误信息" });
@@ -1596,7 +1596,7 @@ export function microsoftLoginFailure(code: string, message: string, detail: unk
 export function withoutSettingsAction(copy: LoginFailureCopy): LoginFailureCopy {
   const opensSettings = (action: LoginFailureAction | null) => action !== null && action.kind === "open_client_id_settings";
   if (!opensSettings(copy.primary) && !opensSettings(copy.secondary)) return copy;
-  const hint = "先走完向导，再到设置里填写或更换。";
+  const hint = "请先完成向导，再到设置中填写或更换。";
   const primary = opensSettings(copy.primary) ? null : copy.primary;
   return {
     ...copy,
@@ -1614,26 +1614,26 @@ export const AUTHLIB_COPY = {
   serverLabel: "认证服务器地址",
   serverPlaceholder: `例如 ${LITTLESKIN_API}`,
   preset: "LittleSkin",
-  httpWarning: "这个地址不是 https，密码会以明文传输",
+  httpWarning: "此地址未使用 https，密码将以明文传输",
   next: "下一步",
-  unreachable: { title: "连不上这个地址", body: "检查地址是否正确，或稍后重试。" },
-  notYggdrasil: { title: "这个地址不是外置登录服务器", body: "需要支持 authlib-injector 的认证服务器地址，皮肤站的说明页里一般会给出。" },
-  serverDown: { title: "这个服务器暂时不可用", body: "服务器出了故障，地址没有写错。稍后重试。" },
-  loginServiceDown: { title: "登录服务暂时不可用", body: "服务器出了故障，不是账户或密码的问题。稍后重试。" },
+  unreachable: { title: "无法连接此地址", body: "请检查地址是否正确，或稍后重试。" },
+  notYggdrasil: { title: "此地址不是外置登录服务器", body: "需要支持 authlib-injector 的认证服务器地址。皮肤站的说明页中通常会提供该地址。" },
+  serverDown: { title: "此服务器暂时不可用", body: "服务器出现故障，地址填写无误。请稍后重试。" },
+  loginServiceDown: { title: "登录服务暂时不可用", body: "服务器出现故障，并非账户或密码问题。请稍后重试。" },
   username: "邮箱或用户名",
   password: "密码",
-  passwordNote: `密码只用于这一次登录，${APP_NAME}不会保存`,
+  passwordNote: `密码只用于此次登录，${APP_NAME}不会保存`,
   login: "登录",
   badCredentials: "账户或密码不正确",
   network: "网络连接失败",
   retry: "重试",
-  pickProfile: "使用这个角色",
-  noProfile: { title: "这个账户下还没有角色", body: "先在皮肤站里创建一个角色，再回来登录。" },
+  pickProfile: "使用此角色",
+  noProfile: { title: "此账户下暂无角色", body: "请先在皮肤站中创建一个角色，然后再登录。" },
 } as const;
 
 export const NO_ACCOUNT_COPY = {
-  title: "还没有账户",
-  body: "启动游戏需要一个账户。正版玩家添加微软账户，单人游戏或离线服务器可以先用离线账户。",
+  title: "暂无账户",
+  body: "启动游戏需要一个账户。正版玩家请添加微软账户，单人游戏或离线服务器可使用离线账户。",
   addOffline: "添加离线账户",
   addMicrosoft: "添加微软账户",
 } as const;
@@ -1648,20 +1648,20 @@ type IncompleteInput = {
 
 /** 实例未完成标记对应的 brokenReason。 */
 export function incompleteReason(incomplete: IncompleteInput): string {
-  if (incomplete.error?.code === "marker_unreadable") return `未完成标记读不出来：${incomplete.error.message}`;
+  if (incomplete.error?.code === "marker_unreadable") return `无法读取未完成标记：${incomplete.error.message}`;
   if (incomplete.kind === "unknown" || incomplete.outcome === "unknown") {
-    return incomplete.error === null ? "上次安装或补全没有完成，文件不完整" : `上次安装或补全没有完成：${incomplete.error.message}`;
+    return incomplete.error === null ? "上次安装或补全未完成，文件不完整" : `上次安装或补全未完成：${incomplete.error.message}`;
   }
   // 导入半途而废时缺的是整合包里的 Mod 与配置，补全补不回来，只能删掉重新导入。
-  if (incomplete.kind === "modpack") return "整合包没有导入完，删掉这个实例后重新导入";
+  if (incomplete.kind === "modpack") return "整合包导入未完成，请删除此实例后重新导入";
   const what = incomplete.kind === "install" ? "安装" : "补全";
   switch (incomplete.outcome) {
     case "pending":
-      return `${what}没有完成：${APP_NAME}关闭时中断`;
+      return `${what}未完成：${APP_NAME}关闭时中断`;
     case "cancelled":
-      return incomplete.kind === "install" ? "安装被取消，文件不完整" : "补全被取消，文件仍不完整";
+      return incomplete.kind === "install" ? "安装已取消，文件不完整" : "补全已取消，文件仍不完整";
     case "failed":
-      return incomplete.error === null ? `${what}没有完成` : `${what}没有完成：${incomplete.error.message}`;
+      return incomplete.error === null ? `${what}未完成` : `${what}未完成：${incomplete.error.message}`;
   }
 }
 
@@ -1674,24 +1674,24 @@ export function incompleteReason(incomplete: IncompleteInput): string {
 export const DELETE_INSTANCE_COPY = {
   title: (name: string) => `删除「${name}」？`,
   /** 有存档时正文的三段：前半句、加粗的存档数、带总体积的后半句；其后列出存档名。 */
-  worldsLead: "实例文件夹会移入回收站，其中的 ",
+  worldsLead: "实例文件夹将移至回收站，其中的 ",
   worldsCount: (n: number) => `${n} 个存档`,
-  worldsTail: (bytes: number) => `（共 ${formatBytes(bytes)}）也会一起删除：`,
+  worldsTail: (bytes: number) => `（共 ${formatBytes(bytes)}）也将一并删除：`,
   /** 这个实例的存档还没有备份时的末句。 */
-  backupHint: "想留着存档的话，先在概览的存档菜单里选「备份存档」。",
+  backupHint: "如需保留存档，请先在概览的存档菜单中选择「备份存档」。",
   /** 已有备份时的末句，分三段：前半句、备份目录（等宽、可选中）、后半句。 */
   backupsKeptLead: (count: number) => `这些存档已有 ${count} 份备份，保留在 `,
   backupsKeptTail: "，不会随实例删除。",
   /** 实例已经没有存档、游戏目录里还留着它以前的存档备份时，接在 noWorlds 之后，同样分三段。 */
-  backupsLeftLead: (count: number) => `这个实例以前的存档还有 ${count} 份备份，保留在 `,
-  noWorlds: "这个实例没有存档。实例文件夹、Mod 与配置会一起移入回收站。",
+  backupsLeftLead: (count: number) => `此实例以前的存档仍有 ${count} 份备份，保留在 `,
+  noWorlds: "此实例没有存档。实例文件夹、Mod 与配置将一并移至回收站。",
   /** 实例上还挂着没完成的任务（新建、导入、补全、装 Mod）时追加：确认后先取消任务再删除。 */
-  pendingTask: "正在进行的安装任务会先取消。",
+  pendingTask: "将先取消正在进行的安装任务。",
   confirmLabel: (worlds: number) => (worlds > 0 ? `删除实例和 ${worlds} 个存档` : "删除实例"),
   /** 点了删除先开框、后问后端：清点期间正文占位，骨架出现时读屏听到这句。 */
-  previewLoading: "正在清点会一起删除的存档…",
+  previewLoading: "正在清点将一并删除的存档…",
   /** 删除预览没读出来：框里写明原因，确认键一直不可按。 */
-  previewFailed: (reason: string) => `没能清点会随实例一起删除的存档，这次删不了：${reason}`,
+  previewFailed: (reason: string) => `未能清点将随实例一并删除的存档，此次无法删除：${reason}`,
   /** 删除预览看出有实例依赖它时确认框的正文：删不了，确认键一直不可按。 */
   blocked: (name: string, dependents: readonly string[]): string => {
     const { title, body } = DELETE_INSTANCE_COPY.hasDependents(name, dependents);
@@ -1707,7 +1707,7 @@ export const DELETE_INSTANCE_COPY = {
       .map((d) => `「${d}」`)
       .join("");
     const rest = dependents.length > 2 ? `等 ${dependents.length} 个` : "";
-    return { title: `不能删除「${name}」`, body: `实例${named}${rest}依赖它，要先删除依赖它的实例` };
+    return { title: `无法删除「${name}」`, body: `实例${named}${rest}依赖它。请先删除依赖它的实例` };
   },
 } as const;
 
@@ -1719,7 +1719,7 @@ export const MODPACK_REIMPORT_COPY = {
   menuReimport: "重新导入整合包",
   delete: "删除",
   deleteInstance: "删除实例",
-  note: "整合包没有导入完，缺的 Mod 与配置补全补不回来，删掉这个实例后重新导入。",
+  note: "整合包导入未完成，补全无法补回缺失的 Mod 与配置。请删除此实例后重新导入。",
 } as const;
 
 // ---------------------------------------------------------------- 补全修不好时的出路
@@ -1729,14 +1729,14 @@ export const REPAIR_EXIT_COPY = {
   /** 版本 JSON 读不出来时的按钮：重读实例列表。 */
   rescan: "重新扫描",
   /** 目录里有一份名字对不上的版本 JSON 时的按钮。 */
-  rename: (name: string) => `改名为「${name}」`,
+  rename: (name: string) => `重命名为「${name}」`,
   /** 版本 JSON 读不出来时接在后端给的原因之后：文件可能完好，要让玩家知道等占用放开或权限修好就行，不必删掉实例。 */
-  unreadableHint: "关掉占用它的程序或修好读取权限后，重新扫描就能恢复。",
+  unreadableHint: "请关闭占用该文件的程序或修复读取权限，重新扫描后即可恢复。",
   /**
    * 同上，但实例还带着未完成标记（装到一半，或上次补全没做完）：扫描只让版本 JSON 重新读得出来，标记还在，接着还得修复一次，
    * 不能说扫描就恢复。
    */
-  unreadablePendingHint: "关掉占用它的程序或修好读取权限后重新扫描，扫描后还要再修复一次。",
+  unreadablePendingHint: "请关闭占用该文件的程序或修复读取权限，然后重新扫描。扫描后需要再修复一次。",
 } as const;
 
 /** 版本 JSON 读不出来的实例接在原因后面的那句提示；pending：实例还带着未完成标记。 */
@@ -1770,46 +1770,46 @@ export const INSTANCE_IN_USE_COPY = {
 const BASE_ACTIVITY_LABEL: Readonly<Record<BaseBusyLock["activity"], string>> = {
   installing: "安装",
   repairing: "补全文件",
-  renaming: "改名",
+  renaming: "重命名",
   deleting: "删除",
   launching: "启动",
   running: "运行",
-  moving: "移到其他游戏目录",
+  moving: "移动到其他游戏目录",
 };
 
 /** 操作被实例锁挡住时的悬停提示与菜单项 hint。 */
 const INSTANCE_LOCK_REASON = {
-  running: "游戏正在运行，先结束游戏",
+  running: "游戏正在运行，请先结束游戏",
   runningMods: "游戏正在运行，Mod 文件被占用",
   installing: "实例正在补全文件",
   renameRunning: "游戏正在运行，结束后才能重命名",
-  renameInstalling: "安装任务正在写这个实例的文件夹",
+  renameInstalling: "安装任务正在写入此实例的文件夹",
   moveRunning: "游戏正在运行，结束后才能移动",
-  moveInstalling: "安装任务正在写这个实例的文件夹，完成后才能移动",
+  moveInstalling: "安装任务正在写入此实例的文件夹，完成后才能移动",
   repairInProgress: "进行中",
   modifying: {
-    rename: "正在改动这个实例的 Mod、资源或设置，完成后才能重命名",
-    repair: "正在改动这个实例的 Mod、资源或设置，完成后才能补全",
-    reinstallLoader: `正在改动这个实例的 Mod、资源或设置，完成后才能${REINSTALL_LOADER_LABEL}`,
-    delete: "正在改动这个实例的 Mod、资源或设置，完成后才能删除",
-    move: "正在改动这个实例的 Mod、资源或设置，完成后才能移动",
+    rename: "正在改动此实例的 Mod、资源或设置，完成后才能重命名",
+    repair: "正在改动此实例的 Mod、资源或设置，完成后才能补全",
+    reinstallLoader: `正在改动此实例的 Mod、资源或设置，完成后才能${REINSTALL_LOADER_LABEL}`,
+    delete: "正在改动此实例的 Mod、资源或设置，完成后才能删除",
+    move: "正在改动此实例的 Mod、资源或设置，完成后才能移动",
   },
   /** 备份、恢复或导出存档进行中，游戏退出后的自动备份也算。 */
   backingUp: {
-    rename: "正在备份或恢复这个实例的存档，完成后才能重命名",
-    repair: "正在备份或恢复这个实例的存档，完成后才能补全",
-    reinstallLoader: `正在备份或恢复这个实例的存档，完成后才能${REINSTALL_LOADER_LABEL}`,
-    delete: "正在备份或恢复这个实例的存档，完成后才能删除",
-    move: "正在备份或恢复这个实例的存档，完成后才能移动",
+    rename: "正在备份或恢复此实例的存档，完成后才能重命名",
+    repair: "正在备份或恢复此实例的存档，完成后才能补全",
+    reinstallLoader: `正在备份或恢复此实例的存档，完成后才能${REINSTALL_LOADER_LABEL}`,
+    delete: "正在备份或恢复此实例的存档，完成后才能删除",
+    move: "正在备份或恢复此实例的存档，完成后才能移动",
   },
   /** 移到其他游戏目录进行中（排着的移动任务也算），与一切互斥。 */
   moving: {
-    mods: "实例正在移到其他游戏目录，完成后才能改动 Mod",
-    rename: "实例正在移到其他游戏目录，完成后才能重命名",
-    repair: "实例正在移到其他游戏目录，完成后才能补全",
-    reinstallLoader: `实例正在移到其他游戏目录，完成后才能${REINSTALL_LOADER_LABEL}`,
-    delete: "实例正在移到其他游戏目录，完成后才能删除",
-    move: "实例正在移到其他游戏目录",
+    mods: "实例正在移动到其他游戏目录，完成后才能改动 Mod",
+    rename: "实例正在移动到其他游戏目录，完成后才能重命名",
+    repair: "实例正在移动到其他游戏目录，完成后才能补全",
+    reinstallLoader: `实例正在移动到其他游戏目录，完成后才能${REINSTALL_LOADER_LABEL}`,
+    delete: "实例正在移动到其他游戏目录，完成后才能删除",
+    move: "实例正在移动到其他游戏目录",
   },
 } as const;
 

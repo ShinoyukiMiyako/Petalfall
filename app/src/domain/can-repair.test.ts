@@ -4,10 +4,10 @@ import { instanceFromDto, type InstanceIncomplete } from "./adapt";
 import { canRepair, repairRefusal } from "./rules";
 
 const marker = (kind: InstanceIncomplete["kind"]): InstanceIncomplete => ({ kind, outcome: "failed", startedAt: null, spec: null, error: null });
-const LOST = "缺少版本 JSON，也没有记下当初装的是什么";
+const LOST = "缺少版本 JSON，且未记录原先安装的内容";
 /** 后端对「损坏且带整合包标记」的实例给的原因，与前端的重新导入说明措辞、标点都不一样。 */
-const BACKEND_PACK = "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入";
-const REIMPORT = "整合包没有导入完，缺的 Mod 与配置补全补不回来，删掉这个实例后重新导入。";
+const BACKEND_PACK = "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入";
+const REIMPORT = "整合包导入未完成，补全无法补回缺失的 Mod 与配置。请删除此实例后重新导入。";
 
 describe("补全修不好时给玩家的那一句", () => {
   it("整合包没导入完、后端也给了原因（版本 JSON 不可用时后端的真实组合）：说前端的重新导入说明，不照登后端那句", () => {
@@ -54,7 +54,7 @@ describe("点修复能不能修好", () => {
 
   it("整合包没导入完的补全补不回来：版本 JSON 还在、后端没报原因时也修不好", () => {
     expect(canRepair({ status: "broken", incomplete: marker("modpack"), unrepairableReason: null })).toBe(false);
-    expect(canRepair({ status: "broken", incomplete: marker("modpack"), unrepairableReason: "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入" })).toBe(false);
+    expect(canRepair({ status: "broken", incomplete: marker("modpack"), unrepairableReason: "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入" })).toBe(false);
   });
 
   it("从列表项适配出来的实例直接能问：修不好的那个回答修不好，排上补全之后按安装中不再带原因", () => {

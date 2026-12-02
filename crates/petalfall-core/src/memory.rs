@@ -117,7 +117,7 @@ impl Petalfall {
 pub(crate) fn auto_memory_log(estimate: &MemoryEstimate) -> String {
     let factors: Vec<String> = estimate.factors.iter().map(factor_text).collect();
     format!(
-        "自动内存：需要 {} MB（{}），本机上限 {} MB（{}），给 {} MB",
+        "自动内存：需要 {} MB（{}），本机上限 {} MB（{}），分配 {} MB",
         estimate.need_mb,
         factors.join("、"),
         estimate.limit.mb,
@@ -132,18 +132,18 @@ pub(crate) fn auto_memory_warnings(estimate: &MemoryEstimate, system: SystemMemo
     if estimate.need_mb > estimate.recommended_mb {
         warnings.push(match estimate.limit.reason {
             LimitReason::HalfPhysical => format!(
-                "这个实例估计需要 {} MB 内存，本机最多给 {} MB（物理内存的一半），内存吃紧时可能卡顿或崩溃",
+                "此实例估计需要 {} MB 内存，本机最多分配 {} MB（物理内存的一半），内存紧张时可能卡顿或崩溃",
                 estimate.need_mb, estimate.recommended_mb
             ),
             LimitReason::Java32Bit => format!(
-                "32 位 Java 最多分配 {} MB，这个实例估计需要 {} MB，换 64 位 Java 才能给够",
+                "32 位 Java 最多分配 {} MB，此实例估计需要 {} MB，改用 64 位 Java 才能满足",
                 estimate.recommended_mb, estimate.need_mb
             ),
         });
     }
     if estimate.recommended_mb > system.available_mb {
         warnings.push(format!(
-            "此刻空闲内存只有 {} MB，少于这次分配的 {} MB，关掉些程序可以避免卡顿",
+            "当前空闲内存只有 {} MB，少于本次分配的 {} MB。关闭部分程序可避免卡顿",
             system.available_mb, estimate.recommended_mb
         ));
     }
@@ -156,7 +156,7 @@ fn factor_text(factor: &NeedFactor) -> String {
             let what = match loader {
                 LoaderClass::Vanilla => "原版",
                 LoaderClass::OptiFine => "OptiFine",
-                LoaderClass::Modded => "Mod 加载器",
+                LoaderClass::Modded => "加载器",
             };
             format!("{what}基数 {mb} MB")
         }
@@ -381,8 +381,8 @@ mod tests {
         let estimate = estimate_memory(&profile, system, true);
         assert_eq!(
             auto_memory_log(&estimate),
-            "自动内存：需要 6144 MB（Mod 加载器基数 2765 MB、120 个 Mod 2457 MB、\
-             Distant Horizons 至少 6144 MB），本机上限 8192 MB（物理内存的一半），给 6144 MB"
+            "自动内存：需要 6144 MB（加载器基数 2765 MB、120 个 Mod 2457 MB、\
+             Distant Horizons 至少 6144 MB），本机上限 8192 MB（物理内存的一半），分配 6144 MB"
         );
         assert_eq!(
             auto_memory_warnings(&estimate, system),
@@ -405,8 +405,8 @@ mod tests {
         assert_eq!(
             auto_memory_warnings(&estimate, busy),
             vec![
-                "这个实例估计需要 9728 MB 内存，本机最多给 8192 MB（物理内存的一半），内存吃紧时可能卡顿或崩溃",
-                "此刻空闲内存只有 5000 MB，少于这次分配的 8192 MB，关掉些程序可以避免卡顿",
+                "此实例估计需要 9728 MB 内存，本机最多分配 8192 MB（物理内存的一半），内存紧张时可能卡顿或崩溃",
+                "当前空闲内存只有 5000 MB，少于本次分配的 8192 MB。关闭部分程序可避免卡顿",
             ]
         );
 
@@ -424,9 +424,9 @@ mod tests {
         );
         assert_eq!(
             auto_memory_warnings(&estimate, roomy),
-            vec!["32 位 Java 最多分配 1024 MB，这个实例估计需要 2560 MB，换 64 位 Java 才能给够"]
+            vec!["32 位 Java 最多分配 1024 MB，此实例估计需要 2560 MB，改用 64 位 Java 才能满足"]
         );
-        assert!(auto_memory_log(&estimate).ends_with("本机上限 1024 MB（32 位 Java），给 1024 MB"));
+        assert!(auto_memory_log(&estimate).ends_with("上限 1024 MB（32 位 Java），分配 1024 MB"));
         assert_eq!(memory_limit(roomy, true).mb, 8192);
     }
 

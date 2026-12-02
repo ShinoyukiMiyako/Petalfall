@@ -25,7 +25,7 @@ pub fn merge_for_instance(
             if loader.inherits_from.as_deref() != Some(vanilla.id.as_str()) {
                 return Err(Error::UnsupportedInstallProfile {
                     reason: format!(
-                        "加载器版本 {} 继承自 {:?}，不是要安装的原版 {}",
+                        "加载器版本 {} 继承自 {:?}，与要安装的原版 {} 不一致",
                         loader.id, loader.inherits_from, vanilla.id
                     ),
                 });
@@ -149,7 +149,7 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
-        .ok_or_else(|| std::io::Error::other("版本 JSON 的路径没有文件名"))?;
+        .ok_or_else(|| std::io::Error::other("版本 JSON 的路径缺少文件名"))?;
     let tmp = path.with_file_name(format!(".{name}.{:016x}.tmp", fastrand::u64(..)));
     let written = std::fs::File::create(&tmp).and_then(|mut file| {
         file.write_all(bytes)?;

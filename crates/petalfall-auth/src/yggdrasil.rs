@@ -424,7 +424,7 @@ pub async fn prefetch_metadata(
     let value: serde_json::Value = serde_json::from_str(&text)
         .map_err(|e| not_yggdrasil(format!("API 根地址返回的不是 JSON：{e}")))?;
     if !value.get("meta").is_some_and(serde_json::Value::is_object) {
-        return Err(not_yggdrasil("返回的 JSON 里没有 meta 对象".to_owned()));
+        return Err(not_yggdrasil("返回的 JSON 中缺少 meta 对象".to_owned()));
     }
     let metadata: YggdrasilMetadata = serde_json::from_value(value)
         .map_err(|e| not_yggdrasil(format!("元数据字段类型不符：{e}")))?;

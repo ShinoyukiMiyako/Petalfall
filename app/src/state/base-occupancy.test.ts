@@ -213,7 +213,7 @@ describe("基底自己开着游戏", () => {
 describe("排队的任务撞上基底占用", () => {
   it("补全基底被拒：任务失败原因用「正在使用它」，不是后端原文", async () => {
     ipc.overrides.set("repair_instance", () =>
-      Promise.reject(new IpcError("instance_busy", `实例 ${BASE} 正在被实例 ${CHILD} 使用，请稍后再试`, { id: BASE, activity: "inherited", used_by: CHILD })),
+      Promise.reject(new IpcError("instance_busy", `实例 ${BASE} 正在被实例 ${CHILD} 使用，请稍后重试`, { id: BASE, activity: "inherited", used_by: CHILD })),
     );
     await store.actions.repairInstance(BASE);
     await settle();
@@ -237,13 +237,13 @@ describe("排队的任务撞上基底占用", () => {
       excludedOptional: [],
     });
   const rejectImport = () =>
-    ipc.overrides.set("install_modpack", () => Promise.reject(new IpcError("instance_busy", `实例 ${BASE} 正在运行，请稍后再试`, { id: BASE, activity: "running" })));
+    ipc.overrides.set("install_modpack", () => Promise.reject(new IpcError("instance_busy", `实例 ${BASE} 正在运行，请稍后重试`, { id: BASE, activity: "running" })));
 
   it("导入被占用拒绝：通知写导入没有完成而不是下载失败，名字与开始通知同一个实例名", async () => {
     rejectImport();
     await importAs("NF Pack 2");
     await settle();
-    expect(store.getState().toasts.at(-1)).toMatchObject({ tone: "error", title: "导入「NF Pack 2」没有完成", body: `实例 ${BASE} 正在运行，请稍后再试`, action: { label: "重试" } });
+    expect(store.getState().toasts.at(-1)).toMatchObject({ tone: "error", title: "导入「NF Pack 2」失败", body: `实例 ${BASE} 正在运行，请稍后重试`, action: { label: "重试" } });
   });
 
   it("接连几个导入被拒各自一条：不并成「n 个下载失败」，也不开启下载失败的合并", async () => {
@@ -254,7 +254,7 @@ describe("排队的任务撞上基底占用", () => {
     ipc.overrides.set("install_java", () => Promise.reject(new IpcError("download_failed", "文件下载失败")));
     await store.actions.installJava(21);
     await settle();
-    expect(store.getState().toasts.map((t) => t.title)).toEqual(["导入「NF Pack 2」没有完成", "导入「NF Pack 3」没有完成", "下载失败：下载 Java 21"]);
+    expect(store.getState().toasts.map((t) => t.title)).toEqual(["导入「NF Pack 2」失败", "导入「NF Pack 3」失败", "下载失败：下载 Java 21"]);
   });
 
   it("导入缺手动下载的文件：通知转去失败筛选，不给必然再失败一次的重试", async () => {
@@ -262,12 +262,12 @@ describe("排队的任务撞上基底占用", () => {
     ipc.overrides.set("install_modpack", () => Promise.reject(new IpcError("distribution_blocked", "有文件要手动下载", { files: blocked })));
     await importAs("NF Pack 2");
     await settle();
-    expect(store.getState().toasts.at(-1)).toMatchObject({ title: "导入「NF Pack 2」没有完成", action: { label: "查看", to: { page: "tasks", filter: "failed" } } });
+    expect(store.getState().toasts.at(-1)).toMatchObject({ title: "导入「NF Pack 2」失败", action: { label: "查看", to: { page: "tasks", filter: "failed" } } });
   });
 
   const COLLISION = "整合包里的 overrides/NF Pack 2.json 落在实例「NF Pack 2」自己的版本文件（版本 JSON、主 jar 或 natives 目录）上，换一个实例名再导入";
   const OCCUPIED = `游戏目录里已有一个叫「${BASE}」的版本，它装着 Forge，不是这个整合包要用的原版 ${BASE}。导入会把它的版本文件换掉，先给它改个名字再导入`;
-  const REPEATS = "原样重试，结果不会变";
+  const REPEATS = "按原样重试将得到相同结果";
   /** 「NF Pack 2」的包里有文件落在它自己的版本文件上；别的名字撞上版本目录名被别的版本占着。 */
   const rejectCollision = () =>
     ipc.overrides.set("install_modpack", (args) =>
@@ -300,10 +300,10 @@ describe("排队的任务撞上基底占用", () => {
     await importAs("NF Pack 2");
     await settle();
     const collision = store.getState().toasts.at(-1);
-    expect([collision?.tone, collision?.title, collision?.body, collision?.action]).toEqual(["error", "导入「NF Pack 2」没有完成", COLLISION, { label: "查看", to: { page: "tasks", filter: "failed" } }]);
+    expect([collision?.tone, collision?.title, collision?.body, collision?.action]).toEqual(["error", "导入「NF Pack 2」失败", COLLISION, { label: "查看", to: { page: "tasks", filter: "failed" } }]);
 
     await importAs("NF Pack 3");
     await settle();
-    expect(store.getState().toasts.at(-1)).toMatchObject({ tone: "error", title: "导入「NF Pack 3」没有完成", body: OCCUPIED, action: { label: "重试" } });
+    expect(store.getState().toasts.at(-1)).toMatchObject({ tone: "error", title: "导入「NF Pack 3」失败", body: OCCUPIED, action: { label: "重试" } });
   });
 });

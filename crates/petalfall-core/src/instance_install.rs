@@ -89,7 +89,7 @@ impl InstanceRequest {
             None => None,
             Some(key) => Some(
                 LoaderChoice::from_key(key)
-                    .ok_or_else(|| format!("{}里记的加载器 {key} 不认识", source.file_name()))?,
+                    .ok_or_else(|| format!("{}中的加载器 {key} 无法识别", source.file_name()))?,
             ),
         };
         Ok(Self {
@@ -836,7 +836,7 @@ fn recorded_request(
 fn modpack_refusal() -> Unrepairable {
     Unrepairable {
         kind: UnrepairableKind::Modpack,
-        reason: "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入".to_owned(),
+        reason: "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入".to_owned(),
     }
 }
 
@@ -897,7 +897,7 @@ pub(crate) async fn unrepairable(
 /// 名字时不提（见 [`renamable_to`]）。提了的话，改名目标连同原因一起交回。
 async fn no_record_refusal(game_dir: &Path, id: &str, broken: &BrokenVersion) -> Unrepairable {
     let reason = format!(
-        "{}，也没有记下当初装的是什么",
+        "{}，且未记录原先安装的内容",
         broken_reason_text(&broken.reason)
     );
     let unhinted = || Unrepairable {
@@ -927,7 +927,7 @@ async fn no_record_refusal(game_dir: &Path, id: &str, broken: &BrokenVersion) ->
     match renamable_to(id, name, &existing) {
         Some(name) => Unrepairable {
             reason: format!(
-                "{reason}；目录里有一份叫 {name}.json 的版本文件，把实例改名成 {name} 就能认出来"
+                "{reason}。目录中有名为 {name}.json 的版本文件，将实例重命名为 {name} 后即可识别"
             ),
             kind: UnrepairableKind::NoRecord {
                 rename_to: Some(name),
@@ -1006,7 +1006,7 @@ async fn loader_reinstall_request(
     let mc_version = mc
         .value
         .filter(|_| mc.reliable)
-        .ok_or_else(|| refuse("读不出游戏版本号，无法原样装回".to_owned()))?;
+        .ok_or_else(|| refuse("无法读取游戏版本号，不能按原样重新安装".to_owned()))?;
     let request = InstanceRequest {
         mc_version,
         loader: Some(loader),
@@ -1037,7 +1037,7 @@ fn reinstallable_loader(
         .find(|l| matches!(l.kind, LoaderKind::OptiFine | LoaderKind::LiteLoader))
     {
         return Err(format!(
-            "装着 {}，重新安装只能装回 Fabric、Quilt、Forge 或 NeoForge，它会丢失",
+            "已安装 {}。重新安装只支持 Fabric、Quilt、Forge 或 NeoForge，该加载器将丢失",
             external.kind.as_str()
         ));
     }
@@ -1054,9 +1054,9 @@ fn reinstallable_loader(
         Some((choice, found.version.clone()))
     });
     match primary {
-        None => Err("没有装加载器，不需要重新安装".to_owned()),
+        None => Err("未安装加载器，无需重新安装".to_owned()),
         Some((choice, None)) => Err(format!(
-            "读不出 {} 的版本号，无法原样装回",
+            "无法读取 {} 的版本号，不能按原样重新安装",
             choice.display_name()
         )),
         Some((choice, Some(version))) => Ok((choice, version)),
@@ -1242,11 +1242,11 @@ pub(crate) fn template_stage(outcome: &TemplateOutcome) -> String {
         } => {
             let mut untouched = Vec::new();
             if !kept.is_empty() {
-                untouched.push(format!("已有的 {} 保留不动", kept.join("、")));
+                untouched.push(format!("保留已有的 {}", kept.join("、")));
             }
             if !left_to_mods.is_empty() {
                 untouched.push(format!(
-                    "{} 留给整合包里模组的默认设置",
+                    "{} 交由整合包中 Mod 的默认设置处理",
                     left_to_mods.join("、")
                 ));
             }
@@ -1254,12 +1254,12 @@ pub(crate) fn template_stage(outcome: &TemplateOutcome) -> String {
             if copied.is_empty() {
                 format!("沿用默认设置：{untouched}")
             } else if untouched.is_empty() {
-                format!("沿用默认设置：补上 {}", copied.join("、"))
+                format!("沿用默认设置：补充 {}", copied.join("、"))
             } else {
-                format!("沿用默认设置：补上 {}（{untouched}）", copied.join("、"))
+                format!("沿用默认设置：补充 {}（{untouched}）", copied.join("、"))
             }
         }
-        TemplateOutcome::Skipped(reason) => format!("没有沿用默认设置：{}", reason.describe()),
+        TemplateOutcome::Skipped(reason) => format!("未沿用默认设置：{}", reason.describe()),
     }
 }
 
@@ -1464,7 +1464,7 @@ mod tests {
         let stages = stages(rx);
         let at = stages
             .iter()
-            .position(|s| s == "沿用默认设置：补上 options.txt、servers.dat")
+            .position(|s| s == "沿用默认设置：补充 options.txt、servers.dat")
             .unwrap_or_else(|| panic!("{stages:?}"));
         assert!(
             stages[at + 1].starts_with("实例 周末生存 安装完成"),
@@ -1520,9 +1520,9 @@ mod tests {
         let dir = petalfall.game_dir().join("versions").join("原版");
         assert!(!dir.join("options.txt").exists());
         assert!(
-            stages(rx).iter().any(
-                |s| s == "没有沿用默认设置：这个实例与其他未隔离的实例共用 .minecraft 里的设置"
-            ),
+            stages(rx)
+                .iter()
+                .any(|s| s == "未沿用默认设置：此实例与其他未隔离的实例共用 .minecraft 中的设置"),
         );
     }
 
@@ -1987,7 +1987,7 @@ mod tests {
                 kept: vec!["options.txt", "optionsof.txt"],
                 left_to_mods: vec![],
             }),
-            "沿用默认设置：补上 servers.dat（已有的 options.txt、optionsof.txt 保留不动）"
+            "沿用默认设置：补充 servers.dat（保留已有的 options.txt、optionsof.txt）"
         );
         assert_eq!(
             template_stage(&TemplateOutcome::Applied {
@@ -1995,7 +1995,7 @@ mod tests {
                 kept: vec!["options.txt"],
                 left_to_mods: vec![],
             }),
-            "沿用默认设置：已有的 options.txt 保留不动"
+            "沿用默认设置：保留已有的 options.txt"
         );
         assert_eq!(
             template_stage(&TemplateOutcome::Applied {
@@ -2003,7 +2003,7 @@ mod tests {
                 kept: vec![],
                 left_to_mods: vec![],
             }),
-            "沿用默认设置：补上 options.txt、servers.dat"
+            "沿用默认设置：补充 options.txt、servers.dat"
         );
         assert_eq!(
             template_stage(&TemplateOutcome::Applied {
@@ -2011,7 +2011,7 @@ mod tests {
                 kept: vec!["optionsshaders.txt"],
                 left_to_mods: vec!["options.txt", "servers.dat"],
             }),
-            "沿用默认设置：补上 optionsof.txt（已有的 optionsshaders.txt 保留不动；options.txt、servers.dat 留给整合包里模组的默认设置）"
+            "沿用默认设置：补充 optionsof.txt（保留已有的 optionsshaders.txt；options.txt、servers.dat 交由整合包中 Mod 的默认设置处理）"
         );
         assert_eq!(
             template_stage(&TemplateOutcome::Applied {
@@ -2019,7 +2019,7 @@ mod tests {
                 kept: vec![],
                 left_to_mods: vec!["options.txt"],
             }),
-            "沿用默认设置：补上 servers.dat（options.txt 留给整合包里模组的默认设置）"
+            "沿用默认设置：补充 servers.dat（options.txt 交由整合包中 Mod 的默认设置处理）"
         );
         assert_eq!(
             template_stage(&TemplateOutcome::Applied {
@@ -2027,15 +2027,15 @@ mod tests {
                 kept: vec![],
                 left_to_mods: vec!["options.txt"],
             }),
-            "沿用默认设置：options.txt 留给整合包里模组的默认设置"
+            "沿用默认设置：options.txt 交由整合包中 Mod 的默认设置处理"
         );
         assert_eq!(
             template_stage(&TemplateOutcome::Skipped(TemplateSkip::Empty)),
-            "没有沿用默认设置：还没有默认设置"
+            "未沿用默认设置：暂无默认设置"
         );
         assert_eq!(
             template_stage(&TemplateOutcome::Skipped(TemplateSkip::Disabled)),
-            "没有沿用默认设置：新建实例时沿用默认设置已在设置的「游戏」分区关闭"
+            "未沿用默认设置：新建实例时沿用默认设置已在设置的「游戏」分区关闭"
         );
     }
 
@@ -2436,27 +2436,27 @@ mod tests {
                 "导到一半",
                 Err(refusal(
                     UnrepairableKind::Modpack,
-                    "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入",
+                    "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入",
                 )),
             ),
             ("完好", Ok(RepairPlan::Complete)),
             (
                 "空的",
-                Err(no_record("缺少版本 JSON，也没有记下当初装的是什么")),
+                Err(no_record("缺少版本 JSON，且未记录原先安装的内容")),
             ),
             (
                 "写坏了",
                 Err(no_record(
-                    "版本 JSON 损坏：key must be a string at line 1 column 3，也没有记下当初装的是什么",
+                    "版本 JSON 损坏：key must be a string at line 1 column 3，且未记录原先安装的内容",
                 )),
             ),
             (
                 "认不出加载器",
-                Err(no_record("安装记录里记的加载器 rift 不认识")),
+                Err(no_record("安装记录中的加载器 rift 无法识别")),
             ),
             (
                 "标记里认不出",
-                Err(no_record("未完成标记里记的加载器 rift 不认识")),
+                Err(no_record("未完成标记中的加载器 rift 无法识别")),
             ),
         ];
         assert_eq!(list.len(), expected.len());
@@ -2506,7 +2506,7 @@ mod tests {
         for id in ids {
             let json = versions.join(id).join(format!("{id}.json"));
             let expected = format!(
-                "版本 JSON 读不出来：文件 IO 失败: {}：{}",
+                "无法读取版本 JSON：文件 IO 失败: {}：{}",
                 json.display(),
                 std::fs::read(&json).unwrap_err()
             );
@@ -2579,7 +2579,7 @@ mod tests {
                 refusal(
                     UnrepairableKind::Unreadable,
                     &format!(
-                        "版本 JSON 读不出来：文件 IO 失败: {}：{}",
+                        "无法读取版本 JSON：文件 IO 失败: {}：{}",
                         json.display(),
                         std::fs::read(&json).unwrap_err()
                     ),
@@ -2590,7 +2590,7 @@ mod tests {
                 &modpack,
                 refusal(
                     UnrepairableKind::Modpack,
-                    "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入",
+                    "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入",
                 ),
             ),
         ];
@@ -2664,7 +2664,7 @@ mod tests {
         let corrupt = write_version(&game, "写坏了", "{ not json");
         put(&corrupt, "丙.json", &vanilla_json("丙"));
 
-        let missing = "缺少版本 JSON，也没有记下当初装的是什么";
+        let missing = "缺少版本 JSON，且未记录原先安装的内容";
         let expected = [
             (
                 "atm10",
@@ -2673,7 +2673,7 @@ mod tests {
                         rename_to: Some("All the Mods 10".to_owned()),
                     },
                     &format!(
-                        "{missing}；目录里有一份叫 All the Mods 10.json 的版本文件，把实例改名成 All the Mods 10 就能认出来"
+                        "{missing}。目录中有名为 All the Mods 10.json 的版本文件，将实例重命名为 All the Mods 10 后即可识别"
                     ),
                 ),
             ),
@@ -2682,7 +2682,7 @@ mod tests {
             (
                 "写坏了",
                 no_record(
-                    "版本 JSON 损坏：key must be a string at line 1 column 3，也没有记下当初装的是什么",
+                    "版本 JSON 损坏：key must be a string at line 1 column 3，且未记录原先安装的内容",
                 ),
             ),
         ];
@@ -2726,13 +2726,13 @@ mod tests {
         // 已有的实例，与撞名那份只差大小写：Windows 上是同一个文件夹。
         std::fs::create_dir_all(versions.join("ATM10")).unwrap();
 
-        let missing = "缺少版本 JSON，也没有记下当初装的是什么";
+        let missing = "缺少版本 JSON，且未记录原先安装的内容";
         let hinted = refusal(
             UnrepairableKind::NoRecord {
                 rename_to: Some("All the Mods 10".to_owned()),
             },
             &format!(
-                "{missing}；目录里有一份叫 All the Mods 10.json 的版本文件，把实例改名成 All the Mods 10 就能认出来"
+                "{missing}。目录中有名为 All the Mods 10.json 的版本文件，将实例重命名为 All the Mods 10 后即可识别"
             ),
         );
         let expected = [
@@ -3034,7 +3034,7 @@ mod tests {
             (
                 "原版",
                 r#"{"id":"原版","type":"release","clientVersion":"1.21.1","mainClass":"M"}"#,
-                "没有装加载器",
+                "未安装加载器",
             ),
             (
                 "光影",
@@ -3060,20 +3060,20 @@ mod tests {
                 "无版本号",
                 r#"{"id":"无版本号","type":"release","clientVersion":"1.21.1",
                     "mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient"}"#,
-                "读不出 Fabric 的版本号",
+                "无法读取 Fabric 的版本号",
             ),
             (
                 "不知版本",
                 r#"{"id":"不知版本","type":"release","mainClass":"M",
                     "libraries":[{"name":"net.fabricmc:fabric-loader:0.15.11"}]}"#,
-                "读不出游戏版本号",
+                "无法读取游戏版本号",
             ),
             // 版本号是从目录名里抠出来的：猜错了就成了另一个游戏版本。
             (
                 "魔改1.20",
                 r#"{"id":"魔改1.20","type":"release","mainClass":"M",
                     "libraries":[{"name":"net.fabricmc:fabric-loader:0.15.11"}]}"#,
-                "读不出游戏版本号",
+                "无法读取游戏版本号",
             ),
         ] {
             let dir = write_version(&game, id, json);
@@ -3454,7 +3454,7 @@ mod tests {
             matches!(
                 &err,
                 CoreError::Instance(InstanceError::NotRepairable { id, reason })
-                    if id == "x" && reason == "未完成标记里记的加载器 rift 不认识"
+                    if id == "x" && reason == "未完成标记中的加载器 rift 无法识别"
             ),
             "{err:?}"
         );
@@ -3473,11 +3473,11 @@ mod tests {
         };
         assert_eq!(
             recorded_request(&spec, SpecSource::Marker),
-            Err(no_record(&format!("未完成标记里记的加载器 {key} 不认识")))
+            Err(no_record(&format!("未完成标记中的加载器 {key} 无法识别")))
         );
         assert_eq!(
             recorded_request(&spec, SpecSource::Record),
-            Err(no_record(&format!("安装记录里记的加载器 {key} 不认识")))
+            Err(no_record(&format!("安装记录中的加载器 {key} 无法识别")))
         );
     }
 

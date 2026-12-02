@@ -141,7 +141,7 @@ afterEach(() => {
 describe("首次启动向导：第一步", () => {
   it("默认目录来自后端；其他启动器的文件夹默认全部收下", async () => {
     await mount();
-    expect(title()).toBe("游戏文件放在哪");
+    expect(title()).toBe("游戏文件的存放位置");
     expect(text()).toContain("第 1 步，共 5 步");
     // 「下载」排在账户之后、外观之前
     expect(all('ol[aria-label="向导步骤"] [class*="_railName_"]').map((name) => name.textContent)).toEqual(["游戏目录", "Java", "账户", "下载", "外观"]);
@@ -150,7 +150,7 @@ describe("首次启动向导：第一步", () => {
     expect(boxes.map((b) => b.getAttribute("aria-checked"))).toEqual(["true", "true"]);
     expect(text()).toContain("2/2");
     // 收下的文件夹不会自动变成当前目录：说明里要讲清楚得去实例库切过去
-    expect(text()).toContain("当前游戏目录不变。要玩里面的实例，到实例库切过去");
+    expect(text()).toContain("当前游戏目录不变。如需游玩这些文件夹中的实例，请在实例库中切换");
     // 第一步没有「跳过」也没有「上一步」
     expect(all("button").some((b) => b.textContent === "跳过" || b.textContent === "上一步")).toBe(false);
   });
@@ -159,12 +159,12 @@ describe("首次启动向导：第一步", () => {
     await mount();
     await typePath("   ");
     await click(button("下一步"));
-    expect(title()).toBe("游戏文件放在哪");
+    expect(title()).toBe("游戏文件的存放位置");
     expect(text()).toContain("游戏目录不能为空");
     await typePath("D:\\Hi!\\.minecraft");
     expect(text()).not.toContain("游戏目录不能为空");
     await click(button("下一步"));
-    expect(text()).toContain("路径里不能有「!」，Java 会读不出里面的游戏文件");
+    expect(text()).toContain("路径中不能包含「!」，否则 Java 无法读取该位置的游戏文件");
     expect(callsOf(ipc, "complete_first_run")).toEqual([]);
   });
 
@@ -175,9 +175,9 @@ describe("首次启动向导：第一步", () => {
       await vi.advanceTimersByTimeAsync(400);
     });
     await flush();
-    expect(text()).toContain("这个目录里已经有游戏文件，会直接接管");
+    expect(text()).toContain("此目录中已有游戏文件，将直接接管");
     expect(text()).toContain("1/1");
-    await click(button("用回默认位置"));
+    await click(button("使用默认位置"));
     expect(dirInput().value).toBe(DEFAULT_DIR);
   });
 
@@ -193,7 +193,7 @@ describe("首次启动向导：第一步", () => {
 });
 
 describe("首次启动向导：第一步的内容不跳", () => {
-  const HAS_FILES = "这个目录里已经有游戏文件，会直接接管";
+  const HAS_FILES = "此目录中已有游戏文件，将直接接管";
   const settleInput = () =>
     act(async () => {
       await vi.advanceTimersByTimeAsync(400);
@@ -221,14 +221,14 @@ describe("首次启动向导：第一步的内容不跳", () => {
     expect(shownText(HAS_FILES)).toBe(false);
   });
 
-  it("「用回默认位置」随改动淡入、改回默认后原地淡出；第一步里之后才挂上的块照常入场", async () => {
+  it("「使用默认位置」随改动淡入、改回默认后原地淡出；第一步里之后才挂上的块照常入场", async () => {
     await mount();
     await typePath("D:\\Games\\Petal");
-    const wrapper = button("用回默认位置").closest("div");
+    const wrapper = button("使用默认位置").closest("div");
     expect(wrapper?.style.opacity).toBe("0");
-    await click(button("用回默认位置"));
+    await click(button("使用默认位置"));
     expect(dirInput().value).toBe(DEFAULT_DIR);
-    expect(all("button").filter((b) => b.textContent?.trim() === "用回默认位置").every((b) => b.closest("[inert]") !== null)).toBe(true);
+    expect(all("button").filter((b) => b.textContent?.trim() === "使用默认位置").every((b) => b.closest("[inert]") !== null)).toBe(true);
   });
 
   it("选中的游戏目录正好是探测到的文件夹：那一行原地淡出、不可再勾，计数随之变化", async () => {
@@ -247,7 +247,7 @@ describe("首次启动向导：第一步的内容不跳", () => {
     // 等那一行淡出播完、移出文档：接回来的才是新挂上的一行，不是把退场中的那一行原地拉回
     await stepFrames(30);
     expect(hmclRows()).toEqual([]);
-    await click(button("用回默认位置"));
+    await click(button("使用默认位置"));
     const [row] = hmclRows();
     expect(hmclRows()).toHaveLength(1);
     expect(row.hasAttribute("inert")).toBe(false);
@@ -274,7 +274,7 @@ describe("首次启动向导：第一步的内容不跳", () => {
     const skeleton = () => document.querySelector<HTMLElement>("[aria-busy='true'] > [aria-hidden='true']");
     expect(skeleton()?.hasAttribute("data-pending")).toBe(true);
     // 骨架照真实字段画：标签与常驻提示都在，输入行是 44 高的块
-    expect(skeleton()?.textContent).toContain("目录不存在会自动创建");
+    expect(skeleton()?.textContent).toContain("目录不存在时将自动创建");
     expect(skeleton()?.querySelector("[style*='height: 44px']")).not.toBeNull();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(300);
@@ -328,7 +328,7 @@ describe("首次启动向导：推进与收尾", () => {
     ipc.overrides.set("detect_java", () => [runtime(21, []), runtime(17, ["release", "lib/modules"])]);
     await mount();
     await click(button("下一步"));
-    expect(title()).toBe("看看这台电脑上的 Java");
+    expect(title()).toBe("查看本机的 Java");
     const rows = [...document.querySelectorAll("li")].filter((li) => li.textContent?.startsWith("Java "));
     expect(rows.map((li) => [li.textContent?.slice(0, 7), li.textContent?.includes("不完整")])).toEqual([
       ["Java 21", false],
@@ -362,7 +362,7 @@ describe("首次启动向导：推进与收尾", () => {
       await vi.advanceTimersByTimeAsync(300);
     });
     await flush();
-    expect(text()).toContain("没有在本机找到 Java");
+    expect(text()).toContain("未在本机找到 Java");
     expect(document.querySelector("[aria-busy='true']")).toBeNull();
     expect(announced()).toBe("");
   });
@@ -370,17 +370,17 @@ describe("首次启动向导：推进与收尾", () => {
   it("第二步扫描 Java 并能关掉自动下载；跳过后步骤条标「已跳过」，只能点回到过的步", async () => {
     await mount();
     await click(button("下一步"));
-    expect(title()).toBe("看看这台电脑上的 Java");
+    expect(title()).toBe("查看本机的 Java");
     expect(text()).toContain("Java 21");
     expect(text()).toContain("Java 8");
     await click(button("自动下载 Java"));
     expect(callsOf(ipc, "update_config")).toEqual([{ autoDownloadJava: false }]);
     await click(button("跳过"));
-    expect(title()).toBe("用什么账户进游戏");
+    expect(title()).toBe("进入游戏使用的账户");
     expect(railItem("Java").textContent).toContain("已跳过");
     expect(railItem("外观").disabled).toBe(true);
     await click(railItem("游戏目录"));
-    expect(title()).toBe("游戏文件放在哪");
+    expect(title()).toBe("游戏文件的存放位置");
   });
 
   it("第三步加上第一个账户：「已添加」区淡入，三张选项卡原地淡出、换成一行按钮；「继续添加」再交叉换回选项卡", async () => {
@@ -473,7 +473,7 @@ describe("首次启动向导：推进与收尾", () => {
 
   describe("第三步：下载原版材质", () => {
     const MODERN: ArtStatusDto = { source: { version_id: "1.21.4", degraded: false, legacy_skins: false }, panorama: false };
-    const NOTE = "本机还没有原版材质，默认皮肤画不出来。";
+    const NOTE = "本机暂无原版材质，无法显示默认皮肤。";
     let drawn: string[];
     /** 「已添加」区下面那一行的说明；退场中（inert）的不算。 */
     const note = () => all("p").find((p) => p.textContent === NOTE && p.closest("[inert]") === null);
@@ -602,7 +602,7 @@ describe("首次启动向导：推进与收尾", () => {
         ["offline", false],
         ["authlib", false],
       ]);
-      expect(cards[0].textContent).toContain("这个版本没有内置微软登录，先走完向导，再到设置里填入 client_id");
+      expect(cards[0].textContent).toContain("此版本未内置微软登录，请先完成向导，再到设置中填入 client_id");
       await click(cards[0]);
       expect(launcher.state.login).toBeNull();
       expect(callsOf(ipc, "microsoft_login")).toEqual([]);
@@ -638,17 +638,17 @@ describe("首次启动向导：推进与收尾", () => {
     await typePath("games");
     await click(button("下一步"));
     expect(callsOf(ipc, "complete_first_run").map((a) => a.gameDir)).toEqual(["games"]);
-    expect(title()).toBe("游戏文件放在哪");
-    expect(text()).toContain("游戏目录 games 不能用：不是绝对路径");
+    expect(title()).toBe("游戏文件的存放位置");
+    expect(text()).toContain("游戏目录 games 不可用：不是绝对路径");
     expect(launcher.state.firstRun).toBe(true);
-    expect(launcher.state.toasts.map((t) => t.title)).toContain("首次设置没有保存");
+    expect(launcher.state.toasts.map((t) => t.title)).toContain("无法保存首次设置");
   });
 
   it("离开第一步就写下首次设置：向导接着走，下次启动不再进向导；第一步没改不重复提交，改了再离开重新提交", async () => {
     await mount();
     await click(button("下一步"));
     expect(callsOf(ipc, "complete_first_run").map((a) => a.gameDir)).toEqual([DEFAULT_DIR]);
-    expect(title()).toBe("看看这台电脑上的 Java");
+    expect(title()).toBe("查看本机的 Java");
     expect(launcher.state.firstRun).toBe(true);
     // 此刻关掉窗口再打开：后端已记下向导走过
     expect(await mockInvoke<boolean>("is_first_run")).toBe(false);
@@ -661,7 +661,7 @@ describe("首次启动向导：推进与收尾", () => {
     await typePath("D:\\Games\\Petal");
     await click(railItem("Java"));
     expect(callsOf(ipc, "complete_first_run").map((a) => a.gameDir)).toEqual([DEFAULT_DIR, "D:\\Games\\Petal"]);
-    expect(title()).toBe("看看这台电脑上的 Java");
+    expect(title()).toBe("查看本机的 Java");
 
     await click(button("直接开始"));
     expect(callsOf(ipc, "complete_first_run")).toHaveLength(2);
@@ -673,7 +673,7 @@ describe("首次启动向导：推进与收尾", () => {
     await mount();
     await typePath("D:\\Games\\Foo");
     await click(button("下一步"));
-    expect(title()).toBe("看看这台电脑上的 Java");
+    expect(title()).toBe("查看本机的 Java");
     await click(button("上一步"));
     await typePath("D:\\Games\\Petal");
     const boxes = all<HTMLButtonElement>('[role="checkbox"]');
@@ -708,7 +708,7 @@ describe("首次启动向导：推进与收尾", () => {
     expect(callsOf(ipc, "complete_first_run")).toHaveLength(1);
     for (const resolve of pending) act(() => resolve());
     await flush();
-    expect(title()).toBe("看看这台电脑上的 Java");
+    expect(title()).toBe("查看本机的 Java");
     expect(text()).toContain("第 2 步，共 5 步");
   });
 
@@ -725,7 +725,7 @@ describe("首次启动向导：推进与收尾", () => {
     expect(callsOf(ipc, "complete_first_run").map((a) => a.gameDir)).toEqual([DEFAULT_DIR, "D:\\Games\\Petal"]);
     for (const resolve of pending) act(() => resolve());
     await flush();
-    expect(title()).toBe("看看这台电脑上的 Java");
+    expect(title()).toBe("查看本机的 Java");
   });
 
   it("离开第一步时其他启动器的文件夹还没探测完：照当时提交、不收下，收尾也不按后来的探测结果补交", async () => {
@@ -744,7 +744,7 @@ describe("首次启动向导：推进与收尾", () => {
   it("最后一步外观：明暗立即作用于整个窗口并写后端，「开始使用」收尾", async () => {
     await mount();
     for (let i = 0; i < 4; i++) await click(button("下一步"));
-    expect(title()).toBe("挑一个你喜欢的样子");
+    expect(title()).toBe("选择外观");
     expect(text()).toContain("第 5 步，共 5 步");
     // 与设置页同一组件、同一组选项：日樱、夜樱各画真实颜色，跟随系统左右并排画两幅（各按自己的明暗、当前强调色），三枚色块各画各的强调色
     const previews = all('[role="radiogroup"][aria-label="明暗"] [data-mode]').map((p) => [p.getAttribute("data-mode"), p.getAttribute("data-tint")]);
@@ -772,7 +772,7 @@ describe("首次启动向导：推进与收尾", () => {
 });
 
 describe("首次启动向导：第四步「下载」", () => {
-  const TITLE = "受限的 CurseForge 文件怎么处理";
+  const TITLE = "如何处理受限的 CurseForge 文件";
   const TOGGLE = "自动下载受限的 CurseForge 文件";
   const toggle = () => button(TOGGLE);
   const stored = async () => (await mockInvoke<ConfigDto>("get_config")).download_restricted_curseforge_files;
@@ -789,8 +789,8 @@ describe("首次启动向导：第四步「下载」", () => {
     expect(text()).toContain("第 4 步，共 5 步");
     expect(railItem("下载").getAttribute("aria-current")).toBe("step");
     expect(railItem("外观").disabled).toBe(true);
-    expect(text()).toContain(`CurseForge 上有些作者不允许启动器下载自己的文件。默认遇到时列成清单，由你到网页下载；也可以让${APP_NAME}直接去下。之后可以在 设置 > 下载 里改。`);
-    expect(text()).toContain(`${APP_NAME}按文件编号拼出地址直接下载；下不到的仍由你到 CurseForge 网页手动下载。`);
+    expect(text()).toContain(`CurseForge 上部分作者不允许启动器下载自己的文件。默认在遇到时列出清单，需到网页手动下载。也可由${APP_NAME}直接下载。后续可在 设置 > 下载 中更改。`);
+    expect(text()).toContain(`${APP_NAME}将按文件编号生成地址直接下载。仍无法下载的文件，请到 CurseForge 网页手动下载。`);
     expect(toggle().getAttribute("aria-checked")).toBe("false");
     expect(document.querySelector("[data-step-pane]:not([inert]) [aria-busy='true']")).toBeNull();
     // 底栏与其他中间步一样：上一步、直接开始、跳过、下一步都在且可点
@@ -823,14 +823,14 @@ describe("首次启动向导：第四步「下载」", () => {
     });
     await flush();
     expect(toggle().getAttribute("aria-checked")).toBe("false");
-    expect(launcher.state.toasts.map((t) => t.title)).toContain("没能保存「自动下载受限的 CurseForge 文件」");
+    expect(launcher.state.toasts.map((t) => t.title)).toContain("无法保存「自动下载受限的 CurseForge 文件」");
     expect(await stored()).toBe(false);
   });
 
   it("跳过：到外观，步骤条上「下载」标出「已跳过」，配置不变；上一步回到「下载」", async () => {
     await reachDownload();
     await click(button("跳过"));
-    expect(title()).toBe("挑一个你喜欢的样子");
+    expect(title()).toBe("选择外观");
     expect(railItem("下载").textContent).toContain("已跳过");
     expect(railItem("账户").textContent).not.toContain("已跳过");
     expect(callsOf(ipc, "update_config")).toEqual([]);
@@ -867,10 +867,10 @@ describe("首次启动向导：选到数据格式不合的游戏目录", () => {
   };
 
   it.each([
-    ["被预览版用过", () => tooNew("1.1.0-dev.57", "dev"), "这个文件夹已经被预览版 1.1.0-dev.57 用过，这个版本读不了里面的实例。换一个文件夹，或者装上预览版 1.1.0-dev.57 或更新的版本再来。"],
-    ["被正式版用过", () => tooNew("1.3.0", "stable"), "这个文件夹已经被正式版 1.3.0 用过，这个版本读不了里面的实例。换一个文件夹，或者装上正式版 1.3.0 或更新的版本再来。"],
-    ["不知道是哪一版用过", () => tooNew(null, null), `这个文件夹已经被更新的${APP_NAME}用过，这个版本读不了里面的实例。换一个文件夹，或者装上更新的版本再来。`],
-    ["格式记录读不懂", () => unreadable("expected value at line 1 column 1"), "这个文件夹里的格式记录读不懂（expected value at line 1 column 1），换一个文件夹。"],
+    ["被预览版用过", () => tooNew("1.1.0-dev.57", "dev"), "此文件夹已被预览版 1.1.0-dev.57 使用过，当前版本无法读取文件夹中的实例。请更换文件夹，或安装预览版 1.1.0-dev.57 或更高版本后重试。"],
+    ["被正式版用过", () => tooNew("1.3.0", "stable"), "此文件夹已被正式版 1.3.0 使用过，当前版本无法读取文件夹中的实例。请更换文件夹，或安装正式版 1.3.0 或更高版本后重试。"],
+    ["不知道是哪一版用过", () => tooNew(null, null), `此文件夹已被更高版本的${APP_NAME}使用过，当前版本无法读取文件夹中的实例。请更换文件夹，或安装更高版本后重试。`],
+    ["格式记录读不懂", () => unreadable("expected value at line 1 column 1"), "无法解析此文件夹中的格式记录（expected value at line 1 column 1）。请更换文件夹。"],
   ])("%s：停在第一步，路径框下是不带路径的说法，配置不变", async (_, error, expected) => {
     commitFailsWith(error());
     await mount();
@@ -878,7 +878,7 @@ describe("首次启动向导：选到数据格式不合的游戏目录", () => {
     await typePath(PICKED);
     await click(button("下一步"));
     expect(callsOf(ipc, "complete_first_run").map((a) => a.gameDir)).toEqual([PICKED]);
-    expect(title()).toBe("游戏文件放在哪");
+    expect(title()).toBe("游戏文件的存放位置");
     expect(dirError()).toBe(expected);
     expect(dirInput().value).toBe(PICKED);
     expect(dirInput().getAttribute("aria-invalid")).toBe("true");
@@ -892,13 +892,13 @@ describe("首次启动向导：选到数据格式不合的游戏目录", () => {
     await mount();
     await typePath(PICKED);
     await click(button("下一步"));
-    expect(dirError()).toBe("这个文件夹已经被预览版 1.1.0-dev.57 用过，这个版本读不了里面的实例。换一个文件夹，或者装上预览版 1.1.0-dev.57 或更新的版本再来。");
+    expect(dirError()).toBe("此文件夹已被预览版 1.1.0-dev.57 使用过，当前版本无法读取文件夹中的实例。请更换文件夹，或安装预览版 1.1.0-dev.57 或更高版本后重试。");
     await typePath(OTHER);
     expect(dirError()).toBeNull();
     ipc.overrides.delete("complete_first_run");
     await click(button("下一步"));
     expect(callsOf(ipc, "complete_first_run").map((a) => a.gameDir)).toEqual([PICKED, OTHER]);
-    expect(title()).toBe("看看这台电脑上的 Java");
+    expect(title()).toBe("查看本机的 Java");
     expect((await mockInvoke<ConfigDto>("get_config")).game_dir).toBe(OTHER);
   });
 
@@ -906,9 +906,9 @@ describe("首次启动向导：选到数据格式不合的游戏目录", () => {
     commitFailsWith(new IpcError("io", "文件 IO 失败: config.json"));
     await mount();
     await click(button("下一步"));
-    expect(title()).toBe("游戏文件放在哪");
+    expect(title()).toBe("游戏文件的存放位置");
     expect(dirError()).toBeNull();
-    expect(launcher.state.toasts.map((t) => t.title)).toContain("首次设置没有保存");
+    expect(launcher.state.toasts.map((t) => t.title)).toContain("无法保存首次设置");
   });
 });
 
@@ -940,7 +940,7 @@ describe("首次启动向导：换步动效", () => {
       await click(button("下一步"));
       const leaving = document.querySelector<HTMLElement>("[data-step-pane][inert]");
       if (leaving === null) throw new Error("换步后没有退场中的那一步");
-      expect(leaving.querySelector("h1")?.textContent).toBe("游戏文件放在哪");
+      expect(leaving.querySelector("h1")?.textContent).toBe("游戏文件的存放位置");
       expect(leaving.hasAttribute("data-motion-pop-id")).toBe(true);
       expect(presentPane().hasAttribute("data-motion-pop-id")).toBe(false);
     } finally {
@@ -967,7 +967,7 @@ describe("首次启动向导：换步动效", () => {
     expect(presentPane().style.transform).not.toContain("translateX");
 
     await click(button("下一步"));
-    expect(title()).toBe("看看这台电脑上的 Java");
+    expect(title()).toBe("查看本机的 Java");
     const pane = presentPane();
     const start = reduceMotion ? "" : "translateX(16px)";
     expect(pane.style.opacity).toBe("0");
@@ -1019,7 +1019,7 @@ describe("首次启动向导：换步动效", () => {
     const tag = () => railItem("Java").querySelector<HTMLElement>('[class*="_railSkipped_"]');
     await click(button("下一步"));
     await click(button("跳过"));
-    expect(title()).toBe("用什么账户进游戏");
+    expect(title()).toBe("进入游戏使用的账户");
     const shown = tag();
     if (shown === null) throw new Error("跳过之后步骤条上没有「已跳过」");
     expect(shown.textContent).toBe("已跳过");
@@ -1038,7 +1038,7 @@ describe("首次启动向导：换步动效", () => {
     expect(shown.style.transform).toBe(reduceMotion ? "" : "none");
 
     await click(railItem("Java"));
-    expect(title()).toBe("看看这台电脑上的 Java");
+    expect(title()).toBe("查看本机的 Java");
     // 状态一离开「已跳过」，标签留在原处淡出，不在同一次提交里卸掉
     expect(tag()).toBe(shown);
     await stepFrames(3);
@@ -1093,12 +1093,12 @@ describe("首次启动向导：换步动效", () => {
 
       for (let i = 0; i < 3; i++) await click(button("下一步"));
       // 倒数第二步「下载」仍是「下一步」那层
-      expect(title()).toBe("受限的 CurseForge 文件怎么处理");
+      expect(title()).toBe("如何处理受限的 CurseForge 文件");
       expect(button("下一步")).toBe(primary);
       expect(primary.dataset.face).toBe("next");
       expect(faces(primary)).toEqual(ON_NEXT);
       await click(button("下一步"));
-      expect(title()).toBe("挑一个你喜欢的样子");
+      expect(title()).toBe("选择外观");
       expect(button("开始使用")).toBe(primary);
       expect(primaries()).toEqual([primary]);
       expect(primary.dataset.face).toBe("finish");
@@ -1106,7 +1106,7 @@ describe("首次启动向导：换步动效", () => {
       expect(arrows(primary)).toEqual(arrow);
 
       await click(button("上一步"));
-      expect(title()).toBe("受限的 CurseForge 文件怎么处理");
+      expect(title()).toBe("如何处理受限的 CurseForge 文件");
       expect(button("下一步")).toBe(primary);
       expect(primary.dataset.face).toBe("next");
       expect(faces(primary)).toEqual(ON_NEXT);
@@ -1125,7 +1125,7 @@ describe("首次启动向导：换步动效", () => {
       expect(visibleText(primary)).toBe("下一步");
       for (const resolve of pending) act(() => resolve());
       await flush();
-      expect(title()).toBe("看看这台电脑上的 Java");
+      expect(title()).toBe("查看本机的 Java");
       expect(primary.getAttribute("aria-busy")).toBeNull();
       expect(button("下一步")).toBe(primary);
     });
@@ -1150,7 +1150,7 @@ describe("首次启动向导：换步动效", () => {
   it("减少动画：换上来的一步只淡入，不带横移（根部只会把横移改成一步到位，旧步会先跳一下）", async () => {
     await mount({ ...DEFAULT_APPEARANCE, reduceMotion: true });
     await click(button("下一步"));
-    expect(title()).toBe("看看这台电脑上的 Java");
+    expect(title()).toBe("查看本机的 Java");
     expect(presentPane().style.opacity).toBe("0");
     expect(presentPane().style.transform).not.toContain("translateX");
   });

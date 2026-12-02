@@ -115,7 +115,7 @@ describe("外壳：重启并安装更新", () => {
     act(() => void shell.installUpdate());
     await flush();
     expect(dialogTitle()).toBe("重启并安装更新？");
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("还有 1 个任务，重启会中断它们，之后需要重新开始。");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("仍有 1 个任务。重启将中断这些任务，中断后需要重新开始。");
     expect(button("重启并安装").dataset.variant).toBe("danger");
     act(() => button("取消").click());
     await flush();
@@ -129,7 +129,7 @@ describe("外壳：重启并安装更新", () => {
     await flush();
     act(() => void shell.installUpdate());
     await flush();
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("还有 1 个任务，重启会中断它们，之后需要重新开始。");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("仍有 1 个任务。重启将中断这些任务，中断后需要重新开始。");
     act(() => button("取消").click());
     await flush();
     expect(callsOf(ipc, "install_update")).toHaveLength(0);
@@ -144,7 +144,7 @@ describe("外壳：重启并安装更新", () => {
     await flush();
     act(() => void shell.installUpdate());
     await flush();
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("还有 2 个任务，重启会中断它们，之后需要重新开始。");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("仍有 2 个任务。重启将中断这些任务，中断后需要重新开始。");
     act(() => button("继续下载").click());
     await flush();
     expect(callsOf(ipc, "install_update")).toHaveLength(0);
@@ -826,7 +826,7 @@ describe("外壳：通知动作", () => {
       await launcher.actions.renameInstance("生存", "生存二");
     });
     await flush();
-    const toast = launcher.state.toasts.find((t) => t.title === "「生存」崩溃了");
+    const toast = launcher.state.toasts.find((t) => t.title === "「生存」已崩溃");
     if (toast === undefined) throw new Error("崩溃通知应还留着");
     act(() => shell.runToastAction(toast));
 
@@ -836,13 +836,13 @@ describe("外壳：通知动作", () => {
   it("人已经到了通知指向的页面：这条收起，指向别处的留着", async () => {
     await mount();
     act(() => {
-      launcher.actions.toast("error", "「生存」崩溃了", undefined, { action: { label: "查看诊断", to: { page: "instance", id: "生存", tab: "crash" } } });
-      launcher.actions.toast("error", "「创造」崩溃了", undefined, { action: { label: "查看诊断", to: { page: "instance", id: "创造", tab: "crash" } } });
+      launcher.actions.toast("error", "「生存」已崩溃", undefined, { action: { label: "查看诊断", to: { page: "instance", id: "生存", tab: "crash" } } });
+      launcher.actions.toast("error", "「创造」已崩溃", undefined, { action: { label: "查看诊断", to: { page: "instance", id: "创造", tab: "crash" } } });
       launcher.actions.toast("error", "没有动作");
     });
     act(() => nav.go({ page: "instance", id: "生存", tab: "crash" }));
     await flush();
-    expect(launcher.state.toasts.map((t) => t.title)).toEqual(["「创造」崩溃了", "没有动作"]);
+    expect(launcher.state.toasts.map((t) => t.title)).toEqual(["「创造」已崩溃", "没有动作"]);
   });
 
   it("页面已经开着时新来的通知也不再指回这里", async () => {
@@ -850,7 +850,7 @@ describe("外壳：通知动作", () => {
     act(() => nav.go({ page: "instance", id: "生存", tab: "crash" }));
     await flush();
     act(() => {
-      launcher.actions.toast("error", "「生存」崩溃了", undefined, { action: { label: "查看诊断", to: { page: "instance", id: "生存", tab: "crash" } } });
+      launcher.actions.toast("error", "「生存」已崩溃", undefined, { action: { label: "查看诊断", to: { page: "instance", id: "生存", tab: "crash" } } });
     });
     await flush();
     expect(launcher.state.toasts).toEqual([]);

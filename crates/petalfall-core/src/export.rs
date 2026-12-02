@@ -342,7 +342,7 @@ impl ExportBlock {
     pub(crate) fn describe(self, loader: Option<&str>) -> String {
         match (self, loader) {
             (ExportBlock::VersionUnknown, _) => {
-                "认不出这个实例的游戏版本，没法写进整合包".to_owned()
+                "无法识别此实例的游戏版本，不能写入整合包".to_owned()
             }
             (ExportBlock::LoaderUnsupported, Some(loader)) => {
                 format!("整合包格式不支持 {loader}，只支持 Fabric、Quilt、Forge、NeoForge")
@@ -350,11 +350,13 @@ impl ExportBlock {
             (ExportBlock::LoaderUnsupported, None) => {
                 "整合包格式只支持 Fabric、Quilt、Forge、NeoForge".to_owned()
             }
-            (ExportBlock::LoaderVersionUnknown, _) => "认不出加载器版本，没法写进整合包".to_owned(),
-            (ExportBlock::MultipleLoaders, _) => {
-                "这个实例装了不止一种加载器，整合包只能写一种".to_owned()
+            (ExportBlock::LoaderVersionUnknown, _) => {
+                "无法识别加载器版本，不能写入整合包".to_owned()
             }
-            (ExportBlock::Incomplete, _) => "实例还没装完整，修复后再导出".to_owned(),
+            (ExportBlock::MultipleLoaders, _) => {
+                "此实例安装了不止一种加载器，整合包只能写入一种".to_owned()
+            }
+            (ExportBlock::Incomplete, _) => "实例尚未安装完整，请修复后再导出".to_owned(),
         }
     }
 }
@@ -538,7 +540,7 @@ impl Petalfall {
             emit(
                 events,
                 CoreEvent::warning(format!(
-                    "{} 个文件名不能安全写进整合包，已跳过",
+                    "{} 个文件名无法安全写入整合包，已跳过",
                     skipped.len()
                 )),
             );
@@ -1857,7 +1859,7 @@ mod tests {
             ),
             "{err:?}"
         );
-        assert_eq!(err.to_string(), "实例还没装完整，修复后再导出");
+        assert_eq!(err.to_string(), "实例尚未安装完整，请修复后再导出");
 
         let missing = petalfall
             .preview_modpack_export("没有这个")
@@ -2229,7 +2231,7 @@ mod tests {
             warnings,
             vec![
                 "2 个 Mod 不在 Modrinth 上，已直接打包进文件",
-                "1 个文件名不能安全写进整合包，已跳过"
+                "1 个文件名无法安全写入整合包，已跳过"
             ]
         );
         let last = downloads.last().expect("应有打包进度");

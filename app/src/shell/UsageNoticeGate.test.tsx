@@ -453,15 +453,15 @@ describe("启动时读须知", () => {
   // 启动时读不到就进错误页，那里的标题不点名是哪份文件：报错整句要带上称呼
   it("须知文件不在：照实报错，不当成这次不用展示", async () => {
     vi.stubGlobal("fetch", async () => new Response("Not Found", { status: 404 }));
-    await expect(loadUsageNoticeState()).rejects.toThrow(`使用须知读不出来：${NOTICE_URL} 返回 404`);
+    await expect(loadUsageNoticeState()).rejects.toThrow(`无法读取使用须知：${NOTICE_URL} 返回 404`);
   });
 
   it("文首没有版本行：照实报错，不猜一个版本号", async () => {
     serveNotice(`# 测试须知\n\n正文 ${marker}\n`);
-    await expect(loadUsageNoticeState()).rejects.toThrow("使用须知读不出来：文首应是一行「# 标题」，接着一行「版本：N」");
+    await expect(loadUsageNoticeState()).rejects.toThrow("无法读取使用须知：文首应为一行「# 标题」，下一行为「版本：N」");
   });
 
-  it("确认记录读不出来：照实报错", async () => {
+  it("确认记录无法读取：照实报错", async () => {
     serveNotice(noticeFile(randomVersion()));
     ipc.overrides.set("usage_notice_acceptance", () => Promise.reject(new IpcError("internal", `门面坏了 ${marker}`)));
     await expect(loadUsageNoticeState()).rejects.toThrow(`门面坏了 ${marker}`);

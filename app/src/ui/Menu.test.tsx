@@ -166,7 +166,7 @@ describe("键盘", () => {
         items={[
           { label: "打开实例文件夹", onSelect: () => spy("folder") },
           { label: "导出整合包", disabled: true, onSelect: () => spy("export") },
-          { label: "重命名", disabled: true, disabledReason: "游戏正在运行，先结束游戏", onSelect: () => spy("rename") },
+          { label: "重命名", disabled: true, disabledReason: "游戏正在运行，请先结束游戏", onSelect: () => spy("rename") },
           { label: "固定到侧栏", onSelect: () => spy("pin") },
         ]}
       />,
@@ -178,7 +178,7 @@ describe("键盘", () => {
     const item = document.getElementById(menu()?.getAttribute("aria-activedescendant") ?? "") as HTMLElement;
     expect(item.getAttribute("aria-disabled")).toBe("true");
     const tip = document.querySelector<HTMLElement>('[role="tooltip"]');
-    expect(tip?.textContent).toBe("游戏正在运行，先结束游戏");
+    expect(tip?.textContent).toBe("游戏正在运行，请先结束游戏");
     expect(item.getAttribute("aria-describedby")).toBe(tip?.id);
 
     press("Enter");
@@ -203,7 +203,7 @@ describe("键盘", () => {
     mount(
       <MoreMenu
         items={[
-          { label: "重命名", disabled: true, disabledReason: "游戏正在运行，先结束游戏", onSelect: () => undefined },
+          { label: "重命名", disabled: true, disabledReason: "游戏正在运行，请先结束游戏", onSelect: () => undefined },
           { label: "固定到侧栏", onSelect: () => undefined },
           { label: "导出整合包", disabled: true, onSelect: () => undefined },
         ]}
@@ -215,7 +215,7 @@ describe("键盘", () => {
     expect(highlighted()).toBe("固定到侧栏");
     press("Home");
     expect(highlighted()).toBe("重命名");
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("游戏正在运行，先结束游戏");
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("游戏正在运行，请先结束游戏");
   });
 
   // 气泡在浮层根里自成一层，不跟着面板淡出：面板卸载时它连退场一起被直接拿掉，整块突然消失
@@ -224,7 +224,7 @@ describe("键盘", () => {
       <MoreMenu
         items={[
           { label: "打开实例文件夹", onSelect: () => undefined },
-          { label: "重命名", disabled: true, disabledReason: "游戏正在运行，先结束游戏", onSelect: () => undefined },
+          { label: "重命名", disabled: true, disabledReason: "游戏正在运行，请先结束游戏", onSelect: () => undefined },
         ]}
       />,
     );
@@ -531,7 +531,7 @@ describe("间距与禁用原因", () => {
         <MoreMenu
           items={[
             { label: "打开实例文件夹", onSelect: noop },
-            { label: "重命名", disabled: true, disabledReason: "游戏正在运行，先结束游戏", onSelect: noop },
+            { label: "重命名", disabled: true, disabledReason: "游戏正在运行，请先结束游戏", onSelect: noop },
           ]}
         />,
       );
@@ -543,7 +543,7 @@ describe("间距与禁用原因", () => {
       });
       act(() => vi.advanceTimersByTime(1000));
       const tip = document.querySelector<HTMLElement>('[role="tooltip"]');
-      expect(tip?.textContent).toBe("游戏正在运行，先结束游戏");
+      expect(tip?.textContent).toBe("游戏正在运行，请先结束游戏");
       expect(item.getAttribute("aria-describedby")).toBe(tip?.id);
     } finally {
       vi.useRealTimers();

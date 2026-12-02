@@ -54,7 +54,7 @@ static SETTINGS_WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(()
 #[derive(Debug, thiserror::Error)]
 pub enum CoverImageError {
     /// 文件打不开或读不完（不存在、没有权限、被占用）。
-    #[error("读不了图片：{}", path.display())]
+    #[error("无法读取图片：{}", path.display())]
     Unreadable {
         path: PathBuf,
         #[source]
@@ -99,9 +99,9 @@ fn decode_message(path: &Path, source: &ImageError) -> String {
     let path = path.display();
     match source {
         ImageError::Limits(_) => {
-            format!("图片边长超过 {MAX_DECODE_SIDE} 像素，或解码要的内存超出上限：{path}")
+            format!("图片边长超过 {MAX_DECODE_SIDE} 像素，或解码所需内存超出上限：{path}")
         }
-        _ => format!("图片解不开，可能已经损坏：{path}"),
+        _ => format!("无法解码图片，可能已损坏：{path}"),
     }
 }
 
@@ -693,7 +693,7 @@ mod tests {
         let err = encode_cover_image(&path, CoverImageSlot::Block).unwrap_err();
         assert!(matches!(err, CoverImageError::Unreadable { .. }), "{err:?}");
         assert_eq!(err.code(), "unreadable");
-        assert_eq!(err.to_string(), format!("读不了图片：{}", path.display()));
+        assert_eq!(err.to_string(), format!("无法读取图片：{}", path.display()));
         assert!(
             std::error::Error::source(&err).is_some(),
             "系统给的原因留在原因链里"
@@ -721,7 +721,7 @@ mod tests {
             assert_eq!(
                 err.to_string(),
                 format!(
-                    "图片边长超过 8192 像素，或解码要的内存超出上限：{}",
+                    "图片边长超过 8192 像素，或解码所需内存超出上限：{}",
                     path.display()
                 )
             );
@@ -781,7 +781,7 @@ mod tests {
         assert_eq!(
             err.to_string(),
             format!(
-                "图片边长超过 8192 像素，或解码要的内存超出上限：{}",
+                "图片边长超过 8192 像素，或解码所需内存超出上限：{}",
                 path.display()
             )
         );
@@ -800,7 +800,7 @@ mod tests {
         );
         assert_eq!(
             err.to_string(),
-            format!("图片解不开，可能已经损坏：{}", path.display())
+            format!("无法解码图片，可能已损坏：{}", path.display())
         );
     }
 

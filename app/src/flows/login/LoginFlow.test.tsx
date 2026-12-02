@@ -181,7 +181,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("还没有账户", () => {
+describe("暂无账户", () => {
   it("没有账户时启动弹出；选离线账户在同一个弹窗里换成离线内容，保留启动意图", async () => {
     bootOverrides(ipc, { accounts: [], instances: [instanceDto("生存")] });
     ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
@@ -778,7 +778,7 @@ describe("微软设备码弹窗", () => {
     await mount();
     act(() => void launcher.actions.startMicrosoftLogin());
     await flush();
-    expect(dialog()?.textContent).toContain("还没有 Xbox 档案");
+    expect(dialog()?.textContent).toContain("尚未创建 Xbox 档案");
     // 获取代码的那张面整块换成失败说明：旧面带 inert 叠在原处淡出，新面里没有它的内容
     expect(dialog()?.querySelector("[inert]")?.textContent).toContain(MICROSOFT_LOGIN_COPY.stepCode);
     expect(liveText()).not.toContain(MICROSOFT_LOGIN_COPY.stepCode);
@@ -796,7 +796,7 @@ describe("微软设备码弹窗", () => {
     await flush();
     expect(title()).toBe(DEVICE_DIALOG_COPY.title);
     expect(dialog()?.textContent).toContain("微软登录服务暂时不可用");
-    expect(dialog()?.textContent).toContain("微软那边的服务出了故障，不是你的账户或网络的问题。稍后重试。");
+    expect(dialog()?.textContent).toContain("微软服务出现故障，并非账户或网络问题。请稍后重试。");
     act(() => button("重试").click());
     await flush();
     expect(callsOf(ipc, "microsoft_login")).toHaveLength(2);
@@ -835,7 +835,7 @@ describe("微软设备码弹窗", () => {
     act(() => void launcher.actions.startMicrosoftLogin());
     await flush();
     expect(dialog()?.textContent).toContain("登录应用未获批准");
-    expect(dialog()?.textContent).toContain("先走完向导，再到设置里填写或更换。");
+    expect(dialog()?.textContent).toContain("请先完成向导，再到设置中填写或更换。");
     const labels = [...document.querySelectorAll<HTMLButtonElement>("[role='dialog'] button")].map((b) => b.textContent);
     expect(labels).not.toContain("打开设置");
     expect(labels).toContain("复制错误信息");
@@ -846,14 +846,14 @@ describe("微软设备码弹窗", () => {
     expect(launcher.state.login).toBeNull();
   });
 
-  it("构建里没有 client_id：说明是这个版本没有内置微软登录，只给「打开设置」，不给重试", async () => {
+  it("构建里没有 client_id：说明是此版本未内置微软登录，只给「打开设置」，不给重试", async () => {
     ipc.overrides.set("microsoft_login", () => {
-      throw new IpcError("MsaClientIdMissing", "这个版本没有内置微软登录 client_id：在设置的「常规 · 高级」里填入，或者设环境变量 PETALFALL_MSA_CLIENT_ID");
+      throw new IpcError("MsaClientIdMissing", "此版本未内置微软登录 client_id：在设置的「常规 · 高级」里填入，或者设环境变量 PETALFALL_MSA_CLIENT_ID");
     });
     await mount();
     act(() => void launcher.actions.startMicrosoftLogin());
     await flush();
-    expect(dialog()?.textContent).toContain("这个版本没有内置微软登录");
+    expect(dialog()?.textContent).toContain("此版本未内置微软登录");
     const labels = [...document.querySelectorAll<HTMLButtonElement>("[role='dialog'] button")].map((b) => b.textContent);
     expect(labels).not.toContain("重试");
     expect(labels).not.toContain("复制错误信息");
@@ -866,7 +866,7 @@ describe("微软设备码弹窗", () => {
 
   describe("成功区的下载原版材质", () => {
     const MODERN: ArtStatusDto = { source: { version_id: "1.21.4", degraded: false, legacy_skins: false }, panorama: false };
-    const NOTE = "本机还没有原版材质，默认皮肤画不出来。";
+    const NOTE = "本机暂无原版材质，无法显示默认皮肤。";
     const sakura = accountDto({ uuid: "0f3c5a7e9b1d4f6a8c2e4a6b8d0f2a4c", name: "Sakura", account_type: "microsoft" });
     // 档案里没有皮肤：后端按 UUID 给的默认皮肤是细臂 sunny
     const FALLBACK = { kind: "default", path: "entity/player/slim/sunny", model: "slim" } as const;
@@ -1007,8 +1007,8 @@ describe("外置登录弹窗", () => {
     });
     act(() => button(AUTHLIB_COPY.next).click());
     await flush();
-    expect(dialog()?.textContent).toContain("这个服务器暂时不可用");
-    expect(dialog()?.textContent).toContain("服务器出了故障，地址没有写错。稍后重试。");
+    expect(dialog()?.textContent).toContain("此服务器暂时不可用");
+    expect(dialog()?.textContent).toContain("服务器出现故障，地址填写无误。请稍后重试。");
     expect(dialog()?.textContent).not.toContain(AUTHLIB_COPY.notYggdrasil.title);
     expect(launcher.state.toasts.filter((t) => t.tone === "error")).toEqual([]);
 
@@ -1024,7 +1024,7 @@ describe("外置登录弹窗", () => {
     act(() => button(AUTHLIB_COPY.login).click());
     await flush();
     expect(dialog()?.textContent).toContain("登录服务暂时不可用");
-    expect(dialog()?.textContent).toContain("服务器出了故障，不是账户或密码的问题。稍后重试。");
+    expect(dialog()?.textContent).toContain("服务器出现故障，并非账户或密码问题。请稍后重试。");
     expect(inputs()[1].value).toBe("secret");
     expect(launcher.state.toasts.filter((t) => t.tone === "error")).toEqual([]);
     // 说明块里的操作是文字之后的幽灵小按钮，不是自成一块的次按钮
@@ -1202,7 +1202,7 @@ describe("外置登录弹窗", () => {
     act(() => button(AUTHLIB_COPY.next).click());
     await flush();
     expect(alertBlock()).toBe(block);
-    expect(block.textContent).toContain("这个服务器暂时不可用");
+    expect(block.textContent).toContain("此服务器暂时不可用");
     expect(block.textContent).not.toContain(AUTHLIB_COPY.notYggdrasil.title);
     expect(modalLayoutKeys.at(-1)).not.toBe(first);
   });
@@ -1222,9 +1222,9 @@ describe("外置登录弹窗", () => {
     ipc.overrides.set("probe_auth_server", serviceDown("读取验证服务器信息"));
     act(() => button(AUTHLIB_COPY.next).click());
     await flush();
-    expect(liveText()).toContain("这个服务器暂时不可用");
+    expect(liveText()).toContain("此服务器暂时不可用");
     act(() => button(AUTHLIB_COPY.preset).click());
-    expect(liveText()).toContain("这个服务器暂时不可用");
+    expect(liveText()).toContain("此服务器暂时不可用");
   });
 
   it("登录这一步同一种失败再来一次：说明块与重试键不重挂、焦点留在重试键上，文字换一份节点让读屏再念一遍", async () => {

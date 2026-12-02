@@ -283,7 +283,7 @@ describe("资源详情：默认勾选", () => {
     const reloaded = deferred<InstanceMatch[]>();
     await reopenAfterCreating(reloaded);
     expect(checked("新世界")).toBe("false");
-    expect(dialog().textContent).toContain("勾选右侧的实例后安装");
+    expect(dialog().textContent).toContain("请勾选右侧的实例后安装");
 
     await act(async () => {
       reloaded.resolve([match("生存", { best_version: best }), match("新世界", { best_version: best })]);
@@ -484,7 +484,7 @@ describe("资源详情：合并卡切换来源", () => {
     expect(heroTitle()).toBe("Sodium（CurseForge）");
     expect(target("生存").getAttribute("aria-checked")).toBe("true");
     expect(plans()).toEqual(["生存:modrinth:AANobbMI:modrinth-v1"]);
-    expect(liveText()).not.toContain("没能算出要一起安装的文件");
+    expect(liveText()).not.toContain("无法计算需要一并安装的文件");
     expect(liveText()).toContain("Fabric API（modrinth）");
 
     await act(async () => {
@@ -492,7 +492,7 @@ describe("资源详情：合并卡切换来源", () => {
       await settle();
     });
     expect(plans()).toEqual(["生存:modrinth:AANobbMI:modrinth-v1", `生存:curseforge:${CF_ID}:curseforge-v1`]);
-    expect(liveText()).not.toContain("没能算出要一起安装的文件");
+    expect(liveText()).not.toContain("无法计算需要一并安装的文件");
     expect(liveText()).toContain("Fabric API（curseforge）");
   });
 
@@ -523,7 +523,7 @@ describe("资源详情：合并卡切换来源", () => {
       await settle();
     });
     expect(heroTitle()).toBe("柔光（CurseForge）");
-    expect(footNote()).toBe("已选 1 个实例 · 正在计算要下载的文件…");
+    expect(footNote()).toBe("已选 1 个实例 · 正在计算需要下载的文件…");
 
     await act(async () => {
       cfMatches.resolve([match("生存", { best_version: file("curseforge", CF_ID, 4096) }), match("创造", { best_version: file("curseforge", CF_ID, 4096) })]);
@@ -540,7 +540,7 @@ describe("资源详情：合并卡切换来源", () => {
       await settle();
     });
     expect(heroTitle()).toBe("Sodium");
-    expect(dialog().textContent).toContain("资源详情没加载出来");
+    expect(dialog().textContent).toContain("无法加载资源详情");
     expect(dialog().textContent).toContain("CurseForge 暂时没有响应");
 
     curseforge = deferred<ProjectDetail>();
@@ -556,7 +556,7 @@ describe("资源详情：合并卡切换来源", () => {
     await flush();
     expect(heroTitle()).toBe("Sodium");
     expect(dialog().querySelector('[aria-busy="true"]')).toBeNull();
-    expect(liveText()).not.toContain("资源详情没加载出来");
+    expect(liveText()).not.toContain("无法加载资源详情");
   });
 
   it("加载指示常驻一个槽位：出现与淡出都在槽里，分段控件不被挤开；等得久时旧的统计与正文淡下去，到达后淡回来", async () => {
@@ -922,7 +922,7 @@ describe("资源详情：安装面板", () => {
     expect(switches.takeRecords().map((r) => r.oldValue)).toEqual([null, ""]);
     expect(container.hasAttribute(REFLOW_PAUSED_ATTR)).toBe(false);
 
-    const onlyFits = [...dialog().querySelectorAll<HTMLElement>('[role="checkbox"]')].find((c) => c.textContent === "只看能装进我的实例的版本");
+    const onlyFits = [...dialog().querySelectorAll<HTMLElement>('[role="checkbox"]')].find((c) => c.textContent === "仅显示可安装到已有实例的版本");
     if (onlyFits === undefined) throw new Error("版本标签里没有筛选勾选");
     act(() => onlyFits.click());
     expect(switches.takeRecords()).toEqual([]);
@@ -1316,7 +1316,7 @@ describe("资源详情：整合包清单", () => {
 
 describe("资源详情：前置说明", () => {
   it("计划里跳过的前置逐条照原文列出，提示框不截成两行", async () => {
-    const lines = ["可选前置 Roughly Enough Items (REI) 未自动安装，需要时手动添加", "工具类关联 Mod Menu 未自动安装"];
+    const lines = ["可选前置 Roughly Enough Items (REI) 未自动安装，需要时请手动添加", "工具类关联 Mod Menu 未自动安装"];
     ipc.overrides.set("plan_install", () => ({ items: [], skipped: lines }));
     await mount({ platform: "modrinth", projectId: "AANobbMI", sources: [], listedType: "mod" });
     expect(target("生存").getAttribute("aria-checked")).toBe("true");
@@ -1352,7 +1352,7 @@ describe("资源详情：后端原文不截断", () => {
     act(() => versionsTab.click());
     await flush();
 
-    expect(fullTextOf("danger", "版本列表没加载出来").textContent).toBe(`版本列表没加载出来${reason}`);
+    expect(fullTextOf("danger", "无法加载版本列表").textContent).toBe(`无法加载版本列表${reason}`);
   });
 
   it("安装计划没算出来：失败原因整句列出，提示框不截成两行", async () => {
@@ -1363,11 +1363,11 @@ describe("资源详情：后端原文不截断", () => {
     await mount(SINGLE);
     expect(target("生存").getAttribute("aria-checked")).toBe("true");
 
-    expect(fullTextOf("danger", "没能算出要一起安装的文件").textContent).toBe(`没能算出要一起安装的文件${reason}`);
+    expect(fullTextOf("danger", "无法计算需要一并安装的文件").textContent).toBe(`无法计算需要一并安装的文件${reason}`);
   });
 
   it("勾上只是可能可行的实例：后端给的原因整句列出，提示框不截成两行", async () => {
-    const reason = "平台没有标注这个版本支持的加载器，只能按文件名推断它可能是给 Fabric 用的，装进去后若游戏启动报错请到实例的 Mod 页把它停用";
+    const reason = "平台未标注此版本支持的加载器，只能按文件名推断它可能是给 Fabric 用的，装进去后若游戏启动报错请到实例的 Mod 页把它停用";
     const best = modVersion("modrinth-v1", { project_id: "AANobbMI" });
     ipc.overrides.set("match_instances", () => [
       match("生存", { state: "maybe", compatibility: { kind: "unknown", reason }, best_version: best }),

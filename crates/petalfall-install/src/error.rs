@@ -34,11 +34,11 @@ pub enum Error {
 
     /// 元数据响应体超过读取上限。`size` 是响应头声明的长度，或读到超限那一刻已收到的字节数，都是实际大小的
     /// 下界。
-    #[error("{url} 的响应体至少有 {size} 字节，超过 {limit} 字节的上限")]
+    #[error("{url} 返回的内容不少于 {size} 字节，超过 {limit} 字节的上限")]
     ResponseTooLarge { url: String, size: u64, limit: u64 },
 
     /// 后面还有别的源可换时，这个源迟迟没回响应头，不再等它。
-    #[error("{url} 在 {seconds} 秒内没有响应")]
+    #[error("{url} 在 {seconds} 秒内未响应")]
     NoResponse { url: String, seconds: u64 },
 
     /// 元数据在每个下载源上都没取到（连不上、非 2xx、内容读不懂）。`attempts` 按尝试顺序记下每个候选
@@ -89,7 +89,7 @@ pub enum Error {
     },
 
     /// 版本 JSON 缺少客户端主件下载信息，无法确定 client.jar 来源。
-    #[error("版本清单里的 {expected} 指向的版本 JSON 写的是 {actual}")]
+    #[error("版本清单中的 {expected} 指向的版本 JSON 实际为 {actual}")]
     VersionIdMismatch { expected: String, actual: String },
 
     #[error("版本 {version} 的 JSON 缺少 downloads.client")]
@@ -104,7 +104,7 @@ pub enum Error {
     InvalidLibraryCoordinate { name: String },
 
     /// Fabric/Quilt meta 未给出目标游戏版本的可用 loader。
-    #[error("{loader} 没有适用于 {game_version} 的可用 loader 版本")]
+    #[error("{loader} 暂无适用于 {game_version} 的可用 loader 版本")]
     LoaderVersionNotFound {
         loader: &'static str,
         game_version: String,
@@ -147,7 +147,7 @@ pub enum Error {
     /// 处理器要写的文件正被别的进程打开着：多半是另一个实例正用同一个 Forge / NeoForge 版本运行，
     /// 游戏的 JVM 占着库目录里的这份 jar。重试没用，要等那个游戏退出。
     #[error(
-        "{path} 正被别的程序占用，处理器 {jar} 写不进去；可能有游戏正在用同一个加载器版本运行，关掉它后再试"
+        "处理器 {jar} 无法写入 {path}：该文件正被其他程序占用。可能有游戏正在使用同一加载器版本运行，请关闭该游戏后重试"
     )]
     ProcessorOutputLocked {
         jar: String,
@@ -165,7 +165,7 @@ pub enum Error {
     /// 要写进库目录的文件正被别的进程打开着（旧版 Forge 的通用 jar 由安装器直接解出，不经处理器）。
     /// 与 [`Error::ProcessorOutputLocked`] 同样重试没用，要等那个游戏退出。
     #[error(
-        "{path} 正被别的程序占用，写不进去；可能有游戏正在用同一个加载器版本运行，关掉它后再试"
+        "无法写入 {path}：该文件正被其他程序占用。可能有游戏正在使用同一加载器版本运行，请关闭该游戏后重试"
     )]
     LibraryFileLocked {
         path: PathBuf,
@@ -177,7 +177,7 @@ pub enum Error {
     /// 版本 JSON、资源索引给出的相对路径（库路径、maven 坐标的某一段、资源 hash、索引 id、日志配置名、
     /// 版本 id）会落到游戏目录之外。这些值来自远端，sha1 也由同一份文件给出，下载校验拦不住，所以在算落点时
     /// 就拒掉。`entry` 指认是哪个条目，`problem` 说明是哪一种问题。
-    #[error("{entry}：路径「{path}」会落到游戏目录之外，已拒绝写入")]
+    #[error("{entry}：路径「{path}」将落到游戏目录之外，已拒绝写入")]
     UnsafePath {
         entry: String,
         path: String,
@@ -188,7 +188,7 @@ pub enum Error {
     /// 加载器安装器自带的库（版本 JSON 里声明了下载件、地址留空，或按 `--fml.*` 启动参数推出、不在库清单里的
     /// 补丁 jar）缺失或已损坏。它只在安装加载器时从 installer 里解出或由处理器生成，没有地址可以重新下载。
     #[error(
-        "加载器自带的库 {} 缺失或已损坏，它只能由加载器安装器生成，需要重新安装加载器",
+        "加载器自带的库 {} 缺失或已损坏。该库只能由加载器安装器生成，需要重新安装加载器",
         file_label(path)
     )]
     LoaderLibraryMissing { path: PathBuf },
@@ -197,7 +197,7 @@ pub enum Error {
     /// [`Error::LoaderLibraryMissing`] 一样只能重装加载器补回，命令层与启动失败码都归到同一个码；单列一种是
     /// 因为它是目录，正文不能把它说成库文件。
     #[error(
-        "加载器生成的目录 {} 缺失或是空的，它只能由加载器安装器生成，需要重新安装加载器",
+        "加载器生成的目录 {} 缺失或为空。该目录只能由加载器安装器生成，需要重新安装加载器",
         file_label(path)
     )]
     LoaderOutputDirMissing { path: PathBuf },
@@ -265,7 +265,7 @@ impl std::fmt::Display for ProcessorOutputMismatch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "处理器 {} 用 {} 生成的 {} 与安装器声明的不符",
+            "处理器 {} 使用 {} 生成的 {} 与安装器声明的不符",
             self.jar,
             java_label(&self.java),
             file_label(&self.path)
@@ -279,15 +279,15 @@ impl std::fmt::Display for ProcessorOutputMismatch {
             } else {
                 ""
             };
-            write!(f, "；又换{another} {label} 重跑，两次都对不上")?;
+            write!(f, "。已换用{another} {label} 重新运行，两次均不符")?;
         }
         if let Some(reason) = &self.fallback_error {
-            write!(f, "；想换一个 Java 重跑，但没能取到：{reason}")?;
+            write!(f, "。无法获取用于重新运行的其他 Java：{reason}")?;
         }
-        // 细节用分号另起、不加括号：取不到的原因常以它自己的括号收尾，两组括号挨在一起分不清哪句是哪句。
+        // 细节用句号另起、不加括号：取不到的原因常以它自己的括号收尾，两组括号挨在一起分不清哪句是哪句。
         write!(
             f,
-            "；文件 {}，期望 sha1 {}，实际 {}",
+            "。文件 {}，期望 sha1 {}，实际 {}",
             self.path.display(),
             self.expected,
             self.actual
@@ -295,11 +295,11 @@ impl std::fmt::Display for ProcessorOutputMismatch {
         match &self.retried_with {
             Some(second) => write!(
                 f,
-                "；先用的 Java 在 {}，重跑用的在 {}",
+                "。首次使用的 Java 位于 {}，重新运行使用的位于 {}",
                 self.java.path.display(),
                 second.path.display()
             ),
-            None => write!(f, "；Java 在 {}", self.java.path.display()),
+            None => write!(f, "。Java 位于 {}", self.java.path.display()),
         }
     }
 }
@@ -402,7 +402,7 @@ pub struct ProcessorOutput {
 impl std::fmt::Display for ProcessorOutput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.lines.is_empty() && self.dropped == 0 {
-            return f.write_str("处理器没有任何输出");
+            return f.write_str("处理器无任何输出");
         }
         if self.dropped > 0 {
             write!(f, "处理器输出（略去前 {} 行）：", self.dropped)?;
@@ -462,7 +462,7 @@ mod tests {
     }
 
     /// 产物对不上的正文先说结论：哪个处理器用哪个 Java（只写主版本）生成的哪个文件不符，再按换过 Java（换上的与先用的
-    /// 写法相同时点明是另一个）、没能换各接一句；产物与 Java 的完整路径、两边的 sha1 用分号另起放在最后，取不到的原因
+    /// 写法相同时点明是另一个）、没能换各接一句；产物与 Java 的完整路径、两边的 sha1 用句号另起放在最后，取不到的原因
     /// 以括号收尾时也不与细节挤在一起。
     /// 取不到的原因原文写进正文，原因链只交出正文里没有的更深一层。
     #[test]
@@ -495,7 +495,7 @@ mod tests {
         let plain = mismatch(java17.clone(), None, None);
         assert_eq!(
             plain.to_string(),
-            r"处理器 net.minecraftforge:jarsplitter:1.1.0 用 Java 17 生成的 client-1.13.2-20190213.203750-extra.jar 与安装器声明的不符；文件 D:\mc\libraries\net\minecraft\client\1.13.2-20190213.203750\client-1.13.2-20190213.203750-extra.jar，期望 sha1 938487f2，实际 2f9435b4；Java 在 D:\data\runtime\17\bin\java.exe"
+            r"处理器 net.minecraftforge:jarsplitter:1.1.0 使用 Java 17 生成的 client-1.13.2-20190213.203750-extra.jar 与安装器声明的不符。文件 D:\mc\libraries\net\minecraft\client\1.13.2-20190213.203750\client-1.13.2-20190213.203750-extra.jar，期望 sha1 938487f2，实际 2f9435b4。Java 位于 D:\data\runtime\17\bin\java.exe"
         );
         assert!(std::error::Error::source(&plain).is_none());
         assert!(!plain.is_retryable());
@@ -503,7 +503,7 @@ mod tests {
         let retried = mismatch(java8.clone(), Some(java17.clone()), None);
         assert_eq!(
             retried.to_string(),
-            r"处理器 net.minecraftforge:jarsplitter:1.1.0 用 Java 8 生成的 client-1.13.2-20190213.203750-extra.jar 与安装器声明的不符；又换 Java 17 重跑，两次都对不上；文件 D:\mc\libraries\net\minecraft\client\1.13.2-20190213.203750\client-1.13.2-20190213.203750-extra.jar，期望 sha1 938487f2，实际 2f9435b4；先用的 Java 在 D:\data\runtime\8\bin\java.exe，重跑用的在 D:\data\runtime\17\bin\java.exe"
+            r"处理器 net.minecraftforge:jarsplitter:1.1.0 使用 Java 8 生成的 client-1.13.2-20190213.203750-extra.jar 与安装器声明的不符。已换用 Java 17 重新运行，两次均不符。文件 D:\mc\libraries\net\minecraft\client\1.13.2-20190213.203750\client-1.13.2-20190213.203750-extra.jar，期望 sha1 938487f2，实际 2f9435b4。首次使用的 Java 位于 D:\data\runtime\8\bin\java.exe，重新运行使用的位于 D:\data\runtime\17\bin\java.exe"
         );
         assert!(std::error::Error::source(&retried).is_none());
         assert!(!retried.is_retryable());
@@ -516,11 +516,11 @@ mod tests {
         let same_major = mismatch(pinned17, Some(java17.clone()), None);
         assert_eq!(
             same_major.to_string(),
-            r"处理器 net.minecraftforge:jarsplitter:1.1.0 用 Java 17 生成的 client-1.13.2-20190213.203750-extra.jar 与安装器声明的不符；又换另一个 Java 17 重跑，两次都对不上；文件 D:\mc\libraries\net\minecraft\client\1.13.2-20190213.203750\client-1.13.2-20190213.203750-extra.jar，期望 sha1 938487f2，实际 2f9435b4；先用的 Java 在 D:\jdk\temurin-17\bin\java.exe，重跑用的在 D:\data\runtime\17\bin\java.exe"
+            r"处理器 net.minecraftforge:jarsplitter:1.1.0 使用 Java 17 生成的 client-1.13.2-20190213.203750-extra.jar 与安装器声明的不符。已换用另一个 Java 17 重新运行，两次均不符。文件 D:\mc\libraries\net\minecraft\client\1.13.2-20190213.203750\client-1.13.2-20190213.203750-extra.jar，期望 sha1 938487f2，实际 2f9435b4。首次使用的 Java 位于 D:\jdk\temurin-17\bin\java.exe，重新运行使用的位于 D:\data\runtime\17\bin\java.exe"
         );
 
-        // 原因本身就是最底层：正文里有它，原因链上什么都不剩。它以自己的括号收尾，后面的细节照样用分号另起。
-        let reason = "未找到匹配 Java 17 的运行时，且自动下载已关闭（开启 auto_download_java 或手动安装对应 Java）";
+        // 原因本身就是最底层：正文里有它，原因链上什么都不剩。它自己也分成两句，后面的细节照样用句号另起。
+        let reason = "未找到匹配 Java 17 的运行时，且自动下载已关闭。请开启 auto_download_java 或手动安装对应 Java";
         let unavailable = mismatch(
             java8.clone(),
             None,
@@ -528,7 +528,7 @@ mod tests {
         );
         assert_eq!(
             unavailable.to_string(),
-            r"处理器 net.minecraftforge:jarsplitter:1.1.0 用 Java 8 生成的 client-1.13.2-20190213.203750-extra.jar 与安装器声明的不符；想换一个 Java 重跑，但没能取到：未找到匹配 Java 17 的运行时，且自动下载已关闭（开启 auto_download_java 或手动安装对应 Java）；文件 D:\mc\libraries\net\minecraft\client\1.13.2-20190213.203750\client-1.13.2-20190213.203750-extra.jar，期望 sha1 938487f2，实际 2f9435b4；Java 在 D:\data\runtime\8\bin\java.exe"
+            r"处理器 net.minecraftforge:jarsplitter:1.1.0 使用 Java 8 生成的 client-1.13.2-20190213.203750-extra.jar 与安装器声明的不符。无法获取用于重新运行的其他 Java：未找到匹配 Java 17 的运行时，且自动下载已关闭。请开启 auto_download_java 或手动安装对应 Java。文件 D:\mc\libraries\net\minecraft\client\1.13.2-20190213.203750\client-1.13.2-20190213.203750-extra.jar，期望 sha1 938487f2，实际 2f9435b4。Java 位于 D:\data\runtime\8\bin\java.exe"
         );
         assert!(std::error::Error::source(&unavailable).is_none());
 
@@ -565,7 +565,7 @@ mod tests {
         );
         assert_eq!(
             unknown.to_string(),
-            r"处理器 net.minecraftforge:jarsplitter:1.1.0 用 java.exe 生成的 client-1.13.2-20190213.203750-extra.jar 与安装器声明的不符；又换 javaw.exe 重跑，两次都对不上；文件 D:\mc\libraries\net\minecraft\client\1.13.2-20190213.203750\client-1.13.2-20190213.203750-extra.jar，期望 sha1 938487f2，实际 2f9435b4；先用的 Java 在 E:\jdk\bin\java.exe，重跑用的在 F:\jdk-21\bin\javaw.exe"
+            r"处理器 net.minecraftforge:jarsplitter:1.1.0 使用 java.exe 生成的 client-1.13.2-20190213.203750-extra.jar 与安装器声明的不符。已换用 javaw.exe 重新运行，两次均不符。文件 D:\mc\libraries\net\minecraft\client\1.13.2-20190213.203750\client-1.13.2-20190213.203750-extra.jar，期望 sha1 938487f2，实际 2f9435b4。首次使用的 Java 位于 E:\jdk\bin\java.exe，重新运行使用的位于 F:\jdk-21\bin\javaw.exe"
         );
 
         // 都不知道主版本、文件名又相同：结论里两处写法一样，同样点明是另一个。
@@ -582,7 +582,7 @@ mod tests {
         );
         assert_eq!(
             same_name.to_string(),
-            r"处理器 net.minecraftforge:jarsplitter:1.1.0 用 java.exe 生成的 client-1.13.2-20190213.203750-extra.jar 与安装器声明的不符；又换另一个 java.exe 重跑，两次都对不上；文件 D:\mc\libraries\net\minecraft\client\1.13.2-20190213.203750\client-1.13.2-20190213.203750-extra.jar，期望 sha1 938487f2，实际 2f9435b4；先用的 Java 在 E:\jdk\bin\java.exe，重跑用的在 F:\jdk-21\bin\java.exe"
+            r"处理器 net.minecraftforge:jarsplitter:1.1.0 使用 java.exe 生成的 client-1.13.2-20190213.203750-extra.jar 与安装器声明的不符。已换用另一个 java.exe 重新运行，两次均不符。文件 D:\mc\libraries\net\minecraft\client\1.13.2-20190213.203750\client-1.13.2-20190213.203750-extra.jar，期望 sha1 938487f2，实际 2f9435b4。首次使用的 Java 位于 E:\jdk\bin\java.exe，重新运行使用的位于 F:\jdk-21\bin\java.exe"
         );
     }
 

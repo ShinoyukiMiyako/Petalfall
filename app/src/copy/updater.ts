@@ -13,34 +13,34 @@ const STABLE_LABEL = RELEASE_CHANNEL_LABEL.stable;
 export const UPDATE_COPY = {
   cardTitle: `${APP_NAME}更新`,
   autoCheck: "自动检查更新",
-  autoCheckDesc: `打开${APP_NAME}时检查一次，之后每 12 小时检查一次`,
-  current: (v: string) => `当前是 ${v}`,
+  autoCheckDesc: `启动${APP_NAME}时检查一次，此后每 12 小时检查一次`,
+  current: (v: string) => `当前版本 ${v}`,
   autoOn: "已开启启动时自动检查",
   autoOff: "自动检查已关闭",
   check: "检查更新",
   checking: "正在检查…",
   upToDate: "已是最新版本",
-  checkedAgo: (relative: string) => `${relative}检查过`,
+  checkedAgo: (relative: string) => `上次检查：${relative}`,
   available: (v: string) => `有新版本 ${v}`,
   publishedAt: (date: string) => `发布于 ${date}`,
-  skipped: "你跳过了这个版本",
+  skipped: "已跳过此版本",
   view: "查看更新",
   downloadingPct: (v: string, pct: string) => `正在下载 ${v} · ${pct}`,
   downloading: (v: string) => `正在下载 ${v}`,
   progress: (done: string, total: string) => `${done} / ${total}`,
   /** 换到了第 index + 1 个下载源（index 从 0 计）。只说第几个、共几个，不写源的地址与短名。 */
-  sourceSwitched: (index: number, count: number) => `已换用备用下载源（${index + 1}/${count}）`,
+  sourceSwitched: (index: number, count: number) => `已切换到备用下载源（${index + 1}/${count}）`,
   viewProgress: "查看进度",
-  ready: (v: string) => `${v} 已下好，等待安装`,
-  readySub: `安装时${APP_NAME}会短暂关闭`,
+  ready: (v: string) => `${v} 已下载，等待安装`,
+  readySub: `安装时${APP_NAME}将短暂关闭`,
   restartInstall: RESTART_INSTALL,
-  installOnExitCard: (v: string) => `关闭${APP_NAME}时会安装 ${v}`,
-  installNow: "现在安装",
+  installOnExitCard: (v: string) => `关闭${APP_NAME}时将安装 ${v}`,
+  installNow: "立即安装",
   checkFailed: "检查更新失败",
   /** 网络层失败的说法：检查失败时是主句，下载失败时是原因。TLS 不通也算 connect，这时用户的网络完全可能是好的，所以只说更新服务器，不叫人去检查网络。 */
   networkFailed: {
-    connect: "连不上更新服务器",
-    timeout: "更新服务器没有响应",
+    connect: "无法连接更新服务器",
+    timeout: "更新服务器无响应",
   },
   retry: "重试",
   unsupported: "当前环境不支持自动更新",
@@ -53,75 +53,75 @@ export const UPDATE_COPY = {
    */
   unsupportedSub: {
     debug_build: "开发环境或调试模式下不检查更新",
-    missing_pubkey: "这个版本没有配置更新签名公钥，验不了更新包，所以不检查更新",
-    signed_version_not_required: "这个版本没有要求更新包签名带上版本号，防不住被换成旧版本，所以不检查更新",
-    downgrades_allowed: "这个版本的更新配置允许装不比当前新的版本，防不住被换成旧版本，所以不检查更新",
-    unknown_channel: "这个版本的版本号认不出是哪个发布通道，不知道该从哪里取更新，所以不检查更新",
-    pubkey_mismatch: "这个版本配的更新签名公钥与它所属的发布通道对不上，验不了更新包，所以不检查更新",
+    missing_pubkey: "此版本未配置更新签名公钥，无法校验更新包，因此不检查更新",
+    signed_version_not_required: "此版本未要求更新包签名包含版本号，无法防止被替换为旧版本，因此不检查更新",
+    downgrades_allowed: "此版本的更新配置允许安装与当前相同或更旧的版本，无法防止被替换为旧版本，因此不检查更新",
+    unknown_channel: "无法从此版本的版本号识别发布通道，更新来源未知，因此不检查更新",
+    pubkey_mismatch: "此版本配置的更新签名公钥与所属发布通道不匹配，无法校验更新包，因此不检查更新",
   } satisfies Readonly<Record<UpdaterUnsupportedReason, string>>,
   installingCard: "正在启动安装程序…",
   /** 上次拉起安装程序去更新，这次打开时发现它根本没起来：更新卡上的说明块。拦下它的多半是安全软件，只说可能。 */
-  installerMissed: "安装程序没能启动，可能被安全软件拦截",
-  installerMissedSub: (v: string) => `上次更新到 ${v} 时安装程序没有运行起来，这次没有装上。可以到发布页手动下载安装包再安装。`,
+  installerMissed: "安装程序未能启动，可能被安全软件拦截",
+  installerMissedSub: (v: string) => `上次更新到 ${v} 时安装程序未能运行，更新未安装。请从发布页手动下载安装包并安装。`,
   manualDownload: "手动下载",
-  manualDownloadFailed: "没能打开发布页",
-  installerMissedFailed: "读不出上次更新的结果",
+  manualDownloadFailed: "无法打开发布页",
+  installerMissedFailed: "无法读取上次更新的结果",
   // 更新通道：选项块的小标题也是组的读屏名与写入失败通知里的名字
   channelTitle: "更新通道",
-  channelDesc: "从选的这条线接收更新。选了更稳的线时，现在的版本先留着，等那条线出了更新的版本再换过去。",
+  channelDesc: "从所选通道接收更新。选择更稳定的通道时，将保留当前版本，待该通道发布更高版本后再切换。",
   /** 选项说明是静态的，不随检查结果变：选项块的高度不在眼前变化，「还没有发布」由状态行说。 */
   channelOptionDesc: {
-    dev: "每有改动就出一版，新东西最先到，也最可能有问题",
-    beta: `从${RELEASE_CHANNEL_LABEL.preview}里挑出用过一阵的版本，更稳，更新慢一些`,
-    stable: `${RELEASE_CHANNEL_LABEL.beta}里没再发现问题的版本，最稳，更新最慢`,
+    dev: "每次改动后即发布新版本，新内容最先推送，也最可能存在问题",
+    beta: `从${RELEASE_CHANNEL_LABEL.preview}中选出经过一段时间使用的版本，更稳定，更新较慢`,
+    stable: `${RELEASE_CHANNEL_LABEL.beta}中未再发现问题的版本，最稳定，更新最慢`,
   } satisfies Readonly<Record<UpdateChannel, string>>,
   /** 标在包的通道那一项上。不叫「当前通道」：会和勾选的偏好混在一起。 */
-  packageChannelTag: "现在装的",
+  packageChannelTag: "当前安装",
   /**
    * 下载中、已下好时改通道的确认：后端要丢掉旧通道的结果和下好的包，这是唯一会白白损失东西的情形。
    * 丢掉的只是能重新下载的安装包，所以是普通色调；正在下载时取消键写「继续下载」，免得与取消下载混淆。
    */
   channelConfirm: (channel: UpdateChannel, version: string, downloading: boolean) => ({
-    title: `把更新通道改成${updateChannelLabel(channel)}？`,
+    title: `将更新通道更改为${updateChannelLabel(channel)}？`,
     body: downloading
-      ? `正在下载的 ${version} 会被取消，之后按${updateChannelLabel(channel)}检查更新。`
-      : `已下好的 ${version} 会被丢掉，之后按${updateChannelLabel(channel)}检查更新。`,
-    confirmLabel: `改成${updateChannelLabel(channel)}`,
+      ? `正在下载的 ${version} 将被取消。更改后按${updateChannelLabel(channel)}检查更新。`
+      : `已下载的 ${version} 将被丢弃。更改后按${updateChannelLabel(channel)}检查更新。`,
+    confirmLabel: `更改为${updateChannelLabel(channel)}`,
     cancelLabel: downloading ? CONFIRM_COPY.keepDownloading : CONFIRM_COPY.cancel,
   }),
   /** 偏好是正式版而正式版还没有发布时的状态行。 */
-  notPublished: `${STABLE_LABEL}还没有发布`,
-  notPublishedSub: "发布之前收不到任何更新",
+  notPublished: `${STABLE_LABEL}尚未发布`,
+  notPublishedSub: "发布前不会收到任何更新",
   /** 偏好通道比包的通道慢、还没有接得上的版本时的状态行。要等的正式版号就是当前版本的核心号。 */
-  waiting: (preference: UpdateChannel) => `在等${updateChannelLabel(preference)}追上来`,
+  waiting: (preference: UpdateChannel) => `${updateChannelLabel(preference)}暂无可升级版本`,
   /** 等待期间只问偏好通道和更慢的通道，包的通道上的修复到不了这台电脑：这是选更慢通道的代价，当场写明。 */
-  waitingSub: (core: string, packageChannel: UpdateChannel) => `要等到${STABLE_LABEL} ${core} 发布，在那之前收不到${updateChannelLabel(packageChannel)}的更新`,
+  waitingSub: (core: string, packageChannel: UpdateChannel) => `需要等待${STABLE_LABEL} ${core} 发布，在此之前不会收到${updateChannelLabel(packageChannel)}的更新`,
   /** 偏好通道给出的版本全都旧于这台电脑见过的：界面分不清是缓存、换源还是回放，用中性的说法。 */
-  sourceStale: (channel: UpdateChannel) => `${updateChannelLabel(channel)}的更新源还没跟上`,
-  sourceStaleSub: "它给出的版本比这台电脑以前拿到过的旧，过一阵再查",
+  sourceStale: (channel: UpdateChannel) => `${updateChannelLabel(channel)}的更新源尚未同步`,
+  sourceStaleSub: "该更新源返回的版本比本机此前获取的版本旧。请稍后重试",
   /** 新版本不属于包的通道时，状态行次句开头写出它属于哪条线。 */
   fromChannel: (channel: UpdateChannel) => `属于${updateChannelLabel(channel)}`,
   /** 下好、验过签却不能装的版本：状态行主句。原因见 refusalReasonCopy。 */
-  nothingInstallable: "暂时没有能装的新版本",
+  nothingInstallable: "暂无可安装的新版本",
   /** 刚下好就被拒的那一版：原因后面接这一句。 */
   discarded: (reason: string) => `${reason}，已丢弃`,
   // 更新面板
   panelTitle: (v: string) => `更新到 ${v}`,
   panelSubtitle: (current: string, date: string | null) => (date === null ? `当前 ${current}` : `当前 ${current} · 发布于 ${date}`),
   notesTitle: "更新内容",
-  notesEmpty: "这个版本没有附更新说明",
-  installNote: `安装时${APP_NAME}会短暂关闭，装好后自动重新打开。`,
+  notesEmpty: "此版本未附更新说明",
+  installNote: `安装时${APP_NAME}将短暂关闭，安装完成后自动重新打开。`,
   skip: "跳过此版本",
   later: "稍后",
   download: "下载更新",
   background: "后台下载",
   cancelDownload: "取消下载",
-  readyNote: "新版本已经下好了。",
-  gameRunning: `游戏正在运行。安装会关闭${APP_NAME}，游戏日志与崩溃诊断会中断，结束游戏后再安装。`,
-  gameRunningReason: "游戏正在运行，结束游戏后再安装",
+  readyNote: "新版本已下载。",
+  gameRunning: `游戏正在运行。安装将关闭${APP_NAME}，游戏日志与崩溃诊断将中断。请结束游戏后再安装。`,
+  gameRunningReason: "游戏正在运行，请结束游戏后再安装",
   installOnExit: "退出时安装",
-  installOnExitNote: (v: string) => `关闭${APP_NAME}时会自动安装 ${v}。`,
-  switchToNow: "改为现在安装",
+  installOnExitNote: (v: string) => `关闭${APP_NAME}时将自动安装 ${v}。`,
+  switchToNow: "改为立即安装",
   close: "关闭",
   installing: "正在启动安装程序…",
   downloadFailed: "下载失败",
@@ -131,39 +131,39 @@ export const UPDATE_COPY = {
    * 所以 connect 时其余源可能是超时（连上过、甚至传过一段数据），这一句不能说死都连不上。
    */
   allSourcesFailed: {
-    connect: "所有下载源都连不上或没有响应",
-    timeout: "所有下载源都没有响应",
+    connect: "所有下载源均无法连接或无响应",
+    timeout: "所有下载源均无响应",
   },
-  sourcesFailed: (tried: number) => `${tried} 个下载源都没能下完`,
-  signatureInvalid: "更新包签名校验不通过，已丢弃，不会安装",
+  sourcesFailed: (tried: number) => `${tried} 个下载源均未能完成下载`,
+  signatureInvalid: "更新包签名校验未通过，已丢弃，不会安装",
   /**
    * 下载、验签都成了，只是这一版读不了这台电脑上的数据：面板的说明块。不沿用「下载失败：……」，下载是成功的；
    * 也不给重试，再下必然同样被拒。
    */
-  dataTooNew: "这一版读不了这台电脑上的数据，已丢弃，不会安装。",
+  dataTooNew: "此版本无法读取本机数据，已丢弃，不会安装。",
   /** 面板里的通道说明行，见 updateChannelNote：装上就换到了新版本所属的、也是偏好的那条线。 */
-  channelNoteSwitches: (channel: UpdateChannel) => `这一版属于${updateChannelLabel(channel)}，装上以后就换到${updateChannelLabel(channel)}了。`,
+  channelNoteSwitches: (channel: UpdateChannel) => `此版本属于${updateChannelLabel(channel)}，安装后将切换到${updateChannelLabel(channel)}。`,
   /** 面板里的通道说明行：偏好更快的人收到了更慢的线上更新的版本，装上以后仍按偏好收更新。 */
-  channelNoteKeeps: (channel: UpdateChannel, preference: UpdateChannel) => `这一版属于${updateChannelLabel(channel)}，装上以后照常接收${updateChannelLabel(preference)}的更新。`,
+  channelNoteKeeps: (channel: UpdateChannel, preference: UpdateChannel) => `此版本属于${updateChannelLabel(channel)}，安装后仍接收${updateChannelLabel(preference)}的更新。`,
   /** 包被丢弃（签名不符、读不了数据）时替掉 channelNoteSwitches 的那一行：说明块写着不会安装，这一行不能再说「装上以后」。 */
-  channelNoteSwitchesDiscarded: (channel: UpdateChannel) => `这一版属于${updateChannelLabel(channel)}，没有装上，还没换到${updateChannelLabel(channel)}。`,
+  channelNoteSwitchesDiscarded: (channel: UpdateChannel) => `此版本属于${updateChannelLabel(channel)}，未安装，尚未切换到${updateChannelLabel(channel)}。`,
   /** 包被丢弃时替掉 channelNoteKeeps 的那一行。 */
-  channelNoteKeepsDiscarded: (channel: UpdateChannel, preference: UpdateChannel) => `这一版属于${updateChannelLabel(channel)}，没有装上，照常接收${updateChannelLabel(preference)}的更新。`,
+  channelNoteKeepsDiscarded: (channel: UpdateChannel, preference: UpdateChannel) => `此版本属于${updateChannelLabel(channel)}，未安装，仍接收${updateChannelLabel(preference)}的更新。`,
   /** 打包、备份这类本地任务不能说成下载：与关窗确认同一口径，有下载时取消键才写「继续下载」。 */
   restartConfirm: (tasks: number, downloads: number) => ({
     title: "重启并安装更新？",
-    body: `还有 ${tasks} 个${downloads === tasks ? "下载" : ""}任务，重启会中断它们，之后需要重新开始。`,
+    body: `仍有 ${tasks} 个${downloads === tasks ? "下载" : ""}任务。重启将中断这些任务，中断后需要重新开始。`,
     confirmLabel: RESTART_INSTALL,
     cancelLabel: downloads > 0 ? CONFIRM_COPY.keepDownloading : CONFIRM_COPY.cancel,
   }),
   // 失败通知标题
-  installFailed: "没能安装更新",
-  installOnExitFailed: "没能设为退出时安装",
-  cancelFailed: "没能取消下载",
-  skipFailed: "没能跳过这个版本",
-  downloadStartFailed: "没能开始下载更新",
-  checkStartFailed: "没能检查更新",
-  openPanelFailed: "没能打开更新面板",
+  installFailed: "无法安装更新",
+  installOnExitFailed: "无法设为退出时安装",
+  cancelFailed: "无法取消下载",
+  skipFailed: "无法跳过此版本",
+  downloadStartFailed: "无法开始下载更新",
+  checkStartFailed: "无法检查更新",
+  openPanelFailed: "无法打开更新面板",
   offlineReason: "联网后才能使用",
 } as const;
 
@@ -209,9 +209,9 @@ interface RefusedVersion {
 export function refusalReasonCopy({ version, channel, reason }: RefusedVersion): string {
   switch (reason) {
     case "data_too_new":
-      return `${version} 读不了这台电脑上的数据`;
+      return `${version} 无法读取本机数据`;
     case "preference_unsaved":
-      return `没能保存更新通道，${updateChannelLabel(channel)} ${version} 这次先不装`;
+      return `未能保存更新通道，本次暂不安装${updateChannelLabel(channel)} ${version}`;
     case "target_unsupported":
       throw new Error(`target_unsupported 只随换通道出现，普通更新的拒绝里不该有：${version}`);
   }
@@ -240,15 +240,14 @@ export function updateChannelNote({ channel, preference, packageChannel }: Updat
 
 /** 自动检查发现新版本时的通知：每个版本只弹一次，动作打开更新面板。 */
 export const UPDATE_FOUND_TOAST = {
-  title: (v: string) => `${APP_NAME} ${v} 可以更新了`,
-  body: "点「查看」了解更新内容",
+  title: (v: string) => `${APP_NAME} ${v} 现已可用`,
   /** 新版本属于偏好通道、不属于包的通道：装上就换过去了，通知里先说清。 */
-  switchesBody: (channel: UpdateChannel) => `装上以后就换到${updateChannelLabel(channel)}了，点「查看」了解更新内容`,
+  switchesBody: (channel: UpdateChannel) => `安装后将切换到${updateChannelLabel(channel)}`,
   action: "查看",
-  rememberFailed: "没能记下已提示过的版本",
+  rememberFailed: "无法记录已提示过的版本",
 } as const;
 
-/** 发现新版本的通知正文：装上会换到偏好通道时用 switchesBody，其余照旧。 */
-export function updateFoundToastBody({ channel, preference, packageChannel }: UpdateChannels): string {
-  return channel === preference && channel !== packageChannel ? UPDATE_FOUND_TOAST.switchesBody(channel) : UPDATE_FOUND_TOAST.body;
+/** 发现新版本的通知正文：装上会换到偏好通道时用 switchesBody，其余不带正文，「查看」按钮自己说明去向。 */
+export function updateFoundToastBody({ channel, preference, packageChannel }: UpdateChannels): string | undefined {
+  return channel === preference && channel !== packageChannel ? UPDATE_FOUND_TOAST.switchesBody(channel) : undefined;
 }

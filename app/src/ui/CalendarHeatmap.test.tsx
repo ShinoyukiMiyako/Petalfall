@@ -78,7 +78,7 @@ describe("日期运算", () => {
 
   it("单格名称写日期、星期、时长；没有记录与今天另说明", () => {
     expect(calendarDayLabel("2026-10-30", 135, true)).toBe("10月30日 周五，游玩 2 小时 15 分钟，今天");
-    expect(calendarDayLabel("2026-10-29", 0, false)).toBe("10月29日 周四，没有游玩");
+    expect(calendarDayLabel("2026-10-29", 0, false)).toBe("10月29日 周四，未游玩");
     expect(calendarDayLabel("2026-10-31", undefined, false)).toBe("10月31日 周六，无记录");
   });
 });

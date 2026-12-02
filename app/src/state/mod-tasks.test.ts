@@ -183,7 +183,7 @@ describe("一次装进几个实例", () => {
       ["生存", "install_mods"],
       ["冒险", "install_mods"],
     ]);
-    expect(infos()).toEqual([["已加入下载队列：Sodium", "装入 2 个实例，进度见下载任务"]]);
+    expect(infos()).toEqual([["已加入下载队列：Sodium", "安装到 2 个实例，进度见下载任务"]]);
   });
 
   it("几个实例都失败时，错误里逐个写明实例与原因", async () => {
@@ -193,10 +193,10 @@ describe("一次装进几个实例", () => {
     });
     ipc.overrides.set("install_mod", () => deferred<unknown>().promise);
     await expect(store.actions.installResource({ resourceType: "mod", platform: "modrinth", projectId: "sodium", name: "Sodium", targets })).rejects.toThrow(
-      "2 个实例没能加入下载队列：「创造」创造 找不到这个版本；「冒险」冒险 找不到这个版本",
+      "2 个实例无法加入下载队列：「创造」创造 找不到这个版本；「冒险」冒险 找不到这个版本",
     );
     expect(store.getState().tasks.map((t) => t.instanceId)).toEqual(["生存"]);
-    expect(infos()).toEqual([["已加入下载队列：Sodium", "装入「生存」"]]);
+    expect(infos()).toEqual([["已加入下载队列：Sodium", "安装到「生存」"]]);
   });
 });
 
@@ -220,7 +220,7 @@ describe("全部更新", () => {
     // 每一项带上自己是第几项，后端把它标在这一项的进度事件上
     expect(calls.map((a) => a.step)).toEqual([0, 1, 2]);
     const toasts = store.getState().toasts.filter((t) => t.tone === "success");
-    expect(toasts.map((t) => [t.title, t.body])).toEqual([["已更新 3 个 Mod", "「生存」· 旧版本已保留，可以回滚"]]);
+    expect(toasts.map((t) => [t.title, t.body])).toEqual([["已更新 3 个 Mod", "「生存」· 旧版本已保留，可回滚"]]);
   });
 
   it("只有一个可更新时退回单个 Mod 的任务与文案", async () => {
@@ -313,7 +313,7 @@ describe("全部更新", () => {
     await store.actions.updateAllMods("生存");
     await settle();
     expect(store.getState().tasks).toHaveLength(2);
-    expect(store.getState().toasts.filter((t) => t.tone === "info").map((t) => t.title)).toEqual(["更新 3 个 Mod 已在下载队列里"]);
+    expect(store.getState().toasts.filter((t) => t.tone === "info").map((t) => t.title)).toEqual(["更新 3 个 Mod 已在下载队列中"]);
     pending.resolve(updated({ fileName: "sodium-s1.jar" }));
     await settle();
   });
@@ -327,7 +327,7 @@ describe("全部更新", () => {
     expect(callsOf(ipc, "update_mod")).toHaveLength(3);
     expect(successes()).toEqual([]);
     const info = store.getState().toasts.filter((t) => t.tone === "info").map((t) => [t.title, t.body]);
-    expect(info).toEqual([["所有 Mod 都是最新的", "「生存」"]]);
+    expect(info).toEqual([["所有 Mod 均已是最新版本", "「生存」"]]);
   });
 
   it("重试时只剩一个要换：按这一次实际换的写，单个时写 Mod 名", async () => {
@@ -336,7 +336,7 @@ describe("全部更新", () => {
     store.actions.retryTask(id);
     await settle();
     expect(callsOf(ipc, "update_mod").slice(3).map((a) => a.fileName)).toEqual(["iris-i1.jar"]);
-    expect(successes()).toEqual([["已更新 iris", "「生存」· 旧版本已保留，可以回滚"]]);
+    expect(successes()).toEqual([["已更新 iris", "「生存」· 旧版本已保留，可回滚"]]);
   });
 
   it("重试时剩两个要换：写这一次换的个数", async () => {
@@ -344,7 +344,7 @@ describe("全部更新", () => {
     ipc.overrides.set("check_updates", () => [candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
     store.actions.retryTask(id);
     await settle();
-    expect(successes()).toEqual([["已更新 2 个 Mod", "「生存」· 旧版本已保留，可以回滚"]]);
+    expect(successes()).toEqual([["已更新 2 个 Mod", "「生存」· 旧版本已保留，可回滚"]]);
   });
 
   it("从任务日志恢复的旧记录没有 Mod 名：只剩一个时写个数", async () => {
@@ -382,7 +382,7 @@ describe("全部更新", () => {
     store.actions.retryTask("task-old");
     await settle();
     expect(callsOf(ipc, "update_mod").map((a) => a.fileName)).toEqual(["iris-i1.jar"]);
-    expect(successes()).toEqual([["已更新 1 个 Mod", "「生存」· 旧版本已保留，可以回滚"]]);
+    expect(successes()).toEqual([["已更新 1 个 Mod", "「生存」· 旧版本已保留，可回滚"]]);
   });
 });
 
@@ -391,7 +391,7 @@ describe("更新时没有照办的前置", () => {
   const GONE = "前置 Cloth Config 在平台上已不存在，未加入计划";
   const NO_FIT = "前置 Indium 没有适配该实例的版本，未加入计划";
   const toastList = () => store.getState().toasts.map((t) => [t.tone, t.title, t.body]);
-  const SUCCESS_BODY = "「生存」· 旧版本已保留，可以回滚";
+  const SUCCESS_BODY = "「生存」· 旧版本已保留，可回滚";
 
   it("单个更新：完成通知之后补一条 warning 写后端原文并能去下载任务页，任务详情留一份全文", async () => {
     ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2")]);
@@ -400,7 +400,7 @@ describe("更新时没有照办的前置", () => {
     await settle();
     expect(toastList()).toEqual([
       ["success", "已更新 sodium", SUCCESS_BODY],
-      ["warning", "「生存」有 2 个前置要留意", `${HELD}；${GONE}`],
+      ["warning", "「生存」有 2 个前置需要注意", `${HELD}；${GONE}`],
     ]);
     expect(store.getState().toasts[1].action).toMatchObject({ label: "查看", to: { page: "tasks" } });
     expect(store.getState().tasks[0]).toMatchObject({ status: "done", detail: `s1 → s2 · 「生存」 · ${HELD}；${GONE}` });
@@ -413,7 +413,7 @@ describe("更新时没有照办的前置", () => {
     await settle();
     expect(toastList()).toEqual([
       ["success", "已更新 3 个 Mod", SUCCESS_BODY],
-      ["warning", "「生存」有 2 个前置要留意", `${GONE}；${NO_FIT}`],
+      ["warning", "「生存」有 2 个前置需要注意", `${GONE}；${NO_FIT}`],
     ]);
     expect(store.getState().tasks[0].detail).toBe(`「生存」 · ${GONE}；${NO_FIT}`);
   });
@@ -436,7 +436,7 @@ describe("更新时没有照办的前置", () => {
     await store.actions.updateAllMods("生存");
     await settle();
     expect(store.getState().tasks[0].status).toBe("failed");
-    expect(toastList()).toContainEqual(["warning", "「生存」有 1 个前置要留意", GONE]);
+    expect(toastList()).toContainEqual(["warning", "「生存」有 1 个前置需要注意", GONE]);
     expect(toastList().filter(([tone]) => tone === "error")).toHaveLength(1);
     expect(store.getState().tasks[0].detail).toBe(`「生存」 · ${GONE}`);
   });
@@ -453,7 +453,7 @@ describe("更新时没有照办的前置", () => {
     lithium.reject(new IpcError("cancelled", "已取消"));
     await settle();
     expect(store.getState().tasks[0].status).toBe("cancelled");
-    expect(toastList()).toContainEqual(["warning", "「生存」有 1 个前置要留意", NO_FIT]);
+    expect(toastList()).toContainEqual(["warning", "「生存」有 1 个前置需要注意", NO_FIT]);
   });
 
   it("重启后恢复的单个更新重试成功：没有入队上下文也补这条说明", async () => {
@@ -485,7 +485,7 @@ describe("更新时没有照办的前置", () => {
     store = await startedStore();
     store.actions.retryTask("task-one");
     await settle();
-    expect(toastList()).toContainEqual(["warning", "「生存」有 1 个前置要留意", HELD]);
+    expect(toastList()).toContainEqual(["warning", "「生存」有 1 个前置需要注意", HELD]);
     expect(store.getState().tasks[0].detail).toBe(`s1 → s2 · 「生存」 · ${HELD}`);
   });
 });
@@ -573,17 +573,17 @@ describe("添加本地 Mod", () => {
   });
 
   it("部分被拒：warning 通知写加成与没加成的个数和原因；两种原因时写原因各不相同；全被拒时只写没加成的个数", async () => {
-    ipc.overrides.set("add_local_mods", () => [ok("a", "a.jar"), refused("b", "mods 目录里已有 b.jar，先移除它再添加")]);
+    ipc.overrides.set("add_local_mods", () => [ok("a", "a.jar"), refused("b", "mods 目录中已有 b.jar。请先移除该文件再添加")]);
     await store.actions.addLocalMods("生存", ["a", "b"]);
-    expect(toastsNow()).toEqual([["warning", "已添加 1 个 Mod，1 个没能添加", "mods 目录里已有 b.jar，先移除它再添加"]]);
+    expect(toastsNow()).toEqual([["warning", "已添加 1 个 Mod，1 个添加失败", "mods 目录中已有 b.jar。请先移除该文件再添加"]]);
 
     ipc.overrides.set("add_local_mods", () => [ok("a", "a.jar"), refused("b", "b.jar 是空文件"), refused("c", "c.jar 不是 .jar 文件")]);
     await store.actions.addLocalMods("生存", ["a", "b", "c"]);
-    expect(toastsNow().at(-1)).toEqual(["warning", "已添加 1 个 Mod，2 个没能添加", "原因各不相同"]);
+    expect(toastsNow().at(-1)).toEqual(["warning", "已添加 1 个 Mod，2 个添加失败", "原因各不相同"]);
 
     ipc.overrides.set("add_local_mods", () => [refused("a", "a.jar 是空文件"), refused("b", "a.jar 是空文件")]);
     await store.actions.addLocalMods("生存", ["a", "b"]);
-    expect(toastsNow().at(-1)).toEqual(["warning", "2 个 Mod 没能添加", "a.jar 是空文件"]);
+    expect(toastsNow().at(-1)).toEqual(["warning", "2 个 Mod 添加失败", "a.jar 是空文件"]);
   });
 
   it("整次失败照常抛出、不发通知；文件可能已经落盘（历史没写成），列表照样失效", async () => {
@@ -610,7 +610,7 @@ describe("批量启停与移除", () => {
     const mods = await cached("mods:生存");
     await store.actions.toggleMods("生存", ["a.jar", "b.jar"], false);
     expect(callsOf(ipc, "set_mods_enabled")).toEqual([{ versionId: "生存", fileNames: ["a.jar", "b.jar"], enabled: false }]);
-    expect(infoAndWarnings()).toEqual([["info", "已停用 2 个 Mod", "文件名后加了 .disabled，随时可以再启用"]]);
+    expect(infoAndWarnings()).toEqual([["info", "已停用 2 个 Mod", "文件名后已添加 .disabled"]]);
     expect(await readAgain("mods:生存", mods)).toBe(2);
   });
 
@@ -621,7 +621,7 @@ describe("批量启停与移除", () => {
       { status: "error", file_name: "b.jar.disabled", error: busy },
     ]);
     await store.actions.toggleMods("生存", ["a.jar.disabled", "b.jar.disabled"], true);
-    expect(infoAndWarnings()).toEqual([["warning", "1 个 Mod 没能启用", "另一个程序正在使用此文件"]]);
+    expect(infoAndWarnings()).toEqual([["warning", "1 个 Mod 启用失败", "另一个程序正在使用此文件"]]);
 
     ipc.overrides.set("set_mods_enabled", () => [
       { status: "error", file_name: "a.jar", error: busy },
@@ -629,18 +629,18 @@ describe("批量启停与移除", () => {
       { status: "error", file_name: "c.jar", error: busy },
     ]);
     await store.actions.toggleMods("生存", ["a.jar", "b.jar", "c.jar"], false);
-    expect(infoAndWarnings().at(-1)).toEqual(["warning", "3 个 Mod 没能停用", "原因各不相同"]);
+    expect(infoAndWarnings().at(-1)).toEqual(["warning", "3 个 Mod 停用失败", "原因各不相同"]);
   });
 
   it("整次被拒（实例忙碌）照常抛出，不发通知", async () => {
     ipc.overrides.set("set_mods_enabled", () => {
-      throw new IpcError("instance_busy", "实例 生存 正在补全，请稍后再试", { id: "生存", activity: "repairing" });
+      throw new IpcError("instance_busy", "实例 生存 正在补全，请稍后重试", { id: "生存", activity: "repairing" });
     });
     await expect(store.actions.toggleMods("生存", ["a.jar"], false)).rejects.toMatchObject({ code: "instance_busy" });
     expect(infoAndWarnings()).toEqual([]);
   });
 
-  it("批量移除两项其中一项被占用：另一项照常移除，warning 通知写「1 个 Mod 没能移除」与原因，列表与实例数重取", async () => {
+  it("批量移除两项其中一项被占用：另一项照常移除，warning 通知写「1 个 Mod 移除失败」与原因，列表与实例数重取", async () => {
     ipc.overrides.set("remove_mod", (args) => {
       if (args.fileName === "b.jar") throw new IpcError("mod_file_busy", "另一个程序正在使用此文件", { path: "b.jar" });
       return null;
@@ -652,7 +652,7 @@ describe("批量启停与移除", () => {
       { fileName: "a.jar", name: "A" },
     ]);
     expect(callsOf(ipc, "remove_mod").map((a) => a.fileName)).toEqual(["b.jar", "a.jar"]);
-    expect(infoAndWarnings()).toEqual([["warning", "1 个 Mod 没能移除", "另一个程序正在使用此文件"]]);
+    expect(infoAndWarnings()).toEqual([["warning", "1 个 Mod 移除失败", "另一个程序正在使用此文件"]]);
     expect(await readAgain("mods:生存", mods)).toBe(2);
     expect(callsOf(ipc, "list_instances").length).toBe(listsBefore + 1);
   });
@@ -681,19 +681,19 @@ describe("批量启停与移除", () => {
     it("批量停用被后端拒绝：写拒绝原因，不写路径", async () => {
       ipc.overrides.set("set_mods_enabled", () => [failedToggle(refused("D:/mc/mods/ghost.jar", REFUSED), 0)]);
       await store.actions.toggleMods("生存", ["ghost.jar"], false);
-      expect(infoAndWarnings()).toEqual([["warning", "1 个 Mod 没能停用", REFUSED]]);
+      expect(infoAndWarnings()).toEqual([["warning", "1 个 Mod 停用失败", REFUSED]]);
     });
 
     it("批量启用改名失败：路径逐项不同但原因相同，写那条原因，不说原因各不相同", async () => {
       ipc.overrides.set("set_mods_enabled", () => [renameFailed("D:/mc/mods/a.jar", DENIED), renameFailed("D:/mc/mods/b.jar", DENIED)].map(failedToggle));
       await store.actions.toggleMods("生存", ["a.jar.disabled", "b.jar.disabled"], true);
-      expect(infoAndWarnings()).toEqual([["warning", "2 个 Mod 没能启用", DENIED]]);
+      expect(infoAndWarnings()).toEqual([["warning", "2 个 Mod 启用失败", DENIED]]);
     });
 
     it("原因真的不止一种时才说各不相同", async () => {
       ipc.overrides.set("set_mods_enabled", () => [refused("D:/mc/mods/ghost.jar", REFUSED), renameFailed("D:/mc/mods/a.jar", DENIED)].map(failedToggle));
       await store.actions.toggleMods("生存", ["ghost.jar", "a.jar"], false);
-      expect(infoAndWarnings()).toEqual([["warning", "2 个 Mod 没能停用", "原因各不相同"]]);
+      expect(infoAndWarnings()).toEqual([["warning", "2 个 Mod 停用失败", "原因各不相同"]]);
     });
 
     it("批量移除被后端拒绝：写拒绝原因；两项同一条系统错误只写一次", async () => {
@@ -702,19 +702,19 @@ describe("批量启停与移除", () => {
         throw new IpcError(code, message, detail);
       });
       await store.actions.removeMods("生存", [{ fileName: "ghost.jar", name: "Ghost" }]);
-      expect(infoAndWarnings().at(-1)).toEqual(["warning", "1 个 Mod 没能移除", REFUSED]);
+      expect(infoAndWarnings().at(-1)).toEqual(["warning", "1 个 Mod 移除失败", REFUSED]);
       await store.actions.removeMods("生存", [
         { fileName: "a.jar", name: "A" },
         { fileName: "b.jar", name: "B" },
       ]);
-      expect(infoAndWarnings().at(-1)).toEqual(["warning", "2 个 Mod 没能移除", DENIED]);
+      expect(infoAndWarnings().at(-1)).toEqual(["warning", "2 个 Mod 移除失败", DENIED]);
     });
 
     it("添加本地 Mod 走同一份通知：落盘失败同样写系统错误", async () => {
       const failed = (source: string) => ({ status: "error", source, error: refused(`D:/mc/mods/${source}.jar`, DENIED) });
       ipc.overrides.set("add_local_mods", () => [failed("a"), failed("b")]);
       await store.actions.addLocalMods("生存", ["a", "b"]);
-      expect(infoAndWarnings().at(-1)).toEqual(["warning", "2 个 Mod 没能添加", DENIED]);
+      expect(infoAndWarnings().at(-1)).toEqual(["warning", "2 个 Mod 添加失败", DENIED]);
     });
   });
 });
@@ -736,7 +736,7 @@ describe("忽略与恢复检查更新", () => {
       { versionId: "生存", fileName: "sodium.jar", hold: null },
     ]);
     expect(store.getState().toasts.map((t) => [t.tone, t.title, t.body])).toEqual([
-      ["info", "已忽略 Sodium 的更新", "检查更新时会跳过它，可以在更多菜单里恢复"],
+      ["info", "已忽略 Sodium 的更新", "检查更新时将跳过此项，可在更多菜单中恢复"],
       ["info", "已恢复检查 Sodium 的更新", undefined],
     ]);
   });

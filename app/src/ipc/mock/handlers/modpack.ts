@@ -124,7 +124,7 @@ function formatOf(path: string): PackFormat {
   const lower = path.toLowerCase();
   if (lower.endsWith(".mrpack")) return "modrinth";
   if (lower.endsWith(".zip")) return "curseforge";
-  throw new IpcError("modpack_unsupported_extension", `只认 .mrpack 和 CurseForge 导出的 .zip：${path}`, { path });
+  throw new IpcError("modpack_unsupported_extension", `只支持 .mrpack 与 CurseForge 导出的 .zip：${path}`, { path });
 }
 
 function fileOf(path: string): string {
@@ -302,7 +302,7 @@ function packOf(source: ModpackSource): PackFacts {
 function assertBodyClaimed(pack: PackFacts): void {
   const body = pack.blockedBody;
   if (body === null || claimed.has(body.file_id) || mockDownloadRestrictedCurseforgeFiles()) return;
-  throw new IpcError(DISTRIBUTION_BLOCKED, `这些文件的作者不允许启动器直接下载，需要到 CurseForge 网页手动下载：${body.file_name}`, { files: [body] });
+  throw new IpcError(DISTRIBUTION_BLOCKED, `这些文件的作者不允许启动器直接下载，请在 CurseForge 网页手动下载：${body.file_name}`, { files: [body] });
 }
 
 function previewModpack(args: MockArgs): ModpackPreviewDto {
@@ -332,7 +332,7 @@ function previewModpack(args: MockArgs): ModpackPreviewDto {
 function parseExcluded(args: MockArgs): string[] {
   if (args.excludedOptional === undefined || args.excludedOptional === null) return [];
   const paths = argReader("install_modpack", args).strings("excludedOptional");
-  if (paths.some((p) => p.trim() === "")) throw new IpcError("invalid_argument", "excludedOptional 里有空路径");
+  if (paths.some((p) => p.trim() === "")) throw new IpcError("invalid_argument", "excludedOptional 中有空路径");
   return paths;
 }
 
@@ -340,7 +340,7 @@ function parseExcluded(args: MockArgs): string[] {
 function checkExcluded(excluded: readonly string[], optional: readonly string[]): void {
   const known = new Set(optional.map((p) => p.toLowerCase()));
   const stray = excluded.find((p) => !known.has(p.toLowerCase()));
-  if (stray !== undefined) throw new IpcError("invalid_argument", `不能跳过 ${stray}：它不是这个整合包里的可选文件`, { path: stray });
+  if (stray !== undefined) throw new IpcError("invalid_argument", `无法跳过 ${stray}：该文件不是此整合包中的可选文件`, { path: stray });
 }
 
 function loaderDto(loader: PackLoader | null) {
@@ -522,7 +522,7 @@ function installModpack(args: MockArgs): Promise<ModpackInstallOutcomeDto> {
       const missing = unclaimedBlocked();
       if (missing.length > 0) {
         const names = missing.map((f) => f.file_name).join("、");
-        throw new IpcError(DISTRIBUTION_BLOCKED, `这些文件的作者不允许启动器直接下载，需要到 CurseForge 网页手动下载：${names}`, { files: missing });
+        throw new IpcError(DISTRIBUTION_BLOCKED, `这些文件的作者不允许启动器直接下载，请在 CurseForge 网页手动下载：${names}`, { files: missing });
       }
       claimedFiles = BLOCKED_FIXTURE.length;
       claimedBytes = BLOCKED_FIXTURE.reduce((sum, f) => sum + fixtureSize(f), 0);
@@ -541,7 +541,7 @@ function installModpack(args: MockArgs): Promise<ModpackInstallOutcomeDto> {
     }
     if (plan.includes("modpack_overrides")) {
       phase(taskId, plan, "modpack_overrides");
-      emitCoreEvent({ task_id: taskId, kind: "stage", message: `解出 ${manifest.overrideFiles} 个覆盖文件` });
+      emitCoreEvent({ task_id: taskId, kind: "stage", message: `解压 ${manifest.overrideFiles} 个覆盖文件` });
       await idleStep(taskId);
     }
     // mock 不真的套默认设置，只按配置报这一步，步骤表与后端一致
@@ -691,19 +691,19 @@ function planExport(id: string): ModpackExportPreviewDto {
   if (!mockInstanceIds().includes(id)) throw new IpcError("version_not_installed", `本地未安装版本 ${id}`, { id });
   const dto = instanceDtoOf(id);
   if (dto.status === "broken" || dto.activity === "installing" || dto.activity === "repairing") {
-    throw unsupported(id, "incomplete", "实例还没装完整，修复后再导出");
+    throw unsupported(id, "incomplete", "实例尚未安装完整，请修复后再导出");
   }
-  if (dto.mc_version === null) throw unsupported(id, "version_unknown", "认不出这个实例的游戏版本，没法写进整合包");
+  if (dto.mc_version === null) throw unsupported(id, "version_unknown", "无法识别此实例的游戏版本，不能写入整合包");
   const foreign = dto.loaders.find((l) => l.kind === "optifine" || l.kind === "liteloader");
   if (foreign !== undefined) {
     throw unsupported(id, "loader_unsupported", `整合包格式不支持 ${LOADER_TITLE[foreign.kind]}，只支持 Fabric、Quilt、Forge、NeoForge`, foreign.kind);
   }
   const writable = dto.loaders.filter((l) => (WRITABLE_LOADERS as readonly string[]).includes(l.kind));
-  if (writable.length > 1) throw unsupported(id, "multiple_loaders", "这个实例装了不止一种加载器，整合包只能写一种");
+  if (writable.length > 1) throw unsupported(id, "multiple_loaders", "此实例安装了不止一种加载器，整合包只能写入一种");
   let loader: PackLoader | null = null;
   if (writable.length === 1) {
     const only = writable[0];
-    if (only.version === null) throw unsupported(id, "loader_version_unknown", "认不出加载器版本，没法写进整合包");
+    if (only.version === null) throw unsupported(id, "loader_version_unknown", "无法识别加载器版本，不能写入整合包");
     loader = { kind: only.kind as PackLoaderKind, version: only.version };
   }
 
@@ -800,21 +800,21 @@ function checkedText(field: "name" | "version", raw: string, max: number, label:
 /** 与后端同一套规则；父目录是否存在不查（浏览器里没有磁盘）。 */
 function validateExport(id: string, options: ModpackExportOptions): ModpackExportOptions {
   if (id.trim() === "") throw exportInvalid("id", "empty", "实例 id 不能为空");
-  const name = checkedText("name", options.name, EXPORT_NAME_MAX, "整合包名称");
+  const name = checkedText("name", options.name, EXPORT_NAME_MAX, "名称");
   const version = checkedText("version", options.version, EXPORT_VERSION_MAX, "版本号");
   const summaryText = options.summary === null ? "" : options.summary.trim();
   if ([...summaryText].length > EXPORT_SUMMARY_MAX) throw exportInvalid("summary", "too_long", `简介最多 ${EXPORT_SUMMARY_MAX} 个字符`);
   const extras: ExportExtra[] = [];
   for (const raw of options.extras) {
     const known = EXPORT_EXTRAS.find((e) => e === raw);
-    if (known === undefined) throw exportInvalid("extras", "unknown", `不认识的打包项 ${raw}`, { value: raw });
+    if (known === undefined) throw exportInvalid("extras", "unknown", `无法识别的打包项 ${raw}`, { value: raw });
     if (!extras.includes(known)) extras.push(known);
   }
   const destination = options.destination;
   if (!/^[A-Za-z]:[\\/]/.test(destination) && !/^\\\\/.test(destination)) {
-    throw exportInvalid("destination", "relative", `导出位置必须是绝对路径：${destination}`);
+    throw exportInvalid("destination", "relative", "导出位置必须是完整路径");
   }
-  if (!destination.toLowerCase().endsWith(".mrpack")) throw exportInvalid("destination", "extension", `导出的文件扩展名必须是 .mrpack：${destination}`);
+  if (!destination.toLowerCase().endsWith(".mrpack")) throw exportInvalid("destination", "extension", "导出的文件扩展名必须是 .mrpack");
   return { destination, name, version, summary: summaryText === "" ? null : summaryText, extras, include_disabled: options.include_disabled };
 }
 

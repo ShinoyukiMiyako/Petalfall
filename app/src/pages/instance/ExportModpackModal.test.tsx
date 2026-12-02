@@ -145,7 +145,7 @@ function checkbox(label: string): HTMLElement {
 
 /** 存档那一项复选框下的说明。 */
 function savesHint(): HTMLElement {
-  const found = [...dialog().querySelectorAll<HTMLElement>("li span")].find((el) => textOf(el) === "地图类整合包才需要，体积可能很大");
+  const found = [...dialog().querySelectorAll<HTMLElement>("li span")].find((el) => textOf(el) === "只有地图类整合包需要，体积可能很大");
   if (found === undefined) throw new Error("存档项下面没有说明");
   return found;
 }
@@ -360,7 +360,7 @@ describe("导出整合包弹窗", () => {
     expect(dialog().textContent).toContain("2 个 Mod");
     // 默认：resourcepacks 2 + shaderpacks 1 + options 1 + config 37 + 不在 Modrinth 上的 1
     expect(bundledValue()).toMatch(/^42 个文件 · /);
-    expect(dialog().textContent).toContain("1 个 Mod 不在 Modrinth 上，会把文件直接打包进去。分享前确认作者允许转载。");
+    expect(dialog().textContent).toContain("1 个 Mod 不在 Modrinth 上，文件将直接打包到整合包中。分享前请确认作者允许转载。");
     expect(callsOf(ipc, "preview_modpack_export")).toEqual([{ id: ID }]);
 
     click(button("取消", dialog()));
@@ -376,7 +376,7 @@ describe("导出整合包弹窗", () => {
     await openExport();
     click(checkbox("配置文件（config）"));
     click(checkbox("存档（saves）"));
-    click(checkbox("带上停用的 1 个 Mod"));
+    click(checkbox("包含已停用的 1 个 Mod"));
     expect(bundledValue()).toMatch(/^8 个文件 · /);
     typeInto(input("名称"), "  周末包 ");
     typeInto(input("版本号"), "1.2.0");
@@ -436,15 +436,15 @@ describe("导出整合包弹窗", () => {
   it("预览报 modpack_export_unsupported：显示后端原文与重试，主按钮以同一句原文禁用；重试成功后进入确认", async () => {
     let fail = true;
     ipc.overrides.set("preview_modpack_export", () => {
-      if (fail) throw new IpcError("modpack_export_unsupported", "这个实例装了不止一种加载器，整合包只能写一种", { id: ID, reason: "multiple_loaders" });
+      if (fail) throw new IpcError("modpack_export_unsupported", "此实例安装了不止一种加载器，整合包只能写入一种", { id: ID, reason: "multiple_loaders" });
       return preview();
     });
     await openPage();
     await openExport();
-    expect(dialog().textContent).toContain("这个实例装了不止一种加载器，整合包只能写一种");
+    expect(dialog().textContent).toContain("此实例安装了不止一种加载器，整合包只能写入一种");
     const submit = button("导出整合包", dialog());
     expect(submit.getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(submit)).toBe("这个实例装了不止一种加载器，整合包只能写一种");
+    expect(await reasonOf(submit)).toBe("此实例安装了不止一种加载器，整合包只能写入一种");
     fail = false;
     click(button("重试", dialog()));
     await flush();
@@ -472,7 +472,7 @@ describe("导出整合包弹窗", () => {
     });
     const tipId = submit.getAttribute("aria-describedby");
     if (tipId === null) throw new Error("主按钮悬停后没有关联提示气泡");
-    expect(document.getElementById(tipId)?.textContent).toBe("正在重命名这个实例，完成后才能导出");
+    expect(document.getElementById(tipId)?.textContent).toBe("正在重命名此实例，完成后才能导出");
     expect(input("名称").value).toBe("周末包");
   });
 
@@ -481,10 +481,10 @@ describe("导出整合包弹窗", () => {
     await openPage();
     await openExport();
     expect(dialog().textContent).not.toContain("带上停用的");
-    expect(dialog().textContent).toContain("2 个文件的名字在 Windows 上不安全，不会打包");
-    expect(dialog().querySelector('[aria-label="直接打包进去的 Mod"]')).toBeNull();
+    expect(dialog().textContent).toContain("2 个文件的名称在 Windows 上不安全，打包时将跳过");
+    expect(dialog().querySelector('[aria-label="直接打包的 Mod"]')).toBeNull();
     click(button("查看", dialog()));
-    const list = dialog().querySelector<HTMLElement>('[aria-label="直接打包进去的 Mod"]');
+    const list = dialog().querySelector<HTMLElement>('[aria-label="直接打包的 Mod"]');
     expect(list?.textContent).toBe("handmade-1.0.jar");
     // 展开时从透明、略小处入场，不是同一帧硬插进来
     expect(list?.parentElement?.style.opacity).toBe("0");
@@ -498,9 +498,9 @@ describe("导出整合包弹窗", () => {
     preview = () => previewDto({ mod_skipped: ["mods/c?.jar"], disabled_skipped: ["mods/d?.jar.disabled"] });
     await openPage();
     await openExport();
-    expect(dialog().textContent).toContain("1 个文件的名字在 Windows 上不安全，不会打包");
-    click(checkbox("带上停用的 1 个 Mod"));
-    expect(dialog().textContent).toContain("2 个文件的名字在 Windows 上不安全，不会打包");
+    expect(dialog().textContent).toContain("1 个文件的名称在 Windows 上不安全，打包时将跳过");
+    click(checkbox("包含已停用的 1 个 Mod"));
+    expect(dialog().textContent).toContain("2 个文件的名称在 Windows 上不安全，打包时将跳过");
   });
 
   it("停用的 jar 全都名字不安全：没有勾选框，这些文件不算跳过", async () => {
@@ -516,19 +516,19 @@ describe("导出整合包弹窗", () => {
     await openPage();
     await openExport();
     // 默认勾了 config、没勾存档
-    expect(dialog().textContent).toContain("3 个文件的名字在 Windows 上不安全，不会打包");
+    expect(dialog().textContent).toContain("3 个文件的名称在 Windows 上不安全，打包时将跳过");
     click(checkbox("存档（saves）"));
-    expect(dialog().textContent).toContain("4 个文件的名字在 Windows 上不安全，不会打包");
+    expect(dialog().textContent).toContain("4 个文件的名称在 Windows 上不安全，打包时将跳过");
     click(checkbox("配置文件（config）"));
-    expect(dialog().textContent).toContain("2 个文件的名字在 Windows 上不安全，不会打包");
+    expect(dialog().textContent).toContain("2 个文件的名称在 Windows 上不安全，打包时将跳过");
     click(checkbox("存档（saves）"));
-    expect(dialog().textContent).toContain("1 个文件的名字在 Windows 上不安全，不会打包");
+    expect(dialog().textContent).toContain("1 个文件的名称在 Windows 上不安全，打包时将跳过");
   });
 
   it.each<[string, InstanceDto["activity"], string]>([
-    ["启动中", "launching", "游戏开着时存档随时在写，退出后才能带上存档"],
-    ["游戏运行中", "running", "游戏开着时存档随时在写，退出后才能带上存档"],
-    ["正在备份或恢复存档", "backing_up", "正在备份或恢复存档，完成后才能带上存档"],
+    ["启动中", "launching", "游戏运行时存档随时写入，游戏退出后才能打包存档"],
+    ["游戏运行中", "running", "游戏运行时存档随时写入，游戏退出后才能打包存档"],
+    ["正在备份或恢复存档", "backing_up", "正在备份或恢复存档，完成后才能打包存档"],
   ])("%s：存档这一项带原因禁用，点了勾不上，别的内容照常导出", async (_case, activity, reason) => {
     vi.mocked(pickSaveFile).mockResolvedValueOnce("D:\\分享\\周末包.mrpack");
     instances = instances.map((i) => ({ ...i, activity }));
@@ -589,7 +589,7 @@ describe("导出整合包弹窗", () => {
     await openExport();
     expect(dialog().textContent).not.toContain("在 Windows 上不安全");
     click(checkbox("存档（saves）"));
-    expect(dialog().textContent).toContain("1 个文件的名字在 Windows 上不安全，不会打包");
+    expect(dialog().textContent).toContain("1 个文件的名称在 Windows 上不安全，打包时将跳过");
     click(checkbox("存档（saves）"));
     // 说明块原地淡出：退场期间还在文档里，但已经标成 inert，不算在场
     expect(liveText(dialog())).not.toContain("在 Windows 上不安全");

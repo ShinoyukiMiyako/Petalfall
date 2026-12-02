@@ -97,7 +97,7 @@ describe("任务日志读不出来时", () => {
     await settle();
     expect(store.getState().tasks[2].status).toBe("done");
     expect(callsOf(ipc, "set_sidebar_pins")).toEqual([{ pins: ["新世界"] }]);
-    expect(store.getState().toasts.map((t) => t.title)).toContain("「新世界」已就绪");
+    expect(store.getState().toasts.map((t) => t.title)).toContain("「新世界」已安装完成");
   });
 
   it("读到过一次之后再重载不改任务表", async () => {
@@ -232,7 +232,7 @@ describe("需要手动下载的文件清单随失败记录进任务日志", () =
       size: null,
     },
   ];
-  const MESSAGE = "这些文件的作者不允许启动器直接下载，需要到 CurseForge 网页手动下载：blocked-a.jar、blocked-b.jar";
+  const MESSAGE = "这些文件的作者不允许启动器直接下载，请在 CurseForge 网页手动下载：blocked-a.jar、blocked-b.jar";
 
   function packRecord(id: string, error: TaskRecordDto["error"]): TaskRecordDto {
     return {
@@ -378,7 +378,7 @@ describe("需要手动下载的文件清单随失败记录进任务日志", () =
     await settle();
     const [failed] = store.getState().tasks;
     expect(failed.error).toEqual({ code: "curseforge_key_rejected", message: "CurseForge 拒绝了下载密钥（HTTP 401）：https://edge.forgecdn.net/files/1/2/a.jar" });
-    expect(store.getState().toasts.map((t) => t.body)).toContain("CurseForge 拒绝了下载密钥。设置环境变量 PETALFALL_CURSEFORGE_API_KEY 换一个可用的密钥后重试");
+    expect(store.getState().toasts.map((t) => t.body)).toContain("CurseForge 拒绝了下载密钥。请在环境变量 PETALFALL_CURSEFORGE_API_KEY 中设置可用的密钥后重试");
   });
 });
 

@@ -425,7 +425,7 @@ describe("变更历史：换数据", () => {
     events.reject(new IpcError("io", "history.json 读不出来"));
     await flush();
     await pass(300);
-    expect(textOf(header)).toContain("读不到变更历史");
+    expect(textOf(header)).toContain("无法读取变更历史");
     expect(header.querySelector("[data-reserve]")).not.toBeNull();
 
     ipc.overrides.set("list_history", () => history);

@@ -390,13 +390,13 @@ pub(crate) async fn install_resource_with(
     match resource_type {
         ResourceType::Modpack | ResourceType::Plugin => {
             return Err(CommandError::invalid_argument(format!(
-                "{} 不能作为单个资源装进实例",
+                "{} 不能作为单个资源安装到实例",
                 args.resource_type
             )));
         }
         ResourceType::Mod => {
             return Err(CommandError::invalid_argument(
-                "Mod 要经 install_mod 安装，不能作为单个资源装进实例",
+                "Mod 需经 install_mod 安装，不能作为单个资源安装到实例",
             ));
         }
         ResourceType::ResourcePack | ResourceType::Shader | ResourceType::DataPack => {}

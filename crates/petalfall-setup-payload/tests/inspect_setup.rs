@@ -270,7 +270,7 @@ fn unknown_magic_is_refused() {
     for magic in [b"PFSETUP3", b"PFSETUP0"] {
         bundle[at..at + 8].copy_from_slice(magic);
         let path = workspace.file("unknown-magic.exe", &bundle);
-        assert_refused(&inspect(&path), "magic 不对");
+        assert_refused(&inspect(&path), "magic 无效");
     }
 }
 

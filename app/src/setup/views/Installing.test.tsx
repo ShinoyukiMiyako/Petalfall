@@ -98,13 +98,13 @@ describe("标题", () => {
 
   it("换通道安装说换到哪个通道", () => {
     view = render(installing(null, { mode: "switch", switching: "beta" }));
-    expect(document.querySelector("h1")?.textContent).toBe("正在换到测试版 0.2.0");
+    expect(document.querySelector("h1")?.textContent).toBe("正在切换到测试版 0.2.0");
   });
 
   // 用户在「换到」页上确认的升级：计划是 upgrade，标题照样说换到
   it("确认换到更快通道的升级也说换到", () => {
     view = render(installing(null, { mode: "upgrade", switching: "dev" }));
-    expect(document.querySelector("h1")?.textContent).toBe("正在换到预览版 0.2.0");
+    expect(document.querySelector("h1")?.textContent).toBe("正在切换到预览版 0.2.0");
   });
 
   it("英文系统走英文表", () => {
@@ -180,7 +180,7 @@ describe("阶段文字", () => {
     expect(line?.textContent).toBe(NO_PHASE_YET);
     view.rerender(installing({ phase: "unpack", percent: 1, slow: false }));
     expect(status().firstElementChild).toBe(line);
-    expect(line?.textContent).toBe("解开安装包");
+    expect(line?.textContent).toBe("解压安装包");
   });
 
   it("慢提示出现时从透明淡入，不是同一帧冒出来", () => {
@@ -191,7 +191,7 @@ describe("阶段文字", () => {
   });
 
   it.each([
-    ["unpack", "解开安装包"],
+    ["unpack", "解压安装包"],
     ["write", "写入文件"],
     ["verify", "检查结果"],
   ] as const)("%s 显示「%s」", (phase, label) => {
@@ -223,7 +223,7 @@ describe("不能中途走开", () => {
 
   it("原因常驻在视图里，Alt+F4 被拦时也看得到", () => {
     view = render(installing(null));
-    expect(document.querySelector("main")?.textContent).toContain("安装中不能关闭");
+    expect(document.querySelector("main")?.textContent).toContain("安装过程中无法关闭");
   });
 
   async function installingApp() {
@@ -261,7 +261,7 @@ describe("不能中途走开", () => {
   it("关闭键聚焦时气泡说明原因", async () => {
     await installingApp();
     focusByKeyboard(closeButton());
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("安装中不能关闭");
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("安装过程中无法关闭");
   });
 
   it("最小化不受影响", async () => {

@@ -521,7 +521,7 @@ async fn load(path: &Path, game_dir: &Path) -> Result<(PlayLibrary, bool)> {
         other => Err(parse_error(
             path,
             serde::de::Error::custom(format!(
-                "格式版本是 {other}，当前只认 {LEGACY_FORMAT} 与 {PLAYTIME_FORMAT}"
+                "格式版本是 {other}，当前只能识别 {LEGACY_FORMAT} 与 {PLAYTIME_FORMAT}"
             )),
         )
         .into()),

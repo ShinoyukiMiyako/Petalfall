@@ -470,7 +470,7 @@ impl CarriedOver {
                 .and_then(Value::as_object_mut)
                 .ok_or_else(|| {
                     <serde_json::Error as serde::ser::Error>::custom(format!(
-                        "配置的 {section} 段没有序列化成对象，带不回不认识的键"
+                        "配置的 {section} 段未序列化为对象，无法带回未识别的键"
                     ))
                 })?;
             for (key, value) in keys {
@@ -499,7 +499,7 @@ fn json_pointer(field: &str) -> String {
 
 fn missing_field(field: &str) -> serde_json::Error {
     <serde_json::Error as serde::ser::Error>::custom(format!(
-        "配置序列化后找不到登记的枚举字段 {field}"
+        "配置序列化后未找到登记的枚举字段 {field}"
     ))
 }
 

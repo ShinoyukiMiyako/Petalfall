@@ -29,9 +29,9 @@ pub struct ArtDownloadSlot(tokio::sync::Mutex<()>);
 impl ArtDownloadSlot {
     /// 占住下载位；上一次还没结束时报 `task_conflict`。
     fn claim(&self) -> Result<tokio::sync::MutexGuard<'_, ()>, CommandError> {
-        self.0
-            .try_lock()
-            .map_err(|_| CommandError::new(code::TASK_CONFLICT, "原版材质正在下载，等这一次结束"))
+        self.0.try_lock().map_err(|_| {
+            CommandError::new(code::TASK_CONFLICT, "原版材质正在下载，请等待本次下载完成")
+        })
     }
 }
 

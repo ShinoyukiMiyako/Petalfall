@@ -386,8 +386,8 @@ function installResource(args: MockArgs): Promise<ResourceInstallOutcomeDto> {
   const versionId = read.string("versionId");
   const rawType = read.string("resourceType");
   const resourceType = parseOne(RESOURCE_TYPES, rawType, `未知资源类型 ${rawType}`);
-  if (resourceType === "modpack" || resourceType === "plugin") throw invalid(`${rawType} 不能作为单个资源装进实例`);
-  if (resourceType === "mod") throw invalid("Mod 要经 install_mod 安装，不能作为单个资源装进实例");
+  if (resourceType === "modpack" || resourceType === "plugin") throw invalid(`${rawType} 不能作为单个资源安装到实例`);
+  if (resourceType === "mod") throw invalid("Mod 需经 install_mod 安装，不能作为单个资源安装到实例");
   const world = read.nullableString("world");
   const platform = parsePlatform(read.string("platform"));
   const projectId = read.string("projectId");
@@ -410,11 +410,11 @@ function installResource(args: MockArgs): Promise<ResourceInstallOutcomeDto> {
     }
   }
   return runMockTask(taskId, async () => {
-    if (resourceType === "data_pack" && world === null) throw invalid("安装目标不对：数据包要指明装进哪个存档");
-    if (resourceType !== "data_pack" && world !== null) throw invalid("安装目标不对：只有数据包需要指定存档");
+    if (resourceType === "data_pack" && world === null) throw invalid("安装目标无效：数据包需要指定目标存档");
+    if (resourceType !== "data_pack" && world !== null) throw invalid("安装目标无效：只有数据包需要指定存档");
     const worlds = requireInstalled(versionId);
     if (world !== null && !worlds.includes(world)) {
-      throw new IpcError("world_not_found", `实例 ${versionId} 里没有存档 ${world}`, { version_id: versionId, world });
+      throw new IpcError("world_not_found", `未找到实例 ${versionId} 中的存档 ${world}`, { version_id: versionId, world });
     }
     if (findMockSource(platform, projectId) === undefined) throw notFound(platform, projectId);
     const version = findMockVersion(platform, projectId, fileVersionId);

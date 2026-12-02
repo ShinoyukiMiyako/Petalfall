@@ -145,7 +145,7 @@ function acceptUsageNotice(args: MockArgs): void {
   if (typeof version !== "number" || !Number.isInteger(version) || version < 0 || version > U32_MAX) {
     throw tauriArgError("accept_usage_notice", "version", "invalid type, expected u32");
   }
-  if (version === 0) throw new IpcError("invalid_argument", "使用须知的版本号从 1 起，收到的是 0");
+  if (version === 0) throw new IpcError("invalid_argument", "使用须知的版本号从 1 起，收到 0");
   recordUsageNoticeAcceptance(version);
 }
 
@@ -166,7 +166,7 @@ export function serverKey(raw: string): string {
     host = address.slice(1, close);
     const tail = address.slice(close + 1);
     if (tail !== "") {
-      if (!tail.startsWith(":")) throw invalid("「]」之后只能跟端口");
+      if (!tail.startsWith(":")) throw invalid("「]」后只能接端口");
       port = tail.slice(1);
     }
   } else {
@@ -286,7 +286,7 @@ function setPinnedServerInstance(args: MockArgs): PinnedServerDto[] {
   if (instance !== null) requireMockInstanceId(instance);
   const key = serverKey(address);
   const index = pinned.findIndex((p) => serverKey(p.address) === key);
-  if (index < 0) throw new IpcError(SERVER_NOT_PINNED_CODE, `服务器「${address}」没有固定`, { address });
+  if (index < 0) throw new IpcError(SERVER_NOT_PINNED_CODE, `服务器「${address}」未固定`, { address });
   pinned = pinned.map((p, i) => (i === index ? { ...p, instance } : p));
   return pinned;
 }
@@ -546,11 +546,11 @@ export function setMockUpdatePreference(channel: UpdateChannel | null): void {
 }
 
 function notReady(): IpcError {
-  return new IpcError("update_not_ready", "更新包还没有下载完成");
+  return new IpcError("update_not_ready", "更新包尚未下载完成");
 }
 
 function busy(): IpcError {
-  return new IpcError("update_busy", "已有更新包正在下载或安装");
+  return new IpcError("update_busy", "已有更新包正在下载或安装，请等待完成");
 }
 
 type Support = { supported: true; channel: UpdateChannel } | { supported: false; reason: UpdaterUnsupportedReason };
@@ -644,7 +644,7 @@ function checkUpdate(): UpdateDto | null {
   updater.heads = followed.map(headOf);
   const own = manifests[preference];
   if (own.state === "stale") {
-    throw new IpcError("update_source_stale", `${preference} 的更新源给出的 ${own.version} 比这台电脑见过的 ${own.seen} 旧`, {
+    throw new IpcError("update_source_stale", `${preference} 通道的更新源返回的版本均旧于此电脑已记录的 ${own.seen}，更新源尚未同步`, {
       channel: preference,
       offered: [{ endpoint: manifestEndpoint(preference), version: own.version }],
       seen: own.seen,
@@ -682,7 +682,7 @@ async function downloadUpdate(args: MockArgs): Promise<UpdateDto> {
   try {
     if (updater.busy) throw busy();
     const update = updater.available;
-    if (update === null) throw new IpcError("update_not_available", "还没有检查到可用更新");
+    if (update === null) throw new IpcError("update_not_available", "尚未检查到可用更新");
     updater.busy = true;
     try {
       for (let index = 0; index < failingUpdateSources; index++) {
@@ -694,7 +694,7 @@ async function downloadUpdate(args: MockArgs): Promise<UpdateDto> {
       emitCore({ task_id: taskId, kind: "stage", message: "更新包下载完成，正在校验签名" });
       if (dataTooNew.has(update.version)) {
         updater.refused = [...updater.refused, { version: update.version, channel: update.channel, reason: "data_too_new", intent: "update" }];
-        throw new IpcError("update_data_too_new", `${update.version} 读不了这台电脑上的数据，下好的包已丢弃`, { version: update.version, channel: update.channel });
+        throw new IpcError("update_data_too_new", `${update.version} 可识别的数据格式旧于此电脑上的数据，安装后将无法读取现有数据，已丢弃`, { version: update.version, channel: update.channel });
       }
       updater.downloaded = { version: update.version, channel: update.channel };
       return update;

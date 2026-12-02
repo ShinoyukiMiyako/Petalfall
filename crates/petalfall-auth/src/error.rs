@@ -37,11 +37,11 @@ pub enum AuthError {
     },
 
     /// 设备码在用户完成授权前已过期，需重新发起登录。
-    #[error("代码已过期，重新发起登录")]
+    #[error("代码已过期，请重新发起登录")]
     DeviceCodeExpired,
 
     /// 用户在浏览器中拒绝了本次登录授权。
-    #[error("用户拒绝了本次登录授权")]
+    #[error("本次登录授权已被拒绝")]
     AuthorizationDeclined,
 
     /// 微软 OAuth 端点返回的其它错误（非 pending/declined/expired）。
@@ -65,7 +65,7 @@ pub enum AuthError {
     XstsAdultVerificationRequired(i64),
 
     /// XSTS：未成年账户，需由家庭组管理员将其加入家庭组。错误码 2148916238。
-    #[error("该账户为未成年账户，需先由家庭组管理员将其加入家庭组（XErr 2148916238）")]
+    #[error("该账户为未成年账户，请家庭组管理员先将该账户加入家庭组（XErr 2148916238）")]
     XstsChildAccount,
 
     /// XSTS：未在已知表内的错误码。
@@ -77,7 +77,7 @@ pub enum AuthError {
     MinecraftProfileNotFound,
 
     /// 令牌刷新判定为凭据失效，必须重新走完整登录流程（区别于网络故障）。
-    #[error("登录凭据已失效，需要重新登录")]
+    #[error("登录凭据已失效，请重新登录")]
     ReloginRequired,
 
     /// 微软登录链或 Yggdrasil 外置登录某一步遇到服务端故障：5xx、429，或返回的是故障页。可重试。
@@ -95,7 +95,7 @@ pub enum AuthError {
     /// 没有可用的微软登录 client_id：构建时没有内嵌，配置和环境变量里也没有。fork 与自行构建默认就是这样，
     /// 公开仓库不放落樱自己的 client_id。
     #[error(
-        "这个版本没有内置微软登录 client_id：在设置的「常规 · 高级」里填入，或者设环境变量 PETALFALL_MSA_CLIENT_ID"
+        "此版本未内置微软登录 client_id。请在设置的「常规 · 高级」中填入，或设置环境变量 PETALFALL_MSA_CLIENT_ID"
     )]
     MsaClientIdMissing,
 
@@ -134,7 +134,7 @@ pub enum AuthError {
     Cancelled,
 
     /// 外置登录认证成功，但这个账户下一个游戏角色都没有，无从组装档案。
-    #[error("这个账户下还没有游戏角色，请先在验证服务器的网站上创建一个")]
+    #[error("此账户下尚无游戏角色，请先在验证服务器的网站上创建角色")]
     YggdrasilNoProfile,
 
     /// 填写的地址能连上，但返回的不是 Yggdrasil 验证服务器的元数据。

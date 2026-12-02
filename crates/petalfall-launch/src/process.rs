@@ -257,7 +257,7 @@ pub(crate) async fn conclude(
             ""
         };
         let text = format!(
-            "{lead}输出管道在 {} 秒内没有关闭（多半是游戏拉起的进程还开着它），之后的输出不再记录",
+            "{lead}输出管道在 {} 秒内未关闭（通常是游戏启动的进程仍占用该管道），后续输出不再记录",
             drain_deadline.as_secs()
         );
         tracing::warn!("{text}");
@@ -658,7 +658,7 @@ fn utf8_width(lead: u8) -> Option<usize> {
 /// 超长行末尾的说明。会话日志、崩溃判定缓存与界面拿到的都是同一行文本，说明随行走，三处一致。
 fn truncation_note(dropped: u64) -> String {
     format!(
-        "…（这一行超过 {} KB，其余 {dropped} 字节没有记录）",
+        "…（此行超过 {} KB，其余 {dropped} 字节未记录）",
         MAX_LINE_BYTES / 1024
     )
 }
@@ -955,7 +955,7 @@ mod tests {
             lines.push(line.text);
         }
         assert_eq!(lines.len(), 2);
-        let note = "…（这一行超过 64 KB，其余 5177344 字节没有记录）";
+        let note = "…（此行超过 64 KB，其余 5177344 字节未记录）";
         // 先比长度：修复前这一行有 5 MB，直接比内容会把整行打进失败信息。
         assert_eq!(lines[0].len(), 64 * 1024 + note.len());
         let (kept, tail) = lines[0].split_at(64 * 1024);

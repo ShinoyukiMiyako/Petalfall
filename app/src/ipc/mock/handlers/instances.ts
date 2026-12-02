@@ -93,12 +93,12 @@ const GIB = 1024 * MB;
 const MOCK_BACKUPS_ROOT = "D:/Games/.minecraft/.petalfall/backups";
 
 export const NAME_MESSAGES: Record<NameRule, string> = {
-  empty: "先给实例起个名字",
+  empty: "请输入实例名称",
   too_long: "名称最多 32 个字",
-  illegal_char: '名称里不能有 \\ / : * ? " < > | 这些字符',
-  reserved: "这个名字 Windows 不允许用作文件夹名",
+  illegal_char: '名称中不能包含 \\ / : * ? " < > | 这些字符',
+  reserved: "Windows 不允许将此名称用作文件夹名",
   leading_dot: "名称不能以 . 开头",
-  duplicate: "已经有同名的实例了，换一个吧",
+  duplicate: "已存在同名实例，请使用其他名称",
 };
 
 const LOADER_NAMES: Record<LoaderChoice, string> = {
@@ -446,7 +446,7 @@ function seedInstances(): MockInstance[] {
       dto: {
         id: "网盘同步的",
         status: "broken",
-        broken_reason: "版本 JSON 读不出来：文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)",
+        broken_reason: "无法读取版本 JSON：文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)",
         mc_version: null,
         loaders: [],
         release_type: null,
@@ -655,14 +655,14 @@ function baseBusyOf(id: string): InstanceDto["base_busy"] {
 const ACTIVITY_LABELS: Record<InstanceActivity, string> = {
   installing: "安装",
   repairing: "补全文件",
-  renaming: "改名",
+  renaming: "重命名",
   deleting: "删除",
   launching: "启动",
   running: "运行",
   modifying: "改动 Mod、资源或设置",
   inherited: "被其他实例使用",
   backing_up: "备份或恢复存档",
-  moving: "移到其他游戏目录",
+  moving: "移动到其他游戏目录",
 };
 
 /**
@@ -701,9 +701,9 @@ export interface MockChainHold extends MockInstanceHold {
 /** instance_busy 的形状与后端 busy() 一致：detail 带实例 id 与正在做的事，基底占用再带正在用它的实例。 */
 function busyError(id: string, activity: InstanceActivity, usedBy: string | null = null): IpcError {
   if (usedBy !== null) {
-    return new IpcError("instance_busy", `实例 ${id} 正在被实例 ${usedBy} 使用，请稍后再试`, { id, activity, used_by: usedBy });
+    return new IpcError("instance_busy", `实例 ${id} 正在被实例 ${usedBy} 使用，请稍后重试`, { id, activity, used_by: usedBy });
   }
-  return new IpcError("instance_busy", `实例 ${id} 正在${ACTIVITY_LABELS[activity]}，请稍后再试`, { id, activity });
+  return new IpcError("instance_busy", `实例 ${id} 正在${ACTIVITY_LABELS[activity]}，请稍后重试`, { id, activity });
 }
 
 /** 占住实例做 activity；有与它不兼容的事在做时报 instance_busy，形状与后端一致。 */
@@ -825,7 +825,7 @@ function dependentsOf(id: string): string[] {
 function ensureNoDependents(id: string): void {
   const dependents = dependentsOf(id);
   if (dependents.length > 0) {
-    throw new IpcError("instance_has_dependents", `实例 ${id} 被 ${dependents.join("、")} 依赖，不能改名或删除`, { id, dependents });
+    throw new IpcError("instance_has_dependents", `实例 ${id} 被 ${dependents.join("、")} 依赖，无法重命名或删除`, { id, dependents });
   }
 }
 
@@ -934,7 +934,7 @@ export function addMockInstance(
 
 /** 模拟加载器自带的库被删后补全失败：留下与后端同形的未完成标记。 */
 export function loseMockLoaderLibrary(id: string, fileName: string): void {
-  const message = `加载器自带的库 ${fileName} 缺失或已损坏，它只能由加载器安装器生成，需要重新安装加载器`;
+  const message = `加载器自带的库 ${fileName} 缺失或已损坏。该库只能由加载器安装器生成，需要重新安装加载器`;
   requireInstance(id).dto.incomplete = { kind: "repair", outcome: "failed", started_at: Date.now(), spec: null, error: { code: "loader_library_missing", message } };
 }
 
@@ -1063,14 +1063,14 @@ async function fakeDownload(taskId: string, files: number, bytesPerFile: number)
 const SETTINGS_KEYS = ["description", "cover", "cover_image", "background", "background_image", "isolation", "memory_mb", "java", "jvm_args", "resolution", "fullscreen"] as const;
 
 function malformed(message: string): IpcError {
-  return invalid("settings", "malformed", `实例设置格式不对：${message}`);
+  return invalid("settings", "malformed", `实例设置格式无效：${message}`);
 }
 
 function parseSettings(raw: unknown): InstanceSettingsDto {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw malformed("应为对象");
   const s = raw as Record<string, unknown>;
   const unknown = Object.keys(s).find((k) => !(SETTINGS_KEYS as readonly string[]).includes(k));
-  if (unknown !== undefined) throw malformed(`不认识的字段 ${unknown}`);
+  if (unknown !== undefined) throw malformed(`无法识别的字段 ${unknown}`);
   const nullableString = (key: string): string | null => {
     const v = s[key];
     if (v === null || v === undefined) return null;
@@ -1078,9 +1078,9 @@ function parseSettings(raw: unknown): InstanceSettingsDto {
     return v;
   };
   const isolation = s.isolation;
-  if (isolation !== "follow_global" && isolation !== "enabled" && isolation !== "disabled") throw malformed("isolation 取值不对");
+  if (isolation !== "follow_global" && isolation !== "enabled" && isolation !== "disabled") throw malformed("isolation 取值无效");
   const background = s.background;
-  if (background !== "follow" && background !== "art" && background !== "texture" && background !== "image") throw malformed("background 取值不对");
+  if (background !== "follow" && background !== "art" && background !== "texture" && background !== "image") throw malformed("background 取值无效");
   const memory = s.memory_mb;
   if (memory !== null && memory !== undefined && (typeof memory !== "number" || !Number.isInteger(memory) || memory < 0)) {
     throw malformed("memory_mb 应为非负整数或 null");
@@ -1157,7 +1157,7 @@ const COVER_IMAGE_SOURCES: Readonly<Record<string, "png" | "jpg">> = { png: "png
 
 /** 与后端把 slot 解成 CoverImageSlot 一致：不认识的位置报 invalid_argument，detail.field 为 slot。 */
 function coverSlot(raw: string): CoverImageSlotDto {
-  if (raw !== "background" && raw !== "block") throw invalid("slot", "unknown", `不认识的卡面图片位置：${raw}`);
+  if (raw !== "background" && raw !== "block") throw invalid("slot", "unknown", `无法识别的卡面图片位置：${raw}`);
   return raw;
 }
 
@@ -1181,7 +1181,7 @@ function importCoverImage(args: MockArgs): InstanceSettingsDto {
     const dot = path.lastIndexOf(".");
     const ext = dot < 0 ? "" : path.slice(dot + 1).toLowerCase();
     const stored = Object.hasOwn(COVER_IMAGE_SOURCES, ext) ? COVER_IMAGE_SOURCES[ext] : null;
-    if (stored === null) throw invalid("path", "unsupported_format", `只能用 PNG、JPEG 或 WebP 图片：${path}`);
+    if (stored === null) throw invalid("path", "unsupported_format", `只支持 PNG、JPEG、WebP 图片：${path}`);
     const hash = stableHex(`${slot}:${path}`, 16);
     const file = slot === "block" ? `block-${hash}.png` : `background-${hash}.${stored}`;
     const settings: InstanceSettingsDto =
@@ -1229,14 +1229,14 @@ function applyTemplate(instance: MockInstance): TemplateOutcomeDto {
 
 const TEMPLATE_SKIP_STAGE: Record<Extract<TemplateOutcomeDto, { status: "skipped" }>["reason"], string> = {
   disabled: "新建实例时沿用默认设置已在设置的「游戏」分区关闭",
-  empty: "还没有默认设置",
-  shared_working_dir: "这个实例与其他未隔离的实例共用 .minecraft 里的设置",
+  empty: "暂无默认设置",
+  shared_working_dir: "此实例与其他未隔离的实例共用 .minecraft 中的设置",
 };
 
 function templateStage(outcome: TemplateOutcomeDto): string {
-  if (outcome.status === "skipped") return `没有沿用默认设置：${TEMPLATE_SKIP_STAGE[outcome.reason]}`;
-  const kept = outcome.kept.length === 0 ? "" : `（已有的 ${outcome.kept.join("、")} 保留不动）`;
-  return `沿用默认设置：补上 ${outcome.copied.join("、")}${kept}`;
+  if (outcome.status === "skipped") return `未沿用默认设置：${TEMPLATE_SKIP_STAGE[outcome.reason]}`;
+  const kept = outcome.kept.length === 0 ? "" : `（保留已有的 ${outcome.kept.join("、")}）`;
+  return `沿用默认设置：补充 ${outcome.copied.join("、")}${kept}`;
 }
 
 /** useTemplate 与后端的 Option<bool> 形参一致：缺省等于 false，给了就必须是布尔。 */
@@ -1255,7 +1255,7 @@ async function installVersion(args: MockArgs): Promise<InstallResultDto> {
   const name = str(args, "targetName");
   const useTemplate = useTemplateArg(args);
   if ((loader === "forge" || loader === "neoforge") && loaderVersionArg === null) {
-    throw new IpcError("loader_version_not_found", `${LOADER_NAMES[loader]} 没有适用于 ${mcVersion} 的可用 loader 版本`);
+    throw new IpcError("loader_version_not_found", `${LOADER_NAMES[loader]} 暂无适用于 ${mcVersion} 的可用 loader 版本`);
   }
   ensureMockGameDir(args, "install_version");
   checkName(name, null);
@@ -1318,7 +1318,7 @@ async function installVersion(args: MockArgs): Promise<InstallResultDto> {
       const recommended = available.find((v) => v.stable) ?? available[0];
       loaderVersion = loaderVersionArg !== null ? loaderVersionArg : recommended ? recommended.version : null;
       if (loaderVersion === null || !available.some((v) => v.version === loaderVersion)) {
-        throw new IpcError("loader_version_not_found", `${LOADER_NAMES[loader]} 没有适用于 ${mcVersion} 的可用 loader 版本`);
+        throw new IpcError("loader_version_not_found", `${LOADER_NAMES[loader]} 暂无适用于 ${mcVersion} 的可用 loader 版本`);
       }
       stage(taskId, `获取 ${LOADER_NAMES[loader]} 加载器信息`);
     }
@@ -1375,13 +1375,13 @@ function reinstallLoaderArg(args: MockArgs): boolean {
 /** 能原样装回的加载器，与后端 reinstallable_loader 同一套判定；装不回时给写进不可补全原因的说明。 */
 function reinstallableMockLoader(loaders: InstanceDto["loaders"]): { kind: LoaderChoice; version: string } | string {
   const external = loaders.find((l) => l.kind === "optifine" || l.kind === "liteloader");
-  if (external !== undefined) return `装着 ${external.kind === "optifine" ? "OptiFine" : "LiteLoader"}，重新安装只能装回 Fabric、Quilt、Forge 或 NeoForge，它会丢失`;
+  if (external !== undefined) return `已安装 ${external.kind === "optifine" ? "OptiFine" : "LiteLoader"}。重新安装只支持 Fabric、Quilt、Forge 或 NeoForge，该加载器将丢失`;
   const primary = (["neoforge", "forge", "fabric", "quilt"] as const).flatMap((kind) => {
     const found = loaders.find((l) => l.kind === kind);
     return found === undefined ? [] : [{ kind, version: found.version }];
   })[0];
-  if (primary === undefined) return "没有装加载器，不需要重新安装";
-  if (primary.version === null) return `读不出 ${LOADER_NAMES[primary.kind]} 的版本号，无法原样装回`;
+  if (primary === undefined) return "未安装加载器，无需重新安装";
+  if (primary.version === null) return `无法读取 ${LOADER_NAMES[primary.kind]} 的版本号，不能按原样重新安装`;
   return { kind: primary.kind, version: primary.version };
 }
 
@@ -1391,12 +1391,12 @@ function mockLoaderReinstallSpec(instance: MockInstance): NonNullable<Incomplete
   const refuse = (reason: string) => new IpcError("instance_failed", `实例 ${id} 无法补全：${reason}`, { id, reason });
   const loader = reinstallableMockLoader(loaders);
   if (typeof loader === "string") throw refuse(loader);
-  if (mcVersion === null) throw refuse("读不出游戏版本号，无法原样装回");
+  if (mcVersion === null) throw refuse("无法读取游戏版本号，不能按原样重新安装");
   return { mc_version: mcVersion, loader: loader.kind, loader_version: loader.version };
 }
 
 /** 后端 broken_reason_text 给读不出来的版本 JSON 的前缀；mock 的损坏原因只存了这句话，按它认出是哪一种损坏。 */
-const UNREADABLE_JSON_PREFIX = "版本 JSON 读不出来：";
+const UNREADABLE_JSON_PREFIX = "无法读取版本 JSON：";
 
 /** 补全会以 instance_failed 拒绝时的原因、种类与改名目标，即列实例时的 unrepairable_reason、unrepairable_kind 与 rename_to。 */
 interface MockRepairRefusal {
@@ -1411,17 +1411,17 @@ interface MockRepairRefusal {
  * 位置），最后看有没有记下当初装的是什么。mock 不记安装记录，记下的安装内容只看安装标记。
  */
 function mockRepairRefusal(instance: MockInstance): MockRepairRefusal | null {
-  if (instance.dto.incomplete?.kind === "modpack") return { reason: "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入", kind: "modpack", renameTo: null };
+  if (instance.dto.incomplete?.kind === "modpack") return { reason: "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入", kind: "modpack", renameTo: null };
   if (instance.dto.status !== "broken") return null;
   const broken = instance.dto.broken_reason;
   if (broken === null) throw new Error(`mock 实例 ${instance.dto.id} 标为损坏却没有原因`);
   if (broken.startsWith(UNREADABLE_JSON_PREFIX)) return { reason: broken, kind: "unreadable", renameTo: null };
   const marked = instance.dto.incomplete?.kind === "install" ? instance.dto.incomplete.spec : null;
   if (marked !== null) return null;
-  const reason = `${broken}，也没有记下当初装的是什么`;
+  const reason = `${broken}，且未记录原先安装的内容`;
   const renameTo = broken === "缺少版本 JSON" ? renamableMisnamed(instance) : null;
   if (renameTo === null) return { reason, kind: "no_record", renameTo: null };
-  return { reason: `${reason}；目录里有一份叫 ${renameTo}.json 的版本文件，把实例改名成 ${renameTo} 就能认出来`, kind: "no_record", renameTo };
+  return { reason: `${reason}。目录中有名为 ${renameTo}.json 的版本文件，将实例重命名为 ${renameTo} 后即可识别`, kind: "no_record", renameTo };
 }
 
 /** 与后端 renamable_to 一致：名字对不上的那份版本 JSON 的名字过得了这个实例改名时的校验（含与别的实例不分大小写重名）才提。 */
@@ -1505,7 +1505,7 @@ function worldArg(args: MockArgs): string {
 
 function requireWorld(instance: MockInstance, world: string): WorldDto {
   const found = instance.content.worlds.find((w) => w.dir_name === world);
-  if (found === undefined) throw new IpcError("world_not_found", `实例 ${instance.dto.id} 里没有存档 ${world}`, { version_id: instance.dto.id, world });
+  if (found === undefined) throw new IpcError("world_not_found", `未找到实例 ${instance.dto.id} 中的存档 ${world}`, { version_id: instance.dto.id, world });
   return found;
 }
 
@@ -1546,7 +1546,7 @@ function mergeScope(from: string, to: string): void {
 }
 
 function backupNotFound(id: string, world: string, file: string): IpcError {
-  return new IpcError("world_backup_not_found", `「${world}」的备份 ${file} 已经不在了`, { id, world, file });
+  return new IpcError("world_backup_not_found", `未找到实例 ${id} 中存档 ${world} 的备份 ${file}`, { id, world, file });
 }
 
 /** 毫秒撞名时加 1 毫秒，与后端一致。 */
@@ -1686,13 +1686,13 @@ function savesBusy(id: string, message: string): IpcError {
 /** 与后端同序：恢复要替换存档，本实例或共用这份存档的另一个不隔离实例正在导出带存档的整合包时报 instance_busy。 */
 function ensureSavesNotRead(id: string): void {
   const reader = savesHolder(id, savesReaders);
-  if (reader !== undefined) throw savesBusy(reader, `实例 ${reader} 正在导出带存档的整合包，请稍后再试`);
+  if (reader !== undefined) throw savesBusy(reader, `实例 ${reader} 正在导出带存档的整合包，请稍后重试`);
 }
 
 /** 备份、恢复、导出存档与带存档的导出整合包：本实例或共用这份存档的实例正在装数据包时报 instance_busy。 */
 function ensureSavesNotWritten(id: string): void {
   const writer = savesHolder(id, savesWriters);
-  if (writer !== undefined) throw savesBusy(writer, `实例 ${writer} 正在往存档里装数据包，请稍后再试`);
+  if (writer !== undefined) throw savesBusy(writer, `实例 ${writer} 正在向存档安装数据包，请稍后重试`);
 }
 
 /** 与后端 ensure_saves_settled_for_reading 一致：导出整合包要把存档整份读走，存档会变的时候报 instance_busy。 */
@@ -1813,7 +1813,7 @@ async function restoreWorldBackup(args: MockArgs): Promise<RestoreResultDto> {
     await fakePack(taskId, entry.size_bytes);
     const existing = instance.content.worlds.find((w) => w.dir_name === world);
     phase(taskId, RESTORE_PLAN, "restore_commit");
-    if (existing !== undefined) stage(taskId, "正在把现在的存档移入回收站");
+    if (existing !== undefined) stage(taskId, "正在将当前存档移至回收站");
     const restored: WorldDto = {
       dir_name: world,
       level_status: "ok",
@@ -1877,7 +1877,7 @@ function insideMockBackups(path: string): boolean {
 function revealInFolder(args: MockArgs): void {
   const path = str(args, "path");
   if (!/^([A-Za-z]:[\\/]|\\\\)/.test(path)) throw invalid("path", "relative", `要定位的路径必须是绝对路径：${path}`);
-  if (!exportedFiles.has(path) && !insideMockBackups(path)) throw invalid("path", "not_launcher_output", `只能定位自己产出的文件：${path}`);
+  if (!exportedFiles.has(path) && !insideMockBackups(path)) throw invalid("path", "not_launcher_output", `只能定位启动器生成的文件：${path}`);
   mockRevealedPaths.push(path);
 }
 
@@ -2047,12 +2047,12 @@ async function moveInstance(args: MockArgs): Promise<MoveOutcomeDto> {
     // 发起之后切换过游戏目录：当前目录里同名的是另一个实例，别的检查都无从谈起
     if (!samePath(source, mockGameDir())) {
       const blocker: MoveBlockerDto = { kind: "source_changed" };
-      throw new IpcError(INSTANCE_MOVE_BLOCKED_ERROR_CODE, `实例 ${id} 不能移到 ${rawTarget}：当前游戏目录已经换了，不是发起移动时的那个`, { id, blocker });
+      throw new IpcError(INSTANCE_MOVE_BLOCKED_ERROR_CODE, `实例 ${id} 无法移动：当前游戏目录已更改，与发起移动时不同`, { id, blocker });
     }
     const preview = previewMove(id, rawTarget);
     const blocker = preview.blockers[0];
     if (blocker !== undefined) {
-      throw new IpcError(INSTANCE_MOVE_BLOCKED_ERROR_CODE, `实例 ${id} 不能移到 ${preview.target}：${blocker.kind}`, { id, blocker });
+      throw new IpcError(INSTANCE_MOVE_BLOCKED_ERROR_CODE, `实例 ${id} 无法移动：${blocker.kind}`, { id, blocker });
     }
     const plan = preview.same_volume ? MOVE_SAME_VOLUME_PLAN : MOVE_CROSS_VOLUME_PLAN;
     phase(taskId, plan, "move_dependencies");
@@ -2164,7 +2164,7 @@ export const handlers: MockHandlers = {
     return withMockInstance(id, "modifying", () => {
       // mock 没有真实的工作目录：没进过游戏的实例按「还没写出 options.txt 与服务器列表」处理
       if (mockPlaySummary(id) === null) {
-        throw new IpcError(TEMPLATE_SOURCE_EMPTY_ERROR_CODE, `实例 ${id} 的游戏目录里还没有 options.txt 或服务器列表，进一次游戏后再保存`, { id, files: TEMPLATE_FILES });
+        throw new IpcError(TEMPLATE_SOURCE_EMPTY_ERROR_CODE, `实例 ${id} 的游戏目录中尚无 options.txt 或服务器列表。请启动一次游戏后再保存`, { id, files: TEMPLATE_FILES });
       }
       template = {
         files: [
@@ -2216,7 +2216,7 @@ export const handlers: MockHandlers = {
       forgetMockPinnedInstance(id);
       followMockSelection(id, null);
       const lag = takeMockPlayRecordsFailure();
-      if (lag !== null) throw new IpcError("play_records_failed", `实例已删除，但游玩记录没能跟着改：${lag}`, { id, causes: [lag] });
+      if (lag !== null) throw new IpcError("play_records_failed", `实例已删除，但游玩记录未能同步更新：${lag}`, { id, causes: [lag] });
       return { existed };
     } finally {
       release();
@@ -2254,10 +2254,10 @@ export const handlers: MockHandlers = {
       followMockSelection(id, newName);
       const lag = takeMockPlayRecordsFailure();
       if (lag !== null) {
-        throw new IpcError("play_records_failed", `实例已改名为「${newName}」，但游玩记录没能跟着改：${lag}`, { id, renamed_to: newName, causes: [lag] });
+        throw new IpcError("play_records_failed", `实例已重命名为「${newName}」，但游玩记录未能同步更新：${lag}`, { id, renamed_to: newName, causes: [lag] });
       }
       if (stuck !== null) {
-        throw new IpcError("world_backups_not_moved", `实例已改名为「${newName}」，但存档备份没能跟着挪：${stuck}`, {
+        throw new IpcError("world_backups_not_moved", `实例已重命名为「${newName}」，但存档备份未能随之移动：${stuck}`, {
           id,
           renamed_to: newName,
           path: `${MOCK_BACKUPS_ROOT}/instances/${id}`,
@@ -2336,7 +2336,7 @@ export const handlers: MockHandlers = {
     const target = str(args, "target");
     const id = optStr(args, "id");
     const world = optStr(args, "world");
-    if (!(FOLDER_TARGETS as readonly string[]).includes(target)) throw invalid("target", "unknown", `不认识的文件夹类型 ${target}`);
+    if (!(FOLDER_TARGETS as readonly string[]).includes(target)) throw invalid("target", "unknown", `无法识别的文件夹类型 ${target}`);
     if (target === "game_dir" || target === "data_dir" || target === "launcher_logs") return;
     if (id === null) throw invalid("id", "missing", `打开 ${target} 需要实例 id`);
     if (target === "world") {

@@ -126,7 +126,7 @@ it("停在主页时重扫因数据格式被拒：最近游玩整段退场，退�
   await waitForFrames(() => expect(document.querySelector(RECENT)).toBeNull());
   expect(document.body.textContent).not.toContain(PAGE_ERROR_COPY.title);
   expect(callsOf(ipc, "log_diagnostic")).toEqual([]);
-  // 问候与大卡还在：大卡原位报实例列表读不出来
+  // 问候与大卡还在：大卡原位报无法读取实例列表
   expect(document.querySelector("h1")?.textContent).toBe("下午好，Steve");
   expect(document.body.textContent).toContain(BOOT_SLICE_ERROR.instances);
 });

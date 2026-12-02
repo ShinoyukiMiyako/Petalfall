@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 已安装页的各种情形：标题、说明、按钮和位置行。断言落在会造成损失的地方：newer 与数据拦截能装就是往回装或弄坏数据，
-// 「换到」按错了模式就会写错交接记录，提权时能打开就多出一个数据根，打开和安装同时进行时启动器会被覆盖安装直接结束。
+// 「切换到」按错了模式就会写错交接记录，提权时能打开就多出一个数据根，打开和安装同时进行时启动器会被覆盖安装直接结束。
 // 探测结果一律经假后端的 judgedProbe 按判定表补齐，与真后端同一情形下给的一致。
 
 import { act } from "react";
@@ -149,24 +149,24 @@ describe("标题和说明", () => {
     const [installed, payload] = [`${randomVersion()}-beta.1`, `${randomVersion()}-beta.2`];
     show(probeOf("upgrade", [installed, "beta"], [payload, "beta"]));
     expect(text("h1")).toBe(`发现${APP_NAME} ${installed}`);
-    expect(text("header p")).toBe(`可以升级到 ${payload}，设置、账户和游戏文件都不动。`);
+    expect(text("header p")).toBe(`可升级到 ${payload}。设置、账户与游戏文件保持不变。`);
   });
 
   it("same 的标题带版本", () => {
     const version = randomVersion();
     show(probeOf("same", [version, "stable"], [version, "stable"]));
-    expect(text("h1")).toBe(`${APP_NAME} ${version} 已经装好了`);
+    expect(text("h1")).toBe(`${APP_NAME} ${version} 已安装`);
   });
 
   it("newer 的说明里两个版本不能写反", () => {
     show(probeOf("newer", ["0.3.0", "stable"], ["0.2.0", "stable"]));
-    expect(text("h1")).toBe(`这台电脑上的${APP_NAME}更新`);
-    expect(text("header p")).toBe("已安装 0.3.0，这个安装包是 0.2.0，版本更早，不能往回装。");
+    expect(text("h1")).toBe(`此电脑上已安装更高版本的${APP_NAME}`);
+    expect(text("header p")).toBe("已安装 0.3.0，此安装包为版本更早的 0.2.0，无法安装。");
   });
 
   it("broken 不写版本：记录里的版本已经不可信", () => {
     show(basic("broken"));
-    expect(text("h1")).toBe("上次的安装不完整");
+    expect(text("h1")).toBe("上次安装不完整");
     expect(document.querySelector("header")?.textContent).not.toContain("0.1.0");
   });
 
@@ -180,15 +180,15 @@ describe("标题和说明", () => {
 describe("跨通道的升级与换到某通道", () => {
   const { installed } = COPY.zh;
 
-  it("测试版双击预览版：说换到预览版，主按钮「换到预览版」按升级发起", () => {
+  it("测试版双击预览版：说切换到预览版，主按钮「切换到预览版」按升级发起", () => {
     const { onUpdate, onSwitch } = show(crossFaster());
-    expect(text("h1")).toBe("换到预览版");
-    expect(text("header p")).toBe(`这台电脑上是测试版 1.0.0-beta.3，可以换到预览版 1.0.0-dev.60。换过去以后${APP_NAME}按预览版检查更新，设置、账户和游戏文件都不动。`);
+    expect(text("h1")).toBe("切换到预览版");
+    expect(text("header p")).toBe(`此电脑已安装测试版 1.0.0-beta.3，可切换到预览版 1.0.0-dev.60。切换后，${APP_NAME}将按预览版检查更新。设置、账户与游戏文件保持不变。`);
     expect(footerButtons()).toEqual([
       [installed.open, "secondary"],
-      ["换到预览版", "primary"],
+      ["切换到预览版", "primary"],
     ]);
-    click(button("换到预览版"));
+    click(button("切换到预览版"));
     expect(onUpdate).toHaveBeenCalledTimes(1);
     expect(onSwitch).not.toHaveBeenCalled();
   });
@@ -196,7 +196,7 @@ describe("跨通道的升级与换到某通道", () => {
   it("测试版双击同号正式版：普通升级，说明写明之后照设置里选的更新通道检查更新", () => {
     const { onUpdate } = show(crossSlower());
     expect(text("h1")).toBe(`发现${APP_NAME} 1.0.0-beta.4`);
-    expect(text("header p")).toBe(`可以升级到正式版 1.0.0，设置、账户和游戏文件都不动。之后按${APP_NAME}设置里选的更新通道检查更新，没选过就按正式版。`);
+    expect(text("header p")).toBe(`可升级到正式版 1.0.0。设置、账户与游戏文件保持不变。升级后，${APP_NAME}将按设置中选择的更新通道检查更新。如未选择，则按正式版检查。`);
     expect(footerButtons()).toEqual([
       [installed.open, "secondary"],
       [installed.update, "primary"],
@@ -205,22 +205,22 @@ describe("跨通道的升级与换到某通道", () => {
     expect(onUpdate).toHaveBeenCalledTimes(1);
   });
 
-  it("预览版双击更早的测试版：说换到测试版、点明版本更早，主按钮按换通道发起", () => {
+  it("预览版双击更早的测试版：说切换到测试版、点明版本更早，主按钮按换通道发起", () => {
     const { onUpdate, onSwitch } = show(toSlower());
-    expect(text("h1")).toBe("换到测试版");
+    expect(text("h1")).toBe("切换到测试版");
     expect(text("header p")).toBe(
-      `这台电脑上是预览版 1.1.0-dev.61，这个安装包是版本更早的测试版 1.0.0-beta.5。换过去以后${APP_NAME}按测试版检查更新。账户和游戏文件都留着；预览版里新加的设置项，在测试版里改过设置后可能回到默认值。`,
+      `此电脑已安装预览版 1.1.0-dev.61，此安装包为版本更早的测试版 1.0.0-beta.5。切换后，${APP_NAME}将按测试版检查更新。账户与游戏文件保持不变。预览版中新增的设置项，在测试版中更改设置后可能重置为默认值。`,
     );
     expect(footerButtons()).toEqual([
       [installed.open, "secondary"],
-      ["换到测试版", "primary"],
+      ["切换到测试版", "primary"],
     ]);
-    click(button("换到测试版"));
+    click(button("切换到测试版"));
     expect(onSwitch).toHaveBeenCalledTimes(1);
     expect(onUpdate).not.toHaveBeenCalled();
   });
 
-  it("英文表的两种「换到」页", () => {
+  it("英文表的两种「切换到」页", () => {
     show(crossFaster(), {}, "en");
     expect(text("h1")).toBe("Switch to Preview");
     expect(text("header p")).toBe(
@@ -239,7 +239,7 @@ describe("跨通道的升级与换到某通道", () => {
     ]);
   });
 
-  it("更新模式里跟到另一个通道的升级不说换到：那是启动器按偏好送来的", () => {
+  it("更新模式里跟到另一个通道的升级不说切换到：那是启动器按偏好送来的", () => {
     // 更新模式下这页只在启动器一直不退出、用户从「请先关闭」页返回时才看得到
     show(crossFaster(UPDATE));
     expect(text("h1")).toBe(`发现${APP_NAME} 1.0.0-beta.3`);
@@ -251,22 +251,22 @@ describe("跨通道的升级与换到某通道", () => {
 });
 
 describe("newer 的四种原因", () => {
-  const title = `这台电脑上的${APP_NAME}更新`;
-  const reopen = `${APP_NAME}刚才为更新关掉了，可以从这里重新打开。`;
+  const title = `此电脑上已安装更高版本的${APP_NAME}`;
+  const reopen = `${APP_NAME}已为此次更新关闭，可在此处重新打开。`;
 
   it.each<[string, Probe, string]>([
-    ["同通道的旧包", newerSame(), "已安装 1.0.0-dev.60，这个安装包是 1.0.0-dev.55，版本更早，不能往回装。"],
+    ["同通道的旧包", newerSame(), "已安装 1.0.0-dev.60，此安装包为版本更早的 1.0.0-dev.55，无法安装。"],
     [
       "更快通道的旧包",
       newerFaster(),
-      `已安装正式版 1.0.0，这个安装包是测试版 1.0.0-beta.4，版本更早，不能这样换过去。要换到测试版，在${APP_NAME}的「设置 · 关于」里把更新通道选成测试版，测试版出了比 1.0.0 新的版本就会装上。`,
+      `已安装正式版 1.0.0，此安装包为版本更早的测试版 1.0.0-beta.4，无法以此方式切换。如需切换到测试版，请在${APP_NAME}的「设置 · 关于」中将更新通道设为测试版。测试版发布比 1.0.0 更新的版本后将自动安装。`,
     ],
     [
       "不带开关的更新模式遇到更慢通道上更早的包",
       newerSlower(),
-      `已安装预览版 1.1.0-dev.61，这个安装包是版本更早的测试版 1.0.0-beta.5。自动更新不会这样换过去，所以没有安装。要换到测试版，直接运行测试版的安装包。${reopen}`,
+      `已安装预览版 1.1.0-dev.61，此安装包为版本更早的测试版 1.0.0-beta.5。自动更新不会以此方式切换通道，因此未安装。如需切换到测试版，请直接运行测试版的安装包。${reopen}`,
     ],
-    ["认不出通道", newerUnknown(), "已安装 0.3.0-rc.1，这个安装包是 0.2.0，不能往回装。"],
+    ["认不出通道", newerUnknown(), "已安装 0.3.0-rc.1，此安装包为 0.2.0，无法安装更早的版本。"],
   ])("%s：说明按原因挑，只有打开", (_, probe, lead) => {
     show(probe);
     expect(text("h1")).toBe(title);
@@ -274,9 +274,9 @@ describe("newer 的四种原因", () => {
     expect(footerButtons()).toEqual([[COPY.zh.installed.open, "primary"]]);
   });
 
-  it("更新模式下同通道的旧包也补上可以从这里重新打开", () => {
+  it("更新模式下同通道的旧包也补上可在此处重新打开", () => {
     show(newerSame(UPDATE));
-    expect(text("header p")).toBe(`已安装 1.0.0-dev.60，这个安装包是 1.0.0-dev.55，版本更早，不能往回装。${reopen}`);
+    expect(text("header p")).toBe(`已安装 1.0.0-dev.60，此安装包为版本更早的 1.0.0-dev.55，无法安装。${reopen}`);
   });
 
   it("英文表的四种说明", () => {
@@ -303,27 +303,27 @@ describe("newer 的四种原因", () => {
 
 describe("数据拦截与读不懂", () => {
   const { installed } = COPY.zh;
-  const reopen = `${APP_NAME}刚才为更新关掉了，可以从这里重新打开。`;
-  const named = `这台电脑上的数据已经被预览版 1.1.0-dev.61 用过，这个安装包（0.2.0）读不了，所以没有安装，${APP_NAME}的程序和数据都没有改动。要接着用这些数据，装预览版 1.1.0-dev.61 或更新的版本。`;
-  const unreadable = `${MARK_PATH}：缺 data_format。判断不了这里的数据能不能用这个安装包，所以没有安装，${APP_NAME}的程序和数据都没有改动。反馈问题时带上这个路径和原因。`;
+  const reopen = `${APP_NAME}已为此次更新关闭，可在此处重新打开。`;
+  const named = `此电脑上的数据已由预览版 1.1.0-dev.61 使用，此安装包（0.2.0）无法读取，因此未安装。${APP_NAME}的程序与数据均未改动。如需继续使用这些数据，请安装预览版 1.1.0-dev.61 或更高版本。`;
+  const unreadable = `${MARK_PATH}：缺 data_format。无法判断此处的数据是否适用于此安装包，因此未安装。${APP_NAME}的程序与数据均未改动。反馈问题时，请附上此路径与原因。`;
 
   it("写得出用过数据的那一版：写出它与它的通道，只有打开", () => {
     show(dataBlocked(tooNew("1.1.0-dev.61", "dev")));
-    expect(text("h1")).toBe("这个安装包读不了现在的数据");
+    expect(text("h1")).toBe("此安装包无法读取当前数据");
     expect(text("header p")).toBe(named);
     expect(footerButtons()).toEqual([[installed.open, "primary"]]);
   });
 
   it("写不出那一版：用笼统的说法", () => {
     show(dataBlocked(tooNew(null, null)));
-    expect(text("h1")).toBe("这个安装包读不了现在的数据");
-    expect(text("header p")).toBe(`这台电脑上的数据已经被更新的${APP_NAME}用过，这个安装包（0.2.0）读不了，所以没有安装，${APP_NAME}的程序和数据都没有改动。要接着用这些数据，装更新的版本。`);
+    expect(text("h1")).toBe("此安装包无法读取当前数据");
+    expect(text("header p")).toBe(`此电脑上的数据已由更高版本的${APP_NAME}使用，此安装包（0.2.0）无法读取，因此未安装。${APP_NAME}的程序与数据均未改动。如需继续使用这些数据，请安装更高版本。`);
     expect(footerButtons()).toEqual([[installed.open, "primary"]]);
   });
 
   it("记录读不懂：写出记号路径与原因，这段说明退出拖动区、能选中，只有打开", () => {
     show(dataBlocked(UNREADABLE));
-    expect(text("h1")).toBe("读不懂这台电脑上的数据格式记录");
+    expect(text("h1")).toBe("无法解析此电脑上的数据格式记录");
     expect(text("header p")).toBe(unreadable);
     const lead = document.querySelector("header p span");
     expect(lead?.textContent).toBe(unreadable);
@@ -344,26 +344,26 @@ describe("数据拦截与读不懂", () => {
     ["本来能重新安装", basic("same", { dataBlock: tooNew("1.1.0-dev.61", "dev") })],
   ])("%s：被拦下时没有任何安装按钮", (_, probe) => {
     show(probe);
-    expect(text("h1")).toBe("这个安装包读不了现在的数据");
+    expect(text("h1")).toBe("此安装包无法读取当前数据");
     expect(footerButtons()).toEqual([[installed.open, "primary"]]);
   });
 
   it("程序文件不全时被拦下：打不开，一个按钮都没有", () => {
     show(dataBlocked(UNREADABLE, "broken"));
-    expect(text("h1")).toBe("读不懂这台电脑上的数据格式记录");
+    expect(text("h1")).toBe("无法解析此电脑上的数据格式记录");
     expect(document.querySelector("footer")).toBeNull();
   });
 
   it.each<[string, DataBlock, string]>([
     ["太新", tooNew("1.1.0-dev.61", "dev"), named],
     ["读不懂", UNREADABLE, unreadable],
-  ])("更新模式下停在%s那一页：说明末尾补上可以从这里重新打开", (_, block, lead) => {
+  ])("更新模式下停在%s那一页：说明末尾补上可在此处重新打开", (_, block, lead) => {
     show(dataBlocked(block, "upgrade", UPDATE));
     expect(text("header p")).toBe(`${lead}${reopen}`);
     expect(footerButtons()).toEqual([[installed.open, "primary"]]);
   });
 
-  it("更新模式下程序文件不全时不说可以从这里重新打开：这里打不开", () => {
+  it("更新模式下程序文件不全时不说可在此处重新打开：这里打不开", () => {
     show(dataBlocked(tooNew("1.1.0-dev.61", "dev"), "broken", UPDATE));
     expect(text("header p")).toBe(named);
   });
@@ -473,9 +473,9 @@ describe("打开和安装互斥", () => {
     expect(onUpdate).not.toHaveBeenCalled();
   });
 
-  it("「换到」页发起后同样转加载，再点无效", () => {
+  it("「切换到」页发起后同样转加载，再点无效", () => {
     const { onSwitch } = show(toSlower(), { busy: true });
-    const switchTo = button("换到测试版");
+    const switchTo = button("切换到测试版");
     expect(switchTo.getAttribute("aria-busy")).toBe("true");
     click(switchTo);
     expect(onSwitch).not.toHaveBeenCalled();
@@ -505,9 +505,9 @@ describe("打开和安装互斥", () => {
     expect(onUpdate).not.toHaveBeenCalled();
   });
 
-  it("打开途中点「换到」无效", () => {
+  it("打开途中点「切换到」无效", () => {
     const { onSwitch } = show(toSlower(), { opening: true });
-    const switchTo = button("换到测试版");
+    const switchTo = button("切换到测试版");
     expect(switchTo.getAttribute("aria-disabled")).toBe("true");
     click(switchTo);
     expect(onSwitch).not.toHaveBeenCalled();
@@ -557,8 +557,8 @@ describe("提权运行", () => {
   });
 
   it.each<[string, Probe, string]>([
-    ["换到更快通道", crossFaster(ELEVATED), "换到预览版"],
-    ["换到更慢通道", toSlower(ELEVATED), "换到测试版"],
+    ["换到更快通道", crossFaster(ELEVATED), "切换到预览版"],
+    ["换到更慢通道", toSlower(ELEVATED), "切换到测试版"],
     ["跨通道的普通升级", crossSlower(ELEVATED), installed.update],
   ])("%s 只留主按钮，不给打开", (_, probe, primary) => {
     show(probe);
@@ -579,9 +579,9 @@ describe("提权运行", () => {
   it.each<[string, Probe]>([
     ["newer", newerSlower(ELEVATED)],
     ["数据拦截", dataBlocked(UNREADABLE, "upgrade", { ...UPDATE, ...ELEVATED })],
-  ])("更新模式下提权停在 %s 页：不说可以从这里重新打开，这里给不了", (_, probe) => {
+  ])("更新模式下提权停在 %s 页：不说可在此处重新打开，这里给不了", (_, probe) => {
     show(probe);
-    expect(text("header p")).not.toContain("可以从这里重新打开");
+    expect(text("header p")).not.toContain("可在此处重新打开");
     expect(document.querySelector("footer")).toBeNull();
   });
 

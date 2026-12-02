@@ -346,7 +346,7 @@ describe("后端信息折成阶段：通道与被拒", () => {
   });
 
   it("被拒装的下载失败：后端不再报那一版时仍保留；同一版仍在时同样保留；出现别的新版本时让位", () => {
-    const refused: UpdaterPhase = { kind: "download_failed", update: UPDATE, reason: "0.2.1 读不了这台电脑上的数据", signature: false, network: null, sourcesTried: 1, refusal: "data_too_new" };
+    const refused: UpdaterPhase = { kind: "download_failed", update: UPDATE, reason: "0.2.1 无法读取本机数据", signature: false, network: null, sourcesTried: 1, refusal: "data_too_new" };
     const entry: RefusedUpdateDto = { version: "0.2.1", channel: "stable", reason: "data_too_new", intent: "update" };
     const gone = run(at(refused), { type: "info", info: info({ refused: [entry] }) });
     expect(gone.phase).toEqual(refused);
@@ -366,7 +366,7 @@ describe("改更新通道", () => {
   const resets: UpdaterPhase[] = [
     { kind: "idle" },
     { kind: "up_to_date", checkedAt: 5 },
-    { kind: "check_failed", message: "测试版的更新源还没跟上", network: null, staleChannel: "beta" },
+    { kind: "check_failed", message: "测试版的更新源尚未同步", network: null, staleChannel: "beta" },
     { kind: "available", update: UPDATE },
     { kind: "download_failed", update: UPDATE, reason: "连接被重置", signature: false, network: "connect", sourcesTried: 2, refusal: null },
     { kind: "download_failed", update: UPDATE, reason: "读不了", signature: false, network: null, sourcesTried: 1, refusal: "data_too_new" },
@@ -431,10 +431,10 @@ describe("检查作废与更新源没跟上", () => {
 
 describe("下载被拒", () => {
   const start = run(at({ kind: "available", update: UPDATE }), { type: "download_start", taskId: "t1" });
-  const refused = run(start, { type: "download_failed", taskId: "t1", reason: "0.2.1 读不了这台电脑上的数据", signature: false, network: null, sourcesTried: 1, refusal: "data_too_new" });
+  const refused = run(start, { type: "download_failed", taskId: "t1", reason: "0.2.1 无法读取本机数据", signature: false, network: null, sourcesTried: 1, refusal: "data_too_new" });
 
   it("落进带 refusal 的下载失败，被拒的版本与通道就是阶段里的那一版", () => {
-    expect(refused.phase).toEqual({ kind: "download_failed", update: UPDATE, reason: "0.2.1 读不了这台电脑上的数据", signature: false, network: null, sourcesTried: 1, refusal: "data_too_new" });
+    expect(refused.phase).toEqual({ kind: "download_failed", update: UPDATE, reason: "0.2.1 无法读取本机数据", signature: false, network: null, sourcesTried: 1, refusal: "data_too_new" });
   });
 
   it("不能从被拒的下载失败重新开始下载，但能检查更新", () => {

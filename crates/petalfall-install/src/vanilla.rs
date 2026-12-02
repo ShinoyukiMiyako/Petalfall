@@ -101,7 +101,7 @@ impl<'a> VanillaInstaller<'a> {
     /// 版本列表里多一行修不了的「缺少版本 JSON」），目录原本就在则只收走临时文件。
     pub async fn install_entry(&self, entry: &ManifestVersion) -> Result<VanillaSummary> {
         // 清单可能来自镜像，id 原样拼进 versions/<id>/<id>.json。
-        checked_segment(&entry.id, || "版本清单里的版本 id".to_owned())?;
+        checked_segment(&entry.id, || "版本清单中的版本 id".to_owned())?;
         let dir = self.cx.layout.version_dir(&entry.id);
         let created = self.claim_version_dir(&dir).await?;
         let dest = self.cx.layout.version_json(&entry.id);

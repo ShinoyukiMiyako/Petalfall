@@ -208,7 +208,7 @@ describe("Callout", () => {
     const text = (node: HTMLElement) => node.querySelector("svg + div") as HTMLElement;
     const clamped = mount(<Callout tone="warn">前置说明</Callout>).firstElementChild as HTMLElement;
     expect(text(clamped).dataset.full).toBeUndefined();
-    const lines = ["可选前置 Roughly Enough Items (REI) 未自动安装，需要时手动添加", "工具类关联 Mod Menu 未自动安装"];
+    const lines = ["可选前置 Roughly Enough Items (REI) 未自动安装，需要时请手动添加", "工具类关联 Mod Menu 未自动安装"];
     const whole = mount(
       <Callout tone="warn" fullText>
         {lines.map((line) => (

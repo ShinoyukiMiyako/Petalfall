@@ -67,7 +67,7 @@ const SIZE_KEY: &str = "x-size";
 const DEFAULT_SOURCE_NAME: &str = "default";
 
 /// 卡死时的原文与第一批单源下载一致，前端照旧按网络超时提示。
-const STALLED_MESSAGE: &str = "下载长时间没有进展，已中止";
+const STALLED_MESSAGE: &str = "下载长时间无进展，已中止";
 
 /// 一个下载源。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,7 +151,7 @@ fn default_source(chosen_url: &Url) -> Result<PackageSource, CommandError> {
             source: DEFAULT_SOURCE_NAME.to_owned(),
             failure: FailureKind::Other,
             verdict: Verdict::Stop,
-            message: format!("清单给的下载地址 {chosen_url} 没有通过校验：{reason}"),
+            message: format!("清单中的下载地址 {chosen_url} 未通过校验：{reason}"),
             causes: Vec::new(),
         }]));
     }
@@ -227,15 +227,15 @@ fn check_source_url(url: &Url) -> Result<(), &'static str> {
         return Err("地址不是 https");
     }
     if !allowed_host(url) {
-        return Err("主机不在白名单里");
+        return Err("主机不在白名单中");
     }
     // 端口会把请求引到同一主机上的另一个服务，用户信息会被当作凭据发出去；CI 生成清单时同样拒收这两样。
     // 写明默认端口 443 的地址解析后等于没写，照收。
     if url.port().is_some() {
-        return Err("地址带了端口");
+        return Err("地址包含端口");
     }
     if !url.username().is_empty() || url.password().is_some() {
-        return Err("地址带了用户信息");
+        return Err("地址包含用户信息");
     }
     if is_github(url) && !in_repo_releases(url) {
         return Err("GitHub 上的地址不是本仓库 Releases 的附件");
@@ -369,9 +369,9 @@ pub(crate) fn judge(source: &PackageSource, err: AttemptError) -> SourceFailure 
             Verdict::NextSource,
             // 上限压在硬上限上时，清单可能根本没声明大小，不能说成清单声明的。
             if limit >= MAX_PACKAGE_SIZE {
-                format!("下载的数据超过了更新包大小的硬上限 {limit} 字节，已中止")
+                format!("下载的数据超过更新包大小的硬上限 {limit} 字节，已中止")
             } else {
-                format!("下载的数据超过了清单声明的 {limit} 字节，已中止")
+                format!("下载的数据超过清单声明的 {limit} 字节，已中止")
             },
             Vec::new(),
         ),
@@ -1132,18 +1132,18 @@ mod tests {
             (format!("http://{github}/{path}"), "地址不是 https"),
             (
                 format!("https://downloads.example.com/{path}"),
-                "主机不在白名单里",
+                "主机不在白名单中",
             ),
-            (format!("https://{github}:8443/{path}"), "地址带了端口"),
+            (format!("https://{github}:8443/{path}"), "地址包含端口"),
             (
                 format!("https://mirror@{github}/{path}"),
-                "地址带了用户信息",
+                "地址包含用户信息",
             ),
         ] {
             for raw in fallback_manifests(&chosen) {
                 let err = package_plan(&raw, &url(&chosen), SIGNATURE)
                     .expect_err(&format!("{chosen} 没被拒：{raw}"));
-                let message = format!("清单给的下载地址 {chosen} 没有通过校验：{reason}");
+                let message = format!("清单中的下载地址 {chosen} 未通过校验：{reason}");
                 assert_eq!(err.code, code::UPDATE_DOWNLOAD_FAILED, "{chosen}");
                 assert_eq!(err.message, message, "{raw}");
                 assert_eq!(
@@ -1321,7 +1321,7 @@ mod tests {
             (
                 FailureKind::Timeout,
                 Verdict::NextSource,
-                "下载长时间没有进展，已中止".to_owned()
+                "下载长时间无进展，已中止".to_owned()
             )
         );
     }
@@ -1330,14 +1330,14 @@ mod tests {
     #[test]
     fn an_oversized_download_moves_on_to_the_next_source() {
         for (limit, expected) in [
-            (SIZE, "下载的数据超过了清单声明的 22846361 字节，已中止"),
+            (SIZE, "下载的数据超过清单声明的 22846361 字节，已中止"),
             (
                 MAX_PACKAGE_SIZE - 1,
-                "下载的数据超过了清单声明的 268435455 字节，已中止",
+                "下载的数据超过清单声明的 268435455 字节，已中止",
             ),
             (
                 MAX_PACKAGE_SIZE,
-                "下载的数据超过了更新包大小的硬上限 268435456 字节，已中止",
+                "下载的数据超过更新包大小的硬上限 268435456 字节，已中止",
             ),
         ] {
             let (failure, verdict, message) = judged(AttemptError::TooLarge { limit });
@@ -1829,7 +1829,7 @@ mod tests {
         let failure = judge(&cn_source(), AttemptError::Stalled);
         let err = sources_failed(vec![failure.clone()]);
         assert_eq!(err.code, code::UPDATE_DOWNLOAD_FAILED);
-        assert_eq!(err.message, "下载长时间没有进展，已中止");
+        assert_eq!(err.message, "下载长时间无进展，已中止");
         assert_eq!(
             err.detail,
             Some(json!({ "network": "timeout", "sources": sources_json(&[failure]) }))
@@ -1880,7 +1880,7 @@ mod tests {
         assert_eq!(err.code, code::UPDATE_DOWNLOAD_FAILED);
         assert_eq!(
             err.message,
-            format!("cn：{raw}\nhk：下载长时间没有进展，已中止")
+            format!("cn：{raw}\nhk：下载长时间无进展，已中止")
         );
         assert_eq!(
             err.detail,
@@ -1888,7 +1888,7 @@ mod tests {
                 "network": "connect",
                 "sources": [
                     { "source": "cn", "failure": "connect", "message": raw, "causes": causes },
-                    { "source": "hk", "failure": "timeout", "message": "下载长时间没有进展，已中止" },
+                    { "source": "hk", "failure": "timeout", "message": "下载长时间无进展，已中止" },
                 ],
             }))
         );

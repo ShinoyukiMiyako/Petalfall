@@ -266,7 +266,7 @@ impl SetupContext {
         let gate = match plan.mode {
             InstallMode::Fresh => match plan.dir.as_deref() {
                 Some(dir) => datamark::inspect_target(Path::new(dir), DATA_FORMAT),
-                None => return refuse("首装的计划里没有目录".to_owned()),
+                None => return refuse("首装计划中未指定目录".to_owned()),
             },
             InstallMode::Upgrade | InstallMode::Repair | InstallMode::Switch => {
                 match registered.as_deref() {
@@ -275,7 +275,7 @@ impl SetupContext {
                         &self.local_app_data,
                         DATA_FORMAT,
                     ),
-                    None => return refuse(format!("{:?} 安装没有登记目录", plan.mode)),
+                    None => return refuse(format!("{:?} 安装缺少登记目录", plan.mode)),
                 }
             }
         };
@@ -285,7 +285,7 @@ impl SetupContext {
         ));
         self.note_gate("安装前复核", &gate);
         match gate.block {
-            Some(block) => refuse(format!("数据格式关没过：{block:?}")),
+            Some(block) => refuse(format!("数据格式关未通过：{block:?}")),
             None => Ok(()),
         }
     }
@@ -2714,7 +2714,7 @@ mod tests {
 
                     assert_eq!(
                         refused,
-                        format!("数据格式关没过：{:?}", stamp.block_at(&dir)),
+                        format!("数据格式关未通过：{:?}", stamp.block_at(&dir)),
                         "{test}"
                     );
                     machine.assert_untouched(&test);
@@ -2741,7 +2741,7 @@ mod tests {
 
                 assert_eq!(
                     refused,
-                    format!("数据格式关没过：{:?}", stamp.block_at(&target)),
+                    format!("数据格式关未通过：{:?}", stamp.block_at(&target)),
                     "{test}"
                 );
                 machine.assert_untouched(&test);

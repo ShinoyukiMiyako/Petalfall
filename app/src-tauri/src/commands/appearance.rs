@@ -49,7 +49,7 @@ pub(crate) async fn set_appearance_with(
         .find_map(|(key, value)| value.is_null().then_some(key))
     {
         return Err(CommandError::invalid_argument(format!(
-            "外观设置不合法：{key} 不能为 null，不改的字段不要写出"
+            "外观设置不合法：{key} 不能为 null。不更改的字段请勿写出"
         )));
     }
 

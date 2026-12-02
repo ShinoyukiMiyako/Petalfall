@@ -102,7 +102,7 @@ impl Petalfall {
         })?;
         // 清单可能来自镜像，id 原样拼进 jar 的文件名。
         check_path_segment(&entry.id).map_err(|problem| petalfall_install::Error::UnsafePath {
-            entry: "版本清单里的版本 id".to_owned(),
+            entry: "版本清单中的版本 id".to_owned(),
             path: entry.id.clone(),
             problem,
         })?;

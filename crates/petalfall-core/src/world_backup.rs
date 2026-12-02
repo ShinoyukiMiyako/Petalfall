@@ -181,7 +181,7 @@ impl Petalfall {
                     emit(
                         events,
                         CoreEvent::warning(format!(
-                            "这次没能清理旧的自动备份，下次备份时再试：{err}"
+                            "本次未能清理旧的自动备份，将在下次备份时重试：{err}"
                         )),
                     );
                     0
@@ -287,7 +287,7 @@ impl Petalfall {
             return Err(err);
         }
         if path_exists(&paths.world_dir).await? {
-            emit(events, CoreEvent::stage("正在把现在的存档移入回收站"));
+            emit(events, CoreEvent::stage("正在将当前存档移至回收站"));
         }
         let world_dir = paths.world_dir.clone();
         tracing::info!(id, world, file, "恢复存档备份");
@@ -379,7 +379,7 @@ impl Petalfall {
                     .map(drop),
                 PlayedWorld::Unnamed(_) => Err(InstanceError::InvalidBackupArgument {
                     field: "world",
-                    reason: "存档文件夹名不是合法的 Unicode，没法备份".to_owned(),
+                    reason: "存档文件夹名不是合法的 Unicode，无法备份".to_owned(),
                 }
                 .into()),
             };
@@ -523,7 +523,9 @@ impl Petalfall {
         if stuck > 0 {
             emit(
                 events,
-                CoreEvent::warning(format!("有 {stuck} 份旧的自动备份没能清理，下次备份时再试")),
+                CoreEvent::warning(format!(
+                    "{stuck} 份旧的自动备份未能清理，将在下次备份时重试"
+                )),
             );
         }
         Ok(pruned)
@@ -604,19 +606,19 @@ async fn check_export_dest(dest: &Path, world_dir: &Path) -> Result<()> {
         .into()
     };
     if !dest.is_absolute() {
-        return Err(invalid("导出位置要是完整的路径"));
+        return Err(invalid("导出位置必须是完整路径"));
     }
     if dest
         .components()
         .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
     {
-        return Err(invalid("导出位置里不能有 . 或 .."));
+        return Err(invalid("导出位置中不能包含 . 或 .."));
     }
     if !dest
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
     {
-        return Err(invalid("导出的文件要以 .zip 结尾"));
+        return Err(invalid("导出的文件必须以 .zip 结尾"));
     }
     let parent_ok = match dest.parent() {
         Some(parent) => is_dir(parent).await?,
@@ -626,7 +628,7 @@ async fn check_export_dest(dest: &Path, world_dir: &Path) -> Result<()> {
         return Err(invalid("导出位置所在的文件夹不存在"));
     }
     if is_within(dest, world_dir) {
-        return Err(invalid("不能导出到这个存档自己的文件夹里"));
+        return Err(invalid("不能导出到此存档自身的文件夹中"));
     }
     Ok(())
 }
@@ -1319,7 +1321,7 @@ mod tests {
         let events = drain(&mut rx);
         assert_eq!(
             stages(&events),
-            vec!["正在校验备份", "正在解压备份", "正在把现在的存档移入回收站"]
+            vec!["正在校验备份", "正在解压备份", "正在将当前存档移至回收站"]
         );
         let last = last_download(&events);
         assert_eq!((last.total, last.finished), (2, 2));
@@ -2308,7 +2310,7 @@ mod tests {
                 "正在解压备份",
                 "进度",
                 "步骤 RestoreCommit 2",
-                "正在把现在的存档移入回收站",
+                "正在将当前存档移至回收站",
             ],
             "seed {seed}"
         );

@@ -183,6 +183,6 @@ describe("设置页按片订阅", () => {
       await launcher.actions.repairInstance("生存");
       await settle();
     });
-    expect(body()).toContain("现在有 1 个任务在队列里");
+    expect(body()).toContain("队列中有 1 个任务");
   });
 });

@@ -107,7 +107,7 @@ impl fmt::Display for Error {
             Error::HeaderTooShort { len, expected } => {
                 write!(f, "载荷头只有 {len} 字节，应为 {expected}")
             }
-            Error::BadMagic => write!(f, "载荷头的 magic 不对"),
+            Error::BadMagic => write!(f, "载荷头的 magic 无效"),
             Error::DataFormatZero => write!(f, "PFSETUP2 载荷头里的数据格式号是 0"),
             Error::FieldMissing(field) => {
                 write!(f, "载荷头缺 {field}，只能写出带齐全部字段的 PFSETUP2")
@@ -309,7 +309,7 @@ fn parse_version(field: &[u8]) -> Result<String, Error> {
 fn read_at<R: Read + Seek>(image: &mut R, at: u64, buf: &mut [u8]) -> Result<(), Error> {
     image.seek(SeekFrom::Start(at))?;
     image.read_exact(buf).map_err(|err| match err.kind() {
-        io::ErrorKind::UnexpectedEof => Error::NotPe("文件在头部结束前就截断了"),
+        io::ErrorKind::UnexpectedEof => Error::NotPe("文件在头部结束前已截断"),
         _ => Error::Io(err),
     })
 }

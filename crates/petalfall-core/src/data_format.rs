@@ -35,7 +35,7 @@ use crate::folders::DIR_PROBE_TIMEOUT;
 #[derive(Debug, thiserror::Error)]
 pub enum DataRootRefusal {
     /// 记号的号比这一版大：这份数据被更新的落樱用过。数据目录里的文件一个没动。
-    #[error("数据格式记录 {path} 记着更新的格式，这个版本读不了这里的数据")]
+    #[error("数据格式记录 {path} 标记为更新的格式，此版本无法读取此处的数据")]
     TooNew {
         /// 记号文件；数据目录是它的上一级。
         path: PathBuf,
@@ -47,7 +47,7 @@ pub enum DataRootRefusal {
         written_by: Option<String>,
     },
     /// 记号读不懂：无从知道数据是哪一版写的。
-    #[error("数据格式记录 {path} 读不懂：{reason}")]
+    #[error("无法解析数据格式记录 {path}：{reason}")]
     Unreadable {
         /// 记号文件。
         path: PathBuf,
@@ -56,7 +56,7 @@ pub enum DataRootRefusal {
     },
     /// 数据目录写得进去，记号却重试之后仍没写成。这次启动接下来会写出这一版格式的数据，记号没记上的话，
     /// 号更低的版本以后会读错它，所以不放行。
-    #[error("没能把数据格式记进 {path}")]
+    #[error("未能将数据格式写入 {path}")]
     NotRecorded {
         /// 记号文件，多半还不存在。
         path: PathBuf,
@@ -540,7 +540,7 @@ fn look_at_game_dir(dir: &Path) -> DirLook {
         Ok(_) => {
             return DirLook::Failed(io::Error::new(
                 io::ErrorKind::NotADirectory,
-                "这个位置是文件，不是文件夹",
+                "此位置是文件，不是文件夹",
             ));
         }
         Err(err) => return dir_error_look(err),

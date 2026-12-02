@@ -828,7 +828,7 @@ describe("上翻阅读时的位置找补", () => {
       mount({ lines: lines(WRAP_RENDER_LIMIT + 3) });
       userScroll(0);
       toggleWrap();
-      expect(omittedNote()).toBe("较早的 3 行已省略，完整日志在 latest.log");
+      expect(omittedNote()).toBe("较早的 3 行已省略，完整日志见 latest.log");
       expect(scroller().style.getPropertyValue("--log-omitted-pad")).toBe(`${BAR}px`);
       expect(scroller().scrollTop).toBe(0);
       userScroll(500);
@@ -844,7 +844,7 @@ describe("上翻阅读时的位置找补", () => {
       expect(omittedNote()).toBeUndefined();
       userScroll(0);
       view?.rerender(ui({ lines: mixed, level: "all" }));
-      expect(omittedNote()).toBe("较早的 10 行已省略，完整日志在 latest.log");
+      expect(omittedNote()).toBe("较早的 10 行已省略，完整日志见 latest.log");
       expect(scroller().style.getPropertyValue("--log-omitted-pad")).toBe(`${BAR}px`);
       expect(scroller().scrollTop).toBe(0);
     });
@@ -1032,7 +1032,7 @@ describe("省略说明与换行", () => {
     const onOpenLogFile = vi.fn();
     mount({ lines: lines(3), dropped: 120, onOpenLogFile });
     const note = [...document.querySelectorAll("span")].find((s) => s.textContent?.startsWith("较早的"));
-    expect(note?.textContent).toBe("较早的 120 行已省略，完整日志在 latest.log");
+    expect(note?.textContent).toBe("较早的 120 行已省略，完整日志见 latest.log");
     const open = [...document.querySelectorAll("button")].find((b) => b.textContent === "打开日志文件");
     act(() => open?.click());
     expect(onOpenLogFile).toHaveBeenCalledTimes(1);
@@ -1046,7 +1046,7 @@ describe("省略说明与换行", () => {
     view?.rerender(ui({ lines: lines(3), dropped: 100 }));
     expect(note()?.querySelector(`.${styles.omittedCount}`)).toBe(slot);
     expect(slot?.textContent).toBe("100");
-    expect(note()?.textContent).toBe("较早的 100 行已省略，完整日志在 latest.log");
+    expect(note()?.textContent).toBe("较早的 100 行已省略，完整日志见 latest.log");
   });
 
   it("没有丢弃时不显示说明", () => {
@@ -1082,7 +1082,7 @@ describe("省略说明与换行", () => {
     act(() => toggle.click());
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     const note = [...document.querySelectorAll("span")].find((s) => s.textContent?.startsWith("较早的"));
-    expect(note?.textContent).toBe("较早的 10 行已省略，完整日志在 latest.log");
+    expect(note?.textContent).toBe("较早的 10 行已省略，完整日志见 latest.log");
     expect(rendered().length).toBeLessThan(60);
   });
 
@@ -1092,7 +1092,7 @@ describe("省略说明与换行", () => {
 });
 
 describe("筛选后为空", () => {
-  const NOTE = "当前筛选下没有日志行";
+  const NOTE = "当前筛选下暂无日志行";
   const note = () => scroller().querySelector(":scope > :not([data-index]):not([style])")?.textContent;
 
   it("有日志、筛选后一行不剩：日志区里显示插槽内容，不渲染任何行", () => {
@@ -1173,7 +1173,7 @@ describe("筛选后为空", () => {
 describe("省略说明条的进出时机", () => {
   // 逐帧看条的透明度，走假时钟：用例开始前在真实计时器上把帧循环排空再换假时钟，收尾先卸载、再排空、再换回真实计时器
   const BAR = 31;
-  const NOTE = "当前筛选下没有日志行";
+  const NOTE = "当前筛选下暂无日志行";
   const infoOnly = [line(0, "info"), line(1, "info")];
   beforeEach(async () => {
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {

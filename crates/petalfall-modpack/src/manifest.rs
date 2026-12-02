@@ -277,13 +277,13 @@ impl PackManifest {
         if raw.format_version != 1 {
             return Err(Error::invalid(
                 MODRINTH_DOCUMENT,
-                format!("formatVersion 为 {}，只认 1", raw.format_version),
+                format!("formatVersion 为 {}，只支持 1", raw.format_version),
             ));
         }
         if raw.game != "minecraft" {
             return Err(Error::invalid(
                 MODRINTH_DOCUMENT,
-                format!("game 为 {}，只认 minecraft", raw.game),
+                format!("game 为 {}，只支持 minecraft", raw.game),
             ));
         }
         let name = required_text(MODRINTH_DOCUMENT, "name", &raw.name)?;
@@ -307,7 +307,7 @@ impl PackManifest {
                 Some(other) => {
                     return Err(Error::invalid(
                         MODRINTH_DOCUMENT,
-                        format!("{} 的 env.client 取值 {other} 不认识", file.path),
+                        format!("{} 的 env.client 取值 {other} 无法识别", file.path),
                     ));
                 }
             };
@@ -371,7 +371,7 @@ impl PackManifest {
             return Err(Error::invalid(
                 CURSEFORGE_DOCUMENT,
                 format!(
-                    "manifestType 为 {}，只认 minecraftModpack",
+                    "manifestType 为 {}，只支持 minecraftModpack",
                     raw.manifest_type
                 ),
             ));
@@ -379,7 +379,7 @@ impl PackManifest {
         if raw.manifest_version != 1 {
             return Err(Error::invalid(
                 CURSEFORGE_DOCUMENT,
-                format!("manifestVersion 为 {}，只认 1", raw.manifest_version),
+                format!("manifestVersion 为 {}，只支持 1", raw.manifest_version),
             ));
         }
         let name = required_text(CURSEFORGE_DOCUMENT, "name", &raw.name)?;
@@ -462,7 +462,7 @@ pub(crate) fn game_version(document: &'static str, field: &str, value: &str) -> 
     petalfall_version::check_path_segment(&version).map_err(|problem| {
         Error::invalid(
             document,
-            format!("{field} 的游戏版本号「{version}」不能用：{problem}"),
+            format!("{field} 的游戏版本号「{version}」不可用：{problem}"),
         )
     })?;
     Ok(version)
@@ -474,7 +474,7 @@ pub(crate) fn loader_version(document: &'static str, field: &str, value: &str) -
     petalfall_version::check_path_segment(&version).map_err(|problem| {
         Error::invalid(
             document,
-            format!("{field} 的加载器版本号「{version}」不能用：{problem}"),
+            format!("{field} 的加载器版本号「{version}」不可用：{problem}"),
         )
     })?;
     Ok(version)

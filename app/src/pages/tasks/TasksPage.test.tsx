@@ -222,9 +222,9 @@ beforeEach(() => {
 describe("下载任务页：空队列", () => {
   it("从未有过任务：只放一张空状态卡，清除已结束禁用且不带数字", async () => {
     await mount();
-    expect(page().textContent).toContain("下载队列是空的");
-    expect(page().textContent).toContain("新建实例、导入整合包、安装 Mod 时，任务会排在这里，最多 3 个同时进行。");
-    expect(page().textContent).toContain("队列空闲 · 新建实例、装 Mod、导入整合包都会排到这里");
+    expect(page().textContent).toContain("下载队列为空");
+    expect(page().textContent).toContain("新建实例、导入整合包、安装 Mod 时，任务将在此处排队。最多 3 个任务同时进行。");
+    expect(page().textContent).toContain("队列空闲 · 新建实例、安装 Mod、导入整合包的任务将在此处排队");
     expect(buttonIn(page(), "清除已结束").disabled).toBe(true);
     expect(hasButton(page(), "全部取消")).toBe(false);
     // 总览卡与筛选都不出现
@@ -263,11 +263,11 @@ describe("下载任务页：历史", () => {
     expect(hasButton(cancelled, "查看实例")).toBe(false);
 
     // 没有活动任务：总进度环是 84 档的空环，圆心写「--」，不报一个没有意义的百分数；
-    // 读屏不把它当成不定进度，念名称加一句「没有进行中的下载」
+    // 读屏不把它当成不定进度，念名称加一句「暂无进行中的下载」
     expect(totalRing().dataset.size).toBe("84");
     expect(totalRing().dataset.tone).toBe("muted");
     expect(totalRing().getAttribute("role")).toBe("img");
-    expect(totalRing().getAttribute("aria-label")).toBe("全部活动任务的总进度：没有进行中的下载");
+    expect(totalRing().getAttribute("aria-label")).toBe("全部活动任务的总进度：暂无进行中的下载");
     expect(totalRing().hasAttribute("aria-valuetext")).toBe(false);
     expect(totalRing().hasAttribute("aria-valuenow")).toBe(false);
     expect(totalRing().textContent).toBe("--");
@@ -287,7 +287,7 @@ describe("下载任务页：历史", () => {
     act(() => buttonIn(page(), "清除已结束（3）").click());
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(rows()).toHaveLength(0);
-    expect(page().textContent).toContain("下载队列是空的");
+    expect(page().textContent).toContain("下载队列为空");
     await advance(1000);
     expect(callsOf(ipc, "save_task_journal").at(-1)).toEqual({ seq: 1, tasks: [] });
   });
@@ -330,7 +330,7 @@ describe("下载任务页：历史", () => {
       journal: [record("failed-java", "failed", { error: { code: "hash_mismatch", message: "sha1" }, spec: { command: "install_java", args: { requiredMajor: 17 } } })],
     });
     await mount();
-    expect(row("failed-java").textContent).toContain("失败：下载到的文件和官方记录不一致");
+    expect(row("failed-java").textContent).toContain("失败：下载的文件与官方记录不一致");
     act(() => buttonIn(row("failed-java"), "重试").click());
     await flush();
     expect(callsOf(ipc, "install_java")).toEqual([{ requiredMajor: 17, taskId: "failed-java#2" }]);
@@ -359,7 +359,7 @@ describe("下载任务页：历史", () => {
     const retry = buttonIn(row("备份「旧世界」"), "重试");
     expect(retry.getAttribute("aria-disabled")).toBe("true");
     act(() => focusByKeyboard(retry));
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(`这个任务发起于游戏目录 ${other}，切回去再重试`);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(`此任务发起于游戏目录 ${other}，请切换回该目录后重试`);
     act(() => retry.click());
     await flush();
     expect(callsOf(ipc, "backup_world")).toEqual([]);
@@ -367,7 +367,7 @@ describe("下载任务页：历史", () => {
     expect(buttonIn(row("下载 Java failed-java"), "重试").getAttribute("aria-disabled")).toBeNull();
   });
 
-  it("实例正在移到其他游戏目录：挂在它上面的失败任务重试置灰、聚焦写明原因，点了不发命令；别的实例照常可点；移动失败后恢复可点", async () => {
+  it("实例正在移动到其他游戏目录：挂在它上面的失败任务重试置灰、聚焦写明原因，点了不发命令；别的实例照常可点；移动失败后恢复可点", async () => {
     const backup = (id: string, instance: string, world: string) =>
       record(id, "failed", {
         kind: "world_backup",
@@ -386,7 +386,7 @@ describe("下载任务页：历史", () => {
     const retry = buttonIn(row("备份「旧世界」"), "重试");
     expect(retry.getAttribute("aria-disabled")).toBe("true");
     act(() => focusByKeyboard(retry));
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("实例正在移到其他游戏目录");
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("实例正在移动到其他游戏目录");
     act(() => retry.click());
     await flush();
     expect(callsOf(ipc, "backup_world")).toEqual([]);
@@ -425,7 +425,7 @@ describe("下载任务页：历史", () => {
     const stale = buttonIn(row("备份「旧世界」"), "重试");
     expect(stale.getAttribute("aria-disabled")).toBe("true");
     act(() => focusByKeyboard(stale));
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(`这个任务发起于游戏目录 ${target}，切回去再重试`);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(`此任务发起于游戏目录 ${target}，请切换回该目录后重试`);
 
     ipc.overrides.set("set_game_directory", () => null);
     ipc.overrides.set("get_config", () => configDto({ game_dir: target }));
@@ -454,7 +454,7 @@ describe("下载任务页：历史", () => {
       ],
     });
     await mount();
-    expect(row("移动「生存」").textContent).toContain("重新打开时已自动收尾：实例要么已在目标游戏目录，要么留在原处");
+    expect(row("移动「生存」").textContent).toContain("重新打开时已自动收尾：实例已在目标游戏目录，或仍在原处");
     expect([...row("移动「生存」").querySelectorAll("button")].map((b) => b.textContent)).not.toContain("重试");
     expect([...row("下载 Java java").querySelectorAll("button")].map((b) => b.textContent)).toContain("重试");
   });
@@ -497,7 +497,7 @@ describe("下载任务页：历史", () => {
     expect(hasButton(dialog(), "重新安装")).toBe(false);
 
     seedMockDownloads(["locked.jar", "dep.jar"]);
-    act(() => buttonIn(dialog(), "我已下载，重新检查").click());
+    act(() => buttonIn(dialog(), "已下载，重新检查").click());
     await flush();
     expect(dialog().textContent).toContain("2 个文件都已找到。");
     act(() => buttonIn(dialog(), "重新安装").click());
@@ -530,7 +530,7 @@ describe("下载任务页：历史", () => {
     const retry = buttonIn(row("导入整合包 周末包"), "重试");
     expect(retry.getAttribute("aria-disabled")).toBe("true");
     act(() => focusByKeyboard(retry));
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("原样重试，结果不会变");
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("按原样重试将得到相同结果");
     act(() => retry.click());
     await flush();
     expect(callsOf(ipc, "install_modpack")).toEqual([]);
@@ -546,8 +546,8 @@ describe("下载任务页：断网", () => {
       journal: [record("failed-java", "failed", { error: { code: "network_failed", message: "dns" }, spec: { command: "install_java", args: { requiredMajor: 17 } } })],
     });
     await mount();
-    const banner = () => [...page().querySelectorAll<HTMLElement>("[data-tone]")].filter(live).find((el) => el.textContent?.startsWith("没有网络连接"));
-    expect(banner()?.textContent).toBe("没有网络连接进行中的下载会继续重试，重试用完仍连不上时记为失败；联网后可以再重试。");
+    const banner = () => [...page().querySelectorAll<HTMLElement>("[data-tone]")].filter(live).find((el) => el.textContent?.startsWith("无网络连接"));
+    expect(banner()?.textContent).toBe("无网络连接进行中的下载将继续重试，重试次数用尽仍无法连接时记为失败。联网后可重试。");
     // 横幅在页头下的常驻槽位里，在任务列表之前：断网、联网时它进出，下面的内容让位
     expect(header().nextElementSibling?.firstElementChild).toBe(banner());
     const retry = buttonIn(row("failed-java"), "重试");
@@ -590,7 +590,7 @@ describe("下载任务页：断网", () => {
     };
     const retry = buttonIn(row("导入整合包 周末包"), "重试");
     expect(retry.getAttribute("aria-disabled")).toBe("true");
-    expect(tooltipOf(retry)).toBe("原样重试，结果不会变");
+    expect(tooltipOf(retry)).toBe("按原样重试将得到相同结果");
     expect(tooltipOf(buttonIn(row("failed-java"), "重试"))).toBe("联网后才能重试");
   });
 
@@ -644,7 +644,7 @@ describe("下载任务页：断网", () => {
     act(() => buttonIn(row("安装 Locked"), "查看这些文件").click());
     await flush();
     seedMockDownloads(["locked.jar"]);
-    act(() => buttonIn(dialog(), "我已下载，重新检查").click());
+    act(() => buttonIn(dialog(), "已下载，重新检查").click());
     await flush();
     expect(dialog().textContent).toContain("1 个文件都已找到。");
 
@@ -656,7 +656,7 @@ describe("下载任务页：断网", () => {
     await flush();
     expect(callsOf(ipc, "install_mod")).toEqual([]);
     expect(launcher.state.tasks.map((t) => [t.status, t.attempt])).toEqual([["failed", 1]]);
-    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["warning", "没有网络连接", "联网后才能重试"]);
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["warning", "无网络连接", "联网后才能重试"]);
   });
 });
 
@@ -676,7 +676,7 @@ describe("下载任务页：筛选", () => {
 
     act(() => radio("进行中").click());
     expect(rows()).toHaveLength(0);
-    expect(page().textContent).toContain("没有进行中的任务");
+    expect(page().textContent).toContain("暂无进行中的任务");
 
     act(() => radio("全部").click());
     expect(nav.route).toEqual({ page: "tasks" });
@@ -690,8 +690,8 @@ describe("下载任务页：筛选", () => {
   it("已完成筛选为空时补一句说明", async () => {
     bootOverrides(ipc, { journal: [HISTORY[1]] });
     await mount({ page: "tasks", filter: "done" });
-    expect(page().textContent).toContain("还没有完成的任务");
-    expect(page().textContent).toContain("或者已经被清除了。");
+    expect(page().textContent).toContain("暂无已完成的任务");
+    expect(page().textContent).toContain("已完成的任务可能已被清除。");
   });
 });
 
@@ -728,7 +728,7 @@ describe("下载任务页：进行中", () => {
   it("三条通道各放一个运行中的任务，第四个排队；副标题与排队说明给出数量", async () => {
     const ids = await fourJavaTasks();
     expect(page().textContent).toContain("3 个下载中，1 个排队 · 最多 3 个并行");
-    expect(page().textContent).toContain("还有 1 个在排队，空出通道后按加入顺序开始");
+    expect(page().textContent).toContain("另有 1 个任务在排队，通道空闲后按加入顺序开始");
     const lanes = [...page().querySelectorAll("ol > li")];
     expect(lanes.map(liveText)).toEqual(["1下载 Java 80%", "2下载 Java 170%", "3下载 Java 210%"]);
     expect(row("Java 25").textContent).toContain("排队中 · 第 1 位");
@@ -741,7 +741,7 @@ describe("下载任务页：进行中", () => {
     expect(radio("进行中").getAttribute("aria-label")).toBe("进行中，4 个");
     // 有活动任务、但还没有一个报了总量：说明换成「大小还不知道」，不说成没有下载
     expect(totalRing().getAttribute("role")).toBe("img");
-    expect(totalRing().getAttribute("aria-label")).toBe("全部活动任务的总进度：任务大小还不知道，暂无总进度");
+    expect(totalRing().getAttribute("aria-label")).toBe("全部活动任务的总进度：任务大小待定，暂无总进度");
 
     act(() => emit(CORE_EVENT, { kind: "download", task_id: `${ids[0]}#1`, total: 10, finished: 2, bytes: 120 * MB, total_bytes: 612 * MB, speed: 12 * MB }));
     // 剩余时间按最近 5 秒的平均速度：等窗口里全是这个速度
@@ -759,7 +759,7 @@ describe("下载任务页：进行中", () => {
     expect(totalRing().getAttribute("aria-label")).toBe("全部活动任务的总进度");
     expect(totalRing().getAttribute("aria-valuenow")).toBe("20");
     expect(totalRing().hasAttribute("aria-valuetext")).toBe(false);
-    expect(page().textContent).not.toContain("最近 48 秒没有下载流量");
+    expect(page().textContent).not.toContain("最近 48 秒无下载流量");
   });
 
   it("任务进行中进页：采样从进页才开始，没采满 48 秒不说没有下载流量，一直没有流量才在采满时说", async () => {
@@ -771,12 +771,12 @@ describe("下载任务页：进行中", () => {
     act(() => nav.go({ page: "tasks" }));
     await flush();
     expect(page().textContent).toContain("当前总速度");
-    expect(page().textContent).not.toContain("最近 48 秒没有下载流量");
+    expect(page().textContent).not.toContain("最近 48 秒无下载流量");
     // 进页时立刻采一个，之后每秒一个：第 47 秒才凑满 48 个
     await advance(46_000);
-    expect(page().textContent).not.toContain("最近 48 秒没有下载流量");
+    expect(page().textContent).not.toContain("最近 48 秒无下载流量");
     await advance(1000);
-    expect(page().textContent).toContain("最近 48 秒没有下载流量");
+    expect(page().textContent).toContain("最近 48 秒无下载流量");
   });
 
   it("完成行：写几批的实际传输量累计，用时从开始运行算起，排队等待不算", async () => {
@@ -1043,7 +1043,7 @@ describe("下载任务页：进行中", () => {
     act(() => buttonIn(header(), "全部取消").click());
     await flush();
     expect(dialog().querySelector("h2")?.textContent).toBe("取消全部 3 个任务？");
-    expect(dialog().textContent).toContain("已下载的部分会被丢弃。");
+    expect(dialog().textContent).toContain("已下载的部分将被丢弃。");
     act(() => buttonIn(dialog(), "继续下载").click());
     await flush();
     expect(callsOf(ipc, "cancel_task")).toEqual([]);
@@ -1076,7 +1076,7 @@ describe("下载任务页：进行中", () => {
     act(() => cancelButton().click());
     await flush();
     expect(dialog().querySelector("h2")?.textContent).toBe("取消「安装 1.21.1」？");
-    expect(dialog().textContent).toContain("「新的世界」还没装好，取消后这个实例会被删除。");
+    expect(dialog().textContent).toContain("「新的世界」尚未安装完成，取消后此实例将被删除。");
     act(() => buttonIn(dialog(), "继续下载").click());
     await flush();
     expect(callsOf(ipc, "cancel_task")).toEqual([]);
@@ -1120,7 +1120,7 @@ describe("下载任务页：分步任务的两条进度条", () => {
 
   it("步骤报来之前两条就都在、都是空的，名称分开说整体与这一步", async () => {
     await creating();
-    expect(bars(TITLE).map((bar) => bar.getAttribute("aria-label"))).toEqual(["安装 1.21.1 的进度", "安装 1.21.1 当前这一步的进度"]);
+    expect(bars(TITLE).map((bar) => bar.getAttribute("aria-label"))).toEqual(["安装 1.21.1 的进度", "安装 1.21.1 当前步骤的进度"]);
     expect(nowOf(TITLE)).toEqual(["0", "0"]);
   });
 
@@ -1260,9 +1260,9 @@ describe("下载任务页：任务记录读取", () => {
       return { seq: 0, tasks: [] };
     });
     await mount();
-    expect(page().textContent).toContain("下载任务记录读不出来");
+    expect(page().textContent).toContain("无法读取下载任务记录");
     expect(page().textContent).toContain("任务日志第 0 项缺少字符串 id");
-    expect(page().textContent).not.toContain("下载队列是空的");
+    expect(page().textContent).not.toContain("下载队列为空");
     // 错误卡里的说明块：重试是文字之后的幽灵小按钮
     const retry = buttonIn(page(), "重试");
     expect([retry.dataset.variant, retry.dataset.size]).toEqual(["ghost", "sm"]);
@@ -1272,8 +1272,8 @@ describe("下载任务页：任务记录读取", () => {
     await flush();
     expect(callsOf(ipc, "load_task_journal")).toHaveLength(2);
     // 错误卡收起时在原处淡出（已不在场），空状态换上来
-    expect(liveText(page())).not.toContain("下载任务记录读不出来");
-    expect(liveText(page())).toContain("下载队列是空的");
+    expect(liveText(page())).not.toContain("无法读取下载任务记录");
+    expect(liveText(page())).toContain("下载队列为空");
   });
 
   /** 加载区的骨架层：已换成内容（none）、占着位但看不见（等待期，pending）、显示中（shown）。 */
@@ -1298,10 +1298,10 @@ describe("下载任务页：任务记录读取", () => {
     await flush();
     // 数据已到，但骨架才出现 100 ms
     expect(skeletonState()).toBe("shown");
-    expect(page().textContent).not.toContain("下载队列是空的");
+    expect(page().textContent).not.toContain("下载队列为空");
     await advance(200);
     expect(skeletonState()).toBe("none");
-    expect(page().textContent).toContain("下载队列是空的");
+    expect(page().textContent).toContain("下载队列为空");
   });
 
   it("骨架出现之后才读到任务：同样停够最短时长才换成总览与列表，不是一到就把骨架撤掉", async () => {
@@ -1340,7 +1340,7 @@ describe("下载任务页：任务记录读取", () => {
     // 骨架与提示一起退场：提示只剩正在原处淡出的那一份
     expect(skeletonState()).toBe("none");
     expect(hints()).toHaveLength(0);
-    expect(page().textContent).toContain("下载队列是空的");
+    expect(page().textContent).toContain("下载队列为空");
   });
 });
 
@@ -1352,7 +1352,7 @@ describe("下载任务页：入场编号", () => {
       if (el.classList.contains(styles.overview)) return ["overview", el.dataset.entrance];
       if (el.classList.contains(styles.listHead)) return ["filter", el.dataset.entrance];
       if (el.querySelector(`.${styles.groups}`) !== null) return ["list", el.dataset.entrance];
-      if (el.textContent?.includes("下载队列是空的")) return ["empty", el.dataset.entrance];
+      if (el.textContent?.includes("下载队列为空")) return ["empty", el.dataset.entrance];
       throw new Error(`领了入场序号的是一块认不出的元素：${el.outerHTML.slice(0, 80)}`);
     });
 
@@ -1404,7 +1404,7 @@ describe("下载任务页：入场编号", () => {
     bootOverrides(ipc, { journal: HISTORY });
     await mount();
     act(() => buttonIn(page(), "清除已结束（3）").click());
-    expect(liveText(page())).toContain("下载队列是空的");
+    expect(liveText(page())).toContain("下载队列为空");
     expect(numbered()).toEqual([["header", "0"]]);
   });
 });

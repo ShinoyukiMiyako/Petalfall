@@ -99,7 +99,7 @@ impl fmt::Display for MalformedText {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotBase64(err) => write!(f, "不是标准 base64：{err}"),
-            Self::NotUtf8 => f.write_str("解出来的内容不是 UTF-8"),
+            Self::NotUtf8 => f.write_str("解码后的内容不是 UTF-8"),
             Self::TooFewLines { expected, found } => {
                 write!(f, "应至少有 {expected} 行，只有 {found} 行")
             }
@@ -110,7 +110,7 @@ impl fmt::Display for MalformedText {
                 line,
                 expected,
                 found,
-            } => write!(f, "第 {line} 行解出 {found} 字节，应为 {expected} 字节"),
+            } => write!(f, "第 {line} 行解码后为 {found} 字节，应为 {expected} 字节"),
             Self::LinePrefix { line, expected } => {
                 write!(f, "第 {line} 行不以「{expected}」开头")
             }
@@ -158,7 +158,7 @@ impl fmt::Display for HeadError {
                 found: Some(found),
             } => write!(
                 f,
-                "清单版本 {version} 属于 {} 通道，不是所问的 {}",
+                "清单版本 {version} 属于 {} 通道，不是所查询的 {}",
                 found.as_str(),
                 asked.as_str()
             ),
@@ -168,23 +168,23 @@ impl fmt::Display for HeadError {
                 found: None,
             } => write!(
                 f,
-                "清单版本 {version} 认不出通道，所问的是 {}",
+                "无法识别清单版本 {version} 所属的通道，所查询的是 {}",
                 asked.as_str()
             ),
-            Self::PublicKey(err) => write!(f, "通道公钥解不开：{err}"),
+            Self::PublicKey(err) => write!(f, "无法解析通道公钥：{err}"),
             Self::SignatureTooLong { found, limit } => {
                 write!(f, "签名串有 {found} 字节，超过上限 {limit} 字节")
             }
-            Self::Signature(err) => write!(f, "签名串解不开：{err}"),
+            Self::Signature(err) => write!(f, "无法解析签名串：{err}"),
             Self::KeyIdMismatch { signed, expected } => {
-                write!(f, "签名的密钥号是 {signed}，通道公钥的是 {expected}")
+                write!(f, "签名的密钥号为 {signed}，通道公钥的密钥号为 {expected}")
             }
             Self::GlobalSignatureInvalid => f.write_str("全局签名验证失败"),
             Self::VersionFieldCount { found } => {
-                write!(f, "可信注释里应有恰好一个 version 字段，实际有 {found} 个")
+                write!(f, "可信注释中应恰好有一个 version 字段，实际有 {found} 个")
             }
             Self::VersionMismatch { signed, manifest } => {
-                write!(f, "签名里的版本是 {signed}，清单写的是 {manifest}")
+                write!(f, "签名中的版本为 {signed}，清单中的版本为 {manifest}")
             }
         }
     }

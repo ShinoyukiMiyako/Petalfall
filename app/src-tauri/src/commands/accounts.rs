@@ -172,7 +172,7 @@ impl MicrosoftLoginSlot {
 /// 外置登录等待选角色的会话。只保留最近一次：重新走第一步会覆盖它。
 ///
 /// 待选 id 只在本进程内寻址一份内存数据，用自增序号即可；它的作用是让过期的选择（被更新的一次
-/// 登录顶替之后才点「使用这个角色」）报错，而不是绑到别的账户上。
+/// 登录顶替之后才点「使用此角色」）报错，而不是绑到别的账户上。
 #[derive(Default)]
 pub struct AuthlibPendingSlot {
     current: Mutex<Option<(String, AuthlibPending)>>,
@@ -237,13 +237,10 @@ pub(crate) fn normalize_server_url(input: &str) -> Result<String, CommandError> 
     } else {
         format!("https://{trimmed}")
     };
-    let url = tauri::Url::parse(&with_scheme).map_err(|e| {
-        CommandError::invalid_argument(format!("这不是一个有效的网址：{input}（{e}）"))
-    })?;
+    let url = tauri::Url::parse(&with_scheme)
+        .map_err(|e| CommandError::invalid_argument(format!("网址无效：{input}（{e}）")))?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none_or(str::is_empty) {
-        return Err(CommandError::invalid_argument(format!(
-            "这不是一个有效的网址：{input}"
-        )));
+        return Err(CommandError::invalid_argument(format!("网址无效：{input}")));
     }
     Ok(url.to_string())
 }
@@ -422,7 +419,7 @@ pub(crate) async fn select_authlib_profile_with(
     profile_uuid: &str,
 ) -> Result<AccountDto, CommandError> {
     let pending = pending_slot.get(pending_id).ok_or_else(|| {
-        CommandError::invalid_argument("这次外置登录的角色选择已失效，请重新登录")
+        CommandError::invalid_argument("本次外置登录的角色选择已失效，请重新登录")
     })?;
     let profile = pending
         .profiles
@@ -430,7 +427,7 @@ pub(crate) async fn select_authlib_profile_with(
         .find(|p| p.id == profile_uuid)
         .cloned()
         .ok_or_else(|| {
-            CommandError::invalid_argument(format!("角色 {profile_uuid} 不在这次登录的角色列表里"))
+            CommandError::invalid_argument(format!("角色 {profile_uuid} 不在本次登录的角色列表中"))
         })?;
     let petalfall = facade.snapshot().await;
     let account = petalfall.select_authlib_profile(&pending, &profile).await?;

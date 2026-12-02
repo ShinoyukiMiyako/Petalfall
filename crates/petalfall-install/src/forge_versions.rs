@@ -197,7 +197,7 @@ pub async fn fetch_maven_versions(
             let versions = parse_maven_versions(&xml);
             if versions.is_empty() {
                 return Err(Error::UnsupportedInstallProfile {
-                    reason: format!("{url} 里没有版本号"),
+                    reason: format!("{url} 中未包含版本号"),
                 });
             }
             Ok(versions)
@@ -255,7 +255,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            matches!(&err, Error::UnsupportedInstallProfile { reason } if reason.contains("没有版本号")),
+            matches!(&err, Error::UnsupportedInstallProfile { reason } if reason.contains("未包含版本号")),
             "实际：{err:?}"
         );
     }

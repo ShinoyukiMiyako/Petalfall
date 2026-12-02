@@ -105,7 +105,7 @@ describe("Field 关联", () => {
   it("挂载时就有的错误不单独入场；之后出现的错误从透明淡入", async () => {
     function Named({ error }: { error?: string }) {
       return (
-        <Field label="整合包名称" error={error}>
+        <Field label="名称" error={error}>
           <TextInput value="" onChange={() => undefined} />
         </Field>
       );

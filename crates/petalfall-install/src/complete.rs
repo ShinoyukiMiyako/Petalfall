@@ -784,7 +784,7 @@ mod tests {
         );
         assert_eq!(
             err.to_string(),
-            "加载器自带的库 forge-1.16.5-36.2.39.jar 缺失或已损坏，它只能由加载器安装器生成，需要重新安装加载器"
+            "加载器自带的库 forge-1.16.5-36.2.39.jar 缺失或已损坏。该库只能由加载器安装器生成，需要重新安装加载器"
         );
         assert!(!jar.exists());
     }
@@ -885,7 +885,7 @@ mod tests {
         assert_eq!(
             err.to_string(),
             format!(
-                "加载器自带的库 neoforge-{neoforge}-client.jar 缺失或已损坏，它只能由加载器安装器生成，需要重新安装加载器"
+                "加载器自带的库 neoforge-{neoforge}-client.jar 缺失或已损坏。该库只能由加载器安装器生成，需要重新安装加载器"
             )
         );
         std::fs::create_dir_all(&patched).unwrap();
@@ -906,7 +906,7 @@ mod tests {
         );
         assert_eq!(
             err.to_string(),
-            "加载器生成的目录 1.21.1-20240808.144430 缺失或是空的，它只能由加载器安装器生成，需要重新安装加载器"
+            "加载器生成的目录 1.21.1-20240808.144430 缺失或为空。该目录只能由加载器安装器生成，需要重新安装加载器"
         );
         std::fs::remove_dir(&deobf).unwrap();
         assert!(matches!(

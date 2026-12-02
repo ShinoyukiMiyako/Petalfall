@@ -316,7 +316,7 @@ describe("实例设置：Java 卡", () => {
     expect([useAuto.dataset.variant, useAuto.dataset.size]).toEqual(["ghost", "sm"]);
   });
 
-  it("跟随的默认 Java 低于要求：说明块里的「去改默认 Java」是幽灵小号", async () => {
+  it("跟随的默认 Java 低于要求：说明块里的「更改默认 Java」是幽灵小号", async () => {
     bootOverrides(ipc, { instances, config: configDto({ default_java: "C:/Java/jdk-17/bin/java.exe", memory: { max_mb: 4096, min_mb: null, auto: false } }) });
     ipc.overrides.set("list_instances", () => instances);
     await openSettings();
@@ -640,7 +640,7 @@ describe("实例设置：默认设置一行", () => {
       await vi.advanceTimersByTimeAsync(300);
     });
     expect(layer()).toBeNull();
-    expect(textOf(templateLine())).toBe("还没有默认设置，新建实例时没有可沿用的设置。");
+    expect(textOf(templateLine())).toBe("暂无默认设置，新建实例时无可沿用的设置。");
   });
 
   it("存过默认设置、沿用开着：第二行写取自哪个实例", async () => {
@@ -672,7 +672,7 @@ describe("实例设置：默认设置一行", () => {
       (): TemplateInfoDto => ({ present, files: present ? [{ name: "options.txt", size: 2048 }] : [], source_instance: present ? "创造" : null, saved_at: null, enabled: false }),
     );
     await openSettings();
-    expect(textOf(templateLine())).toBe("新建实例时沿用默认设置已关闭，可以在设置的「游戏」分区打开。");
+    expect(textOf(templateLine())).toBe("新建实例时沿用默认设置已关闭。可在设置的「游戏」分区开启。");
   });
 
   it("在设置里关掉、再打开新实例沿用默认设置：第二行跟着换，不用重开实例页", async () => {
@@ -684,17 +684,17 @@ describe("实例设置：默认设置一行", () => {
     });
     ipc.overrides.set("template_info", (): TemplateInfoDto => ({ ...NO_TEMPLATE, enabled }));
     await openSettings();
-    expect(textOf(templateLine())).toBe("还没有默认设置，新建实例时没有可沿用的设置。");
+    expect(textOf(templateLine())).toBe("暂无默认设置，新建实例时无可沿用的设置。");
     await act(async () => {
       await launcher.actions.updateSettings({ newInstanceTemplate: false });
       await settle(20);
     });
-    expect(textOf(templateLine())).toBe("新建实例时沿用默认设置已关闭，可以在设置的「游戏」分区打开。");
+    expect(textOf(templateLine())).toBe("新建实例时沿用默认设置已关闭。可在设置的「游戏」分区开启。");
     await act(async () => {
       await launcher.actions.updateSettings({ newInstanceTemplate: true });
       await settle(20);
     });
-    expect(textOf(templateLine())).toBe("还没有默认设置，新建实例时没有可沿用的设置。");
+    expect(textOf(templateLine())).toBe("暂无默认设置，新建实例时无可沿用的设置。");
     expect(callsOf(ipc, "update_config")).toEqual([{ newInstanceTemplate: false }, { newInstanceTemplate: true }]);
   });
 

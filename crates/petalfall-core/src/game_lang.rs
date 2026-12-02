@@ -510,7 +510,7 @@ async fn fill(
     // options.txt 在（哪怕是链接），模组就不会再铺默认设置，那几份也不必去看。
     if is_link(&path).await? {
         report.notes.push(
-            "options.txt 是符号链接或目录联接，启动器不改链接后面的文件，缺的行没有补".to_owned(),
+            "options.txt 是符号链接或目录联接，启动器不修改链接目标，未补全缺少的行".to_owned(),
         );
         return Ok(());
     }
@@ -553,7 +553,7 @@ async fn fill(
             format!("{relative} 路径上的 {level}")
         };
         report.notes.push(format!(
-            "{what} 是符号链接或目录联接，启动器不改链接后面的文件，也不新建 options.txt，由模组照常铺过去"
+            "{what} 是符号链接或目录联接，启动器不修改链接目标，也不新建 options.txt，由模组照常应用默认设置"
         ));
     }
     let mut filled = Vec::new();
@@ -565,7 +565,7 @@ async fn fill(
                 report.notes.insert(
                     at,
                     format!(
-                        "options.txt 还没有，{relative} 会在第一次启动时铺过去，缺的行补进这份文件"
+                        "options.txt 尚不存在，{relative} 将在首次启动时生效，缺少的行补入此文件"
                     ),
                 );
                 if !added.is_empty() {
@@ -619,7 +619,7 @@ async fn fill_file(
     if was_respelled {
         report
             .notes
-            .push("游戏语言的写法换成这个版本的大小写".to_owned());
+            .push("游戏语言的写法已更换为此版本的大小写".to_owned());
     }
     if inputs.skip_onboarding && lacks(existing, ONBOARDING_KEY) {
         report.notes.push("已跳过游戏的首次无障碍引导".to_owned());
@@ -635,9 +635,9 @@ async fn fill_file(
         )
     {
         let note = if existing.is_some() {
-            "设置文件是空的，已写上数据版本，免得游戏把首次无障碍引导标成走过"
+            "设置文件为空，已写入数据版本，以免游戏将首次无障碍引导标记为已完成"
         } else {
-            "模组的默认设置是空的，不新建 options.txt 的话模组会把空文件铺过去：已新建一份只写着数据版本的，免得游戏把首次无障碍引导标成走过"
+            "模组的默认设置为空，如不新建 options.txt，模组将应用空文件。已新建只含数据版本的 options.txt，以免游戏将首次无障碍引导标记为已完成"
         };
         report.notes.push(note.to_owned());
     }
@@ -682,13 +682,13 @@ async fn choose_language(
     let Some(system) = inputs.system else {
         report
             .notes
-            .push("读不出系统语言，游戏语言保持默认".to_owned());
+            .push("无法读取系统语言，游戏语言保持默认".to_owned());
         return None;
     };
     let Some(id) = inputs.asset_index_id else {
         report
             .notes
-            .push("这个版本没有资源索引，游戏语言保持默认".to_owned());
+            .push("此游戏版本没有资源索引，游戏语言保持默认".to_owned());
         return None;
     };
     let index = match read_asset_index(layout, id).await {
@@ -703,7 +703,7 @@ async fn choose_language(
         GameLanguage::GameDefault => None,
         GameLanguage::Unavailable => {
             report.notes.push(format!(
-                "这个版本的资源索引里没有系统语言 {system}，游戏语言保持默认"
+                "此游戏版本的资源索引中没有系统语言 {system}，游戏语言保持默认"
             ));
             None
         }
@@ -1520,7 +1520,7 @@ mod tests {
     }
 
     const SKIPPED: &str = "已跳过游戏的首次无障碍引导";
-    const RESPELLED: &str = "游戏语言的写法换成这个版本的大小写";
+    const RESPELLED: &str = "游戏语言的写法已更换为此版本的大小写";
 
     #[tokio::test]
     async fn missing_options_file_is_created_with_both_lines() {
@@ -1746,7 +1746,7 @@ mod tests {
         assert_eq!(
             notes,
             [
-                "这个版本的资源索引里没有系统语言 zh-CN，游戏语言保持默认",
+                "此游戏版本的资源索引中没有系统语言 zh-CN，游戏语言保持默认",
                 SKIPPED
             ]
         );
@@ -1757,7 +1757,7 @@ mod tests {
         let scene = scene(V1_21_1);
         let notes = scene.fill(None).await;
         assert_eq!(scene.options().unwrap(), b"onboardAccessibility:false\n");
-        assert_eq!(notes, ["读不出系统语言，游戏语言保持默认", SKIPPED]);
+        assert_eq!(notes, ["无法读取系统语言，游戏语言保持默认", SKIPPED]);
     }
 
     #[tokio::test]
@@ -1767,7 +1767,7 @@ mod tests {
         assert_eq!(scene.options().unwrap(), b"onboardAccessibility:false\n");
         assert_eq!(
             report.notes,
-            ["这个版本没有资源索引，游戏语言保持默认", SKIPPED]
+            ["此游戏版本没有资源索引，游戏语言保持默认", SKIPPED]
         );
         assert!(report.failures.is_empty(), "{:?}", report.failures);
     }
@@ -1782,7 +1782,7 @@ mod tests {
     }
 
     fn pending_note(pending: &str) -> String {
-        format!("options.txt 还没有，{pending} 会在第一次启动时铺过去，缺的行补进这份文件")
+        format!("options.txt 尚不存在，{pending} 将在首次启动时生效，缺少的行补入此文件")
     }
 
     const FOLLOWING_OFF: &str = "「游戏语言跟随系统语言」已在设置里关闭，游戏语言保持默认";
@@ -2307,8 +2307,8 @@ mod tests {
     #[tokio::test]
     async fn switch_off_declares_the_data_version_wherever_a_blank_file_would_be_read() {
         const VERSION_ONLY: &str =
-            "设置文件是空的，已写上数据版本，免得游戏把首次无障碍引导标成走过";
-        const VERSION_ONLY_BEFORE_BLANK_DEFAULTS: &str = "模组的默认设置是空的，不新建 options.txt 的话模组会把空文件铺过去：已新建一份只写着数据版本的，免得游戏把首次无障碍引导标成走过";
+            "设置文件为空，已写入数据版本，以免游戏将首次无障碍引导标记为已完成";
+        const VERSION_ONLY_BEFORE_BLANK_DEFAULTS: &str = "模组的默认设置为空，如不新建 options.txt，模组将应用空文件。已新建只含数据版本的 options.txt，以免游戏将首次无障碍引导标记为已完成";
 
         let blank_options = scene(V1_21_1);
         blank_options.write(OPTIONS_FILE, b"");
@@ -2575,12 +2575,12 @@ mod tests {
 
     #[cfg(windows)]
     const LINKED_OPTIONS: &str =
-        "options.txt 是符号链接或目录联接，启动器不改链接后面的文件，缺的行没有补";
+        "options.txt 是符号链接或目录联接，启动器不修改链接目标，未补全缺少的行";
 
     #[cfg(windows)]
     fn linked_note(pending: &str, level: &str) -> String {
         format!(
-            "{pending} 路径上的 {level} 是符号链接或目录联接，启动器不改链接后面的文件，也不新建 options.txt，由模组照常铺过去"
+            "{pending} 路径上的 {level} 是符号链接或目录联接，启动器不修改链接目标，也不新建 options.txt，由模组照常应用默认设置"
         )
     }
 
@@ -2709,7 +2709,7 @@ mod tests {
         assert_eq!(
             notes,
             [format!(
-                "{pending} 是符号链接或目录联接，启动器不改链接后面的文件，也不新建 options.txt，由模组照常铺过去"
+                "{pending} 是符号链接或目录联接，启动器不修改链接目标，也不新建 options.txt，由模组照常应用默认设置"
             )]
         );
     }
@@ -2746,7 +2746,7 @@ mod tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn blank_mod_defaults_behind_a_junction_do_not_hold_the_options_file_back() {
-        const VERSION_ONLY_BEFORE_BLANK_DEFAULTS: &str = "模组的默认设置是空的，不新建 options.txt 的话模组会把空文件铺过去：已新建一份只写着数据版本的，免得游戏把首次无障碍引导标成走过";
+        const VERSION_ONLY_BEFORE_BLANK_DEFAULTS: &str = "模组的默认设置为空，如不新建 options.txt，模组将应用空文件。已新建只含数据版本的 options.txt，以免游戏将首次无障碍引导标记为已完成";
         let pending = "config/yosbr/options.txt";
         /// 把 `level` 做成联接，指向实例外一份共用配置，`pending` 在联接后面的那份写成 `blank`，返回它的位置。
         fn shared(scene: &Scene, level: &str, pending: &str, blank: &[u8]) -> PathBuf {

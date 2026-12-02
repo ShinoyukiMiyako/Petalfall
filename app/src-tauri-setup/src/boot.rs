@@ -385,15 +385,15 @@ pub enum Notice {
 impl Notice {
     fn text(&self, chinese: bool) -> String {
         match (self, chinese) {
-            (Notice::ForeignUser, true) => "安装程序正以另一个账户运行，装完当前账户看不到落樱。关掉这里，直接双击安装包重新打开，不要选管理员身份。".to_owned(),
+            (Notice::ForeignUser, true) => "安装程序正以另一个账户运行，安装后落樱不会出现在当前账户中。请关闭此提示，直接双击安装包重新打开，不要以管理员身份运行。".to_owned(),
             (Notice::ForeignUser, false) => "Setup is running under a different account, so Petalfall would be installed for that account, not yours. Close this and open the installer again without running it as administrator.".to_owned(),
-            (Notice::IncompletePackage, true) => "安装包不完整，多半是下载被截断了。重新下载一次再打开。".to_owned(),
+            (Notice::IncompletePackage, true) => "安装包不完整，很可能是下载中断。请重新下载后再打开。".to_owned(),
             (Notice::IncompletePackage, false) => "This installer is incomplete, most likely a cut-off download. Download it again and reopen it.".to_owned(),
-            (Notice::StartFailed(detail), true) => format!("安装程序没能继续。重新打开试试，反馈问题时带上下面这段原文。\n\n{detail}"),
+            (Notice::StartFailed(detail), true) => format!("安装程序无法继续。请重新打开。错误原文见下方，反馈问题时请附上。\n\n{detail}"),
             (Notice::StartFailed(detail), false) => format!("Setup can't continue. Try opening it again, and include the text below if you report the problem.\n\n{detail}"),
-            (Notice::AlreadyRunning, true) => "已有落樱安装程序在运行，这次更新没有进行。先关掉它，再从落樱重新更新。".to_owned(),
+            (Notice::AlreadyRunning, true) => "已有落樱安装程序正在运行，本次更新未进行。请先关闭该安装程序，再从落樱重新更新。".to_owned(),
             (Notice::AlreadyRunning, false) => "Petalfall Setup is already running, so this update didn't start. Close it, then update again from Petalfall.".to_owned(),
-            (Notice::NeedsWindow { reopens }, true) => reopening("这次安装要用到安装程序的窗口，但这台电脑上的 WebView2 用不了。先装好或修复 WebView2，再运行这个安装包。".to_owned(), *reopens, true),
+            (Notice::NeedsWindow { reopens }, true) => reopening("本次安装需要使用安装程序窗口，但此电脑上的 WebView2 不可用。请先安装或修复 WebView2，再运行此安装包。".to_owned(), *reopens, true),
             (Notice::NeedsWindow { reopens }, false) => reopening("This install needs the setup window, but WebView2 isn't working on this PC. Install or repair WebView2, then run this installer again.".to_owned(), *reopens, false),
             (
                 Notice::Newer {
@@ -447,7 +447,7 @@ fn reopening(text: String, reopens: bool, chinese: bool) -> String {
         return text;
     }
     let tail = if chinese {
-        "关掉这个提示后会重新打开落樱。"
+        "关闭此提示后将重新打开落樱。"
     } else {
         "Petalfall will reopen after you close this message."
     };
@@ -458,7 +458,7 @@ fn reopening(text: String, reopens: bool, chinese: bool) -> String {
 fn newer_text(older: Older, installed: &str, payload: &str, chinese: bool) -> String {
     match (older, chinese) {
         (Older::SameChannel, true) => {
-            format!("已安装 {installed}，这个安装包是 {payload}，版本更早，不能往回装。")
+            format!("已安装 {installed}，此安装包为版本更早的 {payload}，无法安装。")
         }
         (Older::SameChannel, false) => format!(
             "{installed} is installed and this installer is the earlier {payload}, so it can't go back."
@@ -472,7 +472,7 @@ fn newer_text(older: Older, installed: &str, payload: &str, chinese: bool) -> St
         ) => {
             let (ci, cp) = (channel_name(ci, true), channel_name(cp, true));
             format!(
-                "已安装{ci} {installed}，这个安装包是版本更早的{cp} {payload}。自动更新不会这样换过去，所以没有安装。要换到{cp}，直接运行{cp}的安装包。"
+                "已安装{ci} {installed}，此安装包为版本更早的{cp} {payload}。自动更新不会以此方式切换通道，因此未安装。如需切换到{cp}，请直接运行{cp}的安装包。"
             )
         }
         (
@@ -496,7 +496,7 @@ fn newer_text(older: Older, installed: &str, payload: &str, chinese: bool) -> St
         ) => {
             let (ci, cp) = (channel_name(ci, true), channel_name(cp, true));
             format!(
-                "已安装{ci} {installed}，这个安装包是{cp} {payload}，版本更早，不能这样换过去。要换到{cp}，在落樱的「设置 · 关于」里把更新通道选成{cp}，{cp}出了比 {installed} 新的版本就会装上。"
+                "已安装{ci} {installed}，此安装包为版本更早的{cp} {payload}，无法以此方式切换。如需切换到{cp}，请在落樱的「设置 · 关于」中将更新通道设为{cp}。{cp}发布比 {installed} 更新的版本后将自动安装。"
             )
         }
         (
@@ -512,7 +512,7 @@ fn newer_text(older: Older, installed: &str, payload: &str, chinese: bool) -> St
             )
         }
         (Older::UnknownChannel, true) => {
-            format!("已安装 {installed}，这个安装包是 {payload}，不能往回装。")
+            format!("已安装 {installed}，此安装包为 {payload}，无法安装更早的版本。")
         }
         (Older::UnknownChannel, false) => {
             format!(
@@ -534,7 +534,7 @@ fn blocked_text(block: &DataBlock, stamp: &str, payload: &str, chinese: bool) ->
         ) => {
             let channel = channel_name(*channel, true);
             format!(
-                "这个安装包读不了现在的数据\n\n这台电脑上的数据已经被{channel} {version} 用过，这个安装包（{payload}）读不了，所以没有安装，落樱的程序和数据都没有改动。要接着用这些数据，装{channel} {version} 或更新的版本。"
+                "此安装包无法读取当前数据\n\n此电脑上的数据已由{channel} {version} 使用，此安装包（{payload}）无法读取，因此未安装。落樱的程序与数据均未改动。如需继续使用这些数据，请安装{channel} {version} 或更高版本。"
             )
         }
         (
@@ -555,7 +555,7 @@ fn blocked_text(block: &DataBlock, stamp: &str, payload: &str, chinese: bool) ->
             },
             true,
         ) => format!(
-            "这个安装包读不了现在的数据\n\n这台电脑上的数据已经被更新的落樱用过，这个安装包（{payload}）读不了，所以没有安装，落樱的程序和数据都没有改动。要接着用这些数据，装更新的版本。"
+            "此安装包无法读取当前数据\n\n此电脑上的数据已由更高版本的落樱使用，此安装包（{payload}）无法读取，因此未安装。落樱的程序与数据均未改动。如需继续使用这些数据，请安装更高版本。"
         ),
         (
             DataBlock::TooNew {
@@ -566,7 +566,7 @@ fn blocked_text(block: &DataBlock, stamp: &str, payload: &str, chinese: bool) ->
             "This installer can't read your current data\n\nThe data on this PC has been used by a newer Petalfall, which this installer ({payload}) can't read, so nothing was installed and Petalfall's program files and data were left unchanged. To keep using this data, install a newer version."
         ),
         (DataBlock::Unreadable { reason }, true) => format!(
-            "读不懂这台电脑上的数据格式记录\n\n{stamp}：{reason}。判断不了这里的数据能不能用这个安装包，所以没有安装，落樱的程序和数据都没有改动。反馈问题时带上这个路径和原因。"
+            "无法解析此电脑上的数据格式记录\n\n{stamp}：{reason}。无法判断此处的数据是否适用于此安装包，因此未安装。落樱的程序与数据均未改动。反馈问题时，请附上此路径与原因。"
         ),
         (DataBlock::Unreadable { reason }, false) => format!(
             "Can't read the data format record on this PC\n\n{stamp}: {reason}. It's unclear whether this installer can use the data here, so nothing was installed and Petalfall's program files and data were left unchanged. Include this path and reason if you report the problem."
@@ -1102,7 +1102,6 @@ mod tests {
         notices.extend(refusals(true));
         for notice in &notices {
             let text = notice.text(true);
-            assert!(!text.contains('请'), "{text}");
             assert!(!text.contains("启动器"), "{text}");
             assert!(!text.contains("卸载"), "{text}");
             assert!(!text.contains("降级"), "{text}");
@@ -1150,7 +1149,7 @@ mod tests {
         }
         assert_eq!(
             Notice::AlreadyRunning.text(true),
-            "已有落樱安装程序在运行，这次更新没有进行。先关掉它，再从落樱重新更新。"
+            "已有落樱安装程序正在运行，本次更新未进行。请先关闭该安装程序，再从落樱重新更新。"
         );
         assert_eq!(
             Notice::AlreadyRunning.text(false),
@@ -1162,7 +1161,7 @@ mod tests {
     fn a_switch_without_a_window_asks_for_webview2() {
         assert_eq!(
             Notice::NeedsWindow { reopens: false }.text(true),
-            "这次安装要用到安装程序的窗口，但这台电脑上的 WebView2 用不了。先装好或修复 WebView2，再运行这个安装包。"
+            "本次安装需要使用安装程序窗口，但此电脑上的 WebView2 不可用。请先安装或修复 WebView2，再运行此安装包。"
         );
         assert_eq!(
             Notice::NeedsWindow { reopens: false }.text(false),
@@ -1176,7 +1175,7 @@ mod tests {
         let cases = [
             (
                 Older::SameChannel,
-                "已安装 1.1.0-dev.61，这个安装包是 1.0.0-beta.5，版本更早，不能往回装。",
+                "已安装 1.1.0-dev.61，此安装包为版本更早的 1.0.0-beta.5，无法安装。",
                 "1.1.0-dev.61 is installed and this installer is the earlier 1.0.0-beta.5, so it can't go back.",
             ),
             (
@@ -1184,7 +1183,7 @@ mod tests {
                     installed: Channel::Dev,
                     payload: Channel::Beta,
                 },
-                "已安装预览版 1.1.0-dev.61，这个安装包是版本更早的测试版 1.0.0-beta.5。自动更新不会这样换过去，所以没有安装。要换到测试版，直接运行测试版的安装包。",
+                "已安装预览版 1.1.0-dev.61，此安装包为版本更早的测试版 1.0.0-beta.5。自动更新不会以此方式切换通道，因此未安装。如需切换到测试版，请直接运行测试版的安装包。",
                 "Preview 1.1.0-dev.61 is installed and this installer is the earlier Beta 1.0.0-beta.5. Automatic updates don't switch channels this way, so nothing was installed. To move to Beta, run a Beta installer directly.",
             ),
             (
@@ -1192,12 +1191,12 @@ mod tests {
                     installed: Channel::Stable,
                     payload: Channel::Dev,
                 },
-                "已安装正式版 1.1.0-dev.61，这个安装包是预览版 1.0.0-beta.5，版本更早，不能这样换过去。要换到预览版，在落樱的「设置 · 关于」里把更新通道选成预览版，预览版出了比 1.1.0-dev.61 新的版本就会装上。",
+                "已安装正式版 1.1.0-dev.61，此安装包为版本更早的预览版 1.0.0-beta.5，无法以此方式切换。如需切换到预览版，请在落樱的「设置 · 关于」中将更新通道设为预览版。预览版发布比 1.1.0-dev.61 更新的版本后将自动安装。",
                 "Stable 1.1.0-dev.61 is installed and this installer is the earlier Preview 1.0.0-beta.5, so it can't switch this way. To move to Preview, choose Preview as the update channel in Petalfall's Settings, About; it installs once Preview has a version newer than 1.1.0-dev.61.",
             ),
             (
                 Older::UnknownChannel,
-                "已安装 1.1.0-dev.61，这个安装包是 1.0.0-beta.5，不能往回装。",
+                "已安装 1.1.0-dev.61，此安装包为 1.0.0-beta.5，无法安装更早的版本。",
                 "1.1.0-dev.61 is installed and this installer is 1.0.0-beta.5, so it can't go back.",
             ),
         ];
@@ -1213,7 +1212,7 @@ mod tests {
 
         assert_eq!(
             notice.text(true),
-            "这个安装包读不了现在的数据\n\n这台电脑上的数据已经被预览版 1.1.0-dev.57 用过，这个安装包（1.0.0-dev.55）读不了，所以没有安装，落樱的程序和数据都没有改动。要接着用这些数据，装预览版 1.1.0-dev.57 或更新的版本。"
+            "此安装包无法读取当前数据\n\n此电脑上的数据已由预览版 1.1.0-dev.57 使用，此安装包（1.0.0-dev.55）无法读取，因此未安装。落樱的程序与数据均未改动。如需继续使用这些数据，请安装预览版 1.1.0-dev.57 或更高版本。"
         );
         assert_eq!(
             notice.text(false),
@@ -1228,7 +1227,7 @@ mod tests {
 
         assert_eq!(
             notice.text(true),
-            "这个安装包读不了现在的数据\n\n这台电脑上的数据已经被更新的落樱用过，这个安装包（1.0.0-dev.55）读不了，所以没有安装，落樱的程序和数据都没有改动。要接着用这些数据，装更新的版本。"
+            "此安装包无法读取当前数据\n\n此电脑上的数据已由更高版本的落樱使用，此安装包（1.0.0-dev.55）无法读取，因此未安装。落樱的程序与数据均未改动。如需继续使用这些数据，请安装更高版本。"
         );
         assert_eq!(
             notice.text(false),
@@ -1248,7 +1247,7 @@ mod tests {
         assert_eq!(
             notice.text(true),
             format!(
-                "读不懂这台电脑上的数据格式记录\n\n{STAMP}：缺 data_format。判断不了这里的数据能不能用这个安装包，所以没有安装，落樱的程序和数据都没有改动。反馈问题时带上这个路径和原因。"
+                "无法解析此电脑上的数据格式记录\n\n{STAMP}：缺 data_format。无法判断此处的数据是否适用于此安装包，因此未安装。落樱的程序与数据均未改动。反馈问题时，请附上此路径与原因。"
             )
         );
         assert_eq!(
@@ -1265,7 +1264,7 @@ mod tests {
         for (quiet, loud) in refusals(false).iter().zip(refusals(true).iter()) {
             assert_eq!(
                 loud.text(true),
-                format!("{}\n\n关掉这个提示后会重新打开落樱。", quiet.text(true))
+                format!("{}\n\n关闭此提示后将重新打开落樱。", quiet.text(true))
             );
             assert_eq!(
                 loud.text(false),

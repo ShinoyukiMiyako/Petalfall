@@ -333,7 +333,7 @@ impl Target {
         let Some(dir) = dir else {
             return Err(Failure {
                 code: FailureCode::DirUnwritable,
-                detail: format!("{:?} 安装没有目标目录", plan.mode),
+                detail: format!("{:?} 安装未指定目标目录", plan.mode),
             });
         };
         Ok(Self {
@@ -568,7 +568,7 @@ impl Session {
         if let Some(handoff) = handoff {
             let contents = self
                 .write_handoff(handoff)
-                .map_err(|err| io_failure("写交接记录", &err))?;
+                .map_err(|err| io_failure("写入交接记录", &err))?;
             reporter.note(&format!("交接记录已写入：{contents}"));
         }
         let store = self.journal_store();
@@ -577,7 +577,7 @@ impl Session {
         // 记录要赶在载荷动手之前落盘；没有记录就启动的话，断电后没人认得出这个半装
         store
             .save(&journal)
-            .map_err(|err| io_failure("写半装记录", &err))?;
+            .map_err(|err| io_failure("写入半装记录", &err))?;
 
         let arguments = nsis_arguments(instdir);
         reporter.note(&format!("载荷参数：{}", arguments.display()));
@@ -1468,7 +1468,7 @@ mod tests {
             failure,
             Failure {
                 code: FailureCode::DiskFull,
-                detail: format!(r"载荷返回码 2，D:\ 还剩 4096 字节，需要 {NEED_ON_TARGET} 字节"),
+                detail: format!(r"载荷返回码 2，D:\ 剩余 4096 字节，需要 {NEED_ON_TARGET} 字节"),
             }
         );
         assert!(bench.store().path().exists(), "半装记录要留着");
@@ -1523,7 +1523,7 @@ mod tests {
         let failure = failed_slowly(&bench, InstallMode::Fresh, exits(2));
 
         assert_eq!(failure.code, FailureCode::DirUnwritable);
-        let prefix = format!("载荷返回码 2，{} 写不进去：", bench.instdir.display());
+        let prefix = format!("载荷返回码 2，无法写入 {}：", bench.instdir.display());
         assert!(failure.detail.starts_with(&prefix), "{}", failure.detail);
     }
 
@@ -1727,7 +1727,7 @@ mod tests {
 
         assert_eq!(failure.code, FailureCode::ExtractFailed);
         assert!(
-            failure.detail.starts_with("写半装记录："),
+            failure.detail.starts_with("写入半装记录："),
             "{}",
             failure.detail
         );
@@ -1831,7 +1831,7 @@ mod tests {
             .unwrap_err();
 
         assert!(
-            failure.detail.starts_with("写半装记录："),
+            failure.detail.starts_with("写入半装记录："),
             "{}",
             failure.detail
         );
@@ -1868,7 +1868,7 @@ mod tests {
                 "{state_is_a_file}"
             );
             assert!(
-                failure.detail.starts_with("写交接记录："),
+                failure.detail.starts_with("写入交接记录："),
                 "{}",
                 failure.detail
             );

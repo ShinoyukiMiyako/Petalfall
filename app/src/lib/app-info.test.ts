@@ -114,7 +114,7 @@ describe("第三方许可清单", () => {
   it("文件不在（产物不是经 vite 构建出来的）时报错：整句带称呼、地址与状态码，原因单独一份不带称呼", async () => {
     vi.stubGlobal("fetch", async () => new Response("Not Found", { status: 404 }));
     expect(await rejection(loadThirdPartyLicenses)).toEqual({
-      message: "第三方许可清单读不出来：/third-party-licenses.json 返回 404",
+      message: "无法读取第三方许可清单：/third-party-licenses.json 返回 404",
       reason: "/third-party-licenses.json 返回 404",
     });
   });
@@ -122,7 +122,7 @@ describe("第三方许可清单", () => {
   it("请求本身失败（拿不到响应）时报错：整句带称呼与地址，原错误的说法接在后面，原错误留作 cause", async () => {
     const failure = refusedFetch();
     expect(await rejection(loadThirdPartyLicenses)).toEqual({
-      message: `第三方许可清单读不出来：/third-party-licenses.json 请求失败：${failure.message}`,
+      message: `无法读取第三方许可清单：/third-party-licenses.json 请求失败：${failure.message}`,
       reason: `/third-party-licenses.json 请求失败：${failure.message}`,
     });
     expect(await causeOf(loadThirdPartyLicenses)).toBe(failure);
@@ -133,7 +133,7 @@ describe("第三方许可清单", () => {
     const cause = await causeOf(loadThirdPartyLicenses);
     if (!(cause instanceof SyntaxError)) throw new Error(`解析失败的原错误不是 SyntaxError：${String(cause)}`);
     expect(await rejection(loadThirdPartyLicenses)).toEqual({
-      message: `第三方许可清单读不出来：/third-party-licenses.json 解析失败：${cause.message}`,
+      message: `无法读取第三方许可清单：/third-party-licenses.json 解析失败：${cause.message}`,
       reason: `/third-party-licenses.json 解析失败：${cause.message}`,
     });
   });
@@ -156,12 +156,12 @@ describe.each([
   it("文件不在时报错：整句带称呼、地址与状态码，原因单独一份不带称呼", async () => {
     const status = 400 + Math.floor(Math.random() * 200);
     vi.stubGlobal("fetch", async () => new Response("Not Found", { status }));
-    expect(await rejection(load)).toEqual({ message: `${name}读不出来：${url} 返回 ${status}`, reason: `${url} 返回 ${status}` });
+    expect(await rejection(load)).toEqual({ message: `无法读取${name}：${url} 返回 ${status}`, reason: `${url} 返回 ${status}` });
   });
 
   it("请求本身失败时报错：整句带称呼与地址，原错误留作 cause", async () => {
     const failure = refusedFetch();
-    expect(await rejection(load)).toEqual({ message: `${name}读不出来：${url} 请求失败：${failure.message}`, reason: `${url} 请求失败：${failure.message}` });
+    expect(await rejection(load)).toEqual({ message: `无法读取${name}：${url} 请求失败：${failure.message}`, reason: `${url} 请求失败：${failure.message}` });
     expect(await causeOf(load)).toBe(failure);
   });
 });
@@ -182,18 +182,18 @@ describe.each([
   it("文件不在时报错：整句带称呼、地址与状态码，原因单独一份不带称呼", async () => {
     const status = 400 + Math.floor(Math.random() * 200);
     vi.stubGlobal("fetch", async () => new Response("Not Found", { status }));
-    expect(await rejection(load)).toEqual({ message: `${name}读不出来：${url} 返回 ${status}`, reason: `${url} 返回 ${status}` });
+    expect(await rejection(load)).toEqual({ message: `无法读取${name}：${url} 返回 ${status}`, reason: `${url} 返回 ${status}` });
   });
 
   it("请求本身失败时报错：整句带称呼与地址，原错误留作 cause", async () => {
     const failure = refusedFetch();
-    expect(await rejection(load)).toEqual({ message: `${name}读不出来：${url} 请求失败：${failure.message}`, reason: `${url} 请求失败：${failure.message}` });
+    expect(await rejection(load)).toEqual({ message: `无法读取${name}：${url} 请求失败：${failure.message}`, reason: `${url} 请求失败：${failure.message}` });
     expect(await causeOf(load)).toBe(failure);
   });
 
   it("文首没有版本号时报错，不当成第 1 版：整句带称呼，原因单独一份不带称呼", async () => {
     vi.stubGlobal("fetch", async () => new Response(`# ${name}\n\n正文\n`, { status: 200 }));
-    const reason = "文首应是一行「# 标题」，接着一行「版本：N」（N 是从 1 起的整数）";
-    expect(await rejection(load)).toEqual({ message: `${name}读不出来：${reason}`, reason });
+    const reason = "文首应为一行「# 标题」，下一行为「版本：N」（N 为从 1 起的整数）";
+    expect(await rejection(load)).toEqual({ message: `无法读取${name}：${reason}`, reason });
   });
 });

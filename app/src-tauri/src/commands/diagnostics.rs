@@ -105,7 +105,7 @@ pub async fn log_diagnostic(
 ) -> Result<(), CommandError> {
     let parsed = DiagnosticLevel::parse(&level).ok_or_else(|| {
         CommandError::invalid_argument(format!(
-            "诊断日志级别 {level} 无效，只认 debug / info / warn / error"
+            "诊断日志级别 {level} 无效，只支持 debug / info / warn / error"
         ))
         .with_detail(json!({ "level": level }))
     })?;

@@ -48,7 +48,7 @@ pub fn validate_username(name: &str) -> Result<UsernameCheck> {
     let mut warnings = Vec::new();
     if player_name_has_rejected_char(name) {
         warnings.push(
-            "用户名含空格或非 ASCII 字符，Minecraft 1.20.2 与 1.20.3 进不了存档与服务器".into(),
+            "用户名含空格或非 ASCII 字符，Minecraft 1.20.2 与 1.20.3 将无法进入存档与服务器".into(),
         );
     } else if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         warnings.push("用户名含英文字母、数字与下划线以外的符号，部分服务器可能不接受".into());
@@ -156,7 +156,7 @@ mod tests {
             let check = validate_username(name).unwrap();
             assert_eq!(
                 check.warnings,
-                ["用户名含空格或非 ASCII 字符，Minecraft 1.20.2 与 1.20.3 进不了存档与服务器"],
+                ["用户名含空格或非 ASCII 字符，Minecraft 1.20.2 与 1.20.3 将无法进入存档与服务器"],
                 "{name}"
             );
         }

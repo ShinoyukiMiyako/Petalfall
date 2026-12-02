@@ -316,7 +316,7 @@ beforeEach(() => {
   ipc.overrides.set("last_launch_log", () => null);
   ipc.overrides.set("list_history", () => history);
   ipc.overrides.set("rollback_checks", () =>
-    history.map((e) => ({ event_id: e.id, can_rollback: e.kind === "update", reason: e.kind === "update" ? null : "安装事件不支持回滚，直接移除对应文件" })),
+    history.map((e) => ({ event_id: e.id, can_rollback: e.kind === "update", reason: e.kind === "update" ? null : "安装事件不支持回滚，请直接移除对应文件" })),
   );
   ipc.overrides.set("rollback", () => null);
   ipc.overrides.set("template_info", () => template);
@@ -468,29 +468,29 @@ describe("实例详情：头图与标签", () => {
   it("游玩记录读不出：眉题、累计游玩与上次游玩都写读不到，原因写在四格下面，不写 0 分钟与从未", async () => {
     instances = instances.map((i) => (i.id === ID ? { ...i, playtime_min: null, last_played_at: null, play_error: "解析 游玩记录 失败: playtime.json" } : i));
     await open("overview");
-    expect(document.querySelector("h1")?.parentElement?.textContent).toContain("自建 Mod 实例 · 游玩时长读不到");
-    expect(byRole("group", "累计游玩 读不到").textContent).toBe("累计游玩读不到");
-    expect(byRole("group", "上次游玩 读不到").textContent).toBe("上次游玩读不到");
-    expect(text()).toContain("游玩记录读不出来：解析 游玩记录 失败: playtime.json");
-    expect(text()).not.toContain("还没开始玩");
-    expect(text()).not.toContain("启动一次就会记下来");
+    expect(document.querySelector("h1")?.parentElement?.textContent).toContain("自建 Mod 实例 · 无法读取游玩时长");
+    expect(byRole("group", "累计游玩 无法读取").textContent).toBe("累计游玩无法读取");
+    expect(byRole("group", "上次游玩 无法读取").textContent).toBe("上次游玩无法读取");
+    expect(text()).toContain("无法读取游玩记录：解析 游玩记录 失败: playtime.json");
+    expect(text()).not.toContain("尚未游玩");
+    expect(text()).not.toContain("启动一次后即开始记录");
     expect(text()).not.toContain("0分钟");
   });
 
   it("没玩过的实例仍写 0 分钟与从未，没有读不到的提示", async () => {
     instances = instances.map((i) => (i.id === ID ? { ...i, playtime_min: 0, last_played_at: null } : i));
     await open("overview");
-    expect(byRole("group", "累计游玩 0 分钟，还没开始玩").textContent).toContain("0分钟");
-    expect(byRole("group", "上次游玩 从未，启动一次就会记下来").textContent).toContain("从未");
-    expect(text()).not.toContain("读不到");
+    expect(byRole("group", "累计游玩 0 分钟，尚未游玩").textContent).toContain("0分钟");
+    expect(byRole("group", "上次游玩 从未，启动一次后即开始记录").textContent).toContain("从未");
+    expect(text()).not.toContain("无法读取");
     expect(text()).not.toContain("读不出来");
   });
 
-  it("玩过但创建时间读不出来：不写还没开始玩，也不写平均每周", async () => {
+  it("玩过但创建时间无法读取：不写还没开始玩，也不写平均每周", async () => {
     instances = instances.map((i) => (i.id === ID ? { ...i, playtime_min: 125, created_at: null } : i));
     await open("overview");
     expect(byRole("group", "累计游玩 2 小时 5 分").textContent).toBe("累计游玩2小时 5 分");
-    expect(text()).not.toContain("还没开始玩");
+    expect(text()).not.toContain("尚未游玩");
     expect(text()).not.toContain("平均每周");
   });
 
@@ -502,22 +502,22 @@ describe("实例详情：头图与标签", () => {
       throw new IpcError("io", "mods 读不出来");
     });
     await open("overview");
-    expect(text()).toContain("Mod 数读不出来");
+    expect(text()).toContain("无法读取 Mod 数量");
     const lines = [...document.querySelectorAll<HTMLElement>("[class*=statsNotice] div div")].map((line) => line.textContent);
-    expect(lines).toEqual(["游玩记录读不出来：解析 游玩记录 失败", "实例目录读不出来：文件 IO 失败: mods：拒绝访问"]);
+    expect(lines).toEqual(["无法读取游玩记录：解析 游玩记录 失败", "无法读取实例目录：文件 IO 失败: mods：拒绝访问"]);
   });
 
   it("玩过但累计不足一分钟：累计格不写还没开始玩，从没启动过才写", async () => {
     instances = instances.map((i) => (i.id === ID ? { ...i, playtime_min: 0, last_played_at: NOW - 1000 } : i));
     await open("overview");
     expect(text()).toContain("1 秒前");
-    expect(text()).toContain("玩过，不到 1 分钟");
-    expect(text()).not.toContain("还没开始玩");
+    expect(text()).toContain("已游玩，不足 1 分钟");
+    expect(text()).not.toContain("尚未游玩");
     view?.unmount();
     instances = instances.map((i) => (i.id === ID ? { ...i, playtime_min: 0, last_played_at: null } : i));
     resetRecorderKeepOverrides();
     await open("overview");
-    expect(text()).toContain("还没开始玩");
+    expect(text()).toContain("尚未游玩");
   });
 
   it("页面开着时游戏退出：上次游玩跟着真实时间走，不停在 1 秒前等 30 秒一跳的时钟", async () => {
@@ -563,7 +563,7 @@ describe("实例详情：头图与标签", () => {
     if (input === null) throw new Error("F2 没有进入改名");
     expect(input.maxLength).toBe(32);
     typeInto(input, "创造");
-    expect(text()).toContain("已经有同名的实例了，换一个吧");
+    expect(text()).toContain("已存在同名实例，请使用其他名称");
     expect(button("保存名称").disabled).toBe(true);
     typeInto(input, "  樱花生存二周目 ");
     keydown(input, "Enter");
@@ -618,7 +618,7 @@ describe("实例详情：头图与标签", () => {
     });
     await flush();
     typeInto(input, "创造");
-    expect(text()).toContain("已经有同名的实例了，换一个吧");
+    expect(text()).toContain("已存在同名实例，请使用其他名称");
 
     pending.reject(new IpcError("io", "改名失败"));
     await flush();
@@ -636,12 +636,12 @@ describe("实例详情：头图与标签", () => {
 });
 
 describe("实例详情：后端正在改动实例", () => {
-  const reason = (what: string) => `正在改动这个实例的 Mod、资源或设置，完成后才能${what}`;
+  const reason = (what: string) => `正在改动此实例的 Mod、资源或设置，完成后才能${what}`;
 
   it.each([
-    ["compact", 1024, ["重命名", "固定到侧栏", "打开实例文件夹", "导出整合包", "移到其他游戏目录…", "补全游戏文件", "删除实例"]],
-    ["regular", 1200, ["重命名", "打开实例文件夹", "导出整合包", "移到其他游戏目录…", "补全游戏文件", "删除实例"]],
-    ["wide", 1440, ["重命名", "打开实例文件夹", "导出整合包", "移到其他游戏目录…", "补全游戏文件", "删除实例"]],
+    ["compact", 1024, ["重命名", "固定到侧栏", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "补全游戏文件", "删除实例"]],
+    ["regular", 1200, ["重命名", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "补全游戏文件", "删除实例"]],
+    ["wide", 1440, ["重命名", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "补全游戏文件", "删除实例"]],
   ])("%s 档：头图菜单的重命名、移动、补全与删除提前禁用，每项只写标签、原因放进悬停的提示气泡；F2 不进入改名", async (_tier, width, labels) => {
     vi.stubGlobal("innerWidth", width);
     instances = instances.map((i) => (i.id === ID ? { ...i, activity: "modifying" } : i));
@@ -655,7 +655,7 @@ describe("实例详情：后端正在改动实例", () => {
     expect(items.map(textOf)).toEqual(labels);
     for (const [label, what] of [
       ["重命名", "重命名"],
-      ["移到其他游戏目录…", "移动"],
+      ["移动到其他游戏目录…", "移动"],
       ["补全游戏文件", "补全"],
       ["删除实例", "删除"],
     ]) {
@@ -696,7 +696,7 @@ describe("实例详情：后端正在改动实例", () => {
     });
     const tipId = pin.getAttribute("aria-describedby");
     if (tipId === null) throw new Error("固定项悬停后没有关联提示气泡");
-    expect(document.getElementById(tipId)?.textContent).toBe("侧栏最多固定 5 个实例，先取消固定一个");
+    expect(document.getElementById(tipId)?.textContent).toBe("侧栏最多固定 5 个实例，请先取消固定一个实例");
     click(pin);
     await flush();
     expect(callsOf(ipc, "set_sidebar_pins")).toEqual([]);
@@ -709,12 +709,12 @@ describe("实例详情：后端正在改动实例", () => {
     bootOverrides(ipc, { instances, pins: others.map((i) => i.id), config: configDto({ memory: { max_mb: 4096, min_mb: null, auto: false } }) });
     ipc.overrides.set("list_instances", () => instances);
     await open("overview");
-    const pin = button("侧栏最多固定 5 个实例，先取消固定一个");
+    const pin = button("侧栏最多固定 5 个实例，请先取消固定一个实例");
     expect([pin.getAttribute("aria-pressed"), pin.getAttribute("aria-disabled"), pin.dataset.disabled]).toEqual(["false", "true", "true"]);
     click(pin);
     await flush();
     expect(callsOf(ipc, "set_sidebar_pins")).toEqual([]);
-    expect(launcher.state.toasts.map((t) => [t.tone, t.title])).toEqual([["warning", "侧栏最多固定 5 个实例，先取消固定一个"]]);
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title])).toEqual([["warning", "侧栏最多固定 5 个实例，请先取消固定一个实例"]]);
   });
 
   it("设置页的重命名与删除按钮带原因禁用，Mod 开关照常可用", async () => {
@@ -767,7 +767,7 @@ describe("实例详情：后端正在改动实例", () => {
     const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
     for (const [label, what] of [
       ["重命名", "重命名"],
-      ["移到其他游戏目录…", "移动"],
+      ["移动到其他游戏目录…", "移动"],
       ["补全游戏文件", "补全"],
       ["删除实例", "删除"],
     ]) {
@@ -823,7 +823,7 @@ describe("实例详情：后端正在改动实例", () => {
       });
       const tipId = el.getAttribute("aria-describedby");
       if (tipId === null) throw new Error(`「${label}」悬停后没有关联提示气泡`);
-      expect(document.getElementById(tipId)?.textContent).toBe(`正在备份或恢复这个实例的存档，完成后才能${what}`);
+      expect(document.getElementById(tipId)?.textContent).toBe(`正在备份或恢复此实例的存档，完成后才能${what}`);
     }
     click(button("删除实例"));
     await flush();
@@ -844,10 +844,10 @@ describe("实例详情：实例跟随全局、全局固定了默认 Java", () =>
     pinGlobal("C:/Java/jdk-17/bin/java.exe");
     await open("settings");
     expect(text()).toContain("低于要求的 Java 21，游戏无法启动");
-    expect(text()).toContain("这个实例跟随设置里固定的默认 Java。把默认 Java 改回自动选择，或在上面给这个实例单独选一个。");
-    expect(text()).not.toContain("换成自动选择，或装一个对应版本的 Java。");
+    expect(text()).toContain("此实例跟随设置中固定的默认 Java。请将默认 Java 改回自动选择，或在上方为此实例单独选择 Java。");
+    expect(text()).not.toContain("请改用自动选择，或安装对应版本的 Java。");
     expect([...document.querySelectorAll("button")].some((b) => b.textContent === "改用自动")).toBe(false);
-    click(button("去改默认 Java"));
+    click(button("更改默认 Java"));
     await flush();
     expect(nav.route).toEqual({ page: "settings", section: "java" });
     expect(callsOf(ipc, "set_instance_settings")).toEqual([]);
@@ -856,9 +856,9 @@ describe("实例详情：实例跟随全局、全局固定了默认 Java", () =>
   it("固定的默认 Java 已不在本机：标题说是设置里的默认 Java，同样给去设置的按钮", async () => {
     pinGlobal("C:/Java/gone/bin/java.exe");
     await open("settings");
-    expect(text()).toContain("设置里固定的默认 Java 已不在本机");
-    expect(text()).not.toContain("之前选的 Java 已不在本机");
-    click(button("去改默认 Java"));
+    expect(text()).toContain("设置中固定的默认 Java 已不在本机");
+    expect(text()).not.toContain("之前选择的 Java 已不在本机");
+    click(button("更改默认 Java"));
     await flush();
     expect(nav.route).toEqual({ page: "settings", section: "java" });
   });
@@ -871,7 +871,7 @@ describe("实例详情：实例跟随全局、全局固定了默认 Java", () =>
     view = undefined;
     pinGlobal("C:/Java/gone/bin/java.exe");
     await open("overview");
-    expect(text()).toContain("设置里固定的默认 Java 已不在本机");
+    expect(text()).toContain("设置中固定的默认 Java 已不在本机");
     expect(text()).not.toContain("自动 · 启动时下载");
   });
 });
@@ -884,28 +884,28 @@ describe("实例详情：设置页 Java 卡读不出来时标题说对是哪一�
     return found;
   };
 
-  it("版本要求的 Java 读不出来写「读不到这个版本要求的 Java」，不说成本机 Java 列表读不出来", async () => {
+  it("版本要求的 Java 读不出来写「无法读取此版本要求的 Java」，不说成本机 Java 列表读不出来", async () => {
     instances = instances.map((i) => (i.id === ID ? { ...i, java_major: null } : i));
     ipc.overrides.set("required_java", () => {
       throw new IpcError("network_failed", "版本清单下载失败");
     });
     await open("settings");
-    expect(cardOf("Java 运行时").textContent).toContain("读不到这个版本要求的 Java");
-    expect(cardOf("Java 运行时").textContent).not.toContain("读不到本机的 Java 列表");
+    expect(cardOf("Java 运行时").textContent).toContain("无法读取此版本要求的 Java");
+    expect(cardOf("Java 运行时").textContent).not.toContain("无法读取本机的 Java 列表");
   });
 
-  it("本机 Java 列表读不出来写「读不到本机的 Java 列表」", async () => {
+  it("本机 Java 列表读不出来写「无法读取本机的 Java 列表」", async () => {
     ipc.overrides.set("detect_java", () => {
       throw new IpcError("io", "注册表读不出来");
     });
     await open("settings");
-    expect(cardOf("Java 运行时").textContent).toContain("读不到本机的 Java 列表");
+    expect(cardOf("Java 运行时").textContent).toContain("无法读取本机的 Java 列表");
   });
 });
 
 describe("实例详情：新建还没落盘的实例", () => {
   // 安装命令一直不返回：实例只是状态层里的占位项，磁盘上还没有它的目录，后端打开哪个文件夹都只会报「未安装」
-  const pending = "新建的实例还没装好，装完后才能打开文件夹";
+  const pending = "新建的实例尚未安装完成，完成后才能打开文件夹";
 
   async function openPlaceholder(tab: InstanceTab) {
     ipc.overrides.set("install_version", () => new Promise(() => undefined));
@@ -937,7 +937,7 @@ describe("实例详情：新建还没落盘的实例", () => {
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "导出整合包");
     if (item === undefined) throw new Error("菜单里没有「导出整合包」");
     expect(item.getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(item)).toBe("新建的实例还没装好，装完后才能导出");
+    expect(await reasonOf(item)).toBe("新建的实例尚未安装完成，完成后才能导出");
     click(item);
     await flush();
     expect(callsOf(ipc, "preview_modpack_export")).toEqual([]);
@@ -1046,7 +1046,7 @@ describe("实例详情：新建与导入还没装好", () => {
   const NAME = "周末生存";
   const TITLE = "安装 1.21.1 + Fabric 0.16.10";
   const AVAILABLE_LATER = "安装完成后可用";
-  const RUNNING = `正在${TITLE}，进度可以在下载任务里查看。`;
+  const RUNNING = `正在${TITLE}。进度可在下载任务中查看。`;
   /** 概览安装横幅没有任务可画时的标题。 */
   const OVERVIEW_QUEUED = "安装任务排队中";
   const SLOW = "比平时慢一些，仍在加载…";
@@ -1120,7 +1120,7 @@ describe("实例详情：新建与导入还没装好", () => {
     if (tab === "overview") {
       // 横幅写任务标题与进度，下面只说装好后有什么，不再重复一遍在装什么
       expect(byRole("progressbar", TITLE).getAttribute("aria-valuenow")).toBe("0");
-      expect(text()).toContain("装好后这里会显示存档、Mod 与实例信息。");
+      expect(text()).toContain("安装完成后，此处将显示存档、Mod 与实例信息。");
       expect(text()).not.toContain(RUNNING);
     } else {
       expect(text()).toContain(RUNNING);
@@ -1181,7 +1181,7 @@ describe("实例详情：新建与导入还没装好", () => {
     expect(launcher.state.tasks.find((t) => t.instanceId === NAME)?.status).toBe("queued");
     act(() => nav.go({ page: "instance", id: NAME, tab: "logs" }));
     await flush();
-    expect(text()).toContain("安装任务排队中，等前面的任务完成后自动开始，进度可以在下载任务里查看。");
+    expect(text()).toContain("安装任务排队中，前面的任务完成后将自动开始。进度可在下载任务中查看。");
     expect(text()).not.toContain(RUNNING);
   });
 
@@ -1191,7 +1191,7 @@ describe("实例详情：新建与导入还没装好", () => {
       await vi.advanceTimersByTimeAsync(11_000);
     });
     expect(text()).toContain(AVAILABLE_LATER);
-    expect(text()).toContain("正在安装 1.21.1，进度可以在下载任务里查看。");
+    expect(text()).toContain("正在安装 1.21.1。进度可在下载任务中查看。");
     expect(text()).not.toContain("原版实例不加载 Mod");
     expect(skeletons()).toBe(0);
   });
@@ -1212,7 +1212,7 @@ describe("实例详情：新建与导入还没装好", () => {
     await passHold();
     expect(nav.route).toEqual({ page: "instance", id: NAME, tab: "mods" });
     expect(text()).not.toContain(AVAILABLE_LATER);
-    expect(text()).toContain("还没有安装 Mod");
+    expect(text()).toContain("尚未安装 Mod");
     expect(queriesFor(NAME)).toContain("list_mods");
     expect(skeletons()).toBe(0);
   });
@@ -1239,7 +1239,7 @@ describe("实例详情：新建与导入还没装好", () => {
     expect(nav.route).toEqual({ page: "instance", id: NAME, tab: "overview" });
     expect(text()).not.toContain(AVAILABLE_LATER);
     expect(text()).toContain("实例文件不完整，暂时无法启动");
-    expect(text()).toContain("安装没有完成：连接超时");
+    expect(text()).toContain("安装未完成：连接超时");
 
     click(button("更多操作"));
     const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "删除实例");
@@ -1282,7 +1282,7 @@ describe("实例详情：新建与导入还没装好", () => {
     expect(text()).toContain(RUNNING);
     await passHold();
     expect(nav.route).toEqual({ page: "instance", id: NAME, tab: "mods" });
-    expect(text()).toContain("安装任务已经结束，正在刷新实例列表…");
+    expect(text()).toContain("安装任务已结束，正在刷新实例列表…");
     // 读实例设置的那一次是状态层落地时写封面，不是页面的按需查询
     expect(queriesFor(NAME)).toEqual(["get_instance_settings"]);
 
@@ -1291,7 +1291,7 @@ describe("实例详情：新建与导入还没装好", () => {
       await settle(20);
     });
     expect(nav.route).toEqual({ page: "instance", id: NAME, tab: "mods" });
-    expect(text()).toContain("还没有安装 Mod");
+    expect(text()).toContain("尚未安装 Mod");
     expect(queriesFor(NAME)).toContain("list_mods");
   });
 
@@ -1321,7 +1321,7 @@ describe("实例详情：新建与导入还没装好", () => {
     expect(installLabel()).toBe("安装中 100%");
     // 收尾那一拍过了、概览换成「正在刷新」时，头图仍是同一句，不与说明卡对不上
     await passHold();
-    expect(text()).toContain("安装任务已经结束，正在刷新实例列表…");
+    expect(text()).toContain("安装任务已结束，正在刷新实例列表…");
     expect(installLabel()).toBe("安装中 100%");
     expect(installChips()).toHaveLength(1);
 
@@ -1355,7 +1355,7 @@ describe("实例详情：新建与导入还没装好", () => {
       await settle(20);
     });
     expect(nav.route).toEqual({ page: "instance", id: NAME, tab: "overview" });
-    expect(text()).toContain("安装没有完成：连接超时");
+    expect(text()).toContain("安装未完成：连接超时");
     expect(button("修复实例")).toBeDefined();
   });
 
@@ -1381,8 +1381,8 @@ describe("实例详情：新建与导入还没装好", () => {
     await flush();
     await create(NAME);
     expect(launcher.state.tasks.find((t) => t.instanceId === NAME)?.status).toBe("failed");
-    expect(text()).toContain("安装没有完成");
-    expect(text()).toContain("网络连接失败。可以重试，或到下载任务里查看。");
+    expect(text()).toContain("安装失败");
+    expect(text()).toContain("网络连接失败。");
 
     // 断网时重试必然又失败一次：与下载任务页同一个口径，带原因禁用，点了不重排
     const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
@@ -1404,7 +1404,7 @@ describe("实例详情：新建与导入还没装好", () => {
     expect(attempts).toBe(2);
     expect(launcher.state.tasks.filter((t) => t.instanceId === NAME).map((t) => [t.status, t.attempt])).toEqual([["running", 2]]);
     expect(text()).toContain(RUNNING);
-    expect(text()).not.toContain("安装没有完成");
+    expect(text()).not.toContain("安装失败");
   });
 
   it("失败后换了游戏目录：失败说明里的重试置灰、聚焦写明发起于哪个目录，点了不重排；切回去后照常可点", async () => {
@@ -1436,11 +1436,11 @@ describe("实例详情：新建与导入还没装好", () => {
     ipc.overrides.set("get_config", () => configDto({ game_dir: other, memory: { max_mb: 4096, min_mb: null, auto: false } }));
     await act(() => launcher.actions.setGameDirectory(other));
     await flush();
-    expect(text()).toContain("安装没有完成");
+    expect(text()).toContain("安装失败");
     const retry = button("重试");
     expect(retry.getAttribute("aria-disabled")).toBe("true");
     focusByKeyboard(retry);
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(`这个任务发起于游戏目录 ${origin}，切回去再重试`);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(`此任务发起于游戏目录 ${origin}，请切换回该目录后重试`);
     click(retry);
     await flush();
     expect(attempts).toBe(1);
@@ -1487,14 +1487,14 @@ describe("实例详情：新建与导入还没装好", () => {
       });
       await settle();
     });
-    expect(text()).toContain("导入没有完成");
+    expect(text()).toContain("导入失败");
     expect(text()).toContain(`${message}。`);
     expect(text()).not.toContain("可以重试");
 
     const retry = button("重试");
     expect(retry.getAttribute("aria-disabled")).toBe("true");
     focusByKeyboard(retry);
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("原样重试，结果不会变");
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("按原样重试将得到相同结果");
     click(retry);
     await flush();
     expect(attempts).toBe(1);
@@ -1507,7 +1507,7 @@ describe("实例详情：新建与导入还没装好", () => {
       window.dispatchEvent(new Event("offline"));
     });
     focusByKeyboard(button("重试"));
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("原样重试，结果不会变");
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("按原样重试将得到相同结果");
   });
 
   it("没装成是因为有文件要手动下载：说明块不提重试，「查看这些文件」打开清单，都找到后重新安装", async () => {
@@ -1548,13 +1548,13 @@ describe("实例详情：新建与导入还没装好", () => {
     click(button("查看这些文件"));
     await flush();
     seedMockDownloads(["locked.jar"]);
-    click(button("我已下载，重新检查"));
+    click(button("已下载，重新检查"));
     await flush();
     click(button("重新安装"));
     await flush();
     expect(attempts).toBe(2);
     expect(launcher.state.tasks.filter((t) => t.instanceId === NAME).map((t) => [t.status, t.attempt])).toEqual([["running", 2]]);
-    expect(text()).not.toContain("安装没有完成");
+    expect(text()).not.toContain("安装失败");
   });
 
   it("清单里「重新安装」时断网：只提示联网后才能重试，任务不重排；联网后再点才重排", async () => {
@@ -1598,7 +1598,7 @@ describe("实例详情：新建与导入还没装好", () => {
     const reachReinstall = async () => {
       click(button("查看这些文件"));
       await flush();
-      click(button("我已下载，重新检查", openLayer()));
+      click(button("已下载，重新检查", openLayer()));
       await flush();
     };
     seedMockDownloads(["locked.jar"]);
@@ -1615,7 +1615,7 @@ describe("实例详情：新建与导入还没装好", () => {
     await flush();
     expect(attempts).toBe(1);
     expect(launcher.state.tasks.filter((t) => t.instanceId === NAME).map((t) => [t.status, t.attempt])).toEqual([["failed", 1]]);
-    expect(offlineToasts()).toEqual([["warning", "没有网络连接"]]);
+    expect(offlineToasts()).toEqual([["warning", "无网络连接"]]);
 
     onLine.mockReturnValue(true);
     act(() => {
@@ -1626,7 +1626,7 @@ describe("实例详情：新建与导入还没装好", () => {
     await flush();
     expect(attempts).toBe(2);
     expect(launcher.state.tasks.filter((t) => t.instanceId === NAME).map((t) => [t.status, t.attempt])).toEqual([["running", 2]]);
-    expect(offlineToasts()).toEqual([["warning", "没有网络连接"]]);
+    expect(offlineToasts()).toEqual([["warning", "无网络连接"]]);
   });
 
   it("概览上「全部找到」后任务重新排队：说明卡不卸载，被拦文件的清单还挂着放完退场，不在同一帧连遮罩一起消失", async () => {
@@ -1660,19 +1660,19 @@ describe("实例详情：新建与导入还没装好", () => {
     );
     await flush();
     await create(NAME);
-    const card = [...document.querySelectorAll("h2")].find((h) => h.textContent === "安装没有完成")?.closest("[data-pad]");
+    const card = [...document.querySelectorAll("h2")].find((h) => h.textContent === "安装失败")?.closest("[data-pad]");
     if (card === undefined || card === null) throw new Error("失败时应有说明卡");
 
     click(button("查看这些文件"));
     await flush();
     seedMockDownloads(["locked.jar"]);
-    click(button("我已下载，重新检查"));
+    click(button("已下载，重新检查"));
     await flush();
     click(button("重新安装"));
     await flush();
     expect(attempts).toBe(2);
     expect(document.body.contains(card)).toBe(true);
-    expect(text()).toContain("装好后这里会显示存档、Mod 与实例信息。");
+    expect(text()).toContain("安装完成后，此处将显示存档、Mod 与实例信息。");
     expect(document.querySelector("[data-sk-modal-layer][data-exiting]")).not.toBeNull();
   });
 
@@ -1699,13 +1699,13 @@ describe("实例详情：新建与导入还没装好", () => {
     expect(liveBars().map((bar) => bar.getAttribute("aria-valuenow"))).toEqual(["100"]);
     expect(text()).toContain(" · 1.0 MB/s · 共 40.0 KB");
     expect(text()).not.toContain(OVERVIEW_QUEUED);
-    expect(text()).toContain("装好后这里会显示存档、Mod 与实例信息。");
-    expect(text()).not.toContain("安装任务已经结束，正在刷新实例列表…");
+    expect(text()).toContain("安装完成后，此处将显示存档、Mod 与实例信息。");
+    expect(text()).not.toContain("安装任务已结束，正在刷新实例列表…");
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(COMPLETION_HOLD_S * 1000);
     });
-    expect(text()).toContain("安装任务已经结束，正在刷新实例列表…");
+    expect(text()).toContain("安装任务已结束，正在刷新实例列表…");
     expect(document.body.contains(card)).toBe(true);
     expect(bars()).toHaveLength(1);
     expect(liveBars()).toHaveLength(0);
@@ -1743,7 +1743,7 @@ describe("实例详情：新建与导入还没装好", () => {
       });
       // 没有收尾那一拍：完成的同一次提交里横幅就撤下，说明卡直接换成正在刷新
       expect(launcher.state.tasks.find((t) => t.id === task.id)?.status).toBe("done");
-      expect(text()).toContain("安装任务已经结束，正在刷新实例列表…");
+      expect(text()).toContain("安装任务已结束，正在刷新实例列表…");
       expect(liveBars()).toEqual([]);
       expect(shown(exitingBars())).toEqual([[TITLE, "100"]]);
       expect(text()).toContain(" · 1.0 MB/s · 共 40.0 KB");
@@ -1808,9 +1808,9 @@ describe("实例详情：导出整合包入口", () => {
   });
 
   it.each<[string, Partial<InstanceDto>, string]>([
-    ["补全进行中", { activity: "repairing" }, "安装任务正在写这个实例的文件夹，完成后才能导出"],
-    ["正在重命名", { activity: "renaming" }, "正在重命名这个实例，完成后才能导出"],
-    ["正在删除", { activity: "deleting" }, "正在删除这个实例"],
+    ["补全进行中", { activity: "repairing" }, "安装任务正在写入此实例的文件夹，完成后才能导出"],
+    ["正在重命名", { activity: "renaming" }, "正在重命名此实例，完成后才能导出"],
+    ["正在删除", { activity: "deleting" }, "正在删除此实例"],
     ["文件不完整", { status: "broken", broken_reason: "缺少版本 JSON" }, "实例文件不完整，修复后才能导出"],
   ])("%s：菜单项带原因禁用，点了不读导出预览", async (_case, patch, reason) => {
     instances = instances.map((i) => (i.id === ID ? { ...i, ...patch } : i));
@@ -1846,14 +1846,14 @@ describe("实例详情：导出整合包入口", () => {
     click(button("更多操作"));
     const item = exportItem();
     expect(item.getAttribute("aria-disabled")).toBe("true");
-    expect(await tipOf(item)).toBe("安装任务正在写这个实例的文件夹，完成后才能导出");
+    expect(await tipOf(item)).toBe("安装任务正在写入此实例的文件夹，完成后才能导出");
   });
 });
 
 describe("实例详情：工作目录与实例设置的占用", () => {
   // 打开 mods、saves、logs 这类工作子目录（缺了要先建）与写实例设置时后端会占住实例，与安装、补全、改名、删除互斥
-  const folderReason = "安装任务正在写这个实例的文件夹，完成后才能打开";
-  const settingsReason = "安装任务正在写这个实例的文件夹，完成后才能改设置";
+  const folderReason = "安装任务正在写入此实例的文件夹，完成后才能打开";
+  const settingsReason = "安装任务正在写入此实例的文件夹，完成后才能更改设置";
   const lastLog = (): LaunchLogDto => ({
     path: "latest.log",
     started_at: NOW - DAY,
@@ -1932,7 +1932,7 @@ describe("实例详情：工作目录与实例设置的占用", () => {
     instances = instances.map((i) => (i.id === ID ? { ...i, activity: "repairing" } : i));
     await open("settings");
     expect(text()).toContain(settingsReason);
-    const custom = byRole("radio", "为这个实例单独设置");
+    const custom = byRole("radio", "为此实例单独设置");
     expect((custom as HTMLButtonElement).disabled).toBe(true);
     click(custom);
     const fullscreen = byRole("switch", "全屏启动");
@@ -1962,7 +1962,7 @@ describe("实例详情：工作目录与实例设置的占用", () => {
     // 检查更新会把反查到的身份回写卷宗，后端照改动 Mod 占住实例，与补全互斥
     const asked = callsOf(ipc, "check_updates").length;
     const check = button("检查更新");
-    await expectLockedWith(check, "安装任务正在写这个实例的文件夹，完成后才能检查更新");
+    await expectLockedWith(check, "安装任务正在写入此实例的文件夹，完成后才能检查更新");
     click(check);
     await flush();
     expect(callsOf(ipc, "check_updates")).toHaveLength(asked);
@@ -1981,11 +1981,11 @@ describe("实例详情：工作目录与实例设置的占用", () => {
   it("后端正在改名这个实例：打开工作子目录与改设置同样提前禁用", async () => {
     instances = instances.map((i) => (i.id === ID ? { ...i, activity: "renaming" } : i));
     await open("settings");
-    expect(text()).toContain("正在重命名这个实例，完成后才能改设置");
+    expect(text()).toContain("正在重命名此实例，完成后才能更改设置");
     expect(byRole("switch", "全屏启动").getAttribute("aria-disabled")).toBe("true");
     click(byRole("tab", "概览"));
     await flush();
-    await expectLockedWith(iconButton("打开存档文件夹"), "正在重命名这个实例，完成后才能打开");
+    await expectLockedWith(iconButton("打开存档文件夹"), "正在重命名此实例，完成后才能打开");
   });
 
   it("游戏运行中：打开这些文件夹与改实例设置照常可用", async () => {
@@ -2015,7 +2015,7 @@ describe("实例详情：工作目录与实例设置的占用", () => {
     ]);
     click(byRole("tab", "设置"));
     await flush();
-    expect(text()).toContain("游戏正在运行，这里的改动会在下次启动时生效。");
+    expect(text()).toContain("游戏正在运行，此处的改动将在下次启动时生效。");
     click(byRole("switch", "全屏启动"));
     await flush();
     expect(callsOf(ipc, "set_instance_settings").map((a) => (a.settings as InstanceSettingsDto).fullscreen)).toEqual([true]);
@@ -2026,29 +2026,29 @@ describe("实例详情：版本隔离说明", () => {
   it("跟随全局、策略本不隔离但后端已强制隔离：写清是实例文件夹里的内容留住了它，不写和策略相反的一句空话", async () => {
     instances = instances.map((i) => (i.id === "创造" ? { ...i, isolated: true } : i));
     await open("settings", "创造");
-    expect(text()).toContain("这个实例的文件夹里已有存档或 Mod，仍然单独存放。");
-    expect(text()).not.toContain("这个实例会独立存放存档与配置。");
-    expect(text()).not.toContain("这个实例与其他未隔离的实例共用存档与配置。");
+    expect(text()).toContain("此实例的文件夹中已有存档或 Mod，仍单独存放。");
+    expect(text()).not.toContain("此实例独立存放存档与配置。");
+    expect(text()).not.toContain("此实例与其他未隔离的实例共用存档与配置。");
   });
 
   it("跟随全局、策略本来就隔离：写独立存放，不提强制", async () => {
     instances = instances.map((i) => (i.id === "创造" ? { ...i, release_type: "snapshot", isolated: true } : i));
     await open("settings", "创造");
-    expect(text()).toContain("这个实例会独立存放存档与配置。");
-    expect(text()).not.toContain("仍然单独存放");
+    expect(text()).toContain("此实例独立存放存档与配置。");
+    expect(text()).not.toContain("仍单独存放");
   });
 
   it("后端也说不隔离时写共用", async () => {
     instances = instances.map((i) => (i.id === "创造" ? { ...i, isolated: false } : i));
     await open("settings", "创造");
-    expect(text()).toContain("这个实例与其他未隔离的实例共用存档与配置。");
+    expect(text()).toContain("此实例与其他未隔离的实例共用存档与配置。");
   });
 
   it("设成关闭、但实例文件夹里已有存档或 Mod：后端仍然隔离，说明写实情，不写共用", async () => {
     settings = { ...settings, isolation: "disabled" };
     instances = instances.map((i) => (i.id === "创造" ? { ...i, isolated: true } : i));
     await open("settings", "创造");
-    expect(text()).toContain("这个实例的文件夹里已有存档或 Mod，仍然单独存放。");
+    expect(text()).toContain("此实例的文件夹中已有存档或 Mod，仍单独存放。");
     expect(text()).not.toContain("与其他未隔离的实例共用 .minecraft 下的存档与配置。");
   });
 
@@ -2074,7 +2074,7 @@ describe("实例详情：整合包没导入完", () => {
     );
   });
 
-  const NOTE = "整合包没有导入完，缺的 Mod 与配置补全补不回来，删掉这个实例后重新导入。";
+  const NOTE = "整合包导入未完成，补全无法补回缺失的 Mod 与配置。请删除此实例后重新导入。";
 
   /** 此刻在场（不在退场中）的重新导入横幅的正文；没有这条横幅时报错。 */
   const reimportBody = (): string | null | undefined => {
@@ -2103,7 +2103,7 @@ describe("实例详情：整合包没导入完", () => {
         ? {
             ...i,
             broken_reason: "缺少版本 JSON",
-            unrepairable_reason: "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入",
+            unrepairable_reason: "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入",
             unrepairable_kind: "modpack",
             mc_version: null,
           }
@@ -2139,7 +2139,7 @@ describe("实例详情：整合包没导入完", () => {
   it("设置页的补全行换成重新导入", async () => {
     await open("settings");
     expect(() => button("补全")).toThrow();
-    expect(text()).toContain("整合包没有导入完，缺的 Mod 与配置补全补不回来，删掉这个实例后重新导入。");
+    expect(text()).toContain("整合包导入未完成，补全无法补回缺失的 Mod 与配置。请删除此实例后重新导入。");
     click(button("重新导入"));
     expect(nav.route).toEqual({ page: "discover", kind: "modpack", open: { platform: "curseforge", projectId: "285109" } });
   });
@@ -2157,7 +2157,7 @@ describe("实例详情：整合包没导入完", () => {
     });
     const tipId = repair.getAttribute("aria-describedby");
     if (tipId === null) throw new Error("「补全游戏文件」悬停后没有关联提示气泡");
-    expect(document.getElementById(tipId)?.textContent).toBe("整合包没有导入完，缺的 Mod 与配置补全补不回来，删掉这个实例后重新导入。");
+    expect(document.getElementById(tipId)?.textContent).toBe("整合包导入未完成，补全无法补回缺失的 Mod 与配置。请删除此实例后重新导入。");
     click(repair);
     await flush();
     expect(callsOf(ipc, "repair_instance")).toEqual([]);
@@ -2188,7 +2188,7 @@ describe("实例详情：补全修不好的损坏实例", () => {
 
   it("概览横幅：标题不说暂时，正文是后端给的原因原文而不是损坏原因，不给「修复实例」，给「删除实例」", async () => {
     await open("overview");
-    const title = [...document.querySelectorAll("div")].find((el) => el.childElementCount === 0 && el.textContent === "实例文件不完整，补全修不好" && live(el));
+    const title = [...document.querySelectorAll("div")].find((el) => el.childElementCount === 0 && el.textContent === "实例文件不完整，无法通过补全修复" && live(el));
     if (title === undefined) throw new Error("没有损坏横幅");
     expect(text()).not.toContain("暂时无法启动");
     expect(title.nextElementSibling?.textContent).toBe(UNREPAIRABLE);
@@ -2200,7 +2200,7 @@ describe("实例详情：补全修不好的损坏实例", () => {
 
   it("概览横幅的「删除实例」走删除确认：先问后端删除预览，确认框写着要删的实例，确认后删的就是它，不发补全", async () => {
     await open("overview");
-    const title = [...document.querySelectorAll("div")].find((el) => el.childElementCount === 0 && el.textContent === "实例文件不完整，补全修不好" && live(el));
+    const title = [...document.querySelectorAll("div")].find((el) => el.childElementCount === 0 && el.textContent === "实例文件不完整，无法通过补全修复" && live(el));
     const banner = title === undefined ? null : title.closest<HTMLElement>('[class*="_banner_"]');
     if (banner === null) throw new Error("没有损坏横幅");
     const remove = button("删除实例", banner);
@@ -2219,7 +2219,7 @@ describe("实例详情：补全修不好的损坏实例", () => {
   it("实例被别的实例当作基底时，概览横幅的「删除实例」带原因禁用：点了不问删除预览、不开确认框", async () => {
     instances = instances.map((i) => (i.id === ID ? { ...i, activity: "inherited", used_by: "Fabric 整合" } : i));
     await open("overview");
-    const title = [...document.querySelectorAll("div")].find((el) => el.childElementCount === 0 && el.textContent === "实例文件不完整，补全修不好" && live(el));
+    const title = [...document.querySelectorAll("div")].find((el) => el.childElementCount === 0 && el.textContent === "实例文件不完整，无法通过补全修复" && live(el));
     const banner = title === undefined ? null : title.closest<HTMLElement>('[class*="_banner_"]');
     if (banner === null) throw new Error("没有损坏横幅");
     const remove = button("删除实例", banner);
@@ -2235,8 +2235,8 @@ describe("实例详情：补全修不好的损坏实例", () => {
   });
 
   describe("修不好时按剩下的出路给按钮", () => {
-    const UNREADABLE = `版本 JSON 读不出来：文件 IO 失败: D:\\Games\\.minecraft\\versions\\${ID}\\${ID}.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)`;
-    const RENAMABLE = "缺少版本 JSON，也没有记下当初装的是什么；目录里有一份叫 1.20.1-NeoForge.json 的版本文件，把实例改名成 1.20.1-NeoForge 就能认出来";
+    const UNREADABLE = `无法读取版本 JSON：文件 IO 失败: D:\\Games\\.minecraft\\versions\\${ID}\\${ID}.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)`;
+    const RENAMABLE = "缺少版本 JSON，也没有记下当初装的是什么。目录中有名为 1.20.1-NeoForge.json 的版本文件，将实例重命名为 1.20.1-NeoForge 后即可识别";
     // 有安装记录也修不好：读不出来时补全不照记录重装
     const INSTALL_RECORD: InstanceDto["incomplete"] = {
       kind: "install",
@@ -2265,18 +2265,18 @@ describe("实例详情：补全修不好的损坏实例", () => {
 
     // 扫描只重读版本 JSON、不动未完成标记：带着标记的读得出来以后照样判成要修复，提示不能说扫描就恢复
     it.each<[string, InstanceDto["incomplete"], string]>([
-      ["没有未完成标记：扫描就能恢复", null, "关掉占用它的程序或修好读取权限后，重新扫描就能恢复。"],
-      ["带着新建的未完成标记：扫描后还要再修复一次", INSTALL_RECORD, "关掉占用它的程序或修好读取权限后重新扫描，扫描后还要再修复一次。"],
+      ["没有未完成标记：扫描就能恢复", null, "请关闭占用该文件的程序或修复读取权限，重新扫描后即可恢复。"],
+      ["带着新建的未完成标记：扫描后还要再修复一次", INSTALL_RECORD, "请关闭占用该文件的程序或修复读取权限，然后重新扫描。扫描后需要再修复一次。"],
       [
         "带着补全的未完成标记：同样要再修复一次",
         { kind: "repair", outcome: "failed", started_at: NOW - DAY, spec: null, error: { code: "network_failed", message: "下载失败" } },
-        "关掉占用它的程序或修好读取权限后重新扫描，扫描后还要再修复一次。",
+        "请关闭占用该文件的程序或修复读取权限，然后重新扫描。扫描后需要再修复一次。",
       ],
-    ])("版本 JSON 读不出来、%s：标题说暂时无法启动、不说文件不完整，正文是后端原因接上这句提示，只给「重新扫描」", async (_name, incomplete, hint) => {
+    ])("无法读取版本 JSON、%s：标题说暂时无法启动、不说文件不完整，正文是后端原因接上这句提示，只给「重新扫描」", async (_name, incomplete, hint) => {
       instances = instances.map((i) => (i.id === ID ? unreadable({ incomplete }) : i));
       await open("overview");
-      expect(titleOf("版本 JSON 读不出来，暂时无法启动").nextElementSibling?.textContent).toBe(`${UNREADABLE}。${hint}`);
-      expect([...bannerOf("版本 JSON 读不出来，暂时无法启动").querySelectorAll("button")].map(textOf)).toEqual(["重新扫描"]);
+      expect(titleOf("版本 JSON 读取失败，暂时无法启动").nextElementSibling?.textContent).toBe(`${UNREADABLE}。${hint}`);
+      expect([...bannerOf("版本 JSON 读取失败，暂时无法启动").querySelectorAll("button")].map(textOf)).toEqual(["重新扫描"]);
       expect(text()).not.toContain("实例文件不完整");
       expect(text()).not.toContain("补全修不好");
       expect(() => button("修复实例")).toThrow("找不到按钮");
@@ -2286,18 +2286,18 @@ describe("实例详情：补全修不好的损坏实例", () => {
       instances = instances.map((i) => (i.id === ID ? unreadable() : i));
       await open("overview");
       instances = instances.map((i) => (i.id === ID ? instanceDto(ID, { incomplete: INSTALL_RECORD }) : i));
-      click(button("重新扫描", bannerOf("版本 JSON 读不出来，暂时无法启动")));
+      click(button("重新扫描", bannerOf("版本 JSON 读取失败，暂时无法启动")));
       await flush();
-      expect(() => titleOf("版本 JSON 读不出来，暂时无法启动")).toThrow("没有标题为");
+      expect(() => titleOf("版本 JSON 读取失败，暂时无法启动")).toThrow("没有标题为");
       expect(launcher.state.instances.find((i) => i.id === ID)?.status).toBe("broken");
       expect(button("修复实例", bannerOf("实例文件不完整，暂时无法启动")).getAttribute("aria-disabled")).toBeNull();
     });
 
-    it("头图的损坏标签：读不出来的写「版本 JSON 读不出来」，不写文件不完整；带改名目标的照旧写文件不完整", async () => {
+    it("头图的损坏标签：读不出来的写「无法读取版本 JSON」，不写文件不完整；带改名目标的照旧写文件不完整", async () => {
       const heroChips = () => [...document.querySelectorAll<HTMLElement>('section [class*="_heroChip_"]')].filter(live).map(textOf);
       instances = instances.map((i) => (i.id === ID ? unreadable() : i));
       await open("overview");
-      expect(heroChips()).toEqual(["版本 JSON 读不出来"]);
+      expect(heroChips()).toEqual(["无法读取版本 JSON"]);
       view?.unmount();
       instances = instances.map((i) => (i.id === ID ? renamable() : i));
       await open("overview");
@@ -2310,22 +2310,22 @@ describe("实例详情：补全修不好的损坏实例", () => {
       const scans = callsOf(ipc, "list_instances").length;
       const errorsBefore = errorToasts();
       instances = instances.map((i) => (i.id === ID ? instanceDto(ID) : i));
-      click(button("重新扫描", bannerOf("版本 JSON 读不出来，暂时无法启动")));
+      click(button("重新扫描", bannerOf("版本 JSON 读取失败，暂时无法启动")));
       await flush();
       expect(callsOf(ipc, "list_instances")).toHaveLength(scans + 1);
-      expect(() => titleOf("版本 JSON 读不出来，暂时无法启动")).toThrow("没有标题为");
+      expect(() => titleOf("版本 JSON 读取失败，暂时无法启动")).toThrow("没有标题为");
       expect(launcher.state.instances.find((i) => i.id === ID)?.status).toBe("ready");
       expect(errorToasts()).toEqual(errorsBefore);
     });
 
-    it("「重新扫描」读取失败：没回来时按钮转圈、再按不多扫一次；失败后按实例列表没能刷新报错，横幅留着，按钮又能按", async () => {
+    it("「重新扫描」读取失败：没回来时按钮转圈、再按不多扫一次；失败后按无法刷新实例列表报错，横幅留着，按钮又能按", async () => {
       instances = instances.map((i) => (i.id === ID ? unreadable() : i));
       await open("overview");
       const errorsBefore = errorToasts();
       const scans = callsOf(ipc, "list_instances").length;
       const pending = deferred<InstanceDto[]>();
       ipc.overrides.set("list_instances", () => pending.promise);
-      const rescan = button("重新扫描", bannerOf("版本 JSON 读不出来，暂时无法启动"));
+      const rescan = button("重新扫描", bannerOf("版本 JSON 读取失败，暂时无法启动"));
       click(rescan);
       await flush();
       expect(rescan.getAttribute("aria-busy")).toBe("true");
@@ -2337,12 +2337,12 @@ describe("实例详情：补全修不好的损坏实例", () => {
         pending.reject(new IpcError("io", "游戏目录读不出来"));
         await settle(20);
       });
-      expect(errorToasts()).toEqual([...errorsBefore, ["实例列表没能刷新", "游戏目录读不出来"]]);
-      expect(button("重新扫描", bannerOf("版本 JSON 读不出来，暂时无法启动"))).toBe(rescan);
+      expect(errorToasts()).toEqual([...errorsBefore, ["无法刷新实例列表", "游戏目录读不出来"]]);
+      expect(button("重新扫描", bannerOf("版本 JSON 读取失败，暂时无法启动"))).toBe(rescan);
       expect(rescan.getAttribute("aria-busy")).toBeNull();
     });
 
-    it("目录里有一份改个名就认得出的版本 JSON：先给「改名为」，删除退到次一级；点了照改名流程改成那个名字，成了完好的实例", async () => {
+    it("目录里有一份改个名就认得出的版本 JSON：先给「重命名为」，删除退到次一级；点了照改名流程改成那个名字，成了完好的实例", async () => {
       instances = instances.map((i) => (i.id === ID ? renamable() : i));
       ipc.overrides.set("rename_instance", (args) => {
         const to = String(args.newName);
@@ -2350,28 +2350,28 @@ describe("实例详情：补全修不好的损坏实例", () => {
         return { id: to };
       });
       await open("overview");
-      expect(titleOf("实例文件不完整，补全修不好").nextElementSibling?.textContent).toBe(RENAMABLE);
-      const banner = bannerOf("实例文件不完整，补全修不好");
+      expect(titleOf("实例文件不完整，无法通过补全修复").nextElementSibling?.textContent).toBe(RENAMABLE);
+      const banner = bannerOf("实例文件不完整，无法通过补全修复");
       expect([...banner.querySelectorAll("button")].map((b) => [textOf(b), b.dataset.variant])).toEqual([
-        ["改名为「1.20.1-NeoForge」", "secondary"],
+        ["重命名为「1.20.1-NeoForge」", "secondary"],
         ["删除实例", "ghost"],
       ]);
-      click(button("改名为「1.20.1-NeoForge」", banner));
+      click(button("重命名为「1.20.1-NeoForge」", banner));
       await flush();
       expect(callsOf(ipc, "rename_instance")).toEqual([{ id: ID, newName: "1.20.1-NeoForge" }]);
       expect(toastTitles()).toContain("已重命名为「1.20.1-NeoForge」");
       expect(nav.route).toEqual({ page: "instance", id: "1.20.1-NeoForge", tab: "overview" });
-      expect(() => titleOf("实例文件不完整，补全修不好")).toThrow("没有标题为");
+      expect(() => titleOf("实例文件不完整，无法通过补全修复")).toThrow("没有标题为");
       expect(callsOf(ipc, "preview_instance_deletion")).toEqual([]);
     });
 
-    it("改名失败：没回来时按钮转圈、再按不多发一次改名；失败后按没能重命名实例报错，横幅留着，改名按钮又能按", async () => {
+    it("改名失败：没回来时按钮转圈、再按不多发一次改名；失败后按无法重命名实例报错，横幅留着，改名按钮又能按", async () => {
       instances = instances.map((i) => (i.id === ID ? renamable() : i));
       const pending = deferred<{ id: string }>();
       ipc.overrides.set("rename_instance", () => pending.promise);
       await open("overview");
       const errorsBefore = errorToasts();
-      const rename = button("改名为「1.20.1-NeoForge」", bannerOf("实例文件不完整，补全修不好"));
+      const rename = button("重命名为「1.20.1-NeoForge」", bannerOf("实例文件不完整，无法通过补全修复"));
       click(rename);
       await flush();
       expect(rename.getAttribute("aria-busy")).toBe("true");
@@ -2382,17 +2382,17 @@ describe("实例详情：补全修不好的损坏实例", () => {
         pending.reject(new IpcError("io", "目标文件夹被占用"));
         await settle(20);
       });
-      expect(errorToasts()).toEqual([...errorsBefore, ["没能重命名实例", "目标文件夹被占用"]]);
+      expect(errorToasts()).toEqual([...errorsBefore, ["无法重命名实例", "目标文件夹被占用"]]);
       expect(rename.isConnected).toBe(true);
       expect(rename.getAttribute("aria-busy")).toBeNull();
       expect(nav.route).toEqual({ page: "instance", id: ID, tab: "overview" });
     });
 
-    it("被别的实例当作基底时：「改名为」与「删除实例」都带原因禁用，点了不改名、不开删除确认", async () => {
+    it("被别的实例当作基底时：「重命名为」与「删除实例」都带原因禁用，点了不改名、不开删除确认", async () => {
       instances = instances.map((i) => (i.id === ID ? renamable({ activity: "inherited", used_by: "Fabric 整合" }) : i));
       await open("overview");
-      const banner = bannerOf("实例文件不完整，补全修不好");
-      const rename = button("改名为「1.20.1-NeoForge」", banner);
+      const banner = bannerOf("实例文件不完整，无法通过补全修复");
+      const rename = button("重命名为「1.20.1-NeoForge」", banner);
       const remove = button("删除实例", banner);
       expect([rename.getAttribute("aria-disabled"), remove.getAttribute("aria-disabled")]).toEqual(["true", "true"]);
       expect(await tipOf(rename)).toBe("实例「Fabric 整合」正在使用它，结束后才能重命名");
@@ -2408,7 +2408,7 @@ describe("实例详情：补全修不好的损坏实例", () => {
       expect(errorToasts()).toEqual(errorsBefore);
     });
 
-    it("改名目标已被排队中的新建占着（盘上还没有它的目录）：「改名为」带重名的原因禁用，点了不改名、不弹错误；删除照常能按", async () => {
+    it("改名目标已被排队中的新建占着（盘上还没有它的目录）：「重命名为」带重名的原因禁用，点了不改名、不弹错误；删除照常能按", async () => {
       instances = instances.map((i) => (i.id === ID ? renamable() : i));
       ipc.overrides.set("install_version", () => new Promise(() => undefined));
       await open("overview");
@@ -2417,26 +2417,26 @@ describe("实例详情：补全修不好的损坏实例", () => {
         await settle();
       });
       expect(launcher.state.instances.find((i) => i.id === "1.20.1-NeoForge")?.placeholder).toBe(true);
-      const banner = bannerOf("实例文件不完整，补全修不好");
-      const rename = button("改名为「1.20.1-NeoForge」", banner);
+      const banner = bannerOf("实例文件不完整，无法通过补全修复");
+      const rename = button("重命名为「1.20.1-NeoForge」", banner);
       // 带原因的禁用仍可聚焦，读屏读出不可用
       expect([rename.disabled, rename.getAttribute("aria-disabled")]).toEqual([false, "true"]);
-      expect(await tipOf(rename)).toBe("已经有同名的实例了，换一个吧");
+      expect(await tipOf(rename)).toBe("已存在同名实例，请使用其他名称");
       const errorsBefore = errorToasts();
       click(rename);
       await flush();
       expect(callsOf(ipc, "rename_instance")).toEqual([]);
-      // 状态层改名前的校验同样拦得住，但会弹「没能重命名实例」：没有新的错误通知才说明点击在按钮上就被拦下了
+      // 状态层改名前的校验同样拦得住，但会弹「无法重命名实例」：没有新的错误通知才说明点击在按钮上就被拦下了
       expect(errorToasts()).toEqual(errorsBefore);
       expect(button("删除实例", banner).getAttribute("aria-disabled")).toBeNull();
     });
 
     // 名字改不成是状态容器发请求之前先拒的，锁放开了照样改不成：两样都在时说名字，不让玩家白等备份结束；与实例库横幅同一个先后
     it.each<[string, InstanceDto["activity"], boolean, string]>([
-      ["正在备份存档、同时改名目标已被排队中的新建占着：说重名，不说等备份完成", "backing_up", true, "已经有同名的实例了，换一个吧"],
-      ["只在备份存档：说等备份完成", "backing_up", false, "正在备份或恢复这个实例的存档，完成后才能重命名"],
-      ["只有改名目标被排队中的新建占着：说重名", null, true, "已经有同名的实例了，换一个吧"],
-    ])("「改名为」此刻改不成，%s；点了不改名", async (_name, activity, taken, reason) => {
+      ["正在备份存档、同时改名目标已被排队中的新建占着：说重名，不说等备份完成", "backing_up", true, "已存在同名实例，请使用其他名称"],
+      ["只在备份存档：说等备份完成", "backing_up", false, "正在备份或恢复此实例的存档，完成后才能重命名"],
+      ["只有改名目标被排队中的新建占着：说重名", null, true, "已存在同名实例，请使用其他名称"],
+    ])("「重命名为」此刻改不成，%s；点了不改名", async (_name, activity, taken, reason) => {
       instances = instances.map((i) => (i.id === ID ? renamable({ activity }) : i));
       ipc.overrides.set("install_version", () => new Promise(() => undefined));
       await open("overview");
@@ -2448,7 +2448,7 @@ describe("实例详情：补全修不好的损坏实例", () => {
       }
       expect(launcher.state.instances.find((i) => i.id === ID)?.activity).toBe(activity);
       expect(launcher.state.instances.some((i) => i.id === "1.20.1-NeoForge")).toBe(taken);
-      const rename = button("改名为「1.20.1-NeoForge」", bannerOf("实例文件不完整，补全修不好"));
+      const rename = button("重命名为「1.20.1-NeoForge」", bannerOf("实例文件不完整，无法通过补全修复"));
       expect(rename.getAttribute("aria-disabled")).toBe("true");
       expect(await tipOf(rename)).toBe(reason);
       click(rename);
@@ -2496,9 +2496,9 @@ describe("实例详情：补全修不好的损坏实例", () => {
 });
 
 describe("实例详情：损坏实例上进入存档、导出与移动的原因", () => {
-  const LOST = "缺少版本 JSON，也没有记下当初装的是什么";
-  const REIMPORT = "整合包没有导入完，缺的 Mod 与配置补全补不回来，删掉这个实例后重新导入。";
-  const UNREADABLE = `版本 JSON 读不出来：文件 IO 失败: D:\\Games\\.minecraft\\versions\\${ID}\\${ID}.json：拒绝访问。 (os error 5)`;
+  const LOST = "缺少版本 JSON，且未记录原先安装的内容";
+  const REIMPORT = "整合包导入未完成，补全无法补回缺失的 Mod 与配置。请删除此实例后重新导入。";
+  const UNREADABLE = `无法读取版本 JSON：文件 IO 失败: D:\\Games\\.minecraft\\versions\\${ID}\\${ID}.json：拒绝访问。 (os error 5)`;
 
   /** 悬停后关联的提示气泡里的文字；没有关联气泡时报错。 */
   const tipOf = async (el: HTMLElement): Promise<string | null | undefined> => {
@@ -2527,7 +2527,7 @@ describe("实例详情：损坏实例上进入存档、导出与移动的原因"
     [
       "补全修不好：不承诺修复，写明后端给的原因",
       { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: LOST, unrepairable_kind: "no_record", mc_version: null },
-      { enter: `实例文件不完整，补全修不好：${LOST}`, export: `实例文件不完整，补全修不好：${LOST}`, move: `实例文件不完整，补全修不好：${LOST}` },
+      { enter: `实例文件不完整，无法通过补全修复：${LOST}`, export: `实例文件不完整，无法通过补全修复：${LOST}`, move: `实例文件不完整，无法通过补全修复：${LOST}` },
     ],
     [
       "整合包没导入完：指向重新导入",
@@ -2535,7 +2535,7 @@ describe("实例详情：损坏实例上进入存档、导出与移动的原因"
       { enter: REIMPORT, export: REIMPORT, move: REIMPORT },
     ],
     [
-      "版本 JSON 读不出来：不说文件不完整，直接用后端原因",
+      "无法读取版本 JSON：不说文件不完整，直接用后端原因",
       { status: "broken", broken_reason: UNREADABLE, unrepairable_reason: UNREADABLE, unrepairable_kind: "unreadable", mc_version: null },
       { enter: UNREADABLE, export: UNREADABLE, move: UNREADABLE },
     ],
@@ -2558,7 +2558,7 @@ describe("实例详情：损坏实例上进入存档、导出与移动的原因"
     click(button("更多操作"));
     for (const [label, reason] of [
       ["导出整合包", expected.export],
-      ["移到其他游戏目录…", expected.move],
+      ["移动到其他游戏目录…", expected.move],
     ]) {
       const item = menuItem(label);
       expect(item.getAttribute("aria-disabled")).toBe("true");
@@ -2568,7 +2568,7 @@ describe("实例详情：损坏实例上进入存档、导出与移动的原因"
 });
 
 describe("实例详情：概览", () => {
-  const LOST = "加载器自带的库 fabric-loader-0.16.10.jar 缺失或已损坏，它只能由加载器安装器生成，需要重新安装加载器";
+  const LOST = "加载器自带的库 fabric-loader-0.16.10.jar 缺失或已损坏。该库只能由加载器安装器生成，需要重新安装加载器";
 
   it("启动败在加载器自带的库上：失败横幅给出重新安装加载器，点了排重装任务", async () => {
     ipc.overrides.set("launch_game", () => {
@@ -2608,10 +2608,10 @@ describe("实例详情：概览", () => {
     expect(callsOf(ipc, "repair_instance").map((a) => a.reinstallLoader)).toEqual([undefined]);
   });
 
-  it("一个存档都没有：概览的存档数写「还没有存档」", async () => {
+  it("一个存档都没有：概览的存档数写「暂无存档」", async () => {
     ipc.overrides.set("list_instance_content", () => ({ ...contentDto(), worlds: [] }));
     await open("overview");
-    expect(text()).toContain("还没有存档");
+    expect(text()).toContain("暂无存档");
     expect(text()).not.toContain("世界 ·");
   });
 
@@ -2701,7 +2701,7 @@ describe("实例详情：概览", () => {
     }
   });
 
-  it("存档读不出来：卡头不留副标题那一行空白，读到之前才占位", async () => {
+  it("存档无法读取：卡头不留副标题那一行空白，读到之前才占位", async () => {
     ipc.overrides.set("list_instance_content", () => {
       throw new IpcError("io", "saves 读不出来");
     });
@@ -2729,14 +2729,14 @@ describe("实例详情：概览", () => {
   it("崩溃之后没再玩过：危险横幅与头图「上次崩溃」；之后正常玩过就不再提示", async () => {
     crash = report([{ category: "out_of_memory" }], NOW - 2 * DAY);
     await open("overview");
-    expect(text()).toContain("上次启动崩溃了 · 2 天前");
-    expect(text()).toContain("日志指向内存不足，诊断里有可以一键尝试的办法。");
+    expect(text()).toContain("上次启动崩溃 · 2 天前");
+    expect(text()).toContain("日志指向内存不足，诊断中有可一键尝试的处理办法。");
     expect(text()).toContain("上次崩溃");
     view?.unmount();
     instances = instances.map((i) => (i.id === ID ? { ...i, last_played_at: NOW - DAY } : i));
     resetRecorderKeepOverrides();
     await open("overview");
-    expect(text()).not.toContain("上次启动崩溃了");
+    expect(text()).not.toContain("上次启动崩溃 · ");
   });
 
   it("补全装完：安装横幅推满进度后留到列表重读回来再走；这期间状态层手里还是补全前扫的那份，原先损坏的实例不冒出损坏横幅", async () => {
@@ -2918,7 +2918,7 @@ describe("实例详情：概览", () => {
     ipc.overrides.set("launch_game", () => ({ pid: 42 }));
     // 退场中的横幅与标签还挂在文档里，那一层带 inert，不算在场
     const live = (el: Element) => el.closest("[inert]") === null;
-    const bannerTitles = () => [...document.querySelectorAll("div")].filter((el) => el.childElementCount === 0 && textOf(el).startsWith("上次启动崩溃了") && live(el));
+    const bannerTitles = () => [...document.querySelectorAll("div")].filter((el) => el.childElementCount === 0 && textOf(el).startsWith("上次启动崩溃 · ") && live(el));
     const heroMarks = () => [...document.querySelectorAll('section [class*="_heroChip_"]')].filter((el) => textOf(el) === "上次崩溃" && live(el));
     await open("overview");
     expect(bannerTitles()).toHaveLength(1);
@@ -2964,7 +2964,7 @@ describe("实例详情：概览", () => {
     ipc.overrides.set("last_crash", () => pending.promise);
     instances = instances.map((i) => (i.id === ID ? { ...i, last_crash_at: NOW - 2 * DAY, last_played_at: NOW - 3 * DAY } : i));
     await open("overview");
-    const title = [...document.querySelectorAll("div")].find((el) => el.childElementCount === 0 && el.textContent === "上次启动崩溃了 · 2 天前");
+    const title = [...document.querySelectorAll("div")].find((el) => el.childElementCount === 0 && el.textContent === "上次启动崩溃 · 2 天前");
     if (title === undefined) throw new Error("报告没到时就该有崩溃横幅");
     expect(text()).toContain("正在读取崩溃报告…");
 
@@ -2973,7 +2973,7 @@ describe("实例详情：概览", () => {
       await settle(20);
     });
     expect(document.body.contains(title)).toBe(true);
-    expect(text()).toContain("日志指向内存不足，诊断里有可以一键尝试的办法。");
+    expect(text()).toContain("日志指向内存不足，诊断中有可一键尝试的处理办法。");
     expect(text()).not.toContain("正在读取崩溃报告…");
   });
 
@@ -3182,10 +3182,10 @@ describe("实例详情：概览", () => {
     expect(renameRow.hasAttribute("data-invalid")).toBe(false);
     typeInto(input, "创造");
     expect(renameRow.hasAttribute("data-invalid")).toBe(true);
-    const alert = [...renameRow.querySelectorAll('[role="alert"]')].find((el) => el.textContent === "已经有同名的实例了，换一个吧");
+    const alert = [...renameRow.querySelectorAll('[role="alert"]')].find((el) => el.textContent === "已存在同名实例，请使用其他名称");
     if (alert === undefined) throw new Error("没有改名错误");
     // 错误单行截断，窄的文字列里放不下时悬停看全文
-    expect(alert.querySelector('[class*="_ellipsis_"]')?.getAttribute("title")).toBe("已经有同名的实例了，换一个吧");
+    expect(alert.querySelector('[class*="_ellipsis_"]')?.getAttribute("title")).toBe("已存在同名实例，请使用其他名称");
     typeInto(input, "樱花生存二周目");
     expect(renameRow.hasAttribute("data-invalid")).toBe(false);
   });
@@ -3198,7 +3198,7 @@ describe("实例详情：Mod 管理", () => {
     await flush();
     expect(callsOf(ipc, "set_mod_enabled")).toEqual([{ versionId: ID, fileName: "sodium.jar", enabled: false }]);
     const toast = launcher.state.toasts.find((t) => t.title === "已停用 Sodium");
-    expect(toast?.body).toBe("文件改名为 sodium.jar.disabled，随时可以再启用");
+    expect(toast?.body).toBe("文件已重命名为 sodium.jar.disabled");
   });
 
   it("同一帧里连点两下开关：只发一次启停，不拿旧名字再发第二次", async () => {
@@ -3251,8 +3251,8 @@ describe("实例详情：Mod 管理", () => {
     click(button("移除 Sodium"));
     await flush();
     expect(dialog().querySelector("h2")?.textContent).toBe("移除 Sodium？");
-    expect(dialog().textContent).toContain("会删除 sodium.jar（1.2 MB），这一步不能回滚。");
-    expect(dialog().textContent).toContain("它带进来的前置 Fabric API 会保留");
+    expect(dialog().textContent).toContain("将删除 sodium.jar（1.2 MB），此操作无法回滚。");
+    expect(dialog().textContent).toContain("由此 Mod 带入的前置 Fabric API 将保留");
     click(button("移除", dialog()));
     await flush();
     expect(callsOf(ipc, "remove_mod")).toEqual([{ versionId: ID, fileName: "sodium.jar" }]);
@@ -3267,7 +3267,7 @@ describe("实例详情：Mod 管理", () => {
       await settle(20);
     });
     expect(launcher.state.session?.phase).toBe("running");
-    expect(text()).toContain("游戏正在运行，Mod 文件被占用。结束游戏后再启用、停用、更新或移除。");
+    expect(text()).toContain("游戏正在运行，Mod 文件被占用。结束游戏后才能启用、停用、更新或移除。");
     const toggle = byRole("switch", "停用 Sodium");
     expect(toggle.getAttribute("aria-disabled")).toBe("true");
     click(toggle);
@@ -3341,7 +3341,7 @@ describe("实例详情：Mod 管理", () => {
     expect(shownRows).toContain("Fabric API");
     expect(shownRows).not.toContain("Sodium 的简介");
     typeInto(search, "nothing-here");
-    expect(text()).toContain("列出的 Mod 里没有和「nothing-here」相关的。");
+    expect(text()).toContain("列出的 Mod 中未找到与「nothing-here」相关的结果。");
     click(button("清除筛选"));
     expect(search.value).toBe("");
   });
@@ -3374,7 +3374,7 @@ describe("实例详情：Mod 管理", () => {
     await flush();
     click(button("移除 Sodium"));
     await flush();
-    expect(dialog().textContent).toContain("会删除 sodium.jar.disabled（1.2 MB），这一步不能回滚。");
+    expect(dialog().textContent).toContain("将删除 sodium.jar.disabled（1.2 MB），此操作无法回滚。");
     click(button("移除", dialog()));
     await flush();
     expect(callsOf(ipc, "remove_mod")).toEqual([{ versionId: ID, fileName: "sodium.jar.disabled" }]);
@@ -3464,7 +3464,7 @@ describe("实例详情：Mod 管理", () => {
     click(byRole("tab", "概览"));
     await flush();
     expect(text()).toContain("共 2 个");
-    expect(text()).not.toContain("这里展示");
+    expect(text()).not.toContain("此处展示");
   });
 
   it("整合包实例的列表不全时说明其余由整合包统一管理，总数取摘要里的数", async () => {
@@ -3473,10 +3473,10 @@ describe("实例详情：Mod 管理", () => {
     );
     await open("mods");
     expect(modTotal()).toBe("12");
-    expect(text()).toContain("整合包「RLCraft」共 12 个 Mod，这里列出 2 个代表；其余由整合包统一管理、随整合包版本更新。");
+    expect(text()).toContain("整合包「RLCraft」共 12 个 Mod，此处列出 2 个代表。其余由整合包统一管理、随整合包版本更新。");
     click(byRole("tab", "概览"));
     await flush();
-    expect(text()).toContain("共 12 个 · 这里展示 2 个代表");
+    expect(text()).toContain("共 12 个 · 此处展示 2 个代表");
   });
 
   it("原版实例整页换成空状态，不请求 Mod 列表", async () => {
@@ -3492,7 +3492,7 @@ describe("实例详情：设置", () => {
     const area = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="JVM 参数"]');
     if (area === null) throw new Error("没有 JVM 参数框");
     typeInto(area, "  -Xmx8G ");
-    expect(text()).toContain("这里的 -Xmx / -Xms 会覆盖上面的内存设置");
+    expect(text()).toContain("此处的 -Xmx / -Xms 将覆盖上方的内存设置");
     expect(text()).toContain("未保存");
     click(button("G1 回收器"));
     expect(area.value).toBe("-Xmx8G -XX:+UseG1GC");
@@ -3534,7 +3534,7 @@ describe("实例详情：设置", () => {
     expect(textOf(option("Java 21"))).toContain("21.0.5 · 不完整");
     expect(option("Java 17").getAttribute("aria-disabled")).toBeNull();
     expect(textOf(option("Java 17"))).toContain("17.0.5 · 手动添加");
-    expect(textOf(option("自动选择"))).toContain("本机没有 Java 21，启动时自动下载");
+    expect(textOf(option("自动选择"))).toContain("本机未安装 Java 21，启动时自动下载");
     click(option("Java 21"));
     await flush();
     expect(callsOf(ipc, "set_instance_settings")).toEqual([]);
@@ -3545,12 +3545,12 @@ describe("实例详情：设置", () => {
     ipc.overrides.set("list_instances", () => instances);
     ipc.overrides.set("detect_java", () => [java("D:/Portable/jdk-17/bin/java.exe", 17, { source: "manual" })]);
     await open("settings");
-    expect(text()).toContain("本机没有 Java 21，自动下载已关闭");
+    expect(text()).toContain("本机未安装 Java 21，自动下载已关闭");
     click(byRole("combobox", "Java 运行时"));
     await flush();
     const auto = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => textOf(o).startsWith("自动选择"));
     if (auto === undefined) throw new Error("Java 下拉里没有「自动选择」");
-    expect(textOf(auto)).toContain("本机没有 Java 21，自动下载已关闭");
+    expect(textOf(auto)).toContain("本机未安装 Java 21，自动下载已关闭");
     expect(textOf(auto)).not.toContain("启动时自动下载");
   });
 
@@ -3570,8 +3570,8 @@ describe("实例详情：设置", () => {
     settings = { ...settings, java: "C:/Java/jdk-21/bin/java.exe" };
     ipc.overrides.set("detect_java", () => [java("C:/Java/jdk-21/bin/java.exe", 21, { missing_files: ["release", "lib/modules"] })]);
     await open("settings");
-    expect(text()).toContain("这个 Java 缺少 release、lib/modules，可能没装完整");
-    expect(text()).toContain("启动时照常用它；启动失败的话换一个 Java，或把它重装一遍。");
+    expect(text()).toContain("此 Java 缺少 release、lib/modules，可能未完整安装");
+    expect(text()).toContain("启动时仍照常使用此 Java。如启动失败，请更换 Java 或重新安装。");
     expect(text()).not.toContain("与要求的 Java 21 匹配");
     click(button("改用自动"));
     await flush();
@@ -3583,7 +3583,7 @@ describe("实例详情：设置", () => {
     ipc.overrides.set("detect_java", () => [java("C:/Java/jdk-17/bin/java.exe", 17, { missing_files: ["release"] })]);
     await open("settings");
     expect(text()).toContain("低于要求的 Java 21，游戏无法启动");
-    expect(text()).not.toContain("可能没装完整");
+    expect(text()).not.toContain("可能未完整安装");
   });
 
   it("分代 ZGC 按实际生效的 Java：自动挑到 21 时带 ZGenerational", async () => {
@@ -3627,12 +3627,12 @@ describe("实例详情：设置", () => {
     it("点了排一个带 reinstallLoader 的补全任务，并通知进度在哪；任务进行中两行都写「进行中」，再点不重复排", async () => {
       ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
       await open("settings");
-      expect(text()).toContain("游戏版本、加载器版本、Mod、配置与存档都保持不变。");
+      expect(text()).toContain("游戏版本、加载器版本、Mod、配置与存档均保持不变。");
       const reinstall = button("重新安装");
       click(reinstall);
       await flush();
       expect(callsOf(ipc, "repair_instance")).toMatchObject([{ id: ID, reinstallLoader: true }]);
-      expect(launcher.state.toasts.find((t) => t.title === `开始重新安装「${ID}」的加载器`)).toMatchObject({ tone: "info", body: "进度见下载任务" });
+      expect(launcher.state.toasts.find((t) => t.title === `已开始重新安装「${ID}」的加载器`)).toMatchObject({ tone: "info", body: "进度见下载任务" });
       expect(launcher.state.tasks.filter((t) => t.spec.command === "repair_instance")).toMatchObject([{ kind: "repair", title: `重新安装「${ID}」的加载器` }]);
       expect([...document.querySelectorAll("button")].filter((b) => b.textContent === "进行中")).toHaveLength(2);
       expect(reinstall.getAttribute("aria-disabled")).toBe("true");
@@ -3667,7 +3667,7 @@ describe("实例详情：设置", () => {
         await settle(20);
       });
       expect(text()).toContain("游戏正在运行，结束后才能重新安装。");
-      expect(text()).not.toContain("游戏版本、加载器版本、Mod、配置与存档都保持不变。");
+      expect(text()).not.toContain("游戏版本、加载器版本、Mod、配置与存档均保持不变。");
       const reinstall = button("重新安装");
       expect(reinstall.getAttribute("aria-disabled")).toBe("true");
       click(reinstall);
@@ -3692,7 +3692,7 @@ describe("实例详情：设置", () => {
   });
 
   describe("设为新实例的默认设置", () => {
-    const NOTE = "把本实例的 options.txt（键位、视距等）与服务器列表复制一份，新建实例时可以沿用。";
+    const NOTE = "将本实例的 options.txt（键位、视距等）与服务器列表复制一份，新建实例时可沿用。";
     const row = () => {
       const title = [...document.querySelectorAll("span")].find((el) => el.textContent === "设为新实例的默认设置");
       const found = title?.parentElement?.parentElement;
@@ -3711,8 +3711,8 @@ describe("实例详情：设置", () => {
       click(button("保存为默认", row()));
       await flush();
       expect(callsOf(ipc, "save_instance_as_template")).toEqual([{ id: ID }]);
-      expect(toastTitles()).toContain(`已把「${ID}」的设置保存为默认`);
-      expect(launcher.state.toasts.find((t) => t.title === `已把「${ID}」的设置保存为默认`)?.body).toBe("新建实例时可以在确认步沿用");
+      expect(toastTitles()).toContain(`已将「${ID}」的设置保存为默认`);
+      expect(launcher.state.toasts.find((t) => t.title === `已将「${ID}」的设置保存为默认`)?.body).toBe("新建实例时可在确认步沿用");
       expect(row().textContent).toContain(`当前默认取自「${ID}」，1 秒前保存`);
       expect(clearHidden()).toBe(false);
 
@@ -3785,14 +3785,14 @@ describe("实例详情：设置", () => {
     it("已有别的实例存的默认设置写出来源与时刻，手放的写来源不明；没进过游戏时保存失败用后端原文报错，原来的不动", async () => {
       template = { present: true, files: [{ name: "options.txt", size: 2048 }], source_instance: "创造", saved_at: NOW - 3 * DAY, enabled: true };
       ipc.overrides.set("save_instance_as_template", (args) => {
-        throw new IpcError("template_source_empty", `实例 ${String(args.id)} 的游戏目录里还没有 options.txt 或服务器列表，进一次游戏后再保存`, { id: args.id, files: ["options.txt"] });
+        throw new IpcError("template_source_empty", `实例 ${String(args.id)} 的游戏目录中尚无 options.txt 或服务器列表。请启动一次游戏后再保存`, { id: args.id, files: ["options.txt"] });
       });
       await open("settings");
       expect(row().textContent).toContain("当前默认取自「创造」，3 天前保存");
       click(button("保存为默认", row()));
       await flush();
       const failed = launcher.state.toasts.find((t) => t.tone === "error");
-      expect([failed?.title, failed?.body]).toEqual(["没能保存默认设置", `实例 ${ID} 的游戏目录里还没有 options.txt 或服务器列表，进一次游戏后再保存`]);
+      expect([failed?.title, failed?.body]).toEqual(["无法保存默认设置", `实例 ${ID} 的游戏目录中尚无 options.txt 或服务器列表。请启动一次游戏后再保存`]);
       expect(row().textContent).toContain("当前默认取自「创造」，3 天前保存");
       view?.unmount();
       view = undefined;
@@ -3800,7 +3800,7 @@ describe("实例详情：设置", () => {
       template = { ...template, source_instance: null, saved_at: null };
       resources.clear();
       await open("settings");
-      expect(row().textContent).toContain("当前默认来自数据目录里的文件");
+      expect(row().textContent).toContain("当前默认来自数据目录中的文件");
     });
 
     it("读取中第二行是文本骨架、按钮照常可点；游戏运行中也能保存", async () => {
@@ -3828,7 +3828,7 @@ describe("实例详情：设置", () => {
 
   it("内存改为单独设置时以全局生效值为初值", async () => {
     await open("settings");
-    click(byRole("radio", "为这个实例单独设置"));
+    click(byRole("radio", "为此实例单独设置"));
     await flush();
     const saved = callsOf(ipc, "set_instance_settings");
     expect((saved[0].settings as InstanceSettingsDto).memory_mb).toBe(4096);
@@ -3864,7 +3864,7 @@ describe("实例详情：设置", () => {
       ipc.overrides.set("memory_advice", () => memoryAdviceDto({ version_id: ID, ...CAPPED }));
       await open("settings");
       expect(memoryCard().textContent).toContain(`8 GB自动分配：${BASIS}，建议 8 GB`);
-      expect(memoryCard().querySelector('[data-tone="warn"]')?.textContent).toBe("需要 13 GB，本机最多给 8 GB（物理内存的一半），内存可能不够用。");
+      expect(memoryCard().querySelector('[data-tone="warn"]')?.textContent).toBe("需要 13 GB，本机最多可分配 8 GB（物理内存的一半），内存可能不足。");
     });
 
     it("跟随全局但全局是固定值：只写「全局固定值」，被封顶也不提示", async () => {
@@ -3889,7 +3889,7 @@ describe("实例详情：设置", () => {
       expect(memoryCard().querySelector('p [data-tone="warn"]')).toBeNull();
     });
 
-    it("实例摘要的 Mod 数读不出来也照后端的依据给建议，不再空着", async () => {
+    it("实例摘要无法读取 Mod 数量时也照后端的依据给建议，不再空着", async () => {
       settings = { ...settings, memory_mb: 4096 };
       instances = instances.map((i) => (i.id === ID ? { ...i, mod_count: null, dir_error: "文件 IO 失败: mods：拒绝访问" } : i));
       await open("settings");
@@ -3926,7 +3926,7 @@ describe("实例详情：设置", () => {
       pending.resolve({ id: ID, worlds: contentDto().worlds, size_bytes: 3 * 1024 * 1024, file_count: 10, dependents: [], activity: null });
       await settle(20);
     });
-    expect(dialog().textContent).toContain("实例文件夹会移入回收站，其中的 2 个存档（共 3.0 MB）也会一起删除：");
+    expect(dialog().textContent).toContain("实例文件夹将移至回收站，其中的 2 个存档（共 3.0 MB）也将一并删除：");
     expect([...dialog().querySelectorAll("li")].map(textOf)).toEqual(["旧世界", "新世界"]);
     click(button("删除实例和 2 个存档", dialog()));
     await flush();
@@ -3935,12 +3935,12 @@ describe("实例详情：设置", () => {
 
   it("删除说明只数随实例删除的存档：不隔离的实例共用 .minecraft/saves，删除时不受影响", async () => {
     await open("settings");
-    expect(text()).toContain("这个实例没有存档，实例文件夹会移入回收站。");
+    expect(text()).toContain("此实例没有存档，实例文件夹将移至回收站。");
     view?.unmount();
     instances = instances.map((i) => (i.id === ID ? { ...i, isolated: true, world_count: 2 } : i));
     resetRecorderKeepOverrides();
     await open("settings");
-    expect(text()).toContain("连同 2 个存档一起移入回收站。");
+    expect(text()).toContain("连同 2 个存档一起移至回收站。");
   });
 
   it("点「补全」后任务排上：按钮换成「进行中」，还是同一个节点、保持可聚焦，焦点留在它上面，再按不重复排", async () => {
@@ -3965,7 +3965,7 @@ describe("实例详情：设置", () => {
     await open("settings");
     click(button("删除实例"));
     await flush();
-    expect(dialog().textContent).toContain(`不能删除「${ID}」：实例「Fabric 整合」依赖它，要先删除依赖它的实例。`);
+    expect(dialog().textContent).toContain(`无法删除「${ID}」：实例「Fabric 整合」依赖它。请先删除依赖它的实例。`);
     const confirm = button("删除实例", dialog());
     expect(confirm.getAttribute("aria-disabled")).toBe("true");
     click(confirm);
@@ -3988,8 +3988,8 @@ describe("实例详情：设置", () => {
     expect(launcher.state.tasks.filter((t) => t.spec.command === "repair_instance")).toHaveLength(1);
     click(button("删除实例"));
     await flush();
-    expect(dialog().textContent).toContain("这个实例没有存档。实例文件夹、Mod 与配置会一起移入回收站。");
-    expect(dialog().textContent).toContain("正在进行的安装任务会先取消。");
+    expect(dialog().textContent).toContain("此实例没有存档。实例文件夹、Mod 与配置将一并移至回收站。");
+    expect(dialog().textContent).toContain("将先取消正在进行的安装任务。");
   });
 });
 
@@ -3997,8 +3997,8 @@ describe("实例详情：日志与历史", () => {
   it("启动器在那一局中途退出、什么都没记下：说清原因，不是一个空列表", async () => {
     ipc.overrides.set("last_launch_log", (): LaunchLogDto => ({ path: "latest.log", started_at: NOW - DAY, lines: [], omitted: 0, ended: null }));
     await open("logs");
-    expect(text()).toContain("这一局没有记下输出");
-    expect(text()).not.toContain("当前筛选下没有日志行");
+    expect(text()).toContain("本次游戏未记录输出");
+    expect(text()).not.toContain("当前筛选下暂无日志行");
   });
 
   it("记下过内容的一局没有结局也照常显示", async () => {
@@ -4008,7 +4008,7 @@ describe("实例详情：日志与历史", () => {
     );
     await open("logs");
     expect(text()).toContain("全部1警告及以上0");
-    expect(text()).not.toContain("这一局没有记下输出");
+    expect(text()).not.toContain("本次游戏未记录输出");
   });
 
   it("时间线最新在前；可回滚的更新一键回滚，安装事件写明原因", async () => {
@@ -4031,7 +4031,7 @@ describe("实例详情：日志与历史", () => {
     const items = [...document.querySelectorAll("ol > li")].map(textOf);
     expect(items[0]).toContain("更新 Sodium");
     expect(items[1]).toContain("安装 sodium-0.5");
-    expect(items[1]).toContain("安装事件不支持回滚，直接移除对应文件");
+    expect(items[1]).toContain("安装事件不支持回滚，请直接移除对应文件");
     expect(text()).toContain("2 条记录 · 1 条可回滚");
     click(button("回滚到 0.5.0"));
     await flush();
@@ -4040,8 +4040,8 @@ describe("实例详情：日志与历史", () => {
 
   it("从没启动过：控制台位置给空状态", async () => {
     await open("logs");
-    expect(text()).toContain("还没有日志");
-    expect(text()).toContain("还没有启动记录");
+    expect(text()).toContain("暂无日志");
+    expect(text()).toContain("暂无启动记录");
   });
 
   it("最近一次启动的日志：无关的状态变化不重建日志行，计数照常", async () => {
@@ -4072,7 +4072,7 @@ describe("实例详情：日志与历史", () => {
     click(byRole("radio", APP_NAME));
     expect(byRole("radio", /^错误/).textContent).toBe("错误0");
     click(byRole("radio", /^错误/));
-    expect(document.querySelector('[role="log"]')?.textContent).toContain("当前筛选下没有日志行");
+    expect(document.querySelector('[role="log"]')?.textContent).toContain("当前筛选下暂无日志行");
   });
 });
 
@@ -4081,31 +4081,31 @@ describe("实例详情：崩溃诊断", () => {
     crash = report([{ category: "out_of_memory" }], NOW - 60_000);
     await open("crash");
     expect(text()).toContain("找到 1 条线索，日志指向内存不足");
-    expect(text()).toContain("这次的最大内存是 4 GB，日志里出现了内存耗尽。");
-    expect(text()).toContain("当前最大内存 4 GB（跟随全局），只改这个实例");
+    expect(text()).toContain("本次的最大内存为 4 GB，日志中出现了内存耗尽。");
+    expect(text()).toContain("当前最大内存 4 GB（跟随全局），只更改此实例");
     click(button("调到 6 GB"));
     await flush();
     const first = callsOf(ipc, "set_instance_settings");
     expect((first[0].settings as InstanceSettingsDto).memory_mb).toBe(6144);
-    const toast = launcher.state.toasts.find((t) => t.title === "「樱花生存」的内存已改为 6 GB");
+    const toast = launcher.state.toasts.find((t) => t.title === "「樱花生存」的内存已更改为 6 GB");
     expect(toast?.body).toBe("下次启动生效");
-    expect(text()).toContain("已调到 6 GB，下次启动生效");
+    expect(text()).toContain("已调整为 6 GB，下次启动生效");
     click(button("撤销"));
     await flush();
     const all = callsOf(ipc, "set_instance_settings");
     expect((all[1].settings as InstanceSettingsDto).memory_mb).toBeNull();
-    expect(text()).toContain("当前最大内存 4 GB（跟随全局），只改这个实例");
+    expect(text()).toContain("当前最大内存 4 GB（跟随全局），只更改此实例");
   });
 
   it("Java 版本不匹配、本机没有要求的版本：下载 Java N，装好后固定给这个实例", async () => {
     crash = report([{ category: "java_version_mismatch", detail: "has been compiled by a more recent version of the Java Runtime (class file version 66.0)" }], NOW - 60_000);
     ipc.overrides.set("install_java", () => ({ component: "java-runtime-delta", version: { major: 22, minor: 0, security: 2, build: 9, raw: "22.0.2+9" }, java_executable: "C:/Petal/runtime/22/bin/java.exe" }));
     await open("crash");
-    expect(text()).toContain("本机没有 Java 22，下载好后这个实例固定用它");
+    expect(text()).toContain("本机未安装 Java 22，下载后此实例固定使用它");
     click(button("下载 Java 22"));
     await flush();
     expect(callsOf(ipc, "install_java").map((a) => a.requiredMajor)).toEqual([22]);
-    expect(text()).toContain("已加入下载队列，下载好后这个实例固定用它");
+    expect(text()).toContain("已加入下载队列，下载后此实例固定使用它");
     const pinned = callsOf(ipc, "set_instance_settings").map((a) => (a.settings as InstanceSettingsDto).java);
     expect(pinned).toEqual(["C:/Petal/runtime/22/bin/java.exe"]);
     expect(callsOf(ipc, "set_instance_settings")[0].id).toBe(ID);
@@ -4133,7 +4133,7 @@ describe("实例详情：崩溃诊断", () => {
 
   it("没有崩溃记录时是空状态，按钮去日志页", async () => {
     await open("crash");
-    expect(text()).toContain("没有崩溃记录");
+    expect(text()).toContain("暂无崩溃记录");
     click(button("查看启动日志"));
     await flush();
     expect(nav.route).toEqual({ page: "instance", id: ID, tab: "logs" });
@@ -4143,12 +4143,12 @@ describe("实例详情：崩溃诊断", () => {
     crash = { ...report([{ category: "mixin_failure" }], NOW - 60_000), suspects: [{ mod_id: "sodium", file_name: "sodium.jar" }, { mod_id: "ghost", file_name: null }] };
     await open("crash");
     expect(text()).toContain("不在列表中");
-    expect(text()).toContain("日志里没有文件名");
+    expect(text()).toContain("日志中未包含文件名");
     click(byRole("switch", "停用 Sodium"));
     await flush();
     expect(callsOf(ipc, "set_mod_enabled")).toEqual([{ versionId: ID, fileName: "sodium.jar", enabled: false }]);
     const toast = launcher.state.toasts.find((t) => t.title === "已停用 Sodium");
-    expect(toast?.body).toBe("再启动一次，看看问题是否还在");
+    expect(toast?.body).toBe("再启动一次，查看问题是否仍存在");
   });
 
   it("前置装着、版本不对：线索不说缺少，一键尝试不给停用，带去 Mod 页", async () => {
@@ -4163,11 +4163,11 @@ describe("实例详情：崩溃诊断", () => {
       NOW - 60_000,
     );
     await open("crash");
-    expect(text()).toContain("找到 2 条线索，日志指向版本不符与前置版本不对");
-    expect(text()).toContain("日志指向 fabric-api 已经装了，只是版本不对。");
+    expect(text()).toContain("找到 2 条线索，日志指向版本不符与前置版本不匹配");
+    expect(text()).toContain("日志指向 fabric-api 已安装，但版本不匹配。");
     expect(text()).not.toContain("缺少");
     expect(() => button("停用 Fabric API")).toThrow();
-    expect(text()).toContain("别的 Mod 要靠 Fabric API 才能启动，到 Mod 页更新它，不建议停用");
+    expect(text()).toContain("其他 Mod 依赖 Fabric API 才能启动，请在 Mod 页更新，不建议停用");
     click(button("查看 Mod"));
     await flush();
     expect(nav.route).toEqual({ page: "instance", id: ID, tab: "mods" });
@@ -4176,7 +4176,7 @@ describe("实例详情：崩溃诊断", () => {
   it("前置版本不对、列表里找不到它：去发现页按 id 查找，安装目标预选这个实例", async () => {
     crash = report([{ category: "dependency_version_mismatch", detail: "cloth-config" }], NOW - 60_000);
     await open("crash");
-    click(button("去发现页查找"));
+    click(button("在发现页查找"));
     await flush();
     expect(nav.route).toEqual({ page: "discover", query: "cloth-config", kind: "mod", forInstance: ID });
   });
@@ -4186,7 +4186,7 @@ describe("实例详情：崩溃诊断", () => {
     await open("crash");
     click(button("调到 6 GB"));
     await flush();
-    expect(text()).toContain("已调到 6 GB，下次启动生效");
+    expect(text()).toContain("已调整为 6 GB，下次启动生效");
     crash = report([{ category: "mixin_failure", detail: "sodium" }], NOW);
     await act(async () => {
       invalidate(`crash:${ID}`);
@@ -4194,11 +4194,11 @@ describe("实例详情：崩溃诊断", () => {
     });
     expect(text()).toContain("找到 1 条线索，日志指向 Mixin 注入失败");
     expect(button("停用 Sodium").textContent).toBe("停用 Sodium");
-    expect(text()).not.toContain("已调到 6 GB");
+    expect(text()).not.toContain("已调整为 6 GB");
     expect(() => button("撤销")).toThrow();
   });
 
-  it("版本要求的 Java 读不出来：一键尝试原位报错并能重试，不一直停在骨架", async () => {
+  it("版本要求的 Java 无法读取：一键尝试原位报错并能重试，不一直停在骨架", async () => {
     instances = instances.map((i) => (i.id === ID ? { ...i, java_major: null } : i));
     let fail = true;
     ipc.overrides.set("required_java", () => {
@@ -4215,7 +4215,7 @@ describe("实例详情：崩溃诊断", () => {
     expect(button("调到 6 GB").textContent).toBe("调到 6 GB");
   });
 
-  it("Mod 列表读不出来：一键尝试与日志指向的 Mod 都原位报错，不一直停在骨架", async () => {
+  it("Mod 列表无法读取：一键尝试与日志指向的 Mod 都原位报错，不一直停在骨架", async () => {
     let fail = true;
     ipc.overrides.set("list_mods", () => {
       if (fail) throw new IpcError("io", "mods 目录读不出来");
@@ -4231,7 +4231,7 @@ describe("实例详情：崩溃诊断", () => {
     expect(button("调到 6 GB").textContent).toBe("调到 6 GB");
   });
 
-  describe("一键尝试要的某一样读不出来：标题照实说是哪一样", () => {
+  describe("一键尝试要的某一样无法读取：标题照实说是哪一样", () => {
     /** 卡片按标题找：一键尝试与日志指向的 Mod 各是一张（卡片根带 data-pad）。 */
     const cardOf = (title: string): HTMLElement => {
       const heading = [...document.querySelectorAll("h2, h3")].find((h) => h.textContent === title);
@@ -4242,7 +4242,7 @@ describe("实例详情：崩溃诊断", () => {
     const cases: { what: string; title: string; arrange(): void }[] = [
       {
         what: "实例设置",
-        title: "读不到实例设置",
+        title: "无法读取实例设置",
         arrange: () =>
           ipc.overrides.set("get_instance_settings", () => {
             throw new IpcError("io", "instance.json 读不出来");
@@ -4250,7 +4250,7 @@ describe("实例详情：崩溃诊断", () => {
       },
       {
         what: "本机内存",
-        title: "读不到本机内存",
+        title: "无法读取本机内存",
         arrange: () =>
           ipc.overrides.set("memory_advice", () => {
             throw new IpcError("io", "查询物理内存失败");
@@ -4258,7 +4258,7 @@ describe("实例详情：崩溃诊断", () => {
       },
       {
         what: "本机的 Java 列表",
-        title: "读不到本机的 Java 列表",
+        title: "无法读取本机的 Java 列表",
         arrange: () =>
           ipc.overrides.set("detect_java", () => {
             throw new IpcError("io", "注册表读不出来");
@@ -4266,7 +4266,7 @@ describe("实例详情：崩溃诊断", () => {
       },
       {
         what: "版本要求的 Java",
-        title: "读不到这个版本要求的 Java",
+        title: "无法读取此版本要求的 Java",
         arrange: () => {
           instances = instances.map((i) => (i.id === ID ? { ...i, java_major: null } : i));
           ipc.overrides.set("required_java", () => {
@@ -4276,7 +4276,7 @@ describe("实例详情：崩溃诊断", () => {
       },
       {
         what: "Mod 列表",
-        title: "读不到 Mod 列表",
+        title: "无法读取 Mod 列表",
         arrange: () =>
           ipc.overrides.set("list_mods", () => {
             throw new IpcError("io", "mods 目录读不出来");
@@ -4291,18 +4291,18 @@ describe("实例详情：崩溃诊断", () => {
         await open("crash");
         const fixes = cardOf("一键尝试");
         expect(fixes.textContent).toContain(c.title);
-        expect(fixes.textContent).not.toContain("读不到崩溃报告");
+        expect(fixes.textContent).not.toContain("无法读取崩溃报告");
       });
     }
 
-    it("Mod 列表读不出来时「日志指向的 Mod」同样写读不到 Mod 列表", async () => {
+    it("Mod 列表读不出来时「日志指向的 Mod」同样写无法读取 Mod 列表", async () => {
       ipc.overrides.set("list_mods", () => {
         throw new IpcError("io", "mods 目录读不出来");
       });
       crash = { ...report([{ category: "mixin_failure" }], NOW - 60_000), suspects: [{ mod_id: "sodium", file_name: "sodium.jar" }] };
       await open("crash");
-      expect(text()).not.toContain("读不到崩溃报告");
-      expect(text().split("读不到 Mod 列表").length - 1).toBe(2);
+      expect(text()).not.toContain("无法读取崩溃报告");
+      expect(text().split("无法读取 Mod 列表").length - 1).toBe(2);
     });
   });
 
@@ -4394,7 +4394,7 @@ describe("实例详情：崩溃诊断", () => {
         { versionId: ID, fileName: "sodium.jar", enabled: false },
         { versionId: ID, fileName: "sodium.jar.disabled", enabled: true },
       ]);
-      expect(toastTitles()).not.toContain("Mod 开关没有生效");
+      expect(toastTitles()).not.toContain("Mod 开关未生效");
     });
 
     it("开关停用、重扫回来之后再点一键尝试的「停用」：按盘上的名字调后端，不拿推荐时的旧名报冲突", async () => {
@@ -4410,7 +4410,7 @@ describe("实例详情：崩溃诊断", () => {
         { versionId: ID, fileName: "sodium.jar", enabled: false },
         { versionId: ID, fileName: "sodium.jar.disabled", enabled: false },
       ]);
-      expect(toastTitles()).not.toContain("Mod 开关没有生效");
+      expect(toastTitles()).not.toContain("Mod 开关未生效");
       expect([...disk.files].sort()).toEqual(["fabric-api.jar", "sodium.jar.disabled"]);
       expect(text()).toContain("已停用 1 个文件");
     });
@@ -4499,7 +4499,7 @@ describe("实例详情：存档直达", () => {
     const play = playButton("新世界");
     expect(play.disabled).toBe(false);
     expect(play.getAttribute("aria-disabled")).toBe("true");
-    expect(await hoverTip(play)).toContain("1.20 之前的版本不能直接进入存档");
+    expect(await hoverTip(play)).toContain("1.20 之前的版本无法直接进入存档");
     click(play);
     await flush();
     expect(callsOf(ipc, "launch_game")).toHaveLength(0);
@@ -4513,7 +4513,7 @@ describe("实例详情：存档直达", () => {
     await open("overview");
     for (const name of ["新世界", "旧世界"]) {
       expect(playButton(name).getAttribute("aria-disabled")).toBe("true");
-      expect(await hoverTip(playButton(name))).toContain("正在备份或恢复存档，完成后再启动");
+      expect(await hoverTip(playButton(name))).toContain("正在备份或恢复存档，完成后才能启动");
     }
     click(playButton("新世界"));
     await flush();
@@ -4534,7 +4534,7 @@ describe("实例详情：存档直达", () => {
     expect(capsule().textContent).toBe("启动游戏");
     expect(capsule().getAttribute("aria-disabled")).toBe("true");
     expect(capsule().disabled).toBe(false);
-    expect(await hoverTip(capsule())).toBe("正在备份或恢复存档，完成后再启动");
+    expect(await hoverTip(capsule())).toBe("正在备份或恢复存档，完成后才能启动");
     click(capsule());
     await flush();
     expect(callsOf(ipc, "launch_game")).toHaveLength(0);
@@ -4560,22 +4560,22 @@ describe("实例详情：存档直达", () => {
     expect(callsOf(ipc, "launch_game")).toHaveLength(0);
   });
 
-  it("读不出版本信息：每行都写「这个实例的版本信息不完整」", async () => {
+  it("读不出版本信息：每行都写「此实例的版本信息不完整」", async () => {
     instances = instances.map((i) => (i.id === ID ? { ...i, quick_play: null } : i));
     await open("overview");
     for (const name of ["新世界", "旧世界"]) {
       expect(playButton(name).getAttribute("aria-disabled")).toBe("true");
-      expect(await hoverTip(playButton(name))).toContain("这个实例的版本信息不完整");
+      expect(await hoverTip(playButton(name))).toContain("此实例的版本信息不完整");
     }
   });
 
-  it("本实例在启动、在运行：分别写「正在启动这个实例」「游戏正在运行」，点了不再发 launch_game", async () => {
+  it("本实例在启动、在运行：分别写「正在启动此实例」「游戏正在运行」，点了不再发 launch_game", async () => {
     const launched = deferred<{ pid: number }>();
     ipc.overrides.set("launch_game", () => launched.promise);
     await open("overview");
     click(playButton("新世界"));
     await flush();
-    expect(await hoverTip(playButton("旧世界"))).toContain("正在启动这个实例");
+    expect(await hoverTip(playButton("旧世界"))).toContain("正在启动此实例");
     click(playButton("旧世界"));
     launched.resolve({ pid: 1 });
     await flush();
@@ -4616,13 +4616,13 @@ describe("实例详情：存档直达", () => {
 
   it("直达失败（存档已被移走）：外层报「无法启动」类错误，正文是后端原文，会话回到启动前", async () => {
     ipc.overrides.set("launch_game", () => {
-      throw new IpcError("world_not_found", `实例 ${ID} 里没有存档 w2`, { version_id: ID, world: "w2" });
+      throw new IpcError("world_not_found", `未找到实例 ${ID} 中的存档 w2`, { version_id: ID, world: "w2" });
     });
     await open("overview");
     click(playButton("新世界"));
     await flush();
     expect(launcher.state.session).toBeNull();
-    expect(launcher.state.toasts.filter((t) => t.tone === "error").map((t) => [t.title, t.body])).toEqual([[`「${ID}」启动失败`, `实例 ${ID} 里没有存档 w2`]]);
+    expect(launcher.state.toasts.filter((t) => t.tone === "error").map((t) => [t.title, t.body])).toEqual([[`「${ID}」启动失败`, `未找到实例 ${ID} 中的存档 w2`]]);
   });
 });
 
@@ -4759,7 +4759,7 @@ describe("实例详情：存档备份", () => {
     await open("overview");
     await startGame();
     click(rowMenu("新世界"));
-    expect(await hoverReason(menuItem("备份存档"))).toBe("游戏退出后再备份");
+    expect(await hoverReason(menuItem("备份存档"))).toBe("游戏退出后才能备份");
   });
 
   it("游戏运行中：备份与导出禁用并写明原因，查看备份照常；点了不发命令", async () => {
@@ -4769,8 +4769,8 @@ describe("实例详情：存档备份", () => {
     expect(menuItem("备份存档").getAttribute("aria-disabled")).toBe("true");
     expect(menuItem("导出存档").getAttribute("aria-disabled")).toBe("true");
     expect(menuItem("查看备份").getAttribute("aria-disabled")).toBeNull();
-    expect(await hoverReason(menuItem("备份存档"))).toBe("游戏退出后再备份，退出时会自动备份一份");
-    expect(await hoverReason(menuItem("导出存档"))).toBe("游戏退出后再备份，退出时会自动备份一份");
+    expect(await hoverReason(menuItem("备份存档"))).toBe("游戏退出后才能备份。退出时将自动备份一份");
+    expect(await hoverReason(menuItem("导出存档"))).toBe("游戏退出后才能备份。退出时将自动备份一份");
     click(menuItem("备份存档"));
     await flush();
     expect(callsOf(ipc, "backup_world")).toEqual([]);
@@ -4782,7 +4782,7 @@ describe("实例详情：存档备份", () => {
     await open("overview");
     click(rowMenu("新世界"));
     expect(menuItem("备份存档").getAttribute("aria-disabled")).toBe("true");
-    expect(await hoverReason(menuItem("备份存档"))).toBe("「樱花生存」正在改名，完成后再试");
+    expect(await hoverReason(menuItem("备份存档"))).toBe("「樱花生存」正在重命名，完成后请重试");
   });
 
   it("备份列表：按时间倒序列出，自动与手动各带 Tag，写大小、时刻与改名前的存档名；副标题写份数与总量", async () => {
@@ -4806,7 +4806,7 @@ describe("实例详情：存档备份", () => {
     // 存档名没变过的那几份不写「当时名为」
     expect(texts[0]).not.toContain("当时名为");
     expect(callsOf(ipc, "list_world_backups")).toEqual([{ id: ID, world: "w2" }]);
-    expect(dlg.textContent).toContain("游戏退出后会自动备份玩过的存档，每个存档保留 5 份自动备份。");
+    expect(dlg.textContent).toContain("游戏退出后将自动备份游玩过的存档。每个存档保留 5 份自动备份。");
   });
 
   it("恢复先确认：确认前不调用 restore_world_backup，确认后调用一次，参数为实例、存档与那一份备份", async () => {
@@ -4816,7 +4816,7 @@ describe("实例详情：存档备份", () => {
     const confirm = dialogs().at(-1);
     if (confirm === undefined) throw new Error("没有确认框");
     expect(confirm.querySelector("h2")?.textContent).toBe("恢复「新世界」的备份？");
-    expect(confirm.textContent).toContain("存档会回到 2026年10月30日 10:00 备份时的样子，现在的存档会移入回收站，需要时可以从回收站找回。");
+    expect(confirm.textContent).toContain("存档将恢复到 2026年10月30日 10:00 备份时的状态。当前存档将移至回收站，需要时可从回收站还原。");
     expect(callsOf(ipc, "restore_world_backup")).toHaveLength(0);
     click(button("恢复备份", confirm));
     await flush();
@@ -4838,7 +4838,7 @@ describe("实例详情：存档备份", () => {
     expect(launcher.state.tasks).toEqual([]);
   });
 
-  it("这个存档有任务在进行：各行的恢复与删除禁用，原因写这个存档正在备份或恢复", async () => {
+  it("这个存档有任务在进行：各行的恢复与删除禁用，原因写此存档正在备份或恢复", async () => {
     await openBackups();
     click(button("备份存档", backupsDialog()));
     await flush();
@@ -4847,7 +4847,7 @@ describe("实例详情：存档备份", () => {
     const remove = button("删除 2026年10月31日 10:00 的备份", backupsDialog());
     expect(restore.getAttribute("aria-disabled")).toBe("true");
     expect(remove.getAttribute("aria-disabled")).toBe("true");
-    expect(await hoverReason(restore)).toBe("这个存档正在备份或恢复");
+    expect(await hoverReason(restore)).toBe("此存档正在备份或恢复");
     expect(button("备份存档", backupsDialog()).getAttribute("aria-disabled")).toBe("true");
     click(remove);
     await flush();
@@ -4871,7 +4871,7 @@ describe("实例详情：存档备份", () => {
     });
     await flush();
     expect(restore().getAttribute("aria-disabled")).toBe("true");
-    expect(await hoverReason(restore())).toBe("「樱花生存」正在导出整合包，完成后再试");
+    expect(await hoverReason(restore())).toBe("「樱花生存」正在导出整合包，完成后请重试");
     click(restore());
     await flush();
     expect(dialogs()).toHaveLength(1);
@@ -4903,7 +4903,7 @@ describe("实例详情：存档备份", () => {
     });
     const start = button("备份存档", backupsDialog());
     expect(start.getAttribute("aria-busy")).toBeNull();
-    expect(await hoverReason(start)).toBe("「樱花生存」正在备份或恢复存档，完成后再试");
+    expect(await hoverReason(start)).toBe("「樱花生存」正在备份或恢复存档，完成后请重试");
   });
 
   it("删除请求还没回来：这一行的删除转圈，再按不重复发；失败后恢复可点，错误照常报出", async () => {
@@ -4923,7 +4923,7 @@ describe("实例详情：存档备份", () => {
       await settle(20);
     });
     expect(remove.getAttribute("aria-busy")).toBeNull();
-    expect(toastTitles()).toContain("没能删除这份备份");
+    expect(toastTitles()).toContain("无法删除此备份");
   });
 
   it("备份列表还没读到：「打开备份文件夹」是可聚焦的禁用，读到后恢复可用", async () => {
@@ -4947,8 +4947,8 @@ describe("实例详情：存档备份", () => {
     click(menuItem("查看备份"));
     await flush();
     const restore = button("恢复 2026年10月31日 10:00 的备份", backupsDialog());
-    expect(await hoverReason(restore)).toBe("游戏退出后再恢复");
-    expect(await hoverReason(button("备份存档", backupsDialog()))).toBe("游戏退出后再备份，退出时会自动备份一份");
+    expect(await hoverReason(restore)).toBe("游戏退出后才能恢复");
+    expect(await hoverReason(button("备份存档", backupsDialog()))).toBe("游戏退出后才能备份。退出时将自动备份一份");
     click(button("删除 2026年10月31日 10:00 的备份", backupsDialog()));
     await flush();
     expect(callsOf(ipc, "delete_world_backup")).toEqual([{ id: ID, world: "w2", file: "b-new.zip" }]);
@@ -4975,18 +4975,18 @@ describe("实例详情：存档备份", () => {
     resetRecorderKeepOverrides();
     await openBackups();
     const openDir = button("打开备份文件夹", backupsDialog());
-    expect(await hoverReason(openDir)).toBe("还没有备份，备份目录还没建出来");
+    expect(await hoverReason(openDir)).toBe("暂无备份，备份目录尚未创建");
     click(openDir);
     await flush();
     expect(callsOf(ipc, "reveal_in_folder")).toEqual([]);
   });
 
-  it("没有备份：副标题与空状态都说还没有备份；共用存档的副标题注明所有共用的实例看到同一份", async () => {
+  it("没有备份：副标题与空状态都说暂无备份；共用存档的副标题注明所有共用的实例看到同一份", async () => {
     list = { ...list, scope: "shared", backups: [], total_bytes: 0 };
     await openBackups();
     const dlg = backupsDialog();
-    expect(dlg.textContent).toContain("还没有备份 · 所有共用存档的实例看到的是同一份");
-    expect(dlg.textContent).toContain("游戏退出时会自动备份玩过的存档，也可以现在备份一份。");
+    expect(dlg.textContent).toContain("暂无备份 · 所有共用存档的实例共享这些备份");
+    expect(dlg.textContent).toContain("游戏退出时将自动备份游玩过的存档，也可立即备份一份。");
     expect(rows()).toHaveLength(0);
   });
 
@@ -4996,9 +4996,9 @@ describe("实例详情：存档备份", () => {
     ipc.overrides.set("list_instances", () => instances);
     await openBackups();
     const dlg = backupsDialog();
-    expect(dlg.textContent).toContain(`「游戏启动后」选了「关闭${APP_NAME}」，游戏退出时不会自动备份，可以在设置 · 常规里改。`);
-    expect(dlg.textContent).toContain("可以现在备份一份。");
-    expect(dlg.textContent).not.toContain("会自动备份玩过的存档");
+    expect(dlg.textContent).toContain(`「游戏启动后」已选择「关闭${APP_NAME}」，游戏退出时将不会自动备份存档。可在设置 · 常规中更改。`);
+    expect(dlg.textContent).toContain("可立即备份一份。");
+    expect(dlg.textContent).not.toContain("将自动备份游玩过的存档");
     click(button("去设置", dlg));
     await flush();
     expect(nav.route).toEqual({ page: "settings", section: "general" });
@@ -5009,8 +5009,8 @@ describe("实例详情：存档备份", () => {
     bootOverrides(ipc, { instances, config: configDto({ memory: { max_mb: 4096, min_mb: null, auto: false }, world_backup: { auto: false, keep_per_world: 5, max_total_gb: 20 } }) });
     ipc.overrides.set("list_instances", () => instances);
     await openBackups();
-    expect(backupsDialog().textContent).toContain("可以现在备份一份。");
-    expect(backupsDialog().textContent).not.toContain("会自动备份玩过的存档");
+    expect(backupsDialog().textContent).toContain("可立即备份一份。");
+    expect(backupsDialog().textContent).not.toContain("将自动备份游玩过的存档");
   });
 
   it("读不到列表：原位报错写原因，「重试」重新请求", async () => {
@@ -5020,7 +5020,7 @@ describe("实例详情：存档备份", () => {
       return list;
     });
     await openBackups();
-    expect(backupsDialog().textContent).toContain("读不到备份列表");
+    expect(backupsDialog().textContent).toContain("无法读取备份列表");
     expect(backupsDialog().textContent).toContain("index.json 不是合法的 JSON");
     fail = false;
     click(button("重试", backupsDialog()));
@@ -5033,7 +5033,7 @@ describe("实例详情：存档备份", () => {
     bootOverrides(ipc, { instances, config: configDto({ memory: { max_mb: 4096, min_mb: null, auto: false }, world_backup: { auto: false, keep_per_world: 5, max_total_gb: 20 } }) });
     ipc.overrides.set("list_instances", () => instances);
     await openBackups();
-    expect(backupsDialog().textContent).toContain("自动备份已关闭，可以在设置 · 游戏里打开。");
+    expect(backupsDialog().textContent).toContain("自动备份已关闭，可在设置 · 游戏中开启。");
     click(button("去设置", backupsDialog()));
     await flush();
     expect(nav.route).toEqual({ page: "settings", section: "game" });
@@ -5083,7 +5083,7 @@ describe("实例详情：存档备份", () => {
     click(button("删除实例"));
     await flush();
     expect(dialog().textContent).toContain(`这些存档已有 4 份备份，保留在 D:/Games/.minecraft/.petalfall/backups/instances/${ID}，不会随实例删除。`);
-    expect(dialog().textContent).not.toContain("想留着存档的话");
+    expect(dialog().textContent).not.toContain("如需保留存档");
     const path = [...dialog().querySelectorAll<HTMLElement>("[title]")].find((el) => el.getAttribute("title") === `D:/Games/.minecraft/.petalfall/backups/instances/${ID}`);
     expect(path).toBeDefined();
     click(button("取消", dialog()));
@@ -5092,7 +5092,7 @@ describe("实例详情：存档备份", () => {
     ipc.overrides.set("preview_instance_deletion", preview(0));
     click(button("删除实例"));
     await flush();
-    expect(dialog().textContent).toContain("想留着存档的话，先在概览的存档菜单里选「备份存档」。");
+    expect(dialog().textContent).toContain("如需保留存档，请先在概览的存档菜单中选择「备份存档」。");
     expect(dialog().textContent).not.toContain("份备份，保留在");
     click(button("取消", dialog()));
     await flush();
@@ -5115,16 +5115,16 @@ describe("实例详情：存档备份", () => {
     ipc.overrides.set("preview_instance_deletion", () => ({ ...preview(3)(), worlds: [] }));
     click(button("删除实例"));
     await flush();
-    expect(dialog().textContent).toContain("这个实例没有存档。");
-    expect(dialog().textContent).toContain(`这个实例以前的存档还有 3 份备份，保留在 D:/Games/.minecraft/.petalfall/backups/instances/${ID}，不会随实例删除。`);
-    expect(dialog().textContent).not.toContain("想留着存档的话");
+    expect(dialog().textContent).toContain("此实例没有存档。");
+    expect(dialog().textContent).toContain(`此实例以前的存档仍有 3 份备份，保留在 D:/Games/.minecraft/.petalfall/backups/instances/${ID}，不会随实例删除。`);
+    expect(dialog().textContent).not.toContain("如需保留存档");
     click(button("取消", dialog()));
     await flush();
 
     ipc.overrides.set("preview_instance_deletion", () => ({ ...preview(0)(), worlds: [] }));
     click(button("删除实例"));
     await flush();
-    expect(dialog().textContent).toContain("这个实例没有存档。");
+    expect(dialog().textContent).toContain("此实例没有存档。");
     expect(dialog().textContent).not.toContain("份备份");
   });
 });

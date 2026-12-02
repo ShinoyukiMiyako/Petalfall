@@ -64,7 +64,7 @@ afterEach(() => {
 
 describe("文案", () => {
   it.each([
-    ["fresh", "装好了"],
+    ["fresh", "安装完成"],
     ["upgrade", "已升级到 0.2.0"],
     ["repair", "重新安装完成"],
   ] as const)("%s 的标题是「%s」", (mode: InstallMode, title) => {
@@ -75,14 +75,14 @@ describe("文案", () => {
   // 装回的是更早的版本：原来那个通道里新加的设置项可能回到默认值，不说设置都还在
   it("换到更慢的通道说换到哪个通道，说明照「换到」页说新加的设置项可能回到默认", () => {
     view = render(done({ mode: "switch", switching: "beta", switchedFrom: "dev", keptData: true }));
-    expect(heading()).toBe("已换到测试版 0.2.0");
-    expect(lead()).toBe("账户和游戏文件都留着；预览版里新加的设置项，在测试版里改过设置后可能回到默认值。");
+    expect(heading()).toBe("已切换到测试版 0.2.0");
+    expect(lead()).toBe("账户与游戏文件保持不变。预览版中新增的设置项，在测试版中更改设置后可能重置为默认值。");
   });
 
   // 在「换到」页上确认的升级：计划是 upgrade，标题照样说换到；装上的是更新的版本，设置都还在
   it("换到更快的通道说换到哪个通道，说明照常说设置都还在", () => {
     view = render(done({ mode: "upgrade", switching: "dev", keptData: true }));
-    expect(heading()).toBe("已换到预览版 0.2.0");
+    expect(heading()).toBe("已切换到预览版 0.2.0");
     expect(lead()).toBe(zh.done.kept);
   });
 
@@ -113,7 +113,7 @@ describe("文案", () => {
 
   it("保留了数据时说数据还在，不提首次向导", () => {
     view = render(done({ keptData: true }));
-    expect(lead()).toBe("设置、账户和游戏文件都还在。");
+    expect(lead()).toBe("设置、账户与游戏文件均已保留。");
   });
 });
 

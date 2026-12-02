@@ -53,7 +53,7 @@ import { SKELETON_SIZE } from "./layout";
 import type { PlayView } from "./play-view";
 import s from "./home.module.css";
 
-/** 连续游玩满这么多天写「一周没断过」。 */
+/** 连续游玩满这么多天写「已满一周」。 */
 const STREAK_WEEK = 7;
 const EMPTY_CALENDAR: ReadonlyMap<string, number> = new Map();
 /** 当日实例行的头像边长，骨架照同一个数画。 */
@@ -193,7 +193,7 @@ export function CalendarCard({ span, play, instances, today, month, onMonthChang
   );
 }
 
-/** 当日详情的骨架：时长一行加说明一行，行高与真实的两行相同（「这天没有游玩」与「已被删除」正是这个形状）。 */
+/** 当日详情的骨架：时长一行加说明一行，行高与真实的两行相同（「当天未游玩」与「已被删除」正是这个形状）。 */
 function DaySkeleton() {
   return (
     <span className={s.dayBody}>
@@ -230,12 +230,7 @@ function DayContent({ activity, date, instances, list }: DayDetailProps) {
   if (!activity.hasRecords) return <span className={s.dayTime}>{HOME_COPY.noRecords}</span>;
   const day = activity.days.get(date);
   if (day === undefined) {
-    return (
-      <>
-        <span className={s.dayTime}>{HOME_COPY.dayNoPlay}</span>
-        <span className={s.dayHint}>{HOME_COPY.dayRest}</span>
-      </>
-    );
+    return <span className={s.dayTime}>{HOME_COPY.dayNoPlay}</span>;
   }
   // 当天的时长来自游玩记录，照常先出；玩过哪些实例要拿列表对照，列表读完之前由同形的列表骨架占着。
   // 说明与列表放在 dayBody 那一层里（Appear 的包裹层），上边距与直接排在正文里时一样起作用

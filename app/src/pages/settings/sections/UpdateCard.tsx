@@ -46,7 +46,7 @@ import {
   type ChannelId,
 } from "./update-view";
 
-/** 相对时间「x 分钟前检查过」的刷新间隔。 */
+/** 相对时间「上次检查：x 分钟前」的刷新间隔。 */
 const RELATIVE_REFRESH_MS = 30_000;
 
 /** 手动下载安装包的去处：仓库的发布页。 */

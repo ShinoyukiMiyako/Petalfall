@@ -374,11 +374,11 @@ impl Petalfall {
                     } => {
                         let backup = update_backup(old_file, backup_file.as_deref());
                         if reverted.contains(id.as_str()) {
-                            (false, Some("该更新已经回滚过".to_owned()))
+                            (false, Some("该更新已回滚".to_owned()))
                         } else if superseded.contains(id.as_str()) {
                             (
                                 false,
-                                Some(format!("{file_name} 之后又更新过，先回滚之后的那次更新")),
+                                Some(format!("{file_name} 之后又更新过，请先回滚之后的那次更新")),
                             )
                         } else if backups.contains(&backup) {
                             (true, None)
@@ -388,7 +388,7 @@ impl Petalfall {
                     }
                     HistoryEvent::Install { .. } => (
                         false,
-                        Some("安装事件不支持回滚，直接移除对应文件".to_owned()),
+                        Some("安装事件不支持回滚，请直接移除对应文件".to_owned()),
                     ),
                     HistoryEvent::Remove { .. } => (
                         false,
@@ -454,14 +454,14 @@ impl Petalfall {
             return Err(refuse(
                 store.path(),
                 std::io::ErrorKind::AlreadyExists,
-                format!("事件 {event_id} 已经回滚过，不能重复回滚"),
+                format!("事件 {event_id} 已回滚，不能重复回滚"),
             ));
         }
         if superseded_update_ids(&history, &reverted).contains(event_id) {
             return Err(refuse(
                 store.path(),
                 std::io::ErrorKind::InvalidInput,
-                format!("事件 {event_id} 装上的 {file_name} 之后又更新过，先回滚之后的那次更新"),
+                format!("事件 {event_id} 安装的 {file_name} 之后又更新过，请先回滚之后的那次更新"),
             ));
         }
 
@@ -471,7 +471,7 @@ impl Petalfall {
             return Err(refuse(
                 &backup,
                 std::io::ErrorKind::NotFound,
-                format!("回滚事件 {event_id} 需要备份文件 {backup_file}，它已不在 mods 目录里"),
+                format!("回滚事件 {event_id} 需要的备份文件 {backup_file} 已不在 mods 目录里"),
             ));
         }
         let disabled = !try_exists(&mods_dir.join(file_name)).await?
@@ -488,7 +488,7 @@ impl Petalfall {
             return Err(refuse(
                 &restored,
                 std::io::ErrorKind::AlreadyExists,
-                format!("回滚目标 {restored_name} 已存在于 mods 目录，拒绝覆盖它"),
+                format!("回滚目标 {restored_name} 已存在于 mods 目录，拒绝覆盖"),
             ));
         }
         ensure_not_held(vec![
@@ -1119,11 +1119,11 @@ mod tests {
         let after = petalfall.rollback_checks(VERSION_ID).await.unwrap();
         assert_eq!(after.len(), 3);
         assert!(!after[1].can_rollback);
-        assert_eq!(after[1].reason.as_deref(), Some("该更新已经回滚过"));
+        assert_eq!(after[1].reason.as_deref(), Some("该更新已回滚"));
         let err = petalfall.rollback(VERSION_ID, "200-001").await.unwrap_err();
         let (path, reason) = refusal(&err);
         assert_eq!(path, store.path());
-        assert!(reason.contains("已经回滚过"), "原因实得 {reason}");
+        assert!(reason.contains("不能重复回滚"), "原因实得 {reason}");
     }
 
     /// 缺 `.old` 备份：整体拒绝，且磁盘、卷宗、历史三处一个字节都不许动。
@@ -1340,7 +1340,7 @@ mod tests {
         assert!(!checks[1].can_rollback);
         assert_eq!(
             checks[1].reason.as_deref(),
-            Some("lib-1.1.jar 之后又更新过，先回滚之后的那次更新")
+            Some("lib-1.1.jar 之后又更新过，请先回滚之后的那次更新")
         );
         assert!(checks[2].can_rollback);
 
@@ -1654,7 +1654,7 @@ mod tests {
 
         assert_eq!(
             checks[0].reason.as_deref(),
-            Some("安装事件不支持回滚，直接移除对应文件")
+            Some("安装事件不支持回滚，请直接移除对应文件")
         );
         assert!(checks[1].can_rollback);
         assert_eq!(checks[1].reason, None);

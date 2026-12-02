@@ -126,7 +126,7 @@ describe("实例 Mod 列表", () => {
     const results = await addLocalMods(MOCK_MOD_INSTANCE, ["D:\\dl\\extra.jar", "D:\\dl\\handmade-1.0.jar", "D:\\dl\\Shout.JAR", "D:\\dl\\notes.txt"]);
     expect(results).toEqual([
       { status: "ok", source: "D:\\dl\\extra.jar", file_name: "extra.jar" },
-      { status: "error", source: "D:\\dl\\handmade-1.0.jar", error: { code: "local_mod_refused", message: "mods 目录里已有 handmade-1.0.jar，先移除它再添加", detail: { path: "D:\\dl\\handmade-1.0.jar" } } },
+      { status: "error", source: "D:\\dl\\handmade-1.0.jar", error: { code: "local_mod_refused", message: "mods 目录中已有 handmade-1.0.jar。请先移除该文件再添加", detail: { path: "D:\\dl\\handmade-1.0.jar" } } },
       { status: "ok", source: "D:\\dl\\Shout.JAR", file_name: "Shout.jar" },
       { status: "error", source: "D:\\dl\\notes.txt", error: { code: "local_mod_refused", message: "notes.txt 不是 .jar 文件", detail: { path: "D:\\dl\\notes.txt" } } },
     ]);
@@ -138,7 +138,7 @@ describe("实例 Mod 列表", () => {
 
   it("添加本地 jar 的入参与后端同文：空数组、空路径在占住实例之前拒绝", async () => {
     expect(await failure(addLocalMods(MOCK_MOD_INSTANCE, []))).toMatchObject({ code: "invalid_argument", message: "paths 不能为空" });
-    expect(await failure(addLocalMods(MOCK_MOD_INSTANCE, ["D:\\a.jar", " "]))).toMatchObject({ code: "invalid_argument", message: "paths 里有空路径" });
+    expect(await failure(addLocalMods(MOCK_MOD_INSTANCE, ["D:\\a.jar", " "]))).toMatchObject({ code: "invalid_argument", message: "paths 中有空路径" });
   });
 
   it("启停改文件名并返回新路径；已是目标状态不动；文件不在如实报错", async () => {
@@ -232,7 +232,7 @@ describe("更新检查与更新", () => {
     expect(outcome).toMatchObject({ file_name: "AANobbMI-0.6.0.jar", platform: "modrinth" });
     // 这一版带着可选前置 Mod Menu：可选的不算没照办，不进结果
     expect(outcome.skipped).toEqual([]);
-    expect(stages[0]).toBe("准备把 AANobbMI-0.5.3.jar 更新到版本 sodium-060");
+    expect(stages[0]).toBe("准备将 AANobbMI-0.5.3.jar 更新到版本 sodium-060");
 
     const names = (await listMods(MOCK_MOD_INSTANCE)).map((m) => m.file_name);
     expect(names).toContain("AANobbMI-0.6.0.jar");
@@ -258,9 +258,9 @@ describe("更新检查与更新", () => {
     const restored = await listMods(MOCK_MOD_INSTANCE);
     expect(restored[0]).toMatchObject({ file_name: "AANobbMI-0.5.3.jar", source: { version_id: "sodium-053", version_number: "0.5.3" } });
     const checks = await rollbackChecks(MOCK_MOD_INSTANCE);
-    expect(checks.find((c) => c.event_id === update.id)).toEqual({ event_id: update.id, can_rollback: false, reason: "该更新已经回滚过" });
+    expect(checks.find((c) => c.event_id === update.id)).toEqual({ event_id: update.id, can_rollback: false, reason: "该更新已回滚" });
     const twice = await failure(rollback(MOCK_MOD_INSTANCE, update.id));
-    expect(twice.detail).toEqual({ causes: [`事件 ${update.id} 已经回滚过，不能重复回滚`] });
+    expect(twice.detail).toEqual({ causes: [`事件 ${update.id} 已回滚，不能重复回滚`] });
   });
 
   it("新版本要的必需前置找不到适配版本：说明随结果带回，确认计划的出参不多这个键", async () => {
@@ -312,10 +312,10 @@ describe("更新检查与更新", () => {
     await updateMod("task-one", mockGameDir(), MOCK_MOD_INSTANCE, "P7dR8mSH-0.92.2.jar", "fapi-0927");
     await updateMod("task-all", mockGameDir(), MOCK_MOD_INSTANCE, "AANobbMI-0.5.3.jar", "sodium-060", 0);
     expect(events.map((e) => [e.task_id, "step" in e, e.step, e.message])).toEqual([
-      ["task-one", false, undefined, "准备把 P7dR8mSH-0.92.2.jar 更新到版本 fapi-0927"],
-      ["task-one", false, undefined, "模组 P7dR8mSH-0.92.7.jar 已安装"],
-      ["task-all", true, 0, "准备把 AANobbMI-0.5.3.jar 更新到版本 sodium-060"],
-      ["task-all", true, 0, "模组 AANobbMI-0.6.0.jar 已安装"],
+      ["task-one", false, undefined, "准备将 P7dR8mSH-0.92.2.jar 更新到版本 fapi-0927"],
+      ["task-one", false, undefined, "Mod P7dR8mSH-0.92.7.jar 已安装"],
+      ["task-all", true, 0, "准备将 AANobbMI-0.5.3.jar 更新到版本 sodium-060"],
+      ["task-all", true, 0, "Mod AANobbMI-0.6.0.jar 已安装"],
     ]);
     expect(await failure(updateMod("task-bad", mockGameDir(), MOCK_MOD_INSTANCE, "P7dR8mSH-0.92.7.jar", "fapi-0927", -1))).toMatchObject({
       code: "unknown",
@@ -325,7 +325,7 @@ describe("更新检查与更新", () => {
 
   it("来源不明的文件不能更新；被占用时报 mod_file_busy", async () => {
     const unknown = await failure(updateMod("task-u5", mockGameDir(), MOCK_MOD_INSTANCE, "handmade-1.0.jar", "x"));
-    expect(unknown.detail).toEqual({ causes: ["handmade-1.0.jar 没有平台来源记录，无法自动更新（先检查更新识别它）"] });
+    expect(unknown.detail).toEqual({ causes: ["handmade-1.0.jar 没有平台来源记录，无法自动更新。请先检查更新以识别此文件"] });
     setMockModFileBusy(MOCK_MOD_INSTANCE, "AANobbMI-0.5.3.jar", true);
     expect(await failure(updateMod("task-u6", mockGameDir(), MOCK_MOD_INSTANCE, "AANobbMI-0.5.3.jar", "sodium-060"))).toMatchObject({ code: "mod_file_busy" });
   });
@@ -395,10 +395,10 @@ describe("批量启停", () => {
 
   it("参数非法整次拒绝、一个文件都不动；实例在补全时整次以 instance_busy 拒绝", async () => {
     expect(await failure(setModsEnabled(MOCK_MOD_INSTANCE, [], false))).toMatchObject({ code: "invalid_argument", message: "file_names 不能为空" });
-    expect(await failure(setModsEnabled(MOCK_MOD_INSTANCE, [SODIUM, " "], false))).toMatchObject({ code: "invalid_argument", message: "file_names 里有空文件名" });
+    expect(await failure(setModsEnabled(MOCK_MOD_INSTANCE, [SODIUM, " "], false))).toMatchObject({ code: "invalid_argument", message: "file_names 中有空文件名" });
     expect(await failure(setModsEnabled(MOCK_MOD_INSTANCE, [SODIUM, HANDMADE, SODIUM], false))).toMatchObject({
       code: "invalid_argument",
-      message: `file_names 里有重复的 ${SODIUM}`,
+      message: `file_names 中有重复的 ${SODIUM}`,
     });
     const repairing = acquireMockInstance(MOCK_MOD_INSTANCE, "repairing");
     try {
@@ -483,7 +483,7 @@ describe("忽略与锁定更新", () => {
       message: "hold.version_id 不能为空",
     });
     const local = await failure(setModUpdateHold(MOCK_MOD_INSTANCE, "handmade-1.0.jar", { kind: "ignored" }));
-    expect(local).toMatchObject({ code: "io", detail: { causes: ["handmade-1.0.jar 没有平台来源记录，不能设置更新检查"] } });
+    expect(local).toMatchObject({ code: "io", detail: { causes: ["handmade-1.0.jar 没有平台来源记录，无法设置更新检查"] } });
     const gone = await failure(setModUpdateHold(MOCK_MOD_INSTANCE, "ghost.jar", { kind: "ignored" }));
     expect(gone).toMatchObject({ code: "io", detail: { causes: ["mods 目录里没有 ghost.jar，可能已被移除"] } });
     expect(await holdOf(SODIUM)).toBeNull();
@@ -549,7 +549,7 @@ describe("更新日志", () => {
   it("没有来源记录报 io，平台上没有的版本报 mod_version_not_found 并带上平台、工程与版本", async () => {
     expect(await failure(modUpdateChangelog(MOCK_MOD_INSTANCE, "handmade-1.0.jar", "x"))).toMatchObject({
       code: "io",
-      detail: { causes: ["handmade-1.0.jar 没有平台来源记录，取不到更新日志"] },
+      detail: { causes: ["handmade-1.0.jar 没有平台来源记录，无法获取更新日志"] },
     });
     expect(await failure(modUpdateChangelog(MOCK_MOD_INSTANCE, SODIUM, "nope"))).toMatchObject({
       code: "mod_version_not_found",
@@ -600,14 +600,14 @@ describe("下载页：版本列表、落位矩阵与安装计划", () => {
     expect(matrix[0].best_version?.version_id).toBe("sodium-121");
     expect(matrix[2].installed).toEqual({ file_name: "AANobbMI-0.5.3.jar", version_id: "sodium-053", version_number: "0.5.3", world: null });
     expect(matrix[2].best_version?.version_id).toBe("sodium-060");
-    expect(matrix[3].compatibility).toEqual({ kind: "mismatch", reason: "需要 Fabric/NeoForge，该实例装的是 Forge" });
+    expect(matrix[3].compatibility).toEqual({ kind: "mismatch", reason: "需要 Fabric/NeoForge，该实例安装的是 Forge" });
     expect(matrix[4].compatibility).toEqual({ kind: "mismatch", reason: "该实例未安装 Mod 加载器" });
     expect(matrix[4].best_version).toBeNull();
-    expect(matrix[6].compatibility).toEqual({ kind: "mismatch", reason: "需要 Fabric/NeoForge，该实例装的是 Forge" });
+    expect(matrix[6].compatibility).toEqual({ kind: "mismatch", reason: "需要 Fabric/NeoForge，该实例安装的是 Forge" });
 
     // 1.20.1 的 Fabric 实例只认 1.20.1 的版本：只有 1.21.1 版本的工程判为不支持这个 MC 版本
     const create = await matchInstances("modrinth", "LNytGWDc", "mod", "create-604");
-    expect(create.find((m) => m.version_id === "1.21.1-Fabric")?.compatibility).toEqual({ kind: "mismatch", reason: "需要 NeoForge，该实例装的是 Fabric" });
+    expect(create.find((m) => m.version_id === "1.21.1-Fabric")?.compatibility).toEqual({ kind: "mismatch", reason: "需要 NeoForge，该实例安装的是 Fabric" });
     const lithium = await matchInstances("modrinth", "gvQqBUqZ", "mod", "lith-0143");
     expect(lithium.find((m) => m.version_id === "1.20.1-Fabric")?.compatibility).toEqual({ kind: "mismatch", reason: "不支持 MC 1.20.1" });
 
@@ -632,11 +632,11 @@ describe("下载页：版本列表、落位矩阵与安装计划", () => {
       // 实例里已有 Fabric API（旧版）：沿用，不擅自升级。
       ["fapi-0922", "AANobbMI", true, "Fabric API"],
     ]);
-    expect(plan.skipped).toEqual(["可选前置 Mod Menu 未自动安装，需要时手动添加"]);
+    expect(plan.skipped).toEqual(["可选前置 Mod Menu 未自动安装，需要时请手动添加"]);
 
     const forge = await planInstall("1.20.1-Forge", "modrinth", "AANobbMI", "sodium-060");
     expect(forge.items).toHaveLength(1);
-    expect(forge.skipped).toEqual(["前置 Fabric API 没有适配该实例的版本，未加入计划", "可选前置 Mod Menu 未自动安装，需要时手动添加"]);
+    expect(forge.skipped).toEqual(["前置 Fabric API 没有适配该实例的版本，未加入计划", "可选前置 Mod Menu 未自动安装，需要时请手动添加"]);
 
     const same = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "gvQqBUqZ", "lith-060");
     expect(same.items[0].already_satisfied).toBe(true);
@@ -660,7 +660,7 @@ describe("下载页：版本列表、落位矩阵与安装计划", () => {
       download_url: null,
       dependencies: [],
     });
-    expect(plan.skipped).toEqual(["可选前置 Mod Menu 未自动安装，需要时手动添加"]);
+    expect(plan.skipped).toEqual(["可选前置 Mod Menu 未自动安装，需要时请手动添加"]);
 
     expect((await installMod("t-delisted", mockGameDir(), MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060")).file_name).toBe("AANobbMI-0.6.0.jar");
     // 只落下主项，下架的 Fabric API 原样留着、卷宗记录不变。

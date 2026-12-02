@@ -354,7 +354,7 @@ impl Petalfall {
         // 先说为什么：取 Java 可能要下载几分钟，玩家不该先看到无缘无故地找 Java、下 Java。
         emit(
             events,
-            CoreEvent::stage("安装器生成的文件与它声明的不符，换一个 Java 重跑"),
+            CoreEvent::stage("安装器生成的文件与声明的不一致，将更换 Java 重试"),
         );
         let resolved = self
             .resolve_tool_java_with(
@@ -378,7 +378,7 @@ impl Petalfall {
             return Err(FallbackJavaError::SameJava);
         }
         // 取回的总带主版本，写出来是以全角括号收尾的「Java 17（路径）」，后面直接接中文。
-        emit(events, CoreEvent::stage(format!("改用 {fallback}重跑")));
+        emit(events, CoreEvent::stage(format!("改用 {fallback}重试")));
         Ok(fallback)
     }
 }
@@ -1355,7 +1355,7 @@ mod tests {
         match fallback_outcome(Err(crate::error::CoreError::NoJava { major: 17 })) {
             Err(FallbackJavaError::Unavailable(reason)) => assert_eq!(
                 reason.to_string(),
-                "未找到匹配 Java 17 的运行时，且自动下载已关闭（开启 auto_download_java 或手动安装对应 Java）"
+                "未找到匹配 Java 17 的运行时，且自动下载已关闭。请开启 auto_download_java 或手动安装对应 Java"
             ),
             other => panic!("应为取不到，实际：{other:?}"),
         }
@@ -1456,11 +1456,11 @@ mod tests {
 
         assert_eq!(
             reason.to_string(),
-            "未找到匹配 Java 17 的运行时，且自动下载已关闭（开启 auto_download_java 或手动安装对应 Java）"
+            "未找到匹配 Java 17 的运行时，且自动下载已关闭。请开启 auto_download_java 或手动安装对应 Java"
         );
         assert_eq!(
             stage_texts(&mut rx),
-            vec!["安装器生成的文件与它声明的不符，换一个 Java 重跑"]
+            vec!["安装器生成的文件与声明的不一致，将更换 Java 重试"]
         );
     }
 
@@ -1483,7 +1483,7 @@ mod tests {
             path: managed_21.clone(),
             major: Some(21),
         };
-        let reason = "安装器生成的文件与它声明的不符，换一个 Java 重跑";
+        let reason = "安装器生成的文件与声明的不一致，将更换 Java 重试";
 
         let switched = petalfall
             .processor_fallback_java(8, &fixed, Some(&tx), only_managed_21_env())
@@ -1493,7 +1493,7 @@ mod tests {
             stage_texts(&mut rx),
             vec![
                 reason.to_owned(),
-                format!("改用 Java 21（{}）重跑", managed_21.display())
+                format!("改用 Java 21（{}）重试", managed_21.display())
             ]
         );
 
@@ -1714,11 +1714,11 @@ mod tests {
             let stages = stage_texts(rx);
             let reason = stages
                 .iter()
-                .position(|text| text == "安装器生成的文件与它声明的不符，换一个 Java 重跑")
+                .position(|text| text == "安装器生成的文件与声明的不一致，将更换 Java 重试")
                 .unwrap_or_else(|| panic!("应先说明为什么换 Java：{stages:?}"));
             assert_eq!(
                 stages.get(reason + 1),
-                Some(&format!("改用 Java 17（{}）重跑", self.java17.display())),
+                Some(&format!("改用 Java 17（{}）重试", self.java17.display())),
                 "{stages:?}"
             );
             assert_eq!(
@@ -1817,7 +1817,7 @@ mod tests {
         );
         assert_eq!(
             stage_texts(&mut rx),
-            vec!["安装器生成的文件与它声明的不符，换一个 Java 重跑"]
+            vec!["安装器生成的文件与声明的不一致，将更换 Java 重试"]
         );
     }
 
@@ -1872,8 +1872,8 @@ mod tests {
         assert_eq!(
             stage_texts(&mut rx),
             vec![
-                "安装器生成的文件与它声明的不符，换一个 Java 重跑".to_owned(),
-                format!("改用 Java 17（{}）重跑", managed_17.display())
+                "安装器生成的文件与声明的不一致，将更换 Java 重试".to_owned(),
+                format!("改用 Java 17（{}）重试", managed_17.display())
             ]
         );
     }
@@ -1913,11 +1913,11 @@ mod tests {
         assert_eq!(
             stage_texts(&mut rx),
             vec![
-                "安装器生成的文件与它声明的不符，换一个 Java 重跑".to_owned(),
+                "安装器生成的文件与声明的不一致，将更换 Java 重试".to_owned(),
                 "本地未找到 Java 17，开始下载 Mojang 运行时".to_owned(),
                 format!("开始下载 Java 17 运行时到 {}", install_dir.display()),
                 format!("Java 17 运行时安装完成：{}", downloaded.display()),
-                format!("改用 Java 17（{}）重跑", downloaded.display())
+                format!("改用 Java 17（{}）重试", downloaded.display())
             ]
         );
     }
@@ -1940,7 +1940,7 @@ mod tests {
         assert_ne!(pinned, f.java17, "按路径比是两个");
         petalfall.set_default_java(Some(pinned.clone()));
         let message = format!(
-            "处理器 test:proc:1 用 Java 17 生成的 out-1.jar 与安装器声明的不符；文件 {}，期望 sha1 {declared}，实际 {actual}；Java 在 {}",
+            "处理器 test:proc:1 使用 Java 17 生成的 out-1.jar 与安装器声明的不符。文件 {}，期望 sha1 {declared}，实际 {actual}。Java 位于 {}",
             f.output.display(),
             pinned.display()
         );
@@ -1961,7 +1961,7 @@ mod tests {
             assert!(
                 stages
                     .iter()
-                    .any(|text| text == "安装器生成的文件与它声明的不符，换一个 Java 重跑"),
+                    .any(|text| text == "安装器生成的文件与声明的不一致，将更换 Java 重试"),
                 "应去取过备用 Java：{stages:?}"
             );
             assert!(
