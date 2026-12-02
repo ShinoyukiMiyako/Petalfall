@@ -358,6 +358,8 @@ export const IMPORT_COPY = {
 export const BLOCKED_COPY = {
   title: "需要手动下载的文件",
   intro: (n: number) => `这 ${n} 个文件的作者不允许启动器直接下载。请从 CurseForge 网页下载后，返回此处重新检查。`,
+  /** 自动识别开着时替换 intro。 */
+  introWatching: (n: number) => `这 ${n} 个文件的作者不允许启动器直接下载。请从 CurseForge 网页下载。文件保存到系统的下载文件夹后将自动识别。`,
   /**
    * 按「自动下载受限的 CurseForge 文件」的当前取值给的一句提示：开关默认关着，碰到这类文件时在这里让人知道有它。
    * 关着时只说在哪打开，不给跳转：从清单跳去设置会丢掉正在进行的导入。
@@ -376,6 +378,8 @@ export const BLOCKED_COPY = {
   openWeb: "打开网页",
   openWebLabel: (file: string) => `打开网页：${file}`,
   footNote: "下载完成后请选择文件所在的文件夹",
+  /** 自动识别开着时替换 footNote：手动检查只用于其他位置。 */
+  footNoteWatching: "文件保存在其他位置时，请选择文件所在的文件夹",
   close: "关闭",
   check: "已下载，重新检查",
   checking: "正在检查…",
@@ -387,4 +391,6 @@ export const BLOCKED_COPY = {
   /** 打开网页、取下载文件夹、选文件夹失败时的通知标题。 */
   openFailed: "无法打开网页",
   checkFailed: "无法检查已下载的文件",
+  /** 自动识别出错时的通知标题；本次打开期间不再自动识别。 */
+  watchFailed: "无法自动识别下载文件夹中的文件",
 } as const;
