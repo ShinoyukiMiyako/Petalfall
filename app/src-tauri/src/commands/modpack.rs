@@ -323,12 +323,13 @@ pub async fn install_modpack(
     source: ModpackSourceArg,
     name: Option<String>,
     excluded_optional: Option<Vec<String>>,
+    expected_pack_hash: Option<String>,
     facade: State<'_, Facade>,
     tasks: State<'_, TaskRegistry>,
     locks: State<'_, InstanceLocks>,
 ) -> Result<ModpackInstallOutcomeDto, CommandError> {
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
-    let outcome = install_modpack_with(
+    let outcome = install_modpack_with_hash(
         &facade,
         &tasks,
         &locks,
@@ -337,6 +338,7 @@ pub async fn install_modpack(
         source,
         name.as_deref(),
         excluded_optional,
+        expected_pack_hash,
         events.sink(),
     )
     .await;
@@ -346,6 +348,7 @@ pub async fn install_modpack(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn install_modpack_with(
     facade: &Facade,
     tasks: &TaskRegistry,
@@ -357,10 +360,38 @@ pub(crate) async fn install_modpack_with(
     excluded_optional: Option<Vec<String>>,
     events: &EventSink,
 ) -> Result<ModpackInstallOutcomeDto, CommandError> {
+    install_modpack_with_hash(
+        facade,
+        tasks,
+        locks,
+        task_id,
+        game_dir,
+        source,
+        name,
+        excluded_optional,
+        None,
+        events,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn install_modpack_with_hash(
+    facade: &Facade,
+    tasks: &TaskRegistry,
+    locks: &InstanceLocks,
+    task_id: &str,
+    game_dir: &str,
+    source: ModpackSourceArg,
+    name: Option<&str>,
+    excluded_optional: Option<Vec<String>>,
+    expected_pack_hash: Option<String>,
+    events: &EventSink,
+) -> Result<ModpackInstallOutcomeDto, CommandError> {
     // 先解析全部入参再登记任务：参数非法不该占用任务 id。是不是包里的可选文件要读了包才知道，由准备
     // 一步判（不是的报 invalid_argument）。
     let source = parse_source(source)?;
-    let selection = parse_selection(excluded_optional)?;
+    let selection = parse_selection(excluded_optional, expected_pack_hash)?;
     let snapshot = facade.snapshot().await;
     ensure_game_dir(&snapshot, game_dir)?;
     let task = tasks.register(task_id)?;
@@ -506,7 +537,10 @@ pub(crate) async fn forget_discarded_import(
     }
 }
 
-fn parse_selection(excluded: Option<Vec<String>>) -> Result<ImportSelection, CommandError> {
+fn parse_selection(
+    excluded: Option<Vec<String>>,
+    expected_pack_hash: Option<String>,
+) -> Result<ImportSelection, CommandError> {
     let excluded_optional = excluded
         .unwrap_or_default()
         .into_iter()
@@ -521,7 +555,20 @@ fn parse_selection(excluded: Option<Vec<String>>) -> Result<ImportSelection, Com
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(ImportSelection { excluded_optional })
+    let expected_pack_hash = match expected_pack_hash {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(CommandError::invalid_argument("expectedPackHash 不能为空"));
+            }
+            Some(trimmed.to_owned())
+        }
+        None => None,
+    };
+    Ok(ImportSelection {
+        excluded_optional,
+        expected_pack_hash,
+    })
 }
 
 /// 从用户选的文件夹里认领手动下载好的受限文件（`files` 取自预览或 distribution_blocked 错误的清单），
@@ -2867,9 +2914,12 @@ mod tests {
             .join("必需")
             .exists());
 
-        assert_eq!(parse_selection(None).unwrap(), ImportSelection::default());
         assert_eq!(
-            parse_selection(Some(Vec::new())).unwrap(),
+            parse_selection(None, None).unwrap(),
+            ImportSelection::default()
+        );
+        assert_eq!(
+            parse_selection(Some(Vec::new()), None).unwrap(),
             ImportSelection::default()
         );
     }
@@ -3960,6 +4010,56 @@ mod tests {
             locks
                 .acquire(EXPORT_ID, InstanceActivity::Modifying)
                 .unwrap(),
+        );
+    }
+
+    #[test]
+    fn parse_selection_forwards_expected_pack_hash_and_rejects_blank() {
+        let none = parse_selection(None, None).unwrap();
+        assert!(none.excluded_optional.is_empty());
+        assert_eq!(none.expected_pack_hash, None);
+
+        let with_hash = parse_selection(
+            Some(vec![" mods/opt.jar ".into()]),
+            Some("  0123456789abcdef0123456789abcdef  ".into()),
+        )
+        .unwrap();
+        assert_eq!(with_hash.excluded_optional, vec!["mods/opt.jar"]);
+        assert_eq!(
+            with_hash.expected_pack_hash.as_deref(),
+            Some("0123456789abcdef0123456789abcdef")
+        );
+
+        let err = parse_selection(None, Some("   ".into())).unwrap_err();
+        assert_eq!(err.code, code::INVALID_ARGUMENT);
+    }
+
+    #[test]
+    fn update_check_serializes_unreachable_and_platform_malware_shapes() {
+        let unreachable = ModpackUpdateCheck::Unreachable {
+            checked_at_ms: 1_700_000_000_000,
+            reason: petalfall_core::modpack_follow::UnreachableReason::KeyRejected,
+        };
+        assert_eq!(
+            serde_json::to_value(&unreachable).unwrap(),
+            json!({
+                "kind": "unreachable",
+                "checked_at_ms": 1_700_000_000_000_u64,
+                "reason": "key_rejected",
+            })
+        );
+
+        let malware = ModpackUpdateCheck::PlatformMalware {
+            checked_at_ms: 1_700_000_000_123,
+            version_id: "5512345".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&malware).unwrap(),
+            json!({
+                "kind": "platform_malware",
+                "checked_at_ms": 1_700_000_000_123_u64,
+                "version_id": "5512345",
+            })
         );
     }
 }
