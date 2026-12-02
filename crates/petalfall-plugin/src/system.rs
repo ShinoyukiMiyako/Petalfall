@@ -30,6 +30,7 @@ use crate::model::{
 use crate::paths::PluginPaths;
 use crate::permission::{HostPattern, PermissionDecl, PermissionKind};
 use crate::registry::{self, GrantRecord, Registry, RegistryEntry, disabled, host_text, source};
+use crate::revocations::PluginRevocation;
 
 /// 变更广播的缓冲：订阅方落后这么多条才会丢，丢了也只是多丢一次实例、多跑一次自动更新判定。
 const CHANGE_CAPACITY: usize = 64;
@@ -134,6 +135,9 @@ struct Inner {
     registry: Mutex<Registry>,
     recovered: bool,
     runtime_off: AtomicBool,
+    /// 最近一次落到登记表的吊销列表里标为恶意的条目。安装、更新与回退在改登记表的同一步里按它核对，
+    /// 不等下一次检查。
+    malicious: std::sync::Mutex<Vec<PluginRevocation>>,
     net: OnceLock<Arc<dyn PluginNet>>,
     index: OnceLock<Arc<dyn PluginIndex>>,
     changes: broadcast::Sender<Change>,
@@ -168,6 +172,7 @@ impl PluginSystem {
                 registry: Mutex::new(registry),
                 recovered,
                 runtime_off: AtomicBool::new(false),
+                malicious: std::sync::Mutex::new(Vec::new()),
                 net: OnceLock::new(),
                 index: OnceLock::new(),
                 changes,
@@ -390,6 +395,22 @@ impl PluginSystem {
 
     pub fn runtime_off(&self) -> bool {
         self.inner.runtime_off.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn set_known_malicious(&self, entries: Vec<PluginRevocation>) {
+        *self
+            .inner
+            .malicious
+            .lock()
+            .expect("恶意条目表的锁不会在持锁时崩溃") = entries;
+    }
+
+    pub(crate) fn known_malicious(&self) -> Vec<PluginRevocation> {
+        self.inner
+            .malicious
+            .lock()
+            .expect("恶意条目表的锁不会在持锁时崩溃")
+            .clone()
     }
 
     /// 重复装是 setup 接线写重了，直接 panic。

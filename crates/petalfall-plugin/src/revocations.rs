@@ -283,6 +283,13 @@ impl PluginSystem {
         if !self.gate().available {
             return Ok(());
         }
+        self.set_known_malicious(
+            entries
+                .iter()
+                .filter(|entry| entry.severity == Severity::Malicious)
+                .cloned()
+                .collect(),
+        );
         let switched = self.runtime_off() != runtime_off;
         if switched {
             self.set_runtime_off(runtime_off);
@@ -344,6 +351,25 @@ impl PluginSystem {
             }
         }
         Ok(())
+    }
+
+    /// 安装、更新与回退在改登记表的同一步里调，`entry` 是即将落下的登记项：命中最近一次吊销列表里标为恶意的条目时
+    /// 拒绝，这一步什么都不落。否则卸载后重装、旁加载已被撤回的包、自动更新到被撤回的版本，都要等下一次检查才停得下来，
+    /// 这期间插件照常激活。标为缺陷的不拦：它只在取到编号更高的列表时处置一次，用户可以自担风险用它。
+    pub(crate) fn refuse_revoked(
+        &self,
+        id: &str,
+        entry: &RegistryEntry,
+    ) -> Result<(), PluginError> {
+        if strongest_match(id, entry, &self.known_malicious()) == Some(Severity::Malicious) {
+            tracing::warn!(id, version = %entry.version, "要落下的插件版本已被维护者标为恶意，拒绝");
+            Err(PluginError::Revoked {
+                id: id.to_owned(),
+                malicious: true,
+            })
+        } else {
+            Ok(())
+        }
     }
 
     /// 停用通知里显示的名称。清单读不出来（包被删坏了）时退回 id：撤回照样要落地、要告诉用户，名称只是显示用的。

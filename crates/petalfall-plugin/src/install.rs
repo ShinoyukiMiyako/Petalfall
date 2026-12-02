@@ -316,6 +316,7 @@ impl PluginSystem {
                 current.package_sha256 = sha256;
                 current.pending_update = None;
                 reset_failures(current);
+                self.refuse_revoked(id, current)?;
                 Ok(kept_versions(current))
             })
             .await?;
@@ -350,6 +351,7 @@ impl PluginSystem {
                 current.package_sha256 = Some(pending.package_sha256.clone());
                 current.pending_update = None;
                 reset_failures(current);
+                self.refuse_revoked(id, current)?;
                 Ok(kept_versions(current))
             })
             .await?;
@@ -647,6 +649,7 @@ impl PluginSystem {
                     current.package_sha256 = package.sha256.clone();
                     current.pending_update = None;
                     reset_failures(current);
+                    self.refuse_revoked(id, current)?;
                     Ok((
                         AutoUpdate::Installed {
                             version: version.clone(),
@@ -740,6 +743,7 @@ impl PluginSystem {
                     keys.extend(granted_keys(&current.granted));
                 }
                 let entry = installed_entry(staged, &manifest, &keys, current, now);
+                self.refuse_revoked(&staged.id, &entry)?;
                 let keep = kept_versions(&entry);
                 registry.plugins.insert(staged.id.clone(), entry);
                 Ok(keep)
@@ -1605,6 +1609,7 @@ mod tests {
     use crate::package::tests::{
         FIXTURE, FIXTURE_SIG_A, KEY_A, KEY_B, manifest_json, package_with, png,
     };
+    use crate::revocations::{PluginRevocation, RevocationTarget, Severity};
     use crate::system::{PluginIndex, PluginSystemConfig};
 
     const ID: &str = "org.example.board";
@@ -2133,6 +2138,57 @@ mod tests {
         h.system.rollback(ID).await.unwrap();
         assert_eq!(h.entry().version, "1.1.0");
         assert_eq!(h.entry().previous_version.as_deref(), Some("1.0.0"));
+    }
+
+    #[tokio::test]
+    async fn versions_marked_malicious_are_refused_before_they_land() {
+        let h = Harness::new(false).await;
+        let old = NOW - 30 * 24 * HOUR_MS;
+        let v1 = board("1.0.0", &[]);
+        let v2 = board("1.1.0", &[]);
+        h.publish(ID, KEY_A, &[("1.0.0", old, &v1), ("1.1.0", old, &v2)]);
+        h.install_from_index(ID, "1.0.0").await;
+        h.install_from_index(ID, "1.1.0").await;
+        // 列表到来时 1.0.0 已不在用，没有要停的；之后回退到它、卸载后重装它都不能让它落下。
+        h.system
+            .apply_plugin_revocations(
+                &[PluginRevocation {
+                    severity: Severity::Malicious,
+                    target: RevocationTarget::Version {
+                        id: ID.into(),
+                        versions: vec![v("1.0.0")],
+                    },
+                }],
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(h.entry().disabled_reason, None);
+
+        let refused = |result: Result<PluginSummary, PluginError>| {
+            assert!(
+                matches!(result, Err(PluginError::Revoked { ref id, malicious: true }) if id == ID),
+                "{result:?}"
+            );
+        };
+        refused(h.system.rollback(ID).await);
+        assert_eq!(h.entry().version, "1.1.0");
+
+        h.system.uninstall(ID).await.unwrap();
+        let preview = h
+            .system
+            .preview_install(InstallSource::Index {
+                id: ID.into(),
+                version: "1.0.0".into(),
+            })
+            .await
+            .unwrap();
+        refused(h.system.install_previewed(&preview.token).await);
+        assert!(!h.registry().plugins.contains_key(ID));
+        assert!(!h.paths().package_dir(&id(), &v("1.0.0")).exists());
+
+        // 没被撤回的版本照装。
+        assert_eq!(h.install_from_index(ID, "1.1.0").await.version, "1.1.0");
     }
 
     #[tokio::test]
