@@ -37,6 +37,7 @@ import { Sidebar } from "./Sidebar";
 import { TitleBar, useReportedWindowFrame, WindowControls } from "./TitleBar";
 import { Toasts } from "./Toasts";
 import { UpdatePanelMount } from "./UpdatePanel";
+import { PackGateDialogMount } from "../launch/PackGateDialog";
 import { useRunner } from "./useRunner";
 import { DropHint } from "./DropHint";
 import { useStartupNotices, type StartupNotice } from "./startup-notices";
@@ -161,6 +162,7 @@ export function AppShell({ pages, flows, startupNotices }: AppShellProps) {
             <Toasts />
             <LoginMount Flow={flows.login} />
             <CreateInstanceMount Flow={flows.createInstance} />
+            <PackGateDialogMount />
             <UpdatePanelMount />
             <OverlayRoot />
           </div>

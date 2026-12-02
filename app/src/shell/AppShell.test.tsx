@@ -9,6 +9,8 @@ import { APP_NAME_EN } from "../lib/app-info";
 import { DEFAULT_APPEARANCE, AppearanceProvider } from "../state/appearance";
 import type { FlowProps } from "../state/flows";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
+import { askPackGate, resetPackGate } from "../state/pack-gate";
+import { MICROSOFT_ACCOUNT_SECURITY_URL, PACK_GATE_COPY } from "../copy/pack-follow";
 import { PAGE_IDS, type PageId, type Route } from "../state/route";
 import { keydown, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
@@ -159,6 +161,9 @@ beforeEach(async () => {
   warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
 afterEach(() => {
+  act(() => {
+    resetPackGate();
+  });
   view?.unmount();
   view = undefined;
   warn.mockRestore();
@@ -530,6 +535,37 @@ describe("外壳布局", () => {
     await flush();
     expect(shell.createInstance.open).toBe(false);
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("外壳挂载了启动前门禁弹窗：收到挂起请求时弹出，点击安全设置经外壳打开外部网址，作答后结算", async () => {
+    ipc.overrides.set("plugin:opener|open_url", () => undefined);
+    await mount();
+    let pending!: Promise<string>;
+    act(() => {
+      pending = askPackGate({
+        instanceId: "生存",
+        verdict: {
+          kind: "blocked",
+          cause: { kind: "revoked_project" },
+          can_roll_back: true,
+        },
+      });
+    });
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain(PACK_GATE_COPY.blocked.title);
+
+    const linkBtn = dialog?.querySelector<HTMLButtonElement>("[data-gate-security-link]");
+    if (linkBtn === null || linkBtn === undefined) throw new Error("门禁弹窗缺少安全设置按钮");
+    act(() => linkBtn.click());
+    await flush();
+    expect(callsOf(ipc, "plugin:opener|open_url")).toEqual([{ url: MICROSOFT_ACCOUNT_SECURITY_URL }]);
+
+    const detachBtn = dialog?.querySelector<HTMLButtonElement>('button[data-gate-choice="detach"]');
+    if (detachBtn === null || detachBtn === undefined) throw new Error("门禁弹窗缺少转为普通实例按钮");
+    act(() => detachBtn.click());
+    await flush();
+    expect(await pending).toBe("detach");
   });
 });
 

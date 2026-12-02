@@ -1,0 +1,197 @@
+/* 启动前整合包门禁弹窗：确认更新、下架提示与吊销拦截三种卡片共用。 */
+
+.warnBase,
+.dangerBase {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+}
+
+.warnBase {
+  background: var(--sk-warn-soft);
+  color: var(--sk-warn);
+}
+
+.dangerBase {
+  background: var(--sk-danger-soft);
+  color: var(--sk-danger);
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-14);
+  min-width: 0;
+}
+
+.reasonsTitle {
+  margin: 0;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-small);
+  font-weight: var(--sk-w-medium);
+  line-height: var(--sk-lh-small);
+}
+
+.reasons {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  margin: var(--sk-space-6) 0;
+  padding: 0;
+  list-style: none;
+  color: var(--sk-text);
+}
+
+.reason {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.trust {
+  margin: 0;
+  color: var(--sk-text-2);
+}
+
+.calloutBody {
+  margin: 0;
+  color: var(--sk-text);
+  overflow-wrap: anywhere;
+}
+
+.calloutAction {
+  margin-top: var(--sk-space-10);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.sectionTitle {
+  margin: 0;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-small);
+  font-weight: var(--sk-w-medium);
+  line-height: var(--sk-lh-small);
+}
+
+.note {
+  margin: 0;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+}
+
+.advice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sk-space-10);
+  min-width: 0;
+}
+
+.adviceText {
+  margin: 0;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  overflow-wrap: anywhere;
+}
+
+.modGroups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-10);
+  min-width: 0;
+}
+
+.modGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  min-width: 0;
+}
+
+.modGroupTitle {
+  margin: 0;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  font-weight: var(--sk-w-medium);
+  line-height: var(--sk-lh-caption);
+}
+
+.modList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.modRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-6);
+  min-width: 0;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.modMore {
+  align-self: flex-start;
+}
+
+.footerGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sk-space-10);
+}
+
+/* 第三方文字行内展示：与 pages/shared/ThirdPartyText 口径一致，单行省略、悬停看过滤后全文、不给复制按钮 */
+.thirdParty {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-4);
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: bottom;
+}
+
+.thirdPartyText {
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--sk-r-xs);
+  outline: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thirdPartyHidden {
+  color: var(--sk-text-2);
+}
+
+.thirdPartyMark {
+  display: inline-flex;
+  flex: none;
+  border-radius: var(--sk-r-xs);
+  outline: none;
+}
+
+.thirdPartyCommand {
+  color: var(--sk-warn);
+}
+
+.thirdPartyText:focus-visible,
+.thirdPartyMark:focus-visible {
+  box-shadow: var(--sk-focus);
+}
