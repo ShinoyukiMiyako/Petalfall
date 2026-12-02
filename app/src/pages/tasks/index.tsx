@@ -27,7 +27,7 @@ import { useOnline } from "../../state/online";
 import type { PageProps, TaskFilter } from "../../state/route";
 import { clearableFinishedCount } from "../../state/selectors";
 import type { BlockedFileDto } from "../../state/store";
-import { isActiveTask, movingKeys, queuePosition, retryBlockedReason } from "../../state/tasks";
+import { isActiveTask, modpackTaskOp, movingKeys, queuePosition, retryBlockedReason } from "../../state/tasks";
 import { Appear } from "../../ui/Appear";
 import { Banner, BannerSlot } from "../../ui/Banner";
 import { Button } from "../../ui/Button";
@@ -41,7 +41,7 @@ import { EntranceBlock, EntranceBoundary, numberEntrance, Page, useEntranceIndex
 import { PageHeader } from "../../ui/PageHeader";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { Skeleton } from "../../ui/Skeleton";
-import { BlockedFilesModal } from "../discover/BlockedFilesModal";
+import { BlockedFilesModal, type BlockedOrigin } from "../discover/BlockedFilesModal";
 import { FILTER_SKELETON_WIDTH, LIST_SKELETON_ROWS, OVERVIEW_HEIGHT, RELATIVE_TIME_REFRESH_MS } from "./constants";
 import { TASKS_COPY } from "./copy";
 import { useChartFrame } from "./hooks";
@@ -101,7 +101,7 @@ export default function TasksPage({ route }: PageProps<"tasks">) {
   const nav = useNav();
   const { confirm, openCreateInstance } = useShell();
   const run = useRunner();
-  const [blocked, setBlocked] = useState<{ open: boolean; files: readonly BlockedFileDto[]; taskId: string } | null>(null);
+  const [blocked, setBlocked] = useState<{ open: boolean; files: readonly BlockedFileDto[]; taskId: string; origin: Exclude<BlockedOrigin, "import"> } | null>(null);
   const online = useOnline();
   const now = useNow(RELATIVE_TIME_REFRESH_MS);
   const titleId = useId();
@@ -225,7 +225,12 @@ export default function TasksPage({ route }: PageProps<"tasks">) {
             onRetry={(task) => void run(() => actions.retryTask(task.id), ACTION_ERROR.install)}
             onViewBlocked={(task) => {
               if (task.error?.blocked_files === undefined) throw new Error(`任务 ${task.id} 没有需要手动下载的文件清单`);
-              setBlocked({ open: true, files: task.error.blocked_files, taskId: task.id });
+              setBlocked({
+                open: true,
+                files: task.error.blocked_files,
+                taskId: task.id,
+                origin: modpackTaskOp(task) === "update" ? "update_failed" : "failed",
+              });
             }}
             onViewInstance={(id) => nav.go({ page: "instance", id, tab: "overview" })}
           />
@@ -282,7 +287,7 @@ export default function TasksPage({ route }: PageProps<"tasks">) {
         <BlockedFilesModal
           open={blocked.open}
           files={blocked.files}
-          origin="failed"
+          origin={blocked.origin}
           onClose={() => setBlocked({ ...blocked, open: false })}
           onAllFound={() => {
             setBlocked({ ...blocked, open: false });

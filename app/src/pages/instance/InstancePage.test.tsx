@@ -3255,7 +3255,7 @@ describe("实例详情：概览", () => {
   it("头图的启动胶囊、更多钮在同一行，这一行按胶囊的 morph 弹簧让位；更多钮直接以提示气泡宿主排在行里，不另垫一层盒子", async () => {
     await open("overview");
     const capsule = document.querySelector(`[role="group"][aria-label="启动「${ID}」"]`);
-    const row = capsule?.parentElement;
+    const row = capsule?.closest("[data-reflow-skip]")?.parentElement;
     if (row === undefined || row === null) throw new Error("找不到启动胶囊所在的行");
     expect(reflowed.get(row)).toBe("morph");
     // 宿主是 display: contents，让位越过它直接挪里面的按钮：行的直接子项就是宿主，按钮是宿主的直接子项。
@@ -3289,7 +3289,7 @@ describe("实例详情：概览", () => {
     await open("overview");
 
     const capsule = document.querySelector<HTMLElement>(`[role="group"][aria-label="启动「${ID}」"]`);
-    const row = capsule?.parentElement;
+    const row = capsule?.closest("[data-reflow-skip]")?.parentElement;
     if (capsule === null || row === null || row === undefined) throw new Error("找不到启动胶囊所在的行");
     const pin = button("固定到侧栏", row);
     const more = button("更多操作", row);

@@ -3,6 +3,8 @@
 
 import { useEffect, useState } from "react";
 import { AUTO_FOLLOW_COPY } from "../../../copy/pack-follow";
+import { PACK_SOURCE_COPY } from "../../../copy/pack-source";
+import type { Platform } from "../../../domain/types";
 import { useRunner } from "../../../shell/useRunner";
 import { useLauncherActions } from "../../../state/launcher";
 import { clearAutoFollowRequest, useAutoFollowRequest } from "../../../state/pack-gate";
@@ -20,6 +22,8 @@ export interface FollowControlsProps {
   instanceId: string;
   level: FollowLevel;
   paused: PauseReason | null;
+  /** 整合包来源平台，用于下架暂停原因文案；未传时默认 Modrinth。 */
+  platform?: Platform;
   /** 「新版本发布满 24 小时再自动应用」开关的当前值，未提供时默认关闭。 */
   delay24h?: boolean;
   /** 实例当前不可改设置时的禁用原因（来自 ops.settingsReason）。 */
@@ -32,7 +36,7 @@ const FOLLOW_OPTIONS: readonly SelectOption<FollowLevel>[] = [
   { value: "auto", label: MODPACK_CARD_COPY.follow.auto, hint: AUTO_FOLLOW_COPY.followAutoHint },
 ];
 
-export function FollowControls({ instanceId, level, paused, delay24h, lock }: FollowControlsProps) {
+export function FollowControls({ instanceId, level, paused, platform = "modrinth", delay24h, lock }: FollowControlsProps) {
   const actions = useLauncherActions();
   const run = useRunner();
   const requested = useAutoFollowRequest(instanceId);
@@ -99,7 +103,7 @@ export function FollowControls({ instanceId, level, paused, delay24h, lock }: Fo
         <div className={styles.controlRow} data-follow-paused={paused}>
           <span className={styles.controlLabel}>{MODPACK_CARD_COPY.pausedTitle}</span>
           <div className={styles.controlValue}>
-            <span>{MODPACK_CARD_COPY.pausedReason[paused]}</span>
+            <span>{paused === "delisted" ? PACK_SOURCE_COPY.pausedDelisted(platform) : MODPACK_CARD_COPY.pausedReason[paused]}</span>
             {effectiveLevel !== "none" && (
               <Button variant="ghost" size="sm" icon="refresh" disabledReason={lock} onClick={() => setDialogOpen(true)}>
                 {AUTO_FOLLOW_COPY.resumeAuto}

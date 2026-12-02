@@ -765,7 +765,7 @@ function checkModpackUpdate(args: MockArgs): ModpackUpdateCheckDto {
   const facts = mockInstanceFacts(id);
   if (facts === null) throw new IpcError("version_not_installed", `本地未安装版本 ${id}`, { id });
   const modpack = mockInstanceModpack(id);
-  if (modpack === null || modpack.platform !== "modrinth" || modpack.project_id === null || modpack.version_id === null) {
+  if (modpack === null || modpack.platform === null || modpack.project_id === null || modpack.version_id === null) {
     return { kind: "not_checked" };
   }
   return checkMockModpackUpdate(id, modpack.project_id, modpack.version_id);

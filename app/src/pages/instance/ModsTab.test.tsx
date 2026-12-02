@@ -2818,13 +2818,22 @@ describe("整合包记录里的 Mod", () => {
     expect(toasts()).toEqual([]);
   });
 
-  it("不是 Modrinth 整合包的实例不读记录", async () => {
-    instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 4, modpack: { ...PACK, platform: "curseforge" } })];
+  it("不是平台整合包的实例不读记录", async () => {
+    instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 4, modpack: { ...PACK, platform: null, project_id: null, version_id: null } })];
     bootOverrides(ipc, { instances, config: configDto() });
     ipc.overrides.set("list_instances", () => instances);
     await open();
     expect(callsOf(ipc, "modpack_sync_status")).toEqual([]);
     expect(textOf(grid())).not.toContain(MODS_COPY.packTag);
+  });
+
+  it("CurseForge 整合包同样读取记录并标出来自整合包的 Mod", async () => {
+    instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 4, modpack: { ...PACK, platform: "curseforge", project_id: "396246", version_id: "5880001" } })];
+    bootOverrides(ipc, { instances, config: configDto() });
+    ipc.overrides.set("list_instances", () => instances);
+    await open();
+    expect(callsOf(ipc, "modpack_sync_status")).toContainEqual({ id: ID });
+    expect(textOf(grid())).toContain(MODS_COPY.packTag);
   });
 
   it("单个移除来自整合包的 Mod：确认框说明下次更新会补回、请改为停用；自己装的不加这一句", async () => {

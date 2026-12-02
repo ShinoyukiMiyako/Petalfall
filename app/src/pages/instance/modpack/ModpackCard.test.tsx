@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { AUTO_FOLLOW_COPY } from "../../../copy/pack-follow";
 import { PACK_SOURCE_COPY, unreachableText } from "../../../copy/pack-source";
 import { IpcError } from "../../../ipc/errors";
 import type { InstanceModpackDto } from "../../../ipc/instances";
@@ -11,6 +12,7 @@ import { OverlayRoot } from "../../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../../state/appearance";
 import { LauncherProvider, useLauncher, useLauncherSelector, type LauncherApi } from "../../../state/launcher";
+import { requestModpackVersion, resetPackLinkRequests } from "../../../state/queries/pack-link";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../../test/dom";
 import type { IpcRecorder } from "../../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, instanceDto, resetRecorder, settle } from "../../../test/launcher";
@@ -275,6 +277,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetPackLinkRequests();
   view?.unmount();
   view = undefined;
   vi.useRealTimers();
@@ -287,7 +290,7 @@ describe("Modrinth 整合包卡", () => {
     const pending = deferred<ModpackSyncStatusDto>();
     ipc.overrides.set("modpack_sync_status", () => pending.promise);
     await mount();
-    expect(labels()).toEqual([MODPACK_CARD_COPY.kvVersion, MODPACK_CARD_COPY.kvFollow, MODPACK_CARD_COPY.kvBackups]);
+    expect(labels()).toEqual([MODPACK_CARD_COPY.kvVersion, MODPACK_CARD_COPY.kvBackups]);
     expect(card().querySelectorAll('[aria-busy="true"]').length).toBeGreaterThan(0);
     // 不知道跟随级别之前不查，免得「不跟随」的实例先发出一次
     expect(callsOf(ipc, "check_modpack_update")).toEqual([]);
@@ -440,11 +443,25 @@ describe("Modrinth 整合包卡", () => {
     expect(statusText()).toBe(MODPACK_CARD_COPY.checkOff);
   });
 
-  it("跟随已暂停：跟随级别一行下写原因", async () => {
+  it("跟随已暂停：跟随控件内显示暂停原因与「恢复自动更新」", async () => {
     ipc.overrides.set("modpack_sync_status", () => status({ paused: "rollback" }));
     await mount();
-    expect(labels()).toEqual([MODPACK_CARD_COPY.kvVersion, MODPACK_CARD_COPY.kvFollow, MODPACK_CARD_COPY.pausedTitle, MODPACK_CARD_COPY.kvBackups]);
-    expect(kv(MODPACK_CARD_COPY.pausedTitle)).toBe(MODPACK_CARD_COPY.pausedReason.rollback);
+    expect(labels()).toEqual([MODPACK_CARD_COPY.kvVersion, MODPACK_CARD_COPY.kvBackups]);
+    const pausedRow = card().querySelector<HTMLElement>('[data-follow-paused="rollback"]');
+    if (pausedRow === null) throw new Error("整合包卡里没有暂停状态行");
+    expect(textOf(pausedRow)).toContain(MODPACK_CARD_COPY.pausedTitle);
+    expect(textOf(pausedRow)).toContain(MODPACK_CARD_COPY.pausedReason.rollback);
+    expect(textOf(pausedRow)).toContain(AUTO_FOLLOW_COPY.resumeAuto);
+  });
+
+  it("卡头提供「复制此版本的链接」并调用 pack_version_link；订阅版本预选请求自动加载版本表并预选对应版本", async () => {
+    ipc.overrides.set("pack_version_link", () => ({ url: "https://modrinth.com/modpack/1KVo5zza/version/fo-641#petalfall-pack=0123456789abcdef0123456789abcdef", hashed: true }));
+    requestModpackVersion(ID, { versionId: "fo-630", versionLabel: "6.3.0", packHash: null });
+    await mount();
+    expect(callsOf(ipc, "list_modpack_versions")).toEqual([{ id: ID }]);
+    expect(shownLabel(planButton())).toBe("换到 6.3.0");
+    await click(button(AUTO_FOLLOW_COPY.copyVersionLink));
+    expect(callsOf(ipc, "pack_version_link")).toEqual([{ id: ID }]);
   });
 
   it("清除备份：先经确认框说清后果，确认后清除全部备份并通知", async () => {
