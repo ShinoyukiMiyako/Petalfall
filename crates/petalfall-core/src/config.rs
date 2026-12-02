@@ -568,6 +568,7 @@ const ENUM_FIELDS: &[EnumField] = &[
     EnumField::of::<crate::appearance::AppearanceMode>("appearance.mode"),
     EnumField::of::<crate::appearance::AccentColor>("appearance.accent"),
     EnumField::of::<crate::appearance::CoverStyle>("appearance.cover_background"),
+    EnumField::of::<crate::appearance::UiScale>("appearance.ui_scale"),
     EnumField::of::<AfterLaunch>("after_launch"),
     EnumField::of::<UiLanguage>("language"),
     EnumField::of::<ProxyMode>("proxy_mode"),
@@ -1370,6 +1371,8 @@ mod tests {
                 panorama: true,
                 reduce_motion: true,
                 cover_background: crate::appearance::CoverStyle::Art,
+                performance_mode: true,
+                ui_scale: crate::appearance::UiScale::P125,
             },
             ..PetalfallConfig::default()
         };
@@ -1665,6 +1668,7 @@ mod tests {
             ("appearance.mode", &["day", "night", "system"]),
             ("appearance.accent", &["sakura", "amethyst", "moss"]),
             ("appearance.cover_background", &["art", "texture"]),
+            ("appearance.ui_scale", &["100", "110", "125", "150"]),
             ("after_launch", &["keep", "minimize", "close"]),
             ("language", &["zh-CN", "en-US"]),
             ("proxy_mode", &["system", "none", "http", "socks5"]),
@@ -1674,10 +1678,13 @@ mod tests {
             assert_eq!(field.path, *path);
             for name in *names {
                 assert!((field.known)(name), "{path} 应认识 {name}");
-                assert!(
-                    !(field.known)(&name.to_uppercase()),
-                    "{path} 不该认 {name} 的大写"
-                );
+                // 纯数字的取值没有大小写之分，大写后仍是它自己。
+                if name.chars().any(char::is_alphabetic) {
+                    assert!(
+                        !(field.known)(&name.to_uppercase()),
+                        "{path} 不该认 {name} 的大写"
+                    );
+                }
             }
             assert!(!(field.known)(""), "{path}");
         }
@@ -1931,6 +1938,8 @@ mod tests {
                 "panorama": false,
                 "cover_background": "texture",
                 "reduce_motion": false,
+                "performance_mode": false,
+                "ui_scale": "100",
                 "glow": glow,
                 "petal_density": 0,
                 "": ""
@@ -2064,8 +2073,10 @@ mod tests {
             "cover_background",
             "mode",
             "panorama",
+            "performance_mode",
             "petals",
             "reduce_motion",
+            "ui_scale",
         ];
         let keys =
             |value: Value| -> Vec<String> { value.as_object().unwrap().keys().cloned().collect() };
@@ -2180,6 +2191,36 @@ mod tests {
         assert_eq!(raw["appearance"]["mode"], "dusk");
     }
 
+    /// 更新的版本加了缩放档位：不认识的档位按 100% 启动并报出原值，同段认识的取值照常读入；
+    /// 整份落盘时写回原档位。
+    #[tokio::test]
+    async fn unknown_ui_scale_falls_back_to_default_and_is_written_back() {
+        use crate::appearance::UiScale;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        tokio::fs::write(
+            &path,
+            br#"{"appearance": {"ui_scale": "175", "performance_mode": true}}"#,
+        )
+        .await
+        .unwrap();
+        let store = ConfigStore::at(&path);
+        let (mut config, recovery) = store.load_or_preserve().await.unwrap();
+        assert_eq!(
+            field_resets(recovery),
+            vec![("appearance.ui_scale", "175".to_owned())]
+        );
+        assert_eq!(config.appearance.ui_scale, UiScale::P100);
+        assert!(config.appearance.performance_mode);
+        config.check_updates = false;
+        store.save(&config).await.unwrap();
+        let raw: Value = serde_json::from_slice(&tokio::fs::read(&path).await.unwrap()).unwrap();
+        assert_eq!(raw["check_updates"], false);
+        assert_eq!(raw["appearance"]["ui_scale"], "175");
+        assert_eq!(raw["appearance"]["performance_mode"], true);
+    }
+
     /// 字段级退回与不认识的设置同时出现：枚举退回默认，不认识的设置照样留着，两者互不影响。
     #[tokio::test]
     async fn unrecognized_settings_are_kept_alongside_enum_fallbacks() {
@@ -2285,6 +2326,8 @@ mod tests {
                 "panorama": false,
                 "cover_background": "texture",
                 "reduce_motion": false,
+                "performance_mode": false,
+                "ui_scale": "100",
                 "glow": true
             })
         );

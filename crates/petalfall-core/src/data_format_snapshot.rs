@@ -43,7 +43,7 @@ use petalfall_release::data_format::DATA_FORMAT;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use crate::appearance::{AccentColor, Appearance, AppearanceMode, CoverStyle};
+use crate::appearance::{AccentColor, Appearance, AppearanceMode, CoverStyle, UiScale};
 use crate::config::{
     AfterLaunch, CarriedOver, ConfigStore, DownloadSourcePolicy, MemorySettings, NamedDirectory,
     ParkedDirectory, PetalfallConfig, PinnedServer, ProxyMode, UiLanguage, WorldBackupSettings,
@@ -237,6 +237,17 @@ fn cover_style_spelling(value: CoverStyle) -> &'static str {
     match value {
         CoverStyle::Art => "art",
         CoverStyle::Texture => "texture",
+    }
+}
+
+const UI_SCALES: [UiScale; 4] = [UiScale::P100, UiScale::P110, UiScale::P125, UiScale::P150];
+
+fn ui_scale_spelling(value: UiScale) -> &'static str {
+    match value {
+        UiScale::P100 => "100",
+        UiScale::P110 => "110",
+        UiScale::P125 => "125",
+        UiScale::P150 => "150",
     }
 }
 
@@ -496,6 +507,7 @@ fn config_samples() -> Vec<PetalfallConfig> {
         APPEARANCE_MODES.len(),
         ACCENT_COLORS.len(),
         COVER_STYLES.len(),
+        UI_SCALES.len(),
         AFTER_LAUNCHES.len(),
         UI_LANGUAGES.len(),
         PROXY_MODES.len(),
@@ -531,6 +543,8 @@ fn config_samples() -> Vec<PetalfallConfig> {
                 panorama: true,
                 reduce_motion: true,
                 cover_background: pick(&COVER_STYLES, i),
+                performance_mode: true,
+                ui_scale: pick(&UI_SCALES, i),
             },
             sidebar_pins: vec![INSTANCE_ID.into(), "樱花生存".into()],
             after_launch: pick(&AFTER_LAUNCHES, i),
@@ -1168,6 +1182,11 @@ fn persisted_enum_arrays_cover_every_variant() {
         "CoverStyle",
         COVER_STYLES.map(cover_style_spelling).to_vec(),
         declared_variants::<CoverStyle>(json!("")),
+    );
+    check(
+        "UiScale",
+        UI_SCALES.map(ui_scale_spelling).to_vec(),
+        declared_variants::<UiScale>(json!("")),
     );
     check(
         "AfterLaunch",

@@ -96,7 +96,7 @@ describe("mock 持久化", () => {
     expect(await second.mockInvoke("is_first_run")).toBe(true);
     second.enableMockPersistence(storage, PREFIX);
     expect(await second.mockInvoke("is_first_run")).toBe(false);
-    expect(await second.mockInvoke("get_appearance")).toEqual({ mode: "night", accent: "moss", petals: false, panorama: true, reduce_motion: true, cover_background: "texture" });
+    expect(await second.mockInvoke("get_appearance")).toEqual({ mode: "night", accent: "moss", petals: false, panorama: true, reduce_motion: true, cover_background: "texture", performance_mode: false, ui_scale: "100" });
     // 界面形状也接着上次：刷新后首帧按记下的形状占位，与冷启动读配置一样
     expect(await second.mockInvoke("get_ui_shape")).toEqual({ recent_cards: 3, repair_banner: true });
     expect(await second.mockInvoke<{ download_concurrency: number }>("get_config")).toMatchObject({ download_concurrency: 16 });
@@ -294,7 +294,7 @@ describe("mock 持久化", () => {
 
     const stale = new MemoryStorage();
     stale.setItem("slug.mock.appearance", JSON.stringify({ version: 0, data: {} }));
-    await expect(reload().then((core) => core.enableMockPersistence(stale, PREFIX))).rejects.toThrow("快照版本是 0，当前是 1");
+    await expect(reload().then((core) => core.enableMockPersistence(stale, PREFIX))).rejects.toThrow("快照版本是 0，当前是 2");
   });
 
   it("存下的数据读不出时，resetMockData 照样能清掉存储，刷新后从种子开始", async () => {
