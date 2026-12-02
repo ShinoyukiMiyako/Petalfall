@@ -1156,8 +1156,9 @@ impl PluginRuntimeManager {
         system.ensure_running().await?;
         let data_dir = system.paths().data_dir().to_path_buf();
         let registry_path = system.paths().registry();
-        let loaded =
-            tokio::task::spawn_blocking(move || crate::registry::load_or_recover(&data_dir))
+        // 只读检查登记表，避免只读入口触发改名留存等写盘副作用。
+        let registry =
+            tokio::task::spawn_blocking(move || crate::registry::Registry::load(&data_dir))
                 .await
                 .map_err(|err| match err.try_into_panic() {
                     Ok(panic) => std::panic::resume_unwind(panic),
@@ -1166,7 +1167,7 @@ impl PluginRuntimeManager {
                         source: std::io::Error::other(err),
                     },
                 })??;
-        if loaded.registry.developer_mode {
+        if registry.developer_mode {
             Ok(())
         } else {
             Err(PluginError::DeveloperModeRequired)
@@ -2133,6 +2134,27 @@ mod tests {
         assert_eq!(
             h.manager.log("org.example.broken").await.unwrap().text,
             ""
+        );
+
+        // 登记表文件损坏时，只读校验开发者模式只报错，不得产生 .broken-* 改名副作用。
+        let registry_path = h.system.paths().registry();
+        std::fs::write(&registry_path, b"{ broken").unwrap();
+        assert!(matches!(
+            h.manager.validate_view("{}").await,
+            Err(PluginError::Io { .. })
+        ));
+        assert!(
+            registry_path.exists(),
+            "只读校验开发者模式不得改名或移走 plugins.json"
+        );
+        let broken_files: Vec<_> = std::fs::read_dir(registry_path.parent().unwrap())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".broken-"))
+            .collect();
+        assert!(
+            broken_files.is_empty(),
+            "只读校验不应写出 .broken-* 文件：{broken_files:?}"
         );
     }
 
