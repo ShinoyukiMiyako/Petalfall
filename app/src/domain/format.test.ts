@@ -11,6 +11,7 @@ import {
   formatRelative,
   formatSpeed,
   percent,
+  setDateLocale,
 } from "./format";
 
 const KB = 1024;
@@ -172,5 +173,17 @@ describe("日期与钟点", () => {
     expect(formatDate(new Date(2027, 0, 5).getTime())).toBe("2027年1月5日");
     expect(clock(new Date(2026, 9, 30, 19, 4, 12).getTime())).toBe("19:04:12");
     expect(clock(new Date(2026, 9, 30, 9, 5, 7).getTime())).toBe("09:05:07");
+  });
+
+  it("绝对日期跟设定的区域走，设回 zh-CN 后与原来逐字相同", () => {
+    const ts = new Date(2026, 9, 30, 19, 4, 12).getTime();
+    try {
+      setDateLocale("en-US");
+      expect(formatDate(ts)).toBe("October 30, 2026");
+      expect(formatDate(new Date(2027, 0, 5).getTime())).toBe("January 5, 2027");
+    } finally {
+      setDateLocale("zh-CN");
+    }
+    expect(formatDate(ts)).toBe("2026年10月30日");
   });
 });
