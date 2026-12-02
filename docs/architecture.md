@@ -1261,6 +1261,54 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 更新开工按不换加载器预排 `[modpack_sync_plan, modpack_sync_fetch, modpack_sync_apply]`；复核出版本线或加载器版本变了时，经 `PhaseAnnouncer::revise` 在 `fetch` 与 `apply` 之间插入原版与加载器各步（口径同导入的 `import_plan`，可能含 `java`）。回到上一版只报 `modpack_sync_restore`，处理中断只报 `modpack_sync_resume`。
 
+### 整合包跟随的 CurseForge 适配
+
+将从 CurseForge 导入的整合包实例接入新版本检查、版本列表、就地更新与回到上一版。状态定义与解析在 `petalfall-modplatform` 的 `curseforge.rs`，核心适配在 `petalfall-core` 的 `pack_source_curseforge.rs`、`pack_desired_curseforge.rs`、`pack_fetch_curseforge.rs`，由 `modpack_follow.rs` 与 `pack_sync/` 按来源平台分派。服主侧导出仍只支持 `.mrpack`、不接社区镜像、清单中 `required: false` 的可选文件维持不装；Mod 页与发现页的 CurseForge 版本列表继续走 `to_version_info`，下面的状态判定只用于整合包跟随。
+
+**状态判定表**（`petalfall-modplatform` 的 `curseforge.rs`：`file_status` 常量、`CLASS_MODPACKS = 4471`、`CurseForgeFileState`、`CurseForgeFile::state()`）：`CurseForgeFile` 解析 `fileStatus` 与 `isAvailable`，`CurseForgeMod` 解析 `status` 与 `isAvailable`（工程级只看 404 与 `isAvailable`，不按工程状态码分支）。数值按 CurseForge 官方 `FileStatus` 定义写入，其中检出恶意、已删除、已归档与审核中等野外罕见状态尚未在真实接口实测，字段缺失一律按不可用兜底。判定按以下优先顺序执行：
+
+| `fileStatus` | `isAvailable` | `CurseForgeFileState` | 用途 |
+| --- | --- | --- | --- |
+| `6`（`MALWARE_DETECTED`，检出恶意） | 任意（含缺失） | `Malware` | 按吊销处理，单列报告，不当候选 |
+| `7`（`DELETED`，已删除）或 `8`（`ARCHIVED`，已归档） | 任意（含缺失） | `Withdrawn` | 下架信号，不当候选 |
+| `4`（`APPROVED`，已批准）或 `10`（`RELEASED`，已发布） | `Some(true)` | `Usable` | 正常可用，可作候选与平台引用 |
+| 其余取值或字段缺失（含 `4`/`10` 但 `isAvailable` 不为 `Some(true)`） | 任意 | `Unusable` | 不当候选，也不算下架 |
+
+**新版本检查与版本列表（不下推加载器）**（`pack_source_curseforge.rs`、`modpack_follow.rs`、`pack_sync/admin.rs`、`pack_sync/delist.rs`）：
+
+- 列表拉取：首轮调用 `client.mod_files(mod_id, None, None)`，不下推加载器与游戏版本，避免平台筛掉未贴标签的版本（每页 50、最多翻 10 页）。结果被截断（`truncated`）时，改按当前版本线的游戏版本再取一次 `mod_files(mod_id, None, Some(游戏版本))`（仍不下推加载器）；仍截断则归类为连不上（`UnreachableReason::Incomplete`）。原始列表按 `(base_url, mod_id)` 在进程内缓存 5 分钟（`PACK_LIST_TTL`），不复用 `modversions.rs` 那份不含状态的 `ModVersionInfo` 缓存。
+- 当前版本可见性：列表请求回 404 视作整个工程已撤下；当前文件在列表里时看其 `state()`，不在列表里时经 `client.mod_file(mod_id, current)` 按文件 id 直查一次——取不到或为 `Withdrawn` 算版本下架，为 `Malware` 返回 `PlatformMalware`（整合包卡显示停用说明），其余状态视作作者收起了旧版本（不算下架，照常比较新版本）。
+- 候选筛选：只收 `state() == Usable` 的文件；发布类型不比当前版本更不稳定（1 为 Release、2 为 Beta、3 为 Alpha，缺失按 Alpha）；按 `fileDate` 用 RFC 3339 解析时间戳比新旧（不比文件名，解析失败的不当候选；同一发布时刻取文件 id 较大的）；经 `normalize_curseforge_game_versions` 拆出游戏版本与加载器标签做版本线预筛（某维标签为空时不排除），标签对不上的较新文件记为 `other_line`（只作提示）。
+
+**清单归一与补账**（`pack_desired_curseforge.rs`、`pack_sync/task.rs`、`pack_sync/backups.rs`、`pack_sync/model.rs`）：
+
+- 目标整合包本体：先经 `mod_file` 查文件对象的 `state()`，更新目标用途（`DesiredPurpose::Target`）要求 `Usable`，检出恶意或其余非可用状态直接报 `pack_file_unavailable`，不转为先问玩家。本体下载地址沿用导入路径（文件对象直链、download-url 端点、开关打开时探测拼出的 CDN 地址，都拿不到时查认领副本，仍缺报 `distribution_blocked`），经远端范围读取读包尾中央目录与 `manifest.json`，由 `PackManifest::parse_curseforge` 解析版本线与推荐内存。覆盖层条目按中央目录里的 CRC32 与大小入期望状态（来源类别为整合包自带，覆盖层里的 `.jar` 与 `.zip` 标记待算 SHA-1）。
+- 清单引用文件：经 `CurseForgeIndex::fetch`（已在 `modpack.rs` 放开为 `pub(crate)`）每批 200 调用 `POST /v1/mods/files` 与 `POST /v1/mods`，按工程大类经 `locate` 定落点，连同大小、SHA-1 与 `FileFetch::CurseForge` 写入期望状态。CurseForge 接口不提供 SHA-512，暂存下载校验完成后本地计算 SHA-512 写入账本。
+- 引用状态按用途区分：`DesiredPurpose::Target` 下，任何非 `Usable` 的被引用文件一律报 `pack_file_unavailable` 使计划失败、实例不动；补账用途（`DesiredPurpose::Backfill`）容忍已被归档或不可用的历史引用文件（文件已在盘上，照常入账），但检出恶意仍失败、批量响应缺该文件报 `missing`。回到上一版的可见性核对（`backups.rs` 的 `target_visible`）按平台分派，CurseForge 侧检查目标文件仍可用。
+
+**受限文件接进更新任务（更新任务只认 SHA-1）**（`pack_fetch_curseforge.rs`、`pack_sync/staging.rs`）：
+
+- 下载阶段对 `FileFetch::CurseForge` 调用 `curseforge_fetch_plan`：落点被整合包覆盖层同名盖住的直接跳过，不拼地址也不探测；文件对象自带直链或 download-url 端点给的地址照常挂 CurseForge CDN 凭据；设置 `download_restricted_curseforge_files` 开着时，经 `curseforge_fallback_url` 拼出并探测的 CDN 地址不挂凭据。
+- 上述途径都拿不到地址时查询认领副本：与导入允许退回 32 位文件指纹不同，**更新任务只在平台给出了 SHA-1 时接受认领副本**，没有 SHA-1 的受限文件不查认领副本、直接进入受限清单。仍有缺漏时整批报 `distribution_blocked`（实例不动）；已认领的副本经 `place_claimed` 复制进 `.petalfall/sync-staging/` 暂存区，不直接写入实例目录。
+- 前端手动下载与认领弹窗（`BlockedFilesModal`）新增「从失败的整合包更新任务打开」来源，底栏按钮改为「重新更新」，认领完成后按原参数重排更新任务。
+
+**错误归类与前端提示**（`modpack_follow.rs`、`commands/error.rs`、`app/src/copy/pack-source.ts`）：
+
+- API 侧的密钥缺失、被拒与平台故障由适配归类为 `UnreachableReason` 随检查结果返回（`ModpackUpdateCheck::Unreachable { checked_at_ms, reason }`），不改既有全局错误码：
+
+| 来源失败 | `UnreachableReason` |
+| --- | --- |
+| `CurseForgeKeyMissing`（无 API 密钥） | `key_missing` |
+| API 主机返回 HTTP 401 或 403 | `key_rejected` |
+| API 主机返回 HTTP 429 | `rate_limited` |
+| API 主机返回 HTTP 5xx | `server_error` |
+| 传输层失败与超时（`Http`） | `network` |
+| 响应解析失败（`Json`）或按游戏版本重取后仍截断 | `incomplete` |
+
+- 当前版本在平台被标为检出恶意时返回 `ModpackUpdateCheck::PlatformMalware { checked_at_ms, version_id }`。
+- 新增错误码 `pack_file_unavailable`（`CoreError::PackFileUnavailable`，`detail` 为 `{ platform, project_id, file_id, state }`，`state` 取 `malware`、`withdrawn`、`unusable`、`missing`），用于目标或引用文件不可用时阻断更新计划。
+- 前端放开 CurseForge 实例的整合包卡与版本检查，文案集中在 `app/src/copy/pack-source.ts`：`key_missing` 与 `key_rejected` 统一提示未能连接 CurseForge、更新落樱后可能恢复（未内嵌密钥的构建打开 CurseForge 实例正常显示该提示，不报错不崩溃）；`pack_file_unavailable` 说明该版本引用了平台上已经不可用的文件；`platform_malware` 在整合包卡上显示停用说明。
+
 ### 崩溃诊断与启动提醒
 
 诊断不只看会话日志，还扫这一局留下的两份文件（`crashdiag.rs`）：工作目录下 pid 对得上、修改时间不早于会话开始的 `hs_err_pid<pid>.log`，以及 `crash-reports/` 下会话开始后最新的一份崩溃报告。Forge 崩溃报告的 Suspected Mods 段并入可疑 Mod，对到 mods 目录里的文件。文件损坏线索（`corrupted_jar`）的命中行里写着路径时同样：路径落在 mods 目录下、且文件名紧跟在路径分隔符之后对得上已装文件的（不分大小写，停用态的文件也认；子串匹配会把 `pfbad-1.0.0.jar` 认成 `bad-1.0.0.jar`，所以文件名要紧跟分隔符；盘上没有的不猜），该文件也并入可疑 Mod 并排在最前，已被点名并对上同一个文件时不重复；点名为空时也去 mods 目录认，损坏的 jar 读不出 mod id，日志本身点不了它的名。这样的 jar 没有元数据时 `mod_id` 用去掉 `.jar` 后缀的文件名。`last_crash` 的报告带 `exit_code_note`（退出码对照：`0xC0000005`、`0xC0000409` 与 1，表外的码为 null）与 `scanned_files`（参与扫描的文件），线索带来源。规则一条都没命中时按顺序兜底：先看 JVM 致命错误头（`#  EXCEPTION_ACCESS_VIOLATION (0xc0000005) at …`，`jvm_exception_clue`）。JVM 自己接住原生异常时写完 hs_err 就以退出码 1 结束，退出码看不出它死在原生代码里，异常码只留在错误头里，所以给出类别 `native_crash` 的线索，`detail` 是十六进制异常码并指到那一行；没有错误头再看退出码，是访问冲突或紧急中止时给出同一类别的线索；退出码 1 太笼统，只给说明不给线索。规则表的写法：每条规则取第一条命中、且没被更高优先级规则占用的行，并占下它命中的全部行，免得 Fabric 一次版本不符报错的好几行再被算成一条「缺少前置」；新增类别 `jvm_args_invalid`（Java 不接受自定义的 JVM 参数，虚拟机没能起来；一个开关没写 `-` 时 Java 把它当成主类，报的是找不到主类，主类名不带点的才算，真缺主类是文件问题）；新增类别 `loopback_unavailable`（Java 建不起本机回环连接，用到网络选择器的 Mod 起不来）：Windows 上 NIO 的 Selector 靠 TEMP 下的 AF_UNIX 套接字建回环管道，TEMP 缺失、不可写或路径过长时绑定失败，JDK 退回 TCP，不会走到这条报错；产生它的是绑定成功、连接失败（`Invalid argument: connect`），来自带文件系统写虚拟化的打包应用把写进 AppData 的套接字文件重定向了，它的子进程都一样。所以建议指向启动方式（从开始菜单直接打开，或把 TEMP 改到 AppData 之外），不让玩家去查 TEMP 存不存在。Fabric Loader 给玩家看的说明按系统语言翻译，规则认不出，所以也认它同一次失败写的不翻译的原因行（`HARD_DEP_INCOMPATIBLE_PRESELECTED sodium 0.8.13 {depends minecraft @ …}`）：依赖方是游戏或加载器的归版本不符，是 Java 的归 Java 版本不匹配，Mod 之间版本不对的归 `dependency_version_mismatch`，没装的归缺少前置；另认 Fabric 现行的措辞（`Incompatible mods found!`、`Some of your mods are incompatible`，说不清是哪一类不兼容时它们是唯一的线索）、中文系统上的详情行（`模组 'X' (id) 需要 …`）与入口崩溃时的 `provided by 'id'`，后者用来点名 Mod。Fabric Loader 的 `HARD_DEP_NO_CANDIDATE` 在没装和版本不对时写法相同，要看同一次失败的 `Fix:` 行：`add` 是没装，`replace` 且被原因行点名的才是版本不对，这两行都不翻译。`Incompatible mod set`、`Missing or unsupported mandatory dependencies` 和加载不了的连带行，在已有版本线索时让位，不再算一条缺少前置。Quilt Loader 把加载器版本不够也写成 `requires version … of quilt_loader, which is missing`，归为版本不符，不当成缺少前置。Forge 的依赖报错里 `Mod ID: 'fml'` 与 `forge`、`neoforge`、`minecraft` 一样是平台自己，要求没满足归版本不符（加载器版本不够，到发现页搜不到，不是缺前置；没登记成 Mod 时实际版本写 `[MISSING]`，同样如此）；要求方（`Requested by`）是平台 id 时线索不点名它，点名了界面就会让玩家去找 Minecraft 这个 Mod 的新版本，往下取得到 Mod 就取，取不到 `detail` 为空。缺少前置的 `which is missing` 只认 `requires`：Fabric Loader 解析成功之后打的 `recommends` 警告（`Warnings were found!`）游戏照常启动，没装的推荐项不算缺少前置，提取 `detail` 时跳过它，也不会被当成日志指向的 Mod，别的原因崩溃时同样不会因此多出一条缺少前置。Fabric 的 `Mod 'X' (id)` 与中文系统上的 `模组 'X' (id)` 里显示名可能带撇号（`Xaero's Minimap`），点名用懒惰匹配，一行里的依赖方和前置都取得到，不因前置的显示名带撇号让线索消失。崩溃判定（`detect_crash`）里，退出码 1 且输出里有 `Someone is closing me!` 的算玩家关窗，不算崩溃：1.5.2 这一代的窗口关闭回调打这一行再 `System.exit(1)`；日志里另有明确的崩溃标记（崩溃画面关闭时也打这一行）或退出码不是 1 时不开脱。`CrashReport.max_memory_mb` 是这一局实际生效的最大堆，不再是内存设置：自定义 JVM 参数排在启动器的内存参数之后，同一参数 JVM 取最后一次，所以取自定义参数里最后一个写法合法的 `-Xmx`，没写才用内存设置（`effective_max_heap_mb`），启动日志里的「最大内存」同口径，诊断解释内存耗尽时说的是这一局真正用上的数。`last-crash.json` 的格式版本是 2，旧的 1 版照常读。
