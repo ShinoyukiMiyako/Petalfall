@@ -703,29 +703,56 @@ fn contributions(
     }
 }
 
-/// 每个声明的设置项取存下的值；没存过或类型对不上（插件更新后改了设置项的类型）取清单默认值。
+/// 每个声明的设置项取存下的值；没存过、类型对不上、单选值不在当前选项内或数值越界时取清单默认值。
 fn settings_values(declared: &[SettingContrib], stored: &Map<String, Value>) -> Map<String, Value> {
     declared
         .iter()
         .map(|setting| {
-            let (key, default, fits): (&str, Value, fn(&Value) -> bool) = match setting {
+            let (key, value) = match setting {
                 SettingContrib::Toggle { key, default, .. } => {
-                    (key.as_str(), Value::Bool(*default), Value::is_boolean)
+                    let value = stored
+                        .get(key.as_str())
+                        .filter(|value| value.is_boolean())
+                        .cloned()
+                        .unwrap_or(Value::Bool(*default));
+                    (key.as_str(), value)
                 }
-                SettingContrib::Choice { key, default, .. } => (
-                    key.as_str(),
-                    Value::String(default.clone()),
-                    Value::is_string,
-                ),
-                SettingContrib::Number { key, default, .. } => {
-                    (key.as_str(), Value::from(*default), Value::is_number)
+                SettingContrib::Choice {
+                    key,
+                    options,
+                    default,
+                    ..
+                } => {
+                    let value = stored
+                        .get(key.as_str())
+                        .filter(|value| {
+                            value
+                                .as_str()
+                                .is_some_and(|raw| options.iter().any(|opt| opt.value == raw))
+                        })
+                        .cloned()
+                        .unwrap_or_else(|| Value::String(default.clone()));
+                    (key.as_str(), value)
+                }
+                SettingContrib::Number {
+                    key,
+                    min,
+                    max,
+                    default,
+                    ..
+                } => {
+                    let value = stored
+                        .get(key.as_str())
+                        .filter(|value| {
+                            value
+                                .as_f64()
+                                .is_some_and(|num| num.is_finite() && (*min..=*max).contains(&num))
+                        })
+                        .cloned()
+                        .unwrap_or_else(|| Value::from(*default));
+                    (key.as_str(), value)
                 }
             };
-            let value = stored
-                .get(key)
-                .filter(|value| fits(value))
-                .cloned()
-                .unwrap_or(default);
             (key.to_owned(), value)
         })
         .collect()
@@ -1117,5 +1144,60 @@ mod tests {
             ),
             PluginStatus::Ok
         );
+    }
+
+    #[test]
+    fn settings_values_fall_back_when_choice_option_is_removed() {
+        let manifest = parse_manifest(
+            r#"{
+                "manifest_version": 1,
+                "id": "org.example.choice-fallback",
+                "name": "示例插件",
+                "description": "测试单选选项变更后的回退。",
+                "version": "1.1.0",
+                "api": 1,
+                "license": "MIT",
+                "contributes": {
+                    "settings": [
+                        {
+                            "key": "theme",
+                            "type": "choice",
+                            "title": "主题",
+                            "options": [
+                                {"value": "a", "title": "甲"},
+                                {"value": "c", "title": "丙"}
+                            ],
+                            "default": "a"
+                        },
+                        {
+                            "key": "limit",
+                            "type": "number",
+                            "title": "条数",
+                            "min": 1,
+                            "max": 10,
+                            "step": 1,
+                            "default": 5
+                        }
+                    ]
+                }
+            }"#
+            .as_bytes(),
+        )
+        .unwrap();
+        let stored = Map::from_iter([
+            ("theme".to_owned(), json!("b")),
+            ("limit".to_owned(), json!(99)),
+        ]);
+        let values = settings_values(&manifest.contributes.settings, &stored);
+        assert_eq!(values["theme"], json!("a"));
+        assert_eq!(values["limit"], json!(5.0));
+
+        let valid = Map::from_iter([
+            ("theme".to_owned(), json!("c")),
+            ("limit".to_owned(), json!(8)),
+        ]);
+        let values = settings_values(&manifest.contributes.settings, &valid);
+        assert_eq!(values["theme"], json!("c"));
+        assert_eq!(values["limit"], json!(8));
     }
 }
