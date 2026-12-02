@@ -11,10 +11,10 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
-use super::dispatch::{self, Call, Plugin, RateLimits, Target};
+use super::dispatch::{self, Call, Plugin, RateLimits, Refused, Target};
 use super::wasmi_engine::{CallLimits, Sandbox, SandboxConfig};
 use super::*;
-use crate::host::{HostCall, HostError, HostFuture, LogLevel, NotifyLevel};
+use crate::host::{HostCall, HostFuture, LogLevel, NotifyLevel};
 use crate::{Grants, HostServices, abi, parse_manifest};
 
 /// 只够拼出测试用模块的最小 WASM 二进制编码。
@@ -374,6 +374,7 @@ fn stub_with_host(module: &[u8], memory_limit: usize, host: RecordingHost) -> St
     let compiled = RuntimeModule::load(module).expect("桩模块应能加载");
     let host = Arc::new(host);
     let live = Arc::new(AtomicUsize::new(0));
+    let detached = Arc::new(AtomicUsize::new(0));
     let log_host = Arc::clone(&host);
     let id = plugin_id();
     let config = SandboxConfig {
@@ -382,6 +383,7 @@ fn stub_with_host(module: &[u8], memory_limit: usize, host: RecordingHost) -> St
         fuel_slice: STUB_FUEL_SLICE,
         log: Box::new(move |level, line| log_host.log(&id, level, line)),
         live: Arc::clone(&live),
+        detached: Arc::clone(&detached),
     };
     let limits = CallLimits {
         budget: limits::ACTIVATE_BUDGET,
@@ -397,6 +399,8 @@ fn stub_with_host(module: &[u8], memory_limit: usize, host: RecordingHost) -> St
         settings: Map::new(),
         open_url_hosts: Vec::new(),
         rates: Arc::new(RateLimits::default()),
+        lifecycle: CancellationToken::new(),
+        detached,
     };
     Stub {
         sandbox,
@@ -807,10 +811,15 @@ async fn rate_windows_slide_per_kind() {
         level: NotifyLevel::Info,
         text: "x".into(),
     };
+    let notify_refused = |first| Refused {
+        what: "通知",
+        limit: limits::NOTIFY_PER_MINUTE,
+        first,
+    };
     for _ in 0..limits::NOTIFY_PER_MINUTE {
         assert_eq!(rates.admit(&notify), Ok(()));
     }
-    assert_eq!(rates.admit(&notify), Err(HostError::RateLimited));
+    assert_eq!(rates.admit(&notify), Err(notify_refused(true)));
 
     let fetch =
         HostCall::from_wire(br#"{"method":"net.fetch","args":{"url":"https://example.org/"}}"#)
@@ -818,16 +827,28 @@ async fn rate_windows_slide_per_kind() {
     for _ in 0..limits::FETCH_PER_MINUTE {
         assert_eq!(rates.admit(&fetch), Ok(()));
     }
-    assert_eq!(rates.admit(&fetch), Err(HostError::RateLimited));
+    assert_eq!(
+        rates.admit(&fetch),
+        Err(Refused {
+            what: "联网",
+            limit: limits::FETCH_PER_MINUTE,
+            first: true,
+        })
+    );
     // 存储不限频。
     for _ in 0..200 {
         assert_eq!(rates.admit(&HostCall::InstancesList), Ok(()));
     }
 
     tokio::time::advance(Duration::from_secs(59)).await;
-    assert_eq!(rates.admit(&notify), Err(HostError::RateLimited));
+    // 连着被拒只有头一次要记日志。
+    assert_eq!(rates.admit(&notify), Err(notify_refused(false)));
     tokio::time::advance(Duration::from_secs(1)).await;
-    assert_eq!(rates.admit(&notify), Ok(()));
+    for _ in 0..limits::NOTIFY_PER_MINUTE {
+        assert_eq!(rates.admit(&notify), Ok(()));
+    }
+    // 放行过之后再被拒，又算头一次。
+    assert_eq!(rates.admit(&notify), Err(notify_refused(true)));
 }
 
 #[test]
@@ -936,6 +957,147 @@ async fn linear_memory_running_out_before_the_js_heap_is_out_of_memory() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fast_path_sync_host_calls_respect_budget_and_cancel() {
+    let module = Arc::new(RuntimeModule::load(&runtime_wasm()).expect("运行时模块可加载"));
+    let host = Arc::new(RecordingHost::default());
+    let runtime = PluginRuntime::new(module, host, ApiSurface::Stable);
+    let js = r#"export function activate(ctx) {
+        let big = Array(2000).fill(0);
+        for (let i = 0; i < 80; i += 1) { big = [big]; }
+        ctx.panels.on("probe", { async render() {
+            for (;;) {
+                await Promise.all(
+                    Array.from({ length: 16 }, () => petalfall.storage.set("", big).catch(() => {}))
+                );
+            }
+        } });
+    }"#;
+
+    // 1. 同步落定的宿主调用快路径必须受渲染时间预算约束。
+    let handle = runtime
+        .activate(panel_plugin(js), &CancellationToken::new())
+        .await
+        .expect("激活成功");
+    let started = std::time::Instant::now();
+    let result = handle
+        .render_panel("probe", "survival", &CancellationToken::new())
+        .await;
+    assert_eq!(
+        result,
+        Err(CallError::Timeout {
+            limit_ms: super::wasmi_engine::millis(limits::RENDER_BUDGET),
+        })
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(6),
+        "快路径未按渲染预算及时打断：{:?}",
+        started.elapsed()
+    );
+    assert!(handle.is_poisoned());
+
+    // 2. 同步落定快路径在收到取消后必须在 1 秒内返回 Cancelled。
+    let handle = runtime
+        .activate(panel_plugin(js), &CancellationToken::new())
+        .await
+        .expect("再次激活成功");
+    let cancel = CancellationToken::new();
+    let trigger = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        trigger.cancel();
+    });
+    let started = std::time::Instant::now();
+    let result = handle.render_panel("probe", "survival", &cancel).await;
+    assert_eq!(result, Err(CallError::Cancelled));
+    assert!(
+        started.elapsed() < Duration::from_millis(1000),
+        "快路径取消响应过慢：{:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn detached_calls_respect_lifecycle_wall_limit_and_concurrency_cap() {
+    let module = Arc::new(RuntimeModule::load(&runtime_wasm()).expect("运行时模块可加载"));
+    let host = Arc::new(RecordingHost {
+        wait: HostWait::Forever,
+        ..RecordingHost::default()
+    });
+    let runtime = PluginRuntime::new(module, Arc::clone(&host), ApiSurface::Stable);
+    let js = r#"export function activate(ctx) {
+        ctx.panels.on("probe", { async render(view) {
+            const count = Number(view.instanceId);
+            let rejected = 0;
+            for (let i = 0; i < count; i += 1) {
+                try {
+                    petalfall.storage.keys().catch(() => {});
+                } catch (e) {
+                    rejected += 1;
+                }
+            }
+            return { type: "text", text: String(rejected) };
+        } });
+    }"#;
+    let handle = runtime
+        .activate(panel_plugin(js), &CancellationToken::new())
+        .await
+        .expect("激活成功");
+    let detached = runtime.detached_counter(handle.plugin_id());
+
+    // 第一次不 await 发出 60 次宿主调用并立即返回；全部纳入后台计数。
+    let v1 = handle
+        .render_panel("probe", "60", &CancellationToken::new())
+        .await
+        .expect("第一次渲染成功");
+    assert_eq!(v1.to_json()["text"], "0");
+    assert_eq!(detached.load(std::sync::atomic::Ordering::SeqCst), 60);
+
+    // 第二次再发 10 次：受单插件 64 并发上限约束，只能再进 4 次，后 6 次在宿主调用入口被拒。
+    let v2 = handle
+        .render_panel("probe", "10", &CancellationToken::new())
+        .await
+        .expect("第二次渲染成功");
+    assert_eq!(v2.to_json()["text"], "0");
+    assert_eq!(
+        detached.load(std::sync::atomic::Ordering::SeqCst),
+        limits::MAX_PENDING_HOST_CALLS
+    );
+
+    // 推进 61 秒超过 CALL_WALL_LIMIT，未等待的后台调用全部按墙钟上限中止并释放计数。
+    tokio::time::advance(limits::CALL_WALL_LIMIT + Duration::from_secs(1)).await;
+    for _ in 0..20 {
+        if detached.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        detached.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "超过墙钟上限后后台调用应全部中止"
+    );
+
+    // 再发一次不 await 调用，然后丢弃 handle（模拟停用/卸载/释放实例），生命周期令牌应立即中止它。
+    handle
+        .render_panel("probe", "5", &CancellationToken::new())
+        .await
+        .expect("第三次渲染成功");
+    assert_eq!(detached.load(std::sync::atomic::Ordering::SeqCst), 5);
+    drop(handle);
+    for _ in 0..20 {
+        if detached.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        detached.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "释放插件句柄后后台调用应立即中止"
+    );
+}
+
 /// 标定 [`super::wasmi_engine`] 里每片燃料的量：release 构建下让两种死循环跑满渲染预算，
 /// 打印每片的平均耗时与超出预算多久才停下。解释器循环每片最短，大对象 JSON 往返几乎全是 C 代码、每片最长，
 /// 且它两次中断回调之间隔得很久，只能靠燃料片之间的检查停下。
@@ -953,6 +1115,7 @@ async fn fuel_slices() {
             fuel_slice: super::wasmi_engine::FUEL_SLICE,
             log: Box::new(move |level, line| host.log(&id, level, line)),
             live: Arc::new(AtomicUsize::new(0)),
+            detached: Arc::new(AtomicUsize::new(0)),
         };
         let call_limits = |budget| CallLimits {
             budget,

@@ -524,6 +524,9 @@ pub(crate) fn text_problem(value: &str, max_chars: usize) -> Option<String> {
     if value.chars().any(is_bidi_control) {
         return Some("含有双向文字控制符".to_owned());
     }
+    if value.trim().is_empty() {
+        return Some("不能只包含空白字符".to_owned());
+    }
     None
 }
 
@@ -1133,5 +1136,44 @@ mod tests {
         assert_eq!(fold_for_name_check("Ｐｅｔａｌ ｆａｌｌ"), "petalfall");
         assert_eq!(fold_for_name_check("M-i.c_r o\u{3000}soft!"), "microsoft");
         assert_eq!(fold_for_name_check("落 樱·官方"), "落樱官方");
+    }
+
+    #[test]
+    fn whitespace_only_text_is_rejected() {
+        for blank in [" ", "   ", "\u{3000}"] {
+            assert!(
+                text_problem(blank, 64).is_some(),
+                "纯空白文本 {blank:?} 应被拒绝"
+            );
+            let manifest = format!(
+                r#"{{
+                    "manifest_version": 1,
+                    "id": "org.example.blank-title",
+                    "name": "示例插件",
+                    "description": "测试纯空白标题。",
+                    "version": "1.0.0",
+                    "api": 1,
+                    "license": "MIT",
+                    "contributes": {{
+                        "settings": [
+                            {{"key": "limit", "type": "number", "title": "{blank}", "min": 1, "max": 10, "step": 1, "default": 5}}
+                        ]
+                    }}
+                }}"#
+            );
+            let err = parse_manifest(manifest.as_bytes()).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ManifestError::InvalidContribution {
+                        kind: "settings",
+                        index: 1,
+                        ..
+                    }
+                ),
+                "纯空白设置标题 {blank:?} 应报设置项无效，实际：{err:?}"
+            );
+        }
+        assert!(text_problem(" 有效标题 ", 64).is_none());
     }
 }

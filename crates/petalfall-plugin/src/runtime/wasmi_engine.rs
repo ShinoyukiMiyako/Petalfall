@@ -21,8 +21,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio_util::sync::CancellationToken;
 use wasmi::errors::{LimiterError, MemoryError};
 use wasmi::{
-    AsContext, Caller, Config, Engine, ExternType, FuncType, Linker, Memory, Module,
-    ResourceLimiter, Store, StoreLimits, StoreLimitsBuilder, TrapCode, TypedFunc,
+    AsContext, Caller, Config, CustomFuelCosts, Engine, ExternType, FuncType, Linker, Memory,
+    Module, ResourceLimiter, Store, StoreLimits, StoreLimitsBuilder, TrapCode, TypedFunc,
     TypedResumableCall, ValType, WasmParams, WasmResults,
 };
 
@@ -80,6 +80,12 @@ impl CompiledModule {
         let mut config = Config::default();
         // 中断回调按时间打断 JS；燃料兜住不经中断回调的 C 代码长循环（wasmi 没有跨线程打断执行的接口）。
         config.consume_fuel(true);
+        // 惰性翻译只发生一次且耗时已计入沙箱时钟；把翻译/校验的燃料成本置零，避免在剩余燃料较低时触发 wasmi 不可恢复的燃料报错。
+        config.fuel_cost(CustomFuelCosts {
+            bytes_copied_per_fuel: 64,
+            fuel_per_bytes_translated: 0,
+            fuel_per_bytes_validated: 0,
+        });
         // 编译模式用默认的惰性翻译：加载时只校验，函数第一次被调用时才翻译，首次激活不用等整个引擎翻译完。
         let engine = Engine::new(&config);
         let module = Module::new(&engine, wasm).map_err(|err| ModuleError::Invalid {
@@ -181,6 +187,46 @@ fn read_guest(
         .ok_or_else(|| trap(format!("运行时模块给出的内存范围越界：{start} + {len}")))
 }
 
+/// 读取线性内存里 `[ptr, ptr + len)`：先核对完整范围不越界，但最多拷出 `max_bytes` 字节。
+fn read_guest_capped(
+    ctx: impl AsContext,
+    memory: Memory,
+    ptr: i32,
+    len: i32,
+    max_bytes: usize,
+) -> Result<(Vec<u8>, bool), wasmi::Error> {
+    let (start, len) = (ptr as u32 as usize, len as u32 as usize);
+    let data = memory.data(&ctx);
+    start
+        .checked_add(len)
+        .filter(|&end| end <= data.len())
+        .ok_or_else(|| trap(format!("运行时模块给出的内存范围越界：{start} + {len}")))?;
+    let copy_len = len.min(max_bytes);
+    Ok((data[start..start + copy_len].to_vec(), len > max_bytes))
+}
+
+/// 裁掉按字节硬截断后末尾残留的不完整 UTF-8 字节序列。
+fn trim_incomplete_utf8_tail(bytes: &[u8]) -> &[u8] {
+    let mut end = bytes.len();
+    let scan = end.saturating_sub(3);
+    for idx in (scan..end).rev() {
+        if (bytes[idx] & 0b1100_0000) != 0b1000_0000 {
+            let expected = match bytes[idx] {
+                0x00..=0x7F => 1,
+                0xC2..=0xDF => 2,
+                0xE0..=0xEF => 3,
+                0xF0..=0xF4 => 4,
+                _ => 1,
+            };
+            if idx + expected > end {
+                end = idx;
+            }
+            break;
+        }
+    }
+    &bytes[..end]
+}
+
 fn guest_memory(caller: &Caller<'_, SandboxState>) -> Result<Memory, wasmi::Error> {
     caller
         .data()
@@ -200,8 +246,11 @@ fn host_linker(engine: &Engine) -> Linker<SandboxState> {
              len: i32|
              -> Result<i32, wasmi::Error> {
                 let state = caller.data();
+                let total_pending = state
+                    .outstanding
+                    .saturating_add(state.detached.load(Ordering::SeqCst));
                 if len as u32 as usize > crate::limits::HOST_CALL_MAX_BYTES
-                    || state.outstanding >= crate::limits::MAX_PENDING_HOST_CALLS
+                    || total_pending >= crate::limits::MAX_PENDING_HOST_CALLS
                 {
                     return Ok(abi::HOST_CALL_REJECTED);
                 }
@@ -255,8 +304,20 @@ fn host_linker(engine: &Engine) -> Linker<SandboxState> {
                     other => return Err(trap(format!("console 输出的级别 {other} 无法识别"))),
                 };
                 let memory = guest_memory(&caller)?;
-                let bytes = read_guest(&caller, memory, ptr, len)?;
-                (caller.data().log)(level, &String::from_utf8_lossy(&bytes));
+                let (bytes, truncated) =
+                    read_guest_capped(&caller, memory, ptr, len, crate::api::LOG_LINE_MAX_BYTES)?;
+                let slice = if truncated {
+                    trim_incomplete_utf8_tail(&bytes)
+                } else {
+                    &bytes
+                };
+                let text = String::from_utf8_lossy(slice);
+                let line = crate::api::truncate_utf8_marked(
+                    &text,
+                    crate::api::LOG_LINE_MAX_BYTES,
+                    truncated,
+                );
+                (caller.data().log)(level, &line);
                 Ok(())
             },
         )
@@ -290,7 +351,8 @@ impl Trip {
 struct Clock {
     budget: Duration,
     used: Duration,
-    step_started: Instant,
+    /// 当前是否正处于步内执行；步间等待宿主 I/O 时为 None，不计入沙箱时间预算。
+    step_started: Option<Instant>,
     wall_deadline: Instant,
     cancel: CancellationToken,
     tripped: Option<Trip>,
@@ -303,7 +365,7 @@ impl Clock {
         Self {
             budget,
             used: Duration::ZERO,
-            step_started: Instant::now(),
+            step_started: None,
             wall_deadline,
             cancel,
             tripped: None,
@@ -319,7 +381,10 @@ impl Clock {
         if now >= self.wall_deadline {
             return Some(Trip::WallLimit);
         }
-        if self.used + now.saturating_duration_since(self.step_started) > self.budget {
+        let current_step = self.step_started.map_or(Duration::ZERO, |started| {
+            now.saturating_duration_since(started)
+        });
+        if self.used + current_step > self.budget {
             return Some(Trip::Budget);
         }
         None
@@ -407,6 +472,8 @@ pub(super) struct SandboxState {
     queue: Vec<Queued>,
     /// 这次顶层调用里已排队、还没落定的宿主调用数，`host_call` 据此执行同时在等的上限。
     outstanding: usize,
+    /// 本插件已转入后台继续跑的未等待宿主调用数，与 `outstanding` 合并计入单插件 64 并发上限。
+    detached: Arc<AtomicUsize>,
     clock: Clock,
     fuel_slice: u64,
     log: LogSink,
@@ -420,6 +487,7 @@ pub(super) struct SandboxConfig {
     pub fuel_slice: u64,
     pub log: LogSink,
     pub live: Arc<AtomicUsize>,
+    pub detached: Arc<AtomicUsize>,
 }
 
 /// 一次调用的约束：沙箱内用时预算、墙钟截止时刻、取消令牌。
@@ -429,10 +497,11 @@ pub(super) struct CallLimits {
     pub cancel: CancellationToken,
 }
 
-/// 一步执行的结果。`output` 只在状态带输出（落定成功、落定失败、协议错误）时读出，其余为空。
+/// 一步执行的结果。`output` 只在状态带输出（落定成功、落定失败、协议错误）时按上限读出，其余为空。
 pub(super) struct StepOutcome {
     pub status: i32,
     pub output: Vec<u8>,
+    pub output_truncated: bool,
 }
 
 struct Exports {
@@ -477,29 +546,40 @@ fn classify(state: &SandboxState, err: &wasmi::Error) -> CallError {
     }
 }
 
-/// 按片执行一次导出函数：每片给一片的燃料，用完回到宿主查一次时钟与取消，没到限就续一片。
-/// 单次计费超过一片（大块内存操作、首次调用时翻译大函数）时，那一片按它要的量给。
+fn refill_fuel(
+    store: &mut Store<SandboxState>,
+    slice: u64,
+    required: u64,
+) -> Result<(), wasmi::Error> {
+    let clock = &mut store.data_mut().clock;
+    clock.slices += 1;
+    if let Some(trip) = clock.check() {
+        clock.tripped.get_or_insert(trip);
+        return Err(trap("宿主打断了沙箱执行".to_owned()));
+    }
+    store
+        .set_fuel(slice.max(required))
+        .expect("引擎开了燃料计量");
+    Ok(())
+}
+
+/// 按片执行一次导出函数：沿用同一顶层调用剩余的燃料，用完回到宿主查一次时钟与取消，没到限再续一片。
+/// 单次计费超过一片（大块内存操作等）时，那一片按它要的量给。
 fn call_sliced<Params: WasmParams, Results: WasmResults>(
     store: &mut Store<SandboxState>,
     func: &TypedFunc<Params, Results>,
     params: Params,
 ) -> Result<Results, wasmi::Error> {
     let slice = store.data().fuel_slice;
-    store.set_fuel(slice).expect("引擎开了燃料计量");
+    if store.get_fuel().expect("引擎开了燃料计量") == 0 {
+        refill_fuel(store, slice, slice)?;
+    }
     let mut call = func.call_resumable(&mut *store, params)?;
     loop {
         match call {
             TypedResumableCall::Finished(results) => return Ok(results),
             TypedResumableCall::OutOfFuel(paused) => {
-                let clock = &mut store.data_mut().clock;
-                clock.slices += 1;
-                if let Some(trip) = clock.check() {
-                    clock.tripped.get_or_insert(trip);
-                    return Err(trap("宿主打断了沙箱执行".to_owned()));
-                }
-                store
-                    .set_fuel(slice.max(paused.required_fuel()))
-                    .expect("引擎开了燃料计量");
+                refill_fuel(store, slice, paused.required_fuel())?;
                 call = paused.resume(&mut *store)?;
             }
             // 可恢复调用把宿主导入返回的错误交回来；这些错误都意味着模块有缺陷，不续跑。
@@ -520,12 +600,20 @@ fn protocol(reason: impl Into<String>) -> CallError {
     }
 }
 
-/// 状态码里带输出的几种。
-fn has_output(status: i32) -> bool {
-    matches!(
-        status,
-        abi::STATUS_SETTLED_OK | abi::STATUS_SETTLED_ERR | abi::STATUS_PROTOCOL
-    )
+/// 脚本异常 JSON 最多从沙箱读出的字节数，防止单次 throw 灌入数十 MiB 内存。
+const SCRIPT_OUTPUT_MAX_BYTES: usize = 16 << 10;
+/// 协议错误 JSON 最多从沙箱读出的字节数。
+const PROTOCOL_OUTPUT_MAX_BYTES: usize = 4 << 10;
+
+/// 状态码里带输出的几种及其读出上限。
+fn output_cap(status: i32) -> Option<usize> {
+    match status {
+        // 正常输出保留 VIEW_MAX_BYTES + 1 字节，供上层 validate_view 判 TooLarge 而不读入超大载荷。
+        abi::STATUS_SETTLED_OK => Some(limits::VIEW_MAX_BYTES + 1),
+        abi::STATUS_SETTLED_ERR => Some(SCRIPT_OUTPUT_MAX_BYTES),
+        abi::STATUS_PROTOCOL => Some(PROTOCOL_OUTPUT_MAX_BYTES),
+        _ => None,
+    }
 }
 
 impl Sandbox {
@@ -548,6 +636,7 @@ impl Sandbox {
             memory: None,
             queue: Vec::new(),
             outstanding: 0,
+            detached: config.detached,
             clock: Clock::new(limits.budget, limits.wall_deadline, limits.cancel),
             fuel_slice: config.fuel_slice,
             log: config.log,
@@ -606,24 +695,51 @@ impl Sandbox {
         Ok(sandbox)
     }
 
-    /// 开始一次新的顶层调用：重置计时、队列与在等的计数。上一次调用没落定的宿主调用就此作废。
+    /// 开始一次新的顶层调用：重置计时、燃料片、队列与在等的计数。上一次调用没落定的宿主调用就此作废。
     pub(super) fn begin_call(&mut self, limits: CallLimits) {
-        let state = self.store.data_mut();
-        state.clock = Clock::new(limits.budget, limits.wall_deadline, limits.cancel);
-        state.queue.clear();
-        state.outstanding = 0;
-        state.limiter.growth_denied = false;
+        let fuel_slice = {
+            let state = self.store.data_mut();
+            state.clock = Clock::new(limits.budget, limits.wall_deadline, limits.cancel);
+            state.queue.clear();
+            state.outstanding = 0;
+            state.limiter.growth_denied = false;
+            state.fuel_slice
+        };
+        self.store.set_fuel(fuel_slice).expect("引擎开了燃料计量");
     }
 
-    /// 执行一步：计时，并把 wasmi 的错误归成调用错误。
+    /// 把宿主侧替这次调用同步执行的解析与校验耗时计入本次沙箱时间预算。
+    pub(super) fn charge_host_work(&mut self, elapsed: Duration) {
+        self.store.data_mut().clock.used += elapsed;
+    }
+
+    /// 步间检查取消、墙钟与沙箱时间预算。
+    pub(super) fn check_clock(&mut self) -> Option<Trip> {
+        let clock = &mut self.store.data_mut().clock;
+        let trip = clock.check()?;
+        clock.tripped.get_or_insert(trip);
+        Some(trip)
+    }
+
+    /// 执行一步：入口先查取消、墙钟与预算，步内计时，并把 wasmi 的错误归成调用错误。
     fn step<R>(
         &mut self,
         run: impl FnOnce(&mut Self) -> Result<R, wasmi::Error>,
     ) -> Result<R, CallError> {
         let started = Instant::now();
-        self.store.data_mut().clock.step_started = started;
+        {
+            let clock = &mut self.store.data_mut().clock;
+            if let Some(trip) = clock.check() {
+                clock.tripped.get_or_insert(trip);
+                return Err(trip.error(clock.budget));
+            }
+            clock.step_started = Some(started);
+        }
         let result = run(self);
-        self.store.data_mut().clock.used += started.elapsed();
+        let clock = &mut self.store.data_mut().clock;
+        if let Some(started) = clock.step_started.take() {
+            clock.used += started.elapsed();
+        }
         result.map_err(|err| classify(self.store.data(), &err))
     }
 
@@ -656,14 +772,18 @@ impl Sandbox {
     }
 
     fn read_output(&mut self, status: i32) -> Result<StepOutcome, wasmi::Error> {
-        let output = if has_output(status) {
+        let (output, output_truncated) = if let Some(cap) = output_cap(status) {
             let ptr = call_sliced(&mut self.store, &self.exports.output_ptr, ())?;
             let len = call_sliced(&mut self.store, &self.exports.output_len, ())?;
-            read_guest(&self.store, self.memory, ptr, len)?
+            read_guest_capped(&self.store, self.memory, ptr, len, cap)?
         } else {
-            Vec::new()
+            (Vec::new(), false)
         };
-        Ok(StepOutcome { status, output })
+        Ok(StepOutcome {
+            status,
+            output,
+            output_truncated,
+        })
     }
 
     /// `pf_boot` 建 JS 运行时；成功后在同一步里 `pf_load` 求值 main.js 并调 `activate`。
@@ -700,6 +820,13 @@ impl Sandbox {
         self.step(|sb| {
             let mut status = abi::STATUS_PENDING;
             for answer in answers {
+                {
+                    let clock = &mut sb.store.data_mut().clock;
+                    if let Some(trip) = clock.check() {
+                        clock.tripped.get_or_insert(trip);
+                        return Err(trap("宿主打断了沙箱执行".to_owned()));
+                    }
+                }
                 let state = sb.store.data_mut();
                 state.outstanding = state
                     .outstanding

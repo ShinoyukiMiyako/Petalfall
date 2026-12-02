@@ -31,9 +31,9 @@ type SkeletonShape = { kind: "card"; subtitle: boolean; rows: number; body: numb
 
 const card = (subtitle: boolean, rows: number, body = 0): SkeletonShape => ({ kind: "card", subtitle, rows, body });
 
-type GatedSection = Exclude<SettingsSection, "appearance">;
+type GatedSection = Exclude<SettingsSection, "appearance" | "plugins">;
 
-/** 走载入门的分区（外观不读配置）各自的骨架，照分区里真实的卡片排。 */
+/** 走载入门的分区（外观与插件不读配置）各自的骨架，照分区里真实的卡片排。 */
 const SECTION_SKELETON: Readonly<Record<GatedSection, readonly SkeletonShape[]>> = {
   // 启动（三行：游戏启动后、游戏语言跟随系统语言、跳过首次无障碍引导）、界面（可选的语言不止一种时才有）、高级
   general: [card(true, 3), ...(INTERFACE_CARD_SHOWN ? [card(false, 1)] : []), card(false, 1)],
@@ -96,8 +96,8 @@ export function SettingsGate({ section, view, children }: { section: SettingsSec
   const status = useLauncherSelector((s) => s.status.settings);
   const actions = useLauncherActions();
   const run = useRunner();
-  // 外观分区只读写外观偏好，不依赖配置
-  if (section === "appearance") return <SectionFlow>{children}</SectionFlow>;
+  // 外观分区只读写外观偏好，插件分区读写插件自己的登记表，都不依赖配置
+  if (section === "appearance" || section === "plugins") return <SectionFlow>{children}</SectionFlow>;
   if (status.kind === "error") {
     return (
       <Card>

@@ -3082,8 +3082,11 @@ name = "petalfall-base"
 version = "0.1.0"
 dependencies = [
  "base16ct",
+ "base64 0.22.1",
  "fastrand",
+ "minisign-verify",
  "reqwest",
+ "serde",
  "serde_json",
  "sha1",
  "sha2 0.11.1",
@@ -3128,6 +3131,7 @@ dependencies = [
  "petalfall-launch",
  "petalfall-modpack",
  "petalfall-modplatform",
+ "petalfall-plugin",
  "petalfall-release",
  "petalfall-setup-payload",
  "petalfall-version",
@@ -3283,10 +3287,16 @@ dependencies = [
 name = "petalfall-plugin"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "image",
  "petalfall-base",
+ "petalfall-modpack",
+ "petalfall-release",
+ "reqwest",
  "semver",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "sysinfo",
  "tempfile",
  "thiserror 2.0.18",
@@ -3295,6 +3305,7 @@ dependencies = [
  "tracing",
  "url",
  "wasmi",
+ "zip 8.6.0",
 ]
 
 [[package]]

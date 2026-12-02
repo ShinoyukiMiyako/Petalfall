@@ -26,6 +26,7 @@ mod gpu;
 mod logging;
 #[cfg(windows)]
 mod page_visibility;
+mod plugin_host;
 mod renderer;
 #[cfg(windows)]
 mod single_instance;
@@ -176,6 +177,61 @@ pub fn run() {
             if updater_support == UpdaterSupport::Supported {
                 update_leftovers::sweep_in_background(app.package_info().name.clone());
             }
+            // -- plugins --
+            // 只读登记表；引擎、索引与吊销列表都不在这里碰（冷启动不跑插件代码）。登记表读不了（坏表改名留存
+            // 之外的读盘失败）照样冒泡终止，与 config.json 一致。
+            let plugins =
+                tauri::async_runtime::block_on(petalfall_core::plugin::PluginSystem::open(
+                    petalfall_core::plugin::PluginSystemConfig {
+                        data_dir: data_dir.clone(),
+                        app_version: app.package_info().version.clone(),
+                        official_build: petalfall_core::plugins::OFFICIAL_BUILD,
+                        host: std::sync::Arc::new(plugin_host::ShellPluginHost::new(
+                            app.handle().clone(),
+                        )),
+                    },
+                ))?;
+            app.manage(plugins);
+            // 只记下运行时模块的位置：第一次激活插件时才读盘、编译。
+            let plugin_runtime = petalfall_core::plugin::runtime_manager::PluginRuntimeManager::new(
+                app.state::<petalfall_core::plugin::PluginSystem>()
+                    .inner()
+                    .clone(),
+                commands::plugins::runtime::runtime_module_path(app.handle())?,
+            );
+            tauri::async_runtime::spawn(plugin_runtime.housekeeping());
+            app.manage(plugin_runtime);
+            // 插件联网的出口：逐跳核对主机、解析后拒内网地址、直连钉住地址。拒绝原因与「经代理，未钉地址」交给
+            // 日志闭包，写进插件自己的日志；会话日志只记激活、崩溃、停用与限额命中。
+            {
+                let plugins = app.state::<petalfall_core::plugin::PluginSystem>();
+                let paths = plugins.paths().clone();
+                let net = petalfall_core::plugin::net::NetGate::new(
+                    plugins.host().clone(),
+                    &app.package_info().version,
+                    std::sync::Arc::new(
+                        move |plugin: &petalfall_core::plugin::PluginId,
+                              level: petalfall_core::plugin::LogLevel,
+                              line: &str| {
+                            // 写不进插件日志不影响这次联网，只能记进会话日志。
+                            if let Err(err) = petalfall_core::plugin::api::append_plugin_log(
+                                &paths, plugin, level, line,
+                            ) {
+                                tracing::warn!(plugin = plugin.as_str(), error = %err, "写插件日志失败");
+                            }
+                        },
+                    ),
+                );
+                plugins.install_net(std::sync::Arc::new(net));
+            }
+            // 后台清掉过期的安装预览暂存，之后每次索引刷新跑一遍自动更新；不可用的构建立即返回。
+            tauri::async_runtime::spawn(petalfall_core::plugin::install::run_auto_updates(
+                app.state::<petalfall_core::plugin::PluginSystem>()
+                    .inner()
+                    .clone(),
+            ));
+            // 索引客户端构造时不读盘不联网；后台检查启动 60 秒后才第一次去取。
+            commands::plugins::index::install(app.handle());
             // -- window --
             // 缩放排在摆位之前、前端加载之前：首帧就是最终缩放，摆位用的最小尺寸也已放大。当前屏放不下这档时照样
             // 应用，由摆位的「最小尺寸优先」处理。
@@ -386,6 +442,25 @@ pub fn run() {
             commands::update_switch::prepare_channel_switch,
             commands::update_switch::download_channel_switch,
             commands::update_switch::cancel_channel_switch,
+            // -- plugins --
+            commands::plugins::plugin_overview,
+            commands::plugins::set_plugin_system,
+            commands::plugins::runtime::render_plugin_panel,
+            commands::plugins::runtime::plugin_panel_event,
+            commands::plugins::runtime::run_plugin_command,
+            commands::plugins::runtime::validate_plugin_view,
+            commands::plugins::runtime::plugin_log,
+            commands::plugins::open_url::open_plugin_url,
+            commands::plugins::install::preview_plugin_install,
+            commands::plugins::install::install_plugin,
+            commands::plugins::install::uninstall_plugin,
+            commands::plugins::install::rollback_plugin,
+            commands::plugins::install::accept_plugin_update,
+            commands::plugins::install::set_plugin_enabled,
+            commands::plugins::install::set_plugin_permission,
+            commands::plugins::install::set_plugin_setting,
+            commands::plugins::install::plugin_icon,
+            commands::plugins::index::plugin_index,
             // -- window --
             commands::window::restore_window_without_focus,
             commands::window::reveal_main_window,

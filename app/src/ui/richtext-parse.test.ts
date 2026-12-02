@@ -8,6 +8,44 @@ describe("链接放行", () => {
     expect(safeUrl("http://a.b")).toBe("http://a.b");
     for (const bad of ["javascript:alert(1)", "/relative", "file:///C:/x", "data:text/html,x", "https://", "https://a b"]) expect(safeUrl(bad)).toBeNull();
   });
+
+  it("开启 httpsOnly 时拒绝 http 链接，默认行为不变", () => {
+    expect(safeUrl("https://example.net/a", { httpsOnly: true })).toBe("https://example.net/a");
+    expect(safeUrl("http://example.net/a", { httpsOnly: true })).toBeNull();
+    expect(safeUrl("HTTP://example.net/a", { httpsOnly: true })).toBeNull();
+    expect(safeUrl("http://example.net/a")).toBe("http://example.net/a");
+  });
+
+  it("parseMarkdown 开启 httpsOnly 时拒绝 Markdown 与裸写的 http 链接，不拆出查询串里的 https", () => {
+    const md = [
+      "# [标题](http://127.0.0.1/)",
+      "",
+      "[明文](http://example.net/)、**[加粗](HTTP://example.net/)**、*斜体 http://127.0.0.1/* 与 http://example.net/?next=https://evil.example/",
+      "",
+      "- 见 http://127.0.0.1/path 与 [安全](https://example.net/ok)",
+    ].join("\n");
+    const blocks = parseMarkdown(md, { httpsOnly: true });
+    expect(blocks).toEqual([
+      { t: "heading", c: [{ t: "text", v: "标题" }] },
+      {
+        t: "p",
+        c: [
+          { t: "text", v: "明文、" },
+          { t: "strong", c: [{ t: "text", v: "加粗" }] },
+          { t: "text", v: "、" },
+          { t: "em", c: [{ t: "text", v: "斜体 http://127.0.0.1/" }] },
+          { t: "text", v: " 与 http://example.net/?next=https://evil.example/" },
+        ],
+      },
+      {
+        t: "list",
+        ordered: false,
+        items: [[{ t: "p", c: [{ t: "text", v: "见 http://127.0.0.1/path 与 " }, { t: "link", href: "https://example.net/ok", c: [{ t: "text", v: "安全" }] }] }]],
+      },
+    ]);
+    // 非插件调用保持兼容：未传 httpsOnly 时 http 链接照常解析
+    expect(parseInline("[旧站](http://example.net/)")).toEqual([{ t: "link", href: "http://example.net/", c: [{ t: "text", v: "旧站" }] }]);
+  });
 });
 
 describe("行内 Markdown", () => {

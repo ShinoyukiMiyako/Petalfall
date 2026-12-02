@@ -52,6 +52,31 @@ const CARGO_TEST = 'cargo test --release --locked -p petalfall-setup-payload -p 
 const SIGN_COMMAND = 'node "$TAURI_CLI" signer sign --app-version "$VERSION" "$BOOTSTRAP"';
 const PUBKEY_LINE =
   "conf.plugins = { ...conf.plugins, updater: { pubkey: fs.readFileSync('../.github/dev-updater.pub', 'utf8').trim(), requireSignedVersion: true } };";
+const RUNTIME_RESOURCE_SOURCE = '../../plugin-runtime/out/petalfall-js.wasm';
+const RUNTIME_RESOURCE_TARGET = 'plugin-runtime/petalfall-js.wasm';
+const RUNTIME_RESOURCE_LINE =
+  `conf.bundle.resources = { ...conf.bundle.resources, '${RUNTIME_RESOURCE_SOURCE}': '${RUNTIME_RESOURCE_TARGET}' };`;
+
+// 构建插件运行时模块并写入 bundle.resources 的全文。漏建或漏写时，预览版安装包激活任何带代码的插件都会因找不到
+// <resource_dir>/plugin-runtime/petalfall-js.wasm 而失败。
+const RUNTIME_STEP = [
+  '      - name: 构建插件运行时模块',
+  '        run: |',
+  '          runtime_cache="${XDG_CACHE_HOME:-$HOME/.cache}/petalfall/plugin-runtime"',
+  '          mkdir -p "$runtime_cache"',
+  '          rm -rf "$runtime_cache"/build.* "$runtime_cache"/*.part',
+  '          ln -sfn "$runtime_cache" plugin-runtime/.cache',
+  "          trap 'rm -f plugin-runtime/.cache' EXIT",
+  '          bash plugin-runtime/build.sh',
+  '          test -s plugin-runtime/out/petalfall-js.wasm',
+  '          node -e "',
+  "            const fs = require('fs');",
+  "            const path = 'app/src-tauri/tauri.conf.json';",
+  "            const conf = JSON.parse(fs.readFileSync(path, 'utf8'));",
+  `            ${RUNTIME_RESOURCE_LINE}`,
+  '            fs.writeFileSync(path, JSON.stringify(conf, null, 2));',
+  '          "',
+];
 
 // 注入公钥那一步的全文。只拦 if、continue-on-error 拦不住同类写法：shell: "true {0}" 把脚本当参数交给 true，
 // 脚本开头一句 exit 0、命令后面接 || true，注入都不执行，打出的包不带公钥，dev 用户收不到后续更新。所以键和脚本逐行钉死。
@@ -85,6 +110,10 @@ const BUNDLE_SCRIPT = [
   'fi',
   `if grep -qF -e "jent_entropy_collector_alloc" -- ${PETALFALL_EXE}; then`,
   'echo "::error::Petalfall.exe 里编进了 aws-lc 的 CPU 抖动熵源"',
+  'exit 1',
+  'fi',
+  'if ! cmp -s -- ../plugin-runtime/out/petalfall-js.wasm "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/plugin-runtime/petalfall-js.wasm"; then',
+  'echo "::error::发行产物目录里缺少或不一致的 plugin-runtime/petalfall-js.wasm"',
   'exit 1',
   'fi',
   'installer="$bundle_dir/nsis/Petalfall_${VERSION}_x64-setup.exe"',
@@ -398,6 +427,29 @@ describe('dev 构建工作流的契约', () => {
     const outputs = jobBlock('build', 'outputs');
     assert.ok(outputs.includes('version: ${{ steps.version.outputs.version }}'), 'build 交给 publish 的版本号不再是写进安装包的那一个');
     assert.ok(outputs.includes('cli-version: ${{ steps.version.outputs.cli-version }}'), 'build 不再把锁定的 CLI 版本交给 publish');
+  });
+
+  // 预览版开启插件系统，发行构建从资源目录读 plugin-runtime/petalfall-js.wasm。必须在打包前构建并写入 bundle.resources，
+  // 且与运行时读取的子目录和文件名一致，否则发出的预览版安装包无法激活任何带代码的插件。
+  it('build 在打包前无条件构建插件运行时模块并映射到 bundle.resources，路径与运行时读取一致', () => {
+    const build = steps('build');
+    const runtime = stepIndex('build', '构建插件运行时模块');
+    const inject = stepIndex('build', '写入开发版更新公钥');
+    assert.equal(inject, runtime + 1, '「构建插件运行时模块」应紧排在「写入开发版更新公钥」之前');
+    assert.deepEqual(pinned(build[runtime]), RUNTIME_STEP, '「构建插件运行时模块」变了，运行时模块可能未构建或未打入资源目录');
+
+    const runtimeRs = readFileSync(new URL('app/src-tauri/src/commands/plugins/runtime.rs', REPO_ROOT), 'utf8');
+    const dir = /pub const RUNTIME_MODULE_DIR: &str = "([^"]+)";/.exec(runtimeRs)?.[1];
+    const file = /pub const RUNTIME_MODULE_FILE: &str = "([^"]+)";/.exec(runtimeRs)?.[1];
+    assert.equal(`${dir}/${file}`, RUNTIME_RESOURCE_TARGET, 'dev-build.yml 写入的资源路径与 runtime.rs 读取路径不一致');
+
+    const baseConf = JSON.parse(readFileSync(new URL('app/src-tauri/tauri.conf.json', REPO_ROOT), 'utf8'));
+    assert.equal(typeof baseConf.bundle?.resources, 'object', 'tauri.conf.json 的 bundle.resources 应为对象映射');
+    assert.equal(
+      new URL(RUNTIME_RESOURCE_SOURCE, new URL('app/src-tauri/tauri.conf.json', REPO_ROOT)).href,
+      new URL('plugin-runtime/out/petalfall-js.wasm', REPO_ROOT).href,
+      'bundle.resources 源路径未指向仓库里的 plugin-runtime/out/petalfall-js.wasm',
+    );
   });
 
   // 换成发布公钥，所有 dev 客户端拒收 dev 钥签的包；漏了开关，detect_support 判为不支持，dev 包收不到任何更新。

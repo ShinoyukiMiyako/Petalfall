@@ -15,6 +15,7 @@ use std::error::Error as StdError;
 use std::path::Path;
 
 use petalfall_core::instance_move::{BaseConflict, BaseConflictReason};
+use petalfall_core::plugin::PluginError;
 use petalfall_core::{
     AuthError, BaseError, CloneBlocker, CoreError, CoverImageError, CredentialRealm, DownloadError,
     InstallError, InstanceError, JavaError, LaunchError, ModPlatformError, ModpackError,
@@ -286,6 +287,36 @@ pub mod code {
     pub const MODPACK_SYNC_DISK_SPACE: &str = "modpack_sync_disk_space";
     /// 要收尾的实例没有未完成的更新。detail：`{ id }`。
     pub const MODPACK_SYNC_NOTHING_PENDING: &str = "modpack_sync_nothing_pending";
+    /// 此构建不含插件系统（测试版与正式版的官方构建）。
+    pub const PLUGIN_UNAVAILABLE: &str = "plugin_unavailable";
+    /// 插件系统未开启。
+    pub const PLUGIN_SYSTEM_DISABLED: &str = "plugin_system_disabled";
+    /// 插件运行时已被维护者的远程开关整体停用。
+    pub const PLUGIN_RUNTIME_OFF: &str = "plugin_runtime_off";
+    /// 旁加载、界面校验与插件日志要先开开发者模式。
+    pub const PLUGIN_DEVELOPER_MODE_REQUIRED: &str = "plugin_developer_mode_required";
+    /// 没装这个插件。detail：`{ id }`。
+    pub const PLUGIN_NOT_FOUND: &str = "plugin_not_found";
+    /// 插件已停用。detail：`{ id, reason }`，reason 是停用原因（crashed、revoked_defect 等），用户自己关的为 null。
+    pub const PLUGIN_DISABLED: &str = "plugin_disabled";
+    /// 插件没有获得这项权限。detail：`{ id, permission }`，permission 是权限键。
+    pub const PLUGIN_PERMISSION_DENIED: &str = "plugin_permission_denied";
+    /// 插件包不合规（结构、大小、清单）。detail：`{ reason }`。
+    pub const PLUGIN_PACKAGE_INVALID: &str = "plugin_package_invalid";
+    /// 插件包、索引或吊销列表的签名验不过。detail：`{ reason }`。
+    pub const PLUGIN_SIGNATURE_INVALID: &str = "plugin_signature_invalid";
+    /// 同一插件换了发布者密钥，拒装。detail：`{ id }`。
+    pub const PLUGIN_PUBLISHER_CHANGED: &str = "plugin_publisher_changed";
+    /// 插件要更高的接口级别、本构建不认的实验接口或不认识的贡献种类。detail：`{ reason }`。
+    pub const PLUGIN_NEEDS_NEWER_LAUNCHER: &str = "plugin_needs_newer_launcher";
+    /// 插件已被撤回。detail：`{ id, malicious }`。
+    pub const PLUGIN_REVOKED: &str = "plugin_revoked";
+    /// 插件调用失败。detail：`{ id, failure }`，failure 为 timeout / memory / exception / crashed / cancelled。
+    pub const PLUGIN_CALL_FAILED: &str = "plugin_call_failed";
+    /// 插件给出的界面无效。detail：`{ id, reason }`。
+    pub const PLUGIN_INVALID_VIEW: &str = "plugin_invalid_view";
+    /// 取不到插件索引且没有缓存。detail：`{ reason }`。
+    pub const PLUGIN_INDEX_UNAVAILABLE: &str = "plugin_index_unavailable";
 }
 
 /// 序列化给前端的命令错误。
@@ -384,6 +415,82 @@ via_core_error!(
     ModPlatformError,
     VersionError,
 );
+
+/// 插件错误：读写与底层失败走门面错误的映射，与别处同一种失败同一个码；其余各取插件码，detail 带前端分支要的字段。
+impl From<PluginError> for CommandError {
+    fn from(err: PluginError) -> Self {
+        let message = err.to_string();
+        let causes = source_chain(&err);
+        let (code, mut detail) = match err {
+            PluginError::Base(base) => return base.into(),
+            PluginError::Io { path, source } => return BaseError::Io { path, source }.into(),
+            PluginError::Unavailable => (code::PLUGIN_UNAVAILABLE, Map::new()),
+            PluginError::SystemDisabled => (code::PLUGIN_SYSTEM_DISABLED, Map::new()),
+            PluginError::RuntimeSwitchedOff => (code::PLUGIN_RUNTIME_OFF, Map::new()),
+            PluginError::DeveloperModeRequired => {
+                (code::PLUGIN_DEVELOPER_MODE_REQUIRED, Map::new())
+            }
+            PluginError::NotFound { id } => (code::PLUGIN_NOT_FOUND, fields([("id", json!(id))])),
+            PluginError::Disabled { id, reason } => (
+                code::PLUGIN_DISABLED,
+                fields([("id", json!(id)), ("reason", json!(reason))]),
+            ),
+            PluginError::PermissionDenied { id, permission } => (
+                code::PLUGIN_PERMISSION_DENIED,
+                fields([("id", json!(id)), ("permission", json!(permission))]),
+            ),
+            PluginError::PackageInvalid { reason } => (
+                code::PLUGIN_PACKAGE_INVALID,
+                fields([("reason", json!(reason))]),
+            ),
+            PluginError::SignatureInvalid(sign) => (
+                code::PLUGIN_SIGNATURE_INVALID,
+                fields([("reason", json!(sign.to_string()))]),
+            ),
+            PluginError::PublisherChanged { id } => {
+                (code::PLUGIN_PUBLISHER_CHANGED, fields([("id", json!(id))]))
+            }
+            PluginError::NeedsNewerLauncher { reason } => (
+                code::PLUGIN_NEEDS_NEWER_LAUNCHER,
+                fields([("reason", json!(reason))]),
+            ),
+            PluginError::Revoked { id, malicious } => (
+                code::PLUGIN_REVOKED,
+                fields([("id", json!(id)), ("malicious", json!(malicious))]),
+            ),
+            PluginError::CallFailed { id, failure, .. } => (
+                code::PLUGIN_CALL_FAILED,
+                fields([("id", json!(id)), ("failure", json!(failure))]),
+            ),
+            PluginError::InvalidView { id, reason } => (
+                code::PLUGIN_INVALID_VIEW,
+                fields([("id", json!(id)), ("reason", json!(reason))]),
+            ),
+            PluginError::IndexUnavailable { reason } => (
+                code::PLUGIN_INDEX_UNAVAILABLE,
+                fields([("reason", json!(reason))]),
+            ),
+            PluginError::InvalidArgument(_) => (code::INVALID_ARGUMENT, Map::new()),
+        };
+        if !causes.is_empty() {
+            detail.insert("causes".to_owned(), json!(causes));
+        }
+        let error = Self {
+            code,
+            message,
+            detail: (!detail.is_empty()).then_some(Value::Object(detail)),
+        };
+        tracing::warn!(code = error.code, message = %error.message, causes = ?causes, "命令失败");
+        error
+    }
+}
+
+fn fields<const N: usize>(pairs: [(&str, Value); N]) -> Map<String, Value> {
+    pairs
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value))
+        .collect()
+}
 
 /// 一个移动拦截项的 JSON：`{ kind, ... }`。预检结果的 blockers 与 instance_move_blocked 的 detail 共用这一种形状，
 /// 前端按 kind 分支取文案。

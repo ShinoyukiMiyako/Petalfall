@@ -71,6 +71,7 @@ pub struct PluginRuntime<H: HostServices> {
     surface: ApiSurface,
     live: Arc<AtomicUsize>,
     rates: Mutex<HashMap<PluginId, Arc<RateLimits>>>,
+    detached: Mutex<HashMap<PluginId, Arc<AtomicUsize>>>,
     memory_limit: usize,
 }
 
@@ -82,6 +83,7 @@ impl<H: HostServices> PluginRuntime<H> {
             surface,
             live: Arc::new(AtomicUsize::new(0)),
             rates: Mutex::new(HashMap::new()),
+            detached: Mutex::new(HashMap::new()),
             memory_limit: usize::try_from(limits::MEMORY_LIMIT_BYTES)
                 .expect("线性内存上限放得进 usize"),
         }
@@ -97,6 +99,14 @@ impl<H: HostServices> PluginRuntime<H> {
     fn rate_limits(&self, plugin: &PluginId) -> Arc<RateLimits> {
         let mut rates = self.rates.lock().expect("限频表的锁不会在持锁时崩溃");
         Arc::clone(rates.entry(plugin.clone()).or_default())
+    }
+
+    fn detached_counter(&self, plugin: &PluginId) -> Arc<AtomicUsize> {
+        let mut detached = self
+            .detached
+            .lock()
+            .expect("后台调用计数表的锁不会在持锁时崩溃");
+        Arc::clone(detached.entry(plugin.clone()).or_default())
     }
 
     /// 建实例、调 _initialize、pf_boot、pf_load（求值 main.js 并等 activate(ctx) 落定）。
@@ -121,6 +131,9 @@ impl<H: HostServices> PluginRuntime<H> {
             return Err(CallError::Cancelled);
         }
         let id = manifest.id;
+        let lifecycle = CancellationToken::new();
+        let mut lifecycle_guard = Some(lifecycle.clone().drop_guard());
+        let detached = self.detached_counter(&id);
         let plugin = Plugin {
             host: Arc::clone(&self.host),
             id: id.clone(),
@@ -133,6 +146,8 @@ impl<H: HostServices> PluginRuntime<H> {
                 .flat_map(|decl| decl.hosts.iter().cloned())
                 .collect(),
             rates: self.rate_limits(&id),
+            lifecycle,
+            detached: Arc::clone(&detached),
         };
 
         let call_cancel = cancel.child_token();
@@ -151,6 +166,7 @@ impl<H: HostServices> PluginRuntime<H> {
             fuel_slice: FUEL_SLICE,
             log: Box::new(move |level, line| host.log(&log_id, level, line)),
             live: Arc::clone(&self.live),
+            detached,
         };
         let boot = dispatch::boot_config(&id, self.surface);
         let limits = call.limits();
@@ -162,9 +178,12 @@ impl<H: HostServices> PluginRuntime<H> {
         .await??;
 
         let (sandbox, result) = dispatch::drive(&plugin, &call, sandbox, first).await;
-        // 激活失败时实例不交出去，Store 随之释放。
+        // 激活失败时实例不交出去，Store 与生命周期令牌随之释放。
         result?;
         let sandbox = sandbox.expect("调用成功时沙箱总会交回");
+        if let Some(guard) = lifecycle_guard.take() {
+            guard.disarm();
+        }
         Ok(PluginHandle {
             plugin,
             sandbox: tokio::sync::Mutex::new(Some(sandbox)),
@@ -186,9 +205,10 @@ pub struct PluginHandle<H: HostServices> {
     poisoned: AtomicBool,
 }
 
-/// 调用的 future 在中途被丢弃时，沙箱已经交给阻塞线程池、拿不回来，实例就此作废。
+/// 调用的 future 在中途被丢弃时，沙箱已经交给阻塞线程池、拿不回来，实例就此作废并取消全部未等待的后台调用。
 struct PoisonOnDrop<'a> {
     flag: &'a AtomicBool,
+    lifecycle: &'a CancellationToken,
     armed: bool,
 }
 
@@ -196,13 +216,24 @@ impl Drop for PoisonOnDrop<'_> {
     fn drop(&mut self) {
         if self.armed {
             self.flag.store(true, Ordering::SeqCst);
+            self.lifecycle.cancel();
         }
+    }
+}
+
+impl<H: HostServices> Drop for PluginHandle<H> {
+    fn drop(&mut self) {
+        self.plugin.lifecycle.cancel();
     }
 }
 
 impl<H: HostServices> PluginHandle<H> {
     pub fn plugin_id(&self) -> &PluginId {
         &self.plugin.id
+    }
+
+    pub(crate) fn lifecycle_token(&self) -> CancellationToken {
+        self.plugin.lifecycle.clone()
     }
 
     async fn call(
@@ -221,8 +252,13 @@ impl<H: HostServices> PluginHandle<H> {
         let Some(mut sandbox) = slot.take() else {
             return Err(CallError::Poisoned);
         };
+        if self.plugin.lifecycle.is_cancelled() {
+            *slot = Some(sandbox);
+            return Err(CallError::Cancelled);
+        }
         let mut poison = PoisonOnDrop {
             flag: &self.poisoned,
+            lifecycle: &self.plugin.lifecycle,
             armed: true,
         };
 

@@ -82,9 +82,11 @@ pub mod news;
 pub mod pack_landing;
 pub mod pack_sync;
 pub mod playtime;
+pub mod plugins;
 pub mod reattach;
 pub mod redact;
 pub mod resources;
+pub mod revocation;
 pub mod search;
 pub mod servers;
 pub mod session;
@@ -248,6 +250,9 @@ pub use petalfall_version::{LoaderInfo, LoaderKind, ManifestVersion, VersionMani
 // 版本先后、发布通道、数据格式号这些发布规则只有 petalfall-release 一份实现；整个模块转出，
 // 外壳与 CLI 经这里用，不直接依赖它。
 pub use petalfall_release as release;
+
+// 插件系统：外壳经这里取用，不直接依赖 petalfall-plugin。
+pub use petalfall_plugin as plugin;
 
 // 微软登录端点表（集成测试经 [`Petalfall::with_msa_endpoints`] 注入本地 mock）与取消令牌
 // （长任务快照经 [`Petalfall::with_cancel`] 挂上，命令层用同一类型登记与触发取消）。

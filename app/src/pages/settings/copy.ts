@@ -22,6 +22,7 @@ export const SECTION_META: Readonly<Record<SettingsSection, { icon: IconName; hi
   java: { icon: "java", hint: "运行时与自动选择" },
   game: { icon: "cpu", hint: "内存、隔离与目录" },
   appearance: { icon: "palette", hint: "明暗、强调色、花瓣、动画" },
+  plugins: { icon: "box", hint: "第三方插件与开发者模式" },
   about: { icon: "info", hint: "" },
 };
 
@@ -456,4 +457,19 @@ export const HIDDEN_VERSIONS_COPY = {
   cleanFailed: (id: string) => `无法清理「${id}」`,
   cleaned: (count: number) => `已清理 ${count} 个依赖版本`,
   cleanedBody: (bytes: number) => `${formatBytes(bytes)} 已移至回收站`,
+} as const;
+
+// ---------------------------------------------------------------- 插件
+
+export const PLUGINS_COPY = {
+  systemTitle: "插件系统",
+  enable: "启用插件",
+  enableDesc: `开启后可安装并运行第三方插件。关闭时${APP_NAME}不运行任何插件，也不为插件联网`,
+  developerMode: "开发者模式",
+  developerModeDesc: "开发者模式下可安装未经签名与审核的插件，仅用于开发。",
+  developerModeNeedsSystem: "请先启用插件",
+  installedTitle: "已安装的插件",
+  emptyTitle: "暂无已安装的插件",
+  readFailed: "无法读取插件列表",
+  version: (version: string) => `版本 ${version}`,
 } as const;

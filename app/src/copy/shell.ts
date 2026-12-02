@@ -99,7 +99,7 @@ export const PALETTE_COPY = {
   label: "命令面板",
   inputLabel: "搜索",
   placeholder: "搜索实例、页面与操作，或输入资源名在发现页搜索",
-  groups: { instance: "实例", jump: "跳转", action: "操作", account: "账户", resource: "资源" },
+  groups: { instance: "实例", jump: "跳转", action: "操作", plugin: "插件", account: "账户", resource: "资源" },
   settingsSection: (section: string) => `${PAGE_LABEL.settings} · ${section}`,
   createInstance: "新建实例",
   toNight: "切换到夜樱",
@@ -114,6 +114,7 @@ export const PALETTE_COPY = {
   addMicrosoft: "添加微软账户",
   addOffline: "添加离线账户",
   searchDiscover: (query: string) => `在发现中搜索「${query}」`,
+  pluginsUnreadable: "无法读取插件命令",
   footSelect: "选择",
   footRun: "执行",
   footOpen: "随时打开",
@@ -141,6 +142,7 @@ export const FILE_PICK_COPY = {
   image: { title: "选择一张图片", filter: "图片（PNG、JPEG、WebP）" },
   skin: { title: "选择皮肤图片", filter: "PNG 图片" },
   cape: { title: "选择披风图片", filter: "PNG 图片" },
+  plugin: { title: "选择插件包", filter: `${APP_NAME}插件包` },
 } as const;
 
 /** 系统选择文件夹对话框的标题，按用途取。 */

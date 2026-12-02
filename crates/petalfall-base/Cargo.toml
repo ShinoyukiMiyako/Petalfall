@@ -21,6 +21,12 @@ fastrand = "2"
 tracing = "0.1"
 # 数据目录定位时要判断 config.json 读不读得进来，与核心读配置用同一个解析器，结论才一致。
 serde_json = "1"
+# 第三方文字过滤的判定结果要交给前端，只用 derive。
+serde = { version = "1", features = ["derive"] }
+# sign 模块验 minisign 分离签名；写 "0.2" 与外壳一致，两边解析到同一个 0.2.x。
+minisign-verify = "0.2"
+# 公钥指纹要取 minisign 公钥 base64 解出的原始字节；与外壳同一版本线。
+base64 = "0.22"
 
 # 跟随系统代理时读当前用户的「Internet 选项」；与 petalfall-core 同一版本。
 [target.'cfg(windows)'.dependencies]

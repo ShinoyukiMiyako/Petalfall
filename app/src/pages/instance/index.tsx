@@ -1,4 +1,4 @@
-// 实例详情：头图 + 五个标签页（概览 / Mod / 设置 / 日志与历史 / 崩溃诊断）。
+// 实例详情：头图 + 五个标签页（概览 / Mod / 设置 / 日志与历史 / 崩溃诊断），有插件面板时末尾另有「扩展」。
 // 同一实例换标签不重新挂载页面（页面按实例 id 挂载），标签内容跟着路由走；切标签用 replace，后退不逐格退标签。
 // 头图与标签条只用实例列表里的摘要先画出来，五个标签各自加载，任何一个都不等其他标签的数据。
 // 新建、导入还没装好时标签内容换成安装说明（见 InstallStage），装好、扫到实例后自动换回。
@@ -20,6 +20,7 @@ import { INSTANCE_TAB_LABEL } from "../../copy/flows";
 import { launchView } from "../../launch/launchView";
 import { CrashTab } from "./CrashTab";
 import { PAGE_COPY } from "./copy";
+import { ExtensionsTab, useExtensionsTab } from "./ExtensionsTab";
 import { Hero } from "./Hero";
 import { InstallStageTab } from "./InstallStage";
 import styles from "./instance.module.css";
@@ -36,9 +37,12 @@ const TAB_ICON = {
   settings: "sliders",
   logs: "terminal",
   crash: "bug",
+  extensions: "layers",
 } as const;
 
 const TAB_ORDER: readonly InstanceTab[] = ["overview", "mods", "settings", "logs", "crash"];
+/** 「扩展」只在有插件面板时接在末尾；换标签的方向按这份全序列算，标签条上一时没有它也算得出。 */
+const TAB_SEQUENCE: readonly InstanceTab[] = [...TAB_ORDER, "extensions"];
 
 export default function InstancePage({ route }: PageProps<"instance">) {
   const { replace } = useNav();
@@ -76,14 +80,19 @@ export default function InstancePage({ route }: PageProps<"instance">) {
   const chip = useReducedMotionConfig() === true ? popMark.reduced : popMark.glyph;
   // 完成通知的「查看」带来「打开整合包的更新记录」：记录在概览的整合包卡上，先按概览画，由概览接手后从路由里去掉
   const openModpackHistory = route.open === "modpack-history";
-  const tab: InstanceTab = openModpackHistory ? "overview" : route.tab;
+  // 路由指着不显示的「扩展」标签时按概览画，并把路由换成概览
+  const extensions = useExtensionsTab(route.tab === "extensions");
+  const tab: InstanceTab = openModpackHistory || (route.tab === "extensions" && !extensions.shown) ? "overview" : route.tab;
+  useEffect(() => {
+    if (!openModpackHistory && tab !== route.tab) replace({ page: "instance", id: inst.id, tab });
+  }, [openModpackHistory, tab, route.tab, inst.id, replace]);
 
   // 换标签时新面板从标签条上所在的那一侧进来：按新旧标签的先后定方向，渲染期间换算，面板挂载时就读到
   const [shownTab, setShownTab] = useState(tab);
   const [panelDir, setPanelDir] = useState<1 | -1>(1);
   if (tab !== shownTab) {
     setShownTab(tab);
-    setPanelDir(tabStep(TAB_ORDER, shownTab, tab));
+    setPanelDir(tabStep(TAB_SEQUENCE, shownTab, tab));
   }
 
   // 新建、导入装好、标签内容第一次换成正常内容的那一刻：新内容淡入，不在同一帧硬切。之后换标签只走面板自己的切换
@@ -122,7 +131,7 @@ export default function InstancePage({ route }: PageProps<"instance">) {
     return undefined;
   };
 
-  const items: TabItem<InstanceTab>[] = TAB_ORDER.map((tab) => ({ value: tab, label: INSTANCE_TAB_LABEL[tab], icon: TAB_ICON[tab], badge: badgeOf(tab) }));
+  const items: TabItem<InstanceTab>[] = (extensions.shown ? TAB_SEQUENCE : TAB_ORDER).map((t) => ({ value: t, label: INSTANCE_TAB_LABEL[t], icon: TAB_ICON[t], badge: badgeOf(t) }));
   useEffect(() => {
     modsBadged.current = items.some((item) => item.value === "mods" && item.badge !== undefined);
   });
@@ -166,6 +175,7 @@ export default function InstancePage({ route }: PageProps<"instance">) {
             {tab === "settings" && <SettingsTab inst={inst} queryId={queryId} ops={ops} />}
             {tab === "logs" && <LogsTab inst={inst} queryId={queryId} ops={ops} />}
             {tab === "crash" && <CrashTab inst={inst} queryId={queryId} ops={ops} view={view} crash={crash} crashActive={crashActive} onTab={onTab} onRename={() => setRenaming(true)} />}
+            {tab === "extensions" && <ExtensionsTab overview={extensions.overview} instanceId={queryId} />}
           </motion.div>
         )}
       </TabPanel>

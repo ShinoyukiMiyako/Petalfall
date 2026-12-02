@@ -17,6 +17,8 @@ petalfall-modpack = { path = "../petalfall-modpack" }
 petalfall-launch = { path = "../petalfall-launch" }
 # 版本先后、发布通道与数据格式号的唯一实现；外壳与 CLI 经本 crate 转出使用。
 petalfall-release = { path = "../petalfall-release" }
+# 插件系统：登记表、概览与运行时；外壳经本 crate 转出使用，门面给它提供实例概况。
+petalfall-plugin = { path = "../petalfall-plugin" }
 # 读安装包尾部的载荷头：自更新下好并验签之后要看包自带的数据格式号。外壳不直接依赖它。
 petalfall-setup-payload = { path = "../petalfall-setup-payload" }
 # 门面里持有由 petalfall-base 工厂构建的 reqwest::Client 并克隆分发；资讯直接用它发 GET（只用核心方法，

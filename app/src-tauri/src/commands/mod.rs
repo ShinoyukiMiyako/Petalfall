@@ -27,6 +27,7 @@ pub mod modpack;
 pub mod modpack_sync;
 pub mod mods;
 pub mod news;
+pub mod plugins;
 pub mod servers;
 pub mod skins;
 pub mod system;

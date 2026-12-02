@@ -41,6 +41,8 @@ export const FILE_KINDS = {
   skin: { extensions: ["png"] },
   // 披风图片，同皮肤；只经选择文件添加，拖放归皮肤
   cape: { extensions: ["png"] },
+  // 插件包，只经选择文件旁加载；拖进窗口不处理
+  plugin: { extensions: ["pfplugin"] },
 } as const satisfies Record<string, { extensions: readonly string[] }>;
 
 export type FileKind = keyof typeof FILE_KINDS;

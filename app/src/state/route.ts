@@ -5,10 +5,12 @@
 import type { InstanceSummary } from "../domain/adapt";
 import type { Platform } from "../domain/types";
 
-export const INSTANCE_TABS = ["overview", "mods", "settings", "logs", "crash"] as const;
+/** extensions（插件的面板）只在插件系统开着、有可运行的插件声明了面板时出现在标签条上。 */
+export const INSTANCE_TABS = ["overview", "mods", "settings", "logs", "crash", "extensions"] as const;
 export type InstanceTab = (typeof INSTANCE_TABS)[number];
 
-export const SETTINGS_SECTIONS = ["general", "download", "java", "game", "appearance", "about"] as const;
+/** plugins 只在含插件系统的构建（预览版与本机构建）里列出。 */
+export const SETTINGS_SECTIONS = ["general", "download", "java", "game", "appearance", "plugins", "about"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export type DiscoverKind = "all" | "mod" | "modpack" | "resourcepack" | "shader" | "datapack";
