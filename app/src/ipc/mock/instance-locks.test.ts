@@ -5,6 +5,7 @@ import { invoke } from "../bridge";
 import { lastCrash, lastLaunchLog } from "../diagnostics";
 import { installMod, installResource } from "../discover";
 import { IpcError } from "../errors";
+import { deleteHiddenVersion, listHiddenVersions } from "../hidden-versions";
 import { rollback } from "../history";
 import {
   backupWorld,
@@ -191,6 +192,17 @@ describe("mock 的实例占用与后端同一张兼容表", () => {
     expect(await busy(deleteInstance("1.21"))).toEqual([`实例 1.21 正在被实例 ${FABRIC} 使用，请稍后重试`, { id: "1.21", activity: "inherited", used_by: FABRIC }]);
     chain.release();
     expect(await activityOf("1.21")).toBeNull();
+  });
+
+  it("依赖版本与实例共用一张占用表：被导入当作基底占着时列表报 inherited，清理报 instance_busy 并写明是谁在用，放开后能清理", async () => {
+    const hiddenActivity = async (id: string) => (await listHiddenVersions()).find((v) => v.id === id)?.activity;
+    const importing = acquireMockInstanceWithBases("导入中的包", "installing", ["1.20.4"]);
+    expect(await hiddenActivity("1.20.4")).toBe("inherited");
+    expect(await busy(deleteHiddenVersion("1.20.4"))).toEqual(["实例 1.20.4 正在被实例 导入中的包 使用，请稍后重试", { id: "1.20.4", activity: "inherited", used_by: "导入中的包" }]);
+    importing.release();
+    expect(await hiddenActivity("1.20.4")).toBeNull();
+    await expect(deleteHiddenVersion("1.20.4")).resolves.toEqual({ existed: true });
+    expect((await listHiddenVersions()).map((v) => v.id)).not.toContain("1.20.4");
   });
 
   it("基底开着自己的游戏时补全它上面的实例报基底在运行；反过来实例在用基底时基底启动不了，占用槽没被留下", async () => {

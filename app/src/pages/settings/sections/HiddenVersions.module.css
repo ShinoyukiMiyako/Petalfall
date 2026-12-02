@@ -1,0 +1,59 @@
+/* 依赖版本卡：汇总两行、版本列表、读取中的占位，以及清理确认框的正文 */
+
+/* 加载容器只包一层内容：汇总与列表之间的间距在这里给，与卡内其他块的间距一致 */
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-12);
+  min-width: 0;
+}
+
+.summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+}
+
+/* 行的元信息：加载器标签与文字一行排开，文字过长时省略 */
+.meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-6);
+  max-width: 100%;
+}
+
+.metaText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 占位：汇总两行加两行列表，行高同 md 列表行 */
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-12);
+}
+
+.skeletonRows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+}
+
+.confirmBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+}
+
+.confirmBody p {
+  margin: 0;
+}
+
+.confirmList {
+  margin: 0;
+  padding-left: var(--sk-space-20);
+  overflow-wrap: anywhere;
+}

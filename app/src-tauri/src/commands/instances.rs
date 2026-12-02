@@ -654,7 +654,7 @@ pub(crate) fn busy(id: &str, activity: InstanceActivity) -> CommandError {
 
 /// 实例领域的门面错误：依赖冲突单独成码，其余照通用映射（参数类问题在那里统一报 `invalid_argument`），
 /// 并补上实例 id 等定位信息。
-fn instance_error(err: CoreError) -> CommandError {
+pub(crate) fn instance_error(err: CoreError) -> CommandError {
     let message = err.to_string();
     let (code, detail) = match &err {
         CoreError::Instance(InstanceError::HasDependents { id, dependents }) => (
@@ -1205,7 +1205,7 @@ pub struct ManifestDto {
     pub fetch_error: Option<String>,
 }
 
-fn loader_kind_key(kind: LoaderKind) -> &'static str {
+pub(crate) fn loader_kind_key(kind: LoaderKind) -> &'static str {
     match kind {
         LoaderKind::Fabric => "fabric",
         LoaderKind::Quilt => "quilt",

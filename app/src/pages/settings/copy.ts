@@ -1,6 +1,7 @@
 // 设置页与启动器更新的文案。产品名一律经 APP_NAME 拼入。
 
 import type { IconName } from "../../art/Icon";
+import { formatBytes } from "../../domain/format";
 import type { ProxyServerCheck } from "../../domain/rules";
 import type { CoverStyle } from "../../domain/types";
 import { APP_LICENSE, APP_NAME, APP_NAME_EN, ASSET_LICENSE, COPYRIGHT_HOLDER, FIRST_RELEASE_YEAR } from "../../lib/app-info";
@@ -404,4 +405,37 @@ export const ABOUT_COPY = {
   brandNotice: `「${APP_NAME}」「${APP_NAME_EN}」的名称与徽记不授予商标权。向他人提供修改版的构建产物时，须改用不会混淆的名称与图标，并注明该版本不出自原作者。`,
   disclaimer: `Minecraft 是 Mojang Studios 的商标。实例图标、皮肤与全景图等原版图案读取自本机的游戏文件，不随${APP_NAME}分发。Mod 与整合包的信息和文件来自 Modrinth 与 CurseForge。${APP_NAME}是社区开源项目，与 Mojang Studios 和 Microsoft 无关联。`,
   infoFailed: "无法读取版本信息",
+} as const;
+
+// ---------------------------------------------------------------- 依赖版本
+
+export const HIDDEN_VERSIONS_COPY = {
+  title: "依赖版本",
+  subtitle: "实例库中不显示的原版与加载器版本，多由整合包导入时安装",
+  summary: (count: number, bytes: number) => `共 ${count} 个，占用 ${formatBytes(bytes)}`,
+  cleanable: (count: number, bytes: number) => `其中 ${count} 个无实例使用，共 ${formatBytes(bytes)}`,
+  sizeNote: "大小只计版本文件夹，不含共用的库文件与资源文件",
+  clean: "清理",
+  nothingToClean: "暂无可清理的版本",
+  emptyTitle: "暂无依赖版本",
+  emptyBody: "导入整合包后，安装的原版与加载器版本将列在此处",
+  broken: "文件不完整",
+  busy: "正在使用",
+  unused: "无实例使用",
+  /** 实例库里看得见、靠这个版本运行的实例，至多写出前两个的名字。 */
+  usedBy: (users: readonly string[]) => {
+    if (users.length === 0) throw new Error("没有使用者时不写「使用中」");
+    if (users.length === 1) return `「${users[0]}」使用中`;
+    if (users.length === 2) return `「${users[0]}」「${users[1]}」使用中`;
+    return `「${users[0]}」「${users[1]}」等 ${users.length} 个实例使用中`;
+  },
+  inheritedOnly: "其他版本继承了此版本",
+  readFailed: "无法读取依赖版本",
+  confirmTitle: "清理依赖版本？",
+  confirmLead: (count: number, bytes: number) => `以下 ${count} 个版本文件夹将移至回收站，共 ${formatBytes(bytes)}：`,
+  confirmTail: "需要时可从回收站还原。导入使用这些版本的整合包时，将重新下载。",
+  confirmLabel: (count: number) => `清理 ${count} 个版本`,
+  cleanFailed: (id: string) => `无法清理「${id}」`,
+  cleaned: (count: number) => `已清理 ${count} 个依赖版本`,
+  cleanedBody: (bytes: number) => `${formatBytes(bytes)} 已移至回收站`,
 } as const;

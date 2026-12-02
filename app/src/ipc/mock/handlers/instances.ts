@@ -630,6 +630,11 @@ function activityOf(id: string): InstanceActivity | null {
   return primary.activity;
 }
 
+/** 版本 id 此刻在做的事，口径同列表的 activity。不在实例库里的依赖版本也从这张表上取，与后端共用一张占用表一致。 */
+export function mockVersionActivity(id: string): InstanceActivity | null {
+  return activityOf(id);
+}
+
 /** 正以它为基底的实例；有几个时报最早占到的那个，与 instance_busy 报的是同一个。 */
 function usedByOf(id: string): string | null {
   const held = holds.get(id.toLowerCase());

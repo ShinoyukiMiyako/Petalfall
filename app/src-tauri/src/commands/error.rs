@@ -509,6 +509,7 @@ fn core_code(err: &CoreError) -> &'static str {
         CoreError::SkinFile(_) => code::INVALID_ARGUMENT,
         // 传进来的账户不能换皮肤，按参数错误报；原因放在 detail 里供前端分支。
         CoreError::SkinChangeRefused { .. } => code::INVALID_ARGUMENT,
+        CoreError::NotHiddenVersion { .. } => code::INVALID_ARGUMENT,
     }
 }
 
@@ -979,6 +980,11 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             detail.insert("field".to_owned(), json!("accountUuid"));
             detail.insert("reason".to_owned(), json!(reason.as_str()));
             detail.insert("uuid".to_owned(), json!(uuid));
+        }
+        CoreError::NotHiddenVersion { id } => {
+            detail.insert("field".to_owned(), json!("id"));
+            detail.insert("reason".to_owned(), json!("not_hidden_version"));
+            detail.insert("id".to_owned(), json!(id));
         }
         _ => {}
     }
