@@ -1248,7 +1248,10 @@ mod tests {
                     { "id": "old", "state": "INACTIVE", "url": "http://textures.minecraft.net/texture/old", "variant": "CLASSIC" },
                     { "id": "new", "state": "ACTIVE", "url": "http://textures.minecraft.net/texture/new", "variant": "SLIM" }
                 ],
-                "capes": []
+                "capes": [
+                    { "id": "cape-vanilla", "state": "INACTIVE", "url": VANILLA_CAPE_URL, "alias": "Vanilla" },
+                    { "id": "cape-migrator", "state": "ACTIVE", "url": MIGRATOR_CAPE_URL, "alias": "Migrator" }
+                ]
             })))
             .mount(&server)
             .await;
@@ -1259,6 +1262,13 @@ mod tests {
             expires_in: 3600,
         };
         let session = auth_for(&server).complete_login(&msa).await.unwrap();
+        // 披风同样只取正穿着的那件。
+        assert_eq!(
+            session.cape,
+            Some(CapeRef {
+                url: MIGRATOR_CAPE_URL.into()
+            })
+        );
         assert_eq!(session.profile.id, "0123456789abcdef0123456789abcdef");
         assert_eq!(session.profile.name, "PetalfallPlayer");
         assert_eq!(session.minecraft_token, "MC-TOKEN");
@@ -2621,5 +2631,367 @@ mod tests {
             };
             assert_eq!(active_skin(&[body]).map(|skin| skin.model), Some(model));
         }
+    }
+
+    // --- 披风：档案解析、读档案与切换 ---
+
+    const CAPE_ID: &str = "cape-migrator";
+    const MIGRATOR_CAPE_URL: &str = "http://textures.minecraft.net/texture/migrator";
+    const VANILLA_CAPE_URL: &str = "http://textures.minecraft.net/texture/vanilla";
+
+    /// 档案 JSON 经 serde 解析再转成 [`MinecraftProfile`]：缺省字段的默认值一并受检。
+    fn parse_profile(body: serde_json::Value) -> MinecraftProfile {
+        serde_json::from_value::<ProfileBody>(body)
+            .expect("档案能解析")
+            .into()
+    }
+
+    fn profile_json(capes: serde_json::Value) -> serde_json::Value {
+        json!({
+            "id": "0123456789abcdef0123456789abcdef",
+            "name": "PetalfallPlayer",
+            "skins": [],
+            "capes": capes
+        })
+    }
+
+    fn owned(id: &str, alias: Option<&str>, url: &str, active: bool) -> OwnedCape {
+        OwnedCape {
+            id: id.into(),
+            alias: alias.map(Into::into),
+            url: url.into(),
+            active,
+        }
+    }
+
+    #[test]
+    fn profile_wears_the_active_cape_and_lists_every_owned_one_in_order() {
+        let profile = parse_profile(profile_json(json!([
+            { "id": "cape-vanilla", "state": "INACTIVE", "url": VANILLA_CAPE_URL, "alias": "Vanilla" },
+            { "id": CAPE_ID, "state": "ACTIVE", "url": MIGRATOR_CAPE_URL, "alias": "Migrator" }
+        ])));
+        assert_eq!(
+            profile.textures.cape,
+            Some(CapeRef {
+                url: MIGRATOR_CAPE_URL.into()
+            })
+        );
+        assert_eq!(
+            profile.capes,
+            [
+                owned("cape-vanilla", Some("Vanilla"), VANILLA_CAPE_URL, false),
+                owned(CAPE_ID, Some("Migrator"), MIGRATOR_CAPE_URL, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn profile_without_an_active_cape_wears_none_but_still_lists_them() {
+        let profile = parse_profile(profile_json(json!([
+            { "id": "cape-vanilla", "state": "INACTIVE", "url": VANILLA_CAPE_URL, "alias": "Vanilla" },
+            { "id": CAPE_ID, "state": "INACTIVE", "url": MIGRATOR_CAPE_URL, "alias": "Migrator" }
+        ])));
+        assert_eq!(profile.textures.cape, None);
+        assert_eq!(
+            profile.capes,
+            [
+                owned("cape-vanilla", Some("Vanilla"), VANILLA_CAPE_URL, false),
+                owned(CAPE_ID, Some("Migrator"), MIGRATOR_CAPE_URL, false),
+            ]
+        );
+
+        // 档案里没有 capes 一项：什么都没有，不是解析失败。
+        let bare = parse_profile(json!({
+            "id": "0123456789abcdef0123456789abcdef",
+            "name": "PetalfallPlayer"
+        }));
+        assert_eq!(bare.textures, ProfileTextures::default());
+        assert!(bare.capes.is_empty());
+    }
+
+    #[test]
+    fn owned_cape_without_an_alias_keeps_none() {
+        let profile = parse_profile(profile_json(json!([
+            { "id": CAPE_ID, "state": "ACTIVE", "url": MIGRATOR_CAPE_URL }
+        ])));
+        assert_eq!(
+            profile.capes,
+            [owned(CAPE_ID, None, MIGRATOR_CAPE_URL, true)]
+        );
+        assert_eq!(
+            profile.textures.cape,
+            Some(CapeRef {
+                url: MIGRATOR_CAPE_URL.into()
+            })
+        );
+    }
+
+    #[test]
+    fn owned_cape_in_an_unknown_state_is_listed_as_not_worn_with_a_warning() {
+        let captured = Captured::default();
+        let _guard = captured.install();
+
+        let profile = parse_profile(profile_json(json!([
+            { "id": "cape-odd", "state": "EXPIRED", "url": VANILLA_CAPE_URL, "alias": "Odd" },
+            { "id": CAPE_ID, "state": "INACTIVE", "url": MIGRATOR_CAPE_URL, "alias": "Migrator" }
+        ])));
+        assert_eq!(profile.textures.cape, None, "认不出的状态不当作正穿着");
+        assert_eq!(
+            profile.capes,
+            [
+                owned("cape-odd", Some("Odd"), VANILLA_CAPE_URL, false),
+                owned(CAPE_ID, Some("Migrator"), MIGRATOR_CAPE_URL, false),
+            ]
+        );
+        let warned = captured.lines_with("档案披风的状态无法识别");
+        assert_eq!(warned.len(), 1, "只有认不出的那件记 warn：{warned:?}");
+        assert!(warned[0].contains("WARN"), "{}", warned[0]);
+        assert!(warned[0].contains("state=EXPIRED"), "{}", warned[0]);
+        assert!(warned[0].contains("id=cape-odd"), "{}", warned[0]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn fetch_minecraft_profile_lists_owned_capes_with_the_chain_retry() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/minecraft/profile"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/minecraft/profile"))
+            .and(header("authorization", "Bearer MC-TOKEN"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "0123456789abcdef0123456789abcdef",
+                "name": "PetalfallPlayer",
+                "skins": [
+                    { "id": "new", "state": "ACTIVE", "url": NEW_SKIN_URL, "variant": "CLASSIC" }
+                ],
+                "capes": [
+                    { "id": "cape-vanilla", "state": "INACTIVE", "url": VANILLA_CAPE_URL, "alias": "Vanilla" },
+                    { "id": CAPE_ID, "state": "ACTIVE", "url": MIGRATOR_CAPE_URL, "alias": "Migrator" }
+                ]
+            })))
+            .mount(&server)
+            .await;
+
+        let profile = auth_for(&server)
+            .with_retry(three_attempts())
+            .fetch_minecraft_profile("MC-TOKEN")
+            .await
+            .unwrap();
+        assert_eq!(
+            profile,
+            MinecraftProfile {
+                profile: GameProfile {
+                    id: "0123456789abcdef0123456789abcdef".into(),
+                    name: "PetalfallPlayer".into(),
+                },
+                textures: ProfileTextures {
+                    skin: Some(SkinRef {
+                        url: NEW_SKIN_URL.into(),
+                        model: SkinModel::Wide,
+                    }),
+                    cape: Some(CapeRef {
+                        url: MIGRATOR_CAPE_URL.into()
+                    }),
+                },
+                capes: vec![
+                    owned("cape-vanilla", Some("Vanilla"), VANILLA_CAPE_URL, false),
+                    owned(CAPE_ID, Some("Migrator"), MIGRATOR_CAPE_URL, true),
+                ],
+            }
+        );
+        assert_eq!(
+            hits(&server, "/minecraft/profile").await,
+            2,
+            "只读请求照令牌链的策略重试"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn show_cape_puts_only_the_cape_id_once_and_reads_the_new_active_cape() {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path("/minecraft/profile/capes/active"))
+            .and(header("authorization", "Bearer MC-TOKEN"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(profile_json(json!([
+                { "id": "cape-vanilla", "state": "INACTIVE", "url": VANILLA_CAPE_URL, "alias": "Vanilla" },
+                { "id": CAPE_ID, "state": "ACTIVE", "url": MIGRATOR_CAPE_URL, "alias": "Migrator" }
+            ]))))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let reply = auth_for(&server)
+            .with_retry(three_attempts())
+            .show_cape("MC-TOKEN", CAPE_ID, WRITE_TIMEOUT)
+            .await
+            .unwrap();
+        match reply {
+            WriteReply::Profile(profile) => {
+                assert_eq!(
+                    profile.textures.cape,
+                    Some(CapeRef {
+                        url: MIGRATOR_CAPE_URL.into()
+                    })
+                );
+                assert_eq!(profile.capes.len(), 2);
+            }
+            other => panic!("期望回包是档案，得到 {other:?}"),
+        }
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1, "只发一次 PUT；回包已是档案，不读回");
+        assert_eq!(
+            requests[0]
+                .headers
+                .get("content-type")
+                .map(|v| v.to_str().unwrap()),
+            Some("application/json")
+        );
+        let sent: serde_json::Value =
+            serde_json::from_slice(&requests[0].body).expect("请求体是 JSON");
+        assert_eq!(sent, json!({ "capeId": CAPE_ID }), "请求体只有 capeId 一项");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn hide_cape_deletes_the_active_cape_once() {
+        let server = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .and(path("/minecraft/profile/capes/active"))
+            .and(header("authorization", "Bearer MC-TOKEN"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(profile_json(json!([
+                { "id": CAPE_ID, "state": "INACTIVE", "url": MIGRATOR_CAPE_URL, "alias": "Migrator" }
+            ]))))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let reply = auth_for(&server)
+            .with_retry(three_attempts())
+            .hide_cape("MC-TOKEN", WRITE_TIMEOUT)
+            .await
+            .unwrap();
+        match reply {
+            WriteReply::Profile(profile) => {
+                assert_eq!(profile.textures.cape, None);
+                // 隐藏只是不穿，拥有的披风照旧列着。
+                assert_eq!(
+                    profile.capes,
+                    [owned(CAPE_ID, Some("Migrator"), MIGRATOR_CAPE_URL, false)]
+                );
+            }
+            other => panic!("期望回包是档案，得到 {other:?}"),
+        }
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1, "只发一次 DELETE，不读回");
+        assert!(requests[0].body.is_empty(), "隐藏披风不带请求体");
+    }
+
+    /// 披风端点回 `response`，只许收到一次请求，返回切换（`cape_id` 为 Some）或隐藏（None）的结果。
+    /// 客户端带着会重试的策略：写请求若误走了重试，`expect(1)` 在服务器释放时就挂。
+    async fn cape_write_once(
+        cape_id: Option<&str>,
+        response: ResponseTemplate,
+    ) -> Result<WriteReply> {
+        let server = MockServer::start().await;
+        Mock::given(method(if cape_id.is_some() { "PUT" } else { "DELETE" }))
+            .and(path("/minecraft/profile/capes/active"))
+            .respond_with(response)
+            .expect(1)
+            .mount(&server)
+            .await;
+        let auth = auth_for(&server).with_retry(three_attempts());
+        match cape_id {
+            Some(id) => auth.show_cape("MC-TOKEN", id, WRITE_TIMEOUT).await,
+            None => auth.hide_cape("MC-TOKEN", WRITE_TIMEOUT).await,
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn show_cape_not_owned_is_rejected_with_the_server_message() {
+        let err = cape_write_once(
+            Some("cape-someone-else"),
+            ResponseTemplate::new(400).set_body_json(json!({
+                "path": "/minecraft/profile/capes/active",
+                "error": "IllegalArgumentException",
+                "errorMessage": "profile does not own cape"
+            })),
+        )
+        .await
+        .unwrap_err();
+        match &err {
+            AuthError::TextureRejected {
+                status,
+                error,
+                message,
+            } => {
+                assert_eq!(*status, 400);
+                assert_eq!(error.as_deref(), Some("IllegalArgumentException"));
+                assert_eq!(message, "profile does not own cape");
+            }
+            other => panic!("期望 TextureRejected，得到 {other:?}"),
+        }
+        assert!(
+            err.to_string().contains("profile does not own cape"),
+            "{err}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cape_writes_report_rate_limits_once_under_their_own_step() {
+        for (cape_id, expected_step) in [(Some(CAPE_ID), "更换披风"), (None, "隐藏披风")] {
+            let err = cape_write_once(
+                cape_id,
+                ResponseTemplate::new(429).insert_header("Retry-After", "120"),
+            )
+            .await
+            .unwrap_err();
+            match err {
+                AuthError::RateLimited { step, retry_after } => {
+                    assert_eq!(step, expected_step);
+                    assert_eq!(retry_after, Some(120));
+                }
+                other => panic!("期望 RateLimited，得到 {other:?}"),
+            }
+        }
+    }
+
+    /// 超时之后服务器换没换不得而知：认证层只报超时、不重发，读回档案判断生没生效由调用方做。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn show_cape_timeout_is_unconfirmed_and_not_retried() {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path("/minecraft/profile/capes/active"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(profile_json(json!([])))
+                    .set_delay(Duration::from_secs(5)),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let started = Instant::now();
+        let err = auth_for(&server)
+            .with_retry(three_attempts())
+            .show_cape("MC-TOKEN", CAPE_ID, Duration::from_millis(300))
+            .await
+            .unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(3), "时限没有生效");
+        match err {
+            AuthError::Http { context, source } => {
+                assert_eq!(context, "更换披风");
+                assert!(source.is_timeout(), "{source:?}");
+            }
+            other => panic!("期望 Http 超时，得到 {other:?}"),
+        }
+        assert_eq!(
+            hits(&server, "/minecraft/profile").await,
+            0,
+            "认证层不自行读回"
+        );
     }
 }

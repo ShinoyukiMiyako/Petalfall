@@ -1188,6 +1188,46 @@ mod tests {
     }
 
     #[test]
+    fn textures_property_reads_the_cape_with_or_without_a_skin() {
+        let skin = json!({ "url": "https://skins.example/hero.png" });
+        let cape = json!({ "url": "https://skins.example/hero-cape.png" });
+        let hero_skin = SkinRef {
+            url: "https://skins.example/hero.png".into(),
+            model: SkinModel::Wide,
+        };
+        let hero_cape = CapeRef {
+            url: "https://skins.example/hero-cape.png".into(),
+        };
+        let parse = |textures: serde_json::Value| {
+            parse_textures_property(&encode_textures(json!({ "textures": textures }))).unwrap()
+        };
+
+        assert_eq!(
+            parse(json!({ "SKIN": skin, "CAPE": cape })),
+            ProfileTextures {
+                skin: Some(hero_skin.clone()),
+                cape: Some(hero_cape.clone()),
+            }
+        );
+        assert_eq!(
+            parse(json!({ "SKIN": skin })),
+            ProfileTextures {
+                skin: Some(hero_skin),
+                cape: None,
+            },
+            "没有 CAPE：没有披风"
+        );
+        assert_eq!(
+            parse(json!({ "CAPE": cape })),
+            ProfileTextures {
+                skin: None,
+                cape: Some(hero_cape),
+            },
+            "只有披风的角色：皮肤为空，披风照取"
+        );
+    }
+
+    #[test]
     fn malformed_textures_property_is_an_error() {
         assert!(matches!(
             parse_textures_property("这不是 base64"),
@@ -1200,13 +1240,16 @@ mod tests {
         ));
     }
 
-    /// 档案查询给出角色名、皮肤与能传的材质；没有 textures 属性时皮肤为空，没写名字时名字为空，
+    /// 档案查询给出角色名、皮肤、披风与能传的材质；没有 textures 属性时皮肤与披风为空，没写名字时名字为空，
     /// 没有 uploadableTextures 时什么都不能传，角色不存在（204）为 None。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn session_profile_reads_name_and_skin() {
+    async fn session_profile_reads_name_skin_and_cape() {
         let server = MockServer::start().await;
         let textures = encode_textures(json!({
-            "textures": { "SKIN": { "url": "https://skins.example/hero.png", "metadata": { "model": "slim" } } }
+            "textures": {
+                "SKIN": { "url": "https://skins.example/hero.png", "metadata": { "model": "slim" } },
+                "CAPE": { "url": "https://skins.example/hero-cape.png" }
+            }
         }));
         let profile_path = |id: &str| format!("/sessionserver/session/minecraft/profile/{id}");
         Mock::given(method("GET"))
@@ -1263,7 +1306,9 @@ mod tests {
                     url: "https://skins.example/hero.png".into(),
                     model: SkinModel::Slim,
                 }),
-                cape: None,
+                cape: Some(CapeRef {
+                    url: "https://skins.example/hero-cape.png".into()
+                }),
                 uploadable: UploadableTextures {
                     skin: true,
                     cape: true
@@ -1602,6 +1647,99 @@ mod tests {
                 assert!(source.is_timeout(), "{source:?}");
             }
             other => panic!("期望 Http 超时，得到 {other:?}"),
+        }
+    }
+
+    // --- 披风的写接口 ---
+
+    const CAPE_PATH: &str = "/api/user/profile/1111111111111111aaaaaaaaaaaaaaaa/cape";
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn upload_cape_puts_a_single_png_file_part_with_bearer() {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path(CAPE_PATH))
+            .and(bearer_token("acc-tok"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        // 带 \r\n-- 与非 UTF-8 字节，确认文件段按原样字节发出。
+        let png = b"\x89PNG\r\n\x1a\n\r\n--\x00\xff\xfecape".to_vec();
+
+        let reply = retrying_client_for(&server)
+            .upload_cape("acc-tok", PROFILE_ID, png.clone(), WRITE_TIMEOUT)
+            .await
+            .unwrap();
+        assert_eq!(reply, WriteReply::Accepted);
+
+        let requests = server.received_requests().await.unwrap();
+        let parts = multipart_parts(&requests[0]);
+        assert_eq!(parts.len(), 1, "披风只有 file 一段，没有 model");
+        let (file_head, file_body) = &parts[0];
+        assert_eq!(
+            file_head,
+            "Content-Disposition: form-data; name=\"file\"; filename=\"cape.png\"\r\n\
+             Content-Type: image/png"
+        );
+        assert_eq!(file_body, &png);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn clear_cape_deletes_the_cape_path_once_with_bearer() {
+        let server = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .and(path(CAPE_PATH))
+            .and(bearer_token("acc-tok"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let reply = retrying_client_for(&server)
+            .clear_cape("acc-tok", PROFILE_ID, WRITE_TIMEOUT)
+            .await
+            .unwrap();
+        assert_eq!(reply, WriteReply::Accepted);
+        let requests = server.received_requests().await.unwrap();
+        assert!(requests[0].body.is_empty(), "清除披风不带请求体");
+    }
+
+    /// 皮肤站不许传或清披风时回的 403 是服务器原话（积分不够、没开放披风），原样报出，不当作令牌失效。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cape_writes_forbidden_by_the_server_keep_its_words() {
+        for clear in [false, true] {
+            let server = MockServer::start().await;
+            Mock::given(method(if clear { "DELETE" } else { "PUT" }))
+                .and(path(CAPE_PATH))
+                .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+                    "error": FORBIDDEN_OPERATION,
+                    "errorMessage": "本站不允许上传披风"
+                })))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let client = retrying_client_for(&server);
+            let outcome = if clear {
+                client
+                    .clear_cape("acc-tok", PROFILE_ID, WRITE_TIMEOUT)
+                    .await
+            } else {
+                client
+                    .upload_cape("acc-tok", PROFILE_ID, b"png".to_vec(), WRITE_TIMEOUT)
+                    .await
+            };
+            server.verify().await;
+            match outcome {
+                Err(AuthError::Yggdrasil {
+                    error,
+                    error_message,
+                }) => {
+                    assert_eq!(error, FORBIDDEN_OPERATION);
+                    assert_eq!(error_message, "本站不允许上传披风");
+                }
+                other => panic!("期望 Yggdrasil，得到 {other:?}"),
+            }
         }
     }
 }
