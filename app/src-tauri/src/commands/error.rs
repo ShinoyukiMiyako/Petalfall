@@ -236,8 +236,6 @@ pub mod code {
     /// 游戏目录所在磁盘放不下排查副本。detail：`{ path, needed, available }`，单位字节。
     pub const BISECT_NO_SPACE: &str = "bisect_no_space";
     /// 已有一次崩溃排查在进行，同一时间只进行一次。detail：`{ task_id, version_id }`。
-    // 排查命令接上之前没有使用方。
-    #[allow(dead_code)]
     pub const BISECT_BUSY: &str = "bisect_busy";
 }
 

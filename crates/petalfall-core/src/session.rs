@@ -420,13 +420,10 @@ async fn diagnose_crash(
 }
 
 /// 崩溃排查的一轮试跑：与 [`GameRun`] 同一套进程与会话日志，收尾不记游玩时长、不存崩溃报告。
-// 排查的编排接上之前没有调用方。
-#[allow(dead_code)]
 pub(crate) struct TrialRun {
     run: GameRun,
 }
 
-#[allow(dead_code)]
 impl TrialRun {
     pub(crate) fn new(run: GameRun) -> Self {
         Self { run }
@@ -454,7 +451,6 @@ impl TrialRun {
 }
 
 /// 试跑的收尾产物。
-#[allow(dead_code)]
 pub(crate) struct TrialFinished {
     pub exit: GameExit,
     /// `exit.crashed` 时的诊断；没崩为 `None`。

@@ -23,8 +23,9 @@ petalfall-setup-payload = { path = "../petalfall-setup-payload" }
 # 不开 json 特性，自己走 serde_json）。TLS 等特性由 petalfall-base 统一开启（default-features=false 规避 native-tls）。
 reqwest = { version = "0.13", default-features = false }
 # 门面里跑批量下载/安装(rt)、事件与日志 channel(sync)、Java 探测走 spawn_blocking(rt)、
-# 实例/历史/整合包落盘(fs、io-util)、进度事件节流与各类限时(time)、服务器状态查询的 TCP 连接(net)。
-tokio = { version = "1", default-features = false, features = ["rt", "sync", "fs", "io-util", "time", "net"] }
+# 实例/历史/整合包落盘(fs、io-util)、进度事件节流与各类限时(time)、服务器状态查询的 TCP 连接(net)、
+# 崩溃排查里同时等试跑进程、取消与事件的 select!(macros)。
+tokio = { version = "1", default-features = false, features = ["rt", "sync", "fs", "io-util", "time", "net", "macros"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

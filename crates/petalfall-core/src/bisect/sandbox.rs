@@ -63,7 +63,8 @@ impl Sandbox {
     }
 
     /// 删掉上一次留下的整个排查目录，把实例工作目录复制成 `work/`。复制前查剩余空间，不够报
-    /// `CoreError::BisectNoSpace`；取消时报取消，半成品留给调用方 `discard_work`。
+    /// `CoreError::BisectNoSpace`；取消时报取消。失败或取消时拿不到 `Sandbox`，半成品由调用方经
+    /// [`Sandbox::remove_all`] 清掉。
     pub(crate) async fn create(
         game_dir: &Path,
         version_id: &str,

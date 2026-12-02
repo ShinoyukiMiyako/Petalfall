@@ -4,10 +4,6 @@
 //! 会话日志写在 `.petalfall/bisect/trials/<轮次>/`，不进原实例的日志轮换，不记游玩时长，不覆盖原实例的崩溃报告。
 //! 结论交给调用方，玩家确认后才经 `set_mods_enabled` 停用原实例里的文件。占用槽与实例锁由调用方负责。
 
-// 副本、判定、计划与试跑这几块 crate 内接口只由 `Petalfall::crash_bisect` 的编排调用；编排接上之前它们没有
-// 调用方，未使用告警会挡住编译。编排接上后删掉这一行。
-#![allow(dead_code)]
-
 use std::time::Duration;
 
 use petalfall_launch::CrashCategory;

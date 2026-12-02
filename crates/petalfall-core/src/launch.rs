@@ -306,8 +306,6 @@ pub struct LaunchRequest {
 
 /// 崩溃排查一轮试跑的输入。版本链、实例设置与 Java 取原实例的，工作目录与会话日志目录换成副本里的；身份固定为
 /// 离线角色 [`crate::bisect::TRIAL_PLAYER_NAME`]，调用方给不了账户；没有直达存档或服务器。
-// 排查的编排接上之前没有调用方。
-#[allow(dead_code)]
 pub(crate) struct TrialLaunch<'a> {
     pub version_id: &'a str,
     pub working_dir: &'a Path,
@@ -832,8 +830,6 @@ impl Petalfall {
     }
 
     /// 拉起一轮试跑。阶段与失败的语义同 [`Petalfall::launch`]。
-    // 排查的编排接上之前没有调用方。
-    #[allow(dead_code)]
     pub(crate) async fn launch_trial(
         &self,
         trial: TrialLaunch<'_>,
