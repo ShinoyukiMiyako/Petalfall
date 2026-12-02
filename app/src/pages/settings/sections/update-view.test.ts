@@ -1,7 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { mulberry32 } from "../../../art/illustrations/seed";
-import { INITIAL_UPDATER_STATE, type UpdateInfo, type UpdaterChannels, type UpdaterPhase, type UpdaterState } from "../../../state/updater/machine";
-import { aroundPercent, channelChangeCost, channelChoice, downloadSub, PERCENT_SLOT, updateCardView, versionCore, type CardContext, type CardView } from "./update-view";
+import type { SwitchJudgmentDto, SwitchState } from "../../../ipc/system";
+import { APP_NAME } from "../../../lib/app-info";
+import { INITIAL_UPDATER_STATE, type DownloadRefusal, type UpdateInfo, type UpdaterChannels, type UpdaterPhase, type UpdaterState } from "../../../state/updater/machine";
+import {
+  aroundPercent,
+  channelChangeCost,
+  channelChoice,
+  downloadSub,
+  PERCENT_SLOT,
+  switchRowView,
+  updateCardView,
+  versionCore,
+  type CardContext,
+  type CardView,
+  type SwitchRowContext,
+  type SwitchRowView,
+} from "./update-view";
 
 const UPDATE: UpdateInfo = { version: "0.3.0", current_version: "0.2.0", notes: null, date: new Date(2026, 9, 28, 12).getTime(), channel: "stable", switch: false };
 const NOW = new Date(2026, 9, 31, 12).getTime();
@@ -416,5 +431,239 @@ describe("更新通道选项块的取值", () => {
     ] satisfies UpdaterPhase[]) {
       expect(channelChangeCost(phase)).toBeNull();
     }
+  });
+
+  it("下载中或已下好的是切换包：确认框里的版本带上它所属的通道，普通更新照旧只写版本", () => {
+    expect(channelChangeCost({ kind: "downloading", update: BETA5, taskId: "s", bytes: 0, totalBytes: null, source: null })).toEqual({ version: "测试版 1.0.0-beta.5", downloading: true });
+    expect(channelChangeCost({ kind: "ready", update: BETA5 })).toEqual({ version: "测试版 1.0.0-beta.5", downloading: false });
+    expect(channelChangeCost({ kind: "ready", update: { ...BETA5, switch: false } })).toEqual({ version: "1.0.0-beta.5", downloading: false });
+    // 还没下的切换目标与普通更新一样直接写
+    expect(channelChangeCost({ kind: "available", update: BETA5 })).toBeNull();
+    expect(channelChangeCost({ kind: "download_failed", update: BETA5, reason: "x", signature: false, network: null, sourcesTried: 1, refusal: null })).toBeNull();
+  });
+});
+
+/** 预览版 1.0.0-dev.60 的包在等测试版；测试版此刻的版本 1.0.0-beta.5 是切换目标。 */
+const DEV60 = "1.0.0-dev.60";
+const BETA5: UpdateInfo = { version: "1.0.0-beta.5", current_version: DEV60, notes: "测试版的说明", date: new Date(2026, 10, 20, 12).getTime(), channel: "beta", switch: true };
+
+function judged(stateOf: SwitchState, version: string | null = "1.0.0-beta.5", target: SwitchJudgmentDto["target_channel"] = "beta"): SwitchJudgmentDto {
+  return { target_channel: target, state: stateOf, version, date: null };
+}
+
+const waitingFor = (judgment: SwitchJudgmentDto | null): UpdaterChannels => ({ ...DEV_WAITS_BETA, switch: judgment });
+
+describe("状态行：立即切换的各阶段", () => {
+  const MB = 1024 * 1024;
+  const withSwitch = (phase: UpdaterPhase) => state(phase, waitingFor(judged("ready")), DEV60);
+
+  it("可以切换：强调色主句写切换到哪条线的哪一版，次句说它比当前旧，不写日期与跳过；按钮「查看」打开面板", () => {
+    const view = updateCardView(withSwitch({ kind: "available", update: BETA5 }), CTX);
+    expect([...line(view), view.accent, view.button.variant]).toEqual(["可切换到测试版 1.0.0-beta.5", "此版本比当前安装的版本旧", "查看", "open_panel", true, "primary"]);
+    expect(updateCardView(withSwitch({ kind: "available", update: BETA5 }), { ...CTX, skippedVersion: "1.0.0-beta.5" }).sub).toBe("此版本比当前安装的版本旧");
+  });
+
+  it("下载中：主句与平滑百分数的前后两段都带通道名；总量未知只写版本，换源说明照常；按钮「查看进度」", () => {
+    const known = updateCardView(withSwitch({ kind: "downloading", update: BETA5, taskId: "s", bytes: 4 * MB, totalBytes: 16 * MB, source: null }), CTX);
+    expect([known.title, progressSub(known), known.button.label, known.button.action]).toEqual(["正在下载测试版 1.0.0-beta.5 · 25%", "4.0 MB / 16.0 MB", "查看进度", "open_panel"]);
+    expect(known.progress?.percent).toEqual({ value: 0.25, track: "s:0", before: "正在下载测试版 1.0.0-beta.5 · ", after: "" });
+    const unknown = updateCardView(withSwitch({ kind: "downloading", update: BETA5, taskId: "s", bytes: 2048, totalBytes: null, source: { index: 1, count: 4, name: "hk" } }), CTX);
+    expect([unknown.title, progressSub(unknown), unknown.progress?.percent]).toEqual(["正在下载测试版 1.0.0-beta.5", "2.0 KB · 已切换到备用下载源（2/4）", null]);
+  });
+
+  it("下载失败、能重试：主句说未能切换，次句是失败摘要、原文另放，不用强调色；按钮「查看」打开面板", () => {
+    const raw = "error sending request for url (https://petalfall.org/updates/setup-1.0.0-beta.5.exe)";
+    const view = updateCardView(withSwitch({ kind: "download_failed", update: BETA5, reason: raw, signature: false, network: "connect", sourcesTried: 1, refusal: null }), CTX);
+    expect([...line(view), view.raw, view.accent, view.subIsError]).toEqual(["未能切换到测试版 1.0.0-beta.5", "下载失败：无法连接更新服务器", "查看", "open_panel", raw, false, false]);
+    const signature = updateCardView(withSwitch({ kind: "download_failed", update: BETA5, reason: raw, signature: true, network: null, sourcesTried: 1, refusal: null }), CTX);
+    expect([signature.sub, signature.raw]).toEqual(["下载失败：更新包签名校验未通过，已丢弃，不会安装", null]);
+  });
+
+  it.each([
+    ["data_too_new", "此版本无法读取本机数据，已丢弃，不会安装。"],
+    ["target_unsupported", "此版本不支持直接切换，已丢弃，不会安装。需要等待测试版发布下一个版本。"],
+    ["below_floor", "测试版的更新源尚未同步，未下载。请稍后重试。"],
+    ["target_changed", "测试版的版本已变化，未下载。请关闭此面板，重新查看可切换的版本。"],
+  ] satisfies [DownloadRefusal, string][])("切换被拒（%s）：次句是与面板同一句的原因，没有另放的原文，按钮仍打开面板", (refusal, sub) => {
+    const view = updateCardView(withSwitch({ kind: "download_failed", update: BETA5, reason: "x", signature: false, network: null, sourcesTried: 1, refusal }), CTX);
+    expect([...line(view), view.raw]).toEqual(["未能切换到测试版 1.0.0-beta.5", sub, "查看", "open_panel", null]);
+  });
+
+  it("已下好：主句说等待切换，次句说切换时启动器将短暂关闭；按钮「重启并切换」，游戏运行中带原因禁用", () => {
+    const ready = updateCardView(withSwitch({ kind: "ready", update: BETA5 }), CTX);
+    expect([...line(ready), ready.button.variant, ready.button.disabledReason]).toEqual(["测试版 1.0.0-beta.5 已下载，等待切换", `切换时${APP_NAME}将短暂关闭`, "重启并切换", "install", "primary", undefined]);
+    expect(updateCardView(withSwitch({ kind: "ready", update: BETA5 }), { ...CTX, gameRunning: true }).button.disabledReason).toBe("游戏正在运行，请结束游戏后再安装");
+  });
+
+  it("安装中：正在启动安装程序，按钮「重启并切换」转圈", () => {
+    const view = updateCardView(withSwitch({ kind: "installing", update: BETA5 }), CTX);
+    expect([...line(view), view.button.loading]).toEqual(["正在启动安装程序…", null, "重启并切换", "install", true]);
+  });
+
+  it("切换包没有退出时安装：状态机给出这一格是违约，报错", () => {
+    expect(() => updateCardView(withSwitch({ kind: "install_on_exit", update: BETA5 }), CTX)).toThrow("切换包只能立即安装");
+  });
+
+  it("同一个版本不是切换目标时照普通更新写：区分只看 update.switch", () => {
+    const plain = { ...BETA5, switch: false };
+    expect(updateCardView(withSwitch({ kind: "available", update: plain }), CTX).title).toBe("有新版本 1.0.0-beta.5");
+    expect(updateCardView(withSwitch({ kind: "ready", update: plain }), CTX).title).toBe("1.0.0-beta.5 已下载，等待安装");
+  });
+});
+
+describe("「立即切换到…」那一行", () => {
+  const ROW: SwitchRowContext = { online: true, judging: false };
+  const rowOf = (phase: UpdaterPhase, judgment: SwitchJudgmentDto | null, ctx: SwitchRowContext = ROW) => switchRowView(state(phase, waitingFor(judgment), DEV60), ctx);
+  /** 标题、说明、按钮文字、动作与不可用的原因。 */
+  const brief = (view: SwitchRowView | null) => {
+    if (view === null) throw new Error("这一行应当出现");
+    return [view.title, view.description, view.button.label, view.button.action, view.button.disabledReason];
+  };
+  const IDLE: UpdaterPhase = { kind: "idle" };
+  const PLAIN: UpdateInfo = { ...BETA5, version: "1.0.0", channel: "stable", switch: false };
+
+  describe("何时出现", () => {
+    it("等待中、有判定且不是已追上：未检查、检查中、已是最新、检查失败与切换的各个阶段都出现", () => {
+      const phases: UpdaterPhase[] = [
+        IDLE,
+        { kind: "checking" },
+        { kind: "up_to_date", checkedAt: NOW },
+        { kind: "check_failed", message: "x", network: null, staleChannel: null },
+        { kind: "available", update: BETA5 },
+        { kind: "downloading", update: BETA5, taskId: "s", bytes: 0, totalBytes: null, source: null },
+        { kind: "download_failed", update: BETA5, reason: "x", signature: false, network: null, sourcesTried: 1, refusal: "below_floor" },
+        { kind: "ready", update: BETA5 },
+        { kind: "installing", update: BETA5 },
+      ];
+      for (const phase of phases) expect(rowOf(phase, judged("ready"))?.title).toBe("立即切换到测试版");
+    });
+
+    it("有普通更新时收起：直接更新就会换过去，两个入口不说两件事", () => {
+      const phases: UpdaterPhase[] = [
+        { kind: "available", update: PLAIN },
+        { kind: "downloading", update: PLAIN, taskId: "t", bytes: 0, totalBytes: null, source: null },
+        { kind: "download_failed", update: PLAIN, reason: "x", signature: false, network: null, sourcesTried: 1, refusal: null },
+        { kind: "download_failed", update: PLAIN, reason: "x", signature: false, network: null, sourcesTried: 1, refusal: "data_too_new" },
+        { kind: "ready", update: PLAIN },
+        { kind: "install_on_exit", update: PLAIN },
+        { kind: "installing", update: PLAIN },
+      ];
+      for (const phase of phases) expect(rowOf(phase, judged("ready"))).toBeNull();
+    });
+
+    it("目标通道已追上、后端没给判定、偏好不比包的通道慢、不支持自更新时都没有这一行", () => {
+      expect(rowOf(IDLE, judged("caught_up"))).toBeNull();
+      expect(rowOf(IDLE, null)).toBeNull();
+      for (const relation of ["same", "following"] as const) {
+        expect(switchRowView(state(IDLE, { ...DEV_WAITS_BETA, relation, switch: judged("ready") }, DEV60), ROW)).toBeNull();
+      }
+      expect(switchRowView(state({ kind: "unsupported", reason: "missing_pubkey" }, waitingFor(judged("ready")), DEV60), ROW)).toBeNull();
+    });
+  });
+
+  describe("各判定的说明与按钮（未检查时）", () => {
+    const SLOT = ["切换到测试版…", "更改为预览版"];
+
+    it("可以切换：说明写目标版本比当前安装的旧、账户与游戏文件保留；按钮去检查加判定", () => {
+      const view = rowOf(IDLE, judged("ready"));
+      expect(brief(view)).toEqual(["立即切换到测试版", "将安装测试版 1.0.0-beta.5，此版本比当前安装的 1.0.0-dev.60 旧。账户与游戏文件将保留。", "切换到测试版…", "prepare", undefined]);
+      expect([view?.button.slot, view?.button.loading, view?.packageChannel, view?.judgingNote]).toEqual([SLOT, false, "dev", "正在获取测试版的当前版本…"]);
+    });
+
+    it("本次会话还没取过清单：说最新版本比当前旧，按钮可点", () => {
+      expect(brief(rowOf(IDLE, judged("unknown", null)))).toEqual(["立即切换到测试版", "将安装测试版的最新版本，该版本比当前安装的版本旧。账户与游戏文件将保留。", "切换到测试版…", "prepare", undefined]);
+    });
+
+    it("上次取目标通道的清单失败：说没取到，按钮可点、点了再查一次", () => {
+      expect(brief(rowOf(IDLE, judged("check_failed", null)))).toEqual(["立即切换到测试版", "上次检查未能获取测试版的当前版本。", "切换到测试版…", "prepare", undefined]);
+    });
+
+    it("目标通道清单回 404：测试版说暂无可切换的版本，正式版说尚未发布；按钮带原因不可用", () => {
+      expect(brief(rowOf(IDLE, judged("not_published", null)))).toEqual(["立即切换到测试版", "测试版暂无可切换的版本。", "切换到测试版…", "prepare", "测试版暂无可切换的版本"]);
+      const betaWaitsStable: UpdaterChannels = { package_channel: "beta", preference: "stable", relation: "waiting", channel_heads: [], refused: [], switch: judged("not_published", null, "stable") };
+      const stable = switchRowView(state(IDLE, betaWaitsStable, "1.0.0-beta.3"), ROW);
+      expect(brief(stable)).toEqual(["立即切换到正式版", "正式版尚未发布，发布后才能切换。", "切换到正式版…", "prepare", "正式版尚未发布"]);
+      expect(stable?.button.slot).toEqual(["切换到正式版…", "更改为测试版"]);
+    });
+
+    it("低于出厂底线或见过的版本：中性地说更新源尚未同步，按钮带原因不可用", () => {
+      expect(brief(rowOf(IDLE, judged("below_floor", "1.0.0-beta.3")))).toEqual(["立即切换到测试版", "测试版的更新源尚未同步。请稍后重试。", "切换到测试版…", "prepare", "更新源尚未同步"]);
+    });
+
+    it("目标版本不支持直接切换：写出那一版，按钮带原因不可用", () => {
+      expect(brief(rowOf(IDLE, judged("target_unsupported", "1.0.0-beta.2")))).toEqual([
+        "立即切换到测试版",
+        "测试版当前的 1.0.0-beta.2 不支持直接切换，需要等待测试版发布下一个版本。",
+        "切换到测试版…",
+        "prepare",
+        "此版本不支持直接切换",
+      ]);
+    });
+
+    it("读不了本机数据：说明给出改回包的通道的出路，按钮换成「更改为预览版」、直接改回，没有原因", () => {
+      const view = rowOf(IDLE, judged("data_too_new"));
+      expect(brief(view)).toEqual([
+        "立即切换到测试版",
+        "测试版 1.0.0-beta.5 无法读取本机数据，当前无法切换。如需继续接收更新，可将更新通道更改为预览版。",
+        "更改为预览版",
+        "change_back",
+        undefined,
+      ]);
+      expect([view?.button.slot, view?.packageChannel]).toEqual([SLOT, "dev"]);
+    });
+
+    it("要写版本的判定却没给版本：后端违约，报错", () => {
+      for (const stateOf of ["ready", "target_unsupported", "data_too_new"] as const) {
+        expect(() => rowOf(IDLE, judged(stateOf, null))).toThrow("却没给出");
+      }
+    });
+  });
+
+  describe("只改按钮、不改说明的几种情形", () => {
+    it("断网：能去判定的几种不可用、原因是联网后才能使用；判定本身挡住的仍说自己的原因；改回包的通道不要联网，照常可点", () => {
+      const offline = { ...ROW, online: false };
+      for (const stateOf of ["ready", "unknown", "check_failed"] as const) {
+        const view = rowOf(IDLE, judged(stateOf));
+        const cut = rowOf(IDLE, judged(stateOf), offline);
+        expect([cut?.description, cut?.button.action, cut?.button.disabledReason]).toEqual([view?.description, "prepare", "联网后才能使用"]);
+      }
+      expect(rowOf(IDLE, judged("below_floor"), offline)?.button.disabledReason).toBe("更新源尚未同步");
+      expect(rowOf(IDLE, judged("not_published", null), offline)?.button.disabledReason).toBe("测试版暂无可切换的版本");
+      const back = rowOf(IDLE, judged("data_too_new"), offline);
+      expect([back?.button.action, back?.button.disabledReason]).toEqual(["change_back", undefined]);
+    });
+
+    it("别处发起的检查进行中：不可用，原因是检查完成后才能切换；断网同时成立时先说检查中", () => {
+      const checking: UpdaterPhase = { kind: "checking" };
+      expect(rowOf(checking, judged("ready"))?.button.disabledReason).toBe("正在检查更新，完成后才能切换");
+      expect(rowOf(checking, judged("unknown", null), { online: false, judging: false })?.button.disabledReason).toBe("正在检查更新，完成后才能切换");
+      expect(rowOf(checking, judged("below_floor"))?.button.disabledReason).toBe("更新源尚未同步");
+      expect(rowOf(checking, judged("data_too_new"))?.button.action).toBe("change_back");
+    });
+
+    it("这一行自己发起的判定进行中：按钮转圈、不带原因，说明不变", () => {
+      const view = rowOf({ kind: "checking" }, judged("unknown", null), { online: true, judging: true });
+      expect([view?.description, view?.button.label, view?.button.action, view?.button.loading, view?.button.disabledReason]).toEqual([
+        "将安装测试版的最新版本，该版本比当前安装的版本旧。账户与游戏文件将保留。",
+        "切换到测试版…",
+        "prepare",
+        true,
+        undefined,
+      ]);
+    });
+
+    it("切换的各个阶段里：按钮一律打开更新面板，断网、判定为读不了本机数据时也一样", () => {
+      for (const phase of [
+        { kind: "available", update: BETA5 },
+        { kind: "downloading", update: BETA5, taskId: "s", bytes: 0, totalBytes: null, source: null },
+        { kind: "download_failed", update: BETA5, reason: "x", signature: false, network: null, sourcesTried: 1, refusal: "data_too_new" },
+        { kind: "ready", update: BETA5 },
+      ] satisfies UpdaterPhase[]) {
+        for (const judgment of [judged("ready"), judged("data_too_new")]) {
+          const view = rowOf(phase, judgment, { online: false, judging: false });
+          expect([view?.button.label, view?.button.action, view?.button.loading, view?.button.disabledReason]).toEqual(["切换到测试版…", "open_panel", false, undefined]);
+        }
+      }
+    });
   });
 });

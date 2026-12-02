@@ -12,10 +12,12 @@ import { setMockGpuAdapters, setMockJavaInstallations } from "../../ipc/mock/han
 import {
   setMockUpdateDataTooNew,
   setMockUpdateManifest,
+  setMockUpdatePreference,
   setMockUpdaterUnsupported,
   setMockUpdaterVersion,
   setMockUpdateSourceFailures,
 } from "../../ipc/mock/handlers/system";
+import type { SwitchJudgmentDto, SwitchPreparationDto, UpdateChannel, UpdaterInfoDto } from "../../ipc/system";
 import { COMPLETION_HOLD_S } from "../../lib/progress-display";
 import { REFLOW_SKIP_ATTR } from "../../lib/reflow";
 import { NO_ART, setArtStatus } from "../../mc/art";
@@ -2548,6 +2550,143 @@ describe("设置页：关于与启动器更新", () => {
       expect(card().querySelector('[role="radiogroup"]')).toBeNull();
       const retry = [...card().querySelectorAll<HTMLButtonElement>('[data-tone="danger"] button')];
       expect(retry.map((b) => [b.textContent, b.dataset.variant, b.dataset.size])).toEqual([["重试", "ghost", "sm"]]);
+    });
+
+    describe("立即切换到更慢的通道", () => {
+      const CURRENT = "1.0.0-dev.60";
+      const BETA5_DATE = Date.UTC(2026, 10, 20, 8, 0, 0);
+      const READY: SwitchJudgmentDto = { target_channel: "beta", state: "ready", version: "1.0.0-beta.5", date: BETA5_DATE };
+
+      /** 后端此刻的判定与已下好的切换包：由用例设定，三条切换命令与更新信息都按它答。 */
+      let judgment: SwitchJudgmentDto | null;
+      let switchPackage: { version: string; channel: UpdateChannel } | null;
+
+      /** 在假后端给的更新信息上补上判定（只在等待时给）与已下好的切换包。 */
+      const withSwitch = (info: UpdaterInfoDto): UpdaterInfoDto => ({
+        ...info,
+        switch: info.relation === "waiting" ? judgment : null,
+        ...(switchPackage === null ? {} : { downloaded_version: switchPackage.version, downloaded_channel: switchPackage.channel, downloaded_intent: "switch" as const, install_on_exit: false }),
+      });
+
+      beforeEach(() => {
+        setMockUpdaterVersion(CURRENT);
+        judgment = { target_channel: "beta", state: "unknown", version: null, date: null };
+        switchPackage = null;
+        ipc.overrides.set("updater_info", async (args) => withSwitch(await mockInvoke<UpdaterInfoDto>("updater_info", args)));
+        // 改了偏好后端随之丢掉已下好的包
+        ipc.overrides.set("set_update_channel", async (args) => {
+          switchPackage = null;
+          return withSwitch(await mockInvoke<UpdaterInfoDto>("set_update_channel", args));
+        });
+      });
+
+      /** 后端判定之后答 prepare_channel_switch，并把判定记下，之后的更新信息同样报它。 */
+      function prepareAnswers(next: SwitchJudgmentDto, candidate: SwitchPreparationDto["candidate"] = null) {
+        ipc.overrides.set("prepare_channel_switch", () => {
+          judgment = next;
+          return { judgment: next, candidate };
+        });
+      }
+
+      const switchRows = () => live(`.${settingsStyles.switchRow}`).filter((row) => card().contains(row));
+      function switchRow(): HTMLElement {
+        const rows = switchRows();
+        if (rows.length !== 1) throw new Error(`更新卡里应当恰好一行「立即切换到…」，实为 ${rows.length} 行`);
+        return rows[0];
+      }
+      function switchButton(): HTMLButtonElement {
+        const found = switchRow().querySelector<HTMLButtonElement>("button");
+        if (found === null) throw new Error("「立即切换到…」一行里没有按钮");
+        return found;
+      }
+      const switchText = () => [switchRow().querySelector('[id$="-title"]')?.textContent, switchRow().querySelector('[id$="-desc"]')?.textContent, shownText(switchButton())];
+      const switchStatus = () => switchRow().querySelector('[role="status"]')?.textContent;
+
+      it("选更慢的线后在选项块下面出现那一行；点「切换到测试版…」先检查加判定，判定为可以切换时进入可切换并打开更新面板", async () => {
+        const prepared = deferred<SwitchPreparationDto>();
+        ipc.overrides.set("prepare_channel_switch", () => prepared.promise);
+        await mount("about");
+        expect(switchRows()).toEqual([]);
+
+        await click(radio("测试版"));
+        expect(switchText()).toEqual(["立即切换到测试版", "将安装测试版的最新版本，该版本比当前安装的版本旧。账户与游戏文件将保留。", "切换到测试版…"]);
+        // 排在选项块之后、「自动检查更新」之前
+        const group = card().querySelector('[role="radiogroup"]');
+        const toggle = card().querySelector('[role="switch"]');
+        if (group === null || toggle === null) throw new Error("更新卡里少了选项块或开关");
+        expect([group.compareDocumentPosition(switchRow()) & Node.DOCUMENT_POSITION_FOLLOWING, switchRow().compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING]).toEqual([
+          Node.DOCUMENT_POSITION_FOLLOWING,
+          Node.DOCUMENT_POSITION_FOLLOWING,
+        ]);
+        expect(switchStatus()).toBe("");
+
+        await click(switchButton());
+        expect(callsOf(ipc, "prepare_channel_switch")).toHaveLength(1);
+        expect(status()[0]).toBe("正在检查…");
+        expect([switchButton().getAttribute("aria-busy"), switchStatus()]).toEqual(["true", "正在获取测试版的当前版本…"]);
+        expect(openDialogs()).toEqual([]);
+
+        judgment = READY;
+        await act(async () => {
+          prepared.resolve({ judgment: READY, candidate: { version: "1.0.0-beta.5", current_version: CURRENT, notes: "测试版的说明。", date: BETA5_DATE, channel: "beta", switch: true } });
+          await settle(20);
+        });
+        expect(status()).toEqual(["可切换到测试版 1.0.0-beta.5", "此版本比当前安装的版本旧"]);
+        expect(openDialogs()).toHaveLength(1);
+        expect([switchButton().getAttribute("aria-busy"), switchStatus()]).toEqual([null, "将安装测试版 1.0.0-beta.5，此版本比当前安装的 1.0.0-dev.60 旧。账户与游戏文件将保留。"]);
+        // 判定本身就是那一次检查，不另发普通检查
+        expect(callsOf(ipc, "check_update")).toEqual([]);
+      });
+
+      it("判定不是可以切换：回到点之前的阶段、不开面板，那一行换成判定的说明并念出来，按钮带原因不可用", async () => {
+        setMockUpdatePreference("beta");
+        prepareAnswers({ target_channel: "beta", state: "below_floor", version: "1.0.0-beta.3", date: null });
+        await mount("about");
+        await click(switchButton());
+        expect(callsOf(ipc, "prepare_channel_switch")).toHaveLength(1);
+        expect(status()).toEqual(["测试版暂无可升级版本", "需要等待正式版 1.0.0 发布，在此之前不会收到预览版的更新"]);
+        expect(openDialogs()).toEqual([]);
+        expect(switchText()).toEqual(["立即切换到测试版", "测试版的更新源尚未同步。请稍后重试。", "切换到测试版…"]);
+        expect([switchButton().getAttribute("aria-disabled"), switchStatus()]).toEqual(["true", "测试版的更新源尚未同步。请稍后重试。"]);
+        // 判定结果不是失败，不弹通知
+        expect(toasts()).toEqual([]);
+      });
+
+      it("读不了本机数据：按钮是「更改为预览版」，点了直接把偏好改回包的通道、不弹确认，那一行随之收起", async () => {
+        setMockUpdatePreference("beta");
+        judgment = { target_channel: "beta", state: "data_too_new", version: "1.0.0-beta.5", date: null };
+        await mount("about");
+        expect(switchText()).toEqual([
+          "立即切换到测试版",
+          "测试版 1.0.0-beta.5 无法读取本机数据，当前无法切换。如需继续接收更新，可将更新通道更改为预览版。",
+          "更改为预览版",
+        ]);
+        await click(switchButton());
+        expect(callsOf(ipc, "set_update_channel")).toEqual([{ channel: "dev" }]);
+        expect(callsOf(ipc, "prepare_channel_switch")).toEqual([]);
+        expect(openDialogs()).toEqual([]);
+        expect(checkedTiles()).toEqual(["预览版"]);
+        expect(switchRows()).toEqual([]);
+        expect(status()).toEqual(["当前版本 1.0.0-dev.60", "已开启启动时自动检查"]);
+      });
+
+      it("已下好的是切换包：状态行说等待切换、按钮「重启并切换」；改通道的确认框里版本带着通道，确认后丢掉、回到未检查", async () => {
+        setMockUpdatePreference("beta");
+        judgment = READY;
+        switchPackage = { version: "1.0.0-beta.5", channel: "beta" };
+        await mount("about");
+        expect(status()).toEqual(["测试版 1.0.0-beta.5 已下载，等待切换", `切换时${APP_NAME}将短暂关闭`]);
+        expect(shownText(statusLine().querySelector("button") as HTMLButtonElement)).toBe("重启并切换");
+        expect(shownText(switchButton())).toBe("切换到测试版…");
+
+        await click(radio("预览版"));
+        expect(openDialogs()[0]?.textContent).toContain("测试版 1.0.0-beta.5 将被丢弃。更改后按预览版检查更新。");
+        await click(dialogButton("更改为预览版"));
+        expect(callsOf(ipc, "set_update_channel")).toEqual([{ channel: "dev" }]);
+        expect(checkedTiles()).toEqual(["预览版"]);
+        expect(status()).toEqual(["当前版本 1.0.0-dev.60", "已开启启动时自动检查"]);
+        expect(switchRows()).toEqual([]);
+      });
     });
   });
 

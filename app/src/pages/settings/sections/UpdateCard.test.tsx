@@ -1,20 +1,23 @@
 // @vitest-environment jsdom
 // 更新卡的状态行：下载中的已下大小与更新面板按同一个节拍换字，主句里的百分数与进度条同一条平滑逐帧走。
 // 更新通道选项块：选了就写、连按方向键每次都写，下载中与已下好时先确认，写失败回到原值。
+// 「立即切换到…」一行：何时出现，各判定的说明与按钮，读不了本机数据时改回包的通道，读屏区先空着、点了才写。
 import { MotionConfig } from "framer-motion";
 import { act, useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { UPDATE_COPY } from "../../../copy/updater";
 import { percent } from "../../../domain/format";
+import type { SwitchJudgmentDto, SwitchState } from "../../../ipc/system";
 import { COMPLETION_HOLD_S, SPEED_REFRESH_MS } from "../../../lib/progress-display";
 import { OverlayProvider, OverlayRoot } from "../../../shell/overlay";
 import { INITIAL_UPDATER_STATE, type DownloadSource, type UpdateInfo, type UpdaterChannels, type UpdaterPhase } from "../../../state/updater/machine";
 import { useDownloadHold } from "../../../state/updater/useDownloadHold";
 import { deferred, type Deferred } from "../../../test/launcher";
 import { keydown, render, SETTLE_FRAMES, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered } from "../../../test/dom";
+import { Appear } from "../../../ui/Appear";
 import s from "../settings.module.css";
-import { ChannelPicker, StatusLine } from "./UpdateCard";
-import { updateCardView, type CardContext, type ChannelChangeCost, type ChannelId } from "./update-view";
+import { ChannelPicker, StatusLine, SwitchRow } from "./UpdateCard";
+import { switchRowView, updateCardView, type CardContext, type ChannelChangeCost, type ChannelId, type SwitchRowAction } from "./update-view";
 
 /** 外层统一错误处理换成只记下通知的版本：选项块不需要整个状态容器，只要看写失败时报了什么。 */
 const reported = vi.hoisted(() => ({ errors: [] as { title: string; body: string }[] }));
@@ -225,7 +228,7 @@ describe("状态行的按钮", () => {
     const slot = statusButton().querySelector("[data-align]");
     return slot === null ? null : [...slot.children].map((el) => el.textContent);
   };
-  const PANEL_GROUP = [UPDATE_COPY.view, UPDATE_COPY.viewProgress, UPDATE_COPY.restartInstall, UPDATE_COPY.installNow];
+  const PANEL_GROUP = ["查看更新", "查看进度", "重启并安装", "立即安装", "查看", "重启并切换"];
 
   it("有新版本、下载中、已下好、退出时安装、安装中之间换阶段：按钮里叠着同一组候选、按最宽的定宽，下载完成换成「重启并安装」时左缘不跳", () => {
     const steps: [UpdaterPhase, string][] = [
@@ -234,6 +237,25 @@ describe("状态行的按钮", () => {
       [{ kind: "ready", update: UPDATE }, UPDATE_COPY.restartInstall],
       [{ kind: "install_on_exit", update: UPDATE }, UPDATE_COPY.installNow],
       [{ kind: "installing", update: UPDATE }, UPDATE_COPY.restartInstall],
+    ];
+    view = render(statusOf(steps[0][0]));
+    const button = statusButton();
+    for (const [phase, label] of steps) {
+      view.rerender(statusOf(phase));
+      // 同一颗按钮原地换字，不重挂
+      expect([statusButton() === button, buttonLabel(), slotOptions()]).toEqual([true, label, PANEL_GROUP]);
+    }
+  });
+
+  it("切换目标的各阶段与普通更新同一组候选：可以切换、下载中、已下好、安装中，再让位给普通更新时，按钮都不换宽度", () => {
+    const target: UpdateInfo = { ...UPDATE, version: "0.1.5", channel: "beta", switch: true };
+    const steps: [UpdaterPhase, string][] = [
+      [{ kind: "available", update: target }, "查看"],
+      [{ kind: "downloading", update: target, taskId: "s", bytes: MB, totalBytes: TOTAL, source: null }, "查看进度"],
+      [{ kind: "download_failed", update: target, reason: "x", signature: false, network: null, sourcesTried: 1, refusal: null }, "查看"],
+      [{ kind: "ready", update: target }, "重启并切换"],
+      [{ kind: "installing", update: target }, "重启并切换"],
+      [{ kind: "available", update: UPDATE }, "查看更新"],
     ];
     view = render(statusOf(steps[0][0]));
     const button = statusButton();
@@ -420,5 +442,168 @@ describe("更新通道选项块", () => {
     await flushWrites();
     expect(reported.errors).toEqual([{ title: "无法保存「更新通道」", body: "写不进配置" }]);
     expect(tiles().map((t) => t.getAttribute("aria-checked"))).toEqual(["false", "false", "true"]);
+  });
+
+  it("已下好的是切换包：确认框正文里的版本带着它所属的通道", () => {
+    mountPicker({ preference: "beta", packageChannel: "dev", cost: { version: "测试版 1.0.0-beta.5", downloading: false } });
+    act(() => tile("预览版").click());
+    expect(openDialogs()[0]?.textContent).toContain("测试版 1.0.0-beta.5 将被丢弃。更改后按预览版检查更新。");
+    expect(written()).toEqual([]);
+  });
+});
+
+describe("「立即切换到…」一行", () => {
+  const CURRENT = "1.0.0-dev.60";
+  const DEV_WAITS_BETA: UpdaterChannels = { package_channel: "dev", preference: "beta", relation: "waiting", channel_heads: [], refused: [], switch: null };
+  const BETA5: UpdateInfo = { version: "1.0.0-beta.5", current_version: CURRENT, notes: null, date: null, channel: "beta", switch: true };
+  const judged = (stateOf: SwitchState, version: string | null = "1.0.0-beta.5"): SwitchJudgmentDto => ({ target_channel: "beta", state: stateOf, version, date: null });
+
+  interface RowSetup {
+    phase?: UpdaterPhase;
+    judgment: SwitchJudgmentDto | null;
+    online?: boolean;
+    judging?: boolean;
+  }
+
+  let actions: SwitchRowAction[];
+
+  /** 照卡片的接法：按状态求这一行，有就放进 Appear，没有就收起。 */
+  function RowHarness({ phase = { kind: "idle" }, judgment, online = true, judging = false }: RowSetup) {
+    const row = switchRowView({ ...INITIAL_UPDATER_STATE, currentVersion: CURRENT, channels: { ...DEV_WAITS_BETA, switch: judgment }, phase }, { online, judging });
+    return <Appear>{row !== null && <SwitchRow key="switch" view={row} onAction={(action) => actions.push(action)} />}</Appear>;
+  }
+
+  const rowOf = (setup: RowSetup): ReactNode => (
+    <OverlayProvider>
+      <RowHarness {...setup} />
+      <OverlayRoot />
+    </OverlayProvider>
+  );
+
+  function mountRow(setup: RowSetup) {
+    actions = [];
+    view = render(rowOf(setup));
+  }
+
+  /** 在场的那一行（退场中的带 inert，假时钟下退场播不完，节点会留着）。 */
+  const liveRows = () => [...document.querySelectorAll<HTMLElement>(`.${s.switchRow}`)].filter((row) => row.closest("[inert]") === null);
+  function row(): HTMLElement {
+    const rows = liveRows();
+    if (rows.length !== 1) throw new Error(`应当恰好一行「立即切换到…」，实为 ${rows.length} 行`);
+    return rows[0];
+  }
+  function rowButton(): HTMLButtonElement {
+    const found = row().querySelector<HTMLButtonElement>("button");
+    if (found === null) throw new Error("那一行里没有按钮");
+    return found;
+  }
+  const titleText = () => row().querySelector('[id$="-title"]')?.textContent;
+  const description = () => row().querySelector('[id$="-desc"]')?.textContent;
+  const label = () => rowButton().querySelector("[data-align] > [data-current]")?.textContent;
+  const slot = () => [...(rowButton().querySelector("[data-align]")?.children ?? [])].map((el) => el.textContent);
+  const status = () => row().querySelector('[role="status"]');
+
+  /** 指针移到按钮上，等提示气泡出来，交回气泡里的原因。 */
+  async function hoverReason(): Promise<string | null | undefined> {
+    const host = rowButton().closest("[data-tooltip-host]");
+    if (host === null) throw new Error("按钮外面没有提示宿主");
+    act(() => {
+      host.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    return document.querySelector('[role="tooltip"]')?.textContent;
+  }
+
+  it("等待中、有判定时出现；出现普通更新、目标通道追上来时收起，判定换回来又出现", () => {
+    mountRow({ judgment: judged("ready") });
+    expect([titleText(), label()]).toEqual(["立即切换到测试版", "切换到测试版…"]);
+    view?.rerender(rowOf({ phase: { kind: "available", update: { ...BETA5, version: "1.0.0", channel: "stable", switch: false } }, judgment: judged("ready") }));
+    expect(liveRows()).toEqual([]);
+    view?.rerender(rowOf({ judgment: judged("caught_up") }));
+    expect(liveRows()).toEqual([]);
+    view?.rerender(rowOf({ judgment: judged("unknown", null) }));
+    expect([titleText(), description()]).toEqual(["立即切换到测试版", "将安装测试版的最新版本，该版本比当前安装的版本旧。账户与游戏文件将保留。"]);
+  });
+
+  it.each([
+    { name: "ready", judgment: judged("ready"), desc: "将安装测试版 1.0.0-beta.5，此版本比当前安装的 1.0.0-dev.60 旧。账户与游戏文件将保留。", reason: null },
+    { name: "unknown", judgment: judged("unknown", null), desc: "将安装测试版的最新版本，该版本比当前安装的版本旧。账户与游戏文件将保留。", reason: null },
+    { name: "check_failed", judgment: judged("check_failed", null), desc: "上次检查未能获取测试版的当前版本。", reason: null },
+    { name: "not_published", judgment: judged("not_published", null), desc: "测试版暂无可切换的版本。", reason: "测试版暂无可切换的版本" },
+    { name: "below_floor", judgment: judged("below_floor", "1.0.0-beta.3"), desc: "测试版的更新源尚未同步。请稍后重试。", reason: "更新源尚未同步" },
+    { name: "target_unsupported", judgment: judged("target_unsupported", "1.0.0-beta.2"), desc: "测试版当前的 1.0.0-beta.2 不支持直接切换，需要等待测试版发布下一个版本。", reason: "此版本不支持直接切换" },
+  ])("判定 $name：说明照判定写，按钮「切换到测试版…」；挡住切换的判定带原因不可用，点了不发动作", async ({ judgment, desc, reason }) => {
+    mountRow({ judgment });
+    expect([description(), label(), slot()]).toEqual([desc, "切换到测试版…", ["切换到测试版…", "更改为预览版"]]);
+    // 按钮的描述指向这一句说明：聚焦按钮时读屏连同说明一起念
+    expect(rowButton().getAttribute("aria-describedby")?.split(" ")).toContain(row().querySelector('[id$="-desc"]')?.id);
+    act(() => rowButton().click());
+    if (reason === null) {
+      expect([rowButton().getAttribute("aria-disabled"), actions]).toEqual([null, ["prepare"]]);
+    } else {
+      expect([rowButton().getAttribute("aria-disabled"), actions]).toEqual(["true", []]);
+      expect(await hoverReason()).toBe(reason);
+    }
+  });
+
+  it("断网时能去判定的按钮不可用，原因是联网后才能使用；说明不变", async () => {
+    mountRow({ judgment: judged("ready"), online: false });
+    expect(description()).toBe("将安装测试版 1.0.0-beta.5，此版本比当前安装的 1.0.0-dev.60 旧。账户与游戏文件将保留。");
+    act(() => rowButton().click());
+    expect(actions).toEqual([]);
+    expect(await hoverReason()).toBe("联网后才能使用");
+  });
+
+  it("读不了本机数据：说明给出出路，按钮原地换成「更改为预览版」、宽度不变，断网也能点，点了是改回包的通道", () => {
+    mountRow({ judgment: judged("ready") });
+    const button = rowButton();
+    view?.rerender(rowOf({ judgment: judged("data_too_new"), online: false }));
+    expect(rowButton()).toBe(button);
+    expect([description(), label(), slot(), rowButton().getAttribute("aria-disabled")]).toEqual([
+      "测试版 1.0.0-beta.5 无法读取本机数据，当前无法切换。如需继续接收更新，可将更新通道更改为预览版。",
+      "更改为预览版",
+      ["切换到测试版…", "更改为预览版"],
+      null,
+    ]);
+    act(() => rowButton().click());
+    expect(actions).toEqual(["change_back"]);
+    // 改回去不是判定，读屏区不写
+    expect(status()?.textContent).toBe("");
+  });
+
+  it("读屏区先挂上、空着；点了「切换到…」转圈时念在查哪条线，判定到了改念新的说明，区域本身不重挂", () => {
+    mountRow({ judgment: judged("unknown", null) });
+    const region = status();
+    expect([region?.textContent, region?.classList.contains("sk-sr-only")]).toEqual(["", true]);
+    act(() => rowButton().click());
+    expect(actions).toEqual(["prepare"]);
+    view?.rerender(rowOf({ phase: { kind: "checking" }, judgment: judged("unknown", null), judging: true }));
+    expect([status(), status()?.textContent, rowButton().getAttribute("aria-busy")]).toEqual([region, "正在获取测试版的当前版本…", "true"]);
+    view?.rerender(rowOf({ judgment: judged("below_floor", "1.0.0-beta.3") }));
+    expect([status(), status()?.textContent, rowButton().getAttribute("aria-busy")]).toEqual([region, "测试版的更新源尚未同步。请稍后重试。", null]);
+  });
+
+  it("别处发起的检查进行中：按钮不可用，原因是检查完成后才能切换", async () => {
+    mountRow({ phase: { kind: "checking" }, judgment: judged("ready") });
+    act(() => rowButton().click());
+    expect(actions).toEqual([]);
+    expect(await hoverReason()).toBe("正在检查更新，完成后才能切换");
+  });
+
+  it("切换的各个阶段里：按钮打开更新面板，读不了本机数据的判定下也一样", () => {
+    for (const phase of [
+      { kind: "available", update: BETA5 },
+      { kind: "download_failed", update: BETA5, reason: "x", signature: false, network: null, sourcesTried: 1, refusal: "data_too_new" },
+      { kind: "ready", update: BETA5 },
+    ] satisfies UpdaterPhase[]) {
+      mountRow({ phase, judgment: judged("data_too_new") });
+      expect(label()).toBe("切换到测试版…");
+      act(() => rowButton().click());
+      expect(actions).toEqual(["open_panel"]);
+      view?.unmount();
+    }
+    view = undefined;
   });
 });
