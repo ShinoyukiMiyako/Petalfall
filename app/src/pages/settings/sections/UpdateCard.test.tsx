@@ -375,7 +375,7 @@ describe("更新通道选项块", () => {
   });
 
   it("正在下载时改通道：先确认，正文说取消正在下的那一版，取消键是「继续下载」；继续下载则不写、选项回到原值", async () => {
-    mountPicker({ preference: "stable", packageChannel: "stable", cost: { version: "0.3.0", downloading: true } });
+    mountPicker({ preference: "stable", packageChannel: "stable", cost: { version: "0.3.0", switchChannel: null, downloading: true } });
     const target = tile("测试版");
     act(() => target.focus());
     act(() => target.click());
@@ -395,7 +395,7 @@ describe("更新通道选项块", () => {
   });
 
   it("正在下载时确认改通道：这时才写，写完换成新值", async () => {
-    mountPicker({ preference: "stable", packageChannel: "stable", cost: { version: "0.3.0", downloading: true } });
+    mountPicker({ preference: "stable", packageChannel: "stable", cost: { version: "0.3.0", switchChannel: null, downloading: true } });
     act(() => tile("预览版").click());
     act(() => dialogButton("更改为预览版").click());
     expect(written()).toEqual(["dev"]);
@@ -407,7 +407,7 @@ describe("更新通道选项块", () => {
   });
 
   it("已下好时改通道：正文说丢掉下好的那一版，取消键是「取消」，取消则选项回到原值", async () => {
-    mountPicker({ preference: "beta", packageChannel: "beta", cost: { version: "1.0.0-beta.4", downloading: false } });
+    mountPicker({ preference: "beta", packageChannel: "beta", cost: { version: "1.0.0-beta.4", switchChannel: null, downloading: false } });
     act(() => tile("正式版").click());
     const [dialog] = openDialogs();
     expect(dialog.querySelector("h2")?.textContent).toBe("将更新通道更改为正式版？");
@@ -419,7 +419,7 @@ describe("更新通道选项块", () => {
   });
 
   it("确认过、还在取消下载的写入期间再改：不再问一遍，照写", async () => {
-    mountPicker({ preference: "stable", packageChannel: "stable", cost: { version: "0.3.0", downloading: true } });
+    mountPicker({ preference: "stable", packageChannel: "stable", cost: { version: "0.3.0", switchChannel: null, downloading: true } });
     act(() => tile("测试版").click());
     act(() => dialogButton("更改为测试版").click());
     await flushWrites();
@@ -445,9 +445,9 @@ describe("更新通道选项块", () => {
   });
 
   it("已下好的是切换包：确认框正文里的版本带着它所属的通道", () => {
-    mountPicker({ preference: "beta", packageChannel: "dev", cost: { version: "测试版 1.0.0-beta.5", downloading: false } });
+    mountPicker({ preference: "beta", packageChannel: "dev", cost: { version: "1.0.0-beta.5", switchChannel: "beta", downloading: false } });
     act(() => tile("预览版").click());
-    expect(openDialogs()[0]?.textContent).toContain("测试版 1.0.0-beta.5 将被丢弃。更改后按预览版检查更新。");
+    expect(openDialogs()[0]?.textContent).toContain("已下载的测试版 1.0.0-beta.5 将被丢弃。更改后按预览版检查更新。");
     expect(written()).toEqual([]);
   });
 });

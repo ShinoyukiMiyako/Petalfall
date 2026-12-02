@@ -10,7 +10,7 @@
 import { motion, useComposedRefs } from "framer-motion";
 import { isValidElement, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PetalMark } from "../art/PetalMark";
-import { downloadFailureCopy, sourceSwitchedCopy, UPDATE_COPY, updateChannelNote } from "../copy/updater";
+import { downloadFailureCopy, downloadRefusalCopy, sourceSwitchedCopy, UPDATE_COPY, updateChannelNote } from "../copy/updater";
 import { formatBytes, formatDate } from "../domain/format";
 import { groupSwapOut, insertItem } from "../lib/motion";
 import { useDisplayCount } from "../lib/progress-display";
@@ -25,7 +25,6 @@ import {
   hasPanel,
   phaseUpdate,
   supportedChannels,
-  type DownloadRefusal,
   type SupportedChannels,
   type UpdateInfo,
   type UpdaterChannels,
@@ -176,23 +175,6 @@ function FooterRow({ start, end }: { start: ReactNode; end: ReactNode[] }) {
 }
 
 /**
- * 下好、验过签却不能装，或切换目标被拒时的说明块。下载本身是成功的，或者根本没开始下，都不沿用「下载失败：……」的说法。
- * 后三种只随切换，通道取切换目标所属的那条线。
- */
-function refusalNote(refusal: DownloadRefusal, update: UpdateInfo): string {
-  switch (refusal) {
-    case "data_too_new":
-      return UPDATE_COPY.dataTooNew;
-    case "target_unsupported":
-      return UPDATE_COPY.switchRefusal.target_unsupported(update.channel);
-    case "below_floor":
-      return UPDATE_COPY.switchRefusal.below_floor(update.channel);
-    case "target_changed":
-      return UPDATE_COPY.switchRefusal.target_changed(update.channel);
-  }
-}
-
-/**
  * 弹窗形变的依赖（Modal 的 layoutKey）：只放会改变弹窗高度的东西。下载进度约每 100 ms 回调一次、整个面板跟着重渲染，
  * 不传的话每次回调都要量一遍面板与头部、主体、底栏；已下大小在定宽的槽里，进度条长度固定，都不改高度。
  * 阶段决定状态块与底栏；已就绪时游戏在不在跑换两种说明；下载失败时有后端原文就多一段，被拒装时只有一句说明、底栏只剩关闭；
@@ -295,7 +277,7 @@ export function UpdatePanel({ open, onClose }: UpdatePanelProps) {
         // 再下必然同样被拒：不给重试，也没有可以「稍后」再做的事，底栏只留关闭
         status = (
           <Callout tone="danger" announce>
-            {refusalNote(phase.refusal, phase.update)}
+            {downloadRefusalCopy(phase.refusal, phase.update.channel)}
           </Callout>
         );
         footer = [

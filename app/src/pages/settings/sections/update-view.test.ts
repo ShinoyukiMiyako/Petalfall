@@ -418,9 +418,9 @@ describe("更新通道选项块的取值", () => {
   });
 
   it("改通道前要确认的只有正在下载与已下好（含退出时安装）：带上会丢掉的那一版", () => {
-    expect(channelChangeCost({ kind: "downloading", update: UPDATE, taskId: "t", bytes: 0, totalBytes: null, source: null })).toEqual({ version: "0.3.0", downloading: true });
-    expect(channelChangeCost({ kind: "ready", update: UPDATE })).toEqual({ version: "0.3.0", downloading: false });
-    expect(channelChangeCost({ kind: "install_on_exit", update: UPDATE })).toEqual({ version: "0.3.0", downloading: false });
+    expect(channelChangeCost({ kind: "downloading", update: UPDATE, taskId: "t", bytes: 0, totalBytes: null, source: null })).toEqual({ version: "0.3.0", switchChannel: null, downloading: true });
+    expect(channelChangeCost({ kind: "ready", update: UPDATE })).toEqual({ version: "0.3.0", switchChannel: null, downloading: false });
+    expect(channelChangeCost({ kind: "install_on_exit", update: UPDATE })).toEqual({ version: "0.3.0", switchChannel: null, downloading: false });
     for (const phase of [
       { kind: "idle" },
       { kind: "checking" },
@@ -433,10 +433,10 @@ describe("更新通道选项块的取值", () => {
     }
   });
 
-  it("下载中或已下好的是切换包：确认框里的版本带上它所属的通道，普通更新照旧只写版本", () => {
-    expect(channelChangeCost({ kind: "downloading", update: BETA5, taskId: "s", bytes: 0, totalBytes: null, source: null })).toEqual({ version: "测试版 1.0.0-beta.5", downloading: true });
-    expect(channelChangeCost({ kind: "ready", update: BETA5 })).toEqual({ version: "测试版 1.0.0-beta.5", downloading: false });
-    expect(channelChangeCost({ kind: "ready", update: { ...BETA5, switch: false } })).toEqual({ version: "1.0.0-beta.5", downloading: false });
+  it("下载中或已下好的是切换包：带上它所属的通道，确认框据此写通道名；普通更新的通道为空，只写版本", () => {
+    expect(channelChangeCost({ kind: "downloading", update: BETA5, taskId: "s", bytes: 0, totalBytes: null, source: null })).toEqual({ version: "1.0.0-beta.5", switchChannel: "beta", downloading: true });
+    expect(channelChangeCost({ kind: "ready", update: BETA5 })).toEqual({ version: "1.0.0-beta.5", switchChannel: "beta", downloading: false });
+    expect(channelChangeCost({ kind: "ready", update: { ...BETA5, switch: false } })).toEqual({ version: "1.0.0-beta.5", switchChannel: null, downloading: false });
     // 还没下的切换目标与普通更新一样直接写
     expect(channelChangeCost({ kind: "available", update: BETA5 })).toBeNull();
     expect(channelChangeCost({ kind: "download_failed", update: BETA5, reason: "x", signature: false, network: null, sourcesTried: 1, refusal: null })).toBeNull();

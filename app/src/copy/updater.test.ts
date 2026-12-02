@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { APP_NAME } from "../lib/app-info";
-import { downloadFailureCopy, refusalReasonCopy, sourceSwitchedCopy, UPDATE_COPY, UPDATE_FOUND_TOAST, updateChannelLabel, updateChannelNote, updateFoundToastBody } from "./updater";
+import { downloadFailureCopy, downloadRefusalCopy, refusalReasonCopy, sourceSwitchedCopy, UPDATE_COPY, UPDATE_FOUND_TOAST, updateChannelLabel, updateChannelNote, updateFoundToastBody } from "./updater";
 
 describe("通道的叫法", () => {
   it("后端的 dev、beta、stable 在界面上叫预览版、测试版、正式版", () => {
@@ -18,7 +18,7 @@ describe("通道的叫法", () => {
 
 describe("下载中、已下好时改更新通道的确认", () => {
   it("已下好：正文说丢掉下好的那一版，取消键是「取消」", () => {
-    expect(UPDATE_COPY.channelConfirm("beta", "1.0.0-dev.62", false)).toEqual({
+    expect(UPDATE_COPY.channelConfirm("beta", "1.0.0-dev.62", false, null)).toEqual({
       title: "将更新通道更改为测试版？",
       body: "已下载的 1.0.0-dev.62 将被丢弃。更改后按测试版检查更新。",
       confirmLabel: "更改为测试版",
@@ -27,12 +27,35 @@ describe("下载中、已下好时改更新通道的确认", () => {
   });
 
   it("正在下载：正文说取消正在下的那一版，取消键是「继续下载」", () => {
-    expect(UPDATE_COPY.channelConfirm("stable", "1.0.0-beta.4", true)).toEqual({
+    expect(UPDATE_COPY.channelConfirm("stable", "1.0.0-beta.4", true, null)).toEqual({
       title: "将更新通道更改为正式版？",
       body: "正在下载的 1.0.0-beta.4 将被取消。更改后按正式版检查更新。",
       confirmLabel: "更改为正式版",
       cancelLabel: "继续下载",
     });
+  });
+
+  it("那一版是切换包：版本前写出它所属的通道，通道名紧跟「的」、不空格", () => {
+    expect([UPDATE_COPY.channelConfirm("dev", "1.0.0-beta.5", false, "beta").body, UPDATE_COPY.channelConfirm("dev", "1.0.0-beta.5", true, "beta").body]).toEqual([
+      "已下载的测试版 1.0.0-beta.5 将被丢弃。更改后按预览版检查更新。",
+      "正在下载的测试版 1.0.0-beta.5 将被取消。更改后按预览版检查更新。",
+    ]);
+  });
+});
+
+describe("下载后被拒的说明句", () => {
+  it("读不了本机数据与普通更新同一句；另外三种写出切换目标所属的通道", () => {
+    expect([
+      downloadRefusalCopy("data_too_new", "beta"),
+      downloadRefusalCopy("target_unsupported", "beta"),
+      downloadRefusalCopy("below_floor", "stable"),
+      downloadRefusalCopy("target_changed", "beta"),
+    ]).toEqual([
+      "此版本无法读取本机数据，已丢弃，不会安装。",
+      "此版本不支持直接切换，已丢弃，不会安装。需要等待测试版发布下一个版本。",
+      "正式版的更新源尚未同步，未下载。请稍后重试。",
+      "测试版的版本已变化，未下载。请关闭此面板，重新查看可切换的版本。",
+    ]);
   });
 });
 

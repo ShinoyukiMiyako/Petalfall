@@ -2680,7 +2680,7 @@ describe("设置页：关于与启动器更新", () => {
         expect(shownText(switchButton())).toBe("切换到测试版…");
 
         await click(radio("预览版"));
-        expect(openDialogs()[0]?.textContent).toContain("测试版 1.0.0-beta.5 将被丢弃。更改后按预览版检查更新。");
+        expect(openDialogs()[0]?.textContent).toContain("已下载的测试版 1.0.0-beta.5 将被丢弃。更改后按预览版检查更新。");
         await click(dialogButton("更改为预览版"));
         expect(callsOf(ipc, "set_update_channel")).toEqual([{ channel: "dev" }]);
         expect(checkedTiles()).toEqual(["预览版"]);

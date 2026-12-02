@@ -213,7 +213,7 @@ export const ChannelPicker = memo(function ChannelPicker({ preference, packageCh
       ),
     description: UPDATE_COPY.channelOptionDesc[channel],
   }));
-  const confirm = pending === null ? null : UPDATE_COPY.channelConfirm(pending.channel, pending.cost.version, pending.cost.downloading);
+  const confirm = pending === null ? null : UPDATE_COPY.channelConfirm(pending.channel, pending.cost.version, pending.cost.downloading, pending.cost.switchChannel);
   return (
     <div className={s.channelBlock}>
       <span className={s.channelText}>

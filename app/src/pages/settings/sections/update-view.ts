@@ -2,13 +2,12 @@
 // 以及等待中「立即切换到…」那一行的说明与按钮。纯函数，便于逐状态核对。
 
 import { formatBytes, formatDate, formatRelative, percent } from "../../../domain/format";
-import { downloadFailureCopy, refusalReasonCopy, sourceSwitchedCopy, UPDATE_COPY, updateChannelLabel } from "../../../copy/updater";
+import { downloadFailureCopy, downloadRefusalCopy, refusalReasonCopy, sourceSwitchedCopy, UPDATE_COPY } from "../../../copy/updater";
 import {
   downloadFraction,
   isSwitchPhase,
   phaseUpdate,
   supportedChannels,
-  type DownloadRefusal,
   type SupportedChannels,
   type UpdateInfo,
   type UpdaterChannels,
@@ -167,24 +166,24 @@ export function channelChoice(state: UpdaterState): ChannelChoice | null {
 
 /** 改通道会丢掉的东西：正在下载的那一版，或已下好（含设了退出时安装）的那一版。 */
 export interface ChannelChangeCost {
-  /** 确认框正文里写的版本：切换包写成「通道 版本」，普通更新只写版本。 */
   version: string;
+  /** 那一版是切换包时它所属的通道，确认框正文据此带上通道名；普通更新为 null。 */
+  switchChannel: ChannelId | null;
   downloading: boolean;
 }
 
-/** 切换包比当前旧、又属于另一条线：只写版本号会被读成一次普通更新，所以带上它所属的通道。 */
-function costVersion(update: UpdateInfo): string {
-  return update.switch ? `${updateChannelLabel(update.channel)} ${update.version}` : update.version;
+function costOf(update: UpdateInfo, downloading: boolean): ChannelChangeCost {
+  return { version: update.version, switchChannel: update.switch ? update.channel : null, downloading };
 }
 
 /** 改通道前要不要先确认：下载中与已下好时后端会丢掉那个包，其余阶段直接写入。 */
 export function channelChangeCost(phase: UpdaterPhase): ChannelChangeCost | null {
   switch (phase.kind) {
     case "downloading":
-      return { version: costVersion(phase.update), downloading: true };
+      return costOf(phase.update, true);
     case "ready":
     case "install_on_exit":
-      return { version: costVersion(phase.update), downloading: false };
+      return costOf(phase.update, false);
     default:
       return null;
   }
@@ -319,21 +318,6 @@ export function switchRowView(state: UpdaterState, ctx: SwitchRowContext): Switc
   };
 }
 
-/** 切换包下好、验过签却被拒（或下载前就被拒）时状态行的次句，与面板的状态块同一句。 */
-function switchRefusalCopy(refusal: DownloadRefusal, target: ChannelId): string {
-  const copy = UPDATE_COPY.switchRefusal;
-  switch (refusal) {
-    case "data_too_new":
-      return copy.data_too_new;
-    case "target_unsupported":
-      return copy.target_unsupported(target);
-    case "below_floor":
-      return copy.below_floor(target);
-    case "target_changed":
-      return copy.target_changed(target);
-  }
-}
-
 /** 文案模板里百分数的占位：模板按它切成前后两段，中间摆平滑的百分数节点。 */
 export const PERCENT_SLOT = "\u0000";
 
@@ -390,7 +374,7 @@ function switchPhaseView(phase: UpdaterPhase, view: ViewBuilder, installReason: 
       const { channel: target, version } = phase.update;
       const title = UPDATE_COPY.switchFailed(target, version);
       // 被拒的再下必然同样被拒，面板上只剩「关闭」；仍由面板说全，关掉面板就回到点「切换到…」之前
-      if (phase.refusal !== null) return view(title, switchRefusalCopy(phase.refusal, target), button(UPDATE_COPY.switchView, "secondary", "open_panel"));
+      if (phase.refusal !== null) return view(title, downloadRefusalCopy(phase.refusal, target), button(UPDATE_COPY.switchView, "secondary", "open_panel"));
       const { summary, raw } = downloadFailureCopy(phase);
       return view(title, summary, button(UPDATE_COPY.switchView, "secondary", "open_panel"), { raw });
     }

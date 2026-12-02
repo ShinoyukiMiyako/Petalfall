@@ -90,15 +90,20 @@ export const UPDATE_COPY = {
   /**
    * 下载中、已下好时改通道的确认：后端要丢掉旧通道的结果和下好的包，这是唯一会白白损失东西的情形。
    * 丢掉的只是能重新下载的安装包，所以是普通色调；正在下载时取消键写「继续下载」，免得与取消下载混淆。
+   * versionChannel 是那个包为切换包时它所属的通道：它比当前旧、又属于另一条线，只写版本号会被读成一次普通更新，
+   * 所以写成「已下载的测试版 1.0.0-beta.5」，通道名紧跟「的」；普通更新为 null，只写版本号。
    */
-  channelConfirm: (channel: UpdateChannel, version: string, downloading: boolean) => ({
-    title: `将更新通道更改为${updateChannelLabel(channel)}？`,
-    body: downloading
-      ? `正在下载的 ${version} 将被取消。更改后按${updateChannelLabel(channel)}检查更新。`
-      : `已下载的 ${version} 将被丢弃。更改后按${updateChannelLabel(channel)}检查更新。`,
-    confirmLabel: `更改为${updateChannelLabel(channel)}`,
-    cancelLabel: downloading ? CONFIRM_COPY.keepDownloading : CONFIRM_COPY.cancel,
-  }),
+  channelConfirm: (channel: UpdateChannel, version: string, downloading: boolean, versionChannel: UpdateChannel | null) => {
+    const what = versionChannel === null ? ` ${version} ` : `${updateChannelLabel(versionChannel)} ${version} `;
+    return {
+      title: `将更新通道更改为${updateChannelLabel(channel)}？`,
+      body: downloading
+        ? `正在下载的${what}将被取消。更改后按${updateChannelLabel(channel)}检查更新。`
+        : `已下载的${what}将被丢弃。更改后按${updateChannelLabel(channel)}检查更新。`,
+      confirmLabel: `更改为${updateChannelLabel(channel)}`,
+      cancelLabel: downloading ? CONFIRM_COPY.keepDownloading : CONFIRM_COPY.cancel,
+    };
+  },
   /** 偏好是正式版而正式版还没有发布时的状态行。 */
   notPublished: `${STABLE_LABEL}尚未发布`,
   notPublishedSub: "发布前不会收到任何更新",
@@ -266,6 +271,24 @@ export function downloadFailureCopy({ reason, signature, network, sourcesTried }
   }
   if (network !== null) return { summary: UPDATE_COPY.downloadFailedBecause(UPDATE_COPY.networkFailed[network]), raw: reason };
   return { summary: UPDATE_COPY.downloadFailed, raw: reason };
+}
+
+/**
+ * 下好、验过签却不能装，或切换目标被拒（有的根本没开始下）时的说明句，更新卡状态行的次句与更新面板的状态块共用。
+ * 都不沿用「下载失败：……」的说法。后三种只随切换，target 取切换目标所属的那条线。
+ */
+export function downloadRefusalCopy(refusal: keyof typeof UPDATE_COPY.switchRefusal, target: UpdateChannel): string {
+  const copy = UPDATE_COPY.switchRefusal;
+  switch (refusal) {
+    case "data_too_new":
+      return copy.data_too_new;
+    case "target_unsupported":
+      return copy.target_unsupported(target);
+    case "below_floor":
+      return copy.below_floor(target);
+    case "target_changed":
+      return copy.target_changed(target);
+  }
 }
 
 /** 下载中换过源时多说的一句；还在用第一个源（或后端还没报源）时为 null，界面不提源的事。 */
