@@ -16,9 +16,8 @@ import { useLauncherSelector } from "../../state/launcher";
 import { SETTINGS_SECTIONS, type SettingsSection } from "../../state/route";
 import { Badge } from "../../ui/Badge";
 import { Card } from "../../ui/Card";
-import type { UpdateChannel } from "../../ipc/system";
 import { aboutHint, aboutSwitchHint, aboutUpdateHint, SECTION_META, SETTINGS_NAV_LABEL, UPDATE_DOT_LABEL } from "./copy";
-import { phaseUpdate, showsUpdateDot, type UpdaterState } from "../../state/updater/machine";
+import { phaseUpdate, showsUpdateDot, type UpdateInfo, type UpdaterState } from "../../state/updater/machine";
 import { useUpdaterSelector } from "../../state/updater/useUpdater";
 import s from "./settings.module.css";
 
@@ -35,7 +34,7 @@ function phaseVersion(state: UpdaterState): string | null {
 }
 
 /** 阶段里带着的切换目标所属的通道；阶段里的版本不是切换目标时为 null。 */
-function phaseSwitchTarget(state: UpdaterState): UpdateChannel | null {
+function phaseSwitchTarget(state: UpdaterState): UpdateInfo["channel"] | null {
   const update = phaseUpdate(state.phase);
   return update !== null && update.switch ? update.channel : null;
 }
