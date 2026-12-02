@@ -720,6 +720,7 @@ function checkModpackUpdate(args: MockArgs): ModpackUpdateCheckDto {
       loaders: facts.loaders.filter(isModLoader),
     },
     other_line: null,
+    current_listed: true,
   };
 }
 

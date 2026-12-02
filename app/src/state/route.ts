@@ -19,7 +19,16 @@ export type TaskFilter = "all" | "active" | "done" | "failed";
 export type Route =
   | { page: "home" }
   | { page: "library" }
-  | { page: "instance"; id: string; tab: InstanceTab }
+  | {
+      page: "instance";
+      id: string;
+      tab: InstanceTab;
+      /**
+       * 进页后直接打开整合包卡的更新记录（整合包更新、回滚完成通知的「查看」）。页面接手后用 replace 去掉它，
+       * 后退、前进不会再次打开。
+       */
+      open?: "modpack-history";
+    }
   | {
       page: "discover";
       query?: string;
@@ -91,7 +100,7 @@ export function reimportRoute(inst: Pick<InstanceSummary, "modpack">): Route {
 export function sameRoute(a: Route, b: Route): boolean {
   switch (a.page) {
     case "instance":
-      return b.page === "instance" && a.id === b.id && a.tab === b.tab;
+      return b.page === "instance" && a.id === b.id && a.tab === b.tab && a.open === b.open;
     case "discover":
       return (
         b.page === "discover" &&

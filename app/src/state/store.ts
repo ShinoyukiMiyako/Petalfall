@@ -31,6 +31,7 @@ import {
   type CrashCategoryName,
   type FailureFixKind,
 } from "../copy/flows";
+import { MODPACK_SYNC_COPY } from "../copy/modpack-sync";
 import {
   accountFromDto,
   accountKindFromDto,
@@ -67,6 +68,7 @@ import {
 } from "../domain/limits";
 import { sameGameDir } from "../domain/paths";
 import { instanceNameError, repairRefusal, validateOfflineName } from "../domain/rules";
+import { thirdPartyPlain } from "../domain/third-party-text";
 import type { FailureCode, LoaderKind, Platform, Task, TaskError, TaskKind } from "../domain/types";
 import * as accountsIpc from "../ipc/accounts";
 import { invoke, type UnlistenFn } from "../ipc/bridge";
@@ -91,6 +93,8 @@ import * as javaIpc from "../ipc/java";
 import type { InstalledRuntimeDto, JavaInstallationDto, RemoveJavaPathDto } from "../ipc/java";
 import * as launchIpc from "../ipc/launch";
 import { blockedFilesOf, claimBlockedFiles, claimBlockedFilesFromDownloads, downloadsFolder, parseBlockedFiles, type BlockedFileDto, type ClaimReportDto, type ModpackExportOptions, type ModpackExportOutcomeDto, type ModpackInstallOutcomeDto, type ModpackSource } from "../ipc/modpack";
+import * as modpackSyncIpc from "../ipc/modpack-sync";
+import { FINISH_MODPACK_UPDATE_COMMAND, ROLLBACK_MODPACK_COMMAND, UPDATE_MODPACK_COMMAND, type FinishMode, type ModpackSyncOutcomeDto, type PlanChoicesDto, type SettableFollowLevel } from "../ipc/modpack-sync";
 import * as modsIpc from "../ipc/mods";
 import { completeFirstRun, isFirstRun, listPinnedServers, setPinnedServerInstance, setPinnedServers, type PinnedServerDto } from "../ipc/system";
 import * as tasksIpc from "../ipc/tasks";
@@ -99,7 +103,8 @@ import { describeError, errorRecord, gameDirDataRejectionOf, itemFailureReason }
 import { MANUAL_LOGIN, type DeviceLogin, type LoginIntent, type LoginKind, type LoginState } from "./login";
 import { network as appNetwork, type NetworkMonitor } from "./online";
 import { MODPACK_SUMMARY_RESOURCE } from "./queries/discover";
-import { MODPACK_UPDATE_RESOURCE } from "./queries/modpack-follow";
+import { MODPACK_HISTORY_RESOURCE, MODPACK_PLAN_RESOURCE, MODPACK_VERSIONS_RESOURCE, modpackHistoryKey } from "./queries/modpack";
+import { MODPACK_SYNC_STATUS_RESOURCE, MODPACK_UPDATE_RESOURCE, modpackSyncStatusKey } from "./queries/modpack-follow";
 import { invalidate as invalidateResources, resources } from "./resource";
 import type { Route } from "./route";
 import { activeSession, activeSessions, anyGameActive, gameDirectoryBusy, sessionById, sessionOf } from "./selectors";
@@ -143,6 +148,8 @@ import {
   markFailed,
   markRunning,
   modFilesBeingUpdated,
+  MODPACK_SYNC_COMMANDS,
+  modpackTaskOp,
   MOVE_TASK_COMMAND,
   movingKeys,
   newTask,
@@ -261,6 +268,42 @@ export interface InstallResourceSpec {
   targets: { instanceId: string; fileVersionId: string; world: string | null }[];
 }
 
+/** 整合包就地更新的入参：摘要、确认过的理由与选择都取自玩家在差异摘要里确认过的那份计划。 */
+export interface ModpackUpdateSpec {
+  instanceId: string;
+  /** 整合包名、版本号是第三方文字：入队时经 thirdPartyPlain 过滤后写进任务标题与详情。 */
+  packName: string;
+  /** 当前版本号；导入时不知道为 null（写「版本未知」）。 */
+  fromVersion: string | null;
+  target: { versionId: string; versionNumber: string | null };
+  /** 计划的摘要，原样交回后端：开工时重算出的不同就拒绝。 */
+  planDigest: string;
+  /** 计划里全部需要确认的理由的 key。 */
+  confirmed: readonly string[];
+  choices: PlanChoicesDto;
+}
+
+/** 回到上一版的入参：backupId 取整合包状态的 rollback_target。 */
+export interface ModpackRollbackSpec {
+  instanceId: string;
+  packName: string;
+  fromVersion: string | null;
+  toVersion: string | null;
+  backupId: string;
+  /** 上一版已不在平台的版本列表中、或无法确认时，玩家勾了「仍然回到此版本」；后端据此不再向平台核对。 */
+  allowUnlisted: boolean;
+}
+
+/** 处理上次中断的整合包操作：complete 继续完成，revert 回到中断前的版本。 */
+export interface ModpackFinishSpec {
+  instanceId: string;
+  packName: string;
+  mode: FinishMode;
+  /** 中断的那次操作从哪版到哪版（整合包状态 pending 的 from、to 的版本号），不知道为 null；任务详情按 mode 定方向。 */
+  pendingFrom: string | null;
+  pendingTo: string | null;
+}
+
 export type AuthlibLoginOutcome =
   | { status: "logged_in"; account: Account }
   | { status: "select_profile"; pendingId: string; serverName: string; profiles: AuthlibProfile[] };
@@ -311,7 +354,12 @@ type TaskMeta =
   /** name：整合包名称（完成通知用），与命令参数 options.name 相同。 */
   | { type: "export"; name: string }
   /** 移到别的游戏目录。目标名与路径以命令的返回为准，这里只记挂在哪个实例上。 */
-  | { type: "move"; instanceId: string };
+  | { type: "move"; instanceId: string }
+  /**
+   * 整合包的就地更新、回滚与中断后的收尾。与导入同属 modpack 类别，但不是新建：不生占位实例，实例页也不换成安装视图。
+   * op 由命令与参数推出（见 tasks 的 modpackTaskOp），决定完成通知的说法。
+   */
+  | { type: "modpack_update"; instanceId: string; op: "update" | "rollback" };
 
 export type { WorldBackupDto, WorldBackupListDto } from "../ipc/instances";
 export type { CoverImageSlotDto } from "../ipc/instances";
@@ -450,6 +498,17 @@ export interface LauncherActions {
   importCoverImage(id: string, slot: instancesIpc.CoverImageSlotDto, path: string): Promise<InstanceSettings>;
   /** reinstallLoader：把加载器原样重装一遍，走同一个补全任务；游戏版本、Mod、配置与存档都不变。 */
   repairInstance(id: string, opts?: { launchAfter?: boolean; reinstallLoader?: boolean }): Promise<void>;
+  /**
+   * 整合包的就地更新、回到上一版、处理上次中断的操作：各入队一个挂在实例上的 modpack 类别任务，期间实例算「安装中」。
+   * 同一实例同时只排一个（重复时只提示）。完成通知带「查看」，跳到整合包卡的更新记录。
+   */
+  updateModpack(spec: ModpackUpdateSpec): Promise<void>;
+  rollbackModpack(spec: ModpackRollbackSpec): Promise<void>;
+  finishModpackUpdate(spec: ModpackFinishSpec): Promise<void>;
+  /** 整合包的跟随级别；写完让整合包状态失效重读。 */
+  setModpackFollow(id: string, level: SettableFollowLevel): Promise<void>;
+  /** 清除整合包更新留下的全部备份（旧版本与被换下的文件）；写完让整合包状态失效并通知。调用前由界面确认。 */
+  clearModpackBackups(id: string): Promise<void>;
   /** 把实例的设置文件存为新实例的默认设置；成功后默认设置的查询失效并通知。 */
   saveInstanceAsTemplate(id: string): Promise<void>;
   clearTemplate(): Promise<void>;
@@ -564,14 +623,18 @@ export interface LauncherActions {
 
 // ---------------------------------------------------------------- 常量与工具
 
-/** 跑 Forge 系安装器时缺 Java 由后端自己下载，这些任务不管成败都可能多出一个运行时。 */
-const MAY_DOWNLOAD_JAVA = new Set(["install_version", "install_modpack", "repair_instance"]);
+/**
+ * 跑 Forge 系安装器时缺 Java 由后端自己下载，这些任务不管成败都可能多出一个运行时。整合包更新换了加载器版本时同样要跑安装器；
+ * 回滚与中断后的收尾只换回文件，不装加载器。
+ */
+const MAY_DOWNLOAD_JAVA = new Set(["install_version", "install_modpack", "repair_instance", UPDATE_MODPACK_COMMAND]);
 
 /** 任务日志里允许重放的命令：防止损坏的日志让前端调用任意命令。install_mods 与 update_mods 是前端的组合任务。 */
 const TASK_COMMANDS = new Set([
   "install_version",
   "install_modpack",
   "repair_instance",
+  ...MODPACK_SYNC_COMMANDS,
   "install_java",
   "install_mod",
   "install_mods",
@@ -591,8 +654,8 @@ const LISTED_INSTANCE_SETTINGS = ["description", "cover", "coverImage", "backgro
 
 /** 前端的组合任务：逐项调后端命令，中途失败或取消时前面几项已经落盘。 */
 const COMPOSITE_TASKS = new Set(["install_mods", "update_mods"]);
-/** 运行期间占着继承链上基底版本的任务命令。 */
-const BASE_HOLDING_COMMANDS: ReadonlySet<string> = new Set(["repair_instance", "install_modpack"]);
+/** 运行期间占着继承链上基底版本的任务命令。整合包的更新、回滚与收尾连同目标的原版与加载器版本目录一起占住。 */
+const BASE_HOLDING_COMMANDS: ReadonlySet<string> = new Set(["repair_instance", "install_modpack", ...MODPACK_SYNC_COMMANDS]);
 
 /** opener 插件打开网址的命令（能力里已授予 opener:allow-open-url，默认作用域放行 http 与 https）。 */
 const OPEN_URL_COMMAND = "plugin:opener|open_url";
@@ -731,6 +794,11 @@ function loaderOfArg(value: string | null): LoaderKind {
   return value === null ? "vanilla" : value;
 }
 
+/** 整合包版本号在任务详情与通知里的写法：第三方文字先过滤；导入时不知道（null）写「版本未知」。 */
+function packVersion(versionNumber: string | null): string {
+  return versionNumber === null ? MODPACK_SYNC_COPY.versionUnknown : thirdPartyPlain(versionNumber, "version");
+}
+
 /** 重启后恢复的任务没有入队时的上下文，按命令参数推出能推出的部分。 */
 function metaFromSpec(task: Task): TaskMeta | null {
   const { command, args } = task.spec;
@@ -779,6 +847,14 @@ function metaFromSpec(task: Task): TaskMeta | null {
     }
     case MOVE_TASK_COMMAND:
       return { type: "move", instanceId: strArg(args, "id", command) };
+    // 不能落进导入整合包那一支：那一支推出的是新建的上下文，会生出占位实例
+    case UPDATE_MODPACK_COMMAND:
+    case ROLLBACK_MODPACK_COMMAND:
+    case FINISH_MODPACK_UPDATE_COMMAND: {
+      const op = modpackTaskOp(task);
+      if (op === null) throw new Error(`任务 ${command} 推不出整合包操作的方向`);
+      return { type: "modpack_update", instanceId: strArg(args, "id", command), op };
+    }
     default:
       return null;
   }
@@ -944,6 +1020,9 @@ const INSTANCE_ARG: Readonly<Record<string, string>> = {
   restore_world_backup: "id",
   export_modpack: "id",
   move_instance: "id",
+  [UPDATE_MODPACK_COMMAND]: "id",
+  [ROLLBACK_MODPACK_COMMAND]: "id",
+  [FINISH_MODPACK_UPDATE_COMMAND]: "id",
 };
 
 /**
@@ -967,6 +1046,10 @@ const GAME_DIR_SCOPED_RESOURCES = [
   "servers:known",
   WORLD_BACKUPS_RESOURCE,
   MODPACK_UPDATE_RESOURCE,
+  MODPACK_SYNC_STATUS_RESOURCE,
+  MODPACK_VERSIONS_RESOURCE,
+  MODPACK_PLAN_RESOURCE,
+  MODPACK_HISTORY_RESOURCE,
 ] as const;
 
 /**
@@ -975,7 +1058,24 @@ const GAME_DIR_SCOPED_RESOURCES = [
  * 所以 id 一落到新实例上就丢掉它们。不在改名当时丢原 id 的：改名发起的页面那一刻还订阅着原 id，失效会让它按已经不在的
  * 实例重取、在缓存里留下一条报错。
  */
-const INSTANCE_SCOPED_RESOURCES = ["mods", "content", "history", "crash", "log", "settings", "mod-updates", "mod-changelog", "plan", "memory-advice", WORLD_BACKUPS_RESOURCE, MODPACK_UPDATE_RESOURCE] as const;
+const INSTANCE_SCOPED_RESOURCES = [
+  "mods",
+  "content",
+  "history",
+  "crash",
+  "log",
+  "settings",
+  "mod-updates",
+  "mod-changelog",
+  "plan",
+  "memory-advice",
+  WORLD_BACKUPS_RESOURCE,
+  MODPACK_UPDATE_RESOURCE,
+  MODPACK_SYNC_STATUS_RESOURCE,
+  MODPACK_VERSIONS_RESOURCE,
+  MODPACK_PLAN_RESOURCE,
+  MODPACK_HISTORY_RESOURCE,
+] as const;
 
 /** 批量动作里失败几项的通知正文：后端给的原因只有一种时照写原文，不止一种时不挑一条代表全部。 */
 function batchFailureReason(errors: readonly { code: string; message: string; detail?: unknown }[]): string {
@@ -1046,6 +1146,7 @@ function renamedMeta(meta: TaskMeta, from: string, to: string): TaskMeta {
     case "updates":
     case "world":
     case "move":
+    case "modpack_update":
       return meta.instanceId === from ? { ...meta, instanceId: to } : meta;
     case "java":
       return meta.launchAfter === from || meta.pinFor === from ? { ...meta, launchAfter: swap(meta.launchAfter), pinFor: swap(meta.pinFor) } : meta;
@@ -1857,9 +1958,10 @@ export class LauncherStore {
    * 实例里的 Mod 变了：该实例的列表、历史、可更新项与安装计划失效。发现页的落位矩阵按「装没装、装的哪一版」判定可装与否，
    * 它的 key 按工程而不是按实例划分，装上的前置也会改变别的工程的判定，所以整个 match 前缀一起失效。
    * 「已安装到 n 个实例」一次读全部实例的已装来源，同样整个前缀失效。自动内存按启用的 Mod 估算，内存建议跟着失效。
+   * 整合包状态里记着整合包带来的 Mod 有没有被单独改过（Mod 页据此标注），也要重读。
    */
   private modsChanged(instanceId: string): void {
-    for (const prefix of ["mods", "history", "mod-updates", "plan", "memory-advice"]) invalidateResources(`${prefix}:${instanceId}`);
+    for (const prefix of ["mods", "history", "mod-updates", "plan", "memory-advice", MODPACK_SYNC_STATUS_RESOURCE]) invalidateResources(`${prefix}:${instanceId}`);
     invalidateResources("match");
     invalidateResources("installed-sources");
   }
@@ -1936,10 +2038,13 @@ export class LauncherStore {
     this.background(ACTION_ERROR.refreshInstances, this.fetchInstances());
   }
 
-  /** 移动同样占着基底，但只推步骤与下载、没有阶段事件：后端占住基底之后才报第一步，第一步一到重扫一次。 */
+  /**
+   * 移动同样占着基底，但只推步骤与下载、没有阶段事件：后端占住基底之后才报第一步，第一步一到重扫一次。整合包的更新、回滚
+   * 与收尾也是这样。
+   */
   private rescanMovingBases(attemptId: string): void {
     const task = taskByAttempt(this.raw.tasks, attemptId);
-    if (task === undefined || task.spec.command !== MOVE_TASK_COMMAND) return;
+    if (task === undefined || (task.spec.command !== MOVE_TASK_COMMAND && !MODPACK_SYNC_COMMANDS.has(task.spec.command))) return;
     this.background(ACTION_ERROR.refreshInstances, this.fetchInstances());
   }
 
@@ -2122,6 +2227,16 @@ export class LauncherStore {
     }));
     this.tasksChanged();
     return task;
+  }
+
+  /**
+   * 整合包的更新、回滚与收尾：同一实例同时只排一个，去重键不分这三条命令，撞上时提示的是已在队列里的那一个，不是这次想排的。
+   */
+  private enqueueModpackSync(draft: Omit<TaskDraft, "id" | "gameDir">, op: "update" | "rollback"): Task | null {
+    const instanceId = draft.instanceId;
+    if (instanceId === null) throw new Error(`整合包任务 ${draft.spec.command} 没有挂在实例上`);
+    const existing = findDuplicate(this.raw.tasks, draft.spec);
+    return this.enqueue(draft, { type: "modpack_update", instanceId, op }, existing === undefined ? draft.title : existing.title);
   }
 
   /**
@@ -2339,8 +2454,10 @@ export class LauncherStore {
     const before = this.findTask(id);
     if (before.status !== "running" || before.attempt !== attempt) return;
     const repaired = before.spec.command === "repair_instance" ? before.instanceId : null;
-    // 补全成功没有占位项，也一样记进 landing：落地重扫回来之前实例照旧按安装中派生
-    const keep = this.keepsPlaceholder(before) || (repaired !== null && !this.discardLanding.has(id));
+    // 补全成功没有占位项，也一样记进 landing：落地重扫回来之前实例照旧按安装中派生。整合包的更新与回滚同理，
+    // 手里的列表还记着换之前的整合包版本
+    const synced = MODPACK_SYNC_COMMANDS.has(before.spec.command);
+    const keep = this.keepsPlaceholder(before) || ((repaired !== null || synced) && !this.discardLanding.has(id));
     const moved = before.spec.command === MOVE_TASK_COMMAND;
     // 移走的实例上还排着的任务开始了也做不成（见 strandedByMove）：与完成记在同一次更新里取消，下面的调度才不会先把它们拉起来
     const stranded = moved ? strandedByMove(this.raw.tasks, before) : [];
@@ -2441,6 +2558,11 @@ export class LauncherStore {
       this.background(BOOT_SLICE_ERROR.settings, this.fetchSettings());
       invalidateResources("servers");
     }
+    // 整合包操作在替换文件途中停下会留下未完成的状态（卡上给出继续完成与回到中断前的版本），收尾也会写记录
+    if (MODPACK_SYNC_COMMANDS.has(before.spec.command) && before.instanceId !== null) {
+      invalidateResources(modpackSyncStatusKey(before.instanceId));
+      invalidateResources(modpackHistoryKey(before.instanceId));
+    }
     // 组合任务停下之前做完的那几项已经落盘，Mod 列表与数目不能停在任务开始前
     if (COMPOSITE_TASKS.has(before.spec.command) && before.instanceId !== null) {
       this.modsChanged(before.instanceId);
@@ -2480,7 +2602,8 @@ export class LauncherStore {
       );
       return;
     }
-    if (task.kind === "modpack") {
+    // 整合包的就地更新同属 modpack 类别，但不是导入：走下面的通用写法，标题就是任务标题
+    if (task.kind === "modpack" && !MODPACK_SYNC_COMMANDS.has(task.spec.command)) {
       const copy = TASK_TOAST.importFailed(strArg(task.spec.args, "name", task.spec.command), reason);
       this.trackFailureToast(this.pushToast("error", copy.title, copy.body, this.failedTaskAction(task, error)), [task.id]);
       return;
@@ -2885,7 +3008,29 @@ export class LauncherStore {
       case "move":
         await this.landMove(result as MoveOutcomeDto);
         return;
+      case "modpack_update":
+        await this.landModpackSync(task, meta, result as ModpackSyncOutcomeDto);
+        return;
     }
+  }
+
+  /**
+   * 整合包的更新、回滚或收尾做完：Mod、资源、整合包状态、版本表、更新记录与新版本检查都换了，一并失效；撤下 landing 与新的
+   * 列表在同一次更新里（同补全）。通知标题固定，正文里的版本号是第三方文字，先过滤；「查看」跳到整合包卡的更新记录。
+   * 做的途中切了游戏目录时不给「查看」：它按实例名跳，会落到当前目录里的同名实例上。
+   */
+  private async landModpackSync(task: Task, meta: Extract<TaskMeta, { type: "modpack_update" }>, outcome: ModpackSyncOutcomeDto): Promise<void> {
+    // modsChanged 已含整合包状态
+    this.modsChanged(meta.instanceId);
+    for (const prefix of ["content", MODPACK_VERSIONS_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_UPDATE_RESOURCE]) invalidateResources(`${prefix}:${meta.instanceId}`);
+    const mark = this.renames.length;
+    await this.fetchInstances((raw) => this.withoutLanding(raw, task.id));
+    const id = this.renamedSince(meta.instanceId, mark);
+    const version = packVersion(outcome.version.version_number);
+    const copy = meta.op === "update" ? TASK_TOAST.modpackUpdated(id, version) : TASK_TOAST.modpackRolledBack(id, version);
+    const body = outcome.unlinked.length === 0 ? copy.body : `${copy.body}；${MODPACK_SYNC_COPY.unlinkedToast(outcome.unlinked.length)}`;
+    const action: ToastAction | undefined = this.landedElsewhere(task) === null ? { label: TASK_TOAST.viewAction, to: { page: "instance", id, tab: "overview", open: "modpack-history" } } : undefined;
+    this.pushToast("success", copy.title, body, action);
   }
 
   /**
@@ -3574,6 +3719,44 @@ export class LauncherStore {
       async repairInstance(id, opts = {}) {
         if (store.sessionActiveFor(id)) throw new Error(`「${id}」的游戏正在运行，先结束游戏`);
         store.enqueueRepair(id, opts.launchAfter === true, [], opts.reinstallLoader === true);
+      },
+      async updateModpack(spec) {
+        const id = spec.instanceId;
+        if (store.sessionActiveFor(id)) throw new Error(`「${id}」的游戏正在运行，先结束游戏`);
+        const pack = thirdPartyPlain(spec.packName, "project_name");
+        const title = TASK_TEXT.modpackUpdateTitle(pack);
+        const args = { id, versionId: spec.target.versionId, planDigest: spec.planDigest, confirmed: [...spec.confirmed], choices: spec.choices };
+        const detail = TASK_TEXT.modpackUpdateDetail(packVersion(spec.fromVersion), packVersion(spec.target.versionNumber), id);
+        store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: { command: UPDATE_MODPACK_COMMAND, args } }, "update");
+      },
+      async rollbackModpack(spec) {
+        const id = spec.instanceId;
+        if (store.sessionActiveFor(id)) throw new Error(`「${id}」的游戏正在运行，先结束游戏`);
+        const title = TASK_TEXT.modpackRollbackTitle(thirdPartyPlain(spec.packName, "project_name"));
+        const args = { id, backupId: spec.backupId, allowUnlisted: spec.allowUnlisted };
+        const detail = TASK_TEXT.modpackUpdateDetail(packVersion(spec.fromVersion), packVersion(spec.toVersion), id);
+        store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: { command: ROLLBACK_MODPACK_COMMAND, args } }, "rollback");
+      },
+      async finishModpackUpdate(spec) {
+        const id = spec.instanceId;
+        if (store.sessionActiveFor(id)) throw new Error(`「${id}」的游戏正在运行，先结束游戏`);
+        const pack = thirdPartyPlain(spec.packName, "project_name");
+        const complete = spec.mode === "complete";
+        const title = complete ? TASK_TEXT.modpackResumeTitle(pack) : TASK_TEXT.modpackRevertTitle(pack);
+        // 继续完成是去往中断时的目标，回到中断前的版本是反过来
+        const [from, to] = complete ? [spec.pendingFrom, spec.pendingTo] : [spec.pendingTo, spec.pendingFrom];
+        const detail = TASK_TEXT.modpackUpdateDetail(packVersion(from), packVersion(to), id);
+        const taskSpec = { command: FINISH_MODPACK_UPDATE_COMMAND, args: { id, mode: spec.mode } };
+        store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: taskSpec }, complete ? "update" : "rollback");
+      },
+      async setModpackFollow(id, level) {
+        await modpackSyncIpc.setModpackFollowLevel(id, level);
+        invalidateResources(modpackSyncStatusKey(id));
+      },
+      async clearModpackBackups(id) {
+        await modpackSyncIpc.clearModpackBackups(id, "all");
+        invalidateResources(modpackSyncStatusKey(id));
+        store.pushToast("success", MODPACK_SYNC_COPY.cleared);
       },
       async saveInstanceAsTemplate(id) {
         await instancesIpc.saveInstanceAsTemplate(id);

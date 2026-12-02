@@ -8,6 +8,7 @@ import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { IpcError } from "../../ipc/errors";
 import type { InstanceDto, InstanceModpackDto, InstanceSettingsDto } from "../../ipc/instances";
 import type { ModpackUpdateCheckDto, ModpackVersionBriefDto } from "../../ipc/modpack";
+import type { FollowLevel, ModpackSyncStatusDto } from "../../ipc/modpack-sync";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
@@ -41,6 +42,27 @@ const SETTINGS: InstanceSettingsDto = {
   fullscreen: false,
 };
 const MODRINTH_PACK: InstanceModpackDto = { platform: "modrinth", project_id: "1KVo5zza", version_id: "fo-620", name: "Fabulously Optimized", version: "6.2.0" };
+/** 检查要先读到跟随级别；用例默认「提示」。 */
+let followLevel: FollowLevel;
+function syncStatus(): ModpackSyncStatusDto {
+  return {
+    ledger: "import",
+    platform: "modrinth",
+    project_id: "1KVo5zza",
+    current: { version_id: "fo-620", version_number: "6.2.0", name: "Fabulously Optimized 6.2.0", published_at: "2026-10-01T08:00:00Z" },
+    minecraft: "1.21.1",
+    loader: { kind: "fabric", version: "0.16.10" },
+    pack_sha512_known: true,
+    level: followLevel,
+    paused: null,
+    delisted: null,
+    modified_versions: [],
+    pending: null,
+    backups: { pack: [], player_bytes: 0, total_bytes: 0 },
+    rollback_target: null,
+    managed_mods: [],
+  };
+}
 
 function brief(versionNumber: string, gameVersion: string): ModpackVersionBriefDto {
   return {
@@ -131,6 +153,7 @@ beforeEach(() => {
   );
   instance = instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], modpack: MODRINTH_PACK });
   outcomes = [];
+  followLevel = "prompt";
   bootOverrides(ipc, { instances: [instance] });
   ipc.overrides.set("list_instances", () => [instance]);
   ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
@@ -143,6 +166,7 @@ beforeEach(() => {
   ipc.overrides.set("last_launch_log", () => null);
   ipc.overrides.set("list_history", () => []);
   ipc.overrides.set("rollback_checks", () => []);
+  ipc.overrides.set("modpack_sync_status", () => syncStatus());
   ipc.overrides.set("check_modpack_update", () => {
     const next = outcomes.shift();
     if (next === undefined) throw new Error("check_modpack_update 被调用的次数超出用例的预期");
@@ -161,7 +185,7 @@ afterEach(() => {
 
 describe("头图的「有新版本」标签", () => {
   it.each<InstanceTab>(["overview", "mods"])("停在%s标签打开实例页：头图发起一次检查，查到同一条线上的新版本时亮出强调色标签", async (tab) => {
-    outcomes = [{ kind: "checked", checked_at_ms: NOW, newer: brief("6.3.0", "1.21.1"), other_line: null }];
+    outcomes = [{ kind: "checked", checked_at_ms: NOW, newer: brief("6.3.0", "1.21.1"), other_line: null, current_listed: true }];
     await open(tab);
     expect(checks()).toEqual([{ versionId: ID }]);
     const tags = newerTags();
@@ -170,16 +194,24 @@ describe("头图的「有新版本」标签", () => {
   });
 
   it("已是最新：不亮标签", async () => {
-    outcomes = [{ kind: "checked", checked_at_ms: NOW, newer: null, other_line: null }];
+    outcomes = [{ kind: "checked", checked_at_ms: NOW, newer: null, other_line: null, current_listed: true }];
     await open();
     expect(checks()).toEqual([{ versionId: ID }]);
     expect(newerTags()).toEqual([]);
   });
 
   it("只有别的版本线上有新版本：不亮标签", async () => {
-    outcomes = [{ kind: "checked", checked_at_ms: NOW, newer: null, other_line: brief("7.0.0", "1.21.4") }];
+    outcomes = [{ kind: "checked", checked_at_ms: NOW, newer: null, other_line: brief("7.0.0", "1.21.4"), current_listed: true }];
     await open();
     expect(checks()).toEqual([{ versionId: ID }]);
+    expect(newerTags()).toEqual([]);
+  });
+
+  it("跟随级别为「不跟随」：打开实例页不发检查，不亮标签", async () => {
+    followLevel = "none";
+    await open();
+    expect(callsOf(ipc, "modpack_sync_status").length).toBeGreaterThan(0);
+    expect(checks()).toEqual([]);
     expect(newerTags()).toEqual([]);
   });
 
@@ -202,7 +234,7 @@ describe("头图的「有新版本」标签", () => {
 
   it("上次查到新版本、这次重查失败：标签收起，不拿上一次的结论接着亮", async () => {
     outcomes = [
-      { kind: "checked", checked_at_ms: NOW, newer: brief("6.3.0", "1.21.1"), other_line: null },
+      { kind: "checked", checked_at_ms: NOW, newer: brief("6.3.0", "1.21.1"), other_line: null, current_listed: true },
       new IpcError("network_failed", "请求 Modrinth 失败：连接超时", { network: "timeout" }),
     ];
     await open();

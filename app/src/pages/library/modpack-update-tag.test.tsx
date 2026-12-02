@@ -53,8 +53,9 @@ const newer: ModpackUpdateCheckDto = {
     loaders: ["fabric"],
   },
   other_line: null,
+  current_listed: true,
 };
-const upToDate: ModpackUpdateCheckDto = { kind: "checked", checked_at_ms: NOW, newer: null, other_line: null };
+const upToDate: ModpackUpdateCheckDto = { kind: "checked", checked_at_ms: NOW, newer: null, other_line: null, current_listed: true };
 
 let view: Rendered | undefined;
 

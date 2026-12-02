@@ -202,7 +202,14 @@ export interface ModpackVersionBriefDto {
 export type ModpackUpdateCheckDto =
   | { kind: "not_checked" }
   | { kind: "current_missing"; checked_at_ms: number }
-  | { kind: "checked"; checked_at_ms: number; newer: ModpackVersionBriefDto | null; other_line: ModpackVersionBriefDto | null };
+  | {
+      kind: "checked";
+      checked_at_ms: number;
+      newer: ModpackVersionBriefDto | null;
+      other_line: ModpackVersionBriefDto | null;
+      /** 当前版本在平台的原始版本列表里且状态为 listed；只靠按 id 直查取到、或在列表里但已被作者收起时为 false。 */
+      current_listed: boolean;
+    };
 
 /** 整合包实例在平台上有没有新版本；只读。 */
 export const checkModpackUpdate = (versionId: string): Promise<ModpackUpdateCheckDto> =>

@@ -9,6 +9,7 @@ import type { InstanceSummary } from "../domain/adapt";
 import { MAX_PARALLEL_TASKS, TASK_HISTORY_LIMIT } from "../domain/limits";
 import { sameGameDir } from "../domain/paths";
 import type { InstallPhase, Task, TaskKind, TaskPhase, TaskSpec } from "../domain/types";
+import { FINISH_MODPACK_UPDATE_COMMAND, MODPACK_SYNC_ERROR, ROLLBACK_MODPACK_COMMAND, UPDATE_MODPACK_COMMAND } from "../ipc/modpack-sync";
 
 export interface TaskDraft {
   id: string;
@@ -78,6 +79,11 @@ export function taskDedupeKey(spec: TaskSpec): string {
       return `update_mod|${String(a.versionId).toLowerCase()}|${String(a.fileName)}`;
     case "update_mods":
       return `update_mods|${String(a.versionId).toLowerCase()}`;
+    // 同一实例同时只排一个整合包的更新、回滚或收尾：后两者的目标取决于前一个做完之后的状态
+    case UPDATE_MODPACK_COMMAND:
+    case ROLLBACK_MODPACK_COMMAND:
+    case FINISH_MODPACK_UPDATE_COMMAND:
+      return `modpack_sync|${String(a.id).toLowerCase()}`;
     default:
       return `${spec.command}|${JSON.stringify(a)}`;
   }
@@ -158,8 +164,35 @@ export const DOWNLOADS_WHEN_RUNNING: Readonly<Record<TaskKind, boolean>> = {
   instance_move: false,
 };
 
-/** 写整个实例目录的命令（新建、导入、补全）：期间实例算「安装中」，后端的实例锁里它与这个实例上的任何别的事都互斥。 */
-export const INSTANCE_TASK_COMMANDS: ReadonlySet<string> = new Set(["install_version", "install_modpack", "repair_instance"]);
+/**
+ * 写整个实例目录的命令（新建、导入、补全，整合包的就地更新、回滚与中断后的收尾）：期间实例算「安装中」，后端的实例锁里
+ * 它与这个实例上的任何别的事都互斥。
+ */
+export const INSTANCE_TASK_COMMANDS: ReadonlySet<string> = new Set([
+  "install_version",
+  "install_modpack",
+  "repair_instance",
+  UPDATE_MODPACK_COMMAND,
+  ROLLBACK_MODPACK_COMMAND,
+  FINISH_MODPACK_UPDATE_COMMAND,
+]);
+
+/** 整合包就地更新的三条任务命令：任务类别同导入（modpack），入队上下文与界面说法另算，见 modpackTaskOp。 */
+export const MODPACK_SYNC_COMMANDS: ReadonlySet<string> = new Set([UPDATE_MODPACK_COMMAND, ROLLBACK_MODPACK_COMMAND, FINISH_MODPACK_UPDATE_COMMAND]);
+
+/**
+ * 整合包任务在界面上算更新还是回滚，不是就地更新的任务为 null。中断后的收尾按方向算：继续完成（complete）是更新，
+ * 回到中断前的版本（revert）是回滚。启动入口、取消确认等处都只经它判断，只看命令与参数，重启后从任务日志恢复的任务同样认得。
+ */
+export function modpackTaskOp(task: Pick<Task, "spec">): "update" | "rollback" | null {
+  const { command, args } = task.spec;
+  if (command === UPDATE_MODPACK_COMMAND) return "update";
+  if (command === ROLLBACK_MODPACK_COMMAND) return "rollback";
+  if (command !== FINISH_MODPACK_UPDATE_COMMAND) return null;
+  if (args.mode === "complete") return "update";
+  if (args.mode === "revert") return "rollback";
+  throw new Error(`${FINISH_MODPACK_UPDATE_COMMAND} 任务的参数 mode 不认识：${JSON.stringify(args.mode)}`);
+}
 
 /** 备份、导出与恢复存档的任务命令；它们都带着 id（实例）与 world（存档文件夹名）两个参数。 */
 export const WORLD_TASK_COMMANDS: ReadonlySet<string> = new Set(["backup_world", "export_world", "restore_world_backup"]);
@@ -359,6 +392,11 @@ export const PHASE_WEIGHT: Readonly<Record<InstallPhase, number>> = {
   restore_verify: 1,
   restore_extract: 8,
   restore_commit: 1,
+  modpack_sync_plan: 1,
+  modpack_sync_fetch: 10,
+  modpack_sync_apply: 2,
+  modpack_sync_restore: 2,
+  modpack_sync_resume: 2,
 };
 
 function phaseProgress(phase: TaskPhase, fraction: number): number {
@@ -601,7 +639,7 @@ export function settledOnRestart(task: Task): boolean {
 }
 
 /**
- * 原样再跑一次结果必然相同的错误码，都只有导入整合包会报，结果只取决于包的字节与实例名：重试带的是同一份参数，本地的包
+ * 原样再跑一次结果必然相同的错误码。前四个只有导入整合包会报，结果只取决于包的字节与实例名：重试带的是同一份参数，本地的包
  * 读的是同一个路径，平台的包重新下载后核对过大小与哈希，还是同一份字节。
  * - modpack_unsafe_path：包里的路径不安全、有符号链接条目，或包里的文件落在实例自己的版本文件上（这一种换一个实例名就能导入）。
  * - modpack_manifest_missing、modpack_unsupported_extension、modpack_unsupported_compression：包里没有清单、文件不是
@@ -609,12 +647,25 @@ export function settledOnRestart(task: Task): boolean {
  * 不在内的：modpack_manifest_invalid，导出整合包也会报它，导出的重试按那一刻盘上的文件重新规划；modpack_corrupt，读盘的
  * 暂时故障也报它，平台的包重新下载正是它的出路；modpack_base_occupied，玩家照原文处理完占着那个版本目录名的版本（改名；
  * 有别的版本继承它时先把它们移走或删掉）之后，原样重试就能成。
+ * 其余十个是整合包就地更新的：任务参数里带着确认过的计划摘要、备份 id 或收尾方式，实例与平台的状态变了之后同一份参数只会
+ * 再被拒一次，要回到整合包卡重新取计划或处理未完成的那次。隔离关闭、路径别名、空间不足、网络与校验类不在内：玩家改了设置
+ * 或环境之后原样重试就能成。
  */
 export const REPEATS_ON_RETRY_CODES: ReadonlySet<string> = new Set([
   "modpack_unsafe_path",
   "modpack_manifest_missing",
   "modpack_unsupported_extension",
   "modpack_unsupported_compression",
+  MODPACK_SYNC_ERROR.planChanged,
+  MODPACK_SYNC_ERROR.backfillUnavailable,
+  MODPACK_SYNC_ERROR.pending,
+  MODPACK_SYNC_ERROR.nothingPending,
+  MODPACK_SYNC_ERROR.noBackup,
+  MODPACK_SYNC_ERROR.rollbackUnlisted,
+  MODPACK_SYNC_ERROR.versionMismatch,
+  MODPACK_SYNC_ERROR.notPlatform,
+  MODPACK_SYNC_ERROR.platformUnsupported,
+  MODPACK_SYNC_ERROR.protectedPath,
 ]);
 
 /**

@@ -7,6 +7,7 @@ import type { ProjectDetail } from "../../ipc/discover";
 import { IpcError } from "../../ipc/errors";
 import type { InstanceModpackDto, InstanceSettingsDto, TemplateInfoDto } from "../../ipc/instances";
 import type { ModpackUpdateCheckDto, ModpackVersionBriefDto } from "../../ipc/modpack";
+import type { ModpackSyncStatusDto } from "../../ipc/modpack-sync";
 import { setBlockCatalog } from "../../mc/catalog";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
@@ -155,7 +156,7 @@ function version(overrides: Partial<ModpackVersionBriefDto>): ModpackVersionBrie
 
 /** 五分钟前查过的一次结果。 */
 function checked(newer: ModpackVersionBriefDto | null, otherLine: ModpackVersionBriefDto | null): ModpackUpdateCheckDto {
-  return { kind: "checked", checked_at_ms: Date.now() - FIVE_MINUTES_MS, newer, other_line: otherLine };
+  return { kind: "checked", checked_at_ms: Date.now() - FIVE_MINUTES_MS, newer, other_line: otherLine, current_listed: true };
 }
 
 function projectDetailDto(pageUrl: string | null): ProjectDetail {
@@ -221,6 +222,24 @@ beforeEach(() => {
   ipc.overrides.set("list_history", () => []);
   ipc.overrides.set("rollback_checks", () => []);
   ipc.overrides.set("template_info", () => NO_TEMPLATE);
+  // 新版本检查要先读到跟随级别
+  ipc.overrides.set("modpack_sync_status", (): ModpackSyncStatusDto => ({
+    ledger: "import",
+    platform: "modrinth",
+    project_id: PROJECT_ID,
+    current: { version_id: "v500", version_number: "5.0.0", name: "Fabulously Optimized 5.0.0", published_at: "2026-10-01T08:00:00Z" },
+    minecraft: "1.21.1",
+    loader: { kind: "fabric", version: "0.16.10" },
+    pack_sha512_known: true,
+    level: "prompt",
+    paused: null,
+    delisted: null,
+    modified_versions: [],
+    pending: null,
+    backups: { pack: [], player_bytes: 0, total_bytes: 0 },
+    rollback_target: null,
+    managed_mods: [],
+  }));
 });
 
 afterEach(() => {
@@ -331,7 +350,7 @@ describe("概览页的整合包卡", () => {
     expect(kv("更新")).toBe("已是最新版本");
 
     await act(async () => {
-      second.resolve({ kind: "checked", checked_at_ms: Date.now(), newer: version({ version_number: "5.1.0" }), other_line: null });
+      second.resolve({ kind: "checked", checked_at_ms: Date.now(), newer: version({ version_number: "5.1.0" }), other_line: null, current_listed: true });
       await settle(20);
     });
     expect(kv("更新")).toBe("有新版本 5.1.0");
