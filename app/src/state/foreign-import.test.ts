@@ -195,6 +195,27 @@ describe("读取 PCL、HMCL 版本设置后写入", () => {
     for (const stop of stops) stop();
   });
 
+  it("写入中途失败：已落盘的实例不能停在旧状态，提交过的实例设置、预览失效并重扫实例列表，原错误照常抛出", async () => {
+    ipc.overrides.set("apply_launcher_settings", () => {
+      // 模拟后端先写完「生存」的隔离与内存，到「创造」时因占用中止
+      instances = instances.map((inst) => (inst.id === "生存" ? { ...inst, memory_mb: 4096, isolated: true } : inst));
+      throw new IpcError("instance_busy", "「创造」正在补全文件");
+    });
+    const fetched: string[] = [];
+    const keys = ["settings:生存", "settings:创造", "foreign:launcher-settings"];
+    const stops = keys.map((key) => resources.subscribe(key, async () => fetched.push(key), () => undefined));
+    await settle();
+    fetched.length = 0;
+    const scans = callsOf(ipc, "list_instances").length;
+
+    await expect(store.actions.applyLauncherSettings(["生存", "创造"])).rejects.toThrow("「创造」正在补全文件");
+    await settle();
+    expect(fetched.sort()).toEqual(["foreign:launcher-settings", "settings:创造", "settings:生存"].sort());
+    expect(callsOf(ipc, "list_instances")).toHaveLength(scans + 1);
+    expect(entry("生存")).toMatchObject({ memoryMb: 4096, isolated: true });
+    for (const stop of stops) stop();
+  });
+
   it("切换游戏目录后版本设置的预览重取：留着旧目录的预览再写入，会写进新目录的同名实例", async () => {
     const fetched: string[] = [];
     const stop = resources.subscribe("foreign:launcher-settings", async () => fetched.push("foreign:launcher-settings"), () => undefined);

@@ -4150,7 +4150,16 @@ export class LauncherStore {
       async applyLauncherSettings(ids) {
         const gameDir = store.currentGameDir();
         if (gameDir === null) throw new Error("还没读到当前的游戏目录，不能写入版本设置");
-        const { applied } = await foreignIpc.applyLauncherSettings(gameDir, ids);
+        let applied: string[];
+        try {
+          ({ applied } = await foreignIpc.applyLauncherSettings(gameDir, ids));
+        } catch (error) {
+          // 后端逐个写入、遇错即停并保留已落盘的实例：失败时不知道停在哪一个，提交过的实例设置、预览与实例列表一并按盘面重读
+          for (const id of ids) invalidateResources(`settings:${id}`);
+          invalidateResources(LAUNCHER_SETTINGS_RESOURCE);
+          await store.fetchInstances().catch((refreshError: unknown) => store.report(ACTION_ERROR.refreshInstances, refreshError));
+          throw error;
+        }
         for (const id of applied) invalidateResources(`settings:${id}`);
         invalidateResources(LAUNCHER_SETTINGS_RESOURCE);
         await store.fetchInstances();
