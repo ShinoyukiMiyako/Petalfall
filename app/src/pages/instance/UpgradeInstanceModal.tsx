@@ -13,9 +13,9 @@ import { Spinner } from "../../art/Spinner";
 import { ACTION_ERROR, LOADER_NAME } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { gameVersionsFromManifest, recommendedLoaderVersion } from "../../domain/game-versions";
-import { defaultInstanceName, instanceNameError } from "../../domain/rules";
+import { instanceNameError } from "../../domain/rules";
 import type { LoaderKind } from "../../domain/types";
-import { useLoadingGate } from "../../lib/loading-gate";
+import { heldView, useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
 import { useRunner } from "../../shell/useRunner";
 import { errorRecord } from "../../state/errors";
@@ -38,11 +38,11 @@ import { Tag } from "../../ui/Tag";
 import { TextInput } from "../../ui/TextInput";
 import { Toggle } from "../../ui/Toggle";
 import { WarnNote } from "../../ui/WarnNote";
+import { defaultCloneName } from "./CloneInstanceModal";
 import { currentVersionLabel, UPGRADE_COPY } from "./upgrade-copy";
 import {
   blockerReason,
   blockersFor,
-  checkView,
   choiceOptions,
   effectiveChoice,
   effectiveLoader,
@@ -96,7 +96,7 @@ export function UpgradeInstanceModal({ inst, lockReason, onClose }: UpgradeInsta
   // 当前就是快照时一开始就列出快照：目标多半也在快照里
   const [showSnapshots, setShowSnapshots] = useState(inst.releaseType === "snapshot");
   const [cloneFirst, setCloneFirst] = useState(true);
-  const [cloneName, setCloneName] = useState(() => defaultInstanceName(UPGRADE_COPY.defaultCopyName(inst.name), ids, inst.name));
+  const [cloneName, setCloneName] = useState(() => defaultCloneName(inst.name, ids));
   const [choices, setChoices] = useState<ReadonlyMap<string, ModChoice>>(() => new Map());
   const [submitting, setSubmitting] = useState(false);
 
@@ -113,7 +113,7 @@ export function UpgradeInstanceModal({ inst, lockReason, onClose }: UpgradeInsta
   const checking = target === null ? mcVersion !== null && loader !== null && loader !== "vanilla" && loaderVersions.status === "loading" : preview.status === "loading";
   const checkGate = useLoadingGate(checking);
   const [held, setHeld] = useState<UpgradePreviewDto | null>(null);
-  const check = checkView(checkGate.view, preview, held);
+  const check = heldView(checkGate.view, preview, held);
   if (checkGate.view === "content" && held !== check.shown) setHeld(check.shown);
 
   const bodyReflow = useReflow<HTMLDivElement>();

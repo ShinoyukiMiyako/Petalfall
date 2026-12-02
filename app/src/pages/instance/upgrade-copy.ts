@@ -36,8 +36,6 @@ export const UPGRADE_COPY = {
   onCopy: "在副本上升级",
   onCopyHint: "先复制此实例，再升级副本。原实例保持不变。",
   copyName: "副本名称",
-  /** 副本的默认名称，重名时由 defaultInstanceName 追加序号。 */
-  defaultCopyName: (name: string) => `${name} 副本`,
   backup: (count: number, bytes: number) => (count === 0 ? "此实例暂无存档，将直接就地升级。" : `将先备份 ${count} 个存档（约 ${formatBytes(bytes)}），再就地升级。`),
   /** 预检还没回来，不知道有几个存档。 */
   backupPending: "将先备份每个存档，再就地升级。",

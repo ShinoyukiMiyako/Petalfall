@@ -35,7 +35,7 @@ export interface CloneInstanceModalProps {
   onClose: () => void;
 }
 
-/** 新实例的默认名：「<原名> 副本」，与现有实例重名时按序号顺延。 */
+/** 新实例的默认名：「<原名> 副本」，与现有实例重名时按序号顺延。升级弹窗「在副本上升级」的副本名也用它。 */
 export function defaultCloneName(name: string, existingIds: readonly string[]): string {
   return defaultInstanceName(CLONE_COPY.defaultName(name), existingIds, name);
 }

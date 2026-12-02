@@ -4,7 +4,6 @@
 import { cloneBlockerReason, LOADER_NAME, upgradeBlockerReason } from "../../copy/flows";
 import { recommendedLoaderVersion, type GameVersion } from "../../domain/game-versions";
 import type { LoaderKind } from "../../domain/types";
-import type { LoadingView } from "../../lib/loading-gate";
 import type { LoaderChoice, LoaderVersionDto } from "../../state/queries/catalog";
 import type {
   CloneBlockerDto,
@@ -193,18 +192,4 @@ export function planFromChoices(preview: UpgradePreviewDto, choices: ReadonlyMap
   }
   const { mc_version, loader, loader_version } = preview.target;
   return { id: preview.id, target: { mc_version, loader, loader_version }, migrations, disable, cloneAs };
-}
-
-// ---------------------------------------------------------------- 预检区
-
-/**
- * 预检区此刻画什么。held 是上一份已经摆出来的结果：换目标后新结果回来之前继续摆着它（加载门亮出加载态后压暗），
- * 不先塌成加载态再撑开。新结果、失败都要等加载门放行（骨架至少停留的那段时间）才换上。
- * stale 只管压暗（等待期不压，回得快时不闪）；busy 从换目标那一刻起就标：摆着的是上一个目标的结果，读屏不能把它当成这一次的。
- */
-export function checkView<T>(gate: LoadingView, preview: Fetched<T>, held: T | null): { view: LoadingView; shown: T | null; failed: boolean; stale: boolean; busy: boolean } {
-  const settled = gate === "content";
-  const shown = settled ? (preview.status === "ready" && preview.data !== undefined ? preview.data : null) : held;
-  const failed = settled && preview.status === "error";
-  return { view: shown !== null || failed ? "content" : gate, shown, failed, stale: gate === "skeleton" && shown !== null, busy: !settled && shown !== null };
 }
