@@ -9,6 +9,8 @@ import { AnimatePresence, motion, useReducedMotionConfig } from "framer-motion";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../art/Icon";
 import { SETTINGS_SECTION_LABEL } from "../../copy/flows";
+import { pluginsAvailable } from "../../domain/plugins";
+import { buildInfo } from "../../lib/app-info";
 import { fade } from "../../lib/motion";
 import { playTween, Slide } from "../../lib/slide";
 import { useLauncherSelector } from "../../state/launcher";
@@ -130,6 +132,8 @@ export function SettingsNav({ section, onSelect }: { section: SettingsSection; o
   const placedAt = useRef<SettingsSection | null>(null);
   const fadeIn = useRef<Animation | null>(null);
   const reduced = useReducedMotionConfig() === true;
+  // 不含插件系统的构建（测试版、正式版）不列「插件」
+  const sections = SETTINGS_SECTIONS.filter((id) => id !== "plugins" || pluginsAvailable(buildInfo()));
 
   useLayoutEffect(() => {
     const nav = navRef.current;
@@ -159,7 +163,7 @@ export function SettingsNav({ section, onSelect }: { section: SettingsSection; o
     <Card padding="none" className={s.navCard}>
       <nav ref={navRef} className={s.nav} aria-label={SETTINGS_NAV_LABEL}>
         <span ref={pillRef} className={s.navPill} aria-hidden="true" />
-        {SETTINGS_SECTIONS.map((id) =>
+        {sections.map((id) =>
           id === "about" ? (
             <AboutButton key={id} on={id === section} onSelect={onSelect} />
           ) : (

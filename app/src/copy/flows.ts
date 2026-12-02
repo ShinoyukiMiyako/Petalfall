@@ -74,6 +74,7 @@ export const INSTANCE_TAB_LABEL = {
   settings: "设置",
   logs: "日志与历史",
   crash: "崩溃诊断",
+  extensions: "扩展",
 } as const;
 
 export const SETTINGS_SECTION_LABEL = {
@@ -83,6 +84,7 @@ export const SETTINGS_SECTION_LABEL = {
   game: "游戏",
   appearance: "外观",
   about: "关于",
+  plugins: "插件",
 } as const;
 
 /** 发布通道（官方构建由版本号推出；自行构建的包标为 local、写「本机构建」，不在这张表里，见 lib/app-info 的 buildInfo）：关于页的通道标与版本信息。 */

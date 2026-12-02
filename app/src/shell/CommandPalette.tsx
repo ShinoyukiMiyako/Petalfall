@@ -14,9 +14,11 @@ import { createPortal, flushSync } from "react-dom";
 import { Icon, type IconName } from "../art/Icon";
 import { ACTION_ERROR, LAUNCH_COPY, LOADER_NAME, MSA_CLIENT_ID_MISSING, PAGE_LABEL, SETTINGS_SECTION_LABEL, accountKindLabel } from "../copy/flows";
 import type { InstanceSummary } from "../domain/adapt";
+import { pluginsAvailable } from "../domain/plugins";
 import { InstanceAvatar } from "../launch/InstanceAvatar";
 import { brokenAction } from "../launch/launchView";
 import { useLaunch, type LaunchEntry } from "../launch/useLaunch";
+import { buildInfo } from "../lib/app-info";
 import { fade, insertItemFade, springs } from "../lib/motion";
 import { REFLOW_PAUSED_ATTR, useReflow } from "../lib/reflow";
 import { playTween } from "../lib/slide";
@@ -64,6 +66,7 @@ const SECTION_KEYWORDS: Readonly<Record<(typeof SETTINGS_SECTIONS)[number], read
   java: ["java", "jdk", "runtime"],
   game: ["game", "youxi", "yx"],
   appearance: ["appearance", "theme", "waiguan", "wg"],
+  plugins: ["plugins", "extensions", "chajian", "cj"],
   about: ["about", "version", "update", "guanyu", "gy"],
 };
 
@@ -223,6 +226,8 @@ function usePaletteEntries(query: string, current: LaunchEntry | null): PaletteE
     entries.push({ id: `jump:${page}`, group: "jump", label: PAGE_LABEL[page], keywords: PAGE_KEYWORDS[page], lastPlayedAt: null, icon: "arrow-right", instance: null, hint: null, navigates: true, run: goTo({ page }) });
   }
   for (const section of SETTINGS_SECTIONS) {
+    // 不含插件系统的构建（测试版、正式版）没有「插件」分区
+    if (section === "plugins" && !pluginsAvailable(buildInfo())) continue;
     entries.push({
       id: `jump:settings:${section}`,
       group: "jump",

@@ -302,7 +302,8 @@ describe.each(MATRIX)("应用冒烟：$tier 档（$width px）· $mode", ({ tier
     await vi.waitFor(() => buttonIn(content(), INSTANCE), WAIT);
     click(buttonIn(content(), INSTANCE));
     await expectPage("instance", INSTANCE);
-    for (const tab of INSTANCE_TABS) {
+    // 「扩展」只在插件系统开着、有插件声明了面板时出现；假后端的插件系统默认关着
+    for (const tab of INSTANCE_TABS.filter((t) => t !== "extensions")) {
       const tabButton = [...content().querySelectorAll<HTMLButtonElement>("[role='tab']")].find((b) => b.textContent?.startsWith(INSTANCE_TAB_LABEL[tab]));
       if (tabButton === undefined) throw new Error(`实例页没有「${INSTANCE_TAB_LABEL[tab]}」分页`);
       click(tabButton);

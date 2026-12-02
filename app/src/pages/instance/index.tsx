@@ -36,6 +36,7 @@ const TAB_ICON = {
   settings: "sliders",
   logs: "terminal",
   crash: "bug",
+  extensions: "layers",
 } as const;
 
 const TAB_ORDER: readonly InstanceTab[] = ["overview", "mods", "settings", "logs", "crash"];
