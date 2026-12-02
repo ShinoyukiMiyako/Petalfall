@@ -838,14 +838,16 @@ mod tests {
             .iter()
             .position(|event| matches!(event, CoreEvent::Phase { plan, index } if plan[*index] == ForeignCopy))
             .unwrap();
-        // 装加载器时的下载进度经下载引擎转发，可能晚于复制这一步的步骤事件才到，按复制的总量认出复制的进度。
+        // 装原版与加载器的下载进度都在复制这一步之前到齐：复制开始之后的进度全是复制自己的。
         let copy_progress: Vec<(u64, u64)> = events[copy_step..]
             .iter()
             .filter_map(|event| match event {
-                CoreEvent::Download(progress)
-                    if progress.total == outcome.copied_files
-                        && progress.total_bytes == Some(outcome.copied_bytes) =>
-                {
+                CoreEvent::Download(progress) => {
+                    assert_eq!(
+                        (progress.total, progress.total_bytes),
+                        (outcome.copied_files, Some(outcome.copied_bytes)),
+                        "{progress:?}"
+                    );
                     Some((progress.finished, progress.bytes))
                 }
                 _ => None,
