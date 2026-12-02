@@ -8,6 +8,9 @@
 //
 // 换皮肤的进行中状态在状态层（useSkinChanging）：弹窗关掉再打开仍看得到，按钮照样忙。结果回来时弹窗已关：
 // 成功照样弹通知，失败交给外层统一报错，不落空；不再替它关弹窗，那时开着的可能是别的账户的弹窗。
+//
+// 皮肤区下方、上传须知之上是披风区（CapeSection）：披风与皮肤各自一次请求，结果不关弹窗。它的状态由这里调 useCapeSection
+// 持有，高度签名并进 layoutKey，披风区变高变矮时面板照样形变。账户类的三种结局与换皮肤同样关弹窗、分流。
 
 import { useIsPresent } from "framer-motion";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -28,6 +31,7 @@ import {
   skinFileRejectionOf,
   useSkinChanging,
   useSkinCooldownUntil,
+  type AccountProblem,
   type PreviousSkinDto,
   type SkinChangeRequest,
   type SkinChangeResult,
@@ -40,6 +44,7 @@ import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { Modal } from "../../ui/Modal";
 import { SegmentedControl } from "../../ui/SegmentedControl";
+import { CapeSection, useCapeSection } from "./CapeSection";
 import { SKIN_COPY } from "./copy";
 import styles from "./SkinDialog.module.css";
 
@@ -49,8 +54,8 @@ const CLIENT_ID_SETTINGS: Route = { page: "settings", section: "general" };
 /** 拖进来的文件按扩展名挑皮肤图，与选择对话框的过滤同一条；改了扩展名的 JPEG、WebP 由后端按文件头拦下。 */
 const PNG_EXTENSION = /\.png$/i;
 
-/** 这个账户能不能从本应用传皮肤：打开时问一次后端（外置账户要读会话档案，失败可重试）。 */
-type UploadOptions = { status: "loading" } | { status: "ready"; skin: boolean } | { status: "error"; error: unknown };
+/** 这个账户能不能从本应用传皮肤与披风：打开时问一次后端（外置账户要读会话档案，失败可重试）。 */
+type UploadOptions = { status: "loading" } | { status: "ready"; skin: boolean; cape: boolean } | { status: "error"; error: unknown };
 
 /** 写在底栏上方的失败：标题说明是哪个动作，正文是后端原文。 */
 interface Failure {
@@ -90,10 +95,10 @@ export function skinFileProblem(error: unknown): string | null {
 
 /**
  * 弹窗的布局签名，交给 Modal 的 layoutKey：只放会改变弹窗高度的东西（两条提示框、选择区下方那一行的文字、旧格式的说明、
- * 底栏上方的失败）。冷却期间每秒重渲染一次，只换按钮的原因提示，不进签名，免得逐秒量布局。
+ * 底栏上方的失败、披风区自己的签名）。冷却期间每秒重渲染一次，只换按钮的原因提示，不进签名，免得逐秒量布局。
  */
-export function skinLayoutKey(parts: { blocked: boolean; optionsFailed: boolean; hint: string; legacy: boolean; failure: string | null }): string {
-  return [parts.blocked ? "blocked" : "", parts.optionsFailed ? "options" : "", parts.hint, parts.legacy ? "legacy" : "", parts.failure ?? ""].join("\n");
+export function skinLayoutKey(parts: { blocked: boolean; optionsFailed: boolean; hint: string; legacy: boolean; failure: string | null; cape: string }): string {
+  return [parts.blocked ? "blocked" : "", parts.optionsFailed ? "options" : "", parts.hint, parts.legacy ? "legacy" : "", parts.failure ?? "", parts.cape].join("\n");
 }
 
 /** 外置登录账户必有服务器名（适配层已校验），这里再取一次是为了让类型收窄。 */
@@ -115,7 +120,7 @@ function useUploadOptions(accountUuid: string): [UploadOptions, () => void] {
     let live = true;
     loadSkinUploadOptions(accountUuid).then(
       (dto) => {
-        if (live) setOptions({ status: "ready", skin: dto.skin });
+        if (live) setOptions({ status: "ready", skin: dto.skin, cape: dto.cape });
       },
       (error: unknown) => {
         if (live) setOptions({ status: "error", error });
@@ -176,20 +181,26 @@ async function revert(ctx: ChangeContext, request: SkinChangeRequest): Promise<v
  * 账户在等回音期间被删时改弹说明，不带动作（账户没了，换不回去）；读回的档案还是旧皮肤时另弹一条说明。
  */
 function announce(ctx: ChangeContext, request: SkinChangeRequest, result: SkinChangeResult): void {
-  const { actions, run, account } = ctx;
-  switch (result.kind) {
-    case "changed": {
-      const done = request.kind === "upload" ? SKIN_COPY.changed : SKIN_COPY.resetDone;
-      const { notes, previous } = result.change;
-      if (notes.includes("account_removed")) {
-        actions.toast("info", done.title, SKIN_COPY.accountRemoved(account.name));
-        return;
-      }
-      const action = revertAction(ctx, previous);
-      actions.toast("success", done.title, done.body, action === undefined ? undefined : { action });
-      if (notes.includes("stale")) actions.toast("info", SKIN_COPY.stale.title, SKIN_COPY.stale.body);
-      return;
-    }
+  const { actions, account } = ctx;
+  if (result.kind !== "changed") {
+    routeProblem(ctx, result.kind);
+    return;
+  }
+  const done = request.kind === "upload" ? SKIN_COPY.changed : SKIN_COPY.resetDone;
+  const { notes, previous } = result.change;
+  if (notes.includes("account_removed")) {
+    actions.toast("info", done.title, SKIN_COPY.accountRemoved(account.name));
+    return;
+  }
+  const action = revertAction(ctx, previous);
+  actions.toast("success", done.title, done.body, action === undefined ? undefined : { action });
+  if (notes.includes("stale")) actions.toast("info", SKIN_COPY.stale.title, SKIN_COPY.stale.body);
+}
+
+/** 换皮肤与换披风共用的账户类分流；关弹窗由调用方做。 */
+function routeProblem(ctx: ChangeContext, problem: AccountProblem): void {
+  const { actions, run } = ctx;
+  switch (problem) {
     case "expired":
       // 闸内续期已把账户落成 expired：重读列表后聚光卡与账户卡原位给出重新登录，同刷新账户信息，不另弹通知
       void run(() => actions.reload("accounts"), ACTION_ERROR.refreshAccounts);
@@ -228,6 +239,16 @@ export function SkinDialog({ account, online, onClose }: SkinDialogProps) {
   useLayoutEffect(() => {
     presentNow.current = present;
   }, [present]);
+  const cape = useCapeSection({
+    account,
+    upload: options,
+    online,
+    cooldown,
+    onAccountProblem: (problem) => {
+      if (presentNow.current) onClose();
+      routeProblem({ actions, run, account }, problem);
+    },
+  });
 
   const server = account.kind === "authlib" ? serverOf(account) : null;
   const blocked = options.status === "ready" && !options.skin;
@@ -393,6 +414,7 @@ export function SkinDialog({ account, online, onClose }: SkinDialogProps) {
         hint,
         legacy,
         failure: failure === null ? null : `${failure.title}\n${describeError(failure.error)}`,
+        cape: cape.layout,
       })}
       footerStart={
         <Button variant="ghost" icon="rollback" loading={pending === "reset"} disabledReason={resetReason} onClick={reset}>
@@ -460,6 +482,7 @@ export function SkinDialog({ account, online, onClose }: SkinDialogProps) {
             {legacy && <p className={styles.hint}>{SKIN_COPY.slimNeedsModern}</p>}
           </div>
         </div>
+        <CapeSection state={cape} />
         <p className={styles.notice}>{server === null ? SKIN_COPY.noticeMicrosoft : SKIN_COPY.noticeAuthlib(server)}</p>
         <Appear>
           {failure !== null && (

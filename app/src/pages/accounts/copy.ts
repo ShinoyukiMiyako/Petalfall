@@ -112,6 +112,45 @@ export const SKIN_COPY = {
   },
 } as const;
 
+/** 「更换皮肤」弹窗里的披风区。 */
+export const CAPE_COPY = {
+  title: "披风",
+  hide: "不显示披风",
+  unnamed: "未命名披风",
+  current: "当前",
+  empty: "此账户暂无披风",
+  listFailed: "无法读取此账户的披风",
+  retry: "重试",
+  pick: "选择图片",
+  pickHint: "请选择一张 64x32 的 PNG 图片",
+  draftLabel: "新披风",
+  upload: "上传披风",
+  clear: "清除披风",
+  clearConfirm: { title: "清除披风？", body: "清除后游戏中将不再显示披风。", confirmLabel: "清除披风" },
+  notAllowed: (server: string) => `${server} 不允许从${APP_NAME}上传披风，请在该服务器的网站上更换`,
+  notAllowedReason: (server: string) => `${server} 不允许从${APP_NAME}上传披风`,
+  optionsFailed: "无法确认服务器是否允许上传披风",
+  noDraft: "请先选择图片",
+  busy: "正在更换披风…",
+  needsNetwork: "联网后才能更换披风",
+  changed: { title: "披风已更换", body: "游戏中需重新进入世界或服务器后才能显示新披风。" },
+  hidden: { title: "已不显示披风", body: "游戏中需重新进入世界或服务器后才能生效。" },
+  cleared: { title: "披风已清除", body: "游戏中需重新进入世界或服务器后才能生效。" },
+  stale: { title: "更改可能稍后才显示", body: "服务器已接受此次更改，读回的档案仍是之前的披风。请稍后刷新账户信息。" },
+  changeFailed: "无法更换披风",
+  uploadFailed: "无法上传披风",
+  clearFailed: "无法清除披风",
+  prepareFailed: "无法读取披风图片",
+  copyError: "复制错误信息",
+  fileError: {
+    unreadable: "无法读取图片，请确认文件存在且未被占用",
+    too_large: "图片超过 1 MB，不是有效的披风文件",
+    unsupported_format: "只支持 PNG 图片",
+    bad_size: (width: number, height: number) => `图片尺寸为 ${width}x${height}，披风只支持 64x32`,
+    decode_failed: "无法解码图片，文件可能已损坏",
+  },
+} as const;
+
 /** 卡片舞台左上角的类型短标。 */
 export const KIND_SHORT: Readonly<Record<AccountKind, string>> = {
   microsoft: "微软",

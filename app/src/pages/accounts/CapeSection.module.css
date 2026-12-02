@@ -1,0 +1,200 @@
+/* 「更换皮肤」弹窗的披风区：与上方的皮肤区以一条细线分开 */
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-12);
+  padding-top: var(--sk-space-16);
+  border-top: 1px solid var(--sk-line);
+}
+
+/* 正版：拥有的披风排成网格，宽度够时一行多放几件 */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: var(--sk-space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 每格定高：骨架与真实的项同高，读到列表时不跳；名称只占一行 */
+.tileCell {
+  display: grid;
+  min-width: 0;
+  height: 104px;
+}
+
+.tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sk-space-8);
+  box-sizing: border-box;
+  min-width: 0;
+  padding: var(--sk-space-8);
+  border: 1px solid var(--sk-line-2);
+  border-radius: var(--sk-r);
+  background: var(--sk-surface);
+  color: var(--sk-text);
+  font: inherit;
+  cursor: pointer;
+  outline: none;
+  transition:
+    transform var(--sk-spring-tap-dur) var(--sk-spring-tap),
+    background-color var(--sk-dur-hover) var(--sk-ease),
+    border-color var(--sk-dur-hover) var(--sk-ease);
+}
+
+.tile:hover:not([data-disabled]) {
+  border-color: var(--sk-accent-line);
+}
+
+.tile[data-active] {
+  border-color: var(--sk-accent-line);
+  background: var(--sk-accent-soft);
+}
+
+.tile:focus-visible {
+  box-shadow: var(--sk-focus);
+}
+
+/* 带原因的禁用：外观同禁用，仍可聚焦看原因 */
+.tile[data-disabled] {
+  opacity: var(--sk-disabled);
+  cursor: not-allowed;
+}
+
+/* 进行中的那一项不降透明度，只换光标：与按钮的加载态一样，和禁用区分开 */
+.tile[aria-busy="true"] {
+  cursor: progress;
+}
+
+.tile:active:not([data-disabled]):not([aria-busy="true"]) {
+  transform: scale(0.98);
+}
+
+/* 减少动画：不缩放，按下时瞬时降到 0.85 不透明度 */
+:global([data-sk-reduced]) .tile:active:not([data-disabled]):not([aria-busy="true"]) {
+  transform: none;
+  opacity: 0.85;
+  transition: none;
+}
+
+.name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+/* 「当前」常驻在角上，只淡入淡出：当前标记挪到另一项时两项都不变形 */
+.currentTag {
+  position: absolute;
+  top: var(--sk-space-4);
+  right: var(--sk-space-4);
+  display: flex;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--sk-dur-hover) var(--sk-ease),
+    visibility var(--sk-dur-hover) var(--sk-ease);
+}
+
+.tile[data-active] .currentTag {
+  opacity: 1;
+  visibility: inherit;
+}
+
+.spinner {
+  position: absolute;
+  top: var(--sk-space-6);
+  left: var(--sk-space-6);
+}
+
+/* 没有图可画时的占位块：「不显示披风」、预览没下下来、还没选草稿，尺寸与披风小图相同 */
+.blank {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 48px;
+  border-radius: var(--sk-r-xs);
+  background: var(--sk-bg-3);
+  color: var(--sk-text-3);
+}
+
+/* 外置登录：左边是草稿小图（大一档），右边两行控件 */
+.upload {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-16);
+}
+
+.draftSlot {
+  display: grid;
+  flex: none;
+}
+
+.draftSlot > .blank {
+  width: 40px;
+  height: 64px;
+}
+
+.controls {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--sk-space-12);
+  min-width: 0;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-8) var(--sk-space-12);
+}
+
+.hint {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}
+
+.empty {
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}
+
+.hint[data-tone="danger"] {
+  color: var(--sk-danger);
+}
+
+/* 服务器不允许上传：控件已各自禁用，说明与占位也跟着淡下去 */
+.upload[data-blocked] .hint {
+  color: var(--sk-text-3);
+}
+
+.upload[data-blocked] .draftSlot {
+  opacity: var(--sk-disabled);
+}
+
+.failureTitle {
+  display: block;
+  font-weight: var(--sk-w-title);
+}
+
+.failureDetail {
+  display: block;
+  user-select: text;
+}
