@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use petalfall_modpack::SafeRelativePath;
-use petalfall_modplatform::{ModrinthClient, Platform};
+use petalfall_modplatform::{CurseForgeClient, CurseForgeFileState, ModrinthClient, Platform};
 
 use super::apply::{mod_default_key, snapshot_filled_lines};
 use super::error::SyncError;
@@ -214,13 +214,31 @@ async fn target_visible_modrinth(
     Ok(version.project_id == binding.project_id && version.status.as_deref() == Some("listed"))
 }
 
-/// CurseForge 平台的回滚目标可见性判定钩子，待 CurseForge 来源适配接入实现。
+/// CurseForge 版本在平台上取得到、属于绑定的工程、且状态可用（已批准/已发布且可下载）才算看得见。
 async fn target_visible_curseforge(
-    _petalfall: &Petalfall,
-    _binding: &Binding,
-    _version_id: &str,
+    petalfall: &Petalfall,
+    binding: &Binding,
+    version_id: &str,
 ) -> Result<bool> {
-    Err(CoreError::PlatformUnsupported)
+    let client = petalfall.curseforge_client()?;
+    target_visible_curseforge_with(&client, binding, version_id).await
+}
+
+async fn target_visible_curseforge_with(
+    client: &CurseForgeClient,
+    binding: &Binding,
+    version_id: &str,
+) -> Result<bool> {
+    let invalid = || CoreError::InvalidProjectId {
+        platform: Platform::CurseForge.display_name(),
+        project_id: format!("{}/{version_id}", binding.project_id),
+    };
+    let mod_id: u32 = binding.project_id.parse().map_err(|_| invalid())?;
+    let file_id: u32 = version_id.parse().map_err(|_| invalid())?;
+    let Some(file) = client.mod_file(mod_id, file_id).await? else {
+        return Ok(false);
+    };
+    Ok(file.mod_id == mod_id && file.state() == CurseForgeFileState::Usable)
 }
 
 /// 回到上一版的应用日志与这次要写的备份记录（还没落盘）。
@@ -1387,14 +1405,130 @@ mod tests {
                 .await
                 .unwrap()
         );
-        let cf_binding = Binding {
+    }
+
+    fn curseforge_file_body(
+        file_id: u32,
+        mod_id: u32,
+        status: Option<u8>,
+        is_available: Option<bool>,
+    ) -> serde_json::Value {
+        let mut body = serde_json::json!({
+            "id": file_id,
+            "modId": mod_id,
+            "displayName": format!("Pack {file_id}"),
+            "fileName": format!("pack-{file_id}.zip"),
+            "releaseType": 1,
+            "hashes": [],
+            "fileDate": "2026-01-01T00:00:00Z",
+            "fileLength": 100,
+            "downloadCount": 1,
+            "gameVersions": ["1.20.1"],
+            "dependencies": [],
+            "fileFingerprint": 1
+        });
+        if let Some(status) = status {
+            body["fileStatus"] = serde_json::json!(status);
+        }
+        if let Some(is_available) = is_available {
+            body["isAvailable"] = serde_json::json!(is_available);
+        }
+        serde_json::json!({ "data": body })
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_curseforge_target_is_visible_only_when_usable_under_the_bound_project() {
+        use petalfall_modplatform::file_status;
+
+        let server = MockServer::start().await;
+        for (file_id, mod_id, status, avail) in [
+            (101, 12345, Some(file_status::APPROVED), Some(true)),
+            (102, 12345, Some(file_status::RELEASED), Some(true)),
+            (103, 99999, Some(file_status::APPROVED), Some(true)),
+            (104, 12345, Some(file_status::ARCHIVED), Some(false)),
+            (105, 12345, Some(file_status::DELETED), Some(false)),
+            (106, 12345, Some(file_status::MALWARE_DETECTED), Some(true)),
+            (107, 12345, Some(file_status::APPROVED), Some(false)),
+            (108, 12345, Some(file_status::APPROVED), None),
+            (109, 12345, None, Some(true)),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(format!("/v1/mods/12345/files/{file_id}")))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(curseforge_file_body(file_id, mod_id, status, avail)),
+                )
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/12345/files/404"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/12345/files/500"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+
+        let client = CurseForgeClient::new(petalfall_base::http::build_client().unwrap(), "k")
+            .with_base_url(server.uri())
+            .with_retry(petalfall_base::retry::RetryPolicy {
+                max_attempts: 1,
+                initial_delay: std::time::Duration::from_millis(1),
+                max_delay: std::time::Duration::from_millis(1),
+                multiplier: 1.0,
+                jitter: false,
+            });
+        let binding = Binding {
             platform: Platform::CurseForge,
             project_id: "12345".into(),
         };
+
+        assert!(
+            target_visible_curseforge_with(&client, &binding, "101")
+                .await
+                .unwrap()
+        );
+        assert!(
+            target_visible_curseforge_with(&client, &binding, "102")
+                .await
+                .unwrap()
+        );
+        for id in ["103", "104", "105", "106", "107", "108", "109", "404"] {
+            assert!(
+                !target_visible_curseforge_with(&client, &binding, id)
+                    .await
+                    .unwrap(),
+                "file_id={id}"
+            );
+        }
+        let err = target_visible_curseforge_with(&client, &binding, "500")
+            .await
+            .unwrap_err();
         assert!(matches!(
-            target_visible(&petalfall, &cf_binding, "67890").await,
-            Err(CoreError::PlatformUnsupported)
+            err,
+            CoreError::ModPlatform(petalfall_modplatform::Error::Status { status: 500, .. })
         ));
+        assert!(matches!(
+            target_visible_curseforge_with(&client, &binding, "not-a-number").await,
+            Err(CoreError::InvalidProjectId {
+                platform: "CurseForge",
+                ..
+            })
+        ));
+
+        let temp = tempfile::tempdir().unwrap();
+        let petalfall = Petalfall::for_test(
+            crate::config::PetalfallConfig::default(),
+            temp.path().to_path_buf(),
+            temp.path().to_path_buf(),
+        )
+        .with_curseforge_base(server.uri())
+        .with_curseforge_key("k");
+        assert!(target_visible(&petalfall, &binding, "101").await.unwrap());
+        assert!(!target_visible(&petalfall, &binding, "104").await.unwrap());
     }
 
     /// 照应用的写法把一次更新落到盘上：暂存区放新文件、两份备份记录先写下，再逐步改名。
