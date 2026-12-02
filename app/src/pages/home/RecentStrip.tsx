@@ -23,7 +23,7 @@ import { useMounted } from "../../lib/useMounted";
 import { useNav, useShell } from "../../shell/shell";
 import { useLauncherSelector, useNow } from "../../state/launcher";
 import { findInstance } from "../../state/selectors";
-import { progressTrack } from "../../state/tasks";
+import { modpackTaskOp, progressTrack } from "../../state/tasks";
 import { useUiShape } from "../../state/ui-shape";
 import { Appear } from "../../ui/Appear";
 import { Button } from "../../ui/Button";
@@ -243,13 +243,16 @@ function launchFace({ instance, view, failure, blocked, repairBlocked, launch, o
       const task = view.task;
       const queued = task === null || task.status === "queued";
       const value = queued ? 0 : task.progress;
+      // 整合包的就地更新与回滚（含中断后的收尾）借安装中的占用，进度环的名称按任务换说法
+      const op = queued ? null : modpackTaskOp(task);
+      const line = op === "update" ? AVATAR_LINE.updating : op === "rollback" ? AVATAR_LINE.rollingBack : AVATAR_LINE.installing;
       return (
         <ProgressRing
           value={value}
           size={36}
           tone="info"
           track={task === null ? undefined : progressTrack(task)}
-          label={view.queuePosition !== null ? AVATAR_LINE.queued(view.queuePosition) : AVATAR_LINE.installing(percent(value))}
+          label={view.queuePosition !== null ? AVATAR_LINE.queued(view.queuePosition) : line(percent(value))}
         />
       );
     }

@@ -30,6 +30,7 @@ import { clamp, isImeComposing } from "../lib/util";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../state/launcher";
 import { sameRoute, type Route } from "../state/route";
 import { findInstance, pinnedInstances } from "../state/selectors";
+import { modpackTaskOp } from "../state/tasks";
 import { showsUpdateDot } from "../state/updater/machine";
 import { useUpdater } from "../state/updater/useUpdater";
 import { Menu, type MenuEntry, type MenuItem, type MenuOpenedBy } from "../ui/Menu";
@@ -94,7 +95,10 @@ export function pinLine(view: LaunchView, inst: InstanceSummary, now: number): s
         if (view.queuePosition === null) throw new Error(`排队中的任务 ${task.id} 没有名次`);
         return AVATAR_LINE.queued(view.queuePosition);
       }
-      return AVATAR_LINE.installing(percent(task.progress));
+      // 整合包的就地更新与回滚（含中断后的收尾）借安装中的占用，副行按任务换说法
+      const op = modpackTaskOp(task);
+      const line = op === "update" ? AVATAR_LINE.updating : op === "rollback" ? AVATAR_LINE.rollingBack : AVATAR_LINE.installing;
+      return line(percent(task.progress));
     }
     case "broken":
       // 整合包没导入完按启动视图的 reimport 判，与菜单第一项给重新导入一致；修不好的补全会被后端拒，不说需要修复

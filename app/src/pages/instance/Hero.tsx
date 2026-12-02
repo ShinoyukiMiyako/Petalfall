@@ -22,6 +22,7 @@ import { useLauncherSelector } from "../../state/launcher";
 import { useModpackUpdate } from "../../state/queries/modpack-follow";
 import { reimportRoute } from "../../state/route";
 import { canPinMore, installTask } from "../../state/selectors";
+import { MODPACK_SYNC_COMMANDS, modpackTaskOp } from "../../state/tasks";
 import { Card } from "../../ui/Card";
 import { Cover } from "../../ui/Cover";
 import { IconButton } from "../../ui/IconButton";
@@ -250,15 +251,22 @@ function StatusChip({ ref, appear, children }: { ref?: Ref<HTMLSpanElement>; app
   );
 }
 
+/** 安装标签的模板：整合包的就地更新与回滚（含中断后的收尾）借安装中的占用，标签按任务换说法。 */
+const INSTALLING_LABEL = { install: HERO_COPY.installing, update: HERO_COPY.updating, rollback: HERO_COPY.rollingBack } as const;
+
 /** 头图上的安装标签：自己订阅本实例任务的百分比文字，进度怎么走都只换这一枚标签，头图其余部分不重渲染。 */
 function InstallingTag({ instanceId }: { instanceId: string }) {
+  const op = useLauncherSelector((s) => {
+    const task = installTask(s, instanceId);
+    return task === null ? null : modpackTaskOp(task);
+  });
   const pct = useLauncherSelector((s) => {
     const task = installTask(s, instanceId);
     if (task === null) return null;
     if (task.status === "running") return percent(task.progress);
     // 新建、导入装好之后到落地重扫回来之前，实例还是安装中：写满格，与概览推满的横幅、「正在刷新」的说明卡一致，
-    // 不翻回「等待安装」（那会在同一格里换成另一宽度的字）。补全不在其中
-    return task.status === "done" && CREATE_COMMANDS.has(task.spec.command) ? percent(1) : null;
+    // 不翻回「等待安装」（那会在同一格里换成另一宽度的字）。整合包的更新与回滚同样留到重扫回来，也写满格；补全不在其中
+    return task.status === "done" && (CREATE_COMMANDS.has(task.spec.command) || MODPACK_SYNC_COMMANDS.has(task.spec.command)) ? percent(1) : null;
   });
   // 排队时就按「等待安装」本身的宽度，不为还没开始的百分比在胶囊里留白；开始之后等宽数字、按最宽的「100%」占住并居中，
   // 百分比逐次变化时标签不变宽，个位数时留白分在两侧。排队换成安装中是换了一件事，标签变宽由标签行的让位接住
@@ -268,10 +276,11 @@ function InstallingTag({ instanceId }: { instanceId: string }) {
         {HERO_COPY.installingQueued}
       </Tag>
     );
-  const text = HERO_COPY.installing(pct);
+  const label = INSTALLING_LABEL[op === null ? "install" : op];
+  const text = label(pct);
   return (
     <Tag tone="info" icon="download" className={styles.num}>
-      <LabelSlot current={text} options={[text, HERO_COPY.installing(percent(1))]} />
+      <LabelSlot current={text} options={[text, label(percent(1))]} />
     </Tag>
   );
 }

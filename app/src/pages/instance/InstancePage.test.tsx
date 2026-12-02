@@ -30,6 +30,9 @@ import { CORE_EVENT } from "../../ipc/tasks";
 import { bootOverrides, callsOf, configDto, deferred, emit, instanceDto, memoryAdviceDto, resetRecorder, settle, type Deferred } from "../../test/launcher";
 import { invalidate, resources } from "../../state/resource";
 import { RemoteImageProvider } from "../../ui/remote-image";
+import type { ModpackSyncOutcomeDto } from "../../ipc/modpack-sync";
+import { modpackSyncOutcomeDto } from "../../test/modpack-update";
+import { HERO_COPY } from "./copy";
 import InstancePage from "./index";
 import { InstallStageTab } from "./InstallStage";
 import { creationRef, creationRefEqual, installStage } from "./model";
@@ -1844,6 +1847,89 @@ describe("实例详情：新建与导入还没装好", () => {
         await settle(20);
       });
     });
+  });
+});
+
+describe("实例详情：整合包的更新与回滚借安装中的占用", () => {
+  const PACK = { instanceId: ID, packName: "Fabulously Optimized" };
+  const update = () =>
+    launcher.actions.updateModpack({
+      ...PACK,
+      fromVersion: "6.4.1",
+      target: { versionId: "fo-650", versionNumber: "6.5.0" },
+      planDigest: "digest-1",
+      confirmed: [],
+      choices: { restore_missing: [], keep_missing: [], adopt_pack: [] },
+    });
+  const live = (el: Element) => el.closest("[inert]") === null;
+  const installChips = () => [...document.querySelectorAll<HTMLElement>('section [class*="_heroChip_"]')].filter((el) => live(el) && /等待安装|安装中|更新中|回滚中/.test(textOf(el)));
+  /** 头图安装标签里的候选：第一条是正在显示的，第二条是占宽的满格。 */
+  const tagOptions = () => {
+    const [chip] = installChips();
+    const slot = chip?.querySelector("[data-align]");
+    if (slot === null || slot === undefined) throw new Error("头图上没有带百分比的安装标签");
+    return [...slot.children].map(textOf);
+  };
+  const progress = (taskId: string) =>
+    act(() => emit(CORE_EVENT, { kind: "download", task_id: `${taskId}#1`, total: 10, finished: 0, bytes: 40_000, total_bytes: 100_000, speed: 1_000 }));
+
+  it.each([
+    ["更新", "update_modpack", update, HERO_COPY.updating],
+    ["回滚", "rollback_modpack", () => launcher.actions.rollbackModpack({ ...PACK, fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false }), HERO_COPY.rollingBack],
+    ["继续完成中断的更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), HERO_COPY.updating],
+    ["回到中断前的版本", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), HERO_COPY.rollingBack],
+    ["补全（照旧）", "repair_instance", () => launcher.actions.repairInstance(ID), HERO_COPY.installing],
+  ])("%s在跑：头图标签按任务写，按同一说法的满格占宽", async (_name, command, start, label) => {
+    ipc.overrides.set(command, () => new Promise(() => undefined));
+    await open("overview");
+    await act(async () => {
+      await start();
+      await settle(20);
+    });
+    const task = launcher.state.tasks.find((t) => t.instanceId === ID);
+    if (task === undefined || task.status !== "running") throw new Error(`${command} 应在进行中`);
+    progress(task.id);
+    await flush();
+    expect(installChips()).toHaveLength(1);
+    expect(tagOptions()).toEqual([label("40%"), label("100%")]);
+  });
+
+  it("更新做完、落地重扫回来之前写「更新中 100%」，不翻回「等待安装」；重扫回来后退场", async () => {
+    const pending = deferred<ModpackSyncOutcomeDto>();
+    ipc.overrides.set("update_modpack", () => pending.promise);
+    await open("overview");
+    await act(async () => {
+      await update();
+      await settle(20);
+    });
+    const task = launcher.state.tasks.find((t) => t.instanceId === ID);
+    if (task === undefined || task.status !== "running") throw new Error("更新任务应在进行中");
+    progress(task.id);
+    await flush();
+    expect(tagOptions()[0]).toBe(HERO_COPY.updating("40%"));
+
+    let release: (() => void) | null = null;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    ipc.overrides.set("list_instances", async () => {
+      await held;
+      return instances;
+    });
+    await act(async () => {
+      pending.resolve(modpackSyncOutcomeDto({ instance_id: ID }));
+      await settle(20);
+    });
+    expect(launcher.state.tasks.find((t) => t.id === task.id)?.status).toBe("done");
+    expect(installChips()).toHaveLength(1);
+    expect(textOf(installChips()[0])).toBe(HERO_COPY.updating("100%"));
+
+    await act(async () => {
+      if (release === null) throw new Error("挂起的重扫没有放行函数");
+      release();
+      await settle(20);
+    });
+    expect(installChips()).toHaveLength(0);
   });
 });
 

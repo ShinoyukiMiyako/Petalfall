@@ -17,7 +17,7 @@ import { capsuleSwap, fade, springs } from "../../lib/motion";
 import { useNav } from "../../shell/shell";
 import { useNow } from "../../state/launcher";
 import { reimportRoute } from "../../state/route";
-import { progressTrack } from "../../state/tasks";
+import { modpackTaskOp, progressTrack } from "../../state/tasks";
 import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
 import { ProgressBar } from "../../ui/ProgressBar";
@@ -226,12 +226,19 @@ function aroundPercent(text: string): readonly [string, string] {
   return [parts[0], parts[1]];
 }
 
-const [INSTALLING_BEFORE, INSTALLING_AFTER] = aroundPercent(LAUNCH_COPY.installingTitle(PERCENT_SLOT));
+/** 安装中的标题按任务分三种：整合包的就地更新与回滚（含中断后的收尾）借安装中的占用，换成各自的说法。 */
+const INSTALLING_TITLE: Readonly<Record<"install" | "update" | "rollback", readonly [string, string]>> = {
+  install: aroundPercent(LAUNCH_COPY.installingTitle(PERCENT_SLOT)),
+  update: aroundPercent(LAUNCH_COPY.updatingTitle(PERCENT_SLOT)),
+  rollback: aroundPercent(LAUNCH_COPY.rollingBackTitle(PERCENT_SLOT)),
+};
 
 function InstallingStatus({ view }: { view: Extract<LaunchView, { kind: "installing" }> }) {
   const task = view.task;
   // 排队（或后端在装、本次运行没有对应任务）时不画进度段：排队可能很久，不定进度条不允许常驻
   const queued = task === null || task.status === "queued";
+  const op = queued ? null : modpackTaskOp(task);
+  const [before, after] = INSTALLING_TITLE[op === null ? "install" : op];
   return (
     <div className={styles.statusProgress}>
       <span className={styles.statusLine}>
@@ -241,9 +248,9 @@ function InstallingStatus({ view }: { view: Extract<LaunchView, { kind: "install
           ) : (
             // 百分数与下面的进度条同一条平滑；平滑只在真有进度时挂上，排队的卡不多带一条弹簧
             <>
-              {INSTALLING_BEFORE}
+              {before}
               <SmoothPercent value={task.progress} track={progressTrack(task)} />
-              {INSTALLING_AFTER}
+              {after}
             </>
           )}
         </span>
