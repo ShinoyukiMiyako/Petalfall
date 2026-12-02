@@ -12,6 +12,7 @@ import { OverlayRoot } from "../../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../../state/appearance";
 import { LauncherProvider, useLauncher, useLauncherSelector, type LauncherApi } from "../../../state/launcher";
+import { sessionById } from "../../../state/selectors";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, emit, instanceDto, resetRecorder, settle } from "../../../test/launcher";
@@ -320,14 +321,15 @@ describe("设置页常规分区：按片订阅", () => {
       await launcher.actions.launch("创造");
       await settle();
     });
-    expect(launcher.state.session).toMatchObject({ instanceId: "创造", phase: "running" });
+    expect(launcher.state.sessions).toEqual([expect.objectContaining({ instanceId: "创造", phase: "running" })]);
+    const [{ taskId: sessionId }] = launcher.state.sessions;
     const before = renders.SettingRow;
     for (let i = 1; i <= 20; i++) {
       act(() => {
-        emit(GAME_LOG_EVENT, { version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
+        emit(GAME_LOG_EVENT, { session_id: sessionId, version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
       });
     }
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(sessionById(launcher.state, sessionId)?.logs).toHaveLength(20);
     expect(renders.SettingRow).toBe(before);
 
     // 经状态层改：「游戏启动后」一行订阅着这一项，计数确实数得到重渲染

@@ -11,6 +11,7 @@ import { SPEED_REFRESH_MS } from "../../lib/progress-display";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider } from "../../shell/shell";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
+import { sessionById } from "../../state/selectors";
 import { render, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, cancelledError, deferred, emit, resetRecorder, settle, type Deferred } from "../../test/launcher";
@@ -197,7 +198,7 @@ async function mountBusy() {
   const queued = launcher.state.tasks.filter((t) => t.status === "queued");
   expect(running).toHaveLength(3);
   expect(queued).toHaveLength(1);
-  expect(launcher.state.session).toMatchObject({ instanceId: "创造", phase: "running" });
+  expect(launcher.state.sessions).toEqual([expect.objectContaining({ instanceId: "创造", phase: "running" })]);
   return { running, queued };
 }
 
@@ -284,13 +285,14 @@ describe("下载任务页按片订阅", () => {
 
   it("游戏运行中推 20 批日志：页面子树一次都不提交", async () => {
     await mountBusy();
+    const [{ taskId: sessionId }] = launcher.state.sessions;
     commits = 0;
     for (let i = 1; i <= 20; i++) {
       act(() => {
-        emit(GAME_LOG_EVENT, { version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
+        emit(GAME_LOG_EVENT, { session_id: sessionId, version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
       });
     }
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(sessionById(launcher.state, sessionId)?.logs).toHaveLength(20);
     expect(commits).toBe(0);
   });
 

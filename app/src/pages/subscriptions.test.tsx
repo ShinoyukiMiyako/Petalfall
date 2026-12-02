@@ -13,6 +13,7 @@ import { OverlayRoot } from "../shell/overlay";
 import { ShellProvider } from "../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
+import { sessionOf } from "../state/selectors";
 import { DEFAULT_UI_SHAPE, UiShapeProvider } from "../state/ui-shape";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcArgs, IpcRecorder } from "../test/fake-bridge";
@@ -181,7 +182,7 @@ async function busy() {
   });
   const [task] = launcher.state.tasks;
   expect(task.status).toBe("running");
-  expect(launcher.state.session).toMatchObject({ instanceId: "创造", phase: "running" });
+  expect(launcher.state.sessions).toEqual([expect.objectContaining({ instanceId: "创造", phase: "running" })]);
   return task;
 }
 
@@ -196,10 +197,12 @@ function downloads(taskId: string) {
   }
 }
 
+/** 推给 busy() 起的那一局（表里只有它一条）。 */
 function logs() {
+  const [{ taskId: sessionId }] = launcher.state.sessions;
   for (let i = 1; i <= 20; i++) {
     act(() => {
-      emit(GAME_LOG_EVENT, { version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
+      emit(GAME_LOG_EVENT, { session_id: sessionId, version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
     });
   }
 }
@@ -270,7 +273,7 @@ describe("发现页", () => {
     downloads(task.id);
     expect(launcher.state.tasks[0].bytes).toBe(20_000);
     logs();
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(sessionOf(launcher.state, "创造")?.logs).toHaveLength(20);
     expect(commits).toBe(0);
     expect(renders.ResultCard).toBe(cards);
   });
@@ -320,7 +323,7 @@ describe("发现页", () => {
     commits = 0;
     downloads(task.id);
     logs();
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(sessionOf(launcher.state, "创造")?.logs).toHaveLength(20);
     expect(commits).toBe(0);
   });
 
@@ -355,7 +358,7 @@ describe("发现页", () => {
     downloads(task.id);
     expect(launcher.state.tasks[0].bytes).toBe(20_000);
     logs();
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(sessionOf(launcher.state, "创造")?.logs).toHaveLength(20);
     expect(commits).toBe(0);
   });
 
@@ -388,7 +391,7 @@ describe("主页", () => {
     commits = 0;
     const before = { ...renders };
     logs();
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(sessionOf(launcher.state, "创造")?.logs).toHaveLength(20);
     expect(commits).toBe(0);
     expect(renders).toEqual(before);
   });
@@ -414,7 +417,7 @@ describe("实例库", () => {
     downloads(task.id);
     commits = 0;
     logs();
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(sessionOf(launcher.state, "创造")?.logs).toHaveLength(20);
     expect(commits).toBe(0);
     expect(renders.InstanceCard).toBe(cards);
   });
