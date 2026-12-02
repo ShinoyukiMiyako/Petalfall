@@ -867,11 +867,8 @@ impl PluginSystem {
             )
         };
         let publisher_key = if let Some(pinned) = pinned {
-            // 签名验不过已固定的钥：不论是换了钥还是内容被改过，都不是原来那位发布者的包。
-            verify(&pinned).map_err(|err| match err {
-                PackageError::Signature(_) => PluginError::PublisherChanged { id: id.clone() },
-                other => other.into(),
-            })?;
+            // 仅当签名与已固定公钥不匹配时归为发布者变更；签名文件损坏、可信注释字段问题或公钥格式错误应原样返回签名错误。
+            verify(&pinned).map_err(|err| map_pinned_verify_error(&id, err))?;
             Some(pinned)
         } else if let Some(listed) = self.index().cached().and_then(|snapshot| {
             snapshot
@@ -1080,6 +1077,16 @@ fn check_replaceable(
             Err(PluginError::PublisherChanged { id: id.to_owned() })
         }
         _ => Ok(()),
+    }
+}
+
+/// 已装插件固定了发布者公钥时，只有签名与公钥不匹配才归为发布者变更；其余签名解析、字段与公钥格式错误原样返回。
+fn map_pinned_verify_error(id: &str, err: PackageError) -> PluginError {
+    match err {
+        PackageError::Signature(petalfall_base::sign::SignError::Mismatch) => {
+            PluginError::PublisherChanged { id: id.to_owned() }
+        }
+        other => other.into(),
     }
 }
 
@@ -2013,6 +2020,81 @@ mod tests {
                 .preview_install(InstallSource::Package { path })
                 .await,
             Err(PluginError::PublisherChanged { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn sideloaded_signature_errors_other_than_mismatch_keep_real_error() {
+        use petalfall_base::sign::SignError;
+
+        let h = Harness::new(true).await;
+        h.publish(
+            "org.example.notice-board",
+            KEY_A,
+            &[("1.4.0", NOW, FIXTURE)],
+        );
+        h.install_from_index("org.example.notice-board", "1.4.0")
+            .await;
+
+        let path = h.sideload_file("notice-board.pfplugin", FIXTURE);
+        let signature = signature_path(&path);
+
+        // 截断或无法解析的 .minisig 应报真实签名错误，而非发布者变更。
+        std::fs::write(&signature, "untrusted comment: truncated\nnot-valid-base64").unwrap();
+        let err = h
+            .system
+            .preview_install(InstallSource::Package { path: path.clone() })
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, PluginError::SignatureInvalid(SignError::Signature(_))),
+            "损坏签名不应误报换钥：{err:?}"
+        );
+
+        // 固定公钥损坏时也应报真实签名错误，而非发布者变更。
+        std::fs::write(&signature, FIXTURE_SIG_A).unwrap();
+        h.system
+            .update_registry(
+                Change::Plugin("org.example.notice-board".into()),
+                |registry| {
+                    registry
+                        .plugins
+                        .get_mut("org.example.notice-board")
+                        .unwrap()
+                        .publisher_key = Some("not-a-valid-key".into());
+                    Ok(())
+                },
+            )
+            .await
+            .unwrap();
+        let err = h
+            .system
+            .preview_install(InstallSource::Package { path })
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, PluginError::SignatureInvalid(SignError::PublicKey(_))),
+            "无效公钥不应误报换钥：{err:?}"
+        );
+
+        // 穷举映射规则：仅 Mismatch 报 PublisherChanged，缺字段/重字段/签名与公钥错均保留 SignatureInvalid。
+        assert!(matches!(
+            map_pinned_verify_error("org.example.a", PackageError::Signature(SignError::Mismatch)),
+            PluginError::PublisherChanged { id } if id == "org.example.a"
+        ));
+        assert!(matches!(
+            map_pinned_verify_error(
+                "org.example.a",
+                PackageError::Signature(SignError::MissingField("api"))
+            ),
+            PluginError::SignatureInvalid(SignError::MissingField("api"))
+        ));
+        assert!(matches!(
+            map_pinned_verify_error(
+                "org.example.a",
+                PackageError::Signature(SignError::DuplicateField("version"))
+            ),
+            PluginError::SignatureInvalid(SignError::DuplicateField("version"))
         ));
     }
 
