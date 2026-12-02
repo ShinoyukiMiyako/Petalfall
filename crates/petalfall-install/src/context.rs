@@ -70,6 +70,10 @@ pub enum InstallPhase {
     RestoreExtract,
     /// 恢复存档备份：现在的存档交出去（生产是回收站），解好的换上。
     RestoreCommit,
+    /// 从其他启动器导入：读取来源实例、定实例名。
+    ForeignRead,
+    /// 从其他启动器导入：复制来源的游戏文件。
+    ForeignCopy,
 }
 
 impl InstallPhase {
@@ -103,6 +107,8 @@ impl InstallPhase {
             Self::RestoreVerify => "restore_verify",
             Self::RestoreExtract => "restore_extract",
             Self::RestoreCommit => "restore_commit",
+            Self::ForeignRead => "foreign_read",
+            Self::ForeignCopy => "foreign_copy",
         }
     }
 }

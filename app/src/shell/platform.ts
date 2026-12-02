@@ -23,6 +23,15 @@ export async function pickDirectory(defaultPath: string, title?: string): Promis
   return open(title === undefined ? { directory: true, multiple: false, defaultPath } : { directory: true, multiple: false, defaultPath, title });
 }
 
+/**
+ * 系统选择文件夹对话框，不带默认位置（由系统决定从哪里打开）：要找的文件夹与启动器已知的目录无关，例如其他启动器的数据目录。
+ * 用户取消为 null。
+ */
+export async function pickFolder(title: string): Promise<string | null> {
+  if (!inTauri()) throw new NoNativeDialogError("选择文件夹", "请在桌面应用中操作");
+  return open({ directory: true, multiple: false, title });
+}
+
 export interface FileFilter {
   /** 对话框里文件类型下拉的名称（「整合包」）。 */
   name: string;

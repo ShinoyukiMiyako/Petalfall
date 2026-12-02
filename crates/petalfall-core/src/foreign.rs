@@ -1,0 +1,1249 @@
+//! 从其他启动器导入实例（Prism Launcher、MultiMC、Modrinth App、CurseForge），以及把 PCL、HMCL 为各版本单独设置的
+//! 启动参数读进落樱的实例设置。只读来源启动器的文件，不改它们。导入复用整合包导入的落盘流程（见 `import`）。
+
+mod curseforge;
+#[cfg(test)]
+mod e2e_tests;
+mod hmcl;
+mod import;
+mod modrinth_app;
+mod pcl;
+mod prism;
+mod settings_migrate;
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use petalfall_base::brand::APP_NAME;
+use petalfall_instance::settings::{
+    MEMORY_MIN_MB, MEMORY_STEP_MB, RESOLUTION_HEIGHT, RESOLUTION_WIDTH,
+};
+use petalfall_instance::{IsolationOverride, JavaSelection, Resolution, VersionSettings};
+use petalfall_modpack::PackLoader;
+use serde::{Deserialize, Serialize};
+use serde_json::error::Category;
+
+use crate::error::{CoreError, Result};
+use crate::facade::Petalfall;
+
+pub use import::{ForeignImportOutcome, PreparedForeignImport};
+pub use settings_migrate::{
+    LauncherSettingsBroken, LauncherSettingsEntry, LauncherSettingsPreview, SettingsSource,
+};
+
+/// 来源启动器。serde 名即 IPC 里的取值。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ForeignLauncher {
+    #[serde(rename = "prism")]
+    Prism,
+    #[serde(rename = "multimc")]
+    MultiMc,
+    #[serde(rename = "modrinth_app")]
+    ModrinthApp,
+    #[serde(rename = "curseforge")]
+    CurseForge,
+}
+
+impl ForeignLauncher {
+    /// 第三方产品名，原样用于报文与日志。
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Prism => "Prism Launcher",
+            Self::MultiMc => "MultiMC",
+            Self::ModrinthApp => "Modrinth App",
+            Self::CurseForge => "CurseForge",
+        }
+    }
+}
+
+/// 指向来源启动器里的一个实例。导入时按它重读来源，不信任前端带回的解析结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForeignInstanceRef {
+    /// Prism、MultiMC、CurseForge：实例文件夹（含 instance.cfg 与 mmc-pack.json，或 minecraftinstance.json）。
+    /// `launcher` 不会是 ModrinthApp。
+    Folder {
+        launcher: ForeignLauncher,
+        dir: PathBuf,
+    },
+    /// Modrinth App：设置目录（含 app.db）与实例在库里的 `path` 列（profiles 下的文件夹名）。
+    ModrinthApp { data_dir: PathBuf, profile: String },
+}
+
+impl ForeignInstanceRef {
+    /// 实例所在的启动器。
+    pub fn launcher(&self) -> ForeignLauncher {
+        match self {
+            Self::Folder { launcher, .. } => *launcher,
+            Self::ModrinthApp { .. } => ForeignLauncher::ModrinthApp,
+        }
+    }
+}
+
+/// 读到了、但落樱不迁移的一项设置。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IgnoredSetting {
+    /// 来源里的键名，如 `MinMemAlloc`、`VersionAdvanceGame`、`extra_launch_args`。映射时才丢下的项来源键名已不可知，
+    /// 用落樱这边的字段名（[`SettingField`] 的 serde 名）。
+    pub key: String,
+    /// 不迁移的原因（书面中文，给人看）。
+    pub reason: String,
+}
+
+/// 来源实例里单独设置的启动参数。`None` 表示来源没有单独设置这一项（跟随来源的全局设置），不迁移。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ForeignLaunchSettings {
+    /// 版本隔离，只有 PCL、HMCL 有：`Some(true)` 隔离，`Some(false)` 不隔离。
+    pub isolation: Option<bool>,
+    /// 最大内存（MB），来源的原值，未取整。
+    pub max_memory_mb: Option<u32>,
+    /// 指定的 Java 可执行文件；相对路径已由解析器按来源的规则解析成绝对路径。
+    pub java: Option<PathBuf>,
+    /// 追加的 JVM 参数，已是落樱的写法（数组来源经 [`join_jvm_args`]）。
+    pub jvm_args: Option<String>,
+    /// 窗口宽高（像素）。
+    pub resolution: Option<(u32, u32)>,
+    pub fullscreen: Option<bool>,
+    /// 实例介绍（Prism 的 notes）。
+    pub description: Option<String>,
+    pub ignored: Vec<IgnoredSetting>,
+}
+
+/// 来源启动器里一个可导入的实例。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForeignInstance {
+    pub source: ForeignInstanceRef,
+    /// 来源里的显示名（新实例名的默认值）。
+    pub name: String,
+    /// 要复制进新实例的游戏文件夹：Prism 为 `<实例>/minecraft` 或 `<实例>/.minecraft`，CurseForge 为实例文件夹，
+    /// Modrinth App 为 `profiles/<path>`。
+    pub game_dir: PathBuf,
+    /// 复制时额外跳过的顶层项（文件或目录名，不分大小写），如 CurseForge 的 `minecraftinstance.json`。
+    pub skip_top_level: Vec<String>,
+    pub minecraft: String,
+    /// 加载器；原版为 `None`。版本不带 MC 前缀。
+    pub loader: Option<PackLoader>,
+    pub settings: ForeignLaunchSettings,
+    /// 来源里有、落樱不导入的组件（如 OptiFine 的 jar 修改、LiteLoader、patches 里的自定义组件），给人看的名字。
+    /// 不为空时仍可导入。
+    pub unsupported: Vec<String>,
+}
+
+/// 来源里一个读不出的实例（或整个来源读不出时的根目录）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForeignBroken {
+    pub dir: PathBuf,
+    /// 原因，取错误的完整原因链（`petalfall_base::error_with_causes`）。
+    pub reason: String,
+}
+
+/// 一个来源启动器的扫描结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForeignSource {
+    pub launcher: ForeignLauncher,
+    /// 启动器数据目录、CurseForge 的 Instances 文件夹，或用户选的文件夹。
+    pub root: PathBuf,
+    /// 按显示名不分大小写排序。
+    pub instances: Vec<ForeignInstance>,
+    pub broken: Vec<ForeignBroken>,
+}
+
+/// 映射成落樱实例设置的哪一项。serde 名即 IPC 里的取值。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingField {
+    MemoryMb,
+    Java,
+    JvmArgs,
+    Resolution,
+    Fullscreen,
+    Isolation,
+    Description,
+}
+
+impl SettingField {
+    /// serde 名，用作映射时丢下的项在 [`IgnoredSetting::key`] 里的键。
+    fn key(self) -> &'static str {
+        match self {
+            Self::MemoryMb => "memory_mb",
+            Self::Java => "java",
+            Self::JvmArgs => "jvm_args",
+            Self::Resolution => "resolution",
+            Self::Fullscreen => "fullscreen",
+            Self::Isolation => "isolation",
+            Self::Description => "description",
+        }
+    }
+}
+
+/// [`ForeignLaunchSettings`] 映射成落樱取值的结果；`None` 为不改这一项。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MappedSettings {
+    /// 已按 512 取整、至少 1024。
+    pub memory_mb: Option<u32>,
+    pub java: Option<PathBuf>,
+    pub jvm_args: Option<String>,
+    pub resolution: Option<Resolution>,
+    pub fullscreen: Option<bool>,
+    pub isolation: Option<IsolationOverride>,
+    pub description: Option<String>,
+    /// 来源的 ignored 加上映射时丢下的（Java 不存在、窗口超范围、内存为 0）。
+    pub ignored: Vec<IgnoredSetting>,
+}
+
+impl MappedSettings {
+    /// 去掉 `fields` 里的项（ignored 原样保留）。
+    pub fn without(&self, fields: &[SettingField]) -> MappedSettings {
+        let mut kept = self.clone();
+        for field in fields {
+            match field {
+                SettingField::MemoryMb => kept.memory_mb = None,
+                SettingField::Java => kept.java = None,
+                SettingField::JvmArgs => kept.jvm_args = None,
+                SettingField::Resolution => kept.resolution = None,
+                SettingField::Fullscreen => kept.fullscreen = None,
+                SettingField::Isolation => kept.isolation = None,
+                SettingField::Description => kept.description = None,
+            }
+        }
+        kept
+    }
+
+    /// 一项要改的都没有（不看 ignored）。
+    pub fn is_empty(&self) -> bool {
+        self.memory_mb.is_none()
+            && self.java.is_none()
+            && self.jvm_args.is_none()
+            && self.resolution.is_none()
+            && self.fullscreen.is_none()
+            && self.isolation.is_none()
+            && self.description.is_none()
+    }
+}
+
+/// 导入前确认要看的。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForeignImportPreview {
+    pub instance: ForeignInstance,
+    /// 将复制的普通文件数与总字节（规则见 import 模块）。
+    pub files: u64,
+    pub bytes: u64,
+    /// 不复制的符号链接与目录联接，相对 game_dir、正斜杠。
+    pub links: Vec<String>,
+    pub mapped: MappedSettings,
+}
+
+/// 把来源设置映射成落樱的取值（取整、查范围、查 Java 文件在不在）。查文件是阻塞 IO，调用方放进 spawn_blocking。
+///
+/// 与落樱默认值相同的取值（不全屏、窗口 1280 × 720）映射为不改：写进仍是默认值的设置什么都不变，留着的话
+/// PCL、HMCL 设置迁移的预览每次都会把它列为「将写入」。
+pub fn map_settings(foreign: &ForeignLaunchSettings) -> MappedSettings {
+    let mut ignored = foreign.ignored.clone();
+
+    let memory_mb = match foreign.max_memory_mb {
+        Some(0) => {
+            ignored.push(dropped(
+                SettingField::MemoryMb,
+                "最大内存为 0 MB".to_owned(),
+            ));
+            None
+        }
+        Some(mb) => Some(round_memory(mb)),
+        None => None,
+    };
+
+    let java = match &foreign.java {
+        Some(path) if !path.is_absolute() => {
+            ignored.push(dropped(
+                SettingField::Java,
+                format!("Java 路径不是绝对路径：{}", path.display()),
+            ));
+            None
+        }
+        Some(path) if !path.is_file() => {
+            ignored.push(dropped(
+                SettingField::Java,
+                format!("未找到 {}", path.display()),
+            ));
+            None
+        }
+        Some(path) => Some(path.clone()),
+        None => None,
+    };
+
+    let jvm_args = foreign
+        .jvm_args
+        .as_deref()
+        .map(str::trim)
+        .filter(|args| !args.is_empty())
+        .map(str::to_owned);
+
+    let resolution = match foreign.resolution {
+        Some((width, height))
+            if in_range(width, RESOLUTION_WIDTH) && in_range(height, RESOLUTION_HEIGHT) =>
+        {
+            let resolution = Resolution { width, height };
+            (resolution != Resolution::default()).then_some(resolution)
+        }
+        Some((width, height)) => {
+            ignored.push(dropped(
+                SettingField::Resolution,
+                format!("窗口大小 {width} × {height} 超出{APP_NAME}允许的范围"),
+            ));
+            None
+        }
+        None => None,
+    };
+
+    let isolation = foreign.isolation.map(|isolated| {
+        if isolated {
+            IsolationOverride::Enabled
+        } else {
+            IsolationOverride::Disabled
+        }
+    });
+
+    let description = foreign
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
+
+    MappedSettings {
+        memory_mb,
+        java,
+        jvm_args,
+        resolution,
+        fullscreen: foreign.fullscreen.filter(|&fullscreen| fullscreen),
+        isolation,
+        description,
+        ignored,
+    }
+}
+
+/// 按 [`MEMORY_STEP_MB`] 取最近的倍数，正好居中时向上，至少 [`MEMORY_MIN_MB`]：实例设置只收这样的值。
+fn round_memory(mb: u32) -> u32 {
+    let rounded = mb.saturating_add(MEMORY_STEP_MB / 2) / MEMORY_STEP_MB * MEMORY_STEP_MB;
+    rounded.max(MEMORY_MIN_MB)
+}
+
+fn in_range(value: u32, (min, max): (u32, u32)) -> bool {
+    (min..=max).contains(&value)
+}
+
+fn dropped(field: SettingField, reason: String) -> IgnoredSetting {
+    IgnoredSetting {
+        key: field.key().to_owned(),
+        reason,
+    }
+}
+
+/// 把映射结果写进一份实例设置。`only_defaults` 为真时只改落樱这边仍是默认值的项，返回因已自定义而保留的项。
+///
+/// 默认值：内存 `None`、Java `Auto`、JVM 参数为空（只有空白也算）、分辨率等于 `Resolution::default()`、不全屏、
+/// 隔离跟随全局、没有介绍。写入前调用方照常 `validate()`。
+pub fn apply_mapped(
+    settings: &mut VersionSettings,
+    mapped: &MappedSettings,
+    only_defaults: bool,
+) -> Vec<SettingField> {
+    let mut kept = Vec::new();
+    let mut take = |field: SettingField, is_default: bool| {
+        if only_defaults && !is_default {
+            kept.push(field);
+            false
+        } else {
+            true
+        }
+    };
+
+    if let Some(memory) = mapped.memory_mb
+        && take(SettingField::MemoryMb, settings.memory_mb.is_none())
+    {
+        settings.memory_mb = Some(memory);
+    }
+    if let Some(java) = &mapped.java
+        && take(SettingField::Java, settings.java == JavaSelection::Auto)
+    {
+        settings.java = JavaSelection::Path(java.clone());
+    }
+    if let Some(args) = &mapped.jvm_args
+        && take(SettingField::JvmArgs, settings.jvm_args.trim().is_empty())
+    {
+        settings.jvm_args = args.clone();
+    }
+    if let Some(resolution) = mapped.resolution
+        && take(
+            SettingField::Resolution,
+            settings.resolution == Resolution::default(),
+        )
+    {
+        settings.resolution = resolution;
+    }
+    if let Some(fullscreen) = mapped.fullscreen
+        && take(SettingField::Fullscreen, !settings.fullscreen)
+    {
+        settings.fullscreen = fullscreen;
+    }
+    if let Some(isolation) = mapped.isolation
+        && take(
+            SettingField::Isolation,
+            settings.isolation == IsolationOverride::FollowGlobal,
+        )
+    {
+        settings.isolation = isolation;
+    }
+    if let Some(description) = &mapped.description
+        && take(SettingField::Description, settings.description.is_none())
+    {
+        settings.description = Some(description.clone());
+    }
+    kept
+}
+
+/// 把参数数组拼成落樱 `jvm_args` 的写法，`petalfall_launch::split_args` 能原样切回。
+///
+/// 含空白、双引号、反斜杠或为空的参数用双引号括起，内部 `\` 写成 `\\`、`"` 写成 `\"`：`split_args` 只在引号内
+/// 认这两种转义。
+pub(crate) fn join_jvm_args(args: &[String]) -> String {
+    let mut joined = String::new();
+    for (index, arg) in args.iter().enumerate() {
+        if index > 0 {
+            joined.push(' ');
+        }
+        let quoted = arg.is_empty()
+            || arg
+                .chars()
+                .any(|c| c.is_whitespace() || c == '"' || c == '\\');
+        if !quoted {
+            joined.push_str(arg);
+            continue;
+        }
+        joined.push('"');
+        for c in arg.chars() {
+            match c {
+                '\\' => joined.push_str("\\\\"),
+                '"' => joined.push_str("\\\""),
+                c => joined.push(c),
+            }
+        }
+        joined.push('"');
+    }
+    joined
+}
+
+/// 一个版本目录里 PCL 或 HMCL 的版本设置：两份都有时取文件修改时间较新的一份（一样新时取 PCL）；都没有为
+/// `Ok(None)`。任一份读不出即报错。阻塞。
+pub(crate) fn read_launcher_settings(
+    version_dir: &Path,
+) -> Result<Option<(SettingsSource, ForeignLaunchSettings)>> {
+    let pcl = pcl::read_version_settings(version_dir)?;
+    let hmcl = hmcl::read_version_settings(version_dir)?;
+    Ok(newer_settings(pcl, hmcl))
+}
+
+fn newer_settings(
+    pcl: Option<(ForeignLaunchSettings, SystemTime)>,
+    hmcl: Option<(ForeignLaunchSettings, SystemTime)>,
+) -> Option<(SettingsSource, ForeignLaunchSettings)> {
+    match (pcl, hmcl) {
+        (None, None) => None,
+        (Some((pcl, _)), None) => Some((SettingsSource::Pcl, pcl)),
+        (None, Some((hmcl, _))) => Some((SettingsSource::Hmcl, hmcl)),
+        (Some((pcl, pcl_time)), Some((hmcl, hmcl_time))) => Some(if hmcl_time > pcl_time {
+            (SettingsSource::Hmcl, hmcl)
+        } else {
+            (SettingsSource::Pcl, pcl)
+        }),
+    }
+}
+
+/// 来源 JSON 读不懂时的原因：只说出错的种类与位置。serde_json 的报文会带上读到的取值（类型不对时整段引出），
+/// 可能是文件里的路径或别的私人内容，原因会显示在界面上、写进日志。
+fn json_reason(err: &serde_json::Error) -> String {
+    match err.classify() {
+        Category::Data => format!("第 {} 行第 {} 列的取值无效", err.line(), err.column()),
+        Category::Syntax | Category::Eof | Category::Io => {
+            format!(
+                "JSON 格式无效（第 {} 行第 {} 列）",
+                err.line(),
+                err.column()
+            )
+        }
+    }
+}
+
+/// 认文件夹用到的标志文件名。
+const INSTANCE_CFG: &str = "instance.cfg";
+const CURSEFORGE_MANIFEST: &str = "minecraftinstance.json";
+const MODRINTH_APP_DB: &str = "app.db";
+const PRISM_CFGS: [&str; 2] = ["prismlauncher.cfg", "polymc.cfg"];
+const MULTIMC_CFG: &str = "multimc.cfg";
+const CURSEFORGE_INSTANCES: &str = "Instances";
+
+/// 用户选的文件夹认成了什么。一种标志对应一支。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FolderShape {
+    /// 含 instance.cfg：Prism 系的单个实例。
+    PrismInstance,
+    /// 含 minecraftinstance.json：CurseForge 的单个实例。
+    CurseForgeInstance,
+    /// 含 app.db：Modrinth App 的设置目录。
+    ModrinthAppData,
+    /// 含 prismlauncher.cfg、polymc.cfg（Prism）或 multimc.cfg（MultiMC）：启动器数据目录。
+    PrismData(ForeignLauncher),
+    /// 含 Instances 子文件夹，或子文件夹里有 minecraftinstance.json：CurseForge 的 Instances 文件夹或其上一级。
+    CurseForgeRoot,
+    /// 子文件夹里有 instance.cfg：Prism 系放实例的文件夹。上一级是 MultiMC 的数据目录时为 MultiMC，否则为 Prism。
+    PrismInstances(ForeignLauncher),
+}
+
+/// 按 [`Petalfall::scan_foreign_folder`] 文档里的顺序认文件夹；都不是为 `Ok(None)`。列不出子文件夹时报错。阻塞。
+fn classify_folder(path: &Path) -> io::Result<Option<FolderShape>> {
+    if path.join(INSTANCE_CFG).is_file() {
+        return Ok(Some(FolderShape::PrismInstance));
+    }
+    if path.join(CURSEFORGE_MANIFEST).is_file() {
+        return Ok(Some(FolderShape::CurseForgeInstance));
+    }
+    if path.join(MODRINTH_APP_DB).is_file() {
+        return Ok(Some(FolderShape::ModrinthAppData));
+    }
+    if let Some(launcher) = data_dir_launcher(path) {
+        return Ok(Some(FolderShape::PrismData(launcher)));
+    }
+    if path.join(CURSEFORGE_INSTANCES).is_dir() {
+        return Ok(Some(FolderShape::CurseForgeRoot));
+    }
+    let mut holds_prism_instance = false;
+    for entry in std::fs::read_dir(path)? {
+        let child = entry?.path();
+        if !child.is_dir() {
+            continue;
+        }
+        // CurseForge 排在 Prism 系前面：两种都有时与上面单个实例的先后一致。
+        if child.join(CURSEFORGE_MANIFEST).is_file() {
+            return Ok(Some(FolderShape::CurseForgeRoot));
+        }
+        holds_prism_instance |= child.join(INSTANCE_CFG).is_file();
+    }
+    if holds_prism_instance {
+        let launcher = path
+            .parent()
+            .and_then(data_dir_launcher)
+            .unwrap_or(ForeignLauncher::Prism);
+        return Ok(Some(FolderShape::PrismInstances(launcher)));
+    }
+    Ok(None)
+}
+
+/// 含 Prism 系启动器的全局设置文件时是哪一家。Prism 先认自己的文件名，再认改名前的旧名，所以两种都有时算 Prism。
+fn data_dir_launcher(dir: &Path) -> Option<ForeignLauncher> {
+    if PRISM_CFGS.iter().any(|cfg| dir.join(cfg).is_file()) {
+        Some(ForeignLauncher::Prism)
+    } else if dir.join(MULTIMC_CFG).is_file() {
+        Some(ForeignLauncher::MultiMc)
+    } else {
+        None
+    }
+}
+
+/// 各家的默认位置，顺序即 [`Petalfall::scan_foreign_launchers`] 返回的顺序。阻塞。
+fn default_roots() -> Vec<(ForeignLauncher, PathBuf)> {
+    let mut roots = prism::default_roots();
+    roots.extend(
+        modrinth_app::default_roots()
+            .into_iter()
+            .map(|root| (ForeignLauncher::ModrinthApp, root)),
+    );
+    roots.extend(
+        curseforge::default_roots()
+            .into_iter()
+            .map(|root| (ForeignLauncher::CurseForge, root)),
+    );
+    roots
+}
+
+/// 扫一个默认位置。阻塞。
+fn scan_default_root(launcher: ForeignLauncher, root: &Path) -> Result<ForeignSource> {
+    match launcher {
+        ForeignLauncher::Prism | ForeignLauncher::MultiMc => prism::scan_root(launcher, root),
+        ForeignLauncher::ModrinthApp => modrinth_app::scan_root(root),
+        ForeignLauncher::CurseForge => curseforge::scan_root(root),
+    }
+}
+
+/// 读用户选的文件夹。阻塞。
+fn scan_folder(path: &Path) -> Result<ForeignSource> {
+    let shape = classify_folder(path).map_err(|source| petalfall_base::Error::Io {
+        path: path.to_owned(),
+        source,
+    })?;
+    let Some(shape) = shape else {
+        return Err(CoreError::ForeignInstanceUnsupported {
+            dir: path.to_owned(),
+            reason: "未识别出其他启动器的实例".to_owned(),
+        });
+    };
+    Ok(match shape {
+        FolderShape::PrismInstance => single_instance(path, prism::read_instance(None, path)?),
+        FolderShape::CurseForgeInstance => single_instance(path, curseforge::read_instance(path)?),
+        FolderShape::ModrinthAppData => modrinth_app::scan_root(path)?,
+        FolderShape::PrismData(launcher) | FolderShape::PrismInstances(launcher) => {
+            prism::scan_root(launcher, path)?
+        }
+        FolderShape::CurseForgeRoot => curseforge::scan_root(path)?,
+    })
+}
+
+/// 选的就是一个实例文件夹：把它包成只有这一个实例的来源。
+fn single_instance(root: &Path, instance: ForeignInstance) -> ForeignSource {
+    ForeignSource {
+        launcher: instance.source.launcher(),
+        root: root.to_owned(),
+        instances: vec![instance],
+        broken: Vec::new(),
+    }
+}
+
+/// 实例按显示名不分大小写排序；同名的按游戏文件夹排，结果稳定。
+fn sort_instances(mut source: ForeignSource) -> ForeignSource {
+    source.instances.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.game_dir.cmp(&b.game_dir))
+    });
+    source
+}
+
+/// 整个来源读不出：来源照样返回，`broken` 里记根目录与原因。
+fn broken_source(launcher: ForeignLauncher, root: PathBuf, err: &CoreError) -> ForeignSource {
+    ForeignSource {
+        launcher,
+        root: root.clone(),
+        instances: Vec::new(),
+        broken: vec![ForeignBroken {
+            dir: root,
+            reason: petalfall_base::error_with_causes(err),
+        }],
+    }
+}
+
+/// 按引用读一个实例。阻塞。
+fn read_instance(source: &ForeignInstanceRef) -> Result<ForeignInstance> {
+    match source {
+        ForeignInstanceRef::Folder {
+            launcher: launcher @ (ForeignLauncher::Prism | ForeignLauncher::MultiMc),
+            dir,
+        } => prism::read_instance(Some(*launcher), dir),
+        ForeignInstanceRef::Folder {
+            launcher: ForeignLauncher::CurseForge,
+            dir,
+        } => curseforge::read_instance(dir),
+        ForeignInstanceRef::Folder {
+            launcher: ForeignLauncher::ModrinthApp,
+            dir,
+        } => Err(CoreError::ForeignInstanceUnsupported {
+            dir: dir.clone(),
+            reason: "Modrinth App 的实例须按设置目录与实例文件夹名读取".to_owned(),
+        }),
+        ForeignInstanceRef::ModrinthApp { data_dir, profile } => {
+            modrinth_app::read_instance(data_dir, profile)
+        }
+    }
+}
+
+impl Petalfall {
+    /// 扫各家的默认位置（不存在的跳过）。各来源互不牵连：一个来源整体读不出（库打不开、cfg 读不懂）时，
+    /// 该来源照样返回，`instances` 为空，`broken` 里一条记根目录与原因。各来源在阻塞线程上并发读。
+    pub async fn scan_foreign_launchers(&self) -> Vec<ForeignSource> {
+        // 找默认位置只看环境变量与几个文件在不在；它的线程异常结束是程序缺陷，没有可归到的来源，照原样抛出。
+        let roots = match tokio::task::spawn_blocking(default_roots).await {
+            Ok(roots) => roots,
+            Err(join) => std::panic::resume_unwind(join.into_panic()),
+        };
+        let scans: Vec<_> = roots
+            .into_iter()
+            .map(|(launcher, root)| {
+                let task_root = root.clone();
+                let scan =
+                    tokio::task::spawn_blocking(move || scan_default_root(launcher, &task_root));
+                (launcher, root, scan)
+            })
+            .collect();
+        let mut sources = Vec::with_capacity(scans.len());
+        for (launcher, root, scan) in scans {
+            let scanned = scan
+                .await
+                .map_err(CoreError::from)
+                .and_then(|scanned| scanned);
+            sources.push(match scanned {
+                Ok(source) => sort_instances(source),
+                Err(err) => {
+                    tracing::warn!(
+                        launcher = launcher.display_name(),
+                        root = %root.display(),
+                        error = %petalfall_base::error_with_causes(&err),
+                        "读取其他启动器的实例失败"
+                    );
+                    broken_source(launcher, root, &err)
+                }
+            });
+        }
+        sources
+    }
+
+    /// 读用户选的文件夹，按下面的顺序认：含 `instance.cfg` → Prism 系单个实例；含 `minecraftinstance.json` →
+    /// CurseForge 单个实例；含 `app.db` → Modrinth App 设置目录；含 `prismlauncher.cfg` / `polymc.cfg` → Prism，
+    /// 含 `multimc.cfg` → MultiMC；含 `Instances` 子目录或子文件夹里有 `minecraftinstance.json` → CurseForge；
+    /// 子文件夹里有 `instance.cfg` → Prism 系的实例目录。都不是报 `ForeignInstanceUnsupported`（原因「未识别出其他
+    /// 启动器的实例」）。路径须为绝对路径。
+    pub async fn scan_foreign_folder(&self, path: &Path) -> Result<ForeignSource> {
+        if !path.is_absolute() {
+            return Err(CoreError::ForeignInstanceUnsupported {
+                dir: path.to_owned(),
+                reason: "路径不是绝对路径".to_owned(),
+            });
+        }
+        let path = path.to_owned();
+        let source = tokio::task::spawn_blocking(move || scan_folder(&path)).await??;
+        Ok(sort_instances(source))
+    }
+
+    /// 按引用读一个实例（分派到各家的 read_instance，阻塞读放进 spawn_blocking）。
+    pub async fn read_foreign_instance(
+        &self,
+        source: &ForeignInstanceRef,
+    ) -> Result<ForeignInstance> {
+        let source = source.clone();
+        tokio::task::spawn_blocking(move || read_instance(&source)).await?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use petalfall_launch::split_args;
+
+    use super::*;
+
+    fn ignored(key: &str, reason: &str) -> IgnoredSetting {
+        IgnoredSetting {
+            key: key.to_owned(),
+            reason: reason.to_owned(),
+        }
+    }
+
+    #[test]
+    fn memory_rounds_to_nearest_step_with_ties_up_and_a_floor() {
+        for (source, mapped) in [
+            (800, 1024),
+            (1280, 1536),
+            (4000, 4096),
+            (7008, 7168),
+            (300, 1024),
+            (2048, 2048),
+        ] {
+            let settings = ForeignLaunchSettings {
+                max_memory_mb: Some(source),
+                ..Default::default()
+            };
+            assert_eq!(map_settings(&settings).memory_mb, Some(mapped), "{source}");
+        }
+        assert_eq!(round_memory(u32::MAX), u32::MAX / 512 * 512);
+    }
+
+    #[test]
+    fn zero_memory_is_not_migrated_and_says_why() {
+        let mapped = map_settings(&ForeignLaunchSettings {
+            max_memory_mb: Some(0),
+            ..Default::default()
+        });
+        assert_eq!(mapped.memory_mb, None);
+        assert_eq!(
+            mapped.ignored,
+            vec![ignored("memory_mb", "最大内存为 0 MB")]
+        );
+    }
+
+    #[test]
+    fn java_must_be_an_existing_absolute_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let java = dir.path().join("javaw.exe");
+        fs::write(&java, b"").unwrap();
+        let mapped = map_settings(&ForeignLaunchSettings {
+            java: Some(java.clone()),
+            ..Default::default()
+        });
+        assert_eq!(mapped.java, Some(java));
+        assert!(mapped.ignored.is_empty());
+
+        let missing = dir.path().join("jdk").join("bin").join("javaw.exe");
+        let mapped = map_settings(&ForeignLaunchSettings {
+            java: Some(missing.clone()),
+            ..Default::default()
+        });
+        assert_eq!(mapped.java, None);
+        assert_eq!(
+            mapped.ignored,
+            vec![ignored("java", &format!("未找到 {}", missing.display()))]
+        );
+
+        // 目录不是可执行文件。
+        let mapped = map_settings(&ForeignLaunchSettings {
+            java: Some(dir.path().to_owned()),
+            ..Default::default()
+        });
+        assert_eq!(mapped.java, None);
+
+        let relative = PathBuf::from("java").join("bin").join("javaw.exe");
+        let mapped = map_settings(&ForeignLaunchSettings {
+            java: Some(relative.clone()),
+            ..Default::default()
+        });
+        assert_eq!(mapped.java, None);
+        assert_eq!(
+            mapped.ignored,
+            vec![ignored(
+                "java",
+                &format!("Java 路径不是绝对路径：{}", relative.display())
+            )]
+        );
+    }
+
+    #[test]
+    fn jvm_args_and_description_are_trimmed_and_blank_ones_dropped_silently() {
+        let mapped = map_settings(&ForeignLaunchSettings {
+            jvm_args: Some("  -Xss4M -XX:+UseG1GC \n".to_owned()),
+            description: Some("\n 樱花生存 \t".to_owned()),
+            ..Default::default()
+        });
+        assert_eq!(mapped.jvm_args.as_deref(), Some("-Xss4M -XX:+UseG1GC"));
+        assert_eq!(mapped.description.as_deref(), Some("樱花生存"));
+
+        let mapped = map_settings(&ForeignLaunchSettings {
+            jvm_args: Some(" \t ".to_owned()),
+            description: Some(String::new()),
+            ..Default::default()
+        });
+        assert_eq!(mapped.jvm_args, None);
+        assert_eq!(mapped.description, None);
+        assert!(mapped.ignored.is_empty());
+    }
+
+    #[test]
+    fn window_size_is_migrated_only_within_range() {
+        let mapped = map_settings(&ForeignLaunchSettings {
+            resolution: Some((854, 480)),
+            ..Default::default()
+        });
+        assert_eq!(
+            mapped.resolution,
+            Some(Resolution {
+                width: 854,
+                height: 480
+            })
+        );
+
+        for (width, height) in [(100, 480), (854, 5000), (7681, 4320)] {
+            let mapped = map_settings(&ForeignLaunchSettings {
+                resolution: Some((width, height)),
+                ..Default::default()
+            });
+            assert_eq!(mapped.resolution, None);
+            assert_eq!(
+                mapped.ignored,
+                vec![ignored(
+                    "resolution",
+                    &format!("窗口大小 {width} × {height} 超出落樱允许的范围")
+                )]
+            );
+        }
+
+        // 边界本身在范围内。
+        let mapped = map_settings(&ForeignLaunchSettings {
+            resolution: Some((7680, 240)),
+            ..Default::default()
+        });
+        assert_eq!(
+            mapped.resolution,
+            Some(Resolution {
+                width: 7680,
+                height: 240
+            })
+        );
+    }
+
+    #[test]
+    fn values_equal_to_defaults_map_to_no_change() {
+        let mapped = map_settings(&ForeignLaunchSettings {
+            resolution: Some((1280, 720)),
+            fullscreen: Some(false),
+            ..Default::default()
+        });
+        assert!(mapped.is_empty());
+        assert!(mapped.ignored.is_empty());
+
+        let mapped = map_settings(&ForeignLaunchSettings {
+            fullscreen: Some(true),
+            ..Default::default()
+        });
+        assert_eq!(mapped.fullscreen, Some(true));
+    }
+
+    #[test]
+    fn isolation_maps_both_ways() {
+        for (source, mapped) in [
+            (Some(true), Some(IsolationOverride::Enabled)),
+            (Some(false), Some(IsolationOverride::Disabled)),
+            (None, None),
+        ] {
+            let settings = ForeignLaunchSettings {
+                isolation: source,
+                ..Default::default()
+            };
+            assert_eq!(map_settings(&settings).isolation, mapped);
+        }
+    }
+
+    #[test]
+    fn source_ignored_settings_come_first_and_are_kept() {
+        let mapped = map_settings(&ForeignLaunchSettings {
+            max_memory_mb: Some(0),
+            ignored: vec![ignored("MinMemAlloc", "落樱只设置最大内存")],
+            ..Default::default()
+        });
+        assert_eq!(
+            mapped.ignored,
+            vec![
+                ignored("MinMemAlloc", "落樱只设置最大内存"),
+                ignored("memory_mb", "最大内存为 0 MB"),
+            ]
+        );
+    }
+
+    #[test]
+    fn joined_jvm_args_split_back_unchanged() {
+        let cases: Vec<Vec<String>> = vec![
+            vec!["-Xss4M".into(), "-XX:+UseG1GC".into()],
+            vec!["-Dpath=C:\\Program Files\\Java".into()],
+            vec!["-Dmsg=say \"hi\"".into(), "".into(), "-Dx=1".into()],
+            vec!["C:\\dir\\".into(), "\\\\server\\share".into()],
+            vec!["-Dname=樱 花".into(), "\t".into()],
+            vec![],
+        ];
+        for args in cases {
+            assert_eq!(split_args(&join_jvm_args(&args)), args, "{args:?}");
+        }
+        assert_eq!(
+            join_jvm_args(&["-Xss4M".into(), "a b".into(), "".into(), "C:\\x".into()]),
+            r#"-Xss4M "a b" "" "C:\\x""#
+        );
+    }
+
+    #[test]
+    fn apply_overwrites_everything_when_not_limited_to_defaults() {
+        let mut settings = VersionSettings {
+            memory_mb: Some(2048),
+            jvm_args: "-Xss1M".into(),
+            fullscreen: true,
+            ..Default::default()
+        };
+        let mapped = MappedSettings {
+            memory_mb: Some(4096),
+            java: Some(PathBuf::from(r"C:\jdk\bin\javaw.exe")),
+            jvm_args: Some("-Xss4M".into()),
+            resolution: Some(Resolution {
+                width: 854,
+                height: 480,
+            }),
+            fullscreen: Some(false),
+            isolation: Some(IsolationOverride::Enabled),
+            description: Some("樱花生存".into()),
+            ignored: Vec::new(),
+        };
+        let kept = apply_mapped(&mut settings, &mapped, false);
+        assert!(kept.is_empty());
+        assert_eq!(
+            settings,
+            VersionSettings {
+                memory_mb: Some(4096),
+                java: JavaSelection::Path(PathBuf::from(r"C:\jdk\bin\javaw.exe")),
+                jvm_args: "-Xss4M".into(),
+                resolution: Resolution {
+                    width: 854,
+                    height: 480,
+                },
+                fullscreen: false,
+                isolation: IsolationOverride::Enabled,
+                description: Some("樱花生存".into()),
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn apply_limited_to_defaults_keeps_customised_fields() {
+        let mapped = MappedSettings {
+            memory_mb: Some(4096),
+            java: Some(PathBuf::from(r"C:\jdk\bin\javaw.exe")),
+            jvm_args: Some("-Xss4M".into()),
+            resolution: Some(Resolution {
+                width: 854,
+                height: 480,
+            }),
+            fullscreen: Some(true),
+            isolation: Some(IsolationOverride::Disabled),
+            description: Some("樱花生存".into()),
+            ignored: Vec::new(),
+        };
+
+        // 全是默认值：全部写入。只有空白的 JVM 参数也算默认。
+        let mut settings = VersionSettings {
+            jvm_args: "  ".into(),
+            ..Default::default()
+        };
+        assert!(apply_mapped(&mut settings, &mapped, true).is_empty());
+        assert_eq!(settings.memory_mb, Some(4096));
+        assert_eq!(settings.jvm_args, "-Xss4M");
+        assert_eq!(settings.isolation, IsolationOverride::Disabled);
+
+        // 全都自定义过：一项不动，全部报为保留。
+        let customised = VersionSettings {
+            memory_mb: Some(2048),
+            java: JavaSelection::Path(PathBuf::from(r"D:\java\bin\java.exe")),
+            jvm_args: "-Xss1M".into(),
+            resolution: Resolution {
+                width: 1920,
+                height: 1080,
+            },
+            fullscreen: true,
+            isolation: IsolationOverride::Enabled,
+            description: Some("原有介绍".into()),
+            ..Default::default()
+        };
+        let mut settings = customised.clone();
+        let kept = apply_mapped(&mut settings, &mapped, true);
+        assert_eq!(settings, customised);
+        assert_eq!(
+            kept,
+            vec![
+                SettingField::MemoryMb,
+                SettingField::Java,
+                SettingField::JvmArgs,
+                SettingField::Resolution,
+                SettingField::Fullscreen,
+                SettingField::Isolation,
+                SettingField::Description,
+            ]
+        );
+
+        // 只自定义过内存：内存保留，其余写入；映射里没有的项不报保留。
+        let mut settings = VersionSettings {
+            memory_mb: Some(2048),
+            ..Default::default()
+        };
+        let partial = MappedSettings {
+            memory_mb: Some(4096),
+            jvm_args: Some("-Xss4M".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            apply_mapped(&mut settings, &partial, true),
+            vec![SettingField::MemoryMb]
+        );
+        assert_eq!(settings.memory_mb, Some(2048));
+        assert_eq!(settings.jvm_args, "-Xss4M");
+    }
+
+    #[test]
+    fn without_drops_listed_fields_and_keeps_ignored() {
+        let mapped = MappedSettings {
+            memory_mb: Some(4096),
+            jvm_args: Some("-Xss4M".into()),
+            fullscreen: Some(true),
+            ignored: vec![ignored("MinMemAlloc", "落樱只设置最大内存")],
+            ..Default::default()
+        };
+        assert!(!mapped.is_empty());
+        let rest = mapped.without(&[SettingField::MemoryMb, SettingField::Fullscreen]);
+        assert_eq!(
+            rest,
+            MappedSettings {
+                jvm_args: Some("-Xss4M".into()),
+                ignored: vec![ignored("MinMemAlloc", "落樱只设置最大内存")],
+                ..Default::default()
+            }
+        );
+        let none = rest.without(&[SettingField::JvmArgs]);
+        assert!(none.is_empty());
+        assert_eq!(none.ignored.len(), 1);
+        assert!(MappedSettings::default().is_empty());
+    }
+
+    #[test]
+    fn newer_settings_file_wins() {
+        let earlier = SystemTime::UNIX_EPOCH;
+        let later = earlier + std::time::Duration::from_secs(60);
+        let pcl = ForeignLaunchSettings {
+            max_memory_mb: Some(2048),
+            ..Default::default()
+        };
+        let hmcl = ForeignLaunchSettings {
+            max_memory_mb: Some(4096),
+            ..Default::default()
+        };
+        assert_eq!(newer_settings(None, None), None);
+        assert_eq!(
+            newer_settings(Some((pcl.clone(), later)), Some((hmcl.clone(), earlier))),
+            Some((SettingsSource::Pcl, pcl.clone()))
+        );
+        assert_eq!(
+            newer_settings(Some((pcl.clone(), earlier)), Some((hmcl.clone(), later))),
+            Some((SettingsSource::Hmcl, hmcl.clone()))
+        );
+        assert_eq!(
+            newer_settings(None, Some((hmcl.clone(), earlier))),
+            Some((SettingsSource::Hmcl, hmcl))
+        );
+    }
+
+    /// 在 `dir` 下建文件（中间目录一并建）。
+    fn touch(dir: &Path, relative: &str) {
+        let path = dir.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"").unwrap();
+    }
+
+    fn shape_of(build: impl FnOnce(&Path)) -> Option<FolderShape> {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("picked");
+        fs::create_dir(&root).unwrap();
+        build(&root);
+        classify_folder(&root).unwrap()
+    }
+
+    #[test]
+    fn classifies_each_kind_of_folder() {
+        use FolderShape::*;
+        assert_eq!(shape_of(|d| touch(d, "instance.cfg")), Some(PrismInstance));
+        assert_eq!(
+            shape_of(|d| touch(d, "minecraftinstance.json")),
+            Some(CurseForgeInstance)
+        );
+        assert_eq!(shape_of(|d| touch(d, "app.db")), Some(ModrinthAppData));
+        assert_eq!(
+            shape_of(|d| touch(d, "prismlauncher.cfg")),
+            Some(PrismData(ForeignLauncher::Prism))
+        );
+        assert_eq!(
+            shape_of(|d| touch(d, "polymc.cfg")),
+            Some(PrismData(ForeignLauncher::Prism))
+        );
+        assert_eq!(
+            shape_of(|d| touch(d, "multimc.cfg")),
+            Some(PrismData(ForeignLauncher::MultiMc))
+        );
+        assert_eq!(
+            shape_of(|d| fs::create_dir(d.join("Instances")).unwrap()),
+            Some(CurseForgeRoot)
+        );
+        assert_eq!(
+            shape_of(|d| touch(d, "Create Together/minecraftinstance.json")),
+            Some(CurseForgeRoot)
+        );
+        assert_eq!(
+            shape_of(|d| touch(d, "1.21.1 Fabric/instance.cfg")),
+            Some(PrismInstances(ForeignLauncher::Prism))
+        );
+        assert_eq!(
+            shape_of(|d| {
+                touch(d, "readme.txt");
+                fs::create_dir(d.join("saves")).unwrap();
+            }),
+            None
+        );
+    }
+
+    #[test]
+    fn earlier_marks_win_over_later_ones() {
+        use FolderShape::*;
+        assert_eq!(
+            shape_of(|d| {
+                touch(d, "instance.cfg");
+                touch(d, "minecraftinstance.json");
+                touch(d, "app.db");
+            }),
+            Some(PrismInstance)
+        );
+        assert_eq!(
+            shape_of(|d| {
+                touch(d, "app.db");
+                touch(d, "prismlauncher.cfg");
+            }),
+            Some(ModrinthAppData)
+        );
+        // Prism 改名前的旧设置文件留在数据目录里时仍是 Prism。
+        assert_eq!(
+            shape_of(|d| {
+                touch(d, "multimc.cfg");
+                touch(d, "prismlauncher.cfg");
+            }),
+            Some(PrismData(ForeignLauncher::Prism))
+        );
+        assert_eq!(
+            shape_of(|d| {
+                touch(d, "prismlauncher.cfg");
+                fs::create_dir(d.join("Instances")).unwrap();
+            }),
+            Some(PrismData(ForeignLauncher::Prism))
+        );
+        assert_eq!(
+            shape_of(|d| {
+                touch(d, "a/instance.cfg");
+                touch(d, "b/minecraftinstance.json");
+            }),
+            Some(CurseForgeRoot)
+        );
+    }
+
+    #[test]
+    fn instances_folder_under_multimc_data_dir_is_multimc() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("MultiMC");
+        touch(&data, "multimc.cfg");
+        touch(&data, "instances/1.20.1 Forge/instance.cfg");
+        assert_eq!(
+            classify_folder(&data.join("instances")).unwrap(),
+            Some(FolderShape::PrismInstances(ForeignLauncher::MultiMc))
+        );
+    }
+
+    #[test]
+    fn missing_folder_is_an_error_not_an_unknown_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let err = classify_folder(&temp.path().join("gone")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn unrecognised_folder_is_unsupported() {
+        let temp = tempfile::tempdir().unwrap();
+        let err = scan_folder(temp.path()).unwrap_err();
+        assert!(
+            matches!(&err, CoreError::ForeignInstanceUnsupported { dir, reason }
+                if dir == temp.path() && reason == "未识别出其他启动器的实例"),
+            "{err:?}"
+        );
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "无法导入 {}：未识别出其他启动器的实例",
+                temp.path().display()
+            )
+        );
+    }
+}

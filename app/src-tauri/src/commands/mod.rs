@@ -15,6 +15,7 @@ pub mod crash_bisect;
 pub mod diagnostics;
 pub mod discover;
 pub mod error;
+pub mod foreign;
 pub mod hidden_versions;
 pub mod history;
 pub mod instances;

@@ -14,9 +14,11 @@ import {
   CONFIRM_COPY,
   DEVICE_CODE_TIMEOUT_CODE,
   DIAG_BUNDLE_COPY,
+  FOREIGN_TASK_TEXT,
   GAME_DIR_SWITCH_COPY,
   isCrashCategory,
   LAUNCH_COPY,
+  LOADER_NAME,
   MSA_CLIENT_ID_MISSING,
   NEXT_LAUNCH_SUFFIX,
   TASK_INTERRUPTED_CODE,
@@ -76,6 +78,7 @@ import * as configIpc from "../ipc/config";
 import { exportDiagnosticBundle, lastCrash, lastLaunchLog } from "../ipc/diagnostics";
 import { installMod, type InstallableResourceType, type ResourceInstallOutcomeDto } from "../ipc/discover";
 import { CANCELLED_ERROR_CODE, IpcError, isCancelled, isIpcError } from "../ipc/errors";
+import * as foreignIpc from "../ipc/foreign";
 import { listHistory, rollback as rollbackIpc, rollbackChecks } from "../ipc/history";
 import * as instancesIpc from "../ipc/instances";
 import type {
@@ -104,6 +107,7 @@ import { describeError, errorRecord, gameDirDataRejectionOf, itemFailureReason }
 import { MANUAL_LOGIN, type DeviceLogin, type LoginIntent, type LoginKind, type LoginState } from "./login";
 import { network as appNetwork, type NetworkMonitor } from "./online";
 import { MODPACK_SUMMARY_RESOURCE } from "./queries/discover";
+import { LAUNCHER_SETTINGS_RESOURCE } from "./queries/foreign";
 import { MODPACK_HISTORY_RESOURCE, MODPACK_PLAN_RESOURCE, MODPACK_VERSIONS_RESOURCE, modpackHistoryKey } from "./queries/modpack";
 import { MODPACK_SYNC_STATUS_RESOURCE, MODPACK_UPDATE_RESOURCE, modpackSyncStatusKey } from "./queries/modpack-follow";
 import { invalidate as invalidateResources, resources } from "./resource";
@@ -255,6 +259,18 @@ export interface InstallModpackSpec {
   loaderVersion: string | null;
   /** 不装的可选文件落点（本地 .mrpack 预览里取消勾选的）；原样进任务参数，重试照旧带上。 */
   excludedOptional: readonly string[];
+}
+
+/** 从其他启动器导入的入参：名称就是新实例的 id，入队时即可拿到。 */
+export interface ImportForeignSpec {
+  source: foreignIpc.ForeignInstanceRef;
+  name: string;
+  cover: string;
+  /** 来源启动器的显示名（FOREIGN_LAUNCHER_LABEL），任务标题用。 */
+  launcherName: string;
+  mcVersion: string;
+  loader: LoaderKind;
+  loaderVersion: string | null;
 }
 
 export interface InstallResourceSpec {
@@ -625,6 +641,11 @@ export interface LauncherActions {
   // 诊断包
   /** 把诊断包写到 dest（保存对话框选定的 .zip）；instanceId 为 null 时只收落樱自身。成功后发通知，带「打开所在文件夹」。失败原样抛出。 */
   exportDiagnosticBundle(instanceId: string | null, dest: string): Promise<void>;
+  // 从其他启动器导入
+  /** 入队导入任务，返回新实例名。名称不合规或重名时抛错。 */
+  importForeignInstance(spec: ImportForeignSpec): Promise<string>;
+  /** 把 PCL、HMCL 的版本设置写进当前游戏目录的这些实例，返回实际有改动的实例 id；写完重读实例列表、失效 foreign:launcher-settings。 */
+  applyLauncherSettings(ids: readonly string[]): Promise<string[]>;
 }
 
 // ---------------------------------------------------------------- 常量与工具
@@ -633,7 +654,7 @@ export interface LauncherActions {
  * 跑 Forge 系安装器时缺 Java 由后端自己下载，这些任务不管成败都可能多出一个运行时。整合包更新换了加载器版本时同样要跑安装器；
  * 回滚与中断后的收尾只换回文件，不装加载器。
  */
-const MAY_DOWNLOAD_JAVA = new Set(["install_version", "install_modpack", "repair_instance", UPDATE_MODPACK_COMMAND]);
+const MAY_DOWNLOAD_JAVA = new Set(["install_version", "install_modpack", "repair_instance", "import_foreign_instance", UPDATE_MODPACK_COMMAND]);
 
 /** 任务日志里允许重放的命令：防止损坏的日志让前端调用任意命令。install_mods 与 update_mods 是前端的组合任务。 */
 const TASK_COMMANDS = new Set([
@@ -650,6 +671,7 @@ const TASK_COMMANDS = new Set([
   ...WORLD_TASK_COMMANDS,
   "export_modpack",
   MOVE_TASK_COMMAND,
+  "import_foreign_instance",
 ]);
 
 /**
@@ -661,7 +683,7 @@ const LISTED_INSTANCE_SETTINGS = ["description", "cover", "coverImage", "backgro
 /** 前端的组合任务：逐项调后端命令，中途失败或取消时前面几项已经落盘。 */
 const COMPOSITE_TASKS = new Set(["install_mods", "update_mods"]);
 /** 运行期间占着继承链上基底版本的任务命令。整合包的更新、回滚与收尾连同目标的原版与加载器版本目录一起占住。 */
-const BASE_HOLDING_COMMANDS: ReadonlySet<string> = new Set(["repair_instance", "install_modpack", ...MODPACK_SYNC_COMMANDS]);
+const BASE_HOLDING_COMMANDS: ReadonlySet<string> = new Set(["repair_instance", "install_modpack", "import_foreign_instance", ...MODPACK_SYNC_COMMANDS]);
 
 /** opener 插件打开网址的命令（能力里已授予 opener:allow-open-url，默认作用域放行 http 与 https）。 */
 const OPEN_URL_COMMAND = "plugin:opener|open_url";
@@ -872,6 +894,9 @@ function metaFromSpec(task: Task): TaskMeta | null {
       if (op === null) throw new Error(`任务 ${command} 推不出整合包操作的方向`);
       return { type: "modpack_update", instanceId: strArg(args, "id", command), op };
     }
+    case "import_foreign_instance":
+      // 与导入整合包同形：重启后不知道当时侧栏的余量，按「有空位就固定」处理
+      return { type: "modpack", name: strArg(args, "name", command), cover: null, modCount: null, mcVersion: null, loader: "vanilla", loaderVersion: null, autoPin: true };
     default:
       return null;
   }
@@ -1040,11 +1065,14 @@ const INSTANCE_ARG: Readonly<Record<string, string>> = {
   [UPDATE_MODPACK_COMMAND]: "id",
   [ROLLBACK_MODPACK_COMMAND]: "id",
   [FINISH_MODPACK_UPDATE_COMMAND]: "id",
+  // 与 install_modpack 同理
+  import_foreign_instance: "name",
 };
 
 /**
  * 换游戏目录后要重取的按需数据：实例 id 只在一个游戏目录里唯一，同名实例换了目录就是另一个；游玩统计按游戏目录分开记；
- * 多人游戏列表读的是该目录下的 servers.dat。
+ * 多人游戏列表读的是该目录下的 servers.dat；PCL、HMCL 版本设置的预览读的是该目录下的各实例，留着旧目录的预览再写入，
+ * 会按旧目录看到的结果写进新目录的同名实例。
  */
 const GAME_DIR_SCOPED_RESOURCES = [
   "mods",
@@ -1067,6 +1095,7 @@ const GAME_DIR_SCOPED_RESOURCES = [
   MODPACK_VERSIONS_RESOURCE,
   MODPACK_PLAN_RESOURCE,
   MODPACK_HISTORY_RESOURCE,
+  LAUNCHER_SETTINGS_RESOURCE,
 ] as const;
 
 /**
@@ -2570,7 +2599,7 @@ export class LauncherStore {
     // 整合包导入删掉半成品、新建被取消删掉目录时，后端连同固定一起去掉了配置里对这个名字的当前选中与固定服务器记住的实例
     // （新建入队时就把它设成了当前实例）。手里的设置不重读，主页一直指着已删的名字；同一会话里再建同名实例后，选中它会因
     // 与旧值相同而跳过写入，后端记下的当前实例一直是空的
-    if (before.spec.command === "install_modpack" || (before.spec.command === "install_version" && isCancelled(error))) {
+    if (before.spec.command === "install_modpack" || before.spec.command === "import_foreign_instance" || (before.spec.command === "install_version" && isCancelled(error))) {
       this.background(BOOT_SLICE_ERROR.settings, this.fetchSettings());
       invalidateResources("servers");
     }
@@ -4343,6 +4372,43 @@ export class LauncherStore {
       },
       async reload(slice) {
         await store.loadSlice(slice);
+      },
+      // 从其他启动器导入
+      async importForeignInstance(spec) {
+        const nameError = instanceNameError(spec.name, store.instanceIds());
+        if (nameError !== null) throw new Error(nameError);
+        const autoPin = store.getState().sidebarPins.length < SIDEBAR_PIN_LIMIT;
+        // 任务种类沿用 modpack：任务日志按封闭集合校验种类，新种类会让旧版本整份读不了日志
+        store.enqueue(
+          {
+            kind: "modpack",
+            title: FOREIGN_TASK_TEXT.title(spec.launcherName, spec.name),
+            detail: FOREIGN_TASK_TEXT.detail(spec.mcVersion, LOADER_NAME[spec.loader]),
+            instanceId: spec.name,
+            spec: { command: "import_foreign_instance", args: { source: spec.source, name: spec.name } },
+          },
+          { type: "modpack", name: spec.name, cover: spec.cover, modCount: null, mcVersion: spec.mcVersion, loader: spec.loader, loaderVersion: spec.loaderVersion, autoPin },
+          spec.name,
+        );
+        return spec.name;
+      },
+      async applyLauncherSettings(ids) {
+        const gameDir = store.currentGameDir();
+        if (gameDir === null) throw new Error("还没读到当前的游戏目录，不能写入版本设置");
+        let applied: string[];
+        try {
+          ({ applied } = await foreignIpc.applyLauncherSettings(gameDir, ids));
+        } catch (error) {
+          // 后端逐个写入、遇错即停并保留已落盘的实例：失败时不知道停在哪一个，提交过的实例设置、预览与实例列表一并按盘面重读
+          for (const id of ids) invalidateResources(`settings:${id}`);
+          invalidateResources(LAUNCHER_SETTINGS_RESOURCE);
+          await store.fetchInstances().catch((refreshError: unknown) => store.report(ACTION_ERROR.refreshInstances, refreshError));
+          throw error;
+        }
+        for (const id of applied) invalidateResources(`settings:${id}`);
+        invalidateResources(LAUNCHER_SETTINGS_RESOURCE);
+        await store.fetchInstances();
+        return applied;
       },
     };
     return actions;

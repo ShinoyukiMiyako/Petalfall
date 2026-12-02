@@ -52,6 +52,7 @@ import {
 } from "../copy";
 import { overAvailable, unrecorded } from "../game-model";
 import { InstanceStack } from "../InstanceStack";
+import { LauncherSettingsEntry } from "../LauncherSettingsModal";
 import { useLoadedSettings } from "../SettingsGate";
 import { useSettingWrite, type SettingWrite } from "../write";
 import s from "../settings.module.css";
@@ -420,6 +421,7 @@ function GameDirectoryCard() {
             {GAME_DIR_COPY.change}
           </Button>
         </div>
+        <LauncherSettingsEntry />
 
         <div ref={subsection} className={s.subsection}>
           <div className={s.subsectionHead}>

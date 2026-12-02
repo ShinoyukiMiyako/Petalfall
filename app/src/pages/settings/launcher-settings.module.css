@@ -1,0 +1,173 @@
+/*
+ * 读取其他启动器的版本设置：游戏目录卡里的入口行与弹窗。色值、间距、字号全部取令牌。
+ */
+
+/* 入口在当前目录行之下，按钮靠左 */
+.entry {
+  display: flex;
+  margin-top: var(--sk-space-12);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-14);
+  min-width: 0;
+}
+
+.intro {
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}
+
+/* ---------------------------------------------------------------- 列表 */
+
+.list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-6);
+  min-width: 0;
+  padding: var(--sk-space-12) 0;
+  border-top: 1px solid var(--sk-line);
+}
+
+.row:last-child {
+  padding-bottom: 0;
+}
+
+.rowHead {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-body);
+  line-height: var(--sk-lh-body);
+  font-weight: var(--sk-w-medium);
+}
+
+/* 「将写入 n 项」「无需写入」靠右 */
+.status {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+  white-space: nowrap;
+}
+
+/* 将写入的项：键一列、值一列，值是路径与参数时可折行 */
+.changes {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sk-space-4) var(--sk-space-16);
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.change {
+  display: contents;
+}
+
+.changeKey {
+  color: var(--sk-text-2);
+  white-space: nowrap;
+}
+
+.changeValue {
+  min-width: 0;
+  margin: 0;
+  color: var(--sk-text);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.mono {
+  font-family: var(--sk-mono);
+  font-size: var(--sk-fs-mono);
+  line-height: var(--sk-lh-small);
+}
+
+.note {
+  margin: 0;
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+}
+
+.ignored {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+}
+
+.ignoredList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+/* 读不出的文件：路径与原因是后端原文，可选中复制 */
+.path {
+  font-family: var(--sk-mono);
+  font-size: var(--sk-fs-mono);
+  line-height: var(--sk-lh-mono);
+  color: var(--sk-text-2);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.reason {
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-danger);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.calloutTitle {
+  display: block;
+  font-weight: var(--sk-w-medium);
+}
+
+.errorText {
+  display: block;
+  color: var(--sk-text-2);
+  font-family: var(--sk-mono);
+  font-size: var(--sk-fs-mono);
+  line-height: var(--sk-lh-mono);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* ---------------------------------------------------------------- 骨架：两行，与真实的行同样的上下留白与分隔线 */
+
+.skeletonRow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-6);
+  padding: var(--sk-space-12) 0;
+  border-top: 1px solid var(--sk-line);
+}

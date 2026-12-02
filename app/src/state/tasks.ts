@@ -67,6 +67,8 @@ export function taskDedupeKey(spec: TaskSpec): string {
       return `install_version|${String(a.targetName).toLowerCase()}`;
     case "install_modpack":
       return `install_modpack|${String(a.name).toLowerCase()}`;
+    case "import_foreign_instance":
+      return `import_foreign_instance|${String(a.name).toLowerCase()}`;
     case "repair_instance":
       return `repair_instance|${String(a.id).toLowerCase()}`;
     case "install_java":
@@ -165,13 +167,14 @@ export const DOWNLOADS_WHEN_RUNNING: Readonly<Record<TaskKind, boolean>> = {
 };
 
 /**
- * 写整个实例目录的命令（新建、导入、补全，整合包的就地更新、回滚与中断后的收尾）：期间实例算「安装中」，后端的实例锁里
- * 它与这个实例上的任何别的事都互斥。
+ * 写整个实例目录的命令（新建、导入、从其他启动器导入、补全，整合包的就地更新、回滚与中断后的收尾）：期间实例算「安装中」，
+ * 后端的实例锁里它与这个实例上的任何别的事都互斥。
  */
 export const INSTANCE_TASK_COMMANDS: ReadonlySet<string> = new Set([
   "install_version",
   "install_modpack",
   "repair_instance",
+  "import_foreign_instance",
   UPDATE_MODPACK_COMMAND,
   ROLLBACK_MODPACK_COMMAND,
   FINISH_MODPACK_UPDATE_COMMAND,
@@ -203,7 +206,7 @@ export const WORLD_TASK_COMMANDS: ReadonlySet<string> = new Set(["backup_world",
  */
 export const MOVE_TASK_COMMAND = "move_instance";
 
-/** 会报步骤的任务命令（新建、导入整合包、补全与移动实例，导出整合包，恢复存档备份）。开工到第一条步骤事件之间 phase 还是 null，只能靠命令认出它分步。 */
+/** 会报步骤的任务命令（新建、导入整合包、从其他启动器导入、补全与移动实例，导出整合包，恢复存档备份）。开工到第一条步骤事件之间 phase 还是 null，只能靠命令认出它分步。 */
 export const PHASED_TASK_COMMANDS: ReadonlySet<string> = new Set([...INSTANCE_TASK_COMMANDS, MOVE_TASK_COMMAND, "export_modpack", "restore_world_backup"]);
 
 export function isPhasedTask(task: Pick<Task, "spec">): boolean {
@@ -397,6 +400,8 @@ export const PHASE_WEIGHT: Readonly<Record<InstallPhase, number>> = {
   modpack_sync_apply: 2,
   modpack_sync_restore: 2,
   modpack_sync_resume: 2,
+  foreign_read: 1,
+  foreign_copy: 8,
 };
 
 function phaseProgress(phase: TaskPhase, fraction: number): number {
@@ -639,11 +644,13 @@ export function settledOnRestart(task: Task): boolean {
 }
 
 /**
- * 原样再跑一次结果必然相同的错误码。前四个只有导入整合包会报，结果只取决于包的字节与实例名：重试带的是同一份参数，本地的包
+ * 原样再跑一次结果必然相同的错误码。整合包的几个只有导入整合包会报，结果只取决于包的字节与实例名：重试带的是同一份参数，本地的包
  * 读的是同一个路径，平台的包重新下载后核对过大小与哈希，还是同一份字节。
  * - modpack_unsafe_path：包里的路径不安全、有符号链接条目，或包里的文件落在实例自己的版本文件上（这一种换一个实例名就能导入）。
  * - modpack_manifest_missing、modpack_unsupported_extension、modpack_unsupported_compression：包里没有清单、文件不是
  *   认得的扩展名、要解的条目用了不支持的压缩方式。平台的包每次重试都要把整包再下一遍。
+ * - foreign_instance_unsupported：从其他启动器导入时来源读得懂但导入不了（加载器不支持、来源文件夹里有与新实例版本文件
+ *   同名的项等）。重试按同一份来源引用与实例名重读来源，来源原样时结论相同；与版本文件同名的一种换一个实例名就能导入。
  * 不在内的：modpack_manifest_invalid，导出整合包也会报它，导出的重试按那一刻盘上的文件重新规划；modpack_corrupt，读盘的
  * 暂时故障也报它，平台的包重新下载正是它的出路；modpack_base_occupied，玩家照原文处理完占着那个版本目录名的版本（改名；
  * 有别的版本继承它时先把它们移走或删掉）之后，原样重试就能成。
@@ -666,6 +673,7 @@ export const REPEATS_ON_RETRY_CODES: ReadonlySet<string> = new Set([
   MODPACK_SYNC_ERROR.notPlatform,
   MODPACK_SYNC_ERROR.platformUnsupported,
   MODPACK_SYNC_ERROR.protectedPath,
+  "foreign_instance_unsupported",
 ]);
 
 /**
@@ -803,8 +811,8 @@ export function trimHistory(tasks: readonly Task[]): Task[] {
   return tasks.filter((t) => isActiveTask(t) || keep.has(t.id));
 }
 
-/** 新建与导入整合包：按名字在当前目录里建一个新实例，不找已有的实例。 */
-const CREATES_INSTANCE: ReadonlySet<string> = new Set(["install_version", "install_modpack"]);
+/** 新建、导入整合包与从其他启动器导入：按名字在当前目录里建一个新实例，不找已有的实例。 */
+const CREATES_INSTANCE: ReadonlySet<string> = new Set(["install_version", "install_modpack", "import_foreign_instance"]);
 
 /** 任务挂在 key（小写的实例名，与后端的锁键一致）这个实例上、开工时在当前目录里按名字找它。新建与导入不算，见 CREATES_INSTANCE。 */
 function actsOnInstance(task: Task, key: string): boolean {

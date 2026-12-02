@@ -463,7 +463,7 @@ export interface CancelConfirm {
 }
 
 /** 取消后会动到实例本体的任务：新建与导入（取消即撤掉实例）、修复（实例停在文件不完整）。 */
-const CREATE_COMMANDS = new Set(["install_version", "install_modpack"]);
+const CREATE_COMMANDS = new Set(["install_version", "install_modpack", "import_foreign_instance"]);
 const REPAIR_COMMAND = "repair_instance";
 
 /** 实例级任务的实例名。实例 id 就是版本目录名，也是显示名。 */

@@ -1,0 +1,273 @@
+/* 从其他启动器导入：选实例（按来源分组的列表）与确认（名称、复制量、迁移的设置）两步。 */
+
+/* ---- 底栏：左侧说明，右侧按钮；换步时整块淡入 ---- */
+.footer {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sk-space-10);
+  min-width: 0;
+  animation: footer-in var(--sk-dur-in) var(--sk-ease-out) backwards;
+}
+
+@keyframes footer-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.footNote {
+  flex: 1;
+  min-width: 0;
+  margin-right: auto;
+  overflow: hidden;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- 选实例 ---- */
+.choose {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-18);
+}
+
+.groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-18);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+/* 读文件夹时的一行：与列表里的元信息同一字号 */
+.reading {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}
+
+.reading > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 读不出的实例：原因带着完整路径，按实际行数换行、可选中复制 */
+.brokenList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.brokenList > li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+/* 图标与首行文字居中对齐：图标 16，行高按小号字 */
+.brokenList > li > svg {
+  flex: none;
+  margin-top: calc((var(--sk-lh-small) - 16px) / 2);
+  color: var(--sk-warn);
+}
+
+.brokenText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.brokenName {
+  font-weight: var(--sk-w-medium);
+  color: var(--sk-text);
+}
+
+.brokenReason,
+.selectable {
+  color: var(--sk-text-2);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.note {
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}
+
+/* 错误提示里的标题单独成行，下面是后端原文 */
+.errorTitle {
+  display: block;
+  font-weight: var(--sk-w-medium);
+}
+
+.errorBody {
+  display: block;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* 骨架按真实的一组排：标题一行加几行列表，每行与 md 列表行同高 */
+.skeletonRow {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--sk-space-4);
+  height: 56px;
+  padding: 0 var(--sk-space-12);
+}
+
+/* ---- 确认 ---- */
+.confirm {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-18);
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sk-space-14);
+  min-width: 0;
+}
+
+.fields {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sk-space-10);
+  min-width: 0;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-6);
+}
+
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-14);
+  min-width: 0;
+}
+
+.factList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}
+
+/* 带「查看」按钮的一行比文字高：按钮向上下吃掉行距，不把这一行撑高 */
+.factList > li {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+  min-height: var(--sk-lh-small);
+}
+
+.factList > li > svg {
+  flex: none;
+  color: var(--sk-text-3);
+}
+
+/* 按钮外面常驻一层 display: contents 的提示包裹，按后代选 */
+.factList > li button {
+  margin: calc((var(--sk-lh-small) - 30px) / 2) 0;
+}
+
+.linkList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  margin: 0;
+  padding: var(--sk-space-10) var(--sk-space-12);
+  border: 1px solid var(--sk-line);
+  border-radius: var(--sk-r-sm);
+  list-style: none;
+  font-family: var(--sk-mono);
+  font-size: var(--sk-fs-mono-sm);
+  line-height: var(--sk-lh-mono-sm);
+  color: var(--sk-text-2);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+/* 迁移的设置：键一列、值一列，值按实际行数换行（JVM 参数、介绍可能很长） */
+.settings {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sk-space-6) var(--sk-space-18);
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.settings > div {
+  display: contents;
+}
+
+.settings dt {
+  color: var(--sk-text-2);
+  white-space: nowrap;
+}
+
+.settings dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--sk-text);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.plainList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+  overflow-wrap: anywhere;
+}

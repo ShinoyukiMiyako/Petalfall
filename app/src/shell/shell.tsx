@@ -22,7 +22,7 @@ import { launchPromptCopy, type LauncherState, type SliceStatus } from "../state
 import type { Toast } from "../state/toasts";
 import { isSwitchPhase, phaseUpdate } from "../state/updater/machine";
 import { UpdaterProvider, useUpdater, type UpdaterApi } from "../state/updater/useUpdater";
-import { DROP_COPY, FILE_PICK_COPY, FILE_SAVE_COPY, SHELL_ACTION_ERROR } from "../copy/shell";
+import { DROP_COPY, FILE_PICK_COPY, FILE_SAVE_COPY, FOLDER_PICK_COPY, SHELL_ACTION_ERROR } from "../copy/shell";
 import { UPDATE_COPY } from "../copy/updater";
 import { holdScroll } from "../lib/scroll-hold";
 import { isTypingTarget } from "../lib/util";
@@ -47,13 +47,24 @@ import {
   type NavHistory,
 } from "./nav";
 import { OverlayProvider, useOverlayControls, useScrimOpen } from "./overlay";
-import { pickFile as pickNativeFile, pickSaveFile as saveNativeFile, SAVE_FILE_KINDS, withExtension, type SaveFileDialog, type SaveFileKind } from "./platform";
+import {
+  pickFile as pickNativeFile,
+  pickFolder as pickNativeFolder,
+  pickSaveFile as saveNativeFile,
+  SAVE_FILE_KINDS,
+  withExtension,
+  type SaveFileDialog,
+  type SaveFileKind,
+} from "./platform";
 import { useTier, type Tier } from "./tier";
 import { useUpdaterAutoCheck } from "./update-check";
 import { useRunner } from "./useRunner";
 import { useWindowPort } from "./window";
 
 export type { ConfirmOptions } from "../launch/host";
+
+/** 选择文件夹对话框的用途，决定对话框标题。 */
+export type FolderKind = keyof typeof FOLDER_PICK_COPY;
 
 /** 最近一次导航是怎么来的：boot 应用启动后还没导航过，go 压入新项，back / forward 在历史里移动，replace 替换当前项。 */
 export type NavArrival = "boot" | "go" | "back" | "forward" | "replace";
@@ -141,6 +152,8 @@ export interface ShellApi {
   fileDropHint: FileDropHint;
   /** 系统选择文件对话框，按文件种类给出标题与扩展名过滤；用户取消为 null。浏览器预览里没有这个对话框，如实拒绝。 */
   pickFile(kind: FileKind): Promise<string | null>;
+  /** 系统选择文件夹对话框，标题按用途取；用户取消为 null。浏览器预览里没有这个对话框，如实拒绝。 */
+  pickFolder(kind: FolderKind): Promise<string | null>;
   /**
    * 系统保存文件对话框：标题与类型过滤按文件种类取，或由页面直接给出（标题里要写存档名这类）；文件名框预填 defaultName，用户取消为 null。
    * 给回的路径一定带要求的扩展名（类型过滤的第一个）。浏览器预览里没有这个对话框，如实拒绝。页面要保存文件都经这里。
@@ -693,6 +706,8 @@ function ShellCore({ children }: { children: ReactNode }) {
     return pickNativeFile({ title: copy.title, filter: { name: copy.filter, extensions: FILE_KINDS[kind].extensions } });
   }, []);
 
+  const pickFolder = useCallback((kind: FolderKind) => pickNativeFolder(FOLDER_PICK_COPY[kind].title), []);
+
   const saveFile = useCallback(async (target: SaveFileKind | SaveFileDialog, defaultName: string) => {
     const dialog: SaveFileDialog =
       typeof target === "string" ? { title: FILE_SAVE_COPY[target].title, filter: { name: FILE_SAVE_COPY[target].filter, extensions: SAVE_FILE_KINDS[target].extensions } } : target;
@@ -867,6 +882,7 @@ function ShellCore({ children }: { children: ReactNode }) {
       registerJarDrop: fileDrop.registerJarDrop,
       fileDropHint: fileDrop.hint,
       pickFile,
+      pickFolder,
       saveFile,
       runToastAction,
       copyText,
@@ -893,6 +909,7 @@ function ShellCore({ children }: { children: ReactNode }) {
       openUpdatePanel,
       palette,
       pickFile,
+      pickFolder,
       registerFind,
       registerShortcut,
       runToastAction,

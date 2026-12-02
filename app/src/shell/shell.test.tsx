@@ -23,7 +23,7 @@ import { NAV_ANCHOR_ATTR } from "../ui/Page";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { accountDto, bootOverrides, callsOf, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
 import { OverlayRoot } from "./overlay";
-import { pickSaveFile } from "./platform";
+import { pickFolder, pickSaveFile } from "./platform";
 import { ShellProvider, useNav, usePetalsPaused, useShell, type NavApi, type ShellApi } from "./shell";
 import { UpdatePanelMount } from "./UpdatePanel";
 import { browserWindowPort, WindowPortProvider, type WindowPort } from "./window";
@@ -34,7 +34,7 @@ const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }))
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
 vi.mock("./platform", async (orig) => {
   const actual = await orig<typeof import("./platform")>();
-  return { ...actual, pickSaveFile: vi.fn(actual.pickSaveFile) };
+  return { ...actual, pickSaveFile: vi.fn(actual.pickSaveFile), pickFolder: vi.fn(actual.pickFolder) };
 });
 /** 外壳核心每渲染一次调一次自动检查：数它的调用就是数外壳核心（连同自动检查自己的订阅）的渲染次数。 */
 const coreRenders = vi.hoisted(() => ({ count: 0 }));
@@ -1525,5 +1525,24 @@ describe("外壳：选择文件", () => {
   it("浏览器预览里没有系统对话框：如实拒绝", async () => {
     await mount();
     await expect(shell.pickFile("modpack")).rejects.toThrow("浏览器预览里没有系统的选择文件对话框");
+  });
+});
+
+describe("外壳：选择文件夹", () => {
+  afterEach(() => {
+    vi.mocked(pickFolder).mockReset();
+  });
+
+  it("标题按用途取外壳的表；选中给出路径，取消为 null", async () => {
+    vi.mocked(pickFolder).mockResolvedValueOnce("D:\\游戏\\启动器数据").mockResolvedValueOnce(null);
+    await mount();
+    await expect(shell.pickFolder("foreignLauncher")).resolves.toBe("D:\\游戏\\启动器数据");
+    await expect(shell.pickFolder("foreignLauncher")).resolves.toBeNull();
+    expect(vi.mocked(pickFolder).mock.calls).toEqual([["选择其他启动器或实例所在的文件夹"], ["选择其他启动器或实例所在的文件夹"]]);
+  });
+
+  it("浏览器预览里没有系统对话框：如实拒绝", async () => {
+    await mount();
+    await expect(shell.pickFolder("foreignLauncher")).rejects.toThrow("浏览器预览里没有系统的选择文件夹对话框");
   });
 });

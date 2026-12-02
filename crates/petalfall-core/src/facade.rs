@@ -10,7 +10,7 @@
 //! 经它装配的下载池与 Java 下载都会响应取消。
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use petalfall_auth::MsaEndpoints;
@@ -600,27 +600,22 @@ impl Petalfall {
     }
 
     /// 同 [`download_pool`](Self::download_pool)，并把池里每一批的进度快照节流成
-    /// [`CoreEvent::Download`] 投进 `events`。`events` 为 `None` 时与 `download_pool` 相同。
+    /// [`CoreEvent::Download`] 投进 `events`。`events` 为 `None` 时不转发。
     ///
-    /// 转发任务在池被丢弃（watch 发送端全部释放）后发出最后一份快照再结束，因此调用方等事件
-    /// 通道排空时会等到它。
-    pub(crate) fn download_pool_reporting(&self, events: Option<&EventSink>) -> DownloadPool {
+    /// 池放下时当场补发还没转出去的最后一份快照，之后不再转发，见 [`ReportingPool`]。
+    pub(crate) fn download_pool_reporting(&self, events: Option<&EventSink>) -> ReportingPool {
         let pool = self.download_pool();
         let Some(sink) = events.cloned() else {
-            return pool;
+            return ReportingPool {
+                pool,
+                _forward: None,
+            };
         };
-        let (tx, mut rx) = watch::channel(DownloadProgress::default());
-        tokio::spawn(async move {
-            while rx.changed().await.is_ok() {
-                let snapshot = *rx.borrow_and_update();
-                if sink.send(CoreEvent::Download(snapshot)).is_err() {
-                    // 接收端已走（命令已返回），再转发没有意义。
-                    break;
-                }
-                tokio::time::sleep(PROGRESS_EVENT_INTERVAL).await;
-            }
-        });
-        pool.with_progress(tx)
+        let (tx, rx) = watch::channel(DownloadProgress::default());
+        ReportingPool {
+            pool: pool.with_progress(tx),
+            _forward: Some(ProgressForward::start(rx, sink)),
+        }
     }
 
     /// 按当前下载源策略装配 Java 运行时安装器；门面挂了取消令牌时安装器也挂上。
@@ -712,6 +707,89 @@ pub(crate) fn make_context<'a>(
     cancel: Option<&'a CancellationToken>,
 ) -> InstallContext<'a> {
     InstallContext::new(http, pool, layout, runtime, policy).with_cancel(cancel)
+}
+
+/// 把进度转进事件通道的下载池（[`Petalfall::download_pool_reporting`]），用法同 [`DownloadPool`]。
+///
+/// 转发按 [`PROGRESS_EVENT_INTERVAL`] 节流，池里最后一份快照常常还在等间隔。放下池时当场补发它、停掉转发：
+/// 放下之后才发的事件（下一步的步骤事件、别的池或本地复制的进度）都排在这个池的快照后面。不这样的话它会晚到，
+/// 前端按到达顺序把它当成下一步的一批进度，字节也重复累计。
+pub(crate) struct ReportingPool {
+    pool: DownloadPool,
+    /// 只靠释放起作用（补发并停掉转发），不读它。
+    _forward: Option<ProgressForward>,
+}
+
+impl std::ops::Deref for ReportingPool {
+    type Target = DownloadPool;
+
+    fn deref(&self) -> &DownloadPool {
+        &self.pool
+    }
+}
+
+/// 节流转发一个池的进度快照。放下时补发还没转出去的那份，之后不再转发。
+struct ProgressForward {
+    /// 转发任务与放下时的补发共用；补发时取走，任务见到 `None` 就不再转发。
+    state: Arc<Mutex<Option<ForwardState>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+struct ForwardState {
+    /// 记着哪份快照已经转出去。
+    latest: watch::Receiver<DownloadProgress>,
+    sink: EventSink,
+}
+
+impl ForwardState {
+    /// 转出还没转过的最新快照。接收端已走（命令已返回）时返回 false。
+    fn send_unseen(&mut self) -> bool {
+        let snapshot = {
+            let latest = self.latest.borrow_and_update();
+            if !latest.has_changed() {
+                return true;
+            }
+            *latest
+        };
+        self.sink.send(CoreEvent::Download(snapshot)).is_ok()
+    }
+}
+
+impl ProgressForward {
+    fn start(rx: watch::Receiver<DownloadProgress>, sink: EventSink) -> Self {
+        // 任务另用一个接收端等新快照，转没转过由共用状态里的那个记。
+        let mut wake = rx.clone();
+        let state = Arc::new(Mutex::new(Some(ForwardState { latest: rx, sink })));
+        let shared = Arc::clone(&state);
+        let task = tokio::spawn(async move {
+            while wake.changed().await.is_ok() {
+                let forwarding = match lock_forward(&shared).as_mut() {
+                    Some(state) => state.send_unseen(),
+                    None => false,
+                };
+                if !forwarding {
+                    break;
+                }
+                tokio::time::sleep(PROGRESS_EVENT_INTERVAL).await;
+            }
+        });
+        Self { state, task }
+    }
+}
+
+impl Drop for ProgressForward {
+    fn drop(&mut self) {
+        self.task.abort();
+        // 任务正在转发时等它转完；取走之后它就不会再发，补发的这份是这个池的最后一条进度事件。
+        if let Some(mut state) = lock_forward(&self.state).take() {
+            state.send_unseen();
+        }
+    }
+}
+
+fn lock_forward(state: &Mutex<Option<ForwardState>>) -> MutexGuard<'_, Option<ForwardState>> {
+    // 锁里只做一次取值与一次无界发送，持锁时 panic 也不会留下改了一半的状态。
+    state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]
@@ -1143,6 +1221,43 @@ mod tests {
         assert_eq!(last.total_bytes, Some(10));
         assert_eq!(last.bytes, 10);
         assert_eq!(last.transferred, 10);
+    }
+
+    /// 转发刚发出一份、正在节流间隔里等着时放下它：还没转出去的那份当场补发，排在放下之后才发的事件前面，
+    /// 之后池里再有快照也不转发。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dropping_the_pool_sends_the_pending_snapshot_before_later_events() {
+        let (tx, rx) = watch::channel(DownloadProgress::default());
+        let (sink, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let forward = ProgressForward::start(rx, sink.clone());
+
+        let first = DownloadProgress {
+            total: 2,
+            ..DownloadProgress::default()
+        };
+        tx.send_replace(first);
+        assert_eq!(events.recv().await, Some(CoreEvent::Download(first)));
+        let last = DownloadProgress {
+            finished: 2,
+            ..first
+        };
+        tx.send_replace(last);
+        drop(forward);
+        sink.send(CoreEvent::stage("下一步")).unwrap();
+        tx.send_replace(DownloadProgress {
+            total: 5,
+            ..DownloadProgress::default()
+        });
+        drop(sink);
+
+        let mut rest = Vec::new();
+        while let Some(event) = events.recv().await {
+            rest.push(event);
+        }
+        assert_eq!(
+            rest,
+            [CoreEvent::Download(last), CoreEvent::stage("下一步")]
+        );
     }
 
     /// 门面发出的请求带应用版本的 User-Agent，不自动跳转的与跳转只跟 https 的客户端也一样；快照（克隆）共用

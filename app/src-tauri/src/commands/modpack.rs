@@ -441,7 +441,7 @@ pub(crate) async fn install_modpack_with(
 ///
 /// 返回要不要接着清配置里对这个名字的引用：这次导入建出过实例目录、现在已不在（这里删掉了，或导入自己删过了）
 /// 为真；没建出目录的为假，引用是别人的；删不掉、改记结局的也为假，它还列在实例库里。
-async fn discard_failed_import(
+pub(crate) async fn discard_failed_import(
     petalfall: &Petalfall,
     name: &str,
     created: &InstanceDirCreated,
@@ -484,7 +484,12 @@ async fn discard_failed_import(
 /// 正是按这个规则分开处理的。
 ///
 /// 落盘失败只记日志，规则同 [`discard_failed_import`]：门面没换进改动，返回给前端的仍是导入本身的错误。
-async fn forget_discarded_import(facade: &Facade, game_dir: &Path, name: &str, task_id: &str) {
+pub(crate) async fn forget_discarded_import(
+    facade: &Facade,
+    game_dir: &Path,
+    name: &str,
+    task_id: &str,
+) {
     match facade
         .update_if_changed(|petalfall| petalfall.forget_moved_instance(name, game_dir))
         .await

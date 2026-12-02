@@ -241,6 +241,11 @@ pub mod code {
     pub const BISECT_NO_SPACE: &str = "bisect_no_space";
     /// 已有一次崩溃排查在进行，同一时间只进行一次。detail：`{ task_id, version_id }`。
     pub const BISECT_BUSY: &str = "bisect_busy";
+    /// 其他启动器的实例或数据无法解析（instance.cfg、mmc-pack.json、minecraftinstance.json、Modrinth App 的库、
+    /// PCL 与 HMCL 的版本设置）。detail：`{ path, reason }`，path 是那份文件或目录。
+    pub const FOREIGN_INSTANCE_INVALID: &str = "foreign_instance_invalid";
+    /// 其他启动器的实例读得懂但导入不了，或选的文件夹里认不出实例。detail：`{ dir, reason }`。
+    pub const FOREIGN_INSTANCE_UNSUPPORTED: &str = "foreign_instance_unsupported";
 }
 
 /// 序列化给前端的命令错误。
@@ -522,6 +527,8 @@ fn core_code(err: &CoreError) -> &'static str {
         CoreError::NotHiddenVersion { .. } => code::INVALID_ARGUMENT,
         CoreError::BisectUnsupported { .. } => code::BISECT_UNSUPPORTED,
         CoreError::BisectNoSpace { .. } => code::BISECT_NO_SPACE,
+        CoreError::ForeignInstanceInvalid { .. } => code::FOREIGN_INSTANCE_INVALID,
+        CoreError::ForeignInstanceUnsupported { .. } => code::FOREIGN_INSTANCE_UNSUPPORTED,
     }
 }
 
@@ -1010,6 +1017,14 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
             detail.insert("needed".to_owned(), json!(needed));
             detail.insert("available".to_owned(), json!(available));
+        }
+        CoreError::ForeignInstanceInvalid { path, reason } => {
+            detail.insert("path".to_owned(), json!(path.display().to_string()));
+            detail.insert("reason".to_owned(), json!(reason));
+        }
+        CoreError::ForeignInstanceUnsupported { dir, reason } => {
+            detail.insert("dir".to_owned(), json!(dir.display().to_string()));
+            detail.insert("reason".to_owned(), json!(reason));
         }
         _ => {}
     }
@@ -1584,6 +1599,42 @@ mod tests {
                 "path": "D:/导出/樱花林.part.mrpack",
                 "reason": "清单中有 2 个文件，应为 3 个"
             }))
+        );
+    }
+
+    #[test]
+    fn foreign_launcher_errors_map_to_codes_with_parameters() {
+        let invalid: CommandError = CoreError::ForeignInstanceInvalid {
+            path: PathBuf::from("D:/Prism/instances/生存/mmc-pack.json"),
+            reason: "formatVersion 不是 1".into(),
+        }
+        .into();
+        assert_eq!(invalid.code, code::FOREIGN_INSTANCE_INVALID);
+        assert_eq!(
+            invalid.message,
+            "无法解析 D:/Prism/instances/生存/mmc-pack.json：formatVersion 不是 1"
+        );
+        assert_eq!(
+            invalid.detail,
+            Some(json!({
+                "path": "D:/Prism/instances/生存/mmc-pack.json",
+                "reason": "formatVersion 不是 1"
+            }))
+        );
+
+        let unsupported: CommandError = CoreError::ForeignInstanceUnsupported {
+            dir: PathBuf::from("D:/下载"),
+            reason: "未识别出其他启动器的实例".into(),
+        }
+        .into();
+        assert_eq!(unsupported.code, code::FOREIGN_INSTANCE_UNSUPPORTED);
+        assert_eq!(
+            unsupported.message,
+            "无法导入 D:/下载：未识别出其他启动器的实例"
+        );
+        assert_eq!(
+            unsupported.detail,
+            Some(json!({ "dir": "D:/下载", "reason": "未识别出其他启动器的实例" }))
         );
     }
 

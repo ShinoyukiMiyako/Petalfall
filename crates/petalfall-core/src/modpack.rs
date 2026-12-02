@@ -348,7 +348,7 @@ impl InstanceDirCreated {
         self.0.store(DIR_CREATED, Ordering::SeqCst);
     }
 
-    fn set_removed_by_import(&self) {
+    pub(crate) fn set_removed_by_import(&self) {
         self.0.store(DIR_REMOVED_BY_IMPORT, Ordering::SeqCst);
     }
 
@@ -410,11 +410,16 @@ impl PreparedModpack {
 }
 
 fn natural_versions(manifest: &PackManifest) -> Vec<String> {
-    let mut versions = vec![manifest.minecraft.clone()];
-    if let Some(loader) = &manifest.loader {
+    natural_versions_of(&manifest.minecraft, manifest.loader.as_ref())
+}
+
+/// 原版与加载器的自然版本 id：先原版，有加载器时再加载器。整合包与其他启动器的导入共用。
+pub(crate) fn natural_versions_of(minecraft: &str, loader: Option<&PackLoader>) -> Vec<String> {
+    let mut versions = vec![minecraft.to_owned()];
+    if let Some(loader) = loader {
         versions.push(loader_choice(loader.kind).natural_version_id(
-            &manifest.minecraft,
-            strip_minecraft_prefix(&loader.version, &manifest.minecraft),
+            minecraft,
+            strip_minecraft_prefix(&loader.version, minecraft),
         ));
     }
     versions
@@ -461,7 +466,24 @@ fn import_plan(
 ) -> Vec<InstallPhase> {
     use InstallPhase::*;
     let mut plan = pack_phases(source);
-    plan.extend([Metadata, Libraries, Assets, Natives]);
+    plan.extend(base_install_phases(loader));
+    if places_files {
+        plan.push(ModpackFiles);
+    }
+    if has_overrides {
+        plan.push(ModpackOverrides);
+    }
+    if template {
+        plan.push(Template);
+    }
+    plan
+}
+
+/// 装原版与加载器的各步，按 [`Petalfall::install_reporting`] 实际报的顺序：原版四步在前，加载器各步在后。
+/// 整合包与其他启动器的导入共用。
+pub(crate) fn base_install_phases(loader: Option<PackLoaderKind>) -> Vec<InstallPhase> {
+    use InstallPhase::*;
+    let mut plan = vec![Metadata, Libraries, Assets, Natives];
     match loader {
         None => {}
         Some(PackLoaderKind::Fabric | PackLoaderKind::Quilt) => {
@@ -476,15 +498,6 @@ fn import_plan(
                 LoaderProcessors,
             ]);
         }
-    }
-    if places_files {
-        plan.push(ModpackFiles);
-    }
-    if has_overrides {
-        plan.push(ModpackOverrides);
-    }
-    if template {
-        plan.push(Template);
     }
     plan
 }
@@ -834,8 +847,19 @@ impl Petalfall {
     /// 别的命令可能把一个实例改名或移到这个名字下；到了落盘，调用方已经占住这几个名字，改名、新建、删除这些
     /// 命令进不来。
     async fn ensure_natural_versions_usable(&self, manifest: &PackManifest) -> Result<()> {
-        let wanted = std::iter::once(None).chain(manifest.loader.as_ref().map(Some));
-        for (id, loader) in natural_versions(manifest).iter().zip(wanted) {
+        self.ensure_bases_usable(&manifest.minecraft, manifest.loader.as_ref())
+            .await
+    }
+
+    /// 原版 `minecraft` 与加载器 `loader` 的自然版本目录能不能拿来装，规则见
+    /// [`Self::ensure_natural_versions_usable`]。整合包与其他启动器的导入共用。
+    pub(crate) async fn ensure_bases_usable(
+        &self,
+        minecraft: &str,
+        loader: Option<&PackLoader>,
+    ) -> Result<()> {
+        let wanted = std::iter::once(None).chain(loader.map(Some));
+        for (id, loader) in natural_versions_of(minecraft, loader).iter().zip(wanted) {
             let Some(found) = discover_version(self.game_dir(), id).await? else {
                 continue;
             };
@@ -855,11 +879,11 @@ impl Petalfall {
             return Err(CoreError::BaseVersionOccupied {
                 id: id.clone(),
                 wanted: match loader {
-                    None => format!("原版 {}", manifest.minecraft),
+                    None => format!("原版 {minecraft}"),
                     Some(loader) => format!(
                         "加载器 {} {}",
                         detected_kind(loader.kind).as_str(),
-                        strip_minecraft_prefix(&loader.version, &manifest.minecraft)
+                        strip_minecraft_prefix(&loader.version, minecraft)
                     ),
                 },
                 found,
@@ -937,22 +961,18 @@ impl Petalfall {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn populate_instance(
+    /// 记依赖版本、装原版与加载器（步骤经 `announcer` 报）、在实例目录写以实例名为 id 的版本 JSON。整合包与
+    /// 其他启动器的导入共用：实例目录与未完成标记由调用方先建好、写好。
+    pub(crate) async fn install_instance_base(
         &self,
-        archive: &PackArchive,
-        pack_path: &Path,
-        source: &ModpackSource,
         name: &str,
         version_dir: &Path,
-        remote: RemotePlan,
+        minecraft: &str,
+        loader: Option<&PackLoader>,
         announcer: &PhaseAnnouncer,
         events: Option<&EventSink>,
-    ) -> Result<InstanceModpack> {
-        let manifest = &archive.manifest;
-        let loader = manifest.loader.as_ref();
-        let loader_version =
-            loader.map(|l| strip_minecraft_prefix(&l.version, &manifest.minecraft));
+    ) -> Result<()> {
+        let loader_version = loader.map(|l| strip_minecraft_prefix(&l.version, minecraft));
         // 在安装之前看目录在不在：装完就分不出哪些是这次落下的。先记后装，下载途中的目录不露出来，装到一半被杀、
         // 导入被放弃时也没有人再来补记。目录不分大小写。
         let present: HashSet<String> = self
@@ -962,7 +982,7 @@ impl Petalfall {
             .map(|id| id.to_lowercase())
             .collect();
         let is_new = |id: &String| !present.contains(&id.to_lowercase());
-        let landing: Vec<String> = natural_versions(manifest)
+        let landing: Vec<String> = natural_versions_of(minecraft, loader)
             .into_iter()
             .filter(is_new)
             .collect();
@@ -970,7 +990,7 @@ impl Petalfall {
         let report_phase = |phase| announcer.enter(phase);
         let installed = self
             .install_reporting(
-                &manifest.minecraft,
+                minecraft,
                 loader.map(|l| loader_choice(l.kind)),
                 loader_version,
                 events,
@@ -1003,6 +1023,31 @@ impl Petalfall {
             version_dir,
             &installed.vanilla.id,
             installed.loader.is_some().then_some(natural),
+        )
+        .await?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn populate_instance(
+        &self,
+        archive: &PackArchive,
+        pack_path: &Path,
+        source: &ModpackSource,
+        name: &str,
+        version_dir: &Path,
+        remote: RemotePlan,
+        announcer: &PhaseAnnouncer,
+        events: Option<&EventSink>,
+    ) -> Result<InstanceModpack> {
+        let manifest = &archive.manifest;
+        self.install_instance_base(
+            name,
+            version_dir,
+            &manifest.minecraft,
+            manifest.loader.as_ref(),
+            announcer,
+            events,
         )
         .await?;
 
@@ -1855,7 +1900,7 @@ pub(crate) async fn read_pack_blocking(path: PathBuf) -> Result<PackArchive> {
     Ok(tokio::task::spawn_blocking(move || petalfall_modpack::read_pack(&path)).await??)
 }
 
-fn name_error(name: &str, rule: NameViolation) -> CoreError {
+pub(crate) fn name_error(name: &str, rule: NameViolation) -> CoreError {
     CoreError::InstanceNameInvalid {
         name: name.to_owned(),
         rule,
@@ -1923,7 +1968,7 @@ fn occupied_by(found: &DiscoveredVersion, loader: Option<&PackLoader>) -> Option
 }
 
 /// 有的导出工具把 Forge 版本写成 `1.20.1-47.2.0`，安装器地址要的是不带 MC 前缀的部分。
-fn strip_minecraft_prefix<'a>(version: &'a str, minecraft: &str) -> &'a str {
+pub(crate) fn strip_minecraft_prefix<'a>(version: &'a str, minecraft: &str) -> &'a str {
     version
         .strip_prefix(minecraft)
         .and_then(|rest| rest.strip_prefix('-'))
@@ -1935,7 +1980,11 @@ fn strip_minecraft_prefix<'a>(version: &'a str, minecraft: &str) -> &'a str {
 ///
 /// 同步建：建目录与置位之间不能有让出点。导入的 future 随时可能被丢弃，异步建的话目录也许已经建出来、记号却
 /// 没来得及置位，半成品就没人清了。只是一次建目录的系统调用，不值得为它挪到阻塞线程上。
-fn create_instance_dir(version_dir: &Path, name: &str, created: &InstanceDirCreated) -> Result<()> {
+pub(crate) fn create_instance_dir(
+    version_dir: &Path,
+    name: &str,
+    created: &InstanceDirCreated,
+) -> Result<()> {
     match std::fs::create_dir(version_dir) {
         Ok(()) => {
             created.set();
@@ -1952,7 +2001,7 @@ fn create_instance_dir(version_dir: &Path, name: &str, created: &InstanceDirCrea
     }
 }
 
-async fn write_marker(version_dir: &Path, task_id: &str) -> Result<()> {
+pub(crate) async fn write_marker(version_dir: &Path, task_id: &str) -> Result<()> {
     let marker = IncompleteMarker::pending(
         IncompleteKind::Modpack {
             task_id: task_id.to_owned(),
@@ -1965,7 +2014,7 @@ async fn write_marker(version_dir: &Path, task_id: &str) -> Result<()> {
     Ok(())
 }
 
-async fn remove_instance_dir(version_dir: &Path) -> Result<()> {
+pub(crate) async fn remove_instance_dir(version_dir: &Path) -> Result<()> {
     tokio::fs::remove_dir_all(version_dir)
         .await
         .map_err(|source| {
@@ -1978,7 +2027,7 @@ async fn remove_instance_dir(version_dir: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::Write;
 
     use super::*;
@@ -2010,7 +2059,7 @@ mod tests {
     }
 
     /// 让 mock 提供一个「空壳」原版 test：版本 JSON 无下载、无库，安装只落版本 JSON。
-    async fn mount_vanilla(server: &MockServer) {
+    pub(crate) async fn mount_vanilla(server: &MockServer) {
         let base = server.uri();
         Mock::given(method("GET"))
             .and(path("/manifest.json"))
@@ -2071,7 +2120,7 @@ mod tests {
         assert_eq!(plan.downloads[2].fallbacks, vec![MEDIA.to_owned()]);
     }
 
-    fn petalfall(root: &Path, server: &MockServer) -> Petalfall {
+    pub(crate) fn petalfall(root: &Path, server: &MockServer) -> Petalfall {
         let mc = root.join("mc");
         let mut petalfall = Petalfall::for_test(PetalfallConfig::default(), root.join("data"), mc)
             .with_manifest_url(format!("{}/manifest.json", server.uri()))
@@ -3085,7 +3134,7 @@ mod tests {
     }
 
     /// 让 mock 提供 Fabric 0.15.0：profile 与它的 loader jar。
-    async fn mount_fabric(server: &MockServer) {
+    pub(crate) async fn mount_fabric(server: &MockServer) {
         Mock::given(method("GET"))
             .and(path("/v2/versions/loader/test/0.15.0/profile/json"))
             .respond_with(ResponseTemplate::new(200).set_body_string(fabric_profile(&server.uri())))

@@ -142,7 +142,7 @@ export interface TaskSpec {
 /**
  * 分步任务的各步，取值与后端 InstallPhase::key 一一对应。不带前缀的是新建、补全实例的步骤，导入整合包也会走到；
  * 别的任务借用同一套步骤事件，各自的步骤按前缀分：modpack_ 是导入整合包，modpack_sync_ 是整合包的就地更新，move_ 是移动实例，
- * export_ 是导出整合包，restore_ 是恢复存档备份。
+ * export_ 是导出整合包，restore_ 是恢复存档备份，foreign_ 是从其他启动器导入实例。
  */
 export const INSTALL_PHASES = [
   "metadata",
@@ -177,6 +177,8 @@ export const INSTALL_PHASES = [
   "modpack_sync_apply",
   "modpack_sync_restore",
   "modpack_sync_resume",
+  "foreign_read",
+  "foreign_copy",
 ] as const;
 export type InstallPhase = (typeof INSTALL_PHASES)[number];
 

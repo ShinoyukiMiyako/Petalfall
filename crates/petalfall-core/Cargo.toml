@@ -48,6 +48,8 @@ sha1 = "0.11"
 sys-locale = "0.3"
 # 诊断包写系统版本；与 petalfall-launch 同一版本、同一特性，不多编一份。
 sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }
+# 从其他启动器导入时只读打开它的 SQLite 实例库。用捆绑的 SQLite：系统里没有可依赖的 SQLite，库里的 JSONB 列要 3.45 以上。
+rusqlite = { version = "0.41", default-features = false, features = ["bundled"] }
 
 # 启动前写 Windows 图形设置里的按程序显卡偏好（当前用户的注册表）；与 petalfall-java 同一版本。
 [target.'cfg(windows)'.dependencies]
