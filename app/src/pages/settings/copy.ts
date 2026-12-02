@@ -3,7 +3,7 @@
 import type { IconName } from "../../art/Icon";
 import { formatBytes } from "../../domain/format";
 import type { ProxyServerCheck } from "../../domain/rules";
-import type { CoverStyle } from "../../domain/types";
+import type { CoverStyle, UiScale } from "../../domain/types";
 import { APP_LICENSE, APP_NAME, APP_NAME_EN, ASSET_LICENSE, COPYRIGHT_HOLDER, FIRST_RELEASE_YEAR } from "../../lib/app-info";
 import type { SettingsSection } from "../../state/route";
 
@@ -323,6 +323,12 @@ export const APPEARANCE_COPY = {
   reduceMotion: "减少动画",
   reduceMotionDesc: "花瓣不再飘落，卡面视差、按下时的收缩等各处的位移与缩放全部停止，页面切换只保留淡入。系统已开启「减少动态效果」时，无论此处如何设置均生效。",
   systemReduced: "系统已开启",
+  performanceMode: "性能模式",
+  performanceModeDesc: "减少动画，并关闭卡片与浮层的阴影和半透明效果",
+  performanceModeOn: "性能模式已开启",
+  petalsPerformance: "「性能模式」已开启，花瓣改为静止的散落画面，不再飘动",
+  scaleTitle: "界面缩放",
+  scaleSubtitle: "调整文字与控件的大小，窗口的最小尺寸随之调整",
   coverBackground: "实例卡面默认背景",
   coverBackgroundDesc: "实例的卡面背景设为跟随时使用此背景。方块平铺采用封面方块的材质，读取自本机的游戏文件。",
   coverBackgroundNoArt: "实例的卡面背景设为跟随时使用此背景。本机暂无原版材质，方块平铺暂以渐变花瓣显示。",
@@ -332,6 +338,14 @@ export const APPEARANCE_COPY = {
 export const COVER_STYLE_LABEL: Readonly<Record<CoverStyle, string>> = {
   art: "渐变花瓣",
   texture: "方块平铺",
+};
+
+/** 界面缩放各档在分段控件上的标签。 */
+export const UI_SCALE_LABEL: Readonly<Record<UiScale, string>> = {
+  "100": "100%",
+  "110": "110%",
+  "125": "125%",
+  "150": "150%",
 };
 
 // ---------------------------------------------------------------- 关于
