@@ -1955,11 +1955,12 @@ export class LauncherStore {
 
   /**
    * 实例升级过、升级被退回或回滚过：游戏版本、加载器、Mod 与历史都可能变了。Mod 一族照 modsChanged 失效，资源与存档列表、
-   * 升级记录与升级预检也一并失效。
+   * 升级记录与升级预检也一并失效。就地升级开工前给每个存档写了一份手动备份，无论升级成败都已在盘上，存档备份列表同样失效。
    */
   private upgradeChanged(instanceId: string): void {
     this.modsChanged(instanceId);
     for (const prefix of ["content", UPGRADE_RECORD_RESOURCE, UPGRADE_PREVIEW_RESOURCE]) invalidateResources(`${prefix}:${instanceId}`);
+    invalidateResources(WORLD_BACKUPS_RESOURCE);
   }
 
   /** 改名已照成功落地，只差存档备份没挪过来：原因留在控制台，提示备份还在哪里，给出打开那个文件夹。 */

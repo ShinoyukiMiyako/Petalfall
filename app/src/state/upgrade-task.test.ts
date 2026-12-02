@@ -161,9 +161,18 @@ describe("入队", () => {
 });
 
 describe("落地", () => {
-  const KEYS = ["mods:生存", "history:生存", "mod-updates:生存", "content:生存", "upgrade-record:生存", "upgrade-preview:生存:1.21.1|fabric|0.16.10"];
+  const KEYS = [
+    "mods:生存",
+    "history:生存",
+    "mod-updates:生存",
+    "content:生存",
+    "upgrade-record:生存",
+    "upgrade-preview:生存:1.21.1|fabric|0.16.10",
+    // 开工前写的存档备份要在备份列表里看得到
+    "world-backups:生存:新的世界",
+  ];
 
-  it("升级成功：重扫实例，这个实例的 Mod、历史、更新、内容、升级记录与预检都失效，别的实例不动；通知写目标版本与 Mod 的变动", async () => {
+  it("升级成功：重扫实例，这个实例的 Mod、历史、更新、内容、存档备份、升级记录与预检都失效，别的实例的 Mod 不动；通知写目标版本与 Mod 的变动", async () => {
     const fetchers = await Promise.all(KEYS.map(cached));
     const other = await cached("mods:创造");
     ipc.overrides.set("upgrade_instance", () => {
