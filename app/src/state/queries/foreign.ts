@@ -33,9 +33,14 @@ export function useForeignScan(enabled: boolean): ResourceResult<ForeignSourceDt
   return useResource(enabled ? "foreign:scan" : null, scanForeignLaunchers);
 }
 
+/** 用户所选文件夹的扫描查询 key：再次选中同一个文件夹前令其失效，按此刻盘面重读。 */
+export function foreignFolderKey(path: string): string {
+  return `foreign:folder:${path}`;
+}
+
 /** foreign:folder:<路径> —— 用户选的文件夹；path 为 null 时不请求。 */
 export function useForeignFolder(path: string | null): ResourceResult<ForeignSourceDto> {
-  return useResource(path === null ? null : `foreign:folder:${path}`, () => scanForeignFolder(need(path)));
+  return useResource(path === null ? null : foreignFolderKey(path), () => scanForeignFolder(need(path)));
 }
 
 /** 单个来源实例导入前确认的查询 key：选中实例进入确认页前令其失效，按此刻盘面重读。 */

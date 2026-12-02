@@ -14,6 +14,7 @@ import { ShellProvider } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { DEFAULT_UI_SHAPE, UiShapeProvider } from "../../state/ui-shape";
+import { MODAL_CLOSE_LABEL } from "../../ui/Modal";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, deferred, instanceDto, resetRecorder, settle } from "../../test/launcher";
@@ -215,6 +216,70 @@ describe("从其他启动器导入：选实例", () => {
     const alert = live('[role="alert"]')[0];
     expect(alert.textContent).toBe(`${FOREIGN_ACTION_ERROR.scan}无法导入 D:\\Games\\empty：未识别出其他启动器的实例`);
     expect(groupTitles()).toEqual(["Prism Launcher", "Modrinth App"]);
+  });
+
+  it("关闭弹窗重开后再次选择同一个文件夹会重新扫描，不复用上次的就绪缓存", async () => {
+    const folderPath = "D:\\CustomLauncherData";
+    let ready = false;
+    ipc.overrides.set("scan_foreign_folder", () =>
+      ready
+        ? {
+            launcher: "modrinth_app",
+            root: folderPath,
+            instances: [
+              {
+                source: { kind: "modrinth_app", data_dir: folderPath, profile: "新建整合包" },
+                name: "新建整合包",
+                game_dir: `${folderPath}\\profiles\\新建整合包`,
+                minecraft: "1.21.1",
+                loader: { kind: "fabric", version: "0.16.9" },
+                unsupported: [],
+              },
+            ],
+            broken: [],
+          }
+        : {
+            launcher: "modrinth_app",
+            root: folderPath,
+            instances: [],
+            broken: [{ dir: `${folderPath}\\profiles\\新建整合包`, reason: "尚未安装完成" }],
+          },
+    );
+
+    await mount();
+    await openDialog();
+    vi.mocked(pickFolder).mockResolvedValueOnce(folderPath);
+    click(button(IMPORT_LAUNCHER_COPY.pickFolder));
+    await flush();
+    await afterMotion();
+    expect(callsOf(ipc, "scan_foreign_folder")).toHaveLength(1);
+    expect(text()).toContain("无法读取：尚未安装完成");
+    expect(() => instanceRow("新建整合包")).toThrow();
+
+    // 关闭弹窗会清掉当前选中的文件夹状态，重开后首次再选同一路径仍要按盘面重读
+    const closeBtn = dialog().querySelector<HTMLButtonElement>(`button[aria-label="${MODAL_CLOSE_LABEL}"]`);
+    if (closeBtn === null) throw new Error("弹窗没有关闭按钮");
+    click(closeBtn);
+    await flush();
+    await afterMotion();
+    expect(document.querySelector('[role="dialog"]:not([inert])')).toBeNull();
+
+    ready = true;
+    await openDialog();
+    vi.mocked(pickFolder).mockResolvedValueOnce(folderPath);
+    click(button(IMPORT_LAUNCHER_COPY.pickFolder));
+    await flush();
+    await afterMotion();
+    expect(callsOf(ipc, "scan_foreign_folder")).toHaveLength(2);
+    expect(instanceRow("新建整合包").textContent).toBe("新建整合包1.21.1 · Fabric");
+    expect(text()).not.toContain("尚未安装完成");
+
+    // 弹窗未关闭时再选同一个文件夹同样会触发重读
+    vi.mocked(pickFolder).mockResolvedValueOnce(folderPath);
+    click(button(IMPORT_LAUNCHER_COPY.pickFolder));
+    await flush();
+    await afterMotion();
+    expect(callsOf(ipc, "scan_foreign_folder")).toHaveLength(3);
   });
 });
 

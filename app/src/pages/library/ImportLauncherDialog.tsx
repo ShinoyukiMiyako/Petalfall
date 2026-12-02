@@ -24,6 +24,7 @@ import { describeError } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { useOnline } from "../../state/online";
 import {
+  foreignFolderKey,
   foreignPreviewKey,
   useForeignFolder,
   useForeignPreview,
@@ -166,14 +167,13 @@ export function ImportLauncherDialog({ open, onClose }: ImportLauncherDialogProp
     onClose();
   };
 
-  const reloadFolder = picked.reload;
   const pick = () =>
     void run(async () => {
       const path = await pickFolder("foreignLauncher");
       if (path === null) return;
-      // 再选同一个文件夹是要重读（例如关闭了占着库文件的启动器之后）：键没变，缓存不会自己重取
-      if (path === folder) reloadFolder();
-      else setFolder(path);
+      // 无论此刻正显示着它，还是关闭弹窗、改选别的文件夹后缓存里留着旧条目，再选同一个文件夹都要按此刻盘面重读
+      invalidate(foreignFolderKey(path));
+      setFolder(path);
     }, COPY.pickFailed);
 
   const choose = (instance: ForeignInstanceDto) => {
