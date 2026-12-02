@@ -32,6 +32,7 @@ export const LIBRARY_COPY = {
     `共 ${count} 个实例 · ${pinned} 个固定在侧栏 · ${minutes === null ? "无法读取累计时长" : `累计 ${formatPlaytime(minutes)}`}`,
   subtitleEmpty: "暂无实例",
   importModpack: "导入整合包",
+  importLauncher: "从其他启动器导入",
   create: "新建实例",
 
   filterLabel: "按加载器筛选",

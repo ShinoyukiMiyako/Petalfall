@@ -39,6 +39,7 @@ import { useDeleteInstance } from "../instance/delete";
 import { switchSuggestion } from "../shared/switch-suggestion";
 import { useSwitchDirectory } from "../shared/useSwitchDirectory";
 import { LIBRARY_COPY, type UnrepairableLine } from "./copy";
+import { ImportLauncherDialog } from "./ImportLauncherDialog";
 import { CARD_COVER_HEIGHT, InstanceCard } from "./InstanceCard";
 import styles from "./library.module.css";
 import {
@@ -106,6 +107,7 @@ export default function LibraryPage() {
   const { shape, report } = useUiShape();
   const [rescanning, setRescanning] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [importingLauncher, setImportingLauncher] = useState(false);
   // 横幅上的动作回来时页面可能已经离开：卸载之后不再写状态
   const alive = useRef(false);
   useEffect(() => {
@@ -262,6 +264,9 @@ export default function LibraryPage() {
           <>
             <Button variant="ghost" icon="compass" onClick={() => go({ page: "discover", kind: "modpack" })}>
               {LIBRARY_COPY.importModpack}
+            </Button>
+            <Button variant="ghost" icon="upload" onClick={() => setImportingLauncher(true)}>
+              {LIBRARY_COPY.importLauncher}
             </Button>
             <Button variant="primary" icon="plus" onClick={() => openCreateInstance()}>
               {LIBRARY_COPY.create}
@@ -426,6 +431,8 @@ export default function LibraryPage() {
           </p>
         )}
       </Appear>
+      {/* 弹窗经浮层根画在页面之外，放在最后：不挤占前面各区块的入场序号 */}
+      <ImportLauncherDialog open={importingLauncher} onClose={() => setImportingLauncher(false)} />
     </Page>
   );
 }
