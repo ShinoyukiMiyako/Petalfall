@@ -707,16 +707,24 @@ fn version_broken(reason: impl Into<String>) -> LaunchFailure {
     LaunchFailure::new(FailureCode::VersionBroken, reason.clone()).param("reason", reason)
 }
 
+/// 读要启动的那个版本自己的 JSON：不在报 [`CoreError::VersionNotInstalled`]，内容非法报 version_broken。
+async fn read_launch_target(
+    versions_dir: &Path,
+    version_id: &str,
+) -> Result<VersionJson, LaunchFailed> {
+    Ok(read_chain_member(versions_dir, version_id)
+        .await?
+        .ok_or_else(|| CoreError::VersionNotInstalled {
+            id: version_id.to_owned(),
+        })?)
+}
+
 async fn read_version_chain(
     game_dir: &Path,
     version_id: &str,
 ) -> Result<VersionChain, LaunchFailed> {
     let versions_dir = game_dir.join(VERSIONS_DIR);
-    let json = read_chain_member(&versions_dir, version_id)
-        .await?
-        .ok_or_else(|| CoreError::VersionNotInstalled {
-            id: version_id.to_owned(),
-        })?;
+    let json = read_launch_target(&versions_dir, version_id).await?;
 
     let mut provider: HashMap<String, VersionJson> = HashMap::new();
     let mut base_id = version_id.to_owned();
@@ -813,6 +821,28 @@ impl Reporter<'_> {
 }
 
 impl Petalfall {
+    /// 启动前解析工作目录，结果交给 [`LaunchRequest::resolved_isolation`]。读不出版本时报的码与启动本身读继承链时
+    /// 相同：版本 JSON 不在报 [`CoreError::VersionNotInstalled`]，内容非法报 version_broken；不走
+    /// [`resolve_working_dir`](Self::resolve_working_dir)，它对这两种情况报的是实例列表口径的 `Broken`，前端认不出
+    /// 启动失败，不会重扫实例列表、也给不出修复入口。只读实例自己的 JSON，链上别的环由启动本身报出。
+    pub async fn resolve_launch_working_dir(
+        &self,
+        version_id: &str,
+    ) -> Result<ResolvedIsolation, LaunchFailed> {
+        let versions_dir = self.game_dir().join(VERSIONS_DIR);
+        let json = read_launch_target(&versions_dir, version_id).await?;
+        let target = discovered(&versions_dir, version_id, json);
+        let settings = self.version_settings(version_id).await?;
+        Ok(self
+            .resolve_working_dir_from(
+                version_id,
+                settings.isolation,
+                target.has_mod_loader(),
+                target.is_release(),
+            )
+            .await?)
+    }
+
     /// 启动一个已安装版本，返回运行中的游戏。
     pub async fn launch(
         &self,

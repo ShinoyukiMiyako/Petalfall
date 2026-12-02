@@ -662,7 +662,8 @@ struct Admitted<'a> {
 /// 拉起进程之前的准入，依次：等开机接回做完，取门面快照，进会话表，占实例与它的基底，解析工作目录并登记进会话表
 /// （与别的局撞上时报 [`BUSY`]，`detail.reason` 为 `working_dir`），登记 natives 目录，查共用存档，登记任务，取
 /// 此刻在跑的别的局。快照排在等待之后：等的这几秒里当前游戏目录可能已经换了。解析工作目录要读实例的版本 JSON
-/// 与设置，排在数据格式关（[`reserve_launch`]）之后。任何一步被拒，前面占下的随返回值一起放开（会话表里的这一局、
+/// 与设置，排在数据格式关（[`reserve_launch`]）之后；版本 JSON 不在报 `version_not_installed`，写坏报
+/// `version_broken`，与 core 启动读不出版本时同码。任何一步被拒，前面占下的随返回值一起放开（会话表里的这一局、
 /// 实例与基底的占用），任务也不登记。
 async fn admit_launch<'a>(
     running: &'a RunningGame,
@@ -679,7 +680,12 @@ async fn admit_launch<'a>(
         instance,
         chain_root,
     } = reserve_launch(running, locks, &petalfall, task_id, version_id).await?;
-    let resolved = petalfall.resolve_working_dir(version_id).await?;
+    // 继承链读到断处就停、不报错，版本 JSON 不在或写坏时这里是第一处失败：码要与 core 启动读不出版本时一样，前端才会
+    // 重扫实例列表、给出修复入口。
+    let resolved = petalfall
+        .resolve_launch_working_dir(version_id)
+        .await
+        .map_err(launch_error)?;
     reservation
         .bind_working_dir(resolved.working_dir.clone())
         .map_err(busy)?;
@@ -2857,6 +2863,47 @@ mod tests {
         rename_instance_with(&facade, &locks, "乙", "丙")
             .await
             .unwrap();
+    }
+
+    /// 实例目录还在、版本 JSON 在启动器之外被删掉或写坏：准入报的码与 core 启动读不出版本时相同，JSON 不在报
+    /// version_not_installed（前端据此重扫实例列表），写坏报 version_broken 并带原因（前端给出修复入口）；会话表
+    /// 与实例的占用随之放开。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_missing_or_broken_version_json_fails_with_the_launch_codes() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_with(dir.path(), &[("甲", None), ("乙", None)]);
+        let versions = dir.path().join(".minecraft").join("versions");
+        std::fs::remove_file(versions.join("甲").join("甲.json")).unwrap();
+        std::fs::write(versions.join("乙").join("乙.json"), b"{ \"id\": ").unwrap();
+        let running = RunningGame::default();
+        running.mark_startup_done();
+        let locks = InstanceLocks::default();
+        let tasks = TaskRegistry::default();
+
+        let missing = admit_launch(&running, &facade, &locks, &tasks, "t-甲", "甲")
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(
+            missing.code,
+            crate::commands::error::code::VERSION_NOT_INSTALLED
+        );
+        let broken = admit_launch(&running, &facade, &locks, &tasks, "t-乙", "乙")
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(broken.code, FailureCode::VersionBroken.as_str());
+        let reason = broken
+            .detail
+            .as_ref()
+            .and_then(|detail| detail["reason"].as_str())
+            .unwrap();
+        assert!(reason.starts_with("版本 乙 的 JSON 损坏"), "{reason}");
+        assert_eq!(locks.activity("甲"), None);
+        assert_eq!(locks.activity("乙"), None);
+        assert!(running.sessions.occupants().is_empty());
+        assert!(!tasks.is_running("t-甲"));
+        assert!(!tasks.is_running("t-乙"));
     }
 
     /// 基底在跑时启动以它为基底的实例报 instance_busy（基底在运行），反过来以它为基底的实例在跑时启动基底也报
