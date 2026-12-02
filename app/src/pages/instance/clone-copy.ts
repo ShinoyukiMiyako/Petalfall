@@ -15,7 +15,8 @@ export const CLONE_COPY = {
   sizeValue: (bytes: number, files: number) => `${formatBytes(bytes)} · ${files} 个文件`,
   free: "可用空间",
   notIsolated: "此实例未启用版本隔离，副本将与原实例共用 Mod 与存档。",
-  excluded: "游玩记录、存档备份与日志不会复制。",
+  /** 不随复制的是落樱记的启动日志；游戏自己写的 logs 文件夹在实例目录里，照常复制。 */
+  excluded: "游玩记录、存档备份与启动日志不会复制。",
   blockedTitle: "当前无法复制",
   /** 照搬不了的链接所在位置，相对实例文件夹。 */
   linkPaths: (paths: readonly string[]) => `涉及的路径：${paths.join("、")}`,

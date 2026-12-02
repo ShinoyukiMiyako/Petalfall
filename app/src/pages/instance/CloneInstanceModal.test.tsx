@@ -28,7 +28,7 @@ const NOW = new Date(2026, 9, 31, 12, 0, 0).getTime();
 const MB = 1_048_576;
 const GIB = 1024 * MB;
 const MENU_LABEL = "复制实例…";
-const EXCLUDED = "游玩记录、存档备份与日志不会复制。";
+const EXCLUDED = "游玩记录、存档备份与启动日志不会复制。";
 const NOT_ISOLATED = "此实例未启用版本隔离，副本将与原实例共用 Mod 与存档。";
 
 let view: Rendered | undefined;

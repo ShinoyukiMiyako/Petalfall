@@ -179,7 +179,7 @@ describe("落地", () => {
     for (const [index, key] of KEYS.entries()) expect(await readCount(key, fetchers[index])).toBe(2);
     expect(await readCount("mods:创造", other)).toBe(1);
     const toast = store.getState().toasts.at(-1);
-    expect([toast?.tone, toast?.title, toast?.body]).toEqual(["success", "「生存」已升级到 1.21.1 · Fabric 0.16.10", "已更新 2 个 Mod，已停用 2 个，其中 1 个更新失败，已停用"]);
+    expect([toast?.tone, toast?.title, toast?.body]).toEqual(["success", "「生存」已升级到 1.21.1 · Fabric 0.16.10", "已更新 2 个 Mod，已停用 2 个，1 个更新失败"]);
   });
 
   it("升级失败：后端已按记录退回，这个实例的同一批数据照样失效；失败通知带后端原因", async () => {

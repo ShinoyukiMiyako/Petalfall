@@ -106,6 +106,14 @@ describe("通知正文", () => {
     expect(OVERVIEW_COPY.repairStartedBody).toBe("进度见下载任务");
     expect(TASK_TOAST.exportStarted("x").body).toBe(OVERVIEW_COPY.repairStartedBody);
   });
+
+  it("升级完成：「Mod」只跟着第一项出现，更新失败的数单列，不写成停用数的一部分", () => {
+    const body = (migrated: number, disabled: number, failed: number) => TASK_TOAST.upgraded("生存", "1.21.1", migrated, disabled, failed).body;
+    expect(body(2, 2, 1)).toBe("已更新 2 个 Mod，已停用 2 个，1 个更新失败");
+    expect(body(0, 3, 0)).toBe("已停用 3 个 Mod");
+    expect(body(0, 0, 1)).toBe("1 个 Mod 更新失败");
+    expect(body(0, 0, 0)).toBe("Mod 无需改动");
+  });
 });
 
 describe("拼句时的句末标点", () => {

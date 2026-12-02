@@ -1206,12 +1206,16 @@ function unsettled(cover: boolean, pin: boolean): string | null {
   return pin ? "未固定到侧栏" : null;
 }
 
-/** 升级完成通知的正文：按数量拼出更新、停用与更新失败的 Mod 数，都为 0 时说无需改动。 */
+/**
+ * 升级完成通知的正文：按数量拼出更新、停用与更新失败的 Mod 数，第一项带上「Mod」，都为 0 时说无需改动。
+ * 更新失败的不写成停用数的一部分：升级前就停用着的更新失败时不计入 disabled。
+ */
 function upgradedModsLine(migrated: number, disabled: number, failed: number): string {
   const parts: string[] = [];
-  if (migrated > 0) parts.push(`已更新 ${migrated} 个 Mod`);
-  if (disabled > 0) parts.push(`已停用 ${disabled} 个`);
-  if (failed > 0) parts.push(`其中 ${failed} 个更新失败，已停用`);
+  const mods = (count: number) => (parts.length === 0 ? `${count} 个 Mod` : `${count} 个`);
+  if (migrated > 0) parts.push(`已更新 ${mods(migrated)}`);
+  if (disabled > 0) parts.push(`已停用 ${mods(disabled)}`);
+  if (failed > 0) parts.push(parts.length === 0 ? `${mods(failed)} 更新失败` : `${mods(failed)}更新失败`);
   return parts.length === 0 ? "Mod 无需改动" : parts.join("，");
 }
 
@@ -1292,7 +1296,7 @@ export const TASK_TOAST = {
   cloneStarted: (instance: string) => ({ title: `已开始复制「${instance}」`, body: "进度见下载任务" }),
   cloned: (newName: string) => ({ title: `已复制为「${newName}」`, body: "新实例已加入实例库" }),
   upgradeStarted: (instance: string) => ({ title: `已开始升级「${instance}」`, body: "进度见下载任务" }),
-  /** to 是升级后的版本（含加载器）；failed 个更新失败的 Mod 已停用，也计在 disabled 里。 */
+  /** to 是升级后的版本（含加载器）；更新失败的 Mod 都已停用，升级前启用着的那些同时计在 disabled 里。 */
   upgraded: (instance: string, to: string, migrated: number, disabled: number, failed: number) => ({
     title: `「${instance}」已升级到 ${to}`,
     body: upgradedModsLine(migrated, disabled, failed),
