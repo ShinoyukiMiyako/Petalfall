@@ -13,8 +13,8 @@ use std::sync::{Mutex, MutexGuard};
 
 use petalfall_launch::logfile::SessionOutcome;
 use petalfall_launch::{
-    AttachedSession, GameSession, KillSwitch, LauncherLevel, LogMarker, LogSource, ProcessIdentity,
-    SessionClock, SessionEnd, SessionLog, detect_crash,
+    AttachedSession, ExitReport, GameSession, KillSwitch, LauncherLevel, LogMarker, LogSource,
+    ProcessIdentity, SessionClock, SessionEnd, SessionLog, detect_crash,
 };
 use serde::{Deserialize, Serialize};
 
@@ -198,18 +198,107 @@ impl GameRun {
     /// 等游戏退出并收尾。等待进程本身失败或后台任务异常结束时同样收尾：退出码无从得知时按拿不到
     /// 退出码判定崩溃，玩家点过结束的仍算结束，那次失败排在 [`Finished::problems`] 的第一项。
     pub async fn finish(self) -> Finished {
+        let (info, end) = self.wait().await;
+        settle(info, end).await
+    }
+
+    /// 等进程退出，交回会话的结束产物，收尾由调用方按这一局的用途决定。
+    async fn wait(self) -> (RunInfo, SessionEnd) {
         let GameRun { info, session } = self;
         let end = match session {
             Session::Spawned(session) => session.wait().await,
             Session::Attached(session) => session.wait().await,
         };
-        settle(info, end).await
+        (info, end)
     }
 }
 
 /// 按会话的结束产物收尾：写日志结局、记游玩时长、存崩溃报告。与真实子进程分开，等待失败的路径也能
 /// 确定地测到。
 async fn settle(info: RunInfo, end: SessionEnd) -> Finished {
+    let Closed {
+        exit,
+        report,
+        exited_at,
+        log_path,
+        mut problems,
+    } = close_session(&info, end).await;
+
+    if let Err(err) = crate::playtime::record_play(
+        &info.data_dir,
+        &info.game_dir,
+        &info.version_id,
+        info.running_since,
+        exited_at,
+    )
+    .await
+    {
+        problems.push(err);
+    }
+
+    if exit.crashed {
+        let crash = diagnose_crash(
+            &info,
+            &report,
+            exited_at,
+            log_path.as_deref(),
+            &mut problems,
+        )
+        .await;
+        if let Err(err) = save_crash_report(&info.version_dir, &crash).await {
+            problems.push(err);
+        }
+    }
+
+    Finished { exit, problems }
+}
+
+/// 崩溃排查一轮试跑的收尾：写日志结局；崩溃时诊断，报告交回调用方。不记游玩时长、不存崩溃报告：试跑不是
+/// 玩家玩的一局，存下的报告会盖掉玩家那一局的崩溃。
+async fn settle_trial(info: RunInfo, end: SessionEnd) -> TrialFinished {
+    let Closed {
+        exit,
+        report,
+        exited_at,
+        log_path,
+        mut problems,
+    } = close_session(&info, end).await;
+    let crash = if exit.crashed {
+        Some(
+            diagnose_crash(
+                &info,
+                &report,
+                exited_at,
+                log_path.as_deref(),
+                &mut problems,
+            )
+            .await,
+        )
+    } else {
+        None
+    };
+    TrialFinished {
+        exit,
+        crash,
+        // 结局没能写进去时文件仍在原处，各轮的记录照样指向它。
+        session_log: log_path.or(info.session_log),
+        problems,
+    }
+}
+
+/// 收尾的共同一步交出的东西。
+struct Closed {
+    exit: GameExit,
+    report: ExitReport,
+    exited_at: u64,
+    /// 已写下结局的会话日志；没开成或结局没写进去时为 `None`。
+    log_path: Option<PathBuf>,
+    /// 等待进程或后台任务的失败排第一，其后是关闭日志的失败。
+    problems: Vec<CoreError>,
+}
+
+/// 判定退出结果，给会话日志写下结局并关闭。
+async fn close_session(info: &RunInfo, end: SessionEnd) -> Closed {
     let exited_at = info.clock.now();
     let report = end.report;
     let killed = report.terminated_by_launcher;
@@ -247,100 +336,140 @@ async fn settle(info: RunInfo, end: SessionEnd) -> Finished {
             None => None,
         },
     };
-
-    if let Err(err) = crate::playtime::record_play(
-        &info.data_dir,
-        &info.game_dir,
-        &info.version_id,
-        info.running_since,
+    Closed {
+        exit,
+        report,
         exited_at,
-    )
-    .await
-    {
+        log_path,
+        problems,
+    }
+}
+
+/// 诊断这一局的崩溃：会话日志尾部、工作目录里这一局写下的崩溃报告与 JVM 错误日志一并扫。哪一份读不了只跳过
+/// 那一份，原因记进 `problems`。
+async fn diagnose_crash(
+    info: &RunInfo,
+    report: &ExitReport,
+    exited_at: u64,
+    log_path: Option<&Path>,
+    problems: &mut Vec<CoreError>,
+) -> CrashReport {
+    // 日志文件在就读文件尾部：崩溃报告本体常有几百行，退出时缓存的 500 行未必装得下。
+    // 日志没能建立时退回到缓存的最近几行，那仍是这一局的现场。
+    let tail = match log_path {
+        Some(path) => match read_tail_for_diagnosis(path).await {
+            Ok(tail) => Some(tail),
+            Err(err) => {
+                problems.push(err);
+                None
+            }
+        },
+        None => None,
+    };
+    // 行号按整份日志计，日志页与诊断页对得上；没有日志文件时只能按缓存里的顺序编号。
+    let numbered: Vec<(&str, u64)> = match &tail {
+        Some(tail) => tail
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.source == LogSource::Game)
+            .map(|(index, e)| (e.text.as_str(), tail.first_line + index as u64))
+            .collect(),
+        None => report
+            .recent_lines
+            .iter()
+            .enumerate()
+            .map(|(index, line)| (line.as_str(), index as u64 + 1))
+            .collect(),
+    };
+    // 游戏自己写下的崩溃报告与 JVM 错误日志：找不到是常态，找不了或读不了的只跳过那一份并如实上报。
+    let started_at = info.clock.started_at();
+    let found = [
+        (
+            CrashSource::CrashReport,
+            find_crash_report(&info.working_dir, started_at).await,
+        ),
+        (
+            CrashSource::HsErr,
+            find_hs_err(&info.working_dir, info.pid, started_at).await,
+        ),
+    ];
+    let mut extra: Vec<(CrashSource, String, String)> = Vec::new();
+    for (source, path) in found {
+        let path = match path {
+            Ok(Some(path)) => path,
+            Ok(None) => continue,
+            Err(err) => {
+                problems.push(err);
+                continue;
+            }
+        };
+        match read_head_for_diagnosis(&path).await {
+            Ok(text) => extra.push((source, path.display().to_string(), text)),
+            Err(err) => problems.push(err),
+        }
+    }
+    let mut inputs = vec![ScanInput {
+        source: CrashSource::SessionLog,
+        path: log_path.map(|path| path.display().to_string()),
+        lines: numbered,
+    }];
+    inputs.extend(
+        extra
+            .iter()
+            .map(|(source, path, text)| ScanInput::numbered(*source, Some(path.clone()), text)),
+    );
+    let mut crash = CrashReport::from_sources(&inputs, report.code);
+    if let Err(err) = crash.join_suspects(&info.working_dir).await {
         problems.push(err);
     }
+    crash.at = Some(exited_at);
+    crash.session_started_at = log_path.map(|_| info.clock.started_at());
+    crash.java = Some(info.java.clone());
+    crash.max_memory_mb = Some(info.max_memory_mb);
+    crash.warnings = info.warnings.clone();
+    crash
+}
 
-    if crashed {
-        // 日志文件在就读文件尾部：崩溃报告本体常有几百行，退出时缓存的 500 行未必装得下。
-        // 日志没能建立时退回到缓存的最近几行，那仍是这一局的现场。
-        let tail = match &log_path {
-            Some(path) => match read_tail_for_diagnosis(path).await {
-                Ok(tail) => Some(tail),
-                Err(err) => {
-                    problems.push(err);
-                    None
-                }
-            },
-            None => None,
-        };
-        // 行号按整份日志计，日志页与诊断页对得上；没有日志文件时只能按缓存里的顺序编号。
-        let numbered: Vec<(&str, u64)> = match &tail {
-            Some(tail) => tail
-                .entries
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| e.source == LogSource::Game)
-                .map(|(index, e)| (e.text.as_str(), tail.first_line + index as u64))
-                .collect(),
-            None => report
-                .recent_lines
-                .iter()
-                .enumerate()
-                .map(|(index, line)| (line.as_str(), index as u64 + 1))
-                .collect(),
-        };
-        // 游戏自己写下的崩溃报告与 JVM 错误日志：找不到是常态，找不了或读不了的只跳过那一份并如实上报。
-        let started_at = info.clock.started_at();
-        let found = [
-            (
-                CrashSource::CrashReport,
-                find_crash_report(&info.working_dir, started_at).await,
-            ),
-            (
-                CrashSource::HsErr,
-                find_hs_err(&info.working_dir, info.pid, started_at).await,
-            ),
-        ];
-        let mut extra: Vec<(CrashSource, String, String)> = Vec::new();
-        for (source, path) in found {
-            let path = match path {
-                Ok(Some(path)) => path,
-                Ok(None) => continue,
-                Err(err) => {
-                    problems.push(err);
-                    continue;
-                }
-            };
-            match read_head_for_diagnosis(&path).await {
-                Ok(text) => extra.push((source, path.display().to_string(), text)),
-                Err(err) => problems.push(err),
-            }
-        }
-        let mut inputs = vec![ScanInput {
-            source: CrashSource::SessionLog,
-            path: log_path.as_ref().map(|path| path.display().to_string()),
-            lines: numbered,
-        }];
-        inputs.extend(
-            extra
-                .iter()
-                .map(|(source, path, text)| ScanInput::numbered(*source, Some(path.clone()), text)),
-        );
-        let mut crash = CrashReport::from_sources(&inputs, report.code);
-        if let Err(err) = crash.join_suspects(&info.working_dir).await {
-            problems.push(err);
-        }
-        crash.at = Some(exited_at);
-        crash.session_started_at = log_path.as_ref().map(|_| info.clock.started_at());
-        crash.java = Some(info.java.clone());
-        crash.max_memory_mb = Some(info.max_memory_mb);
-        crash.warnings = info.warnings.clone();
-        if let Err(err) = save_crash_report(&info.version_dir, &crash).await {
-            problems.push(err);
-        }
+/// 崩溃排查的一轮试跑：与 [`GameRun`] 同一套进程与会话日志，收尾不记游玩时长、不存崩溃报告。
+pub(crate) struct TrialRun {
+    run: GameRun,
+}
+
+impl TrialRun {
+    pub(crate) fn new(run: GameRun) -> Self {
+        Self { run }
     }
 
-    Finished { exit, problems }
+    pub(crate) fn kill_switch(&self) -> KillSwitch {
+        self.run.kill_switch()
+    }
+
+    /// 这一局的会话时钟，与游戏输出行的时刻同源。
+    pub(crate) fn clock(&self) -> SessionClock {
+        self.run.info.clock
+    }
+
+    pub(crate) fn running_since(&self) -> u64 {
+        self.run.running_since()
+    }
+
+    /// 等进程退出并收尾：写会话日志的结局；判定为崩溃时按与玩家那一局同一套来源（会话日志、crash-reports、
+    /// hs_err）诊断，报告只交回调用方。
+    pub(crate) async fn finish(self) -> TrialFinished {
+        let (info, end) = self.run.wait().await;
+        settle_trial(info, end).await
+    }
+}
+
+/// 试跑的收尾产物。
+pub(crate) struct TrialFinished {
+    pub exit: GameExit,
+    /// `exit.crashed` 时的诊断；没崩为 `None`。
+    pub crash: Option<CrashReport>,
+    pub session_log: Option<PathBuf>,
+    /// 收尾中遇到的问题，只记日志，不影响判定。
+    pub problems: Vec<CoreError>,
 }
 
 /// 准入被拒的原因，序列化成 BUSY 的 `detail.reason`。
@@ -1445,6 +1574,60 @@ mod tests {
         assert_eq!(finished.problems.len(), 1, "{:?}", finished.problems);
         assert!(!crash_saved(&failed.version_dir));
         assert!(played_ms(&failed.root).await.is_some());
+    }
+
+    /// 试跑崩溃：诊断交回调用方，日志写下结局；不存崩溃报告、不记游玩时长。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn trial_crash_is_diagnosed_but_neither_saved_nor_counted_as_played() {
+        let started = start(
+            "cmd",
+            &[
+                "/C",
+                "echo java.lang.OutOfMemoryError: Java heap space& exit 1",
+            ],
+        )
+        .await;
+        let finished = TrialRun::new(started.run).finish().await;
+
+        assert!(finished.problems.is_empty(), "{:?}", finished.problems);
+        assert_eq!(finished.exit.exit_code, Some(1));
+        assert!(finished.exit.crashed);
+        assert!(!finished.exit.killed);
+        let crash = finished.crash.expect("崩溃时应交回诊断");
+        assert_eq!(
+            crash
+                .diagnoses
+                .iter()
+                .map(|clue| clue.category)
+                .collect::<Vec<_>>(),
+            [petalfall_launch::CrashCategory::OutOfMemory]
+        );
+        assert_eq!(crash.exit_code, Some(1));
+        let log = logs_dir(&started.version_dir).join(LATEST_LOG);
+        assert_eq!(finished.session_log.as_deref(), Some(log.as_path()));
+        assert_eq!(outcome(&started.version_dir).await, SessionOutcome::Crashed);
+        assert!(!crash_saved(&started.version_dir));
+        assert!(played_ms(&started.root).await.is_none());
+        assert!(!started.root.join(crate::playtime::PLAYTIME_FILE).exists());
+    }
+
+    /// 试跑被启动器结束（判了通过）：不算崩溃，没有诊断，同样不记时长。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn trial_ended_by_the_launcher_has_no_crash_and_no_playtime() {
+        let started = start("ping", &["-n", "30", "127.0.0.1"]).await;
+        let trial = TrialRun::new(started.run);
+        let kill = trial.kill_switch();
+        let waiting = tokio::spawn(trial.finish());
+        assert!(kill.kill().await.unwrap(), "进程还在跑，应结束成功");
+        let finished = waiting.await.unwrap();
+
+        assert!(finished.problems.is_empty(), "{:?}", finished.problems);
+        assert!(finished.exit.killed);
+        assert!(!finished.exit.crashed);
+        assert!(finished.crash.is_none());
+        assert_eq!(outcome(&started.version_dir).await, SessionOutcome::Killed);
+        assert!(!crash_saved(&started.version_dir));
+        assert!(played_ms(&started.root).await.is_none());
     }
 
     /// 落盘的崩溃报告本体（JSON）。

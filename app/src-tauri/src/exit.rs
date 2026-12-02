@@ -19,6 +19,7 @@ pub const PLAY_RECORDS_DEADLINE: Duration = Duration::from_secs(3);
 pub fn on_exit(app: &AppHandle) {
     // 排在最前：游戏还在跑时会话日志缓冲里攒着最后的输出，越早落盘越好。
     crate::commands::launch::mark_on_exit(app);
+    crate::commands::crash_bisect::stop_on_exit(app);
     tauri::async_runtime::block_on(persist_before_exit(&app.state::<Facade>()));
     crate::window_state::flush_on_exit(app);
     // 安装程序拉起后进程随即退出，所以排在补写之后。

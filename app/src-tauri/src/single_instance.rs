@@ -38,7 +38,7 @@ use windows_core::{HSTRING, PCWSTR};
 
 /// 先来者既不应答也不退出时，后来者最多等这么久。要盖住先来者的整个退出收尾（各段时限之和，见
 /// `the_takeover_wait_covers_the_exit_path`），等不到多半是它卡住了。
-pub const TAKEOVER_WAIT: Duration = Duration::from_secs(15);
+pub const TAKEOVER_WAIT: Duration = Duration::from_secs(18);
 
 /// 后来者每隔这么久看一次应答、试一次占位。先来者退出后最多晚这么久接手。
 const POLL: Duration = Duration::from_millis(100);
@@ -522,6 +522,7 @@ mod tests {
     #[test]
     fn the_takeover_wait_covers_the_exit_path() {
         let exit_path = crate::commands::launch::EXIT_MARK_DEADLINE
+            + crate::commands::crash_bisect::EXIT_STOP_DEADLINE
             + crate::commands::accounts::ROTATIONS_EXIT_DEADLINE
             + crate::exit::PLAY_RECORDS_DEADLINE
             + crate::window_state::EXIT_DEADLINE;

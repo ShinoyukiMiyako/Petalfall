@@ -235,6 +235,12 @@ pub mod code {
     /// 写侧栏固定时校验完、写入前切换了目录也报它，什么都没写。detail：`{ expected, current }`，expected 是任务带来的
     /// 发起时目录（写固定时是校验时的目录），current 是此刻的当前目录。
     pub const GAME_DIR_CHANGED: &str = "game_dir_changed";
+    /// 实例不能做崩溃排查。detail：`{ id, reason }`，reason 为 no_loader / no_enabled_mods。
+    pub const BISECT_UNSUPPORTED: &str = "bisect_unsupported";
+    /// 游戏目录所在磁盘放不下排查副本。detail：`{ path, needed, available }`，单位字节。
+    pub const BISECT_NO_SPACE: &str = "bisect_no_space";
+    /// 已有一次崩溃排查在进行，同一时间只进行一次。detail：`{ task_id, version_id }`。
+    pub const BISECT_BUSY: &str = "bisect_busy";
 }
 
 /// 序列化给前端的命令错误。
@@ -514,6 +520,8 @@ fn core_code(err: &CoreError) -> &'static str {
         // 传进来的账户不能换皮肤，按参数错误报；原因放在 detail 里供前端分支。
         CoreError::SkinChangeRefused { .. } => code::INVALID_ARGUMENT,
         CoreError::NotHiddenVersion { .. } => code::INVALID_ARGUMENT,
+        CoreError::BisectUnsupported { .. } => code::BISECT_UNSUPPORTED,
+        CoreError::BisectNoSpace { .. } => code::BISECT_NO_SPACE,
     }
 }
 
@@ -989,6 +997,19 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             detail.insert("field".to_owned(), json!("id"));
             detail.insert("reason".to_owned(), json!("not_hidden_version"));
             detail.insert("id".to_owned(), json!(id));
+        }
+        CoreError::BisectUnsupported { version_id, reason } => {
+            detail.insert("id".to_owned(), json!(version_id));
+            detail.insert("reason".to_owned(), json!(reason));
+        }
+        CoreError::BisectNoSpace {
+            path,
+            needed,
+            available,
+        } => {
+            detail.insert("path".to_owned(), json!(path.display().to_string()));
+            detail.insert("needed".to_owned(), json!(needed));
+            detail.insert("available".to_owned(), json!(available));
         }
         _ => {}
     }
@@ -2506,5 +2527,60 @@ mod tests {
             reason: "不是 JSON 对象，而是数组".into(),
         };
         assert_eq!(without_kind(&blocker), detail);
+    }
+
+    #[test]
+    fn bisect_refusals_carry_their_codes_and_details() {
+        use petalfall_core::BisectUnsupportedReason;
+
+        let unsupported: CommandError = CoreError::BisectUnsupported {
+            version_id: "1.20.1-fabric".into(),
+            reason: BisectUnsupportedReason::NoEnabledMods,
+        }
+        .into();
+        assert_eq!(unsupported.code, code::BISECT_UNSUPPORTED);
+        assert_eq!(
+            unsupported.message,
+            "实例 1.20.1-fabric 无法排查崩溃：没有已启用的 Mod"
+        );
+        assert_eq!(
+            unsupported.detail.unwrap(),
+            json!({ "id": "1.20.1-fabric", "reason": "no_enabled_mods" })
+        );
+
+        let vanilla: CommandError = CoreError::BisectUnsupported {
+            version_id: "1.21.1".into(),
+            reason: BisectUnsupportedReason::NoLoader,
+        }
+        .into();
+        assert_eq!(vanilla.message, "实例 1.21.1 无法排查崩溃：未安装加载器");
+        assert_eq!(
+            vanilla.detail.unwrap(),
+            json!({ "id": "1.21.1", "reason": "no_loader" })
+        );
+
+        let path = PathBuf::from(r"D:\games\.minecraft");
+        let no_space: CommandError = CoreError::BisectNoSpace {
+            path: path.clone(),
+            needed: 3_758_096_384,
+            available: 1_073_741_824,
+        }
+        .into();
+        assert_eq!(no_space.code, code::BISECT_NO_SPACE);
+        assert_eq!(
+            no_space.message,
+            format!(
+                "磁盘空间不足：排查需复制约 3584 MB，{} 所在磁盘剩余 1024 MB",
+                path.display()
+            )
+        );
+        assert_eq!(
+            no_space.detail.unwrap(),
+            json!({
+                "path": path.display().to_string(),
+                "needed": 3_758_096_384_u64,
+                "available": 1_073_741_824_u64,
+            })
+        );
     }
 }

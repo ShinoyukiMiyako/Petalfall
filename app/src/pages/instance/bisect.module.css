@@ -1,0 +1,186 @@
+/*
+ * 崩溃页「排查是哪个 Mod」卡。间距、字号、颜色一律取令牌；卡头之下是一段纵向排列的正文，按状态整段换掉。
+ */
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-10);
+  min-width: 0;
+}
+
+.heading {
+  margin: 0;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-body);
+  line-height: var(--sk-lh-body);
+  font-weight: var(--sk-w-title);
+}
+
+.text {
+  margin: 0;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.meta {
+  margin: 0;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-8);
+}
+
+/* 停用之后按钮换成「已停用」说明与撤销，同在一行 */
+.done {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+}
+
+.doneNote {
+  color: var(--sk-ok-ink);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+/* 名单、日志目录这类带小标题的一块 */
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-6);
+  min-width: 0;
+}
+
+.blockTitle {
+  color: var(--sk-text);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  font-weight: var(--sk-w-medium);
+}
+
+.modList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.modItem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  min-width: 0;
+}
+
+.modName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.modFile {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sk-text-2);
+  font-family: var(--sk-mono);
+  font-size: var(--sk-fs-mono-sm);
+  line-height: var(--sk-lh-mono-sm);
+  user-select: text;
+}
+
+.trialsHead {
+  display: flex;
+}
+
+/* 各轮记录：轮次、种类、启用数、判定、用时、线索，窄时折行 */
+.trials {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trial {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--sk-space-8);
+  row-gap: var(--sk-space-2);
+  min-width: 0;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+}
+
+.trialIndex {
+  color: var(--sk-text);
+  font-weight: var(--sk-w-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.verdict[data-verdict="reproduced"] {
+  color: var(--sk-danger-ink);
+}
+
+.verdict[data-verdict="passed"] {
+  color: var(--sk-ok-ink);
+}
+
+.verdict[data-verdict="other_failure"] {
+  color: var(--sk-warn-ink);
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.clues {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.logs {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-6);
+  min-width: 0;
+}
+
+.path {
+  min-width: 0;
+  color: var(--sk-text-2);
+  font-family: var(--sk-mono);
+  font-size: var(--sk-fs-mono);
+  line-height: var(--sk-lh-mono);
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+
+.confirmBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+}
+
+.confirmBody p {
+  margin: 0;
+}
