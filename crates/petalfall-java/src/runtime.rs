@@ -602,7 +602,7 @@ fn check_not_under_link(rel: &str, links: &BTreeSet<&str>) -> Result<()> {
     if under_link {
         return Err(Error::UnsafeRuntimePath {
             path: rel.to_owned(),
-            reason: "穿过了清单里的符号链接",
+            reason: "经过清单中的符号链接",
         });
     }
     Ok(())
@@ -1374,7 +1374,7 @@ mod tests {
             .unwrap_err();
             assert!(
                 matches!(&err, Error::UnsafeRuntimePath { path, reason }
-                    if path == entry && *reason == "穿过了清单里的符号链接"),
+                    if path == entry && *reason == "经过清单中的符号链接"),
                 "{entry}: {err:?}"
             );
         }

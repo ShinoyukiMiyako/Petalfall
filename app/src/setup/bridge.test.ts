@@ -71,8 +71,8 @@ describe("真实 bridge", () => {
 
   it("选文件夹只选一个目录，从给定位置打开", async () => {
     tauri.open.mockResolvedValue("D:\\picked");
-    await expect(createTauriBridge().pickFolder("选一个安装位置", "D:\\x")).resolves.toBe("D:\\picked");
-    expect(tauri.open).toHaveBeenCalledWith({ directory: true, multiple: false, title: "选一个安装位置", defaultPath: "D:\\x" });
+    await expect(createTauriBridge().pickFolder("选择安装位置", "D:\\x")).resolves.toBe("D:\\picked");
+    expect(tauri.open).toHaveBeenCalledWith({ directory: true, multiple: false, title: "选择安装位置", defaultPath: "D:\\x" });
   });
 
   it("外链走 opener 命令，非 http(s) 拒绝", async () => {

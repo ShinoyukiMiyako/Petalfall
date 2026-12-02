@@ -13,7 +13,7 @@ describe("packFactLines", () => {
       ["mods", null],
       ["download", null],
       ["memory", "内存跟随全局设置"],
-      ["pin", `会自动固定到侧栏（1/${SIDEBAR_PIN_LIMIT}）`],
+      ["pin", `将自动固定到侧栏（1/${SIDEBAR_PIN_LIMIT}）`],
     ]);
     const ready = packFactLines(base, false, 0);
     expect(ready.map((line) => line.key)).toEqual(pending.map((line) => line.key));
@@ -27,7 +27,7 @@ describe("packFactLines", () => {
 
   it("内存按全局是否自动分配给说法；侧栏固定位满了换一句", () => {
     const auto = packFactLines(base, true, SIDEBAR_PIN_LIMIT);
-    expect(auto.find((line) => line.key === "memory")?.text).toBe("内存跟随全局设置，会按大型整合包档位给足");
-    expect(auto.find((line) => line.key === "pin")?.text).toBe(`侧栏固定位已满（${SIDEBAR_PIN_LIMIT}/${SIDEBAR_PIN_LIMIT}），这个实例不会自动固定`);
+    expect(auto.find((line) => line.key === "memory")?.text).toBe("内存跟随全局设置，将按大型整合包档位分配");
+    expect(auto.find((line) => line.key === "pin")?.text).toBe(`侧栏固定位已满（${SIDEBAR_PIN_LIMIT}/${SIDEBAR_PIN_LIMIT}），此实例不会自动固定`);
   });
 });

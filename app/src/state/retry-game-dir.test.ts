@@ -21,8 +21,8 @@ vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).f
 const T0 = 1_720_000_000_000;
 const A = "D:\\Games\\.minecraft";
 const B = "E:\\HMCL\\.minecraft";
-const ELSEWHERE = `这个任务发起于游戏目录 ${A}，切回去再重试`;
-const UNKNOWN = "这条任务记录是旧版本留下的，不知道发起于哪个游戏目录，不能重试；需要的话重新发起";
+const ELSEWHERE = `此任务发起于游戏目录 ${A}，请切换回该目录后重试`;
+const UNKNOWN = "此任务记录来自旧版本，缺少发起时的游戏目录，因此不能重试。如有需要，请重新发起";
 const JDK_21: InstalledRuntimeDto = { component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" };
 const SETTINGS = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
 
@@ -131,7 +131,7 @@ describe("入队记下游戏目录", () => {
 describe("切到别的游戏目录之后", () => {
   it("单条重试（任务行与失败通知的都是它）拒绝并写明发起于哪个目录，不发命令、任务原样留在失败", async () => {
     const id = await failedBackup();
-    const toast = toastOf("备份「新的世界」没有完成");
+    const toast = toastOf("备份「新的世界」失败");
     await switchTo(B, [instanceDto("生存")]);
     expect(() => store.actions.retryTask(id)).toThrow(ELSEWHERE);
     const action = toast.action;
@@ -369,7 +369,7 @@ describe("发起之后切了目录的新建、导入与补全落地", () => {
     expect(callsOf(ipc, "set_instance_settings")).toEqual([]);
     expect(callsOf(ipc, "set_sidebar_pins")).toEqual([]);
     const ready = toastOf("「新世界」已就绪");
-    expect([ready.body, ready.action]).toEqual([`它在游戏目录 ${A} 里，当前已换到别的目录，封面与侧栏固定没有写上；切回去再启动`, undefined]);
+    expect([ready.body, ready.action]).toEqual([`该实例位于游戏目录 ${A}，当前已切换到其他目录，封面与侧栏固定均未设置。请切换回该目录后启动`, undefined]);
     const starter = store.getState().tasks.find((t) => t.spec.command === "install_mods");
     expect(starter).toMatchObject({ gameDir: A, status: "failed", error: { code: "game_dir_changed" } });
     expect(callsOf(ipc, "install_mod").map((a) => a.gameDir)).toEqual([A]);
@@ -398,10 +398,10 @@ describe("发起之后切了目录的新建、导入与补全落地", () => {
     expect(callsOf(ipc, "set_instance_settings")).toEqual([]);
     expect(callsOf(ipc, "set_sidebar_pins")).toEqual([]);
     const done = toastOf("「整合包」已导入");
-    expect([done.body, done.action]).toEqual([`它在游戏目录 ${A} 里，当前已换到别的目录，封面与侧栏固定没有写上；切回去再启动`, undefined]);
+    expect([done.body, done.action]).toEqual([`该实例位于游戏目录 ${A}，当前已切换到其他目录，封面与侧栏固定均未设置。请切换回该目录后启动`, undefined]);
   });
 
-  it("导入途中取消了它的侧栏固定、又切到 B：通知只说封面没写上，不说没固定", async () => {
+  it("导入途中取消了它的侧栏固定、又切到 B：通知只说封面未设置，不说未固定到侧栏", async () => {
     const imported = deferred<ModpackInstallOutcomeDto>();
     ipc.overrides.set("install_modpack", () => imported.promise);
     await store.actions.installModpack({
@@ -426,7 +426,7 @@ describe("发起之后切了目录的新建、导入与补全落地", () => {
 
     expect(callsOf(ipc, "set_sidebar_pins")).toEqual([]);
     const done = toastOf("「整合包」已导入");
-    expect(done.body).toBe(`它在游戏目录 ${A} 里，当前已换到别的目录，封面没有写上；切回去再启动`);
+    expect(done.body).toBe(`该实例位于游戏目录 ${A}，当前已切换到其他目录，封面未设置。请切换回该目录后启动`);
   });
 
   it("修好后接着启动、补全途中切到 B：不启动 B 里的同名实例，通知写明在哪、不带启动按钮", async () => {
@@ -440,7 +440,7 @@ describe("发起之后切了目录的新建、导入与补全落地", () => {
 
     expect(callsOf(ipc, "launch_game")).toEqual([]);
     const done = toastOf("「生存」已修复");
-    expect([done.body, done.action]).toEqual([`它在游戏目录 ${A} 里，当前已换到别的目录，没有接着启动；切回去再启动`, undefined]);
+    expect([done.body, done.action]).toEqual([`该实例位于游戏目录 ${A}，当前已切换到其他目录，未继续启动。请切换回该目录后启动`, undefined]);
   });
 
   it("崩溃诊断下载 Java 途中切到 B：不给 B 里的同名实例固定 Java，通知写明在哪、不带启动按钮", async () => {
@@ -455,7 +455,7 @@ describe("发起之后切了目录的新建、导入与补全落地", () => {
     expect(callsOf(ipc, "get_instance_settings")).toEqual([]);
     expect(callsOf(ipc, "set_instance_settings")).toEqual([]);
     const done = toastOf("Java 21 已就绪");
-    expect([done.body, done.action]).toEqual([`「生存」在游戏目录 ${A} 里，当前已换到别的目录，没有固定给它；切回去后在它的设置里选 Java 21`, undefined]);
+    expect([done.body, done.action]).toEqual([`「生存」位于游戏目录 ${A}，当前已切换到其他目录，未为该实例固定此 Java。请切换回该目录后在实例设置中选择 Java 21`, undefined]);
   });
 
   it("启动失败里下载 Java 途中切到 B：通知不带启动 B 里同名实例的按钮；没指定实例的 Java 下载照常通知", async () => {
@@ -471,8 +471,8 @@ describe("发起之后切了目录的新建、导入与补全落地", () => {
     await settle();
 
     const launch = toastOf("Java 21 已就绪");
-    expect([launch.body, launch.action]).toEqual([`「生存」在游戏目录 ${A} 里，切回去再启动`, undefined]);
-    expect(toastOf("Java 17 已就绪").body).toBe("需要它的实例会自动使用");
+    expect([launch.body, launch.action]).toEqual([`「生存」位于游戏目录 ${A}，请切换回该目录后启动`, undefined]);
+    expect(toastOf("Java 17 已就绪").body).toBe("需要此 Java 的实例将自动使用");
   });
 
   it("切走又切回发起时的目录再落地：Java 照常固定给实例，通知带启动按钮", async () => {
@@ -489,7 +489,7 @@ describe("发起之后切了目录的新建、导入与补全落地", () => {
 
     expect(callsOf(ipc, "set_instance_settings")).toMatchObject([{ id: "生存", settings: { java: JDK_21.java_executable } }]);
     const done = toastOf("Java 21 已就绪");
-    expect([done.body, done.action?.label]).toEqual(["「生存」下次启动会用它", "启动"]);
+    expect([done.body, done.action?.label]).toEqual(["「生存」将在下次启动时使用", "启动"]);
   });
 
   it("备份途中切到 B：通知写明备份在哪个目录，不带跳到 B 里同名实例的「查看备份」", async () => {
@@ -502,7 +502,7 @@ describe("发起之后切了目录的新建、导入与补全落地", () => {
     await settle();
 
     const done = toastOf("已备份「新的世界」");
-    expect([done.body, done.action]).toEqual([`1.0 KB · 清理了 2 份旧的自动备份 · 备份在游戏目录 ${A} 里，切回去再查看`, undefined]);
+    expect([done.body, done.action]).toEqual([`1.0 KB · 已清理 2 份旧的自动备份 · 备份位于游戏目录 ${A}，请切换回该目录后查看`, undefined]);
   });
 
   it("切走又切回发起时的目录再落地：照常写封面、固定与接着启动", async () => {

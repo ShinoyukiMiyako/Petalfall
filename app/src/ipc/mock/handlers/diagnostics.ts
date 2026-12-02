@@ -39,7 +39,7 @@ export const handlers: MockHandlers = {
     const fields = args.fields;
     if (typeof fields !== "object" || fields === null || Array.isArray(fields)) throw argError("log_diagnostic", "fields");
     if (!LEVELS.includes(level as DiagnosticLevel)) {
-      throw new IpcError("invalid_argument", `诊断日志级别 ${level} 无效，只认 debug / info / warn / error`, { level });
+      throw new IpcError("invalid_argument", `诊断日志级别 ${level} 无效，只支持 debug / info / warn / error`, { level });
     }
     diagnosticLog.push({ level: level as DiagnosticLevel, message, fields: { ...(fields as Record<string, unknown>) } });
   },

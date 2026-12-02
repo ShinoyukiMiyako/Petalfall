@@ -84,8 +84,8 @@ impl TemplateSkip {
     pub fn describe(self) -> &'static str {
         match self {
             TemplateSkip::Disabled => "新建实例时沿用默认设置已在设置的「游戏」分区关闭",
-            TemplateSkip::Empty => "还没有默认设置",
-            TemplateSkip::SharedWorkingDir => "这个实例与其他未隔离的实例共用 .minecraft 里的设置",
+            TemplateSkip::Empty => "暂无默认设置",
+            TemplateSkip::SharedWorkingDir => "此实例与其他未隔离的实例共用 .minecraft 中的设置",
         }
     }
 }
@@ -1092,7 +1092,7 @@ mod tests {
         );
         assert_eq!(
             err.to_string(),
-            "实例 没进过游戏 的游戏目录里还没有 options.txt 或服务器列表，进一次游戏后再保存"
+            "实例 没进过游戏 的游戏目录中尚无 options.txt 或服务器列表。请启动一次游戏后再保存"
         );
         assert_eq!(
             std::fs::read(petalfall.template_dir().join("options.txt")).unwrap(),

@@ -40,8 +40,8 @@ describe("计宽", () => {
 });
 
 describe("外观卡：卡面背景一行的说明", () => {
-  // 说明槽让跟随与平铺两条常驻占位，渐变花瓣与我的图片两条只在选中时出现：它们不比常驻的两条宽，四种背景之间切换时这一行就不变高
-  it.each(Object.values(COVER_STYLE_LABEL))("默认背景为「%s」时，渐变花瓣与我的图片的说明都不比跟随、平铺两条里宽的那条宽", (label) => {
+  // 说明槽让跟随与平铺两条常驻占位，渐变花瓣与自定义图片两条只在选中时出现：它们不比常驻的两条宽，四种背景之间切换时这一行就不变高
+  it.each(Object.values(COVER_STYLE_LABEL))("默认背景为「%s」时，渐变花瓣与自定义图片的说明都不比跟随、平铺两条里宽的那条宽", (label) => {
     const reserved = Math.max(displayWidth(SETTINGS_COPY.backgroundFollowNote(label)), displayWidth(SETTINGS_COPY.backgroundTextureNote));
     expect(displayWidth(SETTINGS_COPY.backgroundArtNote)).toBeLessThanOrEqual(reserved);
     expect(displayWidth(SETTINGS_COPY.backgroundImageOptionNote)).toBeLessThanOrEqual(reserved);

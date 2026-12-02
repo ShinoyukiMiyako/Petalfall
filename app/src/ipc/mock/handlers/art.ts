@@ -140,7 +140,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 /** 逐步推进度，下完把材质源换成下到的版本（推 art-changed），返回新状态；同一时刻只允许一次。 */
 async function artDownload(): Promise<ArtStatusDto> {
-  if (downloading) throw new IpcError("task_conflict", "原版材质正在下载");
+  if (downloading) throw new IpcError("task_conflict", "原版材质正在下载，请等待本次下载完成");
   downloading = true;
   try {
     for (const step of DOWNLOAD_STEPS) {

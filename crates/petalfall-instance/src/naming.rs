@@ -49,12 +49,12 @@ impl NameViolation {
     /// 给用户看的说明。
     pub fn message(self) -> &'static str {
         match self {
-            NameViolation::Empty => "先给实例起个名字",
+            NameViolation::Empty => "请输入实例名称",
             NameViolation::TooLong => "名称最多 32 个字",
-            NameViolation::IllegalChar => "名称里不能有 \\ / : * ? \" < > | 这些字符",
-            NameViolation::ReservedByWindows => "这个名字 Windows 不允许用作文件夹名",
+            NameViolation::IllegalChar => "名称中不能包含 \\ / : * ? \" < > | 这些字符",
+            NameViolation::ReservedByWindows => "Windows 不允许将此名称用作文件夹名",
             NameViolation::LeadingDot => "名称不能以 . 开头",
-            NameViolation::Duplicate => "已经有同名的实例了，换一个吧",
+            NameViolation::Duplicate => "已存在同名实例，请使用其他名称",
         }
     }
 }
@@ -255,9 +255,9 @@ mod tests {
         assert_eq!(NameViolation::Duplicate.code(), "duplicate");
         assert_eq!(
             NameViolation::Duplicate.message(),
-            "已经有同名的实例了，换一个吧"
+            "已存在同名实例，请使用其他名称"
         );
-        assert_eq!(NameViolation::Empty.message(), "先给实例起个名字");
+        assert_eq!(NameViolation::Empty.message(), "请输入实例名称");
         assert_eq!(NameViolation::ReservedByWindows.code(), "reserved");
     }
 

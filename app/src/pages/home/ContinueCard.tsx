@@ -167,7 +167,7 @@ function NoInstances() {
   const busy = useLauncherSelector(gameDirectoryBusy);
   const dirs = useGameDirectories();
   const switchTo = useSwitchDirectory();
-  // 说法取决于目录列表：等它回来再定，不先闪一下「还没有可以继续的实例」
+  // 说法取决于目录列表：等它回来再定，不先闪一下「暂无可继续的实例」
   const gate = useLoadingGate(dirs.status === "loading");
 
   // 目录列表是缓存的，盘上的版本却可能被别的启动器改过：回到主页时后台重读一次

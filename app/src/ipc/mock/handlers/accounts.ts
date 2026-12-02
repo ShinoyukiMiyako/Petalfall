@@ -136,7 +136,7 @@ function validateUsername(name: string): string[] {
   if (name.includes('"')) throw reject("用户名不能包含双引号");
   if ([...name].length > 16) throw reject("用户名不能超过 16 个字符（1.20.3 及以上版本限制）");
   // 与后端 player_name_has_rejected_char 同一条线：码元在 ! 到 ~ 之外（含代理对）
-  if (/[^!-~]/.test(name)) return ["用户名含空格或非 ASCII 字符，Minecraft 1.20.2 与 1.20.3 进不了存档与服务器"];
+  if (/[^!-~]/.test(name)) return ["用户名含空格或非 ASCII 字符，Minecraft 1.20.2 与 1.20.3 将无法进入存档与服务器"];
   return /^[A-Za-z0-9_]+$/.test(name) ? [] : ["用户名含英文字母、数字与下划线以外的符号，部分服务器可能不接受"];
 }
 
@@ -149,10 +149,10 @@ export function normalizeServerUrl(input: string): string {
   try {
     url = new URL(withScheme);
   } catch (e) {
-    throw new IpcError("invalid_argument", `这不是一个有效的网址：${input}（${String(e)}）`);
+    throw new IpcError("invalid_argument", `网址无效：${input}（${String(e)}）`);
   }
   if ((url.protocol !== "http:" && url.protocol !== "https:") || url.hostname === "") {
-    throw new IpcError("invalid_argument", `这不是一个有效的网址：${input}`);
+    throw new IpcError("invalid_argument", `网址无效：${input}`);
   }
   return url.href;
 }
@@ -163,7 +163,7 @@ function probe(serverUrl: string): AuthServerDto {
     throw new IpcError("Http", "HTTP 请求失败（外置登录服务器元数据）", { causes: [`无法连接到 ${url.host}`] });
   }
   if (url.hostname.startsWith(MOCK_NOT_YGGDRASIL_HOST_PREFIX)) {
-    throw new IpcError("NotYggdrasilServer", `${serverUrl} 不是外置登录验证服务器：元数据缺少 meta 对象`, { url: serverUrl });
+    throw new IpcError("NotYggdrasilServer", `${serverUrl} 不是外置登录验证服务器：返回的 JSON 中缺少 meta 对象`, { url: serverUrl });
   }
   return { api_root: serverUrl.endsWith("/") ? serverUrl : `${serverUrl}/`, server_name: url.hostname, host: url.hostname };
 }
@@ -261,7 +261,7 @@ export const handlers: MockHandlers = {
         error_message: "Invalid credentials. Invalid username or password.",
       });
     }
-    if (username.includes("noprofile")) throw new IpcError("YggdrasilNoProfile", "这个账户下还没有游戏角色，请先在验证服务器的网站上创建一个");
+    if (username.includes("noprofile")) throw new IpcError("YggdrasilNoProfile", "此账户下尚无游戏角色，请先在验证服务器的网站上创建角色");
     const base = username.split("@")[0];
     if (username.includes("multi")) {
       pending = {
@@ -300,9 +300,9 @@ export const handlers: MockHandlers = {
   select_authlib_profile: (args) => {
     const pendingId = stringArg(args, "pendingId", "select_authlib_profile");
     const profileUuid = stringArg(args, "profileUuid", "select_authlib_profile");
-    if (!pending || pending.id !== pendingId) throw new IpcError("invalid_argument", "这次外置登录的角色选择已失效，请重新登录");
+    if (!pending || pending.id !== pendingId) throw new IpcError("invalid_argument", "本次外置登录的角色选择已失效，请重新登录");
     const profile = pending.profiles.find((p) => p.uuid === profileUuid);
-    if (!profile) throw new IpcError("invalid_argument", `角色 ${profileUuid} 不在这次登录的角色列表里`);
+    if (!profile) throw new IpcError("invalid_argument", `角色 ${profileUuid} 不在本次登录的角色列表中`);
     const now = Date.now();
     const account = storeLogin({
       uuid: profile.uuid,
@@ -324,7 +324,7 @@ export const handlers: MockHandlers = {
     if (store.offline.some((a) => a.uuid === uuid)) throw new IpcError("invalid_argument", "离线账户没有可刷新的登录信息");
     const account = store.credential.find((a) => a.uuid === uuid);
     if (!account) throw notFound(uuid);
-    if (account.status === "expired") throw new IpcError("ReloginRequired", "登录凭据已失效，需要重新登录");
+    if (account.status === "expired") throw new IpcError("ReloginRequired", "登录凭据已失效，请重新登录");
     const refreshed = { ...account, last_verified_at: Date.now() };
     store.credential = store.credential.map((a) => (a.uuid === uuid ? refreshed : a));
     return refreshed;

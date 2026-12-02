@@ -211,8 +211,8 @@ describe("文案", () => {
   });
 
   it("加载器缺失注记与步骤副标题", () => {
-    expect(CREATE_COPY.loader.missing("26.2", ["forge"])).toBe("26.2 没有 Forge 可用，换个游戏版本就能看到。");
-    expect(CREATE_COPY.loader.missing("1.5.2", ["fabric", "quilt"])).toBe("1.5.2 没有 Fabric、Quilt 可用，换个游戏版本就能看到。");
+    expect(CREATE_COPY.loader.missing("26.2", ["forge"])).toBe("26.2 暂无 Forge 可用。如需使用，请更换游戏版本。");
+    expect(CREATE_COPY.loader.missing("1.5.2", ["fabric", "quilt"])).toBe("1.5.2 暂无 Fabric、Quilt 可用。如需使用，请更换游戏版本。");
     expect(CREATE_COPY.subtitle(2, 6, "version")).toBe("第 2 步，共 6 步 · 游戏版本");
     expect(CREATE_COPY.loaderVersion.title("neoforge")).toBe("选择 NeoForge 版本");
   });
@@ -252,14 +252,14 @@ describe("开局选项", () => {
   };
 
   it("组合标签只数能装的项：0 项不带括号，1、2 项全写出，3 项及以上写前两个加总数", () => {
-    expect(s.performance([])).toBe("装上性能优化组合");
-    expect(s.performance(["Sodium"])).toBe("装上性能优化组合（Sodium）");
-    expect(s.performance(["Sodium", "Lithium"])).toBe("装上性能优化组合（Sodium、Lithium）");
-    expect(s.performance(["Sodium", "Lithium", "FerriteCore", "ModernFix", "Krypton"])).toBe("装上性能优化组合（Sodium、Lithium 等 5 个）");
+    expect(s.performance([])).toBe("安装性能优化组合");
+    expect(s.performance(["Sodium"])).toBe("安装性能优化组合（Sodium）");
+    expect(s.performance(["Sodium", "Lithium"])).toBe("安装性能优化组合（Sodium、Lithium）");
+    expect(s.performance(["Sodium", "Lithium", "FerriteCore", "ModernFix", "Krypton"])).toBe("安装性能优化组合（Sodium、Lithium 等 5 个）");
   });
 
   it("缺项文案：没有这个版本的与平台上找不到的分两行，名字用顿号连接；没有缺项时一行也不出", () => {
-    expect(s.missing([{ name: "ModernFix", reason: "no_version" }], "1.21.1")).toEqual(["ModernFix 还没有适配 1.21.1，不会装上"]);
+    expect(s.missing([{ name: "ModernFix", reason: "no_version" }], "1.21.1")).toEqual(["ModernFix 尚未适配 1.21.1，将不会安装"]);
     expect(
       s.missing(
         [
@@ -269,13 +269,13 @@ describe("开局选项", () => {
         ],
         "1.20.1",
       ),
-    ).toEqual(["Sodium、FerriteCore 还没有适配 1.20.1，不会装上", "Modrinth 上已经找不到 Lithium，不会装上"]);
+    ).toEqual(["Sodium、FerriteCore 尚未适配 1.20.1，将不会安装", "Modrinth 上未找到 Lithium，将不会安装"]);
     expect(s.missing([], "1.21.1")).toEqual([]);
-    expect(s.apiMissing("QFAPI", "1.21.1")).toBe("QFAPI 还没有适配 1.21.1 的版本");
-    expect(s.noneAvailable("1.21.1")).toBe("这几个 Mod 都还没有适配 1.21.1");
+    expect(s.apiMissing("QFAPI", "1.21.1")).toBe("QFAPI 暂无适配 1.21.1 的版本");
+    expect(s.noneAvailable("1.21.1")).toBe("这些 Mod 都尚未适配 1.21.1");
     expect(s.templateFrom("樱花生存", 1_000, 1_000 + 3 * 86_400_000)).toBe("取自「樱花生存」，3 天前保存");
     expect(s.templateFrom("樱花生存", null, 0)).toBe("取自「樱花生存」");
-    expect(s.templateFrom(null, null, 0)).toBe("取自数据目录里的默认设置");
+    expect(s.templateFrom(null, null, 0)).toBe("取自数据目录中的默认设置");
   });
 
   it("沿用默认设置的禁用原因按优先级：读取中、读不到、配置关闭、没有模板、不隔离；全都满足才用得上", () => {

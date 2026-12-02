@@ -102,7 +102,7 @@ fn main() -> ExitCode {
     let log = match log::default_root().and_then(|root| SetupLog::open(&root)) {
         Ok(log) => Arc::new(log),
         Err(err) => {
-            boot::alert(&Notice::StartFailed(format!("打不开日志：{err}")));
+            boot::alert(&Notice::StartFailed(format!("无法打开日志：{err}")));
             return ExitCode::FAILURE;
         }
     };

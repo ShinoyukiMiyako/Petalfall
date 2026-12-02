@@ -70,7 +70,7 @@ describe("原生右键菜单", () => {
 describe("外层统一错误处理", () => {
   it("成功原样返回结果，不报告", async () => {
     const error = vi.fn();
-    await expect(runGuarded(() => Promise.resolve(42), "没能切换账户", { error })).resolves.toEqual({ ok: true, value: 42 });
+    await expect(runGuarded(() => Promise.resolve(42), "无法切换账户", { error })).resolves.toEqual({ ok: true, value: 42 });
     expect(error).not.toHaveBeenCalled();
   });
 
@@ -78,10 +78,10 @@ describe("外层统一错误处理", () => {
     const error = vi.fn();
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const failure = new IpcError("XboxLive", "该微软账户没有 Xbox 档案", { xerr: 2148916233 });
-    const result = await runGuarded(() => Promise.reject(failure), "没能开始微软登录", { error });
+    const result = await runGuarded(() => Promise.reject(failure), "无法开始微软登录", { error });
     expect(result).toEqual({ ok: false, error: failure });
-    expect(error).toHaveBeenCalledWith("没能开始微软登录", "该微软账户没有 Xbox 档案（XErr 2148916233）");
-    expect(consoleError).toHaveBeenCalledWith("没能开始微软登录", failure);
+    expect(error).toHaveBeenCalledWith("无法开始微软登录", "该微软账户没有 Xbox 档案（XErr 2148916233）");
+    expect(consoleError).toHaveBeenCalledWith("无法开始微软登录", failure);
   });
 
   it("同步抛错与异步 reject 一样处理", async () => {
@@ -89,21 +89,21 @@ describe("外层统一错误处理", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const result = await runGuarded(
       () => {
-        throw new Error("「生存」的游戏正在运行，先结束游戏");
+        throw new Error("「生存」的游戏正在运行，请先结束游戏");
       },
-      "没能删除「生存」",
+      "无法删除「生存」",
       { error },
     );
     expect(result.ok).toBe(false);
-    expect(error).toHaveBeenCalledWith("没能删除「生存」", "「生存」的游戏正在运行，先结束游戏");
+    expect(error).toHaveBeenCalledWith("无法删除「生存」", "「生存」的游戏正在运行，请先结束游戏");
   });
 
   it("用户主动取消不弹通知", async () => {
     const error = vi.fn();
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
-    const result = await runGuarded(() => Promise.reject(new IpcError("cancelled", "已取消")), "没能取消任务", { error });
+    const result = await runGuarded(() => Promise.reject(new IpcError("cancelled", "已取消")), "无法取消任务", { error });
     expect(result.ok).toBe(false);
     expect(error).not.toHaveBeenCalled();
-    expect(info).toHaveBeenCalledWith("没能取消任务：已取消");
+    expect(info).toHaveBeenCalledWith("无法取消任务：已取消");
   });
 });

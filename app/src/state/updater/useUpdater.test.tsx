@@ -191,7 +191,7 @@ describe("useUpdater 改更新通道", () => {
   it("写失败：原错误抛给调用方，状态不动，照样以后端为准再同步一次", async () => {
     ipc.overrides.set("updater_info", () => INFO);
     ipc.overrides.set("set_update_channel", () => {
-      throw Object.assign(new Error("已有更新包正在下载或安装"), { code: "update_busy" });
+      throw Object.assign(new Error("已有更新包正在下载或安装，请等待完成"), { code: "update_busy" });
     });
     await mount();
     const infoCalls = callsOf(ipc, "updater_info").length;

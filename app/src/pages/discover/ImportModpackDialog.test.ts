@@ -42,15 +42,15 @@ describe("typedPath", () => {
 describe("previewErrorText", () => {
   it("CurseForge 包要联网查文件信息才数得出 Mod：网络失败给统一说法，不露底层请求错误", () => {
     expect(previewErrorText(new IpcError("network_failed", "error sending request for url (https://api.curseforge.com/v1/mods/files)"))).toBe(
-      "CurseForge 整合包要联网向平台查文件信息，联网后再读一次",
+      "CurseForge 整合包需要联网向平台查询文件信息。请连接网络后重新读取",
     );
   });
 
   it("能归类的码给统一说法，其余照后端原文", () => {
-    expect(previewErrorText(new IpcError("modpack_corrupt", "zip 头损坏"))).toBe("文件不完整或已损坏，重新下载一份再试");
-    expect(previewErrorText(new IpcError("modpack_manifest_invalid", "缺少 minecraft 字段"))).toBe("整合包清单读不出来：缺少 minecraft 字段");
+    expect(previewErrorText(new IpcError("modpack_corrupt", "zip 头损坏"))).toBe("文件不完整或已损坏，请重新下载后重试");
+    expect(previewErrorText(new IpcError("modpack_manifest_invalid", "缺少 minecraft 字段"))).toBe("无法读取整合包清单：缺少 minecraft 字段");
     expect(previewErrorText(new IpcError("curseforge_key_missing", "CurseForge API key 未配置"))).toBe(
-      "有文件只能从 CurseForge 下载，需要先设置环境变量 PETALFALL_CURSEFORGE_API_KEY",
+      "部分文件只能从 CurseForge 下载。请先设置环境变量 PETALFALL_CURSEFORGE_API_KEY",
     );
     expect(previewErrorText(new IpcError("curseforge_key_rejected", "403"))).toContain("CurseForge 拒绝了下载密钥");
     expect(previewErrorText(new IpcError("io", "读文件失败"))).toBe("读文件失败");
@@ -62,7 +62,7 @@ describe("previewErrorText", () => {
       entry: "overrides/配置/说明.txt",
       method: 93,
     });
-    expect(previewErrorText(error)).toBe("这个整合包用了不支持的压缩方式（overrides/配置/说明.txt），用整合包作者发布的原始文件再试");
+    expect(previewErrorText(error)).toBe("此整合包使用了不支持的压缩方式（overrides/配置/说明.txt）。请使用整合包作者发布的原始文件重试");
     expect(() => previewErrorText(new IpcError("modpack_unsupported_compression", "x", { path: "a.zip", method: 93 }))).toThrow("没有带条目名");
     expect(() => previewErrorText(new IpcError("modpack_unsupported_compression", "x"))).toThrow("没有带条目名");
   });
@@ -103,8 +103,8 @@ describe("readFace", () => {
 });
 
 describe("shownChooseError", () => {
-  const OLD = "文件不完整或已损坏，重新下载一份再试";
-  const NEW = "只认 .mrpack 和 CurseForge 导出的 .zip";
+  const OLD = "文件不完整或已损坏，请重新下载后重试";
+  const NEW = "只支持 .mrpack 与 CurseForge 导出的 .zip";
 
   it("等待期界面照旧：上一次读完时的错误先留着，这一次的结果还不算", () => {
     expect(shownChooseError("pending", null, OLD)).toBe(OLD);
@@ -125,7 +125,7 @@ describe("importLayoutKey", () => {
   it("只随步骤、底部那一处说明、有没有其他可选文件、选文件步的错误变化", () => {
     const keys = [
       importLayoutKey(null, null),
-      importLayoutKey(null, "文件不完整或已损坏，重新下载一份再试"),
+      importLayoutKey(null, "文件不完整或已损坏，请重新下载后重试"),
       importLayoutKey(confirm, null),
       importLayoutKey({ ...confirm, reread: true }, null),
       importLayoutKey({ ...confirm, blocked: 0 }, null),

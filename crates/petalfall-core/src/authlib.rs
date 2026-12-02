@@ -72,7 +72,7 @@ pub(crate) enum LatestLookupError {
         source: serde_json::Error,
     },
     /// `size` 是响应头声明的长度，或读到超限那一刻已收到的字节数，都是实际大小的下界。
-    #[error("authlib-injector 构建信息 {url} 至少有 {size} 字节，超过 {limit} 字节的上限")]
+    #[error("authlib-injector 构建信息 {url} 不少于 {size} 字节，超过 {limit} 字节的上限")]
     TooLarge { url: String, size: u64, limit: u64 },
 }
 

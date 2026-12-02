@@ -53,7 +53,7 @@ describe("文案表", () => {
   });
 
   it("产品名走常量，两张表用各自的名字", () => {
-    expect(COPY.zh.welcome.title).toBe(`把${APP_NAME}装到这台电脑`);
+    expect(COPY.zh.welcome.title).toBe(`将${APP_NAME}安装到此电脑`);
     expect(COPY.en.welcome.title).toBe(`Install ${APP_NAME_EN}`);
     expect(COPY.zh.done.open).toBe(`打开${APP_NAME}`);
     expect(COPY.en.done.open).toBe(`Open ${APP_NAME_EN}`);
@@ -61,12 +61,12 @@ describe("文案表", () => {
 
   it("提权时的提示只说不直接打开，不说从开始菜单打开就是普通权限", () => {
     // UAC 关着的电脑上所有进程都带管理员权限，从开始菜单打开也一样
-    expect(COPY.zh.done.elevated).toBe(`安装程序是以管理员身份运行的，这里不直接打开${APP_NAME}，从开始菜单打开它。`);
+    expect(COPY.zh.done.elevated).toBe(`安装程序以管理员身份运行，因此不会直接打开${APP_NAME}。请从开始菜单打开。`);
     expect(COPY.en.done.elevated).toBe(`Setup is running as administrator, so it won't open ${APP_NAME_EN} for you. Open it from the Start menu.`);
   });
 
   it("法律声明写明代码与素材各自的协议、无担保和可转发", () => {
-    expect(COPY.zh.welcome.legalNote).toBe(`${APP_NAME}的代码按 ${APP_LICENSE} 及其附加条款开源，美术素材按 ${ASSET_LICENSE} 授权，不提供任何担保，你可以按协议转发。`);
+    expect(COPY.zh.welcome.legalNote).toBe(`${APP_NAME}的代码按 ${APP_LICENSE} 及其附加条款开源，美术素材按 ${ASSET_LICENSE} 授权。不提供任何担保，可按协议转发。`);
     expect(COPY.en.welcome.legalNote).toBe(
       `${APP_NAME_EN}'s code is open source under ${APP_LICENSE} with additional terms, and its art assets are licensed under ${ASSET_LICENSE}. It comes with no warranty. You may redistribute it under those licenses.`,
     );
@@ -105,7 +105,7 @@ describe("文案表", () => {
   });
 
   it("空间提示带上两个数", () => {
-    expect(COPY.zh.location.space("40 MB", "12.0 GB")).toBe("需要约 40 MB，这块盘还剩 12.0 GB");
+    expect(COPY.zh.location.space("40 MB", "12.0 GB")).toBe("需要约 40 MB，此磁盘可用 12.0 GB");
     expect(COPY.en.location.space("40 MB", "12.0 GB")).toBe("Needs about 40 MB, 12.0 GB free on this drive");
   });
 
@@ -137,23 +137,23 @@ describe("换通道与数据拦截的文案", () => {
   it("中文：已安装页的跨通道升级、换到某通道与四种不能装的原因", () => {
     const { kind, switchTo } = COPY.zh.installed;
     expect(kind.upgrade.switching("测试版", "1.0.0-beta.3", "预览版", "1.0.0-dev.60")).toBe(
-      `这台电脑上是测试版 1.0.0-beta.3，可以换到预览版 1.0.0-dev.60。换过去以后${APP_NAME}按预览版检查更新，设置、账户和游戏文件都不动。`,
+      `此电脑已安装测试版 1.0.0-beta.3，可切换到预览版 1.0.0-dev.60。切换后，${APP_NAME}将按预览版检查更新。设置、账户与游戏文件保持不变。`,
     );
-    expect(kind.upgrade.cross("正式版", "1.0.0")).toBe(`可以升级到正式版 1.0.0，设置、账户和游戏文件都不动。之后按${APP_NAME}设置里选的更新通道检查更新，没选过就按正式版。`);
-    expect(kind.switch.title("测试版")).toBe("换到测试版");
-    expect(switchTo("测试版")).toBe("换到测试版");
+    expect(kind.upgrade.cross("正式版", "1.0.0")).toBe(`可升级到正式版 1.0.0。设置、账户与游戏文件保持不变。升级后，${APP_NAME}将按设置中选择的更新通道检查更新。如未选择，则按正式版检查。`);
+    expect(kind.switch.title("测试版")).toBe("切换到测试版");
+    expect(switchTo("测试版")).toBe("切换到测试版");
     expect(kind.switch.lead("预览版", "1.1.0-dev.61", "测试版", "1.0.0-beta.5")).toBe(
-      `这台电脑上是预览版 1.1.0-dev.61，这个安装包是版本更早的测试版 1.0.0-beta.5。换过去以后${APP_NAME}按测试版检查更新。账户和游戏文件都留着；预览版里新加的设置项，在测试版里改过设置后可能回到默认值。`,
+      `此电脑已安装预览版 1.1.0-dev.61，此安装包为版本更早的测试版 1.0.0-beta.5。切换后，${APP_NAME}将按测试版检查更新。账户与游戏文件保持不变。预览版中新增的设置项，在测试版中更改设置后可能重置为默认值。`,
     );
-    expect(kind.newer.title("1.0.0-dev.60")).toBe(`这台电脑上的${APP_NAME}更新`);
-    expect(kind.newer.lead.same_channel("1.0.0-dev.60", "1.0.0-dev.55")).toBe("已安装 1.0.0-dev.60，这个安装包是 1.0.0-dev.55，版本更早，不能往回装。");
+    expect(kind.newer.title("1.0.0-dev.60")).toBe(`此电脑上已安装更高版本的${APP_NAME}`);
+    expect(kind.newer.lead.same_channel("1.0.0-dev.60", "1.0.0-dev.55")).toBe("已安装 1.0.0-dev.60，此安装包为版本更早的 1.0.0-dev.55，无法安装。");
     expect(kind.newer.lead.slower_channel("预览版", "1.1.0-dev.61", "测试版", "1.0.0-beta.5")).toBe(
-      "已安装预览版 1.1.0-dev.61，这个安装包是版本更早的测试版 1.0.0-beta.5。自动更新不会这样换过去，所以没有安装。要换到测试版，直接运行测试版的安装包。",
+      "已安装预览版 1.1.0-dev.61，此安装包为版本更早的测试版 1.0.0-beta.5。自动更新不会以此方式切换通道，因此未安装。如需切换到测试版，请直接运行测试版的安装包。",
     );
     expect(kind.newer.lead.faster_channel("正式版", "1.0.0", "测试版", "1.0.0-beta.4")).toBe(
-      `已安装正式版 1.0.0，这个安装包是测试版 1.0.0-beta.4，版本更早，不能这样换过去。要换到测试版，在${APP_NAME}的「设置 · 关于」里把更新通道选成测试版，测试版出了比 1.0.0 新的版本就会装上。`,
+      `已安装正式版 1.0.0，此安装包为版本更早的测试版 1.0.0-beta.4，无法以此方式切换。如需切换到测试版，请在${APP_NAME}的「设置 · 关于」中将更新通道设为测试版。测试版发布比 1.0.0 更新的版本后将自动安装。`,
     );
-    expect(kind.newer.lead.unknown_channel("0.3.0-rc.1", "0.2.0")).toBe("已安装 0.3.0-rc.1，这个安装包是 0.2.0，不能往回装。");
+    expect(kind.newer.lead.unknown_channel("0.3.0-rc.1", "0.2.0")).toBe("已安装 0.3.0-rc.1，此安装包为 0.2.0，无法安装更早的版本。");
   });
 
   it("英文：已安装页的跨通道升级、换到某通道与四种不能装的原因", () => {
@@ -181,18 +181,18 @@ describe("换通道与数据拦截的文案", () => {
 
   it("中文：数据拦截、读不懂与更新模式的补句", () => {
     const { dataTooNew, dataUnreadable, closedForUpdate } = COPY.zh.installed;
-    expect(dataTooNew.title).toBe("这个安装包读不了现在的数据");
+    expect(dataTooNew.title).toBe("此安装包无法读取当前数据");
     expect(dataTooNew.named("预览版", "1.1.0-dev.61", "1.0.0-beta.5")).toBe(
-      `这台电脑上的数据已经被预览版 1.1.0-dev.61 用过，这个安装包（1.0.0-beta.5）读不了，所以没有安装，${APP_NAME}的程序和数据都没有改动。要接着用这些数据，装预览版 1.1.0-dev.61 或更新的版本。`,
+      `此电脑上的数据已由预览版 1.1.0-dev.61 使用，此安装包（1.0.0-beta.5）无法读取，因此未安装。${APP_NAME}的程序与数据均未改动。如需继续使用这些数据，请安装预览版 1.1.0-dev.61 或更高版本。`,
     );
     expect(dataTooNew.unnamed("1.0.0-beta.5")).toBe(
-      `这台电脑上的数据已经被更新的${APP_NAME}用过，这个安装包（1.0.0-beta.5）读不了，所以没有安装，${APP_NAME}的程序和数据都没有改动。要接着用这些数据，装更新的版本。`,
+      `此电脑上的数据已由更高版本的${APP_NAME}使用，此安装包（1.0.0-beta.5）无法读取，因此未安装。${APP_NAME}的程序与数据均未改动。如需继续使用这些数据，请安装更高版本。`,
     );
-    expect(dataUnreadable.title).toBe("读不懂这台电脑上的数据格式记录");
+    expect(dataUnreadable.title).toBe("无法解析此电脑上的数据格式记录");
     expect(dataUnreadable.lead(PATH, "缺 data_format")).toBe(
-      `${PATH}：缺 data_format。判断不了这里的数据能不能用这个安装包，所以没有安装，${APP_NAME}的程序和数据都没有改动。反馈问题时带上这个路径和原因。`,
+      `${PATH}：缺 data_format。无法判断此处的数据是否适用于此安装包，因此未安装。${APP_NAME}的程序与数据均未改动。反馈问题时，请附上此路径与原因。`,
     );
-    expect(closedForUpdate("已安装 0.3.0，这个安装包是 0.2.0，不能往回装。")).toBe(`已安装 0.3.0，这个安装包是 0.2.0，不能往回装。${APP_NAME}刚才为更新关掉了，可以从这里重新打开。`);
+    expect(closedForUpdate("已安装 0.3.0，此安装包为 0.2.0，无法安装更早的版本。")).toBe(`已安装 0.3.0，此安装包为 0.2.0，无法安装更早的版本。${APP_NAME}已为此次更新关闭，可在此处重新打开。`);
   });
 
   it("英文：数据拦截、读不懂与更新模式的补句", () => {
@@ -213,9 +213,9 @@ describe("换通道与数据拦截的文案", () => {
     );
   });
 
-  // 换到更慢的通道装上的是更早的版本，完成页不能照别的安装说设置都还在
+  // 换到更慢的通道装上的是更早的版本，完成页不能照别的安装说设置均已保留
   it("完成页换到更慢通道的说明与「换到」页说的是同一句", () => {
-    expect(COPY.zh.done.switchKept("预览版", "测试版")).toBe("账户和游戏文件都留着；预览版里新加的设置项，在测试版里改过设置后可能回到默认值。");
+    expect(COPY.zh.done.switchKept("预览版", "测试版")).toBe("账户与游戏文件保持不变。预览版中新增的设置项，在测试版中更改设置后可能重置为默认值。");
     expect(COPY.en.done.switchKept("Preview", "Beta")).toBe("Your accounts and game files are kept; settings added in Preview may return to their defaults once you change settings in Beta.");
     for (const lang of ["zh", "en"] as const) {
       const copy = COPY[lang];
@@ -226,9 +226,9 @@ describe("换通道与数据拦截的文案", () => {
 
   it("中文：安装中、完成页换通道的标题与失败页的补句", () => {
     const { installing, done, failed } = COPY.zh;
-    expect(installing.title.switch("测试版", "1.0.0-beta.5")).toBe("正在换到测试版 1.0.0-beta.5");
-    expect(done.title.switch("测试版", "1.0.0-beta.5")).toBe("已换到测试版 1.0.0-beta.5");
-    expect(failed.channelRevert("安装程序提前退出了，返回码 2。")).toBe(`安装程序提前退出了，返回码 2。想留在原来的通道，到${APP_NAME}的「设置 · 关于」把更新通道改回去。`);
+    expect(installing.title.switch("测试版", "1.0.0-beta.5")).toBe("正在切换到测试版 1.0.0-beta.5");
+    expect(done.title.switch("测试版", "1.0.0-beta.5")).toBe("已切换到测试版 1.0.0-beta.5");
+    expect(failed.channelRevert("安装程序提前退出，返回码 2。")).toBe(`安装程序提前退出，返回码 2。如需留在原来的通道，请在${APP_NAME}的「设置 · 关于」中将更新通道改回。`);
   });
 
   it("英文：安装中、完成页换通道的标题与失败页的补句", () => {
@@ -242,9 +242,9 @@ describe("换通道与数据拦截的文案", () => {
 
   it("选目录页被数据关拦下的三种说法", () => {
     const zh = COPY.zh.location.dataIncompatible;
-    expect(zh.named("预览版", "1.1.0-dev.61")).toBe(`这里的数据被更新的${APP_NAME}用过，这个安装包读不了。换一个位置，或者装预览版 1.1.0-dev.61 或更新的版本`);
-    expect(zh.unnamed).toBe(`这里的数据被更新的${APP_NAME}用过，这个安装包读不了。换一个位置，或者装更新的版本`);
-    expect(zh.unreadable).toBe("这里的数据格式记录读不懂，换一个位置");
+    expect(zh.named("预览版", "1.1.0-dev.61")).toBe(`此处的数据已由更高版本的${APP_NAME}使用，此安装包无法读取。请选择其他位置，或安装预览版 1.1.0-dev.61 或更高版本`);
+    expect(zh.unnamed).toBe(`此处的数据已由更高版本的${APP_NAME}使用，此安装包无法读取。请选择其他位置，或安装更高版本`);
+    expect(zh.unreadable).toBe("无法解析此处的数据格式记录，请选择其他位置");
     const en = COPY.en.location.dataIncompatible;
     expect(en.named("Preview", "1.1.0-dev.61")).toBe(`Data here was used by a newer ${APP_NAME_EN} that this installer can't read. Pick another location, or install Preview 1.1.0-dev.61 or later`);
     expect(en.unnamed).toBe(`Data here was used by a newer ${APP_NAME_EN} that this installer can't read. Pick another location, or install a newer version`);
@@ -255,10 +255,10 @@ describe("换通道与数据拦截的文案", () => {
 describe("modeTitle", () => {
   const { installing, done } = COPY.zh;
 
-  it("换到某个通道时说换到，不看模式", () => {
-    expect(modeTitle(COPY.zh, installing.title, "switch", "beta", "1.0.0-beta.5")).toBe("正在换到测试版 1.0.0-beta.5");
-    // 在「换到」页上确认的升级，计划是 upgrade
-    expect(modeTitle(COPY.zh, done.title, "upgrade", "dev", "1.0.0-dev.60")).toBe("已换到预览版 1.0.0-dev.60");
+  it("换到某个通道时说切换到，不看模式", () => {
+    expect(modeTitle(COPY.zh, installing.title, "switch", "beta", "1.0.0-beta.5")).toBe("正在切换到测试版 1.0.0-beta.5");
+    // 在「切换到」页上确认的升级，计划是 upgrade
+    expect(modeTitle(COPY.zh, done.title, "upgrade", "dev", "1.0.0-dev.60")).toBe("已切换到预览版 1.0.0-dev.60");
   });
 
   it.each([

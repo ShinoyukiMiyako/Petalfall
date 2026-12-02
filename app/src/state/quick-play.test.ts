@@ -118,7 +118,7 @@ describe("直达走与启动相同的拦截链", () => {
   });
 
   describe("别的实例在运行时点失败通知上的重试", () => {
-    const unrepairable = instanceDto("生存", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: "缺少版本 JSON，也没有记下当初装的是什么", unrepairable_kind: "no_record", mc_version: null });
+    const unrepairable = instanceDto("生存", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: "缺少版本 JSON，且未记录原先安装的内容", unrepairable_kind: "no_record", mc_version: null });
     const repairable = instanceDto("生存", { status: "broken", broken_reason: "缺少客户端 jar" });
 
     /** 「生存」以 first 启动失败，留下带重试的通知；接着「创造」开起来在运行。返回那条通知上的重试。 */
@@ -143,13 +143,13 @@ describe("直达走与启动相同的拦截链", () => {
 
     it.each<[string, QuickPlayArg | null, (s: LauncherStore) => Promise<void>, string]>([
       [
-        "实例已重扫成补全修不好：报出后端给的原因原文",
+        "实例已重扫成无法通过补全修复：报出后端给的原因原文",
         null,
         async (s) => {
           instances = instances.map((i) => (i.id === "生存" ? unrepairable : i));
           await s.actions.refreshInstances();
         },
-        "缺少版本 JSON，也没有记下当初装的是什么",
+        "缺少版本 JSON，且未记录原先安装的内容",
       ],
       [
         "实例正在补全：报实例还在安装",
@@ -159,7 +159,7 @@ describe("直达走与启动相同的拦截链", () => {
           ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
           await s.actions.repairInstance("生存");
         },
-        "实例还在安装",
+        "实例仍在安装",
       ],
       [
         "直达失败、实例已重扫成修得好的损坏：报先修复",
@@ -215,7 +215,7 @@ describe("直达走与启动相同的拦截链", () => {
           instances = instances.map((i) => (i.id === "生存" ? unrepairable : i));
           await s.actions.refreshInstances();
         },
-        "缺少版本 JSON，也没有记下当初装的是什么",
+        "缺少版本 JSON，且未记录原先安装的内容",
       ],
       [
         "实例开始补全",
@@ -224,7 +224,7 @@ describe("直达走与启动相同的拦截链", () => {
           ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
           await s.actions.repairInstance("生存");
         },
-        "实例还在安装",
+        "实例仍在安装",
       ],
       [
         "带着直达、实例被重扫成修得好的损坏",
@@ -290,27 +290,27 @@ describe("直达走与启动相同的拦截链", () => {
 
   it.each<[string, Partial<InstanceDto>, string]>([
     [
-      "后端说补全修不好：报出后端给的原因原文",
-      { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: "缺少版本 JSON，也没有记下当初装的是什么", unrepairable_kind: "no_record", mc_version: null, quick_play: null },
-      "缺少版本 JSON，也没有记下当初装的是什么",
+      "后端说无法通过补全修复：报出后端给的原因原文",
+      { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: "缺少版本 JSON，且未记录原先安装的内容", unrepairable_kind: "no_record", mc_version: null, quick_play: null },
+      "缺少版本 JSON，且未记录原先安装的内容",
     ],
     [
       "整合包没导入完：报出重新导入那一句",
       { incomplete: { kind: "modpack", outcome: "pending", started_at: 1_719_999_000_000, spec: null, error: null } },
-      "整合包没有导入完，缺的 Mod 与配置补全补不回来，删掉这个实例后重新导入。",
+      "整合包导入未完成，补全无法补回缺失的 Mod 与配置。请删除此实例后重新导入。",
     ],
     [
       "整合包没导入完、版本 JSON 也不可用，后端报了它那句原因：照样报重新导入那一句",
       {
         status: "broken",
         broken_reason: "缺少版本 JSON",
-        unrepairable_reason: "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入",
+        unrepairable_reason: "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入",
         unrepairable_kind: "modpack",
         incomplete: { kind: "modpack", outcome: "pending", started_at: 1_719_999_000_000, spec: null, error: null },
         mc_version: null,
         quick_play: null,
       },
-      "整合包没有导入完，缺的 Mod 与配置补全补不回来，删掉这个实例后重新导入。",
+      "整合包导入未完成，补全无法补回缺失的 Mod 与配置。请删除此实例后重新导入。",
     ],
   ])("补全修不好的损坏实例（%s）：普通启动不转成修复并启动，直达也不说先修复，不排补全也不启动", async (_name, over, reason) => {
     instances = [instanceDto("旧档", over)];
@@ -327,8 +327,8 @@ describe("直达走与启动相同的拦截链", () => {
   it("安装中的实例：直达与启动一样报实例还在安装，不是给开发者看的话", async () => {
     instances = [instanceDto("生存", { activity: "installing" })];
     const s = await boot();
-    await expect(s.actions.quickPlay("生存", WORLD)).rejects.toMatchObject({ message: "实例还在安装" });
-    await expect(s.actions.launch("生存")).rejects.toMatchObject({ message: "实例还在安装" });
+    await expect(s.actions.quickPlay("生存", WORLD)).rejects.toMatchObject({ message: "实例仍在安装" });
+    await expect(s.actions.launch("生存")).rejects.toMatchObject({ message: "实例仍在安装" });
     expect(callsOf(ipc, "launch_game")).toEqual([]);
   });
 
@@ -336,7 +336,7 @@ describe("直达走与启动相同的拦截链", () => {
     const s = await boot();
     for (const error of [
       new IpcError("quick_play_unsupported", "版本 生存 不支持直接进入存档（1.20 之前的版本没有 Quick Play）", { version_id: "生存", mode: "singleplayer" }),
-      new IpcError("world_not_found", "实例 生存 里没有存档 New World", { version_id: "生存", world: "New World" }),
+      new IpcError("world_not_found", "未找到实例 生存 中的存档 New World", { version_id: "生存", world: "New World" }),
     ]) {
       ipc.overrides.set("launch_game", () => {
         throw error;
@@ -362,7 +362,7 @@ describe("直达走与启动相同的拦截链", () => {
     expect(fetched).toEqual([]);
 
     ipc.overrides.set("launch_game", () => {
-      throw new IpcError("world_not_found", "实例 生存 里没有存档 New World", { version_id: "生存", world: "New World" });
+      throw new IpcError("world_not_found", "未找到实例 生存 中的存档 New World", { version_id: "生存", world: "New World" });
     });
     await expect(s.actions.quickPlay("生存", WORLD)).rejects.toMatchObject({ code: "world_not_found" });
     await settle();
@@ -491,7 +491,7 @@ describe("固定服务器记住的实例", () => {
     });
     ipc.overrides.set("set_pinned_server_instance", () => {
       order.push("set_pinned_server_instance");
-      throw new IpcError("server_not_pinned", "服务器「new.example」没有固定", { address: "new.example" });
+      throw new IpcError("server_not_pinned", "服务器「new.example」未固定", { address: "new.example" });
     });
     const toggle = s.actions.togglePinServer({ name: "新", address: "new.example", instance: "生存" });
     const remember = s.actions.setPinnedServerInstance("new.example", "生存");

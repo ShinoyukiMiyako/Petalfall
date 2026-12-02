@@ -81,16 +81,16 @@ describe("固定实例名称提示的第二行", () => {
   });
 
   it("损坏但修复没用的不说需要修复：整合包没导入完的指向重新导入，补全修不好的照实说", () => {
-    const lost = { ...inst, unrepairableReason: "缺少版本 JSON，也没有记下当初装的是什么" };
-    expect(pinLine({ kind: "broken", reason: "整合包没有导入完", reimport: true }, inst, T0)).toBe("整合包没导入完，需要重新导入");
-    expect(pinLine({ kind: "broken", reason: "缺少版本 JSON", reimport: false }, lost, T0)).toBe("文件不完整，补全修不好");
+    const lost = { ...inst, unrepairableReason: "缺少版本 JSON，且未记录原先安装的内容" };
+    expect(pinLine({ kind: "broken", reason: "整合包没有导入完", reimport: true }, inst, T0)).toBe("整合包未完成导入，需要重新导入");
+    expect(pinLine({ kind: "broken", reason: "缺少版本 JSON", reimport: false }, lost, T0)).toBe("文件不完整，补全无法修复");
     // 整合包没导入完、后端也报了修不好：菜单第一项是重新导入，这一行跟着它
-    expect(pinLine({ kind: "broken", reason: "整合包没有导入完", reimport: true }, lost, T0)).toBe("整合包没导入完，需要重新导入");
+    expect(pinLine({ kind: "broken", reason: "整合包没有导入完", reimport: true }, lost, T0)).toBe("整合包未完成导入，需要重新导入");
   });
 
   it("游玩记录读不出：就绪时写读不到，不说从未游玩；别的状态照常", () => {
     const unread = { ...inst, playError: "解析 游玩记录 失败" };
-    expect(pinLine({ kind: "ready", busyElsewhere: false }, unread, T0)).toBe("上次游玩读不到");
+    expect(pinLine({ kind: "ready", busyElsewhere: false }, unread, T0)).toBe("无法读取上次游玩时间");
     expect(pinLine({ kind: "broken", reason: "x", reimport: false }, unread, T0)).toBe(AVATAR_LINE.broken);
   });
 
@@ -170,7 +170,7 @@ describe("固定实例菜单的第一项", () => {
   });
 
   it("存档备份或恢复进行中：启动与重新启动是带原因的禁用项，点了不启动；取消、结束、诊断照常", () => {
-    const reason = "正在备份或恢复存档，完成后再启动";
+    const reason = "正在备份或恢复存档，完成后才能启动";
     const launchable: LaunchView[] = [
       { kind: "ready", busyElsewhere: false },
       { kind: "stopped", session, reason: "exited" },
@@ -314,20 +314,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("版本 JSON 读不出来的固定实例：名称提示第二行不说文件不完整", () => {
-  const UNREADABLE = "版本 JSON 读不出来：文件 IO 失败: D:\\Games\\.minecraft\\versions\\生存\\生存.json：拒绝访问。 (os error 5)";
-  const RENAMABLE = "缺少版本 JSON，也没有记下当初装的是什么；目录里有一份叫 1.20.1.json 的版本文件，把实例改名成 1.20.1 就能认出来";
+describe("无法读取版本 JSON的固定实例：名称提示第二行不说文件不完整", () => {
+  const UNREADABLE = "无法读取版本 JSON：文件 IO 失败: D:\\Games\\.minecraft\\versions\\生存\\生存.json：拒绝访问。 (os error 5)";
+  const RENAMABLE = "缺少版本 JSON，也没有记下当初装的是什么。目录中有名为 1.20.1.json 的版本文件，将实例重命名为 1.20.1 后即可识别";
 
   it("照后端给的种类说读不出来；同样修不好、种类是没有记录（带不带改名目标）的照旧说文件不完整", () => {
     expect(pinLine({ kind: "broken", reason: UNREADABLE, reimport: false }, { ...inst, unrepairableReason: UNREADABLE, unrepairableKind: "unreadable", renameTo: null }, T0)).toBe(
-      "版本 JSON 读不出来",
+      "无法读取版本 JSON",
     );
     const missing: LaunchView = { kind: "broken", reason: "缺少版本 JSON", reimport: false };
-    expect(pinLine(missing, { ...inst, unrepairableReason: RENAMABLE, unrepairableKind: "no_record", renameTo: "1.20.1" }, T0)).toBe("文件不完整，补全修不好");
-    expect(pinLine(missing, { ...inst, unrepairableReason: "缺少版本 JSON，也没有记下当初装的是什么", unrepairableKind: "no_record", renameTo: null }, T0)).toBe("文件不完整，补全修不好");
+    expect(pinLine(missing, { ...inst, unrepairableReason: RENAMABLE, unrepairableKind: "no_record", renameTo: "1.20.1" }, T0)).toBe("文件不完整，补全无法修复");
+    expect(pinLine(missing, { ...inst, unrepairableReason: "缺少版本 JSON，且未记录原先安装的内容", unrepairableKind: "no_record", renameTo: null }, T0)).toBe("文件不完整，补全无法修复");
   });
 
-  it("悬停固定着的读不出来的实例：名称提示第二行写版本 JSON 读不出来", async () => {
+  it("悬停固定着的读不出来的实例：名称提示第二行写无法读取版本 JSON", async () => {
     ipc.overrides.set("list_instances", () => [
       instanceDto("生存", { status: "broken", broken_reason: UNREADABLE, unrepairable_reason: UNREADABLE, unrepairable_kind: "unreadable", mc_version: null }),
       instanceDto("创造"),
@@ -342,7 +342,7 @@ describe("版本 JSON 读不出来的固定实例：名称提示第二行不说�
     });
     const tip = document.querySelector("[role='tooltip']");
     if (tip === null) throw new Error("悬停后没有出现名称提示");
-    expect(tip.querySelector("[class*='pinLine']")?.textContent).toBe("版本 JSON 读不出来");
+    expect(tip.querySelector("[class*='pinLine']")?.textContent).toBe("无法读取版本 JSON");
   });
 });
 
@@ -1292,8 +1292,8 @@ describe("侧栏", () => {
 
   it.each<[string, Partial<InstanceDto>, string]>([
     ["补全修得好", { status: "broken", broken_reason: "缺少客户端 jar" }, "需要修复"],
-    ["补全修不好", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: "缺少版本 JSON，也没有记下当初装的是什么", unrepairable_kind: "no_record", mc_version: null }, "文件不完整，补全修不好"],
-    ["整合包没导入完", { incomplete: { kind: "modpack", outcome: "pending", started_at: 1_699_000_000_000, spec: null, error: null } }, "整合包没导入完，需要重新导入"],
+    ["补全修不好", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: "缺少版本 JSON，且未记录原先安装的内容", unrepairable_kind: "no_record", mc_version: null }, "文件不完整，补全无法修复"],
+    ["整合包没导入完", { incomplete: { kind: "modpack", outcome: "pending", started_at: 1_699_000_000_000, spec: null, error: null } }, "整合包未完成导入，需要重新导入"],
   ])("损坏的固定实例（%s）：名称提示第二行按修不修得好换说法", async (_name, over, expected) => {
     ipc.overrides.set("list_instances", () => [instanceDto("生存", over), instanceDto("创造"), instanceDto("空岛")]);
     await mount();
@@ -1413,7 +1413,7 @@ describe("侧栏", () => {
     });
 
     it("补全修不好的固定实例：第一项「修复并启动」带原因禁用，原因是后端给的原文，按下不排补全", async () => {
-      const reason = "缺少版本 JSON，也没有记下当初装的是什么";
+      const reason = "缺少版本 JSON，且未记录原先安装的内容";
       ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: reason, unrepairable_kind: "no_record", mc_version: null }), instanceDto("创造"), instanceDto("空岛")]);
       await mount();
       await openMenu("生存");
@@ -1437,8 +1437,8 @@ describe("侧栏", () => {
     it.each<[string, () => unknown, string]>([
       ["启动失败", () => new IpcError("files_offline", "还缺文件", { count: 3 }), LAUNCH_COPY.relaunch],
       ["启动被取消", () => cancelledError(), LAUNCH_COPY.launch],
-    ])("%s后实例被重扫成补全修不好：第一项带那一句原因禁用，按下不启动、不多报错", async (_name, failure, label) => {
-      const reason = "缺少版本 JSON，也没有记下当初装的是什么";
+    ])("%s后实例被重扫成无法通过补全修复：第一项带那一句原因禁用，按下不启动、不多报错", async (_name, failure, label) => {
+      const reason = "缺少版本 JSON，且未记录原先安装的内容";
       ipc.overrides.set("launch_game", () => {
         throw failure();
       });
@@ -1495,7 +1495,7 @@ describe("侧栏", () => {
     it.each<[string, () => unknown, (repair: () => Promise<void>) => Promise<void>, string]>([
       [
         "启动失败后点了失败卡上的修复实例",
-        () => new IpcError("version_broken", "版本 JSON 读不出来"),
+        () => new IpcError("version_broken", "无法读取版本 JSON"),
         async () => {
           const target = launcher.failureFix("repair");
           if (!("run" in target)) throw new Error("修复实例应是命令类修复动作");
@@ -1527,7 +1527,7 @@ describe("侧栏", () => {
       expect(first.getAttribute("aria-disabled")).toBe("true");
       const tipId = first.getAttribute("aria-describedby");
       if (tipId === null) throw new Error("键盘高亮着的禁用项没有关联原因");
-      expect(document.getElementById(tipId)?.textContent).toBe("实例还在安装");
+      expect(document.getElementById(tipId)?.textContent).toBe("实例仍在安装");
       const errorsBefore = errorToasts();
       const active = document.activeElement;
       if (!(active instanceof HTMLElement)) throw new Error("菜单打开后焦点不在元素上");
@@ -1540,7 +1540,7 @@ describe("侧栏", () => {
 
     it.each<[string, Partial<InstanceDto>, string]>([
       ["它依赖的实例正在运行", { base_busy: { id: "创造", activity: "running" } }, "它依赖的实例「创造」正在运行，结束后才能补全"],
-      ["后端正在改动它的 Mod", { activity: "modifying" }, "正在改动这个实例的 Mod、资源或设置，完成后才能补全"],
+      ["后端正在改动它的 Mod", { activity: "modifying" }, "正在改动此实例的 Mod、资源或设置，完成后才能补全"],
     ])("启动失败后实例被重扫成修得好的损坏、%s：第一项带补全的锁原因禁用，按下不排补全、不启动", async (_name, busy, reason) => {
       ipc.overrides.set("launch_game", () => {
         throw new IpcError("files_offline", "还缺文件", { count: 3 });

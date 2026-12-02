@@ -529,7 +529,7 @@ fn parse_proxy_host(raw: &str) -> Result<Option<String>, CommandError> {
         || (host.contains(':') && host.parse::<std::net::Ipv6Addr>().is_err());
     if malformed {
         return Err(CommandError::invalid_argument(format!(
-            "代理主机 {trimmed} 不合法：只填主机名或 IP，端口另填"
+            "代理主机 {trimmed} 不合法：请只填写主机名或 IP，端口单独填写"
         )));
     }
     Ok(Some(host.to_owned()))
@@ -618,7 +618,7 @@ fn parse_client_id(
 ) -> Result<Option<Option<String>>, CommandError> {
     match (client_id, clear == Some(true)) {
         (Some(_), true) => Err(CommandError::invalid_argument(
-            "clientId 与 clearClientId 不能同时给",
+            "clientId 与 clearClientId 不能同时提供",
         )),
         (Some(id), false) => Ok(Some(Some(validate_client_id(id)?))),
         (None, true) => Ok(Some(None)),
@@ -712,7 +712,7 @@ pub(crate) fn parse_named_directory(
     let name = dto.name.trim();
     if name.is_empty() {
         return Err(CommandError::invalid_argument(format!(
-            "目录 {} 的名字不能为空",
+            "目录 {} 的名称不能为空",
             path.display()
         )));
     }

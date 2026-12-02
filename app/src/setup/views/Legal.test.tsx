@@ -277,7 +277,7 @@ describe("协议全文", () => {
     const failure = new BundledFileError("协议全文", "/LICENSE.txt 返回 503");
     await show({ loadLicenseText: () => Promise.reject(failure) });
     expect(console.error).toHaveBeenCalledWith("协议页读取失败", failure);
-    expect(failure.message).toBe("协议全文读不出来：/LICENSE.txt 返回 503");
+    expect(failure.message).toBe("无法读取协议全文：/LICENSE.txt 返回 503");
   });
 });
 

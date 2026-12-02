@@ -521,7 +521,7 @@ mod sys {
             pid,
             source: std::io::Error::new(
                 std::io::ErrorKind::Unsupported,
-                "只在 Windows 上支持接回游戏",
+                "只在 Windows 上支持重新连接游戏",
             ),
         }
     }
@@ -542,14 +542,14 @@ mod sys {
     pub(super) fn has_exited(_process: &AttachedProcess) -> std::io::Result<bool> {
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
-            "只在 Windows 上支持接回游戏",
+            "只在 Windows 上支持重新连接游戏",
         ))
     }
 
     pub(super) fn exit_status(_process: &AttachedProcess) -> std::io::Result<ExitStatus> {
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
-            "只在 Windows 上支持接回游戏",
+            "只在 Windows 上支持重新连接游戏",
         ))
     }
 

@@ -137,7 +137,7 @@ describe("以离线方式进单人：状态容器", () => {
     await store.actions.launch("生存");
     expect(store.getState().session).toMatchObject({ phase: "failed", stageIndex: 0, failure: { code: "account_client_id_missing", params: { account: "Mock_Player" } } });
     const toast = store.getState().toasts.find((t) => t.tone === "error");
-    expect(toast).toMatchObject({ title: "「生存」启动失败", body: "这个版本没有内置微软登录", action: { label: "打开设置", to: { page: "settings", section: "general" } } });
+    expect(toast).toMatchObject({ title: "「生存」启动失败", body: "此版本未内置微软登录", action: { label: "打开设置", to: { page: "settings", section: "general" } } });
     expect(launchArgs()).toEqual([{ accountUuid: MOCK_PLAYER, offlineFallback: false }]);
   });
 
@@ -241,21 +241,21 @@ describe("以离线方式进单人：状态容器", () => {
   it.each<[string, Parameters<typeof instanceDto>[1], string]>([
     ["补全修得好：叫玩家先修复", { status: "broken", broken_reason: "missing_json" }, "实例需要先修复"],
     [
-      "后端说补全修不好：报后端给的原因原文",
-      { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: "缺少版本 JSON，也没有记下当初装的是什么", unrepairable_kind: "no_record", mc_version: null },
-      "缺少版本 JSON，也没有记下当初装的是什么",
+      "后端说无法通过补全修复：报后端给的原因原文",
+      { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: "缺少版本 JSON，且未记录原先安装的内容", unrepairable_kind: "no_record", mc_version: null },
+      "缺少版本 JSON，且未记录原先安装的内容",
     ],
     [
       "整合包没导入完、后端也报了它那句原因：报重新导入那一句",
       {
         status: "broken",
         broken_reason: "缺少版本 JSON",
-        unrepairable_reason: "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入",
+        unrepairable_reason: "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入",
         unrepairable_kind: "modpack",
         incomplete: { kind: "modpack", outcome: "pending", started_at: T0 - 60_000, spec: null, error: null },
         mc_version: null,
       },
-      "整合包没有导入完，缺的 Mod 与配置补全补不回来，删掉这个实例后重新导入。",
+      "整合包导入未完成，补全无法补回缺失的 Mod 与配置。请删除此实例后重新导入。",
     ],
   ])("实例在失败之后变成损坏（%s）：不发起启动，按启动失败的标题报给玩家看得懂的话", async (_name, broken, message) => {
     await loginMockPlayer();
@@ -284,7 +284,7 @@ describe("以离线方式进单人：状态容器", () => {
 
     const target = runnable(store.actions.failureFix("launch_offline_once"));
     expect(target.errorTitle).toBe(ACTION_ERROR.launch("生存"));
-    await expect(target.run()).rejects.toMatchObject({ message: "实例还在安装" });
+    await expect(target.run()).rejects.toMatchObject({ message: "实例仍在安装" });
     expect(launchArgs()).toEqual([{ accountUuid: MOCK_PLAYER, offlineFallback: false }]);
   });
 });

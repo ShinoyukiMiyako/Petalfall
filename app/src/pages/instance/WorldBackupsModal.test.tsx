@@ -237,7 +237,7 @@ describe("存档备份列表弹窗：读取占位", () => {
       throw new IpcError("json_file_invalid", "index.json 不是合法的 JSON", { path: "D:/b/index.json" });
     });
     await openBackups();
-    expect(textOf(backupsDialog())).toContain("读不到备份列表");
+    expect(textOf(backupsDialog())).toContain("无法读取备份列表");
     expect(subtitleLine()).toBeNull();
   });
 });
@@ -301,8 +301,8 @@ describe("存档备份列表弹窗：增删", () => {
     expect(rows()).toHaveLength(0);
     expect(row.closest("[inert]")).not.toBeNull();
     // 空状态的标题与副标题都写「还没有备份」
-    const empty = [...backupsDialog().querySelectorAll("p")].filter((p) => textOf(p) === "还没有备份" && p.closest("[inert]") === null);
+    const empty = [...backupsDialog().querySelectorAll("p")].filter((p) => textOf(p) === "暂无备份" && p.closest("[inert]") === null);
     expect(empty).toHaveLength(2);
-    expect(textOf(subtitleLine() as HTMLElement)).toBe("还没有备份");
+    expect(textOf(subtitleLine() as HTMLElement)).toBe("暂无备份");
   });
 });

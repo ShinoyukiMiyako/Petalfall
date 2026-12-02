@@ -25,7 +25,7 @@ pub enum Error {
 
     /// 清单响应体超过读取上限。`size` 是响应头声明的长度，或读到超限那一刻已收到的字节数，都是实际大小的
     /// 下界。
-    #[error("{url} 的响应体至少有 {size} 字节，超过 {limit} 字节的上限")]
+    #[error("{url} 返回的内容不少于 {size} 字节，超过 {limit} 字节的上限")]
     ResponseTooLarge { url: String, size: u64, limit: u64 },
 
     /// JSON 反序列化失败，`context` 标明是哪一份报文（all.json / 组件清单）。
@@ -49,7 +49,7 @@ pub enum Error {
     JavaVersionParse { output: String },
 
     /// `java -version` 在等待上限内没有结束；子进程已被结束并确认退出。
-    #[error("java -version 超过 {timeout_secs} 秒没有结束，已结束该进程：{path}")]
+    #[error("java -version 超过 {timeout_secs} 秒未结束，已结束该进程：{path}")]
     JavaProbeTimeout { path: PathBuf, timeout_secs: u64 },
 
     /// Java 运行时清单不包含当前平台键（如非 windows-x64 平台）。
@@ -70,11 +70,11 @@ pub enum Error {
 
     /// 组件清单里的文件路径会落到运行时安装目录之外（为空、是绝对路径，或含 `..`、盘符、反斜杠、冒号、
     /// 空段）。清单与其中文件的 sha1 来自同一个源（可以是镜像），下载校验拦不住，所以在算落点时就拒掉。
-    #[error("Java 运行时清单里的路径「{path}」{reason}，会落到运行时目录之外，已拒绝安装")]
+    #[error("Java 运行时清单中的路径「{path}」{reason}，将落到运行时目录之外，已拒绝安装")]
     UnsafeRuntimePath { path: String, reason: &'static str },
 
     /// 组件清单里的符号链接指到运行时安装目录之外：之后经它写入或加载的文件会落到别处。
-    #[error("Java 运行时清单里的链接「{path}」指向「{target}」，会指到运行时目录之外，已拒绝安装")]
+    #[error("Java 运行时清单中的链接「{path}」指向运行时目录之外的「{target}」，已拒绝安装")]
     UnsafeRuntimeLink { path: String, target: String },
 
     /// 同一份清单在两个及以上下载源上都没取到。
@@ -218,7 +218,7 @@ mod tests {
         };
         assert_eq!(
             timeout.to_string(),
-            "java -version 超过 10 秒没有结束，已结束该进程：D:/Java/bin/java.exe"
+            "java -version 超过 10 秒未结束，已结束该进程：D:/Java/bin/java.exe"
         );
     }
 }

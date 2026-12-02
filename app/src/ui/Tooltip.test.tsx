@@ -422,14 +422,14 @@ describe("由 open 强制显示的气泡", () => {
 describe("按在带原因禁用的控件上", () => {
   it("点击被挡掉的那一刻立即显示原因，不收起", () => {
     mount(
-      <Tooltip content="游戏正在运行，先结束游戏">
+      <Tooltip content="游戏正在运行，请先结束游戏">
         <button aria-disabled="true">A</button>
       </Tooltip>,
     );
     act(() => {
       button("A").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     });
-    expect(bubble()?.textContent).toBe("游戏正在运行，先结束游戏");
+    expect(bubble()?.textContent).toBe("游戏正在运行，请先结束游戏");
     expect(button("A").getAttribute("aria-describedby")).toBe(bubble()?.id);
     act(() => {
       button("A").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));

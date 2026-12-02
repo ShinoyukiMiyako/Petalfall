@@ -172,8 +172,8 @@ describe("mock 的实例占用与后端同一张兼容表", () => {
     await expect(checkUpdates(FABRIC)).resolves.toBeInstanceOf(Array);
     await expect(openFolder("mods", FABRIC)).resolves.toBeUndefined();
 
-    expect(await busy(renameInstance(FABRIC, "改个名"))).toEqual([`实例 ${FABRIC} 正在运行，请稍后再试`, { id: FABRIC, activity: "running" }]);
-    expect(await busy(deleteInstance(FABRIC))).toEqual([`实例 ${FABRIC} 正在运行，请稍后再试`, { id: FABRIC, activity: "running" }]);
+    expect(await busy(renameInstance(FABRIC, "改个名"))).toEqual([`实例 ${FABRIC} 正在运行，请稍后重试`, { id: FABRIC, activity: "running" }]);
+    expect(await busy(deleteInstance(FABRIC))).toEqual([`实例 ${FABRIC} 正在运行，请稍后重试`, { id: FABRIC, activity: "running" }]);
     // 键不分大小写
     expect((await busy(deleteInstance(FABRIC.toUpperCase())))[1]).toEqual({ id: FABRIC.toUpperCase(), activity: "running" });
 
@@ -186,9 +186,9 @@ describe("mock 的实例占用与后端同一张兼容表", () => {
     const chain = acquireMockInstanceWithBases(FABRIC, "running", ["1.21"]);
     const backup = acquireMockInstance("1.21", "backing_up");
     expect(await activityOf("1.21")).toBe("backing_up");
-    expect(await busy(deleteInstance("1.21"))).toEqual(["实例 1.21 正在备份或恢复存档，请稍后再试", { id: "1.21", activity: "backing_up" }]);
+    expect(await busy(deleteInstance("1.21"))).toEqual(["实例 1.21 正在备份或恢复存档，请稍后重试", { id: "1.21", activity: "backing_up" }]);
     backup.release();
-    expect(await busy(deleteInstance("1.21"))).toEqual([`实例 1.21 正在被实例 ${FABRIC} 使用，请稍后再试`, { id: "1.21", activity: "inherited", used_by: FABRIC }]);
+    expect(await busy(deleteInstance("1.21"))).toEqual([`实例 1.21 正在被实例 ${FABRIC} 使用，请稍后重试`, { id: "1.21", activity: "inherited", used_by: FABRIC }]);
     chain.release();
     expect(await activityOf("1.21")).toBeNull();
   });
@@ -197,13 +197,13 @@ describe("mock 的实例占用与后端同一张兼容表", () => {
     addMockInstance("导入的包", "1.21", { kind: "fabric", version: "0.16.10" }, null);
     await launchGame(offline("1.21", "t-base"));
     expect(await baseBusyOf("导入的包")).toEqual({ id: "1.21", activity: "running" });
-    expect(await busy(repairInstance("t-repair", mockGameDir(), "导入的包"))).toEqual(["实例 1.21 正在运行，请稍后再试", { id: "1.21", activity: "running" }]);
+    expect(await busy(repairInstance("t-repair", mockGameDir(), "导入的包"))).toEqual(["实例 1.21 正在运行，请稍后重试", { id: "1.21", activity: "running" }]);
     expect(await activityOf("导入的包")).toBeNull();
     endMockGame(0, MINUTE);
     expect(await baseBusyOf("导入的包")).toBeNull();
 
     const chain = acquireMockInstanceWithBases("导入的包", "repairing", ["1.21"]);
-    expect(await busy(launchGame(offline("1.21", "t-blocked")))).toEqual([`实例 1.21 正在被实例 导入的包 使用，请稍后再试`, { id: "1.21", activity: "inherited", used_by: "导入的包" }]);
+    expect(await busy(launchGame(offline("1.21", "t-blocked")))).toEqual([`实例 1.21 正在被实例 导入的包 使用，请稍后重试`, { id: "1.21", activity: "inherited", used_by: "导入的包" }]);
     chain.release();
     await launchGame(offline("1.21", "t-free"));
     endMockGame(0, MINUTE);
@@ -356,7 +356,7 @@ describe("mock 改名与删除时配置引用与后端同一套规则", () => {
     const error = await rejection(renameInstance(FABRIC, "旧档"));
     expect([error.code, error.message, error.detail]).toEqual([
       "play_records_failed",
-      "实例已改名为「旧档」，但游玩记录没能跟着改：拒绝访问。 (os error 5)",
+      "实例已重命名为「旧档」，但游玩记录未能同步更新：拒绝访问。 (os error 5)",
       { id: FABRIC, renamed_to: "旧档", causes: ["拒绝访问。 (os error 5)"] },
     ]);
     expect((await listInstances()).map((i) => i.id)).toContain("旧档");
@@ -371,7 +371,7 @@ describe("mock 改名与删除时配置引用与后端同一套规则", () => {
     await setSidebarPins(["1.21", "1.21.1"]);
     failNextMockPlayRecords("磁盘已满");
     const error = await rejection(deleteInstance("1.21"));
-    expect([error.code, error.message, error.detail]).toEqual(["play_records_failed", "实例已删除，但游玩记录没能跟着改：磁盘已满", { id: "1.21", causes: ["磁盘已满"] }]);
+    expect([error.code, error.message, error.detail]).toEqual(["play_records_failed", "实例已删除，但游玩记录未能同步更新：磁盘已满", { id: "1.21", causes: ["磁盘已满"] }]);
     expect((await listInstances()).map((i) => i.id)).not.toContain("1.21");
     expect(await getSidebarPins()).toEqual(["1.21.1"]);
   });
@@ -460,7 +460,7 @@ describe("mock 的游戏退出后自动备份与后端同序", () => {
     endMockGame(0, MINUTE);
     expect(order).toEqual(["exit"]);
     expect(await activityOf(ISOLATED)).toBe("backing_up");
-    expect(await busy(renameInstance(ISOLATED, "改个名"))).toEqual([`实例 ${ISOLATED} 正在备份或恢复存档，请稍后再试`, { id: ISOLATED, activity: "backing_up" }]);
+    expect(await busy(renameInstance(ISOLATED, "改个名"))).toEqual([`实例 ${ISOLATED} 正在备份或恢复存档，请稍后重试`, { id: ISOLATED, activity: "backing_up" }]);
     expect((await rejection(launchGame(offline(ISOLATED, "t-again")))).detail).toEqual({ id: ISOLATED, activity: "backing_up" });
     expect(events).toEqual([]);
 
@@ -534,7 +534,7 @@ describe("mock 的存档读写互斥与后端同序", () => {
 
     const unmark = markMockSavesWritten(SHARED_B);
     const written = await rejection(withSaves("t-written", SHARED_A));
-    expect([written.message, written.detail]).toEqual([`实例 ${SHARED_B} 正在往存档里装数据包，请稍后再试`, { id: SHARED_B, activity: "modifying" }]);
+    expect([written.message, written.detail]).toEqual([`实例 ${SHARED_B} 正在向存档安装数据包，请稍后重试`, { id: SHARED_B, activity: "modifying" }]);
     unmark();
     expect((await withSaves("t-settled", SHARED_A)).path).toBe(OPTIONS.destination);
   });
@@ -550,13 +550,13 @@ describe("mock 的存档读写互斥与后端同序", () => {
 
     const reading = withSaves("t-read");
     const blocked = await rejection(dataPack("t-beside-saves"));
-    expect([blocked.message, blocked.detail]).toEqual([`实例 ${ISOLATED} 正在导出带存档的整合包，请稍后再试`, { id: ISOLATED, activity: "modifying" }]);
+    expect([blocked.message, blocked.detail]).toEqual([`实例 ${ISOLATED} 正在导出带存档的整合包，请稍后重试`, { id: ISOLATED, activity: "modifying" }]);
     await reading;
   });
 
   it("正在装数据包：备份与带存档的导出都报 instance_busy，写明在装数据包，结束后放开", async () => {
     const unmark = markMockSavesWritten(ISOLATED);
-    const expected = [`实例 ${ISOLATED} 正在往存档里装数据包，请稍后再试`, { id: ISOLATED, activity: "modifying" }];
+    const expected = [`实例 ${ISOLATED} 正在向存档安装数据包，请稍后重试`, { id: ISOLATED, activity: "modifying" }];
     expect(await busy(backupWorld("t-backup", mockGameDir(), ISOLATED, WORLD))).toEqual(expected);
     expect(await busy(withSaves("t-saves"))).toEqual(expected);
     unmark();
@@ -569,7 +569,7 @@ describe("mock 的存档读写互斥与后端同序", () => {
   it("存档正被读进整合包：本实例不能启动，报 modifying 并写明在导出；读完放开", async () => {
     const reading = withSaves("t-read");
     const blocked = await rejection(launchGame(offline(ISOLATED, "t-launch")));
-    expect(blocked.message).toBe(`实例 ${ISOLATED} 正在导出带存档的整合包，请稍后再试`);
+    expect(blocked.message).toBe(`实例 ${ISOLATED} 正在导出带存档的整合包，请稍后重试`);
     expect(blocked.detail).toEqual({ id: ISOLATED, activity: "modifying" });
     await reading;
     await launchGame(offline(ISOLATED, "t-after"));
@@ -602,7 +602,7 @@ describe("mock 的存档备份按作用域存放，与后端的备份目录一�
     failNextMockBackupsMove();
     const error = await rejection(renameInstance(ISOLATED, "樱花二号"));
     expect(error.code).toBe("world_backups_not_moved");
-    expect(error.message).toBe("实例已改名为「樱花二号」，但存档备份没能跟着挪：拒绝访问。 (os error 5)");
+    expect(error.message).toBe("实例已重命名为「樱花二号」，但存档备份未能随之移动：拒绝访问。 (os error 5)");
     expect(error.detail).toEqual({
       id: ISOLATED,
       renamed_to: "樱花二号",

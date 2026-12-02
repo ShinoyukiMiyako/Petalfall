@@ -665,7 +665,7 @@ describe("欢迎页与选目录页", () => {
     expect(reduce(back, { type: "open_location" }).view).toBe("location");
   });
 
-  it("用回默认位置", () => {
+  it("使用默认位置", () => {
     const state = reduce(AT.location, { type: "dir_changed", dir: CHOSEN_DIR });
     expect(state.dir).toBe(CHOSEN_DIR);
     expect(reduce(state, { type: "use_default_dir" }).dir).toBe(DEFAULT_DIR);

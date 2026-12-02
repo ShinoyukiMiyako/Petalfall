@@ -1076,7 +1076,7 @@ mod tests {
             assert_eq!(err.code, code::INVALID_ARGUMENT);
             assert!(err
                 .message
-                .starts_with("PetalPlayer 不能以离线方式进单人："));
+                .starts_with("PetalPlayer 无法以离线方式进单人："));
             assert_eq!(
                 err.detail.unwrap(),
                 json!({ "field": "offlineFallback", "reason": wire, "account": "PetalPlayer" })
@@ -1163,7 +1163,7 @@ mod tests {
         assert_eq!(blocked.code, code::DISTRIBUTION_BLOCKED);
         assert_eq!(
             blocked.message,
-            "这些文件的作者不允许启动器直接下载，需要到 CurseForge 网页手动下载：a.jar、b.jar"
+            "这些文件的作者不允许启动器直接下载，请在 CurseForge 网页手动下载：a.jar、b.jar"
         );
         assert_eq!(
             blocked.detail.unwrap()["files"],
@@ -1200,7 +1200,7 @@ mod tests {
         assert_eq!(not_jar.code, code::MOD_FILE_UNSUPPORTED);
         assert_eq!(
             not_jar.message,
-            "CurseForge 给出的文件 voxelmap-1.12.2.litemod 不是 .jar，这一版只支持 .jar 格式的 Mod，已拒绝安装"
+            "CurseForge 返回的文件 voxelmap-1.12.2.litemod 不是 .jar，已拒绝安装。当前版本只支持 .jar 格式的 Mod"
         );
         let detail = not_jar.detail.unwrap();
         assert_eq!(detail["platform"], json!("CurseForge"));
@@ -1268,7 +1268,7 @@ mod tests {
         assert_eq!(collision.code, code::MODPACK_UNSAFE_PATH);
         assert_eq!(
             collision.message,
-            "整合包里的 overrides/周末包.json 落在实例「周末包」自己的版本文件（版本 JSON、主 jar 或 natives 目录）上，换一个实例名再导入"
+            "整合包中的 overrides/周末包.json 与实例「周末包」自身的版本文件（版本 JSON、主 jar 或 natives 目录）冲突。请更换实例名后重新导入"
         );
         assert_eq!(
             collision.detail.unwrap()["path"],
@@ -1279,7 +1279,7 @@ mod tests {
         let occupied: CommandError = CoreError::BaseVersionOccupied {
             id: "1.20.1".into(),
             wanted: "原版 1.20.1".into(),
-            found: "装着 Forge".into(),
+            found: "已安装 Forge".into(),
             inherited_by: Vec::new(),
             claimed: true,
         }
@@ -1287,7 +1287,7 @@ mod tests {
         assert_eq!(occupied.code, code::MODPACK_BASE_OCCUPIED);
         assert_eq!(
             occupied.message,
-            "游戏目录里已有一个叫「1.20.1」的版本，它装着 Forge，不是这个整合包要用的原版 1.20.1。导入会把它的版本文件换掉，先给它改个名字再导入"
+            "游戏目录中已存在名为「1.20.1」的版本，该版本已安装 Forge，不是此整合包需要的原版 1.20.1。导入将替换该版本的文件。请先重命名该版本再导入"
         );
         let detail = occupied.detail.unwrap();
         assert_eq!(detail["id"], json!("1.20.1"));
@@ -1298,7 +1298,7 @@ mod tests {
         let inherited: CommandError = CoreError::BaseVersionOccupied {
             id: "fabric-loader-0.15.0-1.20.1".into(),
             wanted: "加载器 Fabric 0.15.0".into(),
-            found: "装着 Quilt".into(),
+            found: "已安装 Quilt".into(),
             inherited_by: vec!["叠加一".into(), "叠加二".into()],
             claimed: false,
         }
@@ -1306,7 +1306,7 @@ mod tests {
         assert_eq!(inherited.code, code::MODPACK_BASE_OCCUPIED);
         assert_eq!(
             inherited.message,
-            "游戏目录里已有一个叫「fabric-loader-0.15.0-1.20.1」的版本，它装着 Quilt，不是这个整合包要用的加载器 Fabric 0.15.0。它被「叠加一」、「叠加二」继承着，导入会把它的版本文件换掉；要导入这个整合包，得先把继承它的版本移走或删掉"
+            "游戏目录中已存在名为「fabric-loader-0.15.0-1.20.1」的版本，该版本已安装 Quilt，不是此整合包需要的加载器 Fabric 0.15.0。该版本被「叠加一」、「叠加二」继承，导入将替换该版本的文件。如需导入此整合包，请先移走或删除继承它的版本"
         );
         let detail = inherited.detail.unwrap();
         assert_eq!(detail["id"], json!("fabric-loader-0.15.0-1.20.1"));
@@ -1368,11 +1368,11 @@ mod tests {
 
         let folder: CommandError = CoreError::ClaimFolderInvalid {
             path: PathBuf::from("C:/Users/Player/Downloads"),
-            reason: "选的文件夹不存在".into(),
+            reason: "所选文件夹不存在".into(),
         }
         .into();
         assert_eq!(folder.code, code::IO);
-        assert_eq!(folder.message, "选的文件夹不存在");
+        assert_eq!(folder.message, "所选文件夹不存在");
         assert_eq!(
             folder.detail,
             Some(json!({ "path": "C:/Users/Player/Downloads" }))
@@ -1496,19 +1496,19 @@ mod tests {
 
         let check: CommandError = CoreError::from(ModpackError::ExportCheckFailed {
             path: PathBuf::from("D:/导出/樱花林.part.mrpack"),
-            reason: "清单里有 2 个文件，要写的是 3 个".into(),
+            reason: "清单中有 2 个文件，应为 3 个".into(),
         })
         .into();
         assert_eq!(check.code, code::MODPACK_EXPORT_CHECK_FAILED);
         assert_eq!(
             check.message,
-            "导出的整合包没通过回读校验：清单里有 2 个文件，要写的是 3 个"
+            "导出的整合包未通过回读校验：清单中有 2 个文件，应为 3 个"
         );
         assert_eq!(
             check.detail,
             Some(json!({
                 "path": "D:/导出/樱花林.part.mrpack",
-                "reason": "清单里有 2 个文件，要写的是 3 个"
+                "reason": "清单中有 2 个文件，应为 3 个"
             }))
         );
     }
@@ -1538,10 +1538,7 @@ mod tests {
         }
         .into();
         assert_eq!(not_pinned.code, "server_not_pinned");
-        assert_eq!(
-            not_pinned.message,
-            "服务器「play.example.cn:25566」没有固定"
-        );
+        assert_eq!(not_pinned.message, "服务器「play.example.cn:25566」未固定");
         assert_eq!(
             not_pinned.detail,
             Some(json!({ "address": "play.example.cn:25566" }))
@@ -1626,7 +1623,7 @@ mod tests {
         assert_eq!(template.code, code::TEMPLATE_SOURCE_EMPTY);
         assert_eq!(
             template.message,
-            "实例 樱花生存 的游戏目录里还没有 options.txt 或服务器列表，进一次游戏后再保存"
+            "实例 樱花生存 的游戏目录中尚无 options.txt 或服务器列表。请启动一次游戏后再保存"
         );
         assert_eq!(
             template.detail.unwrap(),
@@ -1832,7 +1829,7 @@ mod tests {
         assert_eq!(err.code, code::INSTALL_UNSAFE_PATH);
         assert_eq!(
             err.message,
-            "库 com.example:evil:1.0：路径「../../escaped.jar」会落到游戏目录之外，已拒绝写入"
+            "库 com.example:evil:1.0：路径「../../escaped.jar」将落到游戏目录之外，已拒绝写入"
         );
         assert_eq!(
             err.detail,
@@ -1860,7 +1857,7 @@ mod tests {
         );
         assert_eq!(
             missing.message,
-            "加载器自带的库 forge-1.16.5-36.2.39.jar 缺失或已损坏，它只能由加载器安装器生成，需要重新安装加载器"
+            "加载器自带的库 forge-1.16.5-36.2.39.jar 缺失或已损坏。该库只能由加载器安装器生成，需要重新安装加载器"
         );
         assert_eq!(
             missing.detail,
@@ -1874,7 +1871,7 @@ mod tests {
         assert_eq!(missing.code, code::LOADER_LIBRARY_MISSING);
         assert_eq!(
             missing.message,
-            "加载器生成的目录 1.21.1-20240808.144430 缺失或是空的，它只能由加载器安装器生成，需要重新安装加载器"
+            "加载器生成的目录 1.21.1-20240808.144430 缺失或为空。该目录只能由加载器安装器生成，需要重新安装加载器"
         );
         assert_eq!(
             missing.detail,
@@ -2013,7 +2010,7 @@ mod tests {
         .into();
         assert_eq!(
             timeout.message,
-            "这个 Java 10 秒内没有给出版本信息，已放弃：D:/jdk/bin/java.exe"
+            "此 Java 在 10 秒内未返回版本信息，已放弃：D:/jdk/bin/java.exe"
         );
         let detail = timeout.detail.unwrap();
         assert_eq!(detail["reason"], json!("probe_timeout"));
@@ -2027,7 +2024,7 @@ mod tests {
         assert_eq!(incomplete.code, code::JAVA_RUNTIME_INCOMPLETE);
         assert_eq!(
             incomplete.message,
-            "这个 Java 缺少 release、lib/modules，可能没装完整：D:/jdk/bin/java.exe"
+            "此 Java 缺少 release、lib/modules，可能未完整安装：D:/jdk/bin/java.exe"
         );
         assert_eq!(
             incomplete.detail,

@@ -224,7 +224,7 @@ describe("Toast", () => {
     click(action);
     expect(onClick).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
-    expect(TOAST_ACTION_BLOCKED_REASON).toBe("先完成或关闭当前弹窗");
+    expect(TOAST_ACTION_BLOCKED_REASON).toBe("请先完成或关闭当前弹窗");
   });
 
   it("Popover、Menu、Select 这类不带遮罩的浮层开合时不重渲染；带遮罩的弹窗开合才重渲染并换动作的置灰", () => {

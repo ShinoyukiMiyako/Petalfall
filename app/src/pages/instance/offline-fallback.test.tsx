@@ -182,7 +182,7 @@ describe("概览的启动失败横幅：以离线方式进单人", () => {
     await launchAndFail();
 
     expect(textOf(failedBanner())).toContain("上次启动失败：微软登录服务暂时不可用");
-    expect(textOf(failedBanner())).toContain("不是 Hanami 这个账户的问题");
+    expect(textOf(failedBanner())).toContain("与账户 Hanami 无关");
     expect(bannerButtons()).toEqual(["重试", "以离线方式进单人"]);
 
     await act(async () => {
@@ -196,7 +196,7 @@ describe("概览的启动失败横幅：以离线方式进单人", () => {
     ]);
     expect(launcher.state.session).toMatchObject({ instanceId: ID, phase: "running", accountUuid: HANAMI, failure: null });
     expect(launcher.state.toasts.filter((t) => t.tone === "info").map((t) => [t.title, t.body])).toEqual([
-      [`「${ID}」以离线方式启动`, "这一局只能玩单人游戏，多人服务器与 Realms 用不了"],
+      [`「${ID}」以离线方式启动`, "本次游戏只能进入单人游戏，多人服务器与 Realms 不可用"],
     ]);
     expect(liveFailedTitles()).toEqual([]);
   });
@@ -220,7 +220,7 @@ describe("概览的启动失败横幅：以离线方式进单人", () => {
   it("后端以登录已失效拒绝降级：横幅换成「重新登录」，不再给以离线方式进单人", async () => {
     outcomes = [
       new IpcError("account_refresh_network", "刷新 Hanami 的登录失败：连接超时", { account: "Hanami", network: "timeout" }),
-      new IpcError("invalid_argument", "Hanami 不能以离线方式进单人：登录已失效，需要重新登录", { field: "offlineFallback", reason: "relogin_required", account: "Hanami" }),
+      new IpcError("invalid_argument", "Hanami 无法以离线方式进单人：登录已失效，需要重新登录", { field: "offlineFallback", reason: "relogin_required", account: "Hanami" }),
     ];
     await openOverview();
     await launchAndFail();

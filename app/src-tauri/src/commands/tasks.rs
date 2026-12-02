@@ -26,7 +26,7 @@ pub(crate) fn ensure_game_dir(snapshot: &Petalfall, expected: &str) -> Result<()
     Err(CommandError::new(
         code::GAME_DIR_CHANGED,
         format!(
-            "当前游戏目录已经换了，不是发起任务时的那个（发起于 {expected}，当前是 {}）",
+            "当前游戏目录与发起任务时的目录不一致（发起时为 {expected}，当前为 {}）",
             current.display()
         ),
     )

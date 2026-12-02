@@ -148,9 +148,9 @@ pub fn extract(
     let dir = tempfile::Builder::new()
         .prefix(TEMP_PREFIX)
         .tempdir_in(temp_root)
-        .map_err(|err| io_failure("建临时目录", &err))?;
+        .map_err(|err| io_failure("创建临时目录", &err))?;
     let path = dir.path().join(PAYLOAD_NAME);
-    write_payload(&mut payload, &path).map_err(|err| io_failure("写载荷", &err))?;
+    write_payload(&mut payload, &path).map_err(|err| io_failure("写入载荷", &err))?;
 
     let mut guard = retry_transient(&BACKOFF, || open_guard(&path))
         .map_err(|err| io_failure("重新打开载荷", &err))?;
@@ -159,7 +159,7 @@ pub fn extract(
         return Err(Failure {
             code: FailureCode::ExtractFailed,
             detail: format!(
-                "解开后的载荷 SHA-256 是 {}，应为 {}",
+                "解压后的载荷 SHA-256 为 {}，应为 {}",
                 hex(&actual),
                 hex(&header.payload_sha256)
             ),
@@ -344,7 +344,11 @@ mod tests {
             let failure = extract(BrokenReader(code), &header_for(b"x"), temp.path()).unwrap_err();
 
             assert_eq!(failure.code, FailureCode::DiskFull, "os error {code}");
-            assert!(failure.detail.starts_with("写载荷："), "{}", failure.detail);
+            assert!(
+                failure.detail.starts_with("写入载荷："),
+                "{}",
+                failure.detail
+            );
         }
     }
 
@@ -375,7 +379,7 @@ mod tests {
 
         assert_eq!(failure.code, FailureCode::ExtractFailed);
         assert!(
-            failure.detail.starts_with("建临时目录："),
+            failure.detail.starts_with("创建临时目录："),
             "{}",
             failure.detail
         );

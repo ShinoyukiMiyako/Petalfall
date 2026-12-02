@@ -16,8 +16,8 @@ describe("批量动作里一项失败的原因", () => {
 
   it("正文本身说得清的错误照写正文：原因链是更底层的细节", () => {
     expect(itemFailureReason({ code: "json_file_invalid", message: "读不懂卷宗 ledger.json", detail: { causes: ["expected value at line 1 column 1"] } })).toBe("读不懂卷宗 ledger.json");
-    expect(itemFailureReason({ code: "mod_file_busy", message: "sodium.jar 正被其它程序占用（游戏可能正在运行），结束游戏后再试", detail: { path: "D:/mods/sodium.jar" } })).toBe(
-      "sodium.jar 正被其它程序占用（游戏可能正在运行），结束游戏后再试",
+    expect(itemFailureReason({ code: "mod_file_busy", message: "sodium.jar 正被其他程序占用（游戏可能正在运行）。请结束游戏后重试", detail: { path: "D:/mods/sodium.jar" } })).toBe(
+      "sodium.jar 正被其他程序占用（游戏可能正在运行）。请结束游戏后重试",
     );
   });
 });
@@ -86,7 +86,7 @@ describe("复制错误信息的文本", () => {
 describe("实例被当作基底时被拒的通知正文", () => {
   it("instance_busy 的 activity 为 inherited：正文写正在用它的实例，与禁用提示同一组文案", () => {
     const user = "Fabric 生存 1.20.1";
-    const error = new IpcError("instance_busy", `实例 1.20.1 正在被实例 ${user} 使用，请稍后再试`, {
+    const error = new IpcError("instance_busy", `实例 1.20.1 正在被实例 ${user} 使用，请稍后重试`, {
       id: "1.20.1",
       activity: "inherited",
       used_by: user,
@@ -95,12 +95,12 @@ describe("实例被当作基底时被拒的通知正文", () => {
   });
 
   it("其余占用照写后端原文", () => {
-    const error = new IpcError("instance_busy", "实例 1.20.1 正在运行，请稍后再试", { id: "1.20.1", activity: "running" });
-    expect(describeError(error)).toBe("实例 1.20.1 正在运行，请稍后再试");
+    const error = new IpcError("instance_busy", "实例 1.20.1 正在运行，请稍后重试", { id: "1.20.1", activity: "running" });
+    expect(describeError(error)).toBe("实例 1.20.1 正在运行，请稍后重试");
   });
 
   it("inherited 却没说是谁在用：前后端契约破了，直接抛错", () => {
-    const error = new IpcError("instance_busy", "实例 1.20.1 正在被实例 X 使用，请稍后再试", { id: "1.20.1", activity: "inherited" });
+    const error = new IpcError("instance_busy", "实例 1.20.1 正在被实例 X 使用，请稍后重试", { id: "1.20.1", activity: "inherited" });
     expect(() => describeError(error)).toThrow("没说是哪个实例在用");
   });
 });
@@ -111,20 +111,20 @@ describe("游戏目录的数据格式比这一版新或读不懂时的通知正�
 
   it("被更新的版本用过：按 detail 写出路径与那一版，不用后端原文", () => {
     expect(describeError(new IpcError("game_dir_data_too_new", "游戏目录的数据格式 2 比这个版本认得的 1 新", TOO_NEW))).toBe(
-      "游戏目录 D:\\Games\\.minecraft 已经被预览版 1.1.0-dev.57 用过，这个版本读不了里面的实例。装上预览版 1.1.0-dev.57 或更新的版本，或者换一个游戏目录。",
+      "游戏目录 D:\\Games\\.minecraft 已被预览版 1.1.0-dev.57 使用过，此版本无法读取该目录中的实例。请安装预览版 1.1.0-dev.57 或更高版本，或更换游戏目录。",
     );
   });
 
-  it("用过它的版本不可信时为空：写更新的产品名", () => {
+  it("用过它的版本不可信时为空：写更高版本的产品名", () => {
     const detail = { ...TOO_NEW, written_by: null, written_by_channel: null };
     expect(describeError(new IpcError("game_dir_data_too_new", "原文", detail))).toBe(
-      `游戏目录 D:\\Games\\.minecraft 已经被更新的${APP_NAME}用过，这个版本读不了里面的实例。装上更新的版本，或者换一个游戏目录。`,
+      `游戏目录 D:\\Games\\.minecraft 已被更高版本的${APP_NAME}使用过，此版本无法读取该目录中的实例。请安装更高版本，或更换游戏目录。`,
     );
   });
 
   it("记号读不懂：写出路径，原因原文放进括号", () => {
     const error = new IpcError("data_format_unreadable", "原文", { path: DIR, reason: "expected value at line 1 column 1" });
-    expect(describeError(error)).toBe("游戏目录 D:\\Games\\.minecraft 里的格式记录读不懂（expected value at line 1 column 1），为了不弄坏里面的实例，这次没有打开它。");
+    expect(describeError(error)).toBe("游戏目录 D:\\Games\\.minecraft 中的格式记录无法解析（expected value at line 1 column 1）。为避免损坏目录中的实例，本次未打开该目录。");
   });
 
   it("detail 缺字段、类型不对、通道不认识，或版本与通道只给了一个：契约破了，抛错而不退回后端原文", () => {
@@ -176,7 +176,7 @@ describe("游戏目录的数据格式拒绝", () => {
   it("别的错误码、前端自身的错误、只是长得像后端错误的对象：都不是", () => {
     expect(gameDirDataRejectionOf(new IpcError("invalid_game_directory", "游戏目录不可用", { path: DIR }))).toBeNull();
     expect(gameDirDataRejectionOf(new IpcError("io", "文件 IO 失败: config.json"))).toBeNull();
-    expect(gameDirDataRejectionOf(new IpcError("instance_busy", "实例 1.20.1 正在运行，请稍后再试", { id: "1.20.1", activity: "running" }))).toBeNull();
+    expect(gameDirDataRejectionOf(new IpcError("instance_busy", "实例 1.20.1 正在运行，请稍后重试", { id: "1.20.1", activity: "running" }))).toBeNull();
     expect(gameDirDataRejectionOf(new Error("game_dir_data_too_new"))).toBeNull();
     expect(gameDirDataRejectionOf({ code: "data_format_unreadable", detail: { path: DIR, reason: "x" } })).toBeNull();
     expect(gameDirDataRejectionOf("data_format_unreadable")).toBeNull();

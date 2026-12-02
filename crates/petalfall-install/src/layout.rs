@@ -275,7 +275,7 @@ mod tests {
             let err = l.checked_library_path("g:a:1", path).unwrap_err();
             assert_eq!(
                 err.to_string(),
-                format!("库 g:a:1：路径「{path}」会落到游戏目录之外，已拒绝写入"),
+                format!("库 g:a:1：路径「{path}」将落到游戏目录之外，已拒绝写入"),
                 "{path:?}"
             );
             assert_eq!(
@@ -322,7 +322,7 @@ mod tests {
         let err = coordinate_path("evil:..:1").unwrap_err();
         assert_eq!(
             err.to_string(),
-            "库 evil:..:1：路径「evil/../1/..-1.jar」会落到游戏目录之外，已拒绝写入"
+            "库 evil:..:1：路径「evil/../1/..-1.jar」将落到游戏目录之外，已拒绝写入"
         );
         assert!(matches!(
             coordinate_path("only:two"),

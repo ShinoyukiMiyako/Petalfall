@@ -106,16 +106,16 @@ describe("更新卡下载中的次句", () => {
     view = render(line(6 * MB));
     act(() => void vi.advanceTimersByTime(100));
     view.rerender(line(0, null, hk));
-    expect([title(), percentNode(), sub()]).toEqual(["正在下载 0.3.0", null, "0 B · 已换用备用下载源（2/4）"]);
+    expect([title(), percentNode(), sub()]).toEqual(["正在下载 0.3.0", null, "0 B · 已切换到备用下载源（2/4）"]);
     act(() => void vi.advanceTimersByTime(100));
     view.rerender(line(3 * MB, TOTAL, hk));
-    expect(sub()).toBe("3.0 MB / 10.0 MB · 已换用备用下载源（2/4）");
+    expect(sub()).toBe("3.0 MB / 10.0 MB · 已切换到备用下载源（2/4）");
     act(() => void vi.advanceTimersByTime(100));
     view.rerender(line(4 * MB, TOTAL, hk));
-    expect(sub()).toBe("3.0 MB / 10.0 MB · 已换用备用下载源（2/4）");
+    expect(sub()).toBe("3.0 MB / 10.0 MB · 已切换到备用下载源（2/4）");
     act(() => void vi.advanceTimersByTime(100));
     view.rerender(line(TOTAL, TOTAL, hk));
-    expect(sub()).toBe("10.0 MB / 10.0 MB · 已换用备用下载源（2/4）");
+    expect(sub()).toBe("10.0 MB / 10.0 MB · 已切换到备用下载源（2/4）");
     await stepFrames(SETTLE_FRAMES);
     expect(title()).toBe("正在下载 0.3.0 · 100%");
   });
@@ -206,7 +206,7 @@ describe("更新卡下载完成时的收尾", () => {
     view.rerender(held(downloading((TOTAL * 3) / 4, TOTAL, hk)));
     await stepFrames(SETTLE_FRAMES);
     view.rerender(held(READY));
-    expect([title(), sub()]).toEqual(["正在下载 0.3.0 · 75%", "10.0 MB / 10.0 MB · 已换用备用下载源（2/4）"]);
+    expect([title(), sub()]).toEqual(["正在下载 0.3.0 · 75%", "10.0 MB / 10.0 MB · 已切换到备用下载源（2/4）"]);
     await stepFrames(HOLD_FRAMES);
     expect(title()).toBe("正在下载 0.3.0 · 100%");
   });
@@ -305,18 +305,18 @@ function dialogButton(label: string): HTMLButtonElement {
 }
 
 describe("更新通道选项块", () => {
-  it("从快到慢列出三条线，各带一句说明；勾选生效的偏好，「现在装的」只标在包的通道上；组的读屏名是「更新通道」", () => {
+  it("从快到慢列出三条线，各带一句说明；勾选生效的偏好，「当前安装」只标在包的通道上；组的读屏名是「更新通道」", () => {
     mountPicker({ preference: "beta", packageChannel: "dev" });
     const group = document.querySelector('[role="radiogroup"]');
     expect(group?.getAttribute("aria-label")).toBe("更新通道");
     expect(tiles().map((t) => t.textContent)).toEqual([
-      "预览版现在装的每有改动就出一版，新东西最先到，也最可能有问题",
-      "测试版从预览版里挑出用过一阵的版本，更稳，更新慢一些",
-      "正式版测试版里没再发现问题的版本，最稳，更新最慢",
+      "预览版当前安装每次改动后即发布新版本，新内容最先推送，也最可能存在问题",
+      "测试版从预览版中选出经过一段时间使用的版本，更稳定，更新较慢",
+      "正式版测试版中未再发现问题的版本，最稳定，更新最慢",
     ]);
     expect(tiles().map((t) => t.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]);
     const tags = [...document.querySelectorAll('[data-tone="outline"]')];
-    expect(tags.map((t) => [t.textContent, t.closest('[role="radio"]') === tile("预览版")])).toEqual([["现在装的", true]]);
+    expect(tags.map((t) => [t.textContent, t.closest('[role="radio"]') === tile("预览版")])).toEqual([["当前安装", true]]);
     // 整组一个 Tab 停靠点，落在已选的那一项
     expect(tiles().map((t) => t.tabIndex)).toEqual([-1, 0, -1]);
   });
@@ -359,8 +359,8 @@ describe("更新通道选项块", () => {
     act(() => target.click());
     expect(written()).toEqual([]);
     const [dialog] = openDialogs();
-    expect([dialog.querySelector("h2")?.textContent, dialog.textContent?.includes("正在下载的 0.3.0 会被取消，之后按测试版检查更新。")]).toEqual(["把更新通道改成测试版？", true]);
-    expect([...dialog.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["继续下载", "改成测试版"]);
+    expect([dialog.querySelector("h2")?.textContent, dialog.textContent?.includes("正在下载的 0.3.0 将被取消。更改后按测试版检查更新。")]).toEqual(["将更新通道更改为测试版？", true]);
+    expect([...dialog.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["继续下载", "更改为测试版"]);
     // 问的时候选项停在要改成的那一项
     expect(target.getAttribute("aria-checked")).toBe("true");
 
@@ -375,7 +375,7 @@ describe("更新通道选项块", () => {
   it("正在下载时确认改通道：这时才写，写完换成新值", async () => {
     mountPicker({ preference: "stable", packageChannel: "stable", cost: { version: "0.3.0", downloading: true } });
     act(() => tile("预览版").click());
-    act(() => dialogButton("改成预览版").click());
+    act(() => dialogButton("更改为预览版").click());
     expect(written()).toEqual(["dev"]);
     expect(tile("预览版").getAttribute("aria-checked")).toBe("true");
     writes[0].done.resolve();
@@ -388,9 +388,9 @@ describe("更新通道选项块", () => {
     mountPicker({ preference: "beta", packageChannel: "beta", cost: { version: "1.0.0-beta.4", downloading: false } });
     act(() => tile("正式版").click());
     const [dialog] = openDialogs();
-    expect(dialog.querySelector("h2")?.textContent).toBe("把更新通道改成正式版？");
-    expect(dialog.textContent).toContain("已下好的 1.0.0-beta.4 会被丢掉，之后按正式版检查更新。");
-    expect([...dialog.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["取消", "改成正式版"]);
+    expect(dialog.querySelector("h2")?.textContent).toBe("将更新通道更改为正式版？");
+    expect(dialog.textContent).toContain("已下载的 1.0.0-beta.4 将被丢弃。更改后按正式版检查更新。");
+    expect([...dialog.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["取消", "更改为正式版"]);
     act(() => dialogButton("取消").click());
     await flushWrites();
     expect([written(), tiles().map((t) => t.getAttribute("aria-checked"))]).toEqual([[], ["false", "true", "false"]]);
@@ -399,7 +399,7 @@ describe("更新通道选项块", () => {
   it("确认过、还在取消下载的写入期间再改：不再问一遍，照写", async () => {
     mountPicker({ preference: "stable", packageChannel: "stable", cost: { version: "0.3.0", downloading: true } });
     act(() => tile("测试版").click());
-    act(() => dialogButton("改成测试版").click());
+    act(() => dialogButton("更改为测试版").click());
     await flushWrites();
     act(() => tile("预览版").click());
     expect(written()).toEqual(["beta", "dev"]);
@@ -413,12 +413,12 @@ describe("更新通道选项块", () => {
     expect(written()).toEqual([]);
   });
 
-  it("写失败：选项回到原值，按设置项的写法报「没能保存「更新通道」」与原因", async () => {
+  it("写失败：选项回到原值，按设置项的写法报「无法保存「更新通道」」与原因", async () => {
     mountPicker({ preference: "stable", packageChannel: "stable" });
     act(() => tile("测试版").click());
     writes[0].done.reject(new Error("写不进配置"));
     await flushWrites();
-    expect(reported.errors).toEqual([{ title: "没能保存「更新通道」", body: "写不进配置" }]);
+    expect(reported.errors).toEqual([{ title: "无法保存「更新通道」", body: "写不进配置" }]);
     expect(tiles().map((t) => t.getAttribute("aria-checked"))).toEqual(["false", "false", "true"]);
   });
 });

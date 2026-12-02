@@ -174,7 +174,7 @@ pub(crate) async fn accept_usage_notice_with(
     version: u32,
 ) -> Result<(), CommandError> {
     let version = NonZeroU32::new(version)
-        .ok_or_else(|| CommandError::invalid_argument("使用须知的版本号从 1 起，收到的是 0"))?;
+        .ok_or_else(|| CommandError::invalid_argument("使用须知的版本号从 1 起，收到 0"))?;
     facade
         .update(|petalfall| {
             petalfall.accept_usage_notice(version);

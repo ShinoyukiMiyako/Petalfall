@@ -7,10 +7,10 @@ import { canRepair, needsReimport, repairExit, repairRefusal, type RepairExit } 
 type Inst = Pick<InstanceSummary, "status" | "incomplete" | "unrepairableReason" | "unrepairableKind" | "renameTo">;
 
 const marker = (kind: InstanceIncomplete["kind"]): InstanceIncomplete => ({ kind, outcome: "failed", startedAt: null, spec: null, error: null });
-const UNREADABLE = "版本 JSON 读不出来：文件 IO 失败: D:\\Games\\.minecraft\\versions\\锁着的\\锁着的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)";
-const LOST = "缺少版本 JSON，也没有记下当初装的是什么";
-const HINTED = `${LOST}；目录里有一份叫 1.20.1-Fabric.json 的版本文件，把实例改名成 1.20.1-Fabric 就能认出来`;
-const PACK = "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入";
+const UNREADABLE = "无法读取版本 JSON：文件 IO 失败: D:\\Games\\.minecraft\\versions\\锁着的\\锁着的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)";
+const LOST = "缺少版本 JSON，且未记录原先安装的内容";
+const HINTED = `${LOST}。目录中有名为 1.20.1-Fabric.json 的版本文件，将实例重命名为 1.20.1-Fabric 后即可识别`;
+const PACK = "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入";
 
 const inst = (over: Partial<Inst>): Inst => ({ status: "broken", incomplete: null, unrepairableReason: null, unrepairableKind: null, renameTo: null, ...over });
 
@@ -23,9 +23,9 @@ describe("补全修不好时剩下的出路", () => {
     ["安装中的整合包半成品还没下结论", inst({ status: "installing", incomplete: marker("modpack") }), null],
     ["整合包没导入完、版本 JSON 还在（后端不报原因）", inst({ incomplete: marker("modpack") }), { kind: "reimport" }],
     ["整合包没导入完、版本 JSON 也没了", inst({ incomplete: marker("modpack"), unrepairableReason: PACK, unrepairableKind: "modpack" }), { kind: "reimport" }],
-    ["整合包标记压过读不出来：缺的 Mod 只有重新导入补得回来", inst({ incomplete: marker("modpack"), unrepairableReason: UNREADABLE, unrepairableKind: "unreadable" }), { kind: "reimport" }],
-    ["版本 JSON 读不出来", inst({ unrepairableReason: UNREADABLE, unrepairableKind: "unreadable" }), { kind: "rescan" }],
-    ["版本 JSON 读不出来，带着安装标记也一样：文件可能完好，不引去删除", inst({ incomplete: marker("install"), unrepairableReason: UNREADABLE, unrepairableKind: "unreadable" }), { kind: "rescan" }],
+    ["整合包标记压过无法读取：缺的 Mod 只有重新导入补得回来", inst({ incomplete: marker("modpack"), unrepairableReason: UNREADABLE, unrepairableKind: "unreadable" }), { kind: "reimport" }],
+    ["无法读取版本 JSON", inst({ unrepairableReason: UNREADABLE, unrepairableKind: "unreadable" }), { kind: "rescan" }],
+    ["无法读取版本 JSON，带着安装标记也一样：文件可能完好，不引去删除", inst({ incomplete: marker("install"), unrepairableReason: UNREADABLE, unrepairableKind: "unreadable" }), { kind: "rescan" }],
     ["读不出来压过改名目标", inst({ unrepairableReason: UNREADABLE, unrepairableKind: "unreadable", renameTo: "1.20.1-Fabric" }), { kind: "rescan" }],
     ["没有记录、目录里有一份改个名就认得出的版本 JSON", inst({ unrepairableReason: HINTED, unrepairableKind: "no_record", renameTo: "1.20.1-Fabric" }), { kind: "rename", to: "1.20.1-Fabric" }],
     ["没有记录也没有可改的名字", inst({ unrepairableReason: LOST, unrepairableKind: "no_record" }), { kind: "delete" }],
@@ -71,11 +71,11 @@ describe("补全修不好时剩下的出路", () => {
 });
 
 describe("出路的文案", () => {
-  it("重新扫描与改名按钮、读不出来时接在原因后面的那句", () => {
+  it("重新扫描与重命名按钮、读不出来时接在原因后面的那句", () => {
     expect(REPAIR_EXIT_COPY.rescan).toBe("重新扫描");
-    expect(REPAIR_EXIT_COPY.rename("1.20.1-Fabric")).toBe("改名为「1.20.1-Fabric」");
+    expect(REPAIR_EXIT_COPY.rename("1.20.1-Fabric")).toBe("重命名为「1.20.1-Fabric」");
     expect(`${sentence(UNREADABLE)}${REPAIR_EXIT_COPY.unreadableHint}`).toBe(
-      "版本 JSON 读不出来：文件 IO 失败: D:\\Games\\.minecraft\\versions\\锁着的\\锁着的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)。关掉占用它的程序或修好读取权限后，重新扫描就能恢复。",
+      "无法读取版本 JSON：文件 IO 失败: D:\\Games\\.minecraft\\versions\\锁着的\\锁着的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)。请关闭占用该文件的程序或修复读取权限，重新扫描后即可恢复。",
     );
   });
 });

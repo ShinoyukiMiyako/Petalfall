@@ -59,7 +59,7 @@ describe("离线用户名校验", () => {
     expect(validateOfflineName("A".repeat(17), []).message).toBe(OFFLINE_NAME_COPY.tooLong);
     expect(validateOfflineName('a"b', []).message).toBe(OFFLINE_NAME_COPY.quote);
     expect(validateOfflineName("Steve", existing).message).toBe(OFFLINE_NAME_COPY.duplicate);
-    expect(validateOfflineName("樱", []).message).toBe("含空格或非 ASCII 字符，Minecraft 1.20.2 与 1.20.3 进不了存档与服务器");
+    expect(validateOfflineName("樱", []).message).toBe("含空格或非 ASCII 字符，Minecraft 1.20.2 与 1.20.3 将无法进入存档与服务器");
     expect(validateOfflineName("a-b", []).message).toBe("含英文字母、数字与下划线以外的符号，部分服务器可能不接受");
     expect(validateOfflineName("ab", []).message).toBe(OFFLINE_NAME_COPY.tooShort);
     expect(validateOfflineName("Alex", existing).message).toBe(OFFLINE_NAME_COPY.ok);

@@ -6,7 +6,7 @@ import type { AccountKind } from "../../domain/types";
 export const ACCOUNTS_COPY = {
   title: "账户",
   subtitle: (count: number, current: string) => `${count} 个账户 · 启动游戏时使用「${current}」`,
-  subtitleNone: "还没有可用的账户",
+  subtitleNone: "暂无可用的账户",
 
   addOther: "添加其他账户",
   addMicrosoft: "添加微软账户",
@@ -41,14 +41,14 @@ export const ACCOUNTS_COPY = {
 
   addCard: "添加账户",
   addOptions: {
-    microsoft: { name: "微软账户", description: "正版验证，能进所有在线服务器" },
-    offline: { name: "离线账户", description: "无需联网，单人与离线服使用" },
+    microsoft: { name: "微软账户", description: "正版验证，可进入所有在线服务器" },
+    offline: { name: "离线账户", description: "无需联网，适用于单人游戏与离线服务器" },
     authlib: { name: "外置登录", description: "LittleSkin 等第三方认证服务器" },
   },
 
   empty: {
-    title: "还没有账户",
-    body: "启动游戏需要一个账户。正版玩家添加微软账户，单人游戏或离线服务器可以用离线账户。",
+    title: "暂无账户",
+    body: "启动游戏需要一个账户。正版玩家请添加微软账户，单人游戏或离线服务器可使用离线账户。",
     addOffline: "添加离线账户",
     addAuthlib: "添加外置登录账户",
   },
@@ -56,8 +56,8 @@ export const ACCOUNTS_COPY = {
   retry: "重试",
 
   offline: {
-    title: "没有网络连接",
-    body: "添加微软账户、外置登录和刷新账户信息需要联网，离线账户照常可用。",
+    title: "无网络连接",
+    body: "添加微软账户、外置登录与刷新账户信息需要联网。离线账户仍可正常使用。",
     needsNetwork: "联网后才能登录",
   },
 } as const;
@@ -72,13 +72,13 @@ export const KIND_SHORT: Readonly<Record<AccountKind, string>> = {
 /** 删除账户的二次确认。后果逐句拼接，每句自带句号。 */
 export const DELETE_COPY = {
   title: (name: string) => `删除账户 ${name}？`,
-  base: "只会移除登录信息，不影响任何存档。",
-  switchTo: (next: string) => `删除后切换到 ${next}。`,
+  base: "将只移除登录信息，不影响任何存档。",
+  switchTo: (next: string) => `删除后将切换到 ${next}。`,
   // 删掉正在用的离线账户、又没有别的离线账户时，后端回到上一次选中的微软或外置登录账户；
   // 有多个这类账户时前端不知道是哪一个，只说回到哪一类
-  switchToPreviousCredential: "删除后切换回之前用的微软或外置登录账户。",
-  last: "这是最后一个账户，删除后要重新添加才能启动游戏。",
-  microsoft: "以后再用要重新登录。",
+  switchToPreviousCredential: "删除后将切换回之前使用的微软或外置登录账户。",
+  last: "这是最后一个账户，删除后需要重新添加才能启动游戏。",
+  microsoft: "再次使用时需要重新登录。",
   running: "正在运行的游戏不受影响。",
   confirm: "删除账户",
 } as const;

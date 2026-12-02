@@ -451,7 +451,7 @@ describe("账户页：下载原版材质", () => {
   const REMOTE = { kind: "remote", sha1: "ab".repeat(20), model: "wide", hat: true } as const;
   const SKIN_URL = `http://petalfall-tex.localhost/skin/${"ab".repeat(20)}.png`;
   const MODERN: ArtStatusDto = { source: { version_id: "1.21.4", degraded: false, legacy_skins: false }, panorama: false };
-  const NOTE = "本机还没有原版材质，默认皮肤画不出来。整包约 20 到 40 MB，下完只留不到 1 MB。";
+  const NOTE = "本机暂无原版材质，无法显示默认皮肤。整包约 20 到 40 MB，下载完成后只保留不足 1 MB。";
   const NOOR = "http://petalfall-tex.localhost/art/entity/player/wide/noor.png?v=1.21.4";
   let drawn: string[];
   // 有材质源时页面上别的点缀（封面方块）也会取图，只看皮肤的
@@ -514,7 +514,7 @@ describe("账户页：下载原版材质", () => {
   it("还没有账户：空状态里没有立绘，不放这一行", async () => {
     useAccounts([], null);
     await mount();
-    expect(liveText()).toContain("还没有账户");
+    expect(liveText()).toContain("暂无账户");
     expect(entry()).toBeUndefined();
   });
 
@@ -608,7 +608,7 @@ describe("账户页：删除", () => {
     await chooseMenuItem("删除账户");
     const box = dialog() as HTMLElement;
     expect(box.querySelector("h2")?.textContent).toBe("删除账户 Hanami？");
-    expect(box.textContent).toContain("只会移除登录信息，不影响任何存档。删除后切换到 Steve。以后再用要重新登录。");
+    expect(box.textContent).toContain("将只移除登录信息，不影响任何存档。删除后将切换到 Steve。再次使用时需要重新登录。");
     await click(buttonIn(box, "删除账户"));
     expect(callsOf(ipc, "remove_account")).toEqual([{ uuid: hanami.uuid }]);
     expect(spotlightName()).toBe("Steve");
@@ -621,8 +621,8 @@ describe("账户页：删除", () => {
     await openMenu("Steve 的更多操作");
     await chooseMenuItem("删除账户");
     const box = dialog() as HTMLElement;
-    expect(box.textContent).toContain("只会移除登录信息，不影响任何存档。");
-    expect(box.textContent).not.toContain("删除后切换到");
+    expect(box.textContent).toContain("将只移除登录信息，不影响任何存档。");
+    expect(box.textContent).not.toContain("删除后将切换到");
     await click(buttonIn(box, "取消"));
     expect(callsOf(ipc, "remove_account")).toEqual([]);
     expect(cardNames()).toEqual(["Hanami", "Steve"]);
@@ -640,7 +640,7 @@ describe("账户页：删除", () => {
     expect(launcher.state.session?.accountUuid).toBe(hanami.uuid);
     await openMenu("Hanami 的更多操作", cardOf("Hanami"));
     await chooseMenuItem("删除账户");
-    expect(dialog()?.textContent).toContain("以后再用要重新登录。正在运行的游戏不受影响。");
+    expect(dialog()?.textContent).toContain("再次使用时需要重新登录。正在运行的游戏不受影响。");
   });
 
   it("删除最后一个账户后回到空状态：聚光卡淡出让位、空状态淡入，「全部账户」分区还是原来那块", async () => {
@@ -652,12 +652,12 @@ describe("账户页：删除", () => {
     await openMenu("Steve 的更多操作");
     await chooseMenuItem("删除账户");
     const box = dialog() as HTMLElement;
-    expect(box.textContent).toContain("这是最后一个账户，删除后要重新添加才能启动游戏。");
+    expect(box.textContent).toContain("这是最后一个账户，删除后需要重新添加才能启动游戏。");
     await click(buttonIn(box, "删除账户"));
-    expect(subtitle()).toBe("还没有可用的账户");
-    expect(liveText()).toContain("还没有账户");
+    expect(subtitle()).toBe("暂无可用的账户");
+    expect(liveText()).toContain("暂无账户");
     expect(spot.closest("[inert]")).not.toBeNull();
-    const empty = [...page().querySelectorAll("h2")].find((h) => h.textContent === "还没有账户")?.closest("[data-pad]")?.parentElement as HTMLElement;
+    const empty = [...page().querySelectorAll("h2")].find((h) => h.textContent === "暂无账户")?.closest("[data-pad]")?.parentElement as HTMLElement;
     expect([empty.style.opacity, empty.style.transform]).toEqual(["0", "scale(0.98)"]);
     expect(allAccounts()).toBe(section);
   });
@@ -768,7 +768,7 @@ describe("账户页：凭据失效、刷新与重新登录", () => {
     await mount();
     const spot = page().querySelector("section") as HTMLElement;
     await click(buttonIn(spot, "刷新账户信息"));
-    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["error", "没能刷新账户", "无法连接到 api.minecraftservices.com"]]);
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["error", "无法刷新账户", "无法连接到 api.minecraftservices.com"]]);
     expect(buttonIn(spot, "刷新账户信息").hasAttribute("aria-busy")).toBe(false);
     expect(error).toHaveBeenCalledTimes(1);
   });
@@ -806,8 +806,8 @@ describe("账户页：添加", () => {
     const add = [...page().querySelectorAll("h3")].find((h) => h.textContent === "添加账户")?.parentElement as HTMLElement;
     const rows = [...add.querySelectorAll<HTMLButtonElement>("li > button")];
     expect(rows.map((r) => r.textContent)).toEqual([
-      "微软账户正版验证，能进所有在线服务器",
-      "离线账户无需联网，单人与离线服使用",
+      "微软账户正版验证，可进入所有在线服务器",
+      "离线账户无需联网，适用于单人游戏与离线服务器",
       "外置登录LittleSkin 等第三方认证服务器",
     ]);
     await click(rows[1]);
@@ -817,9 +817,9 @@ describe("账户页：添加", () => {
   it("没有账户：空状态替代聚光卡，下方只剩添加卡", async () => {
     useAccounts([], null);
     await mount();
-    expect(subtitle()).toBe("还没有可用的账户");
-    expect(page().querySelector("h2")?.textContent).toBe("还没有账户");
-    expect(page().textContent).toContain("启动游戏需要一个账户。正版玩家添加微软账户，单人游戏或离线服务器可以用离线账户。");
+    expect(subtitle()).toBe("暂无可用的账户");
+    expect(page().querySelector("h2")?.textContent).toBe("暂无账户");
+    expect(page().textContent).toContain("启动游戏需要一个账户。正版玩家请添加微软账户，单人游戏或离线服务器可使用离线账户。");
     expect(page().textContent).toContain("全部账户0 个");
     expect(cardNames()).toEqual([]);
     await click(buttonIn(page(), "添加离线账户"));
@@ -888,7 +888,7 @@ describe("账户页：断网、加载与读取失败", () => {
   it("断网：横幅出现，微软与外置登录入口置灰，离线账户照常可加；恢复后横幅消失", async () => {
     net.onLine = false;
     await mount();
-    expect(page().textContent).toContain("没有网络连接");
+    expect(page().textContent).toContain("无网络连接");
     const header = page().querySelector("header") as HTMLElement;
     await click(buttonIn(header, "添加微软账户"));
     expect(buttonIn(header, "添加微软账户").getAttribute("aria-disabled")).toBe("true");
@@ -898,7 +898,7 @@ describe("账户页：断网、加载与读取失败", () => {
     const rows = [...add.querySelectorAll<HTMLButtonElement>("li > button")];
     expect(rows.map((r) => [r.textContent, r.disabled])).toEqual([
       ["微软账户联网后才能登录", true],
-      ["离线账户无需联网，单人与离线服使用", false],
+      ["离线账户无需联网，适用于单人游戏与离线服务器", false],
       ["外置登录联网后才能登录", true],
     ]);
     await click(rows[1]);
@@ -907,7 +907,7 @@ describe("账户页：断网、加载与读取失败", () => {
     act(() => {
       window.dispatchEvent(new Event("online"));
     });
-    expect(liveText()).not.toContain("没有网络连接");
+    expect(liveText()).not.toContain("无网络连接");
   });
 
   it("停留期间断网：横幅从略小处淡入，恢复联网时淡出并让出位置，下面的内容由页面让位接住", async () => {
@@ -917,7 +917,7 @@ describe("账户页：断网、加载与读取失败", () => {
       net.onLine = false;
       window.dispatchEvent(new Event("offline"));
     });
-    const banner = [...root.children].find((child) => child.textContent?.includes("没有网络连接")) as HTMLElement;
+    const banner = [...root.children].find((child) => child.textContent?.includes("无网络连接")) as HTMLElement;
     // 横幅是页面的直接子项（页面的让位只认直接子项），挂上的那一刻从透明、0.98 起
     expect(banner.style.opacity).toBe("0");
     expect(banner.style.transform).toContain("scale(0.98)");
@@ -925,7 +925,7 @@ describe("账户页：断网、加载与读取失败", () => {
       net.onLine = true;
       window.dispatchEvent(new Event("online"));
     });
-    expect(liveText()).not.toContain("没有网络连接");
+    expect(liveText()).not.toContain("无网络连接");
     expect(banner.hasAttribute("inert")).toBe(true);
   });
 
@@ -942,15 +942,15 @@ describe("账户页：断网、加载与读取失败", () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
     const tipId = microsoft.getAttribute("aria-describedby");
-    expect(tipId === null ? null : document.getElementById(tipId)?.textContent).toBe("这个版本没有内置微软登录，在设置里填入 client_id 后可用");
+    expect(tipId === null ? null : document.getElementById(tipId)?.textContent).toBe("此版本未内置微软登录，在设置中填入 client_id 后可用");
     await click(microsoft);
     expect(launcher.state.login).toBeNull();
 
     const add = [...page().querySelectorAll("h3")].find((h) => h.textContent === "添加账户")?.parentElement as HTMLElement;
     const rows = [...add.querySelectorAll<HTMLButtonElement>("li > button")];
     expect(rows.map((r) => [r.textContent, r.disabled])).toEqual([
-      ["微软账户这个版本没有内置微软登录，在设置里填入 client_id 后可用", true],
-      ["离线账户无需联网，单人与离线服使用", false],
+      ["微软账户此版本未内置微软登录，在设置中填入 client_id 后可用", true],
+      ["离线账户无需联网，适用于单人游戏与离线服务器", false],
       ["外置登录LittleSkin 等第三方认证服务器", false],
     ]);
     await click(rows[0]);
@@ -1128,7 +1128,7 @@ describe("账户页：断网、加载与读取失败", () => {
   it("进页时账户早已读到且断网：横幅占页头之后的 1 号，聚光卡与分区往后顺一位", async () => {
     net.onLine = false;
     await enterWithAccountsRead();
-    const banner = [...page().querySelectorAll<HTMLElement>("[data-entrance]")].find((el) => el.textContent?.includes("没有网络连接"));
+    const banner = [...page().querySelectorAll<HTMLElement>("[data-entrance]")].find((el) => el.textContent?.includes("无网络连接"));
     expect(banner?.getAttribute("data-entrance")).toBe("1");
     expect(entrances()).toEqual([
       ["header", "0"],
@@ -1140,7 +1140,7 @@ describe("账户页：断网、加载与读取失败", () => {
     expect(spotlightName()).toBe("Hanami");
   });
 
-  it("账户列表读不出来：错误卡给出原文，点重试重新读取", async () => {
+  it("无法读取账户列表：错误卡给出原文，点重试重新读取", async () => {
     let fail = true;
     ipc.overrides.set("list_accounts", () => {
       if (fail) throw new IpcError("io", "accounts.json 读取失败：拒绝访问");
@@ -1148,14 +1148,14 @@ describe("账户页：断网、加载与读取失败", () => {
     });
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await mount();
-    expect(page().textContent).toContain("账户列表读不出来");
+    expect(page().textContent).toContain("无法读取账户列表");
     expect(page().textContent).toContain("accounts.json 读取失败：拒绝访问");
     expect(spotlightName()).toBeUndefined();
     fail = false;
     await click(buttonIn(page(), "重试"));
     expect(callsOf(ipc, "list_accounts").length).toBe(2);
     expect(spotlightName()).toBe("Hanami");
-    expect(liveText()).not.toContain("账户列表读不出来");
+    expect(liveText()).not.toContain("无法读取账户列表");
   });
 
   it("读取失败后点重试成功：「全部账户」分区与聚光卡一样从透明与 0.98 落位，不同帧硬切出现，也不另领页面入场序号", async () => {
@@ -1185,7 +1185,7 @@ describe("账户页：断网、加载与读取失败", () => {
     });
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await mount();
-    const errorCard = () => live(page().querySelectorAll('[data-pad="lg"]')).find((card) => card.textContent?.includes("账户列表读不出来"));
+    const errorCard = () => live(page().querySelectorAll('[data-pad="lg"]')).find((card) => card.textContent?.includes("无法读取账户列表"));
     const before = errorCard();
     expect(before).toBeDefined();
     await click(buttonIn(page(), "重试"));

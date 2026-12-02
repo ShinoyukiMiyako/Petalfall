@@ -42,13 +42,13 @@ describe("用过这份数据的那一版", () => {
     expect(dataWriterName({ written_by: "4294967295.4294967295.4294967295-beta.99999", written_by_channel: "beta" })).toBe("测试版 4294967295.4294967295.4294967295-beta.99999");
   });
 
-  it("该装的那一版：知道是哪一版时写它或更新的版本，不知道时只说更新的版本", () => {
-    expect(newerVersionToInstall({ written_by: "1.1.0-dev.57", written_by_channel: "dev" })).toBe("预览版 1.1.0-dev.57 或更新的版本");
-    expect(newerVersionToInstall(UNKNOWN_WRITER)).toBe("更新的版本");
+  it("该装的那一版：知道是哪一版时写它或更高版本，不知道时只说更高版本", () => {
+    expect(newerVersionToInstall({ written_by: "1.1.0-dev.57", written_by_channel: "dev" })).toBe("预览版 1.1.0-dev.57 或更高版本");
+    expect(newerVersionToInstall(UNKNOWN_WRITER)).toBe("更高版本");
   });
 
-  it("后端没给出可信的版本：写更新的产品名", () => {
-    expect(dataWriterName(UNKNOWN_WRITER)).toBe(`更新的${APP_NAME}`);
+  it("后端没给出可信的版本：写更高版本的产品名", () => {
+    expect(dataWriterName(UNKNOWN_WRITER)).toBe(`更高版本的${APP_NAME}`);
   });
 
   it("只给了版本或只给了通道是契约破坏：抛出，不编一个说法", () => {
@@ -59,24 +59,24 @@ describe("用过这份数据的那一版", () => {
 });
 
 describe("游戏目录被更新的版本用过：命令报错的正文", () => {
-  it("知道是哪一版：写出路径与那一版，让人装上它或更新的版本，或者换目录；格式号不出现", () => {
+  it("知道是哪一版：写出路径与那一版，让人安装它或更高版本，或者更换目录；格式号不出现", () => {
     expect(gameDirDataTooNewText({ path: DIR, found: 3, supported: 2, written_by: "1.1.0-dev.57", written_by_channel: "dev" })).toBe(
-      "游戏目录 D:\\Games\\.minecraft 已经被预览版 1.1.0-dev.57 用过，这个版本读不了里面的实例。装上预览版 1.1.0-dev.57 或更新的版本，或者换一个游戏目录。",
+      "游戏目录 D:\\Games\\.minecraft 已被预览版 1.1.0-dev.57 使用过，此版本无法读取该目录中的实例。请安装预览版 1.1.0-dev.57 或更高版本，或更换游戏目录。",
     );
     expect(gameDirDataTooNewText({ path: DIR, found: 2, supported: 1, written_by: "1.2.0", written_by_channel: "stable" })).toBe(
-      "游戏目录 D:\\Games\\.minecraft 已经被正式版 1.2.0 用过，这个版本读不了里面的实例。装上正式版 1.2.0 或更新的版本，或者换一个游戏目录。",
+      "游戏目录 D:\\Games\\.minecraft 已被正式版 1.2.0 使用过，此版本无法读取该目录中的实例。请安装正式版 1.2.0 或更高版本，或更换游戏目录。",
     );
   });
 
-  it("不知道是哪一版：写「更新的产品名」，「装上…或更新的版本」改成「装上更新的版本」", () => {
+  it("不知道是哪一版：写「更高版本的产品名」，「安装…或更高版本」改成「安装更高版本」", () => {
     expect(gameDirDataTooNewText({ path: DIR, found: 3, supported: 2, ...UNKNOWN_WRITER })).toBe(
-      `游戏目录 D:\\Games\\.minecraft 已经被更新的${APP_NAME}用过，这个版本读不了里面的实例。装上更新的版本，或者换一个游戏目录。`,
+      `游戏目录 D:\\Games\\.minecraft 已被更高版本的${APP_NAME}使用过，此版本无法读取该目录中的实例。请安装更高版本，或更换游戏目录。`,
     );
   });
 
   it.each(PATHS)("路径 %s 原样带出，前后各空一格", (path) => {
     expect(gameDirDataTooNewText({ path, found: 2, supported: 1, written_by: "1.0.0-beta.2", written_by_channel: "beta" })).toBe(
-      `游戏目录 ${path} 已经被测试版 1.0.0-beta.2 用过，这个版本读不了里面的实例。装上测试版 1.0.0-beta.2 或更新的版本，或者换一个游戏目录。`,
+      `游戏目录 ${path} 已被测试版 1.0.0-beta.2 使用过，此版本无法读取该目录中的实例。请安装测试版 1.0.0-beta.2 或更高版本，或更换游戏目录。`,
     );
   });
 
@@ -87,7 +87,7 @@ describe("游戏目录被更新的版本用过：命令报错的正文", () => {
       const path = PATHS[i % PATHS.length];
       const writer = `${CHANNEL_LABEL[channel]} ${version}`;
       expect(gameDirDataTooNewText({ path, found: 2, supported: 1, written_by: version, written_by_channel: channel })).toBe(
-        `游戏目录 ${path} 已经被${writer} 用过，这个版本读不了里面的实例。装上${writer} 或更新的版本，或者换一个游戏目录。`,
+        `游戏目录 ${path} 已被${writer} 使用过，此版本无法读取该目录中的实例。请安装${writer} 或更高版本，或更换游戏目录。`,
       );
     }
   });
@@ -96,32 +96,32 @@ describe("游戏目录被更新的版本用过：命令报错的正文", () => {
 describe("记数据格式的文件读不懂：命令报错的正文", () => {
   it("写出路径，原因原文放进括号", () => {
     expect(dataFormatUnreadableText({ path: DIR, reason: "expected value at line 1 column 1" })).toBe(
-      "游戏目录 D:\\Games\\.minecraft 里的格式记录读不懂（expected value at line 1 column 1），为了不弄坏里面的实例，这次没有打开它。",
+      "游戏目录 D:\\Games\\.minecraft 中的格式记录无法解析（expected value at line 1 column 1）。为避免损坏目录中的实例，本次未打开该目录。",
     );
     expect(dataFormatUnreadableText({ path: "\\\\nas\\共享\\.minecraft", reason: "format 不是正整数" })).toBe(
-      "游戏目录 \\\\nas\\共享\\.minecraft 里的格式记录读不懂（format 不是正整数），为了不弄坏里面的实例，这次没有打开它。",
+      "游戏目录 \\\\nas\\共享\\.minecraft 中的格式记录无法解析（format 不是正整数）。为避免损坏目录中的实例，本次未打开该目录。",
     );
   });
 });
 
 describe("移动的拦截项", () => {
-  it("目标被更新的版本用过：知道是哪一版时写出来，不知道时写更新的产品名", () => {
-    expect(moveTargetDataTooNewReason({ written_by: "1.1.0-dev.57", written_by_channel: "dev" })).toBe("目标游戏目录已经被预览版 1.1.0-dev.57 用过，这个版本不能往里移");
-    expect(moveTargetDataTooNewReason({ written_by: "1.1.0", written_by_channel: "stable" })).toBe("目标游戏目录已经被正式版 1.1.0 用过，这个版本不能往里移");
-    expect(moveTargetDataTooNewReason(UNKNOWN_WRITER)).toBe(`目标游戏目录已经被更新的${APP_NAME}用过，这个版本不能往里移`);
+  it("目标被更新的版本用过：知道是哪一版时写出来，不知道时写更高版本的产品名", () => {
+    expect(moveTargetDataTooNewReason({ written_by: "1.1.0-dev.57", written_by_channel: "dev" })).toBe("目标游戏目录已被预览版 1.1.0-dev.57 使用过，此版本无法移入");
+    expect(moveTargetDataTooNewReason({ written_by: "1.1.0", written_by_channel: "stable" })).toBe("目标游戏目录已被正式版 1.1.0 使用过，此版本无法移入");
+    expect(moveTargetDataTooNewReason(UNKNOWN_WRITER)).toBe(`目标游戏目录已被更高版本的${APP_NAME}使用过，此版本无法移入`);
   });
 
   it("目标的记号读不懂：原因原文放进括号", () => {
-    expect(moveTargetDataFormatUnreadableReason("missing field `format`")).toBe("目标游戏目录里的格式记录读不懂（missing field `format`），为了不弄坏里面的实例，不往里移");
+    expect(moveTargetDataFormatUnreadableReason("missing field `format`")).toBe("目标游戏目录中的格式记录无法解析（missing field `format`）。为避免损坏目录中的实例，不移入该目录");
   });
 });
 
 describe("以任务失败结束时的原因", () => {
   const RAW = "后端原文";
 
-  it("任务日志没有 detail：只说当前游戏目录，用过它的写更新的产品名", () => {
-    expect(taskFailureReason({ code: "game_dir_data_too_new", message: RAW })).toBe(`当前游戏目录被更新的${APP_NAME}用过，这个版本读不了里面的实例`);
-    expect(taskFailureReason({ code: "data_format_unreadable", message: RAW })).toBe("当前游戏目录里的格式记录读不懂，为了不弄坏里面的实例，这次没有动它");
+  it("任务日志没有 detail：只说当前游戏目录，用过它的写更高版本的产品名", () => {
+    expect(taskFailureReason({ code: "game_dir_data_too_new", message: RAW })).toBe(`当前游戏目录已被更高版本的${APP_NAME}使用过，此版本无法读取目录中的实例`);
+    expect(taskFailureReason({ code: "data_format_unreadable", message: RAW })).toBe("当前游戏目录中的格式记录无法解析。为避免损坏目录中的实例，本次未改动该目录");
   });
 });
 

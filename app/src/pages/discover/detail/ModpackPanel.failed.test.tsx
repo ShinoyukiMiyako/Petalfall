@@ -28,7 +28,7 @@ const RENAMED = "樱落 二号";
 const LATEST = modVersion("mp-2", { project_id: "MP1", version_number: "2.0.0", loaders: ["fabric"], game_versions: ["1.21.1"] });
 const OLDER = modVersion("mp-1", { project_id: "MP1", version_number: "1.0.0", loaders: ["fabric"], game_versions: ["1.20.1"] });
 const COLLISION = `整合包里的 overrides/${PACK}.json 落在实例「${PACK}」自己的版本文件（版本 JSON、主 jar 或 natives 目录）上，换一个实例名再导入`;
-const DUPLICATE = "已经有同名的实例了，换一个吧";
+const DUPLICATE = "已存在同名实例，请使用其他名称";
 
 const DETAIL: ProjectDetail = {
   platform: "modrinth",
@@ -207,7 +207,7 @@ describe("整合包面板：导入失败之后", () => {
   it("落点撞名：改名后「重新安装」排一个新任务，失败的那个原样留着、不重排，面板跟着新任务走", async () => {
     failFirstInstall(new IpcError("modpack_unsafe_path", COLLISION, { path: `overrides/${PACK}.json` }));
     await mountAndInstall();
-    expect(failedNotes()).toEqual([`没装成：${COLLISION}`]);
+    expect(failedNotes()).toEqual([`安装失败：${COLLISION}`]);
 
     typeInto(nameInput(), RENAMED);
     await flush();

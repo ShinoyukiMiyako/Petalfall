@@ -132,8 +132,8 @@ function installation(path: string, major: number): JavaInstallationDto {
 
 const RUNTIMES = "Java 运行时";
 const JRE8 = "C:\\Program Files\\Java\\jre1.8.0_421\\bin\\java.exe";
-const MISSING_AUTO = "还缺 Java 25，首次启动对应实例时会自动下载。";
-const MISSING_MANUAL = "还缺 Java 25，对应实例会启动失败。可以在下面手动下载，或打开「自动下载 Java」。";
+const MISSING_AUTO = "缺少 Java 25，首次启动对应实例时将自动下载。";
+const MISSING_MANUAL = "缺少 Java 25，对应实例将启动失败。请在下方手动下载，或开启「自动下载 Java」。";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -224,7 +224,7 @@ describe("Java · 默认 Java 的提醒", () => {
     await click(button("自动下载 Java"));
     expect(callouts(runtimes)).toEqual([MISSING_MANUAL]);
     expect(leavingText(runtimes)).toEqual([]);
-    expect(radio("自动选择").textContent).toContain("缺哪个就提示你装哪个");
+    expect(radio("自动选择").textContent).toContain("缺少时提示安装");
 
     await act(async () => {
       pending.resolve();
@@ -239,9 +239,9 @@ describe("Java · 默认 Java 的提醒", () => {
     await click(radio("Java 8"));
     expect(leavingText(runtimes)).toEqual([MISSING_AUTO]);
     expect(callouts(runtimes)).toHaveLength(1);
-    expect(callouts(runtimes)[0]).toContain("固定成单一 Java 后");
+    expect(callouts(runtimes)[0]).toContain("固定为单一 Java 后");
     expect(live<HTMLElement>(runtimes, '[role="alert"][data-tone]')[0].parentElement?.style.opacity).toBe("0");
-    expect(reminderRows(runtimes)).toEqual(["还缺 Java 25。默认 Java 固定后不会自动下载，可以在下面手动下载，再到实例设置里单独指定。"]);
+    expect(reminderRows(runtimes)).toEqual(["缺少 Java 25。默认 Java 固定后不会自动下载。请在下方手动下载，再到实例设置中单独指定。"]);
 
     await click(radio("自动选择"));
     expect(callouts(runtimes)).toEqual([MISSING_AUTO]);
@@ -335,7 +335,7 @@ describe("Java · 显卡", () => {
     const toggle = gpu.querySelector<HTMLElement>('[role="switch"]');
     if (toggle === null) throw new Error("显卡卡里没有开关");
     expect(toggle.closest('[aria-busy="true"]')).toBeNull();
-    expect(toggle.getAttribute("aria-label")).toBe("让游戏用独立显卡");
+    expect(toggle.getAttribute("aria-label")).toBe("游戏使用独立显卡");
 
     ipc.overrides.delete("gpu_adapters");
     await act(async () => {

@@ -668,7 +668,7 @@ pub fn unsafe_entry_text(reason: &str) -> &'static str {
         "parent_traversal" => "含上级目录 ..",
         "absolute" => "是绝对路径",
         "drive_prefix" => "带盘符",
-        "backslash" => "用了反斜杠",
+        "backslash" => "含反斜杠",
         "empty_component" => "含空的路径段",
         "current_dir" => "含当前目录 .",
         "invalid_character" => "含 Windows 不允许的字符",

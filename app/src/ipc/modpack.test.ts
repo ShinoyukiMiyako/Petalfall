@@ -206,7 +206,7 @@ describe("整合包 mock", () => {
     for (const work of [deleteInstance("1.21.1"), renameInstance("1.21.1", "改个名"), repairInstance("t-repair-base", mockGameDir(), "1.21.1")]) {
       const error = await rejected(work);
       if (!(error instanceof IpcError)) throw error;
-      expect(error.message).toBe("实例 1.21.1 正在被实例 周末联机 使用，请稍后再试");
+      expect(error.message).toBe("实例 1.21.1 正在被实例 周末联机 使用，请稍后重试");
       expect(instanceBusyFromError(error)).toEqual({ id: "1.21.1", activity: "inherited", usedBy: "周末联机" });
     }
     expect(await previewInstanceDeletion("1.21.1")).toMatchObject({ id: "1.21.1", activity: "inherited", used_by: "周末联机" });
@@ -393,7 +393,7 @@ describe("整合包 mock：可选文件与需要手动下载的文件", () => {
     const first = await installModpack("t-b1", mockGameDir(), BLOCKED, "受限包", []).catch((e: unknown) => e);
     expect(first).toBeInstanceOf(IpcError);
     expect(blockedFilesOf(first)?.map((f) => f.file_name)).toEqual(["blocked-a.jar", "blocked-b.jar"]);
-    expect((first as IpcError).message).toBe("这些文件的作者不允许启动器直接下载，需要到 CurseForge 网页手动下载：blocked-a.jar、blocked-b.jar");
+    expect((first as IpcError).message).toBe("这些文件的作者不允许启动器直接下载，请在 CurseForge 网页手动下载：blocked-a.jar、blocked-b.jar");
     expect((await listInstances()).map((i) => i.id)).not.toContain("受限包");
 
     seedMockDownloads(["blocked-a.jar"]);
@@ -428,7 +428,7 @@ describe("整合包 mock：可选文件与需要手动下载的文件", () => {
     expect(events.filter((e) => e.kind === "stage").map((e) => e.message)).toEqual([
       "读取整合包 Blocked-Pack：48 个远程文件，57 个覆盖文件",
       "下载 48 个整合包文件",
-      "解出 57 个覆盖文件",
+      "解压 57 个覆盖文件",
       "整合包已导入为实例 受限包",
     ]);
     expect((await listInstances()).find((i) => i.id === "受限包")?.modpack).toMatchObject({ platform: null, name: "Blocked-Pack", version: "1.0.0" });
@@ -470,7 +470,7 @@ describe("整合包 mock：可选文件与需要手动下载的文件", () => {
 
     // 空路径不占任务 id：同一个 id 随后照常登记
     const blank = await installModpack("t-o5", mockGameDir(), MRPACK, "可选五", [" "]).catch((e: unknown) => e);
-    expect(blank).toMatchObject({ code: "invalid_argument", message: "excludedOptional 里有空路径" });
+    expect(blank).toMatchObject({ code: "invalid_argument", message: "excludedOptional 中有空路径" });
     expect((await installModpack("t-o5", mockGameDir(), MRPACK, "可选五", [])).version_id).toBe("可选五");
 
     expect((await invoke<{ version_id: string }>("install_modpack", { taskId: "t-o6", gameDir: mockGameDir(), source: MRPACK, name: "旧日志" })).version_id).toBe("旧日志");
@@ -562,7 +562,7 @@ describe("整合包 mock：导入的步骤事件", () => {
     const download = events.findIndex((e) => e.kind === "stage" && e.message === "下载整合包 1KVo5zza-6.4.1.mrpack");
     expect(events.findIndex((e) => e.kind === "download")).toBeGreaterThan(download);
     expect(stagesIn("modpack_files")).toEqual([{ task_id: "t-stages", kind: "stage", message: "下载 48 个整合包文件" }]);
-    expect(stagesIn("modpack_overrides")).toEqual([{ task_id: "t-stages", kind: "stage", message: "解出 57 个覆盖文件" }]);
+    expect(stagesIn("modpack_overrides")).toEqual([{ task_id: "t-stages", kind: "stage", message: "解压 57 个覆盖文件" }]);
   });
 
   it("平台整合包本体用的是认领到的副本：拿包这一步只报使用手动下载的整合包，不推下载快照；打开自动下载后照常下载本体", async () => {
@@ -849,7 +849,7 @@ describe("导出整合包 mock", () => {
     expect(await errorOf(previewModpackExport("不存在"))).toMatchObject({ code: "version_not_installed", detail: { id: "不存在" } });
     expect(await errorOf(previewModpackExport("没装完"))).toMatchObject({
       code: "modpack_export_unsupported",
-      message: "实例还没装完整，修复后再导出",
+      message: "实例尚未安装完整，请修复后再导出",
       detail: { id: "没装完", reason: "incomplete" },
     });
   });

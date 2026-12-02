@@ -82,7 +82,7 @@ function moveRecord(id: string, status: TaskRecordDto["status"], error: TaskReco
     id,
     kind: "instance_move",
     title: "移动「生存」",
-    detail: `移到 HMCL · ${TARGET}`,
+    detail: `移至 HMCL · ${TARGET}`,
     instance_id: "生存",
     status,
     progress: 0.4,
@@ -104,7 +104,7 @@ describe("入队与进行中", () => {
     const id = await store.actions.moveInstance("生存", SOURCE, TARGET, "HMCL");
     await settle();
     expect(callsOf(ipc, "move_instance")).toEqual([{ taskId: `${id}#1`, id: "生存", source: SOURCE, target: TARGET }]);
-    expect(store.getState().tasks.find((t) => t.id === id)).toMatchObject({ kind: "instance_move", title: "移动「生存」", detail: `移到 HMCL · ${TARGET}`, instanceId: "生存", status: "running" });
+    expect(store.getState().tasks.find((t) => t.id === id)).toMatchObject({ kind: "instance_move", title: "移动「生存」", detail: `移至 HMCL · ${TARGET}`, instanceId: "生存", status: "running" });
     const inst = store.getState().instances.find((i) => i.id === "生存");
     if (inst === undefined) throw new Error("实例不见了");
     expect([inst.status, inst.activity]).toEqual(["ready", "moving"]);
@@ -171,12 +171,12 @@ describe("入队与进行中", () => {
     const first = await store.actions.moveInstance("生存", SOURCE, TARGET, "HMCL");
     expect(await store.actions.moveInstance("生存", SOURCE, TARGET, "HMCL")).toBe(first);
     expect(store.getState().tasks.filter((t) => t.kind === "instance_move")).toHaveLength(1);
-    expect(lastToast().title).toBe("移动「生存」 已在下载队列里");
+    expect(lastToast().title).toBe("移动「生存」 已在下载队列中");
   });
 });
 
 describe("完成", () => {
-  it("实例离开列表、侧栏固定随后端去掉；lastMove 与新列表同一次到达；通知「已移到「HMCL」」带「切换过去」", async () => {
+  it("实例离开列表、侧栏固定随后端去掉；lastMove 与新列表同一次到达；通知「已移至「HMCL」」带「切换过去」", async () => {
     ipc.overrides.set("move_instance", () => {
       instances = instances.filter((i) => i.id !== "生存");
       return outcome();
@@ -194,8 +194,8 @@ describe("完成", () => {
     expect(store.getState().lastMove).toEqual({ id: "生存", seq: 1 });
     // 外壳按 lastMove 把开着的实例页送去实例库：lastMove 第一次出现时，列表里已经没有它
     expect(frames[0]).toEqual(["创造"]);
-    const toast = toastOf("已移到「HMCL」");
-    expect([toast.tone, toast.body, toast.action?.label]).toEqual(["success", "「生存」已不在当前游戏目录里，切换过去就能玩", "切换过去"]);
+    const toast = toastOf("已移至「HMCL」");
+    expect([toast.tone, toast.body, toast.action?.label]).toEqual(["success", "「生存」已不在当前游戏目录中", "切换过去"]);
     // 全都跟过去了：没有补充提醒
     expect(store.getState().toasts.filter((t) => t.tone === "warning")).toEqual([]);
 
@@ -248,9 +248,9 @@ describe("完成", () => {
       ["backup_world", "cancelled", null],
     ]);
     const titles = store.getState().toasts.map((t) => t.title);
-    expect(titles.indexOf("已取消 2 个排队中的任务")).toBeGreaterThan(titles.indexOf("已移到「HMCL」"));
+    expect(titles.indexOf("已取消 2 个排队中的任务")).toBeGreaterThan(titles.indexOf("已移至「HMCL」"));
     const dropped = toastOf("已取消 2 个排队中的任务");
-    expect([dropped.tone, dropped.body, dropped.action?.label]).toEqual(["warning", "「生存」已不在当前游戏目录里，这些任务开始了也会失败，切换过去后重新发起：安装 Faithful、备份「樱花谷」", "查看"]);
+    expect([dropped.tone, dropped.body, dropped.action?.label]).toEqual(["warning", "「生存」已不在当前游戏目录中，这些任务开始后也将失败。请切换过去后重新发起：安装 Faithful、备份「樱花谷」", "查看"]);
     expect(dropped.action !== undefined && "to" in dropped.action ? dropped.action.to : null).toEqual({ page: "tasks", filter: "failed" });
     // 取消不算失败：不进未读失败的计数，也没有下载失败的通知
     expect(store.getState().unseenFailures).toBe(0);
@@ -277,7 +277,7 @@ describe("完成", () => {
     await settle();
     await store.actions.moveInstance("创造", SOURCE, TARGET, "HMCL");
     await settle();
-    await expect(runAction(toastOf("已移到「HMCL」"))).rejects.toThrow("有游戏或下载在进行，结束后再切换");
+    await expect(runAction(toastOf("已移至「HMCL」"))).rejects.toThrow("有游戏或下载正在进行，结束后才能切换");
     expect(callsOf(ipc, "set_game_directory")).toEqual([]);
   });
 
@@ -295,8 +295,8 @@ describe("完成", () => {
     const warning = lastToast();
     expect([warning.tone, warning.title, warning.body]).toEqual([
       "warning",
-      "「生存」已移过去，有 2 项要留意",
-      "游玩记录没跟过去：记录文件被占用；原处还留着 D:\\Games\\.minecraft\\.petalfall\\moving\\a1，没能删掉：拒绝访问。 (os error 5)",
+      "「生存」已移动，有 2 项需要注意",
+      "游玩记录未能随实例移动：记录文件被占用；原位置仍留有 D:\\Games\\.minecraft\\.petalfall\\moving\\a1，未能删除：拒绝访问。 (os error 5)",
     ]);
   });
 
@@ -310,11 +310,11 @@ describe("完成", () => {
     expect(store.getState().tasks.find((t) => t.id === id)).toMatchObject({ status: "done", error: null });
     expect(store.getState().toasts.map((t) => [t.tone, t.title, t.body])).toEqual([
       ["info", "已开始移动「生存」", "进度见下载任务"],
-      ["success", "已移到「HMCL」", "「生存」已不在当前游戏目录里，切换过去就能玩"],
+      ["success", "已移至「HMCL」", "「生存」已不在当前游戏目录中"],
       [
         "warning",
-        "「生存」已移过去，有 1 项要留意",
-        `目标游戏目录的依赖版本记录里没能去掉「生存」，切过去后实例库里可能看不到它，下次打开${APP_NAME}时会重试：文件 IO 失败: ${TARGET}\\.petalfall\\base-versions.json：拒绝访问。 (os error 5)`,
+        "「生存」已移动，有 1 项需要注意",
+        `未能从目标游戏目录的依赖版本记录中移除「生存」，切换过去后实例库中可能不显示该实例，下次打开${APP_NAME}时将重试：文件 IO 失败: ${TARGET}\\.petalfall\\base-versions.json：拒绝访问。 (os error 5)`,
       ],
     ]);
   });
@@ -331,8 +331,8 @@ describe("完成", () => {
     expect(store.getState().lastMove).toEqual({ id: "生存", seq: 1 });
     expect(store.getState().toasts.map((t) => [t.tone, t.title, t.body])).toEqual([
       ["info", "已开始移动「生存」", "进度见下载任务"],
-      ["success", "已移到「HMCL」", "「生存」已不在当前游戏目录里，切换过去就能玩"],
-      ["warning", "「生存」已移过去，有 1 项要留意", `配置没存上，下次打开${APP_NAME}时会补上：拒绝访问。 (os error 5)`],
+      ["success", "已移至「HMCL」", "「生存」已不在当前游戏目录中"],
+      ["warning", "「生存」已移动，有 1 项需要注意", `配置未能保存，下次打开${APP_NAME}时将重新保存：拒绝访问。 (os error 5)`],
     ]);
   });
 });
@@ -347,9 +347,9 @@ describe("失败", () => {
     });
     const id = await store.actions.moveInstance("生存", SOURCE, TARGET, "HMCL");
     await settle();
-    const reason = `目标盘空间不够：需要 ${formatBytes(3 * GIB)}，只剩 ${formatBytes(GIB)}`;
+    const reason = `目标磁盘空间不足：需要 ${formatBytes(3 * GIB)}，剩余 ${formatBytes(GIB)}`;
     expect(store.getState().tasks.find((t) => t.id === id)).toMatchObject({ status: "failed", error: { code: "instance_move_blocked", move_blocker: { kind: "insufficient_space", needed: 3 * GIB, available: GIB } } });
-    expect([lastToast().tone, lastToast().title, lastToast().body, lastToast().action?.label]).toEqual(["error", "移动「生存」没有完成", reason, "重试"]);
+    expect([lastToast().tone, lastToast().title, lastToast().body, lastToast().action?.label]).toEqual(["error", "移动「生存」失败", reason, "重试"]);
     await vi.advanceTimersByTimeAsync(TASK_JOURNAL_DEBOUNCE_MS);
     const saved = callsOf(ipc, "save_task_journal").at(-1);
     expect((saved?.tasks as TaskRecordDto[]).find((t) => t.id === id)?.error).toMatchObject({ move_blocker: { kind: "insufficient_space", needed: 3 * GIB, available: GIB } });
@@ -361,7 +361,7 @@ describe("失败", () => {
     });
     await store.actions.moveInstance("生存", SOURCE, TARGET, "HMCL");
     await settle();
-    expect(lastToast().body).toBe("复制出的文件和原件对不上，这次移动已放弃，原件没动");
+    expect(lastToast().body).toBe("复制出的文件与原件不一致，已放弃本次移动，原件未改动");
   });
 });
 
@@ -386,7 +386,7 @@ describe("切换游戏目录之后", () => {
 
   it("单条重试在前端就拒绝并写明源目录，不发命令；切回去之后照发起时的源目录发出，切换与重试撞在一起时后端以 source_changed 兜底，原因写清切回去再移", async () => {
     const id = await failedMoveThenSwitch();
-    expect(() => store.actions.retryTask(id)).toThrow(`这个任务发起于游戏目录 ${SOURCE}，切回去再重试`);
+    expect(() => store.actions.retryTask(id)).toThrow(`此任务发起于游戏目录 ${SOURCE}，请切换回该目录后重试`);
     await settle();
     expect(callsOf(ipc, "move_instance")).toHaveLength(1);
 
@@ -403,7 +403,7 @@ describe("切换游戏目录之后", () => {
       { taskId: `${id}#2`, id: "生存", source: SOURCE, target: TARGET },
     ]);
     expect(store.getState().tasks.find((t) => t.id === id)).toMatchObject({ status: "failed", attempt: 2, error: { code: "instance_move_blocked", move_blocker: { kind: "source_changed" } } });
-    expect([lastToast().tone, lastToast().title, lastToast().body, lastToast().action?.label]).toEqual(["error", "移动「生存」没有完成", "当前游戏目录已经换了，切回发起移动时的游戏目录再重试", "重试"]);
+    expect([lastToast().tone, lastToast().title, lastToast().body, lastToast().action?.label]).toEqual(["error", "移动「生存」失败", "当前游戏目录已更换，请切换回发起移动时的游戏目录后重试", "重试"]);
   });
 
   it("「全部重试」与断网恢复的批量重试都不收移动：恢复通知只数别的失败，全部重试只把它们排回去", async () => {
@@ -442,7 +442,7 @@ describe("切换游戏目录之后", () => {
 });
 
 describe("移动与失败任务的重试", () => {
-  const MOVING = "实例正在移到其他游戏目录";
+  const MOVING = "实例正在移动到其他游戏目录";
 
   /** 往 instanceId 上备份存档 world 并让它失败，返回任务 id。 */
   async function failedBackup(instanceId: string, world: string): Promise<string> {
@@ -497,7 +497,7 @@ describe("移动与失败任务的重试", () => {
     ]);
 
     // 还在源目录：重试不再发出一个必报「本地未安装版本」的命令，单条、通知上的与全部重试都按目标目录挡下
-    const elsewhere = `这个任务发起于游戏目录 ${TARGET}，切回去再重试`;
+    const elsewhere = `此任务发起于游戏目录 ${TARGET}，请切换回该目录后重试`;
     expect(() => store.actions.retryTask(failed.id)).toThrow(elsewhere);
     await expect(runAction(failToast)).rejects.toThrow(elsewhere);
     expect(store.actions.retryFailedTasks()).toBe(0);
@@ -542,7 +542,7 @@ describe("移动与失败任务的重试", () => {
     vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
     await boot([], new NetworkMonitor(async () => online, { navigatorOnline: () => online, target: () => window }));
     const mine = await failedBackup("生存", "樱花谷");
-    const mineToast = toastOf("备份「樱花谷」没有完成");
+    const mineToast = toastOf("备份「樱花谷」失败");
     const other = await failedBackup("创造", "主城");
     ipc.overrides.set("install_java", () => {
       throw new IpcError("java_failed", "网络连接失败", { network: "connect" });
@@ -602,7 +602,7 @@ describe("重启之后", () => {
     };
     await boot([moveRecord("task-move", "running", null), java]);
     const move = store.getState().tasks.find((t) => t.id === "task-move");
-    expect(move).toMatchObject({ status: "failed", error: { code: "move_interrupted", message: `${APP_NAME}关闭时中断，重新打开时已自动收尾：实例要么已在目标游戏目录，要么留在原处` } });
+    expect(move).toMatchObject({ status: "failed", error: { code: "move_interrupted", message: `${APP_NAME}关闭时中断，重新打开时已自动收尾：实例已在目标游戏目录，或仍在原处` } });
     expect(store.getState().tasks.find((t) => t.id === "task-java")?.error?.code).toBe("interrupted");
     expect(() => store.actions.retryTask("task-move")).toThrow("已在打开时收尾，不能重试");
     ipc.overrides.set("install_java", () => new Promise(() => undefined));

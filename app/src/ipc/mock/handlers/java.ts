@@ -85,7 +85,7 @@ async function installJava(args: MockArgs): Promise<InstalledRuntimeDto> {
   beginMockTask(taskId);
   try {
     const runtime = RUNTIMES[major];
-    if (runtime === undefined) throw new IpcError("java_failed", `Mojang 没有提供匹配 Java ${major} 的运行时`);
+    if (runtime === undefined) throw new IpcError("java_failed", `Java 运行时清单不含匹配主版本 ${major} 的组件`);
     await simulateMockDownload(taskId, RUNTIME_FILES, RUNTIME_BYTES);
     const exe = `${MOCK_DATA_DIR}\\runtime\\${major}\\bin\\java.exe`;
     if (!installations.some((j) => j.path === exe)) {
@@ -122,7 +122,7 @@ function inspectManual(input: string): JavaInstallationDto {
   if (lower !== "java.exe" && lower !== "javaw.exe") throw invalidJavaPath(path, "not_java_executable");
   const exe = lower === "javaw.exe" ? `${dir}java.exe` : path;
   if (BROKEN_SEGMENT.test(exe)) {
-    throw new IpcError(JAVA_RUNTIME_INCOMPLETE, `这个 Java 缺少 ${BROKEN_MISSING.join("、")}，可能没装完整：${exe}`, { path: exe, missing: [...BROKEN_MISSING] });
+    throw new IpcError(JAVA_RUNTIME_INCOMPLETE, `此 Java 缺少 ${BROKEN_MISSING.join("、")}，可能未完整安装：${exe}`, { path: exe, missing: [...BROKEN_MISSING] });
   }
   const matched = MAJOR_IN_PATH.exec(exe);
   const major = matched === null ? FALLBACK_MAJOR : Number(matched[1]);
@@ -157,7 +157,7 @@ function removeJavaPath(args: MockArgs): RemoveJavaPathDto {
 // 假后端不记系统显卡偏好：写入在真后端里只影响下次启动用哪块显卡，界面看得到的只有独显偏好被打开
 function switchToDedicatedGpu(args: MockArgs): void {
   const path = requireString(args, "javaPath", "switch_to_dedicated_gpu").trim();
-  if (path === "") throw new IpcError("invalid_argument", "改用独立显卡要给出 java 可执行文件的路径");
+  if (path === "") throw new IpcError("invalid_argument", "改用独立显卡需要提供 java 可执行文件的路径");
   enableMockDedicatedGpu();
 }
 

@@ -255,11 +255,11 @@ impl Petalfall {
         };
         match tokio::fs::metadata(folder).await {
             Ok(meta) if meta.is_dir() => {}
-            Ok(_) => return Err(invalid("选的不是文件夹".to_owned())),
+            Ok(_) => return Err(invalid("所选位置不是文件夹".to_owned())),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                return Err(invalid("选的文件夹不存在".to_owned()));
+                return Err(invalid("所选文件夹不存在".to_owned()));
             }
-            Err(err) => return Err(invalid(format!("读不了选的文件夹：{err}"))),
+            Err(err) => return Err(invalid(format!("无法读取所选文件夹：{err}"))),
         }
         for file in files {
             ensure_safe_name(file)?;
@@ -267,7 +267,7 @@ impl Petalfall {
 
         let entries = list_top_level_files(folder)
             .await
-            .map_err(|err| invalid(format!("读不了选的文件夹：{err}")))?;
+            .map_err(|err| invalid(format!("无法读取所选文件夹：{err}")))?;
         let mut claimed = Vec::new();
         let mut missing = Vec::new();
         for file in files {
@@ -526,7 +526,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            matches!(&err, CoreError::ClaimFolderInvalid { path, reason } if path == &gone && reason == "选的文件夹不存在"),
+            matches!(&err, CoreError::ClaimFolderInvalid { path, reason } if path == &gone && reason == "所选文件夹不存在"),
             "{err:?}"
         );
         let err = petalfall
@@ -534,7 +534,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            matches!(&err, CoreError::ClaimFolderInvalid { reason, .. } if reason == "选的不是文件夹"),
+            matches!(&err, CoreError::ClaimFolderInvalid { reason, .. } if reason == "所选位置不是文件夹"),
             "{err:?}"
         );
 

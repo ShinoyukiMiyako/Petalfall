@@ -838,7 +838,7 @@ interface VersionsListProps {
 function VersionsList({ detail, data, stale, showingPrevious, dim, filter, shown, onMore, paging, releases, instances, pinned, onPin, listRef }: VersionsListProps) {
   const all = data.versions;
   const anyFits = all.some((v) => fitsAnyInstance(v, instances, detail.resource_type));
-  // 默认勾选「只看能装进我的实例的版本」；一个能装的都没有时默认不勾，免得列表是空的
+  // 默认勾选「仅显示可安装到已有实例的版本」；一个能装的都没有时默认不勾，免得列表是空的
   const filtering = filter.value === null ? anyFits : filter.value;
   const list = filtering ? all.filter((v) => fitsAnyInstance(v, instances, detail.resource_type)) : all;
   const showLoaders = detail.resource_type === "mod" || detail.resource_type === "modpack";

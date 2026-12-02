@@ -490,7 +490,7 @@ pub fn classify(
         if !intersects {
             return Compatibility::Mismatch {
                 reason: format!(
-                    "需要 {}，该实例装的是 {}",
+                    "需要 {}，该实例安装的是 {}",
                     join_loader_names(&version.loaders),
                     join_loader_names(&instance_kinds)
                 ),
@@ -502,7 +502,7 @@ pub fn classify(
     // 平台压根没给时，同样没有资格声称匹配。
     match classify_game_version(version, instance_mc_version) {
         Compatibility::Match if version.loaders.is_empty() => Compatibility::Unknown {
-            reason: "平台没有标注这个版本支持的加载器".to_owned(),
+            reason: "平台未标注此版本支持的加载器".to_owned(),
         },
         other => other,
     }
@@ -520,13 +520,13 @@ pub fn classify_game_version(
     // 认不出实例的 MC 版本：版本对不对无从判断，交给用户自行决定。
     let Some(instance_mc_version) = instance_mc_version else {
         return Compatibility::Unknown {
-            reason: "认不出该实例基于哪个 MC 版本，无法确认是否适配".to_owned(),
+            reason: "未能识别该实例基于的 MC 版本，无法确认是否适配".to_owned(),
         };
     };
     // 平台没给 MC 版本：不知道就不能声称匹配。
     if version.game_versions.is_empty() {
         return Compatibility::Unknown {
-            reason: "平台没有标注这个版本支持的 MC 版本".to_owned(),
+            reason: "平台未标注此版本支持的 MC 版本".to_owned(),
         };
     }
     if !version
@@ -630,7 +630,7 @@ fn pick_best(
         // 工程一个版本都没有：没东西可装是确凿事实，如实说明，不含糊成「无法判断」。
         None => (
             Compatibility::Mismatch {
-                reason: "该工程没有可用版本".to_owned(),
+                reason: "该工程暂无可用版本".to_owned(),
             },
             None,
         ),
@@ -730,7 +730,7 @@ impl Petalfall {
         self.guard_game_dir(GuardMode::Use).await?;
         if matches!(resource_type, ResourceType::Modpack | ResourceType::Plugin) {
             return Err(CoreError::InvalidResourceTarget(format!(
-                "{resource_type:?} 不装进已有实例，没有落位矩阵"
+                "{resource_type:?} 不安装到已有实例，没有落位矩阵"
             )));
         }
         // 先扫本地：一个实例都没有时连网络都不必打。矩阵本来就要覆盖全部实例，这里的全量扫描是
@@ -887,7 +887,7 @@ impl Petalfall {
             }
             ResourceType::Modpack | ResourceType::Plugin => {
                 return Err(CoreError::InvalidResourceTarget(format!(
-                    "{resource_type:?} 不装进已有实例，没有已装文件"
+                    "{resource_type:?} 不安装到已有实例，没有已安装的文件"
                 )));
             }
         };
@@ -1204,7 +1204,7 @@ mod tests {
         let v = version(&[ModLoader::Forge], &["1.20.1"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["quilt"])),
-            mismatch("需要 Forge，该实例装的是 Quilt")
+            mismatch("需要 Forge，该实例安装的是 Quilt")
         );
     }
 
@@ -1214,7 +1214,7 @@ mod tests {
         let v = version(&[ModLoader::Quilt], &["1.20.1"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["fabric"])),
-            mismatch("需要 Quilt，该实例装的是 Fabric")
+            mismatch("需要 Quilt，该实例安装的是 Fabric")
         );
     }
 
@@ -1239,7 +1239,7 @@ mod tests {
         let v = version(&[ModLoader::Fabric], &["1.20.1"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["neoforge"])),
-            mismatch("需要 Fabric，该实例装的是 NeoForge")
+            mismatch("需要 Fabric，该实例安装的是 NeoForge")
         );
     }
 
@@ -1250,7 +1250,7 @@ mod tests {
             let v = version(&[ModLoader::Forge], &[mc]);
             assert_eq!(
                 classify(&v, Some(mc), &names(&["neoforge"])),
-                mismatch("需要 Forge，该实例装的是 NeoForge"),
+                mismatch("需要 Forge，该实例安装的是 NeoForge"),
                 "MC {mc}"
             );
         }
@@ -1262,7 +1262,7 @@ mod tests {
         let v = version(&[ModLoader::Forge], &["1.20.1"]);
         assert_eq!(
             classify(&v, None, &names(&["neoforge"])),
-            mismatch("需要 Forge，该实例装的是 NeoForge")
+            mismatch("需要 Forge，该实例安装的是 NeoForge")
         );
     }
 
@@ -1280,7 +1280,7 @@ mod tests {
                 Some("1.20.1"),
                 &both
             ),
-            mismatch("需要 Fabric，该实例装的是 Forge/NeoForge")
+            mismatch("需要 Fabric，该实例安装的是 Forge/NeoForge")
         );
         assert_eq!(
             runnable_loaders(&[ModLoader::Forge, ModLoader::NeoForge], Some("1.20.1")),
@@ -1315,7 +1315,7 @@ mod tests {
         let v = version(&[ModLoader::Fabric, ModLoader::Quilt], &["1.20.1"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["forge"])),
-            mismatch("需要 Fabric/Quilt，该实例装的是 Forge")
+            mismatch("需要 Fabric/Quilt，该实例安装的是 Forge")
         );
     }
 
@@ -1325,7 +1325,7 @@ mod tests {
         // 文案里必须是 NeoForge / Forge 的规范写法，而非小写技术名。
         assert_eq!(
             classify(&v, Some("1.21"), &names(&["forge"])),
-            mismatch("需要 NeoForge，该实例装的是 Forge")
+            mismatch("需要 NeoForge，该实例安装的是 Forge")
         );
     }
 
@@ -1335,7 +1335,7 @@ mod tests {
         let v = version(&[ModLoader::Forge], &["1.19.2"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["fabric"])),
-            mismatch("需要 Forge，该实例装的是 Fabric")
+            mismatch("需要 Forge，该实例安装的是 Fabric")
         );
     }
 
@@ -1368,7 +1368,7 @@ mod tests {
         let v = version(&[ModLoader::Fabric], &[]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["fabric"])),
-            unknown("平台没有标注这个版本支持的 MC 版本")
+            unknown("平台未标注此版本支持的 MC 版本")
         );
     }
 
@@ -1378,11 +1378,11 @@ mod tests {
         let v = version(&[], &["1.20.1"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["forge"])),
-            unknown("平台没有标注这个版本支持的加载器")
+            unknown("平台未标注此版本支持的加载器")
         );
         assert_eq!(
             classify(&v, Some("1.20.1"), &[]),
-            unknown("平台没有标注这个版本支持的加载器")
+            unknown("平台未标注此版本支持的加载器")
         );
     }
 
@@ -1411,7 +1411,7 @@ mod tests {
         let v = version(&[ModLoader::Fabric], &["1.20.1"]);
         assert_eq!(
             classify(&v, None, &names(&["fabric"])),
-            unknown("认不出该实例基于哪个 MC 版本，无法确认是否适配")
+            unknown("未能识别该实例基于的 MC 版本，无法确认是否适配")
         );
         // 加载器仍然照判：这一维不依赖 MC 版本。
         assert!(matches!(
@@ -2108,7 +2108,7 @@ mod tests {
             Some("1.12.2"),
             &names(&["forge"]),
         );
-        assert_eq!(compat, mismatch("需要 NeoForge，该实例装的是 Forge"));
+        assert_eq!(compat, mismatch("需要 NeoForge，该实例安装的是 Forge"));
     }
 
     /// 平台没标 MC 版本的不算「确实没有」：版本维度说不准，就别改口。
@@ -2121,7 +2121,7 @@ mod tests {
             Some("1.12.2"),
             &names(&["forge"]),
         );
-        assert_eq!(compat, mismatch("需要 NeoForge，该实例装的是 Forge"));
+        assert_eq!(compat, mismatch("需要 NeoForge，该实例安装的是 Forge"));
     }
 
     #[test]
@@ -2170,7 +2170,7 @@ mod tests {
             Some("1.20.1"),
             &names(&["fabric"]),
         );
-        assert_eq!(compat, unknown("平台没有标注这个版本支持的加载器"));
+        assert_eq!(compat, unknown("平台未标注此版本支持的加载器"));
         // 软提示也要给最新的那个候选。
         assert_eq!(best.unwrap().version_id, "no-loaders");
     }
@@ -2195,7 +2195,7 @@ mod tests {
     #[test]
     fn pick_best_on_empty_version_list_states_the_project_has_none() {
         let (compat, best) = pick_best(ResourceType::Mod, &[], Some("1.20.1"), &names(&["fabric"]));
-        assert_eq!(compat, mismatch("该工程没有可用版本"));
+        assert_eq!(compat, mismatch("该工程暂无可用版本"));
         assert!(best.is_none());
     }
 
@@ -2228,7 +2228,7 @@ mod tests {
                 Some("1.20.1"),
                 &names(&["fabric"])
             ),
-            unknown("平台没有标注这个版本支持的加载器")
+            unknown("平台未标注此版本支持的加载器")
         );
         // 同一个版本按 Mod 判仍然要加载器对上
         assert_eq!(
@@ -2238,7 +2238,7 @@ mod tests {
                 Some("1.20.1"),
                 &names(&["fabric"])
             ),
-            mismatch("需要 Forge，该实例装的是 Fabric")
+            mismatch("需要 Forge，该实例安装的是 Fabric")
         );
     }
 
@@ -2254,11 +2254,11 @@ mod tests {
         );
         assert_eq!(
             classify_game_version(&version(&[], &[]), Some("1.20.1")),
-            unknown("平台没有标注这个版本支持的 MC 版本")
+            unknown("平台未标注此版本支持的 MC 版本")
         );
         assert_eq!(
             classify_game_version(&version(&[], &["1.20.1"]), None),
-            unknown("认不出该实例基于哪个 MC 版本，无法确认是否适配")
+            unknown("未能识别该实例基于的 MC 版本，无法确认是否适配")
         );
     }
 
@@ -2279,7 +2279,7 @@ mod tests {
         let v = dated("pinned", 2020, &[ModLoader::Forge], &["1.20.1"]);
         let (compat, best) =
             judge_pinned(ResourceType::Mod, &v, Some("1.20.1"), &names(&["fabric"]));
-        assert_eq!(compat, mismatch("需要 Forge，该实例装的是 Fabric"));
+        assert_eq!(compat, mismatch("需要 Forge，该实例安装的是 Fabric"));
         assert!(best.is_none());
         let (compat, best) =
             judge_pinned(ResourceType::Mod, &v, Some("1.20.1"), &names(&["forge"]));
@@ -2434,7 +2434,7 @@ mod tests {
         assert_eq!(compat, Compatibility::Match);
         assert_eq!(best.unwrap().version_id, "forge");
         let (compat, best) = pick_best(ResourceType::Mod, &versions[..1], mc.as_deref(), &loaders);
-        assert_eq!(compat, mismatch("需要 Fabric，该实例装的是 NeoForge"));
+        assert_eq!(compat, mismatch("需要 Fabric，该实例安装的是 NeoForge"));
         assert!(best.is_none());
     }
 
@@ -2600,7 +2600,7 @@ mod tests {
         assert_eq!(matches[1].state, MatchState::Incompatible);
         assert_eq!(
             matches[1].compatibility,
-            mismatch("需要 Fabric，该实例装的是 Forge")
+            mismatch("需要 Fabric，该实例安装的是 Forge")
         );
     }
 
@@ -2692,7 +2692,7 @@ mod tests {
         // 可能可行：1.19.2 实例只有旧版能沾边，而旧版没标加载器 -> 软提示放行并说明原因。
         assert_eq!(
             matches[1].compatibility,
-            unknown("平台没有标注这个版本支持的加载器")
+            unknown("平台未标注此版本支持的加载器")
         );
         assert_eq!(matches[1].best_version.as_ref().unwrap().version_id, "old");
 
@@ -2708,7 +2708,7 @@ mod tests {
         // 已装但判定不兼容：判定照实保留，结论按「已安装」。
         assert_eq!(
             matches[3].compatibility,
-            mismatch("需要 Fabric/Quilt，该实例装的是 Forge")
+            mismatch("需要 Fabric/Quilt，该实例安装的是 Forge")
         );
 
         // 不兼容：工程在 1.18.2 上一个文件都没有，说版本不说加载器，不给候选版本。

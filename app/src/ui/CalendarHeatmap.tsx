@@ -123,7 +123,7 @@ const WEEK_HEAD = ["一", "二", "三", "四", "五", "六", "日"] as const;
 /** 单格的可访问名称：「10月30日 周五，游玩 2 小时 15 分钟」。没有记录写「无记录」，今天另加「今天」。 */
 export function calendarDayLabel(date: string, minutes: number | undefined, isToday: boolean): string {
   const { m, d } = parseDate(date);
-  const play = minutes === undefined ? "无记录" : minutes === 0 ? "没有游玩" : `游玩 ${formatPlaytime(minutes)}`;
+  const play = minutes === undefined ? "无记录" : minutes === 0 ? "未游玩" : `游玩 ${formatPlaytime(minutes)}`;
   return `${m}月${d}日 周${WEEK_HEAD[weekdayIndex(date)]}，${play}${isToday ? "，今天" : ""}`;
 }
 

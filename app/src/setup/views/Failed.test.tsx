@@ -102,13 +102,13 @@ afterEach(() => {
 
 describe("原因", () => {
   it.each<[FailureCode, FailureRecovery, string, string, string]>([
-    ["dir_unwritable", "change_location", "os error 5", "这个位置写不进去", "换一个你有权限的文件夹再试。"],
-    ["dir_unwritable", "retry", "os error 5", "这个位置写不进去", "现有的安装位置不能换。确认你能写这个文件夹后再试。"],
-    ["disk_full", "change_location", "os error 112", "这块盘空间不够", "腾出空间或换一块盘再试。"],
-    ["disk_full", "retry", "os error 112", "这块盘空间不够", "现有的安装位置不能换。腾出空间后再试。"],
-    ["extract_failed", "retry", "os error 225", "安装包没能解开", "杀毒软件可能拦下了它。放行后重试，或者重新下载一份。"],
-    ["payload_exit", "retry", "2", "安装没有完成", "安装程序提前退出了，返回码 2。"],
-    ["verify_failed", "retry", "uninstall.exe missing", "安装没有完成", "安装程序报告成功，但事后检查没有通过，下面是没过的项。"],
+    ["dir_unwritable", "change_location", "os error 5", "无法写入此位置", "请选择有写入权限的文件夹后重试。"],
+    ["dir_unwritable", "retry", "os error 5", "无法写入此位置", "已有安装的位置无法更改。请确认对此文件夹有写入权限后重试。"],
+    ["disk_full", "change_location", "os error 112", "磁盘空间不足", "请释放磁盘空间或选择其他磁盘后重试。"],
+    ["disk_full", "retry", "os error 112", "磁盘空间不足", "已有安装的位置无法更改。请释放磁盘空间后重试。"],
+    ["extract_failed", "retry", "os error 225", "无法解压安装包", "安装包可能已被杀毒软件拦截。请在杀毒软件中放行后重试，或重新下载安装包。"],
+    ["payload_exit", "retry", "2", "安装未完成", "安装程序提前退出，返回码 2。"],
+    ["verify_failed", "retry", "uninstall.exe missing", "安装未完成", "安装程序报告成功，但安装后检查未通过。未通过的项目见下方。"],
   ])("%s，退路 %s", (code, recovery, detail, title, body) => {
     view = render(failed({ failure: { code, detail }, recovery }));
     expect(heading()).toBe(title);
@@ -124,7 +124,7 @@ describe("原因", () => {
 
   it("要补回到原来通道的那句时接在原因说明后面", () => {
     view = render(failed({ channelRevert: true, failure: { code: "disk_full", detail: "os error 112" } }));
-    expect(document.querySelector('[role="alert"]')?.textContent).toBe(`现有的安装位置不能换。腾出空间后再试。想留在原来的通道，到${APP_NAME}的「设置 · 关于」把更新通道改回去。`);
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(`已有安装的位置无法更改。请释放磁盘空间后重试。如需留在原来的通道，请在${APP_NAME}的「设置 · 关于」中将更新通道改回。`);
   });
 
   it("英文的补句与原因之间空一格", () => {
@@ -370,7 +370,7 @@ describe("接上流程", () => {
     const probe = judgedProbe({ ...FAKE_PROBE, ...SWITCH_SIDES, existing: switchExisting, update: { relaunch: true } });
     expect(probe.unattended).toBe("switch");
     failedAfter(probe, { type: "update_started", running: false });
-    expect(alert()).toBe(`${body}想留在原来的通道，到${APP_NAME}的「设置 · 关于」把更新通道改回去。`);
+    expect(alert()).toBe(`${body}如需留在原来的通道，请在${APP_NAME}的「设置 · 关于」中将更新通道改回。`);
     expect(buttonNamed(zh.failed.standardInstaller)).toBeUndefined();
   });
 

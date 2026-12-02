@@ -153,13 +153,13 @@ fn validate_file_names(file_names: &[String]) -> Result<(), CommandError> {
         return Err(CommandError::invalid_argument("file_names 不能为空"));
     }
     if file_names.iter().any(|name| name.trim().is_empty()) {
-        return Err(CommandError::invalid_argument("file_names 里有空文件名"));
+        return Err(CommandError::invalid_argument("file_names 中有空文件名"));
     }
     let mut seen: HashSet<&str> = HashSet::with_capacity(file_names.len());
     for name in file_names {
         if !seen.insert(name.as_str()) {
             return Err(CommandError::invalid_argument(format!(
-                "file_names 里有重复的 {name}"
+                "file_names 中有重复的 {name}"
             )));
         }
     }
@@ -197,7 +197,7 @@ pub(crate) async fn add_local_mods_with(
         return Err(CommandError::invalid_argument("paths 不能为空"));
     }
     if paths.iter().any(|path| path.trim().is_empty()) {
-        return Err(CommandError::invalid_argument("paths 里有空路径"));
+        return Err(CommandError::invalid_argument("paths 中有空路径"));
     }
     let _guard = locks.acquire(version_id, InstanceActivity::Modifying)?;
     let petalfall = facade.snapshot().await;
@@ -1280,7 +1280,7 @@ mod tests {
         assert_eq!(reported[0]["error"]["code"], json!(code::LOCAL_MOD_REFUSED));
         assert_eq!(
             reported[0]["error"]["message"],
-            json!("mods 目录里已有 taken.jar，先移除它再添加")
+            json!("mods 目录中已有 taken.jar。请先移除该文件再添加")
         );
         assert_eq!(reported[1]["status"], json!("ok"));
         assert_eq!(reported[1]["source"], json!(fresh));
@@ -1329,7 +1329,7 @@ mod tests {
 
         for (paths, message) in [
             (names(&[]), "paths 不能为空"),
-            (names(&["D:\\a.jar", "  "]), "paths 里有空路径"),
+            (names(&["D:\\a.jar", "  "]), "paths 中有空路径"),
         ] {
             let err = add_local_mods_with(&facade, &locks, VERSION_ID, &paths)
                 .await
@@ -1354,12 +1354,12 @@ mod tests {
             (names(&[]), "file_names 不能为空".to_owned()),
             (
                 names(&["a.jar", "  "]),
-                "file_names 里有空文件名".to_owned(),
+                "file_names 中有空文件名".to_owned(),
             ),
-            (names(&["a.jar", ""]), "file_names 里有空文件名".to_owned()),
+            (names(&["a.jar", ""]), "file_names 中有空文件名".to_owned()),
             (
                 names(&["a.jar", "b.jar", "a.jar"]),
-                "file_names 里有重复的 a.jar".to_owned(),
+                "file_names 中有重复的 a.jar".to_owned(),
             ),
         ] {
             let err = set_mods_enabled_with(&facade, &locks, VERSION_ID, &batch, false)
@@ -1444,7 +1444,7 @@ mod tests {
             err.detail.as_ref().unwrap()["causes"][0]
                 .as_str()
                 .unwrap()
-                .contains("没有平台来源记录，取不到更新日志"),
+                .contains("没有平台来源记录，无法获取更新日志"),
             "{:?}",
             err.detail
         );

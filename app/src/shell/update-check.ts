@@ -18,7 +18,7 @@ import { useUpdaterSelector, type UpdaterApi } from "../state/updater/useUpdater
 import { useRunner } from "./useRunner";
 
 /** 通知正文：新版本属于偏好的通道、不属于包的通道时，写明装上以后就换过去了。包的通道与偏好只在不支持自更新时为空，空了是后端违约。 */
-function foundToastBody(update: UpdateInfo, channels: UpdaterChannels | null): string {
+function foundToastBody(update: UpdateInfo, channels: UpdaterChannels | null): string | undefined {
   if (channels === null) throw new Error(`查到 ${update.version} 时更新信息应当已经到达`);
   const { packageChannel, preference } = supportedChannels(channels);
   return updateFoundToastBody({ channel: update.channel, preference, packageChannel });

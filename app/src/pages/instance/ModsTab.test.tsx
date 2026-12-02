@@ -380,21 +380,21 @@ describe("把 .jar 拖进 Mod 页", () => {
   });
 
   it("有一个被拒：warning 通知写几个加成、几个没加成与后端给的原因", async () => {
-    const reason = "mods 目录里已有 sodium-extra.jar，先移除它再添加";
+    const reason = "mods 目录中已有 sodium-extra.jar。请先移除该文件再添加";
     ipc.overrides.set("add_local_mods", () => [
       { status: "error", source: JAR, error: { code: "local_mod_refused", message: reason } },
       { status: "ok", source: JAR_B, file_name: "Lithium.jar" },
     ]);
     await open();
     await dropFiles(JAR, JAR_B);
-    expect(toasts()).toEqual([["warning", "已添加 1 个 Mod，1 个没能添加", reason]]);
+    expect(toasts()).toEqual([["warning", "已添加 1 个 Mod，1 个添加失败", reason]]);
   });
 
   it.each([
     ["running", "游戏正在运行，Mod 文件被占用"],
     ["launching", "游戏正在运行，Mod 文件被占用"],
-    ["renaming", "正在重命名这个实例，完成后才能改动 Mod"],
-    ["deleting", "正在删除这个实例"],
+    ["renaming", "正在重命名此实例，完成后才能改动 Mod"],
+    ["deleting", "正在删除此实例"],
   ] as const)("实例 %s 时：不提示松开以添加，松开不发命令，通知写与按钮同一条禁用原因", async (activity, reason) => {
     instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 4, activity })];
     bootOverrides(ipc, { instances, config: configDto() });
@@ -675,7 +675,7 @@ describe("工具条不随数据到达变宽", () => {
 });
 
 describe("摘要行与锁定横幅的出入场", () => {
-  const RUNNING = "游戏正在运行，Mod 文件被占用。结束游戏后再启用、停用、更新或移除。";
+  const RUNNING = "游戏正在运行，Mod 文件被占用。结束游戏后才能启用、停用、更新或移除。";
   const stack = (): HTMLElement => {
     const holder = document.querySelector('input[placeholder="搜索名称、作者或文件名"]')?.closest('[class*="toolbarRow"]')?.parentElement?.parentElement;
     if (holder === null || holder === undefined) throw new Error("没有 Mod 页的竖排栈");
@@ -838,7 +838,7 @@ describe("表格卡的读取占位", () => {
     mods = [];
     click(button("移除", dialog()));
     await flush();
-    const title = [...card.querySelectorAll("h2")].find((h) => textOf(h) === "还没有安装 Mod");
+    const title = [...card.querySelectorAll("h2")].find((h) => textOf(h) === "尚未安装 Mod");
     const face = title?.closest('[class*="modCardBody"]')?.parentElement;
     if (face === null || face === undefined) throw new Error("移除最后一个 Mod 后没有换成空状态");
     expect(face.style.opacity).not.toBe("");
@@ -1201,8 +1201,8 @@ describe("更新检查晚到时行里不跳", () => {
     const holding = deferred<null>();
     ipc.overrides.set("set_mod_update_hold", () => holding.promise);
     click(button("Sodium 的更多操作"));
-    const ignore = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "忽略这个 Mod 的更新");
-    if (ignore === undefined) throw new Error("菜单里没有「忽略这个 Mod 的更新」");
+    const ignore = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "忽略此 Mod 的更新");
+    if (ignore === undefined) throw new Error("菜单里没有「忽略此 Mod 的更新」");
     click(ignore);
     await flush();
     // 后端写卷宗期间就挂上：回来后重读出的「不检查更新」顶替「可更新到」，宽度一变后面的标注滑开
@@ -1233,8 +1233,8 @@ describe("更新检查晚到时行里不跳", () => {
     const listing = deferred<InstalledMod[]>();
     ipc.overrides.set("list_mods", () => listing.promise);
     click(button("Sodium 的更多操作"));
-    const ignore = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "忽略这个 Mod 的更新");
-    if (ignore === undefined) throw new Error("菜单里没有「忽略这个 Mod 的更新」");
+    const ignore = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "忽略此 Mod 的更新");
+    if (ignore === undefined) throw new Error("菜单里没有「忽略此 Mod 的更新」");
     click(ignore);
     await flush();
     expect(callsOf(ipc, "set_mod_update_hold")).toEqual([{ versionId: ID, fileName: "sodium.jar", hold: { kind: "ignored" } }]);
@@ -1266,7 +1266,7 @@ describe("批量操作", () => {
     click(button("停用"));
     await flush();
     expect(callsOf(ipc, "set_mods_enabled")).toEqual([{ versionId: ID, fileNames: ["handmade.jar", "sodium.jar"], enabled: false }]);
-    expect(toasts()).toContainEqual(["info", "已停用 2 个 Mod", "文件名后加了 .disabled，随时可以再启用"]);
+    expect(toasts()).toContainEqual(["info", "已停用 2 个 Mod", "文件名后已添加 .disabled"]);
     expect(textOf(document.body)).not.toContain("已选");
     expect(document.querySelector('input[placeholder="搜索名称、作者或文件名"]')).not.toBeNull();
   });
@@ -1387,8 +1387,8 @@ describe("批量操作", () => {
     click(button("移除"));
     await flush();
     expect(dialog().querySelector("h2")?.textContent).toBe("移除 2 个 Mod？");
-    expect(textOf(dialog())).toContain("会删除选中的 2 个文件（共 2.0 MB），这一步不能回滚。以后可以从发现页重新安装。");
-    expect(textOf(dialog())).toContain("它们带进来的前置 Fabric API 会保留，如果不再需要可以单独移除。");
+    expect(textOf(dialog())).toContain("将删除选中的 2 个文件（共 2.0 MB），此操作无法回滚。之后可从发现页重新安装。");
+    expect(textOf(dialog())).toContain("由选中的 Mod 带入的前置 Fabric API 将保留。如不再需要，可单独移除。");
     click(button("移除", dialog()));
     await flush();
     expect(callsOf(ipc, "remove_mod")).toEqual([
@@ -1404,7 +1404,7 @@ describe("批量操作", () => {
     click(find("checkbox", "选择 Fabric API"));
     click(button("移除"));
     await flush();
-    expect(textOf(dialog())).toContain("Sodium 把其中的 Mod 作为前置，移除后可能无法加载。");
+    expect(textOf(dialog())).toContain("Sodium 以选中的 Mod 为前置，移除后可能无法加载。");
     click(button("取消", dialog()));
     await flush();
     expect(callsOf(ipc, "remove_mod")).toEqual([]);
@@ -1501,16 +1501,16 @@ describe("忽略更新", () => {
   it("忽略一个有来源的 Mod：带上 ignored 调后端并说明怎么恢复；本地文件的忽略项禁用，点了不发命令", async () => {
     await open();
     click(button("Sodium 的更多操作"));
-    const ignore = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "忽略这个 Mod 的更新");
-    if (ignore === undefined) throw new Error("菜单里没有「忽略这个 Mod 的更新」");
+    const ignore = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "忽略此 Mod 的更新");
+    if (ignore === undefined) throw new Error("菜单里没有「忽略此 Mod 的更新」");
     click(ignore);
     await flush();
     expect(callsOf(ipc, "set_mod_update_hold")).toEqual([{ versionId: ID, fileName: "sodium.jar", hold: { kind: "ignored" } }]);
-    expect(toasts()).toContainEqual(["info", "已忽略 Sodium 的更新", "检查更新时会跳过它，可以在更多菜单里恢复"]);
+    expect(toasts()).toContainEqual(["info", "已忽略 Sodium 的更新", "检查更新时将跳过此项，可在更多菜单中恢复"]);
 
     click(button("Handmade 的更多操作"));
     // 上一个菜单还在播退场：取最后打开的那个菜单里的项
-    const local = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].filter((el) => textOf(el) === "忽略这个 Mod 的更新").at(-1);
+    const local = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].filter((el) => textOf(el) === "忽略此 Mod 的更新").at(-1);
     if (local === undefined) throw new Error("本地文件的菜单里没有忽略项");
     expect(local.getAttribute("aria-disabled")).toBe("true");
     click(local);
@@ -1520,15 +1520,15 @@ describe("忽略更新", () => {
 
   const ignoreItem = (): HTMLElement => {
     click(button("Sodium 的更多操作"));
-    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "忽略这个 Mod 的更新");
-    if (item === undefined) throw new Error("菜单里没有「忽略这个 Mod 的更新」");
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "忽略此 Mod 的更新");
+    if (item === undefined) throw new Error("菜单里没有「忽略此 Mod 的更新」");
     return item;
   };
 
   // 后端写卷宗前要占住实例：这几件事进行中不提前禁用的话，玩家只能等它以 instance_busy 拒绝
   it.each([
-    ["renaming", "正在重命名这个实例，完成后才能改动 Mod"],
-    ["deleting", "正在删除这个实例"],
+    ["renaming", "正在重命名此实例，完成后才能改动 Mod"],
+    ["deleting", "正在删除此实例"],
   ] as const)("实例 %s 时忽略项带原因禁用，点了不发命令", async (activity, reason) => {
     instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 4, activity })];
     await open();
@@ -1549,7 +1549,7 @@ describe("忽略更新", () => {
     await flush();
     const ignore = ignoreItem();
     expect(ignore.getAttribute("aria-disabled")).toBe("true");
-    expect(await hoverReason(ignore)).toBe("安装任务正在写这个实例的文件夹，完成后才能改动 Mod");
+    expect(await hoverReason(ignore)).toBe("安装任务正在写入此实例的文件夹，完成后才能改动 Mod");
   });
 
   it("别的 Mod 改动与更新检查设置兼容：实例在改动中时忽略项照常可用", async () => {
@@ -1766,7 +1766,7 @@ describe("更新预览", () => {
     await flush();
     const confirm = button("更新 3 个", dialog());
     expect(confirm.getAttribute("aria-disabled")).toBe("true");
-    expect(await hoverReason(confirm)).toBe("正在重命名这个实例，完成后才能改动 Mod");
+    expect(await hoverReason(confirm)).toBe("正在重命名此实例，完成后才能改动 Mod");
 
     instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 4 })];
     await act(async () => {
@@ -1822,20 +1822,20 @@ describe("更新预览", () => {
     changelog = () => ({ version_id: "hand-2.0-alpha", format: "html", body: null });
     click(button("Handmade 的更新日志", dialog()));
     await flush();
-    expect(textOf(dialog())).toContain("这个版本没有写更新日志");
+    expect(textOf(dialog())).toContain("此版本未提供更新日志");
 
     changelog = () => {
       throw new IpcError("mod_platform_failed", "Modrinth 请求失败: HTTP 503", { status: 503 });
     };
     click(button("Fabric API 的更新日志", dialog()));
     await flush();
-    expect(textOf(dialog())).toContain("更新日志没能取到");
+    expect(textOf(dialog())).toContain("无法获取更新日志");
     expect(textOf(dialog())).toContain("Modrinth 请求失败: HTTP 503（503）");
     changelog = () => ({ version_id: "P7dR8mSH-0.2.0-beta.1", format: "markdown", body: "- 修了前置加载顺序" });
     click(button("重试", dialog()));
     await flush();
     expect(textOf(dialog())).toContain("修了前置加载顺序");
-    expect(textOf(dialog())).not.toContain("更新日志没能取到");
+    expect(textOf(dialog())).not.toContain("无法获取更新日志");
     // 日志失败不影响勾选与确认
     expect(textOf(dialog())).toContain("已勾选 3/3");
   });

@@ -12,7 +12,7 @@ afterEach(() => {
   view = undefined;
 });
 
-const FAILED = "协议全文读不出来";
+const FAILED = "无法读取协议全文";
 const RETRY = "重试";
 
 /** 随机状态码的「文件不在」：显示的必须是这份错误里的原因。 */
@@ -35,7 +35,7 @@ function renderFailure(reload: () => void, error: Error = missingFile().error): 
 }
 
 describe("LoadedBody 读失败", () => {
-  it("文件读不出来：标题点名是哪份，原文只给原因、不把标题再说一遍；原文所在的文字区按实际行数显示，不截成两行", () => {
+  it("文件无法读取：标题点名是哪份，原文只给原因、不把标题再说一遍；原文所在的文字区按实际行数显示，不截成两行", () => {
     const { error: failure, reason } = missingFile();
     const { alert } = renderFailure(vi.fn(), failure);
     const title = alert.querySelector('[class*="calloutTitle"]');
@@ -43,7 +43,7 @@ describe("LoadedBody 读失败", () => {
     expect(title?.textContent).toBe(FAILED);
     expect(error?.textContent).toBe(reason);
     // 日志与启动错误页用的整句仍带称呼
-    expect(failure.message).toBe(`${FAILED}：${reason}`);
+    expect(failure.message).toBe(`无法读取协议全文：${reason}`);
     const text = error?.parentElement;
     expect(text?.getAttribute("data-full")).toBe("true");
     expect(text?.contains(title ?? null)).toBe(true);

@@ -87,15 +87,15 @@ pub enum MoveBlocker {
 impl fmt::Display for MoveBlocker {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            MoveBlocker::SameDirectory => f.write_str("目标就是它现在所在的游戏目录"),
-            MoveBlocker::TargetInsideSource => f.write_str("目标游戏目录在实例目录里面"),
-            MoveBlocker::NameTaken => f.write_str("目标游戏目录里已有同名的版本"),
+            MoveBlocker::SameDirectory => f.write_str("目标与实例当前所在的游戏目录相同"),
+            MoveBlocker::TargetInsideSource => f.write_str("目标游戏目录位于实例目录内"),
+            MoveBlocker::NameTaken => f.write_str("目标游戏目录中已存在同名版本"),
             MoveBlocker::HasDependents(ids) => {
-                write!(f, "有实例依赖它：{}", ids.join("、"))
+                write!(f, "被其他实例依赖：{}", ids.join("、"))
             }
             MoveBlocker::Links(paths) => {
                 let listed: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
-                write!(f, "里面有链接：{}", listed.join("、"))
+                write!(f, "目录中包含链接：{}", listed.join("、"))
             }
             MoveBlocker::BaseConflict(conflicts) => {
                 let listed: Vec<String> = conflicts
@@ -104,21 +104,21 @@ impl fmt::Display for MoveBlocker {
                     .collect();
                 write!(
                     f,
-                    "目标里的同名版本目录挡着它依赖的版本：{}",
+                    "目标中的同名版本目录与实例依赖的版本冲突：{}",
                     listed.join("、")
                 )
             }
             MoveBlocker::InsufficientSpace { needed, available } => {
-                write!(f, "目标盘空间不够：要 {needed} 字节，剩 {available} 字节")
+                write!(f, "目标盘空间不足：需 {needed} 字节，剩 {available} 字节")
             }
-            MoveBlocker::Pending => f.write_str("上一次移动还没收尾"),
-            MoveBlocker::SourceChanged => f.write_str("当前游戏目录已经换了，不是发起移动时的那个"),
+            MoveBlocker::Pending => f.write_str("上一次移动尚未完成"),
+            MoveBlocker::SourceChanged => f.write_str("当前游戏目录已更改，与发起移动时不同"),
             // 记号里的版本与号不进给人看的文字：同 CoreError::GameDirDataTooNew。
             MoveBlocker::DataTooNew { .. } => {
-                f.write_str("目标游戏目录已经被更新的落樱用过，这个版本不能往里移")
+                f.write_str("目标游戏目录已被更高版本的落樱使用，当前版本无法移入")
             }
             MoveBlocker::DataFormatUnreadable { reason, .. } => {
-                write!(f, "目标游戏目录里的数据格式记录读不懂：{reason}")
+                write!(f, "无法解析目标游戏目录中的数据格式记录：{reason}")
             }
         }
     }
@@ -155,8 +155,8 @@ impl fmt::Display for BaseConflictReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             BaseConflictReason::Differs => "内容不同",
-            BaseConflictReason::MissingJson => "缺版本 JSON",
-            BaseConflictReason::UnreadableJson => "版本 JSON 读不懂",
+            BaseConflictReason::MissingJson => "缺少版本 JSON",
+            BaseConflictReason::UnreadableJson => "无法解析版本 JSON",
         })
     }
 }
@@ -1137,7 +1137,7 @@ impl Petalfall {
         }
         if source_reused {
             let reason = format!(
-                "原游戏目录里已经有了同名的新实例（{}），原账下这个名字的游玩记录分不清是谁的，留在原游戏目录",
+                "原游戏目录中已存在同名的新实例（{}）。该名称下的游玩记录无法区分归属，已保留在原游戏目录",
                 journal
                     .source_game_dir
                     .join(VERSIONS_DIR)
@@ -1211,10 +1211,10 @@ async fn settle_backups(
     };
     if left {
         let what = if journal.same_volume {
-            format!("原备份没全部并进目标，留在 {}", pending.display())
+            format!("原备份未全部合并到目标，仍保留在 {}", pending.display())
         } else {
             format!(
-                "暂存里还有没并进目标的备份（{}），原备份留在 {}",
+                "暂存中仍有未合并到目标的备份（{}），原备份保留在 {}",
                 pending.display(),
                 original.display()
             )
@@ -1239,7 +1239,7 @@ async fn settle_backups(
     if !journal.backups_staged {
         // 提交时核对过原备份在不在与有没有副本一致，到这里只能是盘面后来变过：没有副本的原备份不删。
         follow_ups.push(MoveFollowUp::WorldBackups(format!(
-            "原备份没有复制过副本，留在 {}",
+            "原备份未复制副本，保留在 {}",
             original.display()
         )));
         return true;
@@ -1250,7 +1250,7 @@ async fn settle_backups(
         Ok(true) => {}
         Ok(false) => {
             follow_ups.push(MoveFollowUp::WorldBackups(format!(
-                "目标里没有这份备份（{}），原备份留在 {}",
+                "目标中没有此备份（{}），原备份保留在 {}",
                 merged.display(),
                 original.display()
             )));
@@ -1258,7 +1258,7 @@ async fn settle_backups(
         }
         Err(err) => {
             follow_ups.push(MoveFollowUp::WorldBackups(format!(
-                "看不了目标里的备份（{}），原备份留在 {}",
+                "无法访问目标中的备份（{}），原备份保留在 {}",
                 error_with_causes(&err),
                 original.display()
             )));
@@ -1281,7 +1281,7 @@ async fn settle_backups(
     };
     if let Err(err) = flushed {
         let reason = format!(
-            "目标里的备份没能刷到盘上，原备份留到下次启动再删：{}",
+            "目标中的备份未能写入磁盘，原备份将保留到下次启动时删除：{}",
             error_with_causes(&err)
         );
         tracing::warn!(id, %reason, "原备份先不删");
@@ -1329,7 +1329,7 @@ async fn clean_up(
         let dest = versions.join(id);
         let dest_state = path_exists(&dest)
             .await
-            .map_err(|err| format!("看不了目标里的实例（{}）", error_with_causes(&err)));
+            .map_err(|err| format!("无法访问目标中的实例（{}）", error_with_causes(&err)));
         let original = journal.old_instance();
         if present(&original, follow_ups).await {
             match &dest_state {
@@ -1349,7 +1349,7 @@ async fn clean_up(
                         }
                         Err(err) => {
                             let reason = format!(
-                                "目标里的实例没能刷到盘上，原件留到下次启动再删：{}",
+                                "目标中的实例未能写入磁盘，原件将保留到下次启动时删除：{}",
                                 error_with_causes(&err)
                             );
                             tracing::warn!(id, %reason, "原件先不删");
@@ -1362,11 +1362,11 @@ async fn clean_up(
                 }
                 Ok(false) => follow_ups.push(MoveFollowUp::Cleanup {
                     path: original,
-                    reason: "目标里没有这个实例，原件留着".to_owned(),
+                    reason: "目标中没有此实例，已保留原件".to_owned(),
                 }),
                 Err(reason) => follow_ups.push(MoveFollowUp::Cleanup {
                     path: original,
-                    reason: format!("{reason}，原件留着"),
+                    reason: format!("{reason}，已保留原件"),
                 }),
             }
         }
@@ -1377,11 +1377,11 @@ async fn clean_up(
                 }
                 Ok(false) => follow_ups.push(MoveFollowUp::Cleanup {
                     path: staged,
-                    reason: "目标里没有这个实例，暂存里的副本可能是唯一的一份，没有删".to_owned(),
+                    reason: "目标中没有此实例，暂存中的副本可能是唯一的一份，未删除".to_owned(),
                 }),
                 Err(reason) => follow_ups.push(MoveFollowUp::Cleanup {
                     path: staged,
-                    reason: format!("{reason}，暂存里的副本没有删"),
+                    reason: format!("{reason}，未删除暂存中的副本"),
                 }),
             }
         }
@@ -1464,7 +1464,7 @@ async fn remove_container(
     for path in entries.into_iter().filter(|path| !known.contains(path)) {
         follow_ups.push(MoveFollowUp::Cleanup {
             path,
-            reason: "不是这次移动放的，没有删".to_owned(),
+            reason: "不是本次移动放入的内容，未删除".to_owned(),
         });
     }
     true
@@ -1793,7 +1793,7 @@ fn put_back(
     for (now, back) in moved.iter().rev() {
         if let Err(again) = rename_no_replace(now, back) {
             stuck.push(format!(
-                "{} 改回 {} 失败（{}）",
+                "{} 移回 {} 失败（{}）",
                 now.display(),
                 back.display(),
                 error_with_causes(&again)
@@ -1804,7 +1804,7 @@ fn put_back(
         return Err(CommitError::Restored(err));
     };
     let message = format!(
-        "{}，下次启动时再改回；提交失败的原因：{}",
+        "{}，将在下次启动时移回。提交失败的原因：{}",
         stuck.join("；"),
         error_with_causes(&err)
     );

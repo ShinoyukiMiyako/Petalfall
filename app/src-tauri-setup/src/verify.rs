@@ -91,7 +91,7 @@ fn write_registry_value(
 ) -> fmt::Result {
     match actual {
         Some(actual) => write!(f, "{name} 是 {actual}，应为 {expected}"),
-        None => write!(f, "{name} 没有写入，应为 {expected}"),
+        None => write!(f, "{name} 未写入，应为 {expected}"),
     }
 }
 
@@ -108,7 +108,7 @@ impl fmt::Display for Mismatch {
             }
             Mismatch::UninstallerMissing => write!(f, "{UNINSTALLER_NAME} 不存在"),
             Mismatch::UninstallerEmpty => write!(f, "{UNINSTALLER_NAME} 是空文件"),
-            Mismatch::Unreadable { item, reason } => write!(f, "{item} 读不出来：{reason}"),
+            Mismatch::Unreadable { item, reason } => write!(f, "无法读取 {item}：{reason}"),
             Mismatch::DisplayVersion { expected, actual } => {
                 write_registry_value(f, DISPLAY_VERSION, expected, actual.as_deref())
             }
@@ -432,7 +432,7 @@ mod tests {
         );
         assert_eq!(
             found[0].to_string(),
-            "DisplayVersion 没有写入，应为 0.2.0-dev.7"
+            "DisplayVersion 未写入，应为 0.2.0-dev.7"
         );
     }
 
@@ -516,14 +516,14 @@ mod tests {
         assert!(
             found[0]
                 .to_string()
-                .starts_with("DisplayVersion 读不出来："),
+                .starts_with("无法读取 DisplayVersion："),
             "{}",
             found[0]
         );
         assert!(
             found[1]
                 .to_string()
-                .starts_with("InstallLocation 读不出来："),
+                .starts_with("无法读取 InstallLocation："),
             "{}",
             found[1]
         );

@@ -67,7 +67,7 @@ export function useInstanceMatches(
 }
 
 /**
- * installed-sources:<实例 id 列表 JSON> —— 全部实例已装 Mod 的平台来源，一条命令取齐（发现页「已装入 n 个实例」）。
+ * installed-sources:<实例 id 列表 JSON> —— 全部实例已装 Mod 的平台来源，一条命令取齐（发现页「已安装到 n 个实例」）。
  * 实例增删、改名时 key 随 id 列表变；Mod 装上、移除、更新、回滚后由 store 按前缀失效。instanceIds 为 null 时不请求。
  */
 export function useInstalledSources(instanceIds: readonly string[] | null): ResourceResult<InstanceSources[]> {

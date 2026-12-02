@@ -265,7 +265,7 @@ pub fn decompress_entry(
 
     let mut stream = header.as_slice().chain(data);
     let file = read_zipfile_from_stream(&mut stream)?
-        .ok_or_else(|| ZipError::InvalidArchive("拼出的本地头没被认出来".into()))?;
+        .ok_or_else(|| ZipError::InvalidArchive("拼接出的本地头无法识别".into()))?;
     let mut out = Vec::new();
     file.take(limit + 1).read_to_end(&mut out)?;
     if out.len() as u64 > limit {

@@ -133,7 +133,7 @@ describe("发通知之前的等待里落盘的改名：按新名字发", () => {
     report.resolve(null);
     await settle();
 
-    expect(routeOf("「生存二」崩溃了")).toEqual({ page: "instance", id: "生存二", tab: "crash" });
+    expect(routeOf("「生存二」已崩溃")).toEqual({ page: "instance", id: "生存二", tab: "crash" });
     expect(store.getState().session).toMatchObject({ instanceId: "生存二", crash: { status: "unavailable" } });
   });
 
@@ -181,7 +181,7 @@ describe("发通知之前的等待里落盘的改名：按新名字发", () => {
     written.resolve();
     await settle();
 
-    expect(toast("Java 21 已就绪").body).toBe("「生存二」下次启动会用它");
+    expect(toast("Java 21 已就绪").body).toBe("「生存二」将在下次启动时使用");
     expect(await launchedBy("Java 21 已就绪")).toBe("生存二");
   });
 
@@ -212,10 +212,10 @@ describe("换游戏目录后留着的通知", () => {
 });
 
 describe("改名后点击留着的通知：闭包动作", () => {
-  it("新建已就绪的「启动」：启动新名字，不报实例不存在", async () => {
+  it("新建已安装完成的「启动」：启动新名字，不报实例不存在", async () => {
     await create("新世界");
     await rename("新世界", "老世界");
-    expect(await launchedBy("「新世界」已就绪")).toBe("老世界");
+    expect(await launchedBy("「新世界」已安装完成")).toBe("老世界");
     expect(store.getState().session).toMatchObject({ instanceId: "老世界" });
   });
 
@@ -333,7 +333,7 @@ describe("改名后点击留着的通知：路由动作", () => {
 
     await rename("生存", "生存二");
 
-    expect(routeOf("「生存」崩溃了")).toEqual({ page: "instance", id: "生存二", tab: "crash" });
+    expect(routeOf("「生存」已崩溃")).toEqual({ page: "instance", id: "生存二", tab: "crash" });
   });
 });
 
@@ -344,7 +344,7 @@ describe("旧名字被别的实例用上：不跳到错的实例", () => {
     await create("生存");
 
     expect(await launchedBy("「生存」已修复")).toBe("生存二");
-    expect(await launchedBy("「生存」已就绪")).toBe("生存");
+    expect(await launchedBy("「生存」已安装完成")).toBe("生存");
   });
 
   it("把别的实例改成旧名字：两条通知各跟各的实例", async () => {
@@ -396,6 +396,6 @@ describe("实例删除后留着的通知", () => {
 
     await remove("生存二");
 
-    expect(toast("「生存」崩溃了").action).toBeUndefined();
+    expect(toast("「生存」已崩溃").action).toBeUndefined();
   });
 });

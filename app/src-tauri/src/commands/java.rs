@@ -94,7 +94,7 @@ fn gpu_adapters_dto(summary: crate::gpu::GpuAdapters) -> GpuAdaptersDto {
 fn gpu_query_failed(err: &crate::gpu::GpuQueryError) -> CommandError {
     let error = CommandError::new(
         code::GPU_QUERY_FAILED,
-        format!("读不到显卡信息：{}", err.message),
+        format!("无法读取显卡信息：{}", err.message),
     )
     .with_detail(json!({
         "hresult": format!("0x{:08X}", err.hresult as u32),
@@ -271,7 +271,7 @@ pub(crate) async fn switch_to_dedicated_gpu_with(
     if exe.as_os_str().is_empty() {
         return Err(CommandError::new(
             code::INVALID_ARGUMENT,
-            "改用独立显卡要给出 java 可执行文件的路径",
+            "改用独立显卡需要提供 java 可执行文件的路径",
         ));
     }
     facade
@@ -434,7 +434,7 @@ mod tests {
             message: "调用无效".into(),
         });
         assert_eq!(err.code, code::GPU_QUERY_FAILED);
-        assert_eq!(err.message, "读不到显卡信息：调用无效");
+        assert_eq!(err.message, "无法读取显卡信息：调用无效");
         assert_eq!(
             err.detail,
             Some(json!({ "hresult": "0x887A0001", "causes": ["调用无效（0x887A0001）"] }))

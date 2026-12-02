@@ -20,7 +20,7 @@ export const MEMORY_BASIS_COPY = {
   summary: (basis: string, mb: number) => `${basis}，建议 ${formatMemory(mb)}`,
   /** 一个片段都写不出来时（摘要拿不到、又只知道装了加载器）只说建议值。 */
   summaryBare: (mb: number) => `建议 ${formatMemory(mb)}`,
-  cap: (need: number, limit: number, reason: MemoryLimitReason) => `需要 ${formatMemory(need)}，本机最多给 ${formatMemory(limit)}（${LIMIT_REASON[reason]}）`,
+  cap: (need: number, limit: number, reason: MemoryLimitReason) => `需要 ${formatMemory(need)}，本机最多可分配 ${formatMemory(limit)}（${LIMIT_REASON[reason]}）`,
   withCap: (summary: string, cap: string) => `${summary}。${cap}`,
-  capNotice: (cap: string) => `${cap}，内存可能不够用。`,
+  capNotice: (cap: string) => `${cap}，内存可能不足。`,
 } as const;

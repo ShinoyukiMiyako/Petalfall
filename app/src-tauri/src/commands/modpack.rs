@@ -465,7 +465,7 @@ fn parse_selection(excluded: Option<Vec<String>>) -> Result<ImportSelection, Com
             let trimmed = path.trim();
             if trimmed.is_empty() {
                 Err(CommandError::invalid_argument(
-                    "excludedOptional 里有空路径",
+                    "excludedOptional 中有空路径",
                 ))
             } else {
                 Ok(trimmed.to_owned())
@@ -544,7 +544,7 @@ fn downloads_folder_from(resolved: tauri::Result<PathBuf>) -> Result<String, Com
     resolved
         .map(|dir| dir.display().to_string())
         .map_err(|err| {
-            CommandError::new(code::IO, "找不到系统的下载文件夹")
+            CommandError::new(code::IO, "未找到系统的下载文件夹")
                 .with_detail(serde_json::json!({ "causes": [err.to_string()] }))
         })
 }
@@ -868,7 +868,7 @@ async fn parse_export_options(
     for raw in &options.extras {
         let Some(extra) = ExportExtra::parse(raw) else {
             return Err(
-                CommandError::invalid_argument(format!("不认识的打包项 {raw}"))
+                CommandError::invalid_argument(format!("无法识别的打包项 {raw}"))
                     .with_detail(json!({ "field": "extras", "rule": "unknown", "value": raw })),
             );
         };
@@ -2700,7 +2700,7 @@ mod tests {
             .await
             .unwrap_err();
             assert_eq!(err.code, code::INVALID_ARGUMENT);
-            assert_eq!(err.message, "excludedOptional 里有空路径");
+            assert_eq!(err.message, "excludedOptional 中有空路径");
             assert!(!registry.is_running("mp-blank"));
         }
 
@@ -2798,7 +2798,7 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.code, code::IO);
-        assert_eq!(err.message, "选的文件夹不存在");
+        assert_eq!(err.message, "所选文件夹不存在");
         assert_eq!(
             err.detail.unwrap()["path"],
             serde_json::json!(gone.display().to_string())
@@ -2859,7 +2859,7 @@ mod tests {
         );
         let err = downloads_folder_from(Err(tauri::Error::UnknownPath)).unwrap_err();
         assert_eq!(err.code, code::IO);
-        assert_eq!(err.message, "找不到系统的下载文件夹");
+        assert_eq!(err.message, "未找到系统的下载文件夹");
         assert_eq!(
             err.detail,
             Some(serde_json::json!({ "causes": ["unknown path"] }))

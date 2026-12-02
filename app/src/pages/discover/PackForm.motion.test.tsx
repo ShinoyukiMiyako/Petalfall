@@ -139,7 +139,7 @@ describe("换封面面板里的勾标", () => {
 
   /** 打开换封面面板，取此刻选中那一格的勾标。 */
   function openPicker(): HTMLElement {
-    const button = [...document.querySelectorAll("button")].find((b) => b.textContent === "换封面");
+    const button = [...document.querySelectorAll("button")].find((b) => b.textContent === "更换封面");
     if (button === undefined) throw new Error("没有换封面按钮");
     act(() => button.click());
     const check = document.querySelector<HTMLElement>('[role="radio"][aria-checked="true"] [data-cover-check]');
@@ -186,7 +186,7 @@ describe("换封面面板里的勾标", () => {
 describe("转成只读", () => {
   const VERSION = <span data-version="">版本 2.0.0</span>;
   const nameInput = () => document.querySelector<HTMLInputElement>("input");
-  const coverButton = () => [...document.querySelectorAll("button")].find((b) => b.textContent === "换封面");
+  const coverButton = () => [...document.querySelectorAll("button")].find((b) => b.textContent === "更换封面");
   /** 在场（不在退场层里）的名称文字。 */
   const nameText = () => [...document.querySelectorAll("span")].find((s) => s.textContent === "生存" && s.closest("[inert]") === null);
   /** 包着元素、最近一层写了内联透明度的祖先（进出那一层）上的透明度；没有这一层为 null。 */

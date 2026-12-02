@@ -132,7 +132,7 @@ impl Petalfall {
             (ResourceType::DataPack, Some(world)) => Dest::World(world),
             (ResourceType::DataPack, None) => {
                 return Err(CoreError::InvalidResourceTarget(
-                    "数据包要指明装进哪个存档".to_owned(),
+                    "数据包需要指定目标存档".to_owned(),
                 ));
             }
             (_, Some(_)) => {
@@ -142,14 +142,14 @@ impl Petalfall {
             }
             (ResourceType::Mod, None) => {
                 return Err(CoreError::InvalidResourceTarget(
-                    "Mod 要经 install_mod 安装，不能作为单个资源装进实例".to_owned(),
+                    "Mod 需经 install_mod 安装，不能作为单个资源安装到实例".to_owned(),
                 ));
             }
             (ResourceType::ResourcePack, None) => Dest::Sub("resourcepacks"),
             (ResourceType::Shader, None) => Dest::Sub("shaderpacks"),
             (other @ (ResourceType::Modpack | ResourceType::Plugin), None) => {
                 return Err(CoreError::InvalidResourceTarget(format!(
-                    "{other:?} 不能作为单个资源装进实例"
+                    "{other:?} 不能作为单个资源安装到实例"
                 )));
             }
         };
@@ -789,7 +789,7 @@ mod tests {
         );
         assert_eq!(
             err.to_string(),
-            "这些文件的作者不允许启动器直接下载，需要到 CurseForge 网页手动下载：pack.zip"
+            "这些文件的作者不允许启动器直接下载，请在 CurseForge 网页手动下载：pack.zip"
         );
         assert!(!mc.join("versions/1.21.1/resourcepacks/pack.zip").exists());
         server.verify().await;
@@ -1226,7 +1226,7 @@ mod tests {
             assert_eq!(on_files, &[file.blocked()], "{status}");
             assert_eq!(
                 on.to_string(),
-                "这些文件的作者不允许启动器直接下载，需要到 CurseForge 网页手动下载：pack.zip",
+                "这些文件的作者不允许启动器直接下载，请在 CurseForge 网页手动下载：pack.zip",
                 "{status}"
             );
             assert!(

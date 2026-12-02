@@ -144,7 +144,7 @@ const RULES: &[Rule] = &[
         regex: None,
         extract: None,
         summary: "手动触发的调试崩溃",
-        advice: "这是按住 F3+C 十秒触发的调试崩溃，游戏本身没有问题，重新启动即可。",
+        advice: "这是按住 F3+C 十秒触发的调试崩溃，游戏本身无异常。重新启动即可。",
     },
     Rule {
         category: CrashCategory::JavaVersionMismatch,
@@ -159,7 +159,7 @@ const RULES: &[Rule] = &[
         extract: Some(r"(?i)(class file version \d+)|add:(java \d+)"),
         summary: "Java 版本与游戏或 Mod 不匹配",
         advice: concat!(
-            "改用目标版本要求的 Java：较新的 Minecraft 需要 Java 17 或 21，1.16 及更早需要 Java 8。可在设置中切换，或让",
+            "请改用目标版本要求的 Java：较新的 Minecraft 需要 Java 17 或 21，1.16 及更早版本需要 Java 8。可在设置中切换，或由",
             petalfall_base::app_name!(),
             "自动下载匹配的运行时。"
         ),
@@ -175,7 +175,7 @@ const RULES: &[Rule] = &[
         regex: Some(r"(?i)\boutofmemoryerror\b"),
         extract: None,
         summary: "内存不足",
-        advice: "调高最大内存（-Xmx），减少同时加载的 Mod 与高清材质；32 位 Java 无法分配大内存，请改用 64 位 Java。",
+        advice: "请调高最大内存（-Xmx），并减少同时加载的 Mod 与高清材质。32 位 Java 无法分配大内存，请改用 64 位 Java。",
     },
     Rule {
         category: CrashCategory::JvmArgsInvalid,
@@ -193,7 +193,7 @@ const RULES: &[Rule] = &[
             r"(?i)vm option '([^']+)'|heap size: (\S+)|unrecognized option: (\S+)|main class ([^\s.]+)\s*$|主类 ([^\s.]+)\s*$|主要類別 ([^\s.]+)\s*$",
         ),
         summary: "Java 不接受自定义的 JVM 参数",
-        advice: "到实例设置里改掉或删掉写错的 JVM 参数再试。",
+        advice: "请在实例设置中更正或删除有误的 JVM 参数后重试。",
     },
     Rule {
         category: CrashCategory::MissingLanguageProvider,
@@ -202,24 +202,24 @@ const RULES: &[Rule] = &[
         patterns: &["needs language provider"],
         regex: Some(r"(?i)missing language \S+ version"),
         extract: Some(r"(?i)(?:missing language|needs language provider) ([^\s:]+)"),
-        summary: "Mod 需要的语言支持库没装",
-        advice: "按日志补装缺失的语言支持库（它本身也是一个 Mod，如 Kotlin for Forge）；要的若是 javafml，说明这个 Mod 是给另一个版本的 Forge 做的，换成匹配当前 Forge 的版本。",
+        summary: "Mod 需要的语言支持库未安装",
+        advice: "请按日志补装缺失的语言支持库（该库本身也是 Mod，如 Kotlin for Forge）。如所需的是 javafml，则该 Mod 是为另一版本的 Forge 制作的，请更换为匹配当前 Forge 的版本。",
     },
     Rule {
         category: CrashCategory::GameVersionMismatch,
         patterns: &[],
         regex: Some(GAME_VERSION_MISMATCH),
         extract: Some(GAME_VERSION_MISMATCH),
-        summary: "Mod 要求别的游戏或加载器版本",
-        advice: "换用支持当前 Minecraft 与加载器版本的 Mod 版本；这个 Mod 是别的 Mod 的前置时先更新它，不要直接停用。",
+        summary: "Mod 要求其他游戏或加载器版本",
+        advice: "请更换为支持当前 Minecraft 与加载器版本的 Mod 版本。如该 Mod 是其他 Mod 的前置，请先更新它，不要直接停用。",
     },
     Rule {
         category: CrashCategory::DependencyVersionMismatch,
         patterns: &[],
         regex: Some(DEPENDENCY_VERSION_MISMATCH),
         extract: Some(DEPENDENCY_VERSION_MISMATCH),
-        summary: "前置 Mod 装着，但版本不对",
-        advice: "把这个前置更新到日志要求的版本；别的 Mod 可能也依赖它，不要直接停用。",
+        summary: "前置 Mod 已安装，但版本不匹配",
+        advice: "请将该前置更新到日志要求的版本。其他 Mod 可能也依赖它，请勿直接停用。",
     },
     Rule {
         category: CrashCategory::MissingDependency,
@@ -245,7 +245,7 @@ const RULES: &[Rule] = &[
             r"mod id: '([a-z0-9_\-]+)', requested by: '[^']+', expected range: '[^']*', actual version: '\[missing\]'"
         )),
         summary: "缺少前置 Mod 或依赖版本不满足",
-        advice: "根据日志补齐缺失的前置 Mod（如 Fabric API），或把相关 Mod 调整到彼此兼容的版本。",
+        advice: "请根据日志补齐缺失的前置 Mod（如 Fabric API），或将相关 Mod 调整到彼此兼容的版本。",
     },
     Rule {
         category: CrashCategory::OptifineIncompatible,
@@ -259,7 +259,7 @@ const RULES: &[Rule] = &[
         // 版本串取自 jar 名或 OptiFine 自报的版本行，去掉 .jar 后缀。
         extract: Some(r"(?i)\b(optifine_(?:[0-9a-z_]|\.[0-9a-z_])+?)(?:\.jar)?(?:[^0-9a-z_.]|$)"),
         summary: "OptiFine 与当前加载器不兼容",
-        advice: "换用与当前 Forge 版本对应的 OptiFine，或先停用 OptiFine；在 Fabric 与 Quilt 上还要另装转接 Mod。",
+        advice: "请更换为与当前 Forge 版本对应的 OptiFine，或先停用 OptiFine。在 Fabric 与 Quilt 上还需另行安装转接 Mod。",
     },
     Rule {
         category: CrashCategory::MixinFailure,
@@ -273,7 +273,7 @@ const RULES: &[Rule] = &[
         regex: Some(r"(?i)\bmixin (?:apply|prepare) for mod \S+ failed"),
         extract: Some(MIXIN_NAMED_MOD),
         summary: "Mixin 注入失败（通常是 Mod 冲突或与游戏版本不兼容）",
-        advice: "定位日志中报错的 Mod 并更新或移除；常见于 Mod 与当前 Minecraft 版本不匹配。",
+        advice: "请定位日志中报错的 Mod 并更新或移除。此问题常见于 Mod 与当前 Minecraft 版本不匹配。",
     },
     Rule {
         category: CrashCategory::DuplicateMod,
@@ -286,7 +286,7 @@ const RULES: &[Rule] = &[
         regex: None,
         extract: Some(r"(?i)duplicate mods? (?:named )?([a-z0-9_\-]+)"),
         summary: "存在重复安装的 Mod",
-        advice: "删除 mods 目录下重复的同一 Mod（只保留一个版本）。",
+        advice: "请删除 mods 目录下重复的同一 Mod（只保留一个版本）。",
     },
     Rule {
         category: CrashCategory::NativeLibraryMissing,
@@ -300,9 +300,9 @@ const RULES: &[Rule] = &[
         extract: None,
         summary: "本地库（natives）缺失或加载失败",
         advice: concat!(
-            "重新补全该版本的 natives（",
+            "请重新补全该版本的 natives（",
             petalfall_base::app_name!(),
-            "可重新解压），并确认游戏路径不含特殊字符或过深。"
+            "可重新解压），并确认游戏路径不含特殊字符、层级不过深。"
         ),
     },
     Rule {
@@ -313,7 +313,7 @@ const RULES: &[Rule] = &[
         regex: Some(INTEL_ICD_FRAME),
         extract: Some(INTEL_ICD_FRAME),
         summary: "Intel 集成显卡驱动出错",
-        advice: "更新 Intel 显卡驱动，再试试让游戏改用独立显卡运行。",
+        advice: "请更新 Intel 显卡驱动，并尝试让游戏改用独立显卡运行。",
     },
     Rule {
         category: CrashCategory::GraphicsDriver,
@@ -327,7 +327,7 @@ const RULES: &[Rule] = &[
         regex: None,
         extract: None,
         summary: "显卡驱动或 OpenGL 支持异常",
-        advice: "更新显卡驱动，确认游戏使用独立显卡运行；过旧的显卡可尝试安装 OpenGL 兼容运行库。",
+        advice: "请更新显卡驱动，并确认游戏使用独立显卡运行。过旧的显卡可尝试安装 OpenGL 兼容运行库。",
     },
     Rule {
         category: CrashCategory::CorruptedJar,
@@ -341,7 +341,7 @@ const RULES: &[Rule] = &[
         extract: None,
         summary: "游戏或库文件损坏（jar 不完整或被修改）",
         advice: concat!(
-            "让",
+            "请通过",
             petalfall_base::app_name!(),
             "重新校验并补全文件，或删除损坏的 jar 后重新下载。"
         ),
@@ -354,13 +354,13 @@ const RULES: &[Rule] = &[
         patterns: &["unable to establish loopback connection"],
         regex: None,
         extract: None,
-        summary: "Java 建不起本机回环连接",
+        summary: "Java 无法建立本机回环连接",
         advice: concat!(
-            "从 AI 工具、打包版终端这类打包应用里拉起",
+            "从 AI 工具、打包版终端等打包应用中启动",
             petalfall_base::app_name!(),
-            "时，写进临时目录的文件会被系统重定向，Java 连不上自己。从开始菜单直接打开",
+            "时，写入临时目录的文件将被系统重定向，Java 无法连接自身。请从开始菜单直接打开",
             petalfall_base::app_name!(),
-            "再试，或把环境变量 TEMP 改到 AppData 之外；安全软件拦截时也会这样，可以把 Java 加入白名单再试。"
+            "后重试，或将环境变量 TEMP 更改到 AppData 之外。安全软件拦截时也会出现此问题，可将 Java 加入白名单后重试。"
         ),
     },
 ];
@@ -652,17 +652,17 @@ const EXIT_CODES: &[(i32, ExitCodeKind, &str)] = &[
     (
         STATUS_ACCESS_VIOLATION,
         ExitCodeKind::AccessViolation,
-        "访问冲突：游戏进程读写了不允许访问的内存，多出现在显卡驱动、Java 本体或带本地库的 Mod 里",
+        "访问冲突：游戏进程读写了不允许访问的内存，多见于显卡驱动、Java 本体或带本地库的 Mod",
     ),
     (
         STATUS_STACK_BUFFER_OVERRUN,
         ExitCodeKind::StackBufferOverrun,
-        "进程紧急中止：进程自己触发了紧急中止，Java 遇到致命错误后常以这个码退出，JVM 错误日志里通常有更多线索",
+        "进程紧急中止：进程自行触发了紧急中止，Java 遇到致命错误后常以此退出码退出，JVM 错误日志中通常有更多线索",
     ),
     (
         1,
         ExitCodeKind::GenericFailure,
-        "报错退出：退出码 1 只说明进程报错退出，具体原因要看日志",
+        "报错退出：退出码 1 只表示进程报错退出，具体原因请查看日志",
     ),
 ];
 
@@ -687,7 +687,7 @@ pub fn jvm_exception_clue(lines: &[&str]) -> Option<CrashDiagnosis> {
         let detail = format!("0x{hex}");
         Some(CrashDiagnosis {
             category: CrashCategory::NativeCrash,
-            summary: format!("JVM 死在原生代码里（{detail}）"),
+            summary: format!("JVM 在原生代码中崩溃（{detail}）"),
             advice: NATIVE_CRASH_ADVICE.to_owned(),
             detail: Some(detail),
             matched: truncate(line.trim(), 240),
@@ -696,7 +696,7 @@ pub fn jvm_exception_clue(lines: &[&str]) -> Option<CrashDiagnosis> {
     })
 }
 
-const NATIVE_CRASH_ADVICE: &str = "日志里没有匹配到已知原因。常见于显卡驱动、Java 本体或带本地库的 Mod，可以先更新显卡驱动，再换一个 Java 版本试试。";
+const NATIVE_CRASH_ADVICE: &str = "日志中未匹配到已知原因。此问题常见于显卡驱动、Java 本体或带本地库的 Mod。可先更新显卡驱动，再更换 Java 版本重试。";
 
 /// 只凭退出码给出的兜底线索：访问冲突与紧急中止说明进程死在了原生代码里，值得一条线索；退出码 1
 /// 太笼统（Java 抛出未捕获异常也是 1），只给说明不给线索。`detail` 是十六进制退出码，`matched` 为空、
@@ -1089,7 +1089,7 @@ mod tests {
         let advice = &diags[0].advice;
         for fix in [
             concat!("从开始菜单直接打开", petalfall_base::app_name!()),
-            "把环境变量 TEMP 改到 AppData 之外",
+            "将环境变量 TEMP 更改到 AppData 之外",
         ] {
             assert!(advice.contains(fix), "{advice}");
         }

@@ -307,8 +307,8 @@ describe("列实例因游戏目录的数据格式被拒：手里的旧列表不�
   const tooNew = (found: number, writtenBy: string) =>
     new IpcError("game_dir_data_too_new", `游戏目录 ${GAME_DIR} 的数据格式 ${found} 比这一版认得的 2 新`, { path: GAME_DIR, found, supported: 2, written_by: writtenBy, written_by_channel: "dev" });
   const unreadable = () => new IpcError("data_format_unreadable", `游戏目录 ${GAME_DIR} 的数据格式记号读不懂`, { path: GAME_DIR, reason: "expected value at line 1 column 1" });
-  const tooNewBody = (writtenBy: string) => `游戏目录 ${GAME_DIR} 已经被预览版 ${writtenBy} 用过，这个版本读不了里面的实例。装上预览版 ${writtenBy} 或更新的版本，或者换一个游戏目录。`;
-  const UNREADABLE_BODY = `游戏目录 ${GAME_DIR} 里的格式记录读不懂（expected value at line 1 column 1），为了不弄坏里面的实例，这次没有打开它。`;
+  const tooNewBody = (writtenBy: string) => `游戏目录 ${GAME_DIR} 已被预览版 ${writtenBy} 使用过，此版本无法读取该目录中的实例。请安装预览版 ${writtenBy} 或更高版本，或更换游戏目录。`;
+  const UNREADABLE_BODY = `游戏目录 ${GAME_DIR} 中的格式记录无法解析（expected value at line 1 column 1）。为避免损坏目录中的实例，本次未打开该目录。`;
 
   function scansFailWith(error: () => Error): void {
     ipc.overrides.set("list_instances", () => {
@@ -353,12 +353,12 @@ describe("列实例因游戏目录的数据格式被拒：手里的旧列表不�
   });
 
   it("别的错误（网络盘一时连不上）：旧列表与当前实例都留着，切片仍就绪，只发一条通知", async () => {
-    scansFailWith(() => new IpcError("invalid_game_directory", `游戏目录 ${GAME_DIR} 不能用：找不到网络路径`, { path: GAME_DIR, problem: "unavailable" }));
+    scansFailWith(() => new IpcError("invalid_game_directory", `游戏目录 ${GAME_DIR} 不可用：找不到网络路径`, { path: GAME_DIR, problem: "unavailable" }));
     await focusLater();
     expect(slice()).toEqual({ kind: "ready" });
     expect(ids()).toEqual(["生存", "创造"]);
     expect(store.getState().selectedInstanceId).toBe("生存");
-    expect(errorToasts()).toEqual([{ title: ACTION_ERROR.refreshInstances, body: `游戏目录 ${GAME_DIR} 不能用：找不到网络路径`, repeats: 0 }]);
+    expect(errorToasts()).toEqual([{ title: ACTION_ERROR.refreshInstances, body: `游戏目录 ${GAME_DIR} 不可用：找不到网络路径`, repeats: 0 }]);
   });
 
   it("同一个拒绝连续撞上：照样重扫，但切片不换、不再发通知；换成另一个拒绝才再说一次", async () => {

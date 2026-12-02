@@ -1,4 +1,4 @@
-// 假后端的「移到其他游戏目录」：预检的数字与拦截项、执行的步骤事件与提交后的盘面。全部落在内存里的假磁盘上，不碰真实目录。
+// 假后端的「移动到其他游戏目录」：预检的数字与拦截项、执行的步骤事件与提交后的盘面。全部落在内存里的假磁盘上，不碰真实目录。
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addGameDirectory, getConfig, listGameDirectories } from "../config";
 import { IpcError } from "../errors";
@@ -201,7 +201,7 @@ describe("执行", () => {
     expect((await listInstances()).find((i) => i.id === "樱花生存")?.activity).toBe("moving");
     const busy = await rejection(renameInstance("樱花生存", "换个名"));
     expect(busy.detail).toEqual({ id: "樱花生存", activity: "moving" });
-    expect(busy.message).toBe("实例 樱花生存 正在移到其他游戏目录，请稍后再试");
+    expect(busy.message).toBe("实例 樱花生存 正在移动到其他游戏目录，请稍后重试");
     await vi.advanceTimersByTimeAsync(3 * PHASE_MS + MOCK_STEP_MS);
     const outcome: MoveOutcomeDto = await pending;
     expect(outcome).toEqual({ id: "樱花生存", source: SOURCE, target: OFFICIAL, target_name: "官方启动器", registered: false, follow_ups: [] });

@@ -452,12 +452,12 @@ function StatsCard({
   outdated: number | null;
 }) {
   const now = useNowSince(inst.lastPlayedAt, 30_000);
-  // 列表扫完就与 Mod 速览用同一个总数，不让两处一个写 12 个、一个写「还没有装任何 Mod」
+  // 列表扫完就与 Mod 速览用同一个总数，不让两处一个写 12 个、一个写「尚未安装任何 Mod」
   const modTotal = mods.status === "ready" ? modTotals(inst, mods.data.length).total : inst.modCount;
   const modded = inst.loader !== "vanilla";
   const worlds = useModuleView(content);
   const worldsBytes = content.status === "ready" ? content.data.worlds.reduce((sum, w) => sum + w.size_bytes, 0) : 0;
-  // 四格里只写得下「读不到」，原因放在格子下面；一张卡片只留一条提示
+  // 四格里只写得下「无法读取」，原因放在格子下面；一张卡片只留一条提示
   const notices = [
     ...(inst.playError === null ? [] : [OVERVIEW_COPY.playError(inst.playError)]),
     ...(inst.dirError === null ? [] : [OVERVIEW_COPY.dirError(inst.dirError)]),

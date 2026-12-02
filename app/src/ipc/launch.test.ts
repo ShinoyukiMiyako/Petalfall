@@ -220,7 +220,7 @@ describe("以离线方式进单人 mock", () => {
   // 账户 mock 的种子：一个验证正常的微软账户，一个已被判定需要重新登录的外置账户
   const HANAMI = "6a1f0c0e4b5d4c3e9f2a7b8c9d0e1f20";
   const YOZAKURA = "b7c2d3e4f5a64b7c8d9e0f1a2b3c4d5e";
-  const WARN_LINE = "以离线方式进单人：Hanami_Walker 这一局不经账户验证，只能玩单人游戏";
+  const WARN_LINE = "以离线方式进单人：Hanami_Walker 本次游戏未验证账户，只能游玩单人游戏";
 
   const stored = (uuid: string, taskId: string, offlineFallback: boolean): LaunchArgs => ({ taskId, versionId: "1.21", accountUuid: uuid, offlineName: null, offlineFallback, quickPlay: null });
 
@@ -260,7 +260,7 @@ describe("以离线方式进单人 mock", () => {
     const { phases } = await recordEvents();
     const error = await refusal(stored(HANAMI, "t-1", true));
     expect(error.detail).toEqual({ field: "offlineFallback", reason: "no_recent_failure", account: "Hanami_Walker" });
-    expect(error.message).toBe("Hanami_Walker 不能以离线方式进单人：没有这个账户最近一次验证失败的记录，先重试一次启动");
+    expect(error.message).toBe("Hanami_Walker 无法以离线方式进单人：未找到此账户最近一次验证失败的记录，请先重试启动");
     expect(phases).toEqual([]);
     expect(await launchGame(stored(HANAMI, "t-2", false))).toEqual({ pid: 4242, offline: false });
   });
@@ -268,7 +268,7 @@ describe("以离线方式进单人 mock", () => {
   it("离线角色名与账户库里的离线账户：offline_account", async () => {
     const byName = await refusal({ taskId: "t-1", versionId: "1.21", accountUuid: null, offlineName: "Steve", offlineFallback: true, quickPlay: null });
     expect(byName.detail).toEqual({ field: "offlineFallback", reason: "offline_account", account: "Steve" });
-    expect(byName.message).toBe("Steve 不能以离线方式进单人：离线账户本来就不经验证");
+    expect(byName.message).toBe("Steve 无法以离线方式进单人：离线账户本身不经过验证");
 
     const alex = await invoke<{ uuid: string }>("create_offline_account", { name: "Alex" });
     const byUuid = await refusal(stored(alex.uuid, "t-2", true));
@@ -279,7 +279,7 @@ describe("以离线方式进单人 mock", () => {
     await failWith("account_service_down", YOZAKURA);
     const error = await refusal(stored(YOZAKURA, "t-1", true));
     expect(error.detail).toEqual({ field: "offlineFallback", reason: "relogin_required", account: "Yozakura" });
-    expect(error.message).toBe("Yozakura 不能以离线方式进单人：登录已失效，需要重新登录");
+    expect(error.message).toBe("Yozakura 无法以离线方式进单人：登录已失效，需要重新登录");
   });
 
   it("上次失败是 account_relogin：relogin_required，记录照样消耗", async () => {
@@ -474,7 +474,7 @@ describe("自动备份事件", () => {
   const payload: WorldBackupEvent = {
     instance_id: "樱花生存",
     backed_up: ["New World"],
-    failed: [{ world: "坏档", error: { code: "world_in_use", message: "这个存档正被游戏打开，结束游戏后再试", detail: { path: "D:/saves/坏档" } } }],
+    failed: [{ world: "坏档", error: { code: "world_in_use", message: "此存档正被游戏打开，结束游戏后再试", detail: { path: "D:/saves/坏档" } } }],
   };
 
   it("mock 推的自动备份结果原样送到 onWorldBackup，退订后不再收到", async () => {

@@ -101,7 +101,7 @@ describe("启动器更新命令", () => {
 
   it("改更新通道的错误原样抛出", async () => {
     ipc.overrides.set("set_update_channel", () => {
-      throw Object.assign(new Error("已有更新包正在下载或安装"), { code: "update_busy" });
+      throw Object.assign(new Error("已有更新包正在下载或安装，请等待完成"), { code: "update_busy" });
     });
     await expect(UPDATER_PORT.setChannel("dev")).rejects.toMatchObject({ code: "update_busy" });
   });

@@ -156,7 +156,7 @@ describe("流程弹窗按片订阅", () => {
   it("首次启动向导：20 次下载进度加 20 批游戏日志，向导子树一次都不提交", async () => {
     ipc.overrides.set("is_first_run", () => true);
     const task = await mountBusy(<OnboardingFlow />);
-    expect(document.body.textContent).toContain("游戏文件放在哪");
+    expect(document.body.textContent).toContain("游戏文件的存放位置");
     stream(task.id);
     expect(commits).toBe(0);
   });

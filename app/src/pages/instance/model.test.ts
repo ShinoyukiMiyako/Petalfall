@@ -864,7 +864,7 @@ describe("变更历史", () => {
   ];
   const checks = [
     { event_id: "100-000", can_rollback: false, reason: "安装事件不支持回滚" },
-    { event_id: "200-000", can_rollback: false, reason: "该更新已经回滚过" },
+    { event_id: "200-000", can_rollback: false, reason: "该更新已回滚" },
     { event_id: "300-000", can_rollback: false, reason: "回滚事件本身不可再回滚" },
   ];
 
@@ -873,7 +873,7 @@ describe("变更历史", () => {
     expect(items.map((i) => i.title)).toEqual(["移除 lithium", "回滚 Sodium", "更新 Sodium", "安装 sodium-0.5 等 2 个文件"]);
     expect(items[0].atMs).toBe(400_000);
     const update = items[2];
-    expect(update).toMatchObject({ reverted: true, from: "0.5.0", to: "v06", canRollback: false, blockedReason: "该更新已经回滚过", files: ["sodium-0.6.jar"] });
+    expect(update).toMatchObject({ reverted: true, from: "0.5.0", to: "v06", canRollback: false, blockedReason: "该更新已回滚", files: ["sodium-0.6.jar"] });
   });
 
   it("对不上检查结果的事件按不可回滚、没有原因处理", () => {
@@ -1110,7 +1110,7 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
     expect(only(crashFixes(report([clue("game_version_mismatch")]), ctx({ mods: [mod("sodium-1.jar")] })))).toEqual([{ kind: "find_mod_version", category, detail: null }]);
   });
 
-  describe("前置版本不对", () => {
+  describe("前置版本不匹配", () => {
     const api = mod("fabric-api-0.83.0.jar", {}, { mod_id: "fabric-api", name: "Fabric API" });
 
     it("前置装着：带去 Mod 页，不给停用", () => {

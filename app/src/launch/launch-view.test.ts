@@ -109,7 +109,7 @@ describe("启动视图判定", () => {
     if (pack.kind !== "broken") throw new Error("应为损坏视图");
     expect(brokenAction(pack)).toEqual({ label: "重新导入整合包", icon: "modpack" });
 
-    const install = launchView(state({}), inst("I", { status: "broken", brokenReason: "安装没有完成", incomplete: marker("install") }));
+    const install = launchView(state({}), inst("I", { status: "broken", brokenReason: "安装失败", incomplete: marker("install") }));
     if (install.kind !== "broken") throw new Error("应为损坏视图");
     expect(install.reimport).toBe(false);
     expect(brokenAction(install)).toEqual({ label: "修复并启动", icon: "wrench" });
@@ -220,7 +220,7 @@ describe("会话第二行文案", () => {
     expect(sessionDetail(exited, T0 + 99_999_999)).toBe("本次游玩 23 分钟");
     const short = sessionExited(running("A"), { versionId: "A", crashed: false, killed: true }, T0 + 30_000);
     expect(sessionDetail(short, T0 + 30_000)).toBe("本次游玩不到 1 分钟");
-    expect(sessionDetail(sessionCancelled(loading("A"), "launch-1", T0), T0)).toBe("已下载的文件会保留");
+    expect(sessionDetail(sessionCancelled(loading("A"), "launch-1", T0), T0)).toBe("已下载的文件将保留");
   });
 
   it("失败写失败标题；崩溃读出线索前没有副行，读出后写线索或未匹配", () => {
@@ -229,8 +229,8 @@ describe("会话第二行文案", () => {
     const crashed = sessionExited(running("A"), { versionId: "A", crashed: true, killed: false }, T0 + 5000);
     expect(sessionDetail(crashed, T0)).toBeNull();
     expect(sessionDetail(sessionCrashClue(crashed, "A", { status: "known", category: "out_of_memory" }), T0)).toBe("日志指向内存不足");
-    expect(sessionDetail(sessionCrashClue(crashed, "A", { status: "known", category: null }), T0)).toBe("没有匹配到已知原因");
-    expect(sessionDetail(sessionCrashClue(crashed, "A", { status: "unavailable" }), T0)).toBe("没有匹配到已知原因");
+    expect(sessionDetail(sessionCrashClue(crashed, "A", { status: "known", category: null }), T0)).toBe("未匹配到已知原因");
+    expect(sessionDetail(sessionCrashClue(crashed, "A", { status: "unavailable" }), T0)).toBe("未匹配到已知原因");
   });
 
   it("手动触发的崩溃写彩蛋，不写日志指向", () => {
@@ -246,7 +246,7 @@ describe("会话第二行文案", () => {
   it("spawn_failed 的第二个按钮只在实例固定了 Java 时出现；账户名取自会话", () => {
     const failed = sessionFailed(loading("A"), "launch-1", { code: "spawn_failed", params: { message: "CreateProcess error=2" } }, T0);
     const view = launchView(state({ session: failed }), inst("A")) as Extract<LaunchView, { kind: "failed" }>;
-    expect(launchFailure(view, false)).toMatchObject({ title: "游戏进程没能启动", body: "CreateProcess error=2", fix: { kind: "open_logs" }, secondary: null });
+    expect(launchFailure(view, false)).toMatchObject({ title: "游戏进程无法启动", body: "CreateProcess error=2", fix: { kind: "open_logs" }, secondary: null });
     expect(launchFailure(view, true).secondary).toEqual({ kind: "auto_java", label: "改为自动选择 Java" });
     const relogin = sessionFailed(loading("A"), "launch-1", { code: "account_relogin", params: { account: "Steve" } }, T0);
     const reloginView = launchView(state({ session: relogin }), inst("A")) as Extract<LaunchView, { kind: "failed" }>;
@@ -261,7 +261,7 @@ describe("会话第二行文案", () => {
     const old = { current: 8, major: 17, mc_version: "1.18.2" };
     expect(failedWith("java_too_old", { ...old, pinned_by: "global" })).toEqual({
       title: "Java 8 无法运行 1.18.2",
-      body: "Minecraft 1.18.2 至少需要 Java 17，设置里把默认 Java 固定成了 Java 8。",
+      body: "Minecraft 1.18.2 至少需要 Java 17。设置中的默认 Java 已固定为 Java 8。",
       fix: { kind: "auto_default_java", label: "默认 Java 改回自动" },
       secondary: { kind: "pick_java", label: "选择 Java" },
     });
@@ -273,7 +273,7 @@ describe("会话第二行文案", () => {
     });
     expect(failedWith("java_pinned_missing", { path: "D:/jdk8/bin/java.exe", pinned_by: "global" })).toEqual({
       title: "默认 Java 不存在",
-      body: "设置里固定的默认 Java 已经找不到了：D:/jdk8/bin/java.exe。",
+      body: "未找到设置中固定的默认 Java：D:/jdk8/bin/java.exe。",
       fix: { kind: "auto_default_java", label: "默认 Java 改回自动" },
       secondary: { kind: "pick_java", label: "选择 Java" },
     });

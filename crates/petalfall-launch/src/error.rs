@@ -20,7 +20,7 @@ pub enum LaunchError {
 
     /// 版本 JSON 给出的库路径、坐标里的某一段或日志配置名不能安全地拼进游戏目录。启动前的补全按同一判据
     /// 已经拒过一次，这里不悄悄丢段或照拼，免得 classpath 与日志参数指到另一个文件。
-    #[error("{entry}：路径「{path}」会落到游戏目录之外，无法用来启动")]
+    #[error("{entry}：路径「{path}」指向游戏目录之外，无法用于启动")]
     UnsafePath {
         entry: String,
         path: String,
@@ -73,7 +73,7 @@ pub enum LaunchError {
     },
 
     /// 会话日志不是本启动器写出的格式（头部不对，或第 `line` 行无法解析；`line` 为 0 指头部）。
-    #[error("会话日志 {path} 第 {line} 行格式不对")]
+    #[error("会话日志 {path} 第 {line} 行格式无效")]
     LogFormat { path: PathBuf, line: u64 },
 
     /// 接回游戏时要接着写的会话日志不是那一局还开着的日志。
@@ -89,7 +89,7 @@ pub enum LaunchError {
     },
 
     /// 游戏进程已经退出并被回收，没有句柄可取凭据了。
-    #[error("游戏进程已经退出并被回收，取不到认它的凭据")]
+    #[error("游戏进程已退出并被回收，无法获取用于识别该进程的凭据")]
     ProcessReaped,
 
     /// 系统时钟早于 1970 年：时间戳无从谈起。

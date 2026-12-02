@@ -40,9 +40,9 @@ pub struct PingResponse {
 pub enum PingError {
     #[error("连接或读写失败：{0}")]
     Io(#[from] std::io::Error),
-    #[error("{0} 内没有响应")]
+    #[error("{0} 内无响应")]
     Timeout(String),
-    #[error("服务器回了不认识的数据：{0}")]
+    #[error("服务器返回了无法识别的数据：{0}")]
     Protocol(&'static str),
     #[error("状态 JSON 解析失败：{0}")]
     Json(#[from] serde_json::Error),
@@ -104,7 +104,7 @@ async fn measure_ping(stream: &mut TcpStream) -> Result<Duration, PingError> {
     let rtt = sent.elapsed();
     let mut cursor = body.as_slice();
     if read_varint_from(&mut cursor)? != 0x01 || cursor.len() < 8 {
-        return Err(PingError::Protocol("pong 包格式不对"));
+        return Err(PingError::Protocol("pong 包格式无效"));
     }
     let mut echoed = [0u8; 8];
     echoed.copy_from_slice(&cursor[..8]);

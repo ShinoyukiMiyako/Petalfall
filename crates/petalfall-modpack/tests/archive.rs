@@ -580,7 +580,7 @@ fn zstd_override_is_reported_as_unsupported_compression_with_method_and_entry() 
     );
     assert_eq!(
         err.to_string(),
-        "整合包用了不支持的压缩方式（方法编号 93）：overrides/config/fast.txt"
+        "整合包使用了不支持的压缩方式（方法编号 93）：overrides/config/fast.txt"
     );
 
     // 读包之后才被换成 Zstd 条目的，解压时同样按不支持的压缩方式报，而不是算包损坏。

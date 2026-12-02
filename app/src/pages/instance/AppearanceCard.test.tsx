@@ -261,7 +261,7 @@ describe("实例设置：外观卡的卡面背景", () => {
     const titles = [...document.querySelectorAll("h3")].map((h) => h.textContent);
     expect(titles.slice(0, 2)).toEqual(["外观", "内存"]);
     expect(checked()).toEqual(["跟随默认"]);
-    expect(textOf(row("卡面背景"))).toContain("跟随设置里「外观」选的默认背景，现在是「方块平铺」。");
+    expect(textOf(row("卡面背景"))).toContain("跟随设置中「外观」所选的默认背景，当前为「方块平铺」。");
   });
 
   it("渐变花瓣、方块平铺、跟随默认各写一次，只改 background；预览立即跟着编辑器里的值", async () => {
@@ -283,7 +283,7 @@ describe("实例设置：外观卡的卡面背景", () => {
   });
 
   it("连点三次切背景：前几次保存的回包先到也不把分段与预览拉回旧选择，最终存下最后一次", async () => {
-    // 已经有背景图：「我的图片」直接写设置，三次点击是三种不同的背景
+    // 已经有背景图：「自定义图片」直接写设置，三次点击是三种不同的背景
     settings = { ...settings, background_image: BG_FILE };
     patchInstance({ background_image: BG_KEY });
     // 每次写设置挂到放行为止：保存排成一条链，前一次落定、重读回来时后一次还在路上
@@ -298,9 +298,9 @@ describe("实例设置：外观卡的卡面背景", () => {
     await openSettings();
     act(() => radio("渐变花瓣").click());
     act(() => radio("方块平铺").click());
-    act(() => radio("我的图片").click());
+    act(() => radio("自定义图片").click());
     await flush();
-    expect(checked()).toEqual(["我的图片"]);
+    expect(checked()).toEqual(["自定义图片"]);
     const fromRender = vi.mocked(useCoverBackdrop).mock.calls.length;
     const shown: string[][] = [];
     for (const gate of gates) {
@@ -310,14 +310,14 @@ describe("实例设置：外观卡的卡面背景", () => {
       });
       shown.push(checked());
     }
-    expect(shown).toEqual([["我的图片"], ["我的图片"], ["我的图片"]]);
+    expect(shown).toEqual([["自定义图片"], ["自定义图片"], ["自定义图片"]]);
     // 页头的卡面按列表画，列表这里一直是跟随；按编辑器画的预览在回包陆续到来时只出现最后一次的选择
     const previewedSince = previewed().slice(fromRender);
     expect(previewedSince).toContain("image");
     expect(previewedSince.filter((background) => background !== "follow" && background !== "image")).toEqual([]);
     expect(written().map((s) => s.background)).toEqual(["art", "texture", "image"]);
     expect(settings.background).toBe("image");
-    expect(textOf(row("卡面背景"))).toContain("用你自己的图片铺满卡面");
+    expect(textOf(row("卡面背景"))).toContain("使用自定义图片铺满卡面");
   });
 
   it("连点时中间一次保存被拒：照常报错，分段停在还在路上的最后一次选择，它落定后存下的就是它", async () => {
@@ -334,7 +334,7 @@ describe("实例设置：外观卡的卡面背景", () => {
     await openSettings();
     act(() => radio("渐变花瓣").click());
     act(() => radio("方块平铺").click());
-    act(() => radio("我的图片").click());
+    act(() => radio("自定义图片").click());
     await flush();
     await act(async () => {
       gates[0].resolve();
@@ -344,13 +344,13 @@ describe("实例设置：外观卡的卡面背景", () => {
       gates[1].reject(new IpcError("io", "磁盘写满了"));
       await settle(20);
     });
-    expect(toastTitles()).toEqual(["实例设置没有保存"]);
-    expect(checked()).toEqual(["我的图片"]);
+    expect(toastTitles()).toEqual(["实例设置未保存"]);
+    expect(checked()).toEqual(["自定义图片"]);
     await act(async () => {
       gates[2].resolve();
       await settle(20);
     });
-    expect(checked()).toEqual(["我的图片"]);
+    expect(checked()).toEqual(["自定义图片"]);
     expect(settings.background).toBe("image");
   });
 
@@ -360,16 +360,16 @@ describe("实例设置：外观卡的卡面背景", () => {
     });
     await openSettings();
     await click(radio("渐变花瓣"));
-    expect(toastTitles()).toEqual(["实例设置没有保存"]);
+    expect(toastTitles()).toEqual(["实例设置未保存"]);
     expect(checked()).toEqual(["跟随默认"]);
     expect(settings.background).toBe("follow");
   });
 
-  it("还没有图片时点「我的图片」：先弹选图（只列 PNG、JPEG、WebP），选好经背景位导入才切过去，不另写设置", async () => {
+  it("还没有图片时点「自定义图片」：先弹选图（只列 PNG、JPEG、WebP），选好经背景位导入才切过去，不另写设置", async () => {
     const picking = deferred<string | null>();
     vi.mocked(pickFile).mockReturnValueOnce(picking.promise);
     await openSettings();
-    await click(radio("我的图片"));
+    await click(radio("自定义图片"));
     expect(vi.mocked(pickFile).mock.calls.map((c) => c[0])).toEqual([{ title: "选择一张图片", filter: { name: "图片（PNG、JPEG、WebP）", extensions: ["png", "jpg", "jpeg", "webp"] } }]);
     // 对话框开着时还停在原来的背景上，分段也锁住，免得再开第二个
     expect(checked()).toEqual(["跟随默认"]);
@@ -380,7 +380,7 @@ describe("实例设置：外观卡的卡面背景", () => {
     });
     expect(callsOf(ipc, "import_cover_image")).toEqual([{ id: ID, slot: "background", path: PICKED }]);
     expect(written()).toEqual([]);
-    expect(checked()).toEqual(["我的图片"]);
+    expect(checked()).toEqual(["自定义图片"]);
     expect(button("更换图片", row("背景图片")).disabled).toBe(false);
     expect(button("移除图片", row("背景图片")).disabled).toBe(false);
   });
@@ -388,7 +388,7 @@ describe("实例设置：外观卡的卡面背景", () => {
   it("取消选图什么都不写，也不提示", async () => {
     vi.mocked(pickFile).mockResolvedValueOnce(null);
     await openSettings();
-    await click(radio("我的图片"));
+    await click(radio("自定义图片"));
     expect(vi.mocked(pickFile)).toHaveBeenCalledTimes(1);
     expect(callsOf(ipc, "import_cover_image")).toEqual([]);
     expect(written()).toEqual([]);
@@ -403,17 +403,17 @@ describe("实例设置：外观卡的卡面背景", () => {
       throw new IpcError("invalid_argument", "不是 PNG、JPEG 或 WebP 图片", { field: "path" });
     });
     await openSettings();
-    await click(radio("我的图片"));
-    expect(toastTitles()).toEqual(["图片没能用到卡面上"]);
+    await click(radio("自定义图片"));
+    expect(toastTitles()).toEqual(["无法将图片应用到卡面"]);
     expect(launcher.state.toasts[0].body).toContain("不是 PNG、JPEG 或 WebP 图片");
     expect(checked()).toEqual(["跟随默认"]);
   });
 
-  it("已经有图片时点「我的图片」直接切过去，不再选图", async () => {
+  it("已经有图片时点「自定义图片」直接切过去，不再选图", async () => {
     settings = { ...settings, background: "art", background_image: BG_FILE };
     patchInstance({ background: "art", background_image: BG_KEY });
     await openSettings();
-    await click(radio("我的图片"));
+    await click(radio("自定义图片"));
     expect(vi.mocked(pickFile)).not.toHaveBeenCalled();
     expect(written().map((s) => [s.background, s.background_image])).toEqual([["image", BG_FILE]]);
   });
@@ -446,30 +446,30 @@ describe("实例设置：外观卡的卡面背景", () => {
     expect(written()).toEqual([]);
   });
 
-  it("设成图片而列表给不出取图键（文件丢了）：行里说明卡面先画渐变花瓣", async () => {
+  it("设成图片而列表给不出取图键（文件丢了）：行里说明卡面暂时显示渐变花瓣", async () => {
     settings = { ...settings, background: "image", background_image: BG_FILE };
     patchInstance({ background: "image", background_image: null });
     await openSettings();
-    expect(textOf(row("背景图片"))).toContain("图片文件找不到了，卡面先画渐变花瓣");
+    expect(textOf(row("背景图片"))).toContain("未找到图片文件，卡面暂时显示渐变花瓣");
   });
 
-  it("背景用着平铺而留着的背景图文件丢了：说明写找不到、不说图片还留着；选「我的图片」走导入，不直接写背景", async () => {
+  it("背景用着平铺而留着的背景图文件丢了：说明写未找到、不说仍保留图片；选「自定义图片」走导入，不直接写背景", async () => {
     settings = { ...settings, background: "texture", background_image: BG_FILE };
     patchInstance({ background: "texture", background_image: null });
     vi.mocked(pickFile).mockResolvedValueOnce(PICKED);
     await openSettings();
     const note = textOf(row("背景图片"));
-    expect(note).toContain("图片文件找不到了，切回「我的图片」时要重新选一张");
-    expect(note).not.toContain("图片还留着");
-    await click(radio("我的图片"));
+    expect(note).toContain("未找到图片文件，切换回「自定义图片」时需要重新选择");
+    expect(note).not.toContain("仍保留图片");
+    await click(radio("自定义图片"));
     expect(vi.mocked(pickFile)).toHaveBeenCalledTimes(1);
     expect(callsOf(ipc, "import_cover_image")).toEqual([{ id: ID, slot: "background", path: PICKED }]);
     expect(written()).toEqual([]);
-    expect(checked()).toEqual(["我的图片"]);
+    expect(checked()).toEqual(["自定义图片"]);
     expect(textOf(row("背景图片"))).toContain("居中裁切铺满卡面");
   });
 
-  it("第一次导入背景图：重读的设置先于列表重扫回来时，不把还没有键的新图说成找不到", async () => {
+  it("第一次导入背景图：重读的设置先于列表重扫回来时，不把还没有键的新图说成未找到", async () => {
     vi.mocked(pickFile).mockResolvedValueOnce(PICKED);
     await openSettings();
     // 导入之后的列表重扫先挂住：新图已经写进设置，列表里还没有它的键
@@ -478,10 +478,10 @@ describe("实例设置：外观卡的卡面背景", () => {
       await listing.promise;
       return instances;
     });
-    await click(radio("我的图片"));
+    await click(radio("自定义图片"));
     expect(callsOf(ipc, "import_cover_image")).toEqual([{ id: ID, slot: "background", path: PICKED }]);
-    expect(checked()).toEqual(["我的图片"]);
-    expect(textOf(row("背景图片"))).not.toContain("找不到");
+    expect(checked()).toEqual(["自定义图片"]);
+    expect(textOf(row("背景图片"))).not.toContain("未找到");
     await act(async () => {
       listing.resolve();
       await settle(20);
@@ -500,7 +500,7 @@ describe("实例设置：外观卡的封面方块", () => {
     ["预设用文案表里的中文名", "grass_block", false, false, "草方块"],
     ["目录方块用材质源给的名字", "oak_log", true, false, "橡木原木"],
     ["目录还没载入时照实写 id", "oak_log", false, false, "oak_log"],
-    ["有方块图片写「我的图片」", "oak_log", true, true, "我的图片"],
+    ["有方块图片写「自定义图片」", "oak_log", true, true, "自定义图片"],
   ])("当前方块的名称：%s", async (_name, cover, withCatalog, withImage, label) => {
     settings = { ...settings, cover, cover_image: withImage ? BLOCK_FILE : null };
     patchInstance({ cover, cover_image: withImage ? BLOCK_KEY : null });
@@ -540,7 +540,7 @@ describe("实例设置：外观卡的封面方块", () => {
     expect(callsOf(ipc, "import_cover_image")).toEqual([{ id: ID, slot: "block", path: "D:/素材/方块.webp" }]);
     expect(written()).toEqual([]);
     expect(picker()).toBeNull();
-    expect(textOf(row("封面方块"))).toContain("我的图片");
+    expect(textOf(row("封面方块"))).toContain("自定义图片");
   });
 
   it("选择框里连点用图片：只弹一次选图、只导入一次；选图与导入期间交给选择框的忙状态一直为真", async () => {
@@ -612,12 +612,12 @@ describe("实例设置：外观卡的动效与占位", () => {
   };
 
   it("卡面背景的说明槽：四种背景各写一条说明；跟随与平铺两条不是当前这条时始终在槽里占位，这一行不变高", async () => {
-    // 已经有背景图：点「我的图片」直接切过去，不弹选图
+    // 已经有背景图：点「自定义图片」直接切过去，不弹选图
     settings = { ...settings, background_image: BG_FILE };
     patchInstance({ background_image: BG_KEY });
     await openSettings();
-    const follow = "跟随设置里「外观」选的默认背景，现在是「方块平铺」。";
-    const texture = "平铺封面方块的侧面材质，本机读不到材质时画渐变花瓣。";
+    const follow = "跟随设置中「外观」所选的默认背景，当前为「方块平铺」。";
+    const texture = "平铺封面方块的侧面材质，本机材质不可用时画渐变花瓣。";
     /** 当前显示的说明与两条备用占位。 */
     const slotState = () => [textOf(noteSlot()), noteSlot().dataset.reserveA, noteSlot().dataset.reserveB];
     expect(slotState()).toEqual([follow, texture, undefined]);
@@ -625,8 +625,8 @@ describe("实例设置：外观卡的动效与占位", () => {
     expect(slotState()).toEqual(["按封面方块的色调画丘陵，花瓣位置每个实例各不相同。", follow, texture]);
     await click(radio("方块平铺"));
     expect(slotState()).toEqual([texture, follow, undefined]);
-    await click(radio("我的图片"));
-    expect(slotState()).toEqual(["用你自己的图片铺满卡面，读不出来时先画渐变花瓣。", follow, texture]);
+    await click(radio("自定义图片"));
+    expect(slotState()).toEqual(["使用自定义图片铺满卡面，无法读取时画渐变花瓣。", follow, texture]);
     expect(vi.mocked(pickFile)).not.toHaveBeenCalled();
     expect(written().map((s) => s.background)).toEqual(["art", "texture", "image"]);
   });
@@ -635,7 +635,7 @@ describe("实例设置：外观卡的动效与占位", () => {
     vi.mocked(pickFile).mockResolvedValueOnce(PICKED);
     await openSettings();
     expect(row("封面方块").className).toMatch(/ruled/);
-    await click(radio("我的图片"));
+    await click(radio("自定义图片"));
     const imageRow = row("背景图片");
     expect(imageRow.className).toMatch(/ruled/);
     const layer = appearLayer(imageRow);
@@ -685,8 +685,8 @@ describe("实例设置：外观卡锁住时", () => {
     settings = { ...settings, background: "image", background_image: BG_FILE, cover_image: BLOCK_FILE };
     patchInstance({ activity: "repairing", background: "image", background_image: BG_KEY, cover_image: BLOCK_KEY });
     await openSettings();
-    expect(text()).toContain("安装任务正在写这个实例的文件夹，完成后才能改设置");
-    for (const name of ["跟随默认", "渐变花瓣", "方块平铺", "我的图片"]) expect(radio(name).disabled, name).toBe(true);
+    expect(text()).toContain("安装任务正在写入此实例的文件夹，完成后才能更改设置");
+    for (const name of ["跟随默认", "渐变花瓣", "方块平铺", "自定义图片"]) expect(radio(name).disabled, name).toBe(true);
     const locked = [button("更换图片", row("背景图片")), button("移除图片", row("背景图片")), button("选择方块", row("封面方块")), button("移除图片", row("封面方块"))];
     for (const b of locked) {
       expect(b.getAttribute("aria-disabled"), textOf(b)).toBe("true");

@@ -331,8 +331,8 @@ describe("弹窗形变的依赖", () => {
   });
 
   it("通道说明行有没有、说的是哪一句都变", () => {
-    const switches = "这一版属于测试版，装上以后就换到测试版了。";
-    const keeps = "这一版属于正式版，装上以后照常接收测试版的更新。";
+    const switches = "此版本属于测试版，安装后将切换到测试版。";
+    const keeps = "此版本属于正式版，安装后仍接收测试版的更新。";
     const available: UpdaterPhase = { kind: "available", update };
     expect(key(available, false, switches)).not.toBe(key(available, false, null));
     expect(key(available, false, keeps)).not.toBe(key(available, false, null));
@@ -368,14 +368,14 @@ describe("通道说明行", () => {
       packageChannel: "stable",
       preference: "beta",
       update: { version: "0.3.0-beta.1", current_version: "0.1.0", notes: "修复若干问题", date: null, channel: "beta" },
-      line: "这一版属于测试版，装上以后就换到测试版了。",
+      line: "此版本属于测试版，安装后将切换到测试版。",
     },
     {
       name: "偏好更快、收到了更慢的线上更新的版本：装上以后照常按偏好收更新",
       packageChannel: "dev",
       preference: "beta",
       update: { version: "1.0.0", current_version: "1.0.0-dev.60", notes: "修复若干问题", date: null, channel: "stable" },
-      line: "这一版属于正式版，装上以后照常接收测试版的更新。",
+      line: "此版本属于正式版，安装后仍接收测试版的更新。",
     },
   ] as const)("$name", async ({ packageChannel, preference, update, line }) => {
     const relation = packageChannel === preference ? "same" : packageChannel === "dev" ? "waiting" : "following";
@@ -397,11 +397,11 @@ describe("通道说明行", () => {
     });
     await openReady();
     const notes = `${UPDATE_COPY.notesTitle}${update.notes}`;
-    expect(bodyBlocks()).toEqual([notes, "这一版属于测试版，装上以后就换到测试版了。", UPDATE_COPY.installNote]);
+    expect(bodyBlocks()).toEqual([notes, "此版本属于测试版，安装后将切换到测试版。", UPDATE_COPY.installNote]);
 
     act(() => button(UPDATE_COPY.download).click());
     await flush();
-    expect(bodyBlocks()).toEqual([notes, "这一版属于测试版，没有装上，还没换到测试版。", UPDATE_COPY.installNote, status]);
+    expect(bodyBlocks()).toEqual([notes, "此版本属于测试版，未安装，尚未切换到测试版。", UPDATE_COPY.installNote, status]);
   });
 
   it("别的下载失败还能重试装上：通道说明照旧", async () => {
@@ -414,7 +414,7 @@ describe("通道说明行", () => {
     await openReady();
     act(() => button(UPDATE_COPY.download).click());
     await flush();
-    expect(bodyBlocks().slice(0, 3)).toEqual([`${UPDATE_COPY.notesTitle}${update.notes}`, "这一版属于测试版，装上以后就换到测试版了。", UPDATE_COPY.installNote]);
+    expect(bodyBlocks().slice(0, 3)).toEqual([`${UPDATE_COPY.notesTitle}${update.notes}`, "此版本属于测试版，安装后将切换到测试版。", UPDATE_COPY.installNote]);
   });
 });
 
@@ -433,7 +433,7 @@ describe("下好之后被拒装", () => {
     await flush();
 
     const blocks = statusBlocks();
-    expect(blocks.map((el) => el.textContent)).toEqual(["这一版读不了这台电脑上的数据，已丢弃，不会安装。"]);
+    expect(blocks.map((el) => el.textContent)).toEqual(["此版本无法读取本机数据，已丢弃，不会安装。"]);
     const callout = blocks[0].querySelector("[data-tone]");
     expect([callout?.getAttribute("data-tone"), callout?.getAttribute("role")]).toEqual(["danger", "alert"]);
     expect(dialog().textContent).not.toContain(UPDATE_COPY.downloadFailed);

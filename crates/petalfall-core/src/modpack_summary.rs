@@ -184,7 +184,7 @@ async fn read_remote_pack(http: &RangeClient, url: &str, platform: Platform) -> 
     let url = endpoint.as_str();
     let last = total
         .checked_sub(1)
-        .ok_or_else(|| remote(url, "文件是空的"))?;
+        .ok_or_else(|| remote(url, "文件为空"))?;
     let tail_start = total.saturating_sub(TAIL_BYTES);
     let (tail, _) = fetch_range(
         http,
@@ -202,7 +202,7 @@ async fn read_remote_pack(http: &RangeClient, url: &str, platform: Platform) -> 
     let entry = entries
         .iter()
         .find(|entry| entry.name == manifest_name)
-        .ok_or_else(|| remote(url, format!("包里没有 {manifest_name}")))?;
+        .ok_or_else(|| remote(url, format!("包中缺少 {manifest_name}")))?;
     let manifest = parse(&read_entry(http, url, entry).await?)?;
     Ok(RemotePack {
         total,
@@ -266,7 +266,7 @@ async fn redirect_target(http: &RangeClient, url: &str) -> Result<Option<String>
             remote(
                 url,
                 format!(
-                    "不带 Range 问跳转终点超过 {} 秒没有响应",
+                    "不带 Range 请求跳转终点时超过 {} 秒未响应",
                     RANGE_TIMEOUT.as_secs()
                 ),
             )
@@ -349,7 +349,7 @@ async fn fetch_range(
     if len > RANGE_MAX_BYTES {
         return Err(remote(
             url,
-            format!("要按范围读 {len} 字节（{range}），超出单次读取 {RANGE_MAX_BYTES} 字节的上限"),
+            format!("需按范围读取 {len} 字节（{range}），超出单次读取 {RANGE_MAX_BYTES} 字节上限"),
         ));
     }
     let fetch_error = |source| CoreError::Fetch {
@@ -373,7 +373,7 @@ async fn fetch_range(
         .map_err(|_| {
             remote(
                 url,
-                format!("{range} 超过 {} 秒没有响应", RANGE_TIMEOUT.as_secs()),
+                format!("{range} 超过 {} 秒未响应", RANGE_TIMEOUT.as_secs()),
             )
         })??,
     };
@@ -382,7 +382,7 @@ async fn fetch_range(
         return Err(remote(
             url,
             format!(
-                "服务器不支持按范围读取（{range} 回的是 {}）",
+                "服务器不支持按范围读取（{range} 返回 {}）",
                 response.status()
             ),
         ));
@@ -397,7 +397,7 @@ async fn fetch_range(
     let overlong = || {
         remote(
             url,
-            format!("服务器回的内容比请求的范围长（{range}，{len} 字节），已中止读取"),
+            format!("服务器返回的内容比请求的范围长（{range}，{len} 字节），已中止读取"),
         )
     };
     if response
@@ -434,7 +434,7 @@ async fn central_directory(
     let eocd = (0..=tail.len().saturating_sub(EOCD_LEN))
         .rev()
         .find(|&at| tail.len() >= at + EOCD_LEN && le32(tail, at) == EOCD_SIGNATURE)
-        .ok_or_else(|| remote(url, "文件末尾找不到 zip 目录结尾记录，不是 zip 或已损坏"))?;
+        .ok_or_else(|| remote(url, "文件末尾未找到 zip 目录结尾记录，不是 zip 或已损坏"))?;
     let count = le16(tail, eocd + 10);
     let size = le32(tail, eocd + 12);
     let offset = le32(tail, eocd + 16);
@@ -446,7 +446,7 @@ async fn central_directory(
         let start = usize::try_from(offset - tail_start).expect("尾部内的偏移放得进 usize");
         let end = start + usize::try_from(size).expect("尾部内的长度放得进 usize");
         tail.get(start..end)
-            .ok_or_else(|| remote(url, "目录结尾记录里的目录范围越出了文件"))?
+            .ok_or_else(|| remote(url, "目录结尾记录中的目录范围超出文件"))?
             .to_vec()
     } else if size == 0 {
         Vec::new()
@@ -471,7 +471,7 @@ fn parse_central_directory(
     let mut at = 0;
     for index in 0..count {
         if directory.len() < at + CENTRAL_HEADER_LEN || le32(directory, at) != CENTRAL_SIGNATURE {
-            return Err(format!("目录第 {} 项的头部不对", index + 1));
+            return Err(format!("目录第 {} 项的头部无效", index + 1));
         }
         let flags = le16(directory, at + 8);
         let method = le16(directory, at + 10);
@@ -525,7 +525,7 @@ async fn read_entry(http: &RangeClient, url: &str, entry: &CentralEntry) -> Resu
     )
     .await?;
     if header.len() < LOCAL_HEADER_LEN as usize || le32(&header, 0) != LOCAL_SIGNATURE {
-        return Err(remote(url, format!("{} 的本地头不对", entry.name)));
+        return Err(remote(url, format!("{} 的本地头无效", entry.name)));
     }
     let data_start = entry.local_offset
         + LOCAL_HEADER_LEN
@@ -1789,7 +1789,7 @@ pub(crate) mod tests {
             .await
             .unwrap_err();
         assert!(
-            matches!(&err, CoreError::RemotePack { reason, .. } if reason.contains("找不到 zip 目录")),
+            matches!(&err, CoreError::RemotePack { reason, .. } if reason.contains("未找到 zip 目录")),
             "{err:?}"
         );
 

@@ -81,9 +81,9 @@ describe("UpdaterController", () => {
   });
 
   it("检查失败落进 check_failed（带后端原文与错误码），不再抛出，并写控制台", async () => {
-    const c = controllerWith(fakePort({ check: async () => Promise.reject(ipcError("update_check_failed", "连不上更新服务器")) }));
+    const c = controllerWith(fakePort({ check: async () => Promise.reject(ipcError("update_check_failed", "无法连接更新服务器")) }));
     await expect(c.check()).resolves.toBeUndefined();
-    expect(c.getState().phase).toEqual({ kind: "check_failed", message: "连不上更新服务器", network: null, staleChannel: null });
+    expect(c.getState().phase).toEqual({ kind: "check_failed", message: "无法连接更新服务器", network: null, staleChannel: null });
     expect(console.error).toHaveBeenCalledTimes(1);
   });
 
@@ -259,10 +259,10 @@ describe("UpdaterController", () => {
   });
 
   it("安装没能拉起：回到 ready 并把原错误抛给调用方", async () => {
-    const c = controllerWith(fakePort({ install: async () => Promise.reject(ipcError("update_install_failed", "安装程序没能启动")) }));
+    const c = controllerWith(fakePort({ install: async () => Promise.reject(ipcError("update_install_failed", "安装程序无法启动")) }));
     await c.check();
     await c.download();
-    await expect(c.install()).rejects.toThrow("安装程序没能启动");
+    await expect(c.install()).rejects.toThrow("安装程序无法启动");
     expect(c.getState().phase).toEqual({ kind: "ready", update: UPDATE });
   });
 
@@ -394,7 +394,7 @@ describe("UpdaterController：改更新通道", () => {
     await upToDate.check();
     await upToDate.setChannel("beta");
     expect(upToDate.getState().phase).toEqual({ kind: "idle" });
-    const failed = controllerWith(fakePort({ check: async () => Promise.reject(ipcError("update_check_failed", "连不上")) }));
+    const failed = controllerWith(fakePort({ check: async () => Promise.reject(ipcError("update_check_failed", "无法连接")) }));
     await failed.check();
     await failed.setChannel("beta");
     expect(failed.getState().phase).toEqual({ kind: "idle" });
@@ -580,13 +580,13 @@ describe("UpdaterController：更新源没跟上与下载被拒", () => {
     const port = fakePort({
       download: async (taskId) => {
         port.calls.push(`download:${taskId}`);
-        throw new IpcError("update_data_too_new", "1.4.0 读不了这台电脑上的数据，下好的包已丢弃");
+        throw new IpcError("update_data_too_new", "1.4.0 可识别的数据格式旧于此电脑上的数据，安装后将无法读取现有数据，已丢弃");
       },
     });
     const c = controllerWith(port);
     await c.check();
     await c.download();
-    expect(c.getState().phase).toEqual({ kind: "download_failed", update: UPDATE, reason: "1.4.0 读不了这台电脑上的数据，下好的包已丢弃", signature: false, network: null, sourcesTried: 1, refusal: "data_too_new" });
+    expect(c.getState().phase).toEqual({ kind: "download_failed", update: UPDATE, reason: "1.4.0 可识别的数据格式旧于此电脑上的数据，安装后将无法读取现有数据，已丢弃", signature: false, network: null, sourcesTried: 1, refusal: "data_too_new" });
     expect(console.warn).toHaveBeenCalledTimes(1);
     expect(console.error).not.toHaveBeenCalled();
     await expect(c.download()).rejects.toThrow("当前阶段 download_failed 不能开始下载");
@@ -594,10 +594,10 @@ describe("UpdaterController：更新源没跟上与下载被拒", () => {
   });
 
   it("下载报 update_busy：沿用普通的下载失败，可以重试", async () => {
-    const c = controllerWith(fakePort({ download: async () => Promise.reject(new IpcError("update_busy", "已有更新包正在下载或安装")) }));
+    const c = controllerWith(fakePort({ download: async () => Promise.reject(new IpcError("update_busy", "已有更新包正在下载或安装，请等待完成")) }));
     await c.check();
     await c.download();
-    expect(c.getState().phase).toEqual({ kind: "download_failed", update: UPDATE, reason: "已有更新包正在下载或安装", signature: false, network: null, sourcesTried: 1, refusal: null });
+    expect(c.getState().phase).toEqual({ kind: "download_failed", update: UPDATE, reason: "已有更新包正在下载或安装，请等待完成", signature: false, network: null, sourcesTried: 1, refusal: null });
     expect(console.error).toHaveBeenCalledTimes(1);
   });
 });

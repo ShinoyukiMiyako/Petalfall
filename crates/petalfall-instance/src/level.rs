@@ -80,7 +80,7 @@ pub fn parse_level_dat(compressed: &[u8]) -> Result<LevelSummary, LevelDatError>
         .map_err(|err| LevelDatError(format!("解压失败：{err}")))?;
     if raw.len() as u64 > MAX_DECOMPRESSED {
         return Err(LevelDatError(
-            "解压后超过 32 MB，不像正常的 level.dat".into(),
+            "解压后超过 32 MB，与正常的 level.dat 不符".into(),
         ));
     }
     parse_nbt(&raw)

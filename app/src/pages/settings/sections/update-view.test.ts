@@ -24,7 +24,7 @@ function progressSub(view: CardView): string {
 describe("更新卡各阶段", () => {
   it("未检查：写当前版本与自动检查开关；断网时检查按钮带原因禁用", () => {
     const view = updateCardView(state({ kind: "idle" }), CTX);
-    expect([view.title, view.sub, view.button.label, view.button.action]).toEqual(["当前是 0.2.0", "已开启启动时自动检查", "检查更新", "check"]);
+    expect([view.title, view.sub, view.button.label, view.button.action]).toEqual(["当前版本 0.2.0", "已开启启动时自动检查", "检查更新", "check"]);
     expect(updateCardView(state({ kind: "idle" }), { ...CTX, checkUpdates: false }).sub).toBe("自动检查已关闭");
     expect(updateCardView(state({ kind: "idle" }), { ...CTX, online: false }).button.disabledReason).toBe("联网后才能使用");
   });
@@ -33,15 +33,15 @@ describe("更新卡各阶段", () => {
     const checking = updateCardView(state({ kind: "checking" }), CTX);
     expect([checking.title, checking.sub, checking.button.loading]).toEqual(["正在检查…", null, true]);
     const fresh = updateCardView(state({ kind: "up_to_date", checkedAt: NOW - 5 * 60_000 }), CTX);
-    expect([fresh.title, fresh.sub]).toEqual(["已是最新版本", "5 分钟前检查过"]);
+    expect([fresh.title, fresh.sub]).toEqual(["已是最新版本", "上次检查：5 分钟前"]);
   });
 
   it("有更新：强调色主句、发布日期，主按钮打开面板；跳过的版本追加说明；没有日期时只写跳过", () => {
     const view = updateCardView(state({ kind: "available", update: UPDATE }), CTX);
     expect([view.title, view.accent, view.sub, view.button.variant, view.button.action]).toEqual(["有新版本 0.3.0", true, "发布于 2026年10月28日", "primary", "open_panel"]);
-    expect(updateCardView(state({ kind: "available", update: UPDATE }), { ...CTX, skippedVersion: "0.3.0" }).sub).toBe("发布于 2026年10月28日 · 你跳过了这个版本");
+    expect(updateCardView(state({ kind: "available", update: UPDATE }), { ...CTX, skippedVersion: "0.3.0" }).sub).toBe("发布于 2026年10月28日 · 已跳过此版本");
     expect(updateCardView(state({ kind: "available", update: { ...UPDATE, date: null } }), CTX).sub).toBeNull();
-    expect(updateCardView(state({ kind: "available", update: { ...UPDATE, date: null } }), { ...CTX, skippedVersion: "0.3.0" }).sub).toBe("你跳过了这个版本");
+    expect(updateCardView(state({ kind: "available", update: { ...UPDATE, date: null } }), { ...CTX, skippedVersion: "0.3.0" }).sub).toBe("已跳过此版本");
   });
 
   it("下载中：已知总量时写百分比与字节，未知时只写已下载字节", () => {
@@ -67,17 +67,17 @@ describe("更新卡各阶段", () => {
 
   it("已下载：主按钮安装；游戏运行中带原因禁用", () => {
     const ready = updateCardView(state({ kind: "ready", update: UPDATE }), CTX);
-    expect([ready.title, ready.button.label, ready.button.variant, ready.button.disabledReason]).toEqual(["0.3.0 已下好，等待安装", "重启并安装", "primary", undefined]);
-    expect(updateCardView(state({ kind: "ready", update: UPDATE }), { ...CTX, gameRunning: true }).button.disabledReason).toBe("游戏正在运行，结束游戏后再安装");
+    expect([ready.title, ready.button.label, ready.button.variant, ready.button.disabledReason]).toEqual(["0.3.0 已下载，等待安装", "重启并安装", "primary", undefined]);
+    expect(updateCardView(state({ kind: "ready", update: UPDATE }), { ...CTX, gameRunning: true }).button.disabledReason).toBe("游戏正在运行，请结束游戏后再安装");
   });
 
   it("退出时安装、检查失败、下载失败、不支持", () => {
     const onExit = updateCardView(state({ kind: "install_on_exit", update: UPDATE }), CTX);
-    expect([onExit.button.label, onExit.button.variant, onExit.button.action]).toEqual(["现在安装", "secondary", "install"]);
+    expect([onExit.button.label, onExit.button.variant, onExit.button.action]).toEqual(["立即安装", "secondary", "install"]);
     const failed = updateCardView(state({ kind: "check_failed", message: "清单里没有这个平台", network: null, staleChannel: null }), CTX);
     expect([failed.title, failed.sub, failed.subIsError, failed.button.label]).toEqual(["检查更新失败", "清单里没有这个平台", true, "重试"]);
     const signature = updateCardView(state({ kind: "download_failed", update: UPDATE, reason: "x", signature: true, network: null, sourcesTried: 1, refusal: null }), CTX);
-    expect([signature.sub, signature.raw]).toEqual(["下载失败：更新包签名校验不通过，已丢弃，不会安装", null]);
+    expect([signature.sub, signature.raw]).toEqual(["下载失败：更新包签名校验未通过，已丢弃，不会安装", null]);
     const unsupported = updateCardView(state({ kind: "unsupported", reason: "debug_build" }), CTX);
     expect([unsupported.title, unsupported.sub, unsupported.button.disabled]).toEqual(["当前环境不支持自动更新", "开发环境或调试模式下不检查更新", true]);
   });
@@ -85,9 +85,9 @@ describe("更新卡各阶段", () => {
   it("检查失败是网络层的：主句按种类写中文说明，英文原文放进可选中的次句，按钮仍是重试", () => {
     const raw = "error sending request for url (https://petalfall.org/updates/latest.json)";
     const connect = updateCardView(state({ kind: "check_failed", message: raw, network: "connect", staleChannel: null }), CTX);
-    expect([connect.title, connect.sub, connect.subIsError, connect.button.label, connect.button.action]).toEqual(["连不上更新服务器", raw, true, "重试", "check"]);
+    expect([connect.title, connect.sub, connect.subIsError, connect.button.label, connect.button.action]).toEqual(["无法连接更新服务器", raw, true, "重试", "check"]);
     const timeout = updateCardView(state({ kind: "check_failed", message: raw, network: "timeout", staleChannel: null }), CTX);
-    expect([timeout.title, timeout.sub, timeout.subIsError]).toEqual(["更新服务器没有响应", raw, true]);
+    expect([timeout.title, timeout.sub, timeout.subIsError]).toEqual(["更新服务器无响应", raw, true]);
   });
 
   it("更新域名 TLS 不通时后端标 connect：主句全是中文，也不把原因说成用户的网络", () => {
@@ -99,18 +99,18 @@ describe("更新卡各阶段", () => {
   it("下载失败是网络层的：次句按种类写中文原因，英文原文另放一行，主句与按钮不变", () => {
     const raw = "error sending request for url (https://petalfall.org/updates/setup-0.3.0.exe)";
     const connect = updateCardView(state({ kind: "download_failed", update: UPDATE, reason: raw, signature: false, network: "connect", sourcesTried: 1, refusal: null }), CTX);
-    expect([connect.title, connect.accent, connect.sub, connect.subIsError, connect.raw, connect.button.action]).toEqual(["有新版本 0.3.0", true, "下载失败：连不上更新服务器", false, raw, "open_panel"]);
+    expect([connect.title, connect.accent, connect.sub, connect.subIsError, connect.raw, connect.button.action]).toEqual(["有新版本 0.3.0", true, "下载失败：无法连接更新服务器", false, raw, "open_panel"]);
     const timeout = updateCardView(state({ kind: "download_failed", update: UPDATE, reason: raw, signature: false, network: "timeout", sourcesTried: 1, refusal: null }), CTX);
-    expect([timeout.sub, timeout.raw]).toEqual(["下载失败：更新服务器没有响应", raw]);
+    expect([timeout.sub, timeout.raw]).toEqual(["下载失败：更新服务器无响应", raw]);
   });
 
   it("下载中换过源：次句在字节后面说换用了第几个备用源，不写源的短名；还在用第一个源时不提", () => {
     const downloading = (source: { index: number; count: number; name: string } | null, totalBytes: number | null) =>
       updateCardView(state({ kind: "downloading", update: UPDATE, taskId: "t", bytes: 4 * 1024 * 1024, totalBytes, source }), CTX);
     const switched = downloading({ index: 1, count: 4, name: "hk" }, 16 * 1024 * 1024);
-    expect([switched.title, progressSub(switched)]).toEqual(["正在下载 0.3.0 · 25%", "4.0 MB / 16.0 MB · 已换用备用下载源（2/4）"]);
+    expect([switched.title, progressSub(switched)]).toEqual(["正在下载 0.3.0 · 25%", "4.0 MB / 16.0 MB · 已切换到备用下载源（2/4）"]);
     expect(progressSub(switched)).not.toContain("hk");
-    expect(progressSub(downloading({ index: 3, count: 4, name: "github" }, null))).toBe("4.0 MB · 已换用备用下载源（4/4）");
+    expect(progressSub(downloading({ index: 3, count: 4, name: "github" }, null))).toBe("4.0 MB · 已切换到备用下载源（4/4）");
     expect(progressSub(downloading({ index: 0, count: 4, name: "cn" }, 16 * 1024 * 1024))).toBe("4.0 MB / 16.0 MB");
     expect(progressSub(downloading(null, 16 * 1024 * 1024))).toBe("4.0 MB / 16.0 MB");
   });
@@ -143,17 +143,17 @@ describe("更新卡各阶段", () => {
   it("试过多个下载源、全都败在网络层：次句说所有下载源，逐源原文另放一行", () => {
     const raw = "cn：error sending request for url (https://dl.petalfall.org/a.exe)\nhk：operation timed out";
     const connect = updateCardView(state({ kind: "download_failed", update: UPDATE, reason: raw, signature: false, network: "connect", sourcesTried: 2, refusal: null }), CTX);
-    expect([connect.title, connect.sub, connect.subIsError, connect.raw]).toEqual(["有新版本 0.3.0", "下载失败：所有下载源都连不上或没有响应", false, raw]);
+    expect([connect.title, connect.sub, connect.subIsError, connect.raw]).toEqual(["有新版本 0.3.0", "下载失败：所有下载源均无法连接或无响应", false, raw]);
     const timeout = updateCardView(state({ kind: "download_failed", update: UPDATE, reason: raw, signature: false, network: "timeout", sourcesTried: 4, refusal: null }), CTX);
-    expect([timeout.sub, timeout.raw]).toEqual(["下载失败：所有下载源都没有响应", raw]);
+    expect([timeout.sub, timeout.raw]).toEqual(["下载失败：所有下载源均无响应", raw]);
   });
 
   it("试过多个下载源、不全是网络层失败：次句写试了几个源都没下完；签名不符仍是固定说法", () => {
     const raw = "cn：error sending request\nhk：Download request failed with status: 404 Not Found\nglobal：too large";
     const mixed = updateCardView(state({ kind: "download_failed", update: UPDATE, reason: raw, signature: false, network: null, sourcesTried: 3, refusal: null }), CTX);
-    expect([mixed.sub, mixed.raw]).toEqual(["下载失败：3 个下载源都没能下完", raw]);
+    expect([mixed.sub, mixed.raw]).toEqual(["下载失败：3 个下载源均未能完成下载", raw]);
     const signature = updateCardView(state({ kind: "download_failed", update: UPDATE, reason: raw, signature: true, network: null, sourcesTried: 3, refusal: null }), CTX);
-    expect([signature.sub, signature.raw]).toEqual(["下载失败：更新包签名校验不通过，已丢弃，不会安装", null]);
+    expect([signature.sub, signature.raw]).toEqual(["下载失败：更新包签名校验未通过，已丢弃，不会安装", null]);
   });
 
   it("下载失败不是网络层的：次句只说下载失败，不把后端原文拼进中文句子", () => {
@@ -164,7 +164,7 @@ describe("更新卡各阶段", () => {
 
   it("签名不符优先于网络种类：原因固定，不另放原文", () => {
     const signature = updateCardView(state({ kind: "download_failed", update: UPDATE, reason: "x", signature: true, network: "connect", sourcesTried: 1, refusal: null }), CTX);
-    expect([signature.sub, signature.raw]).toEqual(["下载失败：更新包签名校验不通过，已丢弃，不会安装", null]);
+    expect([signature.sub, signature.raw]).toEqual(["下载失败：更新包签名校验未通过，已丢弃，不会安装", null]);
   });
 
   it("只有下载失败才有另放的原文：检查失败的原文就是次句", () => {
@@ -174,7 +174,7 @@ describe("更新卡各阶段", () => {
 
   it("不支持更新的原因分开说：发布构建没配签名公钥时不说成是开发环境", () => {
     const pubkey = updateCardView(state({ kind: "unsupported", reason: "missing_pubkey" }), CTX);
-    expect([pubkey.title, pubkey.sub, pubkey.button.disabled]).toEqual(["当前环境不支持自动更新", "这个版本没有配置更新签名公钥，验不了更新包，所以不检查更新", true]);
+    expect([pubkey.title, pubkey.sub, pubkey.button.disabled]).toEqual(["当前环境不支持自动更新", "此版本未配置更新签名公钥，无法校验更新包，因此不检查更新", true]);
     expect(() => updateCardView(state({ kind: "unsupported", reason: null }), CTX)).toThrow("没有给出原因");
   });
 
@@ -182,7 +182,7 @@ describe("更新卡各阶段", () => {
     const unsigned = updateCardView(state({ kind: "unsupported", reason: "signed_version_not_required" }), CTX);
     expect([unsigned.title, unsigned.sub, unsigned.button.label, unsigned.button.disabled]).toEqual([
       "当前环境不支持自动更新",
-      "这个版本没有要求更新包签名带上版本号，防不住被换成旧版本，所以不检查更新",
+      "此版本未要求更新包签名包含版本号，无法防止被替换为旧版本，因此不检查更新",
       "检查更新",
       true,
     ]);
@@ -194,7 +194,7 @@ describe("更新卡各阶段", () => {
     const downgrades = updateCardView(state({ kind: "unsupported", reason: "downgrades_allowed" }), CTX);
     expect([downgrades.title, downgrades.sub, downgrades.button.disabled]).toEqual([
       "当前环境不支持自动更新",
-      "这个版本的更新配置允许装不比当前新的版本，防不住被换成旧版本，所以不检查更新",
+      "此版本的更新配置允许安装与当前相同或更旧的版本，无法防止被替换为旧版本，因此不检查更新",
       true,
     ]);
   });
@@ -203,7 +203,7 @@ describe("更新卡各阶段", () => {
     const unknown = updateCardView(state({ kind: "unsupported", reason: "unknown_channel" }), CTX);
     expect([unknown.title, unknown.sub, unknown.button.label, unknown.button.disabled]).toEqual([
       "当前环境不支持自动更新",
-      "这个版本的版本号认不出是哪个发布通道，不知道该从哪里取更新，所以不检查更新",
+      "无法从此版本的版本号识别发布通道，更新来源未知，因此不检查更新",
       "检查更新",
       true,
     ]);
@@ -227,13 +227,13 @@ const DEV_WAITS_BETA: UpdaterChannels = { package_channel: "dev", preference: "b
 const STABLE_NOT_PUBLISHED = { channel: "stable", state: "not_published", version: null, date: null } as const;
 
 describe("状态行按通道换的说法", () => {
-  describe("正式版还没有发布", () => {
+  describe("正式版尚未发布", () => {
     it("偏好是正式版、它的清单确认还没有发布：未检查时只说发布之前收不到更新，已是最新时再接检查时间", () => {
       const channels: UpdaterChannels = { ...SAME_STABLE, channel_heads: [STABLE_NOT_PUBLISHED] };
-      expect(line(updateCardView(state({ kind: "idle" }, channels), CTX))).toEqual(["正式版还没有发布", "发布之前收不到任何更新", "检查更新", "check"]);
+      expect(line(updateCardView(state({ kind: "idle" }, channels), CTX))).toEqual(["正式版尚未发布", "发布前不会收到任何更新", "检查更新", "check"]);
       expect(line(updateCardView(state({ kind: "up_to_date", checkedAt: THREE_MINUTES_AGO }, channels), CTX))).toEqual([
-        "正式版还没有发布",
-        "发布之前收不到任何更新 · 3 分钟前检查过",
+        "正式版尚未发布",
+        "发布前不会收到任何更新 · 上次检查：3 分钟前",
         "检查更新",
         "check",
       ]);
@@ -242,23 +242,23 @@ describe("状态行按通道换的说法", () => {
     it("等正式版追上来时它还没发布：先说还没发布，不写要等到哪一版", () => {
       const channels: UpdaterChannels = { package_channel: "beta", preference: "stable", relation: "waiting", channel_heads: [STABLE_NOT_PUBLISHED], refused: [] };
       const view = updateCardView(state({ kind: "up_to_date", checkedAt: THREE_MINUTES_AGO }, channels, "1.0.0-beta.3"), CTX);
-      expect([view.title, view.sub]).toEqual(["正式版还没有发布", "发布之前收不到任何更新 · 3 分钟前检查过"]);
+      expect([view.title, view.sub]).toEqual(["正式版尚未发布", "发布前不会收到任何更新 · 上次检查：3 分钟前"]);
     });
 
     it("只在偏好是正式版时说：测试版的人看到正式版没发布照常是已是最新；正式版已发布时也照常", () => {
       const beta: UpdaterChannels = { package_channel: "beta", preference: "beta", relation: "same", channel_heads: [{ channel: "beta", state: "published", version: "1.0.0-beta.3", date: null }, STABLE_NOT_PUBLISHED], refused: [] };
       expect(updateCardView(state({ kind: "up_to_date", checkedAt: THREE_MINUTES_AGO }, beta, "1.0.0-beta.3"), CTX).title).toBe("已是最新版本");
       const published: UpdaterChannels = { ...SAME_STABLE, channel_heads: [{ channel: "stable", state: "published", version: "0.2.0", date: null }] };
-      expect(line(updateCardView(state({ kind: "idle" }, published), CTX))).toEqual(["当前是 0.2.0", "已开启启动时自动检查", "检查更新", "check"]);
+      expect(line(updateCardView(state({ kind: "idle" }, published), CTX))).toEqual(["当前版本 0.2.0", "已开启启动时自动检查", "检查更新", "check"]);
       // 取不到或旧于本机记录都不是「还没发布」
       for (const failed of ["failed", "stale"] as const) {
         const head = { channel: "stable", state: failed, version: null, date: null } as const;
-        expect(updateCardView(state({ kind: "idle" }, { ...SAME_STABLE, channel_heads: [head] }), CTX).title).toBe("当前是 0.2.0");
+        expect(updateCardView(state({ kind: "idle" }, { ...SAME_STABLE, channel_heads: [head] }), CTX).title).toBe("当前版本 0.2.0");
       }
     });
   });
 
-  describe("暂时没有能装的新版本（已是最新时）", () => {
+  describe("暂无可安装的新版本（已是最新时）", () => {
     it("取最后一条普通更新被拒的记录，换通道被拒的不算", () => {
       const channels: UpdaterChannels = {
         ...SAME_STABLE,
@@ -269,8 +269,8 @@ describe("状态行按通道换的说法", () => {
         ],
       };
       expect(line(updateCardView(state({ kind: "up_to_date", checkedAt: THREE_MINUTES_AGO }, channels), CTX))).toEqual([
-        "暂时没有能装的新版本",
-        "0.4.0 读不了这台电脑上的数据 · 3 分钟前检查过",
+        "暂无可安装的新版本",
+        "0.4.0 无法读取本机数据 · 上次检查：3 分钟前",
         "检查更新",
         "check",
       ]);
@@ -279,39 +279,39 @@ describe("状态行按通道换的说法", () => {
     it("跟随别的通道时没能保存偏好：写出那一版所属的线", () => {
       const channels: UpdaterChannels = { ...SAME_STABLE, package_channel: "beta", preference: "beta", refused: [{ version: "1.0.0", channel: "stable", reason: "preference_unsaved", intent: "update" }] };
       const view = updateCardView(state({ kind: "up_to_date", checkedAt: THREE_MINUTES_AGO }, channels, "1.0.0-beta.3"), CTX);
-      expect([view.title, view.sub]).toEqual(["暂时没有能装的新版本", "没能保存更新通道，正式版 1.0.0 这次先不装 · 3 分钟前检查过"]);
+      expect([view.title, view.sub]).toEqual(["暂无可安装的新版本", "未能保存更新通道，本次暂不安装正式版 1.0.0 · 上次检查：3 分钟前"]);
     });
 
     it("只有换通道被拒的记录时照常是已是最新；未检查时不说被拒", () => {
       const switchOnly: UpdaterChannels = { ...SAME_STABLE, refused: [{ version: "0.5.0-beta.1", channel: "beta", reason: "target_unsupported", intent: "switch" }] };
       expect(updateCardView(state({ kind: "up_to_date", checkedAt: THREE_MINUTES_AGO }, switchOnly), CTX).title).toBe("已是最新版本");
       const refused: UpdaterChannels = { ...SAME_STABLE, refused: [{ version: "0.4.0", channel: "stable", reason: "data_too_new", intent: "update" }] };
-      expect(updateCardView(state({ kind: "idle" }, refused), CTX).title).toBe("当前是 0.2.0");
+      expect(updateCardView(state({ kind: "idle" }, refused), CTX).title).toBe("当前版本 0.2.0");
     });
 
-    it("等待中被拒的排在等待前面：「要等到」那句这时已经不成立", () => {
+    it("等待中被拒的排在等待前面：「需要等待」那句这时已经不成立", () => {
       const channels: UpdaterChannels = { ...DEV_WAITS_BETA, refused: [{ version: "1.0.0", channel: "stable", reason: "data_too_new", intent: "update" }] };
       const view = updateCardView(state({ kind: "up_to_date", checkedAt: THREE_MINUTES_AGO }, channels, "1.0.0-dev.60"), CTX);
-      expect([view.title, view.sub]).toEqual(["暂时没有能装的新版本", "1.0.0 读不了这台电脑上的数据 · 3 分钟前检查过"]);
+      expect([view.title, view.sub]).toEqual(["暂无可安装的新版本", "1.0.0 无法读取本机数据 · 上次检查：3 分钟前"]);
     });
   });
 
-  describe("在等更慢的线追上来", () => {
+  describe("更慢的线暂无可升级版本", () => {
     it("写明要等到的正式版与在那之前收不到哪条线的更新；已是最新时再接检查时间", () => {
       expect(line(updateCardView(state({ kind: "idle" }, DEV_WAITS_BETA, "1.0.0-dev.60"), CTX))).toEqual([
-        "在等测试版追上来",
-        "要等到正式版 1.0.0 发布，在那之前收不到预览版的更新",
+        "测试版暂无可升级版本",
+        "需要等待正式版 1.0.0 发布，在此之前不会收到预览版的更新",
         "检查更新",
         "check",
       ]);
       const view = updateCardView(state({ kind: "up_to_date", checkedAt: THREE_MINUTES_AGO }, DEV_WAITS_BETA, "1.0.0-dev.60"), CTX);
-      expect([view.title, view.sub]).toEqual(["在等测试版追上来", "要等到正式版 1.0.0 发布，在那之前收不到预览版的更新 · 3 分钟前检查过"]);
+      expect([view.title, view.sub]).toEqual(["测试版暂无可升级版本", "需要等待正式版 1.0.0 发布，在此之前不会收到预览版的更新 · 上次检查：3 分钟前"]);
     });
 
     it("测试版的包等正式版：收不到的是测试版的更新", () => {
       const channels: UpdaterChannels = { package_channel: "beta", preference: "stable", relation: "waiting", channel_heads: [], refused: [] };
       const view = updateCardView(state({ kind: "idle" }, channels, "1.1.0-beta.2"), CTX);
-      expect([view.title, view.sub]).toEqual(["在等正式版追上来", "要等到正式版 1.1.0 发布，在那之前收不到测试版的更新"]);
+      expect([view.title, view.sub]).toEqual(["正式版暂无可升级版本", "需要等待正式版 1.1.0 发布，在此之前不会收到测试版的更新"]);
     });
 
     it("同一阶段不在等待时照旧：偏好更快（跟随）与相同都不换说法", () => {
@@ -319,7 +319,7 @@ describe("状态行按通道换的说法", () => {
         { package_channel: "beta", preference: "dev", relation: "following", channel_heads: [], refused: [] },
         { package_channel: "beta", preference: "beta", relation: "same", channel_heads: [], refused: [] },
       ] satisfies UpdaterChannels[]) {
-        expect(line(updateCardView(state({ kind: "idle" }, channels, "1.0.0-beta.3"), CTX))).toEqual(["当前是 1.0.0-beta.3", "已开启启动时自动检查", "检查更新", "check"]);
+        expect(line(updateCardView(state({ kind: "idle" }, channels, "1.0.0-beta.3"), CTX))).toEqual(["当前版本 1.0.0-beta.3", "已开启启动时自动检查", "检查更新", "check"]);
         expect(updateCardView(state({ kind: "up_to_date", checkedAt: THREE_MINUTES_AGO }, channels, "1.0.0-beta.3"), CTX).title).toBe("已是最新版本");
       }
     });
@@ -336,14 +336,14 @@ describe("状态行按通道换的说法", () => {
       for (const version of versions) {
         const core = version.split("-")[0];
         expect(versionCore(version)).toBe(core);
-        expect(updateCardView(state({ kind: "idle" }, DEV_WAITS_BETA, version), CTX).sub).toBe(`要等到正式版 ${core} 发布，在那之前收不到预览版的更新`);
+        expect(updateCardView(state({ kind: "idle" }, DEV_WAITS_BETA, version), CTX).sub).toBe(`需要等待正式版 ${core} 发布，在此之前不会收到预览版的更新`);
       }
     });
   });
 
   it("偏好通道的更新源还没跟上：写中文说法与过一阵再查，不放后端原文，按钮是重试", () => {
     const view = updateCardView(state({ kind: "check_failed", message: "beta 的更新源给出的 1.0.0-beta.2 比这台电脑见过的 1.0.0-beta.3 旧", network: null, staleChannel: "beta" }), CTX);
-    expect(line(view)).toEqual(["测试版的更新源还没跟上", "它给出的版本比这台电脑以前拿到过的旧，过一阵再查", "重试", "check"]);
+    expect(line(view)).toEqual(["测试版的更新源尚未同步", "该更新源返回的版本比本机此前获取的版本旧。请稍后重试", "重试", "check"]);
     expect([view.subIsError, view.raw, view.accent]).toEqual([false, null, false]);
     expect(updateCardView(state({ kind: "check_failed", message: "x", network: null, staleChannel: "stable" }), { ...CTX, online: false }).button.disabledReason).toBe("联网后才能使用");
   });
@@ -361,7 +361,7 @@ describe("状态行按通道换的说法", () => {
         "primary",
         "open_panel",
       ]);
-      expect(updateCardView(state({ kind: "available", update: beta }), { ...CTX, skippedVersion: "0.3.0-beta.1" }).sub).toBe("属于测试版 · 发布于 2026年10月28日 · 你跳过了这个版本");
+      expect(updateCardView(state({ kind: "available", update: beta }), { ...CTX, skippedVersion: "0.3.0-beta.1" }).sub).toBe("属于测试版 · 发布于 2026年10月28日 · 已跳过此版本");
       expect(updateCardView(state({ kind: "available", update: { ...beta, date: null } }), CTX).sub).toBe("属于测试版");
     });
 
@@ -374,7 +374,7 @@ describe("状态行按通道换的说法", () => {
 
   it("普通更新下好后被拒：不说下载失败，原因后面接已丢弃，按钮是检查更新、不打开面板", () => {
     const view = updateCardView(state({ kind: "download_failed", update: { ...UPDATE, version: "1.0.0" }, reason: "读不了", signature: false, network: null, sourcesTried: 1, refusal: "data_too_new" }), CTX);
-    expect(line(view)).toEqual(["暂时没有能装的新版本", "1.0.0 读不了这台电脑上的数据，已丢弃", "检查更新", "check"]);
+    expect(line(view)).toEqual(["暂无可安装的新版本", "1.0.0 无法读取本机数据，已丢弃", "检查更新", "check"]);
     expect([view.accent, view.raw, view.subIsError, view.button.variant]).toEqual([false, null, false, "secondary"]);
     expect(updateCardView(state({ kind: "download_failed", update: UPDATE, reason: "x", signature: false, network: null, sourcesTried: 1, refusal: "data_too_new" }), { ...CTX, online: false }).button.disabledReason).toBe(
       "联网后才能使用",

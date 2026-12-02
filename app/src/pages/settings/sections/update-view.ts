@@ -104,9 +104,9 @@ export function versionCore(version: string): string {
 
 /**
  * 没有可装版本时（未检查、已是最新）按通道换的说法；都不命中时为 null，照旧写。同时命中时取靠前的：
- * 偏好是正式版而它还没发布；本次会话拒过普通更新（只在已是最新时，取最后一条）；偏好比包的通道慢、在等它追上来。
- * 被拒排在等待前面：等待中被拒的若正是等着的那一版，「要等到」那句已经不成立。
- * checkedAgo 是已是最新时的「x 分钟前检查过」，接在次句后面；未检查时为 null。
+ * 偏好是正式版而它还没发布；本次会话拒过普通更新（只在已是最新时，取最后一条）；偏好比包的通道慢、暂无可升级版本。
+ * 被拒排在等待前面：等待中被拒的若正是等着的那一版，「需要等待」那句已经不成立。
+ * checkedAgo 是已是最新时的「上次检查：x 分钟前」，接在次句后面；未检查时为 null。
  */
 function channelQuietLine(state: UpdaterState, version: string, checkedAgo: string | null): { title: string; sub: string } | null {
   const ch = knownChannels(state);
@@ -129,7 +129,7 @@ function channelQuietLine(state: UpdaterState, version: string, checkedAgo: stri
 export interface ChannelChoice {
   /** 勾选的那一项：后端给的生效值，没选过或存的值认不出时就是包的通道，界面不自己推。 */
   preference: ChannelId;
-  /** 标「现在装的」的那一项。 */
+  /** 标「当前安装」的那一项。 */
   packageChannel: ChannelId;
   /** 安装中整组不可用：窗口马上就关。 */
   locked: boolean;
@@ -214,7 +214,7 @@ export function updateCardView(state: UpdaterState, ctx: CardContext): CardView 
       return view(UPDATE_COPY.upToDate, checkedAgo, check());
     }
     case "check_failed":
-      // 更新源还没跟上是这台电脑记着的版本挡下的，不是后端原文能说清的失败：写中文说法，原文只进日志
+      // 更新源尚未同步是这台电脑记着的版本挡下的，不是后端原文能说清的失败：写中文说法，原文只进日志
       if (phase.staleChannel !== null) return view(UPDATE_COPY.sourceStale(phase.staleChannel), UPDATE_COPY.sourceStaleSub, check(UPDATE_COPY.retry));
       return view(phase.network === null ? UPDATE_COPY.checkFailed : UPDATE_COPY.networkFailed[phase.network], phase.message, check(UPDATE_COPY.retry), { subIsError: true });
     case "available": {

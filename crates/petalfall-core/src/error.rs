@@ -74,7 +74,7 @@ pub enum CoreError {
     },
     /// 找不到匹配主版本的 Java，且自动下载被关闭。
     #[error(
-        "未找到匹配 Java {major} 的运行时，且自动下载已关闭（开启 auto_download_java 或手动安装对应 Java）"
+        "未找到匹配 Java {major} 的运行时，且自动下载已关闭。请开启 auto_download_java 或手动安装对应 Java"
     )]
     NoJava { major: u32 },
     /// 启动前检查存在阻断项，已中止启动。
@@ -91,23 +91,23 @@ pub enum CoreError {
     #[error("该操作在当前平台不受支持（微软登录的凭据加密仅限 Windows）")]
     PlatformUnsupported,
     /// 工程 id 的格式不符合该平台的约定（CurseForge 的工程与文件 id 都是十进制数字）。
-    #[error("{platform} 的工程 id 格式不对：{project_id}")]
+    #[error("{platform} 的工程 id 格式无效：{project_id}")]
     InvalidProjectId {
         platform: &'static str,
         project_id: String,
     },
     /// 资源安装的目标不成立（数据包没指明存档、非数据包却给了存档、整合包当单个资源装等）。
-    #[error("安装目标不对：{0}")]
+    #[error("安装目标无效：{0}")]
     InvalidResourceTarget(String),
     /// 代理档位是指定 HTTP 或 SOCKS5 代理，主机与端口却没填全。
-    #[error("指定代理时主机与端口都要填")]
+    #[error("指定代理时请同时填写主机与端口")]
     ProxyIncomplete,
     /// 数据包要装进的存档在该实例里不存在。
-    #[error("实例 {version_id} 里没有存档 {world}")]
+    #[error("未找到实例 {version_id} 中的存档 {world}")]
     WorldNotFound { version_id: String, world: String },
     /// 直达的世界文件夹名里有系统代码页表示不了的字符，Java 的命令行参数带不过去。
     #[error(
-        "存档文件夹名里的「{ch}」系统代码页表示不了，没法直接进入。请启动游戏后在单人列表里进入，或把文件夹改名"
+        "无法直接进入存档：文件夹名中的「{ch}」无法用系统代码页表示。请启动游戏后在单人列表中进入，或重命名该文件夹"
     )]
     WorldNameUnencodable {
         version_id: String,
@@ -115,21 +115,21 @@ pub enum CoreError {
         ch: char,
     },
     /// 要恢复或删除的备份不在这个存档的备份清单里，或清单里有、盘上已经没有了。
-    #[error("实例 {version_id} 的存档 {world} 没有备份 {file}")]
+    #[error("未找到实例 {version_id} 中存档 {world} 的备份 {file}")]
     WorldBackupNotFound {
         version_id: String,
         world: String,
         file: String,
     },
     /// 平台给出的文件名不能安全地落盘（含路径分隔符、`..` 等）。
-    #[error("{platform} 给出的文件名不安全：{file_name}")]
+    #[error("{platform} 返回的文件名不安全：{file_name}")]
     UnsafeFileName {
         platform: &'static str,
         file_name: String,
     },
     /// 要装进 mods 的平台文件不是 .jar（.litemod、.zip 之类）：Mod 列表与启停只认 .jar，装进去既列不出来也启停不了。
     #[error(
-        "{platform} 给出的文件 {file_name} 不是 .jar，这一版只支持 .jar 格式的 Mod，已拒绝安装"
+        "{platform} 返回的文件 {file_name} 不是 .jar，已拒绝安装。当前版本只支持 .jar 格式的 Mod"
     )]
     ModFileUnsupported {
         platform: &'static str,
@@ -137,7 +137,7 @@ pub enum CoreError {
     },
     /// CurseForge 作者禁止第三方分发，这些文件拿不到下载地址，只能去网页手动下载。
     #[error(
-        "这些文件的作者不允许启动器直接下载，需要到 CurseForge 网页手动下载：{}",
+        "这些文件的作者不允许启动器直接下载，请在 CurseForge 网页手动下载：{}",
         blocked_names(files)
     )]
     FileDistributionBlocked {
@@ -160,7 +160,7 @@ pub enum CoreError {
     /// 依赖版本记录里，或者被当实例用过，记录或痕迹读不出来时也算；启动器自己落下、没人玩过的为假。它只决定
     /// 原文里的出路怎么写。
     #[error(
-        "游戏目录里已有一个叫「{id}」的版本，它{found}，不是这个整合包要用的{wanted}。{}",
+        "游戏目录中已存在名为「{id}」的版本，该版本{found}，不是此整合包需要的{wanted}。{}",
         occupied_way_out(inherited_by, *claimed)
     )]
     BaseVersionOccupied {
@@ -171,7 +171,7 @@ pub enum CoreError {
         claimed: bool,
     },
     /// 启动器写在实例里的 JSON 文件（整合包信息、未完成标记、版本 JSON）读不懂。
-    #[error("读不懂 {path}")]
+    #[error("无法解析 {path}")]
     JsonFileInvalid {
         path: PathBuf,
         #[source]
@@ -193,10 +193,10 @@ pub enum CoreError {
     },
     /// 远端内容源（资讯等）回来的正文超出上限，没有整个读进内存。`size` 是响应头声明的长度，或读到超限那一刻
     /// 已收到的字节数，都是实际大小的下界。
-    #[error("{url} 回来的内容至少有 {size} 字节，超过 {limit} 字节的上限")]
+    #[error("{url} 返回的内容不少于 {size} 字节，超过 {limit} 字节的上限")]
     FeedTooLarge { url: String, size: u64, limit: u64 },
     /// 只读远端整合包的目录与清单时读不下去：服务器不支持范围读取、不是可读的 zip、缺清单。
-    #[error("读不了远端整合包 {url} 的清单：{reason}")]
+    #[error("无法读取远端整合包 {url} 的清单：{reason}")]
     RemotePack { url: String, reason: String },
     /// 远端内容源返回的内容不是预期的格式。
     #[error("解析 {url} 的内容失败")]
@@ -212,10 +212,10 @@ pub enum CoreError {
         reason: &'static str,
     },
     /// 要改的服务器不在固定列表里。
-    #[error("服务器「{address}」没有固定")]
+    #[error("服务器「{address}」未固定")]
     ServerNotPinned { address: String },
     /// 游戏目录不能用作当前目录。
-    #[error("游戏目录 {path} 不能用：{problem}")]
+    #[error("游戏目录 {path} 不可用：{problem}")]
     InvalidGameDirectory {
         path: PathBuf,
         problem: GameDirProblem,
@@ -230,7 +230,7 @@ pub enum CoreError {
     ///
     /// 记号文件可能出自别人的机器：给人看的文字里不带 `written_by` 与两个号，要显示版本先经
     /// [`crate::data_format::trusted_written_by`] 净化。
-    #[error("游戏目录 {path} 已经被更新的落樱用过，这个版本读不了里面的实例")]
+    #[error("游戏目录 {path} 已被更高版本的落樱使用，此版本无法读取该目录中的实例")]
     GameDirDataTooNew {
         path: PathBuf,
         found: u32,
@@ -239,10 +239,10 @@ pub enum CoreError {
     },
     /// 用到游戏目录之前核对数据格式记号（「使用」方式），记号读不懂。`path` 是游戏目录，`reason` 只描述出了
     /// 什么错，不照抄文件里的内容。
-    #[error("游戏目录 {path} 里的数据格式记录读不懂：{reason}")]
+    #[error("无法解析游戏目录 {path} 中的数据格式记录：{reason}")]
     DataFormatUnreadable { path: PathBuf, reason: String },
     /// 实例移动被预检拦下：执行前重新预检，遇到的第一个问题。
-    #[error("实例 {id} 不能移动：{blocker}")]
+    #[error("实例 {id} 无法移动：{blocker}")]
     InstanceMoveBlocked {
         id: String,
         blocker: crate::instance_move::MoveBlocker,
@@ -251,7 +251,7 @@ pub enum CoreError {
     #[error("复制出的 {path} 与原文件不一致")]
     InstanceMoveVerifyFailed { path: PathBuf },
     /// 读不到本机物理内存信息。
-    #[error("读不到本机内存信息")]
+    #[error("无法读取本机内存信息")]
     MemoryUnavailable,
     /// 手动添加的 Java 路径不能用。`source` 只在识别失败（拉起了 java -version）时有。
     #[error("{}", reason.message(path))]
@@ -262,7 +262,7 @@ pub enum CoreError {
         source: Option<petalfall_java::Error>,
     },
     /// 手动添加的 Java 缺少运行时文件，多半没装完整；`missing` 相对 Java 根目录、以 `/` 分隔。
-    #[error("这个 Java 缺少 {}，可能没装完整：{}", missing.join("、"), path.display())]
+    #[error("此 Java 缺少 {}，可能未完整安装：{}", missing.join("、"), path.display())]
     JavaRuntimeIncomplete { path: PathBuf, missing: Vec<String> },
     /// 读写 Windows 图形设置里某个程序的显卡偏好失败。`path` 是那个程序。
     #[error("写入 {path} 的显卡偏好失败")]
@@ -272,10 +272,10 @@ pub enum CoreError {
         source: std::io::Error,
     },
     /// 要保存为默认设置的实例，工作目录里一个设置文件都没有（还没进过游戏）。
-    #[error("实例 {id} 的游戏目录里还没有 options.txt 或服务器列表，进一次游戏后再保存")]
+    #[error("实例 {id} 的游戏目录中尚无 options.txt 或服务器列表。请启动一次游戏后再保存")]
     TemplateSourceEmpty { id: String },
     /// 玩家选了以离线方式进单人，但这个账户此刻不能这样启动。
-    #[error("{account} 不能以离线方式进单人：{}", reason.describe())]
+    #[error("{account} 无法以离线方式进单人：{}", reason.describe())]
     OfflineFallbackRefused {
         account: String,
         reason: OfflineFallbackRefusal,
@@ -316,10 +316,10 @@ impl OfflineFallbackRefusal {
     /// 给人看的原因。
     pub fn describe(self) -> &'static str {
         match self {
-            OfflineFallbackRefusal::OfflineAccount => "离线账户本来就不经验证",
+            OfflineFallbackRefusal::OfflineAccount => "离线账户本身不经过验证",
             OfflineFallbackRefusal::ReloginRequired => "登录已失效，需要重新登录",
             OfflineFallbackRefusal::NoRecentFailure => {
-                "没有这个账户最近一次验证失败的记录，先重试一次启动"
+                "未找到此账户最近一次验证失败的记录，请先重试启动"
             }
         }
     }
@@ -341,7 +341,7 @@ fn occupied_way_out(inherited_by: &[String], claimed: bool) -> String {
     // 名单嵌在一句话中间，全列出来这句话就长得读不下去；全量在 detail 里。
     const NAMED: usize = 3;
     if inherited_by.is_empty() {
-        return "导入会把它的版本文件换掉，先给它改个名字再导入".to_owned();
+        return "导入将替换该版本的文件。请先重命名该版本再导入".to_owned();
     }
     let mut named = inherited_by
         .iter()
@@ -353,12 +353,12 @@ fn occupied_way_out(inherited_by: &[String], claimed: bool) -> String {
         named = format!("{named}等 {} 个版本", inherited_by.len());
     }
     let rename = if claimed {
-        "，再给它改个名字"
+        "，再重命名该版本"
     } else {
         ""
     };
     format!(
-        "它被{named}继承着，导入会把它的版本文件换掉；要导入这个整合包，得先把继承它的版本移走或删掉{rename}"
+        "该版本被{named}继承，导入将替换该版本的文件。如需导入此整合包，请先移走或删除继承它的版本{rename}"
     )
 }
 
@@ -392,8 +392,8 @@ impl std::fmt::Display for GameDirProblem {
         f.write_str(match self {
             GameDirProblem::Empty => "路径为空",
             GameDirProblem::NotAbsolute => "不是绝对路径",
-            GameDirProblem::ContainsBang => "路径里有「!」，Java 会读不出里面的游戏文件",
-            GameDirProblem::Unavailable => "这个位置现在访问不到",
+            GameDirProblem::ContainsBang => "路径中包含「!」，Java 将无法读取该目录中的游戏文件",
+            GameDirProblem::Unavailable => "当前无法访问此位置",
         })
     }
 }
@@ -433,10 +433,10 @@ impl JavaPathProblem {
             JavaPathProblem::NotJavaExecutable => {
                 format!("只能添加 java.exe 或 javaw.exe：{path}")
             }
-            JavaPathProblem::NotFound => format!("找不到这个文件：{path}"),
-            JavaPathProblem::ProbeFailed => format!("识别不出这个 Java：{path}"),
+            JavaPathProblem::NotFound => format!("未找到此文件：{path}"),
+            JavaPathProblem::ProbeFailed => format!("无法识别此 Java：{path}"),
             JavaPathProblem::ProbeTimeout => format!(
-                "这个 Java {} 秒内没有给出版本信息，已放弃：{path}",
+                "此 Java 在 {} 秒内未返回版本信息，已放弃：{path}",
                 petalfall_java::PROBE_TIMEOUT.as_secs()
             ),
         }
@@ -533,17 +533,17 @@ mod tests {
             (
                 JavaPathProblem::NotFound,
                 "not_found",
-                format!("找不到这个文件：{shown}"),
+                format!("未找到此文件：{shown}"),
             ),
             (
                 JavaPathProblem::ProbeFailed,
                 "probe_failed",
-                format!("识别不出这个 Java：{shown}"),
+                format!("无法识别此 Java：{shown}"),
             ),
             (
                 JavaPathProblem::ProbeTimeout,
                 "probe_timeout",
-                format!("这个 Java 10 秒内没有给出版本信息，已放弃：{shown}"),
+                format!("此 Java 在 10 秒内未返回版本信息，已放弃：{shown}"),
             ),
         ] {
             assert_eq!(reason.code(), code);
@@ -574,7 +574,7 @@ mod tests {
         };
         assert_eq!(
             incomplete.to_string(),
-            format!("这个 Java 缺少 release、lib/modules，可能没装完整：{shown}")
+            format!("此 Java 缺少 release、lib/modules，可能未完整安装：{shown}")
         );
     }
 
@@ -594,7 +594,7 @@ mod tests {
         };
         assert_eq!(
             err.to_string(),
-            "PetalPlayer 不能以离线方式进单人：登录已失效，需要重新登录"
+            "PetalPlayer 无法以离线方式进单人：登录已失效，需要重新登录"
         );
         assert_eq!(
             CoreError::OfflineFallbackRefused {
@@ -602,7 +602,7 @@ mod tests {
                 reason: OfflineFallbackRefusal::OfflineAccount,
             }
             .to_string(),
-            "Steve 不能以离线方式进单人：离线账户本来就不经验证"
+            "Steve 无法以离线方式进单人：离线账户本身不经过验证"
         );
     }
 }

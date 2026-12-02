@@ -47,7 +47,7 @@ describe("刷新账户", () => {
   it("凭据失效：账户重新读出来转为 expired，返回 expired，不抛错也不发通知", async () => {
     ipc.overrides.set("refresh_account", () => {
       accounts = [{ ...MS, status: "expired" }, SKIN];
-      throw new IpcError("ReloginRequired", "登录凭据已失效，需要重新登录");
+      throw new IpcError("ReloginRequired", "登录凭据已失效，请重新登录");
     });
     const skin = await cacheSkin("ms-1");
     expect(await store.actions.refreshAccount("ms-1")).toBe("expired");
@@ -78,11 +78,11 @@ describe("刷新账户", () => {
 
   it("这个版本没有 client_id：通知说清缺的是什么并给去设置的入口，账户不当成失效", async () => {
     ipc.overrides.set("refresh_account", () => {
-      throw new IpcError("MsaClientIdMissing", "这个版本没有内置微软登录 client_id");
+      throw new IpcError("MsaClientIdMissing", "此版本未内置微软登录 client_id");
     });
     expect(await store.actions.refreshAccount("ms-1")).toBe("no_client_id");
     expect(store.getState().accounts.find((a) => a.uuid === "ms-1")?.status).not.toBe("expired");
-    expect(store.getState().toasts).toMatchObject([{ tone: "error", title: "这个版本没有内置微软登录", action: { label: "打开设置", to: { page: "settings", section: "general" } } }]);
+    expect(store.getState().toasts).toMatchObject([{ tone: "error", title: "此版本未内置微软登录", action: { label: "打开设置", to: { page: "settings", section: "general" } } }]);
   });
 
   it("其余失败原样抛出", async () => {
@@ -157,7 +157,7 @@ describe("后端在后台改写了账户记录", () => {
     emitMockEvent(ACCOUNT_CHANGED_EVENT, { uuid: "ys-1" });
     await settle();
     expect(await skin()).toBe(2);
-    expect(store.getState().toasts).toMatchObject([{ tone: "error", title: "账户列表没能刷新" }]);
+    expect(store.getState().toasts).toMatchObject([{ tone: "error", title: "无法刷新账户列表" }]);
   });
 });
 

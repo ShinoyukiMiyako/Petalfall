@@ -104,7 +104,7 @@ pub enum Error {
     },
 
     /// 密钥为空或含不能放进请求头的字符。
-    #[error("{} 的下载密钥格式不对", .realm.display_name())]
+    #[error("{} 的下载密钥格式无效", .realm.display_name())]
     InvalidCredential { realm: CredentialRealm },
 
     /// 引擎逐跳跟随跳转时超过了上限；`url` 是这次请求的起始地址。
@@ -379,7 +379,7 @@ mod tests {
         };
         assert!(!invalid.is_retryable());
         assert_eq!(invalid.http_status(), None);
-        assert_eq!(invalid.to_string(), "CurseForge 的下载密钥格式不对");
+        assert_eq!(invalid.to_string(), "CurseForge 的下载密钥格式无效");
 
         let redirects = Error::TooManyRedirects {
             url: "https://edge.forgecdn.net/a".into(),

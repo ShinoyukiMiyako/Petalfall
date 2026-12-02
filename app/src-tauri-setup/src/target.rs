@@ -240,7 +240,7 @@ pub fn write_fault(
         return Some(Failure {
             code: FailureCode::DiskFull,
             detail: format!(
-                "{} 还剩 {} 字节，需要 {need} 字节",
+                "{} 剩余 {} 字节，需要 {need} 字节",
                 volume.id, volume.free_bytes
             ),
         });
@@ -266,7 +266,7 @@ fn refused(dir: &Path, err: &io::Error) -> Failure {
     };
     Failure {
         code,
-        detail: format!("{} 写不进去：{err}", dir.display()),
+        detail: format!("无法写入 {}：{err}", dir.display()),
     }
 }
 
@@ -878,7 +878,7 @@ mod tests {
             write_fault(temp.path(), 1001, 0, roomy),
             Some(Failure {
                 code: FailureCode::DiskFull,
-                detail: r"D:\ 还剩 1000 字节，需要 1001 字节".to_owned(),
+                detail: r"D:\ 剩余 1000 字节，需要 1001 字节".to_owned(),
             })
         );
     }
@@ -918,7 +918,7 @@ mod tests {
         set_write_denied(temp.path(), false);
         let fault = fault.unwrap();
         assert_eq!(fault.code, FailureCode::DirUnwritable);
-        let prefix = format!("{} 写不进去：", dir.display());
+        let prefix = format!("无法写入 {}：", dir.display());
         assert!(fault.detail.starts_with(&prefix), "{}", fault.detail);
         assert!(fault.detail.contains("os error 5"), "{}", fault.detail);
     }

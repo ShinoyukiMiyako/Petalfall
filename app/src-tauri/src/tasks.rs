@@ -223,7 +223,7 @@ impl TaskJournal {
                 Some(id) if !id.is_empty() => {
                     if !seen.insert(id) {
                         return Err(CommandError::invalid_argument(format!(
-                            "任务日志里 id {id} 出现了不止一次"
+                            "任务日志中的 id {id} 重复"
                         )));
                     }
                 }
@@ -309,7 +309,7 @@ async fn read_stored(path: &Path) -> Result<Stored, CommandError> {
     };
     if file.version != TASK_JOURNAL_VERSION {
         return Ok(Stored::Invalid(format!(
-            "任务日志 {} 的版本是 {}，当前只认 {TASK_JOURNAL_VERSION}",
+            "任务日志 {} 的版本为 {}，当前只支持 {TASK_JOURNAL_VERSION}",
             path.display(),
             file.version
         )));

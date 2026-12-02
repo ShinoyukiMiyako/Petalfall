@@ -1,5 +1,5 @@
-// 导出整合包弹窗里的说明文字：存档行下的「地图类整合包才需要…」、停用 Mod 勾选框下的「导入后仍是停用状态」（两处同为 .extraHint，
-// 落在弹窗正文上），预览统计里「走 Modrinth 索引」下的「导入时从 Modrinth 下载」（.kvHint，落在 Inset 上）。
+// 导出整合包弹窗里的说明文字：存档行下的「地图类整合包才需要…」、停用 Mod 勾选框下的「导入后仍为停用状态」（两处同为 .extraHint，
+// 落在弹窗正文上），预览统计里「通过 Modrinth 索引」下的「导入时从 Modrinth 下载」（.kvHint，落在 Inset 上）。
 // 它们说明勾选的后果，不是装饰也不是禁用控件里的字，不能用 text-3（日樱落在白底约 2.19:1），对各自所在的底至少 4.5:1。
 import { describe, expect, it } from "vitest";
 import { APPEARANCES, contrast, declarationOf, readCss, resolveColor, tokensOf, type AppearanceName, type Rgb } from "../../test/contrast";

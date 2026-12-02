@@ -88,9 +88,9 @@ const OOM_MARKER = "OutOfMemoryError";
 
 /** 与后端的退出码对照表一致；nativeCrash 为真的码在日志没有命中时兜底出一条 native_crash 线索。 */
 const EXIT_CODES: ReadonlyMap<number, { kind: ExitCodeKind; summary: string; nativeCrash: boolean }> = new Map([
-  [-1073741819, { kind: "access_violation", summary: "访问冲突（STATUS_ACCESS_VIOLATION）：进程读写了不允许访问的内存", nativeCrash: true }],
-  [-1073740791, { kind: "stack_buffer_overrun", summary: "紧急中止（STATUS_STACK_BUFFER_OVERRUN）：进程检测到栈缓冲区溢出或主动快速失败", nativeCrash: true }],
-  [1, { kind: "generic_failure", summary: "进程报错退出，具体原因要看日志", nativeCrash: false }],
+  [-1073741819, { kind: "access_violation", summary: "访问冲突：游戏进程读写了不允许访问的内存，多见于显卡驱动、Java 本体或带本地库的 Mod", nativeCrash: true }],
+  [-1073740791, { kind: "stack_buffer_overrun", summary: "进程紧急中止：进程自行触发了紧急中止，Java 遇到致命错误后常以此退出码退出，JVM 错误日志中通常有更多线索", nativeCrash: true }],
+  [1, { kind: "generic_failure", summary: "报错退出：退出码 1 只表示进程报错退出，具体原因请查看日志", nativeCrash: false }],
 ]);
 
 /** 与后端 format!("0x{:08X}", code as u32) 一致。 */
@@ -112,7 +112,7 @@ function mockDiagnoses(log: LaunchLogDto, exitCode: number | null): CrashClueDto
       {
         category: "out_of_memory",
         summary: "内存不足",
-        advice: "调高最大内存（-Xmx），减少同时加载的 Mod 与高清材质。",
+        advice: "请调高最大内存（-Xmx），并减少同时加载的 Mod 与高清材质。32 位 Java 无法分配大内存，请改用 64 位 Java。",
         detail: null,
         matched: log.lines[hit].text,
         line: hit + 1,
@@ -126,8 +126,8 @@ function mockDiagnoses(log: LaunchLogDto, exitCode: number | null): CrashClueDto
   return [
     {
       category: "native_crash",
-      summary: `游戏进程异常退出，${known.summary}`,
-      advice: "先更新显卡驱动，再换一个 Java 版本试试；带本地库的 Mod 也可能是线索。",
+      summary: `游戏进程异常退出（退出码 ${exitHex(exitCode)}，${known.summary}）`,
+      advice: "日志中未匹配到已知原因。此问题常见于显卡驱动、Java 本体或带本地库的 Mod。可先更新显卡驱动，再更换 Java 版本重试。",
       detail: exitHex(exitCode),
       matched: "",
       line: 0,
@@ -161,9 +161,9 @@ const ACCOUNT_FAILURE_CODES: ReadonlySet<string> = new Set(["account_relogin", "
 
 /** 降级被拒绝时正文里的原因，与后端的说法一致。 */
 const OFFLINE_FALLBACK_REFUSAL_TEXT: Readonly<Record<OfflineFallbackRefusal, string>> = {
-  offline_account: "离线账户本来就不经验证",
+  offline_account: "离线账户本身不经过验证",
   relogin_required: "登录已失效，需要重新登录",
-  no_recent_failure: "没有这个账户最近一次验证失败的记录，先重试一次启动",
+  no_recent_failure: "未找到此账户最近一次验证失败的记录，请先重试启动",
 };
 
 let occupant: Occupant | null = null;
@@ -337,7 +337,7 @@ function checkQuickPlay(versionId: string, quickPlay: QuickPlayArg): void {
   if (quickPlay.kind === "singleplayer") {
     const worlds = mockInstanceWorlds(versionId);
     if (worlds === null || !worlds.includes(quickPlay.world_dir_name)) {
-      throw new IpcError("world_not_found", `实例 ${versionId} 里没有存档 ${quickPlay.world_dir_name}`, { version_id: versionId, world: quickPlay.world_dir_name });
+      throw new IpcError("world_not_found", `未找到实例 ${versionId} 中的存档 ${quickPlay.world_dir_name}`, { version_id: versionId, world: quickPlay.world_dir_name });
     }
     return;
   }
@@ -352,7 +352,7 @@ function busy(current: Occupant): IpcError {
 
 function refuseOfflineFallback(name: string, reason: OfflineFallbackRefusal): IpcError {
   const detail: OfflineFallbackRefusedDetail = { field: OFFLINE_FALLBACK_FIELD, reason, account: name };
-  return new IpcError("invalid_argument", `${name} 不能以离线方式进单人：${OFFLINE_FALLBACK_REFUSAL_TEXT[reason]}`, detail);
+  return new IpcError("invalid_argument", `${name} 无法以离线方式进单人：${OFFLINE_FALLBACK_REFUSAL_TEXT[reason]}`, detail);
 }
 
 /**
@@ -423,7 +423,7 @@ async function launchGame(args: MockArgs): Promise<LaunchedDto> {
       emitPhase(taskId, index);
       pushLines(versionId, [line("launcher", "info", STAGES[index].label)]);
       if (index === 0 && offlineAs !== null) {
-        pushLines(versionId, [line("launcher", "warn", `以离线方式进单人：${offlineAs} 这一局不经账户验证，只能玩单人游戏`)]);
+        pushLines(versionId, [line("launcher", "warn", `以离线方式进单人：${offlineAs} 本次游戏未验证账户，只能游玩单人游戏`)]);
       }
       // 降级启动不刷新登录，账户验证类的失败轮不到它；别的阶段的失败照常
       const skipped = failure !== null && offlineAs !== null && ACCOUNT_FAILURE_CODES.has(failure.code);
@@ -470,7 +470,7 @@ function finishGame(exitCode: number | null, killed: boolean, durationMs: number
     );
   }
   const code = exitCode === null ? "未知" : String(exitCode);
-  pushLines(versionId, [line("launcher", crashed ? "error" : "info", `游戏${crashed ? "异常" : ""}退出（退出码 ${code}）`)]);
+  pushLines(versionId, [line("launcher", crashed ? "error" : "info", `游戏${crashed ? "异常退出" : killed ? "已结束" : "已退出"}（退出码 ${code}）`)]);
   endLog(versionId, outcome);
   const exitedAt = Date.now();
   addPlay(occupant.gameDir, versionId, exitedAt, durationMs);

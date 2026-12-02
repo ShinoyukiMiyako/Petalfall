@@ -121,7 +121,7 @@ afterEach(() => {
 describe("设置 · 游戏：存档备份", () => {
   it("默认：自动备份开，每个存档保留 5 份，总量上限 20 GB；下拉列出常用几档", async () => {
     await mountGame();
-    expect(card().textContent).toContain("游戏退出后自动备份玩过的存档，备份放在游戏目录下，删除实例也不会带走");
+    expect(card().textContent).toContain("游戏退出后自动备份游玩过的存档。备份存放在游戏目录下，删除实例时仍保留");
     expect(autoSwitch().getAttribute("aria-checked")).toBe("true");
     expect(select("每个存档保留").textContent).toBe("5 份");
     expect(select("总量上限").textContent).toBe("20 GB");
@@ -130,7 +130,7 @@ describe("设置 · 游戏：存档备份", () => {
   });
 
   it("「游戏启动后」选了关闭：自动备份开着也写明不会备份，关掉开关这行就没了", async () => {
-    const NOTE = `「游戏启动后」选了「关闭${APP_NAME}」，游戏退出时不会自动备份存档`;
+    const NOTE = `「游戏启动后」已设为「关闭${APP_NAME}」，游戏退出时不自动备份存档`;
     config = configDto({ after_launch: "close" });
     await mountGame();
     expect(card().textContent).toContain(NOTE);
@@ -208,6 +208,6 @@ describe("设置 · 游戏：存档备份", () => {
     await mountGame();
     await pick("每个存档保留", "3 份");
     expect(select("每个存档保留").textContent).toBe("5 份");
-    expect(launcher.state.toasts.map((t) => [t.tone, t.title])).toContainEqual(["error", "没能保存「每个存档保留」"]);
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title])).toContainEqual(["error", "无法保存「每个存档保留」"]);
   });
 });

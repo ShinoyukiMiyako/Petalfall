@@ -96,10 +96,10 @@ describe("清单上关于「自动下载受限的 CurseForge 文件」的提示"
     size: 3,
   });
   const FILES = [blockedFile("locked.jar", 90), blockedFile("dep.jar", 91)];
-  const INTRO = "这 2 个文件的作者不允许启动器直接下载。到 CurseForge 网页下载后，回到这里重新检查。";
-  const OFF = `在「设置 → 下载」里打开「自动下载受限的 CurseForge 文件」后，重新安装或重新导入时${APP_NAME}会先尝试直接下载。`;
-  const ON_FAILED = `已打开「自动下载受限的 CurseForge 文件」。${APP_NAME}直接下载不到的才会留在清单里；清单要是打开这一项之前留下的，点「重新安装」会再试一次。`;
-  const ON_IMPORT = `已打开「自动下载受限的 CurseForge 文件」。清单里的是${APP_NAME}直接下载也下不到的文件，仍要手动下载。`;
+  const INTRO = "这 2 个文件的作者不允许启动器直接下载。请从 CurseForge 网页下载后，返回此处重新检查。";
+  const OFF = `在「设置 → 下载」中开启「自动下载受限的 CurseForge 文件」后，重新安装或重新导入时${APP_NAME}将先尝试直接下载。`;
+  const ON_FAILED = `已开启「自动下载受限的 CurseForge 文件」。清单中只保留${APP_NAME}无法直接下载的文件。如清单在开启此项前生成，点击「重新安装」将再次尝试。`;
+  const ON_IMPORT = `已开启「自动下载受限的 CurseForge 文件」。清单中的文件${APP_NAME}也无法直接下载，仍需手动下载。`;
 
   const flush = () =>
     act(async () => {
@@ -189,7 +189,7 @@ describe("清单上关于「自动下载受限的 CurseForge 文件」的提示"
       restricted(true);
       const onAllFound = vi.fn();
       await mount("failed", onAllFound);
-      expect(footer()).toEqual(["重新安装", "关闭", "我已下载，重新检查"]);
+      expect(footer()).toEqual(["重新安装", "关闭", "已下载，重新检查"]);
       expect(footerButton("重新安装").dataset.variant).toBe("secondary");
 
       act(() => footerButton("重新安装").click());
@@ -205,7 +205,7 @@ describe("清单上关于「自动下载受限的 CurseForge 文件」的提示"
     ])("%s：没找齐时底栏只有「关闭」与检查", async (_name, origin, enabled) => {
       restricted(enabled);
       await mount(origin);
-      expect(footer()).toEqual(["关闭", "我已下载，重新检查"]);
+      expect(footer()).toEqual(["关闭", "已下载，重新检查"]);
     });
 
     it("开着、从失败任务打开：找到一部分时次要的那颗还在；全部找到后主按钮换成「重新安装」，次要的拿掉，只剩一颗，点了重排一次", async () => {
@@ -213,13 +213,13 @@ describe("清单上关于「自动下载受限的 CurseForge 文件」的提示"
       const onAllFound = vi.fn();
       seedMockDownloads(["locked.jar"]);
       await mount("failed", onAllFound);
-      act(() => footerButton("我已下载，重新检查").click());
+      act(() => footerButton("已下载，重新检查").click());
       await flush();
-      expect(dialog().textContent).toContain("找到 1 个，还差 1 个。");
-      expect(footer()).toEqual(["重新安装", "关闭", "我已下载，重新检查"]);
+      expect(dialog().textContent).toContain("找到 1 个，仍缺 1 个。");
+      expect(footer()).toEqual(["重新安装", "关闭", "已下载，重新检查"]);
 
       seedMockDownloads(["dep.jar"]);
-      act(() => footerButton("我已下载，重新检查").click());
+      act(() => footerButton("已下载，重新检查").click());
       await flush();
       expect(dialog().textContent).toContain("2 个文件都已找到。");
       expect(footer()).toEqual(["关闭", "重新安装"]);
@@ -238,7 +238,7 @@ describe("清单上关于「自动下载受限的 CurseForge 文件」的提示"
       const gate = deferred<void>();
       ipc.overrides.set("claim_blocked_files", (args) => gate.promise.then(() => mockInvoke("claim_blocked_files", args)));
       await mount("failed", onAllFound);
-      act(() => footerButton("我已下载，重新检查").click());
+      act(() => footerButton("已下载，重新检查").click());
       await flush();
       expect(footer()).toEqual(["重新安装", "关闭", "正在检查…"]);
       const early = footerButton("重新安装");

@@ -879,9 +879,9 @@ describe("下载队列：发起时的游戏目录", () => {
 
   it("重试挡不挡：同一目录（写法不同也算）不挡；别的目录写明发起于哪里；不知道发起于哪里、当前目录还没读到都挡并各自说明", () => {
     expect(retryGameDirReason(backup(A), "d:/games/.minecraft/")).toBeNull();
-    expect(retryGameDirReason(backup(A), B)).toBe(`这个任务发起于游戏目录 ${A}，切回去再重试`);
-    expect(retryGameDirReason(backup(null), A)).toBe("这条任务记录是旧版本留下的，不知道发起于哪个游戏目录，不能重试；需要的话重新发起");
-    expect(retryGameDirReason(backup(A), null)).toBe("还没读到当前的游戏目录，读到后再重试");
+    expect(retryGameDirReason(backup(A), B)).toBe(`此任务发起于游戏目录 ${A}，请切换回该目录后重试`);
+    expect(retryGameDirReason(backup(null), A)).toBe("此任务记录来自旧版本，缺少发起时的游戏目录，因此不能重试。如有需要，请重新发起");
+    expect(retryGameDirReason(backup(A), null)).toBe("尚未读取到当前游戏目录，请在读取完成后重试");
   });
 
   it("Java 下载与游戏目录无关，从不挡；旧日志里的移动按源目录判断，源目录不是字符串按日志坏了报错", () => {
@@ -889,7 +889,7 @@ describe("下载队列：发起时的游戏目录", () => {
     expect(retryGameDirReason(java, null)).toBeNull();
     expect(retryGameDirReason(java, B)).toBeNull();
     expect(retryGameDirReason(move(null), A)).toBeNull();
-    expect(retryGameDirReason(move(null), B)).toBe(`这个任务发起于游戏目录 ${A}，切回去再重试`);
+    expect(retryGameDirReason(move(null), B)).toBe(`此任务发起于游戏目录 ${A}，请切换回该目录后重试`);
     expect(() => retryGameDirReason({ ...move(null), spec: { command: "move_instance", args: { id: "生存" } } }, A)).toThrow("移动任务 m1 的参数 source 应为字符串");
   });
 
@@ -916,12 +916,12 @@ describe("下载队列：发起时的游戏目录", () => {
       failed("other", { kind: "mod", instanceId: "创造", spec: { command: "install_mods", args: { versionId: "创造", items: [] } } }),
       task("j1", { status: "failed", gameDir: A }),
     ];
-    expect(tasks.map((t) => retryBlockedReason(t, A, moving))).toEqual(["实例正在移到其他游戏目录", "实例正在移到其他游戏目录", null, null, null, null]);
+    expect(tasks.map((t) => retryBlockedReason(t, A, moving))).toEqual(["实例正在移动到其他游戏目录", "实例正在移动到其他游戏目录", null, null, null, null]);
     expect(tasks.filter((t) => batchRetryable(t, A, moving)).map((t) => t.id)).toEqual(["create", "import", "other", "j1"]);
     // 移动有了结局（不在 moving 里）就不挡
     expect(retryBlockedReason(tasks[0], A, new Set(["创造"]))).toBeNull();
     // 目录对不上是切回去之前一直成立的原因，先说它
-    expect(retryBlockedReason(backup(B), A, moving)).toBe(`这个任务发起于游戏目录 ${B}，切回去再重试`);
+    expect(retryBlockedReason(backup(B), A, moving)).toBe(`此任务发起于游戏目录 ${B}，请切换回该目录后重试`);
   });
 
   it("导入以包里的路径不安全失败：原样再试结果必然相同，重试带原因挡下、批量不收；版本目录被占与网络失败照常；发起于别的目录时也先说这个原因", () => {
@@ -941,7 +941,7 @@ describe("下载队列：发起时的游戏目录", () => {
       imported("occupied", { code: "modpack_base_occupied", message: "游戏目录里已有一个叫「1.20.1」的版本，它装着 Forge，不是这个整合包要用的原版 1.20.1。导入会把它的版本文件换掉，先给它改个名字再导入" }),
       imported("network", { code: "network_failed", message: "连接超时" }),
     ];
-    const repeats = "原样重试，结果不会变";
+    const repeats = "按原样重试将得到相同结果";
     expect(tasks.map((t) => retryBlockedReason(t, A, new Set()))).toEqual([repeats, repeats, null, null]);
     expect(tasks.filter((t) => batchRetryable(t, A, new Set())).map((t) => t.id)).toEqual(["occupied", "network"]);
     // 读包阶段就定下来的几种同样挡；清单不合法（导出也会报）与包损坏（读盘的暂时故障也会报）照常给重试
@@ -952,7 +952,7 @@ describe("下载队列：发起时的游戏目录", () => {
     expect(retryBlockedReason(imported("elsewhere", collision, B), A, new Set())).toBe(repeats);
     expect(retryBlockedReason(imported("unknown", collision), null, new Set())).toBe(repeats);
     // 别的失败照旧先看目录
-    expect(retryBlockedReason(imported("network-elsewhere", { code: "network_failed", message: "连接超时" }, B), A, new Set())).toBe(`这个任务发起于游戏目录 ${B}，切回去再重试`);
+    expect(retryBlockedReason(imported("network-elsewhere", { code: "network_failed", message: "连接超时" }, B), A, new Set())).toBe(`此任务发起于游戏目录 ${B}，请切换回该目录后重试`);
   });
 
   it("移动成功后已结束的失败与取消跟着实例记到目标目录：同一实例（不分大小写）、已知发起于源目录的才迁；新建导入、移动、已完成、排队中、别的实例、别的目录与旧记录不动", () => {
@@ -992,7 +992,7 @@ describe("下载队列：发起时的游戏目录", () => {
     // 迁过去的只换游戏目录，结局与参数原样
     expect(followed[1]).toEqual({ ...tasks[1], gameDir: B });
     // 迁过去之后：源目录里不再挂着一个注定失败的重试，切到目标目录照常重试
-    expect(retryGameDirReason(followed[1], A)).toBe(`这个任务发起于游戏目录 ${B}，切回去再重试`);
+    expect(retryGameDirReason(followed[1], A)).toBe(`此任务发起于游戏目录 ${B}，请切换回该目录后重试`);
     expect(retryGameDirReason(followed[1], "e:/hmcl/.minecraft")).toBeNull();
     expect(commandGameDir(followed[1])).toBe(B);
     // 实例名不分大小写，与后端的锁键一致；旧日志里的移动没有 gameDir，按源目录认
@@ -1085,7 +1085,7 @@ describe("下载队列：状态容器", () => {
 
   it("全部重试：同一实例上的补全与装 Mod 一起重新排队时，只先开始补全，装 Mod 等补全结束再开始", async () => {
     const failed = (id: string, command: string, args: Record<string, unknown>, kind: Task["kind"]): TaskRecordDto =>
-      record(id, "failed", { kind, instance_id: "生存", error: { code: "network_failed", message: "连不上" }, spec: { command, args } });
+      record(id, "failed", { kind, instance_id: "生存", error: { code: "network_failed", message: "无法连接" }, spec: { command, args } });
     ipc.overrides.set("load_task_journal", () => ({
       seq: 0,
       tasks: [
@@ -1172,7 +1172,7 @@ describe("下载队列：状态容器", () => {
     const saved = callsOf(ipc, "set_instance_settings");
     expect(saved).toHaveLength(1);
     expect(saved[0]).toMatchObject({ id: "生存", settings: { java: "C:/java.exe", memory_mb: null } });
-    expect(store.getState().toasts.filter((x) => x.tone === "success").map((x) => [x.title, x.body])).toEqual([["Java 21 已就绪", "「生存」下次启动会用它"]]);
+    expect(store.getState().toasts.filter((x) => x.tone === "success").map((x) => [x.title, x.body])).toEqual([["Java 21 已就绪", "「生存」将在下次启动时使用"]]);
     store.stop();
   });
 
@@ -1183,7 +1183,7 @@ describe("下载队列：状态容器", () => {
     runs.get(`${store.getState().tasks[0].id}#1`)?.resolve(runtime("21.0.5"));
     await settle();
     expect(callsOf(ipc, "set_instance_settings")).toEqual([]);
-    expect(store.getState().toasts.at(-1)).toMatchObject({ title: "Java 21 已就绪", body: "需要它的实例会自动使用" });
+    expect(store.getState().toasts.at(-1)).toMatchObject({ title: "Java 21 已就绪", body: "需要此 Java 的实例将自动使用" });
     store.stop();
   });
 

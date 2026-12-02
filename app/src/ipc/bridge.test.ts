@@ -239,7 +239,7 @@ describe("Tauri 窗口里走真命令", () => {
   it("无法识别的错误照样抛出，正文带原始值", async () => {
     vi.mocked(tauriInvoke).mockRejectedValueOnce(42);
     const error = await invoke("x").catch((e: unknown) => e);
-    expect(error).toMatchObject({ code: "unknown", message: "后端返回了无法识别的错误：42", detail: 42 });
+    expect(error).toMatchObject({ code: "unknown", message: "后端返回无法识别的错误：42", detail: 42 });
     expect(isCancelled(error)).toBe(false);
   });
 
@@ -265,6 +265,6 @@ describe("toIpcError", () => {
 
   it("缺 message 的对象不算结构化错误", () => {
     const error = toIpcError({ code: "network" });
-    expect(error).toMatchObject({ code: "unknown", message: '后端返回了无法识别的错误：{"code":"network"}' });
+    expect(error).toMatchObject({ code: "unknown", message: '后端返回无法识别的错误：{"code":"network"}' });
   });
 });

@@ -17,7 +17,7 @@ export const MEMORY_STEP_MB = 512;
 /** 刻度候选（GB）。 */
 export const MEMORY_MARKS_GB = [2, 4, 8, 16, 32, 64] as const;
 
-export const MEMORY_WARN_COPY = "超过物理内存一半，系统和浏览器可能会被挤到卡顿";
+export const MEMORY_WARN_COPY = "超过物理内存一半，系统与浏览器可能因内存不足而卡顿";
 
 /** 滑杆上限：物理内存向下取整到 512 MB。 */
 export function memoryMaxMb(totalMb: number): number {

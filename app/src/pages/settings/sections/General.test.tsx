@@ -229,7 +229,7 @@ describe("设置页常规分区：界面语言", () => {
 });
 
 describe("设置页常规分区：游戏启动后关闭与自动备份", () => {
-  const NOTE = `「游戏启动后」选了「关闭${APP_NAME}」，游戏退出时不会自动备份存档`;
+  const NOTE = `「游戏启动后」已设为「关闭${APP_NAME}」，游戏退出时不自动备份存档`;
   // 退场中的提醒行带 inert：假定时器下淡出走不完，节点会留在文档里，不算在页面上
   const page = () => {
     const copy = document.body.cloneNode(true) as HTMLElement;
@@ -254,7 +254,7 @@ describe("设置页常规分区：游戏启动后关闭与自动备份", () => {
   it("选最小化：说明写进程起来后，不写游戏窗口出现后（拿到进程就最小化，这时窗口还没出来）", async () => {
     await mountGeneral();
     await choose("最小化");
-    expect(page()).toContain(`游戏进程起来后${APP_NAME}缩到任务栏，结束后再弹回来`);
+    expect(page()).toContain("游戏进程启动后最小化到任务栏，游戏退出后还原窗口");
     expect(page()).not.toContain("游戏窗口出现后");
   });
 

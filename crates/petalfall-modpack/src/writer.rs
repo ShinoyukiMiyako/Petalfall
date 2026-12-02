@@ -374,31 +374,31 @@ fn verify(pack: &ExportPack, dest: &Path, written: &BTreeMap<String, u64>) -> Re
     let archive = read_pack(dest).map_err(|err| fail(petalfall_base::error_with_causes(&err)))?;
     let manifest = &archive.manifest;
     if manifest.format != PackFormat::Modrinth {
-        return Err(fail("读回来不是 Modrinth 格式".to_owned()));
+        return Err(fail("回读结果不是 Modrinth 格式".to_owned()));
     }
     if manifest.name != pack.name.trim() {
-        return Err(fail(format!("名称读回来是 {}", manifest.name)));
+        return Err(fail(format!("回读的名称为 {}", manifest.name)));
     }
     if manifest.version.as_deref() != Some(pack.version_id.trim()) {
-        return Err(fail(format!("版本读回来是 {:?}", manifest.version)));
+        return Err(fail(format!("回读的版本为 {:?}", manifest.version)));
     }
     if manifest.minecraft != pack.minecraft.trim() {
-        return Err(fail(format!("游戏版本读回来是 {}", manifest.minecraft)));
+        return Err(fail(format!("回读的游戏版本为 {}", manifest.minecraft)));
     }
     let expected_loader = pack.loader.as_ref().map(|l| PackLoader {
         kind: l.kind,
         version: l.version.trim().to_owned(),
     });
     if manifest.loader != expected_loader {
-        return Err(fail(format!("加载器读回来是 {:?}", manifest.loader)));
+        return Err(fail(format!("回读的加载器为 {:?}", manifest.loader)));
     }
 
     let RemoteFiles::Modrinth(files) = &manifest.remote else {
-        return Err(fail("读回来的远程文件不是 Modrinth 格式".to_owned()));
+        return Err(fail("回读的远程文件不是 Modrinth 格式".to_owned()));
     };
     if files.len() != pack.files.len() {
         return Err(fail(format!(
-            "清单里有 {} 个文件，要写的是 {} 个",
+            "清单中有 {} 个文件，应为 {} 个",
             files.len(),
             pack.files.len()
         )));
@@ -409,11 +409,14 @@ fn verify(pack: &ExportPack, dest: &Path, written: &BTreeMap<String, u64>) -> Re
             || read.size != expected.size
             || read.urls != expected.downloads
         {
-            return Err(fail(format!("{} 读回来与要写的不一致", expected.path)));
+            return Err(fail(format!(
+                "{} 的回读结果与写入内容不一致",
+                expected.path
+            )));
         }
         if let Some(url) = read.urls.iter().find(|url| !is_export_download_url(url)) {
             return Err(fail(format!(
-                "{} 的下载地址 {url} 不能写进导出的整合包",
+                "{} 的下载地址 {url} 不能写入导出的整合包",
                 expected.path
             )));
         }
@@ -426,7 +429,7 @@ fn verify(pack: &ExportPack, dest: &Path, written: &BTreeMap<String, u64>) -> Re
         .collect();
     if &overrides != written {
         return Err(fail(format!(
-            "覆盖文件读回来 {} 个，写入的是 {} 个，或有大小对不上",
+            "覆盖文件回读 {} 个，写入 {} 个，或部分文件大小不一致",
             overrides.len(),
             written.len()
         )));
@@ -881,38 +884,38 @@ mod tests {
             {
                 let v = spliced("1.21.1", '/');
                 let reason =
-                    format!("dependencies.minecraft 的游戏版本号「{v}」不能用：含路径分隔符");
+                    format!("dependencies.minecraft 的游戏版本号「{v}」不可用：含路径分隔符");
                 (minecraft(v), reason)
             },
             {
                 let v = spliced("1.21.1", ':');
                 let reason = format!(
-                    "dependencies.minecraft 的游戏版本号「{v}」不能用：含冒号（盘符或备用数据流）"
+                    "dependencies.minecraft 的游戏版本号「{v}」不可用：含冒号（盘符或备用数据流）"
                 );
                 (minecraft(v), reason)
             },
             (
                 minecraft("1.21.1.".into()),
-                "dependencies.minecraft 的游戏版本号「1.21.1.」不能用：有段以点或空格结尾".into(),
+                "dependencies.minecraft 的游戏版本号「1.21.1.」不可用：有段以点或空格结尾".into(),
             ),
             (
                 minecraft("..".into()),
-                "dependencies.minecraft 的游戏版本号「..」不能用：含 . 或 .. 段".into(),
+                "dependencies.minecraft 的游戏版本号「..」不可用：含 . 或 .. 段".into(),
             ),
             {
                 let v = spliced("47.3.0", '\\');
-                let reason = format!("dependencies.forge 的加载器版本号「{v}」不能用：含反斜杠");
+                let reason = format!("dependencies.forge 的加载器版本号「{v}」不可用：含反斜杠");
                 (loader(PackLoaderKind::Forge, v), reason)
             },
             {
                 let v = spliced("21.1.77", '/');
                 let reason =
-                    format!("dependencies.neoforge 的加载器版本号「{v}」不能用：含路径分隔符");
+                    format!("dependencies.neoforge 的加载器版本号「{v}」不可用：含路径分隔符");
                 (loader(PackLoaderKind::NeoForge, v), reason)
             },
             (
                 loader(PackLoaderKind::Fabric, "0.16.9.".into()),
-                "dependencies.fabric-loader 的加载器版本号「0.16.9.」不能用：有段以点或空格结尾"
+                "dependencies.fabric-loader 的加载器版本号「0.16.9.」不可用：有段以点或空格结尾"
                     .into(),
             ),
         ];

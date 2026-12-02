@@ -189,7 +189,7 @@ export function hasConditions(filters: DiscoverFilters): boolean {
  * 借用说的是实例的加载器能加载另一家写的 Mod。整合包导入后按它自己声明的加载器新建实例，不装进适配实例，「整合包」下不借。
  * 「全部」里 Mod 与整合包混在一起，平台只收一份加载器条件，照 Mod 借：「全部」是默认类型，不借就把只标被借那一家、却装得进
  * 适配实例的 Mod 在平台那一步筛掉，正是借用要解决的问题；代价是结果里混进只标被借那一家的整合包，它们的版本在详情里
- * 不算适配（fitsInstance 对整合包不借），不会被默认当成「能装进我的实例」。
+ * 不算适配（fitsInstance 对整合包不借），不会被默认当成「可安装到已有实例」。
  */
 function searchLoaders(filters: DiscoverFilters, candidates: readonly InstanceSummary[]): LoaderChoice[] {
   if (filters.loader === null || !loaderFilterApplies(filters.kind)) return [];
@@ -325,7 +325,7 @@ export function installedBySource(rows: readonly InstanceSources[] | undefined, 
   return out;
 }
 
-/** 已装入几个实例：任一来源（合并卡有两个）出现在实例的已装 Mod 里就算。 */
+/** 已安装到几个实例：任一来源（合并卡有两个）出现在实例的已装 Mod 里就算。 */
 export function installedCount(entry: SearchEntry, installed: ReadonlyMap<string, ReadonlySet<string>>): number {
   const keys = entry.sources.length > 0 ? entry.sources.map((s) => `${s.platform}:${s.project_id}`) : [hitKey(entry)];
   let n = 0;

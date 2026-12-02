@@ -351,7 +351,7 @@ describe("Page", () => {
   it("宽度与锁高标记，页头标题命名页面", () => {
     view = render(
       <Page width="narrow" fill aria-labelledby="title">
-        <PageHeader title="设置" subtitle="常规 · 改动立即生效" titleId="title" actions={<span>动作</span>} />
+        <PageHeader title="设置" subtitle="常规 · 更改立即生效" titleId="title" actions={<span>动作</span>} />
       </Page>,
     );
     const page = view.container.firstElementChild as HTMLElement;
@@ -360,7 +360,7 @@ describe("Page", () => {
     expect(page.getAttribute("aria-labelledby")).toBe("title");
     expect(page.querySelector("h1")?.id).toBe("title");
     expect(page.querySelector("h1")?.textContent).toBe("设置");
-    expect(page.querySelector("p")?.textContent).toBe("常规 · 改动立即生效");
+    expect(page.querySelector("p")?.textContent).toBe("常规 · 更改立即生效");
   });
 
   it("页头副标题：不传就没有这一行；传 null 时占着一行高的空位，副标题到达时同一行填上文字", () => {

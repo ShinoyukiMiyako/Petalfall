@@ -189,19 +189,19 @@ export default function DiscoverPage({ route }: PageProps<"discover">) {
   // 引用稳定：结果卡包着 memo，页面因输入、筛选或详情开合重渲染时几百张卡不跟着重渲染
   const open = useCallback((entry: SearchEntry) => setDetail({ platform: entry.platform, projectId: entry.project_id, sources: entry.sources, listedType: entry.resource_type }), []);
 
-  // 「已装入 n 个实例」只对 Mod 有意义：结果里确实有 Mod 时才读，全部实例的已装来源一条命令取齐
+  // 「已安装到 n 个实例」只对 Mod 有意义：结果里确实有 Mod 时才读，全部实例的已装来源一条命令取齐
   const readyIds = useMemo(() => instances.filter((i) => i.status === "ready" && !i.placeholder).map((i) => i.id), [instances]);
   const sources = useInstalledSources(pages.hits.some((e) => e.resource_type === "mod") ? readyIds : null);
   const installed = useMemo(() => installedBySource(sources.data, readyIds), [sources.data, readyIds]);
   // 读不出的实例按没装处理，与实例列表照常显示它一致；原因留在控制台，不打断找资源
   const sourcesError = sources.error;
   useEffect(() => {
-    if (sourcesError !== null) console.warn("全部实例的已装 Mod 来源读不出来，发现页的「已装入」暂不计数", sourcesError);
+    if (sourcesError !== null) console.warn("全部实例的已装 Mod 来源读不出来，发现页的「已安装到」暂不计数", sourcesError);
   }, [sourcesError]);
   const sourceRows = sources.data;
   useEffect(() => {
     if (sourceRows === undefined) return;
-    for (const row of sourceRows) if (row.status === "error") console.warn(`「${row.version_id}」的已装 Mod 来源读不出来，发现页的「已装入」不计这个实例`, row.error);
+    for (const row of sourceRows) if (row.status === "error") console.warn(`「${row.version_id}」的已装 Mod 来源读不出来，发现页的「已安装到」不计这个实例`, row.error);
   }, [sourceRows]);
 
   return (

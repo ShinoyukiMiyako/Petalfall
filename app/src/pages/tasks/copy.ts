@@ -8,31 +8,31 @@ import { THROUGHPUT_SAMPLES } from "./constants";
 export const TASKS_COPY = {
   subtitleActive: (downloading: number, queued: number) => `${downloading} 个下载中，${queued} 个排队 · 最多 ${MAX_PARALLEL_TASKS} 个并行`,
   subtitleLocal: (running: number) => `${running} 个任务进行中 · 最多 ${MAX_PARALLEL_TASKS} 个并行`,
-  subtitleIdle: "队列空闲 · 新建实例、装 Mod、导入整合包都会排到这里",
+  subtitleIdle: "队列空闲 · 新建实例、安装 Mod、导入整合包的任务将在此处排队",
   cancelAll: "全部取消",
   clearFinished: (count: number) => (count > 0 ? `清除已结束（${count}）` : "清除已结束"),
 
   flow: {
     ringLabel: "全部活动任务的总进度",
     /** 总进度环没有可算的进度时，读屏接在名称后的说明：区分「没有任务」与「有任务但大小还不知道」。 */
-    ringEmpty: { idle: "没有进行中的下载", unknown: "任务大小还不知道，暂无总进度" },
+    ringEmpty: { idle: "暂无进行中的下载", unknown: "任务大小待定，暂无总进度" },
     running: "当前总速度",
     waiting: "等待开始",
     idle: "全部下载已完成",
     remaining: (bytes: string, eta: string) => `剩余 ${bytes} · ${eta}`,
-    idleSub: "新任务开始后这里会画出吞吐曲线",
+    idleSub: "新任务开始后，此处将显示吞吐曲线",
     downloaded: "已下载",
     processed: "已处理",
     batchTotal: "本批合计",
-    chartIdle: `最近 ${THROUGHPUT_SAMPLES} 秒没有下载流量`,
+    chartIdle: `最近 ${THROUGHPUT_SAMPLES} 秒无下载流量`,
   },
 
   lanes: {
     title: "并行通道",
-    subtitle: `同一时间最多 ${MAX_PARALLEL_TASKS} 个任务在跑`,
+    subtitle: `最多同时运行 ${MAX_PARALLEL_TASKS} 个任务`,
     idle: "空闲",
-    queued: (count: number) => `还有 ${count} 个在排队，空出通道后按加入顺序开始`,
-    none: "没有排队的任务",
+    queued: (count: number) => `另有 ${count} 个任务在排队，通道空闲后按加入顺序开始`,
+    none: "暂无排队的任务",
     progressLabel: (title: string) => joinMixed(title, "的进度"),
   },
 
@@ -57,7 +57,7 @@ export const TASKS_COPY = {
     viewInstance: "查看实例",
     failedTag: "失败",
     progressLabel: (title: string) => joinMixed(title, "的进度"),
-    stageLabel: (title: string) => joinMixed(title, "当前这一步的进度"),
+    stageLabel: (title: string) => joinMixed(title, "当前步骤的进度"),
     sizePending: "大小待定",
     waitingData: "等待数据",
     transfer: (done: string, total: string) => `${done} / ${total}`,
@@ -81,16 +81,16 @@ export const TASKS_COPY = {
   },
 
   empty: {
-    title: "下载队列是空的",
-    body: `新建实例、导入整合包、安装 Mod 时，任务会排在这里，最多 ${MAX_PARALLEL_TASKS} 个同时进行。`,
+    title: "下载队列为空",
+    body: `新建实例、导入整合包、安装 Mod 时，任务将在此处排队。最多 ${MAX_PARALLEL_TASKS} 个任务同时进行。`,
     discover: "去发现",
     create: "新建实例",
   },
 
   filterEmpty: {
-    active: { title: "没有进行中的任务" },
-    done: { title: "还没有完成的任务", body: "或者已经被清除了。" },
-    failed: { title: "没有失败或取消的任务" },
+    active: { title: "暂无进行中的任务" },
+    done: { title: "暂无已完成的任务", body: "已完成的任务可能已被清除。" },
+    failed: { title: "暂无失败或取消的任务" },
   },
 
   loadError: {
@@ -99,8 +99,8 @@ export const TASKS_COPY = {
 
 
   offline: {
-    title: "没有网络连接",
-    body: "进行中的下载会继续重试，重试用完仍连不上时记为失败；联网后可以再重试。",
+    title: "无网络连接",
+    body: "进行中的下载将继续重试，重试次数用尽仍无法连接时记为失败。联网后可重试。",
     retryReason: "联网后才能重试",
   },
 } as const;

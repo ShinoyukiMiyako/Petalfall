@@ -26,7 +26,7 @@ describe("单个目标的判定", () => {
       match: match("a", { state: "installed", installed: { file_name: "x.jar", version_id: "v1", version_number: "1.0.0", world: null }, best_version: modVersion("v2", { version_number: "1.1.0" }) }),
       resourceType: "mod",
     });
-    expect([v.kind, v.selectable, v.reason, v.version?.version_id]).toEqual(["updatable", true, "已装 1.0.0，将换成 1.1.0", "v2"]);
+    expect([v.kind, v.selectable, v.reason, v.version?.version_id]).toEqual(["updatable", true, "已安装 1.0.0，将更换为 1.1.0", "v2"]);
   });
 
   it("已装的就是最佳版本、或最佳版本不匹配：已安装，不可勾选", () => {
@@ -43,21 +43,21 @@ describe("单个目标的判定", () => {
   it("实例正在安装、已损坏、矩阵还没覆盖到：不可用，原因各不相同", () => {
     const m = match("a");
     expect(targetVerdict({ instance: summary("a", { status: "installing" }), match: m, resourceType: "mod" }).reason).toBe("实例正在安装");
-    expect(targetVerdict({ instance: summary("a", { status: "broken" }), match: m, resourceType: "mod" }).reason).toBe("实例已损坏，先修复");
+    expect(targetVerdict({ instance: summary("a", { status: "broken" }), match: m, resourceType: "mod" }).reason).toBe("实例已损坏，请先修复");
     const judging = targetVerdict({ instance: summary("a"), match: null, resourceType: "mod" });
     expect([judging.kind, judging.selectable, judging.reason]).toEqual(["unavailable", false, "正在判断能否安装…"]);
   });
 
   describe("损坏实例：只有补全修得好的才叫人先修复", () => {
-    const LOST = "缺少版本 JSON，也没有记下当初装的是什么";
+    const LOST = "缺少版本 JSON，且未记录原先安装的内容";
     const marker = (kind: "install" | "repair" | "modpack" | "unknown") => ({ kind, outcome: "failed" as const, startedAt: null, spec: null, error: null });
     const broken = (overrides: Parameters<typeof summary>[1]) => summary("旧电脑拷来的", { status: "broken", brokenReason: "缺少版本 JSON", mcVersion: null, ...overrides });
     const judge = (instance: ReturnType<typeof summary>) => targetVerdict({ instance, match: match("旧电脑拷来的"), resourceType: "mod" });
 
-    it("修得好的（没有标记、上次安装或补全没做完）仍是「实例已损坏，先修复」", () => {
+    it("修得好的（没有标记、上次安装或补全没做完）仍是「实例已损坏，请先修复」", () => {
       for (const incomplete of [null, marker("install"), marker("repair"), marker("unknown")]) {
         const v = judge(broken({ incomplete }));
-        expect([v.kind, v.selectable, v.reason, v.version]).toEqual(["unavailable", false, "实例已损坏，先修复", null]);
+        expect([v.kind, v.selectable, v.reason, v.version]).toEqual(["unavailable", false, "实例已损坏，请先修复", null]);
       }
     });
 
@@ -75,10 +75,10 @@ describe("单个目标的判定", () => {
     });
 
     it("整合包没导入完的指向重新导入，不论后端报没报原因", () => {
-      const packReason = "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入";
+      const packReason = "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入";
       for (const unrepairableReason of [null, packReason]) {
-        const v = judge(broken({ brokenReason: "整合包没有导入完，删掉这个实例后重新导入", incomplete: marker("modpack"), unrepairableReason }));
-        expect([v.kind, v.selectable, v.reason]).toEqual(["unavailable", false, "整合包没有导入完，删掉后重新导入"]);
+        const v = judge(broken({ brokenReason: "整合包导入未完成，请删除此实例后重新导入", incomplete: marker("modpack"), unrepairableReason }));
+        expect([v.kind, v.selectable, v.reason]).toEqual(["unavailable", false, "整合包导入未完成，请删除后重新导入"]);
       }
     });
   });
@@ -87,12 +87,12 @@ describe("单个目标的判定", () => {
     const moving = summary("生存", { activity: "moving" });
     for (const resourceType of ["mod", "resource_pack"] as const) {
       const v = targetVerdict({ instance: moving, match: match("生存"), resourceType });
-      expect([v.kind, v.selectable, v.reason, v.version]).toEqual(["unavailable", false, "正在移到其他游戏目录", null]);
+      expect([v.kind, v.selectable, v.reason, v.version]).toEqual(["unavailable", false, "正在移动到其他游戏目录", null]);
     }
     // 矩阵还没覆盖到时也直接说在移动，不写「正在判断」
-    expect(targetVerdict({ instance: moving, match: null, resourceType: "mod" }).reason).toBe("正在移到其他游戏目录");
+    expect(targetVerdict({ instance: moving, match: null, resourceType: "mod" }).reason).toBe("正在移动到其他游戏目录");
     // 数据包、光影不必等存档与 Iris 的结果
-    expect(targetVerdict({ instance: moving, match: match("生存"), resourceType: "data_pack", worlds: { status: "ready", worlds: [world("w", 1)] } }).reason).toBe("正在移到其他游戏目录");
+    expect(targetVerdict({ instance: moving, match: match("生存"), resourceType: "data_pack", worlds: { status: "ready", worlds: [world("w", 1)] } }).reason).toBe("正在移动到其他游戏目录");
     expect(targetVerdict({ instance: moving, match: match("生存"), resourceType: "shader", shaderLoader: true }).kind).toBe("unavailable");
     const rows = [{ instance: moving, verdict: targetVerdict({ instance: moving, match: match("生存"), resourceType: "mod" }) }];
     expect(defaultPick(rows, null, "生存")).toEqual([]);
@@ -106,8 +106,8 @@ describe("单个目标的判定", () => {
   it("数据包：存档读取中、读不出、没有存档都不可用；有存档才按矩阵判定", () => {
     const base = { instance: summary("a"), match: match("a"), resourceType: "data_pack" as const };
     expect(targetVerdict({ ...base, worlds: { status: "loading" } }).reason).toBe("正在读取存档…");
-    expect(targetVerdict({ ...base, worlds: { status: "error", message: "拒绝访问" } }).reason).toBe("存档读不出来：拒绝访问");
-    expect(targetVerdict({ ...base, worlds: { status: "ready", worlds: [] } }).reason).toBe("还没有存档，先进游戏建一个世界");
+    expect(targetVerdict({ ...base, worlds: { status: "error", message: "拒绝访问" } }).reason).toBe("无法读取存档：拒绝访问");
+    expect(targetVerdict({ ...base, worlds: { status: "ready", worlds: [] } }).reason).toBe("暂无存档，请先在游戏中创建世界");
     expect(targetVerdict({ ...base, worlds: { status: "ready", worlds: [world("w", 1)] } }).kind).toBe("compatible");
     expect(() => targetVerdict(base)).toThrow(/存档/);
   });
@@ -117,9 +117,9 @@ describe("单个目标的判定", () => {
       match("a", { state: "installed", best_version: modVersion("dp-1"), installed: { file_name: "t.zip", version_id: "dp-1", version_number: null, world: dir } });
     const worlds = { status: "ready" as const, worlds: [{ ...world("Alpha", 9), name: "阿尔法" }, { ...world("Beta", 1), name: null }] };
     const named = targetVerdict({ instance: summary("a"), match: installedIn("Alpha"), resourceType: "data_pack", worlds });
-    expect([named.kind, named.selectable, named.reason]).toEqual(["installed", false, "已装在存档「阿尔法」"]);
-    expect(targetVerdict({ instance: summary("a"), match: installedIn("Beta"), resourceType: "data_pack", worlds }).reason).toBe("已装在存档「Beta」");
-    expect(targetVerdict({ instance: summary("a"), match: installedIn("Gone"), resourceType: "data_pack", worlds }).reason).toBe("已装在存档「Gone」");
+    expect([named.kind, named.selectable, named.reason]).toEqual(["installed", false, "已安装到存档「阿尔法」"]);
+    expect(targetVerdict({ instance: summary("a"), match: installedIn("Beta"), resourceType: "data_pack", worlds }).reason).toBe("已安装到存档「Beta」");
+    expect(targetVerdict({ instance: summary("a"), match: installedIn("Gone"), resourceType: "data_pack", worlds }).reason).toBe("已安装到存档「Gone」");
     // 其余类型没有存档，已安装照旧不写原因
     const rp = targetVerdict({
       instance: summary("a"),
@@ -132,7 +132,7 @@ describe("单个目标的判定", () => {
   it("光影：没有 Iris 或 OptiFine 时兼容降为可能可行；有加载器或不兼容时不改", () => {
     const base = { instance: summary("a"), resourceType: "shader" as const };
     const down = targetVerdict({ ...base, match: match("a"), shaderLoader: false });
-    expect([down.kind, down.selectable, down.reason]).toEqual(["maybe", true, "需要先装 Iris 或 OptiFine 才能加载光影"]);
+    expect([down.kind, down.selectable, down.reason]).toEqual(["maybe", true, "需要先安装 Iris 或 OptiFine 才能加载光影"]);
     expect(targetVerdict({ ...base, match: match("a"), shaderLoader: true }).kind).toBe("compatible");
     expect(targetVerdict({ ...base, match: match("a"), shaderLoader: null }).kind).toBe("compatible");
     const bad = targetVerdict({ ...base, match: match("a", { state: "incompatible", compatibility: { kind: "mismatch", reason: "版本不对" }, best_version: null }), shaderLoader: false });

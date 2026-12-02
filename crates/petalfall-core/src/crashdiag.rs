@@ -538,7 +538,7 @@ async fn load_crash_file<R: serde::de::DeserializeOwned>(version_dir: &Path) -> 
             context: "崩溃报告",
             path,
             source: serde::de::Error::custom(format!(
-                "格式版本是 {}，当前只认 {READABLE_FORMATS:?}",
+                "格式版本为 {}，当前只支持 {READABLE_FORMATS:?}",
                 file.format
             )),
         }

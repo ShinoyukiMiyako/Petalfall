@@ -42,12 +42,12 @@ function checks(instance: MockInstance): RollbackCheck[] {
   return instance.history.map((event): RollbackCheck => {
     switch (event.kind) {
       case "update":
-        if (reverted.has(event.id)) return { event_id: event.id, can_rollback: false, reason: "该更新已经回滚过" };
-        if (superseded.has(event.id)) return { event_id: event.id, can_rollback: false, reason: `${event.file_name} 之后又更新过，先回滚之后的那次更新` };
+        if (reverted.has(event.id)) return { event_id: event.id, can_rollback: false, reason: "该更新已回滚" };
+        if (superseded.has(event.id)) return { event_id: event.id, can_rollback: false, reason: `${event.file_name} 之后又更新过，请先回滚之后的那次更新` };
         if (hasFile(instance, backupName(event))) return { event_id: event.id, can_rollback: true, reason: null };
         return { event_id: event.id, can_rollback: false, reason: `备份文件 ${backupName(event)} 已不在 mods 目录里` };
       case "install":
-        return { event_id: event.id, can_rollback: false, reason: "安装事件不支持回滚，直接移除对应文件" };
+        return { event_id: event.id, can_rollback: false, reason: "安装事件不支持回滚，请直接移除对应文件" };
       case "remove":
         return { event_id: event.id, can_rollback: false, reason: "移除事件不支持回滚，文件已从磁盘删除" };
       case "rollback":
@@ -62,17 +62,17 @@ function rollback(versionId: string, instance: MockInstance, eventId: string): v
   if (!event) throw refuse(historyPath, `历史中不存在事件 ${eventId}，无法回滚`);
   if (event.kind !== "update") throw refuse(historyPath, `事件 ${eventId} 不是更新事件，只有更新事件留有 .old 备份可回滚`);
   const reverted = revertedIds(instance.history);
-  if (reverted.has(eventId)) throw refuse(historyPath, `事件 ${eventId} 已经回滚过，不能重复回滚`);
+  if (reverted.has(eventId)) throw refuse(historyPath, `事件 ${eventId} 已回滚，不能重复回滚`);
   if (supersededIds(instance.history, reverted).has(eventId)) {
-    throw refuse(historyPath, `事件 ${eventId} 装上的 ${event.file_name} 之后又更新过，先回滚之后的那次更新`);
+    throw refuse(historyPath, `事件 ${eventId} 安装的 ${event.file_name} 之后又更新过，请先回滚之后的那次更新`);
   }
   const dir = mockModsDir(versionId);
   const backup = backupName(event);
   if (!hasFile(instance, backup)) {
-    throw refuse(`${dir}/${backup}`, `回滚事件 ${eventId} 需要备份文件 ${backup}，它已不在 mods 目录里`);
+    throw refuse(`${dir}/${backup}`, `回滚事件 ${eventId} 需要的备份文件 ${backup} 已不在 mods 目录里`);
   }
   if (event.old_file !== event.file_name && hasFile(instance, event.old_file)) {
-    throw refuse(`${dir}/${event.old_file}`, `回滚目标 ${event.old_file} 已存在于 mods 目录，拒绝覆盖它`);
+    throw refuse(`${dir}/${event.old_file}`, `回滚目标 ${event.old_file} 已存在于 mods 目录，拒绝覆盖`);
   }
   assertNotBusy(versionId, [event.file_name, `${event.file_name}${DISABLED_SUFFIX}`, backup]);
 

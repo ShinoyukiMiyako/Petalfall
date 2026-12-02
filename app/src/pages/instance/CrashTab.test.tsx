@@ -145,12 +145,12 @@ afterEach(() => {
 });
 
 describe("崩溃诊断：停在本页重新运行", () => {
-  const RUNNING = "游戏正在运行；如果再次崩溃，这里会换成新的诊断。";
-  const STALE = "这是1 分钟前的崩溃，之后已经正常启动过。";
+  const RUNNING = "游戏正在运行。如再次崩溃，此处将显示新的诊断。";
+  const STALE = "这是 1 分钟前的崩溃，此后已正常启动过。";
 
   /** 摘要卡顶部在场的说明（退场中的那层带 inert，不算）。 */
   function notes(): string[] {
-    return [...document.querySelectorAll<HTMLElement>("[data-tone]")].filter((el) => el.closest("[inert]") === null && el.textContent !== null && /游戏正在运行|之后已经正常启动过/.test(el.textContent)).map(textOf);
+    return [...document.querySelectorAll<HTMLElement>("[data-tone]")].filter((el) => el.closest("[inert]") === null && el.textContent !== null && /游戏正在运行|此后已正常启动过/.test(el.textContent)).map(textOf);
   }
 
   async function relaunch() {
@@ -185,7 +185,7 @@ describe("崩溃诊断：停在本页重新运行", () => {
     expect(notes()).toEqual([STALE]);
   });
 
-  it("又崩了一次：不说「之后已经正常启动过」，等新报告", async () => {
+  it("又崩了一次：不说「此后已正常启动过」，等新报告", async () => {
     await crashWith(1);
     await open("crash");
     await relaunch();
@@ -194,7 +194,7 @@ describe("崩溃诊断：停在本页重新运行", () => {
     expect(notes()).toEqual([]);
   });
 
-  it("又崩了一次、实例列表先于新报告回来：列表里的上次崩溃与上次游玩同为这次退出的时刻，同样不说「之后已经正常启动过」", async () => {
+  it("又崩了一次、实例列表先于新报告回来：列表里的上次崩溃与上次游玩同为这次退出的时刻，同样不说「此后已正常启动过」", async () => {
     await crashWith(1);
     await open("crash");
     await relaunch();
@@ -371,7 +371,7 @@ describe("崩溃诊断：处理办法、完成态与「已停用」的进出", (
     await flush();
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(arrow()).toBe(ICON_PATHS["chevron-down"].s);
-    const steps = fixRow("没有自动修复").querySelector<HTMLElement>("ol");
+    const steps = fixRow("无法自动修复").querySelector<HTMLElement>("ol");
     if (steps === null) throw new Error("展开后没有步骤");
     // 挂载那一刻是 insertItem 的起点：淡入、从略小处落到位
     expect(steps.parentElement?.style.opacity).toBe("0");
@@ -487,14 +487,14 @@ describe("崩溃诊断：退出码兜底", () => {
     expect(text()).not.toContain("日志指向进程异常退出");
     expect(text()).toContain("游戏进程异常退出");
     expect(text()).toContain(
-      "退出码 0xC0000005（访问冲突），日志里没有匹配到已知原因。常见于显卡驱动、Java 本体或带本地库的 Mod，可以先更新显卡驱动，再换一个 Java 版本试试。",
+      "退出码 0xC0000005（访问冲突），日志中未匹配到已知原因。此问题常见于显卡驱动、Java 本体或带本地库的 Mod。可先更新显卡驱动，再更换 Java 版本重试。",
     );
     const exitLine = [...document.querySelectorAll("code")].filter((c) => c.textContent === "退出码 -1073741819（0xC0000005）");
     expect(exitLine).toHaveLength(1);
     expect(text()).not.toContain("命中的日志行");
     // 一键尝试与显卡驱动共用处理办法，行标题是这条线索的类别
     expect(button("查看处理办法").getAttribute("aria-expanded")).toBe("false");
-    expect(text()).toContain("进程异常退出没有自动修复，按下面三步排查");
+    expect(text()).toContain("进程异常退出无法自动修复，请按以下三步排查");
   });
 
   it("紧急中止同样兜底；退出码 1 保留内存耗尽线索，只括注通用短语，行号不写来源名", async () => {
@@ -529,14 +529,14 @@ describe("概览的崩溃横幅", () => {
   it("线索只来自退出码：写「退出码指向」，不说日志指向", async () => {
     await crashWith(-1073741819);
     await open("overview");
-    expect(text()).toContain("退出码指向进程异常退出，诊断里有可以一键尝试的办法。");
+    expect(text()).toContain("退出码指向进程异常退出，诊断中有可一键尝试的处理办法。");
     expect(text()).not.toContain("日志指向进程异常退出");
   });
 
   it("线索来自日志：照旧写「日志指向」", async () => {
     await crashWith(1);
     await open("overview");
-    expect(text()).toContain("日志指向内存不足，诊断里有可以一键尝试的办法。");
+    expect(text()).toContain("日志指向内存不足，诊断中有可一键尝试的处理办法。");
   });
 });
 
@@ -568,7 +568,7 @@ describe("崩溃诊断：手动触发的崩溃", () => {
 
   it("页头写彩蛋，不画线索卡和一键尝试", async () => {
     await open("crash");
-    expect(text()).toContain("你认真的吗...? 这是按住 F3+C 十秒手动触发的崩溃，游戏本身没有问题。");
+    expect(text()).toContain("你认真的吗...? 此崩溃由按住 F3+C 十秒手动触发，游戏本身没有问题。");
     expect(text()).not.toContain("找到 1 条线索");
     expect(text()).not.toContain("日志指向");
     expect(text()).not.toContain("一键尝试");
@@ -577,8 +577,8 @@ describe("崩溃诊断：手动触发的崩溃", () => {
 
   it("概览横幅不提一键尝试", async () => {
     await open("overview");
-    expect(text()).toContain("这是按住 F3+C 十秒手动触发的崩溃，游戏本身没有问题。");
-    expect(text()).not.toContain("诊断里有可以一键尝试的办法");
+    expect(text()).toContain("此崩溃由按住 F3+C 十秒手动触发，游戏本身没有问题。");
+    expect(text()).not.toContain("诊断中有可一键尝试的处理办法");
   });
 });
 
@@ -607,14 +607,14 @@ describe("崩溃诊断：JVM 参数被拒", () => {
     });
     await open("crash");
     expect(text()).toContain("找到 1 条线索，日志指向 JVM 参数有误");
-    expect(text()).toContain("日志指向 JVM 参数 NotARealFlag，Java 不认它");
+    expect(text()).toContain("日志指向 JVM 参数 NotARealFlag。Java 无法识别该参数");
     click(button("打开实例设置"));
     await flush();
     expect(nav.route).toMatchObject({ page: "instance", id: ID, tab: "settings" });
   });
 });
 
-describe("崩溃诊断：Java 建不起本机连接", () => {
+describe("崩溃诊断：Java 无法建立本机连接", () => {
   it("线索卡照常画出解释与命中行，一键尝试只有对照完整日志，点了去日志页", async () => {
     await crashWith(1);
     ipc.overrides.set("last_crash", (args) => {
@@ -639,8 +639,8 @@ describe("崩溃诊断：Java 建不起本机连接", () => {
     });
     await open("crash");
     expect(text()).toContain("找到 1 条线索，日志指向本机连接失败");
-    expect(text()).toContain("Java 建不起本机连接");
-    expect(text()).toContain("写进临时目录的文件会被系统重定向，Java 连不上自己");
+    expect(text()).toContain("Java 无法建立本机连接");
+    expect(text()).toContain("写入临时目录的文件将被系统重定向，Java 无法连接自身");
     expect(text()).toContain("java.io.IOException: Unable to establish loopback connection");
     expect(text()).toContain("命中的日志行 · 第 42 行");
 
@@ -703,7 +703,7 @@ describe("崩溃诊断：参与扫描的文件", () => {
     // Intel 显卡驱动与进程异常退出只共用一条处理办法，标题取先出现的那一类；mock 是双显卡笔记本，这一行先提改用独立显卡
     expect(buttons("查看处理办法")).toHaveLength(1);
     expect(buttons("改用独立显卡")).toHaveLength(1);
-    expect(text()).toContain("Intel 显卡驱动游戏可能跑在核显上，可以先改用独立显卡");
+    expect(text()).toContain("Intel 显卡驱动游戏可能运行在核显上");
   });
 
   it("对粘贴文本的诊断没有扫描文件：整块不出现", async () => {
@@ -746,21 +746,21 @@ describe("崩溃诊断：补全修不好的实例", () => {
     });
     const tipId = repair.getAttribute("aria-describedby");
     if (tipId === null) throw new Error("「补全游戏文件」悬停后没有关联提示气泡");
-    expect(document.getElementById(tipId)?.textContent).toBe("缺少版本 JSON，也没有记下当初装的是什么");
+    expect(document.getElementById(tipId)?.textContent).toBe("缺少版本 JSON，且未记录原先安装的内容");
     click(repair);
     await flush();
     expect(callsOf(ipc, "repair_instance")).toEqual([]);
   });
 });
 
-describe("崩溃诊断：这次启动时的提醒", () => {
-  it("游戏目录在 OneDrive 里：标题、正文与「更换游戏目录」，点了去设置的游戏分区", async () => {
+describe("崩溃诊断：本次启动时的提醒", () => {
+  it("游戏目录位于 OneDrive 中：标题、正文与「更换游戏目录」，点了去设置的游戏分区", async () => {
     setMockLaunchWarnings(["onedrive_folder"]);
     await crashWith(-1073741819);
     await open("crash");
-    const warnings = section("这次启动时的提醒");
-    expect(textOf(warnings)).toContain("游戏目录在 OneDrive 里");
-    expect(textOf(warnings)).toContain("OneDrive 同步时会占用或替换正在读写的文件，存档与 Mod 可能读不全。可以换一个不在 OneDrive 里的游戏目录。");
+    const warnings = section("本次启动时的提醒");
+    expect(textOf(warnings)).toContain("游戏目录位于 OneDrive 中");
+    expect(textOf(warnings)).toContain("OneDrive 同步时会占用或替换正在读写的文件，存档与 Mod 可能无法完整读取。请更换为不在 OneDrive 中的游戏目录。");
     click(button("更换游戏目录"));
     await flush();
     expect(nav.route).toEqual({ page: "settings", section: "game" });
@@ -770,7 +770,7 @@ describe("崩溃诊断：这次启动时的提醒", () => {
     setMockLaunchWarnings(["instance_name"]);
     await crashWith(-1073741819);
     await open("crash");
-    expect(textOf(section("这次启动时的提醒"))).toContain("实例名含中文或特殊字符");
+    expect(textOf(section("本次启动时的提醒"))).toContain("实例名含中文或特殊字符");
     expect(buttons("更换游戏目录")).toHaveLength(0);
     click(button("重命名实例"));
     await flush();
@@ -818,7 +818,7 @@ describe("崩溃诊断：这次启动时的提醒", () => {
     setMockLaunchWarnings(["long_player_name", "jvm_max_too_low"]);
     await crashWith(-1073741819);
     await open("crash");
-    expect(textOf(section("这次启动时的提醒"))).toContain("最大内存低于 512 MB");
+    expect(textOf(section("本次启动时的提醒"))).toContain("最大内存低于 512 MB");
     click(button("打开实例设置"));
     await flush();
     expect(nav.route).toEqual({ page: "instance", id: ID, tab: "settings" });
@@ -833,10 +833,10 @@ describe("崩溃诊断：这次启动时的提醒", () => {
     setMockLaunchWarnings(["long_player_name", "player_name_chars"]);
     await crashWith(-1073741819);
     await open("crash");
-    const rows = [...section("这次启动时的提醒").querySelectorAll("li")];
+    const rows = [...section("本次启动时的提醒").querySelectorAll("li")];
     expect(rows.map((li) => textOf(li.querySelector("button") as Element))).toEqual(["管理账户", "管理账户"]);
     expect(textOf(rows[1])).toContain("角色名含空格或非 ASCII 字符");
-    expect(textOf(rows[1])).toContain("Minecraft 1.20.2 与 1.20.3 进不了存档与服务器。");
+    expect(textOf(rows[1])).toContain("Minecraft 1.20.2 与 1.20.3 无法进入存档与服务器。");
     click(rows[1].querySelector("button") as HTMLButtonElement);
     await flush();
     expect(nav.route).toEqual({ page: "accounts" });
@@ -846,7 +846,7 @@ describe("崩溃诊断：这次启动时的提醒", () => {
     setMockLaunchWarnings(["onedrive_folder", "long_player_name", "jvm_min_over_max"]);
     await crashWith(-1073741819);
     await open("crash");
-    const warnings = section("这次启动时的提醒");
+    const warnings = section("本次启动时的提醒");
     expect(warnings.querySelectorAll("div[data-tone]")).toHaveLength(0);
     const rows = [...warnings.querySelectorAll("li")];
     expect(rows.map((li) => [li.querySelector("svg") !== null, textOf(li.querySelector("button") as Element)])).toEqual([
@@ -855,7 +855,7 @@ describe("崩溃诊断：这次启动时的提醒", () => {
       [true, "打开实例设置"],
     ]);
     expect(textOf(rows[2])).toContain("最小内存大于最大内存");
-    expect(textOf(rows[2])).toContain("JVM 参数里 -Xms 比 -Xmx 大，Java 会拒绝启动。");
+    expect(textOf(rows[2])).toContain("JVM 参数中 -Xms 大于 -Xmx，Java 将拒绝启动。");
   });
 
   it("提醒只跟下一份报告走：再崩一次就没有了，整块不出现", async () => {
@@ -865,7 +865,7 @@ describe("崩溃诊断：这次启动时的提醒", () => {
     await crashWith(-1073741819);
     expect((await lastCrash(ID))?.warnings).toEqual([]);
     await open("crash");
-    expect(document.querySelector('section[aria-label="这次启动时的提醒"]')).toBeNull();
+    expect(document.querySelector('section[aria-label="本次启动时的提醒"]')).toBeNull();
     expect(buttons("更换游戏目录")).toHaveLength(0);
   });
 });
@@ -873,7 +873,7 @@ describe("崩溃诊断：这次启动时的提醒", () => {
 describe("崩溃诊断：改用独立显卡", () => {
   /** mock 崩溃报告里记的那个 java。 */
   const JAVA = "C:/Program Files/Java/jdk-21/bin/java.exe";
-  const MANUAL_STEP = "把 java.exe 设为「高性能」";
+  const MANUAL_STEP = "将 java.exe 设为「高性能」";
   const CLUES: Readonly<Record<"graphics_driver" | "intel_graphics_driver", CrashClueDto>> = {
     graphics_driver: {
       category: "graphics_driver",
@@ -915,7 +915,7 @@ describe("崩溃诊断：改用独立显卡", () => {
     await crashWith(-1073741819);
     crashOnGraphics("intel_graphics_driver");
     await open("crash");
-    expect(text()).toContain("游戏可能跑在核显上，可以先改用独立显卡");
+    expect(text()).toContain("游戏可能运行在核显上");
 
     click(button("改用独立显卡"));
     await flush();
@@ -927,7 +927,7 @@ describe("崩溃诊断：改用独立显卡", () => {
     expect(toasts()).toContainEqual([
       "success",
       "已改用独立显卡",
-      "下次启动游戏时用 NVIDIA GeForce RTX 4060 Laptop GPU。要改回，见设置 Java 分区的「显卡」。",
+      "下次启动游戏时将使用 NVIDIA GeForce RTX 4060 Laptop GPU。如需改回，请查看设置 Java 分区的「显卡」。",
     ]);
     expect(text()).toContain("已改用独立显卡，下次启动生效");
     expect(buttons("改用独立显卡")).toHaveLength(0);
@@ -953,7 +953,7 @@ describe("崩溃诊断：改用独立显卡", () => {
     await flush();
 
     expect(callsOf(ipc, "switch_to_dedicated_gpu")).toEqual([{ javaPath: JAVA }]);
-    expect(toasts()).toContainEqual(["error", "没能改用独立显卡", `写入 ${JAVA} 的显卡偏好失败`]);
+    expect(toasts()).toContainEqual(["error", "无法改用独立显卡", `写入 ${JAVA} 的显卡偏好失败`]);
     expect(text()).not.toContain("已改用独立显卡");
     expect(buttons("改用独立显卡")).toHaveLength(1);
     expect((await getConfig()).prefer_dedicated_gpu).toBe(false);
@@ -971,7 +971,7 @@ describe("崩溃诊断：改用独立显卡", () => {
 
     expect(callsOf(ipc, "gpu_adapters")).toHaveLength(1);
     expect(buttons("改用独立显卡")).toHaveLength(0);
-    expect(text()).toContain("没有自动修复，按下面三步排查");
+    expect(text()).toContain("无法自动修复，请按以下三步排查");
     click(button("查看处理办法"));
     await flush();
     expect(text()).toContain(MANUAL_STEP);
@@ -1007,7 +1007,7 @@ describe("崩溃诊断：改用独立显卡", () => {
     });
     await open("crash");
 
-    expect(text()).toContain("读不到显卡信息");
+    expect(text()).toContain("无法读取显卡信息");
     expect(buttons("改用独立显卡")).toHaveLength(0);
     expect(buttons("对照完整日志")).toHaveLength(0);
 

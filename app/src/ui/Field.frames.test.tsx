@@ -17,7 +17,7 @@ beforeEach(async () => {
   vi.useFakeTimers();
 });
 
-const HINT = "目录不存在会自动创建";
+const HINT = "目录不存在时将自动创建";
 const ERROR = "路径里不能有「!」";
 
 interface Shape {

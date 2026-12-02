@@ -165,7 +165,7 @@ describe("Esc 与叠放", () => {
         <ConfirmDialog
           open={confirming}
           title="放弃新建实例？"
-          body="已填的内容不会保留。"
+          body="已填写的内容将不会保留。"
           confirmLabel="放弃"
           cancelLabel="继续填写"
           tone="danger"
@@ -1043,7 +1043,7 @@ describe("退场中的弹窗", () => {
         <Modal
           open={open}
           onClose={() => setOpen(false)}
-          title="还没有账户"
+          title="暂无账户"
           footer={
             <Button data-autofocus="" onClick={() => pressed.push("微软")}>
               添加微软账户

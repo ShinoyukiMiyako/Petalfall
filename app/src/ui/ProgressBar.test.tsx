@@ -357,30 +357,30 @@ describe("ProgressRing", () => {
   });
 
   it("占位说明可由调用方按场合给出；名称经 labelledBy 引用时，说明接在被引用的名称之后", () => {
-    view = render(<ProgressRing value={null} size={84} label="下载总进度" emptyText="没有进行中的下载" />);
-    expect(emptyRing().getAttribute("aria-label")).toBe("下载总进度：没有进行中的下载");
+    view = render(<ProgressRing value={null} size={84} label="下载总进度" emptyText="暂无进行中的下载" />);
+    expect(emptyRing().getAttribute("aria-label")).toBe("下载总进度：暂无进行中的下载");
     view.unmount();
     view = render(
       <>
         <span id="ring-name">吞吐</span>
-        <ProgressRing value={null} size={48} labelledBy="ring-name" emptyText="没有进行中的下载" />
+        <ProgressRing value={null} size={48} labelledBy="ring-name" emptyText="暂无进行中的下载" />
       </>,
     );
     const el = emptyRing();
     const ids = (el.getAttribute("aria-labelledby") ?? "").split(" ");
     expect(ids).toHaveLength(2);
     expect(ids[0]).toBe("ring-name");
-    expect(document.getElementById(ids[1])?.textContent).toBe("没有进行中的下载");
+    expect(document.getElementById(ids[1])?.textContent).toBe("暂无进行中的下载");
     expect(el.hasAttribute("aria-label")).toBe(false);
   });
 
   it("有进度时不带占位说明：名称原样，读屏报数值", () => {
-    view = render(<ProgressRing value={0.25} size={84} label="下载总进度" emptyText="没有进行中的下载" />);
+    view = render(<ProgressRing value={0.25} size={84} label="下载总进度" emptyText="暂无进行中的下载" />);
     expect(ring().getAttribute("aria-label")).toBe("下载总进度");
     expect(ring().getAttribute("aria-valuenow")).toBe("25");
     expect(ring().getAttribute("aria-valuemin")).toBe("0");
     expect(ring().getAttribute("aria-valuemax")).toBe("100");
-    expect(ring().textContent).not.toContain("没有进行中的下载");
+    expect(ring().textContent).not.toContain("暂无进行中的下载");
   });
 
   it("从占位换成真实进度：画出填充、读屏报出目标值，圆心改为（平滑中的）百分数；小档位占位时圆心仍为空", () => {

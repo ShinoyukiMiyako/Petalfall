@@ -843,12 +843,12 @@ impl Petalfall {
             .await?;
         let bound = resp.selected_profile.ok_or_else(|| AuthError::Response {
             context: "绑定外置登录角色",
-            detail: "服务器没有回报绑定后的角色".into(),
+            detail: "服务器未返回绑定后的角色".into(),
         })?;
         if bound.id != profile.id {
             return Err(AuthError::Response {
                 context: "绑定外置登录角色",
-                detail: format!("请求绑定 {}，服务器回报的却是 {}", profile.id, bound.id),
+                detail: format!("请求绑定 {}，服务器返回的是 {}", profile.id, bound.id),
             }
             .into());
         }

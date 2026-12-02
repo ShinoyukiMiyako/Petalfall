@@ -139,9 +139,9 @@ describe("下载原版材质部件", () => {
 
   it("没有目录：说明来源与大小，点下载后先订阅再调后端，进度显示阶段与字节", async () => {
     mount();
-    expect(text()).toContain("本机还没有原版材质");
+    expect(text()).toContain("本机暂无原版材质");
     expect(text()).toContain("Mojang 官方源或镜像");
-    expect(text()).toContain("整包约 20 到 40 MB，下完只留方块相关的部分，不到 1 MB");
+    expect(text()).toContain("整包约 20 到 40 MB。下载完成后只保留方块相关的部分，不足 1 MB");
 
     await startDownload();
     expect(art.log).toEqual(["listen", "invoke"]);
@@ -180,14 +180,14 @@ describe("下载原版材质部件", () => {
     await startDownload();
     await act(async () => art.pending[0].reject(new IpcError("download_failed", "所有下载源都连不上")));
     await flush();
-    expect(art.reported).toEqual(["没能下载原版材质：所有下载源都连不上"]);
+    expect(art.reported).toEqual(["无法下载原版材质：所有下载源都连不上"]);
     expect(error).toHaveBeenCalledTimes(1);
-    expect(text()).toContain("上次没下完");
+    expect(text()).toContain("上次下载未完成");
     expect(bar()).toBeNull();
 
     act(() => button("重试").click());
     await vi.waitFor(() => expect(art.pending).toHaveLength(2));
-    expect(text()).not.toContain("上次没下完");
+    expect(text()).not.toContain("上次下载未完成");
     await act(async () => art.pending[1].resolve(READY));
     await flush();
     expect(art.log.filter((e) => e === "invoke")).toHaveLength(2);
@@ -222,13 +222,13 @@ describe("下载原版材质部件", () => {
 
     act(() => settleArtDownload(false));
     expect(text()).not.toContain("正在载入材质…");
-    expect(text()).toContain("下好了，但没能载入");
-    expect(text()).not.toContain("上次没下完");
+    expect(text()).toContain("已下载，但未能载入");
+    expect(text()).not.toContain("上次下载未完成");
     expect(art.reported).toEqual([]);
 
     await act(async () => button("重试").click());
     await flush();
-    expect(text()).not.toContain("下好了，但没能载入");
+    expect(text()).not.toContain("已下载，但未能载入");
     expect(text()).toContain("正在载入材质…");
     expect(art.pending).toHaveLength(1);
   });
@@ -250,10 +250,10 @@ describe("下载原版材质部件", () => {
       setBlockCatalog(catalogFromDto({ version_id: "1.16.5", blocks: [] }));
     });
     mount();
-    expect(text()).toContain("本机的原版材质不全");
+    expect(text()).toContain("本机的原版材质不完整");
     expect(text()).toContain("本机最新的原版早于 1.20");
-    expect(text()).toContain("整包约 20 到 40 MB，下完只留方块相关的部分，不到 1 MB");
-    expect(text()).not.toContain("本机还没有原版材质");
+    expect(text()).toContain("整包约 20 到 40 MB。下载完成后只保留方块相关的部分，不足 1 MB");
+    expect(text()).not.toContain("本机暂无原版材质");
 
     await startDownload();
     expect(art.log).toEqual(["listen", "invoke"]);
@@ -283,7 +283,7 @@ describe("下载原版材质部件", () => {
       setArtStatus({ source: { versionId: "1.21.4", degraded: false, legacySkins: false }, panorama: false });
       settleArtDownload(false);
     });
-    expect(text()).toContain("下好了，但没能载入");
+    expect(text()).toContain("已下载，但未能载入");
     expect(button("重试")).toBeDefined();
   });
 
@@ -298,8 +298,8 @@ describe("下载原版材质部件", () => {
 
   it("紧凑档：没有标题，一句话说明加按钮", () => {
     mount(true);
-    expect(text()).not.toContain("本机还没有原版材质");
-    expect(text()).toContain("从 Mojang 官方源或镜像下载原版材质，整包约 20 到 40 MB，下完只留不到 1 MB。");
+    expect(text()).not.toContain("本机暂无原版材质");
+    expect(text()).toContain("从 Mojang 官方源或镜像下载原版材质，整包约 20 到 40 MB。下载完成后只保留不足 1 MB。");
     expect(button("下载原版材质")).toBeDefined();
   });
 
@@ -311,8 +311,8 @@ describe("下载原版材质部件", () => {
     });
     const container = mount(true);
     const paragraphs = () => [...container.querySelectorAll("p")].map((p) => p.textContent);
-    expect(paragraphs()).toEqual(["本机的原版材质不全", ART_DOWNLOAD_COPY.degradedBody]);
-    expect(text()).not.toContain("下完只留不到 1 MB。");
+    expect(paragraphs()).toEqual(["本机的原版材质不完整", ART_DOWNLOAD_COPY.degradedBody]);
+    expect(text()).not.toContain("下载完成后只保留不足 1 MB。");
     expect(button("下载原版材质")).toBeDefined();
 
     await startDownload();
@@ -322,8 +322,8 @@ describe("下载原版材质部件", () => {
 
     await act(async () => art.pending[0].reject(new IpcError("download_failed", "所有下载源都连不上")));
     await flush();
-    expect(paragraphs()).toEqual(["本机的原版材质不全", ART_DOWNLOAD_COPY.degradedBody]);
-    expect(text()).toContain("上次没下完");
+    expect(paragraphs()).toEqual(["本机的原版材质不完整", ART_DOWNLOAD_COPY.degradedBody]);
+    expect(text()).toContain("上次下载未完成");
     expect(button("重试")).toBeDefined();
   });
 
@@ -331,20 +331,20 @@ describe("下载原版材质部件", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const container = mountWith({ compact: true, quiet: true, note: ART_DOWNLOAD_COPY.skinNoteShort });
     const paragraphs = () => [...container.querySelectorAll("p")].map((p) => p.textContent);
-    expect(paragraphs()).toEqual(["本机还没有原版材质，默认皮肤画不出来。"]);
+    expect(paragraphs()).toEqual(["本机暂无原版材质，无法显示默认皮肤。"]);
     expect(button("下载原版材质").dataset.variant).toBe("ghost");
 
     await startDownload();
     await act(async () => art.pending[0].reject(new IpcError("download_failed", "所有下载源都连不上")));
     await flush();
-    expect(paragraphs()).toEqual(["本机还没有原版材质，默认皮肤画不出来。"]);
+    expect(paragraphs()).toEqual(["本机暂无原版材质，无法显示默认皮肤。"]);
     expect(button("重试").dataset.variant).toBe("ghost");
   });
 
   it("不传 quiet：下载按钮是次按钮", () => {
     mountWith({ compact: true, note: ART_DOWNLOAD_COPY.skinNote });
     expect([...(view?.container.querySelectorAll("p") ?? [])].map((p) => p.textContent)).toEqual([
-      "本机还没有原版材质，默认皮肤画不出来。整包约 20 到 40 MB，下完只留不到 1 MB。",
+      "本机暂无原版材质，无法显示默认皮肤。整包约 20 到 40 MB，下载完成后只保留不足 1 MB。",
     ]);
     expect(button("下载原版材质").dataset.variant).toBe("secondary");
   });
@@ -477,10 +477,10 @@ describe("下载原版材质部件的状态切换", () => {
     mount();
     const idle = statusBlock();
     await startDownload();
-    await act(async () => art.pending[0].reject(new IpcError("download_failed", "连不上")));
+    await act(async () => art.pending[0].reject(new IpcError("download_failed", "无法连接")));
     await flush();
     expect(statusBlock()).not.toBe(idle);
-    expect(statusBlock().textContent).toContain("上次没下完");
+    expect(statusBlock().textContent).toContain("上次下载未完成");
     expect(statusBlock().hasAttribute("data-enter")).toBe(true);
   });
 
@@ -508,7 +508,7 @@ describe("下载原版材质部件的状态切换", () => {
     expect(leaving?.textContent).toContain("正在载入材质…");
     expect(leaving?.querySelector("button")).toBeNull();
     // 退场的那一帧说明也照旧：目录载入的那一刻不换成「不全」的那一版
-    expect(leaving?.textContent).toContain("本机还没有原版材质");
+    expect(leaving?.textContent).toContain("本机暂无原版材质");
   });
 
   it("状态区按最高的状态（小号按钮、一行字加细进度条，都是 30）常驻占位", () => {

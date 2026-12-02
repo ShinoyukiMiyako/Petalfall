@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 移到其他游戏目录：头图菜单入口的锁定、弹窗的目录列表与选文件夹、预检的展示与拦截、确认入队，以及完成后离开详情页。
+// 移动到其他游戏目录：头图菜单入口的锁定、弹窗的目录列表与选文件夹、预检的展示与拦截、确认入队，以及完成后离开详情页。
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,7 +34,7 @@ const MB = 1_048_576;
 const GIB = 1024 * MB;
 const CURRENT = "D:\\Games\\.minecraft";
 const HMCL = "D:\\HMCL\\.minecraft";
-const MENU_LABEL = "移到其他游戏目录…";
+const MENU_LABEL = "移动到其他游戏目录…";
 
 let view: Rendered | undefined;
 let nav: NavApi;
@@ -277,7 +277,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("移到其他游戏目录：入口", () => {
+describe("移动到其他游戏目录：入口", () => {
   it("头图菜单在「导出整合包」之后有这一项；只有一个游戏目录时照样能打开，可以去选文件夹", async () => {
     dirs = [dirs[0]];
     await openPage();
@@ -287,7 +287,7 @@ describe("移到其他游戏目录：入口", () => {
     expect(menuItem(MENU_LABEL).getAttribute("aria-disabled")).toBeNull();
     click(menuItem(MENU_LABEL));
     await flush();
-    expect(textOf(dialog())).toContain("还没有记下别的游戏目录，可以选一个文件夹作为目标。");
+    expect(textOf(dialog())).toContain("尚未记录其他游戏目录。请选择一个文件夹作为目标。");
     expect(options()).toEqual([]);
     expect(button("选择其他文件夹…", dialog()).getAttribute("aria-disabled")).toBeNull();
   });
@@ -304,9 +304,9 @@ describe("移到其他游戏目录：入口", () => {
   it("后端报着正在移动时禁用并在头图上标出；排着的移动任务同样挡住", async () => {
     instances = instances.map((i) => (i.id === ID ? { ...i, activity: "moving" } : i));
     await openPage();
-    expect(textOf(document.querySelector("section") as HTMLElement)).toContain("正在移到其他游戏目录…");
+    expect(textOf(document.querySelector("section") as HTMLElement)).toContain("正在移动到其他游戏目录…");
     click(button("更多操作"));
-    expect(await reasonOf(menuItem(MENU_LABEL))).toBe("实例正在移到其他游戏目录");
+    expect(await reasonOf(menuItem(MENU_LABEL))).toBe("实例正在移动到其他游戏目录");
   });
 
   it("前端排着这个实例的移动任务：入口禁用，原因与后端报的一致", async () => {
@@ -318,20 +318,20 @@ describe("移到其他游戏目录：入口", () => {
     click(button("更多操作"));
     const item = menuItem(MENU_LABEL);
     expect(item.getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(item)).toBe("实例正在移到其他游戏目录");
+    expect(await reasonOf(item)).toBe("实例正在移动到其他游戏目录");
   });
 });
 
-describe("移到其他游戏目录：弹窗", () => {
+describe("移动到其他游戏目录：弹窗", () => {
   it("列出别的游戏目录（名字与路径），当前所在的不列，访问不到的禁用并写原因；没选目标时主按钮禁用", async () => {
     await openPage();
     await openMove();
-    expect(options().map(textOf)).toEqual(["HMCL" + HMCL, "移动硬盘" + "F:\\拔掉了\\.minecraft · 这个位置现在访问不到"]);
+    expect(options().map(textOf)).toEqual(["HMCL" + HMCL, "移动硬盘" + "F:\\拔掉了\\.minecraft · 当前无法访问此位置"]);
     expect(option("移动硬盘").getAttribute("aria-disabled")).toBe("true");
     expect(option("HMCL").getAttribute("aria-disabled")).toBeNull();
     const confirm = button("移动实例", dialog());
     expect(confirm.getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(confirm)).toBe("先选一个目标游戏目录");
+    expect(await reasonOf(confirm)).toBe("请选择目标游戏目录");
     expect(callsOf(ipc, "preview_instance_move")).toEqual([]);
   });
 
@@ -344,7 +344,7 @@ describe("移到其他游戏目录：弹窗", () => {
     // 加载态与结果同一个排布：摘要的键照常写出、值是骨架，说明块的位置写「正在检查」；等待期里占位但不可见
     const skeleton = previewSkeleton();
     if (skeleton === null) throw new Error("预检中没有骨架");
-    expect([...skeleton.querySelectorAll("dt")].map(textOf)).toEqual(["实例", "存档备份", "补齐的共用文件", "要写入目标盘", "目标盘剩余"]);
+    expect([...skeleton.querySelectorAll("dt")].map(textOf)).toEqual(["实例", "存档备份", "补齐的共用文件", "需写入目标盘", "目标盘剩余"]);
     expect(textOf(skeleton)).toContain("正在检查目标位置…");
     expect(skeleton.hasAttribute("data-pending")).toBe(true);
     // 骨架对读屏隐藏，「正在检查」另由骨架外的播报区念：等待期先空着，与骨架同一时机写字
@@ -359,12 +359,12 @@ describe("移到其他游戏目录：弹窗", () => {
     expect(kv("实例")).toBe(`${formatBytes(420 * MB)} · 1830 个文件`);
     expect(kv("存档备份")).toBe(`3 份 · ${formatBytes(500 * MB)}`);
     expect(kv("补齐的共用文件")).toBe(`186 个 · ${formatBytes(94 * MB)}`);
-    expect(kv("要写入目标盘")).toBe(formatBytes(94 * MB));
+    expect(kv("需写入目标盘")).toBe(formatBytes(94 * MB));
     expect(kv("目标盘剩余")).toBe(formatBytes(120 * GIB));
-    expect(textOf(dialog())).toContain("两个游戏目录在同一个盘上，实例与存档备份直接移过去，不必多占一份空间。");
+    expect(textOf(dialog())).toContain("两个游戏目录位于同一个盘，实例与存档备份将直接移动，无需额外占用空间。");
     // 实例固定在侧栏：说清移走后固定会去掉
-    expect(textOf(dialog())).toContain("移走后它会从侧栏固定里去掉。");
-    expect(textOf(dialog())).not.toContain("没开版本隔离");
+    expect(textOf(dialog())).toContain("移动后该实例将从侧栏取消固定。");
+    expect(textOf(dialog())).not.toContain("未开启版本隔离");
 
     const confirm = button("移动实例", dialog());
     expect(confirm.getAttribute("aria-disabled")).toBeNull();
@@ -374,7 +374,7 @@ describe("移到其他游戏目录：弹窗", () => {
     if (task === undefined) throw new Error("没有入队移动任务");
     // source 取预检报的源目录（玩家确认的就是从这里移走），不取设置里的写法（D:/Games/.minecraft）
     expect(callsOf(ipc, "move_instance")).toEqual([{ taskId: `${task.id}#1`, id: ID, source: CURRENT, target: HMCL }]);
-    expect(task.detail).toBe(`移到 HMCL · ${HMCL}`);
+    expect(task.detail).toBe(`移至 HMCL · ${HMCL}`);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
@@ -389,41 +389,41 @@ describe("移到其他游戏目录：弹窗", () => {
     await flush();
     await answer(HMCL, previewDto(HMCL, { same_volume: false, isolated: false, bases_to_copy: ["1.21.1"], reused_bases: ["1.20.1"], missing_in_source: 12, required_bytes: 1100 * MB }));
     const body = textOf(dialog());
-    expect(body).toContain("目标在另一个盘上：先把实例与存档备份复制过去，逐个文件校验无误后，再永久删除原来的文件，不进回收站。");
-    expect(body).toContain("这个实例没开版本隔离，存档、Mod 和游戏设置放在原游戏目录根下、和别的实例共用，不会跟着移走。");
-    expect(body).toContain("原游戏目录里也缺 12 个共用文件，移过去后第一次启动时会下载补上。");
+    expect(body).toContain("目标位于另一个盘：实例与存档备份将先复制到目标，逐个文件校验无误后，再永久删除原文件，不移至回收站。");
+    expect(body).toContain("此实例未开启版本隔离。存档、Mod 与游戏设置位于原游戏目录根下，与其他实例共用，不随实例移动。");
+    expect(body).toContain("原游戏目录中也缺少 12 个共用文件，移动后首次启动时将下载补齐。");
     // 不跟着走的那条排在摘要之前（矮窗口里主体不滚动也先看得到），说明块与其余提醒行仍在摘要之后
     const order = [...previewBlock().querySelectorAll<HTMLElement>(":scope > :not([inert])")].map((el) => (el.querySelector("dl") === null ? textOf(el) : "摘要"));
     expect(order).toEqual([
-      "这个实例没开版本隔离，存档、Mod 和游戏设置放在原游戏目录根下、和别的实例共用，不会跟着移走。",
+      "此实例未开启版本隔离。存档、Mod 与游戏设置位于原游戏目录根下，与其他实例共用，不随实例移动。",
       "摘要",
-      "目标在另一个盘上：先把实例与存档备份复制过去，逐个文件校验无误后，再永久删除原来的文件，不进回收站。",
-      "原游戏目录里也缺 12 个共用文件，移过去后第一次启动时会下载补上。",
-      "移走后它会从侧栏固定里去掉。",
+      "目标位于另一个盘：实例与存档备份将先复制到目标，逐个文件校验无误后，再永久删除原文件，不移至回收站。",
+      "原游戏目录中也缺少 12 个共用文件，移动后首次启动时将下载补齐。",
+      "移动后该实例将从侧栏取消固定。",
     ]);
-    expect(kv("一起带过去的版本")).toBe("1.21.1");
-    expect(kv("目标里已有的版本")).toBe("1.20.1");
-    expect(kv("要写入目标盘")).toBe(formatBytes(1100 * MB));
+    expect(kv("一并移动的版本")).toBe("1.21.1");
+    expect(kv("目标中已有的版本")).toBe("1.20.1");
+    expect(kv("需写入目标盘")).toBe(formatBytes(1100 * MB));
   });
 
-  it("有拦截项：逐条写原因、主按钮禁用；同名时给「去重命名」，点了关上弹窗、在头图上就地改名", async () => {
+  it("有拦截项：逐条写原因、主按钮禁用；同名时给「重命名实例」，点了关上弹窗、在头图上就地改名", async () => {
     await openPage();
     await openMove();
     click(option("HMCL"));
     await flush();
     await answer(HMCL, previewDto(HMCL, { blockers: [{ kind: "name_taken" }, { kind: "insufficient_space", needed: 3 * GIB, available: GIB }] }));
-    const items = [...dialog().querySelectorAll('ul[aria-label="现在还不能移"] li')].map(textOf);
-    expect(items).toEqual(["目标游戏目录里已有同名的版本，先给这个实例改个名字再移", `目标盘空间不够：需要 ${formatBytes(3 * GIB)}，只剩 ${formatBytes(GIB)}`]);
+    const items = [...dialog().querySelectorAll('ul[aria-label="当前无法移动"] li')].map(textOf);
+    expect(items).toEqual(["目标游戏目录中已存在同名版本，请先重命名此实例再移动", `目标磁盘空间不足：需要 ${formatBytes(3 * GIB)}，剩余 ${formatBytes(GIB)}`]);
     const confirm = button("移动实例", dialog());
     expect(confirm.getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(confirm)).toBe("先解决上面列出的问题");
+    expect(await reasonOf(confirm)).toBe("请先解决上方列出的问题");
     click(confirm);
     await flush();
     expect(callsOf(ipc, "move_instance")).toEqual([]);
-    // 拦着的时候不说「直接移过去」这类只有能移时才成立的话
-    expect(textOf(dialog())).not.toContain("不必多占一份空间");
+    // 拦着的时候不说「直接移动」这类只有能移时才成立的话
+    expect(textOf(dialog())).not.toContain("无需额外占用空间");
 
-    click(button("去重命名", dialog()));
+    click(button("重命名实例", dialog()));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
@@ -435,27 +435,27 @@ describe("移到其他游戏目录：弹窗", () => {
     [
       "被更新的版本用过（知道是哪一版）",
       { kind: "data_too_new", path: HMCL, found: 2, supported: 1, written_by: "1.1.0-dev.57", written_by_channel: "dev" },
-      "目标游戏目录已经被预览版 1.1.0-dev.57 用过，这个版本不能往里移",
+      "目标游戏目录已被预览版 1.1.0-dev.57 使用过，此版本无法移入",
     ],
-    ["被更新的版本用过（版本不可信为空）", { kind: "data_too_new", path: HMCL, found: 2, supported: 1, written_by: null, written_by_channel: null }, `目标游戏目录已经被更新的${APP_NAME}用过，这个版本不能往里移`],
-    ["记号读不懂", { kind: "data_format_unreadable", path: HMCL, reason: "expected value at line 1 column 1" }, "目标游戏目录里的格式记录读不懂（expected value at line 1 column 1），为了不弄坏里面的实例，不往里移"],
-  ])("目标的数据格式%s：列在拦截项里、主按钮禁用；预检区照常写出摘要，红色提示只有「现在还不能移」，不是预检失败", async (_case, blocker, reason) => {
+    ["被更新的版本用过（版本不可信为空）", { kind: "data_too_new", path: HMCL, found: 2, supported: 1, written_by: null, written_by_channel: null }, `目标游戏目录已被更高版本的${APP_NAME}使用过，此版本无法移入`],
+    ["记号读不懂", { kind: "data_format_unreadable", path: HMCL, reason: "expected value at line 1 column 1" }, "目标游戏目录中的格式记录无法解析（expected value at line 1 column 1）。为避免损坏目录中的实例，不移入该目录"],
+  ])("目标的数据格式%s：列在拦截项里、主按钮禁用；预检区照常写出摘要，红色提示只有「当前无法移动」，不是预检失败", async (_case, blocker, reason) => {
     await openPage();
     await openMove();
     click(option("HMCL"));
     await flush();
     await answer(HMCL, previewDto(HMCL, { blockers: [blocker] }));
-    expect([...dialog().querySelectorAll('ul[aria-label="现在还不能移"] li')].map(textOf)).toEqual([reason]);
-    // 预检本身成功：摘要照常摆出，预检失败那条「没能检查目标位置」与它的「重试」都不出现
+    expect([...dialog().querySelectorAll('ul[aria-label="当前无法移动"] li')].map(textOf)).toEqual([reason]);
+    // 预检本身成功：摘要照常摆出，预检失败那条「无法检查目标位置」与它的「重试」都不出现
     expect(kv("目标盘剩余")).toBe(formatBytes(120 * GIB));
-    expect([...dialog().querySelectorAll('[data-tone="danger"]')].map(textOf)).toEqual(["现在还不能移"]);
-    expect(textOf(dialog())).not.toContain("没能检查目标位置");
+    expect([...dialog().querySelectorAll('[data-tone="danger"]')].map(textOf)).toEqual(["当前无法移动"]);
+    expect(textOf(dialog())).not.toContain("无法检查目标位置");
     expect([...dialog().querySelectorAll("button")].map(textOf)).not.toContain("重试");
     const confirm = button("移动实例", dialog());
     expect(confirm.getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(confirm)).toBe("先解决上面列出的问题");
-    // 没有同名拦截项，不给「去重命名」
-    expect([...dialog().querySelectorAll("button")].map(textOf)).not.toContain("去重命名");
+    expect(await reasonOf(confirm)).toBe("请先解决上方列出的问题");
+    // 没有同名拦截项，不给「重命名实例」
+    expect([...dialog().querySelectorAll("button")].map(textOf)).not.toContain("重命名实例");
   });
 
   it("选择其他文件夹：从当前游戏目录打开对话框；选的不在列表里就加一行并选中、按它预检，选的就是列表里的目录（大小写不同）则选中那一行", async () => {
@@ -464,9 +464,9 @@ describe("移到其他游戏目录：弹窗", () => {
     pickFolder.mockResolvedValueOnce("E:\\新家\\.minecraft");
     click(button("选择其他文件夹…", dialog()));
     await flush();
-    expect(pickFolder).toHaveBeenCalledWith(CURRENT, "把「樱花生存」移到哪个文件夹");
+    expect(pickFolder).toHaveBeenCalledWith(CURRENT, "选择「樱花生存」的目标文件夹");
     const added = option("新家");
-    expect(textOf(added)).toBe("新家" + "E:\\新家\\.minecraft · 移动后会记进游戏目录列表");
+    expect(textOf(added)).toBe("新家" + "E:\\新家\\.minecraft · 移动后将添加到游戏目录列表");
     expect(added.getAttribute("aria-selected")).toBe("true");
     expect(callsOf(ipc, "preview_instance_move")).toEqual([{ id: ID, target: "E:\\新家\\.minecraft" }]);
 
@@ -518,7 +518,7 @@ describe("移到其他游戏目录：弹窗", () => {
     expect(block.hasAttribute("data-stale")).toBe(false);
     expect(block.hasAttribute("aria-busy")).toBe(false);
     expect(kv("目标盘剩余")).toBe(formatBytes(30 * GIB));
-    expect(textOf(block)).toContain("目标在另一个盘上");
+    expect(textOf(block)).toContain("目标位于另一个盘");
     expect(button("移动实例", dialog()).getAttribute("aria-disabled")).toBeNull();
   });
 
@@ -552,7 +552,7 @@ describe("移到其他游戏目录：弹窗", () => {
     dirs = [dirs[0]];
     await openPage();
     await openMove();
-    const hint = [...dialog().querySelectorAll("p")].find((p) => textOf(p) === "还没有记下别的游戏目录，可以选一个文件夹作为目标。");
+    const hint = [...dialog().querySelectorAll("p")].find((p) => textOf(p) === "尚未记录其他游戏目录。请选择一个文件夹作为目标。");
     if (hint === undefined) throw new Error("没有说明");
     expect(hint.parentElement?.hasAttribute("inert")).toBe(false);
     pickFolder.mockResolvedValueOnce("E:\\新家\\.minecraft");
@@ -564,14 +564,14 @@ describe("移到其他游戏目录：弹窗", () => {
 
   it("预检失败：写出后端原文并给重试，重试再发一次预检；失败期间主按钮禁用", async () => {
     ipc.overrides.set("preview_instance_move", () => {
-      throw new IpcError("invalid_game_directory", "游戏目录 D:\\HMCL\\.minecraft 不能用：这个位置现在访问不到", { path: HMCL, problem: "unavailable" });
+      throw new IpcError("invalid_game_directory", "游戏目录 D:\\HMCL\\.minecraft 不可用：当前无法访问此位置", { path: HMCL, problem: "unavailable" });
     });
     await openPage();
     await openMove();
     click(option("HMCL"));
     await flush();
-    expect(textOf(dialog())).toContain("没能检查目标位置：游戏目录 D:\\HMCL\\.minecraft 不能用：这个位置现在访问不到");
-    expect(await reasonOf(button("移动实例", dialog()))).toBe("目标位置没检查成，重试后再移");
+    expect(textOf(dialog())).toContain("无法检查目标位置：游戏目录 D:\\HMCL\\.minecraft 不可用：当前无法访问此位置");
+    expect(await reasonOf(button("移动实例", dialog()))).toBe("目标位置检查失败。请重试后再移动");
     click(button("重试", dialog()));
     await flush();
     expect(callsOf(ipc, "preview_instance_move")).toHaveLength(2);
@@ -592,12 +592,12 @@ describe("移到其他游戏目录：弹窗", () => {
     done.resolve({ id: ID, source: CURRENT, target: HMCL, target_name: "HMCL", registered: false, follow_ups: [] });
     await flush();
     expect(nav.route).toEqual({ page: "library" });
-    const toast = launcher.state.toasts.find((t) => t.title === "已移到「HMCL」");
+    const toast = launcher.state.toasts.find((t) => t.title === "已移至「HMCL」");
     expect(toast?.action?.label).toBe("切换过去");
   });
 });
 
-describe("移到其他游戏目录：预检区画什么", () => {
+describe("移动到其他游戏目录：预检区画什么", () => {
   const before = previewDto(HMCL);
   const after = previewDto("E:\\新家\\.minecraft", { available_bytes: 30 * GIB });
 
@@ -621,19 +621,19 @@ describe("移到其他游戏目录：预检区画什么", () => {
   });
 });
 
-describe("移到其他游戏目录：主按钮的判定", () => {
+describe("移动到其他游戏目录：主按钮的判定", () => {
   const ready = { status: "ready" as const, data: previewDto(HMCL) };
   it("没选目标、预检中、预检失败、有拦截项依次挡住；都没有时才看实例此刻的锁", () => {
-    expect(moveSubmitReason(null, ready, undefined)).toBe("先选一个目标游戏目录");
+    expect(moveSubmitReason(null, ready, undefined)).toBe("请选择目标游戏目录");
     expect(moveSubmitReason(HMCL, { status: "loading" }, undefined)).toBe("正在检查目标位置");
-    expect(moveSubmitReason(HMCL, { status: "error" }, undefined)).toBe("目标位置没检查成，重试后再移");
-    expect(moveSubmitReason(HMCL, { status: "ready", data: previewDto(HMCL, { blockers: [{ kind: "pending" }] }) }, "游戏正在运行，结束后才能移动")).toBe("先解决上面列出的问题");
+    expect(moveSubmitReason(HMCL, { status: "error" }, undefined)).toBe("目标位置检查失败。请重试后再移动");
+    expect(moveSubmitReason(HMCL, { status: "ready", data: previewDto(HMCL, { blockers: [{ kind: "pending" }] }) }, "游戏正在运行，结束后才能移动")).toBe("请先解决上方列出的问题");
     expect(moveSubmitReason(HMCL, ready, "游戏正在运行，结束后才能移动")).toBe("游戏正在运行，结束后才能移动");
     expect(moveSubmitReason(HMCL, ready, undefined)).toBeUndefined();
   });
 });
 
-describe("移到其他游戏目录：样式", () => {
+describe("移动到其他游戏目录：样式", () => {
   const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "move.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
   /** 选择器恰好是 selector 的那条规则的声明，空白压成一个空格；没有这条规则时报错。 */

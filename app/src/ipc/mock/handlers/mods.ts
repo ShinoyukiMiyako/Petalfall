@@ -290,19 +290,19 @@ function classify(v: ModVersionInfo, mcVersion: string | null, instanceLoaders: 
     if (!v.loaders.some((l) => runnable.includes(l))) {
       return {
         kind: "mismatch",
-        reason: `需要 ${v.loaders.map((l) => LOADER_NAMES[l]).join("/")}，该实例装的是 ${kinds.map((l) => LOADER_NAMES[l]).join("/")}`,
+        reason: `需要 ${v.loaders.map((l) => LOADER_NAMES[l]).join("/")}，该实例安装的是 ${kinds.map((l) => LOADER_NAMES[l]).join("/")}`,
       };
     }
   }
   const game = classifyGameVersion(v, mcVersion);
-  if (game.kind === "match" && v.loaders.length === 0) return { kind: "unknown", reason: "平台没有标注这个版本支持的加载器" };
+  if (game.kind === "match" && v.loaders.length === 0) return { kind: "unknown", reason: "平台未标注此版本支持的加载器" };
   return game;
 }
 
 /** 只看游戏版本一维：资源包、光影、数据包由游戏本体读取，与 Mod 加载器无关（与后端同一口径）。 */
 function classifyGameVersion(v: ModVersionInfo, mcVersion: string | null): Compatibility {
-  if (mcVersion === null) return { kind: "unknown", reason: "认不出该实例基于哪个 MC 版本，无法确认是否适配" };
-  if (v.game_versions.length === 0) return { kind: "unknown", reason: "平台没有标注这个版本支持的 MC 版本" };
+  if (mcVersion === null) return { kind: "unknown", reason: "未能识别该实例基于的 MC 版本，无法确认是否适配" };
+  if (v.game_versions.length === 0) return { kind: "unknown", reason: "平台未标注此版本支持的 MC 版本" };
   if (!v.game_versions.includes(mcVersion)) return { kind: "mismatch", reason: `不支持 MC ${mcVersion}` };
   return { kind: "match" };
 }
@@ -322,7 +322,7 @@ function parseMatchType(value: unknown): InstallableResourceType {
       return raw;
     case "modpack":
     case "plugin":
-      throw new IpcError("invalid_argument", `安装目标不对：${raw} 不装进已有实例，没有落位矩阵`);
+      throw new IpcError("invalid_argument", `安装目标无效：${raw} 不安装到已有实例，没有落位矩阵`);
     default:
       throw new IpcError("invalid_argument", `未知资源类型 ${raw}`);
   }
@@ -338,7 +338,7 @@ function pickBest(type: InstallableResourceType, versions: ModVersionInfo[], ins
     if (c.kind === "mismatch" && firstReason === null) firstReason = c;
   }
   if (unknown) return unknown;
-  return [firstReason ?? { kind: "mismatch", reason: "该工程没有可用版本" }, null];
+  return [firstReason ?? { kind: "mismatch", reason: "该工程暂无可用版本" }, null];
 }
 
 const TIER: Record<MatchState, number> = { compatible: 0, maybe: 1, installed: 2, incompatible: 3 };
@@ -425,11 +425,11 @@ function plan(instance: MockInstance, root: ModVersionInfo): MockPlan {
     const v = item.version;
     const children: PlannedItem[] = [];
     for (const dep of v.dependencies) {
-      if (dep.kind === "optional") skipped.push(`可选前置 ${name(dep.project_id)} 未自动安装，需要时手动添加`);
+      if (dep.kind === "optional") skipped.push(`可选前置 ${name(dep.project_id)} 未自动安装，需要时请手动添加`);
       else if (dep.kind === "incompatible") skipped.push(`${v.file_name} 声明与 ${name(dep.project_id)} 不兼容，未做任何处理`);
       else if (dep.kind === "embedded") skipped.push(`内嵌前置 ${name(dep.project_id)} 已打包在 ${v.file_name} 内，无需单独安装`);
       else if (dep.kind === "tool") skipped.push(`工具类关联 ${name(dep.project_id)} 未自动安装`);
-      else if (dep.project_id === null) skipRequired(`${v.file_name} 的一条必需前置没有给出工程标识，无法自动解析`);
+      else if (dep.project_id === null) skipRequired(`${v.file_name} 的一条必需前置未提供工程标识，无法自动解析`);
       else if (!visited.has(dep.project_id)) {
         visited.add(dep.project_id);
         const kept = installedAny(instance, v.platform, dep.project_id);
@@ -491,7 +491,7 @@ function plannedFromLedger(row: LedgerRow, requiredBy: string): PlannedItem {
 function busyCheck(versionId: string, fileName: string): void {
   if (busyFiles.has(`${versionId}/${fileName}`)) {
     const path = `${mockModsDir(versionId)}/${fileName}`;
-    throw new IpcError("mod_file_busy", `${fileName} 正被其它程序占用（游戏可能正在运行），结束游戏后再试`, { path });
+    throw new IpcError("mod_file_busy", `${fileName} 正被其他程序占用（游戏可能正在运行）。请结束游戏后重试`, { path });
   }
 }
 
@@ -564,10 +564,10 @@ function batchFileNames(value: unknown): string[] {
   if (!Array.isArray(value)) throw new Error("set_mods_enabled 缺少数组参数 fileNames");
   const names = value.map((n) => requireString(n, "fileNames[]"));
   if (names.length === 0) throw new IpcError("invalid_argument", "file_names 不能为空");
-  if (names.some((n) => n.trim() === "")) throw new IpcError("invalid_argument", "file_names 里有空文件名");
+  if (names.some((n) => n.trim() === "")) throw new IpcError("invalid_argument", "file_names 中有空文件名");
   const seen = new Set<string>();
   for (const name of names) {
-    if (seen.has(name)) throw new IpcError("invalid_argument", `file_names 里有重复的 ${name}`);
+    if (seen.has(name)) throw new IpcError("invalid_argument", `file_names 中有重复的 ${name}`);
     seen.add(name);
   }
   return names;
@@ -578,7 +578,7 @@ function localModPaths(value: unknown): string[] {
   if (!Array.isArray(value)) throw new Error("add_local_mods 缺少数组参数 paths");
   const paths = value.map((p) => requireString(p, "paths[]"));
   if (paths.length === 0) throw new IpcError("invalid_argument", "paths 不能为空");
-  if (paths.some((p) => p.trim() === "")) throw new IpcError("invalid_argument", "paths 里有空路径");
+  if (paths.some((p) => p.trim() === "")) throw new IpcError("invalid_argument", "paths 中有空路径");
   return paths;
 }
 
@@ -589,9 +589,9 @@ function addLocalFile(instance: MockInstance, source: string): string {
   if (!name.toLowerCase().endsWith(".jar")) throw refused(`${name} 不是 .jar 文件`);
   const stem = name.slice(0, -".jar".length);
   const fileName = `${stem}.jar`;
-  if (present(instance, fileName)) throw refused(`mods 目录里已有 ${fileName}，先移除它再添加`);
+  if (present(instance, fileName)) throw refused(`mods 目录中已有 ${fileName}。请先移除该文件再添加`);
   const twin = instance.files.find((f) => f.metadata !== null && f.metadata.mod_id === stem);
-  if (twin !== undefined) throw refused(`实例里已有同一个 Mod（${twin.file_name}），先移除它再添加`);
+  if (twin !== undefined) throw refused(`实例中已有同一个 Mod（${twin.file_name}）。请先移除该 Mod 再添加`);
   instance.files.push({ file_name: fileName, size: 4_096, modified_ms: Date.now(), metadata: metadata(stem, stem, "1.0") });
   return fileName;
 }
@@ -772,7 +772,7 @@ function place(instance: MockInstance, items: PlannedItem[]): void {
     const previous = instance.ledger.find((r) => r.platform === v.platform && r.project_id === v.project_id && present(instance, r.file_name));
     const target = v.file_name;
     if (previous && previous.file_name !== target && present(instance, target)) {
-      throw refuse(target, `mods 目录里已有文件 ${target}，它不属于本次要更新的 ${previous.file_name}，为避免覆盖已中止安装`);
+      throw refuse(target, `mods 目录中已有文件 ${target}，该文件不属于本次更新的 ${previous.file_name}。为避免覆盖，已中止安装`);
     }
     let wasDisabled = false;
     if (previous) {
@@ -843,7 +843,7 @@ function installMod(args: MockArgs): Promise<ModInstallOutcomeDto> {
   const hold = acquireMockInstance(versionId, "modifying");
   return runMockTask(taskId, async () => {
     const instance = mockInstance(versionId);
-    stage(taskId, step, `准备从 ${platform === "modrinth" ? "Modrinth" : "CurseForge"} 安装模组到 ${versionId}`);
+    stage(taskId, step, `准备从 ${platform === "modrinth" ? "Modrinth" : "CurseForge"} 安装 Mod 到 ${versionId}`);
     const result = plan(instance, findVersion(platform, projectId, modVersionId));
     const pending = result.items.filter((i) => !i.already_satisfied);
     const bytes = pending.reduce((sum, i) => {
@@ -854,7 +854,7 @@ function installMod(args: MockArgs): Promise<ModInstallOutcomeDto> {
     if (pending.length > 0) await simulateDownload(taskId, main.file_name, bytes, step);
     assertNotBusy(versionId, pending.map((i) => i.version.file_name));
     place(instance, result.items);
-    stage(taskId, step, `模组 ${main.file_name} 已安装`);
+    stage(taskId, step, `Mod ${main.file_name} 已安装`);
     const onDisk = diskName(instance, main.file_name);
     return { file_name: onDisk, path: `${mockModsDir(versionId)}/${onDisk}`, platform: main.platform, skipped: result.unmet };
   }).finally(() => hold.release());
@@ -882,7 +882,7 @@ const STARTER_TABLE: Readonly<Record<StarterLoader, readonly StarterEntry[]>> = 
 function starterLoader(value: unknown): StarterLoader {
   const raw = requireString(value, "loader");
   if (raw === "fabric" || raw === "quilt" || raw === "forge" || raw === "neoforge") return raw;
-  if (raw === "liteloader") throw new IpcError("invalid_argument", "LiteLoader 没有开局 Mod", { field: "loader", reason: "unsupported" });
+  if (raw === "liteloader") throw new IpcError("invalid_argument", "LiteLoader 没有开局 Mod 组合", { field: "loader", reason: "unsupported" });
   throw new IpcError("invalid_argument", `未知加载器 ${raw}`, { field: "loader", reason: "unknown" });
 }
 
@@ -900,7 +900,7 @@ function starterPick(versions: ModVersionInfo[], mcVersion: string, loader: Star
 function starterMods(args: MockArgs): StarterModsDto {
   const loader = starterLoader(args.loader);
   const mcVersion = requireString(args.mcVersion, "mcVersion").trim();
-  if (mcVersion === "") throw new IpcError("invalid_argument", "游戏版本不能为空", { field: "mc_version", reason: "empty" });
+  if (mcVersion === "") throw new IpcError("invalid_argument", "mc_version 不能为空", { field: "mc_version", reason: "empty" });
   const result: StarterModsDto = { loader, mc_version: mcVersion, available: [], missing: [] };
   for (const entry of STARTER_TABLE[loader]) {
     const head = { group: entry.group, project_id: entry.projectId, name: entry.name };
@@ -1001,7 +1001,7 @@ export const handlers: MockHandlers = {
       const key = ledgerKey(fileName);
       if (!present(instance, key)) throw refuse(path, `mods 目录里没有 ${fileName}，可能已被移除`);
       const row = instance.ledger.find((r) => r.file_name === key);
-      if (!row) throw refuse(path, `${fileName} 没有平台来源记录，不能设置更新检查`);
+      if (!row) throw refuse(path, `${fileName} 没有平台来源记录，无法设置更新检查`);
       if (!sameHold(row.update_hold, hold)) row.update_hold = hold;
     });
   },
@@ -1013,7 +1013,7 @@ export const handlers: MockHandlers = {
     const instance = mockInstance(id);
     const path = `${mockModsDir(id)}/${checkedModFileName(fileName, id)}`;
     const row = instance.ledger.find((r) => r.file_name === ledgerKey(fileName));
-    if (!row) throw refuse(path, `${fileName} 没有平台来源记录，取不到更新日志`);
+    if (!row) throw refuse(path, `${fileName} 没有平台来源记录，无法获取更新日志`);
     const found = findMockSource(row.platform, row.project_id)?.source.versions.find((v) => v.info.version_id === modVersionId);
     if (found === undefined) {
       const platformName = row.platform === "modrinth" ? "Modrinth" : "CurseForge";
@@ -1064,8 +1064,8 @@ export const handlers: MockHandlers = {
     try {
       const instance = mockInstance(id);
       const row = instance.ledger.find((r) => r.file_name === ledgerKey(fileName));
-      if (!row) throw refuse(`${mockModsDir(id)}/${fileName}`, `${fileName} 没有平台来源记录，无法自动更新（先检查更新识别它）`);
-      stage(taskId, step, `准备把 ${fileName} 更新到版本 ${modVersionId}`);
+      if (!row) throw refuse(`${mockModsDir(id)}/${fileName}`, `${fileName} 没有平台来源记录，无法自动更新。请先检查更新以识别此文件`);
+      stage(taskId, step, `准备将 ${fileName} 更新到版本 ${modVersionId}`);
       const result = plan(instance, findVersion(row.platform, row.project_id, modVersionId));
       // 真实后端在下载阶段观察取消；这里让出一次事件循环，给 cancel_task 留出到达的机会。
       await Promise.resolve();
@@ -1073,7 +1073,7 @@ export const handlers: MockHandlers = {
       assertNotBusy(id, [row.file_name, `${row.file_name}${DISABLED_SUFFIX}`]);
       place(instance, result.items);
       const main = result.items[0].version;
-      stage(taskId, step, `模组 ${main.file_name} 已安装`);
+      stage(taskId, step, `Mod ${main.file_name} 已安装`);
       const onDisk = diskName(instance, main.file_name);
       return { file_name: onDisk, path: `${mockModsDir(id)}/${onDisk}`, platform: main.platform, skipped: result.unmet };
     } finally {

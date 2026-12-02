@@ -239,7 +239,7 @@ fn extract(root: &Path, dir: &Path, job: &Job, opener: &JarOpener) -> Result<Pre
         Err(err) => return Err(format!("删除旧缓存 {} 失败：{err}", dir.display())),
     }
     std::fs::rename(&tmp, dir)
-        .map_err(|e| format!("把临时目录改名为 {} 失败：{e}", dir.display()))?;
+        .map_err(|e| format!("将临时目录重命名为 {} 失败：{e}", dir.display()))?;
     Ok(Prepared {
         dir: dir.to_owned(),
         files,
@@ -337,7 +337,7 @@ fn extract_into(
             &blocks_png[block.side.as_str()],
             image::ImageFormat::Png,
         )
-        .map_err(|e| format!("解码抽好的 {} 失败：{e}", block.side))?
+        .map_err(|e| format!("解码已抽取的 {} 失败：{e}", block.side))?
         .to_rgba8();
         blocks.push(CatalogBlock {
             id: block.id.clone(),

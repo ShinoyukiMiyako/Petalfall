@@ -69,15 +69,15 @@ describe("内存估算依据", () => {
     expect(basis).toEqual({
       parts: ["NeoForge 1.21.1", "1100 个 Mod"],
       summary: "NeoForge 1.21.1 · 1100 个 Mod，建议 8 GB",
-      cap: "需要 13 GB，本机最多给 8 GB（物理内存的一半）",
-      sentence: "NeoForge 1.21.1 · 1100 个 Mod，建议 8 GB。需要 13 GB，本机最多给 8 GB（物理内存的一半）",
+      cap: "需要 13 GB，本机最多可分配 8 GB（物理内存的一半）",
+      sentence: "NeoForge 1.21.1 · 1100 个 Mod，建议 8 GB。需要 13 GB，本机最多可分配 8 GB（物理内存的一半）",
     });
   });
 
   it("被 32 位 Java 封顶：括号里写 32 位 Java 的上限", () => {
     const basis = memoryBasis(advice([VANILLA], 2560, { mb: 1024, reason: "java_32bit" }), inst("vanilla", "1.12.2"));
-    expect(basis.cap).toBe("需要 2.5 GB，本机最多给 1 GB（32 位 Java 的上限）");
-    expect(basis.sentence).toBe("原版 1.12.2，建议 1 GB。需要 2.5 GB，本机最多给 1 GB（32 位 Java 的上限）");
+    expect(basis.cap).toBe("需要 2.5 GB，本机最多可分配 1 GB（32 位 Java 的上限）");
+    expect(basis.sentence).toBe("原版 1.12.2，建议 1 GB。需要 2.5 GB，本机最多可分配 1 GB（32 位 Java 的上限）");
   });
 
   it("需求正好等于上限不算封顶", () => {
@@ -115,7 +115,7 @@ describe("内存估算依据", () => {
     it("一片都写不出来时只说建议值，被封顶照样补上原因", () => {
       const factors: MemoryNeedFactor[] = [MODDED, { kind: "mods", count: 0, mb: 0 }];
       expect(memoryBasis(advice(factors, 3072), null)).toEqual({ parts: [], summary: "建议 3 GB", cap: null, sentence: "建议 3 GB" });
-      expect(memoryBasis(advice(factors, 3072, { mb: 1024, reason: "java_32bit" }), null).sentence).toBe("建议 1 GB。需要 3 GB，本机最多给 1 GB（32 位 Java 的上限）");
+      expect(memoryBasis(advice(factors, 3072, { mb: 1024, reason: "java_32bit" }), null).sentence).toBe("建议 1 GB。需要 3 GB，本机最多可分配 1 GB（32 位 Java 的上限）");
     });
   });
 

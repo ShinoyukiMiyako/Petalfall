@@ -2,7 +2,7 @@
 // 不用任何原版界面贴图。网格只渲染可见行（上下带余量），视口高度固定，换页签、搜索时弹窗不跳动。
 // 焦点留在网格上，当前格由 aria-activedescendant 指出：方向键移动、Enter / 空格选中、在网格里直接打字跳到搜索框，
 // Esc 由弹窗关闭（搜索框里有字时先清空）。选中只回调 onPick，关不关由调用方定。
-// 没有材质源时只有推荐与我的图片两页，推荐方块画成徽记，框内顶部放下载原版材质的部件；材质源是 1.20 之前的降级集时
+// 没有材质源时只有推荐与自定义图片两页，推荐方块画成徽记，框内顶部放下载原版材质的部件；材质源是 1.20 之前的降级集时
 // 七个页签照常，推荐里较新的方块画成徽记，顶部同样放下载部件，下完就补齐。
 
 import { motion } from "framer-motion";
@@ -34,7 +34,7 @@ export interface BlockPickerProps {
   /** 当前方块 id，与方块是否正在用玩家图片。 */
   value: { block: string; image: boolean };
   onPick(block: string): void;
-  /** 「我的图片」页的「选一张图片」：由调用方打开文件对话框并导入。 */
+  /** 「自定义图片」页的「选一张图片」：由调用方打开文件对话框并导入。 */
   onPickImage(): void;
   /** 调用方的选图与导入还没结束：按钮转圈、点了无效，免得连点弹出第二个选图框。 */
   imageBusy: boolean;
@@ -62,7 +62,7 @@ const FRAME = 1;
 const GRID_WIDTH = INSET * 2 + GRID_COLUMNS * PITCH - GAP;
 
 const spacerHeight = (rowCount: number) => INSET * 2 + rowCount * PITCH - GAP;
-/** 可见 rows 行时视口的外框高；我的图片页与无结果页也取这个高，换页签时弹窗不跳动。 */
+/** 可见 rows 行时视口的外框高；自定义图片页与无结果页也取这个高，换页签时弹窗不跳动。 */
 const viewportHeight = (rows: number) => spacerHeight(rows) + FRAME * 2;
 
 /**

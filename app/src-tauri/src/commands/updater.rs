@@ -157,20 +157,18 @@ impl UnsupportedReason {
     fn message(self) -> &'static str {
         match self {
             UnsupportedReason::DebugBuild => "开发构建不支持自更新",
-            UnsupportedReason::MissingPubkey => {
-                "没有配置更新签名公钥，无法校验更新包，自更新已停用"
-            }
+            UnsupportedReason::MissingPubkey => "未配置更新签名公钥，无法校验更新包，自更新已停用",
             UnsupportedReason::SignedVersionNotRequired => {
-                "没有要求更新包的签名带版本号，防不住被诱导降级到旧版本，自更新已停用"
+                "未要求更新包的签名包含版本号，无法防止被诱导降级到旧版本，自更新已停用"
             }
             UnsupportedReason::DowngradesAllowed => {
-                "更新配置允许装不比当前新的版本，防不住被诱导降级到旧版本，自更新已停用"
+                "更新配置允许安装不比当前新的版本，无法防止被诱导降级到旧版本，自更新已停用"
             }
             UnsupportedReason::UnknownChannel => {
-                "这个版本号不属于任何更新通道，不知道该去哪里检查更新，自更新已停用"
+                "此版本号不属于任何更新通道，无法确定检查更新的来源，自更新已停用"
             }
             UnsupportedReason::PubkeyMismatch => {
-                "配置的更新签名公钥不是这个版本所属通道的那一把，自更新已停用"
+                "配置的更新签名公钥与此版本所属通道的公钥不一致，自更新已停用"
             }
         }
     }
@@ -443,7 +441,7 @@ fn installable<'s, U: ReleaseVersion>(
         );
         return Err(CommandError::new(
             code::UPDATE_NOT_READY,
-            format!("下好的更新包 {version} 不比正在运行的 {current} 新，不能安装"),
+            format!("已下载的更新包 {version} 不比正在运行的 {current} 新，无法安装"),
         ));
     }
     Ok(ready)
@@ -498,14 +496,14 @@ impl From<SlotError> for CommandError {
     fn from(err: SlotError) -> Self {
         match err {
             SlotError::Busy => {
-                CommandError::new(code::UPDATE_BUSY, "已有更新包正在下载或安装，请等它结束")
+                CommandError::new(code::UPDATE_BUSY, "已有更新包正在下载或安装，请等待完成")
             }
             SlotError::Superseded => CommandError::new(
                 code::UPDATE_SUPERSEDED,
-                "这期间更新通道改过，这次的结果已作废",
+                "此期间更新通道已更改，本次结果已作废",
             ),
             SlotError::NoCandidate => {
-                CommandError::new(code::UPDATE_NOT_AVAILABLE, "重新检查后已经没有可用更新")
+                CommandError::new(code::UPDATE_NOT_AVAILABLE, "重新检查后已无可用更新")
             }
             SlotError::Outdated {
                 downloading,
@@ -513,17 +511,15 @@ impl From<SlotError> for CommandError {
             } => {
                 let message = match latest {
                     Some(latest) => format!(
-                        "下载期间检查到了更新的版本 {latest}，这次下载的 {downloading} 已作废，请重新下载"
+                        "下载期间检查到更高版本 {latest}，本次下载的 {downloading} 已作废，请重新下载"
                     ),
                     None => format!(
-                        "下载期间再次检查时已没有可用更新，这次下载的 {downloading} 已作废"
+                        "下载期间再次检查时已无可用更新，本次下载的 {downloading} 已作废"
                     ),
                 };
                 CommandError::new(code::UPDATE_NOT_AVAILABLE, message)
             }
-            SlotError::NotReady => {
-                CommandError::new(code::UPDATE_NOT_READY, "更新包还没有下载完成")
-            }
+            SlotError::NotReady => CommandError::new(code::UPDATE_NOT_READY, "更新包尚未下载完成"),
         }
     }
 }
@@ -1089,7 +1085,7 @@ where
                 );
                 asked.push(Asked::Failed(EndpointFailure::rejected(
                     endpoint,
-                    format!("清单头没通过核验：{err}"),
+                    format!("清单头未通过核验：{err}"),
                 )));
                 continue;
             }
@@ -1149,7 +1145,7 @@ where
                 let seen = seen.expect("旧于本机记录的清单头必然有记录可比");
                 let failure = EndpointFailure::rejected(
                     endpoint,
-                    format!("清单给出的 {version} 旧于这台电脑见过的 {seen}"),
+                    format!("清单中的版本 {version} 旧于此电脑已记录的 {seen}"),
                 );
                 (EndpointOutcome::Stale(version), Some(failure))
             }
@@ -1349,7 +1345,7 @@ impl EndpointFailure {
 
     fn status(endpoint: &str, status: u16) -> Self {
         let message = if status == MANIFEST_MISSING_STATUS {
-            "更新服务器上没有这份清单"
+            "更新服务器上未找到此清单"
         } else {
             "更新服务器返回了异常状态"
         };
@@ -1459,7 +1455,7 @@ fn source_stale(
         .map(|(endpoint, version)| json!({ "endpoint": endpoint, "version": version.to_string() }))
         .collect();
     let message = format!(
-        "{} 通道的更新源给出的版本都旧于这台电脑见过的 {seen}，更新源还没跟上",
+        "{} 通道的更新源返回的版本均旧于此电脑已记录的 {seen}，更新源尚未同步",
         channel.as_str()
     );
     tracing::warn!(
@@ -3743,7 +3739,7 @@ mod tests {
         let (outcome, _) = download_all(&package, &sources, None).await;
         let err = outcome.unwrap_err();
         assert_eq!(err.code, code::UPDATE_DOWNLOAD_FAILED);
-        assert_eq!(err.message, "下载长时间没有进展，已中止");
+        assert_eq!(err.message, "下载长时间无进展，已中止");
         assert_eq!(
             err.detail,
             Some(json!({
@@ -3751,7 +3747,7 @@ mod tests {
                 "sources": [{
                     "source": "default",
                     "failure": "timeout",
-                    "message": "下载长时间没有进展，已中止",
+                    "message": "下载长时间无进展，已中止",
                 }],
             }))
         );
@@ -5369,7 +5365,7 @@ mod tests {
         let status_of = |url: &String| if *url == broken_url { 503 } else { 404 };
         let line_of = |url: &String| match status_of(url) {
             503 => format!("{url}：更新服务器返回了异常状态（503）"),
-            _ => format!("{url}：更新服务器上没有这份清单（404）"),
+            _ => format!("{url}：更新服务器上未找到此清单（404）"),
         };
         for endpoints in [
             [missing_url.clone(), broken_url.clone()],
@@ -5789,7 +5785,7 @@ mod tests {
             let err = outcome.err().unwrap();
             assert_eq!(err.code, code::UPDATE_CHECK_FAILED, "{case}");
             assert!(
-                err.message.starts_with("清单头没通过核验："),
+                err.message.starts_with("清单头未通过核验："),
                 "{case}：{}",
                 err.message
             );
@@ -5844,7 +5840,7 @@ mod tests {
         assert_eq!(detail["channel"], json!("dev"));
         assert_eq!(
             detail["attempts"][0]["message"],
-            json!("清单给出的 1.0.0-dev.7 旧于这台电脑见过的 1.0.0-dev.8")
+            json!("清单中的版本 1.0.0-dev.7 旧于此电脑已记录的 1.0.0-dev.8")
         );
         assert_eq!(detail["attempts"][1]["status"], json!(503));
     }

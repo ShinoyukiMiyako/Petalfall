@@ -435,7 +435,7 @@ impl Petalfall {
             refuse(
                 &path,
                 std::io::ErrorKind::NotFound,
-                format!("{file_name} 没有平台来源记录，取不到更新日志"),
+                format!("{file_name} 没有平台来源记录，无法获取更新日志"),
             )
         })?;
         let not_found = || CoreError::ModVersionNotFound {

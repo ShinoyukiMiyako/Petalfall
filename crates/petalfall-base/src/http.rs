@@ -24,7 +24,7 @@ pub const METADATA_MAX_BYTES: u64 = 64 * 1024 * 1024;
 #[derive(Debug, thiserror::Error)]
 pub enum BodyReadError {
     /// `size` 是响应头声明的长度，或读到超限那一刻已收到的字节数，都是实际大小的下界。
-    #[error("响应体至少有 {size} 字节，超过 {limit} 字节的上限")]
+    #[error("响应体不少于 {size} 字节，超过 {limit} 字节的上限")]
     TooLarge { size: u64, limit: u64 },
     /// 读响应体途中的传输错误。reqwest 把这类错误归为 decode 类。
     #[error(transparent)]

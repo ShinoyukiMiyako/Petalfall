@@ -51,7 +51,7 @@ async function mount(reduceMotion: boolean) {
       </LauncherProvider>
     </AppearanceProvider>,
   );
-  await waitForFrames(() => expect(presentTitle()).toBe("游戏文件放在哪"));
+  await waitForFrames(() => expect(presentTitle()).toBe("游戏文件的存放位置"));
 }
 
 const presentPane = () => document.querySelector<HTMLElement>("[data-step-pane]:not([inert])");
@@ -104,7 +104,7 @@ async function stepForward(): Promise<Stepped> {
   inserts.observe(stage, { childList: true });
   try {
     act(() => button("下一步").click());
-    await waitForFrames(() => expect(presentTitle()).toBe("看看这台电脑上的 Java"));
+    await waitForFrames(() => expect(presentTitle()).toBe("查看本机的 Java"));
     await waitForFrames(() => expect(old.isConnected).toBe(false));
     expect(inserted).toHaveLength(1);
     return { arriving: inserted[0], leaving: record.writes.map((w) => w.transform) };
@@ -126,7 +126,7 @@ interface FinishFrame {
 /** 第二步点「直接开始」收尾，等向导整体退场播完；根、面板、晕染任一写样式时三者此刻的样式各记一行。 */
 async function finishFromStepTwo(): Promise<FinishFrame[]> {
   act(() => button("下一步").click());
-  await waitForFrames(() => expect(presentTitle()).toBe("看看这台电脑上的 Java"));
+  await waitForFrames(() => expect(presentTitle()).toBe("查看本机的 Java"));
   const panel = document.querySelector<HTMLElement>("[role='group'][aria-label='首次启动设置']");
   const root = panel?.parentElement;
   if (panel === null || root === null || root === undefined) throw new Error("没有向导根");

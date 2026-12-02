@@ -20,7 +20,7 @@ const SECONDS_PER_DAY: u64 = 86_400;
 pub fn local_app_data() -> io::Result<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA")
         .filter(|value| !value.is_empty())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "环境变量 LOCALAPPDATA 没有设置"))?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "未设置环境变量 LOCALAPPDATA"))?;
     Ok(PathBuf::from(local))
 }
 

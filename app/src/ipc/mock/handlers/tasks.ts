@@ -72,7 +72,7 @@ function validateJournal(tasks: unknown[]): TaskRecordDto[] {
   tasks.forEach((task, index) => {
     const id = typeof task === "object" && task !== null ? (task as Record<string, unknown>).id : undefined;
     if (typeof id !== "string" || id === "") throw new IpcError("invalid_argument", `任务日志第 ${index} 项缺少字符串 id`);
-    if (seen.has(id)) throw new IpcError("invalid_argument", `任务日志里 id ${id} 出现了不止一次`);
+    if (seen.has(id)) throw new IpcError("invalid_argument", `任务日志中的 id ${id} 重复`);
     seen.add(id);
   });
   return tasks as TaskRecordDto[];

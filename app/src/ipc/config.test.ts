@@ -201,7 +201,7 @@ describe("代理", () => {
     ] as const) {
       const error = await rejection(updateConfig({ ...patch, checkUpdates: false }));
       expect(error.code, JSON.stringify(patch)).toBe("invalid_argument");
-      expect(error.message, JSON.stringify(patch)).toBe("指定 HTTP 或 SOCKS5 代理时主机与端口都要填");
+      expect(error.message, JSON.stringify(patch)).toBe("指定代理时请同时填写主机与端口");
     }
     expect(await getConfig()).toEqual(before);
   });
@@ -247,7 +247,7 @@ describe("代理", () => {
     ]) {
       const error = await rejection(updateConfig({ proxyMode: "http", proxyHost: host, proxyPort: 7890 }));
       expect(error.code, host).toBe("invalid_argument");
-      expect(error.message, host).toBe(`代理主机 ${host.trim()} 不合法：只填主机名或 IP，端口另填`);
+      expect(error.message, host).toBe(`代理主机 ${host.trim()} 不合法：请只填写主机名或 IP，端口单独填写`);
     }
     expect(await getConfig()).toEqual(before);
 

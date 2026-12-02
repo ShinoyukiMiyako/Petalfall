@@ -109,10 +109,10 @@ pub(crate) fn vet_download<U: ReleaseVersion>(
         PackageVerdict::Wrong(wrong) => {
             let (message, causes) = match &wrong {
                 WrongPackage::Unreadable(err) => {
-                    (format!("更新包的载荷头读不出：{err}"), source_chain(err))
+                    (format!("无法读取更新包的载荷头：{err}"), source_chain(err))
                 }
                 WrongPackage::VersionMismatch { header, manifest } => (
-                    format!("更新包载荷头里的版本是 {header}，清单给的是 {manifest}"),
+                    format!("更新包载荷头中的版本为 {header}，清单中的版本为 {manifest}"),
                     Vec::new(),
                 ),
             };
@@ -146,7 +146,7 @@ pub(crate) fn vet_download<U: ReleaseVersion>(
             Err(CommandError::new(
                 code::UPDATE_DATA_TOO_NEW,
                 format!(
-                    "{version} 认得的数据格式（{package}）比这台电脑上的数据（{own}）旧，装上读不了现有数据，已丢弃"
+                    "{version} 可识别的数据格式（{package}）旧于此电脑上的数据（{own}），安装后将无法读取现有数据，已丢弃"
                 ),
             )
             .with_detail(json!({ "version": version, "channel": channel })))
@@ -383,14 +383,14 @@ mod tests {
         let err = finish_download(&mut slot, v2_package("1.1.0-dev.56", 1), 1).unwrap_err();
         assert_eq!(
             err.message,
-            "更新包载荷头里的版本是 1.1.0-dev.56，清单给的是 1.1.0-dev.57"
+            "更新包载荷头中的版本为 1.1.0-dev.56，清单中的版本为 1.1.0-dev.57"
         );
         assert_eq!(err.detail, None);
 
         let err = finish_download(&mut slot, v2_package(VERSION, 0), 1).unwrap_err();
         assert_eq!(
             err.message,
-            "更新包的载荷头读不出：PFSETUP2 载荷头里的数据格式号是 0"
+            "无法读取更新包的载荷头：PFSETUP2 载荷头里的数据格式号是 0"
         );
     }
 

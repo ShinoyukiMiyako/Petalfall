@@ -201,9 +201,9 @@ describe("继续游玩大卡：加载、空态与实例之间始终是同一张�
     await advance(LOADING_DELAY_MS);
     expect(continueCard()).toBe(card);
     expect(card.isConnected).toBe(true);
-    expect(card.textContent).toContain("还没有可以继续的实例");
+    expect(card.textContent).toContain("暂无可继续的实例");
     // 紧凑档空状态落在第一排的最小高度之内
-    expect(card.querySelector("[data-compact]")?.textContent).toContain("还没有可以继续的实例");
+    expect(card.querySelector("[data-compact]")?.textContent).toContain("暂无可继续的实例");
   });
 
   it("实例列表读取失败：错误面也在同一张卡里，空状态是紧凑档", async () => {
@@ -299,7 +299,7 @@ describe("继续游玩大卡：加载、空态与实例之间始终是同一张�
 
     dirs.resolve([{ name: "默认目录", path: "D:\\Games\\.minecraft", is_current: true, available: true, version_count: 0 }]);
     await flush();
-    expect(continueCard().textContent).toContain("还没有可以继续的实例");
+    expect(continueCard().textContent).toContain("暂无可继续的实例");
     expect(text()).not.toContain(SLOW_LOADING_HINT);
   });
 
@@ -412,7 +412,7 @@ describe("问候卡：账户与下载", () => {
     const issues = () => [...document.querySelectorAll<HTMLElement>(`.${s.greetIssue}`)].filter((el) => el.closest("[inert]") === null);
     const [issue] = issues();
     if (issue === undefined) throw new Error("账户读取出错，问候卡却没有出错的那一行");
-    expect(issue.textContent).toContain("账户列表读不出来");
+    expect(issue.textContent).toContain("无法读取账户列表");
     const card = issue.closest<HTMLElement>("[data-span]") as HTMLElement;
 
     const retry = deferred<unknown>();
@@ -534,7 +534,7 @@ describe("游玩卡：加载前后是同一组元素，换内容只淡化", () =
     expect(after.some((b) => b.disabled)).toBe(false);
     expect(after.some((b) => b.hasAttribute("aria-hidden"))).toBe(false);
     expect(after[6].getAttribute("aria-label")).toBe("10月30日 周五，游玩 1 小时 35 分钟，今天");
-    expect(after[5].getAttribute("aria-label")).toBe("10月29日 周四，没有游玩");
+    expect(after[5].getAttribute("aria-label")).toBe("10月29日 周四，未游玩");
     // 10-28 玩了 30 分钟是花苞（1 档），今天 95 分钟开了一朵（2 档），其余没玩的日子仍是圆点
     expect(after.map(bloomOf)).toEqual(["dot", "dot", "dot", "dot", "1", "dot", "2"]);
     expect(slotHeights()).toEqual(Array.from({ length: 7 }, () => "30px"));
@@ -615,7 +615,7 @@ describe("游玩卡：加载前后是同一组元素，换内容只淡化", () =
 
 // 游玩记录通常比实例列表（要扫盘）先到：按还空着的列表算，会先写出「暂无」「0 个实例」「已被删除」，列表一到再一帧换字
 describe("游玩卡：要按实例列表算的几块等列表读完", () => {
-  const WEEK = "近 7 天 2.1 小时，前 7 天没有记录";
+  const WEEK = "近 7 天 2.1 小时，前 7 天无记录";
   const STREAK = "连续游玩 1 天，继续保持";
 
   function insightsCard(): HTMLElement {
@@ -700,20 +700,20 @@ describe("游玩卡：要按实例列表算的几块等列表读完", () => {
     expect(dayLinks()).toEqual(["打开「生存」"]);
   });
 
-  it("列表读取失败：这几块不停在骨架，写读不到，不说实例已被删除；错误由大卡原位报", async () => {
+  it("列表读取失败：这几块不停在骨架，写无法读取，不说实例已被删除；错误由大卡原位报", async () => {
     failInstances();
     await mount();
     expect(launcher.state.status.instances.kind).toBe("error");
     await advance(LOADING_DELAY_MS);
     expect(insightsCard().querySelectorAll(`.${s.statSkeleton}`)).toHaveLength(0);
-    expect(tileLabels()).toEqual([WEEK, STREAK, "常玩加载器 读不到", "累计时长 读不到，实例列表读不出来"]);
-    expect(dayDetail().textContent).toContain("实例列表读不出来");
+    expect(tileLabels()).toEqual([WEEK, STREAK, "常玩加载器 未知", "累计时长 未知，无法读取实例列表"]);
+    expect(dayDetail().textContent).toContain("无法读取实例列表");
     expect(dayDetail().textContent).not.toContain("已被删除");
     expect(dayDetail().querySelector(`.${s.dayList}`)).toBeNull();
-    expect(continueCard().textContent).toContain("实例列表读不出来");
+    expect(continueCard().textContent).toContain("无法读取实例列表");
   });
 
-  it("读取失败后点重试：重读期间留着读不到、不退回骨架；读到后原位换上", async () => {
+  it("读取失败后点重试：重读期间留着无法读取、不退回骨架；读到后原位换上", async () => {
     failInstances();
     await mount();
     const retry = deferred<InstanceDto[]>();
@@ -728,7 +728,7 @@ describe("游玩卡：要按实例列表算的几块等列表读完", () => {
     await advance(LOADING_DELAY_MS);
     expect(insightsCard().querySelectorAll(`.${s.statSkeleton}`)).toHaveLength(0);
     expect(dayDetail().querySelector(`[aria-hidden="true"] .${s.dayList}`)).toBeNull();
-    expect(tileLabels()).toEqual([WEEK, STREAK, "常玩加载器 读不到", "累计时长 读不到，实例列表读不出来"]);
+    expect(tileLabels()).toEqual([WEEK, STREAK, "常玩加载器 未知", "累计时长 未知，无法读取实例列表"]);
 
     retry.resolve(instances);
     await flush();

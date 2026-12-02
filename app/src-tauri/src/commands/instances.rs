@@ -75,14 +75,14 @@ impl InstanceActivity {
         match self {
             InstanceActivity::Installing => "安装",
             InstanceActivity::Repairing => "补全文件",
-            InstanceActivity::Renaming => "改名",
+            InstanceActivity::Renaming => "重命名",
             InstanceActivity::Deleting => "删除",
             InstanceActivity::Launching => "启动",
             InstanceActivity::Running => "运行",
             InstanceActivity::Modifying => "改动 Mod、资源或设置",
             InstanceActivity::Inherited => "被其他实例使用",
             InstanceActivity::BackingUp => "备份或恢复存档",
-            InstanceActivity::Moving => "移到其他游戏目录",
+            InstanceActivity::Moving => "移动到其他游戏目录",
         }
     }
 
@@ -635,7 +635,7 @@ fn busy_by(id: &str, conflict: &Hold) -> CommandError {
     match &conflict.used_by {
         Some(user) => CommandError::new(
             code::INSTANCE_BUSY,
-            format!("实例 {id} 正在被实例 {user} 使用，请稍后再试"),
+            format!("实例 {id} 正在被实例 {user} 使用，请稍后重试"),
         )
         .with_detail(json!({ "id": id, "activity": conflict.activity, "used_by": user })),
         None => busy(id, conflict.activity),
@@ -645,7 +645,7 @@ fn busy_by(id: &str, conflict: &Hold) -> CommandError {
 pub(crate) fn busy(id: &str, activity: InstanceActivity) -> CommandError {
     CommandError::new(
         code::INSTANCE_BUSY,
-        format!("实例 {id} 正在{}，请稍后再试", activity.label()),
+        format!("实例 {id} 正在{}，请稍后重试", activity.label()),
     )
     .with_detail(json!({ "id": id, "activity": activity }))
 }
@@ -765,7 +765,7 @@ pub struct InstanceDto {
     pub broken_reason: Option<String>,
     /// 补全修不好的原因，与对它发起补全时报的 `detail.reason` 逐字相同；只有 broken 且补全会被拒绝时非空，
     /// 修得好的 broken 实例与 ready 实例为 null。版本 JSON 读不出来时一律非空：未完成标记是 modpack 的是重新导入
-    /// 那句，其余不论标记是不是 install、有没有安装记录都是「版本 JSON 读不出来：」后接读盘错误与系统给的原因；
+    /// 那句，其余不论标记是不是 install、有没有安装记录都是「无法读取版本 JSON：」后接读盘错误与系统给的原因；
     /// 补全时再读一次，系统给的原因可能与列表那一次不同，两边只在这一段可能差开。
     pub unrepairable_reason: Option<String>,
     /// 补全为什么修不好，与 unrepairable_reason 同有同无：unreadable（版本 JSON 读盘出错，文件可能完好，放开占用或
@@ -1696,7 +1696,7 @@ pub(crate) async fn set_instance_settings_with(
     // 参数按 Value 收下再自己解析：交给 Tauri 反序列化的话，失败时前端拿到的是一句纯字符串，
     // 没有 code 可分支。
     let dto: InstanceSettingsDto = serde_json::from_value(settings).map_err(|err| {
-        invalid_field("settings", "malformed", format!("实例设置格式不对：{err}"))
+        invalid_field("settings", "malformed", format!("实例设置格式无效：{err}"))
     })?;
     let petalfall = facade.snapshot().await;
     let _guard = locks
@@ -1733,7 +1733,7 @@ pub(crate) async fn import_cover_image_with(
     path: &str,
 ) -> Result<InstanceSettingsDto, CommandError> {
     let slot: CoverImageSlot = serde_json::from_value(json!(slot))
-        .map_err(|_| invalid_field("slot", "unknown", format!("不认识的卡面图片位置：{slot}")))?;
+        .map_err(|_| invalid_field("slot", "unknown", format!("无法识别的卡面图片位置：{slot}")))?;
     let source = Path::new(path);
     // 路径来自系统选择文件对话框；相对路径会按启动器进程的当前目录解析，读到的不是玩家选的那张。
     if !source.is_absolute() {
@@ -1850,7 +1850,7 @@ fn ensure_checked_game_dir(petalfall: &Petalfall, checked_in: &Path) -> Result<(
     Err(CommandError::new(
         code::GAME_DIR_CHANGED,
         format!(
-            "游戏目录刚换过（原来是 {}，现在是 {}），这次没有保存，在当前目录里再操作一次",
+            "游戏目录已切换（原为 {}，当前为 {}）。本次更改未保存，请在当前目录中重新操作",
             checked_in.display(),
             current.display()
         ),
@@ -2337,7 +2337,7 @@ fn follow_up(
 fn play_records_failed(err: CoreError, done: &str, extra: Value) -> CommandError {
     let mut mapped = CommandError::from(err);
     mapped.code = code::PLAY_RECORDS_FAILED;
-    mapped.message = format!("{done}，但游玩记录没能跟着改：{}", mapped.message);
+    mapped.message = format!("{done}，但游玩记录未能同步更新：{}", mapped.message);
     merge_detail(&mut mapped, extra);
     mapped
 }
@@ -2371,7 +2371,7 @@ fn world_backups_not_moved(
     let mut mapped = CommandError::from(err);
     mapped.code = code::WORLD_BACKUPS_NOT_MOVED;
     mapped.message = format!(
-        "实例已改名为「{new_name}」，但存档备份没能跟着挪：{}",
+        "实例已重命名为「{new_name}」，但存档备份未能随之移动：{}",
         mapped.message
     );
     merge_detail(
@@ -2436,7 +2436,7 @@ pub(crate) async fn rename_instance_with(
     let earlier = follow_up(refs, records, |err| {
         play_records_failed(
             err,
-            &format!("实例已改名为「{new_name}」"),
+            &format!("实例已重命名为「{new_name}」"),
             json!({ "id": id, "renamed_to": new_name }),
         )
     });
@@ -2893,7 +2893,7 @@ fn reveal_target(
             "path",
             "not_launcher_output",
             format!(
-                "只能定位{}自己产出的文件：{path}",
+                "只能定位{}生成的文件：{path}",
                 petalfall_base::brand::APP_NAME
             ),
         )
@@ -3016,7 +3016,7 @@ pub(crate) async fn folder_path(
         other => Err(invalid_field(
             "target",
             "unknown",
-            format!("不认识的文件夹类型 {other}"),
+            format!("无法识别的文件夹类型 {other}"),
         )),
     }
 }
@@ -3294,7 +3294,7 @@ async fn ensure_saves_not_read(
     match saves_holder(petalfall, id, readers).await? {
         Some(reader) => Err(saves_busy(
             &reader,
-            format!("实例 {reader} 正在导出带存档的整合包，请稍后再试"),
+            format!("实例 {reader} 正在导出带存档的整合包，请稍后重试"),
         )),
         None => Ok(()),
     }
@@ -3311,7 +3311,7 @@ async fn ensure_saves_not_written(
     match saves_holder(petalfall, id, writers).await? {
         Some(writer) => Err(saves_busy(
             &writer,
-            format!("实例 {writer} 正在往存档里装数据包，请稍后再试"),
+            format!("实例 {writer} 正在向存档安装数据包，请稍后重试"),
         )),
         None => Ok(()),
     }
@@ -4420,7 +4420,7 @@ mod tests {
         assert_eq!(err.code, code::TEMPLATE_SOURCE_EMPTY);
         assert_eq!(
             err.message,
-            "实例 新装的 的游戏目录里还没有 options.txt 或服务器列表，进一次游戏后再保存"
+            "实例 新装的 的游戏目录中尚无 options.txt 或服务器列表。请启动一次游戏后再保存"
         );
         let detail = err.detail.unwrap();
         assert_eq!(detail["id"], "新装的");
@@ -4735,11 +4735,11 @@ mod tests {
         assert_eq!(err.code, common::INSTANCE_FAILED);
         assert_eq!(
             err.message,
-            "实例 1.21.1 无法补全：没有装加载器，不需要重新安装"
+            "实例 1.21.1 无法补全：未安装加载器，无需重新安装"
         );
         assert_eq!(
             err.detail.unwrap()["reason"],
-            json!("没有装加载器，不需要重新安装")
+            json!("未安装加载器，无需重新安装")
         );
         assert!(!petalfall_core::MarkerStore::for_version_dir(&dir)
             .path()
@@ -4883,7 +4883,7 @@ mod tests {
             err.detail.unwrap(),
             json!({ "id": "1.20.1", "activity": "inherited", "used_by": "FAB" })
         );
-        assert_eq!(err.message, "实例 1.20.1 正在被实例 FAB 使用，请稍后再试");
+        assert_eq!(err.message, "实例 1.20.1 正在被实例 FAB 使用，请稍后重试");
         let err = rename_instance_with(&env.facade, &locks, "1.20.1", "原版")
             .await
             .unwrap_err();
@@ -5530,7 +5530,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.code, code::PLAY_RECORDS_FAILED);
         assert!(
-            err.message.starts_with("实例已改名为「b」"),
+            err.message.starts_with("实例已重命名为「b」"),
             "{}",
             err.message
         );
@@ -6045,14 +6045,13 @@ mod tests {
         assert_eq!(value["resource_pack_count"], json!(null));
 
         // 修不好的判定摊成三个键：原因原文、种类与改名目标，改名目标只跟着带改名提示的那一种。
-        let hinted = "缺少版本 JSON，也没有记下当初装的是什么；目录里有一份叫 All the Mods 10.json 的版本文件，把实例改名成 All the Mods 10 就能认出来";
-        let unreadable =
-            "版本 JSON 读不出来：文件 IO 失败: versions/整合包/整合包.json：拒绝访问。";
-        let pack = "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入";
+        let hinted = "缺少版本 JSON，且未记录原先安装的内容。目录中有名为 All the Mods 10.json 的版本文件，将实例重命名为 All the Mods 10 后即可识别";
+        let unreadable = "无法读取版本 JSON：文件 IO 失败: versions/整合包/整合包.json：拒绝访问。";
+        let pack = "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入";
         for (kind, reason, expected) in [
             (
                 UnrepairableKind::NoRecord { rename_to: None },
-                "缺少版本 JSON，也没有记下当初装的是什么",
+                "缺少版本 JSON，且未记录原先安装的内容",
                 json!(["no_record", null]),
             ),
             (
@@ -6128,7 +6127,7 @@ mod tests {
             verdict("空的"),
             json!([
                 "broken",
-                "缺少版本 JSON，也没有记下当初装的是什么",
+                "缺少版本 JSON，且未记录原先安装的内容",
                 "no_record",
                 null
             ])
@@ -6184,7 +6183,7 @@ mod tests {
             fields(&list, "atm10"),
             json!([
                 "broken",
-                "缺少版本 JSON，也没有记下当初装的是什么；目录里有一份叫 All the Mods 10.json 的版本文件，把实例改名成 All the Mods 10 就能认出来",
+                "缺少版本 JSON，且未记录原先安装的内容。目录中有名为 All the Mods 10.json 的版本文件，将实例重命名为 All the Mods 10 后即可识别",
                 "no_record",
                 "All the Mods 10"
             ])
@@ -6245,7 +6244,7 @@ mod tests {
         assert_eq!(kind, Some("unreadable"));
         assert!(
             unreadable.starts_with(&format!(
-                "版本 JSON 读不出来：文件 IO 失败: {}",
+                "无法读取版本 JSON：文件 IO 失败: {}",
                 json.display()
             )),
             "{unreadable}"
@@ -6254,7 +6253,7 @@ mod tests {
             listed("导到一半"),
             (
                 Some("modpack"),
-                "整合包没有导入完，缺的 Mod 与配置补不回来，删掉这个实例后重新导入".to_owned()
+                "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入".to_owned()
             )
         );
 
@@ -6950,7 +6949,7 @@ mod tests {
                 json!({ "id": "1.20.1", "activity": "backing_up" }),
                 "{activity:?}"
             );
-            assert_eq!(err.message, "实例 1.20.1 正在备份或恢复存档，请稍后再试");
+            assert_eq!(err.message, "实例 1.20.1 正在备份或恢复存档，请稍后重试");
         }
         drop(backup);
         let err = locks.acquire("1.20.1", Deleting).err().unwrap();
@@ -9085,7 +9084,7 @@ mod tests {
         assert_eq!(err.code, code::WORLD_BACKUPS_NOT_MOVED);
         assert!(
             err.message
-                .starts_with("实例已改名为「b」，但存档备份没能跟着挪："),
+                .starts_with("实例已重命名为「b」，但存档备份未能随之移动："),
             "{}",
             err.message
         );
@@ -9167,7 +9166,7 @@ mod tests {
                 json!({ "id": "pack", "activity": "moving" }),
                 "{activity:?}"
             );
-            assert_eq!(err.message, "实例 pack 正在移到其他游戏目录，请稍后再试");
+            assert_eq!(err.message, "实例 pack 正在移动到其他游戏目录，请稍后重试");
         }
         let err = locks
             .acquire_with_bases("Fabric", Launching, &["PACK".to_owned()])

@@ -315,13 +315,13 @@ describe("主页：问候与继续游玩", () => {
     expect([...document.querySelectorAll("h2")].map((h) => h.textContent)).toContain("创造");
   });
 
-  it("没有账户：写「还没有登录账户」，「添加账户」去账户页；没有实例：空状态的主按钮打开新建流程", async () => {
+  it("没有账户：写「尚未登录账户」，「添加账户」去账户页；没有实例：空状态的主按钮打开新建流程", async () => {
     bootOverrides(ipc, { accounts: [], instances: [] });
     instances = [];
     await mount();
     expect(document.querySelector("h1")?.textContent).toBe("下午好");
-    expect(text()).toContain("还没有登录账户");
-    expect(text()).toContain("还没有可以继续的实例");
+    expect(text()).toContain("尚未登录账户");
+    expect(text()).toContain("暂无可继续的实例");
     // 最近游玩在加载期间占过位，列表到了一个都没有就整段退场；退场中的那一段还在文档里淡出（带 inert），不算
     expect([...document.querySelectorAll('section[aria-labelledby="home-recent-title"]')].filter((el) => el.closest("[inert]") === null)).toEqual([]);
     click(buttonByText("新建实例"));
@@ -349,17 +349,17 @@ describe("主页：当前目录没有实例", () => {
   it("别的目录里有版本：点名它，主按钮切过去，新建实例退为次按钮", async () => {
     ipc.overrides.set("list_game_directories", () => [current, dir("HMCL", 3), dir("PCL2", 12)]);
     await mount();
-    expect(text()).toContain("这个目录还没有实例");
-    expect(text()).toContain("「PCL2」里有 12 个版本，切过去就能玩，文件不会被移动。");
-    expect(text()).not.toContain("还没有可以继续的实例");
-    expect(buttonByText("切到 PCL2").getAttribute("data-variant")).toBe("primary");
+    expect(text()).toContain("此目录中暂无实例");
+    expect(text()).toContain("「PCL2」中有 12 个版本。切换时不会移动文件。");
+    expect(text()).not.toContain("暂无可继续的实例");
+    expect(buttonByText("切换到 PCL2").getAttribute("data-variant")).toBe("primary");
     expect(buttonByText("新建实例").getAttribute("data-variant")).toBe("secondary");
   });
 
   it("主按钮走切换流程：确认之后才切到那个目录", async () => {
     ipc.overrides.set("list_game_directories", () => [current, dir("PCL2", 12)]);
     await mount();
-    click(buttonByText("切到 PCL2"));
+    click(buttonByText("切换到 PCL2"));
     await flush();
     expect(text()).toContain("切换到「PCL2」？");
     expect(callsOf(ipc, "set_game_directory")).toEqual([]);
@@ -369,10 +369,10 @@ describe("主页：当前目录没有实例", () => {
   });
 
   it("别的目录空着、访问不到或读不到版本数：维持原来的说法", async () => {
-    ipc.overrides.set("list_game_directories", () => [current, dir("空的", 0), dir("移动硬盘", 30, { available: false }), dir("读不到", null)]);
+    ipc.overrides.set("list_game_directories", () => [current, dir("空的", 0), dir("移动硬盘", 30, { available: false }), dir("无法读取", null)]);
     await mount();
-    expect(text()).toContain("还没有可以继续的实例");
-    expect(text()).not.toContain("切到");
+    expect(text()).toContain("暂无可继续的实例");
+    expect(text()).not.toContain("切换到");
     expect(buttonByText("新建实例").getAttribute("data-variant")).toBe("primary");
   });
 
@@ -381,7 +381,7 @@ describe("主页：当前目录没有实例", () => {
       throw new IpcError("io", "读不出");
     });
     await mount();
-    expect(text()).toContain("还没有可以继续的实例");
+    expect(text()).toContain("暂无可继续的实例");
     expect(buttonByText("新建实例").getAttribute("data-variant")).toBe("primary");
   });
 
@@ -568,10 +568,10 @@ describe("主页：最近游玩", () => {
     expect(recentSection()).toBeNull();
 
     failing = false;
-    // 洞察的累计时长与当日详情也写「实例列表读不出来」：按大卡自己的加载区找到大卡，不按文字找
+    // 洞察的累计时长与当日详情也写「无法读取实例列表」：按大卡自己的加载区找到大卡，不按文字找
     const heroError = document.querySelector(`.${s.heroLoadable}`)?.closest<HTMLElement>("[data-span]");
     if (heroError === null || heroError === undefined) throw new Error("找不到继续游玩大卡");
-    expect(heroError.textContent).toContain("实例列表读不出来");
+    expect(heroError.textContent).toContain("无法读取实例列表");
     click(buttonByText("重试", heroError));
     await flush();
     expect(launcher.state.status.instances.kind).toBe("loading");
@@ -651,8 +651,8 @@ describe("主页：最近游玩", () => {
     expect(leaving[0].querySelector("button")).not.toBeNull();
   });
 
-  it("最近卡上的实例补全修不好：角上的修复按钮带原因禁用，提示第二行是后端给的原因，点了不发补全", async () => {
-    const reason = "缺少版本 JSON，也没有记下当初装的是什么";
+  it("最近卡上的实例无法通过补全修复：角上的修复按钮带原因禁用，提示第二行是后端给的原因，点了不发补全", async () => {
+    const reason = "缺少版本 JSON，且未记录原先安装的内容";
     instances = instances.map((i) => (i.id === "创造" ? { ...i, status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: reason, unrepairable_kind: "no_record", mc_version: null, world_count: null, mod_count: null } : i));
     await mount();
     const card = buttonByLabel("打开「创造」").closest<HTMLElement>("[data-clip]");
@@ -732,11 +732,10 @@ describe("主页：游玩日历与洞察", () => {
     expect(weekDays().map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "false", "false", "false", "true", "false", "false"]);
     expect(text()).toContain("10月28日 · 周三");
     expect(text()).toContain("30 分钟");
-    expect(text()).toContain("当天玩的实例已被删除");
+    expect(text()).toContain("当天游玩的实例已被删除");
     click(weekDay("10月27日"));
-    expect(picked()).toEqual(["10月27日 周二，没有游玩"]);
-    expect(text()).toContain("这天没有游玩");
-    expect(text()).toContain("休息也是游戏的一部分。");
+    expect(picked()).toEqual(["10月27日 周二，未游玩"]);
+    expect(text()).toContain("当天未游玩");
   });
 
   it("近 7 天花期：今天是月初时点上个月的那天，日历选中它并翻到上个月", async () => {
@@ -826,7 +825,7 @@ describe("主页：游玩日历与洞察", () => {
     expect(tip.textContent).toBe("10月28日 周三，游玩 30 分钟");
   });
 
-  it("停在主页时重扫因数据格式被拒：常玩加载器、累计时长与当日实例换成读不到，淡出中的旧层留着最后一次的值，不按清空的列表重算", async () => {
+  it("停在主页时重扫因数据格式被拒：常玩加载器、累计时长与当日实例换成无法读取，淡出中的旧层留着最后一次的值，不按清空的列表重算", async () => {
     await mount();
     const tiles = (prefix: string, leaving: boolean) =>
       [...document.querySelectorAll<HTMLElement>('[role="group"][aria-label]')]
@@ -848,15 +847,15 @@ describe("主页：游玩日历与洞察", () => {
     expect(launcher.state.status.instances.kind).toBe("error");
     expect(launcher.state.instances).toEqual([]);
 
-    // 在场的换成读不到；淡出中的旧层还在文档里（带 inert），写的仍是出错前的值，不是「暂无」「0 个实例」「已被删除」
-    expect(tiles("常玩加载器", false)).toEqual(["常玩加载器 读不到"]);
+    // 在场的换成无法读取；淡出中的旧层还在文档里（带 inert），写的仍是出错前的值，不是「暂无」「0 个实例」「已被删除」
+    expect(tiles("常玩加载器", false)).toEqual(["常玩加载器 未知"]);
     expect(tiles("常玩加载器", true)).toEqual(["常玩加载器 Fabric，近 30 天占 80%"]);
-    expect(tiles("累计时长", false)).toEqual(["累计时长 读不到，实例列表读不出来"]);
+    expect(tiles("累计时长", false)).toEqual(["累计时长 未知，无法读取实例列表"]);
     expect(tiles("累计时长", true)).toEqual(["累计时长 43 小时，4 个实例"]);
     const leavingRows = [...dayDetail.querySelectorAll<HTMLElement>("[inert] [aria-label]")].map((el) => el.getAttribute("aria-label"));
     expect(leavingRows).toEqual(["打开「生存」"]);
-    expect(dayDetail.textContent).toContain("实例列表读不出来");
-    expect(dayDetail.textContent).not.toContain("当天玩的实例已被删除");
+    expect(dayDetail.textContent).toContain("无法读取实例列表");
+    expect(dayDetail.textContent).not.toContain("当天游玩的实例已被删除");
     expect(text()).not.toContain("暂无");
     expect(text()).not.toContain("0 个实例");
   });
@@ -884,14 +883,14 @@ describe("主页：游玩日历与洞察", () => {
     expect(text()).toContain("存档「山顶小屋」");
   });
 
-  it("游玩记录读不出但统计读得出：大卡与洞察写读不到，不写还没玩过与 0 分钟", async () => {
+  it("游玩记录读不出但统计读得出：大卡与洞察写无法读取，不写尚未游玩与 0 分钟", async () => {
     instances = instances.map((i) => ({ ...i, playtime_min: null, last_played_at: null, play_error: "解析 游玩记录 失败" }));
     await mount();
-    expect(text()).toContain("上次游玩读不到");
-    expect(text()).toContain("累计时长读不到");
-    expect(text()).not.toContain("还没玩过");
+    expect(text()).toContain("无法读取上次游玩时间");
+    expect(text()).toContain("无法读取累计时长");
+    expect(text()).not.toContain("尚未游玩");
     expect(text()).not.toContain("累计 0 分钟");
-    expect(document.querySelector('[aria-label^="累计时长 读不到，"]')?.textContent).toContain("累计时长读不到");
+    expect(document.querySelector('[aria-label^="累计时长 未知，"]')?.textContent).toContain("累计时长未知");
   });
 
   it("游玩记录读取失败：两张卡原位报错，重试再请求一次", async () => {
@@ -962,7 +961,7 @@ describe("主页：资讯", () => {
       throw new IpcError("network_failed", "连接超时");
     });
     await mount();
-    expect(text()).toContain("资讯暂时没拉下来");
+    expect(text()).toContain("暂时无法获取资讯");
     expect(text()).toContain("连接超时");
     const before = callsOf(ipc, "list_news").length;
     // 首挂不跳过退避，点了「重试」才要后端立即重取
@@ -978,12 +977,13 @@ describe("主页：资讯", () => {
     ipc.overrides.set("list_news", () => ({ items: NEWS, fetched_at: NOW, offline: false, launcher_error: launcherError }));
     await mount();
     expect(text()).toContain("Minecraft 1.21.1");
-    // 「资讯暂时没拉下来」只出现在启动器资讯的提示里一次：整张卡没有切成错误态
-    expect(text().split("资讯暂时没拉下来")).toHaveLength(2);
+    // 整张卡没有切成错误态：没有「暂时无法获取资讯」，「暂时无法获取落樱资讯」只出现在启动器资讯的提示里一次
+    expect(text()).not.toContain("暂时无法获取资讯");
+    expect(text().split(`暂时无法获取${APP_NAME}资讯`)).toHaveLength(2);
     expect(text()).not.toContain("离线中");
     const note = document.querySelector<HTMLElement>('[role="note"]');
     if (note === null) throw new Error("没有启动器资讯的提示");
-    expect(note.textContent).toBe(`${APP_NAME}资讯暂时没拉下来：GitHub 限流（403）重试`);
+    expect(note.textContent).toBe(`暂时无法获取${APP_NAME}资讯：GitHub 限流（403）重试`);
     const before = callsOf(ipc, "list_news").length;
     launcherError = null;
     click(buttonByText("重试", note));
@@ -1007,7 +1007,7 @@ describe("主页：资讯", () => {
     }));
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     await mount();
-    expect(document.querySelector('[role="note"]')?.textContent).toContain(`${APP_NAME}资讯暂时没拉下来`);
+    expect(document.querySelector('[role="note"]')?.textContent).toContain(`暂时无法获取${APP_NAME}资讯`);
     expect(callsOf(ipc, "list_news")).toHaveLength(1);
 
     reachable = true;
@@ -1034,7 +1034,7 @@ describe("主页：资讯", () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     await mount();
     expect(text()).toContain("需要联网获取");
-    expect(text()).not.toContain("资讯暂时没拉下来");
+    expect(text()).not.toContain("暂时无法获取资讯");
     expect(callsOf(ipc, "list_news")).toHaveLength(1);
 
     reachable = true;
@@ -1076,7 +1076,7 @@ describe("主页：固定的服务器", () => {
       ],
     });
     expect(text()).toContain("2 个 · 在线人数与延迟");
-    expect(text()).toContain("连不上");
+    expect(text()).toContain("无法连接");
     expect(text()).toContain("上次 2 小时前在线 1.2 万");
 
     await openMenu(buttonByLabel("晨星 的更多操作"));
@@ -1134,7 +1134,7 @@ describe("主页：固定的服务器", () => {
     await flush();
     const picker = () => {
       const el = dialog();
-      if (el === null || !el.textContent?.includes("从游戏的多人服务器列表里挑选")) throw new Error("服务器挑选弹窗没有打开");
+      if (el === null || !el.textContent?.includes("从游戏的多人服务器列表中选择")) throw new Error("服务器挑选弹窗没有打开");
       return el;
     };
     // 刚固定的那一行还在淡出，已经标了 inert，不算列表的行
@@ -1337,7 +1337,7 @@ describe("主页：固定的服务器", () => {
     expect(callsOf(ipc, "ping_servers")).toHaveLength(before + 1);
   });
 
-  // 单台测速分不出本机断网与服务器宕机：本机离线时整张卡说明本机离线，不把每台都标成连不上
+  // 单台测速分不出本机断网与服务器宕机：本机离线时整张卡说明本机离线，不把每台都标成无法连接
   it("断网：整卡注明本机离线并暂停测速，每台都不下连通结论，在线人数取上次的结果；恢复联网立即重测一次", async () => {
     pinned = [
       { name: "晨星", address: "play.example", instance: null },
@@ -1346,13 +1346,13 @@ describe("主页：固定的服务器", () => {
     await mount();
     const signals = () => [...document.querySelectorAll<HTMLElement>("[data-quality], [data-state]")].filter((el) => el.className.includes("signal")).map((el) => el.dataset.state);
     expect(text()).toContain("38 ms");
-    expect(text()).toContain("连不上");
+    expect(text()).toContain("无法连接");
     expect(signals()).toEqual(["online", "unreachable"]);
     const before = callsOf(ipc, "ping_servers").length;
 
     setOnline(false);
     expect(text()).toContain("2 个 · 在线人数与延迟 · 本机离线");
-    expect(text()).not.toContain("连不上");
+    expect(text()).not.toContain("无法连接");
     expect(text()).not.toContain("38 ms");
     expect(signals()).toEqual(["paused", "paused"]);
     expect(document.querySelectorAll("[data-on]")).toHaveLength(0);
@@ -1369,7 +1369,7 @@ describe("主页：固定的服务器", () => {
     expect(text()).toContain("2 个 · 在线人数与延迟");
     expect(text()).not.toContain("本机离线");
     expect(text()).toContain("38 ms");
-    expect(text()).toContain("连不上");
+    expect(text()).toContain("无法连接");
     expect(signals()).toEqual(["online", "unreachable"]);
     // 周期重测接着恢复
     await act(async () => {
@@ -1378,7 +1378,7 @@ describe("主页：固定的服务器", () => {
     expect(callsOf(ipc, "ping_servers")).toHaveLength(before + 2);
   });
 
-  it("断网时进主页测到的全是连不上：恢复联网重测回来之前每台写「测速中」，不把断网期间的结果当结论", async () => {
+  it("断网时进主页测到的全是无法连接：恢复联网重测回来之前每台写「测速中」，不把断网期间的结果当结论", async () => {
     let reachable = false;
     ipc.overrides.set("ping_servers", () => {
       if (!reachable) return pinned.map((p) => ({ ...ping(p.address), reachable: false, latency_ms: null, online: null, max: null, error: "网络不可达" }));
@@ -1395,7 +1395,7 @@ describe("主页：固定的服务器", () => {
     await flush();
     expect(callsOf(ipc, "ping_servers")).toHaveLength(2);
     expect(text()).not.toContain("本机离线");
-    expect(text()).not.toContain("连不上");
+    expect(text()).not.toContain("无法连接");
     expect(text()).toContain("测速中");
     expect(signals()).toEqual(["pending"]);
     await act(async () => {
@@ -1452,7 +1452,7 @@ describe("主页：固定的服务器", () => {
     const header = [...document.querySelectorAll("h2")].find((h) => h.textContent === "固定的服务器")?.parentElement;
     if (header === undefined || header === null) throw new Error("找不到服务器卡的卡头");
     const card = header.closest<HTMLElement>("[data-pad]") as HTMLElement;
-    expect(card.textContent).toContain("固定的服务器读不出来");
+    expect(card.textContent).toContain("无法读取固定的服务器");
     expect(header.querySelector("[data-reserve]")).not.toBeNull();
 
     failing = false;
@@ -1470,7 +1470,7 @@ describe("主页：固定的服务器", () => {
     const row = document.querySelector<HTMLElement>('[data-server-row="play.example"]');
     expect(row).not.toBeNull();
     expect(row?.closest("[inert]")).not.toBeNull();
-    expect(text()).toContain("还没有固定服务器");
+    expect(text()).toContain("暂无固定的服务器");
   });
 
   it("整批测速失败后重测：重测途中提示留着、「重试」标着忙；重测成功提示退场", async () => {
@@ -1506,11 +1506,11 @@ describe("主页：固定的服务器", () => {
   it("没有固定服务器：紧凑空状态", async () => {
     pinned = [];
     await mount();
-    expect(text()).toContain("还没有固定服务器");
-    expect(text()).toContain("把常去的服务器放这里");
+    expect(text()).toContain("暂无固定的服务器");
+    expect(text()).toContain("将常用的服务器固定在此处");
   });
 
-  it("延迟测不出来：危险提示写出后端给的完整原因，不截成两行", async () => {
+  it("无法测量延迟：危险提示写出后端给的完整原因，不截成两行", async () => {
     const reason = "服务器地址 play.example:99999 不合法：端口必须是 1 到 65535 之间的整数，冒号后面只能写数字，IPv6 地址要用方括号括起来再写端口";
     ipc.overrides.set("ping_servers", () => {
       throw new IpcError("invalid_argument", reason);
@@ -1521,7 +1521,7 @@ describe("主页：固定的服务器", () => {
     // jsdom 不排版，截不截成两行只能看文字容器上的 data-full；原因是后端原文，截掉后半句就看不出该怎么改地址
     const body = callouts[0].querySelector<HTMLElement>("[data-full]");
     expect(body?.getAttribute("data-full")).toBe("true");
-    expect(body?.textContent).toBe(`延迟测不出来：${reason}`);
+    expect(body?.textContent).toBe(`无法测量延迟：${reason}`);
   });
 });
 
@@ -1543,7 +1543,7 @@ describe("主页：固定服务器的「加入」", () => {
   const joinButton = () => buttonByText("加入");
   /** 正在退场的面板还在文档里，取未在退场的那一个。 */
   const picker = () => {
-    const el = [...document.querySelectorAll<HTMLElement>('[role="dialog"]:not([data-exiting])')].find((d) => d.getAttribute("aria-label")?.startsWith("选择用来加入"));
+    const el = [...document.querySelectorAll<HTMLElement>('[role="dialog"]:not([data-exiting])')].find((d) => d.getAttribute("aria-label")?.startsWith("选择用于加入"));
     return el === undefined ? null : el;
   };
   const radios = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[role="radio"]')];
@@ -1568,8 +1568,8 @@ describe("主页：固定服务器的「加入」", () => {
     await flush();
     const panel = picker();
     if (panel === null) throw new Error("没有弹出实例选择");
-    expect(panel.getAttribute("aria-label")).toBe("选择用来加入「晨星」的实例");
-    expect(panel.textContent).toContain("用哪个实例加入");
+    expect(panel.getAttribute("aria-label")).toBe("选择用于加入「晨星」的实例");
+    expect(panel.textContent).toContain("选择加入用的实例");
     const options = radios(panel);
     const eligible = instances.filter((i) => i.status === "ready" && i.quick_play !== null && i.quick_play.multiplayer);
     expect(options).toHaveLength(eligible.length);
@@ -1619,7 +1619,7 @@ describe("主页：固定服务器的「加入」", () => {
     expect(button.hasAttribute("aria-expanded")).toBe(false);
   });
 
-  it("选定并勾选「记住这个选择」：先保存选择（一次，参数为地址与实例）再启动，之后菜单里出现「更换加入用的实例」", async () => {
+  it("选定并勾选「记住此选择」：先保存选择（一次，参数为地址与实例）再启动，之后菜单里出现「更换加入用的实例」", async () => {
     await mount();
     click(joinButton());
     await flush();
@@ -1627,7 +1627,7 @@ describe("主页：固定服务器的「加入」", () => {
     if (panel === null) throw new Error("没有弹出实例选择");
     click(radios(panel)[2]);
     const remember = panel.querySelector<HTMLElement>('[role="checkbox"]');
-    if (remember === null) throw new Error("没有「记住这个选择」");
+    if (remember === null) throw new Error("没有「记住此选择」");
     click(remember);
     click(buttonByText("加入服务器", panel));
     await flush();
@@ -1654,7 +1654,7 @@ describe("主页：固定服务器的「加入」", () => {
     expect(callsOf(ipc, "launch_game").map((a) => [a.versionId, a.quickPlay])).toEqual([["创造", SERVER]]);
   });
 
-  it("保存选择失败：报「加入用的实例没有保存」加原因，并且不启动", async () => {
+  it("保存选择失败：报「加入用的实例未保存」加原因，并且不启动", async () => {
     ipc.overrides.set("set_pinned_server_instance", () => {
       throw new IpcError("config_write_failed", "配置写入失败");
     });
@@ -1664,13 +1664,13 @@ describe("主页：固定服务器的「加入」", () => {
     const panel = picker();
     if (panel === null) throw new Error("没有弹出实例选择");
     const remember = panel.querySelector<HTMLElement>('[role="checkbox"]');
-    if (remember === null) throw new Error("没有「记住这个选择」");
+    if (remember === null) throw new Error("没有「记住此选择」");
     click(remember);
     click(buttonByText("加入服务器", panel));
     await flush();
     expect(callsOf(ipc, "set_pinned_server_instance")).toHaveLength(1);
     expect(callsOf(ipc, "launch_game")).toHaveLength(0);
-    expect(launcher.state.toasts.filter((t) => t.tone === "error").map((t) => [t.title, t.body])).toEqual([["加入用的实例没有保存", "配置写入失败"]]);
+    expect(launcher.state.toasts.filter((t) => t.tone === "error").map((t) => [t.title, t.body])).toEqual([["加入用的实例未保存", "配置写入失败"]]);
   });
 
   it("记住的实例已经不在：按没记住处理，点「加入」弹实例选择", async () => {
@@ -1686,7 +1686,7 @@ describe("主页：固定服务器的「加入」", () => {
     pinned = [{ name: "晨星", address: "play.example", instance: "已删除" }];
     await mount();
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "重新选择实例之前的实例已不在", "不再记住实例", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "重新选择实例原实例已不存在", "不再记住实例", "取消固定"]);
     click(menuItem("重新选择实例"));
     await flush();
     const panel = picker();
@@ -1765,14 +1765,14 @@ describe("主页：固定服务器的「加入」", () => {
     });
     const tipId = join.getAttribute("aria-describedby");
     if (tipId === null) throw new Error("「加入」悬停后没有关联提示气泡");
-    expect(document.getElementById(tipId)?.textContent).toBe("「创造」正在备份或恢复存档，完成后再加入");
+    expect(document.getElementById(tipId)?.textContent).toBe("「创造」正在备份或恢复存档，完成后才能加入");
     click(join);
     await flush();
     expect(callsOf(ipc, "launch_game")).toHaveLength(0);
     expect(picker()).toBeNull();
   });
 
-  it("记住的实例正在移到其他游戏目录：「加入」aria-disabled，原因与启动入口同一句，点了不启动", async () => {
+  it("记住的实例正在移动到其他游戏目录：「加入」aria-disabled，原因与启动入口同一句，点了不启动", async () => {
     pinned = [{ name: "晨星", address: "play.example", instance: "创造" }];
     instances = instances.map((i) => (i.id === "创造" ? { ...i, activity: "moving" } : i));
     await mount();
@@ -1786,7 +1786,7 @@ describe("主页：固定服务器的「加入」", () => {
     });
     const tipId = join.getAttribute("aria-describedby");
     if (tipId === null) throw new Error("「加入」悬停后没有关联提示气泡");
-    expect(document.getElementById(tipId)?.textContent).toBe("实例正在移到其他游戏目录，完成后才能启动");
+    expect(document.getElementById(tipId)?.textContent).toBe("实例正在移动到其他游戏目录，完成后才能启动");
     click(join);
     await flush();
     expect(callsOf(ipc, "launch_game")).toHaveLength(0);
@@ -1806,7 +1806,7 @@ describe("主页：固定服务器的「加入」", () => {
     // 默认选中当前实例，也就是正在运行的生存
     expect(radios(panel).map((o) => o.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
     const remember = panel.querySelector<HTMLElement>('[role="checkbox"]');
-    if (remember === null) throw new Error("没有「记住这个选择」");
+    if (remember === null) throw new Error("没有「记住此选择」");
     click(remember);
     const submit = buttonByText("加入服务器", panel);
     expect(submit.getAttribute("aria-disabled")).toBe("true");
@@ -1834,7 +1834,7 @@ describe("主页：固定服务器的「加入」", () => {
     expect(launcher.state.launchPrompt).toEqual({ instanceId: "创造", occupantId: "生存", occupantPhase: "running", quickPlay: SERVER });
   });
 
-  it("实例选择里选中的实例正在移到其他游戏目录：照常列出，「加入服务器」带同一句原因禁用，点了既不保存也不启动；换一个实例就能加入", async () => {
+  it("实例选择里选中的实例正在移动到其他游戏目录：照常列出，「加入服务器」带同一句原因禁用，点了既不保存也不启动；换一个实例就能加入", async () => {
     instances = instances.map((i) => (i.id === "生存" ? { ...i, activity: "moving" } : i));
     await mount();
     click(joinButton());
@@ -1843,7 +1843,7 @@ describe("主页：固定服务器的「加入」", () => {
     if (panel === null) throw new Error("没有弹出实例选择");
     expect(radios(panel).map((o) => o.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
     const remember = panel.querySelector<HTMLElement>('[role="checkbox"]');
-    if (remember === null) throw new Error("没有「记住这个选择」");
+    if (remember === null) throw new Error("没有「记住此选择」");
     click(remember);
     const submit = buttonByText("加入服务器", panel);
     expect(submit.getAttribute("aria-disabled")).toBe("true");
@@ -1855,7 +1855,7 @@ describe("主页：固定服务器的「加入」", () => {
     });
     const tipId = submit.getAttribute("aria-describedby");
     if (tipId === null) throw new Error("「加入服务器」悬停后没有关联提示气泡");
-    expect(document.getElementById(tipId)?.textContent).toBe("实例正在移到其他游戏目录，完成后才能启动");
+    expect(document.getElementById(tipId)?.textContent).toBe("实例正在移动到其他游戏目录，完成后才能启动");
     click(submit);
     await flush();
     expect(callsOf(ipc, "set_pinned_server_instance")).toHaveLength(0);
@@ -1920,15 +1920,15 @@ describe("主页：固定服务器的「加入」", () => {
     expect(callsOf(ipc, "launch_game").map((a) => [a.versionId, a.quickPlay])).toEqual([["实例8", SERVER]]);
   });
 
-  it("没有能加入服务器的实例：实例选择换成紧凑空状态，不给复选框与主按钮", async () => {
+  it("暂无可加入服务器的实例：实例选择换成紧凑空状态，不给复选框与主按钮", async () => {
     instances = instances.map((i) => ({ ...i, quick_play: { singleplayer: false, multiplayer: false } }));
     await mount();
     click(joinButton());
     await flush();
     const panel = picker();
     if (panel === null) throw new Error("没有弹出实例选择");
-    expect(panel.textContent).toContain("没有能加入服务器的实例");
-    expect(panel.textContent).toContain("新建一个 1.6 以后的实例再来加入。");
+    expect(panel.textContent).toContain("暂无可加入服务器的实例");
+    expect(panel.textContent).toContain("请新建 1.6 及以上版本的实例后加入。");
     expect(panel.querySelector('[role="checkbox"]')).toBeNull();
     expect(radios(panel)).toHaveLength(0);
     expect([...panel.querySelectorAll("button")].some((b) => b.textContent === "加入服务器")).toBe(false);

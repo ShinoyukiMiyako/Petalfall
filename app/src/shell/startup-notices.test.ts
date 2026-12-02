@@ -38,7 +38,7 @@ describe("启动提示的呈现", () => {
     expect(callsOf(ipc, "open_folder")).toEqual([{ target: "data_dir", id: null, world: null }]);
   });
 
-  it("凭据库读不出来：标题说出了什么事，正文说原文件的去向与要重新登录的账户，动作打开数据目录", async () => {
+  it("凭据库无法读取：标题说出了什么事，正文说原文件的去向与要重新登录的账户，动作打开数据目录", async () => {
     ipc.overrides.set("open_folder", () => null);
     const notice = describeStartupNotice({
       kind: "credentials_reset",
@@ -46,8 +46,8 @@ describe("启动提示的呈现", () => {
       error: "Windows DPAPI 解密失败: 该项不适于在指定状态下使用。 (0x8009000B)",
     });
     expect([notice.title, notice.body, notice.action?.label]).toEqual([
-      "账户登录信息读不出来",
-      "原文件已改名留在数据目录里，微软与外置登录账户要重新登录",
+      "无法读取账户登录信息",
+      "原文件已重命名，保留在数据目录中。微软与外置登录账户需要重新登录",
       "打开目录",
     ]);
     const action = notice.action;
@@ -61,8 +61,8 @@ describe("启动提示的呈现", () => {
     ipc.overrides.set("open_folder", () => null);
     const notice = describeStartupNotice({ kind: "data_dir_unwritable", reason: "拒绝访问。 (os error 5)" });
     expect([notice.title, notice.body, notice.action?.label]).toEqual([
-      "数据还在原处，但这次写不进去",
-      "账户和实例都没丢。原因：拒绝访问。 (os error 5)",
+      "数据仍在原处，但本次无法写入",
+      "账户与实例均未丢失。原因：拒绝访问。 (os error 5)",
       "打开目录",
     ]);
     const action = notice.action;
@@ -82,7 +82,7 @@ describe("启动提示的呈现", () => {
 
   it("个别设置退回默认：标题报项数，正文按后端顺序列出设置名与原值，不带动作也不调命令", () => {
     const one = describeStartupNotice({ kind: "config_fields_reset", fields: [{ field: "language", value: "fr-FR" }] });
-    expect(one).toEqual({ title: "1 项设置已暂用默认值", body: "当前版本不认识原值：界面语言 fr-FR" });
+    expect(one).toEqual({ title: "1 项设置已暂用默认值", body: "当前版本无法识别原值：界面语言 fr-FR" });
 
     const several = describeStartupNotice({
       kind: "config_fields_reset",
@@ -94,7 +94,7 @@ describe("启动提示的呈现", () => {
     });
     expect(several).toEqual({
       title: "3 项设置已暂用默认值",
-      body: "当前版本不认识原值：版本列表源 nearest、外观明暗 dusk、游戏启动后（空值）",
+      body: "当前版本无法识别原值：版本列表源 nearest、外观明暗 dusk、游戏启动后（空值）",
     });
     expect(ipc.calls).toEqual([]);
   });
@@ -103,7 +103,7 @@ describe("启动提示的呈现", () => {
     const fields: ConfigEnumField[] = ["download_source", "version_list_source", "isolation_policy", "appearance.mode", "appearance.accent", "appearance.cover_background", "after_launch", "language", "proxy_mode"];
     const notice = describeStartupNotice({ kind: "config_fields_reset", fields: fields.map((field) => ({ field, value: "x" })) });
     expect(notice.title).toBe("9 项设置已暂用默认值");
-    expect(notice.body).toBe("当前版本不认识原值：文件下载源 x、版本列表源 x、版本隔离 x、外观明暗 x、强调色 x、实例卡面默认背景 x、游戏启动后 x、界面语言 x、代理方式 x");
+    expect(notice.body).toBe("当前版本无法识别原值：文件下载源 x、版本列表源 x、版本隔离 x、外观明暗 x、强调色 x、实例卡面默认背景 x、游戏启动后 x、界面语言 x、代理方式 x");
   });
 
   it("设置名覆盖后端 ENUM_FIELDS 登记的全部字段，且不多出", () => {
