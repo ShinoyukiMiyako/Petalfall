@@ -1,0 +1,148 @@
+/* 设置 → 插件分区：详情与安装预览弹窗的分块、权限列表、日志原文、界面校验的结果，以及几处行内控件 */
+
+/* 弹窗标题左侧的插件图标：与弹窗自带图标底座同样大小 */
+.iconBox {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--sk-r-sm);
+  background: var(--sk-accent-soft);
+  color: var(--sk-accent-strong);
+}
+
+/* 弹窗主体：各分块纵向排开 */
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-18);
+  min-width: 0;
+}
+
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.text {
+  margin: 0;
+  color: var(--sk-text-2);
+  overflow-wrap: anywhere;
+}
+
+/* 说明块里的标题句与正文：标题句加粗，正文另起一行 */
+.calloutTitle {
+  display: block;
+  font-weight: var(--sk-w-medium);
+}
+
+.calloutBody {
+  display: block;
+}
+
+.bulletList {
+  margin: var(--sk-space-4) 0 0;
+  padding-left: var(--sk-space-20);
+  overflow-wrap: anywhere;
+}
+
+/* 只读的权限列表（安装预览、恶意插件曾有的权限）：每项一句后果，下面是作者说明与范围提示 */
+.permList {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.perm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  padding: var(--sk-space-8) 0;
+  min-width: 0;
+}
+
+.perm + .perm {
+  border-top: 1px solid var(--sk-line);
+}
+
+.permTitle {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-6);
+  color: var(--sk-text);
+  font-weight: var(--sk-w-medium);
+  overflow-wrap: anywhere;
+}
+
+.permNote {
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+  overflow-wrap: anywhere;
+}
+
+/* 设置行的说明是行内元素：范围提示另起一行时自己成块 */
+.permNoteLine {
+  display: block;
+}
+
+.wideNote {
+  display: block;
+  color: var(--sk-warn);
+}
+
+/* 组合提示：读到的内容可以外传，紧跟在权限列表之后 */
+.combo {
+  margin: 0;
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-warn);
+}
+
+/* 设置行与列表尾部的一组控件 */
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-8);
+}
+
+.select {
+  width: 220px;
+}
+
+.slider {
+  width: 260px;
+}
+
+/* 日志与界面描述用等宽字原样显示，弹窗窄时行内折行 */
+.mono {
+  margin: 0;
+  font-family: var(--sk-mono);
+  font-size: var(--sk-fs-mono);
+  line-height: var(--sk-lh-mono);
+  color: var(--sk-text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.issuePath {
+  font-family: var(--sk-mono);
+  font-size: var(--sk-fs-mono);
+  color: var(--sk-text);
+}
+
+.loading {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  color: var(--sk-text-2);
+}

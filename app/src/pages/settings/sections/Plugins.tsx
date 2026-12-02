@@ -1,11 +1,18 @@
-// 设置 → 插件：插件系统与开发者模式的开关，下面列出已安装的插件（名称与版本）。
+// 设置 → 插件：插件系统与开发者模式的开关、插件索引、已安装的插件（点开看详情），开发者模式下另有开发者工具。
 //
 // 不经配置的载入门（SettingsGate 放行这个分区）：插件状态全在插件自己的登记表里，经插件概览读取，与 config.json 无关。
-// 系统关着时宿主不读插件文件：列表照常列出，图标一律画通用图标，不去取。
+// 系统关着或被远程停用时宿主不读插件文件、不为插件联网：列表照常列出（图标一律画通用图标，不去取），索引、详情与开发者工具都不出现，
+// 后端此时也会拒绝它们的命令。
+// 详情、安装预览、日志与界面校验都是弹窗，同一时刻只开一个：从详情点「更新」时，预览读到后原地换成预览弹窗。
 
+import { AnimatePresence } from "framer-motion";
+import { useState, type ReactNode } from "react";
+import { PLUGIN_COPY } from "../../../copy/plugins";
 import { useLoadingGate } from "../../../lib/loading-gate";
-import { setPluginSystem, type PluginOverviewDto, type PluginSummaryDto } from "../../../state/plugins";
+import { useRunner } from "../../../shell/useRunner";
+import { previewInstall, setPluginSystem, type PluginInstallPreviewDto, type PluginInstallSource, type PluginOverviewDto, type PluginSummaryDto } from "../../../state/plugins";
 import { usePluginOverview } from "../../../state/queries/plugins";
+import { Banner } from "../../../ui/Banner";
 import { Button } from "../../../ui/Button";
 import { Callout } from "../../../ui/Callout";
 import { Card } from "../../../ui/Card";
@@ -15,21 +22,31 @@ import { List, ListRow } from "../../../ui/ListRow";
 import { Loadable } from "../../../ui/Loadable";
 import { SettingRow } from "../../../ui/SettingRow";
 import { Skeleton } from "../../../ui/Skeleton";
+import { Tag } from "../../../ui/Tag";
 import { Toggle } from "../../../ui/Toggle";
 import { PluginIcon } from "../../shared/PluginIcon";
 import { LOAD_COPY, PLUGINS_COPY as c } from "../copy";
+import { PLUGIN_DETAIL_COPY, PLUGIN_LIST_COPY, PLUGIN_SECTION_COPY, SOURCE_LABEL } from "../plugins/copy";
+import { DevToolsCard, PluginLogDialog, ViewValidatorDialog } from "../plugins/DevTools";
+import { IndexCard } from "../plugins/IndexCard";
+import { InstallPreviewDialog } from "../plugins/InstallPreviewDialog";
+import { pluginSystemRunning, statusTag } from "../plugins/model";
+import { PluginDetailDialog } from "../plugins/PluginDetailDialog";
 import { useSettingWrite } from "../write";
 import s from "../settings.module.css";
 
 /** md 列表行的高度，占位按它画。 */
 const ROW_SKELETON = 56;
 
+/** 分区上同一时刻至多开着的一个弹窗。 */
+type PluginDialog = { kind: "detail"; id: string } | { kind: "preview"; preview: PluginInstallPreviewDto } | { kind: "log"; id: string } | { kind: "validator" };
+
 function SystemCard({ overview }: { overview: PluginOverviewDto }) {
   const enabled = useSettingWrite(overview.system_enabled, c.enable, (next: boolean) => setPluginSystem({ enabled: next }));
   const developer = useSettingWrite(overview.developer_mode, c.developerMode, (next: boolean) => setPluginSystem({ developerMode: next }));
   return (
     <Card>
-      <CardHeader title={c.systemTitle} icon="box" />
+      <CardHeader title={c.systemTitle} subtitle={PLUGIN_SECTION_COPY.availability} icon="box" />
       <SettingRow title={c.enable} description={c.enableDesc}>
         <Toggle checked={enabled.value} onChange={enabled.set} ariaLabel={c.enable} />
       </SettingRow>
@@ -40,32 +57,147 @@ function SystemCard({ overview }: { overview: PluginOverviewDto }) {
   );
 }
 
-function PluginRow({ plugin, systemEnabled }: { plugin: PluginSummaryDto; systemEnabled: boolean }) {
+/** 列表行的元信息：版本、来源、发布者指纹（文件夹与未签名包写「未签名」）。 */
+function rowMeta(plugin: PluginSummaryDto): string {
+  const publisher = plugin.publisher_fingerprint === null ? PLUGIN_LIST_COPY.unsigned : PLUGIN_LIST_COPY.publisher(plugin.publisher_fingerprint);
+  return [c.version(plugin.version), SOURCE_LABEL[plugin.source], publisher].join(" · ");
+}
+
+/** 行尾的状态、待确认更新与新版本标签；都没有时为 undefined（行尾不占位）。 */
+function rowTags(plugin: PluginSummaryDto): ReactNode {
+  const status = statusTag(plugin.status);
+  const update = plugin.pending_update === null ? plugin.update_available : null;
+  if (status === null && update === null && plugin.pending_update === null) return undefined;
+  return (
+    <span className={s.titleWithTag}>
+      {status !== null && (
+        <Tag size="sm" tone={status.tone}>
+          {status.label}
+        </Tag>
+      )}
+      {plugin.pending_update !== null && (
+        <Tag size="sm" tone="info">
+          {PLUGIN_LIST_COPY.pendingTag}
+        </Tag>
+      )}
+      {update !== null && (
+        <Tag size="sm" tone="accent">
+          {PLUGIN_LIST_COPY.updateTag(update)}
+        </Tag>
+      )}
+    </span>
+  );
+}
+
+function PluginRow({ plugin, running, onOpen }: { plugin: PluginSummaryDto; running: boolean; onOpen: (id: string) => void }) {
   return (
     <ListRow
       title={plugin.name}
-      meta={c.version(plugin.version)}
-      leading={<PluginIcon id={plugin.id} version={plugin.version} hasIcon={plugin.has_icon && systemEnabled} size={24} />}
+      meta={rowMeta(plugin)}
+      leading={<PluginIcon id={plugin.id} version={plugin.version} hasIcon={plugin.has_icon && running} size={24} />}
+      trailing={rowTags(plugin)}
       inactive={plugin.status !== "ok"}
+      onClick={running ? () => onOpen(plugin.id) : undefined}
+      ariaLabel={running ? PLUGIN_LIST_COPY.openDetail(plugin.name) : undefined}
     />
   );
 }
 
-function InstalledCard({ overview }: { overview: PluginOverviewDto }) {
+function InstalledCard({ overview, onOpen }: { overview: PluginOverviewDto; onOpen: (id: string) => void }) {
+  const running = pluginSystemRunning(overview);
   return (
     <Card>
-      <CardHeader title={c.installedTitle} icon="layers" />
+      <CardHeader title={c.installedTitle} subtitle={overview.system_enabled ? undefined : PLUGIN_SECTION_COPY.systemOff} icon="layers" />
       <div className={s.cardBody}>
+        {overview.registry_recovered && (
+          <Callout tone="warn" fullText>
+            <span className={s.calloutTitle}>{PLUGIN_SECTION_COPY.recoveredTitle}</span>
+            <span>{PLUGIN_SECTION_COPY.recoveredBody}</span>
+          </Callout>
+        )}
         {overview.plugins.length === 0 ? (
           <EmptyState compact icon="layers" title={c.emptyTitle} />
         ) : (
           <List aria-label={c.installedTitle}>
             {overview.plugins.map((plugin) => (
-              <PluginRow key={plugin.id} plugin={plugin} systemEnabled={overview.system_enabled} />
+              <PluginRow key={plugin.id} plugin={plugin} running={running} onOpen={onOpen} />
             ))}
           </List>
         )}
       </div>
+    </Card>
+  );
+}
+
+/** 已装、开着的弹窗与正在读的安装预览都挂在这一层：同一时刻只开一个弹窗。 */
+function PluginsBody({ overview }: { overview: PluginOverviewDto }) {
+  const run = useRunner();
+  const [dialog, setDialog] = useState<PluginDialog | null>(null);
+  const [previewing, setPreviewing] = useState<PluginInstallSource | null>(null);
+  const running = pluginSystemRunning(overview);
+  const close = () => setDialog(null);
+
+  const preview = async (source: PluginInstallSource) => {
+    setPreviewing(source);
+    const outcome = await run(() => previewInstall(source), PLUGIN_DETAIL_COPY.previewFailed);
+    setPreviewing(null);
+    if (outcome.ok) setDialog({ kind: "preview", preview: outcome.value });
+  };
+
+  const find = (id: string) => overview.plugins.find((plugin) => plugin.id === id);
+  // 插件在弹窗开着时被移除（或系统被关掉），弹窗随之退场
+  const detail = running && dialog !== null && dialog.kind === "detail" ? find(dialog.id) : undefined;
+  const logged = running && dialog !== null && dialog.kind === "log" ? find(dialog.id) : undefined;
+  const indexPreviewing = previewing !== null && previewing.kind === "index" ? previewing.id : null;
+
+  return (
+    <>
+      {overview.runtime_off && (
+        <Banner tone="warn" title={PLUGIN_COPY.disabled.runtime_off()}>
+          {PLUGIN_SECTION_COPY.runtimeOffBody}
+        </Banner>
+      )}
+      <SystemCard overview={overview} />
+      <InstalledCard overview={overview} onOpen={(id) => setDialog({ kind: "detail", id })} />
+      {running && <IndexCard previewing={indexPreviewing} onInstall={(entry, version) => void preview({ kind: "index", id: entry.id, version })} />}
+      {running && overview.developer_mode && (
+        <DevToolsCard
+          plugins={overview.plugins}
+          previewing={previewing === null || previewing.kind === "index" ? null : previewing.kind}
+          onPreview={(source) => void preview(source)}
+          onOpenLog={(id) => setDialog({ kind: "log", id })}
+          onOpenValidator={() => setDialog({ kind: "validator" })}
+        />
+      )}
+      <AnimatePresence>
+        {detail !== undefined && (
+          <PluginDetailDialog
+            key={`detail:${detail.id}`}
+            plugin={detail}
+            overview={overview}
+            previewing={indexPreviewing === detail.id}
+            onUpdate={(version) => void preview({ kind: "index", id: detail.id, version })}
+            onRemoved={close}
+            onClose={close}
+          />
+        )}
+        {running && dialog !== null && dialog.kind === "preview" && <InstallPreviewDialog key={`preview:${dialog.preview.token}`} preview={dialog.preview} onClose={close} />}
+        {logged !== undefined && <PluginLogDialog key={`log:${logged.id}`} plugin={logged} onClose={close} />}
+        {running && overview.developer_mode && dialog !== null && dialog.kind === "validator" && <ViewValidatorDialog key="validator" onClose={close} />}
+      </AnimatePresence>
+    </>
+  );
+}
+
+/** 此构建的后端不含插件系统（前端判定与后端不一致时才会走到）：照实写明，不给任何开关。 */
+function UnavailableCard() {
+  return (
+    <Card>
+      <CardHeader title={c.systemTitle} icon="box" />
+      <Callout tone="info" fullText>
+        <span className={s.calloutTitle}>{PLUGIN_SECTION_COPY.unavailable}</span>
+        <span>{PLUGIN_SECTION_COPY.unavailableBody}</span>
+      </Callout>
     </Card>
   );
 }
@@ -110,12 +242,8 @@ export function PluginsSection() {
       );
     }
     if (overview.status === "loading") throw new Error("插件概览还在读取，不能画分区");
-    return (
-      <>
-        <SystemCard overview={overview.data} />
-        <InstalledCard overview={overview.data} />
-      </>
-    );
+    if (!overview.data.available) return <UnavailableCard />;
+    return <PluginsBody overview={overview.data} />;
   };
 
   return (
