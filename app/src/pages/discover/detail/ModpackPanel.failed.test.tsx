@@ -7,6 +7,10 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../../art/illustrations/test-canvas";
 import { IpcError } from "../../../ipc/errors";
+import { PACK_HASH_MISMATCH, type PackLinkPreviewDto } from "../../../ipc/pack-gate";
+import { PACK_LINK_COPY } from "../../../copy/pack-follow";
+import { resources } from "../../../state/resource";
+import type { DiscoverSubscribe } from "../../../state/route";
 import { OverlayRoot } from "../../../shell/overlay";
 import { ShellProvider } from "../../../shell/shell";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../../state/launcher";
@@ -258,5 +262,127 @@ describe("整合包面板：导入失败之后", () => {
       [PACK, "mp-2"],
       [RENAMED, "mp-1"],
     ]);
+  });
+});
+
+describe("整合包安装面板：平台链接订阅参数与包哈希校验", () => {
+  const HASH = "0123456789abcdef0123456789abcdef";
+
+  function mockPreview(overrides: Partial<PackLinkPreviewDto> = {}) {
+    resources.clear();
+    ipc.overrides.set("resolve_pack_link", (): PackLinkPreviewDto => ({
+      platform: "modrinth",
+      project_id: "MP1",
+      slug: "sakura",
+      resolved_from_slug: false,
+      version_id: null,
+      version_label: null,
+      pack_hash_prefix: null,
+      pack_hash_matches: null,
+      title: PACK,
+      author: "作者",
+      members: ["作者"],
+      organization: null,
+      created_at: "2025-01-01T00:00:00Z",
+      downloads: 100,
+      page_url: "https://modrinth.com/modpack/sakura",
+      input_url: "https://modrinth.com/modpack/sakura",
+      ...overrides,
+    }));
+  }
+
+  function renderWithSubscribe(subscribe: DiscoverSubscribe) {
+    return render(
+      <LauncherProvider>
+        <ShellProvider>
+          <ModpackPanel
+            detail={DETAIL}
+            origins={[]}
+            versions={VERSIONS}
+            pinned={null}
+            onPin={() => undefined}
+            online
+            showingPrevious={false}
+            footerHost={footer}
+            onClose={() => undefined}
+            subscribe={subscribe}
+          />
+          <Probe />
+          <OverlayRoot />
+        </ShellProvider>
+      </LauncherProvider>,
+    );
+  }
+
+  it("工程链接安装时携带 followAfter: 'auto' 与 expectedPackHash；版本链接预选版本并携带 followAfter: null", async () => {
+    mockPreview();
+    const projectSub: DiscoverSubscribe = {
+      url: "https://modrinth.com/modpack/sakura",
+      versionId: null,
+      packHash: null,
+      follow: "auto",
+    };
+    view = renderWithSubscribe(projectSub);
+    await flush();
+
+    const spy = vi.spyOn(api().actions, "installModpack");
+    ipc.overrides.set("install_modpack", () => new Promise(() => {}));
+    click(footerButton(MODPACK_COPY.install));
+    await flush();
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ expectedPackHash: null, followAfter: "auto" }));
+    view.unmount();
+
+    const versionUrl = `https://modrinth.com/modpack/sakura/version/mp-1#petalfall-pack=${HASH}`;
+    mockPreview({ version_id: "mp-1", version_label: "1.0.0", pack_hash_prefix: HASH, pack_hash_matches: true, input_url: versionUrl });
+    view = renderWithSubscribe({
+      url: versionUrl,
+      versionId: "mp-1",
+      packHash: HASH,
+      follow: "prompt",
+    });
+    await flush();
+
+    const spy2 = vi.spyOn(api().actions, "installModpack");
+    click(footerButton(MODPACK_COPY.install));
+    await flush();
+    expect(spy2).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: expect.objectContaining({ version_id: "mp-1" }),
+        expectedPackHash: HASH,
+        followAfter: null,
+      }),
+    );
+  });
+
+  it("预览已检出包哈希不匹配时禁用安装按钮", async () => {
+    const versionUrl = `https://modrinth.com/modpack/sakura/version/mp-1#petalfall-pack=${HASH}`;
+    mockPreview({ version_id: "mp-1", version_label: "1.0.0", pack_hash_prefix: HASH, pack_hash_matches: false, input_url: versionUrl });
+    view = renderWithSubscribe({
+      url: versionUrl,
+      versionId: "mp-1",
+      packHash: HASH,
+      follow: "prompt",
+    });
+    await flush();
+
+    expect(footerButton(MODPACK_COPY.install).disabled).toBe(true);
+  });
+
+  it("导入任务报 pack_hash_mismatch 时显示与预览一致的篡改说明", async () => {
+    const versionUrl = `https://modrinth.com/modpack/sakura/version/mp-1#petalfall-pack=${HASH}`;
+    mockPreview({ version_id: "mp-1", version_label: "1.0.0", pack_hash_prefix: HASH, pack_hash_matches: null, input_url: versionUrl });
+    failFirstInstall(new IpcError(PACK_HASH_MISMATCH, "包哈希不一致", { expected: HASH, actual: "ffffffffffffffffffffffffffffffff" }));
+    view = renderWithSubscribe({
+      url: versionUrl,
+      versionId: "mp-1",
+      packHash: HASH,
+      follow: "prompt",
+    });
+    await flush();
+
+    click(footerButton(MODPACK_COPY.install));
+    await flush();
+
+    expect(failedNotes()).toEqual([`${PACK_LINK_COPY.hashMismatchTitle}${PACK_LINK_COPY.hashMismatchBody}`]);
   });
 });

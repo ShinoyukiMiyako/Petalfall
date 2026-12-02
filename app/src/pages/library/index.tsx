@@ -8,6 +8,7 @@ import { AnimatePresence, motion, useAnimate, useReducedMotionConfig, type Varia
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../../art/Icon";
 import { ACTION_ERROR, GAME_DIR_SWITCH_COPY, gameDirSwitchReason, LOADER_NAME, lockReason, REPAIR_EXIT_COPY, SLOW_LOADING_HINT } from "../../copy/flows";
+import { PACK_LINK_COPY } from "../../copy/pack-follow";
 import type { InstanceSummary } from "../../domain/adapt";
 import { locksOf } from "../../domain/instance-locks";
 import { instanceNameError } from "../../domain/rules";
@@ -20,6 +21,7 @@ import { useRunner } from "../../shell/useRunner";
 import { describeError, gameDirDataRejectionOf } from "../../state/errors";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import { useGameDirectories, type GameDirectoryDto } from "../../state/queries/catalog";
+import type { PageProps } from "../../state/route";
 import { activeSessions, gameDirectoryBusy } from "../../state/selectors";
 import { useUiShape } from "../../state/ui-shape";
 import { Appear } from "../../ui/Appear";
@@ -40,6 +42,7 @@ import { switchSuggestion } from "../shared/switch-suggestion";
 import { useSwitchDirectory } from "../shared/useSwitchDirectory";
 import { LIBRARY_COPY, type UnrepairableLine } from "./copy";
 import { ImportLauncherDialog } from "./ImportLauncherDialog";
+import { SubscribeDialog } from "./SubscribeDialog";
 import { CARD_COVER_HEIGHT, InstanceCard } from "./InstanceCard";
 import styles from "./library.module.css";
 import {
@@ -85,7 +88,7 @@ const cellFade: Variants = {
   leave: (crowded: boolean) => ({ opacity: 0, transition: crowded ? fade.none : fade.out }),
 };
 
-export default function LibraryPage() {
+export default function LibraryPage({ route }: Partial<PageProps<"library">> = {}) {
   // 只订阅实例列表、它的读取状态与固定个数：下载进度与游戏日志不让整页与每张卡跟着重渲染
   const all = useLauncherSelector((s) => s.instances);
   const slice = useLauncherSelector((s) => s.status.instances);
@@ -94,7 +97,9 @@ export default function LibraryPage() {
   const activeIds = useLauncherSelector((s) => activeSessions(s).map((session) => session.instanceId), shallowArrayEqual);
   const directoryBusy = useLauncherSelector(gameDirectoryBusy);
   const actions = useLauncherActions();
-  const { go } = useNav();
+  const { route: navRoute, go, replace } = useNav();
+  const activeRoute = route ?? (navRoute.page === "library" ? navRoute : undefined);
+  const routeSubscribe = activeRoute?.subscribe;
   const { tier, openCreateInstance, registerFind } = useShell();
   const run = useRunner();
   const now = useNow(30_000);
@@ -108,6 +113,15 @@ export default function LibraryPage() {
   const [rescanning, setRescanning] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [importingLauncher, setImportingLauncher] = useState(false);
+  const [subscribeDialog, setSubscribeDialog] = useState<{ open: boolean; initialUrl: string | null }>(() =>
+    routeSubscribe === undefined ? { open: false, initialUrl: null } : { open: true, initialUrl: routeSubscribe },
+  );
+  // 路由带入待订阅链接（如窗口拖入链接）：接手并预填后用 replace 去掉，后退、前进不再重开弹窗
+  useEffect(() => {
+    if (routeSubscribe === undefined) return;
+    setSubscribeDialog({ open: true, initialUrl: routeSubscribe });
+    replace({ page: "library" });
+  }, [routeSubscribe, replace]);
   // 横幅上的动作回来时页面可能已经离开：卸载之后不再写状态
   const alive = useRef(false);
   useEffect(() => {
@@ -262,6 +276,9 @@ export default function LibraryPage() {
         subtitle={<SubtitleSwap view={gate.view} text={subtitle} />}
         actions={
           <>
+            <Button variant="ghost" icon="link" onClick={() => setSubscribeDialog({ open: true, initialUrl: null })}>
+              {PACK_LINK_COPY.entryButton}
+            </Button>
             <Button variant="ghost" icon="compass" onClick={() => go({ page: "discover", kind: "modpack" })}>
               {LIBRARY_COPY.importModpack}
             </Button>
@@ -433,6 +450,11 @@ export default function LibraryPage() {
       </Appear>
       {/* 弹窗经浮层根画在页面之外，放在最后：不挤占前面各区块的入场序号 */}
       <ImportLauncherDialog open={importingLauncher} onClose={() => setImportingLauncher(false)} />
+      <SubscribeDialog
+        open={subscribeDialog.open}
+        initialUrl={subscribeDialog.initialUrl}
+        onClose={() => setSubscribeDialog((prev) => ({ ...prev, open: false }))}
+      />
     </Page>
   );
 }

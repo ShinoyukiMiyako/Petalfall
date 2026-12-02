@@ -13,6 +13,7 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import { defaultModpackCover, type InstanceCover } from "../../../art/iso/covers";
 import { ACTION_ERROR, taskFailureReason } from "../../../copy/flows";
+import { PACK_LINK_COPY } from "../../../copy/pack-follow";
 import { percent } from "../../../domain/format";
 import { instanceNameError } from "../../../domain/rules";
 import type { LoaderKind, Task } from "../../../domain/types";
@@ -24,7 +25,9 @@ import { errorRecord } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import { useManifest } from "../../../state/queries/catalog";
 import { blockedFilesOf, useModpackSummary, type ModpackSummaryDto, type ModVersionInfo, type ModVersionList, type ProjectDetail } from "../../../state/queries/discover";
+import { PACK_HASH_MISMATCH, usePackLinkPreview } from "../../../state/queries/pack-link";
 import type { ResourceResult } from "../../../state/resource";
+import type { DiscoverSubscribe } from "../../../state/route";
 import { findInstance } from "../../../state/selectors";
 import type { BlockedFileDto } from "../../../state/store";
 import { movingKeys, progressTrack, retryBlockedReason, retryRepeatsReason } from "../../../state/tasks";
@@ -167,7 +170,7 @@ type Progress =
    * 失败通知对这类失败不给重试），这时不给重试、放开表单。retryBlocked：重试此刻被挡住时置灰的原因（见 retryBlockedReason：
    * 游戏目录对不上），不挡为 null；「查看这些文件」同样按它置灰，清单里点重新安装走的也是重试。
    */
-  | { kind: "failed"; reason: string; taskId: string; blocked: readonly BlockedFileDto[] | null; repeats: boolean; retryBlocked: string | null };
+  | { kind: "failed"; reason: string; taskId: string; blocked: readonly BlockedFileDto[] | null; repeats: boolean; retryBlocked: string | null; hashMismatch: boolean };
 
 export interface ModpackPanelProps {
   detail: ProjectDetail;
@@ -182,6 +185,8 @@ export interface ModpackPanelProps {
   showingPrevious: boolean;
   footerHost: HTMLElement | null;
   onClose: () => void;
+  /** 从平台链接订阅进入详情时携带的上下文：预选版本、包哈希前缀与安装后跟随方式。 */
+  subscribe?: DiscoverSubscribe | null;
 }
 
 /** 「正在下载」文案里百分数的占位：百分数是与进度条同步平滑的文字节点（ui/SmoothPercent），按模板摆到它的位置上。 */
@@ -213,7 +218,7 @@ function CreatedLaunch({ instanceId }: { instanceId: string }) {
   return live ? <LaunchCapsule instanceId={instanceId} block /> : null;
 }
 
-export function ModpackPanel({ detail, origins, versions, pinned, onPin, online, showingPrevious, footerHost, onClose }: ModpackPanelProps) {
+export function ModpackPanel({ detail, origins, versions, pinned, onPin, online, showingPrevious, footerHost, onClose, subscribe = null }: ModpackPanelProps) {
   const instances = useLauncherSelector((s) => s.instances);
   // 设置还没读到时按关着算，与没有这个设置时一样按工程标记提前说明
   const restrictedDownloads = useLauncherSelector((s) => s.settings !== null && s.settings.downloadRestrictedCurseforgeFiles);
@@ -223,6 +228,8 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
   const run = useRunner();
   const nav = useNav();
   const manifest = useManifest();
+  const linkPreview = usePackLinkPreview(subscribe === null ? null : subscribe.url);
+  const hashMismatchBlocked = linkPreview.status === "ready" && linkPreview.data.pack_hash_matches === false;
   const existing = instances.map((i) => i.id);
   const [name, setName] = useState(() => uniqueName(detail.title, existing));
   const [cover, setCover] = useState<InstanceCover>(() => defaultModpackCover(detail.project_id));
@@ -239,7 +246,8 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
   // 版本列表拉不到时还能装详情里给出的最新版本
   const fallback = detail.latest_version === null ? [] : [detail.latest_version];
   const choices = list === null ? fallback : list;
-  const pinnedVersion = pinned === null ? undefined : choices.find((v) => v.version_id === pinned);
+  const effectivePin = pinned !== null ? pinned : subscribe === null ? null : subscribe.versionId;
+  const pinnedVersion = effectivePin === null ? undefined : choices.find((v) => v.version_id === effectivePin);
   const version = pinnedVersion === undefined ? defaultPackVersion(choices) : pinnedVersion;
 
   const summary = useModpackSummary(detail.platform, detail.project_id, version === null ? null : version.version_id);
@@ -280,6 +288,7 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
           blocked: task.error.blocked_files === undefined ? null : task.error.blocked_files,
           repeats: retryRepeatsReason(task) !== null,
           retryBlocked: retryBlockedReason(task, gameDir, movingKeys(instances)),
+          hashMismatch: task.error.code === PACK_HASH_MISMATCH,
         };
     }
   })();
@@ -292,6 +301,16 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
     if (version === null || facts.mcVersion === null) throw new Error("没有可装的整合包版本时安装按钮应当禁用");
     const mc = facts.mcVersion;
     const loaderVersion = summary.status === "ready" && summary.data.loader !== null ? summary.data.loader.version : null;
+    const subscribeSpec =
+      subscribe === null
+        ? {}
+        : {
+            expectedPackHash:
+              subscribe.packHash !== null && (subscribe.versionId === null || version.version_id === subscribe.versionId)
+                ? subscribe.packHash
+                : null,
+            followAfter: subscribe.follow === "auto" ? ("auto" as const) : null,
+          };
     setSubmitting(true);
     const result = await run(
       () =>
@@ -306,6 +325,7 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
           loader: facts.loader,
           loaderVersion,
           excludedOptional: [],
+          ...subscribeSpec,
         }),
       ACTION_ERROR.importModpack,
     );
@@ -328,7 +348,7 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
     nav.go({ page: "instance", id: createdId, tab: "overview" });
   };
 
-  const installDisabled = version === null || facts.mcVersion === null || nameError !== null || showingPrevious;
+  const installDisabled = version === null || facts.mcVersion === null || nameError !== null || showingPrevious || hashMismatchBlocked;
   const failedBlocked = progress !== null && progress.kind === "failed" ? progress.blocked : null;
   // 原样重试必然同样失败时出路只有改了再装（如换一个实例名）：表单与取消后一样放开，不让玩家关掉面板重开才改得了
   const editable = progress === null || progress.kind === "cancelled" || (progress.kind === "failed" && progress.repeats);
@@ -488,7 +508,14 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
           )}
           {progress !== null && progress.kind === "failed" && (
             <Callout key="failed" tone="danger" fullText>
-              {MODPACK_COPY.failed(progress.reason)}
+              {progress.hashMismatch ? (
+                <>
+                  <span className={styles.errorTitle}>{PACK_LINK_COPY.hashMismatchTitle}</span>
+                  <span className={styles.errorText}>{PACK_LINK_COPY.hashMismatchBody}</span>
+                </>
+              ) : (
+                MODPACK_COPY.failed(progress.reason)
+              )}
             </Callout>
           )}
         </Appear>
