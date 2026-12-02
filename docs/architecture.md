@@ -890,6 +890,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 - 原版与加载器的落点（`modpack.rs` 的 `ensure_natural_versions_usable`）：整合包要用的原版装在 `versions/<游戏版本>`，加载器装在它自然的版本 id 下，安装时目录已经在就直接往里写、换掉版本 JSON。准备阶段、以及落盘一步建实例目录之前，各看一遍这两个名字下现在是什么（准备阶段查过之后还要解析远程文件、再由命令层占名字，这期间别的命令可能把一个实例改名或移到这个名字下；落盘时命令层已经占住这几个名字，改名、新建、删除这些命令进不来）：原版的位置上装着加载器或继承着别的版本，加载器的位置上探得到的加载器不是要装的那一种、或除了它还装着别的，就报 `modpack_base_occupied`，什么都不装。玩家给一个装了加载器的实例起游戏版本号当名字是常见的（别的启动器的默认名），不拦的话导入一个同游戏版本的整合包就把它的加载器换没了。只在认得出是别的东西时才拦：目录不在、缺版本 JSON、JSON 读不懂、加载器位置上一个加载器都探不出来的照常装；记在依赖版本记录里、又没有实例痕迹的目录是落樱自己落下的，装着什么都照常重装（加载器的位置上，导入出的实例各有一份版本 JSON 的副本；原版的位置上实例直接继承它，重装等于还原成这些实例本来要的原版）。记录里有、玩家却拿它当实例玩过的照样拦；加载器的位置上有别的版本直接继承着它、要玩家先处理的（别的启动器建的叠加版本，或移动实例时带过来、上面还挂着实例的基底）也照样拦，换掉它就换了那个版本的底；继承它的只有启动器自己落下、没人用的依赖版本目录时照常重装。依赖版本记录或实例痕迹读不出来时按玩家的算；查有没有人继承时只算版本 JSON 读得懂的，版本目录扫不出来的以读盘错误失败。拒收之前都扫一遍谁直接继承着它、要玩家先处理（`blocking_dependents`，见「实例互斥」里讲 `hide_base_versions` 的一段），名单放进 `detail.inherited_by`：没人继承时原文让先给它改名；有人继承时改名会被拒，原文最多点出前三个、超过时写明总数，出路换成先把继承它的版本移走或删掉。那之后目录是玩家的（不在依赖版本记录里，或当实例用过）导入照样拒收，还要改名，原文把两步一起写；启动器落下的没人继承了就照常重装，原文不提改名。没覆盖到的：点出的继承者下面还挂着玩家的版本时，它自己可能不列在实例库里（`hide_base_versions` 藏起来的两类都可能），要先处理挂在它下面的各层，原文没说这些；原版与加载器两个位置都被占时只报先查到的那一个；原版位置上没有加载器、也不继承别的版本的一律当原版重装，改过版本 JSON 或客户端 jar 的会被换回官方的；原版位置上记录里的目录不看有没有人继承，移动实例带过来的、名字是游戏版本号却装着加载器的基底会被还原成原版；早期 Forge 的安装器落的目录名与算出的自然 id 不同，那个目录不经这道检查；读版本 JSON 时遇到磁盘故障的，导入以读盘错误失败。
 - 压缩方式：`zip` 依赖只开纯 Rust 后端（deflate、deflate64、bzip2、lzma、xz、ppmd、shrink / reduce / implode），不开 zstd（要编 C）。列条目时用 `by_index_raw`，不建解压器：不在覆盖层里的条目用什么压缩方式都与安装无关。真正要解的条目在读包时先打开一次，不支持的方式报 `modpack_unsupported_compression`，不拖到装到一半，也不再说成文件损坏。
 - 受限文件（`petalfall-core` 的 `blocked.rs`）：作者不允许第三方下载的文件在本地预览阶段就查出来列进 `blocked_files`，`distribution_blocked` 的 `detail.files` 给出同样的清单（`project_id`、`file_id`、`file_name`、`web_url`、`destination`、`sha1`、`fingerprint`、`size`）。预览与导入是同一口径，取地址都经 `curseforge_fallback_url`（预览在 `modpack.rs` 的 `curseforge_remote_facts`，导入在 `curseforge_downloads`）。文件对象有没有给地址，两边按同一条规则判：`downloadUrl` 缺失、空串、纯空白都算没给，才去问 download-url 端点。设置 `download_restricted_curseforge_files` 开着时，预览对 download-url 端点也不给地址的文件逐个探测拼出的 CDN 地址（见「下载源与下载引擎」的拼出的 CurseForge 地址），探得到的不列进 `blocked_files`，导入时直接下载、不挂凭据，也不改用认领过的副本；所以开着时预览除了问 download-url 端点，还要向 CDN 发 HEAD 请求，探测出错照常报错、预览失败。开关关着时预览不发探测请求。落点被包内覆盖文件盖住的受限文件（覆盖文件在下载之后解出，反正会把它盖掉）不列进 `blocked_files`，也不用认领；导入时这类文件 download-url 端点不给地址就直接跳过，不为它拼地址、不发探测。用户到网页下载后，`claim_blocked_files(folder, files)` 从所选文件夹认领：只看顶层的普通文件，文件名相同（不分大小写）或大小正好相同的才算候选（浏览器会把重名下载改成 `foo (1).jar`），按 sha1、没有 sha1 时按 fingerprint 校验，校验过的副本复制进暂存位，用户文件夹里的原文件不动，不联网、不占实例。出参 `{ claimed, missing }`。暂存位按文件 id 分、不按整合包分，导入后也不删，同一个文件在别的整合包里能直接用。`downloads_folder` 给出系统下载文件夹作为默认位置。设置 `watch_downloads_for_curseforge_files` 开着时，清单弹窗打开期间前端立即、之后每 2 秒调一次 `claim_blocked_files_from_downloads(files)`（门面上是 `claim_listed_from_downloads`），自动从系统下载文件夹认领。与手动认领的差别：文件夹由后端自己取（与 `downloads_folder` 同一来源），前端不传；候选只认文件名，与清单不分大小写相同，或是浏览器给重名下载加了编号的样子（Chromium 系写成 `foo (1).jar`，Firefox 写成 `foo(1).jar`，编号为 1 到 4 位十进制数，插在最后一个点之前，没有点时接在末尾），只凭大小相同不算候选，名字对不上的文件不读；平台给了大小时大小不符的不读，Firefox 下载中留下的 0 字节占位文件因此不算。校验、暂存位与原文件不动都同手动认领；暂存位里已有校验通过的副本时直接算认领，来源给暂存路径。入参校验同 `claim_blocked_files`；设置关着报 `invalid_argument`，不读下载文件夹；找不到或读不了系统下载文件夹报 io。每认领到一个来自下载文件夹的新文件记一条 info 日志。前端每拍只传状态还不是「已找到」的文件，所以回来的 `claimed` 都是新找到的，「认领到文件就让 `modpack-summary` 失效」不会每拍触发；手动检查进行中或上一拍还没回来时跳过这一拍；一次出错报一条错误通知，这次打开期间不再自动检查，手动检查照常可用；全部找到、弹窗关闭、设置关掉时停下，换了清单按新清单重来。全部找到后不自动继续导入或重装。不用文件系统事件、不起后台任务：只在弹窗开着时轮询，读一次目录顶层的代价可以忽略，生命周期跟着组件的 effect 走，关掉弹窗即停。认领后重走导入；单装的 Mod 与资源认领过时同样改用暂存副本。候选按 sha1 校验，没有 sha1 时按 fingerprint：只有 fingerprint 时走 `hash_mod_file` 两趟流式读（指纹的初值要剔除空白后的总长度，所以要读两趟），峰值内存是一个读缓冲，不再把整个文件读入内存。平台整合包的摘要（`summarize_platform_modpack`）同样看暂存位：包本体受限时，开关开着且拼出的地址探得到就按探测交回的最终地址读（范围读取不带 key，导入同样从它下载）；否则认领过时读暂存副本（与预览本地文件一样读，不发范围请求，导入读的也是它），都没有时报 `distribution_blocked`，`detail.files` 里只有这个包，用户在安装前就能到网页手动下载；前端认领成功后让 `modpack-summary` 缓存失效，之前读不出的摘要这时读得到了；切换 `download_restricted_curseforge_files` 时同样让它失效，摘要读不读得出跟着开关变。
+- 导入时建账（`petalfall-core` 的 `pack_sync/import_ledger.rs`，在 `populate_instance` 里）：套完默认设置之后、写 `modpack.json` 之前，按此刻盘上的样子写下归属账本 `sync-state.json`（格式与比较口径见「整合包就地更新」），平台与本地文件、Modrinth 与 CurseForge 格式都建。建账失败即导入失败，与别的失败一样删掉半成品，不留有整合包信息却没有账本的实例。校验值能从包里拿的都从包里拿，不为远程文件再读一遍盘：远程文件的 `pack` 与 `written` 取清单或平台声明的 sha1（下载时已按它核过），Modrinth 文件另记清单里的 sha512；覆盖文件取中央目录里的 CRC32 与大小，`.jar` 与 `.zip`（停用名同样算，与对盘快照同一口径 `disk::is_archive`）另读盘算 sha1。导入改写过的文件（去掉默认语言行的 `options.txt` 与三份模组默认设置）按盘上改写后的字节重算 `written`：判「玩家改没改过」比的是落樱写下的样子。导入时删掉的空 `options.txt`、默认设置补进来的文件不是整合包的，不入账。包记录的 sha512 算自包文件；每条记下大小与修改时刻（Unix 毫秒，与对盘快照的 `disk::mtime_ms` 同一口径，快路径才对得上），`established` 为 `import`，`hash_source` 为 `computed`，`provenance` 一律 `unknown`（哪些是平台上的工程推到第一次更新时批量查）；本地文件导入的包记录没有平台、工程与版本。CurseForge 文件名只过 `is_safe_platform_file_name`，拼出的落点过不了 `SafeRelativePath`（`con.jar` 这类设备名）时导入照常完成，这个文件不入账，记一条 warn。
 
 导出（`petalfall-core` 的 `export.rs`、`petalfall-modpack` 的 `writer.rs`）：
 
@@ -901,12 +902,141 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 新版本检查（`petalfall-core` 的 `modpack_follow.rs`，命令 `check_modpack_update(versionId)`）：
 
-- 范围：只查从 Modrinth 装来的整合包实例。没有 `modpack.json`、从本地文件导入、来源是 CurseForge、记录缺工程或版本 id 的回 `{ "kind": "not_checked" }`，不发任何请求；前端对这几种连命令也不调，占位实例与没装好的实例同样不查（`state/queries/modpack-follow.ts` 的 `checksModpackUpdate`）。只读：不写实例里的任何文件、不占实例、不登记任务，也没有新的落盘文件。
+- 范围：只查从 Modrinth 装来的整合包实例。没有 `modpack.json`、从本地文件导入、来源是 CurseForge、记录缺工程或版本 id 的回 `{ "kind": "not_checked" }`，不发任何请求；前端对这几种连命令也不调，占位实例与没装好的实例同样不查（`state/queries/modpack-follow.ts` 的 `checksModpackUpdate`）。不占实例、不登记任务；只写实例的 `subscription.json`（见下面的「记下的事」），其余文件一概不写。
 - 时机：打开实例页时由头图订阅 `modpack-update:<实例 id>`，与 Mod 更新检查（`mod-updates:<实例 id>`）同一时刻发起；整合包卡订阅同一个 key，不重复请求。结果留在前端的资源缓存里，同一会话里再打开这个实例页不再请求（条目按最久未用被淘汰后除外），换游戏目录或这个 id 落到新实例上时丢掉（`store.ts` 的 `GAME_DIR_SCOPED_RESOURCES`、`INSTANCE_SCOPED_RESOURCES`）。整合包卡上的「检查更新」走 `reload`，总是现查。实例库卡片上的标记只看已有的结果，不为它发请求。
-- 请求：一次 `GET /project/<id>/version` 取全量原始列表，不带 `loaders`、`game_versions` 过滤：平台的标签只作预筛，没贴标签的版本不能先被平台筛掉。当前版本按 id 在列表里找，不看它的 `status`；列表里没有时再按 id 直查一次（`GET /version/<id>`），取得到照常比较，取不到（404）回 `{ "kind": "current_missing", "checked_at_ms": … }`。只走 Modrinth 的官方接口，不接镜像。
-- 口径：候选要平台状态 `status` 为 `listed`（响应里没有这一项的不算）、带文件（转得成 `ModVersionInfo`）、发布类型被当前版本放行（`ReleaseChannel::admits`，只推同一类型或更稳定的；当前版本的类型认不出时按正式版，与 Mod 更新检查的 `current_channel` 同一口径）、发布时刻非空且严格晚于当前版本（按字符串比，与 Mod 更新检查同一口径）。当前版本的发布时刻为空时不猜，两项都为空。候选的 `game_versions` 为空或含整合包记录里的游戏版本，并且 `loaders` 为空或含实例的加载器（实例没有加载器时要求候选的 `loaders` 为空），算同一条版本线。出参 `{ "kind": "checked", "checked_at_ms": …, "newer": …, "other_line": … }`：`newer` 是线上最新的一个，`other_line` 是线外最新的一个，换了游戏版本或加载器的版本只作提示，不算这个实例的更新；版本对象是 `ModpackVersionBrief`，没有时为 null。
+- 请求：一次 `GET /project/<id>/version` 取全量原始列表，不带 `loaders`、`game_versions` 过滤：平台的标签只作预筛，没贴标签的版本不能先被平台筛掉。当前版本按 id 在列表里找；不在列表里、或在列表里而 `status` 不是 `listed` 时，经 `pack_sync/delist.rs` 的 `classify_current` 分清三种情形：按 id 直查一次（`GET /version/<id>`），取得到且属于这个工程是作者收起了，照常比较；取不到（或属于别的工程）再查一次工程（`GET /project/<id>`），工程在是这个版本没了，工程也 404 是整个工程没了，两种都回 `{ "kind": "current_missing", "checked_at_ms": … }`。版本列表本身回 404 时同样按整个工程没了处理、回 `current_missing`，不报错。404 以外的失败照实报错。只走 Modrinth 的官方接口，不接镜像。
+- 口径：候选要平台状态 `status` 为 `listed`（响应里没有这一项的不算）、带文件（转得成 `ModVersionInfo`）、发布类型被当前版本放行（`ReleaseChannel::admits`，只推同一类型或更稳定的；当前版本的类型认不出时按正式版，与 Mod 更新检查的 `current_channel` 同一口径）、发布时刻非空且严格晚于当前版本（按字符串比，与 Mod 更新检查同一口径）。当前版本的发布时刻为空时不猜，两项都为空。候选的 `game_versions` 为空或含整合包记录里的游戏版本，并且 `loaders` 为空或含实例的加载器（实例没有加载器时要求候选的 `loaders` 为空），算同一条版本线。出参 `{ "kind": "checked", "checked_at_ms": …, "newer": …, "other_line": …, "current_listed": … }`：`newer` 是线上最新的一个，`other_line` 是线外最新的一个，换了游戏版本或加载器的版本只作提示，不算这个实例的更新；版本对象是 `ModpackVersionBrief`，没有时为 null；`current_listed` 在当前版本就在列表里且 `status` 为 `listed` 时为真，只靠直查取到、或在列表里而状态不是 `listed` 时为假。
+- 记下的事（经 `pack_sync/delist.rs` 的 `record_visibility`，写进 `subscription.json`）：版本没了、整个工程没了时记下架信号（`delisted`：种类 `version` 或 `project`、版本 id、第一次看到的时刻），还没暂停时同时写暂停（`paused.reason` 为 `delisted`）；已经暂停着（不论原因）不改暂停，同一个信号已记着不刷新时刻。当前版本又是 `listed`、或作者收起而直查取得到时，清掉指向它的信号，暂停留着等玩家恢复。当前版本取得到、实例有账本、而平台此刻给的主文件 sha512 与账本记的包 sha512 不同时，记进 `modified_versions`（同一份差异记过不再写，同一版本又换了内容时换成新看到的那份）。没有要改的就不写文件，版本正常、没有订阅文件的实例不会因为检查多出这个文件。
 - 不进 5 分钟的版本列表缓存（`modversions.rs`）：缓存里存的是归一后的 `ModVersionInfo`，没有平台状态，按 `status` 过滤只能取原始的 `ModrinthVersion`。
 - 出错：实例不存在报 `version_not_installed`，`modpack.json` 读不懂报 `json_file_invalid`，平台请求失败报 `mod_platform_failed`，网络层失败另带 `detail.network`，整合包卡据此写明上次检查没连上平台。
+
+### 整合包就地更新
+
+把从 Modrinth 导入的整合包实例对齐到平台上的另一个版本（`petalfall-core` 的 `pack_sync/`，命令在外壳的 `commands/modpack_sync.rs`）。只动归属账本里记着的文件，账本外的文件一个字节不改。一次更新分四段：计划（目标版本、账本与盘上三方逐个落点合并，按目录的策略定下每个文件怎么处理）、暂存（下载与解出到实例的 `.petalfall/sync-staging/` 并校验）、应用（先写应用日志，再逐步同卷改名）、收尾（写账本、`modpack.json` 与更新记录，删日志）。CurseForge 来源的实例这一版不就地更新，导入时照样建账。
+
+前置（计划与更新共用，`task.rs` 的 `preflight`）：游戏目录以「使用」方式核对；实例要有 `modpack.json` 且来源是平台，没有或是本地文件导入的报 `modpack_sync_not_platform`，CurseForge 报 `modpack_sync_platform_unsupported`；实例要隔离着（`resolve_working_dir` 给出 `isolated` 且工作目录就是实例目录），否则报 `modpack_sync_isolation_off`：工作目录是共用的游戏目录时，改的是别的实例也在用的文件；带着应用日志报 `modpack_sync_pending`。没有日志这一条排在问平台之前，这之前不写实例目录。
+
+**落盘**（都在实例的 `.petalfall/` 下，随实例移动与改名；导出整合包时整个元数据目录本来就跳过）：
+
+| 文件 | 内容 |
+| --- | --- |
+| `subscription.json` | 跟随级别（`none`、`prompt`；`auto` 只定义，这一版不收）、暂停（`paused.reason` 为 `rollback`、`downgrade` 或 `delisted`）、下架信号、发布后被改过的版本、见过的最晚发布时刻。没有这个文件的平台实例按「提示」，本地文件导入的按「不跟随」 |
+| `sync-state.json` | 归属账本：包记录（平台、工程、版本、包 sha512、怎么建的）与整合包里每个文件的记录 |
+| `sync-journal.json` | 应用日志：逐步的前后样子、移出与移入的位置、前后两份账本与 `modpack.json`、收尾要追加的更新记录；只在应用中途存在 |
+| `sync-history.json` | 更新记录，追加在末尾，只留最近 50 条（`HISTORY_KEEP`）；命令按新的在前交出 |
+| `sync-backups/<备份 id>/backup.json` | 一份备份的记录；换下来的文件改名存成同目录下的 `blobs/<序号>.bak`，不以 `.jar` 结尾，加载器与资源包扫描读不到 |
+
+五种都是新文件，旧版本不读，不加数据格式号。各自带格式号（`SUBSCRIPTION_FORMAT`、`SYNC_STATE_FORMAT`、`SYNC_JOURNAL_FORMAT`、`SYNC_HISTORY_FORMAT`、`SYNC_BACKUP_FORMAT`），永远是 1，要做旧版本读不了的改动就换文件名。为了以后只做加法：顶层与逐条记录都原样保留不认识的键；引擎自己的枚举存成字符串，认不出的取值（更新的版本写的）原样写回（`store.rs` 的 `Lenient`），对外的 DTO 报 `unknown`，跟随级别例外报 `prompt`（它决定要不要打扰玩家，取保守的一档）。读不懂照实报 `json_file_invalid`，不当成没有。时刻字段（`at`、`created_at`、`seen_at`、`established_at`）一律 Unix 毫秒。`subscription.json` 在进程内按路径排队改写：实例页的新版本检查不占实例，可能与更新任务同时改它。
+
+**账本与比较口径**（`store.rs`、`hash.rs`、`disk.rs`）：校验值写成 `sha1:<40 位>`、`sha512:<128 位>`、`crc32:<8 位>`（十六进制小写），按整串比；前缀认不出时原样写回，对盘时改按 sha1 算（对不上就按改过处理）。每个文件记两组值：`pack` 与 `pack_size` 是整合包声明的（远程文件的 sha1，覆盖文件的 CRC32），`written` 与 `size` 是落樱落盘后的样子；另有修改时刻 `mtime_ms`、`.jar` 与 `.zip` 的 sha1、Modrinth 文件的 sha512、工程与版本 id、来历（`provenance`：`platform`、`bundled`、`unknown`）、策略与玩家选了保持不要的 `kept_away`。落樱自己改写的文件（改写集合：根目录的 `options.txt` 与三份模组默认设置，导入与就地更新都经 `game_lang::rewrite_pack_bytes` 按设置 `follow_system_game_language` 去掉默认语言行）记改写后的值；改写后成了空文件的不放、不入账，账本里原有它时也移出，盘上那份不动。启动前往模组默认设置补的行不算玩家的改动：算这三份的校验值之前，先按工作目录 `filled-options.json` 去掉记着的行（`game_lang::without_lines`），记账读不懂照实报错；更新换上新的这三份之后，记账里对应的补行记录随之去掉（`forget_filled_lines`）。
+
+对盘快照（`disk::snapshot`）对账本与目标里的每个落点按盘上实际的写法找：逐级列目录、按 `fold_case` 不分大小写地配，先看原名再看 `<原名>.disabled`。大小与修改时刻都等于账本记的时直接取账本的 `written`，不读文件；否则读文件算。账本一方与快照用同一个毫秒口径（`disk::mtime_ms`），口径不同时只会让快路径失效。补账时玩家改过的文件 `size` 记应有大小、`mtime_ms` 记空，免得同样大小的改动被快路径当成没改。进每个目录前查 `link_guard::first_link_level`，文件本身是链接同样拦下，报 `modpack_sync_alias`：之后要在这些位置上改名，穿过链接就改到实例以外去了。`extra_mods` 数的是 `mods/` 顶层账本与目标之外的文件。
+
+**按目录的策略**（`policy.rs` 的 `policy_for`，第一段按 `fold_case` 比；是落樱内部的规则，不是发出去的格式）：
+
+| 路径 | 策略 | 含义 |
+| --- | --- | --- |
+| `mods/**`、`kubejs/**`、`scripts/**` | `managed` | 以整合包为准：玩家改过的进玩家备份后换回 |
+| `config/**`、`defaultconfigs/**`、`resourcepacks/**`、`shaderpacks/**` | `soft` | 玩家优先：玩家改过的保留，摘要里提「整合包有新版」 |
+| 根目录的 `options.txt`、`optionsof.txt`、`optionsshaders.txt`、`servers.dat` | `seed` | 只在盘上没有时放下，从不覆盖、从不删除 |
+| 其余 | `other` | 只补盘上没有的新文件，不覆盖、不删除；可执行类的不放 |
+
+账本里记的策略认不出时按 `other`，最不会伤到玩家的文件。目标的任何落点被 `pack_landing::protected_landing` 认作受保护时整次拒收、不跳过，报 `modpack_sync_protected_path`（`detail.path` 是包里的落点）：就地更新两类都拒，实例自己的版本 JSON、主 jar、natives 目录，与 `saves`、`screenshots`、`logs`、`crash-reports` 下的玩家数据。
+
+**三方合并**（`planner.rs`）。D 是目标版本里的文件，L 是账本，K 是盘上；策略取 D 的，D 没有时取 L 的。「K 等于 D」比盘上与 D 落地后应有的校验值和大小（改写集合取改写之后的）；「K 改过」比 K 与 L 的 `written`、`size`；「D 变了」比 D 与 L 的 `pack`、`pack_size`。落盘写法：K 有用 K 的，否则 L 的，否则 D 的，大小写不同的同一文件既不删也不增。
+
+| 情形 | `managed` | `soft` | `seed` | `other` |
+| --- | --- | --- | --- | --- |
+| D 有，L 无，K 无 | 放入 | 放入 | 放入 | 放入；命中文件头或可执行扩展名的不放 |
+| D 有，L 无，K 有且等于 D | 只入账 | 只入账 | 只入账 | 不动，不入账 |
+| D 有，L 无，K 有且不同 | 玩家的进玩家备份，换上整合包的 | 留着，以 D 作基线入账，提「整合包有新版」 | 留着，以 D 作基线入账 | 不动，不入账 |
+| D 有，L 有，K 无（玩家删了） | 补回；选了保持不要（`kept_away`）的不补 | 同左 | 同左 | 同左，可执行类不放 |
+| D 有，L 有，K 未改，D 变了 | 旧的进整合包备份，换新的；停用着的照停用名落地 | 同左 | 不动，账本的 `pack` 换成新值 | 同左 |
+| D 有，L 有，K 未改，D 没变 | 不动 | 不动 | 不动 | 不动 |
+| D 有，L 有，K 改过 | 玩家的进玩家备份，换上整合包的 | D 变了时留着玩家的、提「整合包有新版」，玩家选了改用整合包的（`adopt_pack`）才换；D 没变时不动 | 不动 | 不动 |
+| D 无，L 有，K 无 | 移出账本 | 同左 | 同左 | 同左 |
+| D 无，L 有，K 未改 | 进整合包备份（删除） | 同左 | 留在原处，移出账本 | 同左 |
+| D 无，L 有，K 改过 | 留在原处，移出账本 | 同左 | 同左 | 同左 |
+
+停用状态跟着走：同一次被删掉或移出账本的旧文件在盘上是停用名，而新放入的文件与它属于同一个平台工程（取账本的 `project_id` 或这次的平台归属），新文件以停用名落地；旧文件的工程查不到时，同目录里本次新放入、没能和删掉的启用文件按工程配上的文件，在摘要里提「可能被重新启用」。放入或换上的平台文件与它替下的那个（同一落点的旧文件，或这次删掉、移出账本的同工程文件，Mod 换版本时文件名多半跟着变）都查得到归属、属于同一工程而发布得更早的，记为较旧，降级理由里列的就是 `mods/` 顶层这类 Mod 的名字。
+
+**平台归属**（`source_modrinth.rs` 的 `modrinth_attribute`）：要放入或换上的文件，与这次要换下、删除的账本文件（以及停用着、缺工程记录的），按 SHA-512 批量反查属于平台上的哪个工程（`POST /version_files`，每批 500 个），再按查到的工程 id 批量取名称（每批 100 个）。只有下载地址全是 `https://cdn.modrinth.com` 的文件才算平台文件、才发出它的哈希；有一个地址指向别处（GitHub、GitLab 等）就按整合包自带处理，查得到也不算。账本一侧没有地址，凡来历不是 `bundled` 的都发。任一请求没有完整成功、响应缺了要用的字段，整次报 `modpack_sync_unverified`：归属决定了哪些文件要先问玩家，查不全时不能当成「都是平台文件」放行。
+
+**需要先问的四条**（`policy.rs` 的 `GateRule`，`sniff.rs`、`probe.rs`）：放入或换上的文件里不是平台文件的，依次看：
+
+1. `mods_dir`：`mods/` 下任意深度，不论扩展名。
+2. `binary_header`：文件头是 zip（`PK\x03\x04`、`PK\x05\x06`、`PK\x07\x08`）或 Windows 可执行文件（`MZ`），且不在 `resourcepacks/`、`shaderpacks/` 下。
+3. `code_in_pack`：`resourcepacks/`、`shaderpacks/` 下的压缩包里有 `.class`、`.jar` 或 `META-INF/MANIFEST.MF`。
+4. `executable_ext`：去掉一段 `.disabled` 之后的扩展名属于可执行一类（`jar exe dll bat cmd com ps1 psm1 vbs vbe js jse wsf wsh hta lnk url msi msp scr cpl reg pif`），且不在 `kubejs/`、`scripts/` 下。
+
+命中的各出一条确认理由；`other` 策略里命中第 2、4 条的直接不放。第 1、4 条只看路径；第 2、3 条要读字节：计划时从远端按范围读（覆盖文件经 `RemotePackReader::read_entry_head` 只取条目开头，同时最多 8 个；平台反查不到的清单远程文件对它的地址发 `Range: bytes=0-7`，落在资源包、光影目录且开头是压缩包的整份下到暂存区，暂存那一步直接复用），要读的覆盖文件超过 32 个、或其中有资源包与光影目录下的条目时，先把整包下到暂存区再从本地读。资源包与光影的压缩包解进内存列目录，上限 64 MiB，超过按读取没有完整成功处理：整合包自带超过 64 MiB 的资源包或光影时这次更新报 `modpack_sync_unverified`，重试也一样。更新开工复核计划时一律先下整包、从本地读。任一读取没有完整成功，整次报 `modpack_sync_unverified`，不当成没命中放行。
+
+**确认理由与计划指纹**（`summary.rs`）：理由依次是逐个文件的内容理由（`content:<落点比较键>`）、删除过半（这次删掉加移出账本的条目数的两倍超过更新前账本里的条目数，`mass_delete`）、要下载的远程文件超过 1 GiB（`large_download`）、换了版本线（`line_change`）、降级（目标的发布时刻早于当前，`downgrade`，带降级的 Mod 名）、目标版本发布后被改过（目标在 `modified_versions` 里，`modified_after_publish`）。计划指纹 `digest` 是一段规范化 JSON 的 sha256 十六进制，只取决定盘上结果的部分：目标版本 id、包 sha512、版本线变化、玩家的三组选择（各自排序）、按落点排序的每个条目（落点、动作、进哪类备份、是否停用名落地、落地后应有的校验值），不含提示与理由，所以内容核对从「下载前」挪到「下载后」指纹不变；默认语言开关在计划与更新之间变了，改写集合落地后的样子跟着变，指纹也变。摘要里 Mod 只数 `mods/` 顶层的 jar（停用的也算），同一落点换新的、以及同一次里删掉的与新放入的属于同一工程的配成「更新」，配上的不再出现在新增与移除里；整合包自带而改了的文件计数里不含这些 Mod 与 `kubejs/`、`scripts/` 下的脚本（脚本另有计数，只数新增与换新的），免得同一个文件出现两次。
+
+**补账**（`backfill.rs`）：导入时还没有账本的老实例，第一次计划时取当初导入的那一版的期望状态逐个比盘：与应有值相同的记为没改过，不同的同样以应有值为基线入账（之后按「玩家改过」处理），盘上没有的列出来，由玩家选补回（`restore_missing`，两边都没选时也补回）还是保持不要（`keep_missing`，入账并记 `kept_away`）。只看那一版里有的文件，账本外的文件不碰、不记；`established` 为 `backfill`，`hash_source` 为 `platform_now`。补出的账本先只在内存里，更新任务在暂存之前落盘。那一版平台上已取不到时报 `modpack_sync_backfill_unavailable`，只能重新导入为新实例。
+
+**加载器与版本线**（`loader.rs`）：`line_change` 比账本的包记录与目标：游戏版本与加载器种类都同、只有加载器版本不同时随更新自动升（`LineChange::LoaderVersion`，不单独问）；种类或游戏版本不同算换线（`LineChange::Line`），出一条确认理由。加载器版本对外报去掉游戏版本前缀之后的写法（Forge 报 `47.2.0`，不报 `1.20.1-47.2.0`）。要换时在暂存之后按导入的口径装目标的原版与加载器（先记依赖版本、装完核对，`ensure_natural_versions_usable` 照样拦被占用的目录，报 `modpack_base_occupied`），把生成的实例版本 JSON 写进暂存区的 `instance.json`，由应用日志的最后一步换上。就地更新时实例目录已经在，照装会把原版或加载器的 JSON 写进实例目录盖掉它的版本 JSON，所以安装前就按算出来的自然版本 id 拒收与实例同名的（`instance_name_invalid`，`rule` 为 `duplicate`），装完再按实际落下的 id 核一遍。
+
+**暂存与应用日志**（`staging.rs`、`apply.rs`、`steps.rs`）：暂存目录是 `sync-staging/<版本 id>-<包 sha512 前 8 位>/`，里面是 `pack.mrpack` 与按落点比较键 sha1 前 16 位扁平命名的 `files/<…>.bin`：路径短，也不会被加载器或资源包扫描读到；与实例在同一个卷上，落地全靠同卷改名。同一目录在进程内排队，计划命令与更新任务共用同一份包，已有且对得上的文件不重下；每次算计划时清掉 7 天没动过的暂存目录（以目录自身的修改时刻判，带着应用日志时不清），更新成功后删掉这次的。整包按平台给的大小（有 sha1 时连同 sha1）下载，落盘后另核 sha512，不符报 `modpack_sync_pack_mismatch` 并删掉这份；远程文件带 sha1 与大小下载，失败换下一个地址，有 sha512 的落盘后另核；覆盖文件从暂存包按条目序号解出（`extract_entries_to`），解完核 CRC32 与大小；改写集合里的文件改写后覆盖暂存那份，计划之后改写结果变成「删掉」的报 `modpack_sync_unverified`。下载前按要放入的字节数核对剩余空间（`backups::ensure_space`，留 64 MiB 余量），不够时从旧到新删整合包备份、最多删到只剩一份，仍不够报 `modpack_sync_disk_space`。
+
+应用：`build_journal` 先排要删的旧文件移进备份，再换文件，再放新文件，实例版本 JSON 一步（目标写作 `:instance-json`）排在最后；删在前，整合包把某个文件换成同名目录时目录才建得出来。每步记应用前与应用后的样子（sha1 与大小）、旧文件移去的位置（`stash`）与新文件从哪来（`staged`），都相对 `.petalfall`。计划之后盘上又变了时按此刻的样子记：要删的文件已经不在就不排；要放新文件的位置上此刻有文件，照样先移进备份（计划没料到的那份进玩家备份），不直接覆盖。落地后的账本在排日志时就从暂存文件补齐 `written`、大小、sha1 与修改时刻（同卷改名不改内容与修改时刻），日志因此自带完整的 `ledger_after`；没放进来的文件（采纳、保留、未变的）不刷新记录。`run_journal` 先查全部目标的路径上有没有联接或链接，有就整次不动；再写备份记录、写日志，然后逐步改名：全程只用同卷改名，不对已有文件打开写入，每一步可以重入。收尾写 `sync-state.json` 与 `modpack.json`（改写版本 id、版本号、游戏版本、加载器、两个计数与推荐内存，导入时刻等其余字段照旧）、追加更新记录，最后删日志。之后更新任务改订阅（降级时写暂停 `downgrade`，免得之后的检查把玩家刚选的旧版本推回新版；下架信号指向别的版本时清掉；见过的最晚发布时刻取较晚的）、轮换备份。
+
+**续做与撤回**（`resume.rs`）：日志写下之后中断（进程被结束、出错），日志留着，实例进入「未完成」：启动被拒（外壳 `reserve_launch` 在核对游戏目录之后、读继承链之前调 `ensure_no_pending_apply`，报 `modpack_sync_pending`，`detail` 带 `id` 与 `to_version`），计划、更新、回到上一版与清备份同样报这个码。`finish_modpack_update` 逐步核对此刻做到了哪里：没开始、已完成、只做了前一半（换文件的一步断在两次改名之间：旧文件已进备份、新文件还在暂存处），或两次核对都对不上（`diverged`，多半是中断后被玩家改过）。`complete` 顺着做完，`revert` 倒序移回，已经到位的跳过；对不上的那一步不碰，落点移出账本，记进结果与更新记录的 `unlinked`（版本 JSON 写成 `<实例名>.json`）。`complete` 照应用的收尾写账本、`modpack.json` 与一条 `finish` 记录；`revert` 写回日志里更新前的账本（没有就删掉 `sync-state.json`，回到未建账）与 `modpack.json`，删掉这次的备份，记一条 `revert` 记录。收尾中途再断时日志还在，下次从头核对得到同样的结果，同一 id 的记录不重复追加。完成或撤回之后都轮换一次备份；完成的是一次中断的回到上一版时，同样写下暂停 `rollback`。
+
+**两类备份与轮换**（`backups.rs`）：一次更新最多写两份备份，id 为 `<更新 id>-pack` 与 `<更新 id>-player`（更新 id 是开工时刻的 Unix 毫秒）。整合包那份收要删的与整合包换新的旧文件，总会生成：它带着更新之前的账本（`ledger_before`）、`modpack.json`（`modpack_before`）、版本 JSON 的副本（`instance_json_blob`）与这次新放入的落点（`added`），回到上一版靠它，哪怕这次只加了文件；玩家那份收玩家改过而被换回的文件，没有文件就不生成。记录里文件的 `path` 与 `added` 是账本写法（不含 `.disabled`），盘上是不是停用名看 `disabled`。轮换（`rotate_backups`）：blob 已全部移回实例的（回到上一版用掉的）删掉；整合包那类按创建时刻只留最新两份（回到上一版时写的也算一份），玩家那类放满 90 天删。占用按份累计 blob 大小，整合包那类按版本列出、玩家那类只给合计；`clear_modpack_backups` 可清整合包、玩家或全部（全部连同认不出类别的与没写下记录的残留目录）。
+
+**回到上一版**（`backups.rs` 的 `rollback_target`、`rollback_journal`，`admin.rs` 的 `rollback_modpack`）：目标是换成当前版本的那次更新留下的整合包备份里最新的一份，连同同一次的玩家备份，两份的 blob 都得齐（在盘上、大小与记录相符）才给出；传入的 `backupId` 不是它报 `modpack_sync_no_backup`。`allowUnlisted` 不为真时先向平台核对上一版还看得见（取得到、属于这个工程、状态为 `listed`），看不见报 `modpack_sync_rollback_unlisted`，请求失败照实报错；为真时不发请求，离线也能回去。回去走同一套应用日志：备份里的每个文件排成「盘上此刻那份移进新写的回滚备份、备份那份移回原处」，盘上已是备份那份的不排；那次新放入、此刻仍在账本里的落点排成移走；版本 JSON 在最后；收尾写回备份记着的账本与 `modpack.json`。换下来的文件按此刻的账本分类：与账本 `written` 相同的进整合包类、其余进玩家类，两份新备份的 `origin` 为 `rollback`。做完写下暂停 `rollback`、轮换备份。已知局限：那次更新已去掉的模组默认设置补行记录补不回来，之后对盘这几份可能被判成玩家改过，结果是保留不覆盖。
+
+**占用与取消**：三个长任务（更新、回到上一版、处理中断的更新）都以「安装中」（`InstanceActivity::Installing`）占住实例，连同继承链与要换上的基底一并占住（`acquire_with_chain`）：更新取 `begin_modpack_update` 算出的目标原版与加载器的自然版本 id，回到上一版取 `rollback_bases`（还原后的版本 JSON 继承的），处理中断取 `pending_bases`（日志前后两份 `modpack.json` 各自的）。期间启动、改名、删除、补全与改 Mod 都报 `instance_busy`。任务类别都是现有的 `modpack`，`TASK_KINDS` 不加取值。更新与回到上一版在应用日志写下之前随时可以取消，1 秒内以 `cancelled` 返回，实例不动，暂存区留给下次接着用；日志写下之后不看取消，做完照常返回，中途出错报错误本身、日志留给 `finish_modpack_update`（命令层走 `run_until_applied`，不用 `TaskHandle::run` 在宽限期满后丢下主体，免得改名做到一半被截断）。处理中断的更新从一开始就有日志，全程不看取消。计划命令占「修改中」（与游戏运行兼容），登记任务只为能取消，只在要先把整包下到暂存区时推下载快照，不推步骤。清备份与设跟随级别占「修改中」、不登记任务；状态、版本表与更新记录不占实例。
+
+**命令**（`lib.rs` 的 `generate_handler!` 里 `// -- modpack sync --` 一块；`id` 是实例名，`versionId` 是平台上整合包的版本 id，嵌套对象的键与出参都是 snake_case）：
+
+| 命令 | 入参 | 出参 | 说明 |
+| --- | --- | --- | --- |
+| `modpack_sync_status` | `{ id }` | 整合包卡要的本机状态 | 不联网。绑定、当前版本、跟随级别、暂停、下架信号、未完成的更新（种类与前后版本）、回到上一版的目标、备份占用、受管 Mod（账本里 `mods/` 顶层、不是保持不要、盘上在的，经快照的快路径判改没改过；有日志时为空）。本地文件导入的照常返回，级别为 `none`；`managed_mods` 走对盘快照，`mods/` 下有联接时整条命令报 `modpack_sync_alias` |
+| `list_modpack_versions` | `{ id }` | 版本下拉，发布时刻新到旧 | 取全量原始列表（同新版本检查，不进 5 分钟缓存），只留 `listed` 且有主文件的；标出当前、同线、更新与发布后被改过的 |
+| `plan_modpack_update` | `{ taskId, id, versionId, choices? }` | 计划：条目、摘要、理由、指纹、补账结果 | 目标版本取不到报 `modpack_sync_version_unavailable`，不属于绑定的工程报 `modpack_sync_version_mismatch`，主文件缺 sha512 报 `modpack_sync_unverified` |
+| `update_modpack` | `{ taskId, gameDir, id, versionId, planDigest, confirmed, choices? }` | 结果 | 开工时照计划命令重算（内容核对一律先下整包），指纹不同或有理由没在 `confirmed` 里报 `modpack_sync_plan_changed`（`detail` 带新指纹与没确认的理由），不改用「此刻的最新」 |
+| `rollback_modpack` | `{ taskId, gameDir, id, backupId, allowUnlisted? }` | 结果 | 见上面的回到上一版 |
+| `finish_modpack_update` | `{ taskId, gameDir, id, mode }`，`mode` 为 `complete` 或 `revert` | 结果，含 `unlinked` | 没有日志报 `modpack_sync_nothing_pending` |
+| `modpack_update_history` | `{ id }` | 更新记录，新的在前 | 没有记录文件时为空 |
+| `clear_modpack_backups` | `{ id, which }`，`which` 为 `pack`、`player` 或 `all` | 清完之后的占用 | 带着日志报 `modpack_sync_pending`：日志的移出位置就在备份区里，清掉就撤不回去了 |
+| `set_modpack_follow_level` | `{ id, level }` | `null` | 这一版只收 `none` 与 `prompt`，本地文件导入的只收 `none` |
+
+`mode`、`which`、`level` 认不出，以及 `auto` 与本地文件导入的实例设 `prompt`，都报 `invalid_argument`（`detail { field, value }`）。三个任务命令带 `gameDir`，开工时当前游戏目录已不是它报 `game_dir_changed`。新版本检查 `check_modpack_update` 仍在 `// -- modpack --` 一块，见「导入与导出整合包」。
+
+**错误码**（core 的 `SyncError` 经 `CoreError::PackSync` 到命令边界，`commands/error.rs` 的 `code` 模块各有一个常量；原文不嵌整合包给出的文字，要点名时放 `detail`）：
+
+| 码 | 什么时候 | `detail` |
+| --- | --- | --- |
+| `modpack_sync_not_platform` | 没有 `modpack.json`；或版本表、计划、更新遇上本地文件导入的实例 | `{ id }` |
+| `modpack_sync_platform_unsupported` | 来源平台这一版不支持（CurseForge） | `{ platform }` |
+| `modpack_sync_isolation_off` | 实例没隔离 | `{ id }` |
+| `modpack_sync_alias` | 落点路径上有目录联接或符号链接 | `{ path }`（本机绝对路径） |
+| `modpack_sync_protected_path` | 目标要写受保护的落点 | `{ path }`（包里的落点） |
+| `modpack_sync_pending` | 带着应用日志 | `{ id, to_version }` |
+| `modpack_sync_plan_changed` | 更新开工时计划与确认时不同 | `{ digest, unconfirmed }` |
+| `modpack_sync_unverified` | 平台归属、内容核对、包或设置文件的读取没有完整成功 | `{ what }` |
+| `modpack_sync_version_mismatch` | 版本不属于绑定的工程 | `{ version_id, project_id }` |
+| `modpack_sync_version_unavailable` | 平台上取不到这个版本 | `{ version_id }` |
+| `modpack_sync_pack_mismatch` | 下载的整包与平台给的 sha512 不符 | `{ expected, actual }` |
+| `modpack_sync_backfill_unavailable` | 补账要的当初那一版取不到 | `{ version_id }` |
+| `modpack_sync_no_backup` | 没有可以回到的上一版，或传入的不是此刻的目标 | 无 |
+| `modpack_sync_rollback_unlisted` | 上一版在平台上看不见 | `{ version_id }` |
+| `modpack_sync_disk_space` | 删到只剩一份整合包备份仍不够 | `{ needed, available }` |
+| `modpack_sync_nothing_pending` | 处理中断时没有日志 | `{ id }` |
+
+**步骤键**（`petalfall-install` 的 `InstallPhase`；前端 `INSTALL_PHASES`、`PHASE_WEIGHT`、`INSTALL_PHASE_LABEL` 三处同加，否则前端读到事件就抛错）：
+
+| 键 | 出现在 | 权重 |
+| --- | --- | --- |
+| `modpack_sync_plan` | 更新：复核计划（含把整包下到暂存区与内容核对） | 1 |
+| `modpack_sync_fetch` | 更新：下载与解出到暂存区 | 10 |
+| `modpack_sync_apply` | 更新：替换实例里的文件 | 2 |
+| `modpack_sync_restore` | 回到上一版 | 2 |
+| `modpack_sync_resume` | 完成或撤回中断的更新 | 2 |
+
+更新开工按不换加载器预排 `[modpack_sync_plan, modpack_sync_fetch, modpack_sync_apply]`；复核出版本线或加载器版本变了时，经 `PhaseAnnouncer::revise` 在 `fetch` 与 `apply` 之间插入原版与加载器各步（口径同导入的 `import_plan`，可能含 `java`）。回到上一版只报 `modpack_sync_restore`，处理中断只报 `modpack_sync_resume`。
 
 ### 崩溃诊断与启动提醒
 
@@ -1259,6 +1389,12 @@ versions/<实例名>/
     ├── ledger.json        Mod 卷宗：mods 目录里每个 jar 的平台来源与版本
     ├── history.json       Mod 变更历史，只追加，作为回滚的凭据
     ├── modpack.json       从整合包导入的实例记录的整合包信息
+    ├── subscription.json  整合包的跟随级别、暂停、下架信号与发布后被改过的版本（没有时平台实例按「提示」）
+    ├── sync-state.json    归属账本：包记录与整合包里每个文件落盘后的样子，导入整合包时建立
+    ├── sync-journal.json  就地更新的应用日志，只在应用中途存在，在就拒绝启动
+    ├── sync-history.json  整合包的更新记录，只留最近 50 条
+    ├── sync-backups/      就地更新换下来的文件：<备份 id>/backup.json 加 blobs/<序号>.bak
+    ├── sync-staging/      就地更新的暂存区：<版本 id>-<包 sha512 前 8 位>/，7 天没动过的清掉
     ├── filled-options.json 启动前补进模组默认设置的行，导出整合包时据此去掉（不隔离的实例这份在游戏目录下的 .petalfall/filled-options.json）
     ├── last-crash.json    最近一次崩溃报告
     └── staging/           装 Mod 时的暂存区（不隔离的实例改用游戏目录下的 .petalfall/staging）
@@ -1349,6 +1485,7 @@ versions/<实例名>/
 | 自带格式版本的文件升版本 | 是 | 旧版本报错、覆盖或改名留存 |
 | 文件改名、搬位置、把信息挪到新文件 | 是 | 旧版本看不到，像数据丢了 |
 | 新增一个与旧文件无关的新文件 | 否 | 旧版本不读它 |
+| 整合包就地更新的五种文件（`subscription.json`、`sync-state.json`、`sync-journal.json`、`sync-history.json`、`backup.json`）新增键或枚举取值 | 否 | 顶层与逐条记录原样保留不认识的键，枚举认不出的取值原样写回（`Lenient`）；要做旧版本读不了的改动时换文件名 |
 | 派生缓存或 `window-state.json` 改格式 | 否 | 旧版本当作过期重建，或按首次启动处理 |
 | 只让新版本读得更宽松 | 否 | 写出的数据没有变 |
 
@@ -1364,12 +1501,12 @@ versions/<实例名>/
 **防忘守卫：**
 
 - 快照绊线：每种落盘类型都有一份完整的样本（每个字段都填上非默认值，每个持久化枚举的每个取值都出现），按生产代码的写法序列化，与所在包根下 `testdata/data-format/current/` 里的样本逐字节比对。落盘形状一变测试就挂，失败信息里写着上面的判断规则与新内容：不需要加号就把新内容存进样本，需要就按上面的步骤做。很多落盘类型是私有的，所以快照都写在各自包内的测试模块里，共四处：
-  - `crates/petalfall-core/src/data_format_snapshot.rs`：`config.json`、`playtime.json`、`running-game.json`、模板元数据 `template.json`、移动日志、`.petalfall/base-versions.json`，实例元数据里的 `last-crash.json`、`modpack.json`、`ledger.json`、`history.json`，以及工作目录 `.petalfall/` 下的补行记账 `filled-options.json`；
+  - `crates/petalfall-core/src/data_format_snapshot.rs`：`config.json`、`playtime.json`、`running-game.json`、模板元数据 `template.json`、移动日志、`.petalfall/base-versions.json`，实例元数据里的 `last-crash.json`、`modpack.json`、`ledger.json`、`history.json`，整合包就地更新的 `subscription.json`、`sync-state.json`、`sync-journal.json`、`sync-history.json` 与备份记录 `backup.json`（样本名 `sync-backup.json`），以及工作目录 `.petalfall/` 下的补行记账 `filled-options.json`；
   - `crates/petalfall-auth/src/data_format_snapshot.rs`：凭据库（比对的是 DPAPI 加密之前的明文）与 `offline_accounts.json`；
   - `crates/petalfall-instance/src/data_format_snapshot.rs`：实例设置、未完成标记、安装记录与存档备份清单 `index.json`；
   - `app/src-tauri/src/tasks.rs` 测试模块里的 `data_format_snapshot`：`tasks.json`。
 - 枚举穷举：样本里用不带通配分支的 match 列出每个持久化枚举的全部取值，新增取值时先编译不过；补上分支、把新取值加进样本，再按上面的规则判断。
-- 自带格式版本的常量登记：`PLAYTIME_FORMAT`、`RECORD_FORMAT`（`running-game.json` 与 `running-games/` 里的记录）、`CRASH_REPORT_FORMAT`、`MODPACK_INFO_SCHEMA`、`BACKUP_INDEX_VERSION`、`TASK_JOURNAL_VERSION` 各自要等于快照模块里的登记值。改了常量就是升了文件自带的版本，旧版本会拒读，按上面的步骤加号之后再改登记值。
+- 自带格式版本的常量登记：`PLAYTIME_FORMAT`、`RECORD_FORMAT`（`running-game.json` 与 `running-games/` 里的记录）、`CRASH_REPORT_FORMAT`、`MODPACK_INFO_SCHEMA`、`SUBSCRIPTION_FORMAT`、`SYNC_STATE_FORMAT`、`SYNC_JOURNAL_FORMAT`、`SYNC_HISTORY_FORMAT`、`SYNC_BACKUP_FORMAT`、`BACKUP_INDEX_VERSION`、`TASK_JOURNAL_VERSION` 各自要等于快照模块里的登记值。就地更新的五个常量永远是 1：这五种文件要做旧版本读不了的改动时换文件名，不升常量。改了常量就是升了文件自带的版本，旧版本会拒读，按上面的步骤加号之后再改登记值。
 - 号连续：`petalfall-release` 断言 `FORMAT_HISTORY` 的号恰好是 1 到 `DATA_FORMAT` 的连续整数，`format_history_docs.rs` 断言上面的登记表与它逐行相同；四处快照各自断言 `testdata/data-format/` 下的冻结目录恰好是 1 到 `DATA_FORMAT - 1`。号不能悄悄变小，也不能跳号。
 - 载荷头两端一致：`pack-setup` 的测试断言写出的号等于 `DATA_FORMAT`，流水线的「核对载荷头」从产物读回再比一次（见「自更新的清单与下载源」的发布链路）。
 
