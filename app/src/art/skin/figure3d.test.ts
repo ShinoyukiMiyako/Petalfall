@@ -47,8 +47,8 @@ const SLIM_LEFT_SLEEVE: Rects = { top: [52, 48, 3, 4], bottom: [55, 48, 3, 4], r
 /** 旧格式左侧：右侧贴图镜像后，外侧面落在 +x，左右两个面的矩形对调。 */
 const swapSides = (r: Rects): Rects => ({ ...r, left: r.right, right: r.left });
 
-const rectsOf = (format: SkinFormat, model: SkinModel, hat: boolean, name: FigurePartName, layer: "inner" | "outer") => {
-  const box = figureParts(format, model, hat)
+const rectsOf = (format: SkinFormat, model: SkinModel, hat: boolean, name: FigurePartName, layer: "inner" | "outer", cape = false) => {
+  const box = figureParts(format, model, hat, cape)
     .find((p) => p.name === name)
     ?.boxes.find((b) => b.layer === layer);
   if (!box) return null;
@@ -106,6 +106,32 @@ describe("皮肤 UV 对照 Minecraft 布局", () => {
         }
       }
     }
+  });
+
+  // 披风图 64 × 32：外侧 (1, 1) 从背后看见，内侧 (12, 1) 贴着后背；盒子转了半圈，左右侧面对调
+  const CAPE: Rects = { top: [1, 0, 10, 1], bottom: [11, 0, 10, 1], right: [11, 1, 1, 16], front: [12, 1, 10, 16], left: [0, 1, 1, 16], back: [1, 1, 10, 16] };
+
+  it.each([
+    ["modern", "wide"],
+    ["legacy", "slim"],
+  ] as const)("%s %s 的披风：一个盒子六个面，取披风图上的矩形，都在 64 × 32 内", (format, model) => {
+    expect(rectsOf(format, model, true, "cape", "inner", true)).toEqual(CAPE);
+    expect(rectsOf(format, model, true, "cape", "outer", true)).toBeNull();
+    for (const [x, y, w, h] of Object.values(CAPE)) {
+      expect(x + w).toBeLessThanOrEqual(64);
+      expect(y + h).toBeLessThanOrEqual(32);
+    }
+  });
+
+  it("不带披风时没有披风部位，其余部位与带披风时逐个相同", () => {
+    const plain = figureParts("modern", "wide", true);
+    const caped = figureParts("modern", "wide", true, true);
+    expect(plain.map((p) => p.name)).toEqual(["head", "body", "rightArm", "leftArm", "rightLeg", "leftLeg"]);
+    expect(caped.filter((p) => p.name !== "cape")).toEqual(plain);
+    const cape = caped.filter((p) => p.name === "cape");
+    expect(cape).toHaveLength(1);
+    expect(cape[0].boxes).toHaveLength(1);
+    expect(Object.keys(cape[0].boxes[0].uv).sort()).toEqual(["back", "bottom", "front", "left", "right", "top"]);
   });
 
   it("boxUv 的六个面在展开图上首尾相接", () => {
@@ -169,6 +195,24 @@ describe("盒子尺寸与外层膨胀", () => {
     expect(figureParts("modern", "wide", true).some((p) => p.boxes.some((b) => b.mirror))).toBe(false);
   });
 
+  it("披风盒 10 × 16 × 1：上沿齐肩、下沿垂到腿上，不外张", () => {
+    const cape = figureParts("modern", "wide", true, true).find((p) => p.name === "cape");
+    if (!cape) throw new Error("没有披风部位");
+    expect(cape.boxes[0].min).toEqual([-5, 8, -3.25]);
+    expect(cape.boxes[0].max).toEqual([5, 24, -2.25]);
+    expect(cape.splay).toBe(0);
+    expect(cape.boxes[0].mirror).toBe(false);
+  });
+
+  it("z = -2.25 把披风和身体、四肢分开：披风贴面正好是它们外层的背面", () => {
+    const parts = figureParts("modern", "slim", true, true);
+    const capeFront = parts.find((p) => p.name === "cape")?.boxes[0].max[2];
+    expect(capeFront).toBe(-2.25);
+    for (const part of parts.filter((p) => p.name !== "cape" && p.name !== "head")) {
+      for (const box of part.boxes) expect(box.min[2]).toBeGreaterThanOrEqual(-2.25);
+    }
+  });
+
   it("hat 为假时没有帽子盒，新格式其余外层照旧", () => {
     expect(rectsOf("modern", "wide", false, "head", "outer")).toBeNull();
     expect(rectsOf("legacy", "wide", false, "head", "outer")).toBeNull();
@@ -211,6 +255,48 @@ describe("面的方向", () => {
     const [a, , , d] = quadOf(quads, "head", "inner", "top").matrix;
     expect(a).toBeCloseTo(1, 10);
     expect(d).toBeCloseTo(1, 10);
+  });
+
+  it("背对观察者（yaw 180 度）：披风外侧可见，取 (1, 1, 10, 16)，u 朝观察者右手增长，左缘在玩家左侧", () => {
+    const quads = figureQuads("modern", "wide", true, { yaw: deg(180), pitch: 0 }, true);
+    const outside = quadOf(quads, "cape", "inner", "back");
+    expect(outside.source).toBe("cape");
+    expect(outside.uv).toEqual({ x: 1, y: 1, w: 10, h: 16 });
+    const [a, b, c, d, e, f] = outside.matrix;
+    expect(a).toBeCloseTo(1, 10);
+    expect(b).toBeCloseTo(0, 10);
+    expect(c).toBeCloseTo(0, 10);
+    expect(d).toBeCloseTo(1, 10);
+    // 玩家左手 x = +5 转到背面后在画面左侧：贴图左上角落在中线左边 5 格、肩高 24
+    expect(e).toBeCloseTo(FIGURE_FRAME.width / 2 - 5, 10);
+    expect(f).toBeCloseTo(FIGURE_FRAME.height - FIGURE_FRAME_PAD - 24, 10);
+  });
+
+  it("正对观察者：贴背的内侧取 (12, 1, 10, 16)，同样不镜像", () => {
+    const quads = figureQuads("modern", "wide", true, { yaw: 0, pitch: 0 }, true);
+    const inside = quadOf(quads, "cape", "inner", "front");
+    expect(inside.uv).toEqual({ x: 12, y: 1, w: 10, h: 16 });
+    expect(inside.matrix[0]).toBeCloseTo(1, 10);
+    expect(inside.matrix[3]).toBeCloseTo(1, 10);
+  });
+
+  it("披风的侧面：玩家左侧取 (0, 1)，右侧取 (11, 1)", () => {
+    expect(quadOf(figureQuads("modern", "wide", true, { yaw: deg(-90), pitch: 0 }, true), "cape", "inner", "left").uv).toEqual({ x: 0, y: 1, w: 1, h: 16 });
+    expect(quadOf(figureQuads("modern", "wide", true, { yaw: deg(90), pitch: 0 }, true), "cape", "inner", "right").uv).toEqual({ x: 11, y: 1, w: 1, h: 16 });
+  });
+
+  it("披风顶面的贴图掉头：顶条下缘与外侧上缘在折边上对齐，同一列 u 落在同一点上，和展开图上顶条紧挨外侧一样", () => {
+    const quads = figureQuads("modern", "wide", true, { yaw: deg(160), pitch: deg(40) }, true);
+    const top = quadOf(quads, "cape", "inner", "top");
+    const outside = quadOf(quads, "cape", "inner", "back");
+    expect(top.uv).toEqual({ x: 1, y: 0, w: 10, h: 1 });
+    for (const u of [0, 3, 10]) {
+      const [tx, ty] = applyMatrix(top.matrix, u, 1);
+      const [ox, oy] = applyMatrix(outside.matrix, u, 0);
+      // 顶条贴图的下缘挨着外侧贴图的上缘：盒子上顶面朝后的那条棱
+      expect(tx).toBeCloseTo(ox, 8);
+      expect(ty).toBeCloseTo(oy, 8);
+    }
   });
 
   it("底面和顶面同向：贴图下缘同样朝前，从下往上看时才是上下颠倒的", () => {
@@ -334,6 +420,46 @@ describe("绘制顺序", () => {
     expect(quads).toHaveLength(6 * 3 + 3 + 3);
   });
 
+  it("带披风、看不到背面：披风整个在身后，最先画", () => {
+    expect(partOrder(REST_POSE, true)).toEqual(["cape", "rightArm", "rightLeg", "leftLeg", "body", "leftArm", "head"]);
+    expect(partOrder({ yaw: deg(60), pitch: deg(12) }, true)).toEqual(["cape", "leftArm", "leftLeg", "rightLeg", "body", "rightArm", "head"]);
+  });
+
+  it("带披风、看得到背面：披风画在身体与四肢之后、头之前", () => {
+    expect(partOrder({ yaw: deg(150), pitch: deg(12) }, true)).toEqual(["leftArm", "leftLeg", "rightLeg", "body", "rightArm", "cape", "head"]);
+    expect(partOrder({ yaw: deg(-150), pitch: deg(12) }, true)).toEqual(["rightArm", "rightLeg", "leftLeg", "body", "leftArm", "cape", "head"]);
+    expect(partOrder({ yaw: deg(180), pitch: 0 }, true)).toEqual(["leftArm", "leftLeg", "rightLeg", "body", "rightArm", "cape", "head"]);
+  });
+
+  it("不带披风时绘制列表与原来逐个相同；带披风只多出披风的可见面，按 partOrder 排进去", () => {
+    for (const yaw of [-30, 60, 150, -150, 170]) {
+      const pose = { yaw: deg(yaw), pitch: deg(12) };
+      const plain = figureQuads("modern", "wide", true, pose);
+      const caped = figureQuads("modern", "wide", true, pose, true);
+      expect(figureQuads("modern", "wide", true, pose, false)).toEqual(plain);
+      expect(plain.every((q) => q.source === "skin")).toBe(true);
+      expect(caped.filter((q) => q.part !== "cape")).toEqual(plain);
+      const cape = caped.filter((q) => q.part === "cape");
+      // 只有内层一个盒子：可见的三个面，没有背面
+      expect(cape.map((q) => [q.source, q.layer, q.side])).toEqual([
+        ["cape", "inner", "front"],
+        ["cape", "inner", "front"],
+        ["cape", "inner", "front"],
+      ]);
+      const seen: FigurePartName[] = [];
+      for (const q of caped) if (seen[seen.length - 1] !== q.part) seen.push(q.part);
+      expect(seen).toEqual(partOrder(pose, true));
+    }
+  });
+
+  it("默认姿态（主页问候卡）看到的是披风贴背的内侧、顶条与玩家左侧的侧面", () => {
+    const faces = figureQuads("modern", "wide", true, REST_POSE, true)
+      .filter((q) => q.part === "cape")
+      .map((q) => q.face)
+      .sort();
+    expect(faces).toEqual(["front", "left", "top"]);
+  });
+
   it("仰视没有对应的遮挡关系，直接报错", () => {
     expect(() => partOrder({ yaw: 0, pitch: -0.1 })).toThrow("pitch");
   });
@@ -341,10 +467,12 @@ describe("绘制顺序", () => {
 
 describe("外框", () => {
   const skins = [
-    ["modern", "wide", true],
-    ["modern", "slim", true],
-    ["legacy", "wide", true],
-    ["modern", "wide", false],
+    ["modern", "wide", true, false],
+    ["modern", "slim", true, false],
+    ["legacy", "wide", true, false],
+    ["modern", "wide", false, false],
+    ["modern", "wide", true, true],
+    ["legacy", "slim", true, true],
   ] as const;
 
   /** 接缝重叠向外多画 0.75 设备像素，最小的 4 倍档、dpr 1 时折合 3/16 皮肤像素。 */
@@ -372,10 +500,10 @@ describe("外框", () => {
     expect(FIGURE_FRAME).toEqual({ width: 20, height: 36 });
   });
 
-  it.each(skins)("%s %s hat=%s：yaw 转满一圈都不越出外框", (format, model, hat) => {
+  it.each(skins)("%s %s hat=%s cape=%s：yaw 转满一圈都不越出外框", (format, model, hat, cape) => {
     let widest = 0;
     for (let yaw = 0; yaw < 720; yaw++) {
-      const b = bounds(figureQuads(format, model, hat, { yaw: deg(yaw / 2), pitch: REST_POSE.pitch }));
+      const b = bounds(figureQuads(format, model, hat, { yaw: deg(yaw / 2), pitch: REST_POSE.pitch }, cape));
       expect(b.minX).toBeGreaterThanOrEqual(SEAM);
       expect(b.maxX).toBeLessThanOrEqual(FIGURE_FRAME.width - SEAM);
       expect(b.minY).toBeGreaterThanOrEqual(SEAM);
@@ -385,7 +513,6 @@ describe("外框", () => {
     // 外框不能大得离谱：转满一圈时真的用到了大部分宽度
     expect(widest).toBeGreaterThan(14);
   });
-
   it("脚底中心落在布局方框的底边中点上：基线和 2D 时代一致", () => {
     const quads = figureQuads("modern", "wide", true, { yaw: 0, pitch: 0 });
     const leg = quadOf(quads, "leftLeg", "inner", "front");

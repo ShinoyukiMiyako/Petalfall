@@ -7,14 +7,17 @@ export function armWidth(model: SkinModel): 3 | 4 {
   return model === "slim" ? 3 : 4;
 }
 
+/** 档案里当前启用的披风：sha1 是协议 /cape/ 路径的键。 */
+export type CapeRef = { sha1: string };
+
 /**
  * 后端皮肤信息：远程皮肤按 sha1 取，默认皮肤按白名单路径取；draft 是换皮肤时还没上传的草稿（或换下的上一张），
- * 按草稿键取，体型由弹窗里选的决定。
+ * 按草稿键取，体型由弹窗里选的决定。cape 与皮肤来源无关，没有披风时整个字段不出现；只有立绘画它，头像不画。
  */
 export type SkinRef =
-  | { kind: "remote"; sha1: string; model: SkinModel; hat: boolean }
-  | { kind: "default"; path: string; model: SkinModel }
-  | { kind: "draft"; key: string; model: SkinModel; hat: boolean };
+  | { kind: "remote"; sha1: string; model: SkinModel; hat: boolean; cape?: CapeRef }
+  | { kind: "default"; path: string; model: SkinModel; cape?: CapeRef }
+  | { kind: "draft"; key: string; model: SkinModel; hat: boolean; cape?: CapeRef };
 
 /**
  * 头像与立绘收的皮肤：SkinRef 有皮肤，null 没有可用皮肤（画人偶），"loading" 皮肤信息还在读、还不知道有没有。
@@ -54,4 +57,9 @@ export function skinFormat(width: number, height: number): "modern" | "legacy" |
   if (height === 64) return "modern";
   if (height === 32) return "legacy";
   return null;
+}
+
+/** 披风图只认 64 × 32：高清披风、22 × 17 的旧披风都不画。 */
+export function capeFormat(width: number, height: number): boolean {
+  return width === 64 && height === 32;
 }

@@ -64,7 +64,7 @@ const legCell: CellRule = (layer, face, _col, row) => {
   return row < 10 ? "P" : "S";
 };
 
-const RULES: Readonly<Record<FigurePartName, CellRule>> = {
+const RULES: Readonly<Record<Exclude<FigurePartName, "cape">, CellRule>> = {
   head: headCell,
   body: bodyCell,
   rightArm: armCell,
@@ -81,12 +81,13 @@ function palette(hue: number): Record<MannequinCell, Rgb> {
 
 /**
  * 人偶皮肤的像素，新格式 64 × 64。贴图位置取立绘几何里各部位各面的 UV，与立绘取片的规则是同一份，
- * 细体型的手臂窄一列，贴图位置随之不同。身体与四肢的外层全透明。
+ * 细体型的手臂窄一列，贴图位置随之不同。身体与四肢的外层全透明。人偶不穿披风，几何里不带披风部位。
  */
 export function mannequinPixels(hue: number, model: SkinModel): Pixels {
   const colors = palette(hue);
   const pixels = blankPixels(64, 64);
   for (const part of figureParts("modern", model, true)) {
+    if (part.name === "cape") throw new Error("人偶的几何里不该有披风部位");
     const rule = RULES[part.name];
     for (const box of part.boxes) {
       for (const face of Object.keys(box.uv) as BoxFace[]) {
@@ -112,12 +113,12 @@ export function mannequinPixels(hue: number, model: SkinModel): Pixels {
  */
 const mannequins = new LruCache<string, LoadedSkin>(64);
 
-/** 人偶皮肤：帽子在外层，叠帽子层。同一色相与体型给同一个对象，成图按它缓存。 */
+/** 人偶皮肤：帽子在外层，叠帽子层，不带披风。同一色相与体型给同一个对象，成图按它缓存。 */
 export function mannequinSkin(hue: number, model: SkinModel): LoadedSkin {
   const key = `${hue}|${model}`;
   const hit = mannequins.get(key);
   if (hit) return hit;
-  const skin: LoadedSkin = { bitmap: skinBitmapFromPixels(mannequinPixels(hue, model)), format: "modern", hat: true, model };
+  const skin: LoadedSkin = { bitmap: skinBitmapFromPixels(mannequinPixels(hue, model)), format: "modern", hat: true, model, cape: null };
   mannequins.set(key, skin);
   return skin;
 }

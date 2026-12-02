@@ -4,8 +4,8 @@ import { FIGURE_FRAME } from "./layout";
 import { mannequinPixels, mannequinSkin } from "./mannequin";
 import { paintSkinFigure, skinFigureCanvas, type LoadedSkin } from "./render";
 
-// 这里的替身比 test-canvas 多做一件事：皮肤像素按坐标编码（R = x，G = y），
-// putImageData 写进去的内容留在画布上，能断言每个面图切的是哪一块、乘了多少亮度。
+// 这里的替身比 test-canvas 多做一件事：皮肤像素按坐标编码（R = x，G = y），B 是读的那张替身位图的 tag（没有为 0），
+// putImageData 写进去的内容留在画布上，能断言每个面图切的是哪张图的哪一块、乘了多少亮度。
 
 interface Draw {
   source: FakeCanvas;
@@ -40,11 +40,14 @@ class FakeCanvas {
     },
     getImageData: (x: number, y: number, w: number, h: number) => {
       const image = new FakeImageData(w, h);
+      const drawn = this.draws.at(-1)?.source as { tag?: unknown } | undefined;
+      const tag = typeof drawn?.tag === "number" ? drawn.tag : 0;
       for (let row = 0; row < h; row++) {
         for (let col = 0; col < w; col++) {
           const i = (row * w + col) * 4;
           image.data[i] = x + col;
           image.data[i + 1] = y + row;
+          image.data[i + 2] = tag;
           image.data[i + 3] = 200;
         }
       }
@@ -67,8 +70,11 @@ const pixel = (canvas: FakeCanvas, x: number, y: number) => {
 };
 
 function makeSkin(overrides: Partial<LoadedSkin> = {}): LoadedSkin {
-  return { bitmap: { width: 64, height: 64 } as ImageBitmap, format: "modern", hat: true, model: "wide", ...overrides };
+  return { bitmap: { width: 64, height: 64 } as ImageBitmap, format: "modern", hat: true, model: "wide", cape: null, ...overrides };
 }
+
+/** 披风替身位图：tag 让切出来的面图带上蓝色通道 99，和皮肤（0）分得开。 */
+const capeBitmap = () => ({ width: 64, height: 32, tag: 99 }) as unknown as ImageBitmap;
 
 beforeEach(() => {
   vi.stubGlobal("OffscreenCanvas", FakeCanvas);
@@ -130,6 +136,22 @@ describe("paintSkinFigure", () => {
     expect(target.transform).toEqual([1, 0, 0, 1, 0, 0]);
   });
 
+  it("带披风：按 figureQuads 的顺序多画披风的面，披风的面从披风图上切，其余仍从皮肤上切", () => {
+    const target = new FakeCanvas(120, 216);
+    const pose = { yaw: (160 * Math.PI) / 180, pitch: REST_POSE.pitch };
+    paintSkinFigure(target.context as unknown as OffscreenCanvasRenderingContext2D, makeSkin({ cape: { bitmap: capeBitmap(), key: "c".repeat(40) } }), pose, 6);
+    const quads = figureQuads("modern", "wide", true, pose, true);
+    expect(target.draws).toHaveLength(quads.length);
+    expect(quads.filter((q) => q.source === "cape").map((q) => q.face).sort()).toEqual(["back", "right", "top"]);
+    target.draws.forEach((draw, i) => {
+      const { uv, shade, source } = quads[i];
+      const tag = source === "cape" ? 99 : 0;
+      expect(pixel(draw.source, 0, 0)).toEqual([Math.round(uv.x * shade), Math.round(uv.y * shade), Math.round(tag * shade), 200]);
+    });
+    const outside = quads.findIndex((q) => q.source === "cape" && q.face === "back");
+    expect(quads[outside].uv).toEqual({ x: 1, y: 1, w: 10, h: 16 });
+  });
+
   it("同一张皮肤转回同一亮度时复用面图，也只读一次像素", () => {
     const target = new FakeCanvas(120, 216);
     const read = vi.spyOn(FakeCanvas.prototype, "getContext");
@@ -169,6 +191,30 @@ describe("默认姿态的缓存", () => {
       skinFigureCanvas(base, 6, 2),
     ]);
     expect(seen.size).toBe(6);
+  });
+
+  it("缓存键随披风变化：没有披风、换一件披风各是一张成图；同一件披风换了位图对象仍命中", () => {
+    const bitmap = { width: 64, height: 64 } as ImageBitmap;
+    const plain = makeSkin({ bitmap });
+    const capeA = makeSkin({ bitmap, cape: { bitmap: capeBitmap(), key: "a".repeat(40) } });
+    const capeB = makeSkin({ bitmap, cape: { bitmap: capeBitmap(), key: "b".repeat(40) } });
+    const seen = new Set([skinFigureCanvas(plain, 6, 1), skinFigureCanvas(capeA, 6, 1), skinFigureCanvas(capeB, 6, 1)]);
+    expect(seen.size).toBe(3);
+    expect(skinFigureCanvas({ ...capeA, cape: { bitmap: capeBitmap(), key: "a".repeat(40) } }, 6, 1)).toBe(skinFigureCanvas(capeA, 6, 1));
+  });
+
+  it("带披风的成图真的多画了披风：默认姿态下多出披风可见的三个面", () => {
+    const bitmap = { width: 64, height: 64 } as ImageBitmap;
+    const plain = skinFigureCanvas(makeSkin({ bitmap }), 6, 1) as unknown as FakeCanvas;
+    const caped = skinFigureCanvas(makeSkin({ bitmap, cape: { bitmap: capeBitmap(), key: "d".repeat(40) } }), 6, 1) as unknown as FakeCanvas;
+    expect(caped.draws.length - plain.draws.length).toBe(3);
+    // 默认姿态看不到背面：披风最先画，压在身体与四肢下面
+    expect(caped.draws.slice(0, 3).map((d) => [d.source.width, d.source.height])).toEqual(
+      figureQuads("modern", "wide", true, REST_POSE, true)
+        .slice(0, 3)
+        .map((q) => [q.uv.w, q.uv.h]),
+    );
+    expect(figureQuads("modern", "wide", true, REST_POSE, true).slice(0, 3).every((q) => q.source === "cape")).toBe(true);
   });
 
   it("hat 不同的两次画出来的面数不同：帽子真的少画了", () => {
