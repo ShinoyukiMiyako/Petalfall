@@ -201,6 +201,19 @@
   background: var(--sk-danger);
 }
 
+/* 尾部的「+N」：同时还有几条会话。小号胶囊，数字等宽，从 +9 到 +10 才变宽 */
+.more {
+  flex: none;
+  padding: 0 var(--sk-space-6);
+  border-radius: var(--sk-r-pill);
+  background: var(--sk-fill-hover);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  font-weight: var(--sk-w-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--sk-text-2);
+}
+
 /* 底边 2px 的启动进度：轨道裁掉填充的溢出 */
 .barTrack {
   position: absolute;
@@ -392,5 +405,98 @@
 
 /* 每个按钮外那层（随阶段增删淡入淡出）：按钮是 inline-flex，包在块里会多出行框的下沿空隙，动作行就高了几像素 */
 .action {
+  display: flex;
+}
+
+/*
+ * ---- 多于一局时的列表 ----
+ * 一行是实例名与阶段（点了进入那一局的详情），行尾是这一局的动作。沿用详情里的字号与色调，悬停与侧栏、菜单同用半透明叠层
+ */
+.listTitle {
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}
+
+.sessions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.session {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+}
+
+.sessionOpen {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+  padding: var(--sk-space-6);
+  border: 0;
+  border-radius: var(--sk-r-sm);
+  background: none;
+  font: inherit;
+  color: var(--sk-text);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--sk-dur-hover) var(--sk-ease);
+}
+
+.sessionOpen:hover {
+  background: var(--sk-fill-hover);
+}
+
+.sessionOpen:active {
+  background: var(--sk-fill-press);
+}
+
+.sessionOpen:focus-visible {
+  outline: none;
+  box-shadow: var(--sk-focus);
+}
+
+.sessionText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sessionName,
+.sessionPhase {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.sessionName {
+  font-weight: var(--sk-w-medium);
+}
+
+.sessionPhase {
+  font-variant-numeric: tabular-nums;
+  color: var(--sk-text-2);
+}
+
+.session[data-tone="running"] .sessionPhase {
+  color: var(--sk-ok);
+}
+
+.session[data-tone="danger"] .sessionPhase {
+  color: var(--sk-danger);
+}
+
+/* 多局时单局详情顶上的「返回列表」：按钮按自身宽度靠左，不撑满正文 */
+.back {
   display: flex;
 }
