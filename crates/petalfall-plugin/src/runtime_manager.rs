@@ -369,30 +369,55 @@ fn incompatibility(why: &Incompatibility) -> String {
     }
 }
 
-/// 每个声明的设置项取存下的值；没存过或类型对不上（插件更新后改了设置项的类型）取清单默认值。
+/// 每个声明的设置项取存下的值；没存过、类型对不上、单选不在当前选项内或数值不在范围内时取清单默认值。
 /// 与概览里给前端看的取值同一规则。
 fn settings_values(declared: &[SettingContrib], stored: &Map<String, Value>) -> Map<String, Value> {
     declared
         .iter()
         .map(|setting| {
-            let (key, default, fits): (&str, Value, fn(&Value) -> bool) = match setting {
+            let (key, value) = match setting {
                 SettingContrib::Toggle { key, default, .. } => {
-                    (key.as_str(), Value::Bool(*default), Value::is_boolean)
+                    let value = stored
+                        .get(key.as_str())
+                        .filter(|v| v.is_boolean())
+                        .cloned()
+                        .unwrap_or(Value::Bool(*default));
+                    (key.as_str(), value)
                 }
-                SettingContrib::Choice { key, default, .. } => (
-                    key.as_str(),
-                    Value::String(default.clone()),
-                    Value::is_string,
-                ),
-                SettingContrib::Number { key, default, .. } => {
-                    (key.as_str(), Value::from(*default), Value::is_number)
+                SettingContrib::Choice {
+                    key,
+                    options,
+                    default,
+                    ..
+                } => {
+                    let value = stored
+                        .get(key.as_str())
+                        .filter(|v| {
+                            v.as_str()
+                                .is_some_and(|raw| options.iter().any(|opt| opt.value == raw))
+                        })
+                        .cloned()
+                        .unwrap_or_else(|| Value::String(default.clone()));
+                    (key.as_str(), value)
+                }
+                SettingContrib::Number {
+                    key,
+                    min,
+                    max,
+                    default,
+                    ..
+                } => {
+                    let value = stored
+                        .get(key.as_str())
+                        .filter(|v| {
+                            v.as_f64()
+                                .is_some_and(|n| n.is_finite() && (*min..=*max).contains(&n))
+                        })
+                        .cloned()
+                        .unwrap_or_else(|| Value::from(*default));
+                    (key.as_str(), value)
                 }
             };
-            let value = stored
-                .get(key)
-                .filter(|value| fits(value))
-                .cloned()
-                .unwrap_or(default);
             (key.to_owned(), value)
         })
         .collect()
@@ -2470,5 +2495,60 @@ mod tests {
             !survival_dir.exists(),
             "实例目录已删时插件写实例私有键值不得重建该目录"
         );
+    }
+
+    #[test]
+    fn runtime_settings_values_fall_back_on_stale_choice_or_out_of_range_number() {
+        let manifest = parse_manifest(
+            json!({
+                "manifest_version": 1,
+                "id": "org.example.settings",
+                "name": "设置校验",
+                "description": "校验运行时设置回退默认值。",
+                "version": "1.0.0",
+                "api": 1,
+                "main": "main.js",
+                "license": "MIT",
+                "contributes": {
+                    "settings": [
+                        {
+                            "key": "theme",
+                            "title": "主题",
+                            "type": "choice",
+                            "options": [
+                                {"value": "a", "title": "甲"},
+                                {"value": "c", "title": "丙"}
+                            ],
+                            "default": "a"
+                        },
+                        {
+                            "key": "limit",
+                            "title": "数量",
+                            "type": "number",
+                            "min": 1,
+                            "max": 10,
+                            "step": 1,
+                            "default": 5
+                        }
+                    ]
+                }
+            })
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap();
+
+        let mut stored = Map::new();
+        stored.insert("theme".into(), json!("b"));
+        stored.insert("limit".into(), json!(99));
+        let resolved = settings_values(&manifest.contributes.settings, &stored);
+        assert_eq!(resolved.get("theme"), Some(&json!("a")));
+        assert_eq!(resolved.get("limit"), Some(&json!(5.0)));
+
+        stored.insert("theme".into(), json!("c"));
+        stored.insert("limit".into(), json!(8));
+        let resolved = settings_values(&manifest.contributes.settings, &stored);
+        assert_eq!(resolved.get("theme"), Some(&json!("c")));
+        assert_eq!(resolved.get("limit"), Some(&json!(8)));
     }
 }
