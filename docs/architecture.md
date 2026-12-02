@@ -42,8 +42,8 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 | L2 | `petalfall-install` | 原版、Fabric、Quilt、Forge、NeoForge 安装（含 Forge 处理器子进程），库、资源与 natives 补全 | base, version, download |
 | L2 | `petalfall-modplatform` | Modrinth v2（组织信息走 v3 的 `/organizations`，v2 没有组织路由）与 CurseForge v1 客户端、聚合搜索、本地 Mod 扫描与元数据缓存、CurseForge 的 CDN 下载凭据与文件指纹、平台不给下载地址的 CurseForge 文件按编号与文件名拼出 CDN 地址并探测能否下载 | base, download |
 | L2 | `petalfall-modpack` | 读取 `.mrpack` 与 CurseForge `.zip`，统一成一份清单；把覆盖文件安全地解压到实例目录；把导出清单写成 `.mrpack` 并回读校验 | instance, version |
-| L3 | `petalfall-launch` | 启动命令拼装（参数、classpath、natives、authlib-injector、Quick Play）、游戏进程管理、会话日志、崩溃判定与退出码对照、启动前提醒的判断 | base, auth, version, instance |
-| L4 | `petalfall-core` | 门面 `Petalfall`：配置、实例、安装、下载源计划、整合包导入与导出、受限文件认领与自动下载（默认关闭的设置）、Mod 与历史、发现、Java、账户、启动、崩溃诊断、存档备份、新实例默认设置与开局 Mod、游玩统计、新闻、服务器状态、外观、自更新包的选源、更新通道偏好与见过的最高版本的存取、数据格式号的把关（数据目录、游戏目录、更新包的载荷头） | 以上全部（含 release、setup-payload） |
+| L3 | `petalfall-launch` | 启动命令拼装（参数、classpath、natives、authlib-injector、Quick Play）、游戏进程管理、会话日志、崩溃判定与退出码对照、启动前提醒的判断、分享前的脱敏规则（`redact`） | base, auth, version, instance |
+| L4 | `petalfall-core` | 门面 `Petalfall`：配置、实例、安装、下载源计划、整合包导入与导出、受限文件认领与自动下载（默认关闭的设置）、Mod 与历史、发现、Java、账户、启动、崩溃诊断、诊断包导出、存档备份、新实例默认设置与开局 Mod、游玩统计、新闻、服务器状态、外观、自更新包的选源、更新通道偏好与见过的最高版本的存取、数据格式号的把关（数据目录、游戏目录、更新包的载荷头） | 以上全部（含 release、setup-payload） |
 | 外层 | `petalfall-cli` | 调试命令行，用于端到端冒烟 | core, base |
 | 外层 | `petalfall-tauri` | 桌面外壳 | core, base |
 
@@ -805,6 +805,97 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 路径提醒的两项分开报，因为玩家要改的地方不同：游戏目录里的字符要换游戏目录才消得掉，实例名里的字符改个名就够了；两处都有就各报一条，只改一处另一处下一局还会冒出来。`instance_name` 只看真正落在路径上的名字，没落在路径上的改了也不起作用。非 ASCII 字符只对 1.17 之前的 Forge 提醒（版本号解析不出、含周快照时不提醒），`!` 与加载器无关，Java 的 jar URL 解析会把路径段末尾的它当成分隔符。系统代码页表示不了的字符不走这两条提醒，启动前以 `path_unsupported` 拦下（见「安装、补全与启动的约定」）。
 
+### 诊断包与分享前脱敏
+
+`export_diagnostic_bundle(versionId, dest)` 把排查要用的日志与本机信息脱敏后打成一个 zip，只写到 `dest`（系统保存对话框选定的 `.zip`，已存在则覆盖，覆盖由对话框问过），不上传、不生成分享链接，数据目录与游戏目录里不留副本。`versionId` 为 null 时只收落樱自身的日志与环境。它不是长任务：不带 `task_id`、不报进度、不可取消，体积有上限，一次导出在秒级；只读，不占实例锁，与 `last_crash`、`last_launch_log` 一样。出参 `{ path, size_bytes, skipped }`，`skipped` 是没能收进包的项，每条「条目或节名：原因」，已脱敏，全部收齐时为空数组。命令行没有对应的子命令。
+
+前端有两个入口，共用 `pages/shared/useExportDiagnosticBundle.ts`：实例的「崩溃诊断」页（摘要卡上「完整日志」旁，以及从没崩溃过的空状态里「查看日志」旁，启动失败、没有崩溃报告时也导得出），收这个实例加落樱自身；「设置 · 关于」的支持卡，只收落樱自身。流程是先弹保存对话框（默认文件名 `<APP_NAME_EN>-diagnostics-<实例 id>-<YYYYMMDD-HHmmss>.zip`，不选实例时没有实例段，取本地时间），取消就什么都不做；导出期间按钮显示忙碌，成功通知带「打开所在文件夹」，有未收入项时正文改说有几项未能收入、原因见包内的 `summary.txt`；失败报「无法导出诊断包」加后端原文。
+
+命令层（`commands/diagnostics.rs`）先过导出存档用的同一道校验 `check_export_dest`（绝对路径、扩展名 `.zip`，不合格报 `invalid_argument`，`detail` 为 `{ field: "dest", reason: "not_absolute" | "not_zip" }`），再采只有外壳拿得到的环境（`HostFacts`）：应用版本号、`tauri::webview_version()` 给的 WebView2 版本、`gpu.rs` 经 DXGI 列出的显卡（每块一行「名称 · 显存 N MB」，Windows 按高性能、省电偏好挑中的另行标出）；后两项拿不到时放错误原文，不让整次导出失败。启动器日志目录 `<数据目录>/logs`（`logging.rs` 的 `LOGS_DIR`）也由命令层传给门面。写成的路径记进 `ExportedFiles`，通知上的「打开所在文件夹」才放行。
+
+门面（`petalfall-core` 的 `diag_bundle`，`Petalfall::export_diagnostic_bundle`）先按此刻的账户构造脱敏器（见下文），选了实例时确认实例目录在；再由两个收集器把原文、`summary.txt` 的节与没能收入的项记进 `BundleBuilder`：`diag_bundle/launcher.rs` 收落樱自身与环境，`diag_bundle/instance.rs` 收选定的实例；最后在阻塞线程里一次做完：逐个文件、summary 各节与未收入的各项脱敏并合计处数，写 summary 头部与 `manifest.json`，在内存里压 zip（Deflated），再经 `petalfall_base::fs::atomic_write` 写到 `dest`（同目录临时文件、落盘后改名覆盖）。收集器只交原文、不各自脱敏，所以头部的计数覆盖整个包，以后加的收集器也不会漏掉脱敏。磁盘上的原文件（会话日志、启动器日志、游戏自己的 `logs/` 与 `crash-reports/`、`hs_err_pid*.log`）原样不动，脱敏只发生在写进包的那一刻；日志控制台与崩溃页上的复制仍只遮访问令牌，复制的是玩家自己屏幕上看到的文字。
+
+包内条目名全是 ASCII，以 `/` 分隔，Windows 自带的压缩文件夹能直接打开。日志取末尾 4 MiB（`LOG_TAIL_BYTES`），丢掉被截断的半行，第一行写「[诊断包：此前的 N 字节已省略]」；崩溃文件取开头 4 MiB（`CRASH_FILE_HEAD_BYTES`），最后一行写「[诊断包：此后的 N 字节已省略]」；都按有损 UTF-8 解码。最坏约 40 MiB 原文，压缩后通常几 MiB。正在追加的文件（本次运行的启动器日志、游戏运行中的 `latest.log`）读到的是某一刻的快照，Rust 在 Windows 上默认共享读写打开，不因占用失败。
+
+| 条目 | 来源 | 何时有 |
+| --- | --- | --- |
+| `summary.txt` | 给人看的摘要，见下 | 总有 |
+| `manifest.json` | 机读清单，见下 | 总有 |
+| `launcher/logs/<unix 秒>.log` | `<数据目录>/logs/` 里按文件名最新的 3 份（`RECENT_LOGS`，含本次运行正在写的这份） | 总有；目录不在时记进未收入 |
+| `instance/session-logs/<文件名>` | `<实例>/.petalfall/logs/` 里最新的 3 份（`latest.log` 最新，其余按文件名里的毫秒数从新到旧），再并上最近一次崩溃报告的 `log_path` 那一份（已在其中的不重复） | 选了实例 |
+| `instance/last-crash.json` | `last_crash(id)` 的报告，pretty JSON | 选了实例且崩溃过 |
+| `instance/crash-files/<文件名>` | 上面报告的 `scanned_files` 里 `crash_report` 与 `hs_err` 两类文件 | 同上，且文件还在 |
+| `instance/settings.json` | `instance_settings(id)`，pretty JSON | 选了实例 |
+| `instance/mods.txt` | `list_mods(id)`，每行一个文件：启用或停用、文件名、mod id、版本、来源平台；没有 Mod 时一行「无 Mod」 | 选了实例 |
+
+不收：`credentials.bin`、`config.json` 原文、`offline_accounts.json`、`running-game.json`、存档、`options.txt`、`servers.dat`、截图、Mod 文件本身，以及工作目录里游戏自己写的 `logs/latest.log` 与 `debug.log`（会话日志已含游戏的全部标准输出）。
+
+`summary.txt` 开头是固定头部：标题（`APP_NAME` 加「诊断包」）、生成时刻（本地时间带时区）、实例（不选实例时写「未选择实例」）、「已隐藏」（各类的处数以「 · 」连接，全为 0 时写「无」）、一段脱敏说明（换成了哪些标记；路径里的其他文字、服务器域名、实例与存档名称未做处理，分享前请检查）。之后各节以「【节名】」起头，按写入顺序：「落樱」（版本、通道、数据目录与是否便携、游戏目录），「系统」（系统版本、架构、物理内存总量与可用量、系统语言、WebView2 版本、显卡逐行，拿不到的项写「无法获取：<原因>」），「设置」（只写白名单里的字段：代理只写模式，不写主机与端口；缓存目录只写是否设置，额外游戏目录只写个数），「账户」（各类型的个数，当前账户的类型与状态，不写名字、UUID 与服务器地址），「Java」（探测到的每一项），「实例概况」（每个实例一行）；选了实例时再有「本实例」（游戏版本、加载器与版本、版本类型、需要的 Java 主版本、隔离生效值、整合包来源、未完成标记、版本 JSON 损坏原因、最近崩溃时刻）；最后是「未收入」与「包内文件」（逐行条目名）。新机器上第一次导出、还没有 Java 探测缓存时，收「Java」一节要逐个拉起 `java -version`，会慢一些。
+
+`manifest.json` 给以后读包的工具（崩溃分析、维护者的脚本）用，已发出的程序不读它：
+
+```json
+{
+  "format": 1,
+  "redaction_rules": 1,
+  "created_at": 1798000000123,
+  "app_version": "1.0.0",
+  "instance": "1.20.1-fabric",
+  "files": ["summary.txt", "launcher/logs/1798000000.log", "instance/session-logs/latest.log"],
+  "skipped": [],
+  "redactions": { "access_token": 2, "player_name": 15, "os_user": 40 }
+}
+```
+
+`format` 是清单的格式号（`MANIFEST_FORMAT`），改包的布局时加一；`redaction_rules` 是脱敏规则的版本（见下文）；`created_at` 是 Unix 毫秒；`instance` 不选实例时为 null；`files` 不含 `manifest.json` 自己；`skipped` 与 summary 的「未收入」相同；`redactions` 只列大于 0 的类别，键是 `RedactionKind` 的 serde 名。实例 id 是玩家起的名字，可能带着玩家名，头部与清单里写的是脱敏后的 id。
+
+失败口径：`dest` 不合法（`invalid_argument`）、实例不存在（`version_not_installed`）、账户库读不出（拿不到玩家名就不导出）、写盘失败、内部序列化失败时整次失败，不写出半个包，`dest` 上原有的文件不动。单个文件读不出或已不在、目录不在、崩溃报告读不懂、实例列表或 Mod 列表被数据格式关卡挡下或读盘失败、Java 探测失败时照常导出，逐条记进「未收入」与出参的 `skipped`，同时记一条 warn 日志；显卡或 WebView2 版本拿不到时写在「系统」一节。
+
+**分享前脱敏。** 规则只在 `petalfall-launch` 的 `redact.rs` 实现一份。原有的 `redact_access_tokens` 不变：游戏输出写进会话日志前、读会话日志尾部、崩溃诊断读 hs_err 与崩溃报告时都只用它遮访问令牌。`Redactor` 是文字离开本机之前用的全套规则：诊断包用它，以后崩溃分析等要把文字送出本机的功能也一样，先经门面 `Petalfall::redactor()`（`petalfall-core` 的 `redact.rs`）拿到它，再逐段 `redact`，不另写规则。`redactor()` 按此刻本机的账户与环境变量取已知值，账户库读不出时报错：
+
+| 已知值 | 来源 |
+| --- | --- |
+| 玩家名 | 每个账户（微软、外置、离线）的 `name` |
+| 玩家 UUID | 每个账户的 `uuid` |
+| 登录名 | 外置账户登录时填的用户名或邮箱 |
+| 密钥 | 微软的 refresh token 与 Minecraft 令牌，外置的 access token 与 client token，账户的 xuid |
+| Windows 用户名 | `%USERNAME%`，以及 `%USERPROFILE%` 的最后一段（域账户等情况下两者可能不同，路径里出现的是后者） |
+| 计算机名 | `%COMPUTERNAME%` |
+
+规则按下表的顺序执行：
+
+| 序 | 类别（`RedactionKind`） | 规则 | 换成 |
+| --- | --- | --- | --- |
+| 1 | `AccessToken` | 访问令牌的两种形状：`--accessToken` 后的值、会话 id `token:<令牌>:<uuid>` 里的令牌；与 `redact_access_tokens` 同一条 | `<已隐藏>` |
+| 2 | `Secret` | 已知密钥按值 | `<已隐藏>` |
+| 3 | `Chat` | `[CHAT] ` 之后到行尾 | `[CHAT] <聊天内容>` |
+| 4 | `PlayerName`、`PlayerUuid`、`Secret` | `--username`、`--uuid`、`--xuid` 后的值（分隔与值的写法同访问令牌；值以 `-` 开头时不算，那是空值后紧跟的下一个参数名）；`Setting user: <名字>`；会话 id 里的 uuid | `<玩家名>`、`<玩家UUID>`、`<已隐藏>` |
+| 5 | `LoginName` | 已知登录名按值 | `<登录名>` |
+| 6 | `Email` | 邮箱的形状：域名部分要有点和至少两个字母的顶级域（`java.lang.Object@1b2c3d`、`mixin@Inject` 不算），左边界前一个字符不能是邮箱本地部分可用的字符 | `<邮箱>` |
+| 7 | `OsUser` | 用户目录段，见下 | 前缀加 `<用户名>` |
+| 8 | `OsUser` | Windows 用户名按值 | `<用户名>` |
+| 9 | `ComputerName` | 计算机名按值 | `<计算机名>` |
+| 10 | `PlayerUuid` | 已知 UUID 按值，32 位无连字符与 8-4-4-4-12 两种写法都认 | `<玩家UUID>` |
+| 11 | `PlayerName` | 已知玩家名按值 | `<玩家名>` |
+| 12 | `IpAddress` | IPv4 与 IPv6，见下 | `<IP>` |
+
+按值认的规则：
+
+- 名字类（玩家名、登录名、Windows 用户名、计算机名）少于 3 个字符的不按值认，只靠形状规则（`--username ab` 照换，正文里的 `ab` 不换）；空白值丢弃、去重，每类按长度从长到短排进一条交替正则（逐个转义），不分大小写。
+- 通用名单不按值认：Windows 用户名 `administrator`、`admin`、`user`、`users`、`owner`、`guest`、`default`、`public`，玩家名 `player`、`steve`、`alex`。它们不指向个人，按值认会把日志里同样的单词全换掉；形状规则照常处理它们。
+- 命中处前后各一个字符都不能是 ASCII 的字母、数字或 `_`（`Steve` 不命中 `Steven`、`Steve_2`）。regex crate 不支持环视，在替换回调里检查，边界不符的命中原样跳过。
+- 密钥少于 8 个字符的丢弃，区分大小写；UUID 不分大小写。
+- 计数只算真改动：换出来与原文相同（已经是标记）的不计，所以同一段过两遍，第二遍文本不变、计数为 0。
+- 顺序决定同一处算哪一类：Windows 用户名与玩家名相同时，路径里的那一段由规则 7 先换、计入 Windows 用户名，正文里的计入玩家名。
+
+用户目录段（规则 7）：前缀是盘符、一个或多个 `\` 或 `/`、`Users` 或 `Documents and Settings`、再一个或多个分隔符，不分大小写，所以 JSON 里转义成 `\\` 的路径与 Java 打印的 `file:/C:/Users/...` 都认得。前缀之后的那一段（到 `\`、`/`、引号、`<`、`>`、`:`、`|`、`*`、`?` 或换行为止）换成 `<用户名>`，前缀保留；段内允许空格（Windows 用户名可以带空格），但段后面不是分隔符时只取到第一个空白为止。`Public`、`Default`、`Default User`、`All Users` 不换；8.3 短名（`ALICE~1`）同样是这一段，照换。
+
+IP 地址（规则 12）：四段式的版本号（Java 的 `17.0.8.1`、Forge 崩溃报告 Mod 表里的 `15.2.0.27`、`jei-15.2.0.27.jar`）与 IPv4 长得一样，所以 IPv4 按上下文认。地址本体是四段 0 到 255 的十进制数，前一个字符不能是字母、数字、`_`、`.`、`-`，后面不能紧跟数字或「`.` 加数字」；满足下列任一才换：紧跟 `:` 加 1 到 5 位数字（端口）；紧跟 `, ` 加 1 到 5 位数字（原版的 `Connecting to <地址>, <端口>`）；紧前是 `/`、`@`、`[`；同一行里紧前（中间只隔 `=`、`:`、空白或引号）是 `host`、`address`、`addr`、`ip`、`server`、`proxy` 之一（不分大小写，可带前后缀，如 `proxy_host`、`server_address`）。`127.` 开头的与 `0.0.0.0` 不换，本机回环对排查有用。IPv6 认两种：方括号里至少两个冒号的十六进制串（可带 `%` 区号），换掉方括号里面的内容，`[::1]`、`[::]`、`[0:0:0:0:0:0:0:1]` 与日志的时间戳（`[19:04:12]`）不换；Java 打印的完整八段在紧前是 `/` 时换，全零与 `0:0:0:0:0:0:0:1` 不换。
+
+不覆盖的：路径里用户名之外的文字（如用真名起的文件夹）、服务器域名、聊天以外出现的别的玩家的名字、Mod 配置里的内容、实例名与存档名；IPv4 只在有上述上下文时才换，正文里裸写的地址会漏。漏掉的个人信息被转发出去就收不回，所以规则宁可多遮，多遮只影响阅读；summary 头部与关于页的说明都写明分享前请检查。
+
+`REDACTION_RULES_VERSION`（现为 1）在规则表有改动时加一：加删规则，改形状、阈值、通用名单或标记都算。它写进 `manifest.json` 的 `redaction_rules`，读包的一方据此知道包按哪一版规则处理过。诊断包不进数据目录与游戏目录，这两个号都与数据格式号无关。
+
 ### 事件
 
 | 事件 | 负载 |
@@ -865,7 +956,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 
 `ipc/bridge.ts` 是全项目唯一引入 `@tauri-apps/api/core` 和 `@tauri-apps/api/event` 的文件。它在每次调用时判断运行环境：在 Tauri 窗口里走真实命令；在纯浏览器（`pnpm dev`）和 vitest 里，动态加载 `ipc/mock`。模拟后端尽量复刻真实后端的参数校验、错误码和状态变化，方便调界面和测试前端，但不能替代 Rust 侧的测试。真机运行时不会加载这个分块。
 
-插件命令（如 `plugin:opener|open_url`）同样经 `bridge.ts` 调用，模拟后端有同名的处理。`bridge.test.ts` 检查模拟后端的命令与 `generate_handler!` 注册的命令一一对应，插件命令则必须在 `capabilities/default.json` 里有对应的权限。opener 插件只授予 `opener:allow-open-url` 与 `opener:allow-default-urls`（http、https、mailto、tel），不用 `opener:default`：它连带授予不受路径范围约束的 `reveal_item_in_dir`。打开文件夹走后端的 `open_folder`；在文件管理器里定位并选中走后端的 `reveal_in_folder`，只放行启动器自己产出的路径（当前游戏目录的存档备份区，这次运行里导出的存档与整合包），别的路径报 `invalid_argument`。dialog 插件只授予 `dialog:allow-open` 与 `dialog:allow-save`（`shell/platform.ts` 的选择文件与保存文件对话框）。保存对话框只有 `pickSaveFile` 一份实现，页面一律经外壳的 `useShell().saveFile` 拿到它（导出整合包、导出存档）。
+插件命令（如 `plugin:opener|open_url`）同样经 `bridge.ts` 调用，模拟后端有同名的处理。`bridge.test.ts` 检查模拟后端的命令与 `generate_handler!` 注册的命令一一对应，插件命令则必须在 `capabilities/default.json` 里有对应的权限。opener 插件只授予 `opener:allow-open-url` 与 `opener:allow-default-urls`（http、https、mailto、tel），不用 `opener:default`：它连带授予不受路径范围约束的 `reveal_item_in_dir`。打开文件夹走后端的 `open_folder`；在文件管理器里定位并选中走后端的 `reveal_in_folder`，只放行启动器自己产出的路径（当前游戏目录的存档备份区，这次运行里导出的存档、整合包与诊断包），别的路径报 `invalid_argument`。dialog 插件只授予 `dialog:allow-open` 与 `dialog:allow-save`（`shell/platform.ts` 的选择文件与保存文件对话框）。保存对话框只有 `pickSaveFile` 一份实现，页面一律经外壳的 `useShell().saveFile` 拿到它（导出整合包、导出存档、导出诊断包）。
 
 开发构建在纯浏览器里运行时，`main.tsx` 在第一条命令之前调用 `enableMockPersistence(localStorage, APP_SLUG)`：首次启动是否完成、配置、外观、账户、实例、Mod 与 Java 探测结果的状态存进键 `<slug>.mock.<领域>`，刷新页面后接着上次的状态。存下的数据读不出或快照版本不符时启动直接报错，在控制台执行 `__sk.resetMockData()` 恢复种子数据并刷新。vitest 不启用持久化。
 
