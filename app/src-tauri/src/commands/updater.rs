@@ -61,6 +61,9 @@ use crate::commands::update_sources::{
     judge, package_plan, sources_failed, AttemptError, PackagePlan, PackageSource, Verdict,
 };
 use crate::commands::update_stall::{StallGuard, STALL_MIN_BYTES, STALL_WINDOW};
+use crate::commands::update_switch::{
+    judge_switch, release_floors, FloorsError, ReleaseFloors, SwitchFacts,
+};
 use crate::events::CoreEventForwarder;
 use crate::facade::Facade;
 use crate::tasks::TaskRegistry;
@@ -441,18 +444,32 @@ impl UpdaterState {
         }
     }
 
-    /// 正在运行 `current`、配置里存着的偏好是 `stored` 时的自更新状态，见 [`info_of`]。
-    fn info(&self, current: &Version, stored: Option<Channel>) -> UpdaterInfoDto {
-        info_of(self.support, &self.slot(), current, stored, update_dto)
+    /// 正在运行 `current`、配置里存着的偏好是 `stored`、偏好通道见过的版本（重验过）是 `seen` 时的自更新状态，
+    /// 见 [`info_of`]。出厂底线取这个包构建时写进去的那一份（[`release_floors`]）。
+    fn info(
+        &self,
+        current: &Version,
+        stored: Option<Channel>,
+        seen: Option<&Version>,
+    ) -> UpdaterInfoDto {
+        info_of(
+            self.support,
+            &self.slot(),
+            current,
+            stored,
+            release_floors,
+            seen,
+            update_dto,
+        )
     }
 
-    /// 拉起已下载更新包的安装程序，`current` 是正在运行的版本，先过安装前的关卡（[`installable`]）。Windows 上
-    /// 成功即退出进程，不会返回；拉不起来（`ShellExecuteW` 失败）时插件返回错误，但它在拉起之前已经跑过退出前钩子
-    /// （[`before_installer_launch`]，里面调 tauri 的 `cleanup_before_exit`），把所有窗口都藏了起来，见
-    /// [`install_after_persisting`]。
-    fn install_downloaded(&self, current: &Version) -> Result<(), CommandError> {
+    /// 拉起已下载更新包的安装程序，`current` 是正在运行的版本，`path` 是从哪条路来装的，先过安装前的关卡
+    /// （[`installable`]）。Windows 上成功即退出进程，不会返回；拉不起来（`ShellExecuteW` 失败）时插件返回错误，但它在
+    /// 拉起之前已经跑过退出前钩子（[`before_installer_launch`]，里面调 tauri 的 `cleanup_before_exit`），把所有窗口
+    /// 都藏了起来，见 [`install_after_persisting`]。
+    fn install_downloaded(&self, current: &Version, path: InstallPath) -> Result<(), CommandError> {
         let slot = self.slot();
-        let ready = installable(&slot, current)?;
+        let ready = installable(&slot, current, path)?;
         tracing::info!(
             version = %ready.update.version,
             channel = ready.channel.as_str(),
@@ -472,41 +489,85 @@ impl UpdaterState {
     }
 }
 
-/// 安装前的关卡，「立即安装」与「退出时安装」共用：槽位里要有下好的包，版本又严格新于正在运行的 `current`，
-/// 否则报 `update_not_ready`、不交给安装程序。
+/// 已下载的包从哪条路去装。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InstallPath {
+    /// 「立即安装」（[`install_update`]）。
+    Now,
+    /// 「退出时安装」（[`install_on_exit`]）。
+    OnExit,
+}
+
+/// 切换包要走「退出时安装」时报的说法。切换装的是比当前旧的版本，只在用户看过后果、当场点了之后装；退出路径上
+/// 既没有界面确认，也没有地方报错。
+const SWITCH_INSTALLS_NOW_ONLY: &str = "切换通道的安装包只能立即安装";
+
+/// 安装前的关卡，「立即安装」与「退出时安装」共用，按下载的用意分开：
+///
+/// - 普通更新包：两条路都放行，版本要严格新于正在运行的 `current`。
+/// - 切换包：只走立即安装，版本要严格旧于 `current`，槽位里也不能有自动更新候选：已有比当前新的版本可装时，
+///   再装旧版本没有意义。
+///
+/// 槽位里没有包、或过不了上面的条件时报 `update_not_ready`，不交给安装程序；挡下之后包照样留着。
 ///
 /// 偏好、见过的版本与跟随规则已在下载前的重查里按同一个代号核过；改偏好会清掉槽位里的包、代号加一，下载开始之后
 /// 才改的又落不进槽位，所以包还在就说明那些条件没变。关卡因此只读槽位，退出路径（同步、拿不到门面的锁）也能做。
 fn installable<'s, U: ReleaseVersion>(
     slot: &'s UpdateSlot<U>,
     current: &Version,
+    path: InstallPath,
 ) -> Result<&'s Downloaded<U>, CommandError> {
     let ready = slot.ready()?;
     let version = ready.update.release_version();
     let parsed = Version::parse(version).expect("槽位里包的版本由清单里解析出的 semver 转成");
-    if !compare_versions(&parsed, current).is_gt() {
-        tracing::error!(
-            version,
-            channel = ready.channel.as_str(),
-            %current,
-            "下好的包不比正在运行的版本新，不交给安装程序"
-        );
-        return Err(CommandError::new(
-            code::UPDATE_NOT_READY,
-            format!("已下载的更新包 {version} 不比正在运行的 {current} 新，无法安装"),
-        ));
-    }
-    Ok(ready)
+    let refusal = match (ready.intent, path) {
+        (UpdateIntent::Update, _) => (!compare_versions(&parsed, current).is_gt())
+            .then(|| format!("已下载的更新包 {version} 不比正在运行的 {current} 新，无法安装")),
+        (UpdateIntent::Switch, InstallPath::OnExit) => Some(SWITCH_INSTALLS_NOW_ONLY.to_owned()),
+        (UpdateIntent::Switch, InstallPath::Now) => {
+            if compare_versions(&parsed, current).is_lt() {
+                slot.available.as_ref().map(|candidate| {
+                    format!(
+                        "已检查到可用更新 {}，不再切换到 {version}",
+                        candidate.update.release_version()
+                    )
+                })
+            } else {
+                Some(format!(
+                    "已下载的切换包 {version} 不比正在运行的 {current} 旧，无法切换"
+                ))
+            }
+        }
+    };
+    let Some(message) = refusal else {
+        return Ok(ready);
+    };
+    tracing::error!(
+        version,
+        channel = ready.channel.as_str(),
+        intent = ?ready.intent,
+        ?path,
+        %current,
+        reason = %message,
+        "下好的包过不了安装前的关卡，不交给安装程序"
+    );
+    Err(CommandError::new(code::UPDATE_NOT_READY, message))
 }
 
 /// 槽位里的进度连同通道偏好拼成 `updater_info`。`stored` 是配置里存着的偏好（缺省或认不出时为 `None`），生效的
 /// 偏好与关系由它和本包的通道定（[`effective_preference`]、[`channel_relation`]）；版本号认不出通道时三项都为
 /// `null`。`dto_of` 把候选转成 [`UpdateDto`]，生产传 [`update_dto`]；抽出来是为了单测能用假的更新。
-fn info_of<U: ReleaseVersion>(
+///
+/// 关系为等待时另给立即切换的判定（[`judge_switch`]），其余关系为 `null`。`floors` 按本包的通道交出出厂底线，生产
+/// 传 [`release_floors`]，只在等待时才调：别的关系用不到底线，本机构建也就不会为读不出底线记 error。`seen` 是偏好
+/// 通道见过的版本，已重验过（[`switch_seen_version`]）。
+fn info_of<'f, U: ReleaseVersion>(
     support: UpdaterSupport,
     slot: &UpdateSlot<U>,
     current: &Version,
     stored: Option<Channel>,
+    floors: impl FnOnce(Channel) -> Result<&'f ReleaseFloors, &'f FloorsError>,
+    seen: Option<&Version>,
     dto_of: impl Fn(&U, Channel) -> UpdateDto,
 ) -> UpdaterInfoDto {
     let (supported, unsupported_reason) = match support {
@@ -515,6 +576,24 @@ fn info_of<U: ReleaseVersion>(
     };
     let package_channel = Channel::of_version(current);
     let preference = package_channel.map(|package| effective_preference(stored, package));
+    let relation = package_channel
+        .zip(preference)
+        .map(|(package, preference)| channel_relation(preference, package));
+    let switch = match (package_channel, preference, relation) {
+        (Some(package), Some(preference), Some(ChannelRelation::Waiting)) => {
+            judge_switch(&SwitchFacts {
+                current,
+                package,
+                preference,
+                heads: slot.channel_heads(),
+                auto_candidate: slot.available.is_some(),
+                floors: floors(package),
+                seen,
+                refused: slot.refused(),
+            })
+        }
+        _ => None,
+    };
     let downloaded = slot.ready().ok();
     UpdaterInfoDto {
         current_version: current.to_string(),
@@ -522,9 +601,7 @@ fn info_of<U: ReleaseVersion>(
         unsupported_reason,
         package_channel,
         preference,
-        relation: package_channel
-            .zip(preference)
-            .map(|(package, preference)| channel_relation(preference, package)),
+        relation,
         available: slot
             .available
             .as_ref()
@@ -535,7 +612,7 @@ fn info_of<U: ReleaseVersion>(
         downloaded_channel: downloaded.map(|ready| ready.channel),
         downloaded_intent: downloaded.map(|ready| ready.intent),
         install_on_exit: slot.install_on_exit,
-        switch: None,
+        switch,
     }
 }
 
@@ -660,14 +737,50 @@ async fn apply_update_channel<U: ReleaseVersion>(
     Ok(())
 }
 
-/// 槽位里的进度连同配置里存着的偏好，拼成此刻的 `updater_info`。读锁里只读偏好。
+/// 槽位里的进度连同配置里存着的偏好与见过的版本，拼成此刻的 `updater_info`。读锁里只读这两项的原样值，重验签名
+/// 放到锁外做（[`switch_seen_version`]）。
 pub(crate) async fn info_now(
     facade: &Facade,
     updater: &UpdaterState,
     current: &Version,
 ) -> UpdaterInfoDto {
-    let stored = facade.read().await.update_channel_preference();
-    updater.info(current, stored)
+    let (stored, entries) = {
+        let petalfall = facade.read().await;
+        (
+            petalfall.update_channel_preference(),
+            petalfall.seen_update_entries(),
+        )
+    };
+    let seen = switch_seen_version(current, stored, &entries, channel_pubkey);
+    updater.info(current, stored, seen.as_ref())
+}
+
+/// 立即切换的判定要比的见过的版本：偏好比本包的通道慢（等待）时，偏好通道那一项按检查时同样的规则用 `key_of`
+/// 给的公钥重验（[`read_seen_entry`]），重验不过的记 error、当作没有记录，下次取到清单时覆盖。不在等待、没有记录、
+/// 或本包的通道认不出时为 `None`。`key_of` 同 [`CheckPlan::new`]。
+fn switch_seen_version(
+    current: &Version,
+    stored: Option<Channel>,
+    entries: &SeenUpdateEntries,
+    key_of: fn(Channel) -> &'static str,
+) -> Option<Version> {
+    let package = Channel::of_version(current)?;
+    let preference = effective_preference(stored, package);
+    if channel_relation(preference, package) != ChannelRelation::Waiting {
+        return None;
+    }
+    let raw = entries.get(preference)?;
+    match read_seen_entry(preference, raw, key_of(preference)) {
+        Ok(head) => Some(head.version),
+        Err(err) => {
+            tracing::error!(
+                channel = preference.as_str(),
+                error = %err,
+                "配置里偏好通道见过的更新版本作废，立即切换的判定当作没有记录"
+            );
+            None
+        }
+    }
 }
 
 /// 检查更新。按生效的通道偏好，同时问偏好通道与所有比它慢的通道（[`fetch_conclusion`]）；每个通道的端点见
@@ -1779,6 +1892,10 @@ fn supersedes_stored(
 /// 重查、解析候选源与排序（自动档要探测）也都看取消：令牌一置位就丢下手头这一步，报 `cancelled`。
 /// 已有下载或安装在进行时一开始就报 `update_busy`。验过签的包先看载荷头再收进槽位（[`vet_download`]）：包不对报
 /// `update_signature_invalid`；认不得这台电脑上的数据时报 `update_data_too_new`，本次会话不再把这一版当作候选。
+///
+/// 只下普通更新：要下的是槽位里的自动更新候选，它由只认严格更新版本的检查器造出（[`check_checker`]），所以恒为
+/// 普通更新，收进槽位时用意是 `update`，返回的 `switch` 恒为 false。切换到更慢通道的包另走
+/// `download_channel_switch`，这里不碰。
 #[tauri::command]
 pub async fn download_update(
     task_id: String,
@@ -1905,7 +2022,7 @@ pub async fn install_update(
     let _busy = updater.slot().try_begin_busy()?;
     install_after_persisting(
         &facade,
-        || updater.install_downloaded(&app.package_info().version),
+        || updater.install_downloaded(&app.package_info().version, InstallPath::Now),
         reshow_after_failed_install(&app),
     )
     .await?;
@@ -1940,20 +2057,38 @@ pub(crate) async fn install_after_persisting(
     installed
 }
 
-/// 开关「退出时安装」。打开前更新包必须已下载好（否则 `update_not_ready`）。
+/// 开关「退出时安装」，规则见 [`choose_install_on_exit`]。
 #[tauri::command]
 pub async fn set_install_on_exit(
     enabled: bool,
     updater: State<'_, UpdaterState>,
 ) -> Result<(), CommandError> {
     updater.require_supported()?;
-    updater
-        .slot()
-        .set_install_on_exit(enabled)
+    choose_install_on_exit(&mut updater.slot(), enabled)
+}
+
+/// 把槽位的「退出时安装」设成 `enabled`。打开前更新包必须已下载好，否则报 `update_not_ready`；已下载的是切换包时同样
+/// 报 `update_not_ready`，切换包只能立即安装（[`SWITCH_INSTALLS_NOW_ONLY`]）。关掉总能成。
+fn choose_install_on_exit<U: ReleaseVersion>(
+    slot: &mut UpdateSlot<U>,
+    enabled: bool,
+) -> Result<(), CommandError> {
+    if enabled
+        && slot
+            .ready()
+            .is_ok_and(|ready| ready.intent == UpdateIntent::Switch)
+    {
+        return Err(CommandError::new(
+            code::UPDATE_NOT_READY,
+            SWITCH_INSTALLS_NOW_ONLY,
+        ));
+    }
+    slot.set_install_on_exit(enabled)
         .map_err(CommandError::from)
 }
 
 /// 在 `RunEvent::Exit` 里调用：选了「退出时安装」就在进程退出前拉起安装程序，同样先过安装前的关卡（[`installable`]）。
+/// 切换包不走这条路：关卡按退出时安装的路径挡下它、记 error，不拉起安装程序。
 /// 等这个进程退出的后来者由插件的退出前钩子放走（[`before_installer_launch`]），没拉起安装程序时照常接手。
 pub fn install_on_exit(app: &AppHandle) {
     let updater = app.state::<UpdaterState>();
@@ -1970,7 +2105,7 @@ pub fn install_on_exit(app: &AppHandle) {
     };
     // 退出路径上没有前端可以报错，只能记日志；下次启动检查更新时会再次提示。插件藏起的窗口也不重新显示：
     // 进程本来就在退出。
-    if let Err(err) = updater.install_downloaded(&app.package_info().version) {
+    if let Err(err) = updater.install_downloaded(&app.package_info().version, InstallPath::OnExit) {
         tracing::error!(code = err.code, message = %err.message, "退出时安装更新失败");
     }
 }
@@ -2348,6 +2483,7 @@ fn plugin_network_failure(err: &tauri_plugin_updater::Error) -> Option<NetworkFa
 mod tests {
     use super::*;
     use crate::commands::update_slot::tests::Fake;
+    use crate::commands::update_switch::parse_floors;
     use petalfall_core::SourceRegion;
     use std::collections::HashMap;
     use std::sync::Arc;
@@ -2634,7 +2770,7 @@ mod tests {
         assert_eq!(err.code, code::UPDATER_UNSUPPORTED);
         assert_eq!(err.detail.unwrap()["reason"], "signed_version_not_required");
         assert!(err.message.contains("版本号"), "{}", err.message);
-        let info = serde_json::to_value(state.info(&version("0.1.0"), None)).unwrap();
+        let info = serde_json::to_value(state.info(&version("0.1.0"), None, None)).unwrap();
         assert_eq!(info["supported"], false);
         assert_eq!(info["unsupported_reason"], "signed_version_not_required");
     }
@@ -2706,7 +2842,7 @@ mod tests {
         let err = state.require_supported().unwrap_err();
         assert_eq!(err.code, code::UPDATER_UNSUPPORTED);
         assert_eq!(err.detail.unwrap()["reason"], "downgrades_allowed");
-        let info = serde_json::to_value(state.info(&version("0.1.0"), None)).unwrap();
+        let info = serde_json::to_value(state.info(&version("0.1.0"), None, None)).unwrap();
         assert_eq!(info["unsupported_reason"], "downgrades_allowed");
     }
 
@@ -2771,7 +2907,7 @@ mod tests {
         let err = state.require_supported().unwrap_err();
         assert_eq!(err.code, code::UPDATER_UNSUPPORTED);
         assert_eq!(err.detail.unwrap()["reason"], "unknown_channel");
-        let info = serde_json::to_value(state.info(&version("1.0.0-rc.1"), None)).unwrap();
+        let info = serde_json::to_value(state.info(&version("1.0.0-rc.1"), None, None)).unwrap();
         assert_eq!(info["supported"], false);
         assert_eq!(info["unsupported_reason"], "unknown_channel");
     }
@@ -2839,7 +2975,7 @@ mod tests {
         let err = state.require_supported().unwrap_err();
         assert_eq!(err.code, code::UPDATER_UNSUPPORTED);
         assert_eq!(err.detail.unwrap()["reason"], "pubkey_mismatch");
-        let info = serde_json::to_value(state.info(&version("1.0.0-dev.12"), None)).unwrap();
+        let info = serde_json::to_value(state.info(&version("1.0.0-dev.12"), None, None)).unwrap();
         assert_eq!(info["supported"], false);
         assert_eq!(info["unsupported_reason"], "pubkey_mismatch");
     }
@@ -2853,7 +2989,7 @@ mod tests {
         assert_eq!(err.code, code::UPDATER_UNSUPPORTED);
         assert_eq!(err.detail.unwrap()["reason"], "missing_pubkey");
 
-        let info = serde_json::to_value(state.info(&version("0.1.0"), None)).unwrap();
+        let info = serde_json::to_value(state.info(&version("0.1.0"), None, None)).unwrap();
         assert_eq!(info["supported"], false);
         assert_eq!(info["unsupported_reason"], "missing_pubkey");
         assert_eq!(info["current_version"], "0.1.0");
@@ -2922,7 +3058,7 @@ mod tests {
                 "waiting",
             ),
         ] {
-            let info = serde_json::to_value(state.info(&version(current), stored)).unwrap();
+            let info = serde_json::to_value(state.info(&version(current), stored, None)).unwrap();
             let case = format!("{current} {stored:?}");
             assert_eq!(info["package_channel"], package, "{case}");
             assert_eq!(info["preference"], preference, "{case}");
@@ -2937,11 +3073,182 @@ mod tests {
             UnsupportedReason::UnknownChannel,
         ));
         for stored in [None, Some(Channel::Stable)] {
-            let info = serde_json::to_value(unknown.info(&version("1.0.0-rc.1"), stored)).unwrap();
+            let info =
+                serde_json::to_value(unknown.info(&version("1.0.0-rc.1"), stored, None)).unwrap();
             for field in ["package_channel", "preference", "relation"] {
                 assert_eq!(info[field], Value::Null, "{field} {stored:?}");
             }
         }
+    }
+
+    /// 正在运行 `current`、存着的偏好是 `stored` 时 `updater_info` 里立即切换的判定，连同出厂底线被要了几次、按哪个
+    /// 通道要的。出厂底线给 `floors`，偏好通道见过的版本给 `seen`。
+    fn switch_of(
+        slot: &UpdateSlot<Fake>,
+        current: &str,
+        stored: Option<Channel>,
+        floors: Result<&ReleaseFloors, &FloorsError>,
+        seen: Option<&str>,
+    ) -> (Option<SwitchJudgmentDto>, Vec<Channel>) {
+        let mut asked = Vec::new();
+        let seen = seen.map(version);
+        let info = info_of(
+            UpdaterSupport::Supported,
+            slot,
+            &version(current),
+            stored,
+            |package| {
+                asked.push(package);
+                floors
+            },
+            seen.as_ref(),
+            |update: &Fake, channel| UpdateDto {
+                version: update.0.to_owned(),
+                current_version: current.to_owned(),
+                notes: None,
+                date: None,
+                channel,
+                switch: false,
+            },
+        );
+        (info.switch, asked)
+    }
+
+    /// 立即切换的判定只在偏好比本包的通道慢（等待）时给出；同一通道、跟随更快的通道、版本号认不出通道时为 null，
+    /// 也不去要出厂底线。等待时按槽位判：本次会话还没取过清单为 `unknown`；偏好通道取清单失败为 `check_failed`，
+    /// 全都旧于本机记录同样如此、带着那一版；偏好通道 404 为 `not_published`；清单头比当前旧、不低于出厂底线与见过的
+    /// 版本为 `ready`。出厂底线按本包的通道要，读不出、或清单头低于见过的版本都是 `below_floor`；槽位里有自动更新
+    /// 候选为 `caught_up`；本次会话拒过这一版为对应的原因。
+    #[test]
+    fn info_judges_the_switch_only_while_waiting() {
+        let floors = parse_floors(
+            Some(r#"{"beta":"1.0.0-beta.3","stable":null}"#),
+            Channel::Dev,
+        )
+        .unwrap();
+        let missing = FloorsError::Missing;
+        let beta = |state, version: Option<&str>| SwitchJudgmentDto {
+            target_channel: Channel::Beta,
+            state,
+            version: version.map(str::to_owned),
+            date: version.map(|_| HEAD_DATE),
+        };
+        let current = "1.0.0-dev.12";
+        let waiting = Some(Channel::Beta);
+
+        let empty = UpdateSlot::<Fake>::default();
+        for (running, stored) in [
+            ("1.0.0-dev.12", None),
+            ("1.0.0-dev.12", Some(Channel::Dev)),
+            ("1.0.0-beta.4", None),
+            ("1.0.0-beta.4", Some(Channel::Dev)),
+            ("1.0.0", Some(Channel::Beta)),
+            ("1.0.0-rc.1", Some(Channel::Stable)),
+        ] {
+            assert_eq!(
+                switch_of(&empty, running, stored, Ok(&floors), None),
+                (None, Vec::new()),
+                "{running} {stored:?}"
+            );
+        }
+        assert_eq!(
+            switch_of(&empty, current, waiting, Ok(&floors), None),
+            (Some(beta(SwitchState::Unknown, None)), vec![Channel::Dev])
+        );
+
+        for (state, version) in [
+            (ChannelHeadState::Failed, None),
+            (ChannelHeadState::Stale, Some("1.0.0-beta.4")),
+        ] {
+            let mut failed = UpdateSlot::<Fake>::default();
+            let ticket = failed.generation();
+            failed
+                .settle_failed_check(
+                    ticket,
+                    vec![
+                        head_dto(Channel::Beta, state, version),
+                        head_dto(Channel::Stable, ChannelHeadState::NotPublished, None),
+                    ],
+                )
+                .unwrap();
+            assert_eq!(
+                switch_of(&failed, current, waiting, Ok(&floors), None).0,
+                Some(beta(SwitchState::CheckFailed, version)),
+                "{state:?}"
+            );
+        }
+
+        let checked = |conclusion: CheckConclusion<Fake>| {
+            let mut slot = UpdateSlot::<Fake>::default();
+            let ticket = slot.generation();
+            slot.settle_check(
+                ticket,
+                vec![
+                    head_dto(
+                        Channel::Beta,
+                        ChannelHeadState::Published,
+                        Some("1.0.0-beta.4"),
+                    ),
+                    head_dto(Channel::Stable, ChannelHeadState::NotPublished, None),
+                ],
+                conclusion,
+            )
+            .unwrap();
+            slot
+        };
+        let published = checked(CheckConclusion::UpToDate);
+        for (floors, seen, state) in [
+            (Ok(&floors), None, SwitchState::Ready),
+            (Ok(&floors), Some("1.0.0-beta.4"), SwitchState::Ready),
+            (Err(&missing), None, SwitchState::BelowFloor),
+            (Ok(&floors), Some("1.1.0-beta.1"), SwitchState::BelowFloor),
+        ] {
+            assert_eq!(
+                switch_of(&published, current, waiting, floors, seen).0,
+                Some(beta(state, Some("1.0.0-beta.4"))),
+                "{floors:?} {seen:?}"
+            );
+        }
+        assert_eq!(
+            switch_of(
+                &published,
+                current,
+                Some(Channel::Stable),
+                Ok(&floors),
+                None
+            )
+            .0,
+            Some(SwitchJudgmentDto {
+                target_channel: Channel::Stable,
+                state: SwitchState::NotPublished,
+                version: None,
+                date: None,
+            })
+        );
+
+        let with_candidate = checked(CheckConclusion::Found(Candidate {
+            update: Fake("1.0.0-dev.13"),
+            channel: Channel::Dev,
+        }));
+        assert_eq!(
+            switch_of(&with_candidate, current, waiting, Ok(&floors), None).0,
+            Some(beta(SwitchState::CaughtUp, Some("1.0.0-beta.4")))
+        );
+
+        let mut refused = checked(CheckConclusion::UpToDate);
+        let ticket = refused.generation();
+        refused
+            .refuse_switch(
+                ticket,
+                "1.0.0-beta.4".to_owned(),
+                Channel::Beta,
+                RefusalReason::TargetUnsupported,
+            )
+            .unwrap();
+        assert_eq!(
+            switch_of(&refused, current, waiting, Ok(&floors), None).0,
+            Some(beta(SwitchState::TargetUnsupported, Some("1.0.0-beta.4")))
+        );
     }
 
     /// 三个通道的权威清单都在香港机上，按通道分目录：正式版、测试版与开发版各认各的，谁也拿不到别的通道的清单。
@@ -4520,7 +4827,9 @@ mod tests {
             "{install}"
         );
         assert!(
-            install.contains("updater.install_downloaded(&app.package_info().version)"),
+            install.contains(
+                "updater.install_downloaded(&app.package_info().version, InstallPath::Now)"
+            ),
             "{install}"
         );
 
@@ -4532,14 +4841,14 @@ mod tests {
         assert!(
             busy < at(
                 &on_exit,
-                "updater.install_downloaded(&app.package_info().version)"
+                "updater.install_downloaded(&app.package_info().version, InstallPath::OnExit)"
             ),
             "{on_exit}"
         );
 
         let state = top_level_fn(source, "impl UpdaterState {");
         assert!(
-            state.contains("let ready = installable(&slot, current)?;"),
+            state.contains("let ready = installable(&slot, current, path)?;"),
             "{state}"
         );
         assert!(!state.contains("slot.ready()"), "{state}");
@@ -4556,6 +4865,45 @@ mod tests {
             launch < at(&state, "crate::update_attempt::withdraw()"),
             "{state}"
         );
+    }
+
+    /// 切换包只走自己的路，命令层的接线单测里造不出来（要 AppHandle 与插件的 Update），钉住源码：`download_update`
+    /// 只下普通更新，不出现切换的用意、切换的收包与切换用的安装参数，收包走普通更新的那一个，返回的 `switch` 由
+    /// [`update_dto`] 填 false；「立即安装」与「退出时安装」各带自己的路径过关卡；开关「退出时安装」的命令经
+    /// [`choose_install_on_exit`] 拒切换包，不直接改槽位。关卡与开关本身的行为由上面的用例验证。
+    #[test]
+    fn switch_packages_stay_off_the_update_download_and_the_exit_install() {
+        let (source, _) = include_str!("updater.rs")
+            .split_once("#[cfg(test)]")
+            .unwrap();
+        let download = top_level_fn(source, "pub async fn download_update(");
+        for absent in ["switch", "Switch", "installer_arg", "restart_after_install"] {
+            assert!(!download.contains(absent), "{absent}\n{download}");
+        }
+        assert!(
+            download.contains("store_download(ticket, candidate, bytes)?"),
+            "{download}"
+        );
+        assert!(
+            download.contains("let dto = update_dto(update, candidate.channel);"),
+            "{download}"
+        );
+        let dto = top_level_fn(source, "pub(crate) fn update_dto(");
+        assert!(dto.contains("switch: false,"), "{dto}");
+
+        let install = top_level_fn(source, "pub async fn install_update(");
+        assert!(install.contains("InstallPath::Now"), "{install}");
+        assert!(!install.contains("InstallPath::OnExit"), "{install}");
+        let on_exit = top_level_fn(source, "pub fn install_on_exit(");
+        assert!(on_exit.contains("InstallPath::OnExit"), "{on_exit}");
+        assert!(!on_exit.contains("InstallPath::Now"), "{on_exit}");
+
+        let set = top_level_fn(source, "pub async fn set_install_on_exit(");
+        assert!(
+            set.contains("choose_install_on_exit(&mut updater.slot(), enabled)"),
+            "{set}"
+        );
+        assert!(!set.contains(".set_install_on_exit("), "{set}");
     }
 
     /// 等这个进程退出的后来者只在更新插件的退出前钩子里放走：插件 2.12.0 解包成功之后、拉起安装程序之前才调它，
@@ -4607,50 +4955,168 @@ mod tests {
         );
     }
 
-    /// 安装前的关卡：槽位里没有包时报还没下好；下好的包严格新于正在运行的版本才交出去，等于（含只差构建元数据的）
-    /// 或不新于正在运行的版本都报 `update_not_ready`。关卡只读槽位，挡下之后包照样留着。
+    /// 安装前的关卡对普通更新包，立即安装与退出时安装一样：槽位里没有包时报还没下好；下好的包严格新于正在运行的版本
+    /// 才交出去，等于（含只差构建元数据的）或不新于正在运行的版本都报 `update_not_ready`。关卡只读槽位，挡下之后包
+    /// 照样留着。
     #[test]
     fn the_install_gate_takes_only_packages_newer_than_the_running_version() {
-        let mut slot = UpdateSlot::<Fake>::default();
-        let Err(err) = installable(&slot, &version("1.0.0-dev.7")) else {
-            panic!("槽位里没有包时不能安装");
+        for path in [InstallPath::Now, InstallPath::OnExit] {
+            let mut slot = UpdateSlot::<Fake>::default();
+            let Err(err) = installable(&slot, &version("1.0.0-dev.7"), path) else {
+                panic!("槽位里没有包时不能安装");
+            };
+            assert_eq!(err.code, code::UPDATE_NOT_READY);
+
+            let ticket = slot.generation();
+            let candidate = || Candidate {
+                update: Fake("1.0.0-dev.8"),
+                channel: Channel::Dev,
+            };
+            slot.settle_check(ticket, Vec::new(), CheckConclusion::Found(candidate()))
+                .unwrap();
+            slot.store_download(ticket, candidate(), vec![7, 8])
+                .unwrap();
+
+            for current in ["1.0.0-dev.7", "0.9.0", "0.9.9-beta.3"] {
+                let ready = installable(&slot, &version(current), path).map(|ready| {
+                    (
+                        ready.update.0,
+                        ready.channel,
+                        ready.intent,
+                        ready.bytes.clone(),
+                    )
+                });
+                assert_eq!(
+                    ready,
+                    Ok((
+                        "1.0.0-dev.8",
+                        Channel::Dev,
+                        UpdateIntent::Update,
+                        vec![7, 8]
+                    )),
+                    "{current} {path:?}"
+                );
+            }
+            for current in [
+                "1.0.0-dev.8",
+                "1.0.0-dev.8+local",
+                "1.0.0-dev.9",
+                "1.0.1-beta.1",
+                "1.0.0",
+            ] {
+                let Err(err) = installable(&slot, &version(current), path) else {
+                    panic!("正在运行 {current} 时不该装 1.0.0-dev.8（{path:?}）");
+                };
+                assert_eq!(err.code, code::UPDATE_NOT_READY, "{current} {path:?}");
+                assert!(err.message.contains("1.0.0-dev.8"), "{}", err.message);
+                assert!(err.message.contains(current), "{}", err.message);
+            }
+            assert_eq!(slot.downloaded_version().as_deref(), Some("1.0.0-dev.8"));
+        }
+    }
+
+    /// 安装前的关卡对切换包：退出时安装一律挡下，说法是只能立即安装；立即安装时版本严格旧于正在运行的版本才交出去，
+    /// 等于（含只差构建元数据的）或新于正在运行的版本报 `update_not_ready`；槽位里有自动更新候选时同样挡下。挡下之后
+    /// 包照样留着。
+    #[test]
+    fn the_install_gate_takes_switch_packages_only_now_and_only_older() {
+        let switch_slot = || {
+            let mut slot = UpdateSlot::<Fake>::default();
+            let ticket = slot.generation();
+            slot.store_switch_download(ticket, Fake("1.0.0-beta.4"), Channel::Beta, vec![4])
+                .unwrap();
+            slot
+        };
+        for (current, now) in [
+            ("1.0.0-dev.12", true),
+            ("1.0.0-beta.5", true),
+            ("1.1.0-beta.1", true),
+            ("1.0.0-beta.4", false),
+            ("1.0.0-beta.4+local", false),
+            ("1.0.0-beta.3", false),
+            ("1.0.0-alpha.1", false),
+            ("0.9.0", false),
+        ] {
+            let slot = switch_slot();
+            let running = version(current);
+            let ready = installable(&slot, &running, InstallPath::Now).map(|ready| {
+                (
+                    ready.update.0,
+                    ready.channel,
+                    ready.intent,
+                    ready.bytes.clone(),
+                )
+            });
+            if now {
+                assert_eq!(
+                    ready,
+                    Ok(("1.0.0-beta.4", Channel::Beta, UpdateIntent::Switch, vec![4])),
+                    "{current}"
+                );
+            } else {
+                let Err(err) = ready else {
+                    panic!("正在运行 {current} 时不该切换到 1.0.0-beta.4");
+                };
+                assert_eq!(err.code, code::UPDATE_NOT_READY, "{current}");
+                assert!(err.message.contains("1.0.0-beta.4"), "{}", err.message);
+                assert!(err.message.contains(current), "{}", err.message);
+            }
+
+            let Err(err) = installable(&slot, &running, InstallPath::OnExit) else {
+                panic!("正在运行 {current} 时退出时安装不该装切换包");
+            };
+            assert_eq!(err.code, code::UPDATE_NOT_READY, "{current}");
+            assert_eq!(err.message, "切换通道的安装包只能立即安装", "{current}");
+            assert_eq!(slot.downloaded_version().as_deref(), Some("1.0.0-beta.4"));
+        }
+
+        let mut slot = switch_slot();
+        slot.available = Some(Candidate {
+            update: Fake("1.0.0-dev.13"),
+            channel: Channel::Dev,
+        });
+        let Err(err) = installable(&slot, &version("1.0.0-dev.12"), InstallPath::Now) else {
+            panic!("已有自动更新候选时不该再切换");
         };
         assert_eq!(err.code, code::UPDATE_NOT_READY);
+        assert!(err.message.contains("1.0.0-dev.13"), "{}", err.message);
+        assert!(err.message.contains("1.0.0-beta.4"), "{}", err.message);
+        assert_eq!(slot.downloaded_version().as_deref(), Some("1.0.0-beta.4"));
+    }
+
+    /// 「退出时安装」只收普通更新包：已下载的是切换包时打开报 `update_not_ready`，说法是只能立即安装，开关仍关着；关掉
+    /// 总能成。没有包时打开照旧报还没下好，普通更新包照旧能打开、关掉。
+    #[test]
+    fn install_on_exit_refuses_switch_packages() {
+        let mut slot = UpdateSlot::<Fake>::default();
+        let err = choose_install_on_exit(&mut slot, true).unwrap_err();
+        assert_eq!(err.code, code::UPDATE_NOT_READY);
+        assert_eq!(err.message, "更新包尚未下载完成");
 
         let ticket = slot.generation();
+        slot.store_switch_download(ticket, Fake("1.0.0-beta.4"), Channel::Beta, vec![4])
+            .unwrap();
+        let err = choose_install_on_exit(&mut slot, true).unwrap_err();
+        assert_eq!(err.code, code::UPDATE_NOT_READY);
+        assert_eq!(err.message, "切换通道的安装包只能立即安装");
+        assert!(!slot.install_on_exit);
+        choose_install_on_exit(&mut slot, false).unwrap();
+        assert!(!slot.install_on_exit);
+        assert_eq!(slot.downloaded_version().as_deref(), Some("1.0.0-beta.4"));
+
+        let mut slot = UpdateSlot::<Fake>::default();
+        let ticket = slot.generation();
         let candidate = || Candidate {
-            update: Fake("1.0.0-dev.8"),
+            update: Fake("1.0.0-dev.13"),
             channel: Channel::Dev,
         };
         slot.settle_check(ticket, Vec::new(), CheckConclusion::Found(candidate()))
             .unwrap();
-        slot.store_download(ticket, candidate(), vec![7, 8])
-            .unwrap();
-
-        for current in ["1.0.0-dev.7", "0.9.0", "0.9.9-beta.3"] {
-            let ready = installable(&slot, &version(current))
-                .map(|ready| (ready.update.0, ready.channel, ready.bytes.clone()));
-            assert_eq!(
-                ready,
-                Ok(("1.0.0-dev.8", Channel::Dev, vec![7, 8])),
-                "{current}"
-            );
-        }
-        for current in [
-            "1.0.0-dev.8",
-            "1.0.0-dev.8+local",
-            "1.0.0-dev.9",
-            "1.0.1-beta.1",
-            "1.0.0",
-        ] {
-            let Err(err) = installable(&slot, &version(current)) else {
-                panic!("正在运行 {current} 时不该装 1.0.0-dev.8");
-            };
-            assert_eq!(err.code, code::UPDATE_NOT_READY, "{current}");
-            assert!(err.message.contains("1.0.0-dev.8"), "{}", err.message);
-            assert!(err.message.contains(current), "{}", err.message);
-        }
-        assert_eq!(slot.downloaded_version().as_deref(), Some("1.0.0-dev.8"));
+        slot.store_download(ticket, candidate(), vec![13]).unwrap();
+        choose_install_on_exit(&mut slot, true).unwrap();
+        assert!(slot.install_on_exit);
+        choose_install_on_exit(&mut slot, false).unwrap();
+        assert!(!slot.install_on_exit);
     }
 
     /// 下载或安装进行中（忙碌标记被占着）再开一次下载或安装报 `update_busy`；占着的那一次结束（守卫放掉）之后又能开始。
@@ -4729,17 +5195,30 @@ mod tests {
 
     /// 检查器只从 [`channel_builder`] 起步、同一处显式带上所问通道的公钥：别处另建检查器就会沿用插件配置里注入的
     /// 那一把（本包通道的钥），跟随别的通道时验不过，或者反过来拿错的钥认了别的通道的包。比较器只设在
-    /// [`check_checker`]，插件默认的 `.updater()` 一处都不用。换通道用的安装参数与「装完不重开」现在都还没有，
-    /// 一处都不该出现：插件会把它们带进下载出来的每一个包。各函数的行为单测里造不出来（要 AppHandle），钉住源码。
+    /// [`check_checker`] 与立即切换的 `switch_checker`，各一处，插件默认的 `.updater()` 一处都不用。切换通道的安装参数
+    /// 与「装完不重开」只配在 `switch_checker` 上：插件会把它们带进这个检查器下载出来的每一个包，配到别处的话普通更新
+    /// 也会带着它们去装。各函数的行为单测里造不出来（要 AppHandle），钉住源码。
     #[test]
     fn checkers_start_from_one_builder_that_names_the_channel_key() {
         let lines = shell_code_lines();
         let (source, _) = include_str!("updater.rs")
             .split_once("#[cfg(test)]")
             .unwrap();
-        let in_updater = |count: usize| vec![(updater_rs_path(&lines), count)];
+        let (switch_source, _) = include_str!("update_switch.rs")
+            .split_once("#[cfg(test)]")
+            .unwrap();
+        let updater_rs = updater_rs_path(&lines);
+        let switch_rs = lines
+            .iter()
+            .map(|(file, _)| file)
+            .find(|file| file.ends_with("update_switch.rs"))
+            .expect("没读到 update_switch.rs 的源码")
+            .clone();
 
-        assert_eq!(occurrences(&lines, "updater_builder()"), in_updater(1));
+        assert_eq!(
+            occurrences(&lines, "updater_builder()"),
+            vec![(updater_rs.clone(), 1)]
+        );
         let builder = top_level_fn(source, "pub(crate) fn channel_builder(");
         assert!(builder.contains("updater_builder()"), "{builder}");
         assert!(
@@ -4749,21 +5228,59 @@ mod tests {
 
         assert_eq!(occurrences(&lines, ".updater()"), Vec::new());
 
-        let comparators = occurrences(&lines, "version_comparator(");
         let checker = top_level_fn(source, "fn check_checker(");
-        assert_eq!(
-            comparators,
-            in_updater(checker.matches("version_comparator(").count())
+        let switch_checker = code_of(&top_level_fn_named(switch_source, "switch_checker"));
+        assert!(
+            switch_checker.contains("channel_builder("),
+            "{switch_checker}"
         );
-        assert_eq!(
-            checker.matches("version_comparator(").count(),
-            1,
-            "{checker}"
-        );
-
-        for absent in ["installer_arg", "restart_after_install("] {
-            assert_eq!(occurrences(&lines, absent), Vec::new(), "{absent}");
+        for body in [&checker, &switch_checker] {
+            assert_eq!(body.matches("version_comparator(").count(), 1, "{body}");
         }
+        let mut comparators = occurrences(&lines, "version_comparator(");
+        comparators.sort();
+        let mut expected = vec![(updater_rs, 1), (switch_rs.clone(), 1)];
+        expected.sort();
+        assert_eq!(comparators, expected);
+
+        assert!(
+            switch_checker.contains(".restart_after_install(false)"),
+            "{switch_checker}"
+        );
+        for only_switch in ["installer_arg", "restart_after_install("] {
+            let in_checker = switch_checker.matches(only_switch).count();
+            assert_eq!(in_checker, 1, "{only_switch}\n{switch_checker}");
+            assert_eq!(
+                occurrences(&lines, only_switch),
+                vec![(switch_rs.clone(), in_checker)],
+                "{only_switch}"
+            );
+        }
+    }
+
+    /// `source` 里名为 `name` 的顶层函数，可见性不论（见 [`top_level_fn`]）。
+    fn top_level_fn_named(source: &str, name: &str) -> String {
+        let signature = [
+            "fn ",
+            "pub(crate) fn ",
+            "pub fn ",
+            "async fn ",
+            "pub(crate) async fn ",
+            "pub async fn ",
+        ]
+        .into_iter()
+        .map(|prefix| format!("{prefix}{name}("))
+        .find(|signature| source.lines().any(|line| line.starts_with(signature)))
+        .unwrap_or_else(|| panic!("找不到顶层函数 {name}"));
+        top_level_fn(source, &signature)
+    }
+
+    /// 去掉整行注释之后的代码，与 [`shell_code_lines`] 的口径相同。
+    fn code_of(body: &str) -> String {
+        body.lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// 读到的源码里 updater.rs 那一个文件的路径。
@@ -4930,7 +5447,7 @@ mod tests {
     /// 本包的通道只由应用自己的版本号判定，要问的通道只经 [`followed_channels`] 按生效的偏好取得。接线要
     /// AppHandle 与 tauri 上下文，单测造不出来，钉住源码：检查与下载前的重查都拿应用版本建检查计划，本包的通道认不出
     /// 时报错（[`package_channel_of`]），不拿默认通道顶上；端点只经 [`endpoint_groups`] 取，别处不直接按通道拿端点，
-    /// 免得绕过偏好去问比它快的通道。lib.rs 给 [`detect_support`] 传的必须是应用版本的预发布标识，写死的话认不出通道的
+    /// 免得绕过偏好去问比它快的通道，唯一的例外是立即切换的下载按偏好通道自己的端点再问一次。lib.rs 给 [`detect_support`] 传的必须是应用版本的预发布标识，写死的话认不出通道的
     /// 版本也会注册插件、显示更新入口，到检查时才报不支持。各函数的行为由上面的用例验证。
     #[test]
     fn channel_is_read_from_the_app_version() {
@@ -4983,8 +5500,19 @@ mod tests {
         // endpoint_groups 定义在 update_channels.rs，用处只有 fetch_conclusion 这一处。
         assert_eq!(total("endpoint_groups("), 2);
         assert_eq!(in_updater("endpoint_groups("), 1);
-        // channel_endpoints 除了定义，只交给 endpoint_groups。
-        assert_eq!(total("channel_endpoints"), 2);
+        // channel_endpoints 除了定义，在这个文件里只交给 endpoint_groups；别处只有立即切换的下载在
+        // download_channel_switch 里按偏好通道的端点逐个再问，问的就是生效的偏好。
+        let (switch_source, _) = include_str!("update_switch.rs")
+            .split_once("#[cfg(test)]")
+            .unwrap();
+        let in_switch_download = code_of(&top_level_fn_named(
+            switch_source,
+            "download_channel_switch",
+        ))
+        .matches("channel_endpoints")
+        .count();
+        assert!(in_switch_download <= 1, "{in_switch_download}");
+        assert_eq!(total("channel_endpoints"), 2 + in_switch_download);
         assert_eq!(in_updater("channel_endpoints"), 2);
         assert_eq!(fetch.matches("channel_endpoints").count(), 1, "{fetch}");
         let channels_source = include_str!("update_channels.rs");
@@ -6108,14 +6636,36 @@ mod tests {
             .unwrap();
         }
 
-        /// 此刻给前端的 `updater_info`：偏好照命令那样读自配置，候选按假的更新转成 DTO。
+        /// 照 `info_now` 在一次读锁里读出偏好与见过的版本，见过的版本按立即切换的规则用 `key_of` 重验。
+        async fn stored_and_seen(
+            &self,
+            key_of: fn(Channel) -> &'static str,
+        ) -> (Option<Channel>, Option<Version>) {
+            let (stored, entries) = {
+                let petalfall = self.facade.read().await;
+                (
+                    petalfall.update_channel_preference(),
+                    petalfall.seen_update_entries(),
+                )
+            };
+            (
+                stored,
+                switch_seen_version(&self.current, stored, &entries, key_of),
+            )
+        }
+
+        /// 此刻给前端的 `updater_info`：偏好与见过的版本照命令那样读自配置（见过的版本用测试钥重验），候选按假的更新
+        /// 转成 DTO。出厂底线按读不出算：用到这里的用例不看已发布时的判定。
         async fn info(&self) -> UpdaterInfoDto {
-            let stored = self.facade.read().await.update_channel_preference();
+            let (stored, seen) = self.stored_and_seen(test_key).await;
+            let missing = FloorsError::Missing;
             info_of(
                 UpdaterSupport::Supported,
                 &lock_slot(&self.slot),
                 &self.current,
                 stored,
+                |_| Err(&missing),
+                seen.as_ref(),
                 |update: &Fake, channel| UpdateDto {
                     version: update.0.to_owned(),
                     current_version: self.current.to_string(),
@@ -6929,7 +7479,8 @@ mod tests {
 
     /// 命令层的接线单测里造不出来（要 AppHandle），钉住源码：设置通道先认通道名、再看支不支持自更新，然后才写偏好，
     /// 交回写完之后从配置读出的状态；写偏好之前先占住忙碌标记（有下载或安装在进行就占不到），写完才清槽位，标记拿到
-    /// 函数结束。`updater_info` 同样从配置读偏好。命令在 lib.rs 里注册。各步的行为由下面的用例验证。
+    /// 函数结束。`updater_info` 同样从配置读偏好，同一次读锁里连见过的版本一起读，重验之后交给立即切换的判定。这条命令
+    /// 与立即切换的三条命令在 lib.rs 里注册。各步的行为由下面的用例验证。
     #[test]
     fn setting_the_channel_checks_the_name_and_support_before_writing() {
         let (source, _) = include_str!("updater.rs")
@@ -6975,11 +7526,25 @@ mod tests {
             "{info}"
         );
         let now = top_level_fn(source, "pub(crate) async fn info_now(");
-        assert!(
-            now.contains("facade.read().await.update_channel_preference()"),
-            "{now}"
+        in_order(
+            &now,
+            &[
+                "let petalfall = facade.read().await;",
+                "petalfall.update_channel_preference(),",
+                "petalfall.seen_update_entries(),",
+                "switch_seen_version(current, stored, &entries, channel_pubkey)",
+                "updater.info(current, stored, seen.as_ref())",
+            ],
         );
-        assert!(include_str!("../lib.rs").contains("commands::updater::set_update_channel,"));
+        let lib = include_str!("../lib.rs");
+        for command in [
+            "commands::updater::set_update_channel,",
+            "commands::update_switch::prepare_channel_switch,",
+            "commands::update_switch::download_channel_switch,",
+            "commands::update_switch::cancel_channel_switch,",
+        ] {
+            assert!(lib.contains(command), "lib.rs 没有注册 {command}");
+        }
     }
 
     /// 生效的通道变了：偏好写进配置，本次会话按旧偏好得来的进度全部作废（候选、下好的包、各通道的结果、因为没能写下
@@ -7121,6 +7686,78 @@ mod tests {
         assert_eq!(flow.facade.read().await.update_channel_preference(), None);
         assert_eq!(flow.ticket(), ticket);
         assert_eq!(flow.info().await, before);
+    }
+
+    /// 等待时 `updater_info` 里立即切换的判定跟着每次检查走：还没检查是 `unknown`；偏好通道没给出清单、整次检查失败
+    /// 之后是 `check_failed`；改成与本包同一通道之后不再给出。
+    #[tokio::test]
+    async fn the_switch_in_info_follows_each_check() {
+        let (_stable, stable_url) = source_answering(404).await;
+        let flow = Flow::new("1.0.0-dev.12", Some(json!("beta")), None)
+            .with_endpoints(Channel::Stable, &[stable_url.as_str()]);
+        let beta = |state| {
+            Some(SwitchJudgmentDto {
+                target_channel: Channel::Beta,
+                state,
+                version: None,
+                date: None,
+            })
+        };
+        assert_eq!(flow.info().await.switch, beta(SwitchState::Unknown));
+
+        let (outcome, _) = flow
+            .check(vec![
+                (HK_BETA, EndpointAnswer::NoContent),
+                (stable_url.as_str(), EndpointAnswer::Unsuccessful),
+            ])
+            .await;
+        assert_eq!(outcome.unwrap_err().code, code::UPDATE_CHECK_FAILED);
+        assert_eq!(flow.info().await.switch, beta(SwitchState::CheckFailed));
+
+        flow.set_channel(Channel::Dev).await.unwrap();
+        assert_eq!(flow.info().await.switch, None);
+    }
+
+    /// 立即切换比的见过的版本只取偏好通道那一项，按那个通道的钥重验：验得过才算；版本被改过、签名对不上的当作没有，
+    /// 拿钥表里的真钥去验测试钥签的项同样不算。偏好不比本包的通道慢时不读，偏好通道没有记录时也没有。
+    #[tokio::test]
+    async fn the_switch_takes_only_the_rechecked_seen_version_of_the_preference() {
+        let both = json!({
+            "dev": seen_entry("1.0.0-dev.8"),
+            "beta": seen_entry("1.0.0-beta.4"),
+        });
+        let tampered = json!({
+            "beta": { "version": "1.1.0-beta.1", "signature": signature_of("1.0.0-beta.4") },
+        });
+        let production: fn(Channel) -> &'static str = channel_pubkey;
+        for (current, stored, seen, key_of, expected) in [
+            (
+                "1.0.0-dev.12",
+                Some("beta"),
+                both.clone(),
+                test_key as fn(Channel) -> &'static str,
+                Some("1.0.0-beta.4"),
+            ),
+            ("1.0.0-dev.12", Some("beta"), both.clone(), production, None),
+            ("1.0.0-dev.12", Some("beta"), tampered, test_key, None),
+            (
+                "1.0.0-dev.12",
+                Some("beta"),
+                json!({ "dev": seen_entry("1.0.0-dev.8") }),
+                test_key,
+                None,
+            ),
+            ("1.0.0-dev.12", None, both.clone(), test_key, None),
+            ("1.0.0-beta.4", Some("dev"), both.clone(), test_key, None),
+        ] {
+            let flow = Flow::new(current, stored.map(|name| json!(name)), Some(seen));
+            let (_, found) = flow.stored_and_seen(key_of).await;
+            assert_eq!(
+                found,
+                expected.map(version),
+                "{current} {stored:?} {expected:?}"
+            );
+        }
     }
 
     /// 更新域名 TLS 不通时的样子：TCP 连得上，握手时被对端掐断。要算 connect，前端才认得出这是连不上。
