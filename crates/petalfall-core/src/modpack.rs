@@ -67,7 +67,7 @@ use crate::resources::{
 };
 
 /// 实例目录里的整合包信息文件名（在启动器元数据目录下）。
-const MODPACK_INFO_FILE: &str = "modpack.json";
+pub(crate) const MODPACK_INFO_FILE: &str = "modpack.json";
 /// 整合包信息的格式版本；字段不兼容地变化时递增。
 pub(crate) const MODPACK_INFO_SCHEMA: u32 = 1;
 /// CurseForge 批量接口一次带多少个 id。接口文档没写上限，大整合包有四五百个文件，
@@ -258,6 +258,20 @@ pub async fn read_instance_modpack(version_dir: &Path) -> Result<Option<Instance
         .map_err(|source| CoreError::JsonFileInvalid { path, source })
 }
 
+/// 把整合包信息原子地写进实例（`<实例>/<元数据目录>/modpack.json`）。导入写第一份，就地更新改写它。
+pub(crate) async fn write_instance_modpack(
+    version_dir: &Path,
+    info: &InstanceModpack,
+) -> Result<()> {
+    let bytes = serde_json::to_vec_pretty(info).map_err(CoreError::JsonSerialize)?;
+    petalfall_base::fs::atomic_write(
+        version_dir.join(PETALFALL_META_DIR).join(MODPACK_INFO_FILE),
+        &bytes,
+    )
+    .await?;
+    Ok(())
+}
+
 /// 一个要下载的远程文件；Modrinth 清单可以给多个地址，前一个失败换下一个。
 #[derive(Debug)]
 struct RemoteDownload {
@@ -376,11 +390,17 @@ impl PreparedModpack {
 }
 
 fn natural_versions(manifest: &PackManifest) -> Vec<String> {
-    let mut versions = vec![manifest.minecraft.clone()];
-    if let Some(loader) = &manifest.loader {
+    natural_versions_of(&manifest.minecraft, manifest.loader.as_ref())
+}
+
+/// 一个游戏版本加一个加载器装出来的自然版本目录：先原版，有加载器时再加加载器版本。导入按清单算，就地更新按目标
+/// 版本算，两边同一个口径。
+pub(crate) fn natural_versions_of(minecraft: &str, loader: Option<&PackLoader>) -> Vec<String> {
+    let mut versions = vec![minecraft.to_owned()];
+    if let Some(loader) = loader {
         versions.push(loader_choice(loader.kind).natural_version_id(
-            &manifest.minecraft,
-            strip_minecraft_prefix(&loader.version, &manifest.minecraft),
+            minecraft,
+            strip_minecraft_prefix(&loader.version, minecraft),
         ));
     }
     versions
@@ -764,7 +784,8 @@ impl Petalfall {
         }
         self.ensure_modpack_name_free(&name).await?;
         ensure_pack_spares_instance_files(&self.layout(), &name, &archive)?;
-        self.ensure_natural_versions_usable(manifest).await?;
+        self.ensure_natural_versions_usable(&manifest.minecraft, manifest.loader.as_ref())
+            .await?;
         let version_dir = self.game_dir().join(VERSIONS_DIR).join(&name);
 
         emit(
@@ -799,9 +820,13 @@ impl Petalfall {
     /// 报出来。落盘一步建实例目录之前再一遍：准备阶段查过之后还要解析、探测远程文件，调用方再去占名字，这期间
     /// 别的命令可能把一个实例改名或移到这个名字下；到了落盘，调用方已经占住这几个名字，改名、新建、删除这些
     /// 命令进不来。
-    async fn ensure_natural_versions_usable(&self, manifest: &PackManifest) -> Result<()> {
-        let wanted = std::iter::once(None).chain(manifest.loader.as_ref().map(Some));
-        for (id, loader) in natural_versions(manifest).iter().zip(wanted) {
+    pub(crate) async fn ensure_natural_versions_usable(
+        &self,
+        minecraft: &str,
+        loader: Option<&PackLoader>,
+    ) -> Result<()> {
+        let wanted = std::iter::once(None).chain(loader.map(Some));
+        for (id, loader) in natural_versions_of(minecraft, loader).iter().zip(wanted) {
             let Some(found) = discover_version(self.game_dir(), id).await? else {
                 continue;
             };
@@ -821,11 +846,11 @@ impl Petalfall {
             return Err(CoreError::BaseVersionOccupied {
                 id: id.clone(),
                 wanted: match loader {
-                    None => format!("原版 {}", manifest.minecraft),
+                    None => format!("原版 {minecraft}"),
                     Some(loader) => format!(
                         "加载器 {} {}",
                         detected_kind(loader.kind).as_str(),
-                        strip_minecraft_prefix(&loader.version, &manifest.minecraft)
+                        strip_minecraft_prefix(&loader.version, minecraft)
                     ),
                 },
                 found,
@@ -862,8 +887,11 @@ impl Petalfall {
         if checked == GameDirCheck::Absent {
             self.guard_game_dir(GuardMode::Use).await?;
         }
-        self.ensure_natural_versions_usable(&archive.manifest)
-            .await?;
+        self.ensure_natural_versions_usable(
+            &archive.manifest.minecraft,
+            archive.manifest.loader.as_ref(),
+        )
+        .await?;
         let version_dir = versions.join(&name);
         create_instance_dir(&version_dir, &name, created)?;
         // 名字下还留着的记录属于在启动器之外被删掉的同名旧实例，与新建实例同一处理：放在目录建成之后，
@@ -1092,9 +1120,7 @@ impl Petalfall {
                 .as_secs(),
             recommended_ram_mb: manifest.recommended_ram_mb,
         };
-        let meta = version_dir.join(PETALFALL_META_DIR);
-        let bytes = serde_json::to_vec_pretty(&info).map_err(CoreError::JsonSerialize)?;
-        petalfall_base::fs::atomic_write(meta.join(MODPACK_INFO_FILE), &bytes).await?;
+        write_instance_modpack(version_dir, &info).await?;
         MarkerStore::for_version_dir(version_dir).clear().await?;
         emit(
             events,
@@ -1111,6 +1137,19 @@ impl Petalfall {
         vanilla_id: &str,
         loader_id: Option<&str>,
     ) -> Result<()> {
+        let bytes = self.version_json_bytes(name, vanilla_id, loader_id).await?;
+        petalfall_base::fs::atomic_write(version_dir.join(format!("{name}.json")), &bytes).await?;
+        Ok(())
+    }
+
+    /// 以实例名为 id 的版本 JSON 的字节：有加载器时是加载器 JSON 的副本，没有时是继承原版的一份。导入直接写进
+    /// 实例，就地更新先写进暂存区；两边同一套写法，同样的原版与加载器生成同样的字节。
+    pub(crate) async fn version_json_bytes(
+        &self,
+        name: &str,
+        vanilla_id: &str,
+        loader_id: Option<&str>,
+    ) -> Result<Vec<u8>> {
         let layout = self.layout();
         let json =
             match loader_id {
@@ -1146,9 +1185,7 @@ impl Petalfall {
                     value
                 }
             };
-        let bytes = serde_json::to_vec_pretty(&json).map_err(CoreError::JsonSerialize)?;
-        petalfall_base::fs::atomic_write(version_dir.join(format!("{name}.json")), &bytes).await?;
-        Ok(())
+        serde_json::to_vec_pretty(&json).map_err(CoreError::JsonSerialize)
     }
 
     /// 不区分大小写地检查 `versions/` 下有没有同名目录；有就报与准备阶段相同的重名错误。
@@ -1822,7 +1859,7 @@ fn name_error(name: &str, rule: NameViolation) -> CoreError {
     }
 }
 
-fn loader_choice(kind: PackLoaderKind) -> LoaderChoice {
+pub(crate) fn loader_choice(kind: PackLoaderKind) -> LoaderChoice {
     match kind {
         PackLoaderKind::Fabric => LoaderChoice::Fabric,
         PackLoaderKind::Quilt => LoaderChoice::Quilt,
@@ -1883,7 +1920,7 @@ fn occupied_by(found: &DiscoveredVersion, loader: Option<&PackLoader>) -> Option
 }
 
 /// 有的导出工具把 Forge 版本写成 `1.20.1-47.2.0`，安装器地址要的是不带 MC 前缀的部分。
-fn strip_minecraft_prefix<'a>(version: &'a str, minecraft: &str) -> &'a str {
+pub(crate) fn strip_minecraft_prefix<'a>(version: &'a str, minecraft: &str) -> &'a str {
     version
         .strip_prefix(minecraft)
         .and_then(|rest| rest.strip_prefix('-'))
@@ -4580,6 +4617,7 @@ mod tests {
             path: petalfall_modpack::SafeRelativePath::new(dest).unwrap(),
             urls: urls.to_vec(),
             sha1: sha1_hex(bytes),
+            sha512: None,
             size: bytes.len() as u64,
             optional: false,
         }

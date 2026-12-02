@@ -24,7 +24,9 @@ pub mod path;
 pub mod writer;
 
 pub use archive::{
-    OverrideEntry, PackArchive, decode_entry_name, decompress_entry, extract_overrides, read_pack,
+    EntryMeta, OverrideEntry, PackArchive, decode_entry_name, decompress_entry,
+    decompress_entry_head, extract_entries_to, extract_overrides, overrides_from_entries,
+    read_pack,
 };
 pub use error::{Error, Result};
 pub use manifest::{
