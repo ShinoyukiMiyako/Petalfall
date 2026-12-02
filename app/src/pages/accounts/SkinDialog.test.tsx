@@ -622,6 +622,35 @@ describe("更换皮肤弹窗：限流冷却", () => {
     expect(callsOf(ipc, "upload_skin")).toHaveLength(2);
     expect(skinDialogOpen()).toBe(false);
   });
+
+  it("冷却跟着账户走：关掉弹窗再打开仍要等到期，到期后照常上传", async () => {
+    let limited = true;
+    ipc.overrides.set("upload_skin", () => {
+      if (limited) throw new IpcError("RateLimited", "更换皮肤的请求过于频繁，服务器暂时拒绝，请稍后重试", { step: "更换皮肤", retry_after: 90 });
+      return CHANGED;
+    });
+    await mount();
+    await openFromSpotlight();
+    await choose(PATH, () => MODERN);
+    await click(buttonIn(skinDialog(), "上传"));
+    await click(buttonIn(skinDialog(), "取消"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(skinDialogOpen()).toBe(false);
+
+    const reopened = await openFromSpotlight();
+    expect(await reasonOf(buttonIn(reopened, "恢复默认皮肤"))).toBe("请求过于频繁，请在 88 秒后重试");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(88_000);
+    });
+    expect(buttonIn(reopened, "恢复默认皮肤").hasAttribute("aria-disabled")).toBe(false);
+    limited = false;
+    await choose(PATH, () => MODERN);
+    await click(buttonIn(reopened, "上传"));
+    expect(callsOf(ipc, "upload_skin")).toHaveLength(2);
+    expect(skinDialogOpen()).toBe(false);
+  });
 });
 
 describe("更换皮肤弹窗：窄档布局", () => {

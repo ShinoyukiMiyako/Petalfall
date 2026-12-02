@@ -4,7 +4,7 @@
 //
 // 开着时独占窗口拖放：拖进来的文件取第一张 PNG 做成草稿，与「选择图片」同一条路。账户页本身不收拖放。
 // 换好之后的成功通知带「换回上一张」（之前是默认皮肤时为「恢复默认」）：那时弹窗已关，通知与分流不碰弹窗的状态。
-// 服务器限流（RateLimited）时上传与恢复默认在冷却到期前不可用，原因里写剩余秒数。
+// 服务器限流（RateLimited）时上传与恢复默认在冷却到期前不可用，原因里写剩余秒数；冷却按账户记在状态层，关掉再打开仍在。
 //
 // 换皮肤的进行中状态在状态层（useSkinChanging）：弹窗关掉再打开仍看得到，按钮照样忙。结果回来时弹窗已关：
 // 成功照样弹通知，失败交给外层统一报错，不落空；不再替它关弹窗，那时开着的可能是别的账户的弹窗。
@@ -25,10 +25,13 @@ import {
   changeSkin,
   loadSkinUploadOptions,
   prepareSkinDraft,
-  rateLimitedUntil,
+  skinFileRejectionOf,
   useSkinChanging,
+  useSkinCooldownUntil,
+  type PreviousSkinDto,
   type SkinChangeRequest,
   type SkinChangeResult,
+  type SkinDraftDto,
 } from "../../state/skin-change";
 import type { LauncherActions } from "../../state/store";
 import type { ToastAction } from "../../state/toasts";
@@ -43,16 +46,8 @@ import styles from "./SkinDialog.module.css";
 /** 微软应用未获批准、缺 client_id 两种结局的通知动作：client_id 在常规分区的高级卡片里。 */
 const CLIENT_ID_SETTINGS: Route = { page: "settings", section: "general" };
 
-/** 参数错误的码。页面不引入 ipc/，错误按结构读。 */
-const INVALID_ARGUMENT = "invalid_argument";
-
 /** 拖进来的文件按扩展名挑皮肤图，与选择对话框的过滤同一条；改了扩展名的 JPEG、WebP 由后端按文件头拦下。 */
 const PNG_EXTENSION = /\.png$/i;
-
-type SkinDraft = Awaited<ReturnType<typeof prepareSkinDraft>>;
-
-/** 换之前那张皮肤，后端随换皮肤的结果一起给。 */
-type PreviousSkin = Extract<SkinChangeResult, { kind: "changed" }>["change"]["previous"];
 
 /** 这个账户能不能从本应用传皮肤：打开时问一次后端（外置账户要读会话档案，失败可重试）。 */
 type UploadOptions = { status: "loading" } | { status: "ready"; skin: boolean } | { status: "error"; error: unknown };
@@ -81,37 +76,15 @@ export function canChangeSkin(account: Account): boolean {
   return account.kind !== "offline" && account.status === "ok";
 }
 
-/** 后端参数错误的 detail；不是参数错误、或没带 detail 时为 null。 */
-function invalidArgumentDetail(error: unknown): Record<string, unknown> | null {
-  if (typeof error !== "object" || error === null) return null;
-  const { code, detail } = error as { code?: unknown; detail?: unknown };
-  if (code !== INVALID_ARGUMENT || typeof detail !== "object" || detail === null) return null;
-  return detail as Record<string, unknown>;
-}
-
-/**
- * 图片本身不能用时写在选择区下方的原因；别的失败为 null，交给外层统一报错。
- * not_absolute 不在这里：系统对话框与拖放给的一定是绝对路径，碰上就是程序错误。
- */
+/** 图片本身不能用时写在选择区下方的原因；别的失败为 null，交给外层统一报错。 */
 export function skinFileProblem(error: unknown): string | null {
-  const detail = invalidArgumentDetail(error);
-  if (detail === null || detail.field !== "path") return null;
-  switch (detail.reason) {
-    case "unreadable":
-      return SKIN_COPY.fileError.unreadable;
-    case "too_large":
-      return SKIN_COPY.fileError.too_large;
-    case "unsupported_format":
-      return SKIN_COPY.fileError.unsupported_format;
-    case "bad_size": {
-      const { width, height } = detail;
-      if (typeof width !== "number" || typeof height !== "number") throw new Error(`bad_size 的 detail 缺少宽高：${JSON.stringify(detail)}`);
-      return SKIN_COPY.fileError.bad_size(width, height);
-    }
-    case "decode_failed":
-      return SKIN_COPY.fileError.decode_failed;
+  const rejection = skinFileRejectionOf(error);
+  if (rejection === null) return null;
+  switch (rejection.reason) {
+    case "bad_size":
+      return SKIN_COPY.fileError.bad_size(rejection.width, rejection.height);
     default:
-      return null;
+      return SKIN_COPY.fileError[rejection.reason];
   }
 }
 
@@ -181,7 +154,7 @@ function useCooldownSeconds(until: number | null): number | null {
 }
 
 /** 换回上一张：之前是一张皮肤就把它重新传上去（体型照旧），之前是默认皮肤就恢复默认；旧皮肤取不到时没有这个动作。 */
-function revertAction(ctx: ChangeContext, previous: PreviousSkin): ToastAction | undefined {
+function revertAction(ctx: ChangeContext, previous: PreviousSkinDto): ToastAction | undefined {
   switch (previous.kind) {
     case "skin": {
       const back: SkinChangeRequest = { kind: "upload", draftKey: previous.key, model: previous.model };
@@ -237,14 +210,13 @@ export function SkinDialog({ account, online, onClose }: SkinDialogProps) {
   const changing = useSkinChanging().has(account.uuid);
   const current = skinSource(useSkinInfo(account.uuid));
   const [options, retryOptions] = useUploadOptions(account.uuid);
-  const [draft, setDraft] = useState<SkinDraft | null>(null);
+  const [draft, setDraft] = useState<SkinDraftDto | null>(null);
   const [model, setModel] = useState<SkinModel>("wide");
   const [fileProblem, setFileProblem] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [pending, setPending] = useState<SkinChangeRequest["kind"] | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
-  const [cooldownUntil, setCooldownUntil] = useState<number | null>(null);
-  const cooldown = useCooldownSeconds(cooldownUntil);
+  const cooldown = useCooldownSeconds(useSkinCooldownUntil(account.uuid));
   // 文件拖动经过窗口：新皮肤那一格高亮，提示松开后放在这里
   const [over, setOver] = useState(false);
   // 判忙不能只看 state：同一批事件里的第二次点击还读不到 setState 之后的值，写请求会发两次
@@ -376,10 +348,8 @@ export function SkinDialog({ account, online, onClose }: SkinDialogProps) {
           announce({ actions, run, account }, request, outcome.result);
           return;
         }
-        // 失败时弹窗留着、草稿与体型不动，改一改或稍后可以直接再传；限流时两个动作等到冷却结束
+        // 失败时弹窗留着、草稿与体型不动，改一改或稍后可以直接再传；限流时状态层已记下冷却，两个动作等到冷却结束
         setFailure({ title, error: outcome.error });
-        const until = rateLimitedUntil(outcome.error, Date.now());
-        if (until !== null) setCooldownUntil(until);
       } finally {
         submitting.current = false;
         setPending(null);

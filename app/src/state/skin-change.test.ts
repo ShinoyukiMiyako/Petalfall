@@ -5,7 +5,7 @@ import { IpcError } from "../ipc/errors";
 import type { SkinChangeDto } from "../ipc/skins";
 import { render } from "../test/dom";
 import { resources } from "./resource";
-import { changeSkin, rateLimitedUntil, SKIN_COOLDOWN_DEFAULT_MS, useSkinChanging } from "./skin-change";
+import { changeSkin, rateLimitedUntil, SKIN_COOLDOWN_DEFAULT_MS, skinFileRejectionOf, useSkinChanging, useSkinCooldownUntil } from "./skin-change";
 
 interface Pending {
   resolve(change: SkinChangeDto): void;
@@ -28,6 +28,8 @@ vi.mock("../ipc/skins", async (orig) => {
 
 const HANAMI = "6a1f0c0e4b5d4c3e9f2a7b8c9d0e1f20";
 const YOZAKURA = "b7c2d3e4f5a64b7c8d9e0f1a2b3c4d5e";
+const KUMO = "c4d5e6f7a8b94c0d8e1f2a3b4c5d6e7f";
+const NOW = 1_800_000_000_000;
 const DRAFT = "0123456789abcdef0123456789abcdef01234567";
 const CHANGED: SkinChangeDto = {
   skin: { kind: "remote", sha1: "89abcdef0123456789abcdef0123456789abcdef", model: "slim", hat: true },
@@ -55,6 +57,17 @@ function watchChanging(): ReadonlySet<string>[] {
   return seen;
 }
 
+/** 挂一个读 useSkinCooldownUntil 的组件，返回它每次渲染看到的到期时刻。 */
+function watchCooldown(uuid: string): (number | null)[] {
+  const seen: (number | null)[] = [];
+  function Probe() {
+    seen.push(useSkinCooldownUntil(uuid));
+    return null;
+  }
+  render(createElement(Probe));
+  return seen;
+}
+
 beforeEach(() => {
   ipc.calls.length = 0;
   ipc.pending.length = 0;
@@ -62,6 +75,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resources.clear();
+  vi.restoreAllMocks();
 });
 
 describe("换皮肤", () => {
@@ -160,11 +174,61 @@ describe("换皮肤", () => {
       await expect(done).rejects.toBe(error);
     }
   });
+
+  it("限流时记下这个账户的冷却到期时刻、错误照样抛出；别的账户不受影响，换成功一次即清掉", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const hanami = watchCooldown(HANAMI);
+    const kumo = watchCooldown(KUMO);
+    expect(hanami.at(-1)).toBeNull();
+    const limited = new IpcError("RateLimited", "更换皮肤的请求过于频繁，服务器暂时拒绝，请稍后重试", { step: "更换皮肤", retry_after: 90 });
+
+    let done!: Promise<unknown>;
+    await act(async () => {
+      done = changeSkin(HANAMI, { kind: "upload", draftKey: DRAFT, model: "wide" });
+    });
+    await act(async () => {
+      ipc.pending[0].reject(limited);
+      await expect(done).rejects.toBe(limited);
+    });
+    expect(hanami.at(-1)).toBe(NOW + 90_000);
+    expect(kumo.at(-1)).toBeNull();
+
+    await act(async () => {
+      done = changeSkin(HANAMI, { kind: "reset" });
+    });
+    await act(async () => {
+      ipc.pending[1].resolve(CHANGED);
+      await done;
+    });
+    expect(hanami.at(-1)).toBeNull();
+    expect(kumo.at(-1)).toBeNull();
+  });
+});
+
+describe("skinFileRejectionOf", () => {
+  const pathError = (detail: Record<string, unknown>) => new IpcError("invalid_argument", "后端原文", { field: "path", ...detail });
+
+  it("图片本身不能用的五种原因，bad_size 另带宽高", () => {
+    for (const reason of ["unreadable", "too_large", "unsupported_format", "decode_failed"] as const) {
+      expect(skinFileRejectionOf(pathError({ reason }))).toEqual({ reason });
+    }
+    expect(skinFileRejectionOf(pathError({ reason: "bad_size", width: 128, height: 64 }))).toEqual({ reason: "bad_size", width: 128, height: 64 });
+  });
+
+  it("别的错误为 null：not_absolute、别的字段、重新编码失败、不是参数错误", () => {
+    expect(skinFileRejectionOf(pathError({ reason: "not_absolute" }))).toBeNull();
+    expect(skinFileRejectionOf(new IpcError("invalid_argument", "x", { field: "draftKey", reason: "unknown_draft" }))).toBeNull();
+    expect(skinFileRejectionOf(new IpcError("internal", "x", { reason: "encode_failed" }))).toBeNull();
+    expect(skinFileRejectionOf(new IpcError("Http", "x", { field: "path", reason: "unreadable" }))).toBeNull();
+    expect(skinFileRejectionOf(new Error("x"))).toBeNull();
+  });
+
+  it("bad_size 缺宽高是契约破坏，抛错", () => {
+    expect(() => skinFileRejectionOf(pathError({ reason: "bad_size" }))).toThrow("bad_size 的 detail 缺少宽高");
+  });
 });
 
 describe("rateLimitedUntil", () => {
-  const NOW = 1_800_000_000_000;
-
   it("带秒数时按它算，retry_after 为 null 时按默认冷却", () => {
     expect(rateLimitedUntil(new IpcError("RateLimited", "", { step: "更换皮肤", retry_after: 90 }), NOW)).toBe(NOW + 90_000);
     expect(rateLimitedUntil(new IpcError("RateLimited", "", { step: "更换皮肤", retry_after: 0 }), NOW)).toBe(NOW);
