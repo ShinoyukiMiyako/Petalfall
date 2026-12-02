@@ -172,11 +172,15 @@ describe("启用开关能否拨动", () => {
 });
 
 describe("发布者换钥", () => {
-  it("索引条目的指纹与已装的不同才算换钥；只比从索引装的", () => {
-    expect(publisherChanged(plugin(), entry({ publisher_fingerprint: "0000 1111 2222 3333 4444 5555 6666 7777" }))).toBe(true);
+  it("索引条目的指纹与已装的不同即算换钥，包含已签名插件包；文件夹与未签名包不算", () => {
+    const otherKey = "0000 1111 2222 3333 4444 5555 6666 7777";
+    expect(publisherChanged(plugin(), entry({ publisher_fingerprint: otherKey }))).toBe(true);
     expect(publisherChanged(plugin(), entry())).toBe(false);
     expect(publisherChanged(plugin(), undefined)).toBe(false);
-    expect(publisherChanged(plugin({ source: "package" }), entry({ publisher_fingerprint: "0000 1111 2222 3333 4444 5555 6666 7777" }))).toBe(false);
+    expect(publisherChanged(plugin({ source: "package" }), entry({ publisher_fingerprint: otherKey }))).toBe(true);
+    expect(publisherChanged(plugin({ source: "package" }), entry())).toBe(false);
+    expect(publisherChanged(plugin({ source: "package", publisher_fingerprint: null }), entry({ publisher_fingerprint: otherKey }))).toBe(false);
+    expect(publisherChanged(plugin({ source: "folder", publisher_fingerprint: null }), entry({ publisher_fingerprint: otherKey }))).toBe(false);
   });
 });
 

@@ -565,6 +565,17 @@ describe("插件分区：详情", () => {
     expect(() => button("更新", dialog())).toThrow();
   });
 
+  it("固定了发布者钥的已签名插件包在索引换钥时同样展示换钥提示并隐藏更新按钮", async () => {
+    const overview = await boardOverview((plugin) => ({ ...plugin, source: "package", update_available: "1.3.0" }));
+    const index = await mockInvoke<{ updated_at: number; stale: boolean; entries: { id: string; publisher_fingerprint: string }[] }>("plugin_index", { refresh: false });
+    ipc.overrides.set("plugin_overview", () => overview);
+    ipc.overrides.set("plugin_index", () => ({ ...index, entries: index.entries.map((entry) => (entry.id === BOARD ? { ...entry, publisher_fingerprint: "0000 1111 2222 3333 4444 5555 6666 7777" } : entry)) }));
+    await mount();
+    await openDetail(BOARD_NAME);
+    expect(dialog().textContent).toContain("插件索引中此插件的发布者密钥已更换");
+    expect(() => button("更新", dialog())).toThrow();
+  });
+
   it("有新版本时详情给「更新」，读到预览后详情换成预览弹窗", async () => {
     const overview = await boardOverview((plugin) => ({ ...plugin, update_available: "1.2.0" }));
     ipc.overrides.set("plugin_overview", () => overview);

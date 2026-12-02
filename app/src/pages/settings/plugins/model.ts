@@ -110,11 +110,11 @@ export function pastPermissions(plugin: PluginSummaryDto): PluginPermissionDto[]
 }
 
 /**
- * 索引里同 id 的条目换了发布者钥：已装的停在当前版本，不接收更新。只比对从索引装的、带指纹的插件；
- * 旁加载的包与文件夹本来就不经索引更新。
+ * 索引里同 id 的条目换了发布者钥：已装的停在当前版本，不接收更新。
+ * 覆盖从索引安装的插件与固定了发布者钥的已签名插件包；文件夹与未签名包没有固定的发布者指纹，不比对。
  */
 export function publisherChanged(plugin: PluginSummaryDto, entry: PluginIndexEntryDto | undefined): boolean {
-  if (entry === undefined || plugin.source !== "index" || plugin.publisher_fingerprint === null) return false;
+  if (entry === undefined || plugin.source === "folder" || plugin.publisher_fingerprint === null) return false;
   return entry.publisher_fingerprint !== plugin.publisher_fingerprint;
 }
 
