@@ -11,8 +11,6 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
 
 use petalfall_instance::{
     IsolationOverride, MarkerStore, NameViolation, PETALFALL_META_DIR, VERSIONS_DIR,
@@ -24,9 +22,10 @@ use crate::CancellationToken;
 use crate::InstanceError;
 use crate::data_format::{GameDirCheck, GuardMode};
 use crate::error::{CoreError, Result};
-use crate::event::{CoreEvent, DownloadProgress, EventSink, InstallPhase, emit};
+use crate::event::{CoreEvent, EventSink, InstallPhase, emit};
 use crate::facade::Petalfall;
 use crate::instance_install::{PhaseAnnouncer, PhaseCursor, template_stage};
+use crate::instance_move::StepProgress;
 use crate::modpack::{
     InstanceDirCreated, base_install_phases, create_instance_dir, name_error, remove_instance_dir,
     validate_instance_name, write_marker,
@@ -43,9 +42,6 @@ use super::{
 /// 来源游戏文件夹里不复制的顶层项（按 [`fold_case`] 比）：日志与崩溃报告是来源的运行记录；元数据目录里的设置
 /// 与未完成标记由导入自己写，复制过来会撞上。
 const SKIPPED_TOP_LEVEL: [&str; 3] = ["logs", "crash-reports", PETALFALL_META_DIR];
-
-/// 复制进度事件的最小间隔，与下载进度的节流一致。
-const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
 /// 准备好、还没落盘的一次导入（用途同 PreparedModpack：调用方在建目录之前占住实例名与两个自然版本）。
 #[derive(Debug)]
@@ -152,7 +148,7 @@ impl Petalfall {
         self.ensure_bases_usable(&instance.minecraft, instance.loader.as_ref())
             .await?;
 
-        let launcher = launcher_of(&instance.source);
+        let launcher = instance.source.launcher();
         emit(
             events,
             CoreEvent::stage(format!(
@@ -270,7 +266,7 @@ impl Petalfall {
 
         match populated {
             Ok(copied) => {
-                let launcher = launcher_of(&instance.source);
+                let launcher = instance.source.launcher();
                 emit(
                     events,
                     CoreEvent::stage(format!(
@@ -332,7 +328,7 @@ impl Petalfall {
                 sink.as_ref(),
                 CoreEvent::stage(format!("复制 {} 个文件", plan.files)),
             );
-            let progress = CopyProgress::start(sink, plan.files, plan.bytes);
+            let progress = StepProgress::start(sink.as_ref(), plan.files, plan.bytes);
             let report = |bytes, files| progress.advance(bytes, files);
             let control = env.control(cancel.as_ref(), &report);
             copy_planned(&source, &dest, &plan, &control)?;
@@ -356,13 +352,6 @@ fn import_phases(loader: Option<PackLoaderKind>, template: bool) -> Vec<InstallP
         plan.push(InstallPhase::Template);
     }
     plan
-}
-
-fn launcher_of(source: &ForeignInstanceRef) -> ForeignLauncher {
-    match source {
-        ForeignInstanceRef::Folder { launcher, .. } => *launcher,
-        ForeignInstanceRef::ModrinthApp { .. } => ForeignLauncher::ModrinthApp,
-    }
 }
 
 /// 新实例目录里归启动器的名字（版本 JSON、主 jar、natives 目录），已按 [`fold_case`] 折过。名字取自
@@ -550,90 +539,11 @@ impl CopyEnv {
     }
 }
 
-/// 复制这一步的进度，节流成下载事件，与移动实例的复制同一形状：开始时先发一条从零起的，之后两条之间至少隔
-/// [`PROGRESS_INTERVAL`]，最后一条必发；速度按这一步开始以来的平均值。
-struct CopyProgress {
-    sink: Option<EventSink>,
-    total: u64,
-    total_bytes: u64,
-    started: Instant,
-    state: Mutex<ProgressState>,
-}
-
-#[derive(Default)]
-struct ProgressState {
-    finished: u64,
-    bytes: u64,
-    last_sent: Option<Instant>,
-    unsent: bool,
-}
-
-impl CopyProgress {
-    fn start(sink: Option<EventSink>, total: u64, total_bytes: u64) -> Self {
-        let progress = Self {
-            sink,
-            total,
-            total_bytes,
-            started: Instant::now(),
-            state: Mutex::default(),
-        };
-        progress.send(&mut progress.lock(), Instant::now());
-        progress
-    }
-
-    fn advance(&self, bytes: u64, files: u64) {
-        let mut state = self.lock();
-        state.bytes += bytes;
-        state.finished += files;
-        state.unsent = true;
-        let now = Instant::now();
-        if state
-            .last_sent
-            .is_none_or(|sent| now.duration_since(sent) >= PROGRESS_INTERVAL)
-        {
-            self.send(&mut state, now);
-        }
-    }
-
-    fn finish(&self) {
-        let mut state = self.lock();
-        if state.unsent {
-            self.send(&mut state, Instant::now());
-        }
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, ProgressState> {
-        // 锁里只有计数，持锁时 panic 也不会留下改了一半的状态。
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn send(&self, state: &mut ProgressState, now: Instant) {
-        state.last_sent = Some(now);
-        state.unsent = false;
-        let elapsed_ms = now.duration_since(self.started).as_millis() as u64;
-        let speed = match elapsed_ms {
-            0 => 0,
-            ms => state.bytes.saturating_mul(1000) / ms,
-        };
-        emit(
-            self.sink.as_ref(),
-            CoreEvent::Download(DownloadProgress {
-                total: self.total,
-                finished: state.finished,
-                bytes: state.bytes,
-                total_bytes: Some(self.total_bytes),
-                transferred: 0,
-                speed,
-            }),
-        );
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
     use std::fs;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     use petalfall_instance::{JavaSelection, Resolution, discover_versions};
     use petalfall_modpack::PackLoader;

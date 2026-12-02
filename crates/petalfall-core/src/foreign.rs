@@ -67,6 +67,16 @@ pub enum ForeignInstanceRef {
     ModrinthApp { data_dir: PathBuf, profile: String },
 }
 
+impl ForeignInstanceRef {
+    /// 实例所在的启动器。
+    pub fn launcher(&self) -> ForeignLauncher {
+        match self {
+            Self::Folder { launcher, .. } => *launcher,
+            Self::ModrinthApp { .. } => ForeignLauncher::ModrinthApp,
+        }
+    }
+}
+
 /// 读到了、但落樱不迁移的一项设置。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct IgnoredSetting {
@@ -393,7 +403,7 @@ pub fn apply_mapped(
 ///
 /// 含空白、双引号、反斜杠或为空的参数用双引号括起，内部 `\` 写成 `\\`、`"` 写成 `\"`：`split_args` 只在引号内
 /// 认这两种转义。
-pub fn join_jvm_args(args: &[String]) -> String {
+pub(crate) fn join_jvm_args(args: &[String]) -> String {
     let mut joined = String::new();
     for (index, arg) in args.iter().enumerate() {
         if index > 0 {
@@ -422,7 +432,7 @@ pub fn join_jvm_args(args: &[String]) -> String {
 
 /// 一个版本目录里 PCL 或 HMCL 的版本设置：两份都有时取文件修改时间较新的一份（一样新时取 PCL）；都没有为
 /// `Ok(None)`。任一份读不出即报错。阻塞。
-pub fn read_launcher_settings(
+pub(crate) fn read_launcher_settings(
     version_dir: &Path,
 ) -> Result<Option<(SettingsSource, ForeignLaunchSettings)>> {
     let pcl = pcl::read_version_settings(version_dir)?;
@@ -571,12 +581,8 @@ fn scan_folder(path: &Path) -> Result<ForeignSource> {
 
 /// 选的就是一个实例文件夹：把它包成只有这一个实例的来源。
 fn single_instance(root: &Path, instance: ForeignInstance) -> ForeignSource {
-    let launcher = match &instance.source {
-        ForeignInstanceRef::Folder { launcher, .. } => *launcher,
-        ForeignInstanceRef::ModrinthApp { .. } => ForeignLauncher::ModrinthApp,
-    };
     ForeignSource {
-        launcher,
+        launcher: instance.source.launcher(),
         root: root.to_owned(),
         instances: vec![instance],
         broken: Vec::new(),
