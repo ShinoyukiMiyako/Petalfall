@@ -218,7 +218,7 @@ pub struct RollbackCheck {
 /// 收集已被回滚撤销过的事件 id。
 ///
 /// 回滚过的更新不能再滚一次：备份此时已改回原名，重复回滚等于把「当前正在用的文件」当新文件删掉。
-fn reverted_event_ids(history: &History) -> HashSet<&str> {
+pub(crate) fn reverted_event_ids(history: &History) -> HashSet<&str> {
     history
         .events
         .iter()

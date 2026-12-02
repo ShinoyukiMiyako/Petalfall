@@ -69,7 +69,7 @@ use crate::template::{TEMPLATE_META_FILE, TemplateMeta, fill_staging};
 use crate::ui_shape::UiShape;
 use crate::upgrade_record::{
     RecordedBackup, SnapshotItem, UPGRADE_RECORD_FILE, UPGRADE_RECORD_VERSION, UpgradeRecord,
-    UpgradeStage,
+    UpgradeStage, save_upgrade_record,
 };
 use crate::usage_notice::UsageNoticeAcceptance;
 
@@ -1134,13 +1134,21 @@ async fn move_journal_matches_snapshot() {
     );
 }
 
-/// 升级记录的写函数与卷宗同一写法（pretty），这里按它直接序列化。
-#[test]
-fn upgrade_json_matches_snapshot() {
-    let documents: Vec<Vec<u8>> = upgrade_record_samples()
-        .iter()
-        .map(|record| serde_json::to_vec_pretty(record).expect("样本能序列化"))
-        .collect();
+#[tokio::test]
+async fn upgrade_json_matches_snapshot() {
+    let dir = tempfile::tempdir().expect("建临时目录");
+    // 记录的位置也是落盘形状的一部分：回滚按这个位置找它。
+    let path = dir
+        .path()
+        .join(PETALFALL_META_DIR)
+        .join(UPGRADE_RECORD_FILE);
+    let mut documents = Vec::new();
+    for record in upgrade_record_samples() {
+        save_upgrade_record(dir.path(), &record)
+            .await
+            .expect("写升级记录");
+        documents.push(read_written(&path));
+    }
     assert_matches_snapshot(
         UPGRADE_RECORD_FILE,
         UPGRADE_RECORD_FILE,

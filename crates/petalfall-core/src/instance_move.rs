@@ -1906,7 +1906,7 @@ impl<'a> Steps<'a> {
 
 /// 一步里的文件进度，节流成下载事件：开始时先发一条从零起的，之后两条之间至少隔 100 ms，最后一条必发；速度按
 /// 从这一步开始算起的平均值。复制可能在几个线程上同时报进度，状态放在锁里。
-struct StepProgress {
+pub(crate) struct StepProgress {
     sink: Option<EventSink>,
     total: u64,
     total_bytes: u64,
@@ -1923,7 +1923,7 @@ struct ProgressState {
 }
 
 impl StepProgress {
-    fn start(sink: Option<&EventSink>, total: u64, total_bytes: u64) -> Arc<Self> {
+    pub(crate) fn start(sink: Option<&EventSink>, total: u64, total_bytes: u64) -> Arc<Self> {
         let progress = Arc::new(Self {
             sink: sink.cloned(),
             total,
@@ -1935,7 +1935,7 @@ impl StepProgress {
         progress
     }
 
-    fn advance(&self, bytes: u64, files: u64) {
+    pub(crate) fn advance(&self, bytes: u64, files: u64) {
         let mut state = self.lock();
         state.bytes += bytes;
         state.finished += files;
@@ -1949,7 +1949,7 @@ impl StepProgress {
         }
     }
 
-    fn finish(&self) {
+    pub(crate) fn finish(&self) {
         let mut state = self.lock();
         if state.unsent {
             self.send(&mut state, Instant::now());

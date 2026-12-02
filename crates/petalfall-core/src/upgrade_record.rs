@@ -5,7 +5,7 @@
 //! 有记录就一定有它指着的快照：开工时快照全部落盘才写记录，收尾时先删记录再删快照。中途断电最多留下一份没有
 //! 记录指着的快照，下一次开工照样删掉。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use crate::data_format::GuardMode;
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
-use crate::history::{History, HistoryEvent};
-use crate::instance_install::now_millis;
+use crate::history::{History, HistoryEvent, reverted_event_ids};
+use crate::instance_install::{STAGED_VANILLA_JSON, now_millis};
 use crate::modfs::{ledger_key, try_exists};
 
 /// 实例元数据目录下的升级记录文件与快照目录。
@@ -25,9 +25,6 @@ pub(crate) const UPGRADE_RECORD_FILE: &str = "upgrade.json";
 pub(crate) const UPGRADE_SNAPSHOT_DIR: &str = "upgrade";
 /// 记录格式；读到别的值按读不懂处理。
 pub(crate) const UPGRADE_RECORD_VERSION: u32 = 1;
-
-/// 安装途中暂存在实例元数据目录里的原版 JSON（安装流程写的同一个文件）。安装在中途失败时它还留着，退回时一并删掉。
-const STAGED_VANILLA_JSON: &str = "vanilla.json";
 
 /// 记录读不懂时给出的原因。
 const UNREADABLE_REASON: &str = "升级记录无法读取";
@@ -191,7 +188,7 @@ impl Petalfall {
             return Ok(());
         }
         let history = self.history_store(id).load().await?;
-        let reverted = reverted_updates(&history);
+        let reverted = reverted_event_ids(&history);
         let pending: Vec<(&str, &str)> = recorded_events(id, &history, record)?
             .into_iter()
             .filter_map(|event| match event {
@@ -239,7 +236,7 @@ impl Petalfall {
             return Ok(());
         }
         let history = self.history_store(id).load().await?;
-        let reverted = reverted_updates(&history);
+        let reverted = reverted_event_ids(&history);
         // 后发生的先撤：同一个文件在这次升级里被更新过两次时（先随别的 Mod 带进新版，后来又轮到它自己），
         // 历史只允许从最近的那次往回滚。
         for event in recorded_events(id, &history, record)?.into_iter().rev() {
@@ -415,18 +412,6 @@ fn not_revertible(id: &str, reason: impl Into<String>) -> CoreError {
 /// 游戏版本、加载器与加载器版本都相同（是否沿用默认设置不算）。
 fn same_install(a: &InstallSpec, b: &InstallSpec) -> bool {
     a.mc_version == b.mc_version && a.loader == b.loader && a.loader_version == b.loader_version
-}
-
-/// 已被回滚事件撤销过的更新事件 id。
-fn reverted_updates(history: &History) -> HashSet<&str> {
-    history
-        .events
-        .iter()
-        .filter_map(|event| match event {
-            HistoryEvent::Rollback { reverted_event, .. } => Some(reverted_event.as_str()),
-            _ => None,
-        })
-        .collect()
 }
 
 /// 记录里的事件在历史里对应的那几条，次序同记录。找不到说明历史被改过，照残缺的历史退回会漏掉 Mod。

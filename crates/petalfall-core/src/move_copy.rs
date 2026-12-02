@@ -619,7 +619,6 @@ fn copy_created(_src: &Path, _dst: &Path) -> Result<()> {
 /// 把创建时间改成现在。实例库按目录的创建时间排序：[`copy_tree`] 把目标根改成了源的创建时间，复制出的新实例
 /// 要按复制的时刻排。阻塞函数。
 #[cfg(windows)]
-#[allow(dead_code, reason = "地基占位：克隆核心")]
 pub(crate) fn set_created_now(path: &Path) -> Result<()> {
     use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
     use windows_sys::Win32::Storage::FileSystem::{
@@ -639,7 +638,6 @@ pub(crate) fn set_created_now(path: &Path) -> Result<()> {
 
 /// Linux 不能改创建时间（btime 只读），没有可做的。
 #[cfg(not(windows))]
-#[allow(dead_code, reason = "地基占位：克隆核心")]
 pub(crate) fn set_created_now(_path: &Path) -> Result<()> {
     Ok(())
 }

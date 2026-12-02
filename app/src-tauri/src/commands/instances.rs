@@ -70,10 +70,8 @@ pub enum InstanceActivity {
     Moving,
     /// 复制：整份读实例目录。只与另一份复制、被当作基底并行（基底占用只在启动、补全、导入时写 natives 与客户端 jar；
     /// natives 不随复制，客户端 jar 写到一半时副本启动会照常核对并补下）。
-    #[allow(dead_code, reason = "地基占位：克隆命令")]
     Cloning,
     /// 升级游戏版本或回滚升级：重写版本 JSON、客户端 jar 与 Mod，与一切互斥。
-    #[allow(dead_code, reason = "地基占位：升级命令")]
     Upgrading,
 }
 

@@ -14,7 +14,6 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
 
 use petalfall_base::brand::APP_NAME;
 use petalfall_base::error_with_causes;
@@ -27,10 +26,10 @@ use petalfall_launch::logfile::LOGS_DIR;
 use crate::crashdiag::CRASH_REPORT_FILE;
 use crate::data_format::GuardMode;
 use crate::error::{CoreError, Result};
-use crate::event::{CoreEvent, DownloadProgress, EventSink, InstallPhase, emit};
+use crate::event::{EventSink, InstallPhase};
 use crate::facade::Petalfall;
-use crate::instance_install::{PhaseAnnouncer, now_millis};
-use crate::instance_move::SPACE_MARGIN;
+use crate::instance_install::{PhaseAnnouncer, STAGED_VANILLA_JSON, now_millis};
+use crate::instance_move::{SPACE_MARGIN, StepProgress};
 use crate::instances::{RENAME_STAGED_SUFFIX, broken_reason_text, rewrite_version_id};
 use crate::mods::STAGING_DIR;
 use crate::move_copy::{
@@ -47,10 +46,6 @@ pub(crate) const CLONE_STAGING_DIR: &str = "cloning";
 const STAGED_INSTANCE: &str = "instance";
 /// 未完成标记的文件名（`MarkerStore` 写在实例元数据目录下）。
 const MARKER_FILE: &str = "incomplete.json";
-/// 安装时暂存的原版版本 JSON（`instance_install` 写在实例元数据目录下，装完即删）。
-const STAGED_VANILLA_JSON: &str = "vanilla.json";
-/// 字节进度事件的最小间隔，与下载进度的节流一致。
-const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
 /// 进程内正在用的暂存 token。开工清理残留时跳过它们：别的复制正往里写。
 static ACTIVE_TOKENS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
@@ -353,7 +348,7 @@ impl Petalfall {
             let new_id = new_id.to_owned();
             move || {
                 let progress =
-                    CopyProgress::start(sink.as_ref(), scan.files.len() as u64, scan.total_bytes);
+                    StepProgress::start(sink.as_ref(), scan.files.len() as u64, scan.total_bytes);
                 let report = |bytes, files| progress.advance(bytes, files);
                 let control = env.control(cancel.as_ref(), &report);
                 // 同盘复制不读回比对：读回只会让复制多花一倍时间，原实例又一直在原位。
@@ -428,7 +423,7 @@ fn slash_relative(rel: &Path) -> String {
 }
 
 /// 未完成标记对应的那句原因，与实例列表（前端按标记拼的那句）逐字相同。`Err` 是标记读不出来的原因。
-fn incomplete_reason(marker: std::result::Result<&IncompleteMarker, &str>) -> String {
+pub(crate) fn incomplete_reason(marker: std::result::Result<&IncompleteMarker, &str>) -> String {
     let marker = match marker {
         Ok(marker) => marker,
         Err(message) => return format!("无法读取未完成标记：{message}"),
@@ -588,85 +583,6 @@ fn leftovers(parent: &Path, active: &BTreeSet<String>) -> Vec<PathBuf> {
     found
 }
 
-/// 复制这一步的文件进度，节流成下载事件：开始时先发一条从零起的，之后两条之间至少隔 100 ms，最后一条必发；速度按
-/// 这一步开始以来的平均值。
-struct CopyProgress<'a> {
-    sink: Option<&'a EventSink>,
-    total: u64,
-    total_bytes: u64,
-    started: Instant,
-    state: Mutex<ProgressState>,
-}
-
-#[derive(Default)]
-struct ProgressState {
-    finished: u64,
-    bytes: u64,
-    last_sent: Option<Instant>,
-    unsent: bool,
-}
-
-impl<'a> CopyProgress<'a> {
-    fn start(sink: Option<&'a EventSink>, total: u64, total_bytes: u64) -> Self {
-        let progress = Self {
-            sink,
-            total,
-            total_bytes,
-            started: Instant::now(),
-            state: Mutex::default(),
-        };
-        progress.send(&mut progress.lock(), Instant::now());
-        progress
-    }
-
-    fn advance(&self, bytes: u64, files: u64) {
-        let mut state = self.lock();
-        state.bytes += bytes;
-        state.finished += files;
-        state.unsent = true;
-        let now = Instant::now();
-        if state
-            .last_sent
-            .is_none_or(|sent| now.duration_since(sent) >= PROGRESS_INTERVAL)
-        {
-            self.send(&mut state, now);
-        }
-    }
-
-    fn finish(&self) {
-        let mut state = self.lock();
-        if state.unsent {
-            self.send(&mut state, Instant::now());
-        }
-    }
-
-    fn lock(&self) -> MutexGuard<'_, ProgressState> {
-        // 锁里只有计数，持锁时 panic 也不会留下改了一半的状态。
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn send(&self, state: &mut ProgressState, now: Instant) {
-        state.last_sent = Some(now);
-        state.unsent = false;
-        let elapsed_ms = now.duration_since(self.started).as_millis() as u64;
-        let speed = match elapsed_ms {
-            0 => 0,
-            ms => state.bytes.saturating_mul(1000) / ms,
-        };
-        emit(
-            self.sink,
-            CoreEvent::Download(DownloadProgress {
-                total: self.total,
-                finished: state.finished,
-                bytes: state.bytes,
-                total_bytes: Some(self.total_bytes),
-                transferred: 0,
-                speed,
-            }),
-        );
-    }
-}
-
 /// 字节数写成界面上的大小：1024 进制，不足 100 保留 1 位小数，100 及以上取整，四舍五入后够进位时进到下一个单位。
 fn size_text(bytes: u64) -> String {
     const UNITS: [&str; 3] = ["KB", "MB", "GB"];
@@ -707,12 +623,14 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
     use std::sync::Arc;
+    use std::time::Duration;
 
     use petalfall_instance::{
         InstallRecordStore, InstallSpec, MarkerError, VersionSettings, VersionSettingsStore,
     };
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
+    use crate::event::CoreEvent;
     use crate::instances::tests::{petalfall_at, vanilla_json, write_version};
 
     const ID: &str = "生存";

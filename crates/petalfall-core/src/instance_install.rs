@@ -46,7 +46,7 @@ use crate::launch::FailureCode;
 use crate::template::TemplateOutcome;
 
 /// 安装过程中原版 JSON 的暂存位置（实例元数据目录里）。合并后的 JSON 写好即删除。
-const STAGED_VANILLA_JSON: &str = "vanilla.json";
+pub(crate) const STAGED_VANILLA_JSON: &str = "vanilla.json";
 
 /// 新实例要装的东西。
 #[derive(Debug, Clone, PartialEq, Eq)]

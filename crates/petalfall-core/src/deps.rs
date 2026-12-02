@@ -83,7 +83,6 @@ pub(crate) struct InstanceFacts {
 
 impl InstanceFacts {
     /// 还没装上的目标（升级游戏版本时的目标版本与加载器）的事实；`loader` 为 `None` 是原版。
-    #[allow(dead_code, reason = "地基占位：迁移预检")]
     pub(crate) fn for_target(mc_version: &str, loader: Option<LoaderChoice>) -> Self {
         let installed: Vec<ModLoader> = loader
             .map(|choice| match choice {
@@ -105,7 +104,6 @@ impl InstanceFacts {
     }
 
     /// 下推给平台版本列表的加载器过滤条件。
-    #[allow(dead_code, reason = "地基占位：迁移预检")]
     pub(crate) fn filter_loaders(&self) -> &[ModLoader] {
         &self.mod_loaders.all
     }

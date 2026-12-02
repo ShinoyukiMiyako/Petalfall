@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use petalfall_base::error_with_causes;
 use petalfall_instance::{
-    BackupKind, BrokenReason, IncompleteKind, IncompleteMarker, IncompleteOutcome, InstallSpec,
-    MarkerStore, VersionProbe, dir_footprint, discover_versions, list_worlds, probe_version,
+    BackupKind, BrokenReason, IncompleteKind, IncompleteMarker, InstallSpec, MarkerStore,
+    VersionProbe, dir_footprint, discover_versions, list_worlds, probe_version,
 };
 use petalfall_version::{LoaderKind, identify_mc_version};
 
@@ -20,7 +20,7 @@ use crate::data_format::GuardMode;
 use crate::error::{CoreError, Result};
 use crate::event::{EventSink, InstallPhase};
 use crate::facade::Petalfall;
-use crate::instance_clone::ClonePreview;
+use crate::instance_clone::{ClonePreview, incomplete_reason};
 use crate::instance_install::{
     InstanceInstallOutcome, PhaseAnnouncer, install_plan, now_millis, reinstallable_loader,
 };
@@ -125,7 +125,8 @@ pub struct UpgradeOutcome {
     pub migrated: Vec<String>,
     /// 停用了的 Mod（停用后的磁盘文件名），含玩家选的与更新失败后停用的。
     pub disabled: Vec<String>,
-    /// 更新失败的 Mod（已停用，也在 disabled 里）。
+    /// 更新失败的 Mod，都已停用。升级前启用着的也记在 disabled 里；本就停用着的不进 disabled：disabled 是回滚时
+    /// 要重新启用的名单，记进去会在回滚时把玩家自己停用的 Mod 启用。
     pub failed: Vec<ModFailure>,
 }
 
@@ -346,17 +347,20 @@ impl Petalfall {
     async fn inspect_upgrade(&self, id: &str, target: &UpgradeTarget) -> Result<Inspection> {
         let dir = self.existing_instance_dir(id).await?;
         let mut blockers = Vec::new();
-        match MarkerStore::for_version_dir(&dir).load().await {
-            Ok(None) => {}
-            Ok(Some(marker)) => blockers.push(UpgradeBlocker::NotReady {
-                reason: marker_reason(&marker),
-            }),
-            Err(err) => blockers.push(UpgradeBlocker::NotReady {
-                reason: format!("无法读取未完成标记：{}", error_with_causes(&err)),
-            }),
-        }
+        // NotReady 只报一句，先后同实例列表：版本 JSON 用不了时说它，否则看未完成标记。
         let version_readable = match probe_version(self.game_dir(), id).await {
-            Ok(VersionProbe::Found(_)) => true,
+            Ok(VersionProbe::Found(_)) => {
+                match MarkerStore::for_version_dir(&dir).load().await {
+                    Ok(None) => {}
+                    Ok(Some(marker)) => blockers.push(UpgradeBlocker::NotReady {
+                        reason: incomplete_reason(Ok(&marker)),
+                    }),
+                    Err(err) => blockers.push(UpgradeBlocker::NotReady {
+                        reason: incomplete_reason(Err(error_with_causes(&err).as_str())),
+                    }),
+                }
+                true
+            }
             Ok(VersionProbe::Broken(broken)) => {
                 blockers.push(UpgradeBlocker::NotReady {
                     reason: broken_reason_text(&broken.reason),
@@ -638,38 +642,14 @@ fn disk_name(path: &Path) -> String {
         .into_owned()
 }
 
-/// 未完成标记说明的情况，与实例列表上给的说法一致。
-fn marker_reason(marker: &IncompleteMarker) -> String {
-    let what = match &marker.kind {
-        // 导入半途而废时缺的是整合包里的 Mod 与配置，补全补不回来，只能删掉重新导入。
-        IncompleteKind::Modpack { .. } => {
-            return "整合包导入未完成，请删除此实例后重新导入".to_owned();
-        }
-        IncompleteKind::Install { .. } => "安装",
-        IncompleteKind::Repair => "补全",
-    };
-    match (marker.outcome, &marker.error) {
-        (IncompleteOutcome::Pending, _) => {
-            format!(
-                "{what}未完成：{}关闭时中断",
-                petalfall_base::brand::APP_NAME
-            )
-        }
-        (IncompleteOutcome::Cancelled, _) => match marker.kind {
-            IncompleteKind::Install { .. } => "安装已取消，文件不完整".to_owned(),
-            _ => "补全已取消，文件仍不完整".to_owned(),
-        },
-        (IncompleteOutcome::Failed, Some(error)) => format!("{what}未完成：{}", error.message),
-        (IncompleteOutcome::Failed, None) => format!("{what}未完成"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 
     use petalfall_download::CancellationToken;
-    use petalfall_instance::{InstallRecordStore, MarkerError, PETALFALL_META_DIR};
+    use petalfall_instance::{
+        IncompleteOutcome, InstallRecordStore, MarkerError, PETALFALL_META_DIR,
+    };
     use petalfall_modplatform::Platform;
     use sha1::{Digest, Sha1};
     use wiremock::matchers::{method, path};
