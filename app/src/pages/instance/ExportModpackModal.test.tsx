@@ -150,6 +150,16 @@ function savesHint(): HTMLElement {
   return found;
 }
 
+/** 某一项复选框右侧的文件统计：与复选框同在一个 li 里。 */
+function extraStat(label: string): HTMLElement {
+  const found = checkbox(label).closest("li")?.querySelector<HTMLElement>('[class*="extraStat"]');
+  if (found === undefined || found === null) throw new Error(`「${label}」一行没有文件统计`);
+  return found;
+}
+
+/** 存档那一项右侧的文件统计。 */
+const savesStat = () => extraStat("存档（saves）");
+
 function click(el: HTMLElement) {
   act(() => el.click());
 }
@@ -537,6 +547,9 @@ describe("导出整合包弹窗", () => {
     const saves = checkbox("存档（saves）");
     expect(saves.getAttribute("aria-disabled")).toBe("true");
     expect(savesHint().hasAttribute("data-disabled")).toBe(true);
+    // 右侧统计照常写出文件数，随复选框一起变淡
+    expect(textOf(savesStat())).toBe("2 个文件 · 80.0 MB");
+    expect(savesStat().hasAttribute("data-disabled")).toBe(true);
     act(() => {
       saves.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
     });
@@ -564,6 +577,7 @@ describe("导出整合包弹窗", () => {
     click(checkbox("存档（saves）"));
     expect(bundledValue()).toMatch(/^44 个文件 · /);
     expect(savesHint().hasAttribute("data-disabled")).toBe(false);
+    expect(savesStat().hasAttribute("data-disabled")).toBe(false);
     instances = instances.map((i) => ({ ...i, activity: "running" }));
     await act(async () => {
       await launcher.actions.refreshInstances();
@@ -571,8 +585,9 @@ describe("导出整合包弹窗", () => {
     });
     expect(checkbox("存档（saves）").getAttribute("aria-checked")).toBe("false");
     expect(bundledValue()).toMatch(/^42 个文件 · /);
-    // 存档说明随复选框一起变淡
+    // 存档说明与右侧统计随复选框一起变淡
     expect(savesHint().hasAttribute("data-disabled")).toBe(true);
+    expect(savesStat().hasAttribute("data-disabled")).toBe(true);
     instances = instances.map((i) => ({ ...i, activity: null }));
     await act(async () => {
       await launcher.actions.refreshInstances();
@@ -581,6 +596,26 @@ describe("导出整合包弹窗", () => {
     expect(checkbox("存档（saves）").getAttribute("aria-checked")).toBe("true");
     expect(bundledValue()).toMatch(/^44 个文件 · /);
     expect(savesHint().hasAttribute("data-disabled")).toBe(false);
+    expect(savesStat().hasAttribute("data-disabled")).toBe(false);
+  });
+
+  it("没有文件的项：右侧统计写「无」，随禁用的复选框一起变淡；有文件可勾的项不变淡", async () => {
+    preview = () =>
+      previewDto({
+        extras: previewDto().extras.map((stat) => (stat.extra === "options" ? { ...stat, files: 0, bytes: 0, default_selected: false } : stat)),
+      });
+    await openPage();
+    await openExport();
+    for (const label of ["默认配置（defaultconfigs）", "游戏选项（options.txt）"]) {
+      expect(checkbox(label).getAttribute("aria-disabled")).toBe("true");
+      expect(textOf(extraStat(label))).toBe("无");
+      expect(extraStat(label).hasAttribute("data-disabled")).toBe(true);
+    }
+    expect(textOf(extraStat("配置文件（config）"))).toBe("37 个文件 · 412 KB");
+    expect(extraStat("配置文件（config）").hasAttribute("data-disabled")).toBe(false);
+    // 存档有文件、没被占着：可以勾，没勾时统计也不变淡
+    expect(checkbox("存档（saves）").getAttribute("aria-checked")).toBe("false");
+    expect(savesStat().hasAttribute("data-disabled")).toBe(false);
   });
 
   it("跳过的文件全在没勾的额外项里：不显示说明，勾上才出现，再取消又消失", async () => {

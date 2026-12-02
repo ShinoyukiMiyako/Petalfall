@@ -280,7 +280,9 @@ function ExportForm({ preview, draft, savesReason, skipped, listOpen, onListOpen
                   label={EXPORT_COPY.extra[extra]}
                   disabledReason={disabledReason}
                 />
-                <span className={styles.extraStat}>{present ? EXPORT_COPY.fileStat(stat.files, stat.bytes) : EXPORT_COPY.none}</span>
+                <span className={styles.extraStat} data-disabled={disabledReason === undefined ? undefined : ""}>
+                  {present ? EXPORT_COPY.fileStat(stat.files, stat.bytes) : EXPORT_COPY.none}
+                </span>
                 {extra === "saves" && (
                   <span className={styles.extraHint} data-disabled={disabledReason === undefined ? undefined : ""}>
                     {EXPORT_COPY.savesHint}
