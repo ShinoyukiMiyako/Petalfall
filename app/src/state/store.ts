@@ -102,7 +102,7 @@ import { MODPACK_SUMMARY_RESOURCE } from "./queries/discover";
 import { MODPACK_UPDATE_RESOURCE } from "./queries/modpack-follow";
 import { invalidate as invalidateResources, resources } from "./resource";
 import type { Route } from "./route";
-import { activeSession, activeSessions, anyGameActive, gameDirectoryBusy, sessionById, sessionOf } from "./selectors";
+import { activeSession, gameDirectoryBusy, launchAdmission, sessionById, sessionOf } from "./selectors";
 import {
   appendSessionLogs,
   applyPhase,
@@ -197,15 +197,13 @@ export type { QuickPlayArg } from "../ipc/launch";
 export type Slice = "settings" | "accounts" | "instances" | "pins" | "tasks" | "firstRun";
 export type SliceStatus = { kind: "loading" } | { kind: "ready" } | { kind: "error"; error: Error };
 
-/** 另一实例占着游戏进程时再点启动：外壳据此弹替换确认，回答经 resolveLaunchPrompt 交回。 */
+/** 要用的账户正被另一局用着时再点启动：外壳据此弹同号确认，回答经 resolveLaunchPrompt 交回。 */
 export interface LaunchPrompt {
   instanceId: string;
-  occupantId: string;
-  /** 确认后要先结束（或取消）的那一局的会话 id。 */
-  occupantSessionId: string;
-  /** gone：弹窗开着时占用的那局自己结束了，没有东西要替换，只剩这次启动本身。 */
-  occupantPhase: "loading" | "running" | "gone";
-  /** 确认替换后这次启动要直达的世界或服务器；普通启动为 null。 */
+  /** 正用着同一账户的那一局的实例（有几局时取最早开的）。 */
+  sharedWith: string;
+  accountName: string;
+  /** 确认后这次启动要直达的世界或服务器；普通启动为 null。 */
   quickPlay: launchIpc.QuickPlayArg | null;
 }
 
@@ -469,8 +467,8 @@ export interface LauncherActions {
   // 启动会话
   launch(id: string): Promise<void>;
   /**
-   * 启动并直达一个世界或一台服务器，与 launch 走同一条拦截（同实例已在加载或运行时不重复、别的实例占着时弹替换确认、
-   * 没有账户时先登录再继续）。损坏与安装中的实例不提供直达，入口应当禁用，调到这里直接抛错。
+   * 启动并直达一个世界或一台服务器，与 launch 走同一条拦截（同实例已在加载或运行时不重复、被准入规则挡住时抛错、
+   * 没有账户时先登录再继续、账户正被另一局用着时先确认）。损坏与安装中的实例不提供直达，入口应当禁用，调到这里直接抛错。
    */
   quickPlay(id: string, target: launchIpc.QuickPlayArg): Promise<void>;
   /** 结束这一局：加载中的取消，运行中的结束游戏；查不到或已结束为空操作。 */
@@ -628,6 +626,16 @@ function freshId(prefix: string): string {
 /** 把一条新会话排到末尾，先拿掉同一实例已结束还停着的那条：同一实例最多一条，再开一局时换掉它自己的结束态。 */
 function withSession(sessions: readonly SessionState[], session: SessionState): readonly SessionState[] {
   return [...sessions.filter((s) => s.instanceId !== session.instanceId || isSessionActive(s)), session];
+}
+
+/**
+ * 用 account 启动时正用着同一账户的那一局（有几局时取最早开的）；没有为 null。离线账户不算：它不经验证服务器，
+ * 两局同名也不会互相顶下线。
+ */
+function sameAccountSession(state: Pick<RawState, "sessions">, account: Account): SessionState | null {
+  if (account.kind === "offline") return null;
+  const found = state.sessions.find((s) => isSessionActive(s) && s.accountUuid === account.uuid);
+  return found === undefined ? null : found;
 }
 
 const INITIAL_STATUS: Record<Slice, SliceStatus> = {
@@ -1998,7 +2006,6 @@ export class LauncherStore {
       const next = sessionExited(s, { versionId: id, crashed: event.crashed, killed: event.killed }, Date.now());
       this.set((raw) => ({ sessions: raw.sessions.map((cur) => (cur === s ? next : cur)) }));
       crashedSession = next.phase === "crashed";
-      this.markOccupantGone(s.taskId);
     }
     // 游玩时长、上次游玩与崩溃报告在推送前已由后端写好。这一局可能新建了存档，游玩统计也多了一段：
     // 没人订阅的缓存条目随之丢弃，之后重新挂载的页面会重取，不靠页面自己观察签名变化
@@ -2031,12 +2038,6 @@ export class LauncherStore {
       .join("\n");
     const copy = TOAST_COPY.autoBackupFailed(event.instance_id, first.error.message);
     this.pushToast("error", copy.title, copy.body, { label: TOAST_COPY.copyErrorAction, run: () => navigator.clipboard.writeText(raw), errorTitle: TOAST_COPY.copyFailed });
-  }
-
-  /** 替换确认开着时占用的那局自己结束了：「会先结束它」不再成立，确认框随之改口。 */
-  private markOccupantGone(sessionId: string): void {
-    const prompt = this.raw.launchPrompt;
-    if (prompt !== null && prompt.occupantSessionId === sessionId) this.set({ launchPrompt: { ...prompt, occupantPhase: "gone" } });
   }
 
   /** 读崩溃报告的主线索，写进这个实例那条崩溃的会话并发崩溃通知。读不出时会话标为 unavailable，错误照常抛出。 */
@@ -2658,7 +2659,7 @@ export class LauncherStore {
             : {
                 ...raw.launchPrompt,
                 instanceId: raw.launchPrompt.instanceId === from ? to : raw.launchPrompt.instanceId,
-                occupantId: raw.launchPrompt.occupantId === from ? to : raw.launchPrompt.occupantId,
+                sharedWith: raw.launchPrompt.sharedWith === from ? to : raw.launchPrompt.sharedWith,
               },
       };
     });
@@ -2756,7 +2757,8 @@ export class LauncherStore {
           this.pushToast("success", copy.title, copy.body);
           return;
         }
-        if (meta.launchAfter && !anyGameActive(this.raw)) {
+        // 被准入规则挡住时这次启动只会被拒，改为发带「启动」的通知，由玩家等挡路那一局之后再点
+        if (meta.launchAfter && activeSession(this.raw, id) === null && launchAdmission(this.getState(), this.instance(id)) === null) {
           // 接着的启动不并进落地：落地失败的标题是「补全已完成，后续设置未写入」，启动被拒或出错时与事实对不上。
           // 与登录后接着启动一样转到后台，失败按启动自己的标题报
           this.background(ACTION_ERROR.launch(id), this.actions.launch(id));
@@ -2990,24 +2992,19 @@ export class LauncherStore {
 
   /**
    * 普通启动与直达共用的拦截链：同一实例已在加载或运行时直接返回；安装中抛错；损坏的：补全修不好的报出原因，
-   * 直达抛错；别的实例占着游戏进程时弹替换确认；修得好的损坏实例的普通启动转成「修复并启动」；没有账户先登录，
-   * 登录后带着同一个 quickPlay 继续。
+   * 直达抛错；被准入规则挡住（另一局在加载、与在跑的局共用工作目录）时抛错；修得好的损坏实例的普通启动转成
+   * 「修复并启动」；没有账户先登录，登录后带着同一个 quickPlay 继续；账户正被另一局用着时先弹同号确认。
+   * sameAccountConfirmed：玩家已在同号确认里点了启动，这一遍只跳过同号这一步，其余照判。
    */
-  private async requestLaunch(id: string, quickPlay: launchIpc.QuickPlayArg | null): Promise<void> {
+  private async requestLaunch(id: string, quickPlay: launchIpc.QuickPlayArg | null, sameAccountConfirmed = false): Promise<void> {
     const inst = this.instance(id);
     // 同一实例在多个入口上点启动，只有第一次生效
     if (activeSession(this.raw, id) !== null) return;
-    // 这几项拒绝与此刻谁占着游戏进程无关，排在替换确认之前：失败通知会一直留着，另一个实例在跑时点它的重试，
-    // 先问替换的话，玩家确认后那一局已被结束，这里才报出起不来，两头落空
     const refusal = this.launchRefusal(inst, quickPlay);
     if (refusal !== null) throw new Error(refusal);
-    // 同时只放一局：别的实例有活动会话就问要不要替换，替换的是最后开的那一局
-    const occupant = activeSessions(this.raw).at(-1);
-    if (occupant !== undefined) {
-      const occupantPhase = occupant.phase === "running" ? "running" : "loading";
-      this.set({ launchPrompt: { instanceId: id, occupantId: occupant.instanceId, occupantSessionId: occupant.taskId, occupantPhase, quickPlay } });
-      return;
-    }
+    // 排在转修复之前：被挡时玩家点的是启动，报出挡路的原因，不改成悄悄排一个补全
+    const admission = launchAdmission(this.getState(), inst);
+    if (admission !== null) throw new Error(LAUNCH_COPY.admission(admission));
     if (inst.status === "broken") {
       await this.actions.repairInstance(id, { launchAfter: true });
       return;
@@ -3017,12 +3014,19 @@ export class LauncherStore {
       this.set({ login: { kind: "no_account", intent: { kind: "launch", instanceId: id, quickPlay } } });
       return;
     }
+    if (!sameAccountConfirmed) {
+      const shared = sameAccountSession(this.raw, account);
+      if (shared !== null) {
+        this.set({ launchPrompt: { instanceId: id, sharedWith: shared.instanceId, accountName: account.name, quickPlay } });
+        return;
+      }
+    }
     await this.startLaunch(id, account, quickPlay, false);
   }
 
   /**
-   * 启动拦截里与谁占着游戏进程无关的拒绝，能往下走为 null。替换确认挂出之前判一次，玩家点了确认、结束那一局之前
-   * 再判一次：确认框开着的工夫实例可能开始重装，或被重扫成修不好。
+   * 启动拦截里与别的局无关的拒绝，能往下走为 null。拦截链里判一次；失败通知上的重试、同号确认之后再走拦截链时都会
+   * 重新判：通知留着或确认框开着的工夫实例可能开始重装，或被重扫成修不好。
    */
   private launchRefusal(inst: InstanceSummary, quickPlay: launchIpc.QuickPlayArg | null): string | null {
     if (inst.status === "installing") return LAUNCH_COPY.stillInstalling;
@@ -3042,7 +3046,8 @@ export class LauncherStore {
     const taskId = freshId("launch");
     // 会话在调 IPC 之前建好：launch_game 返回前推来的阶段、启动器提醒与游戏输出都按这个会话 id 落进这一局
     const session = startSession(instanceId, taskId, account, Date.now(), quickPlay);
-    this.set((raw) => ({ sessions: withSession(raw.sessions, session), launchPrompt: null }));
+    // 不动 launchPrompt：别处在后台接着开的另一局（登录后、补全后）不该收走此刻开着的同号确认
+    this.set((raw) => ({ sessions: withSession(raw.sessions, session) }));
     if (this.raw.settings !== null && this.raw.settings.selectedVersion !== instanceId) {
       this.background(ACTION_ERROR.selectInstance, this.actions.selectInstance(instanceId));
     }
@@ -3062,7 +3067,6 @@ export class LauncherStore {
         this.rescanHeld(instanceId);
         const s = sessionById(this.raw, taskId);
         if (s === null) throw error;
-        this.markOccupantGone(taskId);
         if (isCancelled(error)) {
           this.updateSession(taskId, (cur) => sessionCancelled(cur, taskId, Date.now()));
           return;
@@ -3171,11 +3175,7 @@ export class LauncherStore {
         return {
           // 用失败的那一局的账户，不看此刻的当前账户：降级判据是这个账户上一次的失败
           run: async () => {
-            // 失败通知会一直留着，点下去时可能已经有一局在跑，而同时只放一局。替换确认接不上这条路
-            // （它按普通启动继续），所以别的实例有活动会话时让玩家自己先结束
             if (activeSession(this.raw, instanceId) !== null) return;
-            const other = activeSessions(this.raw).at(-1);
-            if (other !== undefined) throw new Error(`「${other.instanceId}」的游戏正在运行，先结束游戏`);
             const inst = this.instance(instanceId);
             if (inst.status === "installing") throw new Error(LAUNCH_COPY.stillInstalling);
             if (inst.status === "broken") {
@@ -3183,6 +3183,10 @@ export class LauncherStore {
               const refusal = repairRefusal(inst);
               throw new Error(refusal === null ? LAUNCH_COPY.needsRepair : refusal);
             }
+            // 失败通知会一直留着，点下去时别的局可能正在加载或占着同一个工作目录。不走拦截链，所以在这里按同一条准入规则判；
+            // 也不弹同号确认：离线令牌只能进单人，不会与另一局在服务器上互相顶下线
+            const admission = launchAdmission(this.getState(), inst);
+            if (admission !== null) throw new Error(LAUNCH_COPY.admission(admission));
             const account = this.raw.accounts.find((a) => a.uuid === accountUuid);
             if (account === undefined) throw new Error(`账户 ${accountUuid} 不存在`);
             // 以离线方式进单人只能玩单人：失败的那一局是直达存档时照旧直达那个存档，直达服务器的目标丢掉，进标题画面
@@ -3665,13 +3669,8 @@ export class LauncherStore {
         if (prompt === null) return;
         store.set({ launchPrompt: null });
         if (!accept) return;
-        // 先结束那一局、再由启动拦截报起不来的话两头落空，所以结束之前按此刻的实例再判一次
-        const refusal = store.launchRefusal(store.instance(prompt.instanceId), prompt.quickPlay);
-        if (refusal !== null) throw new Error(refusal);
-        await actions.stop(prompt.occupantSessionId);
-        // 替换时不等被结束那一局的 1500 ms 停留，只拿掉它这一条，直接开始新的
-        store.removeSession(prompt.occupantSessionId);
-        await store.requestLaunch(prompt.instanceId, prompt.quickPlay);
+        // 确认框开着的工夫别的局可能开始加载、实例可能开始重装：整条拦截链再走一遍，只跳过已经答过的同号这一步
+        await store.requestLaunch(prompt.instanceId, prompt.quickPlay, true);
       },
       failureFix(sessionId, kind) {
         const s = sessionById(store.raw, sessionId);
@@ -4228,9 +4227,7 @@ export class LauncherStore {
   }
 }
 
-/** 确认对话框里「替换运行中的游戏」两种文案，供外壳弹确认时用。 */
-export function launchPromptCopy(prompt: LaunchPrompt): { title: string; body: string; confirmLabel: string; tone: "primary" | "danger" } {
-  if (prompt.occupantPhase === "gone") return { ...CONFIRM_COPY.occupantGone(prompt.instanceId, prompt.occupantId), tone: "primary" };
-  if (prompt.occupantPhase === "loading") return { ...CONFIRM_COPY.replaceLoading(prompt.instanceId, prompt.occupantId), tone: "primary" };
-  return { ...CONFIRM_COPY.replaceRunning(prompt.instanceId, prompt.occupantId), tone: "danger" };
+/** 同号确认的文案，供外壳弹确认时用。 */
+export function launchPromptCopy(prompt: LaunchPrompt): { title: string; body: string; confirmLabel: string; tone: "primary" } {
+  return { ...CONFIRM_COPY.sameAccount(prompt.instanceId, prompt.sharedWith, prompt.accountName), tone: "primary" };
 }

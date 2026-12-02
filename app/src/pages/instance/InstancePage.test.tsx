@@ -4694,7 +4694,8 @@ describe("实例详情：存档直达", () => {
     expect(callsOf(ipc, "launch_game")).toHaveLength(1);
   });
 
-  it("另一个实例在运行：「进入」照常可点，走替换确认，确认里带着这次的 quickPlay", async () => {
+  it("另一个实例在运行、此实例隔离：「进入」照常可点，以这次的 quickPlay 再开一局，两局并存", async () => {
+    instances = instances.map((i) => (i.id === ID ? { ...i, isolated: true } : i));
     ipc.overrides.set("launch_game", () => ({ pid: 1 }));
     await open("overview");
     await act(async () => {
@@ -4705,16 +4706,15 @@ describe("实例详情：存档直达", () => {
     expect(play.getAttribute("aria-disabled")).toBeNull();
     click(play);
     await flush();
-    const occupant = sessionOf(launcher.state, "创造");
-    if (occupant === null) throw new Error("「创造」应有会话");
-    expect(launcher.state.launchPrompt).toEqual({
-      instanceId: ID,
-      occupantId: "创造",
-      occupantSessionId: occupant.taskId,
-      occupantPhase: "running",
-      quickPlay: { kind: "singleplayer", world_dir_name: "w1" },
-    });
-    expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["创造"]);
+    expect(launcher.state.launchPrompt).toBeNull();
+    expect(callsOf(ipc, "launch_game").map((a) => [a.versionId, a.quickPlay])).toEqual([
+      ["创造", null],
+      [ID, { kind: "singleplayer", world_dir_name: "w1" }],
+    ]);
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      ["创造", "running"],
+      [ID, "running"],
+    ]);
   });
 
   it("启动时发现版本文件没了：重扫实例列表，入口才换得成修复并启动", async () => {

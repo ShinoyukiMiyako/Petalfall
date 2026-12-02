@@ -18,7 +18,7 @@ import { keydown, render, setRect, stubResizeObserver, type Rendered } from "../
 import { CONFIRM_CANCEL_LABEL } from "../ui/ConfirmDialog";
 import { NAV_ANCHOR_ATTR } from "../ui/Page";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { bootOverrides, callsOf, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
+import { accountDto, bootOverrides, callsOf, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
 import { OverlayRoot } from "./overlay";
 import { pickSaveFile } from "./platform";
 import { ShellProvider, useNav, usePetalsPaused, useShell, type NavApi, type ShellApi } from "./shell";
@@ -500,7 +500,7 @@ describe("外壳：导航", () => {
   });
 });
 
-describe("外壳：确认框与启动替换", () => {
+describe("外壳：确认框与同号确认", () => {
   it("新的确认顶掉尚未回答的旧请求，旧请求按取消结算", async () => {
     await mount();
     let first: Promise<boolean> | null = null;
@@ -618,73 +618,45 @@ describe("外壳：确认框与启动替换", () => {
     await expect(third).resolves.toBe(true);
   });
 
-  it("另一实例在运行时再点启动：弹替换确认，确认后结束旧的并启动新的", async () => {
-    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
-    ipc.overrides.set("stop_game", () => {
-      exitGame("生存", { killed: true });
-      return null;
-    });
-    await mount();
-    await act(async () => {
-      await launcher.actions.launch("生存");
-    });
-    const occupant = sessionFor("生存");
-    expect(occupant.phase).toBe("running");
-    await act(async () => {
-      await launcher.actions.launch("创造");
-    });
-    await flush();
-    expect(dialogTitle()).toBe("结束「生存」并启动「创造」？");
-    act(() => button("结束并启动").click());
-    await flush();
-    expect(callsOf(ipc, "stop_game")).toEqual([{ sessionId: occupant.taskId }]);
-    expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存", "创造"]);
-    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([["创造", "running"]]);
-    expect(launcher.state.launchPrompt).toBeNull();
-  });
-
-  it("替换确认开着时旧游戏自己退出：弹窗改口，确认后直接启动，不再发结束请求", async () => {
+  /** 两个隔离实例、当前账户是微软账户：「生存」在跑时再启动「创造」，弹出同号确认。 */
+  async function openSameAccountPrompt(): Promise<void> {
+    instances = [instanceDto("生存", { isolated: true }), instanceDto("创造", { isolated: true })];
+    bootOverrides(ipc, { instances, pins: ["创造"], accounts: [accountDto({ account_type: "microsoft" })] });
+    ipc.overrides.set("list_instances", () => instances);
     ipc.overrides.set("launch_game", () => ({ pid: 1 }));
     await mount();
     await act(async () => {
       await launcher.actions.launch("生存");
     });
+    expect(sessionFor("生存").phase).toBe("running");
     await act(async () => {
       await launcher.actions.launch("创造");
     });
     await flush();
-    expect(dialogTitle()).toBe("结束「生存」并启动「创造」？");
+    expect(dialogTitle()).toBe("用同一账户启动「创造」？");
+  }
 
-    act(() => exitGame("生存"));
-    await flush();
-    expect(dialogTitle()).toBe("启动「创造」？");
-    expect(launcher.state.launchPrompt).toMatchObject({ instanceId: "创造", occupantPhase: "gone" });
-
+  it("同一账户正被另一局用着时再点启动：弹同号确认，确认后照常启动，两局并存", async () => {
+    await openSameAccountPrompt();
     act(() => button("启动").click());
     await flush();
     expect(callsOf(ipc, "stop_game")).toEqual([]);
     expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存", "创造"]);
-    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([["创造", "running"]]);
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      ["生存", "running"],
+      ["创造", "running"],
+    ]);
     expect(launcher.state.launchPrompt).toBeNull();
   });
 
-  it("改口后取消：不启动，弹窗关掉", async () => {
-    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
-    await mount();
-    await act(async () => {
-      await launcher.actions.launch("生存");
-    });
-    await act(async () => {
-      await launcher.actions.launch("创造");
-    });
-    await flush();
-    act(() => exitGame("生存"));
-    await flush();
-
+  it("同号确认点取消：不启动，弹窗关掉，在跑的那一局不动", async () => {
+    await openSameAccountPrompt();
     act(() => button(CONFIRM_CANCEL_LABEL).click());
     await flush();
     expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存"]);
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([["生存", "running"]]);
     expect(launcher.state.launchPrompt).toBeNull();
+    expect(document.querySelectorAll("[data-sk-modal-layer]:not([data-exiting])")).toHaveLength(0);
   });
 });
 

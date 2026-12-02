@@ -15,7 +15,6 @@ import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, useShell, type NavApi, type ShellApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE, useAppearance, type AppearanceApi } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
-import { activeSession } from "../../state/selectors";
 import { DEFAULT_UI_SHAPE, UI_SHAPE_WRITE_DELAY_MS, UiShapeProvider, type UiShape } from "../../state/ui-shape";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../test/fake-bridge";
@@ -1549,12 +1548,6 @@ describe("主页：固定服务器的「加入」", () => {
   };
   const radios = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[role="radio"]')];
   const commandIndex = (cmd: string) => ipc.calls.findIndex((c) => c.cmd === cmd);
-  /** 这个实例正在加载或运行的那一局的会话 id：替换确认要先结束的就是它。 */
-  const sessionIdOf = (instanceId: string) => {
-    const session = activeSession(launcher.state, instanceId);
-    if (session === null) throw new Error(`${instanceId} 没有活动会话`);
-    return session.taskId;
-  };
 
   it("记住的实例可用：点「加入」直接以它启动并进服，不弹实例选择", async () => {
     pinned = [{ name: "晨星", address: "play.example", instance: "创造" }];
@@ -1725,8 +1718,9 @@ describe("主页：固定服务器的「加入」", () => {
     expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例空岛", "不再记住实例", "取消固定"]);
   });
 
-  it("记住的实例正在运行：「加入」aria-disabled 并写明原因，点了不启动；别的实例运行时照常走替换确认", async () => {
+  it("记住的实例正在运行：「加入」aria-disabled 并写明原因，点了不启动；换成记住隔离的另一个实例时照常以它进服，两局并存", async () => {
     pinned = [{ name: "晨星", address: "play.example", instance: "创造" }];
+    instances = instances.map((i) => (i.id === "生存" ? { ...i, isolated: true } : i));
     await mount();
     await act(async () => {
       await launcher.actions.launch("创造");
@@ -1747,7 +1741,7 @@ describe("主页：固定服务器的「加入」", () => {
     await flush();
     expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["创造"]);
 
-    // 换成记住生存：创造仍在运行，点「加入」弹替换确认，确认里带着这次的 quickPlay
+    // 换成记住生存：创造仍在运行，生存隔离、账户是离线的，点「加入」直接以生存进服
     pinned = [{ name: "晨星", address: "play.example", instance: "生存" }];
     await act(async () => {
       await launcher.actions.setPinnedServerInstance("play.example", "生存");
@@ -1755,7 +1749,15 @@ describe("主页：固定服务器的「加入」", () => {
     await flush();
     click(joinButton());
     await flush();
-    expect(launcher.state.launchPrompt).toEqual({ instanceId: "生存", occupantId: "创造", occupantSessionId: sessionIdOf("创造"), occupantPhase: "running", quickPlay: SERVER });
+    expect(launcher.state.launchPrompt).toBeNull();
+    expect(callsOf(ipc, "launch_game").map((a) => [a.versionId, a.quickPlay])).toEqual([
+      ["创造", null],
+      ["生存", SERVER],
+    ]);
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      ["创造", "running"],
+      ["生存", "running"],
+    ]);
   });
 
   it("两局同时在跑：记住的实例是其中任一局时「加入」都带原因禁用，记住别的实例的照常可点", async () => {
@@ -1830,7 +1832,8 @@ describe("主页：固定服务器的「加入」", () => {
     expect(picker()).toBeNull();
   });
 
-  it("实例选择里选中的正是运行中的实例：「加入服务器」aria-disabled 并写明原因，点了既不保存也不启动；换一个实例就能加入", async () => {
+  it("实例选择里选中的正是运行中的实例：「加入服务器」aria-disabled 并写明原因，点了既不保存也不启动；换一个隔离的实例就能加入", async () => {
+    instances = instances.map((i) => (i.id === "创造" ? { ...i, isolated: true } : i));
     await mount();
     await act(async () => {
       await launcher.actions.launch("生存");
@@ -1868,7 +1871,15 @@ describe("主页：固定服务器的「加入」", () => {
     click(enabled);
     await flush();
     expect(callsOf(ipc, "set_pinned_server_instance")).toEqual([{ address: "play.example", instance: "创造" }]);
-    expect(launcher.state.launchPrompt).toEqual({ instanceId: "创造", occupantId: "生存", occupantSessionId: sessionIdOf("生存"), occupantPhase: "running", quickPlay: SERVER });
+    expect(launcher.state.launchPrompt).toBeNull();
+    expect(callsOf(ipc, "launch_game").map((a) => [a.versionId, a.quickPlay])).toEqual([
+      ["生存", null],
+      ["创造", SERVER],
+    ]);
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      ["生存", "running"],
+      ["创造", "running"],
+    ]);
   });
 
   it("实例选择里选中的实例正在移动到其他游戏目录：照常列出，「加入服务器」带同一句原因禁用，点了既不保存也不启动；换一个实例就能加入", async () => {

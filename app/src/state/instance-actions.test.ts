@@ -1,18 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACTION_ERROR, MODPACK_REIMPORT_COPY, TASK_TEXT, TASK_TOAST } from "../copy/flows";
+import type { AccountDto } from "../ipc/accounts";
 import { IpcError } from "../ipc/errors";
 import type { InstanceDto } from "../ipc/instances";
-import { GAME_EXIT_EVENT, type GameExitEvent } from "../ipc/launch";
 import type { TaskRecordDto } from "../ipc/tasks";
 import { launchView } from "../launch/launchView";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { bootOverrides, callsOf, cancelledError, configDto, deferred, emit, instanceDto, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
+import { accountDto, bootOverrides, callsOf, cancelledError, configDto, deferred, instanceDto, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
 import { describeError } from "./errors";
 import { resources } from "./resource";
 import { sessionOf } from "./selectors";
 import { isActiveTask } from "./tasks";
-import type { LauncherStore } from "./store";
+import { launchPromptCopy, type LauncherStore } from "./store";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -33,6 +33,17 @@ afterEach(() => {
   store.stop();
   vi.useRealTimers();
 });
+
+const MICROSOFT = accountDto({ account_type: "microsoft" });
+
+/** 换一个状态容器重新首查：账户库为 accountList（当前账户是第一个），实例列表为 list。 */
+async function restartWith(list: InstanceDto[], accountList: AccountDto[]): Promise<void> {
+  store.stop();
+  instances = list;
+  bootOverrides(ipc, { accounts: accountList });
+  ipc.overrides.set("list_instances", () => instances);
+  store = await startedStore();
+}
 
 function renameOnDisk(from: string, to: string): void {
   ipc.overrides.set("rename_instance", () => {
@@ -510,51 +521,223 @@ describe("改名迁移启动会话", () => {
     expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存", "生存二"]);
   });
 
-  it("替换确认里的两个实例也换成新 id；与改名无关的会话不动", async () => {
+  it("同号确认里的实例也换成新 id；与改名无关的会话不动", async () => {
+    await restartWith([instanceDto("生存", { isolated: true }), instanceDto("创造", { isolated: true })], [MICROSOFT]);
     ipc.overrides.set("launch_game", () => ({ pid: 1 }));
     await store.actions.launch("创造");
     await store.actions.launch("生存");
-    const occupantSessionId = sessionIdOf("创造");
-    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存", occupantId: "创造", occupantSessionId, occupantPhase: "running", quickPlay: null });
+    const otherSessionId = sessionIdOf("创造");
+    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay: null });
 
     renameOnDisk("生存", "生存二");
     await store.actions.renameInstance("生存", "生存二");
-    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存二", occupantId: "创造", occupantSessionId, occupantPhase: "running", quickPlay: null });
-    expect(store.getState().sessions).toMatchObject([{ taskId: occupantSessionId, instanceId: "创造", phase: "running" }]);
+    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存二", sharedWith: "创造", accountName: "Steve", quickPlay: null });
+    expect(store.getState().sessions).toMatchObject([{ taskId: otherSessionId, instanceId: "创造", phase: "running" }]);
     await settle();
   });
 });
 
-describe("替换确认", () => {
-  it("别的实例在运行时启动照旧弹替换确认；确认后只结束占用的那一局，别的实例停着的失败卡留下", async () => {
-    instances = [...instances, instanceDto("空岛")];
+describe("启动准入与同号确认", () => {
+  const AUTHLIB = accountDto({ account_type: "authlib_injector", auth_server: "Example Skin", server_url: "https://skin.example/api/yggdrasil/" });
+  const shape = () => store.getState().sessions.map((s) => [s.instanceId, s.phase]);
+  const launched = () => callsOf(ipc, "launch_game").map((a) => a.versionId);
+
+  it("另一局在加载时点别的实例：抛出谁在启动，不建会话也不调 launch_game；那一局跑起来后照常启动", async () => {
+    instances = [instanceDto("生存", { isolated: true }), instanceDto("创造", { isolated: true })];
     await store.actions.reload("instances");
-    ipc.overrides.set("launch_game", (args) => {
-      if (args.versionId === "生存") throw new IpcError("files_offline", "还缺文件", { count: 3 });
-      return { pid: 1 };
-    });
-    // 结束游戏以退出事件为准：后端结束进程后为那一局推送 killed 退出
-    ipc.overrides.set("stop_game", (args) => {
-      queueMicrotask(() => emit(GAME_EXIT_EVENT, { session_id: String(args.sessionId), version_id: "创造", exit_code: 0, crashed: false, killed: true, duration_ms: 1000 } satisfies GameExitEvent));
-      return null;
-    });
+    const loading = deferred<{ pid: number }>();
+    ipc.overrides.set("launch_game", (args) => (args.versionId === "创造" ? loading.promise : { pid: 2 }));
+    const first = store.actions.launch("创造");
+    await settle();
+
+    await expect(store.actions.launch("生存")).rejects.toThrow("「创造」正在启动，完成后才能启动其他实例");
+    expect(shape()).toEqual([["创造", "preparing"]]);
+    expect(launched()).toEqual(["创造"]);
+
+    loading.resolve({ pid: 1 });
+    await first;
+    await store.actions.launch("生存");
+    expect(shape()).toEqual([
+      ["创造", "running"],
+      ["生存", "running"],
+    ]);
+  });
+
+  it("两个不隔离的实例：别的局在跑时抛出共用游戏目录与出路，不建会话也不调 launch_game", async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+    await store.actions.launch("创造");
+    await expect(store.actions.launch("生存")).rejects.toThrow("「创造」正在运行，与此实例共用游戏目录。请为其中一个实例开启隔离后再同时运行");
+    expect(shape()).toEqual([["创造", "running"]]);
+    expect(launched()).toEqual(["创造"]);
+  });
+
+  it("离线账户、别的局在跑且此实例隔离：不弹同号确认，直接再开一局，两局并存", async () => {
+    instances = [instanceDto("生存", { isolated: true }), instanceDto("创造")];
+    await store.actions.reload("instances");
+    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+    await store.actions.launch("创造");
+    await store.actions.launch("生存");
+    expect(store.getState().launchPrompt).toBeNull();
+    expect(launched()).toEqual(["创造", "生存"]);
+    expect(shape()).toEqual([
+      ["创造", "running"],
+      ["生存", "running"],
+    ]);
+  });
+
+  it.each([
+    ["微软", MICROSOFT],
+    ["外置登录", AUTHLIB],
+  ])("%s账户正被另一局用着：弹同号确认，取消什么都不启动，确认后照常再开一局；几局都用着时写最早开的那一局", async (_name, account) => {
+    await restartWith(["生存", "创造", "空岛"].map((id) => instanceDto(id, { isolated: true })), [account]);
+    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+    await store.actions.launch("创造");
+    expect(store.getState().launchPrompt).toBeNull();
 
     await store.actions.launch("生存");
-    const failedSessionId = sessionIdOf("生存");
-    await store.actions.launch("创造");
-    const occupantSessionId = sessionIdOf("创造");
-    await store.actions.launch("空岛");
-    expect(store.getState().launchPrompt).toEqual({ instanceId: "空岛", occupantId: "创造", occupantSessionId, occupantPhase: "running", quickPlay: null });
-    expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存", "创造"]);
+    const prompt = store.getState().launchPrompt;
+    expect(prompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay: null });
+    if (prompt === null) throw new Error("应弹同号确认");
+    const copy = launchPromptCopy(prompt);
+    expect(copy).toMatchObject({ title: "用同一账户启动「生存」？", confirmLabel: "启动", tone: "primary" });
+    expect(copy.body).toContain("「创造」正在使用账户 Steve");
+    expect(launched()).toEqual(["创造"]);
 
+    await store.actions.resolveLaunchPrompt(false);
+    expect(store.getState().launchPrompt).toBeNull();
+    expect(launched()).toEqual(["创造"]);
+    expect(shape()).toEqual([["创造", "running"]]);
+
+    await store.actions.launch("生存");
     await store.actions.resolveLaunchPrompt(true);
-    await settle();
-    expect(callsOf(ipc, "stop_game")).toEqual([{ sessionId: occupantSessionId }]);
-    expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存", "创造", "空岛"]);
-    expect(store.getState().sessions).toMatchObject([
-      { taskId: failedSessionId, instanceId: "生存", phase: "failed" },
-      { instanceId: "空岛", phase: "running" },
+    expect(store.getState().launchPrompt).toBeNull();
+    expect(launched()).toEqual(["创造", "生存"]);
+    expect(store.getState().sessions.map((s) => [s.instanceId, s.phase, s.accountUuid])).toEqual([
+      ["创造", "running", account.uuid],
+      ["生存", "running", account.uuid],
     ]);
+
+    await store.actions.launch("空岛");
+    expect(store.getState().launchPrompt).toEqual({ instanceId: "空岛", sharedWith: "创造", accountName: "Steve", quickPlay: null });
+  });
+
+  it("另一局用的是别的微软账户：不弹同号确认", async () => {
+    const second = accountDto({ uuid: "00000000-0000-0000-0000-00000000a002", name: "Alex", account_type: "microsoft" });
+    await restartWith([instanceDto("生存", { isolated: true }), instanceDto("创造", { isolated: true })], [MICROSOFT, second]);
+    let current = MICROSOFT;
+    ipc.overrides.set("current_account", () => current);
+    ipc.overrides.set("set_current_account", (args) => {
+      current = args.uuid === second.uuid ? second : MICROSOFT;
+      return null;
+    });
+    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+    await store.actions.launch("创造");
+    await store.actions.selectAccount(second.uuid);
+    await store.actions.launch("生存");
+    expect(store.getState().launchPrompt).toBeNull();
+    expect(callsOf(ipc, "launch_game").map((a) => [a.versionId, a.accountUuid])).toEqual([
+      ["创造", MICROSOFT.uuid],
+      ["生存", second.uuid],
+    ]);
+  });
+
+  describe("失败卡上的「以离线方式进单人」", () => {
+    /** 「生存」以服务故障失败，接着「创造」用同一个微软账户启动、launch_game 的结局由 other 给；返回失败卡上的这个动作。 */
+    const failThenLaunchOther = async (other: () => unknown) => {
+      await restartWith([instanceDto("生存", { isolated: true }), instanceDto("创造", { isolated: true })], [MICROSOFT]);
+      ipc.overrides.set("launch_game", (args) => {
+        if (args.versionId === "创造") return other();
+        if (args.offlineFallback !== true) throw new IpcError("account_service_down", "微软登录服务暂时不可用", { account: "Steve", status: 503 });
+        return { pid: 3, offline: true };
+      });
+      await store.actions.launch("生存");
+      const fix = store.actions.failureFix(sessionIdOf("生存"), "launch_offline_once");
+      if (!("run" in fix)) throw new Error("以离线方式进单人应是命令类修复动作");
+      void store.actions.launch("创造");
+      await settle();
+      return fix;
+    };
+
+    it("别的局只是在跑（同一账户、不共用工作目录）：照常启动，不弹同号确认，两局并存", async () => {
+      const fix = await failThenLaunchOther(() => ({ pid: 2 }));
+      expect(shape()).toEqual([
+        ["生存", "failed"],
+        ["创造", "running"],
+      ]);
+      await fix.run();
+      expect(store.getState().launchPrompt).toBeNull();
+      expect(callsOf(ipc, "launch_game").map((a) => [a.versionId, a.offlineFallback])).toEqual([
+        ["生存", false],
+        ["创造", false],
+        ["生存", true],
+      ]);
+      expect(shape()).toEqual([
+        ["创造", "running"],
+        ["生存", "running"],
+      ]);
+    });
+
+    it("别的局正在加载：抛出谁在启动，不发起启动，失败卡留着", async () => {
+      const loading = deferred<{ pid: number }>();
+      const fix = await failThenLaunchOther(() => loading.promise);
+      await expect(fix.run()).rejects.toThrow("「创造」正在启动，完成后才能启动其他实例");
+      expect(callsOf(ipc, "launch_game")).toHaveLength(2);
+      expect(shape()).toEqual([
+        ["生存", "failed"],
+        ["创造", "preparing"],
+      ]);
+      loading.resolve({ pid: 2 });
+      await settle();
+    });
+  });
+
+  describe("补全完成后接着启动", () => {
+    const REPAIRED = { reinstalled: false, libraries: 0, assets: 0, natives: 0 };
+
+    it("别的局正在加载：不启动，只发带「启动」的已修复通知", async () => {
+      instances = [instanceDto("生存", { status: "broken", broken_reason: "缺少客户端 jar" }), instanceDto("创造", { isolated: true })];
+      await store.actions.reload("instances");
+      const repair = deferred<void>();
+      ipc.overrides.set("repair_instance", async () => {
+        await repair.promise;
+        instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存") : i));
+        return REPAIRED;
+      });
+      const loading = deferred<{ pid: number }>();
+      ipc.overrides.set("launch_game", () => loading.promise);
+      // 修得好的损坏实例点启动：排上补全，完成后接着启动
+      await store.actions.launch("生存");
+      await settle();
+      void store.actions.launch("创造");
+      await settle();
+      expect(shape()).toEqual([["创造", "preparing"]]);
+
+      repair.resolve();
+      await settle();
+      expect(store.getState().tasks.map((t) => [t.status, t.title])).toEqual([["done", "补全「生存」的游戏文件"]]);
+      expect(launched()).toEqual(["创造"]);
+      expect(store.getState().toasts.filter((t) => t.tone === "success")).toMatchObject([{ title: "「生存」已修复", action: { label: "启动" } }]);
+      loading.resolve({ pid: 1 });
+      await settle();
+    });
+
+    it("别的局只是在跑、此实例隔离：照常接着启动，两局并存", async () => {
+      instances = [instanceDto("生存", { status: "broken", broken_reason: "缺少客户端 jar", isolated: true }), instanceDto("创造")];
+      await store.actions.reload("instances");
+      ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+      await store.actions.launch("创造");
+      ipc.overrides.set("repair_instance", () => {
+        instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { isolated: true }) : i));
+        return REPAIRED;
+      });
+      await store.actions.launch("生存");
+      await settle();
+      expect(launched()).toEqual(["创造", "生存"]);
+      expect(shape()).toEqual([
+        ["创造", "running"],
+        ["生存", "running"],
+      ]);
+    });
   });
 });
 
