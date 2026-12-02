@@ -13,6 +13,8 @@ export type { CrashClueDto, CrashReportDto, CrashSuspectDto, LaunchLogDto } from
 export type { HistoryEvent, RollbackCheck } from "../../ipc/history";
 export type { InstanceContentDto, MoveBlockerDto, MovePreviewDto, PackDto, ResourcePackDto, ShaderPackDto, WorldDto } from "../../ipc/instances";
 export type { DependencyIssue, DependencyRepairPlan, InstalledMod, ModChangelog, ModDependencyNode, ModDependencyReport, ModMetadata, ModSource, RepairTarget, UnresolvedRequirement, UpdateCandidate, UpdateHold } from "../../ipc/mods";
+/** 补装计划只在点「安装缺少的前置」时联网算一次，结果直接交给确认框，不进资源缓存。 */
+export { planDependencyRepair } from "../../ipc/mods";
 export { EXPORT_EXTRAS } from "../../ipc/modpack";
 export type { ExportBundledModDto, ExportExtra, ExportExtraStatDto, ModpackExportOptions, ModpackExportPreviewDto } from "../../ipc/modpack";
 

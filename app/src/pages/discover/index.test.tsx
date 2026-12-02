@@ -1533,6 +1533,7 @@ describe("发现页：整合包", () => {
       remote_bytes: 0,
       override_files: 0,
       override_bytes: 0,
+      bundled_jars: [],
       mods: [],
       optional_extras: [],
       blocked_files: [],
@@ -1619,6 +1620,7 @@ describe("发现页：整合包", () => {
         remote_bytes: 9 * 1_048_576,
         override_files: 3,
         override_bytes: 512,
+        bundled_jars: [],
       });
       await settle();
     });
@@ -1644,6 +1646,7 @@ describe("发现页：整合包", () => {
         remote_bytes: 3 * 1024 * 1024,
         override_files: 8,
         override_bytes: 4096,
+        bundled_jars: [],
         mods: packMods(96),
         optional_extras: [],
         blocked_files: [],
@@ -1699,6 +1702,7 @@ describe("发现页：平台整合包的清单摘要与同包提醒", () => {
     remote_bytes: 9 * 1_048_576,
     override_files: 3,
     override_bytes: 512,
+    bundled_jars: [],
     ...overrides,
   });
 
@@ -1927,6 +1931,7 @@ describe("发现页：本地整合包的三种入口", () => {
     remote_bytes: 2048,
     override_files: 3,
     override_bytes: 512,
+    bundled_jars: [],
     mods: packMods(10),
     optional_extras: [],
     blocked_files: [],
@@ -2974,6 +2979,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
       remote_bytes: 4096,
       override_files: 0,
       override_bytes: 0,
+      bundled_jars: [],
     };
 
     const blockedSummary = async () => {

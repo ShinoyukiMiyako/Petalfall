@@ -10,8 +10,6 @@ import { hueOf } from "../../art/illustrations/seed";
 import { ACTION_ERROR, TOAST_COPY } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatDate } from "../../domain/format";
-// sk-guard-allow T6: 补装计划是一次性的联网只读查询，不进资源缓存，状态层还没有它的入口
-import { planDependencyRepair } from "../../ipc/mods";
 import { fade, SPRING_PARAMS } from "../../lib/motion";
 import { observeReflow, useReflow } from "../../lib/reflow";
 import { useMounted } from "../../lib/useMounted";
@@ -20,7 +18,7 @@ import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { describeError, errorRecord } from "../../state/errors";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
-import { useInstanceMods, useModDependencies, type InstalledMod, type UpdateCandidate, type UpdateHold } from "../../state/queries/instance";
+import { planDependencyRepair, useInstanceMods, useModDependencies, type InstalledMod, type UpdateCandidate, type UpdateHold } from "../../state/queries/instance";
 import type { ResourceResult } from "../../state/resource";
 import { modFilesBeingUpdated, progressTrack } from "../../state/tasks";
 import { Appear } from "../../ui/Appear";
