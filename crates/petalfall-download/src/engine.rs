@@ -12,6 +12,9 @@
 //! 5. 分片路径在某个源上彻底失败后自动回退为整文件单请求，宁可失去并行加速也要把文件装上。
 //! 6. 合并到同目录临时文件，校验大小与 sha1，最后原子 rename 覆盖目标。sha1 在写盘的同时算好，
 //!    不把刚写完的文件再读一遍；落盘是否 fsync 见 [`Landing`]。
+//!    声明了大小的任务在读响应体时就截断：整文件按声明的大小、分片按区间长度，一超出即中止，
+//!    不往盘上多写，报 [`Error::SizeMismatch`]。对所有声明了大小的任务生效、不按主机区分：超长的
+//!    响应体本来就过不了合并后的大小校验，截断只把这个必然的失败提前，成功路径不变（见 [`stream_to_file`]）。
 //! 7. 大文件的网络传输段由吞吐看门狗盯着（见 [`crate::watchdog`]）：终点慢到窗口平均低于阈值、
 //!    且不是带宽被大家分走，就向原地址重新取一个终点，已完整的分片保留、只续传没下完的；取不到
 //!    新终点或这个源的换终点额度用完即换源；已是最后一个源时关掉看门狗在当前终点上续传，后面的源
@@ -488,6 +491,7 @@ impl Downloader {
                     job.file,
                     net,
                     landing.hasher(),
+                    job.task.size,
                     durable,
                 )
                 .await
@@ -664,6 +668,7 @@ impl Downloader {
                     file,
                     cancel,
                     landing.hasher(),
+                    Some(total),
                     durable,
                 )
                 .await
@@ -679,8 +684,17 @@ impl Downloader {
             // 206：写首片。首片每次尝试都重下（一个块尺寸，代价可忽略），确保 Range 支持性判定可靠。
             // 分片不算摘要：合并时按序读回来一次性算，乱序到达的分片没法边写边算。
             let part0 = part_path(&task.dest, first.index);
-            let written0 =
-                stream_to_file(resp0, route.lane(), &part0, file, cancel, None, durable).await?;
+            let written0 = stream_to_file(
+                resp0,
+                route.lane(),
+                &part0,
+                file,
+                cancel,
+                None,
+                Some(first.byte_len()),
+                durable,
+            )
+            .await?;
             if written0 != first.byte_len() {
                 let _ = tokio::fs::remove_file(&part0).await;
                 return Err(Error::IncompleteBody {
@@ -1369,7 +1383,18 @@ async fn download_one_chunk(
             url: url.to_owned(),
         });
     }
-    let written = stream_to_file(resp, route.lane(), part, file, cancel, None, durable).await?;
+    let written = stream_to_file(
+        resp,
+        route.lane(),
+        part,
+        file,
+        cancel,
+        None,
+        Some(chunk.byte_len()),
+        durable,
+    )
+    .await?;
+    // 超长的已在读的时候截下；到这里不等只可能是短了。
     if written != chunk.byte_len() {
         let _ = tokio::fs::remove_file(part).await;
         return Err(Error::IncompleteBody {
@@ -1388,8 +1413,15 @@ const WRITE_BUFFER: usize = 128 * 1024;
 /// 流式把响应体写入文件（覆盖），逐段累加进度；`hasher` 提供时同时喂给摘要，`durable` 时写完 fsync。
 /// 返回写入字节数。`lane` 是发出这个请求的客户端。
 ///
+/// `limit` 是这条响应体最多该有的字节数（整文件为任务声明的大小，分片为区间长度）。收到的一段会让
+/// 累计超过它时，这一段不写盘、不计进度，放弃写入器、删掉已写的文件，报 [`Error::SizeMismatch`]。
+/// 对所有声明了大小的任务一律生效、不按主机区分：超长的响应体本来就会在合并后的大小校验里失败、
+/// 产物被删，截断只是把这个必然的失败提前到多写之前，成功路径一个都不变。删掉文件是因为超长的分片
+/// 可能恰好已写满整片长度，留着会被续传当成完整的分片复用。`None` 不截断。
+///
 /// 取消只在读下一段响应体时观察；返回任何错误前都先等在途的写完成，半截文件交给调用方清理时
 /// 不会与那次写赛跑。
+#[allow(clippy::too_many_arguments)]
 async fn stream_to_file(
     mut resp: reqwest::Response,
     lane: Lane,
@@ -1397,6 +1429,7 @@ async fn stream_to_file(
     progress: &FileProgress,
     cancel: Option<&CancellationToken>,
     mut hasher: Option<&mut Sha1Hasher>,
+    limit: Option<u64>,
     durable: bool,
 ) -> Result<u64> {
     let url = resp.url().as_str().to_owned();
@@ -1412,6 +1445,16 @@ async fn stream_to_file(
         loop {
             match until_cancelled(cancel, resp.chunk()).await? {
                 Ok(Some(bytes)) => {
+                    let reached = written + bytes.len() as u64;
+                    if let Some(limit) = limit
+                        && reached > limit
+                    {
+                        return Err(Error::SizeMismatch {
+                            url: url.clone(),
+                            expected: limit,
+                            actual: reached,
+                        });
+                    }
                     writer
                         .write_all(&bytes)
                         .await
@@ -1419,7 +1462,7 @@ async fn stream_to_file(
                     if let Some(hasher) = &mut hasher {
                         hasher.update(&bytes);
                     }
-                    written += bytes.len() as u64;
+                    written = reached;
                     progress.transferred(bytes.len() as u64);
                 }
                 Ok(None) => break,
@@ -1436,6 +1479,9 @@ async fn stream_to_file(
     .await;
     if let Err(err) = pumped {
         abandon(writer).await;
+        if matches!(err, Error::SizeMismatch { .. }) {
+            remove_if_present(path).await;
+        }
         return Err(err);
     }
     if durable {
