@@ -1060,7 +1060,7 @@ IP 地址（规则 12）：四段式的版本号（Java 的 `17.0.8.1`、Forge �
 | `petalfall://account-changed` | 后台改写了账户记录（后台提前续期、启动前的验证与续期、启动时顺带同步的外置档案）：`{ uuid }`，前端重读账户列表并让这个账户的皮肤查询失效；通知积压时 `uuid` 为 null，前端整份重读、全部皮肤查询失效；界面自己发起的账户操作不推，见「账户续期」 |
 | `petalfall://art-changed` | 原版材质源或全景的可用性变化，前端据此清空位图缓存并重绘 |
 | `petalfall://window-drop` | 拖进、拖出、松开在主窗口上：`{ type: "enter" \| "drop", content }` 或 `{ type: "leave" }`，`content` 为 `{ kind: "files", paths }` 或 `{ kind: "auth_server", url }` |
-| `petalfall://plugin` | 插件系统的事件（`PluginEvent`），按 `kind` 分：`notify`（`{ plugin_id, plugin_name, tone, text, screened }`，限流与文字过滤已在后端做完，`screened` 为 `device_code` 时前端不显示原文）、`panel_changed`（`{ plugin_id, panel_id, instance_id }`）、`registry_changed`（登记表改过，前端让插件概览失效）、`disabled`（`{ plugin_id, plugin_name, reason }`，`reason` 是停用原因或 `runtime_off`） |
+| `petalfall://plugin` | 插件系统的事件（`PluginEvent`），按 `kind` 分：`notify`（`{ plugin_id, plugin_name, tone, text, screened }`，限流与文字过滤已在后端做完，`screened` 为 `device_code` 时前端不显示原文）、`panel_changed`（`{ plugin_id, panel_id, instance_id }`）、`registry_changed`（登记表改过，前端让插件概览与索引失效：索引条目带已安装版本；面板不跟着失效，渲染时的崩溃也会改登记表）、`disabled`（`{ plugin_id, plugin_name, reason }`，`reason` 是停用原因或 `runtime_off`） |
 
 事件名前缀 `petalfall` 在前后端各写一份字面量，不引用品牌常量：事件不落盘，两边在同一份构建里对得上即可。
 

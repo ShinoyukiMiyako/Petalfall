@@ -214,7 +214,7 @@ describe("插件分区：系统与开发者模式", () => {
     expect(callsOf(ipc, "plugin_index")).toEqual([{ refresh: false }]);
   });
 
-  it("每次打开分区都向后端要一次索引（是否重取由后端按缓存时刻定）；「刷新」跳过缓存", async () => {
+  it("每次打开分区都向后端要一次索引（是否重取由后端按缓存时刻定）；「刷新」跳过缓存，拿回的索引直接显示、不再多问一次", async () => {
     await enableSystem();
     await mount();
     expect(callsOf(ipc, "plugin_index")).toEqual([{ refresh: false }]);
@@ -223,8 +223,13 @@ describe("插件分区：系统与开发者模式", () => {
     act(() => nav.replace({ page: "settings", section: "plugins" }));
     await flush();
     expect(callsOf(ipc, "plugin_index")).toEqual([{ refresh: false }, { refresh: false }]);
+    const index = await mockInvoke<{ entries: { id: string; description: string }[] }>("plugin_index", { refresh: false });
+    ipc.overrides.set("plugin_index", (args) =>
+      args.refresh === true ? { ...index, entries: index.entries.map((entry) => (entry.id === BOARD ? { ...entry, description: "重取后的简介" } : entry)) } : index,
+    );
     await click(button("刷新"));
-    expect(callsOf(ipc, "plugin_index")).toEqual([{ refresh: false }, { refresh: false }, { refresh: true }, { refresh: false }]);
+    expect(callsOf(ipc, "plugin_index")).toEqual([{ refresh: false }, { refresh: false }, { refresh: true }]);
+    expect(all("li").find((li) => li.textContent?.startsWith(BOARD_NAME))?.textContent).toContain("重取后的简介");
   });
 
   it("开发者模式关时没有旁加载入口与开发者工具；开启后才有", async () => {

@@ -102,7 +102,7 @@ import { MANUAL_LOGIN, type DeviceLogin, type LoginIntent, type LoginKind, type 
 import { network as appNetwork, type NetworkMonitor } from "./online";
 import { MODPACK_SUMMARY_RESOURCE } from "./queries/discover";
 import { MODPACK_UPDATE_RESOURCE } from "./queries/modpack-follow";
-import { invalidatePluginOverview, PLUGIN_PANEL_RESOURCE } from "./queries/plugins";
+import { invalidatePluginIndex, invalidatePluginOverview, PLUGIN_PANEL_RESOURCE } from "./queries/plugins";
 import { invalidate as invalidateResources, resources } from "./resource";
 import type { Route } from "./route";
 import { activeSession, activeSessions, anyGameActive, gameDirectoryBusy, sessionById, sessionOf } from "./selectors";
@@ -2088,8 +2088,11 @@ export class LauncherStore {
         this.pushToast("warning", PLUGIN_COPY.disabled[event.reason](event.plugin_name));
         invalidatePluginOverview();
         return;
+      // 索引条目带「已安装版本」，后台自动更新换了版本也要跟着变；读索引走后端缓存，不联网。
+      // 面板不在这里失效：渲染时插件崩溃也会记进登记表，失效重渲染会连着崩到被停用
       case "registry_changed":
         invalidatePluginOverview();
+        invalidatePluginIndex();
         return;
       case "panel_changed": {
         // 不带实例的变更作用于这个面板在所有实例上的界面（资源键按冒号分段前缀失效）

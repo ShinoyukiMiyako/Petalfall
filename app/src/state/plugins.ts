@@ -6,7 +6,7 @@
 
 import * as ipc from "../ipc/plugins";
 import type { PluginIndexDto, PluginInstallPreviewDto, PluginInstallSource, PluginJsonValue, PluginLogDto, PluginOverviewDto, PluginSettingValue, PluginSummaryDto, PluginViewDto, PluginViewIssueDto } from "../ipc/plugins";
-import { invalidatePluginIndex, invalidatePluginOverview, invalidatePluginPanels, PLUGIN_OVERVIEW_RESOURCE } from "./queries/plugins";
+import { invalidatePluginIndex, invalidatePluginOverview, invalidatePluginPanels, PLUGIN_INDEX_RESOURCE, PLUGIN_OVERVIEW_RESOURCE } from "./queries/plugins";
 import { resources } from "./resource";
 
 export type {
@@ -107,10 +107,13 @@ export async function setSetting(id: string, key: string, value: PluginSettingVa
   return plugin;
 }
 
-/** 跳过缓存重取索引；索引列表与概览（索引时刻、有无新版本）随之失效。 */
+/**
+ * 跳过缓存重取索引；概览（索引时刻、有无新版本）随之失效。重取回来的就是最新索引，直接交给索引列表，
+ * 不再让它失效后按 refresh=false 多问一次。只在索引卡订阅着索引时调用。
+ */
 export async function refreshIndex(): Promise<PluginIndexDto> {
   const index = await ipc.pluginIndex(true);
-  invalidatePluginIndex();
+  resources.reloadWith(PLUGIN_INDEX_RESOURCE, () => Promise.resolve(index));
   invalidatePluginOverview();
   return index;
 }

@@ -5,7 +5,7 @@ import { PLUGIN_COPY } from "../copy/plugins";
 import { PLUGIN_EVENT, type PluginEventDto } from "../ipc/plugins";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, emit, resetRecorder, settle, startedStore } from "../test/launcher";
-import { PLUGIN_OVERVIEW_RESOURCE, PLUGIN_PANEL_RESOURCE } from "./queries/plugins";
+import { PLUGIN_INDEX_RESOURCE, PLUGIN_OVERVIEW_RESOURCE, PLUGIN_PANEL_RESOURCE } from "./queries/plugins";
 import { resources } from "./resource";
 import type { LauncherStore } from "./store";
 
@@ -82,11 +82,18 @@ describe("插件被宿主停用", () => {
 });
 
 describe("登记表与面板变化", () => {
-  it("登记表变化：插件概览失效重读，不弹通知", async () => {
-    const read = counter();
-    expect(await resources.read(PLUGIN_OVERVIEW_RESOURCE, read)).toBe(1);
+  it("登记表变化：插件概览与索引（条目带已安装版本）失效重读，面板不动，不弹通知", async () => {
+    const overview = counter();
+    const index = counter();
+    const panel = counter();
+    const panelKey = `${PLUGIN_PANEL_RESOURCE}:${BOARD.plugin_id}:board:生存`;
+    expect(await resources.read(PLUGIN_OVERVIEW_RESOURCE, overview)).toBe(1);
+    expect(await resources.read(PLUGIN_INDEX_RESOURCE, index)).toBe(1);
+    expect(await resources.read(panelKey, panel)).toBe(1);
     await send({ kind: "registry_changed" });
-    expect(await resources.read(PLUGIN_OVERVIEW_RESOURCE, read)).toBe(2);
+    expect(await resources.read(PLUGIN_OVERVIEW_RESOURCE, overview)).toBe(2);
+    expect(await resources.read(PLUGIN_INDEX_RESOURCE, index)).toBe(2);
+    expect(await resources.read(panelKey, panel)).toBe(1);
     expect(toasts(store)).toEqual([]);
   });
 
