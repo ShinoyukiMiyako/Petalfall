@@ -2,19 +2,22 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConfigDto } from "../../ipc/config";
+import { IpcError } from "../../ipc/errors";
 import { mockInvoke } from "../../ipc/mock";
+import { reset as resetConfigMock } from "../../ipc/mock/handlers/config";
 import { MOCK_DOWNLOADS_DIR, reset as resetModpackMock, seedMockDownloads } from "../../ipc/mock/handlers/modpack";
 import { APP_NAME } from "../../lib/app-info";
 import { OverlayProvider, OverlayRoot } from "../../shell/overlay";
 import { LauncherProvider } from "../../state/launcher";
-import type { BlockedFileDto } from "../../state/store";
+import { LauncherStore, type BlockedFileDto } from "../../state/store";
 import { drainFrames, render, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, resetRecorder, settle } from "../../test/launcher";
+import listStyles from "../../ui/ListRow.module.css";
 import modalStyles from "../../ui/Modal.module.css";
-import { BlockedFilesModal, Fade, type BlockedOrigin } from "./BlockedFilesModal";
+import { BlockedFilesModal, DOWNLOADS_POLL_MS, Fade, mergeFound, type BlockedOrigin } from "./BlockedFilesModal";
 import styles from "./pack.module.css";
-import { PickFolderProvider } from "./platform";
+import { PickFolderProvider, type PickFolder } from "./platform";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -258,5 +261,260 @@ describe("清单上关于「自动下载受限的 CurseForge 文件」的提示"
       expect(document.activeElement).toBe(footerButton("重新安装"));
       expect(onAllFound).not.toHaveBeenCalled();
     });
+  });
+});
+
+const watchedFile = (name: string, id: number): BlockedFileDto => ({
+  project_id: 9,
+  file_id: id,
+  file_name: name,
+  web_url: `https://www.curseforge.com/minecraft/mc-mods/locked/files/${id}`,
+  destination: `mods/${name}`,
+  sha1: "a".repeat(40),
+  fingerprint: 0,
+  size: 3,
+});
+
+describe("mergeFound：自动识别的结果并进已有状态", () => {
+  const FILES = [watchedFile("locked.jar", 90), watchedFile("dep.jar", 91)];
+  const claimed = (...ids: number[]) => ({ claimed: ids.map((id) => ({ file_id: id, source_path: `${MOCK_DOWNLOADS_DIR}\\${id}.jar` })), missing: [] });
+
+  it("还没有状态、也没认领到：仍是 null，不出「尚未找到」", () => {
+    expect(mergeFound(FILES, null, { claimed: [], missing: [90, 91] })).toBeNull();
+  });
+
+  it("还没有状态、认领到一个：只含这一个「已找到」，没找到的不记成「尚未找到」", () => {
+    expect(mergeFound(FILES, null, claimed(90))).toEqual(new Map([[90, "found"]]));
+  });
+
+  it("手动检查标过「尚未找到」的被认领后变「已找到」，其余不动，原状态不被改", () => {
+    const prev = new Map([
+      [90, "missing" as const],
+      [91, "missing" as const],
+    ]);
+    expect(mergeFound(FILES, prev, claimed(91))).toEqual(
+      new Map([
+        [90, "missing"],
+        [91, "found"],
+      ]),
+    );
+    expect(prev.get(91)).toBe("missing");
+  });
+
+  it("没有新找到的：返回原状态本身，不触发重绘", () => {
+    const prev = new Map([[90, "found" as const]]);
+    expect(mergeFound(FILES, prev, claimed())).toBe(prev);
+    expect(mergeFound(FILES, prev, claimed(90))).toBe(prev);
+  });
+
+  it("结果里有清单外的文件：后端违反了契约，抛错", () => {
+    expect(() => mergeFound(FILES, null, claimed(90, 99))).toThrow("自动识别的结果里有清单外的文件 99");
+  });
+});
+
+describe("清单打开期间自动识别下载文件夹", () => {
+  const FILES = [watchedFile("locked.jar", 90), watchedFile("dep.jar", 91)];
+  const CMD = "claim_blocked_files_from_downloads";
+  let store: LauncherStore;
+
+  const flush = () =>
+    act(async () => {
+      await settle();
+    });
+
+  const advance = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+      await settle();
+    });
+
+  beforeEach(async () => {
+    await drainFrames();
+    vi.useFakeTimers();
+    resetRecorder(ipc);
+    resetModpackMock();
+    resetConfigMock();
+    stubResizeObserver();
+    store = new LauncherStore();
+  });
+
+  /** 界面读到的设置与假后端的开关一致：假后端按自己的开关决定这条命令报不报 invalid_argument。 */
+  async function watching(enabled: boolean) {
+    bootOverrides(ipc, { config: configDto({ watch_downloads_for_curseforge_files: enabled }) });
+    await mockInvoke("update_config", { watchDownloadsForCurseforgeFiles: enabled });
+  }
+
+  function tree(open: boolean, onAllFound: () => void, pick: PickFolder) {
+    return (
+      <LauncherProvider store={store}>
+        <OverlayProvider>
+          <PickFolderProvider value={pick}>
+            <BlockedFilesModal open={open} files={FILES} origin="import" onClose={() => undefined} onAllFound={onAllFound} />
+          </PickFolderProvider>
+          <OverlayRoot />
+        </OverlayProvider>
+      </LauncherProvider>
+    );
+  }
+
+  async function mount(onAllFound: () => void = () => undefined, pick: PickFolder = () => Promise.resolve(MOCK_DOWNLOADS_DIR)) {
+    view = render(tree(true, onAllFound, pick));
+    await flush();
+  }
+
+  /** 每次自动识别交给后端的文件名，按先后。 */
+  const sent = () => callsOf(ipc, CMD).map((args) => (args.files as BlockedFileDto[]).map((f) => f.file_name));
+
+  function dialog(): HTMLElement {
+    const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
+    if (dialogs.length !== 1) throw new Error(`应当恰好开着 1 个弹窗，实际 ${dialogs.length} 个`);
+    return dialogs[0];
+  }
+
+  /** 此刻显示的文字：去掉正在淡出的旧标签与旧说明。 */
+  function shownText(el: Element): string | null {
+    const copy = el.cloneNode(true) as Element;
+    copy.querySelectorAll("[data-exiting]").forEach((exiting) => exiting.remove());
+    return copy.textContent;
+  }
+
+  function row(name: string): Element {
+    const title = [...dialog().querySelectorAll(`.${styles.blockedName}`)].find((el) => el.textContent === name);
+    if (title === undefined) throw new Error(`清单里没有 ${name}`);
+    const found = title.closest(`.${listStyles.row}`);
+    if (found === null) throw new Error(`${name} 不在列表行里`);
+    return found;
+  }
+
+  function primary(): HTMLButtonElement {
+    const buttons = dialog().querySelectorAll<HTMLButtonElement>(`.${modalStyles.footer} button`);
+    return buttons[buttons.length - 1];
+  }
+
+  const primaryLabel = () => {
+    const current = primary().querySelector("[data-current]");
+    return (current === null ? primary() : current).textContent;
+  };
+
+  it("开着：打开即查一次，之后每 2000 ms 一次；文件出现后那一行变「已找到」，下一拍只交剩下的；全部找到后主按钮变「继续导入」，不再查", async () => {
+    await watching(true);
+    const onAllFound = vi.fn();
+    await mount(onAllFound);
+    expect(sent()).toEqual([["locked.jar", "dep.jar"]]);
+    expect(shownText(row("locked.jar"))).not.toContain("尚未找到");
+
+    await advance(DOWNLOADS_POLL_MS - 1);
+    expect(sent()).toHaveLength(1);
+    await advance(1);
+    expect(sent()).toHaveLength(2);
+
+    seedMockDownloads(["locked.jar"]);
+    await advance(DOWNLOADS_POLL_MS);
+    expect(sent()).toHaveLength(3);
+    expect(shownText(row("locked.jar"))).toContain("已找到");
+    expect(shownText(row("locked.jar"))).not.toContain("打开网页");
+    // 没人点过检查：没找到的那一行不出警告标签
+    expect(shownText(row("dep.jar"))).not.toContain("尚未找到");
+    expect(shownText(dialog())).toContain("已找到 1 个，仍缺 1 个。");
+    expect(primaryLabel()).toBe("已下载，重新检查");
+
+    await advance(DOWNLOADS_POLL_MS);
+    expect(sent()[3]).toEqual(["dep.jar"]);
+
+    seedMockDownloads(["dep.jar"]);
+    await advance(DOWNLOADS_POLL_MS);
+    expect(sent()).toHaveLength(5);
+    expect(sent()[4]).toEqual(["dep.jar"]);
+    expect(shownText(dialog())).toContain("2 个文件都已找到。");
+    expect(primaryLabel()).toBe("继续导入");
+
+    await advance(DOWNLOADS_POLL_MS * 5);
+    expect(sent()).toHaveLength(5);
+    expect(onAllFound).not.toHaveBeenCalled();
+    act(() => primary().click());
+    await flush();
+    expect(onAllFound).toHaveBeenCalledTimes(1);
+    expect(callsOf(ipc, "claim_blocked_files")).toEqual([]);
+  });
+
+  it("关掉清单后不再查", async () => {
+    await watching(true);
+    const onAllFound = () => undefined;
+    const pick = () => Promise.resolve(MOCK_DOWNLOADS_DIR);
+    await mount(onAllFound, pick);
+    expect(sent()).toHaveLength(1);
+
+    view?.rerender(tree(false, onAllFound, pick));
+    await advance(DOWNLOADS_POLL_MS * 3);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it.each<[string, boolean, string, string, number]>([
+    ["关着：从不查，说明与脚注是原文", false, "这 2 个文件的作者不允许启动器直接下载。请从 CurseForge 网页下载后，返回此处重新检查。", "下载完成后请选择文件所在的文件夹", 0],
+    ["开着：说明与脚注换成自动识别的说法", true, "这 2 个文件的作者不允许启动器直接下载。请从 CurseForge 网页下载。文件保存到系统的下载文件夹后将自动识别。", "文件保存在其他位置时，请选择文件所在的文件夹", 4],
+  ])("%s", async (_name, enabled, intro, footNote, calls) => {
+    await watching(enabled);
+    await mount();
+    await advance(DOWNLOADS_POLL_MS * 3);
+    expect(sent()).toHaveLength(calls);
+    expect(dialog().querySelector(`.${styles.blockedIntro}`)?.textContent).toBe(intro);
+    expect(dialog().querySelector(`.${styles.blockedFootNote}`)?.textContent).toBe(footNote);
+  });
+
+  it("手动检查进行中（选文件夹还没回来）不发自动检查；手动检查结束后接着查", async () => {
+    await watching(true);
+    const picked = deferred<string | null>();
+    await mount(undefined, () => picked.promise);
+    expect(sent()).toHaveLength(1);
+
+    act(() => primary().click());
+    await flush();
+    await advance(DOWNLOADS_POLL_MS * 3);
+    expect(sent()).toHaveLength(1);
+
+    await act(async () => {
+      picked.resolve(null);
+      await settle();
+    });
+    await advance(DOWNLOADS_POLL_MS);
+    expect(sent()).toHaveLength(2);
+  });
+
+  it("上一次自动识别还没回来时跳过这一拍，回来后照常", async () => {
+    await watching(true);
+    const gate = deferred<void>();
+    ipc.overrides.set(CMD, (args) => gate.promise.then(() => mockInvoke(CMD, args)));
+    await mount();
+    await advance(DOWNLOADS_POLL_MS * 3);
+    expect(sent()).toHaveLength(1);
+
+    await act(async () => {
+      gate.resolve();
+      await settle();
+    });
+    await advance(DOWNLOADS_POLL_MS);
+    expect(sent()).toHaveLength(2);
+  });
+
+  it("命令报错：出一条错误通知，本次打开期间不再自动查；「已下载，重新检查」仍可用", async () => {
+    await watching(true);
+    ipc.overrides.set(CMD, () => {
+      throw new IpcError("io", "未找到系统的下载文件夹");
+    });
+    await mount();
+    expect(sent()).toHaveLength(1);
+    const errors = () => store.getState().toasts.filter((t) => t.tone === "error").map((t) => [t.title, t.body]);
+    expect(errors()).toEqual([["无法自动识别下载文件夹中的文件", "未找到系统的下载文件夹"]]);
+
+    await advance(DOWNLOADS_POLL_MS * 3);
+    expect(sent()).toHaveLength(1);
+    expect(errors()).toHaveLength(1);
+
+    seedMockDownloads(["locked.jar", "dep.jar"]);
+    act(() => primary().click());
+    await flush();
+    expect(callsOf(ipc, "claim_blocked_files")).toHaveLength(1);
+    expect(shownText(dialog())).toContain("2 个文件都已找到。");
+    expect(sent()).toHaveLength(1);
   });
 });

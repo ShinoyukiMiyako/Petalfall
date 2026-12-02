@@ -1,5 +1,8 @@
 // 需要手动下载的文件清单：作者不允许启动器直接下载的 CurseForge 文件，逐个给出它在网页上的文件页；用户下载好后
-// 选文件所在的文件夹，后端按 sha1 或指纹认领进暂存位（不看文件名，被浏览器改过名的也认得出）。
+// 选文件所在的文件夹，后端按文件名或大小挑出候选、再按 sha1 或指纹校验，认领进暂存位（被浏览器改过名、大小对得上的也认得出）。
+// 「自动识别下载文件夹中的 CurseForge 文件」开着时，清单打开期间定期让后端查一次系统的下载文件夹（只认清单上的文件名与哈希），
+// 找到的行直接变成「已找到」：用定时调用而不是文件系统事件，生命周期跟着清单的开关走，关掉即停。全部找到后仍由用户点主按钮，
+// 不自动继续；出错一次后本次打开期间不再自动查，免得每 2 秒弹一条同样的错误，手动检查照常可用。
 // 从导入确认步或发现页面板的安装前说明打开时，全部找到后「继续导入」回到原处；
 // 从安装失败态打开时「重新安装」重排这个任务；「自动下载受限的 CurseForge 文件」开着时没找齐也给，重跑会先试直接下载。
 // 检查进行中可以关掉清单：后台检查不打断，结果丢弃。
@@ -25,6 +28,9 @@ import { usePickFolder } from "./platform";
 export type BlockedOrigin = "import" | "failed";
 
 type FileStatus = "found" | "missing";
+
+/** 自动识别开着、清单开着时多久查一次系统的下载文件夹。 */
+export const DOWNLOADS_POLL_MS = 2000;
 
 export interface BlockedFilesModalProps {
   open: boolean;
@@ -60,6 +66,26 @@ export function claimStatuses(files: readonly BlockedFileDto[], report: ClaimRep
       throw new Error(`认领结果里没有文件 ${f.file_name}（${f.file_id}）`);
     }),
   );
+}
+
+/**
+ * 把一次自动识别的结果并进已有状态：只添「已找到」，不把没找到的标成「尚未找到」（没人点过检查，不该出警告标签）。
+ * 没有新找到的返回 prev 本身，不触发重绘；claimed 里有清单外的文件说明后端违反了契约，抛错。
+ */
+export function mergeFound(
+  files: readonly BlockedFileDto[],
+  prev: ReadonlyMap<number, FileStatus> | null,
+  report: ClaimReportDto,
+): ReadonlyMap<number, FileStatus> | null {
+  const listed = new Set(files.map((f) => f.file_id));
+  let next: Map<number, FileStatus> | null = null;
+  for (const { file_id } of report.claimed) {
+    if (!listed.has(file_id)) throw new Error(`自动识别的结果里有清单外的文件 ${file_id}`);
+    if (prev !== null && prev.get(file_id) === "found") continue;
+    if (next === null) next = prev === null ? new Map() : new Map(prev);
+    next.set(file_id, "found");
+  }
+  return next === null ? prev : next;
 }
 
 interface FadeBoxProps {
@@ -117,11 +143,19 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
   const pickFolder = usePickFolder();
   // 设置还没读到时拿不准开关开没开，两种说法都可能是错的，这条提示就不出
   const restricted = useLauncherSelector((s) => (s.settings === null ? null : s.settings.downloadRestrictedCurseforgeFiles));
+  // 设置还没读到时不自动查：读的是用户的下载文件夹，拿不准开没开就按关着算
+  const watch = useLauncherSelector((s) => s.settings !== null && s.settings.watchDownloadsForCurseforgeFiles);
   const [statuses, setStatuses] = useState<ReadonlyMap<number, FileStatus> | null>(null);
   const [checking, setChecking] = useState(false);
   const [folderError, setFolderError] = useState<string | null>(null);
+  const [watchFailed, setWatchFailed] = useState(false);
   // 正在进行的那次检查，从点下按钮算起（系统对话框弹出之前连点不弹第二个）；关掉清单时清空，晚到的结果对不上就丢弃
   const live = useRef<object | null>(null);
+  // 还没回来的那次自动识别。跨定时器的重建保留：清单换了或重新打开时旧的一次还在复制文件，同一个暂存位不并发写
+  const polling = useRef<object | null>(null);
+  // 定时器里读最新的清单与状态：它们一变就重建定时器的话，每找到一个文件计时都会从头算
+  const latest = useRef({ files, statuses });
+  latest.current = { files, statuses };
 
   // 每次打开都从「还没检查过」开始：清单可能已经换了（导入确认步重新读过、失败的任务重试过）
   const [shown, setShown] = useState(open);
@@ -131,6 +165,7 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
       setStatuses(null);
       setChecking(false);
       setFolderError(null);
+      setWatchFailed(false);
     }
   }
   useEffect(() => {
@@ -153,6 +188,39 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
   // 开关开着时失败任务重跑会先试直接下载，打开这一项之前留下的清单不必等文件找齐就能再试。全部找到后主按钮就是
   // 「重新安装」，这一颗随即拿掉，不留两颗做同一件事的按钮。导入时的清单来自刚读的预览，开着时已经试过，不给
   const reinstallEarly = origin === "failed" && restricted === true && !allFound;
+
+  // 调用方每次渲染都可能给一个新数组：按文件编号判断清单换没换，没换不重建定时器
+  const fileIds = files.map((f) => f.file_id).join(",");
+  useEffect(() => {
+    if (!open || !watch || watchFailed || allFound) return;
+    let disposed = false;
+    const tick = () => {
+      // 手动检查进行中由它给结果；上一次还没回来时不叠一次
+      if (live.current !== null || polling.current !== null) return;
+      const { files: listed, statuses: known } = latest.current;
+      // 只交还没找到的：回来的 claimed 就都是新找到的，摘要缓存不会每一拍都失效
+      const pending = listed.filter((f) => known === null || known.get(f.file_id) !== "found");
+      if (pending.length === 0) return;
+      const token = {};
+      polling.current = token;
+      void run(() => actions.claimFromDownloads(pending), BLOCKED_COPY.watchFailed).then((result) => {
+        if (polling.current === token) polling.current = null;
+        if (disposed) return;
+        if (result.ok) {
+          const report = result.value;
+          setStatuses((prev) => mergeFound(listed, prev, report));
+        } else {
+          setWatchFailed(true);
+        }
+      });
+    };
+    tick();
+    const timer = window.setInterval(tick, DOWNLOADS_POLL_MS);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [open, watch, watchFailed, allFound, fileIds, run, actions]);
 
   const check = () => {
     if (live.current !== null) return;
@@ -213,7 +281,7 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
       size="md"
       footer={
         <>
-          <span className={cx(styles.footNote, styles.blockedFootNote)}>{BLOCKED_COPY.footNote}</span>
+          <span className={cx(styles.footNote, styles.blockedFootNote)}>{watch ? BLOCKED_COPY.footNoteWatching : BLOCKED_COPY.footNote}</span>
           {/* 排在「关闭」前面：全部找到时它让给主按钮、当场拿掉，「关闭」与主按钮都不挪位置，只有左边的说明多出一截。
               检查进行中与「打开网页」一样不可用、保持可聚焦：认领还没把文件放进暂存位，这时重排的任务用不上它们 */}
           {reinstallEarly && (
@@ -229,7 +297,7 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
       }
     >
       <div className={styles.blocked}>
-        <p className={styles.blockedIntro}>{BLOCKED_COPY.intro(files.length)}</p>
+        <p className={styles.blockedIntro}>{watch ? BLOCKED_COPY.introWatching(files.length) : BLOCKED_COPY.intro(files.length)}</p>
         {restricted !== null && <p className={styles.blockedIntro}>{restricted ? BLOCKED_COPY.restrictedSetting.on[origin] : BLOCKED_COPY.restrictedSetting.off}</p>}
         <div className={styles.blockedList}>
           <List aria-label={BLOCKED_COPY.title}>

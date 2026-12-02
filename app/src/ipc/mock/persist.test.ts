@@ -198,28 +198,33 @@ describe("mock 持久化", () => {
     expect(await third.mockInvoke("get_config")).toMatchObject({ check_updates: false, proxy_mode: "system" });
   });
 
-  it("自动下载受限的 CurseForge 文件：打开后刷新仍是开；早先的快照没有这个键时按默认关读入", async () => {
+  it("自动下载受限文件与自动识别下载文件夹：打开后刷新仍是开；早先的快照没有这两个键时按默认关读入", async () => {
     type StoredConfig = { data: { config: Record<string, unknown> } };
     const KEY = "slug.mock.config";
     const storage = new MemoryStorage();
     const first = await reload();
     first.enableMockPersistence(storage, PREFIX);
-    await first.mockInvoke("update_config", { downloadRestrictedCurseforgeFiles: true, downloadConcurrency: 24 });
+    await first.mockInvoke("update_config", { downloadRestrictedCurseforgeFiles: true, watchDownloadsForCurseforgeFiles: true, downloadConcurrency: 24 });
 
     const second = await reload();
     second.enableMockPersistence(storage, PREFIX);
-    const expected = { download_restricted_curseforge_files: true, download_concurrency: 24 };
+    const expected = { download_restricted_curseforge_files: true, watch_downloads_for_curseforge_files: true, download_concurrency: 24 };
     expect(await second.mockInvoke("get_config")).toMatchObject(expected);
 
     const raw = storage.getItem(KEY);
     if (raw === null) throw new Error(`存储里没有 ${KEY}`);
     const saved = JSON.parse(raw) as StoredConfig;
     delete saved.data.config.download_restricted_curseforge_files;
+    delete saved.data.config.watch_downloads_for_curseforge_files;
     storage.setItem(KEY, JSON.stringify(saved));
 
     const third = await reload();
     third.enableMockPersistence(storage, PREFIX);
-    expect(await third.mockInvoke("get_config")).toMatchObject({ ...expected, download_restricted_curseforge_files: false });
+    expect(await third.mockInvoke("get_config")).toMatchObject({
+      ...expected,
+      download_restricted_curseforge_files: false,
+      watch_downloads_for_curseforge_files: false,
+    });
   });
 
   it("使用须知的确认：同意后刷新仍记着；早先的快照没有这一项时按没确认过读入", async () => {

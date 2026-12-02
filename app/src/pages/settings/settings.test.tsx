@@ -652,7 +652,7 @@ describe("设置页：下载", () => {
     expect(skeleton).toEqual([
       { subtitle: true, rows: 1 },
       { subtitle: false, rows: 2 },
-      { subtitle: false, rows: 1 },
+      { subtitle: false, rows: 2 },
       { subtitle: true, rows: 1 },
     ]);
 
@@ -718,6 +718,60 @@ describe("设置页：下载", () => {
       expect(button(RESTRICTED).getAttribute("aria-checked")).toBe("false");
       expect(toasts()).toContainEqual({ tone: "error", title: `无法保存「${RESTRICTED}」`, body: "磁盘已满" });
       expect(await stored()).toBe(false);
+    });
+  });
+
+  describe("自动识别下载文件夹中的 CurseForge 文件", () => {
+    const WATCH = "自动识别下载文件夹中的 CurseForge 文件";
+    const RESTRICTED = "自动下载受限的 CurseForge 文件";
+    const stored = async () => {
+      const config = await mockInvoke<{ watch_downloads_for_curseforge_files: boolean; download_restricted_curseforge_files: boolean }>("get_config");
+      return { watch: config.watch_downloads_for_curseforge_files, restricted: config.download_restricted_curseforge_files };
+    };
+
+    it("在「CurseForge」卡里，排在「自动下载受限的 CurseForge 文件」下面一行；默认关，说明写清何时检查、只认什么、原文件不动", async () => {
+      await mount("download");
+      const card = section("CurseForge");
+      const toggle = button(WATCH);
+      expect(card.contains(toggle)).toBe(true);
+      expect(toggle.getAttribute("role")).toBe("switch");
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      expect([...card.querySelectorAll('[role="switch"]')].map((s) => s.getAttribute("aria-label"))).toEqual([RESTRICTED, WATCH]);
+      expect(card.textContent).toContain(
+        `开启后，「需要手动下载的文件」清单打开期间，${APP_NAME}将定期检查系统的下载文件夹。只识别文件名与清单一致且哈希值匹配的文件，原文件保持不变。`,
+      );
+    });
+
+    it("打开写入 watchDownloadsForCurseforgeFiles: true，再关掉写回 false；控件、状态层与 mock 读回都跟着变", async () => {
+      await mount("download");
+      await click(button(WATCH));
+      expect(callsOf(ipc, "update_config")).toEqual([{ watchDownloadsForCurseforgeFiles: true }]);
+      expect(button(WATCH).getAttribute("aria-checked")).toBe("true");
+      expect(launcher.state.settings?.watchDownloadsForCurseforgeFiles).toBe(true);
+      expect((await stored()).watch).toBe(true);
+
+      await click(button(WATCH));
+      expect(callsOf(ipc, "update_config")).toEqual([{ watchDownloadsForCurseforgeFiles: true }, { watchDownloadsForCurseforgeFiles: false }]);
+      expect(button(WATCH).getAttribute("aria-checked")).toBe("false");
+      expect(launcher.state.settings?.watchDownloadsForCurseforgeFiles).toBe(false);
+      expect((await stored()).watch).toBe(false);
+    });
+
+    it("两个开关各写各的键：开自动识别不带出自动下载，再开自动下载也不动自动识别，两项都不被禁用", async () => {
+      await mount("download");
+      await click(button(WATCH));
+      expect(callsOf(ipc, "update_config")).toEqual([{ watchDownloadsForCurseforgeFiles: true }]);
+      expect(button(RESTRICTED).getAttribute("aria-checked")).toBe("false");
+      expect(launcher.state.settings?.downloadRestrictedCurseforgeFiles).toBe(false);
+      expect(await stored()).toEqual({ watch: true, restricted: false });
+
+      await click(button(RESTRICTED));
+      expect(callsOf(ipc, "update_config")).toEqual([{ watchDownloadsForCurseforgeFiles: true }, { downloadRestrictedCurseforgeFiles: true }]);
+      expect(button(WATCH).getAttribute("aria-checked")).toBe("true");
+      expect(button(RESTRICTED).getAttribute("aria-checked")).toBe("true");
+      expect(await stored()).toEqual({ watch: true, restricted: true });
+      expect(button(WATCH).disabled).toBe(false);
+      expect(button(RESTRICTED).disabled).toBe(false);
     });
   });
 

@@ -90,7 +90,7 @@ import type {
 import * as javaIpc from "../ipc/java";
 import type { InstalledRuntimeDto, JavaInstallationDto, RemoveJavaPathDto } from "../ipc/java";
 import * as launchIpc from "../ipc/launch";
-import { blockedFilesOf, claimBlockedFiles, downloadsFolder, parseBlockedFiles, type BlockedFileDto, type ClaimReportDto, type ModpackExportOptions, type ModpackExportOutcomeDto, type ModpackInstallOutcomeDto, type ModpackSource } from "../ipc/modpack";
+import { blockedFilesOf, claimBlockedFiles, claimBlockedFilesFromDownloads, downloadsFolder, parseBlockedFiles, type BlockedFileDto, type ClaimReportDto, type ModpackExportOptions, type ModpackExportOutcomeDto, type ModpackInstallOutcomeDto, type ModpackSource } from "../ipc/modpack";
 import * as modsIpc from "../ipc/mods";
 import { completeFirstRun, isFirstRun, listPinnedServers, setPinnedServerInstance, setPinnedServers, type PinnedServerDto } from "../ipc/system";
 import * as tasksIpc from "../ipc/tasks";
@@ -460,6 +460,11 @@ export interface LauncherActions {
   downloadsFolder(): Promise<string>;
   /** 从用户选的文件夹里认领需要手动下载的文件；不登记任务、不占实例。 */
   claimBlockedFiles(folder: string, files: readonly BlockedFileDto[]): Promise<ClaimOutcome>;
+  /**
+   * 自动识别：从系统的下载文件夹认领清单上的文件，不登记任务、不占实例。调用方只传还没找到的文件，所以认领到任何文件
+   * 都让整合包摘要缓存失效。失败原样抛出。
+   */
+  claimFromDownloads(files: readonly BlockedFileDto[]): Promise<ClaimReportDto>;
   refreshInstances(): Promise<void>;
   // 启动会话
   launch(id: string): Promise<void>;
@@ -3563,6 +3568,12 @@ export class LauncherStore {
             throw error;
           },
         );
+      },
+      async claimFromDownloads(files) {
+        const report = await claimBlockedFilesFromDownloads(files);
+        // 认领到的可能是整合包本体：之前因为它读不出来的摘要现在读得到了
+        if (report.claimed.length > 0) invalidateResources(MODPACK_SUMMARY_RESOURCE);
+        return report;
       },
       async refreshInstances() {
         await store.fetchInstances();

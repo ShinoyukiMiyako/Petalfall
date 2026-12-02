@@ -516,6 +516,11 @@ impl Petalfall {
         self.config.download_restricted_curseforge_files = enabled;
     }
 
+    /// 设置手动下载清单打开期间是否自动认领系统下载文件夹里的清单文件。
+    pub fn set_watch_downloads_for_curseforge_files(&mut self, enabled: bool) {
+        self.config.watch_downloads_for_curseforge_files = enabled;
+    }
+
     /// 记下用户跳过的启动器版本。
     pub fn set_skipped_update_version(&mut self, version: Option<String>) {
         self.config.skipped_update_version = version;
@@ -970,6 +975,12 @@ mod tests {
         assert!(petalfall.config().download_restricted_curseforge_files);
         petalfall.set_download_restricted_curseforge_files(false);
         assert!(!petalfall.config().download_restricted_curseforge_files);
+
+        assert!(!petalfall.config().watch_downloads_for_curseforge_files);
+        petalfall.set_watch_downloads_for_curseforge_files(true);
+        assert!(petalfall.config().watch_downloads_for_curseforge_files);
+        petalfall.set_watch_downloads_for_curseforge_files(false);
+        assert!(!petalfall.config().watch_downloads_for_curseforge_files);
 
         assert!(petalfall.config().follow_system_game_language);
         petalfall.set_follow_system_game_language(false);

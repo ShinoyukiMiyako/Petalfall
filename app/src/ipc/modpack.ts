@@ -178,6 +178,15 @@ export const claimBlockedFiles = (folder: string, files: readonly BlockedFileDto
 /** 系统的下载文件夹，选文件夹对话框的默认位置；找不到时报 io。 */
 export const downloadsFolder = (): Promise<string> => invoke<string>("downloads_folder");
 
+/**
+ * 「自动识别下载文件夹中的 CurseForge 文件」开着时，手动下载清单打开期间定期调用：只看系统下载文件夹的顶层，
+ * 只认文件名与清单一致（浏览器给重名下载加的「 (N)」编号也算）、哈希匹配的文件，命中的复制进暂存位（原文件不动）。
+ * 出参同 claimBlockedFiles。设置关着、清单为空、文件名不是单个文件名、file_id 重复报 invalid_argument；
+ * 找不到或无法读取系统下载文件夹报 io。
+ */
+export const claimBlockedFilesFromDownloads = (files: readonly BlockedFileDto[]): Promise<ClaimReportDto> =>
+  invoke<ClaimReportDto>("claim_blocked_files_from_downloads", { files });
+
 /** 平台上的一个整合包版本（check_modpack_update 的出参用）。 */
 export interface ModpackVersionBriefDto {
   version_id: string;

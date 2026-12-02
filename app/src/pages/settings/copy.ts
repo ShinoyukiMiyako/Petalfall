@@ -95,6 +95,8 @@ export const DOWNLOAD_COPY = {
   curseforgeTitle: "CurseForge",
   restricted: "自动下载受限的 CurseForge 文件",
   restrictedDesc: `部分作者不允许启动器下载自己的文件。开启后，${APP_NAME}将按文件编号生成地址直接下载。仍无法下载的文件，请到 CurseForge 网页手动下载。`,
+  watchDownloads: "自动识别下载文件夹中的 CurseForge 文件",
+  watchDownloadsDesc: `开启后，「需要手动下载的文件」清单打开期间，${APP_NAME}将定期检查系统的下载文件夹。只识别文件名与清单一致且哈希值匹配的文件，原文件保持不变。`,
 } as const;
 
 export const SOURCE_OPTIONS = [

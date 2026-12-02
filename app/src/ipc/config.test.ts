@@ -164,6 +164,18 @@ describe("自动下载受限的 CurseForge 文件", () => {
   });
 });
 
+describe("自动识别下载文件夹中的 CurseForge 文件", () => {
+  it("默认关，补丁改了读回一致；与自动下载受限文件各写各的键，互不带动", async () => {
+    expect(await getConfig()).toMatchObject({ watch_downloads_for_curseforge_files: false, download_restricted_curseforge_files: false });
+    await updateConfig({ watchDownloadsForCurseforgeFiles: true });
+    expect(await getConfig()).toMatchObject({ watch_downloads_for_curseforge_files: true, download_restricted_curseforge_files: false });
+    await updateConfig({ downloadRestrictedCurseforgeFiles: true });
+    expect(await getConfig()).toMatchObject({ watch_downloads_for_curseforge_files: true, download_restricted_curseforge_files: true });
+    await updateConfig({ watchDownloadsForCurseforgeFiles: false });
+    expect(await getConfig()).toMatchObject({ watch_downloads_for_curseforge_files: false, download_restricted_curseforge_files: true });
+  });
+});
+
 describe("代理", () => {
   const proxyOf = async () => {
     const { proxy_mode, proxy_host, proxy_port } = await getConfig();

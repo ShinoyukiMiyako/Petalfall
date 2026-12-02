@@ -89,6 +89,7 @@
       "version": 2
     },
     "version_list_source": "official_first",
+    "watch_downloads_for_curseforge_files": true,
     "world_backup": {
       "auto": false,
       "keep_per_world": 8,
@@ -185,6 +186,7 @@
       "version": 2
     },
     "version_list_source": "mirror_first",
+    "watch_downloads_for_curseforge_files": true,
     "world_backup": {
       "auto": false,
       "keep_per_world": 8,
@@ -281,6 +283,7 @@
       "version": 2
     },
     "version_list_source": "auto",
+    "watch_downloads_for_curseforge_files": true,
     "world_backup": {
       "auto": false,
       "keep_per_world": 8,
@@ -377,6 +380,7 @@
       "version": 2
     },
     "version_list_source": "official_first",
+    "watch_downloads_for_curseforge_files": true,
     "world_backup": {
       "auto": false,
       "keep_per_world": 8,
@@ -473,6 +477,7 @@
       "version": 2
     },
     "version_list_source": "mirror_first",
+    "watch_downloads_for_curseforge_files": true,
     "world_backup": {
       "auto": false,
       "keep_per_world": 8,

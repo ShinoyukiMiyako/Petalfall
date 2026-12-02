@@ -72,6 +72,7 @@ function seedConfig(): ConfigDto {
     microsoft_login_available: true,
     auto_download_java: true,
     download_restricted_curseforge_files: false,
+    watch_downloads_for_curseforge_files: false,
     default_java: DEFAULT_JAVA_AUTO,
     after_launch: "minimize",
     check_updates: true,
@@ -363,6 +364,11 @@ export function mockDownloadRestrictedCurseforgeFiles(): boolean {
   return config.download_restricted_curseforge_files;
 }
 
+/** 手动下载清单打开期间是否自动认领下载文件夹里的文件；整合包 mock 的 claim_blocked_files_from_downloads 按它决定报不报 invalid_argument。 */
+export function mockWatchDownloadsForCurseforgeFiles(): boolean {
+  return config.watch_downloads_for_curseforge_files;
+}
+
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], what: string): T {
   if (!allowed.includes(value as T)) throw new IpcError("invalid_argument", `未知${what} ${String(value)}`);
   return value as T;
@@ -408,6 +414,9 @@ function updateConfig(args: MockArgs): void {
   if (args.autoDownloadJava !== undefined) next.auto_download_java = requireBoolean(args, "autoDownloadJava");
   if (args.downloadRestrictedCurseforgeFiles !== undefined) {
     next.download_restricted_curseforge_files = requireBoolean(args, "downloadRestrictedCurseforgeFiles");
+  }
+  if (args.watchDownloadsForCurseforgeFiles !== undefined) {
+    next.watch_downloads_for_curseforge_files = requireBoolean(args, "watchDownloadsForCurseforgeFiles");
   }
   if (args.cacheDirectory !== undefined) next.cache_directory = requireString(args, "cacheDirectory", "update_config");
   const clearClientId = args.clearClientId !== undefined && requireBoolean(args, "clearClientId");
@@ -561,6 +570,7 @@ type LaterConfigFields =
   | "skip_accessibility_onboarding"
   | "new_instance_template"
   | "download_restricted_curseforge_files"
+  | "watch_downloads_for_curseforge_files"
   | "follow_system_game_language"
   | "proxy_mode"
   | "proxy_host"
@@ -577,14 +587,15 @@ export const persist: MockPersist = {
   snapshot: (): ConfigSnapshot => ({ config, extras, disk: [...disk], withVersions: [...withVersions], versions: [...versions], firstRunCompleted, usageNotice }),
   restore: (data) => {
     const saved = data as StoredConfigSnapshot;
-    // 与后端配置的 serde(default) 一致：手动 Java、独显偏好、跳过无障碍引导、沿用默认设置、自动下载受限文件、游戏语言跟随
-    // 系统语言与代理是后加的字段，之前存下的快照没有它们，按默认值读入
+    // 与后端配置的 serde(default) 一致：手动 Java、独显偏好、跳过无障碍引导、沿用默认设置、自动下载受限文件、自动识别下载
+    // 文件夹、游戏语言跟随系统语言与代理是后加的字段，之前存下的快照没有它们，按默认值读入
     config = {
       extra_java_paths: [],
       prefer_dedicated_gpu: false,
       skip_accessibility_onboarding: true,
       new_instance_template: true,
       download_restricted_curseforge_files: false,
+      watch_downloads_for_curseforge_files: false,
       follow_system_game_language: true,
       proxy_mode: "system",
       proxy_host: "",

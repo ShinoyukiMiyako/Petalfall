@@ -44,7 +44,7 @@ import { DISTRIBUTION_BLOCKED, EXPORT_EXTRAS, parseBlockedFiles } from "../../mo
 import type { ModLoader } from "../../mods";
 import { findMockSource, type MockPackManifest } from "../catalog";
 import type { MockArgs, MockHandlers } from "../types";
-import { ensureMockGameDir, MOCK_DATA_DIR, mockDownloadRestrictedCurseforgeFiles, mockNewInstanceTemplate, tauriArgError } from "./config";
+import { ensureMockGameDir, MOCK_DATA_DIR, mockDownloadRestrictedCurseforgeFiles, mockNewInstanceTemplate, mockWatchDownloadsForCurseforgeFiles, tauriArgError } from "./config";
 import { MOCK_GAME_DIR, argReader, emitCoreEvent, parsePlatform, runMockTask } from "./discover";
 import { NAME_MESSAGES, acquireMockInstance, acquireMockInstanceWithBases, addMockInstance, ensureMockSavesSettledForReading, handlers as instanceHandlers, markMockSavesRead, recordMockExport, mockInstanceFacts, mockInstanceIds, mockInstanceModpack, mockInstanceWorlds, MOCK_INSTALL_STEPS, MOCK_STEP_MS, phase, type MockInstanceHold } from "./instances";
 import { DISABLED_SUFFIX, ledgerKey, mockInstance, mockModsDir, placeMockPackMods } from "./mods";
@@ -62,7 +62,10 @@ const LOCAL_MANIFEST: MockPackManifest = {
 const LOCAL_MINECRAFT = "1.21.1";
 const LOCAL_VERSION = "1.0.0";
 
-/** 系统下载文件夹：downloads_folder 给它，claim_blocked_files 只在它里面找得到 mockDownloads 里的文件。 */
+/**
+ * 系统下载文件夹：downloads_folder 给它，claim_blocked_files 只在它里面找得到 mockDownloads 里的文件，
+ * claim_blocked_files_from_downloads 只看它。
+ */
 export const MOCK_DOWNLOADS_DIR = "C:\\Users\\Player\\Downloads";
 
 /** 带受限文件的 CurseForge 夹具里那两个需要手动下载的文件。 */
@@ -586,6 +589,45 @@ function claimStagingPath(file: BlockedFileDto): string {
   return `${MOCK_DATA_DIR}\\cache\\modpacks\\claims\\curseforge-${file.file_id}\\${file.file_name}`;
 }
 
+/** 认领清单的形状由 serde 反序列化：不对是 Tauri 的参数错误。 */
+function readClaimFiles(cmd: string, args: MockArgs): BlockedFileDto[] {
+  try {
+    return parseBlockedFiles(args.files, "files");
+  } catch (error) {
+    throw tauriArgError(cmd, "files", error instanceof Error ? error.message : String(error));
+  }
+}
+
+/** 与后端两条认领命令共用的入参校验一致：清单不为空、文件名是单个文件名、file_id 不重复。 */
+function checkClaimFiles(files: readonly BlockedFileDto[]): void {
+  if (files.length === 0) throw new IpcError("invalid_argument", "files 不能为空");
+  const seen = new Set<number>();
+  for (const file of files) {
+    if (!isSafeFileName(file.file_name)) throw new IpcError("invalid_argument", `file_name 不是单个文件名：${file.file_name}`);
+    if (seen.has(file.file_id)) throw new IpcError("invalid_argument", `file_id 重复：${file.file_id}`);
+    seen.add(file.file_id);
+  }
+}
+
+/**
+ * 按文件逐个认领：暂存位里认领过的照算（来源给暂存路径）；downloads 不为 null 时，mockDownloads 里有同名文件
+ * （不分大小写）的也找到，来源给 downloads 下的同名路径。
+ */
+function claimFiles(files: readonly BlockedFileDto[], downloads: string | null): ClaimReportDto {
+  const report: ClaimReportDto = { claimed: [], missing: [] };
+  for (const file of files) {
+    if (claimed.has(file.file_id)) {
+      report.claimed.push({ file_id: file.file_id, source_path: claimStagingPath(file) });
+    } else if (downloads !== null && mockDownloads.has(file.file_name.toLowerCase())) {
+      claimed.add(file.file_id);
+      report.claimed.push({ file_id: file.file_id, source_path: `${downloads}\\${file.file_name}` });
+    } else {
+      report.missing.push(file.file_id);
+    }
+  }
+  return report;
+}
+
 /**
  * 认领手动下载的文件。暂存位里已经认领过的直接算找到（与后端一样，不看这次选的是哪个文件夹）；
  * 其余只在选的是下载文件夹（不分大小写）、且 mockDownloads 里有同名文件时找到。
@@ -594,34 +636,24 @@ function claimBlockedFiles(args: MockArgs): ClaimReportDto {
   const cmd = "claim_blocked_files";
   // 与后端 non_blank 一致：去掉首尾空白后再用，选文件夹时带进来的空白不让下载文件夹认不出来
   const folder = argReader(cmd, args).string("folder").trim();
-  let files: BlockedFileDto[];
-  try {
-    files = parseBlockedFiles(args.files, "files");
-  } catch (error) {
-    // 形状由 serde 反序列化：不对是 Tauri 的参数错误
-    throw tauriArgError(cmd, "files", error instanceof Error ? error.message : String(error));
-  }
+  const files = readClaimFiles(cmd, args);
   if (folder === "") throw new IpcError("invalid_argument", "folder 不能为空");
-  if (files.length === 0) throw new IpcError("invalid_argument", "files 不能为空");
-  const seen = new Set<number>();
-  for (const file of files) {
-    if (!isSafeFileName(file.file_name)) throw new IpcError("invalid_argument", `file_name 不是单个文件名：${file.file_name}`);
-    if (seen.has(file.file_id)) throw new IpcError("invalid_argument", `file_id 重复：${file.file_id}`);
-    seen.add(file.file_id);
-  }
+  checkClaimFiles(files);
   const inDownloads = folder.toLowerCase() === MOCK_DOWNLOADS_DIR.toLowerCase();
-  const report: ClaimReportDto = { claimed: [], missing: [] };
-  for (const file of files) {
-    if (claimed.has(file.file_id)) {
-      report.claimed.push({ file_id: file.file_id, source_path: claimStagingPath(file) });
-    } else if (inDownloads && mockDownloads.has(file.file_name.toLowerCase())) {
-      claimed.add(file.file_id);
-      report.claimed.push({ file_id: file.file_id, source_path: `${folder}\\${file.file_name}` });
-    } else {
-      report.missing.push(file.file_id);
-    }
-  }
-  return report;
+  return claimFiles(files, inDownloads ? folder : null);
+}
+
+/**
+ * 自动识别：设置关着报 invalid_argument「未开启 watch_downloads_for_curseforge_files」；入参校验同 claim_blocked_files。
+ * 暂存位里认领过的照算（来源给暂存路径），其余在 mockDownloads 里有同名文件（不分大小写）时找到，来源给下载文件夹里的路径。
+ * 假后端不模拟浏览器的「 (N)」编号与哈希校验。
+ */
+function claimBlockedFilesFromDownloads(args: MockArgs): ClaimReportDto {
+  const files = readClaimFiles("claim_blocked_files_from_downloads", args);
+  // 校验先于开关判断，与后端一致
+  checkClaimFiles(files);
+  if (!mockWatchDownloadsForCurseforgeFiles()) throw new IpcError("invalid_argument", "未开启 watch_downloads_for_curseforge_files");
+  return claimFiles(files, MOCK_DOWNLOADS_DIR);
 }
 
 /** 平台整合包某个版本的清单摘要：与导入时同一份清单。CurseForge 的 Mod 数与大小后端经批量接口补齐，两种格式都报数。 */
@@ -951,6 +983,7 @@ export const handlers: MockHandlers = {
   install_modpack: installModpack,
   claim_blocked_files: claimBlockedFiles,
   downloads_folder: () => MOCK_DOWNLOADS_DIR,
+  claim_blocked_files_from_downloads: claimBlockedFilesFromDownloads,
   preview_modpack_export: previewModpackExport,
   export_modpack: exportModpack,
   check_modpack_update: checkModpackUpdate,

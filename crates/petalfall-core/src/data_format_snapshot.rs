@@ -583,6 +583,7 @@ fn config_samples() -> Vec<PetalfallConfig> {
                 accepted_at: 1_763_200_000_000,
             }),
             download_restricted_curseforge_files: true,
+            watch_downloads_for_curseforge_files: true,
             follow_system_game_language: false,
             proxy_mode: pick(&PROXY_MODES, i),
             proxy_host: Some("127.0.0.1".into()),

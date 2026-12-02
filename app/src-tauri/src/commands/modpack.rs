@@ -505,6 +505,17 @@ pub(crate) async fn claim_blocked_files_with(
     files: Vec<BlockedFileDto>,
 ) -> Result<ClaimReportDto, CommandError> {
     let folder = non_blank("folder", folder)?;
+    let files = validate_claim_files(files)?;
+    let petalfall = facade.snapshot().await;
+    Ok(claim_dto(
+        petalfall
+            .claim_blocked_files(Path::new(folder), &files)
+            .await?,
+    ))
+}
+
+/// 两条认领命令共用的清单校验：不能为空，文件名必须是单个文件名，file_id 不能重复（结果按 file_id 报告）。
+fn validate_claim_files(files: Vec<BlockedFileDto>) -> Result<Vec<BlockedFile>, CommandError> {
     if files.is_empty() {
         return Err(CommandError::invalid_argument("files 不能为空"));
     }
@@ -523,13 +534,7 @@ pub(crate) async fn claim_blocked_files_with(
             )));
         }
     }
-    let files: Vec<BlockedFile> = files.into_iter().map(BlockedFile::from).collect();
-    let petalfall = facade.snapshot().await;
-    Ok(claim_dto(
-        petalfall
-            .claim_blocked_files(Path::new(folder), &files)
-            .await?,
-    ))
+    Ok(files.into_iter().map(BlockedFile::from).collect())
 }
 
 fn claim_dto(report: ClaimReport) -> ClaimReportDto {
@@ -552,13 +557,49 @@ pub async fn downloads_folder(app: AppHandle) -> Result<String, CommandError> {
     downloads_folder_from(app.path().download_dir())
 }
 
+/// 「自动识别下载文件夹中的 CurseForge 文件」开着时，前端在手动下载清单打开期间定期调它。
+/// 只看系统的下载文件夹、只认清单上的文件名与哈希，命中的复制进暂存位，出参同 claim_blocked_files。
+/// 入参校验同 claim_blocked_files；设置关着报 invalid_argument，不读下载文件夹；找不到系统下载文件夹报 io。
+#[tauri::command]
+pub async fn claim_blocked_files_from_downloads(
+    files: Vec<BlockedFileDto>,
+    app: AppHandle,
+    facade: State<'_, Facade>,
+) -> Result<ClaimReportDto, CommandError> {
+    claim_from_downloads_with(&facade, app.path().download_dir(), files).await
+}
+
+/// 顺序：校验入参，看设置，取下载文件夹，认领。`downloads` 是 `app.path().download_dir()` 的原始结果，测试直接传。
+pub(crate) async fn claim_from_downloads_with(
+    facade: &Facade,
+    downloads: tauri::Result<PathBuf>,
+    files: Vec<BlockedFileDto>,
+) -> Result<ClaimReportDto, CommandError> {
+    let files = validate_claim_files(files)?;
+    let petalfall = facade.snapshot().await;
+    if !petalfall.config().watch_downloads_for_curseforge_files {
+        return Err(CommandError::invalid_argument(
+            "未开启 watch_downloads_for_curseforge_files",
+        ));
+    }
+    let downloads = downloads_dir_from(downloads)?;
+    Ok(claim_dto(
+        petalfall
+            .claim_listed_from_downloads(&downloads, &files)
+            .await?,
+    ))
+}
+
 fn downloads_folder_from(resolved: tauri::Result<PathBuf>) -> Result<String, CommandError> {
-    resolved
-        .map(|dir| dir.display().to_string())
-        .map_err(|err| {
-            CommandError::new(code::IO, "未找到系统的下载文件夹")
-                .with_detail(serde_json::json!({ "causes": [err.to_string()] }))
-        })
+    downloads_dir_from(resolved).map(|dir| dir.display().to_string())
+}
+
+/// 取不到时报 io；认领直接用路径本身，不经显示用的字符串转一道。
+fn downloads_dir_from(resolved: tauri::Result<PathBuf>) -> Result<PathBuf, CommandError> {
+    resolved.map_err(|err| {
+        CommandError::new(code::IO, "未找到系统的下载文件夹")
+            .with_detail(serde_json::json!({ "causes": [err.to_string()] }))
+    })
 }
 
 fn parse_source(source: ModpackSourceArg) -> Result<ModpackSource, CommandError> {
@@ -2841,6 +2882,103 @@ mod tests {
             )
             .unwrap(),
             b"jar-a"
+        );
+    }
+
+    /// 自动识别先校验参数再看设置：关着报 invalid_argument、暂存位不出现；开着时按 file_id 报告，来源是下载
+    /// 文件夹里那份（浏览器加了编号的也认）；系统下载文件夹取不到报 io。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn claim_from_downloads_checks_the_setting_and_reports_by_file_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path(), "http://127.0.0.1:9");
+        let downloads = dir.path().join("Downloads");
+        std::fs::create_dir_all(&downloads).unwrap();
+        std::fs::write(downloads.join("Blocked-A (1).jar"), b"jar-a").unwrap();
+        let a = blocked_dto(
+            5_000_001,
+            "blocked-a.jar",
+            "ca16bb89ffa31a9c71fb59414f585c31f79383c2",
+            5,
+        );
+        let b = blocked_dto(
+            5_000_002,
+            "blocked-b.jar",
+            "7562836de93744b9abe78a5f343b67a70c15a3ba",
+            5,
+        );
+        let slot = dir
+            .path()
+            .join("cache")
+            .join("modpacks")
+            .join("claims")
+            .join("curseforge-5000001")
+            .join("blocked-a.jar");
+
+        // 关着时入参不对也先报入参。
+        let err = claim_from_downloads_with(&facade, Ok(downloads.clone()), Vec::new())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, code::INVALID_ARGUMENT);
+        assert_eq!(err.message, "files 不能为空");
+
+        let err = claim_from_downloads_with(&facade, Ok(downloads.clone()), vec![a.clone()])
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, code::INVALID_ARGUMENT);
+        assert_eq!(err.message, "未开启 watch_downloads_for_curseforge_files");
+        assert!(!slot.exists());
+
+        facade
+            .update(|petalfall| {
+                petalfall.set_watch_downloads_for_curseforge_files(true);
+                Ok::<_, CommandError>(())
+            })
+            .await
+            .unwrap();
+
+        for (label, files) in [
+            ("空清单", Vec::new()),
+            (
+                "文件名带路径",
+                vec![BlockedFileDto {
+                    file_name: "../evil.jar".into(),
+                    ..a.clone()
+                }],
+            ),
+            ("文件 id 重复", vec![a.clone(), a.clone()]),
+        ] {
+            let err = claim_from_downloads_with(&facade, Ok(downloads.clone()), files)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, code::INVALID_ARGUMENT, "{label}");
+        }
+
+        let err =
+            claim_from_downloads_with(&facade, Err(tauri::Error::UnknownPath), vec![a.clone()])
+                .await
+                .unwrap_err();
+        assert_eq!(err.code, code::IO);
+        assert_eq!(err.message, "未找到系统的下载文件夹");
+        assert!(!slot.exists());
+
+        let report = claim_from_downloads_with(&facade, Ok(downloads.clone()), vec![b, a])
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&report).unwrap(),
+            serde_json::json!({
+                "claimed": [{
+                    "file_id": 5_000_001,
+                    "source_path": downloads.join("Blocked-A (1).jar").display().to_string()
+                }],
+                "missing": [5_000_002]
+            })
+        );
+        assert_eq!(std::fs::read(&slot).unwrap(), b"jar-a");
+        assert_eq!(
+            std::fs::read(downloads.join("Blocked-A (1).jar")).unwrap(),
+            b"jar-a",
+            "原文件不动"
         );
     }
 

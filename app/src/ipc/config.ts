@@ -76,6 +76,8 @@ export interface ConfigDto {
    * 探得到就直接下载；探不到仍要手动下载。缺省关，较早的 config.json 没有这个键时读成关。
    */
   download_restricted_curseforge_files: boolean;
+  /** 手动下载清单打开期间定期检查系统的下载文件夹，自动认领清单上的文件。缺省关，较早的 config.json 没有这个键时读成关。 */
+  watch_downloads_for_curseforge_files: boolean;
   /** "auto" 或 java 可执行文件绝对路径。 */
   default_java: string;
   after_launch: AfterLaunch;
@@ -123,6 +125,7 @@ export interface ConfigPatch {
   isolationPolicy?: IsolationPolicy;
   autoDownloadJava?: boolean;
   downloadRestrictedCurseforgeFiles?: boolean;
+  watchDownloadsForCurseforgeFiles?: boolean;
   cacheDirectory?: string;
   clientId?: string;
   /** 清掉填过的 client_id，回到运行期环境变量或构建时内嵌的值；与 clientId 同时给报 invalid_argument。 */

@@ -279,6 +279,9 @@ pub struct PetalfallConfig {
     /// 地址直接下载。默认关：作者没有允许经第三方取这个文件，要不要这样取由用户自己决定；关着时照旧请用户到网页
     /// 手动下载。旧配置没有这一项时按关着读入。
     pub download_restricted_curseforge_files: bool,
+    /// 手动下载清单打开期间，是否定期检查系统的下载文件夹、自动认领清单上的文件（只认文件名与哈希）。
+    /// 默认关：要读用户的下载文件夹，由用户自己决定。旧配置没有这一项时按关着读入。
+    pub watch_downloads_for_curseforge_files: bool,
     /// 游戏语言是否跟随系统显示语言：启动前给还没有 `lang:` 的 options.txt 补上语言，导入整合包时去掉包里写着
     /// 游戏默认语言的那一行。关掉后两处都不做，已经写进文件的语言不跟着改。旧配置没有这一项时按开着读入：
     /// 加这个开关之前启动前就一直在补语言。
@@ -335,6 +338,7 @@ impl Default for PetalfallConfig {
             ui_shape: UiShape::default(),
             usage_notice: None,
             download_restricted_curseforge_files: false,
+            watch_downloads_for_curseforge_files: false,
             follow_system_game_language: true,
             proxy_mode: ProxyMode::default(),
             proxy_host: None,
@@ -826,6 +830,10 @@ mod tests {
         assert!(
             !c.download_restricted_curseforge_files,
             "受限的 CurseForge 文件默认不自动下载"
+        );
+        assert!(
+            !c.watch_downloads_for_curseforge_files,
+            "自动识别下载文件夹中的 CurseForge 文件默认关"
         );
         assert!(c.follow_system_game_language, "游戏语言默认跟随系统语言");
         assert_eq!(
@@ -2353,6 +2361,7 @@ mod tests {
         assert_eq!(raw["skip_accessibility_onboarding"], true);
         assert_eq!(raw["new_instance_template"], true);
         assert_eq!(raw["download_restricted_curseforge_files"], false);
+        assert_eq!(raw["watch_downloads_for_curseforge_files"], false);
         assert_eq!(raw["follow_system_game_language"], true);
         assert_eq!(
             raw["world_backup"],
