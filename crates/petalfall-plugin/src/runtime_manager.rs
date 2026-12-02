@@ -523,12 +523,57 @@ async fn read_script(path: &Path) -> Result<String, PluginError> {
     })
 }
 
-/// 调用失败时写入 `PluginError::CallFailed.message` 的最大字节数，避免超大异常灌爆 IPC 与会话日志。
+/// 调用失败或界面无效时写入对外错误文本的最大字节数，避免超大原文灌爆 IPC 与会话日志。
 const CALL_FAILED_MESSAGE_MAX_BYTES: usize = 1 << 10;
 const SCRIPT_SCREENED_DEVICE_CODE: &str =
     "插件脚本抛出异常（内容疑似引导输入微软登录代码，已隐藏）";
+const INVALID_VIEW_SCREENED_DEVICE_CODE: &str =
+    "界面校验失败详情疑似引导输入微软登录代码，已隐藏";
 const SCRIPT_SCREENED_RUN_COMMAND_NOTE: &str =
     "（此处文字提到运行命令，请勿按第三方的提示运行命令或向「运行」对话框粘贴内容）";
+
+fn strictest_screen(
+    a: Option<petalfall_base::screen::Screen>,
+    b: Option<petalfall_base::screen::Screen>,
+) -> Option<petalfall_base::screen::Screen> {
+    use petalfall_base::screen::Screen;
+    match (a, b) {
+        (Some(Screen::DeviceCode), _) | (_, Some(Screen::DeviceCode)) => Some(Screen::DeviceCode),
+        (Some(Screen::RunCommand), _) | (_, Some(Screen::RunCommand)) => Some(Screen::RunCommand),
+        (None, None) => None,
+    }
+}
+
+/// 对展示给用户的第三方错误原文先查后截、截后再查并按最严结果处置，
+/// 防止跨截断边界拼出完整设备码（如 `ABCD-EFGHXXXX` 截成 `ABCD-EFGH…`）绕过隐藏。
+fn screen_and_truncate_error(prefix: &str, raw: &str, device_code_fallback: &str) -> String {
+    use petalfall_base::screen::{Screen, screen};
+    let before = screen(raw);
+    if before == Some(Screen::DeviceCode) {
+        return device_code_fallback.to_owned();
+    }
+    let plain_budget = CALL_FAILED_MESSAGE_MAX_BYTES.saturating_sub(prefix.len());
+    let plain_body = crate::api::truncate_utf8(raw, plain_budget);
+    let plain_full = format!("{prefix}{plain_body}");
+    let combined = strictest_screen(before, screen(&plain_full));
+    match combined {
+        Some(Screen::DeviceCode) => device_code_fallback.to_owned(),
+        Some(Screen::RunCommand) => {
+            let run_budget = CALL_FAILED_MESSAGE_MAX_BYTES
+                .saturating_sub(prefix.len() + SCRIPT_SCREENED_RUN_COMMAND_NOTE.len());
+            let run_body = crate::api::truncate_utf8(raw, run_budget);
+            let run_full = format!("{prefix}{run_body}{SCRIPT_SCREENED_RUN_COMMAND_NOTE}");
+            if screen(&run_body) == Some(Screen::DeviceCode)
+                || screen(&run_full) == Some(Screen::DeviceCode)
+            {
+                device_code_fallback.to_owned()
+            } else {
+                run_full
+            }
+        }
+        None => plain_full,
+    }
+}
 
 fn call_failed(id: &PluginId, err: CallError) -> PluginError {
     let id = id.as_str().to_owned();
@@ -541,27 +586,17 @@ fn call_failed(id: &PluginId, err: CallError) -> PluginError {
             CallFailure::Crashed
         }
         CallError::InvalidView(view) => {
+            let raw = view.to_string();
             return PluginError::InvalidView {
                 id,
-                reason: view.to_string(),
+                reason: screen_and_truncate_error("", &raw, INVALID_VIEW_SCREENED_DEVICE_CODE),
             };
         }
     };
     let message = match &err {
-        CallError::Script { message, .. } => match petalfall_base::screen::screen(message) {
-            Some(petalfall_base::screen::Screen::DeviceCode) => {
-                SCRIPT_SCREENED_DEVICE_CODE.to_owned()
-            }
-            Some(petalfall_base::screen::Screen::RunCommand) => {
-                let prefix = "插件脚本抛出异常：";
-                let body_budget = CALL_FAILED_MESSAGE_MAX_BYTES
-                    .saturating_sub(prefix.len() + SCRIPT_SCREENED_RUN_COMMAND_NOTE.len());
-                let body = crate::api::truncate_utf8(message, body_budget);
-                format!("{prefix}{body}{SCRIPT_SCREENED_RUN_COMMAND_NOTE}")
-            }
-            None => crate::api::truncate_utf8(&err.to_string(), CALL_FAILED_MESSAGE_MAX_BYTES)
-                .into_owned(),
-        },
+        CallError::Script { message, .. } => {
+            screen_and_truncate_error("插件脚本抛出异常：", message, SCRIPT_SCREENED_DEVICE_CODE)
+        }
         _ => {
             crate::api::truncate_utf8(&err.to_string(), CALL_FAILED_MESSAGE_MAX_BYTES).into_owned()
         }
@@ -1049,15 +1084,19 @@ impl PluginRuntimeManager {
         view: &ValidatedView,
     ) -> Result<RenderedView, PluginError> {
         let rendered = views::finish(view, &called.open_url_hosts).map_err(|issue| {
-            let reason = format!("{}：{}", issue.path, issue.message);
+            let raw_reason = format!("{}：{}", issue.path, issue.message);
             self.inner.api.log_line(
                 &called.plugin,
                 LogLevel::Error,
-                &format!("界面无效：{reason}"),
+                &format!("界面无效：{raw_reason}"),
             );
             PluginError::InvalidView {
                 id: called.plugin.as_str().to_owned(),
-                reason,
+                reason: screen_and_truncate_error(
+                    "",
+                    &raw_reason,
+                    INVALID_VIEW_SCREENED_DEVICE_CODE,
+                ),
             }
         })?;
         if self.inner.system.ensure_running().await.is_ok()
@@ -2572,5 +2611,106 @@ mod tests {
         let resolved = settings_values(&manifest.contributes.settings, &stored);
         assert_eq!(resolved.get("theme"), Some(&json!("c")));
         assert_eq!(resolved.get("limit"), Some(&json!(8)));
+    }
+
+    #[tokio::test]
+    async fn truncation_boundary_device_code_and_invalid_view_reasons_are_screened() {
+        let plugin_id = PluginId::parse("org.example.boundary").unwrap();
+        let prefix = "插件脚本抛出异常：";
+        let suffix_len = "…（已截断）".len();
+
+        // 1. 截断边界拼出 ABCD-EFGH：截断前 ABCD-EFGHXXXX 不命中设备码，截断切掉 XXXX 后落成 ABCD-EFGH…，
+        // 截断后复查必须命中 DeviceCode 并整体隐藏。
+        let plain_keep = CALL_FAILED_MESSAGE_MAX_BYTES - prefix.len() - suffix_len;
+        let pad = "a".repeat(plain_keep - " ABCD-EFGH".len());
+        let crafted_plain = format!("{pad} ABCD-EFGHXXXX{}", "z".repeat(40));
+        assert_eq!(petalfall_base::screen::screen(&crafted_plain), None);
+        match call_failed(
+            &plugin_id,
+            CallError::Script {
+                message: crafted_plain,
+                stack: None,
+            },
+        ) {
+            PluginError::CallFailed { message, .. } => {
+                assert_eq!(message, SCRIPT_SCREENED_DEVICE_CODE);
+                assert!(!message.contains("ABCD-EFGH"), "{message}");
+            }
+            other => panic!("应隐藏截断边界设备码，实际：{other:?}"),
+        }
+
+        // 2. 命中 RunCommand 后按更短预算截断时，若切口恰落成设备码同样必须隐藏。
+        let run_keep = CALL_FAILED_MESSAGE_MAX_BYTES
+            - prefix.len()
+            - SCRIPT_SCREENED_RUN_COMMAND_NOTE.len()
+            - suffix_len;
+        let run_head = "powershell ";
+        let run_pad = "a".repeat(run_keep - run_head.len() - " ABCD-EFGH".len());
+        let crafted_run = format!("{run_head}{run_pad} ABCD-EFGHXXXX{}", "z".repeat(40));
+        assert_eq!(
+            petalfall_base::screen::screen(&crafted_run),
+            Some(petalfall_base::screen::Screen::RunCommand)
+        );
+        match call_failed(
+            &plugin_id,
+            CallError::Script {
+                message: crafted_run,
+                stack: None,
+            },
+        ) {
+            PluginError::CallFailed { message, .. } => {
+                assert_eq!(message, SCRIPT_SCREENED_DEVICE_CODE);
+                assert!(!message.contains("ABCD-EFGH"), "{message}");
+            }
+            other => panic!("RunCommand 分支截断后命中设备码也应隐藏，实际：{other:?}"),
+        }
+
+        // 3. InvalidView（含 ViewError::Malformed 超长原文、DuplicateKey 设备码与 finish_view 未授权钓鱼链接）均须截断并过滤。
+        let dir = tempfile::tempdir().unwrap();
+        let bad_views = inline(
+            dir.path(),
+            "badviews",
+            json!([]),
+            r#"
+            export function activate(ctx) {
+              ctx.panels.on("probe", {
+                render: (view) => {
+                  if (view.instanceId === "survival") {
+                    return { type: "v" + "x".repeat(4000) };
+                  }
+                  return { type: "note", markdown: "详见 https://microsoft.com/link?code=ABCD-EFGH" };
+                },
+              });
+            }
+            "#,
+        );
+        let h = start(dir, &[bad_views]).await;
+        match h
+            .manager
+            .render_panel("org.example.badviews", "probe", "survival")
+            .await
+        {
+            Err(PluginError::InvalidView { reason, .. }) => {
+                assert!(
+                    reason.len() <= CALL_FAILED_MESSAGE_MAX_BYTES,
+                    "InvalidView 原因超长：{} 字节",
+                    reason.len()
+                );
+                assert!(reason.contains("…（已截断）"), "{reason}");
+            }
+            other => panic!("超长 Malformed 界面错误应截断，实际：{other:?}"),
+        }
+        match h
+            .manager
+            .render_panel("org.example.badviews", "probe", "vanilla")
+            .await
+        {
+            Err(PluginError::InvalidView { reason, .. }) => {
+                assert_eq!(reason, INVALID_VIEW_SCREENED_DEVICE_CODE);
+                assert!(!reason.contains("microsoft.com/link"), "{reason}");
+                assert!(!reason.contains("ABCD-EFGH"), "{reason}");
+            }
+            other => panic!("finish_view 钓鱼链接原因应隐藏，实际：{other:?}"),
+        }
     }
 }
