@@ -69,8 +69,9 @@ struct PluginState {
 }
 
 struct Running {
-    /// 还没读登记项时为 None：这时读到的必定是已落定的变更之后的登记表，没有可取消的理由。
+    /// 还没读登记项时为 None；若在此窗口内发生过 `settle`，置 `reconciled_before_pin` 让调用方重读登记表。
     entry: Option<RegistryEntry>,
+    reconciled_before_pin: bool,
     cancel: CancellationToken,
 }
 
@@ -107,20 +108,24 @@ impl PluginState {
     fn begin(&self, cancel: CancellationToken) -> RunningGuard<'_> {
         *self.running.lock().expect("在跑调用的锁不会在持锁时崩溃") = Some(Running {
             entry: None,
+            reconciled_before_pin: false,
             cancel,
         });
         RunningGuard(self)
     }
 
-    fn pin(&self, entry: &RegistryEntry) {
-        if let Some(running) = self
-            .running
-            .lock()
-            .expect("在跑调用的锁不会在持锁时崩溃")
-            .as_mut()
-        {
-            running.entry = Some(entry.clone());
+    /// 固定本次调用依据的登记项；若读表期间发生过 `settle`，返回 `false` 要求调用方重读。
+    fn pin(&self, entry: &RegistryEntry) -> bool {
+        let mut guard = self.running.lock().expect("在跑调用的锁不会在持锁时崩溃");
+        let Some(running) = guard.as_mut() else {
+            return false;
+        };
+        if running.reconciled_before_pin {
+            running.reconciled_before_pin = false;
+            return false;
         }
+        running.entry = Some(entry.clone());
+        true
     }
 
     /// 对照此刻的登记项（插件不该再跑时为 None）：按别的登记项在跑的调用取消，对不上的闲置实例释放。
@@ -130,13 +135,15 @@ impl PluginState {
             .running
             .lock()
             .expect("在跑调用的锁不会在持锁时崩溃")
-            .as_ref()
-            && let Some(entry) = &running.entry
-            && current != Some(entry)
+            .as_mut()
         {
-            running.cancel.cancel();
+            match &running.entry {
+                Some(entry) if current != Some(entry) => running.cancel.cancel(),
+                None => running.reconciled_before_pin = true,
+                _ => {}
+            }
         }
-        // 锁着说明有调用在跑，上面已经处理；它结束时实例若作废会自己清掉。
+        // 锁着说明有调用在跑，上面已置取消或重读标记，由调用结束时清理槽位。
         match self.slot.try_lock() {
             Ok(mut slot)
                 if slot
@@ -357,6 +364,89 @@ fn settings_values(declared: &[SettingContrib], stored: &Map<String, Value>) -> 
             (key.to_owned(), value)
         })
         .collect()
+}
+
+/// 按已固定的那份登记项读取清单与脚本路径，不再二次读登记表，确保版本、代码与权限原子一致。
+async fn load_installed_for_entry(
+    paths: &crate::paths::PluginPaths,
+    plugin_id: &PluginId,
+    entry: &RegistryEntry,
+) -> Result<InstalledPlugin, PluginError> {
+    let id = plugin_id.as_str();
+    let root = match entry.source.as_str() {
+        source::FOLDER => entry
+            .folder
+            .clone()
+            .ok_or_else(|| PluginError::PackageInvalid {
+                reason: format!("插件 {id} 是文件夹来源，登记表里却没有文件夹路径"),
+            })?,
+        source::INDEX | source::PACKAGE => {
+            let version = semver::Version::parse(&entry.version).map_err(|err| {
+                PluginError::PackageInvalid {
+                    reason: format!("插件 {id} 登记的版本号 {} 无法解析：{err}", entry.version),
+                }
+            })?;
+            paths.package_dir(plugin_id, &version)
+        }
+        _ => {
+            return Err(PluginError::Disabled {
+                id: id.to_owned(),
+                reason: None,
+            });
+        }
+    };
+    let manifest_path = root.join(MANIFEST_FILE);
+    let bytes = tokio::fs::read(&manifest_path)
+        .await
+        .map_err(|source| PluginError::Io {
+            path: manifest_path,
+            source,
+        })?;
+    let manifest = crate::manifest::parse_manifest(&bytes).map_err(|err| {
+        if err.needs_newer_launcher() {
+            PluginError::NeedsNewerLauncher {
+                reason: err.to_string(),
+            }
+        } else {
+            PluginError::PackageInvalid {
+                reason: err.to_string(),
+            }
+        }
+    })?;
+    if manifest.id != *plugin_id {
+        return Err(PluginError::PackageInvalid {
+            reason: format!(
+                "{} 里的清单 id 是 {}，与登记的 {id} 不一致",
+                root.display(),
+                manifest.id.as_str()
+            ),
+        });
+    }
+    let folder = entry.source == source::FOLDER;
+    if !folder && manifest.version.to_string() != entry.version {
+        return Err(PluginError::PackageInvalid {
+            reason: format!(
+                "{} 里的清单版本是 {}，与登记的 {} 不一致",
+                root.display(),
+                manifest.version,
+                entry.version
+            ),
+        });
+    }
+    let main_js = manifest.main.as_ref().map(|main| root.join(main.as_str()));
+    let icon = manifest.icon.as_ref().map(|icon| {
+        if folder {
+            root.join(icon.as_str())
+        } else {
+            paths.icon(plugin_id, &manifest.version)
+        }
+    });
+    Ok(InstalledPlugin {
+        manifest,
+        root,
+        main_js,
+        icon,
+    })
 }
 
 async fn read_script(path: &Path) -> Result<String, PluginError> {
@@ -690,6 +780,20 @@ impl PluginRuntimeManager {
         result
     }
 
+    async fn entry_matches(&self, plugin: &PluginId, entry: &RegistryEntry) -> bool {
+        if self.inner.system.ensure_running().await.is_err() {
+            return false;
+        }
+        self.inner
+            .system
+            .entry(plugin.as_str())
+            .await
+            .ok()
+            .is_some_and(|current| {
+                runnable(plugin.as_str(), &current).is_ok() && current == *entry
+            })
+    }
+
     async fn call_in(
         &self,
         plugin: PluginId,
@@ -700,22 +804,45 @@ impl PluginRuntimeManager {
         let mut slot = state.slot.lock().await;
         let cancel = CancellationToken::new();
         let _running = state.begin(cancel.clone());
-        // 排队期间登记表可能又变了：按拿到锁这一刻的登记表跑。
-        system.ensure_running().await?;
-        let entry = system.entry(plugin.as_str()).await?;
-        runnable(plugin.as_str(), &entry)?;
-        state.pin(&entry);
+        // 排队期间或读表到 pin 之间登记表可能又变了：按拿到锁并固定下来的那一刻的登记表跑。
+        let entry = loop {
+            if let Err(err) = system.ensure_running().await {
+                *slot = None;
+                return Err(err);
+            }
+            let entry = match system.entry(plugin.as_str()).await {
+                Ok(entry) => entry,
+                Err(err) => {
+                    *slot = None;
+                    return Err(err);
+                }
+            };
+            if let Err(err) = runnable(plugin.as_str(), &entry) {
+                *slot = None;
+                return Err(err);
+            }
+            if state.pin(&entry) {
+                break entry;
+            }
+        };
         if let Some(active) = slot.as_ref()
             && !active.current(&entry).await?
         {
             *slot = None;
         }
         if slot.is_none() {
-            let installed = system.installed(plugin.as_str()).await?;
+            let installed = load_installed_for_entry(system.paths(), &plugin, &entry).await?;
             // 先按清单核对目标：纯声明的命令、不存在的面板都不必激活。
             check_target(&plugin, &installed.manifest, &request)?;
             match self.activate(&plugin, entry, installed, &cancel).await? {
-                Ok(active) => *slot = Some(active),
+                Ok(active) => {
+                    if cancel.is_cancelled() || !self.entry_matches(&plugin, &active.entry).await {
+                        let name = active.manifest.name.clone();
+                        drop(active);
+                        return Err(self.failed(&plugin, &name, CallError::Cancelled).await);
+                    }
+                    *slot = Some(active);
+                }
                 Err((name, err)) => return Err(self.failed(&plugin, &name, err).await),
             }
         }
@@ -742,9 +869,18 @@ impl PluginRuntimeManager {
         };
         let open_url_hosts = declared_open_url(&active.manifest);
         let name = active.manifest.name.clone();
-        if active.handle.is_poisoned() {
+        let still_current =
+            !cancel.is_cancelled() && self.entry_matches(&plugin, &active.entry).await;
+        if active.handle.is_poisoned()
+            || !still_current
+            || matches!(outcome, Err(CallError::Cancelled))
+        {
             *slot = None;
         }
+        let outcome = match outcome {
+            Ok(_) if !still_current => Err(CallError::Cancelled),
+            other => other,
+        };
         match outcome {
             Ok(outcome) => Ok(Called {
                 plugin,
@@ -860,8 +996,18 @@ impl PluginRuntimeManager {
                 reason,
             }
         })?;
-        self.record_shape(called.plugin.as_str(), panel, rendered.rows)
-            .await;
+        if self.inner.system.ensure_running().await.is_ok()
+            && self
+                .inner
+                .system
+                .entry(called.plugin.as_str())
+                .await
+                .ok()
+                .is_some_and(|entry| runnable(called.plugin.as_str(), &entry).is_ok())
+        {
+            self.record_shape(called.plugin.as_str(), panel, rendered.rows)
+                .await;
+        }
         Ok(rendered)
     }
 
@@ -1098,12 +1244,13 @@ mod tests {
         }
     }
 
-    /// 只认已授予的主机；每次请求记下进出与取消令牌，可以配一个延迟。
+    /// 只认已授予的主机；每次请求记下进出与取消令牌，可以配一个延迟或钩子。
     #[derive(Default)]
     struct FakeNet {
         delay: StdMutex<Duration>,
         trace: StdMutex<Vec<&'static str>>,
         tokens: StdMutex<Vec<CancellationToken>>,
+        on_fetch: StdMutex<Option<Box<dyn Fn() + Send + Sync>>>,
     }
 
     impl PluginNet for FakeNet {
@@ -1119,6 +1266,9 @@ mod tests {
                 }
                 self.trace.lock().unwrap().push("enter");
                 self.tokens.lock().unwrap().push(caller.cancel.clone());
+                if let Some(hook) = self.on_fetch.lock().unwrap().as_ref() {
+                    hook();
+                }
                 let delay = *self.delay.lock().unwrap();
                 tokio::time::sleep(delay).await;
                 self.trace.lock().unwrap().push("leave");
@@ -2054,5 +2204,99 @@ mod tests {
             }
             other => panic!("运行命令异常应附警告并截断，实际：{other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn settle_before_pin_forces_reread_and_installed_matches_pinned_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let v1 = inline(dir.path(), "race", json!([]), &text_panel("return 'v1';"));
+        let v2_root = dir.path().join("src").join("race_v2");
+        std::fs::create_dir_all(&v2_root).unwrap();
+        let v2_manifest = json!({
+            "manifest_version": 1,
+            "id": "org.example.race",
+            "name": "race-v2",
+            "description": "第二版",
+            "version": "2.0.0",
+            "api": 1,
+            "main": "main.js",
+            "license": "MIT",
+            "contributes": {
+                "commands": [],
+                "instance_panels": [{"id": "probe", "title": "探针", "estimated_rows": 1}],
+            },
+            "permissions": [],
+        });
+        std::fs::write(v2_root.join(MANIFEST_FILE), v2_manifest.to_string()).unwrap();
+        std::fs::write(v2_root.join("main.js"), text_panel("return 'v2';")).unwrap();
+
+        let h = start(dir, &[v1]).await;
+        let id = "org.example.race";
+        let plugin_id = PluginId::parse(id).unwrap();
+        let old_entry = h.system.entry(id).await.unwrap();
+
+        // 1. begin 与 pin 之间发生 settle 时，pin 必须返回 false 要求重读，不能把旧登记项钉进去。
+        let state = PluginState::new();
+        let cancel = CancellationToken::new();
+        let _guard = state.begin(cancel.clone());
+        state.settle(None);
+        assert!(
+            !state.pin(&old_entry),
+            "读表到 pin 之间经历过 settle，不得接受旧登记项"
+        );
+        assert!(state.pin(&old_entry), "重读后没有新 settle，应正常 pin");
+        state.settle(None);
+        assert!(cancel.is_cancelled(), "已 pin 后再 settle 必须取消");
+
+        // 2. 登记表切换到 v2 后，按旧 entry 加载必须仍拿到 v1 而非把 v2 代码混给旧权限。
+        h.system
+            .update_registry(Change::Plugin(id.into()), |registry| {
+                let entry = registry.plugins.get_mut(id).unwrap();
+                entry.version = "2.0.0".into();
+                entry.folder = Some(v2_root.clone());
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let loaded = load_installed_for_entry(h.system.paths(), &plugin_id, &old_entry)
+            .await
+            .unwrap();
+        assert_eq!(loaded.manifest.version.to_string(), "1.0.0");
+        assert_eq!(loaded.manifest.name, "race");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn runtime_off_during_ok_call_clears_slot_and_skips_shapes() {
+        let dir = tempfile::tempdir().unwrap();
+        let network =
+            json!([{"kind": "network", "hosts": ["api.example.net"], "reason": "读取公告"}]);
+        let fetcher = inline(
+            dir.path(),
+            "fetcher",
+            network,
+            &text_panel(
+                "const res = await petalfall.net.fetch({ url: 'https://api.example.net/a' }); return res.status;",
+            ),
+        );
+        let h = start(dir, &[fetcher]).await;
+        let id = "org.example.fetcher";
+
+        // 模拟调用刚要返回 Ok 时远程开关置位：沙箱实例未 poisoned，但仍必须清槽、报取消且不落 shapes.json。
+        let system = h.system.clone();
+        *h.net.on_fetch.lock().unwrap() = Some(Box::new(move || {
+            system.set_runtime_off(true);
+        }));
+
+        let result = render(&h, id).await;
+        assert_eq!(failure(result), CallFailure::Cancelled);
+        assert_eq!(
+            h.manager.live_instances(),
+            0,
+            "远程停用后旧沙箱实例不得滞留槽中"
+        );
+        assert!(
+            !h.system.paths().shapes().exists(),
+            "被取消的调用不得写入 shapes.json"
+        );
     }
 }
