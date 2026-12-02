@@ -1,6 +1,7 @@
 // 发现页的假后端：搜索与详情读共用的工程目录（ipc/mock/catalog），五种可搜类型、两个平台（含双平台合并卡与只在
 // 单个平台上的工程）都在里面。参数按后端同样的规则校验（任一项非法整体报 invalid_argument），筛选、排序、翻页语义
-// 与后端一致；装资源包、光影、数据包的长任务登记任务、推送带 task_id 的进度事件并响应取消。Mod 走 install_mod，
+// 与后端一致；中文查询按目录里的假中文名表改写，搜索卡与详情按同一张表挂中文名。
+// 装资源包、光影、数据包的长任务登记任务、推送带 task_id 的进度事件并响应取消。Mod 走 install_mod，
 // 在 handlers/mods 里，与实例的 Mod 状态放在一起。
 
 import type {
@@ -17,11 +18,27 @@ import type {
   SearchResultDto,
   SkippedPlatform,
   SortField,
+  ZhCandidate,
+  ZhKind,
+  ZhQuery,
 } from "../../discover";
 import { IpcError } from "../../errors";
 import type { ModLoader } from "../../mods";
 import { CORE_EVENT, type CoreEvent } from "../../tasks";
-import { findMockSource, findMockVersion, mockProjects, newestFirst, sourceVersions, sourcesGameVersions, sourcesLoaders, type MockProject, type MockSource } from "../catalog";
+import {
+  findMockSource,
+  findMockVersion,
+  mockProjects,
+  mockZhEntries,
+  mockZhName,
+  newestFirst,
+  sourceVersions,
+  sourcesGameVersions,
+  sourcesLoaders,
+  type MockProject,
+  type MockSource,
+  type MockZhEntry,
+} from "../catalog";
 import { emitMockEvent } from "../events";
 import type { MockArgs, MockHandlers, MockPersist } from "../types";
 import { ensureMockGameDir } from "./config";
@@ -69,7 +86,7 @@ function searchEntry(project: MockProject): SearchEntry {
     date_modified: project.dateModified,
     page_url: pageUrl(primary.platform, primary.slug),
     sources: project.sources.map(hitSource),
-    zh_name: null,
+    zh_name: mockZhName(project.resourceType, project.sources),
   };
 }
 
@@ -164,8 +181,84 @@ function sortItems(items: SearchEntry[], sort: SortField, published: (e: SearchE
   }
 }
 
+/** 对中文查询的选择。 */
+type ZhMode = { mode: "auto" } | { mode: "raw" } | { mode: "pick"; kind: ZhKind; mcmodId: number };
+
+const ZH_PICK = /^pick:(mod|modpack):(\d+)$/;
+const HAN = /\p{Script=Han}/u;
+/** 排名最多取这么多：第 1 名之外的候选最多 5 个。 */
+const ZH_RANK_LIMIT = 6;
+
+function parseZhMode(raw: string): ZhMode {
+  if (raw === "auto" || raw === "raw") return { mode: raw };
+  const m = ZH_PICK.exec(raw);
+  if (m === null) throw invalid(`中文查询的选择不合法：${raw}`);
+  const mcmodId = Number(m[2]);
+  if (mcmodId < 1 || mcmodId > U32_MAX) throw invalid(`中文查询的选择不合法：${raw}`);
+  return { mode: "pick", kind: m[1] as ZhKind, mcmodId };
+}
+
+/** 模组与数据包在模组表里找，整合包在整合包表里找，资源包、光影不找。 */
+function zhKinds(types: readonly ResourceType[]): ZhKind[] {
+  const kinds: ZhKind[] = [];
+  if (types.some((t) => t === "mod" || t === "data_pack")) kinds.push("mod");
+  if (types.includes("modpack")) kinds.push("modpack");
+  return kinds;
+}
+
+/** 与后端同一种归一化：全角转半角、转小写，只留字母、数字与汉字。 */
+function normalizeZh(text: string): string {
+  return text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+function zhCandidate(entry: MockZhEntry): ZhCandidate {
+  return { kind: entry.kind, mcmod_id: entry.mcmod_id, zh: entry.zh[0], en: entry.en };
+}
+
+/** 候选排名：与某个名字完全相同的在前，其次主名包含查询的，再次别名包含的；同档按表里的顺序。 */
+function rankZh(input: string, kinds: readonly ZhKind[]): MockZhEntry[] {
+  const q = normalizeZh(input);
+  const scored: { entry: MockZhEntry; score: number }[] = [];
+  for (const entry of mockZhEntries()) {
+    if (!kinds.includes(entry.kind)) continue;
+    const [main, ...aliases] = entry.zh.map(normalizeZh);
+    if (main === q || aliases.includes(q)) scored.push({ entry, score: 0 });
+    else if (main.includes(q)) scored.push({ entry, score: 1 });
+    else if (aliases.some((a) => a.includes(q))) scored.push({ entry, score: 2 });
+  }
+  return scored
+    .sort((a, b) => a.score - b.score)
+    .slice(0, ZH_RANK_LIMIT)
+    .map((s) => s.entry);
+}
+
+/**
+ * 中文查询的改写：查询含汉字、资源类型要在对照表里找时才处理，否则为 null（选择照样校验，只是不看）。
+ * 改写后的关键词是候选的英文名；按原文与表里没有匹配时原样发出。
+ */
+function planZh(input: string, kinds: readonly ZhKind[], mode: ZhMode): ZhQuery | null {
+  if (kinds.length === 0 || !HAN.test(input)) return null;
+  const ranked = rankZh(input, kinds);
+  switch (mode.mode) {
+    case "pick": {
+      const picked = mockZhEntries().find((e) => e.kind === mode.kind && e.mcmod_id === mode.mcmodId);
+      if (picked === undefined) throw invalid(`中文名对照表里没有 ${mode.kind} 条目 ${mode.mcmodId}`);
+      const others = ranked.filter((e) => e !== picked).slice(0, ZH_RANK_LIMIT - 1);
+      return { input, sent: picked.en, outcome: "picked", used: zhCandidate(picked), others: others.map(zhCandidate) };
+    }
+    case "raw":
+      return { input, sent: input, outcome: "raw", used: null, others: ranked.slice(0, ZH_RANK_LIMIT - 1).map(zhCandidate) };
+    case "auto": {
+      const [top, ...rest] = ranked;
+      if (top === undefined) return { input, sent: input, outcome: "no_match", used: null, others: [] };
+      return { input, sent: top.en, outcome: "auto", used: zhCandidate(top), others: rest.map(zhCandidate) };
+    }
+  }
+}
+
 function searchResources(args: MockArgs): SearchResultDto {
   const read = argReader("search_resources", args);
+  const zhMode = parseZhMode(read.string("zh"));
   const limit = read.integer("limit");
   if (limit < 1 || limit > MAX_SEARCH_LIMIT) throw invalid(`每页条数须在 1 到 ${MAX_SEARCH_LIMIT} 之间，收到 ${limit}`);
   const category = read.nullableString("category");
@@ -174,7 +267,7 @@ function searchResources(args: MockArgs): SearchResultDto {
   if (gameVersions.some((v) => v === "" || /\p{Cc}/u.test(v))) throw invalid("游戏版本不能为空或含控制字符");
   const cursor = parseCursor(args.cursor);
   const rawQuery = read.nullableString("query");
-  const query = rawQuery === null ? "" : rawQuery.trim().toLowerCase();
+  const input = rawQuery === null ? "" : rawQuery.trim();
   const types = read.strings("resourceTypes").map((t) => parseOne(RESOURCE_TYPES, t, `未知资源类型 ${t}`));
   const loaders = read.strings("loaders").map((l) => parseOne(LOADERS, l, `未知加载器 ${l}`));
   const rawSort = read.string("sort");
@@ -183,6 +276,8 @@ function searchResources(args: MockArgs): SearchResultDto {
   const only = rawPlatform === null ? null : parsePlatform(rawPlatform);
 
   const wanted: readonly ResourceType[] = types.length === 0 ? DISCOVERABLE : types;
+  const zhQuery = planZh(input, zhKinds(wanted), zhMode);
+  const query = (zhQuery === null ? input : zhQuery.sent).toLowerCase();
   const published = new Map<SearchEntry, string>();
   const matched: SearchEntry[] = [];
   for (const project of mockProjects()) {
@@ -214,7 +309,7 @@ function searchResources(args: MockArgs): SearchResultDto {
     errors: [],
     skipped,
     next_cursor: exhausted ? null : { modrinth: side, curseforge: { ...side, absorbed: [] } },
-    zh_query: null,
+    zh_query: zhQuery,
   };
 }
 
@@ -283,7 +378,7 @@ function projectDetail(args: MockArgs): ProjectDetail {
     latest_version: latest === undefined ? null : latest,
     dependencies: dependencyProjects(platform, source),
     distribution_allowed: true,
-    zh_name: null,
+    zh_name: mockZhName(project.resourceType, [source]),
   };
 }
 

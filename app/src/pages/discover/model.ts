@@ -4,7 +4,7 @@ import type { InstanceSummary } from "../../domain/adapt";
 import { runnableLoaders } from "../../domain/runnable-loaders";
 import type { LoaderKind, Platform, ResourceKind } from "../../domain/types";
 import type { LoaderChoice } from "../../state/queries/catalog";
-import type { DiscoverableType, InstanceSources, ResourceType, SearchArgs, SearchEntry, SearchResultDto, SortField } from "../../state/queries/discover";
+import type { DiscoverableType, InstanceSources, ResourceType, SearchArgs, SearchEntry, SearchResultDto, SortField, ZhCandidate, ZhChoice } from "../../state/queries/discover";
 import type { DiscoverKind, RouteOf } from "../../state/route";
 import { CATEGORY_NAME, type CategoryKey } from "./copy";
 
@@ -100,6 +100,18 @@ export interface DiscoverFilters {
   sort: SortField;
   /** 「适配实例」：选中时版本与加载器筛选取这个实例的值。 */
   fitInstance: string | null;
+  /** 说明条上对中文查询的改选；没改选过为 null，按 auto。 */
+  zh: ZhSelection | null;
+}
+
+/**
+ * 对中文查询的改选，连同它针对的那次搜索（生效的关键词与类型）。记关键词而不是在输入时清掉：搜索框里的字
+ * 要防抖之后才生效，输入当下就清的话，旧关键词会先按 auto 再搜一遍。
+ */
+export interface ZhSelection {
+  query: string;
+  kind: DiscoverKind;
+  choice: ZhChoice;
 }
 
 export const DEFAULT_FILTERS: DiscoverFilters = {
@@ -112,6 +124,7 @@ export const DEFAULT_FILTERS: DiscoverFilters = {
   loader: null,
   sort: "relevance",
   fitInstance: null,
+  zh: null,
 };
 
 /** 切换类型：已选分类不在新类型的列表里就清掉。 */
@@ -201,6 +214,34 @@ function searchLoaders(filters: DiscoverFilters, candidates: readonly InstanceSu
   return runnableLoaders(fit.loader, fit.mcVersion);
 }
 
+/** 改选针对的正是这一次生效的关键词与类型。 */
+function zhSelectionApplies(selection: ZhSelection, filters: DiscoverFilters, query: string): boolean {
+  return selection.query === query.trim() && selection.kind === filters.kind;
+}
+
+/** 这一次搜索对中文查询的选择：改选过、且关键词与类型都没变时用改选的，否则 auto。query 为防抖后的关键词。 */
+export function zhChoiceOf(filters: DiscoverFilters, query: string): ZhChoice {
+  return filters.zh !== null && zhSelectionApplies(filters.zh, filters, query) ? filters.zh.choice : "auto";
+}
+
+/** 说明条上改选候选或改按原文：记在此刻生效的关键词与类型上。 */
+export function withZhChoice(filters: DiscoverFilters, query: string, choice: ZhChoice): DiscoverFilters {
+  return { ...filters, zh: { query: query.trim(), kind: filters.kind, choice } };
+}
+
+/**
+ * 生效的关键词或类型变了：改选不再适用，清掉，之后改回原来的关键词也从 auto 开始。没有可清的时原样返回同一个对象，
+ * 页面据此判断要不要更新。
+ */
+export function dropStaleZh(filters: DiscoverFilters, query: string): DiscoverFilters {
+  return filters.zh === null || zhSelectionApplies(filters.zh, filters, query) ? filters : { ...filters, zh: null };
+}
+
+/** 改按某个候选搜。 */
+export function pickChoice(candidate: Pick<ZhCandidate, "kind" | "mcmod_id">): ZhChoice {
+  return `pick:${candidate.kind}:${candidate.mcmod_id}`;
+}
+
 /** 一页搜索的参数。query 为防抖后的关键词；首页 cursor 为 null。candidates 是能当适配实例的实例（fitCandidates）。 */
 export function searchArgsOf(filters: DiscoverFilters, query: string, candidates: readonly InstanceSummary[]): SearchArgs {
   const trimmed = query.trim();
@@ -214,7 +255,7 @@ export function searchArgsOf(filters: DiscoverFilters, query: string, candidates
     sort: filters.sort,
     limit: PAGE_SIZE,
     cursor: null,
-    zh: "auto",
+    zh: zhChoiceOf(filters, query),
   };
 }
 

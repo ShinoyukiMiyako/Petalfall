@@ -2,7 +2,7 @@
 // 浏览器预览里点开任何一张卡都不会撞上 404。
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockGameDir } from "./handlers/config";
-import { installMod, installResource, projectDetail, searchResources, type SearchArgs } from "../discover";
+import { installMod, installResource, projectDetail, searchResources, type SearchArgs, type ZhCandidate, type ZhChoice } from "../discover";
 import { deleteInstance, listInstances, renameInstance } from "../instances";
 import { installModpack, summarizePlatformModpack } from "../modpack";
 import { listMods, matchInstances, modVersionList, planInstall } from "../mods";
@@ -259,5 +259,83 @@ describe("工程目录：搜得到就打得开、装得上", () => {
       }
     }
     expect(n).toBe(4);
+  });
+});
+
+describe("中文查询：按假中文名表改写，与后端同一套规则", () => {
+  const SODIUM: ZhCandidate = { kind: "mod", mcmod_id: 2785, zh: "钠", en: "Sodium" };
+  const LITHIUM: ZhCandidate = { kind: "mod", mcmod_id: 2787, zh: "锂", en: "Lithium" };
+  const CREATE: ZhCandidate = { kind: "mod", mcmod_id: 2021, zh: "机械动力", en: "Create" };
+  const FO: ZhCandidate = { kind: "modpack", mcmod_id: 365, zh: "极致优化", en: "Fabulously Optimized" };
+  const search = (query: string, zh: ZhChoice, resourceTypes: SearchArgs["resourceTypes"] = []) => searchResources({ ...ALL, query, zh, resourceTypes });
+  const titles = (r: { hits: { title: string }[] }) => r.hits.map((h) => h.title);
+
+  it("auto：按第 1 名的英文名搜，主名包含的排在只有别名包含的前面；资源类型决定在哪几类里找", async () => {
+    const all = await search("优化", "auto");
+    expect(all.zh_query).toEqual({ input: "优化", sent: "Fabulously Optimized", outcome: "auto", used: FO, others: [SODIUM, LITHIUM] });
+    expect(titles(all)).toEqual(["Fabulously Optimized"]);
+    const mods = await search("优化", "auto", ["mod"]);
+    expect(mods.zh_query).toEqual({ input: "优化", sent: "Sodium", outcome: "auto", used: SODIUM, others: [LITHIUM] });
+    expect(titles(mods)).toEqual(["Sodium"]);
+    // 与名字完全相同的排第一；输入两端的空白不算进原文
+    const create = await search(" 机械动力 ", "auto");
+    expect(create.zh_query).toEqual({ input: "机械动力", sent: "Create", outcome: "auto", used: CREATE, others: [] });
+    expect(titles(create)).toEqual(["Create"]);
+  });
+
+  it("pick：按指定的候选搜，其余候选按名次列在 others；指定的不在这次的匹配里也照样按它", async () => {
+    const lithium = await search("优化", "pick:mod:2787");
+    expect(lithium.zh_query).toEqual({ input: "优化", sent: "Lithium", outcome: "picked", used: LITHIUM, others: [FO, SODIUM] });
+    expect(titles(lithium)).toEqual(["Lithium"]);
+    const create = await search("优化", "pick:mod:2021");
+    expect(create.zh_query).toMatchObject({ sent: "Create", outcome: "picked", used: CREATE, others: [FO, SODIUM, LITHIUM] });
+    expect(titles(create)).toEqual(["Create"]);
+  });
+
+  it("raw：按原文搜，候选照样列出", async () => {
+    const raw = await search("优化", "raw");
+    expect(raw.zh_query).toEqual({ input: "优化", sent: "优化", outcome: "raw", used: null, others: [FO, SODIUM, LITHIUM] });
+    expect(titles(raw)).toEqual(["Lithium"]);
+  });
+
+  it("no_match：表里对不上就按原文搜", async () => {
+    const shaders = await search("  光影 ", "auto");
+    expect(shaders.zh_query).toEqual({ input: "光影", sent: "光影", outcome: "no_match", used: null, others: [] });
+    expect(titles(shaders)).toEqual(["Iris Shaders", "Complementary Shaders - Reimagined"]);
+    expect(titles(await search("末影龙", "auto"))).toEqual([]);
+  });
+
+  it("查询不含汉字、或资源类型都不在表里找（资源包、光影）时不改写，zh_query 为 null，也不核对候选在不在表里", async () => {
+    const latin = await search("sodium", "pick:mod:99");
+    expect(latin.zh_query).toBeNull();
+    expect(titles(latin)).toEqual(["Sodium"]);
+    const shaders = await search("光影", "pick:mod:99", ["shader", "resource_pack"]);
+    expect(shaders.zh_query).toBeNull();
+    expect(titles(shaders)).toEqual(["Complementary Shaders - Reimagined"]);
+    expect((await searchResources(ALL)).zh_query).toBeNull();
+  });
+
+  it("选择写法不对、或 pick 指向表里没有的条目时整体报 invalid_argument；缺参数报 unknown", async () => {
+    for (const bad of ["", "Auto", "pick:mod", "pick:mod:", "pick:mod:0", "pick:mod:-1", "pick:shader:3", "pick:mod:3:4", "pick:modpack:2785"]) {
+      await expect(search("优化", bad as ZhChoice), bad).rejects.toMatchObject({ code: "invalid_argument" });
+    }
+    await expect(searchResources({ ...ALL, zh: undefined as never })).rejects.toMatchObject({ code: "unknown" });
+  });
+
+  it("搜索卡与详情按表挂中文名：Modrinth 认 slug，CurseForge 认 slug；只在 CurseForge 上的也挂；表里没有的与资源包、光影为 null", async () => {
+    const { hits } = await searchResources(ALL);
+    const zhOf = (title: string) => {
+      const hit = hits.find((h) => h.title === title);
+      if (hit === undefined) throw new Error(`目录里没有 ${title}`);
+      return hit.zh_name;
+    };
+    expect(zhOf("Sodium")).toEqual({ kind: "mod", mcmod_id: 2785, zh: "钠", en: "Sodium", mcmod_url: "https://www.mcmod.cn/class/2785.html" });
+    expect(zhOf("Just Enough Items")).toMatchObject({ mcmod_id: 459, zh: "JEI物品管理器" });
+    expect(zhOf("Fabulously Optimized")).toEqual({ kind: "modpack", mcmod_id: 365, zh: "极致优化", en: "Fabulously Optimized", mcmod_url: "https://www.mcmod.cn/modpack/365.html" });
+    expect(["Iris Shaders", "Terralith", "Faithful 32x", "Complementary Shaders - Reimagined"].map(zhOf)).toEqual([null, null, null, null]);
+
+    expect((await projectDetail("curseforge", "394468")).zh_name).toMatchObject({ mcmod_id: 2785, zh: "钠" });
+    expect((await projectDetail("modrinth", "LNytGWDc")).zh_name).toMatchObject({ mcmod_id: 2021, zh: "机械动力" });
+    expect((await projectDetail("modrinth", "YL57xq9U")).zh_name).toBeNull();
   });
 });
