@@ -48,6 +48,10 @@ vi.mock("../../../lib/reflow", async (orig) => {
   };
 });
 
+// 界面文案目前只有简体中文：设置成别的语言 textLanguage 仍是 zh-CN，要看显示原名的那一支只能替换 hook 的结果
+const zhShown = vi.hoisted(() => ({ value: true }));
+vi.mock("../zh-names", async (orig) => ({ ...(await orig<typeof import("../zh-names")>()), useShowZhName: () => zhShown.value }));
+
 const CF_ID = "394468";
 
 function source(platform: HitSource["platform"], projectId: string): HitSource {
@@ -179,6 +183,7 @@ const heroTags = () => {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  zhShown.value = true;
   resetRecorder(ipc);
   stubMatchMedia(false);
   stubCanvas();
@@ -1082,6 +1087,89 @@ describe("资源详情：前置层", () => {
     await flush();
     expect(heroTitle()).toBe("Sodium");
     expect(layer(-1).style.transform).toContain("translateX(-16px)");
+  });
+});
+
+describe("资源详情：中文名", () => {
+  const PROJECT_ID = "LNytGWDc";
+  const DEP_ID = "P7lTUWxE";
+  const MCMOD_URL = "https://www.mcmod.cn/class/2021.html";
+  const SINGLE: DetailTarget = { platform: "modrinth", projectId: PROJECT_ID, sources: [], listedType: "mod" };
+  const dependency = { platform: "modrinth" as const, project_id: DEP_ID, title: "Fabric API", icon_url: null, author: "作者", latest_version: "0.92.2" };
+  let zhName: ProjectDetail["zh_name"];
+
+  beforeEach(() => {
+    zhName = { kind: "mod", mcmod_id: 2021, zh: "机械动力", en: "Create", mcmod_url: MCMOD_URL };
+    ipc.overrides.set("project_detail", (args: IpcArgs) =>
+      args.projectId === DEP_ID ? detail("modrinth", DEP_ID, "Fabric API") : { ...detail("modrinth", PROJECT_ID, "Create"), zh_name: zhName, dependencies: [dependency] },
+    );
+    ipc.overrides.set("plugin:opener|open_url", () => undefined);
+  });
+
+  /** 大标题下那一行（原名、分隔号、出处链接）；没有这一行为 null。 */
+  const origin = () => {
+    const h = dialog().querySelector("h2");
+    if (h === null) throw new Error("头图没有标题");
+    const next = h.nextElementSibling;
+    return next !== null && next.classList.contains(styles.heroOrigin) ? next : null;
+  };
+
+  function sourceLink(): HTMLAnchorElement {
+    const line = origin();
+    const link = line === null ? null : line.querySelector("a");
+    if (link === null) throw new Error("标题下没有出处链接");
+    return link;
+  }
+
+  /** 点进前置，返回按钮上写的上一层名称就是详情回传的标题。 */
+  async function backLabelAfterDependency(): Promise<string[]> {
+    const dep = dialog().querySelector<HTMLButtonElement>('button[aria-label="查看前置 Fabric API"]');
+    if (dep === null) throw new Error("介绍里没有前置");
+    act(() => dep.click());
+    await flush();
+    return [...dialog().querySelectorAll<HTMLButtonElement>("button")].map(labelOf).filter((label): label is string => label !== null && label.startsWith("返回 "));
+  }
+
+  it("大标题用中文名；标题下一行写平台上的原名与出处，出处链接指向 MC 百科条目页", async () => {
+    await mount(SINGLE);
+    expect(heroTitle()).toBe("机械动力");
+    const line = origin();
+    if (line === null) throw new Error("标题下没有原名与出处那一行");
+    expect([...line.children].map((part) => part.textContent)).toEqual(["Create", "·", "中文名来自 MC 百科"]);
+    expect([sourceLink().getAttribute("href"), sourceLink().textContent]).toEqual([MCMOD_URL, "中文名来自 MC 百科"]);
+  });
+
+  it("点出处链接交给系统浏览器打开条目页，不在启动器窗口里跳转", async () => {
+    await mount(SINGLE);
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    act(() => {
+      sourceLink().dispatchEvent(click);
+    });
+    await flush();
+    expect(click.defaultPrevented).toBe(true);
+    expect(callsOf(ipc, "plugin:opener|open_url")).toEqual([{ url: MCMOD_URL }]);
+  });
+
+  it("回传的标题是中文名：点进前置后返回按钮写中文名", async () => {
+    await mount(SINGLE);
+    expect(await backLabelAfterDependency()).toEqual(["返回 机械动力"]);
+  });
+
+  it("没有中文名时大标题与回传的标题照旧是原名，不加原名与出处那一行", async () => {
+    zhName = null;
+    await mount(SINGLE);
+    expect(heroTitle()).toBe("Create");
+    expect(origin()).toBeNull();
+    expect(dialog().querySelector(`a[href="${MCMOD_URL}"]`)).toBeNull();
+    expect(await backLabelAfterDependency()).toEqual(["返回 Create"]);
+  });
+
+  it("界面文案不是简体中文时有中文名也显示原名", async () => {
+    zhShown.value = false;
+    await mount(SINGLE);
+    expect(heroTitle()).toBe("Create");
+    expect(origin()).toBeNull();
+    expect(await backLabelAfterDependency()).toEqual(["返回 Create"]);
   });
 });
 

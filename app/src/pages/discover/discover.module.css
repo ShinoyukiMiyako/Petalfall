@@ -361,6 +361,18 @@
   white-space: nowrap;
 }
 
+/*
+ * 中文名后面的原名：与中文名排在同一行，卡片仍是一行标题的高度。行高取小一号字的行高，比标题行矮，
+ * 混排时不把这一行撑高
+ */
+.cardNameEn {
+  margin-left: var(--sk-space-6);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  font-weight: var(--sk-w-body);
+  color: var(--sk-text-2);
+}
+
 .cardAuthor {
   overflow: hidden;
   font-size: var(--sk-fs-caption);

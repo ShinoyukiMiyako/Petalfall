@@ -15,9 +15,10 @@ import { LoaderDot, type LoaderTagKind } from "../../ui/LoaderTag";
 import { Skeleton } from "../../ui/Skeleton";
 import { Tag } from "../../ui/Tag";
 import { Thumb } from "../../ui/Thumb";
-import { CARD_COPY, KIND_LABEL } from "./copy";
+import { CARD_COPY, KIND_LABEL, ZH_COPY } from "./copy";
 import styles from "./discover.module.css";
 import { entryHue, PAGE_SIZE, parsePlatformTime, resourceKindOf } from "./model";
+import { useShowZhName } from "./zh-names";
 
 /** 色带高度。 */
 export const BAND_HEIGHT = 78;
@@ -72,8 +73,9 @@ export const ResultCard = memo(function ResultCard({ entry, installed, now, onOp
   const author = entry.author === null ? CARD_COPY.authorUnknown : entry.author;
   const showLoaders = kind === "mod" || kind === "modpack";
   const loaders = dotLoaders(entry.loaders);
+  const zh = useShowZhName() ? entry.zh_name : null;
   return (
-    <Card padding="none" clip onClick={() => onOpen(entry)} ariaLabel={CARD_COPY.open(entry.title)} className={cx(styles.card, fresh && styles.fresh)}>
+    <Card padding="none" clip onClick={() => onOpen(entry)} ariaLabel={CARD_COPY.open(zh === null ? entry.title : ZH_COPY.nameWithEn(zh.zh, entry.title))} className={cx(styles.card, fresh && styles.fresh)}>
       <div className={styles.band}>
         <Cover hue={hue} seed={entry.project_id} height={BAND_HEIGHT} remoteUrl={kind === "modpack" ? entry.gallery_url : null} shade="bottom" />
         <span className={styles.kindTag}>
@@ -88,7 +90,15 @@ export const ResultCard = memo(function ResultCard({ entry, installed, now, onOp
         <AnimatePresence initial={false}>{installed > 0 && <InstalledTag key="installed" pack={kind === "modpack"} installed={installed} />}</AnimatePresence>
       </div>
       <div className={styles.cardBody}>
-        <span className={styles.cardName}>{entry.title}</span>
+        {/* 原名跟在中文名同一行后面，不另起一行：卡片与骨架卡逐行同高。一行放不下时从行尾截断，先截原名 */}
+        {zh === null ? (
+          <span className={styles.cardName}>{entry.title}</span>
+        ) : (
+          <span className={styles.cardName}>
+            {zh.zh}
+            <span className={styles.cardNameEn}>{entry.title}</span>
+          </span>
+        )}
         <span className={styles.cardAuthor}>{CARD_COPY.byline(author, modified === null ? null : formatRelative(modified, now))}</span>
         <p className={styles.cardSummary}>{entry.description}</p>
         <div className={styles.cardFoot}>
