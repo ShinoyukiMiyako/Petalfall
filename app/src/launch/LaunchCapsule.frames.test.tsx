@@ -12,6 +12,7 @@ import { percent } from "../domain/format";
 import { LAUNCH_PHASE_EVENT } from "../ipc/launch";
 import { CORE_EVENT } from "../ipc/tasks";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
+import { sessionOf } from "../state/selectors";
 import { render, stubMatchMedia, stubResizeObserver, waitForFrames, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, deferred, emit, instanceDto, resetRecorder } from "../test/launcher";
@@ -75,7 +76,7 @@ it("阶段名换行：旧行与新行在同一格里交接，旧行演完退场�
     void launcher.actions.launch("生存");
   });
   await flush();
-  const session = launcher.state.session;
+  const session = sessionOf(launcher.state, "生存");
   if (session === null) throw new Error("没有会话");
   expect(shownTitles()).toEqual(["验证账户"]);
 
@@ -106,7 +107,7 @@ it("减少动画时阶段名换行只交叉淡化：新行不从下方来，旧�
     void launcher.actions.launch("生存");
   });
   await flush();
-  const session = launcher.state.session;
+  const session = sessionOf(launcher.state, "生存");
   if (session === null) throw new Error("没有会话");
   const [leaving] = shownLines();
   expect(leaving.textContent).toBe("验证账户");

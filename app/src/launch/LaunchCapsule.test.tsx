@@ -11,6 +11,8 @@ import { STOPPED_LINGER_MS } from "../domain/limits";
 import { IpcError } from "../ipc/errors";
 import { GAME_EXIT_EVENT, LAUNCH_PHASE_EVENT } from "../ipc/launch";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
+import { sessionOf } from "../state/selectors";
+import type { SessionState } from "../state/session";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { emulateFocusFixup } from "../test/focus-fixup";
@@ -122,7 +124,7 @@ describe("启动胶囊换面时的焦点", () => {
     act(() => go.focus());
     act(() => go.click());
     await flush();
-    expect(launcher.state.session?.instanceId).toBe("生存");
+    expect(launcher.state.sessions.map((s) => s.instanceId)).toEqual(["生存"]);
     expect(document.activeElement).toBe(cancelButton());
   });
 
@@ -137,7 +139,9 @@ describe("启动胶囊换面时的焦点", () => {
     act(() => cancel.focus());
     act(() => cancel.click());
     await flush();
-    expect(callsOf(ipc, "cancel_task")).toHaveLength(1);
+    const session = sessionOf(launcher.state, "生存");
+    if (session === null) throw new Error("没有会话");
+    expect(callsOf(ipc, "cancel_task")).toEqual([{ taskId: session.taskId }]);
     expect(cancel.isConnected).toBe(true);
     expect(cancel.disabled).toBe(false);
     expect(cancel.getAttribute("aria-disabled")).toBe("true");
@@ -162,7 +166,7 @@ describe("启动胶囊换面时的焦点", () => {
       started.resolve({ pid: 4242 });
       await settle();
     });
-    expect(launcher.state.session?.phase).toBe("running");
+    expect(sessionOf(launcher.state, "生存")?.phase).toBe("running");
     // 旧面留住演完坐定：取消启动此时不可用，但焦点不丢
     expect(cancel.isConnected).toBe(true);
     expect(cancel.getAttribute("aria-disabled")).toBe("true");
@@ -188,7 +192,7 @@ describe("启动胶囊换面时的焦点", () => {
       launched.reject(cancelledError());
       await settle();
     });
-    expect(launcher.state.session?.phase).toBe("stopped");
+    expect(sessionOf(launcher.state, "生存")?.phase).toBe("stopped");
     // 拆散的动画留住旧面一小会儿（最长是三面都落了的时候），之后换成已结束面；已结束面停留的计时还没到
     await act(async () => {
       await vi.advanceTimersByTimeAsync(assemblyExitMs("disassemble", 3) + 20);
@@ -206,7 +210,7 @@ describe("启动胶囊换面时的焦点", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(STOPPED_LINGER_MS);
     });
-    expect(launcher.state.session).toBeNull();
+    expect(launcher.state.sessions).toEqual([]);
     expect(document.activeElement).toBe(buttonByText(LAUNCH_COPY.launch));
   });
 
@@ -370,7 +374,7 @@ describe("失败面的「修复实例」", () => {
       await launcher.actions.refreshInstances();
       await settle();
     });
-    expect(launcher.state.session).toMatchObject({ phase: "failed", failure: { code: "version_broken" } });
+    expect(sessionOf(launcher.state, "生存")).toMatchObject({ phase: "failed", failure: { code: "version_broken" } });
     act(() => buttonByText("修复实例").click());
     await flush();
     expect(callsOf(ipc, "repair_instance")).toEqual([]);
@@ -378,6 +382,17 @@ describe("失败面的「修复实例」", () => {
     expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["error", ACTION_ERROR.repair, reason]);
   });
 });
+
+/** 打开着的确认框：关闭后在退场动画期间仍挂着，带 data-exiting 的不算。 */
+const openDialogs = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].filter((el) => el.closest("[data-exiting]") === null);
+
+const dialogButton = (text: string) => {
+  const [dialog] = openDialogs();
+  if (dialog === undefined) throw new Error("确认框没有打开");
+  const el = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text);
+  if (el === undefined) throw new Error(`确认框里找不到按钮 ${text}`);
+  return el;
+};
 
 describe("运行面「结束游戏」", () => {
   async function runningCapsule() {
@@ -392,20 +407,9 @@ describe("运行面「结束游戏」", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
-    expect(launcher.state.session?.phase).toBe("running");
+    expect(sessionOf(launcher.state, "生存")?.phase).toBe("running");
     return buttonByText(LAUNCH_COPY.stopGame);
   }
-
-  /** 打开着的确认框：关闭后在退场动画期间仍挂着，带 data-exiting 的不算。 */
-  const openDialogs = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].filter((el) => el.closest("[data-exiting]") === null);
-
-  const dialogButton = (text: string) => {
-    const [dialog] = openDialogs();
-    if (dialog === undefined) throw new Error("确认框没有打开");
-    const el = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text);
-    if (el === undefined) throw new Error(`确认框里找不到按钮 ${text}`);
-    return el;
-  };
 
   it("确认结束后焦点回到按钮并留在按钮上：正在结束期间读出不可用，再按不重复弹确认", async () => {
     onTestFinished(emulateFocusFixup());
@@ -416,7 +420,9 @@ describe("运行面「结束游戏」", () => {
     act(() => dialogButton(CONFIRM_COPY.stopGame("生存").confirmLabel).click());
     await flush();
 
-    expect(callsOf(ipc, "stop_game")).toHaveLength(1);
+    const session = sessionOf(launcher.state, "生存");
+    if (session === null) throw new Error("没有会话");
+    expect(callsOf(ipc, "stop_game")).toEqual([{ sessionId: session.taskId }]);
     expect(stop.isConnected).toBe(true);
     expect(stop.textContent).toBe(LAUNCH_COPY.stopGame);
     expect(stop.disabled).toBe(false);
@@ -445,6 +451,67 @@ describe("运行面「结束游戏」", () => {
     expect(document.activeElement).toBe(stop);
     expect(stop.getAttribute("aria-disabled")).toBeNull();
     expect(stop.getAttribute("aria-busy")).toBeNull();
+  });
+});
+
+describe("别的实例也有会话时：入口只动自己这一局", () => {
+  const runToRunning = async (id: string) => {
+    await act(async () => {
+      await launcher.actions.launch(id);
+      await settle();
+    });
+    // 加载面坐定后才换成运行面
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    const session = sessionOf(launcher.state, id);
+    if (session === null || session.phase !== "running") throw new Error(`${id} 没有进入运行`);
+    return session;
+  };
+  const crash = async (session: SessionState) => {
+    act(() => emit(GAME_EXIT_EVENT, { session_id: session.taskId, version_id: session.instanceId, exit_code: 1, crashed: true, killed: false, duration_ms: 1000 }));
+    await flush();
+  };
+  const phases = () => launcher.state.sessions.map((s) => [s.instanceId, s.phase]);
+
+  beforeEach(async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 4242 }));
+    ipc.overrides.set("last_crash", () => null);
+    ipc.overrides.set("list_instances", () => [instanceDto("生存"), instanceDto("创造")]);
+    await act(async () => {
+      await launcher.actions.refreshInstances();
+      await settle();
+    });
+  });
+
+  it("创造停在崩溃卡上、生存在跑：生存胶囊上确认结束，结束的是生存这一局，创造的崩溃卡还在", async () => {
+    ipc.overrides.set("stop_game", () => new Promise(() => undefined));
+    await crash(await runToRunning("创造"));
+    const survival = await runToRunning("生存");
+    expect(phases()).toEqual([
+      ["创造", "crashed"],
+      ["生存", "running"],
+    ]);
+    act(() => buttonByText(LAUNCH_COPY.stopGame).click());
+    await flush();
+    act(() => dialogButton(CONFIRM_COPY.stopGame("生存").confirmLabel).click());
+    await flush();
+    expect(callsOf(ipc, "stop_game")).toEqual([{ sessionId: survival.taskId }]);
+    expect(phases()).toEqual([
+      ["创造", "crashed"],
+      ["生存", "running"],
+    ]);
+  });
+
+  it("生存停在崩溃卡上、创造在跑：生存胶囊上点收起只拿掉生存那一条，创造照常运行", async () => {
+    await crash(await runToRunning("生存"));
+    await runToRunning("创造");
+    const dismiss = document.querySelector<HTMLButtonElement>(`button[aria-label="${LAUNCH_COPY.dismiss}"]`);
+    if (dismiss === null) throw new Error("崩溃面上没有收起按钮");
+    act(() => dismiss.click());
+    await flush();
+    expect(phases()).toEqual([["创造", "running"]]);
+    expect(buttonByText(LAUNCH_COPY.launch).isConnected).toBe(true);
   });
 });
 
@@ -480,7 +547,7 @@ describe("换面与文字", () => {
       started.resolve({ pid: 4242 });
       await settle();
     });
-    expect(launcher.state.session?.phase).toBe("running");
+    expect(sessionOf(launcher.state, "生存")?.phase).toBe("running");
     // 方块每落一面要提交一次才排下一面：按 10 ms 一步推进，每一步的重渲染都在 act 收尾时提交
     const advanceInSteps = async (ms: number) => {
       for (let passed = 0; passed < ms; passed += 10) {
@@ -511,7 +578,7 @@ describe("换面与文字", () => {
       void launcher.actions.launch("生存");
     });
     await flush();
-    const session = launcher.state.session;
+    const session = sessionOf(launcher.state, "生存");
     if (session === null) throw new Error("没有会话");
     const live = [...document.querySelectorAll<HTMLElement>("[aria-live='polite']")].filter((el) => el.closest('[role="group"]') !== null);
     expect(live.map((el) => [el.className, el.textContent])).toEqual([["sk-sr-only", sessionPhaseLabel(session)]]);
@@ -537,7 +604,7 @@ describe("换面与文字", () => {
       void launcher.actions.launch("生存");
     });
     await flush();
-    const session = launcher.state.session;
+    const session = sessionOf(launcher.state, "生存");
     if (session === null) throw new Error("没有会话");
     const titleLine = () => {
       const line = document.querySelector('[data-face="loading"] [data-slot]');
@@ -558,7 +625,7 @@ describe("换面与文字", () => {
       void launcher.actions.launch("生存");
     });
     await flush();
-    const session = launcher.state.session;
+    const session = sessionOf(launcher.state, "生存");
     if (session === null) throw new Error("没有会话");
     const MB = 1024 * 1024;
     const report = (finished: number, speed: number) =>
@@ -594,7 +661,7 @@ describe("换面与文字", () => {
       void launcher.actions.launch("生存");
     });
     await flush();
-    const session = launcher.state.session;
+    const session = sessionOf(launcher.state, "生存");
     if (session === null) throw new Error("没有会话");
     const MB = 1024 * 1024;
     const report = (finished: number, speed: number) =>
@@ -637,9 +704,11 @@ describe("换面与文字", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 }));
+    const session = sessionOf(launcher.state, "生存");
+    if (session === null) throw new Error("没有会话");
+    act(() => emit(GAME_EXIT_EVENT, { session_id: session.taskId, version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 }));
     await flush();
-    expect(launcher.state.session?.phase).toBe("crashed");
+    expect(sessionOf(launcher.state, "生存")?.phase).toBe("crashed");
     const subLine = () => {
       const line = document.querySelector('[data-face="crashed"] [data-slot]');
       if (line === null) throw new Error("崩溃面没有常驻的副行");
@@ -724,7 +793,7 @@ describe("形变起步的回调", () => {
     });
     expect(calls).toBe(1);
 
-    const session = launcher.state.session;
+    const session = sessionOf(launcher.state, "生存");
     if (session === null) throw new Error("没有会话");
     act(() => emit(LAUNCH_PHASE_EVENT, { task_id: session.taskId, phase: "preparing", stage_index: 1 }));
     act(() => emit(LAUNCH_PHASE_EVENT, { task_id: session.taskId, phase: "downloading", stage_index: 4, download: { finished: 3, total: 100, bytes: 0, total_bytes: null, speed: 1024 } }));
