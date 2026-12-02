@@ -1,4 +1,4 @@
-// 概览：状态横幅（至多一条）→ 四格数据 → 存档与实例信息 → Mod 速览与资源包光影。
+// 概览：状态横幅（至多一条）→ 四格数据 →（整合包实例）整合包卡 → 存档与实例信息 → Mod 速览与资源包光影。
 // 每个模块各自加载、各自出错，不互相等待。
 
 import { AnimatePresence, motion, useIsPresent } from "framer-motion";
@@ -92,6 +92,7 @@ import {
   WORLDS_PREVIEW,
   type ModRow,
 } from "./model";
+import { ModpackCard } from "./ModpackCard";
 import { brokenBlockReason, type InstanceOps } from "./ops";
 import { FolderButton, loadableView, ModuleError, SlowHint, useModuleView } from "./parts";
 import { useWorldOps, WorldBackupsModal, worldRef, type WorldRef } from "./WorldBackupsModal";
@@ -148,6 +149,7 @@ export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashAct
         {installing && <InstallingBanner key="installing" instanceId={inst.id} held={install.held} />}
       </BannerSlot>
       <StatsCard inst={inst} content={content} mods={mods} outdated={outdated} />
+      {inst.modpack !== null && <ModpackCard inst={inst} />}
       <div ref={grid} className={styles.overviewGrid}>
         <WorldsCard inst={inst} view={view} content={content} ops={ops} />
         <InfoCard inst={inst} queryId={queryId} onTab={onTab} />
