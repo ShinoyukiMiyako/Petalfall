@@ -2,6 +2,7 @@
 // 账户名不加直角引号；副标题例外，沿用账户页定稿的「启动游戏时使用「名称」」写法。
 
 import type { AccountKind } from "../../domain/types";
+import { APP_NAME } from "../../lib/app-info";
 
 export const ACCOUNTS_COPY = {
   title: "账户",
@@ -57,8 +58,57 @@ export const ACCOUNTS_COPY = {
 
   offline: {
     title: "无网络连接",
-    body: "添加微软账户、外置登录与刷新账户信息需要联网。离线账户仍可正常使用。",
+    body: "添加微软账户、外置登录、刷新账户信息与更换皮肤需要联网。离线账户仍可正常使用。",
     needsNetwork: "联网后才能登录",
+  },
+} as const;
+
+/** 「更换皮肤」入口与弹窗。 */
+export const SKIN_COPY = {
+  entry: "更换皮肤",
+  title: "更换皮肤",
+  current: "当前皮肤",
+  next: "新皮肤",
+  pick: "选择图片",
+  pickHint: "请拖入或选择一张 64x64 或 64x32 的 PNG 图片",
+  model: "体型",
+  wide: "宽臂（Steve）",
+  slim: "细臂（Alex）",
+  slimNeedsModern: "64x32 的旧格式皮肤只支持宽臂",
+  notAllowed: (server: string) => `${server} 不允许从${APP_NAME}上传皮肤，请在该服务器的网站上更换`,
+  notAllowedReason: (server: string) => `${server} 不允许从${APP_NAME}上传皮肤`,
+  checking: "正在确认服务器是否允许上传…",
+  optionsFailed: "无法确认服务器是否允许上传皮肤",
+  retry: "重试",
+  noticeMicrosoft: "上传的图片将发送到 Mojang 的服务器，所有玩家都能看到。请只上传有权使用的图片，并遵守 Minecraft 社区准则。",
+  noticeAuthlib: (server: string) =>
+    `上传的图片将发送到 ${server}，所有玩家都能看到。请只上传有权使用的图片，并遵守 Minecraft 社区准则。部分皮肤站上传时将扣除积分，图片也将存入该站的衣柜。`,
+  upload: "上传",
+  cancel: "取消",
+  noDraft: "请先选择图片",
+  busy: "正在更换皮肤…",
+  needsNetwork: "联网后才能更换皮肤",
+  cooldown: (seconds: number) => `请求过于频繁，请在 ${seconds} 秒后重试`,
+  reset: "恢复默认皮肤",
+  resetConfirm: { title: "恢复默认皮肤？", body: "此账户的皮肤将恢复为默认皮肤。所有玩家都将看到这一变化。", confirmLabel: "恢复默认" },
+  changed: { title: "皮肤已更换", body: "游戏中需重新进入世界或服务器后才能显示新皮肤。" },
+  resetDone: { title: "已恢复默认皮肤", body: "游戏中需重新进入世界或服务器后才能显示。" },
+  revert: "换回上一张",
+  revertToDefault: "恢复默认",
+  revertFailed: "无法换回上一张皮肤",
+  accountRemoved: (name: string) => `服务器上的更换已生效。账户 ${name} 已在更换期间删除。`,
+  stale: { title: "新皮肤可能稍后才显示", body: "服务器已接受此次更换，读回的档案仍是之前的皮肤。请稍后刷新账户信息。" },
+  pickDialogFailed: "无法打开选择图片的对话框",
+  prepareFailed: "无法读取皮肤图片",
+  uploadFailed: "无法更换皮肤",
+  resetFailed: "无法恢复默认皮肤",
+  copyError: "复制错误信息",
+  fileError: {
+    unreadable: "无法读取图片，请确认文件存在且未被占用",
+    too_large: "图片超过 1 MB，不是有效的皮肤文件",
+    unsupported_format: "只支持 PNG 图片",
+    bad_size: (width: number, height: number) => `图片尺寸为 ${width}x${height}，皮肤只支持 64x64 或 64x32`,
+    decode_failed: "无法解码图片，文件可能已损坏",
   },
 } as const;
 

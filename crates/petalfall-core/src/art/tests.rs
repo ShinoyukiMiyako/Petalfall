@@ -779,6 +779,159 @@ async fn cover_images_are_served_only_after_registration() {
     ));
 }
 
+// ---- 皮肤草稿与「上一张」 ----
+
+fn draft_service() -> (tempfile::TempDir, TextureService) {
+    let root = tempfile::tempdir().unwrap();
+    let service = TextureService::new(
+        root.path().join("cache"),
+        petalfall_base::http::build_client().unwrap(),
+    );
+    (root, service)
+}
+
+/// 每个 `seed` 一张不同的 64x64 草稿。
+fn draft_png(seed: u8) -> Vec<u8> {
+    png(64, 64, move |_, _| [seed, 80, 120, 255])
+}
+
+/// 把 `bytes` 放进皮肤缓存，位置同 `skin_info` 下载落盘的那份。
+fn put_cached_skin(root: &Path, url: &str, bytes: &[u8]) -> SkinRef {
+    let dir = root.join("cache/skins");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(format!("{}.png", remote::sha1_hex(url.as_bytes()))),
+        bytes,
+    )
+    .unwrap();
+    SkinRef {
+        url: url.to_owned(),
+        model: SkinModel::Wide,
+    }
+}
+
+#[test]
+fn drafts_keep_only_the_latest_eight() {
+    let (_root, service) = draft_service();
+    let keys: Vec<String> = (0..9)
+        .map(|seed| service.register_draft(draft_png(seed), SkinFormat::Modern))
+        .collect();
+    assert_eq!(keys[0], remote::sha1_hex(&draft_png(0)), "键是字节的 SHA-1");
+    assert!(
+        service.draft("any", &keys[0]).is_none(),
+        "第 9 张挤掉最早那张"
+    );
+    let newest = service.draft("any", &keys[8]).expect("最新那张认得");
+    assert_eq!(*newest.png, draft_png(8));
+    assert_eq!(newest.format, SkinFormat::Modern);
+
+    // 同键重登挪到最新：之后再登一张，挤掉的是排在它后面的那张。
+    assert_eq!(
+        service.register_draft(draft_png(1), SkinFormat::Modern),
+        keys[1]
+    );
+    service.register_draft(draft_png(9), SkinFormat::Modern);
+    assert!(service.draft("any", &keys[1]).is_some());
+    assert!(service.draft("any", &keys[2]).is_none());
+}
+
+#[tokio::test]
+async fn previous_skin_is_held_byte_for_byte_per_account() {
+    let (root, service) = draft_service();
+    // 带文本块的旧格式皮肤：重新编码就会变样，原样才逐字节相同。
+    let cached = skin_file::testing::with_text(&png(64, 32, |_, _| PINK));
+    let skin = put_cached_skin(root.path(), "https://textures.example/old", &cached);
+
+    let key = service
+        .hold_previous("account-a", &skin)
+        .await
+        .expect("缓存里有合规的旧皮肤");
+    assert_eq!(key, remote::sha1_hex(&cached));
+    let held = service.draft("account-a", &key).unwrap();
+    assert_eq!(*held.png, cached);
+    assert_eq!(held.format, SkinFormat::Legacy);
+    assert!(
+        service.draft("account-b", &key).is_none(),
+        "上一张只认它自己的账户"
+    );
+
+    // 不进草稿轮换。
+    for seed in 0..9 {
+        service.register_draft(draft_png(seed), SkinFormat::Modern);
+    }
+    assert!(service.draft("account-a", &key).is_some());
+
+    // 读缓存像素与取草稿像素用同一套校验。
+    let pixels = skin_pixels(&cached).expect("64x32 合规");
+    assert_eq!(service.cached_skin_pixels(&skin).await, Some(pixels));
+    assert_eq!(skin_pixels(&png(128, 128, |_, _| PINK)), None);
+
+    // 每个账户一格：再换一次，之前那张认不出了。
+    let newer_bytes = png(64, 64, |_, _| PINK);
+    let newer = put_cached_skin(root.path(), "https://textures.example/newer", &newer_bytes);
+    let newer_key = service.hold_previous("account-a", &newer).await.unwrap();
+    assert!(service.draft("account-a", &key).is_none());
+    assert_eq!(
+        service.draft("account-a", &newer_key).unwrap().format,
+        SkinFormat::Modern
+    );
+}
+
+#[tokio::test]
+async fn missing_or_unusable_cached_skins_cannot_be_held() {
+    let (root, service) = draft_service();
+    let missing = SkinRef {
+        url: "https://textures.example/missing".to_owned(),
+        model: SkinModel::Wide,
+    };
+    assert_eq!(service.hold_previous("account-a", &missing).await, None);
+    assert_eq!(service.cached_skin_pixels(&missing).await, None);
+
+    let hd = put_cached_skin(
+        root.path(),
+        "https://textures.example/hd",
+        &png(128, 128, |_, _| PINK),
+    );
+    assert_eq!(service.hold_previous("account-a", &hd).await, None);
+    assert_eq!(service.cached_skin_pixels(&hd).await, None);
+}
+
+#[tokio::test]
+async fn draft_protocol_serves_drafts_and_held_skins_only() {
+    let (root, service) = draft_service();
+    let draft = draft_png(3);
+    let draft_key = service.register_draft(draft.clone(), SkinFormat::Modern);
+    let cached = png(64, 64, |_, _| PINK);
+    let skin = put_cached_skin(root.path(), "https://textures.example/old", &cached);
+    let held_key = service.hold_previous("account-a", &skin).await.unwrap();
+
+    for (key, bytes) in [(&draft_key, &draft), (&held_key, &cached)] {
+        match service.respond(&format!("/draft/{key}.png"), None).await {
+            TexResponse::Found { content_type, body } => {
+                assert_eq!(content_type, "image/png");
+                assert_eq!(body.as_ref(), bytes);
+            }
+            other => panic!("期望 200，得到 {other:?}"),
+        }
+    }
+    let unknown = remote::sha1_hex(b"never registered");
+    assert_eq!(
+        service
+            .respond(&format!("/draft/{unknown}.png"), None)
+            .await
+            .status(),
+        404
+    );
+    for bad in [
+        format!("/draft/{draft_key}"),
+        format!("/draft/{}.png", draft_key.to_uppercase()),
+        "/draft/../settings.json.png".to_owned(),
+        "/draft/.png".to_owned(),
+    ] {
+        assert_eq!(service.respond(&bad, None).await.status(), 400, "{bad}");
+    }
+}
+
 #[test]
 fn candidates_start_with_the_configured_game_dir() {
     let tmp = tempfile::tempdir().unwrap();

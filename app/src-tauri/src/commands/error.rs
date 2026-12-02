@@ -18,7 +18,7 @@ use petalfall_core::instance_move::{BaseConflict, BaseConflictReason};
 use petalfall_core::{
     AuthError, BaseError, CoreError, CoverImageError, CredentialRealm, DownloadError, InstallError,
     InstanceError, JavaError, LaunchError, ModPlatformError, ModpackError, MoveBlocker,
-    VersionError, TEMPLATE_FILES,
+    SkinFileError, VersionError, TEMPLATE_FILES,
 };
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -504,6 +504,11 @@ fn core_code(err: &CoreError) -> &'static str {
         // 重新编码失败不是玩家选错了图，是启动器自己的问题；其余都是传进来的那张图用不了。
         CoreError::CoverImage(CoverImageError::Encode(_)) => code::INTERNAL,
         CoreError::CoverImage(_) => code::INVALID_ARGUMENT,
+        // 与卡面图片同一个道理：重新编码失败是启动器自己的问题，其余都是玩家选的那张图用不了。
+        CoreError::SkinFile(SkinFileError::Encode(_)) => code::INTERNAL,
+        CoreError::SkinFile(_) => code::INVALID_ARGUMENT,
+        // 传进来的账户不能换皮肤，按参数错误报；原因放在 detail 里供前端分支。
+        CoreError::SkinChangeRefused { .. } => code::INVALID_ARGUMENT,
     }
 }
 
@@ -615,6 +620,9 @@ pub fn auth_code(err: &AuthError) -> &'static str {
         AuthError::NotYggdrasilServer { .. } => "NotYggdrasilServer",
         AuthError::OfflineStoreSerialize(_) => "OfflineStoreSerialize",
         AuthError::OfflineStoreDeserialize { .. } => "OfflineStoreDeserialize",
+        AuthError::RateLimited { .. } => "RateLimited",
+        AuthError::TextureRejected { .. } => "TextureRejected",
+        AuthError::TextureUploadNotAllowed { .. } => "TextureUploadNotAllowed",
     }
 }
 
@@ -686,6 +694,23 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
                 AuthError::ServiceUnavailable { step, status } => {
                     detail.insert("step".to_owned(), json!(step));
                     detail.insert("status".to_owned(), json!(status));
+                }
+                // 同样没有 reqwest 错误：限流是服务器在拒绝，不是本机连不上网。
+                AuthError::RateLimited { step, retry_after } => {
+                    detail.insert("step".to_owned(), json!(step));
+                    detail.insert("retry_after".to_owned(), json!(retry_after));
+                }
+                AuthError::TextureRejected {
+                    status,
+                    error,
+                    message,
+                } => {
+                    detail.insert("status".to_owned(), json!(status));
+                    detail.insert("error".to_owned(), json!(error));
+                    detail.insert("error_message".to_owned(), json!(message));
+                }
+                AuthError::TextureUploadNotAllowed { texture } => {
+                    detail.insert("texture".to_owned(), json!(texture));
                 }
                 _ => {}
             }
@@ -940,6 +965,21 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             }
             detail.insert("reason".to_owned(), json!(image.code()));
         }
+        CoreError::SkinFile(file) => {
+            if !matches!(file, SkinFileError::Encode(_)) {
+                detail.insert("field".to_owned(), json!("path"));
+            }
+            detail.insert("reason".to_owned(), json!(file.code()));
+            if let SkinFileError::BadSize { width, height, .. } = file {
+                detail.insert("width".to_owned(), json!(width));
+                detail.insert("height".to_owned(), json!(height));
+            }
+        }
+        CoreError::SkinChangeRefused { uuid, reason } => {
+            detail.insert("field".to_owned(), json!("accountUuid"));
+            detail.insert("reason".to_owned(), json!(reason.as_str()));
+            detail.insert("uuid".to_owned(), json!(uuid));
+        }
         _ => {}
     }
     detail
@@ -948,7 +988,7 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use petalfall_core::OfflineFallbackRefusal;
+    use petalfall_core::{OfflineFallbackRefusal, SkinChangeRefusal};
     use std::path::PathBuf;
 
     #[test]
@@ -2127,6 +2167,165 @@ mod tests {
             mapped.detail,
             Some(json!({ "reason": "encode_failed", "causes": ["磁盘出错"] }))
         );
+    }
+
+    /// 皮肤图片用不了同卡面图片：invalid_argument、detail.field 为 path、detail.reason 为原因码，尺寸不对另带
+    /// 宽高；重新编码失败报 internal，不指向参数。
+    #[test]
+    fn skin_file_errors_point_at_the_path_except_encoding() {
+        let path = PathBuf::from("D:/图片/skin.png");
+        let image_error = || image::ImageError::IoError(std::io::Error::other("磁盘出错"));
+        for (err, expected) in [
+            (
+                SkinFileError::Unreadable {
+                    path: path.clone(),
+                    source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "拒绝访问"),
+                },
+                json!({ "field": "path", "reason": "unreadable", "causes": ["拒绝访问"] }),
+            ),
+            (
+                SkinFileError::TooLarge {
+                    path: path.clone(),
+                    size: 1024 * 1024 + 1,
+                },
+                json!({ "field": "path", "reason": "too_large" }),
+            ),
+            (
+                SkinFileError::UnsupportedFormat { path: path.clone() },
+                json!({ "field": "path", "reason": "unsupported_format" }),
+            ),
+            (
+                SkinFileError::BadSize {
+                    path: path.clone(),
+                    width: 128,
+                    height: 64,
+                },
+                json!({ "field": "path", "reason": "bad_size", "width": 128, "height": 64 }),
+            ),
+            (
+                SkinFileError::Decode {
+                    path: path.clone(),
+                    source: image_error(),
+                },
+                json!({ "field": "path", "reason": "decode_failed", "causes": ["磁盘出错"] }),
+            ),
+        ] {
+            let message = err.to_string();
+            let mapped: CommandError = CoreError::SkinFile(err).into();
+            assert_eq!(mapped.code, code::INVALID_ARGUMENT, "{expected}");
+            assert_eq!(mapped.message, message);
+            assert_eq!(mapped.detail, Some(expected));
+        }
+
+        let mapped: CommandError = CoreError::SkinFile(SkinFileError::Encode(image_error())).into();
+        assert_eq!(mapped.code, code::INTERNAL);
+        assert_eq!(mapped.message, "皮肤图片重新编码失败");
+        assert_eq!(
+            mapped.detail,
+            Some(json!({ "reason": "encode_failed", "causes": ["磁盘出错"] }))
+        );
+    }
+
+    /// 离线与已失效账户换皮肤被门面拒绝：invalid_argument，detail 指向 accountUuid 并带原因码与账户。
+    #[test]
+    fn refused_skin_change_points_at_the_account() {
+        let uuid = "0123456789abcdef0123456789abcdef";
+        for (reason, wire, message) in [
+            (
+                SkinChangeRefusal::OfflineAccount,
+                "offline",
+                "离线账户不能更换皮肤",
+            ),
+            (
+                SkinChangeRefusal::Expired,
+                "expired",
+                "账户登录已失效，请重新登录后再更换皮肤",
+            ),
+        ] {
+            let err: CommandError = CoreError::SkinChangeRefused {
+                uuid: uuid.into(),
+                reason,
+            }
+            .into();
+            assert_eq!(err.code, code::INVALID_ARGUMENT);
+            assert_eq!(err.message, message);
+            assert_eq!(
+                err.detail,
+                Some(json!({ "field": "accountUuid", "reason": wire, "uuid": uuid }))
+            );
+        }
+    }
+
+    /// 换皮肤的三种账户错误取变体名，detail 带前端分支要的参数；限流不是本机连不上网，不带 network。
+    #[test]
+    fn skin_write_errors_map_to_variant_names_with_parameters() {
+        let limited: CommandError = AuthError::RateLimited {
+            step: "更换皮肤",
+            retry_after: Some(90),
+        }
+        .into();
+        assert_eq!(limited.code, "RateLimited");
+        assert_eq!(
+            limited.message,
+            "更换皮肤的请求过于频繁，服务器暂时拒绝，请稍后重试"
+        );
+        assert_eq!(
+            limited.detail,
+            Some(json!({ "step": "更换皮肤", "retry_after": 90 }))
+        );
+
+        let unannounced: CommandError = AuthError::RateLimited {
+            step: "恢复默认皮肤",
+            retry_after: None,
+        }
+        .into();
+        assert_eq!(
+            unannounced.detail,
+            Some(json!({ "step": "恢复默认皮肤", "retry_after": null }))
+        );
+
+        let rejected: CommandError = AuthError::TextureRejected {
+            status: 400,
+            error: Some("IllegalArgumentException".into()),
+            message: "Content is not an image".into(),
+        }
+        .into();
+        assert_eq!(rejected.code, "TextureRejected");
+        assert_eq!(
+            rejected.message,
+            "皮肤服务拒绝了这次更换（HTTP 400）：Content is not an image"
+        );
+        assert_eq!(
+            rejected.detail,
+            Some(json!({
+                "status": 400,
+                "error": "IllegalArgumentException",
+                "error_message": "Content is not an image"
+            }))
+        );
+
+        let bare: CommandError = AuthError::TextureRejected {
+            status: 403,
+            error: None,
+            message: "Forbidden".into(),
+        }
+        .into();
+        assert_eq!(
+            bare.detail,
+            Some(json!({ "status": 403, "error": null, "error_message": "Forbidden" }))
+        );
+
+        let not_allowed: CommandError =
+            AuthError::TextureUploadNotAllowed { texture: "skin" }.into();
+        assert_eq!(not_allowed.code, "TextureUploadNotAllowed");
+        assert_eq!(
+            not_allowed.message,
+            format!(
+                "验证服务器不允许从{}上传皮肤",
+                petalfall_base::brand::APP_NAME
+            )
+        );
+        assert_eq!(not_allowed.detail, Some(json!({ "texture": "skin" })));
     }
 
     /// 移动的两种数据格式拦截项带目标游戏目录；data_too_new 的 written_by 只给形状核过的版本号与它的通道，记号里

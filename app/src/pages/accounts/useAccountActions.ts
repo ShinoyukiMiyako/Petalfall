@@ -1,4 +1,4 @@
-// 账户页上各处共用的动作：切换、删除、刷新、重新登录、复制 UUID。全部经 useRunner 或外壳的 copyText 走外层统一错误处理，
+// 账户页上各处共用的动作：切换、删除、刷新、重新登录、复制 UUID、开关「更换皮肤」弹窗。全部经 useRunner 或外壳的 copyText 走外层统一错误处理，
 // 页面不自己捕获。切换的结果在本页原位可见（聚光卡换人、描边移动），所以不弹通知；删除的通知由状态层发。
 
 import { useState } from "react";
@@ -23,6 +23,11 @@ export interface AccountActions {
   copyFromMenu(text: string): void;
   /** 正在刷新的账户（按钮显示进行中）。 */
   refreshing: ReadonlySet<string>;
+  /** 正开着「更换皮肤」弹窗的账户；没开为 null。 */
+  skinDialog: string | null;
+  /** 打开某个账户的「更换皮肤」弹窗，不用先设为当前账户。 */
+  openSkinDialog(uuid: string): void;
+  closeSkinDialog(): void;
 }
 
 /**
@@ -37,6 +42,7 @@ export function useAccountActions(accounts: readonly Account[], currentAccountId
   const { confirm, copyText } = useShell();
   const run = useRunner();
   const [refreshing, setRefreshing] = useState<ReadonlySet<string>>(() => new Set());
+  const [skinDialog, setSkinDialog] = useState<string | null>(null);
 
   const switchTo = (uuid: string) => void run(() => actions.selectAccount(uuid), ACTION_ERROR.selectAccount);
 
@@ -65,5 +71,8 @@ export function useAccountActions(accounts: readonly Account[], currentAccountId
 
   const copyFromMenu = (text: string) => void copyText(text);
 
-  return { switchTo, remove, refresh, relogin, copyText, copyFromMenu, refreshing };
+  const openSkinDialog = (uuid: string) => setSkinDialog(uuid);
+  const closeSkinDialog = () => setSkinDialog(null);
+
+  return { switchTo, remove, refresh, relogin, copyText, copyFromMenu, refreshing, skinDialog, openSkinDialog, closeSkinDialog };
 }

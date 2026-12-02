@@ -290,6 +290,42 @@ pub enum CoreError {
     /// 卡面玩家图片读不了、太大、格式不认、解不开或重新编码失败。
     #[error(transparent)]
     CoverImage(#[from] crate::cover_image::CoverImageError),
+    /// 皮肤图片读不了、太大、不是 PNG、尺寸不对、解不开或重新编码失败。
+    #[error(transparent)]
+    SkinFile(#[from] crate::art::SkinFileError),
+    /// 这个账户不能换皮肤：离线账户，或登录已失效。前端本该挡住，门面再查一次。
+    #[error("{}", reason.describe())]
+    SkinChangeRefused {
+        uuid: String,
+        reason: SkinChangeRefusal,
+    },
+}
+
+/// 不能换皮肤的原因。[`SkinChangeRefusal::as_str`] 是给前端分支用的稳定码。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkinChangeRefusal {
+    /// 离线账户：不允许自定义皮肤。
+    OfflineAccount,
+    /// 登录已失效，要先重新登录。
+    Expired,
+}
+
+impl SkinChangeRefusal {
+    /// "offline" / "expired"。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SkinChangeRefusal::OfflineAccount => "offline",
+            SkinChangeRefusal::Expired => "expired",
+        }
+    }
+
+    /// 给人看的原因。
+    pub fn describe(self) -> &'static str {
+        match self {
+            SkinChangeRefusal::OfflineAccount => "离线账户不能更换皮肤",
+            SkinChangeRefusal::Expired => "账户登录已失效，请重新登录后再更换皮肤",
+        }
+    }
 }
 
 /// 不能以离线方式进单人的原因。[`OfflineFallbackRefusal::as_str`] 是给前端分支用的稳定码。

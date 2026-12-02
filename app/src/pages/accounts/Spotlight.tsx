@@ -9,14 +9,17 @@ import type { Account } from "../../domain/adapt";
 import { COPY_FEEDBACK_MS } from "../../domain/limits";
 import { tabPanel } from "../../lib/motion";
 import { useNow } from "../../state/launcher";
+import { useSkinChanging } from "../../state/skin-change";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
 import { CopyButton, KV, type KVRow } from "../../ui/KV";
+import type { MenuEntry } from "../../ui/Menu";
 import { MoreMenu } from "../../ui/MoreMenu";
 import { Tag } from "../../ui/Tag";
 import styles from "./accounts.module.css";
-import { ACCOUNTS_COPY } from "./copy";
+import { ACCOUNTS_COPY, SKIN_COPY } from "./copy";
 import { displayUuid, isCredential, KIND_ICON, kindLine, verifyMethod } from "./model";
+import { canChangeSkin } from "./SkinDialog";
 import { Stage } from "./Stage";
 import type { AccountActions } from "./useAccountActions";
 
@@ -47,6 +50,18 @@ export function Spotlight({ account, online, act }: SpotlightProps) {
   const credential = isCredential(account);
   const expired = account.status === "expired";
   const offlineReason = online ? undefined : ACCOUNTS_COPY.offline.needsNetwork;
+  // 只在这里订阅换皮肤的进行中集合：页面与账户卡不随它重渲染
+  const changingSkin = useSkinChanging().has(account.uuid);
+  const skinChangeable = canChangeSkin(account);
+  const skinReason = online ? undefined : SKIN_COPY.needsNetwork;
+
+  const menu: MenuEntry[] = [];
+  if (skinChangeable) menu.push({ label: SKIN_COPY.entry, icon: "image", disabled: !online, disabledReason: skinReason, onSelect: () => act.openSkinDialog(account.uuid) });
+  menu.push(
+    { label: ACCOUNTS_COPY.copyUuid, icon: "copy", onSelect: () => act.copyFromMenu(uuid) },
+    { kind: "separator" },
+    { label: ACCOUNTS_COPY.deleteAccount, icon: "trash", danger: true, onSelect: () => act.remove(account) },
+  );
 
   const rows: KVRow[] = [{ label: ACCOUNTS_COPY.kvMethod, value: verifyMethod(account) }];
   // 离线账户不经过验证，没有「上次验证」；凭据账户还没有成功验证过时这一行不出现，而不是写一个假时间
@@ -94,15 +109,12 @@ export function Spotlight({ account, online, act }: SpotlightProps) {
                   {ACCOUNTS_COPY.refresh}
                 </Button>
               ))}
-            <MoreMenu
-              size="sm"
-              label={ACCOUNTS_COPY.moreActions(account.name)}
-              items={[
-                { label: ACCOUNTS_COPY.copyUuid, icon: "copy", onSelect: () => act.copyFromMenu(uuid) },
-                { kind: "separator" },
-                { label: ACCOUNTS_COPY.deleteAccount, icon: "trash", danger: true, onSelect: () => act.remove(account) },
-              ]}
-            />
+            {skinChangeable && (
+              <Button size="sm" icon="image" loading={changingSkin} disabledReason={skinReason} onClick={() => act.openSkinDialog(account.uuid)}>
+                {SKIN_COPY.entry}
+              </Button>
+            )}
+            <MoreMenu size="sm" label={ACCOUNTS_COPY.moreActions(account.name)} items={menu} />
           </div>
         </motion.div>
       </div>

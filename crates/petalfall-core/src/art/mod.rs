@@ -13,6 +13,8 @@
 //! - 全景：只认一张固定哈希的资源对象，直接从 `assets/objects` 读。
 //! - 远程皮肤与缩略图：按 `sha1(url)` 缓存在 `<缓存目录>/skins`、`<缓存目录>/thumbs`。
 //! - 卡面图片：玩家给实例卡面选的图片存在实例自己的目录里，列实例时按 `sha1(路径)` 登记给 `/cover/`。
+//! - 皮肤草稿：玩家选的本机皮肤图重新编码后只在内存里留最近几张，连同每个账户换下的那张，按字节的 SHA-1
+//!   登记给 `/draft/`，不落盘。
 //!
 //! [`TextureService`] 不依赖门面锁：长任务持锁时取图照常。它可以廉价克隆（内部是 `Arc`）。
 
@@ -23,10 +25,11 @@ mod download;
 mod image_rules;
 mod lru;
 mod remote;
+mod skin_file;
 mod source;
 pub mod whitelist;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -37,6 +40,7 @@ pub use catalog::{BlockCatalog, CatalogBlock};
 pub use default_skin::{DefaultSkin, DefaultSkinSet, default_skin};
 pub use download::{ArtDownloadProgress, ArtDownloadStage};
 pub use remote::{THUMB_HOSTS, ThumbError};
+pub use skin_file::{MAX_SKIN_FILE_BYTES, SkinDraft, SkinFileError, SkinFormat, prepare_skin_file};
 pub use source::{JarOpener, default_opener};
 
 use lru::{Cached, Lru};
@@ -51,6 +55,8 @@ const DOWNLOAD_DIR: &str = ".download";
 const LRU_MAX_ENTRIES: usize = 512;
 /// 进程内缓存的总字节上限（全景计入）。
 const LRU_MAX_BYTES: usize = 16 * 1024 * 1024;
+/// 草稿表留几张：来回比较几张图时刚看过的不被挤掉；每张是 64 见方重新编码的 PNG，至多几十 KB。
+const MAX_DRAFTS: usize = 8;
 
 /// 原版标题全景的正面在资源索引里的对象：只认这一个哈希，不认版本号。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +118,13 @@ pub struct SkinInfo {
     pub hat: bool,
 }
 
+/// 草稿表或「上一张」里的一张皮肤：要发出去的字节与格式。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftSkin {
+    pub png: Arc<Vec<u8>>,
+    pub format: SkinFormat,
+}
+
 /// 协议请求的结果，与 HTTP 状态一一对应。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TexResponse {
@@ -157,6 +170,10 @@ struct State {
     skins: HashMap<String, PathBuf>,
     thumbs: HashMap<String, PathBuf>,
     covers: HashMap<String, PathBuf>,
+    /// 草稿表，最新登记的在队尾，至多 [`MAX_DRAFTS`] 张。
+    drafts: VecDeque<(String, DraftSkin)>,
+    /// 每个账户换下的那张皮肤：账户 uuid 到（键，图）。不进草稿轮换，换了几张新图也还能换回。
+    previous: HashMap<String, (String, DraftSkin)>,
 }
 
 struct Inner {
@@ -230,6 +247,8 @@ impl TextureService {
                     skins: HashMap::new(),
                     thumbs: HashMap::new(),
                     covers: HashMap::new(),
+                    drafts: VecDeque::new(),
+                    previous: HashMap::new(),
                 }),
                 refreshing: tokio::sync::Mutex::new(()),
             }),
@@ -427,6 +446,11 @@ impl TextureService {
                 self.respond_cover(key).await
             } else {
                 TexResponse::BadRequest(format!("卡面图片路径不合法：{path}"))
+            }
+        } else if let Some(rest) = path.strip_prefix("/draft/") {
+            match rest.strip_suffix(".png") {
+                Some(key) if remote::is_cache_key(key) => self.respond_draft(key),
+                _ => TexResponse::BadRequest(format!("皮肤草稿路径不合法：{path}")),
             }
         } else {
             TexResponse::BadRequest(format!("材质协议不提供这个路径：{path}"))
@@ -752,6 +776,104 @@ impl TextureService {
         let mut state = lock(&self.inner.state);
         state.thumbs.retain(|_, path| !removed.contains(path));
     }
+}
+
+impl TextureService {
+    /// 登记一张草稿，返回 `/draft/<键>.png` 的键（字节的 SHA-1，40 位小写十六进制）。只留最近 8 张，只在内存。
+    pub fn register_draft(&self, png: Vec<u8>, format: SkinFormat) -> String {
+        let key = remote::sha1_hex(&png);
+        let draft = DraftSkin {
+            png: Arc::new(png),
+            format,
+        };
+        let mut state = lock(&self.inner.state);
+        state.drafts.retain(|(listed, _)| *listed != key);
+        state.drafts.push_back((key.clone(), draft));
+        if state.drafts.len() > MAX_DRAFTS {
+            state.drafts.pop_front();
+        }
+        key
+    }
+
+    /// 按键取草稿，或这个账户的「上一张」；都不认识为 None。
+    pub fn draft(&self, account_uuid: &str, key: &str) -> Option<DraftSkin> {
+        let state = lock(&self.inner.state);
+        if let Some((_, draft)) = state.drafts.iter().find(|(listed, _)| listed == key) {
+            return Some(draft.clone());
+        }
+        state
+            .previous
+            .get(account_uuid)
+            .filter(|(held, _)| held == key)
+            .map(|(_, draft)| draft.clone())
+    }
+
+    /// 把账户换下的皮肤从皮肤缓存里原样（不重新编码）登记成这个账户的「上一张」，返回键；
+    /// 缓存文件不在或不合规为 None。每个账户一格，不进草稿轮换。
+    pub async fn hold_previous(&self, account_uuid: &str, skin: &SkinRef) -> Option<String> {
+        let (bytes, image) = self.read_cached_skin(skin).await?;
+        // 缓存里的皮肤已过 validate_skin，尺寸只会是这两种。
+        let format = SkinFormat::from_size(image.width(), image.height())?;
+        let key = remote::sha1_hex(&bytes);
+        let draft = DraftSkin {
+            png: Arc::new(bytes),
+            format,
+        };
+        lock(&self.inner.state)
+            .previous
+            .insert(account_uuid.to_owned(), (key.clone(), draft));
+        Some(key)
+    }
+
+    /// 皮肤缓存里那张图的像素：只读盘、不下载；不在或不合规为 None。
+    pub(crate) async fn cached_skin_pixels(&self, skin: &SkinRef) -> Option<image::RgbaImage> {
+        self.read_cached_skin(skin).await.map(|(_, image)| image)
+    }
+
+    /// 皮肤缓存里这个地址的那张图：原样字节与像素。不联网；不在、读不了或不合规为 None，原因写进日志。
+    async fn read_cached_skin(&self, skin: &SkinRef) -> Option<(Vec<u8>, image::RgbaImage)> {
+        let key = remote::sha1_hex(skin.url.as_bytes());
+        let path = self.skins_dir().join(format!("{key}.png"));
+        let bytes = match tokio::fs::read(&path).await {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                tracing::info!(url = %skin.url, path = %path.display(), "皮肤缓存里没有这张图");
+                return None;
+            }
+            Err(err) => {
+                tracing::warn!(path = %path.display(), error = %err, "读取皮肤缓存失败");
+                return None;
+            }
+        };
+        match image_rules::validate_skin(&bytes) {
+            Ok(image) => Some((bytes, image)),
+            Err(reason) => {
+                tracing::warn!(path = %path.display(), %reason, "皮肤缓存不合规");
+                None
+            }
+        }
+    }
+
+    /// `/draft/` 的地址里只有键、不带账户，所以草稿表与所有账户的「上一张」都认；键是字节的哈希，不会认错图。
+    fn respond_draft(&self, key: &str) -> TexResponse {
+        let state = lock(&self.inner.state);
+        let found = state
+            .drafts
+            .iter()
+            .chain(state.previous.values())
+            .find(|(listed, _)| listed == key);
+        match found {
+            Some((_, draft)) => png(draft.png.clone()),
+            None => {
+                TexResponse::NotFound(format!("皮肤草稿 {key} 没有登记过，或已被更新的草稿挤掉"))
+            }
+        }
+    }
+}
+
+/// 一段 PNG 字节的像素；不是 64x64 或 64x32 的 PNG 为 None。
+pub(crate) fn skin_pixels(png: &[u8]) -> Option<image::RgbaImage> {
+    image_rules::validate_skin(png).ok()
 }
 
 fn active(prepared: disk_cache::Prepared, degraded: bool) -> Active {

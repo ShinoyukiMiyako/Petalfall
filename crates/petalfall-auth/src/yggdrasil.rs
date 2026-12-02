@@ -7,6 +7,7 @@
 //!   `-Dauthlibinjector.yggdrasil.prefetched`）。javaagent 参数本身的拼装归 petalfall-launch。
 //! - 角色皮肤：会话服务器 `sessionserver/session/minecraft/profile/{uuid}` 返回的 `textures`
 //!   属性（Base64 JSON）里的 `SKIN.url` 与 `metadata.model`。
+//! - 换皮肤：`api/user/profile/{uuid}/skin` 的 PUT（multipart 上传）与 DELETE（清除），各只发一次。
 //!
 //! 「是不是 Yggdrasil 服务器」只看一件事：API 根地址返回的 JSON 里有 `meta` 对象（规范要求的
 //! 字段，内容任意）。连得上、但给的是网页或别的 JSON，一律报 [`AuthError::NotYggdrasilServer`]，
@@ -17,12 +18,14 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use petalfall_base::retry::{RetryPolicy, retry_async};
 use reqwest::StatusCode;
+use reqwest::multipart::Form;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::account::{GameProfile, SkinModel, SkinRef};
 use crate::error::{AuthError, Result};
 use crate::microsoft::service_unavailable;
+use crate::texture::{UploadableTextures, WriteReply, png_part, retry_after_secs};
 
 /// authlib-injector 用于指示真正 API 根地址的响应头。
 const API_LOCATION_HEADER: &str = "x-authlib-injector-api-location";
@@ -66,6 +69,8 @@ pub struct SessionProfile {
     pub name: Option<String>,
     /// 当前启用的皮肤；没有自定义皮肤时为 None。
     pub skin: Option<SkinRef>,
+    /// 会话档案的 uploadableTextures；属性不存在时两项都是 false（规范：没有这一项就什么都不能传）。
+    pub uploadable: UploadableTextures,
 }
 
 /// ALI 元数据预取结果。
@@ -286,9 +291,17 @@ impl YggdrasilClient {
                 Some(property) => parse_textures_property(&property.value)?,
                 None => None,
             };
+            // 规范把「没有这一项」定义为什么材质都不能从启动器传，取默认值就是这个意思，不是在掩盖缺失。
+            let uploadable = body
+                .properties
+                .iter()
+                .find(|p| p.name == "uploadableTextures")
+                .map(|p| UploadableTextures::parse(&p.value))
+                .unwrap_or_default();
             Ok(Some(SessionProfile {
                 name: body.name,
                 skin,
+                uploadable,
             }))
         })
         .await
@@ -314,6 +327,101 @@ impl YggdrasilClient {
             .await
             .map_err(|source| AuthError::Http { context, source })?;
         Ok((status, text))
+    }
+}
+
+impl YggdrasilClient {
+    /// 上传皮肤：PUT {api_root}api/user/profile/{profile_id}/skin，multipart 两段：model（slim 或空串）
+    /// 与 file（PNG，文件名 skin.png，image/png），Bearer 为 access token。只发一次、不经重试策略。
+    pub async fn upload_skin(
+        &self,
+        access_token: &str,
+        profile_id: &str,
+        png: Vec<u8>,
+        model: SkinModel,
+        timeout: Duration,
+    ) -> Result<WriteReply> {
+        // 规范里 model 只有 slim 与空串两种写法，空串就是宽臂。
+        let model = match model {
+            SkinModel::Slim => "slim",
+            SkinModel::Wide => "",
+        };
+        let form = Form::new().text("model", model).part("file", png_part(png));
+        let request = self.client.put(self.skin_url(profile_id)).multipart(form);
+        send_skin_write(request, access_token, timeout, "更换皮肤").await
+    }
+
+    /// 清除皮肤：DELETE 同一路径。只发一次。
+    pub async fn clear_skin(
+        &self,
+        access_token: &str,
+        profile_id: &str,
+        timeout: Duration,
+    ) -> Result<WriteReply> {
+        let request = self.client.delete(self.skin_url(profile_id));
+        send_skin_write(request, access_token, timeout, "清除皮肤").await
+    }
+
+    fn skin_url(&self, profile_id: &str) -> String {
+        format!("{}api/user/profile/{profile_id}/skin", self.api_root)
+    }
+}
+
+/// 发一次换皮肤的写请求并认回音。写请求不经重试策略：服务器可能已经收下了却没来得及回话，照着退避
+/// 再发几遍只会更快撞上限流；要不要再发、发之前读不读回档案，由调用方决定。
+async fn send_skin_write(
+    request: reqwest::RequestBuilder,
+    access_token: &str,
+    timeout: Duration,
+    step: &'static str,
+) -> Result<WriteReply> {
+    let resp = request
+        .bearer_auth(access_token)
+        .timeout(timeout)
+        .send()
+        .await
+        .map_err(|source| AuthError::Http {
+            context: step,
+            source,
+        })?;
+    let status = resp.status();
+    // 规范写的是 204；任何 2xx 都算收下。外置的回包里没有档案，新皮肤由调用方读回会话档案确认。
+    if status.is_success() {
+        return Ok(WriteReply::Accepted);
+    }
+    if status == StatusCode::UNAUTHORIZED {
+        return Ok(WriteReply::Unauthorized);
+    }
+    // service_unavailable 把 429 也算作服务故障，限流要单独认出来进冷却，所以先判。
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        return Err(AuthError::RateLimited {
+            step,
+            retry_after: retry_after_secs(resp.headers()),
+        });
+    }
+    if let Some(err) = service_unavailable(status, step) {
+        return Err(err);
+    }
+    let text = resp.text().await.map_err(|source| AuthError::Http {
+        context: step,
+        source,
+    })?;
+    Err(skin_write_error(status, &text, step))
+}
+
+/// 写接口其余非 2xx 的回音：正文是 Yggdrasil 错误格式就报服务器的原话（皮肤站积分不够时就这样回），
+/// 不是（网页、空正文）就只报状态码。规范没定义写接口在 204 以外回什么，读不懂的正文不算解析失败，
+/// 所以不用把它报成 Parse 的 [`yggdrasil_error`]。
+fn skin_write_error(status: StatusCode, text: &str, context: &'static str) -> AuthError {
+    match serde_json::from_str::<YggdrasilErrorBody>(text) {
+        Ok(body) => AuthError::Yggdrasil {
+            error: body.error,
+            error_message: body.error_message,
+        },
+        Err(_) => AuthError::Response {
+            context,
+            detail: format!("HTTP {status}"),
+        },
     }
 }
 
@@ -612,7 +720,7 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::time::Duration;
-    use wiremock::matchers::{method, path, query_param};
+    use wiremock::matchers::{bearer_token, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn no_retry() -> RetryPolicy {
@@ -1046,7 +1154,8 @@ mod tests {
         ));
     }
 
-    /// 档案查询给出角色名与皮肤；没有 textures 属性时皮肤为空，没写名字时名字为空，角色不存在（204）为 None。
+    /// 档案查询给出角色名、皮肤与能传的材质；没有 textures 属性时皮肤为空，没写名字时名字为空，
+    /// 没有 uploadableTextures 时什么都不能传，角色不存在（204）为 None。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn session_profile_reads_name_and_skin() {
         let server = MockServer::start().await;
@@ -1060,7 +1169,19 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "id": "1111111111111111aaaaaaaaaaaaaaaa",
                 "name": "HeroRenamed",
-                "properties": [ { "name": "textures", "value": textures } ]
+                "properties": [
+                    { "name": "textures", "value": textures },
+                    { "name": "uploadableTextures", "value": "skin,cape" }
+                ]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(profile_path("5555555555555555eeeeeeeeeeeeeeee")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "5555555555555555eeeeeeeeeeeeeeee",
+                "name": "CapeOnly",
+                "properties": [ { "name": "uploadableTextures", "value": "cape" } ]
             })))
             .mount(&server)
             .await;
@@ -1096,6 +1217,24 @@ mod tests {
                     url: "https://skins.example/hero.png".into(),
                     model: SkinModel::Slim,
                 }),
+                uploadable: UploadableTextures {
+                    skin: true,
+                    cape: true
+                },
+            })
+        );
+        assert_eq!(
+            client
+                .session_profile("5555555555555555eeeeeeeeeeeeeeee")
+                .await
+                .unwrap(),
+            Some(SessionProfile {
+                name: Some("CapeOnly".into()),
+                skin: None,
+                uploadable: UploadableTextures {
+                    skin: false,
+                    cape: true
+                },
             })
         );
         assert_eq!(
@@ -1105,7 +1244,8 @@ mod tests {
                 .unwrap(),
             Some(SessionProfile {
                 name: Some("Plain".into()),
-                skin: None
+                skin: None,
+                uploadable: UploadableTextures::default(),
             })
         );
         assert_eq!(
@@ -1115,7 +1255,8 @@ mod tests {
                 .unwrap(),
             Some(SessionProfile {
                 name: None,
-                skin: None
+                skin: None,
+                uploadable: UploadableTextures::default(),
             })
         );
         assert_eq!(
@@ -1171,5 +1312,246 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    const PROFILE_ID: &str = "1111111111111111aaaaaaaaaaaaaaaa";
+    const SKIN_PATH: &str = "/api/user/profile/1111111111111111aaaaaaaaaaaaaaaa/skin";
+    const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
+    /// 开着重试的客户端：写请求若误经重试策略，`expect(1)` 会挂。
+    fn retrying_client_for(server: &MockServer) -> YggdrasilClient {
+        client_for(server).with_retry(RetryPolicy {
+            max_attempts: 3,
+            ..no_retry()
+        })
+    }
+
+    fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+        haystack
+            .windows(needle.len())
+            .position(|window| window == needle)
+    }
+
+    /// 按 Content-Type 里的 boundary 切开 multipart 请求体：每段的头部文本与原始字节。
+    fn multipart_parts(request: &wiremock::Request) -> Vec<(String, Vec<u8>)> {
+        let content_type = request
+            .headers
+            .get("content-type")
+            .expect("multipart 请求带 Content-Type")
+            .to_str()
+            .unwrap();
+        let (_, boundary) = content_type
+            .split_once("boundary=")
+            .expect("Content-Type 带 boundary");
+        let separator = format!("\r\n--{boundary}");
+        let mut rest = request
+            .body
+            .strip_prefix(format!("--{boundary}\r\n").as_bytes())
+            .expect("请求体以第一条分隔线开头");
+        let mut parts = Vec::new();
+        loop {
+            let end = find_bytes(rest, separator.as_bytes()).expect("每段之后都有分隔线");
+            let (part, tail) = rest.split_at(end);
+            let head_end = find_bytes(part, b"\r\n\r\n").expect("段头与内容之间有空行");
+            parts.push((
+                String::from_utf8(part[..head_end].to_vec()).unwrap(),
+                part[head_end + 4..].to_vec(),
+            ));
+            let tail = &tail[separator.len()..];
+            if tail.starts_with(b"--") {
+                return parts;
+            }
+            rest = tail.strip_prefix(b"\r\n").expect("分隔线后换行");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn upload_skin_puts_model_and_png_parts_with_bearer() {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path(SKIN_PATH))
+            .and(bearer_token("acc-tok"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(2)
+            .mount(&server)
+            .await;
+        // 带 \r\n-- 与非 UTF-8 字节，确认文件段按原样字节发出。
+        let png = b"\x89PNG\r\n\x1a\n\r\n--\x00\xff\xfe".to_vec();
+        let client = retrying_client_for(&server);
+
+        for model in [SkinModel::Slim, SkinModel::Wide] {
+            let reply = client
+                .upload_skin("acc-tok", PROFILE_ID, png.clone(), model, WRITE_TIMEOUT)
+                .await
+                .unwrap();
+            assert_eq!(reply, WriteReply::Accepted);
+        }
+
+        let requests = server.received_requests().await.unwrap();
+        let sent_models: Vec<Vec<u8>> = requests
+            .iter()
+            .map(|request| {
+                let parts = multipart_parts(request);
+                assert_eq!(parts.len(), 2, "恰有 model 与 file 两段");
+                let (model_head, model_body) = &parts[0];
+                assert_eq!(model_head, "Content-Disposition: form-data; name=\"model\"");
+                let (file_head, file_body) = &parts[1];
+                assert_eq!(
+                    file_head,
+                    "Content-Disposition: form-data; name=\"file\"; filename=\"skin.png\"\r\n\
+                     Content-Type: image/png"
+                );
+                assert_eq!(file_body, &png);
+                model_body.clone()
+            })
+            .collect();
+        assert_eq!(sent_models, [b"slim".to_vec(), Vec::new()]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn clear_skin_deletes_the_same_path_with_bearer() {
+        let server = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .and(path(SKIN_PATH))
+            .and(bearer_token("acc-tok"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let reply = retrying_client_for(&server)
+            .clear_skin("acc-tok", PROFILE_ID, WRITE_TIMEOUT)
+            .await
+            .unwrap();
+        assert_eq!(reply, WriteReply::Accepted);
+    }
+
+    /// 每种回音都只发一次：积分不够的 403 是服务器原话，不是令牌失效；429 不按服务故障报，要带上等待秒数；
+    /// 读不懂的正文只报状态码。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn skin_write_replies_are_mapped_without_retrying() {
+        let not_found_page = "<html><body>404 Not Found</body></html>";
+        let cases = [
+            ResponseTemplate::new(403).set_body_json(json!({
+                "error": FORBIDDEN_OPERATION,
+                "errorMessage": "积分不足"
+            })),
+            ResponseTemplate::new(401),
+            ResponseTemplate::new(429)
+                .insert_header("Retry-After", "90")
+                .set_body_json(json!({ "error": "TooManyRequests", "errorMessage": "慢一点" })),
+            ResponseTemplate::new(503).set_body_string("<html>服务维护中</html>"),
+            ResponseTemplate::new(404).set_body_string(not_found_page),
+        ];
+        let mut outcomes = Vec::new();
+        for template in cases {
+            let server = MockServer::start().await;
+            Mock::given(method("PUT"))
+                .and(path(SKIN_PATH))
+                .respond_with(template)
+                .expect(1)
+                .mount(&server)
+                .await;
+            outcomes.push(
+                retrying_client_for(&server)
+                    .upload_skin(
+                        "acc-tok",
+                        PROFILE_ID,
+                        b"png".to_vec(),
+                        SkinModel::Wide,
+                        WRITE_TIMEOUT,
+                    )
+                    .await,
+            );
+            server.verify().await;
+        }
+
+        let [forbidden, unauthorized, throttled, outage, not_found] =
+            <[_; 5]>::try_from(outcomes).unwrap();
+        match forbidden {
+            Err(AuthError::Yggdrasil {
+                error,
+                error_message,
+            }) => {
+                assert_eq!(error, FORBIDDEN_OPERATION);
+                assert_eq!(error_message, "积分不足");
+            }
+            other => panic!("期望 Yggdrasil，得到 {other:?}"),
+        }
+        assert_eq!(unauthorized.unwrap(), WriteReply::Unauthorized);
+        match throttled {
+            Err(AuthError::RateLimited { step, retry_after }) => {
+                assert_eq!(step, "更换皮肤");
+                assert_eq!(retry_after, Some(90));
+            }
+            other => panic!("期望 RateLimited，得到 {other:?}"),
+        }
+        match outage {
+            Err(AuthError::ServiceUnavailable { step, status }) => {
+                assert_eq!((step, status), ("更换皮肤", 503));
+            }
+            other => panic!("期望 ServiceUnavailable，得到 {other:?}"),
+        }
+        match not_found {
+            Err(AuthError::Response { context, detail }) => {
+                assert_eq!(context, "更换皮肤");
+                assert!(detail.starts_with("HTTP 404"), "{detail}");
+            }
+            other => panic!("期望 Response，得到 {other:?}"),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn clear_skin_rate_limit_names_its_step_and_defaults_the_wait() {
+        let server = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .and(path(SKIN_PATH))
+            .respond_with(ResponseTemplate::new(429))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let err = retrying_client_for(&server)
+            .clear_skin("acc-tok", PROFILE_ID, WRITE_TIMEOUT)
+            .await
+            .unwrap_err();
+        match err {
+            AuthError::RateLimited { step, retry_after } => {
+                assert_eq!(step, "清除皮肤");
+                assert_eq!(retry_after, None);
+            }
+            other => panic!("期望 RateLimited，得到 {other:?}"),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn skin_write_timeout_is_an_http_error_and_not_retried() {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path(SKIN_PATH))
+            .respond_with(ResponseTemplate::new(204).set_delay(Duration::from_secs(5)))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let started = Instant::now();
+        let err = retrying_client_for(&server)
+            .upload_skin(
+                "acc-tok",
+                PROFILE_ID,
+                b"png".to_vec(),
+                SkinModel::Slim,
+                Duration::from_millis(300),
+            )
+            .await
+            .unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(3), "时限没有生效");
+        match err {
+            AuthError::Http { context, source } => {
+                assert_eq!(context, "更换皮肤");
+                assert!(source.is_timeout(), "{source:?}");
+            }
+            other => panic!("期望 Http 超时，得到 {other:?}"),
+        }
     }
 }

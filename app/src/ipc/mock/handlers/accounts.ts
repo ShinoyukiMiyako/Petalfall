@@ -375,6 +375,11 @@ export function hasMockAccount(uuid: string): boolean {
   return store.credential.some((a) => a.uuid === uuid) || store.offline.some((a) => a.uuid === uuid);
 }
 
+/** 给换皮肤 mock 判账户类型、状态与服务器地址：凭据账户（微软、外置）的记录；离线账户与不存在的账户为 undefined。 */
+export function mockCredentialAccount(uuid: string): AccountDto | undefined {
+  return store.credential.find((a) => a.uuid === uuid);
+}
+
 /** 给启动 mock 判定能否以离线方式进单人：账户名、是不是离线账户、登录是否已被判定失效。 */
 export function mockAccountFacts(uuid: string): { name: string; offline: boolean; status: AccountStatus } {
   const offline = store.offline.find((a) => a.uuid === uuid);

@@ -264,7 +264,7 @@ pub async fn skin_info(
 ///
 /// 默认皮肤只是这一次的回答，不写回账户，也不记「下载失败过」：档案后来取到皮肤、或下载后来成功了，下一次查询
 /// 给的就是真实皮肤，前端换了取图地址，按新地址取图。
-fn account_skin(
+pub(crate) fn account_skin(
     account: &Account,
     remote: Option<&SkinInfo>,
     set: DefaultSkinSet,

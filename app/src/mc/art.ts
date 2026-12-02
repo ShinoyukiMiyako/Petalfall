@@ -2,6 +2,7 @@
 //   /art/<路径>.png?v=<材质源版本>   方块材质与默认皮肤（规则见 whitelist）
 //   /panorama/0.png                  樱花林全景正面
 //   /skin/<sha1(皮肤 URL)>.png       已下载的远程皮肤
+//   /draft/<sha1(PNG 字节)>.png      换皮肤时还没上传的草稿与换下的上一张（只在后端内存）
 //   /thumb/<sha1(远程图 URL)>        已登记并缓存的远程缩略图
 //   /cover/<sha1(本机路径)>          实例卡面的玩家图片（列实例时由后端登记）
 // 材质只从玩家本机的游戏文件读取：材质源为 null（还没装任何游戏）时 artUrl 返回 null，调用方直接画回落图形，
@@ -110,6 +111,12 @@ const SHA1_HEX = /^[0-9a-f]{40}$/;
 export function skinUrl(sha1: string): string {
   if (!SHA1_HEX.test(sha1)) throw new Error(`皮肤缓存键不是 40 位小写十六进制：${sha1}`);
   return `${texOrigin()}/skin/${sha1}.png`;
+}
+
+/** 换皮肤的草稿或换下的上一张：键由 prepare_skin_file 与换皮肤的结果给出。 */
+export function draftSkinUrl(key: string): string {
+  if (!SHA1_HEX.test(key)) throw new Error(`皮肤草稿键不是 40 位小写十六进制：${key}`);
+  return `${texOrigin()}/draft/${key}.png`;
 }
 
 /** 实例卡面的玩家图片：键由实例列表给出（后端登记时算好）。 */

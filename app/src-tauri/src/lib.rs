@@ -229,6 +229,11 @@ pub fn run() {
             commands::art::art_download,
             commands::art::skin_info,
             commands::art::thumb_register,
+            // -- skins --
+            commands::skins::prepare_skin_file,
+            commands::skins::skin_upload_options,
+            commands::skins::upload_skin,
+            commands::skins::reset_skin,
             // -- instances --
             commands::instances::list_instances,
             commands::instances::get_instance_settings,

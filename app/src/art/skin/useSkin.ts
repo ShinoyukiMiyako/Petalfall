@@ -1,14 +1,21 @@
 import { useMemo, useState } from "react";
-import { artUrl, skinUrl, useArtStatus } from "../../mc/art";
+import { artUrl, draftSkinUrl, skinUrl, useArtStatus } from "../../mc/art";
 import { peekArt, preloadArt, useArt } from "../../mc/useArt";
 import { skinFormat, type SkinRef, type SkinSource } from "./layout";
 import type { LoadedSkin } from "./render";
 
 const warnedSizes = new Set<string>();
 
-/** 皮肤位图的地址：远程皮肤按缓存键，默认皮肤按白名单路径；本机没有材质源时默认皮肤为 null。 */
+/** 皮肤位图的地址：远程皮肤按缓存键，草稿按草稿键，默认皮肤按白名单路径；本机没有材质源时默认皮肤为 null。 */
 function skinAddress(skin: SkinRef): string | null {
-  return skin.kind === "remote" ? skinUrl(skin.sha1) : artUrl(skin.path);
+  switch (skin.kind) {
+    case "remote":
+      return skinUrl(skin.sha1);
+    case "draft":
+      return draftSkinUrl(skin.key);
+    case "default":
+      return artUrl(skin.path);
+  }
 }
 
 /**
@@ -24,7 +31,7 @@ export function preloadSkins(skins: readonly SkinRef[]): void {
   preloadArt(urls);
 }
 
-/** 正在显示的皮肤：位图，加上它的来源（远程皮肤的 sha1、默认皮肤的路径）。来源变了就是另一张图，交叉淡化以它为 key。 */
+/** 正在显示的皮肤：位图，加上它的来源（远程皮肤的 sha1、草稿键、默认皮肤的路径）。来源变了就是另一张图，交叉淡化以它为 key。 */
 export interface ShownSkin {
   skin: LoadedSkin;
   key: string;
@@ -50,9 +57,9 @@ export function useSkin(skin: SkinSource): ShownSkin | null {
     console.warn(`[art] 皮肤尺寸 ${bitmap.width}x${bitmap.height} 不是 64x64 或 64x32，显示人偶：${url}`);
   }
   const model = ref === null ? null : ref.model;
-  // 默认皮肤的帽子层都是正常的透明外层，直接叠；远程皮肤由后端按像素判定
-  const hat = ref?.kind === "remote" ? ref.hat : true;
-  const key = ref === null ? null : ref.kind === "remote" ? ref.sha1 : ref.path;
+  // 默认皮肤的帽子层都是正常的透明外层，直接叠；远程皮肤与草稿由后端按像素判定
+  const hat = ref === null || ref.kind === "default" ? true : ref.hat;
+  const key = ref === null ? null : ref.kind === "default" ? ref.path : ref.kind === "remote" ? ref.sha1 : ref.key;
   // 引用要稳定：SpinningFigure 把皮肤变化当作重置姿态的信号，每次渲染给新对象的话，问候卡随下载进度一刷新，拖动就断了
   const fresh = useMemo(
     () => (bitmap === null || format === null || model === null || key === null ? null : { skin: { bitmap, format, hat, model }, key }),

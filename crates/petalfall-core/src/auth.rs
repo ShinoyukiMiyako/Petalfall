@@ -35,6 +35,9 @@ use crate::error::Result;
 use crate::event::{CoreEvent, EventSink, emit};
 use crate::facade::Petalfall;
 
+mod skin_change;
+pub use skin_change::{SkinChange, SkinChangeOutcome};
+
 /// 环境变量名：微软登录 client_id 的来源，构建时内嵌与运行期覆盖用同一个名字。
 pub const MSA_CLIENT_ID_ENV: &str = "PETALFALL_MSA_CLIENT_ID";
 
