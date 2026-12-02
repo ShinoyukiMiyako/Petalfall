@@ -60,6 +60,7 @@ use crate::install::LoaderChoice;
 use crate::instance_install::{
     MarkerSettlement, PhaseAnnouncer, PhaseCursor, now_millis, template_stage,
 };
+use crate::pack_landing::{ProtectedLanding, protected_landing};
 use crate::resources::{
     curseforge_fallback_url, is_safe_file_name, is_safe_platform_file_name, join_landing,
     task_for_file_url,
@@ -1680,41 +1681,23 @@ fn override_landings(archive: &PackArchive) -> HashSet<String> {
         .collect()
 }
 
-/// 整合包的落点不许撞上实例自己的版本文件：实例目录里与实例同名的版本 JSON、主 jar 与 natives 目录。
+/// 整合包的落点不许撞上启动器自己的文件：落点按 [`protected_landing`] 判成
+/// [`ProtectedLanding::LauncherOwned`] 的（与实例同名的版本 JSON、主 jar 与 natives 目录），整包拒收。
 ///
 /// 导入先写版本 JSON，再下清单文件、解覆盖文件，落在同一个名字上的那份会把它盖掉，实例从此按包里那份 JSON
 /// 启动。主 jar 与 natives 目录这次导入不写，名下的位置却归日后的补全与改装用，一并不让占。撞上就整包拒收，
 /// 不悄悄跳过那一个文件：包里放了它，说明作者以为它会生效。实例名是导入时才定的，换一个名字同一个包就能装。
 ///
-/// 只看落点的第一段，路径校验（[`SafeRelativePath`]）已经挡掉了 `..`、短文件名与结尾的点和空格这些别名写法。
-/// CurseForge 清单里的文件落在按类型定的子目录里，到不了实例目录这一层，不用查。
-///
-/// 比较不分大小写，而且逐个字符先转大写再转小写，不用整串的 `to_lowercase`：文件系统折叠大小写不看上下文，
-/// 整串转小写却会把词尾的「Σ」写成「ς」，实例名里有以「Σ」收尾的词、后面跟着空格或连字符时（natives 目录
-/// 就是名字后面接连字符），包里写成「σ」的同一个文件就比不上了。各个卷的折叠表不一样（格式化时写下的，文件
-/// 系统之间也不同），所以往宽里折：多认了只是让人换个实例名，少认了丢的是版本 JSON。「ς」与「Σ」、「ſ」与
-/// 「s」这类有的卷认、有的卷不认的一律当成同名；「ß」与「ss」这类没有哪个卷认的也跟着多认了。
+/// 判成 [`ProtectedLanding::PlayerData`] 的照常放行：导入新建的实例里还没有玩家的数据，地图类整合包与启动器
+/// 自己导出的包都可能带存档。CurseForge 清单里的文件落在按类型定的子目录里，到不了实例目录这一层，不用查。
 fn ensure_pack_spares_instance_files(
     layout: &GameLayout,
     name: &str,
     archive: &PackArchive,
 ) -> Result<()> {
-    let key = |path: PathBuf| -> String {
-        let path = path.to_string_lossy();
-        path.chars()
-            .flat_map(char::to_uppercase)
-            .flat_map(char::to_lowercase)
-            .collect()
+    let lands_on_owned = |path: &SafeRelativePath| {
+        protected_landing(layout, name, path) == Some(ProtectedLanding::LauncherOwned)
     };
-    let version_dir = layout.version_dir(name);
-    let owned = [
-        layout.version_json(name),
-        layout.version_jar(name),
-        layout.natives_dir(name),
-    ]
-    .map(key);
-    let lands_on_owned =
-        |path: &SafeRelativePath| owned.contains(&key(version_dir.join(path.top_level())));
     let remote = match &archive.manifest.remote {
         RemoteFiles::Modrinth(files) => files.as_slice(),
         RemoteFiles::CurseForge(_) => &[],
@@ -4307,6 +4290,29 @@ mod tests {
         assert_eq!(
             own,
             serde_json::json!({"id": "Other", "inheritsFrom": "test", "type": "release"})
+        );
+    }
+
+    /// 存档算玩家的数据，只有就地更新不写；导入新建的实例里还没有玩家的数据，覆盖文件里带存档的包（地图类
+    /// 整合包、带存档导出的包）照常导入，存档原样解出。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_carrying_saves_in_their_overrides_still_import() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall(tmp.path(), &server);
+        let pack = tmp.path().join("map.mrpack");
+        write_pack(
+            &pack,
+            &index(serde_json::json!({"minecraft": "test"})),
+            &[("overrides/saves/World/level.dat", b"level")],
+        );
+
+        let outcome = import_as(&petalfall, pack, "Map").await.unwrap();
+
+        assert_eq!(
+            std::fs::read(outcome.version_dir.join("saves/World/level.dat")).unwrap(),
+            b"level"
         );
     }
 
