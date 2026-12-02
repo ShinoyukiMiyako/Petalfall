@@ -16,6 +16,8 @@ export interface MissingView {
 }
 
 export interface VersionView {
+  /** 列表项的唯一键：按后端去重元组（要求方文件名、id、约束、已装版本、提供方文件名）生成，不因显示名相同而撞车。 */
+  key: string;
   id: string;
   /** 约束原文。 */
   constraint: string;
@@ -102,6 +104,7 @@ export function depsView(report: ModDependencyReport, rows: readonly ModRow[]): 
       }
       case "version_unsatisfied":
         versions.push({
+          key: [issue.required_by, issue.id, issue.version, issue.found, issue.provider].join("\0"),
           id: issue.id,
           constraint: issue.version,
           found: issue.found,

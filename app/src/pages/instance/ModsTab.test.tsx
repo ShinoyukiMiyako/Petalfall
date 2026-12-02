@@ -2338,6 +2338,41 @@ describe("依赖检查", () => {
     expect(() => button("安装缺少的前置", panel())).toThrow();
   });
 
+  it("显示名相同的两份副本各报同一前置版本不符：前一条消失后不报重复 key，也不残留过期行", async () => {
+    mods = [...mods, modDto("addon.jar", "Addon"), modDto("iris-1.6.jar", "Iris"), modDto("iris-1.7.jar", "Iris")];
+    const iris16: DependencyIssue = { kind: "version_unsatisfied", id: "sodium", version: ">=0.5.5", found: "0.5.3", provider: "sodium.jar", required_by: "iris-1.6.jar" };
+    const iris17: DependencyIssue = { kind: "version_unsatisfied", id: "sodium", version: ">=0.5.8", found: "0.5.3", provider: "sodium.jar", required_by: "iris-1.7.jar" };
+    depIssues = [
+      { kind: "version_unsatisfied", id: "fabric_api", version: ">=0.100.0", found: "0.92.0", provider: "fabric-api.jar", required_by: "addon.jar" },
+      iris16,
+      iris17,
+    ];
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await open();
+      const versionItems = () => [...panel().querySelectorAll("li")].map(textOf);
+      expect(versionItems()).toEqual([
+        "Addon 需要 fabric_api >=0.100.0，已安装的版本为 0.92.0",
+        "Iris 需要 sodium >=0.5.5，已安装的版本为 0.5.3",
+        "Iris 需要 sodium >=0.5.8，已安装的版本为 0.5.3",
+      ]);
+
+      // 排在前面的一条消失后重读体检：旧实现下两条 Iris 共享同一个 key，React 会留下已消失的节点
+      depIssues = [iris16, iris17];
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      await flush();
+      expect(versionItems()).toEqual([
+        "Iris 需要 sodium >=0.5.5，已安装的版本为 0.5.3",
+        "Iris 需要 sodium >=0.5.8，已安装的版本为 0.5.3",
+      ]);
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
   it("安装缺少的前置：先算补装计划，确认框列前置、下载量与无法自动安装的 id，确认后入队带 depRepair 的 install_mods", async () => {
     depIssues = [
       { kind: "missing", id: "cloth-config", required_by: ["iris.jar"], disabled_providers: [] },

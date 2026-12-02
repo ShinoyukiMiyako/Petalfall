@@ -115,7 +115,7 @@ export function ModDepsPanel({ view, error, lock, orphansLock, busy, onEnable, o
             <h3 className={styles.groupTitle}>{DEPS_COPY.versionTitle(view.versions.length)}</h3>
             <ul className={styles.list}>
               {view.versions.map((v) => (
-                <li key={`${v.requiredBy}|${v.id}`} className={styles.item}>
+                <li key={v.key} className={styles.item}>
                   <span className={styles.itemText}>{DEPS_COPY.versionRow(v.requiredBy, v.id, v.constraint, v.found)}</span>
                 </li>
               ))}

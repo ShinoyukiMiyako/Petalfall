@@ -131,11 +131,35 @@ describe("depsView", () => {
       }),
       ROWS,
     );
-    expect(view.versions).toEqual([{ id: "cloth-config", constraint: ">=12.0", found: "11.1.0", provider: "Cloth Config", requiredBy: "Iris" }]);
+    expect(view.versions).toEqual([
+      {
+        key: ["iris.jar", "cloth-config", ">=12.0", "11.1.0", "cloth.jar"].join("\0"),
+        id: "cloth-config",
+        constraint: ">=12.0",
+        found: "11.1.0",
+        provider: "Cloth Config",
+        requiredBy: "Iris",
+      },
+    ]);
     expect(view.duplicates).toEqual([{ id: "lib", files: ["lib.jar", "lib-old.jar"] }]);
     expect(view.missing).toEqual([]);
     expect(view.repairable).toBe(false);
     expect(hasDepsFindings(view)).toBe(true);
+  });
+
+  it("显示名相同的两份文件各报同一前置版本不符：各自有互不相同的 key", () => {
+    const rows = [row("iris-1.6.jar", "Iris"), row("iris-1.7.jar", "Iris"), row("sodium.jar", "Sodium")];
+    const view = depsView(
+      report({
+        issues: [
+          { kind: "version_unsatisfied", id: "sodium", version: ">=0.5.5", found: "0.5.3", provider: "sodium.jar", required_by: "iris-1.6.jar" },
+          { kind: "version_unsatisfied", id: "sodium", version: ">=0.5.8", found: "0.5.3", provider: "sodium.jar", required_by: "iris-1.7.jar" },
+        ],
+      }),
+      rows,
+    );
+    expect(view.versions.map((v) => v.requiredBy)).toEqual(["Iris", "Iris"]);
+    expect(new Set(view.versions.map((v) => v.key)).size).toBe(2);
   });
 
   it("孤儿前置：对成列表行并合计大小；对不上列表行的不列，不按体检里的旧名字去移除", () => {
