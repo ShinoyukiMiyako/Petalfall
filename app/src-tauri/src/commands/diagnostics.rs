@@ -1,10 +1,12 @@
-//! 诊断：最近一次崩溃报告、最近一次启动日志，以及前端自己的诊断日志。
+//! 诊断：最近一次崩溃报告、最近一次启动日志、导出诊断包，以及前端自己的诊断日志。
 
-use petalfall_core::{CrashReport, LaunchLog, SessionEnded};
+use petalfall_core::{CrashReport, DiagnosticBundleOutcome, LaunchLog, SessionEnded};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use tauri::State;
+use tauri::{AppHandle, State};
 
+use crate::commands::error::code;
+use crate::commands::instances::ExportedFiles;
 use crate::commands::launch::LogLineDto;
 use crate::commands::CommandError;
 use crate::facade::Facade;
@@ -71,6 +73,45 @@ pub async fn last_launch_log(
         .last_launch_log(&version_id)
         .await?
         .map(Into::into))
+}
+
+/// 导出诊断包的结果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DiagnosticBundleDto {
+    pub path: String,
+    pub size_bytes: u64,
+    /// 没能收进包的内容，每条一句，已脱敏；全部收齐时为空。
+    pub skipped: Vec<String>,
+}
+
+impl From<DiagnosticBundleOutcome> for DiagnosticBundleDto {
+    fn from(outcome: DiagnosticBundleOutcome) -> Self {
+        Self {
+            path: outcome.path.display().to_string(),
+            size_bytes: outcome.size_bytes,
+            skipped: outcome.skipped,
+        }
+    }
+}
+
+/// 把诊断信息脱敏后打包写到 dest（保存对话框选定的 .zip，已存在则覆盖）；version_id 为 null 时只收落樱自身。
+/// 先校验 dest（check_export_dest），再采外壳才有的环境（WebView2 版本、显卡），取门面快照导出，写成的路径记进 ExportedFiles。
+#[tauri::command]
+#[expect(
+    unused_variables,
+    reason = "命令先注册，函数体接上门面之前参数都还没用到"
+)]
+pub async fn export_diagnostic_bundle(
+    app: AppHandle,
+    version_id: Option<String>,
+    dest: String,
+    facade: State<'_, Facade>,
+    exports: State<'_, ExportedFiles>,
+) -> Result<DiagnosticBundleDto, CommandError> {
+    Err(CommandError::new(
+        code::INTERNAL,
+        "导出诊断包的命令尚未接上门面",
+    ))
 }
 
 /// 前端诊断日志的级别。
