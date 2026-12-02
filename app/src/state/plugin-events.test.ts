@@ -2,6 +2,7 @@
 // 插件系统推来的事件：通知、停用、登记表变化与面板变化各自落到通知栈与资源缓存上。
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PLUGIN_COPY } from "../copy/plugins";
+import { IpcError } from "../ipc/errors";
 import { PLUGIN_EVENT, type PluginEventDto } from "../ipc/plugins";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, emit, resetRecorder, settle, startedStore } from "../test/launcher";
@@ -82,7 +83,7 @@ describe("插件被宿主停用", () => {
 });
 
 describe("登记表与面板变化", () => {
-  it("登记表变化：插件概览与索引（条目带已安装版本）失效重读，面板不动，不弹通知", async () => {
+  it("登记表变化：只让插件概览失效重读，不触发插件索引重读也不动面板，不弹通知", async () => {
     const overview = counter();
     const index = counter();
     const panel = counter();
@@ -92,9 +93,36 @@ describe("登记表与面板变化", () => {
     expect(await resources.read(panelKey, panel)).toBe(1);
     await send({ kind: "registry_changed" });
     expect(await resources.read(PLUGIN_OVERVIEW_RESOURCE, overview)).toBe(2);
-    expect(await resources.read(PLUGIN_INDEX_RESOURCE, index)).toBe(2);
+    expect(await resources.read(PLUGIN_INDEX_RESOURCE, index)).toBe(1);
     expect(await resources.read(panelKey, panel)).toBe(1);
     expect(toasts(store)).toEqual([]);
+  });
+
+  it("索引卡仍在订阅期间收到关闭或远程停用引发的登记表变化时，不发出已被禁止的索引请求也不报错", async () => {
+    let calls = 0;
+    let disabled = false;
+    const indexFetcher = () => {
+      calls += 1;
+      if (disabled) return Promise.reject(new IpcError("plugin_system_disabled", "插件系统未开启"));
+      return Promise.resolve({ updated_at: 1, stale: false, entries: [] });
+    };
+    const errors: Error[] = [];
+    const unobserve = resources.observeErrors((err) => errors.push(err));
+    const unsubscribe = resources.subscribe(PLUGIN_INDEX_RESOURCE, indexFetcher, () => {});
+    try {
+      await settle();
+      expect(calls).toBe(1);
+      expect(resources.snapshot(PLUGIN_INDEX_RESOURCE).status).toBe("ready");
+
+      disabled = true;
+      await send({ kind: "registry_changed" });
+      expect(calls).toBe(1);
+      expect(resources.snapshot(PLUGIN_INDEX_RESOURCE).status).toBe("ready");
+      expect(errors).toEqual([]);
+    } finally {
+      unsubscribe();
+      unobserve();
+    }
   });
 
   it("面板变化：带实例时只让这个实例上的这张面板失效；不带实例时这张面板在所有实例上都失效，别的面板不动", async () => {
