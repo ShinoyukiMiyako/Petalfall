@@ -136,10 +136,12 @@ impl Petalfall {
             .ok_or_else(|| not_revertible(id, "此实例没有可回滚的升级"))?;
         if record.stage == UpgradeStage::Done {
             let current = InstallRecordStore::for_version_dir(&dir).load().await?;
-            // 当前等于 from 只会是上一次回滚放回了快照、还没删掉记录就中断了，照记录再走一遍能接着做完。
-            let untouched = current.is_some_and(|spec| {
-                same_install(&spec, &record.to) || same_install(&spec, &record.from)
-            });
+            // 当前等于 from 只会是上一次回滚放回了快照、还没删掉记录就中断了，照记录再走一遍能接着做完。升级前没有
+            // 安装记录（早于安装记录的实例、导入的实例）时，那次回滚放回的就是「没有」：同样是退回到一半，不是改动过。
+            let untouched = match current {
+                Some(spec) => same_install(&spec, &record.to) || same_install(&spec, &record.from),
+                None => record.absent.contains(&SnapshotItem::InstallRecord),
+            };
             if !untouched {
                 return Err(not_revertible(
                     id,
@@ -993,6 +995,41 @@ mod tests {
             }
         );
         assert_back_to_before(&inst, &install_record).await;
+    }
+
+    /// 升级前没有安装记录：上一次回滚放回快照时按 absent 删掉了它，没来得及删升级记录就中断了。再回滚一次照样接着
+    /// 做完，不当成升级之后改动过而拒绝。
+    #[tokio::test]
+    async fn revert_resumes_when_there_was_no_install_record_before() {
+        let tmp = tempfile::tempdir().unwrap();
+        let inst = instance(tmp.path()).await;
+        tokio::fs::remove_file(install_record_path(&inst.dir))
+            .await
+            .unwrap();
+        let record = upgrade(&inst).await;
+        assert_eq!(record.absent, [SnapshotItem::InstallRecord]);
+        inst.petalfall.rollback(ID, "200-002").await.unwrap();
+        inst.petalfall
+            .remove_mod(ID, "fabric-api-0.92.jar")
+            .await
+            .unwrap();
+        restore_upgrade_snapshot(&inst.dir, ID, &record)
+            .await
+            .unwrap();
+        assert!(!exists(&install_record_path(&inst.dir)).await);
+
+        let outcome = inst.petalfall.revert_instance_upgrade(ID).await.unwrap();
+
+        assert_eq!(outcome.enabled, ["iris-1.6.jar"]);
+        assert_eq!(read(&inst.dir.join("Pack.json")).await, FROM_JSON);
+        assert_eq!(read(&inst.dir.join("Pack.jar")).await, FROM_JAR);
+        assert!(!exists(&install_record_path(&inst.dir)).await);
+        assert_eq!(
+            dir_names(&inst.mods_dir).await,
+            ["iris-1.6.jar", "sodium-0.5.3.jar"]
+        );
+        assert!(!exists(&record_path(&inst.dir)).await);
+        assert_eq!(inst.petalfall.upgrade_record(ID).await.unwrap(), None);
     }
 
     #[tokio::test]
