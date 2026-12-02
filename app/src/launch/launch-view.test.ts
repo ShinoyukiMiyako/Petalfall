@@ -78,6 +78,8 @@ function state(overrides: Partial<LauncherState>): LauncherState {
     toasts: [],
     login: null,
     launchPrompt: null,
+    packChecks: {},
+    packEntryHints: {},
     lastRename: null,
     lastMove: null,
     ...overrides,
@@ -100,6 +102,22 @@ describe("启动视图判定", () => {
     expect(launchView(state({ sessions: [loading("B")] }), broken).kind).toBe("loading");
     expect(launchView(state({}), broken)).toEqual({ kind: "broken", reason: "版本 JSON 缺失", reimport: false });
     expect(() => launchView(state({}), inst("X", { status: "broken" }))).toThrow("损坏但没有原因");
+  });
+
+  it("启动前检查排在会话之后、安装中与损坏之前，相等比较按开始时刻", () => {
+    const check = { quickPlay: null, startedAt: T0 + 120, token: 1 };
+    const readyInst = inst("A");
+    const installingInst = inst("A", { status: "installing" });
+    const brokenInst = inst("A", { status: "broken", brokenReason: "版本 JSON 缺失" });
+
+    expect(launchView(state({ packChecks: { A: check } }), readyInst)).toEqual({ kind: "checking", since: T0 + 120 });
+    expect(launchView(state({ packChecks: { A: check } }), installingInst)).toEqual({ kind: "checking", since: T0 + 120 });
+    expect(launchView(state({ packChecks: { A: check } }), brokenInst)).toEqual({ kind: "checking", since: T0 + 120 });
+    expect(launchView(state({ sessions: [loading("A")], packChecks: { A: check } }), readyInst).kind).toBe("loading");
+
+    expect(launchViewEqual({ kind: "checking", since: T0 }, { kind: "checking", since: T0 })).toBe(true);
+    expect(launchViewEqual({ kind: "checking", since: T0 }, { kind: "checking", since: T0 + 1 })).toBe(false);
+    expect(launchViewEqual({ kind: "checking", since: T0 }, { kind: "ready", admission: null })).toBe(false);
   });
 
   it("整合包没导入完的损坏实例：入口是重新导入整合包，不是修复并启动", () => {

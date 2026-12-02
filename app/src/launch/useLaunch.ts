@@ -38,6 +38,8 @@ export interface LaunchEntry {
    * 能修复或不是损坏视图为 null。
    */
   repairBlocked: string | null;
+  /** 实例入口下方的一行提示（例如下架确认后七天内的提醒）；没有为 null。 */
+  hint: string | null;
   /** 启动（就绪、已结束、失败、崩溃后再启动）；损坏时由状态容器转成「修复并启动」，整合包没导入完的去重新导入。 */
   launch(): void;
   /** 取消启动：加载阶段，不确认。 */
@@ -50,6 +52,10 @@ export interface LaunchEntry {
   openLogs(): void;
   /** 执行失败会话的修复动作。 */
   fix(kind: FailureFixKind): void;
+  /** 跳过启动前整合包检查，直接按本地规则核对后启动。 */
+  skipCheck(): void;
+  /** 取消正在进行的启动前整合包检查。 */
+  cancelCheck(): void;
 }
 
 export function useLaunch(instanceId: string): LaunchEntry {
@@ -61,6 +67,7 @@ export function useLaunch(instanceId: string): LaunchEntry {
   const busySaves = useLauncherSelector((s) => savesBusy(s, getInstance(s, instanceId)));
   // 就绪视图里已带着准入，损坏视图与失败、已结束的会话视图没有：单独订阅一份，别的局阶段推进时结果不变就不重渲染
   const admission = useLauncherSelector((s) => launchAdmission(s, getInstance(s, instanceId)), sameAdmission);
+  const hint = useLauncherSelector((s) => s.packEntryHints[instanceId] ?? null);
   const [stopping, setStopping] = useState(false);
 
   // spawn_failed 的第二个按钮只在实例固定了 Java 时出现，要读实例设置；其余视图不发这个请求
@@ -109,6 +116,8 @@ export function useLaunch(instanceId: string): LaunchEntry {
   const dismiss = useCallback(() => actions.dismissSession(requireSessionId(sessionId, instanceId)), [actions, instanceId, sessionId]);
   const openCrash = useCallback(() => host.go({ page: "instance", id: instanceId, tab: "crash" }), [host, instanceId]);
   const openLogs = useCallback(() => host.go({ page: "instance", id: instanceId, tab: "logs" }), [host, instanceId]);
+  const skipCheck = useCallback(() => undefined, []);
+  const cancelCheck = useCallback(() => undefined, []);
 
   const fix = useCallback(
     (kind: FailureFixKind) => {
@@ -141,7 +150,7 @@ export function useLaunch(instanceId: string): LaunchEntry {
   const sessionView = view.kind === "failed" || view.kind === "stopped";
   const blocked = sessionView && inst.status === "installing" ? LAUNCH_COPY.stillInstalling : sessionView && inst.status === "broken" ? repairGate : lockBlocked;
   const repairBlocked = isBroken && !reimport ? repairGate : null;
-  return { instance: inst, view, stopping, failure, blocked, repairBlocked, launch, cancel, stop, dismiss, openCrash, openLogs, fix };
+  return { instance: inst, view, stopping, failure, blocked, repairBlocked, hint, launch, cancel, stop, dismiss, openCrash, openLogs, fix, skipCheck, cancelCheck };
 }
 
 /** 启动锁的禁用原因。 */

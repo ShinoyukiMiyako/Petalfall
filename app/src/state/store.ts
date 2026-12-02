@@ -224,6 +224,13 @@ export interface LaunchPrompt {
   quickPlay: launchIpc.QuickPlayArg | null;
 }
 
+/** 实例正在执行启动前整合包检查时的状态；不占游戏进程，不计入会话。 */
+export interface PackCheckState {
+  quickPlay: launchIpc.QuickPlayArg | null;
+  startedAt: number;
+  token: number;
+}
+
 /** 新实例就绪后接着装的一个开局 Mod（Modrinth 上的工程与挑好的版本）。 */
 export interface StarterPick {
   projectId: string;
@@ -264,6 +271,10 @@ export interface InstallModpackSpec {
   loaderVersion: string | null;
   /** 不装的可选文件落点（本地 .mrpack 预览里取消勾选的）；原样进任务参数，重试照旧带上。 */
   excludedOptional: readonly string[];
+  /** 来自带校验片段的平台链接时，导入下载完后核对整包 sha512 前缀。 */
+  expectedPackHash?: string | null;
+  /** 工程链接导入完成后提示确认开启自动跟随；其余不传或为 null。 */
+  followAfter?: "auto" | null;
 }
 
 /** 从其他启动器导入的入参：名称就是新实例的 id，入队时即可拿到。 */
@@ -438,6 +449,8 @@ interface RawState {
   toasts: ToastsState;
   login: LoginState | null;
   launchPrompt: LaunchPrompt | null;
+  packChecks: Readonly<Record<string, PackCheckState>>;
+  packEntryHints: Readonly<Record<string, string>>;
   lastRename: { from: string; to: string; seq: number } | null;
   lastMove: { id: string; seq: number } | null;
 }
@@ -476,6 +489,10 @@ export interface LauncherState {
   toasts: Toast[];
   login: LoginState | null;
   launchPrompt: LaunchPrompt | null;
+  /** 正在做启动前检查的实例，键为实例 id。检查不是会话：不占游戏进程。 */
+  packChecks: Readonly<Record<string, PackCheckState>>;
+  /** 实例入口下方的一行提示（选了「仍然按现有文件启动」之后七天内），键为实例 id。 */
+  packEntryHints: Readonly<Record<string, string>>;
   /** 最近一次重命名：外壳据此把历史里的旧 id 换成新 id，而不是当成实例被删除。 */
   lastRename: { from: string; to: string; seq: number } | null;
   /**
@@ -789,6 +806,8 @@ function initialRaw(): RawState {
     toasts: EMPTY_TOASTS,
     login: null,
     launchPrompt: null,
+    packChecks: {},
+    packEntryHints: {},
     lastRename: null,
     lastMove: null,
   };
@@ -1433,6 +1452,8 @@ class StateDeriver {
       toasts: raw.toasts.items,
       login: raw.login,
       launchPrompt: raw.launchPrompt,
+      packChecks: raw.packChecks,
+      packEntryHints: raw.packEntryHints,
       lastRename: raw.lastRename,
       lastMove: raw.lastMove,
     };

@@ -14,6 +14,7 @@ export type LoadingPhase = "preparing" | "downloading" | "launching";
 
 export type LaunchView =
   | { kind: "ready"; /** 此刻被哪条准入规则挡住；能启动为 null。 */ admission: LaunchAdmission | null }
+  | { kind: "checking"; /** 本次启动前整合包检查开始的 Unix 毫秒。 */ since: number }
   | { kind: "loading"; session: SessionState; phase: LoadingPhase }
   | { kind: "running"; session: SessionState }
   | { kind: "stopped"; session: SessionState; reason: StopReason }
@@ -55,6 +56,8 @@ export function launchView(state: LauncherState, inst: InstanceSummary): LaunchV
         return { kind: "crashed", session: s };
     }
   }
+  const check = state.packChecks[inst.id];
+  if (check !== undefined) return { kind: "checking", since: check.startedAt };
   if (inst.status === "installing") {
     const task = installTask(state, inst.id);
     return { kind: "installing", task, queuePosition: task === null ? null : queuePosition(state, task.id) };
@@ -80,6 +83,8 @@ export function launchViewEqual(a: LaunchView, b: LaunchView): boolean {
   switch (a.kind) {
     case "ready":
       return b.kind === "ready" && sameAdmission(a.admission, b.admission);
+    case "checking":
+      return b.kind === "checking" && a.since === b.since;
     case "loading":
       return b.kind === "loading" && a.phase === b.phase && sameSessionExceptLogs(a.session, b.session);
     case "running":
