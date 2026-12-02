@@ -974,6 +974,17 @@ export function mockInstanceQuickPlay(id: string): InstanceDto["quick_play"] {
   return requireInstance(id).dto.quick_play;
 }
 
+/**
+ * 实例在游戏目录 gameDir 下启动时的工作目录，与后端 resolve_working_dir 同一口径：隔离时是它自己的版本目录，否则是
+ * gameDir。实例不在 mock 里或版本 JSON 不可用时为 null，与列表的 isolated 同一口径：后端这时在启动前就报错，mock 不模拟
+ * 这一步（状态层的测试常以只在列表覆盖里出现的实例启动），这一局不参与工作目录互斥。
+ */
+export function mockWorkingDir(id: string, gameDir: string): string | null {
+  const instance = find(id);
+  if (instance === undefined || instance.dto.status !== "ready") return null;
+  return isolatedOf(instance) ? `${gameDir.replace(/[\\/]+$/, "")}/versions/${id}` : gameDir;
+}
+
 /** 实例存档的目录名；实例不存在或损坏为 null。 */
 export function mockInstanceWorlds(id: string): string[] | null {
   if (mockInstanceFacts(id) === null) return null;
