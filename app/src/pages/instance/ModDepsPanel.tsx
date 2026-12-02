@@ -1,0 +1,217 @@
+// Mod 页的依赖检查卡与单个 Mod 的依赖关系弹窗。只吃 props 与回调：读体检、调动作都在 Mod 页里，
+// 这里不订阅状态，面板换内容时表格不跟着重渲染。
+
+import { cx } from "../../lib/util";
+import { Button } from "../../ui/Button";
+import { Card } from "../../ui/Card";
+import { CardHeader } from "../../ui/CardHeader";
+import { Modal } from "../../ui/Modal";
+import { Skeleton } from "../../ui/Skeleton";
+import { Tag } from "../../ui/Tag";
+import { DEPS_COPY } from "./copy";
+import styles from "./deps.module.css";
+import type { DepsView, MissingView, ModRelations, RelationEntry } from "./deps-model";
+import type { ModRow } from "./model";
+
+/** 面板上正在进行的那一个动作：它的按钮转圈，其余照常。 */
+export type DepsBusy = { kind: "repair" } | { kind: "orphans" } | { kind: "enable"; id: string } | null;
+
+export interface ModDepsPanelProps {
+  /** 体检读到时的内容；读取失败时为 null，改画 error。 */
+  view: DepsView | null;
+  /** 读取失败的原因（给玩家看的一句）。 */
+  error: string | null;
+  /** 改动 Mod 文件被挡住的原因（游戏运行、安装、移动中），启用、安装与移除带它禁用；可用为 undefined。 */
+  lock: string | undefined;
+  busy: DepsBusy;
+  onEnable(missing: MissingView): void;
+  onSearch(id: string): void;
+  onRepair(): void;
+  onRemoveOrphans(orphans: readonly ModRow[]): void;
+  onRetry(): void;
+}
+
+export function ModDepsPanel({ view, error, lock, busy, onEnable, onSearch, onRepair, onRemoveOrphans, onRetry }: ModDepsPanelProps) {
+  if (view === null) {
+    if (error === null) throw new Error("依赖检查卡要么有体检结果，要么有读取失败的原因");
+    return (
+      <Card padding="lg">
+        <CardHeader
+          level={2}
+          icon="alert"
+          title={DEPS_COPY.errorTitle}
+          actions={
+            <Button variant="ghost" size="sm" onClick={onRetry}>
+              {DEPS_COPY.retry}
+            </Button>
+          }
+        />
+        <p className={styles.error}>{error}</p>
+      </Card>
+    );
+  }
+  const busyKind = busy === null ? null : busy.kind;
+  return (
+    <Card padding="lg">
+      <CardHeader level={2} icon="link" title={DEPS_COPY.title} />
+      <div className={styles.groups}>
+        {view.missing.length > 0 && (
+          <section className={styles.group}>
+            <div className={styles.groupHead}>
+              <h3 className={styles.groupTitle}>{DEPS_COPY.missingTitle(view.missing.length)}</h3>
+              {view.repairable && (
+                <Button size="sm" icon="download" disabledReason={lock} loading={busyKind === "repair"} onClick={onRepair}>
+                  {DEPS_COPY.repair}
+                </Button>
+              )}
+            </div>
+            <ul className={styles.list}>
+              {view.missing.map((m) => (
+                <li key={m.id} className={styles.item}>
+                  <span className={styles.itemText}>
+                    {m.disabledProviders.length > 0
+                      ? DEPS_COPY.disabledRow(
+                          m.id,
+                          m.requiredBy,
+                          m.disabledProviders.map((r) => r.name),
+                        )
+                      : DEPS_COPY.missingRow(m.id, m.requiredBy)}
+                  </span>
+                  {m.disabledProviders.length > 0 ? (
+                    <Button
+                      size="sm"
+                      className={styles.itemAction}
+                      aria-label={DEPS_COPY.enableLabel(m.disabledProviders.map((r) => r.name))}
+                      disabledReason={lock}
+                      loading={busy !== null && busy.kind === "enable" && busy.id === m.id}
+                      onClick={() => onEnable(m)}
+                    >
+                      {DEPS_COPY.enable}
+                    </Button>
+                  ) : (
+                    <Button size="sm" variant="ghost" icon="search" className={styles.itemAction} onClick={() => onSearch(m.id)}>
+                      {DEPS_COPY.search(m.id)}
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {view.versions.length > 0 && (
+          <section className={styles.group}>
+            <h3 className={styles.groupTitle}>{DEPS_COPY.versionTitle(view.versions.length)}</h3>
+            <ul className={styles.list}>
+              {view.versions.map((v) => (
+                <li key={`${v.requiredBy}|${v.id}`} className={styles.item}>
+                  <span className={styles.itemText}>{DEPS_COPY.versionRow(v.requiredBy, v.id, v.constraint, v.found)}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {view.duplicates.length > 0 && (
+          <section className={styles.group}>
+            <h3 className={styles.groupTitle}>{DEPS_COPY.duplicateTitle(view.duplicates.length)}</h3>
+            <ul className={styles.list}>
+              {view.duplicates.map((d) => (
+                <li key={d.id} className={styles.item}>
+                  <span className={styles.itemText}>{DEPS_COPY.duplicateRow(d.id, d.files)}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {view.orphans.length > 0 && (
+          <section className={styles.group}>
+            <div className={styles.groupHead}>
+              <h3 className={styles.groupTitle}>{DEPS_COPY.orphansTitle(view.orphans.length)}</h3>
+              <Button size="sm" variant="danger" icon="trash" disabledReason={lock} loading={busyKind === "orphans"} onClick={() => onRemoveOrphans(view.orphans)}>
+                {DEPS_COPY.removeOrphans}
+              </Button>
+            </div>
+            <p className={styles.note}>{DEPS_COPY.orphansBody}</p>
+            <p className={styles.note}>{view.orphans.map((r) => r.name).join("、")}</p>
+          </section>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+export interface ModRelationsModalProps {
+  open: boolean;
+  /** 这个 Mod 的显示名。 */
+  name: string;
+  /** 体检还没读到（或还没包含这个文件）时为 null，先占骨架。 */
+  relations: ModRelations | null;
+  /** 体检读取失败的原因；没有失败为 null。 */
+  error: string | null;
+  onClose(): void;
+}
+
+/** 单个 Mod 的依赖关系：左栏它的前置（缺的标未安装），右栏以它为前置的 Mod。停用的文件标出来，它们此刻不参与加载。 */
+export function ModRelationsModal({ open, name, relations, error, onClose }: ModRelationsModalProps) {
+  const layoutKey = error !== null ? "error" : relations === null ? "loading" : `${relations.requires.length}/${relations.missing.length}/${relations.requiredBy.length}`;
+  return (
+    <Modal open={open} onClose={onClose} title={DEPS_COPY.relationsTitle(name)} icon="link" layoutKey={layoutKey}>
+      {error !== null ? (
+        <p className={styles.error}>{`${DEPS_COPY.errorTitle}：${error}`}</p>
+      ) : (
+        <div className={styles.relations}>
+          <section className={styles.column}>
+            <h3 className={styles.columnTitle}>{DEPS_COPY.requiresLabel}</h3>
+            {relations === null ? (
+              <RelationSkeleton />
+            ) : relations.requires.length === 0 && relations.missing.length === 0 ? (
+              <p className={styles.empty}>{DEPS_COPY.noRequires}</p>
+            ) : (
+              <ul className={styles.list}>
+                {relations.requires.map((e) => (
+                  <RelationItem key={e.fileName} entry={e} />
+                ))}
+                {relations.missing.map((id) => (
+                  <li key={`missing:${id}`} className={styles.entry}>
+                    <span className={cx(styles.entryName, styles.missing)}>{DEPS_COPY.notInstalled(id)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          <section className={styles.column}>
+            <h3 className={styles.columnTitle}>{DEPS_COPY.requiredByLabel}</h3>
+            {relations === null ? (
+              <RelationSkeleton />
+            ) : relations.requiredBy.length === 0 ? (
+              <p className={styles.empty}>{DEPS_COPY.noRequiredBy}</p>
+            ) : (
+              <ul className={styles.list}>
+                {relations.requiredBy.map((e) => (
+                  <RelationItem key={e.fileName} entry={e} />
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function RelationItem({ entry }: { entry: RelationEntry }) {
+  return (
+    <li className={styles.entry}>
+      <span className={styles.entryName}>{entry.name}</span>
+      {!entry.enabled && <Tag size="sm">{DEPS_COPY.disabledTag}</Tag>}
+    </li>
+  );
+}
+
+function RelationSkeleton() {
+  return (
+    <div className={styles.list}>
+      <Skeleton shape="text" width="70%" />
+      <Skeleton shape="text" width="50%" />
+    </div>
+  );
+}

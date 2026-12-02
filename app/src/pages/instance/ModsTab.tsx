@@ -10,15 +10,17 @@ import { hueOf } from "../../art/illustrations/seed";
 import { ACTION_ERROR, TOAST_COPY } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatDate } from "../../domain/format";
+// sk-guard-allow T6: 补装计划是一次性的联网只读查询，不进资源缓存，状态层还没有它的入口
+import { planDependencyRepair } from "../../ipc/mods";
 import { fade, SPRING_PARAMS } from "../../lib/motion";
 import { observeReflow, useReflow } from "../../lib/reflow";
 import { useMounted } from "../../lib/useMounted";
 import { cssVars } from "../../lib/util";
 import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
-import { errorRecord } from "../../state/errors";
+import { describeError, errorRecord } from "../../state/errors";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
-import { useInstanceMods, type InstalledMod, type UpdateCandidate, type UpdateHold } from "../../state/queries/instance";
+import { useInstanceMods, useModDependencies, type InstalledMod, type UpdateCandidate, type UpdateHold } from "../../state/queries/instance";
 import type { ResourceResult } from "../../state/resource";
 import { modFilesBeingUpdated, progressTrack } from "../../state/tasks";
 import { Appear } from "../../ui/Appear";
@@ -42,8 +44,10 @@ import { Tag } from "../../ui/Tag";
 import { Thumb } from "../../ui/Thumb";
 import { Toggle } from "../../ui/Toggle";
 import { Tooltip } from "../../ui/Tooltip";
-import { LOCK_REASON, MODS_COPY, SOURCE_LABEL } from "./copy";
+import { DEPS_COPY, LOCK_REASON, MODS_COPY, SOURCE_LABEL } from "./copy";
+import { dependentsOf, depsView, hasDepsFindings, modRelations, repairSummary, type MissingView } from "./deps-model";
 import styles from "./instance.module.css";
+import { ModDepsPanel, ModRelationsModal, type DepsBusy } from "./ModDepsPanel";
 import {
   adjustModSort,
   batchAvailability,
@@ -165,6 +169,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   const run = useRunner();
   const now = useNow(NEW_TAG_TICK_MS);
   const mods = useInstanceMods(queryId);
+  const deps = useModDependencies(queryId);
   const load = useModuleView(mods);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<ModFilter>("all");
@@ -184,6 +189,10 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   const [previewOpen, setPreviewOpen] = useState(false);
   // 忽略、恢复更新还没回来的个数：回来后列表与可更新项都要重读，行的第二行随之换状态标签
   const [holdsInFlight, setHoldsInFlight] = useState(0);
+  const [depsBusy, setDepsBusy] = useState<DepsBusy>(null);
+  // 关上时保留这一行，弹窗照着它播完退场
+  const [relationsRow, setRelationsRow] = useState<ModRow | null>(null);
+  const [relationsOpen, setRelationsOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   // 摘要、锁定横幅与表格卡互相让位：横幅随游戏启动退出插拔、摘要行因更新进度换行变高时，下面的块滑过去而不是跳过去。
   // 面板里的栈不在页面一级位置上，页面自带的让位管不到这里
@@ -207,25 +216,36 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   // 玩家可能刚在资源管理器里动过 mods 目录：页面按标签挂载，切过来就重读一次；回到前台的重读在状态层。
   // 等第一帧画出来之后再发：重读一发出快照就换成「重读中」，经外部订阅同步重渲染整张表。点标签是离散事件，
   // 挂载后的 effect 在第一帧之前同步跑完，这一遍渲染就算进了面板入场的时长，第一帧直接从半透明起步。
-  // 挂载时已有读取在路上（第一次打开的初次加载、回到前台刚发出的重读）就不排：读回来的已是此刻盘上的，等到第一帧之后再读是白读一遍
+  // 挂载时已有读取在路上（第一次打开的初次加载、回到前台刚发出的重读）就不排：读回来的已是此刻盘上的，等到第一帧之后再读是白读一遍。
+  // 依赖体检读的是同一个目录，跟着列表一起重读；两者各看各的在途读取
   const { refresh } = mods;
+  const { refresh: refreshDeps } = deps;
   const reading = mods.status === "loading" || (mods.status === "ready" && mods.refreshing);
+  const depsReading = deps.status === "loading" || (deps.status === "ready" && deps.refreshing);
   const readingRef = useRef(reading);
+  const depsReadingRef = useRef(depsReading);
   useLayoutEffect(() => {
     readingRef.current = reading;
+    depsReadingRef.current = depsReading;
   });
   useEffect(() => {
-    if (queryId === null || readingRef.current) return;
+    if (queryId === null) return;
+    const listDue = !readingRef.current;
+    const depsDue = !depsReadingRef.current;
+    if (!listDue && !depsDue) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     // rAF 回调在这一帧绘制之前跑，再排一个任务才落到绘制之后
     const frame = requestAnimationFrame(() => {
-      timer = setTimeout(refresh, 0);
+      timer = setTimeout(() => {
+        if (listDue) refresh();
+        if (depsDue) refreshDeps();
+      }, 0);
     });
     return () => {
       cancelAnimationFrame(frame);
       if (timer !== null) clearTimeout(timer);
     };
-  }, [queryId, refresh]);
+  }, [queryId, refresh, refreshDeps]);
 
   // 列表换了一份（启停后的重扫）就以磁盘为准，丢掉乐观的开关值。只在一份读到的列表换成另一份时清：
   // 挂载时清一次也会在第一帧之前多引发一遍整表的同步重渲染，而那时还没有任何乐观值
@@ -305,6 +325,11 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
     const name = renamed.names.get(r.fileName);
     return name === undefined ? r.fileName : name;
   };
+  // 重读期间沿用上一份体检；读取失败只在列表读到时说：列表也读不出来时表格卡已经在原位报错
+  const report = deps.status === "ready" ? deps.data : null;
+  const depsData = useMemo(() => (report === null ? null : depsView(report, rows)), [report, rows]);
+  const depsError = deps.status === "error" ? describeError(deps.error) : null;
+  const depsPanelShown = depsData !== null ? hasDepsFindings(depsData) : depsError !== null && mods.status === "ready";
 
   const toggle = (r: ModRow) => {
     // 上一次启停还没回来时不知道盘上是哪个名字，开关已带原因禁用，这里是第二道防线
@@ -382,6 +407,9 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   const remove = (r: ModRow) => {
     void (async () => {
       const relations = removalRelations(r, rows);
+      // 体检读到时「以此 Mod 为前置」按 jar 里声明的依赖算，本地文件与整合包里的 Mod 也算得上；没读到时沿用卷宗记的带入关系
+      const reported = report === null ? null : dependentsOf(report, rows, [r]);
+      const dependents = reported === null ? relations.dependents : reported;
       const fileName = diskName(r);
       const ok = await confirm({
         title: MODS_COPY.removeTitle(r.name),
@@ -391,7 +419,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
           <div className={styles.confirmBody}>
             <p>{MODS_COPY.removeBody(fileName, r.size)}</p>
             {relations.broughtIn.length > 0 && <p>{MODS_COPY.removeBroughtIn(relations.broughtIn)}</p>}
-            {relations.dependents.length > 0 && <p>{MODS_COPY.removeDependents(relations.dependents)}</p>}
+            {dependents.length > 0 && <p>{MODS_COPY.removeDependents(dependents)}</p>}
           </div>
         ),
       });
@@ -404,17 +432,105 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
     void run(() => actions.setModUpdateHold(id, r.fileName, r.name, hold), ACTION_ERROR.updateHold).then(() => setHoldsInFlight((n) => n - 1));
   };
 
+  const openRelations = (r: ModRow) => {
+    setRelationsRow(r);
+    setRelationsOpen(true);
+  };
+
+  /** 依赖检查卡上的「启用」：把停用的提供方启用，与批量启用同一条命令。 */
+  const enableProviders = (missing: MissingView) => {
+    const targets = missing.disabledProviders.map((r) => ({ listed: r.fileName, onDisk: diskName(r) }));
+    const base = modsData;
+    setDepsBusy({ kind: "enable", id: missing.id });
+    void run(async () => {
+      await actions.toggleMods(
+        id,
+        targets.map((t) => t.onDisk),
+        true,
+      );
+      // 与批量启停同一个窗口：重扫回来之前行还按旧文件名画，这期间再操作要按盘上的新名字
+      setRenamed((prev) => {
+        const names = new Map(prev.base === base ? prev.names : []);
+        for (const t of targets) names.set(t.listed, enabledFileName(t.onDisk));
+        return { base, names };
+      });
+    }, ACTION_ERROR.toggleMod).then(() => setDepsBusy(null));
+  };
+
+  /**
+   * 安装缺少的前置：先联网算出每个要求方要补的前置，确认后排一个组合任务。一项都装不了时只发警示通知列出 mod id，
+   * 部分装不了的在确认框里附上，由玩家去发现页自行处理。
+   */
+  const repairDeps = () => {
+    setDepsBusy({ kind: "repair" });
+    void (async () => {
+      const planned = await run(() => planDependencyRepair(id), DEPS_COPY.repairFailed);
+      setDepsBusy(null);
+      if (!planned.ok) return;
+      const plan = planned.value;
+      const summary = repairSummary(plan);
+      if (summary.targets === 0) {
+        actions.toast("warning", DEPS_COPY.repairNothing, summary.unresolved.length === 0 ? undefined : summary.unresolved.join("、"));
+        return;
+      }
+      const ok = await confirm({
+        title: DEPS_COPY.repairTitle,
+        confirmLabel: DEPS_COPY.repairConfirm,
+        body: (
+          <div className={styles.confirmBody}>
+            <p>{DEPS_COPY.repairBody(summary.targets, summary.downloadBytes)}</p>
+            <p>{summary.prerequisites.join("、")}</p>
+            {summary.unresolved.length > 0 && <p>{DEPS_COPY.repairUnresolved(summary.unresolved)}</p>}
+          </div>
+        ),
+      });
+      if (ok) await run(() => actions.repairModDependencies(id, plan), DEPS_COPY.repairFailed);
+    })();
+  };
+
+  const removeOrphans = (orphans: readonly ModRow[]) => {
+    void (async () => {
+      const ok = await confirm({
+        title: DEPS_COPY.removeOrphansTitle(orphans.length),
+        tone: "danger",
+        confirmLabel: MODS_COPY.removeConfirm,
+        body: (
+          <div className={styles.confirmBody}>
+            <p>
+              {DEPS_COPY.removeOrphansBody(
+                orphans.map((r) => r.name),
+                orphans.reduce((sum, r) => sum + r.size, 0),
+              )}
+            </p>
+          </div>
+        ),
+      });
+      if (!ok) return;
+      setDepsBusy({ kind: "orphans" });
+      await run(
+        () =>
+          actions.removeMods(
+            id,
+            orphans.map((r) => ({ fileName: diskName(r), name: r.name })),
+          ),
+        ACTION_ERROR.removeMod,
+      );
+      setDepsBusy(null);
+    })();
+  };
+
   // 行内操作经一份引用不变的转发调到这一次渲染的实现：列定义与行的单元格不因换了一份回调而重画。
   // 事件都发生在提交之后，转发时 latest 已是最新的那一份
-  const latest = useRef({ toggle, update, remove, setHold });
+  const latest = useRef({ toggle, update, remove, setHold, openRelations });
   useLayoutEffect(() => {
-    latest.current = { toggle, update, remove, setHold };
+    latest.current = { toggle, update, remove, setHold, openRelations };
   });
   const [rowActions] = useState<RowActions>(() => ({
     toggle: (r) => latest.current.toggle(r),
     update: (r) => latest.current.update(r),
     remove: (r) => latest.current.remove(r),
     setHold: (r, hold) => latest.current.setHold(r, hold),
+    relations: (r) => latest.current.openRelations(r),
     select: (fileName) =>
       setSelected((prev) => {
         const next = new Set(prev);
@@ -460,6 +576,8 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
     const targets = selectedRows;
     void (async () => {
       const relations = batchRemovalRelations(targets, rows);
+      const reported = report === null ? null : dependentsOf(report, rows, targets);
+      const dependents = reported === null ? relations.dependents : reported;
       const ok = await confirm({
         title: MODS_COPY.batchRemoveTitle(targets.length),
         tone: "danger",
@@ -472,7 +590,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
                 targets.reduce((sum, r) => sum + r.size, 0),
               )}
             </p>
-            {relations.dependents.length > 0 && <p>{MODS_COPY.batchRemoveDependents(relations.dependents)}</p>}
+            {dependents.length > 0 && <p>{MODS_COPY.batchRemoveDependents(dependents)}</p>}
             {relations.broughtIn.length > 0 && <p>{MODS_COPY.batchRemoveBroughtIn(relations.broughtIn)}</p>}
           </div>
         ),
@@ -656,6 +774,24 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
         )}
       </BannerSlot>
 
+      {/* 依赖检查卡：有问题或孤儿前置时淡入，清掉后淡出并让出位置，表格卡由栈的让位滑过去。没有可说的时候不占位 */}
+      <Appear>
+        {depsPanelShown && (
+          <ModDepsPanel
+            key="deps"
+            view={depsData}
+            error={depsError}
+            lock={lock}
+            busy={depsBusy}
+            onEnable={enableProviders}
+            onSearch={(modId) => go({ page: "discover", kind: "mod", forInstance: id, query: modId })}
+            onRepair={repairDeps}
+            onRemoveOrphans={removeOrphans}
+            onRetry={deps.reload}
+          />
+        )}
+      </Appear>
+
       {/* 卡框常驻：读取中（含骨架还没出现的头 300 ms）占着照真表画的骨架，到了换成表格、空状态或错误，骨架叠在上面淡出。
           表格、空状态、错误三者之后再互换（移除最后一个 Mod、重读失败、重试成功）也交叉淡化：新的一面淡入，旧的一面脱离布局叠在原处淡出。
           卡片裁切溢出：换成更矮的一面时卡片立即变矮，叠在上面淡出的旧面（以及更高的骨架）不越过卡片的下沿 */}
@@ -715,6 +851,15 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
 
       {preview !== null && (
         <UpdatePreviewModal key={preview.key} open={previewOpen} queryId={queryId} rows={previewRows} lock={ops.modsReason} onClose={() => setPreviewOpen(false)} onConfirm={confirmPreview} />
+      )}
+      {relationsRow !== null && (
+        <ModRelationsModal
+          open={relationsOpen}
+          name={relationsRow.name}
+          relations={report === null ? null : modRelations(report, rows, relationsRow)}
+          error={depsError}
+          onClose={() => setRelationsOpen(false)}
+        />
       )}
     </div>
   );
@@ -811,6 +956,8 @@ interface RowActions {
   update(r: ModRow): void;
   remove(r: ModRow): void;
   setHold(r: ModRow, hold: UpdateHold | null): void;
+  /** 打开这一行的依赖关系弹窗。 */
+  relations(r: ModRow): void;
   /** 勾选或取消勾选这一行。 */
   select(fileName: string): void;
 }
@@ -900,12 +1047,15 @@ function useRowReflow(active: boolean): RefCallback<HTMLSpanElement> {
   return registry.bind;
 }
 
+/** 来源标签。本地文件没能与平台上的文件对应，来源未经验证：警示色，悬停说明。 */
 const SourceTag = memo(function SourceTag({ row }: { row: ModRow }) {
   if (row.platform === null)
     return (
-      <Tag size="sm" icon="folder">
-        {MODS_COPY.local}
-      </Tag>
+      <Tooltip content={MODS_COPY.localUnverifiedTip} wrap>
+        <Tag size="sm" tone="warn" icon="folder">
+          {MODS_COPY.local}
+        </Tag>
+      </Tooltip>
     );
   return (
     <Tag size="sm" tone={row.platform === "modrinth" ? "ok" : "warn"} icon="globe">
@@ -1060,19 +1210,24 @@ const ActionsCell = memo(function ActionsCell({ row, compact, updating, lock, ho
             </Button>
           ))}
       </Appear>
-      <MoreMenu items={holdMenu(row, holdLock, actions.setHold)} size="sm" label={MODS_COPY.more(row.name)} />
+      <MoreMenu items={rowMenu(row, holdLock, actions)} size="sm" label={MODS_COPY.more(row.name)} />
       {/* 启停还没回来时盘上是哪个名字未知：这时开确认框，确认时拿的是改名前的旧名字 */}
       <IconButton icon="trash" label={MODS_COPY.remove(row.name)} size="sm" variant="danger" disabledReason={removeReason} onClick={() => actions.remove(row)} />
     </div>
   );
 });
 
-/** 行的更多菜单：有来源且没设置时可以忽略更新，忽略或锁定过的恢复检查；本地文件没有来源，忽略项禁用并写原因。 */
+/** 更多菜单里更新检查的那一项：有来源且没设置时可以忽略更新，忽略或锁定过的恢复检查；本地文件没有来源，忽略项禁用并写原因。 */
 function holdMenu(r: ModRow, holdLock: string | undefined, setHold: RowActions["setHold"]): MenuEntry[] {
   const lockProps = holdLock === undefined ? {} : { disabled: true, disabledReason: holdLock };
   if (r.platform === null) return [{ label: MODS_COPY.ignoreUpdates, disabled: true, disabledReason: MODS_COPY.localNoUpdates, onSelect: () => setHold(r, { kind: "ignored" }) }];
   if (r.hold !== null) return [{ label: MODS_COPY.restoreUpdates, ...lockProps, onSelect: () => setHold(r, null) }];
   return [{ label: MODS_COPY.ignoreUpdates, ...lockProps, onSelect: () => setHold(r, { kind: "ignored" }) }];
+}
+
+/** 行的更多菜单：依赖关系只读、不受锁，排在前面；后面是更新检查的设置。 */
+function rowMenu(r: ModRow, holdLock: string | undefined, actions: RowActions): MenuEntry[] {
+  return [{ label: DEPS_COPY.relationsMenu, onSelect: () => actions.relations(r) }, ...holdMenu(r, holdLock, actions.setHold)];
 }
 
 /**
