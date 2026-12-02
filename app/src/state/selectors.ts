@@ -44,17 +44,20 @@ export function loadingSession(state: Sessions): SessionState | null {
 }
 
 /**
- * 状态岛收起时显示的那一局：正在加载的 > 崩溃了还没收起的（崩溃得最晚的）> 最后一条；没有会话为 null。
- * 崩溃卡要玩家看过才收起，排在运行中的局前面。
+ * 状态岛收起时显示的那一局：正在加载的 > 最后一条开局之后才崩溃、还没收起的（崩溃得最晚的）> 最后一条；
+ * 没有会话为 null。崩溃卡要玩家看过才收起，排在运行中的局前面；但开局之前就停着的崩溃卡，玩家点启动时已经
+ * 看到过，新开的那一局进入运行后不再被它盖住。两个时刻落在同一毫秒时分不出先后，按开局在后算。
  */
 export function focusSession(state: Sessions): SessionState | null {
   const loading = loadingSession(state);
   if (loading !== null) return loading;
-  let crashed: SessionState | null = null;
-  for (const s of state.sessions) if (s.phase === "crashed" && (crashed === null || s.phaseSince >= crashed.phaseSince)) crashed = s;
-  if (crashed !== null) return crashed;
   const last = state.sessions.at(-1);
-  return last === undefined ? null : last;
+  if (last === undefined) return null;
+  let crashed: SessionState | null = null;
+  for (const s of state.sessions) {
+    if (s.phase === "crashed" && s.phaseSince > last.startedAt && (crashed === null || s.phaseSince >= crashed.phaseSince)) crashed = s;
+  }
+  return crashed !== null ? crashed : last;
 }
 
 export function sessionById(state: Sessions, sessionId: string): SessionState | null {

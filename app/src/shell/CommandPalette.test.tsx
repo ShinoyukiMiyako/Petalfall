@@ -266,7 +266,7 @@ describe("命令面板", () => {
     expect(labels.some((l) => l !== null && l.startsWith("生存") && l.includes(PALETTE_COPY.currentHint))).toBe(true);
   });
 
-  it("两局并存：当前实例取状态岛收起时显示的那一局，没收起的崩溃卡排在运行中的一局前面，不看选中的实例", async () => {
+  it("两局并存：当前实例取状态岛收起时显示的那一局，崩溃之后才开的一局进入运行后排在没收起的崩溃卡前面，不看选中的实例", async () => {
     ipc.overrides.set("launch_game", () => ({ pid: 1 }));
     ipc.overrides.set("last_crash", () => null);
     await mount();
@@ -285,14 +285,19 @@ describe("命令面板", () => {
       ["生存", "crashed"],
       ["创造", "running"],
     ]);
-    expect(launcher.state.selectedInstanceId).toBe("创造");
+    // 选中崩溃的那个实例：当前实例仍取状态岛显示的那一局，不跟着选中的走
+    await act(async () => {
+      await launcher.actions.selectInstance("生存");
+      await settle();
+    });
+    expect(launcher.state.selectedInstanceId).toBe("生存");
     act(() => shell.openPalette());
     await flush();
     const current = options()
       .map((o) => o.textContent)
       .filter((l) => l !== null && l.includes(PALETTE_COPY.currentHint));
     expect(current).toHaveLength(1);
-    expect(current[0]?.startsWith("生存")).toBe(true);
+    expect(current[0]?.startsWith("创造")).toBe(true);
   });
 
   it("Tab 不把焦点带出输入框；Esc 关闭并把焦点还给打开前的元素", async () => {

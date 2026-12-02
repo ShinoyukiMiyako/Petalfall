@@ -183,9 +183,9 @@ describe("「清除已结束」能清掉的个数", () => {
 describe("会话选择器", () => {
   const T0 = 1_720_000_000_000;
   const ACCOUNT = { uuid: "u-1", name: "Steve", kind: "microsoft" as const };
-  const loading = (instanceId: string, taskId: string): SessionState =>
-    applyPhase(startSession(instanceId, taskId, ACCOUNT, T0, null), { taskId, phase: "downloading", stageIndex: 4, download: null }, T0);
-  const running = (instanceId: string, taskId: string): SessionState => sessionLaunched(startSession(instanceId, taskId, ACCOUNT, T0, null), taskId, T0 + 1000);
+  const loading = (instanceId: string, taskId: string, at = T0): SessionState =>
+    applyPhase(startSession(instanceId, taskId, ACCOUNT, at, null), { taskId, phase: "downloading", stageIndex: 4, download: null }, at);
+  const running = (instanceId: string, taskId: string, at = T0): SessionState => sessionLaunched(startSession(instanceId, taskId, ACCOUNT, at, null), taskId, at + 1000);
   const crashedAt = (s: SessionState, at: number): SessionState => sessionExited(s, { versionId: s.instanceId, crashed: true, killed: false }, at);
   const all = (sessions: SessionState[]) => {
     const state = { sessions };
@@ -219,12 +219,18 @@ describe("会话选择器", () => {
     expect(all([a])).toEqual({ sessionOf: [a, null], activeSession: [null, null], activeSessions: [], anyGameActive: false, loadingSession: null, focusSession: a });
   });
 
-  it("A 崩溃后 B 在加载：收起时显示加载中的 B；B 进入运行后改为显示还没收起的 A 的崩溃卡", () => {
+  it("A 崩溃后才启动 B：B 加载中与进入运行后，收起时都显示 B，A 的崩溃卡不抢回来", () => {
     const a = crashedAt(running("A", "launch-a"), T0 + 5000);
-    const b = loading("B", "launch-b");
+    const b = loading("B", "launch-b", T0 + 6000);
     expect(all([a, b])).toEqual({ sessionOf: [a, b], activeSession: [null, b], activeSessions: [b], anyGameActive: true, loadingSession: b, focusSession: b });
-    const bRunning = sessionLaunched(b, "launch-b", T0 + 6000);
-    expect(all([a, bRunning])).toMatchObject({ activeSessions: [bRunning], loadingSession: null, focusSession: a });
+    const bRunning = sessionLaunched(b, "launch-b", T0 + 8000);
+    expect(all([a, bRunning])).toMatchObject({ activeSessions: [bRunning], loadingSession: null, focusSession: bRunning });
+  });
+
+  it("B 开局之后 A 才崩溃：收起时显示 A 的崩溃卡，排在运行中的 B 前面", () => {
+    const a = crashedAt(running("A", "reattach-1-1"), T0 + 5000);
+    const b = running("B", "launch-b", T0 + 2000);
+    expect(all([a, b])).toMatchObject({ activeSessions: [b], loadingSession: null, focusSession: a });
   });
 
   it("两局都崩溃：显示崩溃得晚的那一局，与列表先后无关", () => {
