@@ -26,6 +26,21 @@ function str(command: string, args: MockArgs, key: string): string {
   return value;
 }
 
+const SIZE_UNITS = ["KB", "MB", "GB"] as const;
+
+/** 与后端 size_text 同一写法（即界面上的大小写法）：1024 进制，四舍五入到 1 位小数后 ≥ 100 取整，够 1024 时进到下一个单位。 */
+function sizeText(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const tenths = (value: number) => Math.round(value * 10) / 10;
+  let value = bytes / 1024;
+  let unit = 0;
+  while (unit < SIZE_UNITS.length - 1 && tenths(value) >= 1024) {
+    value /= 1024;
+    unit++;
+  }
+  return `${tenths(value) >= 100 ? value.toFixed(0) : value.toFixed(1)} ${SIZE_UNITS[unit]}`;
+}
+
 /** 拦截项的一句话，与后端 CloneBlocker 的 Display 同一写法：任务中心的失败原因直接用错误消息。 */
 function blockerText(blocker: CloneBlockerDto): string {
   switch (blocker.kind) {
@@ -34,7 +49,7 @@ function blockerText(blocker: CloneBlockerDto): string {
     case "links":
       return `实例文件夹中有符号链接或目录联接：${blocker.paths.join("、")}`;
     case "insufficient_space":
-      return `磁盘空间不足：需 ${blocker.needed} 字节，剩 ${blocker.available} 字节`;
+      return `磁盘空间不足：需要 ${sizeText(blocker.needed)}，可用 ${sizeText(blocker.available)}`;
   }
 }
 
