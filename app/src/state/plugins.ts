@@ -109,11 +109,22 @@ export async function setSetting(id: string, key: string, value: PluginSettingVa
 
 /**
  * 跳过缓存重取索引；概览（索引时刻、有无新版本）随之失效。重取回来的就是最新索引，直接交给索引列表，
- * 不再让它失效后按 refresh=false 多问一次。只在索引卡订阅着索引时调用。
+ * 不再让它失效后按 refresh=false 多问一次。请求在途期间索引卡可能卸载、条目随之被清理或丢弃：
+ * 此时跳过重载，仍然让概览失效。
  */
 export async function refreshIndex(): Promise<PluginIndexDto> {
   const index = await ipc.pluginIndex(true);
-  resources.reloadWith(PLUGIN_INDEX_RESOURCE, () => Promise.resolve(index));
+  if (resources.snapshot(PLUGIN_INDEX_RESOURCE).status !== "loading") {
+    resources.reloadWith(PLUGIN_INDEX_RESOURCE, () => Promise.resolve(index));
+  } else {
+    // 处于 loading 快照时可能是初次请求仍在途，也可能是条目已在卸载清理或失效时被移除：
+    // 条目仍在时用新索引覆盖在途请求，已移除时忽略未订阅断言。
+    try {
+      resources.reloadWith(PLUGIN_INDEX_RESOURCE, () => Promise.resolve(index));
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.includes(PLUGIN_INDEX_RESOURCE)) throw error;
+    }
+  }
   invalidatePluginOverview();
   return index;
 }
