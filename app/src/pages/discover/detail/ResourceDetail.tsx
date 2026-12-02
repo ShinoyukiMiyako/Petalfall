@@ -2,7 +2,7 @@
 // 前置可以在同一个弹窗里点进去看，头部出现「返回」；合并卡可以切换两个平台的来源。
 
 import { AnimatePresence, motion, useIsPresent, type Transition } from "framer-motion";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefCallback } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefCallback } from "react";
 import { createPortal } from "react-dom";
 import { hueOf } from "../../../art/illustrations/seed";
 import { Spinner } from "../../../art/Spinner";
@@ -18,7 +18,7 @@ import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../../state/launcher";
 import { useManifest } from "../../../state/queries/catalog";
-import { useModVersions, useProjectDetail, type DependencyProject, type HitSource, type ModVersionList, type ProjectDetail, type ResourceType } from "../../../state/queries/discover";
+import { useModVersions, useProjectDetail, type DependencyProject, type HitSource, type ModVersionList, type ProjectDetail, type ResourceType, type ZhName } from "../../../state/queries/discover";
 import type { ResourceResult } from "../../../state/resource";
 import { Icon, type IconName } from "../../../art/Icon";
 import { Appear } from "../../../ui/Appear";
@@ -41,10 +41,11 @@ import { RichText } from "../../../ui/RichText";
 import { parseBody } from "../../../ui/richtext-parse";
 import { Thumb } from "../../../ui/Thumb";
 import { tabStep } from "../../instance/model";
-import { BLOCKED_COPY, DETAIL_COPY, INSTALL_COPY, KIND_LABEL, MODPACK_COPY, PLATFORM_LABEL, SEARCH_COPY } from "../copy";
+import { BLOCKED_COPY, DETAIL_COPY, INSTALL_COPY, KIND_LABEL, MODPACK_COPY, PLATFORM_LABEL, SEARCH_COPY, ZH_COPY } from "../copy";
 import { categoryDisplay, entryHue, parsePlatformTime, projectOrigins, resourceKindOf } from "../model";
 import { dotLoaders } from "../ResultCard";
 import { fitsAnyInstance, gameVersionSummary, sortGameVersions } from "../versions";
+import { useShowZhName } from "../zh-names";
 import { InstallLabel, InstallPanel } from "./InstallPanel";
 import { useKept } from "./kept";
 import { ModpackPanel } from "./ModpackPanel";
@@ -435,9 +436,11 @@ interface DetailBodyProps extends DetailSourcesProps {
 
 function DetailBody({ entry, detail, onTitle, onClose, onOpenDependency, fitInstance, online, footerHost, sourceSwitch, platforms }: DetailBodyProps) {
   const tabsId = useId();
-  // 点进前置后，返回按钮要写上一层的名字
+  const zh = useShowZhName() ? detail.zh_name : null;
+  // 点进前置后，返回按钮要写上一层的名字：与头图的标题一致
   const titleKey = `${entry.platform}:${entry.projectId}`;
-  useEffect(() => onTitle(titleKey, detail.title), [onTitle, titleKey, detail.title]);
+  const title = zh === null ? detail.title : zh.zh;
+  useEffect(() => onTitle(titleKey, title), [onTitle, titleKey, title]);
   // 换标签时新面板从它在标签条上的那一侧进来：方向随标签一起记下，面板重挂的那一次渲染就读到
   const [tabNav, setTabNav] = useState<{ tab: DetailTab; dir: 1 | -1 }>({ tab: "intro", dir: 1 });
   const tab = tabNav.tab;
@@ -467,7 +470,7 @@ function DetailBody({ entry, detail, onTitle, onClose, onOpenDependency, fitInst
 
   return (
     <div className={styles.root} aria-busy={switching || undefined}>
-      <DetailHero detail={detail} listedType={detail.platform === entry.platform ? entry.listedType : null} platforms={platforms} stale={stale} />
+      <DetailHero detail={detail} zh={zh} listedType={detail.platform === entry.platform ? entry.listedType : null} platforms={platforms} stale={stale} />
       <StatsBar detail={detail} stale={stale} />
       <div ref={tier === "compact" ? gridReflow : undefined} className={styles.bodyGrid}>
         <div ref={mainReflow} className={styles.mainColumn}>
@@ -564,6 +567,8 @@ function DetailBody({ entry, detail, onTitle, onClose, onOpenDependency, fitInst
 
 interface DetailHeroProps {
   detail: ProjectDetail;
+  /** 作标题的中文名；没有中文名或界面文案不是简体中文时为 null，标题用平台上的原名。 */
+  zh: ZhName | null;
   /** 这份详情对应的结果卡类型；切到另一个平台后看的是那边的工程，为 null。 */
   listedType: ResourceType | null;
   platforms: readonly Platform[];
@@ -585,7 +590,7 @@ function SwitchSpinner() {
  * 类型标与结果卡一致：同时发布成 Mod 与数据包的工程，Modrinth 的详情说不出它也是数据包，
  * 从「数据包」点进来却标 Mod 就对不上卡。只改这个标：安装面板仍按详情的类型走，这类工程的版本里 jar 与 zip 混着。
  */
-function DetailHero({ detail, listedType, platforms, stale }: DetailHeroProps) {
+function DetailHero({ detail, zh, listedType, platforms, stale }: DetailHeroProps) {
   const kind = resourceKindOf(listedType === null ? detail.resource_type : listedType);
   const hue = entryHue(detail.hue, detail.project_id, hueOf);
   const gallery = kind === "modpack" && detail.gallery.length > 0 ? detail.gallery[0] : null;
@@ -617,12 +622,45 @@ function DetailHero({ detail, listedType, platforms, stale }: DetailHeroProps) {
                 </Tag>
               ))}
             </div>
-            <h2 className={styles.heroName}>{detail.title}</h2>
+            <h2 className={styles.heroName}>{zh === null ? detail.title : zh.zh}</h2>
+            {zh !== null && <ZhOrigin title={detail.title} zh={zh} />}
             <span className={styles.heroBy}>{DETAIL_COPY.by(detail.author, detail.summary)}</span>
           </div>
         </div>
       </Cover>
     </div>
+  );
+}
+
+/** 中键点击在浏览器里是「新窗口打开」，同样交给系统浏览器；右键是上下文菜单，不拦。 */
+const MIDDLE_BUTTON = 1;
+
+/** 中文名作标题时标题下的一行：平台上的原名与中文名的出处。原名超长时截断，出处链接总是完整显示。 */
+function ZhOrigin({ title, zh }: { title: string; zh: ZhName }) {
+  const actions = useLauncherActions();
+  const run = useRunner();
+  const open = (event: MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    void run(() => actions.openExternal(zh.mcmod_url), BLOCKED_COPY.openFailed);
+  };
+  return (
+    <span className={styles.heroOrigin}>
+      <span className={styles.heroOriginName}>{title}</span>
+      <span>·</span>
+      {/* target 只作兜底：万一有绕过点击的打开途径，也交给系统浏览器而不是在启动器窗口里跳走 */}
+      <a
+        className={styles.heroSource}
+        href={zh.mcmod_url}
+        target="_blank"
+        rel="noreferrer noopener"
+        onClick={open}
+        onAuxClick={(event) => {
+          if (event.button === MIDDLE_BUTTON) open(event);
+        }}
+      >
+        {ZH_COPY.source}
+      </a>
+    </span>
   );
 }
 

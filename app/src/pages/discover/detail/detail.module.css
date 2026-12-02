@@ -119,6 +119,38 @@
   white-space: nowrap;
 }
 
+/* 中文名作标题时标题下的一行：原名占剩下的宽度、超长截断，分隔号与出处链接不收缩 */
+.heroOrigin {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sk-space-6);
+  min-width: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: inherit;
+  white-space: nowrap;
+}
+
+.heroOriginName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 头图的文字色随封面形态换（浅底深字、图片底白字），链接跟着取同一个色，只靠下划线认出是链接 */
+.heroSource {
+  flex: none;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.heroSource:focus-visible {
+  border-radius: var(--sk-r-xs);
+  outline: none;
+  box-shadow: var(--sk-focus);
+}
+
 .heroBy {
   display: -webkit-box;
   overflow: hidden;
