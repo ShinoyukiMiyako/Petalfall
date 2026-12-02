@@ -311,6 +311,26 @@ impl Petalfall {
         Ok(ClaimReport { claimed, missing })
     }
 
+    /// 从系统的下载文件夹里认领清单上的受限文件，供「自动识别下载文件夹中的 CurseForge 文件」定期调用。
+    ///
+    /// 只看顶层的普通文件，且文件名须与清单一致：不分大小写相同，或是浏览器给重名下载加了编号的样子。
+    /// 只凭大小相同不算候选，不读名字对不上的文件。平台给了大小时大小不符的不读；
+    /// 候选按 sha1、没有 sha1 时按 fingerprint 校验。命中的复制进暂存位，下载文件夹里的原文件不动；
+    /// 暂存位里已有校验通过的副本时直接算认领，来源给暂存路径。不联网，不占实例。
+    /// 下载文件夹不存在、不是文件夹或读不了报 [`CoreError::ClaimFolderInvalid`]。
+    pub async fn claim_listed_from_downloads(
+        &self,
+        downloads: &Path,
+        files: &[BlockedFile],
+    ) -> Result<ClaimReport> {
+        // 接口先行：按名字认领的实现单独提交，在那之前调用方拿到明确的失败而不是空结果。
+        let _ = files;
+        Err(CoreError::ClaimFolderInvalid {
+            path: downloads.to_path_buf(),
+            reason: "从下载文件夹认领尚未实现".to_owned(),
+        })
+    }
+
     async fn store_claim(&self, source: &Path, file: &BlockedFile) -> Result<()> {
         copy_whole(source, &self.claim_slot(file)).await
     }

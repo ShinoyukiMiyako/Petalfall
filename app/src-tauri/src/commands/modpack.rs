@@ -540,6 +540,32 @@ pub async fn downloads_folder(app: AppHandle) -> Result<String, CommandError> {
     downloads_folder_from(app.path().download_dir())
 }
 
+/// 「自动识别下载文件夹中的 CurseForge 文件」开着时，前端在手动下载清单打开期间定期调它。
+/// 只看系统的下载文件夹、只认清单上的文件名与哈希，命中的复制进暂存位，出参同 claim_blocked_files。
+/// 入参校验同 claim_blocked_files；设置关着报 invalid_argument，不读下载文件夹；找不到系统下载文件夹报 io。
+#[tauri::command]
+pub async fn claim_blocked_files_from_downloads(
+    files: Vec<BlockedFileDto>,
+    app: AppHandle,
+    facade: State<'_, Facade>,
+) -> Result<ClaimReportDto, CommandError> {
+    claim_from_downloads_with(&facade, app.path().download_dir(), files).await
+}
+
+/// 顺序：校验入参，看设置，取下载文件夹，认领。`downloads` 是 `app.path().download_dir()` 的原始结果，测试直接传。
+pub(crate) async fn claim_from_downloads_with(
+    facade: &Facade,
+    downloads: tauri::Result<PathBuf>,
+    files: Vec<BlockedFileDto>,
+) -> Result<ClaimReportDto, CommandError> {
+    // 接口先行：命令与注册先占位，校验与认领单独提交；在那之前前端拿到明确的失败。
+    let _ = (facade, downloads, files);
+    Err(CommandError::new(
+        code::INTERNAL,
+        "从下载文件夹认领尚未实现",
+    ))
+}
+
 fn downloads_folder_from(resolved: tauri::Result<PathBuf>) -> Result<String, CommandError> {
     resolved
         .map(|dir| dir.display().to_string())

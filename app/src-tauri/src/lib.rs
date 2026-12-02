@@ -297,6 +297,7 @@ pub fn run() {
             commands::modpack::install_modpack,
             commands::modpack::claim_blocked_files,
             commands::modpack::downloads_folder,
+            commands::modpack::claim_blocked_files_from_downloads,
             commands::modpack::preview_modpack_export,
             commands::modpack::export_modpack,
             // -- system --

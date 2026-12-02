@@ -15,6 +15,7 @@ import {
   EXPORT_EXTRAS,
   blockedFilesOf,
   claimBlockedFiles,
+  claimBlockedFilesFromDownloads,
   downloadsFolder,
   exportModpack,
   installModpack,
@@ -59,6 +60,13 @@ describe("Tauri 里参数键与 Rust 形参一致", () => {
       ["claim_blocked_files", { folder: "D:\\dl", files: [file] }],
       ["downloads_folder", undefined],
     ]);
+  });
+
+  it("自动识别下载文件夹：只传 files，文件夹由后端自己取", async () => {
+    vi.mocked(tauriInvoke).mockResolvedValueOnce({ claimed: [], missing: [5] });
+    const file: BlockedFileDto = { project_id: 1, file_id: 5, file_name: "a.jar", web_url: "https://x/files/5", destination: "mods/a.jar", sha1: "ab", fingerprint: 0, size: 3 };
+    expect(await claimBlockedFilesFromDownloads([file])).toEqual({ claimed: [], missing: [5] });
+    expect(vi.mocked(tauriInvoke).mock.calls).toEqual([["claim_blocked_files_from_downloads", { files: [file] }]]);
   });
 
   it("导出：顶层键 camelCase，options 内部为 snake_case；在资源管理器里选中文件走后端命令，参数键为 path", async () => {
@@ -387,6 +395,43 @@ describe("整合包 mock：可选文件与需要手动下载的文件", () => {
     expect(await err(MOCK_DOWNLOADS_DIR, [FILE_A, { ...FILE_A, file_name: "other.jar" }])).toMatchObject({ code: "invalid_argument", message: "file_id 重复：5000001" });
     expect(await err(MOCK_DOWNLOADS_DIR, ["blocked-a.jar"])).toMatchObject({ code: "unknown" });
     expect(await downloadsFolder()).toBe(MOCK_DOWNLOADS_DIR);
+  });
+
+  it("自动识别下载文件夹：设置关着报 invalid_argument 且不认领；开着时下载文件夹里同名的被认领，来源是下载文件夹里的路径", async () => {
+    const files = (await previewModpack(BLOCKED.path)).blocked_files;
+    seedMockDownloads(["Blocked-A.jar"]);
+    expect(await claimBlockedFilesFromDownloads(files).catch((e: unknown) => e)).toMatchObject({
+      code: "invalid_argument",
+      message: "未开启 watch_downloads_for_curseforge_files",
+    });
+    // 关着时那一次没有认领：换到别的文件夹手动检查仍找不到
+    expect(await claimBlockedFiles("D:\\别处", files)).toEqual({ claimed: [], missing: [5000001, 5000002] });
+
+    await updateConfig({ watchDownloadsForCurseforgeFiles: true });
+    expect(await claimBlockedFilesFromDownloads(files)).toEqual({
+      claimed: [{ file_id: 5000001, source_path: `${MOCK_DOWNLOADS_DIR}\\blocked-a.jar` }],
+      missing: [5000002],
+    });
+    // 已认领的来源给暂存路径；下载文件夹里后来出现的另一个照常找到
+    seedMockDownloads(["blocked-b.jar"]);
+    expect(await claimBlockedFilesFromDownloads(files)).toEqual({
+      claimed: [
+        { file_id: 5000001, source_path: "D:\\Games\\Launcher\\cache\\modpacks\\claims\\curseforge-5000001\\blocked-a.jar" },
+        { file_id: 5000002, source_path: `${MOCK_DOWNLOADS_DIR}\\blocked-b.jar` },
+      ],
+      missing: [],
+    });
+  });
+
+  it("自动识别下载文件夹的参数校验：与手动认领同文，且先于开关判断", async () => {
+    const err = (files: unknown) => invoke("claim_blocked_files_from_downloads", { files }).catch((e: unknown) => e);
+    // 关着时入参不合法报的是入参错误
+    expect(await err([])).toMatchObject({ code: "invalid_argument", message: "files 不能为空" });
+    await updateConfig({ watchDownloadsForCurseforgeFiles: true });
+    expect(await err([])).toMatchObject({ code: "invalid_argument", message: "files 不能为空" });
+    expect(await err([{ ...FILE_A, file_name: "..\\x.jar" }])).toMatchObject({ code: "invalid_argument", message: "file_name 不是单个文件名：..\\x.jar" });
+    expect(await err([FILE_A, { ...FILE_A, file_name: "other.jar" }])).toMatchObject({ code: "invalid_argument", message: "file_id 重复：5000001" });
+    expect(await err(["blocked-a.jar"])).toMatchObject({ code: "unknown" });
   });
 
   it("导入带受限文件的包：还有没认领的就以 distribution_blocked 失败，清单只列没认领的；都认领后放入手动下载的文件并导入成功", async () => {
