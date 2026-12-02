@@ -1676,3 +1676,21 @@
 .confirmBody p {
   margin: 0;
 }
+
+/* ---------------------------------------------------------------- 崩溃诊断：导出诊断包 */
+
+/* 摘要卡第三列的两个按钮上下排、同宽，右缘与原来单个按钮对齐 */
+.crashActions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sk-space-6);
+}
+
+/* 空状态里两个按钮并排；窄窗口放不下时折到下一行，仍居中 */
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sk-space-8);
+}

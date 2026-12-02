@@ -17,7 +17,9 @@ import type { InstalledMod } from "../../ipc/mods";
 import { mockInvoke, resetMocks } from "../../ipc/mock";
 import { setMockGpuAdapters } from "../../ipc/mock/handlers/java";
 import { endMockGame, mockCrashReport, setMockLaunchWarnings } from "../../ipc/mock/handlers/launch";
+import { APP_NAME_EN } from "../../lib/app-info";
 import { OverlayRoot } from "../../shell/overlay";
+import { pickSaveFile } from "../../shell/platform";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
@@ -30,6 +32,11 @@ import InstancePage from "./index";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
+// 系统保存文件对话框的替身：导出诊断包的用例按需改写返回值
+vi.mock("../../shell/platform", async (orig) => {
+  const actual = await orig<typeof import("../../shell/platform")>();
+  return { ...actual, pickSaveFile: vi.fn(actual.pickSaveFile) };
+});
 
 /** mock 的种子实例，原版、没有 Mod。 */
 const ID = "1.21";
@@ -478,6 +485,73 @@ describe("崩溃诊断：日志路径", () => {
   });
 });
 
+describe("崩溃诊断：导出诊断包", () => {
+  const DEST = "E:\\分享\\诊断.zip";
+  const DIALOG = { title: "导出诊断包", filter: { name: "诊断包（*.zip）", extensions: ["zip"] }, defaultPath: `${APP_NAME_EN}-diagnostics-${ID}-20261031-120000.zip` };
+  const pick = () => vi.mocked(pickSaveFile);
+
+  beforeEach(() => {
+    pick().mockReset();
+    pick().mockRejectedValue(new Error("这个用例不该弹保存对话框"));
+  });
+
+  /** 按钮所在的卡片。 */
+  function cardOf(el: HTMLElement): HTMLElement {
+    const card = el.closest<HTMLElement>("[data-pad]");
+    if (card === null) throw new Error("按钮不在卡片里");
+    return card;
+  }
+
+  it("从没崩溃过：空状态里「查看启动日志」旁有「导出诊断包」，选定位置后按实例 id 导出并通知", async () => {
+    await open("crash");
+    expect(text()).toContain("暂无崩溃记录");
+    const exportButton = button("导出诊断包");
+    expect(cardOf(exportButton).contains(button("查看启动日志"))).toBe(true);
+
+    pick().mockResolvedValueOnce(DEST);
+    click(exportButton);
+    await flush();
+    expect(pick().mock.calls).toEqual([[DIALOG]]);
+    expect(callsOf(ipc, "export_diagnostic_bundle")).toEqual([{ versionId: ID, dest: DEST }]);
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["success", "已导出诊断包", DEST]);
+  });
+
+  it("摘要卡：「完整日志」旁有「导出诊断包」；对话框取消时不导出，导出期间按钮忙碌；悬停说明隐藏了哪些信息", async () => {
+    await crashWith(1);
+    await open("crash");
+    const exportButton = button("导出诊断包");
+    expect(cardOf(exportButton).contains(button("完整日志"))).toBe(true);
+
+    pick().mockResolvedValueOnce(null);
+    click(exportButton);
+    await flush();
+    expect(pick().mock.calls).toEqual([[DIALOG]]);
+    expect(callsOf(ipc, "export_diagnostic_bundle")).toEqual([]);
+
+    const exported = deferred<{ path: string; size_bytes: number; skipped: string[] }>();
+    ipc.overrides.set("export_diagnostic_bundle", () => exported.promise);
+    pick().mockResolvedValueOnce(DEST);
+    click(exportButton);
+    await flush();
+    expect(callsOf(ipc, "export_diagnostic_bundle")).toEqual([{ versionId: ID, dest: DEST }]);
+    expect(exportButton.getAttribute("aria-busy")).toBe("true");
+
+    exported.resolve({ path: DEST, size_bytes: 2048, skipped: [] });
+    await flush();
+    expect(exportButton.getAttribute("aria-busy")).toBeNull();
+
+    act(() => {
+      exportButton.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const tipId = exportButton.getAttribute("aria-describedby");
+    if (tipId === null) throw new Error("「导出诊断包」悬停后没有关联提示气泡");
+    expect(document.getElementById(tipId)?.textContent).toBe("打包此实例的日志、崩溃报告与 Mod 列表，令牌、玩家名、用户目录与 IP 地址已隐藏。分享前请检查文件内容");
+  });
+});
+
 describe("崩溃诊断：退出码兜底", () => {
   it("访问冲突且日志没有命中：一条进程异常退出线索，页头括注退出码说明，线索卡写退出码而不画日志框", async () => {
     await crashWith(-1073741819);
@@ -579,6 +653,15 @@ describe("崩溃诊断：手动触发的崩溃", () => {
     await open("overview");
     expect(text()).toContain("此崩溃由按住 F3+C 十秒手动触发，游戏本身没有问题。");
     expect(text()).not.toContain("诊断中有可一键尝试的处理办法");
+  });
+
+  it("只剩摘要卡也有「导出诊断包」，点了按此实例导出", async () => {
+    vi.mocked(pickSaveFile).mockReset();
+    vi.mocked(pickSaveFile).mockResolvedValueOnce("E:\\分享\\手动崩溃.zip");
+    await open("crash");
+    click(button("导出诊断包"));
+    await flush();
+    expect(callsOf(ipc, "export_diagnostic_bundle")).toEqual([{ versionId: ID, dest: "E:\\分享\\手动崩溃.zip" }]);
   });
 });
 
