@@ -213,7 +213,7 @@ describe("更新卡下载完成时的收尾", () => {
 });
 
 describe("状态行的按钮", () => {
-  const channels: UpdaterChannels = { package_channel: "stable", preference: "stable", relation: "same", channel_heads: [], refused: [] };
+  const channels: UpdaterChannels = { package_channel: "stable", preference: "stable", relation: "same", channel_heads: [], refused: [], switch: null };
   const statusOf = (phase: UpdaterPhase): ReactNode => (
     <OverlayProvider>
       <StatusLine view={updateCardView({ ...INITIAL_UPDATER_STATE, currentVersion: "0.2.0", channels, phase }, CTX)} onAction={() => undefined} />

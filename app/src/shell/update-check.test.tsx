@@ -186,6 +186,22 @@ describe("启动器更新：自动检查", () => {
     expect(foundToasts()).toHaveLength(1);
   });
 
+  it("立即切换的目标停在面板上时到点：跳过这一轮，不检查，也不为切换目标弹通知", async () => {
+    const target: UpdateDto = { version: "0.1.0-beta.4", current_version: "0.1.0-dev.9", notes: "测试版的说明", date: null, channel: "beta", switch: true };
+    info = { ...info, current_version: "0.1.0-dev.9", package_channel: "dev", preference: "beta", relation: "waiting" };
+    ipc.overrides.set("prepare_channel_switch", () => ({ judgment: { target_channel: "beta", state: "ready", version: target.version, date: null }, candidate: target }));
+    await mount();
+    await act(async () => {
+      await updater.prepareSwitch();
+      await settle();
+    });
+    expect(updater.snapshot().phase).toEqual({ kind: "available", update: target });
+    await advance(AUTO_CHECK_DELAY_MS + AUTO_CHECK_INTERVAL_MS);
+    expect(callsOf(ipc, "check_update")).toEqual([]);
+    expect(launcher.state.toasts.filter((t) => t.title === UPDATE_FOUND_TOAST.title(target.version))).toEqual([]);
+    expect(callsOf(ipc, "update_config")).toEqual([]);
+  });
+
   it("已经下好等安装时跳过这一轮，不让再查丢掉下好的包", async () => {
     info = { ...info, available: UPDATE, downloaded_version: "0.2.0", downloaded_channel: "stable", downloaded_intent: "update" };
     await mount();

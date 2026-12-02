@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
-import type { ChannelHeadDto, ChannelHeadState, ChannelRelation, RefusalReason, RefusedUpdateDto, UpdateChannel } from "../../ipc/system";
+import type { ChannelHeadDto, ChannelHeadState, ChannelRelation, RefusalReason, RefusedUpdateDto, SwitchJudgmentDto, SwitchState, UpdateChannel } from "../../ipc/system";
 import type { UpdaterInfoDto } from "../queries/catalog";
 import {
   canCheck,
   downloadFraction,
   hasPanel,
   INITIAL_UPDATER_STATE,
+  isSwitchPhase,
   showsUpdateDot,
   supportedChannels,
   updaterReducer,
+  type DownloadRefusal,
+  type SwitchReturn,
   type UpdateInfo,
   type UpdaterChannels,
   type UpdaterEvent,
@@ -19,7 +22,7 @@ import {
 const UPDATE: UpdateInfo = { version: "0.2.1", current_version: "0.2.0", notes: "修复若干问题", date: Date.UTC(2026, 9, 28), channel: "stable", switch: false };
 
 /** info() 默认值折出的通道信息。 */
-const STABLE_SAME: UpdaterChannels = { package_channel: "stable", preference: "stable", relation: "same", channel_heads: [], refused: [] };
+const STABLE_SAME: UpdaterChannels = { package_channel: "stable", preference: "stable", relation: "same", channel_heads: [], refused: [], switch: null };
 
 function info(overrides: Partial<UpdaterInfoDto> = {}): UpdaterInfoDto {
   return {
@@ -257,6 +260,7 @@ const CHANNELS: readonly UpdateChannel[] = ["dev", "beta", "stable"];
 const RELATIONS: readonly ChannelRelation[] = ["same", "waiting", "following"];
 const HEAD_STATES: readonly ChannelHeadState[] = ["published", "not_published", "stale", "failed"];
 const REASONS: readonly RefusalReason[] = ["data_too_new", "preference_unsaved"];
+const SWITCH_STATES: readonly SwitchState[] = ["unknown", "ready", "not_published", "below_floor", "caught_up", "data_too_new", "target_unsupported", "check_failed"];
 
 describe("通道信息", () => {
   it("信息到达之前为 null；到达后是更新信息里的包的通道、偏好、关系、各通道结果与被拒列表", () => {
@@ -270,7 +274,7 @@ describe("通道信息", () => {
       type: "info",
       info: info({ current_version: "1.0.0-dev.9", package_channel: "dev", preference: "beta", relation: "waiting", channel_heads: heads, refused }),
     });
-    expect(next.channels).toEqual({ package_channel: "dev", preference: "beta", relation: "waiting", channel_heads: heads, refused });
+    expect(next.channels).toEqual({ package_channel: "dev", preference: "beta", relation: "waiting", channel_heads: heads, refused, switch: null });
     expect(next.currentVersion).toBe("1.0.0-dev.9");
   });
 
@@ -288,12 +292,14 @@ describe("通道信息", () => {
               return { channel, state: headState, version: listed ? `1.${i}.0-${channel}.${Math.floor(rand() * 100)}` : null, date: listed ? Math.floor(rand() * 2 ** 40) : null };
             });
       const refused: RefusedUpdateDto[] = rand() < 0.4 ? [] : [{ version: `1.${i}.0`, channel: pick(rand, CHANNELS), reason: pick(rand, REASONS), intent: "update" }];
+      const judged = !unknown && rand() < 0.5;
       const fields: UpdaterChannels = {
         package_channel: unknown ? null : pick(rand, CHANNELS),
         preference: unknown ? null : pick(rand, CHANNELS),
         relation: unknown ? null : pick(rand, RELATIONS),
         channel_heads: heads,
         refused,
+        switch: judged ? { target_channel: pick(rand, CHANNELS), state: pick(rand, SWITCH_STATES), version: rand() < 0.5 ? null : `1.${i}.0-beta.${i}`, date: rand() < 0.5 ? null : i } : null,
       };
       const prev = state.channels;
       state = run(state, { type: "info", info: info(fields) });
@@ -308,7 +314,7 @@ describe("通道信息", () => {
       info: info({ current_version: "0.0.0-local", supported: false, unsupported_reason: "unknown_channel", package_channel: null, preference: null, relation: null }),
     });
     expect(next.phase).toEqual({ kind: "unsupported", reason: "unknown_channel" });
-    expect(next.channels).toEqual({ package_channel: null, preference: null, relation: null, channel_heads: [], refused: [] });
+    expect(next.channels).toEqual({ package_channel: null, preference: null, relation: null, channel_heads: [], refused: [], switch: null });
   });
 
   it("下载进度只换阶段，通道信息仍是同一个对象：只取通道信息的订阅方不跟着进度重渲染", () => {
@@ -339,11 +345,11 @@ describe("后端信息折成阶段：通道与被拒", () => {
     });
   });
 
-  it("后端报了已下好的包却没报通道，或用意不是普通更新：是违约，直接抛出", () => {
+  it("后端报了已下好的包却没报通道或用意，或切换包又报了退出时安装：是违约，直接抛出", () => {
     const downloaded = { downloaded_version: "0.2.1", downloaded_channel: "stable", downloaded_intent: "update" } as const;
     expect(() => run(INITIAL_UPDATER_STATE, { type: "info", info: info({ ...downloaded, downloaded_channel: null }) })).toThrow("却没报它所属的通道");
     expect(() => run(INITIAL_UPDATER_STATE, { type: "info", info: info({ ...downloaded, downloaded_intent: null }) })).toThrow("用意却是 null");
-    expect(() => run(INITIAL_UPDATER_STATE, { type: "info", info: info({ ...downloaded, downloaded_intent: "switch" }) })).toThrow("用意却是 switch");
+    expect(() => run(INITIAL_UPDATER_STATE, { type: "info", info: info({ ...downloaded, downloaded_intent: "switch", install_on_exit: true }) })).toThrow("却又报了退出时安装");
   });
 
   it("被拒装的下载失败：后端不再报那一版时仍保留；同一版仍在时同样保留；出现别的新版本时让位", () => {
@@ -362,7 +368,7 @@ describe("后端信息折成阶段：通道与被拒", () => {
 
 describe("改更新通道", () => {
   const changed = info({ package_channel: "stable", preference: "beta", relation: "following", channel_heads: [], refused: [] });
-  const BETA_FOLLOWING: UpdaterChannels = { package_channel: "stable", preference: "beta", relation: "following", channel_heads: [], refused: [] };
+  const BETA_FOLLOWING: UpdaterChannels = { package_channel: "stable", preference: "beta", relation: "following", channel_heads: [], refused: [], switch: null };
   const downloading: UpdaterPhase = { kind: "downloading", update: UPDATE, taskId: "t1", bytes: 10, totalBytes: 100, source: null };
   const resets: UpdaterPhase[] = [
     { kind: "idle" },
@@ -454,7 +460,7 @@ describe("支持自更新时的通道三项", () => {
     for (const packageChannel of CHANNELS) {
       for (const preference of CHANNELS) {
         for (const relation of RELATIONS) {
-          expect(supportedChannels({ package_channel: packageChannel, preference, relation, channel_heads: HEADS, refused: REFUSED })).toEqual({ packageChannel, preference, relation });
+          expect(supportedChannels({ package_channel: packageChannel, preference, relation, channel_heads: HEADS, refused: REFUSED, switch: null })).toEqual({ packageChannel, preference, relation });
         }
       }
     }
@@ -469,7 +475,7 @@ describe("支持自更新时的通道三项", () => {
         for (const relation of relationOrNull) {
           if (packageChannel !== null && preference !== null && relation !== null) continue;
           broken += 1;
-          expect(() => supportedChannels({ package_channel: packageChannel, preference, relation, channel_heads: [], refused: [] })).toThrow(
+          expect(() => supportedChannels({ package_channel: packageChannel, preference, relation, channel_heads: [], refused: [], switch: null })).toThrow(
             `支持自更新时 updater_info 应给出包的通道、偏好与关系，实为 ${JSON.stringify([packageChannel, preference, relation])}`,
           );
         }
@@ -477,5 +483,189 @@ describe("支持自更新时的通道三项", () => {
     }
     // 4 × 4 × 4 种取值里去掉三项全有的 27 种，只缺关系（包的通道与偏好都在）的 9 种也在其中
     expect(broken).toBe(37);
+  });
+});
+
+describe("立即切换", () => {
+  /** 预览版 1.0.0-dev.60 等测试版。 */
+  const WAITING = { current_version: "1.0.0-dev.60", package_channel: "dev", preference: "beta", relation: "waiting" } as const;
+  const TARGET: UpdateInfo = { version: "1.0.0-beta.4", current_version: "1.0.0-dev.60", notes: "测试版的说明", date: 1_700_000_000_000, channel: "beta", switch: true };
+  const READY: SwitchJudgmentDto = { target_channel: "beta", state: "ready", version: "1.0.0-beta.4", date: 1_700_000_000_000 };
+  const NEWER: UpdateInfo = { version: "1.0.0", current_version: "1.0.0-dev.60", notes: "正式版发布", date: null, channel: "stable", switch: false };
+  const UP_TO_DATE: SwitchReturn = { kind: "up_to_date", checkedAt: 77 };
+  const RETURNS: readonly SwitchReturn[] = [{ kind: "idle" }, UP_TO_DATE, { kind: "check_failed", message: "超时", network: "timeout", staleChannel: null }];
+
+  /** 等待中、信息已同步、停在 returnTo 的状态。 */
+  function waitingAt(returnTo: SwitchReturn): UpdaterState {
+    return run({ ...INITIAL_UPDATER_STATE, phase: returnTo }, { type: "info", info: info(WAITING) });
+  }
+
+  /** 从 returnTo 点「切换到…」并判定为 ready：带 switch 的 available。 */
+  function offered(returnTo: SwitchReturn = UP_TO_DATE): UpdaterState {
+    return run(waitingAt(returnTo), { type: "check_start" }, { type: "switch_ready", update: TARGET, judgment: READY, returnTo });
+  }
+
+  const failedSwitch = (refusal: DownloadRefusal | null): UpdaterEvent => ({
+    type: "download_failed",
+    taskId: "s1",
+    reason: "原文",
+    signature: false,
+    network: null,
+    sourcesTried: 1,
+    refusal,
+  });
+
+  it("判定为 ready：进入带 switch 的 available，候选就是给的那一版，记下来处，判定替换进通道信息", () => {
+    for (const returnTo of RETURNS) {
+      const state = offered(returnTo);
+      expect(state.phase).toEqual({ kind: "available", update: TARGET });
+      expect(state.phase.kind === "available" && state.phase.update).toBe(TARGET);
+      expect(state.switchReturn).toBe(returnTo);
+      expect(state.channels?.switch).toBe(READY);
+      expect(state.channels?.preference).toBe("beta");
+      expect(isSwitchPhase(state.phase)).toBe(true);
+    }
+  });
+
+  it("判定不是 ready 或判定前被拒：回到来处，有判定时替换进通道信息，没有时通道信息不动", () => {
+    for (const returnTo of RETURNS) {
+      const checking = run(waitingAt(returnTo), { type: "check_start" });
+      const judgment: SwitchJudgmentDto = { target_channel: "beta", state: "below_floor", version: "1.0.0-beta.2", date: null };
+      const judged = run(checking, { type: "switch_judged", judgment, returnTo });
+      expect(judged.phase).toBe(returnTo);
+      expect(judged.channels?.switch).toBe(judgment);
+      expect(judged.switchReturn).toBeNull();
+      const refused = run(checking, { type: "switch_judged", judgment: null, returnTo });
+      expect(refused.phase).toBe(returnTo);
+      expect(refused.channels).toBe(checking.channels);
+    }
+  });
+
+  it("两种判定事件只在检查中生效", () => {
+    for (const phase of [{ kind: "idle" } as const, UP_TO_DATE, { kind: "available", update: NEWER } as const, { kind: "ready", update: TARGET } as const]) {
+      const state = run(at(phase), { type: "info", info: info(WAITING) });
+      expect(run(state, { type: "switch_ready", update: TARGET, judgment: READY, returnTo: UP_TO_DATE })).toBe(state);
+      expect(run(state, { type: "switch_judged", judgment: READY, returnTo: UP_TO_DATE })).toBe(state);
+    }
+  });
+
+  it("放弃：从带 switch 的 available、download_failed 回到来处，up_to_date 的检查时间照旧；别的阶段原样返回", () => {
+    const available = offered();
+    const back = run(available, { type: "switch_abandoned" });
+    expect(back.phase).toEqual({ kind: "up_to_date", checkedAt: 77 });
+    expect(back.switchReturn).toBeNull();
+    const failed = run(available, { type: "download_start", taskId: "s1" }, failedSwitch(null));
+    expect(failed.switchReturn).toBe(UP_TO_DATE);
+    expect(run(failed, { type: "switch_abandoned" }).phase).toBe(UP_TO_DATE);
+    const refused = run(available, { type: "download_start", taskId: "s1" }, failedSwitch("target_changed"));
+    expect(run(refused, { type: "switch_abandoned" }).phase).toBe(UP_TO_DATE);
+    for (const phase of [{ kind: "available", update: NEWER } as const, { kind: "ready", update: TARGET } as const, { kind: "idle" } as const]) {
+      const state = at(phase);
+      expect(run(state, { type: "switch_abandoned" })).toBe(state);
+    }
+    const downloading = run(available, { type: "download_start", taskId: "s1" });
+    expect(run(downloading, { type: "switch_abandoned" })).toBe(downloading);
+  });
+
+  it("下载走与普通更新同一套阶段：来处一路带着，取消回到带 switch 的 available，下好进 ready 后来处清掉", () => {
+    const downloading = run(offered(), { type: "download_start", taskId: "s1" }, { type: "download_progress", taskId: "s1", bytes: 10, totalBytes: 100 });
+    expect(downloading.phase).toMatchObject({ kind: "downloading", update: TARGET, bytes: 10 });
+    expect(downloading.switchReturn).toBe(UP_TO_DATE);
+    const cancelled = run(downloading, { type: "download_cancelled", taskId: "s1" });
+    expect(cancelled.phase).toEqual({ kind: "available", update: TARGET });
+    expect(cancelled.switchReturn).toBe(UP_TO_DATE);
+    const ready = run(downloading, { type: "download_done", taskId: "s1", update: TARGET });
+    expect(ready.phase).toEqual({ kind: "ready", update: TARGET });
+    expect(ready.switchReturn).toBeNull();
+  });
+
+  it("带 switch 的 available 不能检查；带 switch 的 download_failed 能，检查开始时来处清掉", () => {
+    const available = offered();
+    expect(canCheck(available.phase)).toBe(false);
+    expect(run(available, { type: "check_start" })).toBe(available);
+    for (const refusal of [null, "data_too_new", "target_unsupported", "below_floor", "target_changed"] as const) {
+      const failed = run(available, { type: "download_start", taskId: "s1" }, failedSwitch(refusal));
+      expect(canCheck(failed.phase)).toBe(true);
+      const checking = run(failed, { type: "check_start" });
+      expect(checking.phase).toEqual({ kind: "checking" });
+      expect(checking.switchReturn).toBeNull();
+    }
+  });
+
+  it("拒绝类的切换下载失败不能重新开始；能重试的可以，版本不变", () => {
+    const available = offered();
+    for (const refusal of ["data_too_new", "target_unsupported", "below_floor", "target_changed"] as const) {
+      const refused = run(available, { type: "download_start", taskId: "s1" }, failedSwitch(refusal));
+      expect(refused.phase).toMatchObject({ kind: "download_failed", update: TARGET, refusal });
+      expect(run(refused, { type: "download_start", taskId: "s2" })).toBe(refused);
+    }
+    const failed = run(available, { type: "download_start", taskId: "s1" }, failedSwitch(null));
+    expect(run(failed, { type: "download_start", taskId: "s2" }).phase).toMatchObject({ kind: "downloading", update: TARGET, taskId: "s2" });
+  });
+
+  it("后端信息没有普通更新时，带 switch 的 available、download_failed 不变；出现普通更新时让位，来处清掉", () => {
+    const available = offered();
+    const failed = run(available, { type: "download_start", taskId: "s1" }, failedSwitch(null));
+    const refused = run(available, { type: "download_start", taskId: "s1" }, failedSwitch("below_floor"));
+    for (const state of [available, failed, refused]) {
+      const kept = run(state, { type: "info", info: info(WAITING) });
+      expect(kept.phase).toBe(state.phase);
+      expect(kept.switchReturn).toBe(UP_TO_DATE);
+      const yielded = run(state, { type: "info", info: info({ ...WAITING, available: NEWER }) });
+      expect(yielded.phase).toEqual({ kind: "available", update: NEWER });
+      expect(yielded.switchReturn).toBeNull();
+    }
+    // 同一版号的普通更新也不接管切换的下载失败：它是另一回事
+    expect(run(failed, { type: "info", info: info({ ...WAITING, available: { ...TARGET, switch: false } }) }).phase).toEqual({ kind: "available", update: { ...TARGET, switch: false } });
+  });
+
+  it("已下好的切换包：按 downloaded_intent 标 switch、通道取 downloaded_channel，进 ready、不进退出时安装；说明与日期借此前阶段里的同一版", () => {
+    const downloaded = { ...WAITING, downloaded_version: "1.0.0-beta.4", downloaded_channel: "beta", downloaded_intent: "switch" } as const;
+    const fromIdle = run(waitingAt({ kind: "idle" }), { type: "info", info: info(downloaded) });
+    expect(fromIdle.phase).toEqual({ kind: "ready", update: { ...TARGET, notes: null, date: null } });
+    const downloading = run(offered(), { type: "download_start", taskId: "s1" });
+    const done = run(downloading, { type: "download_done", taskId: "s1", update: TARGET }, { type: "info", info: info(downloaded) });
+    expect(done.phase).toEqual({ kind: "ready", update: TARGET });
+    expect(showsUpdateDot(done, null)).toBe(true);
+    // 后端的 available 补出的版本 switch 恒为假
+    expect(run(INITIAL_UPDATER_STATE, { type: "info", info: info({ available: UPDATE }) }).phase).toEqual({ kind: "available", update: { ...UPDATE, switch: false } });
+  });
+
+  it("带 switch 的 ready 在后端不再报已下好的包时（取消切换之后）回到 idle；有普通更新时进 available", () => {
+    const ready = run(waitingAt({ kind: "idle" }), { type: "info", info: info({ ...WAITING, downloaded_version: "1.0.0-beta.4", downloaded_channel: "beta", downloaded_intent: "switch" }) });
+    expect(run(ready, { type: "info", info: info(WAITING) }).phase).toEqual({ kind: "idle" });
+    expect(run(ready, { type: "info", info: info({ ...WAITING, available: NEWER }) }).phase).toEqual({ kind: "available", update: NEWER });
+  });
+
+  it("改更新通道：切换的各个阶段回到 idle，来处清掉；下载中不动", () => {
+    const available = offered();
+    const changed = info({ ...WAITING, preference: "dev", relation: "same" });
+    for (const state of [available, run(available, { type: "download_start", taskId: "s1" }, failedSwitch(null)), run(available, { type: "download_start", taskId: "s1" }, failedSwitch("target_changed"))]) {
+      const next = run(state, { type: "preference_changed", info: changed, generation: 3 });
+      expect(next.phase).toEqual({ kind: "idle" });
+      expect(next.switchReturn).toBeNull();
+    }
+    const downloading = run(available, { type: "download_start", taskId: "s1" });
+    const kept = run(downloading, { type: "preference_changed", info: changed, generation: 3 });
+    expect(kept.phase).toBe(downloading.phase);
+    expect(kept.switchReturn).toBe(UP_TO_DATE);
+  });
+
+  it("提示点：切换目标在下好之前不亮，下好之后一直亮", () => {
+    const available = offered();
+    expect(showsUpdateDot(available, null)).toBe(false);
+    expect(showsUpdateDot(run(available, { type: "download_start", taskId: "s1" }), null)).toBe(false);
+    expect(showsUpdateDot(run(available, { type: "download_start", taskId: "s1" }, failedSwitch(null)), null)).toBe(false);
+    expect(showsUpdateDot(at({ kind: "ready", update: TARGET }), null)).toBe(true);
+    expect(showsUpdateDot(at({ kind: "installing", update: TARGET }), null)).toBe(true);
+  });
+
+  it("来处只在带 switch 的 available、downloading、download_failed 里有值；切换目标从别的路进来是违约，直接抛出", () => {
+    const flagged = (phase: UpdaterPhase) => isSwitchPhase(phase);
+    expect(flagged({ kind: "idle" })).toBe(false);
+    expect(flagged({ kind: "available", update: NEWER })).toBe(false);
+    expect(flagged({ kind: "ready", update: TARGET })).toBe(true);
+    expect(() => run(waitingAt({ kind: "idle" }), { type: "check_start" }, { type: "check_done", update: TARGET, at: 1 })).toThrow("却没记着点「切换到…」之前的阶段");
+    expect(() => run(waitingAt({ kind: "idle" }), { type: "info", info: info({ ...WAITING, available: TARGET }) })).toThrow("却没记着点「切换到…」之前的阶段");
   });
 });

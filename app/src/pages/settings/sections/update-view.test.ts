@@ -9,7 +9,7 @@ const NOW = new Date(2026, 9, 31, 12).getTime();
 const CTX: CardContext = { checkUpdates: true, skippedVersion: null, now: NOW, online: true, gameRunning: false };
 
 /** 只有一条线时的通道信息：包与偏好都是正式版，本次会话还没取过清单、没拒过版本。 */
-const SAME_STABLE: UpdaterChannels = { package_channel: "stable", preference: "stable", relation: "same", channel_heads: [], refused: [] };
+const SAME_STABLE: UpdaterChannels = { package_channel: "stable", preference: "stable", relation: "same", channel_heads: [], refused: [], switch: null };
 
 function state(phase: UpdaterPhase, channels: UpdaterChannels = SAME_STABLE, currentVersion = "0.2.0"): UpdaterState {
   return { ...INITIAL_UPDATER_STATE, currentVersion, channels, phase };
@@ -222,7 +222,7 @@ function line(view: CardView): [string, string | null, string, string] {
 const THREE_MINUTES_AGO = NOW - 3 * 60_000;
 
 /** 预览版的包在等测试版追上来。 */
-const DEV_WAITS_BETA: UpdaterChannels = { package_channel: "dev", preference: "beta", relation: "waiting", channel_heads: [], refused: [] };
+const DEV_WAITS_BETA: UpdaterChannels = { package_channel: "dev", preference: "beta", relation: "waiting", channel_heads: [], refused: [], switch: null };
 
 const STABLE_NOT_PUBLISHED = { channel: "stable", state: "not_published", version: null, date: null } as const;
 
@@ -240,13 +240,13 @@ describe("状态行按通道换的说法", () => {
     });
 
     it("等正式版追上来时它还没发布：先说还没发布，不写要等到哪一版", () => {
-      const channels: UpdaterChannels = { package_channel: "beta", preference: "stable", relation: "waiting", channel_heads: [STABLE_NOT_PUBLISHED], refused: [] };
+      const channels: UpdaterChannels = { package_channel: "beta", preference: "stable", relation: "waiting", channel_heads: [STABLE_NOT_PUBLISHED], refused: [], switch: null };
       const view = updateCardView(state({ kind: "up_to_date", checkedAt: THREE_MINUTES_AGO }, channels, "1.0.0-beta.3"), CTX);
       expect([view.title, view.sub]).toEqual(["正式版尚未发布", "发布前不会收到任何更新 · 上次检查：3 分钟前"]);
     });
 
     it("只在偏好是正式版时说：测试版的人看到正式版没发布照常是已是最新；正式版已发布时也照常", () => {
-      const beta: UpdaterChannels = { package_channel: "beta", preference: "beta", relation: "same", channel_heads: [{ channel: "beta", state: "published", version: "1.0.0-beta.3", date: null }, STABLE_NOT_PUBLISHED], refused: [] };
+      const beta: UpdaterChannels = { package_channel: "beta", preference: "beta", relation: "same", channel_heads: [{ channel: "beta", state: "published", version: "1.0.0-beta.3", date: null }, STABLE_NOT_PUBLISHED], refused: [], switch: null };
       expect(updateCardView(state({ kind: "up_to_date", checkedAt: THREE_MINUTES_AGO }, beta, "1.0.0-beta.3"), CTX).title).toBe("已是最新版本");
       const published: UpdaterChannels = { ...SAME_STABLE, channel_heads: [{ channel: "stable", state: "published", version: "0.2.0", date: null }] };
       expect(line(updateCardView(state({ kind: "idle" }, published), CTX))).toEqual(["当前版本 0.2.0", "已开启启动时自动检查", "检查更新", "check"]);
@@ -309,15 +309,15 @@ describe("状态行按通道换的说法", () => {
     });
 
     it("测试版的包等正式版：收不到的是测试版的更新", () => {
-      const channels: UpdaterChannels = { package_channel: "beta", preference: "stable", relation: "waiting", channel_heads: [], refused: [] };
+      const channels: UpdaterChannels = { package_channel: "beta", preference: "stable", relation: "waiting", channel_heads: [], refused: [], switch: null };
       const view = updateCardView(state({ kind: "idle" }, channels, "1.1.0-beta.2"), CTX);
       expect([view.title, view.sub]).toEqual(["正式版暂无可升级版本", "需要等待正式版 1.1.0 发布，在此之前不会收到测试版的更新"]);
     });
 
     it("同一阶段不在等待时照旧：偏好更快（跟随）与相同都不换说法", () => {
       for (const channels of [
-        { package_channel: "beta", preference: "dev", relation: "following", channel_heads: [], refused: [] },
-        { package_channel: "beta", preference: "beta", relation: "same", channel_heads: [], refused: [] },
+        { package_channel: "beta", preference: "dev", relation: "following", channel_heads: [], refused: [], switch: null },
+        { package_channel: "beta", preference: "beta", relation: "same", channel_heads: [], refused: [], switch: null },
       ] satisfies UpdaterChannels[]) {
         expect(line(updateCardView(state({ kind: "idle" }, channels, "1.0.0-beta.3"), CTX))).toEqual(["当前版本 1.0.0-beta.3", "已开启启动时自动检查", "检查更新", "check"]);
         expect(updateCardView(state({ kind: "up_to_date", checkedAt: THREE_MINUTES_AGO }, channels, "1.0.0-beta.3"), CTX).title).toBe("已是最新版本");
@@ -366,7 +366,7 @@ describe("状态行按通道换的说法", () => {
     });
 
     it("跟随到更慢的线（预览版的包收到正式版）同样写出；属于包的通道时不写", () => {
-      const dev: UpdaterChannels = { package_channel: "dev", preference: "dev", relation: "same", channel_heads: [], refused: [] };
+      const dev: UpdaterChannels = { package_channel: "dev", preference: "dev", relation: "same", channel_heads: [], refused: [], switch: null };
       expect(updateCardView(state({ kind: "available", update: { ...UPDATE, version: "1.0.0" } }, dev, "1.0.0-dev.60"), CTX).sub).toBe("属于正式版 · 发布于 2026年10月28日");
       expect(updateCardView(state({ kind: "available", update: { ...UPDATE, version: "1.1.0-dev.1", channel: "dev" } }, dev, "1.0.0-dev.60"), CTX).sub).toBe("发布于 2026年10月28日");
     });
@@ -382,7 +382,7 @@ describe("状态行按通道换的说法", () => {
   });
 
   it("支持自更新却没给出包的通道是后端违约：报错，不猜成哪条线", () => {
-    const broken: UpdaterChannels = { package_channel: null, preference: null, relation: null, channel_heads: [], refused: [] };
+    const broken: UpdaterChannels = { package_channel: null, preference: null, relation: null, channel_heads: [], refused: [], switch: null };
     expect(() => updateCardView(state({ kind: "idle" }, broken), CTX)).toThrow("支持自更新时 updater_info 应给出包的通道");
     expect(() => updateCardView(state({ kind: "available", update: UPDATE }, broken), CTX)).toThrow("支持自更新时 updater_info 应给出包的通道");
   });
@@ -399,7 +399,7 @@ describe("更新通道选项块的取值", () => {
 
   it("不支持自更新时没有选项块：包的通道认得出来也一样，认不出时同样", () => {
     expect(channelChoice(state({ kind: "unsupported", reason: "missing_pubkey" }))).toBeNull();
-    expect(channelChoice(state({ kind: "unsupported", reason: "unknown_channel" }, { package_channel: null, preference: null, relation: null, channel_heads: [], refused: [] }))).toBeNull();
+    expect(channelChoice(state({ kind: "unsupported", reason: "unknown_channel" }, { package_channel: null, preference: null, relation: null, channel_heads: [], refused: [], switch: null }))).toBeNull();
   });
 
   it("改通道前要确认的只有正在下载与已下好（含退出时安装）：带上会丢掉的那一版", () => {

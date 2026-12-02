@@ -99,6 +99,38 @@ describe("启动器更新命令", () => {
     ]);
   });
 
+  it("立即切换：判定、下载与取消各调对应命令，下载带上任务号与核对的版本，进度与换源只收同一 taskId 的事件，结束即退订", async () => {
+    const target = { ...update, version: "0.1.0-beta.4", channel: "beta", switch: true };
+    const preparation = { judgment: { target_channel: "beta", state: "ready", version: "0.1.0-beta.4", date: null }, candidate: target };
+    const info = { current_version: "0.1.0-dev.9", supported: true, unsupported_reason: null, package_channel: "dev", preference: "beta", relation: "waiting", available: null, channel_heads: [], refused: [], downloaded_version: null, downloaded_channel: null, downloaded_intent: null, install_on_exit: false, switch: null };
+    const pending = deferred<typeof target>();
+    ipc.overrides.set("prepare_channel_switch", () => preparation);
+    ipc.overrides.set("download_channel_switch", () => pending.promise);
+    ipc.overrides.set("cancel_channel_switch", () => info);
+
+    await expect(UPDATER_PORT.prepareSwitch()).resolves.toEqual(preparation);
+    const seen: unknown[] = [];
+    const done = UPDATER_PORT.downloadSwitch(
+      "launcher-update-5",
+      "0.1.0-beta.4",
+      (bytes) => seen.push(bytes),
+      (s) => seen.push(s),
+    );
+    await vi.waitFor(() => expect(callsOf(ipc, "download_channel_switch")).toEqual([{ taskId: "launcher-update-5", expectedVersion: "0.1.0-beta.4" }]));
+    emit(CORE_EVENT, source("launcher-update-5", 0, 2, "hk"));
+    emit(CORE_EVENT, download("launcher-update-5", 600, 1200));
+    emit(CORE_EVENT, download("launcher-update-6", 900, 1200));
+    pending.resolve(target);
+    expect(await done).toEqual(target);
+    emit(CORE_EVENT, download("launcher-update-5", 1200, 1200));
+    expect(seen).toEqual([{ index: 0, count: 2, name: "hk" }, 600]);
+
+    await expect(UPDATER_PORT.cancelSwitch()).resolves.toEqual(info);
+    expect(ipc.calls.map((c) => c.cmd)).toEqual(["prepare_channel_switch", "download_channel_switch", "cancel_channel_switch"]);
+    expect(callsOf(ipc, "prepare_channel_switch")).toEqual([{}]);
+    expect(callsOf(ipc, "cancel_channel_switch")).toEqual([{}]);
+  });
+
   it("改更新通道的错误原样抛出", async () => {
     ipc.overrides.set("set_update_channel", () => {
       throw Object.assign(new Error("已有更新包正在下载或安装，请等待完成"), { code: "update_busy" });

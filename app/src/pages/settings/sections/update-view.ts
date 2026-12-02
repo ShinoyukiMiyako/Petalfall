@@ -229,6 +229,8 @@ export function updateCardView(state: UpdaterState, ctx: CardContext): CardView 
     case "download_failed": {
       // 下好、验过签却不能装：不是下载失败，也不给面板里的重试（再下必然同样被拒），按钮改为重新检查
       if (phase.refusal !== null) {
+        // 普通更新只会因读不了本机数据被拒；另外几种只随切换目标，不走这一格
+        if (phase.refusal !== "data_too_new") throw new Error(`普通更新的下载不会因 ${phase.refusal} 被拒：${phase.update.version}`);
         const reason = refusalReasonCopy({ version: phase.update.version, channel: phase.update.channel, reason: phase.refusal });
         return view(UPDATE_COPY.nothingInstallable, UPDATE_COPY.discarded(reason), check());
       }

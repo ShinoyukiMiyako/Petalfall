@@ -150,8 +150,22 @@ function FooterRow({ start, end }: { start: ReactNode; end: ReactNode[] }) {
   );
 }
 
-/** 下好、验过签却不能装时的说明块。下载本身是成功的，不沿用「下载失败：……」的说法。 */
-const REFUSAL_NOTE: Readonly<Record<DownloadRefusal, string>> = { data_too_new: UPDATE_COPY.dataTooNew };
+/**
+ * 下好、验过签却不能装，或切换目标被拒时的说明块。下载本身是成功的，或者根本没开始下，都不沿用「下载失败：……」的说法。
+ * 后三种只随切换，通道取切换目标所属的那条线。
+ */
+function refusalNote(refusal: DownloadRefusal, update: UpdateInfo): string {
+  switch (refusal) {
+    case "data_too_new":
+      return UPDATE_COPY.dataTooNew;
+    case "target_unsupported":
+      return UPDATE_COPY.switchRefusal.target_unsupported(update.channel);
+    case "below_floor":
+      return UPDATE_COPY.switchRefusal.below_floor(update.channel);
+    case "target_changed":
+      return UPDATE_COPY.switchRefusal.target_changed(update.channel);
+  }
+}
 
 /**
  * 弹窗形变的依赖（Modal 的 layoutKey）：只放会改变弹窗高度的东西。下载进度约每 100 ms 回调一次、整个面板跟着重渲染，
@@ -243,7 +257,7 @@ export function UpdatePanel({ open, onClose }: UpdatePanelProps) {
         // 再下必然同样被拒：不给重试，也没有可以「稍后」再做的事，底栏只留关闭
         status = (
           <Callout tone="danger" announce>
-            {REFUSAL_NOTE[phase.refusal]}
+            {refusalNote(phase.refusal, phase.update)}
           </Callout>
         );
         footer = [
