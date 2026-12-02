@@ -2558,9 +2558,11 @@ export class LauncherStore {
       this.background(BOOT_SLICE_ERROR.settings, this.fetchSettings());
       invalidateResources("servers");
     }
-    // 整合包操作在替换文件途中停下会留下未完成的状态（卡上给出继续完成与回到中断前的版本），收尾也会写记录
+    // 整合包操作在替换文件途中停下会留下未完成的状态（卡上给出继续完成与回到中断前的版本），收尾也会写记录。停下之前已经
+    // 换掉的文件不撤回，Mod 列表与资源、存档照盘上重读，不停在任务开始前（modsChanged 已含整合包状态）
     if (MODPACK_SYNC_COMMANDS.has(before.spec.command) && before.instanceId !== null) {
-      invalidateResources(modpackSyncStatusKey(before.instanceId));
+      this.modsChanged(before.instanceId);
+      invalidateResources(`content:${before.instanceId}`);
       invalidateResources(modpackHistoryKey(before.instanceId));
     }
     // 组合任务停下之前做完的那几项已经落盘，Mod 列表与数目不能停在任务开始前

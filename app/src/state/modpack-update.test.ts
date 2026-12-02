@@ -194,6 +194,22 @@ describe("完成与失败", () => {
     status.stop();
     history.stop();
   });
+
+  it.each([
+    ["替换文件途中出错", new IpcError("io_error", "拒绝访问。 (os error 5)")],
+    ["替换文件途中取消", new IpcError("cancelled", "已取消")],
+  ])("%s：换掉的文件不撤回，Mod 列表、Mod 更新检查与资源、存档按盘上重读", async (_name, error) => {
+    ipc.overrides.set("update_modpack", () => {
+      throw error;
+    });
+    const keys = ["mods", "mod-updates", "content"].map((prefix) => `${prefix}:${ID}`);
+    const watched = keys.map(watchFetches);
+    await store.actions.updateModpack(UPDATE);
+    await settle();
+    expect(onlyTask().status).toBe(error.code === "cancelled" ? "cancelled" : "failed");
+    expect(watched.map((w) => w.count())).toEqual(keys.map(() => 2));
+    for (const w of watched) w.stop();
+  });
 });
 
 describe("重启与改名", () => {
