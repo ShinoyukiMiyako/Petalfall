@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONFIRM_COPY } from "../copy/flows";
 import type { SessionPhase, Task } from "../domain/types";
 import { GAME_EXIT_EVENT, type GameExitEvent } from "../ipc/launch";
+import { APP_NAME } from "../lib/app-info";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
 import { sessionOf } from "../state/selectors";
 import type { SessionState } from "../state/session";
@@ -135,9 +136,9 @@ afterEach(() => {
 });
 
 /** 只有一局在加载或运行时关闭确认的正文。 */
-const ONE_GAME_KEEPS_RUNNING = "游戏将继续运行。游戏结束前重新打开落樱可重新连接本次游戏，否则本次游戏的游玩时长与崩溃诊断将不会记录。";
+const ONE_GAME_KEEPS_RUNNING = `游戏将继续运行。游戏结束前重新打开${APP_NAME}可重新连接本次游戏，否则本次游戏的游玩时长与崩溃诊断将不会记录。`;
 /** 两局在加载或运行时关闭确认的正文。 */
-const TWO_GAMES_KEEP_RUNNING = "2 个游戏将继续运行。游戏结束前重新打开落樱可重新连接这些游戏，否则它们的游玩时长与崩溃诊断将不会记录。";
+const TWO_GAMES_KEEP_RUNNING = `2 个游戏将继续运行。游戏结束前重新打开${APP_NAME}可重新连接这些游戏，否则它们的游玩时长与崩溃诊断将不会记录。`;
 
 describe("关闭确认的文案", () => {
   it("没有会话也没有任务时不确认", () => {
@@ -460,6 +461,35 @@ describe("启动后的窗口行为与后台提醒", () => {
     });
     expect(sessionFor("生存").phase).toBe("running");
     expect(win.port.minimize).toHaveBeenCalledTimes(1);
+    act(() => exitGame("生存"));
+    await flush();
+    expect(win.port.restoreWithoutFocus).toHaveBeenCalledTimes(1);
+  });
+
+  it("设置为最小化：两个隔离实例先后点启动、各最小化一次；后开的先退不还原，先开的再退才还原", async () => {
+    bootOverrides(ipc, { instances: [instanceDto("生存", { isolated: true }), instanceDto("创造", { isolated: true })], config: configDto({ after_launch: "minimize" }) });
+    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+    await mount();
+    await act(async () => {
+      await launcher.actions.launch("生存");
+      await settle();
+    });
+    expect(win.port.minimize).toHaveBeenCalledTimes(1);
+    // 用户把窗口找回来再开第二局
+    win.flags.minimized = false;
+    await act(async () => {
+      await launcher.actions.launch("创造");
+      await settle();
+    });
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      ["生存", "running"],
+      ["创造", "running"],
+    ]);
+    expect(win.port.minimize).toHaveBeenCalledTimes(2);
+
+    act(() => exitGame("创造"));
+    await flush();
+    expect(win.port.restoreWithoutFocus).not.toHaveBeenCalled();
     act(() => exitGame("生存"));
     await flush();
     expect(win.port.restoreWithoutFocus).toHaveBeenCalledTimes(1);
