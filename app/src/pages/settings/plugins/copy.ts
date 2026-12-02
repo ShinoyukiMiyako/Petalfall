@@ -146,6 +146,8 @@ export const INDEX_COPY = {
   empty: "插件索引中暂无插件",
   needsNewer: `需要更新版本的${APP_NAME}`,
   installed: "已安装",
+  publisherChanged: "发布者已更换",
+  revokedMalicious: "恶意插件",
   install: "安装",
   update: "更新",
   installAria: (name: string) => `安装「${name}」`,

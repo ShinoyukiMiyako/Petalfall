@@ -118,13 +118,80 @@ export function publisherChanged(plugin: PluginSummaryDto, entry: PluginIndexEnt
   return entry.publisher_fingerprint !== plugin.publisher_fingerprint;
 }
 
-export type IndexEntryAction = { kind: "needs-newer" } | { kind: "installed" } | { kind: "install" | "update"; version: string };
+const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const NUMERIC_ID_RE = /^(0|[1-9]\d*)$/;
 
-/** 索引条目尾部给什么：够不着本机接口级别的标「需要更新版本的落樱」，已装最新的标「已安装」，其余给安装或更新。 */
-export function indexEntryAction(entry: PluginIndexEntryDto): IndexEntryAction {
+interface ParsedSemver {
+  major: bigint;
+  minor: bigint;
+  patch: bigint;
+  prerelease: readonly string[];
+}
+
+function parseSemver(raw: string): ParsedSemver | null {
+  const match = SEMVER_RE.exec(raw);
+  if (match === null) return null;
+  const prerelease = match[4] === undefined ? [] : match[4].split(".");
+  for (const part of prerelease) {
+    if (/^0\d+$/.test(part)) return null;
+  }
+  return { major: BigInt(match[1]), minor: BigInt(match[2]), patch: BigInt(match[3]), prerelease };
+}
+
+function compareBigInt(a: bigint, b: bigint): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** 按语义版本优先级比较两个版本号；任一格式无效时返回 null。 */
+export function compareSemver(left: string, right: string): number | null {
+  const a = parseSemver(left);
+  const b = parseSemver(right);
+  if (a === null || b === null) return null;
+  const major = compareBigInt(a.major, b.major);
+  if (major !== 0) return major;
+  const minor = compareBigInt(a.minor, b.minor);
+  if (minor !== 0) return minor;
+  const patch = compareBigInt(a.patch, b.patch);
+  if (patch !== 0) return patch;
+  const aPre = a.prerelease;
+  const bPre = b.prerelease;
+  if (aPre.length === 0 && bPre.length === 0) return 0;
+  if (aPre.length === 0) return 1;
+  if (bPre.length === 0) return -1;
+  const len = Math.min(aPre.length, bPre.length);
+  for (let i = 0; i < len; i += 1) {
+    const ai = aPre[i];
+    const bi = bPre[i];
+    if (ai === bi) continue;
+    const aNum = NUMERIC_ID_RE.test(ai);
+    const bNum = NUMERIC_ID_RE.test(bi);
+    if (aNum && bNum) return compareBigInt(BigInt(ai), BigInt(bi));
+    if (aNum) return -1;
+    if (bNum) return 1;
+    return ai < bi ? -1 : 1;
+  }
+  return aPre.length - bPre.length;
+}
+
+export type IndexEntryAction =
+  | { kind: "needs-newer" }
+  | { kind: "installed" }
+  | { kind: "blocked"; reason: "publisher-changed" | "revoked-malicious" }
+  | { kind: "install" | "update"; version: string };
+
+/**
+ * 索引条目尾部给什么：够不着本机接口级别的标「需要更新版本的落樱」；已装插件若已被标为恶意或发布者换钥则屏蔽更新；
+ * 已装版本高于或等于索引最新版本的标「已安装」，不提供降级更新；其余给安装或更新。
+ */
+export function indexEntryAction(entry: PluginIndexEntryDto, installed?: PluginSummaryDto): IndexEntryAction {
   if (entry.latest === null) return { kind: "needs-newer" };
   if (entry.installed_version === null) return { kind: "install", version: entry.latest.version };
-  if (entry.installed_version === entry.latest.version) return { kind: "installed" };
+  if (installed !== undefined) {
+    if (installed.status === "revoked_malicious") return { kind: "blocked", reason: "revoked-malicious" };
+    if (publisherChanged(installed, entry)) return { kind: "blocked", reason: "publisher-changed" };
+  }
+  const order = compareSemver(entry.installed_version, entry.latest.version);
+  if (order === null || order >= 0) return { kind: "installed" };
   return { kind: "update", version: entry.latest.version };
 }
 

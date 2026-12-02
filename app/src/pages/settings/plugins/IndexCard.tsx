@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { formatRelative } from "../../../domain/format";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { useRunner } from "../../../shell/useRunner";
-import { refreshIndex, type PluginIndexDto, type PluginIndexEntryDto } from "../../../state/plugins";
+import { refreshIndex, type PluginIndexDto, type PluginIndexEntryDto, type PluginSummaryDto } from "../../../state/plugins";
 import { usePluginIndex } from "../../../state/queries/plugins";
 import { Button } from "../../../ui/Button";
 import { Callout } from "../../../ui/Callout";
@@ -25,6 +25,8 @@ import { indexEntryAction } from "./model";
 const ROW_SKELETON = 56;
 
 export interface IndexCardProps {
+  /** 已安装插件列表：用于对照发布者换钥与恶意状态，避免渲染必败的更新按钮。 */
+  installed?: readonly PluginSummaryDto[];
   /** 正在读取安装预览的条目 id；没有为 null。 */
   previewing: string | null;
   /** 分区任意入口正在读取安装预览：其余安装或更新按钮禁用，避免并发触发预览。 */
@@ -32,8 +34,9 @@ export interface IndexCardProps {
   onInstall: (entry: PluginIndexEntryDto, version: string) => void;
 }
 
-function EntryTrailing({ entry, previewing, previewBusy, onInstall }: { entry: PluginIndexEntryDto } & IndexCardProps) {
-  const action = indexEntryAction(entry);
+function EntryTrailing({ entry, installed, previewing, previewBusy, onInstall }: { entry: PluginIndexEntryDto } & IndexCardProps) {
+  const current = installed?.find((plugin) => plugin.id === entry.id);
+  const action = indexEntryAction(entry, current);
   switch (action.kind) {
     case "needs-newer":
       return (
@@ -45,6 +48,12 @@ function EntryTrailing({ entry, previewing, previewBusy, onInstall }: { entry: P
       return (
         <Tag size="sm" tone="ok">
           {c.installed}
+        </Tag>
+      );
+    case "blocked":
+      return (
+        <Tag size="sm" tone={action.reason === "revoked-malicious" ? "danger" : "warn"}>
+          {action.reason === "revoked-malicious" ? c.revokedMalicious : c.publisherChanged}
         </Tag>
       );
     case "install":

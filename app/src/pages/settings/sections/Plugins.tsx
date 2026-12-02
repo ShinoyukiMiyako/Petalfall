@@ -185,7 +185,7 @@ function PluginsBody({ overview }: { overview: PluginOverviewDto }) {
       )}
       <SystemCard overview={overview} />
       <InstalledCard overview={overview} onOpen={(id) => setDialog({ kind: "detail", id })} />
-      {running && <IndexCard previewing={indexPreviewing} previewBusy={previewBusy} onInstall={(entry, version) => void preview({ kind: "index", id: entry.id, version })} />}
+      {running && <IndexCard installed={overview.plugins} previewing={indexPreviewing} previewBusy={previewBusy} onInstall={(entry, version) => void preview({ kind: "index", id: entry.id, version })} />}
       {running && overview.developer_mode && (
         <DevToolsCard
           plugins={overview.plugins}

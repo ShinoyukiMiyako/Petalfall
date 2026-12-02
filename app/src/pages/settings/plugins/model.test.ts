@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { APP_NAME } from "../../../lib/app-info";
 import type { PluginIndexEntryDto, PluginOverviewDto, PluginPermissionDto, PluginSettingDto, PluginStatus, PluginSummaryDto } from "../../../state/plugins";
 import {
+  compareSemver,
   enableBlockedReason,
   grantedReadsAndSends,
   indexEntryAction,
@@ -185,11 +186,36 @@ describe("发布者换钥", () => {
 });
 
 describe("索引条目的动作", () => {
-  it("够不着的标需要新版，已装最新的标已安装，装了旧版的给更新，没装的给安装", () => {
+  it("够不着的标需要新版，已装高于或等于最新的标已安装，装了旧版的给更新，没装的给安装", () => {
     expect(indexEntryAction(entry({ latest: null, needs_newer_launcher: true }))).toEqual({ kind: "needs-newer" });
     expect(indexEntryAction(entry({ installed_version: "1.3.0" }))).toEqual({ kind: "installed" });
+    expect(indexEntryAction(entry({ installed_version: "2.0.0" }))).toEqual({ kind: "installed" });
+    expect(indexEntryAction(entry({ installed_version: "1.10.0" }))).toEqual({ kind: "installed" });
+    expect(indexEntryAction(entry({ installed_version: "1.3.0+build.1" }))).toEqual({ kind: "installed" });
+    expect(indexEntryAction(entry({ installed_version: "1.3.0-beta.1" }))).toEqual({ kind: "update", version: "1.3.0" });
     expect(indexEntryAction(entry({ installed_version: "1.2.0" }))).toEqual({ kind: "update", version: "1.3.0" });
     expect(indexEntryAction(entry())).toEqual({ kind: "install", version: "1.3.0" });
+  });
+
+  it("语义版本按主次修订号与预发布段比较，忽略构建元数据", () => {
+    expect(compareSemver("1.0.0-alpha", "1.0.0-alpha.1")).toBeLessThan(0);
+    expect(compareSemver("1.0.0-alpha.1", "1.0.0-alpha.beta")).toBeLessThan(0);
+    expect(compareSemver("1.0.0-beta.2", "1.0.0-beta.11")).toBeLessThan(0);
+    expect(compareSemver("1.0.0-rc.1", "1.0.0")).toBeLessThan(0);
+    expect(compareSemver("1.0.0+a", "1.0.0+b")).toBe(0);
+    expect(compareSemver("not-a-version", "1.0.0")).toBeNull();
+  });
+
+  it("已装插件若换了发布者钥或被标为恶意插件，不再返回更新动作", () => {
+    const otherKey = "0000 1111 2222 3333 4444 5555 6666 7777";
+    expect(indexEntryAction(entry({ installed_version: "1.2.0", publisher_fingerprint: otherKey }), plugin())).toEqual({
+      kind: "blocked",
+      reason: "publisher-changed",
+    });
+    expect(indexEntryAction(entry({ installed_version: "1.2.0" }), plugin({ status: "revoked_malicious" }))).toEqual({
+      kind: "blocked",
+      reason: "revoked-malicious",
+    });
   });
 });
 

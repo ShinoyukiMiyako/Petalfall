@@ -316,6 +316,62 @@ describe("插件分区：从索引安装", () => {
     expect(() => button(`安装「${BOARD_NAME}」`)).toThrow();
   });
 
+  it("已装版本高于索引最新版本、发布者换钥或已被标为恶意插件时，索引行不渲染更新按钮", async () => {
+    const overview = await boardOverview((plugin) => ({ ...plugin, version: "2.0.0" }));
+    const baseIndex = await mockInvoke<{ updated_at: number; stale: boolean; entries: { id: string; publisher_fingerprint: string; installed_version: string | null; latest: { version: string; api: number; published_at: number; size: number } | null }[] }>(
+      "plugin_index",
+      { refresh: false },
+    );
+
+    // 场景 1：已装 2.0.0 高于索引 1.2.0 -> 标「已安装」，不给更新按钮
+    ipc.overrides.set("plugin_overview", () => overview);
+    ipc.overrides.set("plugin_index", () => ({
+      ...baseIndex,
+      entries: baseIndex.entries.map((entry) => (entry.id === BOARD ? { ...entry, installed_version: "2.0.0" } : entry)),
+    }));
+    await mount();
+    const indexList = document.querySelector('ul[aria-label="插件索引"]');
+    const row = [...(indexList?.querySelectorAll("li") ?? [])].find((li) => li.textContent?.startsWith(BOARD_NAME));
+    expect(row?.textContent).toContain("已安装");
+    expect(() => button(`更新「${BOARD_NAME}」`)).toThrow();
+
+    // 场景 2：换钥且索引有新版 -> 标「发布者已更换」，不给更新按钮
+    const { invalidatePluginIndex, invalidatePluginOverview } = await import("../../../state/queries/plugins");
+    ipc.overrides.set("plugin_overview", () => ({ ...overview, plugins: overview.plugins.map((p) => ({ ...p, version: "1.0.0" })) }));
+    ipc.overrides.set("plugin_index", () => ({
+      ...baseIndex,
+      entries: baseIndex.entries.map((entry) =>
+        entry.id === BOARD ? { ...entry, installed_version: "1.0.0", publisher_fingerprint: "0000 1111 2222 3333 4444 5555 6666 7777" } : entry,
+      ),
+    }));
+    act(() => {
+      invalidatePluginOverview();
+      invalidatePluginIndex();
+    });
+    await flush();
+    const keyRow = [...(document.querySelector('ul[aria-label="插件索引"]')?.querySelectorAll("li") ?? [])].find((li) => li.textContent?.startsWith(BOARD_NAME));
+    expect(keyRow?.textContent).toContain("发布者已更换");
+    expect(() => button(`更新「${BOARD_NAME}」`)).toThrow();
+
+    // 场景 3：恶意插件且索引有新版 -> 标「恶意插件」，不给更新按钮
+    ipc.overrides.set("plugin_overview", () => ({
+      ...overview,
+      plugins: overview.plugins.map((p) => ({ ...p, version: "1.0.0", status: "revoked_malicious" })),
+    }));
+    ipc.overrides.set("plugin_index", () => ({
+      ...baseIndex,
+      entries: baseIndex.entries.map((entry) => (entry.id === BOARD ? { ...entry, installed_version: "1.0.0" } : entry)),
+    }));
+    act(() => {
+      invalidatePluginOverview();
+      invalidatePluginIndex();
+    });
+    await flush();
+    const malRow = [...(document.querySelector('ul[aria-label="插件索引"]')?.querySelectorAll("li") ?? [])].find((li) => li.textContent?.startsWith(BOARD_NAME));
+    expect(malRow?.textContent).toContain("恶意插件");
+    expect(() => button(`更新「${BOARD_NAME}」`)).toThrow();
+  });
+
   it("安装预览进行中时禁用其余安装按钮并互斥，不允许并发点击偷换弹窗", async () => {
     await enableSystem(true);
     let resolveFirst!: (value: PluginInstallPreviewDto) => void;
