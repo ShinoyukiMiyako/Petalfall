@@ -116,8 +116,9 @@ pub async fn build_journal(
                 Some(draft.stash(item, mark.clone()))
             }
             None => {
-                // 记盘上的落点（停用着落地的带 .disabled）：回到上一版时按这个名字把它移走。
-                added.push(target.clone());
+                // 记账本写法（不带 .disabled）：回到上一版按它在账本里找到这一条，原名与停用名都移走，
+                // 玩家之后改了启用状态也找得到。
+                added.push(item.path.clone());
                 None
             }
         };
@@ -1207,6 +1208,28 @@ mod tests {
             fx.read("kubejs/new.js").as_deref(),
             Some(&b"new script"[..])
         );
+    }
+
+    /// 停用着落地的新文件，added 记的是账本写法：回到上一版按账本找这一条，找不到就不会移走它。
+    #[tokio::test]
+    async fn a_new_file_landing_disabled_is_recorded_as_added_under_its_ledger_path() {
+        let mut fx = Fixture::new().await;
+        fx.stage("mods/new.jar", b"new mod", FileOrigin::Remote);
+        fx.item("mods/new.jar", Action::Add, true);
+        fx.ledger_after = vec![ledger_file("mods/new.jar", b"", FileOrigin::Remote)];
+
+        let (journal, records) = fx.build().await.unwrap();
+        assert_eq!(journal.steps[0].target, "mods/new.jar.disabled");
+        assert_eq!(records[0].added, vec!["mods/new.jar"]);
+
+        run_journal(&fx.version_dir, "Pack", journal, records)
+            .await
+            .unwrap();
+        assert_eq!(
+            fx.read("mods/new.jar.disabled").as_deref(),
+            Some(&b"new mod"[..])
+        );
+        assert_eq!(fx.read("mods/new.jar"), None);
     }
 
     #[tokio::test]

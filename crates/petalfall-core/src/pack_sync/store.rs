@@ -387,7 +387,7 @@ pub struct BackupRecord {
     /// 换成了哪个版本。
     pub replaced_by: Option<String>,
     pub files: Vec<BackupFile>,
-    /// 那次更新新放进实例、原本没有的落点：回到上一版时移走。
+    /// 那次更新新放进实例、原本没有的落点：回到上一版时移走。按账本写法记（停用着落地的也不带 `.disabled`）。
     #[serde(default)]
     pub added: Vec<String>,
     /// pack 类才有：那次更新之前的账本、modpack.json 与版本 JSON。
