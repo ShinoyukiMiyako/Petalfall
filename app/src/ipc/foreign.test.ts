@@ -1,0 +1,182 @@
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { listen } from "./bridge";
+import {
+  FOREIGN_INSTANCE_INVALID,
+  FOREIGN_INSTANCE_UNSUPPORTED,
+  applyLauncherSettings,
+  importForeignInstance,
+  previewForeignImport,
+  previewLauncherSettings,
+  scanForeignFolder,
+  scanForeignLaunchers,
+  type ForeignInstanceRef,
+} from "./foreign";
+import { getInstanceSettings, listInstances } from "./instances";
+import { resetMocks } from "./mock";
+import { clearMockEventListeners } from "./mock/events";
+import { mockGameDir } from "./mock/handlers/config";
+import { seedMockLauncherSettings } from "./mock/handlers/foreign";
+import { acquireMockInstance } from "./mock/handlers/instances";
+import { CORE_EVENT, cancelTask, type CoreEvent } from "./tasks";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
+
+const PRISM_ROOT = "C:\\Users\\player\\AppData\\Roaming\\PrismLauncher";
+const PRISM_FABRIC_DIR = `${PRISM_ROOT}\\instances\\樱花小镇`;
+const PRISM_FABRIC: ForeignInstanceRef = { kind: "folder", launcher: "prism", dir: PRISM_FABRIC_DIR };
+const MODRINTH: ForeignInstanceRef = { kind: "modrinth_app", data_dir: "C:\\Users\\player\\AppData\\Roaming\\ModrinthApp", profile: "科技生存" };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetMocks();
+  clearMockEventListeners();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("Tauri 里命令名与参数键与 Rust 形参一致", () => {
+  beforeEach(() => {
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+  });
+
+  it("六条命令：顶层键 camelCase，source 内部为 snake_case，只读的扫描与预览不带 gameDir", async () => {
+    for (let i = 0; i < 6; i++) vi.mocked(tauriInvoke).mockResolvedValueOnce(null);
+    const dir = "D:\\Games\\.minecraft";
+    await scanForeignLaunchers();
+    await scanForeignFolder("D:\\备份\\PrismLauncher");
+    await previewForeignImport(PRISM_FABRIC);
+    await importForeignInstance("t-import", dir, MODRINTH, "科技生存");
+    await previewLauncherSettings();
+    await applyLauncherSettings(dir, ["1.21.1", "樱花生存"]);
+    expect(vi.mocked(tauriInvoke).mock.calls).toEqual([
+      ["scan_foreign_launchers", undefined],
+      ["scan_foreign_folder", { path: "D:\\备份\\PrismLauncher" }],
+      ["preview_foreign_import", { source: { kind: "folder", launcher: "prism", dir: PRISM_FABRIC_DIR } }],
+      ["import_foreign_instance", { taskId: "t-import", gameDir: dir, source: { kind: "modrinth_app", data_dir: "C:\\Users\\player\\AppData\\Roaming\\ModrinthApp", profile: "科技生存" }, name: "科技生存" }],
+      ["preview_launcher_settings", undefined],
+      ["apply_launcher_settings", { gameDir: dir, ids: ["1.21.1", "樱花生存"] }],
+    ]);
+  });
+});
+
+describe("从其他启动器导入的 mock", () => {
+  it("默认位置：prism 两个实例与一条读不出，modrinth_app 一个 NeoForge 实例", async () => {
+    const sources = await scanForeignLaunchers();
+    expect(sources.map((s) => [s.launcher, s.root, s.instances.map((i) => i.name), s.broken.length])).toEqual([
+      ["prism", PRISM_ROOT, ["樱花小镇", "机械动力"], 1],
+      ["modrinth_app", "C:\\Users\\player\\AppData\\Roaming\\ModrinthApp", ["科技生存"], 0],
+    ]);
+    expect(sources[0].instances[1]).toMatchObject({ minecraft: "1.20.1", loader: { kind: "forge", version: "47.3.0" }, unsupported: ["OptiFine"] });
+    expect(sources[1].instances[0]).toMatchObject({ source: MODRINTH, loader: { kind: "neoforge" } });
+  });
+
+  it("选文件夹：以 \\empty 结尾的认不出；别的文件夹是一个实例，预览按同一引用读得到；路径须为绝对路径", async () => {
+    const empty = await scanForeignFolder("D:\\Games\\empty").catch((e: unknown) => e);
+    expect(empty).toMatchObject({ code: FOREIGN_INSTANCE_UNSUPPORTED, detail: { dir: "D:\\Games\\empty", reason: "未识别出其他启动器的实例" } });
+    const source = await scanForeignFolder("  E:\\CurseForge\\Instances\\空岛  ");
+    expect(source).toMatchObject({ launcher: "curseforge", root: "E:\\CurseForge\\Instances\\空岛", broken: [] });
+    expect(source.instances).toHaveLength(1);
+    const preview = await previewForeignImport(source.instances[0].source);
+    expect(preview.instance).toEqual(source.instances[0]);
+    expect(preview.instance.game_dir).toBe("E:\\CurseForge\\Instances\\空岛");
+    expect(await scanForeignFolder("Games\\Prism").catch((e: unknown) => e)).toMatchObject({ code: "invalid_argument", detail: { field: "path" } });
+  });
+
+  it("引用的取值按命令层的规则校验：未知启动器、相对路径、带分隔符的 profile 报 invalid_argument 并指出哪一项；形状不对是 Tauri 的参数错误", async () => {
+    const field = async (source: unknown) => ((await previewForeignImport(source as ForeignInstanceRef).catch((e: unknown) => e)) as { detail?: { field?: string } }).detail?.field;
+    expect(await field({ kind: "folder", launcher: "modrinth_app", dir: "C:\\a" })).toBe("launcher");
+    expect(await field({ kind: "folder", launcher: "prism", dir: "instances\\a" })).toBe("dir");
+    expect(await field({ kind: "modrinth_app", data_dir: " ", profile: "a" })).toBe("data_dir");
+    expect(await field({ kind: "modrinth_app", data_dir: "C:\\m", profile: "..\\a" })).toBe("profile");
+    expect(await previewForeignImport({ kind: "zip", path: "C:\\a" } as never).catch((e: unknown) => e)).toMatchObject({ code: "unknown" });
+  });
+
+  it("导入预览：复制量、不复制的链接与映射后的设置", async () => {
+    expect(await previewForeignImport(PRISM_FABRIC)).toMatchObject({
+      files: 1_284,
+      links: ["resourcepacks/共享资源包"],
+      mapped: { memory_mb: 4096, jvm_args: "-XX:+UseG1GC -XX:MaxGCPauseMillis=50", isolation: null, ignored: [{ key: "MinMemAlloc" }] },
+    });
+  });
+
+  it("导入为新实例：步骤表以读来源开头、复制在后，新实例隔离并写入映射到的设置；再导入同名报重名", async () => {
+    const events: CoreEvent[] = [];
+    const off = await listen<CoreEvent>(CORE_EVENT, (e) => events.push(e));
+    const outcome = await importForeignInstance("t-1", mockGameDir(), PRISM_FABRIC, "  樱花小镇  ");
+    off();
+    expect(outcome).toEqual({
+      version_id: "樱花小镇",
+      version_dir: `${mockGameDir()}\\versions\\樱花小镇`,
+      launcher: "prism",
+      copied_files: 1_284,
+      copied_bytes: 412 * 1_048_576,
+      skipped_links: ["resourcepacks/共享资源包"],
+      ignored: [{ key: "MinMemAlloc", reason: "只设置最大内存" }],
+    });
+    const phases = events.filter((e) => e.kind === "phase");
+    expect(phases[0]).toMatchObject({ task_id: "t-1", plan: ["foreign_read", "metadata", "libraries", "assets", "natives", "loader_profile", "loader_libraries", "foreign_copy", "template"], index: 0 });
+    expect(phases.map((e) => (e.kind === "phase" ? e.index : -1))).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(events.every((e) => e.task_id === "t-1")).toBe(true);
+    expect((await listInstances()).find((i) => i.id === "樱花小镇")).toMatchObject({ mc_version: "1.21.1", loaders: [{ kind: "fabric", version: "0.16.9" }], modpack: null });
+    expect(await getInstanceSettings("樱花小镇")).toMatchObject({
+      isolation: "enabled",
+      memory_mb: 4096,
+      jvm_args: "-XX:+UseG1GC -XX:MaxGCPauseMillis=50",
+      description: "和朋友一起建的小镇",
+      java: "auto",
+    });
+    const again = await importForeignInstance("t-2", mockGameDir(), PRISM_FABRIC, "樱花小镇").catch((e: unknown) => e);
+    expect(again).toMatchObject({ code: "instance_name_invalid", detail: { rule: "duplicate" } });
+    const asVersion = await importForeignInstance("t-3", mockGameDir(), MODRINTH, "1.21.1").catch((e: unknown) => e);
+    expect(asVersion).toMatchObject({ code: "instance_name_invalid", detail: { rule: "duplicate" } });
+  });
+
+  it("导入核对游戏目录；途中取消以 cancelled 结束，不留实例，名字也没被占住", async () => {
+    expect(await importForeignInstance("t-dir", "E:\\别处\\.minecraft", MODRINTH, "科技生存").catch((e: unknown) => e)).toMatchObject({ code: "game_dir_changed" });
+    const running = importForeignInstance("t-cancel", mockGameDir(), MODRINTH, "科技生存").catch((e: unknown) => e);
+    expect(await cancelTask("t-cancel")).toBe(true);
+    expect(await running).toMatchObject({ code: "cancelled" });
+    expect((await listInstances()).some((i) => i.id === "科技生存")).toBe(false);
+    expect((await importForeignInstance("t-retry", mockGameDir(), MODRINTH, "科技生存")).version_id).toBe("科技生存");
+    expect(await getInstanceSettings("科技生存")).toMatchObject({ memory_mb: 8192, resolution: { width: 1600, height: 900 }, isolation: "enabled" });
+  });
+});
+
+describe("其他启动器版本设置的 mock", () => {
+  it("预览按此刻的设置现算：已自定义的内存保留；写入后再预览无需写入，再写入没有改动", async () => {
+    const preview = await previewLauncherSettings();
+    expect(preview.game_dir).toBe(mockGameDir());
+    expect(preview.broken).toEqual([]);
+    expect(preview.entries.map((e) => [e.id, e.source, e.kept])).toEqual([
+      ["1.21.1", "pcl", []],
+      ["樱花生存", "hmcl", ["memory_mb"]],
+    ]);
+    expect(preview.entries[1].changes).toMatchObject({ memory_mb: null, isolation: "enabled", resolution: { width: 1600, height: 900 } });
+
+    expect(await applyLauncherSettings(mockGameDir(), ["樱花生存", "1.21.1", "1.20.1-Fabric"])).toEqual({ applied: ["樱花生存", "1.21.1"] });
+    expect(await getInstanceSettings("樱花生存")).toMatchObject({ memory_mb: 6144, isolation: "enabled", java: "C:\\Program Files\\Java\\jdk-21\\bin\\javaw.exe" });
+    expect(await getInstanceSettings("1.21.1")).toMatchObject({ memory_mb: 4096, isolation: "disabled", jvm_args: "-XX:+UseG1GC" });
+
+    const after = await previewLauncherSettings();
+    expect(after.entries.every((e) => Object.entries(e.changes).every(([k, v]) => k === "ignored" || v === null))).toBe(true);
+    expect(await applyLauncherSettings(mockGameDir(), ["1.21.1", "樱花生存"])).toEqual({ applied: [] });
+  });
+
+  it("写入：ids 为空报 invalid_argument；实例正忙报 instance_busy；读不出的设置文件报 foreign_instance_invalid", async () => {
+    expect(await applyLauncherSettings(mockGameDir(), []).catch((e: unknown) => e)).toMatchObject({ code: "invalid_argument", detail: { field: "ids" } });
+    const hold = acquireMockInstance("1.21.1", "installing");
+    expect(await applyLauncherSettings(mockGameDir(), ["1.21.1"]).catch((e: unknown) => e)).toMatchObject({ code: "instance_busy" });
+    hold.release();
+
+    const path = `${mockGameDir()}\\versions\\1.21.1\\PCL\\Setup.ini`;
+    seedMockLauncherSettings([{ kind: "unreadable", id: "1.21.1", path, reason: "不是有效的 UTF-8 文本" }]);
+    expect((await previewLauncherSettings()).broken).toEqual([{ id: "1.21.1", path, reason: `无法解析 ${path}：不是有效的 UTF-8 文本` }]);
+    expect(await applyLauncherSettings(mockGameDir(), ["1.21.1"]).catch((e: unknown) => e)).toMatchObject({ code: FOREIGN_INSTANCE_INVALID, detail: { path } });
+    seedMockLauncherSettings([]);
+    expect(await previewLauncherSettings()).toEqual({ game_dir: mockGameDir(), entries: [], broken: [] });
+  });
+});
