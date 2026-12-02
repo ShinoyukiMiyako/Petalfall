@@ -26,6 +26,8 @@ export interface DevToolsCardProps {
   plugins: readonly PluginSummaryDto[];
   /** 正在读取安装预览的来源（"package"、"folder"）；没有为 null。 */
   previewing: string | null;
+  /** 分区任意入口正在读取安装预览：旁加载入口禁用，避免并发触发预览。 */
+  previewBusy?: boolean;
   onPreview: (source: PluginInstallSource) => void;
   onOpenLog: (pluginId: string) => void;
   onOpenValidator: () => void;
@@ -56,16 +58,18 @@ function LogRow({ plugins, onOpenLog }: Pick<DevToolsCardProps, "plugins" | "onO
   );
 }
 
-export function DevToolsCard({ plugins, previewing, onPreview, onOpenLog, onOpenValidator }: DevToolsCardProps) {
+export function DevToolsCard({ plugins, previewing, previewBusy, onPreview, onOpenLog, onOpenValidator }: DevToolsCardProps) {
   const { pickFile } = useShell();
   const pickFolder = usePickFolder();
   const run = useRunner();
 
   const fromFile = async () => {
+    if (previewBusy) return;
     const picked = await run(() => pickFile("plugin"), c.pickFailed);
     if (picked.ok && picked.value !== null) onPreview({ kind: "package", path: picked.value });
   };
   const fromFolder = async () => {
+    if (previewBusy) return;
     const picked = await run(() => pickFolder("", c.pickFolderTitle), c.pickFailed);
     if (picked.ok && picked.value !== null) onPreview({ kind: "folder", path: picked.value });
   };
@@ -74,12 +78,12 @@ export function DevToolsCard({ plugins, previewing, onPreview, onOpenLog, onOpen
     <Card>
       <CardHeader title={c.title} subtitle={c.subtitle} icon="wrench" />
       <SettingRow title={c.fromFile} description={c.fromFileDesc}>
-        <Button size="sm" variant="ghost" icon="file" loading={previewing === "package"} onClick={() => void fromFile()}>
+        <Button size="sm" variant="ghost" icon="file" loading={previewing === "package"} disabled={Boolean(previewBusy) && previewing !== "package"} onClick={() => void fromFile()}>
           {c.pickFile}
         </Button>
       </SettingRow>
       <SettingRow title={c.loadFolder} description={c.loadFolderDesc}>
-        <Button size="sm" variant="ghost" icon="folder-open" loading={previewing === "folder"} onClick={() => void fromFolder()}>
+        <Button size="sm" variant="ghost" icon="folder-open" loading={previewing === "folder"} disabled={Boolean(previewBusy) && previewing !== "folder"} onClick={() => void fromFolder()}>
           {c.pickFolder}
         </Button>
       </SettingRow>

@@ -6,7 +6,7 @@
 // 详情、安装预览、日志与界面校验都是弹窗，同一时刻只开一个：从详情点「更新」时，预览读到后原地换成预览弹窗。
 
 import { AnimatePresence } from "framer-motion";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PLUGIN_COPY } from "../../../copy/plugins";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { useRunner } from "../../../shell/useRunner";
@@ -135,13 +135,38 @@ function PluginsBody({ overview }: { overview: PluginOverviewDto }) {
   const [dialog, setDialog] = useState<PluginDialog | null>(null);
   const [previewing, setPreviewing] = useState<PluginInstallSource | null>(null);
   const running = pluginSystemRunning(overview);
+  const runningRef = useRef(running);
+  runningRef.current = running;
+  const dialogRef = useRef(dialog);
+  dialogRef.current = dialog;
+  const previewInFlight = useRef(false);
+  const previewSeq = useRef(0);
   const close = () => setDialog(null);
 
+  // 插件系统关闭或被远程停用时立即清空弹窗与在途预览，避免重新开启后复活旧弹窗或晚到结果顶开预览
+  useEffect(() => {
+    if (!running) {
+      previewSeq.current += 1;
+      previewInFlight.current = false;
+      setPreviewing(null);
+      setDialog(null);
+    }
+  }, [running]);
+
+  const isPreviewOpen = () => dialogRef.current?.kind === "preview";
+
   const preview = async (source: PluginInstallSource) => {
+    if (!runningRef.current || previewInFlight.current || isPreviewOpen()) return;
+    previewInFlight.current = true;
+    const seq = ++previewSeq.current;
     setPreviewing(source);
     const outcome = await run(() => previewInstall(source), PLUGIN_DETAIL_COPY.previewFailed);
+    if (previewSeq.current !== seq) return;
+    previewInFlight.current = false;
     setPreviewing(null);
-    if (outcome.ok) setDialog({ kind: "preview", preview: outcome.value });
+    if (outcome.ok && runningRef.current && !isPreviewOpen()) {
+      setDialog({ kind: "preview", preview: outcome.value });
+    }
   };
 
   const find = (id: string) => overview.plugins.find((plugin) => plugin.id === id);
@@ -149,6 +174,7 @@ function PluginsBody({ overview }: { overview: PluginOverviewDto }) {
   const detail = running && dialog !== null && dialog.kind === "detail" ? find(dialog.id) : undefined;
   const logged = running && dialog !== null && dialog.kind === "log" ? find(dialog.id) : undefined;
   const indexPreviewing = previewing !== null && previewing.kind === "index" ? previewing.id : null;
+  const previewBusy = previewing !== null;
 
   return (
     <>
@@ -159,11 +185,12 @@ function PluginsBody({ overview }: { overview: PluginOverviewDto }) {
       )}
       <SystemCard overview={overview} />
       <InstalledCard overview={overview} onOpen={(id) => setDialog({ kind: "detail", id })} />
-      {running && <IndexCard previewing={indexPreviewing} onInstall={(entry, version) => void preview({ kind: "index", id: entry.id, version })} />}
+      {running && <IndexCard previewing={indexPreviewing} previewBusy={previewBusy} onInstall={(entry, version) => void preview({ kind: "index", id: entry.id, version })} />}
       {running && overview.developer_mode && (
         <DevToolsCard
           plugins={overview.plugins}
           previewing={previewing === null || previewing.kind === "index" ? null : previewing.kind}
+          previewBusy={previewBusy}
           onPreview={(source) => void preview(source)}
           onOpenLog={(id) => setDialog({ kind: "log", id })}
           onOpenValidator={() => setDialog({ kind: "validator" })}

@@ -315,6 +315,78 @@ describe("插件分区：从索引安装", () => {
     expect(row?.textContent).toContain("需要更新版本的");
     expect(() => button(`安装「${BOARD_NAME}」`)).toThrow();
   });
+
+  it("安装预览进行中时禁用其余安装按钮并互斥，不允许并发点击偷换弹窗", async () => {
+    await enableSystem(true);
+    let resolveFirst!: (value: PluginInstallPreviewDto) => void;
+    const firstPending = new Promise<PluginInstallPreviewDto>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const firstResult = await mockInvoke<PluginInstallPreviewDto>("preview_plugin_install", { source: { kind: "index", id: BOARD, version: "1.2.0" } });
+    ipc.overrides.set("preview_plugin_install", () => firstPending);
+
+    await mount();
+    const boardBtn = button(`安装「${BOARD_NAME}」`);
+    const exportBtn = button("安装「Mod 清单导出」");
+    const fileBtn = button("选择文件");
+
+    act(() => {
+      boardBtn.click();
+      exportBtn.click();
+    });
+    await flush();
+
+    expect(callsOf(ipc, "preview_plugin_install")).toHaveLength(1);
+    expect(exportBtn.disabled).toBe(true);
+    expect(fileBtn.disabled).toBe(true);
+
+    resolveFirst(firstResult);
+    await flush();
+
+    expect(dialogTitle()).toBe(BOARD_NAME);
+    expect(callsOf(ipc, "preview_plugin_install")).toHaveLength(1);
+  });
+
+  it("关闭插件系统时立即清空已打开弹窗与在途预览，重新开启后不会复活旧弹窗", async () => {
+    await enableSystem();
+    let resolvePreview!: (value: PluginInstallPreviewDto) => void;
+    const pendingPreview = new Promise<PluginInstallPreviewDto>((resolve) => {
+      resolvePreview = resolve;
+    });
+    const previewData = await mockInvoke<PluginInstallPreviewDto>("preview_plugin_install", { source: { kind: "index", id: BOARD, version: "1.2.0" } });
+    ipc.overrides.set("preview_plugin_install", () => pendingPreview);
+
+    await mount();
+    await click(button(`安装「${BOARD_NAME}」`));
+    expect(callsOf(ipc, "preview_plugin_install")).toHaveLength(1);
+
+    // 预览在途时关闭插件系统，随后旧预览返回，再重新开启系统：不应复活旧预览弹窗
+    await click(toggle("启用插件"));
+    resolvePreview(previewData);
+    await flush();
+    await click(toggle("启用插件"));
+    expect(live(OPEN_DIALOG)).toEqual([]);
+
+    // 弹窗已打开时关闭插件系统（通过远程停用或开关），重新开启后也不应复活
+    ipc.overrides.delete("preview_plugin_install");
+    await click(button(`安装「${BOARD_NAME}」`));
+    expect(dialogTitle()).toBe(BOARD_NAME);
+
+    // 通过关闭按钮外的系统开关状态变化模拟停用再重开
+    const offOverview = { ...(await mockInvoke<PluginOverviewDto>("plugin_overview")), system_enabled: false };
+    const onOverview = { ...offOverview, system_enabled: true };
+    ipc.overrides.set("plugin_overview", () => offOverview);
+    await mockInvoke("set_plugin_system", { enabled: false });
+    const { invalidatePluginOverview } = await import("../../../state/queries/plugins");
+    act(() => invalidatePluginOverview());
+    await flush();
+    expect(live(OPEN_DIALOG)).toEqual([]);
+
+    ipc.overrides.set("plugin_overview", () => onOverview);
+    act(() => invalidatePluginOverview());
+    await flush();
+    expect(live(OPEN_DIALOG)).toEqual([]);
+  });
 });
 
 describe("插件分区：详情", () => {

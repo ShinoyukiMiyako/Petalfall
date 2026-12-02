@@ -27,10 +27,12 @@ const ROW_SKELETON = 56;
 export interface IndexCardProps {
   /** 正在读取安装预览的条目 id；没有为 null。 */
   previewing: string | null;
+  /** 分区任意入口正在读取安装预览：其余安装或更新按钮禁用，避免并发触发预览。 */
+  previewBusy?: boolean;
   onInstall: (entry: PluginIndexEntryDto, version: string) => void;
 }
 
-function EntryTrailing({ entry, previewing, onInstall }: { entry: PluginIndexEntryDto } & IndexCardProps) {
+function EntryTrailing({ entry, previewing, previewBusy, onInstall }: { entry: PluginIndexEntryDto } & IndexCardProps) {
   const action = indexEntryAction(entry);
   switch (action.kind) {
     case "needs-newer":
@@ -53,6 +55,7 @@ function EntryTrailing({ entry, previewing, onInstall }: { entry: PluginIndexEnt
           variant={action.kind === "install" ? "secondary" : "primary"}
           icon="download"
           loading={previewing === entry.id}
+          disabled={Boolean(previewBusy) && previewing !== entry.id}
           aria-label={action.kind === "install" ? c.installAria(entry.name) : c.updateAria(entry.name)}
           onClick={() => onInstall(entry, action.version)}
         >
