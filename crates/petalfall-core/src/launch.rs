@@ -46,7 +46,7 @@ use crate::data_format::GuardMode;
 use crate::error::{CoreError, OfflineFallbackRefusal};
 use crate::event::{CoreEvent, DownloadProgress};
 use crate::facade::Petalfall;
-use crate::session::GameRun;
+use crate::session::{GameRun, TrialRun};
 use crate::workdir::{discovered, read_version_json};
 
 /// 启动的九个阶段，判别值即阶段下标。
@@ -302,6 +302,19 @@ pub struct LaunchRequest {
     pub game_log: Option<LogBatchSink>,
     /// 启动后直接进入存档或加入服务器；`None` 为停在标题画面。
     pub quick_play: Option<QuickPlay>,
+}
+
+/// 崩溃排查一轮试跑的输入。版本链、实例设置与 Java 取原实例的，工作目录与会话日志目录换成副本里的；身份固定为
+/// 离线角色 [`crate::bisect::TRIAL_PLAYER_NAME`]，调用方给不了账户；没有直达存档或服务器。
+// 排查的编排接上之前没有调用方。
+#[allow(dead_code)]
+pub(crate) struct TrialLaunch<'a> {
+    pub version_id: &'a str,
+    pub working_dir: &'a Path,
+    pub logs_dir: &'a Path,
+    pub game_log: LogBatchSink,
+    /// 测试绕开本机 Java 探测；生产为 `None`。
+    pub java_override: Option<JavaChoice>,
 }
 
 /// 各账户最近一次账户类启动失败，键为账户 uuid。只在内存里：降级放行要的是「刚才亲眼看到验证失败」，
@@ -801,6 +814,18 @@ impl Petalfall {
             Some(JavaChoice::Path(java)),
         )
         .await
+    }
+
+    /// 拉起一轮试跑。阶段与失败的语义同 [`Petalfall::launch`]。
+    // 排查的编排接上之前没有调用方。
+    #[allow(dead_code)]
+    pub(crate) async fn launch_trial(
+        &self,
+        trial: TrialLaunch<'_>,
+        events: &LaunchEventSink,
+    ) -> Result<TrialRun, LaunchFailed> {
+        let _ = (trial, events);
+        unimplemented!("launch_trial")
     }
 
     async fn launch_inner(

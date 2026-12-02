@@ -302,6 +302,24 @@ pub enum CoreError {
     /// 要清理的版本目录不是启动器落下、没当实例用过的依赖版本：不在依赖版本记录里，或目录上有实例痕迹。什么都不动。
     #[error("版本 {id} 不是可清理的依赖版本")]
     NotHiddenVersion { id: String },
+    /// 这个实例不能做崩溃排查。
+    #[error("实例 {version_id} 无法排查崩溃：{}", reason.describe())]
+    BisectUnsupported {
+        version_id: String,
+        reason: crate::bisect::BisectUnsupportedReason,
+    },
+    /// 游戏目录所在磁盘放不下排查用的副本。`needed` 已含余量。
+    #[error(
+        "磁盘空间不足：排查需复制约 {} MB，{} 所在磁盘剩余 {} MB",
+        needed / (1024 * 1024),
+        path.display(),
+        available / (1024 * 1024)
+    )]
+    BisectNoSpace {
+        path: PathBuf,
+        needed: u64,
+        available: u64,
+    },
 }
 
 /// 不能换皮肤的原因。[`SkinChangeRefusal::as_str`] 是给前端分支用的稳定码。

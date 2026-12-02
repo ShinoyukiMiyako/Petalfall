@@ -458,14 +458,14 @@ fn game_log(session_id: &str, version_id: &str, batch: Vec<LogLine>) -> GameLogD
     }
 }
 
-fn busy(err: SessionBusy) -> CommandError {
+pub(crate) fn busy(err: SessionBusy) -> CommandError {
     let phase = if err.running { "running" } else { "loading" };
     CommandError::new(BUSY, err.to_string())
         .with_detail(json!({ "reason": err.reason, "version_id": err.version_id, "phase": phase }))
 }
 
 /// 会话表不收这次启动。会话 id 就是前端给的 task_id，重复只会是前端复用了还在进行的那一次的 id。
-fn refused(err: ReserveRefused) -> CommandError {
+pub(crate) fn refused(err: ReserveRefused) -> CommandError {
     match err {
         ReserveRefused::Busy(err) => busy(err),
         ReserveRefused::Duplicate(err) => CommandError::invalid_argument(err.to_string())
@@ -474,7 +474,7 @@ fn refused(err: ReserveRefused) -> CommandError {
 }
 
 /// 启动失败转成命令错误：可处理的失败用失败码，插值参数平铺进 `detail`，原因链放 `detail.causes`。
-fn launch_error(err: LaunchFailed) -> CommandError {
+pub(crate) fn launch_error(err: LaunchFailed) -> CommandError {
     let failure = match err {
         LaunchFailed::Core(err) => return err.into(),
         LaunchFailed::Failure(failure) => failure,

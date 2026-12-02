@@ -150,6 +150,9 @@ pub fn run() {
             app.manage(commands::launch::RunningGame::default());
             // 门面与实例占用表都已就位；前端加载要几百毫秒，接回的各局赶在它之前进会话表，启动先等接回做完。
             commands::launch::reattach_in_background(app.handle());
+            // -- crash_bisect --
+            app.manage(commands::crash_bisect::CrashBisectSlot::default());
+            commands::crash_bisect::sweep_in_background(app.handle());
             // -- accounts --
             app.manage(commands::accounts::MicrosoftLoginSlot::default());
             app.manage(commands::accounts::AuthlibPendingSlot::default());
@@ -276,6 +279,9 @@ pub fn run() {
             commands::diagnostics::last_launch_log,
             commands::diagnostics::log_diagnostic,
             commands::diagnostics::export_diagnostic_bundle,
+            // -- crash_bisect --
+            commands::crash_bisect::start_crash_bisect,
+            commands::crash_bisect::crash_bisect_status,
             // -- mods --
             commands::mods::list_mods,
             commands::mods::set_mod_enabled,

@@ -10,6 +10,7 @@ pub mod accounts;
 pub mod appearance;
 pub mod art;
 pub mod config;
+pub mod crash_bisect;
 pub mod diagnostics;
 pub mod discover;
 pub mod error;

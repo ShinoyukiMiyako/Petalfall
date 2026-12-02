@@ -331,6 +331,50 @@ async fn settle(info: RunInfo, end: SessionEnd) -> Finished {
     Finished { exit, problems }
 }
 
+/// 崩溃排查的一轮试跑：与 [`GameRun`] 同一套进程与会话日志，收尾不记游玩时长、不存崩溃报告。
+// 排查的编排接上之前没有调用方。
+#[allow(dead_code)]
+pub(crate) struct TrialRun {
+    run: GameRun,
+}
+
+#[allow(dead_code)]
+impl TrialRun {
+    pub(crate) fn new(run: GameRun) -> Self {
+        Self { run }
+    }
+
+    pub(crate) fn kill_switch(&self) -> KillSwitch {
+        self.run.kill_switch()
+    }
+
+    /// 这一局的会话时钟，与游戏输出行的时刻同源。
+    pub(crate) fn clock(&self) -> SessionClock {
+        self.run.info.clock
+    }
+
+    pub(crate) fn running_since(&self) -> u64 {
+        self.run.running_since()
+    }
+
+    /// 等进程退出并收尾：写会话日志的结局；判定为崩溃时按与玩家那一局同一套来源（会话日志、crash-reports、
+    /// hs_err）诊断，报告只交回调用方。
+    pub(crate) async fn finish(self) -> TrialFinished {
+        unimplemented!("TrialRun::finish")
+    }
+}
+
+/// 试跑的收尾产物。
+#[allow(dead_code)]
+pub(crate) struct TrialFinished {
+    pub exit: GameExit,
+    /// `exit.crashed` 时的诊断；没崩为 `None`。
+    pub crash: Option<CrashReport>,
+    pub session_log: Option<PathBuf>,
+    /// 收尾中遇到的问题，只记日志，不影响判定。
+    pub problems: Vec<CoreError>,
+}
+
 /// 准入被拒的原因，序列化成 BUSY 的 `detail.reason`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
