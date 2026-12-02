@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   artStatusFromDto,
   artUrl,
+  capeUrl,
   createThumbResolver,
   draftSkinUrl,
   getArtStatus,
@@ -128,7 +129,7 @@ describe("artUrl", () => {
   });
 });
 
-describe("panoramaUrl / skinUrl / draftSkinUrl / thumbUrl", () => {
+describe("panoramaUrl / skinUrl / capeUrl / draftSkinUrl / thumbUrl", () => {
   it("全景只在对象可用时有地址，且只有正面一张", () => {
     expect(panoramaUrl()).toBeNull();
     setArtStatus({ source: null, panorama: true });
@@ -141,6 +142,18 @@ describe("panoramaUrl / skinUrl / draftSkinUrl / thumbUrl", () => {
     expect(() => skinUrl(key.toUpperCase())).toThrow("40 位");
     expect(() => skinUrl(key.slice(1))).toThrow("40 位");
     expect(() => skinUrl("../" + key.slice(3))).toThrow("40 位");
+  });
+
+  it("远程披风按 sha1 走 /cape/，与皮肤分开寻址，键必须是 40 位小写十六进制", () => {
+    const key = "fedcba9876543210fedcba9876543210fedcba98";
+    expect(capeUrl(key)).toBe(`${ORIGIN}/cape/${key}.png`);
+    expect(capeUrl(key)).not.toBe(skinUrl(key));
+    expect(() => capeUrl(key.toUpperCase())).toThrow("披风缓存键");
+    expect(() => capeUrl(key.slice(1))).toThrow("40 位");
+    expect(() => capeUrl(`${key}0`)).toThrow("40 位");
+    expect(() => capeUrl("../" + key.slice(3))).toThrow("40 位");
+    expect(() => capeUrl(`${key.slice(0, 39)}g`)).toThrow("40 位");
+    expect(() => capeUrl("")).toThrow("40 位");
   });
 
   it("皮肤草稿按草稿键走 /draft/，键必须是 40 位小写十六进制", () => {
