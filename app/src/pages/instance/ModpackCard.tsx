@@ -19,7 +19,8 @@ import { KV, type KVRow } from "../../ui/KV";
 import { LabelSlot } from "../../ui/LabelSlot";
 import { Loadable } from "../../ui/Loadable";
 import { Skeleton } from "../../ui/Skeleton";
-import { HERO_COPY, MODPACK_CARD_COPY, SOURCE_LABEL } from "./copy";
+import { HERO_COPY, SOURCE_LABEL } from "./copy";
+import { MODPACK_CARD_COPY } from "./modpack/copy";
 import styles from "./ModpackCard.module.css";
 import { loadableView, useModuleView } from "./parts";
 
@@ -157,7 +158,7 @@ function CheckedBody({ rows, update, instanceId }: { rows: readonly KVRow[]; upd
         <Appear>
           {other !== null && (
             <p key="other-line" className={styles.note}>
-              {MODPACK_CARD_COPY.otherLine(lineLabel(other), other.version_number)}
+              {MODPACK_CARD_COPY.otherLine(lineLabel(other))}
             </p>
           )}
         </Appear>

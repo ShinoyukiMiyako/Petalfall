@@ -31,10 +31,11 @@ import type { MenuEntry } from "../../ui/Menu";
 import { MoreMenu } from "../../ui/MoreMenu";
 import { Tag } from "../../ui/Tag";
 import { TextInput } from "../../ui/TextInput";
-import { HERO_COPY, MODPACK_CARD_COPY, SOURCE_LABEL } from "./copy";
+import { HERO_COPY, SOURCE_LABEL } from "./copy";
 import { ExportModpackModal } from "./ExportModpackModal";
 import styles from "./instance.module.css";
 import { CREATE_COMMANDS } from "./model";
+import { MODPACK_CARD_COPY } from "./modpack/copy";
 import { MoveInstanceModal } from "./MoveInstanceModal";
 import type { InstanceOps } from "./ops";
 

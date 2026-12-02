@@ -16,7 +16,7 @@ import { DEFAULT_UI_SHAPE, UiShapeProvider } from "../../state/ui-shape";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, instanceDto, resetRecorder, settle } from "../../test/launcher";
-import { MODPACK_CARD_COPY } from "../instance/copy";
+import { MODPACK_CARD_COPY } from "../instance/modpack/copy";
 import LibraryPage from "./index";
 import styles from "./library.module.css";
 import { resetLibraryView } from "./view-state";

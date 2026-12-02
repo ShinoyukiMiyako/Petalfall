@@ -243,6 +243,9 @@ export const LAUNCH_COPY = {
   queuedTitle: "等待安装",
   queuedDetail: (position: number) => `排队中 · 第 ${position} 位`,
   installingTitle: (pct: string) => `正在安装 ${pct}`,
+  /** 整合包的就地更新与回滚借安装中的占用，启动入口按任务换说法。 */
+  updatingTitle: (pct: string) => `正在更新整合包 ${pct}`,
+  rollingBackTitle: (pct: string) => `正在回滚整合包 ${pct}`,
   busyElsewhere: "另一个游戏正在运行",
   /** 存档备份或恢复进行中，启动入口的禁用原因。 */
   savesBusy: "正在备份或恢复存档，完成后才能启动",
@@ -271,6 +274,8 @@ export const AVATAR_LINE = {
   crashed: "已崩溃，点击查看诊断",
   queued: (position: number) => `等待安装 · 第 ${position} 位`,
   installing: (pct: string) => `安装中 · ${pct}`,
+  updating: (pct: string) => `更新整合包 · ${pct}`,
+  rollingBack: (pct: string) => `回滚整合包 · ${pct}`,
   /** 只给修得好的损坏实例。 */
   broken: "需要修复",
   /** 整合包没导入完：补全补不回整合包里的 Mod 与配置，菜单第一项是重新导入。 */
@@ -883,6 +888,12 @@ export const TASK_TEXT = {
   createDetail: (name: string) => `新实例${instanceMention(name)}`,
   modpackTitle: (name: string) => `导入整合包 ${name}`,
   modpackDetail: (version: string, modCount: number | null) => (modCount === null ? version : `${version} · ${modCount} 个 Mod`),
+  /** 整合包的就地更新、回滚与处理中断：标题只写整合包名（已过滤），实例名写在详情里，改名时 renamedDetail 照常替换。 */
+  modpackUpdateTitle: (pack: string) => `更新整合包 ${pack}`,
+  modpackRollbackTitle: (pack: string) => `回滚整合包 ${pack}`,
+  modpackResumeTitle: (pack: string) => `继续整合包 ${pack} 中断的操作`,
+  modpackRevertTitle: (pack: string) => `回到整合包 ${pack} 中断前的版本`,
+  modpackUpdateDetail: (from: string, to: string, instance: string) => `${from} → ${to} · ${instanceMention(instance)}`,
   repairTitle: (name: string) => `补全「${name}」的游戏文件`,
   reinstallLoaderTitle: (name: string) => `重新安装「${name}」的加载器`,
   /** 只靠主类探测到的加载器读不出版本号：有几个写几个，这时修复入口不能因为一句详情而走不通。 */
@@ -924,7 +935,7 @@ export const TASK_TEXT = {
   attempt: (k: number) => `第 ${k} 次尝试`,
 } as const;
 
-/** 新建、补全、导入与移动实例，导出整合包，恢复存档备份的各步；键与后端 InstallPhase::key 一致。「校验游戏文件」「解压本地库」与启动阶段表同一说法，「包内自带」与导入预览同一说法。 */
+/** 新建、补全、导入与移动实例，导出与就地更新整合包，恢复存档备份的各步；键与后端 InstallPhase::key 一致。「校验游戏文件」「解压本地库」与启动阶段表同一说法，「包内自带」与导入预览同一说法。 */
 export const INSTALL_PHASE_LABEL: Readonly<Record<InstallPhase, string>> = {
   metadata: "获取版本信息",
   loader_profile: "获取加载器信息",
@@ -955,6 +966,11 @@ export const INSTALL_PHASE_LABEL: Readonly<Record<InstallPhase, string>> = {
   restore_verify: "校验备份",
   restore_extract: "解压备份",
   restore_commit: "替换为恢复出的存档",
+  modpack_sync_plan: "核对整合包的新版本",
+  modpack_sync_fetch: "下载新版本的文件",
+  modpack_sync_apply: "替换实例里的文件",
+  modpack_sync_restore: "换回上一版的文件",
+  modpack_sync_resume: "处理上次中断的更新",
 };
 
 /** 分步任务当前在第几步。long 用在横幅这类整句处，short 用在胶囊、任务行这类窄处。 */
@@ -1168,6 +1184,9 @@ export const TASK_TOAST = {
   }),
   imported: (name: string, modCount: number | null) => (modCount === null ? { title: `「${name}」已导入` } : { title: `「${name}」已导入`, body: `含 ${modCount} 个 Mod` }),
   repaired: (name: string) => ({ title: `「${name}」已修复` }),
+  /** 整合包就地更新与回滚完成：标题固定，版本号已过滤。 */
+  modpackUpdated: (instance: string, version: string) => ({ title: "整合包已更新", body: `「${instance}」已更新到 ${version}` }),
+  modpackRolledBack: (instance: string, version: string) => ({ title: "整合包已回滚", body: `「${instance}」已回到 ${version}` }),
   loaderReinstalled: (name: string) => ({ title: `「${name}」的加载器已重新安装` }),
   /** 重试「关闭时中断」的新建时，发现它在中断之前已经装完了。 */
   installFinishedBeforeInterrupt: (name: string) => ({ title: `「${name}」已安装完成` }),
@@ -1462,6 +1481,12 @@ export const CONFIRM_COPY = {
   cancelRepair: (taskTitle: string, instance: string) => ({
     title: `取消${quoted(taskTitle)}？`,
     body: `「${instance}」的文件将保持不完整。之后可再次点击「修复实例」。`,
+    confirmLabel: "取消任务",
+  }),
+  /** 整合包的就地更新、回滚与处理中断：替换文件开始之后不再理会取消，做完才结束。 */
+  cancelModpackUpdate: (taskTitle: string, instance: string) => ({
+    title: `取消${quoted(taskTitle)}？`,
+    body: `开始替换文件之前取消，「${instance}」保持原样；替换一旦开始，会做完再结束。`,
     confirmLabel: "取消任务",
   }),
   cancelAll: (count: number, creating: number, repairing: number, downloads: number) => {
@@ -1764,6 +1789,7 @@ export const INSTANCE_IN_USE_COPY = {
   delete: (user: string) => `实例「${user}」正在使用它，结束后才能删除`,
   launch: (user: string) => `实例「${user}」正在使用它，结束后才能启动`,
   move: (user: string) => `实例「${user}」正在使用它，结束后才能移动`,
+  modpackUpdate: (user: string) => `实例「${user}」正在使用它，结束后才能更新整合包`,
 } as const;
 
 /** 依赖的实例在做什么，接在「正在」之后。 */
@@ -1793,6 +1819,7 @@ const INSTANCE_LOCK_REASON = {
     reinstallLoader: `正在改动此实例的 Mod、资源或设置，完成后才能${REINSTALL_LOADER_LABEL}`,
     delete: "正在改动此实例的 Mod、资源或设置，完成后才能删除",
     move: "正在改动此实例的 Mod、资源或设置，完成后才能移动",
+    modpackUpdate: "正在改动此实例的 Mod、资源或设置，完成后才能更新整合包",
   },
   /** 备份、恢复或导出存档进行中，游戏退出后的自动备份也算。 */
   backingUp: {
@@ -1801,6 +1828,7 @@ const INSTANCE_LOCK_REASON = {
     reinstallLoader: `正在备份或恢复此实例的存档，完成后才能${REINSTALL_LOADER_LABEL}`,
     delete: "正在备份或恢复此实例的存档，完成后才能删除",
     move: "正在备份或恢复此实例的存档，完成后才能移动",
+    modpackUpdate: "正在备份或恢复此实例的存档，完成后才能更新整合包",
   },
   /** 移到其他游戏目录进行中（排着的移动任务也算），与一切互斥。 */
   moving: {
@@ -1810,6 +1838,7 @@ const INSTANCE_LOCK_REASON = {
     reinstallLoader: `实例正在移动到其他游戏目录，完成后才能${REINSTALL_LOADER_LABEL}`,
     delete: "实例正在移动到其他游戏目录，完成后才能删除",
     move: "实例正在移动到其他游戏目录",
+    modpackUpdate: "实例正在移动到其他游戏目录，完成后才能更新整合包",
   },
 } as const;
 
@@ -1819,14 +1848,19 @@ const INSTANCE_LOCK_REASON = {
  */
 export const RETRY_MOVING_REASON = INSTANCE_LOCK_REASON.moving.move;
 
-/** 锁定原因的悬停文字；没有锁为 undefined，可以直接交给 disabledReason。 */
-export function lockReason(lock: InstanceLock | BaseBusyLock | null, kind: "mods" | "rename" | "repair" | "reinstallLoader" | "delete" | "move"): string | undefined {
+/** 依赖的实例正忙时被挡住的事，接在「结束后才能」之后。 */
+const BASE_BLOCKED_LABEL = { repair: "补全", reinstallLoader: REINSTALL_LOADER_LABEL, move: "移动", modpackUpdate: "更新整合包" } as const;
+
+/**
+ * 锁定原因的悬停文字；没有锁为 undefined，可以直接交给 disabledReason。
+ * modpackUpdate 是整合包的就地更新、回滚与处理中断：它们连同依赖的版本一起占住、借安装中的占用，锁的矩阵与补全相同。
+ */
+export function lockReason(lock: InstanceLock | BaseBusyLock | null, kind: "mods" | "rename" | "repair" | "reinstallLoader" | "delete" | "move" | "modpackUpdate"): string | undefined {
   if (lock === null) return undefined;
   if (typeof lock === "object") {
     if (lock.kind === "base_busy") {
-      if (kind !== "repair" && kind !== "reinstallLoader" && kind !== "move") throw new Error(`依赖的实例正忙只挡补全与移动，不会锁住 ${kind}`);
-      const blocked = kind === "repair" ? "补全" : kind === "move" ? "移动" : REINSTALL_LOADER_LABEL;
-      return `它依赖的实例「${lock.base}」正在${BASE_ACTIVITY_LABEL[lock.activity]}，结束后才能${blocked}`;
+      if (kind !== "repair" && kind !== "reinstallLoader" && kind !== "move" && kind !== "modpackUpdate") throw new Error(`依赖的实例正忙只挡补全、移动与更新整合包，不会锁住 ${kind}`);
+      return `它依赖的实例「${lock.base}」正在${BASE_ACTIVITY_LABEL[lock.activity]}，结束后才能${BASE_BLOCKED_LABEL[kind]}`;
     }
     if (kind === "mods") throw new Error("被别的实例当作基底时照样能改动 Mod，不会因此锁住 Mod 操作");
     return INSTANCE_IN_USE_COPY[kind](lock.usedBy);
@@ -1839,7 +1873,7 @@ export function lockReason(lock: InstanceLock | BaseBusyLock | null, kind: "mods
   if (kind === "rename") return lock === "running" ? INSTANCE_LOCK_REASON.renameRunning : INSTANCE_LOCK_REASON.renameInstalling;
   if (kind === "move") return lock === "running" ? INSTANCE_LOCK_REASON.moveRunning : INSTANCE_LOCK_REASON.moveInstalling;
   if (kind === "mods") return lock === "running" ? INSTANCE_LOCK_REASON.runningMods : INSTANCE_LOCK_REASON.installing;
-  if ((kind === "repair" || kind === "reinstallLoader") && lock === "installing") return INSTANCE_LOCK_REASON.repairInProgress;
+  if ((kind === "repair" || kind === "reinstallLoader" || kind === "modpackUpdate") && lock === "installing") return INSTANCE_LOCK_REASON.repairInProgress;
   return INSTANCE_LOCK_REASON.running;
 }
 

@@ -33,6 +33,9 @@ export const HERO_COPY = {
   /** 补全修不好是因为版本 JSON 读不出来（被占用、没有权限）：文件可能完好，标签不说文件不完整。 */
   brokenUnreadable: "无法读取版本 JSON",
   installing: (pct: string) => `安装中 ${pct}`,
+  /** 整合包的就地更新与回滚借安装中的占用，标签按任务换说法。 */
+  updating: (pct: string) => `更新中 ${pct}`,
+  rollingBack: (pct: string) => `回滚中 ${pct}`,
   installingQueued: "等待安装",
   /** 后端报告实例在备份、恢复或导出存档（游戏退出后的自动备份也算）。 */
   backingUp: "正在备份存档…",
@@ -476,6 +479,13 @@ export const MODS_COPY = {
   batchRemoveBody: (count: number, size: number) => `将删除选中的 ${count} 个文件（共 ${formatBytes(size)}），此操作无法回滚。之后可从发现页重新安装。`,
   batchRemoveDependents: (names: readonly string[]) => `${names.join("、")} 以选中的 Mod 为前置，移除后可能无法加载。`,
   batchRemoveBroughtIn: (names: readonly string[]) => `由选中的 Mod 带入的前置 ${names.join("、")} 将保留。如不再需要，可单独移除。`,
+
+  /** 整合包记录里的 Mod：更新整合包时按记录换回，直接删除的下次还会补回。 */
+  packTag: "来自整合包",
+  packTip: "由整合包提供，更新整合包时将一并更换。",
+  packModifiedTip: "已单独更改。下次更新整合包时将换回整合包的版本。",
+  removePackNote: "此 Mod 来自整合包，删除后下次更新整合包时将补回。如不需要，请改为停用。",
+  batchRemovePackNote: (n: number) => `其中 ${n} 个来自整合包，删除后下次更新整合包时将补回。如不需要，请改为停用。`,
 } as const;
 
 export const SOURCE_LABEL = { modrinth: "Modrinth", curseforge: "CurseForge" } as const;
@@ -498,6 +508,7 @@ export const UPDATE_PREVIEW_COPY = {
   cancel: "取消",
   confirm: (count: number) => `更新 ${count} 个`,
   nonePicked: "请至少勾选一个 Mod",
+  packNote: (n: number) => `其中 ${n} 个来自整合包，下次更新整合包时将换回整合包的版本。`,
 } as const;
 
 // ---------------------------------------------------------------- 设置
@@ -811,24 +822,4 @@ export const CRASH_PAGE_COPY = {
     gpu: GPU_COPY.readFailed,
   },
   retry: "重试",
-} as const;
-
-export const MODPACK_CARD_COPY = {
-  title: "整合包",
-  kvSource: "来源",
-  kvPack: "名称与版本",
-  kvUpdate: "更新",
-  checkUpdates: "检查更新",
-  checking: "正在检查…",
-  openOnPlatform: (platform: string) => `在 ${platform} 上查看`,
-  openFailed: "无法打开整合包的平台页面",
-  newer: (version: string) => `有新版本 ${version}`,
-  upToDate: "已是最新版本",
-  otherLine: (line: string, version: string) => `另有面向 ${line} 的版本 ${version}`,
-  currentMissing: (platform: string) => `在 ${platform} 上未找到当前版本`,
-  offline: (platform: string) => `上次检查未能连接到 ${platform}`,
-  lastChecked: (when: string) => `上次检查：${when}`,
-  notCheckedLocal: "从本地文件导入，不检查更新",
-  notCheckedPlatform: (platform: string) => `${platform} 整合包不检查更新`,
-  newerTag: "有新版本",
 } as const;
