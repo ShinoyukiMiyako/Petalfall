@@ -7,21 +7,32 @@
 //!   被拒的版本，按固定的先后得出一个状态（[`judge_switch`]）。
 //! - 出厂底线是构建时写进包里的、比本包慢的各通道当时验过签的最高版本；装上这个包之后、第一次检查之前，见过的版本
 //!   可能还是空的，底线补上这一段（[`release_floors`]）。
+//! - 三条命令：[`prepare_channel_switch`] 照检查取一次清单再判定；[`download_channel_switch`] 重查、重判之后另用
+//!   [`switch_checker`] 取到目标版本，下载、核载荷头、收进槽位；[`cancel_channel_switch`] 丢掉已下载的切换包。
+//!   安装仍走 `install_update`。
 
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
+use petalfall_core::data_format::DATA_FORMAT;
 use petalfall_core::release::order::{compare_versions, Channel};
 use semver::Version;
 use serde_json::{json, Value};
 use tauri::{AppHandle, State};
+use tauri_plugin_updater::{RemoteRelease, Update, Updater};
 
 use crate::commands::error::{code, CommandError};
-use crate::commands::update_channels::channel_relation;
+use crate::commands::update_channels::{channel_pubkey, channel_relation};
+use crate::commands::update_package::vet_switch_download;
+use crate::commands::update_slot::{Generation, SlotError};
 use crate::commands::updater::{
-    ChannelHeadDto, ChannelHeadState, ChannelRelation, RefusalReason, RefusedUpdateDto,
-    SwitchJudgmentDto, SwitchPreparationDto, SwitchState, UpdateDto, UpdaterInfoDto, UpdaterState,
+    channel_builder, channel_endpoints, conclude_fetched, download_plan, download_with_progress,
+    fetch_conclusion, info_now, read_check_plan, unless_cancelled, update_dto, updater_error,
+    ChannelFetch, ChannelHeadDto, ChannelHeadState, ChannelRelation, CheckPlan, RefusalReason,
+    RefusedUpdateDto, ReleaseRecord, SwitchJudgmentDto, SwitchPreparationDto, SwitchState,
+    UpdateDto, UpdaterInfoDto, UpdaterState,
 };
+use crate::events::CoreEventForwarder;
 use crate::facade::Facade;
 use crate::tasks::TaskRegistry;
 
@@ -332,26 +343,167 @@ pub(crate) fn switch_download_error(judgment: &SwitchJudgmentDto) -> Option<Comm
     Some(error)
 }
 
-/// 三条切换命令还没接上时统一报的错：调用方拿到的是明确的失败，不会被当成某种判定。
-fn not_wired(command: &str) -> CommandError {
-    CommandError::new(
-        code::UPDATE_NOT_AVAILABLE,
-        format!("{command} 尚未接入，立即切换暂不可用"),
-    )
+/// 立即切换取包用的检查器：只为严格旧于当前版本的清单造出更新，比较之前把清单头记进 `record`（[`strictly_older`]）。
+///
+/// 另关掉插件的装完重开、追加两个安装参数，插件拼成 `/P /UPDATE /R /CHANNELSWITCH` 交给引导程序：`/CHANNELSWITCH`
+/// 让引导程序按切换通道的判定表放行装回较早的版本，重开改由引导程序按 `/R` 做。插件重开时会把参数接在启动器参数
+/// 之后，引导程序不再当开关认，所以两项必须一起配。插件把它们带进造出的每一个 Update，外壳只在这里这样配，也只经
+/// [`download_channel_switch`] 用：判定与重查都用自动检查的检查器。
+fn switch_checker(
+    app: &AppHandle,
+    channel: Channel,
+    endpoint: &str,
+    record: ReleaseRecord,
+) -> tauri_plugin_updater::Result<Updater> {
+    channel_builder(app, channel, endpoint)?
+        .version_comparator(strictly_older(record))
+        .restart_after_install(false)
+        .installer_args(["/R", "/CHANNELSWITCH"])
+        .build()
 }
 
-/// 立即切换前的检查与判定：与 check_update 同样取一次清单并落进槽位，再按 [`judge_switch`] 判定，ready 时给出候选。
+/// 立即切换的比较器，与自动检查的比较器对称：清单给的版本严格旧于正在运行的版本才造出更新，按 semver 优先级比
+/// （[`compare_versions`]），只差构建元数据的两个版本算同一版。判之前把插件交来的清单头存进 `record`，造不出更新时
+/// 日志据它说清单此刻给的是哪一版。
+fn strictly_older(record: ReleaseRecord) -> impl Fn(Version, RemoteRelease) -> bool + Send + Sync {
+    move |current, release| {
+        let older = compare_versions(&release.version, &current).is_lt();
+        *record.lock().expect("记清单头的锁已中毒") = Some(release);
+        older
+    }
+}
+
+/// 偏好通道这次取到的可用清单头里，判定为可以切换时拼候选要用的几项。清单不签名，发布时间与更新说明只作显示。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TargetHead {
+    version: String,
+    date: Option<i64>,
+    notes: Option<String>,
+}
+
+/// 读出这次取清单要用的偏好与见过的版本（`read_check_plan`），并核对偏好比本包的通道慢：不慢时没有可以切换的目标，
+/// 报 `update_not_available`。
+async fn waiting_plan(facade: &Facade, current: &Version) -> Result<CheckPlan, CommandError> {
+    let plan = read_check_plan(facade, current, channel_pubkey).await?;
+    if channel_relation(plan.preference, plan.package) != ChannelRelation::Waiting {
+        return Err(CommandError::new(
+            code::UPDATE_NOT_AVAILABLE,
+            format!(
+                "更新通道 {} 不比当前版本所属的 {} 通道慢，没有可切换的版本",
+                plan.preference.as_str(),
+                plan.package.as_str()
+            ),
+        ));
+    }
+    Ok(plan)
+}
+
+/// 把这次取到的清单照 check_update 落进槽位（结论、各通道的结果与见过的版本，见 `conclude_fetched`），再按槽位此刻
+/// 的内容判定（[`judge_switch`]）。偏好通道整次失败、或期间改了偏好时照检查报错（`update_check_failed`、
+/// `update_source_stale`、`update_superseded`）。返回判定，以及偏好通道这次取到的可用清单头（没有时为 None）。
+///
+/// 清单头要在 `conclude_fetched` 之前取出：它收走各通道的结果，只交回槽位要的几项，比当前旧的清单头的更新说明不在其中。
+/// 落槽位与判定在同一次加锁里做，判定读到的正是这次落下的结果。
+async fn settle_and_judge(
+    facade: &Facade,
+    updater: &UpdaterState,
+    plan: &CheckPlan,
+    ticket: Generation,
+    fetched: Vec<ChannelFetch<Update>>,
+) -> Result<(SwitchJudgmentDto, Option<TargetHead>), CommandError> {
+    let head = fetched
+        .iter()
+        .find(|fetch| fetch.channel == plan.preference)
+        .and_then(|fetch| fetch.found.as_ref())
+        .map(|found| TargetHead {
+            version: found.head.version.to_string(),
+            date: found.date,
+            notes: found.notes.clone(),
+        });
+    let (heads, conclusion) =
+        conclude_fetched(facade, &updater.slot, plan, ticket, fetched).await?;
+    let mut slot = updater.slot();
+    slot.settle_check(ticket, heads, conclusion)?;
+    let judgment = judge_switch(&SwitchFacts {
+        current: &plan.current,
+        package: plan.package,
+        preference: plan.preference,
+        heads: slot.channel_heads(),
+        auto_candidate: slot.available.is_some(),
+        floors: release_floors(plan.package),
+        seen: plan.seen_version(plan.preference),
+        refused: slot.refused(),
+    })
+    .expect("偏好已核过比本包的通道慢，必有判定");
+    Ok((judgment, head))
+}
+
+/// prepare_channel_switch 给出的候选：判定为可以切换时是偏好通道清单上的那一版（switch 为真，通道是目标通道，
+/// 发布时间与更新说明取自清单头），否则为 None。`current` 是正在运行的版本。
+fn switch_candidate(
+    judgment: &SwitchJudgmentDto,
+    head: Option<TargetHead>,
+    current: &Version,
+) -> Option<UpdateDto> {
+    if judgment.state != SwitchState::Ready {
+        return None;
+    }
+    let head = head.expect("判定为可以切换，说明偏好通道这次取到了可用的清单头");
+    Some(UpdateDto {
+        version: head.version,
+        current_version: current.to_string(),
+        notes: head.notes,
+        date: head.date,
+        channel: judgment.target_channel,
+        switch: true,
+    })
+}
+
+/// 立即切换前的检查与判定：与 check_update 同样取一次清单并落进槽位（结果照常记进更新信息），再按 [`judge_switch`]
+/// 判定，可以切换时给出候选。判定结果不当错误报。
+///
+/// 不支持自更新报 `updater_unsupported`；有下载或安装进行中报 `update_busy`（检查本身不占忙碌标记，同 check_update，
+/// 只是这时判出可以切换也下载不了）；偏好不比本包的通道慢报 `update_not_available`；检查本身的失败照 check_update 报。
 #[tauri::command]
 pub async fn prepare_channel_switch(
     app: AppHandle,
     facade: State<'_, Facade>,
     updater: State<'_, UpdaterState>,
 ) -> Result<SwitchPreparationDto, CommandError> {
-    let _ = (app, facade, updater);
-    Err(not_wired("prepare_channel_switch"))
+    updater.require_supported()?;
+    if updater.slot().is_busy() {
+        return Err(SlotError::Busy.into());
+    }
+    // 先取号再读偏好，同 check_update：读完偏好之后才改的，号对不上，这次的结果落不进来。
+    let ticket = updater.slot().generation();
+    let plan = waiting_plan(&facade, &app.package_info().version).await?;
+    let fetched = fetch_conclusion(&app, &plan).await?;
+    let (judgment, head) = settle_and_judge(&facade, &updater, &plan, ticket, fetched).await?;
+    tracing::info!(
+        channel = judgment.target_channel.as_str(),
+        state = ?judgment.state,
+        version = ?judgment.version,
+        "立即切换的判定"
+    );
+    let candidate = switch_candidate(&judgment, head, &plan.current);
+    Ok(SwitchPreparationDto {
+        judgment,
+        candidate,
+    })
 }
 
-/// 重查、重判之后下载 `expected_version` 的切换包并核对载荷头，收进槽位。
+/// 长任务：重查、重判之后下载 `expected_version` 的切换包并校验签名，进度与换源事件同 download_update（同一 task_id
+/// 的 core-event），可经 `cancel_task(taskId)` 取消。
+///
+/// 分两步取包。先照 check_update 整套重查（只用自动检查的检查器）、落进槽位，按 [`judge_switch`] 重判：不是可以切换
+/// 时按 [`switch_download_error`] 报；偏好通道此刻的版本不是 `expected_version`（界面上的候选已过时）报
+/// `update_not_available`。再用 [`switch_checker`] 按 `channel_endpoints` 的先后单独问偏好通道，拿到版本等于
+/// `expected_version` 的更新为止：自动检查的检查器只为比当前新的版本造出更新，重查时插件不会为这一版造出来。都没拿到时，
+/// 有端点答了清单（期间清单变了）报 `update_not_available`，全都出错报 `update_check_failed`。
+///
+/// 换源之前问槽位（`ensure_switch_current`）；验过签的包先过载荷头关（[`vet_switch_download`]：没有切换能力位报
+/// `update_switch_target_unsupported`，读不了本机数据报 `update_data_too_new`，两者都丢弃并记进被拒的版本），再收进
+/// 槽位（`store_switch_download`）。重查、取包与取下载计划都看取消。有下载或安装进行中报 `update_busy`。
 #[tauri::command]
 pub async fn download_channel_switch(
     task_id: String,
@@ -361,19 +513,151 @@ pub async fn download_channel_switch(
     updater: State<'_, UpdaterState>,
     tasks: State<'_, TaskRegistry>,
 ) -> Result<UpdateDto, CommandError> {
-    let _ = (task_id, expected_version, app, facade, updater, tasks);
-    Err(not_wired("download_channel_switch"))
+    updater.require_supported()?;
+    let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
+    let outcome = async {
+        // 同 download_update：同一时间只有一次下载或安装，改通道也要等它结束；守卫随这个块结束放掉。
+        let _busy = updater.slot().try_begin_busy()?;
+        let task = tasks.register(&task_id)?;
+        let token = task.token();
+        let ticket = updater.slot().generation();
+        let plan = waiting_plan(&facade, &app.package_info().version).await?;
+        let fetched = unless_cancelled(token, fetch_conclusion(&app, &plan)).await?;
+        let (judgment, _) = settle_and_judge(&facade, &updater, &plan, ticket, fetched).await?;
+        if let Some(err) = switch_download_error(&judgment) {
+            return Err(err);
+        }
+        let target = judgment.target_channel;
+        let head = judgment
+            .version
+            .as_deref()
+            .expect("可以切换的判定必带清单头版本");
+        if head != expected_version {
+            return Err(CommandError::new(
+                code::UPDATE_NOT_AVAILABLE,
+                format!(
+                    "{} 通道当前的版本是 {head}，不是要切换的 {expected_version}",
+                    target.as_str()
+                ),
+            ));
+        }
+
+        let endpoints = channel_endpoints(target);
+        let update = unless_cancelled(token, async {
+            let mut answered = false;
+            let mut failure = None;
+            for endpoint in &endpoints {
+                let record = ReleaseRecord::default();
+                let checked = match switch_checker(&app, target, endpoint, Arc::clone(&record)) {
+                    Ok(checker) => checker.check().await,
+                    Err(err) => Err(err),
+                };
+                let offered = record
+                    .lock()
+                    .expect("记清单头的锁已中毒")
+                    .take()
+                    .map(|release| release.version.to_string());
+                match checked {
+                    Ok(Some(update)) if update.version == expected_version => return Ok(update),
+                    Ok(_) => {
+                        answered = true;
+                        tracing::warn!(
+                            endpoint,
+                            channel = target.as_str(),
+                            expected = %expected_version,
+                            ?offered,
+                            "重判之后再取清单，给出的已不是要切换的版本"
+                        );
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            endpoint,
+                            channel = target.as_str(),
+                            error = %err,
+                            "取切换包的清单失败"
+                        );
+                        failure = Some(err);
+                    }
+                }
+            }
+            Err(match failure {
+                Some(err) if !answered => updater_error(
+                    code::UPDATE_CHECK_FAILED,
+                    "取切换包的清单",
+                    Some(endpoints.as_slice()),
+                    err,
+                ),
+                _ => CommandError::new(
+                    code::UPDATE_NOT_AVAILABLE,
+                    format!(
+                        "{} 通道的清单已不再提供 {expected_version}",
+                        target.as_str()
+                    ),
+                ),
+            })
+        })
+        .await?;
+
+        let package = unless_cancelled(token, download_plan(&facade, &update)).await?;
+        let (bytes, source) = task
+            .run(download_with_progress(
+                &update,
+                &package.sources,
+                package.size,
+                events.sink(),
+                token,
+                || {
+                    updater
+                        .slot()
+                        .ensure_switch_current(ticket, &update.version)
+                        .map_err(CommandError::from)
+                },
+            ))
+            .await?;
+        // 交给安装程序之前看载荷头：包不对、没有切换能力或读不了本机数据时在这里挡下，不进槽位。
+        let bytes = vet_switch_download(
+            &mut updater.slot(),
+            ticket,
+            &update.version,
+            target,
+            bytes,
+            DATA_FORMAT,
+        )?;
+        let dto = UpdateDto {
+            switch: true,
+            ..update_dto(&update, target)
+        };
+        tracing::info!(
+            version = %update.version,
+            channel = target.as_str(),
+            source = %source.name,
+            size = bytes.len(),
+            "切换包下载并校验完成"
+        );
+        updater
+            .slot()
+            .store_switch_download(ticket, update, target, bytes)?;
+        Ok(dto)
+    }
+    .await;
+    events.finish().await;
+    outcome
 }
 
-/// 丢掉已下载、还没安装的切换包，返回之后的更新信息。
+/// 丢掉已下载、还没安装的切换包，返回之后的更新信息；没有切换包时什么都不做，普通更新包不动。有下载或安装进行中报
+/// `update_busy`：正在安装的包不能从底下抽走。
 #[tauri::command]
 pub async fn cancel_channel_switch(
     app: AppHandle,
     facade: State<'_, Facade>,
     updater: State<'_, UpdaterState>,
 ) -> Result<UpdaterInfoDto, CommandError> {
-    let _ = (app, facade, updater);
-    Err(not_wired("cancel_channel_switch"))
+    updater.require_supported()?;
+    {
+        let _busy = updater.slot().try_begin_busy()?;
+        updater.slot().discard_switch_download();
+    }
+    Ok(info_now(&facade, &updater, &app.package_info().version).await)
 }
 
 #[cfg(test)]
@@ -1219,6 +1503,147 @@ mod tests {
             let err = switch_download_error(&judgment(state, version))
                 .unwrap_or_else(|| panic!("{state:?} 应报错"));
             assert_eq!((err.code, err.detail), (code, detail), "{state:?}");
+        }
+    }
+
+    /// 立即切换的比较器只认严格旧于当前版本的清单，按 semver 优先级比：相等、更新、只差构建元数据的都不造更新。
+    /// 不管认不认，交来的清单头都记下。
+    #[test]
+    fn the_switch_comparator_takes_only_strictly_older_versions() {
+        let release = |version: &str| RemoteRelease {
+            version: v(version),
+            notes: None,
+            pub_date: None,
+            data: tauri_plugin_updater::RemoteReleaseInner::Dynamic(
+                tauri_plugin_updater::ReleaseManifestPlatform {
+                    url: tauri::Url::parse("https://petalfall.org/updates/beta/installer.exe")
+                        .unwrap(),
+                    signature: "sig".to_owned(),
+                },
+            ),
+        };
+        let current = v("1.0.0-dev.12");
+        for (offered, older) in [
+            ("1.0.0-beta.4", true),
+            ("1.0.0-dev.11", true),
+            ("1.0.0-dev.11+ci.3", true),
+            ("0.9.9", true),
+            ("1.0.0-dev.12", false),
+            ("1.0.0-dev.12+ci.7", false),
+            ("1.0.0-dev.13", false),
+            ("1.0.0", false),
+            ("1.1.0-beta.1", false),
+        ] {
+            let record = ReleaseRecord::default();
+            let comparator = strictly_older(Arc::clone(&record));
+            assert_eq!(
+                comparator(current.clone(), release(offered)),
+                older,
+                "{offered}"
+            );
+            let recorded = record.lock().unwrap().take().expect("比较器没记下清单头");
+            assert_eq!(recorded.version, v(offered), "{offered}");
+        }
+    }
+
+    /// `source` 里签名行以 `signature` 开头的顶层函数，从签名行到收尾那一行 `}`。
+    fn top_level_fn(source: &str, signature: &str) -> String {
+        let mut body = Vec::new();
+        for line in source
+            .lines()
+            .skip_while(|line| !line.starts_with(signature))
+        {
+            body.push(line);
+            if line.trim_end() == "}" {
+                break;
+            }
+        }
+        assert!(!body.is_empty(), "找不到 {signature}");
+        body.join("\n")
+    }
+
+    /// 换通道的安装参数与「装完不由插件重开」只配在切换检查器上：插件把它们带进造出的每一个 Update，配到别的检查器
+    /// 上，普通更新也会按切换通道去装。切换检查器从带通道公钥的构建器起步，只经下载切换包的命令用，判定与重查都用
+    /// 自动检查的检查器。要 AppHandle，单测里造不出来，钉住源码。
+    #[test]
+    fn only_the_switch_download_uses_the_switch_checker() {
+        let (source, _) = include_str!("update_switch.rs")
+            .split_once("#[cfg(test)]")
+            .unwrap();
+        let code = source
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let checker = top_level_fn(&code, "fn switch_checker(");
+        for needle in [
+            "channel_builder(app, channel, endpoint)?",
+            ".version_comparator(strictly_older(record))",
+            ".restart_after_install(false)",
+            r#".installer_args(["/R", "/CHANNELSWITCH"])"#,
+        ] {
+            assert!(checker.contains(needle), "{needle}\n{checker}");
+        }
+
+        let download = top_level_fn(&code, "pub async fn download_channel_switch(");
+        assert_eq!(download.matches("switch_checker(").count(), 1, "{download}");
+        assert_eq!(
+            code.matches("switch_checker(").count(),
+            2,
+            "定义一处，下载切换包的命令里调用一处"
+        );
+        // 重查与取下载计划要看取消，否则取消要等清单端点各自超时。
+        for step in [
+            "unless_cancelled(token, fetch_conclusion(&app, &plan)).await?",
+            "unless_cancelled(token, download_plan(&facade, &update)).await?",
+        ] {
+            assert!(download.contains(step), "{step}\n{download}");
+        }
+    }
+
+    /// 只有可以切换的判定带候选：偏好通道清单上的那一版，switch 为真、通道为目标通道，发布时间与更新说明取自清单头。
+    #[test]
+    fn only_a_ready_judgment_comes_with_a_candidate() {
+        let current = v("1.0.0-dev.60");
+        let head = || {
+            Some(TargetHead {
+                version: "1.0.0-beta.4".to_owned(),
+                date: Some(DATE),
+                notes: Some("修复若干问题".to_owned()),
+            })
+        };
+        let judgment = |state| SwitchJudgmentDto {
+            target_channel: Channel::Beta,
+            state,
+            version: Some("1.0.0-beta.4".to_owned()),
+            date: Some(DATE),
+        };
+        assert_eq!(
+            switch_candidate(&judgment(SwitchState::Ready), head(), &current),
+            Some(UpdateDto {
+                version: "1.0.0-beta.4".to_owned(),
+                current_version: "1.0.0-dev.60".to_owned(),
+                notes: Some("修复若干问题".to_owned()),
+                date: Some(DATE),
+                channel: Channel::Beta,
+                switch: true,
+            })
+        );
+        for state in [
+            SwitchState::Unknown,
+            SwitchState::NotPublished,
+            SwitchState::BelowFloor,
+            SwitchState::CaughtUp,
+            SwitchState::DataTooNew,
+            SwitchState::TargetUnsupported,
+            SwitchState::CheckFailed,
+        ] {
+            assert_eq!(
+                switch_candidate(&judgment(state), head(), &current),
+                None,
+                "{state:?}"
+            );
         }
     }
 }
