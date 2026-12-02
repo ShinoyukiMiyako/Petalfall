@@ -66,8 +66,10 @@ function rowMeta(plugin: PluginSummaryDto): string {
 /** 行尾的状态、待确认更新与新版本标签；都没有时为 undefined（行尾不占位）。 */
 function rowTags(plugin: PluginSummaryDto): ReactNode {
   const status = statusTag(plugin.status);
-  const update = plugin.pending_update === null ? plugin.update_available : null;
-  if (status === null && update === null && plugin.pending_update === null) return undefined;
+  const malicious = plugin.status === "revoked_malicious";
+  const pending = malicious ? null : plugin.pending_update;
+  const update = malicious || pending !== null ? null : plugin.update_available;
+  if (status === null && update === null && pending === null) return undefined;
   return (
     <span className={s.titleWithTag}>
       {status !== null && (
@@ -75,7 +77,7 @@ function rowTags(plugin: PluginSummaryDto): ReactNode {
           {status.label}
         </Tag>
       )}
-      {plugin.pending_update !== null && (
+      {pending !== null && (
         <Tag size="sm" tone="info">
           {PLUGIN_LIST_COPY.pendingTag}
         </Tag>

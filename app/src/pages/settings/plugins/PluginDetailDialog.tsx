@@ -66,7 +66,7 @@ function PendingUpdate({ plugin }: { plugin: PluginSummaryDto }) {
   const actions = useLauncherActions();
   const [accepting, setAccepting] = useState(false);
   const pending = plugin.pending_update;
-  if (pending === null) return null;
+  if (pending === null || plugin.status === "revoked_malicious") return null;
   const accept = async () => {
     setAccepting(true);
     const outcome = await run(() => acceptUpdate(plugin.id), c.acceptFailed);
@@ -173,8 +173,9 @@ export function PluginDetailDialog({ plugin, overview, previewing, onUpdate, onR
     if (outcome.ok) actions.toast("success", c.rolledBack(outcome.value.name, outcome.value.version));
   };
 
+  const malicious = plugin.status === "revoked_malicious";
   const footer =
-    previous === null ? undefined : (
+    malicious || previous === null ? undefined : (
       <Button variant="secondary" icon="rollback" loading={rollingBack} onClick={() => void back()}>
         {c.rollback(previous)}
       </Button>
@@ -203,13 +204,13 @@ export function PluginDetailDialog({ plugin, overview, previewing, onUpdate, onR
       <div className={styles.stack}>
         {plugin.description !== "" && <p className={styles.text}>{plugin.description}</p>}
         <StatusNote plugin={plugin} />
-        {keyChanged && (
+        {!malicious && keyChanged && (
           <Callout tone="warn" fullText>
             {c.publisherChanged}
           </Callout>
         )}
-        <PendingUpdate plugin={plugin} />
-        {plugin.pending_update === null && update !== null && !keyChanged && (
+        {!malicious && <PendingUpdate plugin={plugin} />}
+        {!malicious && plugin.pending_update === null && update !== null && !keyChanged && (
           <Callout
             tone="info"
             action={
@@ -225,7 +226,7 @@ export function PluginDetailDialog({ plugin, overview, previewing, onUpdate, onR
           <EnableRow plugin={plugin} overview={overview} />
         </div>
         <Permissions plugin={plugin} />
-        {plugin.settings.length > 0 && (
+        {!malicious && plugin.settings.length > 0 && (
           <section className={styles.block}>
             <SectionTitle level={3}>{c.settingsTitle}</SectionTitle>
             <PluginSettingsForm plugin={plugin} />

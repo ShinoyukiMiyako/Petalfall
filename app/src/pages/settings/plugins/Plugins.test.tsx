@@ -466,6 +466,47 @@ describe("插件分区：详情", () => {
     expect(() => toggle("可发出通知", dialog())).toThrow();
   });
 
+  it("恶意插件详情隐藏回滚按钮、待确认更新、更新提示与可编辑设置表单，仅保留状态提示与移除入口", async () => {
+    const overview = await boardOverview((plugin) => ({
+      ...plugin,
+      enabled: true,
+      status: "revoked_malicious",
+      previous_version: "1.1.0",
+      update_available: "1.4.0",
+      pending_update: {
+        version: "1.3.0",
+        added_permissions: [{ key: "network:api.example.net", kind: "network", host: "api.example.net", reason: "读取排行榜", granted: false, wide: false }],
+      },
+    }));
+    ipc.overrides.set("plugin_overview", () => overview);
+    await mount();
+
+    const rowText = button(`查看插件「${BOARD_NAME}」`).closest("li")?.textContent;
+    expect(rowText).toContain("恶意插件");
+    expect(rowText).not.toContain("待确认更新");
+    expect(rowText).not.toContain("有新版本");
+
+    await openDetail(BOARD_NAME);
+    expect(dialog().textContent).toContain("此插件已被维护者标记为恶意插件并停用");
+    expect(button("移除", dialog())).toBeDefined();
+    expect(() => button("回滚到 1.1.0", dialog())).toThrow();
+    expect(() => button("同意并更新", dialog())).toThrow();
+    expect(() => button("更新", dialog())).toThrow();
+    expect(() => toggle("公告更新时通知", dialog())).toThrow();
+    expect(() => button("服务器线路", dialog())).toThrow();
+
+    // 没有 pending_update 但有 update_available 时也隐藏更新提示与按钮
+    ipc.overrides.set("plugin_overview", () => ({
+      ...overview,
+      plugins: overview.plugins.map((p) => ({ ...p, pending_update: null })),
+    }));
+    const { invalidatePluginOverview } = await import("../../../state/queries/plugins");
+    act(() => invalidatePluginOverview());
+    await flush();
+    expect(dialog().textContent).not.toContain("有新版本 1.4.0");
+    expect(() => button("更新", dialog())).toThrow();
+  });
+
   it("因已知缺陷停用的插件重新启用前先弹确认，取消不写入，确认后才启用", async () => {
     const overview = await boardOverview((plugin) => ({ ...plugin, enabled: false, status: "revoked_defect" }));
     ipc.overrides.set("plugin_overview", () => overview);
