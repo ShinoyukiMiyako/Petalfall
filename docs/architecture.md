@@ -849,7 +849,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 `format` 是清单的格式号（`MANIFEST_FORMAT`），改包的布局时加一；`redaction_rules` 是脱敏规则的版本（见下文）；`created_at` 是 Unix 毫秒；`instance` 不选实例时为 null；`files` 不含 `manifest.json` 自己；`skipped` 与 summary 的「未收入」相同；`redactions` 只列大于 0 的类别，键是 `RedactionKind` 的 serde 名。实例 id 是玩家起的名字，可能带着玩家名，头部与清单里写的是脱敏后的 id。
 
-失败口径：`dest` 不合法（`invalid_argument`）、实例不存在（`version_not_installed`）、账户库读不出（拿不到玩家名就不导出）、写盘失败、内部序列化失败时整次失败，不写出半个包，`dest` 上原有的文件不动。单个文件读不出或已不在、目录不在、崩溃报告读不懂、实例列表或 Mod 列表被数据格式关卡挡下或读盘失败、Java 探测失败时照常导出，逐条记进「未收入」与出参的 `skipped`，同时记一条 warn 日志；显卡或 WebView2 版本拿不到时只在「系统」一节写原因，不记进「未收入」。
+失败口径：`dest` 不合法（`invalid_argument`）、实例不存在（`version_not_installed`）、账户库读不出（拿不到玩家名就不导出）、写盘失败、内部序列化失败时整次失败，不写出半个包，`dest` 上原有的文件不动。单个文件读不出或已不在、目录不在、崩溃报告读不懂、实例列表或 Mod 列表被数据格式关卡挡下或读盘失败、Java 探测失败时照常导出，逐条记进「未收入」与出参的 `skipped`，同时记一条 warn 日志；显卡或 WebView2 版本拿不到时，「系统」一节写「无法获取：<原因>」，同时各记一条未收入（项名为「WebView2 版本」「显卡」）。
 
 **分享前脱敏。** 规则只在 `petalfall-launch` 的 `redact.rs` 实现一份。原有的 `redact_access_tokens` 不变：游戏输出写进会话日志前、读会话日志尾部、崩溃诊断读 hs_err 与崩溃报告时都只用它遮访问令牌。`Redactor` 是文字离开本机之前用的全套规则：诊断包用它，以后崩溃分析等要把文字送出本机的功能也一样，先经门面 `Petalfall::redactor()`（`petalfall-core` 的 `redact.rs`）拿到它，再逐段 `redact`，不另写规则。`redactor()` 按此刻本机的账户与环境变量取已知值，账户库读不出时报错：
 
