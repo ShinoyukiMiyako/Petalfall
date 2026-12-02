@@ -1,13 +1,15 @@
-//! 主窗口的拖放：系统把文件、或皮肤站上 authlib-injector 的服务器链接拖进窗口时，在原生层接住，
-//! 以 [`WINDOW_DROP_EVENT`] 推给前端。
+//! 主窗口的拖放：系统把文件、皮肤站上 authlib-injector 的服务器链接或平台整合包链接拖进窗口时，
+//! 在原生层接住，以 [`WINDOW_DROP_EVENT`] 推给前端。
 //!
 //! Tauri 自带的原生拖放只认文件：它接管了 WebView2 的放置目标、关掉了 WebView2 自己的外部拖入，
 //! 拖链接、文字进来既没有它的事件，网页里也收不到 drop。网页的 drop 事件又拿不到文件的完整路径，
 //! 后端读不到那个文件。所以主窗口关掉自带的那套（tauri.conf.json 的 `dragDropEnabled: false`），
 //! 由这里在 WebView2 的子窗口上注册自己的放置目标，文件列表与链接文字都读。
 //!
-//! 链接的格式由 authlib-injector 的启动器规范约定：拖拽数据是 `text/plain`（Windows 上即 `CF_UNICODETEXT`），
-//! 内容为 `authlib-injector:yggdrasil-server:` 加上经 `encodeURIComponent` 编码的认证服务器 API 地址。
+//! 链接的格式分两种：
+//! - 外置登录服务器链接由 authlib-injector 的启动器规范约定：拖拽数据是 `text/plain`（Windows 上即 `CF_UNICODETEXT`），
+//!   内容为 `authlib-injector:yggdrasil-server:` 加上经 `encodeURIComponent` 编码的认证服务器 API 地址。
+//! - 平台整合包链接为 Modrinth / CurseForge 的 HTTPS 网址：此处只做前缀与主机名识别，完整路径与片段解析留给核心。
 
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
@@ -18,6 +20,14 @@ pub const WINDOW_DROP_EVENT: &str = "petalfall://window-drop";
 /// authlib-injector 约定的拖拽链接前缀，后面跟 URL 编码过的认证服务器 API 地址。
 pub const AUTH_SERVER_LINK_PREFIX: &str = "authlib-injector:yggdrasil-server:";
 
+/// 拖放识别的整合包平台主机名（与核心链接解析支持的四个主机一致）。
+pub const PACK_LINK_HOSTS: [&str; 4] = [
+    "modrinth.com",
+    "www.modrinth.com",
+    "curseforge.com",
+    "www.curseforge.com",
+];
+
 /// 拖进来的东西里认得的那一样。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -26,6 +36,8 @@ pub enum DropContent {
     Files { paths: Vec<String> },
     /// 外置登录服务器链接里解出来的 API 地址（已解码）。
     AuthServer { url: String },
+    /// 平台整合包链接（去首尾空白后的 HTTPS 网址，完整解析留给核心）。
+    PackLink { url: String },
 }
 
 /// [`WINDOW_DROP_EVENT`] 的负载。拖动经过窗口时不逐次推送：前端只关心进来的是什么、最后松没松开。
@@ -45,14 +57,46 @@ pub fn parse_auth_server_link(text: &str) -> Option<String> {
     (!url.is_empty()).then(|| url.to_owned())
 }
 
+/// 从拖入的文字里识别平台整合包链接：去掉首尾空白后不含内部空白、以 `https://` 开头、
+/// 不含用户信息与非默认端口，且主机为四个已知平台主机之一。完整路径与片段解析留给核心。
+pub fn parse_pack_link(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return None;
+    }
+    if !trimmed
+        .as_bytes()
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"https://"))
+    {
+        return None;
+    }
+    let parsed = tauri::Url::parse(trimmed).ok()?;
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+    {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    PACK_LINK_HOSTS
+        .iter()
+        .any(|allowed| host.eq_ignore_ascii_case(allowed))
+        .then(|| trimmed.to_owned())
+}
+
 /// 按拖入数据里的文件列表与文字判断认不认：有文件就按文件（资源管理器拖文件时不带链接文字），
-/// 没有文件时看文字是不是外置登录链接；别的一概不认，鼠标显示不可放置。
+/// 没有文件时先看文字是不是外置登录链接，再看是不是平台整合包链接；别的一概不认，鼠标显示不可放置。
 pub fn classify(paths: Vec<String>, text: Option<&str>) -> Option<DropContent> {
     if !paths.is_empty() {
         return Some(DropContent::Files { paths });
     }
-    text.and_then(parse_auth_server_link)
-        .map(|url| DropContent::AuthServer { url })
+    let text = text?;
+    if let Some(url) = parse_auth_server_link(text) {
+        return Some(DropContent::AuthServer { url });
+    }
+    parse_pack_link(text).map(|url| DropContent::PackLink { url })
 }
 
 /// 在主窗口上装好放置目标。注册要在 WebView 所属的 UI 线程上做，经 `with_webview` 派过去；
@@ -653,6 +697,41 @@ mod native {
         }
 
         #[test]
+        fn pack_link_from_a_browser_is_accepted() {
+            let (target, events) = recording_target();
+            let raw = "  https://modrinth.com/modpack/fabulously-optimized/version/5.0.0#petalfall-pack=0123456789abcdef0123456789abcdef  ";
+            let data = text_object(raw);
+            let mut effect = DROPEFFECT_NONE;
+            unsafe {
+                target
+                    .DragEnter(&data, MODIFIERKEYS_FLAGS(0), AT, &mut effect)
+                    .unwrap();
+                assert_eq!(effect, DROPEFFECT_COPY);
+                effect = DROPEFFECT_NONE;
+                target
+                    .DragOver(MODIFIERKEYS_FLAGS(0), AT, &mut effect)
+                    .unwrap();
+                assert_eq!(effect, DROPEFFECT_COPY);
+                target
+                    .Drop(&data, MODIFIERKEYS_FLAGS(0), AT, &mut effect)
+                    .unwrap();
+            }
+            let pack = DropContent::PackLink {
+                url: raw.trim().to_owned(),
+            };
+            assert_eq!(
+                *events.borrow(),
+                vec![
+                    WindowDropEvent::Enter {
+                        content: pack.clone()
+                    },
+                    WindowDropEvent::Drop { content: pack },
+                ]
+            );
+            assert_eq!(effect, DROPEFFECT_COPY);
+        }
+
+        #[test]
         fn files_from_explorer_keep_their_full_paths() {
             let (target, events) = recording_target();
             let data = files_object(&[r"D:\Downloads\生存包.mrpack", r"C:\Users\a\RLCraft.zip"]);
@@ -948,12 +1027,83 @@ mod tests {
     }
 
     #[test]
+    fn pack_link_recognizes_supported_https_hosts_and_trims_whitespace() {
+        for (input, expected) in [
+            (
+                "https://modrinth.com/modpack/fabulously-optimized",
+                "https://modrinth.com/modpack/fabulously-optimized",
+            ),
+            (
+                "  https://www.modrinth.com/modpack/fabulously-optimized/version/5.0.0#petalfall-pack=0123456789abcdef0123456789abcdef\r\n",
+                "https://www.modrinth.com/modpack/fabulously-optimized/version/5.0.0#petalfall-pack=0123456789abcdef0123456789abcdef",
+            ),
+            (
+                "https://curseforge.com/minecraft/modpacks/rlcraft",
+                "https://curseforge.com/minecraft/modpacks/rlcraft",
+            ),
+            (
+                "https://www.curseforge.com/minecraft/modpacks/rlcraft/files/5512345",
+                "https://www.curseforge.com/minecraft/modpacks/rlcraft/files/5512345",
+            ),
+            (
+                "HTTPS://WWW.MODRINTH.COM/modpack/foo",
+                "HTTPS://WWW.MODRINTH.COM/modpack/foo",
+            ),
+            // 完整路径与片段解析留给核心：非整合包路径或签名订阅片段交由订阅弹窗给出明确提示
+            (
+                "https://modrinth.com/modpack/foo#petalfall-key=abc",
+                "https://modrinth.com/modpack/foo#petalfall-key=abc",
+            ),
+            (
+                "https://modrinth.com/mod/sodium",
+                "https://modrinth.com/mod/sodium",
+            ),
+        ] {
+            assert_eq!(parse_pack_link(input).as_deref(), Some(expected), "{input:?}");
+        }
+    }
+
+    #[test]
+    fn non_https_or_other_hosts_are_not_pack_links() {
+        for text in [
+            "",
+            "   ",
+            "http://modrinth.com/modpack/foo",
+            "http://www.curseforge.com/minecraft/modpacks/rlcraft",
+            "ftp://modrinth.com/modpack/foo",
+            "https:modrinth.com/modpack/foo",
+            "https://example.com/modpack/foo",
+            "https://api.modrinth.com/v2/project/foo",
+            "https://modrinth.com.evil.com/modpack/foo",
+            "https://notmodrinth.com/modpack/foo",
+            "https://modrinth.com./modpack/foo",
+            "https://modrinth.com@evil.com/modpack/foo",
+            "https://user:pass@modrinth.com/modpack/foo",
+            "https://modrinth.com:8443/modpack/foo",
+            "https://modrinth.com/modpack/foo 附带文字",
+            "https://modrinth.com/modpack/foo\n第二行",
+            "authlib-injector:yggdrasil-server:https%3A%2F%2Fmodrinth.com%2Fapi",
+        ] {
+            assert_eq!(parse_pack_link(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
     fn files_win_over_text_and_unknown_drops_are_refused() {
         let paths = vec![r"D:\a.mrpack".to_owned()];
         assert_eq!(
             classify(
                 paths.clone(),
                 Some("authlib-injector:yggdrasil-server:https%3A%2F%2Fa.example")
+            ),
+            Some(DropContent::Files {
+                paths: paths.clone()
+            })
+        );
+        assert_eq!(
+            classify(
+                paths.clone(),
+                Some("https://modrinth.com/modpack/fabulously-optimized")
             ),
             Some(DropContent::Files { paths })
         );
@@ -964,6 +1114,16 @@ mod tests {
             ),
             Some(DropContent::AuthServer {
                 url: "https://a.example".to_owned()
+            })
+        );
+        assert_eq!(
+            classify(
+                Vec::new(),
+                Some("https://www.curseforge.com/minecraft/modpacks/rlcraft/files/5512345")
+            ),
+            Some(DropContent::PackLink {
+                url: "https://www.curseforge.com/minecraft/modpacks/rlcraft/files/5512345"
+                    .to_owned()
             })
         );
         assert_eq!(classify(Vec::new(), Some("随便一段字")), None);
@@ -982,7 +1142,7 @@ mod tests {
         );
     }
 
-    /// 前端按这个形状分支：type 区分进出与松开，content.kind 区分文件与服务器链接。
+    /// 前端按这个形状分支：type 区分进出与松开，content.kind 区分文件、服务器链接与平台整合包链接。
     #[test]
     fn event_payload_shape_matches_the_front_end() {
         let enter = WindowDropEvent::Enter {
@@ -1002,6 +1162,15 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&drop).unwrap(),
             serde_json::json!({ "type": "drop", "content": { "kind": "auth_server", "url": "https://a.example" } })
+        );
+        let pack_drop = WindowDropEvent::Drop {
+            content: DropContent::PackLink {
+                url: "https://modrinth.com/modpack/fabulously-optimized".to_owned(),
+            },
+        };
+        assert_eq!(
+            serde_json::to_value(&pack_drop).unwrap(),
+            serde_json::json!({ "type": "drop", "content": { "kind": "pack_link", "url": "https://modrinth.com/modpack/fabulously-optimized" } })
         );
         assert_eq!(
             serde_json::to_value(WindowDropEvent::Leave).unwrap(),
