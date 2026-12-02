@@ -1404,7 +1404,13 @@ mod tests {
         let dir = install_fabric(&petalfall, "生存", "1.20.1", "0.15.11").await;
         let kept = install_fabric(&petalfall, "整合", "1.20.1", "0.15.11").await;
         std::fs::write(dir.join("options.txt"), b"lang:zh_cn").unwrap();
-        assert!(petalfall.resolve_working_dir("生存").await.unwrap().isolated);
+        assert!(
+            petalfall
+                .resolve_working_dir("生存")
+                .await
+                .unwrap()
+                .isolated
+        );
 
         petalfall
             .upgrade_instance_files(
@@ -1445,7 +1451,11 @@ mod tests {
             IsolationOverride::Enabled
         );
         assert_eq!(
-            petalfall.resolve_working_dir("整合").await.unwrap().working_dir,
+            petalfall
+                .resolve_working_dir("整合")
+                .await
+                .unwrap()
+                .working_dir,
             kept
         );
         assert_eq!(

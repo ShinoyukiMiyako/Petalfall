@@ -306,9 +306,9 @@ describe("存档行「进入」的禁用原因", () => {
   });
 
   it("正在复制：排在移动之后、备份之前", () => {
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: "cloning", usedBy: null }, "ready", false)).toBe("cloning");
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: "cloning", usedBy: "FAB" }, "ready", true)).toBe("cloning");
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: "moving", usedBy: null }, "ready", false)).toBe("moving");
+    expect(enterWorldBlock({ ...free, activity: "cloning" }, "ready", false, null)).toBe("cloning");
+    expect(enterWorldBlock({ ...free, activity: "cloning", usedBy: "FAB" }, "ready", true, null)).toBe("cloning");
+    expect(enterWorldBlock({ ...free, activity: "moving" }, "ready", false, null)).toBe("moving");
   });
 
   it("只看单人位：能加入服务器、不能进存档的版本照样禁用", () => {

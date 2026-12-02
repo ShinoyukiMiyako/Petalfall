@@ -918,6 +918,7 @@ export const BISECT_COPY = {
       renaming: "正在重命名此实例，完成后才能排查",
       deleting: "正在删除此实例",
       moving: "实例正在移动到其他游戏目录，完成后才能排查",
+      cloning: "正在复制此实例，完成后才能排查",
     },
   },
 

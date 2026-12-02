@@ -271,17 +271,17 @@ describe("加入服务器用的实例", () => {
 
   it("记住的实例正在复制：带原因禁用，压过存档正忙与被当作基底；别的实例在复制不影响，它照常列在实例选择里", () => {
     const cloning = instances.map((i) => (i.id === "旧版" ? { ...i, activity: "cloning" as const, usedBy: "周末联机" } : i));
-    expect(joinPlan("旧版", cloning, [], [])).toEqual({ kind: "cloning", instanceId: "旧版" });
-    expect(joinPlan("旧版", cloning, [], ["旧版"])).toEqual({ kind: "cloning", instanceId: "旧版" });
-    expect(joinPlan("最近", cloning, [], [])).toEqual({ kind: "direct", instanceId: "最近" });
+    expect(joinPlan("旧版", cloning, [], [], [])).toEqual({ kind: "cloning", instanceId: "旧版" });
+    expect(joinPlan("旧版", cloning, [], ["旧版"], [])).toEqual({ kind: "cloning", instanceId: "旧版" });
+    expect(joinPlan("最近", cloning, [], [], [])).toEqual({ kind: "direct", instanceId: "最近" });
     // 自己那一局还在跑时先说在跑
-    expect(joinPlan("旧版", cloning, [{ instanceId: "旧版", phase: "running" }], [])).toEqual({ kind: "busy", instanceId: "旧版", phase: "running" });
+    expect(joinPlan("旧版", cloning, [{ instanceId: "旧版", phase: "running" }], [], [])).toEqual({ kind: "busy", instanceId: "旧版", phase: "running" });
     expect(joinCandidates(cloning).map((i) => i.id)).toEqual(["最近", "旧版", "没玩过", "也没玩过"]);
   });
 
   it("记住的实例正在升级游戏版本：摘要已是安装中，不算能加入的实例，改弹实例选择，实例选择里也不列它", () => {
     const upgrading = instances.map((i) => (i.id === "旧版" ? { ...i, status: "installing" as const, activity: "upgrading" as const } : i));
-    expect(joinPlan("旧版", upgrading, [], [])).toEqual({ kind: "pick" });
+    expect(joinPlan("旧版", upgrading, [], [], [])).toEqual({ kind: "pick" });
     expect(joinCandidates(upgrading).map((i) => i.id)).toEqual(["最近", "没玩过", "也没玩过"]);
   });
 
