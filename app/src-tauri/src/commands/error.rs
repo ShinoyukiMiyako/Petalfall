@@ -505,7 +505,7 @@ fn core_code(err: &CoreError) -> &'static str {
         CoreError::CoverImage(CoverImageError::Encode(_)) => code::INTERNAL,
         CoreError::CoverImage(_) => code::INVALID_ARGUMENT,
         // 与卡面图片同一个道理：重新编码失败是启动器自己的问题，其余都是玩家选的那张图用不了。
-        CoreError::SkinFile(SkinFileError::Encode(_)) => code::INTERNAL,
+        CoreError::SkinFile(SkinFileError::Encode { .. }) => code::INTERNAL,
         CoreError::SkinFile(_) => code::INVALID_ARGUMENT,
         // 传进来的账户不能换皮肤，按参数错误报；原因放在 detail 里供前端分支。
         CoreError::SkinChangeRefused { .. } => code::INVALID_ARGUMENT,
@@ -967,7 +967,7 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             detail.insert("reason".to_owned(), json!(image.code()));
         }
         CoreError::SkinFile(file) => {
-            if !matches!(file, SkinFileError::Encode(_)) {
+            if !matches!(file, SkinFileError::Encode { .. }) {
                 detail.insert("field".to_owned(), json!("path"));
             }
             detail.insert("reason".to_owned(), json!(file.code()));
@@ -994,7 +994,7 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use petalfall_core::{OfflineFallbackRefusal, SkinChangeRefusal};
+    use petalfall_core::{DraftKind, OfflineFallbackRefusal, SkinChangeRefusal};
     use std::path::PathBuf;
 
     #[test]
@@ -2197,12 +2197,16 @@ mod tests {
                 json!({ "field": "path", "reason": "too_large" }),
             ),
             (
-                SkinFileError::UnsupportedFormat { path: path.clone() },
+                SkinFileError::UnsupportedFormat {
+                    path: path.clone(),
+                    kind: DraftKind::Skin,
+                },
                 json!({ "field": "path", "reason": "unsupported_format" }),
             ),
             (
                 SkinFileError::BadSize {
                     path: path.clone(),
+                    kind: DraftKind::Skin,
                     width: 128,
                     height: 64,
                 },
@@ -2223,7 +2227,11 @@ mod tests {
             assert_eq!(mapped.detail, Some(expected));
         }
 
-        let mapped: CommandError = CoreError::SkinFile(SkinFileError::Encode(image_error())).into();
+        let mapped: CommandError = CoreError::SkinFile(SkinFileError::Encode {
+            kind: DraftKind::Skin,
+            source: image_error(),
+        })
+        .into();
         assert_eq!(mapped.code, code::INTERNAL);
         assert_eq!(mapped.message, "皮肤图片重新编码失败");
         assert_eq!(

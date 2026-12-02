@@ -6,7 +6,7 @@ use std::path::Path;
 
 use petalfall_core::art::BlockCatalog;
 use petalfall_core::{
-    default_skin, Account, AccountType, ArtDownloadProgress, ArtDownloadStage, ArtStatus,
+    default_skin, Account, AccountType, ArtDownloadProgress, ArtDownloadStage, ArtStatus, CapeInfo,
     DefaultSkinSet, DownloadedClient, SkinInfo, SkinModel, TextureService, ThumbError,
 };
 use serde::Serialize;
@@ -71,8 +71,17 @@ impl From<ArtStatus> for ArtStatusDto {
 /// catalog.json 也是这个形状），不另抄一份字段；形状由下面的测试钉住。
 pub type BlockCatalogDto = BlockCatalog;
 
+/// 远程披风就绪：sha1 用来拼协议地址 `/cape/<sha1>.png`。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CapeInfoDto {
+    pub sha1: String,
+}
+
 /// 账户皮肤 DTO。远程皮肤的 `sha1` 用来拼协议地址 `/skin/<sha1>.png`；默认皮肤的 `path` 是材质名单里的
 /// 路径，经 `/art/<path>.png` 从本机游戏文件读。
+///
+/// 披风跟着皮肤走：账户变更、手动刷新与换皮肤都只让这一条查询失效，披风放在这里就不会漏刷。没有披风时
+/// 整个 `cape` 键不出现，前端的皮肤字面量与外置待选角色的皮肤都不用带它。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SkinInfoDto {
@@ -81,11 +90,35 @@ pub enum SkinInfoDto {
         model: SkinModel,
         /// 头像是否叠帽子层。
         hat: bool,
+        /// 当前披风；没有披风、还没取到或下载失败时整个键不出现。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cape: Option<CapeInfoDto>,
     },
     Default {
         path: &'static str,
         model: SkinModel,
+        /// 同 `Remote` 的 `cape`：皮肤没下下来时披风照样可能就绪。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cape: Option<CapeInfoDto>,
     },
+}
+
+impl SkinInfoDto {
+    /// 换上披风（None 即不带）。
+    #[allow(dead_code, reason = "skin_info 命令接上披风之前没有调用方")]
+    pub(crate) fn with_cape(self, cape: Option<CapeInfoDto>) -> Self {
+        match self {
+            SkinInfoDto::Remote {
+                sha1, model, hat, ..
+            } => SkinInfoDto::Remote {
+                sha1,
+                model,
+                hat,
+                cape,
+            },
+            SkinInfoDto::Default { path, model, .. } => SkinInfoDto::Default { path, model, cape },
+        }
+    }
 }
 
 pub(crate) fn skin_info_dto(info: &SkinInfo) -> SkinInfoDto {
@@ -93,6 +126,14 @@ pub(crate) fn skin_info_dto(info: &SkinInfo) -> SkinInfoDto {
         sha1: info.sha1.clone(),
         model: info.model,
         hat: info.hat,
+        cape: None,
+    }
+}
+
+#[allow(dead_code, reason = "skin_info 与披风命令接上之前没有调用方")]
+pub(crate) fn cape_info_dto(info: &CapeInfo) -> CapeInfoDto {
+    CapeInfoDto {
+        sha1: info.sha1.clone(),
     }
 }
 
@@ -307,6 +348,7 @@ fn default_skin_info(uuid: &str, set: DefaultSkinSet) -> Option<SkinInfoDto> {
     default_skin(uuid, set).map(|skin| SkinInfoDto::Default {
         path: skin.path,
         model: skin.model,
+        cape: None,
     })
 }
 
@@ -473,6 +515,7 @@ mod tests {
             Some(SkinInfoDto::Default {
                 path: "entity/player/slim/makena",
                 model: SkinModel::Slim,
+                cape: None,
             })
         );
     }
@@ -490,6 +533,7 @@ mod tests {
             Some(SkinInfoDto::Default {
                 path: "entity/alex",
                 model: SkinModel::Slim,
+                cape: None,
             })
         );
         let alex = petalfall_core::Account::new(
@@ -532,7 +576,11 @@ mod tests {
     }
 
     fn default_dto(path: &'static str, model: SkinModel) -> Option<SkinInfoDto> {
-        Some(SkinInfoDto::Default { path, model })
+        Some(SkinInfoDto::Default {
+            path,
+            model,
+            cape: None,
+        })
     }
 
     /// 三种拿不到远程皮肤的情况各取一个 UUID（哈希分别为 -369792882、1946714239、1277771483，与

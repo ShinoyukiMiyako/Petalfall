@@ -11,10 +11,11 @@
 //! - 方块目录：从材质源的方块状态与模型推出全部完整立方体方块的各面、染色、色相与名称（见 `catalog`）。
 //! - 磁盘缓存：选中材质源后把目录引用到的方块面、必抽名单与皮肤一次抽到 `<缓存目录>/vanilla-art/<版本>/`。
 //! - 全景：只认一张固定哈希的资源对象，直接从 `assets/objects` 读。
-//! - 远程皮肤与缩略图：按 `sha1(url)` 缓存在 `<缓存目录>/skins`、`<缓存目录>/thumbs`。
+//! - 远程皮肤、披风与缩略图：按 `sha1(url)` 缓存在 `<缓存目录>/skins`、`<缓存目录>/capes`、`<缓存目录>/thumbs`。
+//!   披风只认 64 × 32。
 //! - 卡面图片：玩家给实例卡面选的图片存在实例自己的目录里，列实例时按 `sha1(路径)` 登记给 `/cover/`。
-//! - 皮肤草稿：玩家选的本机皮肤图重新编码后只在内存里留最近几张，连同每个账户换下的那张，按字节的 SHA-1
-//!   登记给 `/draft/`，不落盘。
+//! - 皮肤草稿：玩家选的本机皮肤图与披风图重新编码后共用一张表，只在内存里留最近几张，连同每个账户换下的那张
+//!   皮肤，按字节的 SHA-1 登记给 `/draft/`，不落盘。
 //!
 //! [`TextureService`] 不依赖门面锁：长任务持锁时取图照常。它可以廉价克隆（内部是 `Arc`）。
 
@@ -33,19 +34,22 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use petalfall_auth::{SkinModel, SkinRef};
+use petalfall_auth::{CapeRef, SkinModel, SkinRef};
 use petalfall_instance::official_minecraft_dir;
 
 pub use catalog::{BlockCatalog, CatalogBlock};
 pub use default_skin::{DefaultSkin, DefaultSkinSet, default_skin};
 pub use download::{ArtDownloadProgress, ArtDownloadStage};
 pub use remote::{THUMB_HOSTS, ThumbError};
-pub use skin_file::{MAX_SKIN_FILE_BYTES, SkinDraft, SkinFileError, SkinFormat, prepare_skin_file};
+pub use skin_file::{
+    DraftKind, MAX_SKIN_FILE_BYTES, SkinDraft, SkinFileError, SkinFormat, prepare_skin_file,
+};
 pub use source::{JarOpener, default_opener};
 
 use lru::{Cached, Lru};
 use source::{JarHashCache, SelectedSource};
 
+use crate::error::CoreError;
 use crate::facade::Petalfall;
 
 /// 下载原版客户端的暂存子目录（在 vanilla-art 下）。点开头，不会被当成材质源版本目录。
@@ -118,11 +122,52 @@ pub struct SkinInfo {
     pub hat: bool,
 }
 
+/// 远程披风就绪后的描述：协议 `/cape/<sha1>.png` 取图用的键。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapeInfo {
+    pub sha1: String,
+}
+
 /// 草稿表或「上一张」里的一张皮肤：要发出去的字节与格式。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DraftSkin {
     pub png: Arc<Vec<u8>>,
     pub format: SkinFormat,
+}
+
+/// 做成草稿的本机披风图：键同皮肤草稿，经 `/draft/<键>.png` 提供。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapeDraft {
+    pub key: String,
+}
+
+/// 拿草稿去上传披风时的错误。[`CapeDraftError::code`] 是给前端分支用的稳定码。
+#[derive(Debug, thiserror::Error)]
+pub enum CapeDraftError {
+    /// 草稿表里没有这个键（进程重启过，或被挤出最近 8 张）。
+    #[error("草稿 {0} 不存在或已过期，请重新选择图片")]
+    Unknown(String),
+    /// 草稿不是 64 × 32（例如拿皮肤草稿来传披风）。
+    #[error("披风图片尺寸 {width}x{height}，只接受 64x32")]
+    NotCapeSize { width: u32, height: u32 },
+}
+
+impl CapeDraftError {
+    /// unknown_draft（与换皮肤时认不出草稿键同一个码）、bad_size。
+    pub fn code(&self) -> &'static str {
+        match self {
+            CapeDraftError::Unknown(_) => "unknown_draft",
+            CapeDraftError::NotCapeSize { .. } => "bad_size",
+        }
+    }
+}
+
+/// 经登记表提供的图：远程皮肤与披风是校验过的 PNG，缩略图要先认格式、每次取用刷新使用时间以便按久未使用淘汰。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Registered {
+    Skin,
+    Cape,
+    Thumb,
 }
 
 /// 协议请求的结果，与 HTTP 状态一一对应。
@@ -168,6 +213,7 @@ struct State {
     lru: Lru,
     hashes: JarHashCache,
     skins: HashMap<String, PathBuf>,
+    capes: HashMap<String, PathBuf>,
     thumbs: HashMap<String, PathBuf>,
     covers: HashMap<String, PathBuf>,
     /// 草稿表，最新登记的在队尾，至多 [`MAX_DRAFTS`] 张。
@@ -221,7 +267,7 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 }
 
 impl TextureService {
-    /// `cache_root` 是缓存根目录（其下建 vanilla-art、skins、thumbs），`http` 用于下载远程皮肤与缩略图。
+    /// `cache_root` 是缓存根目录（其下建 vanilla-art、skins、capes、thumbs），`http` 用于下载远程皮肤、披风与缩略图。
     pub fn new(cache_root: PathBuf, http: reqwest::Client) -> Self {
         Self::with_parts(cache_root, http, PanoramaSpec::default(), default_opener())
     }
@@ -245,6 +291,7 @@ impl TextureService {
                     lru: Lru::new(LRU_MAX_ENTRIES, LRU_MAX_BYTES),
                     hashes: JarHashCache::default(),
                     skins: HashMap::new(),
+                    capes: HashMap::new(),
                     thumbs: HashMap::new(),
                     covers: HashMap::new(),
                     drafts: VecDeque::new(),
@@ -266,6 +313,10 @@ impl TextureService {
 
     fn skins_dir(&self) -> PathBuf {
         self.inner.cache_root.join("skins")
+    }
+
+    fn capes_dir(&self) -> PathBuf {
+        self.inner.cache_root.join("capes")
     }
 
     fn thumbs_dir(&self) -> PathBuf {
@@ -432,12 +483,21 @@ impl TextureService {
             self.respond_panorama().await
         } else if let Some(rest) = path.strip_prefix("/skin/") {
             match rest.strip_suffix(".png") {
-                Some(key) if remote::is_cache_key(key) => self.respond_registered(key, true).await,
+                Some(key) if remote::is_cache_key(key) => {
+                    self.respond_registered(key, Registered::Skin).await
+                }
                 _ => TexResponse::BadRequest(format!("皮肤路径不合法：{path}")),
+            }
+        } else if let Some(rest) = path.strip_prefix("/cape/") {
+            match rest.strip_suffix(".png") {
+                Some(key) if remote::is_cache_key(key) => {
+                    self.respond_registered(key, Registered::Cape).await
+                }
+                _ => TexResponse::BadRequest(format!("披风路径不合法：{path}")),
             }
         } else if let Some(key) = path.strip_prefix("/thumb/") {
             if remote::is_cache_key(key) {
-                self.respond_registered(key, false).await
+                self.respond_registered(key, Registered::Thumb).await
             } else {
                 TexResponse::BadRequest(format!("缩略图路径不合法：{path}"))
             }
@@ -547,10 +607,14 @@ impl TextureService {
         }
     }
 
-    async fn respond_registered(&self, key: &str, skin: bool) -> TexResponse {
+    async fn respond_registered(&self, key: &str, kind: Registered) -> TexResponse {
         let path = {
             let state = lock(&self.inner.state);
-            let table = if skin { &state.skins } else { &state.thumbs };
+            let table = match kind {
+                Registered::Skin => &state.skins,
+                Registered::Cape => &state.capes,
+                Registered::Thumb => &state.thumbs,
+            };
             match table.get(key) {
                 Some(path) => path.clone(),
                 None => return TexResponse::NotFound(format!("{key} 没有登记过")),
@@ -558,15 +622,16 @@ impl TextureService {
         };
         match tokio::fs::read(&path).await {
             Ok(bytes) => {
-                let content_type = if skin {
-                    "image/png"
-                } else {
-                    match remote::image_mime(&bytes) {
+                let content_type = match kind {
+                    Registered::Skin | Registered::Cape => "image/png",
+                    Registered::Thumb => match remote::image_mime(&bytes) {
                         Some(mime) => mime,
                         None => return TexResponse::Failed(format!("{} 不是图片", path.display())),
-                    }
+                    },
                 };
-                if !skin && let Err(err) = remote::touch(&path) {
+                if kind == Registered::Thumb
+                    && let Err(err) = remote::touch(&path)
+                {
                     tracing::warn!(path = %path.display(), error = %err, "刷新缩略图使用时间失败");
                 }
                 TexResponse::Found {
@@ -717,6 +782,98 @@ impl TextureService {
         }
     }
 
+    /// 准备一张远程披风：缓存里已有且合规就直接用，否则下载（时限与大小上限同皮肤）、校验、原子落盘到
+    /// `capes/<sha1(url)>.png`，然后登记给协议的 `/cape/` 路径。任何一步失败都记 warn 并返回 None，界面不画披风。
+    pub async fn cape_info(&self, cape: &CapeRef) -> Option<CapeInfo> {
+        let key = remote::sha1_hex(cape.url.as_bytes());
+        let path = self.capes_dir().join(format!("{key}.png"));
+        if !self.cached_cape(&path).await {
+            self.download_cape(&cape.url, &path).await?;
+        }
+        lock(&self.inner.state).capes.insert(key.clone(), path);
+        Some(CapeInfo { sha1: key })
+    }
+
+    /// 并发准备多张披风（正版账户拥有的披风的预览），结果与入参一一对应。
+    pub async fn cape_infos(&self, capes: Vec<CapeRef>) -> Vec<Option<CapeInfo>> {
+        let mut tasks = tokio::task::JoinSet::new();
+        for (index, cape) in capes.into_iter().enumerate() {
+            let service = self.clone();
+            tasks.spawn(async move { (index, service.cape_info(&cape).await) });
+        }
+        let mut results = vec![None; tasks.len()];
+        while let Some(joined) = tasks.join_next().await {
+            match joined {
+                Ok((index, info)) => results[index] = info,
+                Err(err) => tracing::warn!(error = %err, "准备披风预览的后台任务异常结束"),
+            }
+        }
+        results
+    }
+
+    /// 缓存里这张披风读得到且合规；读不了或不合规时记 warn，交给调用方重新下载。
+    async fn cached_cape(&self, path: &Path) -> bool {
+        let bytes = match tokio::fs::read(path).await {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return false,
+            Err(err) => {
+                tracing::warn!(path = %path.display(), error = %err, "读取披风缓存失败，改为重新下载");
+                return false;
+            }
+        };
+        match image_rules::validate_cape(&bytes) {
+            Ok(()) => true,
+            Err(reason) => {
+                tracing::warn!(path = %path.display(), %reason, "披风缓存不合规，改为重新下载");
+                false
+            }
+        }
+    }
+
+    async fn download_cape(&self, url: &str, path: &Path) -> Option<()> {
+        let bytes = match remote::fetch(
+            &self.inner.http,
+            url,
+            remote::SKIN_TIMEOUT,
+            remote::SKIN_MAX_BYTES,
+        )
+        .await
+        {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                tracing::warn!(url, error = %err, cause = ?std::error::Error::source(&err), "下载披风失败，界面不画披风");
+                return None;
+            }
+        };
+        if let Err(reason) = image_rules::validate_cape(&bytes) {
+            tracing::warn!(url, %reason, "下载到的披风不合规，界面不画披风");
+            return None;
+        }
+        if let Err(err) = petalfall_base::fs::atomic_write(path, &bytes).await {
+            tracing::warn!(url, path = %path.display(), error = %err, "写入披风缓存失败，界面不画披风");
+            return None;
+        }
+        Some(())
+    }
+
+    /// 删掉不再被任何账户引用的披风缓存。正版账户拥有但没穿的那几件的预览也在这时删掉，下次打开弹窗再下。
+    pub async fn prune_capes(&self, current_urls: &[String]) {
+        let keep: Vec<String> = current_urls
+            .iter()
+            .map(|url| remote::sha1_hex(url.as_bytes()))
+            .collect();
+        let dir = self.capes_dir();
+        let pruned = tokio::task::spawn_blocking(move || remote::prune_except(&dir, &keep)).await;
+        match pruned {
+            Ok(Ok(removed)) if !removed.is_empty() => {
+                tracing::info!(count = removed.len(), "已清理旧披风缓存")
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(err)) => tracing::warn!(error = %err, "清理披风缓存失败"),
+            Err(err) => tracing::warn!(error = %err, "清理披风缓存的后台任务异常结束"),
+        }
+    }
+
     /// 登记一张远程缩略图：主机须在名单内；缓存里没有就下载、识别格式后落盘，并按总量上限淘汰。
     /// 返回协议 `/thumb/` 路径用的键。
     pub async fn thumb_register(&self, url: &str) -> Result<String, ThumbError> {
@@ -793,6 +950,34 @@ impl TextureService {
             state.drafts.pop_front();
         }
         key
+    }
+
+    /// 本机披风图做成草稿：与皮肤同一条管线（大小、文件头、限额解码、重新编码），尺寸只收 64 × 32，进同一张草稿表。
+    /// 图片本身用不了时为 [`CoreError::SkinFile`]，原因码同皮肤。
+    pub async fn prepare_cape_file(&self, path: &Path) -> Result<CapeDraft, CoreError> {
+        let source = path.to_owned();
+        // 读盘、解码与重新编码都是同步的 CPU 活，放到阻塞线程池，不占异步工作线程。
+        let png =
+            tokio::task::spawn_blocking(move || skin_file::prepare_cape_png(&source)).await??;
+        Ok(CapeDraft {
+            key: self.register_draft(png, SkinFormat::Legacy),
+        })
+    }
+
+    /// 取一张草稿的字节去上传披风。只看登记时记下的尺寸，不解码；不认识这个键或不是 64 × 32 时报错。
+    /// 「上一张」只是皮肤的，不在这里找。
+    pub fn cape_draft_bytes(&self, key: &str) -> Result<Arc<Vec<u8>>, CapeDraftError> {
+        let state = lock(&self.inner.state);
+        let Some((_, draft)) = state.drafts.iter().find(|(listed, _)| listed == key) else {
+            return Err(CapeDraftError::Unknown(key.to_owned()));
+        };
+        match draft.format {
+            SkinFormat::Legacy => Ok(draft.png.clone()),
+            SkinFormat::Modern => {
+                let (width, height) = draft.format.size();
+                Err(CapeDraftError::NotCapeSize { width, height })
+            }
+        }
     }
 
     /// 按键取草稿，或这个账户的「上一张」；都不认识为 None。

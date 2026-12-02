@@ -172,7 +172,8 @@ pub use art::{
     TextureService, ThumbError, default_skin,
 };
 pub use art::{
-    DraftSkin, MAX_SKIN_FILE_BYTES, SkinDraft, SkinFileError, SkinFormat, prepare_skin_file,
+    CapeDraft, CapeDraftError, CapeInfo, DraftKind, DraftSkin, MAX_SKIN_FILE_BYTES, SkinDraft,
+    SkinFileError, SkinFormat, prepare_skin_file,
 };
 pub use auth::{
     AheadOutcome, AuthServerInfo, AuthlibLogin, AuthlibPending, RENEW_AHEAD_CHECK_EVERY,

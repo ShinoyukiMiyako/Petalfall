@@ -1,5 +1,5 @@
-//! 原版材质与皮肤的图像校验：方块面只要 16 像素宽的 PNG（动画材质只留首帧），
-//! 皮肤只要 64 × 64 或 64 × 32；以及头像要不要叠帽子层的判定。
+//! 原版材质、皮肤与披风的图像校验：方块面只要 16 像素宽的 PNG（动画材质只留首帧），
+//! 皮肤只要 64 × 64 或 64 × 32，披风只要 64 × 32；以及头像要不要叠帽子层的判定。
 
 use std::io::Cursor;
 
@@ -46,6 +46,15 @@ pub fn validate_skin(bytes: &[u8]) -> Result<RgbaImage, String> {
     match (image.width(), image.height()) {
         (64, 64) | (64, 32) => Ok(image.to_rgba8()),
         (w, h) => Err(format!("皮肤尺寸 {w}x{h}，只接受 64x64 或 64x32")),
+    }
+}
+
+/// 校验披风图：必须是 64 × 32 的 PNG。高清披风与 22 × 17 的旧披风不画。
+pub fn validate_cape(bytes: &[u8]) -> Result<(), String> {
+    let image = decode_png(bytes)?;
+    match (image.width(), image.height()) {
+        (64, 32) => Ok(()),
+        (w, h) => Err(format!("披风尺寸 {w}x{h}，只接受 64x32")),
     }
 }
 
