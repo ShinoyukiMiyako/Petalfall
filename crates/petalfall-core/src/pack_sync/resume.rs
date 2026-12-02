@@ -66,7 +66,7 @@ async fn complete(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Resu
             StepState::Diverged => diverged.push(step),
         }
     }
-    let dropped = dropped_keys(&diverged);
+    let dropped = dropped_keys(&diverged, &journal.ledger_after, FinishMode::Complete);
     let unlinked = unlinked_paths(cx, &diverged);
 
     let mut settled = journal.clone();
@@ -111,11 +111,11 @@ async fn revert(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Result
     }
     // 记录里按日志的先后列。
     diverged.reverse();
-    let dropped = dropped_keys(&diverged);
     let unlinked = unlinked_paths(cx, &diverged);
 
     match &journal.ledger_before {
         Some(before) => {
+            let dropped = dropped_keys(&diverged, before, FinishMode::Revert);
             let mut ledger = before.clone();
             ledger
                 .files
@@ -175,12 +175,36 @@ async fn revert(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Result
     })
 }
 
-/// 对不上的那几步的落点比较键（版本 JSON 不在账本里，不算）。停用名落地的按启用名比，与账本的写法一致。
-fn dropped_keys(diverged: &[&JournalStep]) -> HashSet<PathKey> {
+/// 对不上的那几步在 `ledger` 里对应的落点比较键（版本 JSON 不在账本里，不算）。
+///
+/// 完成时只看写入新文件的步骤（`after.is_some()`），撤回时只看动到旧文件的步骤（`before.is_some()`）；
+/// 整合包自带 `.disabled` 后缀的文件在账本里原样记带后缀，先按原目标在账本里匹配，找不到再去掉一层
+/// `.disabled` 匹配停用名落地的条目。
+fn dropped_keys(
+    diverged: &[&JournalStep],
+    ledger: &store::SyncState,
+    mode: FinishMode,
+) -> HashSet<PathKey> {
+    let entries: HashSet<PathKey> = ledger
+        .files
+        .iter()
+        .map(|file| PathKey::of(&file.path))
+        .collect();
     diverged
         .iter()
         .filter(|step| step.target != INSTANCE_JSON_TARGET)
-        .map(|step| PathKey::of(strip_disabled(&step.target)))
+        .filter(|step| match mode {
+            FinishMode::Complete => step.after.is_some(),
+            FinishMode::Revert => step.before.is_some(),
+        })
+        .map(|step| {
+            let exact = PathKey::of(&step.target);
+            if entries.contains(&exact) {
+                exact
+            } else {
+                PathKey::of(strip_disabled(&step.target))
+            }
+        })
         .collect()
 }
 
@@ -1256,5 +1280,69 @@ mod tests {
         );
         let ledger = store::load_state(&fx.version_dir).await.unwrap().unwrap();
         assert!(!ledger.files.iter().any(|f| f.path == old_file));
+    }
+
+    #[tokio::test]
+    async fn diverged_native_disabled_file_is_dropped_without_touching_its_enabled_sibling() {
+        for mode in [FinishMode::Complete, FinishMode::Revert] {
+            let fx = Fixture::new().await;
+            let native_disabled = "mods/opt.jar.disabled";
+            let enabled_sibling = "mods/opt.jar";
+            let staged_opt = "sync-staging/v2-abcdef12/files/opt.bin";
+            write(&fx.version_dir.join(native_disabled), b"opt-old");
+            write(&fx.version_dir.join(enabled_sibling), b"sib-same");
+            write(&fx.cx().meta_path(staged_opt), b"opt-new");
+
+            let mut journal = fx.journal.clone();
+            journal.steps.push(JournalStep {
+                target: native_disabled.into(),
+                before: Some(mark_bytes(b"opt-old")),
+                after: Some(mark_bytes(b"opt-new")),
+                stash: Some(format!("sync-backups/{PACK_BACKUP}/blobs/8.bak")),
+                staged: Some(staged_opt.into()),
+                extra: BTreeMap::new(),
+            });
+            for ledger in [
+                journal.ledger_before.as_mut().unwrap(),
+                &mut journal.ledger_after,
+            ] {
+                ledger
+                    .files
+                    .push(ledger_file(native_disabled, sha1(b"opt-old"), 7));
+                ledger
+                    .files
+                    .push(ledger_file(enabled_sibling, sha1(b"sib-same"), 8));
+            }
+            store::save_journal(&fx.version_dir, &journal)
+                .await
+                .unwrap();
+
+            // 玩家改掉了自带停用后缀的 mods/opt.jar.disabled，并改掉了以停用名落地的 mods/e.jar.disabled。
+            fx.interrupt(5, false).await;
+            write(&fx.version_dir.join(native_disabled), b"opt-player");
+            write(&fx.version_dir.join("mods/e.jar.disabled"), b"e-player");
+
+            let outcome = finish_journal(&fx.version_dir, NAME, mode, NOW)
+                .await
+                .unwrap();
+            assert!(outcome.unlinked.contains(&native_disabled.to_owned()));
+            assert!(outcome.unlinked.contains(&"mods/e.jar.disabled".to_owned()));
+
+            let ledger = store::load_state(&fx.version_dir).await.unwrap().unwrap();
+            assert!(
+                !ledger.files.iter().any(|f| f.path == native_disabled),
+                "{mode:?}: 自带 .disabled 后缀且偏离的条目必须移出账本"
+            );
+            assert!(
+                ledger.files.iter().any(|f| f.path == enabled_sibling),
+                "{mode:?}: 同名不带后缀的兄弟条目不能被误删"
+            );
+            if mode == FinishMode::Complete {
+                assert!(
+                    !ledger.files.iter().any(|f| f.path == "mods/e.jar"),
+                    "以停用名落地的启用条目偏离时仍应按启用名移出账本"
+                );
+            }
+        }
     }
 }
