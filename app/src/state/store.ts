@@ -484,9 +484,9 @@ export interface LauncherActions {
   toggleMod(instanceId: string, fileName: string, enabled: boolean): Promise<void>;
   /**
    * 批量启用或停用：逐个文件，一个失败不中断其余的。全部成功给 info 通知，有失败给 warning 通知并写明原因；
-   * 整次被拒（实例忙碌等）照常抛出。
+   * 整次被拒（实例忙碌等）照常抛出。返回逐个文件的结果（顺序同入参），要按实际改成了哪些往下走的调用方看它。
    */
-  toggleMods(instanceId: string, fileNames: readonly string[], enabled: boolean): Promise<void>;
+  toggleMods(instanceId: string, fileNames: readonly string[], enabled: boolean): Promise<modsIpc.ModToggleResult[]>;
   /**
    * 把本地 jar 复制进实例：逐个文件，一个被拒不中断其余的。全部加成给 success 通知，有被拒的给 warning 通知并写明原因；
    * 整次被拒（实例忙碌等）照常抛出。
@@ -3698,13 +3698,14 @@ export class LauncherStore {
         const failed = results.flatMap((r) => (r.status === "error" ? [r.error] : []));
         if (failed.length > 0) {
           store.pushToast("warning", TOAST_COPY.modsToggleFailed(failed.length, enabled), batchFailureReason(failed));
-          return;
+          return results;
         }
         if (enabled) store.pushToast("info", TOAST_COPY.modsEnabled(results.length));
         else {
           const copy = TOAST_COPY.modsDisabled(results.length);
           store.pushToast("info", copy.title, copy.body);
         }
+        return results;
       },
       async addLocalMods(instanceId, paths) {
         if (paths.length === 0) throw new Error("添加本地 Mod 至少要有一个文件");

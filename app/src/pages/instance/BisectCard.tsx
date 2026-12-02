@@ -366,13 +366,23 @@ function ConclusionBody({
   );
 }
 
-/** 「停用这些 Mod」：确认后批量停用原实例里的文件，完成后在原位给撤销。完成态只在这次停留在本页时有效。 */
+/** toggleMods 逐个文件的结果里改成了的那些（入参里的文件名）。 */
+function toggled(results: readonly { status: "ok" | "error"; file_name: string }[]): string[] {
+  return results.flatMap((r) => (r.status === "ok" ? [r.file_name] : []));
+}
+
+/**
+ * 「停用这些 Mod」：确认后批量停用原实例里的文件，完成后在原位给撤销。完成态只在这次停留在本页时有效。
+ * 逐个文件的失败（例如已在别处停用过）由 toggleMods 发 warning 通知；这里只记真正停用了的，撤销也只启用回这些，
+ * 别处本来就停用着的不碰。
+ */
 function DisableAction({ inst, ops, files, names }: { inst: InstanceSummary; ops: InstanceOps; files: readonly string[]; names: readonly string[] }) {
   const actions = useLauncherActions();
   const { confirm } = useShell();
   const run = useRunner();
   const [busy, setBusy] = useState(false);
-  const [disabled, setDisabled] = useState(false);
+  /** 这次停用了的文件（停用前的文件名）；一个都没停用为 null。 */
+  const [disabled, setDisabled] = useState<readonly string[] | null>(null);
 
   const disable = () => {
     void (async () => {
@@ -390,24 +400,32 @@ function DisableAction({ inst, ops, files, names }: { inst: InstanceSummary; ops
       setBusy(true);
       const outcome = await run(() => actions.toggleMods(inst.id, files, false), BISECT_COPY.disableError);
       setBusy(false);
-      if (outcome.ok) setDisabled(true);
+      if (!outcome.ok) return;
+      const done = toggled(outcome.value);
+      if (done.length > 0) setDisabled(done);
     })();
   };
 
   const undo = () => {
+    if (disabled === null) throw new Error("没有停用过 Mod，不能撤销");
+    const back = disabled;
     setBusy(true);
     // 停用是把文件改名为 <文件名>.disabled，启用要按改名后的名字找
-    void run(() => actions.toggleMods(inst.id, files.map(disabledFileName), true), BISECT_COPY.enableError).then((outcome) => {
+    void run(() => actions.toggleMods(inst.id, back.map(disabledFileName), true), BISECT_COPY.enableError).then((outcome) => {
       setBusy(false);
-      if (outcome.ok) setDisabled(false);
+      if (!outcome.ok) return;
+      // 没能启用回来的留在完成态里，可以再撤销一次
+      const restored = new Set(toggled(outcome.value));
+      const left = back.filter((f) => !restored.has(disabledFileName(f)));
+      setDisabled(left.length === 0 ? null : left);
     });
   };
 
   return (
     <Appear>
-      {disabled ? (
+      {disabled !== null ? (
         <span key="done" className={s.done}>
-          <span className={s.doneNote}>{BISECT_COPY.disabledNote(files.length)}</span>
+          <span className={s.doneNote}>{BISECT_COPY.disabledNote(disabled.length)}</span>
           <Button variant="ghost" loading={busy} disabledReason={ops.modsReason} onClick={undo}>
             {BISECT_COPY.undo}
           </Button>

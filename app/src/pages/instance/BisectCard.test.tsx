@@ -490,4 +490,48 @@ describe("排查卡：停用后落回原实例", () => {
     expect(afterUndo.find((m) => m.file_name.startsWith("AANobbMI"))).toMatchObject({ file_name: SODIUM, enabled: true });
     expect(hasCardButton("停用这些 Mod")).toBe(true);
   });
+
+  it("名单里有已在别处停用的：只记真正停用了的，撤销也只启用回这些，玩家自己停用的不碰", async () => {
+    setMockBisectScript({
+      conclusion: { kind: "found", culprits: [SODIUM], disable: [FABRIC_API, SODIUM], verified: true },
+      trials: [
+        { kind: "baseline", verdict: "reproduced", enabled_count: 3, categories: ["mixin_failure"] },
+        { kind: "verify", verdict: "passed", enabled_count: 1, categories: [] },
+      ],
+    });
+    await open();
+    await startFromCard();
+    // 得出结论后，玩家先在「日志指向的 Mod」卡上关掉了 Sodium
+    await mockInvoke("set_mods_enabled", { versionId: FABRIC, fileNames: [SODIUM], enabled: false });
+
+    click(cardButton("停用这些 Mod"));
+    await flush();
+    click(dialogButton("停用"));
+    await flush();
+    expect(callsOf(ipc, "set_mods_enabled")).toEqual([{ versionId: FABRIC, fileNames: [FABRIC_API, SODIUM], enabled: false }]);
+    expect(cardText()).toContain("已停用 1 个 Mod，下次启动生效");
+
+    click(cardButton("撤销"));
+    await flush();
+    expect(callsOf(ipc, "set_mods_enabled").at(-1)).toEqual({ versionId: FABRIC, fileNames: [`${FABRIC_API}.disabled`], enabled: true });
+    const afterUndo = await mockInvoke<InstalledMod[]>("list_mods", { versionId: FABRIC });
+    expect(afterUndo.find((m) => m.file_name.startsWith("P7dR8mSH"))).toMatchObject({ file_name: FABRIC_API, enabled: true });
+    expect(afterUndo.find((m) => m.file_name.startsWith("AANobbMI"))).toMatchObject({ file_name: `${SODIUM}.disabled`, enabled: false });
+    expect(hasCardButton("停用这些 Mod")).toBe(true);
+  });
+
+  it("名单里的文件一个都没停用成：不进完成态，不给撤销", async () => {
+    await open();
+    await startFromCard();
+    await mockInvoke("set_mods_enabled", { versionId: FABRIC, fileNames: [SODIUM], enabled: false });
+
+    click(cardButton("停用这些 Mod"));
+    await flush();
+    click(dialogButton("停用"));
+    await flush();
+    expect(callsOf(ipc, "set_mods_enabled")).toHaveLength(1);
+    expect(cardText()).not.toContain("已停用");
+    expect(hasCardButton("撤销")).toBe(false);
+    expect(hasCardButton("停用这些 Mod")).toBe(true);
+  });
 });
