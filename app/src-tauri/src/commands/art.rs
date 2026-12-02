@@ -294,6 +294,14 @@ pub async fn skin_info(
         .ok_or_else(|| {
             CommandError::from(petalfall_core::AuthError::AccountNotFound(account_uuid))
         })?;
+    account_skin_with_cape(&account, &textures).await
+}
+
+/// 账户画哪张皮肤、带哪件披风，规则同 [`skin_info`]；换完皮肤的回答也照这个给，两处画出来的才是同一个样子。
+pub(crate) async fn account_skin_with_cape(
+    account: &Account,
+    textures: &TextureService,
+) -> Result<Option<SkinInfoDto>, CommandError> {
     let skin = async {
         match account.skin.as_ref() {
             Some(skin) => textures.skin_info(skin).await,
@@ -301,13 +309,13 @@ pub async fn skin_info(
         }
     };
     let cape = async {
-        match account_cape(&account) {
+        match account_cape(account) {
             Some(cape) => textures.cape_info(cape).await,
             None => None,
         }
     };
     let (remote, cape) = tokio::join!(skin, cape);
-    let dto = account_skin(&account, remote.as_ref(), textures.status().default_skins)?;
+    let dto = account_skin(account, remote.as_ref(), textures.status().default_skins)?;
     Ok(dto.map(|dto| dto.with_cape(cape.as_ref().map(cape_info_dto))))
 }
 
