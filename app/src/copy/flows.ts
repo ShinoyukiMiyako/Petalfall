@@ -1381,6 +1381,7 @@ export const ACTION_ERROR = {
   updateMods: "无法检查 Mod 更新",
   updateHold: "更新检查设置未保存",
   install: "无法加入下载队列",
+  updateModpack: "无法开始更新整合包",
   probeNetwork: "无法检测网络连接",
   rollback: "无法回滚",
   saveTemplate: "无法保存默认设置",

@@ -8,7 +8,6 @@ import {
   historyKind,
   historyLoaderText,
   recordHasDetails,
-  ROLLBACK_ACK_REQUIRED,
   rollbackConfirmReason,
   rollbackNeedsAck,
   versionLabel,
@@ -128,7 +127,7 @@ describe("回滚确认键", () => {
 
   it("不在表里与确认不了时，没勾不能点，勾了可以", () => {
     for (const listing of ["unlisted", "unknown"] as const) {
-      expect(rollbackConfirmReason(input({ preview: preview({ listing }) }))).toBe(ROLLBACK_ACK_REQUIRED);
+      expect(rollbackConfirmReason(input({ preview: preview({ listing }) }))).toBe(MODPACK_ROLLBACK_COPY.ackRequired);
       expect(rollbackConfirmReason(input({ preview: preview({ listing }), acked: true }))).toBeUndefined();
     }
   });

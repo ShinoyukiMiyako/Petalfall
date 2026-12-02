@@ -70,14 +70,6 @@ import { MODPACK_CARD_COPY, MODPACK_CHANGES_COPY } from "./copy";
 import styles from "./ModpackCard.module.css";
 import type { ModpackCardProps } from "./types";
 
-/** 卡上动作失败时通知的标题。 */
-const CARD_ACTION_ERROR = {
-  follow: "跟随级别未保存",
-  clearBackups: "无法清除整合包备份",
-  finish: "无法处理中断的整合包操作",
-  openAccountPage: "无法打开微软账户页面",
-} as const;
-
 const TONE_CLASS: Readonly<Record<CheckTone, string>> = { accent: styles.accent, warn: styles.warn, danger: styles.danger };
 
 /** 文案模板里工程名的占位：模板按它切成前后两段，中间摆经过滤的工程名。 */
@@ -273,7 +265,7 @@ function FollowSelect({ instanceId, level, lock }: { instanceId: string; level: 
   const change = (next: FollowLevel) => {
     if (next === "auto") throw new Error("「自动」只作显示，卡上不能选");
     setChosen(next);
-    void run(() => actions.setModpackFollow(instanceId, next), CARD_ACTION_ERROR.follow).then((outcome) => {
+    void run(() => actions.setModpackFollow(instanceId, next), MODPACK_CARD_COPY.actionError.follow).then((outcome) => {
       if (!outcome.ok) setChosen(null);
     });
   };
@@ -301,7 +293,7 @@ function BackupsValue({ instanceId, status, lock }: { instanceId: string; status
         confirmLabel: MODPACK_CARD_COPY.clearConfirm,
         tone: "danger",
       });
-      if (ok) await run(() => actions.clearModpackBackups(instanceId), CARD_ACTION_ERROR.clearBackups);
+      if (ok) await run(() => actions.clearModpackBackups(instanceId), MODPACK_CARD_COPY.actionError.clearBackups);
     })();
   };
   return (
@@ -445,7 +437,7 @@ function Notice({ notice, inst, ops }: { notice: CardNotice; inst: InstanceSumma
       const pending = notice.pending;
       const lock = finishBlockReason(ops, inst);
       const finish = (mode: "complete" | "revert") =>
-        void run(() => actions.finishModpackUpdate({ instanceId: inst.id, packName: pack.name, mode, ...pendingVersions(pending) }), CARD_ACTION_ERROR.finish);
+        void run(() => actions.finishModpackUpdate({ instanceId: inst.id, packName: pack.name, mode, ...pendingVersions(pending) }), MODPACK_CARD_COPY.actionError.finish);
       return (
         <NoticeStrip
           tone="warn"
@@ -487,7 +479,7 @@ function Notice({ notice, inst, ops }: { notice: CardNotice; inst: InstanceSumma
           kind={notice.kind}
           title={MODPACK_CARD_COPY.takenDownTitle}
           actions={
-            <Button variant="ghost" size="sm" icon="external" onClick={() => void run(() => actions.openExternal(MSA_ACCOUNT_URL), CARD_ACTION_ERROR.openAccountPage)}>
+            <Button variant="ghost" size="sm" icon="external" onClick={() => void run(() => actions.openExternal(MSA_ACCOUNT_URL), MODPACK_CARD_COPY.actionError.openAccountPage)}>
               {MODPACK_CARD_COPY.openAccountPage}
             </Button>
           }

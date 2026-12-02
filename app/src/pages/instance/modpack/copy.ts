@@ -27,15 +27,12 @@ export const MODPACK_CARD_COPY = {
   checking: "正在检查更新…",
   upToDate: "已是最新版本",
   available: (version: string) => `有新版本 ${version}`,
-  newer: (version: string) => `有新版本 ${version}`,
   /** 实例库卡片与头图上的角标。 */
   newerTag: "有新版本",
   checkFailed: "无法连接 Modrinth",
-  offline: (platform: string) => `上次检查未能连接到 ${platform}`,
   currentMissing: (platform: string) => `在 ${platform} 上未找到当前版本`,
   checkOff: "已关闭更新检查",
   checkedAt: (when: string) => `检查于 ${when}`,
-  lastChecked: (when: string) => `上次检查：${when}`,
   /** 不检查更新的整合包（本地文件与 CurseForge 导入）在「更新」一行写的。 */
   notCheckedLocal: "从本地文件导入，不检查更新",
   notCheckedPlatform: (platform: string) => `${platform} 整合包不检查更新`,
@@ -79,6 +76,13 @@ export const MODPACK_CARD_COPY = {
   clearBody: (size: string) => `将删除更新时留下的旧版本文件与被换下的文件，共 ${size}。删除后将无法回到上一版，被换下的文件也无法找回。`,
   clearConfirm: "清除",
   cleared: MODPACK_SYNC_COPY.cleared,
+  /** 卡上动作失败时通知的标题。 */
+  actionError: {
+    follow: "跟随级别未保存",
+    clearBackups: "无法清除整合包备份",
+    finish: "无法处理中断的整合包操作",
+    openAccountPage: "无法打开微软账户页面",
+  },
 } as const;
 
 export const MODPACK_PLAN_COPY = {
@@ -165,6 +169,9 @@ export const MODPACK_HISTORY_COPY = {
   close: "关闭",
 } as const;
 
+/** 上一版不在列表中或确认不了时必勾的那一项；确认键的禁用原因也引用它。 */
+const ROLLBACK_ACK = "仍然回到此版本";
+
 export const MODPACK_ROLLBACK_COPY = {
   title: "回滚整合包？",
   body: (from: string, to: string) => `整合包将从 ${from} 回到 ${to}。更新时换下的文件将从备份放回。`,
@@ -173,7 +180,9 @@ export const MODPACK_ROLLBACK_COPY = {
   loadFailed: "无法读取备份",
   takenDownTitle: "上一版已不在 Modrinth 的版本列表中",
   takenDownBody: "可能由作者删除，也可能因包含恶意代码被平台移除。",
-  takenDownAck: "仍然回到此版本",
+  takenDownAck: ROLLBACK_ACK,
+  /** 要勾而没勾时确认键的原因。 */
+  ackRequired: `请勾选「${ROLLBACK_ACK}」`,
   /** 出现时同样要勾 takenDownAck。 */
   unknownListing: "无法连接 Modrinth，未能确认上一版是否仍在平台上。",
   cancel: "取消",

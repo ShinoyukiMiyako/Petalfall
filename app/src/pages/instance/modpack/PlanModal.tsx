@@ -96,7 +96,7 @@ function OpenPlanModal({ inst, queryId, target, lock, onClose }: OpenPlanModalPr
 
   const submit = async (p: ModpackPlanDto, c: PlanChoicesDto) => {
     setSubmitting(true);
-    const done = await run(() => actions.updateModpack(updateSpecOf(inst.id, pack.name, p, c)), ACTION_ERROR.install);
+    const done = await run(() => actions.updateModpack(updateSpecOf(inst.id, pack.name, p, c)), ACTION_ERROR.updateModpack);
     if (done.ok) onClose();
     else setSubmitting(false);
   };

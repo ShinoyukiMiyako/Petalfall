@@ -70,9 +70,6 @@ export function rollbackNeedsAck(listing: RollbackListing): boolean {
   return listing === "unlisted" || listing === "unknown";
 }
 
-/** 要勾而没勾时确认键的原因。 */
-export const ROLLBACK_ACK_REQUIRED = `请勾选「${MODPACK_ROLLBACK_COPY.takenDownAck}」`;
-
 export interface RollbackConfirmInput {
   /** 实例此刻不能回滚的原因（安装、补全、改名这类占用）；能做为 undefined。 */
   lock: string | undefined;
@@ -95,6 +92,6 @@ export function rollbackConfirmReason(input: RollbackConfirmInput): string | und
   const preview = input.preview;
   if (preview === null) return MODPACK_CARD_COPY.backupsNone;
   if (preview.listing === "loading") return MODPACK_ROLLBACK_COPY.loading;
-  if (rollbackNeedsAck(preview.listing) && !input.acked) return ROLLBACK_ACK_REQUIRED;
+  if (rollbackNeedsAck(preview.listing) && !input.acked) return MODPACK_ROLLBACK_COPY.ackRequired;
   return undefined;
 }
