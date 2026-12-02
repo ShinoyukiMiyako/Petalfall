@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use petalfall_core::data_format::GuardMode;
+use petalfall_core::modpack::BundledJar;
 use petalfall_core::{
     is_safe_file_name, BlockedFile, BundleReason, ClaimReport, DiscardedImport, EventSink,
     ExportBundledMod, ExportExtra, ExportMatch, GameSessions, ImportSelection, InstanceDirCreated,
@@ -67,8 +68,31 @@ pub struct ModpackPreviewDto {
     pub mods: Vec<PackModDto>,
     /// 不直接落进 mods/ 的可选文件（资源包、光影、配置）。
     pub optional_extras: Vec<PackModDto>,
+    /// 覆盖层里随包自带的全部 jar（任意深度），按落点不分大小写排序；`mods` 里覆盖层的那几项也在其中。
+    pub bundled_jars: Vec<BundledJarDto>,
     /// 要到 CurseForge 网页手动下载、还没认领到的文件；不为空时导入会以 distribution_blocked 失败。
     pub blocked_files: Vec<BlockedFileDto>,
+}
+
+/// 覆盖层里随包自带的一个 jar，未经平台验证。
+#[derive(Debug, Serialize)]
+pub struct BundledJarDto {
+    /// 相对实例目录的落点，正斜杠分隔。
+    pub path: String,
+    /// 解压后的字节数。
+    pub size: u64,
+    /// 落点直接在 mods/ 下，会被加载器加载。
+    pub loaded: bool,
+}
+
+impl From<BundledJar> for BundledJarDto {
+    fn from(jar: BundledJar) -> Self {
+        Self {
+            path: jar.path,
+            size: jar.size,
+            loaded: jar.loaded,
+        }
+    }
 }
 
 /// 预览里列出的一个整合包文件。
@@ -178,6 +202,8 @@ pub struct ModpackSummaryDto {
     pub remote_bytes: Option<u64>,
     pub override_files: usize,
     pub override_bytes: u64,
+    /// 覆盖层里随包自带的全部 jar，与本地预览同一口径。
+    pub bundled_jars: Vec<BundledJarDto>,
 }
 
 /// 平台整合包某个版本的清单摘要（Mod 数、要下载的字节）。只按范围读包末尾的目录与清单条目，
@@ -217,6 +243,11 @@ fn summary_dto(summary: ModpackSummary) -> ModpackSummaryDto {
         remote_bytes: summary.remote_bytes,
         override_files: summary.override_files,
         override_bytes: summary.override_bytes,
+        bundled_jars: summary
+            .bundled_jars
+            .into_iter()
+            .map(BundledJarDto::from)
+            .collect(),
     }
 }
 
@@ -646,6 +677,11 @@ fn preview_dto(preview: ModpackPreview) -> ModpackPreviewDto {
             .optional_extras
             .into_iter()
             .map(PackModDto::from)
+            .collect(),
+        bundled_jars: preview
+            .bundled_jars
+            .into_iter()
+            .map(BundledJarDto::from)
             .collect(),
         blocked_files: preview
             .blocked_files
@@ -1125,6 +1161,44 @@ mod tests {
         ] {
             assert_eq!(parse_source(bad).unwrap_err().code, code::INVALID_ARGUMENT);
         }
+    }
+
+    /// 平台摘要 DTO 把随包自带的 jar 原样按 snake_case 出线，顺序不变。
+    #[test]
+    fn summary_dto_carries_bundled_jars_on_the_wire() {
+        let summary = ModpackSummary {
+            format: PackFormat::Modrinth,
+            name: "带 jar".into(),
+            version: None,
+            minecraft: "1.21.1".into(),
+            loader: None,
+            pack_bytes: 100,
+            remote_files: 0,
+            mod_files: 1,
+            remote_bytes: Some(0),
+            override_files: 2,
+            override_bytes: 5,
+            bundled_jars: vec![
+                BundledJar {
+                    path: "config/b.JAR".into(),
+                    size: 2,
+                    loaded: false,
+                },
+                BundledJar {
+                    path: "mods/a.jar".into(),
+                    size: 3,
+                    loaded: true,
+                },
+            ],
+        };
+        let wire = serde_json::to_value(summary_dto(summary)).unwrap();
+        assert_eq!(
+            wire["bundled_jars"],
+            serde_json::json!([
+                {"path": "config/b.JAR", "size": 2, "loaded": false},
+                {"path": "mods/a.jar", "size": 3, "loaded": true},
+            ])
+        );
     }
 
     #[tokio::test]
@@ -2722,6 +2796,10 @@ mod tests {
                  "origin": "remote", "optional": true, "project_id": null, "file_id": null,
                  "availability": "download"},
             ])
+        );
+        assert_eq!(
+            wire["bundled_jars"],
+            serde_json::json!([{"path": "mods/extra.jar", "size": 1, "loaded": true}])
         );
         assert_eq!(wire["blocked_files"], serde_json::json!([]));
     }
