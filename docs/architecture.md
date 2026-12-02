@@ -959,14 +959,14 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 | 命令 | 出参 |
 | --- | --- |
-| `start_crash_bisect(taskId, versionId)` | 排查结束时返回报告 `{ version_id, candidates, conclusion, trials, logs_dir }`：`candidates` 是候选个数，`logs_dir` 是 `trials/` 的路径；`trials` 的元素 `{ index, kind, enabled_count, verdict, duration_ms, categories, session_log }`，`index` 从 1 起，`categories` 用崩溃诊断的类别名，没崩为空数组，`session_log` 没建成为 null |
+| `start_crash_bisect(taskId, versionId)` | 排查结束时返回报告 `{ game_dir, version_id, candidates, conclusion, trials, logs_dir }`：`game_dir` 是开始时的游戏目录（与配置的 `game_dir` 同一写法，不同游戏目录里可以有同名实例），`candidates` 是候选个数，`logs_dir` 是 `trials/` 的路径；`trials` 的元素 `{ index, kind, enabled_count, verdict, duration_ms, categories, session_log }`，`index` 从 1 起，`categories` 用崩溃诊断的类别名，没崩为空数组，`session_log` 没建成为 null |
 | `crash_bisect_status()` | 进行中的排查此刻的快照，没有为 null；渲染进程重载后前端靠它找回。排查独占一登记就有快照：推出第一条进度之前（含占用阶段）是复制阶段的空快照（`copy`、`current` 为 null，`trials` 为空） |
 
 事件 `petalfall://crash-bisect` 以 `state` 区分四种负载：
 
-- `running`：`{ snapshot }`。快照 `{ task_id, version_id, phase, copy, current, trials }`，每条都带整份，前端直接替换。复制进度逐文件上报，中途的复制快照按 100 ms 节流推送（`COPY_EMIT_INTERVAL`，与移动实例、存档备份的进度间隔相同），复制完的那一条与其余各种进度每条都推；登记里的快照每条都折进去，`crash_bisect_status` 读到的始终是最新一份。按门面的进度事件折出：复制时 `phase` 为 `copying`，`copy` 为 `{ copied_bytes, total_bytes }`；一轮开始时 `phase` 为 `trial`，`copy` 为 null，`current` 为 `{ index, kind, enabled_count, suspects, running: false }`（`suspects` 是此刻的嫌疑范围大小）；游戏进程起来后 `current.running` 为 true；一轮判定后追加进 `trials`，`current` 回到 null；删除副本时 `phase` 为 `cleaning`。
+- `running`：`{ snapshot }`。快照 `{ task_id, game_dir, version_id, phase, copy, current, trials }`（`game_dir` 同报告），每条都带整份，前端直接替换。复制进度逐文件上报，中途的复制快照按 100 ms 节流推送（`COPY_EMIT_INTERVAL`，与移动实例、存档备份的进度间隔相同），复制完的那一条与其余各种进度每条都推；登记里的快照每条都折进去，`crash_bisect_status` 读到的始终是最新一份。按门面的进度事件折出：复制时 `phase` 为 `copying`，`copy` 为 `{ copied_bytes, total_bytes }`；一轮开始时 `phase` 为 `trial`，`copy` 为 null，`current` 为 `{ index, kind, enabled_count, suspects, running: false }`（`suspects` 是此刻的嫌疑范围大小）；游戏进程起来后 `current.running` 为 true；一轮判定后追加进 `trials`，`current` 回到 null；删除副本时 `phase` 为 `cleaning`。
 - `finished`：`{ task_id, report }`，`report` 同 `start_crash_bisect` 的出参。
-- `failed`：`{ task_id, version_id, error: { code, message, detail? } }`。登记任务之后的失败都推它，包括实例不存在与不能排查。
+- `failed`：`{ task_id, game_dir, version_id, error: { code, message, detail? } }`。登记任务之后的失败都推它，包括实例不存在与不能排查。
 - `cancelled`：`{ task_id, version_id }`。
 
 结局事件推出时任务已注销、占用已放开，`crash_bisect_status` 已是 null。枚举都是 snake_case 字符串：`kind` 取 `baseline`、`no_mods`、`search`、`verify`；`verdict` 取 `reproduced`、`passed`、`other_failure`；`phase` 取 `copying`、`trial`、`cleaning`。结论带 `kind` 标签：`{ "kind": "found", "culprits": [...], "disable": [...], "verified": true }`、`{ "kind": "narrowed", "suspects": [...] }`，`not_reproduced`、`not_mod_related`、`window_closed` 只有 `kind`；`culprits`、`disable` 按文件名排序，`suspects` 按候选顺序。两条命令与这个事件只在同一份构建的前后端之间对拍，不在「发出后不能改的格式」之列。
@@ -979,7 +979,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 另外：实例不存在报 `version_not_installed`，某一轮起不来报那次启动失败的码，取消报 `cancelled`，占用阶段的 `busy`、`instance_busy`、`task_conflict` 见上文。
 
-前端：状态在 `state/crash-bisect.ts`（第一次被用到时订阅事件并问一次 `crash_bisect_status`；任务 id 形如 `bisect-<时间 36 进制>-<序号>`），卡片是 `pages/instance/BisectCard.tsx`（文案在同目录 `copy.ts` 的 `BISECT_COPY`），放在崩溃页右栏 `SuspectsCard` 之下，只在实例装了加载器、且不是手动触发的崩溃时出现。有游戏在加载或运行（任一实例，与启动同一条「同时只放一局」的规矩）、别的实例在排查、实例被占时按钮置灰，由前端按自己的状态判断，后端照样会拒，拒绝原文记成失败结局。排查期间本实例的启动入口不置灰，点了由后端以现有的 `busy` 拒绝。上次崩溃距会话开始超过 5 分钟（`report.at - report.session_started_at`）时，卡上先说明只能复现启动阶段的崩溃。结论是 `found` 且 `verified` 时卡上给「停用这些 Mod」，确认后经 `actions.toggleMods(实例 id, disable, false)`（即 `set_mods_enabled`）落回原实例，照崩溃页现有的做法给撤销（已停用的状态与撤销只在这次停留在本页时有效，离开再回来按钮恢复原样）。`toggleMods` 交回逐个文件的结果，卡上按它只记真正停用了的文件：逐个失败的（例如玩家已在别处停用过）由 `toggleMods` 发 warning 通知，不算进「已停用 N 个」，撤销也只启用回这次停用了的，一个都没停用成时不进完成态；没通过复跑的只列名单与说明，不给一键停用；`narrowed` 列出嫌疑范围并带去 Mod 页；任一轮的线索里有 `out_of_memory` 时另加一句：停用任意较大的 Mod 都可能让内存不足类崩溃暂时不出现，请先按线索调整内存。模拟后端在 `ipc/mock/handlers/crash-bisect.ts`：测试可换剧本（`setMockBisectScript`）、让每一轮停在运行中逐轮放行（`setMockBisectHold`、`releaseMockBisectTrial`）；它不模拟会话表，游戏运行时开始排查、排查期间启动游戏都不报 `busy`。
+前端：状态在 `state/crash-bisect.ts`（第一次被用到时订阅事件并问一次 `crash_bisect_status`；任务 id 形如 `bisect-<时间 36 进制>-<序号>`；进行中的排查与结局都按游戏目录与实例 id 认，目录按 `sameGameDir` 的口径比，排查中途或之后切换游戏目录，那边的同名实例既不算在排查、也看不到这里的结论，排查进行中那边的开始按钮写明是其他游戏目录在排查；实例被删除、改名或移出目录时 store 丢掉它的结局，之后再建同名实例不会挂上），卡片是 `pages/instance/BisectCard.tsx`（文案在同目录 `copy.ts` 的 `BISECT_COPY`），放在崩溃页右栏 `SuspectsCard` 之下，只在实例装了加载器、且不是手动触发的崩溃时出现。有游戏在加载或运行（任一实例，与启动同一条「同时只放一局」的规矩）、别的实例在排查、实例被占时按钮置灰，由前端按自己的状态判断，后端照样会拒，拒绝原文记成失败结局。排查期间本实例的启动入口不置灰，点了由后端以现有的 `busy` 拒绝。上次崩溃距会话开始超过 5 分钟（`report.at - report.session_started_at`）时，卡上先说明只能复现启动阶段的崩溃。结论是 `found` 且 `verified` 时卡上给「停用这些 Mod」，确认后经 `actions.toggleMods(实例 id, disable, false)`（即 `set_mods_enabled`）落回原实例，照崩溃页现有的做法给撤销（已停用的状态与撤销只在这次停留在本页时有效，离开再回来按钮恢复原样）。`toggleMods` 交回逐个文件的结果，卡上按它只记真正停用了的文件：逐个失败的（例如玩家已在别处停用过）由 `toggleMods` 发 warning 通知，不算进「已停用 N 个」，撤销也只启用回这次停用了的，一个都没停用成时不进完成态；没通过复跑的只列名单与说明，不给一键停用；`narrowed` 列出嫌疑范围并带去 Mod 页；任一轮的线索里有 `out_of_memory` 时另加一句：停用任意较大的 Mod 都可能让内存不足类崩溃暂时不出现，请先按线索调整内存。模拟后端在 `ipc/mock/handlers/crash-bisect.ts`：测试可换剧本（`setMockBisectScript`）、让每一轮停在运行中逐轮放行（`setMockBisectHold`、`releaseMockBisectTrial`）；它不模拟会话表，游戏运行时开始排查、排查期间启动游戏都不报 `busy`。
 
 ### 诊断包与分享前脱敏
 

@@ -831,6 +831,7 @@ export const BISECT_COPY = {
     otherLoading: (name: string) => `「${name}」正在启动，启动完成后才能排查`,
     otherRunning: (name: string) => `「${name}」正在运行，游戏退出后才能排查`,
     otherBisect: (name: string) => `「${name}」正在排查崩溃，同一时间只能进行一次排查`,
+    otherDirBisect: (name: string) => `其他游戏目录中的「${name}」正在排查崩溃，同一时间只能进行一次排查`,
     noEnabledMods: "此实例没有已启用的 Mod",
     work: {
       installing: "安装任务正在写入此实例的文件夹，完成后才能排查",

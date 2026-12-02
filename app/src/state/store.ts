@@ -95,6 +95,7 @@ import * as modsIpc from "../ipc/mods";
 import { completeFirstRun, isFirstRun, listPinnedServers, setPinnedServerInstance, setPinnedServers, type PinnedServerDto } from "../ipc/system";
 import * as tasksIpc from "../ipc/tasks";
 import type { CoreEvent } from "../ipc/tasks";
+import { forgetBisectOutcome } from "./crash-bisect";
 import { describeError, errorRecord, gameDirDataRejectionOf, itemFailureReason } from "./errors";
 import { MANUAL_LOGIN, type DeviceLogin, type LoginIntent, type LoginKind, type LoginState } from "./login";
 import { network as appNetwork, type NetworkMonitor } from "./online";
@@ -2901,6 +2902,8 @@ export class LauncherStore {
       toasts: detachToasts(raw.toasts, id),
       sessions: raw.sessions.some((s) => s.instanceId === id) ? raw.sessions.filter((s) => s.instanceId !== id) : raw.sessions,
     }));
+    // 实例已不在这个目录里：之后在这里再建同名实例，不能挂上它的排查结论
+    forgetBisectOutcome(this.currentGameDir(), id);
     await Promise.all([this.fetchInstances(() => ({ lastMove: { id, seq } })), this.fetchPins(), this.fetchSettings()]);
     for (const prefix of INSTANCE_SCOPED_RESOURCES) invalidateResources(`${prefix}:${id}`);
     // 游玩记录随实例挪到了目标目录那本账下，记住它的固定服务器也忘掉了
@@ -3518,6 +3521,8 @@ export class LauncherStore {
         const ended = sessionOf(store.raw, id);
         if (ended !== null) store.removeSession(ended.taskId);
         store.set((raw) => ({ toasts: detachToasts(raw.toasts, id) }));
+        // 之后在这个目录里再建同名实例，不能挂上旧实例的排查结论
+        forgetBisectOutcome(store.currentGameDir(), id);
         await Promise.all([store.fetchInstances(), store.fetchPins(), store.fetchSettings()]);
         for (const prefix of INSTANCE_SCOPED_RESOURCES) invalidateResources(`${prefix}:${id}`);
         // 后端随删除清掉了它的游玩记录，日历与洞察不能还算着它；记住它的固定服务器也一并忘掉了
@@ -3545,6 +3550,8 @@ export class LauncherStore {
         invalidateResources("play-stats");
         invalidateResources("servers");
         store.migrateRenamed(id, newId, dir);
+        // 旧名字下的排查结论不跟过去，也不留给之后同名的新实例
+        forgetBisectOutcome(dir, id);
         store.scheduleJournal();
         if (lagged !== null && lagged.code === instancesIpc.WORLD_BACKUPS_NOT_MOVED_ERROR_CODE) store.backupsLagged(newId, lagged);
         else if (lagged !== null) store.playRecordsLagged(newId, lagged);

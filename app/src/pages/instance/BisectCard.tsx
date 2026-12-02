@@ -8,11 +8,14 @@ import { useState, type ReactNode } from "react";
 import { crashCategoryLabel } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { COPY_FEEDBACK_MS } from "../../domain/limits";
+import { sameGameDir } from "../../domain/paths";
 import { useReflow } from "../../lib/reflow";
 import { useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import {
+  bisectOutcomeOf,
   dismissBisectOutcome,
+  isBisecting,
   startBisect,
   stopBisect,
   useCrashBisect,
@@ -93,17 +96,20 @@ export function BisectCard({ inst, ops, report, mods, onTab }: BisectCardProps) 
       .at(-1);
     return session === undefined ? null : session.instanceId;
   });
+  // 排查与结论按游戏目录区分：别的游戏目录里的同名实例不是这一个
+  const gameDir = useLauncherSelector((st) => (st.settings === null ? null : st.settings.gameDir));
   const modList = mods.status === "ready" ? mods.data : null;
   const enabled = modList === null ? null : enabledJars(modList);
   const rounds = enabled === null || enabled === 0 ? null : estimateRounds(enabled);
 
   const active = bisect.active;
-  const mine = active !== null && active.versionId === inst.id ? active : null;
-  const outcome = bisect.outcomes.get(inst.id);
+  const mine = active !== null && gameDir !== null && isBisecting(active, gameDir, inst.id) ? active : null;
+  const outcome = gameDir === null ? undefined : bisectOutcomeOf(bisect, gameDir, inst.id);
 
   // 与后端的占用顺序一致：排查独占、游戏占用、实例锁；没有启用的 Mod 由后端报 bisect_unsupported，读到列表时提前挡住
   let blocked: string | undefined;
-  if (active !== null && active.versionId !== inst.id) blocked = BISECT_COPY.blocked.otherBisect(active.versionId);
+  if (active !== null && mine === null)
+    blocked = gameDir !== null && sameGameDir(active.gameDir, gameDir) ? BISECT_COPY.blocked.otherBisect(active.versionId) : BISECT_COPY.blocked.otherDirBisect(active.versionId);
   else if (own !== null) blocked = BISECT_COPY.blocked[own];
   else if (otherLoading !== null) blocked = BISECT_COPY.blocked.otherLoading(otherLoading);
   else if (otherRunning !== null) blocked = BISECT_COPY.blocked.otherRunning(otherRunning);
@@ -124,18 +130,24 @@ export function BisectCard({ inst, ops, report, mods, onTab }: BisectCardProps) 
           </div>
         ),
       });
-      if (ok) await run(() => startBisect(inst.id), BISECT_COPY.startError);
+      if (!ok) return;
+      await run(() => {
+        if (gameDir === null) throw new Error("还没读到当前的游戏目录，不能开始排查");
+        return startBisect(gameDir, inst.id);
+      }, BISECT_COPY.startError);
     })();
   };
 
-  // 查询进行中的排查之前不画正文：别处可能正在排查这个实例，先画「开始」再换成进度会闪一下
+  // 查询进行中的排查之前不画正文：别处可能正在排查这个实例，先画「开始」再换成进度会闪一下。还没读到当前游戏目录时
+  // 分不清进度与结论是不是这个目录里的，同样不画
   let body: ReactNode = null;
-  if (!bisect.ready) body = null;
+  if (!bisect.ready || gameDir === null) body = null;
   else if (mine !== null) body = <RunningBody key="running" active={mine} />;
   // 结论与失败属于这个实例最近一次排查，玩家关闭或重新开始之前一直在
   else if (outcome !== undefined && outcome.kind === "finished")
     body = <ConclusionBody key="finished" inst={inst} ops={ops} bisect={outcome.report} mods={modList} blocked={blocked} onRerun={begin} onTab={onTab} />;
-  else if (outcome !== undefined && outcome.kind === "failed") body = <FailedBody key="failed" error={outcome.error} blocked={blocked} onRetry={begin} onDismiss={() => dismissBisectOutcome(inst.id)} />;
+  else if (outcome !== undefined && outcome.kind === "failed")
+    body = <FailedBody key="failed" error={outcome.error} blocked={blocked} onRetry={begin} onDismiss={() => dismissBisectOutcome(gameDir, inst.id)} />;
   else body = <IdleBody key="idle" report={report} mods={mods} enabled={enabled} rounds={rounds} blocked={blocked} onStart={begin} />;
 
   return (

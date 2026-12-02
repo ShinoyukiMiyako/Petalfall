@@ -19,8 +19,12 @@ export function samePath(a: string, b: string): boolean {
  * 前端拒绝、后端本会放行就是平白不让重试。samePath 口径不同（只给盘符路径忽略大小写、先抹首尾空白），不能拿来代替。
  */
 export function sameGameDir(a: string, b: string): boolean {
-  const norm = (p: string) => p.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
-  return norm(a) === norm(b);
+  return gameDirKey(a) === gameDirKey(b);
+}
+
+/** sameGameDir 比较用的那一份写法：按游戏目录分开记东西时拿它作键，判同一目录与 sameGameDir 一致。 */
+export function gameDirKey(path: string): string {
+  return path.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
 }
 
 /** Java 的 classpath 用「!」分隔 jar 内路径，目录名里带它会让游戏读不出文件。 */

@@ -62,6 +62,8 @@ type ScriptTrial = MockBisectScript["trials"][number];
 
 interface MockBisectRun {
   taskId: string;
+  /** 开始时的游戏目录：之后切换目录，快照、报告与失败照样带这一个。 */
+  gameDir: string;
   versionId: string;
   /** 开始时的复位代数：复位之后这一次排查停在原地，不再碰别的领域已回到种子的状态。 */
   generation: number;
@@ -177,7 +179,7 @@ function narrow(suspects: number, trial: ScriptTrial): number {
 async function drive(run: MockBisectRun, scripted: MockBisectScript | null): Promise<CrashBisectReportDto> {
   const candidates = candidatesOf(run.versionId);
   const plan = scripted ?? defaultScript(candidates);
-  const logsDir = `${mockGameDir()}\\.petalfall\\bisect\\trials`;
+  const logsDir = `${run.gameDir}\\.petalfall\\bisect\\trials`;
   for (let done = 1; done <= COPY_STEPS; done++) {
     await step(run);
     publish(run, { phase: "copying", copy: { copied_bytes: Math.round((MOCK_COPY_BYTES * done) / COPY_STEPS), total_bytes: MOCK_COPY_BYTES } });
@@ -208,7 +210,7 @@ async function drive(run: MockBisectRun, scripted: MockBisectScript | null): Pro
   await step(run);
   publish(run, { phase: "cleaning", copy: null, current: null });
   if (plan.failWith !== undefined) throw new IpcError(plan.failWith.code, plan.failWith.message, plan.failWith.detail);
-  return { version_id: run.versionId, candidates: candidates.length, conclusion: plan.conclusion, trials, logs_dir: logsDir };
+  return { game_dir: run.gameDir, version_id: run.versionId, candidates: candidates.length, conclusion: plan.conclusion, trials, logs_dir: logsDir };
 }
 
 /** CommandError 的序列化：没有 detail 时整个键都不写。 */
@@ -234,11 +236,13 @@ async function startCrashBisect(args: MockArgs): Promise<CrashBisectReportDto> {
   }
   const scripted = script;
   script = null;
+  const gameDir = mockGameDir();
   const run: MockBisectRun = {
     taskId,
+    gameDir,
     versionId,
     generation,
-    snapshot: { task_id: taskId, version_id: versionId, phase: "copying", copy: null, current: null, trials: [] },
+    snapshot: { task_id: taskId, game_dir: gameDir, version_id: versionId, phase: "copying", copy: null, current: null, trials: [] },
   };
   active = run;
   // 先注销任务、放开实例、清掉进行中的排查，再推结局：前端收到结局时 crash_bisect_status 已是 null，原实例也已能改动。
@@ -256,7 +260,7 @@ async function startCrashBisect(args: MockArgs): Promise<CrashBisectReportDto> {
     emit(
       error.code === CANCELLED_ERROR_CODE
         ? { state: "cancelled", task_id: taskId, version_id: versionId }
-        : { state: "failed", task_id: taskId, version_id: versionId, error: errorBody(error) },
+        : { state: "failed", task_id: taskId, game_dir: gameDir, version_id: versionId, error: errorBody(error) },
     );
     throw error;
   }

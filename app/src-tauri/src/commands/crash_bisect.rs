@@ -72,6 +72,8 @@ impl From<TrialRecord> for BisectTrialDto {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CrashBisectReportDto {
+    /// 排查时的游戏目录，与配置里的 `game_dir` 同一写法。不同游戏目录里可以有同名实例，结论只属于这一个目录里的。
+    pub game_dir: String,
     pub version_id: String,
     /// 候选个数。
     pub candidates: u32,
@@ -80,8 +82,8 @@ pub struct CrashBisectReportDto {
     pub logs_dir: String,
 }
 
-impl From<BisectReport> for CrashBisectReportDto {
-    fn from(report: BisectReport) -> Self {
+impl CrashBisectReportDto {
+    fn new(report: BisectReport, game_dir: &str) -> Self {
         let BisectReport {
             version_id,
             candidates,
@@ -90,6 +92,7 @@ impl From<BisectReport> for CrashBisectReportDto {
             logs_dir,
         } = report;
         Self {
+            game_dir: game_dir.to_owned(),
             version_id,
             candidates: count(candidates.len()),
             conclusion,
@@ -132,6 +135,8 @@ pub struct BisectCurrentDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CrashBisectSnapshotDto {
     pub task_id: String,
+    /// 同报告的 `game_dir`。
+    pub game_dir: String,
     pub version_id: String,
     pub phase: BisectPhaseDto,
     /// 复制阶段的进度；没进复制或已过复制为 `null`。
@@ -144,9 +149,10 @@ pub struct CrashBisectSnapshotDto {
 
 impl CrashBisectSnapshotDto {
     /// 登记时的样子：复制阶段、还没有进度。
-    fn new(task_id: &str, version_id: &str) -> Self {
+    fn new(task_id: &str, game_dir: &str, version_id: &str) -> Self {
         Self {
             task_id: task_id.to_owned(),
+            game_dir: game_dir.to_owned(),
             version_id: version_id.to_owned(),
             phase: BisectPhaseDto::Copying,
             copy: None,
@@ -219,6 +225,7 @@ pub enum CrashBisectEventDto {
     },
     Failed {
         task_id: String,
+        game_dir: String,
         version_id: String,
         error: CommandError,
     },
@@ -262,13 +269,18 @@ impl CrashBisectSlot {
     }
 
     /// 登记一次排查；已有一处在进行时报 `bisect_busy`。返回的租约被丢弃即放开。
-    fn begin(&self, task_id: &str, version_id: &str) -> Result<BisectLease<'_>, CommandError> {
+    fn begin(
+        &self,
+        task_id: &str,
+        game_dir: &str,
+        version_id: &str,
+    ) -> Result<BisectLease<'_>, CommandError> {
         let mut state = self.state();
         if let Some(active) = state.as_ref() {
             return Err(bisect_busy(&active.snapshot));
         }
         *state = Some(ActiveBisect {
-            snapshot: CrashBisectSnapshotDto::new(task_id, version_id),
+            snapshot: CrashBisectSnapshotDto::new(task_id, game_dir, version_id),
             token: None,
             stop_requested: false,
             stopped: CancellationToken::new(),
@@ -402,11 +414,12 @@ impl CopyThrottle {
 /// 照常交出报告。
 fn settle(
     task_id: &str,
+    game_dir: &str,
     outcome: Result<BisectReport, LaunchFailed>,
     cancelled: bool,
 ) -> Result<CrashBisectReportDto, CommandError> {
     match outcome {
-        Ok(report) => Ok(report.into()),
+        Ok(report) => Ok(CrashBisectReportDto::new(report, game_dir)),
         Err(err) => {
             let err = launch_error(err);
             if cancelled && !err.is_cancelled() {
@@ -425,6 +438,7 @@ fn settle(
 /// 命令返回值对应的结局事件。
 fn terminal_event(
     task_id: &str,
+    game_dir: &str,
     version_id: &str,
     outcome: &Result<CrashBisectReportDto, CommandError>,
 ) -> CrashBisectEventDto {
@@ -439,6 +453,7 @@ fn terminal_event(
         },
         Err(err) => CrashBisectEventDto::Failed {
             task_id: task_id.to_owned(),
+            game_dir: game_dir.to_owned(),
             version_id: version_id.to_owned(),
             error: err.clone(),
         },
@@ -461,8 +476,10 @@ pub async fn start_crash_bisect(
     locks: State<'_, InstanceLocks>,
     bisect: State<'_, CrashBisectSlot>,
 ) -> Result<CrashBisectReportDto, CommandError> {
-    let lease = bisect.begin(&task_id, &version_id)?;
     let petalfall = facade.snapshot().await;
+    // 快照、报告与失败都带上这一刻的游戏目录：前端按它把结论记到这个目录里的实例上，切换目录后同名实例看不到。
+    let game_dir = petalfall.game_dir().display().to_string();
+    let lease = bisect.begin(&task_id, &game_dir, &version_id)?;
     let reservation = running
         .sessions()
         .reserve_loading(&task_id, &version_id, petalfall.game_dir())
@@ -515,7 +532,7 @@ pub async fn start_crash_bisect(
     }
 
     let outcome = match outcome {
-        Some(outcome) => settle(&task_id, outcome, task.token().is_cancelled()),
+        Some(outcome) => settle(&task_id, &game_dir, outcome, task.token().is_cancelled()),
         None => Err(CommandError::cancelled()),
     };
     // 先放开一切再推结局：前端收到结局时 crash_bisect_status 已是 null，原实例已能改名、删除与启动。
@@ -534,7 +551,7 @@ pub async fn start_crash_bisect(
     events::emit(
         &app,
         CRASH_BISECT_EVENT,
-        terminal_event(&task_id, &version_id, &outcome),
+        terminal_event(&task_id, &game_dir, &version_id, &outcome),
     );
     outcome
 }
@@ -600,6 +617,8 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
+    const GAME_DIR: &str = r"E:\mc";
+
     fn record(index: u32, kind: TrialKind, verdict: TrialVerdict) -> TrialRecord {
         TrialRecord {
             index,
@@ -655,10 +674,11 @@ mod tests {
 
     #[test]
     fn report_json_carries_counts_tagged_conclusion_and_snake_case_trials() {
-        let json = serde_json::to_value(CrashBisectReportDto::from(report())).unwrap();
+        let json = serde_json::to_value(CrashBisectReportDto::new(report(), GAME_DIR)).unwrap();
         assert_eq!(
             json,
             json!({
+                "game_dir": r"E:\mc",
                 "version_id": "1.20.1-fabric",
                 "candidates": 4,
                 "conclusion": { "kind": "found", "culprits": ["b.jar"], "disable": ["b.jar", "c.jar"], "verified": true },
@@ -751,6 +771,7 @@ mod tests {
     fn snapshot_and_events_json_match_the_frontend_shapes() {
         let snapshot = CrashBisectSnapshotDto {
             task_id: "bisect-m1x2-1".into(),
+            game_dir: GAME_DIR.into(),
             version_id: "1.20.1-fabric".into(),
             phase: BisectPhaseDto::Trial,
             copy: None,
@@ -771,12 +792,14 @@ mod tests {
             [
                 "copy",
                 "current",
+                "game_dir",
                 "phase",
                 "task_id",
                 "trials",
                 "version_id"
             ]
         );
+        assert_eq!(running["snapshot"]["game_dir"], json!(r"E:\mc"));
         assert_eq!(running["snapshot"]["phase"], json!("trial"));
         assert_eq!(running["snapshot"]["copy"], Value::Null);
         assert_eq!(
@@ -793,7 +816,7 @@ mod tests {
             }),
             current: None,
             trials: Vec::new(),
-            ..CrashBisectSnapshotDto::new("bisect-m1x2-1", "1.20.1-fabric")
+            ..CrashBisectSnapshotDto::new("bisect-m1x2-1", GAME_DIR, "1.20.1-fabric")
         };
         let copying = serde_json::to_value(copying).unwrap();
         assert_eq!(
@@ -804,15 +827,17 @@ mod tests {
 
         let finished = serde_json::to_value(CrashBisectEventDto::Finished {
             task_id: "bisect-m1x2-1".into(),
-            report: report().into(),
+            report: CrashBisectReportDto::new(report(), GAME_DIR),
         })
         .unwrap();
         assert_eq!(keys(&finished), ["report", "state", "task_id"]);
         assert_eq!(finished["state"], json!("finished"));
+        assert_eq!(finished["report"]["game_dir"], json!(r"E:\mc"));
         assert_eq!(finished["report"]["conclusion"]["kind"], json!("found"));
 
         let failed = serde_json::to_value(CrashBisectEventDto::Failed {
             task_id: "bisect-m1x2-1".into(),
+            game_dir: GAME_DIR.into(),
             version_id: "1.20.1-fabric".into(),
             error: CommandError::new(code::BISECT_NO_SPACE, "磁盘空间不足")
                 .with_detail(json!({ "path": r"E:\mc", "needed": 2_048, "available": 1_024 })),
@@ -823,6 +848,7 @@ mod tests {
             json!({
                 "state": "failed",
                 "task_id": "bisect-m1x2-1",
+                "game_dir": r"E:\mc",
                 "version_id": "1.20.1-fabric",
                 "error": {
                     "code": "bisect_no_space",
@@ -834,6 +860,7 @@ mod tests {
         // 没有 detail 的错误整个键都不写。
         let bare = serde_json::to_value(CrashBisectEventDto::Failed {
             task_id: "t".into(),
+            game_dir: GAME_DIR.into(),
             version_id: "v".into(),
             error: CommandError::new(code::INTERNAL, "x"),
         })
@@ -854,10 +881,14 @@ mod tests {
     #[test]
     fn events_fold_into_the_snapshot_step_by_step() {
         let slot = CrashBisectSlot::default();
-        let lease = slot.begin("bisect-1", "1.20.1-forge").unwrap();
+        let lease = slot.begin("bisect-1", GAME_DIR, "1.20.1-forge").unwrap();
         assert_eq!(
             slot.status(),
-            Some(CrashBisectSnapshotDto::new("bisect-1", "1.20.1-forge"))
+            Some(CrashBisectSnapshotDto::new(
+                "bisect-1",
+                GAME_DIR,
+                "1.20.1-forge"
+            ))
         );
 
         let copying = lease.apply(BisectEvent::Copying {
@@ -938,9 +969,9 @@ mod tests {
     #[test]
     fn a_second_bisect_is_refused_with_the_running_one_in_detail() {
         let slot = CrashBisectSlot::default();
-        let lease = slot.begin("bisect-1", "ATM10").unwrap();
+        let lease = slot.begin("bisect-1", GAME_DIR, "ATM10").unwrap();
         let err = slot
-            .begin("bisect-2", "Fabulously Optimized")
+            .begin("bisect-2", GAME_DIR, "Fabulously Optimized")
             .err()
             .unwrap();
         assert_eq!(err.code, "bisect_busy");
@@ -960,7 +991,9 @@ mod tests {
 
         drop(lease);
         assert_eq!(slot.status(), None);
-        let again = slot.begin("bisect-2", "Fabulously Optimized").unwrap();
+        let again = slot
+            .begin("bisect-2", GAME_DIR, "Fabulously Optimized")
+            .unwrap();
         assert_eq!(slot.status().unwrap().version_id, "Fabulously Optimized");
         drop(again);
     }
@@ -970,7 +1003,7 @@ mod tests {
         let slot = CrashBisectSlot::default();
         assert!(slot.request_stop().is_none(), "没有排查时什么都不做");
 
-        let lease = slot.begin("bisect-1", "ATM10").unwrap();
+        let lease = slot.begin("bisect-1", GAME_DIR, "ATM10").unwrap();
         let token = CancellationToken::new();
         lease.attach_token(token.clone());
         let stop = slot.request_stop().unwrap();
@@ -987,7 +1020,7 @@ mod tests {
     #[test]
     fn a_stop_during_admission_cancels_the_token_as_soon_as_it_is_attached() {
         let slot = CrashBisectSlot::default();
-        let lease = slot.begin("bisect-1", "ATM10").unwrap();
+        let lease = slot.begin("bisect-1", GAME_DIR, "ATM10").unwrap();
         let stop = slot.request_stop().unwrap();
         let token = CancellationToken::new();
         lease.attach_token(token.clone());
@@ -1043,7 +1076,7 @@ mod tests {
             let slot = slot.clone();
             let token = token.clone();
             std::thread::spawn(move || {
-                let lease = slot.begin("bisect-1", "ATM10").unwrap();
+                let lease = slot.begin("bisect-1", GAME_DIR, "ATM10").unwrap();
                 lease.attach_token(token.clone());
                 while !token.is_cancelled() {
                     std::thread::sleep(Duration::from_millis(5));
@@ -1063,7 +1096,7 @@ mod tests {
         released.join().unwrap();
 
         // 一直不放开：到点放弃。
-        let stuck = slot.begin("bisect-2", "ATM10").unwrap();
+        let stuck = slot.begin("bisect-2", GAME_DIR, "ATM10").unwrap();
         let started = Instant::now();
         stop_and_wait(&slot, Duration::from_millis(100));
         assert!(started.elapsed() >= Duration::from_millis(100));
@@ -1104,23 +1137,29 @@ mod tests {
                 available: 1_024,
             })
         };
-        let err = settle("t", Err(no_space()), false).unwrap_err();
+        let err = settle("t", GAME_DIR, Err(no_space()), false).unwrap_err();
         assert_eq!(err.code, "bisect_no_space");
-        let err = settle("t", Err(no_space()), true).unwrap_err();
+        let err = settle("t", GAME_DIR, Err(no_space()), true).unwrap_err();
         assert!(err.is_cancelled());
         // 取消晚了一步、排查已经做完：照常交出报告。
-        let report = settle("t", Ok(report()), true).unwrap();
+        let report = settle("t", GAME_DIR, Ok(report()), true).unwrap();
         assert_eq!(report.candidates, 4);
+        assert_eq!(report.game_dir, GAME_DIR);
     }
 
     #[test]
     fn the_terminal_event_follows_the_command_outcome() {
-        let finished = terminal_event("t", "v", &Ok(report().into()));
+        let finished = terminal_event(
+            "t",
+            GAME_DIR,
+            "v",
+            &Ok(CrashBisectReportDto::new(report(), GAME_DIR)),
+        );
         assert!(
-            matches!(&finished, CrashBisectEventDto::Finished { task_id, report } if task_id == "t" && report.version_id == "1.20.1-fabric")
+            matches!(&finished, CrashBisectEventDto::Finished { task_id, report } if task_id == "t" && report.version_id == "1.20.1-fabric" && report.game_dir == GAME_DIR)
         );
         assert_eq!(
-            terminal_event("t", "v", &Err(CommandError::cancelled())),
+            terminal_event("t", GAME_DIR, "v", &Err(CommandError::cancelled())),
             CrashBisectEventDto::Cancelled {
                 task_id: "t".into(),
                 version_id: "v".into()
@@ -1128,9 +1167,10 @@ mod tests {
         );
         let busy = CommandError::new(code::INSTANCE_BUSY, "实例 v 正在改动 Mod、资源或设置");
         assert_eq!(
-            terminal_event("t", "v", &Err(busy.clone())),
+            terminal_event("t", GAME_DIR, "v", &Err(busy.clone())),
             CrashBisectEventDto::Failed {
                 task_id: "t".into(),
+                game_dir: GAME_DIR.into(),
                 version_id: "v".into(),
                 error: busy
             }

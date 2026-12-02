@@ -37,6 +37,8 @@ export type BisectConclusionDto =
   | { kind: "window_closed" };
 
 export interface CrashBisectReportDto {
+  /** 排查时的游戏目录，与配置里的 game_dir 同一写法。不同游戏目录里可以有同名实例，结论只属于这一个目录里的。 */
+  game_dir: string;
   version_id: string;
   /** 候选个数。 */
   candidates: number;
@@ -50,6 +52,8 @@ export type BisectPhase = "copying" | "trial" | "cleaning";
 
 export interface CrashBisectSnapshotDto {
   task_id: string;
+  /** 同报告的 game_dir。 */
+  game_dir: string;
   version_id: string;
   phase: BisectPhase;
   copy: { copied_bytes: number; total_bytes: number } | null;
@@ -60,7 +64,7 @@ export interface CrashBisectSnapshotDto {
 export type CrashBisectEventDto =
   | { state: "running"; snapshot: CrashBisectSnapshotDto }
   | { state: "finished"; task_id: string; report: CrashBisectReportDto }
-  | { state: "failed"; task_id: string; version_id: string; error: { code: string; message: string; detail?: unknown } }
+  | { state: "failed"; task_id: string; game_dir: string; version_id: string; error: { code: string; message: string; detail?: unknown } }
   | { state: "cancelled"; task_id: string; version_id: string };
 
 /**

@@ -1,11 +1,13 @@
 // 崩溃排查的前端状态。整台机器同一时间只有一次排查，崩溃页的卡片、渲染进程重载后的页面看的都是这一份：
 // 第一次被用到时订阅排查事件，再问一次后端有没有进行中的排查（先订阅再查询，两者之间推出的进度不会漏）。
-// 进行中的排查以后端推来的快照为准，每条进度带整份快照，直接替换；结局按实例记下，玩家丢弃或重新开始之前一直在。
+// 进行中的排查以后端推来的快照为准，每条进度带整份快照，直接替换；结局按游戏目录与实例记下（不同游戏目录里可以有
+// 同名实例），玩家丢弃、重新开始或实例被删除、改名、移走之前一直在。
 // 命令本身的失败（排查独占、游戏占用、实例锁、某一轮起不来）记成这个实例的失败结局，由卡片写出原文并给重试；
 // 前端自己的缺陷（DTO 枚举不认得）直接抛出。
 
 import { useSyncExternalStore } from "react";
 import { isCrashCategory } from "../copy/flows";
+import { gameDirKey, sameGameDir } from "../domain/paths";
 import {
   crashBisectStatus,
   onCrashBisect,
@@ -32,6 +34,8 @@ export type BisectOutcome = { kind: "finished"; report: CrashBisectReportDto } |
 
 export interface ActiveBisect {
   taskId: string;
+  /** 排查所在的游戏目录。 */
+  gameDir: string;
   versionId: string;
   /** 最近一份快照；刚发出开始、后端还没推第一条进度时为 null。 */
   snapshot: CrashBisectSnapshotDto | null;
@@ -43,8 +47,8 @@ export interface CrashBisectState {
   /** 已问过后端有没有进行中的排查。之前不知道别处是否在排查，不能开始。 */
   ready: boolean;
   active: ActiveBisect | null;
-  /** 各实例最近一次排查的结局，按实例 id。 */
-  outcomes: ReadonlyMap<string, BisectOutcome>;
+  /** 各实例最近一次排查的结局：外层按游戏目录（gameDirKey），里层按实例 id。取用经 bisectOutcomeOf。 */
+  outcomes: ReadonlyMap<string, ReadonlyMap<string, BisectOutcome>>;
 }
 
 const INITIAL: CrashBisectState = { ready: false, active: null, outcomes: new Map() };
@@ -71,6 +75,16 @@ function setState(next: CrashBisectState): void {
 
 export function getCrashBisectState(): CrashBisectState {
   return state;
+}
+
+/** 这个游戏目录里这个实例最近一次排查的结局；没有为 undefined。 */
+export function bisectOutcomeOf(of: CrashBisectState, gameDir: string, versionId: string): BisectOutcome | undefined {
+  return of.outcomes.get(gameDirKey(gameDir))?.get(versionId);
+}
+
+/** 进行中的排查是不是这个游戏目录里的这个实例。 */
+export function isBisecting(active: ActiveBisect, gameDir: string, versionId: string): boolean {
+  return active.versionId === versionId && sameGameDir(active.gameDir, gameDir);
 }
 
 function subscribe(listener: () => void): () => void {
@@ -100,10 +114,14 @@ function checkReport(dto: CrashBisectReportDto): CrashBisectReportDto {
   return dto;
 }
 
-function withOutcome(versionId: string, outcome: BisectOutcome | null): ReadonlyMap<string, BisectOutcome> {
+function withOutcome(gameDir: string, versionId: string, outcome: BisectOutcome | null): CrashBisectState["outcomes"] {
+  const dir = gameDirKey(gameDir);
+  const inDir = new Map(state.outcomes.get(dir));
+  if (outcome === null) inDir.delete(versionId);
+  else inDir.set(versionId, outcome);
   const next = new Map(state.outcomes);
-  if (outcome === null) next.delete(versionId);
-  else next.set(versionId, outcome);
+  if (inDir.size === 0) next.delete(dir);
+  else next.set(dir, inDir);
   return next;
 }
 
@@ -118,17 +136,17 @@ function adopt(snapshot: CrashBisectSnapshotDto): void {
   const stopping = prev !== null && prev.taskId === snapshot.task_id && prev.stopping;
   setState({
     ...state,
-    active: { taskId: snapshot.task_id, versionId: snapshot.version_id, snapshot, stopping },
-    outcomes: withOutcome(snapshot.version_id, null),
+    active: { taskId: snapshot.task_id, gameDir: snapshot.game_dir, versionId: snapshot.version_id, snapshot, stopping },
+    outcomes: withOutcome(snapshot.game_dir, snapshot.version_id, null),
   });
 }
 
 function settleFinished(taskId: string, report: CrashBisectReportDto): void {
-  setState({ ...state, active: activeAfter(taskId), outcomes: withOutcome(report.version_id, { kind: "finished", report }) });
+  setState({ ...state, active: activeAfter(taskId), outcomes: withOutcome(report.game_dir, report.version_id, { kind: "finished", report }) });
 }
 
-function settleFailed(taskId: string, versionId: string, error: BisectFailure): void {
-  setState({ ...state, active: activeAfter(taskId), outcomes: withOutcome(versionId, { kind: "failed", error }) });
+function settleFailed(taskId: string, gameDir: string, versionId: string, error: BisectFailure): void {
+  setState({ ...state, active: activeAfter(taskId), outcomes: withOutcome(gameDir, versionId, { kind: "failed", error }) });
 }
 
 function settleCancelled(taskId: string): void {
@@ -144,7 +162,7 @@ function handleEvent(event: CrashBisectEventDto): void {
       settleFinished(event.task_id, checkReport(event.report));
       return;
     case "failed":
-      settleFailed(event.task_id, event.version_id, event.error);
+      settleFailed(event.task_id, event.game_dir, event.version_id, event.error);
       return;
     case "cancelled":
       settleCancelled(event.task_id);
@@ -169,7 +187,7 @@ function ensureInitialized(): Promise<void> {
       const snapshot = await crashBisectStatus();
       if (gen !== generation) return;
       // 查询期间事件已经推来了更新的快照或结局时，以事件为准
-      if (snapshot !== null && state.active === null && !state.outcomes.has(snapshot.version_id)) adopt(checkSnapshot(snapshot));
+      if (snapshot !== null && state.active === null && bisectOutcomeOf(state, snapshot.game_dir, snapshot.version_id) === undefined) adopt(checkSnapshot(snapshot));
       setState({ ...state, ready: true });
     })();
   }
@@ -177,16 +195,16 @@ function ensureInitialized(): Promise<void> {
 }
 
 /**
- * 开始排查这个实例，排查结束（得出结论、失败或被停止）时兑现。结论与命令失败都记进状态、不抛出；
- * 只有前端自身的缺陷才 reject，交给外层统一错误处理。已有排查在进行或还没问过后端时调用是调用方的缺陷。
+ * 开始排查当前游戏目录（gameDir）里的这个实例，排查结束（得出结论、失败或被停止）时兑现。结论与命令失败都记进状态、
+ * 不抛出；只有前端自身的缺陷才 reject，交给外层统一错误处理。已有排查在进行或还没问过后端时调用是调用方的缺陷。
  */
-export async function startBisect(versionId: string): Promise<void> {
+export async function startBisect(gameDir: string, versionId: string): Promise<void> {
   if (!state.ready) throw new Error("尚未查询进行中的崩溃排查，不能开始");
   if (state.active !== null) throw new Error(`实例 ${state.active.versionId} 正在排查崩溃，不能再开始一次`);
   seq += 1;
   const taskId = `bisect-${Date.now().toString(36)}-${seq}`;
   const gen = generation;
-  setState({ ...state, active: { taskId, versionId, snapshot: null, stopping: false }, outcomes: withOutcome(versionId, null) });
+  setState({ ...state, active: { taskId, gameDir, versionId, snapshot: null, stopping: false }, outcomes: withOutcome(gameDir, versionId, null) });
   let report: CrashBisectReportDto;
   try {
     report = await startCrashBisect(taskId, versionId);
@@ -197,7 +215,7 @@ export async function startBisect(versionId: string): Promise<void> {
       return;
     }
     if (!(error instanceof IpcError)) throw error;
-    settleFailed(taskId, versionId, error.detail === undefined ? { code: error.code, message: error.message } : { code: error.code, message: error.message, detail: error.detail });
+    settleFailed(taskId, gameDir, versionId, error.detail === undefined ? { code: error.code, message: error.message } : { code: error.code, message: error.message, detail: error.detail });
     return;
   }
   if (gen === generation) settleFinished(taskId, checkReport(report));
@@ -212,10 +230,29 @@ export async function stopBisect(): Promise<void> {
   await cancelTask(active.taskId);
 }
 
-/** 丢弃这个实例的结局，卡片回到开始前的样子。 */
-export function dismissBisectOutcome(versionId: string): void {
-  if (!state.outcomes.has(versionId)) return;
-  setState({ ...state, outcomes: withOutcome(versionId, null) });
+/** 丢弃这个游戏目录里这个实例的结局，卡片回到开始前的样子。 */
+export function dismissBisectOutcome(gameDir: string, versionId: string): void {
+  if (bisectOutcomeOf(state, gameDir, versionId) === undefined) return;
+  setState({ ...state, outcomes: withOutcome(gameDir, versionId, null) });
+}
+
+/**
+ * 实例被删除、改名或移出了游戏目录：丢掉它的结局，之后在这个目录里再建同名实例时不会挂上旧结论。gameDir 为 null
+ * （还没读到当前目录）时各目录里这个 id 的结局都丢掉：宁可多丢一份，也不把旧结论留给新实例。
+ */
+export function forgetBisectOutcome(gameDir: string | null, versionId: string): void {
+  if (gameDir !== null) {
+    dismissBisectOutcome(gameDir, versionId);
+    return;
+  }
+  if (![...state.outcomes.values()].some((inDir) => inDir.has(versionId))) return;
+  const next = new Map<string, ReadonlyMap<string, BisectOutcome>>();
+  for (const [dir, inDir] of state.outcomes) {
+    const kept = new Map(inDir);
+    kept.delete(versionId);
+    if (kept.size > 0) next.set(dir, kept);
+  }
+  setState({ ...state, outcomes: next });
 }
 
 /** 退订并清空状态，下一次被用到时重新订阅、重新查询。之前发出的请求晚到的结果一律不再落进来。 */

@@ -3,14 +3,26 @@
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CRASH_BISECT_EVENT, crashBisectStatus, startCrashBisect } from "../ipc/crash-bisect";
-import { resetMocks } from "../ipc/mock";
+import { mockInvoke, resetMocks } from "../ipc/mock";
 import { setMockBisectHold, setMockBisectScript } from "../ipc/mock/handlers/crash-bisect";
 import { subscribeMockEvent } from "../ipc/mock/events";
+import { mockGameDir } from "../ipc/mock/handlers/config";
 import { MOCK_MOD_INSTANCE } from "../ipc/mock/handlers/mods";
 import { renderWithoutAct, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { callsOf, emit, resetRecorder } from "../test/launcher";
-import { dismissBisectOutcome, disposeCrashBisect, getCrashBisectState, startBisect, stopBisect, useCrashBisect, type CrashBisectState } from "./crash-bisect";
+import {
+  bisectOutcomeOf,
+  dismissBisectOutcome,
+  disposeCrashBisect,
+  forgetBisectOutcome,
+  getCrashBisectState,
+  isBisecting,
+  startBisect,
+  stopBisect,
+  useCrashBisect,
+  type CrashBisectState,
+} from "./crash-bisect";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -40,6 +52,8 @@ async function use() {
 }
 
 const state = () => getCrashBisectState();
+/** 当前游戏目录里这个实例的结局。 */
+const outcomeOf = (versionId: string) => bisectOutcomeOf(state(), mockGameDir(), versionId);
 
 beforeEach(() => {
   // test/dom 在加载时打开了 act 环境；状态由假后端按真实时间推送，这里让 React 照浏览器的方式自行调度
@@ -82,12 +96,12 @@ describe("崩溃排查状态：订阅与查询", () => {
 
     await use();
     expect(callsOf(ipc, "crash_bisect_status")).toHaveLength(1);
-    expect(state().active).toMatchObject({ taskId: "bisect-earlier-1", versionId: FABRIC, stopping: false, snapshot: { phase: "trial", current: { index: 1, kind: "baseline", running: true } } });
+    expect(state().active).toMatchObject({ taskId: "bisect-earlier-1", gameDir: mockGameDir(), versionId: FABRIC, stopping: false, snapshot: { phase: "trial", current: { index: 1, kind: "baseline", running: true } } });
 
     setMockBisectHold(false);
     await running;
     expect(state().active).toBeNull();
-    const outcome = state().outcomes.get(FABRIC);
+    const outcome = outcomeOf(FABRIC);
     expect(outcome).toMatchObject({ kind: "finished", report: { conclusion: { kind: "found", culprits: [SODIUM], disable: [SODIUM], verified: true } } });
   });
 });
@@ -95,7 +109,7 @@ describe("崩溃排查状态：订阅与查询", () => {
 describe("崩溃排查状态：开始到结局", () => {
   it("任务 id 形如 bisect-<时间36进制>-<序号>；进度逐份替换，结束后记下这个实例的报告、清掉进行中的排查", async () => {
     await use();
-    const done = startBisect(FABRIC);
+    const done = startBisect(mockGameDir(), FABRIC);
     // 发出开始的同一刻就是进行中，后端还没推快照
     expect(state().active).toMatchObject({ versionId: FABRIC, snapshot: null, stopping: false });
     await done;
@@ -113,7 +127,7 @@ describe("崩溃排查状态：开始到结局", () => {
       [1, true],
     ]);
     expect(state().active).toBeNull();
-    const outcome = state().outcomes.get(FABRIC);
+    const outcome = outcomeOf(FABRIC);
     if (outcome === undefined || outcome.kind !== "finished") throw new Error("应记下报告");
     expect(outcome.report.trials.map((t) => [t.index, t.kind, t.verdict])).toEqual([
       [1, "baseline", "reproduced"],
@@ -124,8 +138,8 @@ describe("崩溃排查状态：开始到结局", () => {
     ]);
 
     // 两次开始的任务 id 不重复；重新开始时先丢掉上一次的结局
-    const again = startBisect(FABRIC);
-    expect(state().outcomes.has(FABRIC)).toBe(false);
+    const again = startBisect(mockGameDir(), FABRIC);
+    expect(outcomeOf(FABRIC)).toBeUndefined();
     await again;
     const ids = callsOf(ipc, "start_crash_bisect").map((c) => c.taskId);
     expect(new Set(ids).size).toBe(2);
@@ -138,29 +152,29 @@ describe("崩溃排查状态：开始到结局", () => {
       trials: [{ kind: "baseline", verdict: "passed", enabled_count: 3, categories: [] }],
       failWith: { code: "java_not_found", message: "未找到可用的 Java" },
     });
-    await startBisect(FABRIC);
+    await startBisect(mockGameDir(), FABRIC);
     expect(state().active).toBeNull();
-    expect(state().outcomes.get(FABRIC)).toEqual({ kind: "failed", error: { code: "java_not_found", message: "未找到可用的 Java" } });
+    expect(outcomeOf(FABRIC)).toEqual({ kind: "failed", error: { code: "java_not_found", message: "未找到可用的 Java" } });
 
-    await startBisect("1.21");
-    expect(state().outcomes.get("1.21")).toEqual({
+    await startBisect(mockGameDir(), "1.21");
+    expect(outcomeOf("1.21")).toEqual({
       kind: "failed",
       error: { code: "bisect_unsupported", message: "实例 1.21 无法排查崩溃：未安装加载器", detail: { id: "1.21", reason: "no_loader" } },
     });
     // 另一个实例的结局不受影响
-    expect(state().outcomes.get(FABRIC)).toMatchObject({ kind: "failed", error: { code: "java_not_found" } });
+    expect(outcomeOf(FABRIC)).toMatchObject({ kind: "failed", error: { code: "java_not_found" } });
 
-    dismissBisectOutcome(FABRIC);
-    expect(state().outcomes.has(FABRIC)).toBe(false);
-    expect(state().outcomes.has("1.21")).toBe(true);
+    dismissBisectOutcome(mockGameDir(), FABRIC);
+    expect(outcomeOf(FABRIC)).toBeUndefined();
+    expect(outcomeOf("1.21")).toBeDefined();
   });
 
   it("还没查询过进行中的排查、或已有排查在进行时开始是调用方的缺陷：直接抛出，不调后端", async () => {
-    await expect(startBisect(FABRIC)).rejects.toThrow("尚未查询进行中的崩溃排查");
+    await expect(startBisect(mockGameDir(), FABRIC)).rejects.toThrow("尚未查询进行中的崩溃排查");
     await use();
     setMockBisectHold(true);
-    const first = startBisect(FABRIC);
-    await expect(startBisect("樱花生存")).rejects.toThrow(`实例 ${FABRIC} 正在排查崩溃`);
+    const first = startBisect(mockGameDir(), FABRIC);
+    await expect(startBisect(mockGameDir(), "樱花生存")).rejects.toThrow(`实例 ${FABRIC} 正在排查崩溃`);
     expect(callsOf(ipc, "start_crash_bisect")).toHaveLength(1);
     setMockBisectHold(false);
     await first;
@@ -171,7 +185,7 @@ describe("崩溃排查状态：停止", () => {
   it("收到第一份快照之前不能停；停止时标成停止中、按任务 id 取消，后端删掉副本后回到没有排查，不留结局", async () => {
     await use();
     setMockBisectHold(true);
-    const done = startBisect(FABRIC);
+    const done = startBisect(mockGameDir(), FABRIC);
     await expect(stopBisect()).rejects.toThrow("没有可停止的崩溃排查");
     await vi.waitFor(() => expect(state().active?.snapshot?.current?.running).toBe(true));
     const taskId = state().active?.taskId;
@@ -182,11 +196,55 @@ describe("崩溃排查状态：停止", () => {
 
     await done;
     expect(state().active).toBeNull();
-    expect(state().outcomes.has(FABRIC)).toBe(false);
+    expect(outcomeOf(FABRIC)).toBeUndefined();
     // 停止中推来的清理快照没有把停止中的标记冲掉
     const cleaning = history.flatMap((s) => (s.active !== null && s.active.snapshot !== null && s.active.snapshot.phase === "cleaning" ? [s.active.stopping] : []));
     expect(cleaning.length).toBeGreaterThan(0);
     expect(cleaning.every(Boolean)).toBe(true);
+  });
+});
+
+describe("崩溃排查状态：按游戏目录区分", () => {
+  /** mock 里另一个可切换过去的游戏目录；mock 的实例不分目录，切过去照样有同名的 FABRIC。 */
+  const OTHER = "D:\\HMCL\\.minecraft";
+
+  it("排查中途切换游戏目录：别的目录里的同名实例不算在排查，结论只记在排查时的目录下", async () => {
+    await use();
+    const here = mockGameDir();
+    setMockBisectHold(true);
+    const done = startBisect(here, FABRIC);
+    await vi.waitFor(() => expect(state().active?.snapshot?.current?.running).toBe(true));
+    await mockInvoke("set_game_directory", { path: OTHER });
+    const active = state().active;
+    if (active === null) throw new Error("应在排查");
+    expect(isBisecting(active, here, FABRIC)).toBe(true);
+    expect(isBisecting(active, OTHER, FABRIC)).toBe(false);
+
+    setMockBisectHold(false);
+    await done;
+    expect(bisectOutcomeOf(state(), OTHER, FABRIC)).toBeUndefined();
+    expect(bisectOutcomeOf(state(), here, FABRIC)).toMatchObject({ kind: "finished", report: { game_dir: here, version_id: FABRIC } });
+    // 同一目录的另一种写法（大小写、末尾分隔符）照样认得
+    expect(bisectOutcomeOf(state(), `${here.toUpperCase()}\\`, FABRIC)).toBeDefined();
+  });
+
+  it("实例被删除、改名或移走：给了目录只丢那个目录里的结局，没读到当前目录时各目录里同名的都丢", async () => {
+    await use();
+    const here = mockGameDir();
+    await startBisect(here, FABRIC);
+    await mockInvoke("set_game_directory", { path: OTHER });
+    await startBisect(OTHER, FABRIC);
+    expect(bisectOutcomeOf(state(), here, FABRIC)).toBeDefined();
+    expect(bisectOutcomeOf(state(), OTHER, FABRIC)).toBeDefined();
+
+    forgetBisectOutcome(OTHER, FABRIC);
+    expect(bisectOutcomeOf(state(), OTHER, FABRIC)).toBeUndefined();
+    expect(bisectOutcomeOf(state(), here, FABRIC)).toBeDefined();
+
+    await startBisect(OTHER, FABRIC);
+    forgetBisectOutcome(null, FABRIC);
+    expect(bisectOutcomeOf(state(), here, FABRIC)).toBeUndefined();
+    expect(bisectOutcomeOf(state(), OTHER, FABRIC)).toBeUndefined();
   });
 });
 

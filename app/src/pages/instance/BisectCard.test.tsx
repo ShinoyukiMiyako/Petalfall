@@ -13,7 +13,7 @@ import type { InstalledMod } from "../../ipc/mods";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
-import { disposeCrashBisect } from "../../state/crash-bisect";
+import { bisectOutcomeOf, disposeCrashBisect, getCrashBisectState } from "../../state/crash-bisect";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { routeKey } from "../../state/route";
 import { sessionOf } from "../../state/selectors";
@@ -466,6 +466,65 @@ describe("排查卡：各种结论", () => {
     ipc.overrides.set("last_crash", () => crashReport({ session_started_at: NOW - 30 * 60_000 }));
     await open();
     expect(cardText()).toContain("本次崩溃发生在启动 5 分钟后，可能是进入存档后才出现的问题。排查只能复现启动阶段的崩溃。");
+  });
+});
+
+describe("排查卡：按游戏目录区分", () => {
+  /** mock 里另一个可切换过去的游戏目录；mock 的实例不分目录，切过去照样有同名的 FABRIC。 */
+  const OTHER = "D:\\HMCL\\.minecraft";
+
+  function currentGameDir(): string {
+    const settings = launcher.state.settings;
+    if (settings === null) throw new Error("设置还没读到");
+    return settings.gameDir;
+  }
+
+  async function switchTo(dir: string) {
+    await act(() => launcher.actions.setGameDirectory(dir));
+    await flush();
+    act(() => nav.go({ page: "instance", id: FABRIC, tab: "crash" }));
+    await flush();
+  }
+
+  it("切换游戏目录后，那边的同名实例看不到这里的结论、不给停用；切回来结论照样在", async () => {
+    await open();
+    const origin = currentGameDir();
+    await startFromCard();
+    expect(cardText()).toContain("找到 1 个引起崩溃的 Mod");
+
+    await switchTo(OTHER);
+    expect(cardText()).not.toContain("找到 1 个引起崩溃的 Mod");
+    expect(hasCardButton("停用这些 Mod")).toBe(false);
+    expect(hasCardButton("开始排查")).toBe(true);
+
+    await switchTo(origin);
+    expect(cardText()).toContain("找到 1 个引起崩溃的 Mod");
+    expect(hasCardButton("停用这些 Mod")).toBe(true);
+  });
+
+  it("排查进行中切到别的游戏目录：那边同名实例的卡不画进度，开始按钮置灰并写明是其他游戏目录", async () => {
+    setMockBisectHold(true);
+    await open();
+    await startFromCard();
+    expect(cardText()).toContain("第 1 轮 · 复现确认");
+
+    await switchTo(OTHER);
+    expect(cardText()).not.toContain("第 1 轮");
+    expect(hasCardButton("停止排查")).toBe(false);
+    const start = cardButton("开始排查");
+    expect(start.getAttribute("aria-disabled")).toBe("true");
+    expect(await reasonOf(start)).toBe(`其他游戏目录中的「${FABRIC}」正在排查崩溃，同一时间只能进行一次排查`);
+  });
+
+  it("删除实例后丢掉它的结论，之后再建同名实例不会挂上", async () => {
+    await open();
+    const dir = currentGameDir();
+    await startFromCard();
+    expect(bisectOutcomeOf(getCrashBisectState(), dir, FABRIC)).toMatchObject({ kind: "finished" });
+
+    await act(() => launcher.actions.deleteInstance(FABRIC, 0));
+    await flush();
+    expect(bisectOutcomeOf(getCrashBisectState(), dir, FABRIC)).toBeUndefined();
   });
 });
 
