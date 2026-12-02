@@ -601,16 +601,22 @@ impl Petalfall {
         } else {
             self.renew_authlib(&stored, &creds).await?
         };
+        let mut before = textures_of(&account);
         // 站点随时可能改设置，能不能传以此刻的档案为准。清除规范没有限制，不查。
-        if change.is_upload()
-            && !change.allowed_by(uploadable_of(client.session_profile(&account.uuid).await?))
-        {
-            return Err(AuthError::TextureUploadNotAllowed {
-                texture: change.texture(),
+        if change.is_upload() {
+            let current = client.session_profile(&account.uuid).await?;
+            // 上传披风换没换上，要和服务器此刻穿着的那件比：库里记的披风可能为空或已过时，拿它比会把读回的旧披风
+            // 当成新换上的。
+            if let TextureChange::Cape(_) = change {
+                before.cape = current.as_ref().and_then(|profile| profile.cape.clone());
             }
-            .into());
+            if !change.allowed_by(uploadable_of(current)) {
+                return Err(AuthError::TextureUploadNotAllowed {
+                    texture: change.texture(),
+                }
+                .into());
+            }
         }
-        let before = textures_of(&account);
         let mut reply = send_authlib(&client, &creds, &account.uuid, change, timeout).await;
         if matches!(reply, Ok(WriteReply::Unauthorized)) {
             if client
@@ -673,7 +679,8 @@ impl Petalfall {
         Ok((fresh, creds))
     }
 
-    /// 按回音判定换没换上，换上了就写回账户记录。`before` 是换之前库里的皮肤与披风。
+    /// 按回音判定换没换上，换上了就写回账户记录。`before` 是换之前库里的皮肤与披风；外置上传披风时披风取自发请求
+    /// 之前刚读到的会话档案。
     ///
     /// 回音是档案（正版）时直接用它；服务器只说收下了时读回档案。超时或断开时服务器可能已经收下，读回确认换上了就算
     /// 成功，确认不了才报网络错误。服务器接受了、读回却还不是这次要的样子时报成功并带 `stale`，记录不动：
@@ -2401,6 +2408,79 @@ mod tests {
             .unwrap();
         assert!(!outcome.stale);
         assert_eq!(stored(&tmp, HERO).unwrap().cape, Some(old));
+    }
+
+    /// 库里没记披风、服务器上其实穿着一件：上传另一张后站点档案还是那件旧的，要按服务器上的那件比出 stale，不能把
+    /// 旧披风当成新换上的写进记录；写请求超时时同样确认不了，报网络错误。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn authlib_cape_upload_compares_with_the_cape_the_server_wears() {
+        let server = MockServer::start().await;
+        let worn = cape_at(&server, "worn");
+        mount_validate(&server, true).await;
+        serve_cape(&server, &worn, cape_png(1)).await;
+        Mock::given(method("GET"))
+            .and(path(session_path()))
+            .respond_with(session_profile_with(
+                "Hero",
+                None,
+                Some(&worn),
+                Some("cape"),
+            ))
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path(cape_path()))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = facade(&tmp, &server);
+        store_authlib(&petalfall, &server, None);
+
+        let outcome = petalfall
+            .upload_cape(HERO, Arc::new(cape_png(2)))
+            .await
+            .unwrap();
+        assert!(outcome.stale);
+        assert_eq!(outcome.account.unwrap().cape, None);
+        assert_eq!(stored(&tmp, HERO).unwrap().cape, None);
+
+        server.reset().await;
+        mount_validate(&server, true).await;
+        serve_cape(&server, &worn, cape_png(1)).await;
+        Mock::given(method("GET"))
+            .and(path(session_path()))
+            .respond_with(session_profile_with(
+                "Hero",
+                None,
+                Some(&worn),
+                Some("cape"),
+            ))
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path(cape_path()))
+            .respond_with(ResponseTemplate::new(204).set_delay(Duration::from_secs(2)))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let outcome = petalfall
+            .change_texture_within(
+                HERO,
+                TextureChange::Cape(CapeChange::Upload(Arc::new(cape_png(2)))),
+                SHORT,
+            )
+            .await;
+        match outcome {
+            Err(CoreError::Auth(AuthError::Http { context, source })) => {
+                assert_eq!(context, "更换披风：未能确认是否已更换，已重新读取档案");
+                assert!(source.is_timeout(), "{source:?}");
+            }
+            other => panic!("期望确认不了的网络错误，得到 {other:?}"),
+        }
+        assert_eq!(stored(&tmp, HERO).unwrap().cape, None);
     }
 
     /// 上传披风等回音期间账户被删了：服务器上已经换上，结局里没有账户，也不报错；库里不会被写出一个复活的账户。

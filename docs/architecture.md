@@ -218,7 +218,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 门面的 `set_cape`（正版）、`upload_cape`、`reset_cape`（外置）与换皮肤走同一套流程：排这个账户的续期闸，进闸后看冷却，读库并拒离线与已失效，再拒账户类型对不上的（`SkinChangeRefusal::UnsupportedAccount`：正版没有上传、清除披风的接口，外置没有拥有的披风可选），确保令牌，写请求只发一次，401 至多再发一次，回音是 `Accepted` 或超时、断开时读回档案判定，写回用 `update_credential_account`，等回音期间账户被删时不写回、结果带 `account_removed`。写请求的失败同样不判令牌失效：外置站点积分不够时回的 403 `ForbiddenOperationException` 原样报出。冷却与换皮肤共用这个账户的同一格：披风收到 429 之后，冷却期内同一账户换皮肤也一个请求都不发，反过来同样，否则换个材质就能再撞一次限流。判定：
 
 - 切换：回音或读回的档案里，此刻启用的那件的 id 等于所求算已生效；不显示披风时，档案里没有启用的披风算已生效。
-- 上传：进闸后再读一次会话档案，`uploadableTextures` 不含 `cape` 时报 `TextureUploadNotAllowed`（`texture` 为 `cape`），一个写请求都不发。204 之后读回会话档案：披风地址非空且不同于换之前算已生效；地址没变时拿草稿与旧披风缓存比像素，相同（同一张图再传一次）算已生效，不同带 `stale`。
+- 上传：进闸后再读一次会话档案，`uploadableTextures` 不含 `cape` 时报 `TextureUploadNotAllowed`（`texture` 为 `cape`），一个写请求都不发。204 之后读回会话档案：披风地址非空且不同于换之前算已生效；「换之前」取这次查 `uploadableTextures` 时读到的那件，不取库里记的（库里的可能为空或已过时，拿它比会把读回的旧披风当成新换上的）；地址没变时拿草稿与旧披风缓存比像素，相同（同一张图再传一次）算已生效，不同带 `stale`。
 - 清除：不查 `uploadableTextures`；读回的档案仍有披风时带 `stale`。
 
 正版拥有的披风由单独的命令 `list_owned_capes` 读，不扩 `skin_upload_options` 的形状：它要联网读档案、还要下预览图，分开之后弹窗的皮肤区先出来，披风区自己显示加载。它只读：令牌过期时先经 `ensure_account_fresh` 续期，读一次档案，不写回账户，账户上的 `cape` 仍由续期与刷新更新。
