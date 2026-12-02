@@ -161,7 +161,7 @@ type Progress =
   /**
    * blocked：以需要手动下载的文件失败时的清单，其余失败为 null。repeats：原样重试必然同样失败（见 retryRepeatsReason，
    * 失败通知对这类失败不给重试），这时不给重试、放开表单。retryBlocked：重试此刻被挡住时置灰的原因（见 retryBlockedReason：
-   * 游戏目录对不上），不挡为 null。
+   * 游戏目录对不上），不挡为 null；「查看这些文件」同样按它置灰，清单里点重新安装走的也是重试。
    */
   | { kind: "failed"; reason: string; taskId: string; blocked: readonly BlockedFileDto[] | null; repeats: boolean; retryBlocked: string | null };
 
@@ -353,7 +353,12 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
               {MODPACK_COPY.retry}
             </Button>
           ) : (
-            <Button variant="primary" icon="download" onClick={() => setBlocked({ open: true, files: failedBlocked, taskId: progress.taskId })}>
+            <Button
+              variant="primary"
+              icon="download"
+              disabledReason={progress.retryBlocked === null ? undefined : progress.retryBlocked}
+              onClick={() => setBlocked({ open: true, files: failedBlocked, taskId: progress.taskId })}
+            >
               {MODPACK_COPY.viewBlocked}
             </Button>
           )}

@@ -98,6 +98,8 @@ export interface TaskRowProps {
   hasInstance: boolean;
   /** 重试不行时的原因（原样重试必然同样失败、发起于别的游戏目录、实例正在移动，或断网时必然失败）：按钮置灰并在悬停时说明；能重试为 undefined。 */
   retryBlocked: string | undefined;
+  /** 「查看这些文件」此刻被挡住的原因（见 retryBlockedReason）；不含断网：清单里看文件、认领文件不用联网，重新安装时另有断网提示。不挡为 undefined。 */
+  viewBlockedReason: string | undefined;
   onCancel(): void;
   onRetry(): void;
   /** 打开需要手动下载的文件清单；只有以这个原因失败的任务才有入口。 */
@@ -105,7 +107,7 @@ export interface TaskRowProps {
   onViewInstance(): void;
 }
 
-export function TaskRow({ task, finishing, meta, hasInstance, retryBlocked, onCancel, onRetry, onViewBlocked, onViewInstance }: TaskRowProps) {
+export function TaskRow({ task, finishing, meta, hasInstance, retryBlocked, viewBlockedReason, onCancel, onRetry, onViewBlocked, onViewInstance }: TaskRowProps) {
   const active = isActiveTask(task) || finishing;
   const viewInstance = hasInstance && (
     <Button variant="ghost" size="sm" iconRight="arrow-right" onClick={onViewInstance}>
@@ -172,7 +174,7 @@ export function TaskRow({ task, finishing, meta, hasInstance, retryBlocked, onCa
                 {TASKS_COPY.row.retry}
               </Button>
             ) : (
-              <Button variant="secondary" size="sm" onClick={onViewBlocked}>
+              <Button variant="secondary" size="sm" disabledReason={viewBlockedReason} onClick={onViewBlocked}>
                 {TASKS_COPY.row.viewBlocked}
               </Button>
             ))}
