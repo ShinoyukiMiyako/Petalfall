@@ -14,16 +14,20 @@
 
 use std::path::Path;
 
+use petalfall_base::retry::RetryPolicy;
 use petalfall_modpack::PackLoaderKind;
 use petalfall_modplatform::{ModLoader, ModVersionInfo, ModrinthVersion, Platform, ReleaseChannel};
 use serde::{Deserialize, Serialize};
 
-use crate::error::Result;
+use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 use crate::instance_install::now_millis;
-use crate::modpack::read_instance_modpack;
-use crate::pack_sync::delist::{classify_current, record_visibility};
-use crate::pack_sync::model::{Binding, CurrentVisibility};
+use crate::modpack::{InstanceModpack, read_instance_modpack};
+use crate::pack_source_curseforge::CurseForgePackSource;
+use crate::pack_sync::delist::{
+    classify_current, clear_platform_malware, record_platform_malware, record_visibility,
+};
+use crate::pack_sync::model::{Binding, CurrentVisibility, PackLine};
 use crate::pack_sync::source_modrinth::modified_after_publish;
 use crate::pack_sync::store::{load_state, load_subscription, update_subscription};
 
@@ -121,21 +125,43 @@ impl Petalfall {
     /// 整合包实例 `version_id`（实例名）在平台上有没有新版本，顺带把看到的当前版本的情况记进 subscription.json
     /// （见模块文档）。
     ///
-    /// 实例不存在报 [`VersionNotInstalled`](crate::error::CoreError::VersionNotInstalled)；平台请求失败原样报错，
-    /// 只有版本列表回 404 例外：那是整个工程没了，记下架信号后报当前版本查不到。
+    /// 实例不存在报 [`VersionNotInstalled`](crate::error::CoreError::VersionNotInstalled)；Modrinth 侧的平台
+    /// 请求失败原样报错（只有版本列表回 404 例外：那是整个工程没了，记下架信号后报当前版本查不到）；CurseForge
+    /// 侧把密钥缺失、被拒、限流、服务端错误、网络不通与截断未完整归类为 [`ModpackUpdateCheck::Unreachable`]，
+    /// 检出恶意归类为 [`ModpackUpdateCheck::PlatformMalware`] 并记录进订阅。
     pub async fn check_modpack_update(&self, version_id: &str) -> Result<ModpackUpdateCheck> {
         let instance = self.resolve_instance(version_id).await?;
         let dir = instance.dir.as_path();
         let Some(modpack) = read_instance_modpack(dir).await? else {
             return Ok(ModpackUpdateCheck::NotChecked);
         };
-        let (Some(Platform::Modrinth), Some(project_id), Some(current_id)) = (
+        let (Some(platform), Some(project_id), Some(current_id)) = (
             modpack.platform,
             modpack.project_id.as_deref(),
             modpack.version_id.as_deref(),
         ) else {
             return Ok(ModpackUpdateCheck::NotChecked);
         };
+        match platform {
+            Platform::Modrinth => {
+                self.check_modrinth_update(dir, &instance.id, &modpack, project_id, current_id)
+                    .await
+            }
+            Platform::CurseForge => {
+                self.check_curseforge_update(dir, &instance.id, &modpack, project_id, current_id)
+                    .await
+            }
+        }
+    }
+
+    async fn check_modrinth_update(
+        &self,
+        dir: &Path,
+        instance_id: &str,
+        modpack: &InstanceModpack,
+        project_id: &str,
+        current_id: &str,
+    ) -> Result<ModpackUpdateCheck> {
         let binding = Binding {
             platform: Platform::Modrinth,
             project_id: project_id.to_owned(),
@@ -145,7 +171,9 @@ impl Petalfall {
             Ok(versions) => versions,
             Err(petalfall_modplatform::Error::Status { status: 404, .. }) => {
                 let now = now_millis();
-                if same_instance_pack(dir, &instance.id, project_id, current_id).await? {
+                if same_instance_pack(dir, instance_id, Platform::Modrinth, project_id, current_id)
+                    .await?
+                {
                     record_visibility(dir, current_id, CurrentVisibility::ProjectGone, now).await?;
                 }
                 return Ok(ModpackUpdateCheck::CurrentMissing { checked_at_ms: now });
@@ -159,7 +187,9 @@ impl Petalfall {
         let fetched;
         let current = match in_list {
             Some(version) if current_listed => {
-                if same_instance_pack(dir, &instance.id, project_id, current_id).await? {
+                if same_instance_pack(dir, instance_id, Platform::Modrinth, project_id, current_id)
+                    .await?
+                {
                     forget_stale_signal(dir, current_id, now).await?;
                 }
                 version
@@ -171,7 +201,9 @@ impl Petalfall {
                     .map(|version| version.id.clone())
                     .collect();
                 let visibility = classify_current(&client, &binding, current_id, &listed).await?;
-                if same_instance_pack(dir, &instance.id, project_id, current_id).await? {
+                if same_instance_pack(dir, instance_id, Platform::Modrinth, project_id, current_id)
+                    .await?
+                {
                     record_visibility(dir, current_id, visibility, now).await?;
                 }
                 if matches!(
@@ -195,7 +227,7 @@ impl Petalfall {
                 }
             }
         };
-        if same_instance_pack(dir, &instance.id, project_id, current_id).await? {
+        if same_instance_pack(dir, instance_id, Platform::Modrinth, project_id, current_id).await? {
             record_modified(dir, current, now).await?;
         }
         let line = VersionLine {
@@ -213,6 +245,262 @@ impl Petalfall {
             current_listed,
         })
     }
+
+    async fn check_curseforge_update(
+        &self,
+        dir: &Path,
+        instance_id: &str,
+        modpack: &InstanceModpack,
+        project_id: &str,
+        current_id: &str,
+    ) -> Result<ModpackUpdateCheck> {
+        let (Ok(project_num), Ok(current_num)) =
+            (project_id.parse::<u32>(), current_id.parse::<u32>())
+        else {
+            return Ok(ModpackUpdateCheck::NotChecked);
+        };
+        let line = PackLine {
+            minecraft: modpack.minecraft.clone(),
+            loader: modpack.loader.as_ref().map(|loader| loader.kind),
+        };
+        let seen_published_at = load_subscription(dir)
+            .await?
+            .and_then(|subscription| subscription.latest_seen_published_at);
+        let outcome = self
+            .curseforge_pack_latest(
+                project_num,
+                current_num,
+                &line,
+                seen_published_at.as_deref(),
+            )
+            .await?;
+        let now = now_millis();
+        match outcome {
+            LatestOutcome::Checked {
+                newer,
+                other_line,
+                current_listed,
+                ..
+            } => {
+                if same_instance_pack(
+                    dir,
+                    instance_id,
+                    Platform::CurseForge,
+                    project_id,
+                    current_id,
+                )
+                .await?
+                {
+                    let visibility = if current_listed {
+                        CurrentVisibility::Listed
+                    } else {
+                        CurrentVisibility::HiddenByAuthor
+                    };
+                    forget_stale_signal_with(dir, current_id, visibility, now).await?;
+                    clear_platform_malware(dir, current_id).await?;
+                }
+                Ok(ModpackUpdateCheck::Checked {
+                    checked_at_ms: now,
+                    newer,
+                    other_line,
+                    current_listed,
+                })
+            }
+            LatestOutcome::Withdrawn { project_gone, .. } => {
+                if same_instance_pack(
+                    dir,
+                    instance_id,
+                    Platform::CurseForge,
+                    project_id,
+                    current_id,
+                )
+                .await?
+                {
+                    let visibility = if project_gone {
+                        CurrentVisibility::ProjectGone
+                    } else {
+                        CurrentVisibility::VersionGone
+                    };
+                    record_visibility(dir, current_id, visibility, now).await?;
+                    clear_platform_malware(dir, current_id).await?;
+                }
+                Ok(ModpackUpdateCheck::CurrentMissing { checked_at_ms: now })
+            }
+            LatestOutcome::PlatformMalware { version_id } => {
+                if same_instance_pack(
+                    dir,
+                    instance_id,
+                    Platform::CurseForge,
+                    project_id,
+                    current_id,
+                )
+                .await?
+                {
+                    record_platform_malware(dir, &version_id).await?;
+                }
+                Ok(ModpackUpdateCheck::PlatformMalware {
+                    checked_at_ms: now,
+                    version_id,
+                })
+            }
+            LatestOutcome::Unreachable { reason } => Ok(ModpackUpdateCheck::Unreachable {
+                checked_at_ms: now,
+                reason,
+            }),
+        }
+    }
+
+    /// 跨平台查询整合包最新版本状态，统一返回 [`LatestOutcome`]（供启动前门禁与自动跟随预览复用）。
+    ///
+    /// `retry` 为 `Some` 时覆盖平台客户端重试策略；`recorded_pack_sha512` 非空时用于核对 Modrinth 当前版本
+    /// 发布后包校验值是否改变。网络与平台错误统一归类为 [`LatestOutcome::Unreachable`]，不对外冒泡。
+    #[allow(dead_code)]
+    pub(crate) async fn latest_for(
+        &self,
+        binding: &Binding,
+        current_id: &str,
+        line: &PackLine,
+        seen_published_at: Option<&str>,
+        recorded_pack_sha512: Option<&str>,
+        retry: Option<RetryPolicy>,
+    ) -> Result<LatestOutcome> {
+        match binding.platform {
+            Platform::CurseForge => {
+                let (Ok(project_num), Ok(current_num)) =
+                    (binding.project_id.parse::<u32>(), current_id.parse::<u32>())
+                else {
+                    return Ok(LatestOutcome::Unreachable {
+                        reason: UnreachableReason::Incomplete,
+                    });
+                };
+                self.curseforge_pack_latest_with_retry(
+                    project_num,
+                    current_num,
+                    line,
+                    seen_published_at,
+                    retry,
+                )
+                .await
+            }
+            Platform::Modrinth => {
+                self.modrinth_latest_outcome(binding, current_id, line, recorded_pack_sha512, retry)
+                    .await
+            }
+        }
+    }
+
+    #[allow(dead_code)]
+    async fn modrinth_latest_outcome(
+        &self,
+        binding: &Binding,
+        current_id: &str,
+        line: &PackLine,
+        recorded_pack_sha512: Option<&str>,
+        retry: Option<RetryPolicy>,
+    ) -> Result<LatestOutcome> {
+        let client = match retry {
+            Some(policy) => self.modrinth_client().with_retry(policy),
+            None => self.modrinth_client(),
+        };
+        let versions = match client.versions(&binding.project_id, &[], &[]).await {
+            Ok(versions) => versions,
+            Err(petalfall_modplatform::Error::Status { status: 404, .. }) => {
+                return Ok(LatestOutcome::Withdrawn {
+                    project_gone: true,
+                    latest: None,
+                });
+            }
+            Err(err) => {
+                return Ok(LatestOutcome::Unreachable {
+                    reason: CurseForgePackSource::classify_error(&err),
+                });
+            }
+        };
+        let version_line = VersionLine {
+            minecraft: &line.minecraft,
+            loader: line.loader.map(mod_loader),
+        };
+        let in_list = versions.iter().find(|version| version.id == current_id);
+        let current_listed =
+            in_list.is_some_and(|version| version.status.as_deref() == Some("listed"));
+        let fetched;
+        let current = match in_list {
+            Some(version) if current_listed => version,
+            _ => {
+                let listed: Vec<String> = versions
+                    .iter()
+                    .filter(|version| version.status.as_deref() == Some("listed"))
+                    .map(|version| version.id.clone())
+                    .collect();
+                let visibility = match classify_current(&client, binding, current_id, &listed).await
+                {
+                    Ok(visibility) => visibility,
+                    Err(CoreError::ModPlatform(err)) => {
+                        return Ok(LatestOutcome::Unreachable {
+                            reason: CurseForgePackSource::classify_error(&err),
+                        });
+                    }
+                    Err(err) => return Err(err),
+                };
+                match visibility {
+                    CurrentVisibility::ProjectGone => {
+                        return Ok(LatestOutcome::Withdrawn {
+                            project_gone: true,
+                            latest: None,
+                        });
+                    }
+                    CurrentVisibility::VersionGone => {
+                        let latest =
+                            pick_latest_listed_on_line(&versions, current_id, &version_line);
+                        return Ok(LatestOutcome::Withdrawn {
+                            project_gone: false,
+                            latest,
+                        });
+                    }
+                    CurrentVisibility::Listed | CurrentVisibility::HiddenByAuthor => {
+                        match in_list {
+                            Some(version) => version,
+                            None => match client.version(current_id).await {
+                                Ok(Some(version)) => {
+                                    fetched = version;
+                                    &fetched
+                                }
+                                Ok(None) => {
+                                    let latest = pick_latest_listed_on_line(
+                                        &versions,
+                                        current_id,
+                                        &version_line,
+                                    );
+                                    return Ok(LatestOutcome::Withdrawn {
+                                        project_gone: false,
+                                        latest,
+                                    });
+                                }
+                                Err(err) => {
+                                    return Ok(LatestOutcome::Unreachable {
+                                        reason: CurseForgePackSource::classify_error(&err),
+                                    });
+                                }
+                            },
+                        }
+                    }
+                }
+            }
+        };
+        let content_changed = recorded_pack_sha512.is_some_and(|recorded| {
+            current
+                .primary_file()
+                .and_then(|file| file.hashes.sha512.as_deref())
+                .is_some_and(|seen| !seen.eq_ignore_ascii_case(recorded))
+        });
+        let (newer, other_line) = pick_newer(&versions, current, &version_line);
+        Ok(LatestOutcome::Checked {
+            newer,
+            other_line,
+            current_listed,
+            content_changed,
+        })
+    }
 }
 
 /// 实例在联网期间可能被删除、改名、换版本或换成同名新实例：回写 subscription.json 前再核对一次，
@@ -220,6 +508,7 @@ impl Petalfall {
 async fn same_instance_pack(
     dir: &Path,
     instance_name: &str,
+    platform: Platform,
     project_id: &str,
     current_id: &str,
 ) -> Result<bool> {
@@ -241,7 +530,7 @@ async fn same_instance_pack(
     let Some(modpack) = read_instance_modpack(dir).await? else {
         return Ok(false);
     };
-    Ok(modpack.platform == Some(Platform::Modrinth)
+    Ok(modpack.platform == Some(platform)
         && modpack.project_id.as_deref() == Some(project_id)
         && modpack.version_id.as_deref() == Some(current_id))
 }
@@ -249,12 +538,21 @@ async fn same_instance_pack(
 /// 当前版本又是 listed 了：清掉指向它的下架信号（暂停留着等玩家恢复）。没有这样的信号时不碰文件，免得每次
 /// 检查都写一遍。
 async fn forget_stale_signal(dir: &Path, current_id: &str, now: u64) -> Result<()> {
+    forget_stale_signal_with(dir, current_id, CurrentVisibility::Listed, now).await
+}
+
+async fn forget_stale_signal_with(
+    dir: &Path,
+    current_id: &str,
+    visibility: CurrentVisibility,
+    now: u64,
+) -> Result<()> {
     let stale = load_subscription(dir)
         .await?
         .and_then(|subscription| subscription.delisted)
         .is_some_and(|signal| signal.version_id == current_id);
     if stale {
-        record_visibility(dir, current_id, CurrentVisibility::Listed, now).await?;
+        record_visibility(dir, current_id, visibility, now).await?;
     }
     Ok(())
 }
@@ -359,6 +657,37 @@ fn pick_newer(
         }
     }
     (newer.map(brief), other_line.map(brief))
+}
+
+/// 当前版本已撤下但工程仍在时，挑同线上最新的一个公开版本（不要求比当前晚，供下架提示提供切换入口）。
+#[allow(dead_code)]
+fn pick_latest_listed_on_line(
+    versions: &[ModrinthVersion],
+    current_id: &str,
+    line: &VersionLine<'_>,
+) -> Option<ModpackVersionBrief> {
+    let mut best: Option<ModVersionInfo> = None;
+    for candidate in versions {
+        if candidate.id == current_id
+            || candidate.status.as_deref() != Some("listed")
+            || candidate.date_published.is_empty()
+        {
+            continue;
+        }
+        let Some(info) = candidate.to_version_info() else {
+            continue;
+        };
+        if !line.holds(&info) {
+            continue;
+        }
+        if best
+            .as_ref()
+            .is_none_or(|best| info.date_published > best.date_published)
+        {
+            best = Some(info);
+        }
+    }
+    best.map(brief)
 }
 
 pub(crate) fn brief(info: ModVersionInfo) -> ModpackVersionBrief {
@@ -980,7 +1309,7 @@ mod tests {
         assert_eq!(load_subscription(&dir).await.unwrap(), None);
     }
 
-    /// 本地文件导入、CurseForge 来源、记录缺版本 id 与不是整合包的实例都不检查，平台一个请求都收不到；
+    /// 本地文件导入、CurseForge 非数字 id、记录缺版本 id 与不是整合包的实例都不检查，平台一个请求都收不到；
     /// 实例不存在报未安装。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn instances_that_are_not_checked_send_no_request() {
@@ -992,10 +1321,10 @@ mod tests {
             version_id: None,
             ..modrinth_pack("v1")
         };
-        let curseforge = InstanceModpack {
+        let curseforge_bad_id = InstanceModpack {
             format: PackFormat::CurseForge,
             platform: Some(Platform::CurseForge),
-            project_id: Some("925200".to_owned()),
+            project_id: Some("not-a-number".to_owned()),
             version_id: Some("6048413".to_owned()),
             ..modrinth_pack("v1")
         };
@@ -1004,12 +1333,12 @@ mod tests {
             ..modrinth_pack("v1")
         };
         put_instance(tmp.path(), "local", Some(&local)).await;
-        put_instance(tmp.path(), "curseforge", Some(&curseforge)).await;
+        put_instance(tmp.path(), "curseforge-bad", Some(&curseforge_bad_id)).await;
         put_instance(tmp.path(), "without-version", Some(&without_version)).await;
         put_instance(tmp.path(), "plain", None).await;
         let petalfall = petalfall_at(tmp.path(), &server.uri());
 
-        for id in ["local", "curseforge", "without-version", "plain"] {
+        for id in ["local", "curseforge-bad", "without-version", "plain"] {
             assert_eq!(
                 petalfall.check_modpack_update(id).await.unwrap(),
                 ModpackUpdateCheck::NotChecked,
@@ -1192,5 +1521,323 @@ mod tests {
                 version_id: "5512345".into(),
             }
         );
+    }
+
+    fn curseforge_pack(project_id: &str, current: &str) -> InstanceModpack {
+        InstanceModpack {
+            schema: MODPACK_INFO_SCHEMA,
+            format: PackFormat::CurseForge,
+            platform: Some(Platform::CurseForge),
+            project_id: Some(project_id.to_owned()),
+            version_id: Some(current.to_owned()),
+            name: "CF Pack".to_owned(),
+            version: Some("1.0.0".to_owned()),
+            minecraft: "1.20.1".to_owned(),
+            loader: Some(PackLoader {
+                kind: PackLoaderKind::Forge,
+                version: "47.2.0".to_owned(),
+            }),
+            remote_files: 2,
+            override_files: 1,
+            installed_at: 1_700_000_000,
+            recommended_ram_mb: None,
+        }
+    }
+
+    fn cf_file_json(mod_id: u32, id: u32, date: &str, status: u8, available: bool) -> Value {
+        json!({
+            "id": id,
+            "modId": mod_id,
+            "displayName": format!("CF Pack {id}"),
+            "fileName": format!("cf-pack-{id}.zip"),
+            "releaseType": 1,
+            "fileDate": date,
+            "fileLength": 2048,
+            "gameVersions": ["1.20.1", "Forge"],
+            "fileStatus": status,
+            "isAvailable": available
+        })
+    }
+
+    async fn mount_cf_files(server: &MockServer, mod_id: u32, files: Vec<Value>) {
+        let total = files.len();
+        Mock::given(method("GET"))
+            .and(path(format!("/v1/mods/{mod_id}/files")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": files,
+                "pagination": {
+                    "index": 0,
+                    "pageSize": 50,
+                    "resultCount": total,
+                    "totalCount": total
+                }
+            })))
+            .mount(server)
+            .await;
+    }
+
+    /// CurseForge 检查：发现同线新版返回 Checked 且静默检查不写 subscription.json；
+    /// 401/403 归为 Unreachable(KeyRejected)；恶意版本记进 platform_malware_version_id 并返回 PlatformMalware；
+    /// 版本下架与工程 404 均返回 CurrentMissing 并写下架信号与暂停。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn curseforge_check_modpack_update_covers_checked_withdrawn_malware_and_unreachable() {
+        use petalfall_modplatform::file_status;
+
+        // 1. Checked + 静默不写 subscription.json
+        let server = MockServer::start().await;
+        mount_cf_files(
+            &server,
+            925200,
+            vec![
+                cf_file_json(
+                    925200,
+                    1001,
+                    "2026-01-01T00:00:00Z",
+                    file_status::APPROVED,
+                    true,
+                ),
+                cf_file_json(
+                    925200,
+                    1002,
+                    "2026-02-01T00:00:00Z",
+                    file_status::RELEASED,
+                    true,
+                ),
+            ],
+        )
+        .await;
+        let tmp = tempfile::tempdir().unwrap();
+        put_instance(
+            tmp.path(),
+            INSTANCE,
+            Some(&curseforge_pack("925200", "1001")),
+        )
+        .await;
+        let pf = petalfall_at(tmp.path(), &server.uri()).with_curseforge_key("test-cf-key");
+
+        let (newer, other_line) = checked(pf.check_modpack_update(INSTANCE).await.unwrap());
+        assert_eq!(id_of(&newer), Some("1002"));
+        assert_eq!(other_line, None);
+        assert_eq!(
+            load_subscription(&instance_dir(tmp.path(), INSTANCE))
+                .await
+                .unwrap(),
+            None
+        );
+
+        // 2. Malware 写 platform_malware_version_id
+        let mal_server = MockServer::start().await;
+        mount_cf_files(
+            &mal_server,
+            925201,
+            vec![cf_file_json(
+                925201,
+                2001,
+                "2026-01-01T00:00:00Z",
+                file_status::MALWARE_DETECTED,
+                false,
+            )],
+        )
+        .await;
+        let tmp_mal = tempfile::tempdir().unwrap();
+        put_instance(
+            tmp_mal.path(),
+            INSTANCE,
+            Some(&curseforge_pack("925201", "2001")),
+        )
+        .await;
+        let pf_mal =
+            petalfall_at(tmp_mal.path(), &mal_server.uri()).with_curseforge_key("test-cf-key");
+        let mal = pf_mal.check_modpack_update(INSTANCE).await.unwrap();
+        assert!(
+            matches!(mal, ModpackUpdateCheck::PlatformMalware { ref version_id, .. } if version_id == "2001"),
+            "{mal:?}"
+        );
+        let sub_mal = load_subscription(&instance_dir(tmp_mal.path(), INSTANCE))
+            .await
+            .unwrap()
+            .expect("应写下恶意记录");
+        assert_eq!(sub_mal.platform_malware_version_id.as_deref(), Some("2001"));
+
+        // 3. 版本归档 -> CurrentMissing + DelistKind::Version + PauseReason::Delisted
+        let withdrawn_server = MockServer::start().await;
+        mount_cf_files(
+            &withdrawn_server,
+            925202,
+            vec![cf_file_json(
+                925202,
+                3001,
+                "2026-01-01T00:00:00Z",
+                file_status::ARCHIVED,
+                true,
+            )],
+        )
+        .await;
+        let tmp_w = tempfile::tempdir().unwrap();
+        put_instance(
+            tmp_w.path(),
+            INSTANCE,
+            Some(&curseforge_pack("925202", "3001")),
+        )
+        .await;
+        let pf_w =
+            petalfall_at(tmp_w.path(), &withdrawn_server.uri()).with_curseforge_key("test-cf-key");
+        assert!(matches!(
+            pf_w.check_modpack_update(INSTANCE).await.unwrap(),
+            ModpackUpdateCheck::CurrentMissing { .. }
+        ));
+        let sub_w = load_subscription(&instance_dir(tmp_w.path(), INSTANCE))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            sub_w
+                .delisted
+                .as_ref()
+                .map(|s| (&s.kind, s.version_id.as_str())),
+            Some((&Lenient::Known(DelistKind::Version), "3001"))
+        );
+        assert_eq!(
+            sub_w.paused.map(|p| p.reason),
+            Some(Lenient::Known(PauseReason::Delisted))
+        );
+
+        // 4. 工程 404 -> CurrentMissing + DelistKind::Project
+        let gone_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/925203/files"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&gone_server)
+            .await;
+        let tmp_g = tempfile::tempdir().unwrap();
+        put_instance(
+            tmp_g.path(),
+            INSTANCE,
+            Some(&curseforge_pack("925203", "4001")),
+        )
+        .await;
+        let pf_g =
+            petalfall_at(tmp_g.path(), &gone_server.uri()).with_curseforge_key("test-cf-key");
+        assert!(matches!(
+            pf_g.check_modpack_update(INSTANCE).await.unwrap(),
+            ModpackUpdateCheck::CurrentMissing { .. }
+        ));
+        let sub_g = load_subscription(&instance_dir(tmp_g.path(), INSTANCE))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            sub_g
+                .delisted
+                .as_ref()
+                .map(|s| (&s.kind, s.version_id.as_str())),
+            Some((&Lenient::Known(DelistKind::Project), "4001"))
+        );
+
+        // 5. 403 -> Unreachable(KeyRejected)，不写 subscription.json
+        let rej_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/925204/files"))
+            .respond_with(ResponseTemplate::new(403))
+            .mount(&rej_server)
+            .await;
+        let tmp_r = tempfile::tempdir().unwrap();
+        put_instance(
+            tmp_r.path(),
+            INSTANCE,
+            Some(&curseforge_pack("925204", "5001")),
+        )
+        .await;
+        let pf_r = petalfall_at(tmp_r.path(), &rej_server.uri()).with_curseforge_key("bad-cf-key");
+        assert!(matches!(
+            pf_r.check_modpack_update(INSTANCE).await.unwrap(),
+            ModpackUpdateCheck::Unreachable {
+                reason: UnreachableReason::KeyRejected,
+                ..
+            }
+        ));
+        assert_eq!(
+            load_subscription(&instance_dir(tmp_r.path(), INSTANCE))
+                .await
+                .unwrap(),
+            None
+        );
+    }
+
+    /// 跨平台 latest_for 对 Modrinth 500 归类为 Unreachable(ServerError) 并检测发布后改动，
+    /// 对 CurseForge 走统一 LatestOutcome。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn latest_for_dispatches_both_platforms_into_latest_outcome() {
+        let fast = RetryPolicy {
+            max_attempts: 1,
+            initial_delay: std::time::Duration::from_millis(1),
+            max_delay: std::time::Duration::from_millis(1),
+            multiplier: 1.0,
+            jitter: false,
+        };
+        let line = PackLine {
+            minecraft: "1.20.1".into(),
+            loader: Some(PackLoaderKind::Fabric),
+        };
+
+        // Modrinth 500 -> Unreachable(ServerError)
+        let server_err = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(LIST_ROUTE))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server_err)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pf = petalfall_at(tmp.path(), &server_err.uri());
+        let modrinth_binding = Binding {
+            platform: Platform::Modrinth,
+            project_id: PROJECT.to_owned(),
+        };
+        assert_eq!(
+            pf.latest_for(
+                &modrinth_binding,
+                "v1",
+                &line,
+                None,
+                None,
+                Some(fast.clone())
+            )
+            .await
+            .unwrap(),
+            LatestOutcome::Unreachable {
+                reason: UnreachableReason::ServerError,
+            }
+        );
+
+        // Modrinth 内容被改过 -> content_changed = true
+        let server_ok = MockServer::start().await;
+        mount_list(
+            &server_ok,
+            vec![with_sha512(
+                pack_version("v1", "2026-01-01T00:00:00Z"),
+                &"b".repeat(128),
+            )],
+        )
+        .await;
+        let pf_ok = petalfall_at(tmp.path(), &server_ok.uri());
+        let outcome = pf_ok
+            .latest_for(
+                &modrinth_binding,
+                "v1",
+                &line,
+                None,
+                Some(&"a".repeat(128)),
+                Some(fast),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            LatestOutcome::Checked {
+                content_changed: true,
+                current_listed: true,
+                ..
+            }
+        ));
     }
 }
