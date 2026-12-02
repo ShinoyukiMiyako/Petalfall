@@ -6,8 +6,10 @@
 //!
 //! 出参字段一律 snake_case，与 `app/src/ipc/plugins.ts` 的类型逐字段对应。
 
-pub mod open_url;
+pub mod index;
 pub mod install;
+pub mod open_url;
+pub mod runtime;
 
 use petalfall_core::plugin::manifest::{Author, SettingContrib};
 use petalfall_core::plugin::model::{
@@ -20,9 +22,6 @@ use serde_json::{Map, Value};
 use tauri::State;
 
 use crate::commands::CommandError;
-
-pub mod runtime;
-pub mod index;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PluginPermissionDto {
