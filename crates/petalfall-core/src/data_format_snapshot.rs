@@ -1,13 +1,13 @@
 //! 落盘类型的快照守卫：改了写进数据目录或游戏目录的类型，却忘了判断要不要加数据格式号时，这里的测试会挂。
 //!
-//! 覆盖本 crate 写下的十一种文件，每种在 `testdata/data-format/current/` 下有一份样本：
+//! 覆盖本 crate 写下的十二种文件，每种在 `testdata/data-format/current/` 下有一份样本：
 //! - 数据目录：全局配置 `config.json`、游玩记录 `playtime.json`、运行中游戏的记录 `running-game.json`、
 //!   模板元数据 `templates/default/template.json`、移动日志 `moves/<token>.json`（文件名随每次移动变，样本叫
 //!   `move-journal.json`）。
 //! - 游戏目录：依赖版本记录 `.petalfall/base-versions.json`；每个实例 `versions/<id>/.petalfall/` 下的最近一次
-//!   崩溃报告 `last-crash.json`、整合包信息 `modpack.json`、来源卷宗 `ledger.json`、变更历史 `history.json`；
-//!   工作目录 `.petalfall/` 下补进模组默认设置的行的记账 `filled-options.json`（隔离实例在实例目录下，不隔离的
-//!   在游戏目录下）。
+//!   崩溃报告 `last-crash.json`、整合包信息 `modpack.json`、来源卷宗 `ledger.json`、变更历史 `history.json`、
+//!   最近一次升级游戏版本的记录 `upgrade.json`；工作目录 `.petalfall/` 下补进模组默认设置的行的记账
+//!   `filled-options.json`（隔离实例在实例目录下，不隔离的在游戏目录下）。
 //!
 //! 离线账户文件 `offline_accounts.json` 的文件名由本 crate 定，落盘类型与序列化却在 petalfall-auth，样本登记在
 //! 那边的快照守卫里，这里不重复。
@@ -18,7 +18,7 @@
 //! 导入流程中间够不着，按它的写法（pretty）直接序列化。
 //!
 //! 一份文件只装得下某个枚举的一个取值时（配置里的各个设置项、运行记录的账户类型、移动日志的阶段、整合包信息的
-//! 格式与加载器），样本是若干份完整内容组成的 JSON 数组：每份按生产代码写出后逐行缩进两格、以逗号隔开包进方括号，
+//! 格式与加载器、升级记录的阶段），样本是若干份完整内容组成的 JSON 数组：每份按生产代码写出后逐行缩进两格、以逗号隔开包进方括号，
 //! 与把这些内容当作数组整体 pretty 序列化的结果逐字节相同。
 //!
 //! 挂了怎么办：
@@ -35,7 +35,7 @@ use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use petalfall_auth::AccountType;
-use petalfall_instance::{IsolationPolicy, PETALFALL_META_DIR};
+use petalfall_instance::{InstallSpec, IsolationPolicy, PETALFALL_META_DIR};
 use petalfall_launch::{CrashCategory, ExitCodeKind, ExitCodeNote, ProcessIdentity};
 use petalfall_modpack::{PackFormat, PackLoader, PackLoaderKind};
 use petalfall_modplatform::Platform;
@@ -67,14 +67,19 @@ use crate::reattach::{RECORD_FORMAT, RecordAccount, RecordSlot, RunningRecord};
 use crate::session::JavaUsed;
 use crate::template::{TEMPLATE_META_FILE, TemplateMeta, fill_staging};
 use crate::ui_shape::UiShape;
+use crate::upgrade_record::{
+    RecordedBackup, SnapshotItem, UPGRADE_RECORD_FILE, UPGRADE_RECORD_VERSION, UpgradeRecord,
+    UpgradeStage,
+};
 use crate::usage_notice::UsageNoticeAcceptance;
 
 /// 自带格式版本的常量与登记值：常量一改就与登记值对不上，逼改动的人同步判断数据格式号。
-const REGISTERED_FORMATS: [(&str, u32, u32); 4] = [
+const REGISTERED_FORMATS: [(&str, u32, u32); 5] = [
     ("PLAYTIME_FORMAT", PLAYTIME_FORMAT, 2),
     ("RECORD_FORMAT", RECORD_FORMAT, 1),
     ("CRASH_REPORT_FORMAT", CRASH_REPORT_FORMAT, 2),
     ("MODPACK_INFO_SCHEMA", MODPACK_INFO_SCHEMA, 1),
+    ("UPGRADE_RECORD_VERSION", UPGRADE_RECORD_VERSION, 1),
 ];
 
 /// 样本里的路径一律用正斜杠：反斜杠的 Windows 路径在不同平台上序列化出的样子不一样。
@@ -389,6 +394,34 @@ fn move_stage_spelling(value: MoveStage) -> &'static str {
         MoveStage::Committing => "committing",
         MoveStage::Committed => "committed",
         MoveStage::Settled => "settled",
+    }
+}
+
+const UPGRADE_STAGES: [UpgradeStage; 3] = [
+    UpgradeStage::Installing,
+    UpgradeStage::Migrating,
+    UpgradeStage::Done,
+];
+
+fn upgrade_stage_spelling(value: UpgradeStage) -> &'static str {
+    match value {
+        UpgradeStage::Installing => "installing",
+        UpgradeStage::Migrating => "migrating",
+        UpgradeStage::Done => "done",
+    }
+}
+
+const SNAPSHOT_ITEMS: [SnapshotItem; 3] = [
+    SnapshotItem::VersionJson,
+    SnapshotItem::ClientJar,
+    SnapshotItem::InstallRecord,
+];
+
+fn snapshot_item_spelling(value: SnapshotItem) -> &'static str {
+    match value {
+        SnapshotItem::VersionJson => "version_json",
+        SnapshotItem::ClientJar => "client_jar",
+        SnapshotItem::InstallRecord => "install_record",
     }
 }
 
@@ -747,6 +780,47 @@ fn move_journal_samples() -> Vec<MoveJournal> {
         .collect()
 }
 
+/// 每份一个阶段；快照与 `absent` 互补，`absent` 每份轮一样，几份合起来两边都出现全部取值。
+fn upgrade_record_samples() -> Vec<UpgradeRecord> {
+    UPGRADE_STAGES
+        .iter()
+        .enumerate()
+        .map(|(i, &stage)| {
+            let absent = pick(&SNAPSHOT_ITEMS, i);
+            UpgradeRecord {
+                version: UPGRADE_RECORD_VERSION,
+                started_at: 1_767_225_600_000,
+                from: InstallSpec {
+                    mc_version: "1.20.1".into(),
+                    loader: Some("fabric".into()),
+                    loader_version: Some("0.16.9".into()),
+                    use_template: true,
+                },
+                to: InstallSpec {
+                    mc_version: "1.21.1".into(),
+                    loader: Some("neoforge".into()),
+                    loader_version: Some("21.1.77".into()),
+                    use_template: true,
+                },
+                stage,
+                history_mark: 12,
+                events: vec!["1767229200-001".into(), "1767229200-002".into()],
+                migrated: vec!["sodium-fabric-0.6.0.jar".into()],
+                disabled: vec!["iris-1.7.0.jar.disabled".into()],
+                snapshot: SNAPSHOT_ITEMS
+                    .into_iter()
+                    .filter(|&item| item != absent)
+                    .collect(),
+                absent: vec![absent],
+                world_backups: vec![RecordedBackup {
+                    world: "樱花生存".into(),
+                    file: "1767225000000-manual.zip".into(),
+                }],
+            }
+        })
+        .collect()
+}
+
 fn base_version_ids() -> Vec<String> {
     vec!["1.21.1".into(), "fabric-loader-0.16.10-1.21.1".into()]
 }
@@ -1060,6 +1134,20 @@ async fn move_journal_matches_snapshot() {
     );
 }
 
+/// 升级记录的写函数与卷宗同一写法（pretty），这里按它直接序列化。
+#[test]
+fn upgrade_json_matches_snapshot() {
+    let documents: Vec<Vec<u8>> = upgrade_record_samples()
+        .iter()
+        .map(|record| serde_json::to_vec_pretty(record).expect("样本能序列化"))
+        .collect();
+    assert_matches_snapshot(
+        UPGRADE_RECORD_FILE,
+        UPGRADE_RECORD_FILE,
+        &json_array(&documents),
+    );
+}
+
 #[tokio::test]
 async fn base_versions_json_matches_snapshot() {
     let dir = tempfile::tempdir().expect("建临时目录");
@@ -1208,6 +1296,16 @@ fn persisted_enum_arrays_cover_every_variant() {
         "MoveStage",
         MOVE_STAGES.map(move_stage_spelling).to_vec(),
         declared_variants::<MoveStage>(json!("")),
+    );
+    check(
+        "UpgradeStage",
+        UPGRADE_STAGES.map(upgrade_stage_spelling).to_vec(),
+        declared_variants::<UpgradeStage>(json!("")),
+    );
+    check(
+        "SnapshotItem",
+        SNAPSHOT_ITEMS.map(snapshot_item_spelling).to_vec(),
+        declared_variants::<SnapshotItem>(json!("")),
     );
     check(
         "PackFormat",

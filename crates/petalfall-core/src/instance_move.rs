@@ -264,7 +264,7 @@ pub enum MoveRecovery {
 // ---- 执行环境 ----
 
 /// 目标盘写完之后至少还要剩下的字节：盘写满时游戏的存档与日志都会写坏。
-const SPACE_MARGIN: u64 = 256 * 1024 * 1024;
+pub(crate) const SPACE_MARGIN: u64 = 256 * 1024 * 1024;
 /// 字节进度事件的最小间隔，与下载进度的节流一致。
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 /// 补共用文件时同时复制的文件数：资源对象是几千个小文件，每个都要落盘再读回比对，一个接一个太慢。

@@ -18,12 +18,12 @@ use petalfall_core::instance_install::{Unrepairable, UnrepairableKind};
 use petalfall_core::{
     is_safe_instance_id, BackupKind, CoreError, CoverBackground, CoverImageSlot, DeletionPreview,
     Disposer, EventSink, GameSessions, IncompleteKind, IncompleteMarker, IncompleteOutcome,
-    InstanceContent, InstanceError, InstanceInstallOutcome, InstanceRequest, InstanceSummary,
-    InstanceVersion, IsolationOverride, JavaSelection, LevelInfo, LoaderChoice, LoaderKind,
-    ManifestOverview, MarkerError, MarkerSettlement, MoveFollowUp, MoveOutcome, MovePreview,
-    MoveRecovery, MoveRequest, PackEntry, Petalfall, Platform, PlaySummary, Readable, RecycleBin,
-    RepairOutcome, Resolution, TemplateInfo, TemplateOutcome, TemplateSkip, TextureService,
-    VersionSettings, WorldBackup, WorldBackupList, WorldEntry, WorldScope,
+    InstallSpec, InstanceContent, InstanceError, InstanceInstallOutcome, InstanceRequest,
+    InstanceSummary, InstanceVersion, IsolationOverride, JavaSelection, LevelInfo, LoaderChoice,
+    LoaderKind, ManifestOverview, MarkerError, MarkerSettlement, MoveFollowUp, MoveOutcome,
+    MovePreview, MoveRecovery, MoveRequest, PackEntry, Petalfall, Platform, PlaySummary, Readable,
+    RecycleBin, RepairOutcome, Resolution, TemplateInfo, TemplateOutcome, TemplateSkip,
+    TextureService, VersionSettings, WorldBackup, WorldBackupList, WorldEntry, WorldScope,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -68,6 +68,13 @@ pub enum InstanceActivity {
     /// 移到其他游戏目录：整个实例目录连同它的存档备份挪走。继承链上的基底以 inherited 一并占住，只读：要读它们的
     /// 版本 JSON 与客户端 jar 补到目标里。
     Moving,
+    /// 复制：整份读实例目录。只与另一份复制、被当作基底并行（基底占用只在启动、补全、导入时写 natives 与客户端 jar；
+    /// natives 不随复制，客户端 jar 写到一半时副本启动会照常核对并补下）。
+    #[allow(dead_code, reason = "地基占位：克隆命令")]
+    Cloning,
+    /// 升级游戏版本或回滚升级：重写版本 JSON、客户端 jar 与 Mod，与一切互斥。
+    #[allow(dead_code, reason = "地基占位：升级命令")]
+    Upgrading,
 }
 
 impl InstanceActivity {
@@ -83,6 +90,8 @@ impl InstanceActivity {
             InstanceActivity::Inherited => "被其他实例使用",
             InstanceActivity::BackingUp => "备份或恢复存档",
             InstanceActivity::Moving => "移动到其他游戏目录",
+            InstanceActivity::Cloning => "复制",
+            InstanceActivity::Upgrading => "升级游戏版本",
         }
     }
 
@@ -101,8 +110,12 @@ impl InstanceActivity {
     /// 存档随时在写，打包出来的是半截，恢复则会被游戏下次保存覆盖，所以与启动、运行互斥。它的兼容集合比
     /// 「运行」宽，游戏退出后可以原地从「运行」转成它。数据包写进存档目录，是改动里的例外，由
     /// [`InstanceLocks::write_saves`] 另记一笔，两边互相看。
+    ///
+    /// 复制只读实例目录，几份复制可以同时读同一个实例；被当作基底时别的实例只写 natives 与客户端 jar，natives 不随
+    /// 复制，客户端 jar 复制到半截时副本启动会照常核对并补下，所以也并行。其余的事会在复制途中改动要复制的文件，
+    /// 与它互斥。升级游戏版本与回滚升级重写版本 JSON、客户端 jar 与 Mod，与一切互斥。
     fn compatible_with(self, other: Self) -> bool {
-        use InstanceActivity::{BackingUp, Inherited, Launching, Modifying, Running};
+        use InstanceActivity::{BackingUp, Cloning, Inherited, Launching, Modifying, Running};
         matches!(
             (self, other),
             (
@@ -111,6 +124,8 @@ impl InstanceActivity {
             ) | (Launching | Running | BackingUp, Modifying)
                 | (Inherited, Modifying | BackingUp | Inherited)
                 | (BackingUp, Inherited)
+                | (Cloning, Cloning | Inherited)
+                | (Inherited, Cloning)
         )
     }
 
@@ -127,7 +142,9 @@ impl InstanceActivity {
             | InstanceActivity::Launching
             | InstanceActivity::Running
             | InstanceActivity::BackingUp
-            | InstanceActivity::Moving => 0,
+            | InstanceActivity::Moving
+            | InstanceActivity::Cloning
+            | InstanceActivity::Upgrading => 0,
         }
     }
 }
@@ -713,6 +730,15 @@ pub struct InstallSpecDto {
     pub loader_version: Option<String>,
 }
 
+/// 安装内容转给前端的形状；`use_template` 只在后端重装时用，不给前端。
+pub(crate) fn install_spec_dto(spec: &InstallSpec) -> InstallSpecDto {
+    InstallSpecDto {
+        mc_version: spec.mc_version.clone(),
+        loader: spec.loader.clone(),
+        loader_version: spec.loader_version.clone(),
+    }
+}
+
 /// 未完成标记里记下的错误。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MarkerErrorDto {
@@ -1220,14 +1246,7 @@ fn incomplete_dto(marker: Readable<IncompleteMarker>) -> IncompleteDto {
     match marker {
         Readable::Read(marker) => {
             let (kind, spec) = match marker.kind {
-                IncompleteKind::Install { spec } => (
-                    "install",
-                    Some(InstallSpecDto {
-                        mc_version: spec.mc_version,
-                        loader: spec.loader,
-                        loader_version: spec.loader_version,
-                    }),
-                ),
+                IncompleteKind::Install { spec } => ("install", Some(install_spec_dto(&spec))),
                 IncompleteKind::Repair => ("repair", None),
                 IncompleteKind::Modpack { .. } => ("modpack", None),
             };
@@ -1558,7 +1577,7 @@ fn manifest_dto(overview: ManifestOverview) -> ManifestDto {
     }
 }
 
-fn parse_loader_choice(name: &str) -> Result<LoaderChoice, CommandError> {
+pub(crate) fn parse_loader_choice(name: &str) -> Result<LoaderChoice, CommandError> {
     LoaderChoice::from_key(name).ok_or_else(|| {
         invalid_field(
             "loader",
@@ -2167,7 +2186,7 @@ async fn run_repair(
     }
 }
 
-fn failed(err: &CommandError) -> MarkerSettlement {
+pub(crate) fn failed(err: &CommandError) -> MarkerSettlement {
     MarkerSettlement::Failed(MarkerError {
         code: err.code.to_owned(),
         message: err.message.clone(),
@@ -2175,7 +2194,7 @@ fn failed(err: &CommandError) -> MarkerSettlement {
 }
 
 /// 失败与取消后记结局：这时要返回给前端的是任务本身的错误，记结局再失败只能留日志。
-async fn settle_quietly(
+pub(crate) async fn settle_quietly(
     petalfall: &Petalfall,
     id: &str,
     marker: IncompleteMarker,
@@ -7027,21 +7046,23 @@ mod tests {
         assert_eq!(locks.activity("pack"), None);
     }
 
-    /// 兼容矩阵是一张对称的表：新建、补全、改名、删除、移动与一切互斥；启动、运行只与改动并行；备份与改动、基底占用
-    /// 并行；基底占用与改动、备份和它自己并行；改动除上面那五件之外都能并行。
+    /// 兼容矩阵是一张对称的表：新建、补全、改名、删除、移动、升级与一切互斥；启动、运行只与改动并行；备份与改动、
+    /// 基底占用并行；复制与另一份复制、基底占用并行；基底占用与改动、备份、复制和它自己并行；改动除上面那六件与
+    /// 复制之外都能并行。
     #[test]
     fn compatibility_matrix_is_the_symmetric_table() {
         use InstanceActivity::*;
         let all = [
-            Installing, Repairing, Renaming, Deleting, Moving, Launching, Running, BackingUp,
-            Modifying, Inherited,
+            Installing, Repairing, Renaming, Deleting, Moving, Upgrading, Launching, Running,
+            BackingUp, Modifying, Inherited, Cloning,
         ];
         let table = |activity| -> &[InstanceActivity] {
             match activity {
-                Installing | Repairing | Renaming | Deleting | Moving => &[],
+                Installing | Repairing | Renaming | Deleting | Moving | Upgrading => &[],
                 Launching | Running => &[Modifying],
                 BackingUp => &[Modifying, Inherited],
-                Inherited => &[BackingUp, Modifying, Inherited],
+                Cloning => &[Cloning, Inherited],
+                Inherited => &[BackingUp, Modifying, Inherited, Cloning],
                 Modifying => &[Launching, Running, BackingUp, Modifying, Inherited],
             }
         };

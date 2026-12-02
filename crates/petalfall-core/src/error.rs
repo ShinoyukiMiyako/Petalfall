@@ -247,6 +247,21 @@ pub enum CoreError {
         id: String,
         blocker: crate::instance_move::MoveBlocker,
     },
+    /// 复制被预检拦下：执行前重新预检，遇到的第一个问题。
+    #[error("无法复制实例「{id}」：{blocker}")]
+    InstanceCloneBlocked {
+        id: String,
+        blocker: crate::instance_clone::CloneBlocker,
+    },
+    /// 升级被拦下：执行前重新判定，遇到的第一个问题。
+    #[error("无法升级实例「{id}」：{blocker}")]
+    InstanceUpgradeBlocked {
+        id: String,
+        blocker: crate::instance_upgrade::UpgradeBlocker,
+    },
+    /// 回滚升级的前提不满足，或升级记录读不懂。`reason` 是一句原因。
+    #[error("无法回滚实例「{id}」的升级：{reason}")]
+    UpgradeNotRevertible { id: String, reason: String },
     /// 跨盘移动时暂存副本读回比对不上（大小或 SHA-1），整次移动回滚。
     #[error("复制出的 {path} 与原文件不一致")]
     InstanceMoveVerifyFailed { path: PathBuf },

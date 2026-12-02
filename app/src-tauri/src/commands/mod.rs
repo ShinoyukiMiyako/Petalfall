@@ -15,6 +15,8 @@ pub mod discover;
 pub mod error;
 pub mod hidden_versions;
 pub mod history;
+pub mod instance_clone;
+pub mod instance_upgrade;
 pub mod instances;
 pub mod java;
 pub mod launch;

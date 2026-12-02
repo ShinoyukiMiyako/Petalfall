@@ -16,9 +16,9 @@ use std::path::Path;
 
 use petalfall_core::instance_move::{BaseConflict, BaseConflictReason};
 use petalfall_core::{
-    AuthError, BaseError, CoreError, CoverImageError, CredentialRealm, DownloadError, InstallError,
-    InstanceError, JavaError, LaunchError, ModPlatformError, ModpackError, MoveBlocker,
-    SkinFileError, VersionError, TEMPLATE_FILES,
+    AuthError, BaseError, CloneBlocker, CoreError, CoverImageError, CredentialRealm, DownloadError,
+    InstallError, InstanceError, JavaError, LaunchError, ModPlatformError, ModpackError,
+    MoveBlocker, SkinFileError, UpgradeBlocker, VersionError, TEMPLATE_FILES,
 };
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -225,6 +225,14 @@ pub mod code {
     pub const INSTANCE_MOVE_BLOCKED: &str = "instance_move_blocked";
     /// 跨盘移动时复制出的文件读回比对不上，整次移动已回滚，原件没动。detail：`{ path }`，为对不上的副本。
     pub const INSTANCE_MOVE_VERIFY_FAILED: &str = "instance_move_verify_failed";
+    /// 复制被预检拦下。detail：`{ id, blocker }`，blocker 的形状同预检结果里的一项
+    /// （[`clone_blocker_json`](super::clone_blocker_json)）。
+    pub const INSTANCE_CLONE_BLOCKED: &str = "instance_clone_blocked";
+    /// 升级被拦下。detail：`{ id, blocker }`，blocker 的形状同预检结果里的一项
+    /// （[`upgrade_blocker_json`](super::upgrade_blocker_json)）。
+    pub const INSTANCE_UPGRADE_BLOCKED: &str = "instance_upgrade_blocked";
+    /// 回滚升级的前提不满足或记录读不懂。detail：`{ id, reason }`。
+    pub const UPGRADE_NOT_REVERTIBLE: &str = "upgrade_not_revertible";
     /// 实例的版本不支持这种直达方式。detail：`{ version_id, mode: "singleplayer" | "multiplayer" }`。
     pub const QUICK_PLAY_UNSUPPORTED: &str = "quick_play_unsupported";
     /// 任务发起时的游戏目录已经不是当前目录（切换目录之后重试）：同名实例在别的目录里是另一个实例，什么都没动。
@@ -370,6 +378,42 @@ pub(crate) fn move_blocker_json(blocker: &MoveBlocker) -> Value {
     }
 }
 
+/// 一个复制拦截项的 JSON：`{ kind, ... }`。预检结果的 blockers 与 instance_clone_blocked 的 detail 共用这一种
+/// 形状，前端按 kind 分支取文案。
+pub(crate) fn clone_blocker_json(blocker: &CloneBlocker) -> Value {
+    match blocker {
+        CloneBlocker::NotReady { reason } => json!({ "kind": "not_ready", "reason": reason }),
+        CloneBlocker::Links(paths) => json!({
+            "kind": "links",
+            "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        }),
+        CloneBlocker::InsufficientSpace { needed, available } => json!({
+            "kind": "insufficient_space",
+            "needed": needed,
+            "available": available,
+        }),
+    }
+}
+
+/// 一个升级拦截项的 JSON：`{ kind, ... }`。预检结果的 blockers 与 instance_upgrade_blocked 的 detail 共用这一种
+/// 形状，前端按 kind 分支取文案。
+pub(crate) fn upgrade_blocker_json(blocker: &UpgradeBlocker) -> Value {
+    match blocker {
+        UpgradeBlocker::NotReady { reason } => json!({ "kind": "not_ready", "reason": reason }),
+        UpgradeBlocker::NotIsolated => json!({ "kind": "not_isolated" }),
+        UpgradeBlocker::HasDependents(ids) => {
+            json!({ "kind": "has_dependents", "dependents": ids })
+        }
+        UpgradeBlocker::ExternalLoader { name } => {
+            json!({ "kind": "external_loader", "name": name })
+        }
+        UpgradeBlocker::CurrentUnknown { reason } => {
+            json!({ "kind": "current_unknown", "reason": reason })
+        }
+        UpgradeBlocker::SameAsCurrent => json!({ "kind": "same_as_current" }),
+    }
+}
+
 /// base_conflict 里的一处：挡路的目录、为什么挡、目标的实例库列不列它、谁靠它运行，前端据此说清怎么处理。
 fn base_conflict_json(conflict: &BaseConflict) -> Value {
     let reason = match conflict.reason {
@@ -491,6 +535,9 @@ fn core_code(err: &CoreError) -> &'static str {
         CoreError::GameDirDataTooNew { .. } => code::GAME_DIR_DATA_TOO_NEW,
         CoreError::DataFormatUnreadable { .. } => code::DATA_FORMAT_UNREADABLE,
         CoreError::InstanceMoveBlocked { .. } => code::INSTANCE_MOVE_BLOCKED,
+        CoreError::InstanceCloneBlocked { .. } => code::INSTANCE_CLONE_BLOCKED,
+        CoreError::InstanceUpgradeBlocked { .. } => code::INSTANCE_UPGRADE_BLOCKED,
+        CoreError::UpgradeNotRevertible { .. } => code::UPGRADE_NOT_REVERTIBLE,
         CoreError::InstanceMoveVerifyFailed { .. } => code::INSTANCE_MOVE_VERIFY_FAILED,
         CoreError::MemoryUnavailable => code::MEMORY_UNAVAILABLE,
         CoreError::JavaPathInvalid { .. } => code::JAVA_PATH_INVALID,
@@ -934,6 +981,18 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
         CoreError::InstanceMoveBlocked { id, blocker } => {
             detail.insert("id".to_owned(), json!(id));
             detail.insert("blocker".to_owned(), move_blocker_json(blocker));
+        }
+        CoreError::InstanceCloneBlocked { id, blocker } => {
+            detail.insert("id".to_owned(), json!(id));
+            detail.insert("blocker".to_owned(), clone_blocker_json(blocker));
+        }
+        CoreError::InstanceUpgradeBlocked { id, blocker } => {
+            detail.insert("id".to_owned(), json!(id));
+            detail.insert("blocker".to_owned(), upgrade_blocker_json(blocker));
+        }
+        CoreError::UpgradeNotRevertible { id, reason } => {
+            detail.insert("id".to_owned(), json!(id));
+            detail.insert("reason".to_owned(), json!(reason));
         }
         CoreError::InstanceMoveVerifyFailed { path } => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
@@ -2392,6 +2451,104 @@ mod tests {
         assert_eq!(
             blocked.detail,
             Some(json!({ "id": "生存", "blocker": unreadable_json }))
+        );
+    }
+
+    /// 复制与升级的拦截项按 kind 给出各自的字段，被拦下的错误把同一份形状放进 detail；回滚前提不满足带着 id 与原因。
+    #[test]
+    fn clone_and_upgrade_errors_carry_their_blockers() {
+        let clone_cases = [
+            (
+                CloneBlocker::NotReady {
+                    reason: "版本 JSON 无法解析".into(),
+                },
+                json!({ "kind": "not_ready", "reason": "版本 JSON 无法解析" }),
+            ),
+            (
+                CloneBlocker::Links(vec![PathBuf::from("saves/链接")]),
+                json!({ "kind": "links", "paths": ["saves/链接"] }),
+            ),
+            (
+                CloneBlocker::InsufficientSpace {
+                    needed: 300,
+                    available: 100,
+                },
+                json!({ "kind": "insufficient_space", "needed": 300, "available": 100 }),
+            ),
+        ];
+        for (blocker, expected) in clone_cases {
+            assert_eq!(clone_blocker_json(&blocker), expected);
+            let err: CommandError = CoreError::InstanceCloneBlocked {
+                id: "生存".into(),
+                blocker,
+            }
+            .into();
+            assert_eq!(err.code, code::INSTANCE_CLONE_BLOCKED);
+            assert_eq!(
+                err.detail,
+                Some(json!({ "id": "生存", "blocker": expected }))
+            );
+        }
+
+        let upgrade_cases = [
+            (
+                UpgradeBlocker::NotReady {
+                    reason: "实例未安装完成".into(),
+                },
+                json!({ "kind": "not_ready", "reason": "实例未安装完成" }),
+            ),
+            (
+                UpgradeBlocker::NotIsolated,
+                json!({ "kind": "not_isolated" }),
+            ),
+            (
+                UpgradeBlocker::HasDependents(vec!["樱花".into()]),
+                json!({ "kind": "has_dependents", "dependents": ["樱花"] }),
+            ),
+            (
+                UpgradeBlocker::ExternalLoader {
+                    name: "OptiFine".into(),
+                },
+                json!({ "kind": "external_loader", "name": "OptiFine" }),
+            ),
+            (
+                UpgradeBlocker::CurrentUnknown {
+                    reason: "无法读取 Forge 的版本号".into(),
+                },
+                json!({ "kind": "current_unknown", "reason": "无法读取 Forge 的版本号" }),
+            ),
+            (
+                UpgradeBlocker::SameAsCurrent,
+                json!({ "kind": "same_as_current" }),
+            ),
+        ];
+        for (blocker, expected) in upgrade_cases {
+            assert_eq!(upgrade_blocker_json(&blocker), expected);
+            let err: CommandError = CoreError::InstanceUpgradeBlocked {
+                id: "生存".into(),
+                blocker,
+            }
+            .into();
+            assert_eq!(err.code, code::INSTANCE_UPGRADE_BLOCKED);
+            assert_eq!(
+                err.detail,
+                Some(json!({ "id": "生存", "blocker": expected }))
+            );
+        }
+
+        let refused: CommandError = CoreError::UpgradeNotRevertible {
+            id: "生存".into(),
+            reason: "此实例没有可回滚的升级".into(),
+        }
+        .into();
+        assert_eq!(refused.code, code::UPGRADE_NOT_REVERTIBLE);
+        assert_eq!(
+            refused.message,
+            "无法回滚实例「生存」的升级：此实例没有可回滚的升级"
+        );
+        assert_eq!(
+            refused.detail,
+            Some(json!({ "id": "生存", "reason": "此实例没有可回滚的升级" }))
         );
     }
 

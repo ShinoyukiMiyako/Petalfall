@@ -616,6 +616,34 @@ fn copy_created(_src: &Path, _dst: &Path) -> Result<()> {
     Ok(())
 }
 
+/// 把创建时间改成现在。实例库按目录的创建时间排序：[`copy_tree`] 把目标根改成了源的创建时间，复制出的新实例
+/// 要按复制的时刻排。阻塞函数。
+#[cfg(windows)]
+#[allow(dead_code, reason = "地基占位：克隆核心")]
+pub(crate) fn set_created_now(path: &Path) -> Result<()> {
+    use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES,
+    };
+
+    // 目录只能带 FILE_FLAG_BACKUP_SEMANTICS 打开；改时间只要 FILE_WRITE_ATTRIBUTES。
+    let handle = OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+        .map_err(|source| io_error(path, source))?;
+    handle
+        .set_times(fs::FileTimes::new().set_created(std::time::SystemTime::now()))
+        .map_err(|source| io_error(path, source))
+}
+
+/// Linux 不能改创建时间（btime 只读），没有可做的。
+#[cfg(not(windows))]
+#[allow(dead_code, reason = "地基占位：克隆核心")]
+pub(crate) fn set_created_now(_path: &Path) -> Result<()> {
+    Ok(())
+}
+
 /// 改名到 dst（文件，或 Windows 上同卷的目录），dst 已存在时报 AlreadyExists 而不是覆盖：std::fs::rename 在
 /// Windows 上带着 MOVEFILE_REPLACE_EXISTING，会盖掉目标目录里别的实例可能正在用的文件。
 #[cfg(windows)]
@@ -1008,6 +1036,22 @@ mod tests {
         let progress = |bytes, files| verified.record(bytes, files);
         verify_tree(&dst, &scan, &digests, &CopyControl::new(None, &progress)).unwrap();
         assert_eq!(verified.get(), (total, expected.len() as u64));
+    }
+
+    /// 复制出的目录带着源的创建时间，改成现在之后不早于改之前的那一刻。
+    #[cfg(windows)]
+    #[test]
+    fn set_created_now_moves_the_creation_time_to_now() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("实例");
+        fs::create_dir(&dir).unwrap();
+        set_created(&dir, at(1_600_000_000));
+        let before = SystemTime::now();
+
+        set_created_now(&dir).unwrap();
+
+        let created = fs::metadata(&dir).unwrap().created().unwrap();
+        assert!(created >= before, "{created:?} 早于 {before:?}");
     }
 
     #[test]
