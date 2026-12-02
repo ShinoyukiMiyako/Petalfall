@@ -66,11 +66,16 @@ pub enum RegistryError {
     Write(#[from] petalfall_base::Error),
 }
 
-/// 占位实现用的错误：读写尚未实现。
-fn not_implemented(data_dir: &Path) -> RegistryError {
-    RegistryError::Io {
-        path: data_dir.join(REGISTRY_RELATIVE_PATH),
-        source: std::io::Error::new(std::io::ErrorKind::Unsupported, "插件登记表的读写尚未实现"),
+/// 格式版本先于完整结构单独读：别的版本的表形状可以不同，直接按这一版的结构解析会报出误导人的字段错误。
+#[derive(Deserialize)]
+struct VersionProbe {
+    registry_version: u64,
+}
+
+fn malformed(path: &Path, err: &serde_json::Error) -> RegistryError {
+    RegistryError::Malformed {
+        path: path.to_owned(),
+        reason: err.to_string(),
     }
 }
 
@@ -85,13 +90,30 @@ impl Registry {
 
     /// 同步读：启动时只做这一件事。文件不存在返回空表，不建文件。
     pub fn load(data_dir: &Path) -> Result<Self, RegistryError> {
-        // 占位：尚未实现，一律报读写失败。
-        Err(not_implemented(data_dir))
+        let path = data_dir.join(REGISTRY_RELATIVE_PATH);
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            // 从没装过插件。不在这里建文件：只读一次的启动路径不该有写盘的副作用，第一次 save 时自然会建。
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Self::empty()),
+            Err(source) => return Err(RegistryError::Io { path, source }),
+        };
+        let probe: VersionProbe =
+            serde_json::from_slice(&bytes).map_err(|err| malformed(&path, &err))?;
+        if probe.registry_version != REGISTRY_VERSION {
+            return Err(RegistryError::UnsupportedVersion {
+                path,
+                found: probe.registry_version,
+            });
+        }
+        serde_json::from_slice(&bytes).map_err(|err| malformed(&path, &err))
     }
 
     /// 经 petalfall_base::fs::atomic_write 写回，保留未知键。
     pub async fn save(&self, data_dir: &Path) -> Result<(), RegistryError> {
-        // 占位：尚未实现，一律报读写失败。
-        Err(not_implemented(data_dir))
+        // 键全是字符串、值全是 JSON 值，序列化不会失败。
+        let bytes = serde_json::to_vec_pretty(self).expect("插件登记表总能序列化成 JSON");
+        // atomic_write 会按需建 plugins 目录。
+        petalfall_base::fs::atomic_write(data_dir.join(REGISTRY_RELATIVE_PATH), &bytes).await?;
+        Ok(())
     }
 }
