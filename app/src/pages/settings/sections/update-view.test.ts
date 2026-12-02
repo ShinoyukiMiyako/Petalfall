@@ -3,7 +3,7 @@ import { mulberry32 } from "../../../art/illustrations/seed";
 import { INITIAL_UPDATER_STATE, type UpdateInfo, type UpdaterChannels, type UpdaterPhase, type UpdaterState } from "../../../state/updater/machine";
 import { aroundPercent, channelChangeCost, channelChoice, downloadSub, PERCENT_SLOT, updateCardView, versionCore, type CardContext, type CardView } from "./update-view";
 
-const UPDATE: UpdateInfo = { version: "0.3.0", current_version: "0.2.0", notes: null, date: new Date(2026, 9, 28, 12).getTime(), channel: "stable" };
+const UPDATE: UpdateInfo = { version: "0.3.0", current_version: "0.2.0", notes: null, date: new Date(2026, 9, 28, 12).getTime(), channel: "stable", switch: false };
 const NOW = new Date(2026, 9, 31, 12).getTime();
 
 const CTX: CardContext = { checkUpdates: true, skippedVersion: null, now: NOW, online: true, gameRunning: false };

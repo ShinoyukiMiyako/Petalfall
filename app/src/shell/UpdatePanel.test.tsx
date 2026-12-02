@@ -26,7 +26,7 @@ import styles from "./UpdatePanel.module.css";
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
 
-const UPDATE: UpdateDto = { version: "0.2.0", current_version: "0.1.0", notes: "修复若干问题", date: null, channel: "stable" };
+const UPDATE: UpdateDto = { version: "0.2.0", current_version: "0.1.0", notes: "修复若干问题", date: null, channel: "stable", switch: false };
 
 let shell: ShellApi;
 let launcher: LauncherApi;
@@ -88,7 +88,7 @@ beforeEach(() => {
   stubMatchMedia(false);
   stubCanvas();
   vi.spyOn(console, "info").mockImplementation(() => undefined);
-  info = { current_version: "0.1.0", supported: true, unsupported_reason: null, package_channel: "stable", preference: "stable", relation: "same", available: UPDATE, channel_heads: [], refused: [], downloaded_version: UPDATE.version, downloaded_channel: "stable", downloaded_intent: "update", install_on_exit: false };
+  info = { current_version: "0.1.0", supported: true, unsupported_reason: null, package_channel: "stable", preference: "stable", relation: "same", available: UPDATE, channel_heads: [], refused: [], downloaded_version: UPDATE.version, downloaded_channel: "stable", downloaded_intent: "update", install_on_exit: false, switch: null };
   install = deferred<null>();
   bootOverrides(ipc);
   ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
@@ -310,7 +310,7 @@ describe("下载进度的文字", () => {
 });
 
 describe("弹窗形变的依赖", () => {
-  const update = { version: "0.2.0", current_version: "0.1.0", notes: null, date: null, channel: "stable" as const };
+  const update = { version: "0.2.0", current_version: "0.1.0", notes: null, date: null, channel: "stable" as const, switch: false };
   const downloading = (bytes: number, source: DownloadSource | null): UpdaterPhase => ({ kind: "downloading", update, taskId: "t", bytes, totalBytes: 1200, source });
   const failed = (signature: boolean): UpdaterPhase => ({ kind: "download_failed", update, reason: "连接被重置", signature, network: null, sourcesTried: 1, refusal: null });
   const refused = (reason: string): UpdaterPhase => ({ kind: "download_failed", update, reason, signature: false, network: null, sourcesTried: 1, refusal: "data_too_new" });
@@ -367,14 +367,14 @@ describe("通道说明行", () => {
       name: "属于偏好的通道、不属于包的通道：装上以后就换过去",
       packageChannel: "stable",
       preference: "beta",
-      update: { version: "0.3.0-beta.1", current_version: "0.1.0", notes: "修复若干问题", date: null, channel: "beta" },
+      update: { version: "0.3.0-beta.1", current_version: "0.1.0", notes: "修复若干问题", date: null, channel: "beta", switch: false },
       line: "此版本属于测试版，安装后将切换到测试版。",
     },
     {
       name: "偏好更快、收到了更慢的线上更新的版本：装上以后照常按偏好收更新",
       packageChannel: "dev",
       preference: "beta",
-      update: { version: "1.0.0", current_version: "1.0.0-dev.60", notes: "修复若干问题", date: null, channel: "stable" },
+      update: { version: "1.0.0", current_version: "1.0.0-dev.60", notes: "修复若干问题", date: null, channel: "stable", switch: false },
       line: "此版本属于正式版，安装后仍接收测试版的更新。",
     },
   ] as const)("$name", async ({ packageChannel, preference, update, line }) => {
@@ -390,7 +390,7 @@ describe("通道说明行", () => {
     { name: "签名不符", code: "update_signature_invalid", status: UPDATE_COPY.downloadFailedBecause(UPDATE_COPY.signatureInvalid) },
   ])("下好的包被丢弃（$name）：通道说明在原来那一行换成没有装上的说法，正文不多出一行", async ({ code, status }) => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const update: UpdateDto = { version: "0.3.0-beta.1", current_version: "0.1.0", notes: "修复若干问题", date: null, channel: "beta" };
+    const update: UpdateDto = { version: "0.3.0-beta.1", current_version: "0.1.0", notes: "修复若干问题", date: null, channel: "beta", switch: false };
     info = { ...info, preference: "beta", relation: "following", available: update, downloaded_version: null, downloaded_channel: null, downloaded_intent: null };
     ipc.overrides.set("download_update", () => {
       throw new IpcError(code, "后端原文");
@@ -406,7 +406,7 @@ describe("通道说明行", () => {
 
   it("别的下载失败还能重试装上：通道说明照旧", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const update: UpdateDto = { version: "0.3.0-beta.1", current_version: "0.1.0", notes: "修复若干问题", date: null, channel: "beta" };
+    const update: UpdateDto = { version: "0.3.0-beta.1", current_version: "0.1.0", notes: "修复若干问题", date: null, channel: "beta", switch: false };
     info = { ...info, preference: "beta", relation: "following", available: update, downloaded_version: null, downloaded_channel: null, downloaded_intent: null };
     ipc.overrides.set("download_update", () => {
       throw new IpcError("update_download_failed", "连接被重置");

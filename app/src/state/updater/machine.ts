@@ -128,7 +128,7 @@ function downloadedUpdate(info: UpdaterInfoDto, version: string): UpdateInfo {
   // 这里只认普通更新：别的用意的包不能照普通更新那样进「退出时安装」
   if (info.downloaded_intent !== "update") throw new Error(`后端报了已下载的 ${version}，用意却是 ${String(info.downloaded_intent)}，不是普通更新`);
   const listed = info.available !== null && info.available.version === version ? info.available : null;
-  return { version, current_version: info.current_version, notes: listed === null ? null : listed.notes, date: listed === null ? null : listed.date, channel };
+  return { version, current_version: info.current_version, notes: listed === null ? null : listed.notes, date: listed === null ? null : listed.date, channel, switch: false };
 }
 
 function fromInfo(prev: UpdaterPhase, info: UpdaterInfoDto): UpdaterPhase {

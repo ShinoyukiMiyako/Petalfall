@@ -172,6 +172,10 @@ pub mod code {
     /// 下载并验过签的更新包认得的数据格式比正在运行的这一版旧（不带格式号的旧包按 0 算），装上读不了现有数据，
     /// 已丢弃。detail：`{ version, channel }`，是被拒的那一版与它所属的通道。
     pub const UPDATE_DATA_TOO_NEW: &str = "update_data_too_new";
+    /// 立即切换的目标低于出厂底线或本机见过的版本，或这个构建没有出厂底线。
+    pub const UPDATE_BELOW_FLOOR: &str = "update_below_floor";
+    /// 立即切换的目标包载荷头没有切换能力位，已丢弃。
+    pub const UPDATE_SWITCH_TARGET_UNSUPPORTED: &str = "update_switch_target_unsupported";
     /// 已有游戏在加载或运行，同一时间只跑一个游戏。detail：`{ version_id, phase: loading | running }`。
     pub const BUSY: &str = "busy";
     /// 实例正在安装、补全、改名、删除、启动、运行、改动、备份或恢复存档，或正被别的实例当作基底，暂时不能做

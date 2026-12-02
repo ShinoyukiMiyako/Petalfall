@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { autoCheckEnabled, updateToAnnounce } from "./auto-check";
 import { INITIAL_UPDATER_STATE, type UpdateInfo, type UpdaterChannels, type UpdaterPhase, type UpdaterState } from "./machine";
 
-const UPDATE: UpdateInfo = { version: "0.3.0", current_version: "0.2.0", notes: null, date: null, channel: "stable" };
+const UPDATE: UpdateInfo = { version: "0.3.0", current_version: "0.2.0", notes: null, date: null, channel: "stable", switch: false };
 
 function state(phase: UpdaterPhase, extra: Partial<UpdaterState> = {}): UpdaterState {
   return { ...INITIAL_UPDATER_STATE, currentVersion: "0.2.0", phase, ...extra };
@@ -41,7 +41,7 @@ describe("查完之后要不要提示", () => {
   });
 
   it("别的通道的候选与同通道的一样提示：判断只看版本，不看通道", () => {
-    const beta: UpdateInfo = { version: "0.3.0-beta.1", current_version: "0.2.0", notes: null, date: null, channel: "beta" };
+    const beta: UpdateInfo = { version: "0.3.0-beta.1", current_version: "0.2.0", notes: null, date: null, channel: "beta", switch: false };
     const channels: UpdaterChannels = { package_channel: "stable", preference: "beta", relation: "following", channel_heads: [], refused: [] };
     expect(updateToAnnounce(state({ kind: "available", update: beta }, { channels }), null, null)).toEqual(beta);
     expect(updateToAnnounce(state({ kind: "available", update: beta }, { channels }), null, "0.3.0-beta.1")).toBeNull();

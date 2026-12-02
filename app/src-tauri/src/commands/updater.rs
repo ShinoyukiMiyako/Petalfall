@@ -102,7 +102,7 @@ pub fn dev_endpoint() -> String {
 
 /// 这个通道的清单端点，按这个顺序逐个问（[`fetch_channel`]）：前一个没给出可用的清单头就问下一个。顺序固定、不探测：
 /// 清单只有几百字节，测速省不下时间，反倒多一轮请求。
-fn channel_endpoints(channel: Channel) -> Vec<String> {
+pub(crate) fn channel_endpoints(channel: Channel) -> Vec<String> {
     match channel {
         Channel::Dev => vec![DEV_ENDPOINT.to_owned(), dev_endpoint()],
         Channel::Beta => vec![BETA_ENDPOINT.to_owned()],
@@ -246,16 +246,20 @@ pub struct UpdateDto {
     pub date: Option<i64>,
     /// 这一版取自哪个通道的清单。
     pub channel: Channel,
+    /// 是不是立即切换的目标：只有 prepare_channel_switch 的 candidate 与 download_channel_switch 的返回为 true，
+    /// updater_info.available、check_update、download_update 的返回恒为 false。
+    pub switch: bool,
 }
 
 /// 候选 `update` 的 DTO，`channel` 是它真实所属的通道（取自哪个通道的清单）。
-fn update_dto(update: &Update, channel: Channel) -> UpdateDto {
+pub(crate) fn update_dto(update: &Update, channel: Channel) -> UpdateDto {
     UpdateDto {
         version: update.version.clone(),
         current_version: update.current_version.clone(),
         notes: update.body.clone(),
         date: update_millis(update),
         channel,
+        switch: false,
     }
 }
 
@@ -309,20 +313,25 @@ pub struct ChannelHeadDto {
     pub date: Option<i64>,
 }
 
-/// 下载的用意。这一版只有普通更新。
+/// 下载的用意。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UpdateIntent {
+    /// 普通更新：严格新于正在运行的版本。
     Update,
+    /// 立即切换到更慢的通道：严格旧于正在运行的版本，只经 `install_update` 安装，退出时不装。
+    Switch,
 }
 
 /// 一个版本在本次会话里为什么被拒。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RefusalReason {
-    /// 包认得的数据格式比正在运行的这一版旧，装上读不了现有数据。
+    /// 包认得的数据格式比正在运行的这一版旧，装上读不了现有数据。两种用意都有。
     DataTooNew,
-    /// 跟随别的通道时没能把偏好写进配置。
+    /// 包的载荷头没有 `CAP_CHANNEL_SWITCH`（含 PFSETUP1 的旧包），不认得切换通道的安装。只随 `Switch`。
+    TargetUnsupported,
+    /// 跟随别的通道时没能把偏好写进配置。只随 `Update`。
     PreferenceUnsaved,
 }
 
@@ -362,12 +371,55 @@ pub struct UpdaterInfoDto {
     /// 已下载的包的用意；没有时为 `null`。
     pub downloaded_intent: Option<UpdateIntent>,
     pub install_on_exit: bool,
+    /// 只在 relation 为 waiting 时给出，否则为 null。
+    pub switch: Option<SwitchJudgmentDto>,
+}
+
+/// 立即切换的判定状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SwitchState {
+    /// 本次会话还没取过清单（或改偏好之后还没取过）。
+    Unknown,
+    Ready,
+    /// 目标通道的端点都回 404：还没有发布，或撤回期间。
+    NotPublished,
+    /// 目标版本低于出厂底线或本机见过的版本，或这个构建读不出出厂底线。
+    BelowFloor,
+    /// 目标已不比当前旧，或这次检查挑出了自动更新候选：走普通更新。
+    CaughtUp,
+    /// 本次会话已因读不了本机数据拒过这一版。
+    DataTooNew,
+    /// 本次会话已因载荷头没有切换能力拒过这一版。
+    TargetUnsupported,
+    /// 最近一次取目标通道的清单失败或全都旧于本机记录。
+    CheckFailed,
+}
+
+/// updater_info.switch 与 prepare_channel_switch 返回里的判定。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SwitchJudgmentDto {
+    /// 目标通道，就是生效的偏好 P。
+    pub target_channel: Channel,
+    pub state: SwitchState,
+    /// P 的清单头版本；不知道时为 null。
+    pub version: Option<String>,
+    /// 清单里的发布时间（未签名，只作显示），Unix 毫秒；没有时为 null。
+    pub date: Option<i64>,
+}
+
+/// prepare_channel_switch 的返回。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SwitchPreparationDto {
+    pub judgment: SwitchJudgmentDto,
+    /// 判定为 ready 时是要切换到的版本（switch 为 true，channel 为目标通道，notes 与 date 取自清单），否则为 null。
+    pub candidate: Option<UpdateDto>,
 }
 
 /// 自更新的 managed state。
 pub struct UpdaterState {
     support: UpdaterSupport,
-    slot: Mutex<UpdateSlot<Update>>,
+    pub(crate) slot: Mutex<UpdateSlot<Update>>,
 }
 
 impl UpdaterState {
@@ -378,11 +430,11 @@ impl UpdaterState {
         }
     }
 
-    fn slot(&self) -> MutexGuard<'_, UpdateSlot<Update>> {
+    pub(crate) fn slot(&self) -> MutexGuard<'_, UpdateSlot<Update>> {
         lock_slot(&self.slot)
     }
 
-    fn require_supported(&self) -> Result<(), CommandError> {
+    pub(crate) fn require_supported(&self) -> Result<(), CommandError> {
         match self.support {
             UpdaterSupport::Supported => Ok(()),
             UpdaterSupport::Unsupported(reason) => Err(reason.error()),
@@ -483,11 +535,12 @@ fn info_of<U: ReleaseVersion>(
         downloaded_channel: downloaded.map(|ready| ready.channel),
         downloaded_intent: downloaded.map(|ready| ready.intent),
         install_on_exit: slot.install_on_exit,
+        switch: None,
     }
 }
 
 /// 拿槽位的锁。临界区里只有字段赋值与同步的安装调用，真中毒说明程序已处于未知状态，直接崩。
-fn lock_slot<U>(slot: &Mutex<UpdateSlot<U>>) -> MutexGuard<'_, UpdateSlot<U>> {
+pub(crate) fn lock_slot<U>(slot: &Mutex<UpdateSlot<U>>) -> MutexGuard<'_, UpdateSlot<U>> {
     slot.lock().expect("更新状态的锁已中毒")
 }
 
@@ -608,7 +661,11 @@ async fn apply_update_channel<U: ReleaseVersion>(
 }
 
 /// 槽位里的进度连同配置里存着的偏好，拼成此刻的 `updater_info`。读锁里只读偏好。
-async fn info_now(facade: &Facade, updater: &UpdaterState, current: &Version) -> UpdaterInfoDto {
+pub(crate) async fn info_now(
+    facade: &Facade,
+    updater: &UpdaterState,
+    current: &Version,
+) -> UpdaterInfoDto {
     let stored = facade.read().await.update_channel_preference();
     updater.info(current, stored)
 }
@@ -643,15 +700,15 @@ pub async fn check_update(
 }
 
 /// 一次取清单要用的本机状态，取清单之前从配置里读出。
-struct CheckPlan {
+pub(crate) struct CheckPlan {
     /// 正在运行的版本。
-    current: Version,
+    pub(crate) current: Version,
     /// 本包的通道，由 `current` 判出。
-    package: Channel,
+    pub(crate) package: Channel,
     /// 配置里存着的偏好；缺省或认不出时为 `None`。
-    stored: Option<Channel>,
+    pub(crate) stored: Option<Channel>,
     /// 生效的偏好。
-    preference: Channel,
+    pub(crate) preference: Channel,
     /// 要问的各通道见过的最高版本，逐项重验过；作废的项不在这里。
     seen: HashMap<Channel, VerifiedHead>,
     /// 重验见过的版本用的公钥，落盘前在写锁里再比一次时（[`supersedes_stored`]）还要用。
@@ -714,13 +771,13 @@ impl CheckPlan {
     }
 
     /// 通道 `channel` 见过的最高版本；没有有效记录时为 `None`。
-    fn seen_version(&self, channel: Channel) -> Option<&Version> {
+    pub(crate) fn seen_version(&self, channel: Channel) -> Option<&Version> {
         self.seen.get(&channel).map(|head| &head.version)
     }
 }
 
 /// 读出这次检查要用的偏好与见过的版本。读锁里只克隆原始的项，重验签名放到锁外做。`key_of` 同 [`CheckPlan::new`]。
-async fn read_check_plan(
+pub(crate) async fn read_check_plan(
     facade: &Facade,
     current: &Version,
     key_of: fn(Channel) -> &'static str,
@@ -738,7 +795,7 @@ async fn read_check_plan(
 
 /// 本包的通道。认不出时报 `updater_unsupported`：[`detect_support`] 已把这种版本判为不支持、各命令先过
 /// `require_supported`，走到这里说明两处判定对不上了，宁可报错也不拿哪个通道的端点顶上。
-fn package_channel_of(current: &Version) -> Result<Channel, CommandError> {
+pub(crate) fn package_channel_of(current: &Version) -> Result<Channel, CommandError> {
     Channel::of_version(current).ok_or_else(|| UnsupportedReason::UnknownChannel.error())
 }
 
@@ -749,7 +806,7 @@ fn package_channel_of(current: &Version) -> Result<Channel, CommandError> {
 /// （不是 JSON、读到一半断开或撞上总时限）、或清单里没有本平台的条目时直接返回，不再问下一个端点；非 2xx 时只记一行
 /// 不带地址与状态码的日志、不记成错误。一起交给插件的话，香港机的清单一坏，GitHub 上字节相同的那份就问不到，
 /// 香港机回的状态码也进不了 detail。
-async fn fetch_conclusion(
+pub(crate) async fn fetch_conclusion(
     app: &AppHandle,
     plan: &CheckPlan,
 ) -> Result<Vec<ChannelFetch<Update>>, CommandError> {
@@ -761,7 +818,7 @@ async fn fetch_conclusion(
 }
 
 /// 比较器记下的清单头，每个检查器一份。
-type ReleaseRecord = Arc<Mutex<Option<RemoteRelease>>>;
+pub(crate) type ReleaseRecord = Arc<Mutex<Option<RemoteRelease>>>;
 
 /// 用 [`check_checker`] 问通道 `channel` 的端点 `endpoint`，连同比较器记下的清单头一起认成 [`EndpointAnswer`]。
 async fn ask_endpoint(app: &AppHandle, channel: Channel, endpoint: &str) -> EndpointAnswer<Update> {
@@ -785,6 +842,7 @@ fn endpoint_answer(
                 .expect("插件交回的版本由清单里解析出的 semver 转成"),
             signature: update.signature.clone(),
             date: update_millis(&update),
+            notes: update.body.clone(),
             update: Some(update),
         }),
         // 比较器判为不新于当前，插件不造更新，清单头只能从记下的那份里取。
@@ -793,6 +851,7 @@ fn endpoint_answer(
                 date: release
                     .pub_date
                     .map(|date| unix_millis(date.unix_timestamp(), date.millisecond())),
+                notes: release.notes.clone(),
                 version: release.version,
                 signature,
                 update: None,
@@ -844,7 +903,7 @@ fn installer_name(bundle: Option<tauri::utils::config::BundleType>) -> Option<&'
 ///
 /// 显式用钥表里这个通道的公钥（[`channel_pubkey`]）：插件把它存进检查器的上下文，随 `Update` 带到下载后验签，
 /// 不调的话沿用插件配置里注入的那一把，那一把只属于本包的通道。换源下载只改地址，不换钥。
-fn channel_builder(
+pub(crate) fn channel_builder(
     app: &AppHandle,
     channel: Channel,
     endpoint: &str,
@@ -968,6 +1027,8 @@ struct ManifestHead<U> {
     signature: String,
     /// 清单里的发布时间，Unix 毫秒；清单不签名，只作显示。
     date: Option<i64>,
+    /// 清单里的更新说明，不论比当前新旧都带着；清单不签名，只作显示。
+    notes: Option<String>,
     /// 插件造出的更新：只有严格新于当前版本时才有（[`strictly_newer`]）。
     update: Option<U>,
 }
@@ -1102,6 +1163,7 @@ where
                 found = Some(FoundHead {
                     head: verified,
                     date: head.date,
+                    notes: head.notes,
                     update: head.update,
                 });
                 asked.push(Asked::Verified(version));
@@ -1246,21 +1308,23 @@ enum Asked {
 }
 
 /// 给出可用清单头的那个端点交回的东西。
-struct FoundHead<U> {
-    head: VerifiedHead,
-    date: Option<i64>,
+pub(crate) struct FoundHead<U> {
+    pub(crate) head: VerifiedHead,
+    pub(crate) date: Option<i64>,
+    /// 清单里的更新说明，见 [`ManifestHead::notes`]。
+    pub(crate) notes: Option<String>,
     /// 插件造出的更新，见 [`ManifestHead::update`]。
-    update: Option<U>,
+    pub(crate) update: Option<U>,
 }
 
 /// 一个通道这次问下来的结果。
-struct ChannelFetch<U> {
-    channel: Channel,
+pub(crate) struct ChannelFetch<U> {
+    pub(crate) channel: Channel,
     /// 这个通道的端点，按问的先后。
     endpoints: Vec<String>,
     outcome: ChannelOutcome,
     /// 给出可用清单头的端点交回的东西；没有端点给出时为 `None`。
-    found: Option<FoundHead<U>>,
+    pub(crate) found: Option<FoundHead<U>>,
     /// 没取到可用清单头时界面显示的那一份：第一个旧于本机记录的清单头与它的发布时间。
     stale_shown: Option<(Version, Option<i64>)>,
     /// 各端点为什么没给出可用的清单头，按问的先后；偏好通道整次失败时进 detail。有端点给出可用清单头时为空。
@@ -1482,7 +1546,7 @@ fn source_stale(
 ///   版本照样记，验过的清单头与偏好无关。
 /// - 偏好通道整次失败（清单取不到或异常、清单头全都旧于本机记录）时只把各通道的结果记进槽位，候选与下好的包
 ///   不动，报错，不拿更慢通道的结果顶上。
-async fn conclude_fetched<U: ReleaseVersion>(
+pub(crate) async fn conclude_fetched<U: ReleaseVersion>(
     facade: &Facade,
     slot: &Mutex<UpdateSlot<U>>,
     plan: &CheckPlan,
@@ -1780,7 +1844,7 @@ pub async fn download_update(
 /// 加上自动档的探测，用户点了取消，界面要停在下载中好几十秒。
 ///
 /// [`TaskHandle::run`]: crate::tasks::TaskHandle::run
-async fn unless_cancelled<T>(
+pub(crate) async fn unless_cancelled<T>(
     token: &CancellationToken,
     step: impl Future<Output = Result<T, CommandError>>,
 ) -> Result<T, CommandError> {
@@ -1791,7 +1855,10 @@ async fn unless_cancelled<T>(
 }
 
 /// 清单给出的候选源与大小上限（[`package_plan`]），候选源按「文件下载源」策略排好先后（[`ordered_sources`]）。
-async fn download_plan(facade: &Facade, update: &Update) -> Result<PackagePlan, CommandError> {
+pub(crate) async fn download_plan(
+    facade: &Facade,
+    update: &Update,
+) -> Result<PackagePlan, CommandError> {
     let plan = package_plan(&update.raw_json, &update.download_url, &update.signature)?;
     Ok(PackagePlan {
         sources: ordered_sources(facade, plan.sources).await,
@@ -1917,7 +1984,7 @@ fn endpoint_urls(endpoints: &[String]) -> Vec<Url> {
 
 /// 下载并校验更新包的那一步。抽成 trait 是为了单测能换上假的下载、按暂停的时钟喂逐块回调，钉住进度、
 /// 卡死检测与换源接在回调上的那几处；插件的 `Update` 字段私有，单测造不出来。
-trait PackageDownload: Sized {
+pub(crate) trait PackageDownload: Sized {
     /// 同一个更新换一个下载地址。只换地址：版本、签名和客户端配置原样，验签与签名版本校验照旧按清单的标准字段做。
     fn with_download_url(&self, url: &Url) -> Self;
 
@@ -1956,7 +2023,7 @@ impl PackageDownload for Update {
 /// 每个源开始前推一条 [`CoreEvent::Source`]；失败由 [`judge`] 判定换不换下一个，同一个源不重试。换下一个源之前
 /// 先问 `still_current`：下载期间又检查过、换了版本或已无更新时，再从下一个源下好也会被槽位拒收，白下一遍。
 /// 用户取消立即返回，后面的源一个都不再试。
-async fn download_with_progress<'s>(
+pub(crate) async fn download_with_progress<'s>(
     package: &impl PackageDownload,
     sources: &'s [PackageSource],
     size: Option<u64>,
@@ -2232,7 +2299,7 @@ fn per_second(bytes: u64, elapsed: Duration) -> u64 {
 
 /// 插件错误转命令错误。签名相关的失败无论出现在哪一步都单独成码：前端要明确告诉用户包被拒了。
 /// `message` 只放原因：是哪个动作失败由界面的主句或通知标题说，这里再带上就重复了；`action` 只进日志。
-fn updater_error(
+pub(crate) fn updater_error(
     fallback: &'static str,
     action: &str,
     endpoints: Option<&[String]>,
@@ -4394,14 +4461,14 @@ mod tests {
         ] {
             assert!(download_update.contains(step), "{step}\n{download_update}");
         }
-        let checker = top_level_fn(source, "fn channel_builder(");
+        let checker = top_level_fn(source, "pub(crate) fn channel_builder(");
         assert!(
             checker.contains(
                 ".configure_client(move |client| plugin_client(client, connect, read, &proxy))"
             ),
             "{checker}"
         );
-        let fetch = top_level_fn(source, "async fn fetch_conclusion(");
+        let fetch = top_level_fn(source, "pub(crate) async fn fetch_conclusion(");
         assert!(
             fetch.contains("ask_endpoint(app, channel, endpoint)"),
             "{fetch}"
@@ -4511,7 +4578,7 @@ mod tests {
         let on_exit = top_level_fn(source, "pub fn install_on_exit(");
         assert!(!on_exit.contains("release_waiting"), "{on_exit}");
 
-        let builder = top_level_fn(source, "fn channel_builder(");
+        let builder = top_level_fn(source, "pub(crate) fn channel_builder(");
         assert!(
             builder.contains(".on_before_exit(before_installer_launch(app.clone()))"),
             "{builder}"
@@ -4673,7 +4740,7 @@ mod tests {
         let in_updater = |count: usize| vec![(updater_rs_path(&lines), count)];
 
         assert_eq!(occurrences(&lines, "updater_builder()"), in_updater(1));
-        let builder = top_level_fn(source, "fn channel_builder(");
+        let builder = top_level_fn(source, "pub(crate) fn channel_builder(");
         assert!(builder.contains("updater_builder()"), "{builder}");
         assert!(
             builder.contains(".pubkey(channel_pubkey(channel))"),
@@ -4870,7 +4937,7 @@ mod tests {
         let (source, _) = include_str!("updater.rs")
             .split_once("#[cfg(test)]")
             .unwrap();
-        let package = top_level_fn(source, "fn package_channel_of(");
+        let package = top_level_fn(source, "pub(crate) fn package_channel_of(");
         assert!(
             package.contains("Channel::of_version(current)"),
             "{package}"
@@ -4893,7 +4960,7 @@ mod tests {
             );
         }
 
-        let fetch = top_level_fn(source, "async fn fetch_conclusion(");
+        let fetch = top_level_fn(source, "pub(crate) async fn fetch_conclusion(");
         assert!(
             fetch.contains("endpoint_groups(plan.preference, channel_endpoints)"),
             "{fetch}"
@@ -5058,6 +5125,7 @@ mod tests {
             version: offered,
             signature: signature_of(text).to_owned(),
             date: Some(HEAD_DATE),
+            notes: None,
             update: newer.then_some(Fake(text)),
         })
     }
@@ -5069,6 +5137,7 @@ mod tests {
             version: version(claimed),
             signature: signature_of(signed).to_owned(),
             date: Some(HEAD_DATE),
+            notes: None,
             update: Some(Fake(claimed)),
         })
     }
@@ -6053,6 +6122,7 @@ mod tests {
                     notes: None,
                     date: None,
                     channel,
+                    switch: false,
                 },
             )
         }
@@ -6441,6 +6511,7 @@ mod tests {
                     version: version("1.0.0-dev.12"),
                     signature: overlong("1.0.0-dev.12"),
                     date: Some(HEAD_DATE),
+                    notes: None,
                     update: Some(Fake("1.0.0-dev.12")),
                 }),
             ),
@@ -6903,7 +6974,7 @@ mod tests {
             info.contains("info_now(&facade, &updater, &app.package_info().version).await"),
             "{info}"
         );
-        let now = top_level_fn(source, "async fn info_now(");
+        let now = top_level_fn(source, "pub(crate) async fn info_now(");
         assert!(
             now.contains("facade.read().await.update_channel_preference()"),
             "{now}"

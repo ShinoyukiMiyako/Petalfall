@@ -16,7 +16,7 @@ import {
   type UpdaterState,
 } from "./machine";
 
-const UPDATE: UpdateInfo = { version: "0.2.1", current_version: "0.2.0", notes: "修复若干问题", date: Date.UTC(2026, 9, 28), channel: "stable" };
+const UPDATE: UpdateInfo = { version: "0.2.1", current_version: "0.2.0", notes: "修复若干问题", date: Date.UTC(2026, 9, 28), channel: "stable", switch: false };
 
 /** info() 默认值折出的通道信息。 */
 const STABLE_SAME: UpdaterChannels = { package_channel: "stable", preference: "stable", relation: "same", channel_heads: [], refused: [] };
@@ -36,6 +36,7 @@ function info(overrides: Partial<UpdaterInfoDto> = {}): UpdaterInfoDto {
     downloaded_channel: null,
     downloaded_intent: null,
     install_on_exit: false,
+    switch: null,
     ...overrides,
   };
 }
@@ -68,7 +69,7 @@ describe("后端信息同步进状态机", () => {
 
   it("已下载的版本与检查结果不是同一版时按版本号补出更新信息，不借用另一版的说明", () => {
     const next = run(INITIAL_UPDATER_STATE, { type: "info", info: info({ available: { ...UPDATE, version: "0.2.2" }, downloaded_version: "0.2.1", downloaded_channel: "stable", downloaded_intent: "update" }) });
-    expect(next.phase).toEqual({ kind: "ready", update: { version: "0.2.1", current_version: "0.2.0", notes: null, date: null, channel: "stable" } });
+    expect(next.phase).toEqual({ kind: "ready", update: { version: "0.2.1", current_version: "0.2.0", notes: null, date: null, channel: "stable", switch: false } });
   });
 
   it("检查中、下载中、安装中不被后端信息覆盖", () => {
@@ -320,21 +321,21 @@ describe("通道信息", () => {
 
 describe("后端信息折成阶段：通道与被拒", () => {
   it("别的通道的候选照样进入 available，通道取自候选", () => {
-    const candidate: UpdateInfo = { version: "1.1.0-beta.1", current_version: "1.1.0-dev.4", notes: null, date: null, channel: "beta" };
+    const candidate: UpdateInfo = { version: "1.1.0-beta.1", current_version: "1.1.0-dev.4", notes: null, date: null, channel: "beta", switch: false };
     const next = run(INITIAL_UPDATER_STATE, { type: "info", info: info({ current_version: "1.1.0-dev.4", package_channel: "dev", preference: "dev", available: candidate }) });
     expect(next.phase).toEqual({ kind: "available", update: candidate });
   });
 
   it("已下好的包：通道只认 downloaded_channel，同一版的检查结果只借说明与发布时间", () => {
-    const listed: UpdateInfo = { version: "1.1.0-beta.1", current_version: "1.0.0", notes: "主页加了资讯", date: 1_700_000_000_000, channel: "stable" };
+    const listed: UpdateInfo = { version: "1.1.0-beta.1", current_version: "1.0.0", notes: "主页加了资讯", date: 1_700_000_000_000, channel: "stable", switch: false };
     const base = { current_version: "1.0.0", available: listed, downloaded_version: "1.1.0-beta.1", downloaded_channel: "beta", downloaded_intent: "update" } as const;
     expect(run(INITIAL_UPDATER_STATE, { type: "info", info: info(base) }).phase).toEqual({
       kind: "ready",
-      update: { version: "1.1.0-beta.1", current_version: "1.0.0", notes: "主页加了资讯", date: 1_700_000_000_000, channel: "beta" },
+      update: { version: "1.1.0-beta.1", current_version: "1.0.0", notes: "主页加了资讯", date: 1_700_000_000_000, channel: "beta", switch: false },
     });
     expect(run(INITIAL_UPDATER_STATE, { type: "info", info: info({ ...base, install_on_exit: true }) }).phase).toEqual({
       kind: "install_on_exit",
-      update: { version: "1.1.0-beta.1", current_version: "1.0.0", notes: "主页加了资讯", date: 1_700_000_000_000, channel: "beta" },
+      update: { version: "1.1.0-beta.1", current_version: "1.0.0", notes: "主页加了资讯", date: 1_700_000_000_000, channel: "beta", switch: false },
     });
   });
 

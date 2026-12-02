@@ -596,6 +596,7 @@ function updaterInfo(): UpdaterInfoDto {
     downloaded_channel: downloaded === null ? null : downloaded.channel,
     downloaded_intent: downloaded === null ? null : "update",
     install_on_exit: updater.installOnExit,
+    switch: null,
   };
 }
 
@@ -670,6 +671,7 @@ function checkUpdate(): UpdateDto | null {
     notes: picked.manifest.notes,
     date: picked.manifest.date,
     channel: picked.channel,
+    switch: false,
   };
   settle(found);
   return found;

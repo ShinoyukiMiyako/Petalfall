@@ -389,6 +389,7 @@ describe("自更新", () => {
       downloaded_channel: null,
       downloaded_intent: null,
       install_on_exit: false,
+      switch: null,
     });
     expect((await rejection(downloadUpdate("u-0"))).code).toBe("update_not_available");
     expect((await rejection(setInstallOnExit(true))).code).toBe("update_not_ready");

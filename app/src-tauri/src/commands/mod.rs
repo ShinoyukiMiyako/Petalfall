@@ -30,6 +30,7 @@ pub(crate) mod update_package;
 pub(crate) mod update_slot;
 pub(crate) mod update_sources;
 pub(crate) mod update_stall;
+pub(crate) mod update_switch;
 pub mod updater;
 pub mod window;
 
