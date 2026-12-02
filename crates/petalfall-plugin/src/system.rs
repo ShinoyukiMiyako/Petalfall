@@ -235,8 +235,18 @@ impl PluginSystem {
                 tracing::warn!(id, source = %entry.source, "插件来源无法识别，按停用处理、不列出");
                 continue;
             }
-            let installed = self.installed_from(id, entry).await?;
-            plugins.push(self.summary(id, entry, &installed, &context).await?);
+            let summary = match self.installed_from(id, entry).await {
+                Ok(installed) => self.summary(id, entry, &installed, &context).await,
+                Err(err) => {
+                    tracing::warn!(
+                        id,
+                        error = %petalfall_base::error_with_causes(&err),
+                        "读取插件清单失败，按不可读条目降级显示"
+                    );
+                    self.unreadable_summary(id, entry, &context, &err)
+                }
+            };
+            plugins.push(summary);
         }
         Ok(Overview {
             available: true,
@@ -469,28 +479,25 @@ impl PluginSystem {
         entry: &RegistryEntry,
         installed: &InstalledPlugin,
         context: &SummaryContext,
-    ) -> Result<PluginSummary, PluginError> {
+    ) -> PluginSummary {
         let manifest = &installed.manifest;
         let has_icon = match &installed.icon {
-            Some(path) => tokio::fs::try_exists(path)
-                .await
-                .map_err(|source| PluginError::Io {
-                    path: path.clone(),
-                    source,
-                })?,
+            Some(path) => match tokio::fs::try_exists(path).await {
+                Ok(exists) => exists,
+                Err(err) => {
+                    tracing::warn!(
+                        id,
+                        path = %path.display(),
+                        error = %err,
+                        "检查插件图标是否存在失败，按无图标处理"
+                    );
+                    false
+                }
+            },
             None => false,
         };
         let pending_update = match &entry.pending_update {
-            Some(pending) => {
-                let plugin_id = registry_id(id)?;
-                let version = registry_version(id, &pending.version)?;
-                let pending_manifest =
-                    read_manifest(&self.inner.paths.package_dir(&plugin_id, &version)).await?;
-                Some(PendingUpdateView {
-                    version: pending.version.clone(),
-                    added_permissions: added_views(&pending_manifest.permissions, &pending.added),
-                })
-            }
+            Some(pending) => self.pending_update_view(id, pending).await,
             None => None,
         };
         let update_available = if entry.source == source::FOLDER {
@@ -504,12 +511,8 @@ impl PluginSystem {
                 .filter(|latest| latest.version > manifest.version)
                 .map(|latest| latest.version.to_string())
         };
-        let publisher_fingerprint = entry
-            .publisher_key
-            .as_deref()
-            .map(petalfall_base::sign::fingerprint)
-            .transpose()?;
-        Ok(PluginSummary {
+        let publisher_fingerprint = fingerprint_or_warn(id, entry.publisher_key.as_deref());
+        PluginSummary {
             id: id.to_owned(),
             name: manifest.name.clone(),
             description: manifest.description.clone(),
@@ -534,7 +537,79 @@ impl PluginSystem {
             update_available,
             contributions: contributions(id, manifest, &context.shapes),
             settings_values: settings_values(&manifest.contributes.settings, &entry.settings),
-        })
+        }
+    }
+
+    async fn pending_update_view(
+        &self,
+        id: &str,
+        pending: &crate::registry::PendingUpdate,
+    ) -> Option<PendingUpdateView> {
+        let result: Result<Manifest, PluginError> = async {
+            let plugin_id = registry_id(id)?;
+            let version = registry_version(id, &pending.version)?;
+            read_manifest(&self.inner.paths.package_dir(&plugin_id, &version)).await
+        }
+        .await;
+        match result {
+            Ok(pending_manifest) => Some(PendingUpdateView {
+                version: pending.version.clone(),
+                added_permissions: added_views(&pending_manifest.permissions, &pending.added),
+            }),
+            Err(err) => {
+                tracing::warn!(
+                    id,
+                    version = %pending.version,
+                    error = %petalfall_base::error_with_causes(&err),
+                    "待确认更新的清单无法读取，概览中忽略该待确认更新"
+                );
+                None
+            }
+        }
+    }
+
+    fn unreadable_summary(
+        &self,
+        id: &str,
+        entry: &RegistryEntry,
+        context: &SummaryContext,
+        err: &PluginError,
+    ) -> PluginSummary {
+        let update_available = if entry.source == source::FOLDER {
+            None
+        } else {
+            semver::Version::parse(&entry.version)
+                .ok()
+                .and_then(|current| {
+                    context
+                        .index
+                        .as_ref()
+                        .and_then(|snapshot| snapshot.entries.iter().find(|item| item.id == id))
+                        .and_then(|item| item.latest_reachable(self.inner.gate.api_level))
+                        .filter(|latest| latest.version > current)
+                        .map(|latest| latest.version.to_string())
+                })
+        };
+        PluginSummary {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            description: format!("无法读取插件清单：{err}"),
+            version: entry.version.clone(),
+            previous_version: entry.previous_version.clone(),
+            source: entry.source.clone(),
+            publisher_fingerprint: fingerprint_or_warn(id, entry.publisher_key.as_deref()),
+            license: String::new(),
+            repository: None,
+            enabled: entry.enabled,
+            status: unreadable_status_of(entry, err, context.developer_mode, context.runtime_off),
+            has_icon: false,
+            has_code: false,
+            permissions: Vec::new(),
+            pending_update: None,
+            update_available,
+            contributions: ContributionsView::default(),
+            settings_values: Map::new(),
+        }
     }
 }
 
@@ -581,6 +656,29 @@ fn manifest_error(err: ManifestError) -> PluginError {
     }
 }
 
+fn fingerprint_or_warn(id: &str, key: Option<&str>) -> Option<String> {
+    let key = key?;
+    match petalfall_base::sign::fingerprint(key) {
+        Ok(fingerprint) => Some(fingerprint),
+        Err(err) => {
+            tracing::warn!(id, error = %err, "登记的发布者公钥无法解析，概览中略过指纹");
+            None
+        }
+    }
+}
+
+fn status_from_disabled_reason(reason: &str) -> PluginStatus {
+    match reason {
+        disabled::CRASHED => PluginStatus::Crashed,
+        disabled::REVOKED_MALICIOUS => PluginStatus::RevokedMalicious,
+        disabled::REVOKED_DEFECT => PluginStatus::RevokedDefect,
+        disabled::NEEDS_NEWER_LAUNCHER => PluginStatus::NeedsNewerLauncher,
+        disabled::DEVELOPER_MODE_OFF => PluginStatus::DeveloperModeOff,
+        // 更新的版本写下的原因：这一版不知道它何时解除，按停用处理。
+        _ => PluginStatus::Disabled,
+    }
+}
+
 /// 状态的先后：宿主写下的停用原因最具体，先看它；再看远程开关、开发者模式、用户自己的开关，最后看兼容。
 fn status_of(
     entry: &RegistryEntry,
@@ -590,15 +688,7 @@ fn status_of(
     runtime_off: bool,
 ) -> PluginStatus {
     if let Some(reason) = &entry.disabled_reason {
-        return match reason.as_str() {
-            disabled::CRASHED => PluginStatus::Crashed,
-            disabled::REVOKED_MALICIOUS => PluginStatus::RevokedMalicious,
-            disabled::REVOKED_DEFECT => PluginStatus::RevokedDefect,
-            disabled::NEEDS_NEWER_LAUNCHER => PluginStatus::NeedsNewerLauncher,
-            disabled::DEVELOPER_MODE_OFF => PluginStatus::DeveloperModeOff,
-            // 更新的版本写下的原因：这一版不知道它何时解除，按停用处理。
-            _ => PluginStatus::Disabled,
-        };
+        return status_from_disabled_reason(reason);
     }
     if runtime_off {
         return PluginStatus::RuntimeOff;
@@ -614,6 +704,28 @@ fn status_of(
     } else {
         PluginStatus::NeedsNewerLauncher
     }
+}
+
+/// 清单无法读取时的降级状态：不返回 Ok，尽量保留更具体的宿主停用原因。
+fn unreadable_status_of(
+    entry: &RegistryEntry,
+    err: &PluginError,
+    developer_mode: bool,
+    runtime_off: bool,
+) -> PluginStatus {
+    if let Some(reason) = &entry.disabled_reason {
+        return status_from_disabled_reason(reason);
+    }
+    if runtime_off {
+        return PluginStatus::RuntimeOff;
+    }
+    if entry.source == source::FOLDER && !developer_mode {
+        return PluginStatus::DeveloperModeOff;
+    }
+    if matches!(err, PluginError::NeedsNewerLauncher { .. }) {
+        return PluginStatus::NeedsNewerLauncher;
+    }
+    PluginStatus::Disabled
 }
 
 /// 作者写的理由命中设备码过滤时不显示。
@@ -1199,5 +1311,92 @@ mod tests {
         let values = settings_values(&manifest.contributes.settings, &valid);
         assert_eq!(values["theme"], json!("c"));
         assert_eq!(values["limit"], json!(8));
+    }
+
+    #[tokio::test]
+    async fn overview_degrades_unreadable_manifests_and_pending_updates() {
+        let data = tempfile::tempdir().unwrap();
+        let paths = PluginPaths::new(data.path());
+        let ok_id = PluginId::parse("org.example.notice-board").unwrap();
+        write(
+            &paths
+                .package_dir(&ok_id, &version("1.4.0"))
+                .join(MANIFEST_FILE),
+            MANIFEST.as_bytes(),
+        );
+        // 待确认更新目录缺失（或损坏），不应拖垮正常插件和整个概览。
+        let broken_pending = crate::registry::PendingUpdate {
+            version: "1.5.0".into(),
+            package_sha256: "a".repeat(64),
+            added: Vec::new(),
+            extra: Map::new(),
+        };
+        let corrupt_folder = data.path().join("dev/corrupt");
+        write(&corrupt_folder.join(MANIFEST_FILE), b"{not valid json");
+        let missing_folder = data.path().join("dev/deleted");
+
+        let mut registry = Registry::empty();
+        registry.system_enabled = true;
+        registry.developer_mode = true;
+        registry.plugins.insert(
+            "org.example.notice-board".into(),
+            RegistryEntry {
+                pending_update: Some(broken_pending),
+                ..entry(source::INDEX)
+            },
+        );
+        registry.plugins.insert(
+            "org.example.corrupt".into(),
+            RegistryEntry {
+                folder: Some(corrupt_folder),
+                ..entry(source::FOLDER)
+            },
+        );
+        registry.plugins.insert(
+            "org.example.deleted".into(),
+            RegistryEntry {
+                folder: Some(missing_folder),
+                ..entry(source::FOLDER)
+            },
+        );
+        registry.save(data.path()).await.unwrap();
+
+        let (dev, _) = open(data.path(), "1.1.0-dev.3", true).await;
+        let overview = dev.overview().await.unwrap();
+        assert_eq!(overview.plugins.len(), 3);
+
+        let healthy = overview
+            .plugins
+            .iter()
+            .find(|p| p.id == "org.example.notice-board")
+            .unwrap();
+        assert_eq!(healthy.status, PluginStatus::Ok);
+        assert_eq!(healthy.name, "服务器公告板");
+        assert_eq!(healthy.pending_update, None);
+
+        for broken_id in ["org.example.corrupt", "org.example.deleted"] {
+            let broken = overview
+                .plugins
+                .iter()
+                .find(|p| p.id == broken_id)
+                .unwrap();
+            assert_eq!(broken.status, PluginStatus::Disabled);
+            assert_eq!(broken.name, broken_id);
+            assert!(
+                broken.description.contains("无法读取插件清单"),
+                "{}",
+                broken.description
+            );
+            assert!(!broken.has_icon && !broken.has_code);
+            assert!(broken.contributions.commands.is_empty());
+            assert!(broken.contributions.panels.is_empty());
+            assert!(broken.contributions.settings.is_empty());
+        }
+
+        // 存在损坏插件时，仍可卸载坏插件并关停插件系统。
+        dev.uninstall("org.example.deleted").await.unwrap();
+        let after_off = dev.set_system(Some(false), None).await.unwrap();
+        assert!(!after_off.system_enabled);
+        assert_eq!(after_off.plugins.len(), 2);
     }
 }
