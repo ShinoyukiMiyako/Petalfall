@@ -1059,4 +1059,80 @@ mod tests {
             Err(CoreError::JsonFileInvalid { .. })
         ));
     }
+
+    #[tokio::test]
+    async fn replace_with_same_bytes_survives_revert_and_writes_backup_on_complete() {
+        use crate::pack_sync::backups::rollback_target;
+        use crate::pack_sync::store::BackupFile;
+
+        let setup = || async {
+            let fx = Fixture::new().await;
+            let script = "kubejs/server_scripts/fix.js";
+            let same = b"same-hotfix";
+            let stash = format!("sync-backups/{PLAYER_BACKUP}/blobs/1.bak");
+            let staged = "sync-staging/v2-abcdef12/files/fix.bin";
+            write(&fx.version_dir.join(script), same);
+            write(&fx.cx().meta_path(staged), same);
+
+            let mut journal = fx.journal.clone();
+            journal.steps.push(JournalStep {
+                target: script.into(),
+                before: Some(mark_bytes(same)),
+                after: Some(mark_bytes(same)),
+                stash: Some(stash.clone()),
+                staged: Some(staged.into()),
+                extra: BTreeMap::new(),
+            });
+            store::save_journal(&fx.version_dir, &journal)
+                .await
+                .unwrap();
+
+            let mut player = backup_record(PLAYER_BACKUP, BackupClass::Player);
+            player.files.push(BackupFile {
+                path: script.into(),
+                blob: "blobs/1.bak".into(),
+                mark: mark_bytes(same),
+                disabled: false,
+                extra: BTreeMap::new(),
+            });
+            store::save_backup_record(&fx.version_dir, &player)
+                .await
+                .unwrap();
+            (fx, script, same, stash, staged)
+        };
+
+        // 在该步之前中断，选撤回：原文件必须留在实例里，不能被移走。
+        let (fx, script, same, _, staged) = setup().await;
+        fx.interrupt(1, false).await;
+        let outcome = finish_journal(&fx.version_dir, NAME, FinishMode::Revert, NOW)
+            .await
+            .unwrap();
+        assert!(outcome.unlinked.is_empty());
+        assert_eq!(
+            read(&fx.version_dir.join(script)).as_deref(),
+            Some(&same[..])
+        );
+        assert_eq!(fx.read_meta(staged).as_deref(), Some(&same[..]));
+
+        // 在该步之前中断，选完成：必须执行这一步把备份 blob 写出来，回滚目标才完整可用。
+        let (fx, script, same, stash, staged) = setup().await;
+        fx.interrupt(1, false).await;
+        let outcome = finish_journal(&fx.version_dir, NAME, FinishMode::Complete, NOW)
+            .await
+            .unwrap();
+        assert!(outcome.unlinked.is_empty());
+        assert_eq!(
+            read(&fx.version_dir.join(script)).as_deref(),
+            Some(&same[..])
+        );
+        assert_eq!(fx.read_meta(&stash).as_deref(), Some(&same[..]));
+        assert_eq!(fx.read_meta(staged), None);
+        assert!(
+            rollback_target(&fx.version_dir, "v2")
+                .await
+                .unwrap()
+                .is_some(),
+            "完成后的玩家备份 blob 应齐全，能作为回滚目标"
+        );
+    }
 }

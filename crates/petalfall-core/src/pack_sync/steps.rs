@@ -52,9 +52,6 @@ pub enum StepState {
 
 pub async fn step_state(cx: &StepContext<'_>, step: &JournalStep) -> Result<StepState> {
     let target = mark_file(&cx.target_path(step)).await?;
-    if step.after.is_some() && target == step.after {
-        return Ok(StepState::Done);
-    }
     let stash_present = match &step.stash {
         Some(stash) => exists(&cx.meta_path(stash)).await?,
         None => false,
@@ -63,6 +60,15 @@ pub async fn step_state(cx: &StepContext<'_>, step: &JournalStep) -> Result<Step
         Some(staged) => exists(&cx.meta_path(staged)).await?,
         None => false,
     };
+    // 换文件的一步可能前后字节相同（玩家已手动改到与新版一致）：只看目标等于 after 会把还没执行的步骤
+    // 误判成已完成，续做会漏写备份 blob、撤回会移走原文件。必须确认暂存文件已迁走且旧文件已进备份。
+    if step.after.is_some()
+        && target == step.after
+        && !staged_present
+        && (step.before.is_none() || stash_present)
+    {
+        return Ok(StepState::Done);
+    }
     if step.after.is_none() && target.is_none() && (step.before.is_none() || stash_present) {
         return Ok(StepState::Done);
     }
@@ -105,10 +111,18 @@ pub async fn forward(cx: &StepContext<'_>, step: &JournalStep) -> Result<()> {
 pub async fn backward(cx: &StepContext<'_>, step: &JournalStep) -> Result<()> {
     guard_parents(cx, step).await?;
     let target = cx.target_path(step);
-    if step.after.is_some() && mark_file(&target).await? == step.after {
+    if step.after.is_some() {
         let staged = cx.meta_path(required(&step.staged, "staged", cx)?);
-        create_parent(&staged).await?;
-        rename(&target, &staged).await?;
+        let can_restore_before = match &step.before {
+            None => true,
+            Some(_) => exists(&cx.meta_path(required(&step.stash, "stash", cx)?)).await?,
+        };
+        // 前后字节相同时，已经撤回的步骤目标仍等于 after；只有暂存尚未移回且能还原旧文件时才迁出。
+        if !exists(&staged).await? && can_restore_before && mark_file(&target).await? == step.after
+        {
+            create_parent(&staged).await?;
+            rename(&target, &staged).await?;
+        }
     }
     if step.before.is_some() {
         let stash = cx.meta_path(required(&step.stash, "stash", cx)?);
@@ -397,6 +411,44 @@ mod tests {
             Err(CoreError::JsonFileInvalid { path, .. }) if path.ends_with(SYNC_JOURNAL_FILE)
         ));
         assert_eq!(fx.read(&cx.target_path(&s)).as_deref(), Some(&b"old"[..]));
+    }
+
+    #[tokio::test]
+    async fn replace_with_identical_bytes_stays_not_started_and_is_reentrant() {
+        let fx = Fixture::new();
+        let cx = fx.cx();
+        let s = step("kubejs/server_scripts/fix.js", Some(b"same"), Some(b"same"));
+        let target = cx.target_path(&s);
+        let stash = cx.meta_path(s.stash.as_deref().unwrap());
+        let staged = cx.meta_path(s.staged.as_deref().unwrap());
+        fx.write(&target, b"same");
+        fx.write(&staged, b"same");
+
+        assert_eq!(step_state(&cx, &s).await.unwrap(), StepState::NotStarted);
+        // 还没执行过的步骤走撤回不会把原文件移走。
+        backward(&cx, &s).await.unwrap();
+        assert_eq!(fx.read(&target).as_deref(), Some(&b"same"[..]));
+        assert_eq!(fx.read(&staged).as_deref(), Some(&b"same"[..]));
+        assert_eq!(fx.read(&stash), None);
+
+        forward(&cx, &s).await.unwrap();
+        assert_eq!(fx.read(&target).as_deref(), Some(&b"same"[..]));
+        assert_eq!(fx.read(&stash).as_deref(), Some(&b"same"[..]));
+        assert_eq!(fx.read(&staged), None);
+        assert_eq!(step_state(&cx, &s).await.unwrap(), StepState::Done);
+        forward(&cx, &s).await.unwrap();
+        assert_eq!(fx.read(&target).as_deref(), Some(&b"same"[..]));
+        assert_eq!(fx.read(&stash).as_deref(), Some(&b"same"[..]));
+
+        backward(&cx, &s).await.unwrap();
+        assert_eq!(fx.read(&target).as_deref(), Some(&b"same"[..]));
+        assert_eq!(fx.read(&staged).as_deref(), Some(&b"same"[..]));
+        assert_eq!(fx.read(&stash), None);
+        assert_eq!(step_state(&cx, &s).await.unwrap(), StepState::NotStarted);
+        // 再次撤回仍保持原文件不动。
+        backward(&cx, &s).await.unwrap();
+        assert_eq!(fx.read(&target).as_deref(), Some(&b"same"[..]));
+        assert_eq!(fx.read(&staged).as_deref(), Some(&b"same"[..]));
     }
 
     #[cfg(windows)]
