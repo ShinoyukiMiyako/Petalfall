@@ -65,7 +65,7 @@ describe("installDevDiagnostics", () => {
   it("在 window 上挂 __sk；没有花瓣层时 petals() 为 null", () => {
     const api = installDevDiagnostics(window);
     expect(window.__sk).toBe(api);
-    expect(Object.keys(api).sort()).toEqual(["accentArea", "accentAreaDetail", "mockLatency", "petals", "resetMockData", "textureAudit"]);
+    expect(Object.keys(api).sort()).toEqual(["accentArea", "accentAreaDetail", "mockLatency", "modpackFault", "petals", "resetMockData", "textureAudit"]);
     expect(currentPetalStats()).toBeNull();
     expect(api.petals()).toBeNull();
   });

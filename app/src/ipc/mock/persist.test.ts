@@ -86,6 +86,7 @@ describe("mock 持久化", () => {
       "slug.mock.discover",
       "slug.mock.instances",
       "slug.mock.java",
+      "slug.mock.modpack-sync",
       "slug.mock.mods",
       "slug.mock.system",
       "slug.mock.ui-shape",
