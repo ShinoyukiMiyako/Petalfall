@@ -38,12 +38,14 @@ import {
   isPendingModUpdate,
   javaChoice,
   javaFit,
+  markPackRows,
   matchSuspect,
   modCounts,
   modRows,
   modTotals,
   overridesHeap,
   overviewBanner,
+  packModCount,
   packsPlaceholderRows,
   pageViewEqual,
   parseDimension,
@@ -641,6 +643,56 @@ describe("Mod 列表", () => {
     expect(enabledFileName("a.jar.disabled")).toBe("a.jar");
     expect(disabledFileName("a.jar")).toBe("a.jar.disabled");
     expect(disabledFileName("a.jar.disabled")).toBe("a.jar.disabled");
+  });
+});
+
+describe("Mod 页的整合包标记", () => {
+  const managed = (fileName: string, modified = false, disabled = false) => ({ path: `mods/${fileName}`, file_name: fileName, disabled, modified, project_id: null });
+  const rows = () =>
+    modRows(
+      [
+        mod("fo-mod-001.jar", {}, { name: "Sodium" }),
+        mod("FO-Mod-002.JAR", {}, { name: "Lithium" }),
+        mod("fo-mod-003.jar.disabled", {}, { name: "Iris" }),
+        mod("handmade.jar", {}, { name: "Handmade" }),
+      ],
+      null,
+    );
+  const marks = (list: readonly { name: string; pack: unknown }[]) => list.map((r) => [r.name, r.pack]);
+
+  it("列表行一律不带标记，要经记录标上", () => {
+    expect(rows().map((r) => r.pack)).toEqual([null, null, null, null]);
+  });
+
+  it("按启用态文件名不分大小写对上：改过大小写的、停用的都认得出；单独改过的标 modified；记录里没有的不标", () => {
+    const marked = markPackRows(rows(), [managed("fo-mod-001.jar"), managed("fo-mod-002.jar", true), managed("fo-mod-003.jar", false, true), managed("fo-mod-404.jar")]);
+    expect(marks(marked)).toEqual([
+      ["Handmade", null],
+      ["Iris", "managed"],
+      ["Lithium", "modified"],
+      ["Sodium", "managed"],
+    ]);
+    expect(packModCount(marked)).toBe(3);
+    expect(packModCount(rows())).toBe(0);
+  });
+
+  it("标记没变的行沿用原对象：不在记录里的、再标一遍结果相同的都不换；标记变了的才换新对象", () => {
+    const base = rows();
+    const first = markPackRows(base, [managed("fo-mod-001.jar")]);
+    const handmade = base.findIndex((r) => r.name === "Handmade");
+    const sodium = base.findIndex((r) => r.name === "Sodium");
+    expect(first[handmade]).toBe(base[handmade]);
+    expect(first[sodium]).not.toBe(base[sodium]);
+
+    const again = markPackRows(first, [managed("fo-mod-001.jar")]);
+    expect(again.every((r, i) => r === first[i])).toBe(true);
+
+    // 在 Mod 页单独改过之后重读记录：只有这一行换新对象，记录里删掉的回到不标
+    const edited = markPackRows(first, [managed("fo-mod-001.jar", true)]);
+    expect(edited[sodium]).not.toBe(first[sodium]);
+    expect(edited[sodium].pack).toBe("modified");
+    expect(edited.filter((r, i) => r !== first[i])).toHaveLength(1);
+    expect(markPackRows(first, [])[sodium].pack).toBeNull();
   });
 });
 

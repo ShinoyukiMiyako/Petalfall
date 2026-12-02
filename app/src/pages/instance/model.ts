@@ -11,6 +11,7 @@ import type { LaunchView, LaunchViewKind } from "../../launch/launchView";
 import type { FinishedItem } from "../../lib/progress-display";
 import type { GpuAdaptersDto, JavaInstallationDto } from "../../state/queries/catalog";
 import type { CrashClueDto, CrashReportDto, HistoryEvent, InstalledMod, RollbackCheck, UpdateCandidate, UpdateHold, WorldDto } from "../../state/queries/instance";
+import type { ManagedModDto } from "../../state/queries/modpack";
 import { isActiveTask } from "../../state/tasks";
 import type { TableSort } from "../../ui/Table";
 import { gpuSummary } from "../settings/java-model";
@@ -446,7 +447,11 @@ export interface ModRow {
   addedAt: number;
   /** 检查更新时的处理；本地文件没有来源记录，恒为 null。 */
   hold: UpdateHold | null;
+  /** 在整合包记录里：managed 为整合包放入的原样，modified 为之后单独改过；不在记录里为 null。由 markPackRows 标上。 */
+  pack: PackMark | null;
 }
+
+export type PackMark = "managed" | "modified";
 
 export function modName(mod: InstalledMod): string {
   if (mod.metadata !== null && mod.metadata.name !== null && mod.metadata.name.trim() !== "") return mod.metadata.name;
@@ -485,9 +490,28 @@ export function modRows(mods: readonly InstalledMod[], updates: readonly UpdateC
       modId: meta === null ? null : meta.mod_id,
       addedAt: source === null ? m.modified_ms : source.installed_at * 1000,
       hold,
+      pack: null,
     };
   });
   return rows.sort((a, b) => a.name.localeCompare(b.name, "zh-CN") || a.fileName.localeCompare(b.fileName));
+}
+
+/**
+ * 按整合包记录给行标上整合包归属。记录里的文件名是启用态写法，与行的启用态文件名不分大小写比：停用的 Mod 一样认得出，
+ * 玩家在资源管理器里改了大小写的也不丢。标记没变的行沿用原对象，交给页面按引用比对的重画判断。
+ */
+export function markPackRows(rows: readonly ModRow[], managed: readonly ManagedModDto[]): ModRow[] {
+  const marks = new Map<string, PackMark>(managed.map((m) => [m.file_name.toLowerCase(), m.modified ? "modified" : "managed"]));
+  return rows.map((r) => {
+    const mark = marks.get(enabledFileName(r.fileName).toLowerCase());
+    const pack = mark === undefined ? null : mark;
+    return pack === r.pack ? r : { ...r, pack };
+  });
+}
+
+/** 行里来自整合包的个数（移除确认与更新预览的补句用）。 */
+export function packModCount(rows: readonly Pick<ModRow, "pack">[]): number {
+  return rows.filter((r) => r.pack !== null).length;
 }
 
 /**
