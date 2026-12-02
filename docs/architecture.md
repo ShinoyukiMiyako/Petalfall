@@ -916,6 +916,70 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 路径提醒的两项分开报，因为玩家要改的地方不同：游戏目录里的字符要换游戏目录才消得掉，实例名里的字符改个名就够了；两处都有就各报一条，只改一处另一处下一局还会冒出来。`instance_name` 只看真正落在路径上的名字，没落在路径上的改了也不起作用。非 ASCII 字符只对 1.17 之前的 Forge 提醒（版本号解析不出、含周快照时不提醒），`!` 与加载器无关，Java 的 jar URL 解析会把路径段末尾的它当成分隔符。系统代码页表示不了的字符不走这两条提醒，启动前以 `path_unsupported` 拦下（见「安装、补全与启动的约定」）。
 
+### 崩溃排查（Mod 二分）
+
+实例的「崩溃诊断」页右栏的排查卡：在实例的副本上分批停用 Mod、反复试跑，找出引起这次启动崩溃的最小一组 Mod。不需要模型，也不把崩溃信息发给任何服务，全程不碰原实例，结论交给玩家确认后才落回原实例。门面是 `petalfall-core` 的 `bisect` 模块（`Petalfall::crash_bisect`；`sandbox.rs` 副本、`judge.rs` 判定、`plan.rs` 计划、`run.rs` 编排），命令层是 `commands/crash_bisect.rs`。只排查启动阶段的崩溃：副本里没有存档，试跑撑到判定时限就算通过，进存档、进服务器或玩了一阵才崩的问题复现不出来；每种组合只跑一次，偶发崩溃可能误判，复跑确认轮只挡得住一部分。配置文件、资源包、JVM 参数与 Java 版本不参与二分，`mods/` 子目录里的 jar、旧 Forge 的 `.zip` Mod 与 jar 内嵌的子 Mod 不作为候选。不限制试跑游戏的联网（不提权做不到；副本里没有落樱的令牌，联网与玩家自己玩时相同）。结论不跨重启保留；排查不进前端的下载队列与任务日志，不加任务类别。
+
+副本（`Sandbox`）：
+
+- 位置：`<游戏目录>/.petalfall/bisect`（`Sandbox::root_in`），工作目录 `work/`，第 n 轮的会话日志目录 `trials/<n>/`。同一时间整台机器只有一次排查，开始时先删掉整个 `bisect/` 再建。
+- 复制源是原实例此刻的工作目录（`resolve_working_dir`：隔离实例是 `versions/<id>/`，不隔离的就是游戏目录本身）。不复制的（顶层名不分大小写比较）：`.petalfall`（不隔离时它还是 `bisect` 自己的上级）、`saves`、`logs`、`crash-reports`、`screenshots`、`backups`、`versions`、`libraries`、`assets`、`<id>.jar`、`<id>.json`、`<id>-natives`、名字形如 `hs_err_pid*.log` 的文件；`mods/` 下以 `.disabled` 结尾的文件；符号链接与目录联接（`scan_tree` 单列，不跟随也不复制）。其余照抄，包括 `config`、`defaultconfigs`、`kubejs`、`resourcepacks`、`shaderpacks`、`options.txt` 与整合包自带的任意目录：启动崩溃常与它们有关，按白名单复制会漏。
+- 复制前按过滤后的总字节加 512 MiB 余量与 `available_space(游戏目录)` 比，不够报 `bisect_no_space`。逐个文件 `std::fs::copy`，每个文件之后看一次取消、报一次进度；不算哈希、不读回比对，副本用完即删，用不着移动实例那套校验。
+- 候选：复制完扫 `work/mods`（`scan_mods_dir`，不带缓存），启用的 jar 全是候选（停用的没复制进来）。每轮的启停只改候选，只在 `work/mods` 里改名（`a.jar` 与 `a.jar.disabled` 互换，幂等，`apply_enabled`），原实例一个字节都不动。
+- 清理：无论怎样结束（含出错与取消）都删 `work/`；`trials/` 留给玩家查看，下次排查开始或落樱下次打开时删掉（`discard_bisect_leftovers`，开机由 `crash_bisect::sweep_in_background` 在后台调，失败只记 warn）。退出时没等完、或落樱被强行结束时留下的副本也由它删。`bisect/` 是临时目录，旧版本打开这个游戏目录时不读它，不加数据格式号。
+
+试跑（`launch.rs` 的 `TrialLaunch` 与 `launch_trial`，`session.rs` 的 `TrialRun`）沿用玩家启动的整条编排：版本链、实例设置、内存、Java、补文件、补语言、显卡偏好都照旧，只换三样：工作目录是副本的 `work/`；会话日志目录是 `trials/<n>/`；身份固定为离线角色 `bisect::TRIAL_PLAYER_NAME`（品牌常量 `APP_NAME_EN`），调用方给不了账户，命令行里只有离线的占位令牌，这个离线身份也不进离线账户列表。不带直达存档或服务器。工作目录里没有实例名，路径提醒的 `instance_name` 只看继承链根的名字；启动日志写明这一局跑在排查副本里。收尾另走一条（`TrialRun::finish`）：写会话日志的结局；判为崩溃时按与玩家那一局同一套来源（会话日志、副本里的 `crash-reports/`、`hs_err_pid*.log`）诊断，报告只交回编排。不记游玩时长，不写 `last-crash.json`，不进原实例 `.petalfall/logs` 的轮换（五轮试跑就会把玩家那一局的日志挤掉），不写接回记录。试跑的游戏输出交给判定，并写进那一轮的会话日志。
+
+判定（`TrialJudge`，纯函数，时刻都按这一局的会话时钟）：
+
+- 就绪标记 `READY_MARKERS` 目前只有 `sound engine started`（不分大小写的子串）。它只用来提前判通过，从不用来判复现：某个版本没有这一行时只是多等，不会判错。
+- 基准轮没有标尺：崩了即复现；活过 `baseline_cap`（10 分钟）判通过，排查以「没复现」结束。基准复现后记下标尺 `Calibration`：`crash_after_ms`（进程起来到退出）、`crashed_before_ready`（崩之前没见到就绪标记）与线索类别。
+- 之后各轮活着时，满足任一即由启动器结束进程、判通过：已活过 `max(2 × crash_after_ms, crash_after_ms + min_margin)`（`min_margin` 60 秒）；或标尺的 `crashed_before_ready` 为真，且这一轮见到就绪标记后又活了 `ready_grace`（15 秒）。基准在就绪之前就崩，说明崩溃点在加载序列里早于这个标记，这一轮已经走过它；基准在就绪之后才崩（例如 1.12.2 的 Forge 在模组初始化阶段崩，声音引擎更早就起来了）时不用这一条，只按时间。没有新输出时按 `tick`（1 秒）复查时限。
+- 之后各轮崩了：线索类别里多出基准没有的依赖类（`missing_dependency`、`dependency_version_mismatch`、`missing_language_provider`），或基准有线索、这一轮与基准一个都不重合，判 `other_failure`（多半是停用造成的连带，计划按没复现处理）；其余判复现，基准没有线索时任何崩溃都算复现。
+- 被启动器结束的判通过；结束请求与进程自己崩溃撞在一起时，以退出报告的 `terminated_by_launcher` 为准。正常退出（不是崩溃、也不是启动器结束，多半是玩家关了窗口）时排查停在这里，结论 `window_closed`。
+
+算法（`ModGraph` 与 `BisectPlanner`）：
+
+- 依赖图：节点是候选文件名，边取 jar 元数据里的必需依赖（`ModMetadata.depends`），按 `mod_id` 对到候选；对不上的（`minecraft`、`java`、加载器这类平台 id，jar 内嵌的库）忽略。唯一的例外：Fabric API 的子模块 id 以 `fabric-` 开头、打在 `fabric-api` 本体里，这类 id 对到 `mod_id` 为 `fabric-api`（旧名 `fabric`）的候选。`closure(子集)` 是子集加上它们传递依赖到的候选，`dependents(of)` 是传递依赖于 `of` 的候选，都按文件名排序。
+- 候选顺序：按无向依赖图的连通分量分组，分量按大小降序、再按最小文件名，分量内按文件名。二分切的是连续段，一个 Mod 和它的库多半落在同一边，补全依赖时不会把另一半拖进来。
+- 四段：基准（启用全部候选），复现进下一段，否则结论 `not_reproduced`；全部停用，仍复现结论 `not_mod_related`，否则以全部候选为嫌疑范围、按两段进二分；二分是 ddmin（每种组合只判一次）：嫌疑范围按候选顺序切成 n 段，先依次试各段，复现即缩到那一段、回到两段重切；n 大于 2 时再依次试各段的补集，复现即缩到那个补集、n 减一（不少于 2）重切；都没复现时 n 小于嫌疑个数就加倍（不超过嫌疑个数）重切，否则嫌疑范围已是最小；嫌疑范围只剩一个或已是最小时进复跑确认：`disable` 为嫌疑范围加上 `dependents(嫌疑范围)`，启用 `closure(全部候选 - disable)` 跑一轮，结论 `found { culprits, disable, verified }`，`verified` 为这一轮是否通过。
+- 每一轮实际启用的是 `closure(子集)`。判定按启用集合缓存，命中缓存的组合不出试跑、不占轮次号、不计轮数。二分用满 `MAX_SEARCH_TRIALS`（24）轮还没收敛时结论 `narrowed { suspects }`，不跑复跑确认。单个候选时只跑两轮（复跑确认命中全部停用那一轮的缓存）；单个元凶时总轮数不超过 `3 + 2⌈log2 n⌉`，300 个 Mod 约 16 轮，界面按这个式子预估。
+
+占用、互斥与取消：
+
+- `start_crash_bisect` 的占用顺序：排查独占（`CrashBisectSlot`，已有一次在进行报 `bisect_busy`）；游戏占用：以这次的 `task_id` 在会话表登记一局加载中的（`running.sessions().reserve_loading(task_id, version_id, 游戏目录)`，被拒与 `launch_game` 同一映射：报 `busy`，`task_id` 与已登记的一局重复报 `invalid_argument`）；实例锁：`acquire_with_chain`，原实例 `modifying`、继承链上的基底 `inherited`，与 `reserve_launch` 同一写法；最后登记任务（`task_conflict`）。占用阶段被拒的不登记任务、不推事件。core 不碰会话表与实例锁。
+- 整次排查只占会话表里这一条加载中的，从不转成运行中，排查结束才拿掉。所以排查期间点启动收到现有的 `busy`（另一局正在加载，或到了上限），游戏在加载或运行时开始排查同样报 `busy`（上限为 1 时运行中的局也占满名额）；状态岛、`running_game`、接回记录与退出时的 `mark_on_exit` 都看不到试跑。共用存档的检查（`ensure_shared_world_free`）把这一条当成一局在加载：不隔离的实例排查期间，共用同一份存档的别的实例备份、恢复存档或带存档导出会报 `instance_busy`（活动为启动），副本里其实没有存档，这一拦是多余的。
+- 实例锁用 `modifying`：试跑要读原实例的版本 JSON、客户端 jar 与 natives，排查期间不能改名、删除、移动、补全或重装；原实例的 Mod 改动与存档备份照常（副本独立，不受影响）。代价是别处被挡时的说明写的是「改动」。
+- 取消：`cancel_task(taskId)` 触发令牌。排查不走 `TaskHandle::run`（宽限期满就丢下主体，会把游戏与副本留在那里），命令一直等门面：试跑中就结束游戏、等收尾（输出最多再读 2 秒）、删 `work/`（推清理阶段），然后报 `cancelled`。所以它不受 1000 ms 的 `CANCEL_DEADLINE` 约束，前端停止按钮在这段时间显示「正在停止」。
+- 出错：先尽力删 `work/`（删不掉只记日志），再原样交出原错误；某一轮起不来时交出那次启动失败，命令层经 `launch_error` 转成启动失败码。收尾中遇到的问题（`TrialFinished.problems`）只记日志，不影响判定。
+- 退出：`exit.rs` 在 `mark_on_exit` 之后调 `crash_bisect::stop_on_exit`：有排查就取消它，最多等 `EXIT_STOP_DEADLINE`（3 秒），让试跑中的游戏被结束；没等完的副本留给下次打开时清掉。
+
+命令与事件：
+
+| 命令 | 出参 |
+| --- | --- |
+| `start_crash_bisect(taskId, versionId)` | 排查结束时返回报告 `{ version_id, candidates, conclusion, trials, logs_dir }`：`candidates` 是候选个数，`logs_dir` 是 `trials/` 的路径；`trials` 的元素 `{ index, kind, enabled_count, verdict, duration_ms, categories, session_log }`，`index` 从 1 起，`categories` 用崩溃诊断的类别名，没崩为空数组，`session_log` 没建成为 null |
+| `crash_bisect_status()` | 进行中的排查此刻的快照，没有为 null；渲染进程重载后前端靠它找回 |
+
+事件 `petalfall://crash-bisect` 以 `state` 区分四种负载：
+
+- `running`：`{ snapshot }`。快照 `{ task_id, version_id, phase, copy, current, trials }`，每条进度都带整份，前端直接替换。按门面的进度事件折出：复制时 `phase` 为 `copying`，`copy` 为 `{ copied_bytes, total_bytes }`；一轮开始时 `phase` 为 `trial`，`copy` 为 null，`current` 为 `{ index, kind, enabled_count, suspects, running: false }`（`suspects` 是此刻的嫌疑范围大小）；游戏进程起来后 `current.running` 为 true；一轮判定后追加进 `trials`，`current` 回到 null；删除副本时 `phase` 为 `cleaning`。
+- `finished`：`{ task_id, report }`，`report` 同 `start_crash_bisect` 的出参。
+- `failed`：`{ task_id, version_id, error: { code, message, detail? } }`。登记任务之后的失败都推它，包括实例不存在与不能排查。
+- `cancelled`：`{ task_id, version_id }`。
+
+结局事件推出时任务已注销、占用已放开，`crash_bisect_status` 已是 null。枚举都是 snake_case 字符串：`kind` 取 `baseline`、`no_mods`、`search`、`verify`；`verdict` 取 `reproduced`、`passed`、`other_failure`；`phase` 取 `copying`、`trial`、`cleaning`。结论带 `kind` 标签：`{ "kind": "found", "culprits": [...], "disable": [...], "verified": true }`、`{ "kind": "narrowed", "suspects": [...] }`，`not_reproduced`、`not_mod_related`、`window_closed` 只有 `kind`；`culprits`、`disable` 按文件名排序，`suspects` 按候选顺序。两条命令与这个事件只在同一份构建的前后端之间对拍，不在「发出后不能改的格式」之列。
+
+| 码 | 什么时候报 | `detail` |
+| --- | --- | --- |
+| `bisect_busy` | 已有一次排查在进行，同一时间只进行一次 | `{ task_id, version_id }`，是进行中的那一次的 |
+| `bisect_unsupported` | 原版实例（没装加载器），或工作目录的 mods 里没有启用的 jar | `{ id, reason }`，`reason` 取 `no_loader`、`no_enabled_mods` |
+| `bisect_no_space` | 游戏目录所在磁盘放不下副本 | `{ path, needed, available }`，单位字节，`needed` 已含 512 MiB 余量 |
+
+另外：实例不存在报 `version_not_installed`，某一轮起不来报那次启动失败的码，取消报 `cancelled`，占用阶段的 `busy`、`instance_busy`、`task_conflict` 见上文。
+
+前端：状态在 `state/crash-bisect.ts`（第一次被用到时订阅事件并问一次 `crash_bisect_status`；任务 id 形如 `bisect-<时间 36 进制>-<序号>`），卡片是 `pages/instance/BisectCard.tsx`，放在崩溃页右栏 `SuspectsCard` 之下，只在实例装了加载器、且不是手动触发的崩溃时出现。游戏在加载或运行、别的实例在排查、实例被占时按钮置灰，由前端按自己的状态判断，后端照样会拒。上次崩溃距会话开始超过 5 分钟（`report.at - report.session_started_at`）时，卡上先说明只能复现启动阶段的崩溃。结论是 `found` 且 `verified` 时卡上给「停用这些 Mod」，确认后经 `actions.toggleMods(实例 id, disable, false)`（即 `set_mods_enabled`）落回原实例，照崩溃页现有的做法给撤销；没通过复跑的只列名单与说明，不给一键停用；`narrowed` 列出嫌疑范围并带去 Mod 页；任一轮的线索里有 `out_of_memory` 时另加一句：停用任意较大的 Mod 都可能让内存不足类崩溃暂时不出现，请先按线索调整内存。模拟后端在 `ipc/mock/handlers/crash-bisect.ts`：测试可换剧本（`setMockBisectScript`）、让每一轮停在运行中逐轮放行（`setMockBisectHold`、`releaseMockBisectTrial`）；它不模拟会话表，游戏运行时开始排查、排查期间启动游戏都不报 `busy`。
+
 ### 诊断包与分享前脱敏
 
 `export_diagnostic_bundle(versionId, dest)` 把排查要用的日志与本机信息脱敏后打成一个 zip，只写到 `dest`（系统保存对话框选定的 `.zip`，已存在则覆盖，覆盖由对话框问过），不上传、不生成分享链接，数据目录与游戏目录里不留副本。`versionId` 为 null 时只收落樱自身的日志与环境。它不是长任务：不带 `task_id`、不报进度、不可取消，体积有上限，一次导出在秒级；只读，不占实例锁，与 `last_crash`、`last_launch_log` 一样。出参 `{ path, size_bytes, skipped }`，`skipped` 是没能收进包的项，每条「条目或节名：原因」，已脱敏，全部收齐时为空数组。命令行没有对应的子命令。
