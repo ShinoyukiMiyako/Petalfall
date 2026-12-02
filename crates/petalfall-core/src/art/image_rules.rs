@@ -148,6 +148,19 @@ mod tests {
         assert!(validate_skin(&png(64, 48, |_, _| RED)).is_err());
     }
 
+    /// 只认 64x32：64x64 是皮肤的尺寸，128x64 是高清披风，22x17 是最早的旧披风，都不画。
+    #[test]
+    fn capes_must_be_64x32() {
+        assert_eq!(validate_cape(&png(64, 32, |_, _| RED)), Ok(()));
+        for (w, h) in [(64, 64), (128, 64), (22, 17)] {
+            assert_eq!(
+                validate_cape(&png(w, h, |_, _| RED)),
+                Err(format!("披风尺寸 {w}x{h}，只接受 64x32"))
+            );
+        }
+        assert!(validate_cape(b"not a png").is_err());
+    }
+
     #[test]
     fn hat_layer_rule() {
         // 帽子层全不透明且纯色：不画。
