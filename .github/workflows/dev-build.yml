@@ -174,6 +174,26 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "cli-version=$(node -p "require('@tauri-apps/cli/package.json').version")" >> "$GITHUB_OUTPUT"
 
+      # 预览版开启插件系统，发行构建从资源目录的 plugin-runtime/petalfall-js.wasm 读内置 JS 运行时。
+      # 仓库里的 tauri.conf.json 故意不列它：测试版与正式版不含插件系统，未先跑构建脚本时本机编译也不该被它拦住。
+      # 下载包（wasi-sdk 与 QuickJS-NG）跨运行缓存在自托管机上，build.sh 每次仍核对 SHA-256；开头清掉上次被取消可能留下的临时目录。
+      - name: 构建插件运行时模块
+        run: |
+          runtime_cache="${XDG_CACHE_HOME:-$HOME/.cache}/petalfall/plugin-runtime"
+          mkdir -p "$runtime_cache"
+          rm -rf "$runtime_cache"/build.* "$runtime_cache"/*.part
+          ln -sfn "$runtime_cache" plugin-runtime/.cache
+          trap 'rm -f plugin-runtime/.cache' EXIT
+          bash plugin-runtime/build.sh
+          test -s plugin-runtime/out/petalfall-js.wasm
+          node -e "
+            const fs = require('fs');
+            const path = 'app/src-tauri/tauri.conf.json';
+            const conf = JSON.parse(fs.readFileSync(path, 'utf8'));
+            conf.bundle.resources = { ...conf.bundle.resources, '../../plugin-runtime/out/petalfall-js.wasm': 'plugin-runtime/petalfall-js.wasm' };
+            fs.writeFileSync(path, JSON.stringify(conf, null, 2));
+          "
+
       # 写进公钥插件才会注册，dev 包才能自更新。只写公钥、不开 createUpdaterArtifacts，打包就不要私钥；
       # 仓库里的配置故意不带公钥，见启动器 commands/updater.rs 的模块说明。
       # requireSignedVersion 让客户端拒收签名里没有版本、或签的版本和清单不同的更新。它必须和下面
@@ -212,6 +232,11 @@ jobs:
           # 名字里带 jent_ 的函数；配置没生效、被带目标后缀的同名变量盖掉、或依赖升级后开关换了名字，都只有在 exe 里找才知道
           if grep -qF -e "jent_entropy_collector_alloc" -- "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"; then
             echo "::error::Petalfall.exe 里编进了 aws-lc 的 CPU 抖动熵源"
+            exit 1
+          fi
+          # tauri-build 把 bundle.resources 拷到发行产物目录下；核对运行时模块已按约定路径落位，避免打包时漏掉。
+          if ! cmp -s -- ../plugin-runtime/out/petalfall-js.wasm "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/plugin-runtime/petalfall-js.wasm"; then
+            echo "::error::发行产物目录里缺少或不一致的 plugin-runtime/petalfall-js.wasm"
             exit 1
           fi
           installer="$bundle_dir/nsis/Petalfall_${VERSION}_x64-setup.exe"
