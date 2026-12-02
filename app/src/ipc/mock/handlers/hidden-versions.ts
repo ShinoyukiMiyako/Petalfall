@@ -1,9 +1,13 @@
 import { IpcError } from "../../errors";
 import type { DeleteHiddenVersionOutcomeDto, HiddenVersionDto } from "../../hidden-versions";
 import type { MockHandlers } from "../types";
+import { mockVersionActivity, withMockInstance } from "./instances";
+
+// activity 不记在名单里：与后端一样每次列出时从实例 mock 的占用表上取，导入整合包以 inherited 占着原版时卡上看得到。
+type MockHiddenVersion = Omit<HiddenVersionDto, "activity">;
 
 // 种子与实例种子对得上：RLCraft 是 1.12.2 的 Forge 整合包实例，靠原版 1.12.2 运行；它导入时落下的 Forge 目录没人继承。
-function seedHiddenVersions(): HiddenVersionDto[] {
+function seedHiddenVersions(): MockHiddenVersion[] {
   return [
     {
       id: "1.12.2",
@@ -14,7 +18,6 @@ function seedHiddenVersions(): HiddenVersionDto[] {
       recorded: true,
       used_by: ["RLCraft"],
       removable: false,
-      activity: null,
     },
     {
       id: "1.12.2-forge-14.23.5.2860",
@@ -25,7 +28,6 @@ function seedHiddenVersions(): HiddenVersionDto[] {
       recorded: true,
       used_by: [],
       removable: true,
-      activity: null,
     },
     {
       id: "1.20.4",
@@ -36,7 +38,6 @@ function seedHiddenVersions(): HiddenVersionDto[] {
       recorded: true,
       used_by: [],
       removable: true,
-      activity: null,
     },
     {
       id: "neoforge-21.1.77",
@@ -47,7 +48,6 @@ function seedHiddenVersions(): HiddenVersionDto[] {
       recorded: true,
       used_by: [],
       removable: true,
-      activity: null,
     },
   ];
 }
@@ -60,27 +60,33 @@ function str(value: unknown, key: string): string {
 }
 
 export const handlers: MockHandlers = {
-  list_hidden_versions: () => hiddenVersions.map((version) => ({ ...version, loaders: [...version.loaders], used_by: [...version.used_by] })),
+  list_hidden_versions: (): HiddenVersionDto[] =>
+    hiddenVersions.map((version) => ({
+      ...version,
+      loaders: [...version.loaders],
+      used_by: [...version.used_by],
+      activity: mockVersionActivity(version.id),
+    })),
 
-  // 拒绝的先后与后端一致：占用表先挡（命令层先占 deleting），再重判记录与继承者。
+  // 拒绝的先后与后端一致：先在实例共用的占用表上以 deleting 占住（被当作基底占着时报的 instance_busy 带 used_by，
+  // 形状与后端一致），再重判记录与继承者。
   delete_hidden_version: (args): DeleteHiddenVersionOutcomeDto => {
     const id = str(args.id, "id");
-    const version = hiddenVersions.find((v) => v.id === id);
-    if (version === undefined) return { existed: false };
-    if (version.activity !== null) {
-      throw new IpcError("instance_busy", `版本 ${id} 正在使用，请稍后重试`, { id, activity: version.activity });
-    }
-    if (!version.removable) {
-      if (version.used_by.length > 0) {
-        throw new IpcError("instance_has_dependents", `实例 ${id} 被 ${version.used_by.join("、")} 依赖，无法重命名或删除`, {
-          id,
-          dependents: version.used_by,
-        });
+    return withMockInstance(id, "deleting", (): DeleteHiddenVersionOutcomeDto => {
+      const version = hiddenVersions.find((v) => v.id === id);
+      if (version === undefined) return { existed: false };
+      if (!version.removable) {
+        if (version.used_by.length > 0) {
+          throw new IpcError("instance_has_dependents", `实例 ${id} 被 ${version.used_by.join("、")} 依赖，无法重命名或删除`, {
+            id,
+            dependents: version.used_by,
+          });
+        }
+        throw new IpcError("invalid_argument", `版本 ${id} 不是可清理的依赖版本`, { field: "id", reason: "not_hidden_version", id });
       }
-      throw new IpcError("invalid_argument", `版本 ${id} 不是可清理的依赖版本`, { field: "id", reason: "not_hidden_version", id });
-    }
-    hiddenVersions = hiddenVersions.filter((v) => v.id !== id);
-    return { existed: true };
+      hiddenVersions = hiddenVersions.filter((v) => v.id !== id);
+      return { existed: true };
+    });
   },
 };
 
