@@ -246,8 +246,11 @@ fn host_linker(engine: &Engine) -> Linker<SandboxState> {
              len: i32|
              -> Result<i32, wasmi::Error> {
                 let state = caller.data();
+                let total_pending = state
+                    .outstanding
+                    .saturating_add(state.detached.load(Ordering::SeqCst));
                 if len as u32 as usize > crate::limits::HOST_CALL_MAX_BYTES
-                    || state.outstanding >= crate::limits::MAX_PENDING_HOST_CALLS
+                    || total_pending >= crate::limits::MAX_PENDING_HOST_CALLS
                 {
                     return Ok(abi::HOST_CALL_REJECTED);
                 }
@@ -474,6 +477,8 @@ pub(super) struct SandboxState {
     queue: Vec<Queued>,
     /// 这次顶层调用里已排队、还没落定的宿主调用数，`host_call` 据此执行同时在等的上限。
     outstanding: usize,
+    /// 本插件已转入后台继续跑的未等待宿主调用数，与 `outstanding` 合并计入单插件 64 并发上限。
+    detached: Arc<AtomicUsize>,
     clock: Clock,
     fuel_slice: u64,
     log: LogSink,
@@ -487,6 +492,7 @@ pub(super) struct SandboxConfig {
     pub fuel_slice: u64,
     pub log: LogSink,
     pub live: Arc<AtomicUsize>,
+    pub detached: Arc<AtomicUsize>,
 }
 
 /// 一次调用的约束：沙箱内用时预算、墙钟截止时刻、取消令牌。
@@ -635,6 +641,7 @@ impl Sandbox {
             memory: None,
             queue: Vec::new(),
             outstanding: 0,
+            detached: config.detached,
             clock: Clock::new(limits.budget, limits.wall_deadline, limits.cancel),
             fuel_slice: config.fuel_slice,
             log: config.log,

@@ -178,11 +178,10 @@ pub async fn read_plugin_log(paths: &PluginPaths, id: &PluginId) -> Result<Plugi
     })
 }
 
-/// 激活时登记的插件信息：通知标题用的名称与交给联网出口复核的 network 授权。
+/// 激活时登记的插件信息：通知标题用的名称。
 #[derive(Debug, Clone)]
 struct Profile {
     name: String,
-    network: Vec<HostPattern>,
 }
 
 /// 运行时的 [`HostServices`]：所有插件共用一个，按调用方的插件 id 取各自的信息。
@@ -221,8 +220,8 @@ impl PluginApi {
         }
     }
 
-    /// 激活前登记（或在重新激活时换掉）插件的名称与授权。
-    pub(crate) fn register(&self, id: &PluginId, name: &str, grants: &Grants) {
+    /// 激活前登记（或在重新激活时换掉）插件的名称。
+    pub(crate) fn register(&self, id: &PluginId, name: &str) {
         self.profiles
             .write()
             .expect("插件信息表的锁不会在持锁时崩溃")
@@ -230,7 +229,6 @@ impl PluginApi {
                 id.clone(),
                 Profile {
                     name: name.to_owned(),
-                    network: grants.network.clone(),
                 },
             );
     }
@@ -301,18 +299,50 @@ impl PluginApi {
         Ok(Value::Null)
     }
 
+    async fn ensure_plugin_active(&self, id: &PluginId) -> Result<crate::registry::RegistryEntry, HostError> {
+        if self.system.ensure_running().await.is_err() {
+            return Err(unavailable("插件系统已停用"));
+        }
+        let Ok(entry) = self.system.entry(id.as_str()).await else {
+            return Err(unavailable("插件已卸载"));
+        };
+        let known_source = matches!(
+            entry.source.as_str(),
+            crate::registry::source::INDEX
+                | crate::registry::source::PACKAGE
+                | crate::registry::source::FOLDER
+        );
+        if !entry.enabled || entry.disabled_reason.is_some() || !known_source {
+            return Err(unavailable("插件已停用"));
+        }
+        Ok(entry)
+    }
+
+    /// 执行宿主调用前按此刻的运行态、登记项与实时授权复核，防止后台或排队调用沿用过时的权限或状态。
+    async fn ensure_live_access(
+        &self,
+        caller: &CallerInfo,
+        call: &HostCall,
+    ) -> Result<Grants, HostError> {
+        let entry = self.ensure_plugin_active(&caller.plugin).await?;
+        let grants = crate::registry::grants_from_records(&entry.granted);
+        grants.check(caller, call)?;
+        Ok(grants)
+    }
+
     async fn fetch(
         &self,
         caller: &CallerInfo,
         request: crate::host::FetchRequest,
+        network_hosts: Vec<HostPattern>,
     ) -> Result<Value, HostError> {
-        let profile = self.profile(&caller.plugin)?;
+        let _profile = self.profile(&caller.plugin)?;
         let cancel = CancellationToken::new();
         // 这次宿主调用随插件调用被丢弃（取消、超时、实例作废）时，联网出口经它得知、尽快收手。
         let _cancel_on_drop = cancel.clone().drop_guard();
         let net_caller = NetCaller {
             plugin_id: caller.plugin.clone(),
-            hosts: profile.network,
+            hosts: network_hosts,
             cancel,
         };
         let target = loggable(&request.url);
@@ -331,10 +361,11 @@ impl PluginApi {
     }
 
     async fn dispatch(&self, caller: &CallerInfo, call: HostCall) -> Result<Value, HostError> {
+        let grants = self.ensure_live_access(caller, &call).await?;
         let host = self.system.host();
         match call {
             HostCall::Notify { level, text } => self.notify(caller, level, text).await,
-            HostCall::Fetch(request) => self.fetch(caller, request).await,
+            HostCall::Fetch(request) => self.fetch(caller, request, grants.network).await,
             HostCall::OpenUrl { url } => {
                 self.log_line(
                     &caller.plugin,
@@ -355,14 +386,18 @@ impl PluginApi {
             HostCall::StorageSet { scope, key, value } => {
                 let (path, quota) = self.store_target(caller, &scope).await?;
                 self.store
-                    .set(KvTarget { path: &path, quota }, key, value)
+                    .set_if(KvTarget { path: &path, quota }, key, value, || async {
+                        self.ensure_plugin_active(&caller.plugin).await.map(drop)
+                    })
                     .await
                     .map(|()| Value::Null)
             }
             HostCall::StorageDelete { scope, key } => {
                 let (path, quota) = self.store_target(caller, &scope).await?;
                 self.store
-                    .delete(KvTarget { path: &path, quota }, &key)
+                    .delete_if(KvTarget { path: &path, quota }, &key, || async {
+                        self.ensure_plugin_active(&caller.plugin).await.map(drop)
+                    })
                     .await
                     .map(|()| Value::Null)
             }

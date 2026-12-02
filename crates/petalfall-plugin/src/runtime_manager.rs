@@ -65,6 +65,8 @@ struct PluginState {
     slot: Mutex<Option<Active>>,
     /// 持着 `slot` 的那次调用：它按哪份登记项跑、怎样取消它。
     running: StdMutex<Option<Running>>,
+    /// 当前槽位实例的生命周期取消令牌，供 `settle` 在 `slot` 被占用时立即中止后台未等待调用。
+    lifecycle: StdMutex<Option<CancellationToken>>,
     last_used: StdMutex<Instant>,
 }
 
@@ -89,7 +91,26 @@ impl PluginState {
         Self {
             slot: Mutex::new(None),
             running: StdMutex::new(None),
+            lifecycle: StdMutex::new(None),
             last_used: StdMutex::new(Instant::now()),
+        }
+    }
+
+    fn set_lifecycle(&self, token: Option<CancellationToken>) {
+        *self
+            .lifecycle
+            .lock()
+            .expect("生命周期令牌的锁不会在持锁时崩溃") = token;
+    }
+
+    fn cancel_lifecycle(&self) {
+        if let Some(token) = self
+            .lifecycle
+            .lock()
+            .expect("生命周期令牌的锁不会在持锁时崩溃")
+            .as_ref()
+        {
+            token.cancel();
         }
     }
 
@@ -131,6 +152,7 @@ impl PluginState {
     /// 对照此刻的登记项（插件不该再跑时为 None）：按别的登记项在跑的调用取消，对不上的闲置实例释放。
     /// 返回是否释放了实例。
     fn settle(&self, current: Option<&RegistryEntry>) -> bool {
+        let mut cancel_detached = false;
         if let Some(running) = self
             .running
             .lock()
@@ -138,10 +160,19 @@ impl PluginState {
             .as_mut()
         {
             match &running.entry {
-                Some(entry) if current != Some(entry) => running.cancel.cancel(),
-                None => running.reconciled_before_pin = true,
+                Some(entry) if current != Some(entry) => {
+                    running.cancel.cancel();
+                    cancel_detached = true;
+                }
+                None => {
+                    running.reconciled_before_pin = true;
+                    cancel_detached = true;
+                }
                 _ => {}
             }
+        }
+        if cancel_detached {
+            self.cancel_lifecycle();
         }
         // 锁着说明有调用在跑，上面已置取消或重读标记，由调用结束时清理槽位。
         match self.slot.try_lock() {
@@ -151,6 +182,7 @@ impl PluginState {
                     .is_some_and(|active| current != Some(&active.entry)) =>
             {
                 *slot = None;
+                self.set_lifecycle(None);
                 true
             }
             _ => false,
@@ -592,6 +624,7 @@ impl PluginRuntimeManager {
             if let Ok(mut slot) = state.slot.try_lock()
                 && slot.take().is_some()
             {
+                state.set_lifecycle(None);
                 tracing::info!(plugin = id, "已释放空闲的插件实例");
                 released += 1;
             }
@@ -738,7 +771,7 @@ impl PluginRuntimeManager {
         let grants = grants_from_records(&entry.granted);
         let settings = settings_values(&manifest.contributes.settings, &entry.settings);
         let engine = self.engine(id).await?;
-        self.inner.api.register(id, &manifest.name, &grants);
+        self.inner.api.register(id, &manifest.name);
         let started = std::time::Instant::now();
         let loaded = LoadedPlugin {
             manifest: manifest.clone(),
@@ -808,17 +841,20 @@ impl PluginRuntimeManager {
         let entry = loop {
             if let Err(err) = system.ensure_running().await {
                 *slot = None;
+                state.set_lifecycle(None);
                 return Err(err);
             }
             let entry = match system.entry(plugin.as_str()).await {
                 Ok(entry) => entry,
                 Err(err) => {
                     *slot = None;
+                    state.set_lifecycle(None);
                     return Err(err);
                 }
             };
             if let Err(err) = runnable(plugin.as_str(), &entry) {
                 *slot = None;
+                state.set_lifecycle(None);
                 return Err(err);
             }
             if state.pin(&entry) {
@@ -829,6 +865,7 @@ impl PluginRuntimeManager {
             && !active.current(&entry).await?
         {
             *slot = None;
+            state.set_lifecycle(None);
         }
         if slot.is_none() {
             let installed = load_installed_for_entry(system.paths(), &plugin, &entry).await?;
@@ -841,6 +878,7 @@ impl PluginRuntimeManager {
                         drop(active);
                         return Err(self.failed(&plugin, &name, CallError::Cancelled).await);
                     }
+                    state.set_lifecycle(Some(active.handle.lifecycle_token()));
                     *slot = Some(active);
                 }
                 Err((name, err)) => return Err(self.failed(&plugin, &name, err).await),
@@ -876,6 +914,7 @@ impl PluginRuntimeManager {
             || matches!(outcome, Err(CallError::Cancelled))
         {
             *slot = None;
+            state.set_lifecycle(None);
         }
         let outcome = match outcome {
             Ok(_) if !still_current => Err(CallError::Cancelled),
@@ -2297,6 +2336,105 @@ mod tests {
         assert!(
             !h.system.paths().shapes().exists(),
             "被取消的调用不得写入 shapes.json"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn detached_fetches_stop_on_disable_and_uninstall_never_recreates_storage() {
+        let dir = tempfile::tempdir().unwrap();
+        let network =
+            json!([{"kind": "network", "hosts": ["api.example.net"], "reason": "后台拉取"}]);
+        let leaky = inline(
+            dir.path(),
+            "leaky",
+            network,
+            &text_panel(
+                r#"
+                for (let i = 0; i < 10; i += 1) {
+                    petalfall.net.fetch({ url: 'https://api.example.net/slow/' + i }).catch(() => {});
+                }
+                return 'done';
+                "#,
+            ),
+        );
+        let h = start(dir, &[leaky]).await;
+        let id = "org.example.leaky";
+        let plugin_id = PluginId::parse(id).unwrap();
+        *h.net.delay.lock().unwrap() = Duration::from_secs(30);
+
+        // 顶层调用不 await 直接返回，10 条后台联网进入 FakeNet。
+        assert_eq!(text(&render(&h, id).await.unwrap()), "done");
+        for _ in 0..200 {
+            if h.net.tokens.lock().unwrap().len() == 10 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(h.net.tokens.lock().unwrap().len(), 10);
+
+        // 收回 network 权限并卸载插件，删除其数据目录；所有已放飞联网请求必须立即被取消。
+        h.system
+            .update_registry(Change::Plugin(id.into()), |registry| {
+                registry.plugins.remove(id);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let data_dir = h
+            .system
+            .paths()
+            .storage(&plugin_id)
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let _ = std::fs::remove_dir_all(&data_dir);
+
+        for _ in 0..200 {
+            let all_cancelled = h
+                .net
+                .tokens
+                .lock()
+                .unwrap()
+                .iter()
+                .all(CancellationToken::is_cancelled);
+            if all_cancelled {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            h.net
+                .tokens
+                .lock()
+                .unwrap()
+                .iter()
+                .all(CancellationToken::is_cancelled),
+            "卸载后全部未等待的后台联网请求都必须收到取消"
+        );
+        assert!(
+            !h.net.trace.lock().unwrap().contains(&"leave"),
+            "被取消的后台联网请求不应继续完成"
+        );
+
+        // 已卸载插件即便有滞后的 storage.set 到达宿主，也不得重建 plugins/data/<id>/storage.json。
+        let caller = crate::host::CallerInfo {
+            plugin: plugin_id.clone(),
+            instance_id: None,
+        };
+        let late_write = crate::host::HostServices::call(
+            h.manager.inner.api.as_ref(),
+            &caller,
+            crate::host::HostCall::StorageSet {
+                scope: crate::host::StorageScope::Global,
+                key: "ghost".into(),
+                value: json!("revived"),
+            },
+        )
+        .await;
+        assert!(matches!(late_write, Err(HostError::Unavailable { .. })));
+        assert!(
+            !h.system.paths().storage(&plugin_id).exists(),
+            "已卸载插件不得通过滞后的 storage.set 重建 storage.json"
         );
     }
 }

@@ -86,7 +86,23 @@ impl KvStore {
         key: String,
         value: Value,
     ) -> Result<(), HostError> {
+        self.set_if(target, key, value, || async { Ok(()) }).await
+    }
+
+    /// 持存储锁后在落盘前执行 `can_write` 复核（如确认插件未卸载或实例仍存在），拒绝时绝不写盘。
+    pub async fn set_if<F, Fut>(
+        &self,
+        target: KvTarget<'_>,
+        key: String,
+        value: Value,
+        can_write: F,
+    ) -> Result<(), HostError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<(), HostError>>,
+    {
         let _guard = self.lock.lock().await;
+        can_write().await?;
         let mut file = read(target.path).await?;
         file.values.insert(key, value);
         let used = used_bytes(&file.values);
@@ -99,7 +115,21 @@ impl KvStore {
 
     /// 键不在时什么都不写。
     pub async fn delete(&self, target: KvTarget<'_>, key: &str) -> Result<(), HostError> {
+        self.delete_if(target, key, || async { Ok(()) }).await
+    }
+
+    pub async fn delete_if<F, Fut>(
+        &self,
+        target: KvTarget<'_>,
+        key: &str,
+        can_write: F,
+    ) -> Result<(), HostError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<(), HostError>>,
+    {
         let _guard = self.lock.lock().await;
+        can_write().await?;
         let mut file = read(target.path).await?;
         if file.values.remove(key).is_none() {
             return Ok(());

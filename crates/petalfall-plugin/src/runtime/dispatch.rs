@@ -6,6 +6,7 @@
 use std::collections::VecDeque;
 use std::future::{Future, poll_fn};
 use std::pin::{Pin, pin};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::Duration;
@@ -91,6 +92,28 @@ pub(super) struct Plugin<H> {
     /// 清单里 open_url 权限声明的主机，校验界面里的按钮网址用。
     pub open_url_hosts: Vec<HostPattern>,
     pub rates: Arc<RateLimits>,
+    /// 插件实例生命周期取消令牌：停用、撤回、收回权限、卸载、远程关停或实例释放时取消，立即中止全部未等待的后台调用。
+    pub lifecycle: CancellationToken,
+    /// 本插件当前仍在后台运行的未等待宿主调用计数，用于与沙箱内 `outstanding` 合并执行单插件 64 并发上限。
+    pub detached: Arc<AtomicUsize>,
+}
+
+/// 占用一个后台未等待宿主调用名额；任务结束、超时或被取消时自动归还。
+struct DetachedGuard(Arc<AtomicUsize>);
+
+impl Drop for DetachedGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn try_acquire_detached(counter: &Arc<AtomicUsize>) -> Option<DetachedGuard> {
+    counter
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |current| {
+            (current < limits::MAX_PENDING_HOST_CALLS).then_some(current + 1)
+        })
+        .ok()
+        .map(|_| DetachedGuard(Arc::clone(counter)))
 }
 
 type HostTask = Pin<Box<dyn Future<Output = Result<Value, HostError>> + Send>>;
@@ -148,26 +171,56 @@ impl<H: HostServices> Plugin<H> {
         }
     }
 
-    /// 顶层调用已落定时还没被 JS 等到的宿主调用：照常交给宿主跑完，结果不再交回 JS。
-    /// JS 里不等 `notify`、`storage.set` 的 Promise 是常见写法，丢掉它们会悄悄丢通知、丢写入。
-    fn detach(&self, caller: &CallerInfo, queued: Vec<Queued>, in_flight: Vec<(i32, HostTask)>) {
-        let admitted =
-            queued
-                .into_iter()
-                .filter_map(|queued| match self.admit(caller, &queued.request) {
-                    Admission::Host(task) => Some(task),
-                    Admission::Ready(_) => None,
-                });
-        let tasks: Vec<HostTask> = in_flight
-            .into_iter()
-            .map(|(_, task)| task)
-            .chain(admitted)
-            .collect();
+    /// 顶层调用已落定时还没被 JS 等到的宿主调用：在插件生命周期令牌、单插件 64 并发上限与源调用 60 秒墙钟上限约束下
+    /// 继续完成，停用、撤回、收回权限、卸载或远程关停时立即中止。
+    fn detach(
+        &self,
+        caller: &CallerInfo,
+        queued: Vec<Queued>,
+        in_flight: Vec<(i32, HostTask)>,
+        deadline: Instant,
+    ) {
+        if self.lifecycle.is_cancelled() || Instant::now() >= deadline {
+            return;
+        }
+        let mut tasks: Vec<HostTask> = in_flight.into_iter().map(|(_, task)| task).collect();
+        for queued in queued {
+            if self.lifecycle.is_cancelled() || Instant::now() >= deadline {
+                return;
+            }
+            if let Admission::Host(task) = self.admit(caller, &queued.request) {
+                tasks.push(task);
+            }
+        }
         for task in tasks {
+            if self.lifecycle.is_cancelled() || Instant::now() >= deadline {
+                break;
+            }
+            let Some(guard) = try_acquire_detached(&self.detached) else {
+                tracing::debug!(
+                    plugin = self.id.as_str(),
+                    limit = limits::MAX_PENDING_HOST_CALLS,
+                    "插件未等待的后台宿主调用已达并发上限，丢弃多余调用"
+                );
+                continue;
+            };
             let plugin = self.id.clone();
+            let lifecycle = self.lifecycle.clone();
             tokio::spawn(async move {
-                if let Err(err) = task.await {
-                    tracing::debug!(plugin = plugin.as_str(), %err, "插件未等待的宿主调用失败");
+                let _guard = guard;
+                tokio::select! {
+                    biased;
+                    _ = lifecycle.cancelled() => {
+                        tracing::debug!(plugin = plugin.as_str(), "插件生命周期已结束，中止未等待的宿主调用");
+                    }
+                    _ = tokio::time::sleep_until(deadline) => {
+                        tracing::debug!(plugin = plugin.as_str(), "插件未等待的宿主调用超过墙钟上限，已中止");
+                    }
+                    result = task => {
+                        if let Err(err) = result {
+                            tracing::debug!(plugin = plugin.as_str(), %err, "插件未等待的宿主调用失败");
+                        }
+                    }
                 }
             });
         }
@@ -596,8 +649,11 @@ pub(super) async fn drive<H: HostServices>(
             return match result {
                 // 作废时在途的宿主调用随 future 一起丢弃，排队的不再发出。
                 Err(err) if err.poisons_instance() => (None, Err(err)),
+                _ if call.cancel.is_cancelled() || plugin.lifecycle.is_cancelled() => {
+                    (None, Err(CallError::Cancelled))
+                }
                 result => {
-                    plugin.detach(&call.caller, queued, in_flight);
+                    plugin.detach(&call.caller, queued, in_flight, call.deadline);
                     (Some(sandbox), result)
                 }
             };

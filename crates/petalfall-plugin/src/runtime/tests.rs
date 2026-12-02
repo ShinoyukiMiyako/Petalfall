@@ -374,6 +374,7 @@ fn stub_with_host(module: &[u8], memory_limit: usize, host: RecordingHost) -> St
     let compiled = RuntimeModule::load(module).expect("桩模块应能加载");
     let host = Arc::new(host);
     let live = Arc::new(AtomicUsize::new(0));
+    let detached = Arc::new(AtomicUsize::new(0));
     let log_host = Arc::clone(&host);
     let id = plugin_id();
     let config = SandboxConfig {
@@ -382,6 +383,7 @@ fn stub_with_host(module: &[u8], memory_limit: usize, host: RecordingHost) -> St
         fuel_slice: STUB_FUEL_SLICE,
         log: Box::new(move |level, line| log_host.log(&id, level, line)),
         live: Arc::clone(&live),
+        detached: Arc::clone(&detached),
     };
     let limits = CallLimits {
         budget: limits::ACTIVATE_BUDGET,
@@ -397,6 +399,8 @@ fn stub_with_host(module: &[u8], memory_limit: usize, host: RecordingHost) -> St
         settings: Map::new(),
         open_url_hosts: Vec::new(),
         rates: Arc::new(RateLimits::default()),
+        lifecycle: CancellationToken::new(),
+        detached,
     };
     Stub {
         sandbox,
@@ -1013,6 +1017,87 @@ async fn fast_path_sync_host_calls_respect_budget_and_cancel() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn detached_calls_respect_lifecycle_wall_limit_and_concurrency_cap() {
+    let module = Arc::new(RuntimeModule::load(&runtime_wasm()).expect("运行时模块可加载"));
+    let host = Arc::new(RecordingHost {
+        wait: HostWait::Forever,
+        ..RecordingHost::default()
+    });
+    let runtime = PluginRuntime::new(module, Arc::clone(&host), ApiSurface::Stable);
+    let js = r#"export function activate(ctx) {
+        ctx.panels.on("probe", { async render(view) {
+            const count = Number(view.instanceId);
+            let rejected = 0;
+            for (let i = 0; i < count; i += 1) {
+                try {
+                    petalfall.storage.keys().catch(() => {});
+                } catch (e) {
+                    rejected += 1;
+                }
+            }
+            return { type: "text", text: String(rejected) };
+        } });
+    }"#;
+    let handle = runtime
+        .activate(panel_plugin(js), &CancellationToken::new())
+        .await
+        .expect("激活成功");
+    let detached = runtime.detached_counter(handle.plugin_id());
+
+    // 第一次不 await 发出 60 次宿主调用并立即返回；全部纳入后台计数。
+    let v1 = handle
+        .render_panel("probe", "60", &CancellationToken::new())
+        .await
+        .expect("第一次渲染成功");
+    assert_eq!(v1.to_json()["text"], "0");
+    assert_eq!(detached.load(std::sync::atomic::Ordering::SeqCst), 60);
+
+    // 第二次再发 10 次：受单插件 64 并发上限约束，只能再进 4 次，后 6 次在宿主调用入口被拒。
+    let v2 = handle
+        .render_panel("probe", "10", &CancellationToken::new())
+        .await
+        .expect("第二次渲染成功");
+    assert_eq!(v2.to_json()["text"], "0");
+    assert_eq!(
+        detached.load(std::sync::atomic::Ordering::SeqCst),
+        limits::MAX_PENDING_HOST_CALLS
+    );
+
+    // 推进 61 秒超过 CALL_WALL_LIMIT，未等待的后台调用全部按墙钟上限中止并释放计数。
+    tokio::time::advance(limits::CALL_WALL_LIMIT + Duration::from_secs(1)).await;
+    for _ in 0..20 {
+        if detached.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        detached.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "超过墙钟上限后后台调用应全部中止"
+    );
+
+    // 再发一次不 await 调用，然后丢弃 handle（模拟停用/卸载/释放实例），生命周期令牌应立即中止它。
+    handle
+        .render_panel("probe", "5", &CancellationToken::new())
+        .await
+        .expect("第三次渲染成功");
+    assert_eq!(detached.load(std::sync::atomic::Ordering::SeqCst), 5);
+    drop(handle);
+    for _ in 0..20 {
+        if detached.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        detached.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "释放插件句柄后后台调用应立即中止"
+    );
+}
+
 /// 标定 [`super::wasmi_engine`] 里每片燃料的量：release 构建下让两种死循环跑满渲染预算，
 /// 打印每片的平均耗时与超出预算多久才停下。解释器循环每片最短，大对象 JSON 往返几乎全是 C 代码、每片最长，
 /// 且它两次中断回调之间隔得很久，只能靠燃料片之间的检查停下。
@@ -1030,6 +1115,7 @@ async fn fuel_slices() {
             fuel_slice: super::wasmi_engine::FUEL_SLICE,
             log: Box::new(move |level, line| host.log(&id, level, line)),
             live: Arc::new(AtomicUsize::new(0)),
+            detached: Arc::new(AtomicUsize::new(0)),
         };
         let call_limits = |budget| CallLimits {
             budget,
