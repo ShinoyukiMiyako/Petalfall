@@ -167,6 +167,11 @@
       "recommended_ram_mb": 6144
     },
     "instance_json_blob": "blobs/1.bak",
+    "filled_lines_before": {
+      "config/yosbr/options.txt": [
+        "lang:zh_cn"
+      ]
+    },
     "future_field": {
       "enabled": true,
       "level": 3
@@ -340,6 +345,11 @@
       "recommended_ram_mb": 6144
     },
     "instance_json_blob": "blobs/1.bak",
+    "filled_lines_before": {
+      "config/yosbr/options.txt": [
+        "lang:zh_cn"
+      ]
+    },
     "future_field": {
       "enabled": true,
       "level": 3
@@ -513,6 +523,11 @@
       "recommended_ram_mb": 6144
     },
     "instance_json_blob": "blobs/1.bak",
+    "filled_lines_before": {
+      "config/yosbr/options.txt": [
+        "lang:zh_cn"
+      ]
+    },
     "future_field": {
       "enabled": true,
       "level": 3

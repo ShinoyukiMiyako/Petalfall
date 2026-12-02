@@ -5,7 +5,7 @@
 //! 不必再读盘。没放进来的文件（采纳、保留、未变的）不碰它们在账本里的记录：玩家改过而保留的文件，账本里记的是整合包
 //! 的基线，拿盘上的大小与修改时刻去盖，会让之后的对盘把改动当成没改过。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use petalfall_modpack::SafeRelativePath;
@@ -25,7 +25,9 @@ use super::store::{
     append_history_once, remove_journal, save_backup_record, save_journal, save_state,
 };
 use crate::error::Result;
-use crate::game_lang::{MOD_DEFAULT_OPTIONS, forget_filled_lines};
+use crate::game_lang::{
+    MOD_DEFAULT_OPTIONS, forget_filled_lines, read_filled_lines, record_filled_lines,
+};
 use crate::link_guard::first_link_level;
 use crate::modpack::{InstanceModpack, write_instance_modpack};
 
@@ -82,6 +84,7 @@ pub async fn build_journal(
     let mut added = Vec::new();
     let mut landed: HashMap<PathKey, Landed> = HashMap::new();
     let mut refreshed_mod_defaults = Vec::new();
+    let mut stashed_mod_defaults: BTreeSet<&'static str> = BTreeSet::new();
 
     for item in plan
         .items
@@ -94,6 +97,10 @@ pub async fn build_journal(
         };
         let stash = pack.stash(item, before.clone());
         steps.push(step(target, Some(before), None, Some(stash), None));
+        if let Some(known) = mod_default_key(&item.path) {
+            stashed_mod_defaults.insert(known);
+            push_unique_ascii_case(&mut refreshed_mod_defaults, &item.path);
+        }
     }
 
     let placements = plan
@@ -124,17 +131,17 @@ pub async fn build_journal(
         };
         steps.push(step(
             target,
-            before,
+            before.clone(),
             Some(staged.mark.clone()),
             stash,
             Some(inputs.staging.meta_relative(&staged.blob)),
         ));
         landed.insert(item.key.clone(), Landed::of(staged).await?);
-        if MOD_DEFAULT_OPTIONS
-            .iter()
-            .any(|known| known.eq_ignore_ascii_case(&item.path))
-        {
-            refreshed_mod_defaults.push(item.path.clone());
+        if let Some(known) = mod_default_key(&item.path) {
+            if before.is_some() {
+                stashed_mod_defaults.insert(known);
+            }
+            push_unique_ascii_case(&mut refreshed_mod_defaults, &item.path);
         }
     }
 
@@ -167,6 +174,7 @@ pub async fn build_journal(
         }
     }
 
+    let filled_lines_before = snapshot_filled_lines(version_dir, &stashed_mod_defaults).await?;
     let origin = match inputs.kind {
         JournalKind::Update => BackupOrigin::Update,
         JournalKind::Rollback => BackupOrigin::Rollback,
@@ -185,6 +193,7 @@ pub async fn build_journal(
         ledger_before: None,
         modpack_before: None,
         instance_json_blob: None,
+        filled_lines_before: BTreeMap::new(),
         extra: Default::default(),
     };
     let mut records = vec![BackupRecord {
@@ -192,6 +201,7 @@ pub async fn build_journal(
         ledger_before: inputs.ledger_before.cloned(),
         modpack_before: Some(inputs.modpack_before.clone()),
         instance_json_blob,
+        filled_lines_before,
         ..record(pack)
     }];
     if !player.files.is_empty() {
@@ -220,6 +230,7 @@ pub async fn build_journal(
         history,
         backup_ids,
         refreshed_mod_defaults,
+        restored_mod_defaults: BTreeMap::new(),
         extra: Default::default(),
     };
     Ok((journal, records))
@@ -275,8 +286,49 @@ pub async fn settle_journal(version_dir: &Path, journal: &ApplyJournal) -> Resul
     for relative in &journal.refreshed_mod_defaults {
         forget_filled_lines(version_dir, relative).await?;
     }
+    if !journal.restored_mod_defaults.is_empty() {
+        let restored: Vec<(&str, Vec<String>)> = journal
+            .restored_mod_defaults
+            .iter()
+            .map(|(relative, lines)| (relative.as_str(), lines.clone()))
+            .collect();
+        record_filled_lines(version_dir, &restored).await?;
+    }
     append_history_once(version_dir, journal.history.clone()).await?;
     remove_journal(version_dir).await
+}
+
+/// 若路径命中三份模组默认设置之一（不分大小写），返回其在 `filled-options.json` 里的规范键。
+pub(crate) fn mod_default_key(relative: &str) -> Option<&'static str> {
+    MOD_DEFAULT_OPTIONS
+        .into_iter()
+        .find(|known| known.eq_ignore_ascii_case(relative))
+}
+
+/// 取出这批被换下或删掉的模组默认设置此刻在 `filled-options.json` 里的补行记账。
+pub(crate) async fn snapshot_filled_lines(
+    version_dir: &Path,
+    keys: &BTreeSet<&'static str>,
+) -> Result<BTreeMap<String, Vec<String>>> {
+    if keys.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let filled = read_filled_lines(version_dir).await?;
+    let mut snapshot = BTreeMap::new();
+    for &known in keys {
+        if let Some(lines) = filled.lines_for(known)
+            && !lines.is_empty()
+        {
+            snapshot.insert(known.to_owned(), lines.to_vec());
+        }
+    }
+    Ok(snapshot)
+}
+
+fn push_unique_ascii_case(list: &mut Vec<String>, path: &str) {
+    if !list.iter().any(|seen| seen.eq_ignore_ascii_case(path)) {
+        list.push(path.to_owned());
+    }
 }
 
 /// 盘上的落点：停用着的带 `.disabled`。
@@ -969,6 +1021,7 @@ mod tests {
                     ledger_before: Some(fx.ledger_before()),
                     modpack_before: Some(modpack_before()),
                     instance_json_blob: Some("blobs/3.bak".into()),
+                    filled_lines_before: BTreeMap::new(),
                     extra: Default::default(),
                 },
                 BackupRecord {
@@ -990,6 +1043,7 @@ mod tests {
                     ledger_before: None,
                     modpack_before: None,
                     instance_json_blob: None,
+                    filled_lines_before: BTreeMap::new(),
                     extra: Default::default(),
                 },
             ]

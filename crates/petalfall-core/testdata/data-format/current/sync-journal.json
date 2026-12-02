@@ -479,6 +479,11 @@
     "refreshed_mod_defaults": [
       "config/yosbr/options.txt"
     ],
+    "restored_mod_defaults": {
+      "config/yosbr/options.txt": [
+        "lang:zh_cn"
+      ]
+    },
     "future_field": {
       "enabled": true,
       "level": 3
@@ -964,6 +969,11 @@
     "refreshed_mod_defaults": [
       "config/yosbr/options.txt"
     ],
+    "restored_mod_defaults": {
+      "config/yosbr/options.txt": [
+        "lang:zh_cn"
+      ]
+    },
     "future_field": {
       "enabled": true,
       "level": 3
@@ -1326,6 +1336,11 @@
     "refreshed_mod_defaults": [
       "config/yosbr/options.txt"
     ],
+    "restored_mod_defaults": {
+      "config/yosbr/options.txt": [
+        "lang:zh_cn"
+      ]
+    },
     "future_field": {
       "enabled": true,
       "level": 3

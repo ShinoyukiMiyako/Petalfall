@@ -351,6 +351,9 @@ pub struct ApplyJournal {
     /// 这次换掉的三份模组默认设置：完成后从 filled-options.json 里去掉它们的记录。
     #[serde(default)]
     pub refreshed_mod_defaults: Vec<String>,
+    /// 回到上一版放回的模组默认设置原本在 filled-options.json 里的补行记账：完成后随文件一起写回。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub restored_mod_defaults: BTreeMap<String, Vec<String>>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -397,6 +400,10 @@ pub struct BackupRecord {
     pub modpack_before: Option<InstanceModpack>,
     #[serde(default)]
     pub instance_json_blob: Option<String>,
+    /// pack 类才有：那次更新前 filled-options.json 里与被换下或删掉的模组默认设置相关的补行记账；
+    /// 回到上一版放回旧文件时一并恢复，免得启动器当初补的行被当成玩家改过。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub filled_lines_before: BTreeMap<String, Vec<String>>,
     #[serde(flatten)]
     pub extra: Extra,
 }

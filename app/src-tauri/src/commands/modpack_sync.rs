@@ -27,12 +27,12 @@ use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, State};
 
+use crate::commands::CommandError;
 use crate::commands::instances::{InstanceActivity, InstanceLocks};
 use crate::commands::tasks::ensure_game_dir;
-use crate::commands::CommandError;
 use crate::events::CoreEventForwarder;
 use crate::facade::Facade;
-use crate::tasks::{TaskHandle, TaskRegistry, CANCEL_GRACE};
+use crate::tasks::{CANCEL_GRACE, TaskHandle, TaskRegistry};
 
 // ---------------------------------------------------------------- DTO
 
@@ -1922,11 +1922,11 @@ mod tests {
         use super::*;
         use crate::commands::instances::rename_instance_with;
         use crate::commands::mods::set_mod_enabled_with;
-        use petalfall_core::pack_sync::store::{
-            BackupClass, BackupOrigin, BackupRecord, SyncState, SYNC_BACKUP_FORMAT,
-            SYNC_STATE_FORMAT,
-        };
         use petalfall_core::InstanceModpack;
+        use petalfall_core::pack_sync::store::{
+            BackupClass, BackupOrigin, BackupRecord, SYNC_BACKUP_FORMAT, SYNC_STATE_FORMAT,
+            SyncState,
+        };
         use wiremock::matchers::method;
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -2144,6 +2144,7 @@ mod tests {
                     ledger_before: Some(ledger(older)),
                     modpack_before: Some(previous),
                     instance_json_blob: None,
+                    filled_lines_before: Default::default(),
                     extra: Default::default(),
                 },
             )

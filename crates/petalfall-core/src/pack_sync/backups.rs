@@ -4,12 +4,13 @@
 //! 备份目录（`blobs/0.bak`），应用日志里 stash、staged 的写法相对 `.petalfall`（`sync-backups/<备份 id>/blobs/0.bak`）。
 //! 记录里文件的 `path` 与 `added` 都是账本写法（不含 `.disabled`），盘上是不是停用名看 `BackupFile.disabled`。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use petalfall_modpack::SafeRelativePath;
 use petalfall_modplatform::ModrinthClient;
 
+use super::apply::{mod_default_key, snapshot_filled_lines};
 use super::error::SyncError;
 use super::hash::{Checksum, ChecksumAlgo, FileMark, checksum_file, mark_file};
 use super::model::{
@@ -252,6 +253,8 @@ pub async fn rollback_journal(
     let mut removals = Vec::new();
     let mut restores = Vec::new();
     let mut touched = Vec::new();
+    let mut restored_mod_defaults: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut outgoing_mod_defaults: BTreeSet<&'static str> = BTreeSet::new();
     let mut history = HistoryLists::default();
     // 已经排了一步的盘上落点（按比较键）：同一个位置不排两步。
     let mut seen: HashSet<PathKey> = HashSet::new();
@@ -273,11 +276,22 @@ pub async fn rollback_journal(
         let staged = meta_relative(version_dir, record, &file.blob)?;
         let target_rel = on_disk(&file.path, file.disabled);
         seen.insert(PathKey::of(&target_rel));
+        if let Some(known) = mod_default_key(&file.path)
+            && let Some((_, lines)) = pack
+                .filled_lines_before
+                .iter()
+                .find(|(path, lines)| path.eq_ignore_ascii_case(known) && !lines.is_empty())
+        {
+            restored_mod_defaults.insert(known.to_owned(), lines.clone());
+        }
         let current = mark_file(&instance_path(version_dir, &target_rel)).await?;
         if current.as_ref() == Some(&file.mark) {
             continue;
         }
         let mut replaced = current.is_some();
+        if replaced && let Some(known) = mod_default_key(&file.path) {
+            outgoing_mod_defaults.insert(known);
+        }
         let stash = match &current {
             Some(mark) => Some(
                 out.take(&current_index, version_dir, &file.path, file.disabled, mark)
@@ -333,6 +347,9 @@ pub async fn rollback_journal(
             }
         }
         if moved {
+            if let Some(known) = mod_default_key(added) {
+                outgoing_mod_defaults.insert(known);
+            }
             history.removed(added, Some(entry));
             touched.push(added.clone());
         }
@@ -373,6 +390,7 @@ pub async fn rollback_journal(
         }
     }
 
+    let outgoing_filled_lines = snapshot_filled_lines(version_dir, &outgoing_mod_defaults).await?;
     let player_backed_up = out
         .player
         .files
@@ -383,6 +401,7 @@ pub async fn rollback_journal(
     if !out.pack.files.is_empty() || out.pack.instance_json_blob.is_some() {
         out.pack.ledger_before = Some(current_ledger.clone());
         out.pack.modpack_before = Some(current_modpack.clone());
+        out.pack.filled_lines_before = outgoing_filled_lines;
         new_backups.push(out.pack);
     }
     if !out.player.files.is_empty() {
@@ -432,6 +451,7 @@ pub async fn rollback_journal(
         history: entry,
         backup_ids,
         refreshed_mod_defaults,
+        restored_mod_defaults,
         extra: Default::default(),
     };
     Ok((journal, new_backups))
@@ -461,6 +481,7 @@ impl Outgoing {
             ledger_before: None,
             modpack_before: None,
             instance_json_blob: None,
+            filled_lines_before: BTreeMap::new(),
             extra: Default::default(),
         };
         Self {
@@ -869,6 +890,7 @@ mod tests {
             ledger_before: None,
             modpack_before: None,
             instance_json_blob: None,
+            filled_lines_before: BTreeMap::new(),
             extra: BTreeMap::new(),
         }
     }
@@ -1700,5 +1722,223 @@ mod tests {
             CoreError::JsonFileInvalid { ref path, .. }
                 if *path == backup_dir(&fx.dir, "u1-pack").join(BACKUP_RECORD_FILE)
         ));
+    }
+
+    #[tokio::test]
+    async fn rollback_restores_filled_lines_so_restored_mod_defaults_stay_unmodified() {
+        use crate::game_lang::{read_filled_lines, record_filled_lines};
+        use crate::pack_sync::apply::{JournalInputs, build_journal, run_journal};
+        use crate::pack_sync::disk::{ledger_request, snapshot};
+        use crate::pack_sync::model::{
+            Action, DesiredState, LineChange, PackFile, Plan, PlanItem, StagedFile, StagedSet,
+            StagingDir, StashClass,
+        };
+
+        let fx = Fixture::new();
+        let yosbr = "config/yosbr/options.txt";
+        let v1_pack = b"fov:0.6\n";
+        let v1_filled = b"fov:0.6\nlang:zh_cn\nonboardAccessibility:false\n";
+        let v2_pack = b"fov:0.8\n";
+
+        // 1. 首次启动在 config/yosbr/options.txt 末尾补了两行，并记进 filled-options.json。
+        fx.write(yosbr, v1_filled);
+        record_filled_lines(
+            &fx.dir,
+            &[(
+                yosbr,
+                vec![
+                    "lang:zh_cn".to_owned(),
+                    "onboardAccessibility:false".to_owned(),
+                ],
+            )],
+        )
+        .await
+        .unwrap();
+
+        let v1_entry = ledger_file(yosbr, v1_pack, ChecksumAlgo::Crc32, None);
+        let l1 = ledger("v1", "1.21.1", "0.15.0", vec![v1_entry.clone()]);
+        let m1 = modpack("v1", "0.15.0");
+        let v2_entry = ledger_file(yosbr, v2_pack, ChecksumAlgo::Crc32, None);
+        let l2 = ledger("v2", "1.21.1", "0.15.0", vec![v2_entry]);
+
+        let desired = DesiredState {
+            binding: Binding {
+                platform: Platform::Modrinth,
+                project_id: "Sakura01".into(),
+            },
+            version: vref("v2"),
+            pack: PackFile {
+                url: "https://cdn.modrinth.com/pack.mrpack".into(),
+                file_name: "pack.mrpack".into(),
+                sha1: None,
+                sha512: "abcdef12".repeat(16),
+                size: 100,
+            },
+            name: "Pack".into(),
+            minecraft: "1.21.1".into(),
+            loader: Some(PackLoader {
+                kind: PackLoaderKind::Fabric,
+                version: "0.15.0".into(),
+            }),
+            recommended_ram_mb: None,
+            files: Vec::new(),
+            remote_files: 0,
+            override_files: 1,
+        };
+        let staging = StagingDir::for_target(&fx.dir, &desired);
+        let blob = staging.blob_path(&PathKey::of(yosbr));
+        std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
+        std::fs::write(&blob, v2_pack).unwrap();
+        let mut staged = StagedSet::default();
+        staged.files.insert(
+            PathKey::of(yosbr),
+            StagedFile {
+                blob,
+                mark: mark_bytes(v2_pack),
+                written: checksum_bytes(v2_pack, ChecksumAlgo::Crc32),
+                sha1: None,
+            },
+        );
+        let plan = Plan {
+            from: Some(vref("v1")),
+            target: vref("v2"),
+            target_key: desired.key(),
+            line_change: LineChange::Same,
+            items: vec![PlanItem {
+                key: PathKey::of(yosbr),
+                path: yosbr.into(),
+                action: Action::Replace {
+                    stash: StashClass::Pack,
+                },
+                policy: FilePolicy::Soft,
+                origin: FileOrigin::Override,
+                provenance: Provenance::Bundled,
+                project_id: None,
+                title: None,
+                as_disabled: false,
+                expect: Some(checksum_bytes(v2_pack, ChecksumAlgo::Crc32)),
+                size: v2_pack.len() as u64,
+                notes: Vec::new(),
+            }],
+            unchanged: 0,
+            tracked_before: 1,
+            download_bytes: 0,
+            ledger_after: l2.clone(),
+            backfill: None,
+        };
+        let history = HistoryEntry {
+            id: "u1".into(),
+            at: 1_000,
+            kind: Lenient::Known(HistoryKind::Update),
+            from: Some(vref("v1")),
+            to: vref("v2"),
+            minecraft_from: Some("1.21.1".into()),
+            minecraft_to: Some("1.21.1".into()),
+            loader_from: m1.loader.clone(),
+            loader_to: m1.loader.clone(),
+            added: Vec::new(),
+            updated: Vec::new(),
+            removed: Vec::new(),
+            bundled_changed: vec![yosbr.into()],
+            scripts_changed: 0,
+            player_backed_up: Vec::new(),
+            soft_kept: Vec::new(),
+            not_placed: Vec::new(),
+            unlinked: Vec::new(),
+            disabled_maybe_reenabled: Vec::new(),
+            backup_ids: Vec::new(),
+            extra: BTreeMap::new(),
+        };
+
+        // 2. 更新 v1 -> v2：换上新版，并清掉 filled-options.json；pack 备份留住了更新前的补行记账。
+        let (update_journal, update_backups) = build_journal(
+            &fx.dir,
+            "Pack",
+            JournalInputs {
+                update_id: "u1",
+                task_id: "t1",
+                kind: JournalKind::Update,
+                plan: &plan,
+                staged: &staged,
+                staging: &staging,
+                loader: None,
+                ledger_before: Some(&l1),
+                modpack_before: &m1,
+                desired: &desired,
+                history,
+                now: 1_000,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            update_backups[0].filled_lines_before.get(yosbr),
+            Some(&vec![
+                "lang:zh_cn".to_owned(),
+                "onboardAccessibility:false".to_owned(),
+            ])
+        );
+        run_journal(&fx.dir, "Pack", update_journal, update_backups)
+            .await
+            .unwrap();
+        assert_eq!(
+            read_filled_lines(&fx.dir).await.unwrap().lines_for(yosbr),
+            None
+        );
+
+        // 模拟 v2 期间另补过别的行：回滚应先清掉 v2 的行，再恢复 v1 的行。
+        record_filled_lines(&fx.dir, &[(yosbr, vec!["lang:en_gb".to_owned()])])
+            .await
+            .unwrap();
+
+        // 3. 回到上一版 v2 -> v1：旧文件（带补行）回到原处，filled-options.json 也随之恢复。
+        let current_ledger = crate::pack_sync::store::load_state(&fx.dir)
+            .await
+            .unwrap()
+            .unwrap();
+        let current_modpack = crate::modpack::read_instance_modpack(&fx.dir)
+            .await
+            .unwrap()
+            .unwrap();
+        let target = rollback_target(&fx.dir, "v2").await.unwrap().unwrap();
+        let (rb_journal, rb_backups) = rollback_journal(
+            &fx.dir,
+            "Pack",
+            &target,
+            &current_ledger,
+            &current_modpack,
+            "r2",
+            "t2",
+            2_000,
+        )
+        .await
+        .unwrap();
+        run_journal(&fx.dir, "Pack", rb_journal, rb_backups)
+            .await
+            .unwrap();
+
+        assert_eq!(std::fs::read(fx.dir.join(yosbr)).unwrap(), v1_filled);
+        assert_eq!(
+            read_filled_lines(&fx.dir).await.unwrap().lines_for(yosbr),
+            Some(
+                &[
+                    "lang:zh_cn".to_owned(),
+                    "onboardAccessibility:false".to_owned(),
+                ][..]
+            )
+        );
+
+        // 4. 之后再对盘：去掉恢复回来的补行后与 ledger_before.written 一致，不会被误判成玩家改过。
+        let restored_ledger = crate::pack_sync::store::load_state(&fx.dir)
+            .await
+            .unwrap()
+            .unwrap();
+        let req = ledger_request(&restored_ledger.files[0]);
+        let disk = snapshot(&fx.dir, &[req], Some(&restored_ledger))
+            .await
+            .unwrap();
+        let found = &disk.files[&PathKey::of(yosbr)];
+        assert_eq!(found.checksum, v1_entry.written);
+        assert_eq!(found.size, v1_entry.size);
     }
 }

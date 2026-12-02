@@ -1257,6 +1257,10 @@ fn journal_samples() -> Vec<ApplyJournal> {
                 history: history_entry(i, last),
                 backup_ids: vec!["1767229200000-pack".into()],
                 refreshed_mod_defaults: vec!["config/yosbr/options.txt".into()],
+                restored_mod_defaults: BTreeMap::from([(
+                    "config/yosbr/options.txt".into(),
+                    vec!["lang:zh_cn".into()],
+                )]),
                 extra: future_keys(),
             }
         })
@@ -1289,6 +1293,10 @@ fn backup_samples() -> Vec<BackupRecord> {
                 ledger_before: Some(sync_state(0, false)),
                 modpack_before: Some(modpacks[0].clone()),
                 instance_json_blob: Some("blobs/1.bak".into()),
+                filled_lines_before: BTreeMap::from([(
+                    "config/yosbr/options.txt".into(),
+                    vec!["lang:zh_cn".into()],
+                )]),
                 extra: future_keys(),
             }
         })

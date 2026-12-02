@@ -78,6 +78,9 @@ async fn complete(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Resu
     settled
         .refreshed_mod_defaults
         .retain(|relative| !dropped.contains(&PathKey::of(relative)));
+    settled
+        .restored_mod_defaults
+        .retain(|relative, _| !dropped.contains(&PathKey::of(relative)));
     settled.history.kind = Lenient::Known(HistoryKind::Finish);
     settled.history.at = now;
     settled.history.unlinked = unlinked.clone();
@@ -571,6 +574,7 @@ mod tests {
             history: journal_history(),
             backup_ids: vec![PACK_BACKUP.into(), PLAYER_BACKUP.into()],
             refreshed_mod_defaults: vec![REFRESHED.into()],
+            restored_mod_defaults: BTreeMap::new(),
             extra: BTreeMap::new(),
         }
     }
@@ -590,6 +594,7 @@ mod tests {
             ledger_before: None,
             modpack_before: None,
             instance_json_blob: None,
+            filled_lines_before: BTreeMap::new(),
             extra: BTreeMap::new(),
         }
     }

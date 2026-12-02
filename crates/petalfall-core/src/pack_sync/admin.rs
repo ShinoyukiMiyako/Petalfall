@@ -793,6 +793,7 @@ mod tests {
                 ledger_before: Some(ledger_v1()),
                 modpack_before: Some(before_pack()),
                 instance_json_blob: Some("blobs/2.bak".into()),
+                filled_lines_before: Default::default(),
                 extra: Default::default(),
             },
         )
@@ -817,6 +818,7 @@ mod tests {
                 ledger_before: None,
                 modpack_before: None,
                 instance_json_blob: None,
+                filled_lines_before: Default::default(),
                 extra: Default::default(),
             },
         )
@@ -921,6 +923,7 @@ mod tests {
                 ledger_before: Some(ledger_before.clone()),
                 modpack_before: Some(before_pack()),
                 instance_json_blob: Some("blobs/2.bak".into()),
+                filled_lines_before: Default::default(),
                 extra: Default::default(),
             },
         )
@@ -944,6 +947,7 @@ mod tests {
                 history: history_entry(UPDATE, HistoryKind::Update, &[PACK_BACKUP]),
                 backup_ids: vec![PACK_BACKUP.into()],
                 refreshed_mod_defaults: Vec::new(),
+                restored_mod_defaults: Default::default(),
                 extra: Default::default(),
             },
         )
