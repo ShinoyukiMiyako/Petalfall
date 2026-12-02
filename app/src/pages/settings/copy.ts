@@ -1,8 +1,10 @@
 // 设置页与启动器更新的文案。产品名一律经 APP_NAME 拼入。
 
 import type { IconName } from "../../art/Icon";
+import { updateChannelLabel } from "../../copy/flows";
 import type { ProxyServerCheck } from "../../domain/rules";
 import type { CoverStyle } from "../../domain/types";
+import type { UpdateChannel } from "../../ipc/system";
 import { APP_LICENSE, APP_NAME, APP_NAME_EN, ASSET_LICENSE, COPYRIGHT_HOLDER, FIRST_RELEASE_YEAR } from "../../lib/app-info";
 import type { SettingsSection } from "../../state/route";
 
@@ -24,6 +26,8 @@ export const SECTION_META: Readonly<Record<SettingsSection, { icon: IconName; hi
 
 export const aboutHint = (version: string) => `版本 ${version}`;
 export const aboutUpdateHint = (version: string) => `有新版本 ${version}`;
+/** 已下载的是切换包时导航说明行用它，不写「有新版本」：它比当前旧。 */
+export const aboutSwitchHint = (target: UpdateChannel) => `等待切换到${updateChannelLabel(target)}`;
 export const UPDATE_DOT_LABEL = "有可用更新";
 
 export const LOAD_COPY = {

@@ -8,7 +8,17 @@ export { RELEASE_CHANNEL_OF, updateChannelLabel } from "./flows";
 
 const RESTART_INSTALL = "重启并安装";
 
+const RESTART_SWITCH = "重启并切换";
+
 const STABLE_LABEL = RELEASE_CHANNEL_LABEL.stable;
+
+const L = updateChannelLabel;
+
+/** 下载、验签都成了，只是这一版读不了这台电脑上的数据。普通更新与切换目标同一句。 */
+const DATA_TOO_NEW = "此版本无法读取本机数据，已丢弃，不会安装。";
+
+/** 重启确认的正文：打包、备份这类本地任务不能说成下载。普通更新与切换同一句。 */
+const restartBody = (tasks: number, downloads: number) => `仍有 ${tasks} 个${downloads === tasks ? "下载" : ""}任务。重启将中断这些任务，中断后需要重新开始。`;
 
 export const UPDATE_COPY = {
   cardTitle: `${APP_NAME}更新`,
@@ -140,7 +150,7 @@ export const UPDATE_COPY = {
    * 下载、验签都成了，只是这一版读不了这台电脑上的数据：面板的说明块。不沿用「下载失败：……」，下载是成功的；
    * 也不给重试，再下必然同样被拒。
    */
-  dataTooNew: "此版本无法读取本机数据，已丢弃，不会安装。",
+  dataTooNew: DATA_TOO_NEW,
   /** 面板里的通道说明行，见 updateChannelNote：装上就换到了新版本所属的、也是偏好的那条线。 */
   channelNoteSwitches: (channel: UpdateChannel) => `此版本属于${updateChannelLabel(channel)}，安装后将切换到${updateChannelLabel(channel)}。`,
   /** 面板里的通道说明行：偏好更快的人收到了更慢的线上更新的版本，装上以后仍按偏好收更新。 */
@@ -152,7 +162,7 @@ export const UPDATE_COPY = {
   /** 打包、备份这类本地任务不能说成下载：与关窗确认同一口径，有下载时取消键才写「继续下载」。 */
   restartConfirm: (tasks: number, downloads: number) => ({
     title: "重启并安装更新？",
-    body: `仍有 ${tasks} 个${downloads === tasks ? "下载" : ""}任务。重启将中断这些任务，中断后需要重新开始。`,
+    body: restartBody(tasks, downloads),
     confirmLabel: RESTART_INSTALL,
     cancelLabel: downloads > 0 ? CONFIRM_COPY.keepDownloading : CONFIRM_COPY.cancel,
   }),
@@ -165,6 +175,75 @@ export const UPDATE_COPY = {
   checkStartFailed: "无法检查更新",
   openPanelFailed: "无法打开更新面板",
   offlineReason: "联网后才能使用",
+  // 立即切换到更慢的通道：设置卡里「立即切换到…」那一行。目标版本比当前旧，说明里写清，并写明账户与游戏文件保留；
+  // 不写设置保留：旧版本保存实例设置时会丢掉不认识的字段，这一层后果放在面板里说全
+  switchRowTitle: (target: UpdateChannel) => `立即切换到${L(target)}`,
+  switchAction: (target: UpdateChannel) => `切换到${L(target)}…`,
+  /** data_too_new 时那一行唯一有用的动作：把偏好改回包的通道。 */
+  switchChangeBack: (pkg: UpdateChannel) => `更改为${L(pkg)}`,
+  /** 点了「切换到…」、判定还没回来时读屏念的一句。 */
+  switchJudging: (target: UpdateChannel) => `正在获取${L(target)}的当前版本…`,
+  /** 那一行的说明，按判定状态取。 */
+  switchRowDesc: {
+    ready: (target: UpdateChannel, v: string, current: string) => `将安装${L(target)} ${v}，此版本比当前安装的 ${current} 旧。账户与游戏文件将保留。`,
+    unknown: (target: UpdateChannel) => `将安装${L(target)}的最新版本，该版本比当前安装的版本旧。账户与游戏文件将保留。`,
+    checkFailed: (target: UpdateChannel) => `上次检查未能获取${L(target)}的当前版本。`,
+    notPublishedStable: `${STABLE_LABEL}尚未发布，发布后才能切换。`,
+    /** 目标通道的清单暂时回 404（撤下坏版本期间）。 */
+    notPublished: (target: UpdateChannel) => `${L(target)}暂无可切换的版本。`,
+    /** 出厂底线或见过的版本高于清单：多半是更新源还没推上新清单，用中性的说法。 */
+    belowFloor: (target: UpdateChannel) => `${L(target)}的更新源尚未同步。请稍后重试。`,
+    targetUnsupported: (target: UpdateChannel, v: string) => `${L(target)}当前的 ${v} 不支持直接切换，需要等待${L(target)}发布下一个版本。`,
+    dataTooNew: (target: UpdateChannel, v: string, pkg: UpdateChannel) => `${L(target)} ${v} 无法读取本机数据，当前无法切换。如需继续接收更新，可将更新通道更改为${L(pkg)}。`,
+  },
+  /** 那一行的按钮不可用时的原因。 */
+  switchRowReason: {
+    notPublishedStable: `${STABLE_LABEL}尚未发布`,
+    notPublished: (target: UpdateChannel) => `${L(target)}暂无可切换的版本`,
+    belowFloor: "更新源尚未同步",
+    targetUnsupported: "此版本不支持直接切换",
+    /** 别处发起的检查进行中。 */
+    checking: "正在检查更新，完成后才能切换",
+  },
+  // 立即切换的状态行
+  switchAvailable: (target: UpdateChannel, v: string) => `可切换到${L(target)} ${v}`,
+  switchAvailableSub: "此版本比当前安装的版本旧",
+  switchView: "查看",
+  switchDownloadingPct: (target: UpdateChannel, v: string, pct: string) => `正在下载${L(target)} ${v} · ${pct}`,
+  switchDownloading: (target: UpdateChannel, v: string) => `正在下载${L(target)} ${v}`,
+  switchFailed: (target: UpdateChannel, v: string) => `未能切换到${L(target)} ${v}`,
+  switchReady: (target: UpdateChannel, v: string) => `${L(target)} ${v} 已下载，等待切换`,
+  switchReadySub: `切换时${APP_NAME}将短暂关闭`,
+  restartSwitch: RESTART_SWITCH,
+  // 更新面板（切换版）
+  switchPanelTitle: (target: UpdateChannel, v: string) => `切换到${L(target)} ${v}`,
+  switchPanelSubtitle: (pkg: UpdateChannel, current: string, date: string | null) => (date === null ? `当前为${L(pkg)} ${current}` : `当前为${L(pkg)} ${current} · 发布于 ${date}`),
+  switchNotesTitle: "此版本的说明",
+  /** 面板里常驻的后果说明。 */
+  switchConsequence: (pkg: UpdateChannel, target: UpdateChannel) =>
+    `此版本比当前安装的版本旧。切换后，${L(pkg)}中新增、${L(target)}尚未包含的功能将不可用。${L(pkg)}中新增的设置项，在${L(target)}中更改设置后可能重置为默认值。账户与游戏文件将保留。`,
+  switchInstallNote: `切换时${APP_NAME}将短暂关闭，完成后自动重新打开。`,
+  switchDownload: "下载此版本",
+  switchReadyNote: "此版本已下载。",
+  /** ready 时面板左下：只丢已下载的切换包，不改偏好，所以不确认。 */
+  cancelSwitch: "取消切换",
+  cancelSwitchFailed: "无法取消切换",
+  /** 切换包下载被拒时的状态块，按 refusal 取；都不给重试。 */
+  switchRefusal: {
+    data_too_new: DATA_TOO_NEW,
+    target_unsupported: (target: UpdateChannel) => `此版本不支持直接切换，已丢弃，不会安装。需要等待${L(target)}发布下一个版本。`,
+    below_floor: (target: UpdateChannel) => `${L(target)}的更新源尚未同步，未下载。请稍后重试。`,
+    target_changed: (target: UpdateChannel) => `${L(target)}的版本已变化，未下载。请关闭此面板，重新查看可切换的版本。`,
+  },
+  /** 切换包的重启确认，正文与取消键的规则同 restartConfirm。 */
+  switchRestartConfirm: (target: UpdateChannel, tasks: number, downloads: number) => ({
+    title: `重启并切换到${L(target)}？`,
+    body: restartBody(tasks, downloads),
+    confirmLabel: RESTART_SWITCH,
+    cancelLabel: downloads > 0 ? CONFIRM_COPY.keepDownloading : CONFIRM_COPY.cancel,
+  }),
+  /** 切换包的安装程序没能拉起时的通知标题。 */
+  switchInstallFailed: (target: UpdateChannel) => `无法切换到${L(target)}`,
 } as const;
 
 interface DownloadFailure {
