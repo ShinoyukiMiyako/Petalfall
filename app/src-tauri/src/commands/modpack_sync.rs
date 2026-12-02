@@ -9,6 +9,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 
 use petalfall_core::data_format::GuardMode;
+use petalfall_core::modpack::strip_minecraft_prefix;
 use petalfall_core::pack_sync::model::{
     BackfillReport, ConfirmReason, LineChange, PackBackupInfo, PackLine, PlanCounts, PlanMod,
     RollbackTarget, VersionKey, VersionRef,
@@ -256,7 +257,8 @@ pub struct PlanLineDto {
     pub loader_to: Option<String>,
 }
 
-/// 版本线的变化连同两端的加载器版本。没换线时两端的线相同，取应用后的包记录；加载器版本没变时两端都取它记的版本。
+/// 版本线的变化连同两端的加载器版本。没换线时两端的线相同，取应用后的包记录；加载器版本没变时两端都取它记的版本，
+/// 与另两种变化一样去掉 MC 前缀（`1.20.1-47.2.0` 报 `47.2.0`）。
 fn plan_line(change: LineChange, after: &PackRecord) -> PlanLineDto {
     let line = PackLine {
         minecraft: after.minecraft.clone(),
@@ -264,7 +266,10 @@ fn plan_line(change: LineChange, after: &PackRecord) -> PlanLineDto {
     };
     match change {
         LineChange::Same => {
-            let loader = after.loader.as_ref().map(|loader| loader.version.clone());
+            let loader = after
+                .loader
+                .as_ref()
+                .map(|loader| strip_minecraft_prefix(&loader.version, &after.minecraft).to_owned());
             PlanLineDto {
                 from: line.clone(),
                 to: line,
@@ -1527,6 +1532,17 @@ mod tests {
         );
         assert_eq!(same_vanilla["loader_from"], Value::Null);
         assert_eq!(same_vanilla["loader_to"], Value::Null);
+        // 包记录里带 MC 前缀的 Forge 版本，与另两种变化同样报去掉前缀的写法。
+        let prefixed = PackRecord {
+            loader: Some(PackLoader {
+                kind: PackLoaderKind::Forge,
+                version: "1.21.1-52.0.16".into(),
+            }),
+            ..pack_record("0.16.14")
+        };
+        let same_prefixed = serde_json::to_value(plan_line(LineChange::Same, &prefixed)).unwrap();
+        assert_eq!(same_prefixed["loader_from"], json!("52.0.16"));
+        assert_eq!(same_prefixed["loader_to"], json!("52.0.16"));
 
         let switched = plan_line(
             LineChange::Line {

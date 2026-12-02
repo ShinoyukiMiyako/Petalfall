@@ -2078,8 +2078,9 @@ fn occupied_by(found: &DiscoveredVersion, loader: Option<&PackLoader>) -> Option
     }
 }
 
-/// 有的导出工具把 Forge 版本写成 `1.20.1-47.2.0`，安装器地址要的是不带 MC 前缀的部分。
-pub(crate) fn strip_minecraft_prefix<'a>(version: &'a str, minecraft: &str) -> &'a str {
+/// 有的导出工具把 Forge 版本写成 `1.20.1-47.2.0`，安装器地址要的是不带 MC 前缀的部分。就地更新的计划报加载器
+/// 版本时同样去掉前缀，命令层照这个写法转出。
+pub fn strip_minecraft_prefix<'a>(version: &'a str, minecraft: &str) -> &'a str {
     version
         .strip_prefix(minecraft)
         .and_then(|rest| rest.strip_prefix('-'))
