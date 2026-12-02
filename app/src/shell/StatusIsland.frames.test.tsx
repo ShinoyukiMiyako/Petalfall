@@ -8,18 +8,34 @@ import { MotionConfig } from "framer-motion";
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { stubCanvas } from "../art/illustrations/test-canvas";
+import { ISLAND_COPY } from "../copy/shell";
+import { LAUNCH_COPY } from "../copy/flows";
 import { GAME_EXIT_EVENT, LAUNCH_PHASE_EVENT } from "../ipc/launch";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
 import type { SessionState } from "../state/session";
 import { drainFrames, render, stepFrames, stubMatchMedia, stubResizeObserver } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { bootOverrides, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
+import { bootOverrides, emit, instanceDto, resetRecorder, runningGameInfo, settle } from "../test/launcher";
 import { OverlayRoot } from "./overlay";
 import { ShellProvider } from "./shell";
-import { StatusIsland } from "./StatusIsland";
+import { listLayoutKey, StatusIsland } from "./StatusIsland";
+import styles from "./StatusIsland.module.css";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
+
+// 开着的浮层收到的布局键：形变本身在 jsdom 里测不了，只核对状态岛在哪一刻把哪个键交给了 Popover；渲染照常交给真实现
+const popoverKeys = vi.hoisted(() => [] as (string | number | undefined)[]);
+vi.mock("../ui/Popover", async (orig) => {
+  const mod = await orig<typeof import("../ui/Popover")>();
+  return {
+    ...mod,
+    Popover: (props: Parameters<typeof mod.Popover>[0]) => {
+      if (props.open) popoverKeys.push(props.layoutKey);
+      return mod.Popover(props);
+    },
+  };
+});
 
 let launcher: LauncherApi;
 
@@ -154,4 +170,170 @@ it("减少动画下状态岛退场只淡出，整段退场里一帧都不缩", a
   // 退场确实分几帧淡出，且每一帧都没有缩放
   expect(frames.filter((f) => f.opacity > 0 && f.opacity < 1).length).toBeGreaterThan(2);
   expect(frames.filter((f) => /scale/.test(f.transform))).toEqual([]);
+});
+
+// ---- 多局 ----
+
+function islandButton(): HTMLButtonElement {
+  const island = document.querySelector<HTMLButtonElement>("[aria-haspopup='dialog']");
+  if (island === null) throw new Error("状态岛没有出现");
+  return island;
+}
+
+/** 一帧里的透明度、竖直位移与缩放：从内联样式里读，没写的按静止值算。 */
+function sample(el: HTMLElement): { opacity: number; y: number; scale: number } {
+  const transform = el.style.transform;
+  const y = /translateY\((-?[\d.e-]+)px\)/.exec(transform);
+  const scale = /scale\((-?[\d.e-]+)\)/.exec(transform);
+  return { opacity: el.style.opacity === "" ? 1 : Number(el.style.opacity), y: y === null ? 0 : Number(y[1]), scale: scale === null ? 1 : Number(scale[1]) };
+}
+
+/** 依次启动这几个实例，每一局进入运行后就崩溃：崩溃卡不算活动会话，后面的实例照常启动。 */
+async function crashOneByOne(ids: readonly string[]) {
+  ipc.overrides.set("launch_game", () => ({ pid: 4242 }));
+  for (const id of ids) {
+    await act(async () => {
+      await launcher.actions.launch(id);
+      await settle();
+    });
+    const started = launcher.state.sessions.find((s) => s.instanceId === id);
+    if (started === undefined || started.phase !== "running") throw new Error(`「${id}」没有进入运行`);
+    act(() => emit(GAME_EXIT_EVENT, { session_id: started.taskId, version_id: id, exit_code: 1, crashed: true, killed: false, duration_ms: 60_000 }));
+    await act(async () => {
+      await settle();
+    });
+  }
+}
+
+it.each(["never", "always"] as const)("「+1」的出没（减少动画 %s）：多出一局时从 0.8 弹入并淡入（减少动画只淡入）；少了一局时原地淡出、不缩，淡完拿掉", async (reducedMotion) => {
+  bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造")] });
+  render(islandTree(reducedMotion));
+  await act(async () => {
+    await settle();
+  });
+  await crashOneByOne(["生存"]);
+  const [crashed] = launcher.state.sessions;
+  await stepFrames(60);
+  expect(islandButton().querySelector(`.${styles.more}`)).toBeNull();
+
+  ipc.overrides.set("launch_game", () => new Promise(() => undefined));
+  act(() => void launcher.actions.launch("创造"));
+  await act(async () => {
+    await settle();
+  });
+  const badge = islandButton().querySelector<HTMLElement>(`.${styles.more}`);
+  if (badge === null) throw new Error("两局时应带「+1」");
+  const enter: ReturnType<typeof sample>[] = [];
+  for (let i = 0; i < 40; i++) {
+    await stepFrames(1);
+    enter.push(sample(badge));
+  }
+  expect(enter.filter((f) => f.opacity > 0 && f.opacity < 1).length).toBeGreaterThan(2);
+  if (reducedMotion === "never") {
+    // 从 0.8 起弹，途中有几帧在 0.8 与 1 之间
+    expect(enter.filter((f) => f.scale > 0.8 && f.scale < 1).length).toBeGreaterThan(2);
+  } else {
+    expect(enter.filter((f) => f.scale !== 1)).toEqual([]);
+  }
+  expect(enter.at(-1)).toEqual({ opacity: 1, y: 0, scale: 1 });
+
+  // 收起崩溃那一局：只剩一局，「+1」原地淡出、不缩，淡完拿掉
+  act(() => launcher.actions.dismissSession(crashed.taskId));
+  const leave: ReturnType<typeof sample>[] = [];
+  for (let i = 0; i < 40 && badge.isConnected; i++) {
+    await stepFrames(1);
+    if (badge.isConnected) leave.push(sample(badge));
+  }
+  expect(badge.isConnected).toBe(false);
+  expect(leave.filter((f) => f.opacity > 0 && f.opacity < 1).length).toBeGreaterThan(0);
+  expect(leave.filter((f) => f.scale !== 1)).toEqual([]);
+});
+
+it.each(["never", "always"] as const)("收起时画的那一局换了实例（减少动画 %s）：旧面上移淡出、淡完拿掉，新面从下方升入到位；减少动画时两面只交叉淡化", async (reducedMotion) => {
+  const now = 1_700_086_400_000;
+  vi.setSystemTime(now);
+  const survival = runningGameInfo({ started_at: now - 70_000, running_since: now - 65_000 });
+  const creative = runningGameInfo({ session_id: "reattach-5151-133000000000000001", version_id: "创造", pid: 5151, started_at: now - 30_000, running_since: now - 20_000 });
+  bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造")], runningGame: { games: [survival, creative], broken_records: [] } });
+  ipc.overrides.set("last_launch_log", () => null);
+  render(islandTree(reducedMotion));
+  await act(async () => {
+    await settle();
+  });
+  await stepFrames(60);
+  const faces = () => [...islandButton().querySelectorAll<HTMLElement>(`.${styles.focus}`)];
+  const [before] = faces();
+  expect(before.querySelector(`.${styles.name}`)?.textContent).toBe("创造");
+
+  // 「生存」在「创造」开局之后崩溃：收起时改画它
+  act(() => emit(GAME_EXIT_EVENT, { session_id: survival.session_id, version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 70_000 }));
+  await act(async () => {
+    await settle();
+  });
+  const [, after] = faces();
+  expect(after.querySelector(`.${styles.name}`)?.textContent).toBe("生存");
+  const old: ReturnType<typeof sample>[] = [];
+  const next: ReturnType<typeof sample>[] = [];
+  for (let i = 0; i < 40; i++) {
+    await stepFrames(1);
+    if (before.isConnected) old.push(sample(before));
+    next.push(sample(after));
+  }
+  expect(before.isConnected).toBe(false);
+  expect(old.filter((f) => f.opacity > 0 && f.opacity < 1).length).toBeGreaterThan(0);
+  expect(next.filter((f) => f.opacity > 0 && f.opacity < 1).length).toBeGreaterThan(2);
+  if (reducedMotion === "never") {
+    // 旧面往上走、新面从下方往上落：位移各朝一个方向
+    expect(old.some((f) => f.y < 0)).toBe(true);
+    expect(old.filter((f) => f.y > 0)).toEqual([]);
+    expect(next.some((f) => f.y > 0 && f.y < 4)).toBe(true);
+  } else {
+    expect([...old, ...next].filter((f) => f.y !== 0)).toEqual([]);
+  }
+  expect(next.at(-1)).toEqual({ opacity: 1, y: 0, scale: 1 });
+});
+
+it("列表里收起的那一行留在流里淡完才拿掉：拿掉的那一刻浮层的布局键记上一笔，外框在真正变矮时形变", async () => {
+  popoverKeys.length = 0;
+  bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造"), instanceDto("空岛")] });
+  render(islandTree("never"));
+  await act(async () => {
+    await settle();
+  });
+  await crashOneByOne(["生存", "创造"]);
+  ipc.overrides.set("launch_game", () => new Promise(() => undefined));
+  act(() => void launcher.actions.launch("空岛"));
+  await act(async () => {
+    await settle();
+  });
+  await stepFrames(60);
+  act(() => islandButton().click());
+  await act(async () => {
+    await settle();
+  });
+  await stepFrames(30);
+  const rows = () => [...document.querySelectorAll<HTMLElement>(`[role="dialog"] .${styles.session}`)];
+  const [survival] = rows();
+  expect(rows()).toHaveLength(3);
+
+  const dismiss = survival.querySelector<HTMLButtonElement>(`button[aria-label="${ISLAND_COPY.rowAction(LAUNCH_COPY.dismiss, "生存")}"]`);
+  if (dismiss === null) throw new Error("崩溃那一行没有「收起」");
+  act(() => dismiss.click());
+  await act(async () => {
+    await settle();
+  });
+  const remaining = launcher.state.sessions;
+  expect(remaining.map((s) => s.instanceId)).toEqual(["创造", "空岛"]);
+  expect(popoverKeys.at(-1)).toBe(listLayoutKey(remaining, 0));
+  const frames: number[] = [];
+  for (let i = 0; i < 40 && survival.isConnected; i++) {
+    await stepFrames(1);
+    if (survival.isConnected) frames.push(sample(survival).opacity);
+    // 淡出途中这一行还占着位置：布局键一直没记上那一笔
+    if (survival.isConnected) expect(popoverKeys.at(-1)).toBe(listLayoutKey(remaining, 0));
+  }
+  expect(survival.isConnected).toBe(false);
+  expect(frames.filter((o) => o > 0 && o < 1).length).toBeGreaterThan(0);
+  expect(rows()).toHaveLength(2);
+  expect(popoverKeys.at(-1)).toBe(listLayoutKey(remaining, 1));
 });

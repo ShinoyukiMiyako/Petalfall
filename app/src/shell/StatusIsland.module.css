@@ -80,10 +80,26 @@
   border-color: color-mix(in srgb, var(--sk-danger) 30%, transparent);
 }
 
-/* 定位基准：退场的状态点脱离布局后按这里摆在原处（行在布局动画里带 transform，基准要和它是同一个元素） */
+/*
+ * 定位基准：换了一局时退场的那一面与「+N」脱离布局后按这里摆在原处（行在布局动画里带 transform，基准要和它是同一个元素）。
+ * 行里是一局的那一面与「+N」，间距与面里各项相同
+ */
 .row {
   position: relative;
   display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+/*
+ * 一局的那一面：方块、名字、第二段与状态点。退场的状态点按这里摆在原处。
+ * 可以收窄：中列放不下时与行一起收，名字走省略号
+ */
+.focus {
+  position: relative;
+  display: inline-flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: var(--sk-space-8);
   min-width: 0;
@@ -428,7 +444,9 @@
   list-style: none;
 }
 
+/* 定位基准：行尾换按钮时退场的那一个脱离布局后按这里摆在原处 */
 .session {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--sk-space-8);
@@ -471,10 +489,14 @@
 }
 
 .sessionName,
-.sessionPhase {
+.sessionFace {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.sessionName,
+.sessionPhase {
   font-size: var(--sk-fs-small);
   line-height: var(--sk-lh-small);
 }
@@ -483,9 +505,17 @@
   font-weight: var(--sk-w-medium);
 }
 
+/* 阶段文字的格：换阶段时新旧两行叠在同一格里交接，不占两行高；省略号在每一行自己身上，上移下移时不被格子裁掉 */
 .sessionPhase {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   font-variant-numeric: tabular-nums;
   color: var(--sk-text-2);
+  transition: color var(--sk-dur-hover) var(--sk-ease);
+}
+
+.sessionFace {
+  grid-area: 1 / 1;
 }
 
 .session[data-tone="running"] .sessionPhase {
@@ -496,7 +526,13 @@
   color: var(--sk-danger);
 }
 
-/* 多局时单局详情顶上的「返回列表」：按钮按自身宽度靠左，不撑满正文 */
+/* 行尾按钮外那层（换按钮时淡入淡出）：按钮是 inline-flex，包在块里会多出行框的下沿空隙 */
+.rowAction {
+  display: flex;
+  flex: none;
+}
+
+/* 多局时单局详情顶上的「返回列表」外那层（只剩一局时淡出）：按钮按自身宽度靠左，不撑满正文 */
 .back {
   display: flex;
 }
