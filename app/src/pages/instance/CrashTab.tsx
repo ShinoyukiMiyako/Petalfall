@@ -53,6 +53,7 @@ import { Thumb } from "../../ui/Thumb";
 import { Toggle } from "../../ui/Toggle";
 import { Tooltip } from "../../ui/Tooltip";
 import { useExportDiagnosticBundle } from "../shared/useExportDiagnosticBundle";
+import { BisectCard } from "./BisectCard";
 import { CRASH_PAGE_COPY, MODS_COPY, SETTINGS_COPY } from "./copy";
 import { useMemoryInfo, useRequiredMajor } from "./hooks";
 import styles from "./instance.module.css";
@@ -188,6 +189,7 @@ function ReportDetails({ inst, queryId, ops, report, onTab, onRename }: Omit<Cra
           onRename={onRename}
         />
         {modded && <SuspectsCard ops={ops} report={report} mods={mods} switches={switches} />}
+        {modded && <BisectCard inst={inst} ops={ops} report={report} mods={mods} onTab={onTab} />}
       </div>
     </div>
   );
