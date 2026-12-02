@@ -37,7 +37,7 @@ jobs:
   # 只采信用各通道公钥验得过签名的清单与 Release 附件，tag 名只用来定位，伪造的 tag、乱写的清单都抬不高也压不低结果。
   # 跑在一次性托管机上，不放在内网自托管机：那台机器不该多一条外网依赖。读的都是公开的清单、Release 附件与 tag，
   # 所以只读、不挂环境、不引用任何机密与仓库令牌。dev 的版本号也在这里算，build 原样写进安装包：
-  # 发出去的必须就是过了检查的那一个版本号。
+  # 发出去的必须就是过了检查的那一个版本号。出厂底线同理，由这里读出的验过签的版本算出，build 原样编进包里。
   release-heads:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -45,6 +45,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      floors: ${{ steps.floors.outputs.floors }}
     steps:
       # 数据格式号的检查要读 HEAD 里的源码，并从 origin 取滚动预发布 tag 所指的提交，所以完整检出，不做稀疏检出。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,6 +76,15 @@ jobs:
       - name: 检查数据格式号没有倒退
         run: node .github/scripts/release-heads.mjs data-format dev release "$RUNNER_TEMP/release-heads.json" "$GITHUB_REPOSITORY"
 
+      # 出厂底线：比 dev 慢的测试版、正式版此刻验过签的最高版本，一行 JSON。启动器立即切换到更慢的通道时，目标低于它就不切换：
+      # 清单本身没有签名，装上之后、第一次检查之前，回放签名合法的更旧的包靠它挡下。
+      # 分两行写：赋值时命令替换失败，这一步跟着失败；写成 echo "floors=$(…)" 的话，失败会被 echo 吞掉，交出空的底线。
+      - name: 算出出厂底线
+        id: floors
+        run: |
+          floors="$(node .github/scripts/release-heads.mjs floors dev "$RUNNER_TEMP/release-heads.json")"
+          echo "floors=$floors" >> "$GITHUB_OUTPUT"
+
   # 自托管机只构建、不碰更新签名私钥：它跨任务常驻，私钥落在这里，一旦机器被污染就能给后门包签上合法签名。
   build:
     needs: release-heads
@@ -88,12 +98,14 @@ jobs:
     # 微软登录 client_id 只在构建时内嵌，仓库里不放。它不是机密，每个安装包里都有，所以放仓库变量。
     # CurseForge API key 同样要编进每个安装包，谁都能从 exe 里取出，到这台机器上不比 client_id 多泄露什么；
     # 它放 secret 只为让公开的 Actions 日志遮住它。签名私钥这类真正的机密仍然不进这台机器。
+    # 出厂底线取 release-heads 算出的那一份，同样编进包里。
     # 放在 job 级：每一步编译看到的都是同一个值，缓存不会来回失效。
-    # PETALFALL_OFFICIAL_BUILD 让编译本身也检查 client_id 与 CurseForge key：以后的正式版流水线照抄这几行就有同样的兜底。
+    # PETALFALL_OFFICIAL_BUILD 让编译本身也检查 client_id、CurseForge key 与出厂底线：以后的正式版流水线照抄这几行就有同样的兜底。
     env:
       PETALFALL_MSA_CLIENT_ID: ${{ vars.PETALFALL_MSA_CLIENT_ID }}
       PETALFALL_CURSEFORGE_API_KEY: ${{ secrets.PETALFALL_CURSEFORGE_API_KEY }}
       PETALFALL_OFFICIAL_BUILD: "1"
+      PETALFALL_RELEASE_FLOORS: ${{ needs.release-heads.outputs.floors }}
     outputs:
       version: ${{ steps.version.outputs.version }}
       installer-name: ${{ steps.bundle.outputs.installer-name }}
@@ -258,6 +270,7 @@ jobs:
 
       # 启动器按偏好的通道挑公钥验包，两把都编进 Petalfall.exe；构建缓存里旧的编译产物要是没随 .pub 文件重编，
       # 包里缺了哪一把，偏好那个通道的用户就收不到更新。按注入公钥时同样的读法去掉首尾空白，在 exe 里逐把找。
+      # 出厂底线同理：旧产物没随这个变量重编，包里就是上一次的底线，切换时按旧底线放行，在 exe 里按原样找一遍。
       - name: 核对内嵌的更新公钥
         run: |
           exe="$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"
@@ -273,6 +286,15 @@ jobs:
               exit 1
             fi
           done
+          # 同上，空串处处都匹配
+          if [ -z "$PETALFALL_RELEASE_FLOORS" ]; then
+            echo "::error::release-heads 作业没有交出出厂底线"
+            exit 1
+          fi
+          if ! grep -qF -e "$PETALFALL_RELEASE_FLOORS" -- "$exe"; then
+            echo "::error::Petalfall.exe 里没有内嵌出厂底线 $PETALFALL_RELEASE_FLOORS"
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
