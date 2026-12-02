@@ -167,6 +167,19 @@ export const CARD_COPY = {
   follows: (n: number) => `关注 ${formatCount(n)}`,
 } as const;
 
+/** 中文名：结果上方的中文查询说明，结果卡与详情页上中文名的出处。 */
+export const ZH_COPY = {
+  /** 中文名带英文名：「机械动力（Create）」；没有英文名时只写中文名。 */
+  nameWithEn: (zh: string, en: string | null) => (en === null ? zh : `${zh}（${en}）`),
+  searchedAs: (name: string) => `已按「${name}」搜索`,
+  searchedRaw: "已按原文搜索",
+  others: "其他候选",
+  pick: (name: string) => `按「${name}」搜索`,
+  searchRaw: "按原文搜索",
+  noMatch: "MC 百科中未找到此中文名，已按原文搜索。请尝试使用英文名。",
+  source: "中文名来自 MC 百科",
+} as const;
+
 export const DETAIL_COPY = {
   close: "关闭",
   back: (name: string) => `返回 ${name}`,

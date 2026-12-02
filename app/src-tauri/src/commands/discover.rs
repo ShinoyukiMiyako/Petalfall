@@ -1,9 +1,9 @@
 //! 发现与安装：聚合搜索 Modrinth + CurseForge、工程详情，把平台上的 Mod 版本装进实例。
 
 use petalfall_core::{
-    AggregateResult, EventSink, ModLoader, Platform, ProjectDetail, ResourceInstallOutcome,
-    ResourceTarget, ResourceType, SearchCursor, SearchEntry, SearchQuery, SkippedPlatform,
-    SortField,
+    EventSink, ModLoader, Platform, ProjectDetail, ResourceInstallOutcome, ResourceTarget,
+    ResourceType, SearchCursor, SearchEntry, SearchPage, SearchQuery, SkippedPlatform, SortField,
+    ZhKind, ZhMode, ZhQuery,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -34,6 +34,8 @@ pub struct SearchResultDto {
     pub skipped: Vec<SkippedPlatform>,
     /// 下一页游标，原样回传给下一次搜索；`null` 表示到底。
     pub next_cursor: Option<SearchCursor>,
+    /// 中文查询的改写情况；查询不含汉字或资源类型不适用时为 `null`。
+    pub zh_query: Option<ZhQuery>,
 }
 
 /// 单页条数上限：CurseForge 搜索接口的 pageSize 最大 50。
@@ -49,7 +51,8 @@ pub struct ModInstallOutcomeDto {
     pub skipped: Vec<String>,
 }
 
-fn search_result_dto(result: AggregateResult) -> SearchResultDto {
+fn search_result_dto(page: SearchPage) -> SearchResultDto {
+    let result = page.result;
     SearchResultDto {
         hits: result.hits,
         total: result.total,
@@ -63,7 +66,24 @@ fn search_result_dto(result: AggregateResult) -> SearchResultDto {
                 message: e.error.to_string(),
             })
             .collect(),
+        zh_query: page.zh_query,
     }
+}
+
+/// 解析前端对中文查询的选择：`auto`、`raw` 或 `pick:<mod|modpack>:<条目号>`。
+pub(crate) fn parse_zh_mode(raw: &str) -> Result<ZhMode, CommandError> {
+    match raw {
+        "auto" => return Ok(ZhMode::Auto),
+        "raw" => return Ok(ZhMode::Raw),
+        _ => {}
+    }
+    let picked = raw.strip_prefix("pick:").and_then(|rest| {
+        let (kind, id) = rest.split_once(':')?;
+        let kind = ZhKind::parse(kind)?;
+        let mcmod_id = id.parse::<u32>().ok().filter(|&n| n > 0)?;
+        Some(ZhMode::Pick { kind, mcmod_id })
+    });
+    picked.ok_or_else(|| CommandError::invalid_argument(format!("中文查询的选择不合法：{raw}")))
 }
 
 /// 前端传来的一次搜索的全部条件（字符串枚举尚未解析）。
@@ -157,7 +177,8 @@ fn validate_category(raw: &str) -> Result<String, CommandError> {
 /// 聚合搜索 Modrinth + CurseForge 一页。前端传字符串枚举，命令内构造 [`SearchQuery`]。
 ///
 /// `resourceTypes` 为空表示全部类型；`category` 取 Modrinth 分类键；`platform` 为 `null` 表示两个
-/// 平台都搜；`cursor` 首页传 `null`，之后原样回传上一页的 `next_cursor`。
+/// 平台都搜；`cursor` 首页传 `null`，之后原样回传上一页的 `next_cursor`；`zh` 是对中文查询的选择，
+/// 见 [`parse_zh_mode`]，翻页时原样带上。
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn search_resources(
@@ -170,8 +191,10 @@ pub async fn search_resources(
     sort: String,
     limit: u32,
     cursor: Option<Value>,
+    zh: String,
     facade: State<'_, Facade>,
 ) -> Result<SearchResultDto, CommandError> {
+    let zh = parse_zh_mode(&zh)?;
     let (search_query, only, cursor) = parse_search(SearchArgs {
         query,
         resource_types,
@@ -186,7 +209,7 @@ pub async fn search_resources(
     let petalfall = facade.snapshot().await;
     Ok(search_result_dto(
         petalfall
-            .search_page(&search_query, only, cursor.as_ref())
+            .search_page(&search_query, only, cursor.as_ref(), zh)
             .await?,
     ))
 }
@@ -1124,6 +1147,39 @@ mod tests {
         assert_eq!(query.query, None);
         assert_eq!(platform, None);
         assert_eq!(cursor, None);
+    }
+
+    #[test]
+    fn zh_mode_parses_auto_raw_and_pick() {
+        assert_eq!(parse_zh_mode("auto").unwrap(), ZhMode::Auto);
+        assert_eq!(parse_zh_mode("raw").unwrap(), ZhMode::Raw);
+        assert_eq!(
+            parse_zh_mode("pick:mod:2021").unwrap(),
+            ZhMode::Pick {
+                kind: ZhKind::Mod,
+                mcmod_id: 2021
+            }
+        );
+        assert_eq!(
+            parse_zh_mode("pick:modpack:7").unwrap(),
+            ZhMode::Pick {
+                kind: ZhKind::Modpack,
+                mcmod_id: 7
+            }
+        );
+        for bad in [
+            "",
+            "Auto",
+            "pick:mod",
+            "pick:mod:",
+            "pick:mod:0",
+            "pick:mod:-1",
+            "pick:shader:3",
+            "pick:mod:3:4",
+        ] {
+            let err = parse_zh_mode(bad).unwrap_err();
+            assert_eq!(err.code, code::INVALID_ARGUMENT, "{bad}");
+        }
     }
 
     #[test]

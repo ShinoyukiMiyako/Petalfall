@@ -82,6 +82,7 @@ function detail(platform: ProjectDetail["platform"], projectId: string, title: s
     latest_version: null,
     dependencies: [],
     distribution_allowed: true,
+    zh_name: null,
   };
 }
 

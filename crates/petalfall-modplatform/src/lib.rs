@@ -35,6 +35,7 @@ pub mod local;
 pub mod model;
 pub mod modrinth;
 pub mod version;
+pub mod zh_names;
 
 mod net;
 
@@ -76,6 +77,10 @@ pub use local::{
 };
 
 pub use hash::{ModHashes, curseforge_fingerprint, fingerprint_file, hash_mod_file, murmur2};
+
+pub use zh_names::{
+    ZhCandidate, ZhIndex, ZhKind, ZhMode, ZhName, ZhOutcome, ZhPlan, ZhQuery, ZhTableError,
+};
 
 // 下游可直接从本 crate 取下载任务类型，无需再显式依赖 petalfall-download。
 pub use petalfall_download::DownloadTask;

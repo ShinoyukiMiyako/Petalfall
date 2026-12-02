@@ -54,6 +54,7 @@ const DETAIL: ProjectDetail = {
   latest_version: VERSION,
   dependencies: [],
   distribution_allowed: true,
+  zh_name: null,
 };
 
 const VERSIONS: ResourceResult<ModVersionList> = {

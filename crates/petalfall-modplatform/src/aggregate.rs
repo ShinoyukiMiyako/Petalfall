@@ -20,6 +20,7 @@ use crate::curseforge::{CurseForgeClient, search_plan};
 use crate::error::Error;
 use crate::model::{ModLoader, Platform, ResourceType, SearchHit, SearchQuery, SortField};
 use crate::modrinth::ModrinthClient;
+use crate::zh_names::ZhName;
 
 /// CurseForge 搜索接口的硬上限：`index + pageSize <= 10000`。
 const CURSEFORGE_MAX_WINDOW: u32 = 10_000;
@@ -119,6 +120,8 @@ pub struct SearchEntry {
     pub page_url: Option<String>,
     /// 全部来源，主来源在前。
     pub sources: Vec<HitSource>,
+    /// 中文名。聚合只管两个平台的合并，这里恒为 `None`，由门面按对照表挂上。
+    pub zh_name: Option<ZhName>,
 }
 
 impl SearchEntry {
@@ -142,6 +145,7 @@ impl SearchEntry {
             date_modified: hit.date_modified,
             page_url: hit.page_url,
             sources: vec![source],
+            zh_name: None,
         }
     }
 

@@ -201,6 +201,7 @@ function detailOf(e: SearchEntry, overrides: Partial<ProjectDetail> = {}): Proje
     latest_version: null,
     dependencies: [],
     distribution_allowed: true,
+    zh_name: null,
     ...overrides,
   };
 }
@@ -299,6 +300,7 @@ describe("发现页：搜索", () => {
       sort: "relevance",
       limit: 24,
       cursor: null,
+      zh: "auto",
     });
     expect(cardTitles()).toEqual(["资源 A，查看详情", "资源 B，查看详情"]);
     expect(infoCount()).toBe("约 57 个结果");

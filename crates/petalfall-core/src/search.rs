@@ -7,19 +7,33 @@
 
 use petalfall_modplatform::{
     AggregateResult, CurseForgeClient, CurseForgeSource, ModrinthClient, Platform, ProjectDetail,
-    SearchCursor, SearchQuery, SkipReason, aggregate_search, curseforge_detail, modrinth_detail,
+    SearchCursor, SearchQuery, SkipReason, ZhMode, ZhQuery, aggregate_search, curseforge_detail,
+    modrinth_detail,
 };
 
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 
+/// 一页搜索结果，连同中文查询的改写情况。
+#[derive(Debug)]
+pub struct SearchPage {
+    /// 两个平台的聚合结果。
+    pub result: AggregateResult,
+    /// 查询含汉字且资源类型适用时的改写情况；其余搜索为 `None`。
+    pub zh_query: Option<ZhQuery>,
+}
+
 impl Petalfall {
-    /// 聚合搜索第一页，两个平台都参与（CurseForge 仍受密钥与分类换算约束）。
+    /// 聚合搜索第一页，两个平台都参与（CurseForge 仍受密钥与分类换算约束），中文查询按默认方式改写。
     pub async fn search(&self, query: &SearchQuery) -> Result<AggregateResult> {
-        self.search_page(query, None, None).await
+        Ok(self
+            .search_page(query, None, None, ZhMode::Auto)
+            .await?
+            .result)
     }
 
-    /// 聚合搜索一页。`only` 为 `Some` 时只搜该平台；`cursor` 为上一页返回的游标，首页传 `None`。
+    /// 聚合搜索一页。`only` 为 `Some` 时只搜该平台；`cursor` 为上一页返回的游标，首页传 `None`；
+    /// `zh` 是用户对中文查询的选择。
     ///
     /// 单平台失败不影响另一平台（失败记在 [`AggregateResult::errors`]）；没有参与的平台及原因记在
     /// [`AggregateResult::skipped`]。
@@ -28,7 +42,9 @@ impl Petalfall {
         query: &SearchQuery,
         only: Option<Platform>,
         cursor: Option<&SearchCursor>,
-    ) -> Result<AggregateResult> {
+        zh: ZhMode,
+    ) -> Result<SearchPage> {
+        let _ = zh;
         let modrinth = ModrinthClient::new(self.http()).with_base_url(self.modrinth_base());
         let curseforge = if only == Some(Platform::Modrinth) {
             None
@@ -41,7 +57,10 @@ impl Petalfall {
             Some(Some(client)) => CurseForgeSource::Enabled(client),
         };
         let modrinth = (only != Some(Platform::CurseForge)).then_some(&modrinth);
-        Ok(aggregate_search(modrinth, curseforge_source, query, cursor).await)
+        Ok(SearchPage {
+            result: aggregate_search(modrinth, curseforge_source, query, cursor).await,
+            zh_query: None,
+        })
     }
 
     /// 取工程详情。CurseForge 的工程 id 必须是十进制数字。
@@ -86,7 +105,7 @@ impl Petalfall {
 mod tests {
     use crate::config::PetalfallConfig;
     use crate::facade::Petalfall;
-    use petalfall_modplatform::{Platform, SearchQuery, SkipReason};
+    use petalfall_modplatform::{Platform, SearchQuery, SkipReason, ZhMode};
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -160,9 +179,15 @@ mod tests {
         .with_curseforge_base(server.uri());
 
         let result = petalfall
-            .search_page(&SearchQuery::new("sodium"), Some(Platform::Modrinth), None)
+            .search_page(
+                &SearchQuery::new("sodium"),
+                Some(Platform::Modrinth),
+                None,
+                ZhMode::Auto,
+            )
             .await
-            .unwrap();
+            .unwrap()
+            .result;
         assert_eq!(result.hits.len(), 1);
         assert_eq!(result.skipped.len(), 1);
         assert_eq!(result.skipped[0].platform, Platform::CurseForge);

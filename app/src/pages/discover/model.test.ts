@@ -99,6 +99,7 @@ describe("搜索参数", () => {
       sort: "relevance",
       limit: PAGE_SIZE,
       cursor: null,
+      zh: "auto",
     });
     expect(searchArgsOf(DEFAULT_FILTERS, "   ", []).query).toBeNull();
     expect(PAGE_SIZE).toBe(24);
@@ -135,6 +136,7 @@ describe("搜索参数", () => {
         sort: "relevance",
         limit: PAGE_SIZE,
         cursor: null,
+        zh: "auto",
       });
       expect(searchArgsOf(fitMods(quilt), "", candidates).loaders).toEqual(["quilt", "fabric"]);
       expect(searchArgsOf(fitMods(neoNew), "", candidates).loaders).toEqual(["neoforge"]);

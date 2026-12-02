@@ -214,6 +214,7 @@ export function searchArgsOf(filters: DiscoverFilters, query: string, candidates
     sort: filters.sort,
     limit: PAGE_SIZE,
     cursor: null,
+    zh: "auto",
   };
 }
 

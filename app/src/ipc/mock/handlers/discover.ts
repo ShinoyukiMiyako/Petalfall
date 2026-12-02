@@ -69,6 +69,7 @@ function searchEntry(project: MockProject): SearchEntry {
     date_modified: project.dateModified,
     page_url: pageUrl(primary.platform, primary.slug),
     sources: project.sources.map(hitSource),
+    zh_name: null,
   };
 }
 
@@ -213,6 +214,7 @@ function searchResources(args: MockArgs): SearchResultDto {
     errors: [],
     skipped,
     next_cursor: exhausted ? null : { modrinth: side, curseforge: { ...side, absorbed: [] } },
+    zh_query: null,
   };
 }
 
@@ -281,6 +283,7 @@ function projectDetail(args: MockArgs): ProjectDetail {
     latest_version: latest === undefined ? null : latest,
     dependencies: dependencyProjects(platform, source),
     distribution_allowed: true,
+    zh_name: null,
   };
 }
 

@@ -22,6 +22,7 @@ const base: SearchArgs = {
   sort: "relevance",
   limit: 20,
   cursor: null,
+  zh: "auto",
 };
 
 beforeEach(() => {
@@ -66,6 +67,7 @@ describe("Tauri 里参数键与 Rust 形参一致", () => {
           sort: "relevance",
           limit: 20,
           cursor: null,
+          zh: "auto",
         },
       ],
       ["project_detail", { platform: "curseforge", projectId: "238222" }],

@@ -18,6 +18,48 @@ export type SortField = "relevance" | "downloads" | "follows" | "newest" | "upda
 export type SkipReason = "filtered" | "key_missing" | "category_unmapped";
 export type BodyFormat = "markdown" | "html";
 
+/** 中文名对照表里的条目种类：MC 百科的模组条目与整合包条目。 */
+export type ZhKind = "mod" | "modpack";
+
+/** 挂在搜索卡与详情上的中文名，来自内置的 MC 百科中文名对照表。 */
+export interface ZhName {
+  kind: ZhKind;
+  mcmod_id: number;
+  /** 主中文名。 */
+  zh: string;
+  /** 英文名；对照表里没有时为 null。 */
+  en: string | null;
+  /** MC 百科条目页。 */
+  mcmod_url: string;
+}
+
+/** 中文查询的一个候选条目。 */
+export interface ZhCandidate {
+  kind: ZhKind;
+  mcmod_id: number;
+  zh: string;
+  en: string | null;
+}
+
+/** 中文查询实际怎么处理的：按第 1 名改写 / 按指定候选改写 / 按原文 / 对照表里没有匹配、按原文。 */
+export type ZhOutcome = "auto" | "picked" | "raw" | "no_match";
+
+/** 中文查询的改写情况。 */
+export interface ZhQuery {
+  /** 用户输入的原文。 */
+  input: string;
+  /** 实际发给两个平台的关键词；没有改写时等于 input。 */
+  sent: string;
+  outcome: ZhOutcome;
+  /** 本次按它搜的候选；raw 与 no_match 时为 null。 */
+  used: ZhCandidate | null;
+  /** 其余候选，按名次排列，最多 5 个，不含 used。 */
+  others: ZhCandidate[];
+}
+
+/** 对中文查询的选择：按第 1 名改写、按原文、按指定候选改写。翻页时原样带上。 */
+export type ZhChoice = "auto" | "raw" | `pick:${ZhKind}:${number}`;
+
 /** 合并卡里某一个平台的那份工程。 */
 export interface HitSource {
   platform: PlatformId;
@@ -48,6 +90,8 @@ export interface SearchEntry {
   date_modified: string | null;
   page_url: string | null;
   sources: HitSource[];
+  /** 中文名；对照表里没有这个工程时为 null。 */
+  zh_name: ZhName | null;
 }
 
 export interface PlatformCursor {
@@ -77,6 +121,8 @@ export interface SearchResultDto {
   skipped: SkippedPlatform[];
   /** 下一页游标；null 表示到底。 */
   next_cursor: SearchCursor | null;
+  /** 中文查询的改写情况；查询不含汉字或资源类型不适用（资源包、光影）时为 null。 */
+  zh_query: ZhQuery | null;
 }
 
 export interface SearchArgs {
@@ -95,6 +141,8 @@ export interface SearchArgs {
   limit: number;
   /** 首页传 null。 */
   cursor: SearchCursor | null;
+  /** 对中文查询的选择；查询不含汉字时后端不看它。 */
+  zh: ZhChoice;
 }
 
 /** 详情页「必需前置」里的一项。 */
@@ -136,6 +184,8 @@ export interface ProjectDetail {
   dependencies: DependencyProject[];
   /** CurseForge 作者禁止第三方分发时为 false：只能去网页下载。 */
   distribution_allowed: boolean;
+  /** 中文名；对照表里没有这个工程时为 null。 */
+  zh_name: ZhName | null;
 }
 
 export interface ModInstallOutcomeDto {
