@@ -63,26 +63,101 @@ struct Inner {
 struct PluginState {
     /// 激活与调用都在这把锁里，同一插件的调用因此串行。
     slot: Mutex<Option<Active>>,
-    /// 持着 `slot` 的那次调用：它按哪份登记项跑、怎样取消它。
-    running: StdMutex<Option<Running>>,
-    /// 当前槽位实例的生命周期取消令牌，供 `settle` 在 `slot` 被占用时立即中止后台未等待调用。
-    lifecycle: StdMutex<Option<CancellationToken>>,
+    /// 运行态、槽位元信息与退场清槽标记受同一把同步锁保护，确保 `settle` 与 `call_in` 原子协作。
+    meta: StdMutex<StateMeta>,
     last_used: StdMutex<Instant>,
 }
 
+#[derive(Default)]
+struct StateMeta {
+    next_run_id: u64,
+    /// 持着 `slot` 的那次调用：它按哪份登记项跑、怎样取消它。
+    running: Option<Running>,
+    /// 当前留在 `slot` 里的实例依据与生命周期令牌（与 `slot` 同步更新）。
+    slotted: Option<Slotted>,
+    /// `settle` 发现槽位与当前登记项不符但抢不到 `slot` 时置位，由持锁方退出前或在释放 `slot` 后补清。
+    evict_on_exit: bool,
+}
+
 struct Running {
+    run_id: u64,
     /// 还没读登记项时为 None；若在此窗口内发生过 `settle`，置 `reconciled_before_pin` 让调用方重读登记表。
     entry: Option<RegistryEntry>,
     reconciled_before_pin: bool,
     cancel: CancellationToken,
 }
 
-/// 调用结束（含中途返回）时清掉 [`PluginState::running`]。
-struct RunningGuard<'a>(&'a PluginState);
+struct Slotted {
+    entry: RegistryEntry,
+    lifecycle: CancellationToken,
+}
 
-impl Drop for RunningGuard<'_> {
+/// 持有 `slot` 与对应 `running` 记录的会话守卫：无论正常返回、错误退出还是 future 被丢弃，
+/// 都先在持 `slot` 期间按退场标记清槽，再释放 `slot`，随后按 `run_id` 清 `running` 并复核 `evict_on_exit`。
+struct SlotSession<'a> {
+    state: &'a PluginState,
+    slot: Option<tokio::sync::MutexGuard<'a, Option<Active>>>,
+    run_id: u64,
+    cancel: CancellationToken,
+}
+
+impl SlotSession<'_> {
+    fn slot(&self) -> &Option<Active> {
+        self.slot.as_ref().expect("会话期间始终持有槽位锁")
+    }
+
+    fn set_active(&mut self, active: Active) {
+        let slotted = Slotted {
+            entry: active.entry.clone(),
+            lifecycle: active.handle.lifecycle_token(),
+        };
+        **self.slot.as_mut().expect("会话期间始终持有槽位锁") = Some(active);
+        let mut meta = self.state.meta.lock().expect("状态锁不会在持锁时崩溃");
+        meta.slotted = Some(slotted);
+        meta.evict_on_exit = false;
+    }
+
+    fn clear_slot(&mut self) {
+        **self.slot.as_mut().expect("会话期间始终持有槽位锁") = None;
+        let mut meta = self.state.meta.lock().expect("状态锁不会在持锁时崩溃");
+        meta.slotted = None;
+        meta.evict_on_exit = false;
+    }
+}
+
+impl Drop for SlotSession<'_> {
     fn drop(&mut self) {
-        *self.0.running.lock().expect("在跑调用的锁不会在持锁时崩溃") = None;
+        if let Some(mut slot) = self.slot.take() {
+            {
+                let mut meta = self.state.meta.lock().expect("状态锁不会在持锁时崩溃");
+                let should_clear = slot.as_ref().is_some_and(|active| {
+                    meta.evict_on_exit
+                        || self.cancel.is_cancelled()
+                        || active.handle.is_poisoned()
+                        || active.handle.lifecycle_token().is_cancelled()
+                });
+                if should_clear {
+                    *slot = None;
+                    meta.slotted = None;
+                    meta.evict_on_exit = false;
+                }
+            }
+            drop(slot);
+        }
+        let retry_evict = {
+            let mut meta = self.state.meta.lock().expect("状态锁不会在持锁时崩溃");
+            if meta
+                .running
+                .as_ref()
+                .is_some_and(|running| running.run_id == self.run_id)
+            {
+                meta.running = None;
+            }
+            meta.evict_on_exit
+        };
+        if retry_evict {
+            self.state.try_evict_marked();
+        }
     }
 }
 
@@ -90,27 +165,8 @@ impl PluginState {
     fn new() -> Self {
         Self {
             slot: Mutex::new(None),
-            running: StdMutex::new(None),
-            lifecycle: StdMutex::new(None),
+            meta: StdMutex::new(StateMeta::default()),
             last_used: StdMutex::new(Instant::now()),
-        }
-    }
-
-    fn set_lifecycle(&self, token: Option<CancellationToken>) {
-        *self
-            .lifecycle
-            .lock()
-            .expect("生命周期令牌的锁不会在持锁时崩溃") = token;
-    }
-
-    fn cancel_lifecycle(&self) {
-        if let Some(token) = self
-            .lifecycle
-            .lock()
-            .expect("生命周期令牌的锁不会在持锁时崩溃")
-            .as_ref()
-        {
-            token.cancel();
         }
     }
 
@@ -126,19 +182,35 @@ impl PluginState {
     }
 
     /// 拿到 `slot` 之后、读登记项之前调用。
-    fn begin(&self, cancel: CancellationToken) -> RunningGuard<'_> {
-        *self.running.lock().expect("在跑调用的锁不会在持锁时崩溃") = Some(Running {
-            entry: None,
-            reconciled_before_pin: false,
+    fn begin_session<'a>(
+        &'a self,
+        slot: tokio::sync::MutexGuard<'a, Option<Active>>,
+        cancel: CancellationToken,
+    ) -> SlotSession<'a> {
+        let run_id = {
+            let mut meta = self.meta.lock().expect("状态锁不会在持锁时崩溃");
+            meta.next_run_id = meta.next_run_id.wrapping_add(1);
+            let run_id = meta.next_run_id;
+            meta.running = Some(Running {
+                run_id,
+                entry: None,
+                reconciled_before_pin: false,
+                cancel: cancel.clone(),
+            });
+            run_id
+        };
+        SlotSession {
+            state: self,
+            slot: Some(slot),
+            run_id,
             cancel,
-        });
-        RunningGuard(self)
+        }
     }
 
     /// 固定本次调用依据的登记项；若读表期间发生过 `settle`，返回 `false` 要求调用方重读。
     fn pin(&self, entry: &RegistryEntry) -> bool {
-        let mut guard = self.running.lock().expect("在跑调用的锁不会在持锁时崩溃");
-        let Some(running) = guard.as_mut() else {
+        let mut meta = self.meta.lock().expect("状态锁不会在持锁时崩溃");
+        let Some(running) = meta.running.as_mut() else {
             return false;
         };
         if running.reconciled_before_pin {
@@ -149,44 +221,61 @@ impl PluginState {
         true
     }
 
-    /// 对照此刻的登记项（插件不该再跑时为 None）：按别的登记项在跑的调用取消，对不上的闲置实例释放。
-    /// 返回是否释放了实例。
-    fn settle(&self, current: Option<&RegistryEntry>) -> bool {
-        let mut cancel_detached = false;
-        if let Some(running) = self
-            .running
+    fn evict_pending(&self) -> bool {
+        self.meta
             .lock()
-            .expect("在跑调用的锁不会在持锁时崩溃")
-            .as_mut()
+            .expect("状态锁不会在持锁时崩溃")
+            .evict_on_exit
+    }
+
+    fn try_evict_marked(&self) -> bool {
+        let Ok(mut slot) = self.slot.try_lock() else {
+            return false;
+        };
+        let mut meta = self.meta.lock().expect("状态锁不会在持锁时崩溃");
+        let should_clear = slot.as_ref().is_some_and(|active| {
+            meta.evict_on_exit || active.handle.lifecycle_token().is_cancelled()
+        });
+        if should_clear {
+            *slot = None;
+            meta.slotted = None;
+            meta.evict_on_exit = false;
+            true
+        } else {
+            if slot.is_none() {
+                meta.slotted = None;
+                meta.evict_on_exit = false;
+            }
+            false
+        }
+    }
+
+    /// 对照此刻的登记项（插件不该再跑时为 None）：按别的登记项在跑的调用取消，
+    /// 槽位实例与 `current` 不符时立即取消其生命周期并置退场清槽标记，闲置时当场释放。
+    /// 返回是否立即释放了实例。
+    fn settle(&self, current: Option<&RegistryEntry>) -> bool {
+        let mut need_evict = false;
         {
-            match &running.entry {
-                Some(entry) if current != Some(entry) => {
-                    running.cancel.cancel();
-                    cancel_detached = true;
+            let mut meta = self.meta.lock().expect("状态锁不会在持锁时崩溃");
+            if let Some(running) = meta.running.as_mut() {
+                match &running.entry {
+                    Some(entry) if current != Some(entry) => running.cancel.cancel(),
+                    None => running.reconciled_before_pin = true,
+                    _ => {}
                 }
-                None => {
-                    running.reconciled_before_pin = true;
-                    cancel_detached = true;
-                }
-                _ => {}
             }
-        }
-        if cancel_detached {
-            self.cancel_lifecycle();
-        }
-        // 锁着说明有调用在跑，上面已置取消或重读标记，由调用结束时清理槽位。
-        match self.slot.try_lock() {
-            Ok(mut slot)
-                if slot
-                    .as_ref()
-                    .is_some_and(|active| current != Some(&active.entry)) =>
+            if let Some(slotted) = meta.slotted.as_ref()
+                && current != Some(&slotted.entry)
             {
-                *slot = None;
-                self.set_lifecycle(None);
-                true
+                slotted.lifecycle.cancel();
+                meta.evict_on_exit = true;
+                need_evict = true;
             }
-            _ => false,
         }
+        if !need_evict {
+            return false;
+        }
+        self.try_evict_marked()
     }
 }
 
@@ -201,7 +290,10 @@ struct Active {
 
 impl Active {
     async fn current(&self, entry: &RegistryEntry) -> Result<bool, PluginError> {
-        if self.handle.is_poisoned() || self.entry != *entry {
+        if self.handle.is_poisoned()
+            || self.handle.lifecycle_token().is_cancelled()
+            || self.entry != *entry
+        {
             return Ok(false);
         }
         match &self.watch {
@@ -684,7 +776,9 @@ impl PluginRuntimeManager {
             if let Ok(mut slot) = state.slot.try_lock()
                 && slot.take().is_some()
             {
-                state.set_lifecycle(None);
+                let mut meta = state.meta.lock().expect("状态锁不会在持锁时崩溃");
+                meta.slotted = None;
+                meta.evict_on_exit = false;
                 tracing::info!(plugin = id, "已释放空闲的插件实例");
                 released += 1;
             }
@@ -894,40 +988,36 @@ impl PluginRuntimeManager {
         request: Request<'_>,
     ) -> Result<Called, PluginError> {
         let system = &self.inner.system;
-        let mut slot = state.slot.lock().await;
+        let slot = state.slot.lock().await;
         let cancel = CancellationToken::new();
-        let _running = state.begin(cancel.clone());
+        let mut session = state.begin_session(slot, cancel.clone());
         // 排队期间或读表到 pin 之间登记表可能又变了：按拿到锁并固定下来的那一刻的登记表跑。
         let entry = loop {
             if let Err(err) = system.ensure_running().await {
-                *slot = None;
-                state.set_lifecycle(None);
+                session.clear_slot();
                 return Err(err);
             }
             let entry = match system.entry(plugin.as_str()).await {
                 Ok(entry) => entry,
                 Err(err) => {
-                    *slot = None;
-                    state.set_lifecycle(None);
+                    session.clear_slot();
                     return Err(err);
                 }
             };
             if let Err(err) = runnable(plugin.as_str(), &entry) {
-                *slot = None;
-                state.set_lifecycle(None);
+                session.clear_slot();
                 return Err(err);
             }
             if state.pin(&entry) {
                 break entry;
             }
         };
-        if let Some(active) = slot.as_ref()
+        if let Some(active) = session.slot().as_ref()
             && !active.current(&entry).await?
         {
-            *slot = None;
-            state.set_lifecycle(None);
+            session.clear_slot();
         }
-        if slot.is_none() {
+        if session.slot().is_none() {
             let installed = load_installed_for_entry(system.paths(), &plugin, &entry).await?;
             // 先按清单核对目标：纯声明的命令、不存在的面板都不必激活。
             check_target(&plugin, &installed.manifest, &request)?;
@@ -938,13 +1028,12 @@ impl PluginRuntimeManager {
                         drop(active);
                         return Err(self.failed(&plugin, &name, CallError::Cancelled).await);
                     }
-                    state.set_lifecycle(Some(active.handle.lifecycle_token()));
-                    *slot = Some(active);
+                    session.set_active(active);
                 }
                 Err((name, err)) => return Err(self.failed(&plugin, &name, err).await),
             }
         }
-        let active = slot.as_ref().expect("上面刚确认或建好实例");
+        let active = session.slot().as_ref().expect("上面刚确认或建好实例");
         check_target(&plugin, &active.manifest, &request)?;
         let handle = &active.handle;
         let outcome = match request {
@@ -967,14 +1056,14 @@ impl PluginRuntimeManager {
         };
         let open_url_hosts = declared_open_url(&active.manifest);
         let name = active.manifest.name.clone();
-        let still_current =
-            !cancel.is_cancelled() && self.entry_matches(&plugin, &active.entry).await;
-        if active.handle.is_poisoned()
-            || !still_current
-            || matches!(outcome, Err(CallError::Cancelled))
-        {
-            *slot = None;
-            state.set_lifecycle(None);
+        let poisoned = active.handle.is_poisoned();
+        let lifecycle_cancelled = active.handle.lifecycle_token().is_cancelled();
+        let still_current = !cancel.is_cancelled()
+            && !state.evict_pending()
+            && !lifecycle_cancelled
+            && self.entry_matches(&plugin, &active.entry).await;
+        if poisoned || !still_current || matches!(outcome, Err(CallError::Cancelled)) {
+            session.clear_slot();
         }
         let outcome = match outcome {
             Ok(_) if !still_current => Err(CallError::Cancelled),
@@ -2366,7 +2455,8 @@ mod tests {
         // 1. begin 与 pin 之间发生 settle 时，pin 必须返回 false 要求重读，不能把旧登记项钉进去。
         let state = PluginState::new();
         let cancel = CancellationToken::new();
-        let _guard = state.begin(cancel.clone());
+        let slot = state.slot.lock().await;
+        let _guard = state.begin_session(slot, cancel.clone());
         state.settle(None);
         assert!(
             !state.pin(&old_entry),
@@ -2712,5 +2802,100 @@ mod tests {
             }
             other => panic!("finish_view 钓鱼链接原因应隐藏，实际：{other:?}"),
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn unrelated_settle_keeps_healthy_lifecycle_and_slot_exit_evicts_marked_instance() {
+        let dir = tempfile::tempdir().unwrap();
+        let network =
+            json!([{"kind": "network", "hosts": ["api.example.net"], "reason": "后台拉取"}]);
+        let healthy = inline(
+            dir.path(),
+            "healthy",
+            network,
+            &text_panel(
+                r#"
+                petalfall.net.fetch({ url: 'https://api.example.net/bg' }).catch(() => {});
+                return 'ok';
+                "#,
+            ),
+        );
+        let h = start(dir, &[healthy]).await;
+        let id = "org.example.healthy";
+        *h.net.delay.lock().unwrap() = Duration::from_secs(30);
+
+        assert_eq!(text(&render(&h, id).await.unwrap()), "ok");
+        assert_eq!(h.manager.live_instances(), 1);
+        for _ in 0..200 {
+            if !h.net.tokens.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(h.net.tokens.lock().unwrap().len(), 1);
+
+        let state = h.manager.state(id);
+        let entry = h.system.entry(id).await.unwrap();
+
+        // 1. begin..pin 窗口内收到无关的 Change::All（该插件 entry 未变）时，不得取消健康实例的 lifecycle。
+        {
+            let slot = state.slot.lock().await;
+            let _session = state.begin_session(slot, CancellationToken::new());
+            state.settle(Some(&entry));
+            assert!(
+                !h.net.tokens.lock().unwrap()[0].is_cancelled(),
+                "无关对账不得取消健康实例的生命周期令牌"
+            );
+            assert!(!state.pin(&entry));
+            assert!(state.pin(&entry));
+        }
+        assert_eq!(h.manager.live_instances(), 1);
+        assert_eq!(text(&render(&h, id).await.unwrap()), "ok");
+
+        // 2. 若槽内句柄的 lifecycle 已被取消，Active::current 必须返回 false 触发重新激活而非复用报 Cancelled。
+        {
+            let slot = state.slot.lock().await;
+            let active = slot.as_ref().expect("槽位有实例");
+            active.handle.lifecycle_token().cancel();
+            assert!(
+                !active.current(&entry).await.unwrap(),
+                "已取消生命周期的句柄不得被复用"
+            );
+        }
+        assert_eq!(text(&render(&h, id).await.unwrap()), "ok");
+        assert_eq!(h.manager.live_instances(), 1);
+
+        // 3. 持槽退场/failed 窗口内发生 settle(None)（slot.try_lock 失败）：
+        // 后台调用立即收到取消，且 SlotSession 释放时必清槽不滞留旧实例。
+        for _ in 0..200 {
+            if h.net.tokens.lock().unwrap().len() >= 3 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let latest_token = h.net.tokens.lock().unwrap().last().unwrap().clone();
+        assert!(!latest_token.is_cancelled());
+        {
+            let slot = state.slot.lock().await;
+            let _session = state.begin_session(slot, CancellationToken::new());
+            assert!(state.pin(&entry));
+            // 此时槽位被占，settle(None) 拿不到 slot，只能靠取消 slotted.lifecycle + 置 evict_on_exit。
+            assert!(!state.settle(None));
+            for _ in 0..100 {
+                if latest_token.is_cancelled() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert!(
+                latest_token.is_cancelled(),
+                "持槽期间 settle(None) 也必须立即取消后台未等待调用"
+            );
+        }
+        assert_eq!(
+            h.manager.live_instances(),
+            0,
+            "SlotSession 退出后必须立即清槽，不得滞留旧实例"
+        );
     }
 }
