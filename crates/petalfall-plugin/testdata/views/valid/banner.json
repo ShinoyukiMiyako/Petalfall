@@ -1,0 +1,6 @@
+{
+  "type": "banner",
+  "tone": "critical",
+  "title": "服务器已离线",
+  "text": "预计 30 分钟后恢复。\n期间存档不受影响。"
+}

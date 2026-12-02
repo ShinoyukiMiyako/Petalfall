@@ -1,0 +1,30 @@
+{
+  "type": "column",
+  "children": [
+    {
+      "type": "text",
+      "text": "公告"
+    },
+    {
+      "type": "list",
+      "items": [
+        {
+          "key": "a",
+          "title": "正常",
+          "trailing": {
+            "type": "badge",
+            "text": "新"
+          }
+        },
+        {
+          "key": "b",
+          "title": "尾部是文本",
+          "trailing": {
+            "type": "text",
+            "text": "不允许"
+          }
+        }
+      ]
+    }
+  ]
+}

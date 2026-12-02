@@ -1,0 +1,31 @@
+{
+  "type": "list",
+  "items": [
+    {
+      "key": "a",
+      "title": "周六例行维护",
+      "subtitle": "20:00 至 22:00",
+      "trailing": {
+        "type": "badge",
+        "text": "计划",
+        "tone": "info"
+      }
+    },
+    {
+      "key": "b",
+      "title": "新地图开放",
+      "trailing": {
+        "type": "button",
+        "label": "详情",
+        "action": "open-detail",
+        "payload": {
+          "id": "b"
+        }
+      }
+    },
+    {
+      "key": "c",
+      "title": "没有尾部的条目"
+    }
+  ]
+}

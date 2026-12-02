@@ -1,0 +1,6 @@
+{
+  "type": "button",
+  "label": "规则",
+  "action": "rules",
+  "openUrl": "https://example.org/rules"
+}

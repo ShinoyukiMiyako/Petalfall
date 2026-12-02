@@ -1,0 +1,1038 @@
+{
+  "type": "column",
+  "gap": "normal",
+  "children": [
+    {
+      "type": "text",
+      "key": "title",
+      "text": "服务器公告板",
+      "role": "heading"
+    },
+    {
+      "type": "banner",
+      "key": "maintenance",
+      "tone": "info",
+      "title": "本周六 20:00 例行维护",
+      "text": "维护约两小时，期间无法登录。"
+    },
+    {
+      "type": "row",
+      "key": "status",
+      "align": "between",
+      "children": [
+        {
+          "type": "badge",
+          "key": "players",
+          "text": "在线 12 人",
+          "tone": "positive"
+        },
+        {
+          "type": "badge",
+          "key": "version",
+          "text": "1.21.1"
+        },
+        {
+          "type": "button",
+          "key": "reload",
+          "label": "刷新",
+          "action": "reload"
+        }
+      ]
+    },
+    {
+      "type": "kv",
+      "key": "info",
+      "items": [
+        {
+          "label": "地址",
+          "value": "play.example.org"
+        },
+        {
+          "label": "版本",
+          "value": "1.21.1"
+        },
+        {
+          "label": "在线",
+          "value": "12 / 40"
+        },
+        {
+          "label": "延迟",
+          "value": "38 ms"
+        },
+        {
+          "label": "上次重启",
+          "value": "2026-11-30 04:00"
+        },
+        {
+          "label": "管理员",
+          "value": "3 人在线"
+        }
+      ]
+    },
+    {
+      "type": "progress",
+      "key": "pack",
+      "value": 0.6,
+      "label": "资源包同步",
+      "tone": "info"
+    },
+    {
+      "type": "divider",
+      "key": "sep1"
+    },
+    {
+      "type": "text",
+      "key": "recent",
+      "text": "近期公告",
+      "role": "heading"
+    },
+    {
+      "type": "list",
+      "key": "notices",
+      "items": [
+        {
+          "key": "n1",
+          "title": "第 1 条活动公告",
+          "subtitle": "2026-11-02 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n2",
+          "title": "第 2 条通知公告",
+          "subtitle": "2026-11-03 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "通知",
+            "tone": "info"
+          }
+        },
+        {
+          "key": "n3",
+          "title": "第 3 条更新公告",
+          "subtitle": "2026-11-04 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n4",
+          "title": "第 4 条维护公告",
+          "subtitle": "2026-11-05 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "维护",
+            "tone": "caution"
+          }
+        },
+        {
+          "key": "n5",
+          "title": "第 5 条活动公告",
+          "subtitle": "2026-11-06 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n6",
+          "title": "第 6 条通知公告",
+          "subtitle": "2026-11-07 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "通知",
+            "tone": "info"
+          }
+        },
+        {
+          "key": "n7",
+          "title": "第 7 条更新公告",
+          "subtitle": "2026-11-08 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n8",
+          "title": "第 8 条维护公告",
+          "subtitle": "2026-11-09 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "维护",
+            "tone": "caution"
+          }
+        },
+        {
+          "key": "n9",
+          "title": "第 9 条活动公告",
+          "subtitle": "2026-11-10 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n10",
+          "title": "第 10 条通知公告",
+          "subtitle": "2026-11-11 发布",
+          "trailing": {
+            "type": "button",
+            "label": "详情",
+            "variant": "quiet",
+            "action": "open-notice",
+            "payload": {
+              "id": "n10"
+            }
+          }
+        },
+        {
+          "key": "n11",
+          "title": "第 11 条更新公告",
+          "subtitle": "2026-11-12 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n12",
+          "title": "第 12 条维护公告",
+          "subtitle": "2026-11-13 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "维护",
+            "tone": "caution"
+          }
+        },
+        {
+          "key": "n13",
+          "title": "第 13 条活动公告",
+          "subtitle": "2026-11-14 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n14",
+          "title": "第 14 条通知公告",
+          "subtitle": "2026-11-15 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "通知",
+            "tone": "info"
+          }
+        },
+        {
+          "key": "n15",
+          "title": "第 15 条更新公告",
+          "subtitle": "2026-11-16 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n16",
+          "title": "第 16 条维护公告",
+          "subtitle": "2026-11-17 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "维护",
+            "tone": "caution"
+          }
+        },
+        {
+          "key": "n17",
+          "title": "第 17 条活动公告",
+          "subtitle": "2026-11-18 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n18",
+          "title": "第 18 条通知公告",
+          "subtitle": "2026-11-19 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "通知",
+            "tone": "info"
+          }
+        },
+        {
+          "key": "n19",
+          "title": "第 19 条更新公告",
+          "subtitle": "2026-11-20 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n20",
+          "title": "第 20 条维护公告",
+          "subtitle": "2026-11-21 发布",
+          "trailing": {
+            "type": "button",
+            "label": "详情",
+            "variant": "quiet",
+            "action": "open-notice",
+            "payload": {
+              "id": "n20"
+            }
+          }
+        },
+        {
+          "key": "n21",
+          "title": "第 21 条活动公告",
+          "subtitle": "2026-11-22 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n22",
+          "title": "第 22 条通知公告",
+          "subtitle": "2026-11-23 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "通知",
+            "tone": "info"
+          }
+        },
+        {
+          "key": "n23",
+          "title": "第 23 条更新公告",
+          "subtitle": "2026-11-24 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n24",
+          "title": "第 24 条维护公告",
+          "subtitle": "2026-11-25 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "维护",
+            "tone": "caution"
+          }
+        },
+        {
+          "key": "n25",
+          "title": "第 25 条活动公告",
+          "subtitle": "2026-11-26 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n26",
+          "title": "第 26 条通知公告",
+          "subtitle": "2026-11-27 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "通知",
+            "tone": "info"
+          }
+        },
+        {
+          "key": "n27",
+          "title": "第 27 条更新公告",
+          "subtitle": "2026-11-28 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n28",
+          "title": "第 28 条维护公告",
+          "subtitle": "2026-11-01 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "维护",
+            "tone": "caution"
+          }
+        },
+        {
+          "key": "n29",
+          "title": "第 29 条活动公告",
+          "subtitle": "2026-11-02 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n30",
+          "title": "第 30 条通知公告",
+          "subtitle": "2026-11-03 发布",
+          "trailing": {
+            "type": "button",
+            "label": "详情",
+            "variant": "quiet",
+            "action": "open-notice",
+            "payload": {
+              "id": "n30"
+            }
+          }
+        },
+        {
+          "key": "n31",
+          "title": "第 31 条更新公告",
+          "subtitle": "2026-11-04 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n32",
+          "title": "第 32 条维护公告",
+          "subtitle": "2026-11-05 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "维护",
+            "tone": "caution"
+          }
+        },
+        {
+          "key": "n33",
+          "title": "第 33 条活动公告",
+          "subtitle": "2026-11-06 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n34",
+          "title": "第 34 条通知公告",
+          "subtitle": "2026-11-07 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "通知",
+            "tone": "info"
+          }
+        },
+        {
+          "key": "n35",
+          "title": "第 35 条更新公告",
+          "subtitle": "2026-11-08 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n36",
+          "title": "第 36 条维护公告",
+          "subtitle": "2026-11-09 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "维护",
+            "tone": "caution"
+          }
+        },
+        {
+          "key": "n37",
+          "title": "第 37 条活动公告",
+          "subtitle": "2026-11-10 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n38",
+          "title": "第 38 条通知公告",
+          "subtitle": "2026-11-11 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "通知",
+            "tone": "info"
+          }
+        },
+        {
+          "key": "n39",
+          "title": "第 39 条更新公告",
+          "subtitle": "2026-11-12 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n40",
+          "title": "第 40 条维护公告",
+          "subtitle": "2026-11-13 发布",
+          "trailing": {
+            "type": "button",
+            "label": "详情",
+            "variant": "quiet",
+            "action": "open-notice",
+            "payload": {
+              "id": "n40"
+            }
+          }
+        },
+        {
+          "key": "n41",
+          "title": "第 41 条活动公告",
+          "subtitle": "2026-11-14 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n42",
+          "title": "第 42 条通知公告",
+          "subtitle": "2026-11-15 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "通知",
+            "tone": "info"
+          }
+        },
+        {
+          "key": "n43",
+          "title": "第 43 条更新公告",
+          "subtitle": "2026-11-16 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n44",
+          "title": "第 44 条维护公告",
+          "subtitle": "2026-11-17 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "维护",
+            "tone": "caution"
+          }
+        },
+        {
+          "key": "n45",
+          "title": "第 45 条活动公告",
+          "subtitle": "2026-11-18 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n46",
+          "title": "第 46 条通知公告",
+          "subtitle": "2026-11-19 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "通知",
+            "tone": "info"
+          }
+        },
+        {
+          "key": "n47",
+          "title": "第 47 条更新公告",
+          "subtitle": "2026-11-20 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n48",
+          "title": "第 48 条维护公告",
+          "subtitle": "2026-11-21 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "维护",
+            "tone": "caution"
+          }
+        },
+        {
+          "key": "n49",
+          "title": "第 49 条活动公告",
+          "subtitle": "2026-11-22 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n50",
+          "title": "第 50 条通知公告",
+          "subtitle": "2026-11-23 发布",
+          "trailing": {
+            "type": "button",
+            "label": "详情",
+            "variant": "quiet",
+            "action": "open-notice",
+            "payload": {
+              "id": "n50"
+            }
+          }
+        },
+        {
+          "key": "n51",
+          "title": "第 51 条更新公告",
+          "subtitle": "2026-11-24 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n52",
+          "title": "第 52 条维护公告",
+          "subtitle": "2026-11-25 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "维护",
+            "tone": "caution"
+          }
+        },
+        {
+          "key": "n53",
+          "title": "第 53 条活动公告",
+          "subtitle": "2026-11-26 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n54",
+          "title": "第 54 条通知公告",
+          "subtitle": "2026-11-27 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "通知",
+            "tone": "info"
+          }
+        },
+        {
+          "key": "n55",
+          "title": "第 55 条更新公告",
+          "subtitle": "2026-11-28 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n56",
+          "title": "第 56 条维护公告",
+          "subtitle": "2026-11-01 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "维护",
+            "tone": "caution"
+          }
+        },
+        {
+          "key": "n57",
+          "title": "第 57 条活动公告",
+          "subtitle": "2026-11-02 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n58",
+          "title": "第 58 条通知公告",
+          "subtitle": "2026-11-03 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "通知",
+            "tone": "info"
+          }
+        },
+        {
+          "key": "n59",
+          "title": "第 59 条更新公告",
+          "subtitle": "2026-11-04 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n60",
+          "title": "第 60 条维护公告",
+          "subtitle": "2026-11-05 发布",
+          "trailing": {
+            "type": "button",
+            "label": "详情",
+            "variant": "quiet",
+            "action": "open-notice",
+            "payload": {
+              "id": "n60"
+            }
+          }
+        },
+        {
+          "key": "n61",
+          "title": "第 61 条活动公告",
+          "subtitle": "2026-11-06 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n62",
+          "title": "第 62 条通知公告",
+          "subtitle": "2026-11-07 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "通知",
+            "tone": "info"
+          }
+        },
+        {
+          "key": "n63",
+          "title": "第 63 条更新公告",
+          "subtitle": "2026-11-08 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n64",
+          "title": "第 64 条维护公告",
+          "subtitle": "2026-11-09 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "维护",
+            "tone": "caution"
+          }
+        },
+        {
+          "key": "n65",
+          "title": "第 65 条活动公告",
+          "subtitle": "2026-11-10 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n66",
+          "title": "第 66 条通知公告",
+          "subtitle": "2026-11-11 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "通知",
+            "tone": "info"
+          }
+        },
+        {
+          "key": "n67",
+          "title": "第 67 条更新公告",
+          "subtitle": "2026-11-12 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n68",
+          "title": "第 68 条维护公告",
+          "subtitle": "2026-11-13 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "维护",
+            "tone": "caution"
+          }
+        },
+        {
+          "key": "n69",
+          "title": "第 69 条活动公告",
+          "subtitle": "2026-11-14 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n70",
+          "title": "第 70 条通知公告",
+          "subtitle": "2026-11-15 发布",
+          "trailing": {
+            "type": "button",
+            "label": "详情",
+            "variant": "quiet",
+            "action": "open-notice",
+            "payload": {
+              "id": "n70"
+            }
+          }
+        },
+        {
+          "key": "n71",
+          "title": "第 71 条更新公告",
+          "subtitle": "2026-11-16 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n72",
+          "title": "第 72 条维护公告",
+          "subtitle": "2026-11-17 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "维护",
+            "tone": "caution"
+          }
+        },
+        {
+          "key": "n73",
+          "title": "第 73 条活动公告",
+          "subtitle": "2026-11-18 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n74",
+          "title": "第 74 条通知公告",
+          "subtitle": "2026-11-19 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "通知",
+            "tone": "info"
+          }
+        },
+        {
+          "key": "n75",
+          "title": "第 75 条更新公告",
+          "subtitle": "2026-11-20 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n76",
+          "title": "第 76 条维护公告",
+          "subtitle": "2026-11-21 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "维护",
+            "tone": "caution"
+          }
+        },
+        {
+          "key": "n77",
+          "title": "第 77 条活动公告",
+          "subtitle": "2026-11-22 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n78",
+          "title": "第 78 条通知公告",
+          "subtitle": "2026-11-23 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "通知",
+            "tone": "info"
+          }
+        },
+        {
+          "key": "n79",
+          "title": "第 79 条更新公告",
+          "subtitle": "2026-11-24 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n80",
+          "title": "第 80 条维护公告",
+          "subtitle": "2026-11-25 发布",
+          "trailing": {
+            "type": "button",
+            "label": "详情",
+            "variant": "quiet",
+            "action": "open-notice",
+            "payload": {
+              "id": "n80"
+            }
+          }
+        },
+        {
+          "key": "n81",
+          "title": "第 81 条活动公告",
+          "subtitle": "2026-11-26 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n82",
+          "title": "第 82 条通知公告",
+          "subtitle": "2026-11-27 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "通知",
+            "tone": "info"
+          }
+        },
+        {
+          "key": "n83",
+          "title": "第 83 条更新公告",
+          "subtitle": "2026-11-28 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n84",
+          "title": "第 84 条维护公告",
+          "subtitle": "2026-11-01 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "维护",
+            "tone": "caution"
+          }
+        },
+        {
+          "key": "n85",
+          "title": "第 85 条活动公告",
+          "subtitle": "2026-11-02 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        },
+        {
+          "key": "n86",
+          "title": "第 86 条通知公告",
+          "subtitle": "2026-11-03 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "通知",
+            "tone": "info"
+          }
+        },
+        {
+          "key": "n87",
+          "title": "第 87 条更新公告",
+          "subtitle": "2026-11-04 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "更新",
+            "tone": "neutral"
+          }
+        },
+        {
+          "key": "n88",
+          "title": "第 88 条维护公告",
+          "subtitle": "2026-11-05 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "维护",
+            "tone": "caution"
+          }
+        },
+        {
+          "key": "n89",
+          "title": "第 89 条活动公告",
+          "subtitle": "2026-11-06 发布",
+          "trailing": {
+            "type": "badge",
+            "text": "活动",
+            "tone": "positive"
+          }
+        }
+      ]
+    },
+    {
+      "type": "divider",
+      "key": "sep2"
+    },
+    {
+      "type": "note",
+      "key": "rules",
+      "markdown": "公告每 5 分钟刷新一次，完整规则见 [服务器规则](https://example.org/rules)。"
+    },
+    {
+      "type": "text",
+      "key": "archived",
+      "text": "已归档",
+      "role": "heading"
+    },
+    {
+      "type": "empty",
+      "key": "archive-empty",
+      "title": "暂无归档公告"
+    }
+  ]
+}

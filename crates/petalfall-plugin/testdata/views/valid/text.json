@@ -1,0 +1,7 @@
+{
+  "type": "text",
+  "text": "第一行\n第二行\t带制表符",
+  "role": "body",
+  "tone": "caution",
+  "emphasis": true
+}
