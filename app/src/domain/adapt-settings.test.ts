@@ -90,6 +90,28 @@ describe("全局设置的适配：自动下载受限的 CurseForge 文件", () =
   });
 });
 
+describe("全局设置的适配：自动识别下载文件夹中的 CurseForge 文件", () => {
+  it("开与关都原样进 Settings，与相邻的自动下载受限文件互不串位", () => {
+    expect(settingsFromDto(configDto({ watch_downloads_for_curseforge_files: true, download_restricted_curseforge_files: false }))).toMatchObject({
+      watchDownloadsForCurseforgeFiles: true,
+      downloadRestrictedCurseforgeFiles: false,
+    });
+    expect(settingsFromDto(configDto({ watch_downloads_for_curseforge_files: false, download_restricted_curseforge_files: true }))).toMatchObject({
+      watchDownloadsForCurseforgeFiles: false,
+      downloadRestrictedCurseforgeFiles: true,
+    });
+  });
+
+  it("补丁键是 watchDownloadsForCurseforgeFiles，true 与 false 都写出去；没给时不出现这个键", () => {
+    expect(settingsPatchToConfig({ watchDownloadsForCurseforgeFiles: true })).toEqual({ watchDownloadsForCurseforgeFiles: true });
+    expect(settingsPatchToConfig({ watchDownloadsForCurseforgeFiles: false, downloadRestrictedCurseforgeFiles: true })).toEqual({
+      watchDownloadsForCurseforgeFiles: false,
+      downloadRestrictedCurseforgeFiles: true,
+    });
+    expect("watchDownloadsForCurseforgeFiles" in settingsPatchToConfig({ downloadRestrictedCurseforgeFiles: false })).toBe(false);
+  });
+});
+
 describe("全局设置的适配：代理", () => {
   it("四种方式与主机、端口原样进 Settings；跟随系统时留着的主机与端口也照样带上", () => {
     expect(settingsFromDto(configDto())).toMatchObject({ proxyMode: "system", proxyHost: "", proxyPort: null });

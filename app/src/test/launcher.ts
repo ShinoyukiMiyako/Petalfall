@@ -141,6 +141,7 @@ export function configDto(overrides: Partial<ConfigDto> = {}): ConfigDto {
     microsoft_login_available: true,
     auto_download_java: true,
     download_restricted_curseforge_files: false,
+    watch_downloads_for_curseforge_files: false,
     default_java: "auto",
     after_launch: "keep",
     check_updates: true,

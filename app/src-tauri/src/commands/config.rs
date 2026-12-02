@@ -89,6 +89,8 @@ pub struct ConfigDto {
     pub world_backup: WorldBackupSettings,
     /// 作者关掉了第三方分发的 CurseForge 文件拿不到下载地址时，是否拼出 CDN 地址直接下载。
     pub download_restricted_curseforge_files: bool,
+    /// 手动下载清单打开期间是否定期检查系统的下载文件夹，自动认领清单上的文件。
+    pub watch_downloads_for_curseforge_files: bool,
     /// 游戏语言是否跟随系统显示语言。
     pub follow_system_game_language: bool,
     /// 联网代理档位：`system`、`none`、`http`、`socks5`。
@@ -137,6 +139,7 @@ pub(crate) fn config_dto(petalfall: &Petalfall) -> ConfigDto {
         new_instance_template: config.new_instance_template,
         world_backup: config.world_backup,
         download_restricted_curseforge_files: config.download_restricted_curseforge_files,
+        watch_downloads_for_curseforge_files: config.watch_downloads_for_curseforge_files,
         follow_system_game_language: config.follow_system_game_language,
         proxy_mode: config.proxy_mode,
         proxy_host: config.proxy_host.clone().unwrap_or_default(),
@@ -199,6 +202,7 @@ pub(crate) struct ConfigPatch {
     new_instance_template: Option<bool>,
     world_backup: Option<WorldBackupSettings>,
     download_restricted_curseforge_files: Option<bool>,
+    watch_downloads_for_curseforge_files: Option<bool>,
     follow_system_game_language: Option<bool>,
     proxy_mode: Option<ProxyMode>,
     /// `Some(None)` 是清掉填过的主机（入参为空串）。
@@ -230,6 +234,7 @@ pub(crate) struct RawConfigPatch {
     pub new_instance_template: Option<bool>,
     pub world_backup: Option<WorldBackupInput>,
     pub download_restricted_curseforge_files: Option<bool>,
+    pub watch_downloads_for_curseforge_files: Option<bool>,
     pub follow_system_game_language: Option<bool>,
     pub proxy_mode: Option<String>,
     pub proxy_host: Option<String>,
@@ -263,6 +268,7 @@ pub async fn update_config(
     new_instance_template: Option<bool>,
     world_backup: Option<WorldBackupInput>,
     download_restricted_curseforge_files: Option<bool>,
+    watch_downloads_for_curseforge_files: Option<bool>,
     follow_system_game_language: Option<bool>,
     proxy_mode: Option<String>,
     proxy_host: Option<String>,
@@ -291,6 +297,7 @@ pub async fn update_config(
         new_instance_template,
         world_backup,
         download_restricted_curseforge_files,
+        watch_downloads_for_curseforge_files,
         follow_system_game_language,
         proxy_mode,
         proxy_host,
@@ -354,6 +361,7 @@ async fn parse_patch(raw: RawConfigPatch) -> Result<ConfigPatch, CommandError> {
         new_instance_template: raw.new_instance_template,
         world_backup: raw.world_backup.map(validate_world_backup).transpose()?,
         download_restricted_curseforge_files: raw.download_restricted_curseforge_files,
+        watch_downloads_for_curseforge_files: raw.watch_downloads_for_curseforge_files,
         follow_system_game_language: raw.follow_system_game_language,
         proxy_mode: raw
             .proxy_mode
@@ -431,6 +439,9 @@ fn apply_patch(petalfall: &mut Petalfall, patch: ConfigPatch) -> Result<(), Comm
     }
     if let Some(enabled) = patch.download_restricted_curseforge_files {
         petalfall.set_download_restricted_curseforge_files(enabled);
+    }
+    if let Some(enabled) = patch.watch_downloads_for_curseforge_files {
+        petalfall.set_watch_downloads_for_curseforge_files(enabled);
     }
     if let Some(enabled) = patch.follow_system_game_language {
         petalfall.set_follow_system_game_language(enabled);
@@ -1447,6 +1458,53 @@ mod tests {
         let raw: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(raw["download_restricted_curseforge_files"], false);
+    }
+
+    /// 自动识别下载文件夹中的 CurseForge 文件默认关；update_config 带 watchDownloadsForCurseforgeFiles 打开后
+    /// get_config 回读为开、落了盘、重载后仍是开，再关回去同样落盘。它与自动下载受限文件是两个键，互不带动。
+    #[tokio::test]
+    async fn watch_downloads_for_curseforge_files_patch_reads_back_and_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path());
+        let path = dir.path().join("config.json");
+        let initial = serde_json::to_value(read_config(&facade).await).unwrap();
+        assert_eq!(initial["watch_downloads_for_curseforge_files"], false);
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                watch_downloads_for_curseforge_files: Some(true),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        let dto = serde_json::to_value(read_config(&facade).await).unwrap();
+        assert_eq!(dto["watch_downloads_for_curseforge_files"], true);
+        assert_eq!(dto["download_restricted_curseforge_files"], false);
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["watch_downloads_for_curseforge_files"], true);
+        let reloaded = petalfall_core::ConfigStore::at(&path).load().await.unwrap();
+        assert!(reloaded.watch_downloads_for_curseforge_files);
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                watch_downloads_for_curseforge_files: Some(false),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            !read_config(&facade)
+                .await
+                .watch_downloads_for_curseforge_files
+        );
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["watch_downloads_for_curseforge_files"], false);
     }
 
     /// 游戏语言默认跟随系统语言；update_config 带 followSystemGameLanguage 关掉后 get_config 回读为关，并落了盘。
