@@ -106,6 +106,7 @@ async fn write_anchored(path: &Path, anchor: &Path, bytes: &[u8]) -> Result<(), 
     let write_res: std::io::Result<()> = async {
         let mut file = tokio::fs::File::create(&tmp).await?;
         file.write_all(bytes).await?;
+        file.flush().await?;
         file.sync_all().await?;
         Ok(())
     }
