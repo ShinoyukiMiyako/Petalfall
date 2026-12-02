@@ -34,6 +34,7 @@ import {
   sharedSavesKeys,
   stageProgress,
   startComposite,
+  strandedByClone,
   strandedByMove,
   trimHistory,
   tasksToStart,
@@ -150,6 +151,44 @@ describe("下载队列：纯函数", () => {
     it("同一次调度里也互斥：空位够时，排队的补全与它后面同一实例的装 Mod 只开始前一个", () => {
       const tasks = [repair("r1", "生存"), mods("m1", "生存"), task("j21")];
       expect(start(tasks).map((t) => t.id)).toEqual(["r1", "j21"]);
+    });
+  });
+
+  describe("复制与同一实例上的一切排开，新实例名上排着的任务等复制做完；升级与同一实例上的一切排开", () => {
+    const clone = (id: string, instanceId: string, newName: string, overrides: Partial<Task> = {}) =>
+      task(id, { kind: "instance_clone", instanceId, spec: { command: "clone_instance", args: { id: instanceId, newName } }, ...overrides });
+    const upgrade = (id: string, instanceId: string, overrides: Partial<Task> = {}) =>
+      task(id, {
+        kind: "instance_upgrade",
+        instanceId,
+        spec: { command: "upgrade_instance", args: { id: instanceId, target: { mc_version: "1.21.1", loader: "fabric", loader_version: null }, migrations: [], disable: [], backupWorlds: false } },
+        ...overrides,
+      });
+    const mods = (id: string, instanceId: string, overrides: Partial<Task> = {}) =>
+      task(id, { kind: "mod", instanceId, spec: { command: "install_mods", args: { versionId: instanceId, platform: "modrinth", projectId: id, items: [] } }, ...overrides });
+
+    it("复制在跑时，同一实例上的装 Mod 与另一份复制都留在队里，别的实例照常开始", () => {
+      const tasks = [clone("c1", "生存", "生存 副本", { status: "running" }), mods("m1", "生存"), clone("c2", "生存", "生存 副本 2"), mods("m2", "创造")];
+      expect(start(tasks).map((t) => t.id)).toEqual(["m2"]);
+    });
+
+    it("装 Mod 在跑时，同一实例的复制等着", () => {
+      expect(start([mods("m1", "生存", { status: "running" }), clone("c1", "生存", "生存 副本")])).toEqual([]);
+    });
+
+    it("在副本上升级排在复制后面：新实例名（不分大小写）上的升级等复制做完才开始", () => {
+      const tasks = [clone("c1", "生存", "Copy", { status: "running" }), upgrade("u1", "copy")];
+      expect(start(tasks)).toEqual([]);
+      const afterClone = tasks.map((t) => (t.id === "c1" ? { ...t, status: "done" as const, finishedAt: T0 } : t));
+      expect(start(afterClone).map((t) => t.id)).toEqual(["u1"]);
+    });
+
+    it("同一次调度里也排开：排着的复制与它后面挂在新实例名上的升级只开始复制", () => {
+      expect(start([clone("c1", "生存", "生存 副本"), upgrade("u1", "生存 副本"), task("j21")]).map((t) => t.id)).toEqual(["c1", "j21"]);
+    });
+
+    it("升级在跑时，同一实例上的装 Mod 等着，别的实例照常开始", () => {
+      expect(start([upgrade("u1", "生存", { status: "running" }), mods("m1", "生存"), mods("m2", "创造")]).map((t) => t.id)).toEqual(["m2"]);
     });
   });
 
@@ -610,12 +649,14 @@ describe("下载队列：纯函数", () => {
       expect(["install_version", "install_modpack", "repair_instance", "move_instance", "export_modpack", "restore_world_backup"].map((command) => isPhasedTask(of(command)))).toEqual([true, true, true, true, true, true]);
       // 备份与导出存档只有打包一段，不分步
       expect(["install_mod", "install_mods", "install_java", "update_mods", "export_world", "backup_world"].map((command) => isPhasedTask(of(command)))).toEqual([false, false, false, false, false, false]);
+      expect(["clone_instance", "upgrade_instance"].map((command) => isPhasedTask(of(command)))).toEqual([true, true]);
     });
 
     it("每一种步骤都有正的权重，导入整合包的四步也在内", () => {
       expect(Object.keys(PHASE_WEIGHT).sort()).toEqual([...INSTALL_PHASES].sort());
       for (const key of INSTALL_PHASES) expect(PHASE_WEIGHT[key], key).toBeGreaterThan(0);
       expect(PHASE_WEIGHT).toMatchObject({ modpack_download: 2, modpack_read: 1, modpack_files: 12, modpack_overrides: 2 });
+      expect(PHASE_WEIGHT).toMatchObject({ clone_copy: 6, clone_commit: 1, upgrade_backup: 3, upgrade_mods: 8 });
     });
 
     it("随机的批次、现成的批次与晚到快照：整体进度只进不退，每步都落在自己那一段里", () => {
@@ -1041,6 +1082,21 @@ describe("下载队列：发起时的游戏目录", () => {
     const latin = { ...running, instanceId: "Survival", spec: { command: "move_instance", args: { id: "Survival", source: A, target: B } } };
     expect(strandedByMove([latin, queued("lower", { ...mods, instanceId: "survival" })], latin).map((t) => t.id)).toEqual(["lower"]);
     expect(() => strandedByMove(tasks, tasks[1])).toThrow("任务 mods 不是移动实例");
+  });
+
+  it("复制失败或取消时开不了工的任务：挂在新实例名上（不分大小写）、同一目录发起、还在排队的；源实例、别的目录、新建导入与已开工的不算", () => {
+    const clone = task("clone", { kind: "instance_clone", instanceId: "生存", status: "failed", gameDir: A, error: { code: "io", message: "x" }, spec: { command: "clone_instance", args: { id: "生存", newName: "Copy" } } });
+    const upgradeSpec = { command: "upgrade_instance", args: { id: "copy", target: { mc_version: "1.21.1", loader: null, loader_version: null }, migrations: [], disable: [], backupWorlds: false } };
+    const tasks = [
+      clone,
+      task("upgrade", { kind: "instance_upgrade", instanceId: "copy", status: "queued", gameDir: A, spec: upgradeSpec }),
+      task("source", { kind: "mod", instanceId: "生存", status: "queued", gameDir: A, spec: { command: "install_mods", args: { versionId: "生存", items: [] } } }),
+      task("elsewhere", { kind: "instance_upgrade", instanceId: "Copy", status: "queued", gameDir: B, spec: upgradeSpec }),
+      task("create", { kind: "game", instanceId: "Copy", status: "queued", gameDir: A, spec: { command: "install_version", args: { targetName: "Copy" } } }),
+      task("running", { kind: "instance_upgrade", instanceId: "Copy", status: "running", gameDir: A, spec: upgradeSpec }),
+    ];
+    expect(strandedByClone(tasks, clone).map((t) => t.id)).toEqual(["upgrade"]);
+    expect(() => strandedByClone(tasks, tasks[2])).toThrow("任务 source 不是复制实例");
   });
 });
 

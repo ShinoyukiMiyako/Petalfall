@@ -5,6 +5,7 @@ import type { ExtraLoaderKind } from "../domain/adapt";
 import { formatBytes, formatElapsed, formatMemory, formatRelative, formatSpeed } from "../domain/format";
 import type { BaseBusyLock, InstanceLock } from "../domain/instance-locks";
 import type { AccountKind, FailureCode, InstallPhase, LoaderKind, SessionPhase, StopReason, TaskError, TaskKind, TaskPhase, TaskStatus } from "../domain/types";
+import type { CloneBlockerDto, UpgradeBlockerDto } from "../ipc/clone-upgrade";
 import type { CrashSource, ExitCodeKind, ExitCodeNoteDto, LaunchWarningCode } from "../ipc/diagnostics";
 import type { BaseConflictDto, BaseConflictReason, MoveBlockerDto, MoveFollowUpDto, NameRule, TemplateSkipReason } from "../ipc/instances";
 import type { UpdateChannel } from "../ipc/system";
@@ -248,6 +249,8 @@ export const LAUNCH_COPY = {
   savesBusy: "正在备份或恢复存档，完成后才能启动",
   /** 实例正在移到其他游戏目录（排着的移动任务也算），启动入口的禁用原因。 */
   moving: "实例正在移动到其他游戏目录，完成后才能启动",
+  /** 实例正在复制（排着的复制任务也算），启动入口的禁用原因。 */
+  cloning: "正在复制此实例，完成后才能启动",
   /**
    * 补全修得好的损坏实例：直达与以离线方式进单人都要先修复，补全完成后的自动启动是普通启动，带不上这两样。
    * 存档行「进入」的禁用原因，与失败通知上的重试、以离线方式进单人遇上已重扫成损坏的实例时报的，都是这一句。
@@ -844,6 +847,7 @@ const LOCAL_RUNNING_LABEL: Readonly<Partial<Record<TaskKind, string>>> = {
   world_backup: "打包中",
   world_restore: "恢复中",
   instance_move: "移动中",
+  instance_clone: "复制中",
 };
 
 /** 一个任务此刻的状态标签：显示任务状态的地方都用它，不直接取 TASK_STATUS_LABEL。 */
@@ -867,9 +871,12 @@ export const TASK_KIND_LABEL: Readonly<Record<TaskKind, string>> = {
   world_restore: "存档",
   modpack_export: "导出",
   instance_move: "移动",
+  instance_clone: "复制",
+  instance_upgrade: "升级",
 };
 
-function versionWithLoader(mcVersion: string, loader: LoaderKind, loaderVersion: string | null, sep: string): string {
+/** 游戏版本连同加载器与它的版本号；原版只有游戏版本。 */
+export function versionWithLoader(mcVersion: string, loader: LoaderKind, loaderVersion: string | null, sep: string): string {
   if (loader === "vanilla") return mcVersion;
   if (loaderVersion === null) throw new Error(`加载器 ${loader} 缺少版本号`);
   return `${mcVersion}${sep}${LOADER_NAME[loader]} ${loaderVersion}`;
@@ -915,6 +922,13 @@ export const TASK_TEXT = {
   moveTitle: (instance: string) => `移动${instanceMention(instance)}`,
   /** 移动任务的详情：目标目录的显示名与路径。不写实例名，改名时 renamedDetail 不会把与实例同名的目录名也换掉。 */
   moveDetail: (targetName: string, target: string) => `${joinMixed("移至", targetName)} · ${target}`,
+  cloneTitle: (instance: string) => `复制${instanceMention(instance)}`,
+  /** 复制任务的详情：新实例的名字。改名时 renamedDetail 按实例名替换，新实例被改名也跟着换。 */
+  cloneDetail: (newName: string) => `新实例${instanceMention(newName)}`,
+  upgradeTitle: (instance: string) => `升级${instanceMention(instance)}`,
+  /** Fabric、Quilt 的目标可以不指定加载器版本（后端取推荐版），这时只写加载器名。 */
+  upgradeDetail: (mcVersion: string, loader: LoaderKind, loaderVersion: string | null) =>
+    loader !== "vanilla" && loaderVersion === null ? `升至 ${mcVersion} · ${LOADER_NAME[loader]}` : `升至 ${versionWithLoader(mcVersion, loader, loaderVersion, " · ")}`,
   /**
    * 实例改名后的详情：只换句子里的实例名。详情是写进任务日志的整句文案，版本号与前置数没有全都留在命令参数里，
    * 重启恢复的任务也没有入队上下文，所以不能按新名字重新生成。
@@ -924,7 +938,7 @@ export const TASK_TEXT = {
   attempt: (k: number) => `第 ${k} 次尝试`,
 } as const;
 
-/** 新建、补全、导入与移动实例，导出整合包，恢复存档备份的各步；键与后端 InstallPhase::key 一致。「校验游戏文件」「解压本地库」与启动阶段表同一说法，「包内自带」与导入预览同一说法。 */
+/** 新建、补全、导入、移动、复制与升级实例，导出整合包，恢复存档备份的各步；键与后端 InstallPhase::key 一致。「校验游戏文件」「解压本地库」与启动阶段表同一说法，「包内自带」与导入预览同一说法。 */
 export const INSTALL_PHASE_LABEL: Readonly<Record<InstallPhase, string>> = {
   metadata: "获取版本信息",
   loader_profile: "获取加载器信息",
@@ -955,6 +969,10 @@ export const INSTALL_PHASE_LABEL: Readonly<Record<InstallPhase, string>> = {
   restore_verify: "校验备份",
   restore_extract: "解压备份",
   restore_commit: "替换为恢复出的存档",
+  clone_copy: "复制实例文件",
+  clone_commit: "创建新实例",
+  upgrade_backup: "备份存档",
+  upgrade_mods: "更新 Mod",
 };
 
 /** 分步任务当前在第几步。long 用在横幅这类整句处，short 用在胶囊、任务行这类窄处。 */
@@ -1072,6 +1090,36 @@ export function moveBlockerReason(blocker: MoveBlockerDto): string {
   }
 }
 
+/** 拦着一次复制的原因：复制弹窗逐条列出，主按钮的禁用原因取第一条。 */
+export function cloneBlockerReason(blocker: CloneBlockerDto): string {
+  switch (blocker.kind) {
+    case "not_ready":
+      return `实例需要先修复：${blocker.reason}`;
+    case "links":
+      return "实例文件夹中有符号链接或目录联接，无法复制";
+    case "insufficient_space":
+      return `磁盘空间不足：需要 ${formatBytes(blocker.needed)}，可用 ${formatBytes(blocker.available)}`;
+  }
+}
+
+/** 拦着一次升级的原因：升级弹窗逐条列出，主按钮的禁用原因取第一条。 */
+export function upgradeBlockerReason(blocker: UpgradeBlockerDto): string {
+  switch (blocker.kind) {
+    case "not_ready":
+      return `实例需要先修复：${blocker.reason}`;
+    case "not_isolated":
+      return "此实例未启用版本隔离，Mod 与存档和其他实例共用，无法单独升级";
+    case "has_dependents":
+      return `实例「${blocker.dependents.join("」「")}」依赖此实例，无法升级`;
+    case "external_loader":
+      return `已安装 ${blocker.name}，升级只支持 Fabric、Quilt、Forge 与 NeoForge`;
+    case "current_unknown":
+      return `无法读取当前的游戏版本或加载器：${blocker.reason}`;
+    case "same_as_current":
+      return "目标与当前版本相同";
+  }
+}
+
 /** 任务失败原因（行内与 Toast 正文）。能归类的给统一说法，其余用后端原文。 */
 export function taskFailureReason(error: TaskError): string {
   switch (error.code) {
@@ -1084,6 +1132,11 @@ export function taskFailureReason(error: TaskError): string {
       return error.move_blocker === undefined ? error.message : moveBlockerReason(error.move_blocker);
     case "instance_move_verify_failed":
       return "复制出的文件与原件不一致，已放弃本次移动，原件未改动";
+    // 后端的消息里已是拦着它的那一项的完整说法，任务日志不另存拦截项
+    case "instance_clone_blocked":
+    case "instance_upgrade_blocked":
+    case "upgrade_not_revertible":
+      return error.message;
     // 前端重试前已经比对过，后端还是拦下：切换目录与重试撞在了一起
     case "game_dir_changed":
       return "当前游戏目录已更换，请切换回发起任务时的游戏目录后重试";
@@ -1151,6 +1204,15 @@ function unsettled(cover: boolean, pin: boolean): string | null {
   if (cover && pin) return "封面与侧栏固定均未设置";
   if (cover) return "封面未设置";
   return pin ? "未固定到侧栏" : null;
+}
+
+/** 升级完成通知的正文：按数量拼出更新、停用与更新失败的 Mod 数，都为 0 时说无需改动。 */
+function upgradedModsLine(migrated: number, disabled: number, failed: number): string {
+  const parts: string[] = [];
+  if (migrated > 0) parts.push(`已更新 ${migrated} 个 Mod`);
+  if (disabled > 0) parts.push(`已停用 ${disabled} 个`);
+  if (failed > 0) parts.push(`其中 ${failed} 个更新失败，已停用`);
+  return parts.length === 0 ? "Mod 无需改动" : parts.join("，");
 }
 
 /** 备份完成通知正文里的大小，清掉了旧的自动备份时带上份数。 */
@@ -1227,6 +1289,18 @@ export const TASK_TOAST = {
   }),
   /** 移动不是下载，失败不并进「n 个下载失败」。 */
   moveFailed: (title: string, reason: string) => ({ title: `${title}失败`, body: reason }),
+  cloneStarted: (instance: string) => ({ title: `已开始复制「${instance}」`, body: "进度见下载任务" }),
+  cloned: (newName: string) => ({ title: `已复制为「${newName}」`, body: "新实例已加入实例库" }),
+  upgradeStarted: (instance: string) => ({ title: `已开始升级「${instance}」`, body: "进度见下载任务" }),
+  /** to 是升级后的版本（含加载器）；failed 个更新失败的 Mod 已停用，也计在 disabled 里。 */
+  upgraded: (instance: string, to: string, migrated: number, disabled: number, failed: number) => ({
+    title: `「${instance}」已升级到 ${to}`,
+    body: upgradedModsLine(migrated, disabled, failed),
+  }),
+  reverted: (instance: string) => ({
+    title: `已回滚「${instance}」的升级`,
+    body: "游戏版本、加载器与 Mod 已恢复到升级前。存档未改动，如需恢复，请在存档备份中选择升级前的备份。",
+  }),
   switchAction: "切换过去",
   failedMany: (count: number, reasons: readonly string[]) => ({
     title: `${count} 个下载失败`,
@@ -1345,6 +1419,9 @@ export const ACTION_ERROR = {
   importModpack: "无法开始导入整合包",
   exportModpack: "无法开始导出整合包",
   moveInstance: "无法开始移动实例",
+  cloneInstance: "无法复制实例",
+  upgradeInstance: "无法开始升级",
+  revertUpgrade: "无法回滚升级",
   revealExport: "无法打开导出文件所在的文件夹",
   repair: "无法开始补全游戏文件",
   reinstallLoader: `无法开始${REINSTALL_LOADER_LABEL}`,
@@ -1764,6 +1841,7 @@ export const INSTANCE_IN_USE_COPY = {
   delete: (user: string) => `实例「${user}」正在使用它，结束后才能删除`,
   launch: (user: string) => `实例「${user}」正在使用它，结束后才能启动`,
   move: (user: string) => `实例「${user}」正在使用它，结束后才能移动`,
+  upgrade: (user: string) => `实例「${user}」正在使用它，结束后才能升级`,
 } as const;
 
 /** 依赖的实例在做什么，接在「正在」之后。 */
@@ -1775,6 +1853,7 @@ const BASE_ACTIVITY_LABEL: Readonly<Record<BaseBusyLock["activity"], string>> = 
   launching: "启动",
   running: "运行",
   moving: "移动到其他游戏目录",
+  upgrading: "升级游戏版本",
 };
 
 /** 操作被实例锁挡住时的悬停提示与菜单项 hint。 */
@@ -1786,6 +1865,10 @@ const INSTANCE_LOCK_REASON = {
   renameInstalling: "安装任务正在写入此实例的文件夹",
   moveRunning: "游戏正在运行，结束后才能移动",
   moveInstalling: "安装任务正在写入此实例的文件夹，完成后才能移动",
+  cloneRunning: "游戏正在运行，结束后才能复制",
+  cloneInstalling: "安装任务正在写入此实例的文件夹，完成后才能复制",
+  upgradeRunning: "游戏正在运行，结束后才能升级",
+  upgradeInstalling: "安装任务正在写入此实例的文件夹，完成后才能升级",
   repairInProgress: "进行中",
   modifying: {
     rename: "正在改动此实例的 Mod、资源或设置，完成后才能重命名",
@@ -1793,6 +1876,8 @@ const INSTANCE_LOCK_REASON = {
     reinstallLoader: `正在改动此实例的 Mod、资源或设置，完成后才能${REINSTALL_LOADER_LABEL}`,
     delete: "正在改动此实例的 Mod、资源或设置，完成后才能删除",
     move: "正在改动此实例的 Mod、资源或设置，完成后才能移动",
+    clone: "正在改动此实例的 Mod、资源或设置，完成后才能复制",
+    upgrade: "正在改动此实例的 Mod、资源或设置，完成后才能升级",
   },
   /** 备份、恢复或导出存档进行中，游戏退出后的自动备份也算。 */
   backingUp: {
@@ -1801,6 +1886,8 @@ const INSTANCE_LOCK_REASON = {
     reinstallLoader: `正在备份或恢复此实例的存档，完成后才能${REINSTALL_LOADER_LABEL}`,
     delete: "正在备份或恢复此实例的存档，完成后才能删除",
     move: "正在备份或恢复此实例的存档，完成后才能移动",
+    clone: "正在备份或恢复此实例的存档，完成后才能复制",
+    upgrade: "正在备份或恢复此实例的存档，完成后才能升级",
   },
   /** 移到其他游戏目录进行中（排着的移动任务也算），与一切互斥。 */
   moving: {
@@ -1810,6 +1897,18 @@ const INSTANCE_LOCK_REASON = {
     reinstallLoader: `实例正在移动到其他游戏目录，完成后才能${REINSTALL_LOADER_LABEL}`,
     delete: "实例正在移动到其他游戏目录，完成后才能删除",
     move: "实例正在移动到其他游戏目录",
+    clone: "实例正在移动到其他游戏目录，完成后才能复制",
+    upgrade: "实例正在移动到其他游戏目录，完成后才能升级",
+  },
+  /** 复制进行中（排着的复制任务也算）。另一份复制不被它挡（复制任务在前端排队），所以没有 clone 一项。 */
+  cloning: {
+    mods: "正在复制此实例，完成后才能改动 Mod",
+    rename: "正在复制此实例，完成后才能重命名",
+    repair: "正在复制此实例，完成后才能补全",
+    reinstallLoader: `正在复制此实例，完成后才能${REINSTALL_LOADER_LABEL}`,
+    delete: "正在复制此实例，完成后才能删除",
+    move: "正在复制此实例，完成后才能移动",
+    upgrade: "正在复制此实例，完成后才能升级",
   },
 } as const;
 
@@ -1820,7 +1919,10 @@ const INSTANCE_LOCK_REASON = {
 export const RETRY_MOVING_REASON = INSTANCE_LOCK_REASON.moving.move;
 
 /** 锁定原因的悬停文字；没有锁为 undefined，可以直接交给 disabledReason。 */
-export function lockReason(lock: InstanceLock | BaseBusyLock | null, kind: "mods" | "rename" | "repair" | "reinstallLoader" | "delete" | "move"): string | undefined {
+export function lockReason(
+  lock: InstanceLock | BaseBusyLock | null,
+  kind: "mods" | "rename" | "repair" | "reinstallLoader" | "delete" | "move" | "clone" | "upgrade",
+): string | undefined {
   if (lock === null) return undefined;
   if (typeof lock === "object") {
     if (lock.kind === "base_busy") {
@@ -1829,15 +1931,22 @@ export function lockReason(lock: InstanceLock | BaseBusyLock | null, kind: "mods
       return `它依赖的实例「${lock.base}」正在${BASE_ACTIVITY_LABEL[lock.activity]}，结束后才能${blocked}`;
     }
     if (kind === "mods") throw new Error("被别的实例当作基底时照样能改动 Mod，不会因此锁住 Mod 操作");
+    if (kind === "clone") throw new Error("复制只读实例目录，与被别的实例当作基底兼容，不会因此锁住复制");
     return INSTANCE_IN_USE_COPY[kind](lock.usedBy);
   }
   if (lock === "moving") return INSTANCE_LOCK_REASON.moving[kind];
+  if (lock === "cloning") {
+    if (kind === "clone") throw new Error("另一份复制在前端排队，正在复制不会锁住复制");
+    return INSTANCE_LOCK_REASON.cloning[kind];
+  }
   if (lock === "modifying" || lock === "backing_up") {
     if (kind === "mods") throw new Error(`${lock} 与改动 Mod 互相兼容，不会因此锁住 Mod 操作`);
     return lock === "modifying" ? INSTANCE_LOCK_REASON.modifying[kind] : INSTANCE_LOCK_REASON.backingUp[kind];
   }
   if (kind === "rename") return lock === "running" ? INSTANCE_LOCK_REASON.renameRunning : INSTANCE_LOCK_REASON.renameInstalling;
   if (kind === "move") return lock === "running" ? INSTANCE_LOCK_REASON.moveRunning : INSTANCE_LOCK_REASON.moveInstalling;
+  if (kind === "clone") return lock === "running" ? INSTANCE_LOCK_REASON.cloneRunning : INSTANCE_LOCK_REASON.cloneInstalling;
+  if (kind === "upgrade") return lock === "running" ? INSTANCE_LOCK_REASON.upgradeRunning : INSTANCE_LOCK_REASON.upgradeInstalling;
   if (kind === "mods") return lock === "running" ? INSTANCE_LOCK_REASON.runningMods : INSTANCE_LOCK_REASON.installing;
   if ((kind === "repair" || kind === "reinstallLoader") && lock === "installing") return INSTANCE_LOCK_REASON.repairInProgress;
   return INSTANCE_LOCK_REASON.running;

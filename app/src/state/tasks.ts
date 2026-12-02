@@ -78,6 +78,10 @@ export function taskDedupeKey(spec: TaskSpec): string {
       return `update_mod|${String(a.versionId).toLowerCase()}|${String(a.fileName)}`;
     case "update_mods":
       return `update_mods|${String(a.versionId).toLowerCase()}`;
+    case CLONE_TASK_COMMAND:
+      return `clone_instance|${String(a.id).toLowerCase()}|${String(a.newName).toLowerCase()}`;
+    case UPGRADE_TASK_COMMAND:
+      return `upgrade_instance|${String(a.id).toLowerCase()}`;
     default:
       return `${spec.command}|${JSON.stringify(a)}`;
   }
@@ -139,8 +143,8 @@ export function newTask(draft: TaskDraft, now: number): Task {
 }
 
 /**
- * 这一类任务运行时是不是在下载。导出整合包是本地打包，备份与恢复存档、移到别的游戏目录是本地读写，只是同走一条队列；
- * 修复补的是游戏文件，算下载。逐类写全：以后加类别时由类型逼着定它算不算。
+ * 这一类任务运行时是不是在下载。导出整合包是本地打包，备份与恢复存档、移到别的游戏目录、复制实例是本地读写，只是同走一条
+ * 队列；修复补的是游戏文件，升级游戏版本要下载目标版本与新的 Mod，都算下载。逐类写全：以后加类别时由类型逼着定它算不算。
  */
 export const DOWNLOADS_WHEN_RUNNING: Readonly<Record<TaskKind, boolean>> = {
   game: true,
@@ -156,10 +160,18 @@ export const DOWNLOADS_WHEN_RUNNING: Readonly<Record<TaskKind, boolean>> = {
   world_restore: false,
   modpack_export: false,
   instance_move: false,
+  instance_clone: false,
+  instance_upgrade: true,
 };
 
-/** 写整个实例目录的命令（新建、导入、补全）：期间实例算「安装中」，后端的实例锁里它与这个实例上的任何别的事都互斥。 */
-export const INSTANCE_TASK_COMMANDS: ReadonlySet<string> = new Set(["install_version", "install_modpack", "repair_instance"]);
+/**
+ * 升级游戏版本的任务命令，带着 id、target、migrations、disable 与 backupWorlds。后端记为 upgrading，与这个实例上的一切
+ * 互斥；它重写版本 JSON、客户端 jar 与 Mod，期间实例算「安装中」，所以也在 INSTANCE_TASK_COMMANDS 里。
+ */
+export const UPGRADE_TASK_COMMAND = "upgrade_instance";
+
+/** 写整个实例目录的命令（新建、导入、补全、升级游戏版本）：期间实例算「安装中」，后端的实例锁里它与这个实例上的任何别的事都互斥。 */
+export const INSTANCE_TASK_COMMANDS: ReadonlySet<string> = new Set(["install_version", "install_modpack", "repair_instance", UPGRADE_TASK_COMMAND]);
 
 /** 备份、导出与恢复存档的任务命令；它们都带着 id（实例）与 world（存档文件夹名）两个参数。 */
 export const WORLD_TASK_COMMANDS: ReadonlySet<string> = new Set(["backup_world", "export_world", "restore_world_backup"]);
@@ -170,8 +182,17 @@ export const WORLD_TASK_COMMANDS: ReadonlySet<string> = new Set(["backup_world",
  */
 export const MOVE_TASK_COMMAND = "move_instance";
 
-/** 会报步骤的任务命令（新建、导入整合包、补全与移动实例，导出整合包，恢复存档备份）。开工到第一条步骤事件之间 phase 还是 null，只能靠命令认出它分步。 */
-export const PHASED_TASK_COMMANDS: ReadonlySet<string> = new Set([...INSTANCE_TASK_COMMANDS, MOVE_TASK_COMMAND, "export_modpack", "restore_world_backup"]);
+/**
+ * 复制实例的任务命令，带着 id（源实例）与 newName（新实例名）两个参数。后端记为 cloning，只与另一份复制、被当作基底并行；
+ * 前端让它与同一实例上的一切排开（另一份复制也排队），新实例名上排着的任务（在副本上升级）也等它做完。
+ */
+export const CLONE_TASK_COMMAND = "clone_instance";
+
+/**
+ * 会报步骤的任务命令（新建、导入整合包、补全、移动、复制与升级实例，导出整合包，恢复存档备份）。开工到第一条步骤事件之间
+ * phase 还是 null，只能靠命令认出它分步。
+ */
+export const PHASED_TASK_COMMANDS: ReadonlySet<string> = new Set([...INSTANCE_TASK_COMMANDS, MOVE_TASK_COMMAND, CLONE_TASK_COMMAND, "export_modpack", "restore_world_backup"]);
 
 export function isPhasedTask(task: Pick<Task, "spec">): boolean {
   return PHASED_TASK_COMMANDS.has(task.spec.command);
@@ -194,10 +215,19 @@ function savesConflict(a: Task, b: Task): boolean {
   return (dataPack && (WORLD_TASK_COMMANDS.has(a.spec.command) || a.spec.command === "export_modpack")) || (WORLD_TASK_COMMANDS.has(a.spec.command) && b.spec.command === "export_modpack");
 }
 
+/** 复制任务要建的新实例的锁键（小写的 newName）；别的任务为 null。 */
+function cloneTargetKey(task: Task): string | null {
+  if (task.spec.command !== CLONE_TASK_COMMAND) return null;
+  const newName = task.spec.args.newName;
+  if (typeof newName !== "string") throw new Error(`复制任务 ${task.id} 的参数 newName 应为字符串`);
+  return newName.toLowerCase();
+}
+
 /**
- * 两个任务后端不让同时进行。挂在同一实例（不分大小写，与后端的锁键一致）上时：至少一个要写整个目录或把它移走；或都是存档任务
- * （backing_up 彼此互斥）；或在抢存档（savesConflict）。
- * 挂在共用存档的两个实例上时只有最后一种：实例锁只管各自的实例，后端另外看共用存档的实例有没有在备份、恢复、读写存档。
+ * 两个任务后端不让同时进行。挂在同一实例（不分大小写，与后端的锁键一致）上时：至少一个要写整个目录、把它移走或整份复制它；
+ * 或都是存档任务（backing_up 彼此互斥）；或在抢存档（savesConflict）。
+ * 复制要建的新实例名与另一个任务挂的实例同名时也排开：在副本上升级排在复制后面，要等副本建好才有实例可升级。
+ * 挂在共用存档的两个实例上时只有抢存档一种：实例锁只管各自的实例，后端另外看共用存档的实例有没有在备份、恢复、读写存档。
  */
 function excludes(a: Task, b: Task, sharedSaves: ReadonlySet<string>): boolean {
   if (a.instanceId === null || b.instanceId === null) return false;
@@ -206,9 +236,11 @@ function excludes(a: Task, b: Task, sharedSaves: ReadonlySet<string>): boolean {
   const saves = savesConflict(a, b) || savesConflict(b, a);
   const keyA = a.instanceId.toLowerCase();
   const keyB = b.instanceId.toLowerCase();
+  if (cloneTargetKey(a) === keyB || cloneTargetKey(b) === keyA) return true;
   if (keyA !== keyB) return saves && sharedSaves.has(keyA) && sharedSaves.has(keyB);
   if (INSTANCE_TASK_COMMANDS.has(a.spec.command) || INSTANCE_TASK_COMMANDS.has(b.spec.command)) return true;
   if (a.spec.command === MOVE_TASK_COMMAND || b.spec.command === MOVE_TASK_COMMAND) return true;
+  if (a.spec.command === CLONE_TASK_COMMAND || b.spec.command === CLONE_TASK_COMMAND) return true;
   return (worldA && worldB) || saves;
 }
 
@@ -359,6 +391,10 @@ export const PHASE_WEIGHT: Readonly<Record<InstallPhase, number>> = {
   restore_verify: 1,
   restore_extract: 8,
   restore_commit: 1,
+  clone_copy: 6,
+  clone_commit: 1,
+  upgrade_backup: 3,
+  upgrade_mods: 8,
 };
 
 function phaseProgress(phase: TaskPhase, fraction: number): number {
@@ -772,6 +808,18 @@ export function strandedByMove(tasks: readonly Task[], move: Task): Task[] {
   const key = move.instanceId.toLowerCase();
   const source = originGameDir(move);
   return tasks.filter((t) => t.status === "queued" && t.id !== move.id && actsOnInstance(t, key) && inGameDir(t, source));
+}
+
+/**
+ * 复制失败或取消时排在队里、挂在新实例名上（不分大小写，与后端的锁键一致）、与复制同一游戏目录发起的任务（在副本上升级）。
+ * 副本没建成，它们一开工就报 version_not_installed；复制与它们互斥（见 excludes），只可能排在复制后面、复制期间不会开工，
+ * 所以在复制失败或取消的这一刻取消掉。复制成功时它们照常开工。别的游戏目录里发起的同名任务（见 inGameDir）与新建、导入不算。
+ */
+export function strandedByClone(tasks: readonly Task[], clone: Task): Task[] {
+  const key = cloneTargetKey(clone);
+  if (key === null) throw new Error(`任务 ${clone.id} 不是复制实例`);
+  const origin = originGameDir(clone);
+  return tasks.filter((t) => t.status === "queued" && t.id !== clone.id && actsOnInstance(t, key) && inGameDir(t, origin));
 }
 
 /**

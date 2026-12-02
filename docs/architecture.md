@@ -713,6 +713,9 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 | `update_busy` | 已有更新包正在下载或安装，这时开始下载、立即安装、设置更新通道都报它 | 无 |
 | `update_superseded` | 检查或下载开始之后更新通道的生效值改过，这次的结果作废、没有落下（见「自更新的清单与下载源」的代号） | 无 |
 | `update_source_stale` | 偏好通道的每个端点都给出了验过的清单头，版本却全都低于这台电脑记下的这个通道见过的最高版本 | `{ channel, offered: [{ endpoint, version }], seen }`，前端读 `channel` |
+| `instance_clone_blocked` | 复制被预检拦下：执行前重新预检，遇到的第一个问题；什么都没动 | `{ id, blocker }`，`blocker.kind` 取 `not_ready`（带 `reason`，与实例列表给的原因同一句）、`links`（带 `paths`，相对实例目录）、`insufficient_space`（带 `needed`、`available`，`needed` 已含 256 MiB 余量） |
+| `instance_upgrade_blocked` | 升级被拦下：执行前重新判定（不联网），遇到的第一个问题；什么都没动 | `{ id, blocker }`，`blocker.kind` 取 `not_ready`（带 `reason`）、`not_isolated`、`has_dependents`（带 `dependents`）、`external_loader`（带 `name`，加载器显示名）、`current_unknown`（带 `reason`）、`same_as_current` |
+| `upgrade_not_revertible` | 回滚升级的前提不满足（没有升级记录、升级之后游戏版本或加载器又改过、本次更新的 Mod 之后又有改动），或升级记录读不懂 | `{ id, reason }`，`reason` 是一句原因 |
 | `update_data_too_new` | 下载并验过签的更新包认得的数据格式号比正在运行的这一版小（不带这个号的旧包按 0 算），装上读不了现有数据；包已丢弃，这一版记进 `updater_info` 的 `refused` | `{ version, channel }` |
 
 前端的 `ipc/errors.ts` 把所有 rejection 统一成 `IpcError`。Tauri 自身产生的纯字符串错误归为 `unknown`。
@@ -721,16 +724,18 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 ### 长任务
 
-需要较长时间的命令（新建实例、补全、导入与导出整合包、装 Mod 与资源、更新 Mod、装 Java、备份、恢复与导出存档、启动游戏）都带一个由前端分配的 `task_id`。启动游戏的 `task_id` 只作为加载阶段的取消句柄使用，不进入前端的下载队列，阶段进度经 `petalfall://launch-phase` 推送。它同时是这一局的会话 id：游戏日志、游戏退出与自动备份三个事件的 `session_id` 就是它，`stop_game(session_id)` 凭它结束这一局（加载中的启动照旧用 `cancel_task` 取消）。开机接回的局没有 `task_id`，会话 id 由后端按 `reattach-<pid>-<进程创建时刻>` 给出，经 `running_game` 交给前端。
+需要较长时间的命令（新建实例、补全、导入与导出整合包、装 Mod 与资源、更新 Mod、装 Java、备份、恢复与导出存档、移动、复制与升级实例、启动游戏）都带一个由前端分配的 `task_id`。启动游戏的 `task_id` 只作为加载阶段的取消句柄使用，不进入前端的下载队列，阶段进度经 `petalfall://launch-phase` 推送。它同时是这一局的会话 id：游戏日志、游戏退出与自动备份三个事件的 `session_id` 就是它，`stop_game(session_id)` 凭它结束这一局（加载中的启动照旧用 `cancel_task` 取消）。开机接回的局没有 `task_id`，会话 id 由后端按 `reattach-<pid>-<进程创建时刻>` 给出，经 `running_game` 交给前端。
 
 按实例名动手的任务命令（新建、补全与重装加载器、导入与导出整合包、装 Mod 与资源、更新 Mod、备份、恢复与导出存档）另带必填的 `game_dir`：前端入队那一刻的游戏目录。任务记录只存实例名，同名实例在别的游戏目录里是另一个实例，切换目录之后重试就会作用到它身上。命令取快照之后、占锁与登记任务之前，用同一份快照按 `same_path` 比对（`commands::tasks::ensure_game_dir`），对不上报 `game_dir_changed`，什么都不动；再取一份快照来比的话，两次之间切换了目录就漏过去。前端重试前已按同一口径比对（`state/tasks.ts` 的 `retryGameDirReason`，`domain/paths.ts` 的 `sameGameDir`），目录对不上或不知道（旧任务日志）的不进「全部重试」与断网恢复的计数，单条重试拒绝并写明发起于哪个目录；后端这道核对兜的是切换与重试撞在一起的窗口。重试「全部更新」前按工程重新对一遍的检查更新（`check_updates`）也带上任务的 `game_dir`，同样先核对再占锁：它按名字查、还会给反查到身份的文件写卷宗，不核对的话排队期间切了目录就读写到新目录里的同名实例，那边没有可更新的时组合任务零项做完、原任务被误记为完成；Mod 页的检查更新不带，查当前目录。移动实例另有 `source`，执行时它已不是当前目录就报 `instance_move_blocked`（拦截项 `source_changed`）；装 Java 与游戏目录无关，不带。移动与同一实例上的一切互斥，移动期间排进来的任务都等在它后面；移动成功时实例已不在发起时的目录里，这些任务一开工就报 `version_not_installed`，切到目标目录又因 `game_dir` 对不上不能重试，所以前端在把移动记为完成的同一次更新里把它们记为取消（`state/tasks.ts` 的 `strandedByMove`，新建与导入不算），随后补一条通知列出它们；移动失败或取消时它们照常开工。同一次更新里，这个实例上已结束的失败与取消任务（连同刚取消的这些）把 `game_dir` 换成目标目录（`followMove`，与改名时迁移任务参数同一个思路），切到目标目录就能照常重试，命令带的也是目标目录；只迁已知发起于源目录的，新建与导入、移动本身（参数自带 `source`）、已完成的与不知道目录的旧记录不迁。移动进行期间（排着的移动也算），挂在这个实例上的失败任务不让重试：单条重试与通知上的重试拒绝并说明，任务行的重试置灰，「全部重试」与断网恢复的计数跳过它们（`retryBlockedReason`，先看原样重试是不是必然同样失败，再看目录，最后看移动），免得排进去又在移动成功时被取消。原样重试必然同样失败的（`retryRepeatsReason`，按错误码认：`modpack_unsafe_path`、`modpack_manifest_missing`、`modpack_unsupported_extension`、`modpack_unsupported_compression`，都只有导入整合包会报，结果只取决于包的字节与实例名，平台的包重新下载后核对过大小与哈希、还是同一份字节；`modpack_manifest_invalid` 导出也会报、`modpack_corrupt` 读盘的暂时故障也会报，不算）同样不让重试、不进「全部重试」与断网恢复的计数，失败通知不带重试、改带「查看」转去失败筛选（出路写在原因末尾，通知正文最多三行会截掉），实例页的失败说明里重试置灰，发现页的整合包安装面板不给重试，表单与取消后一样放开、改好再「重新安装」；它在哪个目录都成立，排在目录前面，免得玩家照着「请切换回该目录后重试」切回去之后重试仍然点不了。
 
 1. 命令开头调用 `TaskRegistry::register`。同一个 id 已在运行时报 `task_conflict`。
-2. 进度通过 `petalfall://core-event` 推送，负载里带 `task_id`，前端的下载队列据此把进度归到对应任务。作为组合任务的一项调用时（见下文），命令另收可选参数 `step`（第几项，从 0 计），原样标在这次调用的每条事件上。新建实例、补全、导入整合包、移动实例、导出整合包与恢复存档备份另报步骤（`kind: "phase"`）：门面开工时排好整份步骤表，每进一步发一条 `{ plan, index }`，`index` 严格变大。导出整合包（读取 Mod 文件、向 Modrinth 查询、打包、校验）与恢复存档备份（校验、解压、换上）的表是固定的。导入整合包开工时还没读到包（平台整合包要先下载），加载器、有没有远程文件与包内自带的文件都还不知道，先预排一份（原版安装的各步加上获取 Mod 与其他文件、解出包内自带的文件，不含加载器与套模板的步骤），读完包再把还没走到的步骤改写成确切的，已经走过的步骤不变；改了已经走过的步骤、下标没有变大，都是后端的契约错误，前端直接报错（`state/tasks.ts` 的 `applyTaskPhase`）。前端据此在下载任务页的任务行画两条进度条：上面是按各步权重折出的整体进度（`PHASE_WEIGHT`，只进不退），下面是当前这一步认下的那批进度快照走了多少（`stageProgress`），这一步还没认下批次、或认下的只是一个没声明大小的文件（按文件数算，下完之前只能是 0），就给不出进度（解压本地库、执行加载器安装器、向 Modrinth 查询之类通常全程如此），等过全站加载态的延迟（`lib/loading-gate`）仍给不出就画不定进度；并行通道、标题栏的下载快览与实例页的横幅只画整体那一条，其中下载快览、实例页横幅与启动胶囊的文字写当前在第几步、在做什么。备份与导出存档、装 Mod、装资源、装 Java 只有一段，不报步骤，任务行仍是一条进度条。
+2. 进度通过 `petalfall://core-event` 推送，负载里带 `task_id`，前端的下载队列据此把进度归到对应任务。作为组合任务的一项调用时（见下文），命令另收可选参数 `step`（第几项，从 0 计），原样标在这次调用的每条事件上。新建实例、补全、导入整合包、移动实例、复制实例、升级游戏版本、导出整合包与恢复存档备份另报步骤（`kind: "phase"`）：门面开工时排好整份步骤表，每进一步发一条 `{ plan, index }`，`index` 严格变大。导出整合包（读取 Mod 文件、向 Modrinth 查询、打包、校验）与恢复存档备份（校验、解压、换上）的表是固定的。导入整合包开工时还没读到包（平台整合包要先下载），加载器、有没有远程文件与包内自带的文件都还不知道，先预排一份（原版安装的各步加上获取 Mod 与其他文件、解出包内自带的文件，不含加载器与套模板的步骤），读完包再把还没走到的步骤改写成确切的，已经走过的步骤不变；改了已经走过的步骤、下标没有变大，都是后端的契约错误，前端直接报错（`state/tasks.ts` 的 `applyTaskPhase`）。前端据此在下载任务页的任务行画两条进度条：上面是按各步权重折出的整体进度（`PHASE_WEIGHT`，只进不退），下面是当前这一步认下的那批进度快照走了多少（`stageProgress`），这一步还没认下批次、或认下的只是一个没声明大小的文件（按文件数算，下完之前只能是 0），就给不出进度（解压本地库、执行加载器安装器、向 Modrinth 查询之类通常全程如此），等过全站加载态的延迟（`lib/loading-gate`）仍给不出就画不定进度；并行通道、标题栏的下载快览与实例页的横幅只画整体那一条，其中下载快览、实例页横幅与启动胶囊的文字写当前在第几步、在做什么。备份与导出存档、装 Mod、装资源、装 Java 只有一段，不报步骤，任务行仍是一条进度条。
 3. `cancel_task(taskId)` 触发令牌，命令必须在 1000 ms（`CANCEL_DEADLINE`）内以 `cancelled` 返回。个别不观察令牌的阶段，由 `TaskHandle::run` 在宽限期满后放弃。失败或被放弃的整合包导入由命令层清理半成品（`discard_modpack_import`），清不清只看这次导入有没有建出实例目录：建目录是原子的一步，成功才置位一个记号（`InstanceDirCreated`），命令层在交出准备结果之前取走一份，导入的 future 被丢弃后仍凭它判断。记号没置位时（建目录之前就失败了；或建的时候撞上已有的目录，包括 8.3 短名、文件系统折叠成同名的写法这类查重认不出的别名，以及查重与建目录之间被别的程序抢先建出的目录）名下的目录、它的未完成标记与配置里对这个名字的引用都不动，占住了名字、查过重都不算数。导入失败时自己会把建出来的目录删掉，删成了就在记号上再记一笔，命令层见到它不再看盘：那之后名下再出现的目录不是这次的（别的命令把实例改名或移到了这个名字的另一种写法下，占住名字的守卫按字面比，挡不住）。记号停在「建了」时（导入的 future 被丢弃，或导入自己没删掉）按名字删，不看未完成标记里记的是哪个任务，标记没来得及写下的也删；删不掉时把标记落成 `failed` 或 `cancelled`（`settle_modpack_import`），不留 `pending`。这次建的半成品目录已不在（这里删掉了，或导入自己的失败路径删过了）时，命令层趁占住这个名字的守卫还在，在门面上按导入所在的游戏目录去掉配置里对这个名字的引用：那个目录仍是当前目录时去掉侧栏固定、当前选中与固定服务器记住的实例，已切走时只改它收起的固定与选中（`forget_moved_instance`，与移走实例同一个规则）。守卫还占着，别的命令不能用这个名字新建实例，清掉的只会是旧引用；按导入所在的目录清，是因为后端不拦导入途中切换当前目录。去不掉只记日志，返回给前端的仍是导入本身的错误。没建出实例目录就失败的导入不碰任何实例，也不碰配置。
 4. 前端任务表通过 `save_task_journal` / `load_task_journal` 整份原子写入 `<数据目录>/tasks.json`。后端不解读任务表本身，只比序号：`save_task_journal` 带从 1 起单调递增的 `seq`，后端在写锁内读盘上那份的序号，不比它大的丢弃（仍返回成功，`seq` 为 0 报 `invalid_argument`），两次几乎同时到达的写入不会让较早的那份盖掉较新的。`load_task_journal` 返回 `{ seq, tasks }`，与写入共用一把锁，前端从读到的序号之后接着编（取它与内存序号的较大者，不倒退）。读回时还在进行的导出任务按落点调一次 `discard_export_leftovers`：进程没了收尾代码跑不到，写到一半的临时文件留在玩家选的目录里，这个命令只删导出自己的命名。没有 `seq` 的旧文件按 0 读；盘上文件损坏或版本不符时其中的序号按 0 处理，前端照常写回覆盖。任务记录里的 `detail` 仍是任务行显示的整句文案；实例改名时只替换其中写实例名的那一段（「<名字>」），字段含义和任务日志的格式版本都不变。不按新名字重新生成，是因为版本号与前置数没有全都留在命令参数里，重启后恢复的任务也没有入队上下文。任务记录另有可缺的 `transferred_bytes`（这一次尝试网络上实际读到的字节，含重传），较早写入的记录没有这一项，读回为 null，完成行不写量；后端不解读这个字段，任务日志的格式版本不变。可缺的 `game_dir` 同理：入队那一刻的游戏目录，较早写入的记录没有它，读回为 null（不知道发起于哪个目录，不拿开机时的目录去补），这样的任务不能重试；旧记录里的移动按 `source` 认发起时的目录。
 
 新的长任务复用现有的任务类别（`app/src/domain/types.ts` 的 `TASK_KINDS`），用新的命令名区分。前端读任务日志时按封闭的取值认类别（`domain/adapt.ts` 的 `taskFromRecord`），读到不认识的类别整份任务日志读不出，加一个类别就要加数据格式号（见「数据格式号」的判断表），所以不为新任务加类别。步骤（`kind: "phase"`）不写进任务日志，可以按需新增。重启后恢复的任务没有入队上下文，前端按命令名从参数推出（`state/store.ts` 的 `metaFromSpec`）：新命令要有自己的分支，不能落进导入整合包（`install_modpack`）的分支，那一支推出的是新建实例的上下文，实例库会为它生出一个占位实例。
+
+复制实例（`clone_instance`）与升级游戏版本（`upgrade_instance`）同样带 `game_dir`，开工前核对。复制的步骤是 `clone_copy`、`clone_commit`；升级是 `upgrade_backup`（就地升级且有存档时）、目标版本的安装步骤与 `upgrade_mods`（有要更新或停用的 Mod 时）。两者都不走 `TaskHandle::run`，自己在关键处看令牌：复制在换位提交开始之后不再理会取消，做完才返回；升级取消时先按升级记录退回，再报 `cancelled`。它们是「不为新任务加类别」的例外：前端各有一个类别（`instance_clone`、`instance_upgrade`），写进任务日志时折成旧类别，见「复制实例与升级游戏版本」。
 
 ### 实例互斥
 
@@ -742,12 +747,14 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 | `repairing` | 补全实例 | 互斥 |
 | `renaming` / `deleting` | 改名（新旧两个名字都占）、删除、清理依赖版本（`delete_hidden_version`，占被清理的那个版本） | 互斥 |
 | `moving` | 移到其他游戏目录（`move_instance`），继承链上的基底一并以只读的 `inherited` 占住：只读它们的版本 JSON 与客户端 jar 补到目标里，所以基底自己的游戏在 `running` 时也能移，基底还在 `launching`（启动可能重下客户端 jar）时不行；移动期间基底的删除、改名、补全、移动与启动照样被拒 | 互斥 |
+| `cloning` | 复制实例（`clone_instance`）：整份读实例目录，新名字另以 `installing` 占住（与源同键时由名字校验报错，不另占）；不占基底 | 只与另一份 `cloning`、`inherited` 兼容 |
+| `upgrading` | 升级游戏版本（`upgrade_instance`）与回滚升级（`revert_instance_upgrade`）：重写版本 JSON、客户端 jar 与 Mod；只占实例本身，不占基底 | 互斥 |
 | `launching` -> `running` | 启动命令（Quick Play 直达同样走 `launch_game`），从启动一直持有到游戏退出 | 只与 `modifying` 兼容 |
 | `backing_up` | 备份、导出、恢复存档（都不占基底，基底的删除、改名由依赖检查挡着）；开着自动备份时，游戏退出后由启动命令把 `running` 转成它，基底当即放开（备份只读实例自己的版本 JSON、设置与存档，不碰基底的目录），备份做完才放开实例 | 只与 `modifying`、`inherited` 兼容 |
 | `modifying` | 装、删、启停、更新、回滚 Mod，批量启停、添加本地 Mod、更新检查设置，装资源包、光影、数据包，写实例设置，检查 Mod 更新（会回写卷宗），打开文件夹时创建缺失的工作子目录，导出整合包，删除存档备份，把实例存为新实例的默认设置 | 与自身、`launching`、`running`、`backing_up`、`inherited` 兼容 |
-| `inherited` | 继承链上的基底版本：别的实例启动到游戏退出（之后的自动备份不再占）、补全、移到其他游戏目录、导入整合包期间（导入时占将要继承的原版与要写的加载器自然版本目录），以那个实例的名义占住 | 与 `backing_up`、`modifying` 及别的 `inherited` 兼容，与基底自己的 `launching`、`running` 互斥：游戏映射着 natives，补全或导入要重写它们时会中途报 IO 错误，提前报 `instance_busy` 比让任务半路失败好 |
+| `inherited` | 继承链上的基底版本：别的实例启动到游戏退出（之后的自动备份不再占）、补全、移到其他游戏目录、导入整合包期间（导入时占将要继承的原版与要写的加载器自然版本目录），以那个实例的名义占住 | 与 `backing_up`、`modifying`、`cloning` 及别的 `inherited` 兼容，与基底自己的 `launching`、`running` 互斥：游戏映射着 natives，补全或导入要重写它们时会中途报 IO 错误，提前报 `instance_busy` 比让任务半路失败好 |
 
-写成集合就是四条：`modifying` 与 `{modifying, launching, running, backing_up, inherited}` 兼容；`inherited` 与 `{modifying, backing_up, inherited}` 兼容，移动占的只读 `inherited` 另与基底自己的 `running` 兼容；`backing_up` 与 `{modifying, inherited}` 兼容；`launching`、`running` 只与 `modifying` 兼容；`installing`、`repairing`、`renaming`、`deleting`、`moving` 与一切互斥。这张表在后端（`InstanceActivity::compatible_with`）、前端的禁用判断（`domain/instance-locks.ts` 的 `instanceLocks`）与模拟后端（`ipc/mock/handlers/instances.ts` 的 `compatible`）三处保持一致。
+写成集合就是五条：`modifying` 与 `{modifying, launching, running, backing_up, inherited}` 兼容；`inherited` 与 `{modifying, backing_up, inherited, cloning}` 兼容，移动占的只读 `inherited` 另与基底自己的 `running` 兼容；`backing_up` 与 `{modifying, inherited}` 兼容；`cloning` 与 `{cloning, inherited}` 兼容（基底占用只在启动、补全、导入时写 natives 与客户端 jar，natives 不随复制，客户端 jar 写到一半时副本启动会照常核对并补下）；`launching`、`running` 只与 `modifying` 兼容；`installing`、`repairing`、`renaming`、`deleting`、`moving`、`upgrading` 与一切互斥。这张表在后端（`InstanceActivity::compatible_with`）、前端的禁用判断（`domain/instance-locks.ts` 的 `instanceLocks`）与模拟后端（`ipc/mock/handlers/instances.ts` 的 `compatible`）三处保持一致。
 
 游戏运行时仍然可以改动 Mod。被游戏占用的文件由门面在动手前检测，检测到时报 `mod_file_busy`。`list_instances` 返回的 `activity` 就来自这张表，前端刷新之后也能据此知道哪个实例正在安装；几件事并行时按 `report_rank` 报排在最前的那件：实例自己的事 0，`modifying` 1，`inherited` 2。
 
@@ -761,7 +768,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 不隔离的实例共用游戏目录的 saves，实例锁只管自己这个实例，所以这些检查还要看共用同一份存档的别的实例：别的实例正开着游戏时备份、导出或恢复这份存档，或者带存档导出整合包；别的实例占着 `backing_up` 时启动、带存档导出整合包或装数据包；别的实例正把存档读进整合包时恢复或启动；别的实例正在装数据包时备份、导出或恢复，都报 `instance_busy`，`detail.id` 指向挡路的那个实例。
 
-前端的 `instanceLocks(busy, installing, modifying, usedBy, backingUp, baseBusy, moving)` 七个参数都必填，按这个顺序给出禁用原因：运行 > 安装中（删除除外）> 移到其他游戏目录（`moving`）> 本实例的活动（备份优先于改动）> 被别的实例当作基底 > 依赖的实例正忙（`baseBusy`）。最后一项只进补全与移动的锁（补全、重新安装加载器与移动要占基底，改名、删除与 Mod 操作都不碰基底），排在最后是因为后端先占实例自己、再占基底，报的顺序也是这样。启动经 `reserve_launch` 同样以 `inherited` 占住基底，但启动锁不看 `baseBusy`：基底正被补全、改名、删除或移走时，启动它上面的实例只能等后端报 `instance_busy`（`detail.id` 是那个基底）。备份与改动都不挡 Mod 操作，只挡改名、补全、移动、删除。被别的实例当作基底另外挡启动：返回值里的 `launch` 只有它与 `moving` 两种原因会让它非空，存档正忙另由 `savesBusy` 判定。前端的 `usedBy` 只来自 `list_instances`，而占用只有后端知道，所以任务开工后要主动重扫：启动在第一条 `petalfall://launch-phase` 阶段事件到达时重扫一回（下载进度也走这个事件，一次启动只扫一回）；补全与导入整合包的每条阶段事件都重扫一回（导入下载整合包的那几条阶段早于占住基底，只扫第一条会漏）；任务结束、启动被拒或取消时经 `rescanHeld` 再读一遍，把放开的占用读回来。`base_busy`（见下文）随基底启动、结束时已有的 `list_instances` 重扫更新，不另加刷新。
+前端的 `instanceLocks(busy, installing, modifying, usedBy, backingUp, baseBusy, moving, cloning)` 八个参数都必填，按这个顺序给出禁用原因：运行 > 安装中（删除除外）> 移到其他游戏目录（`moving`）> 复制（`cloning`，排着的复制任务也算）> 本实例的活动（备份优先于改动）> 被别的实例当作基底 > 依赖的实例正忙（`baseBusy`）。最后一项只进补全与移动的锁（补全、重新安装加载器与移动要占基底，改名、删除与 Mod 操作都不碰基底），排在最后是因为后端先占实例自己、再占基底，报的顺序也是这样。启动经 `reserve_launch` 同样以 `inherited` 占住基底，但启动锁不看 `baseBusy`：基底正被补全、改名、删除或移走时，启动它上面的实例只能等后端报 `instance_busy`（`detail.id` 是那个基底）。备份与改动都不挡 Mod 操作，只挡改名、补全、移动、删除。被别的实例当作基底另外挡启动：返回值里的 `launch` 只有它、`moving` 与 `cloning` 三种原因会让它非空，存档正忙另由 `savesBusy` 判定。前端的 `usedBy` 只来自 `list_instances`，而占用只有后端知道，所以任务开工后要主动重扫：启动在第一条 `petalfall://launch-phase` 阶段事件到达时重扫一回（下载进度也走这个事件，一次启动只扫一回）；补全与导入整合包的每条阶段事件都重扫一回（导入下载整合包的那几条阶段早于占住基底，只扫第一条会漏）；任务结束、启动被拒或取消时经 `rescanHeld` 再读一遍，把放开的占用读回来。`base_busy`（见下文）随基底启动、结束时已有的 `list_instances` 重扫更新，不另加刷新。
 
 基底占用只经 `InstanceLocks::acquire_with_bases` 与 `acquire_with_chain` 建立，`acquire` 不收 `inherited`。两者都先占实例自己、再依次占基底，与实例同名或彼此只差大小写的只占一次，任何一处冲突时已占到的一并放开，得到的 `ChainGuard` 把实例自己与基底的占用一起持有、一起放开。`acquire_with_chain` 给基底要读盘才知道的场合用（启动的 `reserve_launch`、接回游戏的 `hold_reattached`、`repair_instance`、`move_instance`）：占住实例自己之后才读继承链：`repair_instance`（连同重新安装加载器）读 `Petalfall::repair_chain`，其余读 `Petalfall::inheritance_chain`（只沿链读各环的版本 JSON；断在哪一环就停在那里，原因交给启动与补全照原有失败码报出；两者唯一的差别是实例自己的版本 JSON 读盘出错时，`repair_chain` 在这一步就以不可补全结束，报 `instance_failed`，原因与列表上的同一句（见「实例补全」），`inheritance_chain` 照实报读盘错误；移动的预检要合并出完整的版本 JSON，自己沿链再读一遍，缺环、版本 JSON 坏了或成环报 `version_json_invalid`，超过 16 层报 `instance_failed`，原件不动）。实例正被安装、补全、改名、删除或移走时它的版本 JSON 可能正被替换或挪走，先读的话报出来的会是读文件的错误，而不是 `instance_busy`。接回游戏时记录里的游戏目录不是当前目录、读继承链报错（读文件本身出错、id 不能拼进路径），或连同基底占不住，就只占实例自己。导入整合包时实例的版本 JSON 还没写出来，用 `acquire_with_bases` 占 `PreparedModpack::natural_versions()` 给出的原版与加载器自然版本（id 由 `LoaderChoice::natural_version_id` 按各加载器写法提前算出，早期 Forge 的 legacy 安装器可能算不中，那时占的名字不对应任何目录，无碍）。基底被占时对它的启动、删除、改名、补全、移动报 `instance_busy`，正文为「实例 <id> 正在被实例 <使用者> 使用，请稍后重试」，`detail` 为 `{ id, activity: "inherited", used_by }`；其余活动的 `detail` 不带 `used_by`。实例列表与删除预览的 `used_by` 给出正以它为基底的实例（几个时取最早占到的那个，与报错的是同一个），前端据此提前禁用启动、改名、补全、移动、删除并写明是谁在用。依赖版本记录里的基底（见下文 `hide_base_versions`）不列在实例库里，占用照算，只是实例库里没有地方显示这条提示；设置页的依赖版本卡（见下文）只标正在使用，不写是谁在用。反方向同样互斥：基底自己启动或运行时，补全或移动它上面的实例、导入以它为基底的整合包也报 `instance_busy`，`detail` 为 `{ id: 基底, activity }`（`activity` 取 `launching` 或 `running`），导入在建目录之前就被拒；导入要写的加载器版本自己正在运行时同样被拒，`detail.id` 是那个加载器版本。基底与以它为基底的实例同开由这张表本身挡住（`inherited` 与 `launching`、`running` 不兼容），与同时跑几局无关；移动只读基底的版本 JSON 与客户端 jar，被挡是因为它同样以 `inherited` 占基底。新建实例是合并后的自包含版本 JSON（不继承原版），不占基底。
 
@@ -836,6 +843,18 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 - 整合包自带的默认语言：导入整合包时（`modpack.rs`，解出覆盖文件之后、套默认设置之前），`options.txt` 与上面三份模组默认设置里的 `lang:` 行如果写的全是游戏默认语言 `en_us`（不分大小写），就把这些行去掉，其余字节不动（`drop_pack_default_language`）。整合包里的 `lang:en_us` 多半是作者把自己的 `options.txt` 整份带进来的，不是特意让玩家用英文；缺 `lang:` 时游戏用的就是默认语言，去掉它不改变游戏读到的结果，只是让启动前的补全按系统语言来。写着别的语言的是作者有意选的，原样保留；默认语言与别的语言并存的文件也不动，游戏取后一行，去掉哪行都可能改变结果。只在导入的那一刻做：这时文件一定来自整合包，之后再出现的 `lang:en_us` 可能是玩家自己在游戏里选的，启动前一律不改。默认设置（模板）里的 `options.txt` 是玩家自己存下的，在这一步之后才补进实例，不在此列。紧接着这一步，整合包带来的 `options.txt` 是空的（只有空白）就整份删掉（`remove_blank_options_file`），本来就空的、去掉这些行后变空的都算，所以不看语言开关：空文件留着，游戏把它当老设置、直接把无障碍引导标成走过，模组见它已经在就不铺默认设置，套默认设置也当它是包里自带的；模组那三份照旧留成空文件，补全与套默认设置都按空的处理。位置上不是普通文件的（整合包在那里放了个目录）没有行可去，跳过。这一步的读写失败与导入的其他步骤一样让导入失败。
 - 语言开关：`follow_system_game_language` 关掉后，启动前不补 `lang:`（启动日志里记一条说明），导入时也不去掉默认语言行。引导那一行与大小写改写照旧：改写只是让文件里已有的语言在这一局的版本继续生效，不是替玩家选语言。
 - 写不进去不拦启动：读写 `options.txt` 失败、资源索引读不出来都只在启动日志里记一条 warn（带完整原因链），按现有设置启动。索引读不出来只算语言这一项没做成，引导那一行照写。这是省玩家改一次语言、走一遍引导的便利项，不值得为它让这一局起不来。落盘走原子写入。
+
+### 复制实例与升级游戏版本
+
+复制实例（`preview_instance_clone`、`clone_instance`）在同一游戏目录内整份复制实例目录：先复制到 `<游戏目录>/.petalfall/cloning/<token>/instance`，在暂存里把 `<id>.json` 的版本 id 改成新名字并改名为 `<新名字>.json`、`<id>.jar` 改名为 `<新名字>.jar`，把暂存目录的创建时间改成此刻（实例库按复制时刻排序），再以不覆盖的改名换位到 `versions/<新名字>`。卷宗、Mod 历史、实例设置、封面与整合包记录随目录复制。不随复制的全部规则在 `instance_clone::excluded_from_clone`：`<id>-natives`（启动时重建）、`.petalfall/logs`、`.petalfall/last-crash.json`、`.petalfall/incomplete.json`、`.petalfall/staging`、`.petalfall/vanilla.json`（安装暂存）、`.petalfall/upgrade.json` 与 `.petalfall/upgrade/`（升级记录与快照只属于原实例），以及以改名暂存后缀结尾的条目。游玩记录与存档备份在实例目录之外，同样不随复制。预检列出拦截项：实例未就绪（有未完成标记或版本 JSON 读不出来）、要复制的部分里有符号链接或目录联接、游戏目录所在盘剩余空间不够（含 256 MiB 余量）。未隔离的实例也能复制，副本与原实例共用游戏目录根下的 mods 与 saves。复制失败或取消时删掉暂存，`versions/` 下不留新目录；进程被硬杀留下的暂存在下一次复制开工时清掉。复制成功后去掉配置里与新名字同名的旧侧栏固定。
+
+升级游戏版本（`preview_instance_upgrade`、`upgrade_instance`）把实例就地换成新的游戏版本或加载器（含原版与加载器互换），并按玩家的选择更新、停用 Mod。预检先判不联网的拦截项（未就绪、未隔离、有别的实例以它为基底、装着 OptiFine 或 LiteLoader、读不出当前的版本、目标与当前完全相同），再逐个 Mod 向平台查目标上的版本（`mod_migration::plan_mod_migration`），结论分保持不变、更新到某版本（不完全匹配时标未核实）、未适配、无法识别（卷宗里没有来源）与查询失败；单个 Mod 查询失败不让整次失败。界面默认「在副本上升级」：前端先入队复制、再在副本名上入队升级，升级与复制互斥、排在它后面，复制失败或取消时随之取消（`state/tasks.ts` 的 `strandedByClone`）。就地升级时（`backup_worlds` 为 true）开工前逐个存档做一份手动种类的备份，任一失败整次不开工、什么都没改。
+
+升级的执行顺序：重新判拦截项，备份存档，写升级记录并把 `<id>.json`、`<id>.jar`、`.petalfall/install-record.json` 存进快照，写 `Install` 种类的未完成标记（规格是升级前的：进程被硬杀时补全按它装回，Mod 还没动，两边一致），按目标装进同一目录（`install_instance_reporting`，与新建同一套步骤），清标记、记录改为 `migrating`，逐个更新 Mod（更新失败的停用并计入失败），停用玩家选的，记下这次写进历史的事件 id，记录改为 `done`。安装失败或取消时按记录退回：三样文件从快照放回、开工前没有的删掉，Mod 未动，清掉标记与记录，再报原错（取消报 `cancelled`）。迁移阶段每做完一个 Mod 就保存一次记录，中途被杀时「回滚升级」照记录里已做的部分退回。升级不走 `TaskHandle::run`：退回必须做完，宽限期满丢掉 future 会留下装了一半的实例。
+
+升级记录在 `.petalfall/upgrade.json`（`UpgradeRecord`，自带 `version: 1`，读到别的值按读不懂处理），快照在 `.petalfall/upgrade/`（`version.json`、`client.jar`、`install-record.json`，文件名不带实例 id，实例改名后照样对得上）。只保留最近一次升级：下一次升级开工时删掉旧的记录与快照。每个迁移的 Mod 在历史里是一条普通的更新事件，可在 Mod 历史里单条回滚。整次回滚（`get_upgrade_record`、`revert_instance_upgrade`，普通命令，以 `upgrading` 占住实例）的前提：有记录；记录为 `done` 时，当前安装记录的游戏版本、加载器与加载器版本与记录的目标一致；本次的更新事件之后没有再被改动（`rollback_checks`）。记录不是 `done`（升级途中进程被杀）时不比当前版本，直接退回。满足时按事件倒序回滚更新、删掉随更新装进来的依赖、重新启用这次停用的 Mod，放回三样快照，删记录与快照；不满足报 `upgrade_not_revertible`。存档不回滚：被新版本游戏打开过的世界已升级格式，就地升级前的备份是唯一退路，界面在升级弹窗与回滚确认框里写明。资源包、光影与数据包不随升级更新。
+
+任务种类折叠：前端为两者各加一个类别（`instance_clone`、`instance_upgrade`），写进任务日志时折成旧类别（复制折成 `instance_move`，升级折成 `repair`，`domain/adapt.ts` 的 `JOURNAL_KIND`），读回时按命令认回；命令与记录里的类别对不上时报错，按契约破了处理。旧版本照常读这份日志，只是把这两类任务显示成移动、补全，重试时报不可重放的命令，所以不为任务日志加数据格式号。
 
 ### 存档备份
 
@@ -1261,6 +1280,8 @@ versions/<实例名>/
     ├── modpack.json       从整合包导入的实例记录的整合包信息
     ├── filled-options.json 启动前补进模组默认设置的行，导出整合包时据此去掉（不隔离的实例这份在游戏目录下的 .petalfall/filled-options.json）
     ├── last-crash.json    最近一次崩溃报告
+    ├── upgrade.json       最近一次升级游戏版本的记录（整次回滚升级的凭据，见「复制实例与升级游戏版本」；复制实例时不随复制）
+    ├── upgrade/           升级前的 version.json、client.jar、install-record.json 三份快照，留到下次升级或回滚为止
     └── staging/           装 Mod 时的暂存区（不隔离的实例改用游戏目录下的 .petalfall/staging）
 ```
 
@@ -1279,6 +1300,8 @@ versions/<实例名>/
 ```
 
 名叫 shared 的实例也撞不上共用作用域。清单里不记实例 id，实例改名只挪目录。
+
+复制实例的暂存在同一个元数据区的 `.petalfall/cloning/<token>/instance`，只在复制进行中存在：成功时换位成 `versions/<新名字>`，失败或取消时删掉，进程被硬杀留下的在下一次复制开工时清掉。
 
 游戏目录根下的元数据区里另有 `.petalfall/base-versions.json`，内容是 `{"versions": [...]}`：整合包导入新落下的原版与加载器版本目录、移动实例带进这个游戏目录的基底版本目录的 id（依赖版本记录），实例库据此不把这些目录当实例列出，见 `hide_base_versions`；改名、删除、移动与导入查继承者时也据此不让没人用的这类目录拦路，见 `blocking_dependents`；设置页的依赖版本卡把记录里、没有实例在用的目录移至回收站并去掉名字，见 `delete_hidden_version`。它跟着游戏目录走，换一个游戏目录就是另一批版本。
 
@@ -1364,7 +1387,7 @@ versions/<实例名>/
 **防忘守卫：**
 
 - 快照绊线：每种落盘类型都有一份完整的样本（每个字段都填上非默认值，每个持久化枚举的每个取值都出现），按生产代码的写法序列化，与所在包根下 `testdata/data-format/current/` 里的样本逐字节比对。落盘形状一变测试就挂，失败信息里写着上面的判断规则与新内容：不需要加号就把新内容存进样本，需要就按上面的步骤做。很多落盘类型是私有的，所以快照都写在各自包内的测试模块里，共四处：
-  - `crates/petalfall-core/src/data_format_snapshot.rs`：`config.json`、`playtime.json`、`running-game.json`、模板元数据 `template.json`、移动日志、`.petalfall/base-versions.json`，实例元数据里的 `last-crash.json`、`modpack.json`、`ledger.json`、`history.json`，以及工作目录 `.petalfall/` 下的补行记账 `filled-options.json`；
+  - `crates/petalfall-core/src/data_format_snapshot.rs`：`config.json`、`playtime.json`、`running-game.json`、模板元数据 `template.json`、移动日志、`.petalfall/base-versions.json`，实例元数据里的 `last-crash.json`、`modpack.json`、`ledger.json`、`history.json`、`upgrade.json`，以及工作目录 `.petalfall/` 下的补行记账 `filled-options.json`；
   - `crates/petalfall-auth/src/data_format_snapshot.rs`：凭据库（比对的是 DPAPI 加密之前的明文）与 `offline_accounts.json`；
   - `crates/petalfall-instance/src/data_format_snapshot.rs`：实例设置、未完成标记、安装记录与存档备份清单 `index.json`；
   - `app/src-tauri/src/tasks.rs` 测试模块里的 `data_format_snapshot`：`tasks.json`。

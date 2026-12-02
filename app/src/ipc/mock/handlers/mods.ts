@@ -657,6 +657,16 @@ export function renameMockMods(from: string, to: string): void {
   instances.set(to, known);
 }
 
+/**
+ * 复制实例时 Mod 这一侧的状态（文件、卷宗与历史）整份复制一份给新实例，两边此后各改各的（后端的 mods 目录与元数据目录随实例
+ * 目录整份复制）。源实例从没被读过 Mod 时没有记录，新实例同样按空 mods 目录起步。
+ */
+export function cloneMockMods(from: string, to: string): void {
+  const known = instances.get(from);
+  if (known === undefined) return;
+  instances.set(to, structuredClone(known));
+}
+
 /** 实例删除时一并忘掉 Mod 与资源包这一侧的状态，免得同名新实例凭空带着旧 Mod。 */
 export function forgetMockMods(versionId: string): void {
   forgetMockPackFiles(versionId);

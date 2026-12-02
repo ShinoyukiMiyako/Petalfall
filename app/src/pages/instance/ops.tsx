@@ -1,4 +1,5 @@
-// 头图菜单、设置页「实例管理」与崩溃页共用的一组实例操作：重命名、固定、打开文件夹、导出整合包、移到别的游戏目录、补全与删除。
+// 头图菜单、设置页「实例管理」与崩溃页共用的一组实例操作：重命名、固定、打开文件夹、导出整合包、移到别的游戏目录、复制、
+// 升级游戏版本、补全与删除。
 // 几处入口的锁定判断与反馈都从这里出，保证完全一致（删除确认与实例库共用 delete.tsx）。动作一律经外层统一错误处理执行。
 
 import { ACTION_ERROR, lockReason } from "../../copy/flows";
@@ -41,6 +42,10 @@ export interface InstanceOps {
   exportSavesReason: string | undefined;
   /** 此刻不能移到别的游戏目录的原因；能移为 undefined。菜单项与移动弹窗的主按钮共用它。 */
   moveReason: string | undefined;
+  /** 此刻不能复制的原因；能复制为 undefined。菜单项与复制弹窗的主按钮共用它。 */
+  cloneReason: string | undefined;
+  /** 此刻不能升级游戏版本（或回滚升级）的原因；能升级为 undefined。菜单项、升级弹窗与回滚确认框的主按钮共用它。 */
+  upgradeReason: string | undefined;
   /** 此刻不能补全的原因；能补全为 undefined。头图菜单、概览横幅、设置页与崩溃页的补全入口共用它。 */
   repairReason: string | undefined;
   /** 更新检查设置此刻改不了的原因：只写卷宗不碰 jar，游戏运行不挡；但要占住实例，安装、补全、改名、删除挡着。能改为 undefined。 */
@@ -94,6 +99,28 @@ export function moveReason(inst: InstanceSummary, locks: InstanceLocks): string 
   const locked = lockReason(locks.move, "move");
   if (locked !== undefined) return locked;
   return inst.status === "broken" ? brokenBlockReason(inst, LOCK_REASON.move.broken) : undefined;
+}
+
+/**
+ * 复制：整份读实例目录，游戏、安装、移动、改动与备份挡它，被当作基底、另一份复制不挡（见 InstanceLocks.clone）。
+ * 占位项的目录还没落盘；损坏的实例后端按未就绪拦下。
+ */
+export function cloneReason(inst: InstanceSummary, locks: InstanceLocks): string | undefined {
+  if (inst.placeholder) return LOCK_REASON.clone.placeholder;
+  const locked = lockReason(locks.clone, "clone");
+  if (locked !== undefined) return locked;
+  return inst.status === "broken" ? brokenBlockReason(inst, LOCK_REASON.clone.broken) : undefined;
+}
+
+/**
+ * 升级游戏版本与回滚升级：重写版本 JSON、客户端 jar 与 Mod，与实例上的一切互斥（见 InstanceLocks.upgrade）。
+ * 占位项的目录还没落盘；损坏的实例后端按未就绪拦下。
+ */
+export function upgradeReason(inst: InstanceSummary, locks: InstanceLocks): string | undefined {
+  if (inst.placeholder) return LOCK_REASON.upgrade.placeholder;
+  const locked = lockReason(locks.upgrade, "upgrade");
+  if (locked !== undefined) return locked;
+  return inst.status === "broken" ? brokenBlockReason(inst, LOCK_REASON.upgrade.broken) : undefined;
 }
 
 /**
@@ -175,6 +202,8 @@ export function useInstanceOps(inst: InstanceSummary): InstanceOps {
     exportReason: exportReason(inst, work),
     exportSavesReason: exportSavesReason(inst, busy),
     moveReason: moveReason(inst, locks),
+    cloneReason: cloneReason(inst, locks),
+    upgradeReason: upgradeReason(inst, locks),
     repairReason: repairReason(inst, locks),
     updateHoldReason,
     modsReason: modsLock !== undefined ? modsLock : updateHoldReason,

@@ -1,3 +1,4 @@
+import type { ClonePreviewDto } from "../../clone-upgrade";
 import { IpcError } from "../../errors";
 import {
   checkInstanceName,
@@ -15,6 +16,7 @@ import {
   type InstanceDto,
   type InstanceModpackDto,
   type InstanceSettingsDto,
+  type InstallSpecDto,
   type LoaderChoice,
   type LoaderVersionDto,
   type ManifestDto,
@@ -58,7 +60,7 @@ import {
   validateMockMoveTarget,
 } from "./config";
 import { forgetMockLaunchRecords, mockCrashReport, mockPlayRecordsError, mockPlaySummary, renameMockLaunchRecords, takeMockPlayRecordsFailure } from "./launch";
-import { forgetMockMods, mockModFileCount, renameMockMods } from "./mods";
+import { forgetMockMods, mockInstance as mockModsInstance, mockModFileCount, renameMockMods } from "./mods";
 import { forgetMockPinnedInstance, renameMockPinnedInstance } from "./system";
 import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
 
@@ -668,18 +670,21 @@ const ACTIVITY_LABELS: Record<InstanceActivity, string> = {
   inherited: "被其他实例使用",
   backing_up: "备份或恢复存档",
   moving: "移动到其他游戏目录",
+  cloning: "复制",
+  upgrading: "升级游戏版本",
 };
 
 /**
  * 两件事能否同时在一个实例上进行，与后端 InstanceActivity::compatible_with 同一张表：Mod、资源与设置的改动彼此兼容，
  * 也与启动、运行中的游戏、存档备份兼容；被别的实例当作基底时，基底照样能改动、备份存档，几个实例也能同时以它为基底，基底自己的
  * 启动、运行与之互斥（游戏映射着 natives，用它的实例写不了）；备份要读整个存档，游戏开着会边写边打包，所以与启动、运行互斥，
- * 同一实例也只备份一份，兼容集合比运行宽，游戏退出后才能原地转过去；新建、补全、改名、删除、移到其他游戏目录会挪走或重写整个目录，
- * 与任何事都互斥。
+ * 同一实例也只备份一份，兼容集合比运行宽，游戏退出后才能原地转过去；复制只整份读实例目录，只与另一份复制、被当作基底并行；
+ * 新建、补全、改名、删除、移到其他游戏目录、升级游戏版本会挪走或重写整个目录，与任何事都互斥。
  */
 function compatible(a: InstanceActivity, b: InstanceActivity): boolean {
   if (a === "modifying") return b === "modifying" || b === "launching" || b === "running" || b === "backing_up" || b === "inherited";
-  if (a === "inherited") return b === "modifying" || b === "backing_up" || b === "inherited";
+  if (a === "inherited") return b === "modifying" || b === "backing_up" || b === "inherited" || b === "cloning";
+  if (a === "cloning") return b === "cloning" || b === "inherited";
   if (a === "backing_up") return b === "modifying" || b === "inherited";
   return (a === "launching" || a === "running") && b === "modifying";
 }
@@ -1004,6 +1009,66 @@ export function recordMockPack(id: string, type: "resource_pack" | "shader", fil
 /** 全部实例 id（含损坏的），按种子与新建的先后。 */
 export function mockInstanceIds(): string[] {
   return instances.map((i) => i.dto.id);
+}
+
+/**
+ * 复制实例：实例记录、设置、存档列表与卡面图片随复制，创建时间取现在（实例库按复制时刻排序）；游玩记录与存档备份不随复制，
+ * 与后端一致。Mod 一侧由 mods mock 的 cloneMockMods 另行复制。to 已存在是用法错误。
+ */
+export function cloneMockInstance(from: string, to: string): void {
+  const source = requireInstance(from);
+  if (find(to) !== undefined) throw new Error(`mock 实例 ${to} 已存在`);
+  // 与新建一样，不继承已经不在的同名旧实例留下的记录
+  forgetMockLaunchRecords(to);
+  instances.push({
+    dto: { ...structuredClone(source.dto), id: to, created_at: Date.now() },
+    settings: structuredClone(source.settings),
+    modpack: structuredClone(source.modpack),
+    inheritsFrom: source.inheritsFrom,
+    content: structuredClone(source.content),
+    sizeBytes: source.sizeBytes,
+    fileCount: source.fileCount,
+    coverFiles: [...source.coverFiles],
+    misnamedJson: null,
+  });
+}
+
+/**
+ * 复制前的预检，复制与升级两个 mock 共用一份算法：未完成或损坏的实例给 not_ready，大小按 mock 实例记下的数据估，
+ * 游戏目录所在盘的剩余空间不够（含 256 MiB 余量）给 insufficient_space。实例不存在报 version_not_installed。
+ */
+export function mockClonePreview(id: string): ClonePreviewDto {
+  const instance = requireInstance(id);
+  const blockers: ClonePreviewDto["blockers"] = [];
+  if (instance.dto.status === "broken" || instance.dto.incomplete !== null) {
+    blockers.push({ kind: "not_ready", reason: instance.dto.broken_reason === null ? "实例未完成安装" : instance.dto.broken_reason });
+  }
+  const available = freeBytesOf(mockGameDir());
+  const needed = instance.sizeBytes + MOVE_MARGIN_BYTES;
+  if (needed > available) blockers.push({ kind: "insufficient_space", needed, available });
+  return { id, bytes: instance.sizeBytes, files: instance.fileCount, available_bytes: available, isolated: isolatedOf(instance), blockers };
+}
+
+/** 升级后实例装的是 spec：版本、加载器与直达能力跟着换，Mod 一侧记下的游戏版本与加载器同步改。实例不存在报 version_not_installed。 */
+export function setMockInstanceVersion(id: string, spec: InstallSpecDto): void {
+  const instance = requireInstance(id);
+  if (spec.loader !== null && spec.loader_version === null) throw new Error(`mock：${spec.loader} 缺少加载器版本`);
+  const loaders: InstanceDto["loaders"] = spec.loader === null ? [] : [{ kind: spec.loader, version: spec.loader_version }];
+  instance.dto = { ...instance.dto, mc_version: spec.mc_version, loaders, quick_play: quickPlayOf(spec.mc_version) };
+  // 与 addMockInstance 一致：带加载器的实例 JSON 继承原版
+  instance.inheritsFrom = spec.loader === null ? null : spec.mc_version;
+  const mods = mockModsInstance(id);
+  mods.mc_version = spec.mc_version;
+  mods.loaders = spec.loader === null ? [] : [spec.loader];
+}
+
+/** 实例当前装的是什么，与后端 current_install_spec 同一口径：原版只有游戏版本。版本读不出来是用法错误。 */
+export function mockInstanceSpec(id: string): InstallSpecDto {
+  const instance = requireInstance(id);
+  const mc = instance.dto.mc_version;
+  if (mc === null) throw new Error(`mock 实例 ${id} 读不出游戏版本`);
+  const loader = instance.dto.loaders.find((l): l is { kind: LoaderChoice; version: string | null } => (LOADER_CHOICES as readonly string[]).includes(l.kind));
+  return { mc_version: mc, loader: loader === undefined ? null : loader.kind, loader_version: loader === undefined ? null : loader.version };
 }
 
 function loaderChoice(raw: string): LoaderChoice {

@@ -216,6 +216,10 @@ describe("工作目录与实例设置的锁", () => {
   it("与启动、运行和改动中兼容：这些活动下照常可用", () => {
     for (const activity of [null, "launching", "running", "modifying"] as const) expect(workLock(false, activity)).toBeNull();
   });
+  it("正在复制（含排着的复制任务）锁住；升级中由安装中报出", () => {
+    expect(workLock(false, "cloning")).toBe("cloning");
+    expect(workLock(true, "upgrading")).toBe("installing");
+  });
 });
 
 describe("整页订阅的启动视图", () => {
@@ -282,6 +286,12 @@ describe("存档行「进入」的禁用原因", () => {
     expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: "inherited", usedBy: "FAB" }, "ready", false)).toEqual({ kind: "inherited", usedBy: "FAB" });
     expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: null, usedBy: null }, "loading", false)).toBe("launching");
     expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: null, usedBy: null }, "running", false)).toBe("running");
+  });
+
+  it("正在复制：排在移动之后、备份之前", () => {
+    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: "cloning", usedBy: null }, "ready", false)).toBe("cloning");
+    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: "cloning", usedBy: "FAB" }, "ready", true)).toBe("cloning");
+    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: "moving", usedBy: null }, "ready", false)).toBe("moving");
   });
 
   it("只看单人位：能加入服务器、不能进存档的版本照样禁用", () => {

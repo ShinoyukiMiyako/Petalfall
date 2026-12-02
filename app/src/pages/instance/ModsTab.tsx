@@ -651,7 +651,15 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
           <Banner
             key="lock"
             tone="info"
-            title={ops.locks.mods === "running" ? MODS_COPY.bannerRunning : ops.locks.mods === "moving" ? MODS_COPY.bannerMoving : MODS_COPY.bannerInstalling}
+            title={
+              ops.locks.mods === "running"
+                ? MODS_COPY.bannerRunning
+                : ops.locks.mods === "moving"
+                  ? MODS_COPY.bannerMoving
+                  : ops.locks.mods === "cloning"
+                    ? MODS_COPY.bannerCloning
+                    : MODS_COPY.bannerInstalling
+            }
           />
         )}
       </BannerSlot>

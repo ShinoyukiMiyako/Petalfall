@@ -122,7 +122,7 @@ export function useLaunch(instanceId: string): LaunchEntry {
 
   // 启动入口只在这个实例没有活动会话时才问这两项，损坏视图同样，会话这一项恒为 false
   const locks = locksOf(inst, false);
-  const lockBlocked = busySaves ? LAUNCH_COPY.savesBusy : locks.launch === null ? null : locks.launch === "moving" ? LAUNCH_COPY.moving : INSTANCE_IN_USE_COPY.launch(locks.launch.usedBy);
+  const lockBlocked = busySaves ? LAUNCH_COPY.savesBusy : locks.launch === null ? null : locks.launch === "moving" ? LAUNCH_COPY.moving : locks.launch === "cloning" ? LAUNCH_COPY.cloning : INSTANCE_IN_USE_COPY.launch(locks.launch.usedBy);
   // 损坏实例上点启动，启动拦截排的是补全：损坏视图的「修复并启动」与会话视图下的「启动」「重新启动」都按这一份禁用。
   // 修不好的说后端给的原因，排在锁之前：锁放开了照样修不好，「完成后才能补全」是兑现不了的话
   const unrepairable = inst.status === "broken" ? repairRefusal(inst) : null;

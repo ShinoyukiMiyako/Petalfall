@@ -131,9 +131,9 @@ describe("mock 的任务命令与后端一样核对发起时的游戏目录", ()
 });
 
 describe("mock 的实例占用与后端同一张兼容表", () => {
-  const ACTIVITIES = ["installing", "repairing", "renaming", "deleting", "launching", "running", "modifying", "inherited", "backing_up"] as const;
+  const ACTIVITIES = ["installing", "repairing", "renaming", "deleting", "launching", "running", "modifying", "inherited", "backing_up", "cloning", "upgrading"] as const;
   type Activity = (typeof ACTIVITIES)[number];
-  /** 已有 held 时还能再占的事：改名、删除、新建、补全与一切互斥。 */
+  /** 已有 held 时还能再占的事：改名、删除、新建、补全、升级与一切互斥；复制只与另一份复制、被当作基底并行。 */
   const COMPATIBLE: Readonly<Record<Activity, readonly Activity[]>> = {
     installing: [],
     repairing: [],
@@ -143,13 +143,15 @@ describe("mock 的实例占用与后端同一张兼容表", () => {
     running: ["modifying"],
     backing_up: ["modifying", "inherited"],
     modifying: ["modifying", "launching", "running", "backing_up", "inherited"],
-    inherited: ["modifying", "backing_up", "inherited"],
+    inherited: ["modifying", "backing_up", "inherited", "cloning"],
+    cloning: ["cloning", "inherited"],
+    upgrading: [],
   };
   /** inherited 只能经基底占用拿到：让另一个实例以 target 为基底。 */
   const take = (target: string, activity: Activity, user: string) =>
     activity === "inherited" ? acquireMockInstanceWithBases(user, "modifying", [target]) : acquireMockInstance(target, activity);
 
-  it.each(ACTIVITIES)("已占着 %s 时九种事逐一判定，与后端 compatible_with 的矩阵一致；被拒时 detail 报占着的那件事", (held) => {
+  it.each(ACTIVITIES)("已占着 %s 时十一种事逐一判定，与后端 compatible_with 的矩阵一致；被拒时 detail 报占着的那件事", (held) => {
     for (const wanted of ACTIVITIES) {
       const first = take("矩阵", held, "用它的甲");
       if (COMPATIBLE[held].includes(wanted)) {
@@ -231,6 +233,18 @@ describe("mock 的实例占用与后端同一张兼容表", () => {
     expect(() => acquireMockInstance("1.21", "launching")).toThrow(expect.objectContaining({ code: "instance_busy", detail: { id: "1.21", activity: "inherited", used_by: "导入的包" } }));
     moving.release();
     acquireMockInstance("1.21", "launching").release();
+  });
+
+  it("基底在复制时不算忙：复制只读，列表不报 base_busy；基底在升级时报 upgrading，补全被拒", async () => {
+    addMockInstance("导入的包", "1.21", { kind: "fabric", version: "0.16.10" }, null);
+    const cloning = acquireMockInstance("1.21", "cloning");
+    expect(await baseBusyOf("导入的包")).toBeNull();
+    expect(await activityOf("1.21")).toBe("cloning");
+    cloning.release();
+    const upgrading = acquireMockInstance("1.21", "upgrading");
+    expect(await baseBusyOf("导入的包")).toEqual({ id: "1.21", activity: "upgrading" });
+    expect(await busy(repairInstance("t-repair", mockGameDir(), "导入的包"))).toEqual(["实例 1.21 正在升级游戏版本，请稍后重试", { id: "1.21", activity: "upgrading" }]);
+    upgrading.release();
   });
 
   it("列表的 base_busy 与补全实际被拒的一致：基底只是在备份、改动时不算，基底自己与原版实例没有这一项", async () => {
