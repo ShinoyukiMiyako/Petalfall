@@ -35,6 +35,7 @@ pub mod local;
 pub mod model;
 pub mod modrinth;
 pub mod version;
+pub mod version_req;
 
 mod net;
 
