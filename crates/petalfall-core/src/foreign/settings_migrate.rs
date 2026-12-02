@@ -2,12 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
-use petalfall_instance::VersionSettings;
+use petalfall_instance::{VersionSettings, discover_versions};
 use serde::Serialize;
 
 use crate::data_format::{GameDirCheck, GuardMode};
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
+use crate::instances::{hidden_base_version_ids, hide_base_versions};
 
 use super::{MappedSettings, SettingField, apply_mapped, map_settings, read_launcher_settings};
 
@@ -114,8 +115,16 @@ impl Petalfall {
                 broken: Vec::new(),
             });
         }
-        let mut dirs = Vec::new();
-        for id in self.instance_names().await? {
+        // 与实例库同一口径：排除隐藏的依赖版本目录，避免把版本设置写进去留下元数据痕迹、让依赖版本出现在实例库。
+        let mut scan = discover_versions(&game_dir).await?;
+        hide_base_versions(&game_dir, &mut scan).await;
+        let mut dirs = Vec::with_capacity(scan.versions.len() + scan.broken.len());
+        for id in scan
+            .versions
+            .into_iter()
+            .map(|version| version.id)
+            .chain(scan.broken.into_iter().map(|broken| broken.id))
+        {
             let dir = self.instance_dir(&id)?;
             dirs.push((id, dir));
         }
@@ -165,9 +174,18 @@ impl Petalfall {
         })
     }
 
-    /// 按此刻的盘面重算一个实例并写入（只写仍是默认值的项）；返回有没有改动。没有来源设置为 Ok(false)。
+    /// 按此刻的盘面重算一个实例并写入（只写仍是默认值的项）；返回有没有改动。没有来源设置，或目录属于实例库隐藏的
+    /// 依赖版本时为 Ok(false)。
     pub async fn apply_launcher_settings(&self, id: &str) -> Result<bool> {
+        self.guard_game_dir(GuardMode::Use).await?;
         let dir = self.existing_instance_dir(id).await?;
+        // 写入同样排除隐藏的依赖版本：避免往依赖版本目录建出元数据目录，使其变成玩家的实例或挡住父版本的改动。
+        let scan = discover_versions(self.game_dir()).await?;
+        let hidden = hidden_base_version_ids(self.game_dir(), &scan).await;
+        let key = id.to_lowercase();
+        if hidden.iter().any(|name| name.to_lowercase() == key) {
+            return Ok(false);
+        }
         let Some((_, mapped)) = tokio::task::spawn_blocking(move || read_mapped(&dir)).await??
         else {
             return Ok(false);
@@ -346,5 +364,119 @@ mod tests {
 
         let gone = CoreError::Instance(petalfall_instance::Error::InvalidId { id: "a".to_owned() });
         assert!(into_broken("a", gone).is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn hidden_base_versions_are_excluded_from_preview_and_apply() {
+        use std::fs;
+
+        use petalfall_instance::PETALFALL_META_DIR;
+
+        use crate::instances::tests::{
+            RecordingDisposer, petalfall_at, vanilla_json, write_base_record, write_version,
+        };
+
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game_dir = petalfall.game_dir().to_path_buf();
+
+        let write_ini = |id: &str, body: &str| {
+            let path = game_dir
+                .join("versions")
+                .join(id)
+                .join("PCL")
+                .join("Setup.ini");
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, body).unwrap();
+        };
+
+        // 记录里的依赖版本（无实例痕迹）：应隐藏，既不出现在预览，直接写入也不落盘。
+        write_version(&game_dir, "1.20.1", &vanilla_json("1.20.1"));
+        write_ini("1.20.1", "VersionArgumentIndieV2:False\r\n");
+
+        // 另一个无继承者的隐藏依赖版本：用来验证走完预览与写入后仍能被依赖版本清理删除。
+        write_version(&game_dir, "1.18.2", &vanilla_json("1.18.2"));
+        write_ini("1.18.2", "VersionArgumentIndieV2:False\r\n");
+
+        // 记录里已有玩家存档痕迹的版本：实例库可见，应照常参与迁移。
+        write_version(&game_dir, "1.19.4", &vanilla_json("1.19.4"));
+        fs::create_dir_all(
+            game_dir
+                .join("versions")
+                .join("1.19.4")
+                .join("saves")
+                .join("world"),
+        )
+        .unwrap();
+        write_ini("1.19.4", "VersionArgumentIndieV2:False\r\n");
+
+        write_base_record(&game_dir, &["1.20.1", "1.18.2", "1.19.4"]);
+
+        // 不在记录里、由玩家实例继承的加载器自然版本（无实例痕迹）：同样由实例库隐藏，不能写入。
+        let loader_id = "fabric-loader-0.16.10-1.20.1";
+        write_version(
+            &game_dir,
+            loader_id,
+            &format!(
+                r#"{{"id":"{loader_id}","inheritsFrom":"1.20.1","type":"release",
+                    "mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient",
+                    "libraries":[{{"name":"net.fabricmc:fabric-loader:0.16.10"}}]}}"#
+            ),
+        );
+        write_ini(loader_id, "VersionRamType:1\r\nVersionRamCustom:15\r\n");
+
+        // 玩家可见实例：应照常预览与写入。
+        write_version(
+            &game_dir,
+            "我的实例",
+            &format!(r#"{{"id":"我的实例","inheritsFrom":"{loader_id}","type":"release"}}"#),
+        );
+        write_ini("我的实例", "VersionRamType:1\r\nVersionRamCustom:15\r\n");
+
+        let preview = petalfall.preview_launcher_settings().await.unwrap();
+        let preview_ids: Vec<&str> = preview.entries.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(preview_ids, ["1.19.4", "我的实例"]);
+        assert!(preview.broken.is_empty(), "{:?}", preview.broken);
+
+        // 即使跳过预览直接按 id 调用写入，隐藏的依赖版本也不写盘、不建元数据目录。
+        for hidden_id in ["1.20.1", "1.18.2", loader_id] {
+            assert!(!petalfall.apply_launcher_settings(hidden_id).await.unwrap());
+            assert!(
+                !game_dir
+                    .join("versions")
+                    .join(hidden_id)
+                    .join(PETALFALL_META_DIR)
+                    .exists(),
+                "{hidden_id} 不应生成元数据目录"
+            );
+        }
+
+        // 可见实例照常写入。
+        assert!(petalfall.apply_launcher_settings("我的实例").await.unwrap());
+        assert_eq!(
+            petalfall
+                .instance_settings("我的实例")
+                .await
+                .unwrap()
+                .memory_mb,
+            Some(3072)
+        );
+
+        // 实例库不出现被隐藏的依赖版本，依赖版本清理仍可将无继承者的隐藏版本移走。
+        let visible_ids: Vec<String> = petalfall
+            .list_instances()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|inst| inst.id)
+            .collect();
+        assert_eq!(visible_ids, ["1.19.4", "我的实例"]);
+        let disposer = RecordingDisposer::default();
+        assert!(
+            petalfall
+                .delete_hidden_version_files("1.18.2", disposer)
+                .await
+                .unwrap()
+        );
     }
 }
