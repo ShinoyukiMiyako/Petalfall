@@ -276,7 +276,7 @@ impl Petalfall {
         })
     }
 
-    /// 以带应用版本的 User-Agent（`Petalfall/<应用版本>`）重建三个共享 HTTP 客户端。
+    /// 以带应用版本的 User-Agent（`Petalfall/<应用版本> (<仓库地址>)`）重建三个共享 HTTP 客户端。
     ///
     /// 构造时的客户端用的是 petalfall-base 自己的 crate 版本，发版只改应用版本时它不会跟着变；镜像站按 UA
     /// 统计与限流，一个永远不变的版本号让对方分不出新旧客户端。不自动跳转的与跳转只跟 https 的也得重建：带凭据的
@@ -894,6 +894,8 @@ mod tests {
     use crate::data_format::{DataRootRefusal, GameDirCheck, GuardMode, STAMP_FILE};
     use crate::error::CoreError;
 
+    const APP_UA: &str = "Petalfall/2.3.0-beta.1 (https://github.com/ShinoyukiMiyako/Petalfall)";
+
     fn test_petalfall() -> Petalfall {
         Petalfall::for_test(
             PetalfallConfig::default(),
@@ -1142,7 +1144,7 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/ua"))
-            .and(header("user-agent", "Petalfall/2.3.0-beta.1"))
+            .and(header("user-agent", APP_UA))
             .respond_with(ResponseTemplate::new(204))
             .mount(&server)
             .await;
@@ -1179,7 +1181,7 @@ mod tests {
         let proxy = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/via"))
-            .and(header("user-agent", "Petalfall/2.3.0-beta.1"))
+            .and(header("user-agent", APP_UA))
             .respond_with(ResponseTemplate::new(204))
             .mount(&proxy)
             .await;
@@ -1234,7 +1236,7 @@ mod tests {
         // 下载池轮流用的那组客户端也换了：一批文件不论轮到哪个客户端，都经代理走。
         Mock::given(method("GET"))
             .and(path("/lane"))
-            .and(header("user-agent", "Petalfall/2.3.0-beta.1"))
+            .and(header("user-agent", APP_UA))
             .respond_with(ResponseTemplate::new(200).set_body_string("via proxy"))
             .mount(&proxy)
             .await;
