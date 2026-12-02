@@ -11,12 +11,15 @@ import { TOASTS_COPY } from "../../../copy/shell";
 import { installModpack } from "../../../ipc/modpack";
 import { resetMocks } from "../../../ipc/mock";
 import { mockGameDir } from "../../../ipc/mock/handlers/config";
+import { setMockModpackFault } from "../../../ipc/mock/handlers/modpack-sync";
 import { FO_PROJECT_ID } from "../../../ipc/mock/modpack-sync-fixtures";
 import { OverlayRoot } from "../../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../../shell/shell";
 import { Toasts } from "../../../shell/Toasts";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../../state/launcher";
+import { modpackVersionsKey, type ModpackVersionDto } from "../../../state/queries/modpack";
+import { resources } from "../../../state/resource";
 import { routeKey } from "../../../state/route";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../../test/dom";
 import type { IpcRecorder } from "../../../test/fake-bridge";
@@ -248,6 +251,37 @@ describe("概览的整合包区块", () => {
     await until("卡上的版本回到 6.4.1", () => kv(MODPACK_CARD_COPY.kvVersion) === "6.4.1");
     const rolledBack = TASK_TOAST.modpackRolledBack(FO, "6.4.1");
     expect(launcher.state.toasts.map((t) => [t.title, t.body])).toContainEqual([rolledBack.title, rolledBack.body]);
+  });
+
+  it("上一版在卡读到版本表之后被撤下：打开回滚确认时重取版本表，给出撤下提示与勾选，勾了能回去", async () => {
+    await open();
+    await until("整合包卡读到状态并查完新版本", () => card().querySelector('[aria-busy="true"]') === null && card().querySelector("[data-check]") !== null);
+    await click(versionSelect());
+    await click(option("6.5.0"));
+    await click(buttonIn(card(), MODPACK_CARD_COPY.updateTo("6.5.0")));
+    await until("差异摘要读到计划", () => dialog().querySelector("dt") !== null);
+    await click(buttonIn(dialog(), MODPACK_PLAN_COPY.confirmUpdate));
+    await until("更新任务做完", () => taskOf("update_modpack")?.status === "done");
+    await until("卡上的版本换成 6.5.0", () => kv(MODPACK_CARD_COPY.kvVersion) === "6.5.0");
+    // 更新落地让版本表失效，卡还订阅着，就地重取：此刻缓存里的版本表还列着 6.4.1
+    const cached = () => resources.snapshot(modpackVersionsKey(FO));
+    await until("卡重取完版本表", () => cached().status === "ready" && !cached().refreshing);
+    expect((cached().data as ModpackVersionDto[]).map((v) => v.version.version_number)).toContain("6.4.1");
+    const listedBefore = callsOf(ipc, "list_modpack_versions").length;
+
+    setMockModpackFault({ kind: "taken_down", target: "previous" });
+    await click(buttonIn(card(), MODPACK_CARD_COPY.rollback));
+    expect(dialogTitle()).toBe(MODPACK_ROLLBACK_COPY.title);
+    await until("回滚确认读到状态、版本表与更新记录", () => textOf(dialog()).includes(MODPACK_ROLLBACK_COPY.body("6.5.0", "6.4.1")));
+    expect(callsOf(ipc, "list_modpack_versions")).toHaveLength(listedBefore + 1);
+    expect(textOf(dialog())).toContain(MODPACK_ROLLBACK_COPY.takenDownTitle);
+    const ack = dialog().querySelector<HTMLButtonElement>('button[role="checkbox"]');
+    if (ack === null) throw new Error("没有「仍然回到此版本」");
+    await click(ack);
+    await click(buttonIn(dialog(), MODPACK_ROLLBACK_COPY.confirm));
+    expect(callsOf(ipc, "rollback_modpack")).toEqual([expect.objectContaining({ id: FO, allowUnlisted: true })]);
+    await until("回滚任务做完", () => taskOf("rollback_modpack")?.status === "done");
+    await until("卡上的版本回到 6.4.1", () => kv(MODPACK_CARD_COPY.kvVersion) === "6.4.1");
   });
 
   it("实例不是 Modrinth 整合包时，路由带来的打开记录按概览接住后直接从路由里去掉", async () => {

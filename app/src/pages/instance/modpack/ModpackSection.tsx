@@ -6,7 +6,8 @@
 
 import { useEffect, useState } from "react";
 import type { InstanceSummary } from "../../../domain/adapt";
-import { useModpackSyncStatus, type ModpackVersionDto } from "../../../state/queries/modpack";
+import { modpackVersionsKey, useModpackSyncStatus, type ModpackVersionDto } from "../../../state/queries/modpack";
+import { invalidate } from "../../../state/resource";
 import type { InstanceOps } from "../ops";
 import { updateBlockReason } from "./card-model";
 import { HistoryModal } from "./HistoryModal";
@@ -57,15 +58,22 @@ function UpdatableSection({ inst, queryId, ops, openHistory, onHistoryOpened }: 
     setPlanOpen(true);
   };
 
+  // 回滚确认按版本表判断上一版还在不在平台上，卡上早先读到的那份可能已经过时（上一版之后被撤下），照它算会不给勾选、
+  // 确认后被后端拒掉，再打开还是同一份。每次打开前先让版本表失效：卡订阅着时就地重取，没人订阅时丢掉，弹窗等新的一份回来
+  const openRollback = () => {
+    if (queryId !== null) invalidate(modpackVersionsKey(queryId));
+    setRollbackOpen(true);
+  };
+
   // 记录里点「回到上一版」：先关记录再开回滚确认，两层弹窗不叠着
   const rollbackFromHistory = () => {
     setHistoryOpen(false);
-    setRollbackOpen(true);
+    openRollback();
   };
 
   return (
     <>
-      <ModpackCard inst={inst} queryId={queryId} ops={ops} onPlan={plan} onOpenHistory={() => setHistoryOpen(true)} onRollback={() => setRollbackOpen(true)} />
+      <ModpackCard inst={inst} queryId={queryId} ops={ops} onPlan={plan} onOpenHistory={() => setHistoryOpen(true)} onRollback={openRollback} />
       <PlanModal open={planOpen} inst={inst} queryId={queryId} target={planTarget} lock={ops.modpackUpdateReason} onClose={() => setPlanOpen(false)} />
       <HistoryModal
         open={historyOpen}

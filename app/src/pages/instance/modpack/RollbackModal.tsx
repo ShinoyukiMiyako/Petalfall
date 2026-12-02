@@ -1,5 +1,6 @@
 // 回到上一版的确认弹窗。不另设命令：来回两版与 backupId 取整合包状态，上一版在不在 Modrinth 上看版本表，
 // 回去后变旧的 Mod 数看更新记录（见 rollbackPreview）。只在开着时订阅这三份数据，关上后退场画的是关上那一刻的样子。
+// 版本表与卡共用一份缓存，打开的一方每次先让它失效，这里等重取回来，不按卡上早先读到的那份判断。
 // 三份都有了结果才换上正文：上一版在不在平台上决定正文里有没有那块提示，正文一次到位，不先画一半再长出一块。
 // 上一版已不在版本列表中、或连不上平台确认不了，都要勾「仍然回到此版本」才能确认；勾了才让后端不再向平台核对。
 // 勾选只对勾的那一份备份算数：打开期间回滚目标换了（别处清了备份又更新过）就要重勾。
@@ -34,8 +35,9 @@ export function RollbackModal({ open, inst, queryId, lock, onClose }: RollbackMo
   const status = useModpackSyncStatus(id);
   const versions = useModpackVersions(id);
   const history = useModpackHistory(id);
-  // 加载门放在渲染 Modal 的这一层：骨架换成正文时这一层重渲染，面板才接得住尺寸变化
-  const gate = useLoadingGate(status.status === "loading" || versions.status === "loading" || history.status === "loading");
+  // 加载门放在渲染 Modal 的这一层：骨架换成正文时这一层重渲染，面板才接得住尺寸变化。版本表在重取（打开前由区块失效，
+  // 见 ModpackSection）时手里还是旧的那份，上一版在不在平台上要等新的回来才算数
+  const gate = useLoadingGate(status.status === "loading" || versions.status === "loading" || versions.refreshing || history.status === "loading");
   // 版本表读不出不算失败：那是「无法确认上一版是否仍在平台上」
   const failed = status.status === "error" ? status.error : history.status === "error" ? history.error : null;
   const view = gate.view !== "content" ? "loading" : failed !== null ? "error" : "ready";
