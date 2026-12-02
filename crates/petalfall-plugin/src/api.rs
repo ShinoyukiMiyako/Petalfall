@@ -7,14 +7,16 @@
 //! `open_url`（插件代码主动打开网址）这一期不提供：它要宿主在插件调用的中途弹确认框等用户回答，
 //! 前端没有这条路。插件给的链接一律经界面里带 `openUrl` 的按钮或说明块，由前端确认后再经外壳核对打开。
 
+use std::borrow::Cow;
 use std::collections::HashMap;
-use std::io::Write as _;
+use std::io::{SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 
 use petalfall_base::screen::{Screen, screen};
 use serde::Serialize;
 use serde_json::Value;
+use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 use tokio_util::sync::CancellationToken;
 
 use crate::host::{
@@ -27,10 +29,36 @@ use crate::permission::{Grants, HostPattern};
 use crate::storage::{GLOBAL_QUOTA, INSTANCE_QUOTA, KvStore, KvTarget};
 use crate::system::{NetCaller, PluginSystem};
 
-/// 插件日志的封顶：当前文件写到这么大就改名为 `<id>.log.1`（替换上一份）再写新的。
+/// 插件日志的总封顶（`.log` 与 `.log.1` 合计不超过此值）。
 pub const LOG_MAX_BYTES: u64 = 1 << 20;
+/// 单份日志文件的轮换上限：两份合计不超过 [`LOG_MAX_BYTES`]。
+const LOG_FILE_MAX_BYTES: u64 = LOG_MAX_BYTES / 2;
+/// 单条插件日志正文的最大字节数，超出按 UTF-8 字符边界截断。
+pub const LOG_LINE_MAX_BYTES: usize = 4 << 10;
 /// `plugin_log` 最多给出的尾部字节数。
 pub const LOG_TAIL_BYTES: usize = 256 << 10;
+const TRUNCATED_SUFFIX: &str = "…（已截断）";
+
+/// 将文本按字节上限截断在 UTF-8 字符边界上，超出或 `force_suffix` 为真时附上截断标记，结果字节数不超过 `max_bytes`。
+pub(crate) fn truncate_utf8_marked(text: &str, max_bytes: usize, force_suffix: bool) -> Cow<'_, str> {
+    if text.len() <= max_bytes && !force_suffix {
+        return Cow::Borrowed(text);
+    }
+    if max_bytes <= TRUNCATED_SUFFIX.len() {
+        let end = text.floor_char_boundary(max_bytes);
+        return Cow::Owned(text[..end].to_owned());
+    }
+    let keep = text.floor_char_boundary(max_bytes - TRUNCATED_SUFFIX.len());
+    let mut out = String::with_capacity(keep + TRUNCATED_SUFFIX.len());
+    out.push_str(&text[..keep]);
+    out.push_str(TRUNCATED_SUFFIX);
+    Cow::Owned(out)
+}
+
+/// 将文本按字节上限截断在 UTF-8 字符边界上，超出时附上截断标记，结果字节数不超过 `max_bytes`。
+pub(crate) fn truncate_utf8(text: &str, max_bytes: usize) -> Cow<'_, str> {
+    truncate_utf8_marked(text, max_bytes, false)
+}
 
 /// 插件日志的轮换与追加在一把进程级的锁里做：几个插件、几条线程（沙箱的 console 输出在阻塞线程池里）
 /// 同时写时，改名与追加不能交错。
@@ -60,6 +88,7 @@ pub fn append_plugin_log(
     line: &str,
 ) -> std::io::Result<()> {
     let path = paths.log(id);
+    let line = truncate_utf8(line, LOG_LINE_MAX_BYTES);
     let entry = format!(
         "{} {:<5} {line}\n",
         chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f"),
@@ -72,7 +101,7 @@ pub fn append_plugin_log(
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => 0,
         Err(err) => return Err(err),
     };
-    if size > 0 && size + entry.len() as u64 > LOG_MAX_BYTES {
+    if size > 0 && size + entry.len() as u64 > LOG_FILE_MAX_BYTES {
         std::fs::rename(&path, rotated(&path))?;
     }
     std::fs::OpenOptions::new()
@@ -90,10 +119,34 @@ pub struct PluginLog {
     pub truncated: bool,
 }
 
-async fn read_if_exists(path: &Path) -> Result<Vec<u8>, PluginError> {
-    match tokio::fs::read(path).await {
-        Ok(bytes) => Ok(bytes),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+async fn read_tail_if_exists(path: &Path, max_bytes: usize) -> Result<(Vec<u8>, bool), PluginError> {
+    let io = |source| PluginError::Io {
+        path: path.to_owned(),
+        source,
+    };
+    let mut file = match tokio::fs::File::open(path).await {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), false)),
+        Err(err) => return Err(io(err)),
+    };
+    let len = file.metadata().await.map_err(io)?.len();
+    let max_u64 = max_bytes as u64;
+    let truncated = len > max_u64;
+    if truncated {
+        file.seek(SeekFrom::Start(len - max_u64))
+            .await
+            .map_err(io)?;
+    }
+    let to_read = usize::try_from(len.min(max_u64)).expect("尾部字节数放得进 usize");
+    let mut buf = Vec::with_capacity(to_read);
+    file.read_to_end(&mut buf).await.map_err(io)?;
+    Ok((buf, truncated))
+}
+
+async fn file_non_empty(path: &Path) -> Result<bool, PluginError> {
+    match tokio::fs::metadata(path).await {
+        Ok(meta) => Ok(meta.len() > 0),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(source) => Err(PluginError::Io {
             path: path.to_owned(),
             source,
@@ -103,10 +156,18 @@ async fn read_if_exists(path: &Path) -> Result<Vec<u8>, PluginError> {
 
 pub async fn read_plugin_log(paths: &PluginPaths, id: &PluginId) -> Result<PluginLog, PluginError> {
     let path = paths.log(id);
-    let mut bytes = read_if_exists(&rotated(&path)).await?;
-    bytes.extend(read_if_exists(&path).await?);
-    let truncated = bytes.len() > LOG_TAIL_BYTES;
-    let mut start = bytes.len().saturating_sub(LOG_TAIL_BYTES);
+    let old_path = rotated(&path);
+    let (current, cur_truncated) = read_tail_if_exists(&path, LOG_TAIL_BYTES).await?;
+    let (bytes, truncated) = if cur_truncated || current.len() >= LOG_TAIL_BYTES {
+        let truncated = cur_truncated || file_non_empty(&old_path).await?;
+        (current, truncated)
+    } else {
+        let need = LOG_TAIL_BYTES - current.len();
+        let (mut older, older_truncated) = read_tail_if_exists(&old_path, need).await?;
+        older.extend_from_slice(&current);
+        (older, older_truncated)
+    };
+    let mut start = 0;
     // 截在多字节字符中间时往后挪到下一个字符的开头。
     while start < bytes.len() && (bytes[start] & 0b1100_0000) == 0b1000_0000 {
         start += 1;
@@ -401,5 +462,40 @@ mod tests {
                 truncated: false
             }
         );
+    }
+
+    #[tokio::test]
+    async fn oversized_log_lines_are_truncated_and_total_stays_within_one_mebibyte() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = PluginPaths::new(dir.path());
+        let id = id();
+        let huge = "字".repeat(64 * 1024);
+
+        for _ in 0..300 {
+            append_plugin_log(&paths, &id, LogLevel::Info, &huge).unwrap();
+        }
+
+        let path = paths.log(&id);
+        let cur_len = std::fs::metadata(&path).unwrap().len();
+        let old_len = std::fs::metadata(rotated(&path)).unwrap().len();
+        assert!(
+            cur_len <= LOG_FILE_MAX_BYTES && old_len <= LOG_FILE_MAX_BYTES,
+            "单份日志超限：cur={cur_len}, old={old_len}"
+        );
+        assert!(
+            cur_len + old_len <= LOG_MAX_BYTES,
+            "两份日志合计超 1 MiB：cur={cur_len}, old={old_len}"
+        );
+        let log = read_plugin_log(&paths, &id).await.unwrap();
+        assert!(log.truncated);
+        assert!(log.text.len() <= LOG_TAIL_BYTES);
+        assert!(log.text.contains("…（已截断）"));
+        for line in log.text.lines() {
+            assert!(
+                line.len() <= LOG_LINE_MAX_BYTES + 64,
+                "单行日志未截断：{} 字节",
+                line.len()
+            );
+        }
     }
 }

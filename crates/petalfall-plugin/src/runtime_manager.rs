@@ -376,6 +376,9 @@ async fn read_script(path: &Path) -> Result<String, PluginError> {
     })
 }
 
+/// 调用失败时写入 `PluginError::CallFailed.message` 的最大字节数，避免超大异常灌爆 IPC 与会话日志。
+const CALL_FAILED_MESSAGE_MAX_BYTES: usize = 1 << 10;
+
 fn call_failed(id: &PluginId, err: CallError) -> PluginError {
     let id = id.as_str().to_owned();
     let failure = match &err {
@@ -396,7 +399,8 @@ fn call_failed(id: &PluginId, err: CallError) -> PluginError {
     PluginError::CallFailed {
         id,
         failure,
-        message: err.to_string(),
+        message: crate::api::truncate_utf8(&err.to_string(), CALL_FAILED_MESSAGE_MAX_BYTES)
+            .into_owned(),
     }
 }
 
@@ -1905,5 +1909,74 @@ mod tests {
             Err(PluginError::SystemDisabled)
         ));
         assert!(!h.manager.engine_loaded());
+    }
+
+    #[tokio::test]
+    async fn huge_console_log_and_script_exception_are_truncated_within_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let noisy = inline(
+            dir.path(),
+            "noisy",
+            json!([]),
+            r#"
+            export function activate(ctx) {
+              ctx.panels.on("probe", {
+                render: () => {
+                  const big = "x".repeat(4 * 1024 * 1024);
+                  console.log(big);
+                  console.warn(big);
+                  return { type: "text", text: "ok" };
+                },
+              });
+              ctx.commands.on("run", () => {
+                throw new Error("e".repeat(4 * 1024 * 1024));
+              });
+            }
+            "#,
+        );
+        let h = start(dir, &[noisy]).await;
+        let id = "org.example.noisy";
+        let plugin_id = PluginId::parse(id).unwrap();
+
+        assert_eq!(text(&render(&h, id).await.unwrap()), "ok");
+
+        let err = h.manager.run_command(id, "run").await.unwrap_err();
+        match err {
+            PluginError::CallFailed {
+                failure, message, ..
+            } => {
+                assert_eq!(failure, CallFailure::Exception);
+                assert!(
+                    message.len() <= CALL_FAILED_MESSAGE_MAX_BYTES,
+                    "异常消息未截断：{} 字节",
+                    message.len()
+                );
+                assert!(message.contains("…（已截断）"), "{message}");
+            }
+            other => panic!("应报 CallFailed::Exception，实际：{other:?}"),
+        }
+        // 脚本异常不计崩溃、实例仍存活。
+        assert_eq!(h.manager.live_instances(), 1);
+        assert!(h.system.entry(id).await.unwrap().crashes.is_empty());
+
+        let log_path = h.system.paths().log(&plugin_id);
+        let cur_len = std::fs::metadata(&log_path).map_or(0, |m| m.len());
+        let old_path = {
+            let mut name = log_path.file_name().unwrap().to_owned();
+            name.push(".1");
+            log_path.with_file_name(name)
+        };
+        let old_len = std::fs::metadata(&old_path).map_or(0, |m| m.len());
+        assert!(
+            cur_len + old_len <= crate::api::LOG_MAX_BYTES,
+            "日志合计超 1 MiB：cur={cur_len}, old={old_len}"
+        );
+        assert!(
+            cur_len + old_len < 32 * 1024,
+            "单次超大日志与异常应被截断：total={}",
+            cur_len + old_len
+        );
+        let log = read_plugin_log(h.system.paths(), &plugin_id).await.unwrap();
+        assert!(log.text.contains("…（已截断）"));
     }
 }

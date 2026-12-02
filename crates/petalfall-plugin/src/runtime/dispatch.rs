@@ -323,17 +323,160 @@ struct ProtocolFailure {
     id: Option<String>,
 }
 
-fn script_error(output: &[u8]) -> CallError {
+/// 脚本异常消息与堆栈在宿主侧保留的最大字节数。
+const SCRIPT_MESSAGE_MAX_BYTES: usize = 2 << 10;
+const SCRIPT_STACK_MAX_BYTES: usize = 4 << 10;
+const PROTOCOL_REASON_MAX_BYTES: usize = 1 << 10;
+
+/// 从被截断的 JSON 字节前缀里提取指定字符串字段的值（解码常见 JSON 转义），返回 `(值, 字段闭合位置)`。
+/// 找不到字段或字段不是字符串时返回 None。
+fn extract_json_string_field(
+    bytes: &[u8],
+    key: &str,
+    max_bytes: usize,
+) -> Option<(String, Option<usize>)> {
+    let needle = format!("\"{key}\":");
+    let pos = bytes
+        .windows(needle.len())
+        .position(|window| window == needle.as_bytes())?;
+    let mut i = pos + needle.len();
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if bytes.get(i) != Some(&b'"') {
+        return None;
+    }
+    i += 1;
+    let mut out = String::new();
+    let mut truncated = false;
+    let mut closed_at = None;
+    let collect_cap = max_bytes.saturating_add(16);
+    while i < bytes.len() {
+        let byte = bytes[i];
+        if byte == b'"' {
+            closed_at = Some(i + 1);
+            break;
+        }
+        if byte == b'\\' {
+            i += 1;
+            if i >= bytes.len() {
+                truncated = true;
+                break;
+            }
+            let ch = match bytes[i] {
+                b'"' => '"',
+                b'\\' => '\\',
+                b'/' => '/',
+                b'b' => '\u{0008}',
+                b'f' => '\u{000C}',
+                b'n' => '\n',
+                b'r' => '\r',
+                b't' => '\t',
+                b'u' => {
+                    if i + 4 >= bytes.len() {
+                        truncated = true;
+                        break;
+                    }
+                    let hex = std::str::from_utf8(&bytes[i + 1..i + 5]).ok()?;
+                    let code = u16::from_str_radix(hex, 16).ok()?;
+                    i += 4;
+                    char::from_u32(u32::from(code)).unwrap_or('\u{FFFD}')
+                }
+                _ => '\u{FFFD}',
+            };
+            i += 1;
+            if out.len() < collect_cap {
+                out.push(ch);
+            } else {
+                truncated = true;
+            }
+            continue;
+        }
+        if byte < 0x80 {
+            i += 1;
+            if out.len() < collect_cap {
+                out.push(byte as char);
+            } else {
+                truncated = true;
+            }
+            continue;
+        }
+        let width = match byte {
+            0xC2..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF4 => 4,
+            _ => 1,
+        };
+        if i + width > bytes.len() {
+            truncated = true;
+            break;
+        }
+        let piece = String::from_utf8_lossy(&bytes[i..i + width]);
+        i += width;
+        if out.len() < collect_cap {
+            out.push_str(&piece);
+        } else {
+            truncated = true;
+        }
+    }
+    if closed_at.is_none() {
+        truncated = true;
+    }
+    let text = crate::api::truncate_utf8_marked(&out, max_bytes, truncated).into_owned();
+    Some((text, closed_at))
+}
+
+fn script_error(output: &[u8], truncated: bool) -> CallError {
+    if !truncated && let Ok(failure) = serde_json::from_slice::<ScriptFailure>(output) {
+        return CallError::Script {
+            message: crate::api::truncate_utf8(&failure.message, SCRIPT_MESSAGE_MAX_BYTES)
+                .into_owned(),
+            stack: failure
+                .stack
+                .map(|stack| crate::api::truncate_utf8(&stack, SCRIPT_STACK_MAX_BYTES).into_owned()),
+        };
+    }
+    if truncated
+        && let Some((message, closed_at)) =
+            extract_json_string_field(output, "message", SCRIPT_MESSAGE_MAX_BYTES)
+    {
+        let stack = closed_at
+            .and_then(|after| {
+                extract_json_string_field(&output[after..], "stack", SCRIPT_STACK_MAX_BYTES)
+            })
+            .map(|(stack, _)| stack);
+        return CallError::Script { message, stack };
+    }
     match serde_json::from_slice::<ScriptFailure>(output) {
         Ok(failure) => CallError::Script {
-            message: failure.message,
-            stack: failure.stack,
+            message: crate::api::truncate_utf8(&failure.message, SCRIPT_MESSAGE_MAX_BYTES)
+                .into_owned(),
+            stack: failure
+                .stack
+                .map(|stack| crate::api::truncate_utf8(&stack, SCRIPT_STACK_MAX_BYTES).into_owned()),
         },
         Err(err) => protocol(format!("脚本异常的描述无法解析：{err}")),
     }
 }
 
-fn protocol_error(output: &[u8], call: &Call) -> CallError {
+fn protocol_error(output: &[u8], truncated: bool, call: &Call) -> CallError {
+    if !truncated && let Ok(failure) = serde_json::from_slice::<ProtocolFailure>(output) {
+        if failure.reason == abi::PROTOCOL_HANDLER_MISSING {
+            return CallError::HandlerMissing {
+                kind: call.target.handler_kind(),
+                id: failure.id.unwrap_or_else(|| call.id.clone()),
+            };
+        }
+        return protocol(
+            crate::api::truncate_utf8(&failure.reason, PROTOCOL_REASON_MAX_BYTES).into_owned(),
+        );
+    }
+    if truncated
+        && let Some((reason, _)) =
+            extract_json_string_field(output, "reason", PROTOCOL_REASON_MAX_BYTES)
+    {
+        return protocol(reason);
+    }
     match serde_json::from_slice::<ProtocolFailure>(output) {
         Ok(failure) if failure.reason == abi::PROTOCOL_HANDLER_MISSING => {
             CallError::HandlerMissing {
@@ -341,7 +484,9 @@ fn protocol_error(output: &[u8], call: &Call) -> CallError {
                 id: failure.id.unwrap_or_else(|| call.id.clone()),
             }
         }
-        Ok(failure) => protocol(failure.reason),
+        Ok(failure) => protocol(
+            crate::api::truncate_utf8(&failure.reason, PROTOCOL_REASON_MAX_BYTES).into_owned(),
+        ),
         Err(err) => protocol(format!("协议错误的描述无法解析：{err}")),
     }
 }
@@ -413,7 +558,11 @@ pub(super) async fn drive<H: HostServices>(
     let mut in_flight: Vec<(i32, HostTask)> = Vec::new();
     let mut outcome = first;
     loop {
-        let StepOutcome { status, output } = match outcome {
+        let StepOutcome {
+            status,
+            output,
+            output_truncated,
+        } = match outcome {
             Ok(outcome) => outcome,
             Err(err) => return (None, Err(err)),
         };
@@ -421,8 +570,8 @@ pub(super) async fn drive<H: HostServices>(
         let settled = match status {
             abi::STATUS_PENDING => None,
             abi::STATUS_SETTLED_OK => Some(Ok(output)),
-            abi::STATUS_SETTLED_ERR => Some(Err(script_error(&output))),
-            abi::STATUS_PROTOCOL => Some(Err(protocol_error(&output, call))),
+            abi::STATUS_SETTLED_ERR => Some(Err(script_error(&output, output_truncated))),
+            abi::STATUS_PROTOCOL => Some(Err(protocol_error(&output, output_truncated, call))),
             abi::STATUS_INTERRUPTED => Some(Err(interrupted(&sandbox))),
             abi::STATUS_OUT_OF_MEMORY => Some(Err(CallError::OutOfMemory)),
             other => Some(Err(protocol(format!(

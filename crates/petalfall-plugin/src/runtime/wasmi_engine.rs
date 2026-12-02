@@ -181,6 +181,46 @@ fn read_guest(
         .ok_or_else(|| trap(format!("运行时模块给出的内存范围越界：{start} + {len}")))
 }
 
+/// 读取线性内存里 `[ptr, ptr + len)`：先核对完整范围不越界，但最多拷出 `max_bytes` 字节。
+fn read_guest_capped(
+    ctx: impl AsContext,
+    memory: Memory,
+    ptr: i32,
+    len: i32,
+    max_bytes: usize,
+) -> Result<(Vec<u8>, bool), wasmi::Error> {
+    let (start, len) = (ptr as u32 as usize, len as u32 as usize);
+    let data = memory.data(&ctx);
+    start
+        .checked_add(len)
+        .filter(|&end| end <= data.len())
+        .ok_or_else(|| trap(format!("运行时模块给出的内存范围越界：{start} + {len}")))?;
+    let copy_len = len.min(max_bytes);
+    Ok((data[start..start + copy_len].to_vec(), len > max_bytes))
+}
+
+/// 裁掉按字节硬截断后末尾残留的不完整 UTF-8 字节序列。
+fn trim_incomplete_utf8_tail(bytes: &[u8]) -> &[u8] {
+    let mut end = bytes.len();
+    let scan = end.saturating_sub(3);
+    for idx in (scan..end).rev() {
+        if (bytes[idx] & 0b1100_0000) != 0b1000_0000 {
+            let expected = match bytes[idx] {
+                0x00..=0x7F => 1,
+                0xC2..=0xDF => 2,
+                0xE0..=0xEF => 3,
+                0xF0..=0xF4 => 4,
+                _ => 1,
+            };
+            if idx + expected > end {
+                end = idx;
+            }
+            break;
+        }
+    }
+    &bytes[..end]
+}
+
 fn guest_memory(caller: &Caller<'_, SandboxState>) -> Result<Memory, wasmi::Error> {
     caller
         .data()
@@ -255,8 +295,25 @@ fn host_linker(engine: &Engine) -> Linker<SandboxState> {
                     other => return Err(trap(format!("console 输出的级别 {other} 无法识别"))),
                 };
                 let memory = guest_memory(&caller)?;
-                let bytes = read_guest(&caller, memory, ptr, len)?;
-                (caller.data().log)(level, &String::from_utf8_lossy(&bytes));
+                let (bytes, truncated) = read_guest_capped(
+                    &caller,
+                    memory,
+                    ptr,
+                    len,
+                    crate::api::LOG_LINE_MAX_BYTES,
+                )?;
+                let slice = if truncated {
+                    trim_incomplete_utf8_tail(&bytes)
+                } else {
+                    &bytes
+                };
+                let text = String::from_utf8_lossy(slice);
+                let line = crate::api::truncate_utf8_marked(
+                    &text,
+                    crate::api::LOG_LINE_MAX_BYTES,
+                    truncated,
+                );
+                (caller.data().log)(level, &line);
                 Ok(())
             },
         )
@@ -429,10 +486,11 @@ pub(super) struct CallLimits {
     pub cancel: CancellationToken,
 }
 
-/// 一步执行的结果。`output` 只在状态带输出（落定成功、落定失败、协议错误）时读出，其余为空。
+/// 一步执行的结果。`output` 只在状态带输出（落定成功、落定失败、协议错误）时按上限读出，其余为空。
 pub(super) struct StepOutcome {
     pub status: i32,
     pub output: Vec<u8>,
+    pub output_truncated: bool,
 }
 
 struct Exports {
@@ -520,12 +578,20 @@ fn protocol(reason: impl Into<String>) -> CallError {
     }
 }
 
-/// 状态码里带输出的几种。
-fn has_output(status: i32) -> bool {
-    matches!(
-        status,
-        abi::STATUS_SETTLED_OK | abi::STATUS_SETTLED_ERR | abi::STATUS_PROTOCOL
-    )
+/// 脚本异常 JSON 最多从沙箱读出的字节数，防止单次 throw 灌入数十 MiB 内存。
+const SCRIPT_OUTPUT_MAX_BYTES: usize = 16 << 10;
+/// 协议错误 JSON 最多从沙箱读出的字节数。
+const PROTOCOL_OUTPUT_MAX_BYTES: usize = 4 << 10;
+
+/// 状态码里带输出的几种及其读出上限。
+fn output_cap(status: i32) -> Option<usize> {
+    match status {
+        // 正常输出保留 VIEW_MAX_BYTES + 1 字节，供上层 validate_view 判 TooLarge 而不读入超大载荷。
+        abi::STATUS_SETTLED_OK => Some(limits::VIEW_MAX_BYTES + 1),
+        abi::STATUS_SETTLED_ERR => Some(SCRIPT_OUTPUT_MAX_BYTES),
+        abi::STATUS_PROTOCOL => Some(PROTOCOL_OUTPUT_MAX_BYTES),
+        _ => None,
+    }
 }
 
 impl Sandbox {
@@ -656,14 +722,18 @@ impl Sandbox {
     }
 
     fn read_output(&mut self, status: i32) -> Result<StepOutcome, wasmi::Error> {
-        let output = if has_output(status) {
+        let (output, output_truncated) = if let Some(cap) = output_cap(status) {
             let ptr = call_sliced(&mut self.store, &self.exports.output_ptr, ())?;
             let len = call_sliced(&mut self.store, &self.exports.output_len, ())?;
-            read_guest(&self.store, self.memory, ptr, len)?
+            read_guest_capped(&self.store, self.memory, ptr, len, cap)?
         } else {
-            Vec::new()
+            (Vec::new(), false)
         };
-        Ok(StepOutcome { status, output })
+        Ok(StepOutcome {
+            status,
+            output,
+            output_truncated,
+        })
     }
 
     /// `pf_boot` 建 JS 运行时；成功后在同一步里 `pf_load` 求值 main.js 并调 `activate`。
