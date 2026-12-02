@@ -2433,6 +2433,58 @@ describe("依赖检查", () => {
     expect(callsOf(ipc, "remove_mod")).toEqual([{ versionId: ID, fileName: "fabric-api.jar" }]);
   });
 
+  it("孤儿的行内启停尚未完成：「移除这些前置」带原因等它回来，之后按盘上改好的名字移除", async () => {
+    withDepends("sodium.jar", []);
+    await open();
+    const pending = deferred<string>();
+    ipc.overrides.set("set_mod_enabled", () => pending.promise);
+    click(find("switch", "停用 Fabric API"));
+    await flush();
+    const removeAll = button("移除这些前置", panel());
+    expect(removeAll.getAttribute("aria-disabled")).toBe("true");
+    expect(await hoverReason(removeAll)).toBe("上一次启停尚未完成");
+    click(removeAll);
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    mods = mods.map((m) => (m.file_name === "fabric-api.jar" ? { ...m, file_name: "fabric-api.jar.disabled", enabled: false } : m));
+    pending.resolve("fabric-api.jar.disabled");
+    await flush();
+    click(button("移除这些前置", panel()));
+    await flush();
+    click(button("移除", dialog()));
+    await flush();
+    expect(callsOf(ipc, "remove_mod")).toEqual([{ versionId: ID, fileName: "fabric-api.jar.disabled" }]);
+  });
+
+  it("移除孤儿进行中点了别的「启用」：启用先回来也不让移除按钮恢复可点", async () => {
+    clothDisabled();
+    withDepends("sodium.jar", []);
+    depIssues = [{ kind: "missing", id: "cloth_config", required_by: ["iris.jar"], disabled_providers: ["cloth.jar.disabled"] }];
+    await open();
+    const removing = deferred<null>();
+    ipc.overrides.set("remove_mod", () => removing.promise);
+    click(button("移除这些前置", panel()));
+    await flush();
+    click(button("移除", dialog()));
+    await flush();
+    expect(button("移除这些前置", panel()).getAttribute("aria-busy")).toBe("true");
+
+    click(button("启用 Cloth Config", panel()));
+    await flush();
+    expect(callsOf(ipc, "set_mods_enabled")).toEqual([{ versionId: ID, fileNames: ["cloth.jar.disabled"], enabled: true }]);
+    expect(button("移除这些前置", panel()).getAttribute("aria-busy")).toBe("true");
+    // 仍处于加载态，再点不会弹出第二次确认或重发 remove_mod
+    click(button("移除这些前置", panel()));
+    await flush();
+    expect(document.querySelector('[data-sk-modal-layer]:not([data-exiting]) [role="dialog"]')).toBeNull();
+    expect(callsOf(ipc, "remove_mod")).toEqual([{ versionId: ID, fileName: "fabric-api.jar" }]);
+
+    removing.resolve(null);
+    await flush();
+    expect(button("移除这些前置", panel()).getAttribute("aria-busy")).toBeNull();
+  });
+
   it("实例被占时启用、安装与移除前置都带同一原因禁用，点了不发命令；搜索照常可用", async () => {
     instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 5, activity: "renaming" })];
     clothDisabled();

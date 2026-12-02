@@ -13,16 +13,25 @@ import styles from "./deps.module.css";
 import type { DepsView, MissingView, ModRelations, RelationEntry } from "./deps-model";
 import type { ModRow } from "./model";
 
-/** 面板上正在进行的那一个动作：它的按钮转圈，其余照常。 */
-export type DepsBusy = { kind: "repair" } | { kind: "orphans" } | { kind: "enable"; id: string } | null;
+/** 面板上进行中的动作，各占一格：一个动作结束只清自己那一格，不让仍在进行的另一个按钮恢复可点。 */
+export interface DepsBusy {
+  repair: boolean;
+  orphans: boolean;
+  /** 正在启用提供方的缺前置 id。 */
+  enabling: ReadonlySet<string>;
+}
+
+export const DEPS_IDLE: DepsBusy = { repair: false, orphans: false, enabling: new Set() };
 
 export interface ModDepsPanelProps {
   /** 体检读到时的内容；读取失败时为 null，改画 error。 */
   view: DepsView | null;
   /** 读取失败的原因（给玩家看的一句）。 */
   error: string | null;
-  /** 改动 Mod 文件被挡住的原因（游戏运行、安装、移动中），启用、安装与移除带它禁用；可用为 undefined。 */
+  /** 改动 Mod 文件被挡住的原因（游戏运行、安装、移动中），启用与安装带它禁用；可用为 undefined。 */
   lock: string | undefined;
+  /** 「移除这些前置」被挡住的原因：lock，或孤儿里有启停尚未完成的文件（盘上是哪个名字未知）；可用为 undefined。 */
+  orphansLock: string | undefined;
   busy: DepsBusy;
   onEnable(missing: MissingView): void;
   onSearch(id: string): void;
@@ -31,7 +40,7 @@ export interface ModDepsPanelProps {
   onRetry(): void;
 }
 
-export function ModDepsPanel({ view, error, lock, busy, onEnable, onSearch, onRepair, onRemoveOrphans, onRetry }: ModDepsPanelProps) {
+export function ModDepsPanel({ view, error, lock, orphansLock, busy, onEnable, onSearch, onRepair, onRemoveOrphans, onRetry }: ModDepsPanelProps) {
   if (view === null) {
     if (error === null) throw new Error("依赖检查卡要么有体检结果，要么有读取失败的原因");
     return (
@@ -50,7 +59,6 @@ export function ModDepsPanel({ view, error, lock, busy, onEnable, onSearch, onRe
       </Card>
     );
   }
-  const busyKind = busy === null ? null : busy.kind;
   return (
     <Card padding="lg">
       <CardHeader level={2} icon="link" title={DEPS_COPY.title} />
@@ -60,7 +68,7 @@ export function ModDepsPanel({ view, error, lock, busy, onEnable, onSearch, onRe
             <div className={styles.groupHead}>
               <h3 className={styles.groupTitle}>{DEPS_COPY.missingTitle(view.missing.length)}</h3>
               {view.repairable && (
-                <Button size="sm" icon="download" disabledReason={lock} loading={busyKind === "repair"} onClick={onRepair}>
+                <Button size="sm" icon="download" disabledReason={lock} loading={busy.repair} onClick={onRepair}>
                   {DEPS_COPY.repair}
                 </Button>
               )}
@@ -83,7 +91,7 @@ export function ModDepsPanel({ view, error, lock, busy, onEnable, onSearch, onRe
                       className={styles.itemAction}
                       aria-label={DEPS_COPY.enableLabel(m.enable.name)}
                       disabledReason={lock}
-                      loading={busy !== null && busy.kind === "enable" && busy.id === m.id}
+                      loading={busy.enabling.has(m.id)}
                       onClick={() => onEnable(m)}
                     >
                       {DEPS_COPY.enable}
@@ -126,7 +134,7 @@ export function ModDepsPanel({ view, error, lock, busy, onEnable, onSearch, onRe
           <section className={styles.group}>
             <div className={styles.groupHead}>
               <h3 className={styles.groupTitle}>{DEPS_COPY.orphansTitle(view.orphans.length)}</h3>
-              <Button size="sm" variant="danger" icon="trash" disabledReason={lock} loading={busyKind === "orphans"} onClick={() => onRemoveOrphans(view.orphans)}>
+              <Button size="sm" variant="danger" icon="trash" disabledReason={orphansLock} loading={busy.orphans} onClick={() => onRemoveOrphans(view.orphans)}>
                 {DEPS_COPY.removeOrphans}
               </Button>
             </div>

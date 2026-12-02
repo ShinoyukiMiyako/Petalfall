@@ -45,7 +45,7 @@ import { Tooltip } from "../../ui/Tooltip";
 import { DEPS_COPY, LOCK_REASON, MODS_COPY, SOURCE_LABEL } from "./copy";
 import { dependentsOf, depsView, hasDepsFindings, modRelations, repairSummary, type MissingView } from "./deps-model";
 import styles from "./instance.module.css";
-import { ModDepsPanel, ModRelationsModal, type DepsBusy } from "./ModDepsPanel";
+import { DEPS_IDLE, ModDepsPanel, ModRelationsModal, type DepsBusy } from "./ModDepsPanel";
 import {
   adjustModSort,
   batchAvailability,
@@ -187,7 +187,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   const [previewOpen, setPreviewOpen] = useState(false);
   // 忽略、恢复更新还没回来的个数：回来后列表与可更新项都要重读，行的第二行随之换状态标签
   const [holdsInFlight, setHoldsInFlight] = useState(0);
-  const [depsBusy, setDepsBusy] = useState<DepsBusy>(null);
+  const [depsBusy, setDepsBusy] = useState<DepsBusy>(DEPS_IDLE);
   // 关上时保留这一行，弹窗照着它播完退场
   const [relationsRow, setRelationsRow] = useState<ModRow | null>(null);
   const [relationsOpen, setRelationsOpen] = useState(false);
@@ -328,6 +328,8 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   const depsData = useMemo(() => (report === null ? null : depsView(report, rows)), [report, rows]);
   const depsError = deps.status === "error" ? describeError(deps.error) : null;
   const depsPanelShown = depsData !== null ? hasDepsFindings(depsData) : depsError !== null && mods.status === "ready";
+  // 孤儿有启停尚未完成时盘上是哪个名字未知，「移除这些前置」与行内移除、批量移除一样带原因等它回来
+  const orphansLock = lock === undefined && depsData !== null && depsData.orphans.some(isToggling) ? MODS_COPY.togglePending : lock;
 
   const toggle = (r: ModRow) => {
     // 上一次启停还没回来时不知道盘上是哪个名字，开关已带原因禁用，这里是第二道防线
@@ -440,7 +442,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
     if (missing.enable === null) throw new Error(`缺少的 ${missing.id} 没有停用的提供方可启用`);
     const targets = [{ listed: missing.enable.fileName, onDisk: diskName(missing.enable) }];
     const base = modsData;
-    setDepsBusy({ kind: "enable", id: missing.id });
+    setDepsBusy((b) => ({ ...b, enabling: new Set(b.enabling).add(missing.id) }));
     void run(async () => {
       await actions.toggleMods(
         id,
@@ -453,7 +455,13 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
         for (const t of targets) names.set(t.listed, enabledFileName(t.onDisk));
         return { base, names };
       });
-    }, ACTION_ERROR.toggleMod).then(() => setDepsBusy(null));
+    }, ACTION_ERROR.toggleMod).then(() =>
+      setDepsBusy((b) => {
+        const enabling = new Set(b.enabling);
+        enabling.delete(missing.id);
+        return { ...b, enabling };
+      }),
+    );
   };
 
   /**
@@ -461,10 +469,10 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
    * 部分装不了的在确认框里附上，由玩家去发现页自行处理。
    */
   const repairDeps = () => {
-    setDepsBusy({ kind: "repair" });
+    setDepsBusy((b) => ({ ...b, repair: true }));
     void (async () => {
       const planned = await run(() => planDependencyRepair(id), DEPS_COPY.repairFailed);
-      setDepsBusy(null);
+      setDepsBusy((b) => ({ ...b, repair: false }));
       if (!planned.ok) return;
       const plan = planned.value;
       const summary = repairSummary(plan);
@@ -488,6 +496,8 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   };
 
   const removeOrphans = (orphans: readonly ModRow[]) => {
+    // 按钮在孤儿有启停尚未完成时带原因禁用（orphansLock），点下这一刻的改名记录就是盘上的名字；确认框开着时页面点不到别的开关
+    const files = orphans.map((r) => ({ fileName: diskName(r), name: r.name }));
     void (async () => {
       const ok = await confirm({
         title: DEPS_COPY.removeOrphansTitle(orphans.length),
@@ -505,16 +515,9 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
         ),
       });
       if (!ok) return;
-      setDepsBusy({ kind: "orphans" });
-      await run(
-        () =>
-          actions.removeMods(
-            id,
-            orphans.map((r) => ({ fileName: diskName(r), name: r.name })),
-          ),
-        ACTION_ERROR.removeMod,
-      );
-      setDepsBusy(null);
+      setDepsBusy((b) => ({ ...b, orphans: true }));
+      await run(() => actions.removeMods(id, files), ACTION_ERROR.removeMod);
+      setDepsBusy((b) => ({ ...b, orphans: false }));
     })();
   };
 
@@ -781,6 +784,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
             view={depsData}
             error={depsError}
             lock={lock}
+            orphansLock={orphansLock}
             busy={depsBusy}
             onEnable={enableProvider}
             onSearch={(modId) => go({ page: "discover", kind: "mod", forInstance: id, query: modId })}
