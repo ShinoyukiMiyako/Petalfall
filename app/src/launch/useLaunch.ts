@@ -7,12 +7,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { ACTION_ERROR, CONFIRM_COPY, INSTANCE_IN_USE_COPY, LAUNCH_COPY, lockReason, type FailureCopy, type FailureFixKind } from "../copy/flows";
 import { javaPinned, type InstanceSummary } from "../domain/adapt";
-import { locksOf } from "../domain/instance-locks";
+import { locksOf, type InstanceLocks } from "../domain/instance-locks";
 import { repairRefusal } from "../domain/rules";
 import { useLauncherActions, useLauncherSelector } from "../state/launcher";
 import { useInstanceSettings } from "../state/queries/instance";
 import { reimportRoute } from "../state/route";
-import { getInstance, savesBusy } from "../state/selectors";
+import { getInstance, launchAdmission, sameAdmission, savesBusy } from "../state/selectors";
 import { useLaunchHost } from "./host";
 import { launchFailure, launchView, launchViewEqual, type LaunchView } from "./launchView";
 
@@ -24,10 +24,11 @@ export interface LaunchEntry {
   /** failed 视图的文案与修复动作；其余视图为 null。 */
   failure: FailureCopy | null;
   /**
-   * 此刻不能启动的原因：存档正在备份、恢复或导出，或者别的实例正以它为基底，后端会以 instance_busy 拒绝。失败、已结束的会话
-   * 视图下按实例此刻的状态算：还在安装是 LAUNCH_COPY.stillInstalling；已被重扫成损坏时点下去排的是补全，与 repairBlocked
-   * 同一份原因（修不好的那一句，或者挡住补全的锁）。入口据此带原因禁用启动与重新启动，取消、结束、查看诊断不受影响；
-   * 能启动为 null。
+   * 此刻不能启动的原因，依次：存档正在备份、恢复或导出，正在移到其他游戏目录，别的实例正以它为基底，继承链上的基底正忙
+   * （这几样后端会以 instance_busy 拒绝）；最后是准入规则：另一局正在加载，或另一局占着同一个工作目录（后端报 busy）。
+   * 失败、已结束的会话视图下按实例此刻的状态算：还在安装是 LAUNCH_COPY.stillInstalling；已被重扫成损坏时点下去排的是补全，
+   * 与 repairBlocked 同一份原因（修不好的那一句，或者挡住补全的锁）；其余与就绪时同一份，「重新启动」同样受准入挡。
+   * 入口据此带原因禁用启动与重新启动，取消、结束、查看诊断不受影响；能启动为 null。
    */
   blocked: string | null;
   /**
@@ -57,6 +58,8 @@ export function useLaunch(instanceId: string): LaunchEntry {
   const inst = useLauncherSelector((s) => getInstance(s, instanceId));
   const view = useLauncherSelector((s) => launchView(s, getInstance(s, instanceId)), launchViewEqual);
   const busySaves = useLauncherSelector((s) => savesBusy(s, getInstance(s, instanceId)));
+  // 就绪视图里已带着准入，失败、已结束的会话视图没有：单独订阅一份，别的局阶段推进时结果不变就不重渲染
+  const admission = useLauncherSelector((s) => launchAdmission(s, getInstance(s, instanceId)), sameAdmission);
   const [stopping, setStopping] = useState(false);
 
   // spawn_failed 的第二个按钮只在实例固定了 Java 时出现，要读实例设置；其余视图不发这个请求
@@ -120,21 +123,29 @@ export function useLaunch(instanceId: string): LaunchEntry {
     [actions, host, instanceId, name, sessionId],
   );
 
-  // 启动入口只在这个实例没有活动会话时才问这两项，损坏视图同样，会话这一项恒为 false
+  // 启动入口只在这个实例没有活动会话时才问这几项，损坏视图同样，会话这一项恒为 false
   const locks = locksOf(inst, false);
-  const lockBlocked = busySaves ? LAUNCH_COPY.savesBusy : locks.launch === null ? null : locks.launch === "moving" ? LAUNCH_COPY.moving : INSTANCE_IN_USE_COPY.launch(locks.launch.usedBy);
+  // 实例锁排在准入之前：锁是这个实例与它的基底自己的事，别的局放开了照样起不来
+  const lockBlocked = busySaves ? LAUNCH_COPY.savesBusy : locks.launch !== null ? launchLockReason(locks.launch) : admission !== null ? LAUNCH_COPY.admission(admission) : null;
   // 损坏实例上点启动，启动拦截排的是补全：损坏视图的「修复并启动」与会话视图下的「启动」「重新启动」都按这一份禁用。
   // 修不好的说后端给的原因，排在锁之前：锁放开了照样修不好，「完成后才能补全」是兑现不了的话
   const unrepairable = inst.status === "broken" ? repairRefusal(inst) : null;
   const repairLock = inst.status === "broken" ? lockReason(locks.repair, "repair") : undefined;
   const repairGate = unrepairable !== null ? unrepairable : repairLock === undefined ? null : repairLock;
   // 失败、已结束的会话视图排在实例自身的状态之前（见 launchView），入口照样给「启动」「重新启动」，点下去却由启动拦截按实例此刻的
-  // 状态分路：还在安装的以同一句拒绝，损坏的转成修复并启动。所以按实际要走的那条路禁用，这两种都不再看启动的锁：
+  // 状态分路：还在安装的以同一句拒绝，损坏的转成修复并启动。所以按实际要走的那条路禁用，这两种都不再看启动的锁与准入：
   // 前者锁放开了照样起不来，后者排的是补全，挡它的是补全的锁（含改动 Mod 与继承链上的基底正忙）
   const sessionView = view.kind === "failed" || view.kind === "stopped";
   const blocked = sessionView && inst.status === "installing" ? LAUNCH_COPY.stillInstalling : sessionView && inst.status === "broken" ? repairGate : lockBlocked;
   const repairBlocked = isBroken && !reimport ? repairGate : null;
   return { instance: inst, view, stopping, failure, blocked, repairBlocked, launch, cancel, stop, dismiss, openCrash, openLogs, fix };
+}
+
+/** 启动锁的禁用原因。 */
+function launchLockReason(lock: NonNullable<InstanceLocks["launch"]>): string {
+  if (lock === "moving") return LAUNCH_COPY.moving;
+  if (lock.kind === "inherited") return INSTANCE_IN_USE_COPY.launch(lock.usedBy);
+  return LAUNCH_COPY.baseBusy(lock.base, lock.activity);
 }
 
 /** 入口只在带会话的视图上给结束、取消、收起与修复；别的视图上被调到是入口画错了动作。 */

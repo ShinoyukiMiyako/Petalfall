@@ -25,6 +25,7 @@ import { assembly, capsuleSwap, fade } from "../lib/motion";
 import { feedSpeed, publishSpeed, SPEED_REFRESH_MS, startSpeed } from "../lib/progress-display";
 import { faceSwap, LaunchCapsule, TEXT_SLOTS } from "./LaunchCapsule";
 import { sessionPhaseLabel } from "./launchView";
+import { useLaunch } from "./useLaunch";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -50,11 +51,24 @@ let showSecond: (on: boolean) => void = () => {
 };
 /** 交给第一枚胶囊的 onMorphStart；用例自己装，收尾清掉。 */
 let morphStart: ((startedAt: number) => void) | undefined;
+/** 另挂一个实例的胶囊与它的启动入口：看一局的加载或运行怎么挡住别的实例的入口。 */
+let showOther: (id: string | null) => void = () => {
+  throw new Error("Host 还没挂载");
+};
+/** 另一个实例的启动入口最近一次渲染时的禁用原因。胶囊只在就绪面上画它，失败、已结束的会话视图下从入口直接读。 */
+let otherBlocked: string | null = null;
+
+function BlockedProbe({ instanceId }: { instanceId: string }) {
+  otherBlocked = useLaunch(instanceId).blocked;
+  return null;
+}
 
 function Host() {
   launcher = useLauncher();
   const [second, setSecond] = useState(false);
+  const [other, setOther] = useState<string | null>(null);
   showSecond = setSecond;
+  showOther = setOther;
   return (
     <>
       <button type="button">别处</button>
@@ -62,6 +76,12 @@ function Host() {
       {second && (
         <div data-testid="second">
           <LaunchCapsule instanceId="生存" />
+        </div>
+      )}
+      {other !== null && (
+        <div data-testid="other">
+          <LaunchCapsule instanceId={other} />
+          <BlockedProbe instanceId={other} />
         </div>
       )}
     </>
@@ -114,6 +134,7 @@ afterEach(() => {
   view?.unmount();
   view = undefined;
   morphStart = undefined;
+  otherBlocked = null;
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -512,6 +533,135 @@ describe("别的实例也有会话时：入口只动自己这一局", () => {
     await flush();
     expect(phases()).toEqual([["创造", "running"]]);
     expect(buttonByText(LAUNCH_COPY.launch).isConnected).toBe(true);
+  });
+});
+
+describe("别的局挡住启动时：入口带原因禁用，那一局的取消与结束照常", () => {
+  const capsuleOf = (id: string) => {
+    const el = document.querySelector<HTMLElement>(`[role="group"][aria-label="${LAUNCH_COPY.group(id)}"]`);
+    if (el === null) throw new Error(`找不到「${id}」的启动胶囊`);
+    return el;
+  };
+  const buttonIn = (root: HTMLElement, text: string) => {
+    const el = [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text);
+    if (el === undefined) throw new Error(`找不到按钮 ${text}`);
+    return el;
+  };
+  /** 悬停后关联的提示气泡里的字。 */
+  const tipOf = async (el: HTMLElement) => {
+    act(() => {
+      el.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const tipId = el.getAttribute("aria-describedby");
+    if (tipId === null) throw new Error("悬停后没有关联提示气泡");
+    return document.getElementById(tipId)?.textContent;
+  };
+  const errorToasts = () => launcher.state.toasts.filter((t) => t.tone === "error");
+
+  beforeEach(async () => {
+    // 两个实例都不隔离，工作目录都是游戏目录
+    ipc.overrides.set("list_instances", () => [instanceDto("生存"), instanceDto("创造")]);
+    await act(async () => {
+      await launcher.actions.refreshInstances();
+      await settle();
+    });
+    act(() => showOther("创造"));
+    await flush();
+  });
+
+  it("生存在加载：创造的「启动」保持可聚焦、读出不可用，提示写明生存正在启动，点了不启动；生存取消后放开且不换节点", async () => {
+    const launched = deferred<{ pid: number }>();
+    ipc.overrides.set("launch_game", () => launched.promise);
+    ipc.overrides.set("cancel_task", () => {
+      launched.reject(cancelledError());
+      return null;
+    });
+    const go = buttonIn(capsuleOf("创造"), LAUNCH_COPY.launch);
+    expect(go.getAttribute("aria-disabled")).toBeNull();
+    act(() => {
+      void launcher.actions.launch("生存");
+    });
+    await flush();
+
+    expect(buttonIn(capsuleOf("创造"), LAUNCH_COPY.launch)).toBe(go);
+    expect(go.getAttribute("aria-disabled")).toBe("true");
+    expect(await tipOf(go)).toBe(LAUNCH_COPY.admission({ kind: "loading", by: "生存" }));
+    const errorsBefore = errorToasts();
+    pressEnter(go);
+    await flush();
+    expect(callsOf(ipc, "launch_game")).toEqual([expect.objectContaining({ versionId: "生存" })]);
+    expect(launcher.state.launchPrompt).toBeNull();
+    expect(errorToasts()).toEqual(errorsBefore);
+
+    // 挡路的只是创造的启动：生存的取消照常可用，点了取消的是生存这一局
+    const session = sessionOf(launcher.state, "生存");
+    if (session === null) throw new Error("没有会话");
+    const cancel = cancelButton();
+    expect(cancel.getAttribute("aria-disabled")).toBeNull();
+    act(() => cancel.click());
+    await flush();
+    expect(callsOf(ipc, "cancel_task")).toEqual([{ taskId: session.taskId }]);
+    expect(sessionOf(launcher.state, "生存")?.phase).toBe("stopped");
+    expect(buttonIn(capsuleOf("创造"), LAUNCH_COPY.launch)).toBe(go);
+    expect(go.getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("生存在跑、与创造共用游戏目录：创造的「启动」写明共用工作目录与出路；生存的「结束游戏」照常", async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 4242 }));
+    ipc.overrides.set("stop_game", () => new Promise(() => undefined));
+    await act(async () => {
+      await launcher.actions.launch("生存");
+      await settle();
+    });
+    // 加载面坐定后才换成运行面
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    const session = sessionOf(launcher.state, "生存");
+    if (session === null || session.phase !== "running") throw new Error("生存没有进入运行");
+
+    const go = buttonIn(capsuleOf("创造"), LAUNCH_COPY.launch);
+    expect(go.getAttribute("aria-disabled")).toBe("true");
+    expect(await tipOf(go)).toBe(LAUNCH_COPY.admission({ kind: "working_dir", by: "生存" }));
+
+    const stop = buttonIn(capsuleOf("生存"), LAUNCH_COPY.stopGame);
+    expect(stop.getAttribute("aria-disabled")).toBeNull();
+    act(() => stop.click());
+    await flush();
+    act(() => dialogButton(CONFIRM_COPY.stopGame("生存").confirmLabel).click());
+    await flush();
+    expect(callsOf(ipc, "stop_game")).toEqual([{ sessionId: session.taskId }]);
+  });
+
+  it("创造停在失败卡上时生存开始加载：创造的「重新启动」同样带准入的原因，生存取消后放开", async () => {
+    const survival = deferred<{ pid: number }>();
+    ipc.overrides.set("launch_game", (args) => {
+      if (args.versionId === "创造") throw new IpcError("disk_full", "磁盘空间不足", { drive: "C:", needed_bytes: 1_073_741_824 });
+      return survival.promise;
+    });
+    await act(async () => {
+      await launcher.actions.launch("创造");
+      await settle();
+    });
+    expect(sessionOf(launcher.state, "创造")).toMatchObject({ phase: "failed", failure: { code: "disk_full" } });
+    expect(otherBlocked).toBeNull();
+
+    act(() => {
+      void launcher.actions.launch("生存");
+    });
+    await flush();
+    expect(sessionOf(launcher.state, "创造")?.phase).toBe("failed");
+    expect(otherBlocked).toBe(LAUNCH_COPY.admission({ kind: "loading", by: "生存" }));
+
+    await act(async () => {
+      survival.reject(cancelledError());
+      await settle();
+    });
+    expect(sessionOf(launcher.state, "生存")?.phase).toBe("stopped");
+    expect(otherBlocked).toBeNull();
   });
 });
 

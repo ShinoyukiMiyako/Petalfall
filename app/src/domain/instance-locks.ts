@@ -10,7 +10,10 @@ export interface InheritedLock {
   usedBy: string;
 }
 
-/** 继承链上的基底正忙：补全与移动要占住基底，它在运行（移动只读基底，运行不挡移动）或目录正被重写时，任务一开工就被后端拒绝。 */
+/**
+ * 继承链上的基底正忙：补全与移动要占住基底，它在运行（移动只读基底，运行不挡移动）或目录正被重写时，任务一开工就被后端拒绝。
+ * 启动同样以 inherited 占住基底，与这里的任何一种活动都不兼容。
+ */
 export interface BaseBusyLock {
   kind: "base_busy";
   /** 挡路的那个基底。 */
@@ -32,8 +35,11 @@ export interface InstanceLocks {
   /** 补全游戏文件：安装中显示「进行中」而不是禁用原因。它要占基底，所以与移动一样看基底忙不忙。 */
   repair: InstanceLock | BaseBusyLock | null;
   delete: "running" | "moving" | HeldActivity | InheritedLock | null;
-  /** 启动：正在移走或被当作基底会挡住。存档正忙另由 savesBusy 判定，它还要看前端排着的存档任务。 */
-  launch: InheritedLock | "moving" | null;
+  /**
+   * 启动：正在移走、被当作基底、继承链上的基底正忙（不论在做什么）都会挡住，依次报。存档正忙另由 savesBusy 判定，
+   * 它还要看前端排着的存档任务；别的局占着加载或工作目录另由准入判定（state/selectors 的 launchAdmission）。
+   */
+  launch: InheritedLock | BaseBusyLock | "moving" | null;
   /** 移到其他游戏目录：要读整个实例目录并从继承链上的基底带走客户端 jar，所以与补全一样也看基底忙不忙；只读基底，基底在运行不挡。 */
   move: InstanceLock | BaseBusyLock | null;
 }
@@ -48,7 +54,7 @@ export interface InstanceLocks {
  * 与之互斥；启动也互斥，游戏映射着 natives 时用它的实例写不了。几种原因同时在时报实例自己的事。
  * baseBusy：继承链上容不下基底占用的基底。后端先占实例自己、再占基底，所以它排在所有实例自己的原因之后。移动只读基底，
  * 基底的游戏已经跑起来时后端照样放行；报的是 running 时，它往上的基底都被那一局占着，也不挡移动。启动中的基底仍挡着：
- * 启动会补写客户端 jar。
+ * 启动会补写客户端 jar。启动以它为基底的实例不论基底在做什么都挡，排在移动与被当作基底之后。
  * moving：实例正被移到其他游戏目录（前端排着的移动任务也算），后端记为与一切互斥，什么都做不了；排在游戏与安装之后，
  * 它们在跑时移动根本开不了工。
  */
@@ -74,7 +80,7 @@ export function instanceLocks(
     rename: dirLock,
     repair: chainLock,
     delete: busy ? "running" : moving ? "moving" : occupied,
-    launch: moving ? "moving" : inherited,
+    launch: moving ? "moving" : inherited !== null ? inherited : baseLock,
     move: dirLock !== null ? dirLock : readBaseLock,
   };
 }
