@@ -147,6 +147,25 @@ pub fn build_manual_redirect_client_with(config: &HttpConfig) -> Result<reqwest:
         .map_err(Error::HttpClientBuild)
 }
 
+/// 按给定配置构建钉住地址、不跟跳转的客户端：发往 `host` 的直连只连 `addrs`，不再自己解析；3xx 原样交回。
+///
+/// 插件联网用它：出口先解析、核对过地址才发请求，连接不能落到核对之后另行解析出的地址上（DNS 重绑定）。
+/// 一个客户端只钉一个主机，跳到别的主机由调用方核对后另建一个。走 HTTP 代理或 `socks5h` 时目标由代理解析，
+/// 钉的地址不起作用。端口以网址里写的为准，网址没写端口时用 `addrs` 里的端口。
+///
+/// 除跳转策略与地址覆盖外与 [`build_client_with`] 逐项相同。
+pub fn build_pinned_client(
+    config: &HttpConfig,
+    host: &str,
+    addrs: &[std::net::SocketAddr],
+) -> Result<reqwest::Client> {
+    configured_builder(config)
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs(host, addrs)
+        .build()
+        .map_err(Error::HttpClientBuild)
+}
+
 /// 用默认配置构建跳转只跟到 https 的客户端，见 [`build_https_redirect_client_with`]。
 pub fn build_https_redirect_client() -> Result<reqwest::Client> {
     build_https_redirect_client_with(&HttpConfig::default())
@@ -520,6 +539,35 @@ mod tests {
         assert_eq!(resp.text().await.unwrap(), "arrived");
         let requests = server.received_requests().await.unwrap();
         assert_eq!(paths_requested(&requests), vec!["/start", "/start", "/end"]);
+    }
+
+    /// 主机用保留的 .invalid 域名：钉到 mock 上就到得了，Host 头仍是原主机名，302 原样交回。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pinned_client_connects_only_to_the_given_address_and_does_not_follow() {
+        let server = MockServer::start().await;
+        let ua = "Petalfall/5.5.5-pinned";
+        mount_redirect_pair(&server, ua).await;
+        let config = HttpConfig {
+            user_agent: ua.to_owned(),
+            proxy: ProxySetting::Direct,
+            ..HttpConfig::default()
+        };
+        let client = build_pinned_client(&config, "pinned.invalid", &[*server.address()]).unwrap();
+
+        let port = server.address().port();
+        let resp = client
+            .get(format!("http://pinned.invalid:{port}/start"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 302);
+        assert_eq!(resp.remote_addr(), Some(*server.address()));
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(paths_requested(&requests), vec!["/start"]);
+        assert_eq!(
+            requests[0].headers.get("host").unwrap().to_str().unwrap(),
+            format!("pinned.invalid:{port}")
+        );
     }
 
     /// 起点在 `origin`，302 到 `next`。

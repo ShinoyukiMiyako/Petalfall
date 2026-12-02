@@ -41,6 +41,7 @@ pub use view::{ValidatedView, ViewContext, ViewError, ViewNode, validate_view};
 mod data_format_snapshot;
 pub mod launcher;
 pub mod model;
+pub mod net;
 pub mod paths;
 pub mod system;
 

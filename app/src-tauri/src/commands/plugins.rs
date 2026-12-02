@@ -6,6 +6,8 @@
 //!
 //! 出参字段一律 snake_case，与 `app/src/ipc/plugins.ts` 的类型逐字段对应。
 
+pub mod open_url;
+
 use petalfall_core::plugin::manifest::{Author, SettingContrib};
 use petalfall_core::plugin::model::{
     CommandView, IndexEntryView, IndexLatest, IndexView, InstallPreview, Overview, PanelView,

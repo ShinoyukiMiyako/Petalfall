@@ -196,6 +196,30 @@ pub fn run() {
             );
             tauri::async_runtime::spawn(plugin_runtime.housekeeping());
             app.manage(plugin_runtime);
+            // 插件联网的出口：逐跳核对主机、解析后拒内网地址、直连钉住地址。拒绝原因与「经代理，未钉地址」交给
+            // 日志闭包，这里记进会话日志。
+            {
+                let plugins = app.state::<petalfall_core::plugin::PluginSystem>();
+                let net = petalfall_core::plugin::net::NetGate::new(
+                    plugins.host().clone(),
+                    &app.package_info().version,
+                    std::sync::Arc::new(
+                        |plugin: &petalfall_core::plugin::PluginId,
+                         level: petalfall_core::plugin::LogLevel,
+                         line: &str| match level {
+                            petalfall_core::plugin::LogLevel::Warn
+                            | petalfall_core::plugin::LogLevel::Error => {
+                                tracing::warn!(plugin = plugin.as_str(), "{line}")
+                            }
+                            petalfall_core::plugin::LogLevel::Info
+                            | petalfall_core::plugin::LogLevel::Debug => {
+                                tracing::info!(plugin = plugin.as_str(), "{line}")
+                            }
+                        },
+                    ),
+                );
+                plugins.install_net(std::sync::Arc::new(net));
+            }
             // -- window --
             // 排在兜底显示之前：显示时要按这里记下的状态决定是否最大化
             app.manage(window_state::install(app, &data_dir)?);
@@ -364,6 +388,7 @@ pub fn run() {
             commands::plugins::runtime::run_plugin_command,
             commands::plugins::runtime::validate_plugin_view,
             commands::plugins::runtime::plugin_log,
+            commands::plugins::open_url::open_plugin_url,
             // -- window --
             commands::window::restore_window_without_focus,
             commands::window::reveal_main_window,
