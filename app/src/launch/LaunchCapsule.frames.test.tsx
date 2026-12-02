@@ -8,6 +8,7 @@ import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { stubCanvas } from "../art/illustrations/test-canvas";
 import { LAUNCH_COPY } from "../copy/flows";
+import { PACK_CHECK_COPY } from "../copy/pack-follow";
 import { percent } from "../domain/format";
 import { LAUNCH_PHASE_EVENT } from "../ipc/launch";
 import { CORE_EVENT } from "../ipc/tasks";
@@ -19,9 +20,22 @@ import { bootOverrides, deferred, emit, instanceDto, resetRecorder } from "../te
 import { OverlayRoot } from "../shell/overlay";
 import { ShellProvider } from "../shell/shell";
 import { LaunchCapsule } from "./LaunchCapsule";
+import type { LaunchEntry } from "./useLaunch";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
+
+const launchOverride = vi.hoisted(() => ({ current: null as ((orig: LaunchEntry) => LaunchEntry) | null }));
+vi.mock("./useLaunch", async (orig) => {
+  const mod = await orig<typeof import("./useLaunch")>();
+  return {
+    ...mod,
+    useLaunch: (instanceId: string) => {
+      const entry = mod.useLaunch(instanceId);
+      return launchOverride.current === null ? entry : launchOverride.current(entry);
+    },
+  };
+});
 
 let view: Rendered | undefined;
 let launcher: LauncherApi;
@@ -59,6 +73,7 @@ beforeEach(async () => {
 afterEach(() => {
   view?.unmount();
   view = undefined;
+  launchOverride.current = null;
   vi.unstubAllGlobals();
 });
 
@@ -166,4 +181,31 @@ it("安装从 0 起步：胶囊的进度填充从空一帧帧长到最少显示�
   await waitForFrames(() => expect(offset()).toBeCloseTo(-98, 3));
   observer.disconnect();
   expect(offsets.filter((o) => o > -100 && o < -98.01).length).toBeGreaterThan(2);
+});
+
+it("checking 面切回就绪面：旧面演完退场后被移除，减少动画时只交叉淡化不位移", async () => {
+  view?.unmount();
+  const tree = () => (
+    <MotionConfig reducedMotion="always">
+      <LauncherProvider>
+        <ShellProvider>
+          <Host />
+          <OverlayRoot />
+        </ShellProvider>
+      </LauncherProvider>
+    </MotionConfig>
+  );
+  launchOverride.current = (entry) => (entry.instance.id === "生存" ? { ...entry, view: { kind: "checking", since: 1000 } } : entry);
+  view = render(tree());
+  await flush();
+  const leaving = document.querySelector<HTMLElement>('[data-face="checking"]');
+  if (leaving === null) throw new Error("没有渲染检查中面");
+  expect(leaving.textContent).toContain(PACK_CHECK_COPY.title);
+
+  launchOverride.current = null;
+  view.rerender(tree());
+  const entering = document.querySelector<HTMLElement>('[data-face="ready"]');
+  if (entering === null) throw new Error("没有切回就绪面");
+  expect(entering.style.transform).not.toContain("translate");
+  await waitForFrames(() => expect(document.querySelector('[data-face="checking"]')).toBeNull());
 });

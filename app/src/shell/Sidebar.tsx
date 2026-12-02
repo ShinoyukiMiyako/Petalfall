@@ -17,6 +17,7 @@ import { AnimatePresence, animate, motion, useMotionValue, useReducedMotionConfi
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from "react";
 import { Icon, type IconName } from "../art/Icon";
 import { ACTION_ERROR, AVATAR_LINE, LAUNCH_COPY, PAGE_LABEL, STOPPED_LABEL } from "../copy/flows";
+import { PACK_CHECK_COPY } from "../copy/pack-follow";
 import type { InstanceSummary } from "../domain/adapt";
 import { percent } from "../domain/format";
 import { InstanceAvatar } from "../launch/InstanceAvatar";
@@ -75,6 +76,8 @@ export function pinLine(view: LaunchView, inst: InstanceSummary, now: number): s
   switch (view.kind) {
     case "ready":
       return inst.playError === null ? AVATAR_LINE.ready(inst.lastPlayedAt, now) : AVATAR_LINE.playUnknown;
+    case "checking":
+      return PACK_CHECK_COPY.shortStatus;
     case "loading":
       return AVATAR_LINE.loading(view.phase, percent(view.session.progress, true));
     case "running": {
@@ -948,6 +951,16 @@ export function pinLaunchItem(entry: Pick<LaunchEntry, "view" | "blocked" | "rep
     case "ready":
     case "stopped":
       return { label: LAUNCH_COPY.launch, icon: "play", ...launchBlock, onSelect: entry.launch };
+    case "checking":
+      return {
+        label: LAUNCH_COPY.launch,
+        icon: "play",
+        disabled: true,
+        disabledReason: PACK_CHECK_COPY.busyReason,
+        onSelect: () => {
+          throw new Error("检查整合包更新中的实例不能重复启动");
+        },
+      };
     case "failed":
       return { label: LAUNCH_COPY.relaunch, icon: "play", ...launchBlock, onSelect: entry.launch };
     case "loading":
@@ -971,6 +984,15 @@ export function pinLaunchItem(entry: Pick<LaunchEntry, "view" | "blocked" | "rep
         },
       };
   }
+}
+
+/** 启动前检查进行中，菜单在禁用的启动项之后附带跳过检查与取消。 */
+export function pinCheckItems(entry: Pick<LaunchEntry, "view" | "skipCheck" | "cancelCheck">): readonly MenuItem[] {
+  if (entry.view.kind !== "checking") return [];
+  return [
+    { label: PACK_CHECK_COPY.skipAndLaunch, icon: "play", onSelect: entry.skipCheck },
+    { label: PACK_CHECK_COPY.cancel, icon: "x", onSelect: entry.cancelCheck },
+  ];
 }
 
 /** 菜单的条目与名称：实例还在时由 PinMenuItems 算好交给槽。 */
@@ -1064,6 +1086,7 @@ const PinMenuItems = memo(function PinMenuItems({
   const index = saved.indexOf(instance.id);
   const items: MenuEntry[] = [
     pinLaunchItem(entry),
+    ...pinCheckItems(entry),
     { label: SIDEBAR_COPY.openDetail, icon: "arrow-right", onSelect: () => go({ page: "instance", id: instance.id, tab: "overview" }) },
     { label: SIDEBAR_COPY.openFolder, icon: "folder-open", onSelect: () => void run(() => actions.openFolder("instance", instance.id), ACTION_ERROR.openFolder) },
     { kind: "separator" },
