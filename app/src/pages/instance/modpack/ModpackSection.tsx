@@ -1,5 +1,5 @@
-// 概览页的整合包区块。Modrinth 整合包画可更新的整合包卡，连同差异摘要、更新记录与回到上一版三个弹窗：区块持有选中的
-// 目标版本与各弹窗的开关，卡与弹窗只经属性往来。CurseForge 与本地文件导入的整合包只画不检查更新的卡，不取整合包状态、
+// 概览页的整合包区块。平台整合包（Modrinth、CurseForge）画可更新的整合包卡，连同差异摘要、更新记录与回到上一版三个弹窗：
+// 区块持有选中的目标版本与各弹窗的开关，卡与弹窗只经属性往来。本地文件导入的整合包只画不检查更新的卡，不取整合包状态、
 // 不挂弹窗。
 // 三个弹窗一直挂着、只切 open：关上后退场画完才收起，差异摘要的目标版本在关着时留着上一次的值供退场画完。
 // 完成通知的「查看」经路由带来「打开更新记录」：区块打开记录后交回页面，由页面把它从路由里去掉。
@@ -29,7 +29,7 @@ export interface ModpackSectionProps {
 export function ModpackSection(props: ModpackSectionProps) {
   const pack = props.inst.modpack;
   if (pack === null) throw new Error(`实例 ${props.inst.id} 没有整合包记录，不画整合包区块`);
-  if (pack.platform !== "modrinth") return <UncheckedModpackCard inst={props.inst} />;
+  if (pack.platform === null) return <UncheckedModpackCard inst={props.inst} />;
   return <UpdatableSection {...props} />;
 }
 

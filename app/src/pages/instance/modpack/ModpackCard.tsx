@@ -1,13 +1,14 @@
 // 概览页的整合包卡。
-// Modrinth 整合包（ModpackCard）：来源、当前版本、跟随级别、更新备份与清除、新版本检查、选版本更新、回到上一版与更新记录，
-// 以及按优先级至多两条的提示条。CurseForge 与本地文件导入的整合包（UncheckedModpackCard）只写来源与不检查更新，
-// 不调整合包更新的任何命令。
+// 平台整合包（Modrinth、CurseForge，由 ModpackCard 渲染）：来源、当前版本、跟随级别、更新备份与清除、新版本检查、
+// 选版本更新、回到上一版与更新记录，以及按优先级至多两条的提示条。本地文件导入的整合包（UncheckedModpackCard）
+// 只写来源与不检查更新，不调整合包更新的任何命令。
 // 新版本检查与头图订阅同一个 key，打开实例页只查一次；「不跟随」时页面打开不查，点「检查更新」才订阅这一次。
 // 版本表在打开下拉或点「检查更新」时才取，取到之前下拉里先放检查结果里的版本与当前版本。
 // 整合包状态是本机读的：值位与操作行先用同尺寸的骨架占住，卡的外框与各行的键首帧就在。
 
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { modpackLabel } from "../../../copy/flows";
+import { PACK_SOURCE_COPY } from "../../../copy/pack-source";
 import type { InstanceSummary } from "../../../domain/adapt";
 import { formatBytes, formatRelative } from "../../../domain/format";
 import type { Platform } from "../../../domain/types";
@@ -81,8 +82,6 @@ function aroundName(text: string): readonly [string, string] {
   return [parts[0], parts[1]];
 }
 
-const [SOURCE_BEFORE, SOURCE_AFTER] = aroundName(MODPACK_CARD_COPY.source(SOURCE_LABEL.modrinth, NAME_SLOT));
-
 /** 打开下拉的按键，与 Select 自己认的一致：按下时先订阅版本表，选项在列表开着时到达。 */
 const OPEN_KEYS: ReadonlySet<string> = new Set(["ArrowDown", "ArrowUp", "Enter", " "]);
 
@@ -93,7 +92,9 @@ function need<T>(value: T | null, what: string): T {
 
 export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollback }: ModpackCardProps) {
   const pack = inst.modpack;
-  if (pack === null || pack.platform !== "modrinth") throw new Error(`实例 ${inst.id} 不是 Modrinth 整合包，不画可更新的整合包卡`);
+  if (pack === null || pack.platform === null) throw new Error(`实例 ${inst.id} 不是平台整合包，不画可更新的整合包卡`);
+  const platform = pack.platform;
+  const [sourceBefore, sourceAfter] = aroundName(MODPACK_CARD_COPY.source(SOURCE_LABEL[platform], NAME_SLOT));
   const status = useModpackSyncStatus(queryId);
   // 「不跟随」时玩家点了「检查更新」：只这张卡记着，头图不跟着查
   const [requested, setRequested] = useState(false);
@@ -117,7 +118,7 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
     setRequested(true);
     setVersionsWanted(true);
   };
-  const openPage = (id: string) => void run(async () => actions.openExternal(await readProjectPageUrl("modrinth", id)), MODPACK_CARD_COPY.openFailed);
+  const openPage = (id: string) => void run(async () => actions.openExternal(await readProjectPageUrl(platform, id)), MODPACK_CARD_COPY.openFailed);
 
   const data = status.status === "ready" ? status.data : null;
   const view = loadableView(load.view);
@@ -129,9 +130,9 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
         title={MODPACK_CARD_COPY.title}
         subtitle={
           <span className={styles.source}>
-            {SOURCE_BEFORE}
+            {sourceBefore}
             <ThirdPartyText text={pack.name} field="project_name" />
-            {SOURCE_AFTER}
+            {sourceAfter}
           </span>
         }
         actions={
@@ -152,7 +153,7 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
             )}
             {projectId !== null && (
               <Button variant="ghost" size="sm" icon="external" onClick={() => openPage(projectId)}>
-                {MODPACK_CARD_COPY.viewOnPlatform}
+                {PACK_SOURCE_COPY.viewOnPlatform(platform)}
               </Button>
             )}
           </>
@@ -186,7 +187,7 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
             </Fact>
             {data !== null && data.paused !== null && (
               <Fact label={MODPACK_CARD_COPY.pausedTitle}>
-                <span className={styles.text}>{MODPACK_CARD_COPY.pausedReason[data.paused]}</span>
+                <span className={styles.text}>{data.paused === "delisted" ? PACK_SOURCE_COPY.pausedDelisted(platform) : MODPACK_CARD_COPY.pausedReason[data.paused]}</span>
               </Fact>
             )}
             <Fact label={MODPACK_CARD_COPY.kvBackups} control>
@@ -196,7 +197,7 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
             </Fact>
           </dl>
           <Loadable view={view} skeleton={<Skeleton shape="text" lines={2} width={160} />} className={styles.checkLoad}>
-            {() => <CheckBlock state={checkState(on, eligible, update, known)} onRetry={() => recheckModpack(inst.id)} />}
+            {() => <CheckBlock platform={platform} state={checkState(on, eligible, update, known)} onRetry={() => recheckModpack(inst.id)} />}
           </Loadable>
           <Loadable view={view} skeleton={<ActionsSkeleton />}>
             {() => (
@@ -216,7 +217,7 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
           <Appear>
             {versions.status === "error" && (
               <p key="versions-error" className={styles.inlineNote} data-versions-error="">
-                <span className={styles.warn}>{networkFailureOf(versions.error) !== null ? MODPACK_CARD_COPY.checkFailed : describeError(versions.error)}</span>
+                <span className={styles.warn}>{networkFailureOf(versions.error) !== null ? PACK_SOURCE_COPY.checkFailed(platform) : describeError(versions.error)}</span>
                 <span className={styles.lineAction}>
                   <Button variant="ghost" size="sm" icon="refresh" onClick={versions.reload}>
                     {MODPACK_CARD_COPY.retry}
@@ -227,7 +228,7 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
           </Appear>
           <Appear>
             {data !== null &&
-              cardNotices(data, inst, shownCheck).map((notice) => <Notice key={notice.kind} notice={notice} inst={inst} ops={ops} />)}
+              cardNotices(data, inst, shownCheck).map((notice) => <Notice key={notice.kind} platform={platform} notice={notice} inst={inst} ops={ops} />)}
           </Appear>
         </div>
       )}
@@ -312,17 +313,20 @@ function BackupsValue({ instanceId, status, lock }: { instanceId: string; status
  * 「更新」状态行与下面的检查时刻。状态行在几句之间换字时宽度不变，离线时旁边给「重试」。
  * 检查时刻那一行总占着位置（没有可写的时刻时空着），检查结果到达时下面的内容不跳。
  */
-function CheckBlock({ state, onRetry }: { state: CheckState | null; onRetry(): void }) {
+function CheckBlock({ platform, state, onRetry }: { platform: Platform; state: CheckState | null; onRetry(): void }) {
   if (state === null) return null;
-  const text = checkLineText(state.line);
+  const text = checkLineText(state.line, platform);
   const tone = checkLineTone(state.line);
+  const canRetry =
+    state.line.kind === "offline" ||
+    (state.line.kind === "unreachable" && state.line.reason !== "key_missing" && state.line.reason !== "key_rejected");
   return (
     <div className={styles.check}>
       <p className={styles.statusLine} data-check={state.line.kind}>
         <span className={tone === null ? undefined : TONE_CLASS[tone]}>
-          <LabelSlot current={text} options={checkLineOptions(state.line)} align="start" />
+          <LabelSlot current={text} options={checkLineOptions(state.line, platform)} align="start" />
         </span>
-        {state.line.kind === "offline" && (
+        {canRetry && (
           <span className={styles.lineAction}>
             <Button variant="ghost" size="sm" icon="refresh" onClick={onRetry}>
               {MODPACK_CARD_COPY.retry}
@@ -426,7 +430,7 @@ function RollbackButton({ label, disabledReason, onClick }: { label: string; dis
 
 // ---------------------------------------------------------------- 提示条
 
-function Notice({ notice, inst, ops }: { notice: CardNotice; inst: InstanceSummary; ops: InstanceOps }) {
+function Notice({ platform, notice, inst, ops }: { platform: Platform; notice: CardNotice; inst: InstanceSummary; ops: InstanceOps }) {
   const pack = inst.modpack;
   if (pack === null) throw new Error(`实例 ${inst.id} 没有整合包记录，不画整合包提示`);
   const actions = useLauncherActions();
@@ -458,6 +462,22 @@ function Notice({ notice, inst, ops }: { notice: CardNotice; inst: InstanceSumma
         </NoticeStrip>
       );
     }
+    case "platform_malware":
+      return (
+        <NoticeStrip
+          tone="danger"
+          kind={notice.kind}
+          title={PACK_SOURCE_COPY.platformMalwareTitle}
+          actions={
+            <Button variant="ghost" size="sm" icon="external" onClick={() => void run(() => actions.openExternal(MSA_ACCOUNT_URL), MODPACK_CARD_COPY.actionError.openAccountPage)}>
+              {MODPACK_CARD_COPY.openAccountPage}
+            </Button>
+          }
+        >
+          {PACK_SOURCE_COPY.platformMalwareBody}
+          <span className={styles.noticeLine}>{PACK_SOURCE_COPY.platformMalwareLaunched}</span>
+        </NoticeStrip>
+      );
     case "not_isolated":
       return (
         <NoticeStrip
@@ -477,7 +497,7 @@ function Notice({ notice, inst, ops }: { notice: CardNotice; inst: InstanceSumma
         <NoticeStrip
           tone="danger"
           kind={notice.kind}
-          title={MODPACK_CARD_COPY.takenDownTitle}
+          title={PACK_SOURCE_COPY.takenDownTitle(platform)}
           actions={
             <Button variant="ghost" size="sm" icon="external" onClick={() => void run(() => actions.openExternal(MSA_ACCOUNT_URL), MODPACK_CARD_COPY.actionError.openAccountPage)}>
               {MODPACK_CARD_COPY.openAccountPage}
@@ -492,13 +512,13 @@ function Notice({ notice, inst, ops }: { notice: CardNotice; inst: InstanceSumma
     case "content_changed":
       return (
         <NoticeStrip tone="warn" kind={notice.kind} title={MODPACK_CARD_COPY.contentChangedTitle}>
-          {MODPACK_CARD_COPY.contentChangedBody}
+          {PACK_SOURCE_COPY.contentChangedBody(platform)}
         </NoticeStrip>
       );
     case "unlisted":
       return (
         <NoticeStrip tone="warn" kind={notice.kind}>
-          {MODPACK_CARD_COPY.unlisted}
+          {PACK_SOURCE_COPY.unlisted(platform)}
         </NoticeStrip>
       );
     case "other_line":
@@ -525,39 +545,20 @@ function NoticeStrip({ tone, kind, title, actions, children }: { tone: "info" | 
 
 // ---------------------------------------------------------------- 不检查更新的整合包
 
-/** CurseForge 与本地文件导入的整合包：来源、名称与版本，以及不检查更新的说明；只在平台上有页面时给「在平台上查看」。 */
+/** 本地文件导入的整合包：来源、名称与版本，以及不检查更新的说明。 */
 export function UncheckedModpackCard({ inst }: { inst: InstanceSummary }) {
   const pack = inst.modpack;
   if (pack === null) throw new Error(`实例 ${inst.id} 没有整合包记录，不画整合包卡`);
-  if (pack.platform === "modrinth") throw new Error(`实例 ${inst.id} 是 Modrinth 整合包，由 ModpackCard 画`);
-  const actions = useLauncherActions();
-  const run = useRunner();
-  const { platform, projectId } = pack;
+  if (pack.platform !== null) throw new Error(`实例 ${inst.id} 是平台整合包，由 ModpackCard 画`);
   const rows: KVRow[] = [
-    { label: MODPACK_CARD_COPY.kvSource, value: platform === null ? HERO_COPY.modpackLocal : SOURCE_LABEL[platform] },
+    { label: MODPACK_CARD_COPY.kvSource, value: HERO_COPY.modpackLocal },
     { label: MODPACK_CARD_COPY.kvPack, value: modpackLabel(pack) },
-    { label: MODPACK_CARD_COPY.kvUpdate, value: uncheckedText(platform) },
+    { label: MODPACK_CARD_COPY.kvUpdate, value: MODPACK_CARD_COPY.notCheckedLocal },
   ];
-  const openPage = (on: Platform, id: string) => void run(async () => actions.openExternal(await readProjectPageUrl(on, id)), MODPACK_CARD_COPY.openFailed);
   return (
     <Card>
-      <CardHeader
-        icon="layers"
-        title={MODPACK_CARD_COPY.title}
-        actions={
-          platform !== null &&
-          projectId !== null && (
-            <Button variant="ghost" size="sm" icon="external" onClick={() => openPage(platform, projectId)}>
-              {MODPACK_CARD_COPY.openOnPlatform(SOURCE_LABEL[platform])}
-            </Button>
-          )
-        }
-      />
+      <CardHeader icon="layers" title={MODPACK_CARD_COPY.title} />
       <KV rows={rows} />
     </Card>
   );
-}
-
-function uncheckedText(platform: Exclude<Platform, "modrinth"> | null): string {
-  return platform === null ? MODPACK_CARD_COPY.notCheckedLocal : MODPACK_CARD_COPY.notCheckedPlatform(SOURCE_LABEL[platform]);
 }

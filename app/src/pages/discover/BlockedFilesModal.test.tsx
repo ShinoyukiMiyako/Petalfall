@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PACK_UPDATE_BLOCKED_COPY } from "../../copy/pack-source";
 import type { ConfigDto } from "../../ipc/config";
 import { IpcError } from "../../ipc/errors";
 import { mockInvoke } from "../../ipc/mock";
@@ -167,7 +168,9 @@ describe("清单上关于「自动下载受限的 CurseForge 文件」的提示"
   it.each<[string, BlockedOrigin, boolean, string]>([
     ["关着、从导入打开：说在哪里打开、打开后重新安装或导入会先试直接下载", "import", false, OFF],
     ["关着、从失败任务打开：同一句", "failed", false, OFF],
+    ["关着、从失败的更新任务打开：说开启后重新更新会先试直接下载", "update_failed", false, PACK_UPDATE_BLOCKED_COPY.restrictedOff],
     ["开着、从失败任务打开：说直接下载不到的才留在清单里，旧清单点「重新安装」会再试", "failed", true, ON_FAILED],
+    ["开着、从失败的更新任务打开：旧清单点「重新更新」会再试", "update_failed", true, PACK_UPDATE_BLOCKED_COPY.restrictedOn],
     ["开着、从导入打开：说清单里的直接下载也下不到，仍要手动下载", "import", true, ON_IMPORT],
   ])("开关%s", async (_name, origin, enabled, hint) => {
     restricted(enabled);
@@ -260,6 +263,43 @@ describe("清单上关于「自动下载受限的 CurseForge 文件」的提示"
       expect(footer()).toEqual(["关闭", "重新安装"]);
       expect(document.activeElement).toBe(footerButton("重新安装"));
       expect(onAllFound).not.toHaveBeenCalled();
+    });
+
+    it("从失败的整合包更新任务打开：开关开着时次要按钮为「重新更新」，全部找到后主按钮换成「重新更新」并触发重排", async () => {
+      restricted(true);
+      const onAllFound = vi.fn();
+      await mount("update_failed", onAllFound);
+      expect(footer()).toEqual(["重新更新", "关闭", "已下载，重新检查"]);
+      expect(footerButton("重新更新").dataset.variant).toBe("secondary");
+
+      act(() => footerButton("重新更新").click());
+      await flush();
+      expect(onAllFound).toHaveBeenCalledTimes(1);
+
+      seedMockDownloads(["locked.jar", "dep.jar"]);
+      act(() => footerButton("已下载，重新检查").click());
+      await flush();
+      expect(footer()).toEqual(["关闭", "重新更新"]);
+      expect(footerButton("重新更新").dataset.variant).toBe("primary");
+
+      act(() => footerButton("重新更新").click());
+      await flush();
+      expect(onAllFound).toHaveBeenCalledTimes(2);
+    });
+
+    it("从失败的整合包更新任务打开且开关关着：没找齐时不给次要按钮，全部找到后主按钮为「重新更新」", async () => {
+      restricted(false);
+      const onAllFound = vi.fn();
+      seedMockDownloads(["locked.jar", "dep.jar"]);
+      await mount("update_failed", onAllFound);
+      expect(footer()).toEqual(["关闭", "已下载，重新检查"]);
+
+      act(() => footerButton("已下载，重新检查").click());
+      await flush();
+      expect(footer()).toEqual(["关闭", "重新更新"]);
+      act(() => footerButton("重新更新").click());
+      await flush();
+      expect(onAllFound).toHaveBeenCalledTimes(1);
     });
   });
 });

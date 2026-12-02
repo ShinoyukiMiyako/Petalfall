@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { PACK_SOURCE_COPY, unreachableText } from "../../../copy/pack-source";
 import { IpcError } from "../../../ipc/errors";
 import type { InstanceModpackDto } from "../../../ipc/instances";
 import type { ProjectDetail } from "../../../ipc/discover";
@@ -57,7 +58,7 @@ function Harness() {
 
 function WithOps({ inst }: { inst: InstanceSummary }) {
   const ops = useInstanceOps(inst);
-  if (inst.modpack === null || inst.modpack.platform !== "modrinth") return <UncheckedModpackCard inst={inst} />;
+  if (inst.modpack === null || inst.modpack.platform === null) return <UncheckedModpackCard inst={inst} />;
   return (
     <ModpackCard
       inst={inst}
@@ -591,19 +592,44 @@ describe("Modrinth 整合包卡", () => {
     expect(callsOf(ipc, "project_detail")).toEqual([{ platform: "modrinth", projectId: PROJECT_ID }]);
     expect(callsOf(ipc, "plugin:opener|open_url")).toEqual([{ url: PAGE_URL }]);
   });
+  it("CurseForge 整合包：画完整整合包卡，使用 CurseForge 文案并在平台上查看", async () => {
+    const cfPack: InstanceModpackDto = { platform: "curseforge", project_id: "925200", version_id: "6001234", name: "All the Mods 10", version: "2.40" };
+    ipc.overrides.set("modpack_sync_status", () => status({ platform: "curseforge", project_id: "925200", current: { version_id: "6001234", version_number: "2.40", name: "2.40", published_at: null } }));
+    ipc.overrides.set("project_detail", () => projectDetailDto("https://www.curseforge.com/minecraft/modpacks/all-the-mods-10"));
+    await mount(cfPack);
+    expect(textOf(card())).toContain("CurseForge · All the Mods 10");
+    expect(kv(MODPACK_CARD_COPY.kvVersion)).toBe("2.40");
+    await click(button("在 CurseForge 上查看"));
+    expect(callsOf(ipc, "project_detail")).toEqual([{ platform: "curseforge", projectId: "925200" }]);
+    expect(callsOf(ipc, "plugin:opener|open_url")).toEqual([{ url: "https://www.curseforge.com/minecraft/modpacks/all-the-mods-10" }]);
+  });
+
+  it("CurseForge 缺少密钥时显示更新后可能恢复，不给重试按钮；检出恶意时显示危险停用说明与微软账户链接", async () => {
+    const cfPack: InstanceModpackDto = { platform: "curseforge", project_id: "925200", version_id: "6001234", name: "All the Mods 10", version: "2.40" };
+    ipc.overrides.set("modpack_sync_status", () => status({ platform: "curseforge", project_id: "925200", current: { version_id: "6001234", version_number: "2.40", name: "2.40", published_at: null } }));
+    ipc.overrides.set("check_modpack_update", (): ModpackUpdateCheckDto => ({ kind: "unreachable", checked_at_ms: Date.now(), reason: "key_missing" }));
+    await mount(cfPack);
+    expect(statusText()).toBe(unreachableText("curseforge", "key_missing"));
+    expect(buttons().some((b) => b.textContent === MODPACK_CARD_COPY.retry)).toBe(false);
+
+    view?.unmount();
+    view = undefined;
+    resetRecorder(ipc);
+    ipc.overrides.set("modpack_sync_status", () => status({ platform: "curseforge", project_id: "925200", current: { version_id: "6001234", version_number: "2.40", name: "2.40", published_at: null } }));
+    ipc.overrides.set("check_modpack_update", (): ModpackUpdateCheckDto => ({ kind: "platform_malware", checked_at_ms: Date.now(), version_id: "6001234" }));
+    await mount(cfPack);
+    expect(statusText()).toBe(PACK_SOURCE_COPY.platformMalwareTitle);
+    const strip = notice("platform_malware");
+    expect(textOf(strip)).toContain(PACK_SOURCE_COPY.platformMalwareBody);
+    expect(textOf(strip)).toContain(PACK_SOURCE_COPY.platformMalwareLaunched);
+    const open = [...strip.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === MODPACK_CARD_COPY.openAccountPage);
+    if (open === undefined) throw new Error("恶意提示里没有「打开微软账户页面」");
+    await click(open);
+    expect(callsOf(ipc, "plugin:opener|open_url")).toEqual([{ url: MSA_ACCOUNT_URL }]);
+  });
 });
 
 describe("不检查更新的整合包卡", () => {
-  it("CurseForge 整合包：写明不检查，不发整合包更新的任何命令，仍可在平台上查看", async () => {
-    await mount({ platform: "curseforge", project_id: "925200", version_id: "6001234", name: "All the Mods 10", version: "2.40" });
-    expect(labels()).toEqual([MODPACK_CARD_COPY.kvSource, MODPACK_CARD_COPY.kvPack, MODPACK_CARD_COPY.kvUpdate]);
-    expect(kv(MODPACK_CARD_COPY.kvSource)).toBe("CurseForge");
-    expect(kv(MODPACK_CARD_COPY.kvPack)).toBe("All the Mods 10 2.40");
-    expect(kv(MODPACK_CARD_COPY.kvUpdate)).toBe("CurseForge 整合包不检查更新");
-    expect(buttons().map((b) => b.textContent)).toEqual(["在 CurseForge 上查看"]);
-    for (const cmd of ["check_modpack_update", "modpack_sync_status", "list_modpack_versions"]) expect(callsOf(ipc, cmd)).toEqual([]);
-  });
-
   it("本地文件导入的整合包：写明不检查，没有平台上的页面可看", async () => {
     await mount({ platform: null, project_id: null, version_id: null, name: "自制整合包", version: "1.0" });
     expect(kv(MODPACK_CARD_COPY.kvSource)).toBe("本地文件");
