@@ -7,7 +7,7 @@
 //!
 //! 本文件只做装配：日志、插件、managed state、主窗口兜底、命令注册与退出收尾（[`exit`]）。命令实现按领域分在
 //! [`commands`] 下；各领域共用的设施——门面锁 [`facade`]、长任务登记与取消 [`tasks`]、
-//! 事件转发 [`events`]、主窗口启动期处理 [`window`]、主窗口记住大小与位置 [`window_state`]、主窗口原生拖放 [`drop`]、渲染进程故障后的
+//! 事件转发 [`events`]、主窗口启动期处理 [`window`]、主窗口记住大小与位置 [`window_state`]、界面缩放 [`ui_scale`]、主窗口原生拖放 [`drop`]、渲染进程故障后的
 //! 自动重载 [`renderer`]、最小化时的页面可见性 [`page_visibility`]、同一数据目录只跑一个启动器
 //! [`single_instance`]、更新插件留下的安装包目录的清扫 [`update_leftovers`]、看上次拉起的安装程序有没有起来的
 //! 更新记录 [`update_attempt`]——各自成模块。
@@ -31,6 +31,7 @@ mod renderer;
 mod single_instance;
 mod tasks;
 mod textures;
+mod ui_scale;
 mod update_attempt;
 #[cfg(windows)]
 mod update_leftovers;
@@ -124,6 +125,7 @@ pub fn run() {
             let petalfall = petalfall.with_app_version(&app.package_info().version.to_string())?;
             let server_monitor = ServerMonitor::new(petalfall.data_dir());
             let data_dir = petalfall.data_dir().to_path_buf();
+            let ui_scale = petalfall.appearance().ui_scale;
             // 在任何后台续期之前订阅，开头那次提前续期改了的账户也通知得到前端。
             let account_changes = petalfall.subscribe_account_changes();
             app.manage(Facade::new(petalfall));
@@ -172,8 +174,20 @@ pub fn run() {
                 update_leftovers::sweep_in_background(app.package_info().name.clone());
             }
             // -- window --
+            // 缩放排在摆位之前、前端加载之前：首帧就是最终缩放，摆位用的最小尺寸也已放大。当前屏放不下这档时照样
+            // 应用，由摆位的「最小尺寸优先」处理。
+            let main_window = app.get_webview_window(window::MAIN_WINDOW).ok_or_else(|| {
+                format!(
+                    "找不到主窗口 {}，tauri.conf.json 与代码不一致",
+                    window::MAIN_WINDOW
+                )
+            })?;
+            if let Err(err) = ui_scale::apply(&main_window, ui_scale) {
+                // 与摆位一样只在窗口已销毁或事件循环已退出时发生，不拦启动
+                tracing::error!(error = %err, ?ui_scale, "按界面缩放设置主窗口失败");
+            }
             // 排在兜底显示之前：显示时要按这里记下的状态决定是否最大化
-            app.manage(window_state::install(app, &data_dir)?);
+            app.manage(window_state::install(app, &data_dir, ui_scale)?);
             window::setup_main_window(app)?;
             #[cfg(windows)]
             if let Some(instance) = instance {
