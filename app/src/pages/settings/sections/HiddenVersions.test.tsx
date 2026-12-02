@@ -275,4 +275,20 @@ describe("设置 · 游戏：清理依赖版本", () => {
     expect(callsOf(ipc, "list_hidden_versions").length).toBeGreaterThan(reads);
     expect(card().textContent).toContain("其中 3 个无实例使用");
   });
+
+  it("导入结束、实例 id 不变：安装状态一退出就后台重读，放开的基底占用随即列为可清理", async () => {
+    let instances = [instanceDto("创造"), instanceDto("新整合包", { activity: "installing" })];
+    ipc.overrides.set("list_instances", () => instances);
+    await mountGame();
+    expect(card().textContent).toContain("其中 2 个无实例使用");
+    const reads = callsOf(ipc, "list_hidden_versions").length;
+    instances = [instanceDto("创造"), instanceDto("新整合包")];
+    listed = listed.map((v) => (v.id === "neoforge-21.1.77" ? { ...v, activity: null } : v));
+    await act(async () => {
+      await launcher.actions.refreshInstances();
+      await settle(20);
+    });
+    expect(callsOf(ipc, "list_hidden_versions").length).toBeGreaterThan(reads);
+    expect(card().textContent).toContain("其中 3 个无实例使用");
+  });
 });

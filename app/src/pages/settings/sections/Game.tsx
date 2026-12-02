@@ -1,4 +1,4 @@
-// 游戏：全局内存（推荐值全部来自后端的内存建议）、版本隔离档位、新实例沿不沿用默认设置、游戏目录与其他文件夹、存档备份。
+// 游戏：全局内存（推荐值全部来自后端的内存建议）、版本隔离档位、新实例沿不沿用默认设置、游戏目录与其他文件夹、依赖版本、存档备份。
 
 import { AnimatePresence, motion, useIsPresent } from "framer-motion";
 import { useState, type ReactNode, type Ref } from "react";

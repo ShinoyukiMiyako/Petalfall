@@ -132,11 +132,16 @@ export function HiddenVersionsCard(): ReactNode {
   const settings = useLoadedSettings();
   const versions = useHiddenVersions(settings.gameDir);
   const { refresh, reload } = versions;
-  // 删除、导入、改名实例会改变哪些依赖版本有人用，这时后台重读。只订阅实例 id：整份订阅时实例的占用与状态每变一次卡片都要重渲染
+  // 删除、导入、改名实例会改变哪些依赖版本有人用，这时后台重读。导入结束时实例 id 不变，它落下的版本目录与放开的基底占用
+  // 要等安装状态退出才看得到，所以安装中的实例也单独订阅。只订阅这两项：整份订阅时实例的占用与状态每变一次卡片都要重渲染
   const instanceIds = useLauncherSelector((state) => state.instances.map((instance) => instance.id), shallowArrayEqual);
+  const installingIds = useLauncherSelector(
+    (state) => state.instances.filter((instance) => instance.status === "installing").map((instance) => instance.id),
+    shallowArrayEqual,
+  );
   useEffect(() => {
     refresh();
-  }, [instanceIds, refresh]);
+  }, [instanceIds, installingIds, refresh]);
   const gate = useLoadingGate(versions.status === "loading");
   const run = useRunner();
   const actions = useLauncherActions();
