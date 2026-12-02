@@ -322,7 +322,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - 只用在 `below_floor` 那一格：h 不能低于底线[P]，null 表示这一份不设下限。见过的最高版本是主力，等待期间每次检查都把它推到当时验过的最新版；出厂底线只补「装上这个包之后、第一次检查之前」那一段，那时见过的版本可能还是空的，回放更早的合法清单就能把用户引到比构建时已发布的更旧的版本。底线不并进见过的版本：它来自构建时读到的东西，万一被投毒，并进去就一直留在这台电脑上。
 - 已知窗口：测试版 Release 已转正、香港 beta 清单还没推上去时构建的 dev 包，底线高于清单，立即切换判 `below_floor`，直到香港清单推上去，只让功能暂时不可用。装上之后、第一次检查之前，回放底线与真实最新之间的合法旧清单仍会被接受，要等清单签名才挡得住。
 
-前端：更新卡（「设置 · 关于」）在等待中、`switch` 不为 null 且不是 `caught_up`、当前阶段也不是普通更新时，在通道块之后多一行「立即切换到{通道}」，说明与按钮按判定给出，`data_too_new` 时按钮改为「更改为{本包的通道}」。点「切换到{通道}…」调 `prepare_channel_switch`，`ready` 时进入带 `switch` 的可切换阶段、打开更新面板的切换版。状态机（`state/updater/`）里带 `switch` 的可切换阶段不能检查（`CHECKABLE` 不含它），自动检查的新版本通知与提示点都不为切换目标亮；关面板即放弃，回到点之前的阶段；已下载的切换包只有「重启并切换」与「取消切换」（调 `cancel_channel_switch`），没有退出时安装。
+前端：更新卡（「设置 · 关于」）在等待中、`switch` 不为 null 且不是 `caught_up`、当前阶段也不是普通更新时，在通道块之后多一行「立即切换到{通道}」，说明与按钮按判定给出，`data_too_new` 时按钮改为「更改为{本包的通道}」。点「切换到{通道}…」调 `prepare_channel_switch`，`ready` 时进入带 `switch` 的可切换阶段、打开更新面板的切换版。状态机（`state/updater/`）里带 `switch` 的可切换阶段不能检查（`CHECKABLE` 不含它），自动检查的新版本通知不为切换目标弹；提示点在切换目标可切换、下载中与下载失败时不亮，切换包下好之后（`ready`、`installing`）才亮，那时设置导航「关于」的说明行与侧栏「设置」的读屏名写「等待切换到{通道}」，不写「有新版本」；关面板即放弃，回到点之前的阶段；已下载的切换包只有「重启并切换」与「取消切换」（调 `cancel_channel_switch`），没有退出时安装。
 
 **通道偏好与交接记录。** 偏好存在 `config.json` 的顶层键 `update_channel`，取值 `dev`、`beta`、`stable`，键不存在表示按安装包自带的通道。它与 `seen_update_versions` 都按原样的 JSON 值收下（`PetalfallConfig` 里是 `Option<serde_json::Value>`，缺省时不写出），不登记进 `ENUM_FIELDS`：整份配置按类型严格解析，声明成有类型的字段的话，值写成数字、对象这类对不上的类型，整份 `config.json` 就会被改名重置，游戏目录登记和首次启动状态跟着丢。所以值认不出只影响这一项：本次按安装包的通道走，记 warn 日志，原值留在配置里随整份写回。读写都经 core 的 `update_prefs` 模块，不走 `update_config`。偏好只在三种时候写：
 
@@ -547,7 +547,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 - `updates-beta` 里的名称沿用 dev 的，`upload-to-mirrors.sh` 与 `push-hk-manifest.sh` 两个通道共用，不用改变量名；值是另一套，不复用 `updates-dev` 的：OSS 子用户按通道限前缀，复用就等于让 dev 链路能往 `beta/` 传包；R2 凭据本来就不限前缀，分开只是让两个通道的凭据各自轮换、泄露时各自吊销，挡不住 dev 的 R2 凭据往 `beta/` 写没用过的键（已有的对象有锁）。
 - `stage` 作业传桶的做法与 dev 的 `publish` 相同（见上文的上传、上传记录与读回）：`upload-to-mirrors.sh` 每个桶每个文件 600 秒、传完即读回，工作流里没有单独的读回步骤；上传、生成清单、校验清单读同一份 `$RUNNER_TEMP/mirror-record.tsv`。beta 没有允许缺的桶，哪个桶传不上都让 `stage` 失败，重跑这个作业；清单三个桶源与 `github` 一个不少。
 - `cn` 同样由国内的自托管机上传（见上文的国内上传 cn），作业 `upload-cn` 在 beta 上只在 beta 分支跑，`needs: [build, sign]`：排在签名审批之后，被拒批的版本不该往 `beta/` 写删不掉的对象。它往 `cn` 传之前先跑与 `stage` 相同的版本号检查（`.github/scripts/check-beta-version.sh`：比香港 beta 清单与所有 `v*` tag，`stage` 上传之前照样再跑一遍），再按审批时记下的 sha256 核对两个包，会在这两处失败的运行不在 `cn` 留下删不掉的目录；这台机器因此要读香港 beta 清单与 GitHub 上的 tag。这台机器跨任务常驻，被污染时最多传错字节或在 `cn` 的 `beta/` 下多写对象，让这一版发不出去：`stage` 读回对不上就失败，签名验不过的包客户端也不会装。`upload-cn` 失败时 `stage` 跟着跳过，这一版不发；没配凭据时它只打警告，`stage` 照旧自己往 `cn` 传。`stage` 只读回 `cn` 还是自己传的判法与 dev 的 `publish` 相同。`stage` 在转正之前失败、`cn` 已由 `upload-cn` 传过时，在这次运行上单独重跑 `upload-cn`（`stage`、`publish-hk` 跟着重跑）：只重跑 `stage` 时 `upload-cn` 交来的是上一次尝试的目录，`stage` 只能退回托管机往 `cn` 跨境上传。`upload-cn` 不另设并发组，beta 同一分支的运行由工作流级的组整个串行。
-- 构建作业在「确定版本号」之后、编译之前跑「读出各通道已发布的版本」：`release-heads.mjs` 的 `read`、`gate beta`、`data-format beta`（见上文），这一步末尾再由 `floors beta` 算出本包的出厂底线（`{"stable":…}`），写进 `$GITHUB_ENV` 的 `PETALFALL_RELEASE_FLOORS` 与这一步的输出；它排在「写入发布更新公钥」之前，注入与打包两步仍紧挨着。测试版低于预览版、核心号高于已发布的正式版都在这里查，正式版有没有发布同样只采信验得过签名的清单，不再读未验签的正式版清单。不在 beta 分支上的手动演练（`workflow_dispatch`）照常读取、照常验签，读取出错照样失败，检查不过只打 notice：演练的包本来就不发布。打包启动器之后同样在 `Petalfall.exe` 里核对没有编进 CPU 抖动熵源；构建首装引导程序之后同样无条件核对载荷头与内嵌的更新公钥，核对公钥那一步同样 `grep -F` 出厂底线；载荷头的 magic、数据格式号与能力位，上一个测试版的数据格式号（不倒退的检查跳过时照实写跳过）、各通道已发布的版本与出厂底线写进签名前审批看的 job summary，同一份内容存成 `build-info.json` 随 Release 发出去留档。
+- 构建作业在「确定版本号」之后、编译之前跑「读出各通道已发布的版本」：`release-heads.mjs` 的 `read`、`gate beta`、`data-format beta`（见上文），这一步末尾再由 `floors beta` 算出本包的出厂底线（`{"stable":…}`），写进 `$GITHUB_ENV` 的 `PETALFALL_RELEASE_FLOORS` 与这一步的输出 `floors`；它排在「写入发布更新公钥」之前，注入与打包两步仍紧挨着。测试版低于预览版、核心号高于已发布的正式版都在这里查，正式版有没有发布同样只采信验得过签名的清单，不再读未验签的正式版清单。不在 beta 分支上的手动演练（`workflow_dispatch`）照常读取、照常验签，读取出错照样失败，检查不过只打 notice：演练的包本来就不发布。打包启动器之后同样在 `Petalfall.exe` 里核对没有编进 CPU 抖动熵源；构建首装引导程序之后同样无条件核对载荷头与内嵌的更新公钥，核对公钥那一步同样 `grep -F` 出厂底线；载荷头的 magic、数据格式号与能力位，上一个测试版的数据格式号（不倒退的检查跳过时照实写跳过）、各通道已发布的版本与出厂底线（编进包里的原样，`build-info.json` 的 `releaseFloors`）写进签名前审批看的 job summary，同一份内容存成 `build-info.json` 随 Release 发出去留档。
 
 两个通道的环境里同名的几样：
 
@@ -663,10 +663,12 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 | `feed_invalid` | 资讯内容认不出，或正文超过读取上限（`FeedTooLarge`） | `{ url }` |
 | `game_dir_data_too_new` | 游戏目录的数据格式记号比这一版的号大：这个目录被更新的落樱用过，没有打开它（见「数据格式号」） | `{ path, found, supported, written_by, written_by_channel }`：`path` 是游戏目录，`found`、`supported` 是记号里的与这一版的号；`written_by` 只给经 `trusted_written_by` 认可的版本号，记号里没写或形状不对时为 null，`written_by_channel` 是它所属的通道（`dev`、`beta`、`stable`），同时为 null。界面不显示号码 |
 | `data_format_unreadable` | 游戏目录的数据格式记号读不懂，为了不弄坏里面的实例，没有打开它 | `{ path, reason }`，`path` 是游戏目录，`reason` 是读不懂的原因（只描述出了什么错，不照抄文件内容） |
-| `update_busy` | 已有更新包正在下载或安装，这时开始下载、立即安装、设置更新通道都报它 | 无 |
+| `update_busy` | 已有更新包正在下载或安装，这时开始下载、立即安装、设置更新通道以及立即切换的三条命令都报它 | 无 |
 | `update_superseded` | 检查或下载开始之后更新通道的生效值改过，这次的结果作废、没有落下（见「自更新的清单与下载源」的代号） | 无 |
 | `update_source_stale` | 偏好通道的每个端点都给出了验过的清单头，版本却全都低于这台电脑记下的这个通道见过的最高版本 | `{ channel, offered: [{ endpoint, version }], seen }`，前端读 `channel` |
 | `update_data_too_new` | 下载并验过签的更新包认得的数据格式号比正在运行的这一版小（不带这个号的旧包按 0 算），装上读不了现有数据；包已丢弃，这一版记进 `updater_info` 的 `refused` | `{ version, channel }` |
+| `update_below_floor` | 立即切换的目标低于本包的出厂底线或这台电脑记下的这个通道见过的最高版本，或这个构建读不出出厂底线；不下载（见「自更新的清单与下载源」的立即切换） | 无 |
+| `update_switch_target_unsupported` | 立即切换的目标包载荷头没有切换能力位（引导程序不认得 `/CHANNELSWITCH`），包已丢弃，这一版记进 `refused`；本次会话再切换到它时下载前就报 | `{ version, channel }` |
 
 前端的 `ipc/errors.ts` 把所有 rejection 统一成 `IpcError`。Tauri 自身产生的纯字符串错误归为 `unknown`。
 
