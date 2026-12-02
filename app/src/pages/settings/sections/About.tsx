@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { PetalMark } from "../../../art/PetalMark";
 import { DIAG_BUNDLE_COPY, RELEASE_CHANNEL_LABEL } from "../../../copy/flows";
+import { REVOCATION_COPY } from "../../../copy/pack-follow";
 import { NOTICE_DIALOG_COPY } from "../../../copy/shell";
 import { formatDate } from "../../../domain/format";
 import { COPY_FEEDBACK_MS } from "../../../domain/limits";
@@ -13,6 +14,7 @@ import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { useLauncherActions } from "../../../state/launcher";
 import { useAdditionalTerms, useAssetLicense, useLicenseText, usePrivacyNotice, useThirdPartyLicenses, useUsageNotice, type ThirdPartyPackage } from "../../../state/queries/about";
+import { useRevocationStatus, type RevocationStatusDto } from "../../../state/queries/pack-follow";
 import type { ResourceResult } from "../../../state/resource";
 import { Button } from "../../../ui/Button";
 import { Card } from "../../../ui/Card";
@@ -23,6 +25,7 @@ import { LoadedBody } from "../../../ui/LoadedBody";
 import { Modal } from "../../../ui/Modal";
 import { NoticeDialog } from "../../../ui/NoticeDialog";
 import { SettingRow } from "../../../ui/SettingRow";
+import { Skeleton } from "../../../ui/Skeleton";
 import { Tag } from "../../../ui/Tag";
 import { useExportDiagnosticBundle } from "../../shared/useExportDiagnosticBundle";
 import { useSettingsCommands } from "../commands";
@@ -64,6 +67,29 @@ function BrandCard({ build }: { build: BuildInfo }) {
   );
 }
 
+function formatRevocationDate(data: RevocationStatusDto): string | null {
+  if (data.issued_at !== null) {
+    const parsed = Date.parse(data.issued_at);
+    if (!Number.isNaN(parsed)) return formatDate(parsed);
+  }
+  if (data.fetched_at_ms !== null) return formatDate(data.fetched_at_ms);
+  if (data.issued_at !== null) {
+    const trimmed = data.issued_at.trim();
+    if (trimmed !== "") return trimmed;
+  }
+  return null;
+}
+
+function RevocationStatusValue() {
+  const revocation = useRevocationStatus();
+  if (revocation.status === "loading") return <Skeleton shape="text" width={120} />;
+  if (revocation.status === "error") return REVOCATION_COPY.loadFailed;
+  const date = formatRevocationDate(revocation.data);
+  if (date === null) return REVOCATION_COPY.notFetched;
+  const updated = REVOCATION_COPY.updatedAt(date);
+  return revocation.data.serial === null ? updated : `${updated} · ${REVOCATION_COPY.serial(revocation.data.serial)}`;
+}
+
 function VersionCard({ build }: { build: BuildInfo }) {
   const { copyText } = useShell();
   const channel = channelLabel(build.channel);
@@ -86,6 +112,7 @@ function VersionCard({ build }: { build: BuildInfo }) {
           { label: ABOUT_COPY.licenseRow, value: APP_LICENSE },
           { label: ABOUT_COPY.assetLicenseRow, value: ASSET_LICENSE },
           { label: ABOUT_COPY.sourceRow, value: <span className={s.mono}>{REPO_URL}</span>, copy: REPO_URL },
+          { label: REVOCATION_COPY.label, value: <RevocationStatusValue /> },
         ]}
       />
     </Card>

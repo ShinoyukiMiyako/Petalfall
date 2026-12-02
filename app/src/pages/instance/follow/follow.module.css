@@ -1,0 +1,197 @@
+/* 实例页整合包自动跟随设置弹窗与跟随控件 */
+
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-16);
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-14);
+  min-width: 0;
+}
+
+.packHeader {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  min-width: 0;
+}
+
+.packTitle {
+  margin: 0;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-section);
+  font-weight: var(--sk-w-title);
+  line-height: var(--sk-lh-section);
+  min-width: 0;
+}
+
+.note {
+  margin: 0;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+}
+
+/* 预览键值表：键在左、值在右，允许完整网址与多人成员列表清晰折行 */
+.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sk-space-8) var(--sk-space-16);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.fact {
+  display: contents;
+}
+
+.key {
+  color: var(--sk-text-2);
+  white-space: nowrap;
+}
+
+.value {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--sk-space-4);
+  min-width: 0;
+  margin: 0;
+  color: var(--sk-text);
+  font-weight: var(--sk-w-medium);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.mono {
+  font-family: var(--sk-mono);
+  font-size: var(--sk-fs-mono);
+  line-height: var(--sk-lh-mono);
+  font-weight: var(--sk-w-mono);
+}
+
+.url {
+  font-family: var(--sk-mono);
+  font-size: var(--sk-fs-mono);
+  line-height: var(--sk-lh-mono);
+  font-weight: var(--sk-w-mono);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.memberList {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--sk-space-4) var(--sk-space-8);
+  min-width: 0;
+}
+
+/* 需要先询问的理由列表 */
+.askTitle {
+  margin: 0;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-small);
+  font-weight: var(--sk-w-medium);
+  line-height: var(--sk-lh-small);
+}
+
+.askList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  margin: var(--sk-space-6) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.askItem {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 两段不可跳过的风险提示 */
+.riskParagraph {
+  margin: 0;
+}
+
+.riskParagraph + .riskParagraph {
+  margin-top: var(--sk-space-8);
+}
+
+/* 延迟 24 小时复选区 */
+.delayOption {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  min-width: 0;
+}
+
+.delayHint {
+  margin: 0;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+}
+
+.failTitle {
+  margin: 0;
+  color: var(--sk-text);
+  font-weight: var(--sk-w-medium);
+}
+
+.failMessage {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---------------------------------------------------------------- 跟随控件 */
+
+.controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-10);
+  min-width: 0;
+}
+
+.controlRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sk-space-12);
+  min-width: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.controlLabel {
+  color: var(--sk-text-2);
+  white-space: nowrap;
+}
+
+.controlValue {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sk-space-8);
+  min-width: 0;
+  color: var(--sk-text);
+  font-weight: var(--sk-w-medium);
+}
+
+.locked {
+  display: inline-flex;
+  border-radius: var(--sk-r-sm);
+}
+
+.delayRow {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
