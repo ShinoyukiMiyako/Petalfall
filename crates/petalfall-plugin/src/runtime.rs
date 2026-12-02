@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 
 use self::dispatch::{Call, Plugin, RateLimits, Target};
-use self::wasmi_engine::{CompiledModule, Sandbox, SandboxConfig};
+use self::wasmi_engine::{CompiledModule, FUEL_SLICE, Sandbox, SandboxConfig};
 use crate::host::{CallerInfo, HostServices};
 use crate::permission::PermissionKind;
 use crate::{ApiSurface, PluginId, ValidatedView, ViewContext, limits, validate_view};
@@ -148,6 +148,7 @@ impl<H: HostServices> PluginRuntime<H> {
         let log_id = id.clone();
         let config = SandboxConfig {
             memory_limit: self.memory_limit,
+            fuel_slice: FUEL_SLICE,
             log: Box::new(move |level, line| host.log(&log_id, level, line)),
             live: Arc::clone(&self.live),
         };

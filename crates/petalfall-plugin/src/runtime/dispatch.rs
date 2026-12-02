@@ -16,7 +16,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::CallError;
-use super::wasmi_engine::{Answer, CallLimits, Queued, Sandbox, StepOutcome, Trip, millis};
+use super::wasmi_engine::{Answer, CallLimits, Queued, Sandbox, StepOutcome, millis};
 use crate::abi;
 use crate::capability::{self, API_LEVEL, ApiSurface};
 use crate::host::{CallerInfo, HostCall, HostError, HostServices};
@@ -312,13 +312,7 @@ fn protocol_error(output: &[u8], call: &Call) -> CallError {
 
 fn interrupted(sandbox: &Sandbox) -> CallError {
     match sandbox.trip() {
-        Some(Trip::Cancelled) => CallError::Cancelled,
-        Some(Trip::Budget) => CallError::Timeout {
-            limit_ms: millis(sandbox.budget()),
-        },
-        Some(Trip::WallLimit) => CallError::Timeout {
-            limit_ms: millis(limits::CALL_WALL_LIMIT),
-        },
+        Some(trip) => trip.error(sandbox.budget()),
         None => protocol("运行时模块报告已中断，但宿主没有要求中断"),
     }
 }

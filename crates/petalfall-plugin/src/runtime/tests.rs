@@ -2,7 +2,7 @@
 //!
 //! 引擎与调用循环的大部分路径用手工汇编的小模块走：它们照内部二进制接口导出同样的函数，但每个导出只做
 //! 一件固定的事（排一次宿主调用、空转等中断、无中断地死循环、撑爆内存后 trap），不依赖内置的 JS 运行时。
-//! 要改内部限额才能走到的真实运行时路径（线性内存先于 JS 堆撑满）与燃料标定也在这里。
+//! 要改内部限额才能走到的真实运行时路径（线性内存先于 JS 堆撑满）与燃料片的标定也在这里。
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::dispatch::{self, Call, Plugin, RateLimits, Target};
-use super::wasmi_engine::{CallLimits, Sandbox, SandboxConfig, fuel_for};
+use super::wasmi_engine::{CallLimits, Sandbox, SandboxConfig};
 use super::*;
 use crate::host::{HostCall, HostError, HostFuture, LogLevel, NotifyLevel};
 use crate::{Grants, HostServices, abi, parse_manifest};
@@ -364,6 +364,8 @@ struct Stub {
     live: Arc<AtomicUsize>,
 }
 
+const STUB_FUEL_SLICE: u64 = 100_000;
+
 fn stub(module: &[u8], memory_limit: usize) -> Stub {
     stub_with_host(module, memory_limit, RecordingHost::default())
 }
@@ -376,6 +378,8 @@ fn stub_with_host(module: &[u8], memory_limit: usize, host: RecordingHost) -> St
     let id = plugin_id();
     let config = SandboxConfig {
         memory_limit,
+        // 桩模块的死循环每圈只耗一两点燃料，不优化的测试构建里一整片要跑好几秒；片取小，停得快。
+        fuel_slice: STUB_FUEL_SLICE,
         log: Box::new(move |level, line| log_host.log(&id, level, line)),
         live: Arc::clone(&live),
     };
@@ -698,11 +702,27 @@ async fn cancelling_interrupts_the_running_step() {
 }
 
 #[tokio::test]
-async fn a_loop_that_never_checks_in_runs_out_of_fuel() {
+async fn a_loop_that_never_checks_in_is_stopped_between_fuel_slices() {
     let stub = stub(&stub_module(spin_forever(), b""), FULL_MEMORY);
-    // 预算给得很小，燃料随之很少，不优化的测试构建里也很快耗尽。
-    let ran = run_command(stub, Duration::from_millis(2), CancellationToken::new()).await;
-    assert_eq!(ran.result, Err(CallError::Timeout { limit_ms: 2 }));
+    let ran = run_command(stub, Duration::from_millis(50), CancellationToken::new()).await;
+    assert_eq!(ran.result, Err(CallError::Timeout { limit_ms: 50 }));
+    assert!(ran.sandbox.is_none());
+    assert_eq!(ran.live(), 0);
+}
+
+#[tokio::test]
+async fn cancelling_a_loop_that_never_checks_in_takes_effect_between_fuel_slices() {
+    let stub = stub(&stub_module(spin_forever(), b""), FULL_MEMORY);
+    let cancel = CancellationToken::new();
+    let trigger = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        trigger.cancel();
+    });
+    let started = std::time::Instant::now();
+    let ran = run_command(stub, limits::COMMAND_BUDGET, cancel).await;
+    assert_eq!(ran.result, Err(CallError::Cancelled));
+    assert!(started.elapsed() < Duration::from_secs(5));
     assert!(ran.sandbox.is_none());
 }
 
@@ -844,14 +864,6 @@ fn only_crashes_count_and_cancelling_still_poisons() {
     }
 }
 
-#[test]
-fn fuel_scales_with_the_budget() {
-    assert_eq!(
-        fuel_for(Duration::from_secs(2)) * 5,
-        fuel_for(Duration::from_secs(10))
-    );
-}
-
 // ---------- 用内置 JS 运行时的路径 ----------
 
 fn runtime_wasm() -> Vec<u8> {
@@ -903,7 +915,7 @@ async fn linear_memory_running_out_before_the_js_heap_is_out_of_memory() {
                 r#"export function activate(ctx) {
                     ctx.panels.on("probe", { render() {
                         const keep = [];
-                        for (;;) { keep.push(new Array(4096).fill(keep.length)); }
+                        for (;;) { keep.push(new Uint8Array(1 << 20)); }
                     } });
                 }"#,
             ),
@@ -924,18 +936,21 @@ async fn linear_memory_running_out_before_the_js_heap_is_out_of_memory() {
     );
 }
 
-/// 标定 [`super::wasmi_engine`] 里的每毫秒燃料：release 构建下让 JS 死循环跑满渲染预算，打印燃料与用时。
+/// 标定 [`super::wasmi_engine`] 里每片燃料的量：release 构建下让两种死循环跑满渲染预算，
+/// 打印每片的平均耗时与超出预算多久才停下。解释器循环每片最短，大对象 JSON 往返几乎全是 C 代码、每片最长，
+/// 且它两次中断回调之间隔得很久，只能靠燃料片之间的检查停下。
 #[tokio::test]
-#[ignore = "燃料标定：release 构建、在快的机器上跑"]
-async fn fuel_per_ms() {
+#[ignore = "燃料片标定：release 构建下跑"]
+async fn fuel_slices() {
     let module = RuntimeModule::load(&runtime_wasm()).expect("运行时模块可加载");
     let host = Arc::new(RecordingHost::default());
     let id = plugin_id();
-    for round in 0..3 {
+    for panel in ["interpreter", "json"] {
         let host = Arc::clone(&host);
         let id = id.clone();
         let config = SandboxConfig {
             memory_limit: FULL_MEMORY,
+            fuel_slice: super::wasmi_engine::FUEL_SLICE,
             log: Box::new(move |level, line| host.log(&id, level, line)),
             live: Arc::new(AtomicUsize::new(0)),
         };
@@ -952,7 +967,11 @@ async fn fuel_per_ms() {
         .expect("实例化");
         let boot = dispatch::boot_config(&plugin_id(), ApiSurface::Stable);
         let main = br#"export function activate(ctx) {
-            ctx.panels.on("probe", { render() { let n = 0; for (;;) { n = (n + 1) | 0; } } });
+            ctx.panels.on("interpreter", { render() { let n = 0; for (;;) { n = (n + 1) | 0; } } });
+            ctx.panels.on("json", { render() {
+                const big = Array.from({ length: 50000 }, (_, i) => ({ i, s: "x" + i }));
+                for (;;) { JSON.parse(JSON.stringify(big)); }
+            } });
         }"#;
         let loaded = sandbox.boot_and_load(&boot, main).expect("激活");
         assert_eq!(loaded.status, abi::STATUS_SETTLED_OK);
@@ -960,17 +979,17 @@ async fn fuel_per_ms() {
         let budget = limits::RENDER_BUDGET;
         sandbox.begin_call(call_limits(budget));
         let request = serde_json::to_vec(
-            &json!({"kind": "render", "target": "probe", "instanceId": "survival", "event": null}),
+            &json!({"kind": "render", "target": panel, "instanceId": "survival", "event": null}),
         )
         .expect("请求");
         let result = sandbox.dispatch(&request);
-        let (remaining, used) = sandbox.fuel_and_time();
-        let consumed = fuel_for(budget) - remaining;
+        let (slices, used) = sandbox.slices_and_time();
         let used_ms = used.as_secs_f64() * 1000.0;
         println!(
-            "第 {round} 轮：{:?}，燃料 {consumed}，沙箱内 {used_ms:.1} 毫秒，每毫秒 {:.0}",
+            "{panel}：{:?}，{slices} 片，沙箱内 {used_ms:.1} 毫秒，每片 {:.3} 毫秒，超出预算 {:.1} 毫秒",
             result.as_ref().map(|outcome| outcome.status),
-            consumed as f64 / used_ms
+            used_ms / slices.max(1) as f64,
+            used_ms - budget.as_secs_f64() * 1000.0
         );
     }
 }

@@ -2,6 +2,17 @@
 //!
 //! 一步是一次从宿主进入模块、再返回宿主的同步执行（激活、派发、落定一批宿主调用），总在阻塞线程池里跑。
 //! 沙箱内用时只在步内累计；步与步之间等宿主 I/O 的时间不计。
+//!
+//! 打断执行有两条路。主路是 `interrupt` 导入：QuickJS 每执行一定数量的字节码就调一次中断回调。
+//! 但它按字节码条数计、不按时间计，循环体里是一次很重的内置函数（大对象的 JSON 序列化、垃圾回收）时，
+//! 两次回调之间可以隔很久（大对象 JSON 往返的死循环实测十分钟都没等到一次回调）。
+//! 兜底的是燃料：执行按片给燃料（[`FUEL_SLICE`]），一片用完回到宿主，查一次预算、墙钟与取消，
+//! 没到限就续一片。
+//!
+//! 不用「一步给够整份预算的燃料」：wasmi 按块计费，进块时一次扣掉整块的指令数，QuickJS 的解释器循环
+//! 每派发一条字节码都要穿过几百个嵌套块。release 构建实测，JS 死循环每毫秒耗燃料约 6 亿，
+//! 大对象 JSON 往返（几乎全在 C 代码里）每毫秒约 460 万，差一百多倍：按解释器标定的总量，
+//! C 代码要多跑几分钟才耗尽；按 C 代码标定，正常的 JS 十几毫秒就被误杀。
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -11,29 +22,22 @@ use tokio_util::sync::CancellationToken;
 use wasmi::errors::{LimiterError, MemoryError};
 use wasmi::{
     AsContext, Caller, Config, Engine, ExternType, FuncType, Linker, Memory, Module,
-    ResourceLimiter, Store, StoreLimits, StoreLimitsBuilder, TrapCode, TypedFunc, ValType,
+    ResourceLimiter, Store, StoreLimits, StoreLimitsBuilder, TrapCode, TypedFunc,
+    TypedResumableCall, ValType, WasmParams, WasmResults,
 };
 
 use super::{CallError, ModuleError};
 use crate::abi;
 use crate::host::LogLevel;
+use crate::limits;
 
-/// release 构建下沙箱执行每毫秒消耗的燃料。
+/// 一片执行的燃料。片越小，不经中断回调的 C 代码超限后停得越快；片越大，回宿主查时钟的开销越小。
 ///
-/// 测法：`cargo test --release -p petalfall-plugin --lib -- --ignored --nocapture fuel_per_ms`，
-/// 让一个 `for(;;){}` 的渲染跑满 2 秒预算，用消耗的燃料除以沙箱内用时；取几次里最大的值往上取整。
-/// 机器越快这个值越大，所以在快的机器上测：慢机器上燃料只会比时间预算更晚耗尽，兜底仍成立。
-const FUEL_PER_MS: u64 = 1_000_000;
-/// 燃料给到预算的 4 倍：正常情况下总是中断回调先按时间打断，燃料只兜不经中断回调的长循环。
-const FUEL_MARGIN: u64 = 4;
-
-/// 一步的燃料：按这次调用的预算给满。
-pub(super) fn fuel_for(budget: Duration) -> u64 {
-    let budget_ms = u64::try_from(budget.as_millis()).unwrap_or(u64::MAX);
-    budget_ms
-        .saturating_mul(FUEL_PER_MS)
-        .saturating_mul(FUEL_MARGIN)
-}
+/// 测法：`cargo test --release -p petalfall-plugin --lib -- --ignored --nocapture fuel_slices`，
+/// 分别让 JS 死循环与大对象 JSON 往返的死循环跑满渲染预算，打印每片的平均耗时。
+/// 一千万一片时实测解释器每片 17 微秒、JSON 往返每片 2.2 毫秒；取五千万，C 代码超限后最多多跑十毫秒上下，
+/// 解释器每片八十多微秒，续片的开销摊薄到可以忽略。
+pub(super) const FUEL_SLICE: u64 = 50_000_000;
 
 /// 编译好的模块与接好 4 个宿主导入的链接器。所有插件实例共享。
 pub(super) struct CompiledModule {
@@ -260,7 +264,7 @@ fn host_linker(engine: &Engine) -> Linker<SandboxState> {
     linker
 }
 
-/// 中断回调要求打断的原因。
+/// 宿主要求打断执行的原因。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Trip {
     Cancelled,
@@ -268,7 +272,21 @@ pub(super) enum Trip {
     WallLimit,
 }
 
-/// 一次调用的计时：沙箱内用时按步累计，中断回调读它判断要不要打断。
+impl Trip {
+    pub(super) fn error(self, budget: Duration) -> CallError {
+        match self {
+            Self::Cancelled => CallError::Cancelled,
+            Self::Budget => CallError::Timeout {
+                limit_ms: millis(budget),
+            },
+            Self::WallLimit => CallError::Timeout {
+                limit_ms: millis(limits::CALL_WALL_LIMIT),
+            },
+        }
+    }
+}
+
+/// 一次调用的计时：沙箱内用时按步累计，中断回调与燃料片之间的检查都读它判断要不要打断。
 struct Clock {
     budget: Duration,
     used: Duration,
@@ -276,6 +294,8 @@ struct Clock {
     wall_deadline: Instant,
     cancel: CancellationToken,
     tripped: Option<Trip>,
+    /// 这次调用里续过的燃料片数，标定 [`FUEL_SLICE`] 时用。
+    slices: u64,
 }
 
 impl Clock {
@@ -287,6 +307,7 @@ impl Clock {
             wall_deadline,
             cancel,
             tripped: None,
+            slices: 0,
         }
     }
 
@@ -326,7 +347,10 @@ impl ResourceLimiter for Limiter {
     }
 
     fn memory_grow_failed(&mut self, error: &MemoryError) -> Result<(), LimiterError> {
-        self.growth_denied = true;
+        // 燃料不够时 wasmi 也走这里，但那只是这一片用完了：续片后同一条指令会重试并长成。
+        if !matches!(error, MemoryError::OutOfFuel { .. }) {
+            self.growth_denied = true;
+        }
         self.limits.memory_grow_failed(error)
     }
 
@@ -384,6 +408,7 @@ pub(super) struct SandboxState {
     /// 这次顶层调用里已排队、还没落定的宿主调用数，`host_call` 据此执行同时在等的上限。
     outstanding: usize,
     clock: Clock,
+    fuel_slice: u64,
     log: LogSink,
     _live: LiveGuard,
 }
@@ -391,6 +416,8 @@ pub(super) struct SandboxState {
 /// 建实例需要的参数。
 pub(super) struct SandboxConfig {
     pub memory_limit: usize,
+    /// 一片执行的燃料，平时是 [`FUEL_SLICE`]。
+    pub fuel_slice: u64,
     pub log: LogSink,
     pub live: Arc<AtomicUsize>,
 }
@@ -435,10 +462,11 @@ pub(super) struct Answer {
 }
 
 fn classify(state: &SandboxState, err: &wasmi::Error) -> CallError {
+    // 宿主已要求打断（燃料片之间的检查停下了执行，或中断回调要求打断后模块自己 trap 了），按打断的原因报。
+    if let Some(trip) = state.clock.tripped {
+        return trip.error(state.clock.budget);
+    }
     match err.as_trap_code() {
-        Some(TrapCode::OutOfFuel) => CallError::Timeout {
-            limit_ms: millis(state.clock.budget),
-        },
         Some(TrapCode::GrowthOperationLimited | TrapCode::OutOfSystemMemory) => {
             CallError::OutOfMemory
         }
@@ -446,6 +474,39 @@ fn classify(state: &SandboxState, err: &wasmi::Error) -> CallError {
         _ => CallError::Trap {
             reason: err.to_string(),
         },
+    }
+}
+
+/// 按片执行一次导出函数：每片给一片的燃料，用完回到宿主查一次时钟与取消，没到限就续一片。
+/// 单次计费超过一片（大块内存操作、首次调用时翻译大函数）时，那一片按它要的量给。
+fn call_sliced<Params: WasmParams, Results: WasmResults>(
+    store: &mut Store<SandboxState>,
+    func: &TypedFunc<Params, Results>,
+    params: Params,
+) -> Result<Results, wasmi::Error> {
+    let slice = store.data().fuel_slice;
+    store.set_fuel(slice).expect("引擎开了燃料计量");
+    let mut call = func.call_resumable(&mut *store, params)?;
+    loop {
+        match call {
+            TypedResumableCall::Finished(results) => return Ok(results),
+            TypedResumableCall::OutOfFuel(paused) => {
+                let clock = &mut store.data_mut().clock;
+                clock.slices += 1;
+                if let Some(trip) = clock.check() {
+                    clock.tripped.get_or_insert(trip);
+                    return Err(trap("宿主打断了沙箱执行".to_owned()));
+                }
+                store
+                    .set_fuel(slice.max(paused.required_fuel()))
+                    .expect("引擎开了燃料计量");
+                call = paused.resume(&mut *store)?;
+            }
+            // 可恢复调用把宿主导入返回的错误交回来；这些错误都意味着模块有缺陷，不续跑。
+            TypedResumableCall::HostTrap(paused) => {
+                return Err(trap(paused.host_error().to_string()));
+            }
+        }
     }
 }
 
@@ -488,14 +549,14 @@ impl Sandbox {
             queue: Vec::new(),
             outstanding: 0,
             clock: Clock::new(limits.budget, limits.wall_deadline, limits.cancel),
+            fuel_slice: config.fuel_slice,
             log: config.log,
             _live: LiveGuard::new(config.live),
         };
         let mut store = Store::new(&compiled.engine, state);
         store.limiter(|state| &mut state.limiter);
-        store
-            .set_fuel(fuel_for(limits.budget))
-            .expect("引擎开了燃料计量");
+        // 实例化前先给一片燃料：初始化数据段之类的动作若要计费，不至于因燃料为零而失败。
+        store.set_fuel(config.fuel_slice).expect("引擎开了燃料计量");
         let started = Instant::now();
         let instance = compiled
             .linker
@@ -541,7 +602,7 @@ impl Sandbox {
             memory,
             exports,
         };
-        sandbox.step(|sb| sb.exports.initialize.call(&mut sb.store, ()))?;
+        sandbox.step(|sb| call_sliced(&mut sb.store, &sb.exports.initialize, ()))?;
         Ok(sandbox)
     }
 
@@ -554,15 +615,11 @@ impl Sandbox {
         state.limiter.growth_denied = false;
     }
 
-    /// 执行一步：装满燃料、计时、把 wasmi 的错误归成调用错误。
+    /// 执行一步：计时，并把 wasmi 的错误归成调用错误。
     fn step<R>(
         &mut self,
         run: impl FnOnce(&mut Self) -> Result<R, wasmi::Error>,
     ) -> Result<R, CallError> {
-        let budget = self.store.data().clock.budget;
-        self.store
-            .set_fuel(fuel_for(budget))
-            .expect("引擎开了燃料计量");
         let started = Instant::now();
         self.store.data_mut().clock.step_started = started;
         let result = run(self);
@@ -581,7 +638,7 @@ impl Sandbox {
             .ok()
             .filter(|len| *len < i32::MAX)
             .ok_or_else(|| trap(format!("写入沙箱的数据过大：{} 字节", input.len())))?;
-        let ptr = self.exports.alloc.call(&mut self.store, len + 1)?;
+        let ptr = call_sliced(&mut self.store, &self.exports.alloc, len + 1)?;
         if ptr == 0 {
             return Ok(abi::STATUS_OUT_OF_MEMORY);
         }
@@ -594,14 +651,14 @@ impl Sandbox {
             })
             .map_err(|err| trap(format!("运行时模块申请的缓冲越界：{err}")))?;
         let status = call(self, ptr, len)?;
-        self.exports.free.call(&mut self.store, ptr)?;
+        call_sliced(&mut self.store, &self.exports.free, ptr)?;
         Ok(status)
     }
 
     fn read_output(&mut self, status: i32) -> Result<StepOutcome, wasmi::Error> {
         let output = if has_output(status) {
-            let ptr = self.exports.output_ptr.call(&mut self.store, ())?;
-            let len = self.exports.output_len.call(&mut self.store, ())?;
+            let ptr = call_sliced(&mut self.store, &self.exports.output_ptr, ())?;
+            let len = call_sliced(&mut self.store, &self.exports.output_len, ())?;
             read_guest(&self.store, self.memory, ptr, len)?
         } else {
             Vec::new()
@@ -617,13 +674,13 @@ impl Sandbox {
     ) -> Result<StepOutcome, CallError> {
         self.step(|sb| {
             let status = sb.with_input(boot_config, |sb, ptr, len| {
-                sb.exports.boot.call(&mut sb.store, (ptr, len))
+                call_sliced(&mut sb.store, &sb.exports.boot, (ptr, len))
             })?;
             if status != abi::STATUS_SETTLED_OK {
                 return sb.read_output(status);
             }
             let status = sb.with_input(main_js, |sb, ptr, len| {
-                sb.exports.load.call(&mut sb.store, (ptr, len))
+                call_sliced(&mut sb.store, &sb.exports.load, (ptr, len))
             })?;
             sb.read_output(status)
         })
@@ -632,7 +689,7 @@ impl Sandbox {
     pub(super) fn dispatch(&mut self, request: &[u8]) -> Result<StepOutcome, CallError> {
         self.step(|sb| {
             let status = sb.with_input(request, |sb, ptr, len| {
-                sb.exports.dispatch.call(&mut sb.store, (ptr, len))
+                call_sliced(&mut sb.store, &sb.exports.dispatch, (ptr, len))
             })?;
             sb.read_output(status)
         })
@@ -654,9 +711,11 @@ impl Sandbox {
                     abi::RESOLVE_ERR
                 };
                 status = sb.with_input(&answer.json, |sb, ptr, len| {
-                    sb.exports
-                        .resolve
-                        .call(&mut sb.store, (answer.call_id, ok, ptr, len))
+                    call_sliced(
+                        &mut sb.store,
+                        &sb.exports.resolve,
+                        (answer.call_id, ok, ptr, len),
+                    )
                 })?;
                 if status != abi::STATUS_PENDING {
                     break;
@@ -683,10 +742,10 @@ impl Sandbox {
         self.memory.data_size(&self.store)
     }
 
-    /// 这次调用到目前为止的沙箱内用时与剩余燃料，标定燃料用。
+    /// 这次调用到目前为止续过的燃料片数与沙箱内用时，标定 [`FUEL_SLICE`] 用。
     #[cfg(test)]
-    pub(super) fn fuel_and_time(&self) -> (u64, Duration) {
-        let fuel = self.store.get_fuel().expect("引擎开了燃料计量");
-        (fuel, self.store.data().clock.used)
+    pub(super) fn slices_and_time(&self) -> (u64, Duration) {
+        let clock = &self.store.data().clock;
+        (clock.slices, clock.used)
     }
 }
