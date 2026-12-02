@@ -18,7 +18,7 @@
 //! 5. 实例强制隔离：整合包的 Mod 与配置只该出现在这个实例里。
 //! 6. 放入认领到的手动下载文件、下载远程文件、解出覆盖文件（覆盖文件在后，作者打进包里的配置压过
 //!    下载来的默认值）。
-//! 7. 写整合包信息，去掉未完成标记。
+//! 7. 按落盘后的样子记下归属账本（`pack_sync::import_ledger`），写整合包信息，去掉未完成标记。
 //!
 //! 写下未完成标记之后任何一步失败或取消，导入自己删掉这次建出的实例目录；标记没写下、删不掉或导入的 future
 //! 被丢弃时，由调用方经 [`Petalfall::discard_modpack_import`] 再清。名下的目录是不是这次建的只认
@@ -30,7 +30,7 @@
 //! （`import_plan`），已经报过的拿包、读包两步原样不动。准备与落盘分两步调时，报到哪随准备结果交给落盘一步
 //! 接着报，不从头报。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -44,8 +44,8 @@ use petalfall_instance::{
     check_name_format, discover_version,
 };
 use petalfall_modpack::{
-    CurseForgeFileRef, ModrinthFile, PackArchive, PackFormat, PackLoader, PackLoaderKind,
-    PackManifest, RemoteFiles, SafeRelativePath,
+    CurseForgeFileRef, ModrinthFile, OverrideEntry, PackArchive, PackFormat, PackLoader,
+    PackLoaderKind, PackManifest, RemoteFiles, SafeRelativePath,
 };
 use petalfall_modplatform::{CurseForgeClient, CurseForgeFile, CurseForgeMod, Platform};
 use petalfall_version::LoaderKind;
@@ -61,6 +61,10 @@ use crate::instance_install::{
     MarkerSettlement, PhaseAnnouncer, PhaseCursor, now_millis, template_stage,
 };
 use crate::pack_landing::{ProtectedLanding, protected_landing};
+use crate::pack_sync::hash::{Checksum, ChecksumAlgo, checksum_file};
+use crate::pack_sync::import_ledger::{ImportFacts, ImportedFile, build_import_ledger};
+use crate::pack_sync::model::PathKey;
+use crate::pack_sync::store::FileOrigin;
 use crate::resources::{
     curseforge_fallback_url, is_safe_file_name, is_safe_platform_file_name, join_landing,
     task_for_file_url,
@@ -279,6 +283,49 @@ struct RemoteDownload {
     fallbacks: Vec<String>,
 }
 
+/// 清单里一个会落进实例的远程文件（下载的与认领复制的都算）：落点与平台声明的校验值、大小，CurseForge 另有工程号与
+/// 文件号。导入落盘后按它建账，不为远程文件再读一遍盘。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RemoteLanding {
+    path: SafeRelativePath,
+    sha1: Option<String>,
+    sha512: Option<String>,
+    size: Option<u64>,
+    curseforge: Option<CurseForgeFileRef>,
+}
+
+impl RemoteLanding {
+    fn modrinth(file: &ModrinthFile) -> Self {
+        Self {
+            path: file.path.clone(),
+            sha1: Some(file.sha1.clone()),
+            sha512: file.sha512.clone(),
+            size: Some(file.size),
+            curseforge: None,
+        }
+    }
+
+    /// 账本只收过得了整合包路径校验的落点。CurseForge 的文件名只按平台文件名的规则查过，个别名字（新系统上能落盘
+    /// 的设备名）过不了这一道：照常导入，不入账，就地更新也就不碰它。
+    fn curseforge(reference: &CurseForgeFileRef, file: &CurseForgeFile, sub: &str) -> Option<Self> {
+        let landing = join_landing(sub, &file.file_name);
+        let path = match SafeRelativePath::new(landing.as_str()) {
+            Ok(path) => path,
+            Err(err) => {
+                tracing::warn!(%landing, error = %err, "整合包文件的落点过不了路径校验，不记进归属账本");
+                return None;
+            }
+        };
+        Some(Self {
+            path,
+            sha1: file.sha1().map(str::to_owned),
+            sha512: None,
+            size: file.file_length,
+            curseforge: Some(*reference),
+        })
+    }
+}
+
 /// 准备好、还没落盘的一次整合包导入：包已在本地、清单已读、实例名已定并查过重，游戏目录还没动。
 ///
 /// 导入拆成准备与落盘两步，是为了让调用方在实例名定下之后、建目录之前占住这个名字：平台整合包
@@ -292,6 +339,8 @@ pub struct PreparedModpack {
     remote: Vec<RemoteDownload>,
     /// 认领到暂存位的受限文件：导入时复制进实例，不下载。
     claimed: Vec<ClaimedCopy>,
+    /// 上面两类文件的落点与声明的校验值，建账用。
+    remote_landed: Vec<RemoteLanding>,
     /// 平台整合包下载到的缓存目录，只属于这一次导入；本地文件为 `None`。
     cache_dir: Option<PathBuf>,
     /// 步骤报到了哪，表已改写成确切的：落盘一步接着报，前端看到的是同一个任务的下一步。
@@ -350,11 +399,13 @@ pub enum DiscardedImport {
     NotCreated,
 }
 
-/// 清单里的远程文件准备成的样子：要下载的，与认领到暂存位、直接复制的。
+/// 清单里的远程文件准备成的样子：要下载的，与认领到暂存位、直接复制的；`landed` 是这两类文件的落点与声明的
+/// 校验值（落点被覆盖层盖住、又拿不到的受限文件不落进实例，不在其中）。
 #[derive(Debug, Default)]
 struct RemotePlan {
     downloads: Vec<RemoteDownload>,
     claimed: Vec<ClaimedCopy>,
+    landed: Vec<RemoteLanding>,
 }
 
 impl RemotePlan {
@@ -628,6 +679,7 @@ impl Petalfall {
                     archive,
                     remote: remote.downloads,
                     claimed: remote.claimed,
+                    remote_landed: remote.landed,
                     cache_dir,
                     phases,
                     dir_created: InstanceDirCreated::default(),
@@ -664,6 +716,7 @@ impl Petalfall {
             archive,
             remote,
             claimed,
+            remote_landed,
             cache_dir,
             phases,
             dir_created,
@@ -678,6 +731,7 @@ impl Petalfall {
                 RemotePlan {
                     downloads: remote,
                     claimed,
+                    landed: remote_landed,
                 },
                 &dir_created,
                 task_id,
@@ -1057,15 +1111,20 @@ impl Petalfall {
 
         // 包里写着游戏默认语言的那一行不算作者的选择：去掉之后，启动前的补全才会按系统语言来（见
         // game_lang）。放在套默认设置之前：模板里的语言是玩家自己存下的，不在此列。
-        if self.config().follow_system_game_language {
+        let rewritten = if self.config().follow_system_game_language {
             let changed = crate::game_lang::drop_pack_default_language(version_dir).await?;
             if !changed.is_empty() {
                 tracing::info!(name, files = ?changed, "已去掉整合包自带的默认语言行");
             }
-        }
+            changed
+        } else {
+            Vec::new()
+        };
         // 空的 options.txt（本来就空，或上一步去掉默认语言行后变空）不是谁的设置，留着却会挡住模组的默认
         // 设置与下面的套默认设置，还让游戏把首次无障碍引导标成走过。不看语言开关。
-        if crate::game_lang::remove_blank_options_file(version_dir).await? {
+        let blank_options_removed =
+            crate::game_lang::remove_blank_options_file(version_dir).await?;
+        if blank_options_removed {
             tracing::info!(name, "整合包带来的 options.txt 是空的，已删掉");
         }
 
@@ -1089,6 +1148,29 @@ impl Petalfall {
         }
         // 报乱了步骤就在写下整合包信息、清掉未完成标记之前失败，与别的失败一样删掉半成品。
         announcer.check()?;
+
+        // 归属账本记的是此刻盘上的样子：去掉默认语言行、删掉空 options.txt 之后，默认设置补进来的不算。写在整合包信息
+        // 之前，建账失败与别的失败一样删掉半成品，不留一个有整合包信息却没有账本的实例。
+        let template_copied: &[&'static str] = match &template {
+            crate::template::TemplateOutcome::Applied { copied, .. } => copied,
+            crate::template::TemplateOutcome::Skipped(_) => &[],
+        };
+        let files = imported_files(version_dir, &remote.landed, &archive.overrides).await?;
+        let ledger = build_import_ledger(
+            version_dir,
+            ImportFacts {
+                source,
+                manifest,
+                pack_path,
+                files,
+                rewritten: &rewritten,
+                blank_options_removed,
+                template_copied,
+            },
+            now_millis(),
+        )
+        .await?;
+        crate::pack_sync::store::save_state(version_dir, &ledger).await?;
 
         let (platform, project_id, version_id) = match source {
             ModpackSource::Platform {
@@ -1325,6 +1407,7 @@ impl Petalfall {
                 Ok(RemotePlan {
                     downloads,
                     claimed: Vec::new(),
+                    landed: files.iter().map(RemoteLanding::modrinth).collect(),
                 })
             }
             RemoteFiles::CurseForge(refs) if refs.is_empty() => Ok(RemotePlan::default()),
@@ -1385,7 +1468,11 @@ impl Petalfall {
                                 continue;
                             }
                             match self.claimed_copy(&item).await? {
-                                Some(staged) => plan.claimed.push(ClaimedCopy { staged, dest }),
+                                Some(staged) => {
+                                    plan.claimed.push(ClaimedCopy { staged, dest });
+                                    plan.landed
+                                        .extend(RemoteLanding::curseforge(reference, file, sub));
+                                }
                                 None => blocked.push(item),
                             }
                             continue;
@@ -1397,6 +1484,8 @@ impl Petalfall {
                 task,
                 fallbacks: Vec::new(),
             });
+            plan.landed
+                .extend(RemoteLanding::curseforge(reference, file, sub));
         }
         if !blocked.is_empty() {
             return Err(CoreError::FileDistributionBlocked { files: blocked });
@@ -1716,6 +1805,68 @@ fn override_landings(archive: &PackArchive) -> HashSet<String> {
         .iter()
         .map(|entry| entry.path.as_str().to_lowercase())
         .collect()
+}
+
+/// 导入落盘后属于整合包的文件，同一落点只留盘上那一份：覆盖文件在下载之后解出，压过同落点的远程文件。CurseForge
+/// 没声明 sha1 或大小的远程文件，下载时没有可核对的值，按落盘后的样子补上。
+async fn imported_files(
+    version_dir: &Path,
+    landed: &[RemoteLanding],
+    overrides: &[OverrideEntry],
+) -> Result<Vec<ImportedFile>> {
+    let covered: HashSet<PathKey> = overrides
+        .iter()
+        .map(|entry| PathKey::of(entry.path.as_str()))
+        .collect();
+    let mut files: BTreeMap<PathKey, ImportedFile> = BTreeMap::new();
+    for remote in landed {
+        let key = PathKey::of(remote.path.as_str());
+        if covered.contains(&key) {
+            continue;
+        }
+        let disk = remote.path.resolve_under(version_dir);
+        let pack = match &remote.sha1 {
+            Some(sha1) => Checksum::sha1(sha1),
+            None => checksum_file(&disk, ChecksumAlgo::Sha1).await?,
+        };
+        let pack_size = match remote.size {
+            Some(size) => size,
+            None => tokio::fs::metadata(&disk)
+                .await
+                .map_err(|source| petalfall_base::Error::Io {
+                    path: disk.clone(),
+                    source,
+                })?
+                .len(),
+        };
+        files.insert(
+            key,
+            ImportedFile {
+                path: remote.path.clone(),
+                origin: FileOrigin::Remote,
+                pack,
+                pack_size,
+                sha512: remote.sha512.clone(),
+                project_id: remote.curseforge.map(|r| r.project_id.to_string()),
+                version_id: remote.curseforge.map(|r| r.file_id.to_string()),
+            },
+        );
+    }
+    for entry in overrides {
+        files.insert(
+            PathKey::of(entry.path.as_str()),
+            ImportedFile {
+                path: entry.path.clone(),
+                origin: FileOrigin::Override,
+                pack: Checksum::crc32(entry.crc32),
+                pack_size: entry.size,
+                sha512: None,
+                project_id: None,
+                version_id: None,
+            },
+        );
+    }
+    Ok(files.into_values().collect())
 }
 
 /// 整合包的落点不许撞上启动器自己的文件：落点按 [`protected_landing`] 判成
@@ -5822,6 +5973,37 @@ mod tests {
             b"jei"
         );
         assert_eq!(outcome.modpack.remote_files, 2);
+        // 认领复制进来的文件与下载的一样入账，带平台给的 sha1 与工程号、文件号。
+        let state = ledger_matching_disk(&dir).await;
+        let recorded: Vec<_> = state
+            .files
+            .iter()
+            .map(|file| {
+                (
+                    file.path.as_str(),
+                    file.pack.clone(),
+                    file.project_id.as_deref(),
+                    file.version_id.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            recorded,
+            vec![
+                (
+                    "mods/blocked-a.jar",
+                    Checksum::sha1(&sha1_hex(blocked_bytes)),
+                    Some("5"),
+                    Some("55")
+                ),
+                (
+                    "mods/jei.jar",
+                    Checksum::sha1(&sha1_hex(b"jei")),
+                    Some("1"),
+                    Some("11")
+                ),
+            ]
+        );
         drop(tx);
         let mut stages = Vec::new();
         while let Some(event) = rx.recv().await {
@@ -8086,5 +8268,408 @@ mod tests {
                 assert!(!copied.exists(), "{name}");
             }
         }
+    }
+
+    fn checksum_of(bytes: &[u8], algo: ChecksumAlgo) -> Checksum {
+        crate::pack_sync::hash::checksum_bytes(bytes, algo)
+    }
+
+    /// 读出导入后的归属账本，逐条对盘：按 written 的算法重算盘上的字节、大小与修改时间都与账本一致，另记的 sha1
+    /// 也对得上。
+    async fn ledger_matching_disk(dir: &Path) -> crate::pack_sync::store::SyncState {
+        let state = crate::pack_sync::store::load_state(dir)
+            .await
+            .unwrap()
+            .expect("导入后应有归属账本");
+        for file in &state.files {
+            let disk = SafeRelativePath::new(file.path.as_str())
+                .unwrap()
+                .resolve_under(dir);
+            let bytes = std::fs::read(&disk).unwrap();
+            let algo = file.written.algo().expect("账本里的校验值应是认得的算法");
+            assert_eq!(checksum_of(&bytes, algo), file.written, "{}", file.path);
+            let meta = std::fs::metadata(&disk).unwrap();
+            assert_eq!(meta.len(), file.size, "{}", file.path);
+            let mtime = meta
+                .modified()
+                .unwrap()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis();
+            assert_eq!(
+                file.mtime_ms,
+                Some(i64::try_from(mtime).unwrap()),
+                "{}",
+                file.path
+            );
+            if let Some(sha1) = &file.sha1 {
+                assert_eq!(*sha1, sha1_hex(&bytes), "{}", file.path);
+            }
+        }
+        state
+    }
+
+    fn ledger_paths(state: &crate::pack_sync::store::SyncState) -> Vec<&str> {
+        state.files.iter().map(|file| file.path.as_str()).collect()
+    }
+
+    /// 平台上的 Modrinth 整合包导入后，归属账本与盘逐项一致。远程文件的校验值照抄清单：清单里的 sha512 与内容无关
+    /// 也照记，可见没有为它读盘。覆盖文件按 CRC32 记，jar 与 zip 另记 sha1；去掉默认语言行的 options.txt 与模组默认
+    /// 设置记的是改写之后的字节；默认设置补进来的 servers.dat 不在账里。包记录带平台、工程、版本与包的 sha512。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn imported_modrinth_pack_is_recorded_as_it_landed() {
+        use crate::pack_sync::model::VersionRef;
+        use crate::pack_sync::policy::FilePolicy;
+        use crate::pack_sync::store::{Established, HashSource, Lenient, Provenance};
+        const OPTIONS: &[u8] = b"lang:en_us\nfov:0.5\n";
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let uri = server.uri();
+        let declared_sha512 = "ab".repeat(64);
+        let mut manifest = index(serde_json::json!({"minecraft": "test"}));
+        manifest["files"] = serde_json::json!([{
+            "path": "mods/core.jar",
+            "hashes": { "sha1": sha1_hex(b"core"), "sha512": declared_sha512 },
+            "downloads": ["https://cdn.modrinth.com/data/x/core.jar"], "fileSize": 4
+        }]);
+        Mock::given(method("GET"))
+            .and(path("/cdn/core.jar"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"core".to_vec()))
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let built = tmp.path().join("built.mrpack");
+        write_pack(
+            &built,
+            &manifest,
+            &[
+                ("overrides/options.txt", OPTIONS),
+                ("overrides/config/yosbr/options.txt", b"lang:en_us\n"),
+                ("overrides/config/a.txt", b"cfg"),
+                ("overrides/mods/bundled.jar", b"bundled"),
+                ("overrides/resourcepacks/rp.zip", b"rp"),
+            ],
+        );
+        let bytes = std::fs::read(&built).unwrap();
+        mount_platform_pack(&server, "pv-ledger", &sha1_hex(&bytes), bytes.clone()).await;
+        let petalfall = petalfall(tmp.path(), &server);
+        let template = petalfall.template_dir();
+        std::fs::create_dir_all(&template).unwrap();
+        std::fs::write(template.join("servers.dat"), b"servers").unwrap();
+
+        let mut prepared = petalfall
+            .prepare_modpack(
+                &platform_source("pv-ledger"),
+                Some("建账"),
+                &ImportSelection::default(),
+                None,
+            )
+            .await
+            .unwrap();
+        // 清单只认 https 地址，准备好之后把任务地址换到本地 mock 再导入。
+        for download in &mut prepared.remote {
+            download.task.url = format!("{uri}/cdn/core.jar");
+        }
+        let before = now_millis();
+        let outcome = petalfall
+            .import_modpack(prepared, "task-ledger", None)
+            .await
+            .unwrap();
+        let after = now_millis();
+        let dir = outcome.version_dir;
+        assert_eq!(std::fs::read(dir.join("servers.dat")).unwrap(), b"servers");
+
+        let state = ledger_matching_disk(&dir).await;
+        assert_eq!(
+            ledger_paths(&state),
+            vec![
+                "config/a.txt",
+                "config/yosbr/options.txt",
+                "mods/bundled.jar",
+                "mods/core.jar",
+                "options.txt",
+                "resourcepacks/rp.zip",
+            ]
+        );
+        assert_eq!(state.established, Lenient::Known(Established::Import));
+        assert!((before..=after).contains(&state.established_at));
+        assert_eq!(state.pack.platform, Some(Platform::Modrinth));
+        assert_eq!(state.pack.project_id.as_deref(), Some("proj"));
+        assert_eq!(
+            state.pack.version,
+            Some(VersionRef {
+                version_id: "pv-ledger".into(),
+                version_number: Some("1.0.0".into()),
+                name: None,
+                published_at: None,
+            })
+        );
+        assert_eq!(
+            state.pack.sha512.as_deref(),
+            checksum_of(&bytes, ChecksumAlgo::Sha512)
+                .as_str()
+                .strip_prefix("sha512:")
+        );
+        assert_eq!(state.pack.size, Some(bytes.len() as u64));
+        assert_eq!(state.pack.hash_source, Lenient::Known(HashSource::Computed));
+        assert_eq!(
+            (state.pack.minecraft.as_str(), state.pack.loader.as_ref()),
+            ("test", None)
+        );
+        assert!(state.files.iter().all(|file| {
+            file.provenance == Lenient::Known(Provenance::Unknown)
+                && file.from_version.as_deref() == Some("pv-ledger")
+                && !file.kept_away
+        }));
+
+        let file = |path: &str| state.files.iter().find(|f| f.path == path).unwrap();
+        let core = file("mods/core.jar");
+        assert_eq!(core.origin, Lenient::Known(FileOrigin::Remote));
+        assert_eq!(core.policy, Lenient::Known(FilePolicy::Managed));
+        assert_eq!(core.pack, Checksum::sha1(&sha1_hex(b"core")));
+        assert_eq!((core.pack_size, &core.written), (4, &core.pack));
+        assert_eq!(core.sha512.as_deref(), Some(declared_sha512.as_str()));
+        assert_eq!(core.sha1.as_deref(), Some(sha1_hex(b"core").as_str()));
+        let options = file("options.txt");
+        assert_eq!(options.origin, Lenient::Known(FileOrigin::Override));
+        assert_eq!(options.policy, Lenient::Known(FilePolicy::Seed));
+        assert_eq!(options.pack, checksum_of(OPTIONS, ChecksumAlgo::Crc32));
+        assert_eq!(options.pack_size, OPTIONS.len() as u64);
+        assert_eq!(
+            (&options.written, options.size),
+            (&checksum_of(b"fov:0.5\n", ChecksumAlgo::Crc32), 8)
+        );
+        let yosbr = file("config/yosbr/options.txt");
+        assert_eq!(
+            (&yosbr.written, yosbr.size),
+            (&checksum_of(b"", ChecksumAlgo::Crc32), 0)
+        );
+        assert_eq!(
+            file("mods/bundled.jar").sha1.as_deref(),
+            Some(sha1_hex(b"bundled").as_str())
+        );
+        assert_eq!(
+            file("resourcepacks/rp.zip").sha1.as_deref(),
+            Some(sha1_hex(b"rp").as_str())
+        );
+        assert_eq!(file("config/a.txt").sha1, None);
+        assert_eq!(file("config/a.txt").sha512, None);
+    }
+
+    /// 包里的 options.txt 只写着默认语言，去掉那一行后是空的、导入时删掉；默认设置随后补进自己的 options.txt 与
+    /// servers.dat。这几份都不是整合包的，不在账里。本地文件导入的包记录没有平台、工程与版本。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn files_removed_or_added_by_the_import_stay_out_of_the_ledger() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = tmp.path().join("测试包.mrpack");
+        write_pack(
+            &pack,
+            &index(serde_json::json!({"minecraft": "test"})),
+            &[
+                ("overrides/options.txt", b"lang:en_us\n"),
+                ("overrides/config/a.txt", b"cfg"),
+            ],
+        );
+        let petalfall = petalfall(tmp.path(), &server);
+        let template = petalfall.template_dir();
+        std::fs::create_dir_all(&template).unwrap();
+        std::fs::write(template.join("options.txt"), b"fov:90").unwrap();
+        std::fs::write(template.join("servers.dat"), b"servers").unwrap();
+
+        let outcome = petalfall
+            .install_modpack(
+                &ModpackSource::File { path: pack.clone() },
+                Some("本地建账"),
+                &ImportSelection::default(),
+                "task-local-ledger",
+                None,
+            )
+            .await
+            .unwrap();
+        let dir = outcome.version_dir;
+        assert_eq!(std::fs::read(dir.join("options.txt")).unwrap(), b"fov:90");
+        assert!(dir.join("servers.dat").is_file());
+
+        let state = ledger_matching_disk(&dir).await;
+        assert_eq!(ledger_paths(&state), vec!["config/a.txt"]);
+        assert_eq!(state.files[0].from_version, None);
+        assert_eq!(
+            (
+                state.pack.platform,
+                state.pack.project_id.as_deref(),
+                state.pack.version.as_ref()
+            ),
+            (None, None, None)
+        );
+        assert_eq!(
+            state.pack.sha512.as_deref(),
+            checksum_of(&std::fs::read(&pack).unwrap(), ChecksumAlgo::Sha512)
+                .as_str()
+                .strip_prefix("sha512:")
+        );
+    }
+
+    /// CurseForge 包导入后，账本与盘逐项一致：远程文件记平台给的 sha1 与大小、工程号与文件号；平台没给 sha1 与大小的
+    /// 按落盘后的样子补上；落点被覆盖层盖住的远程文件记成那份覆盖文件。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn imported_curseforge_pack_is_recorded_with_its_file_ids() {
+        use crate::pack_sync::store::Lenient;
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let uri = server.uri();
+        let mut unhashed = cf_file_with(22, 2, "rp.zip", Some(format!("{uri}/f/22")), b"rp");
+        unhashed["hashes"] = serde_json::json!([]);
+        unhashed.as_object_mut().unwrap().remove("fileLength");
+        Mock::given(method("POST"))
+            .and(path("/v1/mods/files"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": [
+                    cf_file_with(11, 1, "jei.jar", Some(format!("{uri}/f/11")), b"jei"),
+                    unhashed,
+                    cf_file_with(33, 3, "covered.jar", Some(format!("{uri}/f/33")), b"remote"),
+                ]})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/mods"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"data": [cf_mod(1, 6), cf_mod(2, 12), cf_mod(3, 6)]}),
+            ))
+            .mount(&server)
+            .await;
+        for (id, bytes) in [(11, &b"jei"[..]), (22, &b"rp"[..]), (33, &b"remote"[..])] {
+            Mock::given(method("GET"))
+                .and(path(format!("/f/{id}")))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.to_vec()))
+                .mount(&server)
+                .await;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = tmp.path().join("CF 包.zip");
+        write_curseforge_pack(
+            &pack,
+            &curseforge_vanilla_manifest(serde_json::json!([
+                { "projectID": 1, "fileID": 11, "required": true },
+                { "projectID": 2, "fileID": 22, "required": true },
+                { "projectID": 3, "fileID": 33, "required": true }
+            ])),
+            &[("overrides/mods/covered.jar", b"bundled")],
+        );
+        let petalfall = petalfall(tmp.path(), &server).with_curseforge_key("k");
+
+        let outcome = petalfall
+            .install_modpack(
+                &ModpackSource::File { path: pack },
+                Some("CF 建账"),
+                &ImportSelection::default(),
+                "task-cf-ledger",
+                None,
+            )
+            .await
+            .unwrap();
+
+        let state = ledger_matching_disk(&outcome.version_dir).await;
+        let recorded: Vec<_> = state
+            .files
+            .iter()
+            .map(|file| {
+                (
+                    file.path.as_str(),
+                    file.origin.clone(),
+                    file.pack.clone(),
+                    file.pack_size,
+                    file.project_id.as_deref(),
+                    file.version_id.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            recorded,
+            vec![
+                (
+                    "mods/covered.jar",
+                    Lenient::Known(FileOrigin::Override),
+                    checksum_of(b"bundled", ChecksumAlgo::Crc32),
+                    7,
+                    None,
+                    None
+                ),
+                (
+                    "mods/jei.jar",
+                    Lenient::Known(FileOrigin::Remote),
+                    Checksum::sha1(&sha1_hex(b"jei")),
+                    3,
+                    Some("1"),
+                    Some("11")
+                ),
+                (
+                    "resourcepacks/rp.zip",
+                    Lenient::Known(FileOrigin::Remote),
+                    Checksum::sha1(&sha1_hex(b"rp")),
+                    2,
+                    Some("2"),
+                    Some("22")
+                ),
+            ]
+        );
+        assert!(state.files.iter().all(|file| file.sha512.is_none()));
+    }
+
+    /// 建账失败（账本写不下去）与别的失败一样：导入报出那个位置，半成品实例连同已下载的文件一起删掉。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_ledger_that_cannot_be_written_fails_the_import_and_removes_the_instance() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let uri = server.uri();
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall(tmp.path(), &server);
+        let dir = petalfall.game_dir().join("versions").join("建账失败");
+        let ledger =
+            crate::pack_sync::store::meta_dir(&dir).join(crate::pack_sync::store::SYNC_STATE_FILE);
+        // 下载途中在账本的位置上放一个非空目录：实例目录已建好，之后写账本的那一步改名改不过去。
+        let blocker = ledger.join("占位");
+        Mock::given(method("GET"))
+            .and(path("/cdn/core.jar"))
+            .respond_with(move |_: &wiremock::Request| {
+                std::fs::create_dir_all(&blocker).unwrap();
+                ResponseTemplate::new(200).set_body_bytes(b"core".to_vec())
+            })
+            .mount(&server)
+            .await;
+        let mut manifest = index(serde_json::json!({"minecraft": "test"}));
+        manifest["files"] = serde_json::json!([{
+            "path": "mods/core.jar", "hashes": { "sha1": sha1_hex(b"core") },
+            "downloads": ["https://cdn.modrinth.com/data/x/core.jar"], "fileSize": 4
+        }]);
+        let pack = tmp.path().join("测试包.mrpack");
+        write_pack(&pack, &manifest, &[("overrides/config/a.txt", b"cfg")]);
+
+        let mut prepared = petalfall
+            .prepare_modpack(
+                &ModpackSource::File { path: pack },
+                Some("建账失败"),
+                &ImportSelection::default(),
+                None,
+            )
+            .await
+            .unwrap();
+        for download in &mut prepared.remote {
+            download.task.url = format!("{uri}/cdn/core.jar");
+        }
+        let created = prepared.dir_created();
+        let err = petalfall
+            .import_modpack(prepared, "task-ledger-fails", None)
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&err, CoreError::Base(petalfall_base::Error::Io { path, .. }) if *path == ledger),
+            "{err:?}"
+        );
+        assert!(!dir.exists(), "建账失败后半成品实例应被删掉");
+        assert!(created.removed_by_import());
     }
 }
