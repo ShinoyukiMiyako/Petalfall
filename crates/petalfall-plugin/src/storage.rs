@@ -9,16 +9,18 @@
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
+use tokio::io::AsyncWriteExt as _;
 use tokio::sync::Mutex;
 
 use crate::host::HostError;
 use crate::limits;
 use crate::model::{KV_VERSION, KvFile};
 
-/// 一个插件在一个范围里的存储文件与它的配额。
+/// 一个插件在一个范围里的存储文件、配额与必须已存在的锚点目录（实例存储指向实例根目录，绝不重建已删实例）。
 pub(crate) struct KvTarget<'a> {
     pub path: &'a Path,
     pub quota: u64,
+    pub anchor_dir: Option<&'a Path>,
 }
 
 /// 所有存储文件的读改写串在一把锁上：同一次调用里 JS 可以并发发出几次 `storage.set`，
@@ -54,12 +56,88 @@ async fn read(path: &Path) -> Result<KvFile, HostError> {
     Ok(file)
 }
 
-async fn write(path: &Path, file: &KvFile) -> Result<(), HostError> {
+async fn ensure_anchor_exists(anchor: &Path) -> Result<(), HostError> {
+    match tokio::fs::metadata(anchor).await {
+        Ok(meta) if meta.is_dir() => Ok(()),
+        Ok(_) => Err(HostError::NotFound),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(HostError::NotFound),
+        Err(err) => {
+            tracing::error!(path = %anchor.display(), error = %err, "检查实例目录失败");
+            Err(unavailable("实例存储暂时无法访问"))
+        }
+    }
+}
+
+/// 在已确认存在的锚点目录（如实例根目录）之下逐级用 `create_dir` 建子目录并原子落盘：
+/// 不调用 `create_dir_all`，锚点一旦消失即返回 `NotFound`，绝不把已删实例目录重建出来。
+async fn write_anchored(path: &Path, anchor: &Path, bytes: &[u8]) -> Result<(), HostError> {
+    ensure_anchor_exists(anchor).await?;
+    let parent = path.parent().ok_or_else(|| unavailable("存储路径无效"))?;
+    let rel_parent = parent.strip_prefix(anchor).map_err(|_| {
+        tracing::error!(
+            path = %path.display(),
+            anchor = %anchor.display(),
+            "实例存储路径不在实例目录下"
+        );
+        unavailable("实例存储暂时无法写入")
+    })?;
+    let mut cur = anchor.to_path_buf();
+    for comp in rel_parent.components() {
+        cur.push(comp);
+        match tokio::fs::create_dir(&cur).await {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Err(HostError::NotFound);
+            }
+            Err(err) => {
+                tracing::error!(path = %cur.display(), error = %err, "创建插件实例存储子目录失败");
+                return Err(unavailable("存储暂时无法写入"));
+            }
+        }
+    }
+    let stem = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("storage");
+    static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let seq = NEXT_TMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = parent.join(format!(".{stem}.{}.{seq:016x}.tmp", std::process::id()));
+    let write_res: std::io::Result<()> = async {
+        let mut file = tokio::fs::File::create(&tmp).await?;
+        file.write_all(bytes).await?;
+        file.sync_all().await?;
+        Ok(())
+    }
+    .await;
+    if let Err(err) = write_res {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        if err.kind() == std::io::ErrorKind::NotFound {
+            return Err(HostError::NotFound);
+        }
+        tracing::error!(path = %tmp.display(), error = %err, "写入插件存储临时文件失败");
+        return Err(unavailable("存储暂时无法写入"));
+    }
+    if let Err(err) = tokio::fs::rename(&tmp, path).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        if err.kind() == std::io::ErrorKind::NotFound {
+            return Err(HostError::NotFound);
+        }
+        tracing::error!(path = %path.display(), error = %err, "替换插件存储文件失败");
+        return Err(unavailable("存储暂时无法写入"));
+    }
+    Ok(())
+}
+
+async fn write(target: &KvTarget<'_>, file: &KvFile) -> Result<(), HostError> {
     let bytes = serde_json::to_vec(file).expect("键值文件总能序列化");
-    petalfall_base::fs::atomic_write(path, &bytes)
+    if let Some(anchor) = target.anchor_dir {
+        return write_anchored(target.path, anchor, &bytes).await;
+    }
+    petalfall_base::fs::atomic_write(target.path, &bytes)
         .await
         .map_err(|err| {
-            tracing::error!(path = %path.display(), error = %petalfall_base::error_with_causes(&err), "写入插件存储失败");
+            tracing::error!(path = %target.path.display(), error = %petalfall_base::error_with_causes(&err), "写入插件存储失败");
             unavailable("存储暂时无法写入")
         })
 }
@@ -73,6 +151,9 @@ impl KvStore {
     /// `{found, value}`：键不在时 `found` 为假、`value` 为 null。
     pub async fn get(&self, target: KvTarget<'_>, key: &str) -> Result<Value, HostError> {
         let _guard = self.lock.lock().await;
+        if let Some(anchor) = target.anchor_dir {
+            ensure_anchor_exists(anchor).await?;
+        }
         let file = read(target.path).await?;
         Ok(match file.values.get(key) {
             Some(value) => json!({"found": true, "value": value}),
@@ -80,6 +161,7 @@ impl KvStore {
         })
     }
 
+    #[cfg(test)]
     pub async fn set(
         &self,
         target: KvTarget<'_>,
@@ -103,6 +185,9 @@ impl KvStore {
     {
         let _guard = self.lock.lock().await;
         can_write().await?;
+        if let Some(anchor) = target.anchor_dir {
+            ensure_anchor_exists(anchor).await?;
+        }
         let mut file = read(target.path).await?;
         file.values.insert(key, value);
         let used = used_bytes(&file.values);
@@ -110,10 +195,11 @@ impl KvStore {
             tracing::info!(path = %target.path.display(), used, quota = target.quota, "插件存储超出配额，拒绝写入");
             return Err(HostError::QuotaExceeded);
         }
-        write(target.path, &file).await
+        write(&target, &file).await
     }
 
     /// 键不在时什么都不写。
+    #[cfg(test)]
     pub async fn delete(&self, target: KvTarget<'_>, key: &str) -> Result<(), HostError> {
         self.delete_if(target, key, || async { Ok(()) }).await
     }
@@ -130,15 +216,21 @@ impl KvStore {
     {
         let _guard = self.lock.lock().await;
         can_write().await?;
+        if let Some(anchor) = target.anchor_dir {
+            ensure_anchor_exists(anchor).await?;
+        }
         let mut file = read(target.path).await?;
         if file.values.remove(key).is_none() {
             return Ok(());
         }
-        write(target.path, &file).await
+        write(&target, &file).await
     }
 
     pub async fn keys(&self, target: KvTarget<'_>) -> Result<Vec<String>, HostError> {
         let _guard = self.lock.lock().await;
+        if let Some(anchor) = target.anchor_dir {
+            ensure_anchor_exists(anchor).await?;
+        }
         Ok(read(target.path).await?.values.keys().cloned().collect())
     }
 }
@@ -151,7 +243,11 @@ mod tests {
     use super::*;
 
     fn target(path: &Path, quota: u64) -> KvTarget<'_> {
-        KvTarget { path, quota }
+        KvTarget {
+            path,
+            quota,
+            anchor_dir: None,
+        }
     }
 
     #[tokio::test]
@@ -269,6 +365,58 @@ mod tests {
         assert_eq!(
             store.get(target(&path, quota), "a").await.unwrap(),
             json!({"found": true, "value": nested})
+        );
+    }
+
+    #[tokio::test]
+    async fn anchored_write_never_recreates_deleted_instance_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let instance_dir = dir.path().join("versions").join("A");
+        std::fs::create_dir_all(&instance_dir).unwrap();
+        let path = instance_dir.join(".petalfall/plugins/org.example.p.json");
+        let store = KvStore::default();
+
+        // 实例存在时可以正常建子目录并落盘。
+        let anchored = KvTarget {
+            path: &path,
+            quota: INSTANCE_QUOTA,
+            anchor_dir: Some(&instance_dir),
+        };
+        store
+            .set(anchored, "k".into(), json!(1))
+            .await
+            .expect("实例存在时应能写入");
+        assert!(path.is_file());
+
+        // 实例被删除后，再写或读必须报 NotFound 且绝不能把实例目录重建出来。
+        std::fs::remove_dir_all(&instance_dir).unwrap();
+        assert!(!instance_dir.exists());
+
+        let anchored_after = KvTarget {
+            path: &path,
+            quota: INSTANCE_QUOTA,
+            anchor_dir: Some(&instance_dir),
+        };
+        assert_eq!(
+            store.set(anchored_after, "k".into(), json!(2)).await,
+            Err(HostError::NotFound)
+        );
+        assert!(
+            !instance_dir.exists(),
+            "写实例键值绝不能把已删除的实例目录重新建出来"
+        );
+        assert_eq!(
+            store
+                .get(
+                    KvTarget {
+                        path: &path,
+                        quota: INSTANCE_QUOTA,
+                        anchor_dir: Some(&instance_dir),
+                    },
+                    "k"
+                )
+                .await,
+            Err(HostError::NotFound)
         );
     }
 }

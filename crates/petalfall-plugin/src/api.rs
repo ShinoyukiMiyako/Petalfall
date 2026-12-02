@@ -22,6 +22,7 @@ use tokio_util::sync::CancellationToken;
 use crate::host::{
     CallerInfo, HostCall, HostError, HostFuture, HostServices, LogLevel, StorageScope,
 };
+use crate::launcher::InstanceStoreLease;
 use crate::manifest::PluginId;
 use crate::model::{PluginError, PluginEvent};
 use crate::paths::PluginPaths;
@@ -256,14 +257,19 @@ impl PluginApi {
         &self,
         caller: &CallerInfo,
         scope: &StorageScope,
-    ) -> Result<(PathBuf, u64), HostError> {
+    ) -> Result<(PathBuf, u64, Option<InstanceStoreLease>), HostError> {
         match scope {
-            StorageScope::Global => Ok((self.system.paths().storage(&caller.plugin), GLOBAL_QUOTA)),
+            StorageScope::Global => Ok((
+                self.system.paths().storage(&caller.plugin),
+                GLOBAL_QUOTA,
+                None,
+            )),
             StorageScope::Instance(instance) => {
-                match self.system.host().instance_store_dir(instance).await {
-                    Ok(Some(dir)) => Ok((
-                        PluginPaths::instance_store_file(&dir, &caller.plugin),
+                match self.system.host().lock_instance_store(instance).await {
+                    Ok(Some(lease)) => Ok((
+                        PluginPaths::instance_store_file(lease.dir(), &caller.plugin),
                         INSTANCE_QUOTA,
+                        Some(lease),
                     )),
                     Ok(None) => Err(HostError::NotFound),
                     Err(err) => {
@@ -380,31 +386,61 @@ impl PluginApi {
                 ))
             }
             HostCall::StorageGet { scope, key } => {
-                let (path, quota) = self.store_target(caller, &scope).await?;
-                self.store.get(KvTarget { path: &path, quota }, &key).await
+                let (path, quota, lease) = self.store_target(caller, &scope).await?;
+                let anchor_dir = lease.as_ref().and_then(InstanceStoreLease::instance_root);
+                self.store
+                    .get(
+                        KvTarget {
+                            path: &path,
+                            quota,
+                            anchor_dir,
+                        },
+                        &key,
+                    )
+                    .await
             }
             HostCall::StorageSet { scope, key, value } => {
-                let (path, quota) = self.store_target(caller, &scope).await?;
+                let (path, quota, lease) = self.store_target(caller, &scope).await?;
+                let anchor_dir = lease.as_ref().and_then(InstanceStoreLease::instance_root);
                 self.store
-                    .set_if(KvTarget { path: &path, quota }, key, value, || async {
-                        self.ensure_plugin_active(&caller.plugin).await.map(drop)
-                    })
+                    .set_if(
+                        KvTarget {
+                            path: &path,
+                            quota,
+                            anchor_dir,
+                        },
+                        key,
+                        value,
+                        || async { self.ensure_plugin_active(&caller.plugin).await.map(drop) },
+                    )
                     .await
                     .map(|()| Value::Null)
             }
             HostCall::StorageDelete { scope, key } => {
-                let (path, quota) = self.store_target(caller, &scope).await?;
+                let (path, quota, lease) = self.store_target(caller, &scope).await?;
+                let anchor_dir = lease.as_ref().and_then(InstanceStoreLease::instance_root);
                 self.store
-                    .delete_if(KvTarget { path: &path, quota }, &key, || async {
-                        self.ensure_plugin_active(&caller.plugin).await.map(drop)
-                    })
+                    .delete_if(
+                        KvTarget {
+                            path: &path,
+                            quota,
+                            anchor_dir,
+                        },
+                        &key,
+                        || async { self.ensure_plugin_active(&caller.plugin).await.map(drop) },
+                    )
                     .await
                     .map(|()| Value::Null)
             }
             HostCall::StorageKeys { scope } => {
-                let (path, quota) = self.store_target(caller, &scope).await?;
+                let (path, quota, lease) = self.store_target(caller, &scope).await?;
+                let anchor_dir = lease.as_ref().and_then(InstanceStoreLease::instance_root);
                 self.store
-                    .keys(KvTarget { path: &path, quota })
+                    .keys(KvTarget {
+                        path: &path,
+                        quota,
+                        anchor_dir,
+                    })
                     .await
                     .map(|keys| to_json(&keys))
             }

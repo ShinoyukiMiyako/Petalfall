@@ -1436,6 +1436,9 @@ mod tests {
         }
         registry.save(&data).await.unwrap();
         let stores = dir.path().join("instances");
+        for instance in KNOWN_INSTANCES {
+            std::fs::create_dir_all(stores.join(instance)).unwrap();
+        }
         let launcher = Arc::new(FakeLauncher {
             events: StdMutex::new(Vec::new()),
             stores: stores.clone(),
@@ -2435,6 +2438,37 @@ mod tests {
         assert!(
             !h.system.paths().storage(&plugin_id).exists(),
             "已卸载插件不得通过滞后的 storage.set 重建 storage.json"
+        );
+    }
+
+    #[tokio::test]
+    async fn instance_storage_write_refuses_deleted_instance_without_recreating_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let writer = inline(
+            dir.path(),
+            "instwriter",
+            json!([]),
+            &text_panel(
+                r#"
+                try {
+                    await petalfall.storage.forInstance(view.instanceId).set("k", 1);
+                    return "stored";
+                } catch (e) {
+                    return e.code;
+                }
+                "#,
+            ),
+        );
+        let h = start(dir, &[writer]).await;
+        let survival_dir = h.stores.join("survival");
+        std::fs::remove_dir_all(&survival_dir).unwrap();
+        assert!(!survival_dir.exists());
+
+        let view = render(&h, "org.example.instwriter").await.unwrap();
+        assert_eq!(text(&view), "not_found");
+        assert!(
+            !survival_dir.exists(),
+            "实例目录已删时插件写实例私有键值不得重建该目录"
         );
     }
 }

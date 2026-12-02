@@ -47,14 +47,25 @@ impl Petalfall {
         }))
     }
 
-    /// existing_instance_dir(id)/PETALFALL_META_DIR/plugins；id 不合法或实例不存在为 None。
-    pub async fn plugin_instance_store_dir(&self, id: &str) -> Result<Option<PathBuf>> {
+    /// 返回已存在实例的 `(实例根目录, 插件私有键值目录)`；id 不合法或实例不存在为 None。
+    pub async fn plugin_instance_store_paths(&self, id: &str) -> Result<Option<(PathBuf, PathBuf)>> {
         match self.existing_instance_dir(id).await {
-            Ok(dir) => Ok(Some(dir.join(PETALFALL_META_DIR).join(PLUGIN_STORE_DIR))),
+            Ok(root) => {
+                let store = root.join(PETALFALL_META_DIR).join(PLUGIN_STORE_DIR);
+                Ok(Some((root, store)))
+            }
             Err(CoreError::Instance(InstanceError::InvalidId { .. }))
             | Err(CoreError::VersionNotInstalled { .. }) => Ok(None),
             Err(other) => Err(other),
         }
+    }
+
+    /// existing_instance_dir(id)/PETALFALL_META_DIR/plugins；id 不合法或实例不存在为 None。
+    pub async fn plugin_instance_store_dir(&self, id: &str) -> Result<Option<PathBuf>> {
+        Ok(self
+            .plugin_instance_store_paths(id)
+            .await?
+            .map(|(_, store)| store))
     }
 }
 
@@ -192,6 +203,10 @@ mod tests {
         let dir = write_version(petalfall.game_dir(), "1.21.1", &vanilla_json("1.21.1"));
 
         assert_eq!(
+            petalfall.plugin_instance_store_paths("1.21.1").await.unwrap(),
+            Some((dir.clone(), dir.join(PETALFALL_META_DIR).join("plugins")))
+        );
+        assert_eq!(
             petalfall.plugin_instance_store_dir("1.21.1").await.unwrap(),
             Some(dir.join(PETALFALL_META_DIR).join("plugins"))
         );
@@ -204,6 +219,11 @@ mod tests {
                 .plugin_instance_store_dir("../escape")
                 .await
                 .unwrap(),
+            None
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            petalfall.plugin_instance_store_paths("1.21.1").await.unwrap(),
             None
         );
     }
