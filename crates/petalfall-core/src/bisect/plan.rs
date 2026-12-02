@@ -506,6 +506,9 @@ mod tests {
                 icon: None,
                 loader: ModLoader::Fabric,
                 format: MetadataFormat::Fabric,
+                requires: Vec::new(),
+                provides: Vec::new(),
+                nested: Vec::new(),
             }),
         }
     }

@@ -1354,7 +1354,7 @@ export interface MockModpackSeed {
   pending?: { to: string; unlinked?: string[] };
 }
 
-/** 直接改一个实例的就地更新状态（后端简报里的「造未完成」也走这里）。实例要已经装好、带整合包记录。 */
+/** 直接改一个实例的就地更新状态（包括构造中断在替换阶段的未完成状态）。实例要已经装好、带整合包记录。 */
 export function seedMockModpackState(id: string, seed: MockModpackSeed): void {
   requireReady(id);
   const modpack = modpackOf(id);

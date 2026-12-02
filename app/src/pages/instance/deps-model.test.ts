@@ -23,6 +23,7 @@ function row(fileName: string, name: string, over: Partial<ModRow> = {}): ModRow
     modId: name.toLowerCase(),
     addedAt: 0,
     hold: null,
+    pack: null,
     ...over,
   };
 }
