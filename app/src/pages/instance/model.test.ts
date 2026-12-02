@@ -377,6 +377,16 @@ describe("新建与导入还没装好", () => {
     });
   });
 
+  it("从其他启动器导入同样挂在还没装好的实例名下；它不是整合包，失败说明不按整合包的口径", () => {
+    expect(creationRef([task("foreign", "import_foreign_instance", "running")], NAME)).toMatchObject({ id: "foreign", status: "running", modpack: false });
+    expect(installStage(placeholder, creationRef([task("t", "import_foreign_instance", "failed", { error: failure })], NAME))).toEqual({
+      kind: "failed",
+      taskId: "t",
+      modpack: false,
+      error: failure,
+    });
+  });
+
   it("进行中的优先于更晚建的已结束任务；都结束时取最近建的，建的时刻相同取排在后面的", () => {
     const failed = task("old", "install_version", "failed", { createdAt: T0 + 5, error: failure });
     const running = task("now", "install_version", "running", { createdAt: T0 });

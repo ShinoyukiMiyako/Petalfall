@@ -485,6 +485,11 @@ describe("取消前的确认", () => {
     expect(cancelConfirm(instanceTask("repair_instance", "running"))?.body).toBe("「生存整合」的文件将保持不完整。之后可再次点击「修复实例」。");
   });
 
+  it("从其他启动器导入与新建一样：运行中取消要确认实例将被删除，全部取消时计入正在新建的实例", () => {
+    expect(cancelConfirm(instanceTask("import_foreign_instance", "running"))?.body).toBe("「生存整合」尚未安装完成，取消后此实例将被删除。");
+    expect(cancelAllConfirm([instanceTask("import_foreign_instance", "queued")]).body).toBe("正在新建的 1 个实例将被删除。");
+  });
+
   it("排队中的任意任务、运行中的 Mod / Java 任务直接取消", () => {
     expect(cancelConfirm(instanceTask("install_version", "queued"))).toBeNull();
     expect(cancelConfirm(instanceTask("repair_instance", "queued"))).toBeNull();

@@ -150,8 +150,8 @@ export function enterWorldBlock(inst: Pick<InstanceSummary, "status" | "quickPla
 
 // ---------------------------------------------------------------- 新建与导入还没装好
 
-/** 新建实例与导入整合包：它们的任务挂在一个还没装好的实例名下。补全不在其中，补全的实例原本就装好过、内容都在。 */
-export const CREATE_COMMANDS: ReadonlySet<string> = new Set(["install_version", "install_modpack"]);
+/** 新建实例、导入整合包与从其他启动器导入：它们的任务挂在一个还没装好的实例名下。补全不在其中，补全的实例原本就装好过、内容都在。 */
+export const CREATE_COMMANDS: ReadonlySet<string> = new Set(["install_version", "install_modpack", "import_foreign_instance"]);
 
 /**
  * 页面整份订阅时只取新建或导入任务的这几项。进度、速度每个任务约 100 ms 变一次，不在里面：

@@ -6,6 +6,7 @@ import { formatBytes, formatElapsed, formatMemory, formatRelative, formatSpeed }
 import type { BaseBusyLock, InstanceLock } from "../domain/instance-locks";
 import type { AccountKind, FailureCode, InstallPhase, LoaderKind, SessionPhase, StopReason, TaskError, TaskKind, TaskPhase, TaskStatus } from "../domain/types";
 import type { CrashSource, ExitCodeKind, ExitCodeNoteDto, LaunchWarningCode } from "../ipc/diagnostics";
+import type { ForeignLauncher } from "../ipc/foreign";
 import type { BaseConflictDto, BaseConflictReason, MoveBlockerDto, MoveFollowUpDto, NameRule, TemplateSkipReason } from "../ipc/instances";
 import type { UpdateChannel } from "../ipc/system";
 import { APP_NAME, type ReleaseChannel } from "../lib/app-info";
@@ -955,6 +956,8 @@ export const INSTALL_PHASE_LABEL: Readonly<Record<InstallPhase, string>> = {
   restore_verify: "校验备份",
   restore_extract: "解压备份",
   restore_commit: "替换为恢复出的存档",
+  foreign_read: "读取实例信息",
+  foreign_copy: "复制实例文件",
 };
 
 /** 分步任务当前在第几步。long 用在横幅这类整句处，short 用在胶囊、任务行这类窄处。 */
@@ -1858,4 +1861,25 @@ export const DIAG_BUNDLE_COPY = {
   launcherHint: `打包${APP_NAME}的日志与系统信息，令牌、玩家名、用户目录与 IP 地址已隐藏。分享前请检查文件内容`,
   exported: (path: string, skipped: number) =>
     skipped === 0 ? { title: "已导出诊断包", body: path } : { title: "已导出诊断包", body: `有 ${skipped} 项未能收入，原因见包内的 summary.txt` },
+} as const;
+
+/** 其他启动器的产品名，原样显示。 */
+export const FOREIGN_LAUNCHER_LABEL: Readonly<Record<ForeignLauncher, string>> = {
+  prism: "Prism Launcher",
+  multimc: "MultiMC",
+  modrinth_app: "Modrinth App",
+  curseforge: "CurseForge",
+};
+
+/** 从其他启动器导入的任务行。标题接在「正在」后面也要通顺（见 INSTALL_STAGE_COPY.running）。 */
+export const FOREIGN_TASK_TEXT = {
+  title: (launcher: string, name: string) => `从 ${launcher} 导入 ${name}`,
+  detail: (mcVersion: string, loader: string) => `${mcVersion} · ${loader}`,
+} as const;
+
+export const FOREIGN_ACTION_ERROR = {
+  scan: "无法查找其他启动器的实例",
+  importInstance: "无法开始导入实例",
+  readSettings: "无法读取版本设置",
+  applySettings: "无法写入版本设置",
 } as const;
