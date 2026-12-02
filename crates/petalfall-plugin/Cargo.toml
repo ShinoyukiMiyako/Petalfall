@@ -1,0 +1,32 @@
+[package]
+name = "petalfall-plugin"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+# 登记表的原子写入（fs::atomic_write）与禁用词里的品牌名（brand）。
+petalfall-base = { path = "../petalfall-base" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+# 清单的 version 字段按语义化版本解析。
+semver = "1"
+# 联网与打开网址的地址解析、主机比对。
+url = "2"
+# 沙箱里的执行步骤放进阻塞线程池，宿主调用在异步一侧等。
+tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }
+# 与 core 同一个取消令牌类型。
+tokio-util = { version = "0.7", default-features = false }
+# 关掉默认特性：wat 文本格式解析与 memory64 用不上，白占体积。
+# validate 不能关：Module::new 只在开了它时存在，加载前的校验也靠它。
+# auto-dispatch 不能关：关了就无条件走尾调用分派，不优化的测试构建里 LLVM 不保证做尾调用，深调用会爆原生栈；
+# 开着时只在优化构建里用尾调用，其余退回循环分派。
+wasmi = { version = "2.0.5", default-features = false, features = ["std", "validate", "auto-dispatch"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
+tempfile = "3"
+# 门槛测试量进程常驻内存。
+sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }

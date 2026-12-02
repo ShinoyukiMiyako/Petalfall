@@ -1,6 +1,10 @@
 /target
 /target-*
 
+# 插件运行时模块的构建产物与下载缓存（钉住版本的工具链与源码包）
+/plugin-runtime/out/
+/plugin-runtime/.cache/
+
 # 内部工程协作规范，不公开
 /CLAUDE.md
 
