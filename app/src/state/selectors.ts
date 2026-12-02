@@ -241,11 +241,12 @@ export function usedAuthServers(state: LauncherState, except: readonly string[])
 
 /**
  * 有活动会话、排队或进行中的任务、或自动备份在跑时，关闭窗口要先确认。
+ * sessions 是加载或运行中的局数，停着的结束态不算：确认框要写清有几个游戏会继续运行。
  * 自动备份是后端在游戏退出后直接跑的，不在任务表里，只能看实例报的 backing_up；手动备份也报它，已经算在任务里，不重复数。
  * downloads 是 tasks 里下载类的个数，本地打包与备份不能说成下载。
  */
-export function closeNeedsConfirm(state: LauncherState): { session: boolean; tasks: number; downloads: number; backups: number } {
+export function closeNeedsConfirm(state: LauncherState): { sessions: number; tasks: number; downloads: number; backups: number } {
   const tasks = activeTasks(state);
   const backups = state.instances.filter((inst) => inst.activity === "backing_up" && !tasks.some((t) => t.instanceId === inst.id)).length;
-  return { session: anyGameActive(state), tasks: tasks.length, downloads: activeDownloads(state), backups };
+  return { sessions: activeSessions(state).length, tasks: tasks.length, downloads: activeDownloads(state), backups };
 }

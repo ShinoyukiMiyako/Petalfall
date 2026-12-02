@@ -47,11 +47,11 @@ function enteredRunning(prev: readonly SessionStep[], next: readonly SessionStep
 
 // ---------------------------------------------------------------- 关闭确认
 
-/** 关闭前要不要确认、确认框写什么。几件事同时成立时合并成一个对话框，正文按「会话、任务、自动备份」顺序拼接。 */
-export function closeConfirmOptions(need: { session: boolean; tasks: number; downloads: number; backups: number }): ConfirmOptions | null {
-  if (!need.session && need.tasks === 0 && need.backups === 0) return null;
+/** 关闭前要不要确认、确认框写什么。几件事同时成立时合并成一个对话框，正文按「会话、任务、自动备份」顺序拼接；会话写局数。 */
+export function closeConfirmOptions(need: { sessions: number; tasks: number; downloads: number; backups: number }): ConfirmOptions | null {
+  if (need.sessions === 0 && need.tasks === 0 && need.backups === 0) return null;
   const body = [
-    need.session ? CONFIRM_COPY.closeWithSession : "",
+    need.sessions > 0 ? CONFIRM_COPY.closeWithSessions(need.sessions) : "",
     need.tasks > 0 ? CONFIRM_COPY.closeWithTasks(need.tasks, need.downloads) : "",
     need.backups > 0 ? CONFIRM_COPY.closeWithBackups(need.backups) : "",
   ].join("");
@@ -60,7 +60,7 @@ export function closeConfirmOptions(need: { session: boolean; tasks: number; dow
     body,
     confirmLabel: CONFIRM_COPY.closeConfirm,
     // 只有任务且其中有下载时取消键说「继续下载」；有会话或没有下载时取消的是「关掉启动器」本身，用「取消」
-    cancelLabel: need.session || need.downloads === 0 ? CONFIRM_COPY.cancel : CONFIRM_COPY.keepDownloading,
+    cancelLabel: need.sessions > 0 || need.downloads === 0 ? CONFIRM_COPY.cancel : CONFIRM_COPY.keepDownloading,
     tone: "danger",
   };
 }
@@ -70,7 +70,7 @@ export function closeConfirmOptions(need: { session: boolean; tasks: number; dow
  * 确认后把下载任务记录立即写一次再销毁窗口。确认退出不结束游戏进程。
  */
 export function useCloseGuard(): void {
-  const need = useLauncherSelector(closeNeedsConfirm, (a, b) => a.session === b.session && a.tasks === b.tasks && a.downloads === b.downloads && a.backups === b.backups);
+  const need = useLauncherSelector(closeNeedsConfirm, (a, b) => a.sessions === b.sessions && a.tasks === b.tasks && a.downloads === b.downloads && a.backups === b.backups);
   const actions = useLauncherActions();
   const { confirm } = useShell();
   const run = useRunner();
