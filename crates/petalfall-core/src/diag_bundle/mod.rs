@@ -25,7 +25,6 @@ pub const MANIFEST_FORMAT: u32 = 1;
 /// 每个日志取末尾这么多字节。
 pub(crate) const LOG_TAIL_BYTES: u64 = 4 * 1024 * 1024;
 /// 每个崩溃文件取开头这么多字节。
-#[expect(dead_code, reason = "崩溃文件的收集接上之前没有调用方")]
 pub(crate) const CRASH_FILE_HEAD_BYTES: u64 = 4 * 1024 * 1024;
 /// 启动器日志与会话日志各收最新的几份。
 pub(crate) const RECENT_LOGS: usize = 3;
@@ -293,10 +292,6 @@ pub(crate) async fn read_tail_text(path: &Path, max_bytes: u64) -> Result<String
 }
 
 /// 读文件开头至多 max_bytes，有损 UTF-8 解码；截断时最后一行写「[诊断包：此后的 N 字节已省略]」。
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "崩溃文件的收集接上之前只有测试调用")
-)]
 pub(crate) async fn read_head_text(path: &Path, max_bytes: u64) -> Result<String> {
     let io_error = |source| {
         CoreError::from(petalfall_base::Error::Io {
@@ -325,7 +320,7 @@ pub(crate) async fn read_head_text(path: &Path, max_bytes: u64) -> Result<String
 impl Petalfall {
     /// 导出诊断包：按此刻的账户构造脱敏器，收集落樱自身与选定实例的部分，脱敏、压缩后原子写到 `request.dest`。
     ///
-    /// 账户库读不出、实例不存在（[`CoreError::VersionNotInstalled`]）、写盘失败时整次失败，什么都不写；单个文件或
+    /// 账户库读不出、实例不存在（[`CoreError::VersionNotInstalled`]）、序列化或写盘失败时整次失败，什么都不写；单个文件或
     /// 目录读不到只记进未收入，照常导出。
     pub async fn export_diagnostic_bundle(
         &self,
@@ -340,7 +335,7 @@ impl Petalfall {
         let mut bundle = BundleBuilder::new();
         launcher::collect(self, &request, &mut bundle).await;
         if let Some((id, version_dir)) = &selected {
-            instance::collect(self, id, version_dir, &mut bundle).await;
+            instance::collect(self, id, version_dir, &mut bundle).await?;
         }
 
         let meta = BundleMeta {
@@ -375,6 +370,7 @@ mod tests {
     use std::io::Read;
 
     use super::*;
+    use crate::crashdiag::{CrashReport, CrashSource, ScannedFile, save_crash_report};
     use crate::instances::tests::{petalfall_at, vanilla_json, write_version};
 
     const TOKEN: &str = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.c2lnbmF0dXJl";
@@ -457,6 +453,15 @@ mod tests {
         );
     }
 
+    #[test]
+    fn summary_says_nothing_was_hidden_when_no_rule_matched() {
+        let summary = render_summary(&chrono::Local::now(), None, &RedactionStats::default(), &[]);
+        assert!(
+            summary.contains("\n实例：未选择实例\n已隐藏：无\n"),
+            "{summary}"
+        );
+    }
+
     #[tokio::test]
     async fn export_writes_a_readable_zip_with_redacted_logs_and_a_matching_manifest() {
         let tmp = tempfile::tempdir().unwrap();
@@ -482,7 +487,7 @@ mod tests {
         let dest = root.join("out").join("diagnostics.zip");
         assert_eq!(outcome.path, dest);
         assert_eq!(outcome.size_bytes, std::fs::metadata(&dest).unwrap().len());
-        assert_eq!(outcome.entries, 4);
+        assert_eq!(outcome.entries, 6);
         assert_eq!(outcome.skipped, Vec::<String>::new());
         assert_eq!(
             outcome
@@ -500,6 +505,8 @@ mod tests {
                 "manifest.json",
                 "launcher/logs/1798000000.log",
                 "instance/session-logs/latest.log",
+                "instance/settings.json",
+                "instance/mods.txt",
             ]
         );
         assert_eq!(
@@ -523,30 +530,125 @@ mod tests {
             serde_json::json!([
                 "summary.txt",
                 "launcher/logs/1798000000.log",
-                "instance/session-logs/latest.log"
+                "instance/session-logs/latest.log",
+                "instance/settings.json",
+                "instance/mods.txt"
             ])
         );
         assert_eq!(manifest["skipped"], serde_json::json!([]));
+        // 落樱一节写的是本机的系统数据目录，其中的用户目录计入 Windows 用户名，次数随机器而变；只钉访问令牌。
         assert_eq!(
             manifest["redactions"],
-            serde_json::json!({ "access_token": 1 })
+            serde_json::json!(outcome.redactions)
         );
+        assert_eq!(manifest["redactions"]["access_token"], 1);
 
         let summary = entry(&entries, "summary.txt");
         let lines: Vec<&str> = summary.lines().collect();
         assert_eq!(lines[0], format!("{APP_NAME}诊断包"));
         assert!(lines[1].starts_with("生成时刻："), "{summary}");
         assert_eq!(lines[2], "实例：1.20.1");
-        assert_eq!(lines[3], "已隐藏：访问令牌 1 处");
+        assert!(lines[3].starts_with("已隐藏：访问令牌 1 处"), "{summary}");
         assert_eq!(lines[4], REDACTION_NOTE);
         assert!(
             summary.ends_with(
                 "\n【未收入】\n无\n\n【包内文件】\nsummary.txt\nmanifest.json\n\
-                 launcher/logs/1798000000.log\ninstance/session-logs/latest.log\n"
+                 launcher/logs/1798000000.log\ninstance/session-logs/latest.log\n\
+                 instance/settings.json\ninstance/mods.txt\n"
             ),
             "{summary}"
         );
         assert!(!summary.contains(TOKEN));
+    }
+
+    /// 账户、会话日志与崩溃文件里的个人信息走完整条导出后，包里任何条目都不剩原文。
+    #[tokio::test]
+    async fn personal_information_in_logs_and_crash_files_is_gone_from_every_entry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let petalfall = petalfall_at(root);
+        petalfall.add_offline_account("Shinobu_42", None).unwrap();
+        let game_dir = root.join(".minecraft");
+        let version_dir = write_version(&game_dir, "1.20.1", &vanilla_json("1.20.1"));
+        let session_logs = petalfall_launch::logfile::logs_dir(&version_dir);
+        std::fs::create_dir_all(&session_logs).unwrap();
+        std::fs::write(
+            session_logs.join("latest.log"),
+            format!(
+                "[19:04:10] [main/INFO]: Setting user: Shinobu_42\n\
+                 [19:04:10] [main/INFO]: gameDir C:\\Users\\Shinobu Test\\AppData\\Roaming\\.minecraft\n\
+                 [19:04:11] [main/INFO]: --accessToken {TOKEN} --userType msa\n\
+                 [19:04:12] [Render thread/INFO]: Connecting to 203.0.113.7, 25565\n\
+                 [19:04:13] [Render thread/INFO]: [CHAT] <Bob> hi\n"
+            ),
+        )
+        .unwrap();
+        let crash_txt = game_dir
+            .join("crash-reports")
+            .join("crash-2026-12-02_15.30.00-client.txt");
+        std::fs::create_dir_all(crash_txt.parent().unwrap()).unwrap();
+        std::fs::write(
+            &crash_txt,
+            "---- Minecraft Crash Report ----\nPlayer: Shinobu_42\n",
+        )
+        .unwrap();
+        let report = CrashReport {
+            at: Some(1_798_000_000_123),
+            exit_code: Some(1),
+            session_started_at: None,
+            log_path: None,
+            diagnoses: Vec::new(),
+            suspects: Vec::new(),
+            java: None,
+            max_memory_mb: Some(4096),
+            warnings: Vec::new(),
+            exit_code_note: None,
+            scanned_files: vec![ScannedFile {
+                kind: CrashSource::CrashReport,
+                path: crash_txt.display().to_string(),
+            }],
+        };
+        save_crash_report(&version_dir, &report).await.unwrap();
+
+        let outcome = petalfall
+            .export_diagnostic_bundle(request(root, Some("1.20.1")))
+            .await
+            .unwrap();
+
+        let entries = read_zip(&outcome.path);
+        let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
+        assert!(
+            names.contains(&"instance/session-logs/latest.log")
+                && names.contains(&"instance/crash-files/crash-2026-12-02_15.30.00-client.txt"),
+            "{names:?}"
+        );
+        let everything: String = entries.iter().map(|(_, text)| text.as_str()).collect();
+        for original in [
+            "Shinobu_42",
+            "Shinobu Test",
+            "203.0.113.7",
+            TOKEN,
+            "<Bob> hi",
+        ] {
+            assert!(!everything.contains(original), "包里还有 {original}");
+        }
+        let manifest: serde_json::Value =
+            serde_json::from_str(entry(&entries, "manifest.json")).unwrap();
+        for kind in [
+            "player_name",
+            "os_user",
+            "ip_address",
+            "access_token",
+            "chat",
+        ] {
+            assert!(
+                manifest["redactions"][kind]
+                    .as_u64()
+                    .is_some_and(|count| count > 0),
+                "{kind}：{}",
+                manifest["redactions"]
+            );
+        }
     }
 
     #[tokio::test]
@@ -581,10 +683,13 @@ mod tests {
             serde_json::from_str(entry(&entries, "manifest.json")).unwrap();
         assert_eq!(manifest["instance"], serde_json::Value::Null);
         assert_eq!(manifest["skipped"], serde_json::json!(outcome.skipped));
-        assert_eq!(manifest["redactions"], serde_json::json!({}));
+        assert_eq!(
+            manifest["redactions"],
+            serde_json::json!(outcome.redactions)
+        );
         let summary = entry(&entries, "summary.txt");
         assert!(
-            summary.contains("\n实例：未选择实例\n已隐藏：无\n"),
+            summary.contains("\n实例：未选择实例\n已隐藏："),
             "{summary}"
         );
         assert!(

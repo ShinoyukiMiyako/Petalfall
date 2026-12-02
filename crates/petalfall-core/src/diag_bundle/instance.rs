@@ -15,6 +15,7 @@ use super::{
     read_tail_text,
 };
 use crate::crashdiag::{CrashReport, CrashSource};
+use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 use crate::instances::{InstanceSummary, InstanceVersion, Readable, broken_reason_text};
 use crate::modpack::InstanceModpack;
@@ -32,13 +33,13 @@ const MODS_ENTRY: &str = "instance/mods.txt";
 /// 与 summary.txt 头部的生成时刻同一写法。
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S %:z";
 
-/// 收集选定实例的部分；读不到的一项记进未收入，不影响其余各项。
+/// 收集选定实例的部分；读不到的一项记进未收入，不影响其余各项。序列化失败是代码错误，整次失败。
 pub(super) async fn collect(
     petalfall: &Petalfall,
     id: &str,
     version_dir: &Path,
     bundle: &mut BundleBuilder,
-) {
+) -> Result<()> {
     collect_overview(petalfall, id, bundle).await;
     // 崩溃报告先读：那一局的会话日志可能已被后来的几局挤出最新几份，排查要的正是它。
     let crash = match petalfall.last_crash(id).await {
@@ -54,16 +55,17 @@ pub(super) async fn collect(
     });
     collect_session_logs(version_dir, crash_log, bundle).await;
     if let Some(report) = &crash {
-        collect_crash(report, bundle).await;
+        collect_crash(report, bundle).await?;
     }
     match petalfall.instance_settings(id).await {
-        Ok(settings) => add_json(bundle, SETTINGS_ENTRY, &settings),
+        Ok(settings) => add_json(bundle, SETTINGS_ENTRY, &settings)?,
         Err(err) => bundle.skip(SETTINGS_ENTRY, &error_with_causes(&err)),
     }
     match petalfall.list_mods(id).await {
         Ok(mods) => bundle.add_file(MODS_ENTRY, mods_text(&mods)),
         Err(err) => bundle.skip(MODS_ENTRY, &error_with_causes(&err)),
     }
+    Ok(())
 }
 
 /// 「本实例」一节，取自实例列表里的这一项：列表与实例页看到的是同一份判定。
@@ -266,8 +268,8 @@ async fn newest_session_logs(dir: &Path) -> std::io::Result<Vec<String>> {
 }
 
 /// 崩溃报告本身，与它扫描过的游戏崩溃报告和 JVM 错误日志各取开头；会话日志一项已随会话日志收入。
-async fn collect_crash(report: &CrashReport, bundle: &mut BundleBuilder) {
-    add_json(bundle, LAST_CRASH_ENTRY, report);
+async fn collect_crash(report: &CrashReport, bundle: &mut BundleBuilder) -> Result<()> {
+    add_json(bundle, LAST_CRASH_ENTRY, report)?;
     for file in &report.scanned_files {
         if !matches!(file.kind, CrashSource::CrashReport | CrashSource::HsErr) {
             continue;
@@ -283,13 +285,13 @@ async fn collect_crash(report: &CrashReport, bundle: &mut BundleBuilder) {
             Err(err) => bundle.skip(&entry, &error_with_causes(&err)),
         }
     }
+    Ok(())
 }
 
-fn add_json(bundle: &mut BundleBuilder, entry: &str, value: &impl Serialize) {
-    match serde_json::to_string_pretty(value) {
-        Ok(json) => bundle.add_file(entry, json),
-        Err(err) => bundle.skip(entry, &err),
-    }
+fn add_json(bundle: &mut BundleBuilder, entry: &str, value: &impl Serialize) -> Result<()> {
+    let json = serde_json::to_string_pretty(value).map_err(CoreError::JsonSerialize)?;
+    bundle.add_file(entry, json);
+    Ok(())
 }
 
 /// 每行一个文件：启用态、文件名、mod id、版本、来源平台；没有 Mod 时一行「无 Mod」。
@@ -395,7 +397,9 @@ mod tests {
 
     async fn collected(petalfall: &Petalfall, id: &str, version_dir: &Path) -> BundleBuilder {
         let mut bundle = BundleBuilder::new();
-        collect(petalfall, id, version_dir, &mut bundle).await;
+        collect(petalfall, id, version_dir, &mut bundle)
+            .await
+            .unwrap();
         bundle
     }
 
