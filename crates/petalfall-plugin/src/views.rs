@@ -565,6 +565,185 @@ fn screen_fields(object: &mut Map<String, Value>, fields: &[&str]) -> Option<Scr
     hit
 }
 
+/// 说明块文字过滤：原始文本、去注释文本、块级/标签/实体预处理文本与去行内标记后的可见文本
+/// 全部送入 `screen`，取最严结果；命中设备码时清空 `markdown`。
+fn screen_note(object: &mut Map<String, Value>) -> Option<Screen> {
+    let raw = object.get("markdown").and_then(Value::as_str)?;
+    let hit = screen_markdown(raw);
+    if hit == Some(Screen::DeviceCode) {
+        object.insert("markdown".to_owned(), Value::String(String::new()));
+    }
+    hit
+}
+
+fn screen_markdown(raw: &str) -> Option<Screen> {
+    let mut hit = screen(raw);
+    if hit == Some(Screen::DeviceCode) {
+        return hit;
+    }
+    let normalized = normalize_newlines(raw);
+    let without_comments = strip_comments(&normalized);
+    hit = worse(hit, screen(&without_comments));
+    if hit == Some(Screen::DeviceCode) {
+        return hit;
+    }
+    let segments = parse_markdown_segments(&without_comments);
+    let preprocessed = segments
+        .iter()
+        .map(|segment| match segment {
+            MarkdownSegment::Inline(text) | MarkdownSegment::Code(text) => text.as_str(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    hit = worse(hit, screen(&preprocessed));
+    if hit == Some(Screen::DeviceCode) {
+        return hit;
+    }
+    let plain = segments
+        .iter()
+        .map(|segment| match segment {
+            MarkdownSegment::Inline(text) => plain_inline_text(text, 0),
+            MarkdownSegment::Code(text) => text.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    worse(hit, screen(&plain))
+}
+
+const MAX_INLINE_DEPTH: usize = 32;
+
+fn parse_inline_link(rest: &str, is_image: bool) -> Option<(&str, usize)> {
+    let after_open = if is_image {
+        rest.strip_prefix("![")?
+    } else {
+        rest.strip_prefix('[')?
+    };
+    let label = if is_image {
+        let close = after_open.find(']')?;
+        &after_open[..close]
+    } else {
+        let mut idx = 0;
+        while let Some(c) = after_open[idx..].chars().next() {
+            if c == '[' {
+                let inner = &after_open[idx + 1..];
+                let close = inner.find(['[', ']'])?;
+                if !inner[close..].starts_with(']') {
+                    return None;
+                }
+                idx += close + 2;
+                continue;
+            }
+            if c == ']' {
+                break;
+            }
+            idx += c.len_utf8();
+        }
+        if !after_open[idx..].starts_with(']') {
+            return None;
+        }
+        &after_open[..idx]
+    };
+    let after_bracket = after_open[label.len() + 1..].strip_prefix('(')?;
+    let dest = destination(after_bracket);
+    if dest.is_empty() {
+        return None;
+    }
+    let mut after_dest = &after_bracket[dest.len()..];
+    if !after_dest.starts_with(')') {
+        let trimmed = after_dest.trim_start();
+        if trimmed.len() == after_dest.len() {
+            return None;
+        }
+        let after_quote = trimmed.strip_prefix('"')?;
+        let close_quote = after_quote.find('"')?;
+        after_dest = &after_quote[close_quote + 1..];
+    }
+    let after_close = after_dest.strip_prefix(')')?;
+    Some((label, rest.len() - after_close.len()))
+}
+
+/// 抽出前端 `parseInline` 渲染给用户的可见纯文本（还原转义、行内代码、链接文字、图片替代文字与强调标记），
+/// 防止通过 Markdown 行内标记拆散关键词绕过文字过滤。
+fn plain_inline_text(s: &str, depth: usize) -> String {
+    if depth >= MAX_INLINE_DEPTH {
+        return s.to_owned();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    let mut prev: Option<char> = None;
+    while i < s.len() {
+        let rest = &s[i..];
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        if ch == '\\'
+            && let Some(next) = rest[1..].chars().next()
+            && matches!(
+                next,
+                '\\' | '`' | '*' | '_' | '[' | ']' | '(' | ')' | '!' | '#' | '>' | '+' | '-' | '.'
+            )
+        {
+            out.push(next);
+            prev = Some(next);
+            i += 1 + next.len_utf8();
+            continue;
+        }
+        if ch == '`'
+            && let Some(end) = rest[1..].find('`')
+        {
+            out.push_str(&rest[1..1 + end]);
+            prev = Some('`');
+            i += end + 2;
+            continue;
+        }
+        if ch == '!'
+            && let Some((alt, consumed)) = parse_inline_link(rest, true)
+        {
+            out.push_str(alt);
+            prev = Some(')');
+            i += consumed;
+            continue;
+        }
+        if ch == '['
+            && let Some((label, consumed)) = parse_inline_link(rest, false)
+        {
+            out.push_str(&plain_inline_text(label, depth + 1));
+            prev = Some(')');
+            i += consumed;
+            continue;
+        }
+        if (ch == '*' || ch == '_') && rest.as_bytes().get(1) == Some(&(ch as u8)) {
+            let marker = if ch == '*' { "**" } else { "__" };
+            if let Some(end) = rest[2..].find(marker)
+                && end > 0
+            {
+                out.push_str(&plain_inline_text(&rest[2..2 + end], depth + 1));
+                prev = Some(ch);
+                i += end + 4;
+                continue;
+            }
+        }
+        if ch == '*' || ch == '_' {
+            let in_word = ch == '_' && prev.is_some_and(|p| p.is_ascii_alphanumeric() || p == '_');
+            let next_is_space = rest[1..].starts_with(' ');
+            if !in_word
+                && !next_is_space
+                && let Some(end) = rest[1..].find(ch)
+                && end > 0
+            {
+                out.push_str(&plain_inline_text(&rest[1..1 + end], depth + 1));
+                prev = Some(ch);
+                i += end + 2;
+                continue;
+            }
+        }
+        out.push(ch);
+        prev = Some(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 fn screen_items(
     object: &mut Map<String, Value>,
     fields: &[&str],
@@ -616,7 +795,7 @@ fn screen_node(node: &mut Value, path: &str, hits: &mut Vec<(String, Screen)>) {
         "text" | "badge" => (screen_fields(object, &["text"]), false),
         "button" | "progress" => (screen_fields(object, &["label"]), false),
         "banner" | "empty" => (screen_fields(object, &["title", "text"]), false),
-        "note" => (screen_fields(object, &["markdown"]), false),
+        "note" => (screen_note(object), false),
         other => unreachable!("校验过的界面里出现了不认识的节点 {other}"),
     };
     if !by_item && let Some(hit) = hit {
@@ -866,6 +1045,63 @@ mod tests {
                 "{payload}: {issues:?}"
             );
         }
+    }
+
+    #[test]
+    fn note_screening_catches_entities_comments_tags_and_markdown_splits() {
+        for device_code in [
+            "访问 &#109;icrosoft.com/link 输入 &#65;BCD-EFGH",
+            "访问 &#x6d;icrosoft.com/link 输入 &#x41;BCD-EFGH",
+            "访问 micro<!-- -->soft.com/link 输入 AB<!-- x -->CD-EFGH",
+            "访问 micro<b>soft</b>.com/link",
+            "micro<a\n> >soft.com/link",
+            "<a\n\n&#109;icrosoft.com/link\n\nx>",
+            "访问 **micro**soft.com/link 输入 **AB**CD-EFGH",
+            r"访问 microsoft\.com/link 输入 ABCD\-EFGH",
+            "按 Win+R 打开，或访问 &#109;icrosoft.com/link",
+        ] {
+            let rendered = note_result(device_code, &[]).unwrap();
+            assert_eq!(
+                rendered.root["screened"],
+                json!("device_code"),
+                "{device_code}"
+            );
+            assert_eq!(rendered.root["markdown"], json!(""), "{device_code}");
+
+            let issues = check_json(&note(device_code).to_string());
+            assert_eq!(issues.len(), 1, "{device_code}: {issues:?}");
+            assert_eq!(issues[0].path, "root", "{device_code}");
+        }
+
+        for run_command in [
+            "运行 &#112;owershell -Command echo",
+            "运行 power<!-- -->shell",
+            "按 win&nbsp;+&nbsp;r 运行",
+            "运行 po<span>wer</span>shell",
+            r"按 Win\+R 运行 *power*shell",
+        ] {
+            let rendered = note_result(run_command, &[]).unwrap();
+            assert_eq!(
+                rendered.root["screened"],
+                json!("run_command"),
+                "{run_command}"
+            );
+            assert_eq!(
+                rendered.root["markdown"],
+                json!(run_command),
+                "{run_command}"
+            );
+
+            let issues = check_json(&note(run_command).to_string());
+            assert_eq!(issues.len(), 1, "{run_command}: {issues:?}");
+            assert_eq!(issues[0].path, "root", "{run_command}");
+        }
+
+        // 正常 Markdown（含链接、下划线标识符与普通文字）不被误杀。
+        let clean = "详见 [公告](https://example.net/notice)，版本 1.21.1，配置 snake_case_value。";
+        let rendered = note_result(clean, &["example.net"]).unwrap();
+        assert!(rendered.root.get("screened").is_none());
+        assert_eq!(rendered.root["markdown"], json!(clean));
     }
 
     #[test]
