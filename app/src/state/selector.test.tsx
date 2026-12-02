@@ -10,6 +10,7 @@ import { render, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, deferred, emit, resetRecorder, settle } from "../test/launcher";
 import { LauncherProvider, shallowArrayEqual, useLauncher, useLauncherActions, useLauncherSelector, type LauncherApi } from "./launcher";
+import { sessionOf } from "./selectors";
 import type { LauncherState } from "./store";
 import { isActiveTask } from "./tasks";
 
@@ -44,7 +45,12 @@ const Busy = counted("安装中的实例", () =>
   ),
 );
 const Tasks = counted("任务表", () => useLauncherSelector((s) => s.tasks));
-const Logs = counted("会话日志", () => useLauncherSelector((s) => (s.session === null ? 0 : s.session.logs.length)));
+const Logs = counted("会话日志", () =>
+  useLauncherSelector((s) => {
+    const session = sessionOf(s, "创造");
+    return session === null ? 0 : session.logs.length;
+  }),
+);
 const Actions = counted("只要动作", () => useLauncherActions());
 const RunningEntry = counted("运行中实例的启动入口", () => useLaunch("创造"));
 const InstallingEntry = counted("安装中实例的启动入口", () => useLaunch("生存"));
@@ -107,7 +113,8 @@ describe("按片订阅：高频的下载进度与游戏日志不让无关的组�
     });
     const [task] = launcher.state.tasks;
     expect(task.status).toBe("running");
-    expect(launcher.state.session).toMatchObject({ instanceId: "创造", phase: "running" });
+    const [session] = launcher.state.sessions;
+    expect(launcher.state.sessions).toMatchObject([{ instanceId: "创造", phase: "running" }]);
     const before = { ...renders };
     const instancesBefore = launcher.state.instances;
 
@@ -116,7 +123,7 @@ describe("按片订阅：高频的下载进度与游戏日志不让无关的组�
         emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 20, finished: i, bytes: i * 1000, total_bytes: 20_000, speed: 1_000_000 });
       });
       act(() => {
-        emit(GAME_LOG_EVENT, { version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
+        emit(GAME_LOG_EVENT, { session_id: session.taskId, version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
       });
     }
 

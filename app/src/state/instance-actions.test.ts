@@ -3,12 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACTION_ERROR, MODPACK_REIMPORT_COPY, TASK_TEXT, TASK_TOAST } from "../copy/flows";
 import { IpcError } from "../ipc/errors";
 import type { InstanceDto } from "../ipc/instances";
+import { GAME_EXIT_EVENT, type GameExitEvent } from "../ipc/launch";
 import type { TaskRecordDto } from "../ipc/tasks";
 import { launchView } from "../launch/launchView";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { bootOverrides, callsOf, cancelledError, configDto, deferred, instanceDto, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
+import { bootOverrides, callsOf, cancelledError, configDto, deferred, emit, instanceDto, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
 import { describeError } from "./errors";
 import { resources } from "./resource";
+import { sessionOf } from "./selectors";
 import { isActiveTask } from "./tasks";
 import type { LauncherStore } from "./store";
 
@@ -37,6 +39,13 @@ function renameOnDisk(from: string, to: string): void {
     instances = instances.map((i) => (i.id === from ? { ...i, id: to } : i));
     return { id: to };
   });
+}
+
+/** 这个实例那条会话的会话 id；修复动作与结束游戏都凭它找那一局。 */
+function sessionIdOf(id: string): string {
+  const s = sessionOf(store.getState(), id);
+  if (s === null) throw new Error(`「${id}」没有会话`);
+  return s.taskId;
 }
 
 /** 新建实例装好时要写封面：实例设置按传入的原样存下。 */
@@ -140,7 +149,7 @@ describe("固定 Java 引起的启动失败：修复动作改对固定的那一�
     await store.actions.launch("生存");
     const toast = store.getState().toasts.find((t) => t.tone === "error");
     expect(toast).toMatchObject({ title: "「生存」启动失败", body: "Java 17 无法运行 1.21.1", action: { label: "改回自动" } });
-    const fix = store.actions.failureFix("auto_default_java");
+    const fix = store.actions.failureFix(sessionIdOf("生存"), "auto_default_java");
     if (!("run" in fix)) throw new Error("改回自动选择应是命令类修复动作");
     await fix.run();
     expect(callsOf(ipc, "update_config").filter((a) => "defaultJava" in a)).toEqual([{ defaultJava: "auto" }]);
@@ -155,7 +164,7 @@ describe("固定 Java 引起的启动失败：修复动作改对固定的那一�
     await store.actions.launch("生存");
     const toast = store.getState().toasts.find((t) => t.tone === "error");
     expect(toast).toMatchObject({ body: "指定的 Java 不存在", action: { label: "改为自动" } });
-    const fix = store.actions.failureFix("auto_java");
+    const fix = store.actions.failureFix(sessionIdOf("生存"), "auto_java");
     if (!("run" in fix)) throw new Error("改为自动选择应是命令类修复动作");
     await fix.run().catch(() => undefined);
     expect(callsOf(ipc, "set_instance_settings").map((a) => (a.settings as { java: string }).java)).toEqual(["auto"]);
@@ -184,7 +193,7 @@ describe("加载器自带的库缺失", () => {
 
   it("启动失败：会话停在失败卡上，通知的动作是重新安装加载器，不是一条走不下去的报错", async () => {
     await launchFails();
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed", failure: { code: "loader_library_missing" } });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed", failure: { code: "loader_library_missing" } }]);
     const toast = store.getState().toasts.find((t) => t.tone === "error");
     expect(toast).toMatchObject({ title: "「生存」启动失败", body: "加载器文件缺失", action: { label: "重新安装" } });
   });
@@ -192,7 +201,7 @@ describe("加载器自带的库缺失", () => {
   it("修复动作排一个补全任务，命令带上 reinstallLoader；装好后通知说清装的是加载器，并给启动入口", async () => {
     await launchFails();
     ipc.overrides.set("repair_instance", () => repaired);
-    await runnable(store.actions.failureFix("reinstall_loader")).run();
+    await runnable(store.actions.failureFix(sessionIdOf("生存"), "reinstall_loader")).run();
     expect(store.getState().tasks.find((t) => t.spec.command === "repair_instance")).toMatchObject({
       kind: "repair",
       title: "重新安装「生存」的加载器",
@@ -214,7 +223,7 @@ describe("加载器自带的库缺失", () => {
       throw new IpcError("loader_version_not_found", "Forge 暂无适用于 1.20.1 的可用 loader 版本");
     };
     ipc.overrides.set("repair_instance", failing);
-    await runnable(store.actions.failureFix("reinstall_loader")).run();
+    await runnable(store.actions.failureFix(sessionIdOf("生存"), "reinstall_loader")).run();
     await settle();
     const task = store.getState().tasks.find((t) => t.spec.command === "repair_instance");
     if (task === undefined) throw new Error("应留下失败的重装任务");
@@ -260,7 +269,7 @@ describe("修复完成后的启动失败卡", () => {
       throw new IpcError(code, "启动失败", detail);
     });
     await store.actions.launch("生存");
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed", failure: { code } });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed", failure: { code } }]);
   };
   const repair = async (id: string, opts?: { launchAfter?: boolean; reinstallLoader?: boolean }) => {
     await store.actions.repairInstance(id, opts);
@@ -269,38 +278,38 @@ describe("修复完成后的启动失败卡", () => {
 
   it("版本文件不完整的失败卡随修复完成撤下：入口回到启动，通知说已修复", async () => {
     await failLaunchWith("version_broken");
-    const fix = store.actions.failureFix("repair");
+    const fix = store.actions.failureFix(sessionIdOf("生存"), "repair");
     if (!("run" in fix)) throw new Error("修复实例应是命令类修复动作");
     await fix.run();
     await settle();
     expect(toasts()).toContainEqual(repairedToast("生存"));
-    expect(store.getState().session).toBeNull();
+    expect(store.getState().sessions).toEqual([]);
   });
 
   it("失败说的是加载器文件缺失：重装加载器后横幅收起", async () => {
     await failLaunchWith("loader_library_missing", { path: "D:/mc/libraries/fabric-loader-0.16.10.jar" });
     await repair("生存", { reinstallLoader: true });
-    expect(store.getState().session).toBeNull();
+    expect(store.getState().sessions).toEqual([]);
   });
 
   it("修复解决不了的失败卡留着：Java 不存在不会因为补全了文件就好", async () => {
     await failLaunchWith("java_missing", { major: 21, mc_version: "1.21.1" });
     await repair("生存");
     expect(toasts()).toContainEqual(repairedToast("生存"));
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed", failure: { code: "java_missing" } });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed", failure: { code: "java_missing" } }]);
   });
 
   it("修复管不到的失败留着：网络问题修完文件还在", async () => {
     await failLaunchWith("files_offline", { count: 3 });
     await repair("生存");
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed", failure: { code: "files_offline" } });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed", failure: { code: "files_offline" } }]);
   });
 
   it("修的是别的实例时不动这张失败卡", async () => {
     await failLaunchWith("version_broken");
     await repair("创造");
     expect(toasts()).toContainEqual(repairedToast("创造"));
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed" });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed" }]);
   });
 
   it("修复本身失败：横幅留着，问题还在", async () => {
@@ -309,7 +318,7 @@ describe("修复完成后的启动失败卡", () => {
       throw new IpcError("download_failed", "下载失败");
     });
     await repair("生存");
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed" });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed" }]);
   });
 
   const unrepairable: [string, Partial<InstanceDto>, string][] = [
@@ -341,7 +350,7 @@ describe("修复完成后的启动失败卡", () => {
     const fromToast = toast === undefined ? undefined : toast.action;
     if (fromToast === undefined) throw new Error("启动失败通知应带修复动作");
     // 失败通知的动作与启动入口的「修复实例」是同一份映射，两条路都不排补全
-    for (const fix of [store.actions.failureFix("repair"), fromToast]) {
+    for (const fix of [store.actions.failureFix(sessionIdOf("生存"), "repair"), fromToast]) {
       if (!("run" in fix)) throw new Error("修复实例应是命令类修复动作");
       expect(fix.errorTitle).toBe(ACTION_ERROR.repair);
       const error = await Promise.resolve()
@@ -355,7 +364,7 @@ describe("修复完成后的启动失败卡", () => {
     await settle();
     expect(callsOf(ipc, "repair_instance")).toEqual([]);
     expect(store.getState().tasks).toEqual([]);
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed", failure: { code: "version_broken" } });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed", failure: { code: "version_broken" } }]);
   });
 
   it("修好后接着启动却停在登录弹窗上：会话没被换掉，失败卡同样撤下", async () => {
@@ -365,7 +374,7 @@ describe("修复完成后的启动失败卡", () => {
     await store.actions.reload("accounts");
     await repair("生存", { launchAfter: true });
     expect(store.getState().login).toMatchObject({ kind: "no_account", intent: { kind: "launch", instanceId: "生存" } });
-    expect(store.getState().session).toBeNull();
+    expect(store.getState().sessions).toEqual([]);
   });
 });
 
@@ -407,14 +416,14 @@ describe("启动拦截遇上补全修不好的实例：边角路径把原因交�
       throw new IpcError("files_offline", "还缺文件", { count: 3 });
     });
     await store.actions.launch("生存");
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed", failure: { code: "files_offline" } });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed", failure: { code: "files_offline" } }]);
     instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", over) : i));
     await store.actions.reload("instances");
     await settle();
     const toast = store.getState().toasts.find((t) => t.tone === "error");
     const fromToast = toast === undefined ? undefined : toast.action;
     if (fromToast === undefined) throw new Error("启动失败通知应带重试");
-    return [store.actions.failureFix("retry"), fromToast];
+    return [store.actions.failureFix(sessionIdOf("生存"), "retry"), fromToast];
   };
 
   it.each(unrepairable)("失败通知上的「重试」点下去时实例已重扫成修不好（%s）：不排补全也不启动，按启动的标题报出原因", async (_name, over, reason) => {
@@ -474,7 +483,7 @@ describe("启动拦截遇上补全修不好的实例：边角路径把原因交�
     await settle();
     expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存"]);
     expect(store.getState().toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["error", "「生存」启动失败", describeError(refused)]]);
-    expect(store.getState().session).toBeNull();
+    expect(store.getState().sessions).toEqual([]);
     const repaired = store.getState().instances.find((i) => i.id === "生存");
     if (repaired === undefined) throw new Error("补全后列表里没有「生存」");
     expect(launchView(store.getState(), repaired).kind).toBe("ready");
@@ -487,14 +496,14 @@ describe("改名迁移启动会话", () => {
       throw new IpcError("version_broken", "找不到启动入口");
     });
     await store.actions.launch("生存");
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed" });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed" }]);
 
     renameOnDisk("生存", "生存二");
     expect(await store.actions.renameInstance("生存", "生存二")).toBe("生存二");
-    expect(store.getState().session).toMatchObject({ instanceId: "生存二", phase: "failed" });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存二", phase: "failed" }]);
 
-    expect(store.actions.failureFix("open_logs")).toEqual({ to: { page: "instance", id: "生存二", tab: "logs" } });
-    const retry = store.actions.failureFix("retry");
+    expect(store.actions.failureFix(sessionIdOf("生存二"), "open_logs")).toEqual({ to: { page: "instance", id: "生存二", tab: "logs" } });
+    const retry = store.actions.failureFix(sessionIdOf("生存二"), "retry");
     if (!("run" in retry)) throw new Error("重试应是命令类修复动作");
     ipc.overrides.set("launch_game", () => ({ pid: 4242 }));
     await retry.run();
@@ -505,13 +514,47 @@ describe("改名迁移启动会话", () => {
     ipc.overrides.set("launch_game", () => ({ pid: 1 }));
     await store.actions.launch("创造");
     await store.actions.launch("生存");
-    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存", occupantId: "创造", occupantPhase: "running", quickPlay: null });
+    const occupantSessionId = sessionIdOf("创造");
+    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存", occupantId: "创造", occupantSessionId, occupantPhase: "running", quickPlay: null });
 
     renameOnDisk("生存", "生存二");
     await store.actions.renameInstance("生存", "生存二");
-    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存二", occupantId: "创造", occupantPhase: "running", quickPlay: null });
-    expect(store.getState().session).toMatchObject({ instanceId: "创造", phase: "running" });
+    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存二", occupantId: "创造", occupantSessionId, occupantPhase: "running", quickPlay: null });
+    expect(store.getState().sessions).toMatchObject([{ taskId: occupantSessionId, instanceId: "创造", phase: "running" }]);
     await settle();
+  });
+});
+
+describe("替换确认", () => {
+  it("别的实例在运行时启动照旧弹替换确认；确认后只结束占用的那一局，别的实例停着的失败卡留下", async () => {
+    instances = [...instances, instanceDto("空岛")];
+    await store.actions.reload("instances");
+    ipc.overrides.set("launch_game", (args) => {
+      if (args.versionId === "生存") throw new IpcError("files_offline", "还缺文件", { count: 3 });
+      return { pid: 1 };
+    });
+    // 结束游戏以退出事件为准：后端结束进程后为那一局推送 killed 退出
+    ipc.overrides.set("stop_game", (args) => {
+      queueMicrotask(() => emit(GAME_EXIT_EVENT, { session_id: String(args.sessionId), version_id: "创造", exit_code: 0, crashed: false, killed: true, duration_ms: 1000 } satisfies GameExitEvent));
+      return null;
+    });
+
+    await store.actions.launch("生存");
+    const failedSessionId = sessionIdOf("生存");
+    await store.actions.launch("创造");
+    const occupantSessionId = sessionIdOf("创造");
+    await store.actions.launch("空岛");
+    expect(store.getState().launchPrompt).toEqual({ instanceId: "空岛", occupantId: "创造", occupantSessionId, occupantPhase: "running", quickPlay: null });
+    expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存", "创造"]);
+
+    await store.actions.resolveLaunchPrompt(true);
+    await settle();
+    expect(callsOf(ipc, "stop_game")).toEqual([{ sessionId: occupantSessionId }]);
+    expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存", "创造", "空岛"]);
+    expect(store.getState().sessions).toMatchObject([
+      { taskId: failedSessionId, instanceId: "生存", phase: "failed" },
+      { instanceId: "空岛", phase: "running" },
+    ]);
   });
 });
 
@@ -529,7 +572,7 @@ describe("游玩记录没跟上时改名、删除照成功处理", () => {
     });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     expect(await store.actions.renameInstance("生存", "生存二")).toBe("生存二");
-    expect(store.getState().session).toMatchObject({ instanceId: "生存二", phase: "failed" });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存二", phase: "failed" }]);
     expect(store.getState().instances.map((i) => i.id).sort()).toEqual(["创造", "生存二"]);
     expect(store.getState().toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["warning", "「生存二」的游玩记录未能同步更新", "后续将自动补全"]);
     expect(warn.mock.calls[0][0]).toBe("实例已重命名为「生存二」，但游玩记录未能同步更新：拒绝访问。 (os error 5)");
@@ -548,7 +591,7 @@ describe("游玩记录没跟上时改名、删除照成功处理", () => {
       throw lagged("实例已重命名为「生存二」，但游玩记录未能同步更新：拒绝访问。 (os error 5)", { id: "生存" });
     });
     await expect(store.actions.renameInstance("生存", "生存二")).rejects.toThrow("改名报 play_records_failed 却没给出 detail.renamed_to");
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed" });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed" }]);
     expect(store.getState().toasts.map((t) => t.title)).not.toContain("「生存二」的游玩记录未能同步更新");
   });
 
@@ -1090,7 +1133,7 @@ describe("改名已落盘、之后的读取失败：内存里挂在旧 id 上的
     for (const ids of frames) expect(ids).toContain("生存二");
     expect(state.sidebarPins).toEqual(["生存二"]);
     expect(state.selectedInstanceId).toBe("生存二");
-    expect(state.session).toMatchObject({ instanceId: "生存二", phase: "failed" });
+    expect(state.sessions).toMatchObject([{ instanceId: "生存二", phase: "failed" }]);
     expect(state.tasks.find((t) => t.id === failedTaskId)).toMatchObject({ instanceId: "生存二", spec: { args: { versionId: "生存二" } } });
     expect(state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["error", "无法刷新实例列表", "读取失败：拒绝访问。 (os error 5)"]);
     expect(error).toHaveBeenCalledWith("无法刷新实例列表", expect.objectContaining({ code: "io_error" }));
