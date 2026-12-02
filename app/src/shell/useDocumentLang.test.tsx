@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 // @module-tag heavy-page
 // <html lang> 写界面文案实际所用的语言：配置读到之前保持页面自带的 zh-CN；选了还没有译文的 English 时文案仍是中文，
-// lang 也保持 zh-CN，读屏不会用英文语音念中文。
+// lang 也保持 zh-CN，读屏不会用英文语音念中文。绝对日期的区域格式跟 lang 同一个来源。
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../art/illustrations/test-canvas";
+import { formatDate, setDateLocale } from "../domain/format";
 import { textLanguage } from "../domain/ui-language";
 import type { ConfigDto } from "../ipc/config";
 import { IpcError } from "../ipc/errors";
@@ -112,6 +113,27 @@ describe("useDocumentLang", () => {
       await launcher.actions.updateSettings({ language: "en-US" });
     });
     expect(lang()).toBe("zh-CN");
+  });
+
+  it("绝对日期的区域跟 lang 同一个来源：选 English 时文案仍是中文，日期也按中文写", async () => {
+    const ts = new Date(2026, 9, 30, 19, 4, 12).getTime();
+    // 先设成别的区域，才看得出是读到配置后按文案语言设回来的
+    setDateLocale("en-US");
+    try {
+      await mountHost();
+      expect(formatDate(ts)).toBe("2026年10月30日");
+      await act(async () => {
+        await launcher.actions.updateSettings({ language: "zh-CN" });
+      });
+      expect(formatDate(ts)).toBe("2026年10月30日");
+      // English 还没有译文，textLanguage 落回 zh-CN：日期不能先于文案变成英文
+      await act(async () => {
+        await launcher.actions.updateSettings({ language: "en-US" });
+      });
+      expect(formatDate(ts)).toBe("2026年10月30日");
+    } finally {
+      setDateLocale("zh-CN");
+    }
   });
 
   it("配置读失败时不动 lang，保持页面自带的 zh-CN", async () => {

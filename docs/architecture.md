@@ -346,7 +346,8 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 | `textures.rs` | 自定义协议 `petalfall-tex`：从游戏 jar 读取原版材质给前端，不经过门面锁 |
 | `logging.rs` | tracing subscriber，每次启动写一个日志文件 |
 | `window.rs` | 主窗口兜底显示；自更新安装程序没拉起来时重新显示主窗口（插件拉起之前已把窗口藏起）；生产构建关闭 WebView2 浏览器快捷键；装上原生拖放、渲染进程故障后的自动重载与页面可见性同步 |
-| `window_state.rs` | 主窗口记住大小、位置与是否最大化，存在 `<数据目录>/window-state.json`：记常态时客户区的屏幕物理矩形与当时的缩放比例，最小化期间的变化不记。启动时在窗口隐藏期间摆回去：落到与记下的矩形重叠最多的那块屏，尺寸按逻辑像素换到那块屏现在的缩放，再整个夹进它的工作区；哪块屏都不重叠就居中到主屏。上次是最大化的，隐藏期间先撑到工作区大小，前端首帧后经 `reveal_main_window` 一次 `SetWindowPlacement(SW_SHOWMAXIMIZED)` 直接最大化地显示，还原矩形设成记下的常态矩形；不在隐藏时调 tao 的最大化，它会先显示、激活窗口再藏回去。窗口停止变化 1 秒后原子写一次，退出时再补一次；文件读不出按首次启动处理并记 warn，不拦启动 |
+| `window_state.rs` | 主窗口记住大小、位置与是否最大化，存在 `<数据目录>/window-state.json`：记常态时客户区的屏幕物理矩形与当时的缩放比例，最小化期间的变化不记。启动时在窗口隐藏期间摆回去：落到与记下的矩形重叠最多的那块屏，尺寸按逻辑像素换到那块屏现在的缩放，再整个夹进它的工作区；哪块屏都不重叠就居中到主屏。最小尺寸以窗口配置为底、按界面缩放放大（见 `ui_scale.rs`），摆位与运行中改缩放后的夹回都用放大后的值。上次是最大化的，隐藏期间先撑到工作区大小，前端首帧后经 `reveal_main_window` 一次 `SetWindowPlacement(SW_SHOWMAXIMIZED)` 直接最大化地显示，还原矩形设成记下的常态矩形；不在隐藏时调 tao 的最大化，它会先显示、激活窗口再藏回去。窗口停止变化 1 秒后原子写一次，退出时再补一次；文件读不出按首次启动处理并记 warn，不拦启动 |
+| `ui_scale.rs` | 界面缩放：把外观的 `ui_scale` 经 `WebviewWindow::set_zoom` 设到 WebView 上，主窗口的最小客户区按同一倍率放大。启动时在 setup 里、摆位与前端加载之前设好，首帧即为最终缩放；WebView2 的缩放跨导航保留，渲染进程重载后仍在。`set_appearance` 带 `ui_scale` 时，落盘之前按窗口所在屏（取不到用主屏）的工作区检查，放大后的最小尺寸放不下报 `invalid_argument`、什么都不改，100% 不查；落盘之后在 UI 线程上按门面此刻的值设到窗口，模块内的串行锁保证连续切换时最后设上的是最后落盘的那档，等 UI 线程时不持门面锁（UI 线程上的退出流程要拿它）。窗口比新的最小尺寸小时由系统撑大，撑出工作区的部分按摆位的规则夹回所在屏（`window_state::keep_inside_work_area`）；窗口最大化或最小化着时只设缩放，最小尺寸等回到常态再补设，因为 tao 设最小尺寸会把最大化的窗口还原。不走前端的 `setZoom`：摆位时就要用放大后的最小尺寸，那时前端还没加载，也不必给 WebView 多授一项权限 |
 | `page_visibility.rs` | 主窗口最小化时把 WebView2 的 `IsVisible` 设为假，还原时设回真：WebView2 收不到顶层窗口的这两个消息，不告诉它就一直按可见出帧。只在状态翻转时才碰 controller，JS 与事件在隐藏期间照常运行 |
 | `drop.rs` | 主窗口原生拖放：在 WebView2 的子窗口上注册自己的 `IDropTarget`，读拖入的文件列表与 authlib-injector 服务器链接，经 `petalfall://window-drop` 推给前端 |
 | `renderer.rs` | 主窗口 WebView2 渲染进程退出或无响应时自动重载页面，60 秒内最多 2 次；用完即停下并记 error，之后安静满 60 秒才重新计数。停下后网页里的标题栏与关闭键都没了，关闭请求（Alt+F4、任务栏）由后端直接销毁窗口 |
@@ -1242,7 +1243,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 
 ### 启动提示
 
-`config.json` 解析失败时，启动不中断：坏文件改名为 `config.json.broken-<本地时间>`（重名时追加 `-2`、`-3`）留作现场，按默认配置启动，首次启动向导会重新出现。只有枚举设置（文件下载源、版本列表源、版本隔离、外观明暗与强调色、游戏启动后、界面语言）的取值这个版本不认识时（例如降级后读到新版本写的值），不算损坏：这几项按默认值启动，其余设置照常读入。之后整份落盘时，这一项只要还是暂用的默认值就写回原值，用户改成别的取值才按新值写；改过并落过盘后再改回默认，就按默认写。类型对不上（例如枚举写成数字）仍按损坏处理。例外是界面形状缓存 `ui_shape`（见「数据目录」）：这一段读不懂（类型对不上、取值越界、更新的版本换了写法）时只这一段退回默认、记一条警告，不算损坏，不改名留存，也不报启动提示，之后落盘写出的是默认形状。这个版本不认识的顶层设置（例如新版本才有的项）与外观、内存、存档备份这类嵌套段里不认识的键，读入时原样收下，落盘时原样写回，不算启动处置。顶层的收在 `PetalfallConfig.unrecognized`（flatten），嵌套段的连同退回默认的枚举原值收在 `carried_over`（不进 IPC 出参，也不被整份替换的设置冲掉）。`set_world_backup` 整段替换存档备份设置时，段里不认识的键同样留着。落盘先序列化成 JSON 树再写出，`config.json` 的键按字母序排列。
+`config.json` 解析失败时，启动不中断：坏文件改名为 `config.json.broken-<本地时间>`（重名时追加 `-2`、`-3`）留作现场，按默认配置启动，首次启动向导会重新出现。只有枚举设置（文件下载源、版本列表源、版本隔离、外观明暗、强调色与界面缩放、游戏启动后、界面语言）的取值这个版本不认识时（例如降级后读到新版本写的值），不算损坏：这几项按默认值启动，其余设置照常读入。之后整份落盘时，这一项只要还是暂用的默认值就写回原值，用户改成别的取值才按新值写；改过并落过盘后再改回默认，就按默认写。类型对不上（例如枚举写成数字）仍按损坏处理。例外是界面形状缓存 `ui_shape`（见「数据目录」）：这一段读不懂（类型对不上、取值越界、更新的版本换了写法）时只这一段退回默认、记一条警告，不算损坏，不改名留存，也不报启动提示，之后落盘写出的是默认形状。这个版本不认识的顶层设置（例如新版本才有的项）与外观、内存、存档备份这类嵌套段里不认识的键，读入时原样收下，落盘时原样写回，不算启动处置。顶层的收在 `PetalfallConfig.unrecognized`（flatten），嵌套段的连同退回默认的枚举原值收在 `carried_over`（不进 IPC 出参，也不被整份替换的设置冲掉）。`set_world_backup` 整段替换存档备份设置时，段里不认识的键同样留着。落盘先序列化成 JSON 树再写出，`config.json` 的键按字母序排列。
 
 `credentials.bin` 读到了却还原不出账户库时（数据目录搬到了另一台机器或另一个 Windows 用户下，或文件被改坏：只认 DPAPI 解密失败与 JSON 解析失败），账户相关命令不报错：原文件原样改名为 `credentials.bin.broken-<本地时间>`（重名时追加 `-2`、`-3`，不覆盖先前的留存），按空凭据库继续，离线账户照常可用；当前账户原本在凭据库里时留存后就没有当前账户，不自动改选离线账户。读文件本身失败、改名失败仍照实报错。
 
@@ -1280,7 +1281,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 
 ### 装配与状态
 
-- `main.tsx`：主窗口以不可见状态创建。前端先检查 WebView2 能力、加载字体，并行读取外观偏好、界面形状（`state/ui-shape`，首帧占位用，见「动效与布局稳定」）与使用须知（`state/usage-notice`，见「使用须知的确认」），把明暗模式与强调色写到 `<html>`，画完第一帧后才显示窗口。明暗选了跟随系统时按 `prefers-color-scheme` 写日樱或夜樱，系统切换浅色、深色时当场跟着换：WebView2 里这个媒体查询跟着 Tauri 窗口的主题走，窗口不指定主题时 tao 按系统的应用模式定主题、设置变化后重判，tauri-runtime-wry 再把它写进 WebView2 的 `PreferredColorScheme`。任何一步失败都渲染错误页并照常显示窗口；后端另有 3 秒的兜底显示。
+- `main.tsx`：主窗口以不可见状态创建。前端先检查 WebView2 能力、加载字体，并行读取外观偏好、界面形状（`state/ui-shape`，首帧占位用，见「动效与布局稳定」）与使用须知（`state/usage-notice`，见「使用须知的确认」），把明暗模式与强调色写到 `<html>`，画完第一帧后才显示窗口。明暗选了跟随系统时按 `prefers-color-scheme` 写日樱或夜樱，系统切换浅色、深色时当场跟着换：WebView2 里这个媒体查询跟着 Tauri 窗口的主题走，窗口不指定主题时 tao 按系统的应用模式定主题、设置变化后重判，tauri-runtime-wry 再把它写进 WebView2 的 `PreferredColorScheme`。界面缩放不在这里处理：后端在 setup 里、前端加载之前已设到 WebView（见外壳的 `ui_scale.rs`），首帧前前端什么都不用做。任何一步失败都渲染错误页并照常显示窗口；后端另有 3 秒的兜底显示。
 - `App.tsx`：按 `AppearanceProvider -> UiShapeProvider -> LauncherProvider -> UsageNoticeGate -> ShellProvider -> AppShell` 的顺序装配。页面和流程模块在这里按目录约定收集后传给外壳，外壳本身不引用 `pages/` 和 `flows/`。主页模块在渲染前预载，首帧就有内容；其余页面由外壳在首屏画完之后的第一个空闲时段预载：等「是否首次启动」读回、首屏画完、显示窗口的命令应答（`useRevealWindow` 的返回值，显示失败也算落定）再登记空闲回调，回调带 500 ms 超时兜底（`PAGE_PRELOAD_IDLE_TIMEOUT_MS`）。不更早，是因为页面块与命令都经宿主的 UI 线程应答，页面块的请求排在显示窗口前面时，窗口要等这一批都应答完才显示；不更晚，是因为点进还没加载的页面时，内容区至少要空过 React 对 Suspense 占位的 300 ms 节流。
 - `state/store.ts`：启动器的状态容器，与 React 解耦，测试里可以直接实例化。事件订阅在 `start()` 时建立；动作返回 Promise，失败时原样抛出。
 - 组件按片订阅状态：`useLauncherSelector(selector, isEqual)` 只在选出的值变了时重渲染，`useLauncherActions()` 只取动作、不订阅。整份订阅的 `useLauncher()` 会随每 100 ms 的下载进度与每批游戏日志重渲染：外壳根与常驻部件（含窗口行为与启动提示的钩子）、`useRunner`、主页、实例库与发现页（含资源详情）都不用它。发现页的结果卡包着 `memo`。`pages/subscriptions.test.tsx` 与 `shell/shell-renders.test.tsx` 数着渲染次数守住这一点。
@@ -1338,6 +1339,8 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 | `shake`、`nudge` | 否定抖动、原位弹一下 |
 
 **减少动画。** 外观偏好里的「减少动画」经根部的 `MotionConfig` 生效，它只会把位移与缩放改成一步到位，带位移或缩放的退场会先跳一下再淡出。所以凡是带位移或缩放的进出场，组件自己读 `useReducedMotionConfig()`，减少动画时换成只动透明度的那一份（上表里带 `Fade`、`reduced` 的，或 `lib/useInsertItem` 按生效值给出的增删参数）。让位在减少动画时一步到位，抽出布局淡出的退场项会压在当场顶上来的内容上，所以 `ui/Appear` 在减少动画时只撤不进的那一次把撤掉的子项留在布局里淡完再拿掉（见下表）。
+
+减少动画的生效值是三个来源任一开着：「减少动画」、「性能模式」与系统的减少动态效果（`state/appearance.tsx` 的 `effectiveReducedMotion`）。性能模式另经 `<html data-sk-lite>` 由 `styles/tokens.css` 的同名块把卡片与浮层的阴影令牌换成透明的零偏移阴影、把半透明的卡片底换成不透明的表面色，明暗与强调色照常。它与「减少动画」各自保存，开关性能模式不改后者的取值。切换性能模式那一刻同样先挂 `data-sk-instant`，卡片底色不做过渡。
 
 **共用件**（页面与流程直接用，不在各处再写一份）：
 
@@ -1578,6 +1581,8 @@ versions/<实例名>/
   - 只需要记下 `animate` 的调用、元素又可能碰上让位时（让位只在容器有 `animate`、环境有 `ResizeObserver` 时启动），用 `test/dom.ts` 的 `fakeAnimate(record?)`：作为 `Object.defineProperty` 的 `value` 装到某类元素的原型或单个元素上，每次调用先把元素、关键帧与时间参数交给 `record`，再返回一个停在起点、正在播、时间不自己走的 Animation，`currentTime`、`playState`、`onfinish`、`oncancel` 与 `cancel`、`finish`、`pause`、`play` 都在。让位从静止起步时先 `pause`、隔几帧再 `play`，被顶替时 `cancel`，接续时读 `currentTime`，缺哪一样一起步就抛 `TypeError`，所以不要再手写只有一两样的返回值。它不触发 `onfinish`，要由用例决定何时播完、断言交接过程的仍用 `stubSpanAnimations()`；同样不要装到 `Element.prototype` 上。
   - 外观偏好的 `AppearanceProvider` 自己包着根部的 `MotionConfig`：整页或外壳级的用例要测减少动画，用初始外观打开它，在外面再包一层 `MotionConfig` 会被内层盖掉。
   - jsdom 在焦点上缺「聚焦着的元素被禁用时焦点落回 body」：元素被移除时 `activeElement` 本来就回到 body，不用补。测焦点留在禁用按钮上的用例用 `test/focus-fixup.ts` 的 `emulateFocusFixup()` 补上禁用这一种，并以原生禁用作对照确认替身生效。jsdom 也不实现 `inert`：inert 子树里聚焦着的元素不会被挪回 body，聚焦的按钮收到回车或空格也不会触发点击；测退场中的弹窗挡住键盘的用例（`ui/Modal.test.tsx`、`flows/login/LoginFlow.test.tsx`）在用例里补上这两件事，并先在弹窗开着时按一次，确认替身确实会触发按钮。jsdom 还不算可见性：藏在 `visibility: hidden` 里的元素照样拿得到焦点。测浮层打开时初始聚焦的用例用 `test/focus-fixup.ts` 的 `refuseHiddenFocus()`，按浏览器的规则让这种聚焦落空，并断言每次聚焦调用时元素都已可见。
+  - 对比度：组件级的守卫在各自的 `*-contrast.test.ts`，按令牌解色、合成半透明的底再算对比度（`test/contrast.ts`）。令牌级的总矩阵在 `styles/contrast-matrix.test.ts`：六种明暗与强调色组合，各在普通令牌与叠上 `:root[data-sk-lite]` 的性能模式令牌下，核对正文、强调色、实心底上的字与状态色不低于 4.5，强描边不低于 3。
+  - 对比度主题（forced colors）：系统接管颜色时去掉 `box-shadow` 与非图片的背景渐变，画布里的颜色不改。`styles/base.css` 的 `@media (forced-colors: active)` 块给选中态（`aria-checked`、`aria-selected`、`aria-pressed` 为真与 `aria-current="page"`）补内描、给 `:focus-visible` 补聚焦环，都用系统色 `Highlight` 的 outline，带 `!important` 压过组件基础规则里的 `outline: none`；选中态写在前面，既选中又有键盘焦点时显示聚焦环。进度条的填充在 `ui/ProgressBar.module.css` 退出强制配色、改用 `Highlight`；花瓣画布与樱花林全景在各自的模块样式里整层不显示。`styles/base.test.ts` 读这几份样式表的文本守住这些规则。
 - **守卫**：`pnpm lint:tokens` 运行 `app/scripts/check-tokens.mjs`，规则 T0 到 T13 依次检查：豁免缺少理由、字面色值、写死样式（pages、flows、setup 查间距、圆角、阴影、颜色、字号与字重，launch、ui、shell、art 只查字号）、Tailwind 任意值与数字间距、颜色透明度修饰、视口断点、依赖方向、原版材质、动效参数、Emoji、产品名字面量、富文本注入、令牌覆盖、阴影令牌（`tokens.css` 里值是阴影列表的令牌，如 `--sk-focus`、`--sk-shadow-*`，只能写进 `box-shadow`，`text-shadow` 只收每层都不带扩展与内阴影的；写进 `outline` 等属性时整条声明作废，浏览器不报错）。确有必要豁免时，在违规行或它的上一行写 `sk-guard-allow <规则>: <理由>`，理由必须填写。每条规则在 `app/scripts/guard-fixtures/` 下都有正反例，由 `check-tokens.test.ts` 验证。
 - **品牌一致性**：`petalfall-tauri` 的测试检查 `tauri.conf.json`、`index.html`、`app/src/lib/app-info.ts` 三处的产品名与 `petalfall-base::brand` 是否一致；`identifier` 发布后就成为兼容契约，测试里单独写死。
 - **版本规则与发布流水线的契约**：几处测试读别处的文件，改了被读的那一侧，就要跑读它的那一侧。

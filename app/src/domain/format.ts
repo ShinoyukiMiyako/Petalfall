@@ -1,5 +1,8 @@
 // 展示用格式化。界面里的数字、大小、时长、相对时间全部经这里输出，页面不自己拼。
 // 中文习惯：万 / 亿计数、「x 分钟前」相对时间、「x 小时 y 分钟」时长；数字与单位之间留半角空格，百分号除外。
+// 绝对日期按界面文案语言的区域格式输出，语言由外壳写 <html lang> 时一并设进来。
+
+import type { UiLanguage } from "../ipc/config";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -100,10 +103,20 @@ export function formatRelative(ts: number | null, now: number = Date.now()): str
   return `${Math.max(1, Math.floor(days / 365))} 年前`;
 }
 
-/** 绝对日期「2026年10月30日」（日期例外，不加空格）。 */
+const DATE_OPTIONS: Intl.DateTimeFormatOptions = { year: "numeric", month: "long", day: "numeric" };
+
+// 跟界面文案语言而不跟系统的区域格式：中文界面里混进英文月份名比统一按文案语言写更难读。
+// 初值与 index.html 自带的 lang 一致，配置读到之前的日期也按中文写。
+let dateFormat = new Intl.DateTimeFormat("zh-CN", DATE_OPTIONS);
+
+/** 设定绝对日期所用的区域，传界面文案实际所用的语言（textLanguage 的结果），与 <html lang> 同一个来源。 */
+export function setDateLocale(locale: UiLanguage): void {
+  dateFormat = new Intl.DateTimeFormat(locale, DATE_OPTIONS);
+}
+
+/** 绝对日期，按界面文案语言的区域格式：中文「2026年10月30日」（日期例外，不加空格），英文「October 30, 2026」。 */
 export function formatDate(ts: number): string {
-  const d = new Date(ts);
-  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+  return dateFormat.format(ts);
 }
 
 const pad2 = (n: number) => String(n).padStart(2, "0");

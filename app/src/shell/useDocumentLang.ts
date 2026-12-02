@@ -1,8 +1,10 @@
 // 把界面文案实际所用的语言写到 <html lang>：浏览器按它选断行与连字规则，读屏软件按它选发音。
 // 写的是「文案实际是什么语言」而不是「设置里选了什么」：某种语言还没有译文时界面仍是中文，
 // 这时写成那种语言会让读屏用错语音去念中文。配置读到之前（以及读失败时）不动它，保持页面自带的 zh-CN。
+// 绝对日期的区域格式跟同一个值走，日期与周围文案始终是同一种语言。
 
 import { useLayoutEffect } from "react";
+import { setDateLocale } from "../domain/format";
 import { textLanguage } from "../domain/ui-language";
 import type { UiLanguage } from "../ipc/config";
 import { useLauncherSelector } from "../state/launcher";
@@ -20,6 +22,9 @@ export function useDocumentLang(): void {
   const language = useLauncherSelector(selectLanguage);
   // 布局阶段写入：读到配置后的第一帧就按新语言排版，不先按旧语言画一帧
   useLayoutEffect(() => {
-    if (language !== null) applyDocumentLang(textLanguage(language));
+    if (language === null) return;
+    const text = textLanguage(language);
+    applyDocumentLang(text);
+    setDateLocale(text);
   }, [language]);
 }

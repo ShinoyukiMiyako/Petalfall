@@ -6,7 +6,7 @@ import { invoke } from "./bridge";
 import { IpcError } from "./errors";
 import { resetMocks } from "./mock";
 
-const DEFAULTS = { mode: "day", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture" };
+const DEFAULTS = { mode: "day", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", performance_mode: false, ui_scale: "100" };
 
 const INVALID_PATCHES: [patch: unknown, mentions: string][] = [
   [{ accent: "pink" }, "pink"],
@@ -22,6 +22,12 @@ const INVALID_PATCHES: [patch: unknown, mentions: string][] = [
   [{ reduce_motion: null }, "reduce_motion"],
   [{ cover_background: null }, "cover_background"],
   [{ mode: "night", petals: null }, "petals"],
+  [{ ui_scale: "175" }, "175"],
+  [{ ui_scale: 125 }, "125"],
+  [{ ui_scale: null }, "ui_scale"],
+  [{ performance_mode: null }, "performance_mode"],
+  [{ uiScale: "125" }, "uiScale"],
+  [{ performanceMode: true }, "performanceMode"],
   // 后端的结构体收数组形式，必须在命令里先挡住
   [["night", null, null, null, null, null], "必须是对象"],
   [["night"], "必须是对象"],

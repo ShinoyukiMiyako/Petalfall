@@ -183,7 +183,7 @@ describe("命令面板", () => {
 
   it("明暗跟随系统时按眼前画的那一档给出切换：系统深色就给「切换到日樱」，执行后写成日樱、不再跟随", async () => {
     const media = stubMediaQueries({ "(prefers-reduced-motion: reduce)": false, "(prefers-color-scheme: dark)": true });
-    ipc.overrides.set("set_appearance", (args) => ({ mode: "system", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", ...(args.patch as object) }));
+    ipc.overrides.set("set_appearance", (args) => ({ mode: "system", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", performance_mode: false, ui_scale: "100", ...(args.patch as object) }));
     await mount({ ...DEFAULT_APPEARANCE, mode: "system" });
     act(() => shell.openPalette("zhuti"));
     await flush();

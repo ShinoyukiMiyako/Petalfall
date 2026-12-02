@@ -76,7 +76,7 @@ describe("installDevDiagnostics", () => {
     const api = installDevDiagnostics(target);
     await mockInvoke("set_appearance", { patch: { mode: "night", accent: "moss", petals: false, panorama: true, reduce_motion: true } });
     await api.resetMockData();
-    expect(await mockInvoke("get_appearance")).toEqual({ mode: "day", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture" });
+    expect(await mockInvoke("get_appearance")).toEqual({ mode: "day", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", performance_mode: false, ui_scale: "100" });
     expect(reload).toHaveBeenCalledTimes(1);
   });
 

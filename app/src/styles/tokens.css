@@ -4,10 +4,11 @@
  * 所以任何 --sk-* 都不允许在 :root 之外覆盖。
  *
  * 选择器顺序有意义：[data-sk-accent] 与 [data-sk-mode] 特异性相同，夜樱块必须写在日樱强调色块之后，
- * 「夜樱 + 樱粉」才能盖掉日樱紫水晶 / 青苔的值；双属性块特异性更高，放在最后。
+ * 「夜樱 + 樱粉」才能盖掉日樱紫水晶 / 青苔的值；双属性块特异性更高，放在其后。性能模式块与夜樱块特异性相同，
+ * 又要盖掉夜樱的阴影与卡片底，写在全文最后。
  *
  * 外观属性只挂在 <html>：data-sk-mode = day | night，data-sk-accent = sakura | amethyst | moss，
- * data-sk-tier = compact | regular | wide，data-sk-reduced（存在即生效）。
+ * data-sk-tier = compact | regular | wide，data-sk-reduced（存在即生效），data-sk-lite（存在即生效）。
  */
 
 :root {
@@ -334,4 +335,14 @@
   --sk-accent-2: #C9E9C0;
   --sk-accent-strong: #93D6A0;
   --sk-accent-ink: #1B1620;
+}
+
+/* 性能模式：去掉卡片与浮层的阴影、半透明的卡片底换成不透明表面色。只覆盖这几个令牌，明暗与强调色照常随上面的块变。
+ * 阴影写成透明的零偏移阴影而不是 none：box-shadow 里与别的阴影写成列表的地方（焦点环加光晕等）遇到 none 整条声明失效。 */
+:root[data-sk-lite] {
+  --sk-shadow-sm: 0 0 transparent;
+  --sk-shadow: 0 0 transparent;
+  --sk-shadow-lg: 0 0 transparent;
+  --sk-accent-glow: 0 0 transparent;
+  --sk-card: var(--sk-surface);
 }

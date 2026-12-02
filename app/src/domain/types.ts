@@ -24,6 +24,10 @@ export type CoverStyle = (typeof COVER_STYLES)[number];
 export const COVER_BACKGROUNDS = ["follow", "art", "texture", "image"] as const;
 export type CoverBackground = (typeof COVER_BACKGROUNDS)[number];
 
+/** 界面缩放档位：页面缩放的百分数，由小到大。 */
+export const UI_SCALES = ["100", "110", "125", "150"] as const;
+export type UiScale = (typeof UI_SCALES)[number];
+
 export interface Appearance {
   mode: AppearanceMode;
   accent: AccentName;
@@ -35,6 +39,10 @@ export interface Appearance {
   reduceMotion: boolean;
   /** 实例卡面的默认背景：实例设为跟随时用它。 */
   coverBackground: CoverStyle;
+  /** 性能模式：减少动画生效，<html data-sk-lite> 让阴影透明、卡片底不透明。 */
+  performanceMode: boolean;
+  /** 界面缩放档位。缩放由后端设到 WebView 上，前端只显示与写回。 */
+  uiScale: UiScale;
 }
 
 // ---------------------------------------------------------------- 资源与账户

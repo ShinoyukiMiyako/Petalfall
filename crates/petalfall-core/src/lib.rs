@@ -94,7 +94,9 @@ mod workdir;
 pub mod world_backup;
 
 // ---- 门面自身的公开类型 ----
-pub use appearance::{AccentColor, Appearance, AppearanceMode, AppearancePatch, CoverStyle};
+pub use appearance::{
+    AccentColor, Appearance, AppearanceMode, AppearancePatch, CoverStyle, UiScale,
+};
 pub use base_versions::HiddenVersion;
 pub use bisect::{
     BisectConclusion, BisectEvent, BisectEventSink, BisectReport, BisectUnsupportedReason,

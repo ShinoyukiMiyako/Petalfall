@@ -6,8 +6,10 @@
       "cover_background": "art",
       "mode": "day",
       "panorama": true,
+      "performance_mode": true,
       "petals": false,
-      "reduce_motion": true
+      "reduce_motion": true,
+      "ui_scale": "100"
     },
     "auto_download_java": false,
     "cache_directory": "D:/PetalfallCache",
@@ -103,8 +105,10 @@
       "cover_background": "texture",
       "mode": "night",
       "panorama": true,
+      "performance_mode": true,
       "petals": false,
-      "reduce_motion": true
+      "reduce_motion": true,
+      "ui_scale": "110"
     },
     "auto_download_java": false,
     "cache_directory": "D:/PetalfallCache",
@@ -200,8 +204,10 @@
       "cover_background": "art",
       "mode": "system",
       "panorama": true,
+      "performance_mode": true,
       "petals": false,
-      "reduce_motion": true
+      "reduce_motion": true,
+      "ui_scale": "125"
     },
     "auto_download_java": false,
     "cache_directory": "D:/PetalfallCache",
@@ -297,8 +303,10 @@
       "cover_background": "texture",
       "mode": "day",
       "panorama": true,
+      "performance_mode": true,
       "petals": false,
-      "reduce_motion": true
+      "reduce_motion": true,
+      "ui_scale": "150"
     },
     "auto_download_java": false,
     "cache_directory": "D:/PetalfallCache",
@@ -394,8 +402,10 @@
       "cover_background": "art",
       "mode": "night",
       "panorama": true,
+      "performance_mode": true,
       "petals": false,
-      "reduce_motion": true
+      "reduce_motion": true,
+      "ui_scale": "100"
     },
     "auto_download_java": false,
     "cache_directory": "D:/PetalfallCache",

@@ -32,6 +32,7 @@ export type ConfigEnumField =
   | "appearance.mode"
   | "appearance.accent"
   | "appearance.cover_background"
+  | "appearance.ui_scale"
   | "after_launch"
   | "language"
   | "proxy_mode";
