@@ -122,3 +122,15 @@
   font-size: var(--sk-fs-small);
   line-height: var(--sk-lh-small);
 }
+
+/* ---------------------------------------------------------------- 补装确认框正文 */
+
+.confirmBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+}
+
+.confirmBody p {
+  margin: 0;
+}

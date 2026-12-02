@@ -1,27 +1,31 @@
 // Mod 页的依赖检查卡与单个 Mod 的依赖关系弹窗。只吃 props 与回调：读体检、调动作都在 Mod 页里，
 // 这里不订阅状态，面板换内容时表格不跟着重渲染。
 
+import { motion, type Transition } from "framer-motion";
+import { useLayoutEffect } from "react";
+import { useLoadingGate } from "../../lib/loading-gate";
+import { springs } from "../../lib/motion";
 import { cx } from "../../lib/util";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
 import { CardHeader } from "../../ui/CardHeader";
+import { Loadable } from "../../ui/Loadable";
 import { Modal } from "../../ui/Modal";
 import { Skeleton } from "../../ui/Skeleton";
 import { Tag } from "../../ui/Tag";
 import { DEPS_COPY } from "./copy";
 import styles from "./deps.module.css";
-import type { DepsView, MissingView, ModRelations, RelationEntry } from "./deps-model";
+import type { DepsView, MissingView, ModRelations, RelationEntry, RepairSummary } from "./deps-model";
 import type { ModRow } from "./model";
 
 /** 面板上进行中的动作，各占一格：一个动作结束只清自己那一格，不让仍在进行的另一个按钮恢复可点。 */
 export interface DepsBusy {
-  repair: boolean;
   orphans: boolean;
   /** 正在启用提供方的缺前置 id。 */
   enabling: ReadonlySet<string>;
 }
 
-export const DEPS_IDLE: DepsBusy = { repair: false, orphans: false, enabling: new Set() };
+export const DEPS_IDLE: DepsBusy = { orphans: false, enabling: new Set() };
 
 export interface ModDepsPanelProps {
   /** 体检读到时的内容；读取失败时为 null，改画 error。 */
@@ -68,7 +72,7 @@ export function ModDepsPanel({ view, error, lock, orphansLock, busy, onEnable, o
             <div className={styles.groupHead}>
               <h3 className={styles.groupTitle}>{DEPS_COPY.missingTitle(view.missing.length)}</h3>
               {view.repairable && (
-                <Button size="sm" icon="download" disabledReason={lock} loading={busy.repair} onClick={onRepair}>
+                <Button size="sm" icon="download" disabledReason={lock} onClick={onRepair}>
                   {DEPS_COPY.repair}
                 </Button>
               )}
@@ -220,6 +224,78 @@ function RelationSkeleton() {
     <div className={styles.list}>
       <Skeleton shape="text" width="70%" />
       <Skeleton shape="text" width="50%" />
+    </div>
+  );
+}
+
+/** 补装确认框正文换外形时与弹窗面板同一条弹簧。 */
+const MORPH: Transition = { layout: springs.morph };
+
+/** 补装确认框正文此刻能说什么。empty（全部无法自动安装）与 failed 时确认键一直不可按。 */
+export type RepairConfirmState =
+  | { kind: "loading" }
+  | { kind: "ready"; summary: RepairSummary }
+  | { kind: "empty"; unresolved: readonly string[] }
+  | { kind: "failed"; reason: string };
+
+export interface RepairConfirmBodyProps {
+  state: RepairConfirmState;
+  /** 正文换上结果的那一刻调用（加载门给出内容时，骨架出现过的已停够），确认框的按钮跟着这一刻换。 */
+  onSettled?: () => void;
+}
+
+/**
+ * 补装确认框的正文。计划到达前后是同一个组件：确认框原地换内容时它不重挂，加载门接着算，
+ * 等待期内就到了的不闪骨架，骨架出现过的停够最短时长再交叉淡化成内容。
+ */
+export function RepairConfirmBody({ state, onSettled }: RepairConfirmBodyProps) {
+  const gate = useLoadingGate(state.kind === "loading");
+  const shape = gate.view === "content" ? state.kind : "loading";
+  const settled = gate.view === "content";
+  // 布局副作用里换按钮：与正文换内容落在同一帧、同一次布局测量里，确认框与按钮一起形变一趟
+  useLayoutEffect(() => {
+    if (settled) onSettled?.();
+  }, [settled, onSettled]);
+  return (
+    <motion.div layout="position" layoutDependency={shape} transition={MORPH}>
+      <Loadable view={gate.view} busyLabel={DEPS_COPY.repairLoading} skeleton={<RepairSkeleton />}>
+        {() => <RepairSettled state={state} />}
+      </Loadable>
+    </motion.div>
+  );
+}
+
+function RepairSkeleton() {
+  return (
+    <div className={styles.confirmBody}>
+      <Skeleton shape="text" lines={2} />
+    </div>
+  );
+}
+
+function RepairSettled({ state }: { state: RepairConfirmState }) {
+  if (state.kind === "loading") throw new Error("加载门给出内容时补装计划一定已经到了");
+  if (state.kind === "failed") {
+    return (
+      <div className={styles.confirmBody}>
+        <p>{DEPS_COPY.repairPlanFailed(state.reason)}</p>
+      </div>
+    );
+  }
+  if (state.kind === "empty") {
+    return (
+      <div className={styles.confirmBody}>
+        <p>{DEPS_COPY.repairNothing}</p>
+        {state.unresolved.length > 0 && <p>{state.unresolved.join("、")}</p>}
+      </div>
+    );
+  }
+  const { summary } = state;
+  return (
+    <div className={styles.confirmBody}>
+      <p>{DEPS_COPY.repairBody(summary.targets, summary.downloadBytes)}</p>
+      <p>{summary.prerequisites.join("、")}</p>
+      {summary.unresolved.length > 0 && <p>{DEPS_COPY.repairUnresolved(summary.unresolved)}</p>}
     </div>
   );
 }

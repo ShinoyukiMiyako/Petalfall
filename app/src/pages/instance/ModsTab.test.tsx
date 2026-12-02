@@ -2279,6 +2279,7 @@ describe("依赖检查", () => {
   }
   const irisTarget = { platform: "modrinth" as const, project_id: "YL57xq9U", version_id: "YL57xq9U-v1", file_name: "iris.jar", title: "Iris", download_bytes: 1_048_576 };
   const repairTasks = () => launcher.state.tasks.filter((t) => t.spec.command === "install_mods");
+  const activeDialog = (): HTMLElement | null => document.querySelector<HTMLElement>('[data-sk-modal-layer]:not([data-exiting]) [role="dialog"]');
 
   it("没有问题、没有孤儿：不出现依赖检查卡", async () => {
     await open();
@@ -2383,7 +2384,7 @@ describe("依赖检查", () => {
     expect(repairTasks()).toEqual([]);
   });
 
-  it("缺少的前置都装不了：不开确认框，只发警示通知列出 mod id", async () => {
+  it("缺少的前置都装不了：框内原地说明并列出 mod id，确认键不可按、取消键改叫「关闭」", async () => {
     depIssues = [{ kind: "missing", id: "trinkets", required_by: ["handmade.jar"], disabled_providers: [] }];
     ipc.overrides.set(
       "plan_dependency_repair",
@@ -2400,12 +2401,17 @@ describe("依赖检查", () => {
     await open();
     click(button("安装缺少的前置", panel()));
     await flush();
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(toasts()).toContainEqual(["warning", "缺少的前置均无法自动安装。请在发现页搜索并手动安装。", "trinkets、cardinal"]);
+    expect(dialog().querySelector("h2")?.textContent).toBe("安装缺少的前置？");
+    expect(textOf(dialog())).toContain("缺少的前置均无法自动安装。请在发现页搜索并手动安装。");
+    expect(textOf(dialog())).toContain("trinkets、cardinal");
+    expect(button("安装", dialog()).getAttribute("aria-disabled")).toBe("true");
+    click(button("关闭", dialog()));
+    await flush();
+    expect(activeDialog()).toBeNull();
     expect(repairTasks()).toEqual([]);
   });
 
-  it("补装计划算不出来（离线）：错误通知写标题与后端原文，不开确认框", async () => {
+  it("补装计划算不出来（离线）：错误通知写标题，框内原地写明原因、确认键不可按、取消键改叫「关闭」", async () => {
     depIssues = [{ kind: "missing", id: "cloth-config", required_by: ["iris.jar"], disabled_providers: [] }];
     ipc.overrides.set("plan_dependency_repair", () => {
       throw new IpcError("network_failed", "网络请求失败");
@@ -2413,8 +2419,110 @@ describe("依赖检查", () => {
     await open();
     click(button("安装缺少的前置", panel()));
     await flush();
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(textOf(dialog())).toContain("未能计算需要安装的前置：网络请求失败");
+    expect(button("安装", dialog()).getAttribute("aria-disabled")).toBe("true");
+    expect(button("关闭", dialog())).toBeTruthy();
     expect(toasts().map(([tone, title]) => [tone, title])).toContainEqual(["error", "无法安装缺少的前置"]);
+  });
+
+  it("补装计划还在联网：点了马上开框且确认键不可按；骨架停够后原地换内容并放开确认", async () => {
+    depIssues = [{ kind: "missing", id: "cloth-config", required_by: ["iris.jar"], disabled_providers: [] }];
+    const pending = deferred<DependencyRepairPlan>();
+    ipc.overrides.set("plan_dependency_repair", () => pending.promise);
+    ipc.overrides.set("install_missing_dependencies", () => new Promise(() => undefined));
+    await open();
+    click(button("安装缺少的前置", panel()));
+    await flush();
+    expect(activeDialog()?.querySelector("h2")?.textContent).toBe("安装缺少的前置？");
+    const confirmBtn = button("安装", dialog());
+    expect(confirmBtn.getAttribute("aria-disabled")).toBe("true");
+
+    // 超过等待期骨架出现后，计划才回来：骨架停够最短时长前确认键仍不可按
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LOADING_DELAY_MS + 100);
+    });
+    pending.resolve({ targets: [irisTarget], items: [plannedItem("Cloth Config", "cloth-config-11.jar", 1_048_576)], skipped: [], unresolved: [] });
+    await flush();
+    expect(confirmBtn.getAttribute("aria-disabled")).toBe("true");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LOADING_DELAY_MS);
+    });
+    expect(textOf(dialog())).toContain("Cloth Config");
+    expect(confirmBtn.getAttribute("aria-disabled")).toBeNull();
+    click(confirmBtn);
+    await flush();
+    expect(repairTasks()).toHaveLength(1);
+  });
+
+  it("补装计划等待期间被别的确认顶掉：晚到的计划不顶掉新的确认框，也不入队", async () => {
+    depIssues = [{ kind: "missing", id: "cloth-config", required_by: ["iris.jar"], disabled_providers: [] }];
+    const pending = deferred<DependencyRepairPlan>();
+    ipc.overrides.set("plan_dependency_repair", () => pending.promise);
+    await open();
+    click(button("安装缺少的前置", panel()));
+    await flush();
+    expect(activeDialog()?.querySelector("h2")?.textContent).toBe("安装缺少的前置？");
+
+    let otherResult: boolean | undefined;
+    act(() => {
+      void shell.confirm({ title: "移除 Iris？", confirmLabel: "移除", tone: "danger" }).then((ok) => {
+        otherResult = ok;
+      });
+    });
+    await flush();
+    expect(activeDialog()?.querySelector("h2")?.textContent).toBe("移除 Iris？");
+
+    pending.resolve({ targets: [irisTarget], items: [plannedItem("Cloth Config", "cloth-config-11.jar", 1_048_576)], skipped: [], unresolved: [] });
+    await flush();
+    expect(activeDialog()?.querySelector("h2")?.textContent).toBe("移除 Iris？");
+    expect(otherResult).toBeUndefined();
+
+    click(button("移除", dialog()));
+    await flush();
+    expect(otherResult).toBe(true);
+    expect(repairTasks()).toEqual([]);
+  });
+
+  it("补装计划等待期间切到别的实例页：确认框关闭，晚到的计划不再弹出、也不给原实例入队", async () => {
+    const OTHER = "另一个实例";
+    instances = [
+      instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 4 }),
+      instanceDto(OTHER, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 0 }),
+    ];
+    depIssues = [{ kind: "missing", id: "cloth-config", required_by: ["iris.jar"], disabled_providers: [] }];
+    const pending = deferred<DependencyRepairPlan>();
+    ipc.overrides.set("plan_dependency_repair", () => pending.promise);
+    await open();
+    click(button("安装缺少的前置", panel()));
+    await flush();
+    expect(activeDialog()?.querySelector("h2")?.textContent).toBe("安装缺少的前置？");
+
+    act(() => nav.go({ page: "instance", id: OTHER, tab: "mods" }));
+    await flush();
+    expect(activeDialog()).toBeNull();
+
+    pending.resolve({ targets: [irisTarget], items: [plannedItem("Cloth Config", "cloth-config-11.jar", 1_048_576)], skipped: [], unresolved: [] });
+    await flush();
+    expect(activeDialog()).toBeNull();
+    expect(repairTasks()).toEqual([]);
+  });
+
+  it("补装计划等待期间点取消：确认框关闭，晚到的计划不再重开、也不入队", async () => {
+    depIssues = [{ kind: "missing", id: "cloth-config", required_by: ["iris.jar"], disabled_providers: [] }];
+    const pending = deferred<DependencyRepairPlan>();
+    ipc.overrides.set("plan_dependency_repair", () => pending.promise);
+    await open();
+    click(button("安装缺少的前置", panel()));
+    await flush();
+    click(button("取消", dialog()));
+    await flush();
+    expect(activeDialog()).toBeNull();
+
+    pending.resolve({ targets: [irisTarget], items: [plannedItem("Cloth Config", "cloth-config-11.jar", 1_048_576)], skipped: [], unresolved: [] });
+    await flush();
+    expect(activeDialog()).toBeNull();
+    expect(repairTasks()).toEqual([]);
   });
 
   it("孤儿前置：列出名字，「移除这些前置」先确认名字与大小，确认后逐个移除", async () => {
