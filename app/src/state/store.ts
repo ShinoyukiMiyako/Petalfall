@@ -2247,9 +2247,7 @@ export class LauncherStore {
     const pending = this.raw.tasks.filter((t) => isActiveTask(t) && t.instanceId === instanceId);
     if (pending.length === 0) return;
     const now = Date.now();
-    this.set((raw) => ({
-      tasks: trimHistory(pending.reduce((tasks, t) => (t.status === "queued" ? markCancelled(tasks, t.id, now) : tasks), raw.tasks)),
-    }));
+    this.set((raw) => ({ tasks: trimHistory(this.cancelQueued(raw.tasks, pending.filter((t) => t.status === "queued"), now)) }));
     this.tasksChanged();
     const ids = new Set(pending.map((t) => t.id));
     await Promise.all(this.raw.tasks.filter((t) => ids.has(t.id) && t.status === "running").map((t) => this.requestCancel(t)));
@@ -2259,6 +2257,15 @@ export class LauncherStore {
       STOP_TIMEOUT_MS,
       () => new Error(`「${instanceId}」的 ${pending.length} 个任务没能及时取消`),
     );
+  }
+
+  /**
+   * 把排着的任务标为取消。其中的复制还没开工，副本建不成，挂在副本名下排着的任务（在副本上升级）一并取消（见 strandedByClone）：
+   * 复制一取消就不再挡着它们，留着的话调度会接着把它们拉起来，升级一个不存在、或者此间被别的实例占了这个名字的实例。
+   */
+  private cancelQueued(tasks: Task[], queued: readonly Task[], now: number): Task[] {
+    const stranded = queued.flatMap((t) => (t.spec.command === CLONE_TASK_COMMAND ? strandedByClone(tasks, t) : []));
+    return [...queued, ...stranded].reduce((acc, t) => markCancelled(acc, t.id, now), tasks);
   }
 
   /** 任务表变化后：防抖写日志、调度空出来的通道、撤下所报任务都已离开失败的失败通知。 */
@@ -4150,7 +4157,7 @@ export class LauncherStore {
       async cancelTask(id) {
         const task = store.findTask(id);
         if (task.status === "queued") {
-          store.set((raw) => ({ tasks: trimHistory(markCancelled(raw.tasks, id, Date.now())) }));
+          store.set((raw) => ({ tasks: trimHistory(store.cancelQueued(raw.tasks, [task], Date.now())) }));
           store.pushToast("info", TASK_TOAST.cancelled(task.title).title);
           store.tasksChanged();
           return;
@@ -4161,7 +4168,8 @@ export class LauncherStore {
       },
       async cancelAllTasks() {
         const active = store.raw.tasks.filter(isActiveTask);
-        await Promise.all(active.map((t) => actions.cancelTask(t.id)));
+        // 取消排着的复制会连带取消副本名下排着的任务，轮到它们时已经结束，跳过
+        await Promise.all(active.map((t) => (store.raw.tasks.some((x) => x.id === t.id && isActiveTask(x)) ? actions.cancelTask(t.id) : undefined)));
       },
       retryTask(id) {
         const task = store.findTask(id);

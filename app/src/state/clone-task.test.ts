@@ -204,6 +204,73 @@ describe("失败与取消", () => {
     expect(store.getState().toasts.filter((t) => t.tone === "error")).toEqual([]);
   });
 
+  it("复制还在排队时被取消：排在副本名下的升级同一次更新里取消，一次也不发给后端，只有一条取消通知", async () => {
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+    ipc.overrides.set("upgrade_instance", () => new Promise(() => undefined));
+    await store.actions.repairInstance("生存");
+    const upgrade = await upgradeOnCopy();
+    await settle();
+    const clone = store.getState().tasks.find((t) => t.spec.command === "clone_instance");
+    expect(store.getState().tasks.map((t) => [t.spec.command, t.status])).toEqual([
+      ["repair_instance", "running"],
+      ["clone_instance", "queued"],
+      ["upgrade_instance", "queued"],
+    ]);
+    await store.actions.cancelTask(clone?.id ?? "");
+    await settle();
+    expect(store.getState().tasks.map((t) => [t.spec.command, t.status])).toEqual([
+      ["repair_instance", "running"],
+      ["clone_instance", "cancelled"],
+      ["upgrade_instance", "cancelled"],
+    ]);
+    expect(store.getState().tasks.find((t) => t.id === upgrade)?.status).toBe("cancelled");
+    expect(callsOf(ipc, "clone_instance")).toEqual([]);
+    expect(callsOf(ipc, "upgrade_instance")).toEqual([]);
+    expect(toastRows().slice(-1)).toEqual([["info", "已取消：复制「生存」", undefined]]);
+  });
+
+  it("删除源实例时复制还在排队：复制随源实例取消，排在副本名下的升级一并取消，不发给后端", async () => {
+    const repair = deferred<unknown>();
+    ipc.overrides.set("repair_instance", () => repair.promise);
+    ipc.overrides.set("cancel_task", () => {
+      repair.reject(cancelledError());
+      return true;
+    });
+    ipc.overrides.set("upgrade_instance", () => new Promise(() => undefined));
+    ipc.overrides.set("delete_instance", () => {
+      instances = instances.filter((i) => i.id !== "生存");
+      return null;
+    });
+    await store.actions.repairInstance("生存");
+    await upgradeOnCopy();
+    await settle();
+    await store.actions.deleteInstance("生存", 0);
+    await settle();
+    expect(store.getState().tasks.map((t) => [t.spec.command, t.status])).toEqual([
+      ["repair_instance", "cancelled"],
+      ["clone_instance", "cancelled"],
+      ["upgrade_instance", "cancelled"],
+    ]);
+    expect(callsOf(ipc, "upgrade_instance")).toEqual([]);
+  });
+
+  it("全部取消：排着的复制连带取消的升级不再单独取消一次，整批不报错", async () => {
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+    ipc.overrides.set("upgrade_instance", () => new Promise(() => undefined));
+    await store.actions.repairInstance("生存");
+    await upgradeOnCopy();
+    await settle();
+    await store.actions.cancelAllTasks();
+    await settle();
+    expect(store.getState().tasks.map((t) => [t.spec.command, t.status])).toEqual([
+      ["repair_instance", "running"],
+      ["clone_instance", "cancelled"],
+      ["upgrade_instance", "cancelled"],
+    ]);
+    expect(callsOf(ipc, "cancel_task")).toHaveLength(1);
+    expect(callsOf(ipc, "upgrade_instance")).toEqual([]);
+  });
+
   it("复制成功：排在副本名下的升级随后在副本上开工，就地备份存档关着", async () => {
     const pending = deferred<CloneOutcomeDto>();
     ipc.overrides.set("clone_instance", () => pending.promise);
