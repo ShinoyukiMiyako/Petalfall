@@ -263,7 +263,10 @@
     ],
     "added_warnings": [
       "player_name_chars",
-      "auto_memory_short"
+      "auto_memory_short",
+      "mod_missing_dependency",
+      "mod_dependency_version",
+      "mod_duplicate"
     ]
   }
 }

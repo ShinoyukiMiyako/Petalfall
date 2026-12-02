@@ -343,6 +343,9 @@ function LaunchWarnings({ warnings, ops, onTab, onRename }: { warnings: CrashRep
       case "instance_settings":
         onTab("settings");
         return;
+      case "open_mods":
+        onTab("mods");
+        return;
     }
   };
   // 后端每种提醒至多记一次，按启动阶段的先后排；这里只防重复的键

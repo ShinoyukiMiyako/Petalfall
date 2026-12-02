@@ -745,6 +745,9 @@ export const LAUNCH_WARNING_CODES = [
   "instance_name",
   "onedrive_folder",
   "icloud_folder",
+  "mod_missing_dependency",
+  "mod_dependency_version",
+  "mod_duplicate",
   "long_player_name",
   "player_name_chars",
   "jvm_memory_unit",
@@ -753,8 +756,11 @@ export const LAUNCH_WARNING_CODES = [
   "auto_memory_short",
 ] as const satisfies readonly LaunchWarningCode[];
 
-/** 提醒上的动作：更换游戏目录去设置的「游戏」分区，重命名实例在头图就地改名，管理账户去账户页，打开实例设置切到实例的「设置」标签。 */
-export type LaunchWarningActionKind = "change_game_dir" | "rename_instance" | "manage_accounts" | "instance_settings";
+/**
+ * 提醒上的动作：更换游戏目录去设置的「游戏」分区，重命名实例在头图就地改名，管理账户去账户页，打开实例设置切到实例的「设置」标签，
+ * 查看 Mod 切到实例的 Mod 标签。
+ */
+export type LaunchWarningActionKind = "change_game_dir" | "rename_instance" | "manage_accounts" | "instance_settings" | "open_mods";
 
 export interface LaunchWarningCopy {
   title: string;
@@ -765,6 +771,7 @@ export interface LaunchWarningCopy {
 const CHANGE_GAME_DIR = { kind: "change_game_dir", label: "更换游戏目录" } as const;
 const OPEN_INSTANCE_SETTINGS = { kind: "instance_settings", label: CRASH_COPY.openInstanceSettings } as const;
 const MANAGE_ACCOUNTS = { kind: "manage_accounts", label: "管理账户" } as const;
+const OPEN_MODS = { kind: "open_mods", label: "查看 Mod" } as const;
 
 /** 启动提醒不中断启动：加载时只写 warn 日志，崩溃后在诊断页的「这次启动时的提醒」里按这张表呈现。 */
 export const LAUNCH_WARNING: Readonly<Record<LaunchWarningCode, LaunchWarningCopy>> = {
@@ -788,6 +795,22 @@ export const LAUNCH_WARNING: Readonly<Record<LaunchWarningCode, LaunchWarningCop
     title: "游戏目录位于 iCloud 中",
     body: "iCloud 同步时会占用或替换正在读写的文件，存档与 Mod 可能无法完整读取。请更换为不在 iCloud 中的游戏目录。",
     action: CHANGE_GAME_DIR,
+  },
+  // 缺的是哪些、谁要它们写在启动日志里，Mod 页的依赖检查也会逐项列出
+  mod_missing_dependency: {
+    title: "缺少前置 Mod",
+    body: "部分 Mod 需要的前置未安装或已停用，游戏可能无法启动。缺少的前置见启动日志与 Mod 页。",
+    action: OPEN_MODS,
+  },
+  mod_dependency_version: {
+    title: "前置 Mod 版本不符",
+    body: "部分 Mod 要求的前置版本与已安装的版本不一致，游戏可能无法启动。请在 Mod 页更新相应的前置。",
+    action: OPEN_MODS,
+  },
+  mod_duplicate: {
+    title: "存在重复的 Mod",
+    body: "同一个 Mod 安装了多份，游戏可能无法启动。请在 Mod 页移除多余的文件。",
+    action: OPEN_MODS,
   },
   long_player_name: {
     title: "角色名超过 16 个字符",
@@ -902,6 +925,9 @@ export const TASK_TEXT = {
   /** 新实例就绪后接着装的开局 Mod（一个组合任务）。 */
   starterTitle: (count: number) => `安装 ${count} 个开局 Mod`,
   starterDetail: instanceMention,
+  /** Mod 页依赖检查里的「安装缺少的前置」：对缺前置的几个 Mod 各重装一次当前版本，只补它们缺的前置（一个组合任务）。 */
+  depRepairTitle: "安装缺少的前置",
+  depRepairDetail: (instance: string, count: number) => `为${instanceMention(instance)}中 ${count} 个 Mod 安装缺少的前置`,
   javaTitle: (major: number) => `下载 Java ${major}`,
   javaDetailPending: "Mojang 运行时 · 手动",
   javaDetail: (version: string) => `Mojang ${version} · 手动`,
@@ -1249,6 +1275,7 @@ export const TASK_TOAST = {
   openContainingAction: "打开所在文件夹",
   duplicate: (name: string) => ({ title: `${name} 已在下载队列中` }),
   starterInstalled: (instance: string, count: number) => ({ title: `已为「${instance}」安装 ${count} 个 Mod` }),
+  depRepaired: (instance: string) => ({ title: `「${instance}」缺少的前置已安装完成` }),
   /** 新建时勾了沿用默认设置、安装结果却是跳过：就绪通知之后补一条，正文说原因。 */
   templateSkipped: (instance: string, reason: TemplateSkipReason) => ({ title: `「${instance}」未沿用默认设置`, body: TEMPLATE_SKIP_REASON[reason] }),
   /** 要装的 Mod 连同前置都已在实例里，不入队。 */

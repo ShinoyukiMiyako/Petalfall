@@ -6,13 +6,13 @@ import { lastCrash, lastLaunchLog, type CrashReportDto, type LaunchLogDto } from
 import { listHistory, rollbackChecks, type HistoryEvent, type RollbackCheck } from "../../ipc/history";
 import { getInstanceSettings, listInstanceContent, previewInstanceMove, type InstanceContentDto, type MovePreviewDto } from "../../ipc/instances";
 import { previewModpackExport, type ModpackExportPreviewDto } from "../../ipc/modpack";
-import { checkUpdates, listMods, modUpdateChangelog, type InstalledMod, type ModChangelog, type UpdateCandidate } from "../../ipc/mods";
+import { checkUpdates, listMods, modDependencyReport, modUpdateChangelog, type InstalledMod, type ModChangelog, type ModDependencyReport, type UpdateCandidate } from "../../ipc/mods";
 import { invalidate, resources, useResource, type ResourceResult } from "../resource";
 
 export type { CrashClueDto, CrashReportDto, CrashSuspectDto, LaunchLogDto } from "../../ipc/diagnostics";
 export type { HistoryEvent, RollbackCheck } from "../../ipc/history";
 export type { InstanceContentDto, MoveBlockerDto, MovePreviewDto, PackDto, ResourcePackDto, ShaderPackDto, WorldDto } from "../../ipc/instances";
-export type { InstalledMod, ModChangelog, ModMetadata, ModSource, UpdateCandidate, UpdateHold } from "../../ipc/mods";
+export type { DependencyIssue, DependencyRepairPlan, InstalledMod, ModChangelog, ModDependencyNode, ModDependencyReport, ModMetadata, ModSource, RepairTarget, UnresolvedRequirement, UpdateCandidate, UpdateHold } from "../../ipc/mods";
 export { EXPORT_EXTRAS } from "../../ipc/modpack";
 export type { ExportBundledModDto, ExportExtra, ExportExtraStatDto, ModpackExportOptions, ModpackExportPreviewDto } from "../../ipc/modpack";
 
@@ -35,6 +35,11 @@ async function readMods(id: string): Promise<InstalledMod[]> {
 /** mods:<id> —— 启停、移除、更新、回滚后失效；玩家也会在启动器外改 mods 目录，切到 Mod 页与窗口回到前台时重读。 */
 export function useInstanceMods(id: string | null): ResourceResult<InstalledMod[]> {
   return useResource(key("mods", id), () => readMods(need(id)));
+}
+
+/** mods:<id>:deps —— 依赖体检；随 mods:<id> 前缀一起失效。Mod 页重读列表时要一并 refresh。 */
+export function useModDependencies(id: string | null): ResourceResult<ModDependencyReport> {
+  return useResource(key("mods", id, "deps"), () => modDependencyReport(need(id)));
 }
 
 /** content:<id> —— 资源包、光影、存档；装资源包、光影、数据包后与游戏退出后失效。 */

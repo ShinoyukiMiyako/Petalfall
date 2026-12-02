@@ -157,6 +157,12 @@ pub enum LaunchWarning {
     /// 自动分配的内存可能不够：估计的需求被本机上限（物理内存的一半或 32 位 Java）封顶，或启动时的空闲内存
     /// 少于这次分配的量（见 [`crate::memory::auto_memory_warnings`]）。
     AutoMemoryShort,
+    /// 已启用的 Mod 缺必需前置，或前置已停用（见 [`petalfall_modplatform::depcheck`]）。
+    ModMissingDependency,
+    /// 前置的版本不满足要求方的约束。
+    ModDependencyVersion,
+    /// 同一个 mod id 有两个及以上已启用的文件。
+    ModDuplicate,
 }
 
 impl LaunchWarning {
@@ -174,7 +180,11 @@ impl LaunchWarning {
             | LaunchWarning::JvmMemoryUnit
             | LaunchWarning::JvmMinOverMax
             | LaunchWarning::JvmMaxTooLow => true,
-            LaunchWarning::PlayerNameChars | LaunchWarning::AutoMemoryShort => false,
+            LaunchWarning::PlayerNameChars
+            | LaunchWarning::AutoMemoryShort
+            | LaunchWarning::ModMissingDependency
+            | LaunchWarning::ModDependencyVersion
+            | LaunchWarning::ModDuplicate => false,
         }
     }
 
@@ -187,7 +197,10 @@ impl LaunchWarning {
             LaunchWarning::GamePath
             | LaunchWarning::InstanceName
             | LaunchWarning::OnedriveFolder
-            | LaunchWarning::IcloudFolder => LaunchStage::VerifyFiles,
+            | LaunchWarning::IcloudFolder
+            | LaunchWarning::ModMissingDependency
+            | LaunchWarning::ModDependencyVersion
+            | LaunchWarning::ModDuplicate => LaunchStage::VerifyFiles,
             LaunchWarning::JvmMemoryUnit
             | LaunchWarning::JvmMinOverMax
             | LaunchWarning::JvmMaxTooLow
@@ -4807,6 +4820,9 @@ mod tests {
             LaunchWarning::JvmMinOverMax,
             LaunchWarning::JvmMaxTooLow,
             LaunchWarning::AutoMemoryShort,
+            LaunchWarning::ModMissingDependency,
+            LaunchWarning::ModDependencyVersion,
+            LaunchWarning::ModDuplicate,
         ];
         let json = serde_json::to_value(all).unwrap();
         assert_eq!(
@@ -4820,7 +4836,10 @@ mod tests {
                 "jvm_memory_unit",
                 "jvm_min_over_max",
                 "jvm_max_too_low",
-                "auto_memory_short"
+                "auto_memory_short",
+                "mod_missing_dependency",
+                "mod_dependency_version",
+                "mod_duplicate"
             ])
         );
         let back: Vec<LaunchWarning> = serde_json::from_value(json).unwrap();
@@ -4916,13 +4935,16 @@ mod tests {
     /// 启动按阶段先后记提醒，任一组合存下再读回都与原样相同。
     #[test]
     fn every_combination_of_warnings_survives_the_round_trip() {
-        const LAUNCH_ORDER: [LaunchWarning; 10] = [
+        const LAUNCH_ORDER: [LaunchWarning; 13] = [
             LaunchWarning::LongPlayerName,
             LaunchWarning::PlayerNameChars,
             LaunchWarning::GamePath,
             LaunchWarning::InstanceName,
             LaunchWarning::OnedriveFolder,
             LaunchWarning::IcloudFolder,
+            LaunchWarning::ModMissingDependency,
+            LaunchWarning::ModDependencyVersion,
+            LaunchWarning::ModDuplicate,
             LaunchWarning::JvmMemoryUnit,
             LaunchWarning::JvmMinOverMax,
             LaunchWarning::JvmMaxTooLow,
