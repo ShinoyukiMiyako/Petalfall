@@ -1,0 +1,13 @@
+{
+  "manifest_version": 1,
+  "id": "org.example.probe.eval-attempts",
+  "name": "动态求值探针",
+  "description": "逐个尝试从字符串生成代码的入口，并列出各自的结果。",
+  "version": "1.0.0",
+  "api": 1,
+  "main": "main.js",
+  "license": "MIT",
+  "contributes": {
+    "instance_panels": [{ "id": "eval", "title": "动态求值", "estimated_rows": 12 }]
+  }
+}

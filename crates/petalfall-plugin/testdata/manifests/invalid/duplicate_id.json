@@ -1,0 +1,22 @@
+{
+  "manifest_version": 1,
+  "id": "net.example.notice-board",
+  "name": "服务器公告板",
+  "description": "在实例页显示服务器公告。",
+  "version": "1.3.0",
+  "api": 1,
+  "main": "main.js",
+  "license": "MIT",
+  "contributes": {
+    "commands": [
+      {
+        "id": "refresh",
+        "title": "刷新服务器公告"
+      },
+      {
+        "id": "refresh",
+        "title": "再次刷新"
+      }
+    ]
+  }
+}

@@ -38,6 +38,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 | L1 | `petalfall-auth` | 微软登录（设备码、XBL、XSTS、Minecraft 令牌）、离线账户、Yggdrasil 外置登录、DPAPI 凭据存储 | base |
 | L1 | `petalfall-java` | 本机 Java 探测（托管目录、手动添加、注册表 HKLM 与 HKCU、JAVA_HOME、常见目录、PATH）与识别缓存、单次 `java -version` 限时 10 秒、运行时完整性检查、按主版本挑选（跳过不完整的）、Mojang 托管运行时的清单与安装计划 | base |
 | L1 | `petalfall-download` | 单文件下载引擎（Range 分块、分片续传、按源重试）、批量并发池（同主机多连接轮转）、换源调度、测速、主机熔断、吞吐看门狗、带作用域的下载凭据、取消令牌 | base |
+| L1 | `petalfall-plugin` | 插件的契约与沙箱运行时：清单与权限、接口级别与能力表、界面描述的校验、插件登记表，以及在 wasmi 里跑内置 JS 引擎的运行时（见「插件运行时」）；宿主能力由上层实现 `HostServices` 提供。还没有 crate 依赖它，外壳、调试命令行与安装包里都没有插件运行时 | base |
 | L2 | `petalfall-instance` | 实例发现、命名规则、实例设置、未完成标记、版本隔离判定、存档与资源包读取、存档备份的文件层（打包、清单、保留策略、恢复、改名搬运）、移入回收站；只读写本地文件 | base, version |
 | L2 | `petalfall-install` | 原版、Fabric、Quilt、Forge、NeoForge 安装（含 Forge 处理器子进程），库、资源与 natives 补全 | base, version, download |
 | L2 | `petalfall-modplatform` | Modrinth v2（组织信息走 v3 的 `/organizations`，v2 没有组织路由）与 CurseForge v1 客户端、聚合搜索、本地 Mod 扫描与元数据缓存、CurseForge 的 CDN 下载凭据与文件指纹、平台不给下载地址的 CurseForge 文件按编号与文件名拼出 CDN 地址并探测能否下载 | base, download |
@@ -246,6 +247,31 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - 装不回的情形在写标记之前拒绝，报 `instance_failed`（`detail.reason` 写明原因），标记不动：没有装加载器（原版）；叠着 OptiFine 或 LiteLoader（外部安装器写进版本 JSON 的，这里装不了，重装还会把它们丢掉）；读不出加载器的版本号（Fabric / Quilt 缺版本号时安装器会改装推荐版，版本号就变了）；读不出游戏版本号。同时装着几个加载器时 NeoForge 排在 Forge 前面取主加载器。版本号来自本地版本 JSON，同样会拼进安装器地址，不是单个安全路径段的同样在写标记之前拒绝，报 `install_unsafe_path`。
 - `install-record.json`（实例元数据目录）在实例装好时写下，内容是 `InstallSpec`：实际装上的游戏版本、加载器与加载器版本。Fabric / Quilt 没指定版本时装的是当时的推荐版，日后修复时推荐版可能已经变了，所以记装上的而不是请求的；不记 `use_template`，重装时实例里已经有玩家自己的设置。版本 JSON 被手工删掉或写坏时，这时已经没有未完成标记，只有这份记录说得出该重装什么。
 - 前端：重装的任务命令参数里带 `reinstallLoader`，重试与重启后恢复都原样带着；启动失败卡（失败码 `loader_library_missing`）、实例管理卡与修复横幅上的按钮都叫「重新安装加载器」。
+
+### 插件运行时
+
+`petalfall-plugin` 把内置的 JS 引擎关在 WASM 沙箱里：每个插件一个 wasmi 实例（一个 `Store`），里面跑由 QuickJS-NG 编成的模块 `petalfall-js.wasm`，插件只能经模块的 4 个导入找宿主做事。给插件作者的契约是 `crates/petalfall-plugin/contract/petalfall.d.ts`；宿主与模块之间的二进制接口在 `abi.rs`，两侧随同一份源码编译、一起发布，可以随时改，不对外承诺。
+
+- 二进制接口（`abi.rs`）：
+  - 导入模块名 `petalfall`，恰好 4 个函数：`host_call`（把一次宿主调用排进队列）、`interrupt`（QuickJS 的中断回调）、`now_ms`（墙钟）、`log`（console 输出）。模块不带任何 WASI 导入：wasi-libc 用到的系统接口由 `plugin-runtime/glue/wasi-stubs.c` 就地定义，时钟转到 `now_ms`，写文件描述符一律丢弃，随机数由启动配置里的种子派生。
+  - 导出：`_initialize`、`pf_alloc`、`pf_free`、`pf_boot`（建引擎、设堆上限与中断回调、求值 `prelude.js`）、`pf_load`（把 `main.js` 作为 ES 模块求值，等 `activate(ctx)` 落定；不许 `import` 别的模块）、`pf_dispatch`（面板渲染、面板事件、命令）、`pf_resolve`（落定一次宿主调用）、`pf_output_ptr`、`pf_output_len`，以及线性内存 `memory`。`RuntimeModule::load` 核对导入恰好是这 4 个、导出与签名齐全，对不上报 `ModuleError`。
+  - 缓冲区的归属：宿主写进模块的数据用 `pf_alloc(len)` 申请，模块多给 1 字节、在末尾补 NUL 后就地交给 `JS_Eval` 与 `JS_ParseJSON`；导出函数不接管它，宿主在调用返回后自己 `pf_free`，不是 `pf_alloc` 得来的指针不得传入。输出缓冲区归模块，在下一次调用导出函数之前有效，宿主不释放。
+  - 宿主调用走「排队加落定」：JS 经 `host_call` 排队，顶层调用返回 `PENDING`；宿主在异步一侧对每个调用依次做 `HostCall::from_wire`、`Grants::check` 与限频，`settings.get` 与 `settings.all` 由运行时用 `LoadedPlugin.settings` 直接回答，其余并发交给 `HostServices::call`，结果经 `pf_resolve` 落定回去，直到顶层调用落定。每一步都是一次普通的同步调用，不靠引擎把执行停在导入里，换引擎时调用循环不用改。只有至少一个宿主调用没落定时才返回 `PENDING`；顶层 Promise 已不可能落定时报脚本异常。JS 没有 await 的宿主调用（例如不 await 的 `petalfall.notify`）在顶层调用落定后照常交给宿主执行完，结果不再交回 JS。
+  - 状态码：`SETTLED_OK`（输出是处理函数返回值的 JSON）、`SETTLED_ERR`（输出 `{message, stack}`）、`PENDING`、`INTERRUPTED`、`OUT_OF_MEMORY`、`PROTOCOL`（插件没登记处理函数时 `reason` 为 `handler_missing`，另带 `kind` 与 `id`）。`INTERRUPTED` 与 `OUT_OF_MEMORY` 报过一次就粘住，引擎状态不再可信，之后所有导出调用原样返回它。
+- 模块的构建与钉版本（`plugin-runtime/`）：
+  - `bash plugin-runtime/build.sh` 编出 `plugin-runtime/out/petalfall-js.wasm` 与同名的 `.sha256`，只在 Linux 与 Windows 的 Git Bash 上跑。工具与源码钉在 `versions.env`：wasi-sdk 34（自带的 clang 报告的版本是 23.1.0-rc3）的 Linux、Windows 两个发行包，与 QuickJS-NG v0.18.0 的源码包，各带 SHA-256，升级时两者同时改。下载缓存在 `plugin-runtime/.cache/`，缓存里的文件每次构建也照样核对。
+  - 只编引擎本体（该 tag 的 `CMakeLists.txt` 里 `qjs_sources` 那一份，不含标准库 `quickjs-libc.c`），加 `glue/runtime.c`、`glue/wasi-stubs.c` 与用 `#embed` 嵌进去的 `prelude.js`。两个平台要编出逐字节相同的模块：源码先统一成 LF，`-ffile-prefix-map` 与 `-ffile-reproducible` 抹掉绝对路径与路径分隔符的差异。C 栈 1 MiB 放在线性内存最前面（`--stack-first`），栈溢出越过地址 0 即陷入，不会悄悄改写静态数据。脚本最后解析导入段，不是恰好 4 个 `petalfall.*` 函数即失败。
+  - 模块不随 cargo 自动重编，改了 `plugin-runtime/` 要重跑脚本。`crates/petalfall-plugin` 的测试读环境变量 `PETALFALL_JS_RUNTIME` 指的文件，没设时读上面的产物；探针插件的目录可由 `PETALFALL_PLUGIN_PROBES` 换掉，把测试程序拷到别的机器上跑门槛时用。
+  - 编进模块的第三方代码是 QuickJS-NG 与 wasi-libc，`app/scripts/third-party-licenses.mjs` 只看 cargo 与 npm 的依赖树，看不到它们。
+- 限额与时长（`limits.rs`，运行时、宿主与清单、界面的校验都从这里取值，不各写一份）：
+  - 内存：每个实例的线性内存上限 64 MiB（`MEMORY_LIMIT_BYTES`，由 `StoreLimits` 执行），JS 堆上限 56 MiB（`JS_HEAP_LIMIT_BYTES`），低一截好让内存不足先在 JS 里抛出。堆上限在 QuickJS 的分配函数这一层执行（`JS_NewRuntime2` 带自己的分配函数），不用 `JS_SetMemoryLimit`：QuickJS 按上限拒绝时不经过分配函数，堆满到连错误对象都建不出来时抛出的是 `null`，内存不足的错误又可能不带说明文字，只有在分配函数里看到拒绝才分得清内存不足与插件自己 `throw null`。因此计的是 malloc 实际交出的字节（`malloc_usable_size`），不是 QuickJS 按块记的账。QuickJS-NG 0.18 把所有 InternalError 设为不可捕获，内存不足时抛的就是它，插件接不住，落到顶层报 `OUT_OF_MEMORY`；堆满到建不出错误对象时抛的 `null` 插件接得住，接住了就按它的返回值算。
+  - 时长：面板渲染与面板事件 2 秒（`RENDER_BUDGET`）、命令 10 秒（`COMMAND_BUDGET`）、激活 2 秒（`ACTIVATE_BUDGET`），按沙箱内的执行时间计，不含等宿主 I/O 的时间：按墙钟算的话，事件处理里等一次联网请求就会超出渲染预算。整次调用另有 60 秒的墙钟上限（`CALL_WALL_LIMIT`），兜住链式等待。超限报 `Timeout { limit_ms }`。
+  - 打断执行有两条路。主路是 `interrupt` 导入：QuickJS 每执行一定数量的字节码调一次，宿主在这里看预算与取消。它按字节码条数计、不按时间计，循环体里是一次很重的 C 内置函数（大对象的 JSON 序列化、垃圾回收）时，两次回调之间实测隔了十分钟以上。兜底的是燃料：导出函数走 wasmi 的可恢复调用，每片 5000 万燃料（`FUEL_SLICE`），一片用完回到宿主查一次预算、墙钟与取消，没到限就续一片。不按「每毫秒燃料乘预算」给一个总量：wasmi 按块计费，release 构建下 JS 解释器每毫秒约耗 6 亿燃料，几乎全在 C 代码里的 JSON 往返约 460 万，差一百多倍，单一总量兜不住两类代码。按现在的片大小，解释器每片八十多微秒，C 代码超限后最多多跑十毫秒上下。
+  - 限频：联网每分钟 60 次（`FETCH_PER_MINUTE`）、通知每分钟 3 次（`NOTIFY_PER_MINUTE`），窗口按插件 id 挂在运行时上，不随实例走：实例作废重建后次数照算，插件不能靠让自己崩溃来重置。同时在等的宿主调用至多 64 个（`MAX_PENDING_HOST_CALLS`），单次请求 JSON 至多 `HOST_CALL_MAX_BYTES`，超了 JS 侧立即拒绝，不交给宿主。
+  - 失败的归类（`CallError::counts_as_crash`）：`Timeout`、`OutOfMemory`、`Trap`、`Protocol` 计为崩溃，实例作废并立即释放 `Store`；`Cancelled` 作废实例但不计崩溃，在途的宿主调用随 future 一起丢弃；`Script`、`InvalidView`、`HandlerMissing` 不作废实例。还没进沙箱就已取消的调用直接返回 `Cancelled`，不碰实例。崩溃计数与停用（`CRASH_LIMIT`、`CRASH_WINDOW`）、空闲释放（`IDLE_RELEASE`）由接入方的插件管理实现。
+  - 界面：渲染与事件的输出先过 `validate_view`（512 KiB、2000 个节点、深 12 层、单个字符串 4 KiB、事件负载 4 KiB，`openUrl` 的主机须落在清单 `open_url` 权限声明的范围内），不合格报 `InvalidView`。嵌套超过约 63 层时 serde_json 自带的递归上限先拦下，报 `Malformed` 而不是 `TooDeep`，宿主进程不会因此爆栈。
+- 引擎与版本：wasmi 2.0.5，关掉默认特性，只开 `std`、`validate`、`auto-dispatch`：`Module::new` 只在开了 `validate` 时存在；不开 `auto-dispatch` 会无条件走尾调用分派，不优化的测试构建里深调用有爆原生栈的风险。编译模式用默认的惰性翻译，加载时只校验，函数第一次被调用时才翻译。wasmi 是纯 Rust，没有 C 代码与调外部工具的 build.rs，cargo-xwin 交叉编译不用额外准备。门槛测试（见「测试与守卫」）不过时，依次试模块改用 `-O2`、换 wasmi 的编译模式、prelude 预编译成字节码、构建期预初始化 JS 运行时，仍不过再换 wasmtime 预编译，不留双引擎。参考机（Windows）与 CI 上测得的门槛数字写在引入 `petalfall-plugin` 的那个 PR 的说明里。
+  - 根 `Cargo.toml` 给 `wasmi`、`wasmi_core`、`wasmi_ir`、`wasmi_collections` 在 dev 配置下开 `opt-level = 3`，测试配置随之继承。不优化时解释器跑内置 JS 引擎慢一个数量级：debug 测试里激活一个插件要 1.6 至 1.8 秒、一次面板事件往返约 2 秒，贴着 2 秒的沙箱预算，CI 运行机稍慢就判超时；开了之后分别约 50 毫秒与 45 毫秒。别的依赖照旧不优化。
 
 ## Tauri 外壳（app/src-tauri）
 
@@ -1370,6 +1396,12 @@ versions/<实例名>/
   - 改了写进数据目录或游戏目录的类型、持久化枚举的取值，或文件自带的格式版本常量：跑 `cargo test -p petalfall-core data_format_snapshot`、`cargo test -p petalfall-auth data_format_snapshot`、`cargo test -p petalfall-instance data_format_snapshot` 与 `cargo test -p petalfall-tauri --lib data_format_snapshot`。快照比对挂了不要直接把新内容存进样本，先按规则判断要不要加号。
   - 改了 `FORMAT_HISTORY` 或「数据格式号」里的登记表：跑 `cargo test -p petalfall-release`，其中 `tests/format_history_docs.rs` 读 `docs/architecture.md`，两处要逐行相同。这组测试随两条流水线的 Rust 测试跑。
   - 改了 `STAMP_FILE`：`app/scripts/installer-hooks.test.ts` 读它，核对卸载时勾了「删除应用程序数据」会连记号一起删，在 `app/` 下跑 `pnpm exec vitest run scripts/installer-hooks.test.ts`。
+- **插件运行时**（见「插件运行时」）：
+  - `crates/petalfall-plugin` 的测试要用构建好的模块：先在仓库根跑 `bash plugin-runtime/build.sh`（Windows 上在 Git Bash 里），再跑 `cargo test -p petalfall-plugin`；`cargo test --workspace` 同样会编到它。改了 `plugin-runtime/` 或 `crates/petalfall-plugin` 都先重跑构建脚本。
+  - 契约对拍：`capability.rs` 的 `contract_declares_exactly_the_capability_table` 读 `contract/petalfall.d.ts`，核对其中 `@capability` 标出的名字与能力表逐项相同、各出现一次；`tests/gates.rs` 的 `js_surface_matches_capability_table` 用 `surface` 探针枚举 JS 里 `petalfall` 的全部可枚举路径，与能力表相等，`has()` 的结果与能力表一致、对表外的名字为假，稳定接口面下没有 `experimental`；`eval_is_disabled` 核对 `eval`、`Function` 与各类函数构造器都以 `TypeError` 或 `EvalError` 拒绝。改契约要在同一提交里改 `capability.rs`、`petalfall.d.ts` 与 `testdata/` 下的样本。清单与界面描述的合法、非法样本在 `testdata/manifests/`、`testdata/views/`，非法样本按错误变体命名，测试断言具体变体。
+  - 门槛（`tests/gates.rs`）：平时跑的一组界限放宽，机器忙时也不偶发失败：`g1_module_imports_only_the_host_abi`（导入恰好 4 个，独立写字面量，不引用 `abi` 的常量）、`g7_cancel_frees_the_instance`、`g8_runaway_probes_are_stopped_in_isolation`。带 `#[ignore]` 的严格版界限就是目标值，用 release 构建单线程跑：`cargo test --release -p petalfall-plugin --test gates -- --ignored --test-threads=1`，测得的数字写到标准错误。目标值：读 50 条的登记表 p95 小于 5 毫秒，从模块字节起首次激活不超过 150 毫秒，面板事件往返（含校验 200 个节点的界面）p95 不超过 30 毫秒，每个活跃插件的线性内存与平均常驻增量都不超过 16 MiB，取消到返回不超过 1000 毫秒且 200 轮后常驻增长不超过 32 MiB，失控的探针 2500 毫秒内超时、同时渲染的另一个插件不超过 100 毫秒。
+  - 在别的机器上跑门槛（例如 Windows 参考机）：在主机上用 `cargo xwin test --release --locked --no-run --target x86_64-pc-windows-msvc -p petalfall-plugin` 编出 `gates` 测试程序，连同 `plugin-runtime/out/petalfall-js.wasm` 与 `crates/petalfall-plugin/tests/probes/` 一起拷过去；测试程序里编进去的是主机上的源码路径，所以要设 `PETALFALL_JS_RUNTIME` 指向拷过去的模块文件、`PETALFALL_PLUGIN_PROBES` 指向拷过去的探针目录，再跑 `<gates 程序> --ignored --test-threads=1`。
+  - `.github/workflows/plugin-runtime.yml`：推送改动 `plugin-runtime/`、`crates/petalfall-plugin/` 或它自身时运行，也可手动触发。`module` 作业检出到两个目录各构建一遍、逐字节比对并打印 sha256（与 Windows 上 Git Bash 构建出的比对）；`test` 作业跑 `cargo test --locked -p petalfall-plugin` 与严格版门槛；`size` 作业交叉编译 `size_probe`（激活并渲染一次，把引擎、运行时与校验全链进来）与 `size_floor`（同样的清单解析、界面校验与 tokio 运行时，不碰引擎）两个示例，按 `xz -9e` 后的字节数估安装包的体积增量（探针减下界加模块），超过 4 MiB 即失败。只读权限，不碰机密与发布，不在 PR 上触发。
 
 ## 品牌常量
 

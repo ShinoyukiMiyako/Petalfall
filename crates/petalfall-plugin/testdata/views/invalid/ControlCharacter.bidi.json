@@ -1,0 +1,7 @@
+{
+  "type": "column",
+  "children": [
+    { "type": "text", "text": "下载附件" },
+    { "type": "button", "label": "report\u202egpj.exe", "action": "download" }
+  ]
+}

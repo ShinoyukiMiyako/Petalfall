@@ -1,0 +1,13 @@
+{
+  "manifest_version": 1,
+  "id": "org.example.probe.memory-hog",
+  "name": "内存占用探针",
+  "description": "渲染面板时不停分配数组。",
+  "version": "1.0.0",
+  "api": 1,
+  "main": "main.js",
+  "license": "MIT",
+  "contributes": {
+    "instance_panels": [{ "id": "hog", "title": "内存占用", "estimated_rows": 1 }]
+  }
+}

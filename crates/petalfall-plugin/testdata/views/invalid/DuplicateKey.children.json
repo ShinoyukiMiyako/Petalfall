@@ -1,0 +1,20 @@
+{
+  "type": "column",
+  "children": [
+    {
+      "type": "text",
+      "key": "a",
+      "text": "一"
+    },
+    {
+      "type": "text",
+      "key": "b",
+      "text": "二"
+    },
+    {
+      "type": "text",
+      "key": "a",
+      "text": "三"
+    }
+  ]
+}

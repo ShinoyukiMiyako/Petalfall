@@ -1,0 +1,14 @@
+{
+  "type": "button",
+  "key": "vote",
+  "label": "投票",
+  "variant": "primary",
+  "action": "vote.cast",
+  "payload": {
+    "option": 2,
+    "tags": [
+      "weekly"
+    ],
+    "note": "多行\n也可以"
+  }
+}

@@ -8,3 +8,17 @@ members = ["crates/*", "app/src-tauri", "app/src-tauri-setup"]
 # 也编进两个外壳的产物，仍只按素材许可；写成 AND 表达式会误称每个 crate 的源码都受它约束。
 [workspace.package]
 license = "AGPL-3.0-only"
+
+# 插件运行时的 WASM 解释器。不优化时它跑内置 JS 引擎慢一个数量级：激活与面板渲染在 debug 测试里贴着
+# 2 秒的沙箱预算，CI 运行机稍慢就判超时。只对这几个 crate 开优化，别的依赖照旧不优化，调试信息不受影响。
+[profile.dev.package.wasmi]
+opt-level = 3
+
+[profile.dev.package.wasmi_core]
+opt-level = 3
+
+[profile.dev.package.wasmi_ir]
+opt-level = 3
+
+[profile.dev.package.wasmi_collections]
+opt-level = 3

@@ -1,0 +1,445 @@
+//! 调用循环：一次顶层调用从派发进沙箱起，处理 JS 排进队列的宿主调用（解析、权限、限频、设置项、交给宿主），
+//! 把结果落定回沙箱，直到顶层调用落定、出错或被打断。
+//!
+//! 宿主调用在异步一侧并发等待，受取消与整次调用的墙钟上限约束；沙箱内的执行在阻塞线程池里按步进行。
+
+use std::collections::VecDeque;
+use std::future::{Future, poll_fn};
+use std::pin::{Pin, pin};
+use std::sync::{Arc, Mutex};
+use std::task::Poll;
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+
+use super::CallError;
+use super::wasmi_engine::{Answer, CallLimits, Queued, Sandbox, StepOutcome, millis};
+use crate::abi;
+use crate::capability::{self, API_LEVEL, ApiSurface};
+use crate::host::{CallerInfo, HostCall, HostError, HostServices};
+use crate::limits;
+use crate::manifest::PluginId;
+use crate::permission::{Grants, HostPattern};
+use crate::runtime::ViewEvent;
+
+/// 限频的统计窗口。
+const RATE_WINDOW: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+struct Windows {
+    notify: VecDeque<Instant>,
+    fetch: VecDeque<Instant>,
+}
+
+/// 一个插件的限频窗口。挂在运行时上按插件 id 共用，不随实例走：实例作废重建后次数照算，
+/// 插件不能靠让自己崩溃来重置。
+#[derive(Default)]
+pub(super) struct RateLimits(Mutex<Windows>);
+
+impl RateLimits {
+    pub(super) fn admit(&self, call: &HostCall) -> Result<(), HostError> {
+        let mut windows = self.0.lock().expect("限频窗口的锁不会在持锁时崩溃");
+        let (window, limit) = match call {
+            HostCall::Notify { .. } => (&mut windows.notify, limits::NOTIFY_PER_MINUTE),
+            HostCall::Fetch(_) => (&mut windows.fetch, limits::FETCH_PER_MINUTE),
+            _ => return Ok(()),
+        };
+        let now = Instant::now();
+        while window
+            .front()
+            .is_some_and(|at| now.duration_since(*at) >= RATE_WINDOW)
+        {
+            window.pop_front();
+        }
+        if window.len() >= limit as usize {
+            return Err(HostError::RateLimited);
+        }
+        window.push_back(now);
+        Ok(())
+    }
+}
+
+/// 一个已激活插件在调用循环里要用到的一切。
+pub(super) struct Plugin<H> {
+    pub host: Arc<H>,
+    pub id: PluginId,
+    pub grants: Grants,
+    pub settings: Map<String, Value>,
+    /// 清单里 open_url 权限声明的主机，校验界面里的按钮网址用。
+    pub open_url_hosts: Vec<HostPattern>,
+    pub rates: Arc<RateLimits>,
+}
+
+type HostTask = Pin<Box<dyn Future<Output = Result<Value, HostError>> + Send>>;
+
+enum Admission {
+    /// 不经宿主就有了结果：参数无效、权限被拒、限频、设置项。
+    Ready(Result<Value, HostError>),
+    Host(HostTask),
+}
+
+impl<H: HostServices> Plugin<H> {
+    fn admit(&self, caller: &CallerInfo, request: &[u8]) -> Admission {
+        let call = match HostCall::from_wire(request) {
+            Ok(call) => call,
+            Err(err) => return Admission::Ready(Err(err)),
+        };
+        // 先判权限再计次：没有权限的调用不占限频的名额。
+        if let Err(err) = self
+            .grants
+            .check(caller, &call)
+            .and_then(|()| self.rates.admit(&call))
+        {
+            return Admission::Ready(Err(err));
+        }
+        match call {
+            HostCall::SettingsGet { key } => {
+                Admission::Ready(self.settings.get(&key).cloned().ok_or_else(|| {
+                    HostError::InvalidArgument {
+                        reason: format!("设置项 {key} 未在清单中声明"),
+                    }
+                }))
+            }
+            HostCall::SettingsAll => Admission::Ready(Ok(Value::Object(self.settings.clone()))),
+            call => {
+                let host = Arc::clone(&self.host);
+                let caller = caller.clone();
+                Admission::Host(Box::pin(async move { host.call(&caller, call).await }))
+            }
+        }
+    }
+
+    /// 顶层调用已落定时还没被 JS 等到的宿主调用：照常交给宿主跑完，结果不再交回 JS。
+    /// JS 里不等 `notify`、`storage.set` 的 Promise 是常见写法，丢掉它们会悄悄丢通知、丢写入。
+    fn detach(&self, caller: &CallerInfo, queued: Vec<Queued>, in_flight: Vec<(i32, HostTask)>) {
+        let admitted =
+            queued
+                .into_iter()
+                .filter_map(|queued| match self.admit(caller, &queued.request) {
+                    Admission::Host(task) => Some(task),
+                    Admission::Ready(_) => None,
+                });
+        let tasks: Vec<HostTask> = in_flight
+            .into_iter()
+            .map(|(_, task)| task)
+            .chain(admitted)
+            .collect();
+        for task in tasks {
+            let plugin = self.id.clone();
+            tokio::spawn(async move {
+                if let Err(err) = task.await {
+                    tracing::debug!(plugin = plugin.as_str(), %err, "插件未等待的宿主调用失败");
+                }
+            });
+        }
+    }
+}
+
+/// 顶层调用的种类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Target {
+    Activate,
+    Render,
+    Event,
+    Command,
+}
+
+impl Target {
+    fn budget(self) -> Duration {
+        match self {
+            Self::Activate => limits::ACTIVATE_BUDGET,
+            Self::Render | Self::Event => limits::RENDER_BUDGET,
+            Self::Command => limits::COMMAND_BUDGET,
+        }
+    }
+
+    /// `pf_dispatch` 请求里的 `kind`。
+    fn wire_kind(self) -> &'static str {
+        match self {
+            Self::Activate => "activate",
+            Self::Render => "render",
+            Self::Event => "event",
+            Self::Command => "command",
+        }
+    }
+
+    /// `CallError::HandlerMissing` 里的种类：面板的渲染与事件都登记在 `ctx.panels.on` 下。
+    fn handler_kind(self) -> &'static str {
+        match self {
+            Self::Activate => "activate",
+            Self::Render | Self::Event => "panel",
+            Self::Command => "command",
+        }
+    }
+}
+
+/// 一次顶层调用的身份与约束。
+pub(super) struct Call {
+    pub caller: CallerInfo,
+    pub target: Target,
+    /// 面板或命令的局部 id；激活时是插件 id。
+    pub id: String,
+    /// 这次调用自己的取消令牌：调用方的令牌的子令牌，调用的 future 被丢弃时也会取消，好让沙箱里的那一步尽快停下。
+    pub cancel: CancellationToken,
+    deadline: Instant,
+    wall_deadline: std::time::Instant,
+}
+
+impl Call {
+    pub fn new(caller: CallerInfo, target: Target, id: &str, cancel: CancellationToken) -> Self {
+        Self {
+            caller,
+            target,
+            id: id.to_owned(),
+            cancel,
+            deadline: Instant::now() + limits::CALL_WALL_LIMIT,
+            wall_deadline: std::time::Instant::now() + limits::CALL_WALL_LIMIT,
+        }
+    }
+
+    pub fn limits(&self) -> CallLimits {
+        CallLimits {
+            budget: self.target.budget(),
+            wall_deadline: self.wall_deadline,
+            cancel: self.cancel.clone(),
+        }
+    }
+
+    /// `pf_dispatch` 的请求。
+    pub fn request(&self, event: Option<&ViewEvent>) -> Vec<u8> {
+        let event = event.map(|event| json!({"action": event.action, "payload": event.payload}));
+        serde_json::to_vec(&json!({
+            "kind": self.target.wire_kind(),
+            "target": self.id,
+            "instanceId": self.caller.instance_id,
+            "event": event,
+        }))
+        .expect("派发请求总能序列化")
+    }
+}
+
+/// `pf_boot` 的配置。
+pub(super) fn boot_config(plugin: &PluginId, surface: ApiSurface) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "pluginId": plugin.as_str(),
+        "apiLevel": API_LEVEL,
+        "capabilities": capability::provided_names(surface),
+        "experimental": surface == ApiSurface::WithExperimental,
+        "randomSeed": random_seed(),
+        "jsHeapLimit": limits::JS_HEAP_LIMIT_BYTES,
+    }))
+    .expect("启动配置总能序列化")
+}
+
+/// 给 JS 的 `Math.random` 播种。不需要密码学强度，只要每个实例不同：标准库的 `RandomState`
+/// 每个进程随机取键、每建一次换一个键。
+fn random_seed() -> u32 {
+    use std::hash::{BuildHasher, Hasher, RandomState};
+    RandomState::new().build_hasher().finish() as u32
+}
+
+/// 把阻塞的一步放进阻塞线程池。步里的 panic 原样续抛；只有运行时关闭时才拿不回结果，按取消处理。
+pub(super) async fn run_blocking<T: Send + 'static>(
+    run: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, CallError> {
+    match tokio::task::spawn_blocking(run).await {
+        Ok(value) => Ok(value),
+        Err(err) => match err.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            Err(_) => Err(CallError::Cancelled),
+        },
+    }
+}
+
+/// 沙箱交给阻塞线程池跑一步，再交回来。
+pub(super) async fn step<R: Send + 'static>(
+    sandbox: Sandbox,
+    run: impl FnOnce(&mut Sandbox) -> R + Send + 'static,
+) -> Result<(Sandbox, R), CallError> {
+    run_blocking(move || {
+        let mut sandbox = sandbox;
+        let result = run(&mut sandbox);
+        (sandbox, result)
+    })
+    .await
+}
+
+fn protocol(reason: impl Into<String>) -> CallError {
+    CallError::Protocol {
+        reason: reason.into(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ScriptFailure {
+    message: String,
+    #[serde(default)]
+    stack: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ProtocolFailure {
+    reason: String,
+    #[serde(default)]
+    id: Option<String>,
+}
+
+fn script_error(output: &[u8]) -> CallError {
+    match serde_json::from_slice::<ScriptFailure>(output) {
+        Ok(failure) => CallError::Script {
+            message: failure.message,
+            stack: failure.stack,
+        },
+        Err(err) => protocol(format!("脚本异常的描述无法解析：{err}")),
+    }
+}
+
+fn protocol_error(output: &[u8], call: &Call) -> CallError {
+    match serde_json::from_slice::<ProtocolFailure>(output) {
+        Ok(failure) if failure.reason == abi::PROTOCOL_HANDLER_MISSING => {
+            CallError::HandlerMissing {
+                kind: call.target.handler_kind(),
+                id: failure.id.unwrap_or_else(|| call.id.clone()),
+            }
+        }
+        Ok(failure) => protocol(failure.reason),
+        Err(err) => protocol(format!("协议错误的描述无法解析：{err}")),
+    }
+}
+
+fn interrupted(sandbox: &Sandbox) -> CallError {
+    match sandbox.trip() {
+        Some(trip) => trip.error(sandbox.budget()),
+        None => protocol("运行时模块报告已中断，但宿主没有要求中断"),
+    }
+}
+
+fn answer(call_id: i32, result: Result<Value, HostError>) -> Answer {
+    let (ok, json) = match result {
+        Ok(value) => (true, serde_json::to_vec(&value)),
+        Err(err) => (false, serde_json::to_vec(&err)),
+    };
+    Answer {
+        call_id,
+        ok,
+        json: json.expect("JSON 值与宿主错误总能序列化"),
+    }
+}
+
+enum Wake {
+    Cancelled,
+    WallLimit,
+    Done(Vec<(i32, Result<Value, HostError>)>),
+}
+
+/// 等到至少一个宿主调用完成（同一时刻完成的一并取走），或取消、或到墙钟上限。
+async fn wait_any(
+    in_flight: &mut Vec<(i32, HostTask)>,
+    cancel: &CancellationToken,
+    deadline: Instant,
+) -> Wake {
+    let mut cancelled = pin!(cancel.cancelled());
+    let mut wall = pin!(tokio::time::sleep_until(deadline));
+    poll_fn(|cx| {
+        if cancelled.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(Wake::Cancelled);
+        }
+        if wall.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(Wake::WallLimit);
+        }
+        let mut done = Vec::new();
+        in_flight.retain_mut(|(call_id, task)| match task.as_mut().poll(cx) {
+            Poll::Ready(result) => {
+                done.push((*call_id, result));
+                false
+            }
+            Poll::Pending => true,
+        });
+        if done.is_empty() {
+            Poll::Pending
+        } else {
+            Poll::Ready(Wake::Done(done))
+        }
+    })
+    .await
+}
+
+/// 从第一步的结果起跑完调用循环。返回的沙箱为 None 表示实例已作废、Store 已释放。
+pub(super) async fn drive<H: HostServices>(
+    plugin: &Plugin<H>,
+    call: &Call,
+    mut sandbox: Sandbox,
+    first: Result<StepOutcome, CallError>,
+) -> (Option<Sandbox>, Result<Vec<u8>, CallError>) {
+    let mut in_flight: Vec<(i32, HostTask)> = Vec::new();
+    let mut outcome = first;
+    loop {
+        let StepOutcome { status, output } = match outcome {
+            Ok(outcome) => outcome,
+            Err(err) => return (None, Err(err)),
+        };
+        let queued = sandbox.take_queue();
+        let settled = match status {
+            abi::STATUS_PENDING => None,
+            abi::STATUS_SETTLED_OK => Some(Ok(output)),
+            abi::STATUS_SETTLED_ERR => Some(Err(script_error(&output))),
+            abi::STATUS_PROTOCOL => Some(Err(protocol_error(&output, call))),
+            abi::STATUS_INTERRUPTED => Some(Err(interrupted(&sandbox))),
+            abi::STATUS_OUT_OF_MEMORY => Some(Err(CallError::OutOfMemory)),
+            other => Some(Err(protocol(format!(
+                "运行时模块返回了无法识别的状态 {other}"
+            )))),
+        };
+        if let Some(result) = settled {
+            return match result {
+                // 作废时在途的宿主调用随 future 一起丢弃，排队的不再发出。
+                Err(err) if err.poisons_instance() => (None, Err(err)),
+                result => {
+                    plugin.detach(&call.caller, queued, in_flight);
+                    (Some(sandbox), result)
+                }
+            };
+        }
+
+        let mut answers = Vec::new();
+        for Queued { call_id, request } in queued {
+            match plugin.admit(&call.caller, &request) {
+                Admission::Ready(result) => answers.push(answer(call_id, result)),
+                Admission::Host(task) => in_flight.push((call_id, task)),
+            }
+        }
+        if answers.is_empty() {
+            if in_flight.is_empty() {
+                return (
+                    None,
+                    Err(protocol("处理函数仍在等待，但没有在等的宿主调用")),
+                );
+            }
+            match wait_any(&mut in_flight, &call.cancel, call.deadline).await {
+                Wake::Cancelled => return (None, Err(CallError::Cancelled)),
+                Wake::WallLimit => {
+                    return (
+                        None,
+                        Err(CallError::Timeout {
+                            limit_ms: millis(limits::CALL_WALL_LIMIT),
+                        }),
+                    );
+                }
+                Wake::Done(done) => answers.extend(
+                    done.into_iter()
+                        .map(|(call_id, result)| answer(call_id, result)),
+                ),
+            }
+        }
+        match step(sandbox, move |sandbox| sandbox.resolve(answers)).await {
+            Ok((next, result)) => {
+                sandbox = next;
+                outcome = result;
+            }
+            Err(err) => return (None, Err(err)),
+        }
+    }
+}
