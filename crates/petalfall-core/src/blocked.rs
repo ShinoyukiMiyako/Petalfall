@@ -155,6 +155,11 @@ fn io_error(path: &Path, source: std::io::Error) -> CoreError {
     .into()
 }
 
+/// 平台给了 sha1 或 fingerprint，认领时才有东西可比。
+fn is_verifiable(file: &BlockedFile) -> bool {
+    file.sha1.is_some() || file.fingerprint != 0
+}
+
 fn ensure_safe_name(file: &BlockedFile) -> Result<()> {
     if is_safe_platform_file_name(&file.file_name) {
         Ok(())
@@ -171,6 +176,72 @@ struct Candidate {
     path: PathBuf,
     name: String,
     len: u64,
+}
+
+/// 认领时文件夹不可用的说法：用户选的文件夹与系统的下载文件夹各说各的，界面原样显示 reason。
+struct FolderWording {
+    missing: &'static str,
+    not_a_folder: &'static str,
+    /// 后面接「：」与原始错误。
+    unreadable: &'static str,
+}
+
+const PICKED_FOLDER: FolderWording = FolderWording {
+    missing: "所选文件夹不存在",
+    not_a_folder: "所选位置不是文件夹",
+    unreadable: "无法读取所选文件夹",
+};
+
+const DOWNLOADS_FOLDER: FolderWording = FolderWording {
+    missing: "未找到系统的下载文件夹",
+    not_a_folder: "系统的下载文件夹位置无效",
+    unreadable: "无法读取系统的下载文件夹",
+};
+
+impl FolderWording {
+    fn invalid(&self, folder: &Path, reason: String) -> CoreError {
+        CoreError::ClaimFolderInvalid {
+            path: folder.to_path_buf(),
+            reason,
+        }
+    }
+
+    fn unreadable(&self, folder: &Path, err: std::io::Error) -> CoreError {
+        self.invalid(folder, format!("{}：{err}", self.unreadable))
+    }
+
+    async fn ensure_folder(&self, folder: &Path) -> Result<()> {
+        match tokio::fs::metadata(folder).await {
+            Ok(meta) if meta.is_dir() => Ok(()),
+            Ok(_) => Err(self.invalid(folder, self.not_a_folder.to_owned())),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                Err(self.invalid(folder, self.missing.to_owned()))
+            }
+            Err(err) => Err(self.unreadable(folder, err)),
+        }
+    }
+}
+
+/// 下载文件夹里的文件名是不是清单上的这个文件名：不分大小写相同，或在最后一个点之前（没有点时在末尾）多了浏览器
+/// 给重名下载加的编号，Chromium 系写成 ` (N)`，Firefox 写成 `(N)`，N 为 1 到 4 位十进制数。
+fn is_listed_name(candidate: &str, listed: &str) -> bool {
+    let candidate = candidate.to_lowercase();
+    let listed = listed.to_lowercase();
+    if candidate == listed {
+        return true;
+    }
+    let (stem, extension) = listed.split_at(listed.rfind('.').unwrap_or(listed.len()));
+    let Some(inserted) = candidate
+        .strip_prefix(stem)
+        .and_then(|rest| rest.strip_suffix(extension))
+    else {
+        return false;
+    };
+    let number = inserted
+        .strip_prefix(" (")
+        .or_else(|| inserted.strip_prefix('('))
+        .and_then(|rest| rest.strip_suffix(')'));
+    matches!(number, Some(digits) if (1..=4).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
 impl Petalfall {
@@ -249,25 +320,14 @@ impl Petalfall {
         folder: &Path,
         files: &[BlockedFile],
     ) -> Result<ClaimReport> {
-        let invalid = |reason: String| CoreError::ClaimFolderInvalid {
-            path: folder.to_path_buf(),
-            reason,
-        };
-        match tokio::fs::metadata(folder).await {
-            Ok(meta) if meta.is_dir() => {}
-            Ok(_) => return Err(invalid("所选位置不是文件夹".to_owned())),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                return Err(invalid("所选文件夹不存在".to_owned()));
-            }
-            Err(err) => return Err(invalid(format!("无法读取所选文件夹：{err}"))),
-        }
+        PICKED_FOLDER.ensure_folder(folder).await?;
         for file in files {
             ensure_safe_name(file)?;
         }
 
-        let entries = list_top_level_files(folder)
+        let entries = list_top_level_files(folder, |_| true)
             .await
-            .map_err(|err| invalid(format!("无法读取所选文件夹：{err}")))?;
+            .map_err(|err| PICKED_FOLDER.unreadable(folder, err))?;
         let mut claimed = Vec::new();
         let mut missing = Vec::new();
         for file in files {
@@ -323,12 +383,80 @@ impl Petalfall {
         downloads: &Path,
         files: &[BlockedFile],
     ) -> Result<ClaimReport> {
-        // 接口先行：按名字认领的实现单独提交，在那之前调用方拿到明确的失败而不是空结果。
-        let _ = files;
-        Err(CoreError::ClaimFolderInvalid {
-            path: downloads.to_path_buf(),
-            reason: "从下载文件夹认领尚未实现".to_owned(),
-        })
+        DOWNLOADS_FOLDER.ensure_folder(downloads).await?;
+        for file in files {
+            ensure_safe_name(file)?;
+        }
+
+        // 暂存位里已有的先算掉：剩下的才去下载文件夹里找，都有了就不读那个文件夹。
+        let mut staged = Vec::with_capacity(files.len());
+        for file in files {
+            staged.push(self.claimed_copy(file).await?);
+        }
+        let wanted: Vec<&str> = files
+            .iter()
+            .zip(&staged)
+            .filter(|(file, slot)| slot.is_none() && is_verifiable(file))
+            .map(|(file, _)| file.file_name.as_str())
+            .collect();
+        let entries = if wanted.is_empty() {
+            Vec::new()
+        } else {
+            list_top_level_files(downloads, |name| {
+                wanted.iter().any(|listed| is_listed_name(name, listed))
+            })
+            .await
+            .map_err(|err| DOWNLOADS_FOLDER.unreadable(downloads, err))?
+        };
+
+        let mut claimed = Vec::new();
+        let mut missing = Vec::new();
+        for (file, slot) in files.iter().zip(staged) {
+            if let Some(slot) = slot {
+                claimed.push(ClaimedFile {
+                    file_id: file.file_id,
+                    source: slot,
+                });
+                continue;
+            }
+            if !is_verifiable(file) {
+                missing.push(file.file_id);
+                continue;
+            }
+            let wanted = file.file_name.to_lowercase();
+            let mut candidates: Vec<&Candidate> = entries
+                .iter()
+                .filter(|c| {
+                    is_listed_name(&c.name, &file.file_name)
+                        && file.size.is_none_or(|size| size == c.len)
+                })
+                .collect();
+            // 原名的先验：浏览器加了编号的多半是重复下载的另一份。
+            candidates.sort_by_key(|c| c.name.to_lowercase() != wanted);
+            let mut found = None;
+            for candidate in candidates {
+                if verify_path(&candidate.path, file).await? == Check::Match {
+                    found = Some(candidate.path.clone());
+                    break;
+                }
+            }
+            match found {
+                Some(source) => {
+                    self.store_claim(&source, file).await?;
+                    tracing::info!(
+                        file_id = file.file_id,
+                        source = %source.display(),
+                        "从下载文件夹识别到手动下载的文件"
+                    );
+                    claimed.push(ClaimedFile {
+                        file_id: file.file_id,
+                        source,
+                    });
+                }
+                None => missing.push(file.file_id),
+            }
+        }
+        Ok(ClaimReport { claimed, missing })
     }
 
     async fn store_claim(&self, source: &Path, file: &BlockedFile) -> Result<()> {
@@ -373,16 +501,21 @@ async fn copy_whole(source: &Path, dest: &Path) -> Result<()> {
     copied
 }
 
-async fn list_top_level_files(folder: &Path) -> std::io::Result<Vec<Candidate>> {
+/// 文件夹顶层名字过得了 `keep` 的普通文件。先看名字再取元数据：下载文件夹里可能有几千个文件。
+async fn list_top_level_files(
+    folder: &Path,
+    keep: impl Fn(&str) -> bool,
+) -> std::io::Result<Vec<Candidate>> {
     let mut entries = tokio::fs::read_dir(folder).await?;
     let mut files = Vec::new();
     while let Some(entry) = entries.next_entry().await? {
-        if !entry.file_type().await?.is_file() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !keep(&name) || !entry.file_type().await?.is_file() {
             continue;
         }
         files.push(Candidate {
             path: entry.path(),
-            name: entry.file_name().to_string_lossy().into_owned(),
+            name,
             len: entry.metadata().await?.len(),
         });
     }
@@ -574,6 +707,214 @@ mod tests {
             matches!(&err, CoreError::UnsafeFileName { file_name, .. } if file_name == "EVILMO~1.JAR"),
             "{err:?}"
         );
+    }
+
+    /// 只认原名（不分大小写）与浏览器加的 1 到 4 位编号；下载中的临时文件、别的扩展名、名字多了前缀都不算。
+    #[test]
+    fn listed_names_allow_only_case_and_browser_numbering() {
+        for candidate in [
+            "Foo.JAR",
+            "foo (1).jar",
+            "foo(2).jar",
+            "foo (1234).jar",
+            "FOO (7).Jar",
+        ] {
+            assert!(is_listed_name(candidate, "foo.jar"), "{candidate}");
+        }
+        for candidate in [
+            "foo (12345).jar",
+            "foo (a).jar",
+            "foo ().jar",
+            "foo (1) (2).jar",
+            "foo  (1).jar",
+            "foo.jar.crdownload",
+            "foo.jar.part",
+            "xfoo.jar",
+            "foo (1).zip",
+            "foo.jar (1)",
+        ] {
+            assert!(!is_listed_name(candidate, "foo.jar"), "{candidate}");
+        }
+        assert!(is_listed_name("foo (1)", "foo"));
+        assert!(is_listed_name("foo(12)", "foo"));
+        assert!(!is_listed_name("foo (1).jar", "foo"));
+        // 多个点时编号插在最后一个点之前。
+        assert!(is_listed_name("mod-1.21.1 (3).jar", "mod-1.21.1.jar"));
+        assert!(!is_listed_name("mod-1 (3).21.1.jar", "mod-1.21.1.jar"));
+    }
+
+    /// 自动识别只认清单上的名字：原名不分大小写、浏览器编号都认，按 sha1 或 fingerprint 校验后复制进暂存位，
+    /// 下载文件夹里的原文件不动。改过名的文件哪怕大小与哈希都对也不认；同名但大小不符的占位文件不算，
+    /// 换成正确内容后再查即被认领；子文件夹不看；平台没给哈希的同名也算没找到；原名那份内容不对时接着看
+    /// 带编号的。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn downloads_claim_only_listed_names_and_keep_the_originals() {
+        let tmp = tempfile::tempdir().unwrap();
+        let downloads = tmp.path().join("Downloads");
+        std::fs::create_dir_all(downloads.join("sub")).unwrap();
+        let a = b"jar-a-contents".to_vec();
+        let b = b"jar-b fingerprint only".to_vec();
+        let c = b"jar-c renamed by hand".to_vec();
+        let d = b"jar-d still downloading".to_vec();
+        let e = b"jar-e in a sub folder".to_vec();
+        let f = b"jar-f second copy".to_vec();
+        std::fs::write(downloads.join("Blocked-A.JAR"), &a).unwrap();
+        std::fs::write(downloads.join("blocked-b (1).jar"), &b).unwrap();
+        std::fs::write(downloads.join("renamed-c.jar"), &c).unwrap();
+        std::fs::write(downloads.join("blocked-d.jar"), b"").unwrap();
+        std::fs::write(downloads.join("sub").join("blocked-e.jar"), &e).unwrap();
+        let mut stale = f.clone();
+        stale[0] ^= 0xff;
+        std::fs::write(downloads.join("blocked-f.jar"), &stale).unwrap();
+        std::fs::write(downloads.join("blocked-f(2).jar"), &f).unwrap();
+        std::fs::write(downloads.join("nohash.jar"), b"x").unwrap();
+
+        let mut fp = blocked(2, "blocked-b.jar", &b);
+        fp.sha1 = None;
+        fp.fingerprint = u64::from(curseforge_fingerprint(&b));
+        let mut unknown = blocked(7, "nohash.jar", b"x");
+        unknown.sha1 = None;
+        let files = vec![
+            blocked(1, "blocked-a.jar", &a),
+            fp,
+            blocked(3, "blocked-c.jar", &c),
+            blocked(4, "blocked-d.jar", &d),
+            blocked(5, "blocked-e.jar", &e),
+            blocked(6, "blocked-f.jar", &f),
+            unknown,
+        ];
+        let petalfall = petalfall(tmp.path());
+
+        let report = petalfall
+            .claim_listed_from_downloads(&downloads, &files)
+            .await
+            .unwrap();
+        assert_eq!(
+            report
+                .claimed
+                .iter()
+                .map(|c| (c.file_id, c.source.clone()))
+                .collect::<Vec<_>>(),
+            vec![
+                (1, downloads.join("Blocked-A.JAR")),
+                (2, downloads.join("blocked-b (1).jar")),
+                (6, downloads.join("blocked-f(2).jar")),
+            ]
+        );
+        assert_eq!(report.missing, vec![3, 4, 5, 7]);
+        let claims = petalfall.blocked_claims_dir();
+        assert_eq!(
+            std::fs::read(claims.join("curseforge-1").join("blocked-a.jar")).unwrap(),
+            a
+        );
+        assert_eq!(
+            std::fs::read(claims.join("curseforge-2").join("blocked-b.jar")).unwrap(),
+            b
+        );
+        assert_eq!(
+            std::fs::read(claims.join("curseforge-6").join("blocked-f.jar")).unwrap(),
+            f
+        );
+        for absent in [3, 4, 5, 7] {
+            assert!(
+                !claims.join(format!("curseforge-{absent}")).exists(),
+                "{absent}"
+            );
+        }
+        for (name, bytes) in [
+            ("Blocked-A.JAR", &a),
+            ("blocked-b (1).jar", &b),
+            ("renamed-c.jar", &c),
+            ("blocked-f.jar", &stale),
+            ("blocked-f(2).jar", &f),
+        ] {
+            assert_eq!(
+                &std::fs::read(downloads.join(name)).unwrap(),
+                bytes,
+                "{name} 原文件不动"
+            );
+        }
+
+        // 下载完成后占位文件变成正确内容：下一拍认得出来。
+        std::fs::write(downloads.join("blocked-d.jar"), &d).unwrap();
+        let report = petalfall
+            .claim_listed_from_downloads(&downloads, &files[3..4])
+            .await
+            .unwrap();
+        assert_eq!(
+            report.claimed,
+            vec![ClaimedFile {
+                file_id: 4,
+                source: downloads.join("blocked-d.jar"),
+            }]
+        );
+        assert!(report.missing.is_empty());
+        assert_eq!(
+            std::fs::read(claims.join("curseforge-4").join("blocked-d.jar")).unwrap(),
+            d
+        );
+    }
+
+    /// 暂存位里已有校验通过的副本时，下载文件夹里没有文件也算认领，来源给暂存路径。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn downloads_claim_counts_a_verified_slot_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let downloads = tmp.path().join("Downloads");
+        std::fs::create_dir_all(&downloads).unwrap();
+        let petalfall = petalfall(tmp.path());
+        let file = blocked(11, "staged.jar", b"staged");
+        let slot = petalfall.claim_slot(&file);
+        std::fs::create_dir_all(slot.parent().unwrap()).unwrap();
+        std::fs::write(&slot, b"staged").unwrap();
+
+        let report = petalfall
+            .claim_listed_from_downloads(&downloads, std::slice::from_ref(&file))
+            .await
+            .unwrap();
+        assert_eq!(
+            report.claimed,
+            vec![ClaimedFile {
+                file_id: 11,
+                source: slot,
+            }]
+        );
+        assert!(report.missing.is_empty());
+    }
+
+    /// 系统的下载文件夹不存在或不是文件夹报 ClaimFolderInvalid，用下载文件夹自己的说法；带路径成分的文件名直接拒收。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn downloads_claim_refuses_a_bad_folder_or_file_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall(tmp.path());
+        let file = blocked(12, "x.jar", b"x");
+
+        let gone = tmp.path().join("不存在");
+        let err = petalfall
+            .claim_listed_from_downloads(&gone, std::slice::from_ref(&file))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, CoreError::ClaimFolderInvalid { path, reason } if path == &gone && reason == "未找到系统的下载文件夹"),
+            "{err:?}"
+        );
+
+        let not_a_folder = tmp.path().join("x.jar");
+        std::fs::write(&not_a_folder, b"x").unwrap();
+        let err = petalfall
+            .claim_listed_from_downloads(&not_a_folder, std::slice::from_ref(&file))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, CoreError::ClaimFolderInvalid { reason, .. } if reason == "系统的下载文件夹位置无效"),
+            "{err:?}"
+        );
+
+        let evil = blocked(13, "../evil.jar", b"x");
+        let err = petalfall
+            .claim_listed_from_downloads(tmp.path(), &[evil])
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CoreError::UnsafeFileName { .. }), "{err:?}");
     }
 
     /// 暂存位里的副本被改过、对不上哈希时不算认领。
