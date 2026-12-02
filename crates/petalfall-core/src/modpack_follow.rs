@@ -1,6 +1,8 @@
-//! 整合包实例在平台上有没有新版本（「提示」级别的检查）。只读：不写实例里的任何文件，不占实例。
+//! 整合包实例在平台上有没有新版本（「提示」级别的检查）。不占实例；只写实例的 subscription.json：当前版本
+//! 在平台上没了（版本或整个工程）时记下架信号并暂停跟随，当前版本又回到列表里时清掉指向它的信号，当前版本的
+//! 主文件与账本记的包 sha512 不同时记进「发布后被改过」的版本。其余文件一概不写。
 //!
-//! 一次检查只问 Modrinth 一次工程的全量版本列表；当前版本不在列表里时再按 id 直查一次，才分得清
+//! 一次检查只问 Modrinth 一次工程的全量版本列表；当前版本不是列表里 listed 的版本时再按 id 直查，才分得清
 //! 「作者把它收起来了」与「平台上已经没有」。列表请求不带加载器与游戏版本：平台标签只拿来分版本线，
 //! 作者没贴标签的版本不能在平台那一侧就被筛掉。
 //!
@@ -10,6 +12,8 @@
 //! 新旧的口径与 Mod 更新检查一致：按发布时刻的字符串比，只推当前发布类型放行的；当前发布类型认不出时
 //! 按正式版，只会少报测试版。
 
+use std::path::Path;
+
 use petalfall_modpack::PackLoaderKind;
 use petalfall_modplatform::{ModLoader, ModVersionInfo, ModrinthVersion, Platform, ReleaseChannel};
 use serde::Serialize;
@@ -18,6 +22,10 @@ use crate::error::Result;
 use crate::facade::Petalfall;
 use crate::instance_install::now_millis;
 use crate::modpack::read_instance_modpack;
+use crate::pack_sync::delist::{classify_current, record_visibility};
+use crate::pack_sync::model::{Binding, CurrentVisibility};
+use crate::pack_sync::source_modrinth::modified_after_publish;
+use crate::pack_sync::store::{load_state, load_subscription, update_subscription};
 
 /// 平台上的一个整合包版本，整合包卡用到的几项。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -46,24 +54,29 @@ pub enum ModpackUpdateCheck {
     /// 不检查：不是整合包实例，从本地文件导入，整合包记录缺平台、工程或版本 id，或来源平台这一版不检查（CurseForge）。
     /// 这种结果不发任何请求。
     NotChecked,
-    /// 当前版本在平台上查不到：版本列表里没有，按版本 id 直查也取不到。
+    /// 当前版本在平台上查不到：版本没了，或整个工程没了（版本列表请求回 404）。
     CurrentMissing { checked_at_ms: u64 },
     /// 查过了。`newer`：同一条版本线上、平台状态为 listed、发布类型被当前版本放行、发布时刻晚于当前版本的最新一个。
-    /// `other_line`：别的版本线上同样条件的最新一个。
+    /// `other_line`：别的版本线上同样条件的最新一个。`current_listed`：当前版本在版本列表里且平台状态为 listed；
+    /// 只靠按 id 直查取到（作者收起了），或在列表里但状态不是 listed，为假。
     Checked {
         checked_at_ms: u64,
         newer: Option<ModpackVersionBrief>,
         other_line: Option<ModpackVersionBrief>,
+        current_listed: bool,
     },
 }
 
 impl Petalfall {
-    /// 整合包实例 `version_id`（实例名）在平台上有没有新版本。
+    /// 整合包实例 `version_id`（实例名）在平台上有没有新版本，顺带把看到的当前版本的情况记进 subscription.json
+    /// （见模块文档）。
     ///
-    /// 实例不存在报 [`VersionNotInstalled`](crate::error::CoreError::VersionNotInstalled)；平台请求失败原样报错。
+    /// 实例不存在报 [`VersionNotInstalled`](crate::error::CoreError::VersionNotInstalled)；平台请求失败原样报错，
+    /// 只有版本列表回 404 例外：那是整个工程没了，记下架信号后报当前版本查不到。
     pub async fn check_modpack_update(&self, version_id: &str) -> Result<ModpackUpdateCheck> {
         let instance = self.resolve_instance(version_id).await?;
-        let Some(modpack) = read_instance_modpack(&instance.dir).await? else {
+        let dir = instance.dir.as_path();
+        let Some(modpack) = read_instance_modpack(dir).await? else {
             return Ok(ModpackUpdateCheck::NotChecked);
         };
         let (Some(Platform::Modrinth), Some(project_id), Some(current_id)) = (
@@ -73,23 +86,60 @@ impl Petalfall {
         ) else {
             return Ok(ModpackUpdateCheck::NotChecked);
         };
-        let client = self.modrinth_client();
-        let versions = client.versions(project_id, &[], &[]).await?;
-        let fetched;
-        let current = match versions.iter().find(|version| version.id == current_id) {
-            Some(listed) => listed,
-            None => match client.version(current_id).await? {
-                Some(version) => {
-                    fetched = version;
-                    &fetched
-                }
-                None => {
-                    return Ok(ModpackUpdateCheck::CurrentMissing {
-                        checked_at_ms: now_millis(),
-                    });
-                }
-            },
+        let binding = Binding {
+            platform: Platform::Modrinth,
+            project_id: project_id.to_owned(),
         };
+        let client = self.modrinth_client();
+        let versions = match client.versions(project_id, &[], &[]).await {
+            Ok(versions) => versions,
+            Err(petalfall_modplatform::Error::Status { status: 404, .. }) => {
+                let now = now_millis();
+                record_visibility(dir, current_id, CurrentVisibility::ProjectGone, now).await?;
+                return Ok(ModpackUpdateCheck::CurrentMissing { checked_at_ms: now });
+            }
+            Err(err) => return Err(err.into()),
+        };
+        let now = now_millis();
+        let in_list = versions.iter().find(|version| version.id == current_id);
+        let current_listed =
+            in_list.is_some_and(|version| version.status.as_deref() == Some("listed"));
+        let fetched;
+        let current = match in_list {
+            Some(version) if current_listed => {
+                forget_stale_signal(dir, current_id, now).await?;
+                version
+            }
+            _ => {
+                let listed: Vec<String> = versions
+                    .iter()
+                    .filter(|version| version.status.as_deref() == Some("listed"))
+                    .map(|version| version.id.clone())
+                    .collect();
+                let visibility = classify_current(&client, &binding, current_id, &listed).await?;
+                record_visibility(dir, current_id, visibility, now).await?;
+                if matches!(
+                    visibility,
+                    CurrentVisibility::VersionGone | CurrentVisibility::ProjectGone
+                ) {
+                    return Ok(ModpackUpdateCheck::CurrentMissing { checked_at_ms: now });
+                }
+                match in_list {
+                    Some(version) => version,
+                    None => match client.version(current_id).await? {
+                        Some(version) => {
+                            fetched = version;
+                            &fetched
+                        }
+                        // 刚判过取得到，再取时没了：这次照查不到报，信号留给下一次检查记。
+                        None => {
+                            return Ok(ModpackUpdateCheck::CurrentMissing { checked_at_ms: now });
+                        }
+                    },
+                }
+            }
+        };
+        record_modified(dir, current, now).await?;
         let line = VersionLine {
             minecraft: &modpack.minecraft,
             loader: modpack
@@ -99,11 +149,51 @@ impl Petalfall {
         };
         let (newer, other_line) = pick_newer(&versions, current, &line);
         Ok(ModpackUpdateCheck::Checked {
-            checked_at_ms: now_millis(),
+            checked_at_ms: now,
             newer,
             other_line,
+            current_listed,
         })
     }
+}
+
+/// 当前版本又是 listed 了：清掉指向它的下架信号（暂停留着等玩家恢复）。没有这样的信号时不碰文件，免得每次
+/// 检查都写一遍。
+async fn forget_stale_signal(dir: &Path, current_id: &str, now: u64) -> Result<()> {
+    let stale = load_subscription(dir)
+        .await?
+        .and_then(|subscription| subscription.delisted)
+        .is_some_and(|signal| signal.version_id == current_id);
+    if stale {
+        record_visibility(dir, current_id, CurrentVisibility::Listed, now).await?;
+    }
+    Ok(())
+}
+
+/// 平台此刻给的当前版本主文件与账本记的包 sha512 不同时记进 `modified_versions`；同一份差异记过就不再写，
+/// 同一版本又换了一次内容时换成新看到的那份。没有账本的实例不比。
+async fn record_modified(dir: &Path, current: &ModrinthVersion, now: u64) -> Result<()> {
+    let Some(state) = load_state(dir).await? else {
+        return Ok(());
+    };
+    let Some(seen) = modified_after_publish(&state.pack, current, now) else {
+        return Ok(());
+    };
+    let recorded = load_subscription(dir).await?.is_some_and(|subscription| {
+        subscription.modified_versions.iter().any(|modified| {
+            modified.version_id == seen.version_id && modified.seen_sha512 == seen.seen_sha512
+        })
+    });
+    if recorded {
+        return Ok(());
+    }
+    update_subscription(dir, |subscription| {
+        subscription
+            .modified_versions
+            .retain(|modified| modified.version_id != seen.version_id);
+        subscription.modified_versions.push(seen);
+    })
+    .await
 }
 
 /// 实例所在的版本线：整合包记录里的游戏版本与加载器。
@@ -200,6 +290,11 @@ mod tests {
     use crate::config::PetalfallConfig;
     use crate::error::CoreError;
     use crate::modpack::{InstanceModpack, MODPACK_INFO_SCHEMA};
+    use crate::pack_sync::model::VersionRef;
+    use crate::pack_sync::store::{
+        DelistKind, DelistSignal, Established, HashSource, Lenient, PackRecord, Pause, PauseReason,
+        SYNC_STATE_FORMAT, Subscription, SyncState, save_state,
+    };
     use petalfall_instance::PETALFALL_META_DIR;
     use petalfall_modpack::{PackFormat, PackLoader};
     use serde_json::{Value, json};
@@ -312,16 +407,94 @@ mod tests {
     fn checked(
         result: ModpackUpdateCheck,
     ) -> (Option<ModpackVersionBrief>, Option<ModpackVersionBrief>) {
+        let (newer, other_line, current_listed) = checked_listing(result);
+        assert!(current_listed, "当前版本应在列表里且为 listed");
+        (newer, other_line)
+    }
+
+    fn checked_listing(
+        result: ModpackUpdateCheck,
+    ) -> (
+        Option<ModpackVersionBrief>,
+        Option<ModpackVersionBrief>,
+        bool,
+    ) {
         match result {
             ModpackUpdateCheck::Checked {
                 checked_at_ms,
                 newer,
                 other_line,
+                current_listed,
             } => {
                 assert!(checked_at_ms > 0);
-                (newer, other_line)
+                (newer, other_line, current_listed)
             }
             other => panic!("应为 Checked，实际为 {other:?}"),
+        }
+    }
+
+    fn instance_dir(mc: &Path, id: &str) -> std::path::PathBuf {
+        mc.join("versions").join(id)
+    }
+
+    /// 平台上这个工程还在：按 id 分辨当前版本是收起还是没了时可能会问到它。
+    async fn mount_project(server: &MockServer) {
+        Mock::given(method("GET"))
+            .and(path(format!("/project/{PROJECT}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": PROJECT,
+                "slug": "petal-pack",
+                "title": "Petal Pack",
+                "description": "",
+                "project_type": "modpack",
+                "downloads": 0
+            })))
+            .mount(server)
+            .await;
+    }
+
+    /// 主文件带上 sha512 的版本。
+    fn with_sha512(mut version: Value, sha512: &str) -> Value {
+        version["files"][0]["hashes"]["sha512"] = Value::String(sha512.to_owned());
+        version
+    }
+
+    /// 导入 `version` 时记下的账本：只有包记录，包 sha512 为 `sha512`。
+    fn ledger(version: &str, sha512: &str) -> SyncState {
+        SyncState {
+            format: SYNC_STATE_FORMAT,
+            established: Lenient::Known(Established::Import),
+            established_at: 1_767_225_600_000,
+            pack: PackRecord {
+                platform: Some(Platform::Modrinth),
+                project_id: Some(PROJECT.to_owned()),
+                version: Some(VersionRef {
+                    version_id: version.to_owned(),
+                    version_number: Some("1.0.0".to_owned()),
+                    name: None,
+                    published_at: None,
+                }),
+                sha512: Some(sha512.to_owned()),
+                size: Some(1024),
+                hash_source: Lenient::Known(HashSource::Computed),
+                minecraft: "1.20.1".to_owned(),
+                loader: Some(PackLoader {
+                    kind: PackLoaderKind::Fabric,
+                    version: "0.15.11".to_owned(),
+                }),
+                extra: Default::default(),
+            },
+            files: Vec::new(),
+            extra: Default::default(),
+        }
+    }
+
+    fn delisted(kind: DelistKind, version: &str) -> DelistSignal {
+        DelistSignal {
+            kind: Lenient::Known(kind),
+            version_id: version.to_owned(),
+            seen_at: 1_767_225_600_000,
+            extra: Default::default(),
         }
     }
 
@@ -470,7 +643,8 @@ mod tests {
         assert_eq!(other_line.unwrap().loaders, vec![ModLoader::Quilt]);
     }
 
-    /// 当前版本不在列表里（作者收起了）而按 id 直查取得到时照常比较，前后共两次请求。
+    /// 当前版本不在列表里（作者收起了）而按 id 直查取得到时照常比较，`current_listed` 为假；收起不算下架，
+    /// 不记信号、不暂停。列表只请求一次，其余请求都是按 id 问这个版本或这个工程。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn current_version_outside_the_list_is_fetched_by_id() {
         let server = MockServer::start().await;
@@ -490,23 +664,38 @@ mod tests {
             )))
             .mount(&server)
             .await;
+        mount_project(&server).await;
         let tmp = tempfile::tempdir().unwrap();
         put_instance(tmp.path(), INSTANCE, Some(&modrinth_pack("v1"))).await;
         let petalfall = petalfall_at(tmp.path(), &server.uri());
 
-        let (newer, other_line) = checked(petalfall.check_modpack_update(INSTANCE).await.unwrap());
+        let (newer, other_line, current_listed) =
+            checked_listing(petalfall.check_modpack_update(INSTANCE).await.unwrap());
 
         assert_eq!(id_of(&newer), Some("v3"));
         assert_eq!(other_line, None);
+        assert!(!current_listed);
         let paths: Vec<String> = requests(&server)
             .await
             .iter()
             .map(|request| request.url.path().to_owned())
             .collect();
-        assert_eq!(paths, vec![LIST_ROUTE.to_owned(), "/version/v1".to_owned()]);
+        assert_eq!(paths[0], LIST_ROUTE);
+        assert_eq!(paths.iter().filter(|p| *p == LIST_ROUTE).count(), 1);
+        assert!(
+            paths[1..]
+                .iter()
+                .all(|p| p == "/version/v1" || *p == format!("/project/{PROJECT}")),
+            "{paths:?}"
+        );
+        let subscription = load_subscription(&instance_dir(tmp.path(), INSTANCE))
+            .await
+            .unwrap();
+        assert_eq!(subscription.as_ref().and_then(|s| s.delisted.clone()), None);
+        assert_eq!(subscription.and_then(|s| s.paused), None);
     }
 
-    /// 列表里没有、直查 404：当前版本在平台上查不到。
+    /// 列表里没有、直查 404：当前版本在平台上查不到，记下指向它的版本下架信号并暂停跟随。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn current_version_missing_everywhere_is_reported() {
         let server = MockServer::start().await;
@@ -516,6 +705,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(404))
             .mount(&server)
             .await;
+        mount_project(&server).await;
         let tmp = tempfile::tempdir().unwrap();
         put_instance(tmp.path(), INSTANCE, Some(&modrinth_pack("v1"))).await;
         let petalfall = petalfall_at(tmp.path(), &server.uri());
@@ -526,6 +716,179 @@ mod tests {
             ModpackUpdateCheck::CurrentMissing { checked_at_ms } => assert!(checked_at_ms > 0),
             other => panic!("应为 CurrentMissing，实际为 {other:?}"),
         }
+        let subscription = load_subscription(&instance_dir(tmp.path(), INSTANCE))
+            .await
+            .unwrap()
+            .expect("应写下 subscription.json");
+        let signal = subscription.delisted.expect("应记下下架信号");
+        assert_eq!(signal.kind, Lenient::Known(DelistKind::Version));
+        assert_eq!(signal.version_id, "v1");
+        assert_eq!(
+            subscription.paused.map(|pause| pause.reason),
+            Some(Lenient::Known(PauseReason::Delisted))
+        );
+    }
+
+    /// 版本列表回 404（整个工程没了）：不报错，报当前版本查不到，记下工程下架信号并暂停跟随，不再发别的请求。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn project_gone_is_recorded_instead_of_failing() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(LIST_ROUTE))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        put_instance(tmp.path(), INSTANCE, Some(&modrinth_pack("v1"))).await;
+        let petalfall = petalfall_at(tmp.path(), &server.uri());
+
+        let result = petalfall.check_modpack_update(INSTANCE).await.unwrap();
+
+        assert!(
+            matches!(result, ModpackUpdateCheck::CurrentMissing { checked_at_ms } if checked_at_ms > 0),
+            "{result:?}"
+        );
+        assert_eq!(requests(&server).await.len(), 1);
+        let subscription = load_subscription(&instance_dir(tmp.path(), INSTANCE))
+            .await
+            .unwrap()
+            .expect("应写下 subscription.json");
+        let signal = subscription.delisted.expect("应记下下架信号");
+        assert_eq!(signal.kind, Lenient::Known(DelistKind::Project));
+        assert_eq!(signal.version_id, "v1");
+        assert_eq!(
+            subscription.paused.map(|pause| pause.reason),
+            Some(Lenient::Known(PauseReason::Delisted))
+        );
+    }
+
+    /// 当前版本又是 listed 了：指向它的下架信号清掉，暂停留着等玩家恢复。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn relisted_current_version_clears_its_signal_but_keeps_the_pause() {
+        let server = MockServer::start().await;
+        mount_list(&server, vec![pack_version("v1", "2026-01-01T00:00:00Z")]).await;
+        let tmp = tempfile::tempdir().unwrap();
+        put_instance(tmp.path(), INSTANCE, Some(&modrinth_pack("v1"))).await;
+        let dir = instance_dir(tmp.path(), INSTANCE);
+        let pause = Pause {
+            reason: Lenient::Known(PauseReason::Delisted),
+            at: 1_767_225_600_000,
+            extra: Default::default(),
+        };
+        update_subscription(&dir, |subscription| {
+            subscription.delisted = Some(delisted(DelistKind::Version, "v1"));
+            subscription.paused = Some(pause.clone());
+        })
+        .await
+        .unwrap();
+        let petalfall = petalfall_at(tmp.path(), &server.uri());
+
+        let (newer, _) = checked(petalfall.check_modpack_update(INSTANCE).await.unwrap());
+
+        assert_eq!(newer, None);
+        let subscription = load_subscription(&dir).await.unwrap().unwrap();
+        assert_eq!(subscription.delisted, None);
+        assert_eq!(subscription.paused, Some(pause));
+    }
+
+    /// 当前版本好好地在列表里、没有信号也没有账本时，检查不写任何文件。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_quiet_check_writes_nothing() {
+        let server = MockServer::start().await;
+        mount_list(
+            &server,
+            vec![
+                pack_version("v1", "2026-01-01T00:00:00Z"),
+                pack_version("v2", "2026-02-01T00:00:00Z"),
+            ],
+        )
+        .await;
+        let tmp = tempfile::tempdir().unwrap();
+        put_instance(tmp.path(), INSTANCE, Some(&modrinth_pack("v1"))).await;
+        let petalfall = petalfall_at(tmp.path(), &server.uri());
+
+        let (newer, _) = checked(petalfall.check_modpack_update(INSTANCE).await.unwrap());
+
+        assert_eq!(id_of(&newer), Some("v2"));
+        assert_eq!(
+            load_subscription(&instance_dir(tmp.path(), INSTANCE))
+                .await
+                .unwrap(),
+            None
+        );
+    }
+
+    /// 平台此刻给的当前版本主文件 sha512 与账本记的不同：记进 `modified_versions`；同一份差异再查一遍不重复记、
+    /// 不重写文件；内容又换了一次时换成新看到的那份。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn content_changed_after_publish_is_recorded_once() {
+        let recorded = "a".repeat(128);
+        let first = "b".repeat(128);
+        let second = "c".repeat(128);
+        let server = MockServer::start().await;
+        mount_list(
+            &server,
+            vec![with_sha512(
+                pack_version("v1", "2026-01-01T00:00:00Z"),
+                &first,
+            )],
+        )
+        .await;
+        let tmp = tempfile::tempdir().unwrap();
+        put_instance(tmp.path(), INSTANCE, Some(&modrinth_pack("v1"))).await;
+        let dir = instance_dir(tmp.path(), INSTANCE);
+        save_state(&dir, &ledger("v1", &recorded)).await.unwrap();
+        let petalfall = petalfall_at(tmp.path(), &server.uri());
+
+        checked(petalfall.check_modpack_update(INSTANCE).await.unwrap());
+        let after_first = load_subscription(&dir).await.unwrap().unwrap();
+        assert_eq!(after_first.modified_versions.len(), 1);
+        let entry = &after_first.modified_versions[0];
+        assert_eq!(entry.version_id, "v1");
+        assert_eq!(entry.recorded_sha512, recorded);
+        assert_eq!(entry.seen_sha512, first);
+
+        checked(petalfall.check_modpack_update(INSTANCE).await.unwrap());
+        assert_eq!(load_subscription(&dir).await.unwrap().unwrap(), after_first);
+
+        server.reset().await;
+        mount_list(
+            &server,
+            vec![with_sha512(
+                pack_version("v1", "2026-01-01T00:00:00Z"),
+                &second,
+            )],
+        )
+        .await;
+        checked(petalfall.check_modpack_update(INSTANCE).await.unwrap());
+        let after_second: Subscription = load_subscription(&dir).await.unwrap().unwrap();
+        assert_eq!(after_second.modified_versions.len(), 1);
+        assert_eq!(after_second.modified_versions[0].seen_sha512, second);
+        assert_eq!(after_second.modified_versions[0].recorded_sha512, recorded);
+    }
+
+    /// 账本记的包 sha512 与平台此刻给的相同：不记。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn unchanged_content_is_not_recorded() {
+        let sha512 = "d".repeat(128);
+        let server = MockServer::start().await;
+        mount_list(
+            &server,
+            vec![with_sha512(
+                pack_version("v1", "2026-01-01T00:00:00Z"),
+                &sha512,
+            )],
+        )
+        .await;
+        let tmp = tempfile::tempdir().unwrap();
+        put_instance(tmp.path(), INSTANCE, Some(&modrinth_pack("v1"))).await;
+        let dir = instance_dir(tmp.path(), INSTANCE);
+        save_state(&dir, &ledger("v1", &sha512)).await.unwrap();
+        let petalfall = petalfall_at(tmp.path(), &server.uri());
+
+        checked(petalfall.check_modpack_update(INSTANCE).await.unwrap());
+
+        assert_eq!(load_subscription(&dir).await.unwrap(), None);
     }
 
     /// 本地文件导入、CurseForge 来源、记录缺版本 id 与不是整合包的实例都不检查，平台一个请求都收不到；
