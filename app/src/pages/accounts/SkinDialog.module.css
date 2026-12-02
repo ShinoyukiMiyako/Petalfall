@@ -1,0 +1,89 @@
+/* 「更换皮肤」弹窗 */
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-16);
+}
+
+/* 当前皮肤窄、新皮肤宽：新皮肤立绘大一档，还能拖动转身 */
+.stages {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--sk-space-12);
+}
+
+/* 两格同高（网格同一行），立绘脚底贴着各自的底边：大小两个立绘站在同一条地面上 */
+.stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sk-space-12);
+  min-width: 0;
+  margin: 0;
+  padding: var(--sk-space-12) var(--sk-space-12) var(--sk-space-20);
+  border-radius: var(--sk-r-lg);
+  background: var(--sk-bg-2);
+}
+
+.caption {
+  align-self: flex-start;
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+}
+
+.controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-12);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-8) var(--sk-space-12);
+}
+
+.label {
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}
+
+.hint {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}
+
+.hint[data-tone="danger"] {
+  color: var(--sk-danger);
+}
+
+/* 服务器不允许上传：控件已各自禁用，说明也跟着淡下去 */
+.controls[data-blocked] .hint {
+  color: var(--sk-text-3);
+}
+
+.notice {
+  margin: 0;
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+}
+
+.failureTitle {
+  display: block;
+  font-weight: var(--sk-w-title);
+}
+
+.failureDetail {
+  display: block;
+  user-select: text;
+}

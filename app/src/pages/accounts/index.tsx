@@ -1,7 +1,8 @@
 // 账户页：管理启动游戏所用的身份。顶部是当前账户的聚光卡，下面是全部账户卡与添加卡。
 // 登录弹窗（设备码、离线、外置登录）由外壳按 state.login 挂载，这里只经 actions 打开它们，
-// 所以从标题栏、启动拦截发起的登录进到本页同样可见。
+// 所以从标题栏、启动拦截发起的登录进到本页同样可见。「更换皮肤」弹窗只从本页打开，由本页按 act.skinDialog 挂载。
 
+import { AnimatePresence } from "framer-motion";
 import { memo, useDeferredValue, useId, useMemo, useState, type ReactNode } from "react";
 import { ART_DOWNLOAD_COPY } from "../../copy/cover";
 import { ACTION_ERROR, BOOT_SLICE_ERROR, MSA_CLIENT_ID_MISSING, SLOW_LOADING_HINT } from "../../copy/flows";
@@ -33,6 +34,7 @@ import styles from "./accounts.module.css";
 import { AddCard } from "./AddCard";
 import { ACCOUNTS_COPY } from "./copy";
 import { useOnline } from "../../state/online";
+import { canChangeSkin, SkinDialog } from "./SkinDialog";
 import { Spotlight } from "./Spotlight";
 import { useAccountActions } from "./useAccountActions";
 
@@ -94,6 +96,11 @@ const AccountsView = memo(function AccountsView({ view }: { view: AccountsSnapsh
   const microsoftReason = microsoftUnavailable ? MSA_CLIENT_ID_MISSING.reason : offlineReason;
 
   const openLogin = (kind: AccountKind) => void run(() => actions.openLogin(kind), OPEN_LOGIN_ERROR[kind]);
+
+  // 「更换皮肤」弹窗的账户被删了、或已失效（入口按同一条件出现）：弹窗随之关掉
+  const skinAccount = act.skinDialog === null ? undefined : accounts.find((account) => account.uuid === act.skinDialog);
+  const skinTarget = skinAccount !== undefined && canChangeSkin(skinAccount) ? skinAccount : null;
+  if (act.skinDialog !== null && skinTarget === null) act.closeSkinDialog();
 
   // 当前账户凭据失效时聚光卡上的「重新登录」是这一屏的主按钮
   const headerPrimary = current === null || current.status !== "expired";
@@ -216,6 +223,8 @@ const AccountsView = memo(function AccountsView({ view }: { view: AccountsSnapsh
       </Loadable>
       {/* 骨架在读屏里是隐藏的，读得久了的说明放在它外面 */}
       <Appear>{gate.view === "skeleton" && gate.slow && <p className={styles.slowHint}>{SLOW_LOADING_HINT}</p>}</Appear>
+      {/* 弹窗经浮层根画在页面之外，放在最后：不挤占前面各区块的入场序号 */}
+      <AnimatePresence>{skinTarget !== null && <SkinDialog key={skinTarget.uuid} account={skinTarget} online={online} onClose={act.closeSkinDialog} />}</AnimatePresence>
     </Page>
   );
 });
