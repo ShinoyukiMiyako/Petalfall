@@ -12,15 +12,15 @@ use std::io::Write as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use common::FakeHost;
+use common::{FakeHost, registry_with_50_plugins};
 use petalfall_plugin::capability::provides;
-use petalfall_plugin::registry::{GrantRecord, REGISTRY_RELATIVE_PATH, REGISTRY_VERSION};
+use petalfall_plugin::registry::REGISTRY_RELATIVE_PATH;
 use petalfall_plugin::view::ViewNode;
 use petalfall_plugin::{
     API_LEVEL, ApiSurface, CAPABILITIES, CallError, PluginHandle, PluginRuntime, Registry,
-    RegistryEntry, RuntimeModule, ValidatedView, ViewEvent, limits,
+    RuntimeModule, ValidatedView, ViewEvent, limits,
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio_util::sync::CancellationToken;
 
@@ -421,44 +421,6 @@ async fn g8_runaway_probes_are_stopped_in_isolation() {
 }
 
 // ---------- 严格版：release 构建、单线程、参考机 ----------
-
-fn grant(kind: &str, hosts: &[&str]) -> GrantRecord {
-    GrantRecord {
-        kind: kind.to_owned(),
-        hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
-        extra: Map::new(),
-    }
-}
-
-/// 50 个插件、每个 4 项授权的登记表。
-fn registry_with_50_plugins() -> Registry {
-    let plugins = (1..=50)
-        .map(|n: u32| {
-            let disabled = n.is_multiple_of(7);
-            let entry = RegistryEntry {
-                version: format!("1.{n}.0"),
-                enabled: !disabled,
-                source: "index".to_owned(),
-                publisher_key: Some(format!("RWS{n:0>53}")),
-                granted: vec![
-                    grant("network", &["api.example.net", "*.cdn.example.net"]),
-                    grant("open_url", &["example.net"]),
-                    grant("instances.read", &[]),
-                    grant("notify", &[]),
-                ],
-                disabled_reason: disabled.then(|| "user".to_owned()),
-                previous_version: Some(format!("1.{}.0", n - 1)),
-                extra: Map::new(),
-            };
-            (format!("net.example.plugin-{n:02}"), entry)
-        })
-        .collect();
-    Registry {
-        registry_version: REGISTRY_VERSION,
-        plugins,
-        extra: Map::new(),
-    }
-}
 
 #[test]
 #[ignore = "门槛测量：release 构建、参考机上跑"]

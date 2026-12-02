@@ -1,47 +1,13 @@
 //! 插件登记表的读写：新版本写进去的字段与取值经这一版读写一遍原样保留；没装过插件时启动不写盘。
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
-use petalfall_plugin::registry::{GrantRecord, REGISTRY_RELATIVE_PATH, REGISTRY_VERSION};
+use common::{grant, registry_with_50_plugins};
+use petalfall_plugin::registry::{REGISTRY_RELATIVE_PATH, REGISTRY_VERSION};
 use petalfall_plugin::{Registry, RegistryEntry, RegistryError};
 use serde_json::{Map, Value, json};
-
-fn grant(kind: &str, hosts: &[&str]) -> GrantRecord {
-    GrantRecord {
-        kind: kind.to_owned(),
-        hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
-        extra: Map::new(),
-    }
-}
-
-/// 50 个插件、每个 4 项授权、可选字段都填上的登记表，接近装满插件的用户的表的大小。
-/// 量冷启动读表耗时的门槛测试用它造表。
-pub fn registry_with_50_plugins() -> Registry {
-    let mut registry = Registry::empty();
-    for index in 0..50u32 {
-        let disabled = index % 5 == 0;
-        let entry = RegistryEntry {
-            version: format!("1.{index}.0"),
-            enabled: !disabled,
-            source: "index".to_owned(),
-            // 与 minisign 公钥的 base64 等长。
-            publisher_key: Some(format!("RWS{index:053}")),
-            granted: vec![
-                grant("network", &["api.example.org", "*.cdn.example.org"]),
-                grant("instances.read", &[]),
-                grant("notify", &[]),
-                grant("open_url", &["example.org", "*.docs.example.org"]),
-            ],
-            disabled_reason: disabled.then(|| "user".to_owned()),
-            previous_version: (index > 0).then(|| format!("1.{}.0", index - 1)),
-            extra: Map::new(),
-        };
-        registry
-            .plugins
-            .insert(format!("org.example.plugin-{index:02}"), entry);
-    }
-    registry
-}
 
 fn registry_path(data_dir: &Path) -> PathBuf {
     data_dir.join(REGISTRY_RELATIVE_PATH)

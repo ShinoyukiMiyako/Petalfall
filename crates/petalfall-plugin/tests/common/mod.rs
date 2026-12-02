@@ -1,4 +1,5 @@
-//! 集成测试共用：假宿主 [`FakeHost`]、取内置运行时模块的 [`runtime_wasm`]，以及读探针插件的辅助函数。
+//! 集成测试共用：假宿主 [`FakeHost`]、取内置运行时模块的 [`runtime_wasm`]、读探针插件的辅助函数，
+//! 以及 50 条的登记表 [`registry_with_50_plugins`]。
 
 // 每个测试程序只用到这里的一部分，没用到的在那个程序里算死代码。
 #![allow(dead_code)]
@@ -15,7 +16,8 @@ use petalfall_plugin::host::{
 };
 use petalfall_plugin::limits;
 use petalfall_plugin::manifest::{MANIFEST_FILE, Manifest, SettingContrib};
-use petalfall_plugin::{Grants, LoadedPlugin, PluginId, parse_manifest};
+use petalfall_plugin::registry::GrantRecord;
+use petalfall_plugin::{Grants, LoadedPlugin, PluginId, Registry, RegistryEntry, parse_manifest};
 use serde_json::{Map, Value, json};
 
 /// 内置 JS 运行时模块的字节：环境变量 `PETALFALL_JS_RUNTIME` 指的文件，没设时取构建脚本的产物。
@@ -39,10 +41,14 @@ pub fn runtime_wasm() -> Vec<u8> {
     }
 }
 
+/// 探针插件 `<dir>` 的目录：环境变量 `PETALFALL_PLUGIN_PROBES` 指的目录下，没设时取源码树里的 `tests/probes`。
+/// 编好的测试程序拷到别的机器上跑时，编译期的源码路径在那边不存在，要靠环境变量指到拷过去的探针。
 pub fn probe_dir(dir: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/probes")
-        .join(dir)
+    let probes = match std::env::var_os("PETALFALL_PLUGIN_PROBES") {
+        Some(probes) => PathBuf::from(probes),
+        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/probes"),
+    };
+    probes.join(dir)
 }
 
 /// `tests/probes/<dir>/` 下的清单，必须能过 `parse_manifest`。
@@ -92,6 +98,43 @@ fn default_settings(manifest: &Manifest) -> Map<String, Value> {
             }
         })
         .collect()
+}
+
+pub fn grant(kind: &str, hosts: &[&str]) -> GrantRecord {
+    GrantRecord {
+        kind: kind.to_owned(),
+        hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
+        extra: Map::new(),
+    }
+}
+
+/// 50 个插件、每个 4 项授权、可选字段都填上的登记表，接近装满插件的用户的表的大小。
+/// 登记表的读写测试与量冷启动读表耗时的门槛测试共用这一张。
+pub fn registry_with_50_plugins() -> Registry {
+    let mut registry = Registry::empty();
+    for index in 0..50u32 {
+        let disabled = index % 5 == 0;
+        let entry = RegistryEntry {
+            version: format!("1.{index}.0"),
+            enabled: !disabled,
+            source: "index".to_owned(),
+            // 与 minisign 公钥的 base64 等长。
+            publisher_key: Some(format!("RWS{index:053}")),
+            granted: vec![
+                grant("network", &["api.example.org", "*.cdn.example.org"]),
+                grant("instances.read", &[]),
+                grant("notify", &[]),
+                grant("open_url", &["example.org", "*.docs.example.org"]),
+            ],
+            disabled_reason: disabled.then(|| "user".to_owned()),
+            previous_version: (index > 0).then(|| format!("1.{}.0", index - 1)),
+            extra: Map::new(),
+        };
+        registry
+            .plugins
+            .insert(format!("org.example.plugin-{index:02}"), entry);
+    }
+    registry
 }
 
 #[derive(Debug, Clone, PartialEq)]
