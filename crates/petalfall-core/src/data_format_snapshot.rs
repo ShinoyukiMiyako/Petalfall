@@ -63,7 +63,7 @@ use crate::move_journal::{MoveJournal, MoveStage};
 use crate::playtime::{
     DayRecord, DirectoryBook, InstanceRecord, PLAYTIME_FILE, PLAYTIME_FORMAT, PlayBook, PlayLibrary,
 };
-use crate::reattach::{RECORD_FORMAT, RecordAccount, RunningRecord};
+use crate::reattach::{RECORD_FORMAT, RecordAccount, RecordSlot, RunningRecord};
 use crate::session::JavaUsed;
 use crate::template::{TEMPLATE_META_FILE, TemplateMeta, fill_staging};
 use crate::ui_shape::UiShape;
@@ -851,7 +851,7 @@ async fn running_game_json_matches_snapshot() {
     let mut documents = Vec::new();
     for record in running_record_samples() {
         petalfall
-            .save_running_record(&record)
+            .save_running_record(RecordSlot::Legacy, &record)
             .await
             .expect("写运行记录");
         documents.push(read_written(&petalfall.running_record_path()));
@@ -993,7 +993,7 @@ async fn format_1_versions_read_the_running_record_written_now() {
     for sample in running_record_samples() {
         assert!(sample.warnings.contains(&LaunchWarning::PlayerNameChars));
         petalfall
-            .save_running_record(&sample)
+            .save_running_record(RecordSlot::Legacy, &sample)
             .await
             .expect("写运行记录");
         let written = read_written(&petalfall.running_record_path());
