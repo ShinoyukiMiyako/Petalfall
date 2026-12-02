@@ -95,7 +95,9 @@ impl Petalfall {
             Ok(versions) => versions,
             Err(petalfall_modplatform::Error::Status { status: 404, .. }) => {
                 let now = now_millis();
-                record_visibility(dir, current_id, CurrentVisibility::ProjectGone, now).await?;
+                if same_instance_pack(dir, &instance.id, project_id, current_id).await? {
+                    record_visibility(dir, current_id, CurrentVisibility::ProjectGone, now).await?;
+                }
                 return Ok(ModpackUpdateCheck::CurrentMissing { checked_at_ms: now });
             }
             Err(err) => return Err(err.into()),
@@ -107,7 +109,9 @@ impl Petalfall {
         let fetched;
         let current = match in_list {
             Some(version) if current_listed => {
-                forget_stale_signal(dir, current_id, now).await?;
+                if same_instance_pack(dir, &instance.id, project_id, current_id).await? {
+                    forget_stale_signal(dir, current_id, now).await?;
+                }
                 version
             }
             _ => {
@@ -117,7 +121,9 @@ impl Petalfall {
                     .map(|version| version.id.clone())
                     .collect();
                 let visibility = classify_current(&client, &binding, current_id, &listed).await?;
-                record_visibility(dir, current_id, visibility, now).await?;
+                if same_instance_pack(dir, &instance.id, project_id, current_id).await? {
+                    record_visibility(dir, current_id, visibility, now).await?;
+                }
                 if matches!(
                     visibility,
                     CurrentVisibility::VersionGone | CurrentVisibility::ProjectGone
@@ -139,7 +145,9 @@ impl Petalfall {
                 }
             }
         };
-        record_modified(dir, current, now).await?;
+        if same_instance_pack(dir, &instance.id, project_id, current_id).await? {
+            record_modified(dir, current, now).await?;
+        }
         let line = VersionLine {
             minecraft: &modpack.minecraft,
             loader: modpack
@@ -155,6 +163,37 @@ impl Petalfall {
             current_listed,
         })
     }
+}
+
+/// 实例在联网期间可能被删除、改名、换版本或换成同名新实例：回写 subscription.json 前再核对一次，
+/// 不是当初查的那个就不写，免得在旧名字下重新建出只有 `.petalfall` 的空目录，或把旧信号写到新实例上。
+async fn same_instance_pack(
+    dir: &Path,
+    instance_name: &str,
+    project_id: &str,
+    current_id: &str,
+) -> Result<bool> {
+    let json_path = dir.join(format!("{instance_name}.json"));
+    let has_json = match tokio::fs::symlink_metadata(&json_path).await {
+        Ok(meta) => meta.is_file(),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+        Err(source) => {
+            return Err(petalfall_base::Error::Io {
+                path: json_path,
+                source,
+            }
+            .into());
+        }
+    };
+    if !has_json {
+        return Ok(false);
+    }
+    let Some(modpack) = read_instance_modpack(dir).await? else {
+        return Ok(false);
+    };
+    Ok(modpack.platform == Some(Platform::Modrinth)
+        && modpack.project_id.as_deref() == Some(project_id)
+        && modpack.version_id.as_deref() == Some(current_id))
 }
 
 /// 当前版本又是 listed 了：清掉指向它的下架信号（暂停留着等玩家恢复）。没有这样的信号时不碰文件，免得每次
@@ -959,5 +998,112 @@ mod tests {
             ),
             "{result:?}"
         );
+    }
+
+    /// 联网检查途中实例被删除、改名或更新到新版本时，不能回写 subscription.json 重建旧目录或污染新版本。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn deleting_or_renaming_during_check_does_not_recreate_the_old_directory() {
+        use std::sync::Mutex;
+
+        struct MutateThenRespond {
+            action: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+            response: ResponseTemplate,
+        }
+
+        impl wiremock::Respond for MutateThenRespond {
+            fn respond(&self, _request: &wiremock::Request) -> ResponseTemplate {
+                if let Some(action) = self.action.lock().unwrap().take() {
+                    action();
+                }
+                self.response.clone()
+            }
+        }
+
+        // 1. 工程 404（ProjectGone）返回前实例已被删：不能在旧名字下重建目录。
+        let server = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        put_instance(tmp.path(), INSTANCE, Some(&modrinth_pack("v1"))).await;
+        let old_dir = tmp.path().join("versions").join(INSTANCE);
+        let to_delete = old_dir.clone();
+        Mock::given(method("GET"))
+            .and(path(LIST_ROUTE))
+            .respond_with(MutateThenRespond {
+                action: Mutex::new(Some(Box::new(move || {
+                    std::fs::remove_dir_all(&to_delete).unwrap();
+                }))),
+                response: ResponseTemplate::new(404),
+            })
+            .mount(&server)
+            .await;
+        let petalfall = petalfall_at(tmp.path(), &server.uri());
+        let outcome = petalfall.check_modpack_update(INSTANCE).await.unwrap();
+        assert!(matches!(outcome, ModpackUpdateCheck::CurrentMissing { .. }));
+        assert!(
+            !old_dir.exists(),
+            "检查期间实例已删，不能因写 subscription.json 重建旧目录"
+        );
+
+        // 2. 版本 404（VersionGone）返回前实例已被改名：不能在旧名字下重建目录。
+        let server = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        put_instance(tmp.path(), INSTANCE, Some(&modrinth_pack("v1"))).await;
+        let old_dir = tmp.path().join("versions").join(INSTANCE);
+        let renamed_dir = tmp.path().join("versions").join("renamed-pack");
+        let src = old_dir.clone();
+        let dst = renamed_dir.clone();
+        mount_list(&server, Vec::new()).await;
+        Mock::given(method("GET"))
+            .and(path("/version/v1"))
+            .respond_with(MutateThenRespond {
+                action: Mutex::new(Some(Box::new(move || {
+                    std::fs::rename(&src, &dst).unwrap();
+                }))),
+                response: ResponseTemplate::new(404),
+            })
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/project/{PROJECT}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": PROJECT,
+                "title": "Petal Pack",
+                "description": "",
+                "project_type": "modpack",
+                "downloads": 0
+            })))
+            .mount(&server)
+            .await;
+        let petalfall = petalfall_at(tmp.path(), &server.uri());
+        let outcome = petalfall.check_modpack_update(INSTANCE).await.unwrap();
+        assert!(matches!(outcome, ModpackUpdateCheck::CurrentMissing { .. }));
+        assert!(
+            !old_dir.exists(),
+            "检查期间实例已改名，不能在旧名字下重建目录"
+        );
+        assert!(renamed_dir.is_dir());
+
+        // 3. 检查期间实例已更新到 v2：旧版本 v1 的下架信号不能写到 v2 上。
+        let server = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        put_instance(tmp.path(), INSTANCE, Some(&modrinth_pack("v1"))).await;
+        let dir = tmp.path().join("versions").join(INSTANCE);
+        let meta_modpack = dir.join(PETALFALL_META_DIR).join("modpack.json");
+        Mock::given(method("GET"))
+            .and(path(LIST_ROUTE))
+            .respond_with(MutateThenRespond {
+                action: Mutex::new(Some(Box::new(move || {
+                    std::fs::write(
+                        &meta_modpack,
+                        serde_json::to_vec(&modrinth_pack("v2")).unwrap(),
+                    )
+                    .unwrap();
+                }))),
+                response: ResponseTemplate::new(404),
+            })
+            .mount(&server)
+            .await;
+        let petalfall = petalfall_at(tmp.path(), &server.uri());
+        petalfall.check_modpack_update(INSTANCE).await.unwrap();
+        assert_eq!(load_subscription(&dir).await.unwrap(), None);
     }
 }
