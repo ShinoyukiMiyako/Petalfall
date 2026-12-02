@@ -81,6 +81,12 @@ describe("系统对比度主题（forced colors）", () => {
     ]);
   });
 
+  it("滑块获得焦点的原生 input 整体透明，键盘聚焦时系统色 outline 画在圆钮上", () => {
+    expect(forcedColorsRules("../ui/Slider.module.css")).toEqual([
+      { selectors: [".input:focus-visible ~ .thumb .knob"], decls: { outline: "2px solid Highlight", "outline-offset": "2px" } },
+    ]);
+  });
+
   it("花瓣画布与樱花林全景不受系统配色约束，对比度主题下整层不显示", () => {
     expect(forcedColorsRules("../art/petals/PetalCanvas.module.css")).toEqual([{ selectors: [".canvas"], decls: { display: "none" } }]);
     expect(forcedColorsRules("../art/panorama/PanoramaBackdrop.module.css")).toEqual([{ selectors: [".backdrop"], decls: { display: "none" } }]);
