@@ -25,7 +25,7 @@ import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } fr
 import { useOnline } from "../../state/online";
 import { useKnownServers, usePinnedServers, useServerStatus, type KnownServerDto, type PinnedServerDto } from "../../state/queries/home";
 import type { ResourceResult } from "../../state/resource";
-import { busyInstanceId, savesBusyIds } from "../../state/selectors";
+import { activeSessions, savesBusyIds } from "../../state/selectors";
 import { Appear } from "../../ui/Appear";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
@@ -50,6 +50,7 @@ import { SKELETON_SIZE } from "./layout";
 import { useReportOnce } from "./report";
 import {
   SIGNAL_BARS,
+  busySessions,
   defaultJoinChoice,
   joinBlock,
   joinCandidates,
@@ -57,6 +58,7 @@ import {
   pinCandidates,
   pinMenuPlan,
   rememberedGone,
+  sameBusySessions,
   serverRows,
   shownProbeError,
   type BusySession,
@@ -91,14 +93,12 @@ export function ServersCard({ span }: { span: ResponsiveValue }) {
   const status = useServerStatus();
   const known = useKnownServers();
   const online = useOnline();
-  // 实例列表只在重扫时换引用；会话只取占着游戏进程的实例与它在加载还是运行这两个原始值，
+  // 实例列表只在重扫时换引用；会话只取占着游戏进程的各局的实例与它在加载还是运行，按值比较，
   // 下载进度与游戏日志每 100 ms 换一份会话，都不让这张卡重渲染
   const instances = useLauncherSelector((st) => st.instances);
   const instancesListed = useLauncherSelector((st) => st.status.instances.kind === "ready");
   const selectedInstanceId = useLauncherSelector((st) => st.selectedInstanceId);
-  const busyId = useLauncherSelector(busyInstanceId);
-  const busyPhase = useLauncherSelector((st) => (busyInstanceId(st) === null || st.session === null ? null : st.session.phase === "running" ? "running" : "loading"));
-  const busy: BusySession | null = busyId === null || busyPhase === null ? null : { instanceId: busyId, phase: busyPhase };
+  const busy = useLauncherSelector((st) => busySessions(activeSessions(st)), sameBusySessions);
   // 存档正在备份、恢复或导出的实例：后端拒绝启动，「加入」与实例选择据此带原因禁用
   const savesBusy = useLauncherSelector(savesBusyIds, shallowArrayEqual);
   const gate = useLoadingGate(pinned.status === "loading");
@@ -438,8 +438,8 @@ interface ServerRowViewProps {
   /** 能用来加入服务器的实例，已排好序。 */
   candidates: readonly InstanceSummary[];
   selectedInstanceId: string | null;
-  /** 占着游戏进程的那一局；实例选择里选中它时「加入服务器」带原因禁用。 */
-  busy: BusySession | null;
+  /** 占着游戏进程的各局；实例选择里选中其中一局的实例时「加入服务器」带原因禁用。 */
+  busy: readonly BusySession[];
   /** 存档正在备份、恢复或导出的实例；实例选择里选中它时同样带原因禁用。 */
   savesBusy: readonly string[];
   onUnpin: () => void;
@@ -624,7 +624,7 @@ interface JoinPickerProps {
   server: string;
   candidates: readonly InstanceSummary[];
   selectedInstanceId: string | null;
-  busy: BusySession | null;
+  busy: readonly BusySession[];
   savesBusy: readonly string[];
   rememberDefault: boolean;
   onJoin: (instanceId: string, remember: boolean) => void;

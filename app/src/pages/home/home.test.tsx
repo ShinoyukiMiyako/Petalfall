@@ -6,7 +6,7 @@ import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { LAUNCH_COPY } from "../../copy/flows";
 import type { InstanceDto } from "../../ipc/instances";
 import { IpcError } from "../../ipc/errors";
-import { GAME_EXIT_EVENT } from "../../ipc/launch";
+import { GAME_EXIT_EVENT, type GameExitEvent } from "../../ipc/launch";
 import { CORE_EVENT } from "../../ipc/tasks";
 import { APP_NAME } from "../../lib/app-info";
 import { TOOLTIP_TIMING } from "../../lib/motion";
@@ -15,10 +15,11 @@ import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, useShell, type NavApi, type ShellApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE, useAppearance, type AppearanceApi } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
+import { activeSession } from "../../state/selectors";
 import { DEFAULT_UI_SHAPE, UI_SHAPE_WRITE_DELAY_MS, UiShapeProvider, type UiShape } from "../../state/ui-shape";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../test/fake-bridge";
-import { accountDto, bootOverrides, callsOf, configDto, deferred, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import { accountDto, bootOverrides, callsOf, configDto, deferred, emit, instanceDto, resetRecorder, runningGameInfo, settle } from "../../test/launcher";
 import { heatLevel } from "../../ui/CalendarHeatmap";
 import { RemoteImageProvider } from "../../ui/remote-image";
 import { barValue } from "./activity";
@@ -266,7 +267,7 @@ describe("主页：问候与继续游玩", () => {
     expect(text()).not.toContain("存档「");
 
     instances = instances.map((i) => (i.id === "生存" ? { ...i, world_count: 1, last_played_at: NOW } : i));
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 30 * MINUTE }));
+    act(() => emit(GAME_EXIT_EVENT, { session_id: "reattach-4242-133000000000000000", version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 30 * MINUTE } satisfies GameExitEvent));
     await flush();
     expect(callsOf(ipc, "list_instance_content")).toEqual([{ id: "生存" }]);
     expect(text()).toContain("存档「海岛据点」");
@@ -706,7 +707,7 @@ describe("主页：游玩日历与洞察", () => {
     expect(text()).not.toContain("继续保持");
 
     days = [...days, day("2026-10-30", [["生存", 30]])];
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 30 * MINUTE }));
+    act(() => emit(GAME_EXIT_EVENT, { session_id: "reattach-4242-133000000000000000", version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 30 * MINUTE } satisfies GameExitEvent));
     await flush();
     expect(statLabel("连续游玩")).toBe("连续游玩 1 天，继续保持");
   });
@@ -876,7 +877,7 @@ describe("主页：游玩日历与洞察", () => {
       shader_packs: [],
       worlds: [world("New World", { name: "海岛据点", last_played: NOW - 2 * MINUTE }), world("新家", { name: "山顶小屋", last_played: NOW })],
     }));
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 30 * MINUTE }));
+    act(() => emit(GAME_EXIT_EVENT, { session_id: "reattach-4242-133000000000000000", version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 30 * MINUTE } satisfies GameExitEvent));
     await flush();
     expect(callsOf(ipc, "play_stats")).toHaveLength(stats + 1);
     expect(callsOf(ipc, "list_instance_content").slice(content)).toEqual([{ id: "生存" }]);
@@ -1548,6 +1549,12 @@ describe("主页：固定服务器的「加入」", () => {
   };
   const radios = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[role="radio"]')];
   const commandIndex = (cmd: string) => ipc.calls.findIndex((c) => c.cmd === cmd);
+  /** 这个实例正在加载或运行的那一局的会话 id：替换确认要先结束的就是它。 */
+  const sessionIdOf = (instanceId: string) => {
+    const session = activeSession(launcher.state, instanceId);
+    if (session === null) throw new Error(`${instanceId} 没有活动会话`);
+    return session.taskId;
+  };
 
   it("记住的实例可用：点「加入」直接以它启动并进服，不弹实例选择", async () => {
     pinned = [{ name: "晨星", address: "play.example", instance: "创造" }];
@@ -1748,7 +1755,37 @@ describe("主页：固定服务器的「加入」", () => {
     await flush();
     click(joinButton());
     await flush();
-    expect(launcher.state.launchPrompt).toEqual({ instanceId: "生存", occupantId: "创造", occupantPhase: "running", quickPlay: SERVER });
+    expect(launcher.state.launchPrompt).toEqual({ instanceId: "生存", occupantId: "创造", occupantSessionId: sessionIdOf("创造"), occupantPhase: "running", quickPlay: SERVER });
+  });
+
+  it("两局同时在跑：记住的实例是其中任一局时「加入」都带原因禁用，记住别的实例的照常可点", async () => {
+    pinned = [
+      { name: "晨星", address: "play.example", instance: "创造" },
+      { name: "本地", address: "localhost", instance: "生存" },
+      { name: "红石服", address: "redstone.example", instance: "红石" },
+    ];
+    ipc.overrides.set("running_game", () => ({
+      games: [
+        runningGameInfo({ session_id: "reattach-4242-133000000000000000", version_id: "生存", pid: 4242 }),
+        runningGameInfo({ session_id: "reattach-5151-133000000000000001", version_id: "创造", pid: 5151 }),
+      ],
+      broken_records: [],
+    }));
+    await mount();
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      ["生存", "running"],
+      ["创造", "running"],
+    ]);
+    const joinOf = (address: string) => {
+      const row = document.querySelector(`[data-server-row="${address}"]`);
+      if (row === null) throw new Error(`找不到服务器行 ${address}`);
+      return buttonByText("加入", row);
+    };
+    expect(["play.example", "localhost", "redstone.example"].map((address) => joinOf(address).getAttribute("aria-disabled"))).toEqual(["true", "true", null]);
+    click(joinOf("play.example"));
+    click(joinOf("localhost"));
+    await flush();
+    expect(callsOf(ipc, "launch_game")).toHaveLength(0);
   });
 
   it("记住的实例在备份或恢复存档：「加入」aria-disabled 并写明原因，点了不启动", async () => {
@@ -1831,7 +1868,7 @@ describe("主页：固定服务器的「加入」", () => {
     click(enabled);
     await flush();
     expect(callsOf(ipc, "set_pinned_server_instance")).toEqual([{ address: "play.example", instance: "创造" }]);
-    expect(launcher.state.launchPrompt).toEqual({ instanceId: "创造", occupantId: "生存", occupantPhase: "running", quickPlay: SERVER });
+    expect(launcher.state.launchPrompt).toEqual({ instanceId: "创造", occupantId: "生存", occupantSessionId: sessionIdOf("生存"), occupantPhase: "running", quickPlay: SERVER });
   });
 
   it("实例选择里选中的实例正在移动到其他游戏目录：照常列出，「加入服务器」带同一句原因禁用，点了既不保存也不启动；换一个实例就能加入", async () => {

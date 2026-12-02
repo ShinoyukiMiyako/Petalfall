@@ -18,9 +18,9 @@ import { observeReflow, REFLOW_PAUSED_ATTR } from "../../lib/reflow";
 import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { describeError, gameDirDataRejectionOf } from "../../state/errors";
-import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
+import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import { useGameDirectories, type GameDirectoryDto } from "../../state/queries/catalog";
-import { busyInstanceId, gameDirectoryBusy } from "../../state/selectors";
+import { activeSessions, gameDirectoryBusy } from "../../state/selectors";
 import { useUiShape } from "../../state/ui-shape";
 import { Appear } from "../../ui/Appear";
 import { Banner, BannerSlot } from "../../ui/Banner";
@@ -89,7 +89,8 @@ export default function LibraryPage() {
   const all = useLauncherSelector((s) => s.instances);
   const slice = useLauncherSelector((s) => s.status.instances);
   const pinCount = useLauncherSelector((s) => s.sidebarPins.length);
-  const sessionInstance = useLauncherSelector(busyInstanceId);
+  // 加载或运行中的各局的实例 id：只随开局与结束变
+  const activeIds = useLauncherSelector((s) => activeSessions(s).map((session) => session.instanceId), shallowArrayEqual);
   const directoryBusy = useLauncherSelector(gameDirectoryBusy);
   const actions = useLauncherActions();
   const { go } = useNav();
@@ -166,7 +167,7 @@ export default function LibraryPage() {
   const sortOptions = SORT_KEYS.map((key) => ({ value: key, label: LIBRARY_COPY.sort[key] }));
 
   // 只为补全修得好的排；被基底占用、备份或改动占着的这轮也不排：补全排上也只会被 instance_busy 拒绝，留下一个失败的任务
-  const repairReason = (inst: InstanceSummary) => lockReason(locksOf(inst, inst.id === sessionInstance).repair, "repair");
+  const repairReason = (inst: InstanceSummary) => lockReason(locksOf(inst, activeIds.includes(inst.id)).repair, "repair");
   const queueable = broken.repairable.filter((inst) => repairReason(inst) === undefined);
   const repairAll = () => {
     for (const inst of queueable) void run(() => actions.repairInstance(inst.id), ACTION_ERROR.repair);
@@ -204,7 +205,7 @@ export default function LibraryPage() {
     switch (exit.kind) {
       case "delete":
         return (
-          <Button key="delete" size="sm" variant="danger" icon="trash" disabledReason={lockReason(locksOf(inst, inst.id === sessionInstance).delete, "delete")} onClick={() => void deleteInstance(inst)}>
+          <Button key="delete" size="sm" variant="danger" icon="trash" disabledReason={lockReason(locksOf(inst, activeIds.includes(inst.id)).delete, "delete")} onClick={() => void deleteInstance(inst)}>
             {LIBRARY_COPY.menu.remove}
           </Button>
         );
@@ -214,7 +215,7 @@ export default function LibraryPage() {
         // 就地改名，不带去详情页：概览一次只画一条横幅，有启动失败或上次崩溃时画的是那一条，带改名按钮的横幅不在。
         // 改不成时带原因禁用：名字校验排在锁前面，它是状态容器发请求之前先拒的，锁放开了照样改不成
         const nameError = instanceNameError(exit.to, ids, inst.id);
-        const reason = nameError !== null ? nameError : lockReason(locksOf(inst, inst.id === sessionInstance).rename, "rename");
+        const reason = nameError !== null ? nameError : lockReason(locksOf(inst, activeIds.includes(inst.id)).rename, "rename");
         return (
           <Button key="rename" size="sm" icon="edit" loading={renaming} disabledReason={reason} onClick={() => rename(inst.id, exit.to)}>
             {REPAIR_EXIT_COPY.rename(exit.to)}

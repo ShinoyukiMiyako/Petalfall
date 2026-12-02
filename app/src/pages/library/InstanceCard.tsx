@@ -21,7 +21,7 @@ import { popMark } from "../../lib/motion";
 import { useNav } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
-import { busyInstanceId, canPinMore, findInstance } from "../../state/selectors";
+import { activeSession, canPinMore, findInstance } from "../../state/selectors";
 import { Appear } from "../../ui/Appear";
 import { Card, CardTitleButton } from "../../ui/Card";
 import { Cover } from "../../ui/Cover";
@@ -57,7 +57,7 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
   const current = useLauncherSelector((s) => s.selectedInstanceId === id);
   // 「当前」标签：设为当前实例时弹出（标签出现本身就是消息），旧的那张卡上淡出，与卡片描边、选中外圈的过渡同时发生
   const currentTag = useReducedMotionConfig() === true ? popMark.reduced : popMark.tag;
-  const busy = useLauncherSelector((s) => busyInstanceId(s) === id);
+  const busy = useLauncherSelector((s) => activeSession(s, id) !== null);
   const canPin = useLauncherSelector(canPinMore);
   // 崩溃报告不会被之后的正常启动清空：菜单项按「崩溃过」出现，提示只在之后没再正常玩过时给出；
   // 刚崩溃、列表还没重扫到崩溃时刻时，以会话的崩溃态为准
