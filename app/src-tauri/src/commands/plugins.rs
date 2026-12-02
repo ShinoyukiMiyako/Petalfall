@@ -18,6 +18,8 @@ use tauri::State;
 
 use crate::commands::CommandError;
 
+pub mod runtime;
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PluginPermissionDto {
     /// 权限键：network:<主机>、open_url:<主机>、instances.read、notify。
@@ -390,14 +392,12 @@ impl From<IndexView> for PluginIndexDto {
 }
 
 /// 界面描述：`root` 是校验过、按需标了 `screened` 的节点树。
-#[expect(dead_code, reason = "渲染命令接上后才构造，届时去掉")]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PluginViewDto {
     pub view_version: u32,
     pub root: Value,
 }
 
-#[expect(dead_code, reason = "界面校验命令接上后才构造，届时去掉")]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PluginViewIssueDto {
     /// 出问题的节点路径，如 root.children[2].text。
@@ -405,7 +405,6 @@ pub struct PluginViewIssueDto {
     pub message: String,
 }
 
-#[expect(dead_code, reason = "插件日志命令接上后才构造，届时去掉")]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PluginLogDto {
     pub text: String,

@@ -187,6 +187,15 @@ pub fn run() {
                     },
                 ))?;
             app.manage(plugins);
+            // 只记下运行时模块的位置：第一次激活插件时才读盘、编译。
+            let plugin_runtime = petalfall_core::plugin::runtime_manager::PluginRuntimeManager::new(
+                app.state::<petalfall_core::plugin::PluginSystem>()
+                    .inner()
+                    .clone(),
+                commands::plugins::runtime::runtime_module_path(app.handle())?,
+            );
+            tauri::async_runtime::spawn(plugin_runtime.housekeeping());
+            app.manage(plugin_runtime);
             // -- window --
             // 排在兜底显示之前：显示时要按这里记下的状态决定是否最大化
             app.manage(window_state::install(app, &data_dir)?);
@@ -350,6 +359,11 @@ pub fn run() {
             // -- plugins --
             commands::plugins::plugin_overview,
             commands::plugins::set_plugin_system,
+            commands::plugins::runtime::render_plugin_panel,
+            commands::plugins::runtime::plugin_panel_event,
+            commands::plugins::runtime::run_plugin_command,
+            commands::plugins::runtime::validate_plugin_view,
+            commands::plugins::runtime::plugin_log,
             // -- window --
             commands::window::restore_window_without_focus,
             commands::window::reveal_main_window,

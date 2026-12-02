@@ -44,6 +44,11 @@ pub mod model;
 pub mod paths;
 pub mod system;
 
+pub mod api;
+pub mod runtime_manager;
+mod storage;
+pub mod views;
+
 pub use host::{InstanceDetail, InstanceInfo, LoaderKind, ModInfo, ModPlatform, ModSourceInfo};
 pub use launcher::{BoxFuture, LauncherError, LauncherServices};
 pub use model::{CallFailure, PluginError, PluginEvent, PluginStatus};

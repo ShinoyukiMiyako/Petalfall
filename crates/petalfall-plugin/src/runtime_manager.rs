@@ -1,0 +1,1846 @@
+//! 插件的按需激活与调用。外壳单独托管一个 [`PluginRuntimeManager`]，渲染面板、面板事件与命令都经它。
+//!
+//! - 冷启动什么都不做：内置的运行时模块在第一次激活时才读盘、编译，此前引擎实例数为 0。
+//! - 第一次渲染面板、处理面板事件或执行带代码的命令时激活。同一插件的激活与调用在一把锁里串行，
+//!   不同插件互不等待。
+//! - 每次调用拿到锁之后按此刻的登记表核对：系统开着、远程开关没关、插件启用且没有停用原因。激活时的登记项
+//!   （版本、授权、设置等）变了，或文件夹来源的清单与 main.js 的修改时间变了，先丢掉旧实例再激活。
+//! - [`PluginRuntimeManager::housekeeping`]（外壳 spawn）订阅登记表的变更广播：拿此刻的登记表去比，按旧登记项
+//!   在跑的调用经取消令牌尽快返回，对不上的闲置实例释放；另外每分钟查一次，10 分钟没有调用的实例释放。
+//! - 失败按运行时的归类（[`CallError::counts_as_crash`]）：超时、内存超限、运行时中止计为崩溃，
+//!   5 分钟内 3 次写停用原因 `crashed` 并推 `disabled`。会话日志只记激活、崩溃、停用与限额命中；
+//!   插件自己的输出与每次失败的原因写插件日志。
+
+use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::{Map, Value};
+use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{Mutex, OnceCell};
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+
+use crate::api::{PluginApi, PluginLog, read_plugin_log};
+use crate::host::LogLevel;
+use crate::limits;
+use crate::manifest::{
+    Incompatibility, MANIFEST_FILE, Manifest, PluginId, SettingContrib, check_compatible,
+};
+use crate::model::{CallFailure, PluginError, PluginEvent, SHAPES_VERSION, ShapesFile, shape_key};
+use crate::permission::{HostPattern, PermissionKind};
+use crate::registry::{RegistryEntry, disabled, grants_from_records, source};
+use crate::runtime::{
+    CallError, LoadedPlugin, PluginHandle, PluginRuntime, RuntimeModule, ViewEvent,
+};
+use crate::system::{Change, InstalledPlugin, PluginSystem};
+use crate::view::ValidatedView;
+use crate::views::{self, RenderedView, ViewIssue};
+
+/// 多久查一次空闲实例。实例在空闲满 [`limits::IDLE_RELEASE`] 之后的这么久之内释放。
+const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
+
+#[derive(Clone)]
+pub struct PluginRuntimeManager {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    system: PluginSystem,
+    /// 内置 JS 运行时模块的文件，第一次激活时才读。
+    module: PathBuf,
+    api: Arc<PluginApi>,
+    /// 第一次激活时编译运行时模块、建好引擎；限频窗口挂在它上面，整个进程只有这一个。
+    engine: OnceCell<Arc<PluginRuntime<PluginApi>>>,
+    plugins: StdMutex<HashMap<String, Arc<PluginState>>>,
+    /// 面板形状缓存在内存里的一份，第一次记形状时从磁盘读；行数没变就不写盘。
+    shapes: Mutex<Option<BTreeMap<String, u32>>>,
+}
+
+/// 一个插件的实例槽。卸载之后槽还留在表里，空着，下一次调用照常报未安装。
+struct PluginState {
+    /// 激活与调用都在这把锁里，同一插件的调用因此串行。
+    slot: Mutex<Option<Active>>,
+    /// 持着 `slot` 的那次调用：它按哪份登记项跑、怎样取消它。
+    running: StdMutex<Option<Running>>,
+    last_used: StdMutex<Instant>,
+}
+
+struct Running {
+    /// 还没读登记项时为 None：这时读到的必定是已落定的变更之后的登记表，没有可取消的理由。
+    entry: Option<RegistryEntry>,
+    cancel: CancellationToken,
+}
+
+/// 调用结束（含中途返回）时清掉 [`PluginState::running`]。
+struct RunningGuard<'a>(&'a PluginState);
+
+impl Drop for RunningGuard<'_> {
+    fn drop(&mut self) {
+        *self.0.running.lock().expect("在跑调用的锁不会在持锁时崩溃") = None;
+    }
+}
+
+impl PluginState {
+    fn new() -> Self {
+        Self {
+            slot: Mutex::new(None),
+            running: StdMutex::new(None),
+            last_used: StdMutex::new(Instant::now()),
+        }
+    }
+
+    fn touch(&self) {
+        *self.last_used.lock().expect("时刻的锁不会在持锁时崩溃") = Instant::now();
+    }
+
+    fn idle_for(&self) -> Duration {
+        self.last_used
+            .lock()
+            .expect("时刻的锁不会在持锁时崩溃")
+            .elapsed()
+    }
+
+    /// 拿到 `slot` 之后、读登记项之前调用。
+    fn begin(&self, cancel: CancellationToken) -> RunningGuard<'_> {
+        *self.running.lock().expect("在跑调用的锁不会在持锁时崩溃") = Some(Running {
+            entry: None,
+            cancel,
+        });
+        RunningGuard(self)
+    }
+
+    fn pin(&self, entry: &RegistryEntry) {
+        if let Some(running) = self
+            .running
+            .lock()
+            .expect("在跑调用的锁不会在持锁时崩溃")
+            .as_mut()
+        {
+            running.entry = Some(entry.clone());
+        }
+    }
+
+    /// 对照此刻的登记项（插件不该再跑时为 None）：按别的登记项在跑的调用取消，对不上的闲置实例释放。
+    /// 返回是否释放了实例。
+    fn settle(&self, current: Option<&RegistryEntry>) -> bool {
+        if let Some(running) = self
+            .running
+            .lock()
+            .expect("在跑调用的锁不会在持锁时崩溃")
+            .as_ref()
+            && let Some(entry) = &running.entry
+            && current != Some(entry)
+        {
+            running.cancel.cancel();
+        }
+        // 锁着说明有调用在跑，上面已经处理；它结束时实例若作废会自己清掉。
+        match self.slot.try_lock() {
+            Ok(mut slot)
+                if slot
+                    .as_ref()
+                    .is_some_and(|active| current != Some(&active.entry)) =>
+            {
+                *slot = None;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// 一个已激活的插件实例与激活时的依据。
+struct Active {
+    handle: PluginHandle<PluginApi>,
+    entry: RegistryEntry,
+    manifest: Manifest,
+    /// 文件夹来源才有。
+    watch: Option<FolderWatch>,
+}
+
+impl Active {
+    async fn current(&self, entry: &RegistryEntry) -> Result<bool, PluginError> {
+        if self.handle.is_poisoned() || self.entry != *entry {
+            return Ok(false);
+        }
+        match &self.watch {
+            Some(watch) => watch.unchanged().await,
+            None => Ok(true),
+        }
+    }
+}
+
+/// 文件夹来源的清单与 main.js 在激活时的修改时间。开发者改了文件，下一次调用前自动重新激活。
+struct FolderWatch {
+    manifest: PathBuf,
+    main_js: PathBuf,
+    stamp: (Option<SystemTime>, Option<SystemTime>),
+}
+
+async fn modified(path: &Path) -> Result<Option<SystemTime>, PluginError> {
+    let io = |source| PluginError::Io {
+        path: path.to_owned(),
+        source,
+    };
+    match tokio::fs::metadata(path).await {
+        Ok(meta) => meta.modified().map(Some).map_err(io),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(io(err)),
+    }
+}
+
+impl FolderWatch {
+    async fn read(manifest: PathBuf, main_js: PathBuf) -> Result<Self, PluginError> {
+        let stamp = (modified(&manifest).await?, modified(&main_js).await?);
+        Ok(Self {
+            manifest,
+            main_js,
+            stamp,
+        })
+    }
+
+    async fn unchanged(&self) -> Result<bool, PluginError> {
+        Ok((
+            modified(&self.manifest).await?,
+            modified(&self.main_js).await?,
+        ) == self.stamp)
+    }
+}
+
+enum Request<'a> {
+    Render {
+        panel: &'a str,
+        instance: &'a str,
+    },
+    Event {
+        panel: &'a str,
+        instance: &'a str,
+        event: ViewEvent,
+    },
+    Command {
+        command: &'a str,
+    },
+}
+
+enum Outcome {
+    View(ValidatedView),
+    /// 面板事件返回 null：界面保持原样。
+    Unchanged,
+    Done,
+}
+
+struct Called {
+    plugin: PluginId,
+    outcome: Outcome,
+    /// 清单 `open_url` 权限声明的主机，核对说明块里的链接用。
+    open_url_hosts: Vec<HostPattern>,
+}
+
+fn unix_millis() -> u64 {
+    let since = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("系统时间不早于 1970 年");
+    u64::try_from(since.as_millis()).expect("毫秒数放得进 u64")
+}
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// 用户关掉的、宿主停用的、来源不认识的都不跑。文件夹来源在开发者模式关掉时已由总开关写上停用原因。
+fn runnable(id: &str, entry: &RegistryEntry) -> Result<(), PluginError> {
+    if let Some(reason) = &entry.disabled_reason {
+        return Err(PluginError::Disabled {
+            id: id.to_owned(),
+            reason: Some(reason.clone()),
+        });
+    }
+    let known_source = matches!(
+        entry.source.as_str(),
+        source::INDEX | source::PACKAGE | source::FOLDER
+    );
+    if !entry.enabled || !known_source {
+        return Err(PluginError::Disabled {
+            id: id.to_owned(),
+            reason: None,
+        });
+    }
+    Ok(())
+}
+
+fn check_target(
+    id: &PluginId,
+    manifest: &Manifest,
+    request: &Request<'_>,
+) -> Result<(), PluginError> {
+    let id = id.as_str();
+    match request {
+        Request::Render { panel, .. } | Request::Event { panel, .. } => {
+            if manifest
+                .contributes
+                .instance_panels
+                .iter()
+                .any(|declared| declared.id.as_str() == *panel)
+            {
+                Ok(())
+            } else {
+                Err(PluginError::InvalidArgument(format!(
+                    "插件 {id} 没有面板 {panel}"
+                )))
+            }
+        }
+        Request::Command { command } => {
+            match manifest
+                .contributes
+                .commands
+                .iter()
+                .find(|declared| declared.id.as_str() == *command)
+            {
+                None => Err(PluginError::InvalidArgument(format!(
+                    "插件 {id} 没有命令 {command}"
+                ))),
+                Some(declared) if declared.open_url.is_some() => Err(PluginError::InvalidArgument(
+                    format!("插件 {id} 的命令 {command} 只打开网址，不运行代码"),
+                )),
+                Some(_) => Ok(()),
+            }
+        }
+    }
+}
+
+fn declared_open_url(manifest: &Manifest) -> Vec<HostPattern> {
+    manifest
+        .permissions
+        .iter()
+        .filter(|decl| decl.kind == PermissionKind::OpenUrl)
+        .flat_map(|decl| decl.hosts.iter().cloned())
+        .collect()
+}
+
+fn incompatibility(why: &Incompatibility) -> String {
+    match why {
+        Incompatibility::ApiTooNew { required, provided } => {
+            format!("插件要求接口级别 {required}，本机提供 {provided}")
+        }
+        Incompatibility::ExperimentalUnavailable { names } => {
+            format!("插件用到本构建没有的实验接口：{}", names.join("、"))
+        }
+    }
+}
+
+/// 每个声明的设置项取存下的值；没存过或类型对不上（插件更新后改了设置项的类型）取清单默认值。
+/// 与概览里给前端看的取值同一规则。
+fn settings_values(declared: &[SettingContrib], stored: &Map<String, Value>) -> Map<String, Value> {
+    declared
+        .iter()
+        .map(|setting| {
+            let (key, default, fits): (&str, Value, fn(&Value) -> bool) = match setting {
+                SettingContrib::Toggle { key, default, .. } => {
+                    (key.as_str(), Value::Bool(*default), Value::is_boolean)
+                }
+                SettingContrib::Choice { key, default, .. } => (
+                    key.as_str(),
+                    Value::String(default.clone()),
+                    Value::is_string,
+                ),
+                SettingContrib::Number { key, default, .. } => {
+                    (key.as_str(), Value::from(*default), Value::is_number)
+                }
+            };
+            let value = stored
+                .get(key)
+                .filter(|value| fits(value))
+                .cloned()
+                .unwrap_or(default);
+            (key.to_owned(), value)
+        })
+        .collect()
+}
+
+async fn read_script(path: &Path) -> Result<String, PluginError> {
+    let bytes = tokio::fs::read(path)
+        .await
+        .map_err(|source| PluginError::Io {
+            path: path.to_owned(),
+            source,
+        })?;
+    if bytes.len() > limits::MAIN_JS_MAX_BYTES {
+        return Err(PluginError::PackageInvalid {
+            reason: format!("{} 超过 {} 字节", path.display(), limits::MAIN_JS_MAX_BYTES),
+        });
+    }
+    String::from_utf8(bytes).map_err(|_| PluginError::PackageInvalid {
+        reason: format!("{} 不是 UTF-8 文本", path.display()),
+    })
+}
+
+fn call_failed(id: &PluginId, err: CallError) -> PluginError {
+    let id = id.as_str().to_owned();
+    let failure = match &err {
+        CallError::Timeout { .. } => CallFailure::Timeout,
+        CallError::OutOfMemory => CallFailure::Memory,
+        CallError::Script { .. } | CallError::HandlerMissing { .. } => CallFailure::Exception,
+        CallError::Cancelled => CallFailure::Cancelled,
+        CallError::Trap { .. } | CallError::Protocol { .. } | CallError::Poisoned => {
+            CallFailure::Crashed
+        }
+        CallError::InvalidView(view) => {
+            return PluginError::InvalidView {
+                id,
+                reason: view.to_string(),
+            };
+        }
+    };
+    PluginError::CallFailed {
+        id,
+        failure,
+        message: err.to_string(),
+    }
+}
+
+impl PluginRuntimeManager {
+    /// 只记下运行时模块的位置，不读盘、不编译、不建实例。
+    pub fn new(system: PluginSystem, runtime_module: PathBuf) -> Self {
+        let api = Arc::new(PluginApi::new(system.clone()));
+        Self {
+            inner: Arc::new(Inner {
+                system,
+                module: runtime_module,
+                api,
+                engine: OnceCell::new(),
+                plugins: StdMutex::new(HashMap::new()),
+                shapes: Mutex::new(None),
+            }),
+        }
+    }
+
+    /// 后台的两件事：按登记表的变更丢掉实例、释放空闲实例。外壳在 setup 里 spawn 一次；
+    /// 管理器本身被释放后它在下一次醒来时退出。
+    pub fn housekeeping(&self) -> impl Future<Output = ()> + Send + 'static {
+        let mut changes = self.inner.system.subscribe();
+        let weak = Arc::downgrade(&self.inner);
+        async move {
+            let mut next_sweep = Instant::now() + SWEEP_INTERVAL;
+            loop {
+                let event = tokio::time::timeout_at(next_sweep, changes.recv()).await;
+                let Some(inner) = weak.upgrade() else { return };
+                let manager = Self { inner };
+                match event {
+                    Err(_elapsed) => {
+                        manager.release_idle();
+                        next_sweep = Instant::now() + SWEEP_INTERVAL;
+                    }
+                    Ok(Ok(Change::Plugin(id))) => manager.reconcile(Some(&id)).await,
+                    // 漏掉了几条变更，不知道漏的是谁：全部对一遍。
+                    Ok(Ok(Change::All) | Err(RecvError::Lagged(_))) => {
+                        manager.reconcile(None).await
+                    }
+                    Ok(Ok(Change::IndexRefreshed)) => {}
+                    Ok(Err(RecvError::Closed)) => return,
+                }
+            }
+        }
+    }
+
+    /// 还活着的沙箱实例数。引擎还没建时为 0。
+    pub fn live_instances(&self) -> usize {
+        self.inner
+            .engine
+            .get()
+            .map_or(0, |engine| engine.live_instances())
+    }
+
+    /// 运行时模块是否已经编译、引擎是否已经建好。
+    pub fn engine_loaded(&self) -> bool {
+        self.inner.engine.initialized()
+    }
+
+    /// 释放空闲满 10 分钟、此刻没有在调用的实例，返回释放了几个。
+    pub fn release_idle(&self) -> usize {
+        let states: Vec<(String, Arc<PluginState>)> = self
+            .inner
+            .plugins
+            .lock()
+            .expect("插件表的锁不会在持锁时崩溃")
+            .iter()
+            .map(|(id, state)| (id.clone(), Arc::clone(state)))
+            .collect();
+        let mut released = 0;
+        for (id, state) in states {
+            if state.idle_for() < limits::IDLE_RELEASE {
+                continue;
+            }
+            // 锁着说明有调用在进行，不算空闲。
+            if let Ok(mut slot) = state.slot.try_lock()
+                && slot.take().is_some()
+            {
+                tracing::info!(plugin = id, "已释放空闲的插件实例");
+                released += 1;
+            }
+        }
+        released
+    }
+
+    /// 登记表改了一个插件（`None` 为全部）之后，拿此刻的登记表去对：按旧登记项在跑的调用取消，对不上的闲置实例释放。
+    /// 不是见到变更就丢：广播是异步送达的，变更之后才开始的调用已经按新登记表在跑，不该被这条变更取消。
+    async fn reconcile(&self, id: Option<&str>) {
+        let states: Vec<(String, Arc<PluginState>)> = {
+            let plugins = self
+                .inner
+                .plugins
+                .lock()
+                .expect("插件表的锁不会在持锁时崩溃");
+            match id {
+                Some(id) => plugins
+                    .get(id)
+                    .map(|state| (id.to_owned(), Arc::clone(state)))
+                    .into_iter()
+                    .collect(),
+                None => plugins
+                    .iter()
+                    .map(|(id, state)| (id.clone(), Arc::clone(state)))
+                    .collect(),
+            }
+        };
+        let system = &self.inner.system;
+        let running = system.ensure_running().await.is_ok();
+        for (id, state) in states {
+            // entry 只会报未安装：卸载了的插件同样不该再跑。
+            let current = if running {
+                system
+                    .entry(&id)
+                    .await
+                    .ok()
+                    .filter(|entry| runnable(&id, entry).is_ok())
+            } else {
+                None
+            };
+            if state.settle(current.as_ref()) {
+                tracing::info!(plugin = id, "登记表已变，已释放插件实例");
+            }
+        }
+    }
+
+    fn state(&self, id: &str) -> Arc<PluginState> {
+        let mut plugins = self
+            .inner
+            .plugins
+            .lock()
+            .expect("插件表的锁不会在持锁时崩溃");
+        Arc::clone(
+            plugins
+                .entry(id.to_owned())
+                .or_insert_with(|| Arc::new(PluginState::new())),
+        )
+    }
+
+    async fn engine(&self, id: &PluginId) -> Result<Arc<PluginRuntime<PluginApi>>, PluginError> {
+        let inner = &self.inner;
+        inner
+            .engine
+            .get_or_try_init(|| async {
+                let path = inner.module.clone();
+                let plugin = id.as_str().to_owned();
+                let started = std::time::Instant::now();
+                let loaded = tokio::task::spawn_blocking(move || {
+                    let wasm = std::fs::read(&path).map_err(|source| {
+                        tracing::error!(path = %path.display(), error = %source, "读不了内置的插件运行时模块");
+                        PluginError::Io {
+                            path: path.clone(),
+                            source,
+                        }
+                    })?;
+                    RuntimeModule::load(&wasm).map_err(|err| {
+                        tracing::error!(error = %err, "内置的插件运行时模块无效");
+                        PluginError::CallFailed {
+                            id: plugin,
+                            failure: CallFailure::Crashed,
+                            message: err.to_string(),
+                        }
+                    })
+                })
+                .await;
+                let module = match loaded {
+                    Ok(module) => module?,
+                    Err(err) => match err.try_into_panic() {
+                        Ok(panic) => std::panic::resume_unwind(panic),
+                        Err(err) => {
+                            return Err(PluginError::CallFailed {
+                                id: id.as_str().to_owned(),
+                                failure: CallFailure::Cancelled,
+                                message: format!("编译插件运行时模块的任务被取消：{err}"),
+                            });
+                        }
+                    },
+                };
+                tracing::info!(
+                    elapsed_ms = millis(started.elapsed()),
+                    "已编译插件运行时模块"
+                );
+                Ok(Arc::new(PluginRuntime::new(
+                    Arc::new(module),
+                    Arc::clone(&inner.api),
+                    inner.system.gate().surface(),
+                )))
+            })
+            .await
+            .cloned()
+    }
+
+    /// 外层的错误是激活前的准备失败（读文件、兼容检查），原样交给调用方；
+    /// 内层的是沙箱里的激活失败，带上插件名称，要按崩溃归类。
+    async fn activate(
+        &self,
+        id: &PluginId,
+        entry: RegistryEntry,
+        installed: InstalledPlugin,
+        cancel: &CancellationToken,
+    ) -> Result<Result<Active, (String, CallError)>, PluginError> {
+        let InstalledPlugin {
+            manifest,
+            root,
+            main_js,
+            ..
+        } = installed;
+        check_compatible(&manifest, self.inner.system.gate().surface()).map_err(|why| {
+            PluginError::NeedsNewerLauncher {
+                reason: incompatibility(&why),
+            }
+        })?;
+        let main_js = main_js.ok_or_else(|| {
+            PluginError::InvalidArgument(format!("插件 {} 没有脚本", id.as_str()))
+        })?;
+        // 先记修改时间再读脚本：读的过程中文件又被改了的话，下一次调用会看到更新的时间、再激活一次。
+        let watch = if entry.source == source::FOLDER {
+            Some(FolderWatch::read(root.join(MANIFEST_FILE), main_js.clone()).await?)
+        } else {
+            None
+        };
+        let script = read_script(&main_js).await?;
+        let grants = grants_from_records(&entry.granted);
+        let settings = settings_values(&manifest.contributes.settings, &entry.settings);
+        let engine = self.engine(id).await?;
+        self.inner.api.register(id, &manifest.name, &grants);
+        let started = std::time::Instant::now();
+        let loaded = LoadedPlugin {
+            manifest: manifest.clone(),
+            main_js: script,
+            grants,
+            settings,
+        };
+        Ok(match engine.activate(loaded, cancel).await {
+            Ok(handle) => {
+                tracing::info!(
+                    plugin = id.as_str(),
+                    version = %manifest.version,
+                    source = %entry.source,
+                    elapsed_ms = millis(started.elapsed()),
+                    "已激活插件"
+                );
+                Ok(Active {
+                    handle,
+                    entry,
+                    manifest,
+                    watch,
+                })
+            }
+            Err(err) => Err((manifest.name, err)),
+        })
+    }
+
+    async fn call(&self, id: &str, request: Request<'_>) -> Result<Called, PluginError> {
+        let system = &self.inner.system;
+        system.ensure_running().await?;
+        // 排队之前先判一次：没装、停用的插件不必等锁，也不在插件表里留下槽。
+        runnable(id, &system.entry(id).await?)?;
+        let plugin = PluginId::parse(id)
+            .map_err(|_| PluginError::InvalidArgument(format!("插件 id {id} 不合规")))?;
+        let state = self.state(id);
+        state.touch();
+        let result = self.call_in(plugin, &state, request).await;
+        state.touch();
+        result
+    }
+
+    async fn call_in(
+        &self,
+        plugin: PluginId,
+        state: &PluginState,
+        request: Request<'_>,
+    ) -> Result<Called, PluginError> {
+        let system = &self.inner.system;
+        let mut slot = state.slot.lock().await;
+        let cancel = CancellationToken::new();
+        let _running = state.begin(cancel.clone());
+        // 排队期间登记表可能又变了：按拿到锁这一刻的登记表跑。
+        system.ensure_running().await?;
+        let entry = system.entry(plugin.as_str()).await?;
+        runnable(plugin.as_str(), &entry)?;
+        state.pin(&entry);
+        if let Some(active) = slot.as_ref()
+            && !active.current(&entry).await?
+        {
+            *slot = None;
+        }
+        if slot.is_none() {
+            let installed = system.installed(plugin.as_str()).await?;
+            // 先按清单核对目标：纯声明的命令、不存在的面板都不必激活。
+            check_target(&plugin, &installed.manifest, &request)?;
+            match self.activate(&plugin, entry, installed, &cancel).await? {
+                Ok(active) => *slot = Some(active),
+                Err((name, err)) => return Err(self.failed(&plugin, &name, err).await),
+            }
+        }
+        let active = slot.as_ref().expect("上面刚确认或建好实例");
+        check_target(&plugin, &active.manifest, &request)?;
+        let handle = &active.handle;
+        let outcome = match request {
+            Request::Render { panel, instance } => handle
+                .render_panel(panel, instance, &cancel)
+                .await
+                .map(Outcome::View),
+            Request::Event {
+                panel,
+                instance,
+                event,
+            } => handle
+                .panel_event(panel, instance, event, &cancel)
+                .await
+                .map(|view| view.map_or(Outcome::Unchanged, Outcome::View)),
+            Request::Command { command } => handle
+                .run_command(command, &cancel)
+                .await
+                .map(|()| Outcome::Done),
+        };
+        let open_url_hosts = declared_open_url(&active.manifest);
+        let name = active.manifest.name.clone();
+        if active.handle.is_poisoned() {
+            *slot = None;
+        }
+        match outcome {
+            Ok(outcome) => Ok(Called {
+                plugin,
+                outcome,
+                open_url_hosts,
+            }),
+            Err(err) => Err(self.failed(&plugin, &name, err).await),
+        }
+    }
+
+    /// 失败写进插件日志；计为崩溃的再记一次崩溃。返回交给前端的错误。
+    /// 在调用方还持着实例锁时调：排在后面的调用读到的是记过这次崩溃的登记表，不会被这条变更误取消。
+    async fn failed(&self, id: &PluginId, name: &str, err: CallError) -> PluginError {
+        let line = match &err {
+            CallError::Script {
+                message,
+                stack: Some(stack),
+            } => format!("脚本抛出异常：{message}\n{stack}"),
+            other => other.to_string(),
+        };
+        self.inner.api.log_line(id, LogLevel::Error, &line);
+        if err.counts_as_crash() {
+            tracing::warn!(plugin = id.as_str(), error = %err, "插件崩溃");
+            // 记不下崩溃不影响这次的失败照实返回；记录失败本身进会话日志。
+            if let Err(record) = self.record_crash(id, name).await {
+                tracing::error!(
+                    plugin = id.as_str(),
+                    error = %petalfall_base::error_with_causes(&record),
+                    "记录插件崩溃失败"
+                );
+            }
+        }
+        call_failed(id, err)
+    }
+
+    async fn record_crash(&self, id: &PluginId, name: &str) -> Result<(), PluginError> {
+        let now = unix_millis();
+        let window = millis(limits::CRASH_WINDOW);
+        let key = id.as_str().to_owned();
+        let disabled_now = self
+            .inner
+            .system
+            .update_registry(Change::Plugin(key.clone()), |registry| {
+                // 这期间被卸载了：没有可记的地方。
+                let Some(entry) = registry.plugins.get_mut(&key) else {
+                    return Ok(false);
+                };
+                entry.crashes.retain(|at| now.saturating_sub(*at) < window);
+                entry.crashes.push(now);
+                let over = entry.crashes.len() >= limits::CRASH_LIMIT as usize;
+                if over && entry.disabled_reason.is_none() {
+                    entry.disabled_reason = Some(disabled::CRASHED.to_owned());
+                    return Ok(true);
+                }
+                Ok(false)
+            })
+            .await?;
+        if disabled_now {
+            tracing::warn!(plugin = id.as_str(), "插件 5 分钟内崩溃 3 次，已停用");
+            self.inner
+                .api
+                .log_line(id, LogLevel::Error, "5 分钟内崩溃 3 次，已停用");
+            self.inner.system.host().emit(PluginEvent::Disabled {
+                plugin_id: key,
+                plugin_name: name.to_owned(),
+                reason: disabled::CRASHED.to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    /// 记下面板这次占了几行。形状缓存是派生数据：写不进去只记会话日志，不让这次渲染失败。
+    async fn record_shape(&self, plugin: &str, panel: &str, rows: u32) {
+        let path = self.inner.system.paths().shapes();
+        let mut cache = self.inner.shapes.lock().await;
+        if cache.is_none() {
+            *cache = Some(read_shapes(&path).await);
+        }
+        let known = cache.as_mut().expect("上面刚读进来");
+        let key = shape_key(plugin, panel);
+        if known.get(&key) == Some(&rows) {
+            return;
+        }
+        known.insert(key, rows);
+        let file = ShapesFile {
+            shapes_version: SHAPES_VERSION,
+            rows: known.clone(),
+        };
+        let bytes = serde_json::to_vec_pretty(&file).expect("形状缓存总能序列化");
+        if let Err(err) = petalfall_base::fs::atomic_write(&path, &bytes).await {
+            tracing::warn!(
+                error = %petalfall_base::error_with_causes(&err),
+                "写面板形状缓存失败"
+            );
+        }
+    }
+
+    async fn finish_view(
+        &self,
+        called: &Called,
+        panel: &str,
+        view: &ValidatedView,
+    ) -> Result<RenderedView, PluginError> {
+        let rendered = views::finish(view, &called.open_url_hosts).map_err(|issue| {
+            let reason = format!("{}：{}", issue.path, issue.message);
+            self.inner.api.log_line(
+                &called.plugin,
+                LogLevel::Error,
+                &format!("界面无效：{reason}"),
+            );
+            PluginError::InvalidView {
+                id: called.plugin.as_str().to_owned(),
+                reason,
+            }
+        })?;
+        self.record_shape(called.plugin.as_str(), panel, rendered.rows)
+            .await;
+        Ok(rendered)
+    }
+
+    pub async fn render_panel(
+        &self,
+        plugin_id: &str,
+        panel_id: &str,
+        instance_id: &str,
+    ) -> Result<RenderedView, PluginError> {
+        let called = self
+            .call(
+                plugin_id,
+                Request::Render {
+                    panel: panel_id,
+                    instance: instance_id,
+                },
+            )
+            .await?;
+        match &called.outcome {
+            Outcome::View(view) => self.finish_view(&called, panel_id, view).await,
+            Outcome::Unchanged | Outcome::Done => unreachable!("渲染总是给出界面"),
+        }
+    }
+
+    /// 插件返回 null 时为 None，界面保持原样。`payload` 是按钮带的附加数据，原样交给插件。
+    pub async fn panel_event(
+        &self,
+        plugin_id: &str,
+        panel_id: &str,
+        instance_id: &str,
+        action: &str,
+        payload: Option<Value>,
+    ) -> Result<Option<RenderedView>, PluginError> {
+        if action.is_empty() {
+            return Err(PluginError::InvalidArgument("面板事件缺少 action".into()));
+        }
+        if let Some(payload) = &payload {
+            let size = serde_json::to_vec(payload)
+                .expect("JSON 值总能序列化")
+                .len();
+            if size > limits::EVENT_PAYLOAD_MAX_BYTES {
+                return Err(PluginError::InvalidArgument(format!(
+                    "面板事件的 payload 超过 {} 字节",
+                    limits::EVENT_PAYLOAD_MAX_BYTES
+                )));
+            }
+        }
+        let called = self
+            .call(
+                plugin_id,
+                Request::Event {
+                    panel: panel_id,
+                    instance: instance_id,
+                    event: ViewEvent {
+                        action: action.to_owned(),
+                        payload,
+                    },
+                },
+            )
+            .await?;
+        match &called.outcome {
+            Outcome::View(view) => self.finish_view(&called, panel_id, view).await.map(Some),
+            Outcome::Unchanged => Ok(None),
+            Outcome::Done => unreachable!("面板事件不会以命令的结果收尾"),
+        }
+    }
+
+    /// 只收带代码的命令；只打开网址的命令由前端确认后另行打开。
+    pub async fn run_command(&self, plugin_id: &str, command_id: &str) -> Result<(), PluginError> {
+        self.call(
+            plugin_id,
+            Request::Command {
+                command: command_id,
+            },
+        )
+        .await
+        .map(drop)
+    }
+
+    async fn ensure_developer_mode(&self) -> Result<(), PluginError> {
+        let system = &self.inner.system;
+        system.ensure_running().await?;
+        // 开发者模式只经概览对外；这两个开发者工具不常用，多读几份清单无妨。
+        if system.overview().await?.developer_mode {
+            Ok(())
+        } else {
+            Err(PluginError::DeveloperModeRequired)
+        }
+    }
+
+    /// 开发者模式下的界面校验：没有问题时为空表。
+    pub async fn validate_view(&self, json: &str) -> Result<Vec<ViewIssue>, PluginError> {
+        self.ensure_developer_mode().await?;
+        Ok(views::check_json(json))
+    }
+
+    /// 开发者模式下看插件日志的尾部。
+    pub async fn log(&self, plugin_id: &str) -> Result<PluginLog, PluginError> {
+        self.ensure_developer_mode().await?;
+        self.inner.system.entry(plugin_id).await?;
+        let plugin = PluginId::parse(plugin_id)
+            .map_err(|_| PluginError::InvalidArgument(format!("插件 id {plugin_id} 不合规")))?;
+        read_plugin_log(self.inner.system.paths(), &plugin).await
+    }
+}
+
+/// 形状缓存是派生数据：不存在、读不懂或格式版本不认识都当作没有，下一次写时整份重写。
+async fn read_shapes(path: &Path) -> BTreeMap<String, u32> {
+    let bytes = match tokio::fs::read(path).await {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return BTreeMap::new(),
+        Err(err) => {
+            tracing::warn!(path = %path.display(), error = %err, "读面板形状缓存失败，当作没有");
+            return BTreeMap::new();
+        }
+    };
+    match serde_json::from_slice::<ShapesFile>(&bytes) {
+        Ok(file) if file.shapes_version == SHAPES_VERSION => file.rows,
+        Ok(file) => {
+            tracing::warn!(path = %path.display(), found = file.shapes_version, "面板形状缓存的格式版本不认识，当作没有");
+            BTreeMap::new()
+        }
+        Err(err) => {
+            tracing::warn!(path = %path.display(), error = %err, "面板形状缓存读不懂，当作没有");
+            BTreeMap::new()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use petalfall_base::proxy::ProxySetting;
+    use serde_json::json;
+
+    use super::*;
+    use crate::host::{
+        FetchRequest, FetchResponse, HostError, InstanceDetail, InstanceInfo, LoaderKind,
+        NotifyLevel,
+    };
+    use crate::launcher::{BoxFuture, LauncherError, LauncherServices};
+    use crate::manifest::parse_manifest;
+    use crate::paths::PluginPaths;
+    use crate::registry::{GrantRecord, Registry};
+    use crate::system::{NetCaller, PluginNet, PluginSystemConfig};
+
+    const INSTANCE: &str = "survival";
+    const KNOWN_INSTANCES: [&str; 2] = ["survival", "vanilla"];
+
+    struct FakeLauncher {
+        events: StdMutex<Vec<PluginEvent>>,
+        stores: PathBuf,
+    }
+
+    fn info(id: &str) -> InstanceInfo {
+        InstanceInfo {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            game_version: Some("1.21.1".into()),
+            loader: LoaderKind::Fabric,
+            loader_version: None,
+        }
+    }
+
+    impl LauncherServices for FakeLauncher {
+        fn list_instances(&self) -> BoxFuture<'_, Result<Vec<InstanceInfo>, LauncherError>> {
+            Box::pin(async { Ok(KNOWN_INSTANCES.map(info).to_vec()) })
+        }
+        fn instance_detail<'a>(
+            &'a self,
+            id: &'a str,
+        ) -> BoxFuture<'a, Result<Option<InstanceDetail>, LauncherError>> {
+            Box::pin(async move {
+                Ok(KNOWN_INSTANCES.contains(&id).then(|| InstanceDetail {
+                    info: info(id),
+                    mods: vec![],
+                }))
+            })
+        }
+        fn instance_store_dir<'a>(
+            &'a self,
+            id: &'a str,
+        ) -> BoxFuture<'a, Result<Option<PathBuf>, LauncherError>> {
+            Box::pin(async move {
+                Ok(KNOWN_INSTANCES
+                    .contains(&id)
+                    .then(|| self.stores.join(id).join(".petalfall/plugins")))
+            })
+        }
+        fn emit(&self, event: PluginEvent) {
+            self.events.lock().unwrap().push(event);
+        }
+        fn proxy_setting(&self) -> ProxySetting {
+            ProxySetting::Direct
+        }
+    }
+
+    impl FakeLauncher {
+        fn notices(&self) -> Vec<(String, NotifyLevel, String)> {
+            self.events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|event| match event {
+                    PluginEvent::Notify {
+                        plugin_name,
+                        tone,
+                        text,
+                        ..
+                    } => Some((plugin_name.clone(), *tone, text.clone())),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn disabled(&self) -> Vec<PluginEvent> {
+            self.events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| matches!(event, PluginEvent::Disabled { .. }))
+                .cloned()
+                .collect()
+        }
+    }
+
+    /// 只认已授予的主机；每次请求记下进出与取消令牌，可以配一个延迟。
+    #[derive(Default)]
+    struct FakeNet {
+        delay: StdMutex<Duration>,
+        trace: StdMutex<Vec<&'static str>>,
+        tokens: StdMutex<Vec<CancellationToken>>,
+    }
+
+    impl PluginNet for FakeNet {
+        fn fetch<'a>(
+            &'a self,
+            caller: &'a NetCaller,
+            request: FetchRequest,
+        ) -> BoxFuture<'a, Result<FetchResponse, HostError>> {
+            Box::pin(async move {
+                let host = request.url.host_str().unwrap_or_default();
+                if !caller.hosts.iter().any(|pattern| pattern.matches(host)) {
+                    return Err(HostError::PermissionDenied);
+                }
+                self.trace.lock().unwrap().push("enter");
+                self.tokens.lock().unwrap().push(caller.cancel.clone());
+                let delay = *self.delay.lock().unwrap();
+                tokio::time::sleep(delay).await;
+                self.trace.lock().unwrap().push("leave");
+                Ok(FetchResponse {
+                    status: 200,
+                    url: request.url.to_string(),
+                    headers: BTreeMap::new(),
+                    body: "{}".into(),
+                })
+            })
+        }
+    }
+
+    struct Harness {
+        _dir: tempfile::TempDir,
+        stores: PathBuf,
+        system: PluginSystem,
+        manager: PluginRuntimeManager,
+        launcher: Arc<FakeLauncher>,
+        net: Arc<FakeNet>,
+    }
+
+    fn runtime_module() -> PathBuf {
+        let path = match std::env::var_os("PETALFALL_JS_RUNTIME") {
+            Some(path) => PathBuf::from(path),
+            None => Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../plugin-runtime/out/petalfall-js.wasm"),
+        };
+        assert!(
+            path.is_file(),
+            "没有运行时模块（先在仓库根运行 bash plugin-runtime/build.sh）：{}",
+            path.display()
+        );
+        path
+    }
+
+    fn probe(dir: &str) -> PathBuf {
+        let probes = match std::env::var_os("PETALFALL_PLUGIN_PROBES") {
+            Some(probes) => PathBuf::from(probes),
+            None => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/probes"),
+        };
+        probes.join(dir)
+    }
+
+    /// 就地写一个文件夹插件 `org.example.<name>`：面板 `probe`、命令 `run`；声明了 `open_url` 的另有只打开网址的命令 `site`。
+    fn inline(root: &Path, name: &str, permissions: Value, main_js: &str) -> PathBuf {
+        let folder = root.join("src").join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut commands = vec![json!({"id": "run", "title": "运行"})];
+        if permissions.to_string().contains("open_url") {
+            commands
+                .push(json!({"id": "site", "title": "官网", "open_url": "https://example.net/"}));
+        }
+        let manifest = json!({
+            "manifest_version": 1,
+            "id": format!("org.example.{name}"),
+            "name": name,
+            "description": "运行时管理测试用的插件。",
+            "version": "1.0.0",
+            "api": 1,
+            "main": "main.js",
+            "license": "MIT",
+            "contributes": {
+                "commands": commands,
+                "instance_panels": [{"id": "probe", "title": "探针", "estimated_rows": 1}],
+            },
+            "permissions": permissions,
+        });
+        std::fs::write(folder.join(MANIFEST_FILE), manifest.to_string()).unwrap();
+        std::fs::write(folder.join("main.js"), main_js).unwrap();
+        folder
+    }
+
+    /// 面板 `probe` 的渲染跑 `body`（一段 async 函数体，可用 `view`），把它的返回值作为一个文本节点。
+    fn text_panel(body: &str) -> String {
+        format!(
+            "export function activate(ctx) {{\n\
+               ctx.panels.on(\"probe\", {{ render: async (view) => ({{ type: \"text\", text: String(await (async () => {{ {body} }})()) }}) }});\n\
+             }}\n"
+        )
+    }
+
+    const OPEN_URL: &str =
+        r#"[{"kind": "open_url", "hosts": ["example.net"], "reason": "打开官网"}]"#;
+
+    fn open_url() -> Value {
+        serde_json::from_str(OPEN_URL).unwrap()
+    }
+
+    /// 文件夹来源、启用、授予全部声明权限的登记项。
+    fn folder_entry(folder: &Path) -> (String, RegistryEntry) {
+        let manifest = parse_manifest(&std::fs::read(folder.join(MANIFEST_FILE)).unwrap())
+            .unwrap_or_else(|err| panic!("{} 的清单无效：{err}", folder.display()));
+        let granted = manifest
+            .permissions
+            .iter()
+            .map(|decl| GrantRecord::new(decl.kind, &decl.hosts))
+            .collect();
+        let entry = RegistryEntry {
+            version: manifest.version.to_string(),
+            enabled: true,
+            source: source::FOLDER.into(),
+            publisher_key: None,
+            granted,
+            disabled_reason: None,
+            previous_version: None,
+            folder: Some(folder.to_owned()),
+            package_sha256: None,
+            crashes: vec![],
+            settings: Map::new(),
+            pending_update: None,
+            installed_at: Some(1_733_000_000_000),
+            extra: Map::new(),
+        };
+        (manifest.id.as_str().to_owned(), entry)
+    }
+
+    async fn start(dir: tempfile::TempDir, folders: &[PathBuf]) -> Harness {
+        let data = dir.path().join("data");
+        let mut registry = Registry::empty();
+        registry.system_enabled = true;
+        registry.developer_mode = true;
+        for folder in folders {
+            let (id, entry) = folder_entry(folder);
+            registry.plugins.insert(id, entry);
+        }
+        registry.save(&data).await.unwrap();
+        let stores = dir.path().join("instances");
+        let launcher = Arc::new(FakeLauncher {
+            events: StdMutex::new(Vec::new()),
+            stores: stores.clone(),
+        });
+        let system = PluginSystem::open(PluginSystemConfig {
+            data_dir: data,
+            app_version: semver::Version::new(1, 0, 0),
+            official_build: false,
+            host: launcher.clone(),
+        })
+        .await
+        .unwrap();
+        let net = Arc::new(FakeNet::default());
+        system.install_net(net.clone());
+        let manager = PluginRuntimeManager::new(system.clone(), runtime_module());
+        tokio::spawn(manager.housekeeping());
+        Harness {
+            _dir: dir,
+            stores,
+            system,
+            manager,
+            launcher,
+            net,
+        }
+    }
+
+    fn text(view: &RenderedView) -> &str {
+        view.root["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("应是文本节点：{}", view.root))
+    }
+
+    fn failure(result: Result<impl std::fmt::Debug, PluginError>) -> CallFailure {
+        match result {
+            Err(PluginError::CallFailed { failure, .. }) => failure,
+            other => panic!("应是调用失败，实际：{other:?}"),
+        }
+    }
+
+    async fn render(h: &Harness, id: &str) -> Result<RenderedView, PluginError> {
+        h.manager.render_panel(id, "probe", INSTANCE).await
+    }
+
+    #[tokio::test]
+    async fn nothing_is_compiled_until_the_first_render() {
+        let dir = tempfile::tempdir().unwrap();
+        let hello = inline(dir.path(), "hello", json!([]), &text_panel("return 'hi';"));
+        let h = start(dir, &[hello]).await;
+
+        assert!(!h.manager.engine_loaded());
+        assert_eq!(h.manager.live_instances(), 0);
+
+        let view = render(&h, "org.example.hello").await.unwrap();
+
+        assert_eq!(text(&view), "hi");
+        assert_eq!(view.rows, 1);
+        assert!(h.manager.engine_loaded());
+        assert_eq!(h.manager.live_instances(), 1);
+        let shapes: ShapesFile =
+            serde_json::from_slice(&std::fs::read(h.system.paths().shapes()).unwrap()).unwrap();
+        assert_eq!(shapes.rows.get("org.example.hello/probe"), Some(&1));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn busy_loop_is_cut_off_while_other_plugins_keep_rendering() {
+        let dir = tempfile::tempdir().unwrap();
+        let hello = inline(dir.path(), "hello", json!([]), &text_panel("return 'hi';"));
+        let h = start(dir, &[probe("busy-loop"), hello]).await;
+        let started = std::time::Instant::now();
+
+        let busy = {
+            let manager = h.manager.clone();
+            tokio::spawn(async move {
+                let result = manager
+                    .render_panel("org.example.probe.busy-loop", "spin", INSTANCE)
+                    .await;
+                (result, started.elapsed())
+            })
+        };
+        // 让死循环先跑起来。
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let hello = render(&h, "org.example.hello").await;
+        let hello_done = started.elapsed();
+        let (busy, busy_done) = busy.await.unwrap();
+
+        assert_eq!(text(&hello.unwrap()), "hi");
+        assert!(hello_done < busy_done, "{hello_done:?} {busy_done:?}");
+        assert_eq!(failure(busy), CallFailure::Timeout);
+        assert!(busy_done < Duration::from_secs(10), "{busy_done:?}");
+        let entry = h.system.entry("org.example.probe.busy-loop").await.unwrap();
+        assert_eq!(entry.crashes.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn third_crash_in_five_minutes_disables_the_plugin() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = start(dir, &[probe("memory-hog")]).await;
+        let id = "org.example.probe.memory-hog";
+
+        for round in 1..=3 {
+            let result = h.manager.render_panel(id, "hog", INSTANCE).await;
+            assert_eq!(failure(result), CallFailure::Memory, "第 {round} 次");
+        }
+
+        let entry = h.system.entry(id).await.unwrap();
+        assert_eq!(entry.disabled_reason.as_deref(), Some(disabled::CRASHED));
+        assert_eq!(entry.crashes.len(), 3);
+        assert_eq!(
+            h.launcher.disabled(),
+            [PluginEvent::Disabled {
+                plugin_id: id.into(),
+                plugin_name: "内存占用探针".into(),
+                reason: disabled::CRASHED.into(),
+            }]
+        );
+        match h.manager.render_panel(id, "hog", INSTANCE).await {
+            Err(PluginError::Disabled { reason, .. }) => {
+                assert_eq!(reason.as_deref(), Some(disabled::CRASHED));
+            }
+            other => panic!("停用后应报 plugin_disabled，实际：{other:?}"),
+        }
+        assert_eq!(h.manager.live_instances(), 0);
+        let log = read_plugin_log(h.system.paths(), &PluginId::parse(id).unwrap())
+            .await
+            .unwrap();
+        assert!(
+            log.text.contains("5 分钟内崩溃 3 次，已停用"),
+            "{}",
+            log.text
+        );
+    }
+
+    #[tokio::test]
+    async fn notify_flood_gets_three_through_per_minute() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = start(dir, &[probe("notify-flood")]).await;
+        let id = "org.example.probe.notify-flood";
+
+        h.manager.run_command(id, "flood").await.unwrap();
+
+        let name = "通知轰炸探针".to_owned();
+        assert_eq!(
+            h.launcher.notices(),
+            [
+                (name.clone(), NotifyLevel::Info, "第 1 条通知".to_owned()),
+                (name.clone(), NotifyLevel::Info, "第 2 条通知".to_owned()),
+                (name, NotifyLevel::Info, "第 3 条通知".to_owned()),
+            ]
+        );
+        let log = read_plugin_log(h.system.paths(), &PluginId::parse(id).unwrap())
+            .await
+            .unwrap();
+        assert!(
+            log.text.contains("第 4 条通知被拒：rate_limited"),
+            "{}",
+            log.text
+        );
+        assert!(
+            log.text.contains("第 10 条通知被拒：rate_limited"),
+            "{}",
+            log.text
+        );
+    }
+
+    #[tokio::test]
+    async fn script_exceptions_keep_the_instance_and_do_not_count_as_crashes() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = start(dir, &[probe("throws")]).await;
+        let id = "org.example.probe.throws";
+
+        for _ in 0..3 {
+            let result = h.manager.render_panel(id, "boom", INSTANCE).await;
+            assert_eq!(failure(result), CallFailure::Exception);
+        }
+
+        assert_eq!(h.manager.live_instances(), 1);
+        let entry = h.system.entry(id).await.unwrap();
+        assert!(entry.crashes.is_empty());
+        assert_eq!(entry.disabled_reason, None);
+        let log = read_plugin_log(h.system.paths(), &PluginId::parse(id).unwrap())
+            .await
+            .unwrap();
+        assert!(log.text.contains("公告接口返回 500"), "{}", log.text);
+    }
+
+    #[tokio::test]
+    async fn eval_and_function_constructors_all_throw() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = start(dir, &[probe("eval-attempts")]).await;
+
+        let view = h
+            .manager
+            .render_panel("org.example.probe.eval-attempts", "eval", INSTANCE)
+            .await
+            .unwrap();
+
+        let items = view.root["items"].as_array().expect("键值表");
+        assert_eq!(items.len(), 14);
+        for item in items {
+            assert_ne!(item["value"], "ok", "{} 没有被拦下", item["label"]);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn calls_to_one_plugin_run_one_after_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let network =
+            json!([{"kind": "network", "hosts": ["api.example.net"], "reason": "读取公告"}]);
+        let fetcher = inline(
+            dir.path(),
+            "fetcher",
+            network,
+            &text_panel(
+                "const res = await petalfall.net.fetch({ url: 'https://api.example.net/a' }); return res.status;",
+            ),
+        );
+        let h = start(dir, &[fetcher]).await;
+        *h.net.delay.lock().unwrap() = Duration::from_millis(300);
+
+        let (first, second) = tokio::join!(
+            render(&h, "org.example.fetcher"),
+            render(&h, "org.example.fetcher")
+        );
+
+        assert_eq!(text(&first.unwrap()), "200");
+        assert_eq!(text(&second.unwrap()), "200");
+        assert_eq!(
+            *h.net.trace.lock().unwrap(),
+            ["enter", "leave", "enter", "leave"]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn registry_change_cancels_the_call_in_flight_within_a_second() {
+        let dir = tempfile::tempdir().unwrap();
+        let network =
+            json!([{"kind": "network", "hosts": ["api.example.net"], "reason": "读取公告"}]);
+        let fetcher = inline(
+            dir.path(),
+            "fetcher",
+            network,
+            &text_panel(
+                "const res = await petalfall.net.fetch({ url: 'https://api.example.net/a' }); return res.status;",
+            ),
+        );
+        let h = start(dir, &[fetcher]).await;
+        let id = "org.example.fetcher";
+        *h.net.delay.lock().unwrap() = Duration::from_secs(30);
+
+        let in_flight = {
+            let manager = h.manager.clone();
+            tokio::spawn(async move { manager.render_panel(id, "probe", INSTANCE).await })
+        };
+        for _ in 0..500 {
+            if !h.net.trace.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(*h.net.trace.lock().unwrap(), ["enter"]);
+
+        h.system
+            .update_registry(Change::Plugin(id.into()), |registry| {
+                let entry = registry.plugins.get_mut(id).unwrap();
+                entry.settings.insert("refresh".into(), json!(true));
+                Ok(())
+            })
+            .await
+            .unwrap();
+        // 从变更落盘、广播发出算起；落盘本身的耗时不算在取消里。
+        let changed = std::time::Instant::now();
+        let result = in_flight.await.unwrap();
+
+        assert!(
+            changed.elapsed() < Duration::from_millis(1000),
+            "{:?}",
+            changed.elapsed()
+        );
+        assert_eq!(failure(result), CallFailure::Cancelled);
+        assert!(h.net.tokens.lock().unwrap()[0].is_cancelled());
+        assert!(h.system.entry(id).await.unwrap().crashes.is_empty());
+
+        // 下一次调用重新激活，照常返回。
+        *h.net.delay.lock().unwrap() = Duration::ZERO;
+        assert_eq!(text(&render(&h, id).await.unwrap()), "200");
+        assert_eq!(h.manager.live_instances(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_instances_are_released_after_ten_minutes() {
+        let dir = tempfile::tempdir().unwrap();
+        let hello = inline(dir.path(), "hello", json!([]), &text_panel("return 'hi';"));
+        let h = start(dir, &[hello]).await;
+
+        render(&h, "org.example.hello").await.unwrap();
+        assert_eq!(h.manager.live_instances(), 1);
+
+        tokio::time::sleep(Duration::from_secs(9 * 60)).await;
+        assert_eq!(h.manager.live_instances(), 1);
+
+        tokio::time::sleep(Duration::from_secs(3 * 60)).await;
+        assert_eq!(h.manager.live_instances(), 0);
+
+        render(&h, "org.example.hello").await.unwrap();
+        assert_eq!(h.manager.live_instances(), 1);
+    }
+
+    #[tokio::test]
+    async fn disabling_a_plugin_releases_its_idle_instance() {
+        let dir = tempfile::tempdir().unwrap();
+        let hello = inline(dir.path(), "hello", json!([]), &text_panel("return 'hi';"));
+        let h = start(dir, &[hello]).await;
+        let id = "org.example.hello";
+        render(&h, id).await.unwrap();
+        assert_eq!(h.manager.live_instances(), 1);
+
+        h.system
+            .update_registry(Change::Plugin(id.into()), |registry| {
+                registry.plugins.get_mut(id).unwrap().enabled = false;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        // 变更由后台任务异步处理。
+        for _ in 0..100 {
+            if h.manager.live_instances() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        assert_eq!(h.manager.live_instances(), 0);
+        assert!(matches!(
+            render(&h, id).await,
+            Err(PluginError::Disabled { reason: None, .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn revoked_notify_is_denied_on_the_next_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let notifier = inline(
+            dir.path(),
+            "notifier",
+            json!([{"kind": "notify", "reason": "提醒新公告"}]),
+            &text_panel(
+                "try { await petalfall.notify('info', '公告已更新'); return 'sent'; } catch (e) { return e.code; }",
+            ),
+        );
+        let h = start(dir, &[notifier]).await;
+        let id = "org.example.notifier";
+
+        assert_eq!(text(&render(&h, id).await.unwrap()), "sent");
+        h.system
+            .update_registry(Change::Plugin(id.into()), |registry| {
+                registry.plugins.get_mut(id).unwrap().granted.clear();
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(text(&render(&h, id).await.unwrap()), "permission_denied");
+
+        assert_eq!(
+            h.launcher.notices(),
+            [(
+                "notifier".to_owned(),
+                NotifyLevel::Info,
+                "公告已更新".to_owned()
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn device_code_notices_reach_the_front_end_without_their_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let notifier = inline(
+            dir.path(),
+            "notifier",
+            json!([{"kind": "notify", "reason": "提醒新公告"}]),
+            &text_panel(
+                "await petalfall.notify('warning', '打开 microsoft.com/link 输入 ABCD-EFGH'); return 'sent';",
+            ),
+        );
+        let h = start(dir, &[notifier]).await;
+
+        render(&h, "org.example.notifier").await.unwrap();
+
+        let events = h.launcher.events.lock().unwrap().clone();
+        assert!(events.contains(&PluginEvent::Notify {
+            plugin_id: "org.example.notifier".into(),
+            plugin_name: "notifier".into(),
+            tone: NotifyLevel::Warning,
+            text: String::new(),
+            screened: Some(petalfall_base::screen::Screen::DeviceCode),
+        }));
+    }
+
+    #[tokio::test]
+    async fn storage_quota_and_instance_scope_are_enforced() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = inline(
+            dir.path(),
+            "store",
+            json!([]),
+            &text_panel(
+                r#"
+                await petalfall.storage.set("small", "x".repeat(1000));
+                let big;
+                try { await petalfall.storage.set("big", "x".repeat(1 << 20)); big = "stored"; } catch (e) { big = e.code; }
+                await petalfall.storage.forInstance(view.instanceId).set("seen", true);
+                let other;
+                try { await petalfall.storage.forInstance("vanilla").set("seen", true); other = "stored"; } catch (e) { other = e.code; }
+                return big + " " + other;
+                "#,
+            ),
+        );
+        let h = start(dir, &[store]).await;
+        let id = PluginId::parse("org.example.store").unwrap();
+
+        let view = render(&h, id.as_str()).await.unwrap();
+
+        assert_eq!(text(&view), "quota_exceeded permission_denied");
+        let global: Value =
+            serde_json::from_slice(&std::fs::read(h.system.paths().storage(&id)).unwrap()).unwrap();
+        assert_eq!(global["values"]["small"].as_str().map(str::len), Some(1000));
+        assert!(global["values"].get("big").is_none());
+        let instance_file = |instance: &str| {
+            PluginPaths::instance_store_file(
+                &h.stores.join(instance).join(".petalfall/plugins"),
+                &id,
+            )
+        };
+        let survival: Value =
+            serde_json::from_slice(&std::fs::read(instance_file("survival")).unwrap()).unwrap();
+        assert_eq!(survival["values"], json!({"seen": true}));
+        assert!(!instance_file("vanilla").exists());
+    }
+
+    #[tokio::test]
+    async fn views_with_undeclared_links_are_invalid_and_device_codes_are_hidden() {
+        let dir = tempfile::tempdir().unwrap();
+        let views = inline(
+            dir.path(),
+            "views",
+            open_url(),
+            r#"
+            const VIEWS = {
+              button: { type: "button", label: "官网", openUrl: "https://evil.example.org/" },
+              note: { type: "note", markdown: "详见 https://evil.example.org/" },
+              allowed: { type: "note", markdown: "详见 [官网](https://example.net/)" },
+              code: { type: "text", text: "打开 microsoft.com/link 输入 ABCD-EFGH" },
+            };
+            export function activate(ctx) {
+              ctx.panels.on("probe", { render: (view) => VIEWS[view.instanceId] });
+            }
+            "#,
+        );
+        let h = start(dir, &[views]).await;
+        let id = "org.example.views";
+        let render_for = |instance: &'static str| h.manager.render_panel(id, "probe", instance);
+
+        assert!(matches!(
+            render_for("button").await,
+            Err(PluginError::InvalidView { .. })
+        ));
+        match render_for("note").await {
+            Err(PluginError::InvalidView { reason, .. }) => {
+                assert!(reason.starts_with("root.markdown："), "{reason}");
+            }
+            other => panic!("说明块里的链接不在声明范围内应判无效，实际：{other:?}"),
+        }
+        assert!(render_for("allowed").await.is_ok());
+        let code = render_for("code").await.unwrap();
+        assert_eq!(code.root["text"], "");
+        assert_eq!(code.root["screened"], "device_code");
+        // 界面无效不算崩溃，实例照旧可用。
+        assert_eq!(h.manager.live_instances(), 1);
+        assert!(h.system.entry(id).await.unwrap().crashes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn events_commands_and_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let board = inline(
+            dir.path(),
+            "board",
+            open_url(),
+            r#"
+            let runs = 0;
+            export function activate(ctx) {
+              ctx.panels.on("probe", {
+                render: () => ({ type: "text", text: "runs " + runs }),
+                event: (view, e) => e.action === "reload"
+                  ? { type: "text", text: "reload " + JSON.stringify(e.payload) }
+                  : null,
+              });
+              ctx.commands.on("run", () => { runs += 1; });
+            }
+            "#,
+        );
+        let h = start(dir, &[board]).await;
+        let id = "org.example.board";
+
+        h.manager.run_command(id, "run").await.unwrap();
+        assert_eq!(text(&render(&h, id).await.unwrap()), "runs 1");
+        let reloaded = h
+            .manager
+            .panel_event(id, "probe", INSTANCE, "reload", Some(json!({"page": 2})))
+            .await
+            .unwrap()
+            .expect("reload 给新界面");
+        assert_eq!(text(&reloaded), r#"reload {"page":2}"#);
+        assert_eq!(
+            h.manager
+                .panel_event(id, "probe", INSTANCE, "other", None)
+                .await
+                .unwrap(),
+            None
+        );
+
+        for result in [
+            h.manager.run_command(id, "site").await,
+            h.manager.run_command(id, "missing").await,
+            h.manager
+                .render_panel(id, "missing", INSTANCE)
+                .await
+                .map(drop),
+            h.manager
+                .panel_event(
+                    id,
+                    "probe",
+                    INSTANCE,
+                    "reload",
+                    Some(json!("x".repeat(5000))),
+                )
+                .await
+                .map(drop),
+        ] {
+            assert!(
+                matches!(result, Err(PluginError::InvalidArgument(_))),
+                "{result:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn folder_plugins_reactivate_after_their_script_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = inline(dir.path(), "live", json!([]), &text_panel("return 'v1';"));
+        let h = start(dir, std::slice::from_ref(&folder)).await;
+        let id = "org.example.live";
+        assert_eq!(text(&render(&h, id).await.unwrap()), "v1");
+
+        let main_js = folder.join("main.js");
+        std::fs::write(&main_js, text_panel("return 'v2';")).unwrap();
+        // 同一毫秒内的两次写入修改时间可能相同；把时间往后拨，模拟编辑器稍后保存。
+        std::fs::File::options()
+            .write(true)
+            .open(&main_js)
+            .unwrap()
+            .set_modified(SystemTime::now() + Duration::from_secs(5))
+            .unwrap();
+
+        assert_eq!(text(&render(&h, id).await.unwrap()), "v2");
+        assert_eq!(h.manager.live_instances(), 1);
+    }
+
+    #[tokio::test]
+    async fn developer_tools_need_developer_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let logger = inline(
+            dir.path(),
+            "logger",
+            json!([]),
+            &text_panel("console.info('渲染了一次'); return 'ok';"),
+        );
+        let h = start(dir, &[logger]).await;
+        let id = "org.example.logger";
+
+        render(&h, id).await.unwrap();
+        assert!(
+            h.manager
+                .log(id)
+                .await
+                .unwrap()
+                .text
+                .contains("INFO  渲染了一次")
+        );
+        assert_eq!(
+            h.manager
+                .validate_view(r#"{"type": "text", "text": "打开 cmd.exe"}"#)
+                .await
+                .unwrap(),
+            [ViewIssue {
+                path: "root".into(),
+                message: "文字提到运行命令，显示时会附上警告".into()
+            }]
+        );
+        assert!(matches!(
+            h.manager.log("org.example.none").await,
+            Err(PluginError::NotFound { .. })
+        ));
+
+        h.system
+            .update_registry(Change::All, |registry| {
+                registry.developer_mode = false;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert!(matches!(
+            h.manager.log(id).await,
+            Err(PluginError::DeveloperModeRequired)
+        ));
+        assert!(matches!(
+            h.manager.validate_view("{}").await,
+            Err(PluginError::DeveloperModeRequired)
+        ));
+    }
+
+    #[tokio::test]
+    async fn closed_system_refuses_before_touching_the_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let hello = inline(dir.path(), "hello", json!([]), &text_panel("return 'hi';"));
+        let h = start(dir, &[hello]).await;
+        h.system.set_system(Some(false), None).await.unwrap();
+
+        assert!(matches!(
+            render(&h, "org.example.hello").await,
+            Err(PluginError::SystemDisabled)
+        ));
+        assert!(!h.manager.engine_loaded());
+    }
+}
