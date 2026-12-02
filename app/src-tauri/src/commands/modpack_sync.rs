@@ -7,7 +7,6 @@
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use petalfall_core::data_format::GuardMode;
 use petalfall_core::pack_sync::model::{
@@ -32,7 +31,7 @@ use crate::commands::tasks::ensure_game_dir;
 use crate::commands::CommandError;
 use crate::events::CoreEventForwarder;
 use crate::facade::Facade;
-use crate::tasks::{TaskHandle, TaskRegistry, CANCEL_DEADLINE};
+use crate::tasks::{TaskHandle, TaskRegistry, CANCEL_GRACE};
 
 // ---------------------------------------------------------------- DTO
 
@@ -610,10 +609,6 @@ fn journal_path(petalfall: &Petalfall, id: &str) -> Result<PathBuf, CommandError
 
 // ---------------------------------------------------------------- 取消语义
 
-/// 取消后等主体自己停下的宽限，与 [`TaskHandle::run`] 相同：比 [`CANCEL_DEADLINE`] 短 200 ms，留给事件转发收尾与
-/// IPC 往返。
-const CANCEL_GRACE: Duration = CANCEL_DEADLINE.saturating_sub(Duration::from_millis(200));
-
 /// 更新与回到上一版的取消语义。应用日志写下之前同 [`TaskHandle::run`]：取消之后的失败一律报 `cancelled`，宽限期满
 /// 还没停下就放弃主体，这时实例还没动过。日志写下之后改名已经开始，半途放弃会把实例留在两版之间，所以不再看取消、
 /// 等主体做完，结果原样返回：成功照常成功，失败报失败本身，日志留给 finish_modpack_update 收尾。
@@ -1110,7 +1105,7 @@ pub(crate) fn write_pending_journal(version_dir: &Path) {
 mod tests {
     use super::*;
     use std::sync::Arc;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use petalfall_core::pack_sync::model::PlanSummary;
     use petalfall_core::pack_sync::model::{Binding, Plan};
@@ -1121,6 +1116,7 @@ mod tests {
 
     use crate::commands::error::code;
     use crate::commands::tasks::{assert_game_dir_changed, current_game_dir, disk_state};
+    use crate::tasks::CANCEL_DEADLINE;
 
     fn facade_in(dir: &Path, base: &str) -> Facade {
         let config = PetalfallConfig {

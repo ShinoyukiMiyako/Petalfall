@@ -830,8 +830,6 @@ pub(crate) async fn record_filled_lines(
 
 /// 去掉记账里这份文件（`relative` 不分大小写）名下的行，没有记录时不写。整合包换掉这份模组默认设置之后，旧记录里的
 /// 行已不是启动器补的：留着的话，导出与比对会把新文件里碰巧相同的作者的行当成补的去掉。读不懂的记账照实报错。
-// 调用方是整合包就地更新的落地一步，那之前只有测试用到。
-#[allow(dead_code)]
 pub(crate) async fn forget_filled_lines(working_dir: &Path, relative: &str) -> Result<()> {
     let _turn = FILLED_LINES_LOCK.lock().await;
     let mut record = read_filled_lines(working_dir).await?;

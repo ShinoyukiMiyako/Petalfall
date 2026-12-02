@@ -278,9 +278,9 @@ pub(crate) async fn write_instance_modpack(
 
 /// 一个要下载的远程文件；Modrinth 清单可以给多个地址，前一个失败换下一个。
 #[derive(Debug)]
-struct RemoteDownload {
-    task: DownloadTask,
-    fallbacks: Vec<String>,
+pub(crate) struct RemoteDownload {
+    pub(crate) task: DownloadTask,
+    pub(crate) fallbacks: Vec<String>,
 }
 
 /// 清单里一个会落进实例的远程文件（下载的与认领复制的都算）：落点与平台声明的校验值、大小，CurseForge 另有工程号与
@@ -498,7 +498,24 @@ fn import_plan(
 ) -> Vec<InstallPhase> {
     use InstallPhase::*;
     let mut plan = pack_phases(source);
-    plan.extend([Metadata, Libraries, Assets, Natives]);
+    plan.extend(base_and_loader_phases(loader));
+    if places_files {
+        plan.push(ModpackFiles);
+    }
+    if has_overrides {
+        plan.push(ModpackOverrides);
+    }
+    if template {
+        plan.push(Template);
+    }
+    plan
+}
+
+/// 装原版与加载器的各步，照 `install_reporting` 实际报的排：原版四步在前，加载器各步在后。导入与就地更新换
+/// 加载器共用这一段。
+pub(crate) fn base_and_loader_phases(loader: Option<PackLoaderKind>) -> Vec<InstallPhase> {
+    use InstallPhase::*;
+    let mut plan = vec![Metadata, Libraries, Assets, Natives];
     match loader {
         None => {}
         Some(PackLoaderKind::Fabric | PackLoaderKind::Quilt) => {
@@ -513,15 +530,6 @@ fn import_plan(
                 LoaderProcessors,
             ]);
         }
-    }
-    if places_files {
-        plan.push(ModpackFiles);
-    }
-    if has_overrides {
-        plan.push(ModpackOverrides);
-    }
-    if template {
-        plan.push(Template);
     }
     plan
 }
@@ -1541,7 +1549,7 @@ impl Petalfall {
     }
 
     /// 批量下载远程文件；失败的文件有备用地址就换地址再下一轮。
-    async fn download_remote(
+    pub(crate) async fn download_remote(
         &self,
         mut pending: Vec<RemoteDownload>,
         events: Option<&EventSink>,

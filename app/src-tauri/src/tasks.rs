@@ -25,8 +25,9 @@ use crate::commands::error::{code, CommandError};
 pub const CANCEL_DEADLINE: Duration = Duration::from_millis(1000);
 
 /// 取消后等任务自己停下的宽限。比 [`CANCEL_DEADLINE`] 短 200 ms，给事件转发收尾（最多一个进度节流
-/// 间隔）与 IPC 往返留出余量。
-const CANCEL_GRACE: Duration = CANCEL_DEADLINE.saturating_sub(Duration::from_millis(200));
+/// 间隔）与 IPC 往返留出余量。不经 [`TaskHandle::run`] 自己处理取消的命令也用它。
+pub(crate) const CANCEL_GRACE: Duration =
+    CANCEL_DEADLINE.saturating_sub(Duration::from_millis(200));
 
 /// 记住多少个「取消先于登记到达」的任务 id。
 ///

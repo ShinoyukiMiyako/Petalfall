@@ -27,6 +27,7 @@ use crate::error::{CoreError, Result};
 use crate::event::{CoreEvent, EventSink, emit};
 use crate::facade::Petalfall;
 use crate::game_lang::{Rewritten, is_rewrite_target, rewrite_pack_bytes};
+use crate::modpack::RemoteDownload;
 
 /// 暂存目录多久没动过算残留。再慢的一次更新也用不了这么久，不会删到正在用的目录。
 const STALE_STAGING_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -96,8 +97,14 @@ impl Petalfall {
         if let Some(sha1) = &pack.sha1 {
             task = task.with_sha1(sha1.clone());
         }
-        self.download_with_fallbacks(vec![(task, Vec::new())], events)
-            .await?;
+        self.download_remote(
+            vec![RemoteDownload {
+                task,
+                fallbacks: Vec::new(),
+            }],
+            events,
+        )
+        .await?;
         let actual = petalfall_base::fs::sha512_hex(&dest).await?;
         if !actual.eq_ignore_ascii_case(&pack.sha512) {
             remove_if_present(&dest).await?;
@@ -148,11 +155,14 @@ impl Petalfall {
                 events,
                 CoreEvent::stage(format!("下载 {} 个整合包文件", remote.len())),
             );
-            let tasks = remote
+            let downloads = remote
                 .iter()
-                .map(|fetch| (fetch.task.clone(), fetch.fallbacks.clone()))
+                .map(|fetch| RemoteDownload {
+                    task: fetch.task.clone(),
+                    fallbacks: fetch.fallbacks.clone(),
+                })
                 .collect();
-            self.download_with_fallbacks(tasks, events).await?;
+            self.download_remote(downloads, events).await?;
             for fetch in remote {
                 // 引擎按 sha1 与大小核过；平台另给的 sha512 更难伪造，落盘后再核一遍。
                 if let Some(expected) = &fetch.sha512 {
@@ -213,40 +223,6 @@ impl Petalfall {
             rewrite_staged(file, staged_file, drop_language).await?;
         }
         Ok(StagedSet { files: staged })
-    }
-
-    /// 批量下载；失败的文件有备用地址就换下一个地址再下一轮。
-    async fn download_with_fallbacks(
-        &self,
-        mut pending: Vec<(DownloadTask, Vec<String>)>,
-        events: Option<&EventSink>,
-    ) -> Result<()> {
-        let pool = self.download_pool_reporting(events);
-        loop {
-            let tasks = pending.iter().map(|(task, _)| task.clone()).collect();
-            let report = pool.download_all(tasks, None).await?;
-            if report.failures.is_empty() {
-                return Ok(());
-            }
-            let mut failed: HashMap<PathBuf, petalfall_download::Error> = report
-                .failures
-                .into_iter()
-                .map(|failure| (failure.task.dest, failure.error))
-                .collect();
-            let mut retry = Vec::new();
-            for (mut task, mut fallbacks) in pending {
-                let Some(error) = failed.remove(&task.dest) else {
-                    continue;
-                };
-                if fallbacks.is_empty() {
-                    return Err(error.into());
-                }
-                tracing::warn!(url = %task.url, error = %error, "整合包文件下载失败，换备用地址");
-                task.url = fallbacks.remove(0);
-                retry.push((task, fallbacks));
-            }
-            pending = retry;
-        }
     }
 }
 

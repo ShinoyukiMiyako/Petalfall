@@ -220,7 +220,8 @@ fn summary_dto(summary: ModpackSummary) -> ModpackSummaryDto {
     }
 }
 
-/// 整合包实例在平台上有没有新版本（这一版只查 Modrinth）。只读：不写文件、不占实例、不登记任务。
+/// 整合包实例在平台上有没有新版本（这一版只查 Modrinth）。不占实例、不登记任务；当前版本被撤下或发布后被改过时
+/// 记进实例的 `subscription.json`，此外不写文件。
 /// 实例不存在报 `version_not_installed`；平台请求失败照常报错，网络层失败带 `detail.network`。
 #[tauri::command]
 pub async fn check_modpack_update(

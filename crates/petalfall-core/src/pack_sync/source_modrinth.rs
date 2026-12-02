@@ -12,8 +12,8 @@
 use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
-use petalfall_modpack::{ModrinthFile as ManifestFile, OverrideEntry, PackLoaderKind, RemoteFiles};
-use petalfall_modplatform::{HashAlgorithm, ModLoader, ModVersionInfo, ModrinthVersion, Platform};
+use petalfall_modpack::{ModrinthFile as ManifestFile, OverrideEntry, RemoteFiles};
+use petalfall_modplatform::{HashAlgorithm, ModVersionInfo, ModrinthVersion, Platform};
 
 use super::error::SyncError;
 use super::hash::{Checksum, ChecksumAlgo, checksum_bytes};
@@ -26,7 +26,7 @@ use super::store::{FileOrigin, ModifiedVersion, PackRecord};
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 use crate::game_lang::{Rewritten, is_rewrite_target, rewrite_pack_bytes};
-use crate::modpack_follow::ModpackVersionBrief;
+use crate::modpack_follow::{VersionLine, brief, mod_loader};
 use crate::modpack_summary::RemotePackReader;
 
 /// 改写集合里的文件读进内存的上限。几份设置文件正常只有几 KB。
@@ -312,37 +312,13 @@ fn attribution_failed(err: petalfall_modplatform::Error) -> CoreError {
     unverified(ATTRIBUTION_WHAT)
 }
 
-/// 候选版本的平台标签在不在这条版本线上，与整合包的新版本检查同一口径：作者没贴的那一维不拿来排除；
-/// 实例没有加载器时，贴了加载器的版本算别的线。
+/// 候选版本的平台标签在不在这条版本线上，与整合包的新版本检查同一口径。
 fn on_line(line: &PackLine, candidate: &ModVersionInfo) -> bool {
-    let game =
-        candidate.game_versions.is_empty() || candidate.game_versions.contains(&line.minecraft);
-    let loader = match line.loader.map(mod_loader) {
-        Some(loader) => candidate.loaders.is_empty() || candidate.loaders.contains(&loader),
-        None => candidate.loaders.is_empty(),
-    };
-    game && loader
-}
-
-fn mod_loader(kind: PackLoaderKind) -> ModLoader {
-    match kind {
-        PackLoaderKind::Fabric => ModLoader::Fabric,
-        PackLoaderKind::Quilt => ModLoader::Quilt,
-        PackLoaderKind::Forge => ModLoader::Forge,
-        PackLoaderKind::NeoForge => ModLoader::NeoForge,
+    VersionLine {
+        minecraft: &line.minecraft,
+        loader: line.loader.map(mod_loader),
     }
-}
-
-fn brief(info: ModVersionInfo) -> ModpackVersionBrief {
-    ModpackVersionBrief {
-        version_id: info.version_id,
-        version_number: info.version_number,
-        name: info.name,
-        release_channel: info.release_channel,
-        date_published: info.date_published,
-        game_versions: info.game_versions,
-        loaders: info.loaders,
-    }
+    .holds(candidate)
 }
 
 fn remote_file(file: &ManifestFile) -> DesiredFile {
@@ -458,10 +434,11 @@ mod tests {
     use super::*;
     use crate::game_lang::{drop_pack_default_language, remove_blank_options_file};
     use crate::instances::tests::petalfall_at;
+    use crate::modpack_follow::ModpackVersionBrief;
     use crate::pack_sync::policy::FilePolicy;
     use crate::pack_sync::store::{HashSource, Lenient};
-    use petalfall_modpack::PackLoader;
-    use petalfall_modplatform::ReleaseChannel;
+    use petalfall_modpack::{PackLoader, PackLoaderKind};
+    use petalfall_modplatform::{ModLoader, ReleaseChannel};
     use serde_json::{Value, json};
     use std::io::Write;
     use std::sync::Arc;

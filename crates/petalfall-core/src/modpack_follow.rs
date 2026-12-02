@@ -196,15 +196,15 @@ async fn record_modified(dir: &Path, current: &ModrinthVersion, now: u64) -> Res
     .await
 }
 
-/// 实例所在的版本线：整合包记录里的游戏版本与加载器。
-struct VersionLine<'a> {
-    minecraft: &'a str,
-    loader: Option<ModLoader>,
+/// 实例所在的版本线：整合包记录里的游戏版本与加载器。就地更新的版本下拉按同一口径分线。
+pub(crate) struct VersionLine<'a> {
+    pub(crate) minecraft: &'a str,
+    pub(crate) loader: Option<ModLoader>,
 }
 
 impl VersionLine<'_> {
     /// 候选在不在这条线上。作者没贴的那一维不拿来排除；实例没有加载器时，贴了加载器的版本算别的线。
-    fn holds(&self, candidate: &ModVersionInfo) -> bool {
+    pub(crate) fn holds(&self, candidate: &ModVersionInfo) -> bool {
         let game = candidate.game_versions.is_empty()
             || candidate
                 .game_versions
@@ -219,7 +219,7 @@ impl VersionLine<'_> {
 }
 
 /// 整合包记录里的加载器在平台标签里对应哪一个。
-fn mod_loader(kind: PackLoaderKind) -> ModLoader {
+pub(crate) fn mod_loader(kind: PackLoaderKind) -> ModLoader {
     match kind {
         PackLoaderKind::Fabric => ModLoader::Fabric,
         PackLoaderKind::Quilt => ModLoader::Quilt,
@@ -272,7 +272,7 @@ fn pick_newer(
     (newer.map(brief), other_line.map(brief))
 }
 
-fn brief(info: ModVersionInfo) -> ModpackVersionBrief {
+pub(crate) fn brief(info: ModVersionInfo) -> ModpackVersionBrief {
     ModpackVersionBrief {
         version_id: info.version_id,
         version_number: info.version_number,

@@ -36,7 +36,7 @@ use crate::error::{CoreError, Result};
 use crate::event::{EventSink, InstallPhase};
 use crate::facade::Petalfall;
 use crate::instance_install::{PhaseAnnouncer, now_millis};
-use crate::modpack::{InstanceModpack, read_instance_modpack};
+use crate::modpack::{InstanceModpack, base_and_loader_phases, read_instance_modpack};
 use crate::modpack_summary::RemotePackReader;
 
 impl Petalfall {
@@ -500,28 +500,12 @@ async fn pack_bytes_to_fetch(staging: &StagingDir, pack: &PackFile) -> Result<u6
     }
 }
 
-/// 更新任务的步骤表。版本线或加载器版本变了时在下载与替换之间插入装原版与加载器的各步，顺序与导入相同，照
-/// `install_reporting` 实际报的排：原版四步在前，加载器各步在后。
+/// 更新任务的步骤表。版本线或加载器版本变了时在下载与替换之间插入装原版与加载器的各步，与导入同一段。
 fn update_phases(line: &LineChange, loader: Option<PackLoaderKind>) -> Vec<InstallPhase> {
     use InstallPhase::*;
     let mut plan = vec![ModpackSyncPlan, ModpackSyncFetch];
     if !matches!(line, LineChange::Same) {
-        plan.extend([Metadata, Libraries, Assets, Natives]);
-        match loader {
-            None => {}
-            Some(PackLoaderKind::Fabric | PackLoaderKind::Quilt) => {
-                plan.extend([LoaderProfile, LoaderLibraries]);
-            }
-            Some(PackLoaderKind::Forge | PackLoaderKind::NeoForge) => {
-                plan.extend([
-                    LoaderQueue,
-                    Java,
-                    LoaderInstaller,
-                    LoaderLibraries,
-                    LoaderProcessors,
-                ]);
-            }
-        }
+        plan.extend(base_and_loader_phases(loader));
     }
     plan.push(ModpackSyncApply);
     plan

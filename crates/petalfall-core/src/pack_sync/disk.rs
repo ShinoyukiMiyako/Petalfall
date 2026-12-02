@@ -163,7 +163,8 @@ fn algo_of(checksum: &Checksum) -> ChecksumAlgo {
     checksum.algo().unwrap_or(ChecksumAlgo::Sha1)
 }
 
-fn is_archive(path: &str) -> bool {
+/// 要另记 sha1 的压缩包：.jar 与 .zip，停用名同样算。记账一方与快照用同一口径，快路径才取得到账本里的 sha1。
+pub(crate) fn is_archive(path: &str) -> bool {
     let folded = fold_case(strip_disabled(path));
     folded.ends_with(".jar") || folded.ends_with(".zip")
 }

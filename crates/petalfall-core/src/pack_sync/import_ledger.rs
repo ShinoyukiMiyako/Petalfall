@@ -8,10 +8,10 @@
 use std::collections::HashSet;
 use std::fs::Metadata;
 use std::path::Path;
-use std::time::UNIX_EPOCH;
 
 use petalfall_modpack::{PackManifest, SafeRelativePath};
 
+use super::disk::{is_archive, mtime_ms};
 use super::hash::{Checksum, ChecksumAlgo, checksum_file};
 use super::model::{PathKey, VersionRef};
 use super::policy::policy_for;
@@ -165,17 +165,6 @@ async fn ledger_file(
         kept_away: false,
         extra: Default::default(),
     })
-}
-
-fn is_archive(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    lower.ends_with(".jar") || lower.ends_with(".zip")
-}
-
-/// 修改时间的 Unix 毫秒；平台给不出时为 None，对盘时就不走「大小与修改时间都没变」的快路径。
-fn mtime_ms(meta: &Metadata) -> Option<i64> {
-    let since_epoch = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-    i64::try_from(since_epoch.as_millis()).ok()
 }
 
 async fn metadata(path: &Path) -> Result<Metadata> {

@@ -11,9 +11,8 @@ use super::apply::run_journal;
 use super::backups::{
     backup_usage, clear_backups, rollback_journal, rollback_target, rotate_backups, target_visible,
 };
-use super::disk::{DiskRequest, snapshot};
+use super::disk::{DiskRequest, ledger_request, snapshot};
 use super::error::SyncError;
-use super::hash::ChecksumAlgo;
 use super::model::{
     BackupClear, BackupUsage, Binding, FinishMode, ManagedMod, PackLine, PathKey, RollbackTarget,
     SyncOutcome, SyncStatus, VersionChoice, VersionRef,
@@ -373,14 +372,12 @@ async fn managed_mods(dir: &Path, state: &SyncState) -> Result<Vec<ManagedMod>> 
     if tracked.is_empty() {
         return Ok(Vec::new());
     }
+    // 只看改没改过，不要 sha1：算法口径与计划的对盘一致。
     let requests: Vec<DiskRequest> = tracked
         .iter()
         .map(|file| DiskRequest {
-            key: PathKey::of(&file.path),
-            path: file.path.clone(),
-            // 前缀认不出（更新的版本写的）时按 sha1 算：对不上就标成改过，不当成没改。
-            algo: file.written.algo().unwrap_or(ChecksumAlgo::Sha1),
             want_sha1: false,
+            ..ledger_request(file)
         })
         .collect();
     let disk = snapshot(dir, &requests, Some(state)).await?;
@@ -419,7 +416,7 @@ mod tests {
     use crate::config::PetalfallConfig;
     use crate::event::CoreEvent;
     use crate::modpack::{MODPACK_INFO_SCHEMA, write_instance_modpack};
-    use crate::pack_sync::hash::{Checksum, checksum_bytes, mark_bytes};
+    use crate::pack_sync::hash::{Checksum, ChecksumAlgo, checksum_bytes, mark_bytes};
     use crate::pack_sync::model::PendingApply;
     use crate::pack_sync::policy::FilePolicy;
     use crate::pack_sync::steps::{INSTANCE_JSON_TARGET, StepContext, forward};
