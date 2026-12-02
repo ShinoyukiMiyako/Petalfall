@@ -1,0 +1,179 @@
+/* 卡头下的内容：键值表、状态行、操作行、提示条，从上往下排 */
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-12);
+  min-width: 0;
+}
+
+/* 卡头副标题：来源与工程名，工程名经过滤部件显示 */
+.source {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/*
+ * 键值表：与 ui/KV 同一套外观。值里放了 30px 高的下拉与按钮，KV 的值槽会裁掉控件的聚焦环，这里自己排；
+ * 只读的值照样单行省略。
+ */
+.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sk-space-8) var(--sk-space-18);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+/* 每对键值不生成自己的盒子，直接参与外层两列网格 */
+.fact {
+  display: contents;
+}
+
+.key {
+  color: var(--sk-text-2);
+  white-space: nowrap;
+}
+
+.value {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sk-space-8);
+  min-width: 0;
+  margin: 0;
+  font-weight: var(--sk-w-medium);
+  color: var(--sk-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 放控件的值：骨架与控件都按 30px 高占位，向上下吃掉行距，不把行撑高，数据到时行高不变 */
+.value[data-control] {
+  min-height: 30px;
+  margin: calc((var(--sk-lh-small) - 30px) / 2) 0;
+}
+
+.text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 备份占用与「清除备份」并排 */
+.inline {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+/* 跟随级别下拉外面那层：原生禁用的触发器接不到悬停与聚焦，锁着时原因挂在这一层上 */
+.locked {
+  display: inline-flex;
+  border-radius: var(--sk-r-sm);
+}
+
+/* 「更新」状态行与检查时刻：两行同高，骨架按两行占位 */
+.check {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.statusLine {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  font-weight: var(--sk-w-medium);
+  color: var(--sk-text);
+}
+
+/* 行内的「重试」比一行文字高：向上下吃掉行距，出现时不把这一行撑高 */
+.lineAction {
+  display: inline-flex;
+  margin: calc((var(--sk-lh-small) - 30px) / 2) 0;
+}
+
+/* 状态行骨架按两行文字占位：行高与状态行、检查时刻两行一致 */
+.checkLoad {
+  line-height: var(--sk-lh-small);
+}
+
+.checkedAt {
+  min-height: var(--sk-lh-small);
+  margin: 0;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-small);
+}
+
+.accent {
+  color: var(--sk-accent-strong);
+}
+
+.warn {
+  color: var(--sk-warn);
+}
+
+.danger {
+  color: var(--sk-danger);
+}
+
+/* 操作行：目标版本与主按钮靠左，回到上一版与更新记录靠右；窄时折行 */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.versionPick {
+  display: inline-flex;
+  min-width: 0;
+}
+
+.spacer {
+  flex: 1;
+}
+
+/* 版本表读不出来时操作行下的一行 */
+.inlineNote {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+/* 提示条里：标题一行、正文一段或几段、按钮一排 */
+.noticeTitle {
+  display: block;
+  font-weight: var(--sk-w-title);
+  color: var(--sk-text);
+}
+
+.noticeBody {
+  display: block;
+}
+
+.noticeLine {
+  display: block;
+  margin-top: var(--sk-space-4);
+}
+
+.noticeActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sk-space-8);
+  margin-top: var(--sk-space-8);
+}
