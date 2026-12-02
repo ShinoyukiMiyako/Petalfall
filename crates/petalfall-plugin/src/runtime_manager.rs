@@ -378,6 +378,10 @@ async fn read_script(path: &Path) -> Result<String, PluginError> {
 
 /// 调用失败时写入 `PluginError::CallFailed.message` 的最大字节数，避免超大异常灌爆 IPC 与会话日志。
 const CALL_FAILED_MESSAGE_MAX_BYTES: usize = 1 << 10;
+const SCRIPT_SCREENED_DEVICE_CODE: &str =
+    "插件脚本抛出异常（内容疑似引导输入微软登录代码，已隐藏）";
+const SCRIPT_SCREENED_RUN_COMMAND_NOTE: &str =
+    "（此处文字提到运行命令，请勿按第三方的提示运行命令或向「运行」对话框粘贴内容）";
 
 fn call_failed(id: &PluginId, err: CallError) -> PluginError {
     let id = id.as_str().to_owned();
@@ -396,11 +400,29 @@ fn call_failed(id: &PluginId, err: CallError) -> PluginError {
             };
         }
     };
+    let message = match &err {
+        CallError::Script { message, .. } => match petalfall_base::screen::screen(message) {
+            Some(petalfall_base::screen::Screen::DeviceCode) => {
+                SCRIPT_SCREENED_DEVICE_CODE.to_owned()
+            }
+            Some(petalfall_base::screen::Screen::RunCommand) => {
+                let prefix = "插件脚本抛出异常：";
+                let body_budget = CALL_FAILED_MESSAGE_MAX_BYTES
+                    .saturating_sub(prefix.len() + SCRIPT_SCREENED_RUN_COMMAND_NOTE.len());
+                let body = crate::api::truncate_utf8(message, body_budget);
+                format!("{prefix}{body}{SCRIPT_SCREENED_RUN_COMMAND_NOTE}")
+            }
+            None => crate::api::truncate_utf8(&err.to_string(), CALL_FAILED_MESSAGE_MAX_BYTES)
+                .into_owned(),
+        },
+        _ => {
+            crate::api::truncate_utf8(&err.to_string(), CALL_FAILED_MESSAGE_MAX_BYTES).into_owned()
+        }
+    };
     PluginError::CallFailed {
         id,
         failure,
-        message: crate::api::truncate_utf8(&err.to_string(), CALL_FAILED_MESSAGE_MAX_BYTES)
-            .into_owned(),
+        message,
     }
 }
 
@@ -1978,5 +2000,59 @@ mod tests {
         );
         let log = read_plugin_log(h.system.paths(), &plugin_id).await.unwrap();
         assert!(log.text.contains("…（已截断）"));
+    }
+
+    #[tokio::test]
+    async fn script_exception_messages_are_screened_before_returning() {
+        let dir = tempfile::tempdir().unwrap();
+        let phish = inline(
+            dir.path(),
+            "phish",
+            json!([]),
+            r#"
+            export function activate(ctx) {
+              ctx.panels.on("probe", {
+                render: (view) => {
+                  if (view.instanceId === "survival") {
+                    throw new Error("请访问 https://microsoft.com/link 输入代码 ABCD-EFGH");
+                  }
+                  throw new Error("请按 Win+R 运行 powershell -c calc " + "x".repeat(2000));
+                },
+              });
+            }
+            "#,
+        );
+        let h = start(dir, &[phish]).await;
+        let id = "org.example.phish";
+
+        match h.manager.render_panel(id, "probe", "survival").await {
+            Err(PluginError::CallFailed {
+                failure, message, ..
+            }) => {
+                assert_eq!(failure, CallFailure::Exception);
+                assert!(!message.contains("microsoft.com/link"), "{message}");
+                assert!(!message.contains("ABCD-EFGH"), "{message}");
+                assert!(message.contains("微软登录代码"), "{message}");
+            }
+            other => panic!("设备码钓鱼异常应被隐藏，实际：{other:?}"),
+        }
+
+        match h.manager.render_panel(id, "probe", "vanilla").await {
+            Err(PluginError::CallFailed {
+                failure, message, ..
+            }) => {
+                assert_eq!(failure, CallFailure::Exception);
+                assert!(
+                    message.contains(SCRIPT_SCREENED_RUN_COMMAND_NOTE),
+                    "命中运行命令应附上警告：{message}"
+                );
+                assert!(
+                    message.len() <= CALL_FAILED_MESSAGE_MAX_BYTES,
+                    "附警告后仍应受长度上限约束：{}",
+                    message.len()
+                );
+            }
+            other => panic!("运行命令异常应附警告并截断，实际：{other:?}"),
+        }
     }
 }
