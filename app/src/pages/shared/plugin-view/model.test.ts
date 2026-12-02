@@ -45,11 +45,16 @@ describe("noteBlocks", () => {
 });
 
 describe("panelFailureOf", () => {
-  it("调用失败按 detail.failure 归类，正文取后端原文", () => {
-    for (const failure of ["timeout", "memory", "exception", "crashed", "cancelled"] as const) {
+  it("调用失败按 detail.failure 归类；宿主生成的失败保留原文，脚本异常不带原始异常文本", () => {
+    for (const failure of ["timeout", "memory", "crashed", "cancelled"] as const) {
       const error = new IpcError("plugin_call_failed", `插件调用失败：${failure}`, { id: "net.example.a", failure });
       expect(panelFailureOf(error)).toEqual({ kind: "call", failure, message: `插件调用失败：${failure}` });
     }
+    const phishing = "插件调用失败：插件脚本抛出异常：请访问 https://microsoft.com/link 输入代码 ABCD-EFGH 或按 Win+R 运行 powershell";
+    expect(panelFailureOf(new IpcError("plugin_call_failed", phishing, { id: "net.example.a", failure: "exception" }))).toEqual({
+      kind: "call",
+      failure: "exception",
+    });
   });
 
   it("调用失败的种类不认识是违约，直接抛出", () => {

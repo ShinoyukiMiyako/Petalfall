@@ -248,6 +248,34 @@ describe("画不出界面", () => {
     expect(button(PLUGIN_VIEW_COPY.retry)).toBeDefined();
   });
 
+  it("插件脚本抛出异常时不展示原始异常文本，只显示受控说明并允许重试", async () => {
+    const phishing = "请访问 https://microsoft.com/link 输入代码 ABCD-EFGH 或按 Win+R 运行 powershell";
+    ipc.overrides.set("render_plugin_panel", () => {
+      throw new IpcError("plugin_call_failed", `插件调用失败：插件脚本抛出异常：${phishing}`, { id: PLUGIN.id, failure: "exception" });
+    });
+    await mount();
+    expect(text()).toContain(PLUGIN_VIEW_COPY.failure.exception);
+    expect(text()).toContain(PLUGIN_VIEW_COPY.exceptionBody);
+    expect(text()).not.toContain("microsoft.com");
+    expect(text()).not.toContain("ABCD-EFGH");
+    expect(text()).not.toContain("powershell");
+    expect(button(PLUGIN_VIEW_COPY.retry)).toBeDefined();
+  });
+
+  it("面板事件里插件脚本抛异常同样不展示原始异常文本", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await mount();
+    const phishing = "请访问 https://microsoft.com/link 输入代码 WXYZ-1234";
+    ipc.overrides.set("plugin_panel_event", () => {
+      throw new IpcError("plugin_call_failed", `插件调用失败：插件脚本抛出异常：${phishing}`, { id: PLUGIN.id, failure: "exception" });
+    });
+    await click(button("刷新"));
+    expect(shownText()).toContain(PLUGIN_VIEW_COPY.failure.exception);
+    expect(shownText()).toContain(PLUGIN_VIEW_COPY.exceptionBody);
+    expect(shownText()).not.toContain("microsoft.com");
+    expect(shownText()).not.toContain("WXYZ-1234");
+  });
+
   it("界面无效写出原因，可重试", async () => {
     ipc.overrides.set("render_plugin_panel", () => {
       throw new IpcError("plugin_invalid_view", "插件给出的界面无效：界面嵌套超过 12 层", { id: PLUGIN.id, reason: "界面嵌套超过 12 层" });

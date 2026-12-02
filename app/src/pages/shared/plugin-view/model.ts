@@ -73,7 +73,7 @@ const DISABLED_REASONS: ReadonlySet<string> = new Set<PluginDisabledReason>(["cr
 
 /** 插件卡画不出界面的原因。 */
 export type PanelFailure =
-  | { kind: "call"; failure: PluginCallFailure; message: string }
+  | { kind: "call"; failure: PluginCallFailure; message?: string }
   | { kind: "invalid_view"; reason: string }
   /** reason 为 null：用户自己关掉的，或登记表里是本版本不认识的停用原因。 */
   | { kind: "disabled"; reason: PluginDisabledReason | null }
@@ -95,7 +95,9 @@ export function panelFailureOf(error: unknown): PanelFailure {
     case "plugin_call_failed": {
       const { failure } = detailOf(error);
       if (typeof failure !== "string" || !CALL_FAILURES.has(failure)) throw new Error(`plugin_call_failed 的 detail.failure 无法识别：${JSON.stringify(failure)}`);
-      return { kind: "call", failure: failure as PluginCallFailure, message };
+      const kind = failure as PluginCallFailure;
+      // 脚本异常正文来自不受信任的插件代码，不原样带入界面正文，避免绕过文字过滤与通知权限
+      return kind === "exception" ? { kind: "call", failure: kind } : { kind: "call", failure: kind, message };
     }
     case "plugin_invalid_view": {
       const { reason } = detailOf(error);

@@ -24,7 +24,9 @@ import { fade, insertItemFade, springs } from "../lib/motion";
 import { REFLOW_PAUSED_ATTR, useReflow } from "../lib/reflow";
 import { playTween } from "../lib/slide";
 import { isImeComposing } from "../lib/util";
+import { isCancelled, isIpcError } from "../ipc/errors";
 import { useAppearance } from "../state/appearance";
+import { describeError } from "../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../state/launcher";
 import { openUrl, runCommand, type PluginCommandDto, type PluginSummaryDto } from "../state/plugins";
 import { usePluginOverview } from "../state/queries/plugins";
@@ -205,6 +207,23 @@ function useRunnablePlugins(): PluginSummaryDto[] {
   return runnablePlugins(overview.data === undefined ? null : overview.data);
 }
 
+/** 由宿主生成的插件调用失败种类：这些失败的正文不含不受信任的插件脚本异常文本。 */
+const HOST_CALL_FAILURES: ReadonlySet<string> = new Set(["timeout", "memory", "crashed", "cancelled"]);
+const PLUGIN_COMMAND_EXCEPTION_BODY = "插件运行出错，详细信息已记录到插件日志。";
+
+/**
+ * 插件命令执行失败的通知正文：脚本异常的正文来自不受信任的插件代码，不原样写进不自动消失的错误通知，
+ * 避免无通知权限的插件借抛异常绕过文字过滤与权限限制；仅在后端明确标出由宿主生成的失败种类时沿用原文。
+ */
+function pluginCommandErrorBody(error: unknown): string {
+  if (isIpcError(error) && error.code === "plugin_call_failed") {
+    const detail = typeof error.detail === "object" && error.detail !== null ? (error.detail as Record<string, unknown>) : null;
+    const failure = detail === null ? undefined : detail.failure;
+    if (typeof failure !== "string" || !HOST_CALL_FAILURES.has(failure)) return PLUGIN_COMMAND_EXCEPTION_BODY;
+  }
+  return describeError(error);
+}
+
 /** 确认框里的完整网址：单独成行、在任意位置折行，长网址不被截断。 */
 function UrlConfirmBody({ url }: { url: string }) {
   return (
@@ -237,7 +256,16 @@ function usePaletteEntries(query: string, current: LaunchEntry | null): PaletteE
     const failed = PLUGIN_COPY.commandFailed(plugin.name);
     const url = command.open_url;
     if (url === null) {
-      await run(() => runCommand(plugin.id, command.id), failed);
+      try {
+        await runCommand(plugin.id, command.id);
+      } catch (error) {
+        if (isCancelled(error)) {
+          console.info(`${failed}：已取消`);
+          return;
+        }
+        console.error(failed, error);
+        actions.toast("error", failed, pluginCommandErrorBody(error));
+      }
       return;
     }
     const ok = await confirm({ title: PLUGIN_COPY.urlConfirmTitle(plugin.name), body: <UrlConfirmBody url={url} />, confirmLabel: PLUGIN_COPY.urlConfirmAction });

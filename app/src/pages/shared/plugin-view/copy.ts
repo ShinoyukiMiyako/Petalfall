@@ -15,6 +15,8 @@ export const PLUGIN_VIEW_COPY = {
     crashed: "插件意外终止",
     cancelled: "插件调用已取消",
   } satisfies Record<PluginCallFailure, string>,
+  /** 插件脚本抛异常时给用户的固定说明：不原样展示插件脚本抛出的异常正文。 */
+  exceptionBody: "详细信息已记录到插件日志。",
   invalidView: "插件给出的界面无效",
   disabled: "插件已停用",
   retry: "重试",

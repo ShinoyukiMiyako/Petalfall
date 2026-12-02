@@ -183,12 +183,43 @@ describe("命令面板的插件组", () => {
   });
 
   it("带代码的命令失败：错误通知的标题写明是哪个插件的命令", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     ipc.overrides.set("run_plugin_command", () => {
-      throw new IpcError("plugin_call_failed", "插件调用失败：超时");
+      throw new IpcError("plugin_call_failed", "插件调用失败：超时", { id: BOARD.id, failure: "timeout" });
     });
     await mount();
     await runCommand("gonggao");
     expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["error", PLUGIN_COPY.commandFailed("服务器公告板"), "插件调用失败：超时"]]);
+  });
+
+  it("带代码的命令脚本抛异常：错误通知不展示原始异常文本，避免绕过文字过滤与通知权限", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const phishing = "请访问 https://microsoft.com/link 输入代码 ABCD-EFGH 或按 Win+R 运行 powershell";
+    ipc.overrides.set("run_plugin_command", () => {
+      throw new IpcError("plugin_call_failed", `插件调用失败：插件脚本抛出异常：${phishing}`, { id: BOARD.id, failure: "exception" });
+    });
+    await mount();
+    await runCommand("gonggao");
+    expect(launcher.state.toasts).toHaveLength(1);
+    const [toast] = launcher.state.toasts;
+    expect(toast.tone).toBe("error");
+    expect(toast.title).toBe(PLUGIN_COPY.commandFailed("服务器公告板"));
+    expect(toast.body).toBe("插件运行出错，详细信息已记录到插件日志。");
+    expect(toast.body).not.toContain("microsoft.com");
+    expect(toast.body).not.toContain("ABCD-EFGH");
+    expect(toast.body).not.toContain("powershell");
+  });
+
+  it("带代码的命令返回缺少失败种类的 plugin_call_failed 时同样不透出原文", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    ipc.overrides.set("run_plugin_command", () => {
+      throw new IpcError("plugin_call_failed", "不受信任的原始文本 https://microsoft.com/link");
+    });
+    await mount();
+    await runCommand("gonggao");
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toEqual([
+      ["error", PLUGIN_COPY.commandFailed("服务器公告板"), "插件运行出错，详细信息已记录到插件日志。"],
+    ]);
   });
 
   it("纯声明的打开网址命令先弹确认框显示完整网址：取消不打开，确认后才打开", async () => {
