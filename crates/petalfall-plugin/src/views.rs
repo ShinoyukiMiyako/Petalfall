@@ -57,16 +57,31 @@ pub fn finish(
 
 // ---------------------------------------------------------------- 说明块里的链接
 
-/// 前端的 Markdown 解析先去掉 HTML 注释、把 `<br>` 换成换行、剥掉其余标签、解码字符实体，再找链接。
-/// 这里照做同样的预处理，然后把每一处 `http://`、`https://` 都当作链接的开头：比前端认的多（代码块、图片地址、
-/// 紧贴英文字母的地址前端不当链接），宁可多判，不让前端变出一个这里没看见的链接。
+/// 前端的 Markdown 解析先规范换行、去掉 HTML 注释，再按块拆分（普通段落逐行剥除 `^ {0,3}>\s?` 引用前缀），
+/// 对每个行内块先将 `<br>` 换成换行、剥掉其余 HTML 标签、解码字符实体，再找链接。
+/// 这里照做同样的预处理，并对去注释后的原文再扫一遍（双路径，宁严勿松），把每一处 `http://`、`https://`
+/// 都当作链接的开头：比前端认的多（代码块、图片地址、紧贴英文字母的地址前端不当链接），宁可多判，
+/// 不让前端变出一个这里没看见的链接。
 ///
 /// 每一处给出几种可能的范围，各判一次：前端裸链接的范围（到空白、尖括号、圆括号或 CJK 符号为止，
-/// 去掉句末标点）、它在方括号处截断的范围（链接文字里的裸链接），以及紧跟在 `](` 后面时 `[文字](地址)` 的地址。
+/// 去掉句末标点）、它在 Markdown 行内定界符（反引号、星号、下划线、方括号）处截断的范围，
+/// 以及紧跟在 `](` 后面时 `[文字](地址)` 的地址；游标只前进到定界符截断处，避免紧跟其后的链接被跳过。
 fn link_candidates(markdown: &str) -> Vec<String> {
-    let text = decode_entities(&strip_tags(&strip_comments(markdown)));
+    let normalized = normalize_newlines(markdown);
+    let without_comments = strip_comments(&normalized);
+    let mut found = Vec::new();
+    for segment in parse_markdown_segments(&without_comments) {
+        let text = match &segment {
+            MarkdownSegment::Inline(text) | MarkdownSegment::Code(text) => text.as_str(),
+        };
+        extract_links_into(text, &mut found);
+    }
+    extract_links_into(&without_comments, &mut found);
+    found
+}
+
+fn extract_links_into(text: &str, found: &mut Vec<String>) {
     let lower = text.to_ascii_lowercase();
-    let mut found: Vec<String> = Vec::new();
     let mut from = 0;
     while let Some(offset) = lower[from..].find("http") {
         let start = from + offset;
@@ -79,8 +94,9 @@ fn link_candidates(markdown: &str) -> Vec<String> {
             continue;
         };
         let rest = &text[start..];
-        let bare = bare_link(rest, scheme_len, false);
-        let mut candidates = vec![bare, bare_link(rest, scheme_len, true)];
+        let full_bare = bare_link(rest, scheme_len, false);
+        let delimited_bare = bare_link(rest, scheme_len, true);
+        let mut candidates = vec![full_bare, delimited_bare];
         if text[..start].ends_with("](") {
             candidates.push(destination(rest));
         }
@@ -89,19 +105,19 @@ fn link_candidates(markdown: &str) -> Vec<String> {
                 found.push(candidate.to_owned());
             }
         }
-        // 裸链接范围里再出现的地址（查询串里带的跳转地址）前端不另当链接。
-        from = start + bare.len().max(scheme_len);
+        // 只跳过到首个行内定界符为止，防止反引号、星号等闭合后紧跟的下一个链接被一并跳过；
+        // 不含定界符时仍跳过查询串里自带的跳转地址。
+        from = start + delimited_bare.len().max(scheme_len);
     }
-    found
 }
 
 /// 前端裸链接的范围：到空白、尖括号、圆括号或 CJK 符号、全角字符为止，再去掉句末标点。
-/// `stop_at_brackets` 时方括号也算结尾。
-fn bare_link(rest: &str, scheme_len: usize, stop_at_brackets: bool) -> &str {
+/// `stop_at_delimiters` 时在反引号、星号、下划线与方括号处同样截断。
+fn bare_link(rest: &str, scheme_len: usize, stop_at_delimiters: bool) -> &str {
     let ends = |c: char| {
         c.is_whitespace()
             || matches!(c, '<' | '>' | '(' | ')')
-            || (stop_at_brackets && matches!(c, '[' | ']'))
+            || (stop_at_delimiters && matches!(c, '`' | '*' | '_' | '[' | ']'))
             || ('\u{3000}'..='\u{303F}').contains(&c)
             || ('\u{FF00}'..='\u{FFEF}').contains(&c)
     };
@@ -133,6 +149,226 @@ fn destination(rest: &str) -> &str {
     &rest[..index]
 }
 
+enum MarkdownSegment {
+    /// 走前端行内解析的段落、标题与列表项（已完成 `<br>` 替换、去标签与实体解码）。
+    Inline(String),
+    /// 围栏代码块正文（前端不剥标签、不解码实体）。
+    Code(String),
+}
+
+fn normalize_newlines(text: &str) -> String {
+    if !text.contains('\r') {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\r' {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            out.push('\n');
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn strip_up_to_three_spaces(line: &str) -> &str {
+    let spaces = line.bytes().take(3).take_while(|&b| b == b' ').count();
+    &line[spaces..]
+}
+
+fn fence_marker(line: &str) -> Option<&'static str> {
+    let rest = strip_up_to_three_spaces(line);
+    if rest.starts_with("```") {
+        Some("```")
+    } else if rest.starts_with("~~~") {
+        Some("~~~")
+    } else {
+        None
+    }
+}
+
+fn is_rule(line: &str) -> bool {
+    let rest = strip_up_to_three_spaces(line);
+    let mut chars = rest.chars();
+    let Some(marker) = chars.next() else {
+        return false;
+    };
+    if !matches!(marker, '-' | '*' | '_') {
+        return false;
+    }
+    let mut count = 1usize;
+    for c in chars {
+        if c == marker {
+            count += 1;
+        } else if !c.is_whitespace() {
+            return false;
+        }
+    }
+    count >= 3
+}
+
+fn is_setext(line: &str) -> bool {
+    let rest = strip_up_to_three_spaces(line).trim_end();
+    let mut chars = rest.chars();
+    let Some(marker) = chars.next() else {
+        return false;
+    };
+    matches!(marker, '=' | '-') && chars.all(|c| c == marker)
+}
+
+fn parse_heading(line: &str) -> Option<&str> {
+    let rest = strip_up_to_three_spaces(line);
+    let hashes = rest.bytes().take_while(|&b| b == b'#').count();
+    if !(1..=6).contains(&hashes) {
+        return None;
+    }
+    let after_hashes = &rest[hashes..];
+    if !after_hashes.chars().next().is_some_and(char::is_whitespace) {
+        return None;
+    }
+    Some(
+        after_hashes
+            .trim_start()
+            .trim_end()
+            .trim_end_matches('#')
+            .trim_end(),
+    )
+}
+
+fn parse_bullet(line: &str) -> Option<&str> {
+    let rest = line.trim_start();
+    let mut chars = rest.chars();
+    if !matches!(chars.next(), Some('-' | '*' | '+')) {
+        return None;
+    }
+    let after = chars.as_str();
+    let trimmed = after.trim_start();
+    (trimmed.len() < after.len()).then_some(trimmed)
+}
+
+fn parse_ordered(line: &str) -> Option<&str> {
+    let rest = line.trim_start();
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    let mut chars = rest[digits..].chars();
+    if !matches!(chars.next(), Some('.' | ')')) {
+        return None;
+    }
+    let after = chars.as_str();
+    let trimmed = after.trim_start();
+    (trimmed.len() < after.len()).then_some(trimmed)
+}
+
+/// 剥离行首单层 Markdown 引用前缀（`^ {0,3}>\s?`）。
+fn strip_quote_prefix(line: &str) -> &str {
+    let rest = strip_up_to_three_spaces(line);
+    let Some(after) = rest.strip_prefix('>') else {
+        return line;
+    };
+    match after.chars().next() {
+        Some(c) if c.is_whitespace() => &after[c.len_utf8()..],
+        _ => after,
+    }
+}
+
+fn preprocess_inline(text: &str) -> String {
+    decode_entities(&strip_tags(&replace_br_tags(text)))
+}
+
+/// 与前端 `parseMarkdown` 同序的块级拆分：按围栏、空行、分隔线、标题、列表切块，
+/// 普通段落逐行剥除引用前缀后拼合，再分别做行内 HTML 剥离与实体解码。
+fn parse_markdown_segments(without_comments: &str) -> Vec<MarkdownSegment> {
+    let lines: Vec<&str> = without_comments.split('\n').collect();
+    let mut segments = Vec::new();
+    let mut paragraph: Vec<&str> = Vec::new();
+
+    let flush = |paragraph: &mut Vec<&str>, segments: &mut Vec<MarkdownSegment>| {
+        if !paragraph.is_empty() {
+            segments.push(MarkdownSegment::Inline(preprocess_inline(
+                &paragraph.join("\n"),
+            )));
+            paragraph.clear();
+        }
+    };
+
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        if let Some(marker) = fence_marker(line) {
+            flush(&mut paragraph, &mut segments);
+            let mut body = Vec::new();
+            let mut j = i + 1;
+            while j < lines.len() && !lines[j].trim_start().starts_with(marker) {
+                body.push(lines[j]);
+                j += 1;
+            }
+            segments.push(MarkdownSegment::Code(body.join("\n")));
+            i = j + 1;
+            continue;
+        }
+        if line.trim().is_empty() || is_rule(line) {
+            flush(&mut paragraph, &mut segments);
+            i += 1;
+            continue;
+        }
+        if let Some(heading) = parse_heading(line) {
+            flush(&mut paragraph, &mut segments);
+            segments.push(MarkdownSegment::Inline(preprocess_inline(heading)));
+            i += 1;
+            continue;
+        }
+        if is_setext(line) && !paragraph.is_empty() {
+            flush(&mut paragraph, &mut segments);
+            i += 1;
+            continue;
+        }
+        let list_kind = if parse_bullet(line).is_some() {
+            Some(false)
+        } else if parse_ordered(line).is_some() {
+            Some(true)
+        } else {
+            None
+        };
+        if let Some(ordered) = list_kind {
+            flush(&mut paragraph, &mut segments);
+            while i < lines.len() {
+                let item = if ordered {
+                    parse_ordered(lines[i])
+                } else {
+                    parse_bullet(lines[i])
+                };
+                if let Some(content) = item {
+                    segments.push(MarkdownSegment::Inline(preprocess_inline(content)));
+                    i += 1;
+                    continue;
+                }
+                let cont = lines[i];
+                if !cont.trim().is_empty()
+                    && cont.chars().next().is_some_and(char::is_whitespace)
+                    && parse_bullet(cont).is_none()
+                    && parse_ordered(cont).is_none()
+                {
+                    segments.push(MarkdownSegment::Inline(preprocess_inline(cont)));
+                    i += 1;
+                    continue;
+                }
+                break;
+            }
+            continue;
+        }
+        paragraph.push(strip_quote_prefix(line));
+        i += 1;
+    }
+    flush(&mut paragraph, &mut segments);
+    segments
+}
+
 fn strip_comments(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -151,7 +387,31 @@ fn strip_comments(text: &str) -> String {
     out
 }
 
-/// `<br>` 换成换行，其余形如 `</?字母[^<>]*>` 的标签整段去掉。
+/// 将 `<br\s*/?>`（不区分大小写）替换为换行，与前端 `stripInlineHtml` 第一遍保持一致。
+fn replace_br_tags(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start + 1..];
+        if tail.len() >= 3 && tail.as_bytes()[..2].eq_ignore_ascii_case(b"br") {
+            let after_br = &tail[2..];
+            let after_ws = after_br.trim_start();
+            let after_slash = after_ws.strip_prefix('/').unwrap_or(after_ws);
+            if let Some(after_close) = after_slash.strip_prefix('>') {
+                out.push('\n');
+                rest = after_close;
+                continue;
+            }
+        }
+        out.push('<');
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// 剥掉形如 `</?字母[^<>]*>` 的标签，与前端 `stripInlineHtml` 第二遍保持一致。
 fn strip_tags(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -164,11 +424,6 @@ fn strip_tags(text: &str) -> String {
             (Some(first), Some(close))
                 if first.is_ascii_alphabetic() && tail.as_bytes()[close] == b'>' =>
             {
-                let tag = &tail[..close];
-                let bare = tag.trim_end_matches('/').trim_end();
-                if bare.eq_ignore_ascii_case("br") {
-                    out.push('\n');
-                }
                 rest = &tail[close + 1..];
             }
             _ => {
@@ -233,7 +488,7 @@ fn entity(body: &str) -> Option<char> {
         "gt" => Some('>'),
         "quot" => Some('"'),
         "apos" => Some('\''),
-        "nbsp" => Some('\u{a0}'),
+        "nbsp" => Some(' '),
         _ => None,
     }
 }
@@ -564,6 +819,52 @@ mod tests {
         ] {
             let issue = note_result(bad, &allowed).expect_err(bad);
             assert_eq!(issue.path, "root.markdown", "{bad}");
+        }
+    }
+
+    #[test]
+    fn note_links_reject_blockquote_tag_split_and_inline_delimiter_bypasses() {
+        // 零 open_url 权限下，跨行引用前缀与标签拼合、跨块未闭合标签吞并、<br> 与非规范 br 标签拼合都必须被拦截。
+        for bad in [
+            "ht<x\n>>tps://evil.org/",
+            "[查看公告](ht<a\n> x>tps://evil.example/)",
+            "[查看公告](ht<a\n> x>tp://evil.example/)",
+            "<!--\n-->ht<a\n>>tps://evil.org/",
+            "<a\n\nhttps://evil.org/\n\nx>",
+            "ht<a<br>b>tps://evil.org/",
+            "ht<br//>tps://evil.org/",
+        ] {
+            let issue = note_result(bad, &[]).expect_err(bad);
+            assert_eq!(issue.path, "root.markdown", "{bad}");
+        }
+
+        // 声明了 example.net 时，行内定界符后的未授权/明文/回环网址、定界符与 userinfo 组合以及拼出的 http:// 均须被拦截。
+        let allowed = ["example.net"];
+        for bad in [
+            "`https://example.net/?`https://evil.org/",
+            "*https://example.net/?*http://127.0.0.1/",
+            "__https://example.net/?__!https://evil.org/",
+            "_https://example.net/?_*https://evil.org/*",
+            "[https://example.net/?](https://example.net/)[查看](https://evil.org/)",
+            "https://example.net*@evil.org/",
+            "https://example.net_@evil.org/",
+            "https://example.net`@evil.org/",
+            "[查看公告](ht<a\n> x>tp://example.net/)",
+        ] {
+            let issue = note_result(bad, &allowed).expect_err(bad);
+            assert_eq!(issue.path, "root.markdown", "{bad}");
+        }
+
+        // 界面校验工具同样检出隐藏在定界符与跨行引用后的明文或回环地址。
+        for payload in [
+            "*https://example.net/?*http://127.0.0.1/",
+            "[查看公告](ht<a\n> x>tp://example.net/)",
+        ] {
+            let issues = check_json(&note(payload).to_string());
+            assert!(
+                issues.iter().any(|issue| issue.path == "root.markdown"),
+                "{payload}: {issues:?}"
+            );
         }
     }
 
