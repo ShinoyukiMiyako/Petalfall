@@ -317,6 +317,18 @@ pub(crate) struct TrialLaunch<'a> {
     pub java_override: Option<JavaChoice>,
 }
 
+/// 这一局的工作目录与会话日志落在哪。
+#[derive(Debug, Clone, Copy)]
+enum Placement<'a> {
+    /// 实例自己的：工作目录按隔离设置解析，会话日志进实例的日志轮换。
+    Instance,
+    /// 崩溃排查的副本：两个目录都由调用方给。试跑的日志若进实例的轮换，几轮下来就把玩家那一局的日志挤掉了。
+    Trial {
+        working_dir: &'a Path,
+        logs_dir: &'a Path,
+    },
+}
+
 /// 各账户最近一次账户类启动失败，键为账户 uuid。只在内存里：降级放行要的是「刚才亲眼看到验证失败」，
 /// 重开启动器后就不再作数。门面的快照克隆共享同一个句柄。
 pub(crate) type AccountFailures = Arc<Mutex<HashMap<String, FailureCode>>>;
@@ -784,7 +796,8 @@ impl Petalfall {
         request: LaunchRequest,
         events: &LaunchEventSink,
     ) -> Result<GameRun, LaunchFailed> {
-        self.launch_inner(request, false, events, None).await
+        self.launch_inner(request, false, events, None, Placement::Instance)
+            .await
     }
 
     /// 以离线方式进单人：这一局不续期、不校验，用账户上次登录时的档案名与 uuid、离线令牌进游戏，阶段
@@ -795,7 +808,8 @@ impl Petalfall {
         request: LaunchRequest,
         events: &LaunchEventSink,
     ) -> Result<GameRun, LaunchFailed> {
-        self.launch_inner(request, true, events, None).await
+        self.launch_inner(request, true, events, None, Placement::Instance)
+            .await
     }
 
     /// 固定用某个 Java 启动。实例设置还没有 Java 字段，测试要绕开本机 Java 探测只能从这里指定。
@@ -812,6 +826,7 @@ impl Petalfall {
             offline_fallback,
             events,
             Some(JavaChoice::Path(java)),
+            Placement::Instance,
         )
         .await
     }
@@ -824,8 +839,39 @@ impl Petalfall {
         trial: TrialLaunch<'_>,
         events: &LaunchEventSink,
     ) -> Result<TrialRun, LaunchFailed> {
-        let _ = (trial, events);
-        unimplemented!("launch_trial")
+        let TrialLaunch {
+            version_id,
+            working_dir,
+            logs_dir,
+            game_log,
+            java_override,
+        } = trial;
+        let request = LaunchRequest {
+            version_id: version_id.to_owned(),
+            account: LaunchAccount::Offline {
+                name: crate::bisect::TRIAL_PLAYER_NAME.to_owned(),
+            },
+            // 桌面应用在门面上记着应用版本；命令行与测试的门面没有，取本 crate 的版本号，与命令行启动时一致。
+            launcher_version: self
+                .app_version
+                .clone()
+                .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned()),
+            game_log: Some(game_log),
+            quick_play: None,
+        };
+        let run = self
+            .launch_inner(
+                request,
+                false,
+                events,
+                java_override,
+                Placement::Trial {
+                    working_dir,
+                    logs_dir,
+                },
+            )
+            .await?;
+        Ok(TrialRun::new(run))
     }
 
     async fn launch_inner(
@@ -834,15 +880,19 @@ impl Petalfall {
         offline_fallback: bool,
         events: &LaunchEventSink,
         java_override: Option<JavaChoice>,
+        placement: Placement<'_>,
     ) -> Result<GameRun, LaunchFailed> {
         // 建会话日志、补文件、起进程都会写进游戏目录：记号比这一版新的目录这一版不能往里写，读不懂或时限内
         // 看不出结论时也不能当作没事往下走。
         self.guard_game_dir(GuardMode::Use).await?;
         let clock = SessionClock::start()?;
         let chain = read_version_chain(self.game_dir(), &request.version_id).await?;
-        let version_dir = chain.target.dir.clone();
+        let session_logs = match placement {
+            Placement::Instance => logs_dir(&chain.target.dir),
+            Placement::Trial { logs_dir, .. } => logs_dir.to_path_buf(),
+        };
         let (log, log_error) = match SessionLog::create(
-            &logs_dir(&version_dir),
+            &session_logs,
             &request.version_id,
             clock.started_at(),
         )
@@ -872,6 +922,7 @@ impl Petalfall {
                 chain,
                 &mut reporter,
                 java_override,
+                placement,
             )
             .await;
         if let Some(uuid) = stored_uuid {
@@ -905,6 +956,7 @@ impl Petalfall {
         chain: VersionChain,
         reporter: &mut Reporter<'_>,
         java_override: Option<JavaChoice>,
+        placement: Placement<'_>,
     ) -> Result<GameRun, LaunchFailed> {
         let LaunchRequest {
             version_id,
@@ -987,15 +1039,31 @@ impl Petalfall {
 
         // -- 2 校验游戏文件：工作目录、主类、客户端 jar 与资源
         reporter.stage(LaunchStage::VerifyFiles).await;
-        let resolved = self
-            .resolve_working_dir_from(
-                &version_id,
-                settings.isolation,
-                chain.target.has_mod_loader(),
-                chain.target.is_release(),
-            )
-            .await?;
-        let working_dir = resolved.working_dir.clone();
+        let (working_dir, isolated_name, dir_note) = match placement {
+            Placement::Instance => {
+                let resolved = self
+                    .resolve_working_dir_from(
+                        &version_id,
+                        settings.isolation,
+                        chain.target.has_mod_loader(),
+                        chain.target.is_release(),
+                    )
+                    .await?;
+                (
+                    resolved.working_dir,
+                    resolved.isolated.then_some(version_id.as_str()),
+                    if resolved.isolated {
+                        "（已隔离）"
+                    } else {
+                        ""
+                    },
+                )
+            }
+            // 副本在游戏目录的元数据区里，路径上除了游戏目录只有固定的 ASCII 名字，实例名不在其中。
+            Placement::Trial { working_dir, .. } => {
+                (working_dir.to_path_buf(), None, "（崩溃排查用的副本）")
+            }
+        };
         tokio::fs::create_dir_all(&working_dir)
             .await
             .map_err(|source| petalfall_base::Error::Io {
@@ -1005,11 +1073,7 @@ impl Petalfall {
         let paths = GamePaths::standard(self.game_dir(), &chain.base_id);
         ensure_paths_reach_java([&paths.client_jar, &paths.natives_dir, &working_dir])?;
         // 不隔离时工作目录就是游戏目录，路径上只剩继承链根的名字（client jar 与 natives 在它底下）。
-        let names_on_path = resolved
-            .isolated
-            .then_some(version_id.as_str())
-            .into_iter()
-            .chain([chain.base_id.as_str()]);
+        let names_on_path = isolated_name.into_iter().chain([chain.base_id.as_str()]);
         let non_ascii_at_risk = non_ascii_path_at_risk(&detect_loaders(merged), game_version);
         for warning in path_warnings(self.game_dir(), names_on_path, non_ascii_at_risk) {
             let (warning, text) = path_warning(warning);
@@ -1210,11 +1274,7 @@ impl Petalfall {
                 java.path.display(),
                 max_heap_mb,
                 working_dir.display(),
-                if resolved.isolated {
-                    "（已隔离）"
-                } else {
-                    ""
-                }
+                dir_note
             ))
             .await;
 
@@ -6494,5 +6554,230 @@ mod tests {
             last.total_bytes,
             Some(files.iter().map(|f| f.len() as u64).sum())
         );
+    }
+
+    /// 试跑的两个目录：游戏目录元数据区里的副本（已建好）与第 1 轮的会话日志目录（还没建）。
+    fn trial_dirs(mc: &Path) -> (PathBuf, PathBuf) {
+        let bisect = mc
+            .join(petalfall_instance::PETALFALL_META_DIR)
+            .join("bisect");
+        let work = bisect.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        (work, bisect.join("trials").join("1"))
+    }
+
+    struct TrialStarted {
+        result: Result<TrialRun, LaunchFailed>,
+        events: Vec<LaunchEvent>,
+        game_log: mpsc::UnboundedReceiver<Vec<petalfall_launch::LogLine>>,
+    }
+
+    async fn start_trial(
+        petalfall: &Petalfall,
+        java: PathBuf,
+        working_dir: &Path,
+        logs_dir: &Path,
+    ) -> TrialStarted {
+        let (log_tx, game_log) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let result = petalfall
+            .launch_trial(
+                TrialLaunch {
+                    version_id: VERSION,
+                    working_dir,
+                    logs_dir,
+                    game_log: log_tx,
+                    java_override: Some(JavaChoice::Path(java)),
+                },
+                &tx,
+            )
+            .await;
+        drop(tx);
+        let mut events = Vec::new();
+        while let Some(event) = rx.recv().await {
+            events.push(event);
+        }
+        TrialStarted {
+            result,
+            events,
+            game_log,
+        }
+    }
+
+    /// 原实例那边一样都没多：日志轮换里没有新文件、没有崩溃报告、没有游玩记录、账户库里没有试跑的离线账户。
+    async fn assert_instance_untouched(fx: &Fixture, mc: &Path) {
+        assert!(
+            !logs_dir(&mc.join("versions").join(VERSION)).exists(),
+            "试跑的日志不该进实例的日志轮换"
+        );
+        assert!(
+            fx.petalfall
+                .last_launch_log(VERSION)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(fx.petalfall.last_crash(VERSION).await.unwrap(), None);
+        assert!(fx.petalfall.play_summaries().await.unwrap().is_empty());
+        assert!(!fx.root.join(crate::playtime::PLAYTIME_FILE).exists());
+        assert!(
+            fx.petalfall
+                .accounts()
+                .unwrap()
+                .iter()
+                .all(|account| account.name != crate::bisect::TRIAL_PLAYER_NAME)
+        );
+    }
+
+    /// 试跑在副本里以离线角色启动：工作目录与会话日志都在给定的目录，交给 java 的是离线占位令牌。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn trial_runs_in_the_given_dirs_as_the_offline_trial_player() {
+        let fx = fixture();
+        let mc = fx.root.join(".minecraft");
+        install_json(
+            &mc,
+            VERSION,
+            &format!(
+                r#"{{"id":"{VERSION}","type":"release","mainClass":"net.minecraft.client.main.Main","minecraftArguments":"--username ${{auth_player_name}} --accessToken ${{auth_access_token}} --userType ${{user_type}} --gameDir ${{game_directory}}","javaVersion":{{"component":"java-runtime-gamma","majorVersion":17}}}}"#
+            ),
+        );
+        let (work, logs) = trial_dirs(&mc);
+        let java = echo_java(&fx.root);
+
+        let mut started = start_trial(&fx.petalfall, java, &work, &logs).await;
+        let Ok(trial) = started.result else {
+            panic!("试跑应启动成功");
+        };
+        assert_eq!(
+            stage_indices(&started.events),
+            vec![0, 1, 2, 3, 4, 5, 6, 7, 8]
+        );
+        let note = format!("工作目录 {}（崩溃排查用的副本）", work.display());
+        assert!(
+            started.events.iter().any(|e| matches!(
+                e,
+                LaunchEvent::Log { level: LauncherLevel::Info, text, .. } if text.ends_with(&note)
+            )),
+            "{:?}",
+            started.events
+        );
+        let finished = trial.finish().await;
+
+        assert!(finished.problems.is_empty(), "{:?}", finished.problems);
+        assert_eq!(finished.exit.exit_code, Some(0));
+        assert!(finished.crash.is_none());
+        let session_log = logs.join(petalfall_launch::logfile::LATEST_LOG);
+        assert_eq!(finished.session_log.as_deref(), Some(session_log.as_path()));
+        let tail = petalfall_launch::read_log_tail(&session_log, 1 << 20, 100)
+            .await
+            .unwrap();
+        assert_eq!(
+            tail.ended.map(|ended| ended.outcome),
+            Some(SessionOutcome::Exited)
+        );
+        assert!(
+            tail.entries
+                .iter()
+                .any(|e| e.source == LogSource::Launcher && e.text.ends_with(&note)),
+            "启动日志应写明工作目录是排查副本"
+        );
+        let mut forwarded = Vec::new();
+        while let Some(batch) = started.game_log.recv().await {
+            forwarded.extend(batch);
+        }
+        assert!(
+            forwarded.iter().any(|line| line.text.starts_with("ARGS ")),
+            "游戏输出应转发给调用方：{forwarded:?}"
+        );
+
+        let args = std::fs::read_to_string(fx.root.join(ECHO_JAVA_ARGS)).unwrap();
+        let args = args.replace('"', "");
+        assert!(
+            args.contains(&format!(
+                "--username {} --accessToken {} --userType legacy",
+                crate::bisect::TRIAL_PLAYER_NAME,
+                petalfall_launch::OFFLINE_ACCESS_TOKEN
+            )),
+            "{args}"
+        );
+        assert!(
+            args.contains(&format!("--gameDir {}", work.display())),
+            "{args}"
+        );
+        assert_instance_untouched(&fx, &mc).await;
+    }
+
+    /// 试跑崩溃：按副本里游戏写下的崩溃报告诊断，报告交回调用方，原实例不存崩溃报告。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn trial_crash_is_diagnosed_from_the_copy_and_handed_back() {
+        let fx = fixture();
+        let mc = fx.root.join(".minecraft");
+        install_version(&mc, 17, true);
+        let (work, logs) = trial_dirs(&mc);
+        // 当作游戏时在工作目录里写一份崩溃报告后以 1 退出。
+        let java = fx.root.join("crash-java.cmd");
+        std::fs::write(
+            &java,
+            "@echo off\r\n\
+             if \"%~1\"==\"-version\" goto version\r\n\
+             echo [12:00:00] [main/INFO]: fake game up\r\n\
+             if not exist crash-reports mkdir crash-reports\r\n\
+             (echo ---- Minecraft Crash Report ----& echo java.lang.OutOfMemoryError: Java heap space)>crash-reports\\crash-2026-12-02_12.00.00-client.txt\r\n\
+             exit /b 1\r\n\
+             :version\r\n\
+             >&2 echo openjdk version \"17.0.8\" 2023-07-18\r\n\
+             >&2 echo OpenJDK 64-Bit Server VM (build 17.0.8+7, mixed mode)\r\n\
+             exit /b 0\r\n",
+        )
+        .unwrap();
+
+        let started = start_trial(&fx.petalfall, java, &work, &logs).await;
+        let Ok(trial) = started.result else {
+            panic!("试跑应启动成功");
+        };
+        let finished = trial.finish().await;
+
+        assert!(finished.problems.is_empty(), "{:?}", finished.problems);
+        assert_eq!(finished.exit.exit_code, Some(1));
+        assert!(finished.exit.crashed);
+        let crash = finished.crash.expect("崩溃时应交回诊断");
+        assert_eq!(
+            crash
+                .diagnoses
+                .iter()
+                .map(|clue| clue.category)
+                .collect::<Vec<_>>(),
+            [petalfall_launch::CrashCategory::OutOfMemory]
+        );
+        let session_log = logs.join(petalfall_launch::logfile::LATEST_LOG);
+        let report = work
+            .join("crash-reports")
+            .join("crash-2026-12-02_12.00.00-client.txt");
+        assert_eq!(
+            crash
+                .scanned_files
+                .iter()
+                .map(|file| (file.kind, file.path.clone()))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    crate::crashdiag::CrashSource::SessionLog,
+                    session_log.display().to_string()
+                ),
+                (
+                    crate::crashdiag::CrashSource::CrashReport,
+                    report.display().to_string()
+                ),
+            ]
+        );
+        let tail = petalfall_launch::read_log_tail(&session_log, 1 << 20, 100)
+            .await
+            .unwrap();
+        assert_eq!(
+            tail.ended.map(|ended| ended.outcome),
+            Some(SessionOutcome::Crashed)
+        );
+        assert!(!mc.join("crash-reports").exists());
+        assert_instance_untouched(&fx, &mc).await;
     }
 }
