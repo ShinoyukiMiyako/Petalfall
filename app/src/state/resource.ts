@@ -250,12 +250,26 @@ export function invalidate(prefix: string): void {
  * fetcher 只在首次请求、失效重取与 reload 时调用；同一个 key 的 fetcher 必须取同一份数据。
  */
 export function useResource<T>(key: string | null, fetcher: () => Promise<T>, cache: ResourceCache = resources): ResourceResult<T> {
-  const fetcherRef = useRef(fetcher);
+  const latest = useRef({ key, fetcher });
   useEffect(() => {
-    fetcherRef.current = fetcher;
+    latest.current = { key, fetcher };
   });
+  // 条目登记的是最后一个订阅者给的取数函数。这个组件换了 key（例如弹窗关上后为 null）而别的组件还在看旧 key 时，旧 key 的
+  // 失效重取照样调到这里：只能用这个 key 下最近的那份，换 key 之后的闭包取的是别的数据，key 为 null 时还会直接报错。
+  // 订阅发生在本次渲染的 effect 之后（useSyncExternalStore 在后面），订阅那一刻 latest 记的就是这个 key 的
   const subscribe = useCallback(
-    (listener: () => void) => (key === null ? () => undefined : cache.subscribe(key, () => fetcherRef.current(), listener)),
+    (listener: () => void) => {
+      if (key === null) return () => undefined;
+      let own = latest.current.fetcher;
+      return cache.subscribe(
+        key,
+        () => {
+          if (latest.current.key === key) own = latest.current.fetcher;
+          return own();
+        },
+        listener,
+      );
+    },
     [cache, key],
   );
   const getSnapshot = useCallback(() => (key === null ? LOADING_SNAPSHOT : cache.snapshot(key)), [cache, key]);
