@@ -27,6 +27,7 @@ mod logging;
 #[cfg(windows)]
 mod page_visibility;
 mod renderer;
+mod revocation;
 #[cfg(windows)]
 mod single_instance;
 mod tasks;
@@ -155,6 +156,9 @@ pub fn run() {
             // -- crash_bisect --
             app.manage(commands::crash_bisect::CrashBisectSlot::default());
             commands::crash_bisect::sweep_in_background(app.handle());
+            // -- pack_gate --
+            app.manage(revocation::RevocationState::default());
+            app.manage(commands::pack_gate::PackGateCache::default());
             // -- accounts --
             app.manage(commands::accounts::MicrosoftLoginSlot::default());
             app.manage(commands::accounts::AuthlibPendingSlot::default());
@@ -362,6 +366,20 @@ pub fn run() {
             commands::modpack_sync::modpack_update_history,
             commands::modpack_sync::clear_modpack_backups,
             commands::modpack_sync::set_modpack_follow_level,
+            // -- pack_gate --
+            commands::pack_gate::pack_gate_check,
+            commands::pack_gate::pack_gate_prefetch,
+            commands::pack_gate::pack_gate_forget_unreachable,
+            commands::pack_gate::pack_gate_acknowledge_takedown,
+            // -- pack_follow --
+            commands::pack_follow::resolve_pack_link,
+            commands::pack_follow::pack_version_link,
+            commands::pack_follow::auto_follow_preview,
+            commands::pack_follow::enable_auto_follow,
+            commands::pack_follow::set_auto_follow_delay,
+            commands::pack_follow::detach_modpack,
+            // -- revocation --
+            commands::revocation::revocation_status,
             // -- system --
             commands::system::memory_advice,
             commands::system::is_first_run,
