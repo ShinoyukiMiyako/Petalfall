@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, createPrivateKey, createPublicKey, sign } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -20,6 +20,7 @@ import {
   channelShapeOf,
   compareVersions,
   devGate,
+  formatFloors,
   formatHeads,
   main,
   parseDataFormat,
@@ -631,13 +632,13 @@ describe("gate beta：测试版的版本先后", () => {
   });
 });
 
-describe("gate 命令行", () => {
-  function headsFile(value) {
-    const path = tempPath("heads.json");
-    writeFileSync(path, formatHeads(value));
-    return path;
-  }
+function headsFile(value) {
+  const path = tempPath("heads.json");
+  writeFileSync(path, formatHeads(value));
+  return path;
+}
 
+describe("gate 命令行", () => {
   it("检查不过时逐条打 ::error:: 并以 1 退出", async () => {
     const harness = makeDeps();
     assert.equal(await main(["gate", "beta", "release", "1.1.0-beta.1", headsFile(heads({ dev: "1.0.0-dev.60", stable: "1.1.0" }))], harness.deps), 1);
@@ -777,10 +778,78 @@ describe("payload：核对安装包的载荷头", () => {
     const fail = spawnSync(process.execPath, [SCRIPT, "payload", version, "PFSETUP2", version, String(current), "2"], { encoding: "utf8" });
     assert.equal(fail.status, 1);
     assert.equal(fail.stderr, "::error::载荷头的 caps 是 2，第 0 位不是 1：引导程序不认得换通道安装\n");
-    for (const command of ["floors", "picks", "verify"]) {
+    for (const command of ["picks", "verify"]) {
       const usage = spawnSync(process.execPath, [SCRIPT, command, "dev", "x"], { encoding: "utf8" });
       assert.equal(usage.status, 2, command);
       assert.match(usage.stderr, new RegExp(`^::error::不认识的子命令："${command}"\n用法：`));
+    }
+  });
+});
+
+describe("floors：写进构建的出厂底线", () => {
+  const published = heads({ dev: "1.1.0-dev.7", beta: "1.1.0-beta.1", stable: "1.0.1" });
+
+  it("键恰好是比本包慢的通道、由快到慢，值是 heads 里的版本串，没发布过的写 null", () => {
+    const cases = [
+      ["dev", heads({ dev: "1.0.0-dev.57", beta: "1.0.0-beta.3" }), '{"beta":"1.0.0-beta.3","stable":null}'],
+      ["dev", published, '{"beta":"1.1.0-beta.1","stable":"1.0.1"}'],
+      ["dev", heads({ stable: "1.0.0" }), '{"beta":null,"stable":"1.0.0"}'],
+      ["dev", heads({ dev: "1.0.0-dev.57" }), '{"beta":null,"stable":null}'],
+      ["beta", heads({ dev: "1.0.0-dev.57", beta: "1.0.0-beta.3" }), '{"stable":null}'],
+      ["beta", published, '{"stable":"1.0.1"}'],
+      // 序号超过 2^53 时照样逐字抄版本串，不经过数值
+      ["dev", heads({ beta: "1.0.0-beta.9007199254740993" }), '{"beta":"1.0.0-beta.9007199254740993","stable":null}'],
+    ];
+    for (const [channel, value, expected] of cases) assert.equal(formatFloors(channel, value), expected, `${channel} ${JSON.stringify(value)}`);
+  });
+
+  it("作为脚本运行时标准输出恰好是这一行：工作流用命令替换接住的就是整串底线", () => {
+    const path = headsFile(heads({ dev: "1.0.0-dev.57", beta: "1.0.0-beta.3" }));
+    for (const [channel, expected] of [
+      ["dev", '{"beta":"1.0.0-beta.3","stable":null}'],
+      ["beta", '{"stable":null}'],
+    ]) {
+      const run = spawnSync(process.execPath, [SCRIPT, "floors", channel, path], { encoding: "utf8" });
+      assert.equal(run.status, 0, run.stderr);
+      assert.equal(run.stdout, `${expected}\n`, channel);
+      assert.equal(run.stderr, "", channel);
+    }
+  });
+
+  it("heads 文件读不懂时打 ::error:: 并以 1 退出，标准输出什么都不打", async () => {
+    const cases = [
+      ["{", /^::error::heads 文件不是 JSON：/],
+      ['{"dev":null}', /^::error::heads 文件的键应恰好是 dev、beta、stable$/],
+      [JSON.stringify({ dev: null, beta: { version: "1.0.0-beta.3" }, stable: null }), /^::error::heads 文件里 beta 应为 null 或恰好带 version、source 的对象$/],
+      [JSON.stringify({ dev: null, beta: null, stable: head("0.1.5", "hk") }), /^::error::heads 文件里 stable 的版本 "0\.1\.5" 不是正式版的形状$/],
+    ];
+    for (const channel of ["dev", "beta"]) {
+      for (const [text, message] of cases) {
+        const path = tempPath("heads.json");
+        writeFileSync(path, text);
+        const harness = makeDeps();
+        assert.equal(await main(["floors", channel, path], harness.deps), 1, `${channel} ${text}`);
+        assert.equal(harness.err.length, 1, `${channel} ${text}`);
+        assert.match(harness.err[0], message);
+        assert.deepEqual(harness.out, []);
+      }
+    }
+  });
+
+  it("通道不是 dev 或 beta、参数个数不对或有空参数是用法错误，以 2 退出", async () => {
+    const path = headsFile(heads({}));
+    const cases = [
+      [["floors", "stable", path], '::error::通道只能是 dev 或 beta："stable"'],
+      [["floors", "dev"], "::error::参数应为 2 个（<dev|beta> <heads 文件>），实际 1 个"],
+      [["floors", "beta", "release", path], "::error::参数应为 2 个（<dev|beta> <heads 文件>），实际 3 个"],
+      [["floors", "", path], "::error::第 1 个参数 <dev|beta> 是空的"],
+    ];
+    for (const [argv, message] of cases) {
+      const harness = makeDeps();
+      assert.equal(await main(argv, harness.deps), 2, argv.join(" "));
+      assert.equal(harness.err[0], message);
+      assert.match(harness.err[1], /^用法：\n(?:.*\n)*  release-heads\.mjs floors <dev\|beta> <heads 文件>\n/);
+      assert.deepEqual(harness.out, []);
     }
   });
 });
@@ -1011,6 +1080,9 @@ const TAURI_CONF = "app/src-tauri/tauri.conf.json";
 const PIPELINES = { dev: ".github/workflows/dev-build.yml", beta: ".github/workflows/beta-release.yml" };
 const CHANNEL_LABELS = { dev: "预览版", beta: "测试版", stable: "正式版" };
 const ENDPOINT_CONSTS = { dev: "DEV_ENDPOINT", beta: "BETA_ENDPOINT", stable: "PRIMARY_ENDPOINT" };
+const SHELL_SRC = "app/src-tauri/src";
+const FLOORS_RS = "app/src-tauri/src/commands/update_switch.rs";
+const FLOORS_VAR = "PETALFALL_RELEASE_FLOORS";
 
 const readRepoText = (path) => readFileSync(join(REPO_ROOT, path), "utf8").replace(/\r\n/g, "\n");
 
@@ -1100,6 +1172,25 @@ function injection(path) {
   return { line, file: posix.normalize(posix.join(base, reads[0])), code: codeOf(lines) };
 }
 
+// dir 下所有 .rs 的仓库相对路径
+function rustSources(dir) {
+  return readdirSync(join(REPO_ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
+    const path = posix.join(dir, entry.name);
+    if (entry.isDirectory()) return rustSources(path);
+    return entry.isFile() && entry.name.endsWith(".rs") ? [path] : [];
+  });
+}
+
+// 工作流里真正执行的、给变量 name 赋值的行：env 映射里的键（作业级或步骤级），或脚本里的 name=…（写进 $GITHUB_ENV、
+// export、命令前缀都是这个样子）。读它的 "$name"、${{ env.name }} 不算。
+function envWrites(path, name) {
+  const assignment = new RegExp(`(?:^|[^\\w$])${name}=`);
+  return parseWorkflow(readRepoText(path), [])
+    .lines.filter((line) => line.kind === "structure" || (line.kind === "content" && !line.raw.trim().startsWith("#")))
+    .filter((line) => (line.kind === "structure" && line.key === name) || assignment.test(line.raw))
+    .map((line) => `第 ${line.no} 行 ${line.raw.trim()}`);
+}
+
 describe("启动器与流水线两侧对拍", () => {
   it("钥表两行 include_str! 编进的正是仓库里的两个 .pub：预览版用 dev 钥，测试版与正式版用发布钥", () => {
     const table = keyTable();
@@ -1168,5 +1259,31 @@ describe("启动器与流水线两侧对拍", () => {
       `release-heads 读的滚动预发布 tag 是 ${DEV_RELEASE_TAG}，${UPDATER_RS} 的 DEV_RELEASE_TAG 是 ${client}：` +
         "客户端在 GitHub 上找的 dev 清单就挂在这个 tag 下，读别的 tag 会漏看客户端拿得到的版本",
     );
+  });
+
+  it(`外壳的非测试代码里只有 update_switch.rs 用 option_env! 读 ${FLOORS_VAR}，恰好一处`, () => {
+    // 单独成文件的测试模块整份算进来：底线只该是构建时写进包里的那一串，测试同样不该从跑测试那台机器的环境里读它
+    const literal = new RegExp(`(option_env!\\s*\\(\\s*)?"${FLOORS_VAR}"`, "g");
+    const reads = rustSources(SHELL_SRC).flatMap((path) =>
+      [...nonTestSource(path).matchAll(literal)].map((match) => ({ path, viaOptionEnv: match[1] !== undefined })),
+    );
+    assert.deepEqual(
+      reads,
+      [{ path: FLOORS_RS, viaOptionEnv: true }],
+      `${SHELL_SRC} 下写到 "${FLOORS_VAR}" 的地方是 ${JSON.stringify(reads)}：` +
+        "底线只能在编译期经 option_env! 读一次，换个名字或多一处运行时读取，流水线写进构建的那一串就不再是判定用的那一串",
+    );
+  });
+
+  it(`两条流水线各写一次 ${FLOORS_VAR}，与启动器读的是同一个名字`, () => {
+    for (const path of Object.values(PIPELINES)) {
+      const writes = envWrites(path, FLOORS_VAR);
+      assert.equal(
+        writes.length,
+        1,
+        `${path} 里给 ${FLOORS_VAR} 赋值的行是 ${JSON.stringify(writes)}，应恰好一处：` +
+          "名字对不上时启动器读不到底线，官方构建在编译期就失败；写了几处就说不清编进包里的是哪一串",
+      );
+    }
   });
 });
