@@ -5,7 +5,7 @@
 //! `modifying` 连同继承链占住：试跑要读它的版本 JSON、客户端 jar 与 natives，改名、删除、移动、补全都要挡住，
 //! Mod 改动与存档备份不受影响（副本是独立的）。
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use petalfall_base::error_with_causes;
@@ -17,7 +17,7 @@ use petalfall_core::{
 use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Manager, State};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, OwnedMutexGuard};
 
 use crate::commands::error::code;
 use crate::commands::instances::{InstanceActivity, InstanceLocks};
@@ -232,6 +232,9 @@ pub enum CrashBisectEventDto {
 #[derive(Default)]
 pub struct CrashBisectSlot {
     active: Mutex<Option<ActiveBisect>>,
+    /// 排查目录 `.petalfall/bisect` 的使用权。开机清扫与排查都整棵树地删、建：两边同时动，晚开始的一方会撞上对方
+    /// 刚删掉的项而报找不到文件，清扫还可能删掉新副本里刚复制进去的文件。
+    dir: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// 登记着的那一次排查。
@@ -291,6 +294,25 @@ impl CrashBisectSlot {
             version_id: active.snapshot.version_id.clone(),
             stopped: active.stopped.clone(),
         })
+    }
+
+    /// 开机清扫占住排查目录，删完放开。在 setup 里同步调用，那时命令还进不来，之后开始的排查一定排在清扫后面。
+    fn claim_dir_for_sweep(&self) -> OwnedMutexGuard<()> {
+        Arc::clone(&self.dir)
+            .try_lock_owned()
+            .expect("开机清扫之前不会有排查占着排查目录")
+    }
+
+    /// 排查拿排查目录的使用权：清扫还没删完时等它；等的时候被取消为 `None`，排查目录没动过。
+    async fn claim_dir(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => None,
+            dir = self.dir.lock() => Some(dir),
+        }
     }
 }
 
@@ -424,8 +446,9 @@ fn terminal_event(
 }
 
 /// 开始一次崩溃排查，结束时返回报告。顺序：排查独占（`bisect_busy`）、游戏占用（`busy`）、实例锁
-/// （`instance_busy`）、登记任务（`task_conflict`）。取消经 `cancel_task(taskId)`，试跑中的游戏结束、副本删掉后报
-/// `cancelled`。其余失败见 [`petalfall_core::Petalfall::crash_bisect`]。
+/// （`instance_busy`）、登记任务（`task_conflict`）；开机清扫还没删完上次留下的排查目录时，登记任务之后先等它删完。
+/// 取消经 `cancel_task(taskId)`，试跑中的游戏结束、副本删掉后报 `cancelled`。其余失败见
+/// [`petalfall_core::Petalfall::crash_bisect`]。
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn start_crash_bisect(
@@ -459,9 +482,12 @@ pub async fn start_crash_bisect(
 
     // 不经 TaskHandle::run：它在取消宽限期满后丢下主体，试跑中的游戏与副本会留在那里。这里一直等到排查自己停下。
     let (events_tx, mut events_rx) = mpsc::unbounded_channel::<BisectEvent>();
+    let cancel = task.token().clone();
     let work = async {
         let events = events_tx;
-        petalfall.crash_bisect(&version_id, &events).await
+        // 上次没删完的排查目录可能还在由开机清扫删：等它删完再建副本。等的时候被取消为 None。
+        let _dir = bisect.claim_dir(&cancel).await?;
+        Some(petalfall.crash_bisect(&version_id, &events).await)
     };
     let mut throttle = CopyThrottle::default();
     let mut forward = |event: BisectEvent| {
@@ -488,7 +514,10 @@ pub async fn start_crash_bisect(
         forward(event);
     }
 
-    let outcome = settle(&task_id, outcome, task.token().is_cancelled());
+    let outcome = match outcome {
+        Some(outcome) => settle(&task_id, outcome, task.token().is_cancelled()),
+        None => Err(CommandError::cancelled()),
+    };
     // 先放开一切再推结局：前端收到结局时 crash_bisect_status 已是 null，原实例已能改名、删除与启动。
     drop(task);
     drop(instance);
@@ -518,10 +547,12 @@ pub async fn crash_bisect_status(
     Ok(bisect.status())
 }
 
-/// 开机时在后台删掉当前游戏目录里排查留下的目录，失败只记日志。
+/// 开机时在后台删掉当前游戏目录里排查留下的目录，失败只记日志。删完之前开始的排查等它删完再建副本。
 pub fn sweep_in_background(app: &AppHandle) {
+    let dir = app.state::<CrashBisectSlot>().claim_dir_for_sweep();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        let _dir = dir;
         let petalfall = app.state::<Facade>().snapshot().await;
         if let Err(err) = petalfall.discard_bisect_leftovers().await {
             tracing::warn!(
@@ -963,6 +994,41 @@ mod tests {
         assert!(token.is_cancelled());
         drop(lease);
         assert!(stop.stopped.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn a_bisect_touches_the_bisect_dir_only_after_the_startup_sweep_is_done() {
+        let slot = CrashBisectSlot::default();
+        let sweep = slot.claim_dir_for_sweep();
+        let token = CancellationToken::new();
+        let claim = slot.claim_dir(&token);
+        tokio::pin!(claim);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut claim)
+                .await
+                .is_err(),
+            "清扫还在删时排查拿不到排查目录"
+        );
+        drop(sweep);
+        assert!(claim.await.is_some(), "清扫删完后排查接着建副本");
+    }
+
+    #[tokio::test]
+    async fn cancelling_while_waiting_for_the_sweep_gives_up_without_the_bisect_dir() {
+        let slot = CrashBisectSlot::default();
+        let sweep = slot.claim_dir_for_sweep();
+        let token = CancellationToken::new();
+        let claim = slot.claim_dir(&token);
+        tokio::pin!(claim);
+        assert!(tokio::time::timeout(Duration::from_millis(20), &mut claim)
+            .await
+            .is_err());
+        token.cancel();
+        assert!(claim.await.is_none());
+        // 清扫仍占着排查目录：取消的那次没有动它。
+        assert!(slot.dir.try_lock().is_err());
+        drop(sweep);
+        assert!(slot.dir.try_lock().is_ok());
     }
 
     #[test]
