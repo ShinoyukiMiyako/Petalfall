@@ -4,19 +4,32 @@
 //! 动手之前把这三样存进升级记录的快照（[`crate::upgrade_record`]），安装失败或取消时照快照原样放回、Mod 不动；
 //! 迁移写进 Mod 历史，事件 id 记进升级记录，整次回滚照记录退回。就地升级前逐个备份存档：存档一旦被新版本的
 //! 游戏打开就升级了格式，回滚不动存档，备份是唯一的退路。
-#![allow(unused_variables, reason = "地基占位：升级执行")]
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use petalfall_instance::InstallSpec;
+use petalfall_base::error_with_causes;
+use petalfall_instance::{
+    BackupKind, BrokenReason, IncompleteKind, IncompleteMarker, IncompleteOutcome, InstallSpec,
+    MarkerStore, VersionProbe, dir_footprint, discover_versions, list_worlds, probe_version,
+};
+use petalfall_version::{LoaderKind, identify_mc_version};
 
-use crate::error::Result;
-use crate::event::EventSink;
+use crate::InstanceError;
+use crate::data_format::GuardMode;
+use crate::error::{CoreError, Result};
+use crate::event::{EventSink, InstallPhase};
 use crate::facade::Petalfall;
 use crate::instance_clone::ClonePreview;
+use crate::instance_install::{
+    InstanceInstallOutcome, PhaseAnnouncer, install_plan, now_millis, reinstallable_loader,
+};
+use crate::instances::{blocking_dependents, broken_reason_text, inheritance_root};
 use crate::mod_migration::{ModMigrationItem, UpgradeTarget};
-use crate::upgrade_record::RecordedBackup;
+use crate::modfs::{MODS_DIR, ledger_key, try_exists};
+use crate::upgrade_record::{
+    RecordedBackup, UpgradeRecord, UpgradeStage, begin_upgrade_record, save_upgrade_record,
+};
 
 /// 拦着升级的问题（不联网判定）。预检全列；执行前重新判定，遇到的第一个以
 /// [`CoreError::InstanceUpgradeBlocked`](crate::CoreError::InstanceUpgradeBlocked) 报。
@@ -116,31 +129,1434 @@ pub struct UpgradeOutcome {
     pub failed: Vec<ModFailure>,
 }
 
+/// 不联网的那一段判定：预检与执行共用，执行时据此拿到升级前的规格与工作目录。
+struct Inspection {
+    /// 版本 JSON 读不出来、加载器认不出来时为 `None`（拦截项里有对应的一条）。
+    current: Option<InstallSpec>,
+    /// 版本 JSON 读不出来时定不了工作目录，为 `None`。
+    working_dir: Option<PathBuf>,
+    isolated: bool,
+    blockers: Vec<UpgradeBlocker>,
+}
+
+/// 迁移阶段的进展：更新、停用一个就记一次，中途失败时照它退回已做的部分。
+struct Migration {
+    migrated: Vec<String>,
+    disabled: Vec<String>,
+    failed: Vec<ModFailure>,
+}
+
 impl Petalfall {
+    /// 预检：拦截项、存档与逐个 Mod 的结论，外加先复制再升级时复制那一步的预检。联网，不写盘。
+    ///
+    /// 先以「使用」方式核对数据格式记号；目标不合法（Forge / NeoForge 没给版本号、版本号不是安全的路径段）报错；
+    /// 实例不在报 [`CoreError::VersionNotInstalled`]。实例需要先修复、读不出当前装的是什么时不查 Mod，省一轮网络。
     pub async fn preview_instance_upgrade(
         &self,
         id: &str,
         target: &UpgradeTarget,
     ) -> Result<UpgradePreview> {
-        unimplemented!("地基占位：升级执行")
+        self.guard_game_dir(GuardMode::Use).await?;
+        target.request().validate()?;
+        let inspection = self.inspect_upgrade(id, target).await?;
+        let (worlds, saves_bytes) = match &inspection.working_dir {
+            Some(working_dir) => {
+                let saves = working_dir.join("saves");
+                let worlds = list_worlds(&saves).await?;
+                let (bytes, _) = dir_footprint(&saves).await?;
+                (
+                    worlds.into_iter().map(|world| world.dir_name).collect(),
+                    bytes,
+                )
+            }
+            None => (Vec::new(), 0),
+        };
+        let unknown_current = inspection.blockers.iter().any(|blocker| {
+            matches!(
+                blocker,
+                UpgradeBlocker::NotReady { .. }
+                    | UpgradeBlocker::CurrentUnknown { .. }
+                    | UpgradeBlocker::ExternalLoader { .. }
+            )
+        });
+        let mods = if unknown_current {
+            Vec::new()
+        } else {
+            self.plan_mod_migration(id, target).await?
+        };
+        let clone = self.preview_instance_clone(id).await?;
+        Ok(UpgradePreview {
+            id: id.to_owned(),
+            current: inspection.current,
+            target: target.clone(),
+            isolated: inspection.isolated,
+            worlds,
+            saves_bytes,
+            mods,
+            blockers: inspection.blockers,
+            clone,
+        })
     }
 
     /// 执行：备份存档（按请求）、存快照写升级记录、安装目标版本、更新与停用 Mod。失败或取消时按升级记录退回，
     /// 再报原来的错（取消报 Cancelled）。
+    ///
+    /// 备份在写升级记录之前：任一备份失败整次不开工，实例什么都没改。安装期间未完成标记记的是升级前的规格，
+    /// 进程中途被结束时补全照它装回，此时 Mod 还没动，两边一致。单个 Mod 更新失败不让整次失败：它被停用并记进
+    /// [`UpgradeOutcome::failed`]，实例照样能启动；停用失败则整次退回。
     pub async fn upgrade_instance_files(
         &self,
         request: &UpgradeRequest,
         events: Option<&EventSink>,
     ) -> Result<UpgradeOutcome> {
-        unimplemented!("地基占位：升级执行")
+        self.guard_game_dir(GuardMode::Use).await?;
+        let id = request.id.as_str();
+        let install = request.target.request();
+        install.validate()?;
+        let inspection = self.inspect_upgrade(id, &request.target).await?;
+        if let Some(blocker) = inspection.blockers.into_iter().next() {
+            return Err(CoreError::InstanceUpgradeBlocked {
+                id: id.to_owned(),
+                blocker,
+            });
+        }
+        let from = inspection
+            .current
+            .expect("没有拦截项时当前装的是什么一定读得出");
+        let working_dir = inspection
+            .working_dir
+            .expect("没有拦截项时版本 JSON 读得出，工作目录定得下");
+        let instance_dir = self.existing_instance_dir(id).await?;
+
+        let worlds: Vec<String> = if request.backup_worlds {
+            list_worlds(&working_dir.join("saves"))
+                .await?
+                .into_iter()
+                .map(|world| world.dir_name)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let migrating = !request.migrations.is_empty() || !request.disable.is_empty();
+        let mut plan = Vec::new();
+        if !worlds.is_empty() {
+            plan.push(InstallPhase::UpgradeBackup);
+        }
+        plan.extend(install_plan(&install));
+        if migrating {
+            plan.push(InstallPhase::UpgradeMods);
+        }
+        let announcer = PhaseAnnouncer::new(events, plan);
+
+        let mut backups = Vec::with_capacity(worlds.len());
+        if !worlds.is_empty() {
+            announcer.enter(InstallPhase::UpgradeBackup);
+        }
+        for world in worlds {
+            let outcome = self
+                .backup_world(id, &world, BackupKind::Manual, events)
+                .await?;
+            backups.push(RecordedBackup {
+                world,
+                file: outcome.backup.file,
+            });
+        }
+        if self.is_cancelled() {
+            return Err(InstanceError::Cancelled.into());
+        }
+
+        let history_mark = self.history_store(id).load().await?.events.len();
+        let mut record = begin_upgrade_record(
+            &instance_dir,
+            id,
+            &from,
+            &install.spec(),
+            history_mark,
+            backups.clone(),
+        )
+        .await?;
+        tracing::info!(id, ?from, to = ?install.spec(), "升级游戏版本：快照已存好，开始安装");
+        let markers = MarkerStore::for_version_dir(&instance_dir);
+        let installed = match markers
+            .save(&IncompleteMarker::pending(
+                IncompleteKind::Install { spec: from.clone() },
+                now_millis(),
+            ))
+            .await
+        {
+            Ok(()) => {
+                self.install_instance_reporting(id, &install, events, &announcer)
+                    .await
+            }
+            Err(err) => Err(err.into()),
+        };
+        let installed = match installed {
+            Ok(outcome) => outcome,
+            Err(err) => return Err(self.abandon_upgrade(id, &instance_dir, &record, err).await),
+        };
+        if let Err(err) = markers.clear().await {
+            return Err(self
+                .abandon_upgrade(id, &instance_dir, &record, err.into())
+                .await);
+        }
+        record.to = installed_spec(&installed);
+        record.stage = UpgradeStage::Migrating;
+        if let Err(err) = save_upgrade_record(&instance_dir, &record).await {
+            return Err(self.abandon_upgrade(id, &instance_dir, &record, err).await);
+        }
+
+        if migrating {
+            announcer.enter(InstallPhase::UpgradeMods);
+        }
+        let migration = match self
+            .migrate_mods(request, &working_dir, &instance_dir, &mut record, events)
+            .await
+        {
+            Ok(migration) => migration,
+            Err(err) => return Err(self.abandon_upgrade(id, &instance_dir, &record, err).await),
+        };
+        // 报乱了步骤是程序缺陷，照失败退回：记录还没标完成，退回之后实例与升级前一致。
+        if let Err(err) = announcer.check() {
+            return Err(self.abandon_upgrade(id, &instance_dir, &record, err).await);
+        }
+        record.stage = UpgradeStage::Done;
+        if let Err(err) = save_upgrade_record(&instance_dir, &record).await {
+            return Err(self.abandon_upgrade(id, &instance_dir, &record, err).await);
+        }
+        tracing::info!(
+            id,
+            to = ?record.to,
+            migrated = migration.migrated.len(),
+            disabled = migration.disabled.len(),
+            failed = migration.failed.len(),
+            "升级游戏版本完成"
+        );
+        Ok(UpgradeOutcome {
+            id: id.to_owned(),
+            from,
+            to: record.to,
+            backed_up: backups,
+            migrated: migration.migrated,
+            disabled: migration.disabled,
+            failed: migration.failed,
+        })
+    }
+
+    /// 拦截项与执行要用的几样事实。实例不在报 [`CoreError::VersionNotInstalled`]；设置文件读不出等真实故障照常报错。
+    async fn inspect_upgrade(&self, id: &str, target: &UpgradeTarget) -> Result<Inspection> {
+        let dir = self.existing_instance_dir(id).await?;
+        let mut blockers = Vec::new();
+        match MarkerStore::for_version_dir(&dir).load().await {
+            Ok(None) => {}
+            Ok(Some(marker)) => blockers.push(UpgradeBlocker::NotReady {
+                reason: marker_reason(&marker),
+            }),
+            Err(err) => blockers.push(UpgradeBlocker::NotReady {
+                reason: format!("无法读取未完成标记：{}", error_with_causes(&err)),
+            }),
+        }
+        let version_readable = match probe_version(self.game_dir(), id).await {
+            Ok(VersionProbe::Found(_)) => true,
+            Ok(VersionProbe::Broken(broken)) => {
+                blockers.push(UpgradeBlocker::NotReady {
+                    reason: broken_reason_text(&broken.reason),
+                });
+                false
+            }
+            Err(err) => {
+                blockers.push(UpgradeBlocker::NotReady {
+                    reason: broken_reason_text(&BrokenReason::Unreadable(error_with_causes(&err))),
+                });
+                false
+            }
+        };
+        let (working_dir, isolated) = if version_readable {
+            let resolved = self.resolve_working_dir(id).await?;
+            (Some(resolved.working_dir), resolved.isolated)
+        } else {
+            (None, false)
+        };
+        if version_readable && !isolated {
+            blockers.push(UpgradeBlocker::NotIsolated);
+        }
+        let scan = discover_versions(self.game_dir()).await?;
+        let dependents = blocking_dependents(self.game_dir(), &scan, id).await;
+        if !dependents.is_empty() {
+            blockers.push(UpgradeBlocker::HasDependents(dependents));
+        }
+        let current = match current_install_spec(self.game_dir(), id).await {
+            Ok(spec) => Some(spec),
+            Err(blocker) => {
+                blockers.push(blocker);
+                None
+            }
+        };
+        if let Some(current) = &current
+            && same_as_current(current, target)
+        {
+            blockers.push(UpgradeBlocker::SameAsCurrent);
+        }
+        Ok(Inspection {
+            current,
+            working_dir,
+            isolated,
+            blockers,
+        })
+    }
+
+    /// 迁移阶段：逐个更新，更新失败的与玩家选的一起停用。每做完一个 Mod 就把进展写进升级记录：进程中途被结束时，
+    /// 记录里有已做的部分，「回滚升级」照它退回。出错时 `record` 里是出错前已做的部分，调用方照它退回。
+    async fn migrate_mods(
+        &self,
+        request: &UpgradeRequest,
+        working_dir: &Path,
+        instance_dir: &Path,
+        record: &mut UpgradeRecord,
+        events: Option<&EventSink>,
+    ) -> Result<Migration> {
+        let id = request.id.as_str();
+        let mods_dir = working_dir.join(MODS_DIR);
+        let mut failed = Vec::new();
+        let mut to_disable = request.disable.clone();
+        for choice in &request.migrations {
+            if self.is_cancelled() {
+                return Err(InstanceError::Cancelled.into());
+            }
+            // 更新前面的 Mod 时，它作为必需前置可能已被一并换成了新版（历史里是一条更新事件，已记进记录），
+            // 旧文件名已不在：再更新一次只会报找不到来源，把它当失败还会去停用一个不存在的文件。
+            if !try_exists(&mods_dir.join(&choice.file_name)).await? {
+                tracing::info!(id, file = %choice.file_name, "升级：此 Mod 已随其他 Mod 的更新换掉，跳过");
+                continue;
+            }
+            match self
+                .update_mod(id, &choice.file_name, &choice.mod_version_id, events)
+                .await
+            {
+                Ok(outcome) => record.migrated.push(outcome.file_name),
+                Err(err) if err.is_cancelled() || self.is_cancelled() => {
+                    self.note_events(id, instance_dir, record).await?;
+                    return Err(InstanceError::Cancelled.into());
+                }
+                Err(err) => {
+                    let reason = error_with_causes(&err);
+                    tracing::warn!(id, file = %choice.file_name, %reason, "升级：Mod 更新失败，将停用");
+                    failed.push(ModFailure {
+                        file_name: choice.file_name.clone(),
+                        reason,
+                    });
+                    to_disable.push(choice.file_name.clone());
+                }
+            }
+            self.note_events(id, instance_dir, record).await?;
+        }
+
+        // 本来就停用着的不再记：记进去的话，回滚会把玩家升级前自己停用的 Mod 重新启用。
+        let mut disable = Vec::with_capacity(to_disable.len());
+        for file_name in to_disable {
+            if ledger_key(&file_name) != file_name {
+                continue;
+            }
+            if try_exists(&mods_dir.join(&file_name)).await? {
+                disable.push(file_name);
+            } else {
+                tracing::info!(id, file = %file_name, "升级：要停用的 Mod 已随其他 Mod 的更新换掉，跳过");
+            }
+        }
+        let mut first_error = None;
+        if !disable.is_empty() {
+            for toggled in self.set_mods_enabled(id, &disable, false).await? {
+                match toggled.result {
+                    Ok(path) => record.disabled.push(disk_name(&path)),
+                    Err(err) => {
+                        tracing::warn!(id, file = %toggled.file_name, error = %error_with_causes(&err), "升级：停用 Mod 失败");
+                        first_error.get_or_insert(err);
+                    }
+                }
+            }
+        }
+        self.note_events(id, instance_dir, record).await?;
+        if let Some(err) = first_error {
+            return Err(err);
+        }
+        Ok(Migration {
+            migrated: record.migrated.clone(),
+            disabled: record.disabled.clone(),
+            failed,
+        })
+    }
+
+    /// 把历史里这次升级写下的事件 id 记进升级记录并落盘。
+    async fn note_events(
+        &self,
+        id: &str,
+        instance_dir: &Path,
+        record: &mut UpgradeRecord,
+    ) -> Result<()> {
+        let history = self.history_store(id).load().await?;
+        record.events = history
+            .events
+            .iter()
+            .skip(record.history_mark)
+            .map(|event| event.id().to_owned())
+            .collect();
+        save_upgrade_record(instance_dir, record).await
+    }
+
+    /// 开工之后的失败或取消：照升级记录退回、清掉未完成标记，交回要报的错（取消一律报 Cancelled）。退回本身失败时
+    /// 交回退回的错：实例这时与升级前不一致，标记与记录都留着，补全或「回滚升级」照它们接着收拾。
+    async fn abandon_upgrade(
+        &self,
+        id: &str,
+        instance_dir: &Path,
+        record: &UpgradeRecord,
+        cause: CoreError,
+    ) -> CoreError {
+        let cause = if cause.is_cancelled() || self.is_cancelled() {
+            InstanceError::Cancelled.into()
+        } else {
+            cause
+        };
+        tracing::warn!(id, error = %error_with_causes(&cause), "升级游戏版本没有完成，按升级记录退回");
+        if let Err(err) = self.revert_with_record(id, record).await {
+            tracing::error!(
+                id,
+                cause = %error_with_causes(&cause),
+                error = %error_with_causes(&err),
+                "升级没有完成，按升级记录退回也失败"
+            );
+            return err;
+        }
+        if let Err(err) = MarkerStore::for_version_dir(instance_dir).clear().await {
+            tracing::error!(id, cause = %error_with_causes(&cause), error = %error_with_causes(&err), "升级已退回，清掉未完成标记失败");
+            return err.into();
+        }
+        cause
     }
 }
 
 /// 实例当前装的是什么（不写盘）。原版只有游戏版本；`use_template` 恒为 false。
-#[allow(dead_code, reason = "地基占位：升级执行")]
+///
+/// 游戏版本按继承链根认（加载器版本可能叠在另一个加载器版本上，改过名的原版基底 id 是玩家起的名字），认不准的
+/// 不猜；加载器与它的版本号照「重新安装加载器」同一套判断，一个加载器都没探出的是原版。
 pub(crate) async fn current_install_spec(
     game_dir: &Path,
     id: &str,
 ) -> std::result::Result<InstallSpec, UpgradeBlocker> {
-    unimplemented!("地基占位：升级执行")
+    let unknown = |reason: String| UpgradeBlocker::CurrentUnknown { reason };
+    let scan = discover_versions(game_dir)
+        .await
+        .map_err(|err| unknown(error_with_causes(&err)))?;
+    let Some(version) = scan.versions.iter().find(|v| v.id == id) else {
+        let reason = scan
+            .broken
+            .iter()
+            .find(|broken| broken.id == id)
+            .map_or_else(
+                || broken_reason_text(&BrokenReason::MissingJson),
+                |broken| broken_reason_text(&broken.reason),
+            );
+        return Err(unknown(reason));
+    };
+    let loader = match reinstallable_loader(&version.loaders) {
+        Ok(found) => Some(found),
+        Err(refusal) => {
+            if let Some(external) = version
+                .loaders
+                .iter()
+                .find(|l| matches!(l.kind, LoaderKind::OptiFine | LoaderKind::LiteLoader))
+            {
+                return Err(UpgradeBlocker::ExternalLoader {
+                    name: external.kind.as_str().to_owned(),
+                });
+            }
+            if !version.loaders.is_empty() {
+                // 余下装不回的只有读不出版本号的加载器；那句拒绝是说给「重新安装加载器」的，这里换成就事论事的说法。
+                let reason = version
+                    .loaders
+                    .iter()
+                    .find(|l| l.version.is_none())
+                    .map_or(refusal, |l| {
+                        format!("无法读取 {} 的版本号", l.kind.as_str())
+                    });
+                return Err(unknown(reason));
+            }
+            None
+        }
+    };
+    let root = inheritance_root(&scan, id);
+    let base = scan
+        .versions
+        .iter()
+        .find(|v| v.id == root)
+        .map_or(&version.json, |v| &v.json);
+    let mc = identify_mc_version(base);
+    let mc_version = mc
+        .value
+        .filter(|_| mc.reliable)
+        .ok_or_else(|| unknown("无法识别游戏版本号".to_owned()))?;
+    let (loader, loader_version) = match loader {
+        Some((choice, version)) => (Some(choice.key().to_owned()), Some(version)),
+        None => (None, None),
+    };
+    Ok(InstallSpec {
+        mc_version,
+        loader,
+        loader_version,
+        use_template: false,
+    })
+}
+
+/// 目标与当前装的完全相同。目标装加载器却没给版本号时（Fabric / Quilt 取当时的推荐版）说不准装出来是哪一版，不判；
+/// 目标是原版时没有加载器版本可比，游戏版本相同就是相同。
+fn same_as_current(current: &InstallSpec, target: &UpgradeTarget) -> bool {
+    if target.loader.is_some() && target.loader_version.is_none() {
+        return false;
+    }
+    current.mc_version == target.mc_version
+        && current.loader.as_deref() == target.loader.map(|choice| choice.key())
+        && current.loader_version == target.loader_version
+}
+
+/// 安装实际装上的规格，与安装写进安装记录的同一份：Fabric / Quilt 没指定版本时装的是当时的推荐版。
+fn installed_spec(outcome: &InstanceInstallOutcome) -> InstallSpec {
+    InstallSpec {
+        mc_version: outcome.mc_version.clone(),
+        loader: outcome
+            .loader
+            .as_ref()
+            .map(|loader| loader.choice.key().to_owned()),
+        loader_version: outcome.loader.as_ref().map(|loader| loader.version.clone()),
+        use_template: false,
+    }
+}
+
+/// 停用后的磁盘文件名。
+fn disk_name(path: &Path) -> String {
+    path.file_name()
+        .expect("启停交回的是 mods 目录里的文件路径")
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// 未完成标记说明的情况，与实例列表上给的说法一致。
+fn marker_reason(marker: &IncompleteMarker) -> String {
+    let what = match &marker.kind {
+        // 导入半途而废时缺的是整合包里的 Mod 与配置，补全补不回来，只能删掉重新导入。
+        IncompleteKind::Modpack { .. } => {
+            return "整合包导入未完成，请删除此实例后重新导入".to_owned();
+        }
+        IncompleteKind::Install { .. } => "安装",
+        IncompleteKind::Repair => "补全",
+    };
+    match (marker.outcome, &marker.error) {
+        (IncompleteOutcome::Pending, _) => {
+            format!(
+                "{what}未完成：{}关闭时中断",
+                petalfall_base::brand::APP_NAME
+            )
+        }
+        (IncompleteOutcome::Cancelled, _) => match marker.kind {
+            IncompleteKind::Install { .. } => "安装已取消，文件不完整".to_owned(),
+            _ => "补全已取消，文件仍不完整".to_owned(),
+        },
+        (IncompleteOutcome::Failed, Some(error)) => format!("{what}未完成：{}", error.message),
+        (IncompleteOutcome::Failed, None) => format!("{what}未完成"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use petalfall_download::CancellationToken;
+    use petalfall_instance::{InstallRecordStore, MarkerError, PETALFALL_META_DIR};
+    use petalfall_modplatform::Platform;
+    use sha1::{Digest, Sha1};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::event::CoreEvent;
+    use crate::install::LoaderChoice;
+    use crate::instance_install::MarkerSettlement;
+    use crate::instances::tests::{petalfall_at, vanilla_json, write_version};
+    use crate::upgrade_record::{UPGRADE_RECORD_FILE, UPGRADE_SNAPSHOT_DIR};
+
+    const FABRIC_MAIN: &str = "net.fabricmc.loader.impl.launch.knot.KnotClient";
+
+    fn spec(mc: &str, loader: Option<&str>, version: Option<&str>) -> InstallSpec {
+        InstallSpec {
+            mc_version: mc.to_owned(),
+            loader: loader.map(str::to_owned),
+            loader_version: version.map(str::to_owned),
+            use_template: false,
+        }
+    }
+
+    fn fabric(mc: &str, version: Option<&str>) -> UpgradeTarget {
+        UpgradeTarget {
+            mc_version: mc.to_owned(),
+            loader: Some(LoaderChoice::Fabric),
+            loader_version: version.map(str::to_owned),
+        }
+    }
+
+    /// 自洽的 Fabric 版本 JSON（加载器的库带版本号，游戏版本写在 clientVersion）。
+    fn fabric_json(id: &str, mc: &str, loader: &str) -> String {
+        format!(
+            r#"{{"id":"{id}","type":"release","clientVersion":"{mc}","mainClass":"{FABRIC_MAIN}",
+                "libraries":[{{"name":"net.fabricmc:fabric-loader:{loader}"}}]}}"#
+        )
+    }
+
+    /// 两个空壳原版（无下载、无资源）与三份 Fabric 安装信息。1.21.1 的 0.16.9 引用的库没有挂：装到补库那一步
+    /// 才失败，版本 JSON 与安装记录这时已经改写过。
+    async fn mock_meta(server: &MockServer) {
+        let base = server.uri();
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+                r#"{{"latest":{{"release":"1.21.1","snapshot":"1.21.1"}},"versions":[
+                    {{"id":"1.21.1","type":"release","url":"{base}/1.21.1.json","time":"t","releaseTime":"t"}},
+                    {{"id":"1.20.1","type":"release","url":"{base}/1.20.1.json","time":"t","releaseTime":"t"}}]}}"#
+            )))
+            .mount(server)
+            .await;
+        for mc in ["1.20.1", "1.21.1"] {
+            Mock::given(method("GET"))
+                .and(path(format!("/{mc}.json")))
+                .respond_with(ResponseTemplate::new(200).set_body_string(vanilla_json(mc)))
+                .mount(server)
+                .await;
+        }
+        for (mc, loader) in [
+            ("1.20.1", "0.15.11"),
+            ("1.21.1", "0.16.10"),
+            ("1.21.1", "0.16.9"),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(format!("/v2/versions/loader/{mc}/{loader}/profile/json")))
+                .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+                    r#"{{"id":"fabric-loader-{loader}-{mc}","inheritsFrom":"{mc}","type":"release",
+                        "mainClass":"{FABRIC_MAIN}",
+                        "libraries":[{{"name":"net.fabricmc:fabric-loader:{loader}","url":"{base}/"}}]}}"#
+                )))
+                .mount(server)
+                .await;
+        }
+        for loader in ["0.15.11", "0.16.10"] {
+            Mock::given(method("GET"))
+                .and(path(format!(
+                    "/net/fabricmc/fabric-loader/{loader}/fabric-loader-{loader}.jar"
+                )))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_bytes(format!("loader {loader}").into_bytes()),
+                )
+                .mount(server)
+                .await;
+        }
+    }
+
+    fn sha1_hex(bytes: &[u8]) -> String {
+        Sha1::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    /// 一条 Modrinth 版本 JSON，jar 内容为 `<工程> <版本>`。
+    fn mod_version_body(server: &MockServer, project: &str, version: &str, file: &str) -> String {
+        let bytes = format!("{project} {version}").into_bytes();
+        format!(
+            r#"{{"id":"{version}","project_id":"{project}","name":"{project} {version}",
+                "version_number":"{version}.0","version_type":"release","date_published":"2026-01-01T00:00:00Z",
+                "game_versions":["1.20.1","1.21.1"],"loaders":["fabric"],"dependencies":[],
+                "files":[{{"hashes":{{"sha1":"{}"}},"url":"{}/{file}","filename":"{file}",
+                    "primary":true,"size":{}}}]}}"#,
+            sha1_hex(&bytes),
+            server.uri(),
+            bytes.len()
+        )
+    }
+
+    /// 挂一个 Modrinth 版本（单版本端点）与它的 jar。`delay` 给 jar 的应答加延迟。
+    async fn mount_mod_version(
+        server: &MockServer,
+        project: &str,
+        version: &str,
+        file: &str,
+        delay: Option<std::time::Duration>,
+    ) {
+        let bytes = format!("{project} {version}").into_bytes();
+        let body = mod_version_body(server, project, version, file);
+        Mock::given(method("GET"))
+            .and(path(format!("/version/{version}")))
+            .respond_with(ResponseTemplate::new(200).set_body_string(body))
+            .mount(server)
+            .await;
+        let jar = ResponseTemplate::new(200).set_body_bytes(bytes);
+        Mock::given(method("GET"))
+            .and(path(format!("/{file}")))
+            .respond_with(match delay {
+                Some(delay) => jar.set_delay(delay),
+                None => jar,
+            })
+            .mount(server)
+            .await;
+    }
+
+    async fn mount_projects(server: &MockServer, projects: &[&str]) {
+        let body: Vec<String> = projects
+            .iter()
+            .map(|id| {
+                format!(
+                    r#"{{"id":"{id}","title":"{id}","description":"d","project_type":"mod","downloads":1}}"#
+                )
+            })
+            .collect();
+        Mock::given(method("GET"))
+            .and(path("/projects"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_string(format!("[{}]", body.join(","))),
+            )
+            .mount(server)
+            .await;
+    }
+
+    fn facade(root: &Path, server: &MockServer) -> Petalfall {
+        petalfall_at(root)
+            .with_manifest_url(format!("{}/manifest.json", server.uri()))
+            .with_fabric_base(server.uri())
+            .with_modrinth_base(server.uri())
+    }
+
+    /// 经新建实例的正式链路装一个 Fabric 实例，返回实例目录。
+    async fn install_fabric(petalfall: &Petalfall, name: &str, mc: &str, loader: &str) -> PathBuf {
+        let request = fabric(mc, Some(loader)).request();
+        let marker = petalfall.create_instance_dir(name, &request).await.unwrap();
+        petalfall
+            .install_instance(name, &request, None)
+            .await
+            .unwrap();
+        petalfall
+            .settle_instance_marker(name, marker, MarkerSettlement::Succeeded)
+            .await
+            .unwrap();
+        petalfall.existing_instance_dir(name).await.unwrap()
+    }
+
+    /// 实例目录里升级要还原的三样与 mods 目录的全部文件，逐字节。
+    fn files_of(dir: &Path, id: &str) -> BTreeMap<String, Vec<u8>> {
+        let mut files = BTreeMap::new();
+        for name in [format!("{id}.json"), format!("{id}.jar")] {
+            if let Ok(bytes) = std::fs::read(dir.join(&name)) {
+                files.insert(name, bytes);
+            }
+        }
+        let record = InstallRecordStore::for_version_dir(dir)
+            .path()
+            .to_path_buf();
+        if let Ok(bytes) = std::fs::read(&record) {
+            files.insert("install-record.json".to_owned(), bytes);
+        }
+        if let Ok(entries) = std::fs::read_dir(dir.join(MODS_DIR)) {
+            for entry in entries {
+                let entry = entry.unwrap();
+                let name = format!("mods/{}", entry.file_name().to_string_lossy());
+                files.insert(name, std::fs::read(entry.path()).unwrap());
+            }
+        }
+        files
+    }
+
+    fn record_path(dir: &Path) -> PathBuf {
+        dir.join(PETALFALL_META_DIR).join(UPGRADE_RECORD_FILE)
+    }
+
+    fn read_record(dir: &Path) -> UpgradeRecord {
+        serde_json::from_slice(&std::fs::read(record_path(dir)).unwrap()).unwrap()
+    }
+
+    fn drain(mut rx: tokio::sync::mpsc::UnboundedReceiver<CoreEvent>) -> Vec<CoreEvent> {
+        let mut events = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            events.push(event);
+        }
+        events
+    }
+
+    /// 报出的步骤表（整份任务共用一张，全程不变）与先后报到的下标。
+    fn phases(events: &[CoreEvent]) -> (Vec<InstallPhase>, Vec<usize>) {
+        let mut plan = None;
+        let mut indices = Vec::new();
+        for event in events {
+            if let CoreEvent::Phase { plan: p, index } = event {
+                assert_eq!(plan.get_or_insert_with(|| p.clone()), p, "步骤表中途变了");
+                indices.push(*index);
+            }
+        }
+        (plan.expect("至少报了一步"), indices)
+    }
+
+    #[tokio::test]
+    async fn current_spec_reads_vanilla_loaders_and_refuses_what_cannot_be_put_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        write_version(
+            &game,
+            "原版",
+            r#"{"id":"原版","type":"release","clientVersion":"1.21.1","mainClass":"M"}"#,
+        );
+        write_version(&game, "织布", &fabric_json("织布", "1.20.1", "0.15.11"));
+        // 传统布局：加载器版本继承一个改过名的原版基底，游戏版本按继承链根认。
+        write_version(
+            &game,
+            "基底",
+            r#"{"id":"基底","type":"release","clientVersion":"1.19.2","mainClass":"M"}"#,
+        );
+        write_version(
+            &game,
+            "叠在基底上",
+            &format!(
+                r#"{{"id":"叠在基底上","inheritsFrom":"基底","type":"release","mainClass":"{FABRIC_MAIN}",
+                    "libraries":[{{"name":"net.fabricmc:fabric-loader:0.14.21"}}]}}"#
+            ),
+        );
+        let cases = [
+            ("原版", Ok(spec("1.21.1", None, None))),
+            ("织布", Ok(spec("1.20.1", Some("fabric"), Some("0.15.11")))),
+            (
+                "叠在基底上",
+                Ok(spec("1.19.2", Some("fabric"), Some("0.14.21"))),
+            ),
+        ];
+        for (id, expected) in cases {
+            assert_eq!(current_install_spec(&game, id).await, expected, "{id}");
+        }
+
+        for (id, json, expected) in [
+            (
+                "叠层",
+                r#"{"id":"叠层","type":"release","clientVersion":"1.20.1","mainClass":"M",
+                    "libraries":[{"name":"net.minecraftforge:forge:1.20.1-47.2.0"},
+                                 {"name":"optifine:OptiFine:1.20.1_HD_U_I6"}]}"#,
+                UpgradeBlocker::ExternalLoader {
+                    name: "OptiFine".into(),
+                },
+            ),
+            (
+                "老旧",
+                r#"{"id":"老旧","type":"release","clientVersion":"1.7.10","mainClass":"M",
+                    "minecraftArguments":"--tweakClass com.mumfrey.liteloader.launch.LiteLoaderTweaker",
+                    "libraries":[{"name":"com.mumfrey:liteloader:1.7.10"}]}"#,
+                UpgradeBlocker::ExternalLoader {
+                    name: "LiteLoader".into(),
+                },
+            ),
+            (
+                "无版本号",
+                r#"{"id":"无版本号","type":"release","clientVersion":"1.21.1",
+                    "mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient"}"#,
+                UpgradeBlocker::CurrentUnknown {
+                    reason: "无法读取 Fabric 的版本号".into(),
+                },
+            ),
+            (
+                "魔改1.20",
+                r#"{"id":"魔改1.20","type":"release","mainClass":"M",
+                    "libraries":[{"name":"net.fabricmc:fabric-loader:0.15.11"}]}"#,
+                UpgradeBlocker::CurrentUnknown {
+                    reason: "无法识别游戏版本号".into(),
+                },
+            ),
+        ] {
+            write_version(&game, id, json);
+            assert_eq!(current_install_spec(&game, id).await, Err(expected), "{id}");
+        }
+
+        // 版本 JSON 坏了：原因与实例列表上的同一句，带着解析错误的原文。
+        write_version(&game, "坏了", "{");
+        match current_install_spec(&game, "坏了").await {
+            Err(UpgradeBlocker::CurrentUnknown { reason }) => {
+                assert!(reason.starts_with("版本 JSON 损坏："), "{reason}")
+            }
+            other => panic!("期望读不出当前版本，得到 {other:?}"),
+        }
+    }
+
+    /// 不联网的拦截项逐条：每个实例只踩一条，判出的就是那一条；目标与当前相同只在说得准时判。
+    #[tokio::test]
+    async fn each_blocker_is_judged_without_the_network() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        let target = fabric("1.21.1", Some("0.16.10"));
+
+        write_version(&game, "织布", &fabric_json("织布", "1.20.1", "0.15.11"));
+        let ready = petalfall.inspect_upgrade("织布", &target).await.unwrap();
+        assert_eq!(ready.blockers, vec![]);
+        assert!(ready.isolated);
+        assert_eq!(ready.working_dir, Some(game.join("versions").join("织布")));
+        assert_eq!(
+            ready.current,
+            Some(spec("1.20.1", Some("fabric"), Some("0.15.11")))
+        );
+
+        // 原版正式版在默认档位下与其他实例共用 mods 与 saves。
+        write_version(
+            &game,
+            "原版",
+            r#"{"id":"原版","type":"release","clientVersion":"1.21.1","mainClass":"M"}"#,
+        );
+        let shared = petalfall.inspect_upgrade("原版", &target).await.unwrap();
+        assert_eq!(shared.blockers, vec![UpgradeBlocker::NotIsolated]);
+        assert!(!shared.isolated);
+        // 目标是原版时没有加载器版本可比，同一个游戏版本就是相同。
+        let vanilla_same = UpgradeTarget {
+            mc_version: "1.21.1".into(),
+            loader: None,
+            loader_version: None,
+        };
+        assert_eq!(
+            petalfall
+                .inspect_upgrade("原版", &vanilla_same)
+                .await
+                .unwrap()
+                .blockers,
+            vec![UpgradeBlocker::NotIsolated, UpgradeBlocker::SameAsCurrent]
+        );
+
+        write_version(&game, "基底", &fabric_json("基底", "1.20.1", "0.15.11"));
+        write_version(
+            &game,
+            "子版本",
+            r#"{"id":"子版本","inheritsFrom":"基底","type":"release","mainClass":"M"}"#,
+        );
+        assert_eq!(
+            petalfall
+                .inspect_upgrade("基底", &target)
+                .await
+                .unwrap()
+                .blockers,
+            vec![UpgradeBlocker::HasDependents(vec!["子版本".into()])]
+        );
+
+        write_version(
+            &game,
+            "光影",
+            r#"{"id":"光影","type":"release","clientVersion":"1.21.1","mainClass":"M",
+                "libraries":[{"name":"optifine:OptiFine:1.21.1_HD_U_J1"}]}"#,
+        );
+        let external = petalfall.inspect_upgrade("光影", &target).await.unwrap();
+        assert_eq!(
+            external.blockers,
+            vec![UpgradeBlocker::ExternalLoader {
+                name: "OptiFine".into()
+            }]
+        );
+        assert_eq!(external.current, None);
+
+        write_version(&game, "最新", &fabric_json("最新", "1.21.1", "0.16.10"));
+        assert_eq!(
+            petalfall
+                .inspect_upgrade("最新", &target)
+                .await
+                .unwrap()
+                .blockers,
+            vec![UpgradeBlocker::SameAsCurrent]
+        );
+        // 目标没给加载器版本：装出来是当时的推荐版，说不准是不是同一版，不判。
+        assert_eq!(
+            petalfall
+                .inspect_upgrade("最新", &fabric("1.21.1", None))
+                .await
+                .unwrap()
+                .blockers,
+            vec![]
+        );
+    }
+
+    /// 带着未完成标记或版本 JSON 读不出来都要先修复，原因与实例列表上的说法一致。
+    #[tokio::test]
+    async fn unfinished_or_broken_instances_must_be_repaired_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        let target = fabric("1.21.1", Some("0.16.10"));
+
+        let pending = write_version(&game, "中断", &fabric_json("中断", "1.20.1", "0.15.11"));
+        MarkerStore::for_version_dir(&pending)
+            .save(&IncompleteMarker::pending(
+                IncompleteKind::Install {
+                    spec: spec("1.20.1", Some("fabric"), Some("0.15.11")),
+                },
+                1,
+            ))
+            .await
+            .unwrap();
+        let failed = write_version(&game, "失败", &fabric_json("失败", "1.20.1", "0.15.11"));
+        MarkerStore::for_version_dir(&failed)
+            .save(&IncompleteMarker {
+                outcome: IncompleteOutcome::Failed,
+                error: Some(MarkerError {
+                    code: "network_failed".into(),
+                    message: "连不上".into(),
+                }),
+                ..IncompleteMarker::pending(IncompleteKind::Repair, 1)
+            })
+            .await
+            .unwrap();
+        let app = petalfall_base::brand::APP_NAME;
+        for (id, reason) in [
+            ("中断", format!("安装未完成：{app}关闭时中断")),
+            ("失败", "补全未完成：连不上".to_owned()),
+        ] {
+            let inspection = petalfall.inspect_upgrade(id, &target).await.unwrap();
+            assert_eq!(
+                inspection.blockers,
+                vec![UpgradeBlocker::NotReady { reason }],
+                "{id}"
+            );
+        }
+
+        let broken = game.join("versions").join("缺文件");
+        std::fs::create_dir_all(&broken).unwrap();
+        let inspection = petalfall.inspect_upgrade("缺文件", &target).await.unwrap();
+        let missing = broken_reason_text(&BrokenReason::MissingJson);
+        assert_eq!(
+            inspection.blockers,
+            vec![
+                UpgradeBlocker::NotReady {
+                    reason: missing.clone()
+                },
+                UpgradeBlocker::CurrentUnknown { reason: missing }
+            ]
+        );
+        assert_eq!(inspection.current, None);
+        assert_eq!(inspection.working_dir, None);
+
+        assert!(matches!(
+            petalfall.inspect_upgrade("不存在", &target).await,
+            Err(CoreError::VersionNotInstalled { .. })
+        ));
+    }
+
+    /// 就地升级的成功路径：先备份存档，再装目标版本，更新选中的 Mod、停用选中的与更新失败的；升级记录标完成，
+    /// 事件、更新与停用名单与历史、磁盘对得上。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn in_place_upgrade_backs_up_installs_migrates_and_records() {
+        let server = MockServer::start().await;
+        mock_meta(&server).await;
+        mount_mod_version(&server, "sodium", "s1", "sodium-s1.jar", None).await;
+        mount_mod_version(&server, "sodium", "s2", "sodium-s2.jar", None).await;
+        mount_mod_version(&server, "lithium", "l1", "lithium.jar", None).await;
+        mount_mod_version(&server, "iris", "i1", "iris.jar", None).await;
+        mount_projects(&server, &["sodium", "lithium", "iris"]).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = facade(tmp.path(), &server);
+        let dir = install_fabric(&petalfall, "生存", "1.20.1", "0.15.11").await;
+        for (project, version) in [("sodium", "s1"), ("lithium", "l1"), ("iris", "i1")] {
+            petalfall
+                .install_mod("生存", Platform::Modrinth, project, version, None)
+                .await
+                .unwrap();
+        }
+        let world = dir.join("saves").join("世界");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(world.join("level.dat"), b"level").unwrap();
+        let mark = petalfall.history("生存").await.unwrap().events.len();
+
+        let request = UpgradeRequest {
+            id: "生存".into(),
+            target: fabric("1.21.1", Some("0.16.10")),
+            migrations: vec![
+                MigrationChoice {
+                    file_name: "sodium-s1.jar".into(),
+                    mod_version_id: "s2".into(),
+                },
+                // 平台上没有这个版本：更新失败，停用后照样升级。
+                MigrationChoice {
+                    file_name: "iris.jar".into(),
+                    mod_version_id: "i-gone".into(),
+                },
+            ],
+            disable: vec!["lithium.jar".into()],
+            backup_worlds: true,
+        };
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let outcome = petalfall
+            .upgrade_instance_files(&request, Some(&tx))
+            .await
+            .unwrap();
+        drop(tx);
+
+        let to = spec("1.21.1", Some("fabric"), Some("0.16.10"));
+        assert_eq!(
+            outcome.from,
+            spec("1.20.1", Some("fabric"), Some("0.15.11"))
+        );
+        assert_eq!(outcome.to, to);
+        assert_eq!(
+            current_install_spec(petalfall.game_dir(), "生存").await,
+            Ok(to.clone())
+        );
+        assert_eq!(outcome.migrated, vec!["sodium-s2.jar".to_owned()]);
+        assert_eq!(
+            outcome.disabled,
+            vec![
+                "lithium.jar.disabled".to_owned(),
+                "iris.jar.disabled".to_owned()
+            ]
+        );
+        assert_eq!(outcome.failed.len(), 1);
+        assert_eq!(outcome.failed[0].file_name, "iris.jar");
+        assert!(!outcome.failed[0].reason.is_empty());
+        let mods: Vec<String> = files_of(&dir, "生存")
+            .into_keys()
+            .filter_map(|name| name.strip_prefix("mods/").map(str::to_owned))
+            .collect();
+        assert_eq!(
+            mods,
+            vec![
+                "iris.jar.disabled",
+                "lithium.jar.disabled",
+                "sodium-s1.jar.old",
+                "sodium-s2.jar"
+            ]
+        );
+
+        // 备份是手动种类，记进了结果与记录。
+        assert_eq!(outcome.backed_up.len(), 1);
+        assert_eq!(outcome.backed_up[0].world, "世界");
+        let listed = petalfall.list_world_backups("生存", "世界").await.unwrap();
+        assert_eq!(listed.backups.len(), 1);
+        assert_eq!(listed.backups[0].file, outcome.backed_up[0].file);
+        assert_eq!(listed.backups[0].kind, BackupKind::Manual);
+
+        let history = petalfall.history("生存").await.unwrap();
+        let ids: Vec<String> = history.events[mark..]
+            .iter()
+            .map(|event| event.id().to_owned())
+            .collect();
+        assert_eq!(ids.len(), 1, "只有 sodium 的一条更新事件：{history:?}");
+        assert!(matches!(
+            &history.events[mark],
+            crate::history::HistoryEvent::Update { file_name, old_file, .. }
+                if file_name == "sodium-s2.jar" && old_file == "sodium-s1.jar"
+        ));
+        let record = read_record(&dir);
+        assert_eq!(record.stage, UpgradeStage::Done);
+        assert_eq!(record.history_mark, mark);
+        assert_eq!(record.events, ids);
+        assert_eq!(record.from, outcome.from);
+        assert_eq!(record.to, to);
+        assert_eq!(record.migrated, outcome.migrated);
+        assert_eq!(record.disabled, outcome.disabled);
+        assert_eq!(record.world_backups, outcome.backed_up);
+        assert_eq!(
+            MarkerStore::for_version_dir(&dir).load().await.unwrap(),
+            None
+        );
+
+        use InstallPhase::*;
+        let (plan, indices) = phases(&drain(rx));
+        assert_eq!(
+            plan,
+            vec![
+                UpgradeBackup,
+                Metadata,
+                LoaderProfile,
+                Libraries,
+                Assets,
+                Natives,
+                UpgradeMods
+            ]
+        );
+        assert_eq!(indices, (0..plan.len()).collect::<Vec<_>>());
+    }
+
+    /// 在副本上升级不备份存档（原实例的存档就是备份），步骤表里也没有这一步；没选 Mod 时不报迁移那一步。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn upgrade_without_world_backups_leaves_saves_alone() {
+        let server = MockServer::start().await;
+        mock_meta(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = facade(tmp.path(), &server);
+        let dir = install_fabric(&petalfall, "副本", "1.20.1", "0.15.11").await;
+        let world = dir.join("saves").join("世界");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(world.join("level.dat"), b"level").unwrap();
+
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let outcome = petalfall
+            .upgrade_instance_files(
+                &UpgradeRequest {
+                    id: "副本".into(),
+                    target: fabric("1.21.1", Some("0.16.10")),
+                    migrations: vec![],
+                    disable: vec![],
+                    backup_worlds: false,
+                },
+                Some(&tx),
+            )
+            .await
+            .unwrap();
+        drop(tx);
+
+        assert_eq!(outcome.backed_up, vec![]);
+        assert!(
+            petalfall
+                .list_world_backups("副本", "世界")
+                .await
+                .unwrap()
+                .backups
+                .is_empty()
+        );
+        assert_eq!(read_record(&dir).world_backups, vec![]);
+        let (plan, _) = phases(&drain(rx));
+        assert_eq!(
+            plan,
+            install_plan(&fabric("1.21.1", Some("0.16.10")).request())
+        );
+    }
+
+    /// 安装失败：版本 JSON、客户端 jar、安装记录与升级前逐字节一致，Mod 没动，没有未完成标记、没有升级记录。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn failed_install_puts_every_file_back() {
+        let server = MockServer::start().await;
+        mock_meta(&server).await;
+        mount_mod_version(&server, "sodium", "s1", "sodium-s1.jar", None).await;
+        mount_projects(&server, &["sodium"]).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = facade(tmp.path(), &server);
+        let dir = install_fabric(&petalfall, "生存", "1.20.1", "0.15.11").await;
+        petalfall
+            .install_mod("生存", Platform::Modrinth, "sodium", "s1", None)
+            .await
+            .unwrap();
+        std::fs::write(dir.join("生存.jar"), b"client 1.20.1").unwrap();
+        let before = files_of(&dir, "生存");
+        assert_eq!(before.len(), 4, "{:?}", before.keys());
+        let history = petalfall.history("生存").await.unwrap();
+
+        let err = petalfall
+            .upgrade_instance_files(
+                &UpgradeRequest {
+                    id: "生存".into(),
+                    target: fabric("1.21.1", Some("0.16.9")),
+                    migrations: vec![MigrationChoice {
+                        file_name: "sodium-s1.jar".into(),
+                        mod_version_id: "s1".into(),
+                    }],
+                    disable: vec![],
+                    backup_worlds: true,
+                },
+                None,
+            )
+            .await
+            .unwrap_err();
+
+        assert!(!err.is_cancelled(), "{err:?}");
+        assert_eq!(files_of(&dir, "生存"), before);
+        assert_eq!(petalfall.history("生存").await.unwrap(), history);
+        assert_eq!(
+            MarkerStore::for_version_dir(&dir).load().await.unwrap(),
+            None
+        );
+        assert!(!record_path(&dir).exists());
+        assert!(
+            !dir.join(PETALFALL_META_DIR)
+                .join(UPGRADE_SNAPSHOT_DIR)
+                .exists()
+        );
+        assert!(!dir.join(PETALFALL_META_DIR).join("vanilla.json").exists());
+    }
+
+    /// 迁移进行到一半时取消：已更新的 Mod 与目标版本一并退回升级前，报已取消。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelling_while_migrating_reverts_to_before_the_upgrade() {
+        let server = MockServer::start().await;
+        mock_meta(&server).await;
+        mount_mod_version(&server, "alpha", "a1", "alpha-a1.jar", None).await;
+        mount_mod_version(&server, "alpha", "a2", "alpha-a2.jar", None).await;
+        mount_mod_version(&server, "beta", "b1", "beta-b1.jar", None).await;
+        let slow = Some(std::time::Duration::from_millis(800));
+        mount_mod_version(&server, "beta", "b2", "beta-b2.jar", slow).await;
+        mount_projects(&server, &["alpha", "beta"]).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = facade(tmp.path(), &server);
+        let dir = install_fabric(&petalfall, "生存", "1.20.1", "0.15.11").await;
+        for (project, version) in [("alpha", "a1"), ("beta", "b1")] {
+            petalfall
+                .install_mod("生存", Platform::Modrinth, project, version, None)
+                .await
+                .unwrap();
+        }
+        let before = files_of(&dir, "生存");
+
+        // 第二个 Mod 开始更新时取消：第一个已经换成了新版。
+        let token = CancellationToken::new();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let watcher = tokio::spawn({
+            let token = token.clone();
+            async move {
+                while let Some(event) = rx.recv().await {
+                    if let CoreEvent::Stage(stage) = &event
+                        && stage.starts_with("准备将 beta-b1.jar 更新")
+                    {
+                        token.cancel();
+                    }
+                }
+            }
+        });
+        let err = petalfall
+            .clone()
+            .with_cancel(token)
+            .upgrade_instance_files(
+                &UpgradeRequest {
+                    id: "生存".into(),
+                    target: fabric("1.21.1", Some("0.16.10")),
+                    migrations: vec![
+                        MigrationChoice {
+                            file_name: "alpha-a1.jar".into(),
+                            mod_version_id: "a2".into(),
+                        },
+                        MigrationChoice {
+                            file_name: "beta-b1.jar".into(),
+                            mod_version_id: "b2".into(),
+                        },
+                    ],
+                    disable: vec![],
+                    backup_worlds: false,
+                },
+                Some(&tx),
+            )
+            .await
+            .unwrap_err();
+        drop(tx);
+        watcher.abort();
+
+        assert!(
+            matches!(err, CoreError::Instance(InstanceError::Cancelled)),
+            "{err:?}"
+        );
+        // 新版 jar 回滚时改回 .old 备份的名字、旧文件放回原位：mods 目录与升级前逐字节一致。
+        assert_eq!(files_of(&dir, "生存"), before);
+        assert_eq!(
+            current_install_spec(petalfall.game_dir(), "生存").await,
+            Ok(spec("1.20.1", Some("fabric"), Some("0.15.11")))
+        );
+        assert_eq!(
+            MarkerStore::for_version_dir(&dir).load().await.unwrap(),
+            None
+        );
+        assert!(!record_path(&dir).exists());
+    }
+
+    /// 预检给齐当前规格、存档、逐个 Mod 的结论与复制那一步的预检；实例需要先修复时不查 Mod、不联网。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn preview_lists_worlds_mods_and_the_clone_check() {
+        let server = MockServer::start().await;
+        mock_meta(&server).await;
+        mount_mod_version(&server, "sodium", "s1", "sodium-s1.jar", None).await;
+        mount_projects(&server, &["sodium"]).await;
+        Mock::given(method("GET"))
+            .and(path("/project/sodium/version"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+                "[{}]",
+                mod_version_body(&server, "sodium", "s2", "sodium-s2.jar")
+            )))
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = facade(tmp.path(), &server);
+        let dir = install_fabric(&petalfall, "生存", "1.20.1", "0.15.11").await;
+        petalfall
+            .install_mod("生存", Platform::Modrinth, "sodium", "s1", None)
+            .await
+            .unwrap();
+        let world = dir.join("saves").join("世界");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(world.join("level.dat"), b"level").unwrap();
+        let target = fabric("1.21.1", Some("0.16.10"));
+
+        let preview = petalfall
+            .preview_instance_upgrade("生存", &target)
+            .await
+            .unwrap();
+        assert_eq!(
+            preview.current,
+            Some(spec("1.20.1", Some("fabric"), Some("0.15.11")))
+        );
+        assert_eq!(preview.target, target);
+        assert!(preview.isolated);
+        assert_eq!(preview.blockers, vec![]);
+        assert_eq!(preview.worlds, vec!["世界".to_owned()]);
+        assert_eq!(preview.saves_bytes, 5);
+        assert_eq!(preview.mods.len(), 1);
+        assert_eq!(preview.mods[0].file_name, "sodium-s1.jar");
+        assert!(
+            matches!(&preview.mods[0].migration, crate::mod_migration::ModMigration::Migrate { to, .. } if to.version_id == "s2"),
+            "{:?}",
+            preview.mods[0].migration
+        );
+        assert_eq!(preview.clone.id, "生存");
+        assert_eq!(preview.clone.blockers, vec![]);
+
+        MarkerStore::for_version_dir(&dir)
+            .save(&IncompleteMarker::pending(IncompleteKind::Repair, 1))
+            .await
+            .unwrap();
+        let asked = server.received_requests().await.unwrap().len();
+        let preview = petalfall
+            .preview_instance_upgrade("生存", &target)
+            .await
+            .unwrap();
+        assert!(matches!(
+            preview.blockers.first(),
+            Some(UpgradeBlocker::NotReady { .. })
+        ));
+        assert_eq!(preview.mods, vec![]);
+        assert_eq!(server.received_requests().await.unwrap().len(), asked);
+    }
+
+    /// 执行前重新判定：有拦截项时报第一个，什么都不写。
+    #[tokio::test]
+    async fn blocked_upgrade_reports_the_first_blocker_and_writes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        let dir = write_version(
+            &game,
+            "原版",
+            r#"{"id":"原版","type":"release","clientVersion":"1.21.1","mainClass":"M"}"#,
+        );
+        let err = petalfall
+            .upgrade_instance_files(
+                &UpgradeRequest {
+                    id: "原版".into(),
+                    target: fabric("1.21.1", Some("0.16.10")),
+                    migrations: vec![],
+                    disable: vec![],
+                    backup_worlds: true,
+                },
+                None,
+            )
+            .await
+            .unwrap_err();
+        match err {
+            CoreError::InstanceUpgradeBlocked { id, blocker } => {
+                assert_eq!(id, "原版");
+                assert_eq!(blocker, UpgradeBlocker::NotIsolated);
+            }
+            other => panic!("期望被拦下，得到 {other:?}"),
+        }
+        assert!(!record_path(&dir).exists());
+        assert_eq!(
+            MarkerStore::for_version_dir(&dir).load().await.unwrap(),
+            None
+        );
+    }
 }
