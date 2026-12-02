@@ -21,8 +21,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio_util::sync::CancellationToken;
 use wasmi::errors::{LimiterError, MemoryError};
 use wasmi::{
-    AsContext, Caller, Config, Engine, ExternType, FuncType, Linker, Memory, Module,
-    ResourceLimiter, Store, StoreLimits, StoreLimitsBuilder, TrapCode, TypedFunc,
+    AsContext, Caller, Config, CustomFuelCosts, Engine, ExternType, FuncType, Linker, Memory,
+    Module, ResourceLimiter, Store, StoreLimits, StoreLimitsBuilder, TrapCode, TypedFunc,
     TypedResumableCall, ValType, WasmParams, WasmResults,
 };
 
@@ -80,6 +80,12 @@ impl CompiledModule {
         let mut config = Config::default();
         // 中断回调按时间打断 JS；燃料兜住不经中断回调的 C 代码长循环（wasmi 没有跨线程打断执行的接口）。
         config.consume_fuel(true);
+        // 惰性翻译只发生一次且耗时已计入沙箱时钟；把翻译/校验的燃料成本置零，避免在剩余燃料较低时触发 wasmi 不可恢复的燃料报错。
+        config.fuel_cost(CustomFuelCosts {
+            bytes_copied_per_fuel: 64,
+            fuel_per_bytes_translated: 0,
+            fuel_per_bytes_validated: 0,
+        });
         // 编译模式用默认的惰性翻译：加载时只校验，函数第一次被调用时才翻译，首次激活不用等整个引擎翻译完。
         let engine = Engine::new(&config);
         let module = Module::new(&engine, wasm).map_err(|err| ModuleError::Invalid {
@@ -347,7 +353,8 @@ impl Trip {
 struct Clock {
     budget: Duration,
     used: Duration,
-    step_started: Instant,
+    /// 当前是否正处于步内执行；步间等待宿主 I/O 时为 None，不计入沙箱时间预算。
+    step_started: Option<Instant>,
     wall_deadline: Instant,
     cancel: CancellationToken,
     tripped: Option<Trip>,
@@ -360,7 +367,7 @@ impl Clock {
         Self {
             budget,
             used: Duration::ZERO,
-            step_started: Instant::now(),
+            step_started: None,
             wall_deadline,
             cancel,
             tripped: None,
@@ -376,7 +383,10 @@ impl Clock {
         if now >= self.wall_deadline {
             return Some(Trip::WallLimit);
         }
-        if self.used + now.saturating_duration_since(self.step_started) > self.budget {
+        let current_step = self
+            .step_started
+            .map_or(Duration::ZERO, |started| now.saturating_duration_since(started));
+        if self.used + current_step > self.budget {
             return Some(Trip::Budget);
         }
         None
@@ -535,29 +545,40 @@ fn classify(state: &SandboxState, err: &wasmi::Error) -> CallError {
     }
 }
 
-/// 按片执行一次导出函数：每片给一片的燃料，用完回到宿主查一次时钟与取消，没到限就续一片。
-/// 单次计费超过一片（大块内存操作、首次调用时翻译大函数）时，那一片按它要的量给。
+fn refill_fuel(
+    store: &mut Store<SandboxState>,
+    slice: u64,
+    required: u64,
+) -> Result<(), wasmi::Error> {
+    let clock = &mut store.data_mut().clock;
+    clock.slices += 1;
+    if let Some(trip) = clock.check() {
+        clock.tripped.get_or_insert(trip);
+        return Err(trap("宿主打断了沙箱执行".to_owned()));
+    }
+    store
+        .set_fuel(slice.max(required))
+        .expect("引擎开了燃料计量");
+    Ok(())
+}
+
+/// 按片执行一次导出函数：沿用同一顶层调用剩余的燃料，用完回到宿主查一次时钟与取消，没到限再续一片。
+/// 单次计费超过一片（大块内存操作等）时，那一片按它要的量给。
 fn call_sliced<Params: WasmParams, Results: WasmResults>(
     store: &mut Store<SandboxState>,
     func: &TypedFunc<Params, Results>,
     params: Params,
 ) -> Result<Results, wasmi::Error> {
     let slice = store.data().fuel_slice;
-    store.set_fuel(slice).expect("引擎开了燃料计量");
+    if store.get_fuel().expect("引擎开了燃料计量") == 0 {
+        refill_fuel(store, slice, slice)?;
+    }
     let mut call = func.call_resumable(&mut *store, params)?;
     loop {
         match call {
             TypedResumableCall::Finished(results) => return Ok(results),
             TypedResumableCall::OutOfFuel(paused) => {
-                let clock = &mut store.data_mut().clock;
-                clock.slices += 1;
-                if let Some(trip) = clock.check() {
-                    clock.tripped.get_or_insert(trip);
-                    return Err(trap("宿主打断了沙箱执行".to_owned()));
-                }
-                store
-                    .set_fuel(slice.max(paused.required_fuel()))
-                    .expect("引擎开了燃料计量");
+                refill_fuel(store, slice, paused.required_fuel())?;
                 call = paused.resume(&mut *store)?;
             }
             // 可恢复调用把宿主导入返回的错误交回来；这些错误都意味着模块有缺陷，不续跑。
@@ -672,24 +693,51 @@ impl Sandbox {
         Ok(sandbox)
     }
 
-    /// 开始一次新的顶层调用：重置计时、队列与在等的计数。上一次调用没落定的宿主调用就此作废。
+    /// 开始一次新的顶层调用：重置计时、燃料片、队列与在等的计数。上一次调用没落定的宿主调用就此作废。
     pub(super) fn begin_call(&mut self, limits: CallLimits) {
-        let state = self.store.data_mut();
-        state.clock = Clock::new(limits.budget, limits.wall_deadline, limits.cancel);
-        state.queue.clear();
-        state.outstanding = 0;
-        state.limiter.growth_denied = false;
+        let fuel_slice = {
+            let state = self.store.data_mut();
+            state.clock = Clock::new(limits.budget, limits.wall_deadline, limits.cancel);
+            state.queue.clear();
+            state.outstanding = 0;
+            state.limiter.growth_denied = false;
+            state.fuel_slice
+        };
+        self.store.set_fuel(fuel_slice).expect("引擎开了燃料计量");
     }
 
-    /// 执行一步：计时，并把 wasmi 的错误归成调用错误。
+    /// 把宿主侧替这次调用同步执行的解析与校验耗时计入本次沙箱时间预算。
+    pub(super) fn charge_host_work(&mut self, elapsed: Duration) {
+        self.store.data_mut().clock.used += elapsed;
+    }
+
+    /// 步间检查取消、墙钟与沙箱时间预算。
+    pub(super) fn check_clock(&mut self) -> Option<Trip> {
+        let clock = &mut self.store.data_mut().clock;
+        let trip = clock.check()?;
+        clock.tripped.get_or_insert(trip);
+        Some(trip)
+    }
+
+    /// 执行一步：入口先查取消、墙钟与预算，步内计时，并把 wasmi 的错误归成调用错误。
     fn step<R>(
         &mut self,
         run: impl FnOnce(&mut Self) -> Result<R, wasmi::Error>,
     ) -> Result<R, CallError> {
         let started = Instant::now();
-        self.store.data_mut().clock.step_started = started;
+        {
+            let clock = &mut self.store.data_mut().clock;
+            if let Some(trip) = clock.check() {
+                clock.tripped.get_or_insert(trip);
+                return Err(trip.error(clock.budget));
+            }
+            clock.step_started = Some(started);
+        }
         let result = run(self);
-        self.store.data_mut().clock.used += started.elapsed();
+        let clock = &mut self.store.data_mut().clock;
+        if let Some(started) = clock.step_started.take() {
+            clock.used += started.elapsed();
+        }
         result.map_err(|err| classify(self.store.data(), &err))
     }
 
@@ -770,6 +818,13 @@ impl Sandbox {
         self.step(|sb| {
             let mut status = abi::STATUS_PENDING;
             for answer in answers {
+                {
+                    let clock = &mut sb.store.data_mut().clock;
+                    if let Some(trip) = clock.check() {
+                        clock.tripped.get_or_insert(trip);
+                        return Err(trap("宿主打断了沙箱执行".to_owned()));
+                    }
+                }
                 let state = sb.store.data_mut();
                 state.outstanding = state
                     .outstanding

@@ -953,6 +953,66 @@ async fn linear_memory_running_out_before_the_js_heap_is_out_of_memory() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fast_path_sync_host_calls_respect_budget_and_cancel() {
+    let module = Arc::new(RuntimeModule::load(&runtime_wasm()).expect("运行时模块可加载"));
+    let host = Arc::new(RecordingHost::default());
+    let runtime = PluginRuntime::new(module, host, ApiSurface::Stable);
+    let js = r#"export function activate(ctx) {
+        let big = Array(2000).fill(0);
+        for (let i = 0; i < 80; i += 1) { big = [big]; }
+        ctx.panels.on("probe", { async render() {
+            for (;;) {
+                await Promise.all(
+                    Array.from({ length: 16 }, () => petalfall.storage.set("", big).catch(() => {}))
+                );
+            }
+        } });
+    }"#;
+
+    // 1. 同步落定的宿主调用快路径必须受渲染时间预算约束。
+    let handle = runtime
+        .activate(panel_plugin(js), &CancellationToken::new())
+        .await
+        .expect("激活成功");
+    let started = std::time::Instant::now();
+    let result = handle
+        .render_panel("probe", "survival", &CancellationToken::new())
+        .await;
+    assert_eq!(
+        result,
+        Err(CallError::Timeout {
+            limit_ms: super::wasmi_engine::millis(limits::RENDER_BUDGET),
+        })
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(6),
+        "快路径未按渲染预算及时打断：{:?}",
+        started.elapsed()
+    );
+    assert!(handle.is_poisoned());
+
+    // 2. 同步落定快路径在收到取消后必须在 1 秒内返回 Cancelled。
+    let handle = runtime
+        .activate(panel_plugin(js), &CancellationToken::new())
+        .await
+        .expect("再次激活成功");
+    let cancel = CancellationToken::new();
+    let trigger = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        trigger.cancel();
+    });
+    let started = std::time::Instant::now();
+    let result = handle.render_panel("probe", "survival", &cancel).await;
+    assert_eq!(result, Err(CallError::Cancelled));
+    assert!(
+        started.elapsed() < Duration::from_millis(1000),
+        "快路径取消响应过慢：{:?}",
+        started.elapsed()
+    );
+}
+
 /// 标定 [`super::wasmi_engine`] 里每片燃料的量：release 构建下让两种死循环跑满渲染预算，
 /// 打印每片的平均耗时与超出预算多久才停下。解释器循环每片最短，大对象 JSON 往返几乎全是 C 代码、每片最长，
 /// 且它两次中断回调之间隔得很久，只能靠燃料片之间的检查停下。

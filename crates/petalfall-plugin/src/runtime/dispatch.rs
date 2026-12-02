@@ -548,6 +548,20 @@ async fn wait_any(
     .await
 }
 
+fn check_limits(call: &Call, sandbox: &mut Sandbox) -> Option<CallError> {
+    if call.cancel.is_cancelled() {
+        return Some(CallError::Cancelled);
+    }
+    if Instant::now() >= call.deadline {
+        return Some(CallError::Timeout {
+            limit_ms: millis(limits::CALL_WALL_LIMIT),
+        });
+    }
+    sandbox
+        .check_clock()
+        .map(|trip| trip.error(sandbox.budget()))
+}
+
 /// 从第一步的结果起跑完调用循环。返回的沙箱为 None 表示实例已作废、Store 已释放。
 pub(super) async fn drive<H: HostServices>(
     plugin: &Plugin<H>,
@@ -591,9 +605,17 @@ pub(super) async fn drive<H: HostServices>(
 
         let mut answers = Vec::new();
         for Queued { call_id, request } in queued {
+            if let Some(err) = check_limits(call, &mut sandbox) {
+                return (None, Err(err));
+            }
+            let started = std::time::Instant::now();
             match plugin.admit(&call.caller, &request) {
                 Admission::Ready(result) => answers.push(answer(call_id, result)),
                 Admission::Host(task) => in_flight.push((call_id, task)),
+            }
+            sandbox.charge_host_work(started.elapsed());
+            if let Some(err) = check_limits(call, &mut sandbox) {
+                return (None, Err(err));
             }
         }
         if answers.is_empty() {
@@ -618,6 +640,8 @@ pub(super) async fn drive<H: HostServices>(
                         .map(|(call_id, result)| answer(call_id, result)),
                 ),
             }
+        } else if let Some(err) = check_limits(call, &mut sandbox) {
+            return (None, Err(err));
         }
         match step(sandbox, move |sandbox| sandbox.resolve(answers)).await {
             Ok((next, result)) => {
