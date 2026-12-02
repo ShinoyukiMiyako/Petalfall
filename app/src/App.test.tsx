@@ -368,7 +368,11 @@ describe.each(MATRIX)("应用冒烟：$tier 档（$width px）· $mode", ({ tier
     if (label === null) throw new Error("结果卡没有名字");
     click(card);
     const detail = await openedDialog(DETAIL_COPY.tabsLabel);
-    await vi.waitFor(() => expect(detail.textContent).toContain(label.replace("，查看详情", "")), WAIT);
+    // 有中文名的卡读作「中文名（原名）」，详情里中文名作标题、原名在下一行，两段分开出现
+    const nameParts = label.replace("，查看详情", "").split(/[（）]/).filter((part) => part !== "");
+    await vi.waitFor(() => {
+      for (const part of nameParts) expect(detail.textContent).toContain(part);
+    }, WAIT);
     await escape();
 
     await openAccountsFromCapsule();
