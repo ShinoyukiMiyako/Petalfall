@@ -111,11 +111,29 @@ fn extract_links_into(text: &str, found: &mut Vec<String>) {
     }
 }
 
+/// 与 ECMAScript `\s` 及 `String.prototype.trim*` 严格一致的空白判定：
+/// 包含 `U+FEFF`（BOM），不含 `U+0085`（NEL）。
+fn is_js_whitespace(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{0085}') || c == '\u{FEFF}'
+}
+
+fn trim_js(text: &str) -> &str {
+    text.trim_matches(is_js_whitespace)
+}
+
+fn trim_js_start(text: &str) -> &str {
+    text.trim_start_matches(is_js_whitespace)
+}
+
+fn trim_js_end(text: &str) -> &str {
+    text.trim_end_matches(is_js_whitespace)
+}
+
 /// 前端裸链接的范围：到空白、尖括号、圆括号或 CJK 符号、全角字符为止，再去掉句末标点。
 /// `stop_at_delimiters` 时在反引号、星号、下划线与方括号处同样截断。
 fn bare_link(rest: &str, scheme_len: usize, stop_at_delimiters: bool) -> &str {
     let ends = |c: char| {
-        c.is_whitespace()
+        is_js_whitespace(c)
             || matches!(c, '<' | '>' | '(' | ')')
             || (stop_at_delimiters && matches!(c, '`' | '*' | '_' | '[' | ']'))
             || ('\u{3000}'..='\u{303F}').contains(&c)
@@ -133,7 +151,7 @@ fn destination(rest: &str) -> &str {
     while let Some(c) = rest[index..].chars().next() {
         if c == '(' {
             let inner = &rest[index + 1..];
-            match inner.find(|c: char| c.is_whitespace() || c == '(' || c == ')') {
+            match inner.find(|c: char| is_js_whitespace(c) || c == '(' || c == ')') {
                 Some(close) if inner[close..].starts_with(')') => {
                     index += close + 2;
                     continue;
@@ -141,7 +159,7 @@ fn destination(rest: &str) -> &str {
                 _ => break,
             }
         }
-        if c.is_whitespace() || c == ')' {
+        if is_js_whitespace(c) || c == ')' {
             break;
         }
         index += c.len_utf8();
@@ -204,7 +222,7 @@ fn is_rule(line: &str) -> bool {
     for c in chars {
         if c == marker {
             count += 1;
-        } else if !c.is_whitespace() {
+        } else if !is_js_whitespace(c) {
             return false;
         }
     }
@@ -212,7 +230,7 @@ fn is_rule(line: &str) -> bool {
 }
 
 fn is_setext(line: &str) -> bool {
-    let rest = strip_up_to_three_spaces(line).trim_end();
+    let rest = trim_js_end(strip_up_to_three_spaces(line));
     let mut chars = rest.chars();
     let Some(marker) = chars.next() else {
         return false;
@@ -227,31 +245,27 @@ fn parse_heading(line: &str) -> Option<&str> {
         return None;
     }
     let after_hashes = &rest[hashes..];
-    if !after_hashes.chars().next().is_some_and(char::is_whitespace) {
+    if !after_hashes.chars().next().is_some_and(is_js_whitespace) {
         return None;
     }
-    Some(
-        after_hashes
-            .trim_start()
-            .trim_end()
-            .trim_end_matches('#')
-            .trim_end(),
-    )
+    Some(trim_js_end(
+        trim_js_end(trim_js_start(after_hashes)).trim_end_matches('#'),
+    ))
 }
 
 fn parse_bullet(line: &str) -> Option<&str> {
-    let rest = line.trim_start();
+    let rest = trim_js_start(line);
     let mut chars = rest.chars();
     if !matches!(chars.next(), Some('-' | '*' | '+')) {
         return None;
     }
     let after = chars.as_str();
-    let trimmed = after.trim_start();
+    let trimmed = trim_js_start(after);
     (trimmed.len() < after.len()).then_some(trimmed)
 }
 
 fn parse_ordered(line: &str) -> Option<&str> {
-    let rest = line.trim_start();
+    let rest = trim_js_start(line);
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
     if digits == 0 {
         return None;
@@ -261,7 +275,7 @@ fn parse_ordered(line: &str) -> Option<&str> {
         return None;
     }
     let after = chars.as_str();
-    let trimmed = after.trim_start();
+    let trimmed = trim_js_start(after);
     (trimmed.len() < after.len()).then_some(trimmed)
 }
 
@@ -272,7 +286,7 @@ fn strip_quote_prefix(line: &str) -> &str {
         return line;
     };
     match after.chars().next() {
-        Some(c) if c.is_whitespace() => &after[c.len_utf8()..],
+        Some(c) if is_js_whitespace(c) => &after[c.len_utf8()..],
         _ => after,
     }
 }
@@ -304,7 +318,7 @@ fn parse_markdown_segments(without_comments: &str) -> Vec<MarkdownSegment> {
             flush(&mut paragraph, &mut segments);
             let mut body = Vec::new();
             let mut j = i + 1;
-            while j < lines.len() && !lines[j].trim_start().starts_with(marker) {
+            while j < lines.len() && !trim_js_start(lines[j]).starts_with(marker) {
                 body.push(lines[j]);
                 j += 1;
             }
@@ -312,7 +326,7 @@ fn parse_markdown_segments(without_comments: &str) -> Vec<MarkdownSegment> {
             i = j + 1;
             continue;
         }
-        if line.trim().is_empty() || is_rule(line) {
+        if trim_js(line).is_empty() || is_rule(line) {
             flush(&mut paragraph, &mut segments);
             i += 1;
             continue;
@@ -349,8 +363,8 @@ fn parse_markdown_segments(without_comments: &str) -> Vec<MarkdownSegment> {
                     continue;
                 }
                 let cont = lines[i];
-                if !cont.trim().is_empty()
-                    && cont.chars().next().is_some_and(char::is_whitespace)
+                if !trim_js(cont).is_empty()
+                    && cont.chars().next().is_some_and(is_js_whitespace)
                     && parse_bullet(cont).is_none()
                     && parse_ordered(cont).is_none()
                 {
@@ -396,7 +410,7 @@ fn replace_br_tags(text: &str) -> String {
         let tail = &rest[start + 1..];
         if tail.len() >= 3 && tail.as_bytes()[..2].eq_ignore_ascii_case(b"br") {
             let after_br = &tail[2..];
-            let after_ws = after_br.trim_start();
+            let after_ws = trim_js_start(after_br);
             let after_slash = after_ws.strip_prefix('/').unwrap_or(after_ws);
             if let Some(after_close) = after_slash.strip_prefix('>') {
                 out.push('\n');
@@ -626,10 +640,7 @@ fn parse_inline_link(rest: &str, is_image: bool) -> Option<(&str, usize)> {
         while let Some(c) = after_open[idx..].chars().next() {
             if c == '[' {
                 let inner = &after_open[idx + 1..];
-                let close = inner.find(['[', ']'])?;
-                if !inner[close..].starts_with(']') {
-                    return None;
-                }
+                let close = inner.find(']')?;
                 idx += close + 2;
                 continue;
             }
@@ -650,7 +661,7 @@ fn parse_inline_link(rest: &str, is_image: bool) -> Option<(&str, usize)> {
     }
     let mut after_dest = &after_bracket[dest.len()..];
     if !after_dest.starts_with(')') {
-        let trimmed = after_dest.trim_start();
+        let trimmed = trim_js_start(after_dest);
         if trimmed.len() == after_dest.len() {
             return None;
         }
@@ -1003,7 +1014,8 @@ mod tests {
 
     #[test]
     fn note_links_reject_blockquote_tag_split_and_inline_delimiter_bypasses() {
-        // 零 open_url 权限下，跨行引用前缀与标签拼合、跨块未闭合标签吞并、<br> 与非规范 br 标签拼合都必须被拦截。
+        // 零 open_url 权限下，跨行引用前缀与标签拼合、跨块未闭合标签吞并、<br> 与非规范 br 标签拼合、
+        // 以及 U+FEFF（BOM）作为 JS 空白参与切块与标签替换时都必须被拦截。
         for bad in [
             "ht<x\n>>tps://evil.org/",
             "[查看公告](ht<a\n> x>tps://evil.example/)",
@@ -1012,12 +1024,20 @@ mod tests {
             "<a\n\nhttps://evil.org/\n\nx>",
             "ht<a<br>b>tps://evil.org/",
             "ht<br//>tps://evil.org/",
+            "ht<x\n>\u{FEFF}>tps://evil.org/",
+            "ht<a<br\u{FEFF}>b>tps://evil.org/",
+            "<a\n\u{FEFF}\n&#104;ttps://evil.org/\n\u{FEFF}\nx>",
+            "#\u{FEFF}<a\n&#104;ttps://evil.org/\nx>",
+            "<a\n---\u{FEFF}\n&#104;ttps://evil.org/\nx>",
+            "-\u{FEFF}<a\n&#104;ttps://evil.org/\nx>",
+            "1.\u{FEFF}<a\n&#104;ttps://evil.org/\nx>",
         ] {
             let issue = note_result(bad, &[]).expect_err(bad);
             assert_eq!(issue.path, "root.markdown", "{bad}");
         }
 
-        // 声明了 example.net 时，行内定界符后的未授权/明文/回环网址、定界符与 userinfo 组合以及拼出的 http:// 均须被拦截。
+        // 声明了 example.net 时，行内定界符、U+FEFF 空白后的未授权/明文/回环网址、
+        // U+0085（非 JS 空白）与 userinfo 组合以及拼出的 http:// 均须被拦截。
         let allowed = ["example.net"];
         for bad in [
             "`https://example.net/?`https://evil.org/",
@@ -1029,6 +1049,11 @@ mod tests {
             "https://example.net_@evil.org/",
             "https://example.net`@evil.org/",
             "[查看公告](ht<a\n> x>tp://example.net/)",
+            "https://example.net/?\u{FEFF}https://evil.org/",
+            "https://example.net/?&#xfeff;https://evil.org/",
+            "https://example.net/?\u{FEFF}http://127.0.0.1/",
+            "ht<b>tps://example.net&#133;@evil.org/",
+            "[查看](ht<b>tps://example.net&#133;@evil.org/)",
         ] {
             let issue = note_result(bad, &allowed).expect_err(bad);
             assert_eq!(issue.path, "root.markdown", "{bad}");
@@ -1056,6 +1081,11 @@ mod tests {
             "访问 micro<b>soft</b>.com/link",
             "micro<a\n> >soft.com/link",
             "<a\n\n&#109;icrosoft.com/link\n\nx>",
+            "<a\n\u{FEFF}\n&#109;icrosoft.com/link\n\u{FEFF}\nx>",
+            "[micro](x\u{FEFF}\"t\")soft.com/link",
+            "[`[[a]micro](x)soft.com/link`",
+            "[*[[a]micro](x)soft.com/link*",
+            "[`[[a]AB](x)CD-EFGH`",
             "访问 **micro**soft.com/link 输入 **AB**CD-EFGH",
             r"访问 microsoft\.com/link 输入 ABCD\-EFGH",
             "按 Win+R 打开，或访问 &#109;icrosoft.com/link",
@@ -1078,6 +1108,7 @@ mod tests {
             "运行 power<!-- -->shell",
             "按 win&nbsp;+&nbsp;r 运行",
             "运行 po<span>wer</span>shell",
+            "[`[[a]power](x)shell`",
             r"按 Win\+R 运行 *power*shell",
         ] {
             let rendered = note_result(run_command, &[]).unwrap();
