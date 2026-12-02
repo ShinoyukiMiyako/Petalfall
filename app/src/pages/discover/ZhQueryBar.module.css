@@ -1,0 +1,19 @@
+/* 第一行写这次按什么搜的，与图标、行尾按钮同在首行；候选按钮比一行文字高，另起一行，不把首行撑高 */
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  min-width: 0;
+}
+
+.others {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-4);
+  min-width: 0;
+}
+
+.othersLabel {
+  margin-right: var(--sk-space-4);
+}

@@ -10,6 +10,7 @@ import {
   conditionParts,
   curseForgeSkipNote,
   DEFAULT_FILTERS,
+  dropStaleZh,
   fitCandidates,
   hasConditions,
   hitKey,
@@ -20,6 +21,7 @@ import {
   PAGE_SIZE,
   parsePlatformTime,
   partialFailure,
+  pickChoice,
   popoverFilterCount,
   projectOrigins,
   resetPopoverFilters,
@@ -34,6 +36,8 @@ import {
   withGameVersion,
   withKind,
   withLoader,
+  withZhChoice,
+  zhChoiceOf,
   type DiscoverFilters,
 } from "./model";
 
@@ -285,6 +289,47 @@ describe("筛选状态的变换", () => {
     expect(conditionParts(f, LABELS)).toEqual(["1.20.1", "Forge", "科技", "CurseForge"]);
     expect(conditionParts({ ...f, kind: "shader", category: null }, LABELS)).toEqual(["1.20.1", "CurseForge"]);
     expect(conditionParts(DEFAULT_FILTERS, LABELS)).toEqual([]);
+  });
+});
+
+describe("中文查询的改选", () => {
+  const searching: DiscoverFilters = { ...DEFAULT_FILTERS, query: "优化 ", kind: "mod" };
+  const picked = withZhChoice(searching, " 优化 ", "pick:mod:2787");
+
+  it("没改选过按 auto；改选记在生效的关键词（去空白）与类型上，随搜索参数发出", () => {
+    expect(searchArgsOf(searching, "优化", []).zh).toBe("auto");
+    expect(picked.zh).toEqual({ query: "优化", kind: "mod", choice: "pick:mod:2787" });
+    expect(searchArgsOf(picked, "优化 ", []).zh).toBe("pick:mod:2787");
+    expect(searchArgsOf(withZhChoice(searching, "优化", "raw"), "优化", []).zh).toBe("raw");
+  });
+
+  it("生效的关键词或类型变了回到 auto；分类、平台、版本、加载器、排序、清除筛选都不影响", () => {
+    expect(zhChoiceOf(picked, "钠")).toBe("auto");
+    expect(zhChoiceOf(withKind(picked, "modpack"), "优化")).toBe("auto");
+    expect(zhChoiceOf(withKind(picked, "mod"), "优化")).toBe("pick:mod:2787");
+    const busy = withLoader(withGameVersion(toggleCategory({ ...picked, platform: "modrinth", sort: "downloads" }, "magic"), "1.20.1"), "forge");
+    expect(zhChoiceOf(busy, "优化")).toBe("pick:mod:2787");
+    expect(zhChoiceOf(clearFilters(busy), "优化")).toBe("pick:mod:2787");
+  });
+
+  it("只在防抖之后的关键词变了才算：搜索框里还在输入时照旧按改选的搜", () => {
+    expect(zhChoiceOf({ ...picked, query: "优化包" }, "优化")).toBe("pick:mod:2787");
+  });
+
+  it("改选不再适用时清掉，改回原来的关键词或类型也从 auto 开始；仍适用或没改选过时原样返回同一个对象", () => {
+    expect(dropStaleZh(picked, "优化")).toBe(picked);
+    expect(dropStaleZh(DEFAULT_FILTERS, "钠")).toBe(DEFAULT_FILTERS);
+    const otherQuery = dropStaleZh(picked, "钠");
+    expect(otherQuery).toEqual({ ...picked, zh: null });
+    expect(zhChoiceOf(otherQuery, "优化")).toBe("auto");
+    const otherKind = dropStaleZh(withKind(picked, "all"), "优化");
+    expect(otherKind.zh).toBeNull();
+    expect(zhChoiceOf(withKind(otherKind, "mod"), "优化")).toBe("auto");
+  });
+
+  it("候选对应的选择是 pick:种类:条目号", () => {
+    expect(pickChoice({ kind: "mod", mcmod_id: 2021 })).toBe("pick:mod:2021");
+    expect(pickChoice({ kind: "modpack", mcmod_id: 365 })).toBe("pick:modpack:365");
   });
 });
 

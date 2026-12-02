@@ -12,7 +12,7 @@ import { pickFile } from "../../shell/platform";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { WindowPortProvider, browserWindowPort, type WindowDropEvent, type WindowPort } from "../../shell/window";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
-import type { ProjectDetail, SearchArgs, SearchEntry, SearchResultDto } from "../../state/queries/discover";
+import type { ProjectDetail, SearchArgs, SearchEntry, SearchResultDto, ZhCandidate, ZhQuery } from "../../state/queries/discover";
 import type { BlockedFileDto, PackModDto } from "../../state/store";
 import { focusByKeyboard, keydown, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../test/fake-bridge";
@@ -1145,6 +1145,151 @@ describe("发现页：失败与离线", () => {
     });
     expect(liveText()).not.toContain("搜索与安装需要联网");
     expect(searchCalls()).toHaveLength(2);
+  });
+});
+
+describe("发现页：中文查询", () => {
+  const SODIUM: ZhCandidate = { kind: "mod", mcmod_id: 2785, zh: "钠", en: "Sodium" };
+  const LITHIUM: ZhCandidate = { kind: "mod", mcmod_id: 2787, zh: "锂", en: "Lithium" };
+  const FO: ZhCandidate = { kind: "modpack", mcmod_id: 365, zh: "极致优化", en: "Fabulously Optimized" };
+
+  /** 像后端那样按选择给出「优化」的改写情况；别的关键词不改写。 */
+  function zhQueryOf(args: IpcArgs): ZhQuery | null {
+    if (args.query !== "优化") return null;
+    switch (args.zh) {
+      case "auto":
+        return { input: "优化", sent: "Sodium", outcome: "auto", used: SODIUM, others: [LITHIUM, FO] };
+      case "pick:mod:2787":
+        return { input: "优化", sent: "Lithium", outcome: "picked", used: LITHIUM, others: [SODIUM, FO] };
+      case "raw":
+        return { input: "优化", sent: "优化", outcome: "raw", used: null, others: [SODIUM, LITHIUM, FO] };
+    }
+    throw new Error(`用例没准备 zh 为 ${String(args.zh)} 的结果`);
+  }
+
+  beforeEach(() => {
+    pages = (args) =>
+      args.cursor === null
+        ? result([entry("A"), entry("B")], { total: 3, next_cursor: CURSOR, zh_query: zhQueryOf(args) })
+        : result([entry("C")], { total: 3, next_cursor: null, zh_query: zhQueryOf(args) });
+  });
+
+  /** 还在场的按钮：退场中（带 inert、正在淡出）的不算。 */
+  const liveButtons = () => [...document.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.closest("[inert]") === null);
+
+  /** 按钮的读屏名：另给了 aria-label 时是它，否则是按钮上显示的字。 */
+  function accessibleName(button: HTMLButtonElement): string | null {
+    const label = button.getAttribute("aria-label");
+    return label === null ? labelOf(button) : label;
+  }
+
+  function liveButton(name: string): HTMLButtonElement {
+    const found = liveButtons().find((b) => accessibleName(b) === name);
+    if (found === undefined) throw new Error(`找不到按钮 ${name}`);
+    return found;
+  }
+
+  /** 说明条上列出的候选。 */
+  const candidates = () => liveButtons().flatMap((b) => {
+    const name = accessibleName(b);
+    return name !== null && name.startsWith("按「") ? [name] : [];
+  });
+
+  async function choose(name: string) {
+    act(() => liveButton(name).click());
+    await flush();
+  }
+
+  async function reachListEnd() {
+    const near = observers.filter((o) => o.options !== undefined && o.options.rootMargin === "0px 0px 600px 0px" && o.targets.length > 0).pop();
+    if (near === undefined) throw new Error("没有观察列表尾");
+    await act(async () => {
+      near.callback([{ isIntersecting: true, target: near.targets[0] } as unknown as IntersectionObserverEntry], {} as IntersectionObserver);
+      await settle();
+    });
+  }
+
+  async function commitQuery(query: string) {
+    typeInto(searchInput(), query);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    await flush();
+  }
+
+  it("说明条随结果出现，写明按哪个候选搜的；点其他候选按 pick 重搜，点「按原文搜索」按 raw 重搜", async () => {
+    await mount({ page: "discover", query: "优化" });
+    expect(searchCalls().map((a) => [a.query, a.zh])).toEqual([["优化", "auto"]]);
+    expect(liveText()).toContain("已按「钠（Sodium）」搜索");
+    expect(candidates()).toEqual(["按「锂（Lithium）」搜索", "按「极致优化（Fabulously Optimized）」搜索"]);
+
+    await choose("按「锂（Lithium）」搜索");
+    expect(lastSearch()).toMatchObject({ query: "优化", zh: "pick:mod:2787", cursor: null });
+    expect(liveText()).toContain("已按「锂（Lithium）」搜索");
+    expect(liveText()).not.toContain("已按「钠（Sodium）」搜索");
+    expect(candidates()).toEqual(["按「钠（Sodium）」搜索", "按「极致优化（Fabulously Optimized）」搜索"]);
+
+    await choose("按原文搜索");
+    expect(lastSearch()).toMatchObject({ query: "优化", zh: "raw", cursor: null });
+    expect(liveText()).toContain("已按原文搜索");
+    expect(candidates()).toEqual(["按「钠（Sodium）」搜索", "按「锂（Lithium）」搜索", "按「极致优化（Fabulously Optimized）」搜索"]);
+    expect(liveButtons().map(accessibleName)).not.toContain("按原文搜索");
+    expect(searchCalls().map((a) => a.zh)).toEqual(["auto", "pick:mod:2787", "raw"]);
+  });
+
+  it("往下翻页原样带着改选", async () => {
+    await mount({ page: "discover", query: "优化" });
+    await choose("按「锂（Lithium）」搜索");
+    await reachListEnd();
+    expect(lastSearch()).toMatchObject({ query: "优化", cursor: CURSOR, zh: "pick:mod:2787" });
+    expect(cardTitles()).toEqual(["资源 A，查看详情", "资源 B，查看详情", "资源 C，查看详情"]);
+  });
+
+  it("离开发现页再回来：恢复改选与说明条，接着翻页也带着它", async () => {
+    await mount({ page: "discover", query: "优化" });
+    await choose("按「锂（Lithium）」搜索");
+    view?.unmount();
+    view = undefined;
+
+    const before = searchCalls().length;
+    await mount();
+    expect(searchInput().value).toBe("优化");
+    expect(liveText()).toContain("已按「锂（Lithium）」搜索");
+    expect(searchCalls().slice(before).every((a) => a.zh === "pick:mod:2787")).toBe(true);
+    await reachListEnd();
+    expect(lastSearch()).toMatchObject({ query: "优化", cursor: CURSOR, zh: "pick:mod:2787" });
+  });
+
+  it("换了生效的关键词或类型回到 auto：输入期间不拿旧关键词按 auto 重搜，改回原来的关键词也不再沿用改选", async () => {
+    await mount({ page: "discover", query: "优化" });
+    await choose("按「锂（Lithium）」搜索");
+
+    typeInto(searchInput(), "钠");
+    await flush();
+    // 旧关键词「优化」按 auto 的那一页还在缓存里：要是输入当下就回到 auto，说明条会先闪回按钠搜的那条
+    expect(searchCalls().map((a) => [a.query, a.zh])).toEqual([
+      ["优化", "auto"],
+      ["优化", "pick:mod:2787"],
+    ]);
+    expect(liveText()).toContain("已按「锂（Lithium）」搜索");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    await flush();
+    expect(lastSearch()).toMatchObject({ query: "钠", zh: "auto" });
+    expect(liveText()).not.toContain("已按");
+
+    await commitQuery("优化");
+    expect(liveText()).toContain("已按「钠（Sodium）」搜索");
+    expect(searchCalls().filter((a) => a.zh === "pick:mod:2787")).toHaveLength(1);
+
+    await choose("按「锂（Lithium）」搜索");
+    const modTab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === "Mod");
+    if (modTab === undefined) throw new Error("找不到 Mod 标签");
+    act(() => modTab.click());
+    await flush();
+    expect(lastSearch()).toMatchObject({ query: "优化", resourceTypes: ["mod"], zh: "auto" });
+    expect(liveText()).toContain("已按「钠（Sodium）」搜索");
   });
 });
 

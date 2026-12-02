@@ -11,7 +11,7 @@ import { fade, type PanelFrom } from "../../lib/motion";
 import { useReflow } from "../../lib/reflow";
 import { useNav, useShell } from "../../shell/shell";
 import { useLauncherSelector, useNow } from "../../state/launcher";
-import { useInstalledSources, type SearchEntry } from "../../state/queries/discover";
+import { useInstalledSources, type SearchEntry, type ZhChoice } from "../../state/queries/discover";
 import { invalidate } from "../../state/resource";
 import type { DiscoverKind, PageProps } from "../../state/route";
 import { Appear } from "../../ui/Appear";
@@ -38,6 +38,7 @@ import {
   curseForgeSkipNote,
   DEFAULT_FILTERS,
   DISCOVER_KINDS,
+  dropStaleZh,
   fitCandidates,
   hasConditions,
   hitKey,
@@ -54,12 +55,14 @@ import {
   searchArgsOf,
   withFitInstance,
   withKind,
+  withZhChoice,
   type DiscoverFilters,
 } from "./model";
 import { ResultCard, SkeletonGrid } from "./ResultCard";
 import { readSnapshot, writeSnapshot } from "./session";
 import { SearchHero, Toolbar } from "./Toolbar";
 import { useResultPages, type ResultPages } from "./useResultPages";
+import { ZhQueryBar, zhQueryKey } from "./ZhQueryBar";
 
 export default function DiscoverPage({ route }: PageProps<"discover">) {
   // 只订阅实例列表与它是否读到：装 Mod 期间下载进度每 100 ms 一次，整份订阅会让全部结果卡跟着重渲染
@@ -97,6 +100,12 @@ export default function DiscoverPage({ route }: PageProps<"discover">) {
   const candidates = fitCandidates(instances);
   if (filters.fitInstance !== null && instancesReady && liveFitInstance(filters, candidates) === null) {
     setFilters(withFitInstance(filters, null));
+  }
+
+  // 生效的关键词或类型变了：说明条上的改选不再适用（搜索已按 auto），一并清掉，改回原来的关键词也不再沿用。
+  // 按函数更新：同一次渲染里上面可能刚清过适配实例
+  if (dropStaleZh(filters, committedQuery) !== filters) {
+    setFilters((current) => dropStaleZh(current, committedQuery));
   }
 
   // 生效的关键词与类型写回路由：命令面板与历史项都能看到当前搜的是什么。
@@ -244,6 +253,7 @@ export default function DiscoverPage({ route }: PageProps<"discover">) {
                 container={container}
                 onOpen={open}
                 onClearFilters={() => setFilters(clearFilters(filters))}
+                onZh={(choice) => setFilters(withZhChoice(filters, committedQuery, choice))}
               />
             </TabPanel>
           }
@@ -290,9 +300,11 @@ interface ResultsProps {
   container: HTMLElement | null;
   onOpen: (entry: SearchEntry) => void;
   onClearFilters: () => void;
+  /** 说明条上改选中文查询的候选或改按原文。 */
+  onZh: (choice: ZhChoice) => void;
 }
 
-function Results({ filters, committedQuery, pages, online, now, instances, installed, container, onOpen, onClearFilters }: ResultsProps) {
+function Results({ filters, committedQuery, pages, online, now, instances, installed, container, onOpen, onClearFilters, onZh }: ResultsProps) {
   const { tier } = useShell();
   // 说明行折行、部分失败的提示条出没时，下面的结果区滑到新位置
   const reflow = useReflow<HTMLDivElement>();
@@ -370,6 +382,10 @@ function Results({ filters, committedQuery, pages, online, now, instances, insta
 
   // 失败与超时不等骨架停满：结局已经定了，直接换成空状态
   const view: LoadingView = failed ? "content" : gate.view;
+
+  // 中文查询的说明条与部分失败的说明同一种出没：随结果一起出现，换了处理方式时新旧交叉淡化
+  const zh = first === null ? null : first.zh_query;
+  const zhNote = view === "content" && !failed && zh !== null ? <ZhQueryBar key={zhQueryKey(zh)} zh={zh} onChoose={onZh} /> : null;
 
   // 部分失败的说明随结果一起出现：它在结果区外面，出现时自己淡入，结果区由让位滑下去，与骨架换结果的交叉淡入同一拍
   const partialNote =
@@ -501,7 +517,10 @@ function Results({ filters, committedQuery, pages, online, now, instances, insta
   return (
     <div ref={reflow} className={styles.panelBody}>
       {info}
-      <Appear>{partialNote}</Appear>
+      <Appear>
+        {zhNote}
+        {partialNote}
+      </Appear>
       {/* 加载中骨架照常占住一整页结果的高度（等待期看不见）：换条件时结果区不塌、滚动位置不被夹回；结果到了与骨架交叉淡入 */}
       <Loadable view={view} skeleton={<SkeletonGrid tier={tier} />}>
         {() => {
