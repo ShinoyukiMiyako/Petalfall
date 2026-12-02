@@ -3,6 +3,7 @@
 import type { Platform } from "../domain/types";
 import { invoke } from "./bridge";
 import { isIpcError } from "./errors";
+import type { ModLoader, ReleaseChannel } from "./mods";
 
 export type PackFormat = "modrinth" | "curseforge";
 export type PackLoaderKind = "fabric" | "quilt" | "forge" | "neoforge";
@@ -176,6 +177,27 @@ export const claimBlockedFiles = (folder: string, files: readonly BlockedFileDto
 
 /** 系统的下载文件夹，选文件夹对话框的默认位置；找不到时报 io。 */
 export const downloadsFolder = (): Promise<string> => invoke<string>("downloads_folder");
+
+/** 平台上的一个整合包版本（check_modpack_update 的出参用）。 */
+export interface ModpackVersionBriefDto {
+  version_id: string;
+  version_number: string;
+  name: string;
+  release_channel: ReleaseChannel;
+  /** ISO 8601。 */
+  date_published: string;
+  game_versions: string[];
+  loaders: ModLoader[];
+}
+
+export type ModpackUpdateCheckDto =
+  | { kind: "not_checked" }
+  | { kind: "current_missing"; checked_at_ms: number }
+  | { kind: "checked"; checked_at_ms: number; newer: ModpackVersionBriefDto | null; other_line: ModpackVersionBriefDto | null };
+
+/** 整合包实例在平台上有没有新版本；只读。 */
+export const checkModpackUpdate = (versionId: string): Promise<ModpackUpdateCheckDto> =>
+  invoke<ModpackUpdateCheckDto>("check_modpack_update", { versionId });
 
 function field(record: Record<string, unknown>, key: string, where: string): unknown {
   if (!(key in record)) throw new Error(`${where} 缺少 ${key}`);

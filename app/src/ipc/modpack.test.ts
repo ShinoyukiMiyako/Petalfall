@@ -14,6 +14,7 @@ import { mockRevealedPaths } from "./mock/handlers/instances";
 import {
   EXPORT_EXTRAS,
   blockedFilesOf,
+  checkModpackUpdate,
   claimBlockedFiles,
   downloadsFolder,
   exportModpack,
@@ -91,6 +92,12 @@ describe("Tauri 里参数键与 Rust 形参一致", () => {
       ["summarize_platform_modpack", { platform: "modrinth", projectId: "1KVo5zza", versionId: "v14" }],
       ["install_modpack", { taskId: "t-mp", gameDir: mockGameDir(), source: { kind: "platform", platform: "modrinth", project_id: "1KVo5zza", version_id: "v14" }, name: null, excludedOptional: ["mods/a.jar"] }],
     ]);
+  });
+
+  it("新版本检查：以 versionId 调 check_modpack_update", async () => {
+    vi.mocked(tauriInvoke).mockResolvedValueOnce({ kind: "not_checked" });
+    await checkModpackUpdate("樱花整合包");
+    expect(vi.mocked(tauriInvoke).mock.calls).toEqual([["check_modpack_update", { versionId: "樱花整合包" }]]);
   });
 });
 

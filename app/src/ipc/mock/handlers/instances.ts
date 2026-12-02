@@ -907,6 +907,13 @@ export function mockInstanceFacts(id: string): { mc_version: string; loaders: st
   return { mc_version: found.dto.mc_version, loaders: found.dto.loaders.map((l) => l.kind) };
 }
 
+/** 实例导入时记下的整合包；手动新建的实例为 null。实例不存在时调用是用法错误。 */
+export function mockInstanceModpack(id: string): InstanceModpackDto | null {
+  const found = find(id);
+  if (found === undefined) throw new Error(`mock 实例 ${id} 不存在`);
+  return found.modpack;
+}
+
 /** 别的领域 mock 新建出的实例（整合包导入）记进实例列表，与后端「导入后 list_instances 能看到」一致。 */
 export function addMockInstance(
   id: string,

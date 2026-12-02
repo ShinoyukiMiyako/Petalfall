@@ -98,6 +98,7 @@ import { describeError, errorRecord, gameDirDataRejectionOf, itemFailureReason }
 import { MANUAL_LOGIN, type DeviceLogin, type LoginIntent, type LoginKind, type LoginState } from "./login";
 import { network as appNetwork, type NetworkMonitor } from "./online";
 import { MODPACK_SUMMARY_RESOURCE } from "./queries/discover";
+import { MODPACK_UPDATE_RESOURCE } from "./queries/modpack-follow";
 import { invalidate as invalidateResources, resources } from "./resource";
 import type { Route } from "./route";
 import { gameDirectoryBusy } from "./selectors";
@@ -946,6 +947,7 @@ const GAME_DIR_SCOPED_RESOURCES = [
   "play-stats",
   "servers:known",
   WORLD_BACKUPS_RESOURCE,
+  MODPACK_UPDATE_RESOURCE,
 ] as const;
 
 /**
@@ -954,7 +956,7 @@ const GAME_DIR_SCOPED_RESOURCES = [
  * 所以 id 一落到新实例上就丢掉它们。不在改名当时丢原 id 的：改名发起的页面那一刻还订阅着原 id，失效会让它按已经不在的
  * 实例重取、在缓存里留下一条报错。
  */
-const INSTANCE_SCOPED_RESOURCES = ["mods", "content", "history", "crash", "log", "settings", "mod-updates", "mod-changelog", "plan", "memory-advice", WORLD_BACKUPS_RESOURCE] as const;
+const INSTANCE_SCOPED_RESOURCES = ["mods", "content", "history", "crash", "log", "settings", "mod-updates", "mod-changelog", "plan", "memory-advice", WORLD_BACKUPS_RESOURCE, MODPACK_UPDATE_RESOURCE] as const;
 
 /** 批量动作里失败几项的通知正文：后端给的原因只有一种时照写原文，不止一种时不挑一条代表全部。 */
 function batchFailureReason(errors: readonly { code: string; message: string; detail?: unknown }[]): string {

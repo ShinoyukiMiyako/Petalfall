@@ -11,8 +11,8 @@ use petalfall_core::{
     ExportBundledMod, ExportExtra, ExportMatch, GameSlot, ImportSelection, InstanceDirCreated,
     InstanceModpack, MarkerError, MarkerSettlement, ModpackExportOptions, ModpackExportOutcome,
     ModpackExportPreview, ModpackExportTarget, ModpackInstallOutcome, ModpackPreview,
-    ModpackSource, ModpackSummary, PackFileAvailability, PackFileOrigin, PackFormat, PackLoader,
-    PackModEntry, Petalfall,
+    ModpackSource, ModpackSummary, ModpackUpdateCheck, PackFileAvailability, PackFileOrigin,
+    PackFormat, PackLoader, PackModEntry, Petalfall,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -218,6 +218,18 @@ fn summary_dto(summary: ModpackSummary) -> ModpackSummaryDto {
         override_files: summary.override_files,
         override_bytes: summary.override_bytes,
     }
+}
+
+/// 整合包实例在平台上有没有新版本（这一版只查 Modrinth）。只读：不写文件、不占实例、不登记任务。
+/// 实例不存在报 `version_not_installed`；平台请求失败照常报错，网络层失败带 `detail.network`。
+#[tauri::command]
+pub async fn check_modpack_update(
+    version_id: String,
+    facade: State<'_, Facade>,
+) -> Result<ModpackUpdateCheck, CommandError> {
+    let version_id = non_blank("version_id", &version_id)?;
+    let petalfall = facade.snapshot().await;
+    Ok(petalfall.check_modpack_update(version_id).await?)
 }
 
 /// 整合包导入结果 DTO。

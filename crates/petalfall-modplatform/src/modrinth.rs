@@ -688,6 +688,10 @@ pub struct ModrinthVersion {
     pub downloads: u64,
     /// 文件列表。
     pub files: Vec<ModrinthFile>,
+    /// 版本状态：listed、archived、draft、unlisted、scheduled、unknown。响应里没有这一项时为 `None`，
+    /// 整合包的新版本检查按不可用处理。
+    #[serde(default)]
+    pub status: Option<String>,
 }
 
 impl ModrinthVersion {
@@ -1547,5 +1551,28 @@ mod tests {
         assert_eq!(info.file_size, Some(7));
         // 该文件没给 sha1，不能伪造一个空串。
         assert_eq!(info.sha1, None);
+    }
+
+    #[test]
+    fn version_status_is_read_when_present_and_none_when_absent() {
+        let without = version_json(
+            "release",
+            serde_json::json!(["fabric"]),
+            serde_json::json!([]),
+        );
+        assert_eq!(without.status, None);
+
+        let with: ModrinthVersion = serde_json::from_value(serde_json::json!({
+            "id": "IZskiJmZ",
+            "project_id": "AANobbMI",
+            "name": "Sodium 0.5.3",
+            "version_number": "mc1.20.1-0.5.3",
+            "version_type": "release",
+            "date_published": "2026-01-02T03:04:05Z",
+            "files": [],
+            "status": "listed"
+        }))
+        .unwrap();
+        assert_eq!(with.status.as_deref(), Some("listed"));
     }
 }
