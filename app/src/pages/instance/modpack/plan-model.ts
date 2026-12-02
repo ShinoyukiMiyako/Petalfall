@@ -3,8 +3,9 @@
 // 版本号、游戏版本、加载器版本、路径都是第三方文字：写成纯文字的经 thirdPartyPlain，路径留给 ThirdPartyText 画。
 
 import { LOADER_NAME } from "../../../copy/flows";
+import { PACK_GATE_COPY } from "../../../copy/pack-follow";
 import { thirdPartyPlain } from "../../../domain/third-party-text";
-import { formatBytes } from "../../../domain/format";
+import { formatBytes, formatCount, formatDate } from "../../../domain/format";
 import { errorRecord, networkFailureOf } from "../../../state/errors";
 import {
   GATE_RULES,
@@ -106,6 +107,12 @@ function aroundPath(template: (path: string) => string): { lead: string; tail: s
   return { lead: parts[0], tail: parts[1] };
 }
 
+function formatCreatedAt(raw: string | null): string | null {
+  if (raw === null) return null;
+  const ms = Date.parse(raw);
+  return Number.isNaN(ms) ? null : formatDate(ms);
+}
+
 function reasonLine(reason: ConfirmReasonDto): ReasonLine {
   const copy = MODPACK_PLAN_COPY.reason;
   const whole = (text: string): ReasonLine => ({ key: reason.key, lead: text, path: null, tail: "" });
@@ -114,6 +121,16 @@ function reasonLine(reason: ConfirmReasonDto): ReasonLine {
       return { key: reason.key, path: reason.path, ...aroundPath(copy[reason.rule]) };
     case "modified_after_publish":
       return whole(copy.modifiedAfterPublish);
+    case "new_uploader":
+      return whole(PACK_GATE_COPY.confirmReason.newUploader);
+    case "new_dependency":
+      return whole(
+        PACK_GATE_COPY.confirmReason.newDependency(
+          thirdPartyPlain(reason.title, "project_name"),
+          formatCreatedAt(reason.created_at),
+          formatCount(reason.downloads),
+        ),
+      );
     case "line_change":
       return whole(copy.lineChange(formatPackLine(reason.from, null), formatPackLine(reason.to, null)));
     case "downgrade":
@@ -126,16 +143,18 @@ function reasonLine(reason: ConfirmReasonDto): ReasonLine {
 }
 
 /**
- * 理由的先后：发布后被改与整合包自带的程序关乎这台电脑，排在前面；换线、降级关乎存档，其次；
- * 大量删除与下载量最后。整合包自带的文件按规则、再按路径排，同一份计划每次排得一样。
+ * 理由的先后：发布后被改、整合包自带的程序与来源信号（新上传者、新依赖）关乎这台电脑，排在前面；换线、降级关乎存档，其次；
+ * 大量删除与下载量最后。整合包自带的文件按规则、再按路径排，新依赖按平台与工程编号排，同一份计划每次排得一样。
  */
 const REASON_RANK: Readonly<Record<ConfirmReasonDto["kind"], number>> = {
   modified_after_publish: 0,
   content: 1,
-  line_change: 2,
-  downgrade: 3,
-  mass_delete: 4,
-  large_download: 5,
+  new_uploader: 2,
+  new_dependency: 3,
+  line_change: 4,
+  downgrade: 5,
+  mass_delete: 6,
+  large_download: 7,
 };
 
 function compareReasons(a: ConfirmReasonDto, b: ConfirmReasonDto): number {
@@ -146,11 +165,16 @@ function compareReasons(a: ConfirmReasonDto, b: ConfirmReasonDto): number {
     if (rule !== 0) return rule;
     return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
   }
+  if (a.kind === "new_dependency" && b.kind === "new_dependency") {
+    if (a.platform !== b.platform) return a.platform < b.platform ? -1 : 1;
+    if (a.project_id !== b.project_id) return a.project_id < b.project_id ? -1 : 1;
+    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+  }
   return 0;
 }
 
 /** 逐条显示的理由，已排好先后。 */
-export function reasonLines(plan: ModpackPlanDto): ReasonLine[] {
+export function reasonLines(plan: Pick<ModpackPlanDto, "reasons">): ReasonLine[] {
   return [...plan.reasons].sort(compareReasons).map(reasonLine);
 }
 

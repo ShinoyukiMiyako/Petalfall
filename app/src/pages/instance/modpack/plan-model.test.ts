@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { PACK_GATE_COPY } from "../../../copy/pack-follow";
 import { THIRD_PARTY_COPY } from "../../../copy/third-party";
+import { formatDate } from "../../../domain/format";
 import { IpcError } from "../../../ipc/errors";
 import type { ConfirmReasonDto, ModpackPlanDto } from "../../../state/queries/modpack";
 import { modpackPlanDto, modpackVersionDto } from "../../../test/modpack-update";
@@ -69,14 +71,34 @@ describe("需要确认的理由", () => {
     ]);
   });
 
-  it("先后固定：发布后被改、整合包自带的程序（按规则再按路径）、换线、降级、大量删除、下载量，与后端给的顺序无关", () => {
+  it("来源信号理由：新依赖经第三方过滤并格式化创建时间与下载量，新上传者取统一说法", () => {
+    const createdAt = "2026-11-20T08:00:00Z";
+    const reasons: ConfirmReasonDto[] = [
+      { key: "uploader:u2", kind: "new_uploader", uploader_id: "u2" },
+      { key: "dep:m1", kind: "new_dependency", platform: "modrinth", project_id: "m1", title: "Fresh Lib", created_at: createdAt, downloads: 320 },
+      { key: "dep:m2", kind: "new_dependency", platform: "modrinth", project_id: "m2", title: "No Date Mod", created_at: null, downloads: 12_500 },
+      { key: "dep:m3", kind: "new_dependency", platform: "modrinth", project_id: "m3", title: "aka.ms/login", created_at: "not-a-date", downloads: 12 },
+    ];
+    expect(sentence(modpackPlanDto({ reasons }))).toEqual([
+      PACK_GATE_COPY.confirmReason.newUploader,
+      `新增依赖「Fresh Lib」（创建于 ${formatDate(Date.parse(createdAt))}，总下载量 320）`,
+      "新增依赖「No Date Mod」（总下载量 1.3 万）",
+      `新增依赖「${THIRD_PARTY_COPY.hidden}」（总下载量 12）`,
+    ]);
+  });
+
+  it("先后固定：发布后被改、整合包自带的程序（按规则再按路径）、新上传者、新依赖（按平台再按工程编号）、换线、降级、大量删除、下载量，与后端给的顺序无关", () => {
     const reasons: ConfirmReasonDto[] = [
       { key: "big", kind: "large_download", bytes: 1024 },
       { key: "content:z.exe", kind: "content", path: "z.exe", rule: "executable_ext" },
+      { key: "dep:mr-b", kind: "new_dependency", platform: "modrinth", project_id: "b2", title: "B", created_at: null, downloads: 10 },
       { key: "mass", kind: "mass_delete", removed: 3, tracked: 4 },
       { key: "content:b.zip", kind: "content", path: "b.zip", rule: "binary_header" },
+      { key: "uploader", kind: "new_uploader", uploader_id: "u9" },
       { key: "content:mods/b.jar", kind: "content", path: "mods/b.jar", rule: "mods_dir" },
+      { key: "dep:cf-a", kind: "new_dependency", platform: "curseforge", project_id: "900", title: "CF", created_at: null, downloads: 5 },
       { key: "down", kind: "downgrade", older_mods: [] },
+      { key: "dep:mr-a", kind: "new_dependency", platform: "modrinth", project_id: "a1", title: "A", created_at: null, downloads: 20 },
       { key: "content:mods/a.jar", kind: "content", path: "mods/a.jar", rule: "mods_dir" },
       { key: "line", kind: "line_change", from: FABRIC_LINE, to: NEW_LINE },
       { key: "changed", kind: "modified_after_publish", version_id: "fo-650" },
@@ -87,6 +109,10 @@ describe("需要确认的理由", () => {
       "content:mods/b.jar",
       "content:b.zip",
       "content:z.exe",
+      "uploader",
+      "dep:cf-a",
+      "dep:mr-a",
+      "dep:mr-b",
       "line",
       "down",
       "mass",

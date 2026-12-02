@@ -2,6 +2,7 @@
 // 只做推导，不取数、不渲染。版本号这类第三方文字在这里过滤成纯文字（下拉选项与按钮只收纯文字）。
 
 import { EXTRA_LOADER_NAME, LOADER_NAME } from "../../../copy/flows";
+import { PACK_GATE_COPY } from "../../../copy/pack-follow";
 import type { InstanceSummary } from "../../../domain/adapt";
 import { formatBytes, formatDate } from "../../../domain/format";
 import { thirdPartyPlain } from "../../../domain/third-party-text";
@@ -224,6 +225,10 @@ function fromCheck(check: ModpackUpdateCheckDto): CheckState | null {
         line: check.newer === null ? { kind: "up_to_date" } : { kind: "newer", version: thirdPartyPlain(check.newer.version_number, "version") },
         checkedAt: check.checked_at_ms,
       };
+    case "unreachable":
+      return { line: { kind: "offline" }, checkedAt: null };
+    case "platform_malware":
+      return { line: { kind: "failed", message: PACK_GATE_COPY.blocked.cause.platform_malware }, checkedAt: check.checked_at_ms };
   }
 }
 
