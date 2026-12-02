@@ -14,6 +14,7 @@
 // 本体受限没认领时也是进了拿包那一步才失败，这里在报任何步骤之前就查这些、占名字，跳过的不是可选文件、名字不合格、重名
 // 与本体没认领时一条事件都不推；默认设置不真的套，只按配置报那一步，后端套上了文件时的那句阶段文字没有。
 // 导出读 Mod mock 里的同一份 mods 目录与卷宗，额外项的文件数与体积用固定表（浏览器里没有磁盘）。
+// 导入成功时在整合包就地更新的假后端（handlers/modpack-sync）里建好整合包记录；就地更新的假任务借这里的节奏与装原版、加载器的假步骤。
 
 import type { InstallPhase } from "../../../domain/types";
 import type { PlatformId } from "../../discover";
@@ -41,12 +42,12 @@ import type {
   PackModDto,
 } from "../../modpack";
 import { DISTRIBUTION_BLOCKED, EXPORT_EXTRAS, parseBlockedFiles } from "../../modpack";
-import type { ModLoader } from "../../mods";
 import { findMockSource, type MockPackManifest } from "../catalog";
 import type { MockArgs, MockHandlers } from "../types";
 import { ensureMockGameDir, MOCK_DATA_DIR, mockDownloadRestrictedCurseforgeFiles, mockNewInstanceTemplate, mockWatchDownloadsForCurseforgeFiles, tauriArgError } from "./config";
 import { MOCK_GAME_DIR, argReader, emitCoreEvent, parsePlatform, runMockTask } from "./discover";
 import { NAME_MESSAGES, acquireMockInstance, acquireMockInstanceWithBases, addMockInstance, ensureMockSavesSettledForReading, handlers as instanceHandlers, markMockSavesRead, recordMockExport, mockInstanceFacts, mockInstanceIds, mockInstanceModpack, mockInstanceWorlds, MOCK_INSTALL_STEPS, MOCK_STEP_MS, phase, type MockInstanceHold } from "./instances";
+import { checkMockModpackUpdate, recordMockModpackImport } from "./modpack-sync";
 import { DISABLED_SUFFIX, ledgerKey, mockInstance, mockModsDir, placeMockPackMods } from "./mods";
 import { isMockTaskCancelled } from "./tasks";
 
@@ -360,34 +361,45 @@ function loaderDto(loader: PackLoader | null) {
  * 同一拍（MOCK_STEP_MS）：导入里报下载的一步走 1.5 秒、整次十几秒，导出整次 3 秒，总进度与阶段进度两条都看得清。
  */
 export type MockModpackPace = "fast" | "preview";
-/** 每一拍的毫秒数；0 是只让出一次事件循环。 */
-const PACE_STEP_MS: Readonly<Record<MockModpackPace, number>> = { fast: 0, preview: MOCK_STEP_MS };
-/** 一批假下载推的快照条数，与假安装一致。 */
-const BATCH_SNAPSHOTS = MOCK_INSTALL_STEPS;
+
+/**
+ * 每一拍的毫秒数；0 是只让出一次事件循环。实例领域的常量一律在调用时读：这个模块经就地更新的假后端与实例领域互相引用，
+ * 先于实例领域求值时，模块顶层读到的还是未初始化的绑定。
+ */
+function paceStepMsOf(pace: MockModpackPace): number {
+  return pace === "fast" ? 0 : MOCK_STEP_MS;
+}
 /** 不报下载的一步停的拍数：预览里看得见它，又比报下载的步骤短。 */
 const IDLE_STEPS = 2;
-let paceStepMs = PACE_STEP_MS.fast;
+/** 起步是快节奏。 */
+let paceStepMs = 0;
 
 /** 换假导入与假导出的节奏。不随 reset 复位：它与命令延迟一样是看界面用的开关，不是假数据。 */
 export function setMockModpackPace(pace: MockModpackPace): void {
-  paceStepMs = PACE_STEP_MS[pace];
+  paceStepMs = paceStepMsOf(pace);
 }
 
 /**
- * 等一拍，等完查取消。快节奏在 Node 里用 setImmediate：开着假计时器的用例照样要推时钟才走，假时钟上每拍约 1 ms，
+ * 等一拍，不查取消。快节奏在 Node 里用 setImmediate：开着假计时器的用例照样要推时钟才走，假时钟上每拍约 1 ms，
  * 一次导入或导出都不超过原来的 4 拍 x 15 ms；浏览器里没有 setImmediate，退回 0 ms 的计时器。
+ * 整合包就地更新的假任务也按这个节奏走：进了替换文件那一步之后不再理会取消，只等不查。
  */
-async function paceTick(taskId: string): Promise<void> {
-  await new Promise<void>((resolve) => {
+export function paceWait(): Promise<void> {
+  return new Promise<void>((resolve) => {
     if (paceStepMs > 0) setTimeout(resolve, paceStepMs);
     else if (typeof setImmediate === "function") setImmediate(resolve);
     else setTimeout(resolve, 0);
   });
+}
+
+/** 等一拍，等完查取消。 */
+export async function paceTick(taskId: string): Promise<void> {
+  await paceWait();
   cancelledCheck(taskId);
 }
 
 /** 不报进度的一步：停 IDLE_STEPS 拍，期间被取消即以 cancelled 拒绝。 */
-async function idleStep(taskId: string): Promise<void> {
+export async function idleStep(taskId: string): Promise<void> {
   for (let tick = 0; tick < IDLE_STEPS; tick++) await paceTick(taskId);
 }
 
@@ -399,15 +411,16 @@ interface MockBatch {
 }
 
 /**
- * 一批假下载：BATCH_SNAPSHOTS 条快照，每条之前等一拍。字节按拍匀速走，单个文件的一批也看得出在走；文件数跟着取整，
- * 最后一条才全部下完（前端不认一出现就下完的批次）。速度按预览的节奏算，测试不看它。
+ * 一批假下载：与假安装一样推 MOCK_INSTALL_STEPS 条快照，每条之前等一拍。字节按拍匀速走，单个文件的一批也看得出在走；
+ * 文件数跟着取整，最后一条才全部下完（前端不认一出现就下完的批次）。速度按预览的节奏算，测试不看它。
  */
-async function fakeBatch(taskId: string, batch: MockBatch): Promise<void> {
-  const speed = Math.round(batch.bytes / ((BATCH_SNAPSHOTS * MOCK_STEP_MS) / 1000));
-  for (let step = 1; step <= BATCH_SNAPSHOTS; step++) {
+export async function fakeBatch(taskId: string, batch: MockBatch): Promise<void> {
+  const snapshots = MOCK_INSTALL_STEPS;
+  const speed = Math.round(batch.bytes / ((snapshots * MOCK_STEP_MS) / 1000));
+  for (let step = 1; step <= snapshots; step++) {
     await paceTick(taskId);
-    const bytes = Math.round((batch.bytes * step) / BATCH_SNAPSHOTS);
-    const finished = step === BATCH_SNAPSHOTS ? batch.files : Math.floor((batch.files * step) / BATCH_SNAPSHOTS);
+    const bytes = Math.round((batch.bytes * step) / snapshots);
+    const finished = step === snapshots ? batch.files : Math.floor((batch.files * step) / snapshots);
     emitCoreEvent({ task_id: taskId, kind: "download", total: batch.files, finished, bytes, total_bytes: batch.bytes, transferred: bytes, speed });
   }
 }
@@ -477,6 +490,17 @@ async function walk(taskId: string, plan: readonly InstallPhase[], key: InstallP
     return;
   }
   await idleStep(taskId);
+}
+
+/** 就地更新换了游戏版本或加载器版本时插进步骤表的那几步：原版四步加加载器各步，与导入同一口径。 */
+export function runtimeSteps(loader: PackLoader): InstallPhase[] {
+  return ["metadata", "libraries", "assets", "natives", ...loaderSteps(loader)];
+}
+
+/** 走一步装原版或加载器的假步骤，下载量与导入时同一张表。 */
+export async function walkRuntimeStep(taskId: string, plan: readonly InstallPhase[], key: InstallPhase): Promise<void> {
+  if (!isRuntimeStep(key)) throw new Error(`步骤 ${key} 不是装原版或加载器的步骤`);
+  await walk(taskId, plan, key, RUNTIME_BATCHES[key]);
 }
 
 function installModpack(args: MockArgs): Promise<ModpackInstallOutcomeDto> {
@@ -560,6 +584,8 @@ function installModpack(args: MockArgs): Promise<ModpackInstallOutcomeDto> {
     };
     addMockInstance(name, pack.minecraft, loaderDto(manifest.loader), modpack);
     placeMockPackMods(name, pack.minecraft, manifest.loader === null ? [] : [manifest.loader.kind], manifest.modFiles, pack.slug);
+    // 与后端一样导入时就建好整合包记录：之后就地更新不用补账
+    recordMockModpackImport(name, modpack);
     emitCoreEvent({ task_id: taskId, kind: "stage", message: `整合包已导入为实例 ${name}` });
     return {
       version_id: name,
@@ -685,15 +711,10 @@ function summarizeModpack(args: MockArgs): ModpackSummaryDto {
 
 // ---------------------------------------------------------------- 新版本检查
 
-const MOD_LOADERS: readonly ModLoader[] = ["fabric", "quilt", "forge", "neoforge", "liteloader"];
-
-function isModLoader(kind: string): kind is ModLoader {
-  return (MOD_LOADERS as readonly string[]).includes(kind);
-}
-
 /**
  * 与后端同一个分支：实例不存在或损坏报 version_not_installed；没有整合包记录、不是 Modrinth、缺工程或版本 id 时不检查。
- * 其余一律报同一条版本线上有一个确定的新版本（版本号在原版本号后加 .1，游戏版本与加载器取实例自己的），另一条线没有。
+ * 其余对就地更新的版本表（modpack-sync-fixtures）按后端的口径算：同一条线与别的线上各自最新的更新版本、当前版本是否仍在列表里，
+ * 并照后端记下撤下信号与发布后被改的版本（handlers/modpack-sync）。
  */
 function checkModpackUpdate(args: MockArgs): ModpackUpdateCheckDto {
   const read = argReader("check_modpack_update", args);
@@ -704,24 +725,7 @@ function checkModpackUpdate(args: MockArgs): ModpackUpdateCheckDto {
   if (modpack === null || modpack.platform !== "modrinth" || modpack.project_id === null || modpack.version_id === null) {
     return { kind: "not_checked" };
   }
-  // .mrpack 的清单必带版本号，Modrinth 来源的记录不会缺它
-  if (modpack.version === null) throw new Error(`mock 实例 ${id} 的 Modrinth 整合包记录缺版本号`);
-  const versionNumber = `${modpack.version}.1`;
-  return {
-    kind: "checked",
-    checked_at_ms: Date.now(),
-    newer: {
-      version_id: `${modpack.version_id}-next`,
-      version_number: versionNumber,
-      name: `${modpack.name} ${versionNumber}`,
-      release_channel: "release",
-      date_published: "2026-11-30T00:00:00Z",
-      game_versions: [facts.mc_version],
-      loaders: facts.loaders.filter(isModLoader),
-    },
-    other_line: null,
-    current_listed: true,
-  };
+  return checkMockModpackUpdate(id, modpack.project_id, modpack.version_id);
 }
 
 // ---------------------------------------------------------------- 导出

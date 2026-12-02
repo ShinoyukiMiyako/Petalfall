@@ -58,6 +58,7 @@ import {
   validateMockMoveTarget,
 } from "./config";
 import { forgetMockLaunchRecords, mockCrashReport, mockPlayRecordsError, mockPlaySummary, renameMockLaunchRecords, takeMockPlayRecordsFailure } from "./launch";
+import { forgetMockModpackSync, renameMockModpackSync } from "./modpack-sync";
 import { forgetMockMods, mockModFileCount, renameMockMods } from "./mods";
 import { forgetMockPinnedInstance, renameMockPinnedInstance } from "./system";
 import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
@@ -917,6 +918,17 @@ export function mockInstanceModpack(id: string): InstanceModpackDto | null {
   const found = find(id);
   if (found === undefined) throw new Error(`mock 实例 ${id} 不存在`);
   return found.modpack;
+}
+
+/**
+ * 整合包就地更新、回到上一版之后实例换成另一个整合包版本：整合包记录与游戏版本、加载器一起换，与后端同时改写 modpack.json
+ * 与实例版本 JSON 一致；带加载器的照旧继承那个原版。整合包的版本号只经这里改。
+ */
+export function setMockInstanceModpack(id: string, modpack: InstanceModpackDto, runtime: { mcVersion: string; loader: { kind: LoaderChoice; version: string } | null }): void {
+  const instance = requireInstance(id);
+  instance.modpack = { ...modpack };
+  instance.dto = { ...instance.dto, mc_version: runtime.mcVersion, loaders: runtime.loader === null ? [] : [{ ...runtime.loader }], quick_play: quickPlayOf(runtime.mcVersion) };
+  instance.inheritsFrom = runtime.loader === null ? null : runtime.mcVersion;
 }
 
 /** 别的领域 mock 新建出的实例（整合包导入）记进实例列表，与后端「导入后 list_instances 能看到」一致。 */
@@ -2083,6 +2095,8 @@ async function moveInstance(args: MockArgs): Promise<MoveOutcomeDto> {
     instances = instances.filter((i) => i.dto.id !== id);
     forgetMockMods(id);
     forgetMockLaunchRecords(id);
+    // 整合包记录、备份与更新记录在实例目录里，随实例一起走
+    forgetMockModpackSync(id);
     const followUps: MoveFollowUpDto[] = [];
     // 与改名共用同一处失败注入：游玩记录、存档备份没跟过去时照成功返回，记成待提示的一项
     const lag = takeMockPlayRecordsFailure();
@@ -2224,6 +2238,7 @@ export const handlers: MockHandlers = {
       }
       // 目录已不在时也清：残留的记录会被之后新建的同名实例继承
       forgetMockLaunchRecords(id);
+      forgetMockModpackSync(id);
       pins = pins.filter((pin) => pin !== id);
       forgetMockPinnedInstance(id);
       followMockSelection(id, null);
@@ -2257,6 +2272,7 @@ export const handlers: MockHandlers = {
       }
       renameMockMods(id, newName);
       renameMockLaunchRecords(id, newName);
+      renameMockModpackSync(id, newName);
       // 隔离实例的备份按实例 id 分目录，改名时并到新名字下；共用的那一层不动
       const stuck = pendingBackupsMoveFailure;
       pendingBackupsMoveFailure = null;

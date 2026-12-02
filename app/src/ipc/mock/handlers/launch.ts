@@ -37,6 +37,7 @@ import type { MockArgs, MockHandlers } from "../types";
 import { mockAccountFacts } from "./accounts";
 import { handlers as configHandlers, mockWorldBackupSettings, requireStruct, samePath, tauriArgError } from "./config";
 import { acquireMockInstanceWithBases, autoBackupMockWorlds, ensureMockSavesFreeForLaunch, mockInheritanceChain, mockInstanceQuickPlay, mockInstanceWorlds, type MockChainHold } from "./instances";
+import { ensureNoMockModpackPending } from "./modpack-sync";
 import { serverKey } from "./system";
 import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
 
@@ -408,6 +409,8 @@ async function launchGame(args: MockArgs): Promise<LaunchedDto> {
   const hold = acquireMockInstanceWithBases(versionId, "launching", mockInheritanceChain(versionId));
   try {
     ensureMockSavesFreeForLaunch(versionId);
+    // 上次的整合包更新或回滚停在半途时实例里新旧文件混着，与后端一样先拒绝启动，等整合包卡上继续完成或回到中断前的版本
+    ensureNoMockModpackPending(versionId);
     beginMockTask(taskId);
   } catch (error) {
     hold.release();
