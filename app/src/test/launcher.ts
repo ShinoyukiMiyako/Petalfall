@@ -165,6 +165,7 @@ export function configDto(overrides: Partial<ConfigDto> = {}): ConfigDto {
 /** 关闭前启动、这次打开后接回的一局：「生存」，进程比会话日志晚起来 9 秒。 */
 export function runningGameInfo(overrides: Partial<RunningGameInfoDto> = {}): RunningGameInfoDto {
   return {
+    session_id: "reattach-4242-133000000000000000",
     version_id: "生存",
     pid: 4242,
     started_at: 1_719_999_000_000,
@@ -205,7 +206,7 @@ export function bootOverrides(ipc: IpcRecorder, data: BootData = {}): void {
     tasks: data.journal === undefined ? [] : data.journal,
   }));
   ipc.overrides.set("is_first_run", () => (data.firstRun === undefined ? false : data.firstRun));
-  ipc.overrides.set("running_game", (): RunningGameDto => (data.runningGame === undefined ? { game: null, broken_record: null } : data.runningGame));
+  ipc.overrides.set("running_game", (): RunningGameDto => (data.runningGame === undefined ? { games: [], broken_records: [] } : data.runningGame));
   ipc.overrides.set("save_task_journal", () => null);
   ipc.overrides.set("update_config", () => null);
 }

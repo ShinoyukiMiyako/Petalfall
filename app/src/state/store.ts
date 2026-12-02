@@ -100,7 +100,7 @@ import { network as appNetwork, type NetworkMonitor } from "./online";
 import { MODPACK_SUMMARY_RESOURCE } from "./queries/discover";
 import { invalidate as invalidateResources, resources } from "./resource";
 import type { Route } from "./route";
-import { gameDirectoryBusy } from "./selectors";
+import { activeSession, activeSessions, anyGameActive, gameDirectoryBusy, sessionById, sessionOf } from "./selectors";
 import {
   appendSessionLogs,
   applyPhase,
@@ -199,6 +199,8 @@ export type SliceStatus = { kind: "loading" } | { kind: "ready" } | { kind: "err
 export interface LaunchPrompt {
   instanceId: string;
   occupantId: string;
+  /** 确认后要先结束（或取消）的那一局的会话 id。 */
+  occupantSessionId: string;
   /** gone：弹窗开着时占用的那局自己结束了，没有东西要替换，只剩这次启动本身。 */
   occupantPhase: "loading" | "running" | "gone";
   /** 确认替换后这次启动要直达的世界或服务器；普通启动为 null。 */
@@ -331,7 +333,7 @@ interface RawState {
   scanned: InstanceSummary[];
   pins: string[];
   firstRun: boolean | null;
-  session: SessionState | null;
+  sessions: readonly SessionState[];
   tasks: Task[];
   taskMeta: Readonly<Record<string, TaskMeta>>;
   /**
@@ -367,7 +369,8 @@ export interface LauncherState {
    */
   readonly unsavedPins: readonly string[];
   firstRun: boolean | null;
-  session: SessionState | null;
+  /** 按开局先后；同一实例最多一条（活动的，或已结束还停着的）。 */
+  sessions: readonly SessionState[];
   tasks: Task[];
   /**
    * 已结束、但结束触发的那次重扫还没落定的任务 id（RawState.landing）：新建与导入不论成败，以及成功的补全。
@@ -463,11 +466,13 @@ export interface LauncherActions {
    * 没有账户时先登录再继续）。损坏与安装中的实例不提供直达，入口应当禁用，调到这里直接抛错。
    */
   quickPlay(id: string, target: launchIpc.QuickPlayArg): Promise<void>;
-  stop(): Promise<void>;
-  dismissSession(): void;
+  /** 结束这一局：加载中的取消，运行中的结束游戏；查不到或已结束为空操作。 */
+  stop(sessionId: string): Promise<void>;
+  /** 收起一条已结束的会话；查不到或仍在加载、运行时为空操作。 */
+  dismissSession(sessionId: string): void;
   resolveLaunchPrompt(accept: boolean): Promise<void>;
-  /** 当前启动失败会话的修复动作落点；会话不是 failed 时抛错。 */
-  failureFix(kind: FailureFixKind): FailureFixTarget;
+  /** 这一局启动失败后的修复动作落点；会话不存在或不是 failed 时抛错。 */
+  failureFix(sessionId: string, kind: FailureFixKind): FailureFixTarget;
   // Mod 与资源
   toggleMod(instanceId: string, fileName: string, enabled: boolean): Promise<void>;
   /**
@@ -610,6 +615,11 @@ function freshId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${idSeq}`;
 }
 
+/** 把一条新会话排到末尾，先拿掉同一实例已结束还停着的那条：同一实例最多一条，再开一局时换掉它自己的结束态。 */
+function withSession(sessions: readonly SessionState[], session: SessionState): readonly SessionState[] {
+  return [...sessions.filter((s) => s.instanceId !== session.instanceId || isSessionActive(s)), session];
+}
+
 const INITIAL_STATUS: Record<Slice, SliceStatus> = {
   settings: { kind: "loading" },
   accounts: { kind: "loading" },
@@ -628,7 +638,7 @@ function initialRaw(): RawState {
     scanned: [],
     pins: [],
     firstRun: null,
-    session: null,
+    sessions: [],
     tasks: [],
     taskMeta: {},
     landing: [],
@@ -1201,7 +1211,7 @@ class StateDeriver {
       sidebarPins,
       unsavedPins,
       firstRun: raw.firstRun,
-      session: raw.session,
+      sessions: raw.sessions,
       tasks: raw.tasks,
       landingTaskIds: raw.landing,
       unseenFailures: countUnseen(raw.tasks, raw.unseenFailures),
@@ -1339,13 +1349,14 @@ export class LauncherStore {
   private subscriptionGen = 0;
 
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
-  private lingerTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 已结束（stopped）的会话各自的停留计时，按会话 id 记（见 scheduleLingers）。 */
+  private readonly lingerTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private deviceTimer: ReturnType<typeof setTimeout> | null = null;
   private journalTimer: ReturnType<typeof setTimeout> | null = null;
   private loginGen = 0;
   private lastScanAt = 0;
-  /** 已经为之重扫过的那次启动（见 onLaunchPhase）。 */
-  private launchScanned: string | null = null;
+  /** 已经为之重扫过的各次启动（见 onLaunchPhase）。 */
+  private readonly launchScanned = new Set<string>();
   /** 收到过几次游戏退出，以及每个实例最近一次退出是第几次（见 adoptRunningGame）。 */
   private exitSeq = 0;
   private readonly lastExitSeq = new Map<string, number>();
@@ -1440,7 +1451,7 @@ export class LauncherStore {
     // 任务只会经任务表与 landing 离开，它们变了才核对挂在任务 id 上的记录
     this.raw = next.tasks !== undefined || next.landing !== undefined ? { ...merged, ...prunedTaskRefs(merged) } : merged;
     if (next.toasts !== undefined && next.toasts !== before.toasts) this.scheduleToastExpiry();
-    if (next.session !== undefined && next.session !== before.session) this.scheduleLinger();
+    if (next.sessions !== undefined && next.sessions !== before.sessions) this.scheduleLingers();
     for (const listener of [...this.listeners]) listener();
   }
 
@@ -1493,9 +1504,9 @@ export class LauncherStore {
     this.net.stop();
     if (this.unobserveResources !== null) this.unobserveResources();
     this.unobserveResources = null;
-    for (const timer of [this.toastTimer, this.lingerTimer, this.deviceTimer]) if (timer !== null) clearTimeout(timer);
+    for (const timer of [this.toastTimer, this.deviceTimer, ...this.lingerTimers.values()]) if (timer !== null) clearTimeout(timer);
     this.toastTimer = null;
-    this.lingerTimer = null;
+    this.lingerTimers.clear();
     this.deviceTimer = null;
   }
 
@@ -1517,29 +1528,31 @@ export class LauncherStore {
   }
 
   /**
-   * 会话只在内存里，开机与渲染进程重载后都是空的：问后端此刻有没有已经跑起来的游戏（关闭前启动、这次打开后接回的，
-   * 或这个后端进程自己启动的），有就建运行态会话。玩家在这期间点了启动、已有活动会话时不覆盖。
+   * 会话只在内存里，开机与渲染进程重载后都是空的：问后端此刻有哪些已经跑起来的游戏（关闭前启动、这次打开后接回的，
+   * 或这个后端进程自己启动的），逐局建运行态会话，会话 id 用后端给的。表里已有这个会话 id 的、玩家在这期间点了
+   * 同一实例的启动（已有活动会话）的、查询途中已经退出的，都跳过。
    */
   private async adoptRunningGame(): Promise<void> {
     const exitsBefore = this.exitSeq;
-    const { game, broken_record: broken } = await launchIpc.runningGame();
-    if (broken !== null) this.announceBrokenRecord(broken);
-    if (game === null) return;
-    // 查询在路上时这一局已经退出：退出事件到的时候还没有会话，只做了失效与崩溃通知；再建运行态就会一直卡在运行中
-    const exited = this.lastExitSeq.get(game.version_id);
-    if (exited !== undefined && exited > exitsBefore) return;
-    if (isSessionActive(this.raw.session)) return;
-    const account = { uuid: game.account.uuid, name: game.account.name, kind: accountKindFromDto(game.account.account_type) };
-    const taskId = freshId("reattach");
-    const session = reattachedSession(game.version_id, taskId, account, { startedAt: game.started_at, runningSince: game.running_since }, Date.now());
-    this.set({ session });
-    if (game.reattached) this.pushToast("info", TOAST_COPY.gameReattached(game.version_id));
-    this.background(ACTION_ERROR.backfillSessionLog, this.backfillReattachedLogs(game.version_id, taskId, game.started_at));
+    const { games, broken_records: broken } = await launchIpc.runningGame();
+    for (const record of broken) this.announceBrokenRecord(record);
+    // 账户类型不合契约是发布缺陷：先全部换算一遍，抛出时一局都不建，不留下只建了一半的列表
+    const found = games.map((game) => ({ game, account: { uuid: game.account.uuid, name: game.account.name, kind: accountKindFromDto(game.account.account_type) } }));
+    for (const { game, account } of found) {
+      // 查询在路上时这一局已经退出：退出事件到的时候还没有会话，只做了失效与崩溃通知；再建运行态就会一直卡在运行中
+      const exited = this.lastExitSeq.get(game.version_id);
+      if (exited !== undefined && exited > exitsBefore) continue;
+      if (sessionById(this.raw, game.session_id) !== null || activeSession(this.raw, game.version_id) !== null) continue;
+      const session = reattachedSession(game.version_id, game.session_id, account, { startedAt: game.started_at, runningSince: game.running_since }, Date.now());
+      this.set((raw) => ({ sessions: withSession(raw.sessions, session) }));
+      if (game.reattached) this.pushToast("info", TOAST_COPY.gameReattached(game.version_id));
+      this.background(ACTION_ERROR.backfillSessionLog, this.backfillReattachedLogs(game.version_id, game.session_id, game.started_at));
+    }
   }
 
   /**
    * 日志面板与状态岛只看会话里的日志，找回的会话是空的：读这一局的会话日志，把尾部垫在前面。
-   * 读回来时会话已换成别的一局就不写；读到的不是这一局的日志（开始时刻对不上）也不垫，免得把上一局的输出当成这一局的。
+   * 读回来时这一局已从列表里拿掉就不写；读到的不是这一局的日志（开始时刻对不上）也不垫，免得把上一局的输出当成这一局的。
    */
   private async backfillReattachedLogs(instanceId: string, taskId: string, startedAt: number): Promise<void> {
     const log = await lastLaunchLog(instanceId);
@@ -1549,13 +1562,24 @@ export class LauncherStore {
       return;
     }
     const lines = log.lines.slice(-SESSION_LOG_LIMIT).map(logLineFromDto);
-    const s = this.raw.session;
-    if (s === null) return;
-    const next = backfillSessionLogs(s, taskId, lines);
-    if (next !== s) this.set({ session: next });
+    this.updateSession(taskId, (s) => backfillSessionLogs(s, taskId, lines));
   }
 
-  /** 上次关闭前在跑的那局记录读不出来：这一局的时长与诊断补不上了。原文与两个路径交给「复制错误信息」。 */
+  /** 按会话 id 改那一条；查不到、或改完与原来是同一个对象时不动。 */
+  private updateSession(taskId: string, change: (s: SessionState) => SessionState): void {
+    const cur = sessionById(this.raw, taskId);
+    if (cur === null) return;
+    const next = change(cur);
+    if (next !== cur) this.set((raw) => ({ sessions: raw.sessions.map((s) => (s === cur ? next : s)) }));
+  }
+
+  /** 按会话 id 拿掉那一条；查不到时不动。 */
+  private removeSession(taskId: string): void {
+    if (sessionById(this.raw, taskId) === null) return;
+    this.set((raw) => ({ sessions: raw.sessions.filter((s) => s.taskId !== taskId) }));
+  }
+
+  /** 上次关闭前在跑的一局记录读不出来：这一局的时长与诊断补不上了。原文与两个路径交给「复制错误信息」。 */
   private announceBrokenRecord(broken: launchIpc.BrokenRecordDto): void {
     console.warn(broken.message, broken);
     const raw = [broken.message, broken.path, ...(broken.moved_to === null ? [] : [broken.moved_to])].join("\n");
@@ -1810,8 +1834,7 @@ export class LauncherStore {
   }
 
   private sessionActiveFor(instanceId: string): boolean {
-    const s = this.raw.session;
-    return s !== null && s.instanceId === instanceId && isSessionActive(s);
+    return activeSession(this.raw, instanceId) !== null;
   }
 
   /**
@@ -1930,45 +1953,36 @@ export class LauncherStore {
   }
 
   private onLaunchPhase(event: launchIpc.LaunchPhaseEvent): void {
-    const s = this.raw.session;
-    if (s === null) return;
-    const next = applyPhase(
-      s,
-      {
-        taskId: event.task_id,
-        phase: event.phase,
-        stageIndex: event.stage_index,
-        download: event.download === undefined ? null : sessionDownloadFromDto(event.download),
-      },
-      Date.now(),
-    );
-    if (next !== s) this.set({ session: next });
+    const taskId = event.task_id;
+    if (sessionById(this.raw, taskId) === null) return;
+    const download = event.download === undefined ? null : sessionDownloadFromDto(event.download);
+    this.updateSession(taskId, (s) => applyPhase(s, { taskId, phase: event.phase, stageIndex: event.stage_index, download }, Date.now()));
     // 第一条阶段事件推出来时后端已占住实例与基底，一局游戏可能开几个小时，不重扫的话基底这段时间一直按空闲显示。
     // 下载进度也走这个事件，所以一次启动只扫一回；结束时退出事件与备份事件各自重扫，启动被拒时 startLaunch 重扫。
-    if (event.task_id !== this.launchScanned) {
-      this.launchScanned = event.task_id;
+    if (!this.launchScanned.has(taskId)) {
+      this.launchScanned.add(taskId);
       this.background(ACTION_ERROR.refreshInstances, this.fetchInstances());
     }
   }
 
+  /** 按会话 id 落进那一局；查不到（已收起、或不是这个渲染进程知道的局）的原样丢弃。 */
   private onGameLog(event: launchIpc.GameLogEvent): void {
-    const s = this.raw.session;
-    if (s === null) return;
-    const next = appendSessionLogs(s, event.version_id, event.lines.map(logLineFromDto));
-    if (next !== s) this.set({ session: next });
+    if (sessionById(this.raw, event.session_id) === null) return;
+    const lines = event.lines.map(logLineFromDto);
+    this.updateSession(event.session_id, (s) => appendSessionLogs(s, event.version_id, lines));
   }
 
   private onGameExit(event: launchIpc.GameExitEvent): void {
     const id = event.version_id;
     this.exitSeq += 1;
     this.lastExitSeq.set(id, this.exitSeq);
-    const s = this.raw.session;
+    const s = sessionById(this.raw, event.session_id);
     let crashedSession = false;
-    if (s !== null && s.instanceId === id && isSessionActive(s)) {
+    if (s !== null && isSessionActive(s)) {
       const next = sessionExited(s, { versionId: id, crashed: event.crashed, killed: event.killed }, Date.now());
-      this.set({ session: next });
+      this.set((raw) => ({ sessions: raw.sessions.map((cur) => (cur === s ? next : cur)) }));
       crashedSession = next.phase === "crashed";
-      this.markOccupantGone(id);
+      this.markOccupantGone(s.taskId);
     }
     // 游玩时长、上次游玩与崩溃报告在推送前已由后端写好。这一局可能新建了存档，游玩统计也多了一段：
     // 没人订阅的缓存条目随之丢弃，之后重新挂载的页面会重取，不靠页面自己观察签名变化
@@ -2004,12 +2018,12 @@ export class LauncherStore {
   }
 
   /** 替换确认开着时占用的那局自己结束了：「会先结束它」不再成立，确认框随之改口。 */
-  private markOccupantGone(instanceId: string): void {
+  private markOccupantGone(sessionId: string): void {
     const prompt = this.raw.launchPrompt;
-    if (prompt !== null && prompt.occupantId === instanceId) this.set({ launchPrompt: { ...prompt, occupantPhase: "gone" } });
+    if (prompt !== null && prompt.occupantSessionId === sessionId) this.set({ launchPrompt: { ...prompt, occupantPhase: "gone" } });
   }
 
-  /** 读崩溃报告的主线索，写进会话并发崩溃通知。读不出时会话标为 unavailable，错误照常抛出。 */
+  /** 读崩溃报告的主线索，写进这个实例那条崩溃的会话并发崩溃通知。读不出时会话标为 unavailable，错误照常抛出。 */
   private async announceCrash(instanceId: string): Promise<void> {
     invalidateResources(`crash:${instanceId}`);
     // 读报告期间落盘的改名：这时通知还不存在，migrateRenamed 迁不到它，发的时候按当下的名字来
@@ -2017,8 +2031,8 @@ export class LauncherStore {
     const current = () => this.renamedSince(instanceId, mark);
     const toCrashPage = (): ToastAction => ({ label: TOAST_COPY.viewCrashAction, to: { page: "instance", id: current(), tab: "crash" } });
     const setClue = (crash: SessionCrash) => {
-      const s = this.raw.session;
-      if (s !== null) this.set({ session: sessionCrashClue(s, current(), crash) });
+      const s = sessionOf(this.raw, current());
+      if (s !== null) this.updateSession(s.taskId, (cur) => sessionCrashClue(cur, current(), crash));
     };
     const report = await resources.read(`crash:${instanceId}`, () => lastCrash(instanceId)).catch((error: unknown) => {
       setClue({ status: "unavailable" });
@@ -2038,25 +2052,34 @@ export class LauncherStore {
 
   // ---------------------------------------------------------------- 会话计时
 
-  private scheduleLinger(): void {
-    if (this.lingerTimer !== null) clearTimeout(this.lingerTimer);
-    this.lingerTimer = null;
-    const s = this.raw.session;
-    if (s === null || s.phase !== "stopped") return;
-    const taskId = s.taskId;
-    this.lingerTimer = setTimeout(() => {
-      this.lingerTimer = null;
-      const cur = this.raw.session;
-      if (cur !== null && cur.taskId === taskId && cur.phase === "stopped") this.set({ session: null });
-    }, Math.max(0, s.phaseSince + STOPPED_LINGER_MS - Date.now()));
+  /**
+   * 每条 stopped 会话各自停留 STOPPED_LINGER_MS，到点只拿掉那一条；崩溃与失败的结束态留到玩家收起或同一实例再开一局。
+   * 已经不在列表里、或不再是 stopped 的会话，计时随之撤掉。
+   */
+  private scheduleLingers(): void {
+    const stopped = new Map(this.raw.sessions.filter((s) => s.phase === "stopped").map((s) => [s.taskId, s]));
+    for (const [taskId, timer] of this.lingerTimers) {
+      if (stopped.has(taskId)) continue;
+      clearTimeout(timer);
+      this.lingerTimers.delete(taskId);
+    }
+    for (const [taskId, s] of stopped) {
+      if (this.lingerTimers.has(taskId)) continue;
+      const timer = setTimeout(() => {
+        this.lingerTimers.delete(taskId);
+        const cur = sessionById(this.raw, taskId);
+        if (cur !== null && cur.phase === "stopped") this.removeSession(taskId);
+      }, Math.max(0, s.phaseSince + STOPPED_LINGER_MS - Date.now()));
+      this.lingerTimers.set(taskId, timer);
+    }
   }
 
   private waitSessionEnd(taskId: string): Promise<void> {
     return waitUntil(
       this.subscribe,
       () => {
-        const s = this.raw.session;
-        return s === null || s.taskId !== taskId || !isSessionActive(s);
+        const s = sessionById(this.raw, taskId);
+        return s === null || !isSessionActive(s);
       },
       STOP_TIMEOUT_MS,
       () => new Error(`${STOP_TIMEOUT_MS / 1000} 秒内游戏进程没有结束`),
@@ -2570,7 +2593,7 @@ export class LauncherStore {
         tasks,
         taskMeta,
         // 已结束的失败、崩溃会话不算占用，允许改名；它的修复动作与「查看诊断」都按会话里的实例 id 走，必须一起迁过去
-        session: raw.session !== null && raw.session.instanceId === from ? { ...raw.session, instanceId: to } : raw.session,
+        sessions: raw.sessions.some((s) => s.instanceId === from) ? raw.sessions.map((s) => (s.instanceId === from ? { ...s, instanceId: to } : s)) : raw.sessions,
         toasts: retargetToasts(raw.toasts, from, to),
         login: renamedLogin(raw.login, from, to),
         launchPrompt:
@@ -2677,7 +2700,7 @@ export class LauncherStore {
           this.pushToast("success", copy.title, copy.body);
           return;
         }
-        if (meta.launchAfter && !isSessionActive(this.raw.session)) {
+        if (meta.launchAfter && !anyGameActive(this.raw)) {
           // 接着的启动不并进落地：落地失败的标题是「补全已完成，后续设置未写入」，启动被拒或出错时与事实对不上。
           // 与登录后接着启动一样转到后台，失败按启动自己的标题报
           this.background(ACTION_ERROR.launch(id), this.actions.launch(id));
@@ -2820,7 +2843,7 @@ export class LauncherStore {
     const seq = this.moveSeq;
     this.set((raw) => ({
       toasts: detachToasts(raw.toasts, id),
-      session: raw.session !== null && raw.session.instanceId === id ? null : raw.session,
+      sessions: raw.sessions.some((s) => s.instanceId === id) ? raw.sessions.filter((s) => s.instanceId !== id) : raw.sessions,
     }));
     await Promise.all([this.fetchInstances(() => ({ lastMove: { id, seq } })), this.fetchPins(), this.fetchSettings()]);
     for (const prefix of INSTANCE_SCOPED_RESOURCES) invalidateResources(`${prefix}:${id}`);
@@ -2916,16 +2939,17 @@ export class LauncherStore {
    */
   private async requestLaunch(id: string, quickPlay: launchIpc.QuickPlayArg | null): Promise<void> {
     const inst = this.instance(id);
-    const s = this.raw.session;
-    const occupant = s !== null && isSessionActive(s) ? s : null;
     // 同一实例在多个入口上点启动，只有第一次生效
-    if (occupant !== null && occupant.instanceId === id) return;
+    if (activeSession(this.raw, id) !== null) return;
     // 这几项拒绝与此刻谁占着游戏进程无关，排在替换确认之前：失败通知会一直留着，另一个实例在跑时点它的重试，
     // 先问替换的话，玩家确认后那一局已被结束，这里才报出起不来，两头落空
     const refusal = this.launchRefusal(inst, quickPlay);
     if (refusal !== null) throw new Error(refusal);
-    if (occupant !== null) {
-      this.set({ launchPrompt: { instanceId: id, occupantId: occupant.instanceId, occupantPhase: occupant.phase === "running" ? "running" : "loading", quickPlay } });
+    // 同时只放一局：别的实例有活动会话就问要不要替换，替换的是最后开的那一局
+    const occupant = activeSessions(this.raw).at(-1);
+    if (occupant !== undefined) {
+      const occupantPhase = occupant.phase === "running" ? "running" : "loading";
+      this.set({ launchPrompt: { instanceId: id, occupantId: occupant.instanceId, occupantSessionId: occupant.taskId, occupantPhase, quickPlay } });
       return;
     }
     if (inst.status === "broken") {
@@ -2960,15 +2984,16 @@ export class LauncherStore {
   /** offlineFallback：失败卡上的「以离线方式进单人」，这一局不刷新登录；能否放行由后端凭它记下的上一次失败判定。 */
   private async startLaunch(instanceId: string, account: Account, quickPlay: launchIpc.QuickPlayArg | null, offlineFallback: boolean): Promise<void> {
     const taskId = freshId("launch");
-    this.set({ session: startSession(instanceId, taskId, account, Date.now(), quickPlay), launchPrompt: null });
+    // 会话在调 IPC 之前建好：launch_game 返回前推来的阶段、启动器提醒与游戏输出都按这个会话 id 落进这一局
+    const session = startSession(instanceId, taskId, account, Date.now(), quickPlay);
+    this.set((raw) => ({ sessions: withSession(raw.sessions, session), launchPrompt: null }));
     if (this.raw.settings !== null && this.raw.settings.selectedVersion !== instanceId) {
       this.background(ACTION_ERROR.selectInstance, this.actions.selectInstance(instanceId));
     }
-    // 启动的结局（失败码、取消）是会话状态的一部分，不是异常：在这里转成会话；其余错误清掉乐观会话后原样抛出
+    // 启动的结局（失败码、取消）是会话状态的一部分，不是异常：在这里转成会话；其余错误拿掉这一局的乐观会话后原样抛出
     await launchIpc.launchGame({ taskId, versionId: instanceId, accountUuid: account.uuid, offlineName: null, offlineFallback, quickPlay }).then(
       (launched) => {
-        const s = this.raw.session;
-        if (s !== null) this.set({ session: sessionLaunched(s, taskId, Date.now()) });
+        this.updateSession(taskId, (s) => sessionLaunched(s, taskId, Date.now()));
         // 启动途中自动下载的托管运行时不经过 Java 任务，本机 Java 列表要在这里失效
         invalidateResources("java");
         if (launched.offline) {
@@ -2979,11 +3004,11 @@ export class LauncherStore {
       (error: unknown) => {
         this.net.reportFailure(error);
         this.rescanHeld(instanceId);
-        const s = this.raw.session;
-        if (s === null || s.taskId !== taskId) throw error;
-        this.markOccupantGone(instanceId);
+        const s = sessionById(this.raw, taskId);
+        if (s === null) throw error;
+        this.markOccupantGone(taskId);
         if (isCancelled(error)) {
-          this.set({ session: sessionCancelled(s, taskId, Date.now()) });
+          this.updateSession(taskId, (cur) => sessionCancelled(cur, taskId, Date.now()));
           return;
         }
         if (isIpcError(error) && isFailureCode(error.code)) {
@@ -2996,7 +3021,7 @@ export class LauncherStore {
           this.failLaunch(s, "account_relogin", { account: refusal.account });
           return;
         }
-        this.set({ session: null });
+        this.removeSession(taskId);
         // 直达的存档已被移走：入口手里的存档列表过时了，重读一遍，免得那一行留着让人再点
         if (quickPlay !== null && quickPlay.kind === "singleplayer" && isIpcError(error) && error.code === launchIpc.WORLD_NOT_FOUND_CODE) {
           invalidateResources(`content:${instanceId}`);
@@ -3012,10 +3037,10 @@ export class LauncherStore {
 
   /** 修好了失败横幅说的问题，横幅再留着就是过时的话。账户、网络这些修复管不到的失败下次启动还会撞上，留着。 */
   private dismissRepairedFailure(id: string): void {
-    const s = this.raw.session;
-    if (s === null || s.phase !== "failed" || s.instanceId !== id || s.failure === null) return;
+    const s = sessionOf(this.raw, id);
+    if (s === null || s.phase !== "failed" || s.failure === null) return;
     const { fix } = failureCopy(s.failure.code, s.failure.params, { accountName: s.accountName, accountKind: s.accountKind, javaPinned: false });
-    if (fix.kind === "repair" || fix.kind === "reinstall_loader") this.set({ session: null });
+    if (fix.kind === "repair" || fix.kind === "reinstall_loader") this.removeSession(s.taskId);
   }
 
   private failLaunch(s: SessionState, code: FailureCode, detail: unknown): void {
@@ -3026,7 +3051,7 @@ export class LauncherStore {
       }
     }
     const failed = sessionFailed(s, s.taskId, { code, params }, Date.now());
-    this.set({ session: failed });
+    this.updateSession(s.taskId, () => failed);
     // 通知的操作是修复动作的第一个按钮。javaPinned 只影响第二个按钮，这里不读实例设置
     const copy = failureCopy(code, params, { accountName: s.accountName, accountKind: s.accountKind, javaPinned: false });
     const action = instanceAction(failed.instanceId, (instanceId) => ({ label: failureToastLabel(copy.fix), ...this.fixTarget({ ...failed, instanceId }, copy.fix.kind) }));
@@ -3090,13 +3115,11 @@ export class LauncherStore {
         return {
           // 用失败的那一局的账户，不看此刻的当前账户：降级判据是这个账户上一次的失败
           run: async () => {
-            // 失败通知会一直留着，点下去时可能已经有一局在跑：启动会先把会话换成新的，那一局就从界面上丢了。
-            // 替换确认接不上这条路（它按普通启动继续），所以另一个实例占着时让玩家自己先结束
-            const active = this.raw.session;
-            if (active !== null && isSessionActive(active)) {
-              if (active.instanceId === instanceId) return;
-              throw new Error(`「${active.instanceId}」的游戏正在运行，先结束游戏`);
-            }
+            // 失败通知会一直留着，点下去时可能已经有一局在跑，而同时只放一局。替换确认接不上这条路
+            // （它按普通启动继续），所以别的实例有活动会话时让玩家自己先结束
+            if (activeSession(this.raw, instanceId) !== null) return;
+            const other = activeSessions(this.raw).at(-1);
+            if (other !== undefined) throw new Error(`「${other.instanceId}」的游戏正在运行，先结束游戏`);
             const inst = this.instance(instanceId);
             if (inst.status === "installing") throw new Error(LAUNCH_COPY.stillInstalling);
             if (inst.status === "broken") {
@@ -3436,8 +3459,8 @@ export class LauncherStore {
         } finally {
           for (const taskId of doomed) store.discardLanding.delete(taskId);
         }
-        const s = store.raw.session;
-        if (s !== null && s.instanceId === id) store.set({ session: null });
+        const ended = sessionOf(store.raw, id);
+        if (ended !== null) store.removeSession(ended.taskId);
         store.set((raw) => ({ toasts: detachToasts(raw.toasts, id) }));
         await Promise.all([store.fetchInstances(), store.fetchPins(), store.fetchSettings()]);
         for (const prefix of INSTANCE_SCOPED_RESOURCES) invalidateResources(`${prefix}:${id}`);
@@ -3546,24 +3569,24 @@ export class LauncherStore {
       async quickPlay(id, target) {
         await store.requestLaunch(id, target);
       },
-      async stop() {
-        const s = store.raw.session;
+      async stop(sessionId) {
+        const s = sessionById(store.raw, sessionId);
         if (s === null || !isSessionActive(s)) return;
         // 10 s 时限从发出请求起算，覆盖 IPC 本身与之后等待结局的整段
-        const ended = store.waitSessionEnd(s.taskId);
+        const ended = store.waitSessionEnd(sessionId);
         const request = (async () => {
-          if (!isLoadingPhase(s.phase)) return launchIpc.stopGame();
-          const wasRunning = await tasksIpc.cancelTask(s.taskId);
+          if (!isLoadingPhase(s.phase)) return launchIpc.stopGame(sessionId);
+          const wasRunning = await tasksIpc.cancelTask(sessionId);
           // 取消到达时启动刚好完成：此时游戏已在运行，改为结束游戏
-          const cur = store.raw.session;
-          if (!wasRunning && cur !== null && cur.taskId === s.taskId && cur.phase === "running") await launchIpc.stopGame();
+          const cur = sessionById(store.raw, sessionId);
+          if (!wasRunning && cur !== null && cur.phase === "running") await launchIpc.stopGame(sessionId);
         })();
         await Promise.all([request, ended]);
       },
-      dismissSession() {
-        const s = store.raw.session;
+      dismissSession(sessionId) {
+        const s = sessionById(store.raw, sessionId);
         if (s === null || isSessionActive(s)) return;
-        store.set({ session: null });
+        store.removeSession(sessionId);
       },
       async resolveLaunchPrompt(accept) {
         const prompt = store.raw.launchPrompt;
@@ -3573,14 +3596,14 @@ export class LauncherStore {
         // 先结束那一局、再由启动拦截报起不来的话两头落空，所以结束之前按此刻的实例再判一次
         const refusal = store.launchRefusal(store.instance(prompt.instanceId), prompt.quickPlay);
         if (refusal !== null) throw new Error(refusal);
-        await actions.stop();
-        // 替换时不等已结束会话的 1500 ms 停留，直接开始新的
-        store.set({ session: null });
+        await actions.stop(prompt.occupantSessionId);
+        // 替换时不等被结束那一局的 1500 ms 停留，只拿掉它这一条，直接开始新的
+        store.removeSession(prompt.occupantSessionId);
         await store.requestLaunch(prompt.instanceId, prompt.quickPlay);
       },
-      failureFix(kind) {
-        const s = store.raw.session;
-        if (s === null || s.phase !== "failed") throw new Error("当前没有启动失败的会话");
+      failureFix(sessionId, kind) {
+        const s = sessionById(store.raw, sessionId);
+        if (s === null || s.phase !== "failed") throw new Error(`会话 ${sessionId} 不是启动失败的会话`);
         return store.fixTarget(s, kind);
       },
 
