@@ -4,30 +4,35 @@
 //! 下完的文件，下一次都不再重下。改写集合里的文件（options.txt 与三份模组默认设置）按导入的同一个函数改写后
 //! 覆盖暂存那份，账本记的就是落盘后的字节。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime};
 
-use petalfall_download::DownloadTask;
+use petalfall_download::{CredentialScope, DownloadTask};
 use petalfall_modpack::OverrideEntry;
 use sha1::{Digest, Sha1};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use super::error::SyncError;
-use super::hash::{Checksum, ChecksumAlgo, FileMark, checksum_bytes, checksum_file, mark_bytes};
+use super::hash::{
+    Checksum, ChecksumAlgo, FileMark, checksum_bytes, checksum_file, mark_bytes, mark_file,
+};
 use super::model::{
     Action, DesiredFile, DesiredState, FileFetch, PackFile, PathKey, Plan, StagedFile, StagedSet,
     StagingDir,
 };
 use super::policy::strip_disabled;
 use super::store::{SYNC_JOURNAL_FILE, SYNC_STAGING_DIR, meta_dir};
+use crate::blocked::{BlockedFile, ClaimedCopy, place_claimed};
 use crate::error::{CoreError, Result};
 use crate::event::{CoreEvent, EventSink, emit};
 use crate::facade::Petalfall;
 use crate::game_lang::{Rewritten, is_rewrite_target, rewrite_pack_bytes};
 use crate::modpack::RemoteDownload;
+use crate::pack_fetch_curseforge::CfFetchItem;
+use crate::resources::is_safe_platform_file_name;
 
 /// 暂存目录多久没动过算残留。再慢的一次更新也用不了这么久，不会删到正在用的目录。
 const STALE_STAGING_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -63,6 +68,25 @@ struct RemoteFetch {
     sha512: Option<String>,
 }
 
+/// 暂存区里校验通过的整合包本体及其本地算出的 SHA-512 与大小。
+///
+/// 平台未给出包文件 SHA-512（如 CurseForge）时，落地暂存区后本地算出这份值供写入归属账本。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedPack {
+    pub path: PathBuf,
+    pub sha512: String,
+    pub size: u64,
+}
+
+/// 一个要通过 CurseForge 规划的远程文件。
+struct CurseForgeFetch {
+    key: PathKey,
+    item: CfFetchItem,
+    sha1: Option<String>,
+    size: u64,
+    sha512: Option<String>,
+}
+
 /// 暂存区里一份覆盖文件读出来的样子：一遍读出 sha1 与 CRC32，大文件不必读两遍。
 struct BlobFacts {
     sha1: String,
@@ -78,45 +102,70 @@ impl BlobFacts {
 
 impl Petalfall {
     /// 下到 StagingDir::pack_path，核 sha1、大小、sha512；暂存区里已有且对得上就直接用。
+    ///
+    /// CurseForge 整合包本体无远端 sha512 时按 sha1 校验并在本地算出 sha512；受限包本体已按 SHA-1
+    /// 认领时从认领暂存位复制进暂存区，不直写实例目录。
     pub async fn stage_pack(
         &self,
         staging: &StagingDir,
         pack: &PackFile,
         events: Option<&EventSink>,
     ) -> Result<PathBuf> {
+        self.stage_pack_verified(staging, pack, events)
+            .await
+            .map(|staged| staged.path)
+    }
+
+    /// 同 [`Petalfall::stage_pack`]，额外返回本地算出的包文件 SHA-512 与实际大小，供无远端 SHA-512
+    /// 的平台（如 CurseForge）落地后补写归属账本。
+    pub async fn stage_pack_verified(
+        &self,
+        staging: &StagingDir,
+        pack: &PackFile,
+        events: Option<&EventSink>,
+    ) -> Result<StagedPack> {
         let _guard = lock_staging(&staging.root).await;
         let dest = staging.pack_path();
-        if pack_in_place(&dest, pack).await? {
-            return Ok(dest);
+        if let Some(existing) = pack_in_place(&dest, pack).await? {
+            return Ok(existing);
         }
-        emit(
-            events,
-            CoreEvent::stage(format!("下载整合包 {}", pack.file_name)),
-        );
-        let mut task = DownloadTask::new(pack.url.clone(), &dest).with_size(pack.size);
-        if let Some(sha1) = &pack.sha1 {
-            task = task.with_sha1(sha1.clone());
-        }
-        self.download_remote(
-            vec![RemoteDownload {
-                task,
-                fallbacks: Vec::new(),
-            }],
-            events,
-        )
-        .await?;
-        if let Some(expected) = &pack.sha512 {
-            let actual = petalfall_base::fs::sha512_hex(&dest).await?;
-            if !actual.eq_ignore_ascii_case(expected) {
-                remove_if_present(&dest).await?;
-                return Err(SyncError::PackHashMismatch {
-                    expected: expected.clone(),
-                    actual,
-                }
-                .into());
+        let url = pack.url.trim();
+        if is_http_url(url) {
+            emit(
+                events,
+                CoreEvent::stage(format!("下载整合包 {}", pack.file_name)),
+            );
+            let mut task = DownloadTask::new(url.to_owned(), &dest);
+            if pack.size > 0 {
+                task = task.with_size(pack.size);
             }
+            if let Some(sha1) = non_empty(pack.sha1.as_deref()) {
+                task = task.with_sha1(sha1.to_ascii_lowercase());
+            }
+            if let Some(credential) = self.pack_cdn_credential(url)? {
+                task = task.with_credential(credential);
+            }
+            self.download_remote(
+                vec![RemoteDownload {
+                    task,
+                    fallbacks: Vec::new(),
+                }],
+                events,
+            )
+            .await?;
+        } else {
+            let claimed_src = self.resolve_claimed_pack(staging, pack).await?;
+            emit(
+                events,
+                CoreEvent::stage(format!("使用手动下载的整合包 {}", pack.file_name)),
+            );
+            place_claimed(&[ClaimedCopy {
+                staged: claimed_src,
+                dest: dest.clone(),
+            }])
+            .await?;
         }
-        Ok(dest)
+        verify_and_hash_staged_pack(&dest, pack).await
     }
 
     /// Add、Replace 的文件下进或解进暂存区并校验；改写集合里的文件按 rewrite_pack_bytes 改写后再算 mark 与 written。
@@ -133,7 +182,9 @@ impl Petalfall {
             desired.files.iter().map(|file| (&file.key, file)).collect();
         let mut wanted: Vec<&DesiredFile> = Vec::new();
         let mut remote = Vec::new();
+        let mut curseforge = Vec::new();
         let mut entries = Vec::new();
+        let mut staged: HashMap<PathKey, StagedFile> = HashMap::new();
         for item in &plan.items {
             if !matches!(item.action, Action::Add | Action::Replace { .. }) {
                 continue;
@@ -144,7 +195,47 @@ impl Petalfall {
             let blob = staging.blob_path(&file.key);
             match &file.fetch {
                 FileFetch::Remote { urls } => remote.push(remote_fetch(file, urls, blob)?),
-                FileFetch::CurseForge { .. } => return Err(CoreError::PlatformUnsupported),
+                FileFetch::CurseForge {
+                    project_id,
+                    file_id,
+                    file_name,
+                    sub,
+                    download_url,
+                } => {
+                    let sha1 = file
+                        .pack
+                        .as_str()
+                        .strip_prefix("sha1:")
+                        .and_then(|hex| non_empty(Some(hex)))
+                        .map(str::to_ascii_lowercase);
+                    if let Some(existing) = staged_cf_in_place(
+                        &blob,
+                        sha1.as_deref(),
+                        file.size,
+                        file.sha512.as_deref(),
+                    )
+                    .await?
+                    {
+                        staged.insert(file.key.clone(), existing);
+                    } else {
+                        curseforge.push(CurseForgeFetch {
+                            key: file.key.clone(),
+                            item: CfFetchItem {
+                                project_id: *project_id,
+                                file_id: *file_id,
+                                file_name: file_name.clone(),
+                                sub,
+                                dest: blob,
+                                sha1: sha1.clone(),
+                                size: (file.size > 0).then_some(file.size),
+                                download_url: download_url.clone(),
+                            },
+                            sha1,
+                            size: file.size,
+                            sha512: file.sha512.clone(),
+                        });
+                    }
+                }
                 FileFetch::PackEntry(entry) => {
                     entries.push((file.key.clone(), entry.clone(), blob))
                 }
@@ -152,7 +243,7 @@ impl Petalfall {
             wanted.push(file);
         }
 
-        let mut staged: HashMap<PathKey, StagedFile> = HashMap::with_capacity(wanted.len());
+        staged.reserve(wanted.len().saturating_sub(staged.len()));
         if !remote.is_empty() {
             emit(
                 events,
@@ -181,6 +272,101 @@ impl Petalfall {
                         },
                         written: Checksum::sha1(&fetch.sha1),
                         sha1: Some(fetch.sha1),
+                    },
+                );
+            }
+        }
+
+        if !curseforge.is_empty() {
+            let covered: HashSet<String> = desired
+                .files
+                .iter()
+                .filter(|file| matches!(file.fetch, FileFetch::PackEntry(_)))
+                .map(|file| file.key.as_str().to_owned())
+                .collect();
+            let cf_items: Vec<CfFetchItem> =
+                curseforge.iter().map(|fetch| fetch.item.clone()).collect();
+            let client = self.curseforge_client()?;
+            let cf_plan = self
+                .curseforge_fetch_plan(&client, &cf_items, &covered)
+                .await?;
+            let downloaded_dests: HashSet<PathBuf> = cf_plan
+                .downloads
+                .iter()
+                .map(|task| task.dest.clone())
+                .collect();
+            let claimed_dests: HashSet<PathBuf> = cf_plan
+                .claimed
+                .iter()
+                .map(|copy| copy.dest.clone())
+                .collect();
+
+            if !cf_plan.claimed.is_empty() {
+                if self.is_cancelled() {
+                    return Err(petalfall_modpack::Error::Cancelled.into());
+                }
+                emit(
+                    events,
+                    CoreEvent::stage(format!("放入 {} 个手动下载的文件", cf_plan.claimed.len())),
+                );
+                place_claimed(&cf_plan.claimed).await?;
+            }
+            if !cf_plan.downloads.is_empty() {
+                emit(
+                    events,
+                    CoreEvent::stage(format!("下载 {} 个整合包文件", cf_plan.downloads.len())),
+                );
+                let downloads = cf_plan
+                    .downloads
+                    .into_iter()
+                    .map(|task| RemoteDownload {
+                        task,
+                        fallbacks: Vec::new(),
+                    })
+                    .collect();
+                self.download_remote(downloads, events).await?;
+            }
+            for fetch in curseforge {
+                let dest = fetch.item.dest;
+                let was_downloaded = downloaded_dests.contains(&dest);
+                let was_claimed = claimed_dests.contains(&dest);
+                if !was_downloaded && !was_claimed {
+                    continue;
+                }
+                if let Some(expected) = &fetch.sha512 {
+                    verify_sha512(&dest, expected).await?;
+                }
+                let (sha1, size) = match fetch.sha1 {
+                    Some(sha1) if was_downloaded && fetch.size > 0 => (sha1, fetch.size),
+                    Some(sha1) => {
+                        let meta = tokio::fs::metadata(&dest)
+                            .await
+                            .map_err(|source| io_error(&dest, source))?;
+                        (sha1, meta.len())
+                    }
+                    None => {
+                        let mark = mark_file(&dest).await?.ok_or_else(|| {
+                            io_error(
+                                &dest,
+                                std::io::Error::new(
+                                    std::io::ErrorKind::NotFound,
+                                    "暂存的 CurseForge 文件不见了",
+                                ),
+                            )
+                        })?;
+                        (mark.sha1, mark.size)
+                    }
+                };
+                staged.insert(
+                    fetch.key,
+                    StagedFile {
+                        blob: dest,
+                        mark: FileMark {
+                            sha1: sha1.clone(),
+                            size,
+                        },
+                        written: Checksum::sha1(&sha1),
+                        sha1: Some(sha1),
                     },
                 );
             }
@@ -220,12 +406,135 @@ impl Petalfall {
             if !is_rewrite_target(file.path.as_str()) {
                 continue;
             }
-            let staged_file = staged
-                .get_mut(&file.key)
-                .expect("上面两段为每个要放入的文件都记了一份暂存");
-            rewrite_staged(file, staged_file, drop_language).await?;
+            if let Some(staged_file) = staged.get_mut(&file.key) {
+                rewrite_staged(file, staged_file, drop_language).await?;
+            }
         }
         Ok(StagedSet { files: staged })
+    }
+
+    /// 整合包本体指向 CurseForge CDN 时尽力挂下载凭据；未配置 key 时记日志后继续无凭据尝试，
+    /// 以兼容不挂凭据的直连或推导地址。
+    fn pack_cdn_credential(
+        &self,
+        url: &str,
+    ) -> Result<Option<petalfall_download::DownloadCredential>> {
+        let scope = self.staging_curseforge_cdn_scope();
+        let on_cdn = reqwest::Url::parse(url).is_ok_and(|parsed| scope.allows(&parsed));
+        if !on_cdn {
+            return Ok(None);
+        }
+        match self.curseforge_client() {
+            Ok(client) => Ok(Some(self.curseforge_credential(&client)?)),
+            Err(CoreError::ModPlatform(petalfall_modplatform::Error::CurseForgeKeyMissing)) => {
+                tracing::warn!("整合包地址落在 CurseForge CDN 但未配置密钥，改以无凭据方式下载");
+                Ok(None)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn staging_curseforge_cdn_scope(&self) -> CredentialScope {
+        #[cfg(test)]
+        if let Some(scope) = self.injected_curseforge_cdn_scope() {
+            return scope.clone();
+        }
+        CredentialScope::curseforge_cdn()
+    }
+
+    /// 解析受限整合包本体的认领副本：仅接受带 SHA-1 或 SHA-512 校验且位于认领暂存位目录内的文件，
+    /// 绝不退回 32 位指纹，也不允许通过任意本地路径读取认领目录之外的文件。
+    async fn resolve_claimed_pack(&self, staging: &StagingDir, pack: &PackFile) -> Result<PathBuf> {
+        let unverified = || SyncError::Unverified {
+            what: "手动下载的整合包".into(),
+        };
+        let expected_sha1 = non_empty(pack.sha1.as_deref());
+        let expected_sha512 = non_empty(pack.sha512.as_deref());
+        if expected_sha1.is_none() && expected_sha512.is_none() {
+            return Err(unverified().into());
+        }
+
+        let raw_url = pack.url.trim();
+        let candidate = if raw_url.is_empty() {
+            if !is_safe_platform_file_name(&pack.file_name) {
+                return Err(unverified().into());
+            }
+            let file_id = staging_file_id(&staging.root).ok_or_else(unverified)?;
+            if let Some(sha1) = expected_sha1 {
+                let probe = BlockedFile {
+                    project_id: 0,
+                    file_id,
+                    file_name: pack.file_name.clone(),
+                    web_url: String::new(),
+                    destination: pack.file_name.clone(),
+                    sha1: Some(sha1.to_ascii_lowercase()),
+                    fingerprint: 0,
+                    size: (pack.size > 0).then_some(pack.size),
+                };
+                self.claimed_copy(&probe).await?.ok_or_else(unverified)?
+            } else {
+                let slot = self
+                    .blocked_claims_dir()
+                    .join(format!("curseforge-{file_id}"))
+                    .join(&pack.file_name);
+                match tokio::fs::metadata(&slot).await {
+                    Ok(meta) if meta.is_file() => slot,
+                    _ => return Err(unverified().into()),
+                }
+            }
+        } else {
+            let path = local_claim_path(raw_url).ok_or_else(unverified)?;
+            let claims_root = tokio::fs::canonicalize(self.blocked_claims_dir())
+                .await
+                .map_err(|_| CoreError::from(unverified()))?;
+            let resolved = tokio::fs::canonicalize(&path)
+                .await
+                .map_err(|_| CoreError::from(unverified()))?;
+            if !resolved.starts_with(&claims_root) {
+                tracing::warn!(
+                    path = %resolved.display(),
+                    claims_root = %claims_root.display(),
+                    "整合包认领路径不在认领暂存位目录内，已拒绝"
+                );
+                return Err(unverified().into());
+            }
+            let meta = tokio::fs::metadata(&resolved)
+                .await
+                .map_err(|source| io_error(&resolved, source))?;
+            if !meta.is_file() {
+                return Err(unverified().into());
+            }
+            resolved
+        };
+
+        // 实算强哈希复核，防止进程缓存混入只按 32 位指纹验证过的副本。
+        let meta = tokio::fs::metadata(&candidate)
+            .await
+            .map_err(|source| io_error(&candidate, source))?;
+        if pack.size > 0 && meta.len() != pack.size {
+            return Err(unverified().into());
+        }
+        if let Some(expected) = expected_sha1 {
+            let actual = petalfall_base::fs::sha1_hex(&candidate).await?;
+            if !actual.eq_ignore_ascii_case(expected) {
+                return Err(SyncError::PackHashMismatch {
+                    expected: expected.to_owned(),
+                    actual,
+                }
+                .into());
+            }
+        }
+        if let Some(expected) = expected_sha512 {
+            let actual = petalfall_base::fs::sha512_hex(&candidate).await?;
+            if !actual.eq_ignore_ascii_case(expected) {
+                return Err(SyncError::PackHashMismatch {
+                    expected: expected.to_owned(),
+                    actual,
+                }
+                .into());
+            }
+        }
+        Ok(candidate)
     }
 }
 
@@ -303,29 +612,147 @@ pub async fn sweep_stale_staging(version_dir: &Path, now: SystemTime) {
     }
 }
 
-/// 暂存区里的包与平台给的大小、校验值（优先 sha512，缺失时退回 sha1）都对得上。对不上的旧副本删掉，免得下载引擎只凭大小把它当成下完了。
-async fn pack_in_place(dest: &Path, pack: &PackFile) -> Result<bool> {
+fn non_empty(raw: Option<&str>) -> Option<&str> {
+    raw.map(str::trim).filter(|value| !value.is_empty())
+}
+
+fn is_http_url(raw: &str) -> bool {
+    reqwest::Url::parse(raw)
+        .is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https") && parsed.has_host())
+}
+
+/// 从暂存目录名（`<file_id>-<哈希前缀>` 或 `<file_id>`）提取 CurseForge 文件 id。
+fn staging_file_id(staging_root: &Path) -> Option<u32> {
+    let dir_name = staging_root.file_name()?.to_str()?;
+    dir_name.split('-').next()?.parse::<u32>().ok()
+}
+
+fn local_claim_path(raw: &str) -> Option<PathBuf> {
+    if raw.starts_with("file://") {
+        reqwest::Url::parse(raw).ok()?.to_file_path().ok()
+    } else if raw.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(raw))
+    }
+}
+
+/// 暂存区里的包与平台给的大小、校验值（优先 sha512，缺失时退回 sha1）都对得上；通过时同时返回本地 SHA-512。
+/// 对不上的旧副本删掉，免得下载引擎只凭大小把它当成下完了。
+async fn pack_in_place(dest: &Path, pack: &PackFile) -> Result<Option<StagedPack>> {
     let meta = match tokio::fs::symlink_metadata(dest).await {
         Ok(meta) => meta,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(source) => return Err(io_error(dest, source)),
     };
-    if meta.is_file() && meta.len() == pack.size {
-        if let Some(expected) = &pack.sha512 {
-            if petalfall_base::fs::sha512_hex(dest)
-                .await?
-                .eq_ignore_ascii_case(expected)
-            {
-                return Ok(true);
+    let size_ok = pack.size == 0 || meta.len() == pack.size;
+    if meta.is_file() && size_ok {
+        if let Some(expected) = non_empty(pack.sha512.as_deref()) {
+            let actual = petalfall_base::fs::sha512_hex(dest).await?;
+            if actual.eq_ignore_ascii_case(expected) {
+                return Ok(Some(StagedPack {
+                    path: dest.to_path_buf(),
+                    sha512: actual,
+                    size: meta.len(),
+                }));
             }
-        } else if let Some(expected) = &pack.sha1
+        } else if let Some(expected) = non_empty(pack.sha1.as_deref())
             && checksum_file(dest, ChecksumAlgo::Sha1).await? == Checksum::sha1(expected)
         {
-            return Ok(true);
+            let sha512 = petalfall_base::fs::sha512_hex(dest).await?;
+            return Ok(Some(StagedPack {
+                path: dest.to_path_buf(),
+                sha512,
+                size: meta.len(),
+            }));
         }
     }
     remove_if_present(dest).await?;
-    Ok(false)
+    Ok(None)
+}
+
+/// 校验刚落地暂存区的整合包并本地算出 SHA-512：大小、SHA-1（若有）、SHA-512（若有）任一不符均删除文件并报错。
+async fn verify_and_hash_staged_pack(dest: &Path, pack: &PackFile) -> Result<StagedPack> {
+    let meta = tokio::fs::metadata(dest)
+        .await
+        .map_err(|source| io_error(dest, source))?;
+    if pack.size > 0 && meta.len() != pack.size {
+        remove_if_present(dest).await?;
+        return Err(SyncError::Unverified {
+            what: "整合包的大小".into(),
+        }
+        .into());
+    }
+    if let Some(expected) = non_empty(pack.sha1.as_deref()) {
+        let actual = petalfall_base::fs::sha1_hex(dest).await?;
+        if !actual.eq_ignore_ascii_case(expected) {
+            remove_if_present(dest).await?;
+            return Err(SyncError::PackHashMismatch {
+                expected: expected.to_owned(),
+                actual,
+            }
+            .into());
+        }
+    }
+    let sha512 = petalfall_base::fs::sha512_hex(dest).await?;
+    if let Some(expected) = non_empty(pack.sha512.as_deref())
+        && !sha512.eq_ignore_ascii_case(expected)
+    {
+        remove_if_present(dest).await?;
+        return Err(SyncError::PackHashMismatch {
+            expected: expected.to_owned(),
+            actual: sha512,
+        }
+        .into());
+    }
+    Ok(StagedPack {
+        path: dest.to_path_buf(),
+        sha512,
+        size: meta.len(),
+    })
+}
+
+/// 暂存区里已有且与声明 SHA-1（及可选大小、SHA-512）一致的 CurseForge 文件直接复用，免去重复请求与复制；
+/// 不符的旧副本删掉重取。
+async fn staged_cf_in_place(
+    blob: &Path,
+    sha1: Option<&str>,
+    size: u64,
+    sha512: Option<&str>,
+) -> Result<Option<StagedFile>> {
+    let meta = match tokio::fs::symlink_metadata(blob).await {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => return Err(io_error(blob, source)),
+    };
+    let size_ok = size == 0 || meta.len() == size;
+    if meta.is_file()
+        && size_ok
+        && let Some(expected_sha1) = sha1
+    {
+        let actual_sha1 = petalfall_base::fs::sha1_hex(blob).await?;
+        if actual_sha1.eq_ignore_ascii_case(expected_sha1) {
+            let sha512_ok = match non_empty(sha512) {
+                Some(expected_sha512) => petalfall_base::fs::sha512_hex(blob)
+                    .await?
+                    .eq_ignore_ascii_case(expected_sha512),
+                None => true,
+            };
+            if sha512_ok {
+                return Ok(Some(StagedFile {
+                    blob: blob.to_path_buf(),
+                    mark: FileMark {
+                        sha1: actual_sha1.clone(),
+                        size: meta.len(),
+                    },
+                    written: Checksum::sha1(&actual_sha1),
+                    sha1: Some(actual_sha1),
+                }));
+            }
+        }
+    }
+    remove_if_present(blob).await?;
+    Ok(None)
 }
 
 fn remote_fetch(file: &DesiredFile, urls: &[String], blob: PathBuf) -> Result<RemoteFetch> {
@@ -1142,5 +1569,509 @@ mod tests {
         sweep_stale_staging(&version_dir, later).await;
         assert!(!old.exists());
         assert!(root.join("stray.txt").is_file(), "不是目录的不归这里删");
+    }
+
+    fn curseforge_file(
+        project_id: u32,
+        file_id: u32,
+        file_name: &str,
+        bytes: &[u8],
+        sha1: Option<String>,
+        download_url: Option<String>,
+    ) -> DesiredFile {
+        let relative = format!("mods/{file_name}");
+        let pack = match &sha1 {
+            Some(digest) => Checksum::sha1(digest),
+            None => Checksum::sha1(""),
+        };
+        DesiredFile {
+            key: PathKey::of(&relative),
+            path: SafeRelativePath::new(&relative).unwrap(),
+            origin: FileOrigin::Remote,
+            policy: policy_for(&relative),
+            pack,
+            size: bytes.len() as u64,
+            sha512: None,
+            fetch: FileFetch::CurseForge {
+                project_id,
+                file_id,
+                file_name: file_name.to_owned(),
+                sub: "mods",
+                download_url,
+            },
+            optional: false,
+            rewrite: None,
+        }
+    }
+
+    fn curseforge_desired(
+        version_id: &str,
+        pack: PackFile,
+        files: Vec<DesiredFile>,
+    ) -> DesiredState {
+        DesiredState {
+            binding: Binding {
+                platform: Platform::CurseForge,
+                project_id: "925200".into(),
+            },
+            version: VersionRef {
+                version_id: version_id.into(),
+                version_number: None,
+                name: None,
+                published_at: None,
+            },
+            pack,
+            name: "CF 测试包".into(),
+            minecraft: "1.21.1".into(),
+            loader: None,
+            recommended_ram_mb: None,
+            remote_files: files
+                .iter()
+                .filter(|f| f.origin == FileOrigin::Remote)
+                .count(),
+            override_files: files
+                .iter()
+                .filter(|f| f.origin == FileOrigin::Override)
+                .count(),
+            files,
+        }
+    }
+
+    fn local_cdn_scope(server: &MockServer) -> CredentialScope {
+        let parsed = reqwest::Url::parse(&server.uri()).unwrap();
+        CredentialScope::new(vec![parsed.host_str().unwrap().to_owned()], false)
+    }
+
+    #[tokio::test]
+    async fn curseforge_pack_without_sha512_verifies_sha1_computes_sha512_and_reuses_staged_copy() {
+        use wiremock::matchers::header;
+
+        let cdn = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let bytes = b"PK\x03\x04 curseforge pack payload".to_vec();
+        Mock::given(method("GET"))
+            .and(path("/files/500/1/cf-pack.zip"))
+            .and(header("x-api-key", "cf-pack-key"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.clone()))
+            .expect(1)
+            .mount(&cdn)
+            .await;
+
+        let petalfall = facade(tmp.path(), PetalfallConfig::default())
+            .with_curseforge_key("cf-pack-key")
+            .with_curseforge_cdn_scope(local_cdn_scope(&cdn));
+        let pack = PackFile {
+            url: format!("{}/files/500/1/cf-pack.zip", cdn.uri()),
+            file_name: "cf-pack.zip".into(),
+            sha1: Some(hex(&bytes, ChecksumAlgo::Sha1)),
+            sha512: None,
+            size: bytes.len() as u64,
+        };
+        let want = curseforge_desired("500001", pack.clone(), Vec::new());
+        let staging = StagingDir::for_target(&version_dir(tmp.path()), &want);
+
+        let first = petalfall
+            .stage_pack_verified(&staging, &pack, None)
+            .await
+            .unwrap();
+        assert_eq!(first.path, staging.pack_path());
+        assert_eq!(first.sha512, hex(&bytes, ChecksumAlgo::Sha512));
+        assert_eq!(first.size, bytes.len() as u64);
+        assert_eq!(std::fs::read(&first.path).unwrap(), bytes);
+
+        // 第二次复用暂存区里的包，不再请求 CDN，且照样返回本地 SHA-512。
+        let second = petalfall
+            .stage_pack_verified(&staging, &pack, None)
+            .await
+            .unwrap();
+        assert_eq!(second, first);
+    }
+
+    #[tokio::test]
+    async fn curseforge_pack_with_mismatched_sha1_is_deleted() {
+        let server = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let bytes = b"PK\x03\x04 wrong curseforge pack".to_vec();
+        // 下载引擎发现 SHA-1 不符会触发重试，这里允许其按重试策略多次请求。
+        Mock::given(method("GET"))
+            .and(path("/cf-pack.zip"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.clone()))
+            .expect(1..)
+            .mount(&server)
+            .await;
+        let petalfall = facade(tmp.path(), PetalfallConfig::default());
+        let pack = PackFile {
+            url: format!("{}/cf-pack.zip", server.uri()),
+            file_name: "cf-pack.zip".into(),
+            sha1: Some("ab".repeat(20)),
+            sha512: None,
+            size: bytes.len() as u64,
+        };
+        let want = curseforge_desired("500002", pack.clone(), Vec::new());
+        let staging = StagingDir::for_target(&version_dir(tmp.path()), &want);
+
+        let err = petalfall
+            .stage_pack_verified(&staging, &pack, None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                CoreError::Download(_) | CoreError::PackSync(SyncError::PackHashMismatch { .. })
+            ),
+            "实际：{err:?}"
+        );
+        assert!(!staging.pack_path().exists(), "校验不符的包不得留在暂存区");
+    }
+
+    #[tokio::test]
+    async fn restricted_curseforge_pack_is_copied_from_claimed_slot_into_staging_with_local_sha512()
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let bytes = b"PK\x03\x04 restricted cf pack zip".to_vec();
+        let petalfall = facade(tmp.path(), PetalfallConfig::default());
+        let downloads_dir = tmp.path().join("Downloads");
+        std::fs::create_dir_all(&downloads_dir).unwrap();
+        std::fs::write(downloads_dir.join("restricted-pack.zip"), &bytes).unwrap();
+
+        let claim = BlockedFile {
+            project_id: 925200,
+            file_id: 600123,
+            file_name: "restricted-pack.zip".into(),
+            web_url: "https://www.curseforge.com/minecraft/modpacks/demo/files/600123".into(),
+            destination: "restricted-pack.zip".into(),
+            sha1: Some(hex(&bytes, ChecksumAlgo::Sha1)),
+            fingerprint: 0,
+            size: Some(bytes.len() as u64),
+        };
+        assert_eq!(
+            petalfall
+                .claim_blocked_files(&downloads_dir, &[claim])
+                .await
+                .unwrap()
+                .claimed
+                .len(),
+            1
+        );
+
+        let pack = PackFile {
+            url: String::new(),
+            file_name: "restricted-pack.zip".into(),
+            sha1: Some(hex(&bytes, ChecksumAlgo::Sha1)),
+            sha512: None,
+            size: bytes.len() as u64,
+        };
+        let want = curseforge_desired("600123", pack.clone(), Vec::new());
+        let staging = StagingDir::for_target(&version_dir(tmp.path()), &want);
+
+        let staged = petalfall
+            .stage_pack_verified(&staging, &pack, None)
+            .await
+            .unwrap();
+        assert_eq!(staged.path, staging.pack_path());
+        assert_eq!(staged.sha512, hex(&bytes, ChecksumAlgo::Sha512));
+        assert_eq!(staged.size, bytes.len() as u64);
+        assert_eq!(std::fs::read(&staged.path).unwrap(), bytes);
+        assert!(
+            petalfall
+                .blocked_claims_dir()
+                .join("curseforge-600123")
+                .join("restricted-pack.zip")
+                .is_file(),
+            "原认领暂存位副本应保留"
+        );
+
+        // 缺少 SHA-1 与 SHA-512 时拒绝认领，绝不退回 32 位指纹。
+        let no_hash_pack = PackFile {
+            url: String::new(),
+            file_name: "restricted-pack.zip".into(),
+            sha1: None,
+            sha512: None,
+            size: bytes.len() as u64,
+        };
+        let staging_no_hash = StagingDir {
+            root: tmp.path().join("staging-no-hash").join("600123"),
+        };
+        let err = petalfall
+            .stage_pack_verified(&staging_no_hash, &no_hash_pack, None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, CoreError::PackSync(SyncError::Unverified { .. })),
+            "无强哈希应拒绝认领，实际：{err:?}"
+        );
+
+        // 指向认领目录之外的本地路径必须被拒绝。
+        let outside = tmp.path().join("secret.zip");
+        std::fs::write(&outside, &bytes).unwrap();
+        let traversal_pack = PackFile {
+            url: outside.to_string_lossy().into_owned(),
+            file_name: "secret.zip".into(),
+            sha1: Some(hex(&bytes, ChecksumAlgo::Sha1)),
+            sha512: None,
+            size: bytes.len() as u64,
+        };
+        let staging_traversal = StagingDir {
+            root: tmp.path().join("staging-traversal").join("600124"),
+        };
+        let err = petalfall
+            .stage_pack_verified(&staging_traversal, &traversal_pack, None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, CoreError::PackSync(SyncError::Unverified { .. })),
+            "认领目录外路径应被拒绝，实际：{err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn stage_files_handles_curseforge_downloads_and_copies_claimed_into_staging_only() {
+        use wiremock::matchers::header;
+
+        let api = MockServer::start().await;
+        let cdn = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let direct_bytes = b"PK\x03\x04 direct cf mod".to_vec();
+        let claimed_bytes = b"PK\x03\x04 claimed cf mod".to_vec();
+        let derived_bytes = b"PK\x03\x04 derived cf mod".to_vec();
+
+        // 文件 1001：自带下载地址，走带凭据下载。
+        Mock::given(method("GET"))
+            .and(path("/files/1/1/direct.jar"))
+            .and(header("x-api-key", "cf-stage-key"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(direct_bytes.clone()))
+            .expect(1)
+            .mount(&cdn)
+            .await;
+
+        // 文件 1002：受限且 CDN 404，有 SHA-1 认领副本。
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/10/files/1002/download-url"))
+            .respond_with(ResponseTemplate::new(403))
+            .expect(1)
+            .mount(&api)
+            .await;
+        Mock::given(method("HEAD"))
+            .and(path("/files/1/2/claimed.jar"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1)
+            .mount(&cdn)
+            .await;
+
+        // 文件 1234567：受限，开关打开时拼 CDN 地址探测通过，无凭据下载。
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/11/files/1234567/download-url"))
+            .respond_with(ResponseTemplate::new(403))
+            .expect(1)
+            .mount(&api)
+            .await;
+        Mock::given(method("HEAD"))
+            .and(path("/files/1234/567/derived.jar"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&cdn)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/files/1234/567/derived.jar"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(derived_bytes.clone()))
+            .expect(1)
+            .mount(&cdn)
+            .await;
+
+        let config = PetalfallConfig {
+            download_restricted_curseforge_files: true,
+            ..PetalfallConfig::default()
+        };
+        let petalfall = facade(tmp.path(), config)
+            .with_curseforge_base(api.uri())
+            .with_curseforge_cdn_base(cdn.uri())
+            .with_curseforge_key("cf-stage-key")
+            .with_curseforge_cdn_scope(local_cdn_scope(&cdn));
+
+        // 预先认领文件 1002。
+        let downloads_dir = tmp.path().join("Downloads");
+        std::fs::create_dir_all(&downloads_dir).unwrap();
+        std::fs::write(downloads_dir.join("claimed.jar"), &claimed_bytes).unwrap();
+        let blocked = BlockedFile {
+            project_id: 10,
+            file_id: 1002,
+            file_name: "claimed.jar".into(),
+            web_url: "https://www.curseforge.com/minecraft/mc-mods/demo/files/1002".into(),
+            destination: "mods/claimed.jar".into(),
+            sha1: Some(hex(&claimed_bytes, ChecksumAlgo::Sha1)),
+            fingerprint: 0,
+            size: Some(claimed_bytes.len() as u64),
+        };
+        petalfall
+            .claim_blocked_files(&downloads_dir, &[blocked])
+            .await
+            .unwrap();
+
+        let pack = PackFile {
+            url: String::new(),
+            file_name: "pack.zip".into(),
+            sha1: Some("11".repeat(20)),
+            sha512: None,
+            size: 1,
+        };
+        let want = curseforge_desired(
+            "700001",
+            pack,
+            vec![
+                curseforge_file(
+                    9,
+                    1001,
+                    "direct.jar",
+                    &direct_bytes,
+                    Some(hex(&direct_bytes, ChecksumAlgo::Sha1)),
+                    Some(format!("{}/files/1/1/direct.jar", cdn.uri())),
+                ),
+                curseforge_file(
+                    10,
+                    1002,
+                    "claimed.jar",
+                    &claimed_bytes,
+                    Some(hex(&claimed_bytes, ChecksumAlgo::Sha1)),
+                    None,
+                ),
+                curseforge_file(
+                    11,
+                    1234567,
+                    "derived.jar",
+                    &derived_bytes,
+                    Some(hex(&derived_bytes, ChecksumAlgo::Sha1)),
+                    None,
+                ),
+            ],
+        );
+        let inst_dir = version_dir(tmp.path());
+        let staging = StagingDir::for_target(&inst_dir, &want);
+        let plan = plan(&want, |_| Action::Add);
+
+        // 连续跑两次：第一次执行规划/下载/复制，第二次全部命中暂存复用，不再发任何请求。
+        for _ in 0..2 {
+            let set = petalfall
+                .stage_files(&staging, &staging.pack_path(), &plan, &want, None)
+                .await
+                .unwrap();
+            assert_eq!(set.files.len(), 3);
+
+            for (relative, bytes) in [
+                ("mods/direct.jar", direct_bytes.as_slice()),
+                ("mods/claimed.jar", claimed_bytes.as_slice()),
+                ("mods/derived.jar", derived_bytes.as_slice()),
+            ] {
+                let staged = staged_of(&set, relative);
+                assert!(
+                    staged.blob.starts_with(&staging.root),
+                    "{relative} 必须落在暂存区内"
+                );
+                assert_eq!(std::fs::read(&staged.blob).unwrap(), bytes);
+                assert_eq!(staged.mark, mark_bytes(bytes));
+                assert_eq!(staged.written, checksum_bytes(bytes, ChecksumAlgo::Sha1));
+                assert_eq!(staged.sha1, Some(hex(bytes, ChecksumAlgo::Sha1)));
+                assert!(
+                    !inst_dir.join(relative).exists(),
+                    "暂存阶段不得直接写入实例目录：{relative}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn stage_files_rejects_fingerprint_only_claimed_curseforge_file() {
+        use petalfall_modplatform::curseforge_fingerprint;
+
+        let api = MockServer::start().await;
+        let cdn = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let bytes = b"PK\x03\x04 fp only mod".to_vec();
+
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/20/files/2001/download-url"))
+            .respond_with(ResponseTemplate::new(403))
+            .expect(1)
+            .mount(&api)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/mods"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [{
+                    "id": 20,
+                    "name": "fp-mod",
+                    "slug": "fp-mod",
+                    "summary": "test mod",
+                    "classId": 6,
+                    "links": { "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/fp-mod" }
+                }]
+            })))
+            .expect(1)
+            .mount(&api)
+            .await;
+
+        let petalfall = facade(tmp.path(), PetalfallConfig::default())
+            .with_curseforge_base(api.uri())
+            .with_curseforge_cdn_base(cdn.uri())
+            .with_curseforge_key("cf-stage-key");
+
+        let downloads_dir = tmp.path().join("Downloads");
+        std::fs::create_dir_all(&downloads_dir).unwrap();
+        std::fs::write(downloads_dir.join("fp-only.jar"), &bytes).unwrap();
+        let fp_blocked = BlockedFile {
+            project_id: 20,
+            file_id: 2001,
+            file_name: "fp-only.jar".into(),
+            web_url: "https://www.curseforge.com/minecraft/mc-mods/fp-mod/files/2001".into(),
+            destination: "mods/fp-only.jar".into(),
+            sha1: None,
+            fingerprint: u64::from(curseforge_fingerprint(&bytes)),
+            size: Some(bytes.len() as u64),
+        };
+        assert_eq!(
+            petalfall
+                .claim_blocked_files(&downloads_dir, &[fp_blocked])
+                .await
+                .unwrap()
+                .claimed
+                .len(),
+            1
+        );
+
+        let pack = PackFile {
+            url: String::new(),
+            file_name: "pack.zip".into(),
+            sha1: Some("22".repeat(20)),
+            sha512: None,
+            size: 1,
+        };
+        let want = curseforge_desired(
+            "700002",
+            pack,
+            vec![curseforge_file(20, 2001, "fp-only.jar", &bytes, None, None)],
+        );
+        let inst_dir = version_dir(tmp.path());
+        let staging = StagingDir::for_target(&inst_dir, &want);
+
+        let err = petalfall
+            .stage_files(
+                &staging,
+                &staging.pack_path(),
+                &plan(&want, |_| Action::Add),
+                &want,
+                None,
+            )
+            .await
+            .unwrap_err();
+        match err {
+            CoreError::FileDistributionBlocked { files } => {
+                assert_eq!(files.len(), 1);
+                assert_eq!(files[0].file_id, 2001);
+                assert_eq!(files[0].fingerprint, 0);
+                assert_eq!(files[0].sha1, None);
+            }
+            other => panic!("缺少 SHA-1 的受限文件应报受限错误，实际：{other:?}"),
+        }
+        assert!(!staging.blob_path(&PathKey::of("mods/fp-only.jar")).exists());
+        assert!(!inst_dir.join("mods/fp-only.jar").exists());
     }
 }
