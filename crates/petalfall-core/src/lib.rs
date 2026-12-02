@@ -100,7 +100,9 @@ pub use config::{
 pub use cover_image::CoverImageError;
 pub use crashdiag::{CrashClue, CrashReport, CrashSource, CrashSuspect, LaunchLog, ScannedFile};
 pub use deps::{InstallPlan, PlannedItem};
-pub use error::{CoreError, GameDirProblem, JavaPathProblem, OfflineFallbackRefusal, Result};
+pub use error::{
+    CoreError, GameDirProblem, JavaPathProblem, OfflineFallbackRefusal, Result, SkinChangeRefusal,
+};
 pub use event::{CoreEvent, DownloadProgress, EventSink, InstallPhase};
 pub use export::{
     BundleReason, ExportBlock, ExportBundledMod, ExportExtra, ExportExtraStat, ExportIndexedMod,
@@ -159,12 +161,17 @@ pub use art::{
     ArtStatus, DefaultSkin, DefaultSkinSet, DownloadedClient, SkinInfo, TexResponse,
     TextureService, ThumbError, default_skin,
 };
+pub use art::{
+    DraftSkin, MAX_SKIN_FILE_BYTES, SkinDraft, SkinFileError, SkinFormat, prepare_skin_file,
+};
 pub use auth::{
     AheadOutcome, AuthServerInfo, AuthlibLogin, AuthlibPending, RENEW_AHEAD_CHECK_EVERY,
     RENEW_AHEAD_WITHIN, RotationGate, SettledRotations, VerifyTiming,
 };
+pub use auth::{SkinChange, SkinChangeOutcome};
 
 // ---- 透传下层类型，让上层只依赖本 crate ----
+pub use petalfall_auth::UploadableTextures;
 pub use petalfall_auth::{Account, AccountType, DeviceCodeResponse, GameProfile};
 pub use petalfall_auth::{
     AccountCredentials, AccountStatus, MicrosoftCredentials, SkinModel, SkinRef,

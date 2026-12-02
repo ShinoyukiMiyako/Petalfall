@@ -27,6 +27,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::account::{GameProfile, SkinModel, SkinRef};
 use crate::error::{AuthError, Result};
+use crate::texture::WriteReply;
 
 /// 设备码流请求的 OAuth scope。
 const SCOPE: &str = "XboxLive.signin offline_access";
@@ -533,6 +534,52 @@ impl MicrosoftAuth {
             .await
             .map_err(|source| AuthError::Http { context, source })?;
         Ok((status, text))
+    }
+}
+
+/// 体型到 Mojang 写接口 variant 的映射，与 `active_skin` 的读法互逆（读时不分大小写，写时用小写）。
+pub fn skin_variant(model: SkinModel) -> &'static str {
+    match model {
+        SkinModel::Wide => "classic",
+        SkinModel::Slim => "slim",
+    }
+}
+
+impl MicrosoftAuth {
+    /// 上传皮肤：POST {minecraft_base}/minecraft/profile/skins，multipart 两段：variant（classic / slim）
+    /// 与 file（PNG，文件名 skin.png，image/png），Bearer 为 Minecraft 令牌。只发一次、不经重试策略；
+    /// `timeout` 是这一次请求的整体时限。
+    pub async fn upload_skin(
+        &self,
+        minecraft_token: &str,
+        png: Vec<u8>,
+        model: SkinModel,
+        timeout: Duration,
+    ) -> Result<WriteReply> {
+        let _ = (minecraft_token, png, model, timeout);
+        Err(AuthError::Response {
+            context: "更换皮肤",
+            detail: "skin-upload 占位：正版上传皮肤尚未实现".into(),
+        })
+    }
+
+    /// 恢复默认皮肤：DELETE {minecraft_base}/minecraft/profile/skins/active。只发一次。
+    pub async fn reset_skin(&self, minecraft_token: &str, timeout: Duration) -> Result<WriteReply> {
+        let _ = (minecraft_token, timeout);
+        Err(AuthError::Response {
+            context: "恢复默认皮肤",
+            detail: "skin-upload 占位：正版恢复默认皮肤尚未实现".into(),
+        })
+    }
+
+    /// 读档案里此刻启用的皮肤（换皮肤之后读回用）：GET /minecraft/profile，经令牌链同样的重试；
+    /// 404 报 MinecraftProfileNotFound。
+    pub async fn active_profile_skin(&self, minecraft_token: &str) -> Result<Option<SkinRef>> {
+        let _ = minecraft_token;
+        Err(AuthError::Response {
+            context: "读回游戏档案",
+            detail: "skin-upload 占位：读回正版档案皮肤尚未实现".into(),
+        })
     }
 }
 

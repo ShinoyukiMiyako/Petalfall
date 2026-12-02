@@ -152,6 +152,37 @@ pub enum AuthError {
         #[source]
         source: serde_json::Error,
     },
+
+    /// 换材质的写接口限流（429）。不重试；`retry_after` 是服务器给的秒数，没给为 None。
+    #[error("{step}的请求过于频繁，服务器暂时拒绝，请稍后重试")]
+    RateLimited {
+        step: &'static str,
+        retry_after: Option<u64>,
+    },
+
+    /// 皮肤服务拒绝了这次写入：正版回 400，或别的非 2xx 带 errorMessage / error。`message` 是服务器原文。
+    #[error("皮肤服务拒绝了这次更换（HTTP {status}）：{message}")]
+    TextureRejected {
+        status: u16,
+        error: Option<String>,
+        message: String,
+    },
+
+    /// 外置验证服务器不允许从落樱上传这种材质。`texture` 为 "skin"（二期加 "cape"）。
+    #[error(
+        "验证服务器不允许从{}上传{}",
+        petalfall_base::brand::APP_NAME,
+        texture_label(texture)
+    )]
+    TextureUploadNotAllowed { texture: &'static str },
+}
+
+/// [`AuthError::TextureUploadNotAllowed`] 原文里的材质名。
+fn texture_label(texture: &str) -> &'static str {
+    match texture {
+        "cape" => "披风",
+        _ => "皮肤",
+    }
 }
 
 /// [`AuthError::Dpapi`] 的操作名：加密。
@@ -230,7 +261,11 @@ impl RetryableError for AuthError {
             | AuthError::YggdrasilNoProfile
             | AuthError::NotYggdrasilServer { .. }
             | AuthError::OfflineStoreSerialize(_)
-            | AuthError::OfflineStoreDeserialize { .. } => false,
+            | AuthError::OfflineStoreDeserialize { .. }
+            // 写请求只发一次：限流再发只会延长封禁，被拒与不允许是确定性的。
+            | AuthError::RateLimited { .. }
+            | AuthError::TextureRejected { .. }
+            | AuthError::TextureUploadNotAllowed { .. } => false,
         }
     }
 }

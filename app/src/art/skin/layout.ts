@@ -7,8 +7,14 @@ export function armWidth(model: SkinModel): 3 | 4 {
   return model === "slim" ? 3 : 4;
 }
 
-/** 后端皮肤信息：远程皮肤按 sha1 取，默认皮肤按白名单路径取。 */
-export type SkinRef = { kind: "remote"; sha1: string; model: SkinModel; hat: boolean } | { kind: "default"; path: string; model: SkinModel };
+/**
+ * 后端皮肤信息：远程皮肤按 sha1 取，默认皮肤按白名单路径取；draft 是换皮肤时还没上传的草稿（或换下的上一张），
+ * 按草稿键取，体型由弹窗里选的决定。
+ */
+export type SkinRef =
+  | { kind: "remote"; sha1: string; model: SkinModel; hat: boolean }
+  | { kind: "default"; path: string; model: SkinModel }
+  | { kind: "draft"; key: string; model: SkinModel; hat: boolean };
 
 /**
  * 头像与立绘收的皮肤：SkinRef 有皮肤，null 没有可用皮肤（画人偶），"loading" 皮肤信息还在读、还不知道有没有。

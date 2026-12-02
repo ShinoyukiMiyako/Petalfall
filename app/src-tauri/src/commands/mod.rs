@@ -21,6 +21,7 @@ pub mod modpack;
 pub mod mods;
 pub mod news;
 pub mod servers;
+pub mod skins;
 pub mod system;
 pub mod tasks;
 pub mod ui_shape;

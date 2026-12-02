@@ -23,6 +23,7 @@ mod download;
 mod image_rules;
 mod lru;
 mod remote;
+mod skin_file;
 mod source;
 pub mod whitelist;
 
@@ -37,6 +38,7 @@ pub use catalog::{BlockCatalog, CatalogBlock};
 pub use default_skin::{DefaultSkin, DefaultSkinSet, default_skin};
 pub use download::{ArtDownloadProgress, ArtDownloadStage};
 pub use remote::{THUMB_HOSTS, ThumbError};
+pub use skin_file::{MAX_SKIN_FILE_BYTES, SkinDraft, SkinFileError, SkinFormat, prepare_skin_file};
 pub use source::{JarOpener, default_opener};
 
 use lru::{Cached, Lru};
@@ -110,6 +112,13 @@ pub struct SkinInfo {
     pub sha1: String,
     pub model: SkinModel,
     pub hat: bool,
+}
+
+/// 草稿表或「上一张」里的一张皮肤：要发出去的字节与格式。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftSkin {
+    pub png: Arc<Vec<u8>>,
+    pub format: SkinFormat,
 }
 
 /// 协议请求的结果，与 HTTP 状态一一对应。
@@ -752,6 +761,44 @@ impl TextureService {
         let mut state = lock(&self.inner.state);
         state.thumbs.retain(|_, path| !removed.contains(path));
     }
+}
+
+impl TextureService {
+    /// 登记一张草稿，返回 `/draft/<键>.png` 的键（字节的 SHA-1，40 位小写十六进制）。只留最近 8 张，只在内存。
+    pub fn register_draft(&self, png: Vec<u8>, format: SkinFormat) -> String {
+        let _ = (png, format);
+        // skin-upload 占位：草稿表尚未实现，返回的空键任何查询都认不出。
+        String::new()
+    }
+
+    /// 按键取草稿，或这个账户的「上一张」；都不认识为 None。
+    pub fn draft(&self, account_uuid: &str, key: &str) -> Option<DraftSkin> {
+        let _ = (account_uuid, key);
+        // skin-upload 占位：草稿表尚未实现，任何键都认不出。
+        None
+    }
+
+    /// 把账户换下的皮肤从皮肤缓存里原样（不重新编码）登记成这个账户的「上一张」，返回键；
+    /// 缓存文件不在或不合规为 None。每个账户一格，不进草稿轮换。
+    pub async fn hold_previous(&self, account_uuid: &str, skin: &SkinRef) -> Option<String> {
+        let _ = (account_uuid, skin);
+        // skin-upload 占位：「上一张」尚未实现，一律当作缓存不在。
+        None
+    }
+
+    /// 皮肤缓存里那张图的像素：只读盘、不下载；不在或不合规为 None。
+    pub(crate) async fn cached_skin_pixels(&self, skin: &SkinRef) -> Option<image::RgbaImage> {
+        let _ = skin;
+        // skin-upload 占位：读缓存像素尚未实现，一律当作缓存不在。
+        None
+    }
+}
+
+/// 一段 PNG 字节的像素；不是 64x64 或 64x32 的 PNG 为 None。
+pub(crate) fn skin_pixels(png: &[u8]) -> Option<image::RgbaImage> {
+    let _ = png;
+    // skin-upload 占位：取草稿像素尚未实现，一律当作不合规。
+    None
 }
 
 fn active(prepared: disk_cache::Prepared, degraded: bool) -> Active {

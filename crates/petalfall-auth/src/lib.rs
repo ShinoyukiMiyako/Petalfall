@@ -15,6 +15,7 @@
 //! - [`offline_store`]：离线账户的明文 JSON 持久化（不进 DPAPI 凭据库）。
 //! - [`microsoft`]：微软设备码流全链（devicecode -> token -> XBL -> XSTS -> Minecraft -> profile）。
 //! - [`yggdrasil`]：Authlib-Injector 的 Yggdrasil 客户端与 ALI 元数据预取。
+//! - [`texture`]：换材质写请求两种登录方式共用的回音、上传能力、整体时限与 multipart 文件段。
 //! - [`credential`]：凭据存储抽象 [`CredentialStore`]（跨平台缝）。
 //! - `dpapi`（仅 Windows）：基于 DPAPI(CurrentUser) 的凭据加密落盘实现。
 //!
@@ -29,6 +30,7 @@ pub mod error;
 pub mod microsoft;
 pub mod offline;
 pub mod offline_store;
+pub mod texture;
 pub mod yggdrasil;
 
 #[cfg(windows)]
@@ -45,6 +47,7 @@ pub use offline::{
     UsernameCheck, offline_account, offline_uuid, player_name_has_rejected_char, validate_username,
 };
 pub use offline_store::{OfflineAccountDb, OfflineAccountStore, OfflineEntry};
+pub use texture::{SKIN_WRITE_TIMEOUT, UploadableTextures, WriteReply};
 pub use yggdrasil::{
     AliMetadata, AuthenticateResponse, RefreshResponse, YggdrasilClient, YggdrasilMetadata,
 };

@@ -23,6 +23,7 @@ use serde::de::DeserializeOwned;
 use crate::account::{GameProfile, SkinModel, SkinRef};
 use crate::error::{AuthError, Result};
 use crate::microsoft::service_unavailable;
+use crate::texture::{UploadableTextures, WriteReply};
 
 /// authlib-injector 用于指示真正 API 根地址的响应头。
 const API_LOCATION_HEADER: &str = "x-authlib-injector-api-location";
@@ -66,6 +67,8 @@ pub struct SessionProfile {
     pub name: Option<String>,
     /// 当前启用的皮肤；没有自定义皮肤时为 None。
     pub skin: Option<SkinRef>,
+    /// 会话档案的 uploadableTextures；属性不存在时两项都是 false（规范：没有这一项就什么都不能传）。
+    pub uploadable: UploadableTextures,
 }
 
 /// ALI 元数据预取结果。
@@ -286,9 +289,17 @@ impl YggdrasilClient {
                 Some(property) => parse_textures_property(&property.value)?,
                 None => None,
             };
+            // 规范把「没有这一项」定义为什么材质都不能从启动器传，取默认值就是这个意思，不是在掩盖缺失。
+            let uploadable = body
+                .properties
+                .iter()
+                .find(|p| p.name == "uploadableTextures")
+                .map(|p| UploadableTextures::parse(&p.value))
+                .unwrap_or_default();
             Ok(Some(SessionProfile {
                 name: body.name,
                 skin,
+                uploadable,
             }))
         })
         .await
@@ -314,6 +325,39 @@ impl YggdrasilClient {
             .await
             .map_err(|source| AuthError::Http { context, source })?;
         Ok((status, text))
+    }
+}
+
+impl YggdrasilClient {
+    /// 上传皮肤：PUT {api_root}api/user/profile/{profile_id}/skin，multipart 两段：model（slim 或空串）
+    /// 与 file（PNG，文件名 skin.png，image/png），Bearer 为 access token。只发一次、不经重试策略。
+    pub async fn upload_skin(
+        &self,
+        access_token: &str,
+        profile_id: &str,
+        png: Vec<u8>,
+        model: SkinModel,
+        timeout: Duration,
+    ) -> Result<WriteReply> {
+        let _ = (access_token, profile_id, png, model, timeout);
+        Err(AuthError::Response {
+            context: "更换皮肤",
+            detail: "skin-upload 占位：外置上传皮肤尚未实现".into(),
+        })
+    }
+
+    /// 清除皮肤：DELETE 同一路径。只发一次。
+    pub async fn clear_skin(
+        &self,
+        access_token: &str,
+        profile_id: &str,
+        timeout: Duration,
+    ) -> Result<WriteReply> {
+        let _ = (access_token, profile_id, timeout);
+        Err(AuthError::Response {
+            context: "清除皮肤",
+            detail: "skin-upload 占位：外置清除皮肤尚未实现".into(),
+        })
     }
 }
 
@@ -1046,7 +1090,8 @@ mod tests {
         ));
     }
 
-    /// 档案查询给出角色名与皮肤；没有 textures 属性时皮肤为空，没写名字时名字为空，角色不存在（204）为 None。
+    /// 档案查询给出角色名、皮肤与能传的材质；没有 textures 属性时皮肤为空，没写名字时名字为空，
+    /// 没有 uploadableTextures 时什么都不能传，角色不存在（204）为 None。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn session_profile_reads_name_and_skin() {
         let server = MockServer::start().await;
@@ -1060,7 +1105,19 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "id": "1111111111111111aaaaaaaaaaaaaaaa",
                 "name": "HeroRenamed",
-                "properties": [ { "name": "textures", "value": textures } ]
+                "properties": [
+                    { "name": "textures", "value": textures },
+                    { "name": "uploadableTextures", "value": "skin,cape" }
+                ]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(profile_path("5555555555555555eeeeeeeeeeeeeeee")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "5555555555555555eeeeeeeeeeeeeeee",
+                "name": "CapeOnly",
+                "properties": [ { "name": "uploadableTextures", "value": "cape" } ]
             })))
             .mount(&server)
             .await;
@@ -1096,6 +1153,24 @@ mod tests {
                     url: "https://skins.example/hero.png".into(),
                     model: SkinModel::Slim,
                 }),
+                uploadable: UploadableTextures {
+                    skin: true,
+                    cape: true
+                },
+            })
+        );
+        assert_eq!(
+            client
+                .session_profile("5555555555555555eeeeeeeeeeeeeeee")
+                .await
+                .unwrap(),
+            Some(SessionProfile {
+                name: Some("CapeOnly".into()),
+                skin: None,
+                uploadable: UploadableTextures {
+                    skin: false,
+                    cape: true
+                },
             })
         );
         assert_eq!(
@@ -1105,7 +1180,8 @@ mod tests {
                 .unwrap(),
             Some(SessionProfile {
                 name: Some("Plain".into()),
-                skin: None
+                skin: None,
+                uploadable: UploadableTextures::default(),
             })
         );
         assert_eq!(
@@ -1115,7 +1191,8 @@ mod tests {
                 .unwrap(),
             Some(SessionProfile {
                 name: None,
-                skin: None
+                skin: None,
+                uploadable: UploadableTextures::default(),
             })
         );
         assert_eq!(

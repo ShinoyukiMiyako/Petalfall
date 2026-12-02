@@ -37,6 +37,8 @@ export const FILE_KINDS = {
   java: { extensions: ["exe"] },
   // 实例卡面的背景与方块图片；后端按文件头再认一遍，扩展名只用来过滤对话框
   image: { extensions: ["png", "jpg", "jpeg", "webp"] },
+  // 皮肤图片；后端按文件头再认一遍，改了扩展名的 JPEG、WebP 在那里被拦
+  skin: { extensions: ["png"] },
 } as const satisfies Record<string, { extensions: readonly string[] }>;
 
 export type FileKind = keyof typeof FILE_KINDS;
