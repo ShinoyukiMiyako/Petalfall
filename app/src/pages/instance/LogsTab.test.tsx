@@ -18,6 +18,7 @@ import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { routeKey } from "../../state/route";
+import { sessionOf } from "../../state/selectors";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, emit, instanceDto, memoryAdviceDto, resetRecorder, settle, type Deferred } from "../../test/launcher";
@@ -161,6 +162,18 @@ function button(name: string): HTMLButtonElement {
   return found;
 }
 
+/** 经状态层启动这个实例的一局，等它进入运行，交回会话 id。 */
+async function play(id: string): Promise<string> {
+  await act(async () => {
+    await launcher.actions.launch(id);
+    await settle(20);
+  });
+  const session = sessionOf(launcher.state, id);
+  expect(session).toMatchObject({ instanceId: id, phase: "running" });
+  if (session === null) throw new Error(`「${id}」启动后应有会话`);
+  return session.taskId;
+}
+
 function launchLog(texts: readonly string[], startedAt: number): LaunchLogDto {
   return {
     path: "latest.log",
@@ -248,14 +261,12 @@ afterEach(() => {
 });
 
 describe("日志控制台：会话结束与留底的交接", () => {
-  async function playAndExit() {
-    await act(async () => {
-      await launcher.actions.launch(ID);
-      await settle(20);
-    });
-    expect(launcher.state.session).toMatchObject({ instanceId: ID, phase: "running" });
-    act(() => emit(GAME_LOG_EVENT, { version_id: ID, lines: [{ level: "info", source: "game", text: "这一局的输出" }] }));
+  /** 启动这一局并推一行输出，交回会话 id。 */
+  async function playAndExit(): Promise<string> {
+    const sessionId = await play(ID);
+    act(() => emit(GAME_LOG_EVENT, { session_id: sessionId, version_id: ID, lines: [{ level: "info", source: "game", text: "这一局的输出" }] }));
     await flush();
+    return sessionId;
   }
 
   it("正常退出：一离开实时就去读留底；停留期满会话清空、留底还没回来时接着画这一局，控制台不重挂、换行开关不复位", async () => {
@@ -263,17 +274,17 @@ describe("日志控制台：会话结束与留底的交接", () => {
     click(button("自动换行"));
     const area = logArea();
     if (area === null) throw new Error("控制台没有画出来");
-    await playAndExit();
+    const sessionId = await playAndExit();
     const log = deferred<LaunchLogDto>();
     ipc.overrides.set("last_launch_log", () => log.promise);
     const before = callsOf(ipc, "last_launch_log").length;
 
-    act(() => emit(GAME_EXIT_EVENT, { version_id: ID, exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 }));
+    act(() => emit(GAME_EXIT_EVENT, { session_id: sessionId, version_id: ID, exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 }));
     await flush();
     expect(callsOf(ipc, "last_launch_log")).toHaveLength(before + 1);
 
     await pass(2000);
-    expect(launcher.state.session).toBeNull();
+    expect(launcher.state.sessions).toEqual([]);
     expect(consoleCard().querySelector('[aria-busy="true"]')).toBeNull();
     expect(logArea()).toBe(area);
     expect(textOf(consoleCard())).toContain("本次会话 · 已结束");
@@ -283,6 +294,30 @@ describe("日志控制台：会话结束与留底的交接", () => {
     expect(logArea()).toBe(area);
     expect(textOf(consoleCard())).toContain("最近一次启动 · ");
     expect(button("自动换行").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  // jsdom 不做布局，控制台的虚拟列表画不出行：按级别筛选上的计数核对画的是哪一份日志
+  it("别的实例那一局崩溃后还停着、本实例又开了一局：控制台只画本实例这一局的输出", async () => {
+    const OTHER = "创造";
+    ipc.overrides.set("list_instances", () => [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 0, last_played_at: NOW - DAY }), instanceDto(OTHER)]);
+    await open();
+    const other = await play(OTHER);
+    const warn = (text: string) => ({ level: "warn", source: "game", text });
+    act(() => emit(GAME_LOG_EVENT, { session_id: other, version_id: OTHER, lines: [warn("别的实例的第一行"), warn("别的实例的第二行"), warn("别的实例的第三行")] }));
+    act(() => emit(GAME_EXIT_EVENT, { session_id: other, version_id: OTHER, exit_code: 1, crashed: true, killed: false, duration_ms: 60_000 }));
+    await flush();
+    expect(textOf(consoleCard())).toContain("最近一次启动 · ");
+    expect(textOf(consoleCard())).toContain("全部2警告及以上0错误0");
+
+    const mine = await play(ID);
+    act(() => emit(GAME_LOG_EVENT, { session_id: mine, version_id: ID, lines: [{ level: "info", source: "game", text: "这一局的输出" }] }));
+    await flush();
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      [OTHER, "crashed"],
+      [ID, "running"],
+    ]);
+    expect(textOf(consoleCard())).toContain("实时 · ");
+    expect(textOf(consoleCard())).toContain("全部1警告及以上0错误0");
   });
 });
 

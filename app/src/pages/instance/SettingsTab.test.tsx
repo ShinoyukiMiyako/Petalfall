@@ -20,6 +20,7 @@ import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { routeKey } from "../../state/route";
+import { sessionOf } from "../../state/selectors";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, emit, instanceDto, memoryAdviceDto, resetRecorder, settle } from "../../test/launcher";
@@ -240,7 +241,9 @@ describe("实例设置：横幅", () => {
     const layer = appearLayer(note);
     expect(layer.style.opacity).toBe("0");
     expect(layer.hasAttribute("inert")).toBe(false);
-    act(() => emit(GAME_EXIT_EVENT, { version_id: ID, exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 }));
+    const session = sessionOf(launcher.state, ID);
+    if (session === null) throw new Error("启动后应有会话");
+    act(() => emit(GAME_EXIT_EVENT, { session_id: session.taskId, version_id: ID, exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 }));
     await flush();
     expect(layer.hasAttribute("inert")).toBe(true);
   });

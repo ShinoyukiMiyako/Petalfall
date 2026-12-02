@@ -194,7 +194,7 @@ describe("概览的启动失败横幅：以离线方式进单人", () => {
       { versionId: ID, accountUuid: HANAMI, offlineFallback: false },
       { versionId: ID, accountUuid: HANAMI, offlineFallback: true },
     ]);
-    expect(launcher.state.session).toMatchObject({ instanceId: ID, phase: "running", accountUuid: HANAMI, failure: null });
+    expect(launcher.state.sessions).toMatchObject([{ instanceId: ID, phase: "running", accountUuid: HANAMI, failure: null }]);
     expect(launcher.state.toasts.filter((t) => t.tone === "info").map((t) => [t.title, t.body])).toEqual([
       [`「${ID}」以离线方式启动`, "本次游戏只能进入单人游戏，多人服务器与 Realms 不可用"],
     ]);
@@ -213,7 +213,7 @@ describe("概览的启动失败横幅：以离线方式进单人", () => {
     });
 
     expect(launchArgs().map((a) => a.offlineFallback)).toEqual([false, false]);
-    expect(launcher.state.session).toMatchObject({ phase: "running" });
+    expect(launcher.state.sessions).toMatchObject([{ instanceId: ID, phase: "running" }]);
     expect(launcher.state.toasts.filter((t) => t.tone === "info" && t.title.includes("以离线方式启动"))).toEqual([]);
   });
 
@@ -231,7 +231,7 @@ describe("概览的启动失败横幅：以离线方式进单人", () => {
     });
 
     expect(launchArgs().map((a) => a.offlineFallback)).toEqual([false, true]);
-    expect(launcher.state.session).toMatchObject({ phase: "failed", failure: { code: "account_relogin", params: { account: "Hanami" } } });
+    expect(launcher.state.sessions).toMatchObject([{ instanceId: ID, phase: "failed", failure: { code: "account_relogin", params: { account: "Hanami" } } }]);
     expect(bannerButtons()).toEqual(["重新登录"]);
   });
 });

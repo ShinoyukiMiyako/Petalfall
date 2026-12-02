@@ -17,6 +17,7 @@ import { useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import { useHistory, useLastLaunchLog, useRollbackChecks, type HistoryEvent, type RollbackCheck } from "../../state/queries/instance";
+import { sessionOf } from "../../state/selectors";
 import { isSessionActive, type SessionState } from "../../state/session";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
@@ -62,7 +63,7 @@ function sameConsoleSession(a: SessionState | null, b: SessionState | null): boo
 function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
   // 整页只有这张卡订阅会话日志：本实例的会话每来一批日志就换一份；别的实例的会话一律当作没有，它的日志不让这里重渲染。
   // 卡上只画日志行与阶段，启动下载的进度（同样约 100 ms 一次）不让它重渲染，拿到的会话里进度字段可能是旧的
-  const session = useLauncherSelector((s) => (s.session !== null && s.session.instanceId === inst.id ? s.session : null), sameConsoleSession);
+  const session = useLauncherSelector((s) => sessionOf(s, inst.id), sameConsoleSession);
   const now = useNow(30_000);
   const { copyText } = useShell();
   const [level, setLevel] = useState<LogLevelFilter>("all");

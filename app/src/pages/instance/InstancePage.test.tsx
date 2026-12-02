@@ -22,6 +22,7 @@ import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, useLauncherSelector, type LauncherApi } from "../../state/launcher";
 import { routeKey, type InstanceTab } from "../../state/route";
+import { sessionOf } from "../../state/selectors";
 import { fakeAnimate, focusByKeyboard, keydown, render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered, type ResizeObserverStub, type StubAnimation } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { emulateFocusFixup } from "../../test/focus-fixup";
@@ -532,7 +533,8 @@ describe("实例详情：头图与标签", () => {
     await pass(10_000);
     const exitedAt = Date.now();
     instances = instances.map((i) => (i.id === ID ? { ...i, last_played_at: exitedAt } : i));
-    act(() => emit(GAME_EXIT_EVENT, { version_id: ID, exit_code: 0, crashed: false, killed: false, duration_ms: 3 * 60_000 }));
+    // 这一局不是在这个渲染进程里启动的：没有对应的会话，退出照样让实例列表重读
+    act(() => emit(GAME_EXIT_EVENT, { session_id: "launch-elsewhere", version_id: ID, exit_code: 0, crashed: false, killed: false, duration_ms: 3 * 60_000 }));
     await flush();
     expect(lastPlayed()).toContain("1 秒前");
 
@@ -1995,7 +1997,7 @@ describe("实例详情：工作目录与实例设置的占用", () => {
       await launcher.actions.launch(ID);
       await settle(20);
     });
-    expect(launcher.state.session?.phase).toBe("running");
+    expect(sessionOf(launcher.state, ID)?.phase).toBe("running");
     click(iconButton("打开存档文件夹"));
     click(byRole("tab", /^Mod/));
     await flush();
@@ -2928,7 +2930,9 @@ describe("实例详情：概览", () => {
       await launcher.actions.launch(ID);
       await settle(20);
     });
-    expect(launcher.state.session?.phase).toBe("running");
+    const run = sessionOf(launcher.state, ID);
+    expect(run?.phase).toBe("running");
+    if (run === null) throw new Error("启动后应有会话");
     expect(bannerTitles()).toHaveLength(0);
     expect(heroMarks()).toHaveLength(0);
 
@@ -2942,9 +2946,9 @@ describe("实例详情：概览", () => {
       return instances;
     });
     instances = instances.map((i) => (i.id === ID ? { ...i, last_played_at: Date.now() } : i));
-    act(() => emit(GAME_EXIT_EVENT, { version_id: ID, exit_code: 0, crashed: false, killed: false, duration_ms: 3 * 60_000 }));
+    act(() => emit(GAME_EXIT_EVENT, { session_id: run.taskId, version_id: ID, exit_code: 0, crashed: false, killed: false, duration_ms: 3 * 60_000 }));
     await flush();
-    expect(launcher.state.session?.phase).toBe("stopped");
+    expect(sessionOf(launcher.state, ID)?.phase).toBe("stopped");
     expect(launcher.state.instances.find((i) => i.id === ID)?.lastPlayedAt).toBe(NOW - 2 * DAY);
     expect(bannerTitles()).toHaveLength(0);
     expect(heroMarks()).toHaveLength(0);
@@ -3266,7 +3270,7 @@ describe("实例详情：Mod 管理", () => {
       await launcher.actions.launch(ID);
       await settle(20);
     });
-    expect(launcher.state.session?.phase).toBe("running");
+    expect(sessionOf(launcher.state, ID)?.phase).toBe("running");
     expect(text()).toContain("游戏正在运行，Mod 文件被占用。结束游戏后才能启用、停用、更新或移除。");
     const toggle = byRole("switch", "停用 Sodium");
     expect(toggle.getAttribute("aria-disabled")).toBe("true");
@@ -3813,7 +3817,7 @@ describe("实例详情：设置", () => {
         await launcher.actions.launch(ID);
         await settle(20);
       });
-      expect(launcher.state.session?.phase).toBe("running");
+      expect(sessionOf(launcher.state, ID)?.phase).toBe("running");
       const save = button("保存为默认", row());
       expect(save.getAttribute("aria-disabled")).toBeNull();
       click(save);
@@ -4490,7 +4494,7 @@ describe("实例详情：存档直达", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ versionId: ID, offlineName: null });
     expect(calls[0].quickPlay).toEqual({ kind: "singleplayer", world_dir_name: "w2" });
-    expect(launcher.state.session).toMatchObject({ instanceId: ID, quickPlay: { kind: "singleplayer", world_dir_name: "w2" } });
+    expect(launcher.state.sessions).toMatchObject([{ instanceId: ID, quickPlay: { kind: "singleplayer", world_dir_name: "w2" } }]);
   });
 
   it("1.20 之前的版本：「进入」可聚焦但 aria-disabled，悬停写明原因，点了不启动；打开文件夹照常", async () => {
@@ -4503,7 +4507,7 @@ describe("实例详情：存档直达", () => {
     click(play);
     await flush();
     expect(callsOf(ipc, "launch_game")).toHaveLength(0);
-    expect(launcher.state.session).toBeNull();
+    expect(launcher.state.sessions).toEqual([]);
     const folder = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label") === "打开「新世界」所在文件夹");
     expect(folder?.getAttribute("aria-disabled")).toBeNull();
   });
@@ -4518,7 +4522,7 @@ describe("实例详情：存档直达", () => {
     click(playButton("新世界"));
     await flush();
     expect(callsOf(ipc, "launch_game")).toHaveLength(0);
-    expect(launcher.state.session).toBeNull();
+    expect(launcher.state.sessions).toEqual([]);
     const folder = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label") === "打开「新世界」所在文件夹");
     expect(folder?.getAttribute("aria-disabled")).toBeNull();
   });
@@ -4538,7 +4542,7 @@ describe("实例详情：存档直达", () => {
     click(capsule());
     await flush();
     expect(callsOf(ipc, "launch_game")).toHaveLength(0);
-    expect(launcher.state.session).toBeNull();
+    expect(launcher.state.sessions).toEqual([]);
 
     instances = instances.map((i) => (i.id === ID ? { ...i, activity: null } : i));
     await act(async () => {
@@ -4596,7 +4600,15 @@ describe("实例详情：存档直达", () => {
     expect(play.getAttribute("aria-disabled")).toBeNull();
     click(play);
     await flush();
-    expect(launcher.state.launchPrompt).toEqual({ instanceId: ID, occupantId: "创造", occupantPhase: "running", quickPlay: { kind: "singleplayer", world_dir_name: "w1" } });
+    const occupant = sessionOf(launcher.state, "创造");
+    if (occupant === null) throw new Error("「创造」应有会话");
+    expect(launcher.state.launchPrompt).toEqual({
+      instanceId: ID,
+      occupantId: "创造",
+      occupantSessionId: occupant.taskId,
+      occupantPhase: "running",
+      quickPlay: { kind: "singleplayer", world_dir_name: "w1" },
+    });
     expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["创造"]);
   });
 
@@ -4610,7 +4622,7 @@ describe("实例详情：存档直达", () => {
       await expect(launcher.actions.launch(ID)).rejects.toThrow(`本地未安装版本 ${ID}`);
     });
     await flush();
-    expect(launcher.state.session).toBeNull();
+    expect(launcher.state.sessions).toEqual([]);
     expect(callsOf(ipc, "list_instances").length).toBeGreaterThan(before);
   });
 
@@ -4621,7 +4633,7 @@ describe("实例详情：存档直达", () => {
     await open("overview");
     click(playButton("新世界"));
     await flush();
-    expect(launcher.state.session).toBeNull();
+    expect(launcher.state.sessions).toEqual([]);
     expect(launcher.state.toasts.filter((t) => t.tone === "error").map((t) => [t.title, t.body])).toEqual([[`「${ID}」启动失败`, `未找到实例 ${ID} 中的存档 w2`]]);
   });
 });
@@ -4734,7 +4746,7 @@ describe("实例详情：存档备份", () => {
       await launcher.actions.launch(ID);
       await settle(20);
     });
-    expect(launcher.state.session?.phase).toBe("running");
+    expect(sessionOf(launcher.state, ID)?.phase).toBe("running");
   }
 
   it("存档行的更多菜单有三项：备份存档、查看备份、导出存档，平时都能用", async () => {
