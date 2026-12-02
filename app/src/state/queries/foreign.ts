@@ -38,9 +38,14 @@ export function useForeignFolder(path: string | null): ResourceResult<ForeignSou
   return useResource(path === null ? null : `foreign:folder:${path}`, () => scanForeignFolder(need(path)));
 }
 
+/** 单个来源实例导入前确认的查询 key：选中实例进入确认页前令其失效，按此刻盘面重读。 */
+export function foreignPreviewKey(source: ForeignInstanceRef): string {
+  return `foreign:preview:${JSON.stringify(source)}`;
+}
+
 /** foreign:preview:<JSON.stringify(source)> —— 导入前确认；source 为 null 时不请求。 */
 export function useForeignPreview(source: ForeignInstanceRef | null): ResourceResult<ForeignImportPreviewDto> {
-  return useResource(source === null ? null : `foreign:preview:${JSON.stringify(source)}`, () => previewForeignImport(need(source)));
+  return useResource(source === null ? null : foreignPreviewKey(source), () => previewForeignImport(need(source)));
 }
 
 /** 版本设置预览的查询 key：store 写入后与切换游戏目录时让它失效，弹窗打开前也让它失效，三处共用这一个常量。 */

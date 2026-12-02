@@ -24,6 +24,7 @@ import { describeError } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { useOnline } from "../../state/online";
 import {
+  foreignPreviewKey,
   useForeignFolder,
   useForeignPreview,
   useForeignScan,
@@ -34,6 +35,7 @@ import {
   type ForeignSourceDto,
   type MappedSettingsDto,
 } from "../../state/queries/foreign";
+import { invalidate } from "../../state/resource";
 import { Appear } from "../../ui/Appear";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
@@ -148,11 +150,12 @@ export function ImportLauncherDialog({ open, onClose }: ImportLauncherDialogProp
   const folderSource = folderFace !== null && folderFace.kind === "ready" ? folderFace.source : null;
   const scanned = scan.status === "ready" ? scan.data.filter((s) => hasRows(s) && (folderSource === null || !sameDir(s.root, folderSource.root))) : [];
 
-  // 新实例的名字也不能与游戏版本同名（后端按重名拒绝）：其他启动器常以游戏版本给实例起名
-  const taken = chosen === null ? [] : [...instances.map((inst) => inst.id), chosen.minecraft];
-  const finalName = name.trim();
-  const nameError = chosen === null ? null : instanceNameError(finalName, taken);
   const ready = chosen !== null && preview.status === "ready" ? preview.data : null;
+  const confirmed = chosen === null ? null : ready === null ? chosen : ready.instance;
+  // 新实例的名字也不能与游戏版本同名（后端按重名拒绝）：其他启动器常以游戏版本给实例起名
+  const taken = confirmed === null ? [] : [...instances.map((inst) => inst.id), confirmed.minecraft];
+  const finalName = name.trim();
+  const nameError = confirmed === null ? null : instanceNameError(finalName, taken);
   const cover = chosen === null ? null : defaultModpackCover(sourceKey(chosen.source));
 
   const close = () => {
@@ -174,6 +177,8 @@ export function ImportLauncherDialog({ open, onClose }: ImportLauncherDialogProp
     }, COPY.pickFailed);
 
   const choose = (instance: ForeignInstanceDto) => {
+    // 退订后已就绪的预览条目仍留在缓存里：再次选中同一实例前先令其失效丢弃，进入确认页按此刻盘面重读
+    invalidate(foreignPreviewKey(instance.source));
     setName(uniqueName(instance.name, [...instances.map((inst) => inst.id), instance.minecraft]));
     setLinksOpen(false);
     setChosen(instance);
@@ -215,7 +220,7 @@ export function ImportLauncherDialog({ open, onClose }: ImportLauncherDialogProp
       : `confirm:${previewGate.view}:${preview.status}:${linksOpen}`;
 
   const footer =
-    chosen === null || cover === null ? (
+    confirmed === null || cover === null ? (
       <div key="choose" className={styles.footer}>
         <Button icon="folder-open" onClick={pick}>
           {COPY.pickFolder}
@@ -223,7 +228,7 @@ export function ImportLauncherDialog({ open, onClose }: ImportLauncherDialogProp
       </div>
     ) : (
       <div key="confirm" className={styles.footer}>
-        <span className={styles.footNote}>{COPY.footNote(FOREIGN_LAUNCHER_LABEL[launcherOf(chosen.source)], chosen.minecraft, LOADER_NAME[loaderKindOf(chosen)])}</span>
+        <span className={styles.footNote}>{COPY.footNote(FOREIGN_LAUNCHER_LABEL[launcherOf(confirmed.source)], confirmed.minecraft, LOADER_NAME[loaderKindOf(confirmed)])}</span>
         <Button variant="ghost" disabled={submitting} onClick={() => setChosen(null)}>
           {COPY.back}
         </Button>
@@ -253,7 +258,7 @@ export function ImportLauncherDialog({ open, onClose }: ImportLauncherDialogProp
       footer={footer}
     >
       <Step step={step}>
-        {chosen === null || cover === null ? (
+        {confirmed === null || cover === null ? (
           <ChooseInstance
             view={scanGate.view}
             scanError={scan.status === "error" ? scan.error : null}
@@ -264,7 +269,7 @@ export function ImportLauncherDialog({ open, onClose }: ImportLauncherDialogProp
           />
         ) : (
           <Confirm
-            instance={chosen}
+            instance={confirmed}
             cover={cover}
             name={name}
             onName={setName}
@@ -438,7 +443,7 @@ function ScanSkeleton() {
 }
 
 interface ConfirmProps {
-  /** 列表里点的那一行：名称、版本与加载器先按它画，不等重读。 */
+  /** 列表里点的那一行；重读结果回来后换用重读出的实例信息，与明细和提交保持一致。 */
   instance: ForeignInstanceDto;
   cover: InstanceCover;
   name: string;

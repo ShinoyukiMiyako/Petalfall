@@ -289,4 +289,68 @@ describe("从其他启动器导入：确认", () => {
     // 错误行的退场放完再卸载
     await afterMotion();
   });
+
+  it("返回后再次选中同一个实例按最新盘面重读预览，确认页与提交任务都取新结果", async () => {
+    const running = deferred<never>();
+    ipc.overrides.set("import_foreign_instance", () => running.promise);
+    const source = { kind: "folder" as const, launcher: "prism" as const, dir: `${PRISM_ROOT}\\instances\\樱花小镇` };
+    const noMapping = { memory_mb: null, java: null, jvm_args: null, resolution: null, fullscreen: null, isolation: null, description: null, ignored: [] };
+    let updated = false;
+    ipc.overrides.set("preview_foreign_import", () =>
+      updated
+        ? {
+            instance: {
+              source,
+              name: "樱花小镇",
+              game_dir: `${PRISM_ROOT}\\instances\\樱花小镇\\minecraft`,
+              minecraft: "1.21.4",
+              loader: { kind: "fabric", version: "0.16.10" },
+              unsupported: [],
+            },
+            files: 2_000,
+            bytes: 800 * 1_048_576,
+            links: [],
+            mapped: { ...noMapping, memory_mb: 8192, java: "D:\\jdk\\bin\\javaw.exe" },
+          }
+        : {
+            instance: {
+              source,
+              name: "樱花小镇",
+              game_dir: `${PRISM_ROOT}\\instances\\樱花小镇\\minecraft`,
+              minecraft: "1.20.1",
+              loader: { kind: "fabric", version: "0.15.0" },
+              unsupported: [],
+            },
+            files: 1_284,
+            bytes: 412 * 1_048_576,
+            links: [],
+            mapped: { ...noMapping, memory_mb: 4096, ignored: [{ key: "JavaPath", reason: "未找到 D:\\jdk\\bin\\javaw.exe" }] },
+          },
+    );
+
+    await mount();
+    await openDialog();
+    await choose("樱花小镇");
+    expect(callsOf(ipc, "preview_foreign_import")).toHaveLength(1);
+    expect(text()).toContain("4 GB");
+    expect(text()).toContain("未找到 D:\\jdk\\bin\\javaw.exe");
+
+    // 返回列表后来源实例在盘上被改动，再选同一个实例不能命中上次的就绪缓存
+    click(button(IMPORT_LAUNCHER_COPY.back));
+    await afterMotion();
+    updated = true;
+    await choose("樱花小镇");
+    expect(callsOf(ipc, "preview_foreign_import")).toHaveLength(2);
+    expect(text()).toContain("8 GB");
+    expect(text()).toContain("D:\\jdk\\bin\\javaw.exe");
+    expect(text()).not.toContain("未找到 D:\\jdk\\bin\\javaw.exe");
+    expect(text()).toContain("1.21.4");
+
+    click(button(IMPORT_LAUNCHER_COPY.submit));
+    await flush();
+    await afterMotion();
+    const task = launcher.state.tasks.find((t) => t.spec.command === "import_foreign_instance");
+    expect(task?.detail).toBe("1.21.4 · Fabric");
+    expect(launcher.state.instances.find((inst) => inst.id === "樱花小镇")).toMatchObject({ placeholder: true, mcVersion: "1.21.4", loaderVersion: "0.16.10" });
+  });
 });
