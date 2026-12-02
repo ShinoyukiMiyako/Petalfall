@@ -1,14 +1,36 @@
 //! 续做：应用中途断掉留下的日志，逐步核对后做完或移回。
+//!
+//! 每一步先看此刻做到了哪里，做完的方向走 [`steps::forward`]，移回的方向倒序走 [`steps::backward`]，已经到位的跳过。
+//! 目标处既不是应用前、也不是应用后的样子（两次核对都对不上，多半是中断之后被玩家改过）的那一步不碰，落点移出账本，
+//! 记进更新记录的 `unlinked`。收尾中途再断掉时日志还在，下次从头核对一遍得到同样的结果，记录也不会重复追加。
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::time::UNIX_EPOCH;
 
-use super::model::{FinishMode, PendingApply, SyncOutcome};
-use crate::error::Result;
+use super::error::SyncError;
+use super::hash::{Checksum, ChecksumAlgo, FileMark, checksum_file};
+use super::model::{FinishMode, PathKey, PendingApply, SyncOutcome, VersionRef};
+use super::policy::strip_disabled;
+use super::steps::{self, INSTANCE_JSON_TARGET, StepContext, StepState};
+use super::store::{
+    self, ApplyJournal, HistoryEntry, HistoryKind, JournalStep, Lenient, SYNC_JOURNAL_FILE,
+    SYNC_STATE_FILE, SyncState,
+};
+use crate::error::{CoreError, Result};
+use crate::game_lang::forget_filled_lines;
+use crate::modpack::{InstanceModpack, write_instance_modpack};
 
 /// from、to 取日志的 from_version、to_version。
 pub async fn pending_apply(version_dir: &Path) -> Result<Option<PendingApply>> {
-    let _ = version_dir;
-    unimplemented!()
+    Ok(store::load_journal(version_dir)
+        .await?
+        .map(|journal| PendingApply {
+            kind: journal.kind,
+            from: journal.from_version,
+            to: journal.to_version,
+            created_at: journal.created_at,
+        }))
 }
 
 pub async fn finish_journal(
@@ -17,6 +39,1059 @@ pub async fn finish_journal(
     mode: FinishMode,
     now: u64,
 ) -> Result<SyncOutcome> {
-    let _ = (version_dir, instance_name, mode, now);
-    unimplemented!()
+    let journal =
+        store::load_journal(version_dir)
+            .await?
+            .ok_or_else(|| SyncError::NothingPending {
+                id: instance_name.to_owned(),
+            })?;
+    let cx = StepContext {
+        version_dir,
+        instance_name,
+    };
+    match mode {
+        FinishMode::Complete => complete(&cx, journal, now).await,
+        FinishMode::Revert => revert(&cx, journal, now).await,
+    }
+}
+
+/// 照日志做完：没做的与做了一半的往前走，再照应用的收尾写账本、modpack.json 与记录，删日志。
+async fn complete(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Result<SyncOutcome> {
+    let mut diverged = Vec::new();
+    for step in &journal.steps {
+        match steps::step_state(cx, step).await? {
+            StepState::NotStarted | StepState::Halfway => steps::forward(cx, step).await?,
+            StepState::Done => {}
+            StepState::Diverged => diverged.push(step),
+        }
+    }
+    let dropped = dropped_keys(&diverged);
+    let unlinked = unlinked_paths(cx, &diverged);
+
+    let mut ledger = journal.ledger_after.clone();
+    ledger
+        .files
+        .retain(|file| !dropped.contains(&PathKey::of(&file.path)));
+    fill_landed(cx, &journal.steps, &dropped, &mut ledger).await?;
+    store::save_state(cx.version_dir, &ledger).await?;
+    write_instance_modpack(cx.version_dir, &journal.modpack_after).await?;
+    // 没换成的那份（玩家改过、不碰）还是旧文件，旧记录里的行仍是落樱补的，导出时要靠它去掉。
+    for relative in &journal.refreshed_mod_defaults {
+        if !dropped.contains(&PathKey::of(relative)) {
+            forget_filled_lines(cx.version_dir, relative).await?;
+        }
+    }
+
+    let mut entry = journal.history.clone();
+    entry.kind = Lenient::Known(HistoryKind::Finish);
+    entry.at = now;
+    entry.unlinked = unlinked.clone();
+    entry.backup_ids = journal.backup_ids.clone();
+    append_once(cx.version_dir, &entry).await?;
+    store::remove_journal(cx.version_dir).await?;
+
+    Ok(SyncOutcome {
+        version: entry.to,
+        history_id: entry.id,
+        loader_changed: line_or_loader_changed(&journal.modpack_before, &journal.modpack_after),
+        backup_ids: journal.backup_ids,
+        unlinked,
+    })
+}
+
+/// 移回应用前：倒序把做了的与做了一半的撤回，写回应用前的账本与 modpack.json，删掉这次的备份，删日志。
+async fn revert(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Result<SyncOutcome> {
+    let mut diverged = Vec::new();
+    for step in journal.steps.iter().rev() {
+        match steps::step_state(cx, step).await? {
+            StepState::Done | StepState::Halfway => steps::backward(cx, step).await?,
+            StepState::NotStarted => {}
+            StepState::Diverged => diverged.push(step),
+        }
+    }
+    // 记录里按日志的先后列。
+    diverged.reverse();
+    let dropped = dropped_keys(&diverged);
+    let unlinked = unlinked_paths(cx, &diverged);
+
+    match &journal.ledger_before {
+        Some(before) => {
+            let mut ledger = before.clone();
+            ledger
+                .files
+                .retain(|file| !dropped.contains(&PathKey::of(&file.path)));
+            store::save_state(cx.version_dir, &ledger).await?;
+        }
+        // 应用前还没建账：回到「未建账」。
+        None => remove_state(cx.version_dir).await?,
+    }
+    write_instance_modpack(cx.version_dir, &journal.modpack_before).await?;
+    for backup_id in &journal.backup_ids {
+        store::remove_backup(cx.version_dir, backup_id).await?;
+    }
+
+    let to = match &journal.from_version {
+        Some(from) => from.clone(),
+        None => version_of(&journal.modpack_before).ok_or_else(|| {
+            malformed(
+                cx.version_dir,
+                "日志既没有 from_version，modpack_before 也没有版本 id",
+            )
+        })?,
+    };
+    let entry = HistoryEntry {
+        // 由这次更新的 id 定下：收尾重来时认得出已经记过。
+        id: format!("{}-revert", journal.update_id),
+        at: now,
+        kind: Lenient::Known(HistoryKind::Revert),
+        from: Some(journal.to_version.clone()),
+        to,
+        minecraft_from: Some(journal.modpack_after.minecraft.clone()),
+        minecraft_to: Some(journal.modpack_before.minecraft.clone()),
+        loader_from: journal.modpack_after.loader.clone(),
+        loader_to: journal.modpack_before.loader.clone(),
+        added: Vec::new(),
+        updated: Vec::new(),
+        removed: Vec::new(),
+        bundled_changed: Vec::new(),
+        scripts_changed: 0,
+        player_backed_up: Vec::new(),
+        soft_kept: Vec::new(),
+        not_placed: Vec::new(),
+        unlinked: unlinked.clone(),
+        disabled_maybe_reenabled: Vec::new(),
+        backup_ids: Vec::new(),
+        extra: Default::default(),
+    };
+    append_once(cx.version_dir, &entry).await?;
+    store::remove_journal(cx.version_dir).await?;
+
+    Ok(SyncOutcome {
+        version: entry.to,
+        history_id: entry.id,
+        loader_changed: line_or_loader_changed(&journal.modpack_before, &journal.modpack_after),
+        backup_ids: Vec::new(),
+        unlinked,
+    })
+}
+
+/// 对不上的那几步的落点比较键（版本 JSON 不在账本里，不算）。停用名落地的按启用名比，与账本的写法一致。
+fn dropped_keys(diverged: &[&JournalStep]) -> HashSet<PathKey> {
+    diverged
+        .iter()
+        .filter(|step| step.target != INSTANCE_JSON_TARGET)
+        .map(|step| PathKey::of(strip_disabled(&step.target)))
+        .collect()
+}
+
+/// 记录里的写法：盘上的实际落点；版本 JSON 写成 `<实例名>.json`。
+fn unlinked_paths(cx: &StepContext<'_>, diverged: &[&JournalStep]) -> Vec<String> {
+    diverged
+        .iter()
+        .map(|step| {
+            if step.target == INSTANCE_JSON_TARGET {
+                format!("{}.json", cx.instance_name)
+            } else {
+                step.target.clone()
+            }
+        })
+        .collect()
+}
+
+/// 落地后才知道的几项按盘补齐：written（算法同 pack）、size、修改时间，以及 .jar、.zip 的 sha1。
+/// 只补这次放进来的文件；没动过的条目原样留着，玩家改过的文件不能拿此刻的修改时间去顶账本的。
+async fn fill_landed(
+    cx: &StepContext<'_>,
+    journal_steps: &[JournalStep],
+    dropped: &HashSet<PathKey>,
+    ledger: &mut SyncState,
+) -> Result<()> {
+    let landed: HashMap<PathKey, (&JournalStep, &FileMark)> = journal_steps
+        .iter()
+        .filter(|step| step.target != INSTANCE_JSON_TARGET)
+        .filter_map(|step| {
+            let after = step.after.as_ref()?;
+            let key = PathKey::of(strip_disabled(&step.target));
+            (!dropped.contains(&key)).then_some((key, (step, after)))
+        })
+        .collect();
+    for file in &mut ledger.files {
+        let Some((step, after)) = landed.get(&PathKey::of(&file.path)) else {
+            continue;
+        };
+        let path = cx.target_path(step);
+        let meta = tokio::fs::symlink_metadata(&path)
+            .await
+            .map_err(|source| io_error(&path, source))?;
+        file.size = after.size;
+        file.mtime_ms = Some(mtime_ms(&path, &meta)?);
+        file.written = match file.pack.algo() {
+            Some(ChecksumAlgo::Sha1) => Checksum::sha1(&after.sha1),
+            Some(algo) => checksum_file(&path, algo).await?,
+            // 认不出的算法是更新的版本写的，算不出来，原样留着。
+            None => file.written.clone(),
+        };
+        if file.sha1.is_some() || is_archive(&file.path) {
+            file.sha1 = Some(after.sha1.clone());
+        }
+    }
+    Ok(())
+}
+
+fn is_archive(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".jar") || lower.ends_with(".zip")
+}
+
+/// Unix 毫秒；早于 1970 年的为负。i64 的毫秒数能表示上亿年，转换不会截断。
+fn mtime_ms(path: &Path, meta: &std::fs::Metadata) -> Result<i64> {
+    let modified = meta.modified().map_err(|source| io_error(path, source))?;
+    Ok(match modified.duration_since(UNIX_EPOCH) {
+        Ok(since) => since.as_millis() as i64,
+        Err(before) => -(before.duration().as_millis() as i64),
+    })
+}
+
+/// 收尾在追加记录之后、删日志之前断掉时，重来不再追加同一条。
+async fn append_once(version_dir: &Path, entry: &HistoryEntry) -> Result<()> {
+    let history = store::load_history(version_dir).await?;
+    if history
+        .entries
+        .iter()
+        .any(|recorded| recorded.id == entry.id)
+    {
+        return Ok(());
+    }
+    store::append_history(version_dir, entry.clone()).await
+}
+
+/// 已经不在也算删掉了：收尾可能在删完之后中断。
+async fn remove_state(version_dir: &Path) -> Result<()> {
+    let path = store::meta_dir(version_dir).join(SYNC_STATE_FILE);
+    match tokio::fs::remove_file(&path).await {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(io_error(&path, source)),
+    }
+}
+
+fn version_of(modpack: &InstanceModpack) -> Option<VersionRef> {
+    Some(VersionRef {
+        version_id: modpack.version_id.clone()?,
+        version_number: modpack.version.clone(),
+        name: None,
+        published_at: None,
+    })
+}
+
+fn line_or_loader_changed(before: &InstanceModpack, after: &InstanceModpack) -> bool {
+    before.minecraft != after.minecraft || before.loader != after.loader
+}
+
+fn malformed(version_dir: &Path, reason: &str) -> CoreError {
+    CoreError::JsonFileInvalid {
+        path: store::meta_dir(version_dir).join(SYNC_JOURNAL_FILE),
+        source: <serde_json::Error as serde::de::Error>::custom(reason),
+    }
+}
+
+fn io_error(path: &Path, source: std::io::Error) -> CoreError {
+    petalfall_base::Error::Io {
+        path: path.to_owned(),
+        source,
+    }
+    .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    use petalfall_modpack::{PackFormat, PackLoader, PackLoaderKind};
+    use petalfall_modplatform::Platform;
+
+    use crate::game_lang::{read_filled_lines, record_filled_lines};
+    use crate::modpack::{MODPACK_INFO_SCHEMA, read_instance_modpack};
+    use crate::pack_sync::hash::{checksum_bytes, mark_bytes};
+    use crate::pack_sync::policy::policy_for;
+    use crate::pack_sync::store::{
+        BackupClass, BackupOrigin, BackupRecord, Established, FileOrigin, HashSource, HistoryMod,
+        JournalKind, LedgerFile, PackRecord, Provenance, SYNC_BACKUP_FORMAT, SYNC_JOURNAL_FORMAT,
+        SYNC_STATE_FORMAT,
+    };
+
+    const NAME: &str = "Pack";
+    const UPDATE_ID: &str = "1767229200000";
+    const HISTORY_ID: &str = "1767229200000-0";
+    const PACK_BACKUP: &str = "1767229200000-pack";
+    const PLAYER_BACKUP: &str = "1767229200000-player";
+    /// 暂存处那几份的修改时间；改名不改修改时间，落地后账本记的就是它。
+    const LANDED_MTIME_MS: i64 = 1_767_225_600_123;
+    const NOW: u64 = 1_767_229_300_000;
+    const REFRESHED: &str = "config/yosbr/options.txt";
+    const OTHER_DEFAULTS: &str = "config/defaultoptions/options.txt";
+
+    /// 应用日志里的一步，连同应用前后的字节。
+    struct Case {
+        target: &'static str,
+        before: Option<&'static [u8]>,
+        after: Option<&'static [u8]>,
+        stash: Option<&'static str>,
+        staged: Option<&'static str>,
+    }
+
+    /// 先把旧文件移进备份，再放新文件，版本 JSON 最后。
+    const CASES: [Case; 6] = [
+        Case {
+            target: "mods/c.jar",
+            before: Some(b"c-old"),
+            after: None,
+            stash: Some("sync-backups/1767229200000-pack/blobs/0.bak"),
+            staged: None,
+        },
+        Case {
+            target: "mods/a.jar",
+            before: Some(b"a-old"),
+            after: Some(b"a-new"),
+            stash: Some("sync-backups/1767229200000-pack/blobs/1.bak"),
+            staged: Some("sync-staging/v2-abcdef12/files/0.bin"),
+        },
+        // 玩家改过的受管文件：玩家那份进玩家备份。
+        Case {
+            target: REFRESHED,
+            before: Some(b"b-player"),
+            after: Some(b"b-new"),
+            stash: Some("sync-backups/1767229200000-player/blobs/0.bak"),
+            staged: Some("sync-staging/v2-abcdef12/files/1.bin"),
+        },
+        Case {
+            target: "kubejs/d.js",
+            before: None,
+            after: Some(b"d-new"),
+            stash: None,
+            staged: Some("sync-staging/v2-abcdef12/files/2.bin"),
+        },
+        // 停用延续：新文件以停用名落地，账本里是启用名。
+        Case {
+            target: "mods/e.jar.disabled",
+            before: None,
+            after: Some(b"e-new"),
+            stash: None,
+            staged: Some("sync-staging/v2-abcdef12/files/3.bin"),
+        },
+        Case {
+            target: INSTANCE_JSON_TARGET,
+            before: Some(b"{\"id\":\"old\"}"),
+            after: Some(b"{\"id\":\"new\"}"),
+            stash: Some("sync-backups/1767229200000-pack/blobs/2.bak"),
+            staged: Some("sync-staging/v2-abcdef12/instance.json"),
+        },
+    ];
+
+    /// 账本外的文件与没动的账本文件：哪条路都不该碰。
+    const UNTOUCHED: [(&str, &[u8]); 3] = [
+        ("mods/mine.jar", b"my own jar"),
+        ("saves/w/level.dat", b"world"),
+        ("config/same.json", b"same"),
+    ];
+
+    fn version_ref(id: &str, number: &str) -> VersionRef {
+        VersionRef {
+            version_id: id.into(),
+            version_number: Some(number.into()),
+            name: Some(format!("樱花整合包 {number}")),
+            published_at: Some("2026-01-01T10:00:00Z".into()),
+        }
+    }
+
+    fn fabric(version: &str) -> Option<PackLoader> {
+        Some(PackLoader {
+            kind: PackLoaderKind::Fabric,
+            version: version.into(),
+        })
+    }
+
+    fn sha1(bytes: &[u8]) -> Checksum {
+        checksum_bytes(bytes, ChecksumAlgo::Sha1)
+    }
+
+    fn crc32(bytes: &[u8]) -> Checksum {
+        checksum_bytes(bytes, ChecksumAlgo::Crc32)
+    }
+
+    fn ledger_file(path: &str, pack: Checksum, size: u64) -> LedgerFile {
+        LedgerFile {
+            path: path.into(),
+            origin: Lenient::Known(FileOrigin::Override),
+            policy: Lenient::Known(policy_for(path)),
+            written: pack.clone(),
+            pack,
+            pack_size: size,
+            size,
+            mtime_ms: None,
+            sha512: None,
+            sha1: None,
+            provenance: Lenient::Known(Provenance::Unknown),
+            project_id: None,
+            version_id: None,
+            from_version: None,
+            kept_away: false,
+            extra: BTreeMap::new(),
+        }
+    }
+
+    fn state(version: VersionRef, loader: Option<PackLoader>, files: Vec<LedgerFile>) -> SyncState {
+        SyncState {
+            format: SYNC_STATE_FORMAT,
+            established: Lenient::Known(Established::Import),
+            established_at: 1,
+            pack: PackRecord {
+                platform: Some(Platform::Modrinth),
+                project_id: Some("Sakura01".into()),
+                version: Some(version),
+                sha512: None,
+                size: None,
+                hash_source: Lenient::Known(HashSource::Computed),
+                minecraft: "1.21.1".into(),
+                loader,
+                extra: BTreeMap::new(),
+            },
+            files,
+            extra: BTreeMap::new(),
+        }
+    }
+
+    fn same_json() -> LedgerFile {
+        LedgerFile {
+            mtime_ms: Some(42),
+            ..ledger_file("config/same.json", crc32(b"same"), 4)
+        }
+    }
+
+    fn ledger_before() -> SyncState {
+        let mut a = ledger_file("mods/a.jar", sha1(b"a-old"), 5);
+        a.sha1 = Some(mark_bytes(b"a-old").sha1);
+        let mut c = ledger_file("mods/c.jar", sha1(b"c-old"), 5);
+        c.sha1 = Some(mark_bytes(b"c-old").sha1);
+        state(
+            version_ref("v1", "1.0"),
+            fabric("0.15.11"),
+            vec![
+                a,
+                ledger_file(REFRESHED, crc32(b"b-old"), 5),
+                c,
+                same_json(),
+            ],
+        )
+    }
+
+    /// 计划给出的账本：落地后才知道的几项还空着。
+    fn ledger_after_planned() -> SyncState {
+        let placeholder = |path: &str, pack: Checksum| LedgerFile {
+            written: Checksum::crc32(0),
+            size: 0,
+            ..ledger_file(path, pack, 5)
+        };
+        state(
+            version_ref("v2", "2.0"),
+            fabric("0.16.10"),
+            vec![
+                placeholder("mods/a.jar", sha1(b"a-new")),
+                // 整合包里的原样是 b-pack，暂存时改写成 b-new：pack 不变，written 按落地的字节算。
+                placeholder(REFRESHED, crc32(b"b-pack")),
+                placeholder("kubejs/d.js", crc32(b"d-new")),
+                placeholder("mods/e.jar", sha1(b"e-new")),
+                same_json(),
+            ],
+        )
+    }
+
+    /// 补齐之后应有的账本。
+    fn ledger_after_landed() -> SyncState {
+        let mut ledger = ledger_after_planned();
+        for file in &mut ledger.files {
+            let (written, sha1_hex) = match file.path.as_str() {
+                "mods/a.jar" => (sha1(b"a-new"), Some(mark_bytes(b"a-new").sha1)),
+                REFRESHED => (crc32(b"b-new"), None),
+                "kubejs/d.js" => (crc32(b"d-new"), None),
+                "mods/e.jar" => (sha1(b"e-new"), Some(mark_bytes(b"e-new").sha1)),
+                _ => continue,
+            };
+            file.written = written;
+            file.size = 5;
+            file.mtime_ms = Some(LANDED_MTIME_MS);
+            file.sha1 = sha1_hex;
+        }
+        ledger
+    }
+
+    fn modpack(version_id: &str, version: &str, loader: Option<PackLoader>) -> InstanceModpack {
+        InstanceModpack {
+            schema: MODPACK_INFO_SCHEMA,
+            format: PackFormat::Modrinth,
+            platform: Some(Platform::Modrinth),
+            project_id: Some("Sakura01".into()),
+            version_id: Some(version_id.into()),
+            name: "樱花整合包".into(),
+            version: Some(version.into()),
+            minecraft: "1.21.1".into(),
+            loader,
+            remote_files: 3,
+            override_files: 2,
+            installed_at: 1_767_225_600,
+            recommended_ram_mb: None,
+        }
+    }
+
+    fn journal_history() -> HistoryEntry {
+        HistoryEntry {
+            id: HISTORY_ID.into(),
+            at: 1_767_229_200_000,
+            kind: Lenient::Known(HistoryKind::Update),
+            from: Some(version_ref("v1", "1.0")),
+            to: version_ref("v2", "2.0"),
+            minecraft_from: Some("1.21.1".into()),
+            minecraft_to: Some("1.21.1".into()),
+            loader_from: fabric("0.15.11"),
+            loader_to: fabric("0.16.10"),
+            added: vec![HistoryMod {
+                path: "mods/e.jar".into(),
+                project_id: None,
+                title: None,
+                provenance: Lenient::Known(Provenance::Unknown),
+                extra: BTreeMap::new(),
+            }],
+            updated: Vec::new(),
+            removed: Vec::new(),
+            bundled_changed: vec!["kubejs/d.js".into()],
+            scripts_changed: 1,
+            player_backed_up: vec![REFRESHED.into()],
+            soft_kept: Vec::new(),
+            not_placed: Vec::new(),
+            unlinked: Vec::new(),
+            disabled_maybe_reenabled: Vec::new(),
+            backup_ids: Vec::new(),
+            extra: BTreeMap::new(),
+        }
+    }
+
+    fn journal() -> ApplyJournal {
+        ApplyJournal {
+            format: SYNC_JOURNAL_FORMAT,
+            update_id: UPDATE_ID.into(),
+            task_id: "task-1".into(),
+            kind: Lenient::Known(JournalKind::Update),
+            created_at: 1_767_229_200_000,
+            from_version: Some(version_ref("v1", "1.0")),
+            to_version: version_ref("v2", "2.0"),
+            steps: CASES
+                .iter()
+                .map(|case| JournalStep {
+                    target: case.target.into(),
+                    before: case.before.map(mark_bytes),
+                    after: case.after.map(mark_bytes),
+                    stash: case.stash.map(Into::into),
+                    staged: case.staged.map(Into::into),
+                    extra: BTreeMap::new(),
+                })
+                .collect(),
+            ledger_before: Some(ledger_before()),
+            ledger_after: ledger_after_planned(),
+            modpack_before: modpack("v1", "1.0", fabric("0.15.11")),
+            modpack_after: modpack("v2", "2.0", fabric("0.16.10")),
+            history: journal_history(),
+            backup_ids: vec![PACK_BACKUP.into(), PLAYER_BACKUP.into()],
+            refreshed_mod_defaults: vec![REFRESHED.into()],
+            extra: BTreeMap::new(),
+        }
+    }
+
+    fn backup_record(backup_id: &str, class: BackupClass) -> BackupRecord {
+        BackupRecord {
+            format: SYNC_BACKUP_FORMAT,
+            backup_id: backup_id.into(),
+            update_id: UPDATE_ID.into(),
+            class: Lenient::Known(class),
+            origin: Lenient::Known(BackupOrigin::Update),
+            created_at: 1_767_229_200_000,
+            version: Some(version_ref("v1", "1.0")),
+            replaced_by: Some("v2".into()),
+            files: Vec::new(),
+            added: Vec::new(),
+            ledger_before: None,
+            modpack_before: None,
+            instance_json_blob: None,
+            extra: BTreeMap::new(),
+        }
+    }
+
+    /// 一个写下了应用日志、还没走任何一步的实例。
+    struct Fixture {
+        _temp: tempfile::TempDir,
+        version_dir: PathBuf,
+        journal: ApplyJournal,
+    }
+
+    impl Fixture {
+        async fn new() -> Self {
+            let temp = tempfile::tempdir().unwrap();
+            let version_dir = temp.path().join("versions").join(NAME);
+            std::fs::create_dir_all(&version_dir).unwrap();
+            let fx = Self {
+                _temp: temp,
+                version_dir,
+                journal: journal(),
+            };
+            let cx = fx.cx();
+            for (case, step) in CASES.iter().zip(&fx.journal.steps) {
+                if let Some(before) = case.before {
+                    write(&cx.target_path(step), before);
+                }
+                if let Some(after) = case.after {
+                    let staged = cx.meta_path(case.staged.unwrap());
+                    write(&staged, after);
+                    std::fs::File::options()
+                        .write(true)
+                        .open(&staged)
+                        .unwrap()
+                        .set_modified(UNIX_EPOCH + Duration::from_millis(LANDED_MTIME_MS as u64))
+                        .unwrap();
+                }
+            }
+            for (path, bytes) in UNTOUCHED {
+                write(&fx.version_dir.join(path), bytes);
+            }
+            store::save_state(&fx.version_dir, &ledger_before())
+                .await
+                .unwrap();
+            write_instance_modpack(&fx.version_dir, &fx.journal.modpack_before)
+                .await
+                .unwrap();
+            record_filled_lines(
+                &fx.version_dir,
+                &[
+                    (REFRESHED, vec!["lang:zh_cn".to_owned()]),
+                    (OTHER_DEFAULTS, vec!["lang:zh_cn".to_owned()]),
+                ],
+            )
+            .await
+            .unwrap();
+            for (id, class) in [
+                (PACK_BACKUP, BackupClass::Pack),
+                (PLAYER_BACKUP, BackupClass::Player),
+            ] {
+                store::save_backup_record(&fx.version_dir, &backup_record(id, class))
+                    .await
+                    .unwrap();
+            }
+            store::save_journal(&fx.version_dir, &fx.journal)
+                .await
+                .unwrap();
+            fx
+        }
+
+        fn cx(&self) -> StepContext<'_> {
+            StepContext {
+                version_dir: &self.version_dir,
+                instance_name: NAME,
+            }
+        }
+
+        /// 应用在第 `done` 步之前断掉；`halfway` 时第 `done` 步只做了前一半（旧文件进了备份，新文件还在暂存处）。
+        async fn interrupt(&self, done: usize, halfway: bool) {
+            let cx = self.cx();
+            for step in &self.journal.steps[..done] {
+                steps::forward(&cx, step).await.unwrap();
+            }
+            if halfway {
+                let step = &self.journal.steps[done];
+                let stash = cx.meta_path(step.stash.as_deref().unwrap());
+                std::fs::create_dir_all(stash.parent().unwrap()).unwrap();
+                std::fs::rename(cx.target_path(step), stash).unwrap();
+            }
+        }
+
+        fn read_target(&self, case: &Case) -> Option<Vec<u8>> {
+            let cx = self.cx();
+            let step = JournalStep {
+                target: case.target.into(),
+                before: None,
+                after: None,
+                stash: None,
+                staged: None,
+                extra: BTreeMap::new(),
+            };
+            read(&cx.target_path(&step))
+        }
+
+        fn read_meta(&self, relative: &str) -> Option<Vec<u8>> {
+            read(&self.cx().meta_path(relative))
+        }
+
+        fn assert_untouched(&self) {
+            for (path, bytes) in UNTOUCHED {
+                assert_eq!(
+                    read(&self.version_dir.join(path)).as_deref(),
+                    Some(bytes),
+                    "{path}"
+                );
+            }
+        }
+
+        async fn filled_lines_for(&self, relative: &str) -> Option<Vec<String>> {
+            read_filled_lines(&self.version_dir)
+                .await
+                .unwrap()
+                .lines_for(relative)
+                .map(<[String]>::to_vec)
+        }
+    }
+
+    fn write(path: &Path, bytes: &[u8]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    fn read(path: &Path) -> Option<Vec<u8>> {
+        match std::fs::read(path) {
+            Ok(bytes) => Some(bytes),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(err) => panic!("{}: {err}", path.display()),
+        }
+    }
+
+    /// 应用可能断在的每一处：第 k 步之前，以及换文件的那几步两次改名之间。
+    fn interruptions() -> Vec<(usize, bool)> {
+        let mut points: Vec<(usize, bool)> = (0..=CASES.len()).map(|k| (k, false)).collect();
+        points.extend(
+            CASES
+                .iter()
+                .enumerate()
+                .filter(|(_, case)| case.before.is_some() && case.after.is_some())
+                .map(|(k, _)| (k, true)),
+        );
+        points
+    }
+
+    fn finish_entry(unlinked: Vec<String>) -> HistoryEntry {
+        HistoryEntry {
+            kind: Lenient::Known(HistoryKind::Finish),
+            at: NOW,
+            unlinked,
+            backup_ids: vec![PACK_BACKUP.into(), PLAYER_BACKUP.into()],
+            ..journal_history()
+        }
+    }
+
+    fn revert_entry(unlinked: Vec<String>) -> HistoryEntry {
+        HistoryEntry {
+            id: format!("{UPDATE_ID}-revert"),
+            at: NOW,
+            kind: Lenient::Known(HistoryKind::Revert),
+            from: Some(version_ref("v2", "2.0")),
+            to: version_ref("v1", "1.0"),
+            minecraft_from: Some("1.21.1".into()),
+            minecraft_to: Some("1.21.1".into()),
+            loader_from: fabric("0.16.10"),
+            loader_to: fabric("0.15.11"),
+            added: Vec::new(),
+            updated: Vec::new(),
+            removed: Vec::new(),
+            bundled_changed: Vec::new(),
+            scripts_changed: 0,
+            player_backed_up: Vec::new(),
+            soft_kept: Vec::new(),
+            not_placed: Vec::new(),
+            unlinked,
+            disabled_maybe_reenabled: Vec::new(),
+            backup_ids: Vec::new(),
+            extra: BTreeMap::new(),
+        }
+    }
+
+    async fn assert_completed(fx: &Fixture, outcome: &SyncOutcome, point: (usize, bool)) {
+        for case in &CASES {
+            assert_eq!(
+                fx.read_target(case).as_deref(),
+                case.after,
+                "{point:?} {}",
+                case.target
+            );
+            if let Some(stash) = case.stash {
+                assert_eq!(
+                    fx.read_meta(stash).as_deref(),
+                    case.before,
+                    "{point:?} {stash}"
+                );
+            }
+        }
+        fx.assert_untouched();
+        assert_eq!(
+            store::load_state(&fx.version_dir).await.unwrap(),
+            Some(ledger_after_landed()),
+            "{point:?}"
+        );
+        assert_eq!(
+            read_instance_modpack(&fx.version_dir).await.unwrap(),
+            Some(fx.journal.modpack_after.clone())
+        );
+        assert_eq!(fx.filled_lines_for(REFRESHED).await, None);
+        assert_eq!(
+            fx.filled_lines_for(OTHER_DEFAULTS).await,
+            Some(vec!["lang:zh_cn".to_owned()])
+        );
+        assert_eq!(store::load_journal(&fx.version_dir).await.unwrap(), None);
+        assert_eq!(
+            store::load_history(&fx.version_dir).await.unwrap().entries,
+            vec![finish_entry(Vec::new())]
+        );
+        assert_eq!(
+            *outcome,
+            SyncOutcome {
+                version: version_ref("v2", "2.0"),
+                history_id: HISTORY_ID.into(),
+                loader_changed: true,
+                backup_ids: vec![PACK_BACKUP.into(), PLAYER_BACKUP.into()],
+                unlinked: Vec::new(),
+            }
+        );
+    }
+
+    async fn assert_reverted(fx: &Fixture, outcome: &SyncOutcome, point: (usize, bool)) {
+        for case in &CASES {
+            assert_eq!(
+                fx.read_target(case).as_deref(),
+                case.before,
+                "{point:?} {}",
+                case.target
+            );
+            if let Some(staged) = case.staged {
+                assert_eq!(
+                    fx.read_meta(staged).as_deref(),
+                    case.after,
+                    "{point:?} {staged}"
+                );
+            }
+        }
+        fx.assert_untouched();
+        assert_eq!(
+            store::load_state(&fx.version_dir).await.unwrap(),
+            Some(ledger_before()),
+            "{point:?}"
+        );
+        assert_eq!(
+            read_instance_modpack(&fx.version_dir).await.unwrap(),
+            Some(fx.journal.modpack_before.clone())
+        );
+        for relative in [REFRESHED, OTHER_DEFAULTS] {
+            assert_eq!(
+                fx.filled_lines_for(relative).await,
+                Some(vec!["lang:zh_cn".to_owned()])
+            );
+        }
+        assert!(
+            store::list_backups(&fx.version_dir)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        for id in [PACK_BACKUP, PLAYER_BACKUP] {
+            assert!(
+                !store::backup_dir(&fx.version_dir, id).exists(),
+                "{point:?} {id}"
+            );
+        }
+        assert_eq!(store::load_journal(&fx.version_dir).await.unwrap(), None);
+        assert_eq!(
+            store::load_history(&fx.version_dir).await.unwrap().entries,
+            vec![revert_entry(Vec::new())]
+        );
+        assert_eq!(
+            *outcome,
+            SyncOutcome {
+                version: version_ref("v1", "1.0"),
+                history_id: format!("{UPDATE_ID}-revert"),
+                loader_changed: true,
+                backup_ids: Vec::new(),
+                unlinked: Vec::new(),
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn completing_from_every_interruption_point_lands_the_update() {
+        for point in interruptions() {
+            let fx = Fixture::new().await;
+            fx.interrupt(point.0, point.1).await;
+            let outcome = finish_journal(&fx.version_dir, NAME, FinishMode::Complete, NOW)
+                .await
+                .unwrap();
+            assert_completed(&fx, &outcome, point).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn reverting_from_every_interruption_point_restores_the_instance() {
+        for point in interruptions() {
+            let fx = Fixture::new().await;
+            fx.interrupt(point.0, point.1).await;
+            let outcome = finish_journal(&fx.version_dir, NAME, FinishMode::Revert, NOW)
+                .await
+                .unwrap();
+            assert_reverted(&fx, &outcome, point).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn files_changed_after_the_interruption_are_left_alone_and_unlinked() {
+        let expected_unlinked = vec!["mods/a.jar".to_owned(), format!("{NAME}.json")];
+        for mode in [FinishMode::Complete, FinishMode::Revert] {
+            let fx = Fixture::new().await;
+            // 前三步已落地，随后玩家改了已落地的 mods/a.jar 与还没换的版本 JSON。
+            fx.interrupt(3, false).await;
+            write(&fx.version_dir.join("mods/a.jar"), b"a-player");
+            write(&fx.version_dir.join("Pack.json"), b"{\"id\":\"mine\"}");
+
+            let outcome = finish_journal(&fx.version_dir, NAME, mode, NOW)
+                .await
+                .unwrap();
+
+            assert_eq!(outcome.unlinked, expected_unlinked, "{mode:?}");
+            assert_eq!(
+                read(&fx.version_dir.join("mods/a.jar")).as_deref(),
+                Some(&b"a-player"[..])
+            );
+            assert_eq!(
+                read(&fx.version_dir.join("Pack.json")).as_deref(),
+                Some(&b"{\"id\":\"mine\"}"[..])
+            );
+            fx.assert_untouched();
+            let ledger = store::load_state(&fx.version_dir).await.unwrap().unwrap();
+            let history = store::load_history(&fx.version_dir).await.unwrap().entries;
+            match mode {
+                FinishMode::Complete => {
+                    let mut expected = ledger_after_landed();
+                    expected.files.retain(|file| file.path != "mods/a.jar");
+                    assert_eq!(ledger, expected);
+                    assert_eq!(
+                        read(&fx.version_dir.join("kubejs/d.js")).as_deref(),
+                        Some(&b"d-new"[..])
+                    );
+                    assert_eq!(history, vec![finish_entry(expected_unlinked.clone())]);
+                }
+                FinishMode::Revert => {
+                    let mut expected = ledger_before();
+                    expected.files.retain(|file| file.path != "mods/a.jar");
+                    assert_eq!(ledger, expected);
+                    assert_eq!(
+                        read(&fx.version_dir.join("mods/c.jar")).as_deref(),
+                        Some(&b"c-old"[..])
+                    );
+                    assert_eq!(
+                        read(&fx.version_dir.join(REFRESHED)).as_deref(),
+                        Some(&b"b-player"[..])
+                    );
+                    assert_eq!(history, vec![revert_entry(expected_unlinked.clone())]);
+                }
+            }
+            assert_eq!(store::load_journal(&fx.version_dir).await.unwrap(), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn finishing_again_after_a_cut_before_the_journal_was_removed_records_once() {
+        for mode in [FinishMode::Complete, FinishMode::Revert] {
+            let fx = Fixture::new().await;
+            fx.interrupt(2, false).await;
+            let first = finish_journal(&fx.version_dir, NAME, mode, NOW)
+                .await
+                .unwrap();
+            // 收尾在删日志之前断掉：日志还在，重来一遍。
+            store::save_journal(&fx.version_dir, &fx.journal)
+                .await
+                .unwrap();
+            let second = finish_journal(&fx.version_dir, NAME, mode, NOW + 1)
+                .await
+                .unwrap();
+            assert_eq!(second, first, "{mode:?}");
+            match mode {
+                FinishMode::Complete => assert_completed(&fx, &second, (2, false)).await,
+                FinishMode::Revert => assert_reverted(&fx, &second, (2, false)).await,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn reverting_a_journal_without_a_ledger_before_returns_to_unestablished() {
+        let fx = Fixture::new().await;
+        let mut journal = fx.journal.clone();
+        journal.ledger_before = None;
+        journal.from_version = None;
+        store::save_journal(&fx.version_dir, &journal)
+            .await
+            .unwrap();
+        fx.interrupt(CASES.len(), false).await;
+
+        let outcome = finish_journal(&fx.version_dir, NAME, FinishMode::Revert, NOW)
+            .await
+            .unwrap();
+
+        assert_eq!(store::load_state(&fx.version_dir).await.unwrap(), None);
+        assert!(
+            !store::meta_dir(&fx.version_dir)
+                .join(SYNC_STATE_FILE)
+                .exists()
+        );
+        // 日志没记应用前的版本时取 modpack_before 的。
+        let to = VersionRef {
+            version_id: "v1".into(),
+            version_number: Some("1.0".into()),
+            name: None,
+            published_at: None,
+        };
+        assert_eq!(outcome.version, to);
+        assert_eq!(
+            store::load_history(&fx.version_dir).await.unwrap().entries[0].to,
+            to
+        );
+    }
+
+    #[tokio::test]
+    async fn finishing_without_a_journal_reports_nothing_pending() {
+        let temp = tempfile::tempdir().unwrap();
+        for mode in [FinishMode::Complete, FinishMode::Revert] {
+            assert!(matches!(
+                finish_journal(temp.path(), NAME, mode, NOW).await,
+                Err(CoreError::PackSync(SyncError::NothingPending { ref id })) if id == NAME
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn pending_apply_reads_the_journal_ends() {
+        let temp = tempfile::tempdir().unwrap();
+        assert_eq!(pending_apply(temp.path()).await.unwrap(), None);
+        let fx = Fixture::new().await;
+        assert_eq!(
+            pending_apply(&fx.version_dir).await.unwrap(),
+            Some(PendingApply {
+                kind: Lenient::Known(JournalKind::Update),
+                from: Some(version_ref("v1", "1.0")),
+                to: version_ref("v2", "2.0"),
+                created_at: 1_767_229_200_000,
+            })
+        );
+        // 读不懂的日志照实报错，不当成没有。
+        write(
+            &store::meta_dir(&fx.version_dir).join(SYNC_JOURNAL_FILE),
+            b"{ broken",
+        );
+        assert!(matches!(
+            pending_apply(&fx.version_dir).await,
+            Err(CoreError::JsonFileInvalid { .. })
+        ));
+    }
 }
