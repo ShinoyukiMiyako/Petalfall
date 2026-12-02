@@ -708,7 +708,7 @@ fn merge_detail(err: &mut CommandError, extra: Value) {
     }
 }
 
-fn invalid_field(field: &str, reason: &str, message: impl Into<String>) -> CommandError {
+pub(crate) fn invalid_field(field: &str, reason: &str, message: impl Into<String>) -> CommandError {
     CommandError::invalid_argument(message).with_detail(json!({ "field": field, "reason": reason }))
 }
 
