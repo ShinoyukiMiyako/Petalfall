@@ -19,6 +19,7 @@ import type { LaunchView } from "../../launch/launchView";
 import { useMounted } from "../../lib/useMounted";
 import { useNav, useShell } from "../../shell/shell";
 import { useLauncherSelector } from "../../state/launcher";
+import { useModpackUpdate } from "../../state/queries/modpack-follow";
 import { reimportRoute } from "../../state/route";
 import { canPinMore, installTask } from "../../state/selectors";
 import { Card } from "../../ui/Card";
@@ -30,7 +31,7 @@ import type { MenuEntry } from "../../ui/Menu";
 import { MoreMenu } from "../../ui/MoreMenu";
 import { Tag } from "../../ui/Tag";
 import { TextInput } from "../../ui/TextInput";
-import { HERO_COPY, SOURCE_LABEL } from "./copy";
+import { HERO_COPY, MODPACK_CARD_COPY, SOURCE_LABEL } from "./copy";
 import { ExportModpackModal } from "./ExportModpackModal";
 import styles from "./instance.module.css";
 import { CREATE_COMMANDS } from "./model";
@@ -81,6 +82,10 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
   // 改过一次名之后名称再回来时淡入，不和输入行在同一帧硬切；页面挂载时的名称跟着页面入场
   const [edited, setEdited] = useState(false);
   if (editing && !edited) setEdited(true);
+  // 头图在实例页的每个标签下都在，整合包的新版本检查由它在打开页面时发起（与 Mod 更新检查同一时刻）；
+  // 概览的整合包卡订阅同一个 key，不再另发。只认这一次查到的结果：重查失败时不拿上一次的结论接着亮
+  const modpackUpdate = useModpackUpdate(inst);
+  const modpackNewer = modpackUpdate.status === "ready" && modpackUpdate.data.kind === "checked" && modpackUpdate.data.newer !== null;
 
   // 侧栏满了：点了由状态层弹上限提示，所以图钉只标 aria-disabled、名称换成上限那一句
   const pinLabel = pinBlocked ? TOAST_COPY.pinLimit : inst.pinned ? HERO_COPY.unpin : HERO_COPY.pin;
@@ -151,6 +156,13 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
                 {inst.modpack !== null && <Tag icon="layers">{modpackLabel(inst.modpack)}</Tag>}
                 {/* 随状态出现、消失的标签：消失时立即让出位置、原地淡出，后面的标签与（折行变化时）整个文字列滑到新位置 */}
                 <AnimatePresence mode="popLayout">
+                  {modpackNewer && (
+                    <StatusChip key="modpack-newer" appear={mounted.current}>
+                      <Tag tone="accent" icon="sparkle">
+                        {MODPACK_CARD_COPY.newerTag}
+                      </Tag>
+                    </StatusChip>
+                  )}
                   {view.kind === "broken" && (
                     <StatusChip key="broken" appear={mounted.current}>
                       <Tag tone="warn" icon="alert">
