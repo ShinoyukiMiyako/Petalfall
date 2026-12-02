@@ -48,7 +48,7 @@ import {
 } from "../../state/queries/instance";
 import type { ResourceResult } from "../../state/resource";
 import { reimportRoute, type InstanceTab } from "../../state/route";
-import { instanceTask } from "../../state/selectors";
+import { activeInstallTask } from "../../state/selectors";
 import { isActiveTask, progressTrack } from "../../state/tasks";
 import { Appear } from "../../ui/Appear";
 import { Badge } from "../../ui/Badge";
@@ -340,13 +340,14 @@ function ReimportBanner({ inst, ops }: { inst: InstanceSummary; ops: InstanceOps
 /**
  * 安装横幅的收尾。横幅画着的任务完成时，进度条与百分数先推满、停一拍（lib/progress-display 的 useFinishing）再交给调用方退场，
  * 不在完成的那一刻连同进度一起撤走。完成之后调用方仍挂着横幅时（概览要等实例列表重读才知道装好了），接着画这个已完成的任务，
- * 不翻回「排队中」。
+ * 不翻回「排队中」。横幅只认本实例写整个目录的任务（新建、导入、补全）：装 Mod、导出整合包排在补全前面时，取第一个活动任务
+ * 会把它们的进度画成安装。
  * shown：调用方按自己的条件此刻要不要横幅。返回 holding（不论 shown，横幅画着的任务正在收尾）与 held（横幅没有进行中的任务时
  * 接着画的那个已完成任务）。只订阅任务的 id 与完成时刻，不随进度重渲染。
  */
 export function useInstallingBanner(instanceId: string, shown: boolean): { holding: boolean; held: string | null } {
   const activeId = useLauncherSelector((s) => {
-    const task = instanceTask(s, instanceId);
+    const task = activeInstallTask(s, instanceId);
     return task === null ? null : task.id;
   });
   const [lastId, setLastId] = useState<string | null>(null);
@@ -365,7 +366,10 @@ export function useInstallingBanner(instanceId: string, shown: boolean): { holdi
   return { holding, held: finishedAt === null ? null : lastId };
 }
 
-/** held：本实例没有进行中的任务时接着画的那个已完成任务（见 useInstallingBanner），按进行中、满格画。 */
+/**
+ * held：本实例没有进行中的写整个目录的任务时接着画的那个已完成任务（见 useInstallingBanner），按进行中、满格画。
+ * 装 Mod、导出整合包不算：它们排在补全前面时，取第一个活动任务会把它们的标题与进度画成安装。
+ */
 export function InstallingBanner({ instanceId, held }: { instanceId: string; held: string | null }) {
   const { go } = useNav();
   // 退场中的这一条，props 停在撤下之前的那次渲染。减少动画时没有收尾那一拍，那次的 held 还是空的，任务一完成本实例又没有
@@ -373,9 +377,9 @@ export function InstallingBanner({ instanceId, held }: { instanceId: string; hel
   // 在场时不用它：退场途中被叫回来（同一个 key 复用的是这一份）而没有任务时照常写排队中，不拿撤下之前的任务充数
   const present = useIsPresent();
   const [seen, setSeen] = useState<string | null>(null);
-  // 进度每个任务约 100 ms 一次：横幅自己订阅本实例的任务，页面拿到的启动视图里的任务进度可能是旧的
+  // 进度每个任务约 100 ms 一次：横幅自己订阅本实例写整个目录的任务，页面拿到的启动视图里的任务进度可能是旧的
   const task = useLauncherSelector((s) => {
-    const active = instanceTask(s, instanceId);
+    const active = activeInstallTask(s, instanceId);
     if (active !== null) return active;
     const id = held !== null ? held : present ? null : seen;
     if (id === null) return null;
@@ -725,6 +729,7 @@ function InfoCard({ inst, queryId, onTab }: { inst: InstanceSummary; queryId: st
   const settings = useInstanceSettings(queryId);
   const java = useJavaInfo(inst, settings);
   const memory = useMemoryInfo(inst, settings, queryId);
+  const autoDownload = useLauncherSelector((s) => (s.settings === null ? null : s.settings.autoDownloadJava));
   const description = settings.status === "ready" ? settings.data.description : inst.description;
   // 这两格要等实例设置、本机 Java 与内存建议：300 ms 内读到不出骨架（只占位），骨架按常见文案的宽度给，
   // 读到后骨架淡出、值淡入叠在同一格里交接，右对齐的值不从骨架的左缘跳到自己的左缘
@@ -734,6 +739,8 @@ function InfoCard({ inst, queryId, onTab }: { inst: InstanceSummary; queryId: st
   const javaValue = () => {
     if (java.status === "loading") throw new Error("加载门已放行，Java 信息却还在加载");
     if (java.status === "error") return <span className={styles.dangerText}>{java.error.message}</span>;
+    // useJavaInfo 等全局设置读到才放行，这里读到 null 是装配错了
+    if (autoDownload === null) throw new Error("Java 信息已读到，全局设置却还没读到");
     const info = java.value;
     if (info === null) return HERO_COPY.versionUnknown;
     const runtime = chosenRuntime(info.choice);
@@ -745,7 +752,9 @@ function InfoCard({ inst, queryId, onTab }: { inst: InstanceSummary; queryId: st
         : OVERVIEW_COPY.javaGlobalPinned(runtime.version.major)
       : info.choice.auto
         ? runtime === null
-          ? OVERVIEW_COPY.javaAutoDownload
+          ? autoDownload
+            ? OVERVIEW_COPY.javaAutoDownload
+            : OVERVIEW_COPY.javaAutoNoDownload
           : OVERVIEW_COPY.javaAutoFound(runtime.version.major)
         : runtime === null
           ? OVERVIEW_COPY.javaPinnedMissing

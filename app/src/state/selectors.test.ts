@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 // 依赖状态容器派生结果的选择器：用真实的状态容器走一遍任务结束与落地重扫，核对选择器与「清除已结束」实际清掉的对得上。
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Task } from "../domain/types";
 import { CANCELLED_ERROR_CODE, IpcError } from "../ipc/errors";
 import type { InstanceDto } from "../ipc/instances";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, deferred, instanceDto, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
-import { clearableFinishedCount } from "./selectors";
+import { activeInstallTask, clearableFinishedCount, installTask } from "./selectors";
 import type { LauncherStore } from "./store";
-import { isFinishedTask } from "./tasks";
+import { isFinishedTask, newTask } from "./tasks";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -176,5 +177,36 @@ describe("「清除已结束」能清掉的个数", () => {
     expect(clearable()).toBe(1);
     expect(leftAfterClear()).toBe(1);
     expect(clearable()).toBe(0);
+  });
+});
+
+describe("实例上写整个目录的任务", () => {
+  const task = (id: string, command: string, kind: Task["kind"], status: Task["status"]): Task => ({
+    ...newTask({ gameDir: "D:/Games/.minecraft", id, kind, title: `${command} 生存`, detail: "", instanceId: "生存", spec: { command, args: { id: "生存" } } }, 1_720_000_000_000),
+    status,
+  });
+  const withTasks = (tasks: Task[]) => ({ ...store.getState(), tasks });
+
+  it("装 Mod 在跑、导出排在补全前面：取到补全，不取排在前面的装 Mod 与导出", () => {
+    const mods = task("t1", "install_mods", "mod", "running");
+    const exporting = task("t2", "export_modpack", "modpack_export", "queued");
+    const repair = task("t3", "repair_instance", "repair", "queued");
+    expect(activeInstallTask(withTasks([mods, exporting, repair]), "生存")).toBe(repair);
+    expect(installTask(withTasks([mods, exporting, repair]), "生存")).toBe(repair);
+    // 别的实例上的同名任务不算
+    expect(activeInstallTask(withTasks([mods, exporting, repair]), "创造")).toBeNull();
+  });
+
+  it("只有装 Mod 与导出时为 null", () => {
+    const mods = task("t1", "install_mods", "mod", "running");
+    const exporting = task("t2", "export_modpack", "modpack_export", "queued");
+    expect(activeInstallTask(withTasks([mods, exporting]), "生存")).toBeNull();
+    expect(installTask(withTasks([mods, exporting]), "生存")).toBeNull();
+  });
+
+  it("只有已完成的补全：未完成的为 null，安装中对应的任务给出这个已完成的", () => {
+    const repaired = task("t1", "repair_instance", "repair", "done");
+    expect(activeInstallTask(withTasks([repaired]), "生存")).toBeNull();
+    expect(installTask(withTasks([repaired]), "生存")).toBe(repaired);
   });
 });

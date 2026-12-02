@@ -1629,6 +1629,71 @@ describe("实例详情：新建与导入还没装好", () => {
     expect(offlineToasts()).toEqual([["warning", "无网络连接"]]);
   });
 
+  it("带手动下载清单的失败后换了游戏目录：「查看这些文件」置灰、聚焦写明发起于哪个目录，点了不开清单；切回去后可点；断网不置灰", async () => {
+    resetModpackMock();
+    const other = "E:\\HMCL\\.minecraft";
+    const FILE = {
+      project_id: 9,
+      file_id: 90,
+      file_name: "locked.jar",
+      web_url: "https://www.curseforge.com/minecraft/mc-mods/locked/files/90",
+      destination: "mods/locked.jar",
+      sha1: "a".repeat(40),
+      fingerprint: 0,
+      size: 3,
+    };
+    ipc.overrides.set("install_version", () => Promise.reject(new IpcError("distribution_blocked", "原文", { files: [FILE] })));
+    function KeptPlaceholder() {
+      const creation = useLauncherSelector((s) => creationRef(s.tasks, NAME), creationRefEqual);
+      if (creation === null) return null;
+      const stage = installStage({ id: NAME, placeholder: true, activity: "installing" }, creation);
+      return stage.kind === "none" ? null : <InstallStageTab tab="crash" instanceId={NAME} stage={stage} />;
+    }
+    view = render(
+      <Providers>
+        <Probe />
+        <KeptPlaceholder />
+      </Providers>,
+    );
+    await flush();
+    await create(NAME);
+    const origin = launcher.state.tasks.find((t) => t.instanceId === NAME)?.gameDir;
+    if (origin === undefined || origin === null) throw new Error("新建任务没有记下发起时的游戏目录");
+    const openDialogs = () => document.querySelectorAll('[role="dialog"]').length;
+
+    // 断网不挡：清单里看文件、认领文件不用联网
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    onTestFinished(() => onLine.mockRestore());
+    act(() => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    expect(button("查看这些文件").getAttribute("aria-disabled")).toBeNull();
+    onLine.mockReturnValue(true);
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+
+    ipc.overrides.set("set_game_directory", () => null);
+    ipc.overrides.set("get_config", () => configDto({ game_dir: other, memory: { max_mb: 4096, min_mb: null, auto: false } }));
+    await act(() => launcher.actions.setGameDirectory(other));
+    await flush();
+    const entry = button("查看这些文件");
+    expect(entry.getAttribute("aria-disabled")).toBe("true");
+    focusByKeyboard(entry);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(`此任务发起于游戏目录 ${origin}，请切换回该目录后重试`);
+    click(entry);
+    await flush();
+    expect(openDialogs()).toBe(0);
+
+    ipc.overrides.set("get_config", () => configDto({ game_dir: origin, memory: { max_mb: 4096, min_mb: null, auto: false } }));
+    await act(() => launcher.actions.setGameDirectory(origin));
+    await flush();
+    expect(button("查看这些文件").getAttribute("aria-disabled")).toBeNull();
+    click(button("查看这些文件"));
+    await flush();
+    expect(textOf(dialog())).toContain("locked.jar");
+  });
+
   it("概览上「全部找到」后任务重新排队：说明卡不卸载，被拦文件的清单还挂着放完退场，不在同一帧连遮罩一起消失", async () => {
     resetModpackMock();
     const FILE = {
@@ -3161,6 +3226,46 @@ describe("实例详情：概览", () => {
     });
     sizes.resize(row, 0);
     expect([slides(pin).length, slides(more).length]).toEqual([1, 1]);
+  });
+
+  it("全局关了自动下载 Java、本机又没有要求的版本：实例信息的 Java 写自动下载已关闭，不说启动时下载", async () => {
+    bootOverrides(ipc, { instances, config: configDto({ auto_download_java: false, memory: { max_mb: 4096, min_mb: null, auto: false } }) });
+    ipc.overrides.set("list_instances", () => instances);
+    ipc.overrides.set("detect_java", () => [java("D:/Portable/jdk-17/bin/java.exe", 17, { source: "manual" })]);
+    await open("overview");
+    expect(text()).toContain("自动 · 本机未安装，自动下载已关闭 · 要求 21");
+    expect(text()).not.toContain("启动时下载");
+  });
+
+  it("自动下载 Java 开着、本机没有要求的版本：实例信息的 Java 仍写启动时下载", async () => {
+    ipc.overrides.set("detect_java", () => [java("D:/Portable/jdk-17/bin/java.exe", 17, { source: "manual" })]);
+    await open("overview");
+    expect(text()).toContain("自动 · 启动时下载 · 要求 21");
+    expect(text()).not.toContain("自动下载已关闭");
+  });
+
+  it("导出整合包在跑、补全排在它后面：安装横幅画补全任务、写排队中，不把导出的标题与进度画成安装", async () => {
+    ipc.overrides.set("export_modpack", () => new Promise(() => undefined));
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+    const live = (el: Element) => el.closest("[inert]") === null;
+    const bannerTitle = (title: string) => [...document.querySelectorAll("div")].filter((el) => el.childElementCount === 0 && el.textContent === title && live(el));
+    await open("overview");
+    await act(async () => {
+      await launcher.actions.exportModpack(ID, { destination: "D:/out/樱花.mrpack", name: "樱花", version: "1.0.0", summary: null, extras: ["config"], include_disabled: false } as never);
+      await settle(20);
+    });
+    const exporting = launcher.state.tasks.find((t) => t.spec.command === "export_modpack");
+    if (exporting === undefined || exporting.status !== "running") throw new Error("导出任务应在进行中");
+    await act(async () => {
+      await launcher.actions.repairInstance(ID);
+      await settle(20);
+    });
+    await flush();
+    const repair = launcher.state.tasks.find((t) => t.spec.command === "repair_instance");
+    if (repair === undefined || repair.status !== "queued") throw new Error("补全任务应排在导出后面");
+    expect(bannerTitle(repair.title)).toHaveLength(1);
+    expect(bannerTitle(exporting.title)).toHaveLength(0);
+    expect(text()).toContain("前面的任务完成后将自动开始");
   });
 
   it("标签条那一行是换标签时外壳滚回的锚点", async () => {

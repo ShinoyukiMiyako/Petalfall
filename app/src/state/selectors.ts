@@ -54,9 +54,9 @@ export function getInstance(state: LauncherState, id: string): InstanceSummary {
   return inst;
 }
 
-/** 实例当前挂着的未完成任务（新建、导入、修复、装 Mod 等）。 */
-export function instanceTask(state: LauncherState, instanceId: string): Task | null {
-  const task = state.tasks.find((t) => t.instanceId === instanceId && isActiveTask(t));
+/** 实例上未完成的、写整个目录的任务（新建、导入、补全）；装 Mod、导出整合包与存档任务不算。没有为 null。 */
+export function activeInstallTask(state: LauncherState, instanceId: string): Task | null {
+  const task = state.tasks.find((t) => t.instanceId === instanceId && isActiveTask(t) && INSTANCE_TASK_COMMANDS.has(t.spec.command));
   return task === undefined ? null : task;
 }
 
@@ -67,8 +67,8 @@ export function instanceTask(state: LauncherState, instanceId: string): Task | n
  * 不翻回排队。最近那次失败或取消了，或这次运行里没有这样的任务（后端报着在装）时为 null。只对状态是安装中的实例有意义。
  */
 export function installTask(state: LauncherState, instanceId: string): Task | null {
-  const active = state.tasks.find((t) => t.instanceId === instanceId && isActiveTask(t) && INSTANCE_TASK_COMMANDS.has(t.spec.command));
-  if (active !== undefined) return active;
+  const active = activeInstallTask(state, instanceId);
+  if (active !== null) return active;
   // 任务表按入队与重试的先后排：同一实例上写整个目录的任务互斥，排在最后的就是最近的那次
   let latest: Task | null = null;
   for (const t of state.tasks) if (t.instanceId === instanceId && INSTANCE_TASK_COMMANDS.has(t.spec.command)) latest = t;
