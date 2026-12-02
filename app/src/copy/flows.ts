@@ -243,7 +243,6 @@ export const LAUNCH_COPY = {
   queuedTitle: "等待安装",
   queuedDetail: (position: number) => `排队中 · 第 ${position} 位`,
   installingTitle: (pct: string) => `正在安装 ${pct}`,
-  busyElsewhere: "另一个游戏正在运行",
   /** 存档备份或恢复进行中，启动入口的禁用原因。 */
   savesBusy: "正在备份或恢复存档，完成后才能启动",
   /** 实例正在移到其他游戏目录（排着的移动任务也算），启动入口的禁用原因。 */
@@ -1448,9 +1447,6 @@ export const BOOT_SLICE_ERROR = {
 
 // ---------------------------------------------------------------- 确认对话框
 
-/** 关闭窗口时只有一局在跑的那一句。 */
-const CLOSE_WITH_ONE_SESSION = `游戏将继续运行。游戏结束前重新打开${APP_NAME}可重新连接本次游戏，否则本次游戏的游玩时长与崩溃诊断将不会记录。`;
-
 /** 放进「」里的文字：任务标题自己带直角引号（补全「生存」的游戏文件）时，内层换成『』。 */
 function quoted(text: string): string {
   return `「${text.replaceAll("「", "『").replaceAll("」", "』")}」`;
@@ -1465,21 +1461,6 @@ export const CONFIRM_COPY = {
     title: "结束游戏？",
     body: `将直接结束「${name}」的游戏进程，未保存的进度可能丢失。如需正常退出，请在游戏菜单中保存并退出。`,
     confirmLabel: "结束游戏",
-  }),
-  replaceLoading: (next: string, occupant: string) => ({
-    title: `改为启动「${next}」？`,
-    body: `「${occupant}」正在启动，将先取消此次启动。`,
-    confirmLabel: "改为启动",
-  }),
-  replaceRunning: (next: string, occupant: string) => ({
-    title: `结束「${occupant}」并启动「${next}」？`,
-    body: `${APP_NAME}同一时间只运行一个游戏。未保存的进度可能丢失。建议先在游戏菜单中保存并退出。`,
-    confirmLabel: "结束并启动",
-  }),
-  occupantGone: (next: string, occupant: string) => ({
-    title: `启动「${next}」？`,
-    body: `「${occupant}」已退出。`,
-    confirmLabel: "启动",
   }),
   cancelCreate: (taskTitle: string, instance: string) => ({
     title: `取消${quoted(taskTitle)}？`,
@@ -1513,12 +1494,11 @@ export const CONFIRM_COPY = {
     body: `「${other}」正在使用账户 ${account}。两个游戏进入同一服务器时，后进入的将使先进入的断开连接。请勿让两个游戏同时加入服务器。好友看到的在线状态以最后加入的为准。`,
     confirmLabel: "启动",
   }),
-  closeWithSession: CLOSE_WITH_ONE_SESSION,
-  /** 关闭窗口时还有 count 局在加载或运行；只有一局时与 closeWithSession 同一句。 */
+  /** 关闭窗口时还有 count 局在加载或运行；只有一局时不写局数。 */
   closeWithSessions: (count: number) => {
     if (count < 1) throw new Error(`没有游戏在运行时不该提示游戏将继续运行，局数为 ${count}`);
     return count === 1
-      ? CLOSE_WITH_ONE_SESSION
+      ? `游戏将继续运行。游戏结束前重新打开${APP_NAME}可重新连接本次游戏，否则本次游戏的游玩时长与崩溃诊断将不会记录。`
       : `${count} 个游戏将继续运行。游戏结束前重新打开${APP_NAME}可重新连接这些游戏，否则它们的游玩时长与崩溃诊断将不会记录。`;
   },
   closeWithTasks: (count: number, downloads: number) => `仍有 ${count} 个${downloads === count ? "下载" : "任务"}未完成，关闭后将中断。下次打开时可重试。`,

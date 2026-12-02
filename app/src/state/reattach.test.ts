@@ -4,7 +4,7 @@ import { ACTION_ERROR } from "../copy/flows";
 import type { LaunchLogDto } from "../ipc/diagnostics";
 import { GAME_EXIT_EVENT, GAME_LOG_EVENT, type GameExitEvent, type GameLogEvent, type LogLineDto, type RunningGameDto } from "../ipc/launch";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, runningGameInfo, settle, startedStore } from "../test/launcher";
+import { accountDto, bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, runningGameInfo, settle, startedStore } from "../test/launcher";
 import type { SessionState } from "./session";
 import type { LauncherStore } from "./store";
 
@@ -200,14 +200,18 @@ describe("开机接回两局", () => {
     ]);
   });
 
-  it("两局都在运行：再点其中一局的实例不重复启动；点第三个实例挂替换确认，占用者取最后开的那一局", async () => {
-    bootOverrides(ipc, { runningGame: { games: [GAME, OTHER], broken_records: [] }, instances: [instanceDto("生存"), instanceDto("创造"), instanceDto("冒险")] });
+  it("两局都在运行：再点其中一局的实例不重复启动；用同一微软账户点第三个隔离的实例挂同号确认，点名最早开的那一局", async () => {
+    bootOverrides(ipc, {
+      runningGame: { games: [GAME, OTHER], broken_records: [] },
+      accounts: [accountDto({ uuid: GAME.account.uuid, name: "Steve", account_type: "microsoft" })],
+      instances: [instanceDto("生存"), instanceDto("创造"), instanceDto("冒险", { isolated: true })],
+    });
     const s = await startedStore();
     store = s;
     await s.actions.launch("生存");
     expect(s.getState().launchPrompt).toBeNull();
     await s.actions.launch("冒险");
-    expect(s.getState().launchPrompt).toEqual({ instanceId: "冒险", occupantId: "创造", occupantSessionId: OTHER.session_id, occupantPhase: "running", quickPlay: null });
+    expect(s.getState().launchPrompt).toEqual({ instanceId: "冒险", sharedWith: "生存", accountName: "Steve", quickPlay: null });
     expect(callsOf(ipc, "launch_game")).toEqual([]);
   });
 });

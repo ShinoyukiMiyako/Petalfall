@@ -492,14 +492,14 @@ function ShellCore({ children }: { children: ReactNode }) {
 
   const confirm = useCallback((options: ConfirmOptions) => openConfirm(options).result, [openConfirm]);
 
-  // 另一实例占着游戏进程时再点启动：状态容器挂出 launchPrompt，这里弹替换确认并把回答交回
+  // 要用的账户正被另一局用着时再点启动：状态容器挂出 launchPrompt，这里弹同号确认并把回答交回
   const promptRef = useRef<typeof launchPrompt>(null);
   useEffect(() => {
     if (launchPrompt === null || promptRef.current === launchPrompt) return;
     promptRef.current = launchPrompt;
     const copy = launchPromptCopy(launchPrompt);
     void confirm(copy).then((ok) => {
-      // 确认框改过口时旧的这次按取消结算，它的回答不算数，别把新的那次也收走
+      // 新挂出的同号确认顶掉了这一个时，旧的这次按取消结算，它的回答不算数，别把新的那次也收走
       if (promptRef.current !== launchPrompt) return;
       return run(() => actions.resolveLaunchPrompt(ok), ACTION_ERROR.launch(launchPrompt.instanceId));
     });

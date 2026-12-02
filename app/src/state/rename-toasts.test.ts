@@ -103,7 +103,7 @@ function sessionIdOf(id: string): string {
   return s.taskId;
 }
 
-/** 点通知上的「启动」，返回实际启动的实例；再让这一局结束，下一次点击不撞替换确认。 */
+/** 点通知上的「启动」，返回实际启动的实例；再让这一局结束，下一次点击不被准入规则挡住。 */
 async function launchedBy(title: string): Promise<unknown> {
   await click(title);
   const launched = callsOf(ipc, "launch_game").at(-1);

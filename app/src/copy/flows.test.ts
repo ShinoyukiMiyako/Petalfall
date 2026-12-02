@@ -544,8 +544,8 @@ describe("多局同时运行的提示与确认", () => {
     });
   });
 
-  it("关闭确认：一局时与原来同一句，多局写局数；零局是调用方的错", () => {
-    expect(CONFIRM_COPY.closeWithSessions(1)).toBe(CONFIRM_COPY.closeWithSession);
+  it("关闭确认：一局时不写局数，多局写局数；零局是调用方的错", () => {
+    expect(CONFIRM_COPY.closeWithSessions(1)).toBe(`游戏将继续运行。游戏结束前重新打开${APP_NAME}可重新连接本次游戏，否则本次游戏的游玩时长与崩溃诊断将不会记录。`);
     expect(CONFIRM_COPY.closeWithSessions(3)).toBe(`3 个游戏将继续运行。游戏结束前重新打开${APP_NAME}可重新连接这些游戏，否则它们的游玩时长与崩溃诊断将不会记录。`);
     expect(() => CONFIRM_COPY.closeWithSessions(0)).toThrow("局数为 0");
   });
