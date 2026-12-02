@@ -27,24 +27,24 @@ import { IpcError } from "../../errors";
 import type { HistoryEvent, RollbackCheck } from "../../history";
 import { LOADER_CHOICES, type InstallSpecDto, type InstanceContentDto, type InstanceDto, type LoaderChoice, type LoaderVersionDto, type ManifestDto } from "../../instances";
 import type { InstalledMod, ModLoader, ModToggleResult, ModUpdateOutcomeDto, ModVersionInfo, ModVersionList, ReleaseChannel } from "../../mods";
-import { CORE_EVENT } from "../../tasks";
 import type { InstallPhase } from "../../../domain/types";
-import { emitMockEvent } from "../events";
 import type { MockArgs, MockHandlers } from "../types";
 import { ensureMockGameDir } from "./config";
 import { argReader } from "./discover";
 import { handlers as historyHandlers } from "./history";
 import {
   acquireMockInstance,
+  fakeDownload,
   handlers as instancesHandlers,
-  MOCK_INSTALL_STEPS,
   MOCK_STEP_MS,
   mockClonePreview,
   mockInheritanceChain,
+  mockInstallPlan,
   mockInstanceIds,
   mockInstanceSpec,
   mockInstanceWorlds,
   phase,
+  recordMockManualBackup,
   requireMockInstanceId,
   setMockInstanceVersion,
   type MockInstanceHold,
@@ -349,34 +349,6 @@ function cancelledError(): IpcError {
   return new IpcError("cancelled", "已取消");
 }
 
-/** 一段假进度：逐步推，期间被取消即以 cancelled 拒绝。 */
-async function fakeProgress(taskId: string, files: number, bytesPerFile: number): Promise<void> {
-  for (let step = 1; step <= MOCK_INSTALL_STEPS; step++) {
-    await sleep(MOCK_STEP_MS);
-    if (isMockTaskCancelled(taskId)) throw cancelledError();
-    const finished = Math.round((files * step) / MOCK_INSTALL_STEPS);
-    emitMockEvent(CORE_EVENT, {
-      kind: "download",
-      task_id: taskId,
-      total: files,
-      finished,
-      bytes: finished * bytesPerFile,
-      total_bytes: files * bytesPerFile,
-      transferred: finished * bytesPerFile,
-      speed: Math.round((files * bytesPerFile) / ((MOCK_INSTALL_STEPS * MOCK_STEP_MS) / 1000)),
-    });
-  }
-}
-
-/** 装加载器那几步，与 instances mock 新建实例（不套模板）的步骤表同一份。 */
-function installPhases(loader: LoaderChoice | null): InstallPhase[] {
-  if (loader === "fabric" || loader === "quilt") return ["metadata", "loader_profile", "libraries", "assets", "natives"];
-  if (loader === "forge" || loader === "neoforge") {
-    return ["metadata", "libraries", "assets", "natives", "loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors", "verify"];
-  }
-  return ["metadata", "libraries", "assets", "natives"];
-}
-
 /**
  * 迁移与退回借 Mod、历史一侧的处理函数做事。后端只在命令层占一次锁、核心函数不再占，mock 的锁却在各处理函数里：
  * 它们以 modifying 占实例，而升级的占用与一切互斥，所以把升级那份临时转成 modifying 放它们进来，做完转回。
@@ -399,7 +371,8 @@ function toggleFailure(result: ModToggleResult): IpcError | null {
  * 假后端只在「本体与库」那一步推下载进度，之后的安装步骤接着报出来，进度条照样按步走。
  */
 async function installTarget(taskId: string, plan: readonly InstallPhase[], target: UpgradeTargetArg): Promise<InstallSpecDto> {
-  const steps = installPhases(target.loader);
+  // 装加载器那几步与新建实例（不套模板）同一份步骤表
+  const steps = mockInstallPlan(target.loader, false);
   phase(taskId, plan, "metadata");
   await sleep(MOCK_STEP_MS);
   if (isMockTaskCancelled(taskId)) throw cancelledError();
@@ -417,7 +390,7 @@ async function installTarget(taskId: string, plan: readonly InstallPhase[], targ
     }
   }
   phase(taskId, plan, "libraries");
-  await fakeProgress(taskId, 40, 512 * 1024);
+  await fakeDownload(taskId, 40, 512 * 1024);
   for (const key of steps.slice(steps.indexOf("libraries") + 1)) phase(taskId, plan, key);
   return { mc_version: target.mc_version, loader: target.loader, loader_version: loaderVersion };
 }
@@ -501,15 +474,16 @@ async function upgradeInstance(args: MockArgs): Promise<UpgradeOutcomeDto> {
     const worlds = backupWorlds ? mockInstanceWorlds(id) : [];
     if (worlds === null) throw new Error(`mock：实例 ${id} 没有拦截项却读不出存档`);
     const touchesMods = migrations.length > 0 || disable.length > 0;
-    const plan: InstallPhase[] = [...(worlds.length > 0 ? (["upgrade_backup"] as const) : []), ...installPhases(target.loader), ...(touchesMods ? (["upgrade_mods"] as const) : [])];
+    const plan: InstallPhase[] = [...(worlds.length > 0 ? (["upgrade_backup"] as const) : []), ...mockInstallPlan(target.loader, false), ...(touchesMods ? (["upgrade_mods"] as const) : [])];
 
     // 动手之前逐个备份存档；这一步被取消或失败时什么都还没改
     const backups: RecordedBackupDto[] = [];
     if (worlds.length > 0) {
       phase(taskId, plan, "upgrade_backup");
+      // 与后端一样以手动备份写进备份表，存档备份列表里看得到
       for (const world of worlds) {
-        await fakeProgress(taskId, 24, 256 * 1024);
-        backups.push({ world, file: `${Date.now()}-manual.zip` });
+        await fakeDownload(taskId, 24, 256 * 1024);
+        backups.push({ world, file: recordMockManualBackup(id, world).file });
       }
     }
     if (isMockTaskCancelled(taskId)) throw cancelledError();

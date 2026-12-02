@@ -4,7 +4,7 @@ import { getUpgradeRecord, previewInstanceUpgrade, revertInstanceUpgrade, upgrad
 import { installMod } from "../discover";
 import { IpcError } from "../errors";
 import { listHistory, rollback } from "../history";
-import { listInstances, type LoaderChoice } from "../instances";
+import { deleteInstance, listInstances, listWorldBackups, renameInstance, type LoaderChoice } from "../instances";
 import { listMods, removeMod, setModEnabled, updateMod } from "../mods";
 import { CORE_EVENT } from "../tasks";
 import { resetMocks } from ".";
@@ -251,6 +251,8 @@ describe("升级", () => {
       disabled: 1,
       world_backups: [{ world: "存档一", file: `${backedUpAt}-manual.zip` }],
     });
+    // 升级前的备份与手动备份一样记进备份表，存档备份列表里看得到
+    expect((await listWorldBackups(FABRIC, "存档一")).backups.map((b) => [b.file, b.kind])).toEqual([[`${backedUpAt}-manual.zip`, "manual"]]);
   });
 
   it("在副本上升级（不备份）且不动 Mod：步骤表只有安装那几步，Forge 按给定版本装", async () => {
@@ -348,6 +350,18 @@ describe("回滚升级", () => {
     expect((await rejection(revertInstanceUpgrade(FABRIC))).detail).toEqual({ id: FABRIC, activity: "running" });
     game.release();
     expect(await getUpgradeRecord(FABRIC)).toMatchObject({ stage: "done", to: upgraded, migrated: 2, disabled: 1 });
+  });
+
+  it("升级记录随实例改名跟到新名字下；实例删除后，同名新建的实例不带旧记录", async () => {
+    vi.useFakeTimers();
+    await upgradeFabric("t-renamed");
+    vi.useRealTimers();
+    await renameInstance(FABRIC, "改过名");
+    expect(await getUpgradeRecord("改过名")).toMatchObject({ stage: "done", from: FABRIC_FROM });
+    await deleteInstance("改过名");
+    addMockInstance("改过名", "1.21", null, null);
+    expect(await getUpgradeRecord("改过名")).toBeNull();
+    expect((await rejection(revertInstanceUpgrade("改过名"))).detail).toEqual({ id: "改过名", reason: "此实例没有可回滚的升级" });
   });
 
   it("没有升级过的实例记录为 null；实例不存在报 version_not_installed", async () => {

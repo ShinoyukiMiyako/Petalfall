@@ -59,6 +59,7 @@ import {
   samePath,
   validateMockMoveTarget,
 } from "./config";
+import { forgetMockUpgradeRecord, renameMockUpgradeRecord } from "./instance-upgrade";
 import { forgetMockLaunchRecords, mockCrashReport, mockPlayRecordsError, mockPlaySummary, renameMockLaunchRecords, takeMockPlayRecordsFailure } from "./launch";
 import { forgetMockMods, mockInstance as mockModsInstance, mockModFileCount, renameMockMods } from "./mods";
 import { forgetMockPinnedInstance, renameMockPinnedInstance } from "./system";
@@ -1093,7 +1094,7 @@ function stage(taskId: string, message: string): void {
  * 与后端 install_plan 同一份步骤表：Forge / NeoForge 先补齐原版，排到队（同一时刻只装一个）再准备 Java、装加载器，
  * 装好后照合并后的版本 JSON 再校验一遍。
  */
-function mockInstallPlan(loader: LoaderChoice | null, useTemplate: boolean): InstallPhase[] {
+export function mockInstallPlan(loader: LoaderChoice | null, useTemplate: boolean): InstallPhase[] {
   const plan: InstallPhase[] = ["metadata"];
   if (loader === "fabric" || loader === "quilt") plan.push("loader_profile", "libraries", "assets", "natives");
   else if (loader === "forge" || loader === "neoforge") plan.push("libraries", "assets", "natives", "loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors", "verify");
@@ -1117,7 +1118,7 @@ function phasesAfterLibraries(taskId: string, plan: readonly InstallPhase[]): vo
 }
 
 /** 一段假下载：逐步推进度，期间被取消即以 cancelled 拒绝。 */
-async function fakeDownload(taskId: string, files: number, bytesPerFile: number): Promise<void> {
+export async function fakeDownload(taskId: string, files: number, bytesPerFile: number): Promise<void> {
   for (let step = 1; step <= MOCK_INSTALL_STEPS; step++) {
     await sleep(MOCK_STEP_MS);
     if (isMockTaskCancelled(taskId)) throw new IpcError("cancelled", "已取消");
@@ -1845,12 +1846,27 @@ async function backupWorld(args: MockArgs): Promise<BackupResultDto> {
     const found = requireWorld(instance, world);
     stage(taskId, `正在打包「${world}」`);
     await fakePack(taskId, packedSize(found));
-    const entry = backupEntry(freshBackupTime(id, world), "manual", packedSize(found), found.name);
-    setWorldBackups(id, world, [...worldBackups(id, world), entry]);
-    // 与后端一致：自动备份关着时不清理，手动备份不借机删以前的自动备份
-    const pruned = mockWorldBackupSettings().auto ? pruneBackups({ scope: backupScope(id), world, file: entry.file }) : 0;
-    return { backup: entry, pruned };
+    return recordManualBackup(instance, found);
   });
+}
+
+/** 写进一份手动备份并按保留策略清理，与后端 backup_world 以手动方式写成之后的那一段一致。 */
+function recordManualBackup(instance: MockInstance, found: WorldDto): BackupResultDto {
+  const id = instance.dto.id;
+  const entry = backupEntry(freshBackupTime(id, found.dir_name), "manual", packedSize(found), found.name);
+  setWorldBackups(id, found.dir_name, [...worldBackups(id, found.dir_name), entry]);
+  // 与后端一致：自动备份关着时不清理，手动备份不借机删以前的自动备份
+  const pruned = mockWorldBackupSettings().auto ? pruneBackups({ scope: backupScope(id), world: found.dir_name, file: entry.file }) : 0;
+  return { backup: entry, pruned };
+}
+
+/**
+ * 升级前的存档备份：不占实例（升级已占着），只把一份手动备份记进备份表并按保留策略清理，打包的假进度由调用方推。
+ * 存档不在报 world_not_found，与后端同一处。
+ */
+export function recordMockManualBackup(id: string, world: string): WorldBackupDto {
+  const instance = requireInstance(id);
+  return recordManualBackup(instance, requireWorld(instance, world)).backup;
 }
 
 /**
@@ -2148,6 +2164,7 @@ async function moveInstance(args: MockArgs): Promise<MoveOutcomeDto> {
     instances = instances.filter((i) => i.dto.id !== id);
     forgetMockMods(id);
     forgetMockLaunchRecords(id);
+    forgetMockUpgradeRecord(id);
     const followUps: MoveFollowUpDto[] = [];
     // 与改名共用同一处失败注入：游玩记录、存档备份没跟过去时照成功返回，记成待提示的一项
     const lag = takeMockPlayRecordsFailure();
@@ -2289,6 +2306,7 @@ export const handlers: MockHandlers = {
       }
       // 目录已不在时也清：残留的记录会被之后新建的同名实例继承
       forgetMockLaunchRecords(id);
+      forgetMockUpgradeRecord(id);
       pins = pins.filter((pin) => pin !== id);
       forgetMockPinnedInstance(id);
       followMockSelection(id, null);
@@ -2321,6 +2339,7 @@ export const handlers: MockHandlers = {
         instance.dto = { ...instance.dto, id: newName };
       }
       renameMockMods(id, newName);
+      renameMockUpgradeRecord(id, newName);
       renameMockLaunchRecords(id, newName);
       // 隔离实例的备份按实例 id 分目录，改名时并到新名字下；共用的那一层不动
       const stuck = pendingBackupsMoveFailure;

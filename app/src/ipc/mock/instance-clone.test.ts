@@ -5,7 +5,8 @@ import { getConfig } from "../config";
 import { IpcError } from "../errors";
 import { listHistory } from "../history";
 import { getInstanceSettings, installVersion, listInstanceContent, listInstances, listWorldBackups, renameInstance } from "../instances";
-import { listMods, setModEnabled } from "../mods";
+import { installResource } from "../discover";
+import { listMods, matchInstances, setModEnabled } from "../mods";
 import { cancelTask, CORE_EVENT } from "../tasks";
 import { resetMocks } from ".";
 import { clearMockEventListeners, subscribeMockEvent } from "./events";
@@ -144,6 +145,17 @@ describe("执行", () => {
     expect((await listMods(COPY)).map((m) => m.file_name)).toContain("AANobbMI-0.5.3.jar.disabled");
     expect((await listMods(FABRIC)).map((m) => m.file_name)).toContain("AANobbMI-0.5.3.jar");
     expect((await listMods(FABRIC)).map((m) => m.file_name)).not.toContain("AANobbMI-0.5.3.jar.disabled");
+  });
+
+  it("装过的资源包随复制，落位矩阵在副本上认得出装着的版本；此后两边各装各的", async () => {
+    await installResource({ gameDir, versionId: FABRIC, world: null, taskId: "t-rp", resourceType: "resource_pack", platform: "modrinth", projectId: "faithful-32x", fileVersionId: "f32-1201" });
+    await cloned("t-clone", FABRIC, COPY);
+    vi.useRealTimers();
+    const installed = async (instance: string, platform: "modrinth" | "curseforge", projectId: string, type: "resource_pack" | "shader") =>
+      (await matchInstances(platform, projectId, type, null)).find((m) => m.version_id === instance)?.installed?.version_id;
+    expect([await installed(FABRIC, "modrinth", "faithful-32x", "resource_pack"), await installed(COPY, "modrinth", "faithful-32x", "resource_pack")]).toEqual(["f32-1201", "f32-1201"]);
+    await installResource({ gameDir, versionId: COPY, world: null, taskId: "t-sh", resourceType: "shader", platform: "curseforge", projectId: "627557", fileVersionId: "5701234" });
+    expect([await installed(FABRIC, "curseforge", "627557", "shader"), await installed(COPY, "curseforge", "627557", "shader")]).toEqual([undefined, "5701234"]);
   });
 
   it("存档随复制，存档备份不随复制", async () => {
