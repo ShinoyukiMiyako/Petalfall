@@ -361,6 +361,19 @@ describe("排查卡：别处挡路时置灰", () => {
     expect(await reasonOf(start)).toBe(`「${SAKURA}」正在启动，启动完成后才能排查`);
   });
 
+  it("别的实例正在运行：同时只放一局，置灰，游戏退出后才能排查", async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 42 }));
+    await open();
+    await act(async () => {
+      await launcher.actions.launch(SAKURA);
+      await settle(20);
+    });
+    expect(sessionOf(launcher.state, SAKURA)?.phase).toBe("running");
+    const start = cardButton("开始排查");
+    expect(start.getAttribute("aria-disabled")).toBe("true");
+    expect(await reasonOf(start)).toBe(`「${SAKURA}」正在运行，游戏退出后才能排查`);
+  });
+
   it("没有已启用的 Mod：置灰，不出预计轮数", async () => {
     ipc.overrides.set("list_mods", async (args) => {
       const list = await mockInvoke<InstalledMod[]>("list_mods", args);

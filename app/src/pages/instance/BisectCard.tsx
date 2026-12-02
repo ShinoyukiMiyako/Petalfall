@@ -25,7 +25,7 @@ import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import type { CrashReportDto, InstalledMod } from "../../state/queries/instance";
 import type { ResourceResult } from "../../state/resource";
 import type { InstanceTab } from "../../state/route";
-import { activeSession, loadingSession } from "../../state/selectors";
+import { activeSession, activeSessions, loadingSession } from "../../state/selectors";
 import { isLoadingPhase } from "../../state/session";
 import { Appear } from "../../ui/Appear";
 import { Button } from "../../ui/Button";
@@ -36,7 +36,7 @@ import { CopyButton } from "../../ui/KV";
 import { LabelSlot } from "../../ui/LabelSlot";
 import { ProgressBar } from "../../ui/ProgressBar";
 import { Skeleton } from "../../ui/Skeleton";
-import { BISECT_COPY, TRIAL_KIND_LABEL, VERDICT_LABEL } from "./bisect-copy";
+import { BISECT_COPY, TRIAL_KIND_LABEL, VERDICT_LABEL } from "./copy";
 import s from "./bisect.module.css";
 import { disabledFileName, enabledFileName, modName } from "./model";
 import type { InstanceOps } from "./ops";
@@ -86,6 +86,13 @@ export function BisectCard({ inst, ops, report, mods, onTab }: BisectCardProps) 
     const session = loadingSession(st);
     return session === null || session.instanceId === inst.id ? null : session.instanceId;
   });
+  // 与启动同一条规矩：同时只放一局，别的实例在运行时排查同样占不到会话表的名额
+  const otherRunning = useLauncherSelector((st) => {
+    const session = activeSessions(st)
+      .filter((x) => x.instanceId !== inst.id && !isLoadingPhase(x.phase))
+      .at(-1);
+    return session === undefined ? null : session.instanceId;
+  });
   const modList = mods.status === "ready" ? mods.data : null;
   const enabled = modList === null ? null : enabledJars(modList);
   const rounds = enabled === null || enabled === 0 ? null : estimateRounds(enabled);
@@ -99,6 +106,7 @@ export function BisectCard({ inst, ops, report, mods, onTab }: BisectCardProps) 
   if (active !== null && active.versionId !== inst.id) blocked = BISECT_COPY.blocked.otherBisect(active.versionId);
   else if (own !== null) blocked = BISECT_COPY.blocked[own];
   else if (otherLoading !== null) blocked = BISECT_COPY.blocked.otherLoading(otherLoading);
+  else if (otherRunning !== null) blocked = BISECT_COPY.blocked.otherRunning(otherRunning);
   else if (ops.work !== null) blocked = BISECT_COPY.blocked.work[ops.work];
   else if (enabled === 0) blocked = BISECT_COPY.blocked.noEnabledMods;
 
