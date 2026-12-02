@@ -253,8 +253,10 @@ describe("整页订阅的启动视图", () => {
   it("种类、加载阶段、结束原因与损坏原因变了算不同", () => {
     const preparing = { ...downloading(0), phase: "preparing" } as const;
     expect(pageViewEqual(preparing, downloading(0))).toBe(false);
-    expect(pageViewEqual(downloading(0), { kind: "ready", busyElsewhere: false })).toBe(false);
-    expect(pageViewEqual({ kind: "ready", busyElsewhere: false }, { kind: "ready", busyElsewhere: true })).toBe(false);
+    expect(pageViewEqual(downloading(0), { kind: "ready", admission: null })).toBe(false);
+    expect(pageViewEqual({ kind: "ready", admission: null }, { kind: "ready", admission: { kind: "loading", by: "B" } })).toBe(false);
+    expect(pageViewEqual({ kind: "ready", admission: { kind: "loading", by: "B" } }, { kind: "ready", admission: { kind: "working_dir", by: "B" } })).toBe(false);
+    expect(pageViewEqual({ kind: "ready", admission: { kind: "loading", by: "B" } }, { kind: "ready", admission: { kind: "loading", by: "B" } })).toBe(true);
     const ended = downloading(0).session;
     expect(pageViewEqual({ kind: "stopped", session: ended, reason: "exited" }, { kind: "stopped", session: ended, reason: "cancelled" })).toBe(false);
     expect(pageViewEqual({ kind: "broken", reason: "缺少版本文件", reimport: false }, { kind: "broken", reason: "缺少库文件", reimport: false })).toBe(false);

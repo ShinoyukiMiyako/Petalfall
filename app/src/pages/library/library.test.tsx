@@ -2152,7 +2152,7 @@ describe("实例库：动作", () => {
     expect(document.activeElement).toBe(search);
   });
 
-  it("启动：卡片底栏进入加载态，别的卡注明另一个游戏正在运行；运行中的实例不能删除", async () => {
+  it("启动：卡片底栏进入加载态，别的卡注明哪个实例正在启动；运行中的实例不能删除", async () => {
     const launch = deferred<{ pid: number | null }>();
     ipc.overrides.set("launch_game", () => launch.promise);
     await mount();
@@ -2163,7 +2163,7 @@ describe("实例库：动作", () => {
     expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["原版"]);
     expect(card.querySelector('[aria-label="取消启动"]')).not.toBeNull();
     const other = byText<HTMLButtonElement>("article button", "樱花生存").closest("article");
-    expect(other?.textContent).toContain("另一个游戏正在运行");
+    expect(other?.textContent).toContain("「原版」正在启动，完成后才能启动其他实例");
     click(byLabel("「原版」的更多操作"));
     const remove = menuItem(LIBRARY_COPY.menu.remove);
     expect(remove.getAttribute("aria-disabled")).toBe("true");

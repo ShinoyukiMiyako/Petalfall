@@ -68,8 +68,12 @@ export const FAILURE_CODES = [
   "loader_library_missing",
   "path_unsupported",
   "spawn_failed",
+  "natives_in_use",
 ] as const;
 export type FailureCode = (typeof FAILURE_CODES)[number];
+
+/** 启动被准入规则挡住的原因（与后端 busy 的 reason 对应）：另一局正在加载，或另一局占着同一个工作目录。by 是挡路那一局的实例 id。 */
+export type LaunchAdmission = { kind: "loading"; by: string } | { kind: "working_dir"; by: string };
 
 export interface LogLine {
   /** 前端收到这一行的时刻（毫秒时间戳）。 */

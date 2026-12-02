@@ -14,11 +14,14 @@ export const GAME_LOG_EVENT = "petalfall://game-log";
 /** 游戏退出后的自动备份做完。开着自动备份时每局都推（这局没进过存档时两个列表都空），关着时不推。 */
 export const WORLD_BACKUP_EVENT = "petalfall://world-backup";
 
-/** 已有游戏在加载或运行、或开机接回上次的游戏还没做完时 launchGame 的错误码，detail 为 BusyDetail。 */
+/** 被会话表的准入规则挡住、或开机接回上次的游戏还没做完时 launchGame 的错误码，detail 为 BusyDetail。 */
 export const BUSY_ERROR_CODE = "busy";
 
-/** loading：另一局正在加载；limit：到了同时运行的局数上限；reattaching：开机接回上次的游戏还没做完。 */
-export type BusyReason = "loading" | "limit" | "reattaching";
+/**
+ * loading：另一局正在加载；working_dir：另一局占着同一个工作目录（同一游戏目录里两个不隔离的实例）；limit：到了同时运行的
+ * 局数上限（只在退回单开时出现）；reattaching：开机接回上次的游戏还没做完。
+ */
+export type BusyReason = "loading" | "working_dir" | "limit" | "reattaching";
 
 export interface BusyDetail {
   reason: BusyReason;

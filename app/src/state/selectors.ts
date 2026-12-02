@@ -2,7 +2,7 @@
 
 import type { Account, InstanceSummary } from "../domain/adapt";
 import { SIDEBAR_PIN_LIMIT, USED_AUTH_SERVERS_LIMIT } from "../domain/limits";
-import type { Task } from "../domain/types";
+import type { LaunchAdmission, Task } from "../domain/types";
 import { isLoadingPhase, isSessionActive, type SessionState } from "./session";
 import type { LauncherState } from "./store";
 import { DOWNLOADS_WHEN_RUNNING, INSTANCE_TASK_COMMANDS, isActiveTask, queuePosition as taskQueuePosition, WORLD_TASK_COMMANDS } from "./tasks";
@@ -63,6 +63,32 @@ export function focusSession(state: Sessions): SessionState | null {
 export function sessionById(state: Sessions, sessionId: string): SessionState | null {
   const found = state.sessions.find((s) => s.taskId === sessionId);
   return found === undefined ? null : found;
+}
+
+/**
+ * 启动这个实例此刻会被哪条准入规则挡住，与后端会话表一致，后端的 busy 兜底：另一局正在加载；或者它不隔离、另一个也不隔离的
+ * 实例正在加载或运行（两者的工作目录都是游戏目录）。它自己有活动会话时为 null（启动视图先按会话画）。隔离读不出（isolated
+ * 为 null）时不判工作目录，交给后端。基底冲突不在这里，走实例锁（domain/instance-locks.ts）。
+ */
+export function launchAdmission(state: Pick<LauncherState, "sessions" | "instances">, inst: InstanceSummary): LaunchAdmission | null {
+  if (activeSession(state, inst.id) !== null) return null;
+  // 同一时刻只让一局加载，与游戏目录无关
+  const loading = loadingSession(state);
+  if (loading !== null) return { kind: "loading", by: loading.instanceId };
+  if (inst.isolated !== false) return null;
+  for (const s of state.sessions) {
+    if (s.instanceId === inst.id || !isSessionActive(s)) continue;
+    // 实例列表只有当前游戏目录的实例：接回的局来自别的游戏目录时不在列表里，它的工作目录不会是这个游戏目录
+    const other = findInstance(state, s.instanceId);
+    if (other !== undefined && other.isolated === false) return { kind: "working_dir", by: s.instanceId };
+  }
+  return null;
+}
+
+/** 按片订阅准入结果时的相等比较。 */
+export function sameAdmission(a: LaunchAdmission | null, b: LaunchAdmission | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.kind === b.kind && a.by === b.by;
 }
 
 export function activeTasks(state: LauncherState): Task[] {

@@ -8,7 +8,7 @@ import { HERO_COPY, OVERVIEW_COPY } from "../pages/instance/copy";
 import type { BaseConflictDto, MoveBlockerDto } from "../ipc/instances";
 import { GPU_COPY } from "../pages/settings/copy";
 import { TASKS_COPY } from "../pages/tasks/copy";
-import { ACTION_ERROR, CONFIRM_COPY, DELETE_INSTANCE_COPY, failureCopy, failureToastLabel, INSTALL_PHASE_LABEL, lockReason, microsoftLoginFailure, moveBlockerReason, sentence, TASK_TEXT, TASK_TOAST, taskFailureReason, taskPhaseText, taskStatusLabel, TOAST_COPY, withoutSettingsAction, type FailureContext } from "./flows";
+import { ACTION_ERROR, CONFIRM_COPY, DELETE_INSTANCE_COPY, failureCopy, failureToastLabel, INSTALL_PHASE_LABEL, LAUNCH_COPY, lockReason, microsoftLoginFailure, moveBlockerReason, sentence, TASK_TEXT, TASK_TOAST, taskFailureReason, taskPhaseText, taskStatusLabel, TOAST_COPY, withoutSettingsAction, type FailureContext } from "./flows";
 import { PEEK_COPY } from "./shell";
 
 /** 文案禁用词：语气词、客套、空泛的结果与按钮、归因措辞、占位说法、错别字与旧称，以及账户相关术语的禁用叫法。 */
@@ -85,6 +85,7 @@ const PARAMS: Readonly<Record<FailureCode, Record<string, string | number>>> = {
   loader_library_missing: { path: "D:/mc/libraries/forge-1.20.1-47.2.0-universal.jar" },
   path_unsupported: { char: "한", path: "D:/Games/versions/한글/한글.jar" },
   spawn_failed: { message: "CreateProcess error=2" },
+  natives_in_use: { instance: "生存", dir: "D:/mc/versions/1.21/1.21-natives" },
 };
 
 const ctx = (accountName: string): FailureContext => ({ accountName, accountKind: "microsoft", javaPinned: false });
@@ -499,6 +500,65 @@ describe("启动失败：版本文件有问题", () => {
     expect(unreadable.title).toBe("版本文件不完整");
     expect(unreadable.body).not.toContain("mainClass");
     expect(unreadable.body).toContain("无法解析版本 JSON");
+  });
+});
+
+describe("启动失败：同时运行的游戏", () => {
+  it("本地库正被另一局使用：点名在用的那一局，修复动作是重试；标题不超过 16 字", () => {
+    const copy = failureCopy("natives_in_use", PARAMS.natives_in_use, ctx("Steve"));
+    expect(copy).toEqual({
+      title: "本地库正被另一个游戏使用",
+      body: "「生存」正在运行，与此实例共用同一份本地库，此次启动需要更新其中的文件。请先结束「生存」再启动。",
+      fix: { kind: "retry", label: "重试" },
+      secondary: null,
+    });
+    expect(copy.title.length).toBeLessThanOrEqual(16);
+    expect(() => failureCopy("natives_in_use", { dir: "D:/mc" }, ctx("Steve"))).toThrow("缺少插值参数 instance");
+  });
+
+  it("下载失败：带 other_games 时正文末尾补一句文件可能被占用，不带时与原来相同", () => {
+    const plain = failureCopy("files_failed", PARAMS.files_failed, ctx("Steve"));
+    expect(plain.body).toBe("已在所有下载源上重试过。连接超时。");
+    const busy = failureCopy("files_failed", { ...PARAMS.files_failed, reason: "另一个程序正在使用此文件，进程无法访问。", other_games: 1 }, ctx("Steve"));
+    expect(busy.body).toBe("已在所有下载源上重试过。另一个程序正在使用此文件，进程无法访问。文件可能正被同时运行的游戏占用，请先结束其他游戏再重试。");
+    expect(busy.title).toBe(plain.title);
+  });
+});
+
+describe("多局同时运行的提示与确认", () => {
+  it("准入：加载中与工作目录相同各一句，点名挡路的那一局", () => {
+    expect(LAUNCH_COPY.admission({ kind: "loading", by: "生存" })).toBe("「生存」正在启动，完成后才能启动其他实例");
+    expect(LAUNCH_COPY.admission({ kind: "working_dir", by: "生存" })).toBe("「生存」正在运行，与此实例共用游戏目录。请为其中一个实例开启隔离后再同时运行");
+  });
+
+  it("基底在忙：与实例锁的说法同一句式", () => {
+    expect(LAUNCH_COPY.baseBusy("原版 1.21", "running")).toBe("它依赖的实例「原版 1.21」正在运行，结束后才能启动");
+    expect(LAUNCH_COPY.baseBusy("原版 1.21", "moving")).toBe("它依赖的实例「原版 1.21」正在移动到其他游戏目录，结束后才能启动");
+  });
+
+  it("同号确认：标题点名要启动的实例，正文点名正用着账户的那一局与账户名", () => {
+    expect(CONFIRM_COPY.sameAccount("创造", "生存", "Steve")).toEqual({
+      title: "用同一账户启动「创造」？",
+      body: "「生存」正在使用账户 Steve。两个游戏进入同一服务器时，后进入的将使先进入的断开连接。请勿让两个游戏同时加入服务器。好友看到的在线状态以最后加入的为准。",
+      confirmLabel: "启动",
+    });
+  });
+
+  it("关闭确认：一局时与原来同一句，多局写局数；零局是调用方的错", () => {
+    expect(CONFIRM_COPY.closeWithSessions(1)).toBe(CONFIRM_COPY.closeWithSession);
+    expect(CONFIRM_COPY.closeWithSessions(3)).toBe(`3 个游戏将继续运行。游戏结束前重新打开${APP_NAME}可重新连接这些游戏，否则它们的游玩时长与崩溃诊断将不会记录。`);
+    expect(() => CONFIRM_COPY.closeWithSessions(0)).toThrow("局数为 0");
+  });
+
+  it("新文案不含禁用词", () => {
+    const texts = [
+      LAUNCH_COPY.admission({ kind: "loading", by: "生存" }),
+      LAUNCH_COPY.admission({ kind: "working_dir", by: "生存" }),
+      LAUNCH_COPY.baseBusy("原版", "launching"),
+      ...Object.values(CONFIRM_COPY.sameAccount("创造", "生存", "Steve")),
+      CONFIRM_COPY.closeWithSessions(2),
+    ];
+    expect(bannedIn(texts)).toEqual([]);
   });
 });
 

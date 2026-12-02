@@ -10,6 +10,7 @@ import type { Task, TaskError, TaskStatus } from "../../domain/types";
 import type { LaunchView, LaunchViewKind } from "../../launch/launchView";
 import type { FinishedItem } from "../../lib/progress-display";
 import type { GpuAdaptersDto, JavaInstallationDto } from "../../state/queries/catalog";
+import { sameAdmission } from "../../state/selectors";
 import type { CrashClueDto, CrashReportDto, HistoryEvent, InstalledMod, RollbackCheck, UpdateCandidate, UpdateHold, WorldDto } from "../../state/queries/instance";
 import { isActiveTask } from "../../state/tasks";
 import type { TableSort } from "../../ui/Table";
@@ -81,7 +82,7 @@ export function workLock(installing: boolean, activity: InstanceSummary["activit
 export function pageViewEqual(a: LaunchView, b: LaunchView): boolean {
   switch (a.kind) {
     case "ready":
-      return b.kind === "ready" && a.busyElsewhere === b.busyElsewhere;
+      return b.kind === "ready" && sameAdmission(a.admission, b.admission);
     case "loading":
       return b.kind === "loading" && a.phase === b.phase;
     case "running":

@@ -99,7 +99,7 @@ function FaceContent({ view, entry, inst, reimport }: { view: LaunchView; entry:
           <Button size="sm" icon="play" disabledReason={entry.blocked === null ? undefined : entry.blocked} onClick={entry.launch}>
             {LAUNCH_COPY.launchShort}
           </Button>
-          {view.busyElsewhere && <span className={styles.statusHint}>{LAUNCH_COPY.busyElsewhere}</span>}
+          {view.admission !== null && <span className={styles.statusHint}>{LAUNCH_COPY.admission(view.admission)}</span>}
         </>
       );
     case "loading":

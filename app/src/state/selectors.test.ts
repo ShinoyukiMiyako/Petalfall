@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 // 依赖状态容器派生结果的选择器：用真实的状态容器走一遍任务结束与落地重扫，核对选择器与「清除已结束」实际清掉的对得上。
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { InstanceSummary } from "../domain/adapt";
 import type { Task } from "../domain/types";
 import { CANCELLED_ERROR_CODE, IpcError } from "../ipc/errors";
 import type { InstanceDto } from "../ipc/instances";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, deferred, instanceDto, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
-import { activeInstallTask, activeSession, activeSessions, anyGameActive, clearableFinishedCount, focusSession, installTask, loadingSession, sessionById, sessionOf } from "./selectors";
+import { activeInstallTask, activeSession, activeSessions, anyGameActive, clearableFinishedCount, focusSession, installTask, launchAdmission, loadingSession, sameAdmission, sessionById, sessionOf } from "./selectors";
 import { applyPhase, sessionExited, sessionFailed, sessionLaunched, startSession, type SessionState } from "./session";
 import type { LauncherStore } from "./store";
 import { isFinishedTask, newTask } from "./tasks";
@@ -251,6 +252,70 @@ describe("会话选择器", () => {
     const a = sessionFailed(loading("A", "launch-a"), "launch-a", { code: "java_missing", params: { major: 21 } }, T0 + 2000);
     const b = running("B", "launch-b");
     expect(all([a, b])).toEqual({ sessionOf: [a, b], activeSession: [null, b], activeSessions: [b], anyGameActive: true, loadingSession: null, focusSession: b });
+  });
+
+  describe("启动准入", () => {
+    /** 实例列表里的一项，只换 id 与隔离生效值。 */
+    const inst = (id: string, isolated: boolean | null): InstanceSummary => ({ ...store.getState().instances[0], id, name: id, isolated });
+    /** 各实例的隔离生效值，按给出的先后排成实例列表。 */
+    const admissionOf = (sessions: SessionState[], isolation: Record<string, boolean | null>, target: string) => {
+      const instances = Object.entries(isolation).map(([id, isolated]) => inst(id, isolated));
+      const self = instances.find((i) => i.id === target);
+      if (self === undefined) throw new Error(`实例列表里没有 ${target}`);
+      return launchAdmission({ sessions, instances }, self);
+    };
+
+    it("零局：谁都能启动", () => {
+      expect(admissionOf([], { A: false, B: true }, "A")).toBeNull();
+      expect(admissionOf([], { A: false, B: true }, "B")).toBeNull();
+    });
+
+    it("一局在加载：别的实例不论隔离与否都被它挡住，加载优先于工作目录；它自己有活动会话为 null", () => {
+      const a = loading("A", "launch-a");
+      const isolation = { A: false, B: false, C: true, D: null };
+      expect(admissionOf([a], isolation, "B")).toEqual({ kind: "loading", by: "A" });
+      expect(admissionOf([a], isolation, "C")).toEqual({ kind: "loading", by: "A" });
+      expect(admissionOf([a], isolation, "D")).toEqual({ kind: "loading", by: "A" });
+      expect(admissionOf([a], isolation, "A")).toBeNull();
+    });
+
+    it("一局在运行：两个都不隔离才挡，挡的是工作目录；任一方隔离或隔离读不出都放行", () => {
+      const a = running("A", "launch-a");
+      expect(admissionOf([a], { A: false, B: false }, "B")).toEqual({ kind: "working_dir", by: "A" });
+      expect(admissionOf([a], { A: false, B: true }, "B")).toBeNull();
+      expect(admissionOf([a], { A: true, B: false }, "B")).toBeNull();
+      expect(admissionOf([a], { A: false, B: null }, "B")).toBeNull();
+      expect(admissionOf([a], { A: null, B: false }, "B")).toBeNull();
+      expect(admissionOf([a], { A: false, B: false }, "A")).toBeNull();
+    });
+
+    it("两局在运行：挡路的是与它共用工作目录的那一局；都不隔离时取先开的", () => {
+      const a = running("A", "launch-a");
+      const b = running("B", "launch-b", T0 + 2000);
+      expect(admissionOf([a, b], { A: true, B: false, C: false }, "C")).toEqual({ kind: "working_dir", by: "B" });
+      expect(admissionOf([a, b], { A: true, B: false, C: true }, "C")).toBeNull();
+      expect(admissionOf([a, b], { A: false, B: false, C: false }, "C")).toEqual({ kind: "working_dir", by: "A" });
+    });
+
+    it("一局在运行、另一局在加载：先报加载", () => {
+      const a = running("A", "launch-a");
+      const b = loading("B", "launch-b", T0 + 2000);
+      expect(admissionOf([a, b], { A: false, B: true, C: false }, "C")).toEqual({ kind: "loading", by: "B" });
+    });
+
+    it("在跑的局不在实例列表里（接回的、来自别的游戏目录）时不判工作目录；已结束的局不算", () => {
+      expect(admissionOf([running("X", "reattach-1-1")], { C: false }, "C")).toBeNull();
+      expect(admissionOf([crashedAt(running("A", "launch-a"), T0 + 5000)], { A: false, C: false }, "C")).toBeNull();
+    });
+
+    it("相等比较：种类与挡路的实例都相同才相等", () => {
+      expect(sameAdmission(null, null)).toBe(true);
+      expect(sameAdmission(null, { kind: "loading", by: "A" })).toBe(false);
+      expect(sameAdmission({ kind: "loading", by: "A" }, null)).toBe(false);
+      expect(sameAdmission({ kind: "loading", by: "A" }, { kind: "loading", by: "A" })).toBe(true);
+      expect(sameAdmission({ kind: "loading", by: "A" }, { kind: "working_dir", by: "A" })).toBe(false);
+      expect(sameAdmission({ kind: "working_dir", by: "A" }, { kind: "working_dir", by: "B" })).toBe(false);
+    });
   });
 });
 

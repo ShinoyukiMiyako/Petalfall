@@ -5,15 +5,15 @@ import type { IconName } from "../art/Icon";
 import { failureCopy, LAUNCH_COPY, LAUNCH_STAGES, MODPACK_REIMPORT_COPY, phaseLabel, SESSION_COPY, crashClueLine, type FailureCopy } from "../copy/flows";
 import type { InstanceSummary } from "../domain/adapt";
 import { needsReimport } from "../domain/rules";
-import type { FailureCode, StopReason, Task } from "../domain/types";
-import { activeSessions, installTask, queuePosition, sessionOf } from "../state/selectors";
+import type { FailureCode, LaunchAdmission, StopReason, Task } from "../domain/types";
+import { installTask, launchAdmission, queuePosition, sameAdmission, sessionOf } from "../state/selectors";
 import { isLoadingPhase, sessionPlayedMinutes, type SessionState } from "../state/session";
 import type { LauncherState } from "../state/store";
 
 export type LoadingPhase = "preparing" | "downloading" | "launching";
 
 export type LaunchView =
-  | { kind: "ready"; /** 另一实例占着游戏进程：入口照常可点，点了走替换确认。 */ busyElsewhere: boolean }
+  | { kind: "ready"; /** 此刻被哪条准入规则挡住；能启动为 null。 */ admission: LaunchAdmission | null }
   | { kind: "loading"; session: SessionState; phase: LoadingPhase }
   | { kind: "running"; session: SessionState }
   | { kind: "stopped"; session: SessionState; reason: StopReason }
@@ -63,7 +63,7 @@ export function launchView(state: LauncherState, inst: InstanceSummary): LaunchV
     if (inst.brokenReason === null) throw new Error(`实例 ${inst.id} 损坏但没有原因`);
     return { kind: "broken", reason: inst.brokenReason, reimport: needsReimport(inst) };
   }
-  return { kind: "ready", busyElsewhere: activeSessions(state).some((other) => other.instanceId !== inst.id) };
+  return { kind: "ready", admission: launchAdmission(state, inst) };
 }
 
 /** 会话除日志以外的字段都相同。入口只读阶段、进度、时刻与结局，不读日志；日志每 100 ms 一批，不该让入口跟着重渲染。 */
@@ -79,7 +79,7 @@ function sameSessionExceptLogs(a: SessionState, b: SessionState): boolean {
 export function launchViewEqual(a: LaunchView, b: LaunchView): boolean {
   switch (a.kind) {
     case "ready":
-      return b.kind === "ready" && a.busyElsewhere === b.busyElsewhere;
+      return b.kind === "ready" && sameAdmission(a.admission, b.admission);
     case "loading":
       return b.kind === "loading" && a.phase === b.phase && sameSessionExceptLogs(a.session, b.session);
     case "running":

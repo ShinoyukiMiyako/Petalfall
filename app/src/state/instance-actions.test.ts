@@ -1754,7 +1754,7 @@ describe("装好或补全好之后、落地重扫回来之前，实例照旧按�
     scan.resolve(instances);
     await settle();
     expect(find("生存")).toMatchObject({ status: "ready", brokenReason: null });
-    expect(viewOf("生存")).toEqual({ kind: "ready", busyElsewhere: false });
+    expect(viewOf("生存")).toEqual({ kind: "ready", admission: null });
     expect(landing()).toEqual([]);
     expect(store.getState().toasts.map((t) => t.title)).toContain(TASK_TOAST.repaired("生存").title);
   });

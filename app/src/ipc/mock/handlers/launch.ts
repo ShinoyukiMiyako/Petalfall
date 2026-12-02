@@ -72,6 +72,7 @@ const FAILURE_STAGE: Readonly<Record<FailureCode, number>> = {
   files_offline: 4,
   files_failed: 4,
   disk_full: 4,
+  natives_in_use: 5,
   spawn_failed: 7,
 };
 
