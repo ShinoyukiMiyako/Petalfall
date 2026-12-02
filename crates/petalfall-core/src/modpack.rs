@@ -588,6 +588,17 @@ async fn remove_pack_cache(dir: Option<&Path>) {
     }
 }
 
+/// 核对整合包文件的 SHA-512 前缀是否与平台链接片段一致；不符报 [`CoreError::PackHashMismatch`]。
+async fn verify_pack_hash_prefix(pack_path: &Path, expected: &str) -> Result<()> {
+    let expected = expected.trim().to_ascii_lowercase();
+    let actual_sha512 = petalfall_base::fs::sha512_hex(pack_path).await?;
+    let actual = crate::pack_link::pack_hash_prefix(&actual_sha512);
+    if expected != actual {
+        return Err(CoreError::PackHashMismatch { expected, actual });
+    }
+    Ok(())
+}
+
 /// 清掉下载缓存根下的残留，认领暂存位不动。
 ///
 /// 导入结束后缓存就删了；进程被杀、或取消宽限期满丢弃了导入，目录会留下来，而它只属于那一次导入，不会再有
@@ -709,6 +720,12 @@ impl Petalfall {
                     .await?
             }
         };
+        if let Some(expected) = selection.expected_pack_hash.as_deref()
+            && let Err(err) = verify_pack_hash_prefix(&pack_path, expected).await
+        {
+            remove_pack_cache(cache_dir.as_deref()).await;
+            return Err(err);
+        }
         announcer.enter(InstallPhase::ModpackRead);
         match self
             .read_prepared(source, name, selection, &pack_path, events)
@@ -8792,5 +8809,208 @@ pub(crate) mod tests {
         );
         assert!(!dir.exists(), "建账失败后半成品实例应被删掉");
         assert!(created.removed_by_import());
+    }
+
+    /// 平台链接带了包哈希前缀时，下载完成后、写任何实例文件前核对 SHA-512 前缀：
+    /// 不符即报 PackHashMismatch、删掉下载缓存，且游戏目录里不留实例文件；相符（忽略大小写）正常导入。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn platform_pack_import_verifies_expected_pack_hash_and_cleans_cache_on_mismatch() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack_file = tmp.path().join("source.mrpack");
+        write_pack(
+            &pack_file,
+            &index(serde_json::json!({"minecraft": "test"})),
+            &[("overrides/config/a.txt", b"hello")],
+        );
+        let pack_bytes = std::fs::read(&pack_file).unwrap();
+        let actual_sha512 = petalfall_base::fs::sha512_hex(&pack_file).await.unwrap();
+        let actual_prefix = crate::pack_link::pack_hash_prefix(&actual_sha512);
+        let wrong_prefix = "00000000000000000000000000000000";
+        assert_ne!(actual_prefix, wrong_prefix);
+
+        let pack_url = format!("{}/packs/demo.mrpack", server.uri());
+        Mock::given(method("GET"))
+            .and(path("/version/ver-hash"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "ver-hash",
+                "project_id": "proj-hash",
+                "name": "Demo 1.0",
+                "version_number": "1.0.0",
+                "version_type": "release",
+                "date_published": "2026-01-01T00:00:00Z",
+                "files": [{
+                    "hashes": { "sha1": sha1_hex(&pack_bytes) },
+                    "url": pack_url,
+                    "filename": "demo.mrpack",
+                    "primary": true,
+                    "size": pack_bytes.len()
+                }]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/packs/demo.mrpack"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(pack_bytes.clone()))
+            .mount(&server)
+            .await;
+
+        let petalfall = petalfall(tmp.path(), &server);
+        let source = ModpackSource::Platform {
+            platform: Platform::Modrinth,
+            project_id: "proj-hash".into(),
+            version_id: "ver-hash".into(),
+        };
+
+        // 哈希前缀不符：报错、清缓存、不写任何实例文件。
+        let mismatch = petalfall
+            .install_modpack(
+                &source,
+                Some("哈希不符实例"),
+                &ImportSelection {
+                    excluded_optional: Vec::new(),
+                    expected_pack_hash: Some(wrong_prefix.into()),
+                },
+                "task-hash-mismatch",
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                &mismatch,
+                CoreError::PackHashMismatch { expected, actual }
+                    if expected == wrong_prefix && actual == &actual_prefix
+            ),
+            "{mismatch:?}"
+        );
+        assert!(
+            !petalfall
+                .game_dir()
+                .join("versions")
+                .join("哈希不符实例")
+                .exists(),
+            "校验失败不得写入实例目录"
+        );
+        let cache_root = petalfall.cache_root().join(PACK_CACHE_DIR);
+        let leftover: Vec<_> = std::fs::read_dir(&cache_root)
+            .into_iter()
+            .flatten()
+            .filter_map(std::result::Result::ok)
+            .collect();
+        assert!(
+            leftover.is_empty(),
+            "校验失败后下载缓存应清理干净：{leftover:?}"
+        );
+
+        // 哈希前缀匹配（大写写法同样接受）：正常完成导入。
+        let outcome = petalfall
+            .install_modpack(
+                &source,
+                Some("哈希相符实例"),
+                &ImportSelection {
+                    excluded_optional: Vec::new(),
+                    expected_pack_hash: Some(actual_prefix.to_ascii_uppercase()),
+                },
+                "task-hash-ok",
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome.version_id, "哈希相符实例");
+        assert!(outcome.version_dir.join("config/a.txt").is_file());
+    }
+
+    /// CurseForge 平台包预览时拿不到 SHA-512，必须在下载完成后按 expected_pack_hash 拦下并清理缓存。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn curseforge_pack_import_rejects_mismatched_expected_pack_hash_and_cleans_cache() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack_file = tmp.path().join("cf-source.zip");
+        {
+            let mut writer = zip::ZipWriter::new(std::fs::File::create(&pack_file).unwrap());
+            let options = zip::write::SimpleFileOptions::default();
+            writer.start_file("manifest.json", options).unwrap();
+            writer
+                .write_all(
+                    r#"{"minecraft":{"version":"test","modLoaders":[]},"manifestType":"minecraftModpack","manifestVersion":1,"name":"CF包","version":"1.0","files":[],"overrides":"overrides"}"#.as_bytes(),
+                )
+                .unwrap();
+            writer.finish().unwrap();
+        }
+        let pack_bytes = std::fs::read(&pack_file).unwrap();
+        let actual_sha512 = petalfall_base::fs::sha512_hex(&pack_file).await.unwrap();
+        let actual_prefix = crate::pack_link::pack_hash_prefix(&actual_sha512);
+        let wrong_prefix = "ffffffffffffffffffffffffffffffff";
+        assert_ne!(actual_prefix, wrong_prefix);
+
+        let pack_url = format!("{}/cf-packs/pack.zip", server.uri());
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/925200/files/5512345"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {
+                    "id": 5512345,
+                    "modId": 925200,
+                    "displayName": "CF包 1.0",
+                    "fileName": "pack.zip",
+                    "fileLength": pack_bytes.len(),
+                    "downloadUrl": pack_url,
+                    "hashes": [{ "algo": 1, "value": sha1_hex(&pack_bytes) }]
+                }
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/cf-packs/pack.zip"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(pack_bytes))
+            .mount(&server)
+            .await;
+
+        let petalfall = petalfall(tmp.path(), &server).with_curseforge_key("cf-test-key");
+        let err = petalfall
+            .install_modpack(
+                &ModpackSource::Platform {
+                    platform: Platform::CurseForge,
+                    project_id: "925200".into(),
+                    version_id: "5512345".into(),
+                },
+                Some("CF哈希不符"),
+                &ImportSelection {
+                    excluded_optional: Vec::new(),
+                    expected_pack_hash: Some(wrong_prefix.into()),
+                },
+                "task-cf-hash-mismatch",
+                None,
+            )
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(
+                &err,
+                CoreError::PackHashMismatch { expected, actual }
+                    if expected == wrong_prefix && actual == &actual_prefix
+            ),
+            "{err:?}"
+        );
+        assert!(
+            !petalfall
+                .game_dir()
+                .join("versions")
+                .join("CF哈希不符")
+                .exists()
+        );
+        let cache_root = petalfall.cache_root().join(PACK_CACHE_DIR);
+        let leftover: Vec<_> = std::fs::read_dir(&cache_root)
+            .into_iter()
+            .flatten()
+            .filter_map(std::result::Result::ok)
+            .collect();
+        assert!(
+            leftover.is_empty(),
+            "CurseForge 下载缓存应清理干净：{leftover:?}"
+        );
     }
 }
