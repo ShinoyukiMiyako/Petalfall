@@ -25,9 +25,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 
-use crate::account::{GameProfile, ProfileTextures, SkinModel, SkinRef};
+use crate::account::{CapeRef, GameProfile, ProfileTextures, SkinModel, SkinRef};
 use crate::error::{AuthError, Result};
-use crate::texture::{WriteReply, png_part, retry_after_secs};
+use crate::texture::{SKIN_FILE_NAME, WriteReply, png_part, retry_after_secs};
 
 /// 设备码流请求的 OAuth scope。
 const SCOPE: &str = "XboxLive.signin offline_access";
@@ -41,6 +41,9 @@ const REFRESH_NEEDS_RELOGIN: [&str; 3] =
     ["invalid_grant", "interaction_required", "consent_required"];
 /// OAuth 端点表示「服务器暂时太忙」的错误名，官方给的处理办法是稍等后重试。
 const OAUTH_TEMPORARILY_UNAVAILABLE: &str = "temporarily_unavailable";
+/// 档案 `capes[].state` 的两种取值：正穿着与拥有但没穿。
+const CAPE_ACTIVE: &str = "ACTIVE";
+const CAPE_INACTIVE: &str = "INACTIVE";
 
 /// 微软登录链各端点地址。默认指向生产环境；测试可整体替换为本地 mock 服务。
 #[derive(Debug, Clone)]
@@ -112,6 +115,8 @@ pub struct MicrosoftSession {
     pub refresh_token: String,
     /// 档案里当前启用的皮肤；档案没有可识别的启用皮肤时为 None。
     pub skin: Option<SkinRef>,
+    /// 档案里当前启用的披风，没有时为 None。
+    pub cape: Option<CapeRef>,
     /// XSTS 声明里的 Xbox 用户 id（`xid`）；响应没带时为 None。
     pub xuid: Option<String>,
 }
@@ -314,7 +319,9 @@ impl MicrosoftAuth {
                 self.login_with_xbox(&xsts.uhs, &xsts.token)
             })
             .await?;
-        let (profile, skin) = self
+        let MinecraftProfile {
+            profile, textures, ..
+        } = self
             .chain_step("获取游戏档案", || {
                 self.fetch_profile(&minecraft.access_token)
             })
@@ -324,7 +331,8 @@ impl MicrosoftAuth {
             minecraft_expires_at: now_unix().saturating_add(minecraft.expires_in),
             minecraft_token: minecraft.access_token,
             refresh_token: msa.refresh_token.clone(),
-            skin,
+            skin: textures.skin,
+            cape: textures.cape,
             xuid: xsts.xid,
         })
     }
@@ -473,7 +481,7 @@ impl MicrosoftAuth {
         })
     }
 
-    async fn fetch_profile(&self, minecraft_token: &str) -> Result<(GameProfile, Option<SkinRef>)> {
+    async fn fetch_profile(&self, minecraft_token: &str) -> Result<MinecraftProfile> {
         let url = format!("{}/minecraft/profile", self.endpoints.minecraft_base);
         let resp = self
             .client
@@ -504,14 +512,7 @@ impl MicrosoftAuth {
             });
         }
         let body: ProfileBody = parse(&text, "获取游戏档案")?;
-        let skin = active_skin(&body.skins);
-        Ok((
-            GameProfile {
-                id: body.id,
-                name: body.name,
-            },
-            skin,
-        ))
+        Ok(body.into())
     }
 
     async fn send_form(
@@ -579,7 +580,7 @@ impl MicrosoftAuth {
         let url = format!("{}/minecraft/profile/skins", self.endpoints.minecraft_base);
         let form = reqwest::multipart::Form::new()
             .text("variant", skin_variant(model))
-            .part("file", png_part(png));
+            .part("file", png_part(png, SKIN_FILE_NAME));
         let request = self.client.post(url).multipart(form);
         self.send_skin_write(request, minecraft_token, timeout, "更换皮肤")
             .await
@@ -600,11 +601,49 @@ impl MicrosoftAuth {
     /// 404 报 MinecraftProfileNotFound。
     pub async fn active_profile_skin(&self, minecraft_token: &str) -> Result<Option<SkinRef>> {
         let read = self.chain_step("读回游戏档案", || self.fetch_profile(minecraft_token));
-        let (_, skin) = self.cancellable(read).await?;
-        Ok(skin)
+        let profile = self.cancellable(read).await?;
+        Ok(profile.textures.skin)
     }
 
-    /// 发一次换皮肤的写请求并把回音翻成 [`WriteReply`]。
+    /// 读一次完整档案（名字、当前皮肤与披风、拥有的全部披风）。只读，按重试策略重试，与令牌链的「获取游戏档案」
+    /// 同一请求与错误映射：404 报 MinecraftProfileNotFound，5xx 与 429 报 ServiceUnavailable。
+    pub async fn fetch_minecraft_profile(&self, minecraft_token: &str) -> Result<MinecraftProfile> {
+        let read = self.chain_step("获取游戏档案", || self.fetch_profile(minecraft_token));
+        self.cancellable(read).await
+    }
+
+    /// 显示一件拥有的披风：PUT {minecraft_base}/minecraft/profile/capes/active，JSON `{"capeId": cape_id}`，
+    /// Bearer 为 Minecraft 令牌。只发一次、不经重试策略，回音与错误映射同 [`MicrosoftAuth::upload_skin`]；
+    /// `timeout` 是这一次请求的整体时限。
+    pub async fn show_cape(
+        &self,
+        minecraft_token: &str,
+        cape_id: &str,
+        timeout: Duration,
+    ) -> Result<WriteReply> {
+        let request = self
+            .client
+            .put(self.active_cape_url())
+            .json(&CapeSelection { cape_id });
+        self.send_skin_write(request, minecraft_token, timeout, "更换披风")
+            .await
+    }
+
+    /// 不显示披风：DELETE {minecraft_base}/minecraft/profile/capes/active。其余同 [`MicrosoftAuth::show_cape`]。
+    pub async fn hide_cape(&self, minecraft_token: &str, timeout: Duration) -> Result<WriteReply> {
+        let request = self.client.delete(self.active_cape_url());
+        self.send_skin_write(request, minecraft_token, timeout, "隐藏披风")
+            .await
+    }
+
+    fn active_cape_url(&self) -> String {
+        format!(
+            "{}/minecraft/profile/capes/active",
+            self.endpoints.minecraft_base
+        )
+    }
+
+    /// 发一次换皮肤或换披风的写请求并把回音翻成 [`WriteReply`]。请求的方法、地址与正文由调用方拼好。
     ///
     /// 不经重试策略：写请求重发一次就可能多换一次，或在限流时把账户推向更长的封禁；401 之后换不换令牌、
     /// 超时之后读不读回由调用方决定。也不挂取消令牌：请求发出后半途丢弃，服务器那边换没换就无从得知。
@@ -630,7 +669,7 @@ impl MicrosoftAuth {
             step,
             status = status.as_u16(),
             elapsed_ms = started.elapsed().as_millis() as u64,
-            "换皮肤的写请求已回应"
+            "换材质的写请求已回应"
         );
         if status == StatusCode::UNAUTHORIZED {
             return Ok(WriteReply::Unauthorized);
@@ -658,9 +697,9 @@ impl MicrosoftAuth {
             return Err(AuthError::AppNotApproved);
         }
         if status.is_success() {
-            // 成功回包按文档是整份档案；空正文或别的形状只说明服务器收下了，此刻的皮肤要调用方读回。
+            // 成功回包按文档是整份档案；空正文或别的形状只说明服务器收下了，此刻的皮肤与披风要调用方读回。
             return Ok(match serde_json::from_str::<ProfileBody>(&text) {
-                Ok(body) => WriteReply::Profile(active_skin(&body.skins)),
+                Ok(body) => WriteReply::Profile(body.into()),
                 Err(_) => WriteReply::Accepted,
             });
         }
@@ -737,6 +776,51 @@ fn active_skin(skins: &[SkinBody]) -> Option<SkinRef> {
         url: active.url.clone(),
         model,
     })
+}
+
+/// 从档案披风列表里取当前启用（`state == "ACTIVE"`）的一件；没有时为 None。
+fn active_cape(capes: &[CapeBody]) -> Option<CapeRef> {
+    capes
+        .iter()
+        .find(|c| c.state == CAPE_ACTIVE)
+        .map(|active| CapeRef {
+            url: active.url.clone(),
+        })
+}
+
+/// 档案里拥有的全部披风，顺序照档案。state 认不出的照样列出、算作没在穿，并记 warn：
+/// 列表是给玩家挑的，漏掉一件比多列一件更糟。
+fn owned_capes(capes: &[CapeBody]) -> Vec<OwnedCape> {
+    capes
+        .iter()
+        .map(|cape| {
+            if cape.state != CAPE_ACTIVE && cape.state != CAPE_INACTIVE {
+                tracing::warn!(state = %cape.state, id = %cape.id, "档案披风的状态无法识别，按没在穿列出");
+            }
+            OwnedCape {
+                id: cape.id.clone(),
+                alias: cape.alias.clone(),
+                url: cape.url.clone(),
+                active: cape.state == CAPE_ACTIVE,
+            }
+        })
+        .collect()
+}
+
+impl From<ProfileBody> for MinecraftProfile {
+    fn from(body: ProfileBody) -> Self {
+        Self {
+            textures: ProfileTextures {
+                skin: active_skin(&body.skins),
+                cape: active_cape(&body.capes),
+            },
+            capes: owned_capes(&body.capes),
+            profile: GameProfile {
+                id: body.id,
+                name: body.name,
+            },
+        }
+    }
 }
 
 /// 当前 Unix 秒。
@@ -859,6 +943,8 @@ struct ProfileBody {
     name: String,
     #[serde(default)]
     skins: Vec<SkinBody>,
+    #[serde(default)]
+    capes: Vec<CapeBody>,
 }
 
 #[derive(serde::Deserialize)]
@@ -867,6 +953,22 @@ struct SkinBody {
     url: String,
     #[serde(default)]
     variant: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct CapeBody {
+    id: String,
+    state: String,
+    url: String,
+    #[serde(default)]
+    alias: Option<String>,
+}
+
+/// 切换披风的请求体。
+#[derive(Serialize)]
+struct CapeSelection<'a> {
+    #[serde(rename = "capeId")]
+    cape_id: &'a str,
 }
 
 /// 写接口错误回包里读得到的两项；别的字段不读。
@@ -2200,13 +2302,16 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(
-            reply,
-            WriteReply::Profile(Some(SkinRef {
-                url: NEW_SKIN_URL.into(),
-                model: SkinModel::Slim,
-            }))
-        );
+        match reply {
+            WriteReply::Profile(profile) => assert_eq!(
+                profile.textures.skin,
+                Some(SkinRef {
+                    url: NEW_SKIN_URL.into(),
+                    model: SkinModel::Slim,
+                })
+            ),
+            other => panic!("期望回包是档案，得到 {other:?}"),
+        }
         assert_eq!(
             hits(&server, "/minecraft/profile").await,
             0,
@@ -2416,7 +2521,10 @@ mod tests {
             .reset_skin("MC-TOKEN", WRITE_TIMEOUT)
             .await
             .unwrap();
-        assert_eq!(reply, WriteReply::Profile(None));
+        match reply {
+            WriteReply::Profile(profile) => assert_eq!(profile.textures.skin, None),
+            other => panic!("期望回包是档案，得到 {other:?}"),
+        }
         let requests = server.received_requests().await.unwrap();
         assert_eq!(requests.len(), 1, "只发一次 DELETE，不读回");
         assert!(requests[0].body.is_empty(), "恢复默认不带请求体");

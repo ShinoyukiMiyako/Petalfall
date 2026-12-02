@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use crate::account::SkinRef;
+use crate::microsoft::MinecraftProfile;
 
 /// 写请求的整体时限。共享的 HTTP 客户端只限连接与两次读取的间隔，服务器一点点回字节时请求可以一直不结束，
 /// 而写请求占着这个账户的续期闸，排在后面的启动要等它。
@@ -13,11 +13,15 @@ pub const SKIN_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 /// 本地文件名常带真名，不发。
 pub const SKIN_FILE_NAME: &str = "skin.png";
 
+/// 上传披风时文件段固定的文件名，理由同 [`SKIN_FILE_NAME`]。
+pub const CAPE_FILE_NAME: &str = "cape.png";
+
 /// 写请求的回音。限流、服务故障、被拒、网络失败走 `Err`。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteReply {
-    /// 2xx，回包是档案：此刻启用的皮肤，没有皮肤（恢复默认后）为 None。只有正版会给。
-    Profile(Option<SkinRef>),
+    /// 2xx，回包是整份档案：此刻启用的皮肤与披风（恢复默认、隐藏披风后对应一项为 None）以及拥有的披风。
+    /// 只有正版会给。
+    Profile(MinecraftProfile),
     /// 2xx，回包不是档案（外置规范的 204；正版回包为空或解析不了）：调用方读回档案确认。
     Accepted,
     /// 401：令牌被拒。调用方按自己的规则换令牌，至多再发一次。
@@ -46,10 +50,10 @@ impl UploadableTextures {
     }
 }
 
-/// 文件段：PNG 字节、文件名 [`SKIN_FILE_NAME`]、Content-Type `image/png`。
-pub(crate) fn png_part(png: Vec<u8>) -> reqwest::multipart::Part {
+/// 文件段：PNG 字节、文件名 `file_name`（[`SKIN_FILE_NAME`] 或 [`CAPE_FILE_NAME`]）、Content-Type `image/png`。
+pub(crate) fn png_part(png: Vec<u8>, file_name: &'static str) -> reqwest::multipart::Part {
     reqwest::multipart::Part::bytes(png)
-        .file_name(SKIN_FILE_NAME)
+        .file_name(file_name)
         .mime_str("image/png")
         // 字面量是合法的 MIME 类型，只有改坏这一行才会失败。
         .expect("image/png 是合法的 MIME 类型")

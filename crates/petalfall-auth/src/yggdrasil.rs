@@ -5,9 +5,9 @@
 //! - ALI 元数据预取：GET 用户填写的服务器地址，按 `X-Authlib-Injector-API-Location` 头解析出
 //!   真正的 API 根地址，再 GET 该根地址取元数据 JSON 并 Base64 编码（供 petalfall-launch 拼装
 //!   `-Dauthlibinjector.yggdrasil.prefetched`）。javaagent 参数本身的拼装归 petalfall-launch。
-//! - 角色皮肤：会话服务器 `sessionserver/session/minecraft/profile/{uuid}` 返回的 `textures`
-//!   属性（Base64 JSON）里的 `SKIN.url` 与 `metadata.model`。
-//! - 换皮肤：`api/user/profile/{uuid}/skin` 的 PUT（multipart 上传）与 DELETE（清除），各只发一次。
+//! - 角色皮肤与披风：会话服务器 `sessionserver/session/minecraft/profile/{uuid}` 返回的 `textures`
+//!   属性（Base64 JSON）里的 `SKIN.url` 与 `metadata.model`、`CAPE.url`。
+//! - 换皮肤与披风：`api/user/profile/{uuid}/{skin|cape}` 的 PUT（multipart 上传）与 DELETE（清除），各只发一次。
 //!
 //! 「是不是 Yggdrasil 服务器」只看一件事：API 根地址返回的 JSON 里有 `meta` 对象（规范要求的
 //! 字段，内容任意）。连得上、但给的是网页或别的 JSON，一律报 [`AuthError::NotYggdrasilServer`]，
@@ -22,10 +22,12 @@ use reqwest::multipart::Form;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::account::{GameProfile, SkinModel, SkinRef};
+use crate::account::{CapeRef, GameProfile, ProfileTextures, SkinModel, SkinRef};
 use crate::error::{AuthError, Result};
 use crate::microsoft::service_unavailable;
-use crate::texture::{UploadableTextures, WriteReply, png_part, retry_after_secs};
+use crate::texture::{
+    CAPE_FILE_NAME, SKIN_FILE_NAME, UploadableTextures, WriteReply, png_part, retry_after_secs,
+};
 
 /// authlib-injector 用于指示真正 API 根地址的响应头。
 const API_LOCATION_HEADER: &str = "x-authlib-injector-api-location";
@@ -69,6 +71,8 @@ pub struct SessionProfile {
     pub name: Option<String>,
     /// 当前启用的皮肤；没有自定义皮肤时为 None。
     pub skin: Option<SkinRef>,
+    /// 当前启用的披风；没有时为 None。
+    pub cape: Option<CapeRef>,
     /// 会话档案的 uploadableTextures；属性不存在时两项都是 false（规范：没有这一项就什么都不能传）。
     pub uploadable: UploadableTextures,
 }
@@ -253,7 +257,7 @@ impl YggdrasilClient {
             .and_then(|profile| profile.skin))
     }
 
-    /// 查询角色在会话服务器上的档案：角色名与当前皮肤。角色不存在（规范规定回 204）时为 `Ok(None)`。
+    /// 查询角色在会话服务器上的档案：角色名、当前皮肤与披风、能传的材质。角色不存在（规范规定回 204）时为 `Ok(None)`。
     ///
     /// 只读，不碰令牌：令牌仍有效时更新角色名与皮肤用它，不必为此轮换令牌。
     pub async fn session_profile(&self, profile_id: &str) -> Result<Option<SessionProfile>> {
@@ -287,9 +291,9 @@ impl YggdrasilClient {
                 });
             }
             let body: SessionProfileBody = parse(&text, CONTEXT)?;
-            let skin = match body.properties.iter().find(|p| p.name == "textures") {
+            let textures = match body.properties.iter().find(|p| p.name == "textures") {
                 Some(property) => parse_textures_property(&property.value)?,
-                None => None,
+                None => ProfileTextures::default(),
             };
             // 规范把「没有这一项」定义为什么材质都不能从启动器传，取默认值就是这个意思，不是在掩盖缺失。
             let uploadable = body
@@ -300,7 +304,8 @@ impl YggdrasilClient {
                 .unwrap_or_default();
             Ok(Some(SessionProfile {
                 name: body.name,
-                skin,
+                skin: textures.skin,
+                cape: textures.cape,
                 uploadable,
             }))
         })
@@ -346,8 +351,13 @@ impl YggdrasilClient {
             SkinModel::Slim => "slim",
             SkinModel::Wide => "",
         };
-        let form = Form::new().text("model", model).part("file", png_part(png));
-        let request = self.client.put(self.skin_url(profile_id)).multipart(form);
+        let form = Form::new()
+            .text("model", model)
+            .part("file", png_part(png, SKIN_FILE_NAME));
+        let request = self
+            .client
+            .put(self.texture_url(profile_id, "skin"))
+            .multipart(form);
         send_skin_write(request, access_token, timeout, "更换皮肤").await
     }
 
@@ -358,16 +368,46 @@ impl YggdrasilClient {
         profile_id: &str,
         timeout: Duration,
     ) -> Result<WriteReply> {
-        let request = self.client.delete(self.skin_url(profile_id));
+        let request = self.client.delete(self.texture_url(profile_id, "skin"));
         send_skin_write(request, access_token, timeout, "清除皮肤").await
     }
 
-    fn skin_url(&self, profile_id: &str) -> String {
-        format!("{}api/user/profile/{profile_id}/skin", self.api_root)
+    /// 上传披风：PUT {api_root}api/user/profile/{profile_id}/cape，multipart 只有 file 一段（PNG，文件名 cape.png，
+    /// image/png），Bearer 为 access token；规范规定成功回 204。只发一次、不经重试策略，回音与错误映射同
+    /// [`YggdrasilClient::upload_skin`]。
+    pub async fn upload_cape(
+        &self,
+        access_token: &str,
+        profile_id: &str,
+        png: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<WriteReply> {
+        let form = Form::new().part("file", png_part(png, CAPE_FILE_NAME));
+        let request = self
+            .client
+            .put(self.texture_url(profile_id, "cape"))
+            .multipart(form);
+        send_skin_write(request, access_token, timeout, "更换披风").await
+    }
+
+    /// 清除披风：DELETE 同一路径。只发一次。
+    pub async fn clear_cape(
+        &self,
+        access_token: &str,
+        profile_id: &str,
+        timeout: Duration,
+    ) -> Result<WriteReply> {
+        let request = self.client.delete(self.texture_url(profile_id, "cape"));
+        send_skin_write(request, access_token, timeout, "清除披风").await
+    }
+
+    /// 材质写接口的地址；`texture` 是规范里的材质种类 `skin` 或 `cape`。
+    fn texture_url(&self, profile_id: &str, texture: &str) -> String {
+        format!("{}api/user/profile/{profile_id}/{texture}", self.api_root)
     }
 }
 
-/// 发一次换皮肤的写请求并认回音。写请求不经重试策略：服务器可能已经收下了却没来得及回话，照着退避
+/// 发一次换皮肤或换披风的写请求并认回音。写请求不经重试策略：服务器可能已经收下了却没来得及回话，照着退避
 /// 再发几遍只会更快撞上限流；要不要再发、发之前读不读回档案，由调用方决定。
 async fn send_skin_write(
     request: reqwest::RequestBuilder,
@@ -425,11 +465,11 @@ fn skin_write_error(status: StatusCode, text: &str, context: &'static str) -> Au
     }
 }
 
-/// 解码 `textures` 属性（Base64 编码的 JSON），取出 `SKIN` 的地址与模型。
+/// 解码 `textures` 属性（Base64 编码的 JSON），取出 `SKIN` 的地址与模型、`CAPE` 的地址。
 ///
 /// `metadata.model` 为 `slim` 时是细臂模型，其余（`default` 或没有 metadata）都是宽臂模型。
-/// 属性里没有 `SKIN` 表示角色没有自定义皮肤，返回 `Ok(None)`。
-pub fn parse_textures_property(value: &str) -> Result<Option<SkinRef>> {
+/// 属性里没有 `SKIN` 表示角色没有自定义皮肤，皮肤为 None；`CAPE` 没有时披风为 None。
+pub fn parse_textures_property(value: &str) -> Result<ProfileTextures> {
     const CONTEXT: &str = "解析角色材质属性";
     let decoded = base64::engine::general_purpose::STANDARD
         .decode(value.trim())
@@ -441,14 +481,17 @@ pub fn parse_textures_property(value: &str) -> Result<Option<SkinRef>> {
         context: CONTEXT,
         detail: format!("textures 属性解码后不是 UTF-8：{e}"),
     })?;
-    let payload: TexturesPayload = parse(text, CONTEXT)?;
-    Ok(payload.textures.skin.map(|skin| SkinRef {
-        url: skin.url,
-        model: match skin.metadata.and_then(|m| m.model).as_deref() {
-            Some("slim") => SkinModel::Slim,
-            _ => SkinModel::Wide,
-        },
-    }))
+    let TexturesBody { skin, cape } = parse::<TexturesPayload>(text, CONTEXT)?.textures;
+    Ok(ProfileTextures {
+        skin: skin.map(|skin| SkinRef {
+            url: skin.url,
+            model: match skin.metadata.and_then(|m| m.model).as_deref() {
+                Some("slim") => SkinModel::Slim,
+                _ => SkinModel::Wide,
+            },
+        }),
+        cape: cape.map(|cape| CapeRef { url: cape.url }),
+    })
 }
 
 /// 距截止时刻还剩多少时间，用作单次请求的超时；已过期时给 1 ms，让请求立刻以超时失败。
@@ -692,6 +735,9 @@ struct TexturesPayload {
 struct TexturesBody {
     #[serde(rename = "SKIN", default)]
     skin: Option<TextureBody>,
+    /// 披风的 metadata 不读。
+    #[serde(rename = "CAPE", default)]
+    cape: Option<TextureBody>,
 }
 
 #[derive(serde::Deserialize)]
@@ -1117,7 +1163,7 @@ mod tests {
             }
         }));
         assert_eq!(
-            parse_textures_property(&value).unwrap(),
+            parse_textures_property(&value).unwrap().skin,
             Some(SkinRef {
                 url: "https://littleskin.cn/textures/abc123".into(),
                 model: SkinModel::Slim,
@@ -1131,14 +1177,14 @@ mod tests {
         ] {
             let value = encode_textures(json!({ "textures": { "SKIN": skin } }));
             assert_eq!(
-                parse_textures_property(&value).unwrap().unwrap().model,
+                parse_textures_property(&value).unwrap().skin.unwrap().model,
                 SkinModel::Wide
             );
         }
 
         // 没有 SKIN：角色没有自定义皮肤。
         let value = encode_textures(json!({ "textures": {} }));
-        assert_eq!(parse_textures_property(&value).unwrap(), None);
+        assert_eq!(parse_textures_property(&value).unwrap().skin, None);
     }
 
     #[test]
@@ -1217,6 +1263,7 @@ mod tests {
                     url: "https://skins.example/hero.png".into(),
                     model: SkinModel::Slim,
                 }),
+                cape: None,
                 uploadable: UploadableTextures {
                     skin: true,
                     cape: true
@@ -1231,6 +1278,7 @@ mod tests {
             Some(SessionProfile {
                 name: Some("CapeOnly".into()),
                 skin: None,
+                cape: None,
                 uploadable: UploadableTextures {
                     skin: false,
                     cape: true
@@ -1245,6 +1293,7 @@ mod tests {
             Some(SessionProfile {
                 name: Some("Plain".into()),
                 skin: None,
+                cape: None,
                 uploadable: UploadableTextures::default(),
             })
         );
@@ -1256,6 +1305,7 @@ mod tests {
             Some(SessionProfile {
                 name: None,
                 skin: None,
+                cape: None,
                 uploadable: UploadableTextures::default(),
             })
         );

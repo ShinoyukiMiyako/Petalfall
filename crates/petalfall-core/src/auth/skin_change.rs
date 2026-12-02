@@ -472,7 +472,9 @@ impl Petalfall {
         read_back: impl Future<Output = petalfall_auth::Result<Readback>>,
     ) -> Result<SkinChangeOutcome> {
         let (readback, unconfirmed) = match reply {
-            Ok(WriteReply::Profile(skin)) => (Some(Readback::Microsoft(skin)), None),
+            Ok(WriteReply::Profile(profile)) => {
+                (Some(Readback::Microsoft(profile.textures.skin)), None)
+            }
             Ok(WriteReply::Accepted) => (read_back_or_warn(uuid, change, read_back).await, None),
             Ok(WriteReply::Unauthorized) => {
                 unreachable!("401 在发请求那一步已换过令牌重发并处理")
