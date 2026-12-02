@@ -15,6 +15,7 @@ use petalfall_launch::{
 use crate::data_format::GuardMode;
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
+use crate::launch::OtherSessions;
 use crate::modpack::read_instance_modpack;
 use crate::mods::{InstanceDirs, scan_installed};
 
@@ -148,6 +149,23 @@ pub(crate) fn auto_memory_warnings(estimate: &MemoryEstimate, system: SystemMemo
         ));
     }
     warnings
+}
+
+/// 这一局与在跑的各局最大内存合计超过物理内存四分之三时的启动提醒。最大内存是上限不是实占，合计刚过一半也未必
+/// 出事；留出四分之一给系统与别的程序，过了这条线几局同时吃满时才真会抢不到内存。没有别的局时不会走到这里。
+pub(crate) fn combined_heap_warning(
+    total_mb: u32,
+    this_mb: u32,
+    others: &OtherSessions,
+) -> Option<String> {
+    let sum = u64::from(this_mb) + others.heap_mb();
+    let threshold = u64::from(total_mb) * 3 / 4;
+    (sum > threshold).then(|| {
+        format!(
+            "同时运行的 {} 个游戏最大内存合计 {sum} MB，超过本机物理内存 {total_mb} MB 的四分之三，内存紧张时可能卡顿或崩溃。可结束部分游戏或调小内存",
+            others.running.len() + 1
+        )
+    })
 }
 
 fn factor_text(factor: &NeedFactor) -> String {
@@ -428,6 +446,44 @@ mod tests {
         );
         assert!(auto_memory_log(&estimate).ends_with("上限 1024 MB（32 位 Java），分配 1024 MB"));
         assert_eq!(memory_limit(roomy, true).mb, 8192);
+    }
+
+    fn running(heaps: &[u32]) -> OtherSessions {
+        OtherSessions {
+            running: heaps
+                .iter()
+                .enumerate()
+                .map(|(i, &max_heap_mb)| crate::launch::OtherSession {
+                    version_id: format!("实例{i}"),
+                    max_heap_mb,
+                    natives_dir: None,
+                })
+                .collect(),
+        }
+    }
+
+    /// 16 GB 的四分之三是 12288 MB：合计正好等于它不提醒，多 1 MB 才提醒；局数把这一局也算上。
+    #[test]
+    fn combined_heap_warns_only_past_three_quarters_of_physical_memory() {
+        assert_eq!(combined_heap_warning(16384, 6144, &running(&[6144])), None);
+        assert_eq!(
+            combined_heap_warning(16384, 6144, &running(&[6145])).as_deref(),
+            Some(
+                "同时运行的 2 个游戏最大内存合计 12289 MB，超过本机物理内存 16384 MB 的四分之三，\
+                 内存紧张时可能卡顿或崩溃。可结束部分游戏或调小内存"
+            )
+        );
+        assert_eq!(
+            combined_heap_warning(16384, 4096, &running(&[4096, 4096])),
+            None
+        );
+        assert_eq!(
+            combined_heap_warning(16384, 4096, &running(&[4096, 4097])).as_deref(),
+            Some(
+                "同时运行的 3 个游戏最大内存合计 12289 MB，超过本机物理内存 16384 MB 的四分之三，\
+                 内存紧张时可能卡顿或崩溃。可结束部分游戏或调小内存"
+            )
+        );
     }
 
     /// 估算装了加载器的实例要扫 mods 目录、写元数据缓存：记号比这一版新或读不懂时，指名实例与按主页选中的

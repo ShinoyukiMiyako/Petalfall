@@ -771,6 +771,9 @@ struct Reporter<'a> {
     events: &'a LaunchEventSink,
     clock: SessionClock,
     log: Option<SessionLog>,
+    /// 此刻在跑的别的局数。阶段 4 的几处下载（游戏文件、托管 Java、authlib-injector）都经同一处归类失败，
+    /// 文件被别的进程占着时要据此说明可能是同时运行的游戏，随出口一起带过去，不必每层多传一个参数。
+    other_games: usize,
 }
 
 impl Reporter<'_> {
@@ -871,7 +874,12 @@ impl Petalfall {
             Ok(log) => (Some(log), None),
             Err(err) => (None, Some(err)),
         };
-        let mut reporter = Reporter { events, clock, log };
+        let mut reporter = Reporter {
+            events,
+            clock,
+            log,
+            other_games: request.others.running.len(),
+        };
         // 日志只是现场记录，建不起来不值得挡住这一局；但要让玩家在启动日志里看到这一次没有文件可查。
         if let Some(err) = log_error {
             tracing::warn!(error = %err, version = %request.version_id, "会话日志创建失败，本次启动不留日志");
@@ -932,8 +940,8 @@ impl Petalfall {
             launcher_version,
             game_log,
             quick_play,
-            resolved_isolation: _,
-            others: _,
+            resolved_isolation,
+            others,
         } = request;
         let merged = &chain.merged;
         // 继承链根就是原版：加载器版本的 inheritsFrom 可能指向另一个加载器版本，不能直接当游戏版本号。
@@ -1009,14 +1017,20 @@ impl Petalfall {
 
         // -- 2 校验游戏文件：工作目录、主类、客户端 jar 与资源
         reporter.stage(LaunchStage::VerifyFiles).await;
-        let resolved = self
-            .resolve_working_dir_from(
-                &version_id,
-                settings.isolation,
-                chain.target.has_mod_loader(),
-                chain.target.is_release(),
-            )
-            .await?;
+        // 调用方给出的那份是它登记进会话表、拿去判工作目录互斥的：加载期间实例设置还能改，这里再解析一次
+        // 可能得出另一个目录，两局就会在调用方以为分开的目录里撞上。
+        let resolved = match resolved_isolation {
+            Some(resolved) => resolved,
+            None => {
+                self.resolve_working_dir_from(
+                    &version_id,
+                    settings.isolation,
+                    chain.target.has_mod_loader(),
+                    chain.target.is_release(),
+                )
+                .await?
+            }
+        };
         let working_dir = resolved.working_dir.clone();
         tokio::fs::create_dir_all(&working_dir)
             .await
@@ -1154,24 +1168,45 @@ impl Petalfall {
 
         // -- 5 解压本地库
         reporter.stage(LaunchStage::ExtractNatives).await;
-        petalfall_install::natives::extract_all_natives(
-            merged,
-            self.runtime(),
-            &layout,
-            &chain.base_id,
-            self.cancel_token(),
-        )
-        .await
-        .map_err(|err| -> LaunchFailed {
-            if err.is_cancelled() {
-                return CoreError::from(err).into();
+        let natives_dir = layout.natives_dir(&chain.base_id);
+        match others.natives_holder(&natives_dir) {
+            // 共用基底的另一局游戏映射着这个目录里的动态库：沿用得上就一个文件都不碰；要重写的话覆盖会写到一半
+            // 失败、留下新旧混杂的目录，所以在动文件之前停下。
+            Some(holder) => {
+                let reusable = petalfall_install::natives::natives_reusable(
+                    merged,
+                    self.runtime(),
+                    &layout,
+                    &chain.base_id,
+                    self.cancel_token(),
+                )
+                .await
+                .map_err(|err| natives_failure("核对", err))?;
+                if !reusable {
+                    let dir = natives_dir.display().to_string();
+                    return Err(LaunchFailure::new(
+                        FailureCode::NativesInUse,
+                        format!(
+                            "本地库目录 {dir} 需要重新解压，但运行中的 {holder} 正在使用它，未改动其中的文件"
+                        ),
+                    )
+                    .param("instance", holder)
+                    .param("dir", dir)
+                    .into());
+                }
             }
-            LaunchFailure::new(FailureCode::FilesFailed, format!("解压本地库失败：{err}"))
-                .param("count", 1)
-                .param("reason", err.to_string())
-                .caused_by(err)
-                .into()
-        })?;
+            None => {
+                petalfall_install::natives::extract_all_natives(
+                    merged,
+                    self.runtime(),
+                    &layout,
+                    &chain.base_id,
+                    self.cancel_token(),
+                )
+                .await
+                .map_err(|err| natives_failure("解压", err))?;
+            }
+        }
 
         // -- 6 生成启动参数
         reporter.stage(LaunchStage::BuildArguments).await;
@@ -1208,6 +1243,18 @@ impl Petalfall {
                 warnings.push(LaunchWarning::AutoMemoryShort);
             }
             for text in texts {
+                reporter.warn(text).await;
+            }
+        }
+        // 自动内存只看这一局；同时开着的几局各自的上限加起来才是这台机器可能被要走的量。手动内存同样要判。
+        // 只记启动日志，不记启动提醒：崩溃页的卡片说的是这一局自己的设置。
+        if !others.running.is_empty() {
+            let total_mb = match &auto {
+                Some((_, system)) => system.total_mb,
+                None => crate::memory::read_system_memory().await?.total_mb,
+            };
+            if let Some(text) = crate::memory::combined_heap_warning(total_mb, max_heap_mb, &others)
+            {
                 reporter.warn(text).await;
             }
         }
@@ -1779,7 +1826,7 @@ impl Petalfall {
         if report.is_success() {
             return Ok(());
         }
-        Err(classify_download(&report, count, root).into())
+        Err(classify_download(&report, count, root, reporter.other_games).into())
     }
 
     async fn run_download(
@@ -2228,8 +2275,14 @@ async fn missing_files(tasks: Vec<DownloadTask>) -> Result<Vec<DownloadTask>, La
     Ok(checked)
 }
 
-/// 下载批次失败的归类：全是连不上就当没网；有磁盘写满就报磁盘；其余报下载失败并带上第一条原因。
-fn classify_download(report: &BatchReport, planned: usize, game_dir: &Path) -> LaunchFailure {
+/// 下载批次失败的归类：全是连不上就当没网；有磁盘写满就报磁盘；其余报下载失败并带上第一条原因。有文件被别的
+/// 进程占着、此刻又有 `other_games` 局别的游戏在跑时，另带 `other_games`：最可能占着它的就是那些游戏。
+fn classify_download(
+    report: &BatchReport,
+    planned: usize,
+    game_dir: &Path,
+    other_games: usize,
+) -> LaunchFailure {
     let failures = &report.failures;
     if failures.iter().any(|f| is_storage_full(&f.error)) {
         let needed = failures.iter().filter_map(|f| f.task.size).sum::<u64>();
@@ -2251,12 +2304,16 @@ fn classify_download(report: &BatchReport, planned: usize, game_dir: &Path) -> L
         .first()
         .map(|f| innermost(&f.error).to_string())
         .expect("调用方只在有失败时归类");
-    LaunchFailure::new(
+    let failure = LaunchFailure::new(
         FailureCode::FilesFailed,
         format!("有 {} 个文件下载失败：{first}", failures.len()),
     )
     .param("count", failures.len())
-    .param("reason", first)
+    .param("reason", first);
+    if other_games > 0 && failures.iter().any(|f| is_sharing_conflict(&f.error)) {
+        return failure.param("other_games", other_games);
+    }
+    failure
 }
 
 /// 拉运行时清单或收尾（建目录、链接、可执行位）失败。取消照原样冒泡，连不上清单算离线。
@@ -2310,6 +2367,39 @@ fn is_storage_full(err: &petalfall_download::Error) -> bool {
         current = cause.source();
     }
     false
+}
+
+/// Windows 的共享冲突（ERROR_SHARING_VIOLATION）与锁冲突（ERROR_LOCK_VIOLATION）：文件正被别的进程以不许
+/// 写入的方式打开，或其中一段被锁着。别的平台上这两个数是别的错误。
+const SHARING_CONFLICT_CODES: [i32; 2] = [32, 33];
+
+/// 原因链上有没有共享冲突或锁冲突。
+fn is_sharing_conflict(err: &petalfall_download::Error) -> bool {
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(cause) = current {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>()
+            && cfg!(windows)
+            && io
+                .raw_os_error()
+                .is_some_and(|code| SHARING_CONFLICT_CODES.contains(&code))
+        {
+            return true;
+        }
+        current = cause.source();
+    }
+    false
+}
+
+/// natives 解压或核对失败：取消照原样冒泡，其余按一个文件出错报。
+fn natives_failure(what: &str, err: petalfall_install::Error) -> LaunchFailed {
+    if err.is_cancelled() {
+        return CoreError::from(err).into();
+    }
+    LaunchFailure::new(FailureCode::FilesFailed, format!("{what}本地库失败：{err}"))
+        .param("count", 1)
+        .param("reason", err.to_string())
+        .caused_by(err)
+        .into()
 }
 
 fn disk_full(game_dir: &Path, needed_bytes: u64) -> LaunchFailure {
@@ -3922,6 +4012,7 @@ mod tests {
             events: &tx,
             clock: SessionClock::start().unwrap(),
             log: None,
+            other_games: 0,
         };
 
         let verified = fx
@@ -4718,6 +4809,7 @@ mod tests {
                 events: &tx,
                 clock: SessionClock::start().unwrap(),
                 log: None,
+                other_games: 0,
             };
             let api_root = format!("{}/yggdrasil", server.uri());
             let cancel_once_stuck = async {
@@ -5204,6 +5296,236 @@ mod tests {
             lines.iter().any(|l| l.contains("最大内存 2048 MB")),
             "{lines:?}"
         );
+    }
+
+    /// 在某个阶段里推出的启动器提醒，按出现先后。
+    fn warns_in_stage(events: &[LaunchEvent], index: u8) -> Vec<String> {
+        let mut stage = None;
+        let mut warns = Vec::new();
+        for event in events {
+            match event {
+                LaunchEvent::Stage(s) => stage = Some(s.index()),
+                LaunchEvent::Log {
+                    level: LauncherLevel::Warn,
+                    text,
+                    ..
+                } if stage == Some(index) => warns.push(text.clone()),
+                _ => {}
+            }
+        }
+        warns
+    }
+
+    /// 有别的局在跑时，这一局与它们的最大内存合计超过物理内存四分之三，就在生成启动参数阶段多一条提醒，手动与
+    /// 自动内存都判；没有别的局时一条都不多。这条只进启动日志，不记启动提醒。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn combined_heap_of_running_games_is_warned_while_building_arguments() {
+        let total_mb = crate::memory::read_system_memory().await.unwrap().total_mb;
+        // 另一局一家就开到整机的物理内存：不论这一局分到多少，合计都过线。
+        let crowd = OtherSessions {
+            running: vec![OtherSession {
+                version_id: "另一局".into(),
+                max_heap_mb: total_mb,
+                natives_dir: None,
+            }],
+        };
+        let combined = |run: &GameRun| {
+            format!(
+                "同时运行的 2 个游戏最大内存合计 {} MB，超过本机物理内存 {total_mb} MB 的四分之三，\
+                 内存紧张时可能卡顿或崩溃。可结束部分游戏或调小内存",
+                u64::from(run.max_memory_mb()) + u64::from(total_mb)
+            )
+        };
+        let stage = LaunchStage::BuildArguments.index();
+
+        for auto in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().to_path_buf();
+            let config = PetalfallConfig {
+                memory: MemorySettings {
+                    auto,
+                    ..MemorySettings::default()
+                },
+                ..PetalfallConfig::default()
+            };
+            let petalfall = Petalfall::for_test(config, root.clone(), root.join(".minecraft"));
+            install_version(&root.join(".minecraft"), 17, true);
+            let java = complete_fake_java(&root, 17, 0);
+
+            let (result, events) = launch(&petalfall, java.clone()).await;
+            let run = result.expect("照常启动");
+            let alone = warns_in_stage(&events, stage);
+            let alone_warnings = run.info().warnings.clone();
+            run.finish().await;
+
+            let (result, events) = launch_request(
+                &petalfall,
+                LaunchRequest {
+                    others: crowd.clone(),
+                    ..request()
+                },
+                java,
+            )
+            .await;
+            let run = result.expect("合计过线只提醒，不阻断启动");
+            let expected = combined(&run);
+            let crowded = warns_in_stage(&events, stage);
+            assert_eq!(run.info().warnings, alone_warnings, "auto={auto}");
+            run.finish().await;
+            if auto {
+                // 自动内存另有一句「此刻空闲不够」，有没有随这一刻的空闲内存而变：只核对合计这一句。
+                let combined_lines =
+                    |warns: &[String]| warns.iter().filter(|t| t.starts_with("同时运行的")).count();
+                assert_eq!(combined_lines(&alone), 0, "{alone:?}");
+                assert_eq!(
+                    crowded.iter().filter(|t| **t == expected).count(),
+                    1,
+                    "{crowded:?}"
+                );
+                assert_eq!(combined_lines(&crowded), 1, "{crowded:?}");
+            } else {
+                assert_eq!(alone, Vec::<String>::new());
+                assert_eq!(crowded, vec![expected.clone()]);
+                let log = petalfall.last_launch_log(VERSION).await.unwrap().unwrap();
+                assert!(
+                    log.lines
+                        .iter()
+                        .any(|l| l.text == expected && l.level == Some(LauncherLevel::Warn)),
+                    "{:?}",
+                    log.lines
+                );
+            }
+        }
+    }
+
+    /// 调用方给出的隔离结果照用：这一局的工作目录是给的那个，不是按实例设置再解析出的那个。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn working_dir_resolved_by_the_caller_is_used_as_given() {
+        let fx = fixture();
+        install_version(&fx.root.join(".minecraft"), 17, true);
+        let java = fake_java(&fx.root, 17, 0);
+        let given = fx.root.join("given-working-dir");
+        let own = fx.petalfall.resolve_working_dir(VERSION).await.unwrap();
+        assert_ne!(own.working_dir, given);
+
+        let (result, _) = launch_request(
+            &fx.petalfall,
+            LaunchRequest {
+                resolved_isolation: Some(ResolvedIsolation {
+                    isolated: true,
+                    working_dir: given.clone(),
+                    forced_by_local_data: false,
+                }),
+                ..request()
+            },
+            java,
+        )
+        .await;
+        let run = result.expect("照常启动");
+        assert_eq!(run.working_dir(), given);
+        assert!(given.is_dir());
+        run.finish().await;
+    }
+
+    const NATIVE_JAR: &str = "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-windows.jar";
+
+    /// 装一个带一个 native jar 的原版：jar 与客户端 jar 已在本地，版本 JSON 给 native jar 声明 `sha1`（natives
+    /// 戳记按它认 jar，换掉它就要重新解压）。
+    fn install_native_version(mc: &Path, sha1: &str) {
+        use std::io::Write;
+        let jar = mc.join("libraries").join(NATIVE_JAR);
+        if !jar.exists() {
+            std::fs::create_dir_all(jar.parent().unwrap()).unwrap();
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&jar).unwrap());
+            zip.start_file("lwjgl.dll", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(b"fake-dll-bytes").unwrap();
+            zip.finish().unwrap();
+        }
+        let size = std::fs::metadata(&jar).unwrap().len();
+        install_json(
+            mc,
+            VERSION,
+            &format!(
+                r#"{{"id":"{VERSION}","type":"release","mainClass":"net.minecraft.client.main.Main","javaVersion":{{"component":"java-runtime-gamma","majorVersion":17}},"libraries":[{{"name":"org.lwjgl:lwjgl:3.3.3:natives-windows","downloads":{{"artifact":{{"path":"{NATIVE_JAR}","sha1":"{sha1}","size":{size},"url":"https://libraries.minecraft.net/{NATIVE_JAR}"}}}}}}]}}"#
+            ),
+        );
+    }
+
+    /// 目录里每个文件的内容与修改时间。
+    fn natives_state(dir: &Path) -> Vec<(PathBuf, Vec<u8>, std::time::SystemTime)> {
+        let mut state: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+                (path.clone(), std::fs::read(&path).unwrap(), modified)
+            })
+            .collect();
+        state.sort();
+        state
+    }
+
+    /// 共用 natives 目录的另一局在跑：要重新解压时报 natives_in_use，指名那一局与目录，停在解压本地库阶段，目录里
+    /// 一个文件都没动；戳记对得上时照常启动，同样不重写。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn natives_held_by_another_game_are_checked_but_never_rewritten() {
+        let fx = fixture();
+        let mc = fx.root.join(".minecraft");
+        install_native_version(&mc, "aaa");
+        let java = fake_java(&fx.root, 17, 0);
+        let natives = mc
+            .join(VERSIONS_DIR)
+            .join(VERSION)
+            .join(format!("{VERSION}-natives"));
+        let held = || OtherSessions {
+            running: vec![OtherSession {
+                version_id: "共用基底".into(),
+                max_heap_mb: 1024,
+                natives_dir: Some(natives.clone()),
+            }],
+        };
+
+        let (result, _) = launch(&fx.petalfall, java.clone()).await;
+        result.expect("没有别的局时照常解压并启动").finish().await;
+        let extracted = natives_state(&natives);
+        assert_eq!(extracted.len(), 2, "dll 与戳记：{extracted:?}");
+
+        install_native_version(&mc, "bbb");
+        let (result, events) = launch_request(
+            &fx.petalfall,
+            LaunchRequest {
+                others: held(),
+                ..request()
+            },
+            java.clone(),
+        )
+        .await;
+        let failure = expect_failure(result);
+        assert_eq!(failure.code, FailureCode::NativesInUse);
+        assert_eq!(
+            failure.params.get("instance"),
+            Some(&Value::from("共用基底"))
+        );
+        assert_eq!(
+            failure.params.get("dir"),
+            Some(&Value::from(natives.display().to_string()))
+        );
+        assert_eq!(stage_indices(&events), vec![0, 1, 2, 3, 4, 5]);
+        assert_eq!(natives_state(&natives), extracted);
+
+        install_native_version(&mc, "aaa");
+        let (result, _) = launch_request(
+            &fx.petalfall,
+            LaunchRequest {
+                others: held(),
+                ..request()
+            },
+            java,
+        )
+        .await;
+        result.expect("戳记对得上时照常启动").finish().await;
+        assert_eq!(natives_state(&natives), extracted);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -5942,7 +6264,7 @@ mod tests {
             succeeded: 1,
             failures: vec![failed(exhausted), failed(unreachable().await)],
         };
-        let offline = classify_download(&report, 3, Path::new(r"D:\mc"));
+        let offline = classify_download(&report, 3, Path::new(r"D:\mc"), 0);
         assert_eq!(offline.code, FailureCode::FilesOffline);
         assert_eq!(offline.params.get("count"), Some(&Value::from(3)));
 
@@ -5959,11 +6281,55 @@ mod tests {
             succeeded: 1,
             failures: vec![failed(not_found), failed(unreachable().await)],
         };
-        let files = classify_download(&report, 3, Path::new(r"D:\mc"));
+        let files = classify_download(&report, 3, Path::new(r"D:\mc"), 0);
         assert_eq!(files.code, FailureCode::FilesFailed);
         assert_eq!(files.params.get("count"), Some(&Value::from(2)));
         let reason = files.params.get("reason").and_then(Value::as_str).unwrap();
         assert!(reason.contains("404"), "{reason}");
+    }
+
+    /// 文件被别的进程占着（共享冲突 32、锁冲突 33，包在换源错误里）且有别的局在跑时，下载失败多带在跑的局数；
+    /// 没有别的局、或失败与占用无关时不带。
+    #[test]
+    fn sharing_conflicts_point_at_the_other_running_games() {
+        let held = |code| petalfall_download::Error::AllSourcesExhausted {
+            url: "https://libraries.minecraft.net/a.jar".into(),
+            last: Box::new(petalfall_download::Error::Base(petalfall_base::Error::Io {
+                path: PathBuf::from(r"D:\mc\libraries\a.jar"),
+                source: std::io::Error::from_raw_os_error(code),
+            })),
+        };
+        let not_found = || petalfall_download::Error::Status {
+            url: "https://libraries.minecraft.net/b.jar".into(),
+            status: 404,
+        };
+        let report = |error| BatchReport {
+            total: 3,
+            succeeded: 1,
+            failures: vec![failed(not_found()), failed(error)],
+        };
+
+        for code in [32, 33] {
+            let busy = classify_download(&report(held(code)), 3, Path::new(r"D:\mc"), 2);
+            assert_eq!(busy.code, FailureCode::FilesFailed, "{code}");
+            assert_eq!(busy.params.get("count"), Some(&Value::from(2)), "{code}");
+            assert_eq!(
+                busy.params.get("other_games"),
+                Some(&Value::from(2)),
+                "{code}"
+            );
+
+            let alone = classify_download(&report(held(code)), 3, Path::new(r"D:\mc"), 0);
+            assert_eq!(alone.code, FailureCode::FilesFailed, "{code}");
+            assert_eq!(alone.params.get("other_games"), None, "{code}");
+        }
+
+        let unrelated = classify_download(&report(not_found()), 3, Path::new(r"D:\mc"), 2);
+        assert_eq!(unrelated.code, FailureCode::FilesFailed);
+        assert_eq!(unrelated.params.get("other_games"), None);
+        // 拒绝访问（5）不是占用：别的局在跑也不往它们身上引。
+        let denied = classify_download(&report(held(5)), 3, Path::new(r"D:\mc"), 2);
+        assert_eq!(denied.params.get("other_games"), None);
     }
 
     #[test]
@@ -6482,6 +6848,7 @@ mod tests {
             events: &tx,
             clock: SessionClock::start().unwrap(),
             log: None,
+            other_games: 0,
         };
 
         let result = fx
