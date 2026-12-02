@@ -1,3 +1,8 @@
+// Copyright (C) 2026 Shinoyuki_Miyako
+// SPDX-License-Identifier: AGPL-3.0-only
+// 本程序代码按 AGPL-3.0-only 授权，另附 AGPL 第 7 条的附加条款；两者见源代码根目录的 LICENSE 与 LICENSE-ADDITIONAL-TERMS.md。
+// Licensed under AGPL-3.0-only with additional terms under section 7 of the AGPL; see LICENSE and LICENSE-ADDITIONAL-TERMS.md at the root of the source code.
+
 //! 插件包的检查工具，给插件索引的 CI 与插件 SDK 用，规则与启动器安装时同一套代码。
 //!
 //! - `petalfall-plugin-check check <包> [--sig <签名文件>] [--pubkey <公钥>]`：按安装时的规则查一遍 `.pfplugin`
