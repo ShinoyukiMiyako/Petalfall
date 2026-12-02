@@ -147,6 +147,7 @@ export function useLaunch(instanceId: string): LaunchEntry {
 /** 启动锁的禁用原因。 */
 function launchLockReason(lock: NonNullable<InstanceLocks["launch"]>): string {
   if (lock === "moving") return LAUNCH_COPY.moving;
+  if (lock === "cloning") return LAUNCH_COPY.cloning;
   if (lock.kind === "inherited") return INSTANCE_IN_USE_COPY.launch(lock.usedBy);
   return LAUNCH_COPY.baseBusy(lock.base, lock.activity);
 }

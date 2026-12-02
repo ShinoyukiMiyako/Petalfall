@@ -286,6 +286,12 @@ pub fn run() {
             commands::instances::restore_world_backup,
             commands::instances::delete_world_backup,
             commands::instances::export_world,
+            commands::instance_clone::preview_instance_clone,
+            commands::instance_clone::clone_instance,
+            commands::instance_upgrade::preview_instance_upgrade,
+            commands::instance_upgrade::upgrade_instance,
+            commands::instance_upgrade::get_upgrade_record,
+            commands::instance_upgrade::revert_instance_upgrade,
             // -- hidden_versions --
             commands::hidden_versions::list_hidden_versions,
             commands::hidden_versions::delete_hidden_version,

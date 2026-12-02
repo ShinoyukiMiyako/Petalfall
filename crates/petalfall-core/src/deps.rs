@@ -28,10 +28,11 @@ use serde::Serialize;
 
 use crate::compat::{
     Compatibility, RunnableLoaders, classify, instance_loaders, instance_mc_version,
-    instance_mod_loaders, prefer_own_builds,
+    instance_mod_loaders, prefer_own_builds, runnable_loaders,
 };
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
+use crate::install::LoaderChoice;
 use crate::ledger::{Ledger, LedgerEntry, UpdateHold};
 use crate::modfs::{ledger_key, present};
 use crate::modversions::sort_by_published_desc;
@@ -134,13 +135,41 @@ struct RepairGroup<'a> {
 }
 
 /// 判定依赖版本所需的实例事实。
-struct InstanceFacts {
+pub(crate) struct InstanceFacts {
     /// 实例的 MC 版本；版本 JSON 给不出任何线索时为 `None`。
     mc_version: Option<String>,
     /// 已装加载器的小写名。OptiFine 这类非 Mod 加载器也在其中，由 [`classify`] 自行忽略。
     loaders: Vec<String>,
     /// 能跑哪些加载器的 Mod：`all` 是下推给平台的过滤条件（认不出的名字已剔除），`borrowed` 给挑构建用。
     mod_loaders: RunnableLoaders,
+}
+
+impl InstanceFacts {
+    /// 还没装上的目标（升级游戏版本时的目标版本与加载器）的事实；`loader` 为 `None` 是原版。
+    pub(crate) fn for_target(mc_version: &str, loader: Option<LoaderChoice>) -> Self {
+        let installed: Vec<ModLoader> = loader
+            .map(|choice| match choice {
+                LoaderChoice::Fabric => ModLoader::Fabric,
+                LoaderChoice::Quilt => ModLoader::Quilt,
+                LoaderChoice::Forge => ModLoader::Forge,
+                LoaderChoice::NeoForge => ModLoader::NeoForge,
+            })
+            .into_iter()
+            .collect();
+        Self {
+            mc_version: Some(mc_version.to_owned()),
+            loaders: loader
+                .map(|choice| choice.key().to_owned())
+                .into_iter()
+                .collect(),
+            mod_loaders: runnable_loaders(&installed, Some(mc_version)),
+        }
+    }
+
+    /// 下推给平台版本列表的加载器过滤条件。
+    pub(crate) fn filter_loaders(&self) -> &[ModLoader] {
+        &self.mod_loaders.all
+    }
 }
 
 /// 一条跳过说明。先记工程标识，等整份计划的标题批量取回后再渲染成句子：
@@ -896,7 +925,7 @@ fn note_unresolved(
 /// 判定不为 Mismatch 即可用——[`Compatibility::Unknown`]（平台没给元数据）按放行处理，与落位层的
 /// 软提示口径一致。通道从最稳定的挑起，与更新检查、开局 Mod 同一条底线：玩家没选过测试版，不能因为
 /// 它是某个 Mod 的前置就带进来。
-fn pick_latest_compatible(
+pub(crate) fn pick_latest_compatible(
     mut candidates: Vec<ModVersionInfo>,
     facts: &InstanceFacts,
 ) -> Option<ModVersionInfo> {
@@ -3224,6 +3253,34 @@ mod tests {
         forge.loaders = vec![ModLoader::Forge];
         assert_eq!(facts.mod_loaders.all, vec![ModLoader::NeoForge]);
         assert!(pick_latest_compatible(vec![forge], &facts).is_none());
+    }
+
+    /// 升级目标的事实与装着这一家的实例一样借加载器：1.20.1 的 NeoForge 也收 Forge 的版本，Quilt 也收 Fabric 的；
+    /// 原版没有加载器，过滤条件为空。
+    #[test]
+    fn facts_for_a_target_borrow_loaders_like_an_installed_instance() {
+        let neoforge = InstanceFacts::for_target("1.20.1", Some(LoaderChoice::NeoForge));
+        assert_eq!(neoforge.mc_version.as_deref(), Some("1.20.1"));
+        assert_eq!(neoforge.loaders, vec!["neoforge".to_owned()]);
+        assert_eq!(
+            neoforge.filter_loaders(),
+            [ModLoader::NeoForge, ModLoader::Forge]
+        );
+
+        let later = InstanceFacts::for_target("1.21.1", Some(LoaderChoice::NeoForge));
+        assert_eq!(later.filter_loaders(), [ModLoader::NeoForge]);
+
+        let quilt = InstanceFacts::for_target("1.21.1", Some(LoaderChoice::Quilt));
+        assert_eq!(quilt.loaders, vec!["quilt".to_owned()]);
+        assert_eq!(
+            quilt.filter_loaders(),
+            [ModLoader::Quilt, ModLoader::Fabric]
+        );
+
+        let vanilla = InstanceFacts::for_target("1.21.1", None);
+        assert_eq!(vanilla.mc_version.as_deref(), Some("1.21.1"));
+        assert!(vanilla.loaders.is_empty());
+        assert!(vanilla.filter_loaders().is_empty());
     }
 
     /// 新装的前置与更新检查同一条底线：有正式版就不把测试版带进来，没有才退到测试版、内测版。

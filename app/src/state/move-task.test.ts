@@ -108,7 +108,7 @@ describe("入队与进行中", () => {
     const inst = store.getState().instances.find((i) => i.id === "生存");
     if (inst === undefined) throw new Error("实例不见了");
     expect([inst.status, inst.activity]).toEqual(["ready", "moving"]);
-    expect(locksOf(inst, false)).toEqual({ mods: "moving", rename: "moving", repair: "moving", delete: "moving", launch: "moving", move: "moving" });
+    expect(locksOf(inst, false)).toEqual({ mods: "moving", rename: "moving", repair: "moving", delete: "moving", launch: "moving", move: "moving", clone: "moving", upgrade: "moving" });
     expect(store.getState().toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["info", "已开始移动「生存」", "进度见下载任务"]]);
     pending.resolve(outcome());
     await settle();

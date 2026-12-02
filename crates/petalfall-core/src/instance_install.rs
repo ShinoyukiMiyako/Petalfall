@@ -46,7 +46,7 @@ use crate::launch::FailureCode;
 use crate::template::TemplateOutcome;
 
 /// 安装过程中原版 JSON 的暂存位置（实例元数据目录里）。合并后的 JSON 写好即删除。
-const STAGED_VANILLA_JSON: &str = "vanilla.json";
+pub(crate) const STAGED_VANILLA_JSON: &str = "vanilla.json";
 
 /// 新实例要装的东西。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -262,12 +262,26 @@ impl Petalfall {
         request: &InstanceRequest,
         events: Option<&EventSink>,
     ) -> Result<InstanceInstallOutcome> {
+        let announcer = PhaseAnnouncer::new(events, install_plan(request));
+        self.install_instance_reporting(id, request, events, &announcer)
+            .await
+    }
+
+    /// [`install_instance`](Self::install_instance) 的本体，步骤经调用方给的 `announcer` 报：安装只是一份更长的
+    /// 任务里的几步时（升级游戏版本前后还有备份存档、更新 Mod），整个任务共用一张步骤表。`announcer` 的表里
+    /// 必须含 [`install_plan`] 排出的各步。
+    pub(crate) async fn install_instance_reporting(
+        &self,
+        id: &str,
+        request: &InstanceRequest,
+        events: Option<&EventSink>,
+        announcer: &PhaseAnnouncer,
+    ) -> Result<InstanceInstallOutcome> {
         request.validate()?;
         // 不看是不是「目录不在」：实例目录在，游戏目录就在；不在时下一步就报实例不存在。新建出来的游戏目录由
         // create_instance_dir 补记号。
         self.guard_game_dir(GuardMode::Use).await?;
         let dir = self.existing_instance_dir(id).await?;
-        let announcer = PhaseAnnouncer::new(events, install_plan(request));
         let report_phase = |phase| announcer.enter(phase);
         announcer.enter(InstallPhase::Metadata);
         self.prepare_sources().await?;
@@ -1029,7 +1043,7 @@ fn lost_loader_library(marker: &IncompleteMarker) -> bool {
 ///
 /// OptiFine、LiteLoader 是外部安装器写进版本 JSON 的，这里装不了，叠在别的加载器上时重装也会把它们丢掉。
 /// 读不出版本号的同样不装：Fabric / Quilt 缺版本号时安装器会改装推荐版，版本号就变了。
-fn reinstallable_loader(
+pub(crate) fn reinstallable_loader(
     loaders: &[LoaderInfo],
 ) -> std::result::Result<(LoaderChoice, String), String> {
     if let Some(external) = loaders
@@ -1065,7 +1079,7 @@ fn reinstallable_loader(
 
 /// 新建要走的各步。Forge / NeoForge 的处理器要读实例目录里的客户端 jar，先把原版补齐；加载器装好后照合并后的
 /// 版本 JSON 再补一遍，这一遍合成「校验」一步报。
-fn install_plan(request: &InstanceRequest) -> Vec<InstallPhase> {
+pub(crate) fn install_plan(request: &InstanceRequest) -> Vec<InstallPhase> {
     use InstallPhase::*;
     let mut plan = vec![Metadata];
     match request.loader {

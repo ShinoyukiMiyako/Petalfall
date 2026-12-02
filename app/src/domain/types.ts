@@ -123,8 +123,10 @@ export interface Session {
  * world_backup：备份与导出存档（都是打包）；world_restore：用备份恢复存档。两者都不算安装；后端在任务期间把实例记为
  * backing_up，只与 Mod 改动、被当作基底兼容，启动、改名、删除都要等它结束。
  * instance_move：把实例移到其他游戏目录，后端记为 moving，与一切互斥。
+ * instance_clone：复制实例，后端记为 cloning；instance_upgrade：升级游戏版本，后端记为 upgrading。这两种写进任务日志时
+ * 折成旧种类（见 adapt.ts 的 JOURNAL_KIND），读回时按命令认回。
  */
-export const TASK_KINDS = ["game", "loader", "mod", "modpack", "java", "resourcepack", "shader", "datapack", "repair", "world_backup", "world_restore", "modpack_export", "instance_move"] as const;
+export const TASK_KINDS = ["game", "loader", "mod", "modpack", "java", "resourcepack", "shader", "datapack", "repair", "world_backup", "world_restore", "modpack_export", "instance_move", "instance_clone", "instance_upgrade"] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 
 export const TASK_STATUSES = ["queued", "running", "done", "failed", "cancelled"] as const;
@@ -142,7 +144,8 @@ export interface TaskSpec {
 /**
  * 分步任务的各步，取值与后端 InstallPhase::key 一一对应。不带前缀的是新建、补全实例的步骤，导入整合包也会走到；
  * 别的任务借用同一套步骤事件，各自的步骤按前缀分：modpack_ 是导入整合包，modpack_sync_ 是整合包的就地更新，move_ 是移动实例，
- * export_ 是导出整合包，restore_ 是恢复存档备份，foreign_ 是从其他启动器导入实例。
+ * export_ 是导出整合包，restore_ 是恢复存档备份，foreign_ 是从其他启动器导入实例，clone_ 是复制实例，upgrade_ 只出现在升级游戏版本的
+ * 步骤表里（升级还会走到不带前缀的安装步骤）。
  */
 export const INSTALL_PHASES = [
   "metadata",
@@ -179,6 +182,10 @@ export const INSTALL_PHASES = [
   "modpack_sync_resume",
   "foreign_read",
   "foreign_copy",
+  "clone_copy",
+  "clone_commit",
+  "upgrade_backup",
+  "upgrade_mods",
 ] as const;
 export type InstallPhase = (typeof INSTALL_PHASES)[number];
 
@@ -257,12 +264,16 @@ export interface Task {
  * inherited：别的实例正以它为基底（那个实例启动到游戏退出、补全、导入整合包期间），它的启动、删除、改名、补全被拒。
  * backing_up：备份、恢复或导出存档（含游戏退出后的自动备份），只与 Mod 改动、被当作基底兼容。
  * moving：正在移到其他游戏目录，与一切互斥。
+ * cloning：正在整份复制实例目录，只与另一份复制、被当作基底并行。upgrading：正在升级游戏版本或回滚升级，与一切互斥。
  */
-export const BUSY_ACTIVITIES = ["installing", "repairing", "renaming", "deleting", "launching", "running", "modifying", "inherited", "backing_up", "moving"] as const;
+export const BUSY_ACTIVITIES = ["installing", "repairing", "renaming", "deleting", "launching", "running", "modifying", "inherited", "backing_up", "moving", "cloning", "upgrading"] as const;
 export type BusyActivity = (typeof BUSY_ACTIVITIES)[number];
 
-/** 基底做着这些事时容不下基底占用：自己在启动、运行，或目录正被挪走、重写。改动、备份与别的实例的基底占用都和它兼容。 */
-export const BASE_BLOCKING_ACTIVITIES = ["installing", "repairing", "renaming", "deleting", "launching", "running", "moving"] as const;
+/**
+ * 基底做着这些事时容不下基底占用：自己在启动、运行，或目录正被挪走、重写。改动、备份、复制与别的实例的基底占用都和它兼容
+ * （复制只读基底的目录，不会作为基底忙报出）。
+ */
+export const BASE_BLOCKING_ACTIVITIES = ["installing", "repairing", "renaming", "deleting", "launching", "running", "moving", "upgrading"] as const;
 export type BaseBlockingActivity = (typeof BASE_BLOCKING_ACTIVITIES)[number];
 
 /** instance_busy 拒绝的原因：被占着的实例与它在做的事；inherited 时 usedBy 是正以它为基底的实例，其余为 null。 */

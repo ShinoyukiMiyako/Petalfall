@@ -324,6 +324,8 @@ beforeEach(() => {
     history.map((e) => ({ event_id: e.id, can_rollback: e.kind === "update", reason: e.kind === "update" ? null : "安装事件不支持回滚，请直接移除对应文件" })),
   );
   ipc.overrides.set("rollback", () => null);
+  // 没有升级过：头图菜单不给「回滚升级」
+  ipc.overrides.set("get_upgrade_record", () => null);
   ipc.overrides.set("template_info", () => template);
   ipc.overrides.set("save_instance_as_template", (args) => {
     template = { present: true, files: [{ name: "options.txt", size: 2048 }], source_instance: String(args.id), saved_at: Date.now(), enabled: true };
@@ -645,9 +647,9 @@ describe("实例详情：后端正在改动实例", () => {
   const reason = (what: string) => `正在改动此实例的 Mod、资源或设置，完成后才能${what}`;
 
   it.each([
-    ["compact", 1024, ["重命名", "固定到侧栏", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "补全游戏文件", "删除实例"]],
-    ["regular", 1200, ["重命名", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "补全游戏文件", "删除实例"]],
-    ["wide", 1440, ["重命名", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "补全游戏文件", "删除实例"]],
+    ["compact", 1024, ["重命名", "固定到侧栏", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "升级游戏版本…", "补全游戏文件", "删除实例"]],
+    ["regular", 1200, ["重命名", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "升级游戏版本…", "补全游戏文件", "删除实例"]],
+    ["wide", 1440, ["重命名", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "升级游戏版本…", "补全游戏文件", "删除实例"]],
   ])("%s 档：头图菜单的重命名、移动、补全与删除提前禁用，每项只写标签、原因放进悬停的提示气泡；F2 不进入改名", async (_tier, width, labels) => {
     vi.stubGlobal("innerWidth", width);
     instances = instances.map((i) => (i.id === ID ? { ...i, activity: "modifying" } : i));
@@ -662,6 +664,8 @@ describe("实例详情：后端正在改动实例", () => {
     for (const [label, what] of [
       ["重命名", "重命名"],
       ["移动到其他游戏目录…", "移动"],
+      ["复制实例…", "复制"],
+      ["升级游戏版本…", "升级"],
       ["补全游戏文件", "补全"],
       ["删除实例", "删除"],
     ]) {

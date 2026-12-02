@@ -229,12 +229,13 @@ export function sameAdmissionBlocks(a: readonly AdmissionBlock[], b: readonly Ad
 }
 
 /**
- * 某个实例此刻为什么不能拿来加入：它自己正在启动或运行，正在移到别的游戏目录（排着的移动任务也算），存档正在备份、恢复或导出，
- * 别的实例正以它为基底，继承链上的基底正忙（这四种后端以 instance_busy 拒绝启动），或者被准入规则挡住（后端报 busy）。
+ * 某个实例此刻为什么不能拿来加入：它自己正在启动或运行，正在移到别的游戏目录或正在复制（排着的任务也算），存档正在备份、恢复或导出，
+ * 别的实例正以它为基底，继承链上的基底正忙（这些由后端以 instance_busy 拒绝启动），或者被准入规则挡住（后端报 busy）。
  */
 export type JoinBlock =
   | { kind: "busy"; phase: BusySession["phase"] }
   | { kind: "moving" }
+  | { kind: "cloning" }
   | { kind: "backingUp" }
   | { kind: "inherited"; usedBy: string }
   | BaseBusyLock
@@ -254,6 +255,7 @@ export function joinBlock(
   const own = busy.find((session) => session.instanceId === inst.id);
   if (own !== undefined) return { kind: "busy", phase: own.phase };
   if (inst.activity === "moving") return { kind: "moving" };
+  if (inst.activity === "cloning") return { kind: "cloning" };
   if (savesBusy.includes(inst.id)) return { kind: "backingUp" };
   if (inst.usedBy !== null) return { kind: "inherited", usedBy: inst.usedBy };
   if (inst.baseBusy !== null) return { kind: "base_busy", base: inst.baseBusy.id, activity: inst.baseBusy.activity };
@@ -276,6 +278,8 @@ export type JoinPlan =
   | { kind: "busy"; instanceId: string; phase: BusySession["phase"] }
   /** 记住的实例正在移到别的游戏目录：按钮带原因禁用。 */
   | { kind: "moving"; instanceId: string }
+  /** 记住的实例正在复制：按钮带原因禁用。 */
+  | { kind: "cloning"; instanceId: string }
   /** 记住的实例正在备份、恢复或导出存档：按钮带原因禁用。 */
   | { kind: "backingUp"; instanceId: string }
   /** 记住的实例正被别的实例当作基底：按钮带原因禁用。 */

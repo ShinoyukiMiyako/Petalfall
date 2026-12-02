@@ -53,7 +53,7 @@ const LIST_CONCURRENCY: usize = 8;
 const MAX_INHERIT_DEPTH: usize = 16;
 
 /// 改名时旧版本 JSON 先挪到这个后缀的文件，新 JSON 写成功、其余文件也改完才删，失败时据此还原。
-const RENAME_STAGED_SUFFIX: &str = concat!(".", petalfall_base::app_slug!(), "-rename");
+pub(crate) const RENAME_STAGED_SUFFIX: &str = concat!(".", petalfall_base::app_slug!(), "-rename");
 
 /// 依赖版本记录的文件名，放在游戏目录的元数据目录下：换一个游戏目录就是另一批版本。
 const BASE_RECORD_FILE: &str = "base-versions.json";
@@ -1525,7 +1525,7 @@ fn io_error(path: &Path, source: std::io::Error) -> CoreError {
 ///
 /// 原版实例原先靠 id 本身就是版本号（`1.21.1`）认出 MC 版本，改名后就认不出了，所以没有
 /// `inheritsFrom` 与 `clientVersion` 时把识别出的版本号写进 `clientVersion`。
-fn rewrite_version_id(bytes: &[u8], new_id: &str, path: &Path) -> Result<Vec<u8>> {
+pub(crate) fn rewrite_version_id(bytes: &[u8], new_id: &str, path: &Path) -> Result<Vec<u8>> {
     let json_error = |source| InstanceError::Json {
         context: "版本 JSON",
         path: path.to_path_buf(),

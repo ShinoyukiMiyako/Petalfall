@@ -68,4 +68,55 @@ describe("任务的适配：任务日志", () => {
     expect(taskFromRecord({ ...record, game_dir: null }).gameDir).toBeNull();
     expect(() => taskFromRecord({ ...record, game_dir: 42 as never })).toThrow("任务 t1 的 game_dir 应为字符串或 null");
   });
+
+  describe("复制与升级的种类写进日志时折成旧种类，读回时按命令认回", () => {
+    const base = {
+      id: "t2",
+      title: "复制「生存」",
+      detail: "新实例「生存 副本」",
+      instance_id: "生存",
+      status: "done" as const,
+      progress: 1,
+      bytes: 0,
+      total_bytes: null,
+      done_bytes: 0,
+      transferred_bytes: null,
+      speed_bps: 0,
+      started_at: 1,
+      attempt: 1,
+      error: null,
+      created_at: 0,
+      finished_at: 2,
+      game_dir: "D:\\Games\\.minecraft",
+    };
+    const clone = { ...base, kind: "instance_move" as const, spec: { command: "clone_instance", args: { id: "生存", newName: "生存 副本" } } };
+    const upgrade = {
+      ...base,
+      kind: "repair" as const,
+      spec: { command: "upgrade_instance", args: { id: "生存", target: { mc_version: "1.21.1", loader: "fabric", loader_version: null }, migrations: [], disable: [], backupWorlds: true } },
+    };
+
+    it("复制写成 instance_move、升级写成 repair，旧版本照常读得出来", () => {
+      expect(taskToRecord({ ...taskFromRecord(clone), kind: "instance_clone" }).kind).toBe("instance_move");
+      expect(taskToRecord({ ...taskFromRecord(upgrade), kind: "instance_upgrade" }).kind).toBe("repair");
+    });
+
+    it("读回时按命令认回新种类，往返后记录逐项不变", () => {
+      expect(taskFromRecord(clone).kind).toBe("instance_clone");
+      expect(taskFromRecord(upgrade).kind).toBe("instance_upgrade");
+      expect(taskToRecord(taskFromRecord(clone))).toEqual(clone);
+      expect(taskToRecord(taskFromRecord(upgrade))).toEqual(upgrade);
+    });
+
+    it("别的命令不折叠：移动与补全的种类原样往返", () => {
+      const move = { ...base, kind: "instance_move" as const, spec: { command: "move_instance", args: { id: "生存", targetDir: "E:\\MC" } } };
+      expect(taskFromRecord(move).kind).toBe("instance_move");
+      expect(taskToRecord(taskFromRecord(move)).kind).toBe("instance_move");
+    });
+
+    it("命令与记录里的种类对不上是契约破了，抛错而不是猜", () => {
+      expect(() => taskFromRecord({ ...clone, kind: "repair" })).toThrow("任务 t2 的命令 clone_instance 应记为种类 instance_move，日志里却是 repair");
+      expect(() => taskFromRecord({ ...upgrade, kind: "instance_upgrade" })).toThrow("任务 t2 的命令 upgrade_instance 应记为种类 repair，日志里却是 instance_upgrade");
+    });
+  });
 });

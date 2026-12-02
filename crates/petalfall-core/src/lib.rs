@@ -54,8 +54,10 @@ mod game_lang;
 mod gpu;
 pub mod history;
 pub mod install;
+mod instance_clone;
 pub mod instance_install;
 pub mod instance_move;
+mod instance_upgrade;
 pub mod instances;
 pub mod java;
 pub mod launch;
@@ -65,6 +67,7 @@ pub mod link_guard;
 pub mod loaders;
 pub mod memory;
 pub mod mod_health;
+mod mod_migration;
 mod modfs;
 pub mod modpack;
 pub mod modpack_follow;
@@ -90,6 +93,7 @@ pub mod template;
 pub mod ui_shape;
 pub mod update_prefs;
 pub mod updates;
+mod upgrade_record;
 pub mod usage_notice;
 pub mod versions;
 mod workdir;
@@ -136,8 +140,12 @@ pub use foreign::{
 };
 pub use history::{History, HistoryEvent, HistoryStore, RollbackCheck};
 pub use install::{InstallOutcome, LoaderChoice};
+pub use instance_clone::{CloneBlocker, CloneOutcome, ClonePreview};
 pub use instance_move::{
     MoveBlocker, MoveFollowUp, MoveOutcome, MovePreview, MoveRecovery, MoveRequest,
+};
+pub use instance_upgrade::{
+    MigrationChoice, ModFailure, UpgradeBlocker, UpgradeOutcome, UpgradePreview, UpgradeRequest,
 };
 pub use java::RemovedJavaPath;
 pub use launch::{
@@ -147,6 +155,7 @@ pub use launch::{
 };
 pub use launcher_update::{PackageCandidate, SourceRegion, order_package_sources};
 pub use ledger::{Ledger, LedgerEntry, LedgerStore, UpdateHold};
+pub use mod_migration::{ModMigration, ModMigrationItem, UpgradeTarget};
 pub use modfs::is_mod_file_busy;
 pub use modpack::{
     DiscardedImport, ImportSelection, InstanceDirCreated, InstanceModpack, ModpackInstallOutcome,
@@ -174,6 +183,9 @@ pub use starter::{
 pub use template::{TEMPLATE_FILES, TemplateFile, TemplateInfo, TemplateOutcome, TemplateSkip};
 pub use ui_shape::{MAX_RECENT_CARDS, UiShape, UiShapePatch};
 pub use updates::{ModChangelog, UpdateCandidate};
+pub use upgrade_record::{
+    RecordedBackup, RevertOutcome, SnapshotItem, UpgradeRecord, UpgradeStage,
+};
 pub use usage_notice::UsageNoticeAcceptance;
 pub use world_backup::{
     AutoBackupOutcome, BackupOutcome, ExportOutcome, RestoreOutcome, WorldBackup, WorldBackupList,

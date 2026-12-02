@@ -454,13 +454,15 @@ interface ServerRowViewProps {
 }
 
 /**
- * 不能拿来加入的原因：占着游戏进程的实例再启动是空操作，加载阶段写「正在启动」；正在移到别的游戏目录、存档在备份或恢复、
- * 别的实例正以它为基底、继承链上的基底正忙、被准入规则挡住时后端拒绝启动。移动、基底正忙与准入跟启动胶囊、存档行「进入」说同一句。
+ * 不能拿来加入的原因：占着游戏进程的实例再启动是空操作，加载阶段写「正在启动」；正在移到别的游戏目录、正在复制、存档在备份或恢复、
+ * 别的实例正以它为基底、继承链上的基底正忙、被准入规则挡住时后端拒绝启动。移动、复制、基底正忙与准入跟启动胶囊、存档行「进入」说同一句。
  */
 function blockReason(instanceId: string, block: JoinBlock): string {
   switch (block.kind) {
     case "moving":
       return LAUNCH_COPY.moving;
+    case "cloning":
+      return LAUNCH_COPY.cloning;
     case "backingUp":
       return HOME_COPY.joinBackingUp(instanceId);
     case "inherited":

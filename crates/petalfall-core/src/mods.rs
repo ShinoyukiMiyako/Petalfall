@@ -55,7 +55,7 @@ use crate::resources::curseforge_fallback_url;
 ///
 /// 与 mods 目录同处一个工作目录之下，「暂存 -> mods」必定是同卷改名，不会出现移到一半的半截文件。
 /// 每次安装各用一个子目录：两个实例共享工作目录时并发安装同名文件，不会互相覆盖或删掉对方的暂存。
-const STAGING_DIR: &str = "staging";
+pub(crate) const STAGING_DIR: &str = "staging";
 
 /// Mod 元数据缓存文件名，位于 `<工作目录>/<元数据目录>/`。
 ///

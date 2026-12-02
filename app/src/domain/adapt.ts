@@ -34,6 +34,7 @@ import {
   type Platform,
   type SessionDownload,
   type Task,
+  type TaskKind,
 } from "./types";
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], what: string): T {
@@ -294,8 +295,8 @@ function instanceStatus(
   // 后端只对版本 JSON 不可用的实例下这个结论；版本 JSON 可用却说修不好，两端对这个字段的理解已经错开
   if (dto.unrepairable_reason !== null && dto.status !== "broken") throw new Error(`实例 ${dto.id} 没有损坏，却说补全修不好：${dto.unrepairable_reason}`);
   const unrepairable = unrepairableFromDto(dto, incomplete);
-  // 正在安装或补全时版本目录里也有未完成标记，必须先判安装中，否则排队中的新实例会被画成损坏
-  if (ctx.busyTaskInstanceIds.has(dto.id) || dto.activity === "installing" || dto.activity === "repairing") {
+  // 正在安装、补全或升级时版本目录里也有未完成标记，必须先判安装中，否则排队中的新实例会被画成损坏
+  if (ctx.busyTaskInstanceIds.has(dto.id) || dto.activity === "installing" || dto.activity === "repairing" || dto.activity === "upgrading") {
     return { status: "installing", brokenReason: null, ...REPAIRABLE };
   }
   if (dto.status === "broken") {
@@ -586,13 +587,38 @@ export function installPhasesFromDto(plan: readonly string[]): InstallPhase[] {
 
 // ---------------------------------------------------------------- 任务日志
 
+/**
+ * 这一版新加、旧版本认不出的任务种类，写进任务日志时折成旧种类，读回时按命令认回。旧版本读任务日志时种类不认识会整份
+ * 读不出来，折叠后旧版本照常读，只是把这两类任务显示成移动、补全；这样不必为任务日志加数据格式号。
+ */
+const JOURNAL_KIND: Readonly<Partial<Record<TaskKind, TaskKind>>> = { instance_clone: "instance_move", instance_upgrade: "repair" };
+const KIND_BY_COMMAND: ReadonlyMap<string, TaskKind> = new Map([
+  ["clone_instance", "instance_clone"],
+  ["upgrade_instance", "instance_upgrade"],
+]);
+
+/** 写进日志的种类：要折叠的取折叠后的旧种类，其余原样。 */
+function journalKind(kind: TaskKind): TaskKind {
+  const folded = JOURNAL_KIND[kind];
+  return folded === undefined ? kind : folded;
+}
+
+/** 读回的种类：命令是折叠过的那几条时，记录里的种类必须是折叠后的值（不是说明契约破了），再按命令认回。 */
+function kindFromRecord(dto: TaskRecordDto): TaskKind {
+  const recognized = KIND_BY_COMMAND.get(dto.spec.command);
+  if (recognized === undefined) return oneOf(dto.kind, TASK_KINDS, "任务类别");
+  const expected = journalKind(recognized);
+  if (dto.kind !== expected) throw new Error(`任务 ${dto.id} 的命令 ${dto.spec.command} 应记为种类 ${expected}，日志里却是 ${String(dto.kind)}`);
+  return recognized;
+}
+
 export function taskFromRecord(dto: TaskRecordDto): Task {
   if (typeof dto.spec?.command !== "string" || typeof dto.spec.args !== "object" || dto.spec.args === null) {
     throw new Error(`任务 ${dto.id} 的重试参数形状不对`);
   }
   return {
     id: dto.id,
-    kind: oneOf(dto.kind, TASK_KINDS, "任务类别"),
+    kind: kindFromRecord(dto),
     title: dto.title,
     detail: dto.detail,
     instanceId: dto.instance_id,
@@ -629,7 +655,7 @@ function journalGameDir(dto: TaskRecordDto): string | null {
 export function taskToRecord(task: Task): TaskRecordDto {
   return {
     id: task.id,
-    kind: task.kind,
+    kind: journalKind(task.kind),
     title: task.title,
     detail: task.detail,
     instance_id: task.instanceId,

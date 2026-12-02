@@ -42,6 +42,10 @@ export const HERO_COPY = {
   backingUp: "正在备份存档…",
   /** 实例正在移到别的游戏目录，排着的移动任务也算。 */
   moving: "正在移动到其他游戏目录…",
+  /** 实例正在被复制，排着的复制任务也算。 */
+  cloning: "正在复制…",
+  /** 升级游戏版本进行中，安装标签换成这一句。 */
+  upgrading: (pct: string) => `升级中 ${pct}`,
   lastCrash: "上次崩溃",
   pin: "固定到侧栏",
   unpin: "从侧栏取消固定",
@@ -49,6 +53,9 @@ export const HERO_COPY = {
   openFolder: "打开实例文件夹",
   exportModpack: "导出整合包",
   moveInstance: "移动到其他游戏目录…",
+  cloneInstance: "复制实例…",
+  upgradeInstance: "升级游戏版本…",
+  revertUpgrade: "回滚升级…",
   repair: "补全游戏文件",
   delete: "删除实例",
 } as const;
@@ -66,18 +73,21 @@ export const LOCK_REASON = {
       renaming: "正在重命名此实例，完成后才能打开",
       deleting: "正在删除此实例",
       moving: "实例正在移动到其他游戏目录，完成后才能打开",
+      cloning: "正在复制此实例，完成后才能打开",
     },
     settings: {
       installing: "安装任务正在写入此实例的文件夹，完成后才能更改设置",
       renaming: "正在重命名此实例，完成后才能更改设置",
       deleting: "正在删除此实例",
       moving: "实例正在移动到其他游戏目录，完成后才能更改设置",
+      cloning: "正在复制此实例，完成后才能更改设置",
     },
     checkUpdates: {
       installing: "安装任务正在写入此实例的文件夹，完成后才能检查更新",
       renaming: "正在重命名此实例，完成后才能检查更新",
       deleting: "正在删除此实例",
       moving: "实例正在移动到其他游戏目录，完成后才能检查更新",
+      cloning: "正在复制此实例，完成后才能检查更新",
     },
     /** 更新检查设置与确认更新预览。 */
     mods: {
@@ -85,6 +95,7 @@ export const LOCK_REASON = {
       renaming: "正在重命名此实例，完成后才能改动 Mod",
       deleting: "正在删除此实例",
       moving: "实例正在移动到其他游戏目录，完成后才能改动 Mod",
+      cloning: "正在复制此实例，完成后才能改动 Mod",
     },
   },
   /** 导出整合包：读的是此刻的文件，游戏运行、存档备份与 Mod 改动不挡；会挪走或重写整个目录的事挡。带上存档另看 savesInGame、savesBackingUp。 */
@@ -94,6 +105,7 @@ export const LOCK_REASON = {
     renaming: "正在重命名此实例，完成后才能导出",
     deleting: "正在删除此实例",
     moving: "实例正在移动到其他游戏目录，完成后才能导出",
+    cloning: "正在复制此实例，完成后才能导出",
     broken: "实例文件不完整，修复后才能导出",
     savesInGame: "游戏运行时存档随时写入，游戏退出后才能打包存档",
     savesBackingUp: "正在备份或恢复存档，完成后才能打包存档",
@@ -102,6 +114,16 @@ export const LOCK_REASON = {
   move: {
     placeholder: "新建的实例尚未安装完成，完成后才能移动",
     broken: "实例文件不完整，修复后才能移动",
+  },
+  /** 复制：活动的锁走 lockReason，这里是它管不到的两种。 */
+  clone: {
+    placeholder: "新建的实例尚未安装完成，完成后才能复制",
+    broken: "实例文件不完整，修复后才能复制",
+  },
+  /** 升级游戏版本：活动的锁走 lockReason，这里是它管不到的两种。 */
+  upgrade: {
+    placeholder: "新建的实例尚未安装完成，完成后才能升级",
+    broken: "实例文件不完整，修复后才能升级",
   },
   /**
    * 后端说补全修不好的损坏实例：导出、移动与进入存档的 broken 那句都承诺修复后就能做，对它兑现不了，改为写明后端给的原因。
@@ -271,6 +293,7 @@ export const OVERVIEW_COPY = {
     unknownVersion: "此实例的版本信息不完整",
     legacy: "1.20 之前的版本无法直接进入存档",
     moving: "实例正在移动到其他游戏目录，完成后才能启动",
+    cloning: "正在复制此实例，完成后才能启动",
     backingUp: "正在备份或恢复存档，完成后才能启动",
     launching: "正在启动此实例",
     running: "游戏正在运行",
@@ -344,6 +367,8 @@ export const WORLD_BLOCKER_LABEL = {
   renaming: "重命名",
   deleting: "删除",
   moving: "移动到其他游戏目录",
+  cloning: "复制",
+  upgrading: "升级游戏版本",
   backing_up: "备份或恢复存档",
   /** 只挡恢复：导出整合包勾了存档时要读整份存档。 */
   exporting: "导出整合包",
@@ -414,6 +439,7 @@ export const MODS_COPY = {
   bannerRunning: "游戏正在运行，Mod 文件被占用。结束游戏后才能启用、停用、更新或移除。",
   bannerInstalling: "实例正在补全文件，完成后才能更改 Mod。",
   bannerMoving: "实例正在移动到其他游戏目录，完成后才能更改 Mod。",
+  bannerCloning: "正在复制此实例，完成后才能更改 Mod。",
   tableLabel: "已安装的 Mod",
   colMod: "Mod",
   colVersion: "版本",

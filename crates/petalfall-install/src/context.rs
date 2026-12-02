@@ -23,7 +23,8 @@ use crate::layout::GameLayout;
 ///
 /// 把实例移到另一个游戏目录也是一份多步任务，借用同一套步骤事件让前端写「第几步，共几步」：`Move*` 四步只出现在
 /// 移动的步骤表里，安装与补全不会排到它们。导入整合包同理，`Modpack*` 四步只出现在导入的步骤表里；导出整合包的
-/// `Export*` 四步、恢复存档备份的 `Restore*` 三步也各自只出现在自己的步骤表里。
+/// `Export*` 四步、恢复存档备份的 `Restore*` 三步也各自只出现在自己的步骤表里。`Clone*` 两步只出现在复制实例的
+/// 步骤表里，`Upgrade*` 两步只出现在升级游戏版本的步骤表里。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallPhase {
     Metadata,
@@ -74,6 +75,14 @@ pub enum InstallPhase {
     ForeignRead,
     /// 从其他启动器导入：复制来源的游戏文件。
     ForeignCopy,
+    /// 复制实例：把实例目录复制到游戏目录里的暂存处，改好版本 id。
+    CloneCopy,
+    /// 复制实例：暂存目录换位成新实例。
+    CloneCommit,
+    /// 升级游戏版本：动手之前逐个备份存档。
+    UpgradeBackup,
+    /// 升级游戏版本：按预检的选择更新、停用 Mod。
+    UpgradeMods,
 }
 
 impl InstallPhase {
@@ -109,6 +118,10 @@ impl InstallPhase {
             Self::RestoreCommit => "restore_commit",
             Self::ForeignRead => "foreign_read",
             Self::ForeignCopy => "foreign_copy",
+            Self::CloneCopy => "clone_copy",
+            Self::CloneCommit => "clone_commit",
+            Self::UpgradeBackup => "upgrade_backup",
+            Self::UpgradeMods => "upgrade_mods",
         }
     }
 }

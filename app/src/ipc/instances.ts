@@ -3,7 +3,8 @@
 //
 // 会改动实例目录的命令（新建、整合包导入、补全、改名、删除，以及装、删、启停、更新、回滚 Mod 与装资源）
 // 在实例正忙时以 instance_busy 拒绝，detail.activity 指出正在做的事（Mod 与资源的改动彼此、与运行中的
-// 游戏可以并行，记为 modifying；备份、恢复、导出存档记为 backing_up，只与 modifying、inherited 并行）；被别的实例经 inheritsFrom
+// 游戏可以并行，记为 modifying；备份、恢复、导出存档记为 backing_up，只与 modifying、inherited 并行；复制实例记为
+// cloning，只与另一份复制、inherited 并行；升级游戏版本与回滚升级记为 upgrading，与一切互斥）；被别的实例经 inheritsFrom
 // 依赖时以 instance_has_dependents 拒绝。参数类问题一律是
 // invalid_argument，detail.field 指出哪一项：名称问题带 detail.rule（见 NameRule），侧栏固定带
 // detail.reason（too_many / duplicate / not_found）与 detail.id。
@@ -22,9 +23,10 @@ export type DetectedLoaderKind = LoaderChoice | "optifine" | "liteloader";
 /**
  * 实例此刻在做的事。inherited：别的实例正以它为基底（在那个实例的 inheritsFrom 链上），那个实例启动到游戏退出、
  * 补全、导入整合包或移到其他游戏目录期间，这个实例的启动、删除、改名、补全以 instance_busy 拒绝，detail.used_by 是正在用它的实例。
- * moving：正在移到其他游戏目录，与一切互斥。
+ * moving：正在移到其他游戏目录，与一切互斥。cloning：正在整份复制实例目录，只与另一份复制、inherited 并行。
+ * upgrading：正在升级游戏版本或回滚升级，与一切互斥。
  */
-export type InstanceActivity = "installing" | "repairing" | "renaming" | "deleting" | "launching" | "running" | "modifying" | "inherited" | "backing_up" | "moving";
+export type InstanceActivity = "installing" | "repairing" | "renaming" | "deleting" | "launching" | "running" | "modifying" | "inherited" | "backing_up" | "moving" | "cloning" | "upgrading";
 
 export interface LoaderDto {
   kind: DetectedLoaderKind;
