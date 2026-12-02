@@ -523,7 +523,7 @@ fn staged_bytes(items: &[PlanItem]) -> u64 {
 
 /// 更新做完后改订阅：降级写暂停，免得之后的检查又把玩家刚选的旧版本推回新版；下架信号指向别的版本时清掉，
 /// 换走之后它说的已不是当前版本；见过的最晚发布时刻取较晚的（发布时刻按字符串比，与新版本检查同一口径）。
-fn settle_subscription(
+pub(crate) fn settle_subscription(
     subscription: &mut Subscription,
     target: &VersionRef,
     downgrade: bool,

@@ -3,8 +3,10 @@
 //! 入口都只找实例目录、不读版本 JSON：应用中途断掉时版本 JSON 可能正被换下，此刻读不出，而处理中断与查看
 //! 状态恰恰要在这种时候能用。
 
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
+use petalfall_modpack::SafeRelativePath;
 use petalfall_modplatform::Platform;
 
 use super::apply::run_journal;
@@ -15,15 +17,18 @@ use super::disk::{DiskRequest, ledger_request, snapshot};
 use super::error::SyncError;
 use super::model::{
     BackupClear, BackupUsage, Binding, FinishMode, ManagedMod, PackLine, PathKey, RollbackTarget,
-    SyncOutcome, SyncStatus, VersionChoice, VersionRef,
+    StagingDir, SyncOutcome, SyncStatus, VersionChoice, VersionRef,
 };
 use super::policy::is_mod_path;
 use super::resume::{finish_journal, pending_apply};
+use super::staging::discard_staging;
 use super::store::{
-    BACKUP_RECORD_FILE, FollowLevel, HistoryEntry, JournalKind, Lenient, Pause, PauseReason,
-    Subscription, SyncState, backup_dir, list_backups, load_history, load_journal, load_state,
-    load_subscription, update_subscription,
+    ApplyJournal, BACKUP_RECORD_FILE, FollowLevel, HistoryEntry, JournalKind, Lenient, Pause,
+    PauseReason, SYNC_STAGING_DIR, Subscription, SyncState, backup_dir, list_backups, load_history,
+    load_journal, load_state, load_subscription, meta_dir, update_subscription,
 };
+use super::summary::is_downgrade_versions;
+use super::task::settle_subscription;
 use crate::error::{CoreError, Result};
 use crate::event::{EventSink, InstallPhase};
 use crate::facade::Petalfall;
@@ -229,7 +234,8 @@ impl Petalfall {
     }
 
     /// 完成或撤回上次没做完的更新（或回到上一版）。全程不看取消：日志从一开始就在，做到一半停下只会再留一份
-    /// 没做完的。完成的是一次回到上一版时，同样暂停跟随。
+    /// 没做完的。完成时按原流程补齐订阅状态（回滚写暂停；更新按降级写暂停、清过期下架信号、推后见过的最晚
+    /// 发布时刻并清理这次更新的暂存区）。
     pub async fn finish_modpack_update(
         &self,
         id: &str,
@@ -239,14 +245,42 @@ impl Petalfall {
         let phases = PhaseAnnouncer::new(events, vec![InstallPhase::ModpackSyncResume]);
         phases.enter(InstallPhase::ModpackSyncResume);
         let dir = self.existing_instance_dir(id).await?;
-        let kind = pending_apply(&dir).await?.map(|pending| pending.kind);
+        let journal = load_journal(&dir).await?;
         let now = now_millis();
         let outcome = finish_journal(&dir, id, mode, now).await?;
-        if mode == FinishMode::Complete && kind == Some(Lenient::Known(JournalKind::Rollback)) {
-            pause_after_rollback(&dir, now).await?;
+        if mode == FinishMode::Complete
+            && let Some(journal) = &journal
+        {
+            match journal.kind.known() {
+                Some(JournalKind::Rollback) => pause_after_rollback(&dir, now).await?,
+                Some(JournalKind::Update) => {
+                    let downgrade =
+                        is_downgrade_versions(journal.from_version.as_ref(), &journal.to_version);
+                    update_subscription(&dir, |subscription| {
+                        settle_subscription(subscription, &journal.to_version, downgrade, now);
+                    })
+                    .await?;
+                }
+                None => {}
+            }
         }
         // 中断的那次没走到轮换：完成后旧备份可能多出一份，回到上一版的那份 blob 已移回实例。
         rotate_backups(&dir, now).await?;
+        if mode == FinishMode::Complete
+            && let Some(journal) = &journal
+            && journal.kind == Lenient::Known(JournalKind::Update)
+        {
+            for root in staging_dirs_of(&dir, journal) {
+                let staging = StagingDir { root };
+                if let Err(err) = discard_staging(&staging).await {
+                    tracing::warn!(
+                        path = %staging.root.display(),
+                        error = %err,
+                        "删除这次整合包更新的暂存区失败"
+                    );
+                }
+            }
+        }
         phases.check()?;
         Ok(outcome)
     }
@@ -359,6 +393,35 @@ async fn pause_after_rollback(dir: &Path, now: u64) -> Result<()> {
         });
     })
     .await
+}
+
+/// 找出这次更新日志对应的暂存目录（都在 `.petalfall/sync-staging/` 下一层）：
+/// 步骤的 `staged` 记着实际放过文件的目录；没有放入文件的更新按目标版本与包 `sha512` 推回。
+fn staging_dirs_of(version_dir: &Path, journal: &ApplyJournal) -> BTreeSet<PathBuf> {
+    let mut dirs = BTreeSet::new();
+    let staging_root = meta_dir(version_dir).join(SYNC_STAGING_DIR);
+    for step in &journal.steps {
+        let Some(staged) = step.staged.as_deref() else {
+            continue;
+        };
+        let Ok(safe) = SafeRelativePath::new(staged) else {
+            continue;
+        };
+        let mut parts = safe.as_str().split('/');
+        if parts.next() == Some(SYNC_STAGING_DIR)
+            && let Some(sub) = parts.next()
+        {
+            dirs.insert(staging_root.join(sub));
+        }
+    }
+    if let Some(sha512) = journal.ledger_after.pack.sha512.as_deref() {
+        let sha_prefix: String = sha512.chars().take(8).collect();
+        let dir_name = format!("{}-{sha_prefix}", journal.to_version.version_id);
+        if SafeRelativePath::new(&dir_name).is_ok_and(|safe| !safe.as_str().contains('/')) {
+            dirs.insert(staging_root.join(dir_name));
+        }
+    }
+    dirs
 }
 
 /// 账本里落在 mods/ 顶层、不是「保持不要」、盘上在（原名或停用名）的 Mod。改没改过走对盘的快路径：大小与
@@ -1478,6 +1541,79 @@ mod tests {
             matches!(&again, Err(CoreError::PackSync(SyncError::NothingPending { id })) if id == INSTANCE),
             "{again:?}"
         );
+    }
+
+    /// 续做完成中断的降级更新：写降级暂停、清掉指向旧版本的下架信号、推后 latest_seen_published_at、删暂存区；
+    /// 撤回时不动订阅也不删暂存区。
+    #[tokio::test]
+    async fn completing_an_interrupted_downgrade_settles_subscription_and_discards_staging() {
+        let setup_downgrade = || async {
+            let fx = fixture(OFFLINE).await;
+            interrupted_update(&fx.dir, JournalKind::Update).await;
+            // 把日志两端对调成从 Ver2（2026-02-01）降到 Ver1（2026-01-01），并放一份整包在暂存区。
+            let mut journal = load_journal(&fx.dir).await.unwrap().unwrap();
+            journal.from_version = Some(v2());
+            journal.to_version = v1();
+            journal.history.from = Some(v2());
+            journal.history.to = v1();
+            save_journal(&fx.dir, &journal).await.unwrap();
+            put(
+                &meta_dir(&fx.dir),
+                &format!("{STAGING}/pack.mrpack"),
+                b"zip",
+            )
+            .await;
+            update_subscription(&fx.dir, |subscription| {
+                subscription.delisted = Some(DelistSignal {
+                    kind: Lenient::Known(DelistKind::Version),
+                    version_id: "Ver2".into(),
+                    seen_at: 1_767_229_000_000,
+                    extra: Default::default(),
+                });
+                subscription.latest_seen_published_at = Some("2025-12-01T00:00:00Z".into());
+            })
+            .await
+            .unwrap();
+            fx
+        };
+
+        // 完成降级：写 downgrade 暂停、清旧版本下架信号、更新 latest_seen_published_at、删暂存区。
+        let fx = setup_downgrade().await;
+        fx.petalfall
+            .finish_modpack_update(INSTANCE, FinishMode::Complete, None)
+            .await
+            .unwrap();
+        let subscription = load_subscription(&fx.dir).await.unwrap().unwrap();
+        assert_eq!(
+            subscription.paused.map(|pause| pause.reason),
+            Some(Lenient::Known(PauseReason::Downgrade))
+        );
+        assert_eq!(subscription.delisted, None);
+        assert_eq!(
+            subscription.latest_seen_published_at.as_deref(),
+            Some("2026-01-01T00:00:00Z")
+        );
+        assert!(
+            !meta_dir(&fx.dir).join(STAGING).exists(),
+            "完成更新后这次的暂存目录应已删掉"
+        );
+
+        // 撤回降级：不写暂停、保留原下架信号、保留暂存目录供下次复用。
+        let fx = setup_downgrade().await;
+        fx.petalfall
+            .finish_modpack_update(INSTANCE, FinishMode::Revert, None)
+            .await
+            .unwrap();
+        let subscription = load_subscription(&fx.dir).await.unwrap().unwrap();
+        assert_eq!(subscription.paused, None);
+        assert_eq!(
+            subscription
+                .delisted
+                .as_ref()
+                .map(|s| s.version_id.as_str()),
+            Some("Ver2")
+        );
+        assert!(meta_dir(&fx.dir).join(STAGING).exists());
     }
 
     /// 整合包卡的状态：建账来源、绑定、当前版本（取账本里的称呼）、跟随级别与暂停、下架信号、发布后被改过的

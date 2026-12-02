@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 use super::model::{
     Action, ConfirmReason, DiskSnapshot, ItemNote, LineChange, PackLine, Plan, PlanChoices,
-    PlanItem, PlanMod, PlanSummary, StashClass, VersionKey,
+    PlanItem, PlanMod, PlanSummary, StashClass, VersionKey, VersionRef,
 };
 use super::policy::{is_mod_path, is_script_path};
 use super::store::{HistoryEntry, HistoryKind, HistoryMod, Lenient, ModifiedVersion, Provenance};
@@ -228,15 +228,16 @@ pub fn history_entry(
 
 /// 发布时刻按字符串比：平台给的是同一种 UTC 写法，与检查新版本、版本下拉判「更新」同一口径，
 /// 两处对同一对版本的先后结论不会相反。任一端不知道就不算降级。
-fn is_downgrade(plan: &Plan) -> bool {
-    let current = plan
-        .from
-        .as_ref()
-        .and_then(|from| from.published_at.as_deref());
-    match (plan.target.published_at.as_deref(), current) {
+pub(crate) fn is_downgrade_versions(from: Option<&VersionRef>, target: &VersionRef) -> bool {
+    let current = from.and_then(|from| from.published_at.as_deref());
+    match (target.published_at.as_deref(), current) {
         (Some(target), Some(current)) => target < current,
         _ => false,
     }
+}
+
+fn is_downgrade(plan: &Plan) -> bool {
+    is_downgrade_versions(plan.from.as_ref(), &plan.target)
 }
 
 fn mod_projects(plan: &Plan, wanted: fn(Action) -> bool) -> HashSet<&str> {
