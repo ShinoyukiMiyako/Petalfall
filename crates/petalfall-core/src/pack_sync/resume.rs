@@ -93,7 +93,7 @@ async fn complete(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Resu
     })
 }
 
-/// 移回应用前：倒序把做了的与做了一半的撤回，写回应用前的账本与 modpack.json，删掉这次的备份，删日志。
+/// 移回应用前：倒序把做了的与做了一半的撤回，写回应用前的账本与 modpack.json，记撤回记录、删日志，最后删掉这次的备份。
 async fn revert(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Result<SyncOutcome> {
     let mut diverged = Vec::new();
     for step in journal.steps.iter().rev() {
@@ -126,9 +126,6 @@ async fn revert(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Result
         None => remove_state(cx.version_dir).await?,
     }
     write_instance_modpack(cx.version_dir, &journal.modpack_before).await?;
-    for backup_id in &journal.backup_ids {
-        store::remove_backup(cx.version_dir, backup_id).await?;
-    }
 
     let to = match &journal.from_version {
         Some(from) => from.clone(),
@@ -165,6 +162,18 @@ async fn revert(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Result
     };
     store::append_history_once(cx.version_dir, entry.clone()).await?;
     store::remove_journal(cx.version_dir).await?;
+    // 备份目录必须在删掉应用日志之后再删：若在删日志前中断、玩家改选「继续完成」，
+    // backup.json 必须仍在，否则新迁入的旧文件与玩家文件会变成 list_backups 看不见的孤儿目录。
+    // 日志已删代表撤回已完成；此处删不掉只记警告，留着完整的 backup.json 交给后续轮换清理。
+    for backup_id in &journal.backup_ids {
+        if let Err(err) = store::remove_backup(cx.version_dir, backup_id).await {
+            tracing::warn!(
+                backup_id = %backup_id,
+                error = %err,
+                "撤回完成后删除备份目录失败，留待后续轮换清理"
+            );
+        }
+    }
 
     Ok(SyncOutcome {
         version: entry.to,
@@ -1343,6 +1352,89 @@ mod tests {
                     "以停用名落地的启用条目偏离时仍应按启用名移出账本"
                 );
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn revert_interrupted_before_removing_journal_keeps_backups_usable_for_complete() {
+        use crate::pack_sync::backups::{backup_usage, rollback_target};
+
+        // 1. 写完账本与 modpack.json 后、写更新记录时失败：日志仍在，备份记录不能已被删掉。
+        let fx = Fixture::new().await;
+        fx.interrupt(3, false).await;
+        let history_path = store::meta_dir(&fx.version_dir).join(store::SYNC_HISTORY_FILE);
+        write(&history_path, b"{ broken");
+
+        assert!(
+            finish_journal(&fx.version_dir, NAME, FinishMode::Revert, NOW)
+                .await
+                .is_err()
+        );
+        assert!(
+            store::load_journal(&fx.version_dir)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(store::list_backups(&fx.version_dir).await.unwrap().len(), 2);
+
+        // 解除故障后改选「继续完成」：备份目录带着完整 backup.json，占用与回滚目标都正常。
+        std::fs::remove_file(&history_path).unwrap();
+        let outcome = finish_journal(&fx.version_dir, NAME, FinishMode::Complete, NOW)
+            .await
+            .unwrap();
+        assert!(outcome.unlinked.is_empty());
+        assert_eq!(store::list_backups(&fx.version_dir).await.unwrap().len(), 2);
+        let usage = backup_usage(&fx.version_dir).await.unwrap();
+        assert_eq!(usage.pack.len(), 1);
+        assert!(usage.pack[0].bytes > 0);
+        assert!(usage.player_bytes > 0);
+        let target = rollback_target(&fx.version_dir, "v2")
+            .await
+            .unwrap()
+            .expect("改选完成后应仍可回到上一版");
+        assert_eq!(target.pack_backup, PACK_BACKUP);
+        assert_eq!(target.player_backup.as_deref(), Some(PLAYER_BACKUP));
+
+        // 2. Windows 上只读共享打开 sync-journal.json，模拟恰好在删日志一步失败：备份记录同样仍在。
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+
+            let fx = Fixture::new().await;
+            fx.interrupt(3, false).await;
+            let journal_path = store::meta_dir(&fx.version_dir).join(SYNC_JOURNAL_FILE);
+            // FILE_SHARE_READ = 1：允许 load_journal 读，但拦住 remove_file。
+            let lock = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&journal_path)
+                .unwrap();
+
+            assert!(
+                finish_journal(&fx.version_dir, NAME, FinishMode::Revert, NOW)
+                    .await
+                    .is_err()
+            );
+            drop(lock);
+            assert!(
+                store::load_journal(&fx.version_dir)
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+            assert_eq!(store::list_backups(&fx.version_dir).await.unwrap().len(), 2);
+
+            finish_journal(&fx.version_dir, NAME, FinishMode::Complete, NOW)
+                .await
+                .unwrap();
+            assert_eq!(store::list_backups(&fx.version_dir).await.unwrap().len(), 2);
+            assert!(
+                rollback_target(&fx.version_dir, "v2")
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
         }
     }
 }
