@@ -23,7 +23,7 @@ use petalfall_instance::{
 };
 use petalfall_launch::logfile::LOGS_DIR;
 
-use crate::crashdiag::{CRASH_REPORT_FILE, CRASH_REPORTS_DIR};
+use crate::crashdiag::CRASH_REPORT_FILE;
 use crate::data_format::GuardMode;
 use crate::error::{CoreError, Result};
 use crate::event::{EventSink, InstallPhase};
@@ -46,8 +46,6 @@ pub(crate) const CLONE_STAGING_DIR: &str = "cloning";
 const STAGED_INSTANCE: &str = "instance";
 /// 未完成标记的文件名（`MarkerStore` 写在实例元数据目录下）。
 const MARKER_FILE: &str = "incomplete.json";
-/// 游戏自己在工作目录下写日志的目录，与启动器在元数据目录下记的会话日志不是一处。
-const GAME_LOGS_DIR: &str = "logs";
 
 /// 进程内正在用的暂存 token。开工清理残留时跳过它们：别的复制正往里写。
 static ACTIVE_TOKENS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
@@ -381,10 +379,8 @@ pub(crate) fn excluded_from_clone(id: &str, relative: &str) -> bool {
         return true;
     }
     let (first, rest) = relative.split_once('/').unwrap_or((relative, ""));
-    // natives 每次启动时重建；游戏自己写的日志与崩溃报告记的是原实例的游玩，复制弹窗也告诉玩家日志不随复制。
-    if first.strip_suffix("-natives") == Some(id)
-        || [GAME_LOGS_DIR, CRASH_REPORTS_DIR].contains(&first)
-    {
+    // natives 每次启动时重建。
+    if first.strip_suffix("-natives") == Some(id) {
         return true;
     }
     let second = rest.split_once('/').map_or(rest, |(second, _)| second);
@@ -662,8 +658,6 @@ mod tests {
     fn left_behind() -> Vec<String> {
         [
             "生存-natives/lwjgl.dll",
-            "logs/latest.log",
-            "crash-reports/crash-2026-10-29_19.04.12-client.txt",
             ".petalfall/logs/1798000000.log",
             ".petalfall/last-crash.json",
             ".petalfall/staging/1/a.jar",
@@ -810,10 +804,6 @@ mod tests {
         let excluded = [
             "生存-natives",
             "生存-natives/lwjgl.dll",
-            "logs",
-            "logs/latest.log",
-            "crash-reports",
-            "crash-reports/crash-2026-10-29_19.04.12-client.txt",
             ".petalfall/logs",
             ".petalfall/logs/1798000000.log",
             ".petalfall/last-crash.json",
@@ -842,7 +832,7 @@ mod tests {
             "mods/sodium.jar",
             "saves/世界/level.dat",
             "options.txt",
-            "config/logs/x.log",
+            "logs/latest.log",
             "1.21.1-natives/lwjgl.dll",
             "生存-natives-old/lwjgl.dll",
             ".petalfall",
