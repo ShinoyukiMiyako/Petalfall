@@ -13,18 +13,27 @@ import styles from "./plugins.module.css";
 
 type Setting<K extends PluginSettingDto["type"]> = Extract<PluginSettingDto, { type: K }>;
 
+/** 清单可能给出纯空白标题；控件的无障碍名不能为空，否则 Slider 会抛出参数异常。 */
+function settingAriaLabel(setting: PluginSettingDto): string {
+  if (setting.title.trim() !== "") return setting.title;
+  if (setting.key.trim() !== "") return setting.key;
+  return setting.type;
+}
+
 function ToggleSetting({ plugin, setting }: { plugin: PluginSummaryDto; setting: Setting<"toggle"> }) {
-  const write = useSettingWrite(settingValue(plugin, setting), setting.title, (value: boolean) => setSetting(plugin.id, setting.key, value));
+  const label = settingAriaLabel(setting);
+  const write = useSettingWrite(settingValue(plugin, setting), label, (value: boolean) => setSetting(plugin.id, setting.key, value));
   return (
     <SettingRow title={setting.title}>
-      <Toggle checked={write.value} onChange={write.set} ariaLabel={setting.title} />
+      <Toggle checked={write.value} onChange={write.set} ariaLabel={label} />
     </SettingRow>
   );
 }
 
 function ChoiceSetting({ plugin, setting }: { plugin: PluginSummaryDto; setting: Setting<"choice"> }) {
+  const label = settingAriaLabel(setting);
   const committed = settingValue(plugin, setting);
-  const write = useSettingWrite(committed, setting.title, (value: string) => setSetting(plugin.id, setting.key, value));
+  const write = useSettingWrite(committed, label, (value: string) => setSetting(plugin.id, setting.key, value));
   // 写入草稿或清单刷新时再次核对当前值仍在选项内，避免 Select 抛渲染异常
   const value = setting.options.some((option) => option.value === write.value)
     ? write.value
@@ -36,7 +45,7 @@ function ChoiceSetting({ plugin, setting }: { plugin: PluginSummaryDto; setting:
       <Select<string>
         className={styles.select}
         size="sm"
-        ariaLabel={setting.title}
+        ariaLabel={label}
         value={value}
         onChange={write.set}
         options={setting.options.map((option) => ({ value: option.value, label: option.label }))}
@@ -49,14 +58,15 @@ function ChoiceSetting({ plugin, setting }: { plugin: PluginSummaryDto; setting:
 const formatNumber = (value: number) => String(value);
 
 function NumberSetting({ plugin, setting }: { plugin: PluginSummaryDto; setting: Setting<"number"> }) {
-  const write = useSettingWrite(settingValue(plugin, setting), setting.title, (value: number) => setSetting(plugin.id, setting.key, value));
-  // 拖动期间读数实时跟随，松手才写入
+  const label = settingAriaLabel(setting);
+  const write = useSettingWrite(settingValue(plugin, setting), label, (value: number) => setSetting(plugin.id, setting.key, value));
+  // 拖动期间读数实时跟随，松手才写入；拖离又拖回原值松手时经 onDragEnd 清除拖动状态
   const [dragging, setDragging] = useState<number | null>(null);
   return (
     <SettingRow title={setting.title} stackOnCompact>
       <Slider
         className={styles.slider}
-        ariaLabel={setting.title}
+        ariaLabel={label}
         min={setting.min}
         max={setting.max}
         step={setting.step}
@@ -67,6 +77,7 @@ function NumberSetting({ plugin, setting }: { plugin: PluginSummaryDto; setting:
           setDragging(null);
           if (value !== write.value) write.set(value);
         }}
+        onDragEnd={() => setDragging(null)}
       />
     </SettingRow>
   );

@@ -165,6 +165,19 @@ describe("指针：跟手、钳制与松手提交", () => {
     expect(s.commits).toEqual([]);
   });
 
+  it("拖离起点又拖回原值松手时不触发 onCommit，但仍触发 onDragEnd", () => {
+    const s = spies();
+    const onDragEnd = vi.fn();
+    const { control } = mount({ initial: 20, onDragEnd }, s);
+    layout(control);
+    pointer(control, "pointerdown", xOf(50));
+    pointer(control, "pointermove", xOf(20));
+    pointer(control, "pointerup", xOf(20));
+    expect(s.changes).toEqual([50, 20]);
+    expect(s.commits).toEqual([]);
+    expect(onDragEnd).toHaveBeenCalledTimes(1);
+  });
+
   it("按下的跳位仍走过渡；拖出新值后撤掉过渡 1:1 跟手，松手恢复；不改值的抖动不撤", () => {
     const s = spies();
     const { control } = mount({ initial: 0 }, s);

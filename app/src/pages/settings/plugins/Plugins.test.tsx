@@ -13,10 +13,10 @@ import { ShellProvider, useNav, type NavApi } from "../../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../../state/launcher";
 import type { SettingsSection } from "../../../state/route";
-import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../../test/dom";
+import { render, setRect, stubMatchMedia, stubResizeObserver, type Rendered } from "../../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../../test/fake-bridge";
 import { callsOf, resetRecorder, settle } from "../../../test/launcher";
-import { KEY_COMMIT_DELAY_MS } from "../../../ui/Slider";
+import { KEY_COMMIT_DELAY_MS, SLIDER_THUMB } from "../../../ui/Slider";
 import { PickFolderProvider, type PickFolder } from "../../discover/platform";
 import SettingsPage from "../index";
 
@@ -592,6 +592,61 @@ describe("插件分区：详情", () => {
     await mount();
     await openDetail(BOARD_NAME);
     expect(button("服务器线路", dialog()).textContent).toContain("中国大陆");
+  });
+
+  it("数值设置项标题为空白时用键名兜底无障碍名，不崩页", async () => {
+    const overview = await boardOverview((plugin) => ({
+      ...plugin,
+      settings: plugin.settings.map((setting) => (setting.type === "number" ? { ...setting, title: "   " } : setting)),
+    }));
+    ipc.overrides.set("plugin_overview", () => overview);
+    await mount();
+    await openDetail(BOARD_NAME);
+    const slider = dialog().querySelector<HTMLInputElement>('input[type="range"][aria-label="refresh-minutes"]');
+    expect(slider).not.toBeNull();
+    expect(slider?.value).toBe("15");
+  });
+
+  it("数值滑杆拖离原值再拖回起点松手后清除拖动状态，后续外部刷新不被遮蔽", async () => {
+    Object.defineProperty(HTMLElement.prototype, "setPointerCapture", { configurable: true, value: () => undefined });
+    onTestFinished(() => {
+      delete (HTMLElement.prototype as { setPointerCapture?: unknown }).setPointerCapture;
+    });
+    const overview = await boardOverview((plugin) => ({ ...plugin }));
+    ipc.overrides.set("plugin_overview", () => overview);
+    await mount();
+    await openDetail(BOARD_NAME);
+
+    const slider = dialog().querySelector<HTMLInputElement>('input[type="range"][aria-label="刷新间隔（分钟）"]');
+    if (slider === null) throw new Error("没有刷新间隔滑杆");
+    const control = slider.parentElement as HTMLElement;
+    // min=5, max=60, step=5：可用宽度 110px，每 1 单位 2px，值 v 位于 SLIDER_THUMB/2 + (v - 5) * 2
+    setRect(control, { left: 0, top: 0, width: 110 + SLIDER_THUMB, height: 22 });
+    const xOf = (v: number) => SLIDER_THUMB / 2 + (v - 5) * 2;
+    const fire = (type: "pointerdown" | "pointermove" | "pointerup", clientX: number) => {
+      act(() => {
+        control.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX, pointerId: 1, button: 0 }));
+      });
+    };
+
+    expect(slider.value).toBe("15");
+    fire("pointerdown", xOf(30));
+    expect(slider.value).toBe("30");
+    fire("pointermove", xOf(15));
+    expect(slider.value).toBe("15");
+    fire("pointerup", xOf(15));
+    await flush();
+    expect(callsOf(ipc, "set_plugin_setting")).toEqual([]);
+
+    // 后端刷新将设置项改为 45：拖动状态已清除，控件应立刻显示 45
+    ipc.overrides.set("plugin_overview", () => ({
+      ...overview,
+      plugins: overview.plugins.map((p) => ({ ...p, settings_values: { ...p.settings_values, "refresh-minutes": 45 } })),
+    }));
+    const { invalidatePluginOverview } = await import("../../../state/queries/plugins");
+    act(() => invalidatePluginOverview());
+    await flush();
+    expect(slider.value).toBe("45");
   });
 
   it("移除先确认，确认后才调用、详情随之关闭", async () => {
