@@ -144,18 +144,18 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - 文件段固定文件名 `skin.png`、`Content-Type: image/png`（`png_part`）：规范允许服务器拿文件名当备注（有的皮肤站用作衣柜里的材质名），本地文件名常带真名，不发。请求体用 reqwest 的 `multipart` 特性拼，不手写。
 - 回音（`WriteReply`）：2xx 且正文是档案（只有正版给）为 `Profile`，带此刻启用的皮肤；2xx 而正文不是档案（外置规范的 204，正版的空正文）为 `Accepted`；401 为 `Unauthorized`。其余走错误：发送失败与超时为 `Http`；429 为 `RateLimited`，先于 5xx 判，不并进 `ServiceUnavailable`；5xx 为 `ServiceUnavailable`；正版 403 且正文含 Invalid app registration 为 `AppNotApproved`（与 Xbox 登录那一步同一认法），别的非 2xx 正文带 `errorMessage` 或 `error` 为 `TextureRejected`（带服务器原文），都没有为 `Response`（`HTTP {状态码}`）；外置的非 2xx 正文是 Yggdrasil 错误格式时为 `Yggdrasil`，否则为 `Response`。
 
-写请求只发一次：不经 `retry_async`，也不经令牌链的退避重试。皮肤接口没有事务，重发就是再换一次，外置站点可能再扣一次积分、往衣柜里再存一张；对 Mojang 成批地收 429 还可能被临时封禁。每次写请求另设 30 秒的整体时限（`SKIN_WRITE_TIMEOUT`）：共享客户端只限连接与两次读取的间隔，服务器一点点回字节时请求可以一直不结束，而写请求占着这个账户的续期闸。401 时至多再发一次：正版用 refresh token 重走一次令牌链后重发，第二次仍是 401 报 `Response`（`HTTP 401`）；外置先校验令牌，失效才刷新后重发，校验仍有效时报 `Response`（验证服务器拒绝了令牌），不刷新：刷新会让正在运行的游戏手里的旧令牌当场作废。
+写请求只发一次：不经 `retry_async`，也不经令牌链的退避重试。皮肤接口没有事务，重发就是再换一次，外置站点可能再扣一次积分、往衣柜里再存一张；对 Mojang 成批地收 429 还可能被临时封禁。每次写请求另设 30 秒的整体时限（`SKIN_WRITE_TIMEOUT`）：共享客户端只限连接与两次读取的间隔，服务器一点点回字节时请求可以一直不结束，而写请求占着这个账户的续期闸。401 时至多再发一次：正版用 refresh token 重走一次令牌链后重发，第二次仍是 401 报 `Response`（`HTTP 401`）；外置先校验令牌，仍有效时报 `Response`（验证服务器拒绝了令牌），不刷新：刷新会让正在运行的游戏手里的旧令牌当场作废；失效才刷新后重发，第二次仍是 401 同样报它。
 
-`Petalfall::change_skin`（`core/auth/skin_change.rs`）与续期排同一把闸：和续期一样在独立任务里跑（`renew_detached`），排这个账户的续期闸（键同样是数据目录加账户 uuid），进闸后读库、确保令牌、发写请求、读回、写回一口气做完。确保令牌照续期的做法：正版的 Minecraft 令牌过期才重走令牌链；外置先校验，无效才刷新，刷新照常经外置令牌轮换的闸登记，退出已关闸时报 `cancelled`。同一账户的启动、后台提前续期与手动刷新都排在它前后，不会拿同一份令牌各刷一次；调用方被取消时同续期一样先以 `cancelled` 返回，任务照样跑完写回。闸内的续期遇到凭据失效照续期的规矩把账户落成 `expired` 并报 `ReloginRequired`；写请求本身的失败一律不判令牌失效，不走被拒令牌的判定与落 `expired`：外置站点积分不够时也回 403 `ForbiddenOperationException`，原样报 `Yggdrasil` 错误，账户状态仍是正常。换皮肤的失败也不记进后台续期留给启动取走的失败（`AHEAD_FAILURES`），之后的启动照常自己续。换皮肤由界面发起，不发 `petalfall://account-changed`。
+`Petalfall::change_skin`（`core/auth/skin_change.rs`）与续期排同一把闸：和续期一样在独立任务里跑（`renew_detached`），排这个账户的续期闸（键同样是数据目录加账户 uuid），进闸后先看冷却（见下文），再读库、确保令牌、发写请求、读回、写回一口气做完。确保令牌照续期的做法：正版的 Minecraft 令牌过期才重走令牌链；外置先校验，无效才刷新，刷新照常经外置令牌轮换的闸登记，退出已关闸时报 `cancelled`。同一账户的启动、后台提前续期与手动刷新都排在它前后，不会拿同一份令牌各刷一次；调用方被取消时同续期一样先以 `cancelled` 返回，任务照样跑完写回。闸内的续期遇到凭据失效照续期的规矩把账户落成 `expired` 并报 `ReloginRequired`；写请求本身的失败一律不判令牌失效，不走被拒令牌的判定与落 `expired`：外置站点积分不够时也回 403 `ForbiddenOperationException`，原样报 `Yggdrasil` 错误，账户状态仍是正常。换皮肤的失败也不记进后台续期留给启动取走的失败（`AHEAD_FAILURES`），之后的启动照常自己续。换皮肤由界面发起，不发 `petalfall://account-changed`。
 
 外置账户上传前再读一次会话档案，`uploadableTextures` 不含 `skin` 时报 `TextureUploadNotAllowed`，不发写请求；清除不查。`skin_upload_options` 回答这个账户能传什么，不排续期闸：正版一期恒为 `{ skin: true, cape: false }`，不联网；外置读一次会话档案的 `uploadableTextures`（逗号分隔的 `skin`、`cape`，属性不存在时按规范是都不能传），角色不存在时两项都为 false。
 
-429 之后按账户冷却。`RateLimited` 的 `retry_after` 只认 `Retry-After` 的非负整数秒（`retry_after_secs`），HTTP 日期写法与缺省为 null。门面收到后给这个账户（键同续期闸）记一段冷却，服务器给了秒数按它，没给按 120 秒（`SKIN_COOLDOWN_DEFAULT`）；冷却期内再换直接报 `RateLimited`，`retry_after` 是剩下的秒数（向上取整），一个请求都不发。冷却表只在内存，重开即清：它只为限流期间不再撞上去，丢了的代价是多收一次 429，不值得落盘。前端按同一个默认值算到期时刻（`state/skin-change.ts` 的 `rateLimitedUntil`），到期之前「上传」与「恢复默认皮肤」不可用，写着剩余秒数。
+429 之后按账户冷却。`RateLimited` 的 `retry_after` 只认 `Retry-After` 的非负整数秒（`retry_after_secs`），HTTP 日期写法与缺省为 null。门面收到后给这个账户（键同续期闸）记一段冷却，服务器给了秒数按它，没给按 120 秒（`SKIN_COOLDOWN_DEFAULT`）；冷却期内再换直接报 `RateLimited`，`retry_after` 是剩下的秒数（向上取整，界面不会在到期前放开按钮），`step` 按这次的动作写「更换皮肤」或「恢复默认皮肤」，一个请求都不发。冷却在拿到续期闸之后才看：排在一次被限流的写请求后面的那次，拿到闸时冷却已经记下，同样不发。冷却表只在内存，重开即清：它只为限流期间不再撞上去，丢了的代价是多收一次 429，不值得落盘。前端在 `changeSkin` 收到 `RateLimited` 时按同一个默认值算出到期时刻（`state/skin-change.ts` 的 `rateLimitedUntil`），按账户记在状态层（`useSkinCooldownUntil`），这个账户换成功一次即清；弹窗关掉再打开、或从通知里换回上一张时撞上限流，到期之前弹窗的「上传」与「恢复默认皮肤」都不可用，写着剩余秒数。
 
 结果按读回的档案判定，回音是档案时直接拿它判，`Accepted` 与超时、断开（`Http`）都读回一次档案（正版 `GET /minecraft/profile`，经令牌链同样的重试；外置读会话档案）。上传算已生效：读回的地址非空且不同于换之前，或地址相同而草稿与旧皮肤缓存的像素相同（同一张图再传一次；规范要求材质地址按内容取名，换图必换地址）。恢复默认算已生效：读回没有皮肤，或地址不同于换之前。
 
-- 回音是档案或 `Accepted`：已生效就写回账户记录；没生效或读回失败照样报成功并带 `stale`，记录里的皮肤不动。服务器已经收下了图，只是读回的档案落后，或站点没按规范换地址，下次刷新或续期自然换上；前端另弹一条说明。
-- 回音是 `Http`：读回确认已生效就报成功，否则报 `Http`，context 改成「更换皮肤：未能确认是否已更换，已重新读取档案」，原因链沿用原来那个网络错误，`detail.network` 照常。
+- 回音是档案或 `Accepted`：已生效就写回账户记录；没生效或读回失败照样报成功并带 `stale`，记录里的皮肤不动，结果里的账户从库里重读一次（这期间账户被删时为空，`notes` 同时带 `stale` 与 `account_removed`）。服务器已经收下了图，只是读回的档案落后，或站点没按规范换地址，下次刷新或续期自然换上；前端另弹一条说明。
+- 回音是 `Http`：读回确认已生效就报成功，否则报 `Http`，context 改成「更换皮肤：未能确认是否已更换，已重新读取档案」（恢复默认时为「恢复默认皮肤：未能确认是否已恢复，已重新读取档案」），原因链沿用原来那个网络错误，`detail.network` 照常。
 - 收到 `RateLimited` 时记下冷却再原样报出；其余错误原样报出。
 
 写回用 `update_credential_account`，外置连同角色名一起按读回的会话档案更新。等回音期间账户被删时不写回、不报错，结果里的账户为空，库里不会冒出一个复活的账户。启动时的外置档案同步（`sync_authlib_profile_in_background`）不排续期闸，与上传撞在一起时可能把它先读到的旧皮肤写回去；下次刷新或同步就恢复，不为它另加机制。
