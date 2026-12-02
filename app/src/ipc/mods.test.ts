@@ -28,6 +28,7 @@ import {
   modDependencyReport,
   modUpdateChangelog,
   modVersionList,
+  planDependencyRepair,
   planInstall,
   removeMod,
   setModEnabled,
@@ -800,5 +801,63 @@ describe("依赖体检", () => {
 
   it("未安装的实例报 version_not_installed", async () => {
     expect(await failure(modDependencyReport("ghost"))).toMatchObject({ code: "version_not_installed" });
+  });
+});
+
+describe("补装计划", () => {
+  const SODIUM = "AANobbMI-0.5.3.jar";
+  const FABRIC_API = "P7dR8mSH-0.92.2.jar";
+  const LITHIUM = "gvQqBUqZ-0.11.2.jar";
+  const metadataOf = (fileName: string) => {
+    const file = mockInstance(MOCK_MOD_INSTANCE).files.find((f) => f.file_name === fileName);
+    if (file === undefined || file.metadata === null) throw new Error(`种子里没有 ${fileName} 的元数据`);
+    return file.metadata;
+  };
+
+  it("没有缺前置时计划为空", async () => {
+    expect(await planDependencyRepair(MOCK_MOD_INSTANCE)).toEqual({ targets: [], items: [], skipped: [], unresolved: [] });
+  });
+
+  it("前置被移除：按要求方当前版本重跑安装计划，只给缺的前置，主项不进 items", async () => {
+    await removeMod(MOCK_MOD_INSTANCE, FABRIC_API);
+    const plan = await planDependencyRepair(MOCK_MOD_INSTANCE);
+    expect(plan.targets).toEqual([
+      { platform: "modrinth", project_id: "AANobbMI", version_id: "sodium-053", file_name: SODIUM, title: "Sodium", download_bytes: 2_097_152 },
+    ]);
+    expect(plan.items.map((i) => [i.version.project_id, i.version.version_id, i.required_by, i.already_satisfied])).toEqual([["P7dR8mSH", "fapi-0927", "AANobbMI", false]]);
+    expect(plan.skipped).toEqual([]);
+    expect(plan.unresolved).toEqual([]);
+  });
+
+  it("前置只是停用了：不进计划，该做的是启用它", async () => {
+    await setModEnabled(MOCK_MOD_INSTANCE, FABRIC_API, false);
+    expect(await planDependencyRepair(MOCK_MOD_INSTANCE)).toEqual({ targets: [], items: [], skipped: [], unresolved: [] });
+  });
+
+  it("装不了的按 id 与原因合成一条：本地文件进 local_dependent，平台版本没声明进 not_declared", async () => {
+    metadataOf("handmade-1.0.jar").depends.push("cloth-config");
+    await setModEnabled(MOCK_MOD_INSTANCE, `${LITHIUM}.disabled`, true);
+    metadataOf(LITHIUM).depends.push("cloth-config");
+    const plan = await planDependencyRepair(MOCK_MOD_INSTANCE);
+    expect(plan.targets).toEqual([]);
+    expect(plan.unresolved).toEqual([
+      { id: "cloth-config", required_by: ["handmade-1.0.jar"], reason: "local_dependent" },
+      { id: "cloth-config", required_by: [LITHIUM], reason: "not_declared" },
+    ]);
+  });
+
+  it("要求方当前版本在平台上已下架进 version_gone", async () => {
+    await removeMod(MOCK_MOD_INSTANCE, FABRIC_API);
+    setMockVersionDelisted("modrinth", "AANobbMI", "sodium-053", true);
+    expect(await planDependencyRepair(MOCK_MOD_INSTANCE)).toEqual({
+      targets: [],
+      items: [],
+      skipped: [],
+      unresolved: [{ id: "fabric-api", required_by: [SODIUM], reason: "version_gone" }],
+    });
+  });
+
+  it("未安装的实例报 version_not_installed", async () => {
+    expect(await failure(planDependencyRepair("ghost"))).toMatchObject({ code: "version_not_installed" });
   });
 });

@@ -18,10 +18,12 @@
 //! 玩家给这个前置设了更新检查（忽略或锁定）时，作者钉了版本也不换，计划如实说明：更新不走确认计划，
 //! 换了玩家都不知道，他的设置就成了摆设。
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
-use petalfall_modplatform::{DependencyKind, ModLoader, ModVersionInfo, Platform, ReleaseChannel};
+use petalfall_modplatform::{
+    DependencyIssue, DependencyKind, ModLoader, ModVersionInfo, Platform, ReleaseChannel,
+};
 use serde::Serialize;
 
 use crate::compat::{
@@ -31,7 +33,7 @@ use crate::compat::{
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 use crate::ledger::{Ledger, LedgerEntry, UpdateHold};
-use crate::modfs::present;
+use crate::modfs::{ledger_key, present};
 use crate::modversions::sort_by_published_desc;
 use crate::starter::{FABRIC_API_PROJECT, QFAPI_PROJECT};
 
@@ -68,6 +70,67 @@ pub struct InstallPlan {
     /// 只在后端流转，确认计划的界面读完整的 `skipped`。
     #[serde(skip)]
     pub unmet: Vec<String>,
+}
+
+/// 补装时要重跑一次安装计划的要求方：它的当前版本已装，计划里只剩它缺的必需前置。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RepairTarget {
+    pub platform: Platform,
+    pub project_id: String,
+    /// 要求方当前装着的平台版本。
+    pub version_id: String,
+    /// 要求方在 mods 目录里的文件名。
+    pub file_name: String,
+    /// 工程标题；平台没返回为 `None`。
+    pub title: Option<String>,
+    /// 它要补的前置的下载总量；有一项平台没给大小时为 `None`。
+    pub download_bytes: Option<u64>,
+}
+
+/// 缺的前置为什么不能自动补装。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnresolvedReason {
+    /// 要求方没有平台来源（卷宗里没有它）。
+    LocalDependent,
+    /// 要求方的平台版本没有给出可装的必需前置。
+    NotDeclared,
+    /// 要求方当前装着的版本在平台上已不存在。
+    VersionGone,
+    /// 要求方来自 CurseForge，当前构建没有 CurseForge API key。
+    CurseforgeKeyMissing,
+}
+
+/// 一个不能自动补装的前置。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UnresolvedRequirement {
+    /// 缺的 mod id。
+    pub id: String,
+    /// 需要它的已启用文件名，排序去重。
+    pub required_by: Vec<String>,
+    pub reason: UnresolvedReason,
+}
+
+/// 缺前置的补装计划。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DependencyRepairPlan {
+    /// 要按当前版本重跑安装的要求方，按文件名排序。
+    pub targets: Vec<RepairTarget>,
+    /// 将要安装的前置，按（平台, 工程）去重；`required_by` 是带它进来的要求方工程。
+    pub items: Vec<PlannedItem>,
+    /// 各计划里没有照办的必需前置说明，去重。
+    pub skipped: Vec<String>,
+    /// 不能自动补装的前置，按（id, 原因）聚合，按 id 排序。
+    pub unresolved: Vec<UnresolvedRequirement>,
+}
+
+/// 同一个平台版本的要求方（同一个 jar 的几份拷贝）只算一次计划。
+struct RepairGroup<'a> {
+    entry: &'a LedgerEntry,
+    /// 这个版本在 mods 目录里的文件名，按文件名排序。
+    files: Vec<String>,
+    /// 这些文件缺的 mod id。
+    ids: BTreeSet<String>,
 }
 
 /// 判定依赖版本所需的实例事实。
@@ -470,6 +533,145 @@ impl Petalfall {
         })
     }
 
+    /// 缺前置的补装计划：对每个缺前置的要求方，按它在卷宗里的平台身份与当前版本重跑一次
+    /// [`Petalfall::plan_install`]。
+    ///
+    /// 要求方的当前版本已装，计划的主项恒为已满足，剩下没装的就是它在平台上声明、实例里没有的必需前置。
+    /// 描述文件里的 mod id 与平台工程标识对不上，这样不用另建一张 mod id 到工程的映射。只收提供方全都不在
+    /// 的缺前置：提供方只是停用了的，该做的是启用它，不是再装一份。
+    ///
+    /// 要求方没有平台身份、平台上已没有它当前的版本、没有 CurseForge key 时，它缺的前置进 `unresolved`；
+    /// 其余错误（断网、限流、5xx）照常冒泡：那是「查不到」，不是「装不了」。计划里没有照办的必需前置
+    /// 不论这个要求方能不能成为补装目标都进 `skipped`，玩家要知道是哪个前置卡住了。
+    pub async fn plan_dependency_repair(&self, version_id: &str) -> Result<DependencyRepairPlan> {
+        let report = self.mod_dependency_report(version_id).await?;
+        // 要求方文件名到它缺的 id；按文件名有序，计划与说明的顺序不随扫描顺序抖动。
+        let mut wanted: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for issue in &report.issues {
+            if let DependencyIssue::Missing {
+                id,
+                required_by,
+                disabled_providers,
+            } = issue
+                && disabled_providers.is_empty()
+            {
+                for file in required_by {
+                    wanted.entry(file.clone()).or_default().insert(id.clone());
+                }
+            }
+        }
+        let mut repair = DependencyRepairPlan {
+            targets: Vec::new(),
+            items: Vec::new(),
+            skipped: Vec::new(),
+            unresolved: Vec::new(),
+        };
+        if wanted.is_empty() {
+            return Ok(repair);
+        }
+
+        let ledger = self.ledger_store(version_id).load().await?;
+        let mut groups: Vec<RepairGroup> = Vec::new();
+        for (file, ids) in wanted {
+            let Some(entry) = ledger.find(ledger_key(&file)) else {
+                for id in &ids {
+                    note_unresolved(
+                        &mut repair.unresolved,
+                        id,
+                        UnresolvedReason::LocalDependent,
+                        std::slice::from_ref(&file),
+                    );
+                }
+                continue;
+            };
+            match groups.iter_mut().find(|group| {
+                group.entry.platform == entry.platform
+                    && group.entry.project_id == entry.project_id
+                    && group.entry.version_id == entry.version_id
+            }) {
+                Some(group) => {
+                    group.files.push(file);
+                    group.ids.extend(ids);
+                }
+                None => groups.push(RepairGroup {
+                    entry,
+                    files: vec![file],
+                    ids,
+                }),
+            }
+        }
+
+        for group in groups {
+            let entry = group.entry;
+            let installed = match self
+                .plan_install(
+                    version_id,
+                    entry.platform,
+                    &entry.project_id,
+                    &entry.version_id,
+                )
+                .await
+            {
+                Ok(installed) => installed,
+                Err(err) => {
+                    let Some(reason) = unresolved_reason(&err) else {
+                        return Err(err);
+                    };
+                    for id in &group.ids {
+                        note_unresolved(&mut repair.unresolved, id, reason, &group.files);
+                    }
+                    continue;
+                }
+            };
+            for note in installed.unmet {
+                if !repair.skipped.contains(&note) {
+                    repair.skipped.push(note);
+                }
+            }
+            let title = installed.items.first().and_then(|root| root.title.clone());
+            let pending: Vec<PlannedItem> = installed
+                .items
+                .into_iter()
+                .filter(|item| !item.already_satisfied && item.required_by.is_some())
+                .collect();
+            if pending.is_empty() {
+                for id in &group.ids {
+                    note_unresolved(
+                        &mut repair.unresolved,
+                        id,
+                        UnresolvedReason::NotDeclared,
+                        &group.files,
+                    );
+                }
+                continue;
+            }
+            repair.targets.push(RepairTarget {
+                platform: entry.platform,
+                project_id: entry.project_id.clone(),
+                version_id: entry.version_id.clone(),
+                file_name: group.files[0].clone(),
+                title,
+                download_bytes: pending.iter().map(|item| item.version.file_size).sum(),
+            });
+            for item in pending {
+                let known = repair.items.iter().any(|known| {
+                    known.version.platform == item.version.platform
+                        && known.version.project_id == item.version.project_id
+                });
+                if !known {
+                    repair.items.push(item);
+                }
+            }
+        }
+
+        for requirement in &mut repair.unresolved {
+            requirement.required_by.sort();
+            requirement.required_by.dedup();
+        }
+        repair.unresolved.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(repair)
+    }
+
     /// 解析一条必需依赖，连同作者钉的版本没被采用的原因（有的话）一起交回。
     ///
     /// 依赖声明里带了精确版本号时优先采用，不再择优：实例里没有这个前置时，那是作者测过的搭配。但它
@@ -654,6 +856,38 @@ pub(crate) fn project_gone(err: &CoreError) -> bool {
         CoreError::ModPlatform(petalfall_modplatform::Error::Status { status: 404, .. })
             | CoreError::ModVersionNotFound { .. }
     )
+}
+
+/// 补装计划里重跑要求方的安装计划失败时，哪些失败说的是「这个要求方装不了」：当前版本在平台上没了、
+/// 没有 CurseForge key。其余失败交回调用方冒泡。
+fn unresolved_reason(err: &CoreError) -> Option<UnresolvedReason> {
+    match err {
+        CoreError::ModVersionNotFound { .. } => Some(UnresolvedReason::VersionGone),
+        CoreError::ModPlatform(petalfall_modplatform::Error::CurseForgeKeyMissing) => {
+            Some(UnresolvedReason::CurseforgeKeyMissing)
+        }
+        _ => None,
+    }
+}
+
+/// 记一个不能自动补装的前置，同一个（id, 原因）合成一条。
+fn note_unresolved(
+    list: &mut Vec<UnresolvedRequirement>,
+    id: &str,
+    reason: UnresolvedReason,
+    files: &[String],
+) {
+    match list
+        .iter_mut()
+        .find(|known| known.id == id && known.reason == reason)
+    {
+        Some(known) => known.required_by.extend_from_slice(files),
+        None => list.push(UnresolvedRequirement {
+            id: id.to_owned(),
+            required_by: files.to_vec(),
+            reason,
+        }),
+    }
 }
 
 /// 从候选里挑该实例可用的最新版本。
@@ -3037,5 +3271,386 @@ mod tests {
         wrong_loader.loaders = vec![ModLoader::Forge];
         let beta = build("beta", ReleaseChannel::Beta, "2026-06-01T00:00:00Z");
         assert_eq!(id(vec![wrong_loader, beta]).as_deref(), Some("beta"));
+    }
+
+    const REPAIR_INSTANCE: &str = "1.20.1-fabric";
+
+    /// 在补装用的实例里写一个只带 fabric.mod.json 的 jar，`depends` 是它声明的必需前置。
+    async fn put_fabric_jar(
+        petalfall: &Petalfall,
+        file_name: &str,
+        mod_id: &str,
+        depends: &[&str],
+    ) {
+        use std::io::Write;
+        let mods_dir = petalfall.resolve_mods_dir(REPAIR_INSTANCE).await.unwrap();
+        tokio::fs::create_dir_all(&mods_dir).await.unwrap();
+        let depends: serde_json::Map<String, serde_json::Value> = depends
+            .iter()
+            .map(|id| ((*id).to_owned(), serde_json::Value::from("*")))
+            .collect();
+        let descriptor = serde_json::json!({
+            "schemaVersion": 1, "id": mod_id, "version": "1.0.0", "depends": depends
+        });
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(mods_dir.join(file_name)).unwrap());
+        zip.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(descriptor.to_string().as_bytes()).unwrap();
+        zip.finish().unwrap();
+    }
+
+    async fn save_repair_ledger(petalfall: &Petalfall, entries: Vec<LedgerEntry>) {
+        petalfall
+            .ledger_store(REPAIR_INSTANCE)
+            .save(&Ledger { entries })
+            .await
+            .unwrap();
+    }
+
+    /// 补装计划只列要求方缺的前置：要求方自己（主项）与它已装着的另一个前置都不进 items。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn repair_plan_lists_only_the_missing_dependency_of_an_identified_mod() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/projects"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                r#"[{"id":"rei","title":"Roughly Enough Items","description":"d","project_type":"mod","downloads":1},
+                    {"id":"cloth-config","title":"Cloth Config API","description":"d","project_type":"mod","downloads":1}]"#,
+            ))
+            .mount(&server)
+            .await;
+        mount_versions(
+            &server,
+            "rei",
+            &[modrinth_version(
+                "r1",
+                "rei",
+                "2026-01-01T00:00:00Z",
+                &["1.20.1"],
+                &["fabric"],
+                concat!(
+                    r#"{"project_id":"cloth-config","dependency_type":"required"},"#,
+                    r#"{"project_id":"architectury","dependency_type":"required"}"#
+                ),
+            )],
+        )
+        .await;
+        mount_versions(
+            &server,
+            "cloth-config",
+            &[modrinth_version(
+                "c1",
+                "cloth-config",
+                "2026-01-01T00:00:00Z",
+                &["1.20.1"],
+                &["fabric"],
+                "",
+            )],
+        )
+        .await;
+        mount_versions(
+            &server,
+            "architectury",
+            &[modrinth_version(
+                "a1",
+                "architectury",
+                "2026-01-01T00:00:00Z",
+                &["1.20.1"],
+                &["fabric"],
+                "",
+            )],
+        )
+        .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        put_fabric_instance(tmp.path(), REPAIR_INSTANCE).await;
+        let petalfall = petalfall_at(tmp.path(), server.uri());
+        put_fabric_jar(
+            &petalfall,
+            "rei.jar",
+            "roughlyenoughitems",
+            &["fabricloader", "cloth-config", "architectury"],
+        )
+        .await;
+        put_fabric_jar(&petalfall, "architectury.jar", "architectury", &[]).await;
+        save_repair_ledger(
+            &petalfall,
+            vec![
+                entry("rei.jar", "rei", "r1"),
+                entry("architectury.jar", "architectury", "a1"),
+            ],
+        )
+        .await;
+
+        let plan = petalfall
+            .plan_dependency_repair(REPAIR_INSTANCE)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            plan.targets,
+            vec![RepairTarget {
+                platform: Platform::Modrinth,
+                project_id: "rei".to_owned(),
+                version_id: "r1".to_owned(),
+                file_name: "rei.jar".to_owned(),
+                title: Some("Roughly Enough Items".to_owned()),
+                download_bytes: Some(1024),
+            }]
+        );
+        let items: Vec<(&str, &str, Option<&str>)> = plan
+            .items
+            .iter()
+            .map(|item| {
+                (
+                    item.version.project_id.as_str(),
+                    item.version.version_id.as_str(),
+                    item.required_by.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(items, vec![("cloth-config", "c1", Some("rei"))]);
+        assert_eq!(plan.items[0].title.as_deref(), Some("Cloth Config API"));
+        assert!(plan.skipped.is_empty());
+        assert!(plan.unresolved.is_empty());
+    }
+
+    /// 没有平台来源的要求方进 local_dependent，同一个 id 的要求方合成一条；提供方只是停用了的不进计划。
+    /// 全程不联网。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn repair_plan_reports_local_dependents_without_any_request() {
+        let server = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        put_fabric_instance(tmp.path(), REPAIR_INSTANCE).await;
+        let petalfall = petalfall_at(tmp.path(), server.uri());
+        put_fabric_jar(
+            &petalfall,
+            "handmade.jar",
+            "handmade",
+            &["cloth-config", "architectury"],
+        )
+        .await;
+        put_fabric_jar(&petalfall, "zz-local.jar", "zzlocal", &["cloth-config"]).await;
+        put_fabric_jar(&petalfall, "architectury.jar.disabled", "architectury", &[]).await;
+
+        let plan = petalfall
+            .plan_dependency_repair(REPAIR_INSTANCE)
+            .await
+            .unwrap();
+
+        assert!(plan.targets.is_empty());
+        assert!(plan.items.is_empty());
+        assert_eq!(
+            plan.unresolved,
+            vec![UnresolvedRequirement {
+                id: "cloth-config".to_owned(),
+                required_by: vec!["handmade.jar".to_owned(), "zz-local.jar".to_owned()],
+                reason: UnresolvedReason::LocalDependent,
+            }]
+        );
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    /// 要求方装不了的两种：当前版本在平台上已下架进 version_gone，平台版本没声明这个前置进 not_declared；
+    /// 同一个 id、原因不同的不合并。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn repair_plan_reports_delisted_and_undeclared_requirers() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/version/gone"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        mount_versions(
+            &server,
+            "beta",
+            &[modrinth_version(
+                "b1",
+                "beta",
+                "2026-01-01T00:00:00Z",
+                &["1.20.1"],
+                &["fabric"],
+                "",
+            )],
+        )
+        .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        put_fabric_instance(tmp.path(), REPAIR_INSTANCE).await;
+        let petalfall = petalfall_at(tmp.path(), server.uri());
+        put_fabric_jar(&petalfall, "a.jar", "alpha", &["cloth-config"]).await;
+        put_fabric_jar(&petalfall, "b.jar", "beta", &["cloth-config"]).await;
+        save_repair_ledger(
+            &petalfall,
+            vec![
+                entry("a.jar", "alpha", "gone"),
+                entry("b.jar", "beta", "b1"),
+            ],
+        )
+        .await;
+
+        let plan = petalfall
+            .plan_dependency_repair(REPAIR_INSTANCE)
+            .await
+            .unwrap();
+
+        assert!(plan.targets.is_empty());
+        assert!(plan.items.is_empty());
+        assert_eq!(
+            plan.unresolved,
+            vec![
+                UnresolvedRequirement {
+                    id: "cloth-config".to_owned(),
+                    required_by: vec!["a.jar".to_owned()],
+                    reason: UnresolvedReason::VersionGone,
+                },
+                UnresolvedRequirement {
+                    id: "cloth-config".to_owned(),
+                    required_by: vec!["b.jar".to_owned()],
+                    reason: UnresolvedReason::NotDeclared,
+                },
+            ]
+        );
+    }
+
+    /// 两个要求方缺同一个前置：两个都是补装目标，前置只列一次，记在先算的那个要求方名下。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn repair_plan_lists_a_shared_missing_dependency_once() {
+        let server = MockServer::start().await;
+        for project in ["alpha", "beta"] {
+            mount_versions(
+                &server,
+                project,
+                &[modrinth_version(
+                    &format!("{project}-1"),
+                    project,
+                    "2026-01-01T00:00:00Z",
+                    &["1.20.1"],
+                    &["fabric"],
+                    r#"{"project_id":"cloth-config","dependency_type":"required"}"#,
+                )],
+            )
+            .await;
+        }
+        mount_versions(
+            &server,
+            "cloth-config",
+            &[modrinth_version(
+                "c1",
+                "cloth-config",
+                "2026-01-01T00:00:00Z",
+                &["1.20.1"],
+                &["fabric"],
+                "",
+            )],
+        )
+        .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        put_fabric_instance(tmp.path(), REPAIR_INSTANCE).await;
+        let petalfall = petalfall_at(tmp.path(), server.uri());
+        put_fabric_jar(&petalfall, "a.jar", "alpha", &["cloth-config"]).await;
+        put_fabric_jar(&petalfall, "b.jar", "beta", &["cloth-config"]).await;
+        save_repair_ledger(
+            &petalfall,
+            vec![
+                entry("a.jar", "alpha", "alpha-1"),
+                entry("b.jar", "beta", "beta-1"),
+            ],
+        )
+        .await;
+
+        let plan = petalfall
+            .plan_dependency_repair(REPAIR_INSTANCE)
+            .await
+            .unwrap();
+
+        let targets: Vec<(&str, &str, Option<u64>)> = plan
+            .targets
+            .iter()
+            .map(|t| {
+                (
+                    t.project_id.as_str(),
+                    t.file_name.as_str(),
+                    t.download_bytes,
+                )
+            })
+            .collect();
+        assert_eq!(
+            targets,
+            vec![
+                ("alpha", "a.jar", Some(1024)),
+                ("beta", "b.jar", Some(1024))
+            ]
+        );
+        assert_eq!(plan.items.len(), 1);
+        assert_eq!(plan.items[0].version.project_id, "cloth-config");
+        assert_eq!(plan.items[0].required_by.as_deref(), Some("alpha"));
+        assert!(plan.unresolved.is_empty());
+    }
+
+    /// 补装计划只把「版本没了」与「没有 CurseForge key」当成装不了，其余失败交回去冒泡。
+    #[test]
+    fn only_a_gone_version_and_a_missing_key_count_as_unresolvable() {
+        assert_eq!(
+            unresolved_reason(&CoreError::ModVersionNotFound {
+                platform: "Modrinth",
+                project_id: "rei".to_owned(),
+                version_id: "gone".to_owned(),
+            }),
+            Some(UnresolvedReason::VersionGone)
+        );
+        assert_eq!(
+            unresolved_reason(&CoreError::ModPlatform(
+                petalfall_modplatform::Error::CurseForgeKeyMissing
+            )),
+            Some(UnresolvedReason::CurseforgeKeyMissing)
+        );
+        assert_eq!(
+            unresolved_reason(&CoreError::ModPlatform(
+                petalfall_modplatform::Error::Status {
+                    status: 503,
+                    url: "https://example.invalid".to_owned(),
+                }
+            )),
+            None
+        );
+    }
+
+    #[test]
+    fn repair_plan_serializes_with_ipc_field_names() {
+        let json = serde_json::to_value(DependencyRepairPlan {
+            targets: vec![RepairTarget {
+                platform: Platform::CurseForge,
+                project_id: "238222".to_owned(),
+                version_id: "100".to_owned(),
+                file_name: "jei.jar".to_owned(),
+                title: None,
+                download_bytes: None,
+            }],
+            items: Vec::new(),
+            skipped: Vec::new(),
+            unresolved: vec![UnresolvedRequirement {
+                id: "cloth-config".to_owned(),
+                required_by: vec!["jei.jar".to_owned()],
+                reason: UnresolvedReason::CurseforgeKeyMissing,
+            }],
+        })
+        .unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "targets": [{
+                    "platform": "curseforge", "project_id": "238222", "version_id": "100",
+                    "file_name": "jei.jar", "title": null, "download_bytes": null
+                }],
+                "items": [],
+                "skipped": [],
+                "unresolved": [{
+                    "id": "cloth-config", "required_by": ["jei.jar"],
+                    "reason": "curseforge_key_missing"
+                }]
+            })
+        );
     }
 }

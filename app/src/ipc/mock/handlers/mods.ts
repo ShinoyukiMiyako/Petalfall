@@ -8,6 +8,7 @@ import type { HistoryEvent } from "../../history";
 import type {
   Compatibility,
   DependencyIssue,
+  DependencyRepairPlan,
   InstallPlan,
   InstalledCopy,
   InstalledMod,
@@ -29,6 +30,7 @@ import type {
   StarterGroup,
   StarterLoader,
   StarterModsDto,
+  UnresolvedReason,
   UpdateCandidate,
   UpdateHold,
 } from "../../mods";
@@ -778,6 +780,70 @@ function dependencyReport(instance: MockInstance): ModDependencyReport {
   return { nodes, issues, orphans };
 }
 
+/**
+ * 缺前置的补装计划，口径同后端：只收提供方全都不在的缺前置，要求方按卷宗行的平台版本重跑一次安装计划（主项已满足），
+ * 剩下没装的就是要补的前置。同一平台版本的要求方只算一次，前置按平台与工程去重，装不了的按 id 与原因合成一条。
+ * 假后端没有 CurseForge key 的概念，不产出 curseforge_key_missing。
+ */
+function dependencyRepairPlan(instance: MockInstance): DependencyRepairPlan {
+  const wanted = new Map<string, Set<string>>();
+  for (const issue of dependencyReport(instance).issues) {
+    if (issue.kind !== "missing" || issue.disabled_providers.length > 0) continue;
+    for (const file of issue.required_by) wanted.set(file, (wanted.get(file) ?? new Set<string>()).add(issue.id));
+  }
+  const result: DependencyRepairPlan = { targets: [], items: [], skipped: [], unresolved: [] };
+  const unresolved = (ids: ReadonlySet<string>, reason: UnresolvedReason, files: readonly string[]): void => {
+    for (const id of [...ids].sort(byCodeUnit)) {
+      const known = result.unresolved.find((u) => u.id === id && u.reason === reason);
+      if (known) known.required_by.push(...files);
+      else result.unresolved.push({ id, required_by: [...files], reason });
+    }
+  };
+
+  const groups: { row: LedgerRow; files: string[]; ids: Set<string> }[] = [];
+  for (const [file, ids] of [...wanted.entries()].sort(([a], [b]) => byCodeUnit(a, b))) {
+    const row = instance.ledger.find((r) => r.file_name === ledgerKey(file));
+    if (row === undefined) {
+      unresolved(ids, "local_dependent", [file]);
+      continue;
+    }
+    const group = groups.find((g) => g.row.platform === row.platform && g.row.project_id === row.project_id && g.row.version_id === row.version_id);
+    if (group === undefined) groups.push({ row, files: [file], ids: new Set(ids) });
+    else {
+      group.files.push(file);
+      for (const id of ids) group.ids.add(id);
+    }
+  }
+
+  for (const { row, files, ids } of groups) {
+    let root: ModVersionInfo;
+    try {
+      root = findVersion(row.platform, row.project_id, row.version_id);
+    } catch (error) {
+      if (!(error instanceof IpcError) || error.code !== "mod_version_not_found") throw error;
+      unresolved(ids, "version_gone", files);
+      continue;
+    }
+    const planned = plan(instance, root);
+    for (const note of planned.unmet) if (!result.skipped.includes(note)) result.skipped.push(note);
+    const pending = planned.items.filter((i) => !i.already_satisfied && i.required_by !== null);
+    if (pending.length === 0) {
+      unresolved(ids, "not_declared", files);
+      continue;
+    }
+    let bytes: number | null = 0;
+    for (const item of pending) bytes = bytes === null || item.version.file_size === null ? null : bytes + item.version.file_size;
+    result.targets.push({ platform: row.platform, project_id: row.project_id, version_id: row.version_id, file_name: files[0], title: planned.items[0].title, download_bytes: bytes });
+    for (const item of pending) {
+      if (!result.items.some((known) => known.version.platform === item.version.platform && known.version.project_id === item.version.project_id)) result.items.push(item);
+    }
+  }
+
+  for (const requirement of result.unresolved) requirement.required_by = [...new Set(requirement.required_by)].sort(byCodeUnit);
+  result.unresolved.sort((a, b) => byCodeUnit(a.id, b.id));
+  return result;
+}
+
 /** 通道的稳定程度：正式版 0、测试版 1、预览版 2。 */
 const CHANNEL_RANK: Readonly<Record<ReleaseChannel, number>> = { release: 0, beta: 1, alpha: 2 };
 
@@ -1224,6 +1290,8 @@ export const handlers: MockHandlers = {
     const { items, skipped } = plan(instance, findVersion(platform, projectId, modVersionId));
     return { items, skipped };
   },
+  // 只读：不占实例，与 plan_install 一样
+  plan_dependency_repair: (args): DependencyRepairPlan => dependencyRepairPlan(mockInstance(requireString(args.versionId, "versionId"))),
 };
 
 export function reset(): void {

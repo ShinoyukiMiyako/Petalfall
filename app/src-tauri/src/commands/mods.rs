@@ -1,5 +1,5 @@
 //! 实例内的 Mod：列表、依赖体检、启停（含批量）、添加本地 jar、移除、更新检查设置、更新检查、更新日志与更新；
-//! 下载页的版本列表、落位矩阵与安装计划。
+//! 下载页的版本列表、落位矩阵与安装计划；缺前置的补装计划。
 //!
 //! 改动 mods 目录的命令（启停、移除、更新）在后端再守一道「游戏运行中不许改」：门面在动第一个文件前
 //! 探测占用，命中时这里报 [`MOD_FILE_BUSY`]，前端据此提示先关游戏，而不是把它当成普通 IO 故障。
@@ -10,6 +10,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use petalfall_core::deps::DependencyRepairPlan;
 use petalfall_core::mod_health::ModDependencyReport;
 use petalfall_core::modversions::ModVersionList;
 use petalfall_core::{
@@ -573,6 +574,16 @@ pub async fn plan_install(
     Ok(petalfall
         .plan_install(&version_id, platform, &project_id, &mod_version_id)
         .await?)
+}
+
+/// 缺前置的补装计划：对每个缺前置的要求方按它当前版本算一次安装计划。联网、只读，与 `plan_install` 一样不占实例。
+#[tauri::command]
+pub async fn plan_dependency_repair(
+    version_id: String,
+    facade: State<'_, Facade>,
+) -> Result<DependencyRepairPlan, CommandError> {
+    let petalfall = facade.snapshot().await;
+    Ok(petalfall.plan_dependency_repair(&version_id).await?)
 }
 
 /// 开局组合里一项能装的 Mod 与挑中的版本。
@@ -1591,6 +1602,47 @@ mod tests {
             .into();
 
         assert_eq!(err.code, code::VERSION_NOT_INSTALLED);
+    }
+
+    /// 补装计划的出参：本地文件缺的前置不联网就进 unresolved，原因按 serde 名下发；没装的实例照常报
+    /// version_not_installed。
+    #[tokio::test]
+    async fn dependency_repair_plan_serializes_and_keeps_the_regular_codes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (facade, mods_dir) = facade_with_instance(tmp.path()).await;
+        put_fabric_jar(
+            &mods_dir,
+            "handmade.jar",
+            json!({
+                "schemaVersion": 1, "id": "handmade", "version": "1.0.0",
+                "depends": { "fabricloader": ">=0.14", "cloth-config": ">=11" }
+            }),
+        );
+        let petalfall = facade.snapshot().await;
+
+        let plan =
+            serde_json::to_value(petalfall.plan_dependency_repair(VERSION_ID).await.unwrap())
+                .unwrap();
+        assert_eq!(
+            plan,
+            json!({
+                "targets": [],
+                "items": [],
+                "skipped": [],
+                "unresolved": [{
+                    "id": "cloth-config", "required_by": ["handmade.jar"],
+                    "reason": "local_dependent"
+                }]
+            })
+        );
+
+        let err: CommandError = petalfall
+            .plan_dependency_repair("ghost")
+            .await
+            .unwrap_err()
+            .into();
+        assert_eq!(err.code, code::VERSION_NOT_INSTALLED);
+        assert!(facade.is_unlocked());
     }
 
     #[test]
