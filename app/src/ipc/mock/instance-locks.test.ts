@@ -466,7 +466,7 @@ describe("mock 的游戏退出后自动备份与后端同序", () => {
 
     finish();
     expect(await activityOf(ISOLATED)).toBeNull();
-    expect(events).toEqual([{ instance_id: ISOLATED, backed_up: [WORLD], failed: [] }]);
+    expect(events).toEqual([{ session_id: "t-auto", instance_id: ISOLATED, backed_up: [WORLD], failed: [] }]);
     expect((await listWorldBackups(ISOLATED, WORLD)).backups).toHaveLength(before + 1);
     expect((await listWorldBackups(ISOLATED, WORLD)).backups[0].kind).toBe("auto");
   });
@@ -490,7 +490,7 @@ describe("mock 的游戏退出后自动备份与后端同序", () => {
     const events = await backupEvents();
     await launchGame(offline(ISOLATED, "t-none"));
     endMockGame(0, MINUTE);
-    expect(events).toEqual([{ instance_id: ISOLATED, backed_up: [], failed: [] }]);
+    expect(events).toEqual([{ session_id: "t-none", instance_id: ISOLATED, backed_up: [], failed: [] }]);
     expect(await activityOf(ISOLATED)).toBeNull();
   });
 
@@ -537,6 +537,21 @@ describe("mock 的存档读写互斥与后端同序", () => {
     expect([written.message, written.detail]).toEqual([`实例 ${SHARED_B} 正在向存档安装数据包，请稍后重试`, { id: SHARED_B, activity: "modifying" }]);
     unmark();
     expect((await withSaves("t-settled", SHARED_A)).path).toBe(OPTIONS.destination);
+  });
+
+  it("两局在跑、其中一局共用存档：带存档导出与备份都被挡，detail 指向共用存档的那一局；在跑的都隔离时放行", async () => {
+    // 种子列表里隔离的樱花生存排在 1.21 前面：只看遇到的第一局就会漏掉后面共用存档的那一局。
+    const isolated = acquireMockInstance(ISOLATED, "running");
+    const shared = acquireMockInstance(SHARED_A, "running");
+    const expected = { id: SHARED_A, activity: "running" };
+    expect((await rejection(withSaves("t-two", SHARED_B))).detail).toEqual(expected);
+    expect(await busy(backupWorld("t-backup", mockGameDir(), SHARED_B, "共用存档"))).toEqual([`实例 ${SHARED_A} 正在运行，请稍后重试`, expected]);
+    shared.release();
+
+    const alsoIsolated = acquireMockInstance(FABRIC, "running");
+    expect((await withSaves("t-isolated", SHARED_B)).path).toBe(OPTIONS.destination);
+    alsoIsolated.release();
+    isolated.release();
   });
 
   it("装数据包：备份中报 backing_up；存档正被读进整合包时报 modifying 并写明在导出；没勾存档的导出不挡", async () => {

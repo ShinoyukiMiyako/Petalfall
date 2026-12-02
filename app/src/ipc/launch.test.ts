@@ -15,12 +15,14 @@ import {
   onWorldBackup,
   playStats,
   QUICK_PLAY_UNSUPPORTED_CODE,
+  runningGame,
   stopGame,
   WORLD_BACKUP_EVENT,
   type GameExitEvent,
   type GameLogEvent,
   type LaunchArgs,
   type LaunchPhaseEvent,
+  type RunningGameDto,
   type WorldBackupEvent,
 } from "./launch";
 import { resetMocks } from "./mock";
@@ -104,35 +106,57 @@ describe("启动 mock", () => {
     expect(lines.filter((l) => l.source === "launcher").map((l) => l.text)).toEqual(["验证账户", "检查 Java", "校验游戏文件", "补全库文件", "下载缺失文件", "解压本地库", "生成启动参数", "启动游戏进程"]);
     expect(lines.at(-1)).toMatchObject({ source: "game", level: "info" });
     expect(logs.every((batch) => batch.version_id === "1.21")).toBe(true);
+    // 加载期间的启动器行与跑起来后的游戏输出都标着这一局的会话 id，即启动时的 taskId。
+    expect(logs.every((batch) => batch.session_id === "t-1")).toBe(true);
   });
 
-  it("游戏在加载或运行时再启动返回 busy，detail 指明占用者与阶段", async () => {
+  it("游戏在加载或运行时再启动返回 busy，detail 带原因、占用者与阶段；结束凭会话 id，查不到的 id 是空操作", async () => {
     const first = launchGame(offline("1.20.1-fabric", "t-a"));
     const whileLoading = await rejection(launchGame(offline("1.21", "t-b")));
     expect(whileLoading.code).toBe(BUSY_ERROR_CODE);
-    expect(whileLoading.detail).toEqual({ version_id: "1.20.1-fabric", phase: "loading" });
+    // 上限为 1 时先判上限：占用者还在加载也报 limit，与后端同序。
+    expect(whileLoading.detail).toEqual({ reason: "limit", version_id: "1.20.1-fabric", phase: "loading" });
+    expect(whileLoading.message).toBe("1.20.1-fabric 正在启动，同一时间只能运行一个游戏");
     await first;
 
     const whileRunning = await rejection(launchGame(offline("1.21", "t-c")));
     expect(whileRunning.code).toBe(BUSY_ERROR_CODE);
-    expect(whileRunning.detail).toEqual({ version_id: "1.20.1-fabric", phase: "running" });
+    expect(whileRunning.detail).toEqual({ reason: "limit", version_id: "1.20.1-fabric", phase: "running" });
+    expect(whileRunning.message).toBe("1.20.1-fabric 正在运行，同一时间只能运行一个游戏");
 
-    await stopGame();
-    expect(await launchGame(offline("1.21", "t-d"))).toEqual({ pid: 4242, offline: false });
+    // 被拒的启动没进会话表，拿它的 id 结束什么都不动，运行中的那一局还占着。
+    await stopGame("t-c");
+    expect((await rejection(launchGame(offline("1.21", "t-d")))).detail).toEqual({ reason: "limit", version_id: "1.20.1-fabric", phase: "running" });
+
+    await stopGame("t-a");
+    expect(await launchGame(offline("1.21", "t-e"))).toEqual({ pid: 4242, offline: false });
+  });
+
+  it("会话 id 已在表里：先于上限报 invalid_argument，detail 指向 taskId；表里那一局不受影响", async () => {
+    const { exits } = await recordEvents();
+    await launchGame(offline("1.21", "t-a"));
+    const duplicate = await rejection(launchGame(offline("1.20.1-Fabric", "t-a")));
+    expect([duplicate.code, duplicate.detail]).toEqual(["invalid_argument", { field: "taskId" }]);
+    await stopGame("t-a");
+    expect(exits).toEqual([{ session_id: "t-a", version_id: "1.21", exit_code: 1, crashed: false, killed: true, duration_ms: 0 }]);
   });
 
   it("结束游戏推送 killed 退出，不算崩溃也不留崩溃报告，游玩照记", async () => {
     const { exits } = await recordEvents();
     await launchGame(offline("1.21", "t-1"));
     vi.setSystemTime(new Date(2030, 5, 15, 12, 30, 0));
-    await stopGame();
-    expect(exits).toEqual([{ version_id: "1.21", exit_code: 1, crashed: false, killed: true, duration_ms: 30 * MINUTE }]);
+    await stopGame("t-1");
+    expect(exits).toEqual([{ session_id: "t-1", version_id: "1.21", exit_code: 1, crashed: false, killed: true, duration_ms: 30 * MINUTE }]);
     expect(await lastCrash("1.21")).toBeNull();
     expect((await lastLaunchLog("1.21"))?.ended?.outcome).toBe("killed");
     expect(await minutesToday()).toBe(30);
-    // 没有运行中的游戏时结束是空操作。
-    await stopGame();
+    // 这一局已经退出，再结束同一个会话 id 是空操作。
+    await stopGame("t-1");
     expect(exits).toHaveLength(1);
+  });
+
+  it("开机查询答新形状：mock 页面刷新即后端重开，没有接回的游戏，也没有读不出的记录", async () => {
+    expect(await runningGame()).toEqual({ games: [], broken_records: [] });
   });
 
   it("非 0 退出码即崩溃：退出事件前报告、日志结局与游玩时长都已写好", async () => {
@@ -140,7 +164,7 @@ describe("启动 mock", () => {
     await launchGame(offline("1.21", "t-1"));
     expect(await minutesToday()).toBe(0);
     endMockGame(3, 90 * MINUTE + 30_000);
-    expect(exits).toEqual([{ version_id: "1.21", exit_code: 3, crashed: true, killed: false, duration_ms: 90 * MINUTE + 30_000 }]);
+    expect(exits).toEqual([{ session_id: "t-1", version_id: "1.21", exit_code: 3, crashed: true, killed: false, duration_ms: 90 * MINUTE + 30_000 }]);
 
     const log = await lastLaunchLog("1.21");
     expect(log?.ended?.outcome).toBe("crashed");
@@ -211,7 +235,7 @@ describe("启动 mock", () => {
     expect(both.code).toBe("invalid_argument");
     const wrongType = await rejection(launchGame({ taskId: "t", versionId: 7, accountUuid: null, offlineName: "Steve", offlineFallback: false, quickPlay: null } as never));
     expect(wrongType.code).toBe("unknown");
-    // 被拒的启动不占槽。
+    // 被拒的启动不进会话表。
     expect(await launchGame(offline("1.21", "t-ok"))).toEqual({ pid: 4242, offline: false });
   });
 });
@@ -251,12 +275,12 @@ describe("以离线方式进单人 mock", () => {
     expect(launcher.filter((l) => l.level === "warn")).toHaveLength(1);
 
     // 一次性：那条失败记录已经用掉
-    await stopGame();
+    await stopGame("t-off");
     const again = await refusal(stored(HANAMI, "t-again", true));
     expect(again.detail).toEqual({ field: "offlineFallback", reason: "no_recent_failure", account: "Hanami_Walker" });
   });
 
-  it("没有失败记录：no_recent_failure，正文给出原因；被拒的启动不推阶段、不占槽", async () => {
+  it("没有失败记录：no_recent_failure，正文给出原因；被拒的启动不推阶段、不进会话表", async () => {
     const { phases } = await recordEvents();
     const error = await refusal(stored(HANAMI, "t-1", true));
     expect(error.detail).toEqual({ field: "offlineFallback", reason: "no_recent_failure", account: "Hanami_Walker" });
@@ -293,7 +317,7 @@ describe("以离线方式进单人 mock", () => {
   it("普通启动成功清掉记录", async () => {
     await failWith("account_refresh_network");
     expect(await launchGame(stored(HANAMI, "t-ok", false))).toEqual({ pid: 4242, offline: false });
-    await stopGame();
+    await stopGame("t-ok");
     const error = await refusal(stored(HANAMI, "t-off", true));
     expect(error.detail).toEqual({ field: "offlineFallback", reason: "no_recent_failure", account: "Hanami_Walker" });
   });
@@ -309,7 +333,7 @@ describe("以离线方式进单人 mock", () => {
     await failWith("account_service_down");
     failNextMockLaunch("account_relogin", { account: "Hanami_Walker" });
     expect(await launchGame(stored(HANAMI, "t-off", true))).toEqual({ pid: 4242, offline: true });
-    await stopGame();
+    await stopGame("t-off");
 
     await failWith("account_service_down");
     failNextMockLaunch("disk_full", { drive: "D:", needed_bytes: 1024 });
@@ -356,12 +380,12 @@ describe("以离线方式进单人 mock", () => {
     expect(await launchGame({ ...offline("樱花生存", "t-sp"), quickPlay: world })).toEqual({ pid: 4242, offline: false });
     expect(lastMockQuickPlay()).toEqual(world);
     expect(phases.map((p) => p.stage_index).at(-1)).toBe(8);
-    await stopGame();
+    await stopGame("t-sp");
     // 1.20 之前的版本只是不能直达存档，加入服务器照常
     const server = { kind: "multiplayer", address: " play.example:25570 " } as const;
     expect(await launchGame({ ...offline("RLCraft", "t-mp"), quickPlay: server })).toEqual({ pid: 4242, offline: false });
     expect(lastMockQuickPlay()).toEqual(server);
-    await stopGame();
+    await stopGame("t-mp");
     await launchGame(offline("1.21", "t-plain"));
     expect(lastMockQuickPlay()).toBeNull();
   });
@@ -384,12 +408,12 @@ describe("以离线方式进单人 mock", () => {
     expect(await launchGame(offline("1.21", "t-ok"))).toEqual({ pid: 4242, offline: false });
   });
 
-  it("直达检查与后端同序，在占住游戏槽、实例并登记任务之后：槽被占报 busy、实例在忙报 instance_busy；检查没过时全部放开", async () => {
+  it("直达检查与后端同序，在进会话表、占住实例并登记任务之后：表满报 busy、实例在忙报 instance_busy；检查没过时全部放开", async () => {
     const unsupportedWorld = { kind: "singleplayer", world_dir_name: "x" } as const;
     await launchGame(offline("1.21", "t-run"));
-    const slotTaken = await rejection(launchGame({ ...offline("RLCraft", "t-1"), quickPlay: unsupportedWorld }));
-    expect(slotTaken.code).toBe(BUSY_ERROR_CODE);
-    await stopGame();
+    const full = await rejection(launchGame({ ...offline("RLCraft", "t-1"), quickPlay: unsupportedWorld }));
+    expect([full.code, full.detail]).toEqual([BUSY_ERROR_CODE, { reason: "limit", version_id: "1.21", phase: "running" }]);
+    await stopGame("t-run");
 
     const installing = acquireMockInstance("RLCraft", "installing");
     const held = await rejection(launchGame({ ...offline("RLCraft", "t-2"), quickPlay: unsupportedWorld }));
@@ -400,7 +424,7 @@ describe("以离线方式进单人 mock", () => {
     const unsupported = await rejection(launchGame({ ...offline("RLCraft", "t-3"), quickPlay: unsupportedWorld }));
     expect(unsupported.code).toBe(QUICK_PLAY_UNSUPPORTED_CODE);
     expect(lastMockQuickPlay()).toBeNull();
-    // 任务已结束、实例与游戏槽都已放开
+    // 任务已结束、实例与会话都已放开
     expect(await cancelTask("t-3")).toBe(false);
     expect(() => acquireMockInstance("RLCraft", "renaming").release()).not.toThrow();
     expect(await launchGame(offline("RLCraft", "t-ok"))).toEqual({ pid: 4242, offline: false });
@@ -472,6 +496,7 @@ describe("降级启动的拒绝细节", () => {
 
 describe("自动备份事件", () => {
   const payload: WorldBackupEvent = {
+    session_id: "t-1",
     instance_id: "樱花生存",
     backed_up: ["New World"],
     failed: [{ world: "坏档", error: { code: "world_in_use", message: "此存档正被游戏打开，结束游戏后再试", detail: { path: "D:/saves/坏档" } } }],
@@ -495,27 +520,59 @@ describe("Tauri 窗口里", () => {
 
   it("onWorldBackup 订阅 petalfall://world-backup，只把负载交给处理函数", async () => {
     vi.mocked(tauriListen).mockImplementationOnce(async (_event, handler) => {
-      handler({ event: WORLD_BACKUP_EVENT, id: 1, payload: { instance_id: "a", backed_up: ["w"], failed: [] } });
+      handler({ event: WORLD_BACKUP_EVENT, id: 1, payload: { session_id: "t-1", instance_id: "a", backed_up: ["w"], failed: [] } });
       return () => undefined;
     });
     const got: WorldBackupEvent[] = [];
     await onWorldBackup((e) => got.push(e));
     expect(vi.mocked(tauriListen).mock.calls[0][0]).toBe("petalfall://world-backup");
-    expect(got).toEqual([{ instance_id: "a", backed_up: ["w"], failed: [] }]);
+    expect(got).toEqual([{ session_id: "t-1", instance_id: "a", backed_up: ["w"], failed: [] }]);
   });
 
-  it("launchGame 只传实例、账户、降级标记、直达目标与取消句柄；playStats 传 range 对象", async () => {
-    vi.mocked(tauriInvoke).mockResolvedValueOnce({ pid: 7, offline: false }).mockResolvedValueOnce({ pid: 8, offline: false }).mockResolvedValueOnce(null).mockResolvedValueOnce({});
+  it("launchGame 只传实例、账户、降级标记、直达目标与取消句柄；stopGame 只传会话 id；runningGame 不带参数；playStats 传 range 对象", async () => {
+    const running: RunningGameDto = {
+      games: [
+        {
+          session_id: "reattach-4242-133000000000000000",
+          version_id: "生存",
+          pid: 4242,
+          started_at: 1_719_999_000_000,
+          running_since: 1_719_999_009_000,
+          offline: false,
+          reattached: true,
+          account: { uuid: "00000000-0000-0000-0000-00000000a001", name: "Steve", account_type: "microsoft" },
+        },
+        {
+          session_id: "t-run",
+          version_id: "1.21",
+          pid: 7,
+          started_at: 1_720_000_000_000,
+          running_since: 1_720_000_005_000,
+          offline: true,
+          reattached: false,
+          account: { uuid: "00000000-0000-0000-0000-00000000a002", name: "Alex", account_type: "offline" },
+        },
+      ],
+      broken_records: [{ path: "D:/data/running-games/4242-1.json", moved_to: "D:/data/running-games/4242-1.broken.json", message: "missing field `process`" }],
+    };
+    vi.mocked(tauriInvoke)
+      .mockResolvedValueOnce({ pid: 7, offline: false })
+      .mockResolvedValueOnce({ pid: 8, offline: false })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(running)
+      .mockResolvedValueOnce({});
     // 调用方多塞的键（旧接口的内存参数）不会被转发：命令只收这六项。
     const extra = { ...offline("1.21", "t-run"), maxMemoryMb: 4096 } as unknown as LaunchArgs;
     expect(await launchGame(extra)).toEqual({ pid: 7, offline: false });
     expect(await launchGame({ ...offline("1.21", "t-qp"), quickPlay: { kind: "multiplayer", address: "play.example" } })).toEqual({ pid: 8, offline: false });
-    await stopGame();
+    await stopGame("t-run");
+    expect(await runningGame()).toEqual(running);
     await playStats({ from: "2026-10-01", to: "2026-10-31" });
     expect(vi.mocked(tauriInvoke).mock.calls).toEqual([
       ["launch_game", { taskId: "t-run", versionId: "1.21", accountUuid: null, offlineFallback: false, offlineName: "Steve", quickPlay: null }],
       ["launch_game", { taskId: "t-qp", versionId: "1.21", accountUuid: null, offlineFallback: false, offlineName: "Steve", quickPlay: { kind: "multiplayer", address: "play.example" } }],
-      ["stop_game", undefined],
+      ["stop_game", { sessionId: "t-run" }],
+      ["running_game", undefined],
       ["play_stats", { range: { from: "2026-10-01", to: "2026-10-31" } }],
     ]);
   });
