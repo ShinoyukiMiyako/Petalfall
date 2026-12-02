@@ -53,6 +53,14 @@ describe("排序与分组", () => {
     expect(sections[0].items.map((i) => i.id)).toEqual(["i1", "i2"]);
   });
 
+  it("插件组排在操作之后、账户之前；空查询时全列，有查询时按关键词匹配", () => {
+    const withPlugins = [...candidates, item("p1", "plugin", "刷新服务器公告", ["gonggao", "服务器公告板"]), item("p2", "plugin", "导出 Mod 清单", ["qingdan"])];
+    const sections = rankPalette("", withPlugins);
+    expect(sections.map((s) => s.group)).toEqual(["instance", "jump", "action", "plugin", "account"]);
+    expect(sections[3].items.map((i) => i.id)).toEqual(["p1", "p2"]);
+    expect(rankPalette("gonggao", withPlugins).map((s) => [s.group, s.items.map((i) => i.id)])).toEqual([["plugin", ["p1"]]]);
+  });
+
   it("有查询时资源组总在最后，不参与匹配", () => {
     const sections = rankPalette("钠", [...candidates, item("r", "resource", "在发现中搜索「钠」")]);
     expect(sections.map((s) => s.group)).toEqual(["resource"]);

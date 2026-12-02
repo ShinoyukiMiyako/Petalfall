@@ -31,6 +31,7 @@ import {
   type CrashCategoryName,
   type FailureFixKind,
 } from "../copy/flows";
+import { PLUGIN_COPY } from "../copy/plugins";
 import {
   accountFromDto,
   accountKindFromDto,
@@ -92,6 +93,7 @@ import type { InstalledRuntimeDto, JavaInstallationDto, RemoveJavaPathDto } from
 import * as launchIpc from "../ipc/launch";
 import { blockedFilesOf, claimBlockedFiles, claimBlockedFilesFromDownloads, downloadsFolder, parseBlockedFiles, type BlockedFileDto, type ClaimReportDto, type ModpackExportOptions, type ModpackExportOutcomeDto, type ModpackInstallOutcomeDto, type ModpackSource } from "../ipc/modpack";
 import * as modsIpc from "../ipc/mods";
+import * as pluginsIpc from "../ipc/plugins";
 import { completeFirstRun, isFirstRun, listPinnedServers, setPinnedServerInstance, setPinnedServers, type PinnedServerDto } from "../ipc/system";
 import * as tasksIpc from "../ipc/tasks";
 import type { CoreEvent } from "../ipc/tasks";
@@ -100,6 +102,7 @@ import { MANUAL_LOGIN, type DeviceLogin, type LoginIntent, type LoginKind, type 
 import { network as appNetwork, type NetworkMonitor } from "./online";
 import { MODPACK_SUMMARY_RESOURCE } from "./queries/discover";
 import { MODPACK_UPDATE_RESOURCE } from "./queries/modpack-follow";
+import { invalidatePluginOverview, PLUGIN_PANEL_RESOURCE } from "./queries/plugins";
 import { invalidate as invalidateResources, resources } from "./resource";
 import type { Route } from "./route";
 import { activeSession, activeSessions, anyGameActive, gameDirectoryBusy, sessionById, sessionOf } from "./selectors";
@@ -1490,6 +1493,7 @@ export class LauncherStore {
       launchIpc.onGameLog((e) => this.onGameLog(e)),
       launchIpc.onGameExit((e) => this.onGameExit(e)),
       launchIpc.onWorldBackup((e) => this.onWorldBackup(e)),
+      pluginsIpc.onPluginEvent((e) => this.onPluginEvent(e)),
     ];
     for (const sub of subscriptions) {
       sub.then(
@@ -2064,6 +2068,36 @@ export class LauncherStore {
     setClue(report === null ? { status: "unavailable" } : { status: "known", category });
     const body = category === null ? SESSION_COPY.noClue : crashClueLine(category);
     this.pushToast("error", TOAST_COPY.crashed(current()), body, toCrashPage());
+  }
+
+  /**
+   * 插件系统推来的事件，限流与第三方文字过滤已由后端做完。通知的标题只用落樱自己的文字，正文是插件给的：
+   * 过滤判为引导输入登录代码的不显示原文、换成警告；提到运行命令的原文照显示，警告放在原文前面，
+   * 通知正文只显示前几行，长原文挤不掉警告。宿主停用插件转成 warning 通知，插件状态随之重读。
+   */
+  private onPluginEvent(event: pluginsIpc.PluginEventDto): void {
+    switch (event.kind) {
+      case "notify": {
+        const title = PLUGIN_COPY.notifyTitle(event.plugin_name);
+        if (event.screened === "device_code") this.pushToast("warning", title, PLUGIN_COPY.screenedDeviceCode);
+        else if (event.screened === "run_command") this.pushToast("warning", title, `${PLUGIN_COPY.screenedRunCommand}${event.text}`);
+        else this.pushToast(event.tone, title, event.text);
+        return;
+      }
+      case "disabled":
+        this.pushToast("warning", PLUGIN_COPY.disabled[event.reason](event.plugin_name));
+        invalidatePluginOverview();
+        return;
+      case "registry_changed":
+        invalidatePluginOverview();
+        return;
+      case "panel_changed": {
+        // 不带实例的变更作用于这个面板在所有实例上的界面（资源键按冒号分段前缀失效）
+        const panel = `${PLUGIN_PANEL_RESOURCE}:${event.plugin_id}:${event.panel_id}`;
+        invalidateResources(event.instance_id === null ? panel : `${panel}:${event.instance_id}`);
+        return;
+      }
+    }
   }
 
   // ---------------------------------------------------------------- 会话计时
