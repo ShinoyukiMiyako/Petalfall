@@ -918,8 +918,19 @@ impl PluginRuntimeManager {
     async fn ensure_developer_mode(&self) -> Result<(), PluginError> {
         let system = &self.inner.system;
         system.ensure_running().await?;
-        // 开发者模式只经概览对外；这两个开发者工具不常用，多读几份清单无妨。
-        if system.overview().await?.developer_mode {
+        let data_dir = system.paths().data_dir().to_path_buf();
+        let registry_path = system.paths().registry();
+        let loaded =
+            tokio::task::spawn_blocking(move || crate::registry::load_or_recover(&data_dir))
+                .await
+                .map_err(|err| match err.try_into_panic() {
+                    Ok(panic) => std::panic::resume_unwind(panic),
+                    Err(err) => PluginError::Io {
+                        path: registry_path,
+                        source: std::io::Error::other(err),
+                    },
+                })??;
+        if loaded.registry.developer_mode {
             Ok(())
         } else {
             Err(PluginError::DeveloperModeRequired)
@@ -1837,6 +1848,49 @@ mod tests {
             h.manager.validate_view("{}").await,
             Err(PluginError::DeveloperModeRequired)
         ));
+    }
+
+    #[tokio::test]
+    async fn developer_tools_survive_broken_or_missing_plugin_manifests() {
+        let dir = tempfile::tempdir().unwrap();
+        let logger = inline(
+            dir.path(),
+            "logger",
+            json!([]),
+            &text_panel("console.info('排错日志'); return 'ok';"),
+        );
+        let broken = inline(dir.path(), "broken", json!([]), &text_panel("return 'x';"));
+        let missing = inline(
+            dir.path(),
+            "missing",
+            json!([]),
+            &text_panel("return 'y';"),
+        );
+        let h = start(dir, &[logger, broken.clone(), missing.clone()]).await;
+
+        render(&h, "org.example.logger").await.unwrap();
+        std::fs::write(broken.join(MANIFEST_FILE), b"{ not valid json").unwrap();
+        std::fs::remove_dir_all(&missing).unwrap();
+
+        assert!(
+            h.manager
+                .validate_view(r#"{"type": "text", "text": "正常文本"}"#)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            h.manager
+                .log("org.example.logger")
+                .await
+                .unwrap()
+                .text
+                .contains("INFO  排错日志")
+        );
+        assert_eq!(
+            h.manager.log("org.example.broken").await.unwrap().text,
+            ""
+        );
     }
 
     #[tokio::test]
