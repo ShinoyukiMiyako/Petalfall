@@ -82,7 +82,7 @@ textarea,
 
 /* 系统对比度主题（forced colors）：系统接管颜色时去掉 box-shadow，组件用阴影画的聚焦环与选中外圈都会消失，
  * 这里统一补系统色的 outline。各组件的基础规则多写了 outline: none，特异性与这里相同、又排在后面，
- * 所以两条都带 !important；只在对比度主题下生效，平时不碰组件自己的样式。
+ * 所以各条都带 !important；只在对比度主题下生效，平时不碰组件自己的样式。
  * 选中态写在聚焦环之前：同一个控件既选中又有键盘焦点时，后写的聚焦环胜出，焦点位置不被内描盖住。 */
 @media (forced-colors: active) {
   [aria-checked="true"],
@@ -91,6 +91,19 @@ textarea,
   [aria-current="page"] {
     outline: 2px solid Highlight !important;
     outline-offset: -2px !important;
+  }
+
+  /* 下拉列表与菜单的方向键高亮项：焦点留在容器上，当前项由 aria-activedescendant 指出，平时只靠半透明叠层底色标出，
+   * 系统把底色换成 Canvas 后看不出停在哪一项。按系统列表的做法铺 Highlight，项内各自上了色的字与图标一并换成 HighlightText；
+   * 系统色不受强制配色改写；组件里给高亮项与项内元素上色的规则特异性更高，同样带 !important。
+   * 高亮项同时是已选项时内描与底同色，靠项内的勾区分。 */
+  [data-highlight] {
+    background-color: Highlight !important;
+    color: HighlightText !important;
+  }
+
+  [data-highlight] * {
+    color: HighlightText !important;
   }
 
   :focus-visible {

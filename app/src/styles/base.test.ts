@@ -61,12 +61,17 @@ function forcedColorsRules(path: string): { selectors: string[]; decls: Record<s
 }
 
 describe("系统对比度主题（forced colors）", () => {
-  it("全局补系统色 outline：选中态内描在前、键盘聚焦环在后，两条都带 !important 压过组件基础规则里的 outline: none", () => {
+  it("全局补系统色 outline：选中态内描在前、键盘聚焦环在后，都带 !important 压过组件基础规则里的 outline: none；下拉与菜单的方向键高亮项铺 Highlight 底、项内字与图标换 HighlightText", () => {
     expect(forcedColorsRules("./base.css")).toEqual([
       {
         selectors: ['[aria-checked="true"]', '[aria-selected="true"]', '[aria-pressed="true"]', '[aria-current="page"]'],
         decls: { outline: "2px solid Highlight !important", "outline-offset": "-2px !important" },
       },
+      {
+        selectors: ["[data-highlight]"],
+        decls: { "background-color": "Highlight !important", color: "HighlightText !important" },
+      },
+      { selectors: ["[data-highlight] *"], decls: { color: "HighlightText !important" } },
       {
         selectors: [":focus-visible"],
         decls: { outline: "2px solid Highlight !important", "outline-offset": "2px !important" },
