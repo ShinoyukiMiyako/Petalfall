@@ -20,8 +20,8 @@
 //! | 4 | `PlayerName` / `PlayerUuid` / `Secret` | `--username`、`--uuid`、`--xuid` 后的值，`Setting user: ` 后的名字，会话 id 里的 uuid | `<玩家名>` / `<玩家UUID>` / `<已隐藏>` |
 //! | 5 | `LoginName` | 外置登录填写的用户名或邮箱按值 | `<登录名>` |
 //! | 6 | `Email` | 邮箱形状 | `<邮箱>` |
-//! | 7 | `OsUser` | `X:\Users\`、`X:\Documents and Settings\` 之后的一段 | 前缀加 `<用户名>` |
-//! | 8 | `OsUser` | Windows 用户名按值 | `<用户名>` |
+//! | 7 | `OsUser` | Windows 用户名按值 | `<用户名>` |
+//! | 8 | `OsUser` | `X:\Users\`、`X:\Documents and Settings\` 之后的一段 | 前缀加 `<用户名>` |
 //! | 9 | `ComputerName` | 计算机名按值 | `<计算机名>` |
 //! | 10 | `PlayerUuid` | 已知 UUID 按值 | `<玩家UUID>` |
 //! | 11 | `PlayerName` | 已知玩家名按值 | `<玩家名>` |
@@ -33,14 +33,15 @@
 //! 按值认的名字（玩家名、登录名、Windows 用户名、计算机名）不分大小写，长的先认。少于 3 个字符的不认，通用的 Windows
 //! 用户名（administrator、admin、user、users、owner、guest、default、public）与玩家名（player、steve、alex）也不认：
 //! 它们不指向个人，按值认会把日志里同样的字样全换掉；形状规则仍照常处理它们。命中处前后紧挨着 ASCII 字母、数字或
-//! 下划线时不算（`Steve` 不命中 `Steven`、`Steve_2`）。同一个值也是玩家名时只按玩家名认：路径里的那段由规则 7 计作
+//! 下划线时不算（`Steve` 不命中 `Steven`、`Steve_2`）。同一个值也是玩家名时只按玩家名认：路径里的那段由规则 8 计作
 //! Windows 用户名，正文里出现的多半是游戏里的玩家。密钥少于 8 个字符的不认，区分大小写；UUID 带不带连字符都认，
 //! 不分大小写。
 //!
 //! 用户目录段：盘符加一个或多个 `\` 或 `/`（JSON 转义过的 `\\` 与 Java 的 `file:/C:/Users/` 都认得）、`Users` 或
 //! `Documents and Settings`、再一个或多个分隔符，之后到 `\`、`/`、引号、`<`、`>`、`:`、`|`、`*`、`?` 或换行为止的
 //! 一段换掉，前缀保留；8.3 短名同样是这一段。段后紧跟路径分隔符时整段都是目录名，可以带空格；否则路径到此为止，
-//! 后面可能是正文，只换到第一个空白。`Public`、`Default`、`Default User`、`All Users` 是系统目录，不换。
+//! 后面可能是正文，只换到第一个空白。本机账户的名字此前已由规则 7 按值整段换掉，换成的标记以 `<` 开头、不再算作
+//! 这一段，所以只换到第一个空白的只有别的账户。`Public`、`Default`、`Default User`、`All Users` 是系统目录，不换。
 //!
 //! IP：四段式的版本号（`17.0.8.1`、`jei-15.2.0.27.jar`）与 IPv4 长得一样，所以 IPv4 要看上下文。前面不能紧挨着字母、
 //! 数字、`_`、`.`、`-`，后面不能紧跟数字或「`.` 加数字」；并且满足其一：后接 `:` 或 `, ` 加 1 到 5 位数字的端口，
@@ -257,7 +258,7 @@ static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
         .expect("内置正则必须可编译")
 });
 
-/// 规则 7：用户目录的前缀与其后的一段。段取到哪里在回调里定。
+/// 规则 8：用户目录的前缀与其后的一段。段取到哪里在回调里定。
 static USER_DIR: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"(?i)(?P<prefix>[A-Z]:[\\/]+(?:Users|Documents and Settings)[\\/]+)(?P<segment>[^\\/"'<>:|*?\r\n]+)"#,
@@ -346,9 +347,11 @@ impl Redactor {
         self.login_names
             .replace(text, RedactionKind::LoginName, &mut stats);
         replace_emails(text, &mut stats);
-        replace_user_dirs(text, &mut stats);
+        // 本机账户的名字先按值整段换：路径以引号或行尾收尾时用户目录段只取到第一个空白，先换段的话带空格的名字只剩
+        // 后半截，按值也认不出了。
         self.os_user_names
             .replace(text, RedactionKind::OsUser, &mut stats);
+        replace_user_dirs(text, &mut stats);
         self.computer_names
             .replace(text, RedactionKind::ComputerName, &mut stats);
         self.player_uuids
@@ -556,7 +559,7 @@ fn replace_emails(text: &mut String, stats: &mut RedactionStats) {
     });
 }
 
-/// 规则 7：用户目录段。段后紧跟分隔符时整段是目录名；否则只取到第一个空白，后面可能是正文。
+/// 规则 8：用户目录段。段后紧跟分隔符时整段是目录名；否则只取到第一个空白，后面可能是正文。
 fn replace_user_dirs(text: &mut String, stats: &mut RedactionStats) {
     substitute(text, &USER_DIR, stats, |haystack, caps| {
         let segment = &caps["segment"];
@@ -1152,6 +1155,24 @@ mod tests {
             (
                 r"user.home=C:\Users\<用户名>".to_owned(),
                 stats_of(&[(OsUser, 1)])
+            )
+        );
+    }
+
+    #[test]
+    fn the_local_user_name_with_a_space_is_hidden_whole_where_the_path_ends() {
+        let redactor = Redactor::new(RedactionInputs {
+            os_user_names: vec!["Shinobu Test".into()],
+            ..Default::default()
+        });
+        assert_eq!(
+            run(
+                &redactor,
+                "USERPROFILE=C:\\Users\\Shinobu Test\nuser.home=\"C:\\Users\\Shinobu Test\""
+            ),
+            (
+                "USERPROFILE=C:\\Users\\<用户名>\nuser.home=\"C:\\Users\\<用户名>\"".to_owned(),
+                stats_of(&[(OsUser, 2)])
             )
         );
     }
