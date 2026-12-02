@@ -1,0 +1,68 @@
+{
+  "format": "petalfall-revocations",
+  "serial": 5,
+  "issued_at": "2026-12-22T08:00:00Z",
+  "entries": [
+    "not-an-object",
+    {
+      "action": "block"
+    },
+    {
+      "kind": "project",
+      "action": "block",
+      "platform": "unknown_platform",
+      "project_id": "abc"
+    },
+    {
+      "kind": "project",
+      "action": "block",
+      "platform": "modrinth"
+    },
+    {
+      "kind": "project",
+      "platform": "modrinth",
+      "project_id": "missing_action"
+    },
+    {
+      "kind": "version",
+      "action": "block",
+      "platform": "curseforge",
+      "project_id": "12345"
+    },
+    {
+      "kind": "file",
+      "action": "block"
+    },
+    {
+      "kind": "file",
+      "action": "block",
+      "sha1": "too_short"
+    },
+    {
+      "kind": "file",
+      "action": "block",
+      "sha1": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    },
+    {
+      "kind": "file",
+      "action": "block",
+      "sha1": "0123456789abcdef0123456789abcdef01234567",
+      "sha512": "bad_sha512"
+    },
+    {
+      "kind": "switch",
+      "action": "stop_source"
+    },
+    {
+      "kind": "switch",
+      "action": "stop_source",
+      "platform": "other"
+    },
+    {
+      "kind": "project",
+      "action": "block",
+      "platform": "curseforge",
+      "project_id": "777777"
+    }
+  ]
+}

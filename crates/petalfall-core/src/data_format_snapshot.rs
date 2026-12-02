@@ -1,9 +1,9 @@
 //! 落盘类型的快照守卫：改了写进数据目录或游戏目录的类型，却忘了判断要不要加数据格式号时，这里的测试会挂。
 //!
-//! 覆盖本 crate 写下的十七种文件，每种在 `testdata/data-format/current/` 下有一份样本：
+//! 覆盖本 crate 写下的十八种文件，每种在 `testdata/data-format/current/` 下有一份样本：
 //! - 数据目录：全局配置 `config.json`、游玩记录 `playtime.json`、运行中游戏的记录 `running-game.json`、
 //!   模板元数据 `templates/default/template.json`、移动日志 `moves/<token>.json`（文件名随每次移动变，样本叫
-//!   `move-journal.json`）。
+//!   `move-journal.json`）、吊销列表拉取时刻 `revocations/fetched.json`（样本叫 `revocations-fetched.json`）。
 //! - 游戏目录：依赖版本记录 `.petalfall/base-versions.json`；每个实例 `versions/<id>/.petalfall/` 下的最近一次
 //!   崩溃报告 `last-crash.json`、整合包信息 `modpack.json`、来源卷宗 `ledger.json`、变更历史 `history.json`、
 //!   最近一次升级游戏版本的记录 `upgrade.json`，以及整合包就地更新的订阅 `subscription.json`、归属账本
@@ -84,6 +84,7 @@ use crate::playtime::{
     DayRecord, DirectoryBook, InstanceRecord, PLAYTIME_FILE, PLAYTIME_FORMAT, PlayBook, PlayLibrary,
 };
 use crate::reattach::{RECORD_FORMAT, RecordAccount, RecordSlot, RunningRecord};
+use crate::revocation::{REVOCATION_DIR, REVOCATION_FETCHED_FILE};
 use crate::session::JavaUsed;
 use crate::template::{TEMPLATE_META_FILE, TemplateMeta, fill_staging};
 use crate::ui_shape::UiShape;
@@ -1872,6 +1873,30 @@ async fn sync_backup_json_matches_snapshot() {
         "sync-backups/<备份 id>/backup.json",
         "sync-backup.json",
         &json_array(&documents),
+    );
+}
+
+#[tokio::test]
+async fn revocations_fetched_json_matches_snapshot() {
+    let dir = tempfile::tempdir().expect("建临时目录");
+    let petalfall = Petalfall::for_test(
+        PetalfallConfig::default(),
+        dir.path().to_path_buf(),
+        dir.path().to_path_buf(),
+    );
+    petalfall
+        .touch_revocations(1_767_225_600_000)
+        .await
+        .expect("写吊销列表拉取时刻");
+    let written = read_written(
+        &dir.path()
+            .join(REVOCATION_DIR)
+            .join(REVOCATION_FETCHED_FILE),
+    );
+    assert_matches_snapshot(
+        "revocations/fetched.json",
+        "revocations-fetched.json",
+        &written,
     );
 }
 
