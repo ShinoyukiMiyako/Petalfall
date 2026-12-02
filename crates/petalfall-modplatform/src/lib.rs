@@ -57,9 +57,10 @@ pub use detail::{
 pub use version::{ModDependency, ModVersionInfo, ReleaseChannel, parse_loader_name};
 
 pub use modrinth::{
-    MODRINTH_BASE, ModrinthChangelog, ModrinthClient, ModrinthDependency, ModrinthFile,
-    ModrinthGalleryImage, ModrinthHashes, ModrinthHit, ModrinthOrganization, ModrinthProject,
-    ModrinthSearchResponse, ModrinthTeamMember, ModrinthUser, ModrinthVersion, primary_author,
+    HashAlgorithm, MODRINTH_BASE, ModrinthChangelog, ModrinthClient, ModrinthDependency,
+    ModrinthFile, ModrinthGalleryImage, ModrinthHashes, ModrinthHit, ModrinthOrganization,
+    ModrinthProject, ModrinthSearchResponse, ModrinthTeamMember, ModrinthUser, ModrinthVersion,
+    primary_author,
 };
 
 pub use curseforge::{
