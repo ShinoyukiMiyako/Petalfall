@@ -79,12 +79,21 @@ mod move_deps;
 mod move_journal;
 pub mod network;
 pub mod news;
+mod pack_desired_curseforge;
+pub mod pack_detach;
+mod pack_fetch_curseforge;
+pub mod pack_follow;
+pub mod pack_gate;
 pub mod pack_landing;
+pub mod pack_link;
+pub mod pack_signals;
+mod pack_source_curseforge;
 pub mod pack_sync;
 pub mod playtime;
 pub mod reattach;
 pub mod redact;
 pub mod resources;
+pub mod revocation;
 pub mod search;
 pub mod servers;
 pub mod session;
@@ -163,11 +172,24 @@ pub use modpack::{
     ModpackPreview, ModpackSource, PackFileAvailability, PackFileOrigin, PackModEntry,
     PreparedModpack, read_instance_modpack, validate_instance_name,
 };
-pub use modpack_follow::{ModpackUpdateCheck, ModpackVersionBrief};
+pub use modpack_follow::{
+    LatestOutcome, ModpackUpdateCheck, ModpackVersionBrief, UnreachableReason,
+};
 pub use modpack_summary::ModpackSummary;
 pub use mods::{InstanceMod, LocalModOutcome, ModInstallOutcome, ModSource, ModToggleOutcome};
 pub use modversions::ProjectInfo;
 pub use news::{LauncherChannel, NewsFeed, NewsItem, NewsTag};
+pub use pack_detach::DetachOutcome;
+pub use pack_follow::AutoFollowPreview;
+pub use pack_gate::{
+    BlockCause, GateInputs, GateMode, GateResult, PackGateNotice, PackGateVerdict,
+    VersionChoice as PackGateVersionChoice,
+};
+pub use pack_link::{
+    PackLink, PackLinkError, PackLinkPreview, VersionLink, pack_hash_prefix, parse_pack_link,
+};
+pub use pack_signals::{ProjectRef, SignalOutcome};
+pub use pack_sync::model::OwnerSnapshot;
 pub use pack_sync::{
     BackupClear, BackupUsage, FinishMode, FollowLevel, HistoryEntry, ManagedMod, PendingApply,
     PlanChoices, PlannedUpdate, SyncError, SyncOutcome, SyncStatus, UpdateRequest, UpdateTarget,
@@ -177,6 +199,11 @@ pub use playtime::{InstanceMinutes, PlayDay, PlayRange, PlayStats, PlaySummary};
 pub use reattach::{RecordAccount, RecordFile, RecordSlot, RunningRecord, ScannedRecord};
 pub use resources::is_safe_file_name;
 pub use resources::{ResourceInstallOutcome, ResourceTarget};
+pub use revocation::{
+    InstancePackFacts, KillSwitch as RevocationKillSwitch, LedgerFileHash, RevocationHit,
+    RevocationList, RevocationParseError, RevocationStatus, RevokedHash, RevokedProject,
+    RevokedVersion, StoredRevocations, SwitchLevel, SwitchState, parse_revocation_list,
+};
 pub use servers::{KnownServer, ServerMonitor, ServerStatus};
 pub use session::{
     BusyReason, DuplicateSession, Finished, GameExit, GameRun, GameSessions, JavaUsed, Occupant,
