@@ -46,6 +46,8 @@ pub mod paths;
 pub mod system;
 
 pub mod api;
+pub mod install;
+pub mod package;
 pub mod runtime_manager;
 mod storage;
 pub mod views;

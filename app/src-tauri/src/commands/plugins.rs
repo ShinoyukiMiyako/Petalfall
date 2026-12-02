@@ -7,6 +7,7 @@
 //! 出参字段一律 snake_case，与 `app/src/ipc/plugins.ts` 的类型逐字段对应。
 
 pub mod open_url;
+pub mod install;
 
 use petalfall_core::plugin::manifest::{Author, SettingContrib};
 use petalfall_core::plugin::model::{
@@ -265,7 +266,6 @@ impl From<Overview> for PluginOverviewDto {
     }
 }
 
-#[expect(dead_code, reason = "安装预览命令接上后才构造，届时去掉")]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PluginAuthorDto {
     pub name: String,
@@ -281,7 +281,6 @@ impl From<Author> for PluginAuthorDto {
     }
 }
 
-#[expect(dead_code, reason = "安装预览命令接上后才构造，届时去掉")]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PluginInstallPreviewDto {
     pub token: String,

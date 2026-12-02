@@ -220,6 +220,12 @@ pub fn run() {
                 );
                 plugins.install_net(std::sync::Arc::new(net));
             }
+            // 后台清掉过期的安装预览暂存，之后每次索引刷新跑一遍自动更新；不可用的构建立即返回。
+            tauri::async_runtime::spawn(petalfall_core::plugin::install::run_auto_updates(
+                app.state::<petalfall_core::plugin::PluginSystem>()
+                    .inner()
+                    .clone(),
+            ));
             // -- window --
             // 排在兜底显示之前：显示时要按这里记下的状态决定是否最大化
             app.manage(window_state::install(app, &data_dir)?);
@@ -389,6 +395,15 @@ pub fn run() {
             commands::plugins::runtime::validate_plugin_view,
             commands::plugins::runtime::plugin_log,
             commands::plugins::open_url::open_plugin_url,
+            commands::plugins::install::preview_plugin_install,
+            commands::plugins::install::install_plugin,
+            commands::plugins::install::uninstall_plugin,
+            commands::plugins::install::rollback_plugin,
+            commands::plugins::install::accept_plugin_update,
+            commands::plugins::install::set_plugin_enabled,
+            commands::plugins::install::set_plugin_permission,
+            commands::plugins::install::set_plugin_setting,
+            commands::plugins::install::plugin_icon,
             // -- window --
             commands::window::restore_window_without_focus,
             commands::window::reveal_main_window,

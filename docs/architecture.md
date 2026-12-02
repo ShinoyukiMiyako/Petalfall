@@ -288,6 +288,9 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - 索引与吊销：索引在 `https://petalfall.org/plugins/v1/index.json` 与 cn 桶的同名路径，各带 `.minisig`，用编进程序的公钥验签，可信注释带单调递增的 `serial`，低于缓存的不用；验过的缓存在 `plugins/cache/`，读时重验。系统开着时启动 60 秒后在后台拉一次（缓存超过 12 小时才真去取），之后每 12 小时一次，打开「插件」分区时缓存超过 10 分钟也刷新。包只从编进程序的主机白名单取、只收 https、按 sha256 与大小核对。维护者吊销列表有四个插件种类：`plugin_version`、`plugin_publisher`（按公钥的 SHA-256 匹配）、`plugin_package`（按包的 sha256 匹配）与远程开关 `plugin_switch`（运行时整体停用）；标为恶意的写 `revoked_malicious`、不可重新启用，标为缺陷的写 `revoked_defect`。
 - 签名：插件包、索引与吊销列表共用 `petalfall_base::sign`：只认 minisign 的预哈希签名，可信注释按「键:值」取要的字段，不认识的键忽略；吊销匹配与给人看的指纹（前 128 位，4 位一组）用公钥 32 字节的 SHA-256，不用 8 字节的密钥号。自更新的验签另有一份（外壳的 `update_head.rs`），不共用。
 - 宿主函数（第 1 级，宿主一侧在 `api.rs` 的 `PluginApi`）：`has`、`console`（写插件日志）、`notify`（权限 `notify`，每分钟 3 条，通知标题固定为「插件「名称」」，正文过 `petalfall_base::screen` 的文字过滤，疑似设备码的正文不交前端）、`storage` 与 `storage.forInstance(id)`（全局 1 MiB、每实例 256 KiB，`storage.rs`；实例存储只许当前面板的实例，或有 `instances.read`）、`settings.get`、`instances.list` 与 `instances.get`（权限 `instances.read`）、`net.fetch`（权限 `network`，经 `PluginNet`）。每个入口先判权限，被拒返回「权限被拒绝」，插件可以降级。插件代码主动打开网址（`openUrl`）本期不提供：它要在调用中途弹确认框等用户回答。界面由宿主代绘，插件只交界面描述；插件给的链接一律先弹确认框显示完整网址，再由 Rust 核对 https 与 `open_url` 授权后用系统浏览器打开。
+- 包（`package.rs`）：`.pfplugin` 是 zip，文件本身与解开后的合计都不超过 8 MiB、至多 256 项（目录也算），不许符号链接与加密条目；包内路径过整合包的 `validate_relative_path`，不分大小写不得重名；扩展名或文件头属于可执行文件、压缩包或脚本的整包拒收。根目录必须有清单与 `LICENSE`，`main` 不超过 2 MiB，`assets/` 下只放 PNG（每张不超过 256 KiB、256x256，合计 4 MiB）。签名是盖住 zip 全部字节的 minisign 分离签名，可信注释的 `id`、`version`、`api` 与清单逐项相等。开发者模式下未打包的文件夹走同一套规则、不验签。图标解码后重新编码成只含像素的 PNG，经 `plugin_icon` 以原始字节交给前端。
+- 安装与更新（`install.rs`）：分两步。预览取包、校验、解到 `staging/<token>/`，算出相对已授予集合新增的权限；用户确认后凭 token（10 分钟有效、只能用一次）落盘，新装授予预览里列出的全部权限。发布者公钥在第一次安装时固定：索引来源取索引条目里的公钥；旁加载的包旁边有同名 `.minisig` 时用已固定或索引里的公钥验签，两处都没有就按未签名处理。之后同一 id 换了钥一律拒装（`plugin_publisher_changed`），已装的停在旧版本，不做换钥交接。`packages/<id>/` 只留当前、上一版与待确认的那一版，可回退到上一版（授权只留那一版声明过的）；卸载删包、图标、全局键值与日志，实例里的私有键值随实例保留。自动更新在每次索引刷新后跑，只管索引来源的插件：同一把发布者钥、权限是已授予集合的子集、该版本在索引里发布满 24 小时，三条同时成立才装；只差权限一条的把包解好记进 `pending_update`，旧版本照常工作，`accept_plugin_update` 授予新增权限后切换；回退过的不会被自动装回不高于回退前的版本。安装、更新与卸载都不登记任务、不写 `tasks.json`。
+- 检查工具 `petalfall-plugin-check`（`src/bin/`）：`check <包> [--sig <签名文件> --pubkey <公钥>]` 用安装时的同一套代码查包，`capabilities` 按 JSON 打出能力表；插件索引的 CI 与插件 SDK 用它。
 - 安装、更新与卸载不登记任务、不写 `tasks.json`。
 
 ## Tauri 外壳（app/src-tauri）
@@ -1258,7 +1261,8 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 | `moves/<token>.json` | 移实例的日志（`move_journal.rs`），token 形如 `<unix 毫秒>-<序号>`：这次移动走到了哪一步，以及两边游戏目录里暂存与旧目录的位置。`move_instance` 开工时写下、每过一步改写，调用方改好配置确认之后、残留也清完才删；启动时后台的 `recover_instance_moves` 按它与盘面把中断的移动回滚或补完，移动的预检见到同一实例、涉及同一游戏目录的未收尾日志就拦下。启动收尾读不懂的日志改名为 `<token>.json.broken` 留着、不删：里面可能有人工收尾要用的路径 |
 | `plugins/plugins.json` | 插件登记表（自带格式版本 `registry_version`，恒为 1）：插件系统与开发者模式的开关、装了哪些插件、来源、发布者公钥、授权、停用原因、设置取值与待确认的更新，见「插件系统」。只有带插件系统的构建读写它 |
 | `plugins/plugins.json.broken-<本地时间>` | 读不懂的插件登记表原样留存 |
-| `plugins/packages/<插件 id>/<版本>/` | 解开的插件包，只留当前与上一版；文件夹来源的插件不在这里 |
+| `plugins/packages/<插件 id>/<版本>/` | 解开的插件包，只留当前、上一版与待确认更新的那一版；文件夹来源的插件不在这里 |
+| `plugins/packages/<插件 id>/<版本>.sha256` | 那一版包的 sha256（十六进制小写），回退时换回登记表 |
 | `plugins/icons/<插件 id>/<版本>.png` | 安装时重新编码的插件图标 |
 | `plugins/data/<插件 id>/storage.json` | 插件的全局键值（自带格式版本 `kv_version`，恒为 1），卸载时删 |
 | `plugins/logs/<插件 id>.log` | 插件日志，封顶 1 MiB，满了改名为 `<插件 id>.log.1` 再写新的 |

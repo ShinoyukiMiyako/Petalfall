@@ -39,6 +39,11 @@ tokio-util = { version = "0.7", default-features = false }
 # 开着时只在优化构建里用尾调用，其余退回循环分派。
 wasmi = { version = "2.0.5", default-features = false, features = ["std", "validate", "auto-dispatch"] }
 
+# 插件包的检查工具：插件索引的 CI 与 SDK 用它按安装时的规则查包、导出能力表。
+[[bin]]
+name = "petalfall-plugin-check"
+path = "src/bin/petalfall-plugin-check.rs"
+
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
 tempfile = "3"
