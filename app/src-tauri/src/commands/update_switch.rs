@@ -14,13 +14,16 @@ use std::sync::OnceLock;
 use petalfall_core::release::order::{compare_versions, Channel};
 use semver::Version;
 use serde_json::{json, Value};
+use tauri::{AppHandle, State};
 
 use crate::commands::error::{code, CommandError};
 use crate::commands::update_channels::channel_relation;
 use crate::commands::updater::{
     ChannelHeadDto, ChannelHeadState, ChannelRelation, RefusalReason, RefusedUpdateDto,
-    SwitchJudgmentDto, SwitchState,
+    SwitchJudgmentDto, SwitchPreparationDto, SwitchState, UpdateDto, UpdaterInfoDto, UpdaterState,
 };
+use crate::facade::Facade;
+use crate::tasks::TaskRegistry;
 
 /// 构建时由流水线写入的出厂底线：一行 JSON，键恰好是比本包通道慢的那几个通道，值为该通道当时验过签的最高版本或 null。
 /// 外壳非测试代码里只此一处读它（release-heads.test.mjs 钉住）。
@@ -327,6 +330,50 @@ pub(crate) fn switch_download_error(judgment: &SwitchJudgmentDto) -> Option<Comm
         }
     };
     Some(error)
+}
+
+/// 三条切换命令还没接上时统一报的错：调用方拿到的是明确的失败，不会被当成某种判定。
+fn not_wired(command: &str) -> CommandError {
+    CommandError::new(
+        code::UPDATE_NOT_AVAILABLE,
+        format!("{command} 尚未接入，立即切换暂不可用"),
+    )
+}
+
+/// 立即切换前的检查与判定：与 check_update 同样取一次清单并落进槽位，再按 [`judge_switch`] 判定，ready 时给出候选。
+#[tauri::command]
+pub async fn prepare_channel_switch(
+    app: AppHandle,
+    facade: State<'_, Facade>,
+    updater: State<'_, UpdaterState>,
+) -> Result<SwitchPreparationDto, CommandError> {
+    let _ = (app, facade, updater);
+    Err(not_wired("prepare_channel_switch"))
+}
+
+/// 重查、重判之后下载 `expected_version` 的切换包并核对载荷头，收进槽位。
+#[tauri::command]
+pub async fn download_channel_switch(
+    task_id: String,
+    expected_version: String,
+    app: AppHandle,
+    facade: State<'_, Facade>,
+    updater: State<'_, UpdaterState>,
+    tasks: State<'_, TaskRegistry>,
+) -> Result<UpdateDto, CommandError> {
+    let _ = (task_id, expected_version, app, facade, updater, tasks);
+    Err(not_wired("download_channel_switch"))
+}
+
+/// 丢掉已下载、还没安装的切换包，返回之后的更新信息。
+#[tauri::command]
+pub async fn cancel_channel_switch(
+    app: AppHandle,
+    facade: State<'_, Facade>,
+    updater: State<'_, UpdaterState>,
+) -> Result<UpdaterInfoDto, CommandError> {
+    let _ = (app, facade, updater);
+    Err(not_wired("cancel_channel_switch"))
 }
 
 #[cfg(test)]
