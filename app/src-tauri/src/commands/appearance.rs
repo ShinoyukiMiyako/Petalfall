@@ -22,7 +22,7 @@ pub async fn get_appearance(facade: State<'_, Facade>) -> Result<Appearance, Com
 ///
 /// `patch` 是只带要改的字段的对象；不是对象、带未知字段、字段给 `null` 或取值非法都报 `invalid_argument`，
 /// 什么都不改。带 `ui_scale` 时先按窗口所在屏检查放不放得下，放不下同样报 `invalid_argument`、什么都不改；
-/// 落盘之后再把缩放设到窗口上。
+/// 落盘之后再把缩放设到窗口上，这一步失败不改变返回结果。
 #[tauri::command]
 pub async fn set_appearance(
     patch: Value,
@@ -34,8 +34,12 @@ pub async fn set_appearance(
         ui_scale::check_fits(&webview_window, scale)
     })
     .await?;
+    // 设到窗口上失败只会是窗口已销毁或事件循环已退出，那时档位已经落盘、下次启动照样生效。报错会让前端按保存失败
+    // 回滚显示，与配置对不上，所以只记日志，照常返回合并后的偏好，与启动时设缩放失败的处理一致。
     if touches_scale {
-        ui_scale::apply_latest(&facade, &webview_window).await?;
+        if let Err(err) = ui_scale::apply_latest(&facade, &webview_window).await {
+            tracing::error!(code = err.code, message = %err.message, "界面缩放设到主窗口失败");
+        }
     }
     Ok(merged)
 }
