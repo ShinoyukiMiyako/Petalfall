@@ -5,13 +5,12 @@ use std::path::{Path, PathBuf};
 
 use petalfall_modpack::{PackLoader, PackLoaderKind};
 use serde::Deserialize;
-use serde_json::error::Category;
 
 use crate::error::{CoreError, Result};
 
 use super::{
     CURSEFORGE_INSTANCES, CURSEFORGE_MANIFEST, ForeignBroken, ForeignInstance, ForeignInstanceRef,
-    ForeignLaunchSettings, ForeignLauncher, ForeignSource, IgnoredSetting,
+    ForeignLaunchSettings, ForeignLauncher, ForeignSource, IgnoredSetting, json_reason,
 };
 
 /// `minecraftinstance.json` 里用到的键。文件里还有几十个别的键（整合包信息、已装 Mod 清单等），一概不读。
@@ -250,20 +249,6 @@ fn folder_name(dir: &Path) -> String {
         || dir.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     )
-}
-
-/// 只说出错的种类与位置，不带文件里的取值。
-fn json_reason(err: &serde_json::Error) -> String {
-    match err.classify() {
-        Category::Data => format!("第 {} 行第 {} 列的取值无效", err.line(), err.column()),
-        Category::Syntax | Category::Eof | Category::Io => {
-            format!(
-                "JSON 格式无效（第 {} 行第 {} 列）",
-                err.line(),
-                err.column()
-            )
-        }
-    }
 }
 
 fn invalid(path: &Path, reason: String) -> CoreError {

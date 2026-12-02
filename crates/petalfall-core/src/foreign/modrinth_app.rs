@@ -19,7 +19,7 @@ use crate::modpack::strip_minecraft_prefix;
 
 use super::{
     ForeignBroken, ForeignInstance, ForeignInstanceRef, ForeignLaunchSettings, ForeignLauncher,
-    ForeignSource, IgnoredSetting, join_jvm_args,
+    ForeignSource, IgnoredSetting, join_jvm_args, json_reason,
 };
 
 /// 设置目录里的实例库。
@@ -352,7 +352,7 @@ impl RawInstance {
         let overrides = match self.overrides.as_deref() {
             None => LaunchOverrides::default(),
             Some(json) => serde_json::from_str(json)
-                .map_err(|err| invalid(format!("实例的启动设置无效（{err}）")))?,
+                .map_err(|err| invalid(format!("实例的启动设置无效（{}）", json_reason(&err))))?,
         };
         let name = match self.name.trim() {
             "" => self.path.clone(),
@@ -799,6 +799,17 @@ mod tests {
             [],
         )
         .unwrap();
+        // 启动设置的取值类型不对：原因只给位置，不照抄取值。
+        add_instance(
+            &conn,
+            &profiles,
+            "bad-overrides",
+            INSTALLED,
+            "启动设置损坏",
+            ("vanilla", None),
+            Some(r#"{"memory": {"maximum": "C:\\Users\\someone\\secret"}}"#),
+            true,
+        );
         drop(conn);
 
         let source = scan_root(&data).unwrap();
@@ -808,6 +819,7 @@ mod tests {
         assert_eq!(
             reasons.keys().map(String::as_str).collect::<Vec<_>>(),
             [
+                "bad-overrides",
                 "gone",
                 "installing",
                 "liteloader",
@@ -815,6 +827,12 @@ mod tests {
                 "unsafe-game",
                 "unsafe-loader"
             ]
+        );
+        assert!(
+            reasons["bad-overrides"].contains("实例的启动设置无效（第 1 行第 ")
+                && reasons["bad-overrides"].ends_with("的取值无效）")
+                && !reasons["bad-overrides"].contains("secret"),
+            "{reasons:?}"
         );
         assert!(
             reasons["unsafe-game"].contains("游戏版本号「..」无效"),

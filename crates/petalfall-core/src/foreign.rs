@@ -22,6 +22,7 @@ use petalfall_instance::settings::{
 use petalfall_instance::{IsolationOverride, JavaSelection, Resolution, VersionSettings};
 use petalfall_modpack::PackLoader;
 use serde::{Deserialize, Serialize};
+use serde_json::error::Category;
 
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
@@ -455,6 +456,21 @@ fn newer_settings(
         } else {
             (SettingsSource::Pcl, pcl)
         }),
+    }
+}
+
+/// 来源 JSON 读不懂时的原因：只说出错的种类与位置。serde_json 的报文会带上读到的取值（类型不对时整段引出），
+/// 可能是文件里的路径或别的私人内容，原因会显示在界面上、写进日志。
+fn json_reason(err: &serde_json::Error) -> String {
+    match err.classify() {
+        Category::Data => format!("第 {} 行第 {} 列的取值无效", err.line(), err.column()),
+        Category::Syntax | Category::Eof | Category::Io => {
+            format!(
+                "JSON 格式无效（第 {} 行第 {} 列）",
+                err.line(),
+                err.column()
+            )
+        }
     }
 }
 

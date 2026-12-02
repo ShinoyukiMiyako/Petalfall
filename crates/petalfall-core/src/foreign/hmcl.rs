@@ -16,7 +16,7 @@ use serde_json::{Map, Number, Value};
 
 use crate::error::{CoreError, Result};
 
-use super::{ForeignLaunchSettings, IgnoredSetting};
+use super::{ForeignLaunchSettings, IgnoredSetting, json_reason};
 
 /// 新格式文件相对版本目录的位置。
 const INSTANCE_SETTINGS: [&str; 3] = [".hmcl", "config", "instance-game-settings.json"];
@@ -140,17 +140,8 @@ fn read_object(path: &Path) -> Result<Option<(Map<String, Value>, SystemTime)>> 
     let text = String::from_utf8(bytes)
         .map_err(|_| invalid(path, "文件不是 UTF-8 编码的文本".to_owned()))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    // 报错只给位置：serde_json 的报文会带上读到的值，可能是文件里的路径。
-    let value: Value = serde_json::from_str(text).map_err(|err| {
-        invalid(
-            path,
-            format!(
-                "不是有效的 JSON（第 {} 行第 {} 列）",
-                err.line(),
-                err.column()
-            ),
-        )
-    })?;
+    let value: Value =
+        serde_json::from_str(text).map_err(|err| invalid(path, json_reason(&err)))?;
     match value {
         Value::Object(object) => Ok(Some((object, modified))),
         _ => Err(invalid(path, "内容不是 JSON 对象".to_owned())),
@@ -965,7 +956,7 @@ mod tests {
 
         fs::write(&path, b"{\"maxMemory\": 4096,\n").unwrap();
         assert!(
-            invalid_reason(&version, &path).starts_with("不是有效的 JSON（第 2 行"),
+            invalid_reason(&version, &path).starts_with("JSON 格式无效（第 2 行"),
             "{}",
             invalid_reason(&version, &path)
         );

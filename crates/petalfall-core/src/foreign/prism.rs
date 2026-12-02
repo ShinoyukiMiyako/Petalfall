@@ -16,6 +16,7 @@ use crate::modpack::strip_minecraft_prefix;
 use super::{
     ForeignBroken, ForeignInstance, ForeignInstanceRef, ForeignLaunchSettings, ForeignLauncher,
     ForeignSource, INSTANCE_CFG, IgnoredSetting, MULTIMC_CFG, PRISM_CFGS, data_dir_launcher,
+    json_reason,
 };
 
 /// 组件清单文件。
@@ -353,12 +354,18 @@ fn parse_bool(value: &str) -> Option<bool> {
 
 // ---- mmc-pack.json ----
 
+/// 先只认格式版本：别的格式版本里组件可能是另一种形状，不能先按组件去读、报成取值无效。
 #[derive(Deserialize)]
-struct RawPack {
+struct PackFormat {
     #[serde(rename = "formatVersion", default)]
     format_version: serde_json::Value,
+}
+
+/// 认过格式版本再按组件的形状从原文读一遍：从原文读，取值不对时才报得出行列。
+#[derive(Deserialize)]
+struct RawPack {
     #[serde(default)]
-    components: serde_json::Value,
+    components: Vec<RawComponent>,
 }
 
 #[derive(Deserialize)]
@@ -415,14 +422,14 @@ fn loader_kind(uid: &str) -> Option<PackLoaderKind> {
 fn read_pack(dir: &Path) -> Result<Pack> {
     let path = dir.join(PACK_FILE);
     let bytes = std::fs::read(&path).map_err(|err| io_error(&path, err))?;
-    let raw: RawPack =
-        serde_json::from_slice(&bytes).map_err(|err| invalid(&path, err.to_string()))?;
-    if raw.format_version.as_u64() != Some(1) {
+    let format: PackFormat =
+        serde_json::from_slice(&bytes).map_err(|err| invalid(&path, json_reason(&err)))?;
+    if format.format_version.as_u64() != Some(1) {
         return Err(invalid(&path, "只支持格式版本 1"));
     }
-    let components: Vec<RawComponent> =
-        serde_json::from_value(raw.components).map_err(|err| invalid(&path, err.to_string()))?;
-    resolve_pack(&components, dir, &path)
+    let raw: RawPack =
+        serde_json::from_slice(&bytes).map_err(|err| invalid(&path, json_reason(&err)))?;
+    resolve_pack(&raw.components, dir, &path)
 }
 
 /// 停用的组件不看；随原版与加载器带上的组件不报；其余组件与对已认组件的自定义修改（`patches/<uid>.json`）
@@ -1418,10 +1425,47 @@ mod tests {
         let err = pack_of(temp.path(), json!([{ "version": "1.20.1" }]))
             .err()
             .unwrap();
-        assert_invalid(err, &path, "uid");
+        assert_invalid(err, &path, "的取值无效");
 
         write(temp.path(), PACK_FILE, "{ \"components\": [");
-        assert_invalid(read_pack(temp.path()).err().unwrap(), &path, "line 1");
+        assert_invalid(
+            read_pack(temp.path()).err().unwrap(),
+            &path,
+            "JSON 格式无效（第 1 行第 17 列）",
+        );
+    }
+
+    /// 读不懂时原因只给位置：类型不对的取值不能照抄进原因，它会显示在界面上、写进日志。
+    #[test]
+    fn malformed_packs_do_not_quote_values() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(PACK_FILE);
+        let secret = "C:\\Users\\someone\\secret";
+
+        let err = pack_of(
+            temp.path(),
+            json!([{ "uid": "net.minecraft", "version": "1.20.1", "disabled": secret }]),
+        )
+        .err()
+        .unwrap();
+        assert!(
+            matches!(&err, CoreError::ForeignInstanceInvalid { path: p, reason }
+                if *p == path && reason.starts_with("第 ") && reason.ends_with("的取值无效")
+                    && !reason.contains("secret")),
+            "{err:?}"
+        );
+
+        write(
+            temp.path(),
+            PACK_FILE,
+            &serde_json::to_string(&json!(secret)).unwrap(),
+        );
+        let err = read_pack(temp.path()).err().unwrap();
+        assert!(
+            matches!(&err, CoreError::ForeignInstanceInvalid { reason, .. }
+                if reason.ends_with("的取值无效") && !reason.contains("secret")),
+            "{err:?}"
+        );
     }
 
     /// 版本号会拼进 `versions/<版本号>` 与安装器地址：带分隔符或为 `..` 的读不出，去掉 MC 前缀后再查加载器版本。
