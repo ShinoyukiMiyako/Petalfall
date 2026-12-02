@@ -23,14 +23,21 @@ function ToggleSetting({ plugin, setting }: { plugin: PluginSummaryDto; setting:
 }
 
 function ChoiceSetting({ plugin, setting }: { plugin: PluginSummaryDto; setting: Setting<"choice"> }) {
-  const write = useSettingWrite(settingValue(plugin, setting), setting.title, (value: string) => setSetting(plugin.id, setting.key, value));
+  const committed = settingValue(plugin, setting);
+  const write = useSettingWrite(committed, setting.title, (value: string) => setSetting(plugin.id, setting.key, value));
+  // 写入草稿或清单刷新时再次核对当前值仍在选项内，避免 Select 抛渲染异常
+  const value = setting.options.some((option) => option.value === write.value)
+    ? write.value
+    : setting.options.some((option) => option.value === committed)
+      ? committed
+      : (setting.options[0]?.value ?? null);
   return (
     <SettingRow title={setting.title}>
       <Select<string>
         className={styles.select}
         size="sm"
         ariaLabel={setting.title}
-        value={write.value}
+        value={value}
         onChange={write.set}
         options={setting.options.map((option) => ({ value: option.value, label: option.label }))}
       />

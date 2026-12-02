@@ -128,10 +128,23 @@ export function indexEntryAction(entry: PluginIndexEntryDto): IndexEntryAction {
   return { kind: "update", version: entry.latest.version };
 }
 
-/** 设置项的当前值：登记表里没有的取清单默认值；存着的值与清单类型不符说明后端校验失守，直接报出来。 */
+function choiceFallback(setting: Extract<PluginSettingDto, { type: "choice" }>): string {
+  if (setting.options.some((option) => option.value === setting.default)) return setting.default;
+  return setting.options[0]?.value ?? setting.default;
+}
+
+/**
+ * 设置项的当前值：登记表里没有的取清单默认值；存着的值与清单类型不符说明后端校验失守，直接报出来。
+ * 单选值若因插件更新、回滚或清单修改已不在当前选项中，回退到默认值（或首项），避免下拉控件抛出渲染异常。
+ */
 export function settingValue<S extends PluginSettingDto>(plugin: PluginSummaryDto, setting: S): S["default"] {
-  if (!Object.hasOwn(plugin.settings_values, setting.key)) return setting.default;
+  if (!Object.hasOwn(plugin.settings_values, setting.key)) {
+    return (setting.type === "choice" ? choiceFallback(setting) : setting.default) as S["default"];
+  }
   const value: PluginSettingValue = plugin.settings_values[setting.key];
   if (typeof value !== typeof setting.default) throw new Error(`插件 ${plugin.id} 的设置项 ${setting.key} 存的是 ${typeof value}，清单声明为 ${setting.type}`);
+  if (setting.type === "choice" && !setting.options.some((option) => option.value === value)) {
+    return choiceFallback(setting) as S["default"];
+  }
   return value as S["default"];
 }

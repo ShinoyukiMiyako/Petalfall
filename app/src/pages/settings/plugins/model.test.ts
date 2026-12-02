@@ -202,4 +202,22 @@ describe("设置项的当前值", () => {
   it("存着的值与清单类型不符时报错，不悄悄换成默认值", () => {
     expect(() => settingValue(plugin({ settings_values: { minutes: "30" } }), number)).toThrow("插件 net.example.board 的设置项 minutes 存的是 string，清单声明为 number");
   });
+
+  it("单选设置项存的值已不在选项列表内时，回退到默认值或首项", () => {
+    const choice: PluginSettingDto = {
+      key: "theme",
+      type: "choice",
+      title: "配色",
+      default: "a",
+      options: [
+        { value: "a", label: "浅色" },
+        { value: "c", label: "高对比" },
+      ],
+    };
+    expect(settingValue(plugin({ settings_values: { theme: "c" } }), choice)).toBe("c");
+    expect(settingValue(plugin({ settings_values: { theme: "b" } }), choice)).toBe("a");
+    const brokenDefault: PluginSettingDto = { ...choice, default: "missing" };
+    expect(settingValue(plugin({ settings_values: { theme: "b" } }), brokenDefault)).toBe("a");
+    expect(settingValue(plugin(), brokenDefault)).toBe("a");
+  });
 });

@@ -414,6 +414,17 @@ describe("插件分区：详情", () => {
     expect(await mockInvoke<PluginOverviewDto>("plugin_overview").then((o) => o.plugins[0].settings_values)).toEqual({ "notify-on-update": false, region: "global", "refresh-minutes": 20 });
   });
 
+  it("单选设置项存的值已不在新清单选项里时安全回退到默认值，不崩页", async () => {
+    const overview = await boardOverview((plugin) => ({
+      ...plugin,
+      settings_values: { ...plugin.settings_values, region: "removed-region" },
+    }));
+    ipc.overrides.set("plugin_overview", () => overview);
+    await mount();
+    await openDetail(BOARD_NAME);
+    expect(button("服务器线路", dialog()).textContent).toContain("中国大陆");
+  });
+
   it("移除先确认，确认后才调用、详情随之关闭", async () => {
     await enableSystem();
     await installBoard();
