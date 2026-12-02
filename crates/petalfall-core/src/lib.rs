@@ -79,6 +79,7 @@ pub mod plugins;
 pub mod reattach;
 pub mod redact;
 pub mod resources;
+pub mod revocation;
 pub mod search;
 pub mod servers;
 pub mod session;

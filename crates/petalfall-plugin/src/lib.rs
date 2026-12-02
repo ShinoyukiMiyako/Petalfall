@@ -39,10 +39,12 @@ pub use view::{ValidatedView, ViewContext, ViewError, ViewNode, validate_view};
 
 #[cfg(test)]
 mod data_format_snapshot;
+pub mod index;
 pub mod launcher;
 pub mod model;
 pub mod net;
 pub mod paths;
+pub mod revocations;
 pub mod system;
 
 pub mod api;

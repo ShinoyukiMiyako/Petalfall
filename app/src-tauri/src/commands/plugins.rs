@@ -22,6 +22,7 @@ use tauri::State;
 use crate::commands::CommandError;
 
 pub mod runtime;
+pub mod index;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PluginPermissionDto {
@@ -324,7 +325,6 @@ impl From<InstallPreview> for PluginInstallPreviewDto {
     }
 }
 
-#[expect(dead_code, reason = "索引命令接上后才构造，届时去掉")]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PluginIndexLatestDto {
     pub version: String,
@@ -344,7 +344,6 @@ impl From<IndexLatest> for PluginIndexLatestDto {
     }
 }
 
-#[expect(dead_code, reason = "索引命令接上后才构造，届时去掉")]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PluginIndexEntryDto {
     pub id: String,
@@ -374,7 +373,6 @@ impl From<IndexEntryView> for PluginIndexEntryDto {
     }
 }
 
-#[expect(dead_code, reason = "索引命令接上后才构造，届时去掉")]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PluginIndexDto {
     pub updated_at: Option<u64>,

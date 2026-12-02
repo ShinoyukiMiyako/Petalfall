@@ -226,6 +226,8 @@ pub fn run() {
                     .inner()
                     .clone(),
             ));
+            // 索引客户端构造时不读盘不联网；后台检查启动 60 秒后才第一次去取。
+            commands::plugins::index::install(app.handle());
             // -- window --
             // 排在兜底显示之前：显示时要按这里记下的状态决定是否最大化
             app.manage(window_state::install(app, &data_dir)?);
@@ -404,6 +406,7 @@ pub fn run() {
             commands::plugins::install::set_plugin_permission,
             commands::plugins::install::set_plugin_setting,
             commands::plugins::install::plugin_icon,
+            commands::plugins::index::plugin_index,
             // -- window --
             commands::window::restore_window_without_focus,
             commands::window::reveal_main_window,
