@@ -2,7 +2,7 @@ import type { SkinModel } from "../../art";
 import { IpcError } from "../../errors";
 import type { PreviousSkinDto, SkinChangeDto, SkinDraftDto, SkinFormat, SkinUploadOptionsDto } from "../../skins";
 import type { MockArgs, MockHandlers } from "../types";
-import { fallbackSkin } from "./art";
+import { fallbackSkin, sha1Hex } from "./art";
 import { hasMockAccount, mockCredentialAccount } from "./accounts";
 
 // 浏览器里没有材质协议，草稿只记路径与格式，预览取图照样失败、立绘画人偶，这是预期。草稿与「上一张」与后端一样只在内存，
@@ -22,11 +22,6 @@ interface MockDraft {
 let drafts = new Map<string, MockDraft>();
 /** 账户 -> 它在假后端上最近一次上传的草稿键与体型；恢复默认后删掉。 */
 let uploaded = new Map<string, { key: string; model: SkinModel }>();
-
-async function sha1Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
 
 function stringArg(args: MockArgs, key: string, cmd: string): string {
   const value = args[key];
@@ -95,10 +90,11 @@ export const handlers: MockHandlers = {
     const uuid = stringArg(args, "accountUuid", "upload_skin");
     const draftKey = stringArg(args, "draftKey", "upload_skin");
     const model = modelArg(args, "upload_skin");
-    const options = uploadOptions(uuid);
+    // 与后端同一先后：草稿与体型在命令层先查，账户在门面里才查
     const draft = drafts.get(draftKey);
-    if (draft === undefined) throw invalid("draftKey", "unknown_draft", `皮肤草稿 ${draftKey} 不存在或已失效，请重新选择图片`);
+    if (draft === undefined) throw invalid("draftKey", "unknown_draft", "所选图片已失效，请重新选择图片");
     if (draft.format === "legacy" && model === "slim") throw invalid("model", "slim_needs_modern", "64x32 的旧格式皮肤只支持宽臂");
+    const options = uploadOptions(uuid);
     // 后端原文带产品名；ipc/ 引不到品牌常量，假后端的原文略去它
     if (!options.skin) throw new IpcError("TextureUploadNotAllowed", "验证服务器不允许上传皮肤", { texture: "skin" });
     if (draft.path.includes(MOCK_RATE_LIMITED_MARK)) {
