@@ -12,7 +12,8 @@ import type { FinishedItem } from "../../lib/progress-display";
 import type { GpuAdaptersDto, JavaInstallationDto } from "../../state/queries/catalog";
 import { sameAdmission } from "../../state/selectors";
 import type { CrashClueDto, CrashReportDto, HistoryEvent, InstalledMod, RollbackCheck, UpdateCandidate, UpdateHold, WorldDto } from "../../state/queries/instance";
-import { isActiveTask } from "../../state/tasks";
+import type { ManagedModDto } from "../../state/queries/modpack";
+import { isActiveTask, MODPACK_SYNC_COMMANDS } from "../../state/tasks";
 import type { TableSort } from "../../ui/Table";
 import { gpuSummary } from "../settings/java-model";
 import { MODS_COPY, OVERVIEW_COPY } from "./copy";
@@ -213,7 +214,20 @@ export function heldInstallStage(stage: InstallStage, creation: CreationRef | nu
 }
 
 /**
- * 实例详情的标签此刻能不能画正常内容。
+ * 扫描里的 installing 是不是整合包的更新、回滚或收尾占着的。后端对新建、导入与这三条任务都以 installing 占住实例；任务表按入队
+ * 与重试的先后排，同一实例上它们互斥，这个实例上排在最后的那条是这三条之一，占着实例的就是它。这时实例早已装好，标签照常画，
+ * 任务由概览的横幅呈现。实例被删掉后又以同名新建、导入时，排在最后的是新建或导入，扫描里的 installing 照旧算它的。
+ */
+export function modpackSyncHolds(tasks: readonly Task[], instanceId: string): boolean {
+  let latest: Task | null = null;
+  for (const task of tasks) {
+    if (task.instanceId === instanceId && (CREATE_COMMANDS.has(task.spec.command) || MODPACK_SYNC_COMMANDS.has(task.spec.command))) latest = task;
+  }
+  return latest !== null && MODPACK_SYNC_COMMANDS.has(latest.spec.command);
+}
+
+/**
+ * 实例详情的标签此刻能不能画正常内容。modpackSync 为 modpackSyncHolds 的结果。
  *
  * - queued / running：新建或导入任务还在排队或在跑。占位项盘上没有目录；扫到了目录的，那也只是装了一半的现场。
  * - landing：任务已经结束，结束后的那次重扫还没回来。扫到的是装好的实例、留着未完成标记的实例，还是什么都没有，扫完才知道。
@@ -226,7 +240,7 @@ export type InstallStage =
   | { kind: "landing" }
   | { kind: "failed"; taskId: string; modpack: boolean; error: TaskError };
 
-export function installStage(inst: Pick<InstanceSummary, "id" | "placeholder" | "activity">, creation: CreationRef | null): InstallStage {
+export function installStage(inst: Pick<InstanceSummary, "id" | "placeholder" | "activity">, creation: CreationRef | null, modpackSync: boolean): InstallStage {
   if (creation !== null && (creation.status === "queued" || creation.status === "running")) return { kind: creation.status, title: creation.title };
   if (inst.placeholder) {
     if (creation === null) throw new Error(`占位实例「${inst.id}」没有对应的新建或导入任务`);
@@ -234,8 +248,9 @@ export function installStage(inst: Pick<InstanceSummary, "id" | "placeholder" | 
     if (creation.error === null) throw new Error(`失败的任务 ${creation.id} 没有记下失败原因`);
     return { kind: "failed", taskId: creation.id, modpack: creation.modpack, error: creation.error };
   }
-  // 后端在新建、导入期间占着实例名，扫描结果里记着 installing；前端的任务却已经结束，说明这份扫描是任务结束前的
-  if (inst.activity === "installing") return { kind: "landing" };
+  // 后端在新建、导入期间占着实例名，扫描结果里记着 installing；前端的任务却已经结束，说明这份扫描是任务结束前的。
+  // 整合包的更新、回滚与收尾同样以 installing 占住实例，扫描里的 installing 是它们的时照常画
+  if (inst.activity === "installing" && !modpackSync) return { kind: "landing" };
   return { kind: "none" };
 }
 
@@ -454,7 +469,11 @@ export interface ModRow {
   addedAt: number;
   /** 检查更新时的处理；本地文件没有来源记录，恒为 null。 */
   hold: UpdateHold | null;
+  /** 在整合包记录里：managed 为整合包放入的原样，modified 为之后单独改过；不在记录里为 null。由 markPackRows 标上。 */
+  pack: PackMark | null;
 }
+
+export type PackMark = "managed" | "modified";
 
 export function modName(mod: InstalledMod): string {
   if (mod.metadata !== null && mod.metadata.name !== null && mod.metadata.name.trim() !== "") return mod.metadata.name;
@@ -493,9 +512,28 @@ export function modRows(mods: readonly InstalledMod[], updates: readonly UpdateC
       modId: meta === null ? null : meta.mod_id,
       addedAt: source === null ? m.modified_ms : source.installed_at * 1000,
       hold,
+      pack: null,
     };
   });
   return rows.sort((a, b) => a.name.localeCompare(b.name, "zh-CN") || a.fileName.localeCompare(b.fileName));
+}
+
+/**
+ * 按整合包记录给行标上整合包归属。记录里的文件名是启用态写法，与行的启用态文件名不分大小写比：停用的 Mod 一样认得出，
+ * 玩家在资源管理器里改了大小写的也不丢。标记没变的行沿用原对象，交给页面按引用比对的重画判断。
+ */
+export function markPackRows(rows: readonly ModRow[], managed: readonly ManagedModDto[]): ModRow[] {
+  const marks = new Map<string, PackMark>(managed.map((m) => [m.file_name.toLowerCase(), m.modified ? "modified" : "managed"]));
+  return rows.map((r) => {
+    const mark = marks.get(enabledFileName(r.fileName).toLowerCase());
+    const pack = mark === undefined ? null : mark;
+    return pack === r.pack ? r : { ...r, pack };
+  });
+}
+
+/** 行里来自整合包的个数（移除确认与更新预览的补句用）。 */
+export function packModCount(rows: readonly Pick<ModRow, "pack">[]): number {
+  return rows.filter((r) => r.pack !== null).length;
 }
 
 /**

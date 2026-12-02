@@ -38,12 +38,15 @@ import {
   isPendingModUpdate,
   javaChoice,
   javaFit,
+  markPackRows,
   matchSuspect,
   modCounts,
+  modpackSyncHolds,
   modRows,
   modTotals,
   overridesHeap,
   overviewBanner,
+  packModCount,
   packsPlaceholderRows,
   pageViewEqual,
   parseDimension,
@@ -425,28 +428,28 @@ describe("新建与导入还没装好", () => {
 
   it("刚完成、还在收尾时照旧按在跑画，标题沿用任务的；收尾过了、或不是完成（失败、取消）都按实际阶段", () => {
     const done = creationRef([task("t", "install_version", "done", { finishedAt: T0 + 5 })], NAME);
-    const landing = installStage(placeholder, done);
+    const landing = installStage(placeholder, done, false);
     expect(heldInstallStage(landing, done, new Set(["t"]))).toEqual({ kind: "running", title: "任务 t" });
     expect(heldInstallStage({ kind: "none" }, done, new Set(["t"]))).toEqual({ kind: "running", title: "任务 t" });
     expect(heldInstallStage(landing, done, new Set())).toEqual({ kind: "landing" });
     expect(heldInstallStage(landing, done, new Set(["别的任务"]))).toEqual({ kind: "landing" });
     const cancelled = creationRef([task("t", "install_version", "cancelled", { finishedAt: T0 + 5 })], NAME);
-    expect(heldInstallStage(installStage(placeholder, cancelled), cancelled, new Set(["t"]))).toEqual({ kind: "landing" });
+    expect(heldInstallStage(installStage(placeholder, cancelled, false), cancelled, new Set(["t"]))).toEqual({ kind: "landing" });
     expect(heldInstallStage({ kind: "none" }, null, new Set(["t"]))).toEqual({ kind: "none" });
   });
 
   it("任务在排队或在跑：占位项与扫到了半成品目录的实例一样只给说明", () => {
     const queued = creationRef([task("q", "install_version", "queued")], NAME);
     const running = creationRef([task("r", "install_modpack", "running")], NAME);
-    expect(installStage(placeholder, queued)).toEqual({ kind: "queued", title: "任务 q" });
-    expect(installStage(placeholder, running)).toEqual({ kind: "running", title: "任务 r" });
-    expect(installStage(scanned("installing"), running)).toEqual({ kind: "running", title: "任务 r" });
+    expect(installStage(placeholder, queued, false)).toEqual({ kind: "queued", title: "任务 q" });
+    expect(installStage(placeholder, running, false)).toEqual({ kind: "running", title: "任务 r" });
+    expect(installStage(scanned("installing"), running, false)).toEqual({ kind: "running", title: "任务 r" });
   });
 
   it("占位项的任务结束、重扫还没回来：完成与取消都等扫描结果；失败给原因与要重试的任务", () => {
-    expect(installStage(placeholder, creationRef([task("t", "install_version", "done")], NAME))).toEqual({ kind: "landing" });
-    expect(installStage(placeholder, creationRef([task("t", "install_version", "cancelled")], NAME))).toEqual({ kind: "landing" });
-    expect(installStage(placeholder, creationRef([task("t", "install_modpack", "failed", { error: failure })], NAME))).toEqual({
+    expect(installStage(placeholder, creationRef([task("t", "install_version", "done")], NAME), false)).toEqual({ kind: "landing" });
+    expect(installStage(placeholder, creationRef([task("t", "install_version", "cancelled")], NAME), false)).toEqual({ kind: "landing" });
+    expect(installStage(placeholder, creationRef([task("t", "install_modpack", "failed", { error: failure })], NAME), false)).toEqual({
       kind: "failed",
       taskId: "t",
       modpack: true,
@@ -455,20 +458,43 @@ describe("新建与导入还没装好", () => {
   });
 
   it("扫描里还记着后端在新建、导入，前端任务已经结束：这份扫描是旧的，等重扫", () => {
-    expect(installStage(scanned("installing"), creationRef([task("t", "install_version", "done")], NAME))).toEqual({ kind: "landing" });
-    expect(installStage(scanned("installing"), null)).toEqual({ kind: "landing" });
+    expect(installStage(scanned("installing"), creationRef([task("t", "install_version", "done")], NAME), false)).toEqual({ kind: "landing" });
+    expect(installStage(scanned("installing"), null, false)).toEqual({ kind: "landing" });
+  });
+
+  it.each([
+    ["更新", "update_modpack", "running"],
+    ["回滚", "rollback_modpack", "running"],
+    ["中断后的收尾", "finish_modpack_update", "queued"],
+    ["更新做完、落地重扫还没回来", "update_modpack", "done"],
+  ] as const)("整合包的%s占着实例：扫描里的 installing 是它的，标签照常画，导入过的实例也一样", (_name, command, status) => {
+    const sync = task("sync", command, status, { createdAt: T0 + 10 });
+    expect(modpackSyncHolds([sync], NAME)).toBe(true);
+    expect(installStage(scanned("installing"), null, modpackSyncHolds([sync], NAME))).toEqual({ kind: "none" });
+    // 这次运行里导入的实例接着更新：导入任务已完成、还在任务表里
+    const imported = [task("import", "install_modpack", "done", { createdAt: T0 }), sync];
+    expect(modpackSyncHolds(imported, NAME)).toBe(true);
+    expect(installStage(scanned("installing"), creationRef(imported, NAME), modpackSyncHolds(imported, NAME))).toEqual({ kind: "none" });
+  });
+
+  it("排在最后的是新建或导入时，扫描里的 installing 照旧算它的；别的实例上的整合包任务不算", () => {
+    const recreated = [task("sync", "update_modpack", "failed", { createdAt: T0, error: failure }), task("again", "install_modpack", "done", { createdAt: T0 + 10 })];
+    expect(modpackSyncHolds(recreated, NAME)).toBe(false);
+    expect(installStage(scanned("installing"), creationRef(recreated, NAME), modpackSyncHolds(recreated, NAME))).toEqual({ kind: "landing" });
+    expect(modpackSyncHolds([task("other", "update_modpack", "running", { instanceId: "创造" })], NAME)).toBe(false);
+    expect(modpackSyncHolds([task("fix", "repair_instance", "running")], NAME)).toBe(false);
   });
 
   it("扫到的实例没有进行中的新建：装好的、失败留下的目录、正在补全的都画正常内容", () => {
     const failed = creationRef([task("t", "install_version", "failed", { error: failure })], NAME);
-    expect(installStage(scanned(null), failed)).toEqual({ kind: "none" });
-    expect(installStage(scanned(null), null)).toEqual({ kind: "none" });
-    expect(installStage(scanned("repairing"), creationRef([task("t", "install_version", "done"), task("fix", "repair_instance", "running")], NAME))).toEqual({ kind: "none" });
+    expect(installStage(scanned(null), failed, false)).toEqual({ kind: "none" });
+    expect(installStage(scanned(null), null, false)).toEqual({ kind: "none" });
+    expect(installStage(scanned("repairing"), creationRef([task("t", "install_version", "done"), task("fix", "repair_instance", "running")], NAME), false)).toEqual({ kind: "none" });
   });
 
   it("占位项找不到它的任务、失败的任务没记原因：状态层的约定坏了，直接抛错", () => {
-    expect(() => installStage(placeholder, null)).toThrow("占位实例「周末生存」没有对应的新建或导入任务");
-    expect(() => installStage(placeholder, creationRef([task("t", "install_version", "failed")], NAME))).toThrow("失败的任务 t 没有记下失败原因");
+    expect(() => installStage(placeholder, null, false)).toThrow("占位实例「周末生存」没有对应的新建或导入任务");
+    expect(() => installStage(placeholder, creationRef([task("t", "install_version", "failed")], NAME), false)).toThrow("失败的任务 t 没有记下失败原因");
   });
 });
 
@@ -655,6 +681,56 @@ describe("Mod 列表", () => {
     expect(enabledFileName("a.jar.disabled")).toBe("a.jar");
     expect(disabledFileName("a.jar")).toBe("a.jar.disabled");
     expect(disabledFileName("a.jar.disabled")).toBe("a.jar.disabled");
+  });
+});
+
+describe("Mod 页的整合包标记", () => {
+  const managed = (fileName: string, modified = false, disabled = false) => ({ path: `mods/${fileName}`, file_name: fileName, disabled, modified, project_id: null });
+  const rows = () =>
+    modRows(
+      [
+        mod("fo-mod-001.jar", {}, { name: "Sodium" }),
+        mod("FO-Mod-002.JAR", {}, { name: "Lithium" }),
+        mod("fo-mod-003.jar.disabled", {}, { name: "Iris" }),
+        mod("handmade.jar", {}, { name: "Handmade" }),
+      ],
+      null,
+    );
+  const marks = (list: readonly { name: string; pack: unknown }[]) => list.map((r) => [r.name, r.pack]);
+
+  it("列表行一律不带标记，要经记录标上", () => {
+    expect(rows().map((r) => r.pack)).toEqual([null, null, null, null]);
+  });
+
+  it("按启用态文件名不分大小写对上：改过大小写的、停用的都认得出；单独改过的标 modified；记录里没有的不标", () => {
+    const marked = markPackRows(rows(), [managed("fo-mod-001.jar"), managed("fo-mod-002.jar", true), managed("fo-mod-003.jar", false, true), managed("fo-mod-404.jar")]);
+    expect(marks(marked)).toEqual([
+      ["Handmade", null],
+      ["Iris", "managed"],
+      ["Lithium", "modified"],
+      ["Sodium", "managed"],
+    ]);
+    expect(packModCount(marked)).toBe(3);
+    expect(packModCount(rows())).toBe(0);
+  });
+
+  it("标记没变的行沿用原对象：不在记录里的、再标一遍结果相同的都不换；标记变了的才换新对象", () => {
+    const base = rows();
+    const first = markPackRows(base, [managed("fo-mod-001.jar")]);
+    const handmade = base.findIndex((r) => r.name === "Handmade");
+    const sodium = base.findIndex((r) => r.name === "Sodium");
+    expect(first[handmade]).toBe(base[handmade]);
+    expect(first[sodium]).not.toBe(base[sodium]);
+
+    const again = markPackRows(first, [managed("fo-mod-001.jar")]);
+    expect(again.every((r, i) => r === first[i])).toBe(true);
+
+    // 在 Mod 页单独改过之后重读记录：只有这一行换新对象，记录里删掉的回到不标
+    const edited = markPackRows(first, [managed("fo-mod-001.jar", true)]);
+    expect(edited[sodium]).not.toBe(first[sodium]);
+    expect(edited[sodium].pack).toBe("modified");
+    expect(edited.filter((r, i) => r !== first[i])).toHaveLength(1);
+    expect(markPackRows(first, [])[sodium].pack).toBeNull();
   });
 });
 

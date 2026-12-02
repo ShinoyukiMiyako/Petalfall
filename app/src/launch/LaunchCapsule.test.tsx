@@ -953,6 +953,49 @@ describe("换面与文字", () => {
   });
 });
 
+describe("安装中面：整合包的更新与回滚换说法", () => {
+  const PACK = { instanceId: "生存", packName: "Fabulously Optimized" };
+  const starts: [string, string, () => Promise<void>, (pct: string) => string][] = [
+    [
+      "更新",
+      "update_modpack",
+      () =>
+        launcher.actions.updateModpack({
+          ...PACK,
+          fromVersion: "6.4.1",
+          target: { versionId: "fo-650", versionNumber: "6.5.0" },
+          planDigest: "digest-1",
+          confirmed: [],
+          choices: { restore_missing: [], keep_missing: [], adopt_pack: [] },
+        }),
+      LAUNCH_COPY.updatingTitle,
+    ],
+    ["回滚", "rollback_modpack", () => launcher.actions.rollbackModpack({ ...PACK, fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false }), LAUNCH_COPY.rollingBackTitle],
+    ["继续完成中断的更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), LAUNCH_COPY.updatingTitle],
+    ["回到中断前的版本", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), LAUNCH_COPY.rollingBackTitle],
+    ["补全（照旧）", "repair_instance", () => launcher.actions.repairInstance("生存"), LAUNCH_COPY.installingTitle],
+  ];
+
+  it.each(starts)("%s在跑：标题按任务写，标题槽按三种说法的满格与等待安装占宽", async (_name, command, start, title) => {
+    ipc.overrides.set(command, () => new Promise(() => undefined));
+    await act(async () => {
+      await start();
+      await settle();
+    });
+    expect(launcher.state.tasks.map((t) => [t.spec.command, t.status])).toEqual([[command, "running"]]);
+    const line = document.querySelector('[data-face="installing"] [data-slot]');
+    if (line === null) throw new Error("安装中面没有标题槽");
+    const children = [...line.children];
+    expect(children.filter((c) => c.getAttribute("aria-hidden") !== "true").map((c) => c.textContent)).toEqual([title("0%")]);
+    expect(children.filter((c) => c.getAttribute("aria-hidden") === "true").map((c) => c.textContent)).toEqual([
+      LAUNCH_COPY.installingTitle("100%"),
+      LAUNCH_COPY.updatingTitle("100%"),
+      LAUNCH_COPY.rollingBackTitle("100%"),
+      LAUNCH_COPY.queuedTitle,
+    ]);
+  });
+});
+
 describe("形变起步的回调", () => {
   /**
    * jsdom 不做布局：胶囊的外框按展开与否给两种宽度（就绪 148、展开 312，同高 56）。

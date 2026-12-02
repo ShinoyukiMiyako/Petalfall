@@ -442,6 +442,27 @@ describe("全站文案表", () => {
   });
 });
 
+// 整合包里的文件由作者提供、未经审核：整合包卡与就地更新的界面、第三方文字的说法都不许暗示审核过。
+// 「安全」在设置、账户与更新器里有正当用法，所以只对这几处文件查，不进全站的禁用词表。
+describe("整合包就地更新的文案不暗示审核过", () => {
+  const scoped = Object.keys(COPY_SOURCES)
+    .filter((file) => file.startsWith("../pages/instance/modpack/") || file === "./third-party.ts")
+    .sort();
+  const PROMISES = ["已过审", "已验证", "安全", "审核通过"] as const;
+
+  it("收齐了整合包卡与弹窗的文案、第三方文字的说法", () => {
+    expect(scoped).toContain("../pages/instance/modpack/copy.ts");
+    expect(scoped).toContain("./third-party.ts");
+  });
+
+  it("不含「已过审」「已验证」「安全」「审核通过」", () => {
+    const issues = scoped.flatMap((file) =>
+      stringLiterals(COPY_SOURCES[file]).flatMap(({ line, text }) => PROMISES.filter((word) => text.includes(word)).map((word) => `${file}:${line}：「${word}」：${text}`)),
+    );
+    expect(issues).toEqual([]);
+  });
+});
+
 // ---------------------------------------------------------------- 任务失败原因与后端码表
 
 const errorRs = readFileSync(new URL("../../src-tauri/src/commands/error.rs", import.meta.url), "utf8");

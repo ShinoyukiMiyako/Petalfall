@@ -14,12 +14,13 @@ import { AssemblingBlock, assemblyExitMs, assemblySeatInMs, type AssemblyClock, 
 import { Spinner } from "../art/Spinner";
 import { CRASH_CATEGORIES, crashClueLine, LAUNCH_COPY, LAUNCH_STAGES, PHASE_LABEL, SESSION_COPY, taskPhaseText, type FailureCopy } from "../copy/flows";
 import { percent } from "../domain/format";
+import type { Task } from "../domain/types";
 import { capsuleSwap, fade, lineSwap, lineSwapFade, springs } from "../lib/motion";
 import { useDisplaySpeed } from "../lib/progress-display";
 import { cx } from "../lib/util";
 import { useNow } from "../state/launcher";
 import { DOWNLOAD_STAGE, type SessionState } from "../state/session";
-import { progressTrack } from "../state/tasks";
+import { modpackTaskOp, progressTrack } from "../state/tasks";
 import { softDisabledProps } from "../ui/Button";
 import { fillOffset, MIN_VISIBLE_PROGRESS, useSmoothProgress } from "../ui/ProgressBar";
 import { Tooltip } from "../ui/Tooltip";
@@ -97,8 +98,20 @@ export const TEXT_SLOTS = {
   runningTitle: [LAUNCH_COPY.runningTitle(((99 * 60 + 59) * 60 + 59) * 1000), SESSION_COPY.stopping],
   /** 崩溃线索读出来之前副行就在：标题不先居中再上移，线索到了只换字。 */
   crashSub: [...CRASH_CATEGORIES.map(crashClueLine), SESSION_COPY.noClue],
-  installingTitle: [LAUNCH_COPY.installingTitle(percent(1)), LAUNCH_COPY.queuedTitle],
+  installingTitle: [LAUNCH_COPY.installingTitle(percent(1)), LAUNCH_COPY.updatingTitle(percent(1)), LAUNCH_COPY.rollingBackTitle(percent(1)), LAUNCH_COPY.queuedTitle],
 } as const satisfies Record<string, readonly string[]>;
+
+/** 安装中面标题的模板：整合包的就地更新与回滚（含中断后的收尾）借安装中的占用，按任务换说法。 */
+function installingTitleOf(task: Pick<Task, "spec">): (pct: string) => string {
+  switch (modpackTaskOp(task)) {
+    case "update":
+      return LAUNCH_COPY.updatingTitle;
+    case "rollback":
+      return LAUNCH_COPY.rollingBackTitle;
+    case null:
+      return LAUNCH_COPY.installingTitle;
+  }
+}
 
 type WidthSource = Pick<LaunchEntry, "instance" | "failure">;
 
@@ -475,7 +488,7 @@ function Face({ face, entry, exit, seat, relaunch, entering, clock }: { face: La
           {queued ? (
             <Text title={LAUNCH_COPY.queuedTitle} titleSlot={TEXT_SLOTS.installingTitle} sub={installingSub(face)} />
           ) : (
-            <InstallingText progress={seat ? 1 : task.progress} track={progressTrack(task)} sub={installingSub(face)} />
+            <InstallingText progress={seat ? 1 : task.progress} track={progressTrack(task)} title={installingTitleOf(task)} sub={installingSub(face)} />
           )}
         </>
       );
@@ -599,10 +612,10 @@ function Percent({ value, track }: { value: number; track: string }) {
   );
 }
 
-function InstallingText({ progress, track, sub }: { progress: number; track: string; sub: string | null }) {
+function InstallingText({ progress, track, title, sub }: { progress: number; track: string; title: (pct: string) => string; sub: string | null }) {
   const { smooth } = useSmoothProgress(progress, track);
-  const title = useTransform(smooth, (p) => LAUNCH_COPY.installingTitle(percent(p)));
-  return <Text title={<motion.span>{title}</motion.span>} titleSlot={TEXT_SLOTS.installingTitle} sub={sub} />;
+  const text = useTransform(smooth, (p) => title(percent(p)));
+  return <Text title={<motion.span>{text}</motion.span>} titleSlot={TEXT_SLOTS.installingTitle} sub={sub} />;
 }
 
 /** disabled 时保持可聚焦（aria-disabled）：按下「取消启动」后、换面之前，焦点要留在胶囊里等新面接住。 */

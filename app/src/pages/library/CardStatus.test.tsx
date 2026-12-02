@@ -146,6 +146,64 @@ describe("卡片底栏的进度文字", () => {
     expect(seen.filter((t) => t !== LAUNCH_COPY.installingTitle("20%") && t !== LAUNCH_COPY.installingTitle("60%")).length).toBeGreaterThan(0);
   });
 
+  describe("整合包的更新与回滚借安装中的占用，标题按任务换说法；导入与补全照旧", () => {
+    const PACK = { instanceId: "生存", packName: "Fabulously Optimized" };
+    const starts: [string, string, string, () => Promise<unknown>, (pct: string) => string][] = [
+      [
+        "更新",
+        "生存",
+        "update_modpack",
+        () =>
+          launcher.actions.updateModpack({
+            ...PACK,
+            fromVersion: "6.4.1",
+            target: { versionId: "fo-650", versionNumber: "6.5.0" },
+            planDigest: "digest-1",
+            confirmed: [],
+            choices: { restore_missing: [], keep_missing: [], adopt_pack: [] },
+          }),
+        LAUNCH_COPY.updatingTitle,
+      ],
+      ["回滚", "生存", "rollback_modpack", () => launcher.actions.rollbackModpack({ ...PACK, fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false }), LAUNCH_COPY.rollingBackTitle],
+      ["继续完成中断的更新", "生存", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), LAUNCH_COPY.updatingTitle],
+      ["回到中断前的版本", "生存", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), LAUNCH_COPY.rollingBackTitle],
+      ["补全", "坏掉的", "repair_instance", () => launcher.actions.repairInstance("坏掉的"), LAUNCH_COPY.installingTitle],
+      [
+        "导入整合包",
+        "周末联机",
+        "install_modpack",
+        () =>
+          launcher.actions.installModpack({
+            source: { kind: "file", path: "D:/整合包/周末联机.mrpack" },
+            name: "周末联机",
+            cover: "grass",
+            packName: "周末联机",
+            packVersion: "1.0.0",
+            modCount: 12,
+            mcVersion: "1.21.1",
+            loader: "fabric",
+            loaderVersion: "0.16.10",
+            excludedOptional: [],
+          }),
+        LAUNCH_COPY.installingTitle,
+      ],
+    ];
+
+    it.each(starts)("%s：百分数照样跟进度条走", async (_name, id, command, start, title) => {
+      ipc.overrides.set(command, () => deferred<never>().promise);
+      await mount(id);
+      await act(async () => {
+        await start();
+        await settle();
+      });
+      const task = launcher.state.tasks.find((t) => t.instanceId === id);
+      if (task === undefined || task.status !== "running") throw new Error(`${command} 应在进行中`);
+      act(() => emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 10, finished: 0, bytes: 40_000, total_bytes: 100_000, speed: 1_000 }));
+      await stepFrames(40);
+      expect(textIn("installing", `.${styles.ellipsis}`)).toBe(title("40%"));
+    });
+  });
+
   it("排队（后端在装、本次运行没有对应任务）：只写等待安装与排队中，没有百分数", async () => {
     await mount("装着的");
     expect(textIn("installing", `.${styles.ellipsis}`)).toBe(LAUNCH_COPY.queuedTitle);

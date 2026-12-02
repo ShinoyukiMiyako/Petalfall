@@ -1,0 +1,253 @@
+// 差异摘要的纯逻辑：弹窗的方向（更新还是更换版本）、需要确认的理由写成句子并排好先后、概要几行的取值、
+// 补账缺失文件的勾选与选择、确认时入队的参数、取计划失败时给哪条出路。弹窗只管画，判定都在这里。
+// 版本号、游戏版本、加载器版本、路径都是第三方文字：写成纯文字的经 thirdPartyPlain，路径留给 ThirdPartyText 画。
+
+import { LOADER_NAME } from "../../../copy/flows";
+import { thirdPartyPlain } from "../../../domain/third-party-text";
+import { formatBytes } from "../../../domain/format";
+import { errorRecord, networkFailureOf } from "../../../state/errors";
+import {
+  GATE_RULES,
+  MODPACK_SYNC_ERROR,
+  type ConfirmReasonDto,
+  type ModpackPlanDto,
+  type ModpackVersionDto,
+  type PackLineDto,
+  type PlanChoicesDto,
+} from "../../../state/queries/modpack";
+import type { ModpackUpdateSpec } from "../../../state/store";
+import type { CheckState } from "../../../ui/Checkbox";
+import { MODPACK_CHANGES_COPY, MODPACK_PLAN_COPY } from "./copy";
+
+/** update：同一条线上往新走；switch：换了游戏版本或加载器，或回到更早的版本。 */
+export type PlanDirection = "update" | "switch";
+
+export function isLineChange(plan: ModpackPlanDto): boolean {
+  return plan.line.change === "line";
+}
+
+export function isDowngrade(plan: ModpackPlanDto): boolean {
+  return plan.reasons.some((r) => r.kind === "downgrade");
+}
+
+/**
+ * 弹窗的方向。计划读到后以计划为准（换线或降级为 switch）；读到之前按卡片下拉里那一项预判，与卡上按钮写的
+ * 「更新到」「换到」同一口径，标题不在计划到达时无端改字。两样都没有时按更新写。
+ */
+export function planDirection(plan: ModpackPlanDto | null, version: ModpackVersionDto | null): PlanDirection {
+  if (plan !== null) return isLineChange(plan) || isDowngrade(plan) ? "switch" : "update";
+  if (version !== null) return version.same_line && version.newer ? "update" : "switch";
+  return "update";
+}
+
+/** 卡片下拉里选的那一项；版本表还没取到、或表里没有它时为 null。 */
+export function versionEntry(versions: readonly ModpackVersionDto[] | undefined, versionId: string): ModpackVersionDto | null {
+  if (versions === undefined) return null;
+  const found = versions.find((v) => v.version.version_id === versionId);
+  return found === undefined ? null : found;
+}
+
+/** 除了不变的条目，计数全为 0、也不补账：这次更新不动任何文件。 */
+export function planHasNoChanges(plan: ModpackPlanDto): boolean {
+  const c = plan.counts;
+  return plan.backfill === null && [c.add, c.update, c.remove, c.unlink, c.adopt, c.keep].every((n) => n === 0);
+}
+
+/** 下载量：整合包文件本身加上要下载的远程文件。 */
+export function planDownloadBytes(plan: ModpackPlanDto): number {
+  return plan.pack_bytes + plan.download_bytes;
+}
+
+/** 版本号的称呼：经过滤；导入时不知道的写「版本未知」。 */
+export function versionLabel(versionNumber: string | null): string {
+  return versionNumber === null ? MODPACK_CHANGES_COPY.versionUnknown : thirdPartyPlain(versionNumber, "version");
+}
+
+/** 一条版本线：游戏版本加加载器（有版本号时带上）；没有加载器的只写游戏版本。 */
+export function formatPackLine(line: PackLineDto, loaderVersion: string | null): string {
+  const minecraft = thirdPartyPlain(line.minecraft, "version");
+  if (line.loader === null) return minecraft;
+  const loader = loaderVersion === null ? LOADER_NAME[line.loader] : `${LOADER_NAME[line.loader]} ${thirdPartyPlain(loaderVersion, "version")}`;
+  return `${minecraft} · ${loader}`;
+}
+
+/** 概要里「加载器」一行：只换加载器版本时写两个版本，换线时写两条版本线；不变为 null（不画这一行）。 */
+export function loaderSummary(plan: ModpackPlanDto): string | null {
+  const { line } = plan;
+  switch (line.change) {
+    case "same":
+      return null;
+    case "loader_version": {
+      const named = (version: string | null) => {
+        const shown = versionLabel(version);
+        return line.to.loader === null ? shown : `${LOADER_NAME[line.to.loader]} ${shown}`;
+      };
+      return MODPACK_PLAN_COPY.loaderChange(named(line.loader_from), named(line.loader_to));
+    }
+    case "line":
+      return MODPACK_PLAN_COPY.loaderChange(formatPackLine(line.from, line.loader_from), formatPackLine(line.to, line.loader_to));
+  }
+}
+
+/** 一条需要确认的理由：路径要经 ThirdPartyText 画，所以句子拆成路径前后两段；没有路径的理由整句在 lead。 */
+export interface ReasonLine {
+  key: string;
+  lead: string;
+  path: string | null;
+  tail: string;
+}
+
+// 不会出现在文案里的占位，用来找出路径在句子里的位置
+const PATH_SLOT = "\u0000";
+
+function aroundPath(template: (path: string) => string): { lead: string; tail: string } {
+  const parts = template(PATH_SLOT).split(PATH_SLOT);
+  if (parts.length !== 2) throw new Error(`需要确认的理由文案里应恰好有一处路径，实际 ${parts.length - 1} 处`);
+  return { lead: parts[0], tail: parts[1] };
+}
+
+function reasonLine(reason: ConfirmReasonDto): ReasonLine {
+  const copy = MODPACK_PLAN_COPY.reason;
+  const whole = (text: string): ReasonLine => ({ key: reason.key, lead: text, path: null, tail: "" });
+  switch (reason.kind) {
+    case "content":
+      return { key: reason.key, path: reason.path, ...aroundPath(copy[reason.rule]) };
+    case "modified_after_publish":
+      return whole(copy.modifiedAfterPublish);
+    case "line_change":
+      return whole(copy.lineChange(formatPackLine(reason.from, null), formatPackLine(reason.to, null)));
+    case "downgrade":
+      return whole(copy.downgrade);
+    case "mass_delete":
+      return whole(copy.massDelete(reason.removed, reason.tracked));
+    case "large_download":
+      return whole(copy.largeDownload(formatBytes(reason.bytes)));
+  }
+}
+
+/**
+ * 理由的先后：发布后被改与整合包自带的程序关乎这台电脑，排在前面；换线、降级关乎存档，其次；
+ * 大量删除与下载量最后。整合包自带的文件按规则、再按路径排，同一份计划每次排得一样。
+ */
+const REASON_RANK: Readonly<Record<ConfirmReasonDto["kind"], number>> = {
+  modified_after_publish: 0,
+  content: 1,
+  line_change: 2,
+  downgrade: 3,
+  mass_delete: 4,
+  large_download: 5,
+};
+
+function compareReasons(a: ConfirmReasonDto, b: ConfirmReasonDto): number {
+  const rank = REASON_RANK[a.kind] - REASON_RANK[b.kind];
+  if (rank !== 0) return rank;
+  if (a.kind === "content" && b.kind === "content") {
+    const rule = GATE_RULES.indexOf(a.rule) - GATE_RULES.indexOf(b.rule);
+    if (rule !== 0) return rule;
+    return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+  }
+  return 0;
+}
+
+/** 逐条显示的理由，已排好先后。 */
+export function reasonLines(plan: ModpackPlanDto): ReasonLine[] {
+  return [...plan.reasons].sort(compareReasons).map(reasonLine);
+}
+
+/** 重算出的计划里有没有已显示的计划里没有的理由：有就要换上新计划等再次确认，不能直接入队。 */
+export function hasNewReasons(shown: ModpackPlanDto, fresh: ModpackPlanDto): boolean {
+  const known = new Set(shown.reasons.map((r) => r.key));
+  return fresh.reasons.some((r) => !known.has(r.key));
+}
+
+// ---------------------------------------------------------------- 补账缺失的文件
+
+export const NO_CHOICES: PlanChoicesDto = { restore_missing: [], keep_missing: [], adopt_pack: [] };
+
+/** 补账时已不在实例里的文件；不补账时没有。 */
+export function missingFiles(plan: ModpackPlanDto): readonly string[] {
+  return plan.backfill === null ? [] : plan.backfill.missing;
+}
+
+/** 玩家的选择：缺失文件默认全部补回，取消勾选的（unchecked）记为保持不要。不在缺失清单里的勾选不算。 */
+export function choicesFor(missing: readonly string[], unchecked: ReadonlySet<string>): PlanChoicesDto {
+  return { restore_missing: [], keep_missing: missing.filter((path) => unchecked.has(path)), adopt_pack: [] };
+}
+
+/** 两份选择是不是同一份（不计先后）：计划的摘要含选择，只有同一份选择才能沿用那份计划的摘要。 */
+export function sameChoices(a: PlanChoicesDto, b: PlanChoicesDto): boolean {
+  const same = (x: readonly string[], y: readonly string[]) => {
+    if (x.length !== y.length) return false;
+    const sortedY = [...y].sort();
+    return [...x].sort().every((v, i) => v === sortedY[i]);
+  };
+  return same(a.restore_missing, b.restore_missing) && same(a.keep_missing, b.keep_missing) && same(a.adopt_pack, b.adopt_pack);
+}
+
+/** 「全部补回」的勾选态：一个都没取消为全选，全取消为未选，其余为半选。 */
+export function restoreAllState(missing: readonly string[], unchecked: ReadonlySet<string>): CheckState {
+  const kept = missing.filter((path) => unchecked.has(path)).length;
+  if (kept === 0) return true;
+  return kept === missing.length ? false : "mixed";
+}
+
+/** 一行缺失文件的复选框名称：动作加路径，读屏逐行听得出是哪个文件。 */
+export function restoreLabel(path: string): string {
+  return `${MODPACK_PLAN_COPY.missingRestore} ${thirdPartyPlain(path, "path")}`;
+}
+
+// ---------------------------------------------------------------- 入队
+
+/** 确认后入队的参数：版本与摘要都取玩家确认的这份计划，确认过的理由交回全部 key，选择原样带上。 */
+export function updateSpecOf(instanceId: string, packName: string, plan: ModpackPlanDto, choices: PlanChoicesDto): ModpackUpdateSpec {
+  return {
+    instanceId,
+    packName,
+    fromVersion: plan.from === null ? null : plan.from.version_number,
+    target: { versionId: plan.target.version_id, versionNumber: plan.target.version_number },
+    planDigest: plan.digest,
+    confirmed: plan.reasons.map((r) => r.key),
+    choices,
+  };
+}
+
+// ---------------------------------------------------------------- 取计划失败
+
+/**
+ * 取计划失败时的出路：offline 连不上平台，给「重试」；reimport 补账要的那一版平台已不提供，只能重新导入；
+ * stale 目标版本已不可用或不属于这个整合包，卡上的检查要重做；isolation 版本隔离关着，去实例设置；
+ * protected 整合包要写的位置受保护，路径单独经过滤显示；其余照原文给「重试」。
+ */
+export type PlanFailure =
+  | { kind: "offline" }
+  | { kind: "reimport"; message: string }
+  | { kind: "stale"; message: string }
+  | { kind: "isolation"; message: string }
+  | { kind: "protected"; message: string; path: string }
+  | { kind: "other"; message: string };
+
+/** modpack_sync_protected_path 把整合包里的落点放在 detail.path；没带说明后端违反了错误契约。 */
+function protectedPathOf(error: unknown): string {
+  const detail = typeof error === "object" && error !== null && "detail" in error ? (error as { detail: unknown }).detail : undefined;
+  const path = typeof detail === "object" && detail !== null ? (detail as Record<string, unknown>).path : undefined;
+  if (typeof path !== "string") throw new Error(`${MODPACK_SYNC_ERROR.protectedPath} 没有带 detail.path：${errorRecord(error).message}`);
+  return path;
+}
+
+/** message 为要显示的原文（调用方按 describeError 写好传入，这里只分出路）。 */
+export function planFailure(error: unknown, message: string): PlanFailure {
+  if (networkFailureOf(error) !== null) return { kind: "offline" };
+  switch (errorRecord(error).code) {
+    case MODPACK_SYNC_ERROR.backfillUnavailable:
+      return { kind: "reimport", message };
+    case MODPACK_SYNC_ERROR.versionUnavailable:
+    case MODPACK_SYNC_ERROR.versionMismatch:
+      return { kind: "stale", message };
+    case MODPACK_SYNC_ERROR.isolationOff:
+      return { kind: "isolation", message };
+    case MODPACK_SYNC_ERROR.protectedPath:
+      return { kind: "protected", message, path: protectedPathOf(error) };
+    default:
+      return { kind: "other", message };
+  }
+}

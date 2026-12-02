@@ -65,7 +65,13 @@ describe("侧栏选中项", () => {
 });
 
 describe("固定实例名称提示的第二行", () => {
-  const queuedTask = { id: "t", status: "queued", progress: 0 } as Task;
+  const queuedTask = { id: "t", status: "queued", progress: 0, spec: { command: "install_modpack", args: {} } } as Task;
+  /** 正在跑的任务：命令与参数决定说法。 */
+  const running = (command: string, args: Record<string, unknown> = {}): LaunchView => ({
+    kind: "installing",
+    task: { ...queuedTask, status: "running", progress: 0.5, spec: { command, args } },
+    queuePosition: null,
+  });
   const cases: [string, LaunchView, string][] = [
     ["就绪且从没玩过", { kind: "ready", admission: null }, AVATAR_LINE.ready(null, T0)],
     ["加载中封顶 99%", { kind: "loading", session: { ...session, progress: 0.999 }, phase: "launching" }, AVATAR_LINE.loading("launching", "99%")],
@@ -74,6 +80,11 @@ describe("固定实例名称提示的第二行", () => {
     ["排队安装写名次", { kind: "installing", task: queuedTask, queuePosition: 2 }, AVATAR_LINE.queued(2)],
     ["安装中写百分比", { kind: "installing", task: { ...queuedTask, status: "running", progress: 0.5 }, queuePosition: null }, AVATAR_LINE.installing("50%")],
     ["后端在装、前端没有任务", { kind: "installing", task: null, queuePosition: null }, SIDEBAR_COPY.waitingInstall],
+    ["补全照旧写安装中", running("repair_instance", { id: "生存" }), AVATAR_LINE.installing("50%")],
+    ["整合包更新写更新整合包", running("update_modpack", { id: "生存" }), AVATAR_LINE.updating("50%")],
+    ["整合包回滚写回滚整合包", running("rollback_modpack", { id: "生存" }), AVATAR_LINE.rollingBack("50%")],
+    ["继续完成中断的更新算更新", running("finish_modpack_update", { id: "生存", mode: "complete" }), AVATAR_LINE.updating("50%")],
+    ["回到中断前的版本算回滚", running("finish_modpack_update", { id: "生存", mode: "revert" }), AVATAR_LINE.rollingBack("50%")],
     ["损坏、补全修得好", { kind: "broken", reason: "x", reimport: false }, "需要修复"],
   ];
   it.each(cases)("%s", (_name, view, expected) => {

@@ -3,6 +3,7 @@
 // 游戏运行中（含加载中）与安装中禁用全部 Mod 文件操作：JVM 占着文件，Windows 下改名、替换、删除都会失败。
 // 忽略更新只改记录、不碰 jar，游戏运行不挡；但写卷宗要占住实例，安装、补全、改名、删除进行中禁用。
 // 把 .jar 拖进这一页就是添加本地 Mod：锁定规则与上面的文件操作同一条，只在这一页收。
+// Modrinth 整合包实例按整合包记录给 Mod 标「来自整合包」：删除的下次更新整合包时会被补回，移除确认与更新预览都说明这一点。
 
 import { motion } from "framer-motion";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefCallback } from "react";
@@ -20,6 +21,7 @@ import { useRunner } from "../../shell/useRunner";
 import { describeError, errorRecord } from "../../state/errors";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import { planDependencyRepair, useInstanceMods, useModDependencies, type InstalledMod, type UpdateCandidate, type UpdateHold } from "../../state/queries/instance";
+import { useModpackSyncStatus } from "../../state/queries/modpack";
 import type { ResourceResult } from "../../state/resource";
 import { modFilesBeingUpdated, progressTrack } from "../../state/tasks";
 import { Appear } from "../../ui/Appear";
@@ -56,9 +58,11 @@ import {
   filterMods,
   isNewMod,
   isPendingModUpdate,
+  markPackRows,
   modCounts,
   modRows,
   modTotals,
+  packModCount,
   removalRelations,
   sortRows,
   type ModFilter,
@@ -169,6 +173,10 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   const now = useNow(NEW_TAG_TICK_MS);
   const mods = useInstanceMods(queryId);
   const deps = useModDependencies(queryId);
+  // 整合包记录只有就地更新的 Modrinth 整合包才有；读不出时不标，也不报错：标记只是附加说明，Mod 页照常可用
+  const packQueryId = inst.modpack !== null && inst.modpack.platform === "modrinth" ? queryId : null;
+  const packStatus = useModpackSyncStatus(packQueryId);
+  const managed = packStatus.data === undefined ? null : packStatus.data.managed_mods;
   const load = useModuleView(mods);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<ModFilter>("all");
@@ -299,19 +307,14 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   // 上一份取自上一次提交（committedRows 在 layout effect 里更新）：渲染被丢弃时沿用到的也只是内容相同的对象
   const updatesData = updates.status === "ready" ? updates.data : null;
   const committedRows = useRef<readonly ModRow[]>([]);
-  const rows: readonly ModRow[] = useMemo(
-    () =>
-      shareRows(
-        committedRows.current,
-        modsData === null
-          ? []
-          : modRows(modsData, updatesData).map((r) => {
-              const override = overrides.get(r.fileName);
-              return override === undefined ? r : { ...r, enabled: override };
-            }),
-      ),
-    [modsData, updatesData, overrides],
-  );
+  const rows: readonly ModRow[] = useMemo(() => {
+    if (modsData === null) return shareRows(committedRows.current, []);
+    const listed = modRows(modsData, updatesData).map((r) => {
+      const override = overrides.get(r.fileName);
+      return override === undefined ? r : { ...r, enabled: override };
+    });
+    return shareRows(committedRows.current, managed === null ? listed : markPackRows(listed, managed));
+  }, [modsData, updatesData, overrides, managed]);
   useLayoutEffect(() => {
     committedRows.current = rows;
   }, [rows]);
@@ -428,6 +431,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
         body: (
           <div className={styles.confirmBody}>
             <p>{MODS_COPY.removeBody(fileName, r.size)}</p>
+            {r.pack !== null && <p>{MODS_COPY.removePackNote}</p>}
             {relations.broughtIn.length > 0 && <p>{MODS_COPY.removeBroughtIn(relations.broughtIn)}</p>}
             {dependents.length > 0 && <p>{MODS_COPY.removeDependents(dependents)}</p>}
           </div>
@@ -597,6 +601,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
       const relations = batchRemovalRelations(targets, rows);
       const reported = report === null ? null : dependentsOf(report, rows, targets);
       const dependents = reported === null ? relations.dependents : reported;
+      const fromPack = packModCount(targets);
       const ok = await confirm({
         title: MODS_COPY.batchRemoveTitle(targets.length),
         tone: "danger",
@@ -609,6 +614,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
                 targets.reduce((sum, r) => sum + r.size, 0),
               )}
             </p>
+            {fromPack > 0 && <p>{MODS_COPY.batchRemovePackNote(fromPack)}</p>}
             {dependents.length > 0 && <p>{MODS_COPY.batchRemoveDependents(dependents)}</p>}
             {relations.broughtIn.length > 0 && <p>{MODS_COPY.batchRemoveBroughtIn(relations.broughtIn)}</p>}
           </div>
@@ -641,11 +647,15 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   // 平时不挂：每个让位各带一对观察者，挂上时还要找滚动祖先，超过 100 行的表格虚拟化后滚动中行反复挂卸，这笔开销会落在每一次滚动上
   const modsRefreshing = mods.status === "ready" && mods.refreshing;
   const rowReflow = useHeld(checkLoading || holdsInFlight > 0 || modsRefreshing, ROW_REFLOW_HOLD_MS);
+  // 整合包记录与 Mod 列表各读各的，晚到时「来自整合包」插进第二行；Mod 改动后记录也随之重读。这一段两档都挂让位：
+  // 宽档的第二行同样是横排，标签插在前面会把同一行的其余标注推开
+  const packArriving = packQueryId !== null && (packStatus.status === "loading" || packStatus.refreshing);
+  const packReflow = useHeld(packArriving, ROW_REFLOW_HOLD_MS);
   // 表格卡的加载门：错误与列表都算到了，卡里按查询结果画
   const tableView = loadableView(load.view);
   const compact = tier === "compact";
   // 让位的开关不进列定义：一次重读它要翻两回，进了列定义每回都换一份列、整表重画
-  const bindSub = useRowReflow(compact && rowReflow);
+  const bindSub = useRowReflow((compact && rowReflow) || packReflow);
   const columns = useMemo(
     () => modColumns({ compact, lock, holdLock, now, isUpdating, isToggling, actions: rowActions, bindSub }),
     [compact, lock, holdLock, now, isUpdating, isToggling, rowActions, bindSub],
@@ -991,7 +1001,7 @@ interface ColumnDeps {
   isUpdating(r: ModRow): boolean;
   isToggling(r: ModRow): boolean;
   actions: RowActions;
-  /** 紧凑档第二行登记让位的 ref（useRowReflow），引用不变。 */
+  /** 第二行登记让位的 ref（useRowReflow），引用不变。 */
   bindSub: RefCallback<HTMLSpanElement>;
 }
 
@@ -1034,7 +1044,7 @@ function sameRow(a: ModRow, b: ModRow): boolean {
 }
 
 /**
- * 紧凑档第二行的让位由页面一处开关：各行把第二行登记进来，ref 的引用始终不变；开关翻转时只给登记过的挂上或摘下观察者，
+ * 第二行的让位由页面一处开关：各行把第二行登记进来，ref 的引用始终不变；开关翻转时只给登记过的挂上或摘下观察者，
  * 行不为此重渲染（以前开关经每一行的属性传下去，一次重读翻两回，每回都整表重画）。
  * 之后才挂上的行（新增的行、虚拟化后滚进来的行）登记时按此刻的开关挂。行的 ref 先于页面的 layout effect 执行，
  * 与开关同一次提交里挂上的行也由 set 一并挂好。
@@ -1108,15 +1118,32 @@ function statusTag(row: ModRow): ReactElement | null {
   );
 }
 
+/**
+ * 「来自整合包」：单独改过的与原样的只是提示不同，下次更新整合包时都会被换回。key 挂在最外层：出入场按它认出是同一个标签。
+ */
+function packTag(row: ModRow): ReactElement | null {
+  if (row.pack === null) return null;
+  return (
+    <Tooltip key="pack" content={row.pack === "modified" ? MODS_COPY.packModifiedTip : MODS_COPY.packTip}>
+      <Tag size="sm" icon="layers">
+        {MODS_COPY.packTag}
+      </Tag>
+    </Tooltip>
+  );
+}
+
 /** 紧凑档一行放不下更多标注：版本列与来源列都隐藏了，它们的标注挪进来后整行最多留这么几个。 */
 const COMPACT_TAG_LIMIT = 3;
 
 /**
- * Mod 列第二行的标注。紧凑档按来源、更新状态、新增、前置排，截到上限；其余档来源与更新状态各有自己的列，这里只放新增与前置。
+ * Mod 列第二行的标注。紧凑档按来源、更新状态、来自整合包、新增、前置排，截到上限；其余档来源与更新状态各有自己的列，
+ * 这里只放来自整合包、新增与前置。「来自整合包」排在新增与前置之前：删除与更新整合包时它决定这个文件的去留，截到上限时最后被挤掉。
  * 紧凑档的更新状态随更新检查晚到：来源后面常驻一个出入场的槽，标签出现时淡入、消失时淡出，同一行的其余标注由所在行的让位滑开；
- * 状态标签挤掉的那个标注也走出入场，淡出而不是同一帧消失。
+ * 状态标签挤掉的那个标注也走出入场，淡出而不是同一帧消失。「来自整合包」随整合包记录晚到，同样淡入淡出：宽档为它常驻一个槽，
+ * 紧凑档与其余标注走同一个槽。
  */
 function modSubTags(row: ModRow, compact: boolean, now: number): ReactElement[] {
+  const pack = packTag(row);
   const marks: ReactElement[] = [];
   if (isNewMod(row, now)) {
     marks.push(
@@ -1132,7 +1159,13 @@ function modSubTags(row: ModRow, compact: boolean, now: number): ReactElement[] 
       </Tag>,
     );
   }
-  if (!compact) return marks;
+  if (!compact)
+    return [
+      <Appear key="pack" itemClassName={styles.appearInline}>
+        {pack}
+      </Appear>,
+      ...marks,
+    ];
   const status = statusTag(row);
   return [
     <SourceTag key="source" row={row} />,
@@ -1140,13 +1173,14 @@ function modSubTags(row: ModRow, compact: boolean, now: number): ReactElement[] 
       {status}
     </Appear>,
     <Appear key="marks" itemClassName={styles.appearInline}>
-      {marks.slice(0, COMPACT_TAG_LIMIT - (status === null ? 1 : 2))}
+      {(pack === null ? marks : [pack, ...marks]).slice(0, COMPACT_TAG_LIMIT - (status === null ? 1 : 2))}
     </Appear>,
   ];
 }
 
 /**
- * Mod 列：缩略图、名称与第二行的标注。紧凑档的第二行登记进页面的让位开关（bindSub）：更新状态晚到插在来源后面时，同一行的其余标注滑过去而不是跳过去。
+ * Mod 列：缩略图、名称与第二行的标注。第二行登记进页面的让位开关（bindSub）：紧凑档的更新状态晚到插在来源后面时、两档的「来自整合包」晚到时，
+ * 同一行的其余标注滑过去而不是跳过去。
  * 什么时候挂由页面按「第二行此刻会不会变」决定，挂上的那一趟只记位置，所以要在变化之前就挂好，不能等这一行有了更新状态再挂。
  * 本地文件一样挂：更新检查会先按哈希反查给它补上身份，同一次就为它查更新，这一行在下次重扫之前一直显示「本地文件」却带着更新状态。
  */
@@ -1159,7 +1193,7 @@ const ModCell = memo(function ModCell({ row, compact, now, bindSub }: { row: Mod
           <span className={styles.modName}>{row.name}</span>
           {compact && row.version !== null && <span className={styles.modVersion}>{row.version}</span>}
         </span>
-        <span ref={compact ? bindSub : undefined} className={styles.modSub}>
+        <span ref={bindSub} className={styles.modSub}>
           {row.summary !== null && <span className={styles.ellipsis}>{row.summary}</span>}
           {modSubTags(row, compact, now)}
           {!compact && row.summary === null && <span className={styles.modFile}>{row.fileName}</span>}

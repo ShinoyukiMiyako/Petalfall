@@ -47,6 +47,7 @@ import {
   mockWorkingDir,
   type MockChainHold,
 } from "./instances";
+import { ensureNoMockModpackPending } from "./modpack-sync";
 import { serverKey } from "./system";
 import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
 
@@ -425,6 +426,8 @@ async function launchGame(args: MockArgs): Promise<LaunchedDto> {
     const shared = workingDir === null ? null : workingDirRefusal(workingDir);
     if (shared !== null) throw shared;
     ensureMockSavesFreeForLaunch(versionId);
+    // 上次的整合包更新或回滚停在半途时实例里新旧文件混着，与后端一样先拒绝启动，等整合包卡上继续完成或回到中断前的版本
+    ensureNoMockModpackPending(versionId);
     beginMockTask(taskId);
   } catch (error) {
     hold.release();

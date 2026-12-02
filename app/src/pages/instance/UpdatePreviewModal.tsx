@@ -25,13 +25,13 @@ import { Thumb } from "../../ui/Thumb";
 import { describeError } from "../../state/errors";
 import { MOD_CHANNEL_LABEL, MODS_COPY, UPDATE_PREVIEW_COPY } from "./copy";
 import styles from "./instance.module.css";
-import type { ModRow } from "./model";
+import { packModCount, type ModRow } from "./model";
 
 export interface UpdatePreviewModalProps {
   open: boolean;
   /** 实例查询用的 id（取更新日志）；实例还没装好为 null，这时不会打开预览。 */
   queryId: string | null;
-  /** 可更新的行；update 为 null 的行不该传进来。 */
+  /** 可更新的行；update 为 null 的行不该传进来。行上的整合包标记（markPackRows）决定列表末尾那一句的个数，没标的按不来自整合包算。 */
   rows: readonly ModRow[];
   /** 此刻不能更新的原因：预览开着时实例可能被别处锁住，确认键随之带原因禁用。能更新为 undefined。 */
   lock: string | undefined;
@@ -64,9 +64,13 @@ export function UpdatePreviewModal({ open, queryId, rows, lock, onClose, onConfi
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const picked = items.filter((i) => !excluded.has(i.candidate.file_name));
   const allState: CheckState = picked.length === 0 ? false : picked.length === items.length ? true : "mixed";
+  // 勾选的里有来自整合包的：它们下次更新整合包时会被换回，列表末尾说一句
+  const fromPack = packModCount(picked.map((i) => i.row));
   // 列表的外形：条目顺序与哪几项展开着。只有它变了弹窗面板与条目才量布局，勾选、窗口缩放引起的重渲染不量；
   // 日志晚到改变的是日志块自己的外形，由它经布局组带动
   const layoutSignature = items.map((i) => (expanded.has(i.candidate.file_name) ? `${i.candidate.file_name}+` : i.candidate.file_name)).join("|");
+  // 整合包那一句随勾选出入：只有它在与不在的那一次勾选让弹窗面板量布局，个数变了只是原位换字
+  const layoutKey = fromPack > 0 ? `${layoutSignature}#pack` : layoutSignature;
   const confirmLabel = UPDATE_PREVIEW_COPY.confirm(picked.length);
 
   const togglePicked = (fileName: string) =>
@@ -93,7 +97,7 @@ export function UpdatePreviewModal({ open, queryId, rows, lock, onClose, onConfi
         size="md"
         title={UPDATE_PREVIEW_COPY.title}
         subtitle={UPDATE_PREVIEW_COPY.subtitle}
-        layoutKey={layoutSignature}
+        layoutKey={layoutKey}
         footer={
           <>
             <Button onClick={onClose}>{UPDATE_PREVIEW_COPY.cancel}</Button>
@@ -161,6 +165,14 @@ export function UpdatePreviewModal({ open, queryId, rows, lock, onClose, onConfi
                 </motion.div>
               );
             })}
+            {/* 跟在末项后面、与条目同一种出入场：勾进第一个整合包的 Mod 时淡入，上方条目展开收起时随它们让位 */}
+            {fromPack > 0 && (
+              <motion.div key="pack-note" className={styles.previewItem} layout="position" layoutDependency={layoutSignature} transition={MORPH}>
+                <div className={styles.previewRow}>
+                  <span className={styles.hint}>{UPDATE_PREVIEW_COPY.packNote(fromPack)}</span>
+                </div>
+              </motion.div>
+            )}
           </Appear>
         </div>
       </Modal>

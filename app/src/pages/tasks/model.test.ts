@@ -496,6 +496,44 @@ describe("取消前的确认", () => {
     expect(() => cancelConfirm(instanceTask("install_version", "running", null))).toThrow("没有关联实例");
   });
 
+  describe("整合包的就地更新", () => {
+    const syncTask = (command: string, args: Record<string, unknown>, status: Task["status"] = "running") =>
+      task("u", { status, kind: "modpack", title: "更新整合包 FO", instanceId: "生存整合", spec: { command, args: { id: "生存整合", ...args } } });
+    const UPDATE_ARGS = { versionId: "fo-650", planDigest: "d", confirmed: [], choices: { keep_missing: [] } };
+
+    it("运行中的更新要确认：替换开始前取消保持原样、开始后做完，取消键是继续下载", () => {
+      expect(cancelConfirm(syncTask("update_modpack", UPDATE_ARGS))).toEqual({
+        title: "取消「更新整合包 FO」？",
+        body: "开始替换文件之前取消，「生存整合」保持原样；替换一旦开始，会做完再结束。",
+        confirmLabel: "取消任务",
+        cancelLabel: "继续下载",
+        tone: "danger",
+      });
+    });
+
+    it("运行中的回滚同样要确认，取消键是不取消", () => {
+      expect(cancelConfirm(syncTask("rollback_modpack", { backupId: "b1", allowUnlisted: false }))).toMatchObject({
+        body: "开始替换文件之前取消，「生存整合」保持原样；替换一旦开始，会做完再结束。",
+        cancelLabel: "不取消",
+      });
+    });
+
+    it("中断后的收尾两个方向都要确认：继续完成按更新、回到中断前的版本按回滚", () => {
+      expect(cancelConfirm(syncTask("finish_modpack_update", { mode: "complete" }))).toMatchObject({ body: "开始替换文件之前取消，「生存整合」保持原样；替换一旦开始，会做完再结束。", cancelLabel: "继续下载" });
+      expect(cancelConfirm(syncTask("finish_modpack_update", { mode: "revert" }))).toMatchObject({ body: "开始替换文件之前取消，「生存整合」保持原样；替换一旦开始，会做完再结束。", cancelLabel: "不取消" });
+    });
+
+    it("排队中的更新直接取消；导入整合包仍写实例将被删除", () => {
+      expect(cancelConfirm(syncTask("update_modpack", UPDATE_ARGS, "queued"))).toBeNull();
+      expect(cancelConfirm(instanceTask("install_modpack", "running"))?.body).toBe("「生存整合」尚未安装完成，取消后此实例将被删除。");
+    });
+
+    it("全部取消：更新、回滚不算新建，也不算修复", () => {
+      const active = [syncTask("update_modpack", UPDATE_ARGS), syncTask("rollback_modpack", { backupId: "b1", allowUnlisted: false }, "queued"), instanceTask("install_modpack", "queued")];
+      expect(cancelAllConfirm(active)).toMatchObject({ title: "取消全部 3 个任务？", body: "正在新建的 1 个实例将被删除。" });
+    });
+  });
+
   it("全部取消：按新建（含导入）与修复分别计数，为 0 的分句省略", () => {
     const active = [
       instanceTask("install_version", "running"),

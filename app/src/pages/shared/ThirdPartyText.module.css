@@ -1,0 +1,38 @@
+/* 文字、标签与图标排在一行：文字可收缩并出省略号，后面的标签与图标不收缩；Tooltip 的包裹层不占盒子，这里排的就是它们本身 */
+.root {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-4);
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: bottom;
+}
+
+.text {
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--sk-r-xs);
+  outline: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hidden {
+  color: var(--sk-text-2);
+}
+
+.mark {
+  display: inline-flex;
+  flex: none;
+  border-radius: var(--sk-r-xs);
+  outline: none;
+}
+
+.command {
+  color: var(--sk-warn);
+}
+
+.text:focus-visible,
+.mark:focus-visible {
+  box-shadow: var(--sk-focus);
+}

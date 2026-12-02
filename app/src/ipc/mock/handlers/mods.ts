@@ -1101,6 +1101,29 @@ export function placeMockPackMods(versionId: string, mcVersion: string, loaders:
   });
 }
 
+/**
+ * 整合包就地更新、回到上一版落地时换 mods/ 里由整合包管着的文件：remove 按盘上的写法（含 .disabled）删，add 按要落地的写法放；
+ * 同时换上实例此刻的游戏版本与加载器（换线之后 Mod 的落位判定按新的来）。与导入一样不进卷宗、没有元数据；
+ * 要删的不在、要放的已在都是调用方算错了，直接抛错。
+ */
+export function replaceMockPackMods(
+  versionId: string,
+  change: { add: readonly { file_name: string; size: number }[]; remove: readonly string[]; mcVersion: string; loaders: readonly string[] },
+): void {
+  const instance = mockInstance(versionId);
+  for (const name of change.remove) {
+    if (!hasFile(instance, name)) throw new Error(`mock 实例 ${versionId} 的 mods 里没有 ${name}`);
+  }
+  instance.files = instance.files.filter((f) => !change.remove.includes(f.file_name));
+  const now = Date.now();
+  for (const file of change.add) {
+    if (hasFile(instance, file.file_name)) throw new Error(`mock 实例 ${versionId} 的 mods 里已有 ${file.file_name}`);
+    instance.files.push({ file_name: file.file_name, size: file.size, modified_ms: now, metadata: null });
+  }
+  instance.mc_version = change.mcVersion;
+  instance.loaders = change.loaders.filter(isModLoader);
+}
+
 export const handlers: MockHandlers = {
   list_mods: (args) => {
     const id = requireString(args.versionId, "versionId");

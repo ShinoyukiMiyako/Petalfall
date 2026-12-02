@@ -392,6 +392,18 @@ describe("启动失败：账户验证暂时不可用", () => {
     expect(reason({ kind: "base_busy", base: "1.21.1", activity: "running" })).toBe("它依赖的实例「1.21.1」正在运行，结束后才能重新安装加载器");
   });
 
+  it("更新整合包的禁用原因：占用矩阵与补全一样，说的是这件事", () => {
+    const reason = (lock: Parameters<typeof lockReason>[0]) => lockReason(lock, "modpackUpdate");
+    expect(reason(null)).toBeUndefined();
+    expect(reason("running")).toBe("游戏正在运行，请先结束游戏");
+    expect(reason("installing")).toBe("进行中");
+    expect(reason("modifying")).toBe("正在改动此实例的 Mod、资源或设置，完成后才能更新整合包");
+    expect(reason("backing_up")).toBe("正在备份或恢复此实例的存档，完成后才能更新整合包");
+    expect(reason("moving")).toBe("实例正在移动到其他游戏目录，完成后才能更新整合包");
+    expect(reason({ kind: "inherited", usedBy: "整合包" })).toBe("实例「整合包」正在使用它，结束后才能更新整合包");
+    expect(reason({ kind: "base_busy", base: "1.21.1", activity: "running" })).toBe("它依赖的实例「1.21.1」正在运行，结束后才能更新整合包");
+  });
+
   it("依赖的实例正忙：说清是哪个实例、在做什么；这把锁只挡补全类操作", () => {
     expect(lockReason({ kind: "base_busy", base: "1.21.1", activity: "running" }, "repair")).toBe("它依赖的实例「1.21.1」正在运行，结束后才能补全");
     expect(lockReason({ kind: "base_busy", base: "1.21.1", activity: "launching" }, "repair")).toBe("它依赖的实例「1.21.1」正在启动，结束后才能补全");

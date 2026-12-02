@@ -10,6 +10,8 @@ export const DEVICE_DIALOG_COPY = {
   accountLine: `${accountKindLabel("microsoft", null)} · ${MICROSOFT_LOGIN_COPY.setCurrent}`,
   codeLabel: (code: string) => `登录代码 ${code}`,
   remaining: "代码剩余有效期",
+  /** 代码格下方常驻：借登录代码骗走账户的手法，是让人输入别人发来的代码。 */
+  scamNote: "只在自己点击登录后输入此代码。他人提供的登录代码均为骗局。",
   close: "关闭",
   copied: "已复制",
   cancelLogin: "取消登录",

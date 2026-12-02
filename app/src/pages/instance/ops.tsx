@@ -1,7 +1,7 @@
 // 头图菜单、设置页「实例管理」与崩溃页共用的一组实例操作：重命名、固定、打开文件夹、导出整合包、移到别的游戏目录、补全与删除。
 // 几处入口的锁定判断与反馈都从这里出，保证完全一致（删除确认与实例库共用 delete.tsx）。动作一律经外层统一错误处理执行。
 
-import { ACTION_ERROR, lockReason } from "../../copy/flows";
+import { ACTION_ERROR, LAUNCH_COPY, lockReason } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { locksOf, type InstanceLocks } from "../../domain/instance-locks";
 import { instanceNameError, repairExit, repairRefusal } from "../../domain/rules";
@@ -43,6 +43,11 @@ export interface InstanceOps {
   moveReason: string | undefined;
   /** 此刻不能补全的原因；能补全为 undefined。头图菜单、概览横幅、设置页与崩溃页的补全入口共用它。 */
   repairReason: string | undefined;
+  /**
+   * 此刻不能更新或回滚整合包的原因；能做为 undefined。整合包卡的更新、回到上一版、继续完成与回到中断前的版本，
+   * 以及差异摘要与回滚确认的主按钮共用它。跟随级别与清除备份只写记录，用 settingsReason。
+   */
+  modpackUpdateReason: string | undefined;
   /** 更新检查设置此刻改不了的原因：只写卷宗不碰 jar，游戏运行不挡；但要占住实例，安装、补全、改名、删除挡着。能改为 undefined。 */
   updateHoldReason: string | undefined;
   /** 此刻不能改动 Mod 的原因（启停、更新、移除、回滚）：既要换 jar（游戏运行、补全挡着），也要占住实例（改名、删除挡着）。能改动为 undefined。 */
@@ -103,6 +108,15 @@ export function moveReason(inst: InstanceSummary, locks: InstanceLocks): string 
 export function repairReason(inst: InstanceSummary, locks: InstanceLocks): string | undefined {
   const refusal = repairRefusal(inst);
   return refusal === null ? lockReason(locks.repair, "repair") : refusal;
+}
+
+/**
+ * 整合包的就地更新、回滚与中断后的收尾：后端按安装中占住实例连同基底链，挡它的与补全同一套锁（InstanceLocks.repair）。
+ * 占位项（新建、导入还没装完）的状态就是安装中，由这把锁挡住。损坏的实例要先修复，修不好的照 repairRefusal 说。
+ */
+export function modpackUpdateReason(inst: InstanceSummary, locks: InstanceLocks): string | undefined {
+  if (inst.status === "broken") return brokenBlockReason(inst, LAUNCH_COPY.needsRepair);
+  return lockReason(locks.repair, "modpackUpdate");
 }
 
 export function useInstanceOps(inst: InstanceSummary): InstanceOps {
@@ -176,6 +190,7 @@ export function useInstanceOps(inst: InstanceSummary): InstanceOps {
     exportSavesReason: exportSavesReason(inst, busy),
     moveReason: moveReason(inst, locks),
     repairReason: repairReason(inst, locks),
+    modpackUpdateReason: modpackUpdateReason(inst, locks),
     updateHoldReason,
     modsReason: modsLock !== undefined ? modsLock : updateHoldReason,
     repair,

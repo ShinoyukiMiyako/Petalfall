@@ -44,6 +44,45 @@ describe("资源缓存：同 key 共享一次请求", () => {
     off();
   });
 
+  it.each([
+    ["关上（key 为 null）", null],
+    ["换看别的实例", "mods:创造"],
+  ])("组件%s之后，别的组件还在看的旧 key 失效重取仍取旧 key 的数据", async (_name, next) => {
+    const cache = new ResourceCache();
+    const calls: string[] = [];
+    const fetchFor = (key: string | null) => () => {
+      if (key === null) throw new Error("未启用的查询被调用");
+      calls.push(key);
+      return Promise.resolve(`${key} 的列表`);
+    };
+    function Probe({ k }: { k: string | null }) {
+      useResource(k, fetchFor(k), cache);
+      return null;
+    }
+    // 后订阅的那个登记了条目的取数函数，随后换了 key
+    const view = render(<Probe k="mods:生存" />);
+    view.rerender(
+      <>
+        <Probe k="mods:生存" />
+        <Probe k="mods:生存" />
+      </>,
+    );
+    await tick();
+    view.rerender(
+      <>
+        <Probe k="mods:生存" />
+        <Probe k={next} />
+      </>,
+    );
+    await tick();
+    calls.length = 0;
+    cache.invalidate("mods:生存");
+    await tick();
+    expect(calls).toEqual(["mods:生存"]);
+    expect(cache.snapshot("mods:生存")).toMatchObject({ status: "ready", data: "mods:生存 的列表", refreshing: false });
+    view.unmount();
+  });
+
   it("key 为 null 时不请求，保持 loading", async () => {
     const fetcher = vi.fn(() => Promise.resolve(1));
     let result: ResourceResult<number> | null = null;

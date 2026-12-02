@@ -3,7 +3,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
-import { LAUNCH_COPY } from "../../copy/flows";
+import { AVATAR_LINE, LAUNCH_COPY } from "../../copy/flows";
 import type { InstanceDto } from "../../ipc/instances";
 import { IpcError } from "../../ipc/errors";
 import { GAME_EXIT_EVENT, type GameExitEvent } from "../../ipc/launch";
@@ -676,6 +676,47 @@ describe("主页：最近游玩", () => {
     expect(launcher.state.tasks).toEqual([]);
     // 点击漏到状态容器的话，启动拦截同样不排补全，却会报一条错：没有新的错误通知才说明点击在入口就被拦下了
     expect(launcher.state.toasts.filter((t) => t.tone === "error")).toEqual(errorsBefore);
+  });
+
+  describe("最近卡的进度环：整合包的更新与回滚借安装中的占用，名称按任务换说法；补全照旧", () => {
+    const PACK = { instanceId: "创造", packName: "Fabulously Optimized" };
+    const starts: [string, string, () => Promise<void>, (pct: string) => string][] = [
+      [
+        "更新",
+        "update_modpack",
+        () =>
+          launcher.actions.updateModpack({
+            ...PACK,
+            fromVersion: "6.4.1",
+            target: { versionId: "fo-650", versionNumber: "6.5.0" },
+            planDigest: "digest-1",
+            confirmed: [],
+            choices: { restore_missing: [], keep_missing: [], adopt_pack: [] },
+          }),
+        AVATAR_LINE.updating,
+      ],
+      ["回滚", "rollback_modpack", () => launcher.actions.rollbackModpack({ ...PACK, fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false }), AVATAR_LINE.rollingBack],
+      ["继续完成中断的更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), AVATAR_LINE.updating],
+      ["回到中断前的版本", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), AVATAR_LINE.rollingBack],
+      ["补全", "repair_instance", () => launcher.actions.repairInstance("创造"), AVATAR_LINE.installing],
+    ];
+
+    it.each(starts)("%s", async (_name, command, start, line) => {
+      ipc.overrides.set(command, () => new Promise(() => undefined));
+      await mount();
+      await act(async () => {
+        await start();
+        await settle();
+      });
+      const [task] = launcher.state.tasks;
+      expect([task.spec.command, task.status]).toEqual([command, "running"]);
+      act(() => emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 10, finished: 0, bytes: 40_000, total_bytes: 100_000, speed: 1_000 }));
+      await flush();
+      const card = buttonByLabel("打开「创造」").closest<HTMLElement>("[data-clip]");
+      const ring = card?.querySelector<HTMLElement>('[role="progressbar"]');
+      if (ring === null || ring === undefined) throw new Error("「创造」的最近卡上没有进度环");
+      expect(ring.getAttribute("aria-label")).toBe(line("40%"));
+    });
   });
 });
 

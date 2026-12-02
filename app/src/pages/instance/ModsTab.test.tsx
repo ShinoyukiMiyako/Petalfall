@@ -22,8 +22,11 @@ import { routeKey, type InstanceTab } from "../../state/route";
 import { fakeAnimate, render, stepFrames, stubMatchMedia, stubResizeObserver, stubSpanAnimations } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import { modpackSyncStatusDto, modpackUpdateCheckDto } from "../../test/modpack-update";
+import type { ManagedModDto } from "../../state/queries/modpack";
 import { RemoteImageProvider } from "../../ui/remote-image";
 import { ROW_HEIGHT } from "../../ui/Table";
+import { MODS_COPY, UPDATE_PREVIEW_COPY } from "./copy";
 import InstancePage from "./index";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -2720,5 +2723,164 @@ describe("依赖检查", () => {
     expect(textOf(panel())).toContain("缺少 1 个前置");
     expect(tableRenders.count).toBe(0);
     expect(cellRenders.filter((e) => e.startsWith("缩略图:mod/40/") || /^(勾选框:选择 |开关:(停用|启用) |更多菜单:.+ 的更多操作$)/.test(e))).toEqual([]);
+  });
+});
+
+describe("整合包记录里的 Mod", () => {
+  const PACK: InstanceDto["modpack"] = { platform: "modrinth", project_id: "1KVo5zza", version_id: "fo-641", name: "Fabulously Optimized", version: "6.4.1" };
+  const managed = (fileName: string, modified = false): ManagedModDto => ({ path: `mods/${fileName}`, file_name: fileName, disabled: false, modified, project_id: null });
+  /** Handmade 原样来自整合包，Iris 来自整合包且单独改过（文件名大小写也被改过），Sodium 与 Fabric API 是自己装的。 */
+  let managedMods: ManagedModDto[];
+
+  const rowEl = (name: string): HTMLElement => {
+    const row = [...grid().querySelectorAll<HTMLElement>('[role="row"][data-row-index]')].find((r) => r.querySelector('[class*="modName"]')?.textContent === name);
+    if (row === undefined) throw new Error(`没有 ${name} 这一行`);
+    return row;
+  };
+  /** Mod 列第二行此刻在场的标注（退场中的带 inert，不算）。 */
+  const modTags = (name: string): HTMLElement[] => {
+    const sub = rowEl(name).querySelector('[class*="modSub"]');
+    if (sub === null) throw new Error(`${name} 这一行没有第二行`);
+    return [...sub.querySelectorAll<HTMLElement>("span[data-tone]")].filter((t) => t.closest("[inert]") === null);
+  };
+  const packTagOf = (name: string): HTMLElement => {
+    const tag = modTags(name).find((t) => textOf(t) === MODS_COPY.packTag);
+    if (tag === undefined) throw new Error(`${name} 这一行没有「来自整合包」`);
+    return tag;
+  };
+  /** 弹窗里此刻在场的文字（退场中的不算）。 */
+  const presentText = (root: HTMLElement): string =>
+    [...root.querySelectorAll<HTMLElement>("p, span")]
+      .filter((el) => el.closest("[inert]") === null && el.children.length === 0)
+      .map(textOf)
+      .join("\n");
+
+  beforeEach(() => {
+    instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 4, modpack: PACK })];
+    bootOverrides(ipc, { instances, config: configDto() });
+    ipc.overrides.set("list_instances", () => instances);
+    managedMods = [managed("handmade.jar"), managed("IRIS.jar", true)];
+    ipc.overrides.set("modpack_sync_status", () => modpackSyncStatusDto({ managed_mods: managedMods }));
+    ipc.overrides.set("check_modpack_update", () => modpackUpdateCheckDto());
+  });
+
+  it("记录里的标「来自整合包」，提示按是否单独改过；记录以外的不标；宽档排在新增与前置之前", async () => {
+    await open();
+    expect(modTags("Handmade").map(textOf)).toEqual([MODS_COPY.packTag, "新增"]);
+    expect(modTags("Iris").map(textOf)).toEqual([MODS_COPY.packTag]);
+    expect(modTags("Sodium").map(textOf)).toEqual(["新增"]);
+    expect(modTags("Fabric API").map(textOf)).toEqual(["前置 · 由 Sodium 带入"]);
+    expect(await hoverReason(packTagOf("Handmade"))).toBe(MODS_COPY.packTip);
+    expect(await hoverReason(packTagOf("Iris"))).toBe(MODS_COPY.packModifiedTip);
+    expect(callsOf(ipc, "modpack_sync_status")).toContainEqual({ id: ID });
+  });
+
+  it("紧凑档：排在来源与更新状态之后、新增之前，截到上限时先挤掉新增", async () => {
+    vi.stubGlobal("innerWidth", 1024);
+    updates = [candidate("handmade.jar", "Handmade", "Hm4dE001", "1.0", "1.1")];
+    await open();
+    expect(modTags("Handmade").map(textOf)).toEqual(["本地文件", "可更新到 1.1", MODS_COPY.packTag]);
+    expect(modTags("Iris").map(textOf)).toEqual(["Modrinth", "不检查更新", MODS_COPY.packTag]);
+  });
+
+  it("宽档：记录晚于列表回来时标签淡入，读的这一段第二行挂让位，同一行的「新增」滑开；过后摘下", async () => {
+    stubSpanAnimations();
+    const observers = stubResizeObserver();
+    const status = deferred<ReturnType<typeof modpackSyncStatusDto>>();
+    ipc.overrides.set("modpack_sync_status", () => status.promise);
+    await open();
+    const sub = rowEl("Handmade").querySelector('[class*="modSub"]');
+    expect(modTags("Handmade").map(textOf)).toEqual(["新增"]);
+    expect(observers.observed()).toContain(sub);
+
+    await act(async () => {
+      status.resolve(modpackSyncStatusDto({ managed_mods: managedMods }));
+      await settle(20);
+    });
+    expect(modTags("Handmade").map(textOf)).toEqual([MODS_COPY.packTag, "新增"]);
+    const wrap = packTagOf("Handmade").closest<HTMLElement>('[class*="appearInline"]');
+    if (wrap === null) throw new Error("「来自整合包」不在出入场的包裹层里");
+    expect(Number(wrap.style.opacity)).toBeLessThan(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(observers.observed()).not.toContain(sub);
+  });
+
+  it("记录读不出：不标，也不报错，Mod 页照常", async () => {
+    ipc.overrides.set("modpack_sync_status", () => {
+      throw new IpcError("modpack_sync_not_platform_pack", "此实例没有整合包记录");
+    });
+    await open();
+    expect(gridNames()).toEqual(["Fabric API", "Handmade", "Iris", "Sodium"]);
+    expect(textOf(grid())).not.toContain(MODS_COPY.packTag);
+    expect(toasts()).toEqual([]);
+  });
+
+  it("不是 Modrinth 整合包的实例不读记录", async () => {
+    instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 4, modpack: { ...PACK, platform: "curseforge" } })];
+    bootOverrides(ipc, { instances, config: configDto() });
+    ipc.overrides.set("list_instances", () => instances);
+    await open();
+    expect(callsOf(ipc, "modpack_sync_status")).toEqual([]);
+    expect(textOf(grid())).not.toContain(MODS_COPY.packTag);
+  });
+
+  it("单个移除来自整合包的 Mod：确认框说明下次更新会补回、请改为停用；自己装的不加这一句", async () => {
+    await open();
+    click(button("移除 Handmade"));
+    await flush();
+    expect(textOf(dialog())).toContain(MODS_COPY.removePackNote);
+    click(button("取消", dialog()));
+    await flush();
+
+    click(button("移除 Sodium"));
+    await flush();
+    expect(textOf(dialog())).not.toContain(MODS_COPY.removePackNote);
+    expect(textOf(dialog())).not.toContain("来自整合包");
+  });
+
+  it("批量移除：数出选中的里来自整合包的个数；都是自己装的不加这一句", async () => {
+    await open();
+    click(find("checkbox", "选择 Handmade"));
+    click(find("checkbox", "选择 Iris"));
+    click(find("checkbox", "选择 Sodium"));
+    click(button("移除"));
+    await flush();
+    expect(textOf(dialog())).toContain(MODS_COPY.batchRemovePackNote(2));
+    click(button("取消", dialog()));
+    await flush();
+
+    click(button("取消选择"));
+    click(find("checkbox", "选择 Sodium"));
+    click(button("移除"));
+    await flush();
+    expect(textOf(dialog())).not.toContain("来自整合包");
+  });
+
+  it("更新预览：勾选的里有来自整合包的时列表下写个数，随勾选变；一个都不勾时这一句淡出", async () => {
+    updates = [candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", "1.1"), candidate("handmade.jar", "Handmade", "Hm4dE001", "1.0", "1.1"), candidate("iris.jar", "Iris", "YL57xq9U", "1.0", "1.1")];
+    // Iris 被忽略了更新，不进预览；放开它才有三项
+    mods = mods.map((m) => (m.file_name === "iris.jar" && m.source !== null ? { ...m, source: { ...m.source, update_hold: null } } : m));
+    await open();
+    click(button("全部更新 · 3"));
+    await flush();
+    expect(presentText(dialog())).toContain(UPDATE_PREVIEW_COPY.packNote(2));
+
+    click(find("checkbox", "选择 Iris", dialog()));
+    expect(presentText(dialog())).toContain(UPDATE_PREVIEW_COPY.packNote(1));
+    click(find("checkbox", "选择 Handmade", dialog()));
+    expect(presentText(dialog())).not.toContain("来自整合包");
+    click(find("checkbox", "选择 Handmade", dialog()));
+    expect(presentText(dialog())).toContain(UPDATE_PREVIEW_COPY.packNote(1));
+  });
+
+  it("全是自己装的 Mod 时预览里没有这一句", async () => {
+    updates = [candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", "1.1")];
+    await open();
+    click(button("全部更新 · 1"));
+    await flush();
+    expect(textOf(dialog())).not.toContain("来自整合包");
   });
 });

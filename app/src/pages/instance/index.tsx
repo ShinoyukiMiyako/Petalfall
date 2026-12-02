@@ -24,7 +24,7 @@ import { Hero } from "./Hero";
 import { InstallStageTab } from "./InstallStage";
 import styles from "./instance.module.css";
 import { LogsTab } from "./LogsTab";
-import { crashRanAfter, creationFinished, creationRef, creationRefEqual, heldInstallStage, installStage, isCrashActive, pageViewEqual, tabStep } from "./model";
+import { crashRanAfter, creationFinished, creationRef, creationRefEqual, heldInstallStage, installStage, isCrashActive, modpackSyncHolds, pageViewEqual, tabStep } from "./model";
 import { ModsTab } from "./ModsTab";
 import { useInstanceOps } from "./ops";
 import { OverviewTab } from "./OverviewTab";
@@ -51,7 +51,8 @@ export default function InstancePage({ route }: PageProps<"instance">) {
   const ops = useInstanceOps(inst);
   const [renaming, setRenaming] = useState(false);
   const creation = useLauncherSelector((s) => creationRef(s.tasks, route.id), creationRefEqual);
-  const actual = installStage(inst, creation);
+  const modpackSync = useLauncherSelector((s) => modpackSyncHolds(s.tasks, route.id));
+  const actual = installStage(inst, creation, modpackSync);
   // 新建或导入还没装好：占位项盘上没有目录，扫到了的也只是装了一半的现场，按需查询一律不发
   const queryId = actual.kind === "none" ? inst.id : null;
   // 刚装完的那一拍照旧按在跑画：概览的安装横幅把进度推满、停一拍，再换成落地说明或正常内容
@@ -73,13 +74,16 @@ export default function InstancePage({ route }: PageProps<"instance">) {
   // 里层再弹一次就是两层缩放相乘；挂着计数时外壳不动，换上来的「N 更新」才由里层弹出。页面挂载时为假，首屏不弹
   const modsBadged = useRef(false);
   const chip = useReducedMotionConfig() === true ? popMark.reduced : popMark.glyph;
+  // 完成通知的「查看」带来「打开整合包的更新记录」：记录在概览的整合包卡上，先按概览画，由概览接手后从路由里去掉
+  const openModpackHistory = route.open === "modpack-history";
+  const tab: InstanceTab = openModpackHistory ? "overview" : route.tab;
 
   // 换标签时新面板从标签条上所在的那一侧进来：按新旧标签的先后定方向，渲染期间换算，面板挂载时就读到
-  const [shownTab, setShownTab] = useState(route.tab);
+  const [shownTab, setShownTab] = useState(tab);
   const [panelDir, setPanelDir] = useState<1 | -1>(1);
-  if (route.tab !== shownTab) {
-    setShownTab(route.tab);
-    setPanelDir(tabStep(TAB_ORDER, shownTab, route.tab));
+  if (tab !== shownTab) {
+    setShownTab(tab);
+    setPanelDir(tabStep(TAB_ORDER, shownTab, tab));
   }
 
   // 新建、导入装好、标签内容第一次换成正常内容的那一刻：新内容淡入，不在同一帧硬切。之后换标签只走面板自己的切换
@@ -90,6 +94,7 @@ export default function InstancePage({ route }: PageProps<"instance">) {
   });
 
   const onTab = (tab: InstanceTab) => replace({ page: "instance", id: inst.id, tab });
+  const onModpackHistoryOpened = () => replace({ page: "instance", id: inst.id, tab: "overview" });
 
   const badgeOf = (tab: InstanceTab) => {
     if (tab === "mods" && modded) {
@@ -134,21 +139,33 @@ export default function InstancePage({ route }: PageProps<"instance">) {
       <Hero inst={inst} ops={ops} view={view} crashActive={crashActive} renaming={renaming} onRenamingChange={setRenaming} />
       {/* 标签条这一行是一级区块，和头图、面板一起按序号入场；也是换标签时外壳滚回的锚点 */}
       <EntranceBlock className={styles.tabBar} {...{ [NAV_ANCHOR_ATTR]: "" }}>
-        <Tabs id={tabsId} value={route.tab} onChange={onTab} items={items} ariaLabel={PAGE_COPY.tabsLabel} />
+        <Tabs id={tabsId} value={tab} onChange={onTab} items={items} ariaLabel={PAGE_COPY.tabsLabel} />
       </EntranceBlock>
-      <TabPanel tabsId={tabsId} value={route.tab} from={{ axis: "x", dir: panelDir }} className={styles.panel}>
+      <TabPanel tabsId={tabsId} value={tab} from={{ axis: "x", dir: panelDir }} className={styles.panel}>
         {/* 原版实例的 Mod 标签也换：装了一半的目录还没写版本 JSON，扫出来一律像原版，按加载器分流会把 Fabric 实例说成原版 */}
         {stage.kind !== "none" ? (
-          <InstallStageTab tab={route.tab} instanceId={inst.id} stage={stage} />
+          <InstallStageTab tab={tab} instanceId={inst.id} stage={stage} />
         ) : (
           <motion.div initial={landed ? { opacity: 0 } : false} animate={{ opacity: 1, transition: fade.in }}>
-            {route.tab === "overview" && (
-              <OverviewTab inst={inst} queryId={queryId} ops={ops} view={view} crash={crash} crashAt={crashAt} crashActive={crashActive} updates={updates} onTab={onTab} />
+            {tab === "overview" && (
+              <OverviewTab
+                inst={inst}
+                queryId={queryId}
+                ops={ops}
+                view={view}
+                crash={crash}
+                crashAt={crashAt}
+                crashActive={crashActive}
+                updates={updates}
+                onTab={onTab}
+                openModpackHistory={openModpackHistory}
+                onModpackHistoryOpened={onModpackHistoryOpened}
+              />
             )}
-            {route.tab === "mods" && <ModsTab inst={inst} queryId={queryId} ops={ops} updates={updates} />}
-            {route.tab === "settings" && <SettingsTab inst={inst} queryId={queryId} ops={ops} />}
-            {route.tab === "logs" && <LogsTab inst={inst} queryId={queryId} ops={ops} />}
-            {route.tab === "crash" && <CrashTab inst={inst} queryId={queryId} ops={ops} view={view} crash={crash} crashActive={crashActive} onTab={onTab} onRename={() => setRenaming(true)} />}
+            {tab === "mods" && <ModsTab inst={inst} queryId={queryId} ops={ops} updates={updates} />}
+            {tab === "settings" && <SettingsTab inst={inst} queryId={queryId} ops={ops} />}
+            {tab === "logs" && <LogsTab inst={inst} queryId={queryId} ops={ops} />}
+            {tab === "crash" && <CrashTab inst={inst} queryId={queryId} ops={ops} view={view} crash={crash} crashActive={crashActive} onTab={onTab} onRename={() => setRenaming(true)} />}
           </motion.div>
         )}
       </TabPanel>

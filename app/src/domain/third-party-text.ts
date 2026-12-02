@@ -1,0 +1,88 @@
+// 第三方文字过滤：整合包作者写的工程名、版本号、版本名、文件名、路径、Mod 标题与成员名，显示之前一律经过这里。
+// 防的是借名称行骗：贴出微软登录地址或登录代码、冒充微软或本产品、教人运行系统命令。规则按顺序执行：
+// 规整 → 登录地址整段隐藏 → 有上下文的登录代码整段隐藏 → 冒充性字样逐字隐去 → 提到系统命令只加标记 → 按码点限长。
+// 规整先于判定：全角字母与句点按半角认，零宽与双向控制符先去掉，拆开关键字的写法逃不过判定，显示的也是规整后的文字。
+
+import { THIRD_PARTY_COPY } from "../copy/third-party";
+import { APP_NAME, APP_NAME_EN } from "../lib/app-info";
+
+export type ThirdPartyField = "project_name" | "version" | "version_name" | "file_name" | "path" | "mod_title" | "member";
+
+/** 各种字段显示的上限，按码点计。 */
+export const THIRD_PARTY_LIMITS: Readonly<Record<ThirdPartyField, number>> = {
+  project_name: 64,
+  version: 48,
+  version_name: 80,
+  file_name: 96,
+  path: 160,
+  mod_title: 64,
+  member: 40,
+};
+
+export type ThirdPartyText =
+  | { kind: "text"; text: string; authored: boolean; commandHint: boolean; truncated: boolean }
+  | { kind: "hidden" };
+
+/**
+ * 去掉的不可见字符：控制字符（制表与换行等空白不在内，交给合并空白）、零宽字符、双向控制符。
+ * 软连字符与词连接符同样不占宽、能把关键字拆开，一并去掉。
+ */
+const INVISIBLE = /[\u0000-\u0008\u000E-\u001F\u007F-\u009F­​-‍⁠﻿‪-‮⁦-⁩]/g;
+
+/** 微软登录与设备码页面的地址片段；判定时已转小写。 */
+const LOGIN_ADDRESSES = ["microsoft.com/link", "microsoft.com/devicelogin", "aka.ms", "login.live.com", "login.microsoftonline.com"] as const;
+
+/** 登录代码的两种形状：四位一组的两段，或 8 到 9 位的独立大写记号（另须含字母）。 */
+const DASHED_CODE = /[A-Z0-9]{4}-[A-Z0-9]{4}/;
+const CODE_TOKEN = /(?<![A-Za-z0-9])[A-Z0-9]{8,9}(?![A-Za-z0-9])/g;
+
+/** 同一段文字里出现这些词，登录代码形状的记号才算登录代码；只有记号的版本号、简称（ATM10、BETTERMC）不受影响。 */
+const CODE_CONTEXT = /微软|microsoft|登录|login|link|代码|code|验证|输入|披风|cape/i;
+
+/** 冒充性字样：本产品与微软、Mojang 的名称，以及冒充官方渠道的说法。「官方」「系统」太常见，不在内。 */
+const IMPERSONATION = [APP_NAME, APP_NAME_EN, "微软", "Microsoft", "Mojang", "客服", "安全中心"] as const;
+const IMPERSONATION_PATTERN = new RegExp(IMPERSONATION.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "gi");
+
+/** 「复制这段，按 Win+R 粘贴」一类骗局会提到的系统命令。 */
+const SYSTEM_COMMAND = /powershell|pwsh|mshta|cmd\.exe|wscript|cscript|rundll32|regsvr32|certutil|win\s*\+\s*r/i;
+
+function normalize(raw: string): string {
+  return raw.replace(INVISIBLE, "").normalize("NFKC").replace(/\s+/g, " ").trim();
+}
+
+/** 判定用的写法：小写，表意句号按句点认（浏览器把它当作域名分隔符）。 */
+function probeOf(text: string): string {
+  return text.toLowerCase().replaceAll("。", ".");
+}
+
+function hasLoginCode(text: string, probe: string): boolean {
+  if (!CODE_CONTEXT.test(probe)) return false;
+  if (DASHED_CODE.test(text)) return true;
+  return [...text.matchAll(CODE_TOKEN)].some((m) => /[A-Z]/.test(m[0]));
+}
+
+export function filterThirdParty(raw: string, field: ThirdPartyField): ThirdPartyText {
+  const text = normalize(raw);
+  const probe = probeOf(text);
+  if (LOGIN_ADDRESSES.some((address) => probe.includes(address))) return { kind: "hidden" };
+  if (hasLoginCode(text, probe)) return { kind: "hidden" };
+
+  let authored = false;
+  const masked = text.replace(IMPERSONATION_PATTERN, (word) => {
+    authored = true;
+    return THIRD_PARTY_COPY.mask.repeat(Array.from(word).length);
+  });
+  const commandHint = SYSTEM_COMMAND.test(probe);
+
+  const points = Array.from(masked);
+  const limit = THIRD_PARTY_LIMITS[field];
+  if (points.length <= limit) return { kind: "text", text: masked, authored, commandHint, truncated: false };
+  return { kind: "text", text: `${points.slice(0, limit - 1).join("")}…`, authored, commandHint, truncated: true };
+}
+
+/** 只要一段纯文字的地方（任务标题、通知正文、下拉选项、aria-label）：hidden 换成 THIRD_PARTY_COPY.hidden，authored 时后接「（作者写的名称）」。 */
+export function thirdPartyPlain(raw: string, field: ThirdPartyField): string {
+  const shown = filterThirdParty(raw, field);
+  if (shown.kind === "hidden") return THIRD_PARTY_COPY.hidden;
+  return shown.authored ? `${shown.text}（${THIRD_PARTY_COPY.authored}）` : shown.text;
+}
