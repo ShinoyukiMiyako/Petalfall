@@ -50,6 +50,7 @@ import { SKELETON_SIZE } from "./layout";
 import { useReportOnce } from "./report";
 import {
   SIGNAL_BARS,
+  admissionBlocks,
   busySessions,
   defaultJoinChoice,
   joinBlock,
@@ -58,9 +59,11 @@ import {
   pinCandidates,
   pinMenuPlan,
   rememberedGone,
+  sameAdmissionBlocks,
   sameBusySessions,
   serverRows,
   shownProbeError,
+  type AdmissionBlock,
   type BusySession,
   type JoinBlock,
   type JoinPlan,
@@ -101,6 +104,8 @@ export function ServersCard({ span }: { span: ResponsiveValue }) {
   const busy = useLauncherSelector((st) => busySessions(activeSessions(st)), sameBusySessions);
   // 存档正在备份、恢复或导出的实例：后端拒绝启动，「加入」与实例选择据此带原因禁用
   const savesBusy = useLauncherSelector(savesBusyIds, shallowArrayEqual);
+  // 被准入规则挡住的实例（另一局正在加载，或另一局占着同一个工作目录）：同样带原因禁用，按值比较
+  const admissions = useLauncherSelector(admissionBlocks, sameAdmissionBlocks);
   const gate = useLoadingGate(pinned.status === "loading");
   // 挑选弹窗打开过才挂上，之后保持挂载好播完关闭的退场。
   // 每次打开换一个 session，弹窗里「刚点过」的记录随之清空
@@ -216,12 +221,13 @@ export function ServersCard({ span }: { span: ResponsiveValue }) {
               {(row) => (
                 <ServerRowView
                   row={row}
-                  join={joinPlan(row.instance, instances, busy, savesBusy)}
+                  join={joinPlan(row.instance, instances, busy, savesBusy, admissions)}
                   instanceGone={rememberedGone(row.instance, instances, instancesListed)}
                   candidates={candidates}
                   selectedInstanceId={selectedInstanceId}
                   busy={busy}
                   savesBusy={savesBusy}
+                  admissions={admissions}
                   onUnpin={() => unpin({ name: row.name, address: row.address, instance: row.instance })}
                 />
               )}
@@ -442,21 +448,34 @@ interface ServerRowViewProps {
   busy: readonly BusySession[];
   /** 存档正在备份、恢复或导出的实例；实例选择里选中它时同样带原因禁用。 */
   savesBusy: readonly string[];
+  /** 被准入规则挡住的实例；实例选择里选中它时同样带原因禁用。 */
+  admissions: readonly AdmissionBlock[];
   onUnpin: () => void;
 }
 
 /**
  * 不能拿来加入的原因：占着游戏进程的实例再启动是空操作，加载阶段写「正在启动」；正在移到别的游戏目录、存档在备份或恢复、
- * 别的实例正以它为基底时后端拒绝启动。移动与启动胶囊、存档行「进入」说同一句。
+ * 别的实例正以它为基底、继承链上的基底正忙、被准入规则挡住时后端拒绝启动。移动、基底正忙与准入跟启动胶囊、存档行「进入」说同一句。
  */
 function blockReason(instanceId: string, block: JoinBlock): string {
-  if (block.kind === "moving") return LAUNCH_COPY.moving;
-  if (block.kind === "backingUp") return HOME_COPY.joinBackingUp(instanceId);
-  if (block.kind === "inherited") return HOME_COPY.joinInherited(instanceId, block.usedBy);
-  return block.phase === "running" ? HOME_COPY.joinRunning(instanceId) : HOME_COPY.joinLaunching(instanceId);
+  switch (block.kind) {
+    case "moving":
+      return LAUNCH_COPY.moving;
+    case "backingUp":
+      return HOME_COPY.joinBackingUp(instanceId);
+    case "inherited":
+      return HOME_COPY.joinInherited(instanceId, block.usedBy);
+    case "base_busy":
+      return LAUNCH_COPY.baseBusy(block.base, block.activity);
+    case "loading":
+    case "working_dir":
+      return LAUNCH_COPY.admission(block);
+    case "busy":
+      return block.phase === "running" ? HOME_COPY.joinRunning(instanceId) : HOME_COPY.joinLaunching(instanceId);
+  }
 }
 
-function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId, busy, savesBusy, onUnpin }: ServerRowViewProps) {
+function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId, busy, savesBusy, admissions, onUnpin }: ServerRowViewProps) {
   const { copyText } = useShell();
   const actions = useLauncherActions();
   const run = useRunner();
@@ -608,6 +627,7 @@ function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId
           selectedInstanceId={selectedInstanceId}
           busy={busy}
           savesBusy={savesBusy}
+          admissions={admissions}
           rememberDefault={picker.remember}
           onJoin={(instanceId, remember) => void joinWith(instanceId, remember)}
           onClose={closePicker}
@@ -626,20 +646,21 @@ interface JoinPickerProps {
   selectedInstanceId: string | null;
   busy: readonly BusySession[];
   savesBusy: readonly string[];
+  admissions: readonly AdmissionBlock[];
   rememberDefault: boolean;
   onJoin: (instanceId: string, remember: boolean) => void;
   onClose: () => void;
 }
 
 /** 选用哪个实例加入：只列能加入服务器的实例；一个都没有时换成紧凑空状态，不给复选框与主按钮。 */
-function JoinPicker({ id, open, anchor, server, candidates, selectedInstanceId, busy, savesBusy, rememberDefault, onJoin, onClose }: JoinPickerProps) {
+function JoinPicker({ id, open, anchor, server, candidates, selectedInstanceId, busy, savesBusy, admissions, rememberDefault, onJoin, onClose }: JoinPickerProps) {
   const [choice, setChoice] = useState<string | null>(() => defaultJoinChoice(candidates, selectedInstanceId));
   const [remember, setRemember] = useState(rememberDefault);
   // 开着的时候实例列表可能变了（被删除、开始安装）：选中的那一项不在候选里就退回默认
   const current = choice !== null && candidates.some((c) => c.id === choice) ? choice : defaultJoinChoice(candidates, selectedInstanceId);
   // 默认选中的当前实例常常就是正在运行的那个：照常列出、可以改选，只是不能拿它加入
   const chosen = candidates.find((c) => c.id === current);
-  const block = chosen === undefined ? null : joinBlock(chosen, busy, savesBusy);
+  const block = chosen === undefined ? null : joinBlock(chosen, busy, savesBusy, admissions);
   const blocked = current === null || block === null ? undefined : blockReason(current, block);
   return (
     <Popover id={id} open={open} anchor={anchor} onClose={onClose} placement="bottom-end" autoFocus aria-label={HOME_COPY.joinPickerLabel(server)} className={s.joinPanel}>

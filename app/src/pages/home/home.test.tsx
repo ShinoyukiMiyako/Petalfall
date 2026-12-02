@@ -1760,12 +1760,13 @@ describe("主页：固定服务器的「加入」", () => {
     ]);
   });
 
-  it("两局同时在跑：记住的实例是其中任一局时「加入」都带原因禁用，记住别的实例的照常可点", async () => {
+  it("两局同时在跑：记住的实例是其中任一局时「加入」都带原因禁用，记住别的隔离实例的照常可点", async () => {
     pinned = [
       { name: "晨星", address: "play.example", instance: "创造" },
       { name: "本地", address: "localhost", instance: "生存" },
       { name: "红石服", address: "redstone.example", instance: "红石" },
     ];
+    instances = instances.map((i) => (i.id === "红石" ? { ...i, isolated: true } : i));
     ipc.overrides.set("running_game", () => ({
       games: [
         runningGameInfo({ session_id: "reattach-4242-133000000000000000", version_id: "生存", pid: 4242 }),
@@ -1808,6 +1809,30 @@ describe("主页：固定服务器的「加入」", () => {
     click(join);
     await flush();
     expect(callsOf(ipc, "launch_game")).toHaveLength(0);
+    expect(picker()).toBeNull();
+  });
+
+  it("别的实例在运行、记住的实例与它共用游戏目录（都不隔离）：「加入」aria-disabled，原因与启动入口同一句，点了不启动", async () => {
+    pinned = [{ name: "晨星", address: "play.example", instance: "红石" }];
+    await mount();
+    await act(async () => {
+      await launcher.actions.launch("创造");
+    });
+    await flush();
+    const join = joinButton();
+    expect(join.getAttribute("aria-disabled")).toBe("true");
+    act(() => {
+      join.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const tipId = join.getAttribute("aria-describedby");
+    if (tipId === null) throw new Error("「加入」悬停后没有关联提示气泡");
+    expect(document.getElementById(tipId)?.textContent).toBe("「创造」正在运行，与此实例共用游戏目录。请为其中一个实例开启隔离后再同时运行");
+    click(join);
+    await flush();
+    expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["创造"]);
     expect(picker()).toBeNull();
   });
 
