@@ -1,5 +1,5 @@
 // 下载：文件下载源（三张单选卡）、版本列表源、同时下载的文件数与下载队列入口、CurseForge 上作者不允许第三方分发的文件要不要自动下载、
-// 启动器自己联网走的代理。
+// 手动下载清单打开期间要不要自动识别系统下载文件夹里的清单文件（要读用户的下载文件夹，所以默认关）、启动器自己联网走的代理。
 
 import { useEffect, useState } from "react";
 import type { Settings, SettingsPatch } from "../../../domain/adapt";
@@ -118,18 +118,27 @@ function TasksRow() {
   );
 }
 
-/** 打开等于绕开作者在 CurseForge 上关掉的第三方分发，所以缺省关着，由用户自己决定。 */
+/**
+ * 两项都缺省关着，由用户自己决定：自动下载等于绕开作者在 CurseForge 上关掉的第三方分发；自动识别要定期读用户的下载文件夹。
+ * 两项相互独立，不做联动禁用：自动下载也下不到的文件，照样可以靠自动识别认领。
+ */
 function CurseForgeCard() {
   const settings = useLoadedSettings();
   const actions = useLauncherActions();
   const write = useSettingWrite(settings.downloadRestrictedCurseforgeFiles, DOWNLOAD_COPY.restricted, (downloadRestrictedCurseforgeFiles: boolean) =>
     actions.updateSettings({ downloadRestrictedCurseforgeFiles }),
   );
+  const watch = useSettingWrite(settings.watchDownloadsForCurseforgeFiles, DOWNLOAD_COPY.watchDownloads, (watchDownloadsForCurseforgeFiles: boolean) =>
+    actions.updateSettings({ watchDownloadsForCurseforgeFiles }),
+  );
   return (
     <Card>
       <CardHeader title={DOWNLOAD_COPY.curseforgeTitle} icon="lock" />
       <SettingRow title={DOWNLOAD_COPY.restricted} description={DOWNLOAD_COPY.restrictedDesc}>
         <Toggle checked={write.value} onChange={write.set} ariaLabel={DOWNLOAD_COPY.restricted} />
+      </SettingRow>
+      <SettingRow title={DOWNLOAD_COPY.watchDownloads} description={DOWNLOAD_COPY.watchDownloadsDesc}>
+        <Toggle checked={watch.value} onChange={watch.set} ariaLabel={DOWNLOAD_COPY.watchDownloads} />
       </SettingRow>
     </Card>
   );
