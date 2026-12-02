@@ -71,9 +71,9 @@ pub use curseforge::{
 };
 
 pub use local::{
-    DISABLED_SUFFIX, InstalledMod, MetadataFormat, ModMetadata, disable_mod, enable_mod,
-    is_disabled, parse_mod_metadata, read_jar_entry, scan_mods_dir, scan_mods_dir_cached,
-    set_mod_enabled,
+    DISABLED_SUFFIX, InstalledMod, MetadataFormat, ModMetadata, ModRequirement, NestedMod,
+    disable_mod, enable_mod, is_disabled, parse_mod_metadata, read_jar_entry, scan_mods_dir,
+    scan_mods_dir_cached, set_mod_enabled,
 };
 
 pub use hash::{ModHashes, curseforge_fingerprint, fingerprint_file, hash_mod_file, murmur2};
