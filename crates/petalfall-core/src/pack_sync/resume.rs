@@ -98,7 +98,13 @@ async fn revert(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Result
     let mut diverged = Vec::new();
     for step in journal.steps.iter().rev() {
         match steps::step_state(cx, step).await? {
-            StepState::Done | StepState::Halfway => steps::backward(cx, step).await?,
+            StepState::Done | StepState::Halfway => {
+                if steps::target_blocked_by_dir(cx, step).await? {
+                    diverged.push(step);
+                } else {
+                    steps::backward(cx, step).await?;
+                }
+            }
             StepState::NotStarted => {}
             StepState::Diverged => diverged.push(step),
         }
@@ -1134,5 +1140,121 @@ mod tests {
                 .is_some(),
             "完成后的玩家备份 blob 应齐全，能作为回滚目标"
         );
+    }
+
+    #[tokio::test]
+    async fn file_replaced_by_same_name_directory_resumes_in_both_modes() {
+        let make = || async {
+            let fx = Fixture::new().await;
+            let old_file = "config/foo";
+            let new_child = "config/foo/sub/bar.toml";
+            let stash = format!("sync-backups/{PACK_BACKUP}/blobs/9.bak");
+            let staged = "sync-staging/v2-abcdef12/files/bar.bin";
+            write(&fx.version_dir.join(old_file), b"v1-file");
+            write(&fx.cx().meta_path(staged), b"v2-child");
+
+            let mut journal = fx.journal.clone();
+            journal.steps.clear();
+            journal.steps.push(JournalStep {
+                target: old_file.into(),
+                before: Some(mark_bytes(b"v1-file")),
+                after: None,
+                stash: Some(stash.clone()),
+                staged: None,
+                extra: BTreeMap::new(),
+            });
+            journal.steps.push(JournalStep {
+                target: new_child.into(),
+                before: None,
+                after: Some(mark_bytes(b"v2-child")),
+                stash: None,
+                staged: Some(staged.into()),
+                extra: BTreeMap::new(),
+            });
+            journal.steps.push(JournalStep {
+                target: INSTANCE_JSON_TARGET.into(),
+                before: Some(mark_bytes(b"{\"id\":\"old\"}")),
+                after: Some(mark_bytes(b"{\"id\":\"new\"}")),
+                stash: Some(format!("sync-backups/{PACK_BACKUP}/blobs/2.bak")),
+                staged: Some("sync-staging/v2-abcdef12/instance.json".into()),
+                extra: BTreeMap::new(),
+            });
+            journal
+                .ledger_before
+                .as_mut()
+                .unwrap()
+                .files
+                .push(ledger_file(old_file, crc32(b"v1-file"), 7));
+            journal
+                .ledger_after
+                .files
+                .push(ledger_file(new_child, crc32(b"v2-child"), 8));
+            store::save_journal(&fx.version_dir, &journal)
+                .await
+                .unwrap();
+            (fx, journal, old_file, new_child, stash, staged)
+        };
+
+        // 1. Add 落地后、版本 JSON 之前中断：完成与撤回都必须成功。
+        for mode in [FinishMode::Complete, FinishMode::Revert] {
+            let (fx, journal, old_file, new_child, stash, staged) = make().await;
+            let cx = fx.cx();
+            steps::forward(&cx, &journal.steps[0]).await.unwrap();
+            steps::forward(&cx, &journal.steps[1]).await.unwrap();
+
+            let outcome = finish_journal(&fx.version_dir, NAME, mode, NOW)
+                .await
+                .unwrap();
+            assert!(outcome.unlinked.is_empty(), "{mode:?}");
+            assert_eq!(store::load_journal(&fx.version_dir).await.unwrap(), None);
+            match mode {
+                FinishMode::Complete => {
+                    assert_eq!(
+                        read(&fx.version_dir.join(new_child)).as_deref(),
+                        Some(&b"v2-child"[..])
+                    );
+                    assert_eq!(fx.read_meta(&stash).as_deref(), Some(&b"v1-file"[..]));
+                }
+                FinishMode::Revert => {
+                    assert_eq!(
+                        read(&fx.version_dir.join(old_file)).as_deref(),
+                        Some(&b"v1-file"[..])
+                    );
+                    assert_eq!(fx.read_meta(staged).as_deref(), Some(&b"v2-child"[..]));
+                }
+            }
+        }
+
+        // 2. 建出空目录后、新文件改名之前中断：撤回同样清掉空目录并放回旧文件。
+        let (fx, journal, old_file, _, _, staged) = make().await;
+        let cx = fx.cx();
+        steps::forward(&cx, &journal.steps[0]).await.unwrap();
+        std::fs::create_dir_all(fx.version_dir.join("config/foo/sub")).unwrap();
+        let outcome = finish_journal(&fx.version_dir, NAME, FinishMode::Revert, NOW)
+            .await
+            .unwrap();
+        assert!(outcome.unlinked.is_empty());
+        assert_eq!(
+            read(&fx.version_dir.join(old_file)).as_deref(),
+            Some(&b"v1-file"[..])
+        );
+        assert_eq!(fx.read_meta(staged).as_deref(), Some(&b"v2-child"[..]));
+
+        // 3. 中断后玩家往新目录里放了自己的文件：撤回不能删玩家文件，而是将旧文件落点标为偏离并移出账本。
+        let (fx, journal, old_file, _, _, _) = make().await;
+        let cx = fx.cx();
+        steps::forward(&cx, &journal.steps[0]).await.unwrap();
+        steps::forward(&cx, &journal.steps[1]).await.unwrap();
+        write(&fx.version_dir.join("config/foo/mine.txt"), b"keep");
+        let outcome = finish_journal(&fx.version_dir, NAME, FinishMode::Revert, NOW)
+            .await
+            .unwrap();
+        assert_eq!(outcome.unlinked, vec![old_file.to_owned()]);
+        assert_eq!(
+            read(&fx.version_dir.join("config/foo/mine.txt")).as_deref(),
+            Some(&b"keep"[..])
+        );
+        let ledger = store::load_state(&fx.version_dir).await.unwrap().unwrap();
+        assert!(!ledger.files.iter().any(|f| f.path == old_file));
     }
 }

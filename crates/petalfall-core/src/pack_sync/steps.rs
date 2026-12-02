@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use petalfall_modpack::SafeRelativePath;
 
 use super::error::SyncError;
-use super::hash::mark_file;
+use super::hash::FileMark;
 use super::store::{JournalStep, SYNC_JOURNAL_FILE, meta_dir};
 use crate::error::{CoreError, Result};
 use crate::link_guard::first_link_level;
@@ -51,7 +51,7 @@ pub enum StepState {
 }
 
 pub async fn step_state(cx: &StepContext<'_>, step: &JournalStep) -> Result<StepState> {
-    let target = mark_file(&cx.target_path(step)).await?;
+    let target_kind = inspect_target(&cx.target_path(step)).await?;
     let stash_present = match &step.stash {
         Some(stash) => exists(&cx.meta_path(stash)).await?,
         None => false,
@@ -59,6 +59,25 @@ pub async fn step_state(cx: &StepContext<'_>, step: &JournalStep) -> Result<Step
     let staged_present = match &step.staged {
         Some(staged) => exists(&cx.meta_path(staged)).await?,
         None => false,
+    };
+    // 整合包把文件换成同名目录时，删除旧文件一步之后、后续新增一步会在原落点建出目录；
+    // 旧文件已进备份时删除一步算已完成，其余目录或链接按偏离处理，不让续做卡死。
+    if matches!(target_kind, Target::Dir) {
+        return Ok(
+            if step.after.is_none() && (step.before.is_none() || stash_present) {
+                StepState::Done
+            } else {
+                StepState::Diverged
+            },
+        );
+    }
+    if matches!(target_kind, Target::Link) {
+        return Ok(StepState::Diverged);
+    }
+    let target = match target_kind {
+        Target::File(mark) => Some(mark),
+        Target::Missing => None,
+        Target::Dir | Target::Link => unreachable!(),
     };
     // 换文件的一步可能前后字节相同（玩家已手动改到与新版一致）：只看目标等于 after 会把还没执行的步骤
     // 误判成已完成，续做会漏写备份 blob、撤回会移走原文件。必须确认暂存文件已迁走且旧文件已进备份。
@@ -86,6 +105,29 @@ pub async fn step_state(cx: &StepContext<'_>, step: &JournalStep) -> Result<Step
     Ok(StepState::Diverged)
 }
 
+/// 撤回要把旧文件放回目标位置，但目标此刻被非空目录（或含链接的目录）占着，不能覆写。
+pub(crate) async fn target_blocked_by_dir(
+    cx: &StepContext<'_>,
+    step: &JournalStep,
+) -> Result<bool> {
+    if step.before.is_none() {
+        return Ok(false);
+    }
+    let target = cx.target_path(step);
+    match tokio::fs::symlink_metadata(&target).await {
+        Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir() => {
+            Ok(collect_empty_dirs(&target).await?.is_none())
+        }
+        Ok(_) => Ok(false),
+        Err(err) if is_missing(&err) => Ok(false),
+        Err(source) => Err(petalfall_base::Error::Io {
+            path: target,
+            source,
+        }
+        .into()),
+    }
+}
+
 /// 目标有旧文件、备份处还空着时把旧文件改名进备份；目标空着时把新文件改名进来。
 pub async fn forward(cx: &StepContext<'_>, step: &JournalStep) -> Result<()> {
     guard_parents(cx, step).await?;
@@ -107,7 +149,7 @@ pub async fn forward(cx: &StepContext<'_>, step: &JournalStep) -> Result<()> {
     Ok(())
 }
 
-/// 目标此刻是新文件时改名回暂存处；旧文件还在备份里、目标空着时改名回目标。
+/// 目标此刻是新文件时改名回暂存处；旧文件还在备份里、目标空着（或只剩后续步骤留下的空目录）时改名回目标。
 pub async fn backward(cx: &StepContext<'_>, step: &JournalStep) -> Result<()> {
     guard_parents(cx, step).await?;
     let target = cx.target_path(step);
@@ -118,7 +160,9 @@ pub async fn backward(cx: &StepContext<'_>, step: &JournalStep) -> Result<()> {
             Some(_) => exists(&cx.meta_path(required(&step.stash, "stash", cx)?)).await?,
         };
         // 前后字节相同时，已经撤回的步骤目标仍等于 after；只有暂存尚未移回且能还原旧文件时才迁出。
-        if !exists(&staged).await? && can_restore_before && mark_file(&target).await? == step.after
+        if !exists(&staged).await?
+            && can_restore_before
+            && matches!(inspect_target(&target).await?, Target::File(mark) if step.after.as_ref() == Some(&mark))
         {
             create_parent(&staged).await?;
             rename(&target, &staged).await?;
@@ -126,9 +170,17 @@ pub async fn backward(cx: &StepContext<'_>, step: &JournalStep) -> Result<()> {
     }
     if step.before.is_some() {
         let stash = cx.meta_path(required(&step.stash, "stash", cx)?);
-        if exists(&stash).await? && !exists(&target).await? {
-            create_parent(&target).await?;
-            rename(&stash, &target).await?;
+        if exists(&stash).await? {
+            if matches!(
+                tokio::fs::symlink_metadata(&target).await,
+                Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir()
+            ) {
+                remove_empty_dir_tree(&target).await?;
+            }
+            if !exists(&target).await? {
+                create_parent(&target).await?;
+                rename(&stash, &target).await?;
+            }
         }
     }
     Ok(())
@@ -180,11 +232,112 @@ fn join_segments(base: PathBuf, relative: &str) -> PathBuf {
         .fold(base, |path, segment| path.join(segment))
 }
 
+enum Target {
+    Missing,
+    File(FileMark),
+    Dir,
+    Link,
+}
+
+fn is_missing(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
+}
+
+async fn inspect_target(path: &Path) -> Result<Target> {
+    let meta = match tokio::fs::symlink_metadata(path).await {
+        Ok(meta) => meta,
+        Err(err) if is_missing(&err) => return Ok(Target::Missing),
+        Err(source) => {
+            return Err(petalfall_base::Error::Io {
+                path: path.to_owned(),
+                source,
+            }
+            .into());
+        }
+    };
+    let kind = meta.file_type();
+    if kind.is_symlink() {
+        return Ok(Target::Link);
+    }
+    if kind.is_dir() {
+        return Ok(Target::Dir);
+    }
+    let sha1 = petalfall_base::fs::sha1_hex(path).await?;
+    Ok(Target::File(FileMark {
+        sha1,
+        size: meta.len(),
+    }))
+}
+
+/// 收集目录下全部空子目录（父在前、子在后）；遇到任何文件或链接返回 None。
+async fn collect_empty_dirs(root: &Path) -> Result<Option<Vec<PathBuf>>> {
+    let mut stack = vec![root.to_path_buf()];
+    let mut dirs = Vec::new();
+    while let Some(dir) = stack.pop() {
+        let meta = tokio::fs::symlink_metadata(&dir).await.map_err(|source| {
+            petalfall_base::Error::Io {
+                path: dir.clone(),
+                source,
+            }
+        })?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Ok(None);
+        }
+        dirs.push(dir.clone());
+        let mut reader =
+            tokio::fs::read_dir(&dir)
+                .await
+                .map_err(|source| petalfall_base::Error::Io {
+                    path: dir.clone(),
+                    source,
+                })?;
+        while let Some(entry) =
+            reader
+                .next_entry()
+                .await
+                .map_err(|source| petalfall_base::Error::Io {
+                    path: dir.clone(),
+                    source,
+                })?
+        {
+            let file_type =
+                entry
+                    .file_type()
+                    .await
+                    .map_err(|source| petalfall_base::Error::Io {
+                        path: entry.path(),
+                        source,
+                    })?;
+            if file_type.is_symlink() || !file_type.is_dir() {
+                return Ok(None);
+            }
+            stack.push(entry.path());
+        }
+    }
+    Ok(Some(dirs))
+}
+
+/// 自底向上仅用 `remove_dir` 移除空目录树，确保不会删除非空内容或穿越链接。
+async fn remove_empty_dir_tree(root: &Path) -> Result<bool> {
+    let Some(dirs) = collect_empty_dirs(root).await? else {
+        return Ok(false);
+    };
+    for dir in dirs.into_iter().rev() {
+        tokio::fs::remove_dir(&dir)
+            .await
+            .map_err(|source| petalfall_base::Error::Io { path: dir, source })?;
+    }
+    Ok(true)
+}
+
 /// 不跟随链接地看这个位置上有没有东西。
 async fn exists(path: &Path) -> Result<bool> {
     match tokio::fs::symlink_metadata(path).await {
         Ok(_) => Ok(true),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(err) if is_missing(&err) => Ok(false),
         Err(source) => Err(petalfall_base::Error::Io {
             path: path.to_owned(),
             source,
@@ -449,6 +602,26 @@ mod tests {
         backward(&cx, &s).await.unwrap();
         assert_eq!(fx.read(&target).as_deref(), Some(&b"same"[..]));
         assert_eq!(fx.read(&staged).as_deref(), Some(&b"same"[..]));
+    }
+
+    #[tokio::test]
+    async fn a_directory_at_a_removed_target_is_done_only_when_stashed_and_diverged_for_placements()
+    {
+        let fx = Fixture::new();
+        let cx = fx.cx();
+
+        let remove = step("config/foo", Some(b"old"), None);
+        let dir = cx.target_path(&remove);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        // 旧文件还没进备份，目标却成了目录：偏离。
+        assert_eq!(step_state(&cx, &remove).await.unwrap(), StepState::Diverged);
+        // 旧文件已进备份，后续步骤建出了同名目录：删除一步算已完成。
+        fx.write(&cx.meta_path(remove.stash.as_deref().unwrap()), b"old");
+        assert_eq!(step_state(&cx, &remove).await.unwrap(), StepState::Done);
+
+        // 新增或替换步骤的目标成了目录时判为偏离，不报 IO 错误。
+        let add = step("config/foo", None, Some(b"new"));
+        assert_eq!(step_state(&cx, &add).await.unwrap(), StepState::Diverged);
     }
 
     #[cfg(windows)]
