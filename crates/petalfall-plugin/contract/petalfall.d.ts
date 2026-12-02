@@ -155,8 +155,8 @@ export type ViewNode =
   | (Keyed & { type: "badge"; text: string; tone?: Tone })
   /** @capability view.banner @since 1 */
   | (Keyed & { type: "banner"; tone: Tone; title: string; text?: string })
-  /** @capability view.progress @since 1 value 为 null 表示不确定进度。 */
-  | (Keyed & { type: "progress"; value: number | null; label?: string; tone?: Tone })
+  /** @capability view.progress @since 1 value 缺省或为 null 表示不确定进度。 */
+  | (Keyed & { type: "progress"; value?: number | null; label?: string; tone?: Tone })
   /** @capability view.list @since 1 trailing 只能是 badge 或 button。 */
   | (Keyed & { type: "list"; items: { key: string; title: string; subtitle?: string; trailing?: ViewNode }[] })
   /** @capability view.empty @since 1 */

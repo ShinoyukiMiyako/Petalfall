@@ -170,7 +170,7 @@ pub enum ViewNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
     },
-    /// value 为 null 表示不确定进度。
+    /// value 缺省或为 null 表示不确定进度。
     Progress {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<String>,
