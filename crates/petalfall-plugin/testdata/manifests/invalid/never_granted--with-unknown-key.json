@@ -1,0 +1,19 @@
+{
+  "manifest_version": 1,
+  "id": "net.example.notice-board",
+  "name": "服务器公告板",
+  "description": "在实例页显示服务器公告。",
+  "version": "1.3.0",
+  "api": 1,
+  "main": "main.js",
+  "license": "MIT",
+  "permissions": [
+    {
+      "kind": "files.write",
+      "paths": [
+        "mods/**"
+      ],
+      "reason": "将 Mod 对齐到服务器的版本"
+    }
+  ]
+}
