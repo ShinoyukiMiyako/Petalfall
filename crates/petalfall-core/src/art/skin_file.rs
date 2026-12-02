@@ -1,5 +1,7 @@
-//! 玩家选的本机皮肤图：先查大小与文件头，再在边长限额内解码，从像素重新编码成只含像素的 RGBA8 PNG，作上传草稿。
+//! 玩家选的本机皮肤图与披风图：先查大小与文件头，再在边长限额内解码，从像素重新编码成只含像素的 RGBA8 PNG，
+//! 作上传草稿。皮肤与披风走同一条管线，只是收的尺寸不同。
 
+use std::fmt;
 use std::io::{Cursor, Read};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -46,6 +48,52 @@ impl SkinFormat {
             _ => None,
         }
     }
+
+    /// 这种格式的宽高。
+    pub(crate) fn size(self) -> (u32, u32) {
+        match self {
+            SkinFormat::Modern => (64, 64),
+            SkinFormat::Legacy => (64, 32),
+        }
+    }
+}
+
+/// 本机图片要做成哪一种材质的草稿：决定收哪几种尺寸，报错原文里写「皮肤」还是「披风」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftKind {
+    /// 收 64x64 与 64x32。
+    Skin,
+    /// 只收 64x32：高清披风与 22x17 的旧披风既不画也不传。
+    Cape,
+}
+
+impl DraftKind {
+    /// 这种材质收不收这个尺寸；收的话按皮肤格式记下。64x32 的披风与旧格式皮肤同尺寸，两种草稿进同一张表、
+    /// 不另打种类标签，上传披风时按记下的格式再核一次尺寸。
+    fn format(self, width: u32, height: u32) -> Option<SkinFormat> {
+        let format = SkinFormat::from_size(width, height)?;
+        match self {
+            DraftKind::Skin => Some(format),
+            DraftKind::Cape => (format == SkinFormat::Legacy).then_some(format),
+        }
+    }
+
+    /// 报尺寸不对时写的「只支持」那一段。
+    fn sizes(self) -> &'static str {
+        match self {
+            DraftKind::Skin => "64x64 或 64x32",
+            DraftKind::Cape => "64x32",
+        }
+    }
+}
+
+impl fmt::Display for DraftKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            DraftKind::Skin => "皮肤",
+            DraftKind::Cape => "披风",
+        })
+    }
 }
 
 /// 做好的草稿：要发出去的字节与给界面的提示。
@@ -74,12 +122,13 @@ pub enum SkinFileError {
     #[error("图片超过 1 MB 的上限（{size} 字节）：{}", path.display())]
     TooLarge { path: PathBuf, size: u64 },
     /// 文件头不是 PNG（扩展名不算数）。
-    #[error("皮肤只支持 PNG 图片：{}", path.display())]
-    UnsupportedFormat { path: PathBuf },
-    /// 头部声明的尺寸不是 64x64 或 64x32，没有解码。
-    #[error("皮肤尺寸为 {width}x{height}，只支持 64x64 或 64x32：{}", path.display())]
+    #[error("{kind}只支持 PNG 图片：{}", path.display())]
+    UnsupportedFormat { path: PathBuf, kind: DraftKind },
+    /// 尺寸不是这种材质收的（皮肤 64x64 或 64x32，披风 64x32）。头部声明的尺寸就不对时没有解码。
+    #[error("{kind}尺寸为 {width}x{height}，只支持 {}：{}", kind.sizes(), path.display())]
     BadSize {
         path: PathBuf,
+        kind: DraftKind,
         width: u32,
         height: u32,
     },
@@ -91,8 +140,12 @@ pub enum SkinFileError {
         source: image::ImageError,
     },
     /// 重新编码失败。
-    #[error("皮肤图片重新编码失败")]
-    Encode(#[source] image::ImageError),
+    #[error("{kind}图片重新编码失败")]
+    Encode {
+        kind: DraftKind,
+        #[source]
+        source: image::ImageError,
+    },
 }
 
 impl SkinFileError {
@@ -104,38 +157,62 @@ impl SkinFileError {
             SkinFileError::UnsupportedFormat { .. } => "unsupported_format",
             SkinFileError::BadSize { .. } => "bad_size",
             SkinFileError::Decode { .. } => "decode_failed",
-            SkinFileError::Encode(_) => "encode_failed",
+            SkinFileError::Encode { .. } => "encode_failed",
         }
     }
 }
 
 /// 读入、校验、重新编码。同步且吃 CPU，异步调用方放进 spawn_blocking。
 pub fn prepare_skin_file(path: &Path) -> Result<SkinDraft, SkinFileError> {
+    let prepared = prepare_file(path, DraftKind::Skin)?;
+    Ok(SkinDraft {
+        suggested_model: suggested_model(&prepared.image, prepared.format),
+        hat: image_rules::hat_is_meaningful(&prepared.image),
+        png: prepared.png,
+        format: prepared.format,
+    })
+}
+
+/// 本机披风图：同皮肤的管线，只收 64x32，返回重新编码后的字节。同步且吃 CPU，异步调用方放进 spawn_blocking。
+pub(crate) fn prepare_cape_png(path: &Path) -> Result<Vec<u8>, SkinFileError> {
+    prepare_file(path, DraftKind::Cape).map(|prepared| prepared.png)
+}
+
+/// 管线做完的一张图：像素（皮肤还要据此给体型与帽子层建议）、尺寸对应的格式与重新编码后的字节。
+struct Prepared {
+    image: RgbaImage,
+    format: SkinFormat,
+    png: Vec<u8>,
+}
+
+fn prepare_file(path: &Path, kind: DraftKind) -> Result<Prepared, SkinFileError> {
     let bytes = read_file(path)?;
     // 只认文件头：改了扩展名的 JPEG、WebP 在这里拦下，image 的这两种解码器在本 crate 里是开着的。
     if image::guess_format(&bytes).ok() != Some(ImageFormat::Png) {
         return Err(SkinFileError::UnsupportedFormat {
             path: path.to_owned(),
+            kind,
         });
     }
     let bad_size = |width, height| SkinFileError::BadSize {
         path: path.to_owned(),
+        kind,
         width,
         height,
     };
     if let Some((width, height)) = ihdr_dimensions(&bytes)
-        && SkinFormat::from_size(width, height).is_none()
+        && kind.format(width, height).is_none()
     {
         return Err(bad_size(width, height));
     }
     let image = decode(path, &bytes)?;
-    let format = SkinFormat::from_size(image.width(), image.height())
+    let format = kind
+        .format(image.width(), image.height())
         .ok_or_else(|| bad_size(image.width(), image.height()))?;
-    Ok(SkinDraft {
-        png: encode(&image)?,
+    Ok(Prepared {
+        png: encode(&image, kind)?,
+        image,
         format,
-        suggested_model: suggested_model(&image, format),
-        hat: image_rules::hat_is_meaningful(&image),
     })
 }
 
@@ -194,8 +271,8 @@ fn decode(path: &Path, bytes: &[u8]) -> Result<RgbaImage, SkinFileError> {
     Ok(image.into_rgba8())
 }
 
-/// 只写像素：不带 ICC、EXIF、文本块，原图里的作者、软件、位置这类附加信息都不会随皮肤发出去。
-fn encode(image: &RgbaImage) -> Result<Vec<u8>, SkinFileError> {
+/// 只写像素：不带 ICC、EXIF、文本块，原图里的作者、软件、位置这类附加信息都不会随皮肤或披风发出去。
+fn encode(image: &RgbaImage, kind: DraftKind) -> Result<Vec<u8>, SkinFileError> {
     let mut png = Vec::new();
     PngEncoder::new(&mut png)
         .write_image(
@@ -204,7 +281,7 @@ fn encode(image: &RgbaImage) -> Result<Vec<u8>, SkinFileError> {
             image.height(),
             ExtendedColorType::Rgba8,
         )
-        .map_err(SkinFileError::Encode)?;
+        .map_err(|source| SkinFileError::Encode { kind, source })?;
     Ok(png)
 }
 

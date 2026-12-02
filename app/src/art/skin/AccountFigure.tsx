@@ -26,7 +26,8 @@ export interface AccountFigureProps {
 
 /**
  * 角色立绘：皮肤盒子的 3D 正交投影，含外层。只用于主页问候卡、账户页聚光卡与账户卡、离线账户弹窗、更换皮肤弹窗。
- * 取不到皮肤时画人偶，手臂宽按皮肤体型，没有皮肤信息（含还在读）时按宽体型。换了皮肤、或换了账户而皮肤信息还在读时，
+ * 皮肤信息带披风时背后画上披风（只认 64 × 32，取不到或尺寸不对就不画），披风与皮肤一起换上；人偶不画披风。
+ * 取不到皮肤时画人偶，手臂宽按皮肤体型，没有皮肤信息（含还在读）时按宽体型。换了皮肤或披风、或换了账户而皮肤信息还在读时，
  * 旧立绘留到新皮肤取到，两张交叉淡化。
  *
  * 根元素仍按 16 × 32 占位：底边是脚底基线，各处的脚下投影和页面布局都以它为准。
@@ -34,7 +35,7 @@ export interface AccountFigureProps {
  */
 export function AccountFigure({ uuid, skin, scale, label, interactive = false, className }: AccountFigureProps) {
   const dpr = useDevicePixelRatio();
-  const shown = useSkin(skin);
+  const shown = useSkin(skin, true);
   const frameWidth = FIGURE_FRAME.width * scale;
   const frameHeight = FIGURE_FRAME.height * scale;
   const pad = FIGURE_FRAME_PAD * scale;

@@ -293,7 +293,7 @@ pub enum CoreError {
     /// 皮肤图片读不了、太大、不是 PNG、尺寸不对、解不开或重新编码失败。
     #[error(transparent)]
     SkinFile(#[from] crate::art::SkinFileError),
-    /// 这个账户不能换皮肤：离线账户，或登录已失效。前端本该挡住，门面再查一次。
+    /// 这个账户不能换皮肤或披风：离线账户、登录已失效，或账户类型没有这项披风操作。前端本该挡住，门面再查一次。
     #[error("{}", reason.describe())]
     SkinChangeRefused {
         uuid: String,
@@ -304,29 +304,35 @@ pub enum CoreError {
     NotHiddenVersion { id: String },
 }
 
-/// 不能换皮肤的原因。[`SkinChangeRefusal::as_str`] 是给前端分支用的稳定码。
+/// 不能换皮肤或披风的原因。[`SkinChangeRefusal::as_str`] 是给前端分支用的稳定码。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkinChangeRefusal {
-    /// 离线账户：不允许自定义皮肤。
+    /// 离线账户：不允许自定义皮肤与披风。
     OfflineAccount,
     /// 登录已失效，要先重新登录。
     Expired,
+    /// 账户类型没有这项披风操作：正版没有上传、清除披风的接口，外置没有拥有的披风可列可选。
+    UnsupportedAccount,
 }
 
 impl SkinChangeRefusal {
-    /// "offline" / "expired"。
+    /// "offline" / "expired" / "unsupported_account"。
     pub fn as_str(self) -> &'static str {
         match self {
             SkinChangeRefusal::OfflineAccount => "offline",
             SkinChangeRefusal::Expired => "expired",
+            SkinChangeRefusal::UnsupportedAccount => "unsupported_account",
         }
     }
 
     /// 给人看的原因。
     pub fn describe(self) -> &'static str {
         match self {
-            SkinChangeRefusal::OfflineAccount => "离线账户不能更换皮肤",
-            SkinChangeRefusal::Expired => "账户登录已失效，请重新登录后再更换皮肤",
+            SkinChangeRefusal::OfflineAccount => "离线账户不能更换皮肤或披风",
+            SkinChangeRefusal::Expired => "账户登录已失效，请重新登录后再更换皮肤或披风",
+            SkinChangeRefusal::UnsupportedAccount => {
+                "正版账户只能在已拥有的披风中切换，外置登录账户只能上传或清除披风"
+            }
         }
     }
 }

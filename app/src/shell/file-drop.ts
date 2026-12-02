@@ -39,6 +39,8 @@ export const FILE_KINDS = {
   image: { extensions: ["png", "jpg", "jpeg", "webp"] },
   // 皮肤图片；后端按文件头再认一遍，改了扩展名的 JPEG、WebP 在那里被拦
   skin: { extensions: ["png"] },
+  // 披风图片，同皮肤；只经选择文件添加，拖放归皮肤
+  cape: { extensions: ["png"] },
 } as const satisfies Record<string, { extensions: readonly string[] }>;
 
 export type FileKind = keyof typeof FILE_KINDS;

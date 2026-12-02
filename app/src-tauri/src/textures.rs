@@ -9,7 +9,7 @@
 
 use std::path::PathBuf;
 
-use petalfall_core::{ArtStatus, TexResponse, TextureService};
+use petalfall_core::{Account, ArtStatus, TexResponse, TextureService};
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{App, AppHandle, Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
@@ -23,7 +23,7 @@ pub const SCHEME: &str = "petalfall-tex";
 /// 材质源、方块目录或全景可用性变化时推送，负载为 [`ArtStatusDto`]。前端收到后清空位图缓存并重绘。
 pub const ART_CHANGED_EVENT: &str = "petalfall://art-changed";
 
-/// 装配材质服务并在后台做启动时的一轮准备：选材质源、清理下载暂存、旧皮肤与过期缩略图。
+/// 装配材质服务并在后台做启动时的一轮准备：选材质源、清理下载暂存、旧皮肤、旧披风与过期缩略图。
 /// 调用前须已托管 [`ArtDownloadSlot`]。
 pub fn setup(app: &App) {
     let petalfall = tauri::async_runtime::block_on(app.state::<Facade>().snapshot());
@@ -71,24 +71,46 @@ pub async fn refresh_on_success<T, E>(app: &AppHandle, outcome: &Result<T, E>) {
     }
 }
 
-/// 删掉不再被任何账户引用的皮肤缓存与过期缩略图。读不了账户库时跳过皮肤清理并记 warn。
+/// 删掉不再被任何账户引用的皮肤与披风缓存，以及过期缩略图。读不了账户库时皮肤与披风都跳过并记 warn：
+/// 不知道哪些地址还在用，清了就会删掉正在用的图。
 async fn prune_caches(app: &AppHandle) {
     let service = app.state::<TextureService>();
     let petalfall = app.state::<Facade>().snapshot().await;
     match tokio::task::spawn_blocking(move || petalfall.accounts()).await {
         Ok(Ok(accounts)) => {
-            let urls: Vec<String> = accounts
-                .into_iter()
-                .filter_map(|a| a.skin.map(|s| s.url))
-                .collect();
-            service.prune_skins(&urls).await;
+            let in_use = TextureUrls::of(accounts);
+            service.prune_skins(&in_use.skins).await;
+            service.prune_capes(&in_use.capes).await;
         }
-        Ok(Err(err)) => tracing::warn!(error = %err, "读取账户库失败，本次不清理皮肤缓存"),
+        Ok(Err(err)) => {
+            tracing::warn!(error = %err, "读取账户库失败，本次不清理皮肤与披风缓存")
+        }
         Err(err) => {
-            tracing::warn!(error = %err, "读取账户库的后台任务异常结束，本次不清理皮肤缓存")
+            tracing::warn!(error = %err, "读取账户库的后台任务异常结束，本次不清理皮肤与披风缓存")
         }
     }
     service.prune_thumbs().await;
+}
+
+/// 各账户档案里记着的皮肤与披风地址：清理缓存时只留这些地址对应的文件。
+#[derive(Debug, PartialEq)]
+struct TextureUrls {
+    skins: Vec<String>,
+    capes: Vec<String>,
+}
+
+impl TextureUrls {
+    fn of(accounts: Vec<Account>) -> Self {
+        let mut urls = TextureUrls {
+            skins: Vec::new(),
+            capes: Vec::new(),
+        };
+        for account in accounts {
+            urls.skins.extend(account.skin.map(|skin| skin.url));
+            urls.capes.extend(account.cape.map(|cape| cape.url));
+        }
+        urls
+    }
 }
 
 /// 协议入口：解析路径与版本戳，交给材质服务，在后台任务里异步应答。
@@ -125,7 +147,7 @@ fn http_response(response: TexResponse) -> Response<Vec<u8>> {
         .status(status)
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
     let built = match response {
-        // 内容随 URL 不可变：方块带版本戳、皮肤与缩略图以地址哈希为名，换图即换 URL。
+        // 内容随 URL 不可变：方块带版本戳、皮肤、披风与缩略图以地址哈希为名，换图即换 URL。
         TexResponse::Found { content_type, body } => builder
             .header(header::CONTENT_TYPE, content_type)
             .header(header::CACHE_CONTROL, "max-age=31536000, immutable")
@@ -184,6 +206,56 @@ mod tests {
             assert_eq!(built.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
             assert_eq!(built.headers()[header::CACHE_CONTROL], "no-store");
         }
+    }
+
+    /// 清理时留下的地址：皮肤与披风各自只收账户上记着的那些，没有的账户不占位。
+    #[test]
+    fn prune_keeps_the_skin_and_cape_urls_accounts_still_reference() {
+        let mut caped = petalfall_core::Account::new(
+            "069a79f444e94726a5befca90e38aaf5",
+            "Notch",
+            petalfall_core::AccountCredentials::Offline,
+        );
+        caped.skin = Some(petalfall_core::SkinRef {
+            url: "https://textures.example/skin/notch".into(),
+            model: petalfall_core::SkinModel::Wide,
+        });
+        caped.cape = Some(petalfall_core::CapeRef {
+            url: "https://textures.example/cape/migrator".into(),
+        });
+        let mut skin_only = petalfall_core::Account::new(
+            "853c80ef3c3749fdaa49938b674adae6",
+            "jeb_",
+            petalfall_core::AccountCredentials::Offline,
+        );
+        skin_only.skin = Some(petalfall_core::SkinRef {
+            url: "https://textures.example/skin/jeb".into(),
+            model: petalfall_core::SkinModel::Slim,
+        });
+        let bare = petalfall_core::Account::new(
+            "5627dd98e6be3c21b8a8e92344183641",
+            "Steve",
+            petalfall_core::AccountCredentials::Offline,
+        );
+
+        assert_eq!(
+            TextureUrls::of(vec![caped, bare, skin_only]),
+            TextureUrls {
+                skins: vec![
+                    "https://textures.example/skin/notch".into(),
+                    "https://textures.example/skin/jeb".into(),
+                ],
+                capes: vec!["https://textures.example/cape/migrator".into()],
+            }
+        );
+        assert_eq!(
+            TextureUrls::of(Vec::new()),
+            TextureUrls {
+                skins: Vec::new(),
+                capes: Vec::new(),
+            },
+            "没有账户时什么都不留，旧缓存全清"
+        );
     }
 
     /// 只有一种方块（石头）的客户端 jar：方块状态、模型、16x16 的面与英文名。

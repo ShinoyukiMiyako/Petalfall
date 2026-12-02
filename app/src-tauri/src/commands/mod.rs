@@ -9,6 +9,7 @@
 pub mod accounts;
 pub mod appearance;
 pub mod art;
+pub mod capes;
 pub mod config;
 pub mod diagnostics;
 pub mod discover;

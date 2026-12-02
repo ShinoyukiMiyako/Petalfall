@@ -110,6 +110,7 @@ fn change_serializes_previous_and_notes_in_the_frontend_shape() {
                 sha1: sha1.into(),
                 model: SkinModel::Slim,
                 hat: false,
+                cape: None,
             }),
             previous: PreviousSkinDto::Skin {
                 key: key.into(),
@@ -129,6 +130,7 @@ fn change_serializes_previous_and_notes_in_the_frontend_shape() {
             skin: Some(SkinInfoDto::Default {
                 path: "entity/player/wide/efe",
                 model: SkinModel::Wide,
+                cape: None,
             }),
             previous: PreviousSkinDto::Default,
             notes: vec![SkinChangeNote::Stale],
@@ -256,6 +258,7 @@ async fn change_reports_what_to_draw_and_what_to_go_back_to() {
         Some(SkinInfoDto::Default {
             path: "entity/player/slim/alex",
             model: SkinModel::Slim,
+            cape: None,
         })
     );
     assert_eq!(reset.previous, PreviousSkinDto::Default);

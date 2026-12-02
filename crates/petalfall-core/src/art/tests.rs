@@ -699,6 +699,309 @@ async fn oversized_skin_downloads_are_refused() {
     );
 }
 
+// ---- 远程披风 ----
+
+/// 两件合规披风（颜色不同）、一件高清披风。
+async fn cape_server() -> MockServer {
+    let server = MockServer::start().await;
+    for (name, bytes) in [
+        ("/cape-a.png", png(64, 32, |_, _| PINK)),
+        ("/cape-b.png", png(64, 32, |_, _| [30, 60, 200, 255])),
+        ("/cape-hd.png", png(128, 64, |_, _| PINK)),
+    ] {
+        Mock::given(method("GET"))
+            .and(url_path(name))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+            .mount(&server)
+            .await;
+    }
+    server
+}
+
+fn cape_ref(url: &str) -> CapeRef {
+    CapeRef {
+        url: url.to_owned(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cape_cache_follows_the_url_and_pruning_keeps_current_and_registered_capes() {
+    let fx = fixture();
+    let server = cape_server().await;
+    let url_a = format!("{}/cape-a.png", server.uri());
+    let url_b = format!("{}/cape-b.png", server.uri());
+
+    let a = fx
+        .service
+        .cape_info(&cape_ref(&url_a))
+        .await
+        .expect("64x32 的披风应就绪");
+    assert_eq!(a.sha1, remote::sha1_hex(url_a.as_bytes()));
+    let file_a = fx.cache.join(format!("capes/{}.png", a.sha1));
+    assert_eq!(
+        std::fs::read(&file_a).unwrap(),
+        png(64, 32, |_, _| PINK),
+        "原样落盘"
+    );
+    match fx
+        .service
+        .respond(&format!("/cape/{}.png", a.sha1), None)
+        .await
+    {
+        TexResponse::Found { content_type, body } => {
+            assert_eq!(content_type, "image/png");
+            assert_eq!(*body, png(64, 32, |_, _| PINK));
+        }
+        other => panic!("期望 200，得到 {other:?}"),
+    }
+    assert!(
+        !fx.cache.join(format!("skins/{}.png", a.sha1)).exists(),
+        "披风不进皮肤缓存"
+    );
+    assert_eq!(
+        fx.service
+            .respond(&format!("/skin/{}.png", a.sha1), None)
+            .await
+            .status(),
+        404,
+        "披风只登记给 /cape/"
+    );
+
+    // 没登记过的键 404；路径不合法 400。
+    assert_eq!(
+        fx.service
+            .respond(&format!("/cape/{}.png", remote::sha1_hex(b"never")), None)
+            .await
+            .status(),
+        404
+    );
+    for bad in [
+        format!("/cape/{}", a.sha1),
+        format!("/cape/{}.png", a.sha1.to_uppercase()),
+        "/cape/../settings.json.png".to_owned(),
+        "/cape/.png".to_owned(),
+    ] {
+        assert_eq!(fx.service.respond(&bad, None).await.status(), 400, "{bad}");
+    }
+
+    // 批量准备按入参次序回答，下不下来的位置为 None。
+    let missing = format!("{}/cape-missing.png", server.uri());
+    let infos = fx
+        .service
+        .cape_infos(vec![cape_ref(&url_b), cape_ref(&missing), cape_ref(&url_a)])
+        .await;
+    assert_eq!(
+        infos,
+        vec![
+            Some(CapeInfo {
+                sha1: remote::sha1_hex(url_b.as_bytes())
+            }),
+            None,
+            Some(a.clone()),
+        ]
+    );
+    let file_b = fx
+        .cache
+        .join(format!("capes/{}.png", remote::sha1_hex(url_b.as_bytes())));
+    assert!(file_b.is_file());
+
+    // 缓存命中时不再联网：a 第二次准备没有发请求。
+    let requests = server.received_requests().await.unwrap();
+    let fetched_a = requests
+        .iter()
+        .filter(|request| request.url.path() == "/cape-a.png")
+        .count();
+    assert_eq!(fetched_a, 1, "a 只下过一次");
+
+    // 本次运行里登记过的不删：a 不在账户上，但前端可能已经拿着它的键。
+    fx.service.prune_capes(std::slice::from_ref(&url_b)).await;
+    assert!(file_a.is_file(), "本次登记过的预览留到下次启动");
+    assert_eq!(
+        fx.service
+            .respond(&format!("/cape/{}.png", a.sha1), None)
+            .await
+            .status(),
+        200
+    );
+
+    // 「下次启动」：登记表是空的，只留账户上记着的那件，皮肤缓存不归它管。
+    let skin = put_cached_skin(
+        fx.cache.parent().unwrap(),
+        "https://textures.example/skin",
+        &png(64, 64, |_, _| PINK),
+    );
+    let relaunched = TextureService::new(
+        fx.cache.clone(),
+        petalfall_base::http::build_client().unwrap(),
+    );
+    relaunched.prune_capes(std::slice::from_ref(&url_b)).await;
+    assert!(!file_a.exists());
+    assert!(file_b.is_file());
+    assert!(
+        fx.cache
+            .join(format!(
+                "skins/{}.png",
+                remote::sha1_hex(skin.url.as_bytes())
+            ))
+            .is_file()
+    );
+}
+
+/// 高清披风、下载失败与缓存里坏掉的文件：都不画披风，高清的不落盘；坏缓存会被重新下载的合规图换掉。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unusable_capes_are_not_drawn() {
+    let fx = fixture();
+    let server = cape_server().await;
+    for url in [
+        format!("{}/cape-hd.png", server.uri()),
+        format!("{}/cape-missing.png", server.uri()),
+    ] {
+        assert_eq!(fx.service.cape_info(&cape_ref(&url)).await, None, "{url}");
+        let key = remote::sha1_hex(url.as_bytes());
+        assert!(!fx.cache.join(format!("capes/{key}.png")).exists());
+        assert_eq!(
+            fx.service
+                .respond(&format!("/cape/{key}.png"), None)
+                .await
+                .status(),
+            404
+        );
+    }
+
+    let url = format!("{}/cape-a.png", server.uri());
+    let file = fx
+        .cache
+        .join(format!("capes/{}.png", remote::sha1_hex(url.as_bytes())));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, png(22, 17, |_, _| PINK)).unwrap();
+    fx.service
+        .cape_info(&cape_ref(&url))
+        .await
+        .expect("坏缓存重新下载");
+    assert_eq!(std::fs::read(&file).unwrap(), png(64, 32, |_, _| PINK));
+}
+
+fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+#[tokio::test]
+async fn cape_files_become_64x32_rgba8_drafts_and_skin_sizes_are_refused() {
+    let (root, service) = draft_service();
+
+    let skin_sized = write_file(root.path(), "wide.png", &png(64, 64, |_, _| PINK));
+    let err = service.prepare_cape_file(&skin_sized).await.unwrap_err();
+    assert!(
+        matches!(
+            &err,
+            CoreError::SkinFile(SkinFileError::BadSize {
+                kind: DraftKind::Cape,
+                width: 64,
+                height: 64,
+                ..
+            })
+        ),
+        "{err:?}"
+    );
+    let CoreError::SkinFile(file_err) = &err else {
+        unreachable!()
+    };
+    assert_eq!(file_err.code(), "bad_size");
+    assert!(
+        err.to_string().contains("披风尺寸为 64x64，只支持 64x32"),
+        "{err}"
+    );
+
+    // 16 位色深、带文本块的 64x32：做成只含像素的 RGBA8，像素换算后不变。
+    let deep = image::DynamicImage::ImageRgba16(image::ImageBuffer::from_fn(64, 32, |x, y| {
+        image::Rgba([x as u16 * 1000, y as u16 * 2000, u16::MAX, u16::MAX])
+    }));
+    let mut source = std::io::Cursor::new(Vec::new());
+    deep.write_to(&mut source, image::ImageFormat::Png).unwrap();
+    let source = skin_file::testing::with_text(&source.into_inner());
+    let path = write_file(root.path(), "My Cape (real name).png", &source);
+
+    let draft = service.prepare_cape_file(&path).await.unwrap();
+    let bytes = service.cape_draft_bytes(&draft.key).expect("披风草稿认得");
+    assert_eq!(
+        draft.key,
+        remote::sha1_hex(&bytes),
+        "键是重新编码后字节的 SHA-1"
+    );
+    let kinds: Vec<[u8; 4]> = skin_file::testing::chunks(&bytes)
+        .into_iter()
+        .map(|(kind, _)| kind)
+        .collect();
+    assert_eq!(kinds.first(), Some(b"IHDR"));
+    assert!(
+        kinds
+            .iter()
+            .all(|kind| matches!(kind, b"IHDR" | b"IDAT" | b"IEND")),
+        "文本块不随披风发出去"
+    );
+    let ihdr = &skin_file::testing::chunks(&bytes)[0].1;
+    assert_eq!((ihdr[8], ihdr[9]), (8, 6), "位深 8、颜色类型 RGBA");
+    let decoded = image::load_from_memory(&bytes).unwrap();
+    assert_eq!(decoded.color(), image::ColorType::Rgba8);
+    assert_eq!((decoded.width(), decoded.height()), (64, 32));
+    assert_eq!(
+        decoded.to_rgba8().get_pixel(10, 5).0,
+        deep.to_rgba8().get_pixel(10, 5).0
+    );
+
+    // 与皮肤草稿同一张表，经 /draft/ 提供预览。
+    match service
+        .respond(&format!("/draft/{}.png", draft.key), None)
+        .await
+    {
+        TexResponse::Found { body, .. } => assert_eq!(body, bytes),
+        other => panic!("期望 200，得到 {other:?}"),
+    }
+}
+
+#[test]
+fn cape_uploads_take_only_known_64x32_drafts() {
+    let (_root, service) = draft_service();
+
+    let skin_key = service.register_draft(draft_png(1), SkinFormat::Modern);
+    let err = service.cape_draft_bytes(&skin_key).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            CapeDraftError::NotCapeSize {
+                width: 64,
+                height: 64
+            }
+        ),
+        "{err:?}"
+    );
+    assert_eq!(err.code(), "bad_size");
+
+    // 64x32 不分是旧格式皮肤还是披风，按尺寸认。
+    let cape = png(64, 32, |_, _| PINK);
+    let cape_key = service.register_draft(cape.clone(), SkinFormat::Legacy);
+    assert_eq!(*service.cape_draft_bytes(&cape_key).unwrap(), cape);
+
+    let unknown = remote::sha1_hex(b"never registered");
+    let err = service.cape_draft_bytes(&unknown).unwrap_err();
+    assert!(
+        matches!(&err, CapeDraftError::Unknown(key) if *key == unknown),
+        "{err:?}"
+    );
+    assert_eq!(err.code(), "unknown_draft");
+
+    // 被更新的八张挤出草稿表后同样认不出。
+    for seed in 10..18 {
+        service.register_draft(draft_png(seed), SkinFormat::Modern);
+    }
+    assert_eq!(
+        service.cape_draft_bytes(&cape_key).unwrap_err().code(),
+        "unknown_draft"
+    );
+}
+
 #[tokio::test]
 async fn thumbs_are_limited_to_known_hosts_and_served_from_cache() {
     let fx = fixture();

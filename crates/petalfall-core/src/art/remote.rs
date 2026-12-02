@@ -291,7 +291,7 @@ pub fn prune_except(dir: &Path, keep: &[String]) -> std::io::Result<Vec<PathBuf>
         match std::fs::remove_file(&file.path) {
             Ok(()) => removed.push(file.path),
             Err(err) => {
-                tracing::warn!(path = %file.path.display(), error = %err, "删除旧皮肤缓存失败");
+                tracing::warn!(path = %file.path.display(), error = %err, "删除旧材质缓存失败");
             }
         }
     }

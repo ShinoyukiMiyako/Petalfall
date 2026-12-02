@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::json;
 use tauri::State;
 
-use crate::commands::art::{account_skin, SkinInfoDto};
+use crate::commands::art::{account_skin_with_cape, SkinInfoDto};
 use crate::commands::CommandError;
 use crate::facade::Facade;
 
@@ -199,7 +199,8 @@ pub(crate) async fn reset_skin_with(
     change_dto(textures, account_uuid, outcome).await
 }
 
-/// 换完之后的回答。新皮肤照 `skin_info` 命令的规则给，这一步顺带把它下进皮肤缓存，下次再换时它就能当「上一张」。
+/// 换完之后的回答。新皮肤连同披风照 `skin_info` 命令的规则给，这一步顺带把新皮肤下进皮肤缓存，下次再换时它就能当
+/// 「上一张」。
 /// 换下的那张在换完之后才从缓存登记：旧地址的缓存要到下次启动清理时才删，换完再读与换之前读是同一张，门面因此
 /// 不必持有外壳托管的材质服务。
 async fn change_dto(
@@ -208,13 +209,7 @@ async fn change_dto(
     outcome: SkinChangeOutcome,
 ) -> Result<SkinChangeDto, CommandError> {
     let skin = match outcome.account.as_ref() {
-        Some(account) => {
-            let remote = match account.skin.as_ref() {
-                Some(skin) => textures.skin_info(skin).await,
-                None => None,
-            };
-            account_skin(account, remote.as_ref(), textures.status().default_skins)?
-        }
+        Some(account) => account_skin_with_cape(account, textures).await?,
         None => None,
     };
     let previous = match outcome.previous.as_ref() {

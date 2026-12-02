@@ -509,7 +509,7 @@ fn core_code(err: &CoreError) -> &'static str {
         CoreError::CoverImage(CoverImageError::Encode(_)) => code::INTERNAL,
         CoreError::CoverImage(_) => code::INVALID_ARGUMENT,
         // 与卡面图片同一个道理：重新编码失败是启动器自己的问题，其余都是玩家选的那张图用不了。
-        CoreError::SkinFile(SkinFileError::Encode(_)) => code::INTERNAL,
+        CoreError::SkinFile(SkinFileError::Encode { .. }) => code::INTERNAL,
         CoreError::SkinFile(_) => code::INVALID_ARGUMENT,
         // 传进来的账户不能换皮肤，按参数错误报；原因放在 detail 里供前端分支。
         CoreError::SkinChangeRefused { .. } => code::INVALID_ARGUMENT,
@@ -971,7 +971,7 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             detail.insert("reason".to_owned(), json!(image.code()));
         }
         CoreError::SkinFile(file) => {
-            if !matches!(file, SkinFileError::Encode(_)) {
+            if !matches!(file, SkinFileError::Encode { .. }) {
                 detail.insert("field".to_owned(), json!("path"));
             }
             detail.insert("reason".to_owned(), json!(file.code()));
@@ -998,7 +998,7 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use petalfall_core::{OfflineFallbackRefusal, SkinChangeRefusal};
+    use petalfall_core::{DraftKind, OfflineFallbackRefusal, SkinChangeRefusal};
     use std::path::PathBuf;
 
     #[test]
@@ -2201,12 +2201,16 @@ mod tests {
                 json!({ "field": "path", "reason": "too_large" }),
             ),
             (
-                SkinFileError::UnsupportedFormat { path: path.clone() },
+                SkinFileError::UnsupportedFormat {
+                    path: path.clone(),
+                    kind: DraftKind::Skin,
+                },
                 json!({ "field": "path", "reason": "unsupported_format" }),
             ),
             (
                 SkinFileError::BadSize {
                     path: path.clone(),
+                    kind: DraftKind::Skin,
                     width: 128,
                     height: 64,
                 },
@@ -2227,7 +2231,11 @@ mod tests {
             assert_eq!(mapped.detail, Some(expected));
         }
 
-        let mapped: CommandError = CoreError::SkinFile(SkinFileError::Encode(image_error())).into();
+        let mapped: CommandError = CoreError::SkinFile(SkinFileError::Encode {
+            kind: DraftKind::Skin,
+            source: image_error(),
+        })
+        .into();
         assert_eq!(mapped.code, code::INTERNAL);
         assert_eq!(mapped.message, "皮肤图片重新编码失败");
         assert_eq!(
@@ -2236,7 +2244,8 @@ mod tests {
         );
     }
 
-    /// 离线与已失效账户换皮肤被门面拒绝：invalid_argument，detail 指向 accountUuid 并带原因码与账户。
+    /// 离线、已失效与类型对不上的账户换皮肤或披风被门面拒绝：invalid_argument，detail 指向 accountUuid 并带原因码与
+    /// 账户。
     #[test]
     fn refused_skin_change_points_at_the_account() {
         let uuid = "0123456789abcdef0123456789abcdef";
@@ -2244,12 +2253,17 @@ mod tests {
             (
                 SkinChangeRefusal::OfflineAccount,
                 "offline",
-                "离线账户不能更换皮肤",
+                "离线账户不能更换皮肤或披风",
             ),
             (
                 SkinChangeRefusal::Expired,
                 "expired",
-                "账户登录已失效，请重新登录后再更换皮肤",
+                "账户登录已失效，请重新登录后再更换皮肤或披风",
+            ),
+            (
+                SkinChangeRefusal::UnsupportedAccount,
+                "unsupported_account",
+                "正版账户只能在已拥有的披风中切换，外置登录账户只能上传或清除披风",
             ),
         ] {
             let err: CommandError = CoreError::SkinChangeRefused {

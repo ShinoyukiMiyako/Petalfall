@@ -1,4 +1,4 @@
-// 角色立绘的三维几何：六个部位的内外两层盒子、每个面的皮肤 UV、正交投影、可见面与绘制顺序。
+// 角色立绘的三维几何：六个部位的内外两层盒子与可选的披风、每个面的贴图 UV、正交投影、可见面与绘制顺序。
 // 全部是纯函数，真正落笔在 render.ts。世界坐标以皮肤像素为单位，脚底中心是原点：
 // x 指向玩家左手（玩家面朝屏幕时的画面右侧）、y 向上、z 指向玩家正前方。
 
@@ -9,7 +9,7 @@ import { armWidth, FIGURE_FRAME, FIGURE_FRAME_PAD, type SkinModel } from "./layo
 export type Vec3 = readonly [x: number, y: number, z: number];
 
 export type SkinFormat = "modern" | "legacy";
-export type FigurePartName = "head" | "body" | "rightArm" | "leftArm" | "rightLeg" | "leftLeg";
+export type FigurePartName = "head" | "body" | "rightArm" | "leftArm" | "rightLeg" | "leftLeg" | "cape";
 /** 盒子的六个面；left、right 指玩家自己的左右，和皮肤格式的叫法一致。 */
 export type BoxFace = "top" | "bottom" | "right" | "front" | "left" | "back";
 export type BoxLayer = "inner" | "outer";
@@ -29,6 +29,8 @@ export interface FigureBox {
   uv: Readonly<Record<BoxFace, SkinRect>>;
   /** 贴图水平翻转：旧格式的左臂、左腿是右侧沿 x = 0 的镜像。 */
   mirror: boolean;
+  /** 贴图在面内转半圈的面：披风盒绕 y 轴转了半圈，侧面换了位置就行，顶面与底面还在原处，贴图跟着掉头。 */
+  turned: readonly BoxFace[];
 }
 
 export interface FigurePart {
@@ -84,6 +86,7 @@ function partBoxes(min: Vec3, size: Vec3, grow: number, inner: SkinOrigin, outer
       // 镜像后右侧贴图的外侧面落在 +x，左右两个面的矩形要对调
       uv: mirror ? { ...uv, left: uv.right, right: uv.left } : uv,
       mirror,
+      turned: [],
     };
   };
   return outer === null ? [box("inner", inner, 0)] : [box("inner", inner, 0), box("outer", outer, grow)];
@@ -92,10 +95,23 @@ function partBoxes(min: Vec3, size: Vec3, grow: number, inner: SkinOrigin, outer
 const STILL = { splay: 0, pivot: [0, 0, 0] as Vec3 };
 
 /**
- * 六个部位。旧格式没有身体与四肢外层，左臂左腿取右侧镜像；hat 为假时头部只有内层，
+ * 披风，贴图是 64 × 32 的披风图。游戏里是 texOffs(0, 0) 的 10 × 16 × 1 盒子，挂到身体背后再绕 y 轴转半圈：
+ * 展开图的正面 (1, 1) 转到玩家身后，是从背后看见的外侧，背面 (12, 1) 贴着后背；左右两个侧面对调，
+ * 顶面与底面的贴图掉头（只有一行，看上去等于水平翻转，掉头后顶条的下缘仍挨着外侧的上缘，和展开图一致）。
+ * z 比游戏里（-3 到 -2，贴着身体内层）往后挪 0.25，让开身体与四肢的外层：z = -2.25 这个平面恰好把披风和它们分开，
+ * partOrder 按视线从哪一侧看过来定先后，不用逐面排序。游戏里静止时约 6 度的后倾不画，披风垂直挂着。
+ */
+function capePart(): FigurePart {
+  const uv = boxUv(0, 0, 10, 16, 1);
+  const turned = { ...uv, front: uv.back, back: uv.front, left: uv.right, right: uv.left };
+  return { name: "cape", boxes: [{ layer: "inner", min: [-5, 8, -3.25], max: [5, 24, -2.25], uv: turned, mirror: false, turned: ["top", "bottom"] }], ...STILL };
+}
+
+/**
+ * 六个部位，cape 为真时再加披风。旧格式没有身体与四肢外层，左臂左腿取右侧镜像；hat 为假时头部只有内层，
  * 外层全不透明的旧皮肤靠它避免一整块色板盖住脸。
  */
-export function figureParts(format: SkinFormat, model: SkinModel, hat: boolean): FigurePart[] {
+export function figureParts(format: SkinFormat, model: SkinModel, hat: boolean, cape = false): FigurePart[] {
   const a = armWidth(model);
   const modern = format === "modern";
   // 原版细手臂的挂点比宽手臂低半格，转轴也跟着低半格
@@ -113,6 +129,7 @@ export function figureParts(format: SkinFormat, model: SkinModel, hat: boolean):
     { name: "leftArm", boxes: leftArmBoxes, splay: -ARM_SPLAY, pivot: [5, armPivotY, 0] },
     { name: "rightLeg", boxes: partBoxes([-4, 0, -2], legSize, LIMB_GROW, [0, 16], modern ? [0, 32] : null), ...STILL },
     { name: "leftLeg", boxes: leftLegBoxes, ...STILL },
+    ...(cape ? [capePart()] : []),
   ];
 }
 
@@ -208,6 +225,8 @@ const EDGE_ON = 1e-3;
 
 export interface FigureQuad {
   part: FigurePartName;
+  /** 贴图取自哪张位图：披风的面取披风图，其余取皮肤。 */
+  source: "skin" | "cape";
   layer: BoxLayer;
   face: BoxFace;
   /** front：朝向观察者；back：外层背对观察者的一面，从破洞里看到的是它的内壁。 */
@@ -235,14 +254,19 @@ function boxQuads(part: FigurePart, box: FigureBox, rotate: (v: Vec3) => Vec3, s
     const facing = normal[2];
     if (side === "front" ? facing <= EDGE_ON : facing >= -EDGE_ON) continue;
     const uv = box.uv[face];
-    const sEnd = add(axes.origin, axes.s);
+    let o = axes.origin;
+    let sAxis = axes.s;
+    let tAxis = axes.t;
     // 镜像只把贴图 s 方向反过来：原点换到 s 的另一端，折叠方向不变
-    const [o, s] = box.mirror ? [sEnd, axes.origin] : [axes.origin, sEnd];
+    if (box.mirror) [o, sAxis] = [add(o, sAxis), negate(sAxis)];
+    // 面内转半圈：原点换到对角，s、t 都反过来
+    if (box.turned.includes(face)) [o, sAxis, tAxis] = [add(add(o, sAxis), tAxis), negate(sAxis), negate(tAxis)];
     const p0 = project(o);
-    const ps = project(s);
-    const pt = project(add(o, axes.t));
+    const ps = project(add(o, sAxis));
+    const pt = project(add(o, tAxis));
     quads.push({
       part: part.name,
+      source: part.name === "cape" ? "cape" : "skin",
       layer: box.layer,
       face,
       side,
@@ -258,18 +282,22 @@ function boxQuads(part: FigurePart, box: FigureBox, rotate: (v: Vec3) => Vec3, s
  * 部位从后往前的顺序。不按部位中心的深度排：俯视时头的中心比近侧手臂远，
  * 中心深度排序会让手臂盖住头。这里用部位之间天然的分离平面：左右两侧隔着 x = ±4，
  * 头在 y = 24 之上、腿在 y = 12 之下。手臂和腿之间也按 x 定序，细手臂比腿低半格，y 分不开它们。
+ * 披风与身体、四肢隔着 z = -2.25：看得到背面时它挡在它们前面，排在它们之后；头比披风高、往后伸得更远，
+ * 俯视时盖住披风上沿，仍然最后画。看不到背面时披风整个在身后，最先画。
  */
-export function partOrder(pose: FigurePose): FigurePartName[] {
+export function partOrder(pose: FigurePose, cape = false): FigurePartName[] {
   if (pose.pitch < 0) throw new Error(`立绘只支持俯视，pitch 不能为负：${pose.pitch}`);
-  const leftIsNear = viewDirection(pose)[0] >= 0;
-  return leftIsNear ? ["rightArm", "rightLeg", "leftLeg", "body", "leftArm", "head"] : ["leftArm", "leftLeg", "rightLeg", "body", "rightArm", "head"];
+  const view = viewDirection(pose);
+  const body: FigurePartName[] = view[0] >= 0 ? ["rightArm", "rightLeg", "leftLeg", "body", "leftArm"] : ["leftArm", "leftLeg", "rightLeg", "body", "rightArm"];
+  if (!cape) return [...body, "head"];
+  return view[2] < 0 ? [...body, "cape", "head"] : ["cape", ...body, "head"];
 }
 
 /** 一帧要画的全部面，已按绘制顺序排好：每个部位内依次是外层背面、内层可见面、外层正面。 */
-export function figureQuads(format: SkinFormat, model: SkinModel, hat: boolean, pose: FigurePose): FigureQuad[] {
-  const parts = figureParts(format, model, hat);
+export function figureQuads(format: SkinFormat, model: SkinModel, hat: boolean, pose: FigurePose, cape = false): FigureQuad[] {
+  const parts = figureParts(format, model, hat, cape);
   const rotate = viewRotation(pose);
-  return partOrder(pose).flatMap((name) => {
+  return partOrder(pose, cape).flatMap((name) => {
     const part = parts.find((p) => p.name === name);
     if (part === undefined) throw new Error(`立绘缺少部位 ${name}`);
     const inner = part.boxes.find((b) => b.layer === "inner");

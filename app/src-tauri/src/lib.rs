@@ -234,6 +234,12 @@ pub fn run() {
             commands::skins::skin_upload_options,
             commands::skins::upload_skin,
             commands::skins::reset_skin,
+            // -- capes --
+            commands::capes::list_owned_capes,
+            commands::capes::set_cape,
+            commands::capes::prepare_cape_file,
+            commands::capes::upload_cape,
+            commands::capes::reset_cape,
             // -- instances --
             commands::instances::list_instances,
             commands::instances::get_instance_settings,

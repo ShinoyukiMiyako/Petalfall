@@ -27,8 +27,8 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use petalfall_auth::{
     Account, AccountCredentials, AccountManager, AccountStatus, AuthError, DeviceCodeResponse,
     GameProfile, MicrosoftAuth, MicrosoftCredentials, MicrosoftSession, OfflineAccountStore,
-    SkinRef, UsernameCheck, YggdrasilClient, YggdrasilCredentials, offline_account, unix_millis,
-    validate_username,
+    ProfileTextures, SkinRef, UsernameCheck, YggdrasilClient, YggdrasilCredentials,
+    offline_account, unix_millis, validate_username,
 };
 
 use crate::error::Result;
@@ -498,6 +498,7 @@ fn account_from_session(session: &MicrosoftSession) -> Account {
     Account {
         last_verified_at: Some(unix_millis()),
         skin: session.skin.clone(),
+        cape: session.cape.clone(),
         xuid: session.xuid.clone(),
         ..Account::new(
             session.profile.id.clone(),
@@ -900,7 +901,7 @@ impl Petalfall {
         skins
     }
 
-    /// 外置登录收尾：取角色皮肤（取不到只记 warn，不影响登录）、落库、设为当前。
+    /// 外置登录收尾：取角色的皮肤与披风（取不到只记 warn，不影响登录）、落库、设为当前。
     async fn finish_authlib(
         &self,
         client: &YggdrasilClient,
@@ -910,16 +911,26 @@ impl Petalfall {
         client_token: String,
         profile: GameProfile,
     ) -> Result<Account> {
-        let skin = profile_skin_or_warn(client, &profile.id).await;
-        let account = authlib_account(server, username, access_token, client_token, profile, skin);
+        let textures = profile_textures_or_warn(client, &profile.id).await;
+        let account = Account {
+            cape: textures.cape,
+            ..authlib_account(
+                server,
+                username,
+                access_token,
+                client_token,
+                profile,
+                textures.skin,
+            )
+        };
         self.blocking(move |petalfall| petalfall.store_login(account))
             .await
     }
 
     /// 刷新账户信息，返回更新后的记录。
     ///
-    /// - 微软：重走令牌链，名字与皮肤以这次取到的为准。
-    /// - 外置：先校验令牌。仍有效就只从会话服务器更新角色名与皮肤，令牌不动：刷新会让旧令牌当场作废，
+    /// - 微软：重走令牌链，名字、皮肤与披风以这次取到的为准。
+    /// - 外置：先校验令牌。仍有效就只从会话服务器更新角色名、皮肤与披风，令牌不动：刷新会让旧令牌当场作废，
     ///   正在运行的游戏手里拿着的就是它，作废了游戏里进多人服务器会被判会话无效。校验判失效才刷新令牌。
     /// - 离线：没有可刷新的凭据，原样返回。
     ///
@@ -1209,7 +1220,7 @@ impl Petalfall {
         let uuid = account.uuid.clone();
         self.blocking(move |petalfall| {
             petalfall.update_credential_account(&uuid, |stored| {
-                // 整条替换但保留加入时刻；档案 uuid 不会变，名字与皮肤以这次取到的为准。
+                // 整条替换但保留加入时刻；档案 uuid 不会变，名字、皮肤与披风以这次取到的为准。
                 let added_at = stored.added_at;
                 *stored = Account { added_at, ..fresh };
             })
@@ -1291,10 +1302,10 @@ impl Petalfall {
         self.sync_authlib_profile(&client, account).await
     }
 
-    /// 令牌已校验有效或刚刷新过：从会话服务器取角色名与皮肤写回，记一次验证时刻，令牌原样不动。
+    /// 令牌已校验有效或刚刷新过：从会话服务器取角色名、皮肤与披风写回，记一次验证时刻，令牌原样不动。
     ///
-    /// 档案取不到（连不上、服务器出错）只记 warn，角色名与皮肤保持原样，不拿空值盖掉；角色在服务器上
-    /// 已不存在（204）时没有皮肤可显示，皮肤清空、名字留着。
+    /// 档案取不到（连不上、服务器出错）只记 warn，角色名、皮肤与披风保持原样，不拿空值盖掉；角色在服务器上
+    /// 已不存在（204）时没有皮肤与披风可显示，两样都清空、名字留着。
     async fn sync_authlib_profile(
         &self,
         client: &YggdrasilClient,
@@ -1314,12 +1325,12 @@ impl Petalfall {
         .await
     }
 
-    /// 启动时令牌校验通过：在后台顺带取一次外置角色档案，写回名字与皮肤，不拖慢启动。校验通过时不再刷新令牌，
-    /// 不顺带取的话，登录时没取到档案的账户要等令牌失效、手动刷新或重新登录才换上真皮肤，改过的名字也一样。
+    /// 启动时令牌校验通过：在后台顺带取一次外置角色档案，写回名字、皮肤与披风，不拖慢启动。校验通过时不再刷新
+    /// 令牌，不顺带取的话，登录时没取到档案的账户要等令牌失效、手动刷新或重新登录才换上真皮肤，改过的名字也一样。
     ///
-    /// 只改名字与皮肤：状态与验证时刻刚由启动那一程写过，这期间别处的刷新要是判了令牌失效，也不能被这里改回正常。
-    /// 名字或皮肤变了才发账户变更通知（[`AccountChanges`]），验证时刻那一笔启动那一程已经通知过。取不到档案只记
-    /// warn、原样不动；同一账户已有一份在跑就不再发（见 [`PROFILE_SYNCS`]）。
+    /// 只改名字、皮肤与披风：状态与验证时刻刚由启动那一程写过，这期间别处的刷新要是判了令牌失效，也不能被这里改回
+    /// 正常。三样里有一样变了才发账户变更通知（[`AccountChanges`]），验证时刻那一笔启动那一程已经通知过。取不到档案
+    /// 只记 warn、原样不动；同一账户已有一份在跑就不再发（见 [`PROFILE_SYNCS`]）。
     fn sync_authlib_profile_in_background(&self, api_root: &str, uuid: &str) {
         let Some(in_flight) = ProfileSyncInFlight::try_begin(self.gate_key(uuid)) else {
             tracing::info!(uuid, "这个外置账户的档案已在后台同步，不再另发一份");
@@ -1338,16 +1349,23 @@ impl Petalfall {
                 .blocking(move |petalfall| {
                     let mut changed = false;
                     petalfall.update_credential_account(&target, |stored| {
-                        let before = (stored.name.clone(), stored.skin.clone());
+                        let shown = |stored: &Account| {
+                            (
+                                stored.name.clone(),
+                                stored.skin.clone(),
+                                stored.cape.clone(),
+                            )
+                        };
+                        let before = shown(stored);
                         apply_session_profile(stored, profile);
-                        changed = before != (stored.name.clone(), stored.skin.clone());
+                        changed = before != shown(stored);
                     })?;
                     Ok(changed)
                 })
                 .await;
             match written {
                 Ok(true) => {
-                    tracing::info!(uuid, "后台同步的外置角色档案改了名字或皮肤");
+                    tracing::info!(uuid, "后台同步的外置角色档案改了名字、皮肤或披风");
                     petalfall.account_changes.notify(&uuid);
                 }
                 Ok(false) => {}
@@ -1458,8 +1476,8 @@ impl Petalfall {
     }
 }
 
-/// 从会话服务器取外置角色的档案。取不到（连不上、服务器出错）只记 warn 并为 None，调用方据此让角色名与皮肤保持原样，
-/// 不拿空值盖掉；角色在服务器上已不存在（204）时为 `Some(None)`。
+/// 从会话服务器取外置角色的档案。取不到（连不上、服务器出错）只记 warn 并为 None，调用方据此让角色名、皮肤与披风
+/// 保持原样，不拿空值盖掉；角色在服务器上已不存在（204）时为 `Some(None)`。
 async fn fetch_authlib_profile(
     client: &YggdrasilClient,
     uuid: &str,
@@ -1467,13 +1485,14 @@ async fn fetch_authlib_profile(
     match client.session_profile(uuid).await {
         Ok(profile) => Some(profile),
         Err(err) => {
-            tracing::warn!(uuid, error = %err, "取外置角色档案失败，角色名与皮肤保持原样");
+            tracing::warn!(uuid, error = %err, "取外置角色档案失败，角色名、皮肤与披风保持原样");
             None
         }
     }
 }
 
-/// 把取到的档案写进账户：名字（服务器写了才换）与皮肤以它为准；角色已不存在时没有皮肤可显示，皮肤清空、名字留着。
+/// 把取到的档案写进账户：名字（服务器写了才换）、皮肤与披风以它为准；角色已不存在时没有皮肤与披风可显示，
+/// 两样都清空、名字留着。
 fn apply_session_profile(
     stored: &mut Account,
     profile: Option<petalfall_auth::yggdrasil::SessionProfile>,
@@ -1484,8 +1503,28 @@ fn apply_session_profile(
                 stored.name = name;
             }
             stored.skin = profile.skin;
+            stored.cape = profile.cape;
         }
-        None => stored.skin = None,
+        None => {
+            stored.skin = None;
+            stored.cape = None;
+        }
+    }
+}
+
+/// 取外置角色此刻的皮肤与披风，登录收尾用；失败不影响登录，只记 warn，两样都留空让界面回落。角色不存在（204）
+/// 时同样都为 None。
+async fn profile_textures_or_warn(client: &YggdrasilClient, profile_id: &str) -> ProfileTextures {
+    match client.session_profile(profile_id).await {
+        Ok(Some(profile)) => ProfileTextures {
+            skin: profile.skin,
+            cape: profile.cape,
+        },
+        Ok(None) => ProfileTextures::default(),
+        Err(err) => {
+            tracing::warn!(profile_id, error = %err, "取外置角色档案失败，界面改画默认皮肤、不画披风");
+            ProfileTextures::default()
+        }
     }
 }
 
@@ -3331,7 +3370,7 @@ mod tests {
             assert_eq!(refreshes, 0, "令牌有效时不该发刷新请求");
         }
 
-        /// 令牌有效、会话服务器却查不到档案（连不上）：照样算一次验证，角色名与皮肤保持原样，不拿空值盖掉。
+        /// 令牌有效、会话服务器却查不到档案（连不上）：照样算一次验证，角色名、皮肤与披风保持原样，不拿空值盖掉。
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
         async fn manual_authlib_refresh_keeps_name_and_skin_when_profile_is_unavailable() {
             let server = MockServer::start().await;
@@ -3358,23 +3397,30 @@ mod tests {
                 url: "https://skins.example/hero.png".into(),
                 model: SkinModel::Wide,
             };
+            let cape = petalfall_auth::CapeRef {
+                url: "https://skins.example/hero-cape.png".into(),
+            };
             let before = petalfall
-                .store_login(authlib_account(
-                    &info,
-                    "hero@example.com",
-                    "acc".into(),
-                    "cli".into(),
-                    GameProfile {
-                        id: PROFILE_DOWN.into(),
-                        name: "Hero".into(),
-                    },
-                    Some(skin.clone()),
-                ))
+                .store_login(Account {
+                    cape: Some(cape.clone()),
+                    ..authlib_account(
+                        &info,
+                        "hero@example.com",
+                        "acc".into(),
+                        "cli".into(),
+                        GameProfile {
+                            id: PROFILE_DOWN.into(),
+                            name: "Hero".into(),
+                        },
+                        Some(skin.clone()),
+                    )
+                })
                 .unwrap();
 
             let refreshed = petalfall.refresh_account(PROFILE_DOWN).await.unwrap();
             assert_eq!(refreshed.name, "Hero");
             assert_eq!(refreshed.skin, Some(skin));
+            assert_eq!(refreshed.cape, Some(cape));
             assert_eq!(refreshed.credentials, before.credentials);
             assert!(refreshed.last_verified_at >= before.last_verified_at);
         }
@@ -4543,6 +4589,175 @@ mod tests {
                 }
             });
             assert_eq!(petalfall_at(tmp.path()).accounts().unwrap().len(), 8);
+        }
+
+        // ---- 披风写回 ----
+
+        const FIRST_CAPE: &str = "https://skins.example/first-cape.png";
+        const SECOND_CAPE: &str = "https://skins.example/second-cape.png";
+        const CAPE_ONLY: &str = "bbbbbbbbbbbbbbbb2222222222222222";
+
+        fn cape_ref(url: &str) -> Option<petalfall_auth::CapeRef> {
+            Some(petalfall_auth::CapeRef { url: url.into() })
+        }
+
+        /// 正版档案：启用的披风地址是 `active`（None 为一件都没启用），另有一件拥有但没穿的。
+        fn microsoft_profile_with_cape(active: Option<&str>) -> ResponseTemplate {
+            let mut capes = vec![json!({
+                "id": "spare", "state": "INACTIVE", "url": "https://skins.example/spare-cape.png"
+            })];
+            if let Some(url) = active {
+                capes.push(json!({ "id": "worn", "state": "ACTIVE", "url": url, "alias": "Worn" }));
+            }
+            ResponseTemplate::new(200).set_body_json(json!({
+                "id": MS_UUID, "name": "PetalPlayer",
+                "skins": [ { "id": "s", "state": "ACTIVE",
+                    "url": "http://textures.minecraft.net/texture/abc", "variant": "SLIM" } ],
+                "capes": capes
+            }))
+        }
+
+        /// 外置会话档案：名字 Hero，皮肤与披风按给的地址，None 为没有。
+        fn hero_profile(id: &str, skin: Option<&str>, cape: Option<&str>) -> ResponseTemplate {
+            let mut textures = serde_json::Map::new();
+            if let Some(url) = skin {
+                textures.insert("SKIN".to_owned(), json!({ "url": url }));
+            }
+            if let Some(url) = cape {
+                textures.insert("CAPE".to_owned(), json!({ "url": url }));
+            }
+            let value = base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                json!({ "textures": textures }).to_string(),
+            );
+            ResponseTemplate::new(200).set_body_json(json!({
+                "id": id, "name": "Hero",
+                "properties": [ { "name": "textures", "value": value } ]
+            }))
+        }
+
+        /// 正版登录写入档案里启用的披风；之后的刷新以每次取到的为准：换了就换，一件都没启用就清空。
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn microsoft_login_and_refresh_keep_the_cape_current() {
+            let server = MockServer::start().await;
+            mount_full_login(&server, 200).await;
+            // 登录与两次刷新各读一次档案，依次回这三份：用过的不再匹配，优先级把先后定死。
+            for (priority, active) in [(1, Some(FIRST_CAPE)), (2, Some(SECOND_CAPE)), (3, None)] {
+                Mock::given(method("GET"))
+                    .and(path("/minecraft/profile"))
+                    .respond_with(microsoft_profile_with_cape(active))
+                    .up_to_n_times(1)
+                    .with_priority(priority)
+                    .mount(&server)
+                    .await;
+            }
+            let tmp = tempfile::tempdir().unwrap();
+            let petalfall = petalfall_at(tmp.path()).with_msa_endpoints(msa_endpoints(&server));
+
+            let account = petalfall.microsoft_login(|_| {}).await.unwrap();
+            assert_eq!(account.cape, cape_ref(FIRST_CAPE));
+            let stored = petalfall_at(tmp.path()).find_account(MS_UUID).unwrap();
+            assert_eq!(stored.unwrap().cape, cape_ref(FIRST_CAPE));
+
+            let refreshed = petalfall.refresh_account(MS_UUID).await.unwrap();
+            assert_eq!(refreshed.cape, cape_ref(SECOND_CAPE));
+            let refreshed = petalfall.refresh_account(MS_UUID).await.unwrap();
+            assert_eq!(refreshed.cape, None);
+            let stored = petalfall_at(tmp.path()).find_account(MS_UUID).unwrap();
+            assert_eq!(stored.unwrap().cape, None);
+        }
+
+        /// 外置登录收尾取会话档案，皮肤与披风一起写入；令牌有效时的刷新同步换上新披风；角色在服务器上已不存在（204）时
+        /// 皮肤与披风一起清空、名字留着。
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn authlib_login_and_sync_write_the_cape_and_a_gone_role_clears_it() {
+            let server = MockServer::start().await;
+            mount_yggdrasil(
+                &server,
+                json!({
+                    "accessToken": "acc", "clientToken": "cli",
+                    "availableProfiles": [ { "id": HERO, "name": "Hero" } ],
+                    "selectedProfile": { "id": HERO, "name": "Hero" }
+                }),
+            )
+            .await;
+            Mock::given(method("POST"))
+                .and(path("/authserver/validate"))
+                .respond_with(ResponseTemplate::new(204))
+                .mount(&server)
+                .await;
+            // 登录收尾与第一次刷新各读一次档案，之后落到 mount_yggdrasil 挂的 204。
+            for (priority, cape) in [(1, FIRST_CAPE), (2, SECOND_CAPE)] {
+                Mock::given(method("GET"))
+                    .and(path(format!(
+                        "/sessionserver/session/minecraft/profile/{HERO}"
+                    )))
+                    .respond_with(hero_profile(
+                        HERO,
+                        Some("https://skins.example/hero.png"),
+                        Some(cape),
+                    ))
+                    .up_to_n_times(1)
+                    .with_priority(priority)
+                    .mount(&server)
+                    .await;
+            }
+            let skin = Some(SkinRef {
+                url: "https://skins.example/hero.png".into(),
+                model: SkinModel::Wide,
+            });
+            let tmp = tempfile::tempdir().unwrap();
+            let petalfall = petalfall_at(tmp.path());
+
+            let account = logged_in(
+                petalfall
+                    .authlib_login(&server.uri(), "user@example.com", "pw")
+                    .await
+                    .unwrap(),
+            );
+            assert_eq!(account.skin, skin);
+            assert_eq!(account.cape, cape_ref(FIRST_CAPE));
+
+            let synced = petalfall.refresh_account(HERO).await.unwrap();
+            assert_eq!(synced.skin, skin);
+            assert_eq!(synced.cape, cape_ref(SECOND_CAPE));
+
+            let gone = petalfall.refresh_account(HERO).await.unwrap();
+            assert_eq!((gone.skin, gone.cape), (None, None));
+            assert_eq!(gone.name, "Hero");
+            let stored = petalfall_at(tmp.path())
+                .find_account(HERO)
+                .unwrap()
+                .unwrap();
+            assert_eq!(stored.cape, None);
+        }
+
+        /// 后台同步取回的档案只有披风变了（名字、皮肤都没变）：照样写回并发账户变更通知，立绘才会换掉披风。变化判定
+        /// 漏了披风的话，等不到这条通知。
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn background_sync_notifies_when_only_the_cape_changed() {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path(format!(
+                    "/sessionserver/session/minecraft/profile/{CAPE_ONLY}"
+                )))
+                .respond_with(hero_profile(CAPE_ONLY, None, Some(SECOND_CAPE)))
+                .mount(&server)
+                .await;
+            let tmp = tempfile::tempdir().unwrap();
+            let petalfall = petalfall_at(tmp.path());
+            authlib_still_valid(&server, &petalfall, CAPE_ONLY).await;
+            petalfall
+                .update_credential_account(CAPE_ONLY, |stored| stored.cape = cape_ref(FIRST_CAPE))
+                .unwrap();
+            let mut changes = petalfall.subscribe_account_changes();
+
+            petalfall.sync_authlib_profile_in_background(&format!("{}/", server.uri()), CAPE_ONLY);
+            assert_eq!(next_change(&mut changes).await, CAPE_ONLY);
+            let stored = petalfall.find_account(CAPE_ONLY).unwrap().unwrap();
+            assert_eq!(stored.name, "Hero");
+            assert_eq!(stored.skin, None);
+            assert_eq!(stored.cape, cape_ref(SECOND_CAPE));
         }
     }
 }

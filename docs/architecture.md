@@ -115,7 +115,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 
 启动前与账户页手动刷新共用一套续期：微软账户的 Minecraft 令牌过期才用 refresh token 重走令牌链，外置账户先校验令牌、无效再刷新。同一账户的续期按账户排队（`core/auth.rs` 的续期闸，键是数据目录加账户 uuid，不同凭据库的同名账户互不等待），进队后以账户库里此刻的凭据为准，两边不会拿同一份旧令牌各刷一次、后到的一方被服务器拒掉。服务器判定凭据失效时，只有库里仍是被拒的那一份才把账户落成 `expired`：等回音期间用户重新登录过，新凭据不受影响。
 
-手动刷新外置账户时先校验令牌：仍有效就只从会话服务器更新角色名与皮肤、记一次验证时刻，不轮换令牌（刷新会让正在运行的游戏手里的旧令牌当场作废）；失效才刷新。校验本身遇到服务故障（`ServiceUnavailable`）时照实报错，不接着刷新，令牌与账户库都不动。档案取不到（连不上、服务器出错）时角色名与皮肤保持原样，角色在服务器上已不存在（204）时才清掉皮肤，刷新令牌那条路同样如此。
+手动刷新外置账户时先校验令牌：仍有效就只从会话服务器更新角色名、皮肤与披风、记一次验证时刻，不轮换令牌（刷新会让正在运行的游戏手里的旧令牌当场作废）；失效才刷新。校验本身遇到服务故障（`ServiceUnavailable`）时照实报错，不接着刷新，令牌与账户库都不动。档案取不到（连不上、服务器出错）时角色名、皮肤与披风保持原样，角色在服务器上已不存在（204）时才把皮肤与披风一起清掉，刷新令牌那条路同样如此。
 
 续期联网的部分跑在独立任务里（`Petalfall::renew_detached`）：排闸、读库、联网、落盘一口气做完，续期闸也由任务持有。调用方被取消（快照上的取消令牌触发，或 future 被丢弃）时立刻以 `cancelled` 返回，续期照样跑完落盘：外置刷新与微软令牌链一发出请求，服务器那边的旧凭据就可能作废，新凭据只在回音里。所以续期用的微软令牌链不挂取消令牌（设备码登录仍挂）；已经取消了才来的续期不开始。服务故障的退避重试同样在这个任务里跑完，调用方取消时不等它，排在后面的续期等它结束才读库。
 
@@ -123,9 +123,9 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 
 启动器开着时还会在后台提前续期（`Petalfall::renew_current_ahead`，由外壳的 `renew_ahead_in_background` 驱动）：打开时查一次，之后每 15 分钟查一次，当前账户是微软账户、没被判定要重新登录、Minecraft 令牌 30 分钟内到期时就续。令牌只有一天的有效期，令牌链又是串行的几次 HTTPS 往返，不提前续的话一天玩一次的人每次点启动都要先等几秒。外置账户不提前续：令牌有没有失效在本地看不出来，启动时无论如何要校验一次。后台续期与启动前、手动刷新排同一把续期闸，点启动时后台正在续，启动等它落盘后直接用新令牌；后台续不了只记日志，启动时照常再续，失败按上面的失败码报给玩家。提前量（`RENEW_AHEAD_WITHIN`）与检查间隔（`RENEW_AHEAD_CHECK_EVERY`）都在 `core/auth.rs`，编译期断言提前量大于间隔，两次检查之间令牌才不会过期；两边的判定都扣同一个 60 秒余量，互相抵消。
 
-后台改写了账户记录之后，门面发一条账户变更通知（`core/auth.rs` 的 `AccountChanges`，广播通道挂在门面上随快照共享），外壳开机时在任何后台续期之前订阅，转成 `petalfall://account-changed` 推给前端，负载是改了的账户 uuid（`events.rs` 的 `forward_account_changes`）；通知积压、有几条被挤掉时负载的 uuid 为 null，前端整份重读账户列表，所有账户的皮肤查询都失效重取。发通知的是界面不知情的三处：后台提前续期续成了，或把账户判成要重新登录；启动前的验证与续期联网改写了记录（续出新令牌、名字与皮肤，记下验证时刻，或落成失效）；启动时外置令牌校验有效，在后台顺带取一次角色档案，名字或皮肤变了才发。账户页的刷新、登录、切换与删除由界面发起，做完就重读，不发。前端收到后重读账户列表，并让这个账户的 `skin:<uuid>` 失效重取，档案后来取到的皮肤与改过的名字不必等手动刷新、重新登录或重启。
+后台改写了账户记录之后，门面发一条账户变更通知（`core/auth.rs` 的 `AccountChanges`，广播通道挂在门面上随快照共享），外壳开机时在任何后台续期之前订阅，转成 `petalfall://account-changed` 推给前端，负载是改了的账户 uuid（`events.rs` 的 `forward_account_changes`）；通知积压、有几条被挤掉时负载的 uuid 为 null，前端整份重读账户列表，所有账户的皮肤查询都失效重取。发通知的是界面不知情的三处：后台提前续期续成了，或把账户判成要重新登录；启动前的验证与续期联网改写了记录（续出新令牌、名字、皮肤与披风，记下验证时刻，或落成失效）；启动时外置令牌校验有效，在后台顺带取一次角色档案，名字、皮肤或披风有一样变了才发。账户页的刷新、登录、切换与删除由界面发起，做完就重读，不发。前端收到后重读账户列表，并让这个账户的 `skin:<uuid>` 失效重取，档案后来取到的皮肤、披风与改过的名字不必等手动刷新、重新登录或重启。
 
-启动时的那次档案同步（`sync_authlib_profile_in_background`）不在启动的关键路径上：校验通过、记下验证时刻就往下走，同步在独立任务里跑，取不到档案、写不回去都只记 warn。校验有效时不刷新令牌，不顺带取的话，登录时没取到档案的外置账户要等令牌失效才换上真皮肤。同步只改名字与皮肤，不碰状态与验证时刻：同步期间别处的刷新判了令牌失效，也不会被它改回正常。同一账户同一时刻只跑一份（`PROFILE_SYNCS`，键与续期闸相同），连着点几次启动不会叠出几个档案请求；它不排续期闸，慢吞吞的档案接口挡不住下一次启动。
+启动时的那次档案同步（`sync_authlib_profile_in_background`）不在启动的关键路径上：校验通过、记下验证时刻就往下走，同步在独立任务里跑，取不到档案、写不回去都只记 warn。校验有效时不刷新令牌，不顺带取的话，登录时没取到档案的外置账户要等令牌失效才换上真皮肤。同步只改名字、皮肤与披风，不碰状态与验证时刻：同步期间别处的刷新判了令牌失效，也不会被它改回正常。同一账户同一时刻只跑一份（`PROFILE_SYNCS`，键与续期闸相同），连着点几次启动不会叠出几个档案请求；它不排续期闸，慢吞吞的档案接口挡不住下一次启动。
 
 后台续期因网络或登录服务故障（`Http`、`ServiceUnavailable`）失败时，原错误留在进程里，排在它后面等闸的启动拿到闸后取走直接报，不再从头重试一轮：网络卡住时一轮带退避重试的令牌链要跑上一分钟，再来一轮玩家就要等两分钟，结论多半一样。只认启动开始排队之后才失败的那一次，更早的失败那时没人在等，启动照常自己续。排队期间被取消的启动，它留在闸前的那次续期拿到闸也不开始，不取走这个错误，留给后面还在等的启动。其余失败（凭据失效等）照常返回给外壳记日志。
 
@@ -144,13 +144,13 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - 正版：`POST {minecraft_base}/minecraft/profile/skins`，multipart 两段 `variant`（`classic` / `slim`，`skin_variant` 与读档案的体型映射互逆）与 `file`；恢复默认是 `DELETE {minecraft_base}/minecraft/profile/skins/active`。Bearer 为 Minecraft 令牌。
 - 外置：`PUT {API 根地址}api/user/profile/{无连字符的 uuid}/skin`，multipart 两段 `model`（细臂 `slim`、宽臂空串）与 `file`；清除是对同一路径 `DELETE`。Bearer 为 access token。
 - 文件段固定文件名 `skin.png`、`Content-Type: image/png`（`png_part`）：规范允许服务器拿文件名当备注（有的皮肤站用作衣柜里的材质名），本地文件名常带真名，不发。请求体用 reqwest 的 `multipart` 特性拼，不手写。
-- 回音（`WriteReply`）：2xx 且正文是档案（只有正版给）为 `Profile`，带此刻启用的皮肤；2xx 而正文不是档案（外置规范的 204，正版的空正文）为 `Accepted`；401 为 `Unauthorized`。其余走错误：发送失败与超时为 `Http`；429 为 `RateLimited`，先于 5xx 判，不并进 `ServiceUnavailable`；5xx 为 `ServiceUnavailable`；正版 403 且正文含 Invalid app registration 为 `AppNotApproved`（与 Xbox 登录那一步同一认法），别的非 2xx 正文带 `errorMessage` 或 `error` 为 `TextureRejected`（带服务器原文），都没有为 `Response`（`HTTP {状态码}`）；外置的非 2xx 正文是 Yggdrasil 错误格式时为 `Yggdrasil`，否则为 `Response`。
+- 回音（`WriteReply`）：2xx 且正文是档案（只有正版给）为 `Profile`，带整份档案（`MinecraftProfile`：此刻启用的皮肤与披风，以及拥有的全部披风）；2xx 而正文不是档案（外置规范的 204，正版的空正文）为 `Accepted`；401 为 `Unauthorized`。其余走错误：发送失败与超时为 `Http`；429 为 `RateLimited`，先于 5xx 判，不并进 `ServiceUnavailable`；5xx 为 `ServiceUnavailable`；正版 403 且正文含 Invalid app registration 为 `AppNotApproved`（与 Xbox 登录那一步同一认法），别的非 2xx 正文带 `errorMessage` 或 `error` 为 `TextureRejected`（带服务器原文），都没有为 `Response`（`HTTP {状态码}`）；外置的非 2xx 正文是 Yggdrasil 错误格式时为 `Yggdrasil`，否则为 `Response`。
 
 写请求只发一次：不经 `retry_async`，也不经令牌链的退避重试。皮肤接口没有事务，重发就是再换一次，外置站点可能再扣一次积分、往衣柜里再存一张；对 Mojang 成批地收 429 还可能被临时封禁。每次写请求另设 30 秒的整体时限（`SKIN_WRITE_TIMEOUT`）：共享客户端只限连接与两次读取的间隔，服务器一点点回字节时请求可以一直不结束，而写请求占着这个账户的续期闸。401 时至多再发一次：正版用 refresh token 重走一次令牌链后重发，第二次仍是 401 报 `Response`，detail 为 `HTTP 401`；外置先校验令牌，仍有效时报 `Response`，detail 为「验证服务器拒绝了令牌（HTTP 401）」，不刷新：刷新会让正在运行的游戏手里的旧令牌当场作废；失效才刷新后重发，第二次仍是 401 同样报它。这几处 `Response` 的 context 按动作写「更换皮肤」或「恢复默认皮肤」。
 
 `Petalfall::change_skin`（`core/auth/skin_change.rs`）与续期排同一把闸：和续期一样在独立任务里跑（`renew_detached`），排这个账户的续期闸（键同样是数据目录加账户 uuid），进闸后先看冷却（见下文），再读库、确保令牌、发写请求、读回、写回一口气做完。确保令牌照续期的做法：正版的 Minecraft 令牌过期才重走令牌链；外置先校验，无效才刷新，刷新照常经外置令牌轮换的闸登记，退出已关闸时报 `cancelled`。同一账户的启动、后台提前续期与手动刷新都排在它前后，不会拿同一份令牌各刷一次；调用方被取消时同续期一样先以 `cancelled` 返回，任务照样跑完写回。闸内的续期遇到凭据失效照续期的规矩把账户落成 `expired` 并报 `ReloginRequired`；写请求本身的失败一律不判令牌失效，不走被拒令牌的判定与落 `expired`：外置站点积分不够时也回 403 `ForbiddenOperationException`，原样报 `Yggdrasil` 错误，账户状态仍是正常。换皮肤的失败也不记进后台续期留给启动取走的失败（`AHEAD_FAILURES`），之后的启动照常自己续。换皮肤由界面发起，不发 `petalfall://account-changed`。
 
-外置账户上传前再读一次会话档案，`uploadableTextures` 不含 `skin` 时报 `TextureUploadNotAllowed`，不发写请求；清除不查。`skin_upload_options` 回答这个账户能传什么，不排续期闸：正版一期恒为 `{ skin: true, cape: false }`，不联网；外置读一次会话档案的 `uploadableTextures`（逗号分隔的 `skin`、`cape`，属性不存在时按规范是都不能传），角色不存在时两项都为 false。
+外置账户上传前再读一次会话档案，`uploadableTextures` 不含 `skin` 时报 `TextureUploadNotAllowed`，不发写请求；清除不查。`skin_upload_options` 回答这个账户能传什么，不排续期闸：正版恒为 `{ skin: true, cape: false }`，不联网（Mojang 没有上传披风的接口，正版只能在已拥有的披风里切换，见「披风」）；外置读一次会话档案的 `uploadableTextures`（逗号分隔的 `skin`、`cape`，属性不存在时按规范是都不能传），角色不存在时两项都为 false。
 
 429 之后按账户冷却。`RateLimited` 的 `retry_after` 只认 `Retry-After` 的非负整数秒（`retry_after_secs`），HTTP 日期写法与缺省为 null。门面收到后给这个账户（键同续期闸）记一段冷却，服务器给了秒数按它，没给按 120 秒（`SKIN_COOLDOWN_DEFAULT`）；冷却期内再换直接报 `RateLimited`，`retry_after` 是剩下的秒数（向上取整，界面不会在到期前放开按钮），`step` 按这次的动作写「更换皮肤」或「恢复默认皮肤」，一个请求都不发。冷却在拿到续期闸之后才看：排在一次被限流的写请求后面的那次，拿到闸时冷却已经记下，同样不发。冷却表只在内存，重开即清：它只为限流期间不再撞上去，丢了的代价是多收一次 429，不值得落盘。前端在 `changeSkin` 收到 `RateLimited` 时按同一个默认值算出到期时刻（`state/skin-change.ts` 的 `rateLimitedUntil`），按账户记在状态层（`useSkinCooldownUntil`），这个账户换成功一次即清；弹窗关掉再打开、或从通知里换回上一张时撞上限流，到期之前弹窗的「上传」与「恢复默认皮肤」都不可用，写着剩余秒数。
 
@@ -198,10 +198,60 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 | 码 | 什么时候报 | `detail` |
 | --- | --- | --- |
 | `RateLimited` | 写接口回 429，或这个账户还在冷却期内 | `{ step, retry_after }`，`retry_after` 是秒数或 null；不带 `detail.network`：这是服务器在拒绝，不是本机连不上网 |
-| `TextureRejected` | 正版皮肤服务拒绝了这次更换（非 2xx 且正文带 `errorMessage` 或 `error`） | `{ status, error, error_message }`，`error` 可为 null，`message` 带服务器原文 |
-| `TextureUploadNotAllowed` | 外置验证服务器的 `uploadableTextures` 不允许从落樱上传这种材质 | `{ texture }`，现在只有 `skin` |
+| `TextureRejected` | 正版材质服务拒绝了这次更换皮肤或披风（非 2xx 且正文带 `errorMessage` 或 `error`，例如切换一件这个账户没有的披风） | `{ status, error, error_message }`，`error` 可为 null，`message` 带服务器原文 |
+| `TextureUploadNotAllowed` | 外置验证服务器的 `uploadableTextures` 不允许从落樱上传这种材质 | `{ texture }`，取 `skin` 或 `cape` |
 
 前端经 `state/skin-change.ts` 碰后端，不进 `store.ts`：`changeSkin` 换好后让 `skin:<uuid>` 失效，账户页舞台、标题栏账户胶囊与主页问候卡各自重取、交叉淡化换上新皮肤，发起的弹窗已关也照做；`ReloginRequired`、`AppNotApproved`、`MsaClientIdMissing` 与刷新账户信息同样分流（前者关弹窗并重读账户列表，后两者弹带「打开设置」的通知），其余失败原样抛给弹窗。`useSkinChanging` 给入口按钮的进行中状态。立绘的皮肤来源多一种 `draft`（`art/skin/layout.ts`），地址由 `mc/art.ts` 的 `draftSkinUrl` 拼出。
+
+### 披风
+
+账户记录多一个可选字段 `cape`（`CapeRef { url }`：档案里此刻启用的披风），登录、续期、手动刷新与外置档案同步时和皮肤一起从档案重新算出：正版取档案 `capes[]` 里第一件 `state` 为 `ACTIVE` 的，外置取 `textures` 属性里的 `CAPE`；档案里没有披风时为 None。一次读档案得到的皮肤与披风在认证层与门面之间以 `ProfileTextures` 传，写回时两样一起更新。离线账户没有披风，不查，也没有任何披风入口。
+
+`cape` 带 `#[serde(default)]`、为 None 时不写出。号为 1、不认识它的版本读得了新凭据库，保存一次会丢掉它，下次读档案时补回（正版在续期或手动刷新时，外置在启动时的档案同步或手动刷新时），这段时间立绘不画披风。它丢了能从远端重新取回，按「数据格式号」的判定不加号，快照样本照新形状更新。`petalfall-auth` 的 `data_format_snapshot.rs` 里留着一份加披风之前的结构，`credentials_written_now_are_read_by_versions_without_cape` 证明它读得了现在写出的凭据库，再序列化一次（模拟旧版本保存）之后现在的版本照常读出、`cape` 为 None、其余字段不变。
+
+写接口在 `petalfall-auth`，与换皮肤共用同一个写请求助手：只发一次、整体时限 `SKIN_WRITE_TIMEOUT`、回音与错误映射同换皮肤（见「更换皮肤」）。
+
+- 正版：Mojang 没有上传披风的接口，只能在这个账户已拥有的几件里切换。显示一件是 `PUT {minecraft_base}/minecraft/profile/capes/active`，JSON 正文 `{"capeId": <id>}`（`show_cape`）；不显示披风是对同一路径 `DELETE`（`hide_cape`）。Bearer 为 Minecraft 令牌，2xx 回整份档案。切换一件这个账户没有的披风时 Mojang 回 400，报 `TextureRejected` 带原文。
+- 读拥有的披风：`fetch_minecraft_profile` 读一次完整档案（`MinecraftProfile`：名字、此刻的皮肤与披风、拥有的全部披风 `OwnedCape { id, alias, url, active }`），与令牌链的「获取游戏档案」同一请求、重试与错误映射。`state` 既不是 `ACTIVE` 也不是 `INACTIVE` 的照样列出，算没在穿，记一条 warn。
+- 外置：`PUT {API 根地址}api/user/profile/{无连字符的 uuid}/cape`，multipart 只有 `file` 一段，文件名固定 `cape.png`、`Content-Type: image/png`，理由同皮肤的 `skin.png`；清除是对同一路径 `DELETE`。规范规定成功回 204。
+
+门面的 `set_cape`（正版）、`upload_cape`、`reset_cape`（外置）与换皮肤走同一套流程：排这个账户的续期闸，进闸后看冷却，读库并拒离线与已失效，再拒账户类型对不上的（`SkinChangeRefusal::UnsupportedAccount`：正版没有上传、清除披风的接口，外置没有拥有的披风可选），确保令牌，写请求只发一次，401 至多再发一次，回音是 `Accepted` 或超时、断开时读回档案判定，写回用 `update_credential_account`，等回音期间账户被删时不写回、结果带 `account_removed`。写请求的失败同样不判令牌失效：外置站点积分不够时回的 403 `ForbiddenOperationException` 原样报出。冷却与换皮肤共用这个账户的同一格：披风收到 429 之后，冷却期内同一账户换皮肤也一个请求都不发，反过来同样，否则换个材质就能再撞一次限流。判定：
+
+- 切换：回音或读回的档案里，此刻启用的那件的 id 等于所求算已生效；不显示披风时，档案里没有启用的披风算已生效。
+- 上传：进闸后再读一次会话档案，`uploadableTextures` 不含 `cape` 时报 `TextureUploadNotAllowed`（`texture` 为 `cape`），一个写请求都不发。204 之后读回会话档案：披风地址非空且不同于换之前算已生效；「换之前」取这次查 `uploadableTextures` 时读到的那件，不取库里记的（库里的可能为空或已过时，拿它比会把读回的旧披风当成新换上的）；地址没变时拿草稿与旧披风缓存比像素，相同（同一张图再传一次）算已生效，不同带 `stale`。
+- 清除：不查 `uploadableTextures`；读回的档案仍有披风时带 `stale`。
+
+正版拥有的披风由单独的命令 `list_owned_capes` 读，不扩 `skin_upload_options` 的形状：它要联网读档案、还要下预览图，分开之后弹窗的皮肤区先出来，披风区自己显示加载。它只读：令牌过期时先经 `ensure_account_fresh` 续期，读一次档案，不写回账户，账户上的 `cape` 仍由续期与刷新更新。
+
+远程披风的取用与皮肤同一套做法：材质服务按地址的 SHA-1 缓存在 `cache/capes/<sha1>.png`（`TextureService::cape_info`，下载时限与大小上限同皮肤，原子落盘），登记给材质协议的 `/cape/<40 位小写十六进制>.png`：认得的键回 200 `image/png`，没登记 404，键不合规 400，沿用协议统一的 immutable 缓存头。只认 64 × 32（`image_rules::validate_cape`）：高清披风、22 × 17 的旧披风与动画披风不画，记 warn。下载、校验、落盘任何一步失败都记 warn，这次回答不带披风，界面就不画；原版没有默认披风，不兜底。拥有的披风的预览经 `cape_infos` 并发准备，进同一个目录。启动时的缓存清理（`prune_capes`）只留各账户 `cape.url` 对应的文件和本次运行里已登记过的文件，拥有但没在穿的那几件的预览在下次启动时删掉，下次打开弹窗再下：清理排在选材质源之后，这几秒里打开弹窗登记的预览，前端已经拿着键，删了文件取图就是 404。准备披风持 `capes_io` 的读锁、清理持写锁，免得一张刚落盘还没登记的披风被当成没人用的删掉；账户库读不了时皮肤与披风的缓存都不清。
+
+本机披风图由 `prepare_cape_file` 做成草稿，与 `prepare_skin_file` 同一条管线（先看大小、按文件头认格式、只读头部尺寸、在限额内解码、转 RGBA8 重新编码），尺寸只收 64 × 32，报错原文写「披风」。草稿进与皮肤同一张草稿表，不打种类标签：64 × 32 的图既是合法的旧格式皮肤也是合法的披风。上传时 `cape_draft_bytes` 按登记时记下的尺寸再核一次，不解码：认不出键报 `unknown_draft`，不是 64 × 32（例如拿 64 × 64 的皮肤草稿来传披风）报 `bad_size`。预览同样经 `/draft/` 取。披风没有「换回上一张」：正版切换本身一次点击就能换回，外置清除前有二次确认。
+
+命令（`commands/capes.rs`）：
+
+| 命令 | 出参 |
+| --- | --- |
+| `list_owned_capes(accountUuid)` | `[{ id, alias, active, preview }]`，`alias` 档案没给时为 null，`preview` 为 `{ sha1 }`，预览没下下来时为 null |
+| `set_cape(accountUuid, capeId)` | `{ notes }`，`capeId` 为 null 即不显示披风 |
+| `prepare_cape_file(path)` | `{ key }` |
+| `upload_cape(accountUuid, draftKey)` | `{ notes }` |
+| `reset_cape(accountUuid)` | `{ notes }` |
+
+`notes` 的取值同换皮肤。结果不带皮肤信息：前端成功后让 `skin:<uuid>` 与 `capes:<uuid>` 失效，立绘按重取的皮肤信息换上新披风，命令层不必拼装 `skin_info`。
+
+参数错误同样是 `invalid_argument`，`detail` 为 `{ field, reason }`：
+
+| `field` | `reason` |
+| --- | --- |
+| `accountUuid` | `offline`、`expired`（同换皮肤）；`unsupported_account`：账户类型不对，`list_owned_capes`、`set_cape` 只收正版，`upload_cape`、`reset_cape` 只收外置。三者都由门面的 `SkinChangeRefused` 报出，另带 `uuid` |
+| `draftKey` | `unknown_draft`；`bad_size`（另带 `width`、`height`）：草稿不是 64 × 32 |
+| `path` | 同 `prepare_skin_file`，`bad_size` 指不是 64 × 32 |
+
+账户不存在报 `AccountNotFound`，账户与服务的失败（`RateLimited`、`TextureRejected`、`TextureUploadNotAllowed` 等）同换皮肤。
+
+前端：「更换皮肤」弹窗在皮肤区下方挂披风区（`pages/accounts/CapeSection.tsx`），披风与皮肤各自生效，不绑在同一次确认里。正版列出拥有的披风（`art/skin/CapeSwatch.tsx` 画的正面小图加名字，当前那件标出）和「不显示披风」，点一项发一次 `set_cape`；列表由 `state/queries/capes.ts` 的 `useOwnedCapes` 读，键 `capes:<uuid>`。外置按 `skin_upload_options` 的 `cape` 决定：不许时整区置灰并写明原因；许时给「选择图片」（`FILE_KINDS.cape`，弹窗的文件拖放归皮肤，披风只走选择）、草稿小图、「上传披风」与要二次确认的「清除披风」。账户类错误的分流与 429 冷却的显示同换皮肤。
+
+立绘（`AccountFigure`，账户页舞台与主页问候卡）画披风，头像（`AccountAvatar`）不画，也不请求 `/cape/`；人偶身上不画披风。披风是身后一个 10 × 16 × 1 的盒子，按 64 × 32 的披风图取 UV。它垂直挂着，不画游戏里静止时约 6 度的后倾，并比游戏里往后挪 0.25 像素让开外层衣服：这样 z = -2.25 这个平面恰好把披风与身体、四肢分开，看到背面时披风画在身体与四肢之后、头之前，否则最先画，不用逐面排序。披风位图与皮肤一起落定，只交叉淡化一次；取不到或不是 64 × 32 时不画，同一地址只告警一次。
 
 ### 安装、补全与启动的约定
 
@@ -280,7 +330,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 | 模块 | 职责 |
 | --- | --- |
 | `lib.rs` | 装配：日志、panic 钩子、插件、managed state、命令注册（按领域分块）。panic 钩子在日志初始化之后装上，把负载、位置、线程与回溯以 error 写进启动器日志再交回原钩子：setup 失败时 Tauri 把错误转成 panic，GUI 程序的 stderr 没人看得到 |
-| `commands/<领域>.rs` | 一个领域一个文件：accounts、appearance、art、config、diagnostics、discover、history、instances、java、launch、mods、modpack、news、servers、skins、system、tasks、updater、window |
+| `commands/<领域>.rs` | 一个领域一个文件：accounts、appearance、art、capes、config、diagnostics、discover、history、instances、java、launch、mods、modpack、news、servers、skins、system、tasks、updater、window |
 | `commands/system.rs` 的 `StartupNotices` | 启动时遇到、但不妨碍继续运行的问题（见下文「启动提示」），setup 时装进 managed state |
 | `commands/error.rs` | 门面错误到 `{ code, message, detail? }` 的映射与错误码表 |
 | `commands/update_stall.rs` | 自更新下载的卡死判定：插件的逐块回调里记字节，`commands/updater.rs` 另起定时器来问，看满一个观察窗口后窗口内收到的字节低于下限即判卡住。卡死的连接不再触发回调，所以判定靠定时器，不靠回调 |
@@ -734,7 +784,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 - `detail` 放分支需要的结构化参数（如 `field`、`rule`、`activity`、`path`）和完整原因链，用于「复制错误原文」和排查问题。
 - 网络层失败另在 `detail.network` 里标明是哪一种：`connect`（DNS 解析失败、连接被拒、TLS 握手失败）或 `timeout`。命令层沿原因链找到 HTTP 客户端的错误后判定（`petalfall_base::http::network_failure`），不靠错误文本匹配。前端统一经 `state/errors.ts` 的 `networkFailureOf` 读取这个标记，联网状态判定与更新卡的主句共用它。
 
-功能相关的错误码与它们的 `detail`（账户错误与启动失败码见「账户续期」，换皮肤的参数错误与新增的账户错误码见「更换皮肤」）：
+功能相关的错误码与它们的 `detail`（账户错误与启动失败码见「账户续期」，换皮肤的参数错误与新增的账户错误码见「更换皮肤」，换披风的参数错误见「披风」）：
 
 | 码 | 什么时候报 | `detail` |
 | --- | --- | --- |
@@ -860,7 +910,9 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 `skin_info` 回答账户的皮肤：远程皮肤就绪时给取图键与模型；拿不到时（离线账户永远如此，正版与外置账户档案里没有皮肤、档案没取到或皮肤下载失败）给它进游戏后显示的原版默认皮肤（`petalfall-core` 的 `art::default_skin`：按 Java 的 `UUID.hashCode` 选，材质源是 1.19.3 起的 18 款时对 18 取非负余数，先 9 套细臂、后 9 套宽臂，更早的材质源按最低位在 steve 与 alex 里选），经材质协议从本机游戏文件读，本机没有材质源时界面画人偶。默认皮肤只是这一次的回答，不写回账户：档案后来取到皮肤、下载后来成功时，下一次查询就是真实皮肤。后台改写了账户记录（`petalfall://account-changed`）时前端让这个账户的 `skin:<uuid>` 失效，换上的档案皮肤随即重查。断网恢复时前端让全部 `skin` 查询失效重查一次（`state/store.ts` 的 `onNetworkRecovered`）：后端不记下载失败，断网时没下下来、画着默认皮肤的正版与外置账户这时再下；远程皮肤按地址的 SHA-1 缓存在缓存目录的 `skins/` 下，已经拿到真皮肤的账户重查只读本机缓存，不重新下载。正版与外置账户的 UUID 不是 32 位十六进制时为 null（画人偶），离线账户则报 `internal`。外置登录待选角色的皮肤按同一规则给。换皮肤弹窗里还没上传的草稿与换下的上一张不经 `skin_info`：命令给出键，前端经材质协议的 `/draft/` 取图（见「更换皮肤」）；换完之后 `skin_info` 照旧回答新皮肤。
 
-人偶是前端在内存里按账户色相生成的 64 × 64 标准布局皮肤（`app/src/art/skin/mannequin.ts`），不落盘、不进素材清单，也不来自任何游戏文件。皮肤图读不到（本机没有材质源、图被删、尺寸不对、下载失败）、皮肤信息为 null、或还在读又没有上一张可留时，头像与立绘都画它；它和真皮肤走同一条头像与立绘管线，在立绘可以拖动的位置同样能转身，换成真皮肤时沿用同一套交叉淡化。
+`skin_info` 的结果同时带披风：账户记录里有 `cape` 时，命令层把皮肤与披风并发准备，披风就绪时结果多一个 `cape: { sha1 }`，前端经材质协议的 `/cape/<sha1>.png` 取图；远程皮肤与默认皮肤两种回答都可以带。没有披风、记录里还没取到、下载失败或不是 64 × 32 时整个 `cape` 键不出现，界面不画披风，不拿任何默认图兜底：「不出现」就是「没有披风可画」。离线账户不查披风，外置登录待选角色的皮肤也不带。披风不另开查询：账户变更通知、手动刷新、断网恢复与换皮肤都只让 `skin:<uuid>` 失效，另开一条就得每处补一遍，漏一处就留着旧披风。见「披风」。
+
+人偶是前端在内存里按账户色相生成的 64 × 64 标准布局皮肤（`app/src/art/skin/mannequin.ts`），不落盘、不进素材清单，也不来自任何游戏文件。皮肤图读不到（本机没有材质源、图被删、尺寸不对、下载失败）、皮肤信息为 null、或还在读又没有上一张可留时，头像与立绘都画它；它和真皮肤走同一条头像与立绘管线，在立绘可以拖动的位置同样能转身，换成真皮肤时沿用同一套交叉淡化。人偶身上不画披风。
 
 `list_news` 带必填参数 `retry`。启动器资讯（GitHub Releases）取不到之后按 1、5、15、60 分钟退避，之后一直 60 分钟：退避期内不请求，有上次取到的发布就给它并标 `offline`，没有就给上次那次失败；取到一次即清零，官方资讯不受它拖累。`retry` 为 true 时不等退避期满立即重取一次，主页资讯卡的「重试」与恢复联网后的重取这样调，首挂与失效重取不带。
 
@@ -1104,7 +1156,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 
 内嵌前端的 `index.html` 带内容安全策略（`tauri.conf.json` 的 `app.security.csp`，按指令写的对象）：`default-src 'none'`；`script-src 'self'`（Tauri 构建时给打包的脚本补上 sha256），不放 `'unsafe-inline'` 与 `'unsafe-eval'`；`style-src 'self' 'unsafe-inline'`；`img-src` 与 `font-src` 只认 `'self'`；`connect-src` 只放 IPC 与材质协议（`ipc:`、`http://ipc.localhost`、`petalfall-tex:`、`http://petalfall-tex.localhost`，两种写法分别对应其他平台与 Windows）和 `data:`；`base-uri`、`form-action`、`frame-ancestors` 为 `'none'`。
 
-- 页面没有 `<img>`，远程图片一律由后端下载进缓存，前端经 `petalfall-tex` 的 `/thumb/`、`/skin/` 路径 fetch 字节再画进 canvas；服务器图标是 `data:` 地址，同样走 fetch，所以 `connect-src` 放 `data:`。换皮肤时玩家选的本机图片也不由页面读：后端读入、重新编码后登记成草稿，页面经同一个协议的 `/draft/` 路径取回，策略与能力文件都不用为它改。之后新增任何运行期来源（新的自定义协议、页面直连的远端主机、`<img>` / `<video>` / `<iframe>`、Worker、内联脚本或内联事件处理器、`eval` 或字符串定时器）都要同步改策略，否则会被拦下并触发 `securitypolicyviolation`。
+- 页面没有 `<img>`，远程图片一律由后端下载进缓存，前端经 `petalfall-tex` 的 `/thumb/`、`/skin/`、`/cape/` 路径 fetch 字节再画进 canvas；服务器图标是 `data:` 地址，同样走 fetch，所以 `connect-src` 放 `data:`。换皮肤或披风时玩家选的本机图片也不由页面读：后端读入、重新编码后登记成草稿，页面经同一个协议的 `/draft/` 路径取回，策略与能力文件都不用为它改。之后新增任何运行期来源（新的自定义协议、页面直连的远端主机、`<img>` / `<video>` / `<iframe>`、Worker、内联脚本或内联事件处理器、`eval` 或字符串定时器）都要同步改策略，否则会被拦下并触发 `securitypolicyviolation`。
 - `style-src` 保留 `'unsafe-inline'`：framer-motion 的 `AnimatePresence mode="popLayout"` 会插入一个空 `<style>` 再 `insertRule`，严格策略下退出中的元素不再脱离文档流。React 与 framer-motion 改行内样式走 CSSOM，不受 `style-src` 约束。
 - 桌面端 `pnpm tauri dev` 直接加载开发服务器，不注入策略；涉及策略的改动要用 `pnpm tauri build --debug --no-bundle` 产出的构建验证。
 
@@ -1285,7 +1337,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 | `runtime/<主版本>/` | 托管 Java 运行时 |
 | `authlib-injector/authlib-injector-<构建号>.jar` | 第三方验证服务器账户启动时注入的 javaagent。每次用这类账户启动都先查最新构建，本地没有这个构建或校验不过就下到这里；每个构建一个文件、不覆盖旧的，另一局游戏可能正占着旧的那份；查不到最新构建时沿用本地最新的一份 |
 | `logs/<unix 秒>.log` | 启动器日志，每次启动一个文件，只保留最近 10 份（含本次，`logging.rs` 的 `KEEP_SESSIONS`）：开新的一份之前按文件名删掉最老的，删不掉不拦启动 |
-| `cache/` | 缓存。`modpacks/<平台>-<版本 id>-<8 位十六进制随机后缀>/` 是平台整合包的下载缓存，每次导入一个（同一版本同时导入两次时，先结束的一路不能删掉另一路手里的包），导入结束或下载失败即删；进程被杀或取消宽限期满留下的目录，在下次下载平台整合包时按七天清掉（修改时间比七天老的算残留，认领暂存位不动）。`modpacks/claims/curseforge-<文件 id>/<文件名>` 是认领到的受限文件，导入后不删。`meta/` 是版本清单与加载器列表的元数据缓存，拉取失败时新建实例页退回它。这两项在设了 `cache_directory` 时改在那里；其余几项始终在数据目录下：`vanilla-art/` 是从原版客户端 jar 抽出的材质，`skins/` 与 `thumbs/` 是下载来的远程皮肤与缩略图，`news.json` 是主页资讯，`server-history.json` 是固定服务器最近一次连通的时刻与在线人数 |
+| `cache/` | 缓存。`modpacks/<平台>-<版本 id>-<8 位十六进制随机后缀>/` 是平台整合包的下载缓存，每次导入一个（同一版本同时导入两次时，先结束的一路不能删掉另一路手里的包），导入结束或下载失败即删；进程被杀或取消宽限期满留下的目录，在下次下载平台整合包时按七天清掉（修改时间比七天老的算残留，认领暂存位不动）。`modpacks/claims/curseforge-<文件 id>/<文件名>` 是认领到的受限文件，导入后不删。`meta/` 是版本清单与加载器列表的元数据缓存，拉取失败时新建实例页退回它。这两项在设了 `cache_directory` 时改在那里；其余几项始终在数据目录下：`vanilla-art/` 是从原版客户端 jar 抽出的材质，`skins/` 与 `thumbs/` 是下载来的远程皮肤与缩略图，`capes/` 是下载来的远程披风（含正版账户拥有、没在穿的那几件的预览，启动时只留各账户此刻的披风），`news.json` 是主页资讯，`server-history.json` 是固定服务器最近一次连通的时刻与在线人数 |
 | `templates/default/` | 新实例的默认设置：白名单里的文件加元数据 `template.json`（来源实例、保存时刻） |
 | `moves/<token>.json` | 移实例的日志（`move_journal.rs`），token 形如 `<unix 毫秒>-<序号>`：这次移动走到了哪一步，以及两边游戏目录里暂存与旧目录的位置。`move_instance` 开工时写下、每过一步改写，调用方改好配置确认之后、残留也清完才删；启动时后台的 `recover_instance_moves` 按它与盘面把中断的移动回滚或补完，移动的预检见到同一实例、涉及同一游戏目录的未收尾日志就拦下。启动收尾读不懂的日志改名为 `<token>.json.broken` 留着、不删：里面可能有人工收尾要用的路径 |
 | `.minecraft/` | 默认游戏目录（`default_game_dir`）：配置没设 `game_directory` 时用它，首次启动向导也把它作为默认位置给出，布局见「游戏目录」。卸载时勾了「删除应用程序数据」也不删 |
@@ -1407,6 +1459,7 @@ versions/<实例名>/
 | --- | --- | --- |
 | 新增可选的设置项：带 `#[serde(default)]`，取默认值时不写出 | 否 | 旧版本忽略它，保存时丢掉也只是回到默认 |
 | 新增承载找不回内容的可选字段，所在文件不保留未知字段 | 是 | 旧版本保存一次，内容就永久丢失 |
+| 新增能从远端重新取回的可选字段：带 `#[serde(default)]`，取默认值时不写出（如账户记录的 `cape`） | 否 | 旧版本保存一次会丢掉它，新版本下次读档案时补回 |
 | `config.json` 新增顶层键 | 否 | 原样写回 |
 | `config.json` 里已登记在 `ENUM_FIELDS` 的枚举新增取值 | 否 | 有字段级的容忍：认不出的取值按默认值启动，原值写回 |
 | 实例卡面的背景新增取值 | 否 | 认不出的取值被丢掉（`drop_unknown_background`），回到默认 |

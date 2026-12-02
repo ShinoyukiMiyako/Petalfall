@@ -172,7 +172,8 @@ pub use art::{
     TextureService, ThumbError, default_skin,
 };
 pub use art::{
-    DraftSkin, MAX_SKIN_FILE_BYTES, SkinDraft, SkinFileError, SkinFormat, prepare_skin_file,
+    CapeDraft, CapeDraftError, CapeInfo, DraftKind, DraftSkin, MAX_SKIN_FILE_BYTES, SkinDraft,
+    SkinFileError, SkinFormat, prepare_skin_file,
 };
 pub use auth::{
     AheadOutcome, AuthServerInfo, AuthlibLogin, AuthlibPending, RENEW_AHEAD_CHECK_EVERY,
@@ -184,8 +185,8 @@ pub use auth::{SkinChange, SkinChangeOutcome};
 pub use petalfall_auth::UploadableTextures;
 pub use petalfall_auth::{Account, AccountType, DeviceCodeResponse, GameProfile};
 pub use petalfall_auth::{
-    AccountCredentials, AccountStatus, MicrosoftCredentials, SkinModel, SkinRef,
-    YggdrasilCredentials,
+    AccountCredentials, AccountStatus, CapeRef, MicrosoftCredentials, MinecraftProfile, OwnedCape,
+    ProfileTextures, SkinModel, SkinRef, YggdrasilCredentials,
 };
 pub use petalfall_install::{LoaderSummary, VanillaSummary};
 pub use petalfall_instance::{

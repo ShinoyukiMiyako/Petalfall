@@ -38,11 +38,15 @@ pub mod dpapi;
 
 pub use account::{
     Account, AccountCredentials, AccountDatabase, AccountManager, AccountStatus, AccountType,
-    GameProfile, MicrosoftCredentials, SkinModel, SkinRef, YggdrasilCredentials, unix_millis,
+    CapeRef, GameProfile, MicrosoftCredentials, ProfileTextures, SkinModel, SkinRef,
+    YggdrasilCredentials, unix_millis,
 };
 pub use credential::CredentialStore;
 pub use error::{AuthError, Result};
-pub use microsoft::{DeviceCodeResponse, MicrosoftAuth, MicrosoftSession, MsaEndpoints, MsaToken};
+pub use microsoft::{
+    DeviceCodeResponse, MicrosoftAuth, MicrosoftSession, MinecraftProfile, MsaEndpoints, MsaToken,
+    OwnedCape,
+};
 pub use offline::{
     UsernameCheck, offline_account, offline_uuid, player_name_has_rejected_char, validate_username,
 };
