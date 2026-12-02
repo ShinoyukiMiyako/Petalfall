@@ -128,7 +128,7 @@ function notes(): string[] {
 }
 
 function checkButton(): HTMLButtonElement | null {
-  return card().querySelector<HTMLButtonElement>('button[aria-label="检查更新"], button[aria-label="正在检查…"]');
+  return card().querySelector<HTMLButtonElement>('button[aria-label="检查更新"], button[aria-label="正在检查更新…"]');
 }
 
 function buttonByText(name: string): HTMLButtonElement | undefined {
@@ -256,7 +256,7 @@ describe("概览页的整合包卡", () => {
     ipc.overrides.set("check_modpack_update", () => checked(null, other));
     await openOverview(MODRINTH_PACK);
     expect(kv("更新")).toBe("已是最新版本");
-    expect(notes()).toEqual(["另有面向 1.21.4 Quilt 的版本 6.0.0", "上次检查：5 分钟前"]);
+    expect(notes()).toEqual(["此整合包有面向 1.21.4 Quilt 的版本", "上次检查：5 分钟前"]);
   });
 
   it("当前版本在平台上查不到", async () => {
@@ -310,7 +310,7 @@ describe("概览页的整合包卡", () => {
     expect(callsOf(ipc, "check_modpack_update")).toEqual([]);
   });
 
-  it("「检查更新」再查一次：取数中置灰、换成「正在检查…」，结果回来后改写状态", async () => {
+  it("「检查更新」再查一次：取数中置灰、换成「正在检查更新…」，结果回来后改写状态", async () => {
     const results = [checked(null, null)];
     const second = deferred<ModpackUpdateCheckDto>();
     ipc.overrides.set("check_modpack_update", () => {
@@ -325,7 +325,7 @@ describe("概览页的整合包卡", () => {
 
     await click(button);
     expect(callsOf(ipc, "check_modpack_update")).toEqual([{ versionId: ID }, { versionId: ID }]);
-    expect(button.getAttribute("aria-label")).toBe("正在检查…");
+    expect(button.getAttribute("aria-label")).toBe("正在检查更新…");
     expect(button.getAttribute("aria-disabled")).toBe("true");
     // 现查期间照旧显示上一次的结果
     expect(kv("更新")).toBe("已是最新版本");
