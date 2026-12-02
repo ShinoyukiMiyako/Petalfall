@@ -539,7 +539,11 @@ fn launcher_settings_dto(preview: LauncherSettingsPreview) -> LauncherSettingsPr
 mod tests {
     use std::path::Path;
 
-    use petalfall_core::{CoreEvent, Petalfall, PetalfallConfig};
+    use petalfall_core::{
+        CoreEvent, DownloadSourcePolicy, Petalfall, PetalfallConfig, VersionSettings,
+    };
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
     use crate::commands::error::code;
@@ -587,6 +591,63 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let game_dir = dir.path().join(".minecraft").display().to_string();
         (dir, game_dir)
+    }
+
+    /// `root/PrismLauncher/instances/生存`：原版 test 的实例，单独设了最大内存，游戏文件夹里一个 mod（64 字节）与
+    /// options.txt（11 字节）。
+    fn prism_instance(root: &Path) -> PathBuf {
+        let dir = root.join("PrismLauncher").join("instances").join("生存");
+        let game = dir.join("minecraft");
+        std::fs::create_dir_all(game.join("mods")).unwrap();
+        std::fs::write(
+            dir.join("instance.cfg"),
+            "[General]\nInstanceType=OneSix\nname=生存\nOverrideMemory=true\nMaxMemAlloc=4096\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("mmc-pack.json"),
+            r#"{"formatVersion":1,"components":[{"uid":"net.minecraft","version":"test"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(game.join("mods").join("sodium.jar"), [7u8; 64]).unwrap();
+        std::fs::write(game.join("options.txt"), "lang:zh_cn\n").unwrap();
+        dir
+    }
+
+    /// 版本清单只列原版 test，它的 JSON 不带库与资源：装原版只下这一个文件。
+    async fn mount_vanilla(server: &MockServer) {
+        let base = server.uri();
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+                r#"{{"latest":{{"release":"test","snapshot":"test"}},
+                    "versions":[{{"id":"test","type":"release","url":"{base}/test.json",
+                    "time":"t","releaseTime":"t"}}]}}"#
+            )))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/test.json"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string(r#"{"id":"test","type":"release","mainClass":"M"}"#),
+            )
+            .mount(server)
+            .await;
+    }
+
+    /// 导入用的门面：游戏目录在 `dir/.minecraft`，版本清单走模拟端点。
+    fn importing_facade(dir: &Path, server: &MockServer) -> Facade {
+        let config = PetalfallConfig {
+            game_directory: Some(dir.join(".minecraft")),
+            download_source: DownloadSourcePolicy::OfficialFirst,
+            version_list_source: DownloadSourcePolicy::OfficialFirst,
+            ..PetalfallConfig::default()
+        };
+        let petalfall = Petalfall::open(config, dir.to_path_buf(), dir.join("config.json"))
+            .unwrap()
+            .with_manifest_url(format!("{}/manifest.json", server.uri()));
+        Facade::new(petalfall)
     }
 
     #[test]
@@ -735,6 +796,102 @@ mod tests {
         drop(locks.acquire("生存", InstanceActivity::Installing).unwrap());
     }
 
+    /// 目标实例名正被别的事占着（例如同名改名进行中）时，导入在建目录前以 instance_busy 拒绝：不留实例目录，任务
+    /// 随之结束，原版的占用一并放开，别人的占用原样，来源不动。
+    #[tokio::test]
+    async fn import_into_a_busy_name_is_refused_before_creating_anything() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path());
+        let source = prism_instance(dir.path());
+        let before = disk_state(&source);
+        let registry = TaskRegistry::default();
+        let locks = InstanceLocks::default();
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel::<CoreEvent>();
+        let _held = locks.acquire("撞名", InstanceActivity::Renaming).unwrap();
+
+        let err = import_foreign_instance_with(
+            &facade,
+            &registry,
+            &locks,
+            "fi-busy",
+            &current_game_dir(&facade).await,
+            folder("prism", &source.display().to_string()),
+            "撞名",
+            &sink,
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(err.code, code::INSTANCE_BUSY, "{err:?}");
+        assert_eq!(err.detail.unwrap()["activity"], json!("renaming"));
+        assert!(!dir
+            .path()
+            .join(".minecraft")
+            .join("versions")
+            .join("撞名")
+            .exists());
+        assert!(!registry.is_running("fi-busy"));
+        assert_eq!(locks.activity("撞名"), Some(InstanceActivity::Renaming));
+        assert_eq!(locks.activity("test"), None);
+        assert_eq!(disk_state(&source), before);
+    }
+
+    /// 导入成功：返回新实例与复制的量，游戏文件夹的内容与单独设的最大内存进了新实例，任务结束、实例名与原版的
+    /// 占用全部放开，来源一个字节都不动。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn successful_import_copies_the_instance_and_releases_its_name() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let dir = tempfile::tempdir().unwrap();
+        let facade = importing_facade(dir.path(), &server);
+        let source = prism_instance(dir.path());
+        let before = disk_state(&source);
+        let registry = TaskRegistry::default();
+        let locks = InstanceLocks::default();
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel::<CoreEvent>();
+
+        let outcome = import_foreign_instance_with(
+            &facade,
+            &registry,
+            &locks,
+            "fi-ok",
+            &current_game_dir(&facade).await,
+            folder("prism", &source.display().to_string()),
+            "樱花生存",
+            &sink,
+        )
+        .await
+        .unwrap();
+
+        let instance = dir
+            .path()
+            .join(".minecraft")
+            .join("versions")
+            .join("樱花生存");
+        assert_eq!(outcome.version_id, "樱花生存");
+        assert_eq!(outcome.version_dir, instance.display().to_string());
+        assert_eq!(outcome.launcher, ForeignLauncher::Prism);
+        assert_eq!((outcome.copied_files, outcome.copied_bytes), (2, 64 + 11));
+        assert!(outcome.skipped_links.is_empty());
+        assert!(outcome.ignored.is_empty(), "{:?}", outcome.ignored);
+        assert!(instance.join("樱花生存.json").is_file());
+        assert_eq!(
+            std::fs::read(instance.join("mods").join("sodium.jar")).unwrap(),
+            [7u8; 64]
+        );
+        let settings = facade
+            .snapshot()
+            .await
+            .version_settings("樱花生存")
+            .await
+            .unwrap();
+        assert_eq!(settings.memory_mb, Some(4096));
+        assert!(!registry.is_running("fi-ok"));
+        assert_eq!(locks.activity("樱花生存"), None);
+        assert_eq!(locks.activity("test"), None);
+        assert_eq!(disk_state(&source), before);
+    }
+
     #[tokio::test]
     async fn empty_or_blank_ids_are_rejected() {
         let dir = tempfile::tempdir().unwrap();
@@ -797,5 +954,46 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.code, code::INSTANCE_BUSY, "{err:?}");
+    }
+
+    /// 写入成功：按 ids 的顺序只报实际有改动的实例，PCL 的单独设置写进同名实例，没有版本设置的实例不动，占用随写随
+    /// 放；再写一遍各项已不是默认值，什么都不报。来源的设置文件不动。
+    #[tokio::test]
+    async fn apply_writes_the_listed_instances_and_reports_the_changed_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path());
+        let locks = InstanceLocks::default();
+        let versions = dir.path().join(".minecraft").join("versions");
+        let setup = versions.join("生存").join("PCL").join("Setup.ini");
+        std::fs::create_dir_all(setup.parent().unwrap()).unwrap();
+        std::fs::write(
+            &setup,
+            "VersionRamType:1\r\nVersionRamCustom:15\r\nVersionAdvanceJvm:-Xss4M\r\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(versions.join("原版")).unwrap();
+        let before = std::fs::read(&setup).unwrap();
+        let game_dir = current_game_dir(&facade).await;
+        let ids = || vec!["原版".to_owned(), "生存".to_owned()];
+
+        let applied = apply_launcher_settings_with(&facade, &locks, &game_dir, ids())
+            .await
+            .unwrap();
+        assert_eq!(applied.applied, ["生存"]);
+        let petalfall = facade.snapshot().await;
+        let settings = petalfall.version_settings("生存").await.unwrap();
+        assert_eq!(settings.memory_mb, Some(3072));
+        assert_eq!(settings.jvm_args, "-Xss4M");
+        assert_eq!(
+            petalfall.version_settings("原版").await.unwrap(),
+            VersionSettings::default()
+        );
+        assert_eq!(locks.activity("生存"), None);
+
+        let again = apply_launcher_settings_with(&facade, &locks, &game_dir, ids())
+            .await
+            .unwrap();
+        assert!(again.applied.is_empty(), "{:?}", again.applied);
+        assert_eq!(std::fs::read(&setup).unwrap(), before);
     }
 }
