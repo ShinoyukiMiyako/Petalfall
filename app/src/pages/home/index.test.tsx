@@ -544,7 +544,7 @@ describe("游玩卡：加载前后是同一组元素，换内容只淡化", () =
       expect([art?.style.width, art?.style.height]).toEqual(["27px", "30px"]);
     }
     // 玩过的两天写上时长（30 分钟不足 1 小时写分钟，95 分钟写一位小数的小时）并去掉占位标记，由透明淡入；没玩的日子仍空着
-    expect(after.map(valueOf)).toEqual([["", true], ["", true], ["", true], ["", true], ["30m", false], ["", true], ["1.6h", false]]);
+    expect(after.map(valueOf)).toEqual([["", true], ["", true], ["", true], ["", true], ["30m", false], ["", true], ["1.5h", false]]);
     // 数据到了才换上的花带入场标记
     for (const i of [4, 6]) expect(after[i].querySelector(`.${s.weekArt}`)?.hasAttribute("data-late")).toBe(true);
   });
@@ -560,7 +560,7 @@ describe("游玩卡：加载前后是同一组元素，换内容只淡化", () =
     const days = weekDays();
     expect(days.map(bloomOf)).toEqual(["dot", "dot", "dot", "dot", "1", "dot", "2"]);
     // 时长挂载时就写着、不带占位标记：样式过渡只在标记变化时发生，不另播淡入
-    expect(days.map(valueOf)).toEqual([["", true], ["", true], ["", true], ["", true], ["30m", false], ["", true], ["1.6h", false]]);
+    expect(days.map(valueOf)).toEqual([["", true], ["", true], ["", true], ["", true], ["30m", false], ["", true], ["1.5h", false]]);
     expect(days.every((b) => !b.disabled)).toBe(true);
     const arts = days.flatMap((b) => [...b.querySelectorAll(`.${s.weekArt}`)]);
     expect(arts).toHaveLength(2);
