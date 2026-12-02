@@ -16,12 +16,14 @@ use petalfall_core::plugin::model::{
     CommandView, IndexEntryView, IndexLatest, IndexView, InstallPreview, Overview, PanelView,
     PendingUpdateView, PermissionView, PluginSummary,
 };
-use petalfall_core::plugin::{PluginStatus, PluginSystem};
+use petalfall_core::plugin::{PluginError, PluginStatus, PluginSystem};
+use petalfall_core::revocation::RevocationSource;
 use serde::Serialize;
 use serde_json::{Map, Value};
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use crate::commands::CommandError;
+use crate::facade::Facade;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PluginPermissionDto {
@@ -418,23 +420,103 @@ pub async fn plugin_overview(
 }
 
 /// enabled、developer_mode 只改给了的那项；不可用的构建报 plugin_unavailable。
+/// 打开插件系统时同步按本机缓存的吊销列表恢复远程开关与恶意撤回，不等后台冷启动延迟。
 #[tauri::command]
 pub async fn set_plugin_system(
+    app: AppHandle,
     plugins: State<'_, PluginSystem>,
     enabled: Option<bool>,
     developer_mode: Option<bool>,
 ) -> Result<PluginOverviewDto, CommandError> {
-    Ok(plugins.set_system(enabled, developer_mode).await?.into())
+    let revocations = if enabled == Some(true) && plugins.gate().available {
+        Some(app.state::<Facade>().snapshot().await.revocation_source())
+    } else {
+        None
+    };
+    Ok(set_system_with_cached_revocations(
+        plugins.inner(),
+        &app.package_info().version,
+        revocations.as_ref(),
+        enabled,
+        developer_mode,
+    )
+    .await?
+    .into())
+}
+
+async fn set_system_with_cached_revocations(
+    plugins: &PluginSystem,
+    app_version: &semver::Version,
+    revocations: Option<&RevocationSource>,
+    enabled: Option<bool>,
+    developer_mode: Option<bool>,
+) -> Result<Overview, PluginError> {
+    if enabled == Some(true) && plugins.gate().available {
+        if let Some(source) = revocations {
+            index::apply_cached_from_source(plugins, app_version, source).await;
+        }
+    }
+    plugins.set_system(enabled, developer_mode).await
 }
 
 #[cfg(test)]
 mod tests {
-    use petalfall_core::plugin::manifest::LocalId;
-    use petalfall_core::plugin::model::ContributionsView;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    use petalfall_base::proxy::ProxySetting;
+    use petalfall_core::plugin::host::{InstanceDetail, InstanceInfo};
+    use petalfall_core::plugin::install::InstallSource;
+    use petalfall_core::plugin::launcher::{BoxFuture, LauncherError, LauncherServices};
+    use petalfall_core::plugin::manifest::{LocalId, PluginId, MANIFEST_FILE};
+    use petalfall_core::plugin::model::{ContributionsView, PluginEvent};
+    use petalfall_core::plugin::paths::PluginPaths;
     use petalfall_core::plugin::permission::PermissionKind;
+    use petalfall_core::plugin::registry::{disabled, source, Registry, RegistryEntry};
+    use petalfall_core::plugin::system::PluginSystemConfig;
     use serde_json::json;
 
     use super::*;
+
+    const KEY_A: &str = "RWQBAgMEBQYHCAOhB7/zzhC+HXDdGOdLwJln5NYwm6UNXx3chmQSVTG4";
+    const REV_A3: &str = r#"{"format":"petalfall-revocations","serial":3,"issued_at":"2026-12-20T08:00:00Z","entries":[{"kind":"plugin_version","action":"malicious","id":"org.example.notice-board","versions":["1.4.0"]},{"kind":"plugin_package","action":"defect","sha256":"EFEFEFEFEFEFEFEFEFEFEFEFEFEFEFEFEFEFEFEFEFEFEFEFEFEFEFEFEFEFEFEF"},{"kind":"plugin_switch","action":"off","launcher_versions":{"from":"1.1.0-dev.1","to":"1.1.0-dev.5"}},{"kind":"project","action":"block","platform":"modrinth","project_id":"AANobbMI"}]}"#;
+    const REV_A3_SIG: &str = "untrusted comment: signature from minisign secret key\nRUQBAgMEBQYHCKSBBvoW7kQ4+dZWqecVzqePaLS78ghiJCrw78FH7PF/IEd93qZTCOMx1WlX5WHcOeAjxw0cA/+4tjlLmFzUVwQ=\ntrusted comment: timestamp:1766217600\tserial:3\nntmGIBKV2+LlDWloCz2bcCzTgzblL9Xlel6OVJ8x5lWrcMInpDeGs1LqWJmzko7KP+9c1prsnOwEkn8NYB8xAA==\n";
+
+    struct FakeLauncher;
+
+    impl LauncherServices for FakeLauncher {
+        fn list_instances(&self) -> BoxFuture<'_, Result<Vec<InstanceInfo>, LauncherError>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn instance_detail<'a>(
+            &'a self,
+            _id: &'a str,
+        ) -> BoxFuture<'a, Result<Option<InstanceDetail>, LauncherError>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn instance_store_dir<'a>(
+            &'a self,
+            _id: &'a str,
+        ) -> BoxFuture<'a, Result<Option<PathBuf>, LauncherError>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn emit(&self, _event: PluginEvent) {}
+        fn proxy_setting(&self) -> ProxySetting {
+            ProxySetting::Direct
+        }
+    }
+
+    fn write_cached_revocations(dir: &Path) -> RevocationSource {
+        let rev_dir = dir.join("revocations");
+        std::fs::create_dir_all(&rev_dir).unwrap();
+        std::fs::write(rev_dir.join("list.json"), REV_A3).unwrap();
+        std::fs::write(rev_dir.join("list.json.minisig"), REV_A3_SIG).unwrap();
+        RevocationSource {
+            urls: Vec::new(),
+            public_keys: vec![KEY_A.to_owned()],
+            dir: rev_dir,
+        }
+    }
 
     fn summary() -> PluginSummary {
         PluginSummary {
@@ -621,5 +703,188 @@ mod tests {
                 }],
             })
         );
+    }
+
+    #[tokio::test]
+    async fn enabling_system_synchronously_applies_cached_runtime_switch_and_malicious_disable() {
+        let data = tempfile::tempdir().unwrap();
+        let app_version = semver::Version::parse("1.1.0-dev.3").unwrap();
+        let id = PluginId::parse("org.example.notice-board").unwrap();
+        let pkg_dir = PluginPaths::new(data.path())
+            .package_dir(&id, &semver::Version::parse("1.4.0").unwrap());
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+        std::fs::write(
+            pkg_dir.join(MANIFEST_FILE),
+            json!({
+                "manifest_version": 1,
+                "id": id.as_str(),
+                "name": "服务器公告板",
+                "description": "测试用。",
+                "version": "1.4.0",
+                "api": 1,
+                "license": "MIT",
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let mut registry = Registry::empty();
+        registry.system_enabled = false;
+        registry.plugins.insert(
+            id.as_str().into(),
+            RegistryEntry {
+                version: "1.4.0".into(),
+                enabled: true,
+                source: source::INDEX.into(),
+                publisher_key: None,
+                granted: Vec::new(),
+                disabled_reason: None,
+                previous_version: None,
+                folder: None,
+                package_sha256: None,
+                crashes: Vec::new(),
+                settings: Map::new(),
+                pending_update: None,
+                installed_at: None,
+                extra: Map::new(),
+            },
+        );
+        registry.save(data.path()).await.unwrap();
+        let revocations = write_cached_revocations(data.path());
+
+        let system = PluginSystem::open(PluginSystemConfig {
+            data_dir: data.path().to_owned(),
+            app_version: app_version.clone(),
+            official_build: true,
+            host: Arc::new(FakeLauncher),
+        })
+        .await
+        .unwrap();
+        assert!(!system.runtime_off());
+
+        let overview = set_system_with_cached_revocations(
+            &system,
+            &app_version,
+            Some(&revocations),
+            Some(true),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(overview.system_enabled);
+        assert!(overview.runtime_off);
+        assert!(system.runtime_off());
+        assert!(matches!(
+            system.ensure_running().await,
+            Err(PluginError::RuntimeSwitchedOff)
+        ));
+        assert_eq!(overview.plugins.len(), 1);
+        assert_eq!(overview.plugins[0].status, PluginStatus::RevokedMalicious);
+        assert_eq!(
+            system
+                .entry(id.as_str())
+                .await
+                .unwrap()
+                .disabled_reason
+                .as_deref(),
+            Some(disabled::REVOKED_MALICIOUS)
+        );
+    }
+
+    #[tokio::test]
+    async fn enabling_system_synchronously_refuses_cached_malicious_package_on_install() {
+        let data = tempfile::tempdir().unwrap();
+        // 1.1.0-dev.6 在 plugin_switch 区间（1.1.0-dev.1..=1.1.0-dev.5）之外，运行时保持开启，
+        // 从而单独验证缓存的 known_malicious 立即拦下被撤回版本的安装。
+        let app_version = semver::Version::parse("1.1.0-dev.6").unwrap();
+        let mut registry = Registry::empty();
+        registry.system_enabled = false;
+        registry.developer_mode = true;
+        registry.save(data.path()).await.unwrap();
+        let revocations = write_cached_revocations(data.path());
+
+        let folder = data.path().join("revoked-folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join(MANIFEST_FILE),
+            json!({
+                "manifest_version": 1,
+                "id": "org.example.notice-board",
+                "name": "服务器公告板",
+                "description": "测试用。",
+                "version": "1.4.0",
+                "api": 1,
+                "license": "MIT",
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(folder.join("LICENSE"), "MIT").unwrap();
+
+        let system = PluginSystem::open(PluginSystemConfig {
+            data_dir: data.path().to_owned(),
+            app_version: app_version.clone(),
+            official_build: true,
+            host: Arc::new(FakeLauncher),
+        })
+        .await
+        .unwrap();
+
+        let overview = set_system_with_cached_revocations(
+            &system,
+            &app_version,
+            Some(&revocations),
+            Some(true),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(overview.system_enabled);
+        assert!(!overview.runtime_off);
+
+        let preview = system
+            .preview_install(InstallSource::Folder { path: folder })
+            .await
+            .unwrap();
+        let err = system.install_previewed(&preview.token).await.unwrap_err();
+        assert!(
+            matches!(
+                err,
+                PluginError::Revoked {
+                    ref id,
+                    malicious: true
+                } if id == "org.example.notice-board"
+            ),
+            "缓存中的恶意撤回条目应在开启系统后立即拦下安装，实际得到：{err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn unavailable_build_does_not_apply_cached_revocations_when_enabling() {
+        let data = tempfile::tempdir().unwrap();
+        let app_version = semver::Version::parse("1.1.0-beta.1").unwrap();
+        let revocations = write_cached_revocations(data.path());
+
+        let system = PluginSystem::open(PluginSystemConfig {
+            data_dir: data.path().to_owned(),
+            app_version: app_version.clone(),
+            official_build: true,
+            host: Arc::new(FakeLauncher),
+        })
+        .await
+        .unwrap();
+
+        let err = set_system_with_cached_revocations(
+            &system,
+            &app_version,
+            Some(&revocations),
+            Some(true),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, PluginError::Unavailable));
+        assert!(!system.runtime_off());
+        assert!(!data.path().join("plugins").join("plugins.json").exists());
     }
 }
