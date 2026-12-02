@@ -501,6 +501,7 @@ fn core_code(err: &CoreError) -> &'static str {
         // 重新编码失败不是玩家选错了图，是启动器自己的问题；其余都是传进来的那张图用不了。
         CoreError::CoverImage(CoverImageError::Encode(_)) => code::INTERNAL,
         CoreError::CoverImage(_) => code::INVALID_ARGUMENT,
+        CoreError::NotHiddenVersion { .. } => code::INVALID_ARGUMENT,
     }
 }
 
@@ -936,6 +937,11 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
                 detail.insert("field".to_owned(), json!("path"));
             }
             detail.insert("reason".to_owned(), json!(image.code()));
+        }
+        CoreError::NotHiddenVersion { id } => {
+            detail.insert("field".to_owned(), json!("id"));
+            detail.insert("reason".to_owned(), json!("not_hidden_version"));
+            detail.insert("id".to_owned(), json!(id));
         }
         _ => {}
     }

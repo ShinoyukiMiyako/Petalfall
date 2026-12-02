@@ -1103,6 +1103,11 @@ async fn read_base_record(game_dir: &Path) -> Result<BaseRecord> {
     }
 }
 
+/// 依赖版本记录里的名字；记录文件不在时为空，读不出来、读不懂照实报错。
+pub(crate) async fn read_base_versions(game_dir: &Path) -> Result<Vec<String>> {
+    Ok(read_base_record(game_dir).await?.versions)
+}
+
 /// 改写记录。读不懂的旧内容作废重记：记录只管哪些目录不当实例列出、不拦着别的版本，不该让导入失败。
 async fn update_base_record(game_dir: &Path, change: impl FnOnce(&mut Vec<String>)) -> Result<()> {
     let _turn = BASE_RECORD_LOCK.lock().await;
@@ -1185,7 +1190,7 @@ pub(crate) async fn forget_base_versions_in(game_dir: &Path, ids: &[String]) -> 
 /// 实例删掉或改了名之后，从 `game_dir` 的依赖版本记录里去掉它原来的名字：这个名字下已经没有目录了，留着的话，
 /// 日后别的启动器装出同名、没有实例痕迹的版本会被当成依赖版本藏起来。文件已经处理完，记录没改成不能让删除或
 /// 改名报失败（调用方随后还要改配置引用），只记日志。
-async fn forget_departed_base_version(game_dir: &Path, id: &str) {
+pub(crate) async fn forget_departed_base_version(game_dir: &Path, id: &str) {
     if let Err(err) = forget_base_versions_in(game_dir, &[id.to_owned()]).await {
         let error = error_with_causes(&err);
         tracing::warn!(
@@ -1204,6 +1209,18 @@ async fn forget_departed_base_version(game_dir: &Path, id: &str) {
 /// 记录里的目录缺版本 JSON 时一样隐藏：导入下载途中它就是这样，进程被杀后也会这样留下。记录读不出来时只有记录这
 /// 一条不生效，目录上有实例痕迹的不隐藏，痕迹读不出来的也不隐藏：宁可多列一个，也不把看不清的目录藏起来。
 pub(crate) async fn hide_base_versions(game_dir: &Path, scan: &mut VersionScan) {
+    let hidden = hidden_base_version_ids(game_dir, scan).await;
+    scan.versions
+        .retain(|version| !hidden.contains(&version.id));
+    scan.broken.retain(|broken| !hidden.contains(&broken.id));
+}
+
+/// [`hide_base_versions`] 要从扫描结果里去掉的版本 id，判据见那里。实例库与依赖版本卡（`crate::base_versions`）
+/// 共用这一份判定。
+pub(crate) async fn hidden_base_version_ids(
+    game_dir: &Path,
+    scan: &VersionScan,
+) -> HashSet<String> {
     let recorded: HashSet<String> = match read_base_record(game_dir).await {
         Ok(record) => record.versions.into_iter().collect(),
         Err(err) => {
@@ -1239,9 +1256,7 @@ pub(crate) async fn hide_base_versions(game_dir: &Path, scan: &mut VersionScan) 
             }
         }
     }
-    scan.versions
-        .retain(|version| !hidden.contains(&version.id));
-    scan.broken.retain(|broken| !hidden.contains(&broken.id));
+    hidden
 }
 
 /// `versions/<id>` 是不是启动器自己落下、玩家没拿来当实例用的依赖版本目录：记在依赖版本记录里，目录上又没有
@@ -1304,7 +1319,7 @@ fn is_natural_loader_version(version: &DiscoveredVersion) -> bool {
 /// 目录上有没有当实例用过的痕迹：启动器只往实例的元数据目录里写东西（设置、卷宗、会话日志、安装记录、未完成
 /// 标记），自带 `mods`、`saves` 时里面是玩家的东西。依赖版本记录里的名字也看它：原目录在启动器之外被删掉后，
 /// 玩家可以用这个名字建实例。
-async fn has_instance_traces(dir: &Path) -> Result<bool> {
+pub(crate) async fn has_instance_traces(dir: &Path) -> Result<bool> {
     Ok(has_existing_mods_or_saves(dir).await? || try_exists(&dir.join(PETALFALL_META_DIR)).await?)
 }
 

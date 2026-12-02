@@ -258,6 +258,9 @@ pub fn run() {
             commands::instances::restore_world_backup,
             commands::instances::delete_world_backup,
             commands::instances::export_world,
+            // -- hidden_versions --
+            commands::hidden_versions::list_hidden_versions,
+            commands::hidden_versions::delete_hidden_version,
             // -- launch --
             commands::launch::launch_game,
             commands::launch::stop_game,
