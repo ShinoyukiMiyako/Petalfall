@@ -16,9 +16,9 @@ import { invalidate as invalidateResources } from "../state/resource";
 import type { CreateInstancePreset } from "../state/flows";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../state/launcher";
 import { LIBRARY_ROUTE, routeInstanceId, routeKey, sameRoute, type Route } from "../state/route";
-import { activeDownloads, activeTasks, pinnedInstances } from "../state/selectors";
+import { activeDownloads, activeTasks, pinnedInstances, sessionOf } from "../state/selectors";
 import { gameDirDataRejectionOf } from "../state/errors";
-import { launchPromptCopy, type SliceStatus } from "../state/store";
+import { launchPromptCopy, type LauncherState, type SliceStatus } from "../state/store";
 import type { Toast } from "../state/toasts";
 import { phaseUpdate } from "../state/updater/machine";
 import { UpdaterProvider, useUpdater, type UpdaterApi } from "../state/updater/useUpdater";
@@ -277,6 +277,12 @@ function UpdaterBridge({ bind }: { bind: (api: UpdaterApi) => void }) {
   return null;
 }
 
+/** 运行呼吸窗口跟着最后进入运行的那一局：它的运行起点换了才重新开始；没有在运行的局为 null。 */
+function lastRunningSince(state: LauncherState): number | null {
+  const last = state.sessions.filter((s) => s.phase === "running").at(-1);
+  return last === undefined ? null : last.runningSince;
+}
+
 function ShellCore({ children }: { children: ReactNode }) {
   // 外壳根只订阅自己用到的几片：每 100 ms 的下载进度与每批游戏日志都不让它重渲染
   const lastRename = useLauncherSelector((s) => s.lastRename);
@@ -284,8 +290,7 @@ function ShellCore({ children }: { children: ReactNode }) {
   const instancesKnown = useLauncherSelector((s) => instanceListKnown(s.status.instances));
   const dirRefused = useLauncherSelector((s) => gameDirRefused(s.status.instances));
   const ids = useLauncherSelector((s) => s.instances.map((i) => i.id), shallowArrayEqual);
-  const crashedId = useLauncherSelector((s) => (s.session !== null && s.session.phase === "crashed" ? s.session.instanceId : null));
-  const runningSince = useLauncherSelector((s) => (s.session !== null && s.session.phase === "running" ? s.session.runningSince : null));
+  const runningSince = useLauncherSelector(lastRunningSince);
   const launchPrompt = useLauncherSelector((s) => s.launchPrompt);
   const firstRun = useLauncherSelector((s) => s.firstRun);
   const pins = useLauncherSelector(pinnedInstances, shallowArrayEqual);
@@ -417,9 +422,14 @@ function ShellCore({ children }: { children: ReactNode }) {
   }, [current.seq, current.scrollTop, viewHistory.index]);
 
   // 打开该实例的崩溃诊断页即收起它的崩溃会话：诊断已经在页面上，状态岛不必再停着
-  const crashedHere = crashedId !== null && route.page === "instance" && route.tab === "crash" && route.id === crashedId;
+  const crashRouteId = route.page === "instance" && route.tab === "crash" ? route.id : null;
+  const crashedHere = useLauncherSelector((s) => {
+    if (crashRouteId === null) return null;
+    const session = sessionOf(s, crashRouteId);
+    return session !== null && session.phase === "crashed" ? session.taskId : null;
+  });
   useEffect(() => {
-    if (crashedHere) actions.dismissSession();
+    if (crashedHere !== null) actions.dismissSession(crashedHere);
   }, [actions, crashedHere]);
 
   // 人已经在错误通知指向的页面上：要说的页面都说了，错误通知又不自动消失，留着只会挡住页面上的控件

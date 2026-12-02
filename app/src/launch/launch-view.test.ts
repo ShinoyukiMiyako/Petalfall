@@ -71,7 +71,7 @@ function state(overrides: Partial<LauncherState>): LauncherState {
     sidebarPins: [],
     unsavedPins: [],
     firstRun: false,
-    session: null,
+    sessions: [],
     tasks: [],
     landingTaskIds: [],
     unseenFailures: 0,
@@ -97,7 +97,7 @@ function installTask(instanceId: string, id: string, status: Task["status"], pro
 describe("启动视图判定", () => {
   it("会话优先于实例自身状态：损坏的实例在加载时呈现加载", () => {
     const broken = inst("B", { status: "broken", brokenReason: "版本 JSON 缺失" });
-    expect(launchView(state({ session: loading("B") }), broken).kind).toBe("loading");
+    expect(launchView(state({ sessions: [loading("B")] }), broken).kind).toBe("loading");
     expect(launchView(state({}), broken)).toEqual({ kind: "broken", reason: "版本 JSON 缺失", reimport: false });
     expect(() => launchView(state({}), inst("X", { status: "broken" }))).toThrow("损坏但没有原因");
   });
@@ -117,20 +117,31 @@ describe("启动视图判定", () => {
 
   it("另一实例占着游戏进程时就绪带 busyElsewhere；那个会话结束后不再算占用", () => {
     const a = inst("A");
-    expect(launchView(state({ session: running("B") }), a)).toEqual({ kind: "ready", busyElsewhere: true });
+    expect(launchView(state({ sessions: [running("B")] }), a)).toEqual({ kind: "ready", busyElsewhere: true });
     const ended = sessionExited(running("B"), { versionId: "B", crashed: false, killed: false }, T0 + 5000);
-    expect(launchView(state({ session: ended }), a)).toEqual({ kind: "ready", busyElsewhere: false });
+    expect(launchView(state({ sessions: [ended] }), a)).toEqual({ kind: "ready", busyElsewhere: false });
+  });
+
+  it("多条会话并存：各实例只取自己那一条；A 停在崩溃卡上、B 在跑时，第三个实例就绪且带 busyElsewhere", () => {
+    const crashedA = sessionExited(running("A"), { versionId: "A", crashed: true, killed: false }, T0 + 5000);
+    const runningB = sessionLaunched(startSession("B", "launch-2", ACCOUNT, T0, null), "launch-2", T0 + 1000);
+    const both = state({ sessions: [crashedA, runningB] });
+    expect(launchView(both, inst("A"))).toMatchObject({ kind: "crashed", session: { taskId: "launch-1", instanceId: "A" } });
+    expect(launchView(both, inst("B"))).toMatchObject({ kind: "running", session: { taskId: "launch-2", instanceId: "B" } });
+    expect(launchView(both, inst("C"))).toEqual({ kind: "ready", busyElsewhere: true });
+    // 只剩别的实例的结束态停着：不算占用
+    expect(launchView(state({ sessions: [crashedA] }), inst("C"))).toEqual({ kind: "ready", busyElsewhere: false });
   });
 
   it("会话各阶段对应各自的视图", () => {
     const a = inst("A");
-    expect(launchView(state({ session: loading("A", 4) }), a)).toMatchObject({ kind: "loading", phase: "downloading" });
-    expect(launchView(state({ session: running("A") }), a).kind).toBe("running");
-    expect(launchView(state({ session: sessionCancelled(loading("A"), "launch-1", T0) }), a)).toMatchObject({ kind: "stopped", reason: "cancelled" });
+    expect(launchView(state({ sessions: [loading("A", 4)] }), a)).toMatchObject({ kind: "loading", phase: "downloading" });
+    expect(launchView(state({ sessions: [running("A")] }), a).kind).toBe("running");
+    expect(launchView(state({ sessions: [sessionCancelled(loading("A"), "launch-1", T0)] }), a)).toMatchObject({ kind: "stopped", reason: "cancelled" });
     const failed = sessionFailed(loading("A"), "launch-1", { code: "disk_full", params: { drive: "C:", needed_bytes: 1_073_741_824 } }, T0);
-    expect(launchView(state({ session: failed }), a)).toMatchObject({ kind: "failed", code: "disk_full" });
+    expect(launchView(state({ sessions: [failed] }), a)).toMatchObject({ kind: "failed", code: "disk_full" });
     const crashed = sessionExited(running("A"), { versionId: "A", crashed: true, killed: false }, T0 + 9000);
-    expect(launchView(state({ session: crashed }), a).kind).toBe("crashed");
+    expect(launchView(state({ sessions: [crashed] }), a).kind).toBe("crashed");
   });
 
   it("安装中：排队给出名次，进行中名次为 null，后端标记但前端没有任务时 task 为 null", () => {
@@ -245,18 +256,18 @@ describe("会话第二行文案", () => {
 
   it("spawn_failed 的第二个按钮只在实例固定了 Java 时出现；账户名取自会话", () => {
     const failed = sessionFailed(loading("A"), "launch-1", { code: "spawn_failed", params: { message: "CreateProcess error=2" } }, T0);
-    const view = launchView(state({ session: failed }), inst("A")) as Extract<LaunchView, { kind: "failed" }>;
+    const view = launchView(state({ sessions: [failed] }), inst("A")) as Extract<LaunchView, { kind: "failed" }>;
     expect(launchFailure(view, false)).toMatchObject({ title: "游戏进程无法启动", body: "CreateProcess error=2", fix: { kind: "open_logs" }, secondary: null });
     expect(launchFailure(view, true).secondary).toEqual({ kind: "auto_java", label: "改为自动选择 Java" });
     const relogin = sessionFailed(loading("A"), "launch-1", { code: "account_relogin", params: { account: "Steve" } }, T0);
-    const reloginView = launchView(state({ session: relogin }), inst("A")) as Extract<LaunchView, { kind: "failed" }>;
+    const reloginView = launchView(state({ sessions: [relogin] }), inst("A")) as Extract<LaunchView, { kind: "failed" }>;
     expect(launchFailure(reloginView, false).body).toBe("Steve 的登录已失效。");
   });
 
   it("固定 Java 的失败按固定在哪一层给出修复：全局固定改默认 Java，实例固定改实例；没说固定在哪一层抛错", () => {
     const failedWith = (code: "java_too_old" | "java_pinned_missing", params: Record<string, string | number>) => {
       const failed = sessionFailed(loading("A"), "launch-1", { code, params }, T0);
-      return launchFailure(launchView(state({ session: failed }), inst("A")) as Extract<LaunchView, { kind: "failed" }>, false);
+      return launchFailure(launchView(state({ sessions: [failed] }), inst("A")) as Extract<LaunchView, { kind: "failed" }>, false);
     };
     const old = { current: 8, major: 17, mc_version: "1.18.2" };
     expect(failedWith("java_too_old", { ...old, pinned_by: "global" })).toEqual({
@@ -285,11 +296,11 @@ describe("会话第二行文案", () => {
 
 describe("头像指示与胶囊换面", () => {
   it("24 什么都不画，32 只画角标，40 起画环", () => {
-    const loadingView = launchView(state({ session: loading("A", 4) }), inst("A"));
+    const loadingView = launchView(state({ sessions: [loading("A", 4)] }), inst("A"));
     expect(avatarIndicator(loadingView, 24)).toEqual({ type: "none" });
     expect(avatarIndicator(loadingView, 32)).toEqual({ type: "none" });
     expect(avatarIndicator(loadingView, 40)).toEqual({ type: "ring", tone: "accent", progress: 0.3, track: "launch-1" });
-    const runningView = launchView(state({ session: running("A") }), inst("A"));
+    const runningView = launchView(state({ sessions: [running("A")] }), inst("A"));
     expect(avatarIndicator(runningView, 24)).toEqual({ type: "none" });
     expect(avatarIndicator(runningView, 32)).toEqual({ type: "badge", tone: "ok" });
     expect(avatarIndicator({ kind: "broken", reason: "x", reimport: false }, 56)).toEqual({ type: "badge", tone: "warn" });
@@ -338,10 +349,10 @@ describe("头像指示与胶囊换面", () => {
 
   describe("换面前留住旧面", () => {
     const a = inst("A");
-    const prev = launchView(state({ session: loading("A", 4) }), a);
-    const cancelled = launchView(state({ session: sessionCancelled(loading("A", 4), "launch-1", T0) }), a);
-    const failed = launchView(state({ session: sessionFailed(loading("A"), "launch-1", { code: "version_broken", params: {} }, T0) }), a);
-    const runningView = launchView(state({ session: running("A") }), a);
+    const prev = launchView(state({ sessions: [loading("A", 4)] }), a);
+    const cancelled = launchView(state({ sessions: [sessionCancelled(loading("A", 4), "launch-1", T0)] }), a);
+    const failed = launchView(state({ sessions: [sessionFailed(loading("A"), "launch-1", { code: "version_broken", params: {} }, T0)] }), a);
+    const runningView = launchView(state({ sessions: [running("A")] }), a);
     const now = 50_000;
     /** 面早就落定了（挂载时就在，或落下已久）。 */
     const settledAt = (shown: number): AssemblyClock => ({ shown, lastDropAt: Number.NEGATIVE_INFINITY, firstDropAt: Number.NEGATIVE_INFINITY });
@@ -354,7 +365,7 @@ describe("头像指示与胶囊换面", () => {
       expect(holdFor(prev, failed, settledAt(2), now)?.ms).toBe(40 + 220);
       expect(holdFor(prev, failed, settledAt(1), now)?.ms).toBe(220);
       expect(holdFor(prev, failed, settledAt(0), now)).toBeNull();
-      expect(holdFor(prev, launchView(state({ session: sessionExited(running("A"), { versionId: "A", crashed: true, killed: false }, T0 + 5000) }), a), settledAt(3), now)?.exit).toBe("collapse");
+      expect(holdFor(prev, launchView(state({ sessions: [sessionExited(running("A"), { versionId: "A", crashed: true, killed: false }, T0 + 5000)] }), a), settledAt(3), now)?.exit).toBe("collapse");
     });
 
     it("坐定：未落的面隔着落位间隔依次落齐，最后一面落下 120 ms 后坐定，再停 200 ms 才换到运行面", () => {
@@ -401,14 +412,14 @@ describe("胶囊宽度：文字槽与布局测量的依据", () => {
     const a = inst("A");
     const sessions = [loading("A"), loading("A", 2), downloading(9, 480, 900 * 1024), downloading(120, 480, 10.4 * 1024 * 1024), loading("A", 6)];
     expect(new Set(sessions.map((s) => s.progress)).size).toBeGreaterThan(1);
-    const keys = sessions.map((s) => key(launchView(state({ session: s }), a)));
+    const keys = sessions.map((s) => key(launchView(state({ sessions: [s] }), a)));
     expect(new Set(keys).size).toBe(1);
-    expect(key(launchView(state({ session: running("A") }), a))).not.toBe(keys[0]);
+    expect(key(launchView(state({ sessions: [running("A")] }), a))).not.toBe(keys[0]);
   });
 
   it("运行面的计时不进依据（标题按两位小时占位），实例名进：改了名才量", () => {
-    const early = launchView(state({ session: sessionLaunched(loading("A"), "launch-1", T0 + 1000) }), inst("A"));
-    const late = launchView(state({ session: sessionLaunched(loading("A"), "launch-1", T0 - 3 * 3_600_000) }), inst("A"));
+    const early = launchView(state({ sessions: [sessionLaunched(loading("A"), "launch-1", T0 + 1000)] }), inst("A"));
+    const late = launchView(state({ sessions: [sessionLaunched(loading("A"), "launch-1", T0 - 3 * 3_600_000)] }), inst("A"));
     expect(key(early)).toBe(key(late));
     expect(key(early, "A")).not.toBe(key(early, "生存二"));
   });
@@ -416,7 +427,7 @@ describe("胶囊宽度：文字槽与布局测量的依据", () => {
   it("崩溃线索读出来前后同一个依据：副行按全部线索占位，线索到了只换字", () => {
     const crashed = sessionExited(running("A"), { versionId: "A", crashed: true, killed: false }, T0 + 5000);
     const clue = sessionCrashClue(crashed, "A", { status: "known", category: "out_of_memory" });
-    expect(key(launchView(state({ session: crashed }), inst("A")))).toBe(key(launchView(state({ session: clue }), inst("A"))));
+    expect(key(launchView(state({ sessions: [crashed] }), inst("A")))).toBe(key(launchView(state({ sessions: [clue] }), inst("A"))));
     expect(TEXT_SLOTS.crashSub).toContain(sessionDetail(clue, T0));
     expect(TEXT_SLOTS.crashSub).toContain(sessionDetail(sessionCrashClue(crashed, "A", { status: "unavailable" }), T0));
   });

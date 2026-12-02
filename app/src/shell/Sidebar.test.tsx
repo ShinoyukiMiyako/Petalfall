@@ -1497,7 +1497,7 @@ describe("侧栏", () => {
         "启动失败后点了失败卡上的修复实例",
         () => new IpcError("version_broken", "无法读取版本 JSON"),
         async () => {
-          const target = launcher.failureFix("repair");
+          const target = launcher.failureFix(String(callsOf(ipc, "launch_game")[0].taskId), "repair");
           if (!("run" in target)) throw new Error("修复实例应是命令类修复动作");
           await target.run();
         },

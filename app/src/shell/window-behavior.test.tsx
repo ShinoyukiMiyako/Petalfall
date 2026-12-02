@@ -3,9 +3,11 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONFIRM_COPY } from "../copy/flows";
-import type { Task } from "../domain/types";
-import { GAME_EXIT_EVENT } from "../ipc/launch";
+import type { SessionPhase, Task } from "../domain/types";
+import { GAME_EXIT_EVENT, type GameExitEvent } from "../ipc/launch";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
+import { sessionOf } from "../state/selectors";
+import type { SessionState } from "../state/session";
 import type { LauncherState } from "../state/store";
 import { render, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
@@ -13,7 +15,7 @@ import { bootOverrides, callsOf, configDto, deferred, emit, instanceDto, resetRe
 import { OverlayRoot } from "./overlay";
 import { ShellProvider } from "./shell";
 import { WindowPortProvider, type CloseRequestHandler, type WindowPort } from "./window";
-import { afterLaunchMove, attentionEvents, closeConfirmOptions, useAfterLaunch, useBackgroundAttention, useCloseGuard } from "./window-behavior";
+import { afterLaunchMove, afterLaunchPlan, attentionEvents, closeConfirmOptions, useAfterLaunch, useBackgroundAttention, useCloseGuard, type SessionStep } from "./window-behavior";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -103,6 +105,19 @@ const dialogButton = (text: string) => {
   return el;
 };
 
+/** 这个实例此刻的会话；没有时抛错。 */
+function sessionFor(instanceId: string): SessionState {
+  const found = sessionOf(launcher.state, instanceId);
+  if (found === null) throw new Error(`「${instanceId}」没有会话`);
+  return found;
+}
+
+/** 推送这个实例那一局的退出事件，缺省为正常退出。 */
+function exitGame(instanceId: string, patch: Partial<GameExitEvent> = {}): void {
+  const event: GameExitEvent = { session_id: sessionFor(instanceId).taskId, version_id: instanceId, exit_code: 0, crashed: false, killed: false, duration_ms: 1000, ...patch };
+  emit(GAME_EXIT_EVENT, event);
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   resetRecorder(ipc);
@@ -190,6 +205,55 @@ describe("游戏启动后的窗口动作", () => {
   });
 });
 
+const step = (taskId: string, phase: SessionPhase, reattached = false): SessionStep => ({ taskId, phase, reattached });
+
+describe("游戏启动后：按局记下最小化", () => {
+  it("A、B 都因最小化设置最小化过：B 先退不还原，A 再退才还原", () => {
+    const s0 = [step("launch-a", "launching")];
+    const s1 = [step("launch-a", "running")];
+    const a = afterLaunchPlan(s0, s1, new Set(), "minimize", 0);
+    expect(a).toEqual({ move: "minimize", minimizedFor: new Set(["launch-a"]), restore: false });
+
+    const s2 = [step("launch-a", "running"), step("launch-b", "launching")];
+    const loadingB = afterLaunchPlan(s1, s2, a.minimizedFor, "minimize", 0);
+    expect(loadingB).toEqual({ move: null, minimizedFor: new Set(["launch-a"]), restore: false });
+
+    const s3 = [step("launch-a", "running"), step("launch-b", "running")];
+    const b = afterLaunchPlan(s2, s3, loadingB.minimizedFor, "minimize", 0);
+    expect(b).toEqual({ move: "minimize", minimizedFor: new Set(["launch-a", "launch-b"]), restore: false });
+
+    const s4 = [step("launch-a", "running"), step("launch-b", "stopped")];
+    const bExited = afterLaunchPlan(s3, s4, b.minimizedFor, "minimize", 0);
+    expect(bExited).toEqual({ move: null, minimizedFor: new Set(["launch-a"]), restore: false });
+
+    const s5 = [step("launch-a", "stopped"), step("launch-b", "stopped")];
+    expect(afterLaunchPlan(s4, s5, bExited.minimizedFor, "minimize", 0)).toEqual({ move: null, minimizedFor: new Set(), restore: true });
+  });
+
+  it("收起结束态（会话从列表里拿掉）与退出一样划掉它", () => {
+    const before = [step("launch-a", "running")];
+    expect(afterLaunchPlan(before, [], new Set(["launch-a"]), "minimize", 0)).toEqual({ move: null, minimizedFor: new Set(), restore: true });
+  });
+
+  it("接回的局进入运行不最小化、不记在名下；因点启动的那一局最小化过的窗口，在那一局退出时照样还原", () => {
+    const reattached = afterLaunchPlan([], [step("reattach-1-2", "running", true)], new Set(), "close", 0);
+    expect(reattached).toEqual({ move: null, minimizedFor: new Set(), restore: false });
+
+    const s1 = [step("reattach-1-2", "running", true), step("launch-a", "running")];
+    const a = afterLaunchPlan([step("reattach-1-2", "running", true), step("launch-a", "launching")], s1, new Set(), "minimize", 0);
+    expect(a).toEqual({ move: "minimize", minimizedFor: new Set(["launch-a"]), restore: false });
+    expect(afterLaunchPlan(s1, [step("reattach-1-2", "running", true), step("launch-a", "stopped")], a.minimizedFor, "minimize", 0)).toEqual({
+      move: null,
+      minimizedFor: new Set(),
+      restore: true,
+    });
+  });
+
+  it("没因它最小化过的局退出：不去动窗口", () => {
+    expect(afterLaunchPlan([step("launch-a", "running")], [step("launch-a", "stopped")], new Set(), "minimize", 0)).toEqual({ move: null, minimizedFor: new Set(), restore: false });
+  });
+});
+
 function task(id: string, status: Task["status"], kind: Task["kind"] = "game"): Task {
   return {
     id,
@@ -219,10 +283,30 @@ function task(id: string, status: Task["status"], kind: Task["kind"] = "game"): 
 }
 
 function withTasks(tasks: Task[]): LauncherState {
-  return { session: null, tasks } as unknown as LauncherState;
+  return { sessions: [], tasks } as unknown as LauncherState;
+}
+
+/** 只带判断提醒要看的几个字段的会话。 */
+function withSessions(sessions: SessionStep[]): LauncherState {
+  return { sessions, tasks: [] } as unknown as LauncherState;
 }
 
 describe("后台提醒的事件", () => {
+  it("各局各提醒一次：A 停在崩溃卡时 B 启动失败，只为 B 提醒，A 的崩溃不再重复", () => {
+    const prev = withSessions([step("launch-a", "crashed"), step("launch-b", "launching")]);
+    const next = withSessions([step("launch-a", "crashed"), step("launch-b", "failed")]);
+    expect(attentionEvents(prev, next)).toEqual([{ kind: "launch_failed", restore: true }]);
+  });
+
+  it("两局同一拍崩溃：各算一条", () => {
+    const prev = withSessions([step("reattach-1-1", "running", true), step("reattach-2-2", "running", true)]);
+    const next = withSessions([step("reattach-1-1", "crashed", true), step("reattach-2-2", "crashed", true)]);
+    expect(attentionEvents(prev, next)).toEqual([
+      { kind: "crashed", restore: true },
+      { kind: "crashed", restore: true },
+    ]);
+  });
+
   it("进行中的任务失败提醒一次，不恢复窗口", () => {
     expect(attentionEvents(withTasks([task("a", "running")]), withTasks([task("a", "failed")]))).toEqual([{ kind: "task_failed", restore: false }]);
   });
@@ -334,11 +418,26 @@ describe("启动后的窗口行为与后台提醒", () => {
       await launcher.actions.launch("生存");
       await settle();
     });
-    expect(launcher.state.session?.phase).toBe("running");
+    expect(sessionFor("生存").phase).toBe("running");
     expect(win.port.minimize).toHaveBeenCalledTimes(1);
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 1000 }));
+    act(() => exitGame("生存"));
     await flush();
     expect(win.port.restoreWithoutFocus).toHaveBeenCalledTimes(1);
+  });
+
+  it("设置为最小化：别的会话 id 的退出事件不还原窗口", async () => {
+    bootOverrides(ipc, { instances: [instanceDto("生存")], config: configDto({ after_launch: "minimize" }) });
+    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+    await mount();
+    await act(async () => {
+      await launcher.actions.launch("生存");
+      await settle();
+    });
+    expect(win.flags.minimized).toBe(true);
+    act(() => emit(GAME_EXIT_EVENT, { session_id: "launch-old", version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 1000 } satisfies GameExitEvent));
+    await flush();
+    expect(sessionFor("生存").phase).toBe("running");
+    expect(win.port.restoreWithoutFocus).not.toHaveBeenCalled();
   });
 
   describe("最小化之后页面 hidden、动画帧停摆", () => {
@@ -362,19 +461,19 @@ describe("启动后的窗口行为与后台提醒", () => {
 
     it("游戏正常退出：窗口恢复，不等任何一帧", async () => {
       await launchThenHide();
-      act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 1000 }));
+      act(() => exitGame("生存"));
       await flush();
       expect(win.flags.minimized).toBe(false);
-      expect(launcher.state.session?.phase).toBe("stopped");
+      expect(sessionFor("生存").phase).toBe("stopped");
     });
 
     it("游戏崩溃：窗口恢复并请求任务栏提醒，不等任何一帧", async () => {
       await launchThenHide();
-      act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 }));
+      act(() => exitGame("生存", { exit_code: 1, crashed: true }));
       await flush();
       expect(win.flags.minimized).toBe(false);
       expect(win.port.requestAttention).toHaveBeenCalledTimes(1);
-      expect(launcher.state.session?.phase).toBe("crashed");
+      expect(sessionFor("生存").phase).toBe("crashed");
     });
   });
 
@@ -391,17 +490,17 @@ describe("启动后的窗口行为与后台提醒", () => {
   });
 
   it("设置为关闭：开机接回的一局不再退出；它结束后点启动的下一局照常退出", async () => {
-    bootOverrides(ipc, { instances: [instanceDto("生存")], config: configDto({ after_launch: "close" }), runningGame: { game: runningGameInfo(), broken_record: null } });
+    bootOverrides(ipc, { instances: [instanceDto("生存")], config: configDto({ after_launch: "close" }), runningGame: { games: [runningGameInfo()], broken_records: [] } });
     ipc.overrides.set("last_launch_log", () => null);
     await mount();
-    expect(launcher.state.session).toMatchObject({ phase: "running", runningSince: 1_719_999_009_000, reattached: true });
+    expect(sessionFor("生存")).toMatchObject({ phase: "running", runningSince: 1_719_999_009_000, reattached: true });
     expect(win.port.destroy).not.toHaveBeenCalled();
     expect(win.port.minimize).not.toHaveBeenCalled();
     expect(callsOf(ipc, "save_task_journal")).toHaveLength(0);
 
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 1000 }));
+    act(() => exitGame("生存"));
     await flush();
-    act(() => launcher.actions.dismissSession());
+    act(() => launcher.actions.dismissSession(sessionFor("生存").taskId));
     ipc.overrides.set("launch_game", () => ({ pid: 1 }));
     await act(async () => {
       await launcher.actions.launch("生存");
@@ -411,16 +510,38 @@ describe("启动后的窗口行为与后台提醒", () => {
   });
 
   it("设置为最小化：渲染进程重载后找回的一局不最小化，退出时也不去动窗口", async () => {
-    bootOverrides(ipc, { instances: [instanceDto("生存")], config: configDto({ after_launch: "minimize" }), runningGame: { game: runningGameInfo({ reattached: false }), broken_record: null } });
+    bootOverrides(ipc, { instances: [instanceDto("生存")], config: configDto({ after_launch: "minimize" }), runningGame: { games: [runningGameInfo({ reattached: false })], broken_records: [] } });
     ipc.overrides.set("last_launch_log", () => null);
     await mount();
-    expect(launcher.state.session).toMatchObject({ phase: "running", reattached: true });
+    expect(sessionFor("生存")).toMatchObject({ phase: "running", reattached: true });
     expect(win.port.minimize).not.toHaveBeenCalled();
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 1000 }));
+    act(() => exitGame("生存"));
     await flush();
-    expect(launcher.state.session?.phase).toBe("stopped");
+    expect(sessionFor("生存").phase).toBe("stopped");
     expect(win.port.restoreWithoutFocus).not.toHaveBeenCalled();
     expect(win.port.destroy).not.toHaveBeenCalled();
+  });
+
+  it("设置为最小化：开机接回两局都不最小化，逐局退出也不去动窗口", async () => {
+    bootOverrides(ipc, {
+      instances: [instanceDto("生存"), instanceDto("创造")],
+      config: configDto({ after_launch: "minimize" }),
+      runningGame: { games: [runningGameInfo(), runningGameInfo({ session_id: "reattach-4343-133000000000000001", version_id: "创造", pid: 4343 })], broken_records: [] },
+    });
+    ipc.overrides.set("last_launch_log", () => null);
+    await mount();
+    expect(launcher.state.sessions.map((s) => [s.taskId, s.phase, s.reattached])).toEqual([
+      ["reattach-4242-133000000000000000", "running", true],
+      ["reattach-4343-133000000000000001", "running", true],
+    ]);
+    expect(win.port.minimize).not.toHaveBeenCalled();
+    act(() => exitGame("创造"));
+    await flush();
+    act(() => exitGame("生存"));
+    await flush();
+    expect(launcher.state.sessions.map((s) => s.phase)).toEqual(["stopped", "stopped"]);
+    expect(win.port.minimize).not.toHaveBeenCalled();
+    expect(win.port.restoreWithoutFocus).not.toHaveBeenCalled();
   });
 
   it("设置为保持打开：进入运行时不动窗口", async () => {
@@ -443,10 +564,34 @@ describe("启动后的窗口行为与后台提醒", () => {
       await launcher.actions.launch("生存");
       await settle();
     });
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 }));
+    act(() => exitGame("生存", { exit_code: 1, crashed: true }));
     await flush();
     expect(win.port.restoreWithoutFocus).toHaveBeenCalledTimes(1);
     expect(win.port.requestAttention).toHaveBeenCalledTimes(1);
+  });
+
+  it("后台时接回的两局先后崩溃：各提醒一次，先崩溃那一局停着的崩溃卡不再重复提醒", async () => {
+    win = fakeWindow({ focused: false, minimized: true });
+    bootOverrides(ipc, {
+      instances: [instanceDto("生存"), instanceDto("创造")],
+      runningGame: { games: [runningGameInfo(), runningGameInfo({ session_id: "reattach-4343-133000000000000001", version_id: "创造", pid: 4343 })], broken_records: [] },
+    });
+    ipc.overrides.set("last_launch_log", () => null);
+    ipc.overrides.set("last_crash", () => null);
+    await mount();
+    expect(launcher.state.sessions).toHaveLength(2);
+
+    act(() => exitGame("生存", { exit_code: 1, crashed: true }));
+    await flush();
+    expect(win.port.restoreWithoutFocus).toHaveBeenCalledTimes(1);
+    expect(win.port.requestAttention).toHaveBeenCalledTimes(1);
+
+    act(() => exitGame("创造", { exit_code: 1, crashed: true }));
+    await flush();
+    expect(launcher.state.sessions.map((s) => s.phase)).toEqual(["crashed", "crashed"]);
+    expect(win.port.requestAttention).toHaveBeenCalledTimes(2);
+    // 第一次已把窗口还原出来，第二次只闪任务栏
+    expect(win.port.restoreWithoutFocus).toHaveBeenCalledTimes(1);
   });
 
   it("窗口在前台时崩溃：不打扰任务栏", async () => {
@@ -457,9 +602,9 @@ describe("启动后的窗口行为与后台提醒", () => {
       await launcher.actions.launch("生存");
       await settle();
     });
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 }));
+    act(() => exitGame("生存", { exit_code: 1, crashed: true }));
     await flush();
-    expect(launcher.state.session?.phase).toBe("crashed");
+    expect(sessionFor("生存").phase).toBe("crashed");
     expect(win.port.requestAttention).not.toHaveBeenCalled();
   });
 });

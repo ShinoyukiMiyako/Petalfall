@@ -16,6 +16,7 @@ import { ShellProvider } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import type { SettingsSection } from "../../state/route";
+import { sessionById } from "../../state/selectors";
 import { useUpdater, type UpdaterApi } from "../../state/updater/useUpdater";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
@@ -109,7 +110,8 @@ describe("设置页按片订阅", () => {
     await flush();
     const [task] = launcher.state.tasks;
     expect(task.status).toBe("running");
-    expect(launcher.state.session).toMatchObject({ instanceId: "创造", phase: "running" });
+    expect(launcher.state.sessions).toEqual([expect.objectContaining({ instanceId: "创造", phase: "running" })]);
+    const [{ taskId: sessionId }] = launcher.state.sessions;
     // 分区内容确实画出来了，而不是停在载入门的骨架上
     expect([...document.querySelectorAll("h2, h3")].map((h) => h.textContent)).toContain(heading);
 
@@ -119,11 +121,11 @@ describe("设置页按片订阅", () => {
         emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 20, finished: i, bytes: i * 1000, total_bytes: 20_000, speed: 1_000_000 });
       });
       act(() => {
-        emit(GAME_LOG_EVENT, { version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
+        emit(GAME_LOG_EVENT, { session_id: sessionId, version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
       });
     }
     expect(launcher.state.tasks[0].progress).toBe(1);
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(sessionById(launcher.state, sessionId)?.logs).toHaveLength(20);
     expect(commits).toBe(0);
   });
 

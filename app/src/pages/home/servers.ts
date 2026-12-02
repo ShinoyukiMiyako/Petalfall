@@ -4,6 +4,7 @@ import type { InstanceSummary } from "../../domain/adapt";
 import { MENU_MAX_ACTIONS } from "../../ui/Menu";
 import type { KnownServerDto, PinnedServerDto, ServerStatusDto } from "../../state/queries/home";
 import type { ResourceStatus } from "../../state/resource";
+import type { SessionState } from "../../state/session";
 
 /** 信号格数的延迟分界（毫秒）：< 60 四格、< 120 三格、< 200 两格，其余一格。 */
 export const SIGNAL_THRESHOLDS_MS = [60, 120, 200] as const;
@@ -181,10 +182,23 @@ export function defaultJoinChoice(candidates: readonly InstanceSummary[], select
   return first === undefined ? null : first.id;
 }
 
-/** 占着游戏进程的那一局：实例 id 与它在加载还是运行。 */
+/** 占着游戏进程的一局：实例 id 与它在加载还是运行。 */
 export interface BusySession {
   instanceId: string;
   phase: "loading" | "running";
+}
+
+/** 加载或运行中的各局（按开局先后）只留实例 id 与在加载还是运行。 */
+export function busySessions(active: readonly Pick<SessionState, "instanceId" | "phase">[]): BusySession[] {
+  return active.map((session) => ({ instanceId: session.instanceId, phase: session.phase === "running" ? "running" : "loading" }));
+}
+
+/**
+ * 两份占用列表逐项的实例与阶段都相同。订阅时按值比较：会话因下载进度与游戏日志每 100 ms 换一份，
+ * 映射出的对象每次都是新的，按引用比较会让订阅它的卡片跟着重渲染。
+ */
+export function sameBusySessions(a: readonly BusySession[], b: readonly BusySession[]): boolean {
+  return a.length === b.length && a.every((item, i) => item.instanceId === b[i].instanceId && item.phase === b[i].phase);
 }
 
 /**
@@ -194,11 +208,13 @@ export interface BusySession {
 export type JoinBlock = { kind: "busy"; phase: BusySession["phase"] } | { kind: "moving" } | { kind: "backingUp" } | { kind: "inherited"; usedBy: string };
 
 /**
- * 能拿来加入为 null。别的实例占着游戏进程不算：照常启动，由启动拦截弹替换确认。savesBusy 是存档正忙的实例 id。
+ * 能拿来加入为 null。busy 是加载或运行中的各局，只看这个实例自己的那一局；别的实例占着游戏进程不算：照常启动，
+ * 由启动拦截弹替换确认。savesBusy 是存档正忙的实例 id。
  * 移动与启动胶囊、存档行「进入」同一口径：看实例的 activity，排在存档与基底之前。
  */
-export function joinBlock(inst: Pick<InstanceSummary, "id" | "usedBy" | "activity">, busy: BusySession | null, savesBusy: readonly string[]): JoinBlock | null {
-  if (busy !== null && busy.instanceId === inst.id) return { kind: "busy", phase: busy.phase };
+export function joinBlock(inst: Pick<InstanceSummary, "id" | "usedBy" | "activity">, busy: readonly BusySession[], savesBusy: readonly string[]): JoinBlock | null {
+  const own = busy.find((session) => session.instanceId === inst.id);
+  if (own !== undefined) return { kind: "busy", phase: own.phase };
   if (inst.activity === "moving") return { kind: "moving" };
   if (savesBusy.includes(inst.id)) return { kind: "backingUp" };
   if (inst.usedBy !== null) return { kind: "inherited", usedBy: inst.usedBy };
@@ -231,7 +247,7 @@ export type JoinPlan =
  * 行上的「加入」怎么走。记住的实例只有仍在实例列表里、就绪、版本支持加入服务器时才算数（被删除或换了游戏目录后
  * 同名的未必是同一个），否则按没记住处理。别的实例在运行时照常直接启动，由启动拦截弹替换确认。
  */
-export function joinPlan(remembered: string | null, instances: readonly InstanceSummary[], busy: BusySession | null, savesBusy: readonly string[]): JoinPlan {
+export function joinPlan(remembered: string | null, instances: readonly InstanceSummary[], busy: readonly BusySession[], savesBusy: readonly string[]): JoinPlan {
   if (remembered === null) return { kind: "pick" };
   const inst = instances.find((i) => i.id === remembered);
   if (inst === undefined || !canJoinWith(inst)) return { kind: "pick" };

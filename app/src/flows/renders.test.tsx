@@ -13,6 +13,7 @@ import { OverlayRoot } from "../shell/overlay";
 import { ShellProvider } from "../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../state/appearance";
 import { LauncherProvider, useLauncher, useLauncherSelector, type LauncherApi } from "../state/launcher";
+import { sessionById } from "../state/selectors";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { accountDto, bootOverrides, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
@@ -111,22 +112,23 @@ async function mountBusy(flow: ReactNode, open?: () => Promise<void>) {
   await flush();
   const [task] = launcher.state.tasks;
   expect(task.status).toBe("running");
-  expect(launcher.state.session).toMatchObject({ instanceId: "创造", phase: "running" });
+  expect(launcher.state.sessions).toEqual([expect.objectContaining({ instanceId: "创造", phase: "running" })]);
   return task;
 }
 
 function stream(taskId: string) {
+  const [{ taskId: sessionId }] = launcher.state.sessions;
   commits = 0;
   for (let i = 1; i <= 20; i++) {
     act(() => {
       emit(CORE_EVENT, { kind: "download", task_id: `${taskId}#1`, total: 20, finished: i, bytes: i * 1000, total_bytes: 20_000, speed: 1_000_000 });
     });
     act(() => {
-      emit(GAME_LOG_EVENT, { version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
+      emit(GAME_LOG_EVENT, { session_id: sessionId, version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
     });
   }
   expect(launcher.state.tasks[0].progress).toBe(1);
-  expect(launcher.state.session?.logs).toHaveLength(20);
+  expect(sessionById(launcher.state, sessionId)?.logs).toHaveLength(20);
 }
 
 const dialogTitle = () => document.querySelector("[role='dialog'] h2")?.textContent;

@@ -11,6 +11,7 @@ import { PHASE_LABEL } from "../copy/flows";
 import { LAUNCH_PHASE_EVENT } from "../ipc/launch";
 import { COMPLETION_HOLD_S } from "../lib/progress-display";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
+import type { SessionState } from "../state/session";
 import { render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, cancelledError, deferred, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
@@ -69,9 +70,14 @@ async function launch(): Promise<string> {
     void launcher.actions.launch("生存");
     await settle();
   });
-  const session = launcher.state.session;
-  if (session === null) throw new Error("启动后应有会话");
-  return session.taskId;
+  return soleSession().taskId;
+}
+
+/** 此刻唯一的那一局；同一实例再开一局时换掉它自己那条结束态，这里始终恰好一局。 */
+function soleSession(): SessionState {
+  const all = launcher.state.sessions;
+  if (all.length !== 1) throw new Error(`应恰好一条会话，实为 ${all.length} 条`);
+  return all[0];
 }
 
 function islandButton(): HTMLButtonElement {
@@ -146,7 +152,7 @@ it("加载走完进入运行：底边进度条与详情里的进度环推到满�
   expect(ring()?.textContent).toBe("91%");
 
   emitPhase(taskId, "running", 8);
-  expect(launcher.state.session?.phase).toBe("running");
+  expect(soleSession().phase).toBe("running");
   // 收尾这一拍里进度条还在原处、向满格走；没有收尾的话它在进入运行的那一刻就开始淡出，120 ms 后已经撤下
   const offsets: number[] = [];
   const holdFrames = Math.floor((COMPLETION_HOLD_S * 1000) / FRAME_MS) - 1;
@@ -288,10 +294,10 @@ it("停下的一局还留在岛上时再启动：新的一局从 0% 起步，字
   await stepFrames(40);
   expect(barPercent()).toBe(30);
   await act(async () => {
-    await launcher.actions.stop();
+    await launcher.actions.stop(a);
     await settle();
   });
-  expect(launcher.state.session).toMatchObject({ phase: "stopped", stopReason: "cancelled" });
+  expect(soleSession()).toMatchObject({ phase: "stopped", stopReason: "cancelled" });
   // 进度条淡出撤下；停下的这一局还要在岛上留一会儿，岛不退场
   await stepFrames(20);
   expect(barOffset()).toBeNull();

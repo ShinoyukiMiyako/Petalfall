@@ -6,9 +6,9 @@ import { ACTION_ERROR } from "../../copy/flows";
 import type { Account } from "../../domain/adapt";
 import { useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
-import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
+import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { MANUAL_LOGIN } from "../../state/login";
-import { busyInstanceId } from "../../state/selectors";
+import { activeSessions } from "../../state/selectors";
 import { ACCOUNTS_COPY } from "./copy";
 import { deleteConfirm } from "./model";
 
@@ -30,8 +30,9 @@ export interface AccountActions {
  * 账户列表一变时页面正文也不会因为这里的订阅在同步提交里跟着重渲染。
  */
 export function useAccountActions(accounts: readonly Account[], currentAccountId: string | null): AccountActions {
-  // 正在运行的游戏用的是哪个账户：删除确认要说明游戏不受影响
-  const gameAccount = useLauncherSelector((s) => (busyInstanceId(s) !== null && s.session !== null ? s.session.accountUuid : null));
+  // 加载或运行中的各局用的账户：删除其中任一个时确认要说明游戏不受影响。只取账户 uuid 这串原始值，
+  // 会话因日志与进度换引用时不跟着重渲染
+  const gameAccounts = useLauncherSelector((s) => activeSessions(s).map((session) => session.accountUuid), shallowArrayEqual);
   const actions = useLauncherActions();
   const { confirm, copyText } = useShell();
   const run = useRunner();
@@ -40,7 +41,7 @@ export function useAccountActions(accounts: readonly Account[], currentAccountId
   const switchTo = (uuid: string) => void run(() => actions.selectAccount(uuid), ACTION_ERROR.selectAccount);
 
   const remove = (account: Account) => {
-    const copy = deleteConfirm(account, accounts, currentAccountId, gameAccount === account.uuid);
+    const copy = deleteConfirm(account, accounts, currentAccountId, gameAccounts.includes(account.uuid));
     void confirm({ ...copy, tone: "danger" }).then((ok) => {
       if (ok) void run(() => actions.removeAccount(account.uuid), ACTION_ERROR.removeAccount);
     });

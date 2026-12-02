@@ -148,7 +148,7 @@ pub fn run() {
             commands::instances::recover_moves_in_background(app.handle());
             // -- launch --
             app.manage(commands::launch::RunningGame::default());
-            // 门面与实例占用表都已就位；前端加载要几百毫秒，接回赶在它之前占住占用槽。
+            // 门面与实例占用表都已就位；前端加载要几百毫秒，接回的各局赶在它之前进会话表，启动先等接回做完。
             commands::launch::reattach_in_background(app.handle());
             // -- accounts --
             app.manage(commands::accounts::MicrosoftLoginSlot::default());

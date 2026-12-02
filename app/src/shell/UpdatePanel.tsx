@@ -16,7 +16,7 @@ import { useMounted } from "../lib/useMounted";
 import { cx } from "../lib/util";
 import { useLauncherActions, useLauncherSelector } from "../state/launcher";
 import { useOnline } from "../state/online";
-import { busyInstanceId } from "../state/selectors";
+import { anyGameActive } from "../state/selectors";
 import { downloadFraction, hasPanel, phaseUpdate, supportedChannels, type DownloadRefusal, type UpdateInfo, type UpdaterChannels, type UpdaterPhase } from "../state/updater/machine";
 import { useDownloadHold } from "../state/updater/useDownloadHold";
 import { useUpdater } from "../state/updater/useUpdater";
@@ -175,7 +175,7 @@ export interface UpdatePanelProps {
 
 export function UpdatePanel({ open, onClose }: UpdatePanelProps) {
   const actions = useLauncherActions();
-  const gameRunning = useLauncherSelector((s) => busyInstanceId(s) !== null);
+  const gameRunning = useLauncherSelector(anyGameActive);
   const { installUpdate } = useShell();
   const run = useRunner();
   const online = useOnline();

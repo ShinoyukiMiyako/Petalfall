@@ -9,12 +9,13 @@ import { REFLOW_PAUSED_ATTR } from "../lib/reflow";
 import type { Appearance } from "../domain/types";
 import { IpcError } from "../ipc/errors";
 import type { InstanceDto } from "../ipc/instances";
+import { GAME_EXIT_EVENT, type GameExitEvent } from "../ipc/launch";
 import { DEFAULT_APPEARANCE, AppearanceProvider } from "../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
 import { activeAccount } from "../state/selectors";
 import { fakeAnimate, keydown, render, stubMatchMedia, stubMediaQueries, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { accountDto, bootOverrides, callsOf, configDto, instanceDto, resetRecorder, settle } from "../test/launcher";
+import { accountDto, bootOverrides, callsOf, configDto, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
 import { ChromeProvider, type ChromeApi } from "./chrome";
 import { CommandPalette } from "./CommandPalette";
 import { PALETTE_COPY } from "../copy/shell";
@@ -224,7 +225,7 @@ describe("命令面板", () => {
       await launcher.actions.launch("生存");
       await settle();
     });
-    expect(launcher.state.session).toMatchObject({ instanceId: "生存", phase: "failed" });
+    expect(launcher.state.sessions).toMatchObject([{ instanceId: "生存", phase: "failed" }]);
     if (rescanned !== null) {
       ipc.overrides.set("list_instances", () => [instanceDto("生存", { last_played_at: 100, ...rescanned }), instanceDto("创造", { last_played_at: 900 }), instanceDto("空岛")]);
       await act(async () => {
@@ -248,7 +249,7 @@ describe("命令面板", () => {
       await launcher.actions.launch("生存");
       await settle();
     });
-    const target = launcher.actions.failureFix("repair");
+    const target = launcher.actions.failureFix(launcher.state.sessions[0].taskId, "repair");
     if (!("run" in target)) throw new Error("修复实例应是命令类修复动作");
     await act(async () => {
       await target.run();
@@ -256,13 +257,47 @@ describe("命令面板", () => {
     });
     expect(callsOf(ipc, "repair_instance")).toHaveLength(1);
     expect(launcher.state.instances.find((i) => i.id === "生存")?.status).toBe("installing");
-    expect(launcher.state.session).toMatchObject({ instanceId: "生存", phase: "failed" });
+    expect(launcher.state.sessions).toMatchObject([{ instanceId: "生存", phase: "failed" }]);
     act(() => shell.openPalette());
     await flush();
     const labels = options().map((o) => o.textContent);
     expect(labels.some((l) => l?.startsWith(LAUNCH_COPY.group("生存")))).toBe(false);
     // 「生存」确实是当前实例：不是因为面板没有当前实例才不给
     expect(labels.some((l) => l !== null && l.startsWith("生存") && l.includes(PALETTE_COPY.currentHint))).toBe(true);
+  });
+
+  it("两局并存：当前实例取状态岛收起时显示的那一局，崩溃之后才开的一局进入运行后排在没收起的崩溃卡前面，不看选中的实例", async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+    ipc.overrides.set("last_crash", () => null);
+    await mount();
+    await act(async () => {
+      await launcher.actions.launch("生存");
+      await settle();
+    });
+    const crashed = launcher.state.sessions[0];
+    act(() => emit(GAME_EXIT_EVENT, { session_id: crashed.taskId, version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 } satisfies GameExitEvent));
+    await flush();
+    await act(async () => {
+      await launcher.actions.launch("创造");
+      await settle();
+    });
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      ["生存", "crashed"],
+      ["创造", "running"],
+    ]);
+    // 选中崩溃的那个实例：当前实例仍取状态岛显示的那一局，不跟着选中的走
+    await act(async () => {
+      await launcher.actions.selectInstance("生存");
+      await settle();
+    });
+    expect(launcher.state.selectedInstanceId).toBe("生存");
+    act(() => shell.openPalette());
+    await flush();
+    const current = options()
+      .map((o) => o.textContent)
+      .filter((l) => l !== null && l.includes(PALETTE_COPY.currentHint));
+    expect(current).toHaveLength(1);
+    expect(current[0]?.startsWith("创造")).toBe(true);
   });
 
   it("Tab 不把焦点带出输入框；Esc 关闭并把焦点还给打开前的元素", async () => {

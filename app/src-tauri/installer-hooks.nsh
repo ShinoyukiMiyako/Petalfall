@@ -151,6 +151,8 @@ FunctionEnd
     RMDir /r "${ROOT}\templates"
     ; 移实例的日志，没收尾的移动也在里面
     RMDir /r "${ROOT}\moves"
+    ; 同时有几局时多出来的接回记录，读不懂改名留下的也在里面
+    RMDir /r "${ROOT}\running-games"
     Delete "${ROOT}\data-format.json"
     RMDir "${ROOT}"
   ${EndIf}

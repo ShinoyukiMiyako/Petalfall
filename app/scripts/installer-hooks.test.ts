@@ -133,6 +133,8 @@ describe("卸载钩子的删除名单", () => {
     expect(readSource("crates/petalfall-core/src/art/mod.rs")).toContain(`self.data_dir().join("${cacheDir}")`);
     // 移实例的日志目录挂在数据根下；游戏目录里的中间产物另在 .petalfall/moving，不归这里删
     expect(readSource("crates/petalfall-core/src/move_journal.rs")).toContain("data_dir.join(MOVES_DIR)");
+    // 多出来的接回记录与旧位置那一份一样挂在数据根下
+    expect(readSource(reattachSource)).toContain("self.data_dir().join(RUNNING_GAMES_DIR)");
     expect(targets(body, "RMDir /r")).toEqual(
       [
         rustConst("app/src-tauri/src/logging.rs", "LOGS_DIR"),
@@ -141,6 +143,7 @@ describe("卸载钩子的删除名单", () => {
         rustConst("crates/petalfall-core/src/authlib.rs", "AGENT_DIR"),
         rustConst("crates/petalfall-core/src/template.rs", "TEMPLATES_DIR"),
         rustConst("crates/petalfall-core/src/move_journal.rs", "MOVES_DIR"),
+        rustConst(reattachSource, "RUNNING_GAMES_DIR"),
       ].sort(),
     );
     // 上面只数了带子目录名的写法，这里确认整份脚本没有别的递归删除

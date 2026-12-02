@@ -26,6 +26,13 @@ function runnable(target: FailureFixTarget): { run: () => Promise<void>; errorTi
   return target;
 }
 
+/** 停在失败卡上的那一局的会话 id：修复动作凭它找那一局。 */
+function failedSessionId(store: LauncherStore): string {
+  const failed = store.getState().sessions.filter((s) => s.phase === "failed");
+  if (failed.length !== 1) throw new Error(`应恰好有一局停在失败卡上，实际 ${failed.length} 局`);
+  return failed[0].taskId;
+}
+
 /** 在假后端走一次微软登录，让账户库里有 Mock_Player。 */
 async function loginMockPlayer(): Promise<void> {
   const login = Promise.resolve(accountHandlers.microsoft_login({}));
@@ -75,12 +82,11 @@ describe("以离线方式进单人：状态容器", () => {
     const store = await storeWith(MOCK_PLAYER, "Mock_Player");
     failNextMockLaunch("account_service_down", { account: "Mock_Player", status: 503 });
     await store.actions.launch("生存");
-    const failed = store.getState().session;
-    expect(failed).toMatchObject({ phase: "failed", accountUuid: MOCK_PLAYER, failure: { code: "account_service_down", params: { account: "Mock_Player", status: 503 } } });
+    expect(store.getState().sessions).toMatchObject([{ phase: "failed", accountUuid: MOCK_PLAYER, failure: { code: "account_service_down", params: { account: "Mock_Player", status: 503 } } }]);
     // 失败通知只放第一个按钮「重试」
     expect(store.getState().toasts.filter((t) => t.tone === "error").map((t) => [t.title, t.body, t.action?.label])).toEqual([["「生存」启动失败", "微软登录服务暂时不可用", "重试"]]);
 
-    const target = runnable(store.actions.failureFix("launch_offline_once"));
+    const target = runnable(store.actions.failureFix(failedSessionId(store), "launch_offline_once"));
     expect(target.errorTitle).toBe(ACTION_ERROR.launch("生存"));
     await target.run();
 
@@ -88,7 +94,7 @@ describe("以离线方式进单人：状态容器", () => {
       { accountUuid: MOCK_PLAYER, offlineFallback: false },
       { accountUuid: MOCK_PLAYER, offlineFallback: true },
     ]);
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "running", accountUuid: MOCK_PLAYER, failure: null });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "running", accountUuid: MOCK_PLAYER, failure: null }]);
     const copy = TOAST_COPY.offlineLaunched("生存");
     expect(infoToasts(store)).toEqual([[copy.title, copy.body]]);
     expect(copy.title).toBe("「生存」以离线方式启动");
@@ -99,14 +105,14 @@ describe("以离线方式进单人：状态容器", () => {
     const store = await storeWith(MOCK_PLAYER, "Mock_Player");
     failNextMockLaunch("account_refresh_network", { account: "Mock_Player" });
     await store.actions.launch("生存");
-    expect(store.getState().session).toMatchObject({ phase: "failed", failure: { code: "account_refresh_network" } });
+    expect(store.getState().sessions).toMatchObject([{ phase: "failed", failure: { code: "account_refresh_network" } }]);
 
-    await runnable(store.actions.failureFix("retry")).run();
+    await runnable(store.actions.failureFix(failedSessionId(store), "retry")).run();
     expect(launchArgs()).toEqual([
       { accountUuid: MOCK_PLAYER, offlineFallback: false },
       { accountUuid: MOCK_PLAYER, offlineFallback: false },
     ]);
-    expect(store.getState().session).toMatchObject({ phase: "running" });
+    expect(store.getState().sessions).toMatchObject([{ phase: "running" }]);
     expect(infoToasts(store)).toEqual([]);
   });
 
@@ -114,7 +120,7 @@ describe("以离线方式进单人：状态容器", () => {
     const store = await storeWith(YOZAKURA, "Yozakura", "authlib_injector");
     failNextMockLaunch("account_service_down", { account: "Yozakura", status: 503 });
     await store.actions.launch("生存");
-    expect(store.getState().session).toMatchObject({ phase: "failed", accountKind: "authlib", failure: { code: "account_service_down" } });
+    expect(store.getState().sessions).toMatchObject([{ phase: "failed", accountKind: "authlib", failure: { code: "account_service_down" } }]);
     expect(store.getState().toasts.filter((t) => t.tone === "error").map((t) => [t.title, t.body, t.action?.label])).toEqual([["「生存」启动失败", "登录服务暂时不可用", "重试"]]);
   });
 
@@ -123,10 +129,10 @@ describe("以离线方式进单人：状态容器", () => {
     const store = await storeWith(MOCK_PLAYER, "Mock_Player");
     failNextMockLaunch("account_app_not_approved", { account: "Mock_Player" });
     await store.actions.launch("生存");
-    expect(store.getState().session).toMatchObject({ phase: "failed", stageIndex: 0, failure: { code: "account_app_not_approved", params: { account: "Mock_Player" } } });
+    expect(store.getState().sessions).toMatchObject([{ phase: "failed", stageIndex: 0, failure: { code: "account_app_not_approved", params: { account: "Mock_Player" } } }]);
     const toast = store.getState().toasts.find((t) => t.tone === "error");
     expect(toast).toMatchObject({ title: "「生存」启动失败", body: "登录应用未获批准", action: { label: "打开设置", to: { page: "settings", section: "general" } } });
-    expect(store.actions.failureFix("open_client_id_settings")).toEqual({ to: { page: "settings", section: "general" } });
+    expect(store.actions.failureFix(failedSessionId(store), "open_client_id_settings")).toEqual({ to: { page: "settings", section: "general" } });
     expect(launchArgs()).toEqual([{ accountUuid: MOCK_PLAYER, offlineFallback: false }]);
   });
 
@@ -135,7 +141,7 @@ describe("以离线方式进单人：状态容器", () => {
     const store = await storeWith(MOCK_PLAYER, "Mock_Player");
     failNextMockLaunch("account_client_id_missing", { account: "Mock_Player" });
     await store.actions.launch("生存");
-    expect(store.getState().session).toMatchObject({ phase: "failed", stageIndex: 0, failure: { code: "account_client_id_missing", params: { account: "Mock_Player" } } });
+    expect(store.getState().sessions).toMatchObject([{ phase: "failed", stageIndex: 0, failure: { code: "account_client_id_missing", params: { account: "Mock_Player" } } }]);
     const toast = store.getState().toasts.find((t) => t.tone === "error");
     expect(toast).toMatchObject({ title: "「生存」启动失败", body: "此版本未内置微软登录", action: { label: "打开设置", to: { page: "settings", section: "general" } } });
     expect(launchArgs()).toEqual([{ accountUuid: MOCK_PLAYER, offlineFallback: false }]);
@@ -147,12 +153,12 @@ describe("以离线方式进单人：状态容器", () => {
     await store.actions.launch("生存");
     const before = store.getState().toasts.length;
 
-    await runnable(store.actions.failureFix("launch_offline_once")).run();
+    await runnable(store.actions.failureFix(failedSessionId(store), "launch_offline_once")).run();
     expect(launchArgs().map((a) => a.offlineFallback)).toEqual([false, true]);
-    expect(store.getState().session).toMatchObject({ phase: "failed", accountUuid: YOZAKURA, failure: { code: "account_relogin", params: { account: "Yozakura" } } });
+    expect(store.getState().sessions).toMatchObject([{ phase: "failed", accountUuid: YOZAKURA, failure: { code: "account_relogin", params: { account: "Yozakura" } } }]);
     const added = store.getState().toasts.slice(before);
     expect(added.map((t) => [t.tone, t.title, t.body, t.action?.label])).toEqual([["error", "「生存」启动失败", "需要重新登录", "重新登录"]]);
-    expect("run" in store.actions.failureFix("relogin")).toBe(true);
+    expect("run" in store.actions.failureFix(failedSessionId(store), "relogin")).toBe(true);
     expect(infoToasts(store)).toEqual([]);
   });
 
@@ -163,7 +169,7 @@ describe("以离线方式进单人：状态容器", () => {
     // 后端重开：内存里的失败记录随之没了
     resetMocks();
 
-    const outcome = await runnable(store.actions.failureFix("launch_offline_once"))
+    const outcome = await runnable(store.actions.failureFix(failedSessionId(store), "launch_offline_once"))
       .run()
       .then(
         () => null,
@@ -171,7 +177,7 @@ describe("以离线方式进单人：状态容器", () => {
       );
     expect(outcome).toBeInstanceOf(IpcError);
     expect(outcome).toMatchObject({ code: "invalid_argument", detail: { field: "offlineFallback", reason: "no_recent_failure", account: "Hanami_Walker" } });
-    expect(store.getState().session).toBeNull();
+    expect(store.getState().sessions).toEqual([]);
     expect(launchArgs().map((a) => a.offlineFallback)).toEqual([false, true]);
   });
 
@@ -182,14 +188,14 @@ describe("以离线方式进单人：状态容器", () => {
     const world = { kind: "singleplayer", world_dir_name: "New World" } as const;
     failNextMockLaunch("account_service_down", { account: "Mock_Player", status: 503 });
     await store.actions.quickPlay("樱花生存", world);
-    expect(store.getState().session).toMatchObject({ phase: "failed", quickPlay: world, failure: { code: "account_service_down" } });
+    expect(store.getState().sessions).toMatchObject([{ phase: "failed", quickPlay: world, failure: { code: "account_service_down" } }]);
 
-    await runnable(store.actions.failureFix("launch_offline_once")).run();
+    await runnable(store.actions.failureFix(failedSessionId(store), "launch_offline_once")).run();
     expect(callsOf(ipc, "launch_game").map((args) => [args.offlineFallback, args.quickPlay])).toEqual([
       [false, world],
       [true, world],
     ]);
-    expect(store.getState().session).toMatchObject({ instanceId: "樱花生存", phase: "running", quickPlay: world, failure: null });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "樱花生存", phase: "running", quickPlay: world, failure: null }]);
   });
 
   it("直达服务器时服务故障：以离线方式进单人丢掉服务器目标，按普通启动进标题画面", async () => {
@@ -198,14 +204,14 @@ describe("以离线方式进单人：状态容器", () => {
     const server = { kind: "multiplayer", address: "play.example" } as const;
     failNextMockLaunch("account_refresh_network", { account: "Mock_Player" });
     await store.actions.quickPlay("樱花生存", server);
-    expect(store.getState().session).toMatchObject({ phase: "failed", quickPlay: server, failure: { code: "account_refresh_network" } });
+    expect(store.getState().sessions).toMatchObject([{ phase: "failed", quickPlay: server, failure: { code: "account_refresh_network" } }]);
 
-    await runnable(store.actions.failureFix("launch_offline_once")).run();
+    await runnable(store.actions.failureFix(failedSessionId(store), "launch_offline_once")).run();
     expect(callsOf(ipc, "launch_game").map((args) => [args.offlineFallback, args.quickPlay])).toEqual([
       [false, server],
       [true, null],
     ]);
-    expect(store.getState().session).toMatchObject({ instanceId: "樱花生存", phase: "running", quickPlay: null, failure: null });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "樱花生存", phase: "running", quickPlay: null, failure: null }]);
   });
 
   it("失败通知还留着时另一局已经开起来：不发起启动，也不把那一局的会话冲掉", async () => {
@@ -213,14 +219,18 @@ describe("以离线方式进单人：状态容器", () => {
     const store = await storeWith(MOCK_PLAYER, "Mock_Player");
     failNextMockLaunch("account_service_down", { account: "Mock_Player", status: 503 });
     await store.actions.launch("生存");
-    const stale = runnable(store.actions.failureFix("launch_offline_once"));
+    const stale = runnable(store.actions.failureFix(failedSessionId(store), "launch_offline_once"));
     ipc.overrides.set("list_instances", () => [instanceDto("生存"), instanceDto("1.21")]);
     await store.actions.refreshInstances();
     await store.actions.launch("1.21");
-    expect(store.getState().session).toMatchObject({ instanceId: "1.21", phase: "running" });
+    const both = [
+      { instanceId: "生存", phase: "failed" },
+      { instanceId: "1.21", phase: "running" },
+    ];
+    expect(store.getState().sessions).toMatchObject(both);
 
     await expect(stale.run()).rejects.toThrow("「1.21」的游戏正在运行，先结束游戏");
-    expect(store.getState().session).toMatchObject({ instanceId: "1.21", phase: "running" });
+    expect(store.getState().sessions).toMatchObject(both);
     expect(launchArgs()).toHaveLength(2);
   });
 
@@ -229,12 +239,12 @@ describe("以离线方式进单人：状态容器", () => {
     const store = await storeWith(MOCK_PLAYER, "Mock_Player");
     failNextMockLaunch("account_service_down", { account: "Mock_Player", status: 503 });
     await store.actions.launch("生存");
-    const stale = runnable(store.actions.failureFix("launch_offline_once"));
-    await runnable(store.actions.failureFix("retry")).run();
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "running" });
+    const stale = runnable(store.actions.failureFix(failedSessionId(store), "launch_offline_once"));
+    await runnable(store.actions.failureFix(failedSessionId(store), "retry")).run();
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "running" }]);
 
     await stale.run();
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "running" });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "running" }]);
     expect(launchArgs()).toHaveLength(2);
   });
 
@@ -265,7 +275,7 @@ describe("以离线方式进单人：状态容器", () => {
     ipc.overrides.set("list_instances", () => [instanceDto("生存", broken)]);
     await store.actions.refreshInstances();
 
-    const target = runnable(store.actions.failureFix("launch_offline_once"));
+    const target = runnable(store.actions.failureFix(failedSessionId(store), "launch_offline_once"));
     expect(target.errorTitle).toBe(ACTION_ERROR.launch("生存"));
     await expect(target.run()).rejects.toMatchObject({ message });
     expect(launchArgs()).toEqual([{ accountUuid: MOCK_PLAYER, offlineFallback: false }]);
@@ -280,9 +290,9 @@ describe("以离线方式进单人：状态容器", () => {
     ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
     await store.actions.repairInstance("生存");
     expect(store.getState().instances.find((i) => i.id === "生存")?.status).toBe("installing");
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed" });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed" }]);
 
-    const target = runnable(store.actions.failureFix("launch_offline_once"));
+    const target = runnable(store.actions.failureFix(failedSessionId(store), "launch_offline_once"));
     expect(target.errorTitle).toBe(ACTION_ERROR.launch("生存"));
     await expect(target.run()).rejects.toMatchObject({ message: "实例仍在安装" });
     expect(launchArgs()).toEqual([{ accountUuid: MOCK_PLAYER, offlineFallback: false }]);

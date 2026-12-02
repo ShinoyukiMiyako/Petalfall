@@ -7,7 +7,7 @@ import { locksOf, type InstanceLocks } from "../../domain/instance-locks";
 import { instanceNameError, repairExit, repairRefusal } from "../../domain/rules";
 import { useRunner } from "../../shell/useRunner";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../../state/launcher";
-import { busyInstanceId } from "../../state/selectors";
+import { activeSession } from "../../state/selectors";
 import type { LauncherActions } from "../../state/store";
 import { HERO_COPY, LOCK_REASON, OVERVIEW_COPY } from "./copy";
 import { useDeleteInstance } from "./delete";
@@ -110,7 +110,7 @@ export function useInstanceOps(inst: InstanceSummary): InstanceOps {
   const run = useRunner();
   const deleteInstance = useDeleteInstance();
   const id = inst.id;
-  const busy = useLauncherSelector((s) => busyInstanceId(s) === id);
+  const busy = useLauncherSelector((s) => activeSession(s, id) !== null);
   // 改名校验要全部实例名；只订阅名字，别的实例的进度与状态变化不让页面重渲染
   const ids = useLauncherSelector((s) => s.instances.map((i) => i.id), shallowArrayEqual);
   const installing = inst.status === "installing";

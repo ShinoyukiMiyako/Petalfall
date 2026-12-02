@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { stubCanvas } from "../art/illustrations/test-canvas";
 import { GAME_EXIT_EVENT, LAUNCH_PHASE_EVENT } from "../ipc/launch";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
+import type { SessionState } from "../state/session";
 import { drainFrames, render, stepFrames, stubMatchMedia, stubResizeObserver } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
@@ -25,6 +26,13 @@ let launcher: LauncherApi;
 function Probe() {
   launcher = useLauncher();
   return null;
+}
+
+/** 此刻唯一的那一局；不是恰好一局就是用例写错了。 */
+function soleSession(): SessionState {
+  const all = launcher.state.sessions;
+  if (all.length !== 1) throw new Error(`应恰好一条会话，实为 ${all.length} 条`);
+  return all[0];
 }
 
 const advance = (ms: number) =>
@@ -70,8 +78,7 @@ it.each(["never", "always"] as const)("状态岛的入场（减少动画 %s）�
   await act(async () => {
     await settle();
   });
-  const session = launcher.state.session;
-  if (session === null) throw new Error("启动后应有会话");
+  const session = soleSession();
   const island = document.querySelector<HTMLButtonElement>("[aria-haspopup='dialog']");
   if (island === null) throw new Error("状态岛没有出现");
   const scaled = reducedMotion === "never";
@@ -100,7 +107,7 @@ it.each(["never", "always"] as const)("状态岛的入场（减少动画 %s）�
   await act(async () => {
     await settle();
   });
-  expect(launcher.state.session?.phase).toBe("downloading");
+  expect(soleSession().phase).toBe("downloading");
   for (let i = 0; i < 4; i++) {
     await stepFrames(1);
     expect(shown()).toEqual(["1", "none"]);
@@ -124,11 +131,12 @@ it("减少动画下状态岛退场只淡出，整段退场里一帧都不缩", a
     await launcher.actions.launch("生存");
     await settle();
   });
-  act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 60_000 }));
+  const { taskId } = soleSession();
+  act(() => emit(GAME_EXIT_EVENT, { session_id: taskId, version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 60_000 }));
   await act(async () => {
     await settle();
   });
-  expect(launcher.state.session?.phase).toBe("crashed");
+  expect(soleSession().phase).toBe("crashed");
   const island = document.querySelector<HTMLButtonElement>("[aria-haspopup='dialog']");
   if (island === null) throw new Error("状态岛没有出现");
   // 逐帧推进让入场播完，再逐帧采样整段退场。入场在画出第一帧之后的任务里才放行，放行的那次重渲染要在一次 act 收尾时才提交，
@@ -136,7 +144,7 @@ it("减少动画下状态岛退场只淡出，整段退场里一帧都不缩", a
   await stepFrames(60);
   expect(island.style.opacity).toBe("1");
 
-  act(() => launcher.actions.dismissSession());
+  act(() => launcher.actions.dismissSession(taskId));
   const frames: { transform: string; opacity: number }[] = [];
   for (let i = 0; i < 40 && island.isConnected; i++) {
     await advance(16);

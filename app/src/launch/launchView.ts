@@ -6,7 +6,7 @@ import { failureCopy, LAUNCH_COPY, LAUNCH_STAGES, MODPACK_REIMPORT_COPY, phaseLa
 import type { InstanceSummary } from "../domain/adapt";
 import { needsReimport } from "../domain/rules";
 import type { FailureCode, StopReason, Task } from "../domain/types";
-import { busyInstanceId, installTask, queuePosition } from "../state/selectors";
+import { activeSessions, installTask, queuePosition, sessionOf } from "../state/selectors";
 import { isLoadingPhase, sessionPlayedMinutes, type SessionState } from "../state/session";
 import type { LauncherState } from "../state/store";
 
@@ -39,8 +39,8 @@ export type LaunchView =
 export type LaunchViewKind = LaunchView["kind"];
 
 export function launchView(state: LauncherState, inst: InstanceSummary): LaunchView {
-  const s = state.session;
-  if (s !== null && s.instanceId === inst.id) {
+  const s = sessionOf(state, inst.id);
+  if (s !== null) {
     if (isLoadingPhase(s.phase)) return { kind: "loading", session: s, phase: s.phase };
     switch (s.phase) {
       case "running":
@@ -63,8 +63,7 @@ export function launchView(state: LauncherState, inst: InstanceSummary): LaunchV
     if (inst.brokenReason === null) throw new Error(`实例 ${inst.id} 损坏但没有原因`);
     return { kind: "broken", reason: inst.brokenReason, reimport: needsReimport(inst) };
   }
-  const busy = busyInstanceId(state);
-  return { kind: "ready", busyElsewhere: busy !== null && busy !== inst.id };
+  return { kind: "ready", busyElsewhere: activeSessions(state).some((other) => other.instanceId !== inst.id) };
 }
 
 /** 会话除日志以外的字段都相同。入口只读阶段、进度、时刻与结局，不读日志；日志每 100 ms 一批，不该让入口跟着重渲染。 */

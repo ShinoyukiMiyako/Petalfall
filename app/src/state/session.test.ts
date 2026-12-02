@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { percent } from "../domain/format";
-import { GAME_EXIT_EVENT, LAUNCH_PHASE_EVENT, type GameExitEvent, type LaunchPhaseEvent } from "../ipc/launch";
+import { GAME_EXIT_EVENT, GAME_LOG_EVENT, LAUNCH_PHASE_EVENT, type GameExitEvent, type GameLogEvent, type LaunchPhaseEvent } from "../ipc/launch";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { bootOverrides, callsOf, cancelledError, deferred, emit, resetRecorder, settle, startedStore } from "../test/launcher";
+import { bootOverrides, callsOf, cancelledError, deferred, emit, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
 import { SESSION_LOG_LIMIT } from "../domain/limits";
 import type { LogLine } from "../domain/types";
 import {
@@ -18,6 +18,7 @@ import {
   startSession,
   type SessionState,
 } from "./session";
+import type { LauncherStore } from "./store";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -192,6 +193,23 @@ describe("找回的会话垫上日志文件的尾部", () => {
   });
 });
 
+/** 状态容器里恰好一条会话时取出它。 */
+function only(store: LauncherStore): SessionState {
+  const list = store.getState().sessions;
+  if (list.length !== 1) throw new Error(`应恰有一条会话，实际 ${list.length} 条`);
+  return list[0];
+}
+
+const exitOf = (sessionId: string, versionId: string, patch: Partial<GameExitEvent> = {}): GameExitEvent => ({
+  session_id: sessionId,
+  version_id: versionId,
+  exit_code: 0,
+  crashed: false,
+  killed: false,
+  duration_ms: 60_000,
+  ...patch,
+});
+
 describe("会话：状态容器里的启动与结束", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -209,36 +227,62 @@ describe("会话：状态容器里的启动与结束", () => {
     const store = await startedStore();
     const pending = store.actions.launch("生存");
     await settle();
-    const session = store.getState().session;
-    if (session === null) throw new Error("没有建立会话");
-    return { store, launched, pending, taskId: session.taskId };
+    return { store, launched, pending, taskId: only(store).taskId };
   }
 
   it("点启动后进入 preparing，阶段事件推进进度，launch_game 返回后进入运行", async () => {
     const { store, launched, pending, taskId } = await launching();
     expect(callsOf(ipc, "launch_game")).toEqual([{ taskId, versionId: "生存", accountUuid: "00000000-0000-0000-0000-00000000a001", offlineFallback: false, offlineName: null, quickPlay: null }]);
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "preparing", progress: 0 });
+    expect(only(store)).toMatchObject({ instanceId: "生存", phase: "preparing", progress: 0 });
 
     emit(LAUNCH_PHASE_EVENT, { task_id: taskId, phase: "downloading", stage_index: 4, download: { total: 480, finished: 120, bytes: 250, total_bytes: 1000, speed: 4_200_000 } } satisfies LaunchPhaseEvent);
-    expect(store.getState().session).toMatchObject({ phase: "downloading", download: { done: 120, total: 480 } });
-    expect(store.getState().session?.progress).toBeCloseTo(0.3 + 0.45 * 0.25, 10);
+    expect(only(store)).toMatchObject({ phase: "downloading", download: { done: 120, total: 480 } });
+    expect(only(store).progress).toBeCloseTo(0.3 + 0.45 * 0.25, 10);
 
     launched.resolve({ pid: 4242 });
     await pending;
-    expect(store.getState().session).toMatchObject({ phase: "running", progress: 1 });
+    expect(only(store)).toMatchObject({ phase: "running", progress: 1 });
     store.stop();
   });
 
-  it("正常退出后停留 1500 ms 再清空会话", async () => {
-    const { store, launched, pending } = await launching();
+  it("launch_game 返回前推来的启动器提醒与游戏输出按会话 id 落进加载中的那一局", async () => {
+    const { store, taskId } = await launching();
+    emit(GAME_LOG_EVENT, {
+      session_id: taskId,
+      version_id: "生存",
+      lines: [
+        { at: T0, source: "launcher", level: "warn", text: "游戏路径含有非 ASCII 字符" },
+        { at: T0 + 1, source: "game", level: "info", text: "[main/INFO]: Loading Minecraft" },
+      ],
+    } satisfies GameLogEvent);
+    expect(only(store)).toMatchObject({ phase: "preparing", stageWarnings: [1, 0, 0, 0, 0, 0, 0, 0, 0] });
+    expect(only(store).logs.map((l) => l.text)).toEqual(["游戏路径含有非 ASCII 字符", "[main/INFO]: Loading Minecraft"]);
+    store.stop();
+  });
+
+  it("别的会话 id 的阶段、日志与退出事件原样丢弃，即使实例相同", async () => {
+    const { store, taskId } = await launching();
+    const before = only(store);
+    emit(LAUNCH_PHASE_EVENT, { task_id: "launch-old", phase: "launching", stage_index: 7 } satisfies LaunchPhaseEvent);
+    emit(GAME_LOG_EVENT, { session_id: "launch-old", version_id: "生存", lines: [{ at: T0, source: "game", level: "info", text: "上一局的输出" }] } satisfies GameLogEvent);
+    emit(GAME_EXIT_EVENT, exitOf("launch-old", "生存", { exit_code: 1, crashed: true }));
+    await settle();
+    expect(store.getState().sessions).toEqual([before]);
+    expect(only(store)).toBe(before);
+    expect(only(store).taskId).toBe(taskId);
+    store.stop();
+  });
+
+  it("正常退出后停留 1500 ms 再拿掉这一条", async () => {
+    const { store, launched, pending, taskId } = await launching();
     launched.resolve({ pid: 1 });
     await pending;
-    emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 } satisfies GameExitEvent);
-    expect(store.getState().session).toMatchObject({ phase: "stopped", stopReason: "exited" });
+    emit(GAME_EXIT_EVENT, exitOf(taskId, "生存"));
+    expect(only(store)).toMatchObject({ phase: "stopped", stopReason: "exited" });
     await vi.advanceTimersByTimeAsync(1499);
-    expect(store.getState().session).not.toBeNull();
+    expect(store.getState().sessions).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
-    expect(store.getState().session).toBeNull();
+    expect(store.getState().sessions).toEqual([]);
     store.stop();
   });
 
@@ -248,70 +292,211 @@ describe("会话：状态容器里的启动与结束", () => {
       launched.reject(cancelledError());
       return true;
     });
-    await store.actions.stop();
+    await store.actions.stop(taskId);
     await pending;
     expect(callsOf(ipc, "cancel_task")).toEqual([{ taskId }]);
     expect(callsOf(ipc, "stop_game")).toEqual([]);
-    expect(store.getState().session).toMatchObject({ phase: "stopped", stopReason: "cancelled" });
+    expect(only(store)).toMatchObject({ phase: "stopped", stopReason: "cancelled" });
     store.stop();
   });
 
-  it("运行中结束 = stop_game；退出事件带 killed 即为已结束，不弹崩溃", async () => {
-    const { store, launched, pending } = await launching();
+  it("运行中结束 = 带会话 id 的 stop_game；退出事件带 killed 即为已结束，不弹崩溃", async () => {
+    const { store, launched, pending, taskId } = await launching();
     launched.resolve({ pid: 1 });
     await pending;
     ipc.overrides.set("stop_game", () => {
-      emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: true, duration_ms: 5000 } satisfies GameExitEvent);
+      emit(GAME_EXIT_EVENT, exitOf(taskId, "生存", { exit_code: 1, crashed: true, killed: true, duration_ms: 5000 }));
       return null;
     });
-    await store.actions.stop();
-    expect(callsOf(ipc, "stop_game")).toHaveLength(1);
+    await store.actions.stop(taskId);
+    expect(callsOf(ipc, "stop_game")).toEqual([{ sessionId: taskId }]);
     expect(callsOf(ipc, "cancel_task")).toEqual([]);
-    expect(store.getState().session).toMatchObject({ phase: "stopped", stopReason: "killed" });
+    expect(only(store)).toMatchObject({ phase: "stopped", stopReason: "killed" });
     expect(store.getState().toasts.filter((t) => t.tone === "error")).toEqual([]);
     store.stop();
   });
 
-  it("取消到达时启动刚好完成：cancel_task 返回 false 且已在运行，改为 stop_game", async () => {
+  it("结束一个查不到的会话 id 是空操作", async () => {
     const { store, launched, pending } = await launching();
+    launched.resolve({ pid: 1 });
+    await pending;
+    await store.actions.stop("launch-old");
+    expect(callsOf(ipc, "stop_game")).toEqual([]);
+    expect(callsOf(ipc, "cancel_task")).toEqual([]);
+    expect(only(store)).toMatchObject({ phase: "running" });
+    store.stop();
+  });
+
+  it("取消到达时启动刚好完成：cancel_task 返回 false 且已在运行，改为 stop_game", async () => {
+    const { store, launched, pending, taskId } = await launching();
     ipc.overrides.set("cancel_task", async () => {
       launched.resolve({ pid: 1 });
       await pending;
       return false;
     });
     ipc.overrides.set("stop_game", () => {
-      emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: true, duration_ms: 10 } satisfies GameExitEvent);
+      emit(GAME_EXIT_EVENT, exitOf(taskId, "生存", { killed: true, duration_ms: 10 }));
       return null;
     });
-    await store.actions.stop();
-    expect(callsOf(ipc, "stop_game")).toHaveLength(1);
-    expect(store.getState().session).toMatchObject({ phase: "stopped", stopReason: "killed" });
+    await store.actions.stop(taskId);
+    expect(callsOf(ipc, "stop_game")).toEqual([{ sessionId: taskId }]);
+    expect(only(store)).toMatchObject({ phase: "stopped", stopReason: "killed" });
     store.stop();
   });
 
   it("10 秒内进程没有结束时以错误结束，会话保持原状", async () => {
-    const { store, launched, pending } = await launching();
+    const { store, launched, pending, taskId } = await launching();
     launched.resolve({ pid: 1 });
     await pending;
     ipc.overrides.set("stop_game", () => null);
-    const stopping = store.actions.stop();
+    const stopping = store.actions.stop(taskId);
     const outcome = stopping.then(
       () => "resolved",
       (e: Error) => e.message,
     );
     await vi.advanceTimersByTimeAsync(10_000);
     expect(await outcome).toBe("10 秒内游戏进程没有结束");
-    expect(store.getState().session).toMatchObject({ phase: "running" });
+    expect(only(store)).toMatchObject({ phase: "running" });
     store.stop();
   });
 
   it("启动失败码进入 failed 并发失败通知，操作是修复动作的第一个按钮", async () => {
-    const { store, launched, pending } = await launching();
+    const { store, launched, pending, taskId } = await launching();
     launched.reject({ code: "java_missing", message: "找不到 Java 21", detail: { major: 21, mc_version: "1.21.1", causes: [] } });
     await pending;
-    expect(store.getState().session).toMatchObject({ phase: "failed", failure: { code: "java_missing", params: { major: 21, mc_version: "1.21.1" } } });
+    expect(only(store)).toMatchObject({ phase: "failed", failure: { code: "java_missing", params: { major: 21, mc_version: "1.21.1" } } });
     const toast = store.getState().toasts.find((t) => t.tone === "error");
     expect(toast).toMatchObject({ title: "「生存」启动失败", body: "未找到 Java 21", action: { label: "下载 Java 21" } });
+    expect(() => store.actions.failureFix("launch-old", "retry")).toThrow("会话 launch-old 不是启动失败的会话");
+    expect(store.actions.failureFix(taskId, "open_logs")).toEqual({ to: { page: "instance", id: "生存", tab: "logs" } });
     store.stop();
+  });
+
+  it("不是失败码的启动错误：只拿掉这一局的乐观会话，原样抛出", async () => {
+    const { store, launched, pending } = await launching();
+    launched.reject({ code: "io", message: "拒绝访问。 (os error 5)" });
+    await expect(pending).rejects.toMatchObject({ code: "io" });
+    expect(store.getState().sessions).toEqual([]);
+    store.stop();
+  });
+});
+
+describe("会话：几局并存", () => {
+  let current: LauncherStore | null = null;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
+    resetRecorder(ipc);
+    bootOverrides(ipc);
+    ipc.overrides.set("last_crash", () => null);
+  });
+  afterEach(() => {
+    current?.stop();
+    current = null;
+    vi.useRealTimers();
+  });
+
+  async function boot(): Promise<LauncherStore> {
+    current = await startedStore();
+    return current;
+  }
+
+  /** launch_game 按实例各挂一个 deferred，由用例逐个放行。 */
+  function launches(): Map<string, Deferred<{ pid: number | null }>> {
+    const pending = new Map<string, Deferred<{ pid: number | null }>>();
+    ipc.overrides.set("launch_game", (args) => {
+      const d = deferred<{ pid: number | null }>();
+      pending.set(String(args.versionId), d);
+      return d.promise;
+    });
+    return pending;
+  }
+
+  const shape = (store: LauncherStore) => store.getState().sessions.map((s) => [s.instanceId, s.phase]);
+
+  it("A 停在崩溃卡时启动 B：A 那条还在；再启动 A 时只换掉 A 自己的结束态，B 的失败卡留着", async () => {
+    const pending = launches();
+    const store = await boot();
+    const startA = store.actions.launch("生存");
+    await settle();
+    pending.get("生存")?.resolve({ pid: 1 });
+    await startA;
+    const a = only(store).taskId;
+    emit(GAME_EXIT_EVENT, exitOf(a, "生存", { exit_code: 1, crashed: true }));
+    await settle();
+    expect(shape(store)).toEqual([["生存", "crashed"]]);
+
+    const startB = store.actions.launch("创造");
+    await settle();
+    expect(store.getState().launchPrompt).toBeNull();
+    expect(shape(store)).toEqual([
+      ["生存", "crashed"],
+      ["创造", "preparing"],
+    ]);
+    pending.get("创造")?.reject({ code: "java_missing", message: "找不到 Java 21", detail: { major: 21, mc_version: "1.21.1", causes: [] } });
+    await startB;
+    expect(shape(store)).toEqual([
+      ["生存", "crashed"],
+      ["创造", "failed"],
+    ]);
+
+    void store.actions.launch("生存");
+    await settle();
+    expect(shape(store)).toEqual([
+      ["创造", "failed"],
+      ["生存", "preparing"],
+    ]);
+    expect(store.getState().sessions[1].taskId).not.toBe(a);
+  });
+
+  it("停留计时各算各的：先退出的那条到点先拿掉，后开的一局不受影响", async () => {
+    const pending = launches();
+    const store = await boot();
+    const startA = store.actions.launch("生存");
+    await settle();
+    pending.get("生存")?.resolve({ pid: 1 });
+    await startA;
+    emit(GAME_EXIT_EVENT, exitOf(only(store).taskId, "生存"));
+
+    await vi.advanceTimersByTimeAsync(1000);
+    const startB = store.actions.launch("创造");
+    await settle();
+    expect(shape(store)).toEqual([
+      ["生存", "stopped"],
+      ["创造", "preparing"],
+    ]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(shape(store)).toEqual([["创造", "preparing"]]);
+
+    pending.get("创造")?.resolve({ pid: 2 });
+    await startB;
+    emit(GAME_EXIT_EVENT, exitOf(only(store).taskId, "创造"));
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(shape(store)).toEqual([["创造", "stopped"]]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.getState().sessions).toEqual([]);
+  });
+
+  it("别的实例在跑时点启动：挂替换确认并记下那一局的会话 id；确认后只结束并拿掉那一条，再开新的一局", async () => {
+    const pending = launches();
+    const store = await boot();
+    const startA = store.actions.launch("生存");
+    await settle();
+    pending.get("生存")?.resolve({ pid: 1 });
+    await startA;
+    const a = only(store).taskId;
+
+    await store.actions.launch("创造");
+    expect(store.getState().launchPrompt).toEqual({ instanceId: "创造", occupantId: "生存", occupantSessionId: a, occupantPhase: "running", quickPlay: null });
+    expect(callsOf(ipc, "launch_game")).toHaveLength(1);
+
+    ipc.overrides.set("stop_game", () => {
+      emit(GAME_EXIT_EVENT, exitOf(a, "生存", { killed: true }));
+      return null;
+    });
+    void store.actions.resolveLaunchPrompt(true);
+    await settle();
+    expect(callsOf(ipc, "stop_game")).toEqual([{ sessionId: a }]);
+    expect(shape(store)).toEqual([["创造", "preparing"]]);
   });
 });

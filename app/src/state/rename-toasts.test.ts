@@ -4,9 +4,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IpcError } from "../ipc/errors";
 import type { BackupResultDto, InstanceDto } from "../ipc/instances";
-import { GAME_EXIT_EVENT } from "../ipc/launch";
+import { GAME_EXIT_EVENT, type GameExitEvent } from "../ipc/launch";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle, startedStore } from "../test/launcher";
+import { sessionOf } from "./selectors";
 import type { LauncherStore } from "./store";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -95,12 +96,19 @@ async function click(title: string): Promise<void> {
   await settle();
 }
 
+/** 这个实例那条会话的会话 id：退出事件按它投递。 */
+function sessionIdOf(id: string): string {
+  const s = sessionOf(store.getState(), id);
+  if (s === null) throw new Error(`「${id}」没有会话`);
+  return s.taskId;
+}
+
 /** 点通知上的「启动」，返回实际启动的实例；再让这一局结束，下一次点击不撞替换确认。 */
 async function launchedBy(title: string): Promise<unknown> {
   await click(title);
   const launched = callsOf(ipc, "launch_game").at(-1);
   if (launched === undefined) throw new Error(`点「${title}」没有发起启动`);
-  emit(GAME_EXIT_EVENT, { version_id: launched.versionId, exit_code: 0, crashed: false, killed: false, duration_ms: 1000 });
+  emit(GAME_EXIT_EVENT, { session_id: launched.taskId, version_id: launched.versionId, exit_code: 0, crashed: false, killed: false, duration_ms: 1000 });
   await settle();
   return launched.versionId;
 }
@@ -126,7 +134,7 @@ describe("发通知之前的等待里落盘的改名：按新名字发", () => {
     await settle();
     const report = deferred<null>();
     ipc.overrides.set("last_crash", () => report.promise);
-    emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 });
+    emit(GAME_EXIT_EVENT, { session_id: sessionIdOf("生存"), version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 } satisfies GameExitEvent);
     await settle();
     await rename("生存", "生存二");
 
@@ -134,7 +142,7 @@ describe("发通知之前的等待里落盘的改名：按新名字发", () => {
     await settle();
 
     expect(routeOf("「生存二」已崩溃")).toEqual({ page: "instance", id: "生存二", tab: "crash" });
-    expect(store.getState().session).toMatchObject({ instanceId: "生存二", crash: { status: "unavailable" } });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存二", phase: "crashed", crash: { status: "unavailable" } }]);
   });
 
   it("补全落地读实例列表期间改名：通知写新名字，启动落到新名字", async () => {
@@ -162,7 +170,7 @@ describe("发通知之前的等待里落盘的改名：按新名字发", () => {
     gate.resolve();
     await settle();
 
-    expect(store.getState().session).toBeNull();
+    expect(store.getState().sessions).toEqual([]);
   });
 
   it("Java 装好后写设置期间改名：通知与启动动作落到新名字", async () => {
@@ -216,7 +224,7 @@ describe("改名后点击留着的通知：闭包动作", () => {
     await create("新世界");
     await rename("新世界", "老世界");
     expect(await launchedBy("「新世界」已安装完成")).toBe("老世界");
-    expect(store.getState().session).toMatchObject({ instanceId: "老世界" });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "老世界" }]);
   });
 
   it("已修复的「启动」：启动新名字", async () => {
@@ -264,7 +272,7 @@ describe("改名后点击留着的通知：启动失败的修复动作", () => {
     await click("「生存」启动失败");
 
     expect(callsOf(ipc, "launch_game").at(-1)).toMatchObject({ versionId: "生存二", quickPlay: { kind: "singleplayer", world_dir_name: "w1" } });
-    expect(store.getState().session).toMatchObject({ instanceId: "生存二", phase: "running" });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存二", phase: "running" }]);
   });
 
   it("修复实例：补全任务排在新名字上", async () => {
@@ -328,7 +336,7 @@ describe("改名后点击留着的通知：路由动作", () => {
 
   it("查看诊断：指向新名字的崩溃页", async () => {
     await store.actions.launch("生存");
-    emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 });
+    emit(GAME_EXIT_EVENT, { session_id: sessionIdOf("生存"), version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 } satisfies GameExitEvent);
     await settle();
 
     await rename("生存", "生存二");
@@ -390,7 +398,7 @@ describe("实例删除后留着的通知", () => {
 
   it("改名之后再删：通知跟到了新名字，动作同样摘掉", async () => {
     await store.actions.launch("生存");
-    emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 });
+    emit(GAME_EXIT_EVENT, { session_id: sessionIdOf("生存"), version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 } satisfies GameExitEvent);
     await settle();
     await rename("生存", "生存二");
 

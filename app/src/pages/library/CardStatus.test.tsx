@@ -12,7 +12,7 @@ import { CORE_EVENT } from "../../ipc/tasks";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider } from "../../shell/shell";
 import { LauncherProvider, useLauncher, useLauncherSelector, type LauncherApi } from "../../state/launcher";
-import { findInstance } from "../../state/selectors";
+import { findInstance, sessionOf } from "../../state/selectors";
 import { render, stepFrames, stubMatchMedia, stubResizeObserver } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, deferred, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
@@ -100,7 +100,7 @@ describe("卡片底栏的进度文字", () => {
       void launcher.actions.launch("生存");
       await settle();
     });
-    const session = launcher.state.session;
+    const session = sessionOf(launcher.state, "生存");
     if (session === null) throw new Error("启动后应有会话");
     // 下载阶段，共 10 个文件，已完成 finished 个：进度 = 0.3 + 0.45 × finished / 10
     const emitDownload = (finished: number) =>

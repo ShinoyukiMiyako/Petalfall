@@ -72,10 +72,10 @@ export interface CrashTabProps {
 export function CrashTab({ inst, queryId, ops, view, crash, crashActive, onTab, onRename }: CrashTabProps) {
   const actions = useLauncherActions();
   // 从「查看诊断」进来时收起崩溃态：报告已经落盘，不会丢
-  const crashed = view.kind === "crashed";
+  const crashedId = view.kind === "crashed" ? view.session.taskId : null;
   useEffect(() => {
-    if (crashed) actions.dismissSession();
-  }, [actions, crashed]);
+    if (crashedId !== null) actions.dismissSession(crashedId);
+  }, [actions, crashedId]);
   const load = useModuleView(crash);
 
   // 等待期里骨架卡照常占位、看不见，而不是先画一张空卡；读到后报告、空状态或错误在原位淡入，骨架叠在上面淡出。

@@ -22,6 +22,7 @@ import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { routeKey, type InstanceTab } from "../../state/route";
+import { sessionOf } from "../../state/selectors";
 import { render, stubMatchMedia, stubResizeObserver, stubSpanAnimations, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { callsOf, deferred, emit, memoryAdviceDto, resetRecorder, settle } from "../../test/launcher";
@@ -100,6 +101,13 @@ function textOf(node: Node): string {
 
 const text = () => textOf(document.body);
 
+/** 这个实例此刻那条会话的 id：退出事件按它投递。 */
+function sessionIdOf(id: string): string {
+  const session = sessionOf(launcher.state, id);
+  if (session === null) throw new Error(`「${id}」没有会话`);
+  return session.taskId;
+}
+
 function buttons(name: string): HTMLButtonElement[] {
   return [...document.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.getAttribute("aria-label") === name || b.textContent === name);
 }
@@ -159,11 +167,12 @@ describe("崩溃诊断：停在本页重新运行", () => {
       await launcher.actions.launch(ID);
       await settle(20);
     });
-    expect(launcher.state.session?.phase).toBe("running");
+    expect(sessionOf(launcher.state, ID)?.phase).toBe("running");
   }
 
   function exit(crashed: boolean) {
-    act(() => emit(GAME_EXIT_EVENT, { version_id: ID, exit_code: crashed ? 1 : 0, crashed, killed: false, duration_ms: 60_000 }));
+    const sessionId = sessionIdOf(ID);
+    act(() => emit(GAME_EXIT_EVENT, { session_id: sessionId, version_id: ID, exit_code: crashed ? 1 : 0, crashed, killed: false, duration_ms: 60_000 }));
   }
 
   it("正常退出后、实例列表还没报上新的上次游玩：说明直接换成过期态，不先撤走", async () => {
@@ -181,7 +190,7 @@ describe("崩溃诊断：停在本页重新运行", () => {
       vi.advanceTimersByTime(2000);
     });
     await flush();
-    expect(launcher.state.session).toBeNull();
+    expect(launcher.state.sessions).toEqual([]);
     expect(notes()).toEqual([STALE]);
   });
 
@@ -209,6 +218,33 @@ describe("崩溃诊断：停在本页重新运行", () => {
     await flush();
     expect(launcher.state.instances.find((i) => i.id === ID)?.lastPlayedAt).toBe(NOW);
     expect(notes()).toEqual([]);
+  });
+});
+
+describe("崩溃诊断：进页收起崩溃会话", () => {
+  it("崩溃后另一个实例开了一局，再进本实例的诊断页：只收起本实例那条崩溃会话，另一局照常在跑", async () => {
+    const OTHER = "樱花生存";
+    ipc.overrides.set("launch_game", () => ({ pid: 42 }));
+    await open("overview");
+    await act(async () => {
+      await launcher.actions.launch(ID);
+      await settle(20);
+    });
+    const crashedId = sessionIdOf(ID);
+    act(() => emit(GAME_EXIT_EVENT, { session_id: crashedId, version_id: ID, exit_code: 1, crashed: true, killed: false, duration_ms: 60_000 }));
+    await flush();
+    await act(async () => {
+      await launcher.actions.launch(OTHER);
+      await settle(20);
+    });
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      [ID, "crashed"],
+      [OTHER, "running"],
+    ]);
+
+    act(() => nav.go({ page: "instance", id: ID, tab: "crash" }));
+    await flush();
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([[OTHER, "running"]]);
   });
 });
 
@@ -789,7 +825,7 @@ describe("崩溃诊断：本次启动时的提醒", () => {
       await launcher.actions.launch(ID);
       await settle(20);
     });
-    expect(launcher.state.session?.phase).toBe("running");
+    expect(sessionOf(launcher.state, ID)?.phase).toBe("running");
     const rename = button("重命名实例");
     expect(rename.dataset.disabled).toBe("true");
     click(rename);

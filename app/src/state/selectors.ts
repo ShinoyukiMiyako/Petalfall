@@ -3,7 +3,7 @@
 import type { Account, InstanceSummary } from "../domain/adapt";
 import { SIDEBAR_PIN_LIMIT, USED_AUTH_SERVERS_LIMIT } from "../domain/limits";
 import type { Task } from "../domain/types";
-import { isSessionActive } from "./session";
+import { isLoadingPhase, isSessionActive, type SessionState } from "./session";
 import type { LauncherState } from "./store";
 import { DOWNLOADS_WHEN_RUNNING, INSTANCE_TASK_COMMANDS, isActiveTask, queuePosition as taskQueuePosition, WORLD_TASK_COMMANDS } from "./tasks";
 
@@ -14,9 +14,55 @@ export function activeAccount(state: LauncherState): Account | null {
   return account;
 }
 
-/** 正在占用游戏进程的实例（准备 / 下载 / 启动 / 运行中）；没有为 null。 */
-export function busyInstanceId(state: LauncherState): string | null {
-  return state.session !== null && isSessionActive(state.session) ? state.session.instanceId : null;
+type Sessions = Pick<LauncherState, "sessions">;
+
+/** 这个实例的会话（含已结束还停着的）；没有为 null。 */
+export function sessionOf(state: Sessions, instanceId: string): SessionState | null {
+  const found = state.sessions.find((s) => s.instanceId === instanceId);
+  return found === undefined ? null : found;
+}
+
+/** 这个实例此刻占着游戏进程的会话（加载或运行中）；没有为 null。 */
+export function activeSession(state: Sessions, instanceId: string): SessionState | null {
+  const found = state.sessions.find((s) => s.instanceId === instanceId && isSessionActive(s));
+  return found === undefined ? null : found;
+}
+
+/** 加载或运行中的各局，按开局先后。每次都是新数组，订阅时配 shallowArrayEqual。 */
+export function activeSessions(state: Sessions): SessionState[] {
+  return state.sessions.filter(isSessionActive);
+}
+
+export function anyGameActive(state: Sessions): boolean {
+  return state.sessions.some(isSessionActive);
+}
+
+/** 正在加载的那一局；没有为 null。 */
+export function loadingSession(state: Sessions): SessionState | null {
+  const found = state.sessions.find((s) => isLoadingPhase(s.phase));
+  return found === undefined ? null : found;
+}
+
+/**
+ * 状态岛收起时显示的那一局：正在加载的 > 最后一条开局之后才崩溃、还没收起的（崩溃得最晚的）> 最后一条；
+ * 没有会话为 null。崩溃卡要玩家看过才收起，排在运行中的局前面；但开局之前就停着的崩溃卡，玩家点启动时已经
+ * 看到过，新开的那一局进入运行后不再被它盖住。两个时刻落在同一毫秒时分不出先后，按开局在后算。
+ */
+export function focusSession(state: Sessions): SessionState | null {
+  const loading = loadingSession(state);
+  if (loading !== null) return loading;
+  const last = state.sessions.at(-1);
+  if (last === undefined) return null;
+  let crashed: SessionState | null = null;
+  for (const s of state.sessions) {
+    if (s.phase === "crashed" && s.phaseSince > last.startedAt && (crashed === null || s.phaseSince >= crashed.phaseSince)) crashed = s;
+  }
+  return crashed !== null ? crashed : last;
+}
+
+export function sessionById(state: Sessions, sessionId: string): SessionState | null {
+  const found = state.sessions.find((s) => s.taskId === sessionId);
+  return found === undefined ? null : found;
 }
 
 export function activeTasks(state: LauncherState): Task[] {
@@ -35,7 +81,7 @@ export function microsoftLoginUnavailable(state: LauncherState): boolean {
 
 /** 游戏在跑或有任务在下时不能换游戏目录。 */
 export function gameDirectoryBusy(state: LauncherState): boolean {
-  return busyInstanceId(state) !== null || activeTasks(state).length > 0;
+  return anyGameActive(state) || activeTasks(state).length > 0;
 }
 
 /** 活动任务里下载类的个数：本地打包与备份不能说成下载。 */
@@ -175,5 +221,5 @@ export function usedAuthServers(state: LauncherState, except: readonly string[])
 export function closeNeedsConfirm(state: LauncherState): { session: boolean; tasks: number; downloads: number; backups: number } {
   const tasks = activeTasks(state);
   const backups = state.instances.filter((inst) => inst.activity === "backing_up" && !tasks.some((t) => t.instanceId === inst.id)).length;
-  return { session: busyInstanceId(state) !== null, tasks: tasks.length, downloads: activeDownloads(state), backups };
+  return { session: anyGameActive(state), tasks: tasks.length, downloads: activeDownloads(state), backups };
 }

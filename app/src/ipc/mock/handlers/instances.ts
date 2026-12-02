@@ -1613,8 +1613,9 @@ function heldActivity(instance: MockInstance, wanted: readonly InstanceActivity[
 const GAME_ACTIVITIES: readonly InstanceActivity[] = ["launching", "running"];
 
 /**
- * 与后端 ensure_shared_world_free 一致：实例锁只管自己，可游戏同时只跑一个。另一个也不隔离的实例正开着游戏时，
- * 它可能正打开着这份共用存档，报 instance_busy，detail 为那个实例与它的启动或运行。
+ * 与后端 ensure_shared_world_free 一致：实例锁只管自己，共用存档要另查别的实例的游戏。逐个看在启动或运行的各个实例，
+ * 不能看到第一局就停：先遇到的那一局隔离时，后面还可能有共用存档的。任一与它同为不隔离的实例正开着游戏，就可能正打开着
+ * 这份共用存档，报 instance_busy，detail 为遇到的第一个这样的实例与它的启动或运行。
  */
 function ensureSharedWorldFree(id: string): void {
   const key = id.toLowerCase();
@@ -1623,7 +1624,6 @@ function ensureSharedWorldFree(id: string): void {
     const game = heldActivity(other, GAME_ACTIVITIES);
     if (game === null) continue;
     if (!isolatedOf(requireInstance(id)) && !isolatedOf(other)) throw busyError(other.dto.id, game);
-    return;
   }
 }
 

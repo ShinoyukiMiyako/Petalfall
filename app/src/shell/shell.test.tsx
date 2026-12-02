@@ -5,13 +5,14 @@ import { act, useLayoutEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TOAST_COPY } from "../copy/flows";
 import { SHELL_ACTION_ERROR } from "../copy/shell";
-import { GAME_EXIT_EVENT } from "../ipc/launch";
+import { GAME_EXIT_EVENT, type GameExitEvent } from "../ipc/launch";
 import type { ConfirmHandle } from "../launch/host";
 import type { ModpackExportOptions } from "../ipc/modpack";
 import type { UpdateDto } from "../ipc/system";
 import { CORE_EVENT } from "../ipc/tasks";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
-import { activeTasks } from "../state/selectors";
+import { activeTasks, sessionOf } from "../state/selectors";
+import type { SessionState } from "../state/session";
 import { useUpdater, type UpdaterApi } from "../state/updater/useUpdater";
 import { keydown, render, setRect, stubResizeObserver, type Rendered } from "../test/dom";
 import { CONFIRM_CANCEL_LABEL } from "../ui/ConfirmDialog";
@@ -83,6 +84,19 @@ const flush = () =>
   act(async () => {
     await settle();
   });
+
+/** 这个实例此刻的会话；没有时抛错。 */
+function sessionFor(instanceId: string): SessionState {
+  const found = sessionOf(launcher.state, instanceId);
+  if (found === null) throw new Error(`「${instanceId}」没有会话`);
+  return found;
+}
+
+/** 推送这个实例那一局的退出事件，缺省为正常退出。 */
+function exitGame(instanceId: string, patch: Partial<GameExitEvent> = {}): void {
+  const event: GameExitEvent = { session_id: sessionFor(instanceId).taskId, version_id: instanceId, exit_code: 0, crashed: false, killed: false, duration_ms: 1000, ...patch };
+  emit(GAME_EXIT_EVENT, event);
+}
 
 const dialogTitle = () => document.querySelector('[role="dialog"] h2')?.textContent;
 const button = (text: string) => {
@@ -450,12 +464,39 @@ describe("外壳：导航", () => {
     await act(async () => {
       await launcher.actions.launch("生存");
     });
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 }));
+    act(() => exitGame("生存", { exit_code: 1, crashed: true }));
     await flush();
-    expect(launcher.state.session?.phase).toBe("crashed");
+    expect(sessionFor("生存").phase).toBe("crashed");
     act(() => nav.go({ page: "instance", id: "生存", tab: "crash" }));
     await flush();
-    expect(launcher.state.session).toBeNull();
+    expect(launcher.state.sessions).toEqual([]);
+  });
+
+  it("两局并存：打开崩溃实例的诊断页只收起它那一条，另一个实例的会话留着；打开运行中实例的诊断页不收起", async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+    ipc.overrides.set("last_crash", () => null);
+    await mount();
+    await act(async () => {
+      await launcher.actions.launch("生存");
+    });
+    act(() => exitGame("生存", { exit_code: 1, crashed: true }));
+    await flush();
+    await act(async () => {
+      await launcher.actions.launch("创造");
+    });
+    await flush();
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      ["生存", "crashed"],
+      ["创造", "running"],
+    ]);
+
+    act(() => nav.go({ page: "instance", id: "创造", tab: "crash" }));
+    await flush();
+    expect(launcher.state.sessions).toHaveLength(2);
+
+    act(() => nav.go({ page: "instance", id: "生存", tab: "crash" }));
+    await flush();
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([["创造", "running"]]);
   });
 });
 
@@ -580,14 +621,15 @@ describe("外壳：确认框与启动替换", () => {
   it("另一实例在运行时再点启动：弹替换确认，确认后结束旧的并启动新的", async () => {
     ipc.overrides.set("launch_game", () => ({ pid: 1 }));
     ipc.overrides.set("stop_game", () => {
-      emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: true, duration_ms: 1000 });
+      exitGame("生存", { killed: true });
       return null;
     });
     await mount();
     await act(async () => {
       await launcher.actions.launch("生存");
     });
-    expect(launcher.state.session).toMatchObject({ instanceId: "生存", phase: "running" });
+    const occupant = sessionFor("生存");
+    expect(occupant.phase).toBe("running");
     await act(async () => {
       await launcher.actions.launch("创造");
     });
@@ -595,9 +637,9 @@ describe("外壳：确认框与启动替换", () => {
     expect(dialogTitle()).toBe("结束「生存」并启动「创造」？");
     act(() => button("结束并启动").click());
     await flush();
-    expect(callsOf(ipc, "stop_game")).toHaveLength(1);
+    expect(callsOf(ipc, "stop_game")).toEqual([{ sessionId: occupant.taskId }]);
     expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存", "创造"]);
-    expect(launcher.state.session).toMatchObject({ instanceId: "创造", phase: "running" });
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([["创造", "running"]]);
     expect(launcher.state.launchPrompt).toBeNull();
   });
 
@@ -613,7 +655,7 @@ describe("外壳：确认框与启动替换", () => {
     await flush();
     expect(dialogTitle()).toBe("结束「生存」并启动「创造」？");
 
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 1000 }));
+    act(() => exitGame("生存"));
     await flush();
     expect(dialogTitle()).toBe("启动「创造」？");
     expect(launcher.state.launchPrompt).toMatchObject({ instanceId: "创造", occupantPhase: "gone" });
@@ -622,7 +664,7 @@ describe("外壳：确认框与启动替换", () => {
     await flush();
     expect(callsOf(ipc, "stop_game")).toEqual([]);
     expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存", "创造"]);
-    expect(launcher.state.session).toMatchObject({ instanceId: "创造", phase: "running" });
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([["创造", "running"]]);
     expect(launcher.state.launchPrompt).toBeNull();
   });
 
@@ -636,7 +678,7 @@ describe("外壳：确认框与启动替换", () => {
       await launcher.actions.launch("创造");
     });
     await flush();
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 1000 }));
+    act(() => exitGame("生存"));
     await flush();
 
     act(() => button(CONFIRM_CANCEL_LABEL).click());
@@ -819,7 +861,7 @@ describe("外壳：通知动作", () => {
     await act(async () => {
       await launcher.actions.launch("生存");
     });
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 }));
+    act(() => exitGame("生存", { exit_code: 1, crashed: true }));
     await flush();
 
     await act(async () => {

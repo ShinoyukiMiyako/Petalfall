@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use petalfall_core::data_format::GuardMode;
 use petalfall_core::{
     is_safe_file_name, BlockedFile, BundleReason, ClaimReport, DiscardedImport, EventSink,
-    ExportBundledMod, ExportExtra, ExportMatch, GameSlot, ImportSelection, InstanceDirCreated,
+    ExportBundledMod, ExportExtra, ExportMatch, GameSessions, ImportSelection, InstanceDirCreated,
     InstanceModpack, MarkerError, MarkerSettlement, ModpackExportOptions, ModpackExportOutcome,
     ModpackExportPreview, ModpackExportTarget, ModpackInstallOutcome, ModpackPreview,
     ModpackSource, ModpackSummary, PackFileAvailability, PackFileOrigin, PackFormat, PackLoader,
@@ -743,7 +743,7 @@ pub async fn export_modpack(
         &facade,
         &tasks,
         &locks,
-        running.slot(),
+        running.sessions(),
         &task_id,
         &game_dir,
         &id,
@@ -764,7 +764,7 @@ pub(crate) async fn export_modpack_with(
     facade: &Facade,
     tasks: &TaskRegistry,
     locks: &InstanceLocks,
-    game: &GameSlot,
+    sessions: &GameSessions,
     task_id: &str,
     game_dir: &str,
     id: &str,
@@ -783,7 +783,7 @@ pub(crate) async fn export_modpack_with(
     let _reading = includes_saves.then(|| locks.read_saves(id));
     // 没勾存档的导出不碰 saves，与运行和备份都兼容。勾了就要等存档安定下来，否则包里是半截的。
     if includes_saves {
-        ensure_saves_settled_for_reading(&snapshot, locks, game, id).await?;
+        ensure_saves_settled_for_reading(&snapshot, locks, sessions, id).await?;
     }
     let task = tasks.register(task_id)?;
     let petalfall = snapshot.with_cancel(task.token().clone());
@@ -3033,7 +3033,7 @@ mod tests {
                 &facade,
                 &registry,
                 &locks,
-                &GameSlot::default(),
+                &GameSessions::new(Some(1)),
                 "ex-bad",
                 &current_game_dir(&facade).await,
                 id,
@@ -3055,7 +3055,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex-bad",
             &current_game_dir(&facade).await,
             EXPORT_ID,
@@ -3121,7 +3121,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex-ok",
             &current_game_dir(&facade).await,
             EXPORT_ID,
@@ -3174,7 +3174,7 @@ mod tests {
                     &f,
                     &r,
                     &l,
-                    &GameSlot::default(),
+                    &GameSessions::new(Some(1)),
                     "ex-slow",
                     &current_game_dir(&f).await,
                     EXPORT_ID,
@@ -3231,7 +3231,7 @@ mod tests {
                     &f,
                     &r,
                     &l,
-                    &GameSlot::default(),
+                    &GameSessions::new(Some(1)),
                     "ex-hold",
                     &current_game_dir(&f).await,
                     EXPORT_ID,
@@ -3297,7 +3297,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex-backup",
             &current_game_dir(&facade).await,
             EXPORT_ID,
@@ -3318,7 +3318,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex-no-saves",
             &current_game_dir(&facade).await,
             EXPORT_ID,
@@ -3337,7 +3337,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex-after",
             &current_game_dir(&facade).await,
             EXPORT_ID,
@@ -3392,7 +3392,7 @@ mod tests {
                 &facade,
                 &registry,
                 &locks,
-                &GameSlot::default(),
+                &GameSessions::new(Some(1)),
                 "ex-running",
                 &current_game_dir(&facade).await,
                 EXPORT_ID,
@@ -3418,7 +3418,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex-no-saves",
             &current_game_dir(&facade).await,
             EXPORT_ID,
@@ -3431,13 +3431,15 @@ mod tests {
         std::fs::remove_file(&destination).unwrap();
         drop(running);
 
-        let slot = GameSlot::default();
-        let reservation = slot.reserve("共用甲").unwrap();
+        let sessions = GameSessions::new(Some(1));
+        let reservation = sessions
+            .reserve_loading("t-共用甲", "共用甲", &game)
+            .unwrap();
         let err = export_modpack_with(
             &facade,
             &registry,
             &locks,
-            &slot,
+            &sessions,
             "ex-shared-game",
             &current_game_dir(&facade).await,
             "共用乙",
@@ -3459,7 +3461,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex-writing",
             &current_game_dir(&facade).await,
             EXPORT_ID,
@@ -3516,7 +3518,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex-shared",
             &current_game_dir(&facade).await,
             "共用乙",
@@ -3542,7 +3544,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex-shared",
             &current_game_dir(&facade).await,
             "共用乙",
@@ -3686,7 +3688,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex",
             &expected,
             EXPORT_ID,
@@ -3708,7 +3710,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex",
             &expected,
             EXPORT_ID,

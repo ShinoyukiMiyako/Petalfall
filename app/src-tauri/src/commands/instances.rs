@@ -17,7 +17,7 @@ use petalfall_core::folders::{same_path, validate_game_dir};
 use petalfall_core::instance_install::{Unrepairable, UnrepairableKind};
 use petalfall_core::{
     is_safe_instance_id, BackupKind, CoreError, CoverBackground, CoverImageSlot, DeletionPreview,
-    Disposer, EventSink, GameSlot, IncompleteKind, IncompleteMarker, IncompleteOutcome,
+    Disposer, EventSink, GameSessions, IncompleteKind, IncompleteMarker, IncompleteOutcome,
     InstanceContent, InstanceError, InstanceInstallOutcome, InstanceRequest, InstanceSummary,
     InstanceVersion, IsolationOverride, JavaSelection, LevelInfo, LoaderChoice, LoaderKind,
     ManifestOverview, MarkerError, MarkerSettlement, MoveFollowUp, MoveOutcome, MovePreview,
@@ -93,9 +93,9 @@ impl InstanceActivity {
     /// 与任何事都互斥，否则改动会按旧路径把目录重新建出来。被别的实例当作基底时，基底照样能改动、备份，
     /// 几个实例也可以同时以它为基底；挪走或重写它的目录则会让那些实例丢掉客户端 jar 与 natives。基底自己的
     /// 启动与运行也与基底占用互斥：游戏映射着 natives，补全或导入要重写它们时会写到一半报 IO 错误，提前报
-    /// `instance_busy` 比让任务半路失败好。占用槽全局只跑一个游戏，「基底运行时启动加载器实例」本来就走不到，
-    /// 被挡住的只有补全与导入。移动只读基底的版本 JSON 与客户端 jar，基底的游戏已经跑起来时与它并行，
-    /// 这张表之外另行放行（[`Hold::admits`]）。
+    /// `instance_busy` 比让任务半路失败好。基底与以它为基底的实例同开由这张表本身挡住（Inherited 与
+    /// Launching、Running 不兼容），与会话表同时放几局无关。移动只读基底的版本 JSON 与客户端 jar，基底的游戏
+    /// 已经跑起来时与它并行，这张表之外另行放行（[`Hold::admits`]）。
     ///
     /// 备份与恢复只碰 saves 下的一个存档与游戏目录里的备份区，和 Mod 改动、基底占用都不相交；游戏开着时
     /// 存档随时在写，打包出来的是半截，恢复则会被游戏下次保存覆盖，所以与启动、运行互斥。它的兼容集合比
@@ -3167,37 +3167,44 @@ fn check_export_dest(dest: &str) -> Result<PathBuf, CommandError> {
     Ok(path)
 }
 
-/// 共用存档的跨实例检查。实例锁只管自己这个实例，可游戏同时只跑一个：另一个也不隔离的实例正开着游戏时，
-/// 它可能正打开着这份共用存档，打包会拿到半截、恢复会被它下次保存盖掉。
+/// 共用存档的跨实例检查。实例锁只管自己这个实例：同一个游戏目录里另一个也不隔离的实例正开着游戏（加载或运行）
+/// 时，它可能正打开着这份共用存档，打包会拿到半截、恢复会被它下次保存盖掉。会话表里各局逐一看；别的游戏目录里
+/// 的局用的是那个目录的共用存档，按当前目录解析它的实例名得到的是另一个实例，不看。
 async fn ensure_shared_world_free(
     petalfall: &Petalfall,
-    game: &GameSlot,
+    sessions: &GameSessions,
     id: &str,
 ) -> Result<(), CommandError> {
-    let Some((other, running)) = game.occupant() else {
-        return Ok(());
-    };
-    // 占着游戏的就是自己时，实例锁已经拦下了。
-    if lock_key(&other) == lock_key(id) {
+    let others: Vec<_> = sessions
+        .occupants()
+        .into_iter()
+        // 占着游戏的就是自己时，实例锁已经拦下了。
+        .filter(|other| lock_key(&other.version_id) != lock_key(id))
+        .filter(|other| same_path(&other.game_dir, petalfall.game_dir()))
+        .collect();
+    // 没有别的局时不碰盘：每次备份、恢复都会经过这里。
+    if others.is_empty() {
         return Ok(());
     }
     if petalfall.world_scope(id).await.map_err(instance_error)? != WorldScope::Shared {
         return Ok(());
     }
-    if petalfall
-        .world_scope(&other)
-        .await
-        .map_err(instance_error)?
-        != WorldScope::Shared
-    {
-        return Ok(());
+    for other in others {
+        if petalfall
+            .world_scope(&other.version_id)
+            .await
+            .map_err(instance_error)?
+            == WorldScope::Shared
+        {
+            let activity = if other.running {
+                InstanceActivity::Running
+            } else {
+                InstanceActivity::Launching
+            };
+            return Err(busy(&other.version_id, activity));
+        }
     }
-    let activity = if running {
-        InstanceActivity::Running
-    } else {
-        InstanceActivity::Launching
-    };
-    Err(busy(&other, activity))
+    Ok(())
 }
 
 /// 启动前的共用存档检查，与 [`ensure_shared_world_free`] 方向相反：另一个也不隔离的实例正在备份、恢复或
@@ -3239,7 +3246,7 @@ pub(crate) async fn ensure_shared_worlds_settled(
 pub(crate) async fn ensure_saves_settled_for_reading(
     petalfall: &Petalfall,
     locks: &InstanceLocks,
-    game: &GameSlot,
+    sessions: &GameSessions,
     id: &str,
 ) -> Result<(), CommandError> {
     if let (
@@ -3253,7 +3260,7 @@ pub(crate) async fn ensure_saves_settled_for_reading(
     {
         return Err(busy(id, activity));
     }
-    ensure_shared_world_free(petalfall, game, id).await?;
+    ensure_shared_world_free(petalfall, sessions, id).await?;
     ensure_shared_worlds_settled(petalfall, locks, id).await?;
     ensure_saves_not_written(petalfall, locks, id).await
 }
@@ -3357,7 +3364,7 @@ pub(crate) struct WorldTaskEnv<'a> {
     pub facade: &'a Facade,
     pub tasks: &'a TaskRegistry,
     pub locks: &'a InstanceLocks,
-    pub game: &'a GameSlot,
+    pub sessions: &'a GameSessions,
 }
 
 /// 三个长任务共同的开头（参数已由调用方校验过）：取快照核对游戏目录还是发起时的 `game_dir`，占住实例，
@@ -3375,7 +3382,7 @@ async fn begin_world_task<'a>(
         .locks
         .in_dir(snapshot.game_dir())
         .acquire(id, InstanceActivity::BackingUp)?;
-    ensure_shared_world_free(&snapshot, env.game, id).await?;
+    ensure_shared_world_free(&snapshot, env.sessions, id).await?;
     // 备份与导出存档只读，可以和读存档的导出整合包并行；恢复要替换存档，得等它读完。
     if replaces_saves {
         ensure_saves_not_read(&snapshot, env.locks, id).await?;
@@ -3412,7 +3419,7 @@ pub async fn backup_world(
         facade: &facade,
         tasks: &tasks,
         locks: &locks,
-        game: running.slot(),
+        sessions: running.sessions(),
     };
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
     let outcome = backup_world_with(&env, &task_id, &game_dir, &id, &world, events.sink()).await;
@@ -3495,7 +3502,7 @@ pub async fn restore_world_backup(
         facade: &facade,
         tasks: &tasks,
         locks: &locks,
-        game: running.slot(),
+        sessions: running.sessions(),
     };
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
     let outcome = restore_world_backup_with(
@@ -3602,7 +3609,7 @@ pub async fn export_world(
         facade: &facade,
         tasks: &tasks,
         locks: &locks,
-        game: running.slot(),
+        sessions: running.sessions(),
     };
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
     let outcome =
@@ -7388,11 +7395,11 @@ mod tests {
         }
     }
 
-    /// 存档命令的共享状态；游戏占用槽单独给，测试里按需占住。
+    /// 存档命令的共享状态；会话表单独给，测试里按需登记几局。
     struct WorldEnv {
         registry: TaskRegistry,
         locks: InstanceLocks,
-        game: GameSlot,
+        sessions: GameSessions,
     }
 
     impl WorldEnv {
@@ -7400,7 +7407,7 @@ mod tests {
             Self {
                 registry: TaskRegistry::default(),
                 locks: InstanceLocks::default(),
-                game: GameSlot::default(),
+                sessions: GameSessions::new(Some(1)),
             }
         }
 
@@ -7409,7 +7416,7 @@ mod tests {
                 facade: &env.facade,
                 tasks: &self.registry,
                 locks: &self.locks,
-                game: &self.game,
+                sessions: &self.sessions,
             }
         }
     }
@@ -7476,7 +7483,7 @@ mod tests {
                 &facade,
                 &tasks,
                 &locks,
-                &GameSlot::default(),
+                &GameSessions::new(Some(1)),
                 "ex",
                 &current_game_dir(&facade).await,
                 "织布",
@@ -7919,14 +7926,14 @@ mod tests {
         let facade = env.facade.clone();
         let registry = Arc::new(TaskRegistry::default());
         let locks = InstanceLocks::default();
-        let game = Arc::new(GameSlot::default());
+        let game = Arc::new(GameSessions::new(Some(1)));
         let (r, l, g) = (registry.clone(), locks.clone(), game.clone());
         let backup = tokio::spawn(async move {
             let ctx = WorldTaskEnv {
                 facade: &facade,
                 tasks: &r,
                 locks: &l,
-                game: &g,
+                sessions: &g,
             };
             let (events, _rx) = sink();
             backup_world_with(
@@ -8008,7 +8015,7 @@ mod tests {
         let facade = env.facade.clone();
         let registry = Arc::new(TaskRegistry::default());
         let locks = InstanceLocks::default();
-        let game = Arc::new(GameSlot::default());
+        let game = Arc::new(GameSessions::new(Some(1)));
         let disposer = Recorder::default();
         let (r, l, g, d) = (
             registry.clone(),
@@ -8021,7 +8028,7 @@ mod tests {
                 facade: &facade,
                 tasks: &r,
                 locks: &l,
-                game: &g,
+                sessions: &g,
             };
             let (events, _rx) = sink();
             restore_world_backup_with(
@@ -8126,7 +8133,7 @@ mod tests {
         let facade = env.facade.clone();
         let registry = Arc::new(TaskRegistry::default());
         let locks = InstanceLocks::default();
-        let game = Arc::new(GameSlot::default());
+        let game = Arc::new(GameSessions::new(Some(1)));
         let (r, l, g, d) = (
             registry.clone(),
             locks.clone(),
@@ -8139,7 +8146,7 @@ mod tests {
                 facade: &facade,
                 tasks: &r,
                 locks: &l,
-                game: &g,
+                sessions: &g,
             };
             let (events, _rx) = sink();
             restore_world_backup_with(
@@ -8706,7 +8713,10 @@ mod tests {
         let w = WorldEnv::new();
         let (events, _rx) = sink();
 
-        let loading = w.game.reserve("乙").unwrap();
+        let loading = w
+            .sessions
+            .reserve_loading("t-乙", "乙", &env.game_dir())
+            .unwrap();
         let err = backup_world_with(
             &w.with(&env),
             "bk",
@@ -8773,6 +8783,95 @@ mod tests {
             PathBuf::from(&mine.dir),
             env.backups_root().join("shared").join("共用")
         );
+    }
+
+    /// 会话表里各局逐一看：同一个游戏目录里两局在跑、排在后面的那一局共用存档时，备份共用存档被拒，detail 指向
+    /// 它；两局都隔离时放行；共用存档的那一局在别的游戏目录里时不挡。
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shared_worlds_check_every_game_in_this_game_dir() {
+        use crate::commands::launch::test_games;
+        use petalfall_core::RecordSlot;
+
+        let env = Env::new();
+        env.shared_world("甲", "共用");
+        env.vanilla("乙");
+        env.isolated_world("丙", "自己的");
+        env.isolated_world("丁", "也是自己的");
+        let petalfall = env.facade.snapshot().await;
+        let here = env.game_dir();
+        let elsewhere = env.dir.path().join("别处").join(".minecraft");
+        // 同一个进程接回成几局：检查只看会话表里登记的实例与游戏目录。
+        let mut child = test_games::spawn();
+        let started = u64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap();
+        let mut runs = Vec::new();
+        for id in ["乙", "丙", "丁"] {
+            let record = test_games::record(&child, id, &here, None, started);
+            runs.push((id, test_games::reattached(&petalfall, &record).await));
+        }
+        let table = |games: &[(&str, &Path)]| {
+            let sessions = GameSessions::new(Some(1));
+            for (id, dir) in games {
+                let (_, run) = runs.iter().find(|(run_id, _)| run_id == id).unwrap();
+                sessions
+                    .adopt(
+                        &format!("s-{id}"),
+                        dir,
+                        RecordSlot::Dir,
+                        run.kill_switch(),
+                        run.snapshot(),
+                    )
+                    .unwrap();
+            }
+            sessions
+        };
+        let registry = TaskRegistry::default();
+        let locks = InstanceLocks::default();
+        let (events, _rx) = sink();
+
+        for (games, refused) in [
+            (
+                [("丙", here.as_path()), ("乙", here.as_path())],
+                Some(json!({ "id": "乙", "activity": "running" })),
+            ),
+            ([("丙", here.as_path()), ("丁", here.as_path())], None),
+            ([("丙", here.as_path()), ("乙", elsewhere.as_path())], None),
+        ] {
+            let sessions = table(&games);
+            let ctx = WorldTaskEnv {
+                facade: &env.facade,
+                tasks: &registry,
+                locks: &locks,
+                sessions: &sessions,
+            };
+            let outcome = backup_world_with(
+                &ctx,
+                "bk",
+                &current_game_dir(&env.facade).await,
+                "甲",
+                "共用",
+                &events,
+            )
+            .await;
+            match refused {
+                Some(detail) => {
+                    let err = outcome.unwrap_err();
+                    assert_eq!(err.code, code::INSTANCE_BUSY, "{games:?}");
+                    assert_eq!(err.detail, Some(detail), "{games:?}");
+                }
+                None => {
+                    outcome.unwrap_or_else(|err| panic!("{games:?}：{err:?}"));
+                }
+            }
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
     }
 
     /// 反方向：另一个不隔离的实例正在备份共用存档时，不隔离的实例不能启动；隔离的照常，改动 Mod 不算。

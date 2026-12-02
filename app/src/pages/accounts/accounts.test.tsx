@@ -15,9 +15,10 @@ import { ShellProvider } from "../../shell/shell";
 import { getArtDownloadState } from "../../state/art-download";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { useSkinInfo } from "../../state/queries/home";
+import { sessionOf } from "../../state/selectors";
 import { render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
-import { accountDto, bootOverrides, callsOf, configDto, deferred, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import { accountDto, bootOverrides, callsOf, configDto, deferred, emit, instanceDto, resetRecorder, runningGameInfo, settle } from "../../test/launcher";
 import AccountsPage from "./index";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -637,10 +638,36 @@ describe("账户页：删除", () => {
       void launcher.actions.launch("生存");
     });
     await flush();
-    expect(launcher.state.session?.accountUuid).toBe(hanami.uuid);
+    expect(sessionOf(launcher.state, "生存")?.accountUuid).toBe(hanami.uuid);
     await openMenu("Hanami 的更多操作", cardOf("Hanami"));
     await chooseMenuItem("删除账户");
     expect(dialog()?.textContent).toContain("再次使用时需要重新登录。正在运行的游戏不受影响。");
+  });
+
+  it("两局各用一个账户：删除其中任一个都说明正在运行的游戏不受影响，没在用的账户不说", async () => {
+    useAccounts([hanami, steve, yozakura], hanami.uuid);
+    const account = (a: AccountDto) => ({ uuid: a.uuid, name: a.name, account_type: a.account_type });
+    ipc.overrides.set("running_game", () => ({
+      games: [
+        runningGameInfo({ session_id: "reattach-4242-133000000000000000", version_id: "生存", pid: 4242, account: account(hanami) }),
+        runningGameInfo({ session_id: "reattach-5151-133000000000000001", version_id: "创造", pid: 5151, account: account(steve) }),
+      ],
+      broken_records: [],
+    }));
+    await mount();
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase, s.accountUuid])).toEqual([
+      ["生存", "running", hanami.uuid],
+      ["创造", "running", steve.uuid],
+    ]);
+    for (const name of ["Hanami", "Steve"]) {
+      await openMenu(`${name} 的更多操作`, cardOf(name));
+      await chooseMenuItem("删除账户");
+      expect(dialog()?.textContent).toContain("正在运行的游戏不受影响。");
+      await click(buttonIn(dialog() as HTMLElement, "取消"));
+    }
+    await openMenu("Yozakura 的更多操作", cardOf("Yozakura"));
+    await chooseMenuItem("删除账户");
+    expect(dialog()?.textContent).not.toContain("正在运行的游戏不受影响");
   });
 
   it("删除最后一个账户后回到空状态：聚光卡淡出让位、空状态淡入，「全部账户」分区还是原来那块", async () => {

@@ -8,7 +8,7 @@ import { REPO_URL } from "../../../lib/app-info";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { useDisplayCount } from "../../../lib/progress-display";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../../state/launcher";
-import { busyInstanceId } from "../../../state/selectors";
+import { anyGameActive } from "../../../state/selectors";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { Button } from "../../../ui/Button";
@@ -240,7 +240,7 @@ export const ChannelPicker = memo(function ChannelPicker({ preference, packageCh
 
 export function UpdateCard() {
   const settings = useLoadedSettings();
-  const gameRunning = useLauncherSelector((s) => busyInstanceId(s) !== null);
+  const gameRunning = useLauncherSelector(anyGameActive);
   const actions = useLauncherActions();
   const run = useRunner();
   const online = useOnline();

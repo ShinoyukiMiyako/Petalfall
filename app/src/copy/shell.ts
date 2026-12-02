@@ -21,6 +21,16 @@ export const TITLEBAR_COPY = {
 
 export const ISLAND_COPY = {
   label: (name: string, second: string) => `${name}：${second}，查看详情`,
+  /** 同时还有别的会话时胶囊的可访问名称：「+N」只是视觉，数并进名称里。 */
+  labelWithOthers: (name: string, second: string, others: number) => `${name}：${second}，另有 ${others} 个游戏会话，查看详情`,
+  /** 胶囊尾部的计数：除收起时显示的那一局外还有几条会话。 */
+  more: (others: number) => `+${others}`,
+  /** 多于一局时详情里的列表。 */
+  listLabel: "游戏会话",
+  listTitle: (count: number) => `${count} 个游戏会话`,
+  /** 列表一行的动作按钮：各行按钮同名，读屏名称带上实例名。 */
+  rowAction: (action: string, name: string) => `${action}「${name}」`,
+  backToList: "返回列表",
   /** 读屏只在阶段变化时播报这一句；每秒变化的计时与百分比不播报。 */
   announce: (name: string, phase: string) => `${name}：${phase}`,
   detailsLabel: (name: string) => `「${name}」的游戏会话`,

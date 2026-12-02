@@ -133,12 +133,13 @@ pub use mods::{InstanceMod, LocalModOutcome, ModInstallOutcome, ModSource, ModTo
 pub use modversions::ProjectInfo;
 pub use news::{LauncherChannel, NewsFeed, NewsItem, NewsTag};
 pub use playtime::{InstanceMinutes, PlayDay, PlayRange, PlayStats, PlaySummary};
-pub use reattach::{RecordAccount, RecordLoad, RunningRecord};
+pub use reattach::{RecordAccount, RecordFile, RecordSlot, RunningRecord, ScannedRecord};
 pub use resources::is_safe_file_name;
 pub use resources::{ResourceInstallOutcome, ResourceTarget};
 pub use servers::{KnownServer, ServerMonitor, ServerStatus};
 pub use session::{
-    Finished, GameExit, GameRun, GameSlot, JavaUsed, SlotBusy, SlotReservation, SlotTicket,
+    BusyReason, DuplicateSession, Finished, GameExit, GameRun, GameSessions, JavaUsed, Occupant,
+    ReserveRefused, RunningSnapshot, SessionBusy, SessionReservation, SessionTicket,
 };
 pub use starter::{
     StarterEntry, StarterGroup, StarterMissing, StarterMissingReason, StarterMod, StarterMods,

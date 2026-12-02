@@ -73,6 +73,9 @@ export function useLaunch(instanceId: string): LaunchEntry {
   const name = inst.name;
   const isBroken = view.kind === "broken";
   const reimport = view.kind === "broken" && view.reimport;
+  // 结束、取消、收起与修复作用于入口此刻画的那一局，按它的会话 id 发出：确认框开着时那一局结束、同一实例又开了新的一局，
+  // 确认后结束的仍是确认时那一局（已结束的为空操作），不会落到新的那一局上
+  const sessionId = "session" in view ? view.session.taskId : null;
 
   const launch = useCallback(() => {
     if (reimport) {
@@ -84,9 +87,9 @@ export function useLaunch(instanceId: string): LaunchEntry {
 
   const endSession = useCallback(async () => {
     setStopping(true);
-    await host.run(() => actions.stop(), ACTION_ERROR.stop);
+    await host.run(() => actions.stop(requireSessionId(sessionId, instanceId)), ACTION_ERROR.stop);
     setStopping(false);
-  }, [actions, host]);
+  }, [actions, host, instanceId, sessionId]);
 
   const cancel = useCallback(() => {
     void endSession();
@@ -99,14 +102,14 @@ export function useLaunch(instanceId: string): LaunchEntry {
     })();
   }, [endSession, host, name]);
 
-  const dismiss = useCallback(() => actions.dismissSession(), [actions]);
+  const dismiss = useCallback(() => actions.dismissSession(requireSessionId(sessionId, instanceId)), [actions, instanceId, sessionId]);
   const openCrash = useCallback(() => host.go({ page: "instance", id: instanceId, tab: "crash" }), [host, instanceId]);
   const openLogs = useCallback(() => host.go({ page: "instance", id: instanceId, tab: "logs" }), [host, instanceId]);
 
   const fix = useCallback(
     (kind: FailureFixKind) => {
       void host.run(async () => {
-        const target = actions.failureFix(kind);
+        const target = actions.failureFix(requireSessionId(sessionId, instanceId), kind);
         if ("to" in target) {
           host.go(target.to);
           return;
@@ -114,7 +117,7 @@ export function useLaunch(instanceId: string): LaunchEntry {
         await host.run(target.run, target.errorTitle);
       }, ACTION_ERROR.launch(name));
     },
-    [actions, host, name],
+    [actions, host, instanceId, name, sessionId],
   );
 
   // 启动入口只在这个实例没有活动会话时才问这两项，损坏视图同样，会话这一项恒为 false
@@ -132,4 +135,10 @@ export function useLaunch(instanceId: string): LaunchEntry {
   const blocked = sessionView && inst.status === "installing" ? LAUNCH_COPY.stillInstalling : sessionView && inst.status === "broken" ? repairGate : lockBlocked;
   const repairBlocked = isBroken && !reimport ? repairGate : null;
   return { instance: inst, view, stopping, failure, blocked, repairBlocked, launch, cancel, stop, dismiss, openCrash, openLogs, fix };
+}
+
+/** 入口只在带会话的视图上给结束、取消、收起与修复；别的视图上被调到是入口画错了动作。 */
+function requireSessionId(sessionId: string | null, instanceId: string): string {
+  if (sessionId === null) throw new Error(`实例 ${instanceId} 的启动入口此刻没有会话`);
+  return sessionId;
 }

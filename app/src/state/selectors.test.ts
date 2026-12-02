@@ -5,7 +5,8 @@ import { CANCELLED_ERROR_CODE, IpcError } from "../ipc/errors";
 import type { InstanceDto } from "../ipc/instances";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, deferred, instanceDto, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
-import { clearableFinishedCount } from "./selectors";
+import { activeSession, activeSessions, anyGameActive, clearableFinishedCount, focusSession, loadingSession, sessionById, sessionOf } from "./selectors";
+import { applyPhase, sessionExited, sessionFailed, sessionLaunched, startSession, type SessionState } from "./session";
 import type { LauncherStore } from "./store";
 import { isFinishedTask } from "./tasks";
 
@@ -176,5 +177,78 @@ describe("「清除已结束」能清掉的个数", () => {
     expect(clearable()).toBe(1);
     expect(leftAfterClear()).toBe(1);
     expect(clearable()).toBe(0);
+  });
+});
+
+describe("会话选择器", () => {
+  const T0 = 1_720_000_000_000;
+  const ACCOUNT = { uuid: "u-1", name: "Steve", kind: "microsoft" as const };
+  const loading = (instanceId: string, taskId: string, at = T0): SessionState =>
+    applyPhase(startSession(instanceId, taskId, ACCOUNT, at, null), { taskId, phase: "downloading", stageIndex: 4, download: null }, at);
+  const running = (instanceId: string, taskId: string, at = T0): SessionState => sessionLaunched(startSession(instanceId, taskId, ACCOUNT, at, null), taskId, at + 1000);
+  const crashedAt = (s: SessionState, at: number): SessionState => sessionExited(s, { versionId: s.instanceId, crashed: true, killed: false }, at);
+  const all = (sessions: SessionState[]) => {
+    const state = { sessions };
+    return {
+      sessionOf: ["A", "B"].map((id) => sessionOf(state, id)),
+      activeSession: ["A", "B"].map((id) => activeSession(state, id)),
+      activeSessions: activeSessions(state),
+      anyGameActive: anyGameActive(state),
+      loadingSession: loadingSession(state),
+      focusSession: focusSession(state),
+    };
+  };
+
+  it("零局：查哪个实例都没有会话，没有活动的局，收起时什么都不显示", () => {
+    expect(all([])).toEqual({ sessionOf: [null, null], activeSession: [null, null], activeSessions: [], anyGameActive: false, loadingSession: null, focusSession: null });
+    expect(sessionById({ sessions: [] }, "launch-1")).toBeNull();
+  });
+
+  it("一局在加载：它是这个实例的会话、活动的局、加载中的局与收起时显示的局，交回的是表里的原对象", () => {
+    const a = loading("A", "launch-a");
+    const got = all([a]);
+    expect(got).toEqual({ sessionOf: [a, null], activeSession: [a, null], activeSessions: [a], anyGameActive: true, loadingSession: a, focusSession: a });
+    expect(got.sessionOf[0]).toBe(a);
+    expect(got.focusSession).toBe(a);
+    expect(sessionById({ sessions: [a] }, "launch-a")).toBe(a);
+    expect(sessionById({ sessions: [a] }, "launch-b")).toBeNull();
+  });
+
+  it("一局已崩溃：仍是这个实例的会话，但不算活动的局，收起时照样显示它", () => {
+    const a = crashedAt(running("A", "launch-a"), T0 + 5000);
+    expect(all([a])).toEqual({ sessionOf: [a, null], activeSession: [null, null], activeSessions: [], anyGameActive: false, loadingSession: null, focusSession: a });
+  });
+
+  it("A 崩溃后才启动 B：B 加载中与进入运行后，收起时都显示 B，A 的崩溃卡不抢回来", () => {
+    const a = crashedAt(running("A", "launch-a"), T0 + 5000);
+    const b = loading("B", "launch-b", T0 + 6000);
+    expect(all([a, b])).toEqual({ sessionOf: [a, b], activeSession: [null, b], activeSessions: [b], anyGameActive: true, loadingSession: b, focusSession: b });
+    const bRunning = sessionLaunched(b, "launch-b", T0 + 8000);
+    expect(all([a, bRunning])).toMatchObject({ activeSessions: [bRunning], loadingSession: null, focusSession: bRunning });
+  });
+
+  it("B 开局之后 A 才崩溃：收起时显示 A 的崩溃卡，排在运行中的 B 前面", () => {
+    const a = crashedAt(running("A", "reattach-1-1"), T0 + 5000);
+    const b = running("B", "launch-b", T0 + 2000);
+    expect(all([a, b])).toMatchObject({ activeSessions: [b], loadingSession: null, focusSession: a });
+  });
+
+  it("两局都崩溃：显示崩溃得晚的那一局，与列表先后无关", () => {
+    const a = crashedAt(running("A", "launch-a"), T0 + 9000);
+    const b = crashedAt(running("B", "launch-b"), T0 + 5000);
+    expect(focusSession({ sessions: [a, b] })).toBe(a);
+    expect(focusSession({ sessions: [b, a] })).toBe(a);
+  });
+
+  it("两局都在运行（接回的）：都是活动的局、按先后排；没有加载与崩溃时显示最后一条", () => {
+    const a = running("A", "reattach-1-1");
+    const b = running("B", "reattach-2-2");
+    expect(all([a, b])).toEqual({ sessionOf: [a, b], activeSession: [a, b], activeSessions: [a, b], anyGameActive: true, loadingSession: null, focusSession: b });
+  });
+
+  it("A 启动失败、B 在运行：失败卡不算活动，也不抢在运行中的局前面", () => {
+    const a = sessionFailed(loading("A", "launch-a"), "launch-a", { code: "java_missing", params: { major: 21 } }, T0 + 2000);
+    const b = running("B", "launch-b");
+    expect(all([a, b])).toEqual({ sessionOf: [a, b], activeSession: [null, b], activeSessions: [b], anyGameActive: true, loadingSession: null, focusSession: b });
   });
 });
