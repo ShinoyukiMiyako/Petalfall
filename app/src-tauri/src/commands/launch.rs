@@ -600,6 +600,9 @@ fn spawn_watch(app: AppHandle, ticket: SessionTicket, watched: Watched, run: Gam
 /// 在时限内报暂时连不上；之后的读取（这里的继承链版本 JSON，`launch_game` 接着查共用存档时的实例设置）都没有
 /// 时限，排在它前面就会一直挂着，记号比这一版新或读不懂时也不该先去读这个目录。core 的启动在写游戏目录之前
 /// 还会再核对一次。
+///
+/// 核对之后、读继承链之前看实例有没有没做完的整合包更新：应用日志还在时文件停在两版之间，报
+/// `modpack_sync_pending`，等玩家在整合包卡上做完或移回。占住实例之后才看，日志不会在看过之后被别的任务写下。
 async fn reserve_launch<'a>(
     running: &'a RunningGame,
     locks: &InstanceLocks,
@@ -615,6 +618,7 @@ async fn reserve_launch<'a>(
         .in_dir(petalfall.game_dir())
         .acquire_with_chain(version_id, InstanceActivity::Launching, async {
             petalfall.guard_game_dir(GuardMode::Use).await?;
+            petalfall.ensure_no_pending_apply(version_id).await?;
             Ok(petalfall.inheritance_chain(version_id).await?)
         })
         .await?;
@@ -676,6 +680,7 @@ enum AccountArg {
 /// 开机接回上次关闭前在跑的游戏还没做完时先等它，最多等 [`REATTACH_WAIT`]，等不到报 BUSY（`detail.reason`
 /// 为 `reattaching`）。会话表不收时报 BUSY（`detail.reason` 为 `limit` 或 `loading`，`version_id` 与 `phase`
 /// 是挡住它的那一局）；`task_id` 与表里某一局的会话 id 重复时报 `invalid_argument`（`detail.field` 为 `taskId`）。
+/// 实例带着没做完的整合包更新时报 `modpack_sync_pending`（detail.id、to_version）。
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn launch_game(
@@ -2030,6 +2035,36 @@ mod tests {
             .unwrap();
         assert_eq!(err.code, crate::commands::error::code::IO, "{err:?}");
         assert_eq!(locks.activity("装到 一半"), None);
+        assert!(
+            reserve_launch(&running, &locks, &petalfall, "t-生存", "生存")
+                .await
+                .is_ok()
+        );
+    }
+
+    /// 实例带着没做完的整合包更新：启动报 modpack_sync_pending，会话表里的这一局与实例占用一并放开；别的实例照常能启动。
+    #[tokio::test]
+    async fn a_pending_modpack_update_refuses_to_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_with(dir.path(), &[("樱花", None), ("生存", None)]);
+        crate::commands::modpack_sync::write_pending_journal(
+            &dir.path().join(".minecraft").join("versions").join("樱花"),
+        );
+        let petalfall = facade.snapshot().await;
+        let running = RunningGame::default();
+        let locks = InstanceLocks::default();
+
+        let err = reserve_launch(&running, &locks, &petalfall, "t-樱花", "樱花")
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(
+            err.code,
+            crate::commands::error::code::MODPACK_SYNC_PENDING,
+            "{err:?}"
+        );
+        assert_eq!(err.detail.unwrap()["id"], json!("樱花"));
+        assert_eq!(locks.activity("樱花"), None);
         assert!(
             reserve_launch(&running, &locks, &petalfall, "t-生存", "生存")
                 .await

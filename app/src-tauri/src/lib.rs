@@ -310,6 +310,16 @@ pub fn run() {
             commands::modpack::preview_modpack_export,
             commands::modpack::export_modpack,
             commands::modpack::check_modpack_update,
+            // -- modpack sync --
+            commands::modpack_sync::modpack_sync_status,
+            commands::modpack_sync::list_modpack_versions,
+            commands::modpack_sync::plan_modpack_update,
+            commands::modpack_sync::update_modpack,
+            commands::modpack_sync::rollback_modpack,
+            commands::modpack_sync::finish_modpack_update,
+            commands::modpack_sync::modpack_update_history,
+            commands::modpack_sync::clear_modpack_backups,
+            commands::modpack_sync::set_modpack_follow_level,
             // -- system --
             commands::system::memory_advice,
             commands::system::is_first_run,
