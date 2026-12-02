@@ -174,6 +174,14 @@ impl PluginSystem {
         if let Some(current) = &installed {
             check_replaceable(current, publisher_key.as_deref(), id)?;
         }
+        let candidate = candidate_entry(
+            source_kind,
+            &manifest.version.to_string(),
+            folder.as_ref(),
+            publisher_key.as_deref(),
+            package.sha256.as_deref(),
+        );
+        self.refuse_revoked(id, &candidate)?;
 
         let declared = declared_keys(manifest);
         let granted_now = match &installed {
@@ -251,7 +259,9 @@ impl PluginSystem {
                 Err(expired())
             }
             Ok(staged) => {
-                let _plugin_guard = self.lock_install_key(&format!("plugin:{}", staged.id)).await;
+                let _plugin_guard = self
+                    .lock_install_key(&format!("plugin:{}", staged.id))
+                    .await;
                 self.commit_staged(&dir, &staged).await
             }
             Err(err) => Err(PluginError::PackageInvalid {
@@ -628,13 +638,37 @@ impl PluginSystem {
             return Err(listed_mismatch(id, &version, &package.manifest));
         }
         ensure_compatible(&package.manifest, self.gate())?;
-        let granted = granted_keys(&entry.granted);
-        let added: BTreeSet<String> = declared_keys(&package.manifest)
-            .into_iter()
-            .filter(|key| !granted.contains(key))
-            .collect();
 
         let _plugin_guard = self.lock_install_key(&format!("plugin:{id}")).await;
+        // 落盘前先核对登记表与恶意吊销，避免在更新条件已变或目标版本被撤回时覆盖现有目录。
+        let pending_candidate = candidate_entry(
+            source::INDEX,
+            &version,
+            None,
+            Some(publisher_key),
+            package.sha256.as_deref(),
+        );
+        self.refuse_revoked(id, &pending_candidate)?;
+        let snapshot = self.registry_snapshot().await;
+        let current_snapshot = snapshot
+            .plugins
+            .get(id)
+            .ok_or_else(|| PluginError::NotFound { id: id.to_owned() })?;
+        if current_snapshot.version != entry.version
+            || current_snapshot.publisher_key != entry.publisher_key
+            || current_snapshot.source != source::INDEX
+            || current_snapshot.previous_version.as_deref() == Some(version.as_str())
+            || current_snapshot
+                .pending_update
+                .as_ref()
+                .is_some_and(|pending| pending.version == version)
+        {
+            return Err(PluginError::InvalidArgument(format!(
+                "插件 {id} 刚刚有变化，请重试"
+            )));
+        }
+        refuse_malicious(current_snapshot, id)?;
+
         let dir = self.paths().staging().join(new_token());
         let placed = async {
             write_package(&dir, &package).await?;
@@ -650,11 +684,21 @@ impl PluginSystem {
                     current.version == entry.version
                         && current.publisher_key == entry.publisher_key
                         && current.source == source::INDEX
+                        && current.previous_version.as_deref() != Some(version.as_str())
+                        && current
+                            .pending_update
+                            .as_ref()
+                            .is_none_or(|pending| pending.version != version)
                 })?;
                 refuse_malicious(current, id)?;
-                if added.is_empty() {
-                    current.granted =
-                        records_for(&package.manifest, &granted_keys(&current.granted));
+                self.refuse_revoked(id, &pending_candidate)?;
+                let current_granted = granted_keys(&current.granted);
+                let added_now: BTreeSet<String> = declared_keys(&package.manifest)
+                    .into_iter()
+                    .filter(|key| !current_granted.contains(key))
+                    .collect();
+                if added_now.is_empty() {
+                    current.granted = records_for(&package.manifest, &current_granted);
                     let older = std::mem::replace(&mut current.version, version.clone());
                     current.previous_version = Some(older);
                     current.package_sha256 = package.sha256.clone();
@@ -671,7 +715,7 @@ impl PluginSystem {
                     current.pending_update = Some(PendingUpdate {
                         version: version.clone(),
                         package_sha256: package.sha256.clone().expect("从 zip 读出的包总带 sha256"),
-                        added: records_for(&package.manifest, &added),
+                        added: records_for(&package.manifest, &added_now),
                         extra: Map::new(),
                     });
                     Ok((
@@ -697,6 +741,36 @@ impl PluginSystem {
                 Err(err)
             }
         }
+    }
+
+    fn build_committed_entry(
+        &self,
+        registry: &Registry,
+        staged: &Staged,
+        manifest: &Manifest,
+        now: u64,
+    ) -> Result<(RegistryEntry, Vec<String>), PluginError> {
+        if staged.source != source::INDEX && !registry.developer_mode {
+            return Err(PluginError::DeveloperModeRequired);
+        }
+        let current = registry.plugins.get(&staged.id);
+        if let Some(current) = current {
+            check_replaceable(current, staged.publisher_key.as_deref(), &staged.id)?;
+        }
+        let declared: BTreeSet<String> = declared_keys(manifest).into_iter().collect();
+        let mut keys: BTreeSet<String> = staged
+            .added
+            .iter()
+            .filter(|key| declared.contains(*key))
+            .cloned()
+            .collect();
+        if let Some(current) = current {
+            keys.extend(granted_keys(&current.granted));
+        }
+        let entry = installed_entry(staged, manifest, &keys, current, now);
+        self.refuse_revoked(&staged.id, &entry)?;
+        let keep = kept_versions(&entry);
+        Ok((entry, keep))
     }
 
     async fn commit_staged(
@@ -729,35 +803,20 @@ impl PluginSystem {
         } else {
             read_manifest(&dir.join(STAGED_PACKAGE_DIR)).await?
         };
+        let now = now_ms();
+        // 先校验开发者模式、可替换性与恶意吊销，再落盘，避免校验失败前破坏当前、上一版或待确认更新目录。
+        let snapshot = self.registry_snapshot().await;
+        self.build_committed_entry(&snapshot, staged, &manifest, now)?;
+
         let placed = if from_folder {
             None
         } else {
             Some(place_package(self.paths(), &plugin_id, &version, dir).await?)
         };
 
-        let now = now_ms();
         let result = self
             .update_registry(Change::Plugin(staged.id.clone()), |registry| {
-                if staged.source != source::INDEX && !registry.developer_mode {
-                    return Err(PluginError::DeveloperModeRequired);
-                }
-                let current = registry.plugins.get(&staged.id);
-                if let Some(current) = current {
-                    check_replaceable(current, staged.publisher_key.as_deref(), &staged.id)?;
-                }
-                let declared: BTreeSet<String> = declared_keys(&manifest).into_iter().collect();
-                let mut keys: BTreeSet<String> = staged
-                    .added
-                    .iter()
-                    .filter(|key| declared.contains(*key))
-                    .cloned()
-                    .collect();
-                if let Some(current) = current {
-                    keys.extend(granted_keys(&current.granted));
-                }
-                let entry = installed_entry(staged, &manifest, &keys, current, now);
-                self.refuse_revoked(&staged.id, &entry)?;
-                let keep = kept_versions(&entry);
+                let (entry, keep) = self.build_committed_entry(registry, staged, &manifest, now)?;
                 registry.plugins.insert(staged.id.clone(), entry);
                 Ok(keep)
             })
@@ -1151,6 +1210,32 @@ fn kept_versions(entry: &RegistryEntry) -> Vec<String> {
     keep
 }
 
+/// 构造仅用于吊销匹配检查的候选登记项。
+fn candidate_entry(
+    source_kind: &str,
+    version: &str,
+    folder: Option<&PathBuf>,
+    publisher_key: Option<&str>,
+    package_sha256: Option<&str>,
+) -> RegistryEntry {
+    RegistryEntry {
+        version: version.to_owned(),
+        enabled: true,
+        source: source_kind.to_owned(),
+        publisher_key: publisher_key.map(str::to_owned),
+        granted: Vec::new(),
+        disabled_reason: None,
+        previous_version: None,
+        folder: folder.cloned(),
+        package_sha256: package_sha256.map(str::to_owned),
+        crashes: Vec::new(),
+        settings: Map::new(),
+        pending_update: None,
+        installed_at: None,
+        extra: Map::new(),
+    }
+}
+
 fn installed_entry(
     staged: &Staged,
     manifest: &Manifest,
@@ -1161,7 +1246,10 @@ fn installed_entry(
     let from_folder = staged.source == source::FOLDER;
     let previous_version = match current {
         Some(current) if from_folder || current.source == source::FOLDER => None,
-        Some(current) if current.version == staged.version => current.previous_version.clone(),
+        Some(current) if current.version == staged.version => current
+            .previous_version
+            .clone()
+            .filter(|prev| prev != &staged.version),
         Some(current) => Some(current.version.clone()),
         None => None,
     };
@@ -2398,20 +2486,245 @@ mod tests {
         assert_eq!(h.entry().version, "1.1.0");
 
         h.system.uninstall(ID).await.unwrap();
-        let preview = h
+        let preview_result = h
             .system
             .preview_install(InstallSource::Index {
                 id: ID.into(),
                 version: "1.0.0".into(),
             })
-            .await
-            .unwrap();
-        refused(h.system.install_previewed(&preview.token).await);
+            .await;
+        assert!(
+            matches!(preview_result, Err(PluginError::Revoked { ref id, malicious: true }) if id == ID),
+            "{preview_result:?}"
+        );
         assert!(!h.registry().plugins.contains_key(ID));
         assert!(!h.paths().package_dir(&id(), &v("1.0.0")).exists());
+        assert_eq!(std::fs::read_dir(h.paths().staging()).unwrap().count(), 0);
 
         // 没被撤回的版本照装。
         assert_eq!(h.install_from_index(ID, "1.1.0").await.version, "1.1.0");
+    }
+
+    #[tokio::test]
+    async fn preview_and_commit_refuse_revoked_without_clobbering_existing_versions() {
+        let h = Harness::new(true).await;
+        let pid = id();
+        let make_pkg = |version: &str, main_js: &[u8], with_icon: bool| {
+            let extra = if with_icon {
+                r#", "icon": "assets/icon.png""#
+            } else {
+                ""
+            };
+            let manifest = manifest_json(ID, version, extra);
+            let icon = png(8);
+            let mut entries: Vec<(&str, &[u8])> = vec![
+                (MANIFEST_FILE, manifest.as_bytes()),
+                ("main.js", main_js),
+                (LICENSE_FILE, b"MIT"),
+            ];
+            if with_icon {
+                entries.push(("assets/icon.png", &icon));
+            }
+            crate::package::tests::zip_of(&entries)
+        };
+
+        let good_v1 = make_pkg("1.0.0", b"// good-v1", true);
+        let good_v1_sha = package::hex(&Sha256::digest(&good_v1));
+        let evil_v1 = make_pkg("1.0.0", b"// evil-v1", false);
+        let evil_v1_sha = package::hex(&Sha256::digest(&evil_v1));
+        assert_ne!(good_v1_sha, evil_v1_sha);
+
+        // 先装入正常的未签名旁加载包 1.0.0（sha A）。
+        let good_path = h.sideload_file("good-1.0.0.pfplugin", &good_v1);
+        let p = h
+            .system
+            .preview_install(InstallSource::Package { path: good_path })
+            .await
+            .unwrap();
+        h.system.install_previewed(&p.token).await.unwrap();
+        let good_icon = std::fs::read(h.paths().icon(&pid, &v("1.0.0"))).unwrap();
+
+        let evil_path = h.sideload_file("evil-1.0.0.pfplugin", &evil_v1);
+        let revoke_evil = PluginRevocation {
+            severity: Severity::Malicious,
+            target: RevocationTarget::Package {
+                sha256: evil_v1_sha.clone(),
+            },
+        };
+
+        // 1. 已有恶意包吊销时，preview_install 直接拒绝且不落暂存。
+        h.system
+            .apply_plugin_revocations(std::slice::from_ref(&revoke_evil), false)
+            .await
+            .unwrap();
+        assert!(matches!(
+            h.system
+                .preview_install(InstallSource::Package {
+                    path: evil_path.clone()
+                })
+                .await,
+            Err(PluginError::Revoked {
+                malicious: true,
+                ..
+            })
+        ));
+        assert_eq!(std::fs::read_dir(h.paths().staging()).unwrap().count(), 0);
+
+        // 2. 预览后再收到吊销，install_previewed 拒绝，且同版本 1.0.0 的目录、图标与 .sha256 完整保持为 sha A。
+        h.system.apply_plugin_revocations(&[], false).await.unwrap();
+        let evil_preview = h
+            .system
+            .preview_install(InstallSource::Package {
+                path: evil_path.clone(),
+            })
+            .await
+            .unwrap();
+        h.system
+            .apply_plugin_revocations(std::slice::from_ref(&revoke_evil), false)
+            .await
+            .unwrap();
+        assert!(matches!(
+            h.system.install_previewed(&evil_preview.token).await,
+            Err(PluginError::Revoked {
+                malicious: true,
+                ..
+            })
+        ));
+        assert_eq!(
+            std::fs::read(h.paths().package_dir(&pid, &v("1.0.0")).join("main.js")).unwrap(),
+            b"// good-v1"
+        );
+        assert_eq!(
+            std::fs::read(h.paths().icon(&pid, &v("1.0.0"))).unwrap(),
+            good_icon
+        );
+        assert_eq!(
+            std::fs::read_to_string(sha256_path(h.paths(), &pid, &v("1.0.0"))).unwrap(),
+            good_v1_sha
+        );
+        assert_eq!(
+            h.entry().package_sha256.as_deref(),
+            Some(good_v1_sha.as_str())
+        );
+
+        // 3. 预览后关闭开发者模式，同版本安装失败且旧 1.0.0 完整保留。
+        h.system.apply_plugin_revocations(&[], false).await.unwrap();
+        let preview_before_off = h
+            .system
+            .preview_install(InstallSource::Package {
+                path: evil_path.clone(),
+            })
+            .await
+            .unwrap();
+        h.system.set_system(None, Some(false)).await.unwrap();
+        assert!(matches!(
+            h.system.install_previewed(&preview_before_off.token).await,
+            Err(PluginError::DeveloperModeRequired)
+        ));
+        assert_eq!(
+            std::fs::read(h.paths().package_dir(&pid, &v("1.0.0")).join("main.js")).unwrap(),
+            b"// good-v1"
+        );
+        assert_eq!(
+            std::fs::read(h.paths().icon(&pid, &v("1.0.0"))).unwrap(),
+            good_icon
+        );
+        assert_eq!(
+            std::fs::read_to_string(sha256_path(h.paths(), &pid, &v("1.0.0"))).unwrap(),
+            good_v1_sha
+        );
+
+        // 4. 升级到 2.0.0 后，1.0.0 成为 previous_version；尝试用被吊销的 1.0.0 覆盖失败，回退仍回到原 sha A。
+        h.system.set_system(None, Some(true)).await.unwrap();
+        let v2_path = h.sideload_file(
+            "good-2.0.0.pfplugin",
+            &make_pkg("2.0.0", b"// good-v2", true),
+        );
+        let p2 = h
+            .system
+            .preview_install(InstallSource::Package { path: v2_path })
+            .await
+            .unwrap();
+        h.system.install_previewed(&p2.token).await.unwrap();
+        assert_eq!(h.entry().previous_version.as_deref(), Some("1.0.0"));
+
+        let evil_preview2 = h
+            .system
+            .preview_install(InstallSource::Package { path: evil_path })
+            .await
+            .unwrap();
+        h.system
+            .apply_plugin_revocations(std::slice::from_ref(&revoke_evil), false)
+            .await
+            .unwrap();
+        assert!(matches!(
+            h.system.install_previewed(&evil_preview2.token).await,
+            Err(PluginError::Revoked {
+                malicious: true,
+                ..
+            })
+        ));
+        let rolled = h.system.rollback(ID).await.unwrap();
+        assert_eq!(rolled.version, "1.0.0");
+        assert_eq!(
+            std::fs::read(h.paths().package_dir(&pid, &v("1.0.0")).join("main.js")).unwrap(),
+            b"// good-v1"
+        );
+        assert_eq!(
+            h.entry().package_sha256.as_deref(),
+            Some(good_v1_sha.as_str())
+        );
+
+        // 5. 待确认更新目录（pending_update）同样不被同版本恶意包覆盖，accept_update 仍激活原待确认包。
+        h.system.apply_plugin_revocations(&[], false).await.unwrap();
+        h.system.uninstall(ID).await.unwrap();
+        let old_ts = NOW - 30 * 24 * HOUR_MS;
+        let idx_v1 = board("1.0.0", &[NET_A]);
+        let idx_v2_bytes = crate::package::tests::zip_of(&[
+            (
+                MANIFEST_FILE,
+                manifest_json(ID, "1.1.0", &format!(r#", "permissions": [{NET_AB}]"#)).as_bytes(),
+            ),
+            ("main.js", b"// pending-good-v11"),
+            (LICENSE_FILE, b"MIT"),
+        ]);
+        let idx_v2_sha = package::hex(&Sha256::digest(&idx_v2_bytes));
+        h.publish(ID, KEY_A, &[("1.0.0", old_ts, &idx_v1)]);
+        h.install_from_index(ID, "1.0.0").await;
+        h.publish(
+            ID,
+            KEY_A,
+            &[("1.0.0", old_ts, &idx_v1), ("1.1.0", old_ts, &idx_v2_bytes)],
+        );
+        assert_eq!(
+            h.system.auto_update(NOW).await.unwrap(),
+            [(
+                ID.to_owned(),
+                AutoUpdate::Pending {
+                    version: "1.1.0".into()
+                }
+            )]
+        );
+        // 即使先放好了一个新包、随后事务回滚，原 pending_update 目录与摘要也完整恢复。
+        let stage_dir = h.paths().staging().join("rollback-pending");
+        let fake_v2 = package::read_package(&make_pkg("1.1.0", b"// fake-v11", true)).unwrap();
+        write_package(&stage_dir, &fake_v2).await.unwrap();
+        let placed = place_package(h.paths(), &pid, &v("1.1.0"), &stage_dir)
+            .await
+            .unwrap();
+        placed.rollback().await;
+        remove_quietly(&stage_dir).await;
+
+        let accepted = h.system.accept_update(ID).await.unwrap();
+        assert_eq!(accepted.version, "1.1.0");
+        assert_eq!(
+            std::fs::read(h.paths().package_dir(&pid, &v("1.1.0")).join("main.js")).unwrap(),
+            b"// pending-good-v11"
+        );
+        assert_eq!(
+            h.entry().package_sha256.as_deref(),
+            Some(idx_v2_sha.as_str())
+        );
     }
 
     #[tokio::test]
@@ -2863,14 +3176,22 @@ mod tests {
             h.system.install_previewed(&preview.token),
         );
         let ok_count = usize::from(first.is_ok()) + usize::from(second.is_ok());
-        assert_eq!(ok_count, 1, "同一 token 并发安装只能成功一次：{first:?} / {second:?}");
+        assert_eq!(
+            ok_count, 1,
+            "同一 token 并发安装只能成功一次：{first:?} / {second:?}"
+        );
         let err = first.err().or_else(|| second.err()).unwrap();
         assert!(
             matches!(err, PluginError::InvalidArgument(_)),
             "第二次并发调用应干净报凭据已过期：{err:?}"
         );
         // 已装版本目录、图标、摘要均保持完整，不留 .replaced-* 残留。
-        assert!(h.paths().package_dir(&id(), &v("1.0.0")).join(MANIFEST_FILE).is_file());
+        assert!(
+            h.paths()
+                .package_dir(&id(), &v("1.0.0"))
+                .join(MANIFEST_FILE)
+                .is_file()
+        );
         assert!(h.paths().icon(&id(), &v("1.0.0")).is_file());
         assert!(sha256_path(h.paths(), &id(), &v("1.0.0")).is_file());
         assert!(
@@ -2879,6 +3200,9 @@ mod tests {
                 .iter()
                 .all(|name| !name.starts_with(REPLACED_PREFIX))
         );
-        assert_eq!(h.system.installed(ID).await.unwrap().manifest.version, v("1.0.0"));
+        assert_eq!(
+            h.system.installed(ID).await.unwrap().manifest.version,
+            v("1.0.0")
+        );
     }
 }

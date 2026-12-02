@@ -301,6 +301,11 @@ impl PluginSystem {
             .ok_or_else(|| PluginError::NotFound { id: id.to_owned() })
     }
 
+    /// 内存里当前生效的登记表副本，用于在落盘前做前置校验。
+    pub(crate) async fn registry_snapshot(&self) -> Registry {
+        self.inner.registry.lock().await.clone()
+    }
+
     /// 在锁内改登记表、原子落盘，成功后广播 Change 并推 RegistryChanged。各模块改登记表只走这一条。
     /// 改动先落在副本上，落盘成功才换进内存：失败时内存与文件都是原样。不可用的构建一律拒绝，登记表不被改写。
     pub async fn update_registry<R>(
@@ -1398,11 +1403,7 @@ mod tests {
         assert_eq!(healthy.pending_update, None);
 
         for broken_id in ["org.example.corrupt", "org.example.deleted"] {
-            let broken = overview
-                .plugins
-                .iter()
-                .find(|p| p.id == broken_id)
-                .unwrap();
+            let broken = overview.plugins.iter().find(|p| p.id == broken_id).unwrap();
             assert_eq!(broken.status, PluginStatus::Disabled);
             assert_eq!(broken.name, broken_id);
             assert!(
