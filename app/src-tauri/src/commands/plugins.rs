@@ -842,11 +842,10 @@ mod tests {
         assert!(overview.system_enabled);
         assert!(!overview.runtime_off);
 
-        let preview = system
+        let err = system
             .preview_install(InstallSource::Folder { path: folder })
             .await
-            .unwrap();
-        let err = system.install_previewed(&preview.token).await.unwrap_err();
+            .unwrap_err();
         assert!(
             matches!(
                 err,
@@ -855,7 +854,7 @@ mod tests {
                     malicious: true
                 } if id == "org.example.notice-board"
             ),
-            "缓存中的恶意撤回条目应在开启系统后立即拦下安装，实际得到：{err:?}"
+            "缓存中的恶意撤回条目应在开启系统后立即在预览阶段拦下安装，实际得到：{err:?}"
         );
     }
 

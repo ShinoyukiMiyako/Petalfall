@@ -185,17 +185,13 @@ mod tests {
             .unwrap();
         std::fs::remove_dir_all(&instance_dir).unwrap();
         drop(deleting);
-        assert!(
-            lock_instance_store_with(&facade, &locks, "A")
-                .await
-                .unwrap()
-                .is_none()
-        );
-        assert!(
-            lock_instance_store_with(&facade, &locks, "../escape")
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert!(lock_instance_store_with(&facade, &locks, "A")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(lock_instance_store_with(&facade, &locks, "../escape")
+            .await
+            .unwrap()
+            .is_none());
     }
 }
