@@ -184,9 +184,10 @@ describe("上次崩溃判定", () => {
     expect(isCrashActive(null, null, "ready")).toBe(false);
   });
 
-  it("启动中与运行中一律不提示", () => {
+  it("启动中与运行中一律不提示；启动前检查不清除崩溃提示", () => {
     expect(isCrashActive(5000, 4000, "loading")).toBe(false);
     expect(isCrashActive(5000, 4000, "running")).toBe(false);
+    expect(isCrashActive(5000, 4000, "checking")).toBe(true);
     expect(isCrashActive(5000, 4000, "crashed")).toBe(true);
   });
 
@@ -203,6 +204,7 @@ describe("上次崩溃判定", () => {
     expect(crashRanAfter(null, null, "running")).toBeNull();
     expect(crashRanAfter(5000, 5000, "stopped")).toBe(5000);
     expect(crashRanAfter(5000, 5000, "ready")).toBe(5000);
+    expect(crashRanAfter(5000, 5000, "checking")).toBe(5000);
     expect(crashRanAfter(5000, 5000, "loading")).toBe(5000);
     expect(crashRanAfter(5000, 5000, "crashed")).toBeNull();
     expect(crashRanAfter(null, 5000, "ready")).toBeNull();
@@ -268,6 +270,9 @@ describe("整页订阅的启动视图", () => {
     expect(pageViewEqual({ kind: "stopped", session: ended, reason: "exited" }, { kind: "stopped", session: ended, reason: "cancelled" })).toBe(false);
     expect(pageViewEqual({ kind: "broken", reason: "缺少版本文件", reimport: false }, { kind: "broken", reason: "缺少库文件", reimport: false })).toBe(false);
     expect(pageViewEqual({ kind: "broken", reason: "缺少版本文件", reimport: false }, { kind: "broken", reason: "缺少版本文件", reimport: true })).toBe(false);
+    expect(pageViewEqual({ kind: "checking", since: T0 }, { kind: "checking", since: T0 })).toBe(true);
+    expect(pageViewEqual({ kind: "checking", since: T0 }, { kind: "checking", since: T0 + 1 })).toBe(false);
+    expect(pageViewEqual({ kind: "checking", since: T0 }, { kind: "ready", admission: null })).toBe(false);
   });
 });
 
@@ -295,6 +300,8 @@ describe("存档行「进入」的禁用原因", () => {
     expect(enterWorldBlock(free, "loading", true, sharedDir)).toBe("backingUp");
     expect(enterWorldBlock({ ...free, activity: "inherited", usedBy: "FAB", baseBusy: baseRunning }, "ready", false, sharedDir)).toEqual({ kind: "inherited", usedBy: "FAB" });
     expect(enterWorldBlock({ ...free, baseBusy: baseRunning }, "ready", false, sharedDir)).toEqual({ kind: "base_busy", base: "1.21.1", activity: "running" });
+    expect(enterWorldBlock(free, "checking", false, sharedDir)).toBe("checking");
+    expect(enterWorldBlock({ ...free, baseBusy: baseRunning }, "checking", false, null)).toEqual({ kind: "base_busy", base: "1.21.1", activity: "running" });
     expect(enterWorldBlock(free, "loading", false, null)).toBe("launching");
     expect(enterWorldBlock(free, "running", false, null)).toBe("running");
     expect(enterWorldBlock(free, "ready", false, sharedDir)).toEqual(sharedDir);
@@ -350,11 +357,13 @@ describe("Mod 总数", () => {
 
 
 describe("概览横幅取最高严重度", () => {
-  it("失败与崩溃（danger）压过损坏（warn）压过安装中（info）", () => {
+  it("失败与崩溃（danger）压过损坏（warn）压过安装中与检查更新（info）", () => {
     expect(overviewBanner("failed", true)).toBe("failed");
     expect(overviewBanner("broken", true)).toBe("crashed");
+    expect(overviewBanner("checking", true)).toBe("crashed");
     expect(overviewBanner("broken", false)).toBe("broken");
     expect(overviewBanner("installing", false)).toBe("installing");
+    expect(overviewBanner("checking", false)).toBe("checking");
     expect(overviewBanner("ready", false)).toBeNull();
   });
 });

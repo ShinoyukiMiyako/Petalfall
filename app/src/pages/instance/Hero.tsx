@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type R
 import { Icon } from "../../art/Icon";
 import { InstanceBlock } from "../../art/iso/InstanceBlock";
 import { EXTRA_LOADER_NAME, lockReason, MODPACK_REIMPORT_COPY, modpackLabel, TOAST_COPY } from "../../copy/flows";
+import { PACK_CHECK_COPY } from "../../copy/pack-follow";
 import type { InstanceSummary } from "../../domain/adapt";
 import { percent } from "../../domain/format";
 import { needsReimport, repairExit } from "../../domain/rules";
@@ -194,6 +195,13 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
                   {view.kind === "installing" && (
                     <StatusChip key="installing" appear={mounted.current}>
                       <InstallingTag instanceId={inst.id} />
+                    </StatusChip>
+                  )}
+                  {view.kind === "checking" && (
+                    <StatusChip key="checking" appear={mounted.current}>
+                      <Tag tone="info" icon="refresh">
+                        {PACK_CHECK_COPY.shortStatus}
+                      </Tag>
                     </StatusChip>
                   )}
                   {inst.activity === "backing_up" && (

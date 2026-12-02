@@ -21,6 +21,7 @@ import {
   taskPhaseText,
   unreadableHint,
 } from "../../copy/flows";
+import { PACK_CHECK_COPY } from "../../copy/pack-follow";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatBytes, formatDate, formatMemory, formatRelative, formatSpeed } from "../../domain/format";
 import type { TaskPhase } from "../../domain/types";
@@ -161,6 +162,7 @@ export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashAct
             <BrokenBanner key="broken" inst={inst} reason={view.reason} exit={exit} ops={ops} />
           ))}
         {installing && <InstallingBanner key="installing" instanceId={inst.id} held={install.held} />}
+        {banner === "checking" && !holdInstall && <CheckingBanner key="checking" inst={inst} />}
       </BannerSlot>
       <StatsCard inst={inst} content={content} mods={mods} outdated={outdated} />
       {inst.modpack !== null && <ModpackSection inst={inst} queryId={queryId} ops={ops} openHistory={openModpackHistory} onHistoryOpened={onModpackHistoryOpened} />}
@@ -349,6 +351,29 @@ function ReimportBanner({ inst, ops }: { inst: InstanceSummary; ops: InstanceOps
       }
     >
       {MODPACK_REIMPORT_COPY.note}
+    </Banner>
+  );
+}
+
+function CheckingBanner({ inst }: { inst: InstanceSummary }) {
+  const entry = useLaunch(inst.id);
+  return (
+    <Banner
+      tone="info"
+      icon="refresh"
+      title={PACK_CHECK_COPY.title}
+      actions={
+        <>
+          <Button variant="ghost" onClick={entry.skipCheck}>
+            {PACK_CHECK_COPY.skip}
+          </Button>
+          <Button variant="ghost" onClick={entry.cancelCheck}>
+            {PACK_CHECK_COPY.cancel}
+          </Button>
+        </>
+      }
+    >
+      {PACK_CHECK_COPY.checking}
     </Banner>
   );
 }
@@ -554,6 +579,7 @@ function StatsCard({
 
 /** 「进入」的禁用原因：带对象的结论与启动入口说同一句（被当作基底、依赖的实例正忙、准入规则）。 */
 function enterWorldReason(inst: InstanceSummary, block: EnterWorldBlock): string {
+  if (block === "checking") return PACK_CHECK_COPY.busyReason;
   if (typeof block === "string") return block === "broken" ? brokenBlockReason(inst, OVERVIEW_COPY.enterWorldBlocked.broken) : OVERVIEW_COPY.enterWorldBlocked[block];
   if (block.kind === "inherited") return INSTANCE_IN_USE_COPY.launch(block.usedBy);
   if (block.kind === "base_busy") return LAUNCH_COPY.baseBusy(block.base, block.activity);
