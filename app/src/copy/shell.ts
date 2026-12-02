@@ -139,6 +139,11 @@ export const FILE_PICK_COPY = {
   skin: { title: "选择皮肤图片", filter: "PNG 图片" },
 } as const;
 
+/** 系统选择文件夹对话框的标题，按用途取。 */
+export const FOLDER_PICK_COPY = {
+  foreignLauncher: { title: "选择其他启动器或实例所在的文件夹" },
+} as const;
+
 /** 系统保存对话框。Windows 的类型下拉原样显示过滤名，不会自己补「（*.mrpack）」，所以写进名字里。 */
 export const FILE_SAVE_COPY = {
   mrpack: { title: "导出整合包", filter: "Modrinth 整合包（*.mrpack）" },
