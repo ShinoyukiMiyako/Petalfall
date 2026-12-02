@@ -304,13 +304,8 @@ fn host_linker(engine: &Engine) -> Linker<SandboxState> {
                     other => return Err(trap(format!("console 输出的级别 {other} 无法识别"))),
                 };
                 let memory = guest_memory(&caller)?;
-                let (bytes, truncated) = read_guest_capped(
-                    &caller,
-                    memory,
-                    ptr,
-                    len,
-                    crate::api::LOG_LINE_MAX_BYTES,
-                )?;
+                let (bytes, truncated) =
+                    read_guest_capped(&caller, memory, ptr, len, crate::api::LOG_LINE_MAX_BYTES)?;
                 let slice = if truncated {
                     trim_incomplete_utf8_tail(&bytes)
                 } else {
@@ -386,9 +381,9 @@ impl Clock {
         if now >= self.wall_deadline {
             return Some(Trip::WallLimit);
         }
-        let current_step = self
-            .step_started
-            .map_or(Duration::ZERO, |started| now.saturating_duration_since(started));
+        let current_step = self.step_started.map_or(Duration::ZERO, |started| {
+            now.saturating_duration_since(started)
+        });
         if self.used + current_step > self.budget {
             return Some(Trip::Budget);
         }

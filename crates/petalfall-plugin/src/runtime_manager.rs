@@ -619,8 +619,7 @@ async fn read_script(path: &Path) -> Result<String, PluginError> {
 const CALL_FAILED_MESSAGE_MAX_BYTES: usize = 1 << 10;
 const SCRIPT_SCREENED_DEVICE_CODE: &str =
     "插件脚本抛出异常（内容疑似引导输入微软登录代码，已隐藏）";
-const INVALID_VIEW_SCREENED_DEVICE_CODE: &str =
-    "界面校验失败详情疑似引导输入微软登录代码，已隐藏";
+const INVALID_VIEW_SCREENED_DEVICE_CODE: &str = "界面校验失败详情疑似引导输入微软登录代码，已隐藏";
 const SCRIPT_SCREENED_RUN_COMMAND_NOTE: &str =
     "（此处文字提到运行命令，请勿按第三方的提示运行命令或向「运行」对话框粘贴内容）";
 
@@ -976,9 +975,7 @@ impl PluginRuntimeManager {
             .entry(plugin.as_str())
             .await
             .ok()
-            .is_some_and(|current| {
-                runnable(plugin.as_str(), &current).is_ok() && current == *entry
-            })
+            .is_some_and(|current| runnable(plugin.as_str(), &current).is_ok() && current == *entry)
     }
 
     async fn call_in(
@@ -2232,12 +2229,7 @@ mod tests {
             &text_panel("console.info('排错日志'); return 'ok';"),
         );
         let broken = inline(dir.path(), "broken", json!([]), &text_panel("return 'x';"));
-        let missing = inline(
-            dir.path(),
-            "missing",
-            json!([]),
-            &text_panel("return 'y';"),
-        );
+        let missing = inline(dir.path(), "missing", json!([]), &text_panel("return 'y';"));
         let h = start(dir, &[logger, broken.clone(), missing.clone()]).await;
 
         render(&h, "org.example.logger").await.unwrap();
@@ -2259,10 +2251,7 @@ mod tests {
                 .text
                 .contains("INFO  排错日志")
         );
-        assert_eq!(
-            h.manager.log("org.example.broken").await.unwrap().text,
-            ""
-        );
+        assert_eq!(h.manager.log("org.example.broken").await.unwrap().text, "");
 
         // 登记表文件损坏时，只读校验开发者模式只报错，不得产生 .broken-* 改名副作用。
         let registry_path = h.system.paths().registry();

@@ -48,7 +48,10 @@ impl Petalfall {
     }
 
     /// 返回已存在实例的 `(实例根目录, 插件私有键值目录)`；id 不合法或实例不存在为 None。
-    pub async fn plugin_instance_store_paths(&self, id: &str) -> Result<Option<(PathBuf, PathBuf)>> {
+    pub async fn plugin_instance_store_paths(
+        &self,
+        id: &str,
+    ) -> Result<Option<(PathBuf, PathBuf)>> {
         match self.existing_instance_dir(id).await {
             Ok(root) => {
                 let store = root.join(PETALFALL_META_DIR).join(PLUGIN_STORE_DIR);
@@ -203,7 +206,10 @@ mod tests {
         let dir = write_version(petalfall.game_dir(), "1.21.1", &vanilla_json("1.21.1"));
 
         assert_eq!(
-            petalfall.plugin_instance_store_paths("1.21.1").await.unwrap(),
+            petalfall
+                .plugin_instance_store_paths("1.21.1")
+                .await
+                .unwrap(),
             Some((dir.clone(), dir.join(PETALFALL_META_DIR).join("plugins")))
         );
         assert_eq!(
@@ -223,7 +229,10 @@ mod tests {
         );
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
-            petalfall.plugin_instance_store_paths("1.21.1").await.unwrap(),
+            petalfall
+                .plugin_instance_store_paths("1.21.1")
+                .await
+                .unwrap(),
             None
         );
     }

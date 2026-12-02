@@ -484,9 +484,9 @@ fn script_error(output: &[u8], truncated: bool) -> CallError {
         return CallError::Script {
             message: crate::api::truncate_utf8(&failure.message, SCRIPT_MESSAGE_MAX_BYTES)
                 .into_owned(),
-            stack: failure
-                .stack
-                .map(|stack| crate::api::truncate_utf8(&stack, SCRIPT_STACK_MAX_BYTES).into_owned()),
+            stack: failure.stack.map(|stack| {
+                crate::api::truncate_utf8(&stack, SCRIPT_STACK_MAX_BYTES).into_owned()
+            }),
         };
     }
     if truncated
@@ -504,9 +504,9 @@ fn script_error(output: &[u8], truncated: bool) -> CallError {
         Ok(failure) => CallError::Script {
             message: crate::api::truncate_utf8(&failure.message, SCRIPT_MESSAGE_MAX_BYTES)
                 .into_owned(),
-            stack: failure
-                .stack
-                .map(|stack| crate::api::truncate_utf8(&stack, SCRIPT_STACK_MAX_BYTES).into_owned()),
+            stack: failure.stack.map(|stack| {
+                crate::api::truncate_utf8(&stack, SCRIPT_STACK_MAX_BYTES).into_owned()
+            }),
         },
         Err(err) => protocol(format!("脚本异常的描述无法解析：{err}")),
     }

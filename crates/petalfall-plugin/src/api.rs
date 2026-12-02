@@ -41,7 +41,11 @@ pub const LOG_TAIL_BYTES: usize = 256 << 10;
 const TRUNCATED_SUFFIX: &str = "…（已截断）";
 
 /// 将文本按字节上限截断在 UTF-8 字符边界上，超出或 `force_suffix` 为真时附上截断标记，结果字节数不超过 `max_bytes`。
-pub(crate) fn truncate_utf8_marked(text: &str, max_bytes: usize, force_suffix: bool) -> Cow<'_, str> {
+pub(crate) fn truncate_utf8_marked(
+    text: &str,
+    max_bytes: usize,
+    force_suffix: bool,
+) -> Cow<'_, str> {
     if text.len() <= max_bytes && !force_suffix {
         return Cow::Borrowed(text);
     }
@@ -120,7 +124,10 @@ pub struct PluginLog {
     pub truncated: bool,
 }
 
-async fn read_tail_if_exists(path: &Path, max_bytes: usize) -> Result<(Vec<u8>, bool), PluginError> {
+async fn read_tail_if_exists(
+    path: &Path,
+    max_bytes: usize,
+) -> Result<(Vec<u8>, bool), PluginError> {
     let io = |source| PluginError::Io {
         path: path.to_owned(),
         source,
@@ -305,7 +312,10 @@ impl PluginApi {
         Ok(Value::Null)
     }
 
-    async fn ensure_plugin_active(&self, id: &PluginId) -> Result<crate::registry::RegistryEntry, HostError> {
+    async fn ensure_plugin_active(
+        &self,
+        id: &PluginId,
+    ) -> Result<crate::registry::RegistryEntry, HostError> {
         if self.system.ensure_running().await.is_err() {
             return Err(unavailable("插件系统已停用"));
         }
