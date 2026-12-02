@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { collectCargoPackages, collectNpmPackages, distributionTarget, hostTarget, npmLicense } from "./third-party-licenses.mjs";
+import { collectCargoPackages, collectNpmPackages, collectRuntimePackages, distributionTarget, hostTarget, npmLicense, usesWorkspacePackage } from "./third-party-licenses.mjs";
 
 const APP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -164,5 +164,60 @@ describe("Rust 依赖闭包", () => {
 
   it("应用包名在工作区里找不到时报错", () => {
     expect(() => collectCargoPackages(metadata(), "petalfall-app")).toThrow("名为 petalfall-app 的包，实际 0 个");
+  });
+});
+
+describe("内置运行时依赖", () => {
+  let root: string | undefined;
+  afterEach(() => {
+    if (root !== undefined) rmSync(root, { recursive: true, force: true });
+    root = undefined;
+  });
+
+  const writeEnv = (content: string) => {
+    root = mkdtempSync(join(tmpdir(), "pf-runtime-licenses-"));
+    const p = join(root, "versions.env");
+    writeFileSync(p, content, "utf8");
+    return p;
+  };
+
+  it("从仓库的 plugin-runtime/versions.env 读取 QuickJS-NG 与 wasi-libc 的版本与许可证", () => {
+    const versionsEnv = join(APP_DIR, "..", "plugin-runtime", "versions.env");
+    expect(collectRuntimePackages(versionsEnv)).toEqual([
+      { ecosystem: "runtime", name: "QuickJS-NG", version: "0.18.0", license: "MIT" },
+      { ecosystem: "runtime", name: "wasi-libc", version: "wasi-sdk-34.0", license: "Apache-2.0 WITH LLVM-exception AND MIT AND CC0-1.0" },
+    ]);
+  });
+
+  it("versions.env 缺少 QUICKJS_NG_TAG 或 WASI_SDK_VERSION 时报错点名", () => {
+    expect(() => collectRuntimePackages(writeEnv("WASI_SDK_VERSION=34.0\n"))).toThrow("缺少 QUICKJS_NG_TAG");
+    expect(() => collectRuntimePackages(writeEnv("QUICKJS_NG_TAG=v0.18.0\n"))).toThrow("缺少 WASI_SDK_VERSION");
+  });
+
+  it("仅在应用包的普通依赖闭包包含 petalfall-plugin 时才带入运行时分组", () => {
+    const tauri = "path+file:///repo/app/src-tauri#petalfall-tauri@0.1.0";
+    const setup = "path+file:///repo/app/src-tauri-setup#petalfall-setup@0.1.0";
+    const core = "path+file:///repo/crates/petalfall-core#0.1.0";
+    const plugin = "path+file:///repo/crates/petalfall-plugin#0.1.0";
+    const normal = { kind: null, target: null };
+    const metadata = {
+      workspace_members: [tauri, setup, core, plugin],
+      packages: [
+        { id: tauri, name: "petalfall-tauri", version: "0.1.0", license: null, license_file: null },
+        { id: setup, name: "petalfall-setup", version: "0.1.0", license: null, license_file: null },
+        { id: core, name: "petalfall-core", version: "0.1.0", license: null, license_file: null },
+        { id: plugin, name: "petalfall-plugin", version: "0.1.0", license: null, license_file: null },
+      ],
+      resolve: {
+        nodes: [
+          { id: tauri, deps: [{ name: "petalfall_core", pkg: core, dep_kinds: [normal] }] },
+          { id: setup, deps: [] },
+          { id: core, deps: [{ name: "petalfall_plugin", pkg: plugin, dep_kinds: [normal] }] },
+          { id: plugin, deps: [] },
+        ],
+      },
+    };
+    expect(usesWorkspacePackage(metadata, "petalfall-tauri", "petalfall-plugin")).toBe(true);
+    expect(usesWorkspacePackage(metadata, "petalfall-setup", "petalfall-plugin")).toBe(false);
   });
 });

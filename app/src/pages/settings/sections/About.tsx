@@ -127,6 +127,7 @@ function LicensesDialog({ open, onClose }: { open: boolean; onClose: () => void 
           <div className={s.licenses}>
             <LicenseGroup title={ABOUT_COPY.licensesNpm} packages={packages.filter((p) => p.ecosystem === "npm")} />
             <LicenseGroup title={ABOUT_COPY.licensesCargo} packages={packages.filter((p) => p.ecosystem === "cargo")} />
+            <LicenseGroup title={ABOUT_COPY.licensesRuntime} packages={packages.filter((p) => p.ecosystem === "runtime")} />
           </div>
         )}
       </LoadedBody>

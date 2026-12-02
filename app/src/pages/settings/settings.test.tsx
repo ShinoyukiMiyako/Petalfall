@@ -3099,6 +3099,36 @@ describe("设置页：关于与启动器更新", () => {
     ]);
   });
 
+  it("第三方许可：含内置运行时条目时按三组渲染并列出对应版本与许可证", async () => {
+    const manifestWithRuntime = {
+      packages: [
+        ...MANIFEST.packages,
+        { ecosystem: "runtime", name: "QuickJS-NG", version: "0.18.0", license: "MIT" },
+        { ecosystem: "runtime", name: "wasi-libc", version: "wasi-sdk-34.0", license: "Apache-2.0 WITH LLVM-exception AND MIT AND CC0-1.0" },
+      ],
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => manifestWithRuntime })));
+    await mount("about");
+    await click(rowButton("第三方许可", "查看"));
+    const [dialog] = openDialogs();
+    expect(dialog.textContent).toContain("共 5 个，构建时从依赖树生成");
+    const groups = [...dialog.querySelectorAll("section[aria-label]")].map((g) => ({
+      name: g.getAttribute("aria-label"),
+      rows: [...g.querySelectorAll("li")].map((li) => [...li.children].map((c) => c.textContent)),
+    }));
+    expect(groups).toEqual([
+      { name: "前端依赖与字体", rows: [["@fontsource-variable/outfit", "5.3.0", "OFL-1.1"], ["react", "19.1.0", "MIT"]] },
+      { name: "Rust 依赖", rows: [["serde", "1.0.219", "MIT OR Apache-2.0"]] },
+      {
+        name: "插件运行时",
+        rows: [
+          ["QuickJS-NG", "0.18.0", "MIT"],
+          ["wasi-libc", "wasi-sdk-34.0", "Apache-2.0 WITH LLVM-exception AND MIT AND CC0-1.0"],
+        ],
+      },
+    ]);
+  });
+
   it("第三方许可：名称过长时截断，悬停提示给出全名；很长的许可证表达式原样完整写出", async () => {
     const longName = "wasm-bindgen-backend-with-a-rather-long-crate-name";
     const longLicense = "(MIT OR Apache-2.0) AND Unicode-DFS-2016 AND Apache-2.0 WITH LLVM-exception";

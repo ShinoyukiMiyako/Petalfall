@@ -385,6 +385,7 @@ export const ABOUT_COPY = {
   licensesSubtitle: (n: number) => `共 ${n} 个，构建时从依赖树生成`,
   licensesNpm: "前端依赖与字体",
   licensesCargo: "Rust 依赖",
+  licensesRuntime: "插件运行时",
   licensesLoading: "正在读取许可清单…",
   licensesFailed: "无法读取第三方许可清单",
   licensesHeadName: "名称",
