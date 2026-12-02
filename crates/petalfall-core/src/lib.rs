@@ -63,6 +63,7 @@ pub mod ledger;
 pub mod link_guard;
 pub mod loaders;
 pub mod memory;
+pub mod mod_health;
 mod modfs;
 pub mod modpack;
 pub mod modpack_follow;

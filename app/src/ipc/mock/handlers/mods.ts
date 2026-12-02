@@ -7,6 +7,8 @@ import { IpcError } from "../../errors";
 import type { HistoryEvent } from "../../history";
 import type {
   Compatibility,
+  DependencyIssue,
+  DependencyRepairPlan,
   InstallPlan,
   InstalledCopy,
   InstalledMod,
@@ -15,6 +17,8 @@ import type {
   InstanceSources,
   LocalModResult,
   MatchState,
+  MissingDependenciesOutcomeDto,
+  ModDependencyReport,
   ModLoader,
   ModMetadata,
   ModUpdateOutcomeDto,
@@ -27,6 +31,7 @@ import type {
   StarterGroup,
   StarterLoader,
   StarterModsDto,
+  UnresolvedReason,
   UpdateCandidate,
   UpdateHold,
 } from "../../mods";
@@ -79,14 +84,14 @@ export interface MockInstance {
   history: HistoryEvent[];
 }
 
-function metadata(modId: string, name: string, ver: string, minecraft = "~1.20.1"): ModMetadata {
+function metadata(modId: string, name: string, ver: string, minecraft = "~1.20.1", requires: string[] = []): ModMetadata {
   return {
     mod_id: modId,
     name,
     version: ver,
     description: null,
     authors: [],
-    depends: ["fabricloader", "minecraft"],
+    depends: ["fabricloader", "minecraft", ...requires],
     minecraft_version: minecraft,
     icon: `assets/${modId}/icon.png`,
     loader: "fabric",
@@ -120,7 +125,8 @@ function ledgerRow(file: DiskFile, projectId: string, versionId: string, version
 function seedInstances(): Map<string, MockInstance> {
   const day = 86_400_000;
   const base = Date.UTC(2026, 9, 1);
-  const sodium: DiskFile = { file_name: "AANobbMI-0.5.3.jar", size: 1_048_576, modified_ms: base - 30 * day, metadata: metadata("sodium", "Sodium", "0.5.3") };
+  // 卷宗记 Fabric API 随 Sodium 带入，Sodium 的描述文件也就得声明它，依赖体检才不把它当成孤儿前置。
+  const sodium: DiskFile = { file_name: "AANobbMI-0.5.3.jar", size: 1_048_576, modified_ms: base - 30 * day, metadata: metadata("sodium", "Sodium", "0.5.3", "~1.20.1", ["fabric-api"]) };
   const fabricApi: DiskFile = { file_name: "P7dR8mSH-0.92.2.jar", size: 2_097_152, modified_ms: base - 30 * day, metadata: metadata("fabric-api", "Fabric API", "0.92.2") };
   const lithium: DiskFile = { file_name: "gvQqBUqZ-0.11.2.jar.disabled", size: 524_288, modified_ms: base - 10 * day, metadata: metadata("lithium", "Lithium", "0.11.2") };
   return new Map<string, MockInstance>([
@@ -711,6 +717,134 @@ function listMods(versionId: string, instance: MockInstance): InstalledMod[] {
     });
 }
 
+/** 加载器与游戏自己提供的 id：不当成要另装的前置，不算重复。与后端依赖体检同一张表。 */
+const PLATFORM_IDS: ReadonlySet<string> = new Set(["minecraft", "java", "fabricloader", "quilt_loader", "forge", "neoforge", "fml", "javafml", "mixinextras"]);
+
+/**
+ * 依赖体检，口径同后端：id 不分大小写，平台 id 与自己提供的不算前置；缺前置只看已启用的要求方，关系图启用停用都进。
+ * 种子的元数据只有 mod_id 与 depends，没有 provides、内嵌与版本约束，所以只产出缺前置与重复，不产出版本不符。
+ */
+function dependencyReport(instance: MockInstance): ModDependencyReport {
+  const files = modFiles(instance).sort((a, b) => byCodeUnit(a.file_name, b.file_name));
+  const enabled = (f: DiskFile): boolean => !f.file_name.endsWith(DISABLED_SUFFIX);
+  const sorted = (names: Iterable<string>): string[] => [...names].sort(byCodeUnit);
+  const providersOf = (id: string): DiskFile[] => files.filter((f) => f.metadata !== null && f.metadata.mod_id.toLowerCase() === id);
+
+  const requires = files.map(() => new Set<string>());
+  const requiredBy = new Map<string, Set<string>>();
+  const missing = new Map<string, { requiredBy: Set<string>; disabled: Set<string> }>();
+  files.forEach((f, i) => {
+    if (f.metadata === null) return;
+    const own = f.metadata.mod_id.toLowerCase();
+    for (const id of new Set(f.metadata.depends.map((d) => d.toLowerCase()))) {
+      if (PLATFORM_IDS.has(id) || id === own) continue;
+      const found = providersOf(id);
+      for (const p of found) {
+        requires[i].add(p.file_name);
+        requiredBy.set(p.file_name, (requiredBy.get(p.file_name) ?? new Set<string>()).add(f.file_name));
+      }
+      if (!enabled(f) || found.some(enabled)) continue;
+      const entry = missing.get(id) ?? { requiredBy: new Set<string>(), disabled: new Set<string>() };
+      entry.requiredBy.add(f.file_name);
+      for (const p of found) entry.disabled.add(p.file_name);
+      missing.set(id, entry);
+    }
+  });
+
+  const topLevel = new Map<string, string[]>();
+  for (const f of files) {
+    if (f.metadata === null || !enabled(f)) continue;
+    const id = f.metadata.mod_id.toLowerCase();
+    if (!PLATFORM_IDS.has(id)) topLevel.set(id, [...(topLevel.get(id) ?? []), f.file_name]);
+  }
+
+  const byId = <T>(map: Map<string, T>): [string, T][] => [...map.entries()].sort(([a], [b]) => byCodeUnit(a, b));
+  const issues: DependencyIssue[] = [
+    ...byId(missing).map(([id, entry]): DependencyIssue => ({ kind: "missing", id, required_by: sorted(entry.requiredBy), disabled_providers: sorted(entry.disabled) })),
+    ...byId(topLevel)
+      .filter(([, owners]) => owners.length >= 2)
+      .map(([id, owners]): DependencyIssue => ({ kind: "duplicate", id, files: sorted(owners) })),
+  ];
+
+  const nodes = files.map((f, i) => {
+    const row = instance.ledger.find((r) => r.file_name === ledgerKey(f.file_name));
+    return {
+      file_name: f.file_name,
+      enabled: enabled(f),
+      mod_id: f.metadata === null ? null : f.metadata.mod_id,
+      requires: sorted(requires[i]),
+      required_by: sorted(requiredBy.get(f.file_name) ?? []),
+      dependency_of: row ? row.dependency_of : null,
+    };
+  });
+  const orphans = sorted(nodes.filter((n) => n.mod_id !== null && n.dependency_of !== null && n.required_by.length === 0).map((n) => n.file_name));
+  return { nodes, issues, orphans };
+}
+
+/**
+ * 缺前置的补装计划，口径同后端：只收提供方全都不在的缺前置，要求方按卷宗行的平台版本重跑一次安装计划（主项已满足），
+ * 剩下没装的就是要补的前置。同一平台版本的要求方只算一次，前置按平台与工程去重，装不了的按 id 与原因合成一条。
+ * 假后端没有 CurseForge key 的概念，不产出 curseforge_key_missing。
+ */
+function dependencyRepairPlan(instance: MockInstance): DependencyRepairPlan {
+  const wanted = new Map<string, Set<string>>();
+  for (const issue of dependencyReport(instance).issues) {
+    if (issue.kind !== "missing" || issue.disabled_providers.length > 0) continue;
+    for (const file of issue.required_by) wanted.set(file, (wanted.get(file) ?? new Set<string>()).add(issue.id));
+  }
+  const result: DependencyRepairPlan = { targets: [], items: [], skipped: [], unresolved: [] };
+  const unresolved = (ids: ReadonlySet<string>, reason: UnresolvedReason, files: readonly string[]): void => {
+    for (const id of [...ids].sort(byCodeUnit)) {
+      const known = result.unresolved.find((u) => u.id === id && u.reason === reason);
+      if (known) known.required_by.push(...files);
+      else result.unresolved.push({ id, required_by: [...files], reason });
+    }
+  };
+
+  const groups: { row: LedgerRow; files: string[]; ids: Set<string> }[] = [];
+  for (const [file, ids] of [...wanted.entries()].sort(([a], [b]) => byCodeUnit(a, b))) {
+    const row = instance.ledger.find((r) => r.file_name === ledgerKey(file));
+    if (row === undefined) {
+      unresolved(ids, "local_dependent", [file]);
+      continue;
+    }
+    const group = groups.find((g) => g.row.platform === row.platform && g.row.project_id === row.project_id && g.row.version_id === row.version_id);
+    if (group === undefined) groups.push({ row, files: [file], ids: new Set(ids) });
+    else {
+      group.files.push(file);
+      for (const id of ids) group.ids.add(id);
+    }
+  }
+
+  for (const { row, files, ids } of groups) {
+    let root: ModVersionInfo;
+    try {
+      root = findVersion(row.platform, row.project_id, row.version_id);
+    } catch (error) {
+      if (!(error instanceof IpcError) || error.code !== "mod_version_not_found") throw error;
+      unresolved(ids, "version_gone", files);
+      continue;
+    }
+    const planned = plan(instance, root);
+    for (const note of planned.unmet) if (!result.skipped.includes(note)) result.skipped.push(note);
+    const pending = planned.items.filter((i) => !i.already_satisfied && i.required_by !== null);
+    if (pending.length === 0) {
+      unresolved(ids, "not_declared", files);
+      continue;
+    }
+    let bytes: number | null = 0;
+    for (const item of pending) bytes = bytes === null || item.version.file_size === null ? null : bytes + item.version.file_size;
+    result.targets.push({ platform: row.platform, project_id: row.project_id, version_id: row.version_id, file_name: files[0], title: planned.items[0].title, download_bytes: bytes });
+    for (const item of pending) {
+      if (!result.items.some((known) => known.version.platform === item.version.platform && known.version.project_id === item.version.project_id)) result.items.push(item);
+    }
+  }
+
+  for (const requirement of result.unresolved) requirement.required_by = [...new Set(requirement.required_by)].sort(byCodeUnit);
+  result.unresolved.sort((a, b) => byCodeUnit(a.id, b.id));
+  return result;
+}
+
 /** 通道的稳定程度：正式版 0、测试版 1、预览版 2。 */
 const CHANNEL_RANK: Readonly<Record<ReleaseChannel, number>> = { release: 0, beta: 1, alpha: 2 };
 
@@ -860,6 +994,37 @@ function installMod(args: MockArgs): Promise<ModInstallOutcomeDto> {
   }).finally(() => hold.release());
 }
 
+/** 与后端 install_missing_dependencies 同一口径：要求方仍装着这一版才补它缺的前置，主项不动；已不是这一版时什么都不装，只回一条说明。 */
+function installMissingDependencies(args: MockArgs): Promise<MissingDependenciesOutcomeDto> {
+  const read = argReader("install_missing_dependencies", args);
+  const taskId = read.string("taskId");
+  const step = read.nullableInteger("step");
+  const versionId = read.string("versionId");
+  const platform = parsePlatformArg(read.string("platform"));
+  const projectId = read.string("projectId");
+  const modVersionId = read.string("modVersionId");
+  ensureMockGameDir(args, "install_missing_dependencies");
+  const hold = acquireMockInstance(versionId, "modifying");
+  return runMockTask(taskId, async () => {
+    const instance = mockInstance(versionId);
+    const result = plan(instance, findVersion(platform, projectId, modVersionId));
+    const root = result.items[0];
+    if (!root.already_satisfied) {
+      const name = root.title === null ? root.version.file_name : root.title;
+      return { skipped: [`${name} 在补装前已更换版本或已移除，未安装它缺少的前置`] };
+    }
+    const pending = result.items.filter((i) => !i.already_satisfied);
+    const bytes = pending.reduce((sum, i) => {
+      if (i.version.file_size === null) throw new Error(`mock 目录里的版本 ${i.version.version_id} 缺少 file_size`);
+      return sum + i.version.file_size;
+    }, 0);
+    if (pending.length > 0) await simulateDownload(taskId, root.version.file_name, bytes, step);
+    assertNotBusy(versionId, pending.map((i) => i.version.file_name));
+    place(instance, result.items);
+    return { skipped: result.unmet };
+  }).finally(() => hold.release());
+}
+
 // ---- 开局 Mod ----
 
 interface StarterEntry {
@@ -941,6 +1106,8 @@ export const handlers: MockHandlers = {
     const id = requireString(args.versionId, "versionId");
     return listMods(id, mockInstance(id));
   },
+  // 只读：不占实例，与 list_mods 一样
+  mod_dependency_report: (args): ModDependencyReport => dependencyReport(mockInstance(requireString(args.versionId, "versionId"))),
   // 改动 Mod 与后端一样先校验参数、再占住实例（modifying）：与改名、删除、新建、补全互斥，与运行中的游戏兼容
   set_mod_enabled: (args) => {
     const id = requireString(args.versionId, "versionId");
@@ -1155,6 +1322,9 @@ export const handlers: MockHandlers = {
     const { items, skipped } = plan(instance, findVersion(platform, projectId, modVersionId));
     return { items, skipped };
   },
+  // 只读：不占实例，与 plan_install 一样
+  plan_dependency_repair: (args): DependencyRepairPlan => dependencyRepairPlan(mockInstance(requireString(args.versionId, "versionId"))),
+  install_missing_dependencies: installMissingDependencies,
 };
 
 export function reset(): void {

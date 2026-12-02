@@ -27,7 +27,9 @@ use zip::result::ZipError;
 
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
-use crate::modpack::{BlockedProbe, RemoteFacts, count_pack_mods, read_pack_blocking};
+use crate::modpack::{
+    BlockedProbe, BundledJar, RemoteFacts, bundled_jars, count_pack_mods, read_pack_blocking,
+};
 
 const EOCD_SIGNATURE: u32 = 0x0605_4b50;
 const CENTRAL_SIGNATURE: u32 = 0x0201_4b50;
@@ -70,6 +72,8 @@ pub struct ModpackSummary {
     pub override_files: usize,
     /// 覆盖文件解压后的总字节数。
     pub override_bytes: u64,
+    /// 覆盖层里随包自带的 jar，与本地预览同一口径（见 `bundled_jars`）。
+    pub bundled_jars: Vec<BundledJar>,
 }
 
 /// 按平台选用的清单解析函数。
@@ -151,6 +155,12 @@ impl Petalfall {
             remote.destinations(),
             archive.overrides.iter().map(|entry| entry.path.as_str()),
         );
+        let bundled_jars = bundled_jars(
+            archive
+                .overrides
+                .iter()
+                .map(|entry| (entry.path.as_str(), entry.size)),
+        );
         let manifest = archive.manifest;
         Ok(ModpackSummary {
             format: manifest.format,
@@ -164,6 +174,7 @@ impl Petalfall {
             remote_bytes: remote.bytes,
             override_files: archive.overrides.len(),
             override_bytes: archive.overrides_bytes,
+            bundled_jars,
         })
     }
 }
@@ -311,6 +322,11 @@ impl RemotePack {
             remote.destinations(),
             overrides.iter().map(|&(_, relative)| relative),
         );
+        let bundled_jars = bundled_jars(
+            overrides
+                .iter()
+                .map(|&(entry, relative)| (relative, entry.uncompressed)),
+        );
         let manifest = self.manifest;
         ModpackSummary {
             format: manifest.format,
@@ -324,6 +340,7 @@ impl RemotePack {
             remote_bytes: remote.bytes,
             override_files,
             override_bytes,
+            bundled_jars,
         }
     }
 }
@@ -961,6 +978,53 @@ pub(crate) mod tests {
             (preview.override_files, preview.override_bytes),
             (summary.override_files, summary.override_bytes)
         );
+    }
+
+    /// 覆盖层里的 jar 不论深度、扩展名大小写都单列；同一落点上层盖下层只列一次；只有直接在 mods/ 下的
+    /// 标为会被加载；不是 jar 的不列。平台摘要与本地预览对同一个包给出同一份清单。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn platform_summary_and_local_preview_list_the_same_bundled_jars() {
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        // 上层的条目写在前面：盖不盖看覆盖层的先后，不看条目在包里的顺序。
+        for (name, bytes) in [
+            ("client-overrides/mods/a.jar", &b"client a"[..]),
+            ("overrides/mods/a.jar", b"a"),
+            ("overrides/config/b.JAR", b"bb"),
+            ("overrides/mods/sub/c.jar", b"ccc"),
+            ("overrides/mods/README.md", b"read me"),
+        ] {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(bytes).unwrap();
+        }
+        writer.start_file("modrinth.index.json", options).unwrap();
+        writer.write_all(manifest().to_string().as_bytes()).unwrap();
+        let pack = writer.finish().unwrap().into_inner();
+        let tmp = tempfile::tempdir().unwrap();
+        let local = tmp.path().join("自带 jar.mrpack");
+        std::fs::write(&local, &pack).unwrap();
+        let (server, _, _) = serve(pack, true).await;
+        let petalfall = petalfall_at(tmp.path()).with_modrinth_base(server.uri());
+
+        let summary = petalfall
+            .summarize_platform_modpack(Platform::Modrinth, "1KVo5zza", "ver1")
+            .await
+            .unwrap();
+        let preview = petalfall.preview_modpack_file(&local).await.unwrap();
+        let jar = |path: &str, size: u64, loaded: bool| BundledJar {
+            path: path.into(),
+            size,
+            loaded,
+        };
+        assert_eq!(
+            summary.bundled_jars,
+            vec![
+                jar("config/b.JAR", 2, false),
+                jar("mods/a.jar", 8, true),
+                jar("mods/sub/c.jar", 3, false),
+            ]
+        );
+        assert_eq!(preview.bundled_jars, summary.bundled_jars);
     }
 
     /// 中文系统上的老打包工具不设 UTF-8 标志、按 GBK 写条目名。「汉化.jar」与「补丁.jar」的 GBK 字节都不是合法

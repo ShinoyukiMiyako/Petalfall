@@ -18,6 +18,9 @@
 //! - [`detail`]：工程详情（介绍、图库、最新版本、必需前置）的跨平台统一视图。
 //! - [`local`]：`mods/` 目录扫描（有界并发 + 元数据缓存）、四格式（fabric.mod.json / quilt.mod.json /
 //!   mods.toml / neoforge.mods.toml）元数据解析、`.disabled` 后缀启禁切换。
+//! - [`depcheck`]：已装 Mod 的依赖体检（缺前置、版本不符、重复）与依赖关系图，纯函数。
+//! - [`version_req`]：依赖声明里的版本约束判定（Fabric/Quilt 谓词与 Forge/NeoForge 的 Maven 区间），
+//!   读不懂的约束或版本判为未知，不报不满足。
 //! - [`version`]：跨平台统一版本模型 [`ModVersionInfo`]——两个平台形状迥异的版本/文件对象归一到
 //!   同一份视图，兼容判定、依赖解析、更新检查都只面向它。
 //! - [`hash`]：Modrinth SHA-1 与 CurseForge MurmurHash2 指纹双通道，供已装模组的联网匹配与更新检测。
@@ -28,6 +31,7 @@
 pub mod aggregate;
 pub mod category_map;
 pub mod curseforge;
+pub mod depcheck;
 pub mod detail;
 pub mod error;
 pub mod hash;
@@ -35,6 +39,7 @@ pub mod local;
 pub mod model;
 pub mod modrinth;
 pub mod version;
+pub mod version_req;
 
 mod net;
 
@@ -54,6 +59,8 @@ pub use detail::{
     BodyFormat, DependencyProject, ProjectDetail, curseforge_detail, modrinth_detail,
 };
 
+pub use depcheck::{DependencyCheck, DependencyIssue, ModNode, PLATFORM_IDS, check_dependencies};
+
 pub use version::{ModDependency, ModVersionInfo, ReleaseChannel, parse_loader_name};
 
 pub use modrinth::{
@@ -70,9 +77,9 @@ pub use curseforge::{
 };
 
 pub use local::{
-    DISABLED_SUFFIX, InstalledMod, MetadataFormat, ModMetadata, disable_mod, enable_mod,
-    is_disabled, parse_mod_metadata, read_jar_entry, scan_mods_dir, scan_mods_dir_cached,
-    set_mod_enabled,
+    DISABLED_SUFFIX, InstalledMod, MetadataFormat, ModMetadata, ModRequirement, NestedMod,
+    disable_mod, enable_mod, is_disabled, parse_mod_metadata, read_jar_entry, scan_mods_dir,
+    scan_mods_dir_cached, set_mod_enabled,
 };
 
 pub use hash::{ModHashes, curseforge_fingerprint, fingerprint_file, hash_mod_file, murmur2};

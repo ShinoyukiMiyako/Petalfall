@@ -21,6 +21,7 @@ import { IpcError } from "../../errors";
 import { checkInstanceName, type InstanceDto, type NameRule } from "../../instances";
 import type {
   BlockedFileDto,
+  BundledJarDto,
   ClaimReportDto,
   ExportBundledModDto,
   ExportExtra,
@@ -95,8 +96,46 @@ const BLOCKED_FIXTURE: readonly BlockedFileDto[] = [
 /** 本地 .mrpack 夹具里的可选文件：一个落进 mods/，一个是资源包。 */
 const OPTIONAL_MOD = "mods/optional-helper.jar";
 const OPTIONAL_EXTRA = "resourcepacks/optional-pack.zip";
-/** 覆盖层 mods/ 里随包自带的 jar，三种本地夹具都有。 */
-const BUNDLED_MODS = ["mods/config-helper.jar", "mods/pack-tweaks.jar"];
+
+/** 覆盖层里的一个文件：所在的层（后面的层盖前面的）、去掉层前缀后的落点、解压后的字节数。 */
+interface MockOverlayFile {
+  layer: "overrides/" | "client-overrides/";
+  path: string;
+  size: number;
+}
+
+/**
+ * 夹具整合包覆盖层里列得出名字的文件，本地包与平台包都是这一份：两层同一落点只是大小写不同（上层胜出），
+ * jar 有直接在 mods/ 下的、在 mods/ 子目录里的、扩展名大写的，另有不是 jar 的配置与说明。
+ */
+const MOCK_OVERLAY: readonly MockOverlayFile[] = [
+  { layer: "overrides/", path: "mods/config-helper.jar", size: 48_128 },
+  { layer: "overrides/", path: "mods/Pack-Tweaks.jar", size: 12_288 },
+  { layer: "overrides/", path: "mods/legacy/old-helper.jar", size: 20_480 },
+  { layer: "overrides/", path: "kubejs/libs/Script-Utils.JAR", size: 30_720 },
+  { layer: "overrides/", path: "config/pack-menu.toml", size: 2_048 },
+  { layer: "overrides/", path: "README.md", size: 1_024 },
+  { layer: "client-overrides/", path: "mods/pack-tweaks.jar", size: 13_312 },
+];
+
+/**
+ * 与后端同一口径：各层按落点不分大小写去重、上层胜出（落点写法也取上层的），取落点小写后以 .jar 结尾的，
+ * 落点直接在 mods/ 下的会被加载，按落点不分大小写排序。
+ */
+export function mockBundledJars(overlay: readonly MockOverlayFile[]): BundledJarDto[] {
+  const landed = new Map<string, MockOverlayFile>();
+  for (const layer of ["overrides/", "client-overrides/"] as const) {
+    for (const file of overlay) if (file.layer === layer) landed.set(file.path.toLowerCase(), file);
+  }
+  return [...landed]
+    .filter(([key]) => key.endsWith(".jar"))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([key, file]) => ({ path: file.path, size: file.size, loaded: /^mods\/[^/]+$/.test(key) }));
+}
+
+const BUNDLED_JARS = mockBundledJars(MOCK_OVERLAY);
+/** 覆盖层 mods/ 直下随包自带的 jar：本地预览的 Mod 清单里标「包内自带」的那几项，三种本地夹具都有。 */
+const BUNDLED_MODS = BUNDLED_JARS.filter((jar) => jar.loaded).map((jar) => jar.path);
 
 /** 下载文件夹里已有的文件（小写文件名）。 */
 const mockDownloads = new Set<string>();
@@ -330,6 +369,7 @@ function previewModpack(args: MockArgs): ModpackPreviewDto {
     mods: fixtureMods(fixture),
     optional_extras: fixture === "mrpack" ? [packEntry(OPTIONAL_EXTRA, null, true)] : [],
     blocked_files: fixture === "blocked" && !mockDownloadRestrictedCurseforgeFiles() ? unclaimedBlocked() : [],
+    bundled_jars: BUNDLED_JARS.map((jar) => ({ ...jar })),
   };
 }
 
@@ -680,6 +720,7 @@ function summarizeModpack(args: MockArgs): ModpackSummaryDto {
     remote_bytes: manifest.remoteBytes,
     override_files: manifest.overrideFiles,
     override_bytes: manifest.overrideBytes,
+    bundled_jars: BUNDLED_JARS.map((jar) => ({ ...jar })),
   };
 }
 

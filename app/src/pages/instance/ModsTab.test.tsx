@@ -9,7 +9,7 @@ import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { formatDate } from "../../domain/format";
 import { IpcError } from "../../ipc/errors";
 import type { InstanceDto } from "../../ipc/instances";
-import type { InstalledMod, ModChangelog, ModSource, UpdateCandidate } from "../../ipc/mods";
+import type { DependencyIssue, DependencyRepairPlan, InstalledMod, ModChangelog, ModDependencyReport, ModSource, UpdateCandidate } from "../../ipc/mods";
 import { ACTION_ERROR, SLOW_LOADING_HINT } from "../../copy/flows";
 import { DROP_COPY } from "../../copy/shell";
 import { LOADING_DELAY_MS, SLOW_HINT_MS } from "../../domain/limits";
@@ -96,6 +96,8 @@ let port: WindowPort;
 let instances: InstanceDto[];
 let mods: InstalledMod[];
 let updates: UpdateCandidate[];
+/** 依赖体检的问题；关系图与孤儿由 reportFor 按 mods 现算。 */
+let depIssues: DependencyIssue[];
 
 function Probe() {
   nav = useNav();
@@ -259,6 +261,25 @@ function modDto(fileName: string, name: string, over: Partial<InstalledMod> = {}
   };
 }
 
+/**
+ * 依赖体检的关系图与孤儿，按后端口径从列表现算：metadata.depends 里的 id 由哪些文件的 mod_id 提供（启用与停用都算），
+ * 孤儿是卷宗记为被带入、没有文件以它为前置的。问题另由 depIssues 给。
+ */
+function reportFor(list: readonly InstalledMod[]): ModDependencyReport {
+  const needs = (dependent: InstalledMod, provider: InstalledMod): boolean =>
+    dependent !== provider && dependent.metadata !== null && provider.metadata !== null && dependent.metadata.depends.includes(provider.metadata.mod_id);
+  const nodes = list.map((m) => ({
+    file_name: m.file_name,
+    enabled: m.enabled,
+    mod_id: m.metadata === null ? null : m.metadata.mod_id,
+    requires: list.filter((p) => needs(m, p)).map((p) => p.file_name),
+    required_by: list.filter((d) => needs(d, m)).map((d) => d.file_name),
+    dependency_of: m.source === null ? null : m.source.dependency_of,
+  }));
+  const orphans = nodes.filter((n) => n.mod_id !== null && n.dependency_of !== null && n.required_by.length === 0).map((n) => n.file_name);
+  return { nodes, issues: depIssues, orphans };
+}
+
 function candidate(fileName: string, title: string, projectId: string, from: string | null, to: string, channel: "release" | "beta" | "alpha" = "release"): UpdateCandidate {
   return {
     file_name: fileName,
@@ -309,18 +330,23 @@ beforeEach(() => {
     },
   };
   instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 4 })];
+  const sodium = modDto("sodium.jar", "Sodium", { source: source("AANobbMI", { installed_at: Math.floor((NOW - 2 * DAY) / 1000) }) });
+  if (sodium.metadata === null) throw new Error("Sodium 的元数据缺失");
   mods = [
-    modDto("sodium.jar", "Sodium", { source: source("AANobbMI", { installed_at: Math.floor((NOW - 2 * DAY) / 1000) }) }),
+    // Fabric API 由 Sodium 带入，Sodium 的 jar 也声明了它：体检里它有人依赖，不是孤儿
+    { ...sodium, metadata: { ...sodium.metadata, depends: ["fabric_api"] } },
     modDto("fabric-api.jar", "Fabric API", { source: source("P7dR8mSH", { dependency_of: "AANobbMI" }), size: 2_097_152 }),
     modDto("iris.jar", "Iris", { source: source("YL57xq9U", { update_hold: { kind: "ignored" } }) }),
     modDto("handmade.jar", "Handmade", { modified_ms: NOW - 3 * DAY }),
   ];
   updates = [];
+  depIssues = [];
   bootOverrides(ipc, { instances, config: configDto() });
   ipc.overrides.set("list_instances", () => instances);
   ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
   ipc.overrides.set("list_mods", () => mods);
   ipc.overrides.set("check_updates", () => updates);
+  ipc.overrides.set("mod_dependency_report", () => reportFor(mods));
   ipc.overrides.set("set_mods_enabled", (args) =>
     (args.fileNames as string[]).map((f) => ({ status: "ok", file_name: f, path: args.enabled === true ? f.replace(/\.disabled$/, "") : `${f}.disabled` })),
   );
@@ -2219,5 +2245,480 @@ describe("切到 Mod 页与回到前台时重读 mods 目录", () => {
     // 画过的只有这一行；行勾选框只认名称与勾选状态，版本变了不用重画。看的是哪些行画过，不数遍数：
     // 缩略图在父格重画之后会因自己的状态再空转一遍（渲染了发现没变就收手）
     expect([...new Set(rowRenders())]).toEqual(["开关:停用 Sodium", "更多菜单:Sodium 的更多操作", thumbOf("Sodium")].sort());
+  });
+});
+
+describe("依赖检查", () => {
+  /** 依赖检查卡里各组所在的那一层：卡上的按钮与表格里同名的开关分开找。 */
+  const panel = (): HTMLElement => {
+    const el = document.querySelector<HTMLElement>('[class*="groups"]');
+    if (el === null) throw new Error("没有依赖检查卡");
+    return el;
+  };
+  /** 不在退场中的标题。 */
+  const headings = () => [...document.querySelectorAll("h2")].filter((h) => h.closest("[inert]") === null).map(textOf);
+  const menuItem = (label: string): HTMLElement => {
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].filter((el) => textOf(el) === label).at(-1);
+    if (item === undefined) throw new Error(`菜单里没有「${label}」`);
+    return item;
+  };
+  const withDepends = (fileName: string, depends: string[]) => {
+    mods = mods.map((m) => (m.file_name === fileName && m.metadata !== null ? { ...m, metadata: { ...m.metadata, depends } } : m));
+  };
+  const clothDisabled = () => {
+    mods = [...mods, modDto("cloth.jar.disabled", "Cloth Config")];
+  };
+  function plannedItem(title: string, fileName: string, size: number | null) {
+    return {
+      version: { ...candidate(fileName, title, "cloth", "1.0", "11.0").latest, file_name: fileName, file_size: size },
+      title,
+      icon_url: null,
+      required_by: "YL57xq9U",
+      already_satisfied: false,
+    };
+  }
+  const irisTarget = { platform: "modrinth" as const, project_id: "YL57xq9U", version_id: "YL57xq9U-v1", file_name: "iris.jar", title: "Iris", download_bytes: 1_048_576 };
+  const repairTasks = () => launcher.state.tasks.filter((t) => t.spec.command === "install_mods");
+  const activeDialog = (): HTMLElement | null => document.querySelector<HTMLElement>('[data-sk-modal-layer]:not([data-exiting]) [role="dialog"]');
+
+  it("没有问题、没有孤儿：不出现依赖检查卡", async () => {
+    await open();
+    expect(callsOf(ipc, "mod_dependency_report")).toEqual([{ versionId: ID }]);
+    expect(document.querySelector('[class*="groups"]')).toBeNull();
+    expect(headings()).not.toContain("依赖检查");
+  });
+
+  it("缺一个前置：卡上点名缺的 id 与要求方，「搜索」带着 id 去发现页", async () => {
+    depIssues = [{ kind: "missing", id: "cloth-config", required_by: ["iris.jar", "handmade.jar"], disabled_providers: [] }];
+    await open();
+    expect(headings()).toContain("依赖检查");
+    expect(textOf(panel())).toContain("缺少 1 个前置");
+    expect(textOf(panel())).toContain("Iris、Handmade 需要 cloth-config，当前未安装");
+    click(button("搜索 cloth-config", panel()));
+    await flush();
+    expect(nav.route).toEqual({ page: "discover", kind: "mod", forInstance: ID, query: "cloth-config" });
+  });
+
+  it("前置装了但停用：给「启用」不给搜索与安装，点了把停用的文件交给 set_mods_enabled", async () => {
+    clothDisabled();
+    depIssues = [{ kind: "missing", id: "cloth_config", required_by: ["iris.jar"], disabled_providers: ["cloth.jar.disabled"] }];
+    await open();
+    expect(textOf(panel())).toContain("Iris 需要 cloth_config，Cloth Config 已停用");
+    expect(() => button("搜索 cloth_config", panel())).toThrow();
+    expect(() => button("安装缺少的前置", panel())).toThrow();
+    click(button("启用 Cloth Config", panel()));
+    await flush();
+    expect(callsOf(ipc, "set_mods_enabled")).toEqual([{ versionId: ID, fileNames: ["cloth.jar.disabled"], enabled: true }]);
+  });
+
+  it("同一个前置停用了两份：「启用」只启用版本较新的一份，两份一起启用就成了重复 Mod", async () => {
+    const copy = (fileName: string, version: string) => {
+      const dto = modDto(fileName, "Cloth Config");
+      if (dto.metadata === null) throw new Error("modDto 总带元数据");
+      return { ...dto, metadata: { ...dto.metadata, version } };
+    };
+    mods = [...mods, copy("cloth-11.1.jar.disabled", "11.1.0"), copy("cloth-15.0.jar.disabled", "15.0.130")];
+    depIssues = [{ kind: "missing", id: "cloth_config", required_by: ["iris.jar"], disabled_providers: ["cloth-11.1.jar.disabled", "cloth-15.0.jar.disabled"] }];
+    await open();
+    click(button("启用 Cloth Config", panel()));
+    await flush();
+    expect(callsOf(ipc, "set_mods_enabled")).toEqual([{ versionId: ID, fileNames: ["cloth-15.0.jar.disabled"], enabled: true }]);
+  });
+
+  it("版本不符与重复各成一组：点名要求方、约束与已安装的版本，重复列出文件名；没有缺前置时不给安装", async () => {
+    depIssues = [
+      { kind: "version_unsatisfied", id: "fabric_api", version: ">=0.100.0", found: "0.92.0", provider: "fabric-api.jar", required_by: "sodium.jar" },
+      { kind: "duplicate", id: "iris", files: ["iris-old.jar", "iris.jar"] },
+    ];
+    await open();
+    expect(textOf(panel())).toContain("1 个前置版本不符");
+    expect(textOf(panel())).toContain("Sodium 需要 fabric_api >=0.100.0，已安装的版本为 0.92.0");
+    expect(textOf(panel())).toContain("1 个 Mod 存在重复");
+    expect(textOf(panel())).toContain("iris 安装了 2 份：iris-old.jar、iris.jar");
+    expect(() => button("安装缺少的前置", panel())).toThrow();
+  });
+
+  it("显示名相同的两份副本各报同一前置版本不符：前一条消失后不报重复 key，也不残留过期行", async () => {
+    mods = [...mods, modDto("addon.jar", "Addon"), modDto("iris-1.6.jar", "Iris"), modDto("iris-1.7.jar", "Iris")];
+    const iris16: DependencyIssue = { kind: "version_unsatisfied", id: "sodium", version: ">=0.5.5", found: "0.5.3", provider: "sodium.jar", required_by: "iris-1.6.jar" };
+    const iris17: DependencyIssue = { kind: "version_unsatisfied", id: "sodium", version: ">=0.5.8", found: "0.5.3", provider: "sodium.jar", required_by: "iris-1.7.jar" };
+    depIssues = [
+      { kind: "version_unsatisfied", id: "fabric_api", version: ">=0.100.0", found: "0.92.0", provider: "fabric-api.jar", required_by: "addon.jar" },
+      iris16,
+      iris17,
+    ];
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await open();
+      const versionItems = () => [...panel().querySelectorAll("li")].map(textOf);
+      expect(versionItems()).toEqual([
+        "Addon 需要 fabric_api >=0.100.0，已安装的版本为 0.92.0",
+        "Iris 需要 sodium >=0.5.5，已安装的版本为 0.5.3",
+        "Iris 需要 sodium >=0.5.8，已安装的版本为 0.5.3",
+      ]);
+
+      // 排在前面的一条消失后重读体检：旧实现下两条 Iris 共享同一个 key，React 会留下已消失的节点
+      depIssues = [iris16, iris17];
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      await flush();
+      expect(versionItems()).toEqual([
+        "Iris 需要 sodium >=0.5.5，已安装的版本为 0.5.3",
+        "Iris 需要 sodium >=0.5.8，已安装的版本为 0.5.3",
+      ]);
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it("安装缺少的前置：先算补装计划，确认框列前置、下载量与无法自动安装的 id，确认后入队带 depRepair 的 install_mods", async () => {
+    depIssues = [
+      { kind: "missing", id: "cloth-config", required_by: ["iris.jar"], disabled_providers: [] },
+      { kind: "missing", id: "trinkets", required_by: ["handmade.jar"], disabled_providers: [] },
+    ];
+    const plan: DependencyRepairPlan = {
+      targets: [irisTarget],
+      items: [plannedItem("Cloth Config", "cloth-config-11.jar", 1_048_576)],
+      skipped: [],
+      unresolved: [{ id: "trinkets", required_by: ["handmade.jar"], reason: "local_dependent" }],
+    };
+    ipc.overrides.set("plan_dependency_repair", () => plan);
+    ipc.overrides.set("install_mod", () => new Promise(() => undefined));
+    await open();
+    click(button("安装缺少的前置", panel()));
+    await flush();
+    expect(callsOf(ipc, "plan_dependency_repair")).toEqual([{ versionId: ID }]);
+    expect(dialog().querySelector("h2")?.textContent).toBe("安装缺少的前置？");
+    expect(textOf(dialog())).toContain("将为 1 个 Mod 安装以下前置，共 1.0 MB。");
+    expect(textOf(dialog())).toContain("Cloth Config");
+    expect(textOf(dialog())).toContain("trinkets 无法自动安装。请在发现页搜索并手动安装。");
+    expect(repairTasks()).toEqual([]);
+    click(button("安装", dialog()));
+    await flush();
+    const tasks = repairTasks();
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0].spec.args).toMatchObject({
+      versionId: ID,
+      depRepair: true,
+      items: [{ platform: "modrinth", projectId: "YL57xq9U", modVersionId: "YL57xq9U-v1", title: "Iris", fileSize: 1_048_576 }],
+    });
+  });
+
+  it("补装确认框取消：不入队", async () => {
+    depIssues = [{ kind: "missing", id: "cloth-config", required_by: ["iris.jar"], disabled_providers: [] }];
+    ipc.overrides.set("plan_dependency_repair", (): DependencyRepairPlan => ({ targets: [irisTarget], items: [plannedItem("Cloth Config", "c.jar", null)], skipped: [], unresolved: [] }));
+    await open();
+    click(button("安装缺少的前置", panel()));
+    await flush();
+    // 有一项平台没给大小：不写合计
+    expect(textOf(dialog())).toContain("将为 1 个 Mod 安装以下前置。");
+    click(button("取消", dialog()));
+    await flush();
+    expect(repairTasks()).toEqual([]);
+  });
+
+  it("缺少的前置都装不了：框内原地说明并列出 mod id，确认键不可按、取消键改叫「关闭」", async () => {
+    depIssues = [{ kind: "missing", id: "trinkets", required_by: ["handmade.jar"], disabled_providers: [] }];
+    ipc.overrides.set(
+      "plan_dependency_repair",
+      (): DependencyRepairPlan => ({
+        targets: [],
+        items: [],
+        skipped: [],
+        unresolved: [
+          { id: "trinkets", required_by: ["handmade.jar"], reason: "local_dependent" },
+          { id: "cardinal", required_by: ["iris.jar"], reason: "not_declared" },
+        ],
+      }),
+    );
+    await open();
+    click(button("安装缺少的前置", panel()));
+    await flush();
+    expect(dialog().querySelector("h2")?.textContent).toBe("安装缺少的前置？");
+    expect(textOf(dialog())).toContain("缺少的前置均无法自动安装。请在发现页搜索并手动安装。");
+    expect(textOf(dialog())).toContain("trinkets、cardinal");
+    expect(button("安装", dialog()).getAttribute("aria-disabled")).toBe("true");
+    click(button("关闭", dialog()));
+    await flush();
+    expect(activeDialog()).toBeNull();
+    expect(repairTasks()).toEqual([]);
+  });
+
+  it("补装计划算不出来（离线）：错误通知写标题，框内原地写明原因、确认键不可按、取消键改叫「关闭」", async () => {
+    depIssues = [{ kind: "missing", id: "cloth-config", required_by: ["iris.jar"], disabled_providers: [] }];
+    ipc.overrides.set("plan_dependency_repair", () => {
+      throw new IpcError("network_failed", "网络请求失败");
+    });
+    await open();
+    click(button("安装缺少的前置", panel()));
+    await flush();
+    expect(textOf(dialog())).toContain("未能计算需要安装的前置：网络请求失败");
+    expect(button("安装", dialog()).getAttribute("aria-disabled")).toBe("true");
+    expect(button("关闭", dialog())).toBeTruthy();
+    expect(toasts().map(([tone, title]) => [tone, title])).toContainEqual(["error", "无法安装缺少的前置"]);
+  });
+
+  it("补装计划还在联网：点了马上开框且确认键不可按；骨架停够后原地换内容并放开确认", async () => {
+    depIssues = [{ kind: "missing", id: "cloth-config", required_by: ["iris.jar"], disabled_providers: [] }];
+    const pending = deferred<DependencyRepairPlan>();
+    ipc.overrides.set("plan_dependency_repair", () => pending.promise);
+    ipc.overrides.set("install_missing_dependencies", () => new Promise(() => undefined));
+    await open();
+    click(button("安装缺少的前置", panel()));
+    await flush();
+    expect(activeDialog()?.querySelector("h2")?.textContent).toBe("安装缺少的前置？");
+    const confirmBtn = button("安装", dialog());
+    expect(confirmBtn.getAttribute("aria-disabled")).toBe("true");
+
+    // 超过等待期骨架出现后，计划才回来：骨架停够最短时长前确认键仍不可按
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LOADING_DELAY_MS + 100);
+    });
+    pending.resolve({ targets: [irisTarget], items: [plannedItem("Cloth Config", "cloth-config-11.jar", 1_048_576)], skipped: [], unresolved: [] });
+    await flush();
+    expect(confirmBtn.getAttribute("aria-disabled")).toBe("true");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LOADING_DELAY_MS);
+    });
+    expect(textOf(dialog())).toContain("Cloth Config");
+    expect(confirmBtn.getAttribute("aria-disabled")).toBeNull();
+    click(confirmBtn);
+    await flush();
+    expect(repairTasks()).toHaveLength(1);
+  });
+
+  it("补装计划等待期间被别的确认顶掉：晚到的计划不顶掉新的确认框，也不入队", async () => {
+    depIssues = [{ kind: "missing", id: "cloth-config", required_by: ["iris.jar"], disabled_providers: [] }];
+    const pending = deferred<DependencyRepairPlan>();
+    ipc.overrides.set("plan_dependency_repair", () => pending.promise);
+    await open();
+    click(button("安装缺少的前置", panel()));
+    await flush();
+    expect(activeDialog()?.querySelector("h2")?.textContent).toBe("安装缺少的前置？");
+
+    let otherResult: boolean | undefined;
+    act(() => {
+      void shell.confirm({ title: "移除 Iris？", confirmLabel: "移除", tone: "danger" }).then((ok) => {
+        otherResult = ok;
+      });
+    });
+    await flush();
+    expect(activeDialog()?.querySelector("h2")?.textContent).toBe("移除 Iris？");
+
+    pending.resolve({ targets: [irisTarget], items: [plannedItem("Cloth Config", "cloth-config-11.jar", 1_048_576)], skipped: [], unresolved: [] });
+    await flush();
+    expect(activeDialog()?.querySelector("h2")?.textContent).toBe("移除 Iris？");
+    expect(otherResult).toBeUndefined();
+
+    click(button("移除", dialog()));
+    await flush();
+    expect(otherResult).toBe(true);
+    expect(repairTasks()).toEqual([]);
+  });
+
+  it("补装计划等待期间切到别的实例页：确认框关闭，晚到的计划不再弹出、也不给原实例入队", async () => {
+    const OTHER = "另一个实例";
+    instances = [
+      instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 4 }),
+      instanceDto(OTHER, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 0 }),
+    ];
+    depIssues = [{ kind: "missing", id: "cloth-config", required_by: ["iris.jar"], disabled_providers: [] }];
+    const pending = deferred<DependencyRepairPlan>();
+    ipc.overrides.set("plan_dependency_repair", () => pending.promise);
+    await open();
+    click(button("安装缺少的前置", panel()));
+    await flush();
+    expect(activeDialog()?.querySelector("h2")?.textContent).toBe("安装缺少的前置？");
+
+    act(() => nav.go({ page: "instance", id: OTHER, tab: "mods" }));
+    await flush();
+    expect(activeDialog()).toBeNull();
+
+    pending.resolve({ targets: [irisTarget], items: [plannedItem("Cloth Config", "cloth-config-11.jar", 1_048_576)], skipped: [], unresolved: [] });
+    await flush();
+    expect(activeDialog()).toBeNull();
+    expect(repairTasks()).toEqual([]);
+  });
+
+  it("补装计划等待期间点取消：确认框关闭，晚到的计划不再重开、也不入队", async () => {
+    depIssues = [{ kind: "missing", id: "cloth-config", required_by: ["iris.jar"], disabled_providers: [] }];
+    const pending = deferred<DependencyRepairPlan>();
+    ipc.overrides.set("plan_dependency_repair", () => pending.promise);
+    await open();
+    click(button("安装缺少的前置", panel()));
+    await flush();
+    click(button("取消", dialog()));
+    await flush();
+    expect(activeDialog()).toBeNull();
+
+    pending.resolve({ targets: [irisTarget], items: [plannedItem("Cloth Config", "cloth-config-11.jar", 1_048_576)], skipped: [], unresolved: [] });
+    await flush();
+    expect(activeDialog()).toBeNull();
+    expect(repairTasks()).toEqual([]);
+  });
+
+  it("孤儿前置：列出名字，「移除这些前置」先确认名字与大小，确认后逐个移除", async () => {
+    // Sodium 不再声明 Fabric API：它由 Sodium 带入，此刻没有 Mod 依赖它
+    withDepends("sodium.jar", []);
+    await open();
+    expect(textOf(panel())).toContain("不再被依赖的前置 · 1");
+    expect(textOf(panel())).toContain("这些前置随其他 Mod 一同安装，当前已没有 Mod 依赖它们。");
+    expect(textOf(panel())).toContain("Fabric API");
+    click(button("移除这些前置", panel()));
+    await flush();
+    expect(dialog().querySelector("h2")?.textContent).toBe("移除 1 个前置？");
+    expect(textOf(dialog())).toContain("将删除 Fabric API（共 2.0 MB），此操作无法回滚。之后可从发现页重新安装。");
+    click(button("移除", dialog()));
+    await flush();
+    expect(callsOf(ipc, "remove_mod")).toEqual([{ versionId: ID, fileName: "fabric-api.jar" }]);
+  });
+
+  it("孤儿的行内启停尚未完成：「移除这些前置」带原因等它回来，之后按盘上改好的名字移除", async () => {
+    withDepends("sodium.jar", []);
+    await open();
+    const pending = deferred<string>();
+    ipc.overrides.set("set_mod_enabled", () => pending.promise);
+    click(find("switch", "停用 Fabric API"));
+    await flush();
+    const removeAll = button("移除这些前置", panel());
+    expect(removeAll.getAttribute("aria-disabled")).toBe("true");
+    expect(await hoverReason(removeAll)).toBe("上一次启停尚未完成");
+    click(removeAll);
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    mods = mods.map((m) => (m.file_name === "fabric-api.jar" ? { ...m, file_name: "fabric-api.jar.disabled", enabled: false } : m));
+    pending.resolve("fabric-api.jar.disabled");
+    await flush();
+    click(button("移除这些前置", panel()));
+    await flush();
+    click(button("移除", dialog()));
+    await flush();
+    expect(callsOf(ipc, "remove_mod")).toEqual([{ versionId: ID, fileName: "fabric-api.jar.disabled" }]);
+  });
+
+  it("移除孤儿进行中点了别的「启用」：启用先回来也不让移除按钮恢复可点", async () => {
+    clothDisabled();
+    withDepends("sodium.jar", []);
+    depIssues = [{ kind: "missing", id: "cloth_config", required_by: ["iris.jar"], disabled_providers: ["cloth.jar.disabled"] }];
+    await open();
+    const removing = deferred<null>();
+    ipc.overrides.set("remove_mod", () => removing.promise);
+    click(button("移除这些前置", panel()));
+    await flush();
+    click(button("移除", dialog()));
+    await flush();
+    expect(button("移除这些前置", panel()).getAttribute("aria-busy")).toBe("true");
+
+    click(button("启用 Cloth Config", panel()));
+    await flush();
+    expect(callsOf(ipc, "set_mods_enabled")).toEqual([{ versionId: ID, fileNames: ["cloth.jar.disabled"], enabled: true }]);
+    expect(button("移除这些前置", panel()).getAttribute("aria-busy")).toBe("true");
+    // 仍处于加载态，再点不会弹出第二次确认或重发 remove_mod
+    click(button("移除这些前置", panel()));
+    await flush();
+    expect(document.querySelector('[data-sk-modal-layer]:not([data-exiting]) [role="dialog"]')).toBeNull();
+    expect(callsOf(ipc, "remove_mod")).toEqual([{ versionId: ID, fileName: "fabric-api.jar" }]);
+
+    removing.resolve(null);
+    await flush();
+    expect(button("移除这些前置", panel()).getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("实例被占时启用、安装与移除前置都带同一原因禁用，点了不发命令；搜索照常可用", async () => {
+    instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 5, activity: "renaming" })];
+    clothDisabled();
+    withDepends("sodium.jar", []);
+    depIssues = [
+      { kind: "missing", id: "cloth_config", required_by: ["iris.jar"], disabled_providers: ["cloth.jar.disabled"] },
+      { kind: "missing", id: "trinkets", required_by: ["iris.jar"], disabled_providers: [] },
+    ];
+    await open();
+    for (const name of ["启用 Cloth Config", "安装缺少的前置", "移除这些前置"]) {
+      const target = button(name, panel());
+      expect(target.getAttribute("aria-disabled")).toBe("true");
+      expect(await hoverReason(target)).toBe("正在重命名此实例，完成后才能改动 Mod");
+      click(target);
+    }
+    await flush();
+    expect(callsOf(ipc, "set_mods_enabled")).toEqual([]);
+    expect(callsOf(ipc, "plan_dependency_repair")).toEqual([]);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(button("搜索 trinkets", panel()).getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("体检读取失败：卡上写无法检查依赖与原因，重试读到之后卡片撤下", async () => {
+    ipc.overrides.set("mod_dependency_report", () => {
+      throw new IpcError("io", "文件 IO 失败: mods");
+    });
+    await open();
+    expect(headings()).toContain("无法检查依赖");
+    expect(textOf(document.body)).toContain("文件 IO 失败: mods");
+    ipc.overrides.set("mod_dependency_report", () => reportFor(mods));
+    click(button("重试"));
+    await flush();
+    expect(headings()).not.toContain("无法检查依赖");
+    expect(gridNames()).toEqual(["Fabric API", "Handmade", "Iris", "Sodium"]);
+  });
+
+  it("行更多菜单的「依赖关系」：左栏前置（缺的标未安装），右栏以它为前置的 Mod", async () => {
+    depIssues = [{ kind: "missing", id: "lithium", required_by: ["sodium.jar"], disabled_providers: [] }];
+    await open();
+    click(button("Sodium 的更多操作"));
+    click(menuItem("依赖关系"));
+    await flush();
+    expect(dialog().querySelector("h2")?.textContent).toBe("「Sodium」的依赖关系");
+    expect(textOf(dialog())).toContain("Fabric API");
+    expect(textOf(dialog())).toContain("lithium（未安装）");
+    expect(textOf(dialog())).toContain("暂无 Mod 依赖此 Mod");
+
+    click(button("关闭", dialog()));
+    // 弹窗播完退场再点下一个菜单：退场期间回到触发器上的键盘式点击不开菜单
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    click(button("Fabric API 的更多操作"));
+    click(menuItem("依赖关系"));
+    await flush();
+    expect(dialog().querySelector("h2")?.textContent).toBe("「Fabric API」的依赖关系");
+    expect(textOf(dialog())).toContain("暂无前置");
+    expect(textOf(dialog())).toContain("Sodium");
+  });
+
+  it("移除确认里「以此 Mod 为前置」按体检算：卷宗不知道的本地文件也说得上", async () => {
+    withDepends("iris.jar", ["handmade"]);
+    await open();
+    click(button("移除 Handmade"));
+    await flush();
+    expect(textOf(dialog())).toContain("Iris 以此 Mod 为前置，移除后可能无法加载。");
+  });
+
+  it("本地文件的来源标签是警示色，悬停说明来源未经验证", async () => {
+    await open();
+    const tag = [...grid().querySelectorAll<HTMLElement>("span[data-tone]")].find((el) => textOf(el) === "本地文件");
+    if (tag === undefined) throw new Error("没有本地文件的来源标签");
+    expect(tag.getAttribute("data-tone")).toBe("warn");
+    expect(await hoverReason(tag)).toBe("此文件未能与 Modrinth 或 CurseForge 上的文件对应，来源未经验证");
+  });
+
+  it("体检晚到、依赖检查卡出现：表格与各行都不重画", async () => {
+    const late = deferred<ModDependencyReport>();
+    ipc.overrides.set("mod_dependency_report", () => late.promise);
+    await open();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    tableRenders.count = 0;
+    cellRenders.length = 0;
+    depIssues = [{ kind: "missing", id: "cloth-config", required_by: ["iris.jar"], disabled_providers: [] }];
+    late.resolve(reportFor(mods));
+    await flush();
+    expect(textOf(panel())).toContain("缺少 1 个前置");
+    expect(tableRenders.count).toBe(0);
+    expect(cellRenders.filter((e) => e.startsWith("缩略图:mod/40/") || /^(勾选框:选择 |开关:(停用|启用) |更多菜单:.+ 的更多操作$)/.test(e))).toEqual([]);
   });
 });

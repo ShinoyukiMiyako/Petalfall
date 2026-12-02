@@ -11,6 +11,7 @@ use petalfall_launch::{
     DISTANT_HORIZONS_MOD_ID, LimitReason, LoaderClass, MemoryAdvice, MemoryEstimate, MemoryProfile,
     NeedFactor, SystemMemory, probe_system_memory,
 };
+use petalfall_modplatform::InstalledMod;
 
 use crate::data_format::GuardMode;
 use crate::error::{CoreError, Result};
@@ -65,7 +66,8 @@ impl Petalfall {
         let profile = match &version {
             Some(version) => {
                 let dirs = self.instance_dirs(version).await?;
-                self.memory_profile(version, &dirs.working_dir).await?
+                let installed = scan_loaded_mods(version, &dirs.working_dir).await?;
+                self.memory_profile(version, &installed).await?
             }
             None => VANILLA_PROFILE,
         };
@@ -76,42 +78,41 @@ impl Petalfall {
         ))
     }
 
-    /// 估算实例内存需求要的事实。工作目录由调用方给出：启动链路已经按这一局的隔离算好，内存建议按设置现算。
-    ///
-    /// 只有装了 Mod 加载器才扫 mods 目录（走元数据缓存，稳态下不开 jar）：原版与只装 OptiFine 的实例
-    /// 游戏根本不读它。
+    /// 估算实例内存需求要的事实。`installed` 是 [`scan_loaded_mods`] 按这个实例的工作目录扫出的结果：
+    /// 启动链路传依赖体检时扫过的那一份，不再扫第二次；内存建议按设置现算工作目录再扫。
     pub(crate) async fn memory_profile(
         &self,
         version: &DiscoveredVersion,
-        working_dir: &Path,
+        installed: &[InstalledMod],
     ) -> Result<MemoryProfile> {
-        let loader = LoaderClass::of(&version.loaders);
-        let (enabled_mods, distant_horizons) = if loader == LoaderClass::Modded {
-            let installed =
-                scan_installed(&InstanceDirs::in_working_dir(working_dir.to_path_buf())).await?;
-            let enabled: Vec<_> = installed.iter().filter(|m| m.enabled).collect();
-            let distant_horizons = enabled.iter().any(|m| {
-                m.metadata
-                    .as_ref()
-                    .is_some_and(|meta| meta.mod_id == DISTANT_HORIZONS_MOD_ID)
-            });
-            (
-                u32::try_from(enabled.len()).unwrap_or(u32::MAX),
-                distant_horizons,
-            )
-        } else {
-            (0, false)
-        };
+        let enabled: Vec<_> = installed.iter().filter(|m| m.enabled).collect();
+        let distant_horizons = enabled.iter().any(|m| {
+            m.metadata
+                .as_ref()
+                .is_some_and(|meta| meta.mod_id == DISTANT_HORIZONS_MOD_ID)
+        });
         let modpack_recommended_mb = read_instance_modpack(&version.dir)
             .await?
             .and_then(|pack| pack.recommended_ram_mb);
         Ok(MemoryProfile {
-            loader,
-            enabled_mods,
+            loader: LoaderClass::of(&version.loaders),
+            enabled_mods: u32::try_from(enabled.len()).unwrap_or(u32::MAX),
             modpack_recommended_mb,
             distant_horizons,
         })
     }
+}
+
+/// 游戏这一局会加载的 mods 目录内容。只有装了 Mod 加载器才扫（走元数据缓存，稳态下不开 jar）：原版与
+/// 只装 OptiFine 的实例游戏根本不读 mods 目录，返回空表，扫了只会让依赖体检误报、让内存估算多算。
+pub(crate) async fn scan_loaded_mods(
+    version: &DiscoveredVersion,
+    working_dir: &Path,
+) -> Result<Vec<InstalledMod>> {
+    if LoaderClass::of(&version.loaders) != LoaderClass::Modded {
+        return Ok(Vec::new());
+    }
+    scan_installed(&InstanceDirs::in_working_dir(working_dir.to_path_buf())).await
 }
 
 /// 启动日志里这一局自动内存的来由。
@@ -281,14 +282,13 @@ mod tests {
             total_mb: selected.total_mb,
             available_mb: selected.available_mb,
         };
+        let version = petalfall.instance_version("fabric-1.20.1").await.unwrap();
+        let installed = scan_loaded_mods(&version, &wd).await.unwrap();
         assert_eq!(
             selected.estimate,
             estimate_memory(
                 &petalfall
-                    .memory_profile(
-                        &petalfall.instance_version("fabric-1.20.1").await.unwrap(),
-                        &wd
-                    )
+                    .memory_profile(&version, &installed)
                     .await
                     .unwrap(),
                 system,

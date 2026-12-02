@@ -1304,6 +1304,7 @@ describe("资源详情：整合包清单", () => {
         remote_bytes: 9 * 1_048_576,
         override_files: 3,
         override_bytes: 512,
+        bundled_jars: [],
       });
       await settle();
     });

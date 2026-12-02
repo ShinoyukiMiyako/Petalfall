@@ -313,6 +313,8 @@ export const MODPACK_COPY = {
   retry: "重试",
   install: "安装为新实例",
   viewBlocked: "查看这些文件",
+  bundledJars: (n: number) => `包内自带 ${n} 个 jar，未经平台验证`,
+  viewBundledJars: "查看",
 } as const;
 
 export const IMPORT_COPY = {
@@ -349,6 +351,12 @@ export const IMPORT_COPY = {
   tagFound: "已找到",
   tagOptional: "可选",
   optionalLabel: (file: string) => `安装 ${file}`,
+  bundledJarsTitle: (n: number) => `包内自带的 jar · ${n}`,
+  bundledJarsLabel: "包内自带的 jar",
+  bundledJarsNote: "这些文件随整合包提供，未经 Modrinth 或 CurseForge 验证。",
+  bundledJarSize: (bytes: number) => formatBytes(bytes),
+  /** 覆盖层 jar 的落点不直接在 mods/ 下，加载器不加载它。 */
+  tagNotLoaded: "不在 mods 目录",
   blockedNotice: (n: number) => `${n} 个文件需要从 CurseForge 网页手动下载。下载完成前无法导入。`,
   viewBlocked: "查看这些文件",
   submitBlocked: (n: number) => `仍有 ${n} 个文件需要手动下载`,

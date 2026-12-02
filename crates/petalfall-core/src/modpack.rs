@@ -120,9 +120,22 @@ pub struct ModpackPreview {
     pub mods: Vec<PackModEntry>,
     /// 不直接落进 `mods/` 的可选远程文件（资源包、光影、配置等），排序同上。
     pub optional_extras: Vec<PackModEntry>,
+    /// 覆盖层里随包自带的全部 jar，不限 `mods/`（口径见 `bundled_jars`）；`mods` 里覆盖层的那几项也在其中。
+    pub bundled_jars: Vec<BundledJar>,
     /// 作者不允许启动器直接下载、（设置打开时）拼出的 CDN 地址也下不了、暂存位里也还没有校验通过的副本的
     /// 文件：导入前要用户手动下载。
     pub blocked_files: Vec<BlockedFile>,
+}
+
+/// 覆盖层里随包自带的一个 jar（任意深度、按落点去重，上层胜出），未经平台验证。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BundledJar {
+    /// 相对实例目录、正斜杠的落点。
+    pub path: String,
+    /// 解压后的字节数。
+    pub size: u64,
+    /// 落点直接在 mods/ 下：加载器会加载它。
+    pub loaded: bool,
 }
 
 /// 整合包里的一个文件从哪来。
@@ -201,6 +214,27 @@ pub(crate) fn count_pack_mods<'a>(
         }
     }
     landed.len()
+}
+
+/// 覆盖层里随包自带的 jar，平台摘要与本地预览都用它：落点小写后以 `.jar` 结尾的覆盖文件，不论深度，按落点
+/// 不分大小写排序。`mods/` 之外的 jar 加载器不读，但同样未经平台验证、会落进实例目录，所以一并列出。
+/// `overrides` 给已按层去重的覆盖文件：去掉覆盖层前缀之后的落点与解压后的字节数。
+pub(crate) fn bundled_jars<'a>(
+    overrides: impl IntoIterator<Item = (&'a str, u64)>,
+) -> Vec<BundledJar> {
+    let mut jars: Vec<BundledJar> = overrides
+        .into_iter()
+        .filter_map(|(path, size)| {
+            let key = path.to_lowercase();
+            key.ends_with(".jar").then(|| BundledJar {
+                path: path.to_owned(),
+                size,
+                loaded: directly_in_mods(&key),
+            })
+        })
+        .collect();
+    jars.sort_by_cached_key(|jar| jar.path.to_lowercase());
+    jars
 }
 
 /// 一次整合包导入的结果。
@@ -1807,6 +1841,12 @@ fn preview_of(
         override_bytes: archive.overrides_bytes,
         mods,
         optional_extras,
+        bundled_jars: bundled_jars(
+            archive
+                .overrides
+                .iter()
+                .map(|entry| (entry.path.as_str(), entry.size)),
+        ),
         blocked_files,
     }
 }
@@ -5199,6 +5239,21 @@ mod tests {
         assert_eq!(preview.mods.len(), preview.mod_files);
         assert!(preview.optional_extras.is_empty(), "资源包不是可选文件");
         assert!(preview.blocked_files.is_empty());
+        let jar = |path: &str, size: u64, loaded: bool| BundledJar {
+            path: path.into(),
+            size,
+            loaded,
+        };
+        assert_eq!(
+            preview.bundled_jars,
+            vec![
+                jar("mods/extra.jar", 10, true),
+                jar("mods/old/legacy.jar", 3, false),
+                jar("mods/sodium.jar", 7, true),
+                jar("mods/zoom.jar", 4, true),
+            ],
+            "子目录里的 jar 也列出；两层里的 extra.jar 只列上层那份；README 不是 jar"
+        );
         assert!(server.received_requests().await.unwrap().is_empty());
     }
 
@@ -6032,6 +6087,11 @@ mod tests {
                 remote_bytes: Some(10),
                 override_files: 3,
                 override_bytes: 6 + 3 + 7,
+                bundled_jars: vec![BundledJar {
+                    path: "mods/extra.jar".into(),
+                    size: 3,
+                    loaded: true,
+                }],
             }
         );
 

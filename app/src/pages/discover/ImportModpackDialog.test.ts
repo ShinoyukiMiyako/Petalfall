@@ -120,9 +120,9 @@ describe("shownChooseError", () => {
 });
 
 describe("importLayoutKey", () => {
-  const confirm = { reread: false, blocked: 2, extras: 1 };
+  const confirm = { reread: false, blocked: 2, extras: 1, bundled: 0 };
 
-  it("只随步骤、底部那一处说明、有没有其他可选文件、选文件步的错误变化", () => {
+  it("只随步骤、底部那一处说明、有没有其他可选文件、有没有自带 jar、选文件步的错误变化", () => {
     const keys = [
       importLayoutKey(null, null),
       importLayoutKey(null, "文件不完整或已损坏，请重新下载后重试"),
@@ -130,13 +130,15 @@ describe("importLayoutKey", () => {
       importLayoutKey({ ...confirm, reread: true }, null),
       importLayoutKey({ ...confirm, blocked: 0 }, null),
       importLayoutKey({ ...confirm, extras: 0 }, null),
+      importLayoutKey({ ...confirm, bundled: 1 }, null),
     ];
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it("重读期间受限数怎么变都不量布局（那一处已经是重读行）；可选文件的个数变了而有无没变也不量", () => {
-    expect(importLayoutKey({ reread: true, blocked: 2, extras: 1 }, null)).toBe(importLayoutKey({ reread: true, blocked: 0, extras: 1 }, null));
+  it("重读期间受限数怎么变都不量布局（那一处已经是重读行）；可选文件与自带 jar 的个数变了而有无没变也不量", () => {
+    expect(importLayoutKey({ reread: true, blocked: 2, extras: 1, bundled: 0 }, null)).toBe(importLayoutKey({ reread: true, blocked: 0, extras: 1, bundled: 0 }, null));
     expect(importLayoutKey({ ...confirm, extras: 3 }, null)).toBe(importLayoutKey(confirm, null));
+    expect(importLayoutKey({ ...confirm, bundled: 4 }, null)).toBe(importLayoutKey({ ...confirm, bundled: 1 }, null));
   });
 });
 

@@ -302,6 +302,8 @@ type TaskMeta =
   | { type: "mods"; instanceId: string; name: string; dependencies: number }
   /** 新实例的开局 Mod：一个组合任务装好勾选的几个。 */
   | { type: "starter"; instanceId: string; count: number }
+  /** Mod 页的「安装缺少的前置」：对 count 个缺前置的 Mod 各重装一次当前版本，只补它们缺的前置。 */
+  | { type: "dep_repair"; instanceId: string; count: number }
   | { type: "resource"; instanceId: string; resourceType: InstallableResourceType; name: string }
   | { type: "update"; instanceId: string; name: string }
   | { type: "updates"; instanceId: string }
@@ -500,6 +502,11 @@ export interface LauncherActions {
   removeMod(instanceId: string, fileName: string, name: string): Promise<void>;
   /** 逐项移除；被拒的那几项记为失败、不中断其余的，结束后按结果给一条通知。 */
   removeMods(instanceId: string, files: readonly { fileName: string; name: string }[]): Promise<void>;
+  /**
+   * 安装缺少的前置：按补装计划排一个组合任务，对每个要求方按它当前版本调一次 install_missing_dependencies，只装它缺的前置，
+   * 前置以要求方工程记进卷宗；执行时要求方已不是这个版本的跳过并说明。plan.targets 为空时直接报错（界面在没有可装项时不调它）。
+   */
+  repairModDependencies(instanceId: string, plan: modsIpc.DependencyRepairPlan): Promise<void>;
   /** 忽略（或锁定）这个 Mod 的更新；hold 为 null 恢复检查。只改记录不碰文件，游戏运行中也可用。 */
   setModUpdateHold(instanceId: string, fileName: string, name: string, hold: modsIpc.UpdateHold | null): Promise<void>;
   installResource(spec: InstallResourceSpec): Promise<void>;
@@ -769,6 +776,7 @@ function metaFromSpec(task: Task): TaskMeta | null {
     case "install_mods": {
       const items = modItems(args);
       if (args.starter === true) return { type: "starter", instanceId: strArg(args, "versionId", command), count: items.length };
+      if (args.depRepair === true) return { type: "dep_repair", instanceId: strArg(args, "versionId", command), count: items.length };
       return { type: "mods", instanceId: strArg(args, "versionId", command), name: items[0].title, dependencies: items.length - 1 };
     }
     case "update_mods":
@@ -1050,6 +1058,7 @@ function renamedMeta(meta: TaskMeta, from: string, to: string): TaskMeta {
   switch (meta.type) {
     case "mods":
     case "starter":
+    case "dep_repair":
     case "resource":
     case "update":
     case "updates":
@@ -2239,13 +2248,18 @@ export class LauncherStore {
           modItems(args).map((item) => ({
             size: item.fileSize,
             run: async (step) => {
-              const outcome = await installMod(taskId, dir, versionId, item.platform, item.projectId, item.modVersionId, step);
+              // 补装的一项只补要求方缺的前置：执行时它已不是计划里的版本（被更新或移除）就跳过，按 installMod 的口径会降级或装回来
+              const outcome =
+                args.depRepair === true
+                  ? await modsIpc.installMissingDependencies(taskId, dir, versionId, item.platform, item.projectId, item.modVersionId, step)
+                  : await installMod(taskId, dir, versionId, item.platform, item.projectId, item.modVersionId, step);
               skipped.push(...outcome.skipped);
             },
           })),
         );
       } catch (error) {
-        if (args.starter === true) this.reportSkippedDeps(task.id, versionId, skipped);
+        // 开局 Mod 与补装前置都不经发现页那样逐项列出的计划：停在中途时已经装上的几项没有照办的前置要在这里说
+        if (args.starter === true || args.depRepair === true) this.reportSkippedDeps(task.id, versionId, skipped);
         throw error;
       }
       const outcome: InstallsOutcome = { skipped };
@@ -2800,6 +2814,14 @@ export class LauncherStore {
         await this.fetchInstances();
         this.pushToast("success", TASK_TOAST.starterInstalled(meta.instanceId, meta.count).title);
         // 发现页的安装在确认计划里已经列过，开局 Mod 没有这一步
+        this.reportSkippedDeps(task.id, meta.instanceId, (result as InstallsOutcome).skipped);
+        return;
+      }
+      case "dep_repair": {
+        this.modsChanged(meta.instanceId);
+        await this.fetchInstances();
+        this.pushToast("success", TASK_TOAST.depRepaired(meta.instanceId).title);
+        // 执行时按要求方重算的计划可能与确认时不同，以这一次实际没有照办的为准
         this.reportSkippedDeps(task.id, meta.instanceId, (result as InstallsOutcome).skipped);
         return;
       }
@@ -3809,6 +3831,37 @@ export class LauncherStore {
         await store.fetchInstances();
         if (failed.length > 0) store.pushToast("warning", TOAST_COPY.modsRemoveFailed(failed.length), batchFailureReason(failed));
         else store.pushToast("info", TOAST_COPY.modsRemoved(files.length));
+      },
+      async repairModDependencies(instanceId, plan) {
+        const { targets } = plan;
+        if (targets.length === 0) throw new Error("补装计划里没有可重装的要求方");
+        store.enqueue(
+          {
+            kind: "mod",
+            title: TASK_TEXT.depRepairTitle,
+            detail: TASK_TEXT.depRepairDetail(instanceId, targets.length),
+            instanceId,
+            spec: {
+              command: "install_mods",
+              args: {
+                versionId: instanceId,
+                platform: targets[0].platform,
+                projectId: targets[0].project_id,
+                depRepair: true,
+                items: targets.map((t) => ({
+                  platform: t.platform,
+                  projectId: t.project_id,
+                  modVersionId: t.version_id,
+                  title: t.title === null ? t.file_name.replace(/\.jar$/i, "") : t.title,
+                  // 主项已装、不再下载，这一项的下载量就是它缺的前置之和
+                  fileSize: t.download_bytes,
+                })),
+              },
+            },
+          },
+          { type: "dep_repair", instanceId, count: targets.length },
+          TASK_TEXT.depRepairTitle,
+        );
       },
       async setModUpdateHold(instanceId, fileName, name, hold) {
         // 只写卷宗、不碰 jar，所以运行中照常可用；补全在写整个目录，界面已禁用入口，这里是第二道防线

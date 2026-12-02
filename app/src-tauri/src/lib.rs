@@ -304,6 +304,7 @@ pub fn run() {
             commands::crash_bisect::crash_bisect_status,
             // -- mods --
             commands::mods::list_mods,
+            commands::mods::mod_dependency_report,
             commands::mods::set_mod_enabled,
             commands::mods::set_mods_enabled,
             commands::mods::add_local_mods,
@@ -316,6 +317,8 @@ pub fn run() {
             commands::mods::match_instances,
             commands::mods::installed_sources,
             commands::mods::plan_install,
+            commands::mods::plan_dependency_repair,
+            commands::mods::install_missing_dependencies,
             commands::mods::starter_mods,
             // -- history --
             commands::history::list_history,

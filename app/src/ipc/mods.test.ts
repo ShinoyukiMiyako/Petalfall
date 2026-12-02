@@ -25,8 +25,10 @@ import {
   installedSources,
   listMods,
   matchInstances,
+  modDependencyReport,
   modUpdateChangelog,
   modVersionList,
+  planDependencyRepair,
   planInstall,
   removeMod,
   setModEnabled,
@@ -735,5 +737,127 @@ describe("开局 Mod", () => {
       const empty = await failure(starterMods("fabric", blank));
       expect([empty.code, empty.detail]).toEqual(["invalid_argument", { field: "mc_version", reason: "empty" }]);
     }
+  });
+});
+
+describe("依赖体检", () => {
+  const SODIUM = "AANobbMI-0.5.3.jar";
+  const FABRIC_API = "P7dR8mSH-0.92.2.jar";
+
+  it("种子实例没有问题：节点与 list_mods 同序，Sodium 以 Fabric API 为前置，卷宗带入的 Fabric API 不是孤儿", async () => {
+    const report = await modDependencyReport(MOCK_MOD_INSTANCE);
+    expect(report.nodes.map((n) => n.file_name)).toEqual((await listMods(MOCK_MOD_INSTANCE)).map((m) => m.file_name));
+    expect(report.issues).toEqual([]);
+    expect(report.orphans).toEqual([]);
+    expect(report.nodes.find((n) => n.file_name === SODIUM)).toEqual({
+      file_name: SODIUM,
+      enabled: true,
+      mod_id: "sodium",
+      requires: [FABRIC_API],
+      required_by: [],
+      dependency_of: null,
+    });
+    expect(report.nodes.find((n) => n.file_name === FABRIC_API)).toMatchObject({ required_by: [SODIUM], dependency_of: "AANobbMI" });
+  });
+
+  it("前置被移除时报缺并点名要求方；停用时一并给出停用的文件，关系图仍连着它", async () => {
+    await setModEnabled(MOCK_MOD_INSTANCE, FABRIC_API, false);
+    const parked = await modDependencyReport(MOCK_MOD_INSTANCE);
+    expect(parked.issues).toEqual([{ kind: "missing", id: "fabric-api", required_by: [SODIUM], disabled_providers: [`${FABRIC_API}.disabled`] }]);
+    expect(parked.nodes.find((n) => n.file_name === SODIUM)?.requires).toEqual([`${FABRIC_API}.disabled`]);
+
+    await removeMod(MOCK_MOD_INSTANCE, `${FABRIC_API}.disabled`);
+    const gone = await modDependencyReport(MOCK_MOD_INSTANCE);
+    expect(gone.issues).toEqual([{ kind: "missing", id: "fabric-api", required_by: [SODIUM], disabled_providers: [] }]);
+  });
+
+  it("停用的要求方不报缺前置", async () => {
+    await setModEnabled(MOCK_MOD_INSTANCE, SODIUM, false);
+    await removeMod(MOCK_MOD_INSTANCE, FABRIC_API);
+    expect((await modDependencyReport(MOCK_MOD_INSTANCE)).issues).toEqual([]);
+  });
+
+  it("要求方移除后，卷宗带入的前置成为孤儿", async () => {
+    await removeMod(MOCK_MOD_INSTANCE, SODIUM);
+    const report = await modDependencyReport(MOCK_MOD_INSTANCE);
+    expect(report.orphans).toEqual([FABRIC_API]);
+    expect(report.issues).toEqual([]);
+  });
+
+  it("同一个 mod id 两个已启用的文件报重复，其中一个停用就不报；平台 id 不算", async () => {
+    const jar = (fileName: string, modId: string) => ({
+      file_name: fileName,
+      size: 1,
+      modified_ms: 0,
+      metadata: { mod_id: modId, name: null, version: "1.0.0", description: null, authors: [], depends: ["fabricloader"], minecraft_version: null, icon: null, loader: "fabric" as const, format: "fabric" as const },
+    });
+    mockInstance(MOCK_MOD_INSTANCE).files.push(jar("sodium-0.5.8.jar", "Sodium"), jar("mixinextras-a.jar", "mixinextras"), jar("mixinextras-b.jar", "mixinextras"));
+
+    expect((await modDependencyReport(MOCK_MOD_INSTANCE)).issues).toEqual([{ kind: "duplicate", id: "sodium", files: [SODIUM, "sodium-0.5.8.jar"] }]);
+
+    await setModEnabled(MOCK_MOD_INSTANCE, "sodium-0.5.8.jar", false);
+    expect((await modDependencyReport(MOCK_MOD_INSTANCE)).issues).toEqual([]);
+  });
+
+  it("未安装的实例报 version_not_installed", async () => {
+    expect(await failure(modDependencyReport("ghost"))).toMatchObject({ code: "version_not_installed" });
+  });
+});
+
+describe("补装计划", () => {
+  const SODIUM = "AANobbMI-0.5.3.jar";
+  const FABRIC_API = "P7dR8mSH-0.92.2.jar";
+  const LITHIUM = "gvQqBUqZ-0.11.2.jar";
+  const metadataOf = (fileName: string) => {
+    const file = mockInstance(MOCK_MOD_INSTANCE).files.find((f) => f.file_name === fileName);
+    if (file === undefined || file.metadata === null) throw new Error(`种子里没有 ${fileName} 的元数据`);
+    return file.metadata;
+  };
+
+  it("没有缺前置时计划为空", async () => {
+    expect(await planDependencyRepair(MOCK_MOD_INSTANCE)).toEqual({ targets: [], items: [], skipped: [], unresolved: [] });
+  });
+
+  it("前置被移除：按要求方当前版本重跑安装计划，只给缺的前置，主项不进 items", async () => {
+    await removeMod(MOCK_MOD_INSTANCE, FABRIC_API);
+    const plan = await planDependencyRepair(MOCK_MOD_INSTANCE);
+    expect(plan.targets).toEqual([
+      { platform: "modrinth", project_id: "AANobbMI", version_id: "sodium-053", file_name: SODIUM, title: "Sodium", download_bytes: 2_097_152 },
+    ]);
+    expect(plan.items.map((i) => [i.version.project_id, i.version.version_id, i.required_by, i.already_satisfied])).toEqual([["P7dR8mSH", "fapi-0927", "AANobbMI", false]]);
+    expect(plan.skipped).toEqual([]);
+    expect(plan.unresolved).toEqual([]);
+  });
+
+  it("前置只是停用了：不进计划，该做的是启用它", async () => {
+    await setModEnabled(MOCK_MOD_INSTANCE, FABRIC_API, false);
+    expect(await planDependencyRepair(MOCK_MOD_INSTANCE)).toEqual({ targets: [], items: [], skipped: [], unresolved: [] });
+  });
+
+  it("装不了的按 id 与原因合成一条：本地文件进 local_dependent，平台版本没声明进 not_declared", async () => {
+    metadataOf("handmade-1.0.jar").depends.push("cloth-config");
+    await setModEnabled(MOCK_MOD_INSTANCE, `${LITHIUM}.disabled`, true);
+    metadataOf(LITHIUM).depends.push("cloth-config");
+    const plan = await planDependencyRepair(MOCK_MOD_INSTANCE);
+    expect(plan.targets).toEqual([]);
+    expect(plan.unresolved).toEqual([
+      { id: "cloth-config", required_by: ["handmade-1.0.jar"], reason: "local_dependent" },
+      { id: "cloth-config", required_by: [LITHIUM], reason: "not_declared" },
+    ]);
+  });
+
+  it("要求方当前版本在平台上已下架进 version_gone", async () => {
+    await removeMod(MOCK_MOD_INSTANCE, FABRIC_API);
+    setMockVersionDelisted("modrinth", "AANobbMI", "sodium-053", true);
+    expect(await planDependencyRepair(MOCK_MOD_INSTANCE)).toEqual({
+      targets: [],
+      items: [],
+      skipped: [],
+      unresolved: [{ id: "fabric-api", required_by: [SODIUM], reason: "version_gone" }],
+    });
+  });
+
+  it("未安装的实例报 version_not_installed", async () => {
+    expect(await failure(planDependencyRepair("ghost"))).toMatchObject({ code: "version_not_installed" });
   });
 });

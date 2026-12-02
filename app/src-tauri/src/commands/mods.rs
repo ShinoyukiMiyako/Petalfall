@@ -1,5 +1,5 @@
-//! 实例内的 Mod：列表、启停（含批量）、添加本地 jar、移除、更新检查设置、更新检查、更新日志与更新；下载页的
-//! 版本列表、落位矩阵与安装计划。
+//! 实例内的 Mod：列表、依赖体检、启停（含批量）、添加本地 jar、移除、更新检查设置、更新检查、更新日志与更新；
+//! 下载页的版本列表、落位矩阵与安装计划；缺前置的补装计划。
 //!
 //! 改动 mods 目录的命令（启停、移除、更新）在后端再守一道「游戏运行中不许改」：门面在动第一个文件前
 //! 探测占用，命中时这里报 [`MOD_FILE_BUSY`]，前端据此提示先关游戏，而不是把它当成普通 IO 故障。
@@ -10,6 +10,8 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use petalfall_core::deps::DependencyRepairPlan;
+use petalfall_core::mod_health::ModDependencyReport;
 use petalfall_core::modversions::ModVersionList;
 use petalfall_core::{
     is_mod_file_busy, BaseError, BodyFormat, CoreError, EventSink, InstallPlan, InstalledSource,
@@ -59,6 +61,16 @@ pub async fn list_mods(
 ) -> Result<Vec<InstanceMod>, CommandError> {
     let petalfall = facade.snapshot().await;
     Ok(petalfall.list_mods(&version_id).await?)
+}
+
+/// 实例的依赖体检（只读本地：重扫 mods 目录、读卷宗）；与 `list_mods` 一样不占实例。
+#[tauri::command]
+pub async fn mod_dependency_report(
+    version_id: String,
+    facade: State<'_, Facade>,
+) -> Result<ModDependencyReport, CommandError> {
+    let petalfall = facade.snapshot().await;
+    Ok(petalfall.mod_dependency_report(&version_id).await?)
 }
 
 /// 启用/禁用指定实例里的某个 Mod，返回切换后的磁盘路径。
@@ -436,6 +448,83 @@ pub(crate) async fn update_mod_with(
     Ok(outcome.into())
 }
 
+/// 补装一个已装 Mod 缺的前置的结果 DTO。
+#[derive(Debug, Serialize)]
+pub struct MissingDependenciesOutcomeDto {
+    /// 没有照办的必需前置，每条一句给玩家看的说明；这个 Mod 在补装前已被更新或移除时只有说明这件事的一句。
+    pub skipped: Vec<String>,
+}
+
+/// 「安装缺少的前置」组合任务的一项：按要求方在补装计划里的平台版本补它缺的必需前置，主项不动；这一版已不在
+/// 实例里（之后被更新或移除）时什么都不装。长任务，进度经 core-event 推送并带 `task_id`，可经
+/// `cancel_task(taskId)` 取消；`step` 是它在组合任务里的序号（从 0 计），原样标在每条事件上。
+///
+/// 与 `install_mod` 一样全程以「改动 Mod 与资源」占住实例；`game_dir`（前端传 `gameDir`）是入队那一刻的游戏目录，
+/// 当前目录已经不是它就报 `game_dir_changed`，什么都不动。
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn install_missing_dependencies(
+    app: AppHandle,
+    task_id: String,
+    game_dir: String,
+    step: Option<u32>,
+    version_id: String,
+    platform: String,
+    project_id: String,
+    mod_version_id: String,
+    facade: State<'_, Facade>,
+    tasks: State<'_, TaskRegistry>,
+    locks: State<'_, InstanceLocks>,
+) -> Result<MissingDependenciesOutcomeDto, CommandError> {
+    let platform = parse_platform(&platform)?;
+    require_non_empty("project_id", &project_id)?;
+    require_non_empty("mod_version_id", &mod_version_id)?;
+    let events = CoreEventForwarder::to_app_step(&app, Some(task_id.clone()), step);
+    let outcome = install_missing_dependencies_with(
+        &facade,
+        &tasks,
+        &locks,
+        &task_id,
+        &game_dir,
+        (&version_id, platform, &project_id, &mod_version_id),
+        events.sink(),
+    )
+    .await;
+    events.finish().await;
+    outcome
+}
+
+async fn install_missing_dependencies_with(
+    facade: &Facade,
+    tasks: &TaskRegistry,
+    locks: &InstanceLocks,
+    task_id: &str,
+    game_dir: &str,
+    (version_id, platform, project_id, mod_version_id): (&str, Platform, &str, &str),
+    events: &EventSink,
+) -> Result<MissingDependenciesOutcomeDto, CommandError> {
+    let snapshot = facade.snapshot().await;
+    ensure_game_dir(&snapshot, game_dir)?;
+    let _guard = locks.acquire(version_id, InstanceActivity::Modifying)?;
+    let task = tasks.register(task_id)?;
+    let petalfall: Petalfall = snapshot.with_cancel(task.token().clone());
+    let skipped = task
+        .run(async {
+            petalfall
+                .install_missing_dependencies(
+                    version_id,
+                    platform,
+                    project_id,
+                    mod_version_id,
+                    Some(events),
+                )
+                .await
+                .map_err(mods_error)
+        })
+        .await?;
+    Ok(MissingDependenciesOutcomeDto { skipped })
+}
+
 /// 某工程的版本列表。
 #[derive(Debug, Serialize)]
 pub struct ModVersionListDto {
@@ -562,6 +651,16 @@ pub async fn plan_install(
     Ok(petalfall
         .plan_install(&version_id, platform, &project_id, &mod_version_id)
         .await?)
+}
+
+/// 缺前置的补装计划：对每个缺前置的要求方按它当前版本算一次安装计划。联网、只读，与 `plan_install` 一样不占实例。
+#[tauri::command]
+pub async fn plan_dependency_repair(
+    version_id: String,
+    facade: State<'_, Facade>,
+) -> Result<DependencyRepairPlan, CommandError> {
+    let petalfall = facade.snapshot().await;
+    Ok(petalfall.plan_dependency_repair(&version_id).await?)
 }
 
 /// 开局组合里一项能装的 Mod 与挑中的版本。
@@ -1487,6 +1586,140 @@ mod tests {
         assert_eq!(source["installed_at"], 1_700_000_123);
         assert!(source.as_object().unwrap().contains_key("update_hold"));
         assert_eq!(source["update_hold"], Value::Null);
+    }
+
+    /// 在 mods 目录里写一个只带 fabric.mod.json 的 jar。
+    fn put_fabric_jar(mods_dir: &Path, file_name: &str, descriptor: Value) {
+        use std::io::Write;
+        let mut writer =
+            zip::ZipWriter::new(std::fs::File::create(mods_dir.join(file_name)).unwrap());
+        writer
+            .start_file("fabric.mod.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(descriptor.to_string().as_bytes()).unwrap();
+        writer.finish().unwrap();
+    }
+
+    /// 依赖体检的出参：节点把关系图与卷宗来源摊平成一层，问题带 kind，孤儿按卷宗判。
+    #[tokio::test]
+    async fn dependency_report_serializes_flat_nodes_issues_and_orphans() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (facade, mods_dir) = facade_with_instance(tmp.path()).await;
+        put_fabric_jar(
+            &mods_dir,
+            "rei.jar",
+            json!({
+                "schemaVersion": 1, "id": "roughlyenoughitems", "version": "12.0.0",
+                "depends": { "fabricloader": ">=0.14", "cloth-config": ">=11" }
+            }),
+        );
+        put_fabric_jar(
+            &mods_dir,
+            "indium.jar",
+            json!({ "schemaVersion": 1, "id": "indium", "version": "1.0.27" }),
+        );
+        let petalfall = facade.snapshot().await;
+        let mut ledger = Ledger::default();
+        ledger.upsert(LedgerEntry {
+            file_name: "indium.jar".to_owned(),
+            platform: Platform::Modrinth,
+            project_id: "Orvt0mRa".to_owned(),
+            version_id: "v1".to_owned(),
+            version_number: None,
+            title: None,
+            icon_url: None,
+            sha1: None,
+            installed_at: 1_700_000_000,
+            installed_as_dependency_of: Some("AANobbMI".to_owned()),
+            update_hold: None,
+        });
+        petalfall
+            .ledger_store(VERSION_ID)
+            .save(&ledger)
+            .await
+            .unwrap();
+
+        let report =
+            serde_json::to_value(petalfall.mod_dependency_report(VERSION_ID).await.unwrap())
+                .unwrap();
+
+        assert_eq!(
+            report,
+            json!({
+                "nodes": [
+                    {
+                        "file_name": "indium.jar", "enabled": true, "mod_id": "indium",
+                        "requires": [], "required_by": [], "dependency_of": "AANobbMI"
+                    },
+                    {
+                        "file_name": "rei.jar", "enabled": true, "mod_id": "roughlyenoughitems",
+                        "requires": [], "required_by": [], "dependency_of": null
+                    }
+                ],
+                "issues": [{
+                    "kind": "missing", "id": "cloth-config",
+                    "required_by": ["rei.jar"], "disabled_providers": []
+                }],
+                "orphans": ["indium.jar"]
+            })
+        );
+    }
+
+    /// 依赖体检对没装的实例报 version_not_installed，与 list_mods 同一错误码。
+    #[tokio::test]
+    async fn dependency_report_of_a_missing_instance_keeps_the_regular_code() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (facade, _) = facade_with_instance(tmp.path()).await;
+        let petalfall = facade.snapshot().await;
+
+        let err: CommandError = petalfall
+            .mod_dependency_report("ghost")
+            .await
+            .unwrap_err()
+            .into();
+
+        assert_eq!(err.code, code::VERSION_NOT_INSTALLED);
+    }
+
+    /// 补装计划的出参：本地文件缺的前置不联网就进 unresolved，原因按 serde 名下发；没装的实例照常报
+    /// version_not_installed。
+    #[tokio::test]
+    async fn dependency_repair_plan_serializes_and_keeps_the_regular_codes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (facade, mods_dir) = facade_with_instance(tmp.path()).await;
+        put_fabric_jar(
+            &mods_dir,
+            "handmade.jar",
+            json!({
+                "schemaVersion": 1, "id": "handmade", "version": "1.0.0",
+                "depends": { "fabricloader": ">=0.14", "cloth-config": ">=11" }
+            }),
+        );
+        let petalfall = facade.snapshot().await;
+
+        let plan =
+            serde_json::to_value(petalfall.plan_dependency_repair(VERSION_ID).await.unwrap())
+                .unwrap();
+        assert_eq!(
+            plan,
+            json!({
+                "targets": [],
+                "items": [],
+                "skipped": [],
+                "unresolved": [{
+                    "id": "cloth-config", "required_by": ["handmade.jar"],
+                    "reason": "local_dependent"
+                }]
+            })
+        );
+
+        let err: CommandError = petalfall
+            .plan_dependency_repair("ghost")
+            .await
+            .unwrap_err()
+            .into();
+        assert_eq!(err.code, code::VERSION_NOT_INSTALLED);
+        assert!(facade.is_unlocked());
     }
 
     #[test]

@@ -301,7 +301,7 @@ fn account_type_spelling(value: AccountType) -> &'static str {
     }
 }
 
-const LAUNCH_WARNINGS: [LaunchWarning; 10] = [
+const LAUNCH_WARNINGS: [LaunchWarning; 13] = [
     LaunchWarning::GamePath,
     LaunchWarning::InstanceName,
     LaunchWarning::OnedriveFolder,
@@ -312,6 +312,9 @@ const LAUNCH_WARNINGS: [LaunchWarning; 10] = [
     LaunchWarning::JvmMinOverMax,
     LaunchWarning::JvmMaxTooLow,
     LaunchWarning::AutoMemoryShort,
+    LaunchWarning::ModMissingDependency,
+    LaunchWarning::ModDependencyVersion,
+    LaunchWarning::ModDuplicate,
 ];
 
 fn launch_warning_spelling(value: LaunchWarning) -> &'static str {
@@ -326,6 +329,9 @@ fn launch_warning_spelling(value: LaunchWarning) -> &'static str {
         LaunchWarning::JvmMinOverMax => "jvm_min_over_max",
         LaunchWarning::JvmMaxTooLow => "jvm_max_too_low",
         LaunchWarning::AutoMemoryShort => "auto_memory_short",
+        LaunchWarning::ModMissingDependency => "mod_missing_dependency",
+        LaunchWarning::ModDependencyVersion => "mod_dependency_version",
+        LaunchWarning::ModDuplicate => "mod_duplicate",
     }
 }
 

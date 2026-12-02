@@ -54,6 +54,16 @@ export interface BlockedFileDto {
   size: number | null;
 }
 
+/** 覆盖层里随包自带的一个 jar（任意深度），未经平台验证。 */
+export interface BundledJarDto {
+  /** 相对实例目录、正斜杠的落点；各覆盖层按落点不分大小写去重，上层胜出。 */
+  path: string;
+  /** 解压后的字节数。 */
+  size: number;
+  /** 落点直接在 mods/ 下，会被加载器加载。 */
+  loaded: boolean;
+}
+
 export interface ModpackPreviewDto {
   format: PackFormat;
   name: string;
@@ -75,6 +85,8 @@ export interface ModpackPreviewDto {
   optional_extras: PackModDto[];
   /** 需要手动下载、还没认领到的文件。 */
   blocked_files: BlockedFileDto[];
+  /** 覆盖层里随包自带的 jar，按落点不分大小写排序。mods/ 直下的那些同时以「包内自带」列在 mods 里。 */
+  bundled_jars: BundledJarDto[];
 }
 
 /** 平台整合包某个版本的清单摘要：不下载整包，只读包末尾的目录与清单。 */
@@ -94,6 +106,8 @@ export interface ModpackSummaryDto {
   remote_bytes: number | null;
   override_files: number;
   override_bytes: number;
+  /** 覆盖层里随包自带的 jar，与本地预览同一口径。 */
+  bundled_jars: BundledJarDto[];
 }
 
 /** 实例里记下的整合包信息。 */

@@ -321,3 +321,96 @@ export interface StarterModsDto {
  * LiteLoader 为 unsupported，游戏版本去掉首尾空白后为空时 detail.field 为 mc_version、reason 为 empty。
  */
 export const starterMods = (loader: StarterLoader, mcVersion: string): Promise<StarterModsDto> => invoke<StarterModsDto>("starter_mods", { loader, mcVersion });
+
+// ---------------------------------------------------------------- 依赖体检与补装
+
+/** 依赖体检的一项问题。文件名都是 mods 目录里的磁盘文件名（停用态带 .disabled）。 */
+export type DependencyIssue =
+  /** 已启用的 Mod 需要的前置没有任何已启用的文件提供；disabled_providers 是能提供它、但已停用的文件。 */
+  | { kind: "missing"; id: string; required_by: string[]; disabled_providers: string[] }
+  /** 约束与版本都读得懂且判定不满足。version 是约束原文，found 是 provider 的版本。 */
+  | { kind: "version_unsatisfied"; id: string; version: string; found: string; provider: string; required_by: string }
+  /** 同一个 id 由两个及以上已启用的文件在顶层提供。 */
+  | { kind: "duplicate"; id: string; files: string[] };
+
+export interface ModDependencyNode {
+  file_name: string;
+  enabled: boolean;
+  /** 没有可识别元数据为 null，不参与依赖关系。 */
+  mod_id: string | null;
+  /** 它的必需前置由哪些已装文件提供（启用与停用都算）。 */
+  requires: string[];
+  /** 哪些已装文件（启用与停用都算）以它为必需前置。 */
+  required_by: string[];
+  /** 卷宗记为被谁带入的前置（project_id）；玩家主动装的与本地文件为 null。 */
+  dependency_of: string | null;
+}
+
+export interface ModDependencyReport {
+  /** 与 list_mods 同序。 */
+  nodes: ModDependencyNode[];
+  /** 缺前置在前，版本不符其次，重复在后。 */
+  issues: DependencyIssue[];
+  /** 孤儿前置：卷宗记为被带入、此刻没有任何已装文件以它为前置的文件名。 */
+  orphans: string[];
+}
+
+/** 只读本地：重扫 mods 目录（走元数据缓存）并读卷宗，不联网、不占实例。 */
+export const modDependencyReport = (versionId: string): Promise<ModDependencyReport> =>
+  invoke<ModDependencyReport>("mod_dependency_report", { versionId });
+
+/** 补装时要按当前版本补一次前置（installMissingDependencies）的要求方：它的当前版本已装，计划里只剩它缺的必需前置。 */
+export interface RepairTarget {
+  platform: PlatformId;
+  project_id: string;
+  version_id: string;
+  file_name: string;
+  title: string | null;
+  /** 它要补的前置的下载总量；有一项平台没给大小时为 null。 */
+  download_bytes: number | null;
+}
+
+/**
+ * 无法自动补装的原因：local_dependent 要求方没有平台来源；not_declared 要求方的平台版本没有声明这个前置；
+ * version_gone 要求方当前版本在平台上已不存在；curseforge_key_missing 没有 CurseForge API key。
+ */
+export type UnresolvedReason = "local_dependent" | "not_declared" | "version_gone" | "curseforge_key_missing";
+
+export interface UnresolvedRequirement {
+  id: string;
+  required_by: string[];
+  reason: UnresolvedReason;
+}
+
+export interface DependencyRepairPlan {
+  targets: RepairTarget[];
+  /** 将要安装的前置，按工程去重；required_by 是带它进来的要求方工程。 */
+  items: PlannedItem[];
+  /** 各计划里没有照办的必需前置说明，去重。 */
+  skipped: string[];
+  unresolved: UnresolvedRequirement[];
+}
+
+/** 联网：对每个缺前置的要求方按它当前版本算一次安装计划。只读，不占实例。 */
+export const planDependencyRepair = (versionId: string): Promise<DependencyRepairPlan> =>
+  invoke<DependencyRepairPlan>("plan_dependency_repair", { versionId });
+
+export interface MissingDependenciesOutcomeDto {
+  /** 没有照办的必需前置，每条一句中文；要求方在补装前已被更新或移除时只有说明这件事的一句。 */
+  skipped: string[];
+}
+
+/**
+ * 长任务，「安装缺少的前置」组合任务的一项：按要求方在补装计划里的平台版本补它缺的必需前置，主项不动。这一版此刻已不在实例里
+ * （之后被更新或移除）时什么都不装，只在 skipped 里说明，不会把它降回计划时的版本或重新装回来。gameDir 与 step 的口径同 updateMod。
+ */
+export const installMissingDependencies = (
+  taskId: string,
+  gameDir: string,
+  versionId: string,
+  platform: PlatformId,
+  projectId: string,
+  modVersionId: string,
+  step: number,
+): Promise<MissingDependenciesOutcomeDto> =>
+  invoke<MissingDependenciesOutcomeDto>("install_missing_dependencies", { taskId, gameDir, versionId, platform, projectId, modVersionId, step });

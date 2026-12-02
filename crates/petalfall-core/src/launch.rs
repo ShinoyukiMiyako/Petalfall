@@ -35,6 +35,7 @@ use petalfall_launch::{
     path_char_outside_code_page, path_warnings, player_name_chars_rejected, quick_play_support,
     required_java_major, sync_folder, sync_roots_from_env,
 };
+use petalfall_modplatform::depcheck::{DependencyIssue, check_dependencies};
 use petalfall_version::{
     AssetLayout, AssetObjectsIndex, RuntimeContext, VersionJson, detect_loaders, resolve,
 };
@@ -47,6 +48,7 @@ use crate::data_format::GuardMode;
 use crate::error::{CoreError, OfflineFallbackRefusal};
 use crate::event::{CoreEvent, DownloadProgress};
 use crate::facade::Petalfall;
+use crate::memory::scan_loaded_mods;
 use crate::session::{GameRun, TrialRun};
 use crate::workdir::{discovered, read_version_json};
 
@@ -158,6 +160,12 @@ pub enum LaunchWarning {
     /// 自动分配的内存可能不够：估计的需求被本机上限（物理内存的一半或 32 位 Java）封顶，或启动时的空闲内存
     /// 少于这次分配的量（见 [`crate::memory::auto_memory_warnings`]）。
     AutoMemoryShort,
+    /// 已启用的 Mod 缺必需前置，或前置已停用（见 [`petalfall_modplatform::depcheck`]）。
+    ModMissingDependency,
+    /// 前置的版本不满足要求方的约束。
+    ModDependencyVersion,
+    /// 同一个 mod id 有两个及以上已启用的文件。
+    ModDuplicate,
 }
 
 impl LaunchWarning {
@@ -175,7 +183,11 @@ impl LaunchWarning {
             | LaunchWarning::JvmMemoryUnit
             | LaunchWarning::JvmMinOverMax
             | LaunchWarning::JvmMaxTooLow => true,
-            LaunchWarning::PlayerNameChars | LaunchWarning::AutoMemoryShort => false,
+            LaunchWarning::PlayerNameChars
+            | LaunchWarning::AutoMemoryShort
+            | LaunchWarning::ModMissingDependency
+            | LaunchWarning::ModDependencyVersion
+            | LaunchWarning::ModDuplicate => false,
         }
     }
 
@@ -188,7 +200,10 @@ impl LaunchWarning {
             LaunchWarning::GamePath
             | LaunchWarning::InstanceName
             | LaunchWarning::OnedriveFolder
-            | LaunchWarning::IcloudFolder => LaunchStage::VerifyFiles,
+            | LaunchWarning::IcloudFolder
+            | LaunchWarning::ModMissingDependency
+            | LaunchWarning::ModDependencyVersion
+            | LaunchWarning::ModDuplicate => LaunchStage::VerifyFiles,
             LaunchWarning::JvmMemoryUnit
             | LaunchWarning::JvmMinOverMax
             | LaunchWarning::JvmMaxTooLow
@@ -683,6 +698,49 @@ fn memory_warning(issue: JvmMemoryIssue) -> (LaunchWarning, String) {
         JvmMemoryIssue::MaxTooLow { max_mb } => (
             LaunchWarning::JvmMaxTooLow,
             format!("最大内存只有 {max_mb} MB，低于 512 MB，游戏很可能无法进入主界面"),
+        ),
+    }
+}
+
+/// 依赖体检的一项问题对应的提醒与启动器日志原文。
+fn dependency_warning(issue: &DependencyIssue) -> (LaunchWarning, String) {
+    match issue {
+        DependencyIssue::Missing {
+            id,
+            required_by,
+            disabled_providers,
+        } => {
+            let text = if disabled_providers.is_empty() {
+                format!(
+                    "缺少前置 {id}：{} 需要它，当前未安装",
+                    required_by.join("、")
+                )
+            } else {
+                format!(
+                    "前置 {id} 已停用（{}），{} 需要它",
+                    disabled_providers.join("、"),
+                    required_by.join("、")
+                )
+            };
+            (LaunchWarning::ModMissingDependency, text)
+        }
+        DependencyIssue::VersionUnsatisfied {
+            id,
+            version,
+            found,
+            provider,
+            required_by,
+        } => (
+            LaunchWarning::ModDependencyVersion,
+            format!("{required_by} 需要 {id} {version}，已安装的 {provider} 版本为 {found}"),
+        ),
+        DependencyIssue::Duplicate { id, files } => (
+            LaunchWarning::ModDuplicate,
+            format!(
+                "{id} 有 {} 个已启用的文件：{}",
+                files.len(),
+                files.join("、")
+            ),
         ),
     }
 }
@@ -1182,6 +1240,18 @@ impl Petalfall {
                 ))
                 .await;
         }
+        // 依赖体检与生成启动参数时的自动内存共用这一次扫描。启动期间 Mod 仍可改动，到那时再扫一次也只是
+        // 换个时刻的快照，游戏实际加载的是它自己启动那一刻的目录。
+        let loaded_mods = scan_loaded_mods(&chain.target, &working_dir).await?;
+        // 体检只提醒、不阻断：判定是近似的，误报时挡下一局本能进得去的游戏，代价比漏报大。
+        for issue in &check_dependencies(&loaded_mods).issues {
+            let (warning, text) = dependency_warning(issue);
+            // 同一种问题在崩溃页只占一张卡，逐条的细节留在启动日志里。
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
+            }
+            reporter.warn(text).await;
+        }
         if merged.main_class.is_none() {
             return Err(LaunchFailure::new(
                 FailureCode::VersionBroken,
@@ -1329,7 +1399,7 @@ impl Petalfall {
         reporter.stage(LaunchStage::BuildArguments).await;
         let global_memory = self.config().memory;
         let auto = if settings.memory_mb.is_none() && global_memory.auto {
-            let profile = self.memory_profile(&chain.target, &working_dir).await?;
+            let profile = self.memory_profile(&chain.target, &loaded_mods).await?;
             let system = crate::memory::read_system_memory().await?;
             Some((estimate_memory(&profile, system, java.is_64bit), system))
         } else {
@@ -2595,6 +2665,7 @@ mod tests {
 
     use crate::data_format::testing::with_fixture;
     use crate::instances::tests::{NEWER_STAMP, NEWER_WRITER, disk_state, own_format, write_stamp};
+    use crate::mods::InstanceDirs;
 
     const VERSION: &str = "1.20.1";
 
@@ -5061,6 +5132,9 @@ mod tests {
             LaunchWarning::JvmMinOverMax,
             LaunchWarning::JvmMaxTooLow,
             LaunchWarning::AutoMemoryShort,
+            LaunchWarning::ModMissingDependency,
+            LaunchWarning::ModDependencyVersion,
+            LaunchWarning::ModDuplicate,
         ];
         let json = serde_json::to_value(all).unwrap();
         assert_eq!(
@@ -5074,7 +5148,10 @@ mod tests {
                 "jvm_memory_unit",
                 "jvm_min_over_max",
                 "jvm_max_too_low",
-                "auto_memory_short"
+                "auto_memory_short",
+                "mod_missing_dependency",
+                "mod_dependency_version",
+                "mod_duplicate"
             ])
         );
         let back: Vec<LaunchWarning> = serde_json::from_value(json).unwrap();
@@ -5170,13 +5247,16 @@ mod tests {
     /// 启动按阶段先后记提醒，任一组合存下再读回都与原样相同。
     #[test]
     fn every_combination_of_warnings_survives_the_round_trip() {
-        const LAUNCH_ORDER: [LaunchWarning; 10] = [
+        const LAUNCH_ORDER: [LaunchWarning; 13] = [
             LaunchWarning::LongPlayerName,
             LaunchWarning::PlayerNameChars,
             LaunchWarning::GamePath,
             LaunchWarning::InstanceName,
             LaunchWarning::OnedriveFolder,
             LaunchWarning::IcloudFolder,
+            LaunchWarning::ModMissingDependency,
+            LaunchWarning::ModDependencyVersion,
+            LaunchWarning::ModDuplicate,
             LaunchWarning::JvmMemoryUnit,
             LaunchWarning::JvmMinOverMax,
             LaunchWarning::JvmMaxTooLow,
@@ -5715,6 +5795,208 @@ mod tests {
             crash.warnings,
             vec![LaunchWarning::OnedriveFolder, LaunchWarning::JvmMemoryUnit]
         );
+    }
+
+    /// 一个 Fabric Mod jar 的字节：`descriptor` 是它的 fabric.mod.json，`nested` 按（条目路径, 字节）放进 jar。
+    fn fabric_mod(descriptor: Value, nested: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("fabric.mod.json", options).unwrap();
+        zip.write_all(descriptor.to_string().as_bytes()).unwrap();
+        for (path, bytes) in nested {
+            zip.start_file(*path, options).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    /// 实例按自己的隔离设置算出的启动器目录（mods 目录与元数据缓存的落点），mods 目录已建好。
+    async fn mod_dirs_of(petalfall: &Petalfall, id: &str) -> InstanceDirs {
+        let version = petalfall.instance_version(id).await.unwrap();
+        let dirs = petalfall.instance_dirs(&version).await.unwrap();
+        std::fs::create_dir_all(&dirs.mods_dir).unwrap();
+        dirs
+    }
+
+    /// 每条警告级的启动器日志和它所在的阶段下标。
+    fn warn_lines(events: &[LaunchEvent]) -> Vec<(Option<u8>, String)> {
+        let mut stage = None;
+        let mut warns = Vec::new();
+        for event in events {
+            match event {
+                LaunchEvent::Stage(s) => stage = Some(s.index()),
+                LaunchEvent::Log {
+                    level: LauncherLevel::Warn,
+                    text,
+                    ..
+                } => warns.push((stage, text.clone())),
+                _ => {}
+            }
+        }
+        warns
+    }
+
+    /// 模组实例的缺前置、前置停用、版本不符、重复都在校验游戏文件阶段逐条写进启动日志，每种问题只记一条
+    /// 启动提醒，游戏照常启动。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mod_dependency_problems_are_warned_without_blocking_the_launch() {
+        let fx = fixture();
+        install_json(
+            &fx.root.join(".minecraft"),
+            "modded",
+            &fabric_json("modded"),
+        );
+        let mods = mod_dirs_of(&fx.petalfall, "modded").await.mods_dir;
+        let put = |file: &str, descriptor: Value| {
+            std::fs::write(mods.join(file), fabric_mod(descriptor, &[])).unwrap();
+        };
+        put(
+            "a.jar",
+            serde_json::json!({"id": "a", "version": "1.0.0", "depends": {"cloth-config": "*", "minecraft": "1.21"}}),
+        );
+        put(
+            "b.jar",
+            serde_json::json!({"id": "b", "version": "1.0.0", "depends": {"sodium": "*"}}),
+        );
+        put(
+            "sodium.jar.disabled",
+            serde_json::json!({"id": "sodium", "version": "0.5.8"}),
+        );
+        put(
+            "c.jar",
+            serde_json::json!({"id": "c", "version": "1.0.0", "depends": {"cloth-config": "*", "lib": ">=2.0"}}),
+        );
+        put(
+            "lib.jar",
+            serde_json::json!({"id": "lib", "version": "1.5.0"}),
+        );
+        put(
+            "lithium-a.jar",
+            serde_json::json!({"id": "lithium", "version": "0.11.2"}),
+        );
+        put(
+            "lithium-b.jar",
+            serde_json::json!({"id": "lithium", "version": "0.11.3"}),
+        );
+        let request = LaunchRequest {
+            version_id: "modded".to_owned(),
+            ..request()
+        };
+
+        let (result, events) =
+            launch_request(&fx.petalfall, request, complete_fake_java(&fx.root, 17, 0)).await;
+
+        let run = match result {
+            Ok(run) => run,
+            Err(err) => panic!("依赖问题不阻断启动：{err:?}"),
+        };
+        assert_eq!(
+            run.info().warnings,
+            vec![
+                LaunchWarning::ModMissingDependency,
+                LaunchWarning::ModDependencyVersion,
+                LaunchWarning::ModDuplicate,
+            ]
+        );
+        run.finish().await;
+        let warn = |text: &str| (Some(LaunchStage::VerifyFiles.index()), text.to_owned());
+        assert_eq!(
+            warn_lines(&events),
+            vec![
+                warn("缺少前置 cloth-config：a.jar、c.jar 需要它，当前未安装"),
+                warn("前置 sodium 已停用（sodium.jar.disabled），b.jar 需要它"),
+                warn("c.jar 需要 lib >=2.0，已安装的 lib.jar 版本为 1.5.0"),
+                warn("lithium 有 2 个已启用的文件：lithium-a.jar、lithium-b.jar"),
+            ]
+        );
+    }
+
+    /// fabric-api 的内嵌子模块与它 provides 的 id 都算已提供，平台 id 不算前置：齐全时不写日志、不记提醒。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn satisfied_mod_dependencies_add_no_warning() {
+        let fx = fixture();
+        install_json(
+            &fx.root.join(".minecraft"),
+            "modded",
+            &fabric_json("modded"),
+        );
+        let mods = mod_dirs_of(&fx.petalfall, "modded").await.mods_dir;
+        let base = fabric_mod(
+            serde_json::json!({"id": "fabric-api-base", "version": "0.4.31"}),
+            &[],
+        );
+        std::fs::write(
+            mods.join("fabric-api.jar"),
+            fabric_mod(
+                serde_json::json!({
+                    "id": "fabric-api",
+                    "version": "0.92.2",
+                    "provides": ["fabric"],
+                    "jars": [{"file": "META-INF/jars/fabric-api-base.jar"}],
+                }),
+                &[("META-INF/jars/fabric-api-base.jar", base)],
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            mods.join("x.jar"),
+            fabric_mod(
+                serde_json::json!({
+                    "id": "x",
+                    "version": "1.0.0",
+                    "depends": {
+                        "fabric-api-base": "*",
+                        "fabric": ">=0.90.0",
+                        "fabricloader": ">=0.15.0",
+                        "minecraft": "1.21",
+                        "java": ">=17",
+                    },
+                }),
+                &[],
+            ),
+        )
+        .unwrap();
+        let request = LaunchRequest {
+            version_id: "modded".to_owned(),
+            ..request()
+        };
+
+        let (result, events) =
+            launch_request(&fx.petalfall, request, complete_fake_java(&fx.root, 17, 0)).await;
+
+        let run = result.expect("依赖齐全的模组实例应启动成功");
+        assert_eq!(run.info().warnings, Vec::<LaunchWarning>::new());
+        run.finish().await;
+        assert_eq!(warn_lines(&events), Vec::new());
+    }
+
+    /// 原版实例的游戏不读 mods 目录：里面的 Mod 缺前置也不提醒，目录根本不扫（元数据缓存没有写出）。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_vanilla_instance_does_not_scan_its_mods_dir() {
+        let fx = fixture();
+        install_version(&fx.root.join(".minecraft"), 17, true);
+        let dirs = mod_dirs_of(&fx.petalfall, VERSION).await;
+        std::fs::write(
+            dirs.mods_dir.join("a.jar"),
+            fabric_mod(
+                serde_json::json!({"id": "a", "version": "1.0.0", "depends": {"cloth-config": "*"}}),
+                &[],
+            ),
+        )
+        .unwrap();
+
+        let (result, events) = launch(&fx.petalfall, complete_fake_java(&fx.root, 17, 0)).await;
+
+        let run = result.expect("原版实例应启动成功");
+        assert_eq!(run.info().warnings, Vec::<LaunchWarning>::new());
+        assert!(
+            !dirs.metadata_cache.exists(),
+            "原版实例不应扫 mods 目录：{}",
+            dirs.metadata_cache.display()
+        );
+        run.finish().await;
+        assert_eq!(warn_lines(&events), Vec::new());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
