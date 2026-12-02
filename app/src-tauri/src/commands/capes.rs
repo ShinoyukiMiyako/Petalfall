@@ -3,12 +3,11 @@
 
 use std::path::Path;
 
-use petalfall_core::{AccountType, CapeDraftError, CapeRef, SkinChangeOutcome, TextureService};
+use petalfall_core::{CapeDraftError, CapeRef, SkinChangeOutcome, TextureService};
 use serde::Serialize;
 use serde_json::json;
 use tauri::State;
 
-use crate::commands::accounts::find_account;
 use crate::commands::art::{cape_info_dto, CapeInfoDto};
 use crate::commands::skins::SkinChangeNote;
 use crate::commands::CommandError;
@@ -93,20 +92,6 @@ fn invalid_field(field: &str, reason: &str, message: impl Into<String>) -> Comma
     CommandError::invalid_argument(message).with_detail(json!({ "field": field, "reason": reason }))
 }
 
-/// 账户类型对不上这条命令时报 unsupported_account：正版没有上传、清除披风的接口，外置没有拥有的披风可列可选。
-/// 离线账户放过去，由门面与换皮肤一样报 offline；账户不存在报 AccountNotFound。
-async fn require_kind(facade: &Facade, uuid: &str, kind: AccountType) -> Result<(), CommandError> {
-    let account = find_account(&facade.snapshot().await, uuid).await?;
-    if account.account_type == kind || account.account_type == AccountType::Offline {
-        return Ok(());
-    }
-    let message = match kind {
-        AccountType::Microsoft => "外置登录账户的披风只能上传或清除",
-        _ => "正版账户的披风只能在已拥有的披风里切换",
-    };
-    Err(invalid_field("accountUuid", "unsupported_account", message))
-}
-
 fn draft_error(err: CapeDraftError) -> CommandError {
     match err {
         CapeDraftError::Unknown(_) => {
@@ -139,7 +124,6 @@ pub(crate) async fn list_owned_capes_with(
     textures: &TextureService,
     account_uuid: &str,
 ) -> Result<Vec<OwnedCapeDto>, CommandError> {
-    require_kind(facade, account_uuid, AccountType::Microsoft).await?;
     let capes = facade
         .snapshot()
         .await
@@ -172,7 +156,6 @@ pub(crate) async fn set_cape_with(
     account_uuid: &str,
     cape_id: Option<String>,
 ) -> Result<CapeChangeDto, CommandError> {
-    require_kind(facade, account_uuid, AccountType::Microsoft).await?;
     let outcome = facade
         .snapshot()
         .await
@@ -206,7 +189,6 @@ pub(crate) async fn upload_cape_with(
 ) -> Result<CapeChangeDto, CommandError> {
     // 草稿只在内存里、只留最近几张：重启或被后来的草稿挤出后，前端手里的键就认不出了。
     let png = textures.cape_draft_bytes(draft_key).map_err(draft_error)?;
-    require_kind(facade, account_uuid, AccountType::AuthlibInjector).await?;
     let outcome = facade
         .snapshot()
         .await
@@ -219,7 +201,6 @@ pub(crate) async fn reset_cape_with(
     facade: &Facade,
     account_uuid: &str,
 ) -> Result<CapeChangeDto, CommandError> {
-    require_kind(facade, account_uuid, AccountType::AuthlibInjector).await?;
     let outcome = facade.snapshot().await.reset_cape(account_uuid).await?;
     Ok(change_dto(&outcome))
 }

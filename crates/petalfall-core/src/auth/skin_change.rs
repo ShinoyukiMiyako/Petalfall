@@ -407,7 +407,7 @@ impl Petalfall {
 
     /// 正版账户拥有的全部披风。只读一次档案、不写回账户：账户上的披风仍由续期与刷新更新。令牌过期时先经
     /// [`Petalfall::ensure_account_fresh`] 续期。离线、已失效账户报 SkinChangeRefused；外置账户没有拥有的披风
-    /// 可列，报 TextureUploadNotAllowed（texture 为 cape）；账户不存在报 AccountNotFound。
+    /// 可列，同样报 SkinChangeRefused（原因为 UnsupportedAccount）；账户不存在报 AccountNotFound。
     pub async fn list_owned_capes(&self, uuid: &str) -> Result<Vec<OwnedCape>> {
         let account = self.stored_account(uuid).await?;
         match &account.credentials {
@@ -419,7 +419,7 @@ impl Petalfall {
             }
             AccountCredentials::Microsoft(_) => {}
             AccountCredentials::AuthlibInjector(_) => {
-                return Err(AuthError::TextureUploadNotAllowed { texture: "cape" }.into());
+                return Err(refused(&account, SkinChangeRefusal::UnsupportedAccount));
             }
         }
         let fresh = self.ensure_account_fresh(&account).await?;
@@ -435,7 +435,7 @@ impl Petalfall {
 
     /// 正版：显示拥有的 `cape_id` 这一件，None 为不显示披风。流程同 [`Petalfall::change_skin`]，冷却与换皮肤共用
     /// 一格。超时或断开后读回档案：此刻启用的那件就是所选的（隐藏时没有启用的披风）才算已生效。外置账户报
-    /// TextureUploadNotAllowed（texture 为 cape）。
+    /// SkinChangeRefused（原因为 UnsupportedAccount）。
     pub async fn set_cape(&self, uuid: &str, cape_id: Option<String>) -> Result<SkinChangeOutcome> {
         let change = match cape_id {
             Some(id) => CapeChange::Show(id),
@@ -447,7 +447,7 @@ impl Petalfall {
 
     /// 外置：上传一张 64 × 32 的披风。进闸后现查会话档案的 uploadableTextures，不含 cape 就报
     /// TextureUploadNotAllowed、一个写请求都不发；成功后读回会话档案写回。读回的披风地址没变、像素又与这张不同时
-    /// 带 stale，记录不动。正版账户报 TextureUploadNotAllowed。
+    /// 带 stale，记录不动。正版账户报 SkinChangeRefused（原因为 UnsupportedAccount）。
     pub async fn upload_cape(&self, uuid: &str, png: Arc<Vec<u8>>) -> Result<SkinChangeOutcome> {
         self.change_texture_within(
             uuid,
@@ -457,7 +457,8 @@ impl Petalfall {
         .await
     }
 
-    /// 外置：清除披风，成功后读回会话档案写回；读回仍有披风时带 stale。正版账户报 TextureUploadNotAllowed。
+    /// 外置：清除披风，成功后读回会话档案写回；读回仍有披风时带 stale。正版账户报 SkinChangeRefused（原因为
+    /// UnsupportedAccount）。
     pub async fn reset_cape(&self, uuid: &str) -> Result<SkinChangeOutcome> {
         self.change_texture_within(
             uuid,
@@ -513,10 +514,9 @@ impl Petalfall {
             _ if account.status == AccountStatus::Expired => {
                 Err(refused(&account, SkinChangeRefusal::Expired))
             }
-            credentials if !change.fits(credentials) => Err(AuthError::TextureUploadNotAllowed {
-                texture: change.texture(),
+            credentials if !change.fits(credentials) => {
+                Err(refused(&account, SkinChangeRefusal::UnsupportedAccount))
             }
-            .into()),
             AccountCredentials::Microsoft(creds) => {
                 let creds = creds.clone();
                 self.change_microsoft(account, creds, &change, timeout)
@@ -2535,8 +2535,8 @@ mod tests {
         );
     }
 
-    /// 账户类型对不上的披风操作都报不允许、一个请求都不发：正版没有上传、清除披风的接口，外置没有拥有的披风可列可选。
-    /// 离线、已失效账户照换皮肤的规矩拒。
+    /// 账户类型对不上的披风操作都报 UnsupportedAccount、一个请求都不发：正版没有上传、清除披风的接口，外置没有拥有的
+    /// 披风可列可选。离线、已失效账户照换皮肤的规矩拒。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cape_changes_that_do_not_fit_the_account_send_nothing() {
         let server = MockServer::start().await;
@@ -2558,11 +2558,17 @@ mod tests {
             petalfall.set_cape(HERO, None).await.unwrap_err(),
             petalfall.list_owned_capes(HERO).await.unwrap_err(),
         ];
-        for err in mismatched {
+        for (err, uuid) in mismatched
+            .into_iter()
+            .zip([MS_UUID, MS_UUID, HERO, HERO, HERO])
+        {
             assert!(
                 matches!(
-                    err,
-                    CoreError::Auth(AuthError::TextureUploadNotAllowed { texture: "cape" })
+                    &err,
+                    CoreError::SkinChangeRefused {
+                        uuid: refused,
+                        reason: SkinChangeRefusal::UnsupportedAccount,
+                    } if refused == uuid
                 ),
                 "{err:?}"
             );

@@ -2240,7 +2240,8 @@ mod tests {
         );
     }
 
-    /// 离线与已失效账户换皮肤被门面拒绝：invalid_argument，detail 指向 accountUuid 并带原因码与账户。
+    /// 离线、已失效与类型对不上的账户换皮肤或披风被门面拒绝：invalid_argument，detail 指向 accountUuid 并带原因码与
+    /// 账户。
     #[test]
     fn refused_skin_change_points_at_the_account() {
         let uuid = "0123456789abcdef0123456789abcdef";
@@ -2248,12 +2249,17 @@ mod tests {
             (
                 SkinChangeRefusal::OfflineAccount,
                 "offline",
-                "离线账户不能更换皮肤",
+                "离线账户不能更换皮肤或披风",
             ),
             (
                 SkinChangeRefusal::Expired,
                 "expired",
-                "账户登录已失效，请重新登录后再更换皮肤",
+                "账户登录已失效，请重新登录后再更换皮肤或披风",
+            ),
+            (
+                SkinChangeRefusal::UnsupportedAccount,
+                "unsupported_account",
+                "正版账户只能在已拥有的披风中切换，外置登录账户只能上传或清除披风",
             ),
         ] {
             let err: CommandError = CoreError::SkinChangeRefused {
