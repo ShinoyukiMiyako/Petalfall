@@ -274,6 +274,31 @@ export interface UpdateDto {
   date: number | null;
   /** 这一版取自哪个通道的清单。 */
   channel: UpdateChannel;
+  /** 是不是立即切换的目标：只有 prepareChannelSwitch 的 candidate 与 downloadChannelSwitch 的返回为 true。 */
+  switch: boolean;
+}
+
+/**
+ * 立即切换的判定。unknown：本次会话还没取过清单；ready：可以切换；not_published：目标通道暂无可切换的版本（清单 404）；
+ * below_floor：目标版本低于出厂底线或本机见过的版本，或这个构建没有出厂底线；caught_up：目标通道已追上，走普通更新；
+ * data_too_new、target_unsupported：本次会话已因这两种原因拒过这一版；check_failed：最近一次取目标通道的清单失败。
+ */
+export type SwitchState = "unknown" | "ready" | "not_published" | "below_floor" | "caught_up" | "data_too_new" | "target_unsupported" | "check_failed";
+
+export interface SwitchJudgmentDto {
+  /** 目标通道，就是生效的偏好。 */
+  target_channel: UpdateChannel;
+  state: SwitchState;
+  /** 目标通道清单头的版本；不知道时为 null。 */
+  version: string | null;
+  /** 清单里的发布时间，毫秒时间戳；没有时为 null。 */
+  date: number | null;
+}
+
+export interface SwitchPreparationDto {
+  judgment: SwitchJudgmentDto;
+  /** 判定为 ready 时是要切换到的版本（switch 为 true），否则为 null。 */
+  candidate: UpdateDto | null;
 }
 
 export interface UpdaterInfoDto {
@@ -299,6 +324,8 @@ export interface UpdaterInfoDto {
   /** 已下载的包的用意；没有时为 null。 */
   downloaded_intent: UpdateIntent | null;
   install_on_exit: boolean;
+  /** 只在 relation 为 waiting 时给出，否则为 null。 */
+  switch: SwitchJudgmentDto | null;
 }
 
 /** 不支持时也能调，据 supported 决定是否显示更新入口。 */
@@ -366,3 +393,22 @@ export const setInstallOnExit = (enabled: boolean): Promise<void> => invoke<void
  * 的条目都清掉，「退出时安装」随之关闭；没变时只写盘。
  */
 export const setUpdateChannel = (channel: UpdateChannel): Promise<UpdaterInfoDto> => invoke<UpdaterInfoDto>("set_update_channel", { channel });
+
+/**
+ * 立即切换前的检查与判定：与 checkUpdate 同样取一次清单（结果照常记进更新信息），再判能不能切换到偏好的通道。
+ * 判定结果不当错误报。不支持报 updater_unsupported，有下载或安装进行中报 update_busy，偏好不比包的通道慢报
+ * update_not_available；检查本身的失败照 checkUpdate 报（update_check_failed、update_source_stale、update_superseded）。
+ */
+export const prepareChannelSwitch = (): Promise<SwitchPreparationDto> => invoke<SwitchPreparationDto>("prepare_channel_switch");
+
+/**
+ * 长任务：重查、重判之后下载 expectedVersion 并校验签名，进度与换源事件同 downloadUpdate（同一 taskId 的 core-event），
+ * 可用 cancelTask(taskId) 取消。目标变了、已追上、清单 404 报 update_not_available；低于出厂底线报 update_below_floor；
+ * 包没有切换能力位报 update_switch_target_unsupported，读不了本机数据报 update_data_too_new（两者都丢弃并记进 refused，
+ * intent 为 switch）；有下载或安装进行中报 update_busy。
+ */
+export const downloadChannelSwitch = (taskId: string, expectedVersion: string): Promise<UpdateDto> =>
+  invoke<UpdateDto>("download_channel_switch", { taskId, expectedVersion });
+
+/** 丢掉已下载、还没安装的切换包，返回之后的更新信息；没有时什么都不做。有下载或安装进行中报 update_busy。 */
+export const cancelChannelSwitch = (): Promise<UpdaterInfoDto> => invoke<UpdaterInfoDto>("cancel_channel_switch");

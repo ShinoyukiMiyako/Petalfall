@@ -93,8 +93,16 @@ const BUNDLE_SCRIPT = [
   'echo "installer-name=$(basename "$installer")" >> "$GITHUB_OUTPUT"',
 ];
 
-// release-heads 检出之后的四步全文。同样的道理：命令后面接 || true、多一个 if，检查就不再挡构建，
+// release-heads 检出之后的五步全文。同样的道理：命令后面接 || true、多一个 if，检查就不再挡构建，
 // 违反版本先后的包照样发出去；dev 每次推送都发布，模式只能是 release。版本号的公式也钉在这里，build 不再自己算。
+// 出厂底线读的是同一个 heads 文件，赋值与写输出分两行：合成一行时 floors 子命令失败会被 echo 吞掉，交出空的底线。
+const FLOORS_STEP = [
+  '      - name: 算出出厂底线',
+  '        id: floors',
+  '        run: |',
+  `          floors="$(${HEADS} floors dev ${HEADS_FILE})"`,
+  '          echo "floors=$floors" >> "$GITHUB_OUTPUT"',
+];
 const RELEASE_HEADS_STEPS = [
   [
     '      - name: 算出 dev 版本号',
@@ -112,7 +120,11 @@ const RELEASE_HEADS_STEPS = [
     `        run: ${HEADS} gate dev release "$VERSION" ${HEADS_FILE}`,
   ],
   ['      - name: 检查数据格式号没有倒退', `        run: ${HEADS} data-format dev release ${HEADS_FILE} "$GITHUB_REPOSITORY"`],
+  FLOORS_STEP,
 ];
+
+// 出厂底线进编译的唯一入口：build 作业级 env，取 release-heads 交出的那一份。
+const FLOORS_ENV = 'PETALFALL_RELEASE_FLOORS: ${{ needs.release-heads.outputs.floors }}';
 
 // build 写进 tauri.conf.json 的必须就是 release-heads 查过的那个版本号：这里另算一遍（哪怕公式相同），
 // 检查过的和发出去的就可能不是同一个。
@@ -139,7 +151,7 @@ const WRITE_VERSION_STEP = [
 ];
 
 // 构建后的两步核对。载荷头是启动器下载验签之后判断能不能装的唯一依据，两把公钥缺一把，偏好那个通道的用户就收不到更新；
-// 核对不执行时一切照常打包上传，所以与注入那一步一样逐行钉死。
+// 出厂底线没随环境变量重编，包里就是上一次的底线。核对不执行时一切照常打包上传，所以与注入那一步一样逐行钉死。
 const PAYLOAD_STEP = [
   '      - name: 核对载荷头',
   '        id: payload',
@@ -167,6 +179,14 @@ const PUBKEY_CHECK_STEP = [
   '              exit 1',
   '            fi',
   '          done',
+  '          if [ -z "$PETALFALL_RELEASE_FLOORS" ]; then',
+  '            echo "::error::release-heads 作业没有交出出厂底线"',
+  '            exit 1',
+  '          fi',
+  '          if ! grep -qF -e "$PETALFALL_RELEASE_FLOORS" -- "$exe"; then',
+  '            echo "::error::Petalfall.exe 里没有内嵌出厂底线 $PETALFALL_RELEASE_FLOORS"',
+  '            exit 1',
+  '          fi',
 ];
 
 // 取签名 CLI 那一步的全文：比对 integrity 的那几行一删，拿到的就是 registry 当下给的任意一份，下一步拿私钥去跑它。
@@ -310,7 +330,7 @@ describe('dev 构建工作流的契约', () => {
     assert.deepEqual(tokenRefs(outside), [], '作业之外引用了仓库令牌，release-heads 也会拿到');
   });
 
-  it('release-heads 依次读出各通道已发布的版本、过版本先后检查、查数据格式号，作业输出就是查过的版本号', () => {
+  it('release-heads 依次读出各通道已发布的版本、过版本先后检查、查数据格式号、算出出厂底线，作业输出就是查过的版本号与算出的底线', () => {
     const own = steps('release-heads');
     assert.equal(own.length, 1 + RELEASE_HEADS_STEPS.length, 'release-heads 的步骤多了或少了：中间多一步就能改写 heads 文件或版本号');
     const checkout = stepKeys(own[0]);
@@ -321,12 +341,37 @@ describe('dev 构建工作流的契约', () => {
     assert.deepEqual(
       own.slice(1).map(pinned),
       RELEASE_HEADS_STEPS,
-      'release-heads 的步骤变了：算版本号、read、gate dev release、data-format dev release 应依次无条件执行',
+      'release-heads 的步骤变了：算版本号、read、gate dev release、data-format dev release、floors dev 应依次无条件执行',
     );
     assert.deepEqual(
       jobBlock('release-heads', 'outputs'),
-      ['version: ${{ steps.version.outputs.version }}'],
-      'release-heads 交给 build 的版本号应就是交给版本先后检查的那一个',
+      ['version: ${{ steps.version.outputs.version }}', 'floors: ${{ steps.floors.outputs.floors }}'],
+      'release-heads 交给 build 的版本号应就是交给版本先后检查的那一个，底线应就是 floors 那一步算出的',
+    );
+  });
+
+  // 编进包里的底线只能是 release-heads 按验过签的版本算出的那一份：步骤级 env 或写进 $GITHUB_ENV 再设一次，编译看到的
+  // 就可能是别的值；不在作业级，各步编译看到的值不同，缓存来回失效。
+  it('出厂底线只在 build 的作业级 env 设一次，取自 release-heads，floors 子命令只在 release-heads 里跑', () => {
+    assert.deepEqual(
+      jobBlock('build', 'env').filter((line) => line.startsWith('PETALFALL_RELEASE_FLOORS:')),
+      [FLOORS_ENV],
+      'build 的作业级 env 里应恰好有一处 PETALFALL_RELEASE_FLOORS，取 release-heads 交出的底线',
+    );
+    assert.deepEqual(
+      CODE.filter((line) => line.replaceAll('$PETALFALL_RELEASE_FLOORS', '').includes('PETALFALL_RELEASE_FLOORS')),
+      [FLOORS_ENV],
+      'PETALFALL_RELEASE_FLOORS 在 build 的作业级 env 之外又被设了一次',
+    );
+    assert.deepEqual(
+      CODE.filter((line) => line.includes('outputs.floors')),
+      ['floors: ${{ steps.floors.outputs.floors }}', FLOORS_ENV],
+      'release-heads 算出的底线应只交给 build 的作业级 env',
+    );
+    assert.deepEqual(
+      CODE.filter((line) => line.includes('release-heads.mjs floors')),
+      [FLOORS_STEP[3].trim()],
+      'floors 子命令在 release-heads 之外又跑了一次',
     );
   });
 

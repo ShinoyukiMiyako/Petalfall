@@ -1,9 +1,10 @@
 // 关于页的「启动器更新」卡：一行状态（主句 + 次句）配一个按钮，其下是「更新通道」选项块与「自动检查更新」开关。
 // 状态行至少留出主句与一行次句的高度：检查中没有次句，那时状态行不变矮，下面的行与卡片不来回跳。
 // 选项块依赖更新信息，和状态行放在同一个加载门里；不支持自更新、更新信息读不出来时整块不显示。
+// 偏好比包的通道慢时，选项块下面条件出现「立即切换到…」一行，同在这个加载门里；它在加载前不知道有没有，不占骨架。
 // 上次拉起的安装程序没起来时，状态行上面另有一块说明，给出到发布页手动下载的出路；它晚到，由让位把下面的行滑下去。
 
-import { memo, useCallback, useState, type ReactNode } from "react";
+import { memo, useCallback, useRef, useState, type ReactNode, type Ref } from "react";
 import { REPO_URL } from "../../../lib/app-info";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { useDisplayCount } from "../../../lib/progress-display";
@@ -11,6 +12,7 @@ import { useLauncherActions, useLauncherSelector, useNow } from "../../../state/
 import { anyGameActive } from "../../../state/selectors";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
+import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
 import { Callout } from "../../../ui/Callout";
 import { Card } from "../../../ui/Card";
@@ -18,7 +20,7 @@ import { CardHeader } from "../../../ui/CardHeader";
 import { ConfirmDialog } from "../../../ui/ConfirmDialog";
 import { LabelSlot } from "../../../ui/LabelSlot";
 import { Loadable } from "../../../ui/Loadable";
-import { RadioTile, type RadioTileOption } from "../../../ui/RadioTile";
+import { RadioTile, type RadioTileHandle, type RadioTileOption } from "../../../ui/RadioTile";
 import { SettingRow } from "../../../ui/SettingRow";
 import { Skeleton } from "../../../ui/Skeleton";
 import { SmoothPercent } from "../../../ui/SmoothPercent";
@@ -28,7 +30,7 @@ import { UPDATE_COPY, updateChannelLabel } from "../../../copy/updater";
 import { useUpdateInstallerMissed } from "../../../state/queries/catalog";
 import { useDownloadHold } from "../../../state/updater/useDownloadHold";
 import { useUpdater } from "../../../state/updater/useUpdater";
-import { ABOUT_COPY, LOAD_COPY } from "../copy";
+import { ABOUT_COPY, LOAD_COPY, saveFailed } from "../copy";
 import { useOnline } from "../../../state/online";
 import { RowFlow } from "../Flow";
 import { useLoadedSettings } from "../SettingsGate";
@@ -39,11 +41,14 @@ import {
   channelChangeCost,
   channelChoice,
   downloadSub,
+  switchRowView,
   updateCardView,
   type CardProgress,
   type CardView,
   type ChannelChangeCost,
   type ChannelId,
+  type SwitchRowAction,
+  type SwitchRowView,
 } from "./update-view";
 
 /** 相对时间「上次检查：x 分钟前」的刷新间隔。 */
@@ -162,6 +167,8 @@ function StatusSkeleton() {
 }
 
 interface ChannelPickerProps {
+  /** 选项块组的聚焦句柄：「更改为…」写完后那一行收起，焦点交给选回的那一块。 */
+  tilesRef?: Ref<RadioTileHandle<ChannelId>>;
   preference: ChannelId;
   packageChannel: ChannelId;
   locked: boolean;
@@ -182,7 +189,7 @@ interface PendingChange {
  * 选更慢的线不另确认，代价由状态行当场写明；正在下载或已下好时先确认，取消则选项回到原值。
  * 方向键在单选组里是移动并立即选中，每按一下都写一次；检查只在停下来之后由外壳发起。
  */
-export const ChannelPicker = memo(function ChannelPicker({ preference, packageChannel, locked, costOf, setChannel }: ChannelPickerProps) {
+export const ChannelPicker = memo(function ChannelPicker({ tilesRef, preference, packageChannel, locked, costOf, setChannel }: ChannelPickerProps) {
   const write = useSettingWrite(preference, UPDATE_COPY.channelTitle, setChannel);
   const [pending, setPending] = useState<PendingChange | null>(null);
   // 确认框开着时选项先停在要改成的那一项上，取消才回到原值
@@ -208,7 +215,7 @@ export const ChannelPicker = memo(function ChannelPicker({ preference, packageCh
       ),
     description: UPDATE_COPY.channelOptionDesc[channel],
   }));
-  const confirm = pending === null ? null : UPDATE_COPY.channelConfirm(pending.channel, pending.cost.version, pending.cost.downloading);
+  const confirm = pending === null ? null : UPDATE_COPY.channelConfirm(pending.channel, pending.cost.version, pending.cost.downloading, pending.cost.switchChannel);
   return (
     <div className={s.channelBlock}>
       <span className={s.channelText}>
@@ -216,6 +223,7 @@ export const ChannelPicker = memo(function ChannelPicker({ preference, packageCh
         <span className={s.channelDesc}>{UPDATE_COPY.channelDesc}</span>
       </span>
       <RadioTile<ChannelId>
+        ref={tilesRef}
         ariaLabel={UPDATE_COPY.channelTitle}
         columns={3}
         value={asking === null ? write.value : asking}
@@ -238,6 +246,36 @@ export const ChannelPicker = memo(function ChannelPicker({ preference, packageCh
   );
 });
 
+/**
+ * 「立即切换到…」一行。说明随判定换行、变高变矮，按钮靠文案槽定宽，所以开让位：按钮从旧位置滑到新位置，不从指针下跳开。
+ * 读屏区随这一行挂上、先空着（主流读屏只播报已在场的 status 区域里的变化），点了「切换到…」才开始写：判定进行中写在查哪条线，
+ * 判定到了之后跟着说明走，不另弹通知（判定结果不是失败）。
+ */
+export function SwitchRow({ view, onAction }: { view: SwitchRowView; onAction: (action: SwitchRowAction) => void }) {
+  const [spoken, setSpoken] = useState(false);
+  const { button } = view;
+  let announce = "";
+  if (spoken) announce = button.loading ? view.judgingNote : view.description;
+  const click = () => {
+    if (button.action === "prepare") setSpoken(true);
+    onAction(button.action);
+  };
+  return (
+    <SettingRow reflow className={s.switchRow} title={view.title} description={view.description}>
+      {(ids) => (
+        <>
+          <Button loading={button.loading} disabledReason={button.disabledReason} aria-describedby={ids.descriptionId} onClick={click}>
+            <LabelSlot current={button.label} options={button.slot} />
+          </Button>
+          <span className="sk-sr-only" role="status">
+            {announce}
+          </span>
+        </>
+      )}
+    </SettingRow>
+  );
+}
+
 export function UpdateCard() {
   const settings = useLoadedSettings();
   const gameRunning = useLauncherSelector(anyGameActive);
@@ -252,6 +290,43 @@ export function UpdateCard() {
   const changeCost = useCallback(() => channelChangeCost(snapshot().phase), [snapshot]);
   const shown = useDownloadHold(updater.state.phase);
   const missed = useUpdateInstallerMissed();
+  // 「切换到…」发起的检查加判定还没回来：那一行的按钮转圈，状态行同时是检查中
+  const [judging, setJudging] = useState(false);
+  const channelTiles = useRef<RadioTileHandle<ChannelId>>(null);
+
+  const changeBack = async (packageChannel: ChannelId) => {
+    // 只改本地偏好、不装任何东西，随时能再选回去，所以不确认；写入失败的说法与选项块相同
+    const result = await run(() => updater.setChannel(packageChannel), saveFailed(UPDATE_COPY.channelTitle));
+    if (!result.ok) return;
+    // 偏好回到包的通道，「立即切换到…」一行连同按下的按钮一起收起：焦点交给选项块里选回的那一块，不落回 body
+    const tiles = channelTiles.current;
+    if (tiles === null) throw new Error("「立即切换到…」一行在场时更新通道选项块应当也在");
+    tiles.focus(packageChannel);
+  };
+
+  const prepareSwitch = async () => {
+    setJudging(true);
+    const result = await run(() => updater.prepareSwitch(), UPDATE_COPY.checkStartFailed);
+    setJudging(false);
+    if (!result.ok) return;
+    // 判定为 ready 时后端给的候选已经进了阶段：随即打开面板，让人确认此刻清单上的那一版。其余判定回到原阶段，不开面板
+    const { phase } = snapshot();
+    if (phase.kind === "available" && phase.update.switch) void run(openUpdatePanel, UPDATE_COPY.openPanelFailed);
+  };
+
+  const onSwitchAction = (action: SwitchRowAction, packageChannel: ChannelId) => {
+    switch (action) {
+      case "prepare":
+        void prepareSwitch();
+        return;
+      case "change_back":
+        void changeBack(packageChannel);
+        return;
+      case "open_panel":
+        void run(openUpdatePanel, UPDATE_COPY.openPanelFailed);
+        return;
+    }
+  };
 
   let missedNotice: ReactNode = null;
   if (missed.status === "error") {
@@ -295,13 +370,15 @@ export function UpdateCard() {
   } else {
     // 只在加载门放行内容时求值：那时更新信息已经到了
     const status = () => {
-      const view = updateCardView({ ...updater.state, phase: shown.phase }, {
+      const state = { ...updater.state, phase: shown.phase };
+      const view = updateCardView(state, {
         checkUpdates: autoCheck.value,
         skippedVersion: settings.skippedUpdateVersion,
         now,
         online,
         gameRunning,
       });
+      const switchRow = switchRowView(state, { online, judging });
       const onAction = () => {
         switch (view.button.action) {
           case "check":
@@ -316,13 +393,21 @@ export function UpdateCard() {
         }
       };
       const choice = channelChoice(updater.state);
-      // 状态行换成更长的说法（等待中的次句在窄档折成两行）时，选项块从旧位置滑下去
+      // 状态行换成更长的说法（等待中的次句在窄档折成两行）时，选项块从旧位置滑下去；「立即切换到…」一行进出时，下面的行同样让位
       return (
         <RowFlow>
           <StatusLine view={view} onAction={onAction} />
           {choice !== null && (
-            <ChannelPicker preference={choice.preference} packageChannel={choice.packageChannel} locked={choice.locked} costOf={changeCost} setChannel={updater.setChannel} />
+            <ChannelPicker
+              tilesRef={channelTiles}
+              preference={choice.preference}
+              packageChannel={choice.packageChannel}
+              locked={choice.locked}
+              costOf={changeCost}
+              setChannel={updater.setChannel}
+            />
           )}
+          <Appear>{switchRow !== null && <SwitchRow key="switch" view={switchRow} onAction={(action) => onSwitchAction(action, switchRow.packageChannel)} />}</Appear>
         </RowFlow>
       );
     };

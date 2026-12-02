@@ -172,6 +172,10 @@ pub mod code {
     /// 下载并验过签的更新包认得的数据格式比正在运行的这一版旧（不带格式号的旧包按 0 算），装上读不了现有数据，
     /// 已丢弃。detail：`{ version, channel }`，是被拒的那一版与它所属的通道。
     pub const UPDATE_DATA_TOO_NEW: &str = "update_data_too_new";
+    /// 立即切换的目标低于出厂底线或本机见过的版本，或这个构建没有出厂底线。
+    pub const UPDATE_BELOW_FLOOR: &str = "update_below_floor";
+    /// 立即切换的目标包载荷头没有切换能力位，已丢弃。
+    pub const UPDATE_SWITCH_TARGET_UNSUPPORTED: &str = "update_switch_target_unsupported";
     /// 会话表不收这次启动，或开机接回上次的游戏还没做完。detail：`{ reason, version_id, phase }`，reason 为
     /// limit（加载与运行中的局数到了上限）/ loading（另一局正在加载）/ reattaching（等开机接回到了时限）；
     /// version_id 与 phase（loading | running）是挡住它的那一局，reattaching 时两项都为 null。会话 id（task_id）

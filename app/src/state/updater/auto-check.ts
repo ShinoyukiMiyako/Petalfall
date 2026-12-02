@@ -25,11 +25,11 @@ export function autoCheckEnabled(state: UpdaterState, ctx: AutoCheckContext): bo
 
 /**
  * 一次自动检查之后要提示的版本：查到了新版本，并且用户没跳过它、之前没为它提示过、也没在更新面板里看过它。
- * 其余情况为 null（已是最新、检查失败、这一版已经知会过）。
+ * 其余情况为 null（已是最新、检查失败、这一版已经知会过，或那是用户自己要来的切换目标）。
  */
 export function updateToAnnounce(state: UpdaterState, skippedVersion: string | null, notifiedVersion: string | null): UpdateInfo | null {
   const { phase } = state;
-  if (phase.kind !== "available") return null;
+  if (phase.kind !== "available" || phase.update.switch) return null;
   const { version } = phase.update;
   if (version === skippedVersion || version === notifiedVersion || version === state.seenVersion) return null;
   return phase.update;

@@ -8,12 +8,13 @@ import { ACTION_ERROR } from "../copy/flows";
 import { sourceSwitchedCopy, UPDATE_COPY } from "../copy/updater";
 import { formatBytes } from "../domain/format";
 import { IpcError } from "../ipc/errors";
-import type { UpdateDto, UpdaterInfoDto } from "../ipc/system";
+import type { SwitchJudgmentDto, UpdateDto, UpdaterInfoDto } from "../ipc/system";
 import { CORE_EVENT } from "../ipc/tasks";
 import { COMPLETION_HOLD_S, SPEED_REFRESH_MS } from "../lib/progress-display";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
 import type { DownloadSource, UpdaterPhase } from "../state/updater/machine";
+import { useUpdater, type UpdaterApi } from "../state/updater/useUpdater";
 import { render, stepFrames, stubMatchMedia, stubResizeObserver } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, callsOf, deferred, emit, resetRecorder, settle, type Deferred } from "../test/launcher";
@@ -26,7 +27,7 @@ import styles from "./UpdatePanel.module.css";
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
 
-const UPDATE: UpdateDto = { version: "0.2.0", current_version: "0.1.0", notes: "修复若干问题", date: null, channel: "stable" };
+const UPDATE: UpdateDto = { version: "0.2.0", current_version: "0.1.0", notes: "修复若干问题", date: null, channel: "stable", switch: false };
 
 let shell: ShellApi;
 let launcher: LauncherApi;
@@ -39,6 +40,14 @@ function Probe() {
   return null;
 }
 
+let updater: UpdaterApi;
+
+/** 切换目标只经「切换到…」进来：用例经它调 prepareSwitch。单独一个探针，整份订阅更新状态的重渲染不连带 Probe。 */
+function UpdaterProbe() {
+  updater = useUpdater();
+  return null;
+}
+
 /** 报错通知的标题与正文，按弹出先后。 */
 const errorToasts = () => launcher.state.toasts.filter((t) => t.tone === "error").map((t) => [t.title, t.body]);
 
@@ -47,13 +56,13 @@ const flush = () =>
     await settle();
   });
 
-/** 已下好、等安装：打开面板。 */
-async function openReady(reduceMotion = false) {
+async function mountPanel(reduceMotion: boolean) {
   render(
     <AppearanceProvider initial={{ ...DEFAULT_APPEARANCE, petals: false, reduceMotion }}>
       <LauncherProvider>
         <ShellProvider>
           <Probe />
+          <UpdaterProbe />
           <UpdatePanelMount />
           <OverlayRoot />
         </ShellProvider>
@@ -61,6 +70,11 @@ async function openReady(reduceMotion = false) {
     </AppearanceProvider>,
   );
   await flush();
+}
+
+/** 已下好、等安装：打开面板。 */
+async function openReady(reduceMotion = false) {
+  await mountPanel(reduceMotion);
   act(() => shell.openUpdatePanel());
   await flush();
 }
@@ -88,7 +102,7 @@ beforeEach(() => {
   stubMatchMedia(false);
   stubCanvas();
   vi.spyOn(console, "info").mockImplementation(() => undefined);
-  info = { current_version: "0.1.0", supported: true, unsupported_reason: null, package_channel: "stable", preference: "stable", relation: "same", available: UPDATE, channel_heads: [], refused: [], downloaded_version: UPDATE.version, downloaded_channel: "stable", downloaded_intent: "update", install_on_exit: false };
+  info = { current_version: "0.1.0", supported: true, unsupported_reason: null, package_channel: "stable", preference: "stable", relation: "same", available: UPDATE, channel_heads: [], refused: [], downloaded_version: UPDATE.version, downloaded_channel: "stable", downloaded_intent: "update", install_on_exit: false, switch: null };
   install = deferred<null>();
   bootOverrides(ipc);
   ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
@@ -310,7 +324,7 @@ describe("下载进度的文字", () => {
 });
 
 describe("弹窗形变的依赖", () => {
-  const update = { version: "0.2.0", current_version: "0.1.0", notes: null, date: null, channel: "stable" as const };
+  const update = { version: "0.2.0", current_version: "0.1.0", notes: null, date: null, channel: "stable" as const, switch: false };
   const downloading = (bytes: number, source: DownloadSource | null): UpdaterPhase => ({ kind: "downloading", update, taskId: "t", bytes, totalBytes: 1200, source });
   const failed = (signature: boolean): UpdaterPhase => ({ kind: "download_failed", update, reason: "连接被重置", signature, network: null, sourcesTried: 1, refusal: null });
   const refused = (reason: string): UpdaterPhase => ({ kind: "download_failed", update, reason, signature: false, network: null, sourcesTried: 1, refusal: "data_too_new" });
@@ -345,6 +359,15 @@ describe("弹窗形变的依赖", () => {
     expect(key(refused("包读不了这里的数据"), false)).not.toBe(key(failed(true), false));
     expect(key(refused("包读不了这里的数据"), false)).toBe(key(refused("另一段后端原文"), false));
   });
+
+  it("同一版、同一阶段，是不是切换目标也变：切换版多一段后果说明", () => {
+    const target = { ...update, switch: true };
+    for (const kind of ["available", "ready", "installing"] as const) {
+      expect(key({ kind, update: target }, false)).not.toBe(key({ kind, update }, false));
+      expect(key({ kind, update: target }, false)).toBe(key({ kind, update: { ...target } }, false));
+    }
+    expect(key(downloading(0, null), false)).not.toBe(key({ kind: "downloading", update: target, taskId: "t", bytes: 0, totalBytes: 1200, source: null }, false));
+  });
 });
 
 describe("通道说明行", () => {
@@ -367,14 +390,14 @@ describe("通道说明行", () => {
       name: "属于偏好的通道、不属于包的通道：装上以后就换过去",
       packageChannel: "stable",
       preference: "beta",
-      update: { version: "0.3.0-beta.1", current_version: "0.1.0", notes: "修复若干问题", date: null, channel: "beta" },
+      update: { version: "0.3.0-beta.1", current_version: "0.1.0", notes: "修复若干问题", date: null, channel: "beta", switch: false },
       line: "此版本属于测试版，安装后将切换到测试版。",
     },
     {
       name: "偏好更快、收到了更慢的线上更新的版本：装上以后照常按偏好收更新",
       packageChannel: "dev",
       preference: "beta",
-      update: { version: "1.0.0", current_version: "1.0.0-dev.60", notes: "修复若干问题", date: null, channel: "stable" },
+      update: { version: "1.0.0", current_version: "1.0.0-dev.60", notes: "修复若干问题", date: null, channel: "stable", switch: false },
       line: "此版本属于正式版，安装后仍接收测试版的更新。",
     },
   ] as const)("$name", async ({ packageChannel, preference, update, line }) => {
@@ -390,7 +413,7 @@ describe("通道说明行", () => {
     { name: "签名不符", code: "update_signature_invalid", status: UPDATE_COPY.downloadFailedBecause(UPDATE_COPY.signatureInvalid) },
   ])("下好的包被丢弃（$name）：通道说明在原来那一行换成没有装上的说法，正文不多出一行", async ({ code, status }) => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const update: UpdateDto = { version: "0.3.0-beta.1", current_version: "0.1.0", notes: "修复若干问题", date: null, channel: "beta" };
+    const update: UpdateDto = { version: "0.3.0-beta.1", current_version: "0.1.0", notes: "修复若干问题", date: null, channel: "beta", switch: false };
     info = { ...info, preference: "beta", relation: "following", available: update, downloaded_version: null, downloaded_channel: null, downloaded_intent: null };
     ipc.overrides.set("download_update", () => {
       throw new IpcError(code, "后端原文");
@@ -406,7 +429,7 @@ describe("通道说明行", () => {
 
   it("别的下载失败还能重试装上：通道说明照旧", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const update: UpdateDto = { version: "0.3.0-beta.1", current_version: "0.1.0", notes: "修复若干问题", date: null, channel: "beta" };
+    const update: UpdateDto = { version: "0.3.0-beta.1", current_version: "0.1.0", notes: "修复若干问题", date: null, channel: "beta", switch: false };
     info = { ...info, preference: "beta", relation: "following", available: update, downloaded_version: null, downloaded_channel: null, downloaded_intent: null };
     ipc.overrides.set("download_update", () => {
       throw new IpcError("update_download_failed", "连接被重置");
@@ -744,5 +767,185 @@ describe("换阶段时键盘焦点", () => {
     act(() => button(UPDATE_COPY.download).click());
     await flush();
     expect(document.activeElement).toBe(button(UPDATE_COPY.background));
+  });
+});
+
+describe("切换到更慢的通道", () => {
+  const SWITCH: UpdateDto = { version: "1.0.0-beta.5", current_version: "1.0.0-dev.60", notes: "测试版的说明", date: null, channel: "beta", switch: true };
+  const READY: SwitchJudgmentDto = { target_channel: "beta", state: "ready", version: SWITCH.version, date: null };
+
+  /** 包是预览版、偏好测试版，等待中；测试版清单上的就是切换目标。 */
+  const waiting = (overrides: Partial<UpdaterInfoDto> = {}): UpdaterInfoDto => ({
+    current_version: SWITCH.current_version,
+    supported: true,
+    unsupported_reason: null,
+    package_channel: "dev",
+    preference: "beta",
+    relation: "waiting",
+    available: null,
+    channel_heads: [{ channel: "beta", state: "published", version: SWITCH.version, date: null }],
+    refused: [],
+    downloaded_version: null,
+    downloaded_channel: null,
+    downloaded_intent: null,
+    install_on_exit: false,
+    switch: READY,
+    ...overrides,
+  });
+  /** 已下载的切换包：后端只报版本、所属通道与用意。 */
+  const downloaded = () => waiting({ downloaded_version: SWITCH.version, downloaded_channel: "beta", downloaded_intent: "switch" });
+
+  const footerButtons = () => [...dialog().querySelectorAll<HTMLButtonElement>(`.${modalStyles.footer} button`)].filter((b) => b.closest("[inert]") === null).map((b) => b.textContent);
+  const title = () => dialog().querySelector("h2")?.textContent;
+  const bodyBlocks = () => {
+    const body = dialog().querySelector(`.${styles.panelBody}`);
+    if (body === null) throw new Error("面板没有正文");
+    return [...body.children].map((el) => el.textContent);
+  };
+
+  /** 点「切换到…」、判定为 ready，打开面板。切换的下载命令依次按 downloads 的结果回。 */
+  async function openSwitch(...downloads: (() => unknown)[]) {
+    info = waiting();
+    ipc.overrides.set("prepare_channel_switch", () => ({ judgment: READY, candidate: SWITCH }));
+    ipc.overrides.set("download_channel_switch", () => {
+      const next = downloads.shift();
+      if (next === undefined) throw new Error("切换的下载命令发得比预期的多");
+      return next();
+    });
+    await mountPanel(false);
+    await act(() => updater.prepareSwitch());
+    act(() => shell.openUpdatePanel());
+    await flush();
+  }
+
+  it("标题写明切换到哪条线、副标题写当前的通道；说明块、后果说明与安装说明换成切换的说法，没有通道说明行", async () => {
+    await openSwitch();
+    expect(title()).toBe(UPDATE_COPY.switchPanelTitle("beta", SWITCH.version));
+    expect(dialog().textContent).toContain(UPDATE_COPY.switchPanelSubtitle("dev", SWITCH.current_version, null));
+    expect(bodyBlocks()).toEqual([`${UPDATE_COPY.switchNotesTitle}${SWITCH.notes}`, UPDATE_COPY.switchConsequence("dev", "beta"), UPDATE_COPY.switchInstallNote]);
+    // 旧版本保存实例设置时会丢掉不认识的字段：不能许诺设置都留着
+    expect(dialog().textContent).not.toContain("设置都留着");
+  });
+
+  it("可下载时底栏只有「稍后」「下载此版本」，没有「跳过此版本」；「稍后」关面板即放弃，不调后端", async () => {
+    await openSwitch();
+    expect(footerButtons()).toEqual([UPDATE_COPY.later, UPDATE_COPY.switchDownload]);
+    act(() => button(UPDATE_COPY.later).click());
+    await flush();
+    expect([shell.updatePanelOpen, updater.state.phase.kind, callsOf(ipc, "cancel_channel_switch")]).toEqual([false, "idle", []]);
+  });
+
+  it("「下载此版本」只走切换的下载命令，带着面板上的版本；不碰普通下载", async () => {
+    const pending = deferred<UpdateDto>();
+    await openSwitch(() => pending.promise);
+    act(() => button(UPDATE_COPY.switchDownload).click());
+    await flush();
+    expect(callsOf(ipc, "download_channel_switch")).toEqual([{ taskId: expect.any(String), expectedVersion: SWITCH.version }]);
+    expect(callsOf(ipc, "download_update")).toEqual([]);
+    expect(footerButtons()).toEqual([UPDATE_COPY.background, UPDATE_COPY.cancelDownload]);
+    expect(dialog().querySelector('[role="progressbar"]')?.getAttribute("aria-label")).toBe(UPDATE_COPY.switchDownloading("beta", SWITCH.version));
+  });
+
+  it("能重试的失败：「重试」再走切换的下载命令，版本不变", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await openSwitch(
+      () => {
+        throw new IpcError("update_download_failed", "连接被重置");
+      },
+      () => deferred<UpdateDto>().promise,
+    );
+    act(() => button(UPDATE_COPY.switchDownload).click());
+    await flush();
+    expect(footerButtons()).toEqual([UPDATE_COPY.later, UPDATE_COPY.retry]);
+    act(() => button(UPDATE_COPY.retry).click());
+    await flush();
+    expect(callsOf(ipc, "download_channel_switch").map((args) => args.expectedVersion)).toEqual([SWITCH.version, SWITCH.version]);
+    expect(callsOf(ipc, "download_update")).toEqual([]);
+  });
+
+  it.each([
+    { code: "update_data_too_new", note: UPDATE_COPY.dataTooNew },
+    { code: "update_switch_target_unsupported", note: UPDATE_COPY.switchRefusal.target_unsupported("beta") },
+    { code: "update_below_floor", note: UPDATE_COPY.switchRefusal.below_floor("beta") },
+    { code: "update_not_available", note: UPDATE_COPY.switchRefusal.target_changed("beta") },
+  ])("$code：红色说明块写明原因、不放后端原文，底栏只剩「关闭」；关掉即放弃，不调后端", async ({ code, note }) => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await openSwitch(() => {
+      throw new IpcError(code, "后端原文");
+    });
+    act(() => button(UPDATE_COPY.switchDownload).click());
+    await flush();
+    const blocks = statusBlocks();
+    expect(blocks.map((el) => el.textContent)).toEqual([note]);
+    expect(blocks[0].querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("danger");
+    expect(dialog().textContent).not.toContain("后端原文");
+    expect(footerButtons()).toEqual([UPDATE_COPY.close]);
+
+    act(() => button(UPDATE_COPY.close).click());
+    await flush();
+    expect([shell.updatePanelOpen, updater.state.phase.kind, callsOf(ipc, "cancel_channel_switch")]).toEqual([false, "idle", []]);
+    expect(callsOf(ipc, "download_channel_switch")).toHaveLength(1);
+  });
+
+  it("切换包已下载：状态块说此版本已下载，左下「取消切换」，右边「稍后」「重启并切换」，没有「退出时安装」", async () => {
+    info = downloaded();
+    await openReady();
+    expect(title()).toBe(UPDATE_COPY.switchPanelTitle("beta", SWITCH.version));
+    expect(statusBlocks().map((el) => el.textContent)).toEqual([UPDATE_COPY.switchReadyNote]);
+    expect(footerButtons()).toEqual([UPDATE_COPY.cancelSwitch, UPDATE_COPY.later, UPDATE_COPY.restartSwitch]);
+    expect(button(UPDATE_COPY.cancelSwitch).closest(`.${styles.footerStart}`)).not.toBeNull();
+    expect(dialog().textContent).not.toContain(UPDATE_COPY.installOnExit);
+  });
+
+  it("普通更新已下载：没有「取消切换」，仍是「退出时安装」「重启并安装」", async () => {
+    await openReady();
+    expect(footerButtons()).toEqual([UPDATE_COPY.installOnExit, UPDATE_COPY.restartInstall]);
+  });
+
+  it("「稍后」只关面板，不调取消切换，切换包留着", async () => {
+    info = downloaded();
+    ipc.overrides.set("cancel_channel_switch", () => waiting());
+    await openReady();
+    act(() => button(UPDATE_COPY.later).click());
+    await flush();
+    expect([shell.updatePanelOpen, updater.state.phase, callsOf(ipc, "cancel_channel_switch")]).toEqual([false, { kind: "ready", update: expect.objectContaining({ version: SWITCH.version, switch: true }) }, []]);
+  });
+
+  it("「取消切换」丢掉切换包并关面板，偏好不动", async () => {
+    info = downloaded();
+    ipc.overrides.set("cancel_channel_switch", () => {
+      info = waiting();
+      return info;
+    });
+    await openReady();
+    act(() => button(UPDATE_COPY.cancelSwitch).click());
+    await flush();
+    expect(callsOf(ipc, "cancel_channel_switch")).toHaveLength(1);
+    expect([shell.updatePanelOpen, updater.state.phase.kind, updater.state.channels?.preference, callsOf(ipc, "set_update_channel")]).toEqual([false, "idle", "beta", []]);
+  });
+
+  it("取消切换失败：弹「无法取消切换」，面板与切换包都不动", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    info = downloaded();
+    ipc.overrides.set("cancel_channel_switch", () => {
+      throw new IpcError("update_busy", "切换包正在安装");
+    });
+    await openReady();
+    act(() => button(UPDATE_COPY.cancelSwitch).click());
+    await flush();
+    expect(errorToasts()).toEqual([[UPDATE_COPY.cancelSwitchFailed, "切换包正在安装"]]);
+    expect([shell.updatePanelOpen, updater.state.phase.kind]).toEqual([true, "ready"]);
+    expect(footerButtons()).toEqual([UPDATE_COPY.cancelSwitch, UPDATE_COPY.later, UPDATE_COPY.restartSwitch]);
+  });
+
+  it("开始切换：底栏留着原来三个键，「重启并切换」转圈，「取消切换」「稍后」不可用", async () => {
+    info = downloaded();
+    await openReady();
+    act(() => button(UPDATE_COPY.restartSwitch).click());
+    await flush();
+    expect(callsOf(ipc, "install_update")).toHaveLength(1);
+    expect(statusBlocks().map((el) => el.textContent)).toEqual([UPDATE_COPY.installing]);
+    expect(button(UPDATE_COPY.restartSwitch).getAttribute("aria-busy")).toBe("true");
+    expect([button(UPDATE_COPY.cancelSwitch).disabled, button(UPDATE_COPY.later).disabled]).toEqual([true, true]);
   });
 });

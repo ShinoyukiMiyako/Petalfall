@@ -13,8 +13,8 @@ import { UpdaterProvider, useUpdater, useUpdaterSelector, type UpdaterApi } from
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
 
-const UPDATE: UpdateDto = { version: "0.2.0", current_version: "0.1.0", notes: null, date: null, channel: "stable" };
-const INFO: UpdaterInfoDto = { current_version: "0.1.0", supported: true, unsupported_reason: null, package_channel: "stable", preference: "stable", relation: "same", available: UPDATE, channel_heads: [], refused: [], downloaded_version: null, downloaded_channel: null, downloaded_intent: null, install_on_exit: false };
+const UPDATE: UpdateDto = { version: "0.2.0", current_version: "0.1.0", notes: null, date: null, channel: "stable", switch: false };
+const INFO: UpdaterInfoDto = { current_version: "0.1.0", supported: true, unsupported_reason: null, package_channel: "stable", preference: "stable", relation: "same", available: UPDATE, channel_heads: [], refused: [], downloaded_version: null, downloaded_channel: null, downloaded_intent: null, install_on_exit: false, switch: null };
 
 let view: Rendered | undefined;
 let api: UpdaterApi;
@@ -186,6 +186,62 @@ describe("useUpdater 改更新通道", () => {
     expect(callsOf(ipc, "updater_info")).toHaveLength(infoCalls + 1);
     expect(api.snapshot()).toMatchObject({ phase: { kind: "idle" }, channels: { package_channel: "stable", preference: "beta", relation: "following" }, channelCheckDue: 1 });
     expect(picked.slice(2)).toEqual([{ dot: false, current: "0.1.0" }]);
+  });
+
+  it("立即切换：判定、下载与取消之后都以后端为准再同步一次；放弃不调后端；同步不冲掉带 switch 的阶段", async () => {
+    const waiting: UpdaterInfoDto = { ...INFO, current_version: "0.1.0-dev.9", package_channel: "dev", preference: "beta", relation: "waiting", available: null };
+    const target: UpdateDto = { version: "0.1.0-beta.4", current_version: "0.1.0-dev.9", notes: "测试版的说明", date: null, channel: "beta", switch: true };
+    let served = waiting;
+    ipc.overrides.set("updater_info", () => served);
+    ipc.overrides.set("prepare_channel_switch", () => ({ judgment: { target_channel: "beta", state: "ready", version: target.version, date: null }, candidate: target }));
+    ipc.overrides.set("download_channel_switch", () => {
+      served = { ...waiting, downloaded_version: target.version, downloaded_channel: "beta", downloaded_intent: "switch" };
+      return target;
+    });
+    ipc.overrides.set("cancel_channel_switch", () => {
+      served = waiting;
+      return waiting;
+    });
+    await mount();
+    const infoCalls = () => callsOf(ipc, "updater_info").length;
+
+    let before = infoCalls();
+    await act(async () => {
+      await api.prepareSwitch();
+      await settle();
+    });
+    expect(infoCalls()).toBe(before + 1);
+    expect(api.snapshot().phase).toEqual({ kind: "available", update: target });
+
+    before = infoCalls();
+    act(() => api.abandonSwitch());
+    await act(async () => {
+      await settle();
+    });
+    expect(infoCalls()).toBe(before);
+    expect(api.snapshot().phase).toEqual({ kind: "idle" });
+
+    await act(async () => {
+      await api.prepareSwitch();
+      await settle();
+    });
+    before = infoCalls();
+    await act(async () => {
+      await api.downloadSwitch();
+      await settle();
+    });
+    expect(infoCalls()).toBe(before + 1);
+    expect(callsOf(ipc, "download_channel_switch")).toMatchObject([{ expectedVersion: "0.1.0-beta.4" }]);
+    expect(api.snapshot().phase).toEqual({ kind: "ready", update: target });
+
+    before = infoCalls();
+    await act(async () => {
+      await api.cancelSwitch();
+      await settle();
+    });
+    expect(infoCalls()).toBe(before + 1);
+    expect(api.snapshot().phase).toEqual({ kind: "idle" });
+    expect(callsOf(ipc, "cancel_channel_switch")).toHaveLength(1);
   });
 
   it("写失败：原错误抛给调用方，状态不动，照样以后端为准再同步一次", async () => {

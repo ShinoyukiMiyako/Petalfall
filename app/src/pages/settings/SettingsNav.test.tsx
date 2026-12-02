@@ -5,6 +5,7 @@
 import { MotionConfig } from "framer-motion";
 import { act, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { UpdaterInfoDto } from "../../ipc/system";
 import { fade } from "../../lib/motion";
 import { ShellProvider } from "../../shell/shell";
 import { LauncherProvider } from "../../state/launcher";
@@ -126,5 +127,50 @@ describe("设置分区导航：选中胶囊", () => {
     expect(slide.frames.at(0)).toEqual({ translate: "0px 0px" });
     expect(slide.frames.at(-1)).toEqual({ translate: `0px ${top}px` });
     expect(animationsOf(animations, "opacity")).toEqual([]);
+  });
+});
+
+describe("「关于」的说明行与读屏名", () => {
+  /** 预览版的包，偏好改成了更慢的通道，在等待中。 */
+  const info = (patch: Partial<UpdaterInfoDto>): UpdaterInfoDto => ({
+    current_version: "1.0.0-dev.70",
+    supported: true,
+    unsupported_reason: null,
+    package_channel: "dev",
+    preference: "beta",
+    relation: "waiting",
+    available: null,
+    channel_heads: [],
+    refused: [],
+    downloaded_version: null,
+    downloaded_channel: null,
+    downloaded_intent: null,
+    install_on_exit: false,
+    switch: null,
+    ...patch,
+  });
+
+  const hint = () => item("about").querySelector('[class*="navHint"]')?.textContent;
+
+  const cases: [string, Partial<UpdaterInfoDto>, string, string][] = [
+    [
+      "已下好切换到测试版的包：写等待切换到测试版，不写有新版本",
+      { downloaded_version: "1.0.0-beta.4", downloaded_channel: "beta", downloaded_intent: "switch", switch: { target_channel: "beta", state: "ready", version: "1.0.0-beta.4", date: null } },
+      "等待切换到测试版",
+      "关于，等待切换到测试版",
+    ],
+    [
+      "已下好切换到正式版的包：写等待切换到正式版",
+      { preference: "stable", downloaded_version: "1.0.0", downloaded_channel: "stable", downloaded_intent: "switch", switch: { target_channel: "stable", state: "ready", version: "1.0.0", date: null } },
+      "等待切换到正式版",
+      "关于，等待切换到正式版",
+    ],
+    ["已下好的是普通更新：照旧写有新版本", { relation: "same", preference: "dev", downloaded_version: "1.0.0-dev.71", downloaded_channel: "dev", downloaded_intent: "update" }, "有新版本 1.0.0-dev.71", "关于，有可用更新"],
+  ];
+  it.each(cases)("%s", async (_name, patch, text, label) => {
+    ipc.overrides.set("updater_info", () => info(patch));
+    await mount(false);
+    expect(hint()).toBe(text);
+    expect(item("about").getAttribute("aria-label")).toBe(label);
   });
 });

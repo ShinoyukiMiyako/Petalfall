@@ -20,7 +20,7 @@ import { activeDownloads, activeTasks, pinnedInstances, sessionOf } from "../sta
 import { gameDirDataRejectionOf } from "../state/errors";
 import { launchPromptCopy, type LauncherState, type SliceStatus } from "../state/store";
 import type { Toast } from "../state/toasts";
-import { phaseUpdate } from "../state/updater/machine";
+import { isSwitchPhase, phaseUpdate } from "../state/updater/machine";
 import { UpdaterProvider, useUpdater, type UpdaterApi } from "../state/updater/useUpdater";
 import { DROP_COPY, FILE_PICK_COPY, FILE_SAVE_COPY, SHELL_ACTION_ERROR } from "../copy/shell";
 import { UPDATE_COPY } from "../copy/updater";
@@ -110,9 +110,14 @@ export interface ShellApi {
    * 没有可查看的版本时调用属于调用方的错误，直接抛出。
    */
   openUpdatePanel(): void;
+  /**
+   * 关闭启动器更新面板（稍后、关闭键、Esc、点遮罩都走这里）。切换目标在可下载、下载失败时只在界面这一侧，后端没有切换包：
+   * 关面板就是放弃它，回到点「切换到…」之前的阶段，不调后端；再点「切换到…」会重新判定。
+   */
   closeUpdatePanel(): void;
   /**
-   * 「重启并安装」：有活动任务时先确认会中断它们；安装会关闭启动器，动手前把任务表写盘，重启后能看到被中断的任务并重试。
+   * 「重启并安装」与「重启并切换」：有活动任务时先确认会中断它们；安装会关闭启动器，动手前把任务表写盘，重启后能看到被中断的任务并重试。
+   * 已下载的是切换包时，确认框与安装没能拉起的通知写明切换到哪条线。
    * 游戏会话进行中不允许安装，由入口自己禁用。失败经统一错误处理提示，永不 reject。
    */
   installUpdate(): Promise<void>;
@@ -539,16 +544,27 @@ function ShellCore({ children }: { children: ReactNode }) {
     api.markSeen(update.version);
     setUpdatePanelOpen(true);
   }, [updater]);
-  const closeUpdatePanel = useCallback(() => setUpdatePanelOpen(false), []);
+  const closeUpdatePanel = useCallback(() => {
+    const api = updater();
+    const { phase } = api.snapshot();
+    // 这两个阶段的切换目标是这次点「切换到…」现取的判定，后端没有切换包：关面板即放弃，下次再点重新判定，
+    // 不拿可能已经过时的版本去下载。下载中关面板只是放到后台，已下载的包另有「取消切换」
+    if (isSwitchPhase(phase) && (phase.kind === "available" || phase.kind === "download_failed")) api.abandonSwitch();
+    setUpdatePanelOpen(false);
+  }, [updater]);
   const installUpdate = useCallback(async () => {
+    const update = phaseUpdate(updater().snapshot().phase);
+    // 两种包走同一条安装命令，后端按已下载的包的用意装；界面只在说法上分开
+    const target = update !== null && update.switch ? update.channel : null;
     const { tasks, downloads } = pendingWorkRef.current;
     if (tasks > 0) {
-      const ok = await confirm({ ...UPDATE_COPY.restartConfirm(tasks, downloads), tone: "danger" });
+      const copy = target === null ? UPDATE_COPY.restartConfirm(tasks, downloads) : UPDATE_COPY.switchRestartConfirm(target, tasks, downloads);
+      const ok = await confirm({ ...copy, tone: "danger" });
       if (!ok) return;
     }
     // 任务记录写不进去（数据目录只读、盘满、文件被占用）不该拦住更新：与关窗、启动后自动退出一致，单独报错后照常安装
     await run(() => actions.flushTaskJournal(), ACTION_ERROR.saveJournal);
-    await run(() => updater().install(), UPDATE_COPY.installFailed);
+    await run(() => updater().install(), target === null ? UPDATE_COPY.installFailed : UPDATE_COPY.switchInstallFailed(target));
   }, [actions, confirm, run, updater]);
   useUpdaterAutoCheck(openUpdatePanel, updater);
 

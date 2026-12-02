@@ -21,7 +21,7 @@ import { UpdatePanelMount } from "./UpdatePanel";
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
 
-const UPDATE: UpdateDto = { version: "0.2.0", current_version: "0.1.0", notes: "修复若干问题", date: null, channel: "stable" };
+const UPDATE: UpdateDto = { version: "0.2.0", current_version: "0.1.0", notes: "修复若干问题", date: null, channel: "stable", switch: false };
 
 let view: Rendered | undefined;
 let shell: ShellApi;
@@ -81,7 +81,7 @@ beforeEach(() => {
   vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
   vi.spyOn(console, "info").mockImplementation(() => undefined);
   config = configDto();
-  info = { current_version: "0.1.0", supported: true, unsupported_reason: null, package_channel: "stable", preference: "stable", relation: "same", available: null, channel_heads: [], refused: [], downloaded_version: null, downloaded_channel: null, downloaded_intent: null, install_on_exit: false };
+  info = { current_version: "0.1.0", supported: true, unsupported_reason: null, package_channel: "stable", preference: "stable", relation: "same", available: null, channel_heads: [], refused: [], downloaded_version: null, downloaded_channel: null, downloaded_intent: null, install_on_exit: false, switch: null };
   bootOverrides(ipc);
   ipc.overrides.set("get_config", () => config);
   ipc.overrides.set("update_config", (args) => {
@@ -186,6 +186,22 @@ describe("启动器更新：自动检查", () => {
     expect(foundToasts()).toHaveLength(1);
   });
 
+  it("立即切换的目标停在面板上时到点：跳过这一轮，不检查，也不为切换目标弹通知", async () => {
+    const target: UpdateDto = { version: "0.1.0-beta.4", current_version: "0.1.0-dev.9", notes: "测试版的说明", date: null, channel: "beta", switch: true };
+    info = { ...info, current_version: "0.1.0-dev.9", package_channel: "dev", preference: "beta", relation: "waiting" };
+    ipc.overrides.set("prepare_channel_switch", () => ({ judgment: { target_channel: "beta", state: "ready", version: target.version, date: null }, candidate: target }));
+    await mount();
+    await act(async () => {
+      await updater.prepareSwitch();
+      await settle();
+    });
+    expect(updater.snapshot().phase).toEqual({ kind: "available", update: target });
+    await advance(AUTO_CHECK_DELAY_MS + AUTO_CHECK_INTERVAL_MS);
+    expect(callsOf(ipc, "check_update")).toEqual([]);
+    expect(launcher.state.toasts.filter((t) => t.title === UPDATE_FOUND_TOAST.title(target.version))).toEqual([]);
+    expect(callsOf(ipc, "update_config")).toEqual([]);
+  });
+
   it("已经下好等安装时跳过这一轮，不让再查丢掉下好的包", async () => {
     info = { ...info, available: UPDATE, downloaded_version: "0.2.0", downloaded_channel: "stable", downloaded_intent: "update" };
     await mount();
@@ -201,7 +217,7 @@ describe("启动器更新：跨通道的通知正文", () => {
       packageChannel: "stable",
       preference: "beta",
       relation: "following",
-      update: { version: "0.3.0-beta.1", current_version: "0.1.0", notes: "测试版的更新", date: null, channel: "beta" },
+      update: { version: "0.3.0-beta.1", current_version: "0.1.0", notes: "测试版的更新", date: null, channel: "beta", switch: false },
       body: "安装后将切换到测试版",
     },
     {
@@ -209,7 +225,7 @@ describe("启动器更新：跨通道的通知正文", () => {
       packageChannel: "dev",
       preference: "beta",
       relation: "waiting",
-      update: { version: "1.0.0", current_version: "1.0.0-dev.60", notes: "正式版发布", date: null, channel: "stable" },
+      update: { version: "1.0.0", current_version: "1.0.0-dev.60", notes: "正式版发布", date: null, channel: "stable", switch: false },
       body: undefined,
     },
   ] as const)("$name", async ({ packageChannel, preference, relation, update, body }) => {
@@ -226,8 +242,8 @@ describe("启动器更新：跨通道的通知正文", () => {
 
 describe("启动器更新：改了更新通道之后的检查", () => {
   const FOUND: Readonly<Record<UpdateChannel, UpdateDto>> = {
-    dev: { version: "0.3.0-dev.4", current_version: "0.1.0", notes: "预览版的更新", date: null, channel: "dev" },
-    beta: { version: "0.3.0-beta.1", current_version: "0.1.0", notes: "测试版的更新", date: null, channel: "beta" },
+    dev: { version: "0.3.0-dev.4", current_version: "0.1.0", notes: "预览版的更新", date: null, channel: "dev", switch: false },
+    beta: { version: "0.3.0-beta.1", current_version: "0.1.0", notes: "测试版的更新", date: null, channel: "beta", switch: false },
     stable: UPDATE,
   };
 

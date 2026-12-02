@@ -155,6 +155,9 @@ jobs:
       # 各通道已发布的版本只采信用该通道公钥验得过签名的清单，tag 名只用来定位：伪造的 tag、乱写的清单都抬不高也压不低结果。
       # 数据格式号不能比上一个测试版小，测试版的号还必须是经晋级合并从 dev 带进来的。演练照常读取、照常验签，读取出错照样失败；
       # 这几项检查不过只打 notice：演练的包本来就不发布，dev 还停在旧基础号时也要能演练。排在编译之前，挡下的版本不用白编。
+      # 出厂底线由同一份 heads 算出：比测试版慢的只有正式版，写进这一步之后各步的环境，编译时内嵌进启动器，
+      # 立即切换到正式版时不接受低于它的版本。值同样只取验过签的版本。
+      # 分两行写：赋值时命令替换失败，这一步跟着失败；写成 echo "…=$(…)" 的话，失败会被 echo 吞掉，交出空的底线。
       - name: 读出各通道已发布的版本
         id: heads
         env:
@@ -168,6 +171,9 @@ jobs:
           node .github/scripts/release-heads.mjs read "$GITHUB_REPOSITORY" "$HEADS"
           node .github/scripts/release-heads.mjs gate beta "$mode" "$VERSION" "$HEADS"
           node .github/scripts/release-heads.mjs data-format beta "$mode" "$HEADS" "$GITHUB_REPOSITORY"
+          floors="$(node .github/scripts/release-heads.mjs floors beta "$HEADS")"
+          echo "PETALFALL_RELEASE_FLOORS=$floors" >> "$GITHUB_ENV"
+          echo "floors=$floors" >> "$GITHUB_OUTPUT"
 
       # 更新面板显示的就是这段文字，签名前审批时在 job summary 里核对。取的是合并出这次推送的那个 PR：
       # 合并提交就是它的 merge_commit_sha，目标分支是 beta。找不到或不止一个都不猜，直接失败。
@@ -318,6 +324,7 @@ jobs:
 
       # 启动器按通道把两把公钥编进包里，验各通道的清单与包、判断能不能自更新都要用；漏编一把，编译与打包照样成功，
       # 坏在用户那头。和打包那一步核对 client_id 一样，直接在 exe 里找公钥文件去掉首尾空白后的内容。
+      # 出厂底线同理：旧的编译产物没随这个变量重编，包里就是上一次的底线，切换时按旧底线放行，在 exe 里按原样找一遍。
       - name: 核对内嵌的更新公钥
         run: |
           for pub in .github/dev-updater.pub .github/release-updater.pub; do
@@ -332,9 +339,18 @@ jobs:
               exit 1
             fi
           done
+          # 同上，空串处处命中
+          if [ -z "$PETALFALL_RELEASE_FLOORS" ]; then
+            echo "::error::读出各通道已发布的版本那一步没有交出出厂底线"
+            exit 1
+          fi
+          if ! grep -qF -e "$PETALFALL_RELEASE_FLOORS" -- "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"; then
+            echo "::error::Petalfall.exe 里没有内嵌出厂底线 $PETALFALL_RELEASE_FLOORS"
+            exit 1
+          fi
 
-      # 签名前审批看的就是这份 summary：版本、两个包的 SHA-256、载荷头、本包与上一个测试版的数据格式号、各通道已发布的版本、
-      # 工具链、两个锁文件的哈希和更新说明原文。
+      # 签名前审批看的就是这份 summary：版本、两个包的 SHA-256、载荷头、本包与上一个测试版的数据格式号、出厂底线、
+      # 各通道已发布的版本、工具链、两个锁文件的哈希和更新说明原文。
       # build-info.json 是同一份内容，随 Release 发出去留档。锁文件哈希取工作区里的文件，先确认构建没改动它们，
       # 记下的才是提交里的那一份。
       - name: 写构建信息
@@ -347,6 +363,7 @@ jobs:
           TOOLCHAIN: ${{ runner.temp }}/toolchain.json
           HEADS: ${{ runner.temp }}/release-heads.json
           PREVIOUS_DATA_FORMAT: ${{ steps.heads.outputs.previous-data-format }}
+          RELEASE_FLOORS: ${{ steps.heads.outputs.floors }}
           PAYLOAD_MAGIC: ${{ steps.payload.outputs.magic }}
           PAYLOAD_DATA_FORMAT: ${{ steps.payload.outputs.data-format }}
           PAYLOAD_CAPS: ${{ steps.payload.outputs.caps }}
@@ -385,6 +402,9 @@ jobs:
           }
           // 上一个测试版还没有验得过的发布、它的 tag 不在了、或那个提交里还没有数据格式号时，不倒退的检查跳过，这里照实写跳过
           const previousBetaDataFormat = need("PREVIOUS_DATA_FORMAT") === "skipped" ? "skipped" : decimal("PREVIOUS_DATA_FORMAT");
+          // 摘要里照原样写编进包里的那一串；JSON 认不出同样说明上游的输出改了形状
+          const releaseFloors = need("RELEASE_FLOORS");
+          JSON.parse(releaseFloors);
           const [bootstrap, installer] = [need("BOOTSTRAP"), need("INSTALLER")].map((file) => ({
             name: path.basename(file),
             size: fs.statSync(file).size,
@@ -398,6 +418,7 @@ jobs:
             packages: { bootstrap, installer },
             payload: { magic: need("PAYLOAD_MAGIC"), dataFormat: decimal("PAYLOAD_DATA_FORMAT"), caps: decimal("PAYLOAD_CAPS") },
             previousBetaDataFormat,
+            releaseFloors,
             heads: Object.fromEntries(channels.map((channel) => [channel, heads[channel]])),
             lockfiles: Object.fromEntries(["Cargo.lock", "app/pnpm-lock.yaml"].map((file) => [file, sha256(file)])),
             tauriCli: need("CLI_VERSION"),
@@ -425,6 +446,7 @@ jobs:
               info.previousBetaDataFormat === "skipped" ? "跳过，原因见「读出各通道已发布的版本」一步的 notice" : info.previousBetaDataFormat,
             ),
             row("载荷头能力位 caps", info.payload.caps),
+            row("出厂底线（编进包里的原样）", info.releaseFloors),
             ...Object.entries(info.lockfiles).map(([file, hash]) => row(file, hash)),
             row("签名 CLI", `@tauri-apps/cli ${info.tauriCli}`),
             "",

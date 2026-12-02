@@ -24,6 +24,8 @@ use petalfall_release::data_format::{
 pub use petalfall_release::data_format::{
     DATA_FORMAT, STAMP_FILE, TrustedWrittenBy, trusted_written_by,
 };
+/// 载荷头能力位第 0 位：认得 `/CHANNELSWITCH` 并按新判定表执行。外壳不直接依赖载荷格式的包，经这里拿到。
+pub use petalfall_setup_payload::CAP_CHANNEL_SWITCH;
 /// [`package_info`] 读不出载荷头时的错误。外壳不直接依赖载荷格式的包，经这里拿到这个类型。
 pub use petalfall_setup_payload::Error as PackageHeaderError;
 

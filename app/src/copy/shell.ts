@@ -1,10 +1,11 @@
 // 外壳自己的文案：标题栏、状态岛、下载快览、账户胶囊、侧栏、命令面板、通知容器与错误兜底。
 // 与流程共用的词（阶段名、按钮动词、任务状态）从 flows.ts 取，不在这里另写一份。
 
-import { joinMixed, LAUNCH_COPY, PAGE_LABEL, TASK_STATUS_LABEL, TASK_TOAST } from "./flows";
+import { joinMixed, LAUNCH_COPY, PAGE_LABEL, TASK_STATUS_LABEL, TASK_TOAST, updateChannelLabel } from "./flows";
 import { MAX_PARALLEL_TASKS } from "../domain/limits";
 import { APP_NAME } from "../lib/app-info";
 import type { ConfigEnumField } from "../ipc/config";
+import type { UpdateChannel } from "../ipc/system";
 
 export const TITLEBAR_COPY = {
   back: "后退（Alt+←）",
@@ -82,6 +83,8 @@ export const SIDEBAR_COPY = {
   settingsShortcut: "Ctrl+,",
   pageShortcut: (n: number) => `Ctrl+${n}`,
   settingsWithUpdate: `${PAGE_LABEL.settings}，有可用更新`,
+  /** 已下载的是切换包：不说「有可用更新」，它比当前旧。 */
+  settingsWithSwitch: (target: UpdateChannel) => `${PAGE_LABEL.settings}，等待切换到${updateChannelLabel(target)}`,
   menuLabel: (name: string) => `「${name}」的操作`,
   installing: "安装中",
   openDetail: "打开实例详情",

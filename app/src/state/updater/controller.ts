@@ -1,17 +1,31 @@
 // 更新状态机的执行者：把检查、下载、安装几条后端命令接到状态机上，供更新卡与更新面板共用一份状态。
 // 与 React 无关（订阅接口照 useSyncExternalStore 的形状），测试可以直接实例化并注入假的后端。
 
-import type { UpdateChannel } from "../../ipc/system";
+import type { SwitchPreparationDto, UpdateChannel } from "../../ipc/system";
 import { describeError, networkFailureOf, sourceFailuresOf } from "../errors";
 import type { UpdaterInfoDto } from "../queries/catalog";
-import { INITIAL_UPDATER_STATE, updaterReducer, type DownloadRefusal, type DownloadSource, type UpdateInfo, type UpdaterEvent, type UpdaterState } from "./machine";
+import {
+  INITIAL_UPDATER_STATE,
+  isSwitchPhase,
+  updaterReducer,
+  type DownloadRefusal,
+  type DownloadSource,
+  type SwitchReturn,
+  type UpdateInfo,
+  type UpdaterEvent,
+  type UpdaterPhase,
+  type UpdaterState,
+} from "./machine";
+
+type OnProgress = (bytes: number, totalBytes: number | null) => void;
+type OnSource = (source: DownloadSource) => void;
 
 /** 更新相关的后端命令。语义与同名命令一致：download 的进度与换源来自带同一 taskId 的下载事件与换源事件。 */
 export interface UpdaterPort {
   /** check_update：没有新版本为 null。 */
   check(): Promise<UpdateInfo | null>;
   /** download_update：下载最近一次检查到的版本并校验签名；被取消时以 cancelled 错误拒绝。每个下载源开始前调一次 onSource，第一个也调。 */
-  download(taskId: string, onProgress: (bytes: number, totalBytes: number | null) => void, onSource: (source: DownloadSource) => void): Promise<UpdateInfo>;
+  download(taskId: string, onProgress: OnProgress, onSource: OnSource): Promise<UpdateInfo>;
   /** cancel_task：取消进行中的下载。 */
   cancel(taskId: string): Promise<void>;
   /** install_update：Windows 上安装程序拉起后进程退出，这个调用不会返回。 */
@@ -20,6 +34,12 @@ export interface UpdaterPort {
   setInstallOnExit(enabled: boolean): Promise<void>;
   /** set_update_channel：写下更新通道偏好，返回写完之后的更新信息。 */
   setChannel(channel: UpdateChannel): Promise<UpdaterInfoDto>;
+  /** prepare_channel_switch。 */
+  prepareSwitch(): Promise<SwitchPreparationDto>;
+  /** download_channel_switch：进度与换源同 download。 */
+  downloadSwitch(taskId: string, expectedVersion: string, onProgress: OnProgress, onSource: OnSource): Promise<UpdateInfo>;
+  /** cancel_channel_switch：返回之后的更新信息。 */
+  cancelSwitch(): Promise<UpdaterInfoDto>;
 }
 
 /**
@@ -31,6 +51,25 @@ const SIGNATURE_INVALID_CODE = "update_signature_invalid";
 const SUPERSEDED_CODE = "update_superseded";
 const SOURCE_STALE_CODE = "update_source_stale";
 const DATA_TOO_NEW_CODE = "update_data_too_new";
+
+/** 普通下载里不能重试的拒绝：下好、验过签却读不了这台电脑上的数据。 */
+const UPDATE_REFUSALS: ReadonlyMap<string, DownloadRefusal> = new Map([[DATA_TOO_NEW_CODE, "data_too_new"]]);
+
+/** 切换下载里不能重试的拒绝：除了读不了本机数据，还有不支持直接切换、低于底线，以及目标通道的版本已经变了。 */
+const SWITCH_REFUSALS: ReadonlyMap<string, DownloadRefusal> = new Map([
+  [DATA_TOO_NEW_CODE, "data_too_new"],
+  ["update_switch_target_unsupported", "target_unsupported"],
+  ["update_below_floor", "below_floor"],
+  ["update_not_available", "target_changed"],
+]);
+
+/** 判定之前就被拒的切换：不落进检查失败，回到点「切换到…」之前的阶段，原错误交给外层提示。 */
+const SWITCH_CALL_ERRORS: ReadonlySet<string> = new Set(["update_busy", "updater_unsupported", "update_not_available"]);
+
+/** 点「切换到…」之前的阶段只能是这三种：不在这里时没有可回去的地方。 */
+function switchReturnOf(phase: UpdaterPhase): SwitchReturn | null {
+  return phase.kind === "idle" || phase.kind === "up_to_date" || phase.kind === "check_failed" ? phase : null;
+}
 
 function errorCode(error: unknown): string | null {
   if (typeof error !== "object" || error === null || !("code" in error)) return null;
@@ -140,15 +179,32 @@ export class UpdaterController {
 
   /**
    * 下载失败同样是面板的正式状态（显示原因与重试）；用户取消回到「有更新」。下好、验过签却读不了这台电脑上的数据时
-   * 落进带 refusal 的下载失败，不能重试。
+   * 落进带 refusal 的下载失败，不能重试。只下普通更新：阶段里是切换目标时要走 downloadSwitch。
    */
   async download(): Promise<void> {
+    const { phase } = this.state;
+    if (isSwitchPhase(phase)) throw new Error(`当前阶段 ${phase.kind} 带着切换目标，下载要走 downloadSwitch`);
+    await this.startDownload((taskId, onProgress, onSource) => this.port.download(taskId, onProgress, onSource), UPDATE_REFUSALS);
+  }
+
+  /**
+   * 下载阶段里的切换目标，带它的版本让后端核对目标没变。只能在带 switch、不是拒绝类失败的 available 或 download_failed 调。
+   * 读不了本机数据、不支持直接切换、低于底线、目标通道的版本已变化都落进带 refusal 的下载失败，不能重试。
+   */
+  async downloadSwitch(): Promise<void> {
+    const { phase } = this.state;
+    if (!isSwitchPhase(phase) || (phase.kind !== "available" && phase.kind !== "download_failed")) throw new Error(`当前阶段 ${phase.kind} 没有可下载的切换目标`);
+    const expectedVersion = phase.update.version;
+    await this.startDownload((taskId, onProgress, onSource) => this.port.downloadSwitch(taskId, expectedVersion, onProgress, onSource), SWITCH_REFUSALS);
+  }
+
+  private async startDownload(fetch: (taskId: string, onProgress: OnProgress, onSource: OnSource) => Promise<UpdateInfo>, refusals: ReadonlyMap<string, DownloadRefusal>): Promise<void> {
     const taskId = this.newTaskId();
     const before = this.state;
     this.dispatch({ type: "download_start", taskId });
     // 已在下载时再起一个会与进行中的那个抢同一个安装包，取消也只作用于状态里记着的那一个
     if (this.state === before || this.state.phase.kind !== "downloading") throw new Error(`当前阶段 ${before.phase.kind} 不能开始下载`);
-    const run = this.runDownload(taskId);
+    const run = this.runDownload(taskId, fetch, refusals);
     this.inflightDownload = run;
     try {
       await run;
@@ -157,9 +213,9 @@ export class UpdaterController {
     }
   }
 
-  private async runDownload(taskId: string): Promise<void> {
+  private async runDownload(taskId: string, fetch: (taskId: string, onProgress: OnProgress, onSource: OnSource) => Promise<UpdateInfo>, refusals: ReadonlyMap<string, DownloadRefusal>): Promise<void> {
     try {
-      const update = await this.port.download(
+      const update = await fetch(
         taskId,
         (bytes, totalBytes) => this.dispatch({ type: "download_progress", taskId, bytes, totalBytes }),
         (source) => this.dispatch({ type: "download_source", taskId, ...source }),
@@ -172,7 +228,7 @@ export class UpdaterController {
         this.dispatch({ type: "download_cancelled", taskId });
         return;
       }
-      const refusal: DownloadRefusal | null = code === DATA_TOO_NEW_CODE ? "data_too_new" : null;
+      const refusal: DownloadRefusal | null = code === null ? null : (refusals.get(code) ?? null);
       if (refusal === null) console.error("下载启动器更新失败", error);
       else console.warn("下好的启动器更新被拒装", error);
       const failed = (tried: number) =>
@@ -230,6 +286,72 @@ export class UpdaterController {
     }
     const info = await this.port.setChannel(channel);
     this.dispatch({ type: "preference_changed", info, generation });
+  }
+
+  /**
+   * 「切换到…」按钮：检查加判定，ready 时进入带 switch 的 available，候选就是后端给的 candidate；其余判定回到点之前的阶段，
+   * 判定为 caught_up 时紧接着照常检查一次（目标通道已追上，走普通更新）。只能在 idle、up_to_date、check_failed 调。
+   *
+   * 检查本身的失败照 check() 落进 check_failed；期间改了更新通道或后端报 update_superseded 时作废、回到 idle。
+   * update_busy、updater_unsupported、update_not_available 是判定之前就被拒：回到点之前的阶段，原错误抛给外层提示。
+   */
+  async prepareSwitch(): Promise<void> {
+    const before = this.state;
+    const returnTo = switchReturnOf(before.phase);
+    if (returnTo === null) throw new Error(`当前阶段 ${before.phase.kind} 不能切换更新通道`);
+    const generation = this.preferenceGeneration;
+    this.dispatch({ type: "check_start" });
+    if (this.state === before || this.state.phase.kind !== "checking") throw new Error(`当前阶段 ${before.phase.kind} 不能切换更新通道`);
+    let preparation: SwitchPreparationDto;
+    try {
+      preparation = await this.port.prepareSwitch();
+    } catch (error) {
+      if (generation !== this.preferenceGeneration || errorCode(error) === SUPERSEDED_CODE) {
+        console.info("立即切换前的检查已作废：期间改了更新通道", error);
+        this.dispatch({ type: "check_superseded" });
+        return;
+      }
+      const code = errorCode(error);
+      if (code !== null && SWITCH_CALL_ERRORS.has(code)) {
+        this.dispatch({ type: "switch_judged", judgment: null, returnTo });
+        throw error;
+      }
+      console.error("立即切换前的检查失败", error);
+      this.failCheck(error);
+      return;
+    }
+    if (generation !== this.preferenceGeneration) {
+      console.info("立即切换前的检查已作废：期间改了更新通道");
+      this.dispatch({ type: "check_superseded" });
+      return;
+    }
+    const { judgment, candidate } = preparation;
+    if (judgment.state === "ready") {
+      if (candidate === null) {
+        // 先离开检查中，界面才不会停在那里，再把违约抛给调用方（外层统一提示）
+        this.dispatch({ type: "switch_judged", judgment: null, returnTo });
+        throw new Error(`立即切换的判定为 ready，后端却没给出要切换到的版本（目标 ${judgment.target_channel} ${String(judgment.version)}）`);
+      }
+      this.dispatch({ type: "switch_ready", update: candidate, judgment, returnTo });
+      return;
+    }
+    this.dispatch({ type: "switch_judged", judgment, returnTo });
+    if (judgment.state === "caught_up") await this.check();
+  }
+
+  /** 关面板放弃切换目标，不调后端：available、download_failed 阶段后端没有切换包。回到点「切换到…」之前的阶段。 */
+  abandonSwitch(): void {
+    const { phase } = this.state;
+    if (!isSwitchPhase(phase) || (phase.kind !== "available" && phase.kind !== "download_failed")) throw new Error(`当前阶段 ${phase.kind} 没有可放弃的切换目标`);
+    this.dispatch({ type: "switch_abandoned" });
+  }
+
+  /** 面板「取消切换」：丢掉已下载的切换包，拿后端返回的更新信息同步。只能在带 switch 的 ready 调；偏好与偏好代次都不动。 */
+  async cancelSwitch(): Promise<void> {
+    const { phase } = this.state;
+    if (phase.kind !== "ready" || !phase.update.switch) throw new Error(`当前阶段 ${phase.kind} 没有已下载的切换包`);
+    const info = await this.port.cancelSwitch();
+    this.sync(info);
   }
 
   /** 安装没能拉起时回到「已下载」并把原错误抛给调用方（外层统一提示）。 */

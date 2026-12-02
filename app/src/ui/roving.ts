@@ -26,6 +26,8 @@ export interface RovingGroup {
   tabIndexOf(index: number): 0 | -1;
   /** 第 i 项的 ref 回调。 */
   register(index: number): (el: HTMLElement | null) => void;
+  /** 把焦点交给第 i 项；它没有登记（不在场）时抛错。 */
+  focus(index: number): void;
   onKeyDown(event: ReactKeyboardEvent): void;
 }
 
@@ -39,6 +41,11 @@ export function useRovingGroup<T>(items: readonly RovingItem<T>[], value: T | nu
     tabIndexOf: (index) => (index === stop ? 0 : -1),
     register: (index) => (el) => {
       refs.current[index] = el;
+    },
+    focus: (index) => {
+      const el = refs.current[index];
+      if (el === null || el === undefined) throw new Error(`单选组的第 ${index} 项不在场，无法聚焦`);
+      el.focus();
     },
     onKeyDown: (event) => {
       const delta = DELTA[event.key];

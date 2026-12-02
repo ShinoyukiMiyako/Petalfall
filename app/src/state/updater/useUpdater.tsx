@@ -37,6 +37,14 @@ export interface UpdaterApi {
   /** 下载中会先取消下载、等它结束再写：界面要先请用户确认。写失败时抛出，界面把选项退回原值。 */
   setChannel(channel: UpdateChannel): Promise<void>;
   markSeen(version: string): void;
+  /** 「切换到…」按钮：检查加判定，ready 时进入带 switch 的 available；只能在 idle、up_to_date、check_failed 调。 */
+  prepareSwitch(): Promise<void>;
+  /** 面板「下载此版本」与切换时的「重试」：只能在带 switch、不是拒绝类失败的 available 或 download_failed 调。 */
+  downloadSwitch(): Promise<void>;
+  /** 关面板放弃候选，不调后端。 */
+  abandonSwitch(): void;
+  /** 面板「取消切换」：只能在带 switch 的 ready 调，拿返回的信息同步。 */
+  cancelSwitch(): Promise<void>;
 }
 
 function useController(hook: string): UpdaterController {
@@ -89,6 +97,11 @@ export function useUpdater(): UpdaterApi {
       install: () => thenResync(controller.install()),
       setChannel: (channel: UpdateChannel) => thenResync(controller.setChannel(channel)),
       markSeen: (version: string) => controller.markSeen(version),
+      prepareSwitch: () => thenResync(controller.prepareSwitch()),
+      downloadSwitch: () => thenResync(controller.downloadSwitch()),
+      // 不调后端，后端的更新信息没有变化可同步
+      abandonSwitch: () => controller.abandonSwitch(),
+      cancelSwitch: () => thenResync(controller.cancelSwitch()),
     };
   }, [controller]);
 

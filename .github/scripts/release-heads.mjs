@@ -1,5 +1,5 @@
-// 发布流水线在编译之前读出各通道真正发布过的最高版本，据此做版本先后检查与数据格式号不倒退的检查；
-// 构建之后再核对安装包的载荷头。
+// 发布流水线在编译之前读出各通道真正发布过的最高版本，据此做版本先后检查与数据格式号不倒退的检查，
+// 并算出写进构建的出厂底线；构建之后再核对安装包的载荷头。
 // 某个通道「发布过某个版本」只采信用该通道公钥验得过签名的清单或 Release 附件，tag 名只用来定位：
 // 伪造的 tag、乱写的清单都抬不高也压不低结果，最多让构建失败。
 // 用法见 USAGE。失败时打 ::error:: 并以非零退出；给 shell 读的输出一行一条，字段用 tab 分隔。
@@ -20,6 +20,7 @@ const USAGE = [
   "  release-heads.mjs gate <dev|beta> <release|rehearsal> <本包版本> <heads 文件>",
   "  release-heads.mjs data-format <dev|beta> <release|rehearsal> <heads 文件> <仓库>",
   "  release-heads.mjs payload <本包版本> <magic> <版本> <data_format> <caps>",
+  "  release-heads.mjs floors <dev|beta> <heads 文件>",
   "仓库写成 owner/name。rehearsal 只给不在 beta 分支上的测试版演练用：版本先后与数据格式号的检查不过时只打 notice，",
   "读取出错照样失败；dev 没有演练。",
 ].join("\n");
@@ -511,6 +512,15 @@ export function payloadFailures({ version, magic, headerVersion, dataFormat, cap
   return failures;
 }
 
+// 只带比本包慢的通道，由快到慢：预览版永远不是立即切换的目标；本包自己的通道构建时读到的是上一次发布，带上也用不上。
+// 启动器要求键集合恰好是这几个，对不上就整份当读不出、立即切换一律不可用，所以键与先后在这里定死。
+const SLOWER_CHANNELS = Object.freeze({ dev: Object.freeze(["beta", "stable"]), beta: Object.freeze(["stable"]) });
+
+// 出厂底线：一行不带空白的 JSON，值取 heads 里验过签的版本串，构建时还没发布的通道写 null
+export function formatFloors(channel, heads) {
+  return JSON.stringify(Object.fromEntries(SLOWER_CHANNELS[channel].map((slower) => [slower, heads[slower] === null ? null : heads[slower].version])));
+}
+
 // 工作流命令的数据里换行与 % 要转义，否则多行报错只剩第一行
 function annotate(kind, message) {
   return `::${kind}::${message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")}`;
@@ -525,8 +535,12 @@ function expectArgs(args, names) {
   if (empty.length > 0) throw new UsageError(`${empty.join("、")} 是空的`);
 }
 
-function channelAndMode(channel, mode) {
+function requireChannel(channel) {
   if (channel !== "dev" && channel !== "beta") throw new UsageError(`通道只能是 dev 或 beta：${JSON.stringify(channel)}`);
+}
+
+function channelAndMode(channel, mode) {
+  requireChannel(channel);
   if (!MODES.includes(mode)) throw new UsageError(`模式只能是 ${MODES.join(" 或 ")}：${JSON.stringify(mode)}`);
   // dev 每次推送都发布，没有不发布的演练；把检查降成 notice 只会让违规的 dev 包发出去
   if (channel === "dev" && mode !== "release") throw new UsageError("dev 没有演练模式，只能传 release");
@@ -593,6 +607,15 @@ async function dispatch([command, ...args], deps) {
       const source = parseDataFormat(deps.dataFormatSource(), DATA_FORMAT_PATH);
       const failures = payloadFailures({ version, magic, headerVersion, dataFormat, caps }, source);
       return conclude(deps, { failures, notices: [] }, "release", `载荷头核对通过：${magic}\t${headerVersion}\t${dataFormat}\t${caps}`);
+    }
+    case "floors": {
+      expectArgs(args, ["dev|beta", "heads 文件"]);
+      const [channel, headsPath] = args;
+      requireChannel(channel);
+      const heads = parseHeads(readFileSync(headsPath, "utf8"));
+      // 工作流用命令替换把整段标准输出当成底线写进构建，这里只能打这一行
+      deps.out(formatFloors(channel, heads));
+      return 0;
     }
     default:
       throw new UsageError(`不认识的子命令：${JSON.stringify(command)}`);

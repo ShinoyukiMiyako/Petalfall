@@ -7,8 +7,10 @@ import { resetMocks } from "./mock";
 import { clearMockEventListeners } from "./mock/events";
 import {
   acceptUsageNotice,
+  cancelChannelSwitch,
   checkUpdate,
   completeFirstRun,
+  downloadChannelSwitch,
   downloadUpdate,
   installUpdate,
   isFirstRun,
@@ -17,6 +19,7 @@ import {
   listPinnedServers,
   memoryAdvice,
   pingServers,
+  prepareChannelSwitch,
   probeNetwork,
   SERVER_NOT_PINNED_CODE,
   setInstallOnExit,
@@ -26,10 +29,16 @@ import {
   startupNotices,
   updaterInfo,
   usageNoticeAcceptance,
+  type SwitchJudgmentDto,
+  type SwitchState,
+  type UpdateDto,
 } from "./system";
 import {
   setMockNetworkReachable,
+  setMockReleaseFloors,
+  setMockSeenUpdateVersion,
   setMockStartupNotices,
+  setMockSwitchTargetUnsupported,
   setMockUpdateDataTooNew,
   setMockUpdateManifest,
   setMockUpdatePreference,
@@ -389,6 +398,7 @@ describe("自更新", () => {
       downloaded_channel: null,
       downloaded_intent: null,
       install_on_exit: false,
+      switch: null,
     });
     expect((await rejection(downloadUpdate("u-0"))).code).toBe("update_not_available");
     expect((await rejection(setInstallOnExit(true))).code).toBe("update_not_ready");
@@ -715,6 +725,287 @@ describe("更新通道", () => {
   });
 });
 
+describe("立即切换", () => {
+  const BETA_DATE = Date.UTC(2026, 10, 20, 8, 0, 0);
+  const published = (version: string, notes: string | null = null, date: number | null = null): MockUpdateManifest => ({ state: "published", version, notes, date });
+  const CANDIDATE: UpdateDto = { version: "1.0.0-beta.4", current_version: "1.0.0-dev.60", notes: "测试版说明", date: BETA_DATE, channel: "beta", switch: true };
+  const judged = (state: SwitchState, version: string | null = "1.0.0-beta.4", date: number | null = BETA_DATE): SwitchJudgmentDto => ({
+    target_channel: "beta",
+    state,
+    version,
+    date,
+  });
+  const switchOf = async () => (await updaterInfo()).switch;
+  const downloadedOf = async () => {
+    const info = await updaterInfo();
+    return [info.downloaded_version, info.downloaded_channel, info.downloaded_intent, info.install_on_exit];
+  };
+
+  /** 装着预览版 1.0.0-dev.60、偏好测试版：测试版清单在比它旧的 1.0.0-beta.4，正式版还没发布。 */
+  function waitingForBeta(): void {
+    setMockUpdaterVersion("1.0.0-dev.60");
+    setMockUpdatePreference("beta");
+    setMockUpdateManifest("beta", published("1.0.0-beta.4", "测试版说明", BETA_DATE));
+    setMockUpdateManifest("stable", { state: "not_published" });
+  }
+
+  async function recordEvents(): Promise<CoreEvent[]> {
+    const events: CoreEvent[] = [];
+    await onCoreEvent((e) => events.push(e));
+    return events;
+  }
+
+  it("updater_info 只在等待时给出判定：没取过清单为 unknown；same、following 为 null", async () => {
+    expect(await switchOf()).toBeNull();
+    waitingForBeta();
+    expect(await updaterInfo()).toMatchObject({ relation: "waiting", switch: { target_channel: "beta", state: "unknown", version: null, date: null } });
+    expect(await setUpdateChannel("dev")).toMatchObject({ relation: "same", switch: null });
+    expect(await setUpdateChannel("stable")).toMatchObject({ relation: "waiting", switch: { target_channel: "stable", state: "unknown" } });
+    setMockUpdaterVersion("1.0.0-beta.4");
+    expect(await setUpdateChannel("dev")).toMatchObject({ relation: "following", switch: null });
+  });
+
+  it("判定前取一次清单并照常落下；ready 时给出要切换到的版本，说明与日期取自目标通道的清单", async () => {
+    waitingForBeta();
+    expect(await prepareChannelSwitch()).toEqual({ judgment: judged("ready"), candidate: CANDIDATE });
+    expect(await updaterInfo()).toMatchObject({
+      available: null,
+      channel_heads: [
+        { channel: "beta", state: "published", version: "1.0.0-beta.4", date: BETA_DATE },
+        { channel: "stable", state: "not_published", version: null, date: null },
+      ],
+      switch: judged("ready"),
+    });
+    // 普通检查之后同样得出判定
+    setMockUpdateManifest("beta", published("1.0.0-beta.5", null, null));
+    expect(await checkUpdate()).toBeNull();
+    expect(await switchOf()).toEqual(judged("ready", "1.0.0-beta.5", null));
+  });
+
+  it("目标通道 404 为 not_published；目标已不比当前旧、或已有自动更新候选为 caught_up；都不给候选", async () => {
+    waitingForBeta();
+    setMockUpdateManifest("beta", { state: "not_published" });
+    expect(await prepareChannelSwitch()).toEqual({ judgment: judged("not_published", null, null), candidate: null });
+
+    setMockUpdateManifest("beta", published("1.0.1-beta.1"));
+    expect(await prepareChannelSwitch()).toEqual({ judgment: judged("caught_up", "1.0.1-beta.1", null), candidate: null });
+    expect((await updaterInfo()).available).toMatchObject({ version: "1.0.1-beta.1", channel: "beta", switch: false });
+
+    // 测试版仍比当前旧，但正式版已追上来：同样走普通更新
+    setMockUpdateManifest("beta", published("1.0.0-beta.4", "测试版说明", BETA_DATE));
+    setMockUpdateManifest("stable", published("1.0.0"));
+    expect(await prepareChannelSwitch()).toEqual({ judgment: judged("caught_up"), candidate: null });
+    expect((await updaterInfo()).available).toMatchObject({ version: "1.0.0", channel: "stable", switch: false });
+  });
+
+  it("目标通道的清单旧于本机记录：照 checkUpdate 报 update_source_stale，判定为 check_failed", async () => {
+    waitingForBeta();
+    setMockUpdateManifest("beta", { state: "stale", version: "1.0.0-beta.3", seen: "1.0.0-beta.4" });
+    expect(await rejection(prepareChannelSwitch())).toMatchObject({ code: "update_source_stale", detail: { channel: "beta", seen: "1.0.0-beta.4" } });
+    expect(await switchOf()).toEqual(judged("check_failed", "1.0.0-beta.3", null));
+  });
+
+  it("目标低于出厂底线或本机记下的版本为 below_floor，相等不算；构建没写入底线时一律 below_floor", async () => {
+    waitingForBeta();
+    setMockReleaseFloors({ beta: "1.0.0-beta.5", stable: null });
+    expect(await prepareChannelSwitch()).toEqual({ judgment: judged("below_floor"), candidate: null });
+    setMockReleaseFloors({ beta: "1.0.0-beta.4", stable: null });
+    expect(await prepareChannelSwitch()).toEqual({ judgment: judged("ready"), candidate: CANDIDATE });
+    setMockReleaseFloors(null);
+    expect(await prepareChannelSwitch()).toEqual({ judgment: judged("below_floor"), candidate: null });
+
+    setMockReleaseFloors({ beta: null, stable: null });
+    setMockSeenUpdateVersion("beta", "1.0.0-beta.5");
+    expect(await switchOf()).toEqual(judged("below_floor"));
+    setMockSeenUpdateVersion("beta", "1.0.0-beta.4");
+    expect(await switchOf()).toEqual(judged("ready"));
+    setMockSeenUpdateVersion("beta", null);
+    expect(await switchOf()).toEqual(judged("ready"));
+  });
+
+  it("下载切换包：重查重判后下载，进度与换源同普通更新，收下的包用意为 switch；退出时安装拒收；装上后包的通道就是偏好", async () => {
+    vi.useFakeTimers();
+    waitingForBeta();
+    await prepareChannelSwitch();
+    const events = await recordEvents();
+    expect(await settle(downloadChannelSwitch("s-1", "1.0.0-beta.4"))).toEqual(CANDIDATE);
+    expect(events[0]).toEqual({ task_id: "s-1", kind: "source", index: 0, count: 4, name: "cn" });
+    expect(events.every((e) => e.task_id === "s-1")).toBe(true);
+    expect(events.filter((e) => e.kind === "download").pop()).toMatchObject({ finished: 1, bytes: 12_582_912 });
+    expect(events[events.length - 1]).toMatchObject({ kind: "stage", message: "更新包下载完成，正在校验签名" });
+    expect(await downloadedOf()).toEqual(["1.0.0-beta.4", "beta", "switch", false]);
+    expect(await switchOf()).toEqual(judged("ready"));
+
+    const onExit = await rejection(setInstallOnExit(true));
+    expect([onExit.code, onExit.message]).toEqual(["update_not_ready", "切换通道的安装包只能立即安装"]);
+    await setInstallOnExit(false);
+    expect(await downloadedOf()).toEqual(["1.0.0-beta.4", "beta", "switch", false]);
+
+    await installUpdate();
+    expect(await updaterInfo()).toMatchObject({
+      current_version: "1.0.0-beta.4",
+      package_channel: "beta",
+      preference: "beta",
+      relation: "same",
+      downloaded_version: null,
+      downloaded_intent: null,
+      switch: null,
+    });
+  });
+
+  it("取消切换只丢切换包、返回之后的信息；普通更新包与没有包时什么都不做", async () => {
+    vi.useFakeTimers();
+    waitingForBeta();
+    await prepareChannelSwitch();
+    await settle(downloadChannelSwitch("s-2", "1.0.0-beta.4"));
+    const info = await cancelChannelSwitch();
+    expect(info).toMatchObject({ downloaded_version: null, downloaded_channel: null, downloaded_intent: null, install_on_exit: false, switch: judged("ready") });
+    expect(await updaterInfo()).toEqual(info);
+    expect(await cancelChannelSwitch()).toEqual(info);
+
+    resetMocks();
+    await checkUpdate();
+    await settle(downloadUpdate("s-3"));
+    await setInstallOnExit(true);
+    expect(await cancelChannelSwitch()).toMatchObject({ downloaded_version: "0.2.0", downloaded_intent: "update", install_on_exit: true });
+  });
+
+  it("下载时目标变了、已追上或 404 报 update_not_available，不下包", async () => {
+    vi.useFakeTimers();
+    waitingForBeta();
+    await prepareChannelSwitch();
+    const events = await recordEvents();
+    setMockUpdateManifest("beta", published("1.0.0-beta.5"));
+    const changed = await rejection(settle(downloadChannelSwitch("s-4", "1.0.0-beta.4")));
+    expect(changed.code).toBe("update_not_available");
+    expect(changed.message).toContain("1.0.0-beta.5");
+    // 重查的结果照常落下
+    expect(await switchOf()).toEqual(judged("ready", "1.0.0-beta.5", null));
+
+    setMockUpdateManifest("beta", published("1.0.1-beta.1"));
+    expect((await rejection(settle(downloadChannelSwitch("s-5", "1.0.0-beta.5")))).code).toBe("update_not_available");
+    setMockUpdateManifest("beta", { state: "not_published" });
+    expect((await rejection(settle(downloadChannelSwitch("s-6", "1.0.0-beta.5")))).code).toBe("update_not_available");
+    expect(events).toEqual([]);
+    expect(await downloadedOf()).toEqual([null, null, null, false]);
+  });
+
+  it("下载时低于底线报 update_below_floor，不下包", async () => {
+    vi.useFakeTimers();
+    waitingForBeta();
+    await prepareChannelSwitch();
+    const events = await recordEvents();
+    setMockReleaseFloors({ beta: "1.0.0-beta.5", stable: null });
+    expect((await rejection(settle(downloadChannelSwitch("s-7", "1.0.0-beta.4")))).code).toBe("update_below_floor");
+    expect(events).toEqual([]);
+    expect(await downloadedOf()).toEqual([null, null, null, false]);
+  });
+
+  it("没有切换能力位与读不了本机数据都下完才发现：报错带 {version, channel}、不留包、按用意 switch 记进 refused，判定随之改变，改通道也不清掉；能力位先判", async () => {
+    vi.useFakeTimers();
+    waitingForBeta();
+    setMockSwitchTargetUnsupported(["1.0.0-beta.4"]);
+    setMockUpdateDataTooNew(["1.0.0-beta.4", "1.0.0-beta.5"]);
+    await prepareChannelSwitch();
+    const events = await recordEvents();
+    const unsupported = await rejection(settle(downloadChannelSwitch("s-8", "1.0.0-beta.4")));
+    expect([unsupported.code, unsupported.detail]).toEqual(["update_switch_target_unsupported", { version: "1.0.0-beta.4", channel: "beta" }]);
+    expect(events[events.length - 1]).toMatchObject({ kind: "stage" });
+    const first = { version: "1.0.0-beta.4", channel: "beta", reason: "target_unsupported", intent: "switch" };
+    expect(await updaterInfo()).toMatchObject({ downloaded_version: null, refused: [first], switch: judged("target_unsupported") });
+    expect(await prepareChannelSwitch()).toEqual({ judgment: judged("target_unsupported"), candidate: null });
+    // 已拒过的不再下载，判定当场报错
+    events.length = 0;
+    const again = await rejection(settle(downloadChannelSwitch("s-9", "1.0.0-beta.4")));
+    expect([again.code, again.detail]).toEqual(["update_switch_target_unsupported", { version: "1.0.0-beta.4", channel: "beta" }]);
+    expect(events).toEqual([]);
+
+    setMockUpdateManifest("beta", published("1.0.0-beta.5"));
+    const tooNew = await rejection(settle(downloadChannelSwitch("s-10", "1.0.0-beta.5")));
+    expect([tooNew.code, tooNew.detail]).toEqual(["update_data_too_new", { version: "1.0.0-beta.5", channel: "beta" }]);
+    const second = { version: "1.0.0-beta.5", channel: "beta", reason: "data_too_new", intent: "switch" };
+    expect(await updaterInfo()).toMatchObject({ downloaded_version: null, refused: [first, second], switch: judged("data_too_new", "1.0.0-beta.5", null) });
+
+    await setUpdateChannel("dev");
+    expect(await setUpdateChannel("beta")).toMatchObject({ refused: [first, second], switch: judged("unknown", null, null) });
+    expect(await prepareChannelSwitch()).toEqual({ judgment: judged("data_too_new", "1.0.0-beta.5", null), candidate: null });
+  });
+
+  it("已下载的切换包：已是最新时保留，目标通道发布了更高的版本时丢掉；还没有发布时不动；检查出自动更新候选或改通道时丢掉", async () => {
+    vi.useFakeTimers();
+    waitingForBeta();
+    await prepareChannelSwitch();
+    await settle(downloadChannelSwitch("s-11", "1.0.0-beta.4"));
+    expect(await checkUpdate()).toBeNull();
+    expect(await downloadedOf()).toEqual(["1.0.0-beta.4", "beta", "switch", false]);
+
+    setMockUpdateManifest("beta", { state: "not_published" });
+    expect(await checkUpdate()).toBeNull();
+    expect(await downloadedOf()).toEqual(["1.0.0-beta.4", "beta", "switch", false]);
+
+    setMockUpdateManifest("beta", published("1.0.0-beta.5"));
+    expect(await checkUpdate()).toBeNull();
+    expect(await downloadedOf()).toEqual([null, null, null, false]);
+
+    await settle(downloadChannelSwitch("s-12", "1.0.0-beta.5"));
+    setMockUpdateManifest("stable", published("1.0.0"));
+    expect(await checkUpdate()).toMatchObject({ version: "1.0.0", channel: "stable", switch: false });
+    expect(await downloadedOf()).toEqual([null, null, null, false]);
+    expect(await switchOf()).toEqual(judged("caught_up", "1.0.0-beta.5", null));
+
+    setMockUpdateManifest("stable", { state: "not_published" });
+    await prepareChannelSwitch();
+    await settle(downloadChannelSwitch("s-13", "1.0.0-beta.5"));
+    expect(await setUpdateChannel("stable")).toMatchObject({ downloaded_version: null, downloaded_intent: null });
+  });
+
+  it("下载期间检查出了自动更新候选：下完不收，报 update_not_available", async () => {
+    vi.useFakeTimers();
+    waitingForBeta();
+    await prepareChannelSwitch();
+    const pending = downloadChannelSwitch("s-14", "1.0.0-beta.4");
+    await vi.advanceTimersByTimeAsync(130);
+    setMockUpdateManifest("stable", published("1.0.0"));
+    await checkUpdate();
+    const outdated = await rejection(settle(pending));
+    expect([outdated.code, outdated.message]).toEqual(["update_not_available", "下载期间检查到更高版本 1.0.0，本次下载的 1.0.0-beta.4 已作废，请重新下载"]);
+    expect(await downloadedOf()).toEqual([null, null, null, false]);
+  });
+
+  it("下载中三条命令都报 update_busy，取消后以 cancelled 结束、不留包；偏好不比包的通道慢报 update_not_available；不支持报 updater_unsupported", async () => {
+    vi.useFakeTimers();
+    waitingForBeta();
+    await prepareChannelSwitch();
+    const pending = downloadChannelSwitch("s-15", "1.0.0-beta.4");
+    await vi.advanceTimersByTimeAsync(130);
+    expect((await rejection(prepareChannelSwitch())).code).toBe("update_busy");
+    expect((await rejection(downloadChannelSwitch("s-16", "1.0.0-beta.4"))).code).toBe("update_busy");
+    expect((await rejection(cancelChannelSwitch())).code).toBe("update_busy");
+    expect(await cancelTask("s-15")).toBe(true);
+    expect((await rejection(settle(pending))).code).toBe("cancelled");
+    expect(await downloadedOf()).toEqual([null, null, null, false]);
+
+    await setUpdateChannel("dev");
+    expect((await rejection(prepareChannelSwitch())).code).toBe("update_not_available");
+    expect((await rejection(downloadChannelSwitch("s-17", "1.0.0-beta.4"))).code).toBe("update_not_available");
+    // 没有检查发生：各通道结果仍是空的
+    expect((await updaterInfo()).channel_heads).toEqual([]);
+
+    setMockUpdaterUnsupported("debug_build");
+    for (const call of [() => prepareChannelSwitch(), () => downloadChannelSwitch("s-18", "1.0.0-beta.4"), () => cancelChannelSwitch()]) {
+      expect(await rejection(call())).toMatchObject({ code: "updater_unsupported", detail: { reason: "debug_build" } });
+    }
+  });
+
+  it("下载命令缺参数是 Tauri 的参数错误；底线与见过的版本设成别的通道的版本直接报错", async () => {
+    const missing = await rejection(invoke("download_channel_switch", { taskId: "s-19" }));
+    expect([missing.code, missing.message]).toEqual(["unknown", "invalid args `expectedVersion` for command `download_channel_switch`: missing required key expectedVersion"]);
+    expect(() => setMockReleaseFloors({ beta: "1.0.0" })).toThrow("不属于这个通道");
+    expect(() => setMockSeenUpdateVersion("stable", "1.0.0-beta.4")).toThrow("不属于这个通道");
+    expect(() => setMockSwitchTargetUnsupported(["beta.4"])).toThrow("认不出版本号");
+  });
+});
+
 // 键名逐个对应 Rust 命令形参的 camelCase 形式；对不上时 Tauri 以参数错误拒绝整条命令。
 describe("Tauri 窗口里的参数键", () => {
   beforeEach(() => {
@@ -733,6 +1024,9 @@ describe("Tauri 窗口里的参数键", () => {
     await downloadUpdate("u-9");
     await setInstallOnExit(false);
     await setUpdateChannel("beta");
+    await prepareChannelSwitch();
+    await downloadChannelSwitch("s-9", "1.0.0-beta.4");
+    await cancelChannelSwitch();
     expect(vi.mocked(tauriInvoke).mock.calls).toEqual([
       ["update_config", { afterLaunch: "keep", checkUpdates: true, defaultJava: "auto", notifiedUpdateVersion: "0.2.0" }],
       ["add_game_directory", { name: "HMCL", path: "D:\\HMCL\\.minecraft" }],
@@ -744,6 +1038,9 @@ describe("Tauri 窗口里的参数键", () => {
       ["download_update", { taskId: "u-9" }],
       ["set_install_on_exit", { enabled: false }],
       ["set_update_channel", { channel: "beta" }],
+      ["prepare_channel_switch", undefined],
+      ["download_channel_switch", { taskId: "s-9", expectedVersion: "1.0.0-beta.4" }],
+      ["cancel_channel_switch", undefined],
     ]);
   });
 });

@@ -383,6 +383,24 @@ describe("设置上的更新点", () => {
     expect(dotted()).toBe(expected);
   });
 
+  it("已下好的是切换包：点照样亮，读屏名写等待切换到哪个通道，不写有可用更新", async () => {
+    ipc.overrides.set("updater_info", () =>
+      info({
+        current_version: "1.0.0-dev.70",
+        package_channel: "dev",
+        preference: "beta",
+        relation: "waiting",
+        downloaded_version: "1.0.0-beta.4",
+        downloaded_channel: "beta",
+        downloaded_intent: "switch",
+        switch: { target_channel: "beta", state: "ready", version: "1.0.0-beta.4", date: null },
+      }),
+    );
+    await mount();
+    expect(item("settings").getAttribute("aria-label")).toBe("设置，等待切换到测试版");
+    expect(item("settings").querySelector(`.${styles.dot}`)).not.toBeNull();
+  });
+
   // jsdom 里动画不走帧：之后才亮的点停在入场起点上，看得出它从哪里起步
   const entrances: [string, "never" | "always", string][] = [
     ["平常从 0 弹出", "never", "scale(0)"],

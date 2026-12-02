@@ -90,6 +90,9 @@ const BUNDLE_SCRIPT = [
 // 下面三步是挡违规构建的闸，脚本同样逐行钉死（不含 shell 注释），理由与打包那一步相同：前面插一句 exit 0、
 // 命令后面接 || true、包进一个从不调用的函数，检查就不再执行，构建却照样成功。
 // 读出各通道已发布的版本：三条命令一条不少，模式只由分支定，beta 上是 release，别处的演练是 rehearsal。
+// 随后由同一份 heads 算出出厂底线，写进之后各步的环境给编译内嵌，再写成步骤输出给摘要。命令替换单独赋值，
+// floors 失败时这一步跟着失败；包进 echo 的话失败被吞掉，交出空的底线。
+const FLOORS_ENV_LINE = 'echo "PETALFALL_RELEASE_FLOORS=$floors" >> "$GITHUB_ENV"';
 const HEADS_SCRIPT = [
   'mode=release',
   'if [ "$GITHUB_REF" != refs/heads/beta ]; then',
@@ -98,6 +101,9 @@ const HEADS_SCRIPT = [
   'node .github/scripts/release-heads.mjs read "$GITHUB_REPOSITORY" "$HEADS"',
   'node .github/scripts/release-heads.mjs gate beta "$mode" "$VERSION" "$HEADS"',
   'node .github/scripts/release-heads.mjs data-format beta "$mode" "$HEADS" "$GITHUB_REPOSITORY"',
+  'floors="$(node .github/scripts/release-heads.mjs floors beta "$HEADS")"',
+  FLOORS_ENV_LINE,
+  'echo "floors=$floors" >> "$GITHUB_OUTPUT"',
 ];
 
 // 核对载荷头：读回的四项交给 release-heads.mjs payload 按源码核对，通过之后才写出给构建信息用的三项。
@@ -111,7 +117,17 @@ const PAYLOAD_SCRIPT = [
 ];
 
 // 核对内嵌的更新公钥：两个 .pub 文件都找，去掉首尾空白的写法与注入那一行相同；空串对 grep -F 处处命中、多行只要一行
-// 命中就算，所以先要求是一行 base64。
+// 命中就算，所以先要求是一行 base64。之后按原样找出厂底线，同样先判空。
+const FLOORS_CHECK = [
+  'if [ -z "$PETALFALL_RELEASE_FLOORS" ]; then',
+  'echo "::error::读出各通道已发布的版本那一步没有交出出厂底线"',
+  'exit 1',
+  'fi',
+  `if ! grep -qF -e "$PETALFALL_RELEASE_FLOORS" -- ${PETALFALL_EXE}; then`,
+  'echo "::error::Petalfall.exe 里没有内嵌出厂底线 $PETALFALL_RELEASE_FLOORS"',
+  'exit 1',
+  'fi',
+];
 const PUBKEYS_SCRIPT = [
   'for pub in .github/dev-updater.pub .github/release-updater.pub; do',
   `key="$(node -p "require('fs').readFileSync(process.argv[1], 'utf8').trim()" "$pub")"`,
@@ -124,6 +140,7 @@ const PUBKEYS_SCRIPT = [
   'exit 1',
   'fi',
   'done',
+  ...FLOORS_CHECK,
 ];
 
 const LOCKED_CLI_CALL = 'node .github/scripts/locked-cli.mjs app/pnpm-lock.yaml "$CLI_VERSION" > "$RUNNER_TEMP/tauri-cli.tsv"';
@@ -264,7 +281,7 @@ describe('beta 发布工作流的契约', () => {
   // 它要拿确定版本号定出的版本去比，又要在编译之前做完：排到注入公钥之后，挡下的版本已经白编了一遍。
   // 这一步多一个 if、continue-on-error，或脚本里少一条命令，不低于预览版、基础号已出过正式版、数据格式号倒退
   // 或单独摘进来的测试版照样签名发布。
-  it('确定版本号之后、注入公钥之前读出各通道已发布的版本，跑 read、gate beta、data-format beta', () => {
+  it('确定版本号之后、注入公钥之前读出各通道已发布的版本，跑 read、gate beta、data-format beta，再算出出厂底线', () => {
     const buildSteps = steps(LINES, 'build');
     const version = buildSteps.findIndex((step) => stepKeys(step).includes('id: version'));
     const heads = buildSteps.findIndex((step) => stepKeys(step).includes('id: heads'));
@@ -288,7 +305,7 @@ describe('beta 发布工作流的契约', () => {
     assert.deepEqual(
       codeOf(step.filter((line) => line.kind === 'content')),
       HEADS_SCRIPT,
-      '读出各通道已发布的版本的脚本变了：read、gate beta、data-format beta 少了一条，模式不再只由分支定，或插了让检查不执行的命令',
+      '读出各通道已发布的版本的脚本变了：read、gate beta、data-format beta 少了一条，模式不再只由分支定，出厂底线没写进环境或输出，或插了让检查不执行的命令',
     );
   });
 
@@ -351,7 +368,30 @@ describe('beta 发布工作流的契约', () => {
     assert.deepEqual(
       codeOf(pubkeys.filter((line) => line.kind === 'content')),
       PUBKEYS_SCRIPT,
-      '核对内嵌的更新公钥的脚本变了：两个 .pub 文件可能不再都在 Petalfall.exe 里找',
+      '核对内嵌的更新公钥的脚本变了：两个 .pub 文件与出厂底线可能不再都在 Petalfall.exe 里找',
+    );
+  });
+
+  // 出厂底线编进包里，立即切换到正式版时按它挡旧版本。它只能是 heads 那一步按验过签的版本算出的那一份：别处再写一次
+  // $GITHUB_ENV，或在作业、步骤的 env 里声明同名变量，编进包里的就换成了别的值，构建后的核对拿同一个变量去找，照样通过。
+  // 写进环境要排在打包之前才编得进去，核对要在打包之后；摘要取 heads 一步的输出，与写进环境的是同一个 $floors。
+  it('出厂底线只在读出各通道已发布的版本那一步写进 $GITHUB_ENV、恰好一次，打包之后核对，摘要取同一步的输出', () => {
+    assert.deepEqual(
+      CODE.filter((line) => line.toUpperCase().includes('PETALFALL_RELEASE_FLOORS')),
+      [FLOORS_ENV_LINE, ...FLOORS_CHECK.filter((line) => line.includes('PETALFALL_RELEASE_FLOORS'))],
+      '出厂底线在读出各通道已发布的版本与核对内嵌的更新公钥之外被写入、声明或读取',
+    );
+    const buildSteps = steps(LINES, 'build');
+    const at = (key) => buildSteps.findIndex((step) => stepKeys(step).includes(key));
+    const heads = at('id: heads');
+    const bundle = buildSteps.findIndex((step) => codeOf(step).includes(BUILD_COMMAND));
+    const check = at('name: 核对内嵌的更新公钥');
+    const info = at('id: info');
+    assert.ok(codeOf(buildSteps[heads]).includes(FLOORS_ENV_LINE), '出厂底线不再在读出各通道已发布的版本那一步写进环境');
+    assert.ok(heads < bundle && bundle < check && check < info, `顺序应为写进环境、打包、核对、写构建信息，实际排在第 ${[heads, bundle, check, info].join('、')} 步`);
+    assert.ok(
+      blockOf(buildSteps[info], 8, 'env').includes('RELEASE_FLOORS: ${{ steps.heads.outputs.floors }}'),
+      '写构建信息不再从读出各通道已发布的版本那一步取出厂底线，审批摘要里的底线可能不是编进包里的那一份',
     );
   });
 

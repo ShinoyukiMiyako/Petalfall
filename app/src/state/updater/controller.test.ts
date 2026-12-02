@@ -1,21 +1,36 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IpcError } from "../../ipc/errors";
-import type { UpdateChannel, UpdaterInfoDto } from "../../ipc/system";
+import type { SwitchJudgmentDto, SwitchState, UpdateChannel, UpdaterInfoDto } from "../../ipc/system";
 import { UpdaterController, type UpdaterPort } from "./controller";
 import type { UpdateInfo } from "./machine";
 
-const UPDATE: UpdateInfo = { version: "1.4.0", current_version: "1.3.2", notes: null, date: null, channel: "stable" };
+const UPDATE: UpdateInfo = { version: "1.4.0", current_version: "1.3.2", notes: null, date: null, channel: "stable", switch: false };
 
 function ipcError(code: string, message: string): Error & { code: string } {
   return Object.assign(new Error(message), { code });
 }
 
-const INFO: UpdaterInfoDto = { current_version: "1.3.2", supported: true, unsupported_reason: null, package_channel: "stable", preference: "stable", relation: "same", available: null, channel_heads: [], refused: [], downloaded_version: null, downloaded_channel: null, downloaded_intent: null, install_on_exit: false };
+const INFO: UpdaterInfoDto = { current_version: "1.3.2", supported: true, unsupported_reason: null, package_channel: "stable", preference: "stable", relation: "same", available: null, channel_heads: [], refused: [], downloaded_version: null, downloaded_channel: null, downloaded_intent: null, install_on_exit: false, switch: null };
 
 /** 写下偏好之后后端返回的信息：包是正式版（没有比它更慢的通道），候选与已下好的包都已清掉。 */
 function infoAfter(channel: UpdateChannel): UpdaterInfoDto {
   return { ...INFO, preference: channel, relation: channel === "stable" ? "same" : "following" };
 }
+
+/** 预览版 1.0.0-dev.60 等测试版，本次会话还没取过清单。 */
+const WAITING: UpdaterInfoDto = {
+  ...INFO,
+  current_version: "1.0.0-dev.60",
+  package_channel: "dev",
+  preference: "beta",
+  relation: "waiting",
+  switch: { target_channel: "beta", state: "unknown", version: null, date: null },
+};
+
+/** 立即切换的目标：后端 prepare_channel_switch 给出的 candidate。 */
+const TARGET: UpdateInfo = { version: "1.0.0-beta.4", current_version: "1.0.0-dev.60", notes: "测试版的说明", date: 1_700_000_000_000, channel: "beta", switch: true };
+
+const READY: SwitchJudgmentDto = { target_channel: "beta", state: "ready", version: "1.0.0-beta.4", date: 1_700_000_000_000 };
 
 function fakePort(overrides: Partial<UpdaterPort> = {}): UpdaterPort & { calls: string[] } {
   const calls: string[] = [];
@@ -43,6 +58,20 @@ function fakePort(overrides: Partial<UpdaterPort> = {}): UpdaterPort & { calls: 
     setChannel: async (channel) => {
       calls.push(`channel:${channel}`);
       return infoAfter(channel);
+    },
+    prepareSwitch: async () => {
+      calls.push("prepare");
+      return { judgment: READY, candidate: TARGET };
+    },
+    downloadSwitch: async (taskId, expectedVersion, onProgress, onSource) => {
+      calls.push(`switch:${taskId}:${expectedVersion}`);
+      onSource({ index: 0, count: 1, name: "default" });
+      onProgress(1200, 1200);
+      return TARGET;
+    },
+    cancelSwitch: async () => {
+      calls.push("cancel-switch");
+      return WAITING;
     },
     ...overrides,
   };
@@ -108,7 +137,7 @@ describe("UpdaterController", () => {
   it("不能检查的阶段调用 check 直接抛错，不发命令", async () => {
     const port = fakePort();
     const c = controllerWith(port);
-    c.sync({ current_version: "1.3.2", supported: false, unsupported_reason: "debug_build", package_channel: "stable", preference: "stable", relation: "same", available: null, channel_heads: [], refused: [], downloaded_version: null, downloaded_channel: null, downloaded_intent: null, install_on_exit: false });
+    c.sync({ current_version: "1.3.2", supported: false, unsupported_reason: "debug_build", package_channel: "stable", preference: "stable", relation: "same", available: null, channel_heads: [], refused: [], downloaded_version: null, downloaded_channel: null, downloaded_intent: null, install_on_exit: false, switch: null });
     await expect(c.check()).rejects.toThrow("unsupported");
     expect(port.calls).toEqual([]);
   });
@@ -324,7 +353,7 @@ describe("UpdaterController：同一个动作进行中再发起一次", () => {
       if (id === undefined) throw new Error("多要了任务 id");
       return id;
     });
-    c.sync({ current_version: "1.3.2", supported: true, unsupported_reason: null, package_channel: "stable", preference: "stable", relation: "same", available: UPDATE, channel_heads: [], refused: [], downloaded_version: null, downloaded_channel: null, downloaded_intent: null, install_on_exit: false });
+    c.sync({ current_version: "1.3.2", supported: true, unsupported_reason: null, package_channel: "stable", preference: "stable", relation: "same", available: UPDATE, channel_heads: [], refused: [], downloaded_version: null, downloaded_channel: null, downloaded_intent: null, install_on_exit: false, switch: null });
     void c.download();
     await expect(c.download()).rejects.toThrow("当前阶段 downloading 不能开始下载");
     await c.cancelDownload();
@@ -339,7 +368,7 @@ describe("UpdaterController：同一个动作进行中再发起一次", () => {
       },
     });
     const c = controllerWith(port);
-    c.sync({ current_version: "1.3.2", supported: true, unsupported_reason: null, package_channel: "stable", preference: "stable", relation: "same", available: null, channel_heads: [], refused: [], downloaded_version: "1.4.0", downloaded_channel: "stable", downloaded_intent: "update", install_on_exit: false });
+    c.sync({ current_version: "1.3.2", supported: true, unsupported_reason: null, package_channel: "stable", preference: "stable", relation: "same", available: null, channel_heads: [], refused: [], downloaded_version: "1.4.0", downloaded_channel: "stable", downloaded_intent: "update", install_on_exit: false, switch: null });
     void c.install();
     await expect(c.install()).rejects.toThrow("当前阶段 installing 不能安装更新");
     expect(port.calls).toEqual(["install"]);
@@ -599,5 +628,260 @@ describe("UpdaterController：更新源没跟上与下载被拒", () => {
     await c.download();
     expect(c.getState().phase).toEqual({ kind: "download_failed", update: UPDATE, reason: "已有更新包正在下载或安装，请等待完成", signature: false, network: null, sourcesTried: 1, refusal: null });
     expect(console.error).toHaveBeenCalledTimes(1);
+  });
+
+  it("普通下载报 update_not_available：沿用可以重试的下载失败，不算切换的拒绝", async () => {
+    const c = controllerWith(fakePort({ download: async () => Promise.reject(new IpcError("update_not_available", "重新检查后已无可用更新")) }));
+    await c.check();
+    await c.download();
+    expect(c.getState().phase).toMatchObject({ kind: "download_failed", refusal: null });
+  });
+});
+
+/** 等待中、本次会话还没检查过（阶段 idle）的执行者。 */
+function waitingWith(port: UpdaterPort): UpdaterController {
+  const c = new UpdaterController(port, () => 42_000, () => "task-1");
+  c.sync(WAITING);
+  return c;
+}
+
+describe("UpdaterController：立即切换的判定", () => {
+  it("ready：进入带 switch 的 available，候选就是后端给的那一个，判定替换进通道信息；只调一次判定命令", async () => {
+    const port = fakePort();
+    const c = waitingWith(port);
+    const seen: string[] = [];
+    c.subscribe(() => seen.push(c.getState().phase.kind));
+    await c.prepareSwitch();
+    const state = c.getState();
+    expect(state.phase).toEqual({ kind: "available", update: TARGET });
+    expect(state.phase.kind === "available" && state.phase.update).toBe(TARGET);
+    expect(state.switchReturn).toEqual({ kind: "idle" });
+    expect(state.channels?.switch).toEqual(READY);
+    expect(seen).toEqual(["checking", "available"]);
+    expect(port.calls).toEqual(["prepare"]);
+  });
+
+  it("从已是最新点：放弃之后回到原来那次检查的时刻，不调后端", async () => {
+    const port = fakePort({
+      check: async () => {
+        port.calls.push("check");
+        return null;
+      },
+    });
+    const c = new UpdaterController(port, () => 9_000, () => "task-1");
+    c.sync(WAITING);
+    await c.check();
+    expect(c.getState().phase).toEqual({ kind: "up_to_date", checkedAt: 9_000 });
+    await c.prepareSwitch();
+    c.abandonSwitch();
+    expect(c.getState().phase).toEqual({ kind: "up_to_date", checkedAt: 9_000 });
+    expect(c.getState().switchReturn).toBeNull();
+    expect(port.calls).toEqual(["check", "prepare"]);
+  });
+
+  it("不是 ready 的判定：回到点之前的阶段，判定替换进通道信息，不再调别的命令", async () => {
+    const states: SwitchState[] = ["unknown", "not_published", "below_floor", "data_too_new", "target_unsupported", "check_failed"];
+    for (const judgedState of states) {
+      const judgment: SwitchJudgmentDto = { target_channel: "beta", state: judgedState, version: "1.0.0-beta.2", date: null };
+      const port = fakePort({
+        prepareSwitch: async () => {
+          port.calls.push("prepare");
+          return { judgment, candidate: null };
+        },
+      });
+      const c = waitingWith(port);
+      await c.prepareSwitch();
+      expect(c.getState().phase).toEqual({ kind: "idle" });
+      expect(c.getState().channels?.switch).toEqual(judgment);
+      expect(port.calls).toEqual(["prepare"]);
+    }
+  });
+
+  it("caught_up：回到点之前的阶段，紧接着照常检查一次", async () => {
+    const newer: UpdateInfo = { ...UPDATE, version: "1.0.0", current_version: "1.0.0-dev.60", channel: "beta" };
+    const port = fakePort({
+      prepareSwitch: async () => {
+        port.calls.push("prepare");
+        return { judgment: { target_channel: "beta", state: "caught_up", version: "1.0.0-beta.9", date: null }, candidate: null };
+      },
+      check: async () => {
+        port.calls.push("check");
+        return newer;
+      },
+    });
+    const c = waitingWith(port);
+    await c.prepareSwitch();
+    expect(port.calls).toEqual(["prepare", "check"]);
+    expect(c.getState().phase).toEqual({ kind: "available", update: newer });
+  });
+
+  it("检查本身失败照 check 落进 check_failed：网络类带种类，更新源没跟上带通道", async () => {
+    const network = waitingWith(fakePort({ prepareSwitch: async () => Promise.reject(new IpcError("update_check_failed", "error sending request", { network: "connect" })) }));
+    await expect(network.prepareSwitch()).resolves.toBeUndefined();
+    expect(network.getState().phase).toEqual({ kind: "check_failed", message: "error sending request", network: "connect", staleChannel: null });
+    const stale = waitingWith(fakePort({ prepareSwitch: async () => Promise.reject(new IpcError("update_source_stale", "旧", { channel: "beta", offered: [], seen: "1.0.0-beta.4" })) }));
+    await stale.prepareSwitch();
+    expect(stale.getState().phase).toEqual({ kind: "check_failed", message: "旧", network: null, staleChannel: "beta" });
+  });
+
+  it("update_superseded 或期间改了通道：作废回到 idle，不回点之前的阶段，不写错误日志", async () => {
+    const superseded = new UpdaterController(fakePort({ check: async () => null, prepareSwitch: async () => Promise.reject(new IpcError("update_superseded", "x")) }), () => 5, () => "t");
+    superseded.sync(WAITING);
+    await superseded.check();
+    await superseded.prepareSwitch();
+    expect(superseded.getState().phase).toEqual({ kind: "idle" });
+
+    const answer = pending<{ judgment: SwitchJudgmentDto; candidate: UpdateInfo | null }>();
+    const c = waitingWith(fakePort({ prepareSwitch: () => answer.promise }));
+    const preparing = c.prepareSwitch();
+    await c.setChannel("dev");
+    answer.resolve({ judgment: READY, candidate: TARGET });
+    await preparing;
+    expect(c.getState().phase).toEqual({ kind: "idle" });
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it("update_busy、updater_unsupported、update_not_available：回到点之前的阶段，原错误抛给调用方", async () => {
+    for (const code of ["update_busy", "updater_unsupported", "update_not_available"]) {
+      const port = fakePort({ check: async () => Promise.reject(ipcError("update_check_failed", "无法连接")), prepareSwitch: async () => Promise.reject(ipcError(code, code)) });
+      const c = waitingWith(port);
+      await c.check();
+      const failed = c.getState().phase;
+      expect(failed.kind).toBe("check_failed");
+      await expect(c.prepareSwitch()).rejects.toMatchObject({ code });
+      expect(c.getState().phase).toBe(failed);
+    }
+  });
+
+  it("判定为 ready 却没给候选：先离开检查中，再把违约抛给调用方", async () => {
+    const c = waitingWith(fakePort({ prepareSwitch: async () => ({ judgment: READY, candidate: null }) }));
+    await expect(c.prepareSwitch()).rejects.toThrow("后端却没给出要切换到的版本");
+    expect(c.getState().phase).toEqual({ kind: "idle" });
+  });
+
+  it("只能在 idle、up_to_date、check_failed 点：别的阶段直接抛错，不调命令", async () => {
+    const port = fakePort();
+    const c = waitingWith(port);
+    await c.check();
+    expect(c.getState().phase.kind).toBe("available");
+    await expect(c.prepareSwitch()).rejects.toThrow("当前阶段 available 不能切换更新通道");
+    expect(port.calls).toEqual(["check"]);
+  });
+});
+
+describe("UpdaterController：立即切换的下载、取消与放弃", () => {
+  it("切换下载只调 downloadSwitch，带的是阶段里的版本；返回的版本原样进 ready", async () => {
+    const port = fakePort();
+    const c = waitingWith(port);
+    await c.prepareSwitch();
+    await expect(c.download()).rejects.toThrow("下载要走 downloadSwitch");
+    await c.downloadSwitch();
+    expect(port.calls).toEqual(["prepare", "switch:task-1:1.0.0-beta.4"]);
+    expect(c.getState().phase).toEqual({ kind: "ready", update: TARGET });
+    expect(c.getState().switchReturn).toBeNull();
+  });
+
+  it("普通下载从不调 downloadSwitch；普通的阶段里调 downloadSwitch 直接抛错", async () => {
+    const port = fakePort();
+    const c = controllerWith(port);
+    await c.check();
+    await expect(c.downloadSwitch()).rejects.toThrow("当前阶段 available 没有可下载的切换目标");
+    await c.download();
+    expect(port.calls).toEqual(["check", "download:task-1"]);
+  });
+
+  it("四个拒绝类错误码落进不能重试的 download_failed，refusal 一一对应", async () => {
+    const cases = [
+      ["update_data_too_new", "data_too_new"],
+      ["update_switch_target_unsupported", "target_unsupported"],
+      ["update_below_floor", "below_floor"],
+      ["update_not_available", "target_changed"],
+    ] as const;
+    for (const [code, refusal] of cases) {
+      const port = fakePort({
+        downloadSwitch: async (taskId, expectedVersion) => {
+          port.calls.push(`switch:${taskId}:${expectedVersion}`);
+          throw new IpcError(code, `${code} 的原文`);
+        },
+      });
+      const c = waitingWith(port);
+      await c.prepareSwitch();
+      await c.downloadSwitch();
+      expect(c.getState().phase).toEqual({ kind: "download_failed", update: TARGET, reason: `${code} 的原文`, signature: false, network: null, sourcesTried: 1, refusal });
+      await expect(c.downloadSwitch()).rejects.toThrow("当前阶段 download_failed 不能开始下载");
+      expect(port.calls).toEqual(["prepare", "switch:task-1:1.0.0-beta.4"]);
+    }
+  });
+
+  it("能重试的失败再下：带的仍是同一版；取消回到带 switch 的 available", async () => {
+    const answers = [ipcError("update_download_failed", "连接被重置"), ipcError("cancelled", "已取消")];
+    const port = fakePort({
+      downloadSwitch: async (taskId, expectedVersion) => {
+        port.calls.push(`switch:${taskId}:${expectedVersion}`);
+        const next = answers.shift();
+        if (next === undefined) return TARGET;
+        throw next;
+      },
+    });
+    const c = waitingWith(port);
+    await c.prepareSwitch();
+    await c.downloadSwitch();
+    expect(c.getState().phase).toMatchObject({ kind: "download_failed", update: TARGET, refusal: null });
+    await c.downloadSwitch();
+    expect(c.getState().phase).toEqual({ kind: "available", update: TARGET });
+    expect(c.getState().switchReturn).toEqual({ kind: "idle" });
+    expect(port.calls).toEqual(["prepare", "switch:task-1:1.0.0-beta.4", "switch:task-1:1.0.0-beta.4"]);
+  });
+
+  it("切换下载中改通道：先取消，等下载命令返回，再写偏好", async () => {
+    const download = pending<UpdateInfo>();
+    const port = fakePort({
+      downloadSwitch: (taskId, expectedVersion) => {
+        port.calls.push(`switch:${taskId}:${expectedVersion}`);
+        return download.promise;
+      },
+    });
+    const c = waitingWith(port);
+    await c.prepareSwitch();
+    const downloading = c.downloadSwitch();
+    const changing = c.setChannel("dev");
+    await flush();
+    expect(port.calls).toEqual(["prepare", "switch:task-1:1.0.0-beta.4", "cancel:task-1"]);
+    download.reject(ipcError("cancelled", "已取消"));
+    await changing;
+    await downloading;
+    expect(port.calls).toEqual(["prepare", "switch:task-1:1.0.0-beta.4", "cancel:task-1", "channel:dev"]);
+    expect(c.getState().phase).toEqual({ kind: "idle" });
+  });
+
+  it("取消切换：只在带 switch 的 ready 调后端，拿返回的信息同步后回到 idle，偏好与代次都不动", async () => {
+    const port = fakePort();
+    const c = waitingWith(port);
+    await c.prepareSwitch();
+    await expect(c.cancelSwitch()).rejects.toThrow("当前阶段 available 没有已下载的切换包");
+    await c.downloadSwitch();
+    await c.cancelSwitch();
+    expect(port.calls).toEqual(["prepare", "switch:task-1:1.0.0-beta.4", "cancel-switch"]);
+    expect(c.getState()).toMatchObject({ phase: { kind: "idle" }, channels: { preference: "beta" }, channelCheckDue: null });
+
+    const plain = fakePort();
+    const regular = controllerWith(plain);
+    await regular.check();
+    await regular.download();
+    expect(regular.getState().phase.kind).toBe("ready");
+    await expect(regular.cancelSwitch()).rejects.toThrow("当前阶段 ready 没有已下载的切换包");
+    expect(plain.calls).toEqual(["check", "download:task-1"]);
+  });
+
+  it("放弃只在带 switch 的 available、download_failed：别的阶段抛错", async () => {
+    const c = controllerWith(fakePort());
+    expect(() => c.abandonSwitch()).toThrow("当前阶段 idle 没有可放弃的切换目标");
+    await c.check();
+    expect(() => c.abandonSwitch()).toThrow("当前阶段 available 没有可放弃的切换目标");
+    const failing = waitingWith(fakePort({ downloadSwitch: async () => Promise.reject(ipcError("update_below_floor", "低于底线")) }));
+    await failing.prepareSwitch();
+    await failing.downloadSwitch();
+    failing.abandonSwitch();
+    expect(failing.getState().phase).toEqual({ kind: "idle" });
   });
 });
