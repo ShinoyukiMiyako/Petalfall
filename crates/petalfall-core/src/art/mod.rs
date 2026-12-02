@@ -229,6 +229,9 @@ struct Inner {
     opener: JarOpener,
     state: Mutex<State>,
     refreshing: tokio::sync::Mutex<()>,
+    /// 准备披风（读缓存或下载、落盘、登记）持读锁，清理披风缓存持写锁。清理按登记表决定留哪些，不排开的话，
+    /// 一张刚落盘、还没登记的披风会被当成没人用的删掉。
+    capes_io: tokio::sync::RwLock<()>,
 }
 
 /// 原版材质服务。
@@ -298,6 +301,7 @@ impl TextureService {
                     previous: HashMap::new(),
                 }),
                 refreshing: tokio::sync::Mutex::new(()),
+                capes_io: tokio::sync::RwLock::new(()),
             }),
         }
     }
@@ -785,6 +789,7 @@ impl TextureService {
     /// 准备一张远程披风：缓存里已有且合规就直接用，否则下载（时限与大小上限同皮肤）、校验、原子落盘到
     /// `capes/<sha1(url)>.png`，然后登记给协议的 `/cape/` 路径。任何一步失败都记 warn 并返回 None，界面不画披风。
     pub async fn cape_info(&self, cape: &CapeRef) -> Option<CapeInfo> {
+        let _preparing = self.inner.capes_io.read().await;
         let key = remote::sha1_hex(cape.url.as_bytes());
         let path = self.capes_dir().join(format!("{key}.png"));
         if !self.cached_cape(&path).await {
@@ -856,12 +861,15 @@ impl TextureService {
         Some(())
     }
 
-    /// 删掉不再被任何账户引用的披风缓存。正版账户拥有但没穿的那几件的预览也在这时删掉，下次打开弹窗再下。
+    /// 删掉不再被任何账户引用的披风缓存。正版账户拥有但没穿的那几件的预览在下次启动时删掉，下次打开弹窗再下；
+    /// 本次运行里登记过的留着：前端可能已经拿着它们的键，删了文件取图就是 404。
     pub async fn prune_capes(&self, current_urls: &[String]) {
-        let keep: Vec<String> = current_urls
+        let _pruning = self.inner.capes_io.write().await;
+        let mut keep: Vec<String> = current_urls
             .iter()
             .map(|url| remote::sha1_hex(url.as_bytes()))
             .collect();
+        keep.extend(lock(&self.inner.state).capes.keys().cloned());
         let dir = self.capes_dir();
         let pruned = tokio::task::spawn_blocking(move || remote::prune_except(&dir, &keep)).await;
         match pruned {

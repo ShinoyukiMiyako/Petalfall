@@ -725,7 +725,7 @@ fn cape_ref(url: &str) -> CapeRef {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn cape_cache_follows_the_url_and_only_current_capes_survive_pruning() {
+async fn cape_cache_follows_the_url_and_pruning_keeps_current_and_registered_capes() {
     let fx = fixture();
     let server = cape_server().await;
     let url_a = format!("{}/cape-a.png", server.uri());
@@ -813,13 +813,28 @@ async fn cape_cache_follows_the_url_and_only_current_capes_survive_pruning() {
         .count();
     assert_eq!(fetched_a, 1, "a 只下过一次");
 
-    // 「下次启动」：只留账户上记着的那件，皮肤缓存不归它管。
+    // 本次运行里登记过的不删：a 不在账户上，但前端可能已经拿着它的键。
+    fx.service.prune_capes(std::slice::from_ref(&url_b)).await;
+    assert!(file_a.is_file(), "本次登记过的预览留到下次启动");
+    assert_eq!(
+        fx.service
+            .respond(&format!("/cape/{}.png", a.sha1), None)
+            .await
+            .status(),
+        200
+    );
+
+    // 「下次启动」：登记表是空的，只留账户上记着的那件，皮肤缓存不归它管。
     let skin = put_cached_skin(
         fx.cache.parent().unwrap(),
         "https://textures.example/skin",
         &png(64, 64, |_, _| PINK),
     );
-    fx.service.prune_capes(std::slice::from_ref(&url_b)).await;
+    let relaunched = TextureService::new(
+        fx.cache.clone(),
+        petalfall_base::http::build_client().unwrap(),
+    );
+    relaunched.prune_capes(std::slice::from_ref(&url_b)).await;
     assert!(!file_a.exists());
     assert!(file_b.is_file());
     assert!(
