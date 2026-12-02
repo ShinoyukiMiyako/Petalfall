@@ -597,14 +597,6 @@ impl MicrosoftAuth {
             .await
     }
 
-    /// 读档案里此刻启用的皮肤（换皮肤之后读回用）：GET /minecraft/profile，经令牌链同样的重试；
-    /// 404 报 MinecraftProfileNotFound。
-    pub async fn active_profile_skin(&self, minecraft_token: &str) -> Result<Option<SkinRef>> {
-        let read = self.chain_step("读回游戏档案", || self.fetch_profile(minecraft_token));
-        let profile = self.cancellable(read).await?;
-        Ok(profile.textures.skin)
-    }
-
     /// 读一次完整档案（名字、当前皮肤与披风、拥有的全部披风）。只读，按重试策略重试，与令牌链的「获取游戏档案」
     /// 同一请求与错误映射：404 报 MinecraftProfileNotFound，5xx 与 429 报 ServiceUnavailable。
     pub async fn fetch_minecraft_profile(&self, minecraft_token: &str) -> Result<MinecraftProfile> {
@@ -2568,40 +2560,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn active_profile_skin_reads_back_with_the_chain_retry() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/minecraft/profile"))
-            .respond_with(ResponseTemplate::new(503))
-            .up_to_n_times(1)
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/minecraft/profile"))
-            .and(header("authorization", "Bearer MC-TOKEN"))
-            .respond_with(profile_reply(json!([
-                { "id": "new", "state": "ACTIVE", "url": NEW_SKIN_URL, "variant": "CLASSIC" }
-            ])))
-            .mount(&server)
-            .await;
-
-        let skin = auth_for(&server)
-            .with_retry(three_attempts())
-            .active_profile_skin("MC-TOKEN")
-            .await
-            .unwrap();
-        assert_eq!(
-            skin,
-            Some(SkinRef {
-                url: NEW_SKIN_URL.into(),
-                model: SkinModel::Wide,
-            })
-        );
-        assert_eq!(hits(&server, "/minecraft/profile").await, 2);
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn active_profile_skin_without_a_profile_is_profile_not_found() {
+    async fn fetch_minecraft_profile_without_a_profile_is_profile_not_found() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/minecraft/profile"))
@@ -2610,7 +2569,7 @@ mod tests {
             .await;
 
         let err = auth_for(&server)
-            .active_profile_skin("MC-TOKEN")
+            .fetch_minecraft_profile("MC-TOKEN")
             .await
             .unwrap_err();
         assert!(

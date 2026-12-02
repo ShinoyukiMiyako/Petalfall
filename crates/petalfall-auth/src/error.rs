@@ -168,7 +168,7 @@ pub enum AuthError {
         message: String,
     },
 
-    /// 外置验证服务器不允许从落樱上传这种材质。`texture` 为 "skin"（二期加 "cape"）。
+    /// 外置验证服务器不允许从落樱上传这种材质。`texture` 为 "skin" 或 "cape"。
     #[error(
         "验证服务器不允许从{}上传{}",
         petalfall_base::brand::APP_NAME,
