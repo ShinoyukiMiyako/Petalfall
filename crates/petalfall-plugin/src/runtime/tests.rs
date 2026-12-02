@@ -11,10 +11,10 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
-use super::dispatch::{self, Call, Plugin, RateLimits, Target};
+use super::dispatch::{self, Call, Plugin, RateLimits, Refused, Target};
 use super::wasmi_engine::{CallLimits, Sandbox, SandboxConfig};
 use super::*;
-use crate::host::{HostCall, HostError, HostFuture, LogLevel, NotifyLevel};
+use crate::host::{HostCall, HostFuture, LogLevel, NotifyLevel};
 use crate::{Grants, HostServices, abi, parse_manifest};
 
 /// 只够拼出测试用模块的最小 WASM 二进制编码。
@@ -807,10 +807,15 @@ async fn rate_windows_slide_per_kind() {
         level: NotifyLevel::Info,
         text: "x".into(),
     };
+    let notify_refused = |first| Refused {
+        what: "通知",
+        limit: limits::NOTIFY_PER_MINUTE,
+        first,
+    };
     for _ in 0..limits::NOTIFY_PER_MINUTE {
         assert_eq!(rates.admit(&notify), Ok(()));
     }
-    assert_eq!(rates.admit(&notify), Err(HostError::RateLimited));
+    assert_eq!(rates.admit(&notify), Err(notify_refused(true)));
 
     let fetch =
         HostCall::from_wire(br#"{"method":"net.fetch","args":{"url":"https://example.org/"}}"#)
@@ -818,16 +823,28 @@ async fn rate_windows_slide_per_kind() {
     for _ in 0..limits::FETCH_PER_MINUTE {
         assert_eq!(rates.admit(&fetch), Ok(()));
     }
-    assert_eq!(rates.admit(&fetch), Err(HostError::RateLimited));
+    assert_eq!(
+        rates.admit(&fetch),
+        Err(Refused {
+            what: "联网",
+            limit: limits::FETCH_PER_MINUTE,
+            first: true,
+        })
+    );
     // 存储不限频。
     for _ in 0..200 {
         assert_eq!(rates.admit(&HostCall::InstancesList), Ok(()));
     }
 
     tokio::time::advance(Duration::from_secs(59)).await;
-    assert_eq!(rates.admit(&notify), Err(HostError::RateLimited));
+    // 连着被拒只有头一次要记日志。
+    assert_eq!(rates.admit(&notify), Err(notify_refused(false)));
     tokio::time::advance(Duration::from_secs(1)).await;
-    assert_eq!(rates.admit(&notify), Ok(()));
+    for _ in 0..limits::NOTIFY_PER_MINUTE {
+        assert_eq!(rates.admit(&notify), Ok(()));
+    }
+    // 放行过之后再被拒，又算头一次。
+    assert_eq!(rates.admit(&notify), Err(notify_refused(true)));
 }
 
 #[test]

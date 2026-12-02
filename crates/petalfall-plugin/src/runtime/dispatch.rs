@@ -19,7 +19,7 @@ use super::CallError;
 use super::wasmi_engine::{Answer, CallLimits, Queued, Sandbox, StepOutcome, millis};
 use crate::abi;
 use crate::capability::{self, API_LEVEL, ApiSurface};
-use crate::host::{CallerInfo, HostCall, HostError, HostServices};
+use crate::host::{CallerInfo, HostCall, HostError, HostServices, LogLevel};
 use crate::limits;
 use crate::manifest::PluginId;
 use crate::permission::{Grants, HostPattern};
@@ -29,9 +29,26 @@ use crate::runtime::ViewEvent;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
+struct Window {
+    admitted: VecDeque<Instant>,
+    /// 上一次判定是拒绝。连着被拒只有头一次记日志：狂发的插件不能把日志刷满。
+    refusing: bool,
+}
+
+#[derive(Default)]
 struct Windows {
-    notify: VecDeque<Instant>,
-    fetch: VecDeque<Instant>,
+    notify: Window,
+    fetch: Window,
+}
+
+/// 被限频拒掉的一次调用。
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Refused {
+    /// 调用种类，写进日志。
+    pub what: &'static str,
+    pub limit: u32,
+    /// 是连着被拒的头一次：只有这一次记日志。
+    pub first: bool,
 }
 
 /// 一个插件的限频窗口。挂在运行时上按插件 id 共用，不随实例走：实例作废重建后次数照算，
@@ -40,24 +57,27 @@ struct Windows {
 pub(super) struct RateLimits(Mutex<Windows>);
 
 impl RateLimits {
-    pub(super) fn admit(&self, call: &HostCall) -> Result<(), HostError> {
+    pub(super) fn admit(&self, call: &HostCall) -> Result<(), Refused> {
         let mut windows = self.0.lock().expect("限频窗口的锁不会在持锁时崩溃");
-        let (window, limit) = match call {
-            HostCall::Notify { .. } => (&mut windows.notify, limits::NOTIFY_PER_MINUTE),
-            HostCall::Fetch(_) => (&mut windows.fetch, limits::FETCH_PER_MINUTE),
+        let (window, what, limit) = match call {
+            HostCall::Notify { .. } => (&mut windows.notify, "通知", limits::NOTIFY_PER_MINUTE),
+            HostCall::Fetch(_) => (&mut windows.fetch, "联网", limits::FETCH_PER_MINUTE),
             _ => return Ok(()),
         };
         let now = Instant::now();
         while window
+            .admitted
             .front()
             .is_some_and(|at| now.duration_since(*at) >= RATE_WINDOW)
         {
-            window.pop_front();
+            window.admitted.pop_front();
         }
-        if window.len() >= limit as usize {
-            return Err(HostError::RateLimited);
+        if window.admitted.len() >= limit as usize {
+            let first = !std::mem::replace(&mut window.refusing, true);
+            return Err(Refused { what, limit, first });
         }
-        window.push_back(now);
+        window.refusing = false;
+        window.admitted.push_back(now);
         Ok(())
     }
 }
@@ -88,12 +108,28 @@ impl<H: HostServices> Plugin<H> {
             Err(err) => return Admission::Ready(Err(err)),
         };
         // 先判权限再计次：没有权限的调用不占限频的名额。
-        if let Err(err) = self
-            .grants
-            .check(caller, &call)
-            .and_then(|()| self.rates.admit(&call))
-        {
+        if let Err(err) = self.grants.check(caller, &call) {
             return Admission::Ready(Err(err));
+        }
+        if let Err(refused) = self.rates.admit(&call) {
+            // 被拒的调用到不了宿主，限额命中只能在这里记：会话日志与插件日志各一行。
+            if refused.first {
+                tracing::warn!(
+                    plugin = self.id.as_str(),
+                    kind = refused.what,
+                    limit = refused.limit,
+                    "插件超过每分钟的调用上限，次数回落前的调用被拒绝"
+                );
+                self.host.log(
+                    &self.id,
+                    LogLevel::Warn,
+                    &format!(
+                        "{}超过每分钟 {} 次的上限，次数回落前的{}调用被拒绝",
+                        refused.what, refused.limit, refused.what
+                    ),
+                );
+            }
+            return Admission::Ready(Err(HostError::RateLimited));
         }
         match call {
             HostCall::SettingsGet { key } => {

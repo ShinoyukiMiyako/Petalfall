@@ -1372,6 +1372,15 @@ mod tests {
             "{}",
             log.text
         );
+        // 宿主自己记下限额命中，连着被拒的七次只记一行。
+        assert_eq!(
+            log.text
+                .matches("通知超过每分钟 3 次的上限，次数回落前的通知调用被拒绝")
+                .count(),
+            1,
+            "{}",
+            log.text
+        );
     }
 
     #[tokio::test]
