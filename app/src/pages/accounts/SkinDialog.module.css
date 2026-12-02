@@ -13,6 +13,11 @@
   gap: var(--sk-space-12);
 }
 
+/* 窄档弹窗宽不够两格并排放下大立绘：上下排，各占整行 */
+:global(:root[data-sk-tier="compact"]) .stages {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 /* 两格同高（网格同一行），立绘脚底贴着各自的底边：大小两个立绘站在同一条地面上 */
 .stage {
   display: flex;
@@ -25,6 +30,18 @@
   padding: var(--sk-space-12) var(--sk-space-12) var(--sk-space-20);
   border-radius: var(--sk-r-lg);
   background: var(--sk-bg-2);
+  /* 拖放高亮用描边画在格子内侧：不占布局，出现时立绘不被挤动 */
+  outline: 1.5px dashed transparent;
+  outline-offset: -1.5px;
+  transition:
+    outline-color var(--sk-dur-hover) var(--sk-ease),
+    background-color var(--sk-dur-hover) var(--sk-ease);
+}
+
+/* 文件拖动经过窗口：松开后图片放进新皮肤这一格 */
+.stage[data-over] {
+  outline-color: var(--sk-accent-line);
+  background: var(--sk-accent-soft);
 }
 
 .caption {

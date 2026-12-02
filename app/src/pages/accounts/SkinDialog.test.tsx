@@ -1,20 +1,28 @@
 // @vitest-environment jsdom
 // @module-tag heavy-page
-// 「更换皮肤」弹窗：从账户页聚光卡打开，选图做成草稿与预览、选体型，上传与恢复默认的各种结局。
-// 系统选择文件对话框按发现页的写法桩掉；换皮肤的四条命令都由用例改写，不落到假后端（它按自己的账户表校验）。
+// 「更换皮肤」弹窗：从账户页聚光卡打开，选图（或拖入）做成草稿与预览、选体型，上传与恢复默认的各种结局，
+// 成功通知上的「换回上一张」，以及限流之后的冷却。
+// 系统选择文件对话框按发现页的写法桩掉，窗口拖放经替身窗口端口发；换皮肤的四条命令都由用例改写，
+// 不落到假后端（它按自己的账户表校验）。
+import { visualElementStore } from "framer-motion";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import type { AccountDto } from "../../ipc/accounts";
 import { IpcError } from "../../ipc/errors";
-import type { SkinChangeDto, SkinDraftDto, SkinUploadOptionsDto } from "../../ipc/skins";
+import type { PreviousSkinDto, SkinChangeDto, SkinChangeNote, SkinDraftDto, SkinUploadOptionsDto } from "../../ipc/skins";
 import { APP_NAME } from "../../lib/app-info";
 import { NO_ART, setArtStatus } from "../../mc/art";
 import { clearArtCache } from "../../mc/useArt";
 import { OverlayRoot } from "../../shell/overlay";
 import { pickFile } from "../../shell/platform";
-import { ShellProvider } from "../../shell/shell";
+import { ShellProvider, useShell, type ShellApi } from "../../shell/shell";
+import { WindowPortProvider, browserWindowPort, type WindowDropEvent, type WindowPort } from "../../shell/window";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
+import type { Toast } from "../../state/toasts";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { accountDto, bootOverrides, callsOf, deferred, resetRecorder, settle } from "../../test/launcher";
@@ -51,14 +59,18 @@ const CHANGED: SkinChangeDto = { skin: { kind: "remote", sha1: "89abcdef01234567
 
 let view: Rendered | undefined;
 let launcher: LauncherApi;
+let shell: ShellApi;
 let accounts: AccountDto[];
 let currentUuid: string;
 let net: { onLine: boolean; clipboard: { writeText: ReturnType<typeof vi.fn> }; userAgent: string };
 /** 取图请求的地址，按先后。 */
 let fetched: string[];
+let dropHandlers: ((event: WindowDropEvent) => void)[];
+let port: WindowPort;
 
 function Probe() {
   launcher = useLauncher();
+  shell = useShell();
   return null;
 }
 
@@ -77,13 +89,15 @@ const flush = () =>
 
 async function mount() {
   view = render(
-    <LauncherProvider>
-      <ShellProvider>
-        <Probe />
-        <AccountsPage route={{ page: "accounts" }} />
-        <OverlayRoot />
-      </ShellProvider>
-    </LauncherProvider>,
+    <WindowPortProvider port={port}>
+      <LauncherProvider>
+        <ShellProvider>
+          <Probe />
+          <AccountsPage route={{ page: "accounts" }} />
+          <OverlayRoot />
+        </ShellProvider>
+      </LauncherProvider>
+    </WindowPortProvider>,
   );
   await flush();
 }
@@ -139,7 +153,8 @@ async function choose(path: string, prepare: () => SkinDraftDto) {
   await click(buttonIn(skinDialog(), "选择图片"));
 }
 
-const figureIn = (slot: "current" | "next") => skinDialog().querySelector<HTMLElement>(`[data-slot="${slot}"] [data-sk-art="skin"]`) as HTMLElement;
+const stageIn = (slot: "current" | "next") => skinDialog().querySelector<HTMLElement>(`[data-slot="${slot}"]`) as HTMLElement;
+const figureIn = (slot: "current" | "next") => stageIn(slot).querySelector<HTMLElement>('[data-sk-art="skin"]') as HTMLElement;
 const radios = () => [...skinDialog().querySelectorAll<HTMLButtonElement>('[role="radio"]')].map((r) => [r.textContent, r.getAttribute("aria-checked"), r.disabled]);
 const pickLine = () => skinDialog().querySelector("p[aria-live]")?.textContent;
 const toasts = () => launcher.state.toasts.map((t) => [t.tone, t.title, t.body]);
@@ -153,6 +168,16 @@ beforeEach(() => {
   stubCanvas();
   net = { onLine: true, clipboard: { writeText: vi.fn(() => Promise.resolve()) }, userAgent: "Windows" };
   vi.stubGlobal("navigator", net);
+  dropHandlers = [];
+  port = {
+    ...browserWindowPort(),
+    onDrop: async (handler) => {
+      dropHandlers.push(handler);
+      return () => {
+        dropHandlers = dropHandlers.filter((h) => h !== handler);
+      };
+    },
+  };
   fetched = [];
   vi.stubGlobal(
     "fetch",
@@ -189,7 +214,7 @@ describe("更换皮肤弹窗：选图与预览", () => {
     const upload = buttonIn(dialog, "上传");
     expect(upload.getAttribute("aria-disabled")).toBe("true");
     expect(await reasonOf(upload)).toBe("请先选择图片");
-    expect(pickLine()).toBe("请选择一张 64x64 或 64x32 的 PNG 图片");
+    expect(pickLine()).toBe("请拖入或选择一张 64x64 或 64x32 的 PNG 图片");
     expect(fetched.filter((url) => url.includes("/draft/"))).toEqual([]);
   });
 
@@ -396,5 +421,236 @@ describe("更换皮肤弹窗：外置登录账户", () => {
     await click(buttonIn(skinDialog(), "重试"));
     await click(buttonIn(skinDialog(), "上传"));
     expect(callsOf(ipc, "upload_skin")).toEqual([{ accountUuid: kumo.uuid, draftKey: KEY, model: "slim" }]);
+  });
+});
+
+describe("更换皮肤弹窗：拖放", () => {
+  const fire = (event: WindowDropEvent) =>
+    act(async () => {
+      for (const handler of [...dropHandlers]) handler(event);
+      await settle();
+    });
+  const files = (...paths: string[]) => ({ kind: "files" as const, paths });
+  const warnings = () => launcher.state.toasts.filter((t) => t.tone === "warning").map((t) => t.title);
+
+  it("开着时独占窗口拖放：拖动经过时新皮肤一格高亮，松开取第一张 PNG 做成草稿", async () => {
+    await mount();
+    await openFromSpotlight();
+    ipc.overrides.set("prepare_skin_file", () => MODERN);
+    const content = files("C:\\Skins\\notes.txt", PATH, "C:\\Skins\\other.png");
+    await fire({ type: "enter", content });
+    expect(stageIn("next").hasAttribute("data-over")).toBe(true);
+    await fire({ type: "leave" });
+    expect(stageIn("next").hasAttribute("data-over")).toBe(false);
+    await fire({ type: "enter", content });
+    await fire({ type: "drop", content });
+    expect(stageIn("next").hasAttribute("data-over")).toBe(false);
+    expect(callsOf(ipc, "prepare_skin_file")).toEqual([{ path: PATH }]);
+    expect(fetched).toContain(`http://petalfall-tex.localhost/draft/${KEY}.png`);
+    expect(figureIn("next").dataset.art).toBe("skin");
+    expect(radios()).toEqual([
+      ["宽臂（Steve）", "false", false],
+      ["细臂（Alex）", "true", false],
+    ]);
+    expect(warnings()).toEqual([]);
+  });
+
+  it("拖进来的没有 PNG：不去做草稿，上一张草稿也不留，写明只支持 PNG 图片", async () => {
+    await mount();
+    await openFromSpotlight();
+    await choose(PATH, () => MODERN);
+    await fire({ type: "drop", content: files("C:\\Skins\\photo.jpg", "C:\\Skins\\skin.webp") });
+    expect(callsOf(ipc, "prepare_skin_file")).toEqual([{ path: PATH }]);
+    expect(pickLine()).toBe("只支持 PNG 图片");
+    expect(figureIn("next").dataset.art).toBe("mannequin");
+    expect(buttonIn(skinDialog(), "上传").getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("服务器不允许从本应用上传：拖进来的图片不理，也不高亮", async () => {
+    useAccounts([hanami, kumo], kumo.uuid);
+    ipc.overrides.set("skin_upload_options", (): SkinUploadOptionsDto => ({ skin: false, cape: false }));
+    ipc.overrides.set("prepare_skin_file", () => MODERN);
+    await mount();
+    await openFromSpotlight();
+    await fire({ type: "enter", content: files(PATH) });
+    expect(stageIn("next").hasAttribute("data-over")).toBe(false);
+    await fire({ type: "drop", content: files(PATH) });
+    expect(callsOf(ipc, "prepare_skin_file")).toEqual([]);
+    expect(pickLine()).toBe("请拖入或选择一张 64x64 或 64x32 的 PNG 图片");
+  });
+
+  it("账户页本身不收拖放；弹窗关闭后交还给外壳", async () => {
+    ipc.overrides.set("prepare_skin_file", () => MODERN);
+    await mount();
+    await fire({ type: "drop", content: files(PATH) });
+    expect(warnings()).toEqual(["拖入的不是整合包"]);
+    act(() => launcher.actions.dismissToast(launcher.state.toasts[0].id));
+    await openFromSpotlight();
+    await click(buttonIn(skinDialog(), "取消"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(skinDialogOpen()).toBe(false);
+    await fire({ type: "drop", content: files(PATH) });
+    expect(callsOf(ipc, "prepare_skin_file")).toEqual([]);
+    expect(warnings()).toEqual(["拖入的不是整合包"]);
+  });
+});
+
+describe("更换皮肤弹窗：换好之后的通知", () => {
+  const PREV = "fedcba9876543210fedcba9876543210fedcba98";
+  const changedWith = (previous: PreviousSkinDto, notes: SkinChangeNote[] = []): SkinChangeDto => ({ ...CHANGED, previous, notes });
+
+  /** 上传一次，后端依次回 replies 里的结果（通知里的「换回上一张」也走 upload_skin）。 */
+  async function uploadWith(...replies: (SkinChangeDto | Error)[]) {
+    ipc.overrides.set("upload_skin", () => {
+      const next = replies.shift();
+      if (next === undefined) throw new Error("upload_skin 调用次数超出用例安排");
+      if (next instanceof Error) throw next;
+      return next;
+    });
+    await mount();
+    await openFromSpotlight();
+    await choose(PATH, () => MODERN);
+    await click(buttonIn(skinDialog(), "上传"));
+    expect(skinDialogOpen()).toBe(false);
+  }
+
+  function onlyToast(): Toast {
+    const items = launcher.state.toasts;
+    if (items.length !== 1) throw new Error(`应只有一条通知，现有：${items.map((t) => t.title).join("、")}`);
+    return items[0];
+  }
+
+  /** 照通知条上点动作：先关掉这一条，再经外层统一错误处理执行。 */
+  const runAction = (toast: Toast) =>
+    act(async () => {
+      shell.runToastAction(toast);
+      await settle();
+    });
+
+  it("之前是一张皮肤：通知带「换回上一张」，按那张的键与体型再传一次；换回之后的通知又能换回来", async () => {
+    await uploadWith(changedWith({ kind: "skin", key: PREV, model: "wide" }), changedWith({ kind: "skin", key: KEY, model: "slim" }));
+    const first = onlyToast();
+    expect([first.tone, first.title, first.action?.label]).toEqual(["success", "皮肤已更换", "换回上一张"]);
+    await runAction(first);
+    expect(callsOf(ipc, "upload_skin")).toEqual([
+      { accountUuid: hanami.uuid, draftKey: KEY, model: "slim" },
+      { accountUuid: hanami.uuid, draftKey: PREV, model: "wide" },
+    ]);
+    const second = onlyToast();
+    expect(second.id).not.toBe(first.id);
+    expect([second.tone, second.title, second.action?.label]).toEqual(["success", "皮肤已更换", "换回上一张"]);
+  });
+
+  it("之前是默认皮肤：动作是「恢复默认」，不再二次确认，直接恢复默认", async () => {
+    ipc.overrides.set("reset_skin", () => changedWith({ kind: "skin", key: KEY, model: "slim" }));
+    await uploadWith(changedWith({ kind: "default" }));
+    const toast = onlyToast();
+    expect(toast.action?.label).toBe("恢复默认");
+    await runAction(toast);
+    expect(liveDialogs()).toEqual([]);
+    expect(callsOf(ipc, "reset_skin")).toEqual([{ accountUuid: hanami.uuid }]);
+    const after = onlyToast();
+    expect([after.tone, after.title, after.action?.label]).toEqual(["success", "已恢复默认皮肤", "换回上一张"]);
+  });
+
+  it("旧皮肤取不到：成功通知不带动作", async () => {
+    await uploadWith(changedWith({ kind: "unavailable" }));
+    const toast = onlyToast();
+    expect([toast.tone, toast.title, toast.action]).toEqual(["success", "皮肤已更换", undefined]);
+  });
+
+  it("换回失败：外层按「无法换回上一张皮肤」报错", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await uploadWith(changedWith({ kind: "skin", key: PREV, model: "wide" }), new IpcError("ServiceUnavailable", "皮肤服务暂时不可用"));
+    await runAction(onlyToast());
+    expect(toasts()).toEqual([["error", "无法换回上一张皮肤", "皮肤服务暂时不可用"]]);
+    expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  it("账户在等回音期间被删：改弹说明，不带动作", async () => {
+    await uploadWith({ skin: null, previous: { kind: "skin", key: PREV, model: "wide" }, notes: ["account_removed"] });
+    const toast = onlyToast();
+    expect([toast.tone, toast.title, toast.body, toast.action]).toEqual(["info", "皮肤已更换", "服务器上的更换已生效。账户 Hanami 已在更换期间删除。", undefined]);
+  });
+
+  it("读回的档案仍是之前的皮肤：成功通知之外另弹一条说明", async () => {
+    await uploadWith(changedWith({ kind: "default" }, ["stale"]));
+    expect(toasts()).toEqual([
+      ["success", "皮肤已更换", "游戏中需重新进入世界或服务器后才能显示新皮肤。"],
+      ["info", "新皮肤可能稍后才显示", "服务器已接受此次更换，读回的档案仍是之前的皮肤。请稍后刷新账户信息。"],
+    ]);
+  });
+});
+
+describe("更换皮肤弹窗：限流冷却", () => {
+  it.each([
+    [90, 89, 88],
+    [null, 119, 118],
+  ])("RateLimited（retry_after %s）：上传与恢复默认到期前不可用，原因写剩余秒数并逐秒刷新，弹窗不逐秒量布局；到期恢复", async (retryAfter, first, second) => {
+    let limited = true;
+    ipc.overrides.set("upload_skin", () => {
+      if (limited) throw new IpcError("RateLimited", "更换皮肤的请求过于频繁，服务器暂时拒绝，请稍后重试", { step: "更换皮肤", retry_after: retryAfter });
+      return CHANGED;
+    });
+    await mount();
+    await openFromSpotlight();
+    await choose(PATH, () => MODERN);
+    await click(buttonIn(skinDialog(), "上传"));
+    const dialog = skinDialog();
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain("更换皮肤的请求过于频繁，服务器暂时拒绝，请稍后重试");
+    const layoutKey = () => visualElementStore.get(dialog)?.projection?.options.layoutDependency;
+    const key = layoutKey();
+    expect(typeof key).toBe("string");
+    // 每次悬停看原因要等 1 秒提示气泡才出来，倒计时随之走一秒
+    expect(await reasonOf(buttonIn(dialog, "上传"))).toBe(`请求过于频繁，请在 ${first} 秒后重试`);
+    expect(await reasonOf(buttonIn(dialog, "恢复默认皮肤"))).toBe(`请求过于频繁，请在 ${second} 秒后重试`);
+    expect(layoutKey()).toBe(key);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(second * 1000 - 1);
+    });
+    expect(buttonIn(dialog, "上传").getAttribute("aria-disabled")).toBe("true");
+    expect(buttonIn(dialog, "恢复默认皮肤").getAttribute("aria-disabled")).toBe("true");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(buttonIn(dialog, "上传").hasAttribute("aria-disabled")).toBe(false);
+    expect(buttonIn(dialog, "恢复默认皮肤").hasAttribute("aria-disabled")).toBe(false);
+    limited = false;
+    await click(buttonIn(dialog, "上传"));
+    expect(callsOf(ipc, "upload_skin")).toHaveLength(2);
+    expect(skinDialogOpen()).toBe(false);
+  });
+});
+
+describe("更换皮肤弹窗：窄档布局", () => {
+  // jsdom 环境里的全局 URL 是 jsdom 的，readFileSync 不认，按路径读
+  const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "SkinDialog.module.css"), "utf8")
+    .replace(/\r\n/g, "\n")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+
+  /** 选择器恰好是 selector 的那条规则的声明（属性 -> 值）；没有这条规则时报错。 */
+  function declarations(selector: string): Record<string, string> {
+    for (const rule of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+      if (!rule[1].split(",").map((s) => s.trim()).includes(selector)) continue;
+      const out: Record<string, string> = {};
+      for (const part of rule[2].split(";")) {
+        const colon = part.indexOf(":");
+        if (colon >= 0) out[part.slice(0, colon).trim()] = part.slice(colon + 1).trim().replace(/\s+/g, " ");
+      }
+      return out;
+    }
+    throw new Error(`样式表里没有 ${selector} 这条规则`);
+  }
+
+  it("两个立绘在同一个网格里，平时左右排；窄档下网格只剩一列，上下排", async () => {
+    await mount();
+    await openFromSpotlight();
+    const grid = stageIn("current").parentElement as HTMLElement;
+    expect(grid.className).toContain("stages");
+    expect(stageIn("next").parentElement).toBe(grid);
+    expect(declarations(".stages")["grid-template-columns"]).toBe("minmax(0, 2fr) minmax(0, 3fr)");
+    expect(declarations(':global(:root[data-sk-tier="compact"]) .stages')).toEqual({ "grid-template-columns": "minmax(0, 1fr)" });
   });
 });
