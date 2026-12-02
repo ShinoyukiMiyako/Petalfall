@@ -253,8 +253,10 @@ describe("整页订阅的启动视图", () => {
   it("种类、加载阶段、结束原因与损坏原因变了算不同", () => {
     const preparing = { ...downloading(0), phase: "preparing" } as const;
     expect(pageViewEqual(preparing, downloading(0))).toBe(false);
-    expect(pageViewEqual(downloading(0), { kind: "ready", busyElsewhere: false })).toBe(false);
-    expect(pageViewEqual({ kind: "ready", busyElsewhere: false }, { kind: "ready", busyElsewhere: true })).toBe(false);
+    expect(pageViewEqual(downloading(0), { kind: "ready", admission: null })).toBe(false);
+    expect(pageViewEqual({ kind: "ready", admission: null }, { kind: "ready", admission: { kind: "loading", by: "B" } })).toBe(false);
+    expect(pageViewEqual({ kind: "ready", admission: { kind: "loading", by: "B" } }, { kind: "ready", admission: { kind: "working_dir", by: "B" } })).toBe(false);
+    expect(pageViewEqual({ kind: "ready", admission: { kind: "loading", by: "B" } }, { kind: "ready", admission: { kind: "loading", by: "B" } })).toBe(true);
     const ended = downloading(0).session;
     expect(pageViewEqual({ kind: "stopped", session: ended, reason: "exited" }, { kind: "stopped", session: ended, reason: "cancelled" })).toBe(false);
     expect(pageViewEqual({ kind: "broken", reason: "缺少版本文件", reimport: false }, { kind: "broken", reason: "缺少库文件", reimport: false })).toBe(false);
@@ -266,33 +268,45 @@ describe("存档行「进入」的禁用原因", () => {
   const both = { singleplayer: true, multiplayer: true };
   const legacy = { singleplayer: false, multiplayer: true };
 
-  it("可用：就绪、版本支持、这一局没在跑；别的实例占着游戏进程不算", () => {
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: null, usedBy: null }, "ready", false)).toBeNull();
+  const free = { status: "ready", quickPlay: both, activity: null, usedBy: null, baseBusy: null } as const;
+  const baseRunning = { id: "1.21.1", activity: "running" } as const;
+  const loadingElsewhere = { kind: "loading", by: "创造" } as const;
+  const sharedDir = { kind: "working_dir", by: "创造" } as const;
+
+  it("可用：就绪、版本支持、这一局没在跑，准入也不挡", () => {
+    expect(enterWorldBlock(free, "ready", false, null)).toBeNull();
     // 已结束、失败、崩溃的会话不挡再次进入
-    for (const view of ["stopped", "failed", "crashed"] as const) expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: null, usedBy: null }, view, false)).toBeNull();
+    for (const view of ["stopped", "failed", "crashed"] as const) expect(enterWorldBlock(free, view, false, null)).toBeNull();
   });
 
-  it("自上而下取第一条：安装中 > 损坏 > 版本信息不完整 > 版本不支持 > 备份中 > 被当作基底 > 正在启动 > 正在运行", () => {
-    expect(enterWorldBlock({ status: "installing", quickPlay: null, activity: null, usedBy: null }, "loading", false)).toBe("installing");
-    expect(enterWorldBlock({ status: "broken", quickPlay: null, activity: null, usedBy: null }, "running", false)).toBe("broken");
-    expect(enterWorldBlock({ status: "ready", quickPlay: null, activity: null, usedBy: null }, "running", false)).toBe("unknownVersion");
-    expect(enterWorldBlock({ status: "ready", quickPlay: legacy, activity: "backing_up", usedBy: null }, "ready", true)).toBe("legacy");
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: "backing_up", usedBy: "FAB" }, "running", false)).toBe("backingUp");
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: null, usedBy: null }, "loading", true)).toBe("backingUp");
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: "inherited", usedBy: "FAB" }, "ready", false)).toEqual({ kind: "inherited", usedBy: "FAB" });
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: null, usedBy: null }, "loading", false)).toBe("launching");
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: null, usedBy: null }, "running", false)).toBe("running");
+  it("自上而下取第一条：安装中 > 损坏 > 版本信息不完整 > 版本不支持 > 备份中 > 被当作基底 > 依赖的实例正忙 > 正在启动 > 正在运行 > 准入", () => {
+    expect(enterWorldBlock({ ...free, status: "installing", quickPlay: null }, "loading", false, sharedDir)).toBe("installing");
+    expect(enterWorldBlock({ ...free, status: "broken", quickPlay: null }, "running", false, sharedDir)).toBe("broken");
+    expect(enterWorldBlock({ ...free, quickPlay: null }, "running", false, sharedDir)).toBe("unknownVersion");
+    expect(enterWorldBlock({ ...free, quickPlay: legacy, activity: "backing_up" }, "ready", true, sharedDir)).toBe("legacy");
+    expect(enterWorldBlock({ ...free, activity: "backing_up", usedBy: "FAB", baseBusy: baseRunning }, "running", false, sharedDir)).toBe("backingUp");
+    expect(enterWorldBlock(free, "loading", true, sharedDir)).toBe("backingUp");
+    expect(enterWorldBlock({ ...free, activity: "inherited", usedBy: "FAB", baseBusy: baseRunning }, "ready", false, sharedDir)).toEqual({ kind: "inherited", usedBy: "FAB" });
+    expect(enterWorldBlock({ ...free, baseBusy: baseRunning }, "ready", false, sharedDir)).toEqual({ kind: "base_busy", base: "1.21.1", activity: "running" });
+    expect(enterWorldBlock(free, "loading", false, null)).toBe("launching");
+    expect(enterWorldBlock(free, "running", false, null)).toBe("running");
+    expect(enterWorldBlock(free, "ready", false, sharedDir)).toEqual(sharedDir);
+  });
+
+  it("准入：另一局正在加载、另一局占着同一个工作目录都挡，失败、已结束的会话视图下同样挡", () => {
+    expect(enterWorldBlock(free, "ready", false, loadingElsewhere)).toEqual(loadingElsewhere);
+    for (const view of ["stopped", "failed", "crashed"] as const) expect(enterWorldBlock(free, view, false, sharedDir)).toEqual(sharedDir);
   });
 
   it("只看单人位：能加入服务器、不能进存档的版本照样禁用", () => {
-    expect(enterWorldBlock({ status: "ready", quickPlay: { singleplayer: false, multiplayer: false }, activity: null, usedBy: null }, "ready", false)).toBe("legacy");
-    expect(enterWorldBlock({ status: "ready", quickPlay: { singleplayer: true, multiplayer: false }, activity: null, usedBy: null }, "ready", false)).toBeNull();
+    expect(enterWorldBlock({ ...free, quickPlay: { singleplayer: false, multiplayer: false } }, "ready", false, null)).toBe("legacy");
+    expect(enterWorldBlock({ ...free, quickPlay: { singleplayer: true, multiplayer: false } }, "ready", false, null)).toBeNull();
   });
 
   it("备份中：后端报 backing_up，或前端已有排着、进行中的存档任务；改 Mod 不挡", () => {
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: "backing_up", usedBy: null }, "ready", false)).toBe("backingUp");
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: null, usedBy: null }, "ready", true)).toBe("backingUp");
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: "modifying", usedBy: null }, "ready", false)).toBeNull();
+    expect(enterWorldBlock({ ...free, activity: "backing_up" }, "ready", false, null)).toBe("backingUp");
+    expect(enterWorldBlock(free, "ready", true, null)).toBe("backingUp");
+    expect(enterWorldBlock({ ...free, activity: "modifying" }, "ready", false, null)).toBeNull();
   });
 });
 

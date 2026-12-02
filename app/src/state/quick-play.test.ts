@@ -5,10 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountDto } from "../ipc/accounts";
 import { IpcError } from "../ipc/errors";
 import type { InstanceDto } from "../ipc/instances";
-import { GAME_EXIT_EVENT, type GameExitEvent, type QuickPlayArg } from "../ipc/launch";
+import type { QuickPlayArg } from "../ipc/launch";
 import type { PinnedServerDto } from "../ipc/system";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { accountDto, bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle, startedStore } from "../test/launcher";
+import { accountDto, bootOverrides, callsOf, deferred, instanceDto, resetRecorder, settle, startedStore } from "../test/launcher";
 import { resources } from "./resource";
 import { activeSessions } from "./selectors";
 import type { LauncherStore } from "./store";
@@ -57,7 +57,7 @@ describe("直达走与启动相同的拦截链", () => {
     expect(s.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "running", quickPlay: WORLD }]);
   });
 
-  it("同一实例已在启动：再点直达不重复启动，也不弹替换确认", async () => {
+  it("同一实例已在启动：再点直达不重复启动，也不弹确认", async () => {
     const s = await boot();
     const launched = deferred<{ pid: number }>();
     ipc.overrides.set("launch_game", () => launched.promise);
@@ -93,32 +93,32 @@ describe("直达走与启动相同的拦截链", () => {
     expect(s.getState().sessions).toMatchObject([{ instanceId: "生存", quickPlay: SERVER, accountName: "Alex" }]);
   });
 
-  it("别的实例在运行：弹替换确认，确认后先结束它再以同一个 quickPlay 启动；取消则什么都不启动", async () => {
+  it("别的实例在跑、用着同一账户：同号确认带着这次的 quickPlay；取消什么都不启动，确认后以同一个 quickPlay 再开一局", async () => {
+    accounts = [accountDto({ account_type: "microsoft" })];
+    instances = instances.map((i) => ({ ...i, isolated: true }));
     const s = await boot();
     ipc.overrides.set("launch_game", () => ({ pid: 1 }));
-    // 结束游戏以退出事件为准：后端结束进程后为那一局推送 killed 退出
-    ipc.overrides.set("stop_game", (args) => {
-      queueMicrotask(() => emit(GAME_EXIT_EVENT, { session_id: String(args.sessionId), version_id: "创造", exit_code: 0, crashed: false, killed: true, duration_ms: 1000 } satisfies GameExitEvent));
-      return null;
-    });
     await s.actions.launch("创造");
-    const [occupant] = s.getState().sessions;
+    const [other] = s.getState().sessions;
     await s.actions.quickPlay("生存", WORLD);
-    expect(s.getState().launchPrompt).toEqual({ instanceId: "生存", occupantId: "创造", occupantSessionId: occupant.taskId, occupantPhase: "running", quickPlay: WORLD });
+    expect(s.getState().launchPrompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay: WORLD });
 
     await s.actions.resolveLaunchPrompt(false);
     expect(callsOf(ipc, "launch_game")).toHaveLength(1);
-    expect(s.getState().sessions).toEqual([occupant]);
+    expect(s.getState().sessions).toEqual([other]);
 
     await s.actions.quickPlay("生存", WORLD);
     await s.actions.resolveLaunchPrompt(true);
     await settle();
-    expect(callsOf(ipc, "stop_game")).toEqual([{ sessionId: occupant.taskId }]);
+    expect(callsOf(ipc, "stop_game")).toEqual([]);
     expect(callsOf(ipc, "launch_game").map((a) => [a.versionId, a.quickPlay])).toEqual([
       ["创造", null],
       ["生存", WORLD],
     ]);
-    expect(s.getState().sessions).toMatchObject([{ instanceId: "生存", quickPlay: WORLD }]);
+    expect(s.getState().sessions).toMatchObject([
+      { instanceId: "创造", phase: "running" },
+      { instanceId: "生存", phase: "running", quickPlay: WORLD },
+    ]);
   });
 
   describe("别的实例在运行时点失败通知上的重试", () => {
@@ -130,11 +130,6 @@ describe("直达走与启动相同的拦截链", () => {
       ipc.overrides.set("launch_game", (args) => {
         if (args.versionId === "生存") throw new IpcError("files_offline", "还缺文件", { count: 3 });
         return { pid: 1 };
-      });
-      // 结束游戏以退出事件为准：后端结束进程后为那一局推送 killed 退出
-      ipc.overrides.set("stop_game", (args) => {
-        queueMicrotask(() => emit(GAME_EXIT_EVENT, { session_id: String(args.sessionId), version_id: "创造", exit_code: 0, crashed: false, killed: true, duration_ms: 1000 } satisfies GameExitEvent));
-        return null;
       });
       await (first === null ? s.actions.launch("生存") : s.actions.quickPlay("生存", first));
       const retry = s.getState().toasts.find((t) => t.tone === "error")?.action;
@@ -178,7 +173,7 @@ describe("直达走与启动相同的拦截链", () => {
         },
         "实例需要先修复",
       ],
-    ])("%s；不弹替换确认，也不结束正在跑的那一局", async (_name, first, change, reason) => {
+    ])("%s；不弹确认，也不结束正在跑的那一局", async (_name, first, change, reason) => {
       const s = await boot();
       const retry = await staleRetry(s, first);
       await change(s);
@@ -194,25 +189,36 @@ describe("直达走与启动相同的拦截链", () => {
       expect(callsOf(ipc, "repair_instance")).toHaveLength(repairsBefore);
     });
 
-    it("实例已重扫成修得好的损坏、普通启动的重试：照旧先弹替换确认，确认后结束那一局再修复并启动", async () => {
+    it("实例已重扫成修得好的损坏、普通启动的重试，此实例隔离：直接转成修复并启动，不结束正在跑的那一局", async () => {
       const s = await boot();
       const retry = await staleRetry(s, null);
-      instances = instances.map((i) => (i.id === "生存" ? repairable : i));
+      instances = instances.map((i) => (i.id === "生存" ? { ...repairable, isolated: true } : i));
       await s.actions.refreshInstances();
       await settle();
       ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
 
       await retry.run();
-      const occupantSessionId = activeSessions(s.getState())[0].taskId;
-      expect(s.getState().launchPrompt).toEqual({ instanceId: "生存", occupantId: "创造", occupantSessionId, occupantPhase: "running", quickPlay: null });
-      expect(callsOf(ipc, "repair_instance")).toEqual([]);
-
-      await s.actions.resolveLaunchPrompt(true);
       await settle();
-      expect(callsOf(ipc, "stop_game")).toEqual([{ sessionId: occupantSessionId }]);
+      expect(s.getState().launchPrompt).toBeNull();
+      expect(callsOf(ipc, "stop_game")).toEqual([]);
       expect(s.getState().tasks.filter((t) => t.spec.command === "repair_instance").map((t) => t.instanceId)).toEqual(["生存"]);
       expect(callsOf(ipc, "repair_instance").map((a) => a.id)).toEqual(["生存"]);
+      expect(activeSessions(s.getState())).toMatchObject([{ instanceId: "创造", phase: "running" }]);
       // 补全还没完成，接着的启动还没开始
+      expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存", "创造"]);
+    });
+
+    it("实例已重扫成修得好的损坏、普通启动的重试，与在跑的那一局共用游戏目录：报出出路，不排补全", async () => {
+      const s = await boot();
+      const retry = await staleRetry(s, null);
+      instances = instances.map((i) => (i.id === "生存" ? repairable : i));
+      await s.actions.refreshInstances();
+      await settle();
+
+      await expect(Promise.resolve().then(() => retry.run())).rejects.toMatchObject({ message: "「创造」正在运行，与此实例共用游戏目录。请为其中一个实例开启隔离后再同时运行" });
+      await settle();
+      expect(s.getState().tasks).toEqual([]);
+      expect(callsOf(ipc, "repair_instance")).toEqual([]);
       expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存", "创造"]);
     });
 
@@ -244,13 +250,15 @@ describe("直达走与启动相同的拦截链", () => {
         },
         "实例需要先修复",
       ],
-    ])("替换确认框开着的工夫%s：点确认报出原因，不结束正在跑的那一局", async (_name, quickPlay, change, reason) => {
+    ])("同号确认框开着的工夫%s：点确认报出原因，不启动也不排补全", async (_name, quickPlay, change, reason) => {
+      accounts = [accountDto({ account_type: "microsoft" })];
+      instances = instances.map((i) => ({ ...i, isolated: true }));
       const s = await boot();
       ipc.overrides.set("launch_game", () => ({ pid: 1 }));
       await s.actions.launch("创造");
-      const [occupant] = s.getState().sessions;
+      const [other] = s.getState().sessions;
       await (quickPlay === null ? s.actions.launch("生存") : s.actions.quickPlay("生存", quickPlay));
-      expect(s.getState().launchPrompt).toEqual({ instanceId: "生存", occupantId: "创造", occupantSessionId: occupant.taskId, occupantPhase: "running", quickPlay });
+      expect(s.getState().launchPrompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay });
       await change(s);
       await settle();
       const repairsBefore = callsOf(ipc, "repair_instance").length;
@@ -258,8 +266,7 @@ describe("直达走与启动相同的拦截链", () => {
       await expect(s.actions.resolveLaunchPrompt(true)).rejects.toMatchObject({ message: reason });
       await settle();
       expect(s.getState().launchPrompt).toBeNull();
-      expect(callsOf(ipc, "stop_game")).toEqual([]);
-      expect(activeSessions(s.getState())).toMatchObject([{ taskId: occupant.taskId, instanceId: "创造", phase: "running" }]);
+      expect(activeSessions(s.getState())).toMatchObject([{ taskId: other.taskId, instanceId: "创造", phase: "running" }]);
       expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["创造"]);
       expect(callsOf(ipc, "repair_instance")).toHaveLength(repairsBefore);
     });

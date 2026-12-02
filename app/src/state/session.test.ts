@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { percent } from "../domain/format";
 import { GAME_EXIT_EVENT, GAME_LOG_EVENT, LAUNCH_PHASE_EVENT, type GameExitEvent, type GameLogEvent, type LaunchPhaseEvent } from "../ipc/launch";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { bootOverrides, callsOf, cancelledError, deferred, emit, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
+import { bootOverrides, callsOf, cancelledError, deferred, emit, instanceDto, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
 import { SESSION_LOG_LIMIT } from "../domain/limits";
 import type { LogLine } from "../domain/types";
 import {
@@ -477,26 +477,29 @@ describe("会话：几局并存", () => {
     expect(store.getState().sessions).toEqual([]);
   });
 
-  it("别的实例在跑时点启动：挂替换确认并记下那一局的会话 id；确认后只结束并拿掉那一条，再开新的一局", async () => {
+  it("别的实例在跑时点启动隔离的实例：不弹确认、不结束那一局，两局并存", async () => {
+    bootOverrides(ipc, { instances: [instanceDto("生存", { isolated: true }), instanceDto("创造", { isolated: true })] });
     const pending = launches();
     const store = await boot();
     const startA = store.actions.launch("生存");
     await settle();
     pending.get("生存")?.resolve({ pid: 1 });
     await startA;
-    const a = only(store).taskId;
 
-    await store.actions.launch("创造");
-    expect(store.getState().launchPrompt).toEqual({ instanceId: "创造", occupantId: "生存", occupantSessionId: a, occupantPhase: "running", quickPlay: null });
-    expect(callsOf(ipc, "launch_game")).toHaveLength(1);
-
-    ipc.overrides.set("stop_game", () => {
-      emit(GAME_EXIT_EVENT, exitOf(a, "生存", { killed: true }));
-      return null;
-    });
-    void store.actions.resolveLaunchPrompt(true);
+    const startB = store.actions.launch("创造");
     await settle();
-    expect(callsOf(ipc, "stop_game")).toEqual([{ sessionId: a }]);
-    expect(shape(store)).toEqual([["创造", "preparing"]]);
+    expect(store.getState().launchPrompt).toBeNull();
+    expect(shape(store)).toEqual([
+      ["生存", "running"],
+      ["创造", "preparing"],
+    ]);
+    pending.get("创造")?.resolve({ pid: 2 });
+    await startB;
+    expect(shape(store)).toEqual([
+      ["生存", "running"],
+      ["创造", "running"],
+    ]);
+    expect(callsOf(ipc, "launch_game").map((args) => args.versionId)).toEqual(["生存", "创造"]);
+    expect(callsOf(ipc, "stop_game")).toEqual([]);
   });
 });

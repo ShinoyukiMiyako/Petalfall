@@ -22,15 +22,17 @@ describe("按实例摘要算锁", () => {
     expect(locksOf({ ...ready, activity: null }, false)).toEqual(FREE);
   });
 
-  it("后端报着继承链上的基底正忙：摘要里的这一项进补全锁与移动锁", () => {
+  it("后端报着继承链上的基底正忙：摘要里的这一项进补全锁、移动锁与启动锁", () => {
     const summary = locksOf({ ...ready, activity: null, baseBusy: { id: "1.21.1", activity: "launching" } }, false);
     expect(summary.repair).toEqual({ kind: "base_busy", base: "1.21.1", activity: "launching" });
     expect(summary.move).toEqual({ kind: "base_busy", base: "1.21.1", activity: "launching" });
+    expect(summary.launch).toEqual({ kind: "base_busy", base: "1.21.1", activity: "launching" });
   });
 
-  it("基底在运行：补全照旧被挡，移动只读基底、不挡", () => {
+  it("基底在运行：补全与启动照旧被挡，移动只读基底、不挡", () => {
     const summary = locksOf({ ...ready, activity: null, baseBusy: { id: "1.21.1", activity: "running" } }, false);
     expect(summary.repair).toEqual({ kind: "base_busy", base: "1.21.1", activity: "running" });
+    expect(summary.launch).toEqual({ kind: "base_busy", base: "1.21.1", activity: "running" });
     expect(summary.move).toBeNull();
   });
 
@@ -40,16 +42,27 @@ describe("按实例摘要算锁", () => {
 });
 
 describe("锁定矩阵", () => {
-  it("继承链上的基底正忙：只锁补全与移动并说明是哪个基底，改名、删除、启动与 Mod 操作都不碰基底", () => {
+  it("继承链上的基底正忙：锁补全、移动与启动并说明是哪个基底，改名、删除与 Mod 操作都不碰基底", () => {
     for (const activity of ["installing", "repairing", "renaming", "deleting", "launching", "moving"] as const) {
       const busy = { kind: "base_busy", base: "1.21.1", activity };
-      expect(locks(false, false, false, null, false, { id: "1.21.1", activity })).toEqual({ ...FREE, repair: busy, move: busy });
+      expect(locks(false, false, false, null, false, { id: "1.21.1", activity })).toEqual({ ...FREE, repair: busy, move: busy, launch: busy });
     }
   });
-  it("基底的游戏在跑：只锁补全；移动只读基底，照常能移", () => {
+  it("基底的游戏在跑：锁补全与启动；移动只读基底，照常能移", () => {
     const base = { id: "1.21.1", activity: "running" } as const;
-    expect(locks(false, false, false, null, false, base)).toEqual({ ...FREE, repair: { kind: "base_busy", base: "1.21.1", activity: "running" } });
+    const busy = { kind: "base_busy", base: "1.21.1", activity: "running" };
+    expect(locks(false, false, false, null, false, base)).toEqual({ ...FREE, repair: busy, launch: busy });
     expect(locks(false, false, true, null, false, base).move).toBe("modifying");
+  });
+  it("启动锁依次报移动、被当作基底、基底正忙；实例自己的游戏、安装、改动与备份都不进启动锁", () => {
+    const base = { id: "1.21.1", activity: "running" } as const;
+    expect(locks(false, false, false, "FAB", false, base, true).launch).toBe("moving");
+    expect(locks(false, false, false, "FAB", false, base).launch).toEqual({ kind: "inherited", usedBy: "FAB" });
+    const busy = { kind: "base_busy", base: "1.21.1", activity: "running" };
+    expect(locks(true, false, false, null, false, base).launch).toEqual(busy);
+    expect(locks(false, true, false, null, false, base).launch).toEqual(busy);
+    expect(locks(false, false, true, null, false, base).launch).toEqual(busy);
+    expect(locks(false, false, false, null, true, base).launch).toEqual(busy);
   });
   it("基底正忙排在最后：实例自己的事与自己被别的实例占用，后端都先于基底报出来", () => {
     const base = { id: "1.21.1", activity: "running" } as const;

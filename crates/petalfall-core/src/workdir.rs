@@ -22,6 +22,12 @@ impl Petalfall {
         self.game_dir().join(VERSIONS_DIR).join(version_id)
     }
 
+    /// 继承链根为 `chain_root` 的版本在用的 natives 目录（`versions/<root>/<root>-natives`）；加载器版本复用基底的
+    /// 这个目录。
+    pub fn natives_dir_for(&self, chain_root: &str) -> PathBuf {
+        self.layout().natives_dir(chain_root)
+    }
+
     /// 读取版本级设置：缺文件即全默认，文件损坏则冒泡——悄悄重置会丢掉用户的设置，比报错更糟。
     pub async fn version_settings(&self, version_id: &str) -> Result<VersionSettings> {
         Ok(
@@ -33,8 +39,9 @@ impl Petalfall {
 
     /// 解析某实例的运行工作目录：只读这一个实例的 JSON 与设置，不扫整个 `versions/`。
     ///
-    /// 启动、Mod 管理、实例内容与打开文件夹都走这里。id 不安全报 `InvalidId`，目录不在报
-    /// [`CoreError::VersionNotInstalled`]，目录在而版本 JSON 缺失或损坏报 `Broken`。
+    /// Mod 管理、实例内容与打开文件夹都走这里；启动走 `resolve_launch_working_dir`，读不出版本时报启动的失败码。
+    /// id 不安全报 `InvalidId`，目录不在报 [`CoreError::VersionNotInstalled`]，目录在而版本 JSON 缺失或损坏报
+    /// `Broken`。
     pub async fn resolve_working_dir(&self, version_id: &str) -> Result<ResolvedIsolation> {
         let target = self.instance_version(version_id).await?;
         let settings = self.version_settings(version_id).await?;

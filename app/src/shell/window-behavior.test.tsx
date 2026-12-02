@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONFIRM_COPY } from "../copy/flows";
 import type { SessionPhase, Task } from "../domain/types";
 import { GAME_EXIT_EVENT, type GameExitEvent } from "../ipc/launch";
+import { APP_NAME } from "../lib/app-info";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
 import { sessionOf } from "../state/selectors";
 import type { SessionState } from "../state/session";
@@ -134,50 +135,61 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** 只有一局在加载或运行时关闭确认的正文。 */
+const ONE_GAME_KEEPS_RUNNING = `游戏将继续运行。游戏结束前重新打开${APP_NAME}可重新连接本次游戏，否则本次游戏的游玩时长与崩溃诊断将不会记录。`;
+/** 两局在加载或运行时关闭确认的正文。 */
+const TWO_GAMES_KEEP_RUNNING = `2 个游戏将继续运行。游戏结束前重新打开${APP_NAME}可重新连接这些游戏，否则它们的游玩时长与崩溃诊断将不会记录。`;
+
 describe("关闭确认的文案", () => {
   it("没有会话也没有任务时不确认", () => {
-    expect(closeConfirmOptions({ session: false, tasks: 0, downloads: 0, backups: 0 })).toBeNull();
+    expect(closeConfirmOptions({ sessions: 0, tasks: 0, downloads: 0, backups: 0 })).toBeNull();
   });
 
-  it("只有会话：正文说游戏会继续运行，取消键是「取消」", () => {
-    const options = closeConfirmOptions({ session: true, tasks: 0, downloads: 0, backups: 0 });
+  it("只有一局：正文说游戏会继续运行，取消键是「取消」", () => {
+    const options = closeConfirmOptions({ sessions: 1, tasks: 0, downloads: 0, backups: 0 });
     expect(options).toEqual({
       title: CONFIRM_COPY.closeTitle,
-      body: CONFIRM_COPY.closeWithSession,
+      body: ONE_GAME_KEEPS_RUNNING,
       confirmLabel: CONFIRM_COPY.closeConfirm,
       cancelLabel: CONFIRM_COPY.cancel,
       tone: "danger",
     });
   });
 
+  it("两局：正文写局数，取消键是「取消」", () => {
+    const options = closeConfirmOptions({ sessions: 2, tasks: 0, downloads: 0, backups: 0 });
+    expect(options?.body).toBe(TWO_GAMES_KEEP_RUNNING);
+    expect(options?.cancelLabel).toBe(CONFIRM_COPY.cancel);
+  });
+
   it("只有任务：正文写任务数，取消键是「继续下载」", () => {
-    const options = closeConfirmOptions({ session: false, tasks: 2, downloads: 2, backups: 0 });
+    const options = closeConfirmOptions({ sessions: 0, tasks: 2, downloads: 2, backups: 0 });
     expect(options?.body).toBe("仍有 2 个下载未完成，关闭后将中断。下次打开时可重试。");
     expect(options?.cancelLabel).toBe(CONFIRM_COPY.keepDownloading);
   });
 
   it("只有本地任务：不说成下载，取消键是「取消」", () => {
-    const options = closeConfirmOptions({ session: false, tasks: 2, downloads: 0, backups: 0 });
+    const options = closeConfirmOptions({ sessions: 0, tasks: 2, downloads: 0, backups: 0 });
     expect(options?.body).toBe("仍有 2 个任务未完成，关闭后将中断。下次打开时可重试。");
     expect(options?.cancelLabel).toBe(CONFIRM_COPY.cancel);
   });
 
   it("下载与本地任务都有：正文写任务，取消键仍是「继续下载」", () => {
-    const options = closeConfirmOptions({ session: false, tasks: 3, downloads: 1, backups: 0 });
+    const options = closeConfirmOptions({ sessions: 0, tasks: 3, downloads: 1, backups: 0 });
     expect(options?.body).toBe("仍有 3 个任务未完成，关闭后将中断。下次打开时可重试。");
     expect(options?.cancelLabel).toBe(CONFIRM_COPY.keepDownloading);
   });
 
-  it("两者都有：合并成一个对话框，正文先会话后任务", () => {
-    const options = closeConfirmOptions({ session: true, tasks: 1, downloads: 1, backups: 0 });
-    expect(options?.body).toBe(`${CONFIRM_COPY.closeWithSession}${CONFIRM_COPY.closeWithTasks(1, 1)}`);
+  it("两者都有：合并成一个对话框，正文先会话后任务，取消键是「取消」", () => {
+    const options = closeConfirmOptions({ sessions: 2, tasks: 1, downloads: 1, backups: 0 });
+    expect(options?.body).toBe(`${TWO_GAMES_KEEP_RUNNING}仍有 1 个下载未完成，关闭后将中断。下次打开时可重试。`);
     expect(options?.cancelLabel).toBe(CONFIRM_COPY.cancel);
   });
 });
 
 describe("关闭确认：自动备份", () => {
   it("只有自动备份在跑：正文说备份会中断，取消键是「取消」", () => {
-    expect(closeConfirmOptions({ session: false, tasks: 0, downloads: 0, backups: 2 })).toEqual({
+    expect(closeConfirmOptions({ sessions: 0, tasks: 0, downloads: 0, backups: 2 })).toEqual({
       title: CONFIRM_COPY.closeTitle,
       body: "有 2 个实例正在自动备份存档，关闭后此次备份将无法完成。",
       confirmLabel: CONFIRM_COPY.closeConfirm,
@@ -187,7 +199,7 @@ describe("关闭确认：自动备份", () => {
   });
 
   it("与任务同时有：正文按任务、备份的顺序拼接，取消键仍是「继续下载」", () => {
-    const options = closeConfirmOptions({ session: false, tasks: 1, downloads: 1, backups: 1 });
+    const options = closeConfirmOptions({ sessions: 0, tasks: 1, downloads: 1, backups: 1 });
     expect(options?.body).toBe(`${CONFIRM_COPY.closeWithTasks(1, 1)}${CONFIRM_COPY.closeWithBackups(1)}`);
     expect(options?.cancelLabel).toBe(CONFIRM_COPY.keepDownloading);
   });
@@ -391,6 +403,35 @@ describe("关闭请求", () => {
     expect(body).not.toContain("自动备份");
   });
 
+  it("两局在跑：确认框写局数；一局退出后停着的结束态不算，改回一局的说法", async () => {
+    bootOverrides(ipc, {
+      instances: [instanceDto("生存"), instanceDto("创造")],
+      runningGame: { games: [runningGameInfo(), runningGameInfo({ session_id: "reattach-4343-133000000000000001", version_id: "创造", pid: 4343 })], broken_records: [] },
+    });
+    ipc.overrides.set("last_launch_log", () => null);
+    await mount();
+    await act(async () => {
+      void win.requestClose();
+      await settle();
+    });
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(TWO_GAMES_KEEP_RUNNING);
+    act(() => dialogButton(CONFIRM_COPY.cancel).click());
+    await flush();
+
+    act(() => exitGame("创造"));
+    await flush();
+    expect(launcher.state.sessions.map((s) => s.phase)).toEqual(["running", "stopped"]);
+    await act(async () => {
+      void win.requestClose();
+      await settle();
+    });
+    const dialogs = [...document.querySelectorAll('[role="dialog"]')];
+    expect(dialogs).toHaveLength(1);
+    expect(dialogs[0].textContent).toContain(ONE_GAME_KEEPS_RUNNING);
+    expect(dialogs[0].textContent).not.toContain("2 个游戏");
+    expect(win.port.destroy).not.toHaveBeenCalled();
+  });
+
   it("确认之后写任务记录再销毁，不结束游戏进程", async () => {
     ipc.overrides.set("launch_game", () => deferred<never>().promise);
     await mount();
@@ -420,6 +461,35 @@ describe("启动后的窗口行为与后台提醒", () => {
     });
     expect(sessionFor("生存").phase).toBe("running");
     expect(win.port.minimize).toHaveBeenCalledTimes(1);
+    act(() => exitGame("生存"));
+    await flush();
+    expect(win.port.restoreWithoutFocus).toHaveBeenCalledTimes(1);
+  });
+
+  it("设置为最小化：两个隔离实例先后点启动、各最小化一次；后开的先退不还原，先开的再退才还原", async () => {
+    bootOverrides(ipc, { instances: [instanceDto("生存", { isolated: true }), instanceDto("创造", { isolated: true })], config: configDto({ after_launch: "minimize" }) });
+    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+    await mount();
+    await act(async () => {
+      await launcher.actions.launch("生存");
+      await settle();
+    });
+    expect(win.port.minimize).toHaveBeenCalledTimes(1);
+    // 用户把窗口找回来再开第二局
+    win.flags.minimized = false;
+    await act(async () => {
+      await launcher.actions.launch("创造");
+      await settle();
+    });
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      ["生存", "running"],
+      ["创造", "running"],
+    ]);
+    expect(win.port.minimize).toHaveBeenCalledTimes(2);
+
+    act(() => exitGame("创造"));
+    await flush();
+    expect(win.port.restoreWithoutFocus).not.toHaveBeenCalled();
     act(() => exitGame("生存"));
     await flush();
     expect(win.port.restoreWithoutFocus).toHaveBeenCalledTimes(1);

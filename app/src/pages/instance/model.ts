@@ -3,13 +3,14 @@
 
 import { isForgeBuiltinProvider } from "../../copy/flows";
 import type { InstanceSummary, Settings } from "../../domain/adapt";
-import type { InheritedLock } from "../../domain/instance-locks";
+import type { BaseBusyLock, InheritedLock } from "../../domain/instance-locks";
 import { samePath } from "../../domain/paths";
 import { bestLocalRuntime, isHeapReserveFailure, javaMajorFromDetail, memoryLowerTarget, memoryTarget } from "../../domain/rules";
-import type { Task, TaskError, TaskStatus } from "../../domain/types";
+import type { LaunchAdmission, Task, TaskError, TaskStatus } from "../../domain/types";
 import type { LaunchView, LaunchViewKind } from "../../launch/launchView";
 import type { FinishedItem } from "../../lib/progress-display";
 import type { GpuAdaptersDto, JavaInstallationDto } from "../../state/queries/catalog";
+import { sameAdmission } from "../../state/selectors";
 import type { CrashClueDto, CrashReportDto, HistoryEvent, InstalledMod, RollbackCheck, UpdateCandidate, UpdateHold, WorldDto } from "../../state/queries/instance";
 import { isActiveTask } from "../../state/tasks";
 import type { TableSort } from "../../ui/Table";
@@ -81,7 +82,7 @@ export function workLock(installing: boolean, activity: InstanceSummary["activit
 export function pageViewEqual(a: LaunchView, b: LaunchView): boolean {
   switch (a.kind) {
     case "ready":
-      return b.kind === "ready" && a.busyElsewhere === b.busyElsewhere;
+      return b.kind === "ready" && sameAdmission(a.admission, b.admission);
     case "loading":
       return b.kind === "loading" && a.phase === b.phase;
     case "running":
@@ -126,16 +127,22 @@ export function overviewBanner(view: LaunchViewKind, crashActive: boolean): Over
 
 // ---------------------------------------------------------------- 存档直达
 
-export type EnterWorldBlock = "installing" | "broken" | "unknownVersion" | "legacy" | "moving" | "backingUp" | InheritedLock | "launching" | "running";
+export type EnterWorldBlock = "installing" | "broken" | "unknownVersion" | "legacy" | "moving" | "backingUp" | InheritedLock | BaseBusyLock | "launching" | "running" | LaunchAdmission;
 
 /**
  * 存档行「进入」此刻为什么不能点；能点为 null。自上而下取第一条：实例自身的状态先于版本能力，版本能力先于进行中的
- * 备份与这一局的会话。另一个实例占着游戏进程时照常能点，由启动拦截弹替换确认。
+ * 备份、基底与这一局的会话，最后是准入规则（admission，由 launchAdmission 算：另一局正在加载，或另一局占着同一个工作目录）。
+ * 别的实例只是在跑、又不与它共用工作目录时照常能点，两局并存。
  *
- * 移到别的游戏目录、备份或恢复期间、别的实例正以它为基底时后端以 instance_busy 拒绝启动，这里提前禁用。worldTask 是前端排着或进行中的
- * 存档任务：后端还没报 backing_up 时就点进入，会正好撞上马上要占实例的那个任务。
+ * 移到别的游戏目录、备份或恢复期间、别的实例正以它为基底、继承链上的基底正忙时后端以 instance_busy 拒绝启动，被准入挡住时后端报 busy，
+ * 这里与启动入口一样提前禁用。worldTask 是前端排着或进行中的存档任务：后端还没报 backing_up 时就点进入，会正好撞上马上要占实例的那个任务。
  */
-export function enterWorldBlock(inst: Pick<InstanceSummary, "status" | "quickPlay" | "activity" | "usedBy">, view: LaunchViewKind, worldTask: boolean): EnterWorldBlock | null {
+export function enterWorldBlock(
+  inst: Pick<InstanceSummary, "status" | "quickPlay" | "activity" | "usedBy" | "baseBusy">,
+  view: LaunchViewKind,
+  worldTask: boolean,
+  admission: LaunchAdmission | null,
+): EnterWorldBlock | null {
   if (inst.status === "installing") return "installing";
   if (inst.status === "broken") return "broken";
   if (inst.quickPlay === null) return "unknownVersion";
@@ -143,9 +150,10 @@ export function enterWorldBlock(inst: Pick<InstanceSummary, "status" | "quickPla
   if (inst.activity === "moving") return "moving";
   if (inst.activity === "backing_up" || worldTask) return "backingUp";
   if (inst.usedBy !== null) return { kind: "inherited", usedBy: inst.usedBy };
+  if (inst.baseBusy !== null) return { kind: "base_busy", base: inst.baseBusy.id, activity: inst.baseBusy.activity };
   if (view === "loading") return "launching";
   if (view === "running") return "running";
-  return null;
+  return admission;
 }
 
 // ---------------------------------------------------------------- 新建与导入还没装好

@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand, ValueEnum};
 use petalfall_core::{
     CoreEvent, EventSink, LaunchAccount, LaunchEvent, LaunchFailed, LaunchRequest, LoaderChoice,
-    LogLine, LogStream, MemorySettings, ModLoader, Petalfall, SearchQuery,
+    LogLine, LogStream, MemorySettings, ModLoader, OtherSessions, Petalfall, SearchQuery,
 };
 use tokio::sync::mpsc;
 
@@ -418,6 +418,9 @@ async fn launch(
         launcher_version: env!("CARGO_PKG_VERSION").to_owned(),
         game_log: Some(log_tx),
         quick_play: None,
+        // 命令行一次只起一局、不经会话表：工作目录交给 core 自己解析，也没有别的局。
+        resolved_isolation: None,
+        others: OtherSessions::default(),
     };
     let launched = petalfall.launch(request, &events).await;
     drop(events);

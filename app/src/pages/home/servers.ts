@@ -1,10 +1,14 @@
 // 固定的服务器：把固定列表与状态查询的结果拼成行，「固定服务器」菜单该列什么，以及行上的「加入」用哪个实例。
 
 import type { InstanceSummary } from "../../domain/adapt";
+import type { BaseBusyLock } from "../../domain/instance-locks";
+import type { LaunchAdmission } from "../../domain/types";
 import { MENU_MAX_ACTIONS } from "../../ui/Menu";
 import type { KnownServerDto, PinnedServerDto, ServerStatusDto } from "../../state/queries/home";
 import type { ResourceStatus } from "../../state/resource";
+import { launchAdmission, sameAdmission } from "../../state/selectors";
 import type { SessionState } from "../../state/session";
+import type { LauncherState } from "../../state/store";
 
 /** 信号格数的延迟分界（毫秒）：< 60 四格、< 120 三格、< 200 两格，其余一格。 */
 export const SIGNAL_THRESHOLDS_MS = [60, 120, 200] as const;
@@ -201,24 +205,60 @@ export function sameBusySessions(a: readonly BusySession[], b: readonly BusySess
   return a.length === b.length && a.every((item, i) => item.instanceId === b[i].instanceId && item.phase === b[i].phase);
 }
 
-/**
- * 某个实例此刻为什么不能拿来加入：它自己正在启动或运行，正在移到别的游戏目录（排着的移动任务也算），存档正在备份、恢复或导出，
- * 或者别的实例正以它为基底（后三种后端拒绝启动）。
- */
-export type JoinBlock = { kind: "busy"; phase: BusySession["phase"] } | { kind: "moving" } | { kind: "backingUp" } | { kind: "inherited"; usedBy: string };
+/** 实例列表里此刻被准入规则挡住的一个实例与原因。 */
+export interface AdmissionBlock {
+  instanceId: string;
+  admission: LaunchAdmission;
+}
 
 /**
- * 能拿来加入为 null。busy 是加载或运行中的各局，只看这个实例自己的那一局；别的实例占着游戏进程不算：照常启动，
- * 由启动拦截弹替换确认。savesBusy 是存档正忙的实例 id。
- * 移动与启动胶囊、存档行「进入」同一口径：看实例的 activity，排在存档与基底之前。
+ * 实例列表里此刻被准入规则（state/selectors 的 launchAdmission）挡住的各实例，按列表顺序，不挡的不列。
+ * 卡片按值订阅它（sameAdmissionBlocks），别的局只是推进下载进度、刷日志时不重渲染。
  */
-export function joinBlock(inst: Pick<InstanceSummary, "id" | "usedBy" | "activity">, busy: readonly BusySession[], savesBusy: readonly string[]): JoinBlock | null {
+export function admissionBlocks(state: Pick<LauncherState, "sessions" | "instances">): AdmissionBlock[] {
+  const blocks: AdmissionBlock[] = [];
+  for (const inst of state.instances) {
+    const admission = launchAdmission(state, inst);
+    if (admission !== null) blocks.push({ instanceId: inst.id, admission });
+  }
+  return blocks;
+}
+
+export function sameAdmissionBlocks(a: readonly AdmissionBlock[], b: readonly AdmissionBlock[]): boolean {
+  return a.length === b.length && a.every((item, i) => item.instanceId === b[i].instanceId && sameAdmission(item.admission, b[i].admission));
+}
+
+/**
+ * 某个实例此刻为什么不能拿来加入：它自己正在启动或运行，正在移到别的游戏目录（排着的移动任务也算），存档正在备份、恢复或导出，
+ * 别的实例正以它为基底，继承链上的基底正忙（这四种后端以 instance_busy 拒绝启动），或者被准入规则挡住（后端报 busy）。
+ */
+export type JoinBlock =
+  | { kind: "busy"; phase: BusySession["phase"] }
+  | { kind: "moving" }
+  | { kind: "backingUp" }
+  | { kind: "inherited"; usedBy: string }
+  | BaseBusyLock
+  | LaunchAdmission;
+
+/**
+ * 能拿来加入为 null。busy 是加载或运行中的各局，这里只看这个实例自己的那一局；别的局挡不挡由准入规则说了算，
+ * admissions 是 admissionBlocks 的结果。savesBusy 是存档正忙的实例 id。
+ * 与启动入口、存档行「进入」同一口径：移动排在存档之前，存档先于基底，准入最后。
+ */
+export function joinBlock(
+  inst: Pick<InstanceSummary, "id" | "usedBy" | "activity" | "baseBusy">,
+  busy: readonly BusySession[],
+  savesBusy: readonly string[],
+  admissions: readonly AdmissionBlock[],
+): JoinBlock | null {
   const own = busy.find((session) => session.instanceId === inst.id);
   if (own !== undefined) return { kind: "busy", phase: own.phase };
   if (inst.activity === "moving") return { kind: "moving" };
   if (savesBusy.includes(inst.id)) return { kind: "backingUp" };
   if (inst.usedBy !== null) return { kind: "inherited", usedBy: inst.usedBy };
-  return null;
+  if (inst.baseBusy !== null) return { kind: "base_busy", base: inst.baseBusy.id, activity: inst.baseBusy.activity };
+  const blocked = admissions.find((b) => b.instanceId === inst.id);
+  return blocked === undefined ? null : blocked.admission;
 }
 
 /**
@@ -240,17 +280,27 @@ export type JoinPlan =
   | { kind: "backingUp"; instanceId: string }
   /** 记住的实例正被别的实例当作基底：按钮带原因禁用。 */
   | { kind: "inherited"; instanceId: string; usedBy: string }
+  /** 记住的实例继承链上的基底正忙：按钮带原因禁用。 */
+  | (BaseBusyLock & { instanceId: string })
+  /** 记住的实例被准入规则挡住（另一局正在加载，或另一局占着同一个工作目录）：按钮带原因禁用。 */
+  | (LaunchAdmission & { instanceId: string })
   /** 没记住，或记住的实例已经不在、损坏、在安装、版本不支持：弹实例选择。 */
   | { kind: "pick" };
 
 /**
  * 行上的「加入」怎么走。记住的实例只有仍在实例列表里、就绪、版本支持加入服务器时才算数（被删除或换了游戏目录后
- * 同名的未必是同一个），否则按没记住处理。别的实例在运行时照常直接启动，由启动拦截弹替换确认。
+ * 同名的未必是同一个），否则按没记住处理。别的实例只是在运行、又不与它共用工作目录时照常直接启动，两局并存。
  */
-export function joinPlan(remembered: string | null, instances: readonly InstanceSummary[], busy: readonly BusySession[], savesBusy: readonly string[]): JoinPlan {
+export function joinPlan(
+  remembered: string | null,
+  instances: readonly InstanceSummary[],
+  busy: readonly BusySession[],
+  savesBusy: readonly string[],
+  admissions: readonly AdmissionBlock[],
+): JoinPlan {
   if (remembered === null) return { kind: "pick" };
   const inst = instances.find((i) => i.id === remembered);
   if (inst === undefined || !canJoinWith(inst)) return { kind: "pick" };
-  const block = joinBlock(inst, busy, savesBusy);
+  const block = joinBlock(inst, busy, savesBusy, admissions);
   return block === null ? { kind: "direct", instanceId: inst.id } : { ...block, instanceId: inst.id };
 }

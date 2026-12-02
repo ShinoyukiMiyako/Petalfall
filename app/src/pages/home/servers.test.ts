@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { KnownServerDto, ServerStatusDto } from "../../state/queries/home";
+import { sessionLaunched, startSession } from "../../state/session";
 import { MENU_MAX_ACTIONS } from "../../ui/Menu";
 import {
+  admissionBlocks,
   busySessions,
   canJoinWith,
   defaultJoinChoice,
@@ -11,6 +13,7 @@ import {
   pinCandidates,
   pinMenuPlan,
   rememberedGone,
+  sameAdmissionBlocks,
   sameBusySessions,
   serverRows,
   shownProbeError,
@@ -229,10 +232,10 @@ describe("加入服务器用的实例", () => {
   });
 
   it("记住的实例可用就直接加入；正在启动或运行时带原因禁用；别的实例在跑不影响", () => {
-    expect(joinPlan("旧版", instances, [], [])).toEqual({ kind: "direct", instanceId: "旧版" });
-    expect(joinPlan("旧版", instances, [{ instanceId: "最近", phase: "running" }], [])).toEqual({ kind: "direct", instanceId: "旧版" });
-    expect(joinPlan("旧版", instances, [{ instanceId: "旧版", phase: "loading" }], [])).toEqual({ kind: "busy", instanceId: "旧版", phase: "loading" });
-    expect(joinPlan("最近", instances, [{ instanceId: "最近", phase: "running" }], [])).toEqual({ kind: "busy", instanceId: "最近", phase: "running" });
+    expect(joinPlan("旧版", instances, [], [], [])).toEqual({ kind: "direct", instanceId: "旧版" });
+    expect(joinPlan("旧版", instances, [{ instanceId: "最近", phase: "running" }], [], [])).toEqual({ kind: "direct", instanceId: "旧版" });
+    expect(joinPlan("旧版", instances, [{ instanceId: "旧版", phase: "loading" }], [], [])).toEqual({ kind: "busy", instanceId: "旧版", phase: "loading" });
+    expect(joinPlan("最近", instances, [{ instanceId: "最近", phase: "running" }], [], [])).toEqual({ kind: "busy", instanceId: "最近", phase: "running" });
   });
 
   it("两局同时占着游戏进程：记住的实例是其中哪一局就按那一局的阶段禁用，不在其中的照常加入", () => {
@@ -240,37 +243,37 @@ describe("加入服务器用的实例", () => {
       { instanceId: "最近", phase: "running" as const },
       { instanceId: "旧版", phase: "loading" as const },
     ];
-    expect(joinPlan("最近", instances, two, [])).toEqual({ kind: "busy", instanceId: "最近", phase: "running" });
-    expect(joinPlan("旧版", instances, two, [])).toEqual({ kind: "busy", instanceId: "旧版", phase: "loading" });
-    expect(joinPlan("没玩过", instances, two, [])).toEqual({ kind: "direct", instanceId: "没玩过" });
+    expect(joinPlan("最近", instances, two, [], [])).toEqual({ kind: "busy", instanceId: "最近", phase: "running" });
+    expect(joinPlan("旧版", instances, two, [], [])).toEqual({ kind: "busy", instanceId: "旧版", phase: "loading" });
+    expect(joinPlan("没玩过", instances, two, [], [])).toEqual({ kind: "direct", instanceId: "没玩过" });
   });
 
   it("记住的实例在备份或恢复存档：带原因禁用；别的实例在备份不影响", () => {
-    expect(joinPlan("旧版", instances, [], ["旧版"])).toEqual({ kind: "backingUp", instanceId: "旧版" });
-    expect(joinPlan("旧版", instances, [{ instanceId: "最近", phase: "running" }], ["旧版"])).toEqual({ kind: "backingUp", instanceId: "旧版" });
-    expect(joinPlan("旧版", instances, [], ["最近"])).toEqual({ kind: "direct", instanceId: "旧版" });
+    expect(joinPlan("旧版", instances, [], ["旧版"], [])).toEqual({ kind: "backingUp", instanceId: "旧版" });
+    expect(joinPlan("旧版", instances, [{ instanceId: "最近", phase: "running" }], ["旧版"], [])).toEqual({ kind: "backingUp", instanceId: "旧版" });
+    expect(joinPlan("旧版", instances, [], ["最近"], [])).toEqual({ kind: "direct", instanceId: "旧版" });
   });
 
   it("记住的实例正被别的实例当作基底：带原因禁用，写明是谁在用", () => {
     const based = instances.map((i) => (i.id === "旧版" ? { ...i, usedBy: "周末联机" } : i));
-    expect(joinPlan("旧版", based, [], [])).toEqual({ kind: "inherited", instanceId: "旧版", usedBy: "周末联机" });
-    expect(joinPlan("旧版", based, [], ["旧版"])).toEqual({ kind: "backingUp", instanceId: "旧版" });
+    expect(joinPlan("旧版", based, [], [], [])).toEqual({ kind: "inherited", instanceId: "旧版", usedBy: "周末联机" });
+    expect(joinPlan("旧版", based, [], ["旧版"], [])).toEqual({ kind: "backingUp", instanceId: "旧版" });
   });
 
   it("记住的实例正在移到别的游戏目录：带原因禁用，压过存档正忙与被当作基底；别的实例在移动不影响", () => {
     const moving = instances.map((i) => (i.id === "旧版" ? { ...i, activity: "moving" as const, usedBy: "周末联机" } : i));
-    expect(joinPlan("旧版", moving, [], [])).toEqual({ kind: "moving", instanceId: "旧版" });
-    expect(joinPlan("旧版", moving, [], ["旧版"])).toEqual({ kind: "moving", instanceId: "旧版" });
-    expect(joinPlan("最近", moving, [], [])).toEqual({ kind: "direct", instanceId: "最近" });
+    expect(joinPlan("旧版", moving, [], [], [])).toEqual({ kind: "moving", instanceId: "旧版" });
+    expect(joinPlan("旧版", moving, [], ["旧版"], [])).toEqual({ kind: "moving", instanceId: "旧版" });
+    expect(joinPlan("最近", moving, [], [], [])).toEqual({ kind: "direct", instanceId: "最近" });
     // 移动不改实例的就绪状态，仍算能加入服务器的实例：照常列在实例选择里，选中时由 joinBlock 带原因禁用
     expect(joinCandidates(moving).map((i) => i.id)).toEqual(["最近", "旧版", "没玩过", "也没玩过"]);
   });
 
   it("实例选择里选中的那一个能不能拿来加入：正在启动或运行、在移动、在备份或恢复存档、被当作基底时各有原因，别的实例占着不算", () => {
-    const old = { id: "旧版", usedBy: null, activity: null };
-    expect(joinBlock(old, [], [])).toBeNull();
-    expect(joinBlock(old, [{ instanceId: "最近", phase: "running" }], ["最近"])).toBeNull();
-    expect(joinBlock(old, [{ instanceId: "旧版", phase: "loading" }], [])).toEqual({ kind: "busy", phase: "loading" });
+    const old = { id: "旧版", usedBy: null, activity: null, baseBusy: null };
+    expect(joinBlock(old, [], [], [])).toBeNull();
+    expect(joinBlock(old, [{ instanceId: "最近", phase: "running" }], ["最近"], [])).toBeNull();
+    expect(joinBlock(old, [{ instanceId: "旧版", phase: "loading" }], [], [])).toEqual({ kind: "busy", phase: "loading" });
     expect(
       joinBlock(
         old,
@@ -279,11 +282,49 @@ describe("加入服务器用的实例", () => {
           { instanceId: "旧版", phase: "running" },
         ],
         [],
+        [],
       ),
     ).toEqual({ kind: "busy", phase: "running" });
-    expect(joinBlock({ ...old, activity: "moving" }, [], ["旧版"])).toEqual({ kind: "moving" });
-    expect(joinBlock(old, [], ["旧版"])).toEqual({ kind: "backingUp" });
-    expect(joinBlock({ id: "旧版", usedBy: "周末联机", activity: null }, [], [])).toEqual({ kind: "inherited", usedBy: "周末联机" });
+    expect(joinBlock({ ...old, activity: "moving" }, [], ["旧版"], [])).toEqual({ kind: "moving" });
+    expect(joinBlock(old, [], ["旧版"], [])).toEqual({ kind: "backingUp" });
+    expect(joinBlock({ ...old, usedBy: "周末联机" }, [], [], [])).toEqual({ kind: "inherited", usedBy: "周末联机" });
+  });
+
+  it("继承链上的基底正忙、被准入规则挡住时各有原因：次序为被当作基底 > 基底正忙 > 准入，自己这一局在跑时先报自己", () => {
+    const old = { id: "旧版", usedBy: null, activity: null, baseBusy: null };
+    const baseBusy = { id: "1.12.2", activity: "running" } as const;
+    const sharedDir = [{ instanceId: "旧版", admission: { kind: "working_dir", by: "最近" } } as const];
+    const loadingElsewhere = [{ instanceId: "旧版", admission: { kind: "loading", by: "最近" } } as const];
+    expect(joinBlock({ ...old, baseBusy }, [], [], [])).toEqual({ kind: "base_busy", base: "1.12.2", activity: "running" });
+    expect(joinBlock(old, [], [], sharedDir)).toEqual({ kind: "working_dir", by: "最近" });
+    expect(joinBlock(old, [], [], loadingElsewhere)).toEqual({ kind: "loading", by: "最近" });
+    expect(joinBlock({ ...old, baseBusy }, [], [], sharedDir)).toEqual({ kind: "base_busy", base: "1.12.2", activity: "running" });
+    expect(joinBlock({ ...old, usedBy: "周末联机", baseBusy }, [], [], sharedDir)).toEqual({ kind: "inherited", usedBy: "周末联机" });
+    expect(joinBlock(old, [{ instanceId: "旧版", phase: "running" }], [], sharedDir)).toEqual({ kind: "busy", phase: "running" });
+    // 准入列表里只有别的实例时不挡
+    expect(joinBlock(old, [], [], [{ instanceId: "没玩过", admission: { kind: "working_dir", by: "最近" } }])).toBeNull();
+    expect(joinPlan("旧版", instances, [], [], sharedDir)).toEqual({ kind: "working_dir", instanceId: "旧版", by: "最近" });
+  });
+
+  it("准入挡住的实例：另一局在加载时别的实例都挡；另一局只是在运行时只挡与它共用游戏目录（都不隔离）的", () => {
+    const account = { uuid: "u", name: "Steve", kind: "offline" as const };
+    const loadingOf = (id: string) => startSession(id, `launch-${id}`, account, 0, null);
+    const runningOf = (id: string) => sessionLaunched(loadingOf(id), `launch-${id}`, 1);
+    const list = [summary("甲"), summary("乙"), summary("丙", { isolated: true }), summary("丁", { isolated: null })];
+    expect(admissionBlocks({ sessions: [], instances: list })).toEqual([]);
+    expect(admissionBlocks({ sessions: [loadingOf("甲")], instances: list })).toEqual(
+      ["乙", "丙", "丁"].map((instanceId) => ({ instanceId, admission: { kind: "loading", by: "甲" } })),
+    );
+    expect(admissionBlocks({ sessions: [runningOf("甲")], instances: list })).toEqual([{ instanceId: "乙", admission: { kind: "working_dir", by: "甲" } }]);
+    expect(admissionBlocks({ sessions: [runningOf("丙")], instances: list })).toEqual([]);
+  });
+
+  it("两份准入列表按值比较：逐项实例与原因都相同才算相同", () => {
+    const a = [{ instanceId: "乙", admission: { kind: "working_dir", by: "甲" } } as const];
+    expect(sameAdmissionBlocks(a, [{ instanceId: "乙", admission: { kind: "working_dir", by: "甲" } }])).toBe(true);
+    expect(sameAdmissionBlocks(a, [{ instanceId: "乙", admission: { kind: "loading", by: "甲" } }])).toBe(false);
+    expect(sameAdmissionBlocks(a, [{ instanceId: "丙", admission: { kind: "working_dir", by: "甲" } }])).toBe(false);
+    expect(sameAdmissionBlocks(a, [])).toBe(false);
   });
 
   it("占用列表只留各局的实例与在加载还是运行，按开局先后；准备、下载、启动都算加载", () => {
@@ -316,12 +357,12 @@ describe("加入服务器用的实例", () => {
 
   it("没记住、记住的已不在、损坏、在安装、版本不支持：都按没记住弹实例选择", () => {
     for (const remembered of [null, "已删除", "坏了", "安装中", "太老"]) {
-      expect(joinPlan(remembered, instances, [], [])).toEqual({ kind: "pick" });
+      expect(joinPlan(remembered, instances, [], [], [])).toEqual({ kind: "pick" });
     }
     // 记住的 id 按字符串精确比对，与后端改名、删除时同步绑定的口径一致
     const named = [summary("Survival", { quickPlay: both })];
-    expect(joinPlan("survival", named, [], [])).toEqual({ kind: "pick" });
-    expect(joinPlan("Survival", named, [], [])).toEqual({ kind: "direct", instanceId: "Survival" });
+    expect(joinPlan("survival", named, [], [], [])).toEqual({ kind: "pick" });
+    expect(joinPlan("Survival", named, [], [], [])).toEqual({ kind: "direct", instanceId: "Survival" });
   });
 
   it("记住的实例算不算已经不在：只看列表里有没有，损坏、在安装、版本不支持都还在；列表没读出来时不下结论", () => {

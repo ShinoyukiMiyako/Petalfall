@@ -60,14 +60,14 @@ describe("侧栏选中项", () => {
 
   it("点固定实例：崩溃了进崩溃诊断，其余进概览", () => {
     expect(pinTarget({ kind: "crashed", session }, "生存")).toEqual({ page: "instance", id: "生存", tab: "crash" });
-    expect(pinTarget({ kind: "ready", busyElsewhere: false }, "生存")).toEqual({ page: "instance", id: "生存", tab: "overview" });
+    expect(pinTarget({ kind: "ready", admission: null }, "生存")).toEqual({ page: "instance", id: "生存", tab: "overview" });
   });
 });
 
 describe("固定实例名称提示的第二行", () => {
   const queuedTask = { id: "t", status: "queued", progress: 0 } as Task;
   const cases: [string, LaunchView, string][] = [
-    ["就绪且从没玩过", { kind: "ready", busyElsewhere: false }, AVATAR_LINE.ready(null, T0)],
+    ["就绪且从没玩过", { kind: "ready", admission: null }, AVATAR_LINE.ready(null, T0)],
     ["加载中封顶 99%", { kind: "loading", session: { ...session, progress: 0.999 }, phase: "launching" }, AVATAR_LINE.loading("launching", "99%")],
     ["运行中写计时", { kind: "running", session: { ...session, phase: "running", runningSince: T0 - 125_000 } }, AVATAR_LINE.running(125_000)],
     ["已结束写原因", { kind: "stopped", session, reason: "killed" }, STOPPED_LABEL.killed],
@@ -90,7 +90,7 @@ describe("固定实例名称提示的第二行", () => {
 
   it("游玩记录读不出：就绪时写读不到，不说从未游玩；别的状态照常", () => {
     const unread = { ...inst, playError: "解析 游玩记录 失败" };
-    expect(pinLine({ kind: "ready", busyElsewhere: false }, unread, T0)).toBe("无法读取上次游玩时间");
+    expect(pinLine({ kind: "ready", admission: null }, unread, T0)).toBe("无法读取上次游玩时间");
     expect(pinLine({ kind: "broken", reason: "x", reimport: false }, unread, T0)).toBe(AVATAR_LINE.broken);
   });
 
@@ -148,7 +148,7 @@ describe("固定实例菜单的第一项", () => {
   const entry = (view: LaunchView, blocked: string | null = null, repairBlocked: string | null = null) => ({ view, blocked, repairBlocked, launch: vi.fn(), cancel: vi.fn(), stop: vi.fn(), openCrash: vi.fn() });
 
   it("按启动视图给出启动、取消、结束、诊断或修复", () => {
-    expect(pinLaunchItem(entry({ kind: "ready", busyElsewhere: false })).label).toBe(LAUNCH_COPY.launch);
+    expect(pinLaunchItem(entry({ kind: "ready", admission: null })).label).toBe(LAUNCH_COPY.launch);
     expect(pinLaunchItem(entry({ kind: "loading", session, phase: "preparing" })).label).toBe(LAUNCH_COPY.cancel);
     expect(pinLaunchItem(entry({ kind: "running", session })).label).toBe(LAUNCH_COPY.stopGame);
     expect(pinLaunchItem(entry({ kind: "crashed", session })).label).toBe(LAUNCH_COPY.viewCrash);
@@ -172,7 +172,7 @@ describe("固定实例菜单的第一项", () => {
   it("存档备份或恢复进行中：启动与重新启动是带原因的禁用项，点了不启动；取消、结束、诊断照常", () => {
     const reason = "正在备份或恢复存档，完成后才能启动";
     const launchable: LaunchView[] = [
-      { kind: "ready", busyElsewhere: false },
+      { kind: "ready", admission: null },
       { kind: "stopped", session, reason: "exited" },
       { kind: "failed", session, code: "spawn_failed", params: {} },
     ];

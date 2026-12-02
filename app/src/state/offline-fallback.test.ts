@@ -214,7 +214,7 @@ describe("以离线方式进单人：状态容器", () => {
     expect(store.getState().sessions).toMatchObject([{ instanceId: "樱花生存", phase: "running", quickPlay: null, failure: null }]);
   });
 
-  it("失败通知还留着时另一局已经开起来：不发起启动，也不把那一局的会话冲掉", async () => {
+  it("失败通知还留着时共用游戏目录的另一局已经开起来：报准入原因，不发起启动，也不把那一局的会话冲掉", async () => {
     await loginMockPlayer();
     const store = await storeWith(MOCK_PLAYER, "Mock_Player");
     failNextMockLaunch("account_service_down", { account: "Mock_Player", status: 503 });
@@ -229,7 +229,7 @@ describe("以离线方式进单人：状态容器", () => {
     ];
     expect(store.getState().sessions).toMatchObject(both);
 
-    await expect(stale.run()).rejects.toThrow("「1.21」的游戏正在运行，先结束游戏");
+    await expect(stale.run()).rejects.toThrow("「1.21」正在运行，与此实例共用游戏目录。请为其中一个实例开启隔离后再同时运行");
     expect(store.getState().sessions).toMatchObject(both);
     expect(launchArgs()).toHaveLength(2);
   });

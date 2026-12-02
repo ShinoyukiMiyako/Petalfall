@@ -221,6 +221,20 @@ describe("mock 的实例占用与后端同一张兼容表", () => {
     endMockGame(0, MINUTE);
   });
 
+  it("多局并跑时基底与以它为基底的实例仍不能同开：两个方向都报 instance_busy，被拒的那一局不留占用，也不进会话表", async () => {
+    addMockInstance("导入的包", "1.21", { kind: "fabric", version: "0.16.10" }, null);
+    await launchGame(offline("1.21", "t-base"));
+    expect(await busy(launchGame(offline("导入的包", "t-pack")))).toEqual(["实例 1.21 正在运行，请稍后重试", { id: "1.21", activity: "running" }]);
+    expect(await activityOf("导入的包")).toBeNull();
+    endMockGame(0, MINUTE);
+
+    await launchGame(offline("导入的包", "t-pack-again"));
+    expect(await busy(launchGame(offline("1.21", "t-base-again")))).toEqual([`实例 1.21 正在被实例 导入的包 使用，请稍后重试`, { id: "1.21", activity: "inherited", used_by: "导入的包" }]);
+    // 会话表里只剩导入的包这一局：不指明实例也能结束它
+    endMockGame(0, MINUTE);
+    expect([await activityOf("导入的包"), await activityOf("1.21")]).toEqual([null, null]);
+  });
+
   it("移动只读基底：基底的游戏在跑时照样能占住它上面的实例去移，基底还在启动时不行；移动占着基底时基底启动不了", () => {
     const game = acquireMockInstance("1.21", "launching");
     expect(() => acquireMockInstanceWithBases("导入的包", "moving", ["1.21"])).toThrow(expect.objectContaining({ code: "instance_busy", detail: { id: "1.21", activity: "launching" } }));

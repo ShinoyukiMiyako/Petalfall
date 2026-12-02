@@ -11,6 +11,7 @@ import {
   CRASH_COPY,
   crashCategoryLabel,
   INSTANCE_IN_USE_COPY,
+  LAUNCH_COPY,
   lockReason,
   MODPACK_REIMPORT_COPY,
   modpackLabel,
@@ -48,7 +49,7 @@ import {
 } from "../../state/queries/instance";
 import type { ResourceResult } from "../../state/resource";
 import { reimportRoute, type InstanceTab } from "../../state/route";
-import { activeInstallTask } from "../../state/selectors";
+import { activeInstallTask, launchAdmission, sameAdmission } from "../../state/selectors";
 import { isActiveTask, progressTrack } from "../../state/tasks";
 import { Appear } from "../../ui/Appear";
 import { Badge } from "../../ui/Badge";
@@ -90,6 +91,7 @@ import {
   worldName,
   worldsPlaceholder,
   WORLDS_PREVIEW,
+  type EnterWorldBlock,
   type ModRow,
 } from "./model";
 import { ModpackCard } from "./ModpackCard";
@@ -538,6 +540,14 @@ function StatsCard({
 
 // ---------------------------------------------------------------- 存档
 
+/** 「进入」的禁用原因：带对象的结论与启动入口说同一句（被当作基底、依赖的实例正忙、准入规则）。 */
+function enterWorldReason(inst: InstanceSummary, block: EnterWorldBlock): string {
+  if (typeof block === "string") return block === "broken" ? brokenBlockReason(inst, OVERVIEW_COPY.enterWorldBlocked.broken) : OVERVIEW_COPY.enterWorldBlocked[block];
+  if (block.kind === "inherited") return INSTANCE_IN_USE_COPY.launch(block.usedBy);
+  if (block.kind === "base_busy") return LAUNCH_COPY.baseBusy(block.base, block.activity);
+  return LAUNCH_COPY.admission(block);
+}
+
 const MODE_LABEL = { survival: "生存", creative: "创造", adventure: "冒险", spectator: "旁观", hardcore: "极限" } as const;
 const MODE_TILE: Readonly<Record<keyof typeof MODE_LABEL, WorldMode | null>> = {
   survival: "survival",
@@ -556,15 +566,10 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
   const enter = (dirName: string) => void run(() => actions.quickPlay(inst.id, { kind: "singleplayer", world_dir_name: dirName }), ACTION_ERROR.launch(inst.name));
   const [expanded, setExpanded] = useState(false);
   const worldOps = useWorldOps(inst, ops);
-  const block = enterWorldBlock(inst, view.kind, worldOps.busyWorlds.length > 0);
-  const enterReason =
-    block === null
-      ? undefined
-      : typeof block === "object"
-        ? INSTANCE_IN_USE_COPY.launch(block.usedBy)
-        : block === "broken"
-          ? brokenBlockReason(inst, OVERVIEW_COPY.enterWorldBlocked.broken)
-          : OVERVIEW_COPY.enterWorldBlocked[block];
+  // 页面的启动视图只在就绪时带着准入，失败、已结束的会话视图没有：单独订阅一份，别的局阶段推进时结果不变就不重渲染
+  const admission = useLauncherSelector((s) => launchAdmission(s, inst), sameAdmission);
+  const block = enterWorldBlock(inst, view.kind, worldOps.busyWorlds.length > 0, admission);
+  const enterReason = block === null ? undefined : enterWorldReason(inst, block);
   // 弹窗关上后仍记着最近看的那个存档：退场动画期间标题与列表不变成空的
   const [backupsOf, setBackupsOf] = useState<WorldRef | null>(null);
   const [backupsOpen, setBackupsOpen] = useState(false);

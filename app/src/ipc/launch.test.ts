@@ -2,8 +2,10 @@ import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen } from "@tauri-apps/api/event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "./bridge";
+import { setGameDirectory } from "./config";
 import { lastCrash, lastLaunchLog } from "./diagnostics";
 import { IpcError } from "./errors";
+import { getInstanceSettings, setInstanceSettings } from "./instances";
 import {
   BUSY_ERROR_CODE,
   OFFLINE_FALLBACK_FIELD,
@@ -45,6 +47,13 @@ afterEach(() => {
 });
 
 const MINUTE = 60_000;
+
+// 实例 mock 的种子：装了加载器的两个按默认档位隔离，两个原版正式版不隔离、工作目录都是游戏目录。
+const FABRIC = "1.20.1-Fabric";
+const FORGE = "1.20.1-Forge";
+const ISOLATED = "樱花生存";
+const SHARED_A = "1.21";
+const SHARED_B = "1.21.1";
 
 function today(): string {
   const d = new Date();
@@ -110,35 +119,93 @@ describe("启动 mock", () => {
     expect(logs.every((batch) => batch.session_id === "t-1")).toBe(true);
   });
 
-  it("游戏在加载或运行时再启动返回 busy，detail 带原因、占用者与阶段；结束凭会话 id，查不到的 id 是空操作", async () => {
-    const first = launchGame(offline("1.20.1-fabric", "t-a"));
-    const whileLoading = await rejection(launchGame(offline("1.21", "t-b")));
-    expect(whileLoading.code).toBe(BUSY_ERROR_CODE);
-    // 上限为 1 时先判上限：占用者还在加载也报 limit，与后端同序。
-    expect(whileLoading.detail).toEqual({ reason: "limit", version_id: "1.20.1-fabric", phase: "loading" });
-    expect(whileLoading.message).toBe("1.20.1-fabric 正在启动，同一时间只能运行一个游戏");
+  it("另一局在加载时再启动报 busy（loading），文案与后端同一句；加载完成后不设局数上限，三局并跑，结束凭会话 id 各结束各的", async () => {
+    const { exits } = await recordEvents();
+    const first = launchGame(offline(FABRIC, "t-a"));
+    const whileLoading = await rejection(launchGame(offline(ISOLATED, "t-b")));
+    expect([whileLoading.code, whileLoading.message, whileLoading.detail]).toEqual([
+      BUSY_ERROR_CODE,
+      `${FABRIC} 正在启动，完成后才能启动其他实例`,
+      { reason: "loading", version_id: FABRIC, phase: "loading" },
+    ]);
+    // 加载只挡在会话表这一步：被拒的那一局还没占实例，实例当即能改名。
+    expect(() => acquireMockInstance(ISOLATED, "renaming").release()).not.toThrow();
     await first;
 
-    const whileRunning = await rejection(launchGame(offline("1.21", "t-c")));
-    expect(whileRunning.code).toBe(BUSY_ERROR_CODE);
-    expect(whileRunning.detail).toEqual({ reason: "limit", version_id: "1.20.1-fabric", phase: "running" });
-    expect(whileRunning.message).toBe("1.20.1-fabric 正在运行，同一时间只能运行一个游戏");
+    expect(await launchGame(offline(ISOLATED, "t-c"))).toEqual({ pid: 4242, offline: false });
+    expect(await launchGame(offline(SHARED_A, "t-d"))).toEqual({ pid: 4242, offline: false });
 
-    // 被拒的启动没进会话表，拿它的 id 结束什么都不动，运行中的那一局还占着。
-    await stopGame("t-c");
-    expect((await rejection(launchGame(offline("1.21", "t-d")))).detail).toEqual({ reason: "limit", version_id: "1.20.1-fabric", phase: "running" });
-
+    // 被拒的启动没进会话表，拿它的 id 结束什么都不动。
+    await stopGame("t-b");
+    expect(exits).toEqual([]);
     await stopGame("t-a");
-    expect(await launchGame(offline("1.21", "t-e"))).toEqual({ pid: 4242, offline: false });
+    endMockGame(0, MINUTE, ISOLATED);
+    await stopGame("t-d");
+    expect(exits.map((e) => [e.session_id, e.version_id, e.killed])).toEqual([
+      ["t-a", FABRIC, true],
+      ["t-c", ISOLATED, false],
+      ["t-d", SHARED_A, true],
+    ]);
   });
 
-  it("会话 id 已在表里：先于上限报 invalid_argument，detail 指向 taskId；表里那一局不受影响", async () => {
+  it("同一游戏目录里两个不隔离的实例：后一个报 busy（working_dir），文案与后端同一句，实例占用与任务随之放开；开启隔离后照常同开", async () => {
+    await launchGame(offline(SHARED_A, "t-a"));
+    const shared = await rejection(launchGame(offline(SHARED_B, "t-b")));
+    expect([shared.code, shared.message, shared.detail]).toEqual([
+      BUSY_ERROR_CODE,
+      `${SHARED_A} 正在运行，与此实例共用工作目录。请为其中一个实例开启隔离后再同时运行`,
+      { reason: "working_dir", version_id: SHARED_A, phase: "running" },
+    ]);
+    expect(() => acquireMockInstance(SHARED_B, "renaming").release()).not.toThrow();
+    expect(await cancelTask("t-b")).toBe(false);
+
+    // 隔离的实例工作目录是自己的版本目录，与不隔离的那一局并跑。
+    expect(await launchGame(offline(ISOLATED, "t-c"))).toEqual({ pid: 4242, offline: false });
+    const settings = await getInstanceSettings(SHARED_B);
+    await setInstanceSettings(SHARED_B, { ...settings, isolation: "enabled" });
+    expect(await launchGame(offline(SHARED_B, "t-d"))).toEqual({ pid: 4242, offline: false });
+  });
+
+  it("工作目录按启动那一刻的游戏目录比：另一个游戏目录里的不隔离实例不冲突；同一目录换个写法（大小写、斜杠方向、末尾分隔符）仍冲突", async () => {
+    await launchGame(offline(SHARED_A, "t-a"));
+    await setGameDirectory("D:\\HMCL\\.minecraft");
+    expect(await launchGame(offline(SHARED_B, "t-b"))).toEqual({ pid: 4242, offline: false });
+
+    const forge = await getInstanceSettings(FORGE);
+    await setInstanceSettings(FORGE, { ...forge, isolation: "disabled" });
+    await setGameDirectory("d:/hmcl/.minecraft/");
+    const alias = await rejection(launchGame(offline(FORGE, "t-c")));
+    expect(alias.detail).toEqual({ reason: "working_dir", version_id: SHARED_B, phase: "running" });
+  });
+
+  it("准入与后端同序：先查加载，再占实例与基底，再比工作目录", async () => {
+    const loading = launchGame(offline(SHARED_A, "t-a"));
+    const installing = acquireMockInstance(SHARED_B, "installing");
+    // 别的局在加载时实例在忙也报 loading：会话表这一步在占实例之前。
+    expect((await rejection(launchGame(offline(SHARED_B, "t-b")))).detail).toEqual({ reason: "loading", version_id: SHARED_A, phase: "loading" });
+    await loading;
+    // 工作目录撞上时实例在忙报 instance_busy：占实例在比工作目录之前。
+    expect(await rejection(launchGame(offline(SHARED_B, "t-c")))).toMatchObject({ code: "instance_busy", detail: { id: SHARED_B, activity: "installing" } });
+    installing.release();
+    expect((await rejection(launchGame(offline(SHARED_B, "t-d")))).detail).toEqual({ reason: "working_dir", version_id: SHARED_A, phase: "running" });
+  });
+
+  it("会话 id 已在表里：先于准入规则报 invalid_argument，detail 指向 taskId；表里那一局不受影响", async () => {
     const { exits } = await recordEvents();
-    await launchGame(offline("1.21", "t-a"));
-    const duplicate = await rejection(launchGame(offline("1.20.1-Fabric", "t-a")));
+    const loading = launchGame(offline(SHARED_A, "t-a"));
+    const duplicate = await rejection(launchGame(offline(FABRIC, "t-a")));
     expect([duplicate.code, duplicate.detail]).toEqual(["invalid_argument", { field: "taskId" }]);
+    await loading;
     await stopGame("t-a");
-    expect(exits).toEqual([{ session_id: "t-a", version_id: "1.21", exit_code: 1, crashed: false, killed: true, duration_ms: 0 }]);
+    expect(exits).toEqual([{ session_id: "t-a", version_id: SHARED_A, exit_code: 1, crashed: false, killed: true, duration_ms: 0 }]);
+  });
+
+  it("natives_in_use 经失败注入在解压本地库阶段报出，参数原样在 detail 里", async () => {
+    const { phases } = await recordEvents();
+    failNextMockLaunch("natives_in_use", { instance: ISOLATED, dir: "D:/mc/versions/1.21.1/1.21.1-natives" });
+    const error = await rejection(launchGame(offline("1.21.1-Fabric", "t-1")));
+    expect([error.code, error.detail]).toEqual(["natives_in_use", { instance: ISOLATED, dir: "D:/mc/versions/1.21.1/1.21.1-natives" }]);
+    expect(phases.map((p) => p.stage_index)).toEqual([0, 1, 2, 3, 4, 4, 5]);
   });
 
   it("结束游戏推送 killed 退出，不算崩溃也不留崩溃报告，游玩照记", async () => {
@@ -408,11 +475,12 @@ describe("以离线方式进单人 mock", () => {
     expect(await launchGame(offline("1.21", "t-ok"))).toEqual({ pid: 4242, offline: false });
   });
 
-  it("直达检查与后端同序，在进会话表、占住实例并登记任务之后：表满报 busy、实例在忙报 instance_busy；检查没过时全部放开", async () => {
+  it("直达检查与后端同序，在进会话表、占住实例并登记任务之后：别的局在加载报 busy、实例在忙报 instance_busy；检查没过时全部放开", async () => {
     const unsupportedWorld = { kind: "singleplayer", world_dir_name: "x" } as const;
-    await launchGame(offline("1.21", "t-run"));
-    const full = await rejection(launchGame({ ...offline("RLCraft", "t-1"), quickPlay: unsupportedWorld }));
-    expect([full.code, full.detail]).toEqual([BUSY_ERROR_CODE, { reason: "limit", version_id: "1.21", phase: "running" }]);
+    const loading = launchGame(offline("1.21", "t-run"));
+    const blocked = await rejection(launchGame({ ...offline("RLCraft", "t-1"), quickPlay: unsupportedWorld }));
+    expect([blocked.code, blocked.detail]).toEqual([BUSY_ERROR_CODE, { reason: "loading", version_id: "1.21", phase: "loading" }]);
+    await loading;
     await stopGame("t-run");
 
     const installing = acquireMockInstance("RLCraft", "installing");

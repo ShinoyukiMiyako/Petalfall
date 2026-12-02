@@ -2152,7 +2152,7 @@ describe("实例库：动作", () => {
     expect(document.activeElement).toBe(search);
   });
 
-  it("启动：卡片底栏进入加载态，别的卡注明另一个游戏正在运行；运行中的实例不能删除", async () => {
+  it("启动：卡片底栏进入加载态，别的卡注明哪个实例正在启动；运行中的实例不能删除", async () => {
     const launch = deferred<{ pid: number | null }>();
     ipc.overrides.set("launch_game", () => launch.promise);
     await mount();
@@ -2163,7 +2163,7 @@ describe("实例库：动作", () => {
     expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["原版"]);
     expect(card.querySelector('[aria-label="取消启动"]')).not.toBeNull();
     const other = byText<HTMLButtonElement>("article button", "樱花生存").closest("article");
-    expect(other?.textContent).toContain("另一个游戏正在运行");
+    expect(other?.textContent).toContain("「原版」正在启动，完成后才能启动其他实例");
     click(byLabel("「原版」的更多操作"));
     const remove = menuItem(LIBRARY_COPY.menu.remove);
     expect(remove.getAttribute("aria-disabled")).toBe("true");
@@ -2211,6 +2211,26 @@ describe("实例库：动作", () => {
     await flush();
     expect(callsOf(ipc, "repair_instance")).toEqual([]);
     expect(launcher.state.tasks).toEqual([]);
+  });
+
+  it("另一个实例正在启动：修得好的损坏实例底栏「修复并启动」写明那个实例正在启动并禁用，点了不排补全也不报错", async () => {
+    ipc.overrides.set("launch_game", () => deferred<{ pid: number | null }>().promise);
+    await mount();
+    const card = byText<HTMLButtonElement>("article button", "原版").closest("article");
+    if (card === null) throw new Error("找不到卡片");
+    click(byText("button", "启动", card));
+    await flush();
+    const broken = byText<HTMLButtonElement>("article button", "坏掉的").closest("article");
+    if (broken === null) throw new Error("找不到卡片");
+    const repair = byText<HTMLButtonElement>("button", "修复并启动", broken);
+    expect(repair.getAttribute("aria-disabled")).toBe("true");
+    expect(await reasonOf(repair)).toBe("「原版」正在启动，完成后才能启动其他实例");
+    const errorsBefore = errorToasts();
+    click(repair);
+    await flush();
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+    expect(launcher.state.tasks).toEqual([]);
+    expect(errorToasts()).toEqual(errorsBefore);
   });
 
   it("修复横幅的「全部修复」：两个修得好的、其中一个被占着时标题照样写 2 个，点了只为没被占着的排补全，被占着的留在横幅上带原因禁用", async () => {

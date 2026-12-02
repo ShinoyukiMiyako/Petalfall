@@ -1,4 +1,5 @@
-// 启动链路的假后端：九阶段推进、按会话 id 记的会话表（同时加载与运行的局数上限与后端相同）、结束与退出、游玩统计。
+// 启动链路的假后端：九阶段推进、按会话 id 记的会话表（准入规则与后端相同：不设局数上限，同一时刻只放一局加载，两局不能
+// 用同一个工作目录）、结束与退出、游玩统计。
 // 游戏不会自己退出：浏览器里看界面时用 endMockGame 模拟正常退出或崩溃，用 failNextMockLaunch 模拟启动失败，
 // 用 setMockLaunchWarnings 给下一份崩溃报告带上启动提醒。崩溃报告只扫会话日志，不模拟 hs_err 与 crash-reports 文件。
 
@@ -36,7 +37,16 @@ import { emitMockEvent } from "../events";
 import type { MockArgs, MockHandlers } from "../types";
 import { mockAccountFacts } from "./accounts";
 import { handlers as configHandlers, mockWorldBackupSettings, requireStruct, samePath, tauriArgError } from "./config";
-import { acquireMockInstanceWithBases, autoBackupMockWorlds, ensureMockSavesFreeForLaunch, mockInheritanceChain, mockInstanceQuickPlay, mockInstanceWorlds, type MockChainHold } from "./instances";
+import {
+  acquireMockInstanceWithBases,
+  autoBackupMockWorlds,
+  ensureMockSavesFreeForLaunch,
+  mockInheritanceChain,
+  mockInstanceQuickPlay,
+  mockInstanceWorlds,
+  mockWorkingDir,
+  type MockChainHold,
+} from "./instances";
 import { serverKey } from "./system";
 import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
 
@@ -72,6 +82,7 @@ const FAILURE_STAGE: Readonly<Record<FailureCode, number>> = {
   files_offline: 4,
   files_failed: 4,
   disk_full: 4,
+  natives_in_use: 5,
   spawn_failed: 7,
 };
 
@@ -149,6 +160,8 @@ interface Occupant {
   hold: MockChainHold;
   /** 启动时的游戏目录：这一局记在它下面，游戏运行期间换了游戏目录也记回这里。 */
   gameDir: string;
+  /** 启动时解析出的工作目录：之后的启动按它判工作目录互斥，运行期间改了隔离设置也不变。解析不出时为 null，不参与互斥。 */
+  workingDir: string | null;
   /** 这一局进过的存档，退出后的自动备份只备份它们。mock 没有 level.dat 的修改时间，知道的只有直达的那一个。 */
   played: string[];
 }
@@ -168,9 +181,6 @@ const OFFLINE_FALLBACK_REFUSAL_TEXT: Readonly<Record<OfflineFallbackRefusal, str
   relogin_required: "登录已失效，需要重新登录",
   no_recent_failure: "未找到此账户最近一次验证失败的记录，请先重试启动",
 };
-
-/** 同时加载与运行的局数上限，与后端相同。 */
-const SESSION_LIMIT = 1;
 
 /** 加载与运行中的各局，按会话 id 记；Map 的插入顺序即登记先后。 */
 let sessions = new Map<string, Occupant>();
@@ -352,22 +362,24 @@ function checkQuickPlay(versionId: string, quickPlay: QuickPlayArg): void {
   serverKey(quickPlay.address);
 }
 
-/** 与后端的准入同序：会话 id 重复、到了上限、有别的局在加载，依次判；放行为 null。 */
+/** 与后端会话表收下一局时同序：会话 id 重复、有别的局在加载，依次判；放行为 null。不设局数上限。 */
 function admission(sessionId: string): IpcError | null {
   if (sessions.has(sessionId)) return new IpcError("invalid_argument", `会话 ${sessionId} 已存在`, { field: "taskId" });
-  const all = [...sessions.values()];
-  const last = all.at(-1);
-  if (last !== undefined && all.length >= SESSION_LIMIT) {
-    const verb = last.phase === "running" ? "正在运行" : "正在启动";
-    const detail: BusyDetail = { reason: "limit", version_id: last.versionId, phase: last.phase };
-    return new IpcError(BUSY_ERROR_CODE, `${last.versionId} ${verb}，同一时间只能运行一个游戏`, detail);
-  }
-  const loading = all.find((o) => o.phase === "loading");
+  const loading = [...sessions.values()].find((o) => o.phase === "loading");
   if (loading !== undefined) {
     const detail: BusyDetail = { reason: "loading", version_id: loading.versionId, phase: "loading" };
-    return new IpcError(BUSY_ERROR_CODE, `${loading.versionId} 正在启动，请在启动完成后重试`, detail);
+    return new IpcError(BUSY_ERROR_CODE, `${loading.versionId} 正在启动，完成后才能启动其他实例`, detail);
   }
   return null;
+}
+
+/** 与后端登记工作目录时一致：表里按登记先后第一局与它用同一个工作目录的挡住它，报 busy；放行为 null。 */
+function workingDirRefusal(workingDir: string): IpcError | null {
+  const holder = [...sessions.values()].find((o) => o.workingDir !== null && samePath(o.workingDir, workingDir));
+  if (holder === undefined) return null;
+  const verb = holder.phase === "running" ? "正在运行" : "正在启动";
+  const detail: BusyDetail = { reason: "working_dir", version_id: holder.versionId, phase: holder.phase };
+  return new IpcError(BUSY_ERROR_CODE, `${holder.versionId} ${verb}，与此实例共用工作目录。请为其中一个实例开启隔离后再同时运行`, detail);
 }
 
 function refuseOfflineFallback(name: string, reason: OfflineFallbackRefusal): IpcError {
@@ -400,13 +412,18 @@ async function launchGame(args: MockArgs): Promise<LaunchedDto> {
   const offlineFallback = boolArg("launch_game", args, "offlineFallback");
   const quickPlay = quickPlayArg(args);
   if ((uuid === null) === (name === null)) throw new IpcError("invalid_argument", "启动需提供 account_uuid 与 offline_name 二者之一");
+  // 与后端一样取启动这一刻的游戏目录（启动用的是那一刻的门面快照）。
+  const gameDir = mockConfig().game_dir;
   const refused = admission(taskId);
   if (refused !== null) throw refused;
-  // 与后端同序：先进会话表，再连同继承链上的基底占住实例（新建、补全、改名、删除进行中报 instance_busy），
-  // 再查别的不隔离实例有没有在备份、存档有没有正被打进整合包，最后登记任务；基底一直占到游戏退出，游戏期间要读它的客户端 jar 与 natives，
-  // 转去自动备份时放开：备份只碰实例自己的存档。
+  // 与后端同序：先进会话表，再连同继承链上的基底占住实例（新建、补全、改名、删除进行中报 instance_busy），再解析工作目录并与
+  // 别的局比对，再查别的不隔离实例有没有在备份、存档有没有正被打进整合包，最后登记任务；任一步被拒，实例占用一起放开。
+  // 基底一直占到游戏退出，游戏期间要读它的客户端 jar 与 natives，转去自动备份时放开：备份只碰实例自己的存档。
   const hold = acquireMockInstanceWithBases(versionId, "launching", mockInheritanceChain(versionId));
+  const workingDir = mockWorkingDir(versionId, gameDir);
   try {
+    const shared = workingDir === null ? null : workingDirRefusal(workingDir);
+    if (shared !== null) throw shared;
     ensureMockSavesFreeForLaunch(versionId);
     beginMockTask(taskId);
   } catch (error) {
@@ -414,7 +431,7 @@ async function launchGame(args: MockArgs): Promise<LaunchedDto> {
     throw error;
   }
   // 后端在进表并占住实例之后、开局取账户身份时才判定（并消耗那条失败记录），被拒就全部放开：占用失败的降级不能把记录用掉。
-  // 直达目标在其后的「校验游戏文件」阶段才查，所以表已满、实例在忙时报的是 busy 与 instance_busy，而不是直达的错误。
+  // 直达目标在其后的「校验游戏文件」阶段才查，所以被准入规则挡住、实例在忙时报的是 busy 与 instance_busy，而不是直达的错误。
   let offlineAs: string | null;
   try {
     offlineAs = offlineFallback ? admitOfflineFallback(uuid, name) : null;
@@ -426,10 +443,8 @@ async function launchGame(args: MockArgs): Promise<LaunchedDto> {
   }
   lastQuickPlay = quickPlay;
   const startedAt = Date.now();
-  // 与后端一样取启动这一刻的游戏目录（启动用的是那一刻的门面快照）。
-  const gameDir = mockConfig().game_dir;
   const played = quickPlay !== null && quickPlay.kind === "singleplayer" ? [quickPlay.world_dir_name] : [];
-  sessions.set(taskId, { sessionId: taskId, versionId, phase: "loading", startedAt, runningSince: startedAt, hold, gameDir, played });
+  sessions.set(taskId, { sessionId: taskId, versionId, phase: "loading", startedAt, runningSince: startedAt, hold, gameDir, workingDir, played });
   logs.set(versionId, { path: `D:/mc/versions/${versionId}/logs/latest.log`, started_at: startedAt, lines: [], omitted: 0, ended: null });
   const failure = pendingFailure;
   pendingFailure = null;
@@ -468,7 +483,7 @@ async function launchGame(args: MockArgs): Promise<LaunchedDto> {
   // 验证通过的一局说明账户已恢复，上一次的失败作废；降级的一局没经验证，记录在判定时已经消耗
   if (uuid !== null && offlineAs === null) accountFailures.delete(uuid);
   hold.setActivity("running");
-  sessions.set(taskId, { sessionId: taskId, versionId, phase: "running", startedAt, runningSince: Date.now(), hold, gameDir, played });
+  sessions.set(taskId, { sessionId: taskId, versionId, phase: "running", startedAt, runningSince: Date.now(), hold, gameDir, workingDir, played });
   emitPhase(taskId, STAGES.length - 1);
   pushLines(taskId, versionId, [line("game", "info", "[12:00:00] [main/INFO]: Loading Minecraft")]);
   return { pid: MOCK_PID, offline: offlineAs !== null };

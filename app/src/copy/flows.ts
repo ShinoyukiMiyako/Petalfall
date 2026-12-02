@@ -4,7 +4,7 @@
 import type { ExtraLoaderKind } from "../domain/adapt";
 import { formatBytes, formatElapsed, formatMemory, formatRelative, formatSpeed } from "../domain/format";
 import type { BaseBusyLock, InstanceLock } from "../domain/instance-locks";
-import type { AccountKind, FailureCode, InstallPhase, LoaderKind, SessionPhase, StopReason, TaskError, TaskKind, TaskPhase, TaskStatus } from "../domain/types";
+import type { AccountKind, BaseBlockingActivity, FailureCode, InstallPhase, LaunchAdmission, LoaderKind, SessionPhase, StopReason, TaskError, TaskKind, TaskPhase, TaskStatus } from "../domain/types";
 import type { CrashSource, ExitCodeKind, ExitCodeNoteDto, LaunchWarningCode } from "../ipc/diagnostics";
 import type { BaseConflictDto, BaseConflictReason, MoveBlockerDto, MoveFollowUpDto, NameRule, TemplateSkipReason } from "../ipc/instances";
 import type { UpdateChannel } from "../ipc/system";
@@ -243,7 +243,6 @@ export const LAUNCH_COPY = {
   queuedTitle: "等待安装",
   queuedDetail: (position: number) => `排队中 · 第 ${position} 位`,
   installingTitle: (pct: string) => `正在安装 ${pct}`,
-  busyElsewhere: "另一个游戏正在运行",
   /** 存档备份或恢复进行中，启动入口的禁用原因。 */
   savesBusy: "正在备份或恢复存档，完成后才能启动",
   /** 实例正在移到其他游戏目录（排着的移动任务也算），启动入口的禁用原因。 */
@@ -260,6 +259,20 @@ export const LAUNCH_COPY = {
    */
   stillInstalling: "实例仍在安装",
   group: (name: string) => `启动「${name}」`,
+  /**
+   * 被准入规则挡住时启动入口的禁用原因，也是漏过提前判、点启动时抛出的那一句。工作目录相撞时挡路的那一局一定已在运行：
+   * 另一局在加载时先报的是加载。
+   */
+  admission: (a: LaunchAdmission) => {
+    switch (a.kind) {
+      case "loading":
+        return `「${a.by}」正在启动，完成后才能启动其他实例`;
+      case "working_dir":
+        return `「${a.by}」正在运行，与此实例共用游戏目录。请为其中一个实例开启隔离后再同时运行`;
+    }
+  },
+  /** 继承链上的基底正忙（后端会以 instance_busy 拒绝启动）时启动入口的禁用原因。 */
+  baseBusy: (base: string, activity: BaseBlockingActivity) => `它依赖的实例「${base}」正在${BASE_ACTIVITY_LABEL[activity]}，结束后才能启动`,
 } as const;
 
 /** 侧栏实例名称提示的副行。 */
@@ -437,13 +450,23 @@ export function failureCopy(code: FailureCode, params: FailureParams, ctx: Failu
       return { title: MSA_CLIENT_ID_MISSING.title, body: MSA_CLIENT_ID_MISSING.body, fix: { kind: "open_client_id_settings", label: MSA_CLIENT_ID_MISSING.fixLabel }, secondary: null };
     case "files_offline":
       return { title: "需要联网补全文件", body: `仍缺少 ${numParam(params, "count", code)} 个文件，当前无网络连接。`, fix: RETRY, secondary: null };
+    // other_games 只在失败原因是文件被占用、且有别的游戏在跑时才给（值为在跑的局数）
     case "files_failed":
       return {
         title: `有 ${numParam(params, "count", code)} 个文件下载失败`,
-        body: `已在所有下载源上重试过。${sentence(strParam(params, "reason", code))}`,
+        body: `已在所有下载源上重试过。${sentence(strParam(params, "reason", code))}${params.other_games === undefined ? "" : "文件可能正被同时运行的游戏占用，请先结束其他游戏再重试。"}`,
         fix: RETRY,
         secondary: null,
       };
+    case "natives_in_use": {
+      const holder = strParam(params, "instance", code);
+      return {
+        title: "本地库正被另一个游戏使用",
+        body: `「${holder}」正在运行，与此实例共用同一份本地库，此次启动需要更新其中的文件。请先结束「${holder}」再启动。`,
+        fix: RETRY,
+        secondary: null,
+      };
+    }
     case "disk_full":
       return {
         title: "磁盘空间不足",
@@ -1439,21 +1462,6 @@ export const CONFIRM_COPY = {
     body: `将直接结束「${name}」的游戏进程，未保存的进度可能丢失。如需正常退出，请在游戏菜单中保存并退出。`,
     confirmLabel: "结束游戏",
   }),
-  replaceLoading: (next: string, occupant: string) => ({
-    title: `改为启动「${next}」？`,
-    body: `「${occupant}」正在启动，将先取消此次启动。`,
-    confirmLabel: "改为启动",
-  }),
-  replaceRunning: (next: string, occupant: string) => ({
-    title: `结束「${occupant}」并启动「${next}」？`,
-    body: `${APP_NAME}同一时间只运行一个游戏。未保存的进度可能丢失。建议先在游戏菜单中保存并退出。`,
-    confirmLabel: "结束并启动",
-  }),
-  occupantGone: (next: string, occupant: string) => ({
-    title: `启动「${next}」？`,
-    body: `「${occupant}」已退出。`,
-    confirmLabel: "启动",
-  }),
   cancelCreate: (taskTitle: string, instance: string) => ({
     title: `取消${quoted(taskTitle)}？`,
     body: `「${instance}」尚未安装完成，取消后此实例将被删除。`,
@@ -1480,7 +1488,19 @@ export const CONFIRM_COPY = {
     body: `存档将恢复到 ${moment} 备份时的状态。当前存档将移至回收站，需要时可从回收站还原。`,
     confirmLabel: "恢复备份",
   }),
-  closeWithSession: `游戏将继续运行。游戏结束前重新打开${APP_NAME}可重新连接本次游戏，否则本次游戏的游玩时长与崩溃诊断将不会记录。`,
+  /** 要用的微软或外置登录账户正被另一局用着时再启动一局的确认。other 是正用着这个账户的那一局的实例，account 是账户名。 */
+  sameAccount: (next: string, other: string, account: string) => ({
+    title: `用同一账户启动「${next}」？`,
+    body: `「${other}」正在使用账户 ${account}。两个游戏进入同一服务器时，后进入的将使先进入的断开连接。请勿让两个游戏同时加入服务器。好友看到的在线状态以最后加入的为准。`,
+    confirmLabel: "启动",
+  }),
+  /** 关闭窗口时还有 count 局在加载或运行；只有一局时不写局数。 */
+  closeWithSessions: (count: number) => {
+    if (count < 1) throw new Error(`没有游戏在运行时不该提示游戏将继续运行，局数为 ${count}`);
+    return count === 1
+      ? `游戏将继续运行。游戏结束前重新打开${APP_NAME}可重新连接本次游戏，否则本次游戏的游玩时长与崩溃诊断将不会记录。`
+      : `${count} 个游戏将继续运行。游戏结束前重新打开${APP_NAME}可重新连接这些游戏，否则它们的游玩时长与崩溃诊断将不会记录。`;
+  },
   closeWithTasks: (count: number, downloads: number) => `仍有 ${count} 个${downloads === count ? "下载" : "任务"}未完成，关闭后将中断。下次打开时可重试。`,
   closeWithBackups: (count: number) => `有 ${count} 个实例正在自动备份存档，关闭后此次备份将无法完成。`,
   closeTitle: `关闭${APP_NAME}？`,
