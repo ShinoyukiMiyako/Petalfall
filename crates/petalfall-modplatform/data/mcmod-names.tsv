@@ -1,2 +1,28 @@
-# 中文名对照表：由 .github/scripts/mod-names.mjs 生成，不要手改。
+# 中文名对照表（手写样本）：条目号与译名未与 MC 百科逐条核对，平台 slug 只填了已确认存在的。
+# 正式数据由 .github/scripts/mod-names.mjs 生成后整体替换本文件。
 # 列：kind	mcmod_id	cf	mr	zh	en	abbr
+m	2	industrial-craft	industrial-craft	工业时代2/工业2	Industrial Craft 2	IC2
+m	3	thaumcraft		神秘时代	Thaumcraft	TC
+m	7	the-twilight-forest		暮色森林	The Twilight Forest	TF
+m	9	tinkers-construct	tinkers-construct	匠魂	Tinkers' Construct	TiC
+m	11	biomes-o-plenty	biomes-o-plenty	超多生物群系	Biomes O' Plenty	BoP
+m	12	thermal-expansion	thermal-expansion	热力膨胀	Thermal Expansion	TE
+m	18	mekanism	mekanism	通用机械	Mekanism	
+m	49	ender-io	enderio	末影接口	Ender IO	EIO
+m	59	immersive-engineering	immersiveengineering	沉浸工程	Immersive Engineering	IE
+m	66	botania	botania	植物魔法	Botania	
+m	165	journeymap	journeymap	旅行地图	JourneyMap	
+m	222	storage-drawers	storagedrawers	储物抽屉	Storage Drawers	
+m	362	applied-energistics-2	ae2	应用能源2	Applied Energistics 2	AE2
+m	459	jei	jei	JEI物品管理器/物品管理器	Just Enough Items	JEI
+m	1021	refined-storage	refined-storage	精致存储	Refined Storage	RS
+m	1146	waystones	waystones	传送石碑	Waystones	
+m	1426	xaeros-minimap	xaeros-minimap	Xaero的小地图	Xaero's Minimap	
+m	2021	create	create	机械动力	Create	
+m	2785	sodium	sodium	钠	Sodium	
+m	2820	farmers-delight	farmers-delight	农夫乐事	Farmer's Delight	
+p	1	skyfactory-4		天空工厂4/空岛工厂4	SkyFactory 4	SF4
+p	5	gt-new-horizons		格雷科技：新视野	GT New Horizons	GTNH
+p	15	ftb-infinity-evolved		无尽进化	FTB Infinity Evolved	
+p	33	project-ozone-3-a-new-way-forward		臭氧计划3	Project Ozone 3	PO3
+p	460	create-arcane-engineering		机械动力：奥术工程	Create: Arcane Engineering	CAE
