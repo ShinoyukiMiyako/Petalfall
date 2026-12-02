@@ -18,7 +18,7 @@ use petalfall_core::instance_move::{BaseConflict, BaseConflictReason};
 use petalfall_core::{
     AuthError, BaseError, CoreError, CoverImageError, CredentialRealm, DownloadError, InstallError,
     InstanceError, JavaError, LaunchError, ModPlatformError, ModpackError, MoveBlocker,
-    SkinFileError, VersionError, TEMPLATE_FILES,
+    SkinFileError, SyncError, VersionError, TEMPLATE_FILES,
 };
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -231,6 +231,38 @@ pub mod code {
     /// 写侧栏固定时校验完、写入前切换了目录也报它，什么都没写。detail：`{ expected, current }`，expected 是任务带来的
     /// 发起时目录（写固定时是校验时的目录），current 是此刻的当前目录。
     pub const GAME_DIR_CHANGED: &str = "game_dir_changed";
+    /// 实例不是从平台整合包导入的（没有 modpack.json），不能就地更新。detail：`{ id }`。
+    pub const MODPACK_SYNC_NOT_PLATFORM: &str = "modpack_sync_not_platform";
+    /// 来源平台这一版不支持就地更新（CurseForge）。detail：`{ platform }`。
+    pub const MODPACK_SYNC_PLATFORM_UNSUPPORTED: &str = "modpack_sync_platform_unsupported";
+    /// 实例没有开着版本隔离：就地更新会改到别的实例共用的文件。detail：`{ id }`。
+    pub const MODPACK_SYNC_ISOLATION_OFF: &str = "modpack_sync_isolation_off";
+    /// 要写的位置上有目录联接或符号链接，什么都没动。detail：`{ path }`，本机绝对路径。
+    pub const MODPACK_SYNC_ALIAS: &str = "modpack_sync_alias";
+    /// 整合包要写入存档、截图、日志或实例自己的版本文件，整次拒收。detail：`{ path }`，包里的落点（第三方文字）。
+    pub const MODPACK_SYNC_PROTECTED_PATH: &str = "modpack_sync_protected_path";
+    /// 实例带着上次没做完的更新（应用日志还在）。detail：`{ id, to_version }`。
+    pub const MODPACK_SYNC_PENDING: &str = "modpack_sync_pending";
+    /// 开工时重算的计划与确认时的不同，或有没确认的理由。detail：`{ digest, unconfirmed }`，digest 是新算的。
+    pub const MODPACK_SYNC_PLAN_CHANGED: &str = "modpack_sync_plan_changed";
+    /// 平台请求没有完整成功，核对不了，整次不更新。detail：`{ what }`。
+    pub const MODPACK_SYNC_UNVERIFIED: &str = "modpack_sync_unverified";
+    /// 版本不属于实例跟随的工程。detail：`{ version_id, project_id }`。
+    pub const MODPACK_SYNC_VERSION_MISMATCH: &str = "modpack_sync_version_mismatch";
+    /// 平台上取不到这个版本。detail：`{ version_id }`。
+    pub const MODPACK_SYNC_VERSION_UNAVAILABLE: &str = "modpack_sync_version_unavailable";
+    /// 下载的整合包与平台给的校验值不符。detail：`{ expected, actual }`。
+    pub const MODPACK_SYNC_PACK_MISMATCH: &str = "modpack_sync_pack_mismatch";
+    /// 老实例第一次更新要对着当初导入的那一版补账，那一版已取不回来。detail：`{ version_id }`。
+    pub const MODPACK_SYNC_BACKFILL_UNAVAILABLE: &str = "modpack_sync_backfill_unavailable";
+    /// 没有可以回到的上一版，或传来的备份不是此刻的回滚目标。无 detail。
+    pub const MODPACK_SYNC_NO_BACKUP: &str = "modpack_sync_no_backup";
+    /// 上一版已不在平台的版本列表中，没带确认就不回去。detail：`{ version_id }`。
+    pub const MODPACK_SYNC_ROLLBACK_UNLISTED: &str = "modpack_sync_rollback_unlisted";
+    /// 实例所在的盘放不下暂存与备份。detail：`{ needed, available }`，字节。
+    pub const MODPACK_SYNC_DISK_SPACE: &str = "modpack_sync_disk_space";
+    /// 要收尾的实例没有未完成的更新。detail：`{ id }`。
+    pub const MODPACK_SYNC_NOTHING_PENDING: &str = "modpack_sync_nothing_pending";
 }
 
 /// 序列化给前端的命令错误。
@@ -510,6 +542,89 @@ fn core_code(err: &CoreError) -> &'static str {
         // 传进来的账户不能换皮肤，按参数错误报；原因放在 detail 里供前端分支。
         CoreError::SkinChangeRefused { .. } => code::INVALID_ARGUMENT,
         CoreError::NotHiddenVersion { .. } => code::INVALID_ARGUMENT,
+        CoreError::PackSync(e) => pack_sync_code(e),
+    }
+}
+
+/// 就地更新的失败各自成码，前端按码给出路（重新导入、前往设置、重读状态）；跟随级别取值不对是调用方传错了参数。
+fn pack_sync_code(err: &SyncError) -> &'static str {
+    match err {
+        SyncError::NotPlatformPack { .. } => code::MODPACK_SYNC_NOT_PLATFORM,
+        SyncError::PlatformUnsupported { .. } => code::MODPACK_SYNC_PLATFORM_UNSUPPORTED,
+        SyncError::IsolationOff { .. } => code::MODPACK_SYNC_ISOLATION_OFF,
+        SyncError::AliasInPath { .. } => code::MODPACK_SYNC_ALIAS,
+        SyncError::ProtectedPath { .. } => code::MODPACK_SYNC_PROTECTED_PATH,
+        SyncError::ApplyPending { .. } => code::MODPACK_SYNC_PENDING,
+        SyncError::PlanChanged { .. } => code::MODPACK_SYNC_PLAN_CHANGED,
+        SyncError::Unverified { .. } => code::MODPACK_SYNC_UNVERIFIED,
+        SyncError::VersionNotInProject { .. } => code::MODPACK_SYNC_VERSION_MISMATCH,
+        SyncError::VersionUnavailable { .. } => code::MODPACK_SYNC_VERSION_UNAVAILABLE,
+        SyncError::PackHashMismatch { .. } => code::MODPACK_SYNC_PACK_MISMATCH,
+        SyncError::BackfillUnavailable { .. } => code::MODPACK_SYNC_BACKFILL_UNAVAILABLE,
+        SyncError::NoRollbackTarget => code::MODPACK_SYNC_NO_BACKUP,
+        SyncError::RollbackTargetUnlisted { .. } => code::MODPACK_SYNC_ROLLBACK_UNLISTED,
+        SyncError::DiskSpace { .. } => code::MODPACK_SYNC_DISK_SPACE,
+        SyncError::NothingPending { .. } => code::MODPACK_SYNC_NOTHING_PENDING,
+        SyncError::LevelUnsupported { .. } => code::INVALID_ARGUMENT,
+    }
+}
+
+/// 就地更新失败的 detail。原文不嵌整合包给出的文字，要点名的路径与版本只在这里给。
+fn pack_sync_detail(err: &SyncError, detail: &mut Map<String, Value>) {
+    match err {
+        SyncError::NotPlatformPack { id }
+        | SyncError::IsolationOff { id }
+        | SyncError::NothingPending { id } => {
+            detail.insert("id".to_owned(), json!(id));
+        }
+        SyncError::PlatformUnsupported { platform } => {
+            detail.insert("platform".to_owned(), json!(platform));
+        }
+        SyncError::AliasInPath { path } => {
+            detail.insert("path".to_owned(), json!(path.display().to_string()));
+        }
+        SyncError::ProtectedPath { path } => {
+            detail.insert("path".to_owned(), json!(path));
+        }
+        SyncError::ApplyPending { id, to_version } => {
+            detail.insert("id".to_owned(), json!(id));
+            detail.insert("to_version".to_owned(), json!(to_version));
+        }
+        SyncError::PlanChanged {
+            digest,
+            unconfirmed,
+        } => {
+            detail.insert("digest".to_owned(), json!(digest));
+            detail.insert("unconfirmed".to_owned(), json!(unconfirmed));
+        }
+        SyncError::Unverified { what } => {
+            detail.insert("what".to_owned(), json!(what));
+        }
+        SyncError::VersionNotInProject {
+            version_id,
+            project_id,
+        } => {
+            detail.insert("version_id".to_owned(), json!(version_id));
+            detail.insert("project_id".to_owned(), json!(project_id));
+        }
+        SyncError::VersionUnavailable { version_id }
+        | SyncError::BackfillUnavailable { version_id }
+        | SyncError::RollbackTargetUnlisted { version_id } => {
+            detail.insert("version_id".to_owned(), json!(version_id));
+        }
+        SyncError::PackHashMismatch { expected, actual } => {
+            detail.insert("expected".to_owned(), json!(expected));
+            detail.insert("actual".to_owned(), json!(actual));
+        }
+        SyncError::DiskSpace { needed, available } => {
+            detail.insert("needed".to_owned(), json!(needed));
+            detail.insert("available".to_owned(), json!(available));
+        }
+        SyncError::LevelUnsupported { level } => {
+            detail.insert("field".to_owned(), json!("level"));
+            detail.insert("value".to_owned(), json!(level));
+        }
+        SyncError::NoRollbackTarget => {}
     }
 }
 
@@ -986,6 +1101,7 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             detail.insert("reason".to_owned(), json!("not_hidden_version"));
             detail.insert("id".to_owned(), json!(id));
         }
+        CoreError::PackSync(sync) => pack_sync_detail(sync, &mut detail),
         _ => {}
     }
     detail
@@ -2488,5 +2604,156 @@ mod tests {
             reason: "不是 JSON 对象，而是数组".into(),
         };
         assert_eq!(without_kind(&blocker), detail);
+    }
+
+    #[test]
+    fn modpack_sync_errors_map_to_their_codes_with_parameters() {
+        let alias = PathBuf::from(r"D:\Games\.minecraft\versions\Pack\config");
+        let cases: Vec<(SyncError, &str, Option<Value>)> = vec![
+            (
+                SyncError::NotPlatformPack { id: "Pack".into() },
+                code::MODPACK_SYNC_NOT_PLATFORM,
+                Some(json!({ "id": "Pack" })),
+            ),
+            (
+                SyncError::PlatformUnsupported {
+                    platform: "CurseForge",
+                },
+                code::MODPACK_SYNC_PLATFORM_UNSUPPORTED,
+                Some(json!({ "platform": "CurseForge" })),
+            ),
+            (
+                SyncError::IsolationOff { id: "Pack".into() },
+                code::MODPACK_SYNC_ISOLATION_OFF,
+                Some(json!({ "id": "Pack" })),
+            ),
+            (
+                SyncError::AliasInPath {
+                    path: alias.clone(),
+                },
+                code::MODPACK_SYNC_ALIAS,
+                Some(json!({ "path": alias.display().to_string() })),
+            ),
+            (
+                SyncError::ProtectedPath {
+                    path: "saves/world/level.dat".into(),
+                },
+                code::MODPACK_SYNC_PROTECTED_PATH,
+                Some(json!({ "path": "saves/world/level.dat" })),
+            ),
+            (
+                SyncError::ApplyPending {
+                    id: "Pack".into(),
+                    to_version: "Ver67890".into(),
+                },
+                code::MODPACK_SYNC_PENDING,
+                Some(json!({ "id": "Pack", "to_version": "Ver67890" })),
+            ),
+            (
+                SyncError::PlanChanged {
+                    digest: "ab12".into(),
+                    unconfirmed: vec!["mass_delete".into()],
+                },
+                code::MODPACK_SYNC_PLAN_CHANGED,
+                Some(json!({ "digest": "ab12", "unconfirmed": ["mass_delete"] })),
+            ),
+            (
+                SyncError::Unverified {
+                    what: "整合包文件的来源".into(),
+                },
+                code::MODPACK_SYNC_UNVERIFIED,
+                Some(json!({ "what": "整合包文件的来源" })),
+            ),
+            (
+                SyncError::VersionNotInProject {
+                    version_id: "Ver67890".into(),
+                    project_id: "Sakura01".into(),
+                },
+                code::MODPACK_SYNC_VERSION_MISMATCH,
+                Some(json!({ "version_id": "Ver67890", "project_id": "Sakura01" })),
+            ),
+            (
+                SyncError::VersionUnavailable {
+                    version_id: "Ver67890".into(),
+                },
+                code::MODPACK_SYNC_VERSION_UNAVAILABLE,
+                Some(json!({ "version_id": "Ver67890" })),
+            ),
+            (
+                SyncError::PackHashMismatch {
+                    expected: "aa".into(),
+                    actual: "bb".into(),
+                },
+                code::MODPACK_SYNC_PACK_MISMATCH,
+                Some(json!({ "expected": "aa", "actual": "bb" })),
+            ),
+            (
+                SyncError::BackfillUnavailable {
+                    version_id: "Ver12345".into(),
+                },
+                code::MODPACK_SYNC_BACKFILL_UNAVAILABLE,
+                Some(json!({ "version_id": "Ver12345" })),
+            ),
+            (
+                SyncError::NoRollbackTarget,
+                code::MODPACK_SYNC_NO_BACKUP,
+                None,
+            ),
+            (
+                SyncError::RollbackTargetUnlisted {
+                    version_id: "Ver12345".into(),
+                },
+                code::MODPACK_SYNC_ROLLBACK_UNLISTED,
+                Some(json!({ "version_id": "Ver12345" })),
+            ),
+            (
+                SyncError::DiskSpace {
+                    needed: 2048,
+                    available: 1024,
+                },
+                code::MODPACK_SYNC_DISK_SPACE,
+                Some(json!({ "needed": 2048, "available": 1024 })),
+            ),
+            (
+                SyncError::NothingPending { id: "Pack".into() },
+                code::MODPACK_SYNC_NOTHING_PENDING,
+                Some(json!({ "id": "Pack" })),
+            ),
+            (
+                SyncError::LevelUnsupported {
+                    level: "auto".into(),
+                },
+                code::INVALID_ARGUMENT,
+                Some(json!({ "field": "level", "value": "auto" })),
+            ),
+        ];
+        for (sync, expected_code, expected_detail) in cases {
+            let message = sync.to_string();
+            let err: CommandError = CoreError::from(sync).into();
+            assert_eq!(err.code, expected_code, "{message}");
+            assert_eq!(err.message, message);
+            assert_eq!(err.detail, expected_detail, "{message}");
+        }
+    }
+
+    /// 整合包给出的路径与版本只进 detail，不嵌进直接显示给玩家的原文。
+    #[test]
+    fn modpack_sync_messages_leave_pack_text_out() {
+        let protected: CommandError = CoreError::from(SyncError::ProtectedPath {
+            path: "saves/恶意/level.dat".into(),
+        })
+        .into();
+        assert!(!protected.message.contains("恶意"));
+        let pending: CommandError = CoreError::from(SyncError::ApplyPending {
+            id: "Pack".into(),
+            to_version: "Ver67890".into(),
+        })
+        .into();
+        assert!(!pending.message.contains("Ver67890"));
+        let unlisted: CommandError = CoreError::from(SyncError::RollbackTargetUnlisted {
+            version_id: "Ver12345".into(),
+        })
+        .into();
+        assert!(!unlisted.message.contains("Ver12345"));
     }
 }

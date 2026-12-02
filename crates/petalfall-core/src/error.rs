@@ -302,6 +302,9 @@ pub enum CoreError {
     /// 要清理的版本目录不是启动器落下、没当实例用过的依赖版本：不在依赖版本记录里，或目录上有实例痕迹。什么都不动。
     #[error("版本 {id} 不是可清理的依赖版本")]
     NotHiddenVersion { id: String },
+    /// 整合包就地更新。
+    #[error(transparent)]
+    PackSync(#[from] crate::pack_sync::SyncError),
 }
 
 /// 不能换皮肤的原因。[`SkinChangeRefusal::as_str`] 是给前端分支用的稳定码。

@@ -1,0 +1,287 @@
+[
+  {
+    "format": 1,
+    "source": "platform",
+    "level": "none",
+    "line": {
+      "minecraft": "1.21.1",
+      "loader": "fabric"
+    },
+    "latest_seen_published_at": "2026-01-02T10:00:00.000000Z",
+    "paused": {
+      "reason": "rollback",
+      "at": 1767229200000,
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    "delisted": {
+      "kind": "version",
+      "version_id": "Ver12345",
+      "seen_at": 1767232800000,
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    "modified_versions": [
+      {
+        "version_id": "Ver12345",
+        "recorded_sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+        "seen_sha512": "df83e1357eefb8bdf1542850d66d8007d620e4050b5715dd83f4a921d36de9de47d0d13d5d85f2b0ff8318d2877eed2f63b931bd47417a81a538327af927da3e",
+        "seen_at": 1767236400000,
+        "future_field": {
+          "enabled": true,
+          "level": 3
+        }
+      }
+    ],
+    "auto_consent": {
+      "at": 1767240000000,
+      "team_id": "Team0001",
+      "organization_id": "Org00001",
+      "members": [
+        "User0001",
+        "User0002"
+      ],
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    "delay_24h": true,
+    "future_field": {
+      "enabled": true,
+      "level": 3
+    }
+  },
+  {
+    "format": 1,
+    "source": "signed",
+    "level": "prompt",
+    "line": {
+      "minecraft": "1.21.1",
+      "loader": "quilt"
+    },
+    "latest_seen_published_at": "2026-01-02T10:00:00.000000Z",
+    "paused": {
+      "reason": "downgrade",
+      "at": 1767229200000,
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    "delisted": {
+      "kind": "project",
+      "version_id": "Ver12345",
+      "seen_at": 1767232800000,
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    "modified_versions": [
+      {
+        "version_id": "Ver12345",
+        "recorded_sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+        "seen_sha512": "df83e1357eefb8bdf1542850d66d8007d620e4050b5715dd83f4a921d36de9de47d0d13d5d85f2b0ff8318d2877eed2f63b931bd47417a81a538327af927da3e",
+        "seen_at": 1767236400000,
+        "future_field": {
+          "enabled": true,
+          "level": 3
+        }
+      }
+    ],
+    "auto_consent": {
+      "at": 1767240000000,
+      "team_id": "Team0001",
+      "organization_id": "Org00001",
+      "members": [
+        "User0001",
+        "User0002"
+      ],
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    "delay_24h": true,
+    "future_field": {
+      "enabled": true,
+      "level": 3
+    }
+  },
+  {
+    "format": 1,
+    "source": "platform",
+    "level": "auto",
+    "line": {
+      "minecraft": "1.21.1",
+      "loader": "forge"
+    },
+    "latest_seen_published_at": "2026-01-02T10:00:00.000000Z",
+    "paused": {
+      "reason": "delisted",
+      "at": 1767229200000,
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    "delisted": {
+      "kind": "version",
+      "version_id": "Ver12345",
+      "seen_at": 1767232800000,
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    "modified_versions": [
+      {
+        "version_id": "Ver12345",
+        "recorded_sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+        "seen_sha512": "df83e1357eefb8bdf1542850d66d8007d620e4050b5715dd83f4a921d36de9de47d0d13d5d85f2b0ff8318d2877eed2f63b931bd47417a81a538327af927da3e",
+        "seen_at": 1767236400000,
+        "future_field": {
+          "enabled": true,
+          "level": 3
+        }
+      }
+    ],
+    "auto_consent": {
+      "at": 1767240000000,
+      "team_id": "Team0001",
+      "organization_id": "Org00001",
+      "members": [
+        "User0001",
+        "User0002"
+      ],
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    "delay_24h": true,
+    "future_field": {
+      "enabled": true,
+      "level": 3
+    }
+  },
+  {
+    "format": 1,
+    "source": "signed",
+    "level": "none",
+    "line": {
+      "minecraft": "1.21.1",
+      "loader": "neoforge"
+    },
+    "latest_seen_published_at": "2026-01-02T10:00:00.000000Z",
+    "paused": {
+      "reason": "team_changed",
+      "at": 1767229200000,
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    "delisted": {
+      "kind": "project",
+      "version_id": "Ver12345",
+      "seen_at": 1767232800000,
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    "modified_versions": [
+      {
+        "version_id": "Ver12345",
+        "recorded_sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+        "seen_sha512": "df83e1357eefb8bdf1542850d66d8007d620e4050b5715dd83f4a921d36de9de47d0d13d5d85f2b0ff8318d2877eed2f63b931bd47417a81a538327af927da3e",
+        "seen_at": 1767236400000,
+        "future_field": {
+          "enabled": true,
+          "level": 3
+        }
+      }
+    ],
+    "auto_consent": {
+      "at": 1767240000000,
+      "team_id": "Team0001",
+      "organization_id": "Org00001",
+      "members": [
+        "User0001",
+        "User0002"
+      ],
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    "delay_24h": true,
+    "future_field": {
+      "enabled": true,
+      "level": 3
+    }
+  },
+  {
+    "format": 1,
+    "source": "future_value",
+    "level": "future_value",
+    "line": {
+      "minecraft": "1.21.1",
+      "loader": "future_value"
+    },
+    "latest_seen_published_at": "2026-01-02T10:00:00.000000Z",
+    "paused": {
+      "reason": "future_value",
+      "at": 1767229200000,
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    "delisted": {
+      "kind": "future_value",
+      "version_id": "Ver12345",
+      "seen_at": 1767232800000,
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    "modified_versions": [
+      {
+        "version_id": "Ver12345",
+        "recorded_sha512": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+        "seen_sha512": "df83e1357eefb8bdf1542850d66d8007d620e4050b5715dd83f4a921d36de9de47d0d13d5d85f2b0ff8318d2877eed2f63b931bd47417a81a538327af927da3e",
+        "seen_at": 1767236400000,
+        "future_field": {
+          "enabled": true,
+          "level": 3
+        }
+      }
+    ],
+    "auto_consent": {
+      "at": 1767240000000,
+      "team_id": "Team0001",
+      "organization_id": "Org00001",
+      "members": [
+        "User0001",
+        "User0002"
+      ],
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    "delay_24h": true,
+    "future_field": {
+      "enabled": true,
+      "level": 3
+    }
+  }
+]

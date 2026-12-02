@@ -74,6 +74,7 @@ mod move_journal;
 pub mod network;
 pub mod news;
 pub mod pack_landing;
+pub mod pack_sync;
 pub mod playtime;
 pub mod reattach;
 pub mod redact;
@@ -143,6 +144,11 @@ pub use modpack_summary::ModpackSummary;
 pub use mods::{InstanceMod, LocalModOutcome, ModInstallOutcome, ModSource, ModToggleOutcome};
 pub use modversions::ProjectInfo;
 pub use news::{LauncherChannel, NewsFeed, NewsItem, NewsTag};
+pub use pack_sync::{
+    BackupClear, BackupUsage, FinishMode, FollowLevel, HistoryEntry, ManagedMod, PendingApply,
+    PlanChoices, PlannedUpdate, SyncError, SyncOutcome, SyncStatus, UpdateRequest, UpdateTarget,
+    VersionChoice,
+};
 pub use playtime::{InstanceMinutes, PlayDay, PlayRange, PlayStats, PlaySummary};
 pub use reattach::{RecordAccount, RecordFile, RecordSlot, RunningRecord, ScannedRecord};
 pub use resources::is_safe_file_name;
