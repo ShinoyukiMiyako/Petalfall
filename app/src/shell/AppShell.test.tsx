@@ -698,18 +698,19 @@ describe("按片订阅", () => {
     });
     const [task] = launcher.state.tasks;
     expect(task.status).toBe("running");
-    expect(launcher.state.session).toMatchObject({ instanceId: "创造", phase: "running" });
+    expect(launcher.state.sessions).toMatchObject([{ instanceId: "创造", phase: "running" }]);
+    const sessionId = launcher.state.sessions[0].taskId;
     const before = pageRenders.home;
     for (let i = 1; i <= 20; i++) {
       act(() => {
         emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 20, finished: i, bytes: i * 1000, total_bytes: 20_000, speed: 1_000_000 });
       });
       act(() => {
-        emit(GAME_LOG_EVENT, { version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
+        emit(GAME_LOG_EVENT, { session_id: sessionId, version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
       });
     }
     expect(launcher.state.tasks[0].progress).toBe(1);
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(launcher.state.sessions[0].logs).toHaveLength(20);
     expect(pageRenders.home).toBe(before);
   });
 

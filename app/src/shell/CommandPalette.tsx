@@ -25,7 +25,7 @@ import { useAppearance } from "../state/appearance";
 import { useLauncherActions, useLauncherSelector } from "../state/launcher";
 import type { LauncherState } from "../state/store";
 import { SETTINGS_SECTIONS, sameRoute, type PageId, type Route } from "../state/route";
-import { activeAccount, findInstance, microsoftLoginUnavailable } from "../state/selectors";
+import { activeAccount, findInstance, focusSession, microsoftLoginUnavailable } from "../state/selectors";
 import { FocusReturnPoint, type FocusReturnHandle } from "../ui/focus-return";
 import { KeyHint } from "../ui/KeyHint";
 import { useOpenGeneration } from "../ui/Popover";
@@ -95,9 +95,13 @@ export function CommandPalette() {
   );
 }
 
-/** 当前实例：有会话时是会话的实例（结束、取消、诊断总能从这里做），否则是选中的实例；都不在实例列表里时为 null。 */
+/**
+ * 当前实例：有会话时是状态岛收起时显示的那一局的实例（结束、取消、诊断总能从这里做），否则是选中的实例；
+ * 都不在实例列表里时为 null。
+ */
 function currentInstanceId(state: LauncherState): string | null {
-  const sessionId = state.session === null ? null : state.session.instanceId;
+  const focused = focusSession(state);
+  const sessionId = focused === null ? null : focused.instanceId;
   const candidate = sessionId !== null && findInstance(state, sessionId) !== undefined ? sessionId : state.selectedInstanceId;
   return candidate !== null && findInstance(state, candidate) !== undefined ? candidate : null;
 }

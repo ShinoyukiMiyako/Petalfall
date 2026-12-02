@@ -20,7 +20,7 @@ import { fade, popMark, springs } from "../lib/motion";
 import { isImeComposing } from "../lib/util";
 import { useLauncherActions, useLauncherSelector } from "../state/launcher";
 import { skinSource, useSkinInfo } from "../state/queries/home";
-import { activeAccount, busyInstanceId } from "../state/selectors";
+import { activeAccount, anyGameActive } from "../state/selectors";
 import { Popover, usePopoverInitialFocus } from "../ui/Popover";
 import { Skeleton } from "../ui/Skeleton";
 import { Tooltip } from "../ui/Tooltip";
@@ -74,7 +74,7 @@ export function accountLine(account: Account): string {
 export function useSwitchAccount(): (account: Account) => void {
   const actions = useLauncherActions();
   const currentId = useLauncherSelector((s) => s.currentAccountId);
-  const gameBusy = useLauncherSelector((s) => busyInstanceId(s) !== null);
+  const gameBusy = useLauncherSelector(anyGameActive);
   const run = useRunner();
   return (account) => {
     if (account.uuid === currentId) return;

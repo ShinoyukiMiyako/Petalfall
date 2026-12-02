@@ -204,7 +204,8 @@ describe("外壳常驻部件按片订阅", () => {
     });
     const [task] = launcher.state.tasks;
     expect(task.status).toBe("running");
-    expect(launcher.state.session).toMatchObject({ instanceId: "创造", phase: "running" });
+    expect(launcher.state.sessions).toMatchObject([{ instanceId: "创造", phase: "running" }]);
+    const sessionId = launcher.state.sessions[0].taskId;
     // 计数外壳确实接在外壳上：挂载以来每个部件都渲染过
     for (const count of Object.values(renders)) expect(count).toBeGreaterThan(0);
 
@@ -214,11 +215,11 @@ describe("外壳常驻部件按片订阅", () => {
         emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 20, finished: i, bytes: i * 1000, total_bytes: 20_000, speed: 1_000_000 });
       });
       act(() => {
-        emit(GAME_LOG_EVENT, { version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
+        emit(GAME_LOG_EVENT, { session_id: sessionId, version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
       });
     }
     expect(launcher.state.tasks[0].progress).toBe(1);
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(launcher.state.sessions[0].logs).toHaveLength(20);
     expect(renders).toEqual(before);
   });
 
