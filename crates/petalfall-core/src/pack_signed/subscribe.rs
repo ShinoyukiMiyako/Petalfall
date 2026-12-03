@@ -1,14 +1,15 @@
 //! 自托管签名整合包的订阅生命周期：预览、首次订阅建实例、重新订阅、读取状态、模式与可选组切换及取消订阅。
 //!
 //! 规则：
-//! - 预览与确认阶段均以「清单原始字节 + 32 字节公钥」的 SHA-256 摘要防 TOCTOU，摘要不符报
-//!   [`SignedSyncError::PreviewStale`]。
+//! - 预览与确认阶段均以「规范化清单地址 + 局域网标记 + 清单原始字节 + 32 字节公钥」的 SHA-256 摘要防 TOCTOU 与
+//!   DNS 重绑定升级，摘要不符报 [`SignedSyncError::PreviewStale`]。
 //! - 首次订阅建实例沿用整合包导入骨架（`guard_game_dir`、占名查重、`IncompleteKind::Modpack` 未完成标记、
 //!   失败清理），强制写 `IsolationOverride::Enabled`，写 `pack-sync-signed.json`（`applied: None`）与 `seen`，
 //!   不写 `modpack.json`；勾选的固定服务器合并进配置且不重复添加。
 //! - 重新订阅只更换绑定地址、签名者、纪元、背书与已确认主机及 `seen`，不改动实例文件与归属账本。
-//! - 取消订阅删除签名绑定、`pack-sync-signed/` 与归属账本；`disable_pack_mods` 为真时先将账本中启用的受管
-//!   Mod 改为停用名（`.disabled`），其余文件保留。
+//! - 取消订阅按 `sync-journal.json`、`sync-state.json`、`pack-sync-signed/` 的顺序清理，最后一步再删
+//!   `pack-sync-signed.json` 作为提交点；`disable_pack_mods` 为真时先将账本中启用的受管 Mod 改为停用名
+//!   （`.disabled`），其余文件保留。
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
@@ -17,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, SecondsFormat, Utc};
+use petalfall_base::brand::{APP_NAME, APP_NAME_EN};
 use petalfall_base::minisign::SignerKey;
 use petalfall_base::net_guard::is_lan_ip;
 use petalfall_instance::{
@@ -33,8 +35,8 @@ use sha2::{Digest as _, Sha256};
 use super::classify::{FileSource, check_signed_manifest, host_policy_for};
 use super::link::{SubscriptionLink, parse_subscription_link};
 use super::{
-    BINDING_SCHEMA, SignedBinding, SignedMode, SignedSyncError, read_binding, read_seen,
-    remove_signed_state, write_binding, write_seen,
+    BINDING_SCHEMA, SignedBinding, SignedMode, SignedSyncError, binding_path, read_binding,
+    read_seen, remove_signed_state, write_binding, write_seen,
 };
 use crate::config::PinnedServer;
 use crate::data_format::{GameDirCheck, GuardMode};
@@ -283,9 +285,23 @@ pub struct SubscribeSignedOutcome {
     pub pinned_servers: Vec<PinnedServer>,
 }
 
-/// 计算确认页与提交校验共用的清单摘要：`SHA-256(manifest_bytes || signer_public_key_32B)`。
-pub fn preview_digest(manifest_bytes: &[u8], signer: &SignerKey) -> String {
+/// 计算确认页与提交校验共用的清单摘要：绑定规范化清单地址、局域网标记、清单原始字节与 32 字节公钥。
+pub fn preview_digest(
+    manifest_url: &Url,
+    allow_lan: bool,
+    manifest_bytes: &[u8],
+    signer: &SignerKey,
+) -> String {
+    let mut normalized = manifest_url.clone();
+    normalized.set_fragment(None);
+    let url_str = normalized.as_str();
+
     let mut hasher = Sha256::new();
+    hasher.update(b"petalfall-signed-preview-v2\0");
+    hasher.update((url_str.len() as u64).to_be_bytes());
+    hasher.update(url_str.as_bytes());
+    hasher.update([u8::from(allow_lan)]);
+    hasher.update((manifest_bytes.len() as u64).to_be_bytes());
     hasher.update(manifest_bytes);
     hasher.update(signer.public_key_bytes());
     let digest = hasher.finalize();
@@ -295,6 +311,21 @@ pub fn preview_digest(manifest_bytes: &[u8], signer: &SignerKey) -> String {
         let _ = write!(hex, "{byte:02x}");
     }
     hex
+}
+
+fn verify_preview_digest(
+    manifest_url: &Url,
+    allow_lan: bool,
+    manifest_bytes: &[u8],
+    signer: &SignerKey,
+    expected_digest: &str,
+) -> Result<()> {
+    let trimmed = expected_digest.trim();
+    let actual_digest = preview_digest(manifest_url, allow_lan, manifest_bytes, signer);
+    if !actual_digest.eq_ignore_ascii_case(trimmed) {
+        return Err(SignedSyncError::PreviewStale.into());
+    }
+    Ok(())
 }
 
 /// 将选中的推荐服务器合并进门面配置，按规范化地址（主机不分大小写 + 端口）去重，已有条目原样保留。
@@ -332,16 +363,15 @@ impl Petalfall {
         is_revoked: &(dyn Fn(&SignerKey) -> bool + Sync),
     ) -> Result<SignedPreview> {
         let (parsed, signed, allow_lan) = self.fetch_and_verify_link(link, is_revoked).await?;
-        let suggested_name = suggest_instance_name(
-            &sanitize_single_line(&signed.manifest.pack.name),
-            &signed.manifest.pack.id,
-        );
+        let suggested_name =
+            suggest_instance_name_from_pack(&signed.manifest.pack.name, &signed.manifest.pack.id);
         check_signed_manifest(&signed.manifest, &suggested_name)?;
         let classified = self.classify_signed_files(&signed.manifest).await?;
         let hosts = collect_preview_hosts(&parsed.manifest_url, &signed.manifest, allow_lan).await;
         Ok(build_preview(
             &parsed,
             &signed,
+            allow_lan,
             hosts,
             &classified.sources,
             classified.platform_checked,
@@ -359,18 +389,18 @@ impl Petalfall {
         let (parsed, signed, allow_lan) = self
             .fetch_and_verify_link(&request.link, is_revoked)
             .await?;
-        let actual_digest = preview_digest(&signed.bytes, &parsed.signer);
-        if !actual_digest.eq_ignore_ascii_case(request.digest.trim()) {
-            return Err(SignedSyncError::PreviewStale.into());
-        }
+        verify_preview_digest(
+            &parsed.manifest_url,
+            allow_lan,
+            &signed.bytes,
+            &parsed.signer,
+            &request.digest,
+        )?;
 
         let manifest = &signed.manifest;
         let requested_name = match request.name.as_deref() {
             Some(raw) => raw.to_owned(),
-            None => suggest_instance_name(
-                &sanitize_single_line(&manifest.pack.name),
-                &manifest.pack.id,
-            ),
+            None => suggest_instance_name_from_pack(&manifest.pack.name, &manifest.pack.id),
         };
         let name = validate_instance_name(&requested_name)
             .map_err(|rule| name_error(&requested_name, rule))?;
@@ -634,22 +664,34 @@ impl Petalfall {
     ) -> Result<SignedStatus> {
         self.guard_game_dir(GuardMode::Use).await?;
         let version_dir = self.existing_instance_dir(id).await?;
+        if read_binding(&version_dir).await?.is_none() {
+            return Err(SignedSyncError::NotSubscribed(id.to_owned()).into());
+        }
+
+        let (parsed, signed, allow_lan) = self.fetch_and_verify_link(link, is_revoked).await?;
+        verify_preview_digest(
+            &parsed.manifest_url,
+            allow_lan,
+            &signed.bytes,
+            &parsed.signer,
+            digest,
+        )?;
+        check_signed_manifest(&signed.manifest, id)?;
+
+        // 网络拉取完成后写盘前再次复核绑定仍在位，防止并发退订后被重新复活。
         let old_binding = read_binding(&version_dir)
             .await?
             .ok_or_else(|| SignedSyncError::NotSubscribed(id.to_owned()))?;
-
-        let (parsed, signed, allow_lan) = self.fetch_and_verify_link(link, is_revoked).await?;
-        let actual_digest = preview_digest(&signed.bytes, &parsed.signer);
-        if !actual_digest.eq_ignore_ascii_case(digest.trim()) {
-            return Err(SignedSyncError::PreviewStale.into());
-        }
-        check_signed_manifest(&signed.manifest, id)?;
 
         let subscribed_at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(CoreError::SystemClock)?
             .as_secs();
-        let new_groups = carry_over_groups(&old_binding.groups, &signed.manifest);
+        let new_groups = carry_over_groups(
+            &old_binding.groups,
+            &old_binding.known_groups,
+            &signed.manifest,
+        );
         let confirmed_hosts = collect_confirmed_hosts(&parsed.manifest_url, &signed.manifest);
 
         let new_binding = SignedBinding {
@@ -680,12 +722,15 @@ impl Petalfall {
             allow_lan,
             paused: false,
             applied: None,
-            recommended_memory_mb: signed.manifest.recommended.memory_mb,
-            java_major: signed.manifest.recommended.java_major,
+            // 新清单尚未对齐应用，沿用旧已应用清单的推荐内存与 Java 主版本下限。
+            recommended_memory_mb: old_binding.recommended_memory_mb,
+            java_major: old_binding.java_major,
             subscribed_at,
         };
-        write_seen(&version_dir, &signed).await?;
+        // 先提交新绑定再写 seen：若写绑定失败不会覆写旧绑定的 seen 高水位；
+        // 若写 seen 失败，新绑定已生效且 read_seen 会安全忽略旧签名者缓存。
         write_binding(&version_dir, &new_binding).await?;
+        write_seen(&version_dir, &signed).await?;
 
         Ok(build_status(
             &new_binding,
@@ -791,14 +836,32 @@ impl Petalfall {
         };
 
         if let Err(err) = remove_signed_and_ledger(&version_dir).await {
-            if !disabled_names.is_empty()
-                && let Err(rollback_err) = self.set_mods_enabled(id, &disabled_names, true).await
-            {
-                tracing::warn!(
-                    id,
-                    error = %rollback_err,
-                    "取消订阅清理状态失败后恢复受管 Mod 启用态也失败"
-                );
+            if !disabled_names.is_empty() {
+                match tokio::fs::try_exists(binding_path(&version_dir)).await {
+                    Ok(true) => {
+                        // 绑定文件仍在位，说明退订未提交，允许回滚刚停用的受管 Mod。
+                        rollback_disabled_mods(
+                            self,
+                            id,
+                            &disabled_names,
+                            "取消订阅清理状态失败后恢复受管 Mod 启用态",
+                        )
+                        .await;
+                    }
+                    Ok(false) => {
+                        tracing::warn!(
+                            id,
+                            "绑定文件已删除，退订已生效，不再回滚重新启用已停用的受管 Mod"
+                        );
+                    }
+                    Err(check_err) => {
+                        tracing::warn!(
+                            id,
+                            error = %check_err,
+                            "无法确认签名绑定文件是否仍在位，为安全起见不重新启用已停用的受管 Mod"
+                        );
+                    }
+                }
             }
             return Err(err);
         }
@@ -959,9 +1022,11 @@ fn build_status(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_preview(
     link: &SubscriptionLink,
     signed: &SignedManifest,
+    allow_lan: bool,
     hosts: Vec<SignedHostInfo>,
     sources: &[FileSource],
     platform_checked: bool,
@@ -1006,7 +1071,7 @@ fn build_preview(
         .is_some_and(|until| until <= now);
 
     SignedPreview {
-        digest: preview_digest(&signed.bytes, &link.signer),
+        digest: preview_digest(&link.manifest_url, allow_lan, &signed.bytes, &link.signer),
         manifest_url: link.manifest_url.to_string(),
         signer: SignerInfo::from_key(&link.signer),
         pack: SignedPackInfo {
@@ -1102,18 +1167,25 @@ async fn collect_preview_hosts(
     let manifest_host = normalized_url_host(manifest_url);
     let manifest_https = manifest_url.scheme().eq_ignore_ascii_case("https");
 
-    // 追踪每台非平台主机是否出现过明文 http 下载地址。
+    // 追踪每台非平台主机是否出现过明文 http 或明确的 https 下载地址。
     let mut http_hosts: HashSet<String> = HashSet::new();
+    let mut https_hosts: HashSet<String> = HashSet::new();
     let mut extra_file_hosts: BTreeSet<String> = BTreeSet::new();
 
-    if !manifest_https && let Some(ref host) = manifest_host {
-        http_hosts.insert(host.clone());
+    if let Some(ref host) = manifest_host {
+        if manifest_https {
+            https_hosts.insert(host.clone());
+        } else {
+            http_hosts.insert(host.clone());
+        }
     }
 
     if let Some(base) = &manifest.files_base
         && let Some(host) = normalized_url_host(base)
     {
-        if !base.scheme().eq_ignore_ascii_case("https") {
+        if base.scheme().eq_ignore_ascii_case("https") {
+            https_hosts.insert(host.clone());
+        } else {
             http_hosts.insert(host.clone());
         }
         if !is_platform_host(&host) && manifest_host.as_deref() != Some(host.as_str()) {
@@ -1124,7 +1196,9 @@ async fn collect_preview_hosts(
     for file in &manifest.files {
         for url in &file.downloads {
             if let Some(host) = normalized_url_host(url) {
-                if !url.scheme().eq_ignore_ascii_case("https") {
+                if url.scheme().eq_ignore_ascii_case("https") {
+                    https_hosts.insert(host.clone());
+                } else {
                     http_hosts.insert(host.clone());
                 }
                 if !is_platform_host(&host) && manifest_host.as_deref() != Some(host.as_str()) {
@@ -1160,9 +1234,11 @@ async fn collect_preview_hosts(
         let lan = is_host_str_lan(&host, 443).await;
         let encrypted = if http_hosts.contains(&host) {
             false
-        } else {
-            // 若该主机仅在 hosts 中声明而无 URL，默认视作 https（允许 http 仅当清单自身走 http）。
+        } else if https_hosts.contains(&host) {
             true
+        } else {
+            // 仅在 manifest.hosts 中声明且无明确 https 来源的主机，若清单自身走 http 不误标为全加密。
+            manifest_https
         };
         out.push(SignedHostInfo {
             host,
@@ -1280,11 +1356,18 @@ fn dedup_strings(items: &[String]) -> Vec<String> {
     out
 }
 
-fn carry_over_groups(old_selected: &[String], manifest: &SyncManifest) -> Vec<String> {
+fn carry_over_groups(
+    old_selected: &[String],
+    old_known: &[String],
+    manifest: &SyncManifest,
+) -> Vec<String> {
     let old_set: HashSet<&str> = old_selected.iter().map(String::as_str).collect();
+    let known_set: HashSet<&str> = old_known.iter().map(String::as_str).collect();
     let mut out = Vec::new();
     for group in &manifest.groups {
-        if old_set.contains(group.id.as_str()) || group.default {
+        let was_selected = old_set.contains(group.id.as_str());
+        let is_new_default = !known_set.contains(group.id.as_str()) && group.default;
+        if was_selected || is_new_default {
             out.push(group.id.clone());
         }
     }
@@ -1320,46 +1403,370 @@ fn canonical_server_key(host: &str, port: u16) -> String {
     format!("{}:{}", host.to_lowercase(), port)
 }
 
-/// 过滤第三方单行文字中的控制字符与 BiDi 控制符，防止终端/界面欺骗。
+/// 第三方文字命中登录链接、带上下文登录代码或系统命令骗局时的统一隐藏占位文案（与前端一致）。
+const THIRD_PARTY_HIDDEN: &str = "已隐藏可疑内容";
+/// 第三方文字命中官方/产品冒充字样时的逐字遮罩字符（与前端一致）。
+const THIRD_PARTY_MASK: char = '＊';
+
+/// 微软登录与设备码页面地址片段（判定前统一小写并将表意句号折为 `.`）。
+const LOGIN_ADDRESSES: &[&str] = &[
+    "microsoft.com/link",
+    "microsoft.com/devicelogin",
+    "aka.ms",
+    "login.live.com",
+    "login.microsoftonline.com",
+];
+
+/// 与登录代码共同出现时才触发隐藏的上下文词（避免误伤纯版本号或简称）。
+const CODE_CONTEXT: &[&str] = &[
+    "微软",
+    "microsoft",
+    "登录",
+    "login",
+    "link",
+    "代码",
+    "code",
+    "验证",
+    "输入",
+    "披风",
+    "cape",
+];
+
+/// 冒充本产品、微软、Mojang 或官方渠道的字样。
+const IMPERSONATION_WORDS: &[&str] = &[
+    APP_NAME,
+    APP_NAME_EN,
+    "微软",
+    "Microsoft",
+    "Mojang",
+    "客服",
+    "安全中心",
+];
+
+/// 诱导玩家运行系统命令的常见骗局关键字。
+const SYSTEM_COMMAND_WORDS: &[&str] = &[
+    "powershell",
+    "pwsh",
+    "mshta",
+    "cmd.exe",
+    "wscript",
+    "cscript",
+    "rundll32",
+    "regsvr32",
+    "certutil",
+];
+
+enum FilteredThirdParty {
+    Clean(String),
+    Hidden,
+}
+
+/// 过滤第三方单行文字：先清不可见字符（控制符、零宽、BiDi）与全角拆字规整，
+/// 再按第三方文字安全规则筛查登录链接/设备码、系统命令与官方冒充字样。
 fn sanitize_single_line(raw: &str) -> String {
-    raw.chars()
-        .filter(|&ch| !ch.is_control() && !is_bidi_control(ch))
-        .collect::<String>()
-        .trim()
-        .to_owned()
+    match filter_third_party_single_line(raw) {
+        FilteredThirdParty::Clean(text) => text,
+        FilteredThirdParty::Hidden => THIRD_PARTY_HIDDEN.to_owned(),
+    }
 }
 
-/// 过滤第三方多行文字中的危险控制字符与 BiDi 控制符，保留常规换行与制表符。
+/// 过滤第三方多行文字：保留常规换行与制表符，清危险控制符、零宽与 BiDi，
+/// 并执行与单行一致的登录链接/设备码、系统命令与官方冒充过滤。
 fn sanitize_multiline(raw: &str) -> String {
-    raw.chars()
-        .filter(|&ch| (!ch.is_control() || matches!(ch, '\n' | '\t')) && !is_bidi_control(ch))
-        .collect::<String>()
-        .trim()
-        .to_owned()
+    let cleaned = normalize_multiline_text(raw);
+    if cleaned.is_empty() {
+        return cleaned;
+    }
+    let collapsed = collapse_whitespace(&cleaned);
+    let probe = probe_of(&collapsed);
+    if should_hide_third_party(&collapsed, &probe) {
+        return THIRD_PARTY_HIDDEN.to_owned();
+    }
+    mask_impersonation(&cleaned)
 }
 
-fn is_bidi_control(ch: char) -> bool {
+fn filter_third_party_single_line(raw: &str) -> FilteredThirdParty {
+    let cleaned = normalize_single_line_text(raw);
+    if cleaned.is_empty() {
+        return FilteredThirdParty::Clean(cleaned);
+    }
+    let probe = probe_of(&cleaned);
+    if should_hide_third_party(&cleaned, &probe) {
+        return FilteredThirdParty::Hidden;
+    }
+    FilteredThirdParty::Clean(mask_impersonation(&cleaned))
+}
+
+fn should_hide_third_party(cleaned: &str, probe: &str) -> bool {
+    LOGIN_ADDRESSES.iter().any(|addr| probe.contains(addr))
+        || has_login_code(cleaned, probe)
+        || has_system_command(probe)
+}
+
+fn normalize_single_line_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut pending_space = false;
+    for ch in raw.chars() {
+        if is_invisible_third_party(ch) {
+            continue;
+        }
+        if ch.is_whitespace() || ch == '\u{3000}' {
+            if !out.is_empty() {
+                pending_space = true;
+            }
+            continue;
+        }
+        if ch.is_control() {
+            continue;
+        }
+        if pending_space {
+            out.push(' ');
+            pending_space = false;
+        }
+        out.push(normalize_evasion_char(ch));
+    }
+    out
+}
+
+fn normalize_multiline_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if is_invisible_third_party(ch) {
+            continue;
+        }
+        if ch == '\r' {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            out.push('\n');
+            continue;
+        }
+        if ch == '\n' || ch == '\t' {
+            out.push(ch);
+            continue;
+        }
+        if ch.is_control() {
+            continue;
+        }
+        out.push(normalize_evasion_char(ch));
+    }
+    out.trim().to_owned()
+}
+
+fn collapse_whitespace(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut pending_space = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() || ch == '\u{3000}' {
+            if !out.is_empty() {
+                pending_space = true;
+            }
+            continue;
+        }
+        if pending_space {
+            out.push(' ');
+            pending_space = false;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// 将容易用于绕过关键字检测的全角 ASCII 字母、数字与路径/命令符号折回半角。
+fn normalize_evasion_char(ch: char) -> char {
+    match ch {
+        '\u{FF10}'..='\u{FF19}'
+        | '\u{FF21}'..='\u{FF3A}'
+        | '\u{FF41}'..='\u{FF5A}'
+        | '\u{FF0B}'
+        | '\u{FF0D}'
+        | '\u{FF0E}'
+        | '\u{FF0F}'
+        | '\u{FF3F}' => char::from_u32(ch as u32 - 0xFEE0).unwrap_or(ch),
+        '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{FE58}' | '\u{FE63}' => '-',
+        _ => ch,
+    }
+}
+
+/// 判定用文本：所有全角 ASCII 折为半角、统一小写，并将中文表意句号与半角句号折为 `.`。
+fn probe_of(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        let folded = match ch {
+            '\u{FF01}'..='\u{FF5E}' => char::from_u32(ch as u32 - 0xFEE0).unwrap_or(ch),
+            '。' | '\u{FF61}' => '.',
+            '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{FE58}' | '\u{FE63}' => '-',
+            '\u{3000}' | '\u{00A0}' => ' ',
+            other => other,
+        };
+        for lower in folded.to_lowercase() {
+            out.push(lower);
+        }
+    }
+    out
+}
+
+fn has_login_code(cleaned: &str, probe: &str) -> bool {
+    if !CODE_CONTEXT.iter().any(|word| probe.contains(word)) {
+        return false;
+    }
+    has_dashed_code(cleaned) || has_code_token(cleaned)
+}
+
+/// 匹配 `[A-Z0-9]{4}-[A-Z0-9]{4}` 形状的设备登录码。
+fn has_dashed_code(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() < 9 {
+        return false;
+    }
+    for window in chars.windows(9) {
+        if window[4] == '-'
+            && window[..4]
+                .iter()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+            && window[5..]
+                .iter()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// 匹配独立 8 到 9 位大写字母/数字记号（至少含一个大写字母）。
+fn has_code_token(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if !chars[i].is_ascii_alphanumeric() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && chars[i].is_ascii_alphanumeric() {
+            i += 1;
+        }
+        let slice = &chars[start..i];
+        if (8..=9).contains(&slice.len())
+            && slice
+                .iter()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+            && slice.iter().any(|c| c.is_ascii_uppercase())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_system_command(probe: &str) -> bool {
+    if SYSTEM_COMMAND_WORDS.iter().any(|word| probe.contains(word)) {
+        return true;
+    }
+    has_win_plus_r(probe)
+}
+
+/// 匹配 `win\s*\+\s*r`（`probe` 已全部转小写）。
+fn has_win_plus_r(probe: &str) -> bool {
+    let bytes = probe.as_bytes();
+    let mut i = 0;
+    while i + 3 <= bytes.len() {
+        if &bytes[i..i + 3] == b"win" {
+            let mut j = i + 3;
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'+' {
+                j += 1;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'r' {
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+fn mask_impersonation(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let patterns: Vec<Vec<char>> = IMPERSONATION_WORDS
+        .iter()
+        .map(|w| w.chars().map(|c| c.to_ascii_lowercase()).collect())
+        .collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let mut matched_len = None;
+        for pattern in &patterns {
+            if i + pattern.len() <= chars.len()
+                && chars[i..i + pattern.len()]
+                    .iter()
+                    .zip(pattern.iter())
+                    .all(|(ch, pat)| ch.to_ascii_lowercase() == *pat)
+            {
+                matched_len = Some(pattern.len());
+                break;
+            }
+        }
+        if let Some(len) = matched_len {
+            for _ in 0..len {
+                out.push(THIRD_PARTY_MASK);
+            }
+            i += len;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn is_invisible_third_party(ch: char) -> bool {
     matches!(
         ch,
-        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
     )
 }
 
-/// 由整合包名称推导出一定满足 Windows 文件夹命名规则的建议实例名。
-pub(crate) fn suggest_instance_name(pack_name: &str, pack_id: &str) -> String {
-    if let Some(clean) = sanitize_instance_name(pack_name) {
-        return clean;
+/// 由未经信任的整合包名与标识推导建议实例名：若名称触发第三方文字整段隐藏则改回退到标识或兜底名。
+fn suggest_instance_name_from_pack(raw_pack_name: &str, raw_pack_id: &str) -> String {
+    if let FilteredThirdParty::Clean(clean_name) = filter_third_party_single_line(raw_pack_name)
+        && let Some(valid) = sanitize_instance_name(&clean_name)
+    {
+        return valid;
     }
-    if let Some(clean) = sanitize_instance_name(pack_id) {
-        return clean;
+    if let FilteredThirdParty::Clean(clean_id) = filter_third_party_single_line(raw_pack_id)
+        && let Some(valid) = sanitize_instance_name(&clean_id)
+    {
+        return valid;
     }
     FALLBACK_INSTANCE_NAME.to_owned()
+}
+
+/// 由整合包名称推导出一定满足 Windows 文件夹命名规则的建议实例名。
+#[cfg(test)]
+pub(crate) fn suggest_instance_name(pack_name: &str, pack_id: &str) -> String {
+    suggest_instance_name_from_pack(pack_name, pack_id)
 }
 
 fn sanitize_instance_name(raw: &str) -> Option<String> {
     let filtered: String = raw
         .chars()
-        .filter(|c| !ILLEGAL_NAME_CHARS.contains(c) && !c.is_control() && !is_bidi_control(*c))
+        .filter(|c| {
+            !ILLEGAL_NAME_CHARS.contains(c) && !c.is_control() && !is_invisible_third_party(*c)
+        })
         .collect();
     let trimmed = filtered
         .trim()
@@ -1389,10 +1796,11 @@ fn sanitize_instance_name(raw: &str) -> Option<String> {
     Some(final_name.to_owned())
 }
 
+/// 取消订阅清理顺序：先删 `sync-journal.json`、`sync-state.json`、`pack-sync-signed/`，
+/// 最后一步再删 `pack-sync-signed.json` 作为原子提交点。
 async fn remove_signed_and_ledger(version_dir: &Path) -> Result<()> {
-    remove_signed_state(version_dir).await?;
     let meta = meta_dir(version_dir);
-    for file in [SYNC_STATE_FILE, SYNC_JOURNAL_FILE] {
+    for file in [SYNC_JOURNAL_FILE, SYNC_STATE_FILE] {
         let path = meta.join(file);
         match tokio::fs::remove_file(&path).await {
             Ok(()) => {}
@@ -1400,6 +1808,7 @@ async fn remove_signed_and_ledger(version_dir: &Path) -> Result<()> {
             Err(source) => return Err(petalfall_base::Error::Io { path, source }.into()),
         }
     }
+    remove_signed_state(version_dir).await?;
     Ok(())
 }
 
@@ -1485,20 +1894,51 @@ async fn disable_or_rollback(
         }
     }
     if let Some(err) = first_err {
-        if !disabled.is_empty()
-            && let Err(rollback_err) = petalfall
-                .set_mods_enabled(instance_id, &disabled, true)
-                .await
-        {
-            tracing::warn!(
+        if !disabled.is_empty() {
+            rollback_disabled_mods(
+                petalfall,
                 instance_id,
-                error = %rollback_err,
-                "停用受管 Mod 中途失败后恢复已停用项也失败"
-            );
+                &disabled,
+                "停用受管 Mod 中途失败后恢复已停用项",
+            )
+            .await;
         }
         return Err(err);
     }
     Ok(disabled)
+}
+
+/// 将本次停用的受管 Mod 恢复为启用态，并逐项核查 `ModToggleOutcome.result`（不静默吞掉单文件回滚失败）。
+async fn rollback_disabled_mods(
+    petalfall: &Petalfall,
+    instance_id: &str,
+    disabled: &[String],
+    context: &str,
+) {
+    match petalfall
+        .set_mods_enabled(instance_id, disabled, true)
+        .await
+    {
+        Ok(outcomes) => {
+            for outcome in outcomes {
+                if let Err(item_err) = outcome.result {
+                    tracing::warn!(
+                        instance_id,
+                        file = %outcome.file_name,
+                        error = %item_err,
+                        "{context}时单个受管 Mod 恢复启用失败"
+                    );
+                }
+            }
+        }
+        Err(rollback_err) => {
+            tracing::warn!(
+                instance_id,
+                error = %rollback_err,
+                "{context}失败"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1616,7 +2056,7 @@ mod tests {
                 }
             ],
             "servers": [
-                { "name": "落樱生存主服", "address": "mc.lotus.example.org:25565" },
+                { "name": "星穹生存主服", "address": "mc.lotus.example.org:25565" },
                 { "name": "备份节点", "address": "mc2.lotus.example.org" }
             ]
         })
@@ -1690,7 +2130,7 @@ mod tests {
             &url,
             &key,
             "pass",
-            &sample_payload(&pack_server.uri(), "落樱测试服", 1),
+            &sample_payload(&pack_server.uri(), "星穹测试服", 1),
         );
         mount_signed_manifest(&pack_server, "/manifest.json", bytes.clone(), sig).await;
 
@@ -1725,7 +2165,10 @@ mod tests {
             .preview_signed_subscription_with(&link, &no_revocation)
             .await
             .unwrap();
-        assert_eq!(preview.digest, preview_digest(&bytes, &key.public));
+        assert_eq!(
+            preview.digest,
+            preview_digest(&url, true, &bytes, &key.public)
+        );
         assert!(preview.platform_checked);
         assert_eq!(preview.platform_files.count, 1);
         assert_eq!(preview.platform_files.bytes, 1000);
@@ -1744,7 +2187,7 @@ mod tests {
         );
         assert!(preview.hosts[0].lan, "127.0.0.1 应标为局域网");
         assert_eq!(preview.hosts[0].role, SignedHostRole::Manifest);
-        assert_eq!(preview.suggested_name, "落樱测试服");
+        assert_eq!(preview.suggested_name, "星穹测试服");
         assert_eq!(preview.groups.len(), 2);
         assert_eq!(preview.groups[0].files, 1);
         assert_eq!(preview.groups[0].bytes, 2500);
@@ -1773,7 +2216,7 @@ mod tests {
             &url,
             &key,
             "pass",
-            &sample_payload(&pack_server.uri(), "落樱测试服", 1),
+            &sample_payload(&pack_server.uri(), "星穹测试服", 1),
         );
         mount_signed_manifest(&pack_server, "/manifest.json", bytes.clone(), sig).await;
 
@@ -1781,10 +2224,10 @@ mod tests {
         let mut facade = test_facade(dir.path(), &modrinth.uri());
         let link = super::super::link::subscription_link(&url, &key.public);
 
-        // 1. 摘要不符报 signed_preview_stale。
+        // 1. 摘要不符（包括预览时为公网、提交时升级为局域网的场景）均报 signed_preview_stale。
         let stale_req = SubscribeSignedRequest {
             link: link.clone(),
-            digest: "0000000000000000000000000000000000000000000000000000000000000000".into(),
+            digest: preview_digest(&url, false, &bytes, &key.public),
             name: Some("我的签名服".into()),
             groups: vec!["shaders".into()],
             pin_servers: vec![0],
@@ -1794,14 +2237,14 @@ mod tests {
             .prepare_signed_subscription_with(&stale_req, &no_revocation)
             .await
             .err()
-            .expect("摘要不符应失败");
+            .expect("局域网标记升级后摘要不符应失败");
         assert!(matches!(
             err,
             CoreError::SignedSync(SignedSyncError::PreviewStale)
         ));
 
         // 2. 正确摘要通过准备并建实例。
-        let digest = preview_digest(&bytes, &key.public);
+        let digest = preview_digest(&url, true, &bytes, &key.public);
         let req = SubscribeSignedRequest {
             link: link.clone(),
             digest,
@@ -1908,7 +2351,7 @@ mod tests {
         let link = super::super::link::subscription_link(&url, &key.public);
         let req = SubscribeSignedRequest {
             link,
-            digest: preview_digest(&bytes, &key.public),
+            digest: preview_digest(&url, true, &bytes, &key.public),
             name: Some("失败实例".into()),
             groups: vec![],
             pin_servers: vec![],
@@ -1979,12 +2422,13 @@ mod tests {
             "old",
             &sample_payload(&pack_server.uri(), "旧服", 2),
         );
-        let (new_bytes, new_sig) = sign_manifest_json(
-            &new_url,
-            &new_key,
-            "new",
-            &sample_payload(&pack_server.uri(), "新服", 5),
-        );
+        let mut new_payload = sample_payload(&pack_server.uri(), "新服", 5);
+        new_payload["groups"] = json!([
+            { "id": "shaders", "name": "光影", "summary": "可选光影", "default": true },
+            { "id": "audio", "name": "音效", "default": false },
+            { "id": "extra", "name": "扩展纹理", "default": true }
+        ]);
+        let (new_bytes, new_sig) = sign_manifest_json(&new_url, &new_key, "new", &new_payload);
         mount_signed_manifest(&pack_server, "/old/manifest.json", old_bytes, old_sig).await;
         mount_signed_manifest(
             &pack_server,
@@ -2022,8 +2466,8 @@ mod tests {
                     epoch: 1,
                     serial: 2,
                 }),
-                recommended_memory_mb: None,
-                java_major: None,
+                recommended_memory_mb: Some(4096),
+                java_major: Some(17),
                 subscribed_at: 100,
             },
         )
@@ -2037,6 +2481,21 @@ mod tests {
             .unwrap();
         assert_eq!(resub_preview.old_signer.key, old_key.public.as_base64());
         assert_eq!(resub_preview.next.signer.key, new_key.public.as_base64());
+
+        // 模拟 DNS 重绑定升级局域网：以 allow_lan = false 算出的旧摘要提交必须被拒。
+        let lan_escalated_err = facade
+            .resubscribe_signed_with(
+                "我的服",
+                &new_link,
+                &preview_digest(&new_url, false, &new_bytes, &new_key.public),
+                &no_revocation,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            lan_escalated_err,
+            CoreError::SignedSync(SignedSyncError::PreviewStale)
+        ));
 
         let status = facade
             .resubscribe_signed_with(
@@ -2052,6 +2511,16 @@ mod tests {
         assert_eq!(status.mode, SignedMode::Ask, "应保留玩家原更新模式");
         assert!(!status.paused, "重新订阅后应清掉旧暂停态");
         assert_eq!(status.seen_serial, Some(5));
+        // 已知且曾被玩家主动取消勾选的默认组（shaders）不得被重新勾回；新增默认组（extra）应默认勾选。
+        assert_eq!(
+            status.selected_groups,
+            vec!["audio".to_owned(), "extra".to_owned()]
+        );
+        // 新清单尚未应用（applied = None），应保留旧已应用清单的推荐内存与 Java 主版本。
+        let updated_binding = read_binding(&version_dir).await.unwrap().unwrap();
+        assert!(updated_binding.applied.is_none());
+        assert_eq!(updated_binding.recommended_memory_mb, Some(4096));
+        assert_eq!(updated_binding.java_major, Some(17));
         // 实例文件与归属账本原样不动。
         assert_eq!(
             std::fs::read(version_dir.join("config/player.toml")).unwrap(),
@@ -2126,14 +2595,190 @@ mod tests {
     #[test]
     fn suggest_instance_name_handles_illegal_reserved_and_long_names() {
         assert_eq!(
-            suggest_instance_name("落樱:生存/服?", "lotus"),
-            "落樱生存服"
+            suggest_instance_name("星穹:生存/服?", "lotus"),
+            "星穹生存服"
         );
         assert_eq!(suggest_instance_name("CON", "lotus-pack"), "lotus-pack");
         assert_eq!(suggest_instance_name("...", "///"), FALLBACK_INSTANCE_NAME);
+        // 含零宽字符与诱骗链接的名称不得直出：零宽剔除、诱骗名称退回 pack_id。
+        assert_eq!(
+            suggest_instance_name("星\u{200B}穹\u{FEFF}服", "lotus"),
+            "星穹服"
+        );
+        assert_eq!(
+            suggest_instance_name("访问 microsoft.com/link 领披风", "lotus-pack"),
+            "lotus-pack"
+        );
         let long = "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五";
         let suggested = suggest_instance_name(long, "lotus");
         assert!(check_name_format(&suggested).is_ok());
         assert!(suggested.encode_utf16().count() <= MAX_NAME_UNITS);
+    }
+
+    #[test]
+    fn third_party_text_sanitization_filters_zero_width_login_impersonation_and_commands() {
+        // 零宽与 BiDi 剔除后仍可识别拆字的登录链接与设备码。
+        assert_eq!(
+            sanitize_single_line("请访问 micro\u{200B}soft。com/link 领取奖励"),
+            THIRD_PARTY_HIDDEN
+        );
+        assert_eq!(
+            sanitize_single_line("ｍｉｃｒｏｓｏｆｔ．ｃｏｍ／ｄｅｖｉｃｅｌｏｇｉｎ"),
+            THIRD_PARTY_HIDDEN
+        );
+        assert_eq!(
+            sanitize_single_line("登录\u{00AD}代码 A\u{200C}BCD-1234"),
+            THIRD_PARTY_HIDDEN
+        );
+        assert_eq!(
+            sanitize_single_line("输入微软验证码 ABCD1234 激活"),
+            THIRD_PARTY_HIDDEN
+        );
+        // 纯版本号与整合包简称无登录上下文不受误伤。
+        assert_eq!(
+            sanitize_single_line("ATM10 BETTERMC 1.21.1"),
+            "ATM10 BETTERMC 1.21.1"
+        );
+
+        // 系统命令骗局（含全角与零宽拆字）整段隐藏。
+        assert_eq!(
+            sanitize_single_line("按 Ｗｉｎ＋Ｒ 粘贴 p\u{FEFF}owershell -enc xxx"),
+            THIRD_PARTY_HIDDEN
+        );
+        assert_eq!(
+            sanitize_multiline("更新说明\n请运行 cmd.exe /c foo"),
+            THIRD_PARTY_HIDDEN
+        );
+
+        // 官方与产品冒充字样逐字遮罩（含零宽拆字与大小写）。
+        assert_eq!(
+            sanitize_single_line("落\u{200D}樱官方生存服"),
+            "＊＊官方生存服"
+        );
+        assert_eq!(
+            sanitize_single_line("Petalfall 客服主服"),
+            "＊＊＊＊＊＊＊＊＊ ＊＊主服"
+        );
+        assert_eq!(
+            sanitize_multiline("第一行\nMicrosoft 安全中心通知"),
+            "第一行\n＊＊＊＊＊＊＊＊＊ ＊＊＊＊通知"
+        );
+    }
+
+    #[test]
+    fn preview_digest_changes_with_url_and_allow_lan() {
+        let key = generate_key("pass").unwrap();
+        let url_a = Url::parse("https://pack.example.org/manifest.json").unwrap();
+        let url_b = Url::parse("https://mirror.example.org/manifest.json").unwrap();
+        let bytes = br#"{"format":"petalfall-sync"}"#;
+
+        let d_public = preview_digest(&url_a, false, bytes, &key.public);
+        let d_lan = preview_digest(&url_a, true, bytes, &key.public);
+        let d_other_url = preview_digest(&url_b, false, bytes, &key.public);
+
+        assert_ne!(d_public, d_lan, "allow_lan 变化必须改变确认摘要");
+        assert_ne!(d_public, d_other_url, "清单 URL 变化必须改变确认摘要");
+    }
+
+    #[tokio::test]
+    async fn collect_preview_hosts_marks_hosts_only_entry_unencrypted_when_manifest_is_http() {
+        let payload = json!({
+            "format": "petalfall-sync",
+            "requires": ["sync@1"],
+            "pack": { "id": "demo", "name": "示例" },
+            "release": { "epoch": 1, "serial": 1 },
+            "game": { "minecraft": "1.21.1" },
+            "hosts": ["mirror.example.org"],
+            "files": []
+        });
+        let http_url = Url::parse("http://127.0.0.1:8080/manifest.json").unwrap();
+        let manifest_http =
+            parse_sync_manifest(&serde_json::to_vec(&payload).unwrap(), &http_url).unwrap();
+        let http_hosts = collect_preview_hosts(&http_url, &manifest_http, true).await;
+        let mirror_http = http_hosts
+            .iter()
+            .find(|h| h.host == "mirror.example.org")
+            .expect("应列出 hosts 声明的镜像主机");
+        assert!(
+            !mirror_http.encrypted,
+            "清单走 http 且 hosts 主机无明确 https 来源时不得误标加密"
+        );
+
+        let https_url = Url::parse("https://pack.example.org/manifest.json").unwrap();
+        let manifest_https =
+            parse_sync_manifest(&serde_json::to_vec(&payload).unwrap(), &https_url).unwrap();
+        let https_hosts = collect_preview_hosts(&https_url, &manifest_https, false).await;
+        let mirror_https = https_hosts
+            .iter()
+            .find(|h| h.host == "mirror.example.org")
+            .expect("应列出 hosts 声明的镜像主机");
+        assert!(mirror_https.encrypted);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn unsubscribe_keeps_binding_intact_when_pre_commit_cleanup_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = test_facade(dir.path(), "http://127.0.0.1:1");
+        let version_dir = dir.path().join("game/versions/退订失败回滚");
+        std::fs::create_dir_all(version_dir.join("mods")).unwrap();
+        write_minimal_instance_json(&version_dir, "退订失败回滚");
+        VersionSettingsStore::for_version_dir(&version_dir)
+            .save(&VersionSettings {
+                isolation: IsolationOverride::Enabled,
+                ..VersionSettings::default()
+            })
+            .await
+            .unwrap();
+        std::fs::write(version_dir.join("mods/pack-a.jar"), b"pack").unwrap();
+        save_state(&version_dir, &sample_ledger(&["pack-a.jar"]))
+            .await
+            .unwrap();
+        let key = generate_key("pass").unwrap();
+        write_binding(
+            &version_dir,
+            &SignedBinding {
+                schema: BINDING_SCHEMA,
+                manifest_url: "https://pack.example/manifest.json".into(),
+                signer: key.public.as_base64().to_owned(),
+                epoch: 1,
+                next_key: None,
+                backup_keys: vec![],
+                mode: SignedMode::Auto,
+                groups: vec![],
+                known_groups: vec![],
+                confirmed_hosts: vec![],
+                allow_lan: false,
+                paused: false,
+                applied: None,
+                recommended_memory_mb: None,
+                java_major: None,
+                subscribed_at: 1,
+            },
+        )
+        .await
+        .unwrap();
+
+        // 在 sync-journal.json 位置放一个目录使 remove_file 确定性失败（跨平台），
+        // 核验最后提交点 pack-sync-signed.json 仍完好且刚停用的 Mod 已被回滚恢复。
+        let journal_dir = meta_dir(&version_dir).join(SYNC_JOURNAL_FILE);
+        std::fs::create_dir_all(&journal_dir).unwrap();
+
+        let err = facade
+            .unsubscribe_signed("退订失败回滚", true)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            CoreError::Base(petalfall_base::Error::Io { .. })
+        ));
+        assert!(
+            read_binding(&version_dir).await.unwrap().is_some(),
+            "清理前期步骤失败时不得先删掉 pack-sync-signed.json"
+        );
+        assert!(
+            version_dir.join("mods/pack-a.jar").is_file(),
+            "绑定仍在位时应安全回滚已停用 Mod"
+        );
+        assert!(!version_dir.join("mods/pack-a.jar.disabled").exists());
     }
 }

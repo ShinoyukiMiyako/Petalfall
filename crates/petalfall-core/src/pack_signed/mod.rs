@@ -132,7 +132,7 @@ fn unknown_signer_message(key_id: Option<&str>) -> String {
     }
 }
 
-fn binding_path(version_dir: &Path) -> PathBuf {
+pub(crate) fn binding_path(version_dir: &Path) -> PathBuf {
     version_dir.join(PETALFALL_META_DIR).join(BINDING_FILE)
 }
 
@@ -239,9 +239,19 @@ pub(crate) async fn write_seen(version_dir: &Path, seen: &SignedManifest) -> Res
     Ok(())
 }
 
-/// 删除实例的签名整合包绑定文件与 `SIGNED_DIR` 目录；不存在时幂等成功。
+/// 删除实例的 `SIGNED_DIR` 目录与签名整合包绑定文件；不存在时幂等成功。
+///
+/// 必须先删缓存目录，最后一步再删 `pack-sync-signed.json` 作为提交点，
+/// 防止中间步骤因句柄占用失败时先解除绑定（例如导致签名吊销拦截失效）。
 #[allow(dead_code)]
 pub(crate) async fn remove_signed_state(version_dir: &Path) -> Result<()> {
+    let dir = signed_dir(version_dir);
+    match tokio::fs::remove_dir_all(&dir).await {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(source) => return Err(petalfall_base::Error::Io { path: dir, source }.into()),
+    }
+
     let binding = binding_path(version_dir);
     match tokio::fs::remove_file(&binding).await {
         Ok(()) => {}
@@ -253,13 +263,6 @@ pub(crate) async fn remove_signed_state(version_dir: &Path) -> Result<()> {
             }
             .into());
         }
-    }
-
-    let dir = signed_dir(version_dir);
-    match tokio::fs::remove_dir_all(&dir).await {
-        Ok(()) => {}
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(source) => return Err(petalfall_base::Error::Io { path: dir, source }.into()),
     }
     Ok(())
 }
@@ -423,5 +426,32 @@ mod tests {
 
         // 再次删除保持幂等。
         remove_signed_state(dir.path()).await.unwrap();
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn remove_signed_state_keeps_binding_when_dir_removal_fails() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (_url, _signer, signed) = signed_manifest_fixture();
+        write_binding(dir.path(), &sample_binding()).await.unwrap();
+        write_seen(dir.path(), &signed).await.unwrap();
+
+        // Windows 上以 share_mode(0) 独占打开缓存文件，令删除 pack-sync-signed/ 确定性失败。
+        let _lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(signed_dir(dir.path()).join(SEEN_MANIFEST_FILE))
+            .unwrap();
+        let err = remove_signed_state(dir.path()).await.unwrap_err();
+        assert!(matches!(
+            err,
+            CoreError::Base(petalfall_base::Error::Io { .. })
+        ));
+        assert!(
+            binding_path(dir.path()).is_file(),
+            "删 pack-sync-signed/ 失败时不得先删掉 pack-sync-signed.json"
+        );
     }
 }

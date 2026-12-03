@@ -1,6 +1,8 @@
 //! 自托管签名整合包的订阅、重新订阅、状态读取、模式与可选组切换及取消订阅命令。
 
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use petalfall_base::minisign::SignerKey;
 use petalfall_core::data_format::GuardMode;
@@ -15,6 +17,7 @@ use petalfall_core::pack_signed::SignedMode;
 use petalfall_core::{EventSink, InstanceDirCreated, PackLoaderKind};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
+use tokio::sync::OwnedMutexGuard;
 
 use crate::commands::instances::{drop_namesake_pins, ChainGuard, InstanceActivity, InstanceLocks};
 use crate::commands::modpack::{discard_failed_import, forget_discarded_import};
@@ -592,6 +595,7 @@ pub(crate) async fn resubscribe_signed_with(
     let _guard = locks
         .in_dir(petalfall.game_dir())
         .acquire(id, InstanceActivity::Modifying)?;
+    let _write_lock = lock_signed_instance(petalfall.game_dir(), id).await;
     let is_revoked = signer_revocation_check(facade, revocations).await;
     let status = petalfall
         .resubscribe_signed_with(id, link, digest, &is_revoked)
@@ -647,6 +651,7 @@ pub(crate) async fn set_signed_mode_with(
     let _guard = locks
         .in_dir(petalfall.game_dir())
         .acquire(id, InstanceActivity::Modifying)?;
+    let _write_lock = lock_signed_instance(petalfall.game_dir(), id).await;
     let is_revoked = signer_revocation_check(facade, revocations).await;
     let status = petalfall
         .set_signed_mode_with(id, mode, &is_revoked)
@@ -678,6 +683,7 @@ pub(crate) async fn set_signed_groups_with(
     let _guard = locks
         .in_dir(petalfall.game_dir())
         .acquire(id, InstanceActivity::Modifying)?;
+    let _write_lock = lock_signed_instance(petalfall.game_dir(), id).await;
     let is_revoked = signer_revocation_check(facade, revocations).await;
     let status = petalfall
         .set_signed_groups_with(id, groups, &is_revoked)
@@ -707,8 +713,36 @@ pub(crate) async fn unsubscribe_signed_with(
     let _guard = locks
         .in_dir(petalfall.game_dir())
         .acquire(id, InstanceActivity::Modifying)?;
+    let _write_lock = lock_signed_instance(petalfall.game_dir(), id).await;
     petalfall.unsubscribe_signed(id, disable_pack_mods).await?;
     Ok(())
+}
+
+/// 按实例目录粒度串行化签名绑定写操作，防止 `InstanceActivity::Modifying` 允许并发时
+/// 出现退订与重订阅竞态复活，或切换模式与切换分组互相覆盖落盘。
+async fn lock_signed_instance(game_dir: &Path, id: &str) -> OwnedMutexGuard<()> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let key = signed_instance_lock_key(game_dir, id);
+    let mutex = {
+        let mut guard = LOCKS
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .expect("签名实例写锁表已中毒");
+        guard.retain(|_, weak| weak.strong_count() > 0);
+        if let Some(existing) = guard.get(&key).and_then(Weak::upgrade) {
+            existing
+        } else {
+            let created = Arc::new(tokio::sync::Mutex::new(()));
+            guard.insert(key, Arc::downgrade(&created));
+            created
+        }
+    };
+    mutex.lock_owned().await
+}
+
+fn signed_instance_lock_key(game_dir: &Path, id: &str) -> PathBuf {
+    let base = std::fs::canonicalize(game_dir).unwrap_or_else(|_| game_dir.to_path_buf());
+    base.join("versions").join(id.to_lowercase())
 }
 
 fn non_blank<'a>(field: &str, value: &'a str) -> Result<&'a str, CommandError> {
@@ -846,12 +880,15 @@ mod tests {
             .unwrap_err();
         assert_eq!(bad.code, code::SIGNED_LINK_INVALID);
 
-        // 2. 合法链接返回预览。
+        // 2. 合法链接返回预览（名称中的产品名冒充字样应经后端逐字遮罩）。
         let preview = preview_signed_subscription_with(&facade, &revocations, &link)
             .await
             .unwrap();
-        assert_eq!(preview.pack.name, "落樱服");
-        assert_eq!(preview.digest, preview_digest(&bytes, &key.public));
+        assert_eq!(preview.pack.name, "＊＊服");
+        assert_eq!(
+            preview.digest,
+            preview_digest(&url, true, &bytes, &key.public)
+        );
 
         // 3. 实例未订阅时 get_signed_status 返回 None。
         let version_dir = write_instance(dir.path(), "测试服");
@@ -1010,5 +1047,88 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(err.code, code::SIGNED_PREVIEW_STALE);
+    }
+
+    #[tokio::test]
+    async fn concurrent_resubscribe_and_unsubscribe_never_resurrect_and_mode_groups_never_clobber()
+    {
+        use std::time::Duration;
+
+        let server = MockServer::start().await;
+        let key = generate_key("pass").unwrap();
+        let payload = json!({
+            "format": "petalfall-sync",
+            "requires": ["sync@1"],
+            "pack": { "id": "lotus", "name": "星穹服" },
+            "release": { "epoch": 1, "serial": 4, "version": "1.0.4" },
+            "game": { "minecraft": "1.21.1" },
+            "groups": [{ "id": "shaders", "name": "光影", "default": false }],
+            "files": []
+        });
+        let bytes = serde_json::to_vec_pretty(&payload).unwrap();
+        let comment = "format:petalfall-sync\tpack:lotus\tepoch:1\tserial:4";
+        let sig = sign_detached(&key.secret, "pass", &bytes, comment).unwrap();
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_bytes(bytes.clone())
+                    .set_delay(Duration::from_millis(80)),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/manifest.json.minisig"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(sig))
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = test_facade(dir.path());
+        let locks = InstanceLocks::default();
+        let revocations = RevocationState::default();
+        let version_dir = write_instance(dir.path(), "并发服");
+        let old_key = generate_key("old").unwrap();
+        write_signed_binding(
+            &version_dir,
+            "https://old.example/manifest.json",
+            old_key.public.as_base64(),
+        );
+
+        // 1. 并发切换模式与切换可选组，两项修改均必须保留（互不覆盖）。
+        let wanted_groups = vec!["shaders".to_owned()];
+        let (mode_res, groups_res) = tokio::join!(
+            set_signed_mode_with(&facade, &locks, &revocations, "并发服", SignedMode::Ask),
+            set_signed_groups_with(&facade, &locks, &revocations, "并发服", &wanted_groups),
+        );
+        mode_res.unwrap();
+        groups_res.unwrap();
+        let after_both = get_signed_status_with(&facade, &revocations, "并发服")
+            .await
+            .unwrap()
+            .expect("绑定应存在");
+        assert_eq!(after_both.mode, SignedMode::Ask);
+        assert_eq!(after_both.selected_groups, vec!["shaders".to_owned()]);
+
+        // 2. 并发重新订阅（慢响应）与取消订阅：无论先后，最终绝不允许把已退订实例复活。
+        let url = tauri::Url::parse(&format!("{}/manifest.json", server.uri())).unwrap();
+        let link = subscription_link(&url, &key.public);
+        let digest = preview_digest(&url, true, &bytes, &key.public);
+
+        let (resub_res, unsub_res) = tokio::join!(
+            resubscribe_signed_with(&facade, &locks, &revocations, "并发服", &link, &digest),
+            unsubscribe_signed_with(&facade, &locks, "并发服", false),
+        );
+        unsub_res.unwrap();
+        if let Err(err) = resub_res {
+            assert_eq!(err.code, code::SIGNED_NOT_SUBSCRIBED);
+        }
+        assert!(
+            get_signed_status_with(&facade, &revocations, "并发服")
+                .await
+                .unwrap()
+                .is_none(),
+            "并发退订与重订阅结束后实例必须处于未订阅态，绝不能被复活"
+        );
     }
 }
