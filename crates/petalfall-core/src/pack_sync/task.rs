@@ -11,6 +11,7 @@ use std::time::SystemTime;
 
 use petalfall_base::minisign::SignerKey;
 use petalfall_modpack::PackLoaderKind;
+use petalfall_modpack::sync_manifest::SignedManifest;
 use petalfall_modplatform::Platform;
 use reqwest::Url;
 
@@ -49,6 +50,7 @@ use crate::pack_signed::source::{
 use crate::pack_signed::{
     SignedBinding, SignedSyncError, read_binding, read_seen_with_fallback, update_binding_in_place,
 };
+use crate::revocation::RevocationList;
 
 impl Petalfall {
     /// 对实例 `id` 算一份更新到 `version_id` 的计划：没有账本的老实例先对着当初导入的那一版补账（只在内存里，更新
@@ -326,6 +328,163 @@ impl Petalfall {
                 path = %staging.root.display(),
                 error = %err,
                 "删除这次整合包更新的暂存区失败"
+            );
+        }
+        Ok(outcome)
+    }
+
+    /// 自托管签名整合包首次订阅后的首次文件对齐：复用对齐引擎的计划、受控下载暂存、应用日志与绑定结算。
+    ///
+    /// 调用方须已持有实例独占锁、完成游戏与加载器基础安装、开启版本隔离并落盘绑定与 `seen`。
+    /// 复用调用方的 [`PhaseAnnouncer`] 顺序播报 `ModpackSyncPlan`、`ModpackSyncFetch`、`ModpackSyncApply`；
+    /// 在下载前与暂存后两道关口核对文件级吊销列表；首次对齐绝不静默并入未确认新主机或迁址地址；
+    /// 清单不含文件时同样通过应用日志落盘 `sync-state.json` 并结算 `binding.applied`。
+    pub(crate) async fn initial_signed_align(
+        &self,
+        id: &str,
+        signed: &SignedManifest,
+        revocations: Option<&RevocationList>,
+        task_id: &str,
+        announcer: &PhaseAnnouncer,
+        events: Option<&EventSink>,
+    ) -> Result<SyncOutcome> {
+        announcer.enter(InstallPhase::ModpackSyncPlan);
+        let (bound, desired, computed) = until_cancelled(self, async {
+            let bound = preflight(self, id).await?;
+            let BoundSource::Signed { binding } = &bound.source else {
+                return Err(SignedSyncError::NotSubscribed(id.to_owned()).into());
+            };
+            let mut desired = self
+                .build_signed_desired(&bound.name, binding, signed, false)
+                .await?;
+            // 首次订阅确认页已将清单非平台主机写入 binding.confirmed_hosts；
+            // 此处不静默并入任何未确认的新主机或 moved_to 迁址地址。
+            if let Some(meta) = desired.signed.as_mut() {
+                meta.confirmed_hosts_add.clear();
+                meta.moved_to = None;
+            }
+            let computed = compute_plan(
+                self,
+                &bound,
+                &desired,
+                ContentSource::Signed,
+                &PlanChoices::default(),
+                events,
+            )
+            .await?;
+            Ok((bound, desired, computed))
+        })
+        .await?;
+
+        let Computed {
+            planned,
+            ledger,
+            staging,
+            ..
+        } = computed;
+        let PlannedUpdate {
+            plan,
+            summary: overview,
+            ..
+        } = planned;
+
+        // 关口 1：下载前先核对清单中声明的文件哈希是否命中文件级吊销列表。
+        if let Some(list) = revocations {
+            let declared_revoked = desired.files.iter().any(|file| match &file.fetch {
+                FileFetch::Guarded { sha1, .. } => {
+                    list.is_hash_revoked(sha1.as_deref(), file.sha512.as_deref())
+                }
+                _ => false,
+            });
+            if declared_revoked {
+                return Err(CoreError::PackRevoked {
+                    id: id.to_owned(),
+                    scope: "file",
+                });
+            }
+        }
+
+        let version_dir = bound.version_dir.as_path();
+        stop_if_cancelled(self)?;
+        ensure_space(version_dir, staged_bytes(&plan.items)).await?;
+
+        announcer.enter(InstallPhase::ModpackSyncFetch);
+        let staged = self
+            .stage_files(&staging, Path::new(""), &plan, &desired, events)
+            .await?;
+
+        // 关口 2：暂存完成后再核对实算 SHA-1（覆盖清单未声明 sha1 的文件），命中即丢弃暂存并阻断。
+        if let Some(list) = revocations {
+            let staged_revoked = staged
+                .files
+                .values()
+                .any(|file| list.is_hash_revoked(file.sha1.as_deref(), None));
+            if staged_revoked {
+                let _ = discard_staging(&staging).await;
+                return Err(CoreError::PackRevoked {
+                    id: id.to_owned(),
+                    scope: "file",
+                });
+            }
+        }
+        stop_if_cancelled(self)?;
+
+        announcer.enter(InstallPhase::ModpackSyncApply);
+        let now = now_millis();
+        let update_id = now.to_string();
+        let history =
+            summary::history_entry(&update_id, now, HistoryKind::Update, &plan, &overview);
+        let (journal, backups) = until_cancelled(
+            self,
+            apply::build_journal(
+                version_dir,
+                id,
+                JournalInputs {
+                    update_id: &update_id,
+                    task_id,
+                    kind: JournalKind::Update,
+                    plan: &plan,
+                    staged: &staged,
+                    staging: &staging,
+                    loader: None,
+                    ledger_before: Some(&ledger),
+                    modpack_before: None,
+                    desired: &desired,
+                    history,
+                    now,
+                },
+            ),
+        )
+        .await?;
+        announcer.check()?;
+        stop_if_cancelled(self)?;
+        let outcome = apply::run_journal_with(version_dir, id, journal, backups, || {
+            self.mark_apply_committed();
+        })
+        .await?;
+
+        if let Some(signed_meta) = &desired.signed {
+            let payload = SignedSettlePayload {
+                stamp: signed_meta.stamp.clone(),
+                moved_to: None,
+                confirmed_hosts_add: Vec::new(),
+                recommended_memory_mb: desired.recommended_ram_mb,
+                java_major: signed_meta.java_major,
+                new_known_groups: signed_meta.new_known_groups.clone(),
+                new_selected_groups: signed_meta.new_selected_groups.clone(),
+            };
+            update_binding_in_place(version_dir, |binding| {
+                apply_signed_settle(binding, &payload);
+                true
+            })
+            .await?;
+        }
+        rotate_backups(version_dir, now).await?;
+        if let Err(err) = discard_staging(&staging).await {
+            tracing::warn!(
+                path = %staging.root.display(),
+                error = %err,
+                "删除首次签名整合包对齐的暂存区失败"
             );
         }
         Ok(outcome)

@@ -6,8 +6,6 @@
 //! - 实例元数据目录 `versions/<id>/.petalfall/publish.json`：该实例上次发布的配置项。
 //! - 备份文件 `*.petalfall-keys`：UTF-8 JSON，保存同一口令加密的主钥与备用钥。
 
-#![allow(dead_code)]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 

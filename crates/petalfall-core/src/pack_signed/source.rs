@@ -16,11 +16,11 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use petalfall_base::minisign::SignerKey;
 use petalfall_base::net_guard::{HostPolicy, is_lan_ip};
+use petalfall_modpack::PackLoaderKind;
 use petalfall_modpack::sync_manifest::{
     OfflinePolicy, ReleaseStamp, SIGNED_PLATFORM_HOSTS, SIGNED_REDIRECT_HOSTS, SignedManifest,
     SyncManifest, SyncManifestError, SyncPolicy,
 };
-use petalfall_modpack::{PackLoader, PackLoaderKind};
 use reqwest::Url;
 
 use super::classify::{FileSource, check_signed_manifest, host_policy_for};
@@ -409,22 +409,6 @@ fn format_game_line(line: &PackLine, loader_version: Option<&str>) -> SignedGame
     SignedGameLine {
         minecraft: line.minecraft.clone(),
         loader,
-    }
-}
-
-/// 由 `PackLoader` 直接格式化为展示字符串（用于与清单比较）。
-#[allow(dead_code)]
-fn format_pack_loader(loader: &PackLoader) -> String {
-    let name = match loader.kind {
-        PackLoaderKind::Fabric => "Fabric",
-        PackLoaderKind::Quilt => "Quilt",
-        PackLoaderKind::Forge => "Forge",
-        PackLoaderKind::NeoForge => "NeoForge",
-    };
-    if loader.version.trim().is_empty() {
-        name.to_owned()
-    } else {
-        format!("{name} {}", loader.version)
     }
 }
 

@@ -317,7 +317,20 @@ impl Petalfall {
                     fallbacks: fetch.fallbacks.clone(),
                 })
                 .collect();
-            self.download_remote(downloads, events).await?;
+            self.download_remote(downloads, events)
+                .await
+                .map_err(|err| match &err {
+                    CoreError::Download(dl_err) => {
+                        if let petalfall_download::Error::HostRefused { reason, .. } =
+                            crate::pack_signed::fetch::root_download_error(dl_err)
+                        {
+                            SignedSyncError::HostRefused(reason.to_string()).into()
+                        } else {
+                            err
+                        }
+                    }
+                    _ => err,
+                })?;
             for fetch in guarded {
                 let mark = match fetch.sha1 {
                     Some(sha1) => FileMark {

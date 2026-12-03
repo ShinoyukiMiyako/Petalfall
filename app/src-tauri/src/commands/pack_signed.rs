@@ -1,8 +1,6 @@
 //! 自托管签名整合包的订阅、重新订阅、状态读取、模式与可选组切换及取消订阅命令。
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::Mutex;
 
 use petalfall_base::minisign::SignerKey;
 use petalfall_core::data_format::GuardMode;
@@ -13,11 +11,10 @@ use petalfall_core::pack_signed::subscribe::{
     SignedServerInfo, SignedState, SignedStatus, SignerInfo, SubscribeSignedOutcome,
     SubscribeSignedRequest,
 };
-use petalfall_core::pack_signed::SignedMode;
+use petalfall_core::pack_signed::{lock_signed_instance, SignedMode};
 use petalfall_core::{EventSink, InstanceDirCreated, PackLoaderKind};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
-use tokio::sync::OwnedMutexGuard;
 
 use crate::commands::instances::{drop_namesake_pins, ChainGuard, InstanceActivity, InstanceLocks};
 use crate::commands::modpack::{discard_failed_import, forget_discarded_import};
@@ -487,7 +484,11 @@ pub(crate) async fn subscribe_signed_with(
     ensure_game_dir(&snapshot, game_dir)?;
     let task = tasks.register(task_id)?;
     let petalfall = snapshot.with_cancel(task.token().clone());
-    let is_revoked = signer_revocation_check(facade, revocations).await;
+    let revocation_list = revocations.current(facade).await;
+    let is_revoked = {
+        let list = revocation_list.clone();
+        move |key: &SignerKey| list.as_deref().is_some_and(|l| l.is_signer_revoked(key))
+    };
     let reserved: Mutex<Option<(String, ChainGuard, InstanceDirCreated)>> = Mutex::new(None);
 
     let result = task
@@ -506,7 +507,12 @@ pub(crate) async fn subscribe_signed_with(
             *reserved.lock().expect("签名整合包订阅的占用槽锁已中毒") =
                 Some((prepared.name().to_owned(), guard, prepared.dir_created()));
             Ok(petalfall
-                .execute_signed_subscription(prepared, task_id, Some(events))
+                .execute_signed_subscription(
+                    prepared,
+                    revocation_list.as_deref(),
+                    task_id,
+                    Some(events),
+                )
                 .await?)
         })
         .await;
@@ -595,7 +601,8 @@ pub(crate) async fn resubscribe_signed_with(
     let _guard = locks
         .in_dir(petalfall.game_dir())
         .acquire(id, InstanceActivity::Modifying)?;
-    let _write_lock = lock_signed_instance(petalfall.game_dir(), id).await;
+    let version_dir = petalfall.instance_dir(id)?;
+    let _write_lock = lock_signed_instance(&version_dir).await;
     let is_revoked = signer_revocation_check(facade, revocations).await;
     let status = petalfall
         .resubscribe_signed_with(id, link, digest, &is_revoked)
@@ -651,7 +658,8 @@ pub(crate) async fn set_signed_mode_with(
     let _guard = locks
         .in_dir(petalfall.game_dir())
         .acquire(id, InstanceActivity::Modifying)?;
-    let _write_lock = lock_signed_instance(petalfall.game_dir(), id).await;
+    let version_dir = petalfall.instance_dir(id)?;
+    let _write_lock = lock_signed_instance(&version_dir).await;
     let is_revoked = signer_revocation_check(facade, revocations).await;
     let status = petalfall
         .set_signed_mode_with(id, mode, &is_revoked)
@@ -683,7 +691,8 @@ pub(crate) async fn set_signed_groups_with(
     let _guard = locks
         .in_dir(petalfall.game_dir())
         .acquire(id, InstanceActivity::Modifying)?;
-    let _write_lock = lock_signed_instance(petalfall.game_dir(), id).await;
+    let version_dir = petalfall.instance_dir(id)?;
+    let _write_lock = lock_signed_instance(&version_dir).await;
     let is_revoked = signer_revocation_check(facade, revocations).await;
     let status = petalfall
         .set_signed_groups_with(id, groups, &is_revoked)
@@ -713,36 +722,10 @@ pub(crate) async fn unsubscribe_signed_with(
     let _guard = locks
         .in_dir(petalfall.game_dir())
         .acquire(id, InstanceActivity::Modifying)?;
-    let _write_lock = lock_signed_instance(petalfall.game_dir(), id).await;
+    let version_dir = petalfall.instance_dir(id)?;
+    let _write_lock = lock_signed_instance(&version_dir).await;
     petalfall.unsubscribe_signed(id, disable_pack_mods).await?;
     Ok(())
-}
-
-/// 按实例目录粒度串行化签名绑定写操作，防止 `InstanceActivity::Modifying` 允许并发时
-/// 出现退订与重订阅竞态复活，或切换模式与切换分组互相覆盖落盘。
-async fn lock_signed_instance(game_dir: &Path, id: &str) -> OwnedMutexGuard<()> {
-    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<tokio::sync::Mutex<()>>>>> = OnceLock::new();
-    let key = signed_instance_lock_key(game_dir, id);
-    let mutex = {
-        let mut guard = LOCKS
-            .get_or_init(|| Mutex::new(HashMap::new()))
-            .lock()
-            .expect("签名实例写锁表已中毒");
-        guard.retain(|_, weak| weak.strong_count() > 0);
-        if let Some(existing) = guard.get(&key).and_then(Weak::upgrade) {
-            existing
-        } else {
-            let created = Arc::new(tokio::sync::Mutex::new(()));
-            guard.insert(key, Arc::downgrade(&created));
-            created
-        }
-    };
-    mutex.lock_owned().await
-}
-
-fn signed_instance_lock_key(game_dir: &Path, id: &str) -> PathBuf {
-    let base = std::fs::canonicalize(game_dir).unwrap_or_else(|_| game_dir.to_path_buf());
-    base.join("versions").join(id.to_lowercase())
 }
 
 fn non_blank<'a>(field: &str, value: &'a str) -> Result<&'a str, CommandError> {
@@ -754,15 +737,13 @@ fn non_blank<'a>(field: &str, value: &'a str) -> Result<&'a str, CommandError> {
     }
 }
 
-/// 构造签名公钥吊销判定闭包。
-///
-/// 吊销列表新增 `signer_key` 匹配方法合入后，此处直接改调 `list.is_signer_revoked(key)`。
+/// 构造签名公钥吊销判定闭包，按当前已验签吊销列表中的 `signer_key` 条目实时判定。
 async fn signer_revocation_check(
     facade: &Facade,
     revocations: &RevocationState,
 ) -> impl Fn(&SignerKey) -> bool + Send + Sync {
-    let _list = revocations.current(facade).await;
-    move |_key: &SignerKey| false
+    let list = revocations.current(facade).await;
+    move |key: &SignerKey| list.as_deref().is_some_and(|l| l.is_signer_revoked(key))
 }
 
 #[cfg(test)]
@@ -1130,5 +1111,114 @@ mod tests {
                 .is_none(),
             "并发退订与重订阅结束后实例必须处于未订阅态，绝不能被复活"
         );
+    }
+
+    #[tokio::test]
+    async fn signer_revocation_blocks_preview_subscribe_and_resubscribe_end_to_end() {
+        use petalfall_core::RevocationList;
+
+        let server = MockServer::start().await;
+        let revoked_key = generate_key("pass").unwrap();
+        let other_key = generate_key("other").unwrap();
+        let payload = json!({
+            "format": "petalfall-sync",
+            "requires": ["sync@1"],
+            "pack": { "id": "revoked-pack", "name": "被吊销的服" },
+            "release": { "epoch": 1, "serial": 2, "version": "1.0.2" },
+            "game": { "minecraft": "1.21.1" },
+            "files": []
+        });
+        let bytes = serde_json::to_vec_pretty(&payload).unwrap();
+        let comment = "format:petalfall-sync\tpack:revoked-pack\tepoch:1\tserial:2";
+        let sig = sign_detached(&revoked_key.secret, "pass", &bytes, comment).unwrap();
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.clone()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/manifest.json.minisig"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(sig))
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = test_facade(dir.path());
+        let tasks = TaskRegistry::default();
+        let locks = InstanceLocks::default();
+        let revocations = RevocationState::with_list(
+            RevocationList {
+                serial: 1,
+                issued_at: "2026-01-01T00:00:00Z".into(),
+                projects: vec![],
+                versions: vec![],
+                hashes: vec![],
+                signer_keys: vec![revoked_key.public.clone()],
+                switches: vec![],
+            },
+            Some(1_000),
+        );
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let url = tauri::Url::parse(&format!("{}/manifest.json", server.uri())).unwrap();
+        let link = subscription_link(&url, &revoked_key.public);
+        let digest = preview_digest(&url, true, &bytes, &revoked_key.public);
+
+        // 1. 预览首次订阅被吊销签名者拦截。
+        let preview_err = preview_signed_subscription_with(&facade, &revocations, &link)
+            .await
+            .unwrap_err();
+        assert_eq!(preview_err.code, code::SIGNED_SIGNER_REVOKED);
+
+        // 2. 执行首次订阅被吊销签名者拦截。
+        let current_dir = facade.snapshot().await.game_dir().display().to_string();
+        let sub_err = subscribe_signed_with(
+            &facade,
+            &tasks,
+            &locks,
+            &revocations,
+            "task-revoked-sub",
+            &current_dir,
+            SubscribeSignedRequest {
+                link: link.clone(),
+                digest: digest.clone(),
+                name: Some("被吊销新实例".into()),
+                groups: vec![],
+                pin_servers: vec![],
+                mode: SignedMode::Auto,
+            },
+            &tx,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(sub_err.code, code::SIGNED_SIGNER_REVOKED);
+        assert!(!dir.path().join("game/versions/被吊销新实例").exists());
+
+        // 3. 预览与执行重新订阅均被吊销签名者拦截。
+        let version_dir = write_instance(dir.path(), "旧订阅实例");
+        write_signed_binding(
+            &version_dir,
+            "https://old.example/manifest.json",
+            other_key.public.as_base64(),
+        );
+        let resub_preview_err =
+            preview_signed_resubscribe_with(&facade, &revocations, "旧订阅实例", &link)
+                .await
+                .unwrap_err();
+        assert_eq!(resub_preview_err.code, code::SIGNED_SIGNER_REVOKED);
+
+        let resub_err =
+            resubscribe_signed_with(&facade, &locks, &revocations, "旧订阅实例", &link, &digest)
+                .await
+                .unwrap_err();
+        assert_eq!(resub_err.code, code::SIGNED_SIGNER_REVOKED);
+
+        // 4. 已绑定被吊销公钥的实例查询状态返回 SignerRevoked。
+        let revoked_dir = write_instance(dir.path(), "已绑定吊销实例");
+        write_signed_binding(&revoked_dir, url.as_str(), revoked_key.public.as_base64());
+        let status = get_signed_status_with(&facade, &revocations, "已绑定吊销实例")
+            .await
+            .unwrap()
+            .expect("应返回签名状态");
+        assert_eq!(status.state, SignedStateDto::SignerRevoked);
     }
 }

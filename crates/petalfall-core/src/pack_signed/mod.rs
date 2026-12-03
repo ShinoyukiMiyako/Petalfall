@@ -47,10 +47,8 @@ pub const INSTANCE_PUBLISH_FILE: &str = "publish.json";
 pub const BINDING_SCHEMA: u32 = 1;
 
 /// 见过的最高版本清单文件名（位于 `SIGNED_DIR` 下）。
-#[allow(dead_code)]
 pub(crate) const SEEN_MANIFEST_FILE: &str = "seen.json";
 /// 见过的最高版本签名文件名（位于 `SIGNED_DIR` 下）。
-#[allow(dead_code)]
 pub(crate) const SEEN_SIGNATURE_FILE: &str = "seen.json.minisig";
 
 /// 签名档实例的例行更新模式。
@@ -147,7 +145,6 @@ pub(crate) fn binding_path(version_dir: &Path) -> PathBuf {
     version_dir.join(PETALFALL_META_DIR).join(BINDING_FILE)
 }
 
-#[allow(dead_code)]
 fn signed_dir(version_dir: &Path) -> PathBuf {
     version_dir.join(PETALFALL_META_DIR).join(SIGNED_DIR)
 }
@@ -166,7 +163,6 @@ pub async fn read_binding(version_dir: &Path) -> Result<Option<SignedBinding>> {
 }
 
 /// 原子写入实例的签名整合包绑定。
-#[allow(dead_code)]
 pub(crate) async fn write_binding(version_dir: &Path, binding: &SignedBinding) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(binding).map_err(CoreError::JsonSerialize)?;
     petalfall_base::fs::atomic_write(binding_path(version_dir), &bytes).await?;
@@ -193,7 +189,7 @@ where
 
 /// 读取见过的最高版本清单：用 `signer` 重验，验不过或文件不完整时记一条 `warn` 并当作未见过
 /// （本机篡改只能把已见记录降级为无，不能伪造更高版本）。
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) async fn read_seen(
     version_dir: &Path,
     signer: &SignerKey,
@@ -302,7 +298,6 @@ fn synthetic_manifest_url(scheme: &str, host: &str) -> Option<Url> {
 }
 
 /// 原子写入见过的最高版本清单与对应签名。
-#[allow(dead_code)]
 pub(crate) async fn write_seen(version_dir: &Path, seen: &SignedManifest) -> Result<()> {
     let dir = signed_dir(version_dir);
     petalfall_base::fs::atomic_write(dir.join(SEEN_MANIFEST_FILE), &seen.bytes).await?;
@@ -315,7 +310,6 @@ pub(crate) async fn write_seen(version_dir: &Path, seen: &SignedManifest) -> Res
 ///
 /// 必须先删缓存目录，最后一步再删 `pack-sync-signed.json` 作为提交点，
 /// 防止中间步骤因句柄占用失败时先解除绑定（例如导致签名吊销拦截失效）。
-#[allow(dead_code)]
 pub(crate) async fn remove_signed_state(version_dir: &Path) -> Result<()> {
     let dir = signed_dir(version_dir);
     match tokio::fs::remove_dir_all(&dir).await {

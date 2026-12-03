@@ -5,8 +5,6 @@
 //! 读进内存后立即删除临时文件。请求不带 `If-None-Match`；网络不通、超时与非 2xx 一律归为
 //! [`SignedSyncError::Unreachable`]，主机策略拒收归为 [`SignedSyncError::HostRefused`]。
 
-#![allow(dead_code)]
-
 use std::path::Path;
 use std::sync::Arc;
 
@@ -171,7 +169,7 @@ impl Petalfall {
 }
 
 /// 剥开多源耗尽与分片回退包装，拿到触发失败的最内层下载错误。
-fn root_download_error(err: &DownloadError) -> &DownloadError {
+pub(crate) fn root_download_error(err: &DownloadError) -> &DownloadError {
     match err {
         DownloadError::AllSourcesExhausted { last, .. } => root_download_error(last),
         DownloadError::ChunkedFallbackFailed { fallback, .. } => root_download_error(fallback),

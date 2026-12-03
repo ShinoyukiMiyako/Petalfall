@@ -7,8 +7,6 @@
 //! - Modrinth 不可达或报错时全部退回 [`FileSource::Owner`] 并置 `platform_checked = false`，
 //!   由确认页如实告知未能向 Modrinth 核对。
 
-#![allow(dead_code)]
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 

@@ -36,12 +36,12 @@ use super::classify::{FileSource, check_signed_manifest, host_policy_for};
 use super::link::{SubscriptionLink, parse_subscription_link};
 use super::{
     BINDING_SCHEMA, SignedBinding, SignedMode, SignedSyncError, binding_path, read_binding,
-    read_seen, remove_signed_state, write_binding, write_seen,
+    read_seen_with_fallback, remove_signed_state, write_binding, write_seen,
 };
 use crate::config::PinnedServer;
 use crate::data_format::{GameDirCheck, GuardMode};
 use crate::error::{CoreError, Result};
-use crate::event::{CoreEvent, EventSink, emit};
+use crate::event::{CoreEvent, EventSink, InstallPhase, emit};
 use crate::facade::Petalfall;
 use crate::instance_install::PhaseAnnouncer;
 use crate::modpack::{
@@ -53,6 +53,7 @@ use crate::pack_sync::policy::{is_mod_path, strip_disabled};
 use crate::pack_sync::store::{
     SYNC_JOURNAL_FILE, SYNC_STATE_FILE, SyncState, load_state, meta_dir,
 };
+use crate::revocation::RevocationList;
 use crate::servers::parse_server_address;
 
 /// 预览阶段对域名做本地局域网地址探测的时限（仅用于确认页局域网标记，超时按非局域网处理）。
@@ -437,32 +438,56 @@ impl Petalfall {
     pub async fn execute_signed_subscription(
         &self,
         prepared: PreparedSignedSubscription,
+        revocations: Option<&RevocationList>,
         task_id: &str,
         events: Option<&EventSink>,
     ) -> Result<SubscribeSignedOutcome> {
+        let announcer = PhaseAnnouncer::new(
+            events,
+            signed_subscribe_phases(
+                prepared
+                    .signed
+                    .manifest
+                    .game
+                    .loader
+                    .as_ref()
+                    .map(|l| l.kind),
+            ),
+        );
         self.execute_signed_subscription_with(
             prepared,
             task_id,
             events,
-            |petalfall, name, version_dir, manifest, events| async move {
-                let announcer = PhaseAnnouncer::new(
-                    events,
-                    base_install_phases(manifest.game.loader.as_ref().map(|l| l.kind)),
-                );
-                petalfall
-                    .install_instance_base(
-                        &name,
-                        &version_dir,
-                        &manifest.game.minecraft,
-                        manifest.game.loader.as_ref(),
-                        &announcer,
-                        events,
-                    )
-                    .await
+            |petalfall, name, version_dir, manifest, events| {
+                let announcer = &announcer;
+                async move {
+                    petalfall
+                        .install_instance_base(
+                            &name,
+                            &version_dir,
+                            &manifest.game.minecraft,
+                            manifest.game.loader.as_ref(),
+                            announcer,
+                            events,
+                        )
+                        .await
+                }
             },
-            |petalfall, name, version_dir, signed, task_id, events| async move {
-                initial_signed_align(petalfall, &name, &version_dir, &signed, &task_id, events)
-                    .await
+            |petalfall, name, _version_dir, signed, task_id, events| {
+                let announcer = &announcer;
+                async move {
+                    petalfall
+                        .initial_signed_align(
+                            &name,
+                            &signed,
+                            revocations,
+                            &task_id,
+                            announcer,
+                            events,
+                        )
+                        .await?;
+                    Ok(())
+                }
             },
         )
         .await
@@ -790,7 +815,13 @@ impl Petalfall {
         let signer = parse_stored_signer(&binding.signer, &version_dir)?;
         let manifest_url = Url::parse(&binding.manifest_url)
             .map_err(|err| SignedSyncError::LinkInvalid(format!("已保存的清单地址无效：{err}")))?;
-        let seen = read_seen(&version_dir, &signer, &manifest_url).await?;
+        let seen = read_seen_with_fallback(
+            &version_dir,
+            &signer,
+            &manifest_url,
+            &binding.confirmed_hosts,
+        )
+        .await?;
 
         let selected = match seen.as_ref() {
             Some(seen) => validate_selected_groups(&seen.manifest, groups)?,
@@ -903,30 +934,15 @@ impl Petalfall {
     }
 }
 
-/// 首次订阅建完实例、写下绑定与 `seen` 后的首次文件对齐入口。
-///
-/// 待签名档来源适配并入对齐引擎后，此处统一转调默认档更新任务入口完成首次对齐并写回 `applied`；
-/// 清单不含任何文件时直接将 `applied` 落盘为当前发布戳。
-async fn initial_signed_align(
-    _petalfall: &Petalfall,
-    instance_id: &str,
-    version_dir: &Path,
-    signed: &SignedManifest,
-    _task_id: &str,
-    _events: Option<&EventSink>,
-) -> Result<()> {
-    if signed.manifest.files.is_empty() {
-        if let Some(mut binding) = read_binding(version_dir).await? {
-            binding.applied = Some(signed.manifest.release.stamp.clone());
-            write_binding(version_dir, &binding).await?;
-        }
-        return Ok(());
-    }
-    Err(SignedSyncError::Unreachable {
-        url: format!("signed-align://{instance_id}"),
-        reason: "签名档首次对齐尚未接入对齐引擎来源适配".to_owned(),
-    }
-    .into())
+/// 首次签名订阅任务的完整步骤表：先装原版与加载器，再依次走对齐计划、拉取暂存与应用落地。
+pub(crate) fn signed_subscribe_phases(loader: Option<PackLoaderKind>) -> Vec<InstallPhase> {
+    let mut plan = base_install_phases(loader);
+    plan.extend([
+        InstallPhase::ModpackSyncPlan,
+        InstallPhase::ModpackSyncFetch,
+        InstallPhase::ModpackSyncApply,
+    ]);
+    plan
 }
 
 async fn load_status(
@@ -938,7 +954,13 @@ async fn load_status(
     let signer = parse_stored_signer(&binding.signer, version_dir)?;
     let manifest_url = Url::parse(&binding.manifest_url)
         .map_err(|err| SignedSyncError::LinkInvalid(format!("已保存的清单地址无效：{err}")))?;
-    let seen = read_seen(version_dir, &signer, &manifest_url).await?;
+    let seen = read_seen_with_fallback(
+        version_dir,
+        &signer,
+        &manifest_url,
+        &binding.confirmed_hosts,
+    )
+    .await?;
     Ok(build_status(
         binding,
         &signer,
@@ -1974,6 +1996,7 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
+    use super::super::read_seen;
     use super::*;
     use crate::config::PetalfallConfig;
     use crate::modpack::{DiscardedImport, read_instance_modpack};
@@ -2963,5 +2986,693 @@ mod tests {
             version_dir.join("mods/pack-a.jar.disabled").is_file(),
             "提交点已删时绝不可回滚重新启用已停用的受管 Mod"
         );
+    }
+
+    fn sha256_hex_bytes(data: &[u8]) -> String {
+        let digest = Sha256::digest(data);
+        let mut hex = String::with_capacity(digest.len() * 2);
+        for byte in digest {
+            use std::fmt::Write as _;
+            let _ = write!(hex, "{byte:02x}");
+        }
+        hex
+    }
+
+    fn sha1_hex_bytes(data: &[u8]) -> String {
+        use sha1::{Digest as _, Sha1};
+        let digest = Sha1::digest(data);
+        let mut hex = String::with_capacity(digest.len() * 2);
+        for byte in digest {
+            use std::fmt::Write as _;
+            let _ = write!(hex, "{byte:02x}");
+        }
+        hex
+    }
+
+    async fn mount_minimal_vanilla(server: &MockServer, mc: &str) {
+        let base = server.uri();
+        Mock::given(method("GET"))
+            .and(path("/mc/version_manifest_v2.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+                r#"{{"latest":{{"release":"{mc}","snapshot":"{mc}"}},
+                    "versions":[{{"id":"{mc}","type":"release","url":"{base}/mc/{mc}.json",
+                    "time":"t","releaseTime":"t"}}]}}"#
+            )))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/mc/{mc}.json")))
+            .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+                r#"{{"id":"{mc}","type":"release","mainClass":"net.minecraft.client.main.Main"}}"#
+            )))
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn real_signed_subscribe_initial_align_gate_update_and_rollback_full_chain() {
+        use crate::pack_gate::{GateInputs, GateMode, PackGateVerdict};
+        use crate::pack_signed::ReleaseStamp;
+        use crate::pack_sync::model::{PlanChoices, UpdateRequest};
+        use crate::revocation::SwitchState;
+
+        let server = MockServer::start().await;
+        let modrinth = MockServer::start().await;
+        mount_minimal_vanilla(&server, "1.21.1").await;
+
+        let key = generate_key("pass").unwrap();
+        let manifest_url = Url::parse(&format!("{}/pack/manifest.json", server.uri())).unwrap();
+
+        let mod_v1 = b"managed-mod-v1-content";
+        let mod_v1_sha256 = sha256_hex_bytes(mod_v1);
+        let mod_v1_sha1 = sha1_hex_bytes(mod_v1);
+        let shader_v1 = b"optional-shader-v1";
+        let shader_v1_sha256 = sha256_hex_bytes(shader_v1);
+        let extra_v1 = b"unselected-group-file";
+        let extra_v1_sha256 = sha256_hex_bytes(extra_v1);
+
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/files/{}/{mod_v1_sha256}",
+                &mod_v1_sha256[..2]
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(mod_v1.to_vec()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/files/{}/{shader_v1_sha256}",
+                &shader_v1_sha256[..2]
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(shader_v1.to_vec()))
+            .mount(&server)
+            .await;
+
+        let payload_v1 = json!({
+            "format": "petalfall-sync",
+            "requires": ["sync@1"],
+            "pack": { "id": "e2e-pack", "name": "全链路测试服" },
+            "release": { "epoch": 1, "serial": 1, "version": "1.0.1" },
+            "game": { "minecraft": "1.21.1" },
+            "recommended": { "memory_mb": 4096, "java_major": 21 },
+            "files_base": format!("{}/files/", server.uri()),
+            "groups": [
+                { "id": "shaders", "name": "光影", "default": true },
+                { "id": "audio", "name": "音效", "default": false }
+            ],
+            "files": [
+                {
+                    "path": "mods/core.jar",
+                    "sha256": mod_v1_sha256,
+                    "sha1": mod_v1_sha1,
+                    "size": mod_v1.len()
+                },
+                {
+                    "path": "shaderpacks/glow.zip",
+                    "sha256": shader_v1_sha256,
+                    "size": shader_v1.len(),
+                    "group": "shaders"
+                },
+                {
+                    "path": "resourcepacks/audio.zip",
+                    "sha256": extra_v1_sha256,
+                    "size": extra_v1.len(),
+                    "group": "audio"
+                }
+            ]
+        });
+        let (bytes_v1, sig_v1) = sign_manifest_json(&manifest_url, &key, "pass", &payload_v1);
+        mount_signed_manifest(&server, "/pack/manifest.json", bytes_v1.clone(), sig_v1).await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = test_facade(dir.path(), &modrinth.uri())
+            .with_manifest_url(format!("{}/mc/version_manifest_v2.json", server.uri()));
+        let link = super::super::link::subscription_link(&manifest_url, &key.public);
+
+        let preview = facade
+            .preview_signed_subscription_with(&link, &no_revocation)
+            .await
+            .unwrap();
+        let prepared = facade
+            .prepare_signed_subscription_with(
+                &SubscribeSignedRequest {
+                    link,
+                    digest: preview.digest,
+                    name: Some("全链路实例".into()),
+                    groups: vec!["shaders".into()],
+                    pin_servers: vec![],
+                    mode: SignedMode::Auto,
+                },
+                &no_revocation,
+            )
+            .await
+            .unwrap();
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let outcome = facade
+            .execute_signed_subscription(prepared, None, "task-e2e-sub", Some(&tx))
+            .await
+            .unwrap();
+        drop(tx);
+
+        // 校验首次订阅完整步骤表按序递增（原版 4 步 + 对齐 3 步）。
+        let expected_plan = signed_subscribe_phases(None);
+        let mut phases = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            if let CoreEvent::Phase { plan, index } = ev {
+                assert_eq!(plan, expected_plan);
+                phases.push(index);
+            }
+        }
+        assert_eq!(phases, (0..expected_plan.len()).collect::<Vec<_>>());
+
+        // 校验文件落盘、sync-state.json 与 binding.applied、未写 modpack.json、状态为 Ok。
+        let version_dir = outcome.version_dir;
+        assert_eq!(
+            std::fs::read(version_dir.join("mods/core.jar")).unwrap(),
+            mod_v1
+        );
+        assert_eq!(
+            std::fs::read(version_dir.join("shaderpacks/glow.zip")).unwrap(),
+            shader_v1
+        );
+        assert!(!version_dir.join("resourcepacks/audio.zip").exists());
+        assert!(read_instance_modpack(&version_dir).await.unwrap().is_none());
+
+        let ledger = load_state(&version_dir)
+            .await
+            .unwrap()
+            .expect("首次对齐应落盘 sync-state.json");
+        assert_eq!(
+            ledger.pack.version.as_ref().map(|v| v.version_id.as_str()),
+            Some("signed-1-1")
+        );
+        assert_eq!(ledger.files.len(), 2);
+
+        let binding = read_binding(&version_dir).await.unwrap().unwrap();
+        assert_eq!(
+            binding.applied,
+            Some(ReleaseStamp {
+                epoch: 1,
+                serial: 1
+            })
+        );
+        let status = facade
+            .get_signed_status_with("全链路实例", &no_revocation, None)
+            .await
+            .unwrap()
+            .expect("应读取到签名状态");
+        assert_eq!(status.state, SignedState::Ok);
+        assert_eq!(status.applied_serial, Some(1));
+        assert_eq!(status.seen_serial, Some(1));
+
+        // 挂载第 2 版清单（替换 core.jar 并新增 helper.jar），经 pack_gate -> update_modpack -> rollback_modpack。
+        server.reset().await;
+        let mod_v2 = b"managed-mod-v2-upgraded";
+        let mod_v2_sha256 = sha256_hex_bytes(mod_v2);
+        let helper_v2 = b"helper-mod-v2-added";
+        let helper_v2_sha256 = sha256_hex_bytes(helper_v2);
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/files/{}/{mod_v2_sha256}",
+                &mod_v2_sha256[..2]
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(mod_v2.to_vec()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/files/{}/{helper_v2_sha256}",
+                &helper_v2_sha256[..2]
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(helper_v2.to_vec()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/files/{}/{shader_v1_sha256}",
+                &shader_v1_sha256[..2]
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(shader_v1.to_vec()))
+            .mount(&server)
+            .await;
+
+        let payload_v2 = json!({
+            "format": "petalfall-sync",
+            "requires": ["sync@1"],
+            "pack": { "id": "e2e-pack", "name": "全链路测试服" },
+            "release": { "epoch": 1, "serial": 2, "version": "1.0.2" },
+            "game": { "minecraft": "1.21.1" },
+            "recommended": { "memory_mb": 6144, "java_major": 21 },
+            "files_base": format!("{}/files/", server.uri()),
+            "groups": [
+                { "id": "shaders", "name": "光影", "default": true },
+                { "id": "audio", "name": "音效", "default": false }
+            ],
+            "files": [
+                {
+                    "path": "mods/core.jar",
+                    "sha256": mod_v2_sha256,
+                    "size": mod_v2.len()
+                },
+                {
+                    "path": "mods/helper.jar",
+                    "sha256": helper_v2_sha256,
+                    "size": helper_v2.len()
+                },
+                {
+                    "path": "shaderpacks/glow.zip",
+                    "sha256": shader_v1_sha256,
+                    "size": shader_v1.len(),
+                    "group": "shaders"
+                }
+            ]
+        });
+        let (bytes_v2, sig_v2) = sign_manifest_json(&manifest_url, &key, "pass", &payload_v2);
+        mount_signed_manifest(&server, "/pack/manifest.json", bytes_v2, sig_v2).await;
+
+        let switches = SwitchState::default();
+        let gate = facade
+            .pack_gate(
+                "全链路实例",
+                GateMode::Full,
+                GateInputs {
+                    revocations: None,
+                    switches: &switches,
+                    cached_latest: None,
+                    platform_unreachable: false,
+                },
+            )
+            .await
+            .unwrap();
+        let (target_version_id, plan_digest) = match gate.verdict {
+            PackGateVerdict::Update {
+                version_id,
+                plan_digest,
+                ..
+            } => (version_id, plan_digest),
+            other => panic!("自动模式常规升级应返回 Update，实际为 {other:?}"),
+        };
+        assert_eq!(target_version_id, "signed-1-2");
+
+        let target = facade
+            .begin_modpack_update("全链路实例", &target_version_id)
+            .await
+            .unwrap();
+        let update_outcome = facade
+            .update_modpack(
+                "全链路实例",
+                target,
+                &UpdateRequest {
+                    digest: plan_digest,
+                    choices: PlanChoices::default(),
+                    confirmed: Vec::new(),
+                },
+                "task-e2e-update",
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(version_dir.join("mods/core.jar")).unwrap(),
+            mod_v2
+        );
+        assert_eq!(
+            std::fs::read(version_dir.join("mods/helper.jar")).unwrap(),
+            helper_v2
+        );
+        assert!(!update_outcome.backup_ids.is_empty());
+
+        let status_v2 = facade
+            .get_signed_status_with("全链路实例", &no_revocation, None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(status_v2.state, SignedState::Ok);
+        assert_eq!(status_v2.applied_serial, Some(2));
+
+        // 回到上一版（serial 1），应恢复 v1 文件、移除 helper.jar，并暂停自动更新。
+        let pack_backup_id = update_outcome.backup_ids[0].clone();
+        facade
+            .rollback_modpack("全链路实例", &pack_backup_id, false, "task-e2e-rb", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(version_dir.join("mods/core.jar")).unwrap(),
+            mod_v1
+        );
+        assert!(!version_dir.join("mods/helper.jar").exists());
+
+        let status_after_rb = facade
+            .get_signed_status_with("全链路实例", &no_revocation, None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(status_after_rb.paused);
+        assert_eq!(status_after_rb.state, SignedState::Paused);
+        assert_eq!(status_after_rb.applied_serial, Some(1));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn real_signed_subscribe_empty_files_writes_sync_state_and_status_ok() {
+        use crate::pack_signed::ReleaseStamp;
+
+        let server = MockServer::start().await;
+        let modrinth = MockServer::start().await;
+        mount_minimal_vanilla(&server, "1.21.1").await;
+
+        let key = generate_key("pass").unwrap();
+        let manifest_url = Url::parse(&format!("{}/empty/manifest.json", server.uri())).unwrap();
+        let payload = json!({
+            "format": "petalfall-sync",
+            "requires": ["sync@1"],
+            "pack": { "id": "empty-pack", "name": "空文件测试服" },
+            "release": { "epoch": 1, "serial": 1, "version": "1.0.0" },
+            "game": { "minecraft": "1.21.1" },
+            "files": []
+        });
+        let (bytes, sig) = sign_manifest_json(&manifest_url, &key, "pass", &payload);
+        mount_signed_manifest(&server, "/empty/manifest.json", bytes, sig).await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = test_facade(dir.path(), &modrinth.uri())
+            .with_manifest_url(format!("{}/mc/version_manifest_v2.json", server.uri()));
+        let link = super::super::link::subscription_link(&manifest_url, &key.public);
+
+        let preview = facade
+            .preview_signed_subscription_with(&link, &no_revocation)
+            .await
+            .unwrap();
+        let prepared = facade
+            .prepare_signed_subscription_with(
+                &SubscribeSignedRequest {
+                    link,
+                    digest: preview.digest,
+                    name: Some("空清单实例".into()),
+                    groups: vec![],
+                    pin_servers: vec![],
+                    mode: SignedMode::Auto,
+                },
+                &no_revocation,
+            )
+            .await
+            .unwrap();
+
+        let outcome = facade
+            .execute_signed_subscription(prepared, None, "task-empty-sub", None)
+            .await
+            .unwrap();
+        let ledger = load_state(&outcome.version_dir)
+            .await
+            .unwrap()
+            .expect("空文件清单首次对齐也必须生成 sync-state.json");
+        assert!(ledger.files.is_empty());
+        assert_eq!(
+            ledger.pack.version.as_ref().map(|v| v.version_id.as_str()),
+            Some("signed-1-1")
+        );
+        let binding = read_binding(&outcome.version_dir).await.unwrap().unwrap();
+        assert_eq!(
+            binding.applied,
+            Some(ReleaseStamp {
+                epoch: 1,
+                serial: 1
+            })
+        );
+        let status = facade
+            .get_signed_status_with("空清单实例", &no_revocation, None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(status.state, SignedState::Ok);
+        assert_eq!(status.applied_serial, Some(1));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn initial_subscribe_revoked_file_and_host_refusal_clean_up_instance_dir() {
+        use crate::revocation::{RevocationList, RevokedHash};
+
+        let server = MockServer::start().await;
+        let modrinth = MockServer::start().await;
+        mount_minimal_vanilla(&server, "1.21.1").await;
+
+        let key = generate_key("pass").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let facade = test_facade(dir.path(), &modrinth.uri())
+            .with_manifest_url(format!("{}/mc/version_manifest_v2.json", server.uri()));
+
+        // 场景 1：清单声明的 sha1 命中文件级吊销列表 -> 下载前即阻断并清理半成品目录。
+        let bad_bytes = b"revoked-declared-mod-bytes";
+        let bad_sha256 = sha256_hex_bytes(bad_bytes);
+        let bad_sha1 = sha1_hex_bytes(bad_bytes);
+        let url_declared = Url::parse(&format!("{}/rev1/manifest.json", server.uri())).unwrap();
+        let payload_declared = json!({
+            "format": "petalfall-sync",
+            "requires": ["sync@1"],
+            "pack": { "id": "rev-pack-1", "name": "吊销文件服一" },
+            "release": { "epoch": 1, "serial": 1 },
+            "game": { "minecraft": "1.21.1" },
+            "files_base": format!("{}/files/", server.uri()),
+            "files": [{
+                "path": "mods/bad.jar",
+                "sha256": bad_sha256,
+                "sha1": bad_sha1,
+                "size": bad_bytes.len()
+            }]
+        });
+        let (b1, s1) = sign_manifest_json(&url_declared, &key, "pass", &payload_declared);
+        mount_signed_manifest(&server, "/rev1/manifest.json", b1, s1).await;
+
+        let rev_list = RevocationList {
+            serial: 1,
+            issued_at: "2026-01-01T00:00:00Z".into(),
+            projects: vec![],
+            versions: vec![],
+            hashes: vec![RevokedHash {
+                sha1: Some(bad_sha1.clone()),
+                sha512: None,
+            }],
+            signer_keys: vec![],
+            switches: vec![],
+        };
+
+        let link1 = super::super::link::subscription_link(&url_declared, &key.public);
+        let preview1 = facade
+            .preview_signed_subscription_with(&link1, &no_revocation)
+            .await
+            .unwrap();
+        let prepared1 = facade
+            .prepare_signed_subscription_with(
+                &SubscribeSignedRequest {
+                    link: link1,
+                    digest: preview1.digest,
+                    name: Some("吊销清理一".into()),
+                    groups: vec![],
+                    pin_servers: vec![],
+                    mode: SignedMode::Auto,
+                },
+                &no_revocation,
+            )
+            .await
+            .unwrap();
+        let err1 = facade
+            .execute_signed_subscription(prepared1, Some(&rev_list), "task-rev-1", None)
+            .await
+            .unwrap_err();
+        assert!(matches!(err1, CoreError::PackRevoked { scope: "file", .. }));
+        assert!(
+            !facade.game_dir().join("versions/吊销清理一").exists(),
+            "命中文件级吊销后应清理半成品实例目录"
+        );
+
+        // 场景 2：清单省略 sha1，但实际下载到暂存区后实算 sha1 命中文件级吊销 -> 落地前阻断并清理目录。
+        Mock::given(method("GET"))
+            .and(path(format!("/files/{}/{bad_sha256}", &bad_sha256[..2])))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bad_bytes.to_vec()))
+            .mount(&server)
+            .await;
+        let url_undeclared = Url::parse(&format!("{}/rev2/manifest.json", server.uri())).unwrap();
+        let payload_undeclared = json!({
+            "format": "petalfall-sync",
+            "requires": ["sync@1"],
+            "pack": { "id": "rev-pack-2", "name": "吊销文件服二" },
+            "release": { "epoch": 1, "serial": 1 },
+            "game": { "minecraft": "1.21.1" },
+            "files_base": format!("{}/files/", server.uri()),
+            "files": [{
+                "path": "mods/hidden-bad.jar",
+                "sha256": bad_sha256,
+                "size": bad_bytes.len()
+            }]
+        });
+        let (b2, s2) = sign_manifest_json(&url_undeclared, &key, "pass", &payload_undeclared);
+        mount_signed_manifest(&server, "/rev2/manifest.json", b2, s2).await;
+
+        let link2 = super::super::link::subscription_link(&url_undeclared, &key.public);
+        let preview2 = facade
+            .preview_signed_subscription_with(&link2, &no_revocation)
+            .await
+            .unwrap();
+        let prepared2 = facade
+            .prepare_signed_subscription_with(
+                &SubscribeSignedRequest {
+                    link: link2,
+                    digest: preview2.digest,
+                    name: Some("吊销清理二".into()),
+                    groups: vec![],
+                    pin_servers: vec![],
+                    mode: SignedMode::Auto,
+                },
+                &no_revocation,
+            )
+            .await
+            .unwrap();
+        let err2 = facade
+            .execute_signed_subscription(prepared2, Some(&rev_list), "task-rev-2", None)
+            .await
+            .unwrap_err();
+        assert!(matches!(err2, CoreError::PackRevoked { scope: "file", .. }));
+        assert!(
+            !facade.game_dir().join("versions/吊销清理二").exists(),
+            "暂存后命中文件级吊销应清理半成品实例目录"
+        );
+
+        // 场景 3：下载跳转至未确认主机触发 HostPolicy 拒收 -> 报 HostRefused 并清理半成品目录。
+        let redir_bytes = b"redirected-file-content";
+        let redir_sha256 = sha256_hex_bytes(redir_bytes);
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/files/{}/{redir_sha256}",
+                &redir_sha256[..2]
+            )))
+            .respond_with(
+                ResponseTemplate::new(302)
+                    .insert_header("location", "https://unconfirmed-host.invalid/mod.jar"),
+            )
+            .mount(&server)
+            .await;
+        let url_host = Url::parse(&format!("{}/host/manifest.json", server.uri())).unwrap();
+        let payload_host = json!({
+            "format": "petalfall-sync",
+            "requires": ["sync@1"],
+            "pack": { "id": "host-pack", "name": "主机受限服" },
+            "release": { "epoch": 1, "serial": 1 },
+            "game": { "minecraft": "1.21.1" },
+            "files_base": format!("{}/files/", server.uri()),
+            "files": [{
+                "path": "mods/redir.jar",
+                "sha256": redir_sha256,
+                "size": redir_bytes.len()
+            }]
+        });
+        let (b3, s3) = sign_manifest_json(&url_host, &key, "pass", &payload_host);
+        mount_signed_manifest(&server, "/host/manifest.json", b3, s3).await;
+
+        let link3 = super::super::link::subscription_link(&url_host, &key.public);
+        let preview3 = facade
+            .preview_signed_subscription_with(&link3, &no_revocation)
+            .await
+            .unwrap();
+        let prepared3 = facade
+            .prepare_signed_subscription_with(
+                &SubscribeSignedRequest {
+                    link: link3,
+                    digest: preview3.digest,
+                    name: Some("主机受限清理".into()),
+                    groups: vec![],
+                    pin_servers: vec![],
+                    mode: SignedMode::Auto,
+                },
+                &no_revocation,
+            )
+            .await
+            .unwrap();
+        let err3 = facade
+            .execute_signed_subscription(prepared3, None, "task-host-refused", None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err3, CoreError::SignedSync(SignedSyncError::HostRefused(_))),
+            "未确认跳转主机应报 HostRefused，实际为 {err3:?}"
+        );
+        assert!(
+            !facade.game_dir().join("versions/主机受限清理").exists(),
+            "命中主机策略拒收后应清理半成品实例目录"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn moved_to_status_and_groups_read_seen_via_confirmed_hosts_fallback() {
+        use crate::pack_signed::ReleaseStamp;
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = test_facade(dir.path(), "http://127.0.0.1:1");
+        let version_dir = dir.path().join("game/versions/迁址状态服");
+        std::fs::create_dir_all(version_dir.join("mods")).unwrap();
+        write_minimal_instance_json(&version_dir, "迁址状态服");
+
+        let key = generate_key("pass").unwrap();
+        let old_url = Url::parse("https://old-host.example/manifest.json").unwrap();
+        let new_url = Url::parse("https://new-host.example/manifest.json").unwrap();
+        let payload = json!({
+            "format": "petalfall-sync",
+            "requires": ["sync@1"],
+            "pack": { "id": "moved-pack", "name": "迁址测试服" },
+            "release": { "epoch": 1, "serial": 5, "version": "1.0.5" },
+            "game": { "minecraft": "1.21.1" },
+            "files_base": "https://old-host.example/files/",
+            "groups": [
+                { "id": "shaders", "name": "光影", "default": true }
+            ],
+            "files": []
+        });
+        let (bytes, sig) = sign_manifest_json(&old_url, &key, "pass", &payload);
+        let signed = open_signed_manifest(&bytes, &sig, &key.public, &old_url).unwrap();
+
+        // 模拟迁址落定：binding.manifest_url 已切换至 new-host，confirmed_hosts 保留 old-host，
+        // 磁盘上的 seen.json 仍为旧主机签发。
+        write_binding(
+            &version_dir,
+            &SignedBinding {
+                schema: BINDING_SCHEMA,
+                manifest_url: new_url.to_string(),
+                signer: key.public.as_base64().to_owned(),
+                epoch: 1,
+                next_key: None,
+                backup_keys: vec![],
+                mode: SignedMode::Auto,
+                groups: vec![],
+                known_groups: vec!["shaders".into()],
+                confirmed_hosts: vec!["old-host.example".into()],
+                allow_lan: false,
+                paused: false,
+                applied: Some(ReleaseStamp {
+                    epoch: 1,
+                    serial: 5,
+                }),
+                recommended_memory_mb: None,
+                java_major: None,
+                subscribed_at: 100,
+            },
+        )
+        .await
+        .unwrap();
+        write_seen(&version_dir, &signed).await.unwrap();
+
+        let status = facade
+            .get_signed_status_with("迁址状态服", &no_revocation, None)
+            .await
+            .unwrap()
+            .expect("迁址后应能通过 confirmed_hosts 兜底读取旧 seen");
+        assert_eq!(status.seen_serial, Some(5));
+        assert_eq!(status.groups.len(), 1);
+        assert_eq!(status.groups[0].id, "shaders");
+
+        let updated = facade
+            .set_signed_groups_with("迁址状态服", &["shaders".to_owned()], &no_revocation)
+            .await
+            .unwrap();
+        assert_eq!(updated.selected_groups, vec!["shaders".to_owned()]);
+        assert_eq!(updated.seen_serial, Some(5));
     }
 }
