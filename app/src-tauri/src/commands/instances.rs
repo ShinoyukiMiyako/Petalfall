@@ -838,6 +838,8 @@ pub struct InstanceDto {
     pub modpack: Option<InstanceModpackDto>,
     /// 整合包记录读不出来的原因。
     pub modpack_error: Option<String>,
+    /// 是否订阅了自托管签名整合包（实例 `.petalfall/pack-sync-signed.json` 存在）。
+    pub signed_pack: bool,
     /// 最近一次崩溃的 Unix 毫秒；没崩溃过或记录读不出时为 null。
     pub last_crash_at: Option<u64>,
     /// 崩溃记录读不出来的原因。
@@ -1355,6 +1357,7 @@ fn instance_dto(
         settings_error,
         modpack,
         modpack_error,
+        signed_pack: summary.signed_pack,
         last_crash_at,
         last_crash_error,
         incomplete: summary.incomplete.map(incomplete_dto),
@@ -5969,6 +5972,7 @@ mod tests {
             created_at: Some(1),
             dir_error: None,
             modpack,
+            signed_pack: false,
             last_crash_at,
             unrepairable: None,
         };
@@ -6010,6 +6014,7 @@ mod tests {
             })
         );
         assert_eq!(value["modpack_error"], json!(null));
+        assert_eq!(value["signed_pack"], json!(false));
         assert_eq!(value["last_crash_at"], json!(1_700_000_000_000_u64));
         assert_eq!(value["last_crash_error"], json!(null));
         assert_eq!(value["world_count"], json!(3));
@@ -6023,6 +6028,19 @@ mod tests {
         assert_eq!(value["unrepairable_reason"], json!(null));
         assert_eq!(value["unrepairable_kind"], json!(null));
         assert_eq!(value["rename_to"], json!(null));
+
+        let mut signed_summary = summary(
+            Readable::Read(None),
+            Readable::Read(None),
+            Readable::Read(VersionSettings::default()),
+        );
+        signed_summary.signed_pack = true;
+        let signed_dto = instance_dto(signed_summary, None, Readable::Read(None));
+        assert!(signed_dto.signed_pack);
+        assert_eq!(
+            serde_json::to_value(&signed_dto).unwrap()["signed_pack"],
+            json!(true)
+        );
 
         let broken = instance_dto(
             summary(

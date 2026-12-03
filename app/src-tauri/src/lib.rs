@@ -407,6 +407,21 @@ pub fn run() {
             // -- window --
             commands::window::restore_window_without_focus,
             commands::window::reveal_main_window,
+            // -- pack_signed --
+            commands::pack_signed::preview_signed_subscription,
+            commands::pack_signed::subscribe_signed,
+            commands::pack_signed::preview_signed_resubscribe,
+            commands::pack_signed::resubscribe_signed,
+            commands::pack_signed::get_signed_status,
+            commands::pack_signed::set_signed_mode,
+            commands::pack_signed::set_signed_groups,
+            commands::pack_signed::unsubscribe_signed,
+            commands::pack_publish_keys::get_publisher_for_instance,
+            commands::pack_publish_keys::create_publisher_key,
+            commands::pack_publish_keys::import_publisher_backup,
+            commands::pack_publish_keys::rotate_publisher_key,
+            commands::pack_publish::preview_pack_publish,
+            commands::pack_publish::publish_pack,
         ])
         .build(context)
         .expect("error while building tauri application")
