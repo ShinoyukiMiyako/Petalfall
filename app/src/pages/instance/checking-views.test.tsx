@@ -80,6 +80,7 @@ function makeOps(): InstanceOps {
     folderReason: () => undefined,
     settingsReason: undefined,
     exportReason: undefined,
+    publishReason: undefined,
     exportSavesReason: undefined,
     moveReason: undefined,
     cloneReason: undefined,

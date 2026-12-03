@@ -1,0 +1,542 @@
+// @vitest-environment jsdom
+import { MotionGlobalConfig } from "framer-motion";
+import { act, type ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { stubCanvas } from "../../art/illustrations/test-canvas";
+import { IpcError } from "../../ipc/errors";
+import type { InstanceDto } from "../../ipc/instances";
+import { resetMocks } from "../../ipc/mock";
+import { mockGameDir } from "../../ipc/mock/handlers/config";
+import { seedMockPublisher } from "../../ipc/mock/handlers/pack-publish";
+import {
+  PACK_SIGNED_ERROR,
+  createPublisherKey,
+  getPublisherForInstance,
+  importPublisherBackup,
+  previewPackPublish,
+  publishPack,
+  rotatePublisherKey,
+  type PublishPreviewDto,
+  type PublisherDto,
+} from "../../ipc/pack-signed";
+import { OverlayRoot } from "../../shell/overlay";
+import { pickSaveFile } from "../../shell/platform";
+import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
+import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
+import { LauncherProvider } from "../../state/launcher";
+import { routeKey } from "../../state/route";
+import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
+import type { IpcRecorder } from "../../test/fake-bridge";
+import { bootOverrides, callsOf, configDto, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import { RemoteImageProvider } from "../../ui/remote-image";
+import { PickFolderProvider } from "../discover/platform";
+import InstancePage from "./index";
+import {
+  buildPublishOptions,
+  configureValidationError,
+  includedFilesOf,
+  initialPublishDraft,
+  publishSubmitReason,
+  suggestPackId,
+  validateFilesBaseUrl,
+  validateManifestUrl,
+  validateOptionalUrl,
+  validatePackId,
+} from "./PublishPackModal";
+
+const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
+vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
+vi.mock("../../shell/platform", async (orig) => {
+  const actual = await orig<typeof import("../../shell/platform")>();
+  return { ...actual, pickSaveFile: vi.fn(actual.pickSaveFile) };
+});
+
+const ID = "樱花生存";
+const NOW = new Date(2026, 11, 2, 12, 0, 0).getTime();
+
+let view: Rendered | undefined;
+let nav: NavApi;
+let instances: InstanceDto[];
+let mockPickFolder: ReturnType<typeof vi.fn<(defaultPath: string, title: string) => Promise<string | null>>>;
+
+function Probe() {
+  nav = useNav();
+  return null;
+}
+
+function Routed() {
+  const { route } = useNav();
+  return route.page === "instance" ? <InstancePage key={routeKey(route)} route={route} /> : null;
+}
+
+function Providers({ children }: { children: ReactNode }) {
+  return (
+    <AppearanceProvider initial={DEFAULT_APPEARANCE}>
+      <LauncherProvider>
+        <ShellProvider>
+          <PickFolderProvider value={mockPickFolder}>
+            <RemoteImageProvider resolve={(url) => Promise.resolve(url)}>
+              {children}
+              <OverlayRoot />
+            </RemoteImageProvider>
+          </PickFolderProvider>
+        </ShellProvider>
+      </LauncherProvider>
+    </AppearanceProvider>
+  );
+}
+
+const flush = () =>
+  act(async () => {
+    await settle(20);
+  });
+
+function textOf(node: Node): string {
+  return node.textContent ?? "";
+}
+
+function nameOf(el: Element): string {
+  return el.getAttribute("aria-label") ?? textOf(el);
+}
+
+function dialog(): HTMLElement {
+  const el = document.querySelector<HTMLElement>('[role="dialog"]');
+  if (el === null) throw new Error("没有打开的对话框");
+  return el;
+}
+
+function button(name: string, root: ParentNode = document): HTMLButtonElement {
+  const found = [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => nameOf(b) === name || textOf(b) === name);
+  if (found === undefined) throw new Error(`找不到按钮：${name}`);
+  return found;
+}
+
+function inputByLabel(labelText: string, root: ParentNode = dialog()): HTMLInputElement {
+  const labels = [...root.querySelectorAll<HTMLLabelElement>("label")];
+  const label = labels.find((l) => textOf(l).startsWith(labelText));
+  if (label === undefined) throw new Error(`找不到标签：${labelText}`);
+  const id = label.getAttribute("for");
+  if (id === null) throw new Error(`标签 ${labelText} 缺少 for`);
+  const el = root.querySelector<HTMLInputElement>(`#${CSS.escape(id)}`);
+  if (el === null) throw new Error(`找不到关联输入框：${labelText}`);
+  return el;
+}
+
+function setInputValue(input: HTMLInputElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  act(() => {
+    setter?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+function clickEl(el: HTMLElement): void {
+  act(() => {
+    el.click();
+  });
+}
+
+async function openInstanceAndModal() {
+  view = render(
+    <Providers>
+      <Probe />
+      <Routed />
+    </Providers>,
+  );
+  await flush();
+  act(() => nav.go({ page: "instance", id: ID, tab: "overview" }));
+  await flush();
+  clickEl(button("更多操作"));
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "发布为服务器整合包");
+  if (item === undefined) throw new Error("头图更多菜单中没有「发布为服务器整合包」");
+  clickEl(item);
+  await flush();
+}
+
+beforeEach(() => {
+  MotionGlobalConfig.skipAnimations = true;
+  vi.useFakeTimers({ now: NOW });
+  resetRecorder(ipc);
+  resetMocks();
+  stubMatchMedia(false);
+  stubResizeObserver();
+  stubCanvas();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  mockPickFolder = vi.fn(async () => "D:\\PublishOut\\lotus-v1");
+  vi.mocked(pickSaveFile).mockReset();
+  vi.mocked(pickSaveFile).mockResolvedValue("D:\\Keys\\lotus-survival.petalfall-keys");
+
+  instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }] })];
+  bootOverrides(ipc, { instances, config: configDto({ game_dir: mockGameDir() }) });
+  ipc.overrides.set("list_instances", () => instances);
+  ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
+  ipc.overrides.set("get_instance_settings", () => ({
+    description: null,
+    cover: null,
+    cover_image: null,
+    background: "follow",
+    background_image: null,
+    isolation: "follow_global",
+    memory_mb: null,
+    java: "auto",
+    jvm_args: "",
+    resolution: { width: 854, height: 480 },
+    fullscreen: false,
+  }));
+  ipc.overrides.set("list_mods", () => []);
+  ipc.overrides.set("check_updates", () => []);
+  ipc.overrides.set("list_instance_content", () => ({ resource_packs: [], shader_packs: [], worlds: [] }));
+  ipc.overrides.set("memory_advice", () => ({
+    total_mb: 16384,
+    available_mb: 8192,
+    version_id: ID,
+    need_mb: 4096,
+    limit: { mb: 8192, reason: "half_physical" },
+    recommended_mb: 4096,
+    factors: [],
+  }));
+  ipc.overrides.set("last_crash", () => null);
+  ipc.overrides.set("last_launch_log", () => null);
+  ipc.overrides.set("list_history", () => []);
+  ipc.overrides.set("rollback_checks", () => []);
+});
+
+afterEach(() => {
+  view?.unmount();
+  view = undefined;
+  MotionGlobalConfig.skipAnimations = false;
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("发布弹窗：纯函数校验与构建", () => {
+  it("从实例名生成合法默认 pack_id，纯中文退回 server-pack", () => {
+    expect(suggestPackId("Lotus Survival!")).toBe("lotus-survival");
+    expect(suggestPackId("樱花生存")).toBe("server-pack");
+    expect(validatePackId("lotus-survival")).toBeNull();
+    expect(validatePackId("-bad")).not.toBeNull();
+    expect(validatePackId("BadCase")).not.toBeNull();
+  });
+
+  it("校验清单地址、自托管基址与可选链接格式", () => {
+    expect(validateManifestUrl("https://pack.example.org/manifest.json")).toBeNull();
+    expect(validateManifestUrl("http://192.168.1.5:8080/pack/manifest.json")).toBeNull();
+    expect(validateManifestUrl("https://pack.example.org/")).not.toBeNull();
+    expect(validateManifestUrl("https://pack.example.org/manifest.json#frag")).not.toBeNull();
+    expect(validateManifestUrl("ftp://pack.example.org/manifest.json")).not.toBeNull();
+
+    expect(validateFilesBaseUrl("")).toBeNull();
+    expect(validateFilesBaseUrl("https://pack.example.org/files/")).toBeNull();
+    expect(validateFilesBaseUrl("https://pack.example.org/files")).not.toBeNull();
+    expect(validateFilesBaseUrl("https://pack.example.org/files/?a=1")).not.toBeNull();
+
+    expect(validateOptionalUrl("https://example.org", "homepage")).toBeNull();
+    expect(validateOptionalUrl("https://new.example.org/manifest.json#x", "movedTo")).not.toBeNull();
+  });
+
+  it("备份文件未导出前 publishSubmitReason 始终禁用主发布按钮", () => {
+    const unexported: PublisherDto = {
+      pack_id: "lotus",
+      signer: { key: "RWtest", key_id: "1234", fingerprint: "aaaa bbbb cccc dddd" },
+      backup_keys: [],
+      epoch: 1,
+      serial: 0,
+      manifest_url: null,
+      files_base: null,
+      backup_exported: false,
+    };
+    const common = {
+      destination: "D:\\Out",
+      passphrase: "secret",
+      gameDir: mockGameDir(),
+      lockReason: undefined,
+      blocked: null,
+    };
+    expect(publishSubmitReason({ ...common, publisher: null })).toBe("请先生成发布密钥并完成备份导出");
+    expect(publishSubmitReason({ ...common, publisher: unexported })).toBe("请先生成发布密钥并完成备份导出");
+    expect(publishSubmitReason({ ...common, publisher: { ...unexported, backup_exported: true } })).toBeUndefined();
+  });
+
+  it("buildPublishOptions 过滤未纳入项并遵守有效期默认关闭", async () => {
+    const preview = await previewPackPublish(ID);
+    const draft = initialPublishDraft(preview, ID);
+    expect(draft.validDaysEnabled).toBe(false);
+    expect(draft.include.has("servers.dat")).toBe(false);
+    const nextDraft = {
+      ...draft,
+      packId: "lotus-survival",
+      manifestUrl: "https://pack.example.org/manifest.json",
+      groups: [{ id: "opt-ui", name: "界面包", summary: null, default: true }],
+      fileGroups: { "resourcepacks/lotus-ui.zip": "opt-ui", "servers.dat": "opt-ui" },
+    };
+    expect(configureValidationError(nextDraft)).toBeNull();
+    const built = buildPublishOptions(nextDraft, preview);
+    expect(built.valid_days).toBeNull();
+    expect(built.include).not.toContain("servers.dat");
+    expect(built.file_groups).toEqual({ "resourcepacks/lotus-ui.zip": "opt-ui" });
+    expect(includedFilesOf(preview.files, nextDraft.include).some((f) => f.path === "servers.dat")).toBe(false);
+  });
+});
+
+describe("发布假后端：6 条命令场景", () => {
+  it("覆盖建钥、连续发布去重递增、读取发布者、换机导入与备用钥换钥", async () => {
+    vi.useRealTimers();
+    const preview = await previewPackPublish(ID);
+    expect(preview.publisher).toBeNull();
+    expect(preview.entries.find((e) => e.entry === "servers.dat")?.included).toBe(false);
+    expect(preview.entries.find((e) => e.entry === "options.txt")?.allowed).toEqual(["soft", "seed"]);
+
+    const options = buildPublishOptions(
+      {
+        ...initialPublishDraft(preview, ID),
+        packId: "lotus-pack",
+        manifestUrl: "https://pack.example.org/manifest.json",
+        filesBase: "https://pack.example.org/files/",
+      },
+      preview,
+    );
+
+    await expect(
+      publishPack({
+        taskId: "t-no-key",
+        gameDir: mockGameDir(),
+        id: ID,
+        options,
+        passphrase: "pass",
+        destination: "D:\\Out\\v1",
+      }),
+    ).rejects.toMatchObject({ code: PACK_SIGNED_ERROR.backupRequired });
+
+    const created = await createPublisherKey("lotus-pack", "my-pass", "D:\\Keys\\lotus-pack.petalfall-keys");
+    expect(created.backup_exported).toBe(true);
+    expect(created.epoch).toBe(1);
+    expect(created.serial).toBe(0);
+
+    await expect(
+      publishPack({
+        taskId: "t-bad-pass",
+        gameDir: mockGameDir(),
+        id: ID,
+        options,
+        passphrase: "wrong",
+        destination: "D:\\Out\\v1",
+      }),
+    ).rejects.toMatchObject({ code: PACK_SIGNED_ERROR.passphraseWrong });
+
+    await expect(
+      publishPack({
+        taskId: "t-non-empty",
+        gameDir: mockGameDir(),
+        id: ID,
+        options,
+        passphrase: "my-pass",
+        destination: "D:\\Out\\non-empty",
+      }),
+    ).rejects.toMatchObject({ code: PACK_SIGNED_ERROR.destinationNotEmpty });
+
+    const first = await publishPack({
+      taskId: "t-pub-1",
+      gameDir: mockGameDir(),
+      id: ID,
+      options,
+      passphrase: "my-pass",
+      destination: "D:\\Out\\v1",
+    });
+    expect(first.epoch).toBe(1);
+    expect(first.serial).toBe(1);
+    expect(first.new_files).toBeGreaterThan(0);
+    expect(first.link).toContain("#petalfall-key=");
+
+    const second = await publishPack({
+      taskId: "t-pub-2",
+      gameDir: mockGameDir(),
+      id: ID,
+      options,
+      passphrase: "my-pass",
+      destination: "D:\\Out\\v2",
+    });
+    expect(second.serial).toBe(2);
+    expect(second.new_files).toBe(0);
+
+    const fetched = await getPublisherForInstance(ID);
+    expect(fetched?.serial).toBe(2);
+
+    const rotated = await rotatePublisherKey("lotus-pack", "D:\\Keys\\lotus-pack.petalfall-keys", "my-pass", "D:\\Keys\\lotus-pack-e2.petalfall-keys");
+    expect(rotated.epoch).toBe(2);
+    expect(rotated.serial).toBe(0);
+    expect(rotated.signer.key).not.toBe(created.signer.key);
+
+    const imported = await importPublisherBackup("D:\\Keys\\migrated-pack.petalfall-keys", "new-pass", "https://pack.example.org/manifest.json#petalfall-key=RWabc");
+    expect(imported.pack_id).toBe("migrated-pack");
+    expect(imported.backup_exported).toBe(true);
+  });
+});
+
+describe("发布弹窗界面与交互", () => {
+  it("首次发布：备份导出前主发布按钮不可用，口令输入隐藏回显，导出备份后解锁并完成发布", async () => {
+    const clipboardWrite = vi.fn(async () => undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText: clipboardWrite } });
+
+    await openInstanceAndModal();
+    expect(textOf(dialog())).toContain("发布为服务器整合包");
+
+    // 填写必填的整合包标识与清单地址
+    setInputValue(inputByLabel("整合包标识"), "lotus-survival");
+    setInputValue(inputByLabel("清单地址"), "https://pack.example.org/manifest.json");
+    setInputValue(inputByLabel("自托管文件基址"), "https://pack.example.org/files/");
+
+    // 切到纳入目录与文件，展开文件清单查看来源标注
+    clickEl(dialog().querySelector<HTMLElement>('[role="tab"]:nth-child(2)')!);
+    expect(textOf(dialog())).toContain("多人服务器列表（servers.dat）");
+    clickEl(button("展开文件清单", dialog()));
+    expect(textOf(dialog())).toContain("mods/sodium-fabric-0.6.0.jar");
+    expect(textOf(dialog())).toContain("平台");
+    expect(textOf(dialog())).toContain("自己托管");
+
+    // 切到可选组与服务器，添加一组与一台服务器
+    clickEl(dialog().querySelector<HTMLElement>('[role="tab"]:nth-child(3)')!);
+    setInputValue(inputByLabel("组标识"), "opt-ui");
+    setInputValue(inputByLabel("组名称"), "界面美化");
+    clickEl(button("添加可选组", dialog()));
+    expect(textOf(dialog())).toContain("界面美化");
+
+    setInputValue(inputByLabel("服务器名称"), "莲花主服");
+    setInputValue(inputByLabel("服务器地址"), "play.example.org:25565");
+    clickEl(button("添加服务器", dialog()));
+    expect(textOf(dialog())).toContain("play.example.org:25565");
+
+    // 切到发布选项：有效期默认关闭
+    clickEl(dialog().querySelector<HTMLElement>('[role="tab"]:nth-child(4)')!);
+    const validSwitch = dialog().querySelector<HTMLElement>('[role="switch"]');
+    expect(validSwitch?.getAttribute("aria-checked")).toBe("false");
+
+    // 进入第二步：密钥与发布
+    clickEl(button("下一步：密钥与发布", dialog()));
+    expect(textOf(dialog())).toContain("导出成功前无法发布");
+    expect(textOf(dialog())).toContain("重新订阅");
+
+    // 填好输出目录与签名口令，但未导出备份前主按钮仍不可用
+    setInputValue(inputByLabel("输出目标文件夹"), "D:\\PublishOut\\v1");
+    const signPass = inputByLabel("签名口令");
+    expect(signPass.type).toBe("password");
+    setInputValue(signPass, "secret-123");
+    const publishBtn = button("发布整合包", dialog());
+    expect(publishBtn.getAttribute("aria-disabled")).toBe("true");
+
+    // 口令输入均为 password 防回显；输入不一致时提示且创建按钮禁用
+    const pass1 = inputByLabel("私钥口令");
+    const pass2 = inputByLabel("确认私钥口令");
+    expect(pass1.type).toBe("password");
+    expect(pass2.type).toBe("password");
+    setInputValue(pass1, "secret-123");
+    setInputValue(pass2, "different");
+    expect(textOf(dialog())).toContain("两次输入的口令不一致");
+    expect(button("生成密钥并导出备份", dialog()).getAttribute("aria-disabled")).toBe("true");
+
+    // 修正确认口令并通过保存对话框选择备份路径
+    setInputValue(pass2, "secret-123");
+    clickEl(button("选择保存位置", dialog()));
+    await flush();
+    expect(vi.mocked(pickSaveFile)).toHaveBeenCalledTimes(1);
+
+    clickEl(button("生成密钥并导出备份", dialog()));
+    await flush();
+    expect(callsOf(ipc, "create_publisher_key")).toHaveLength(1);
+    expect(textOf(dialog())).toContain("已导出备份");
+
+    // 导出成功后主发布按钮可用
+    expect(button("发布整合包", dialog()).getAttribute("aria-disabled")).toBeNull();
+
+    // 执行发布并等待完成到结果页
+    clickEl(button("发布整合包", dialog()));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+      await settle(20);
+    });
+
+    expect(callsOf(ipc, "publish_pack")).toHaveLength(1);
+    expect(textOf(dialog())).toContain("发布完成：第 1 纪元 · 序号 1");
+    expect(textOf(dialog())).toContain("#petalfall-key=");
+    expect(textOf(dialog())).toContain("files/");
+
+    // 复制订阅链接与打开输出文件夹
+    clickEl(button("复制订阅链接", dialog()));
+    await flush();
+    expect(clipboardWrite).toHaveBeenCalledTimes(1);
+    expect(textOf(dialog())).toContain("已复制订阅链接");
+
+    clickEl(button("打开输出文件夹", dialog()));
+    await flush();
+    expect(callsOf(ipc, "reveal_in_folder")).toEqual([{ path: "D:\\PublishOut\\v1" }]);
+  });
+
+  it("已有发布密钥时提供换机恢复与备用钥匙换钥入口，换钥后纪元递增", async () => {
+    seedMockPublisher(ID, "lotus-survival", "old-pass");
+    await openInstanceAndModal();
+
+    setInputValue(inputByLabel("清单地址"), "https://pack.example.org/manifest.json");
+    clickEl(button("下一步：密钥与发布", dialog()));
+
+    expect(textOf(dialog())).toContain("第 1 纪元 · 上次序号 1");
+    expect(button("从备份文件恢复", dialog())).toBeDefined();
+    expect(button("用备用钥匙换钥", dialog())).toBeDefined();
+
+    // 展开换钥面板并完成换钥
+    clickEl(button("用备用钥匙换钥", dialog()));
+    setInputValue(inputByLabel("原备份文件路径"), "D:\\Keys\\lotus-survival.petalfall-keys");
+    const rotatePass = inputByLabel("私钥口令");
+    expect(rotatePass.type).toBe("password");
+    setInputValue(rotatePass, "old-pass");
+    setInputValue(inputByLabel("新备份文件保存位置"), "D:\\Keys\\lotus-survival-e2.petalfall-keys");
+
+    clickEl(button("执行换钥并导出新备份", dialog()));
+    await flush();
+
+    expect(callsOf(ipc, "rotate_publisher_key")).toHaveLength(1);
+    expect(textOf(dialog())).toContain("第 2 纪元 · 上次序号 0");
+  });
+
+  it("预览返回 blocked 时展示阻止原因并保持主按钮不可用", async () => {
+    ipc.overrides.set(
+      "preview_pack_publish",
+      (): PublishPreviewDto => ({
+        instance_id: ID,
+        minecraft: "1.21.1",
+        loader: null,
+        entries: [],
+        files: [],
+        saved: null,
+        publisher: null,
+        blocked: "实例版本文件不完整，请先修复实例",
+      }),
+    );
+    await openInstanceAndModal();
+    expect(textOf(dialog())).toContain("当前无法发布此实例");
+    expect(textOf(dialog())).toContain("实例版本文件不完整，请先修复实例");
+    expect(button("下一步：密钥与发布", dialog()).getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("预览读取失败时展示错误与重试按钮", async () => {
+    let failedOnce = false;
+    const origPreview = previewPackPublish;
+    ipc.overrides.set("preview_pack_publish", () => {
+      if (!failedOnce) {
+        failedOnce = true;
+        throw new IpcError("io", "磁盘暂时不可读");
+      }
+      return origPreview(ID);
+    });
+    await openInstanceAndModal();
+    expect(textOf(dialog())).toContain("无法读取发布预览");
+    expect(textOf(dialog())).toContain("磁盘暂时不可读");
+    expect(button("重试", dialog())).toBeDefined();
+  });
+});

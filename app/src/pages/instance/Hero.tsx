@@ -42,6 +42,8 @@ import { CREATE_COMMANDS } from "./model";
 import { MODPACK_CARD_COPY } from "./modpack/copy";
 import { MoveInstanceModal } from "./MoveInstanceModal";
 import type { InstanceOps } from "./ops";
+import { PUBLISH_MENU_COPY } from "./publish-copy";
+import { PublishPackModal } from "./PublishPackModal";
 import { RevertUpgradeDialog } from "./RevertUpgradeDialog";
 import { UpgradeInstanceModal } from "./UpgradeInstanceModal";
 
@@ -71,11 +73,13 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
   const deleteReason = lockReason(ops.locks.delete, "delete");
   const folderReason = ops.folderReason("instance");
   const exportReason = ops.exportReason;
+  const publishReason = ops.publishReason;
   const moveReason = ops.moveReason;
   const cloneReason = ops.cloneReason;
   const upgradeReason = ops.upgradeReason;
   const compact = tier === "compact";
   const [exporting, setExporting] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [moving, setMoving] = useState(false);
   const [cloning, setCloning] = useState(false);
   const [upgrading, setUpgrading] = useState(false);
@@ -124,6 +128,7 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
       : record !== null
         ? [{ label: HERO_COPY.revertUpgrade, icon: "rollback" as const, disabled: upgradeReason !== undefined, disabledReason: upgradeReason, onSelect: () => setReverting(true) }]
         : []),
+    { label: PUBLISH_MENU_COPY.menuLabel, icon: "upload", disabled: publishReason !== undefined, disabledReason: publishReason, onSelect: () => setPublishing(true) },
     { kind: "separator" },
     needsReimport(inst)
       ? { label: MODPACK_REIMPORT_COPY.menuReimport, icon: "modpack", onSelect: () => go(reimportRoute(inst)) }
@@ -253,6 +258,7 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
       </div>
       <AnimatePresence>
         {exporting && <ExportModpackModal key="export" inst={inst} lockReason={exportReason} savesReason={ops.exportSavesReason} onClose={() => setExporting(false)} />}
+        {publishing && <PublishPackModal key="publish" inst={inst} lockReason={publishReason} onClose={() => setPublishing(false)} />}
         {moving && (
           <MoveInstanceModal
             key="move"

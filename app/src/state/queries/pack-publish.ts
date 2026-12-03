@@ -1,0 +1,77 @@
+// 自托管签名整合包发布的查询、密钥命令与任务包装。
+// 页面从这里引入发布相关的类型与命令，不直接引 ipc/ 或 Tauri 插件（遵守 T6 依赖方向）。
+
+import { open } from "@tauri-apps/plugin-dialog";
+import { useRef } from "react";
+import { inTauri } from "../../ipc/bridge";
+import { previewPackPublish, type PublishPreviewDto } from "../../ipc/pack-signed";
+import { invalidate, useResource, type ResourceResult } from "../resource";
+
+export { isIpcError } from "../../ipc/errors";
+export {
+  FILE_SOURCES,
+  PACK_SIGNED_ERROR,
+  PUBLISH_PACK_COMMAND,
+  SYNC_POLICIES,
+  createPublisherKey,
+  getPublisherForInstance,
+  importPublisherBackup,
+  previewPackPublish,
+  publishPack,
+  rotatePublisherKey,
+} from "../../ipc/pack-signed";
+export type {
+  FileSource,
+  PublishDirDto,
+  PublishFileDto,
+  PublishGroupArg,
+  PublishOptionsArg,
+  PublishOutcomeDto,
+  PublishPackArgs,
+  PublishPreviewDto,
+  PublisherDto,
+  SignedServerDto,
+  SignerDto,
+  SyncPolicy,
+} from "../../ipc/pack-signed";
+export { cancelTask, onCoreEvent } from "../../ipc/tasks";
+export type { CoreEvent } from "../../ipc/tasks";
+
+const PUBLISH_PREVIEW_RESOURCE = "pack-publish-preview";
+
+export function packPublishPreviewKey(id: string): string {
+  return `${PUBLISH_PREVIEW_RESOURCE}:${id}`;
+}
+
+export function invalidatePackPublishPreview(id: string): void {
+  invalidate(packPublishPreviewKey(id));
+}
+
+/**
+ * 发布前的盘面与发布者预览。文件与配置可能随时改动，挂载者每次打开都先丢掉旧结果再重新读取。
+ */
+export function usePackPublishPreview(id: string | null): ResourceResult<PublishPreviewDto> {
+  const k = id === null ? null : packPublishPreviewKey(id);
+  const fresh = useRef<string | null>(null);
+  if (k !== null && fresh.current !== k) {
+    fresh.current = k;
+    invalidate(k);
+  }
+  return useResource(k, () => {
+    if (id === null) throw new Error("未启用的发布预览查询不应发出请求");
+    return previewPackPublish(id);
+  });
+}
+
+/** 选择已导出的 .petalfall-keys 备份文件；用户取消返回 null，浏览器预览拒绝并提示手填路径。 */
+export async function pickBackupKeyFile(title: string, filterName: string): Promise<string | null> {
+  if (!inTauri()) {
+    throw new Error("浏览器预览里没有系统的选择文件对话框，直接在输入框里填写路径");
+  }
+  return open({
+    title,
+    multiple: false,
+    directory: false,
+    filters: [{ name: filterName, extensions: ["petalfall-keys"] }],
+  });
+}
