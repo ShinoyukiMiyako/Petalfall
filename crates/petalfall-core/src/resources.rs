@@ -1185,8 +1185,11 @@ mod tests {
                 url: format!("{}{}", server.uri(), file.cdn_path),
                 dest: dir.join("pack.zip"),
                 sha1: Some(sha1_hex(&file.bytes)),
+                sha256: None,
                 size: Some(file.bytes.len() as u64),
                 credential: None,
+                host_policy: None,
+                size_limit: None,
             }
         );
         server.verify().await;

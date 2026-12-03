@@ -5,6 +5,8 @@
 //! 读进内存后立即删除临时文件。请求不带 `If-None-Match`；网络不通、超时与非 2xx 一律归为
 //! [`SignedSyncError::Unreachable`]，主机策略拒收归为 [`SignedSyncError::HostRefused`]。
 
+#![allow(dead_code)]
+
 use std::path::Path;
 use std::sync::Arc;
 

@@ -2,6 +2,8 @@
 //!
 //! 预注册全部 8 条订阅侧 IPC 命令的签名与 DTO 形状，待对应核心流程接入后补齐调用。
 
+#![allow(dead_code)]
+
 use petalfall_core::pack_signed::SignedMode;
 use serde::{Deserialize, Serialize};
 
