@@ -483,6 +483,39 @@ impl Petalfall {
                 version_label,
                 launched_with_it,
             } => {
+                if let Some(LatestOutcome::PlatformMalware { version_id }) = inputs.cached_latest {
+                    if let Some(current_id_str) = current_id
+                        && same_instance_pack(
+                            dir,
+                            canonical_id,
+                            platform,
+                            project_id,
+                            current_id_str,
+                        )
+                        .await?
+                    {
+                        record_platform_malware(dir, version_id).await?;
+                    }
+                    let can_roll_back = self
+                        .can_roll_back_for(
+                            dir,
+                            &binding,
+                            current_id,
+                            mode,
+                            inputs.revocations,
+                            inputs.platform_unreachable.is_some(),
+                            latest_budget,
+                        )
+                        .await;
+                    return Ok(GateResult {
+                        verdict: PackGateVerdict::Blocked {
+                            cause: BlockCause::PlatformMalware,
+                            can_roll_back,
+                        },
+                        fresh_latest: None,
+                        unreachable: None,
+                    });
+                }
                 let mut fresh_latest = None;
                 let mut unreachable = None;
                 let published = current_published_at(ledger.as_ref(), &subscription);
@@ -493,7 +526,10 @@ impl Petalfall {
                         inputs.revocations,
                         published,
                     ),
-                    _ if mode == GateMode::Full && inputs.platform_unreachable.is_none() => {
+                    _ if mode == GateMode::Full
+                        && inputs.platform_unreachable.is_none()
+                        && !inputs.switches.stopped_sources.contains(&platform) =>
+                    {
                         if let Some(current_id_str) = current_id {
                             let outcome = self
                                 .fetch_gate_latest(
@@ -528,9 +564,37 @@ impl Petalfall {
                                     fresh_latest = Some(outcome);
                                     choice
                                 }
-                                LatestOutcome::PlatformMalware { .. } => {
-                                    fresh_latest = Some(outcome);
-                                    None
+                                LatestOutcome::PlatformMalware { version_id } => {
+                                    if same_instance_pack(
+                                        dir,
+                                        canonical_id,
+                                        platform,
+                                        project_id,
+                                        current_id_str,
+                                    )
+                                    .await?
+                                    {
+                                        record_platform_malware(dir, version_id).await?;
+                                    }
+                                    let can_roll_back = self
+                                        .can_roll_back_for(
+                                            dir,
+                                            &binding,
+                                            current_id,
+                                            mode,
+                                            inputs.revocations,
+                                            inputs.platform_unreachable.is_some(),
+                                            latest_budget,
+                                        )
+                                        .await;
+                                    return Ok(GateResult {
+                                        verdict: PackGateVerdict::Blocked {
+                                            cause: BlockCause::PlatformMalware,
+                                            can_roll_back,
+                                        },
+                                        fresh_latest: Some(outcome),
+                                        unreachable: None,
+                                    });
                                 }
                                 LatestOutcome::Unreachable { reason } => {
                                     unreachable = Some((platform, *reason));
@@ -566,6 +630,42 @@ impl Petalfall {
                 });
             }
             LocalDecision::Proceed { notice } => {
+                if matches!(notice, Some(PackGateNotice::TakedownAcknowledged { .. }))
+                    && let Some(LatestOutcome::PlatformMalware { version_id }) =
+                        inputs.cached_latest
+                {
+                    if let Some(current_id_str) = current_id
+                        && same_instance_pack(
+                            dir,
+                            canonical_id,
+                            platform,
+                            project_id,
+                            current_id_str,
+                        )
+                        .await?
+                    {
+                        record_platform_malware(dir, version_id).await?;
+                    }
+                    let can_roll_back = self
+                        .can_roll_back_for(
+                            dir,
+                            &binding,
+                            current_id,
+                            mode,
+                            inputs.revocations,
+                            inputs.platform_unreachable.is_some(),
+                            latest_budget,
+                        )
+                        .await;
+                    return Ok(GateResult {
+                        verdict: PackGateVerdict::Blocked {
+                            cause: BlockCause::PlatformMalware,
+                            can_roll_back,
+                        },
+                        fresh_latest: None,
+                        unreachable: None,
+                    });
+                }
                 record_launched_version(dir, canonical_id, &binding, current_id, &subscription)
                     .await?;
                 return Ok(GateResult {
@@ -1502,14 +1602,39 @@ pub async fn ensure_journal_not_revoked(
         if need_sha512
             && !has_sha512.contains(&key)
             && !has_sha512.contains(&PathKey::of(&step.target))
-            && let Some(staged_rel) = step.staged.as_deref()
         {
-            let staged_path = meta.join(staged_rel);
-            if tokio::fs::metadata(&staged_path)
-                .await
-                .is_ok_and(|m| m.is_file())
-            {
-                let computed = petalfall_base::fs::sha512_hex(&staged_path).await?;
+            let staged_candidate = match step.staged.as_deref() {
+                Some(staged_rel) => match petalfall_modpack::SafeRelativePath::new(staged_rel) {
+                    Ok(safe)
+                        if crate::link_guard::first_link_level(&meta, &safe)
+                            .await?
+                            .is_none() =>
+                    {
+                        let staged_path = meta.join(safe.as_str());
+                        is_regular_non_symlink(&staged_path)
+                            .await
+                            .then_some(staged_path)
+                    }
+                    _ => None,
+                },
+                None => None,
+            };
+            let file_to_hash = match staged_candidate {
+                Some(path) => Some(path),
+                None => match petalfall_modpack::SafeRelativePath::new(&step.target) {
+                    Ok(safe)
+                        if crate::link_guard::first_link_level(dir, &safe)
+                            .await?
+                            .is_none() =>
+                    {
+                        let landed = dir.join(safe.as_str());
+                        is_regular_non_symlink(&landed).await.then_some(landed)
+                    }
+                    _ => None,
+                },
+            };
+            if let Some(path) = file_to_hash {
+                let computed = petalfall_base::fs::sha512_hex(&path).await?;
                 if list.is_hash_revoked(None, Some(&computed)) {
                     return Err(CoreError::PackRevoked {
                         id: id.to_owned(),
@@ -1520,6 +1645,12 @@ pub async fn ensure_journal_not_revoked(
         }
     }
     Ok(())
+}
+
+async fn is_regular_non_symlink(path: &Path) -> bool {
+    tokio::fs::symlink_metadata(path)
+        .await
+        .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_file())
 }
 
 fn ensure_version_not_revoked(
@@ -3823,6 +3954,315 @@ mod tests {
             !dir.exists(),
             "实例被删后门禁不得重新创建残骸目录 {}",
             dir.display()
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn takedown_escalates_to_blocked_on_cached_or_live_platform_malware() {
+        let switches = SwitchState::default();
+
+        // 1. 缓存已标 PlatformMalware：不发任何联网请求，持久化恶意标记并直接返回 Blocked(PlatformMalware)。
+        {
+            let server = MockServer::start().await;
+            let tmp = tempfile::tempdir().unwrap();
+            let mut sub = auto_subscription(false);
+            sub.delisted = Some(DelistSignal {
+                kind: Lenient::Known(DelistKind::Version),
+                version_id: "v1".into(),
+                seen_at: NOW_MS - 1000,
+                extra: Default::default(),
+            });
+            let dir =
+                put_instance(tmp.path(), INSTANCE, Some(&modrinth_pack("v1")), Some(sub)).await;
+            let petalfall = facade(tmp.path(), &server.uri());
+            let cached = LatestOutcome::PlatformMalware {
+                version_id: "v1".into(),
+            };
+            let res = petalfall
+                .pack_gate_with_budgets(
+                    INSTANCE,
+                    GateMode::Full,
+                    GateInputs {
+                        revocations: None,
+                        switches: &switches,
+                        cached_latest: Some(&cached),
+                        platform_unreachable: None,
+                    },
+                    Duration::from_secs(2),
+                    Duration::from_secs(2),
+                    NOW_MS,
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                res.verdict,
+                PackGateVerdict::Blocked {
+                    cause: BlockCause::PlatformMalware,
+                    can_roll_back: false,
+                }
+            );
+            assert!(server.received_requests().await.unwrap().is_empty());
+            let stored = load_subscription(&dir).await.unwrap().unwrap();
+            assert_eq!(stored.platform_malware_version_id.as_deref(), Some("v1"));
+        }
+
+        // 2. 在线补查返回 PlatformMalware（CurseForge fileStatus=6）：持久化恶意标记并升级为 Blocked。
+        {
+            let server = MockServer::start().await;
+            let cf_mod_id = 777123u32;
+            let cf_file_id = 888456u32;
+            Mock::given(method("GET"))
+                .and(path(format!("/v1/mods/{cf_mod_id}/files")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "data": [{
+                        "id": cf_file_id,
+                        "modId": cf_mod_id,
+                        "displayName": "Pack 1.0.0",
+                        "fileName": "pack-1.0.0.zip",
+                        "releaseType": 1,
+                        "fileStatus": 6,
+                        "isAvailable": false,
+                        "fileDate": "2026-01-01T00:00:00Z",
+                        "gameVersions": ["1.20.1", "Fabric"],
+                        "hashes": []
+                    }],
+                    "pagination": { "index": 0, "pageSize": 50, "resultCount": 1, "totalCount": 1 }
+                })))
+                .mount(&server)
+                .await;
+
+            let tmp = tempfile::tempdir().unwrap();
+            let cf_pack = InstanceModpack {
+                schema: MODPACK_INFO_SCHEMA,
+                format: PackFormat::CurseForge,
+                platform: Some(Platform::CurseForge),
+                project_id: Some(cf_mod_id.to_string()),
+                version_id: Some(cf_file_id.to_string()),
+                name: "CF Pack".to_owned(),
+                version: Some("1.0.0".to_owned()),
+                minecraft: "1.20.1".to_owned(),
+                loader: Some(PackLoader {
+                    kind: PackLoaderKind::Fabric,
+                    version: "0.15.11".to_owned(),
+                }),
+                remote_files: 1,
+                override_files: 0,
+                installed_at: 1_700_000_000,
+                recommended_ram_mb: None,
+            };
+            let mut sub = auto_subscription(false);
+            sub.delisted = Some(DelistSignal {
+                kind: Lenient::Known(DelistKind::Version),
+                version_id: cf_file_id.to_string(),
+                seen_at: NOW_MS - 1000,
+                extra: Default::default(),
+            });
+            let dir = put_instance(tmp.path(), INSTANCE, Some(&cf_pack), Some(sub)).await;
+            let petalfall = facade(tmp.path(), &server.uri()).with_curseforge_key("test-cf-key");
+
+            let res = petalfall
+                .pack_gate_with_budgets(
+                    INSTANCE,
+                    GateMode::Full,
+                    GateInputs {
+                        revocations: None,
+                        switches: &switches,
+                        cached_latest: None,
+                        platform_unreachable: None,
+                    },
+                    Duration::from_secs(2),
+                    Duration::from_secs(2),
+                    NOW_MS,
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                res.verdict,
+                PackGateVerdict::Blocked {
+                    cause: BlockCause::PlatformMalware,
+                    can_roll_back: false,
+                }
+            );
+            assert_eq!(
+                res.fresh_latest,
+                Some(LatestOutcome::PlatformMalware {
+                    version_id: cf_file_id.to_string(),
+                })
+            );
+            let stored = load_subscription(&dir).await.unwrap().unwrap();
+            assert_eq!(
+                stored.platform_malware_version_id.as_deref(),
+                Some(cf_file_id.to_string().as_str())
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn takedown_local_decision_skips_online_lookup_when_source_is_stopped() {
+        let server = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut sub = auto_subscription(false);
+        sub.delisted = Some(DelistSignal {
+            kind: Lenient::Known(DelistKind::Version),
+            version_id: "v1".into(),
+            seen_at: NOW_MS - 1000,
+            extra: Default::default(),
+        });
+        put_instance(tmp.path(), INSTANCE, Some(&modrinth_pack("v1")), Some(sub)).await;
+        let petalfall = facade(tmp.path(), &server.uri());
+        let switches = SwitchState {
+            stop_auto: false,
+            stop_apply: false,
+            stopped_sources: vec![Platform::Modrinth],
+        };
+
+        let res = petalfall
+            .pack_gate_with_budgets(
+                INSTANCE,
+                GateMode::Full,
+                GateInputs {
+                    revocations: None,
+                    switches: &switches,
+                    cached_latest: None,
+                    platform_unreachable: None,
+                },
+                Duration::from_secs(2),
+                Duration::from_secs(2),
+                NOW_MS,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            res.verdict,
+            PackGateVerdict::Takedown {
+                version_label: "1.0.0".into(),
+                launched_with_it: false,
+                can_roll_back: false,
+                latest: None,
+            }
+        );
+        assert_eq!(res.fresh_latest, None);
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn ensure_journal_not_revoked_falls_back_to_landed_target_for_sha512_only_revocation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let payload = b"landed-override-jar-bytes";
+        let payload_sha512 = sha512_hex_bytes(payload);
+        let payload_sha1 = sha1_hex_bytes(payload);
+
+        let landed = dir.join("mods").join("already-landed.jar");
+        tokio::fs::create_dir_all(landed.parent().unwrap())
+            .await
+            .unwrap();
+        tokio::fs::write(&landed, payload).await.unwrap();
+
+        let journal = ApplyJournal {
+            format: crate::pack_sync::store::SYNC_JOURNAL_FORMAT,
+            update_id: "u1".into(),
+            task_id: "t1".into(),
+            kind: Lenient::Known(crate::pack_sync::store::JournalKind::Update),
+            created_at: NOW_MS,
+            from_version: None,
+            to_version: VersionRef {
+                version_id: "v2".into(),
+                version_number: Some("2.0.0".into()),
+                name: None,
+                published_at: None,
+            },
+            steps: vec![crate::pack_sync::store::JournalStep {
+                target: "mods/already-landed.jar".into(),
+                before: None,
+                after: Some(FileMark {
+                    sha1: payload_sha1,
+                    size: payload.len() as u64,
+                }),
+                stash: None,
+                // 模拟中断前已完成改名：暂存文件已不存在，必须回退到实例目录目标文件实算 sha512。
+                staged: Some("sync-staging/v2/blobs/0.bin".into()),
+                extra: Default::default(),
+            }],
+            ledger_before: None,
+            ledger_after: SyncState {
+                format: SYNC_STATE_FORMAT,
+                established: Lenient::Known(Established::Import),
+                established_at: NOW_MS,
+                pack: PackRecord {
+                    platform: Some(Platform::Modrinth),
+                    project_id: Some(PROJECT.into()),
+                    version: None,
+                    sha512: None,
+                    size: None,
+                    hash_source: Lenient::Known(HashSource::Computed),
+                    minecraft: "1.20.1".into(),
+                    loader: None,
+                    extra: Default::default(),
+                },
+                files: Vec::new(),
+                extra: Default::default(),
+            },
+            modpack_before: modrinth_pack("v1"),
+            modpack_after: modrinth_pack("v2"),
+            history: crate::pack_sync::store::HistoryEntry {
+                id: "u1".into(),
+                at: NOW_MS,
+                kind: Lenient::Known(crate::pack_sync::store::HistoryKind::Update),
+                from: None,
+                to: VersionRef {
+                    version_id: "v2".into(),
+                    version_number: Some("2.0.0".into()),
+                    name: None,
+                    published_at: None,
+                },
+                minecraft_from: None,
+                minecraft_to: None,
+                loader_from: None,
+                loader_to: None,
+                added: Vec::new(),
+                updated: Vec::new(),
+                removed: Vec::new(),
+                bundled_changed: Vec::new(),
+                scripts_changed: 0,
+                player_backed_up: Vec::new(),
+                soft_kept: Vec::new(),
+                not_placed: Vec::new(),
+                unlinked: Vec::new(),
+                disabled_maybe_reenabled: Vec::new(),
+                backup_ids: Vec::new(),
+                extra: Default::default(),
+            },
+            backup_ids: Vec::new(),
+            refreshed_mod_defaults: Vec::new(),
+            restored_mod_defaults: Default::default(),
+            extra: Default::default(),
+        };
+
+        let sha512_only_list = RevocationList {
+            serial: 1,
+            issued_at: "2026-12-20T00:00:00Z".into(),
+            projects: Vec::new(),
+            versions: Vec::new(),
+            hashes: vec![crate::revocation::RevokedHash {
+                sha1: None,
+                sha512: Some(payload_sha512),
+            }],
+            switches: Vec::new(),
+        };
+
+        let err = ensure_journal_not_revoked(dir, INSTANCE, None, &journal, &sha512_only_list)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                CoreError::PackRevoked {
+                    ref id,
+                    scope: "file"
+                } if id == INSTANCE
+            ),
+            "{err:?}"
         );
     }
 }
