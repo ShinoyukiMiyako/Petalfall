@@ -24,8 +24,8 @@ use super::classify::host_policy_for;
 use super::link::parse_subscription_link;
 use super::publisher_store::{
     KEY_BACKUP_FORMAT, KEY_BACKUP_VERSION, KeyBackupFile, PUBLISHER_STATE_SCHEMA, PublisherState,
-    SIGNER_SECRET_FILE, key_backup_bytes, parse_key_backup, publisher_dir, read_instance_publish,
-    read_publisher, write_publisher, write_signer_secret,
+    SIGNER_SECRET_FILE, key_backup_bytes, lock_publisher, parse_key_backup, publisher_dir,
+    read_instance_publish, read_publisher, write_publisher, write_signer_secret,
 };
 use super::{PUBLISHER_DIR, SignedSyncError};
 use crate::error::{CoreError, Result};
@@ -148,6 +148,7 @@ impl Petalfall {
             backup_exported_at: now_secs,
         };
 
+        let _pub_lock = lock_publisher(self.data_dir(), &state.pack_id).await?;
         commit_publisher_local(self.data_dir(), &state, &signer_secret, false).await?;
         Ok(state)
     }
@@ -189,6 +190,8 @@ impl Petalfall {
         if backup_destination.as_os_str().is_empty() {
             return Err(SignedSyncError::BackupInvalid("备份文件路径不能为空".into()).into());
         }
+
+        let _pub_lock = lock_publisher(self.data_dir(), pack_id).await?;
 
         if publisher_exists(self.data_dir(), pack_id).await? {
             return Err(
@@ -260,6 +263,8 @@ impl Petalfall {
         if backup_path.as_os_str().is_empty() || new_backup_destination.as_os_str().is_empty() {
             return Err(SignedSyncError::BackupInvalid("备份文件路径不能为空".into()).into());
         }
+
+        let _pub_lock = lock_publisher(self.data_dir(), pack_id).await?;
 
         let Some(mut state) = read_publisher(self.data_dir(), pack_id).await? else {
             return Err(SignedSyncError::BackupRequired.into());

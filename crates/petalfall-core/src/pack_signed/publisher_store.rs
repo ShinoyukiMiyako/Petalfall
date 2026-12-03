@@ -12,13 +12,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use chrono::DateTime;
+use petalfall_base::PathLocks;
 use petalfall_base::minisign::EncryptedSecretKey;
 use petalfall_instance::PETALFALL_META_DIR;
 use petalfall_modpack::sync_manifest::{SyncPolicy, validate_pack_id};
 use serde::{Deserialize, Serialize};
+use tokio::sync::OwnedMutexGuard;
 
 use crate::error::{CoreError, Result};
 use crate::pack_signed::{INSTANCE_PUBLISH_FILE, PUBLISHER_DIR, SignedSyncError};
+
+/// 按 `(data_dir, pack_id)` 分桶的进程内发布者锁，串行化同一整合包的发布、建钥、导入与换钥。
+static PUBLISHER_LOCKS: PathLocks = PathLocks::new();
 
 /// 发布状态文件的格式版本号。
 pub(crate) const PUBLISHER_STATE_SCHEMA: u32 = 1;
@@ -117,6 +122,13 @@ pub struct KeyBackupFile {
 /// 某 `pack_id` 在数据目录下的发布状态目录。
 pub(crate) fn publisher_dir(data_dir: &Path, pack_id: &str) -> PathBuf {
     data_dir.join(PUBLISHER_DIR).join(pack_id)
+}
+
+/// 获取 `(data_dir, pack_id)` 对应的进程内异步互斥锁，避免并发读写覆盖 `state.json` 与 `signer.key`。
+pub(crate) async fn lock_publisher(data_dir: &Path, pack_id: &str) -> Result<OwnedMutexGuard<()>> {
+    validate_pack_id(pack_id).map_err(SignedSyncError::from)?;
+    let dir = publisher_dir(data_dir, pack_id);
+    Ok(PUBLISHER_LOCKS.slot(&dir).lock_owned().await)
 }
 
 /// 读取 `pack_id` 对应的发布状态；不存在返回 `Ok(None)`。
@@ -400,5 +412,36 @@ mod tests {
             parse_key_backup(&key_backup_bytes(&empty_secret)),
             Err(CoreError::SignedSync(SignedSyncError::BackupInvalid(_)))
         ));
+    }
+
+    #[tokio::test]
+    async fn lock_publisher_serializes_same_pack_and_allows_distinct_packs() {
+        let dir = tempfile::tempdir().unwrap();
+        let guard_a = lock_publisher(dir.path(), "lotus-pack").await.unwrap();
+        // 不同 pack_id 不互相阻塞。
+        let _guard_b = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            lock_publisher(dir.path(), "other-pack"),
+        )
+        .await
+        .expect("不同 pack_id 不应等待")
+        .unwrap();
+
+        let data_dir = dir.path().to_path_buf();
+        let acquired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&acquired);
+        let waiter = tokio::spawn(async move {
+            let _g = lock_publisher(&data_dir, "lotus-pack").await.unwrap();
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(
+            !acquired.load(std::sync::atomic::Ordering::SeqCst),
+            "同 pack_id 锁未释放前等待方不应进入临界区"
+        );
+        drop(guard_a);
+        waiter.await.unwrap();
+        assert!(acquired.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

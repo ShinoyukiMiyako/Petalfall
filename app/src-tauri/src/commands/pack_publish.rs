@@ -194,7 +194,9 @@ pub(crate) async fn publish_pack_with(
 
     let snapshot = facade.snapshot().await;
     ensure_game_dir(&snapshot, game_dir)?;
-    let _guard = locks.acquire(id, InstanceActivity::Modifying)?;
+    let _guard = locks
+        .in_dir(snapshot.game_dir())
+        .acquire(id, InstanceActivity::Modifying)?;
     let task = tasks.register(task_id)?;
     let petalfall = snapshot.with_cancel(task.token().clone());
 
@@ -629,8 +631,16 @@ mod tests {
         .unwrap_err();
         assert_game_dir_changed(&err, &wrong_dir, &tmp.path().join("mc"));
 
-        // 实例被占用时拒绝。
-        let _held = locks.acquire(ID, InstanceActivity::Installing).unwrap();
+        // 其他游戏目录的同名实例锁不应阻塞当前目录的发布。
+        let _other_dir_held = locks
+            .in_dir(&tmp.path().join("other-mc"))
+            .acquire(ID, InstanceActivity::Installing)
+            .unwrap();
+        // 当前游戏目录的同名实例被占用时拒绝。
+        let _held = locks
+            .in_dir(&tmp.path().join("mc"))
+            .acquire(ID, InstanceActivity::Installing)
+            .unwrap();
         let err = publish_pack_with(
             &facade,
             &tasks,
@@ -648,7 +658,7 @@ mod tests {
         assert_eq!(err.code, code::INSTANCE_BUSY);
         drop(_held);
 
-        // 非空目标目录报 publish_destination_not_empty。
+        // 保持 _other_dir_held 仍被占用：非空目标目录应越过锁检查并报 publish_destination_not_empty。
         let occupied = tmp.path().join("occupied");
         std::fs::create_dir_all(&occupied).unwrap();
         std::fs::write(occupied.join("existing.txt"), b"x").unwrap();
@@ -667,5 +677,6 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(err.code, code::PUBLISH_DESTINATION_NOT_EMPTY);
+        drop(_other_dir_held);
     }
 }

@@ -808,6 +808,27 @@ impl Petalfall {
         Vec<(ExportIndexedMod, IndexFile)>,
         Vec<(ExportBundledMod, PlannedFile)>,
     )> {
+        let (indexed, bundled) = self
+            .identify_on_modrinth_with_status(id, hashed, events)
+            .await?;
+        let indexed = indexed
+            .into_iter()
+            .map(|(item, file, _)| (item, file))
+            .collect();
+        Ok((indexed, bundled))
+    }
+
+    /// 在 Modrinth 上认启用的 jar，并附带 Modrinth 版本的 `status` 字段供发布工具校验可见性。
+    #[allow(clippy::type_complexity)]
+    pub(crate) async fn identify_on_modrinth_with_status(
+        &self,
+        id: &str,
+        hashed: Vec<HashedJar>,
+        events: Option<&EventSink>,
+    ) -> Result<(
+        Vec<(ExportIndexedMod, IndexFile, Option<String>)>,
+        Vec<(ExportBundledMod, PlannedFile)>,
+    )> {
         let ledger = self.ledger_store(id).load().await?;
         let mut indexed = Vec::new();
         let mut bundled = Vec::new();
@@ -853,6 +874,7 @@ impl Petalfall {
                 Some(entry) => indexed.push((
                     indexed_mod(&jar, version, title, ExportMatch::Ledger),
                     entry,
+                    version.status.clone(),
                 )),
                 None => bundled.push(bundled_mod(jar, BundleReason::Unlisted)),
             }
@@ -878,9 +900,11 @@ impl Petalfall {
                 .and_then(|v| find_file(v, &jar.sha1).map(|f| (v, f)))
                 .and_then(|(v, f)| index_entry(&jar, f).map(|entry| (v, entry)));
             match hit {
-                Some((version, entry)) => {
-                    indexed.push((indexed_mod(&jar, version, None, ExportMatch::Hash), entry))
-                }
+                Some((version, entry)) => indexed.push((
+                    indexed_mod(&jar, version, None, ExportMatch::Hash),
+                    entry,
+                    version.status.clone(),
+                )),
                 None => bundled.push(bundled_mod(jar, reason)),
             }
         }

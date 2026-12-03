@@ -8,13 +8,15 @@
 //! [`petalfall_modpack::sync_manifest::write_sync_manifest`] 产出与订阅端逐字节兼容的公开格式。
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use chrono::{DateTime, Duration, Utc};
 use petalfall_base::minisign::{SignerKey, SigningError, sign_detached};
+use petalfall_download::CancellationToken;
 use petalfall_install::GameLayout;
 use petalfall_modpack::sync_manifest::{
     OfflinePolicy, ReleaseStamp, SIGNED_PLATFORM_HOSTS, SYNC_ROOT_DIRS, SYNC_ROOT_FILES, SyncFile,
@@ -44,11 +46,13 @@ use crate::pack_signed::SignedSyncError;
 use crate::pack_signed::classify::{FileSource, check_signed_manifest};
 use crate::pack_signed::link::subscription_link;
 use crate::pack_signed::publisher_store::{
-    INSTANCE_PUBLISH_SCHEMA, InstancePublish, PublishOptions, PublisherState,
+    INSTANCE_PUBLISH_SCHEMA, InstancePublish, PublishOptions, PublisherState, lock_publisher,
     read_instance_publish, read_publisher, read_signer_secret, write_instance_publish,
     write_publisher,
 };
 use crate::servers::parse_server_address;
+
+static COPY_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 const MODRINTH_CDN_HOST: &str = "cdn.modrinth.com";
 const MAX_JS_SAFE_INT: u64 = 9_007_199_254_740_991;
@@ -126,6 +130,7 @@ struct HashedEntryFile {
     file: PlannedFile,
     sha256: String,
     sha1: String,
+    actual_size: u64,
 }
 
 /// 平台反查命中的结果：提供标准 Modrinth CDN 下载地址。
@@ -196,7 +201,7 @@ impl Petalfall {
             .await?;
 
         let platform_hits = self
-            .identify_publish_platform_files(id, &scanned, None, None)
+            .identify_publish_platform_files(id, &scanned, None, None, None)
             .await?;
 
         let mut entries = Vec::with_capacity(all_entries.len());
@@ -254,6 +259,22 @@ impl Petalfall {
         destination: &Path,
         events: Option<&EventSink>,
     ) -> Result<PublishOutcome> {
+        self.publish_pack_with_hook(id, options, passphrase, destination, events, || Ok(()))
+            .await
+    }
+
+    async fn publish_pack_with_hook<F>(
+        &self,
+        id: &str,
+        options: &PublishOptions,
+        passphrase: &str,
+        destination: &Path,
+        events: Option<&EventSink>,
+        before_write: F,
+    ) -> Result<PublishOutcome>
+    where
+        F: FnOnce() -> Result<()>,
+    {
         self.ensure_not_cancelled()?;
 
         // 前置校验：在进入任何步骤或创建任何目录前完成。
@@ -261,12 +282,21 @@ impl Petalfall {
         let version = self.resolve_instance(id).await?;
         let (minecraft, loader) = exportable(&version).await?;
 
+        // 串行化同一 (data_dir, pack_id) 的发布与密钥变更，防止并发读写覆盖 state.json。
+        let _pub_lock = self
+            .cancellable(lock_publisher(self.data_dir(), &options.pack_id))
+            .await??;
+
         let mut state = read_publisher(self.data_dir(), &options.pack_id)
             .await?
             .ok_or(SignedSyncError::BackupRequired)?;
         if state.backup_exported_at == 0 {
             return Err(SignedSyncError::BackupRequired.into());
         }
+        let initial_epoch = state.epoch;
+        let initial_serial = state.serial;
+        let initial_signer = state.signer.clone();
+
         let secret = match read_signer_secret(self.data_dir(), &options.pack_id).await {
             Ok(secret) => secret,
             Err(CoreError::Base(petalfall_base::Error::Io { source, .. }))
@@ -289,7 +319,7 @@ impl Petalfall {
         let dirs = self.instance_dirs(&version).await?;
         let phases = Arc::new(PhaseAnnouncer::new(events, EXPORT_PHASES.to_vec()));
 
-        // 第 1 步：扫描并算双哈希（sha256 + sha1）。
+        // 第 1 步：扫描并算双哈希（sha256 + sha1）及实际读取字节数。
         phases.enter(InstallPhase::ExportHash);
         let scanned = self
             .scan_publish_entries(
@@ -324,30 +354,40 @@ impl Petalfall {
                     if cancel.as_ref().is_some_and(|t| t.is_cancelled()) {
                         return Err(petalfall_modpack::Error::Cancelled.into());
                     }
-                    let (sha256, sha1) = hash_planned_file(&file).await?;
+                    let (sha256, sha1, actual_size) = hash_planned_file(&file).await?;
                     Ok(HashedEntryFile {
                         entry,
                         file,
                         sha256,
                         sha1,
+                        actual_size,
                     })
                 }
             },
         )
         .await?;
 
-        let sha1_by_path: HashMap<String, String> = hashed_files
-            .iter()
-            .map(|h| (h.file.path.as_str().to_owned(), h.sha1.clone()))
-            .collect();
+        let mut sha1_by_path: HashMap<String, String> = HashMap::with_capacity(hashed_files.len());
+        let mut size_by_path: HashMap<String, u64> = HashMap::with_capacity(hashed_files.len());
+        for h in &hashed_files {
+            let rel = h.file.path.as_str().to_owned();
+            sha1_by_path.insert(rel.clone(), h.sha1.clone());
+            size_by_path.insert(rel, h.actual_size);
+        }
 
         // 第 2 步：向 Modrinth 认平台文件（启用 jar + resourcepacks/shaderpacks zip）。
         phases.enter(InstallPhase::ExportIdentify);
         let platform_hits = self
-            .identify_publish_platform_files(id, &scanned, Some(&sha1_by_path), events)
+            .identify_publish_platform_files(
+                id,
+                &scanned,
+                Some(&sha1_by_path),
+                Some(&size_by_path),
+                events,
+            )
             .await?;
 
-        // 组装 SyncFile 列表并区分平台文件与服主自托管文件。
+        // 组装 SyncFile 列表并区分平台文件与服主自托管文件，统一以实际读取字节数为准。
         let mut sync_files = Vec::with_capacity(hashed_files.len());
         let mut owner_blobs: Vec<OwnerBlob> = Vec::new();
         let mut queued_hashes: BTreeSet<String> = BTreeSet::new();
@@ -358,12 +398,12 @@ impl Petalfall {
         sorted_hashed.sort_by(|a, b| a.file.path.cmp(&b.file.path));
 
         for item in sorted_hashed {
-            if item.file.size > MAX_FILE_SIZE {
+            if item.actual_size > MAX_FILE_SIZE {
                 return Err(
                     SignedSyncError::Manifest(SyncManifestError::Invalid(format!(
                         "文件「{}」的大小 {} 超过上限 {MAX_FILE_SIZE}",
                         item.file.path.as_str(),
-                        item.file.size
+                        item.actual_size
                     )))
                     .into(),
                 );
@@ -400,7 +440,7 @@ impl Petalfall {
                             sha256: item.sha256.clone(),
                             source: item.file.source.clone(),
                             content: item.file.content.clone(),
-                            size: item.file.size,
+                            size: item.actual_size,
                         });
                     }
                     Vec::new()
@@ -411,7 +451,7 @@ impl Petalfall {
                 path: item.file.path,
                 sha256: item.sha256,
                 sha1: Some(item.sha1),
-                size: item.file.size,
+                size: item.actual_size,
                 downloads,
                 policy,
                 group,
@@ -489,6 +529,8 @@ impl Petalfall {
             other => CoreError::SignedSync(SignedSyncError::Manifest(other)),
         })?;
 
+        before_write()?;
+
         // 第 3 步：写出新增自托管文件、清单、签名、订阅链接与上传说明。
         phases.enter(InstallPhase::ExportPack);
         let new_files = owner_blobs.len() as u64;
@@ -537,6 +579,21 @@ impl Petalfall {
         .map_err(SignedSyncError::from)?;
 
         phases.check()?;
+
+        // 写回 state.json 前再次从盘核对纪元、序号与签名公钥未被外部修改，避免覆盖换钥或其他进程写入的状态。
+        let disk_state = read_publisher(self.data_dir(), &options.pack_id)
+            .await?
+            .ok_or_else(|| {
+                manifest_invalid("发布期间本机发布者状态已被移除，已中止更新 state.json")
+            })?;
+        if disk_state.epoch != initial_epoch
+            || disk_state.serial != initial_serial
+            || disk_state.signer != initial_signer
+        {
+            return Err(manifest_invalid(
+                "发布期间本机发布者状态已变化（纪元、序号或签名公钥不一致），已中止覆盖 state.json",
+            ));
+        }
 
         // 校验全部通过后再更新本机状态与实例上次发布选项。
         state.serial = validated.next_serial;
@@ -688,31 +745,42 @@ impl Petalfall {
     }
 
     /// 识别平台上可下载的文件：
-    /// - 启用的 `mods/*.jar` 复用 `export::identify_on_modrinth`；
+    /// - 启用的 `mods/*.jar` 复用 `export::identify_on_modrinth_with_status`；
     /// - `resourcepacks/` 与 `shaderpacks/` 中的 `*.zip` 按 SHA-1 向 Modrinth 批量反查。
     ///
-    /// 仅接受可见版本且下载地址落在 `https://cdn.modrinth.com` 的文件。
-    /// 若 Modrinth 不可达或返回错误（非取消），记录警告并降级为服主自托管。
+    /// 仅接受版本状态严格为 `listed` 且下载地址落在 `https://cdn.modrinth.com` 的文件（fail-closed）。
+    /// 若 Modrinth 不可达或返回错误（非取消），保留此前已命中的结果，其余项降级为服主自托管。
     async fn identify_publish_platform_files(
         &self,
         id: &str,
         scanned: &BTreeMap<String, ScannedEntry>,
         precomputed_sha1: Option<&HashMap<String, String>>,
+        precomputed_sizes: Option<&HashMap<String, u64>>,
         events: Option<&EventSink>,
     ) -> Result<HashMap<String, PlatformMatch>> {
         let mut hits: HashMap<String, PlatformMatch> = HashMap::new();
 
-        // 1. 启用的 mods/*.jar 复用 export.rs 的卷宗 + 哈希反查。
+        // 1. 启用的 mods/*.jar 复用 export.rs 的卷宗 + 哈希反查，并严格校对 version.status == "listed"。
         if let Some(mods_entry) = scanned.get("mods")
             && !mods_entry.enabled_mods.is_empty()
         {
-            let hashed_mods = self
-                .hash_local_jars(mods_entry.enabled_mods.clone(), precomputed_sha1)
-                .await?;
-            match self.identify_on_modrinth(id, hashed_mods, events).await {
+            let mut enabled_mods = mods_entry.enabled_mods.clone();
+            if let Some(sizes) = precomputed_sizes {
+                for jar in &mut enabled_mods {
+                    if let Some(&actual_size) = sizes.get(jar.file.path.as_str()) {
+                        jar.file.size = actual_size;
+                    }
+                }
+            }
+            let hashed_mods = self.hash_local_jars(enabled_mods, precomputed_sha1).await?;
+            match self
+                .identify_on_modrinth_with_status(id, hashed_mods, events)
+                .await
+            {
                 Ok((indexed, _bundled)) => {
-                    for (_, index_file) in indexed {
-                        if let Some(raw_url) = index_file.downloads.first()
+                    for (_, index_file, status) in indexed {
+                        if status.as_deref() == Some("listed")
+                            && let Some(raw_url) = index_file.downloads.first()
                             && let Ok(url) = Url::parse(raw_url)
                             && is_modrinth_cdn(&url)
                         {
@@ -736,7 +804,13 @@ impl Petalfall {
             if let Some(entry) = scanned.get(dir_name) {
                 for file in &entry.files {
                     if file.path.as_str().to_ascii_lowercase().ends_with(".zip") {
-                        pack_zips.push(file.clone());
+                        let mut planned = file.clone();
+                        if let Some(&actual_size) =
+                            precomputed_sizes.and_then(|map| map.get(planned.path.as_str()))
+                        {
+                            planned.size = actual_size;
+                        }
+                        pack_zips.push(planned);
                     }
                 }
             }
@@ -751,7 +825,6 @@ impl Petalfall {
 
             let modrinth = self.modrinth_client();
             let mut found: HashMap<String, ModrinthVersion> = HashMap::new();
-            let mut lookup_ok = true;
             for batch in unique_hashes.chunks(HASHES_BATCH) {
                 match self.cancellable(modrinth.versions_by_hashes(batch)).await {
                     Ok(Ok(batch_found)) => {
@@ -766,23 +839,20 @@ impl Petalfall {
                             error = %err,
                             "发布时向 Modrinth 反查资源包或光影失败，剩余项按服主自托管处理"
                         );
-                        lookup_ok = false;
                         break;
                     }
                     Err(err) => return Err(err),
                 }
             }
-            if lookup_ok {
-                for (file, sha1) in hashed_zips {
-                    if let Some(version) = found.get(&sha1)
-                        && matches!(version.status.as_deref(), None | Some("listed"))
-                        && let Some(platform_file) = find_file(version, &sha1)
-                        && platform_file.size == file.size
-                        && let Ok(url) = Url::parse(&platform_file.url)
-                        && is_modrinth_cdn(&url)
-                    {
-                        hits.insert(file.path.as_str().to_owned(), PlatformMatch { url });
-                    }
+            for (file, sha1) in hashed_zips {
+                if let Some(version) = found.get(&sha1)
+                    && version.status.as_deref() == Some("listed")
+                    && let Some(platform_file) = find_file(version, &sha1)
+                    && platform_file.size == file.size
+                    && let Ok(url) = Url::parse(&platform_file.url)
+                    && is_modrinth_cdn(&url)
+                {
+                    hits.insert(file.path.as_str().to_owned(), PlatformMatch { url });
                 }
             }
         }
@@ -863,6 +933,9 @@ impl Petalfall {
         guide: &str,
         events: Option<&EventSink>,
     ) -> Result<()> {
+        // 写盘前再次复核目标路径（消除哈希与签名期间的窗口期，并拒绝符号链接）。
+        ensure_destination_empty(destination).await?;
+
         tokio::fs::create_dir_all(destination)
             .await
             .map_err(|source| petalfall_base::Error::Io {
@@ -901,15 +974,29 @@ impl Petalfall {
             let target_path = target_dir.join(&blob.sha256);
             match &blob.content {
                 Some(bytes) => {
+                    let actual_size = bytes.len() as u64;
+                    let actual_sha256 = lower_hex(&Sha256::digest(bytes));
+                    if actual_size != blob.size || actual_sha256 != blob.sha256 {
+                        return Err(manifest_invalid(format!(
+                            "发布过程中文件「{}」内容发生变化（期望 {} 字节 / {}，实际 {} 字节 / {}），已中止发布",
+                            blob.source.display(),
+                            blob.size,
+                            blob.sha256,
+                            actual_size,
+                            actual_sha256
+                        )));
+                    }
                     petalfall_base::fs::atomic_write(&target_path, bytes).await?;
                 }
                 None => {
-                    tokio::fs::copy(&blob.source, &target_path)
-                        .await
-                        .map_err(|source| petalfall_base::Error::Io {
-                            path: target_path,
-                            source,
-                        })?;
+                    copy_and_verify_blob(
+                        &blob.source,
+                        &target_path,
+                        &blob.sha256,
+                        blob.size,
+                        self.cancel_token().cloned(),
+                    )
+                    .await?;
                 }
             }
             done_bytes += blob.size;
@@ -1002,7 +1089,7 @@ fn is_cancelled_error(err: &CoreError) -> bool {
 }
 
 async fn ensure_destination_empty(destination: &Path) -> Result<()> {
-    let meta = match tokio::fs::metadata(destination).await {
+    let meta = match tokio::fs::symlink_metadata(destination).await {
         Ok(meta) => meta,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(source) => {
@@ -1013,7 +1100,7 @@ async fn ensure_destination_empty(destination: &Path) -> Result<()> {
             .into());
         }
     };
-    if !meta.is_dir() {
+    if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
         return Err(SignedSyncError::DestinationNotEmpty(destination.to_path_buf()).into());
     }
     let mut entries =
@@ -1419,12 +1506,12 @@ fn truncate_to_seconds(dt: DateTime<Utc>) -> DateTime<Utc> {
     DateTime::from_timestamp(dt.timestamp(), 0).unwrap_or(dt)
 }
 
-/// 单遍读取文件（或已剥离补行的内存内容），同时算出小写十六进制 SHA-256 与 SHA-1。
-async fn hash_planned_file(file: &PlannedFile) -> Result<(String, String)> {
+/// 单遍读取文件（或已剥离补行的内存内容），同时算出小写十六进制 SHA-256、SHA-1 与实际读取字节数。
+async fn hash_planned_file(file: &PlannedFile) -> Result<(String, String, u64)> {
     if let Some(bytes) = &file.content {
         let sha256 = lower_hex(&Sha256::digest(bytes));
         let sha1 = lower_hex(&Sha1::digest(bytes));
-        return Ok((sha256, sha1));
+        return Ok((sha256, sha1, bytes.len() as u64));
     }
     let path = file.source.clone();
     tokio::task::spawn_blocking(move || {
@@ -1435,6 +1522,7 @@ async fn hash_planned_file(file: &PlannedFile) -> Result<(String, String)> {
             })?;
         let mut h256 = Sha256::new();
         let mut h1 = Sha1::new();
+        let mut total_read = 0u64;
         let mut buf = [0u8; HASH_CHUNK];
         loop {
             let read = handle
@@ -1448,11 +1536,129 @@ async fn hash_planned_file(file: &PlannedFile) -> Result<(String, String)> {
             }
             h256.update(&buf[..read]);
             h1.update(&buf[..read]);
+            total_read += read as u64;
         }
-        Ok::<_, petalfall_base::Error>((lower_hex(&h256.finalize()), lower_hex(&h1.finalize())))
+        Ok::<_, petalfall_base::Error>((
+            lower_hex(&h256.finalize()),
+            lower_hex(&h1.finalize()),
+            total_read,
+        ))
     })
     .await?
     .map_err(Into::into)
+}
+
+/// 边流式复制边计算 SHA-256 与字节数写到同目录临时文件，核对与清单完全一致后再原子改名就位；
+/// 若中途源文件被修改、IO 失败或被取消，立即清理临时文件并报错中止。
+async fn copy_and_verify_blob(
+    source: &Path,
+    target_path: &Path,
+    expected_sha256: &str,
+    expected_size: u64,
+    cancel: Option<CancellationToken>,
+) -> Result<()> {
+    let source = source.to_path_buf();
+    let target_path = target_path.to_path_buf();
+    let expected_sha256 = expected_sha256.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let parent = target_path
+            .parent()
+            .ok_or_else(|| petalfall_base::Error::Io {
+                path: target_path.clone(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "目标路径缺少父目录",
+                ),
+            })?;
+        let seq = COPY_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = parent.join(format!(
+            ".{}.{}.{seq}.tmp",
+            expected_sha256,
+            std::process::id()
+        ));
+
+        let copy_result = (|| -> Result<(String, u64)> {
+            let mut reader =
+                std::fs::File::open(&source).map_err(|err| petalfall_base::Error::Io {
+                    path: source.clone(),
+                    source: err,
+                })?;
+            let mut writer = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp_path)
+                .map_err(|err| petalfall_base::Error::Io {
+                    path: tmp_path.clone(),
+                    source: err,
+                })?;
+
+            let mut hasher = Sha256::new();
+            let mut copied = 0u64;
+            let mut buf = [0u8; HASH_CHUNK];
+            loop {
+                if cancel.as_ref().is_some_and(|t| t.is_cancelled()) {
+                    return Err(petalfall_modpack::Error::Cancelled.into());
+                }
+                let read = reader
+                    .read(&mut buf)
+                    .map_err(|err| petalfall_base::Error::Io {
+                        path: source.clone(),
+                        source: err,
+                    })?;
+                if read == 0 {
+                    break;
+                }
+                writer
+                    .write_all(&buf[..read])
+                    .map_err(|err| petalfall_base::Error::Io {
+                        path: tmp_path.clone(),
+                        source: err,
+                    })?;
+                hasher.update(&buf[..read]);
+                copied += read as u64;
+            }
+            writer.flush().map_err(|err| petalfall_base::Error::Io {
+                path: tmp_path.clone(),
+                source: err,
+            })?;
+            writer.sync_all().map_err(|err| petalfall_base::Error::Io {
+                path: tmp_path.clone(),
+                source: err,
+            })?;
+            Ok((lower_hex(&hasher.finalize()), copied))
+        })();
+
+        let (actual_sha256, copied_bytes) = match copy_result {
+            Ok(pair) => pair,
+            Err(err) => {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(err);
+            }
+        };
+
+        if copied_bytes != expected_size || actual_sha256 != expected_sha256 {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(manifest_invalid(format!(
+                "发布过程中文件「{}」内容发生变化（期望 {} 字节 / {}，实际 {} 字节 / {}），已中止发布",
+                source.display(),
+                expected_size,
+                expected_sha256,
+                copied_bytes,
+                actual_sha256
+            )));
+        }
+
+        if let Err(err) = std::fs::rename(&tmp_path, &target_path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(petalfall_base::Error::Io {
+                path: target_path,
+                source: err,
+            }
+            .into());
+        }
+        Ok(())
+    })
+    .await?
 }
 
 fn lower_hex(bytes: &[u8]) -> String {
@@ -1549,7 +1755,7 @@ mod tests {
     const FABRIC_JSON: &str = r#"{"id":"publish-fixture","inheritsFrom":"1.21.1","type":"release",
         "mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient",
         "libraries":[{"name":"net.fabricmc:fabric-loader:0.16.10"}]}"#;
-    const PASSPHRASE: &str = "s05-test-passphrase";
+    const PASSPHRASE: &str = "publish-test-passphrase";
 
     struct PublishFixture {
         _tmp: tempfile::TempDir,
@@ -2028,5 +2234,383 @@ mod tests {
             err,
             CoreError::SignedSync(SignedSyncError::BackupRequired)
         ));
+    }
+
+    fn modrinth_version_with_status(
+        id: &str,
+        project: &str,
+        file: &str,
+        bytes: &[u8],
+        url: &str,
+        status: Option<&str>,
+    ) -> serde_json::Value {
+        let mut obj = modrinth_version_json(id, project, file, bytes, url);
+        match status {
+            Some(s) => {
+                obj["status"] = serde_json::Value::String(s.to_owned());
+            }
+            None => {
+                obj.as_object_mut().unwrap().remove("status");
+            }
+        }
+        obj
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn toctou_source_mutation_aborts_without_polluting_destination_or_state() {
+        let fx = setup_fixture().await;
+        let original = b"original-config-bytes".to_vec();
+        let orig_hash = sha256_hex_bytes(&original);
+        fx.write("config/mutable.toml", &original);
+
+        // 先单独核验 hash_planned_file 返回实际读取字节数，不受 PlannedFile.size 过期值影响。
+        let stale_planned = PlannedFile {
+            path: SafeRelativePath::new("config/mutable.toml").unwrap(),
+            source: fx.version_dir.join("config/mutable.toml"),
+            size: 999_999,
+            content: None,
+        };
+        let (h256, _h1, actual_size) = hash_planned_file(&stale_planned).await.unwrap();
+        assert_eq!(h256, orig_hash);
+        assert_eq!(actual_size, original.len() as u64);
+
+        let mut opts = base_options("https://pack.example.org/manifest.json", None);
+        opts.include = vec!["config".into()];
+        opts.policies = BTreeMap::from([("config".into(), SyncPolicy::Soft)]);
+        opts.groups.clear();
+        opts.file_groups.clear();
+
+        let dest = fx.root.join("out-toctou");
+        let mutated_path = fx.version_dir.join("config/mutable.toml");
+        let err = fx
+            .petalfall
+            .publish_pack_with_hook(ID, &opts, PASSPHRASE, &dest, None, move || {
+                // 模拟在哈希与写出之间文件被篡改。
+                std::fs::write(&mutated_path, b"tampered-after-hash-content").unwrap();
+                Ok(())
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            CoreError::SignedSync(SignedSyncError::Manifest(SyncManifestError::Invalid(_)))
+        ));
+
+        // 目标目录中既不能有被篡改的最终哈希文件，也不能残留 .tmp 文件或 manifest.json。
+        let target_dir = dest.join("files").join(&orig_hash[..2]);
+        assert!(!target_dir.join(&orig_hash).exists());
+        if target_dir.exists() {
+            let leftovers: Vec<_> = std::fs::read_dir(&target_dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            assert!(
+                leftovers.is_empty(),
+                "失败后不应残留临时文件：{leftovers:?}"
+            );
+        }
+        assert!(!dest.join("manifest.json").exists());
+
+        // 本机 state.json 未被污染（serial 仍为 0，published_files 为空）。
+        let state = read_publisher(fx.petalfall.data_dir(), "lotus-pack")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(state.serial, 0);
+        assert!(state.published_files.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn concurrent_publishes_serialize_and_external_state_drift_aborts() {
+        let fx = setup_fixture().await;
+        fx.write("config/a.toml", b"a=1\n");
+
+        let mut opts = base_options("https://pack.example.org/manifest.json", None);
+        opts.include = vec!["config".into()];
+        opts.policies = BTreeMap::from([("config".into(), SyncPolicy::Soft)]);
+        opts.groups.clear();
+        opts.file_groups.clear();
+
+        // 1. 同一 pack_id 并发两次发布应由进程内锁串行，产出严格递增的 serial 1 与 2。
+        let pf1 = fx.petalfall.clone();
+        let pf2 = fx.petalfall.clone();
+        let opts1 = opts.clone();
+        let opts2 = opts.clone();
+        let dest1 = fx.root.join("out-conc-1");
+        let dest2 = fx.root.join("out-conc-2");
+
+        let (res1, res2) = tokio::join!(
+            pf1.publish_pack(ID, &opts1, PASSPHRASE, &dest1, None),
+            pf2.publish_pack(ID, &opts2, PASSPHRASE, &dest2, None),
+        );
+        let mut serials = vec![res1.unwrap().serial, res2.unwrap().serial];
+        serials.sort();
+        assert_eq!(serials, vec![1, 2]);
+
+        let state = read_publisher(fx.petalfall.data_dir(), "lotus-pack")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(state.serial, 2);
+
+        // 2. 模拟外部进程在发布中途改动了 state.json 的 epoch：写回前复核应拒绝覆盖。
+        let state_path = fx
+            .petalfall
+            .data_dir()
+            .join("sync-publisher")
+            .join("lotus-pack")
+            .join("state.json");
+        let dest3 = fx.root.join("out-drift");
+        let err = fx
+            .petalfall
+            .publish_pack_with_hook(ID, &opts, PASSPHRASE, &dest3, None, move || {
+                let mut disk: PublisherState =
+                    serde_json::from_slice(&std::fs::read(&state_path).unwrap()).unwrap();
+                disk.epoch += 1;
+                std::fs::write(&state_path, serde_json::to_vec_pretty(&disk).unwrap()).unwrap();
+                Ok(())
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            CoreError::SignedSync(SignedSyncError::Manifest(SyncManifestError::Invalid(_)))
+        ));
+
+        let after = read_publisher(fx.petalfall.data_dir(), "lotus-pack")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.epoch, 2, "不得覆盖外部已变更的 epoch");
+        assert_eq!(after.serial, 2, "不得把旧发布序号写回已变更的 state.json");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn non_listed_modrinth_versions_fall_back_to_owner_hosted() {
+        let fx = setup_fixture().await;
+        let listed_mod = b"listed-mod-jar".to_vec();
+        let unlisted_mod = b"unlisted-mod-jar".to_vec();
+        let archived_mod = b"archived-mod-jar".to_vec();
+        let missing_status_mod = b"missing-status-mod-jar".to_vec();
+        let listed_shader = b"listed-shader-zip".to_vec();
+        let archived_shader = b"archived-shader-zip".to_vec();
+        let missing_status_rp = b"missing-status-rp-zip".to_vec();
+
+        fx.write("mods/listed.jar", &listed_mod);
+        fx.write("mods/unlisted.jar", &unlisted_mod);
+        fx.write("mods/archived.jar", &archived_mod);
+        fx.write("mods/nostatus.jar", &missing_status_mod);
+        fx.write("shaderpacks/listed.zip", &listed_shader);
+        fx.write("shaderpacks/archived.zip", &archived_shader);
+        fx.write("resourcepacks/nostatus.zip", &missing_status_rp);
+
+        let mock_body = serde_json::json!({
+            sha1_hex_bytes(&listed_mod): modrinth_version_with_status(
+                "v1", "p1", "listed.jar", &listed_mod,
+                "https://cdn.modrinth.com/data/p1/versions/v1/listed.jar",
+                Some("listed"),
+            ),
+            sha1_hex_bytes(&unlisted_mod): modrinth_version_with_status(
+                "v2", "p2", "unlisted.jar", &unlisted_mod,
+                "https://cdn.modrinth.com/data/p2/versions/v2/unlisted.jar",
+                Some("unlisted"),
+            ),
+            sha1_hex_bytes(&archived_mod): modrinth_version_with_status(
+                "v3", "p3", "archived.jar", &archived_mod,
+                "https://cdn.modrinth.com/data/p3/versions/v3/archived.jar",
+                Some("archived"),
+            ),
+            sha1_hex_bytes(&missing_status_mod): modrinth_version_with_status(
+                "v4", "p4", "nostatus.jar", &missing_status_mod,
+                "https://cdn.modrinth.com/data/p4/versions/v4/nostatus.jar",
+                None,
+            ),
+            sha1_hex_bytes(&listed_shader): modrinth_version_with_status(
+                "v5", "p5", "listed.zip", &listed_shader,
+                "https://cdn.modrinth.com/data/p5/versions/v5/listed.zip",
+                Some("listed"),
+            ),
+            sha1_hex_bytes(&archived_shader): modrinth_version_with_status(
+                "v6", "p6", "archived.zip", &archived_shader,
+                "https://cdn.modrinth.com/data/p6/versions/v6/archived.zip",
+                Some("archived"),
+            ),
+            sha1_hex_bytes(&missing_status_rp): modrinth_version_with_status(
+                "v7", "p7", "nostatus.zip", &missing_status_rp,
+                "https://cdn.modrinth.com/data/p7/versions/v7/nostatus.zip",
+                None,
+            ),
+        });
+        Mock::given(method("POST"))
+            .and(path("/version_files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(mock_body))
+            .mount(&fx.server)
+            .await;
+
+        let preview = fx.petalfall.preview_pack_publish(ID).await.unwrap();
+        let sources: HashMap<&str, FileSource> = preview
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.source))
+            .collect();
+        assert_eq!(sources["mods/listed.jar"], FileSource::Platform);
+        assert_eq!(sources["shaderpacks/listed.zip"], FileSource::Platform);
+        assert_eq!(sources["mods/unlisted.jar"], FileSource::Owner);
+        assert_eq!(sources["mods/archived.jar"], FileSource::Owner);
+        assert_eq!(sources["mods/nostatus.jar"], FileSource::Owner);
+        assert_eq!(sources["shaderpacks/archived.zip"], FileSource::Owner);
+        assert_eq!(sources["resourcepacks/nostatus.zip"], FileSource::Owner);
+
+        let mut opts = base_options("https://pack.example.org/manifest.json", None);
+        opts.include = vec!["mods".into(), "shaderpacks".into(), "resourcepacks".into()];
+        opts.policies = BTreeMap::from([
+            ("mods".into(), SyncPolicy::Managed),
+            ("shaderpacks".into(), SyncPolicy::Soft),
+            ("resourcepacks".into(), SyncPolicy::Soft),
+        ]);
+        opts.groups.clear();
+        opts.file_groups.clear();
+
+        let dest = fx.root.join("out-status");
+        let outcome = fx
+            .petalfall
+            .publish_pack(ID, &opts, PASSPHRASE, &dest, None)
+            .await
+            .unwrap();
+        assert_eq!(outcome.platform_files, 2);
+        assert_eq!(outcome.owner_files, 5);
+        assert_eq!(outcome.new_files, 5);
+
+        // 非 listed 文件都必须落到 files/ 下供服主自托管。
+        for bytes in [
+            &unlisted_mod,
+            &archived_mod,
+            &missing_status_mod,
+            &archived_shader,
+            &missing_status_rp,
+        ] {
+            let h = sha256_hex_bytes(bytes);
+            assert!(dest.join("files").join(&h[..2]).join(&h).is_file());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn destination_symlink_and_late_occupation_are_rejected() {
+        let fx = setup_fixture().await;
+        fx.write("config/a.toml", b"a=1\n");
+
+        // 1. 指向空目录的符号链接或目录联接必须被 ensure_destination_empty 拒绝。
+        let real_empty = fx.root.join("real-empty");
+        std::fs::create_dir_all(&real_empty).unwrap();
+        let link_dest = fx.root.join("linked-dest");
+        #[cfg(windows)]
+        {
+            let status = std::process::Command::new("cmd")
+                .args([
+                    "/C",
+                    "mklink",
+                    "/J",
+                    &link_dest.to_string_lossy(),
+                    &real_empty.to_string_lossy(),
+                ])
+                .status()
+                .unwrap();
+            assert!(status.success(), "测试夹具创建目录联接失败");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&real_empty, &link_dest).unwrap();
+        }
+        let err = ensure_destination_empty(&link_dest).await.unwrap_err();
+        assert!(matches!(
+            err,
+            CoreError::SignedSync(SignedSyncError::DestinationNotEmpty(_))
+        ));
+
+        // 2. 写盘前窗口期内目标目录被占用时，二次检查必须拒绝写出。
+        let mut opts = base_options("https://pack.example.org/manifest.json", None);
+        opts.include = vec!["config".into()];
+        opts.policies = BTreeMap::from([("config".into(), SyncPolicy::Soft)]);
+        opts.groups.clear();
+        opts.file_groups.clear();
+
+        let late_dest = fx.root.join("late-occupied");
+        let late_dest_hook = late_dest.clone();
+        let err = fx
+            .petalfall
+            .publish_pack_with_hook(ID, &opts, PASSPHRASE, &late_dest, None, move || {
+                std::fs::create_dir_all(&late_dest_hook).unwrap();
+                std::fs::write(late_dest_hook.join("intruder.txt"), b"x").unwrap();
+                Ok(())
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            CoreError::SignedSync(SignedSyncError::DestinationNotEmpty(_))
+        ));
+        assert!(!late_dest.join("manifest.json").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn partial_batch_failure_preserves_earlier_modrinth_zip_hits() {
+        use std::sync::atomic::AtomicUsize;
+
+        struct FirstBatchOkSecondFails {
+            calls: AtomicUsize,
+            by_sha1: HashMap<String, (String, Vec<u8>)>,
+        }
+
+        impl wiremock::Respond for FirstBatchOkSecondFails {
+            fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+                let n = self.calls.fetch_add(1, Ordering::SeqCst);
+                if n > 0 {
+                    return ResponseTemplate::new(500);
+                }
+                let body: serde_json::Value = request.body_json().unwrap();
+                let first_hash = body["hashes"][0].as_str().unwrap().to_owned();
+                let (name, bytes) = &self.by_sha1[&first_hash];
+                let url = format!("https://cdn.modrinth.com/data/pbatch/versions/v1/{name}");
+                let resp = serde_json::json!({
+                    first_hash: modrinth_version_json("v1", "pbatch", name, bytes, &url),
+                });
+                ResponseTemplate::new(200).set_body_json(resp)
+            }
+        }
+
+        let fx = setup_fixture().await;
+        let mut by_sha1: HashMap<String, (String, Vec<u8>)> = HashMap::new();
+        for i in 0..=HASHES_BATCH {
+            let name = format!("rp-{i:04}.zip");
+            let bytes = format!("resourcepack-content-{i:04}").into_bytes();
+            fx.write(&format!("resourcepacks/{name}"), &bytes);
+            by_sha1.insert(sha1_hex_bytes(&bytes), (name, bytes));
+        }
+
+        Mock::given(method("POST"))
+            .and(path("/version_files"))
+            .respond_with(FirstBatchOkSecondFails {
+                calls: AtomicUsize::new(0),
+                by_sha1,
+            })
+            .mount(&fx.server)
+            .await;
+
+        let preview = fx.petalfall.preview_pack_publish(ID).await.unwrap();
+        let platform_hits = preview
+            .files
+            .iter()
+            .filter(|f| f.source == FileSource::Platform)
+            .count();
+        let owner_hits = preview
+            .files
+            .iter()
+            .filter(|f| f.source == FileSource::Owner)
+            .count();
+        assert_eq!(
+            platform_hits, 1,
+            "第一批已命中的平台文件不应因后续批次失败被丢弃"
+        );
+        assert_eq!(owner_hits, HASHES_BATCH);
     }
 }
