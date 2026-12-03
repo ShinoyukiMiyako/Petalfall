@@ -291,14 +291,14 @@ describe("整合包安装面板：平台链接订阅参数与包哈希校验", (
     }));
   }
 
-  function renderWithSubscribe(subscribe: DiscoverSubscribe) {
+  function renderWithSubscribe(subscribe: DiscoverSubscribe, versions: ResourceResult<ModVersionList> = VERSIONS) {
     return render(
       <LauncherProvider>
         <ShellProvider>
           <ModpackPanel
             detail={DETAIL}
             origins={[]}
-            versions={VERSIONS}
+            versions={versions}
             pinned={null}
             onPin={() => undefined}
             online
@@ -384,5 +384,48 @@ describe("整合包安装面板：平台链接订阅参数与包哈希校验", (
     await flush();
 
     expect(failedNotes()).toEqual([`${PACK_LINK_COPY.hashMismatchTitle}${PACK_LINK_COPY.hashMismatchBody}`]);
+  });
+
+  it("带指定版本打开详情且版本列表仍在加载时，绝不回退到默认最新版并禁用安装按钮", async () => {
+    const versionUrl = `https://modrinth.com/modpack/sakura/version/mp-1#petalfall-pack=${HASH}`;
+    mockPreview({ version_id: "mp-1", version_label: "1.0.0", pack_hash_prefix: HASH, pack_hash_matches: null, input_url: versionUrl });
+    const loadingVersions: ResourceResult<ModVersionList> = {
+      status: "loading",
+      data: undefined,
+      error: null,
+      refreshing: false,
+      reload: () => undefined,
+      refresh: () => undefined,
+    };
+    view = renderWithSubscribe(
+      {
+        url: versionUrl,
+        versionId: "mp-1",
+        packHash: HASH,
+        follow: "prompt",
+      },
+      loadingVersions,
+    );
+    await flush();
+
+    expect(footerButton(MODPACK_COPY.install).disabled).toBe(true);
+    expect(document.querySelector("aside")?.textContent).toContain(PACK_LINK_COPY.subscribedVersionLoading);
+    expect(callsOf(ipc, "summarize_platform_modpack")).toEqual([]);
+  });
+
+  it("带指定版本打开详情但版本列表不含该版本时，绝不静默回退到默认最新版，给出缺失提示并禁用安装", async () => {
+    const versionUrl = `https://modrinth.com/modpack/sakura/version/mp-missing#petalfall-pack=${HASH}`;
+    mockPreview({ version_id: "mp-missing", version_label: "0.9.0", pack_hash_prefix: HASH, pack_hash_matches: null, input_url: versionUrl });
+    view = renderWithSubscribe({
+      url: versionUrl,
+      versionId: "mp-missing",
+      packHash: HASH,
+      follow: "prompt",
+    });
+    await flush();
+
+    expect(footerButton(MODPACK_COPY.install).disabled).toBe(true);
+    expect(document.querySelector("aside")?.textContent).toContain(PACK_LINK_COPY.subscribedVersionMissing);
+    expect(callsOf(ipc, "summarize_platform_modpack")).toEqual([]);
   });
 });

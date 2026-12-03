@@ -3,9 +3,11 @@
 
 import { dataFormatUnreadableText, gameDirDataTooNewText } from "../copy/data-format";
 import { INSTANCE_IN_USE_COPY } from "../copy/flows";
+import { fileUnavailableText } from "../copy/pack-source";
 import { instanceBusyFromError, isInstanceBusy } from "../domain/instance-busy";
 import { IpcError, isIpcError, UNKNOWN_ERROR_CODE } from "../ipc/errors";
 import { DATA_FORMAT_UNREADABLE_ERROR_CODE, GAME_DIR_DATA_TOO_NEW_ERROR_CODE, parseDataFormatUnreadable, parseGameDirDataTooNew, type DataFormatUnreadableDto, type GameDirDataTooNewDto } from "../ipc/instances";
+import { PACK_FILE_UNAVAILABLE } from "../ipc/modpack";
 import type { UpdateSourceFailureDto, UpdateSourceFailureKind } from "../ipc/system";
 
 function numericDetail(detail: unknown, key: string): number | null {
@@ -93,6 +95,19 @@ export function sourceFailuresOf(error: unknown): UpdateSourceFailureDto[] {
   return sources;
 }
 
+/** 整合包引用的文件在平台上已不可用：用统一中文说明替代后端原文，避免暴露英文状态码（如 withdrawn）。 */
+function packFileUnavailableReason(error: IpcError): string | null {
+  if (error.code !== PACK_FILE_UNAVAILABLE) return null;
+  const detail = error.detail;
+  const state = typeof detail === "object" && detail !== null ? (detail as Record<string, unknown>).state : undefined;
+  return fileUnavailableText(typeof state === "string" ? state : "");
+}
+
+/** 后端以 pack_file_unavailable 拒绝时返回统一中文说明；其余错误为 null。 */
+export function packFileUnavailableOf(error: unknown): string | null {
+  return isIpcError(error) ? packFileUnavailableReason(error) : null;
+}
+
 export function describeError(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
   if (!isIpcError(error)) return error.message;
@@ -100,6 +115,8 @@ export function describeError(error: unknown): string {
   if (inUse !== null) return inUse;
   const dataFormat = dataFormatReason(error);
   if (dataFormat !== null) return dataFormat;
+  const fileUnavailable = packFileUnavailableReason(error);
+  if (fileUnavailable !== null) return fileUnavailable;
   const xerr = numericDetail(error.detail, "xerr");
   if (xerr !== null) return `${error.message}（XErr ${xerr}）`;
   const status = numericDetail(error.detail, "status");
@@ -136,7 +153,10 @@ export function itemFailureReason(record: { code: string; message: string; detai
 export function errorRecord(error: unknown): { code: string; message: string } {
   if (isIpcError(error)) {
     const inUse = inUseReason(error);
-    return { code: error.code, message: inUse === null ? error.message : inUse };
+    if (inUse !== null) return { code: error.code, message: inUse };
+    const fileUnavailable = packFileUnavailableReason(error);
+    if (fileUnavailable !== null) return { code: error.code, message: fileUnavailable };
+    return { code: error.code, message: error.message };
   }
   if (error instanceof Error) return { code: UNKNOWN_ERROR_CODE, message: error.message };
   return { code: UNKNOWN_ERROR_CODE, message: String(error) };

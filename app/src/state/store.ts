@@ -112,11 +112,12 @@ import { forgetBisectOutcome } from "./crash-bisect";
 import { describeError, errorRecord, gameDirDataRejectionOf, itemFailureReason } from "./errors";
 import { MANUAL_LOGIN, type DeviceLogin, type LoginIntent, type LoginKind, type LoginState } from "./login";
 import { network as appNetwork, type NetworkMonitor } from "./online";
-import { askPackGate, requestAutoFollow } from "./pack-gate";
+import { askPackGate, cancelPackGateFor, renamePackGatePrompt, requestAutoFollow } from "./pack-gate";
 import { MODPACK_SUMMARY_RESOURCE } from "./queries/discover";
 import { LAUNCHER_SETTINGS_RESOURCE } from "./queries/foreign";
 import { MODPACK_HISTORY_RESOURCE, MODPACK_PLAN_RESOURCE, MODPACK_VERSIONS_RESOURCE, modpackHistoryKey } from "./queries/modpack";
 import { MODPACK_SYNC_STATUS_RESOURCE, MODPACK_UPDATE_RESOURCE, modpackSyncStatusKey } from "./queries/modpack-follow";
+import { requestModpackVersion } from "./queries/pack-link";
 import { invalidate as invalidateResources, resources } from "./resource";
 import type { Route } from "./route";
 import { activeSession, gameDirectoryBusy, launchAdmission, sessionById, sessionOf } from "./selectors";
@@ -1711,7 +1712,9 @@ export class LauncherStore {
   /** 每次启动前整合包检查的自增令牌，用于丢弃已被取消或跳过的过时结果。 */
   private packCheckSeq = 0;
   /** 正在检查的实例对应的启动上下文，供「跳过检查」立刻切换为本地核对。 */
-  private readonly packCheckContext = new Map<string, { account: Account; quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean }>();
+  private readonly packCheckContext = new Map<string, { accountUuid: string; quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean }>();
+  /** 正在展示门禁卡或执行门禁后续动作的实例集合，防止等待期间同实例重入启动。 */
+  private readonly packGatePending = new Set<string>();
   /** 平台连不上的放行通知，每个平台一次运行只提示一次。 */
   private readonly notifiedUnreachablePlatforms = new Set<Platform>();
 
@@ -2841,10 +2844,15 @@ export class LauncherStore {
       this.trackFailureToast(this.pushToast("error", copy.title, copy.body, { label: TASK_TOAST.retryAction, run: () => this.actions.retryTask(task.id), errorTitle }), [task.id]);
       return;
     }
-    // 整合包的就地更新同属 modpack 类别，但不是导入：启动前自动更新失败或含需要手动下载的文件时单独成条
+    // 整合包的就地更新同属 modpack 类别，但不是导入：启动前自动更新/回滚失败或含需要手动下载的文件时单独成条
     if (task.kind === "modpack" && MODPACK_SYNC_COMMANDS.has(task.spec.command)) {
       const meta = this.raw.taskMeta[task.id];
       if (meta?.type === "modpack_update" && meta.launchAfter !== undefined) {
+        if (meta.op === "rollback") {
+          const action: ToastAction = { label: PACK_GATE_COPY.rollbackFailed.viewDetail, to: { page: "tasks", filter: "failed" } };
+          this.trackFailureToast(this.pushToast("error", PACK_GATE_COPY.rollbackFailed.title(meta.instanceId), reason, action), [task.id]);
+          return;
+        }
         const launchAfter = meta.launchAfter;
         const action: ToastAction =
           error.blocked_files !== undefined
@@ -3047,10 +3055,17 @@ export class LauncherStore {
         packEntryHints: renameRecordKey(raw.packEntryHints, from, to),
       };
     });
-    const ctx = this.packCheckContext.get(from);
-    if (ctx !== undefined) {
-      this.packCheckContext.delete(from);
-      this.packCheckContext.set(to, ctx);
+    const currentDir = this.raw.settings === null ? null : this.raw.settings.gameDir;
+    if (dir === null || currentDir === null || sameGameDir(dir, currentDir)) {
+      const ctx = this.packCheckContext.get(from);
+      if (ctx !== undefined) {
+        this.packCheckContext.delete(from);
+        this.packCheckContext.set(to, ctx);
+      }
+      if (this.packGatePending.delete(from)) {
+        this.packGatePending.add(to);
+      }
+      renamePackGatePrompt(from, to);
     }
   }
 
@@ -3452,10 +3467,16 @@ export class LauncherStore {
    * 「修复并启动」；没有账户先登录，登录后带着同一个 quickPlay 继续；账户正被另一局用着时先弹同号确认。
    * sameAccountConfirmed：玩家已在同号确认里点了启动，这一遍只跳过同号这一步，其余照判。
    */
-  private async requestLaunch(id: string, quickPlay: launchIpc.QuickPlayArg | null, sameAccountConfirmed = false, gateMode: GateMode = "full"): Promise<void> {
+  /** 启动前通用前置拦截：确认实例存在、无重入、非安装/损坏、准入通过、有活动账户且通过同号校验。返回 null 表示已拦截或已转入修复/登录/同号弹窗。 */
+  private async launchPreflight(
+    id: string,
+    quickPlay: launchIpc.QuickPlayArg | null,
+    sameAccountConfirmed: boolean,
+    confirmedAccountUuid: string | null,
+  ): Promise<{ inst: InstanceSummary; account: Account } | null> {
     const inst = this.instance(id);
-    // 同一实例在多个入口上点启动或正在做启动前检查，只有第一次生效
-    if (activeSession(this.raw, id) !== null || this.raw.packChecks[id] !== undefined) return;
+    // 同一实例在多个入口上点启动或正在做启动前检查/门禁确认，只有第一次生效
+    if (activeSession(this.raw, id) !== null || this.raw.packChecks[id] !== undefined || this.packGatePending.has(id)) return null;
     const refusal = this.launchRefusal(inst, quickPlay);
     if (refusal !== null) throw new Error(refusal);
     // 排在转修复之前：被挡时玩家点的是启动，报出挡路的原因，不改成悄悄排一个补全
@@ -3463,50 +3484,77 @@ export class LauncherStore {
     if (admission !== null) throw new Error(LAUNCH_COPY.admission(admission));
     if (inst.status === "broken") {
       await this.actions.repairInstance(id, { launchAfter: true });
-      return;
+      return null;
     }
     const account = this.currentAccount();
     if (account === null) {
       this.set({ login: { kind: "no_account", intent: { kind: "launch", instanceId: id, quickPlay } } });
-      return;
+      return null;
     }
-    if (!sameAccountConfirmed) {
+    const confirmedForCurrentAccount = sameAccountConfirmed && (confirmedAccountUuid === null || account.uuid === confirmedAccountUuid);
+    if (!confirmedForCurrentAccount) {
       const shared = sameAccountSession(this.raw, account);
       if (shared !== null) {
         this.set({ launchPrompt: { instanceId: id, sharedWith: shared.instanceId, accountName: account.name, quickPlay } });
-        return;
+        return null;
       }
     }
+    return { inst, account };
+  }
+
+  private async requestLaunch(id: string, quickPlay: launchIpc.QuickPlayArg | null, sameAccountConfirmed = false, gateMode: GateMode = "full"): Promise<void> {
+    const ready = await this.launchPreflight(id, quickPlay, sameAccountConfirmed, null);
+    if (ready === null) return;
+    const { inst, account } = ready;
     if (inst.modpack !== null && inst.modpack.platform !== null && inst.modpack.projectId !== null) {
-      await this.runPackGate(id, account, quickPlay, sameAccountConfirmed, gateMode);
+      await this.runPackGate(id, account.uuid, quickPlay, sameAccountConfirmed, gateMode);
       return;
     }
     await this.startLaunch(id, account, quickPlay, false);
   }
 
-  /** 启动前整合包检查：以 token 隔离取消与跳过；结果落定后按结论放行、排更新或挂出门禁卡。 */
+  /** 门禁检查或门禁卡等待结束后放行启动：重走实例存在/状态/准入/账户与同号校验，绝不沿用等待前的旧实例名或旧账户。 */
+  private async launchAfterPackGate(
+    id: string,
+    quickPlay: launchIpc.QuickPlayArg | null,
+    sameAccountConfirmed: boolean,
+    confirmedAccountUuid: string,
+  ): Promise<void> {
+    const ready = await this.launchPreflight(id, quickPlay, sameAccountConfirmed, confirmedAccountUuid);
+    if (ready === null) return;
+    await this.startLaunch(ready.inst.id, ready.account, quickPlay, false);
+  }
+
+  /** 启动前整合包检查：以 token 隔离取消与跳过，以 renamedSince 追踪在途改名；结果落定后按结论放行、排更新或挂出门禁卡。 */
   private async runPackGate(
     id: string,
-    account: Account,
+    accountUuid: string,
     quickPlay: launchIpc.QuickPlayArg | null,
     sameAccountConfirmed: boolean,
     mode: GateMode,
   ): Promise<void> {
+    const renameMark = this.renames.length;
+    const currentId = () => this.renamedSince(id, renameMark);
     const token = ++this.packCheckSeq;
     const startedAt = Date.now();
-    this.packCheckContext.set(id, { account, quickPlay, sameAccountConfirmed });
+    this.packCheckContext.set(id, { accountUuid, quickPlay, sameAccountConfirmed });
     this.set((raw) => ({ packChecks: { ...raw.packChecks, [id]: { quickPlay, startedAt, token } } }));
     let verdict: PackGateVerdictDto;
     try {
       verdict = await packGateIpc.packGateCheck(id, mode);
     } catch (error) {
-      if (this.disposed || this.raw.packChecks[id]?.token !== token) return;
-      this.clearPackCheck(id, token);
+      const curId = currentId();
+      if (this.disposed || this.raw.packChecks[curId]?.token !== token) return;
+      this.clearPackCheck(curId, token);
       throw error;
     }
-    if (this.disposed || this.raw.packChecks[id]?.token !== token) return;
-    this.clearPackCheck(id, token);
-    await this.applyPackGateVerdict(id, account, quickPlay, sameAccountConfirmed, verdict);
+    const curId = currentId();
+    if (this.disposed || this.raw.packChecks[curId]?.token !== token) return;
+    const needsPrompt = verdict.kind === "confirm" || verdict.kind === "takedown" || verdict.kind === "blocked";
+    // 进入门禁卡等待前先占住 packGatePending，再清 packChecks，保证重入拦截无空窗
+    if (needsPrompt) this.packGatePending.add(curId);
+    this.clearPackCheck(curId, token);
+    await this.applyPackGateVerdict(id, renameMark, accountUuid, quickPlay, sameAccountConfirmed, verdict);
   }
 
   private clearPackCheck(id: string, token?: number): void {
@@ -3524,7 +3572,7 @@ export class LauncherStore {
   private async skipPackCheck(id: string): Promise<void> {
     const ctx = this.packCheckContext.get(id);
     if (this.raw.packChecks[id] === undefined || ctx === undefined) return;
-    await this.runPackGate(id, ctx.account, ctx.quickPlay, ctx.sameAccountConfirmed, "local_only");
+    await this.runPackGate(id, ctx.accountUuid, ctx.quickPlay, ctx.sameAccountConfirmed, "local_only");
   }
 
   private handlePackGateNotice(id: string, notice: PackGateNoticeDto | null): void {
@@ -3601,79 +3649,123 @@ export class LauncherStore {
     this.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: { command: UPDATE_MODPACK_COMMAND, args } }, "update", launchAfter);
   }
 
-  private async enqueueGateRollback(id: string, launchAfter: { quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean }): Promise<void> {
-    const inst = this.instance(id);
-    const syncStatus = await modpackSyncIpc.modpackSyncStatus(id);
+  private async enqueueGateRollback(id: string, renameMark: number, launchAfter: { quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean }): Promise<void> {
+    const beforeId = this.renamedSince(id, renameMark);
+    this.instance(beforeId);
+    if (this.sessionActiveFor(beforeId)) throw new Error(`「${beforeId}」的游戏正在运行，先结束游戏`);
+    const syncStatus = await modpackSyncIpc.modpackSyncStatus(beforeId);
+    if (this.disposed) return;
+    const curId = this.renamedSince(id, renameMark);
+    const inst = this.instance(curId);
+    if (this.sessionActiveFor(curId)) throw new Error(`「${curId}」的游戏正在运行，先结束游戏`);
     const target = syncStatus.rollback_target;
-    if (target === null) throw new Error(`实例 ${id} 没有可回退的整合包备份`);
+    if (target === null) throw new Error(`实例 ${curId} 没有可回退的整合包备份`);
     const packName = inst.modpack?.name ?? inst.name;
     const title = TASK_TEXT.modpackRollbackTitle(thirdPartyPlain(packName, "project_name"));
-    const detail = TASK_TEXT.modpackUpdateDetail(packVersion(inst.modpack?.version ?? null), packVersion(target.version.version_number), id);
-    const args = { id, backupId: target.backup_id, allowUnlisted: true };
-    this.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: { command: ROLLBACK_MODPACK_COMMAND, args } }, "rollback", launchAfter);
+    const detail = TASK_TEXT.modpackUpdateDetail(packVersion(inst.modpack?.version ?? null), packVersion(target.version.version_number), curId);
+    const args = { id: curId, backupId: target.backup_id, allowUnlisted: true };
+    this.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: curId, spec: { command: ROLLBACK_MODPACK_COMMAND, args } }, "rollback", launchAfter);
   }
 
   private async applyPackGateVerdict(
-    id: string,
-    account: Account,
+    initialId: string,
+    renameMark: number,
+    accountUuid: string,
     quickPlay: launchIpc.QuickPlayArg | null,
     sameAccountConfirmed: boolean,
     verdict: PackGateVerdictDto,
   ): Promise<void> {
+    const currentId = () => this.renamedSince(initialId, renameMark);
     switch (verdict.kind) {
-      case "proceed":
-        this.handlePackGateNotice(id, verdict.notice);
-        await this.startLaunch(id, account, quickPlay, false);
+      case "proceed": {
+        const curId = currentId();
+        if (this.getState().instances.some((i) => i.id === curId)) {
+          this.handlePackGateNotice(curId, verdict.notice);
+        }
+        await this.launchAfterPackGate(curId, quickPlay, sameAccountConfirmed, accountUuid);
         return;
-      case "update":
-        this.enqueueGateUpdate(id, verdict.version_id, verdict.version_label, verdict.plan_digest, [], { quickPlay, sameAccountConfirmed });
+      }
+      case "update": {
+        const curId = currentId();
+        if (this.sessionActiveFor(curId)) return;
+        this.enqueueGateUpdate(curId, verdict.version_id, verdict.version_label, verdict.plan_digest, [], { quickPlay, sameAccountConfirmed });
         return;
+      }
       case "confirm":
       case "takedown":
       case "blocked": {
-        const choice = await askPackGate({ instanceId: id, verdict });
-        if (this.disposed || choice === "cancel") return;
-        if (choice === "update_and_launch" && verdict.kind === "confirm") {
-          this.enqueueGateUpdate(
-            id,
-            verdict.version_id,
-            verdict.version_label,
-            verdict.plan_digest,
-            verdict.reasons.map((r) => r.key),
-            { quickPlay, sameAccountConfirmed },
-          );
-          return;
-        }
-        if (choice === "launch_current") {
-          await this.startLaunch(id, account, quickPlay, false);
-          return;
-        }
-        if (choice === "roll_back") {
-          await this.enqueueGateRollback(id, { quickPlay, sameAccountConfirmed });
-          return;
-        }
-        if (choice === "use_latest") {
-          invalidateResources(`${MODPACK_UPDATE_RESOURCE}:${id}`);
-          invalidateResources(`${MODPACK_VERSIONS_RESOURCE}:${id}`);
-          return;
-        }
-        if (choice === "launch_anyway") {
-          const untilMs = await packGateIpc.packGateAcknowledgeTakedown(id);
-          const hint = PACK_GATE_COPY.notice.takedownAcknowledgedHint(formatDate(untilMs));
-          this.set((raw) => ({ packEntryHints: { ...raw.packEntryHints, [id]: hint } }));
-          await this.startLaunch(id, account, quickPlay, false);
-          return;
-        }
-        if (choice === "detach") {
-          const outcome = await packGateIpc.detachModpack(id);
-          this.modsChanged(id);
-          for (const prefix of [MODPACK_VERSIONS_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_UPDATE_RESOURCE]) {
-            invalidateResources(`${prefix}:${id}`);
+        let holdingPending = true;
+        const releasePending = () => {
+          if (!holdingPending) return;
+          holdingPending = false;
+          this.packGatePending.delete(currentId());
+        };
+        try {
+          const choice = await askPackGate({ instanceId: currentId(), verdict });
+          const curId = currentId();
+          if (this.disposed || choice === "cancel") return;
+          if (choice === "update_and_launch" && verdict.kind === "confirm") {
+            if (this.sessionActiveFor(curId)) return;
+            this.enqueueGateUpdate(
+              curId,
+              verdict.version_id,
+              verdict.version_label,
+              verdict.plan_digest,
+              verdict.reasons.map((r) => r.key),
+              { quickPlay, sameAccountConfirmed },
+            );
+            return;
           }
-          this.set((raw) => ({ packEntryHints: omitRecordKey(raw.packEntryHints, id) }));
-          await this.fetchInstances();
-          this.pushToast("success", PACK_GATE_COPY.detached.title, PACK_GATE_COPY.detached.body(outcome.disabled));
-          return;
+          if (choice === "launch_current") {
+            releasePending();
+            await this.launchAfterPackGate(curId, quickPlay, sameAccountConfirmed, accountUuid);
+            return;
+          }
+          if (choice === "roll_back") {
+            await this.enqueueGateRollback(initialId, renameMark, { quickPlay, sameAccountConfirmed });
+            return;
+          }
+          if (choice === "use_latest") {
+            invalidateResources(`${MODPACK_UPDATE_RESOURCE}:${curId}`);
+            invalidateResources(`${MODPACK_VERSIONS_RESOURCE}:${curId}`);
+            if (verdict.kind === "takedown" && verdict.latest !== null) {
+              requestModpackVersion(curId, {
+                versionId: verdict.latest.version_id,
+                versionLabel: verdict.latest.version_label,
+                packHash: null,
+              });
+            }
+            return;
+          }
+          if (choice === "launch_anyway") {
+            this.instance(curId);
+            const untilMs = await packGateIpc.packGateAcknowledgeTakedown(curId);
+            if (this.disposed) return;
+            const afterAckId = currentId();
+            if (this.getState().instances.some((i) => i.id === afterAckId)) {
+              const hint = PACK_GATE_COPY.notice.takedownAcknowledgedHint(formatDate(untilMs));
+              this.set((raw) => ({ packEntryHints: { ...raw.packEntryHints, [afterAckId]: hint } }));
+            }
+            releasePending();
+            await this.launchAfterPackGate(afterAckId, quickPlay, sameAccountConfirmed, accountUuid);
+            return;
+          }
+          if (choice === "detach") {
+            this.instance(curId);
+            const outcome = await packGateIpc.detachModpack(curId);
+            if (this.disposed) return;
+            const afterDetachId = currentId();
+            this.modsChanged(afterDetachId);
+            for (const prefix of [MODPACK_VERSIONS_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_UPDATE_RESOURCE]) {
+              invalidateResources(`${prefix}:${afterDetachId}`);
+            }
+            this.set((raw) => ({ packEntryHints: omitRecordKey(raw.packEntryHints, afterDetachId) }));
+            await this.fetchInstances();
+            this.pushToast("success", PACK_GATE_COPY.detached.title, PACK_GATE_COPY.detached.body(outcome.disabled));
+            return;
+          }
+        } finally {
+          releasePending();
         }
       }
     }
@@ -4214,6 +4306,9 @@ export class LauncherStore {
       },
       async deleteInstance(id, worldCount) {
         if (store.sessionActiveFor(id)) throw new Error(`「${id}」的游戏正在运行，先结束游戏`);
+        store.cancelPackCheck(id);
+        cancelPackGateFor(id);
+        store.packGatePending.delete(id);
         // 取消排队中的新建任务后占位项随之消失，先记下它是不是占位
         const placeholder = store.instance(id).placeholder;
         const doomed = store.raw.tasks.filter((t) => isActiveTask(t) && t.instanceId === id).map((t) => t.id);
@@ -4236,6 +4331,8 @@ export class LauncherStore {
         const ended = sessionOf(store.raw, id);
         if (ended !== null) store.removeSession(ended.taskId);
         store.cancelPackCheck(id);
+        cancelPackGateFor(id);
+        store.packGatePending.delete(id);
         store.set((raw) => ({ toasts: detachToasts(raw.toasts, id), packEntryHints: omitRecordKey(raw.packEntryHints, id) }));
         // 之后在这个目录里再建同名实例，不能挂上旧实例的排查结论
         forgetBisectOutcome(store.currentGameDir(), id);

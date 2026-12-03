@@ -57,6 +57,8 @@ export interface ModpackVersionRequest {
   versionId: string;
   versionLabel: string | null;
   packHash: string | null;
+  /** 若调用方已在下载前核对过哈希（如 Modrinth 链接解析），可传入比对结果；false 时直接拦截。 */
+  packHashMatches?: boolean | null;
 }
 
 const versionRequests = new Map<string, ModpackVersionRequest>();
@@ -77,6 +79,10 @@ function subscribeVersionRequests(listener: () => void): () => void {
 export function requestModpackVersion(instanceId: string, request: ModpackVersionRequest): void {
   versionRequests.set(instanceId, request);
   notifyVersionRequests();
+}
+
+export function getModpackVersionRequest(instanceId: string): ModpackVersionRequest | null {
+  return versionRequests.get(instanceId) ?? null;
 }
 
 export function useModpackVersionRequest(instanceId: string): ModpackVersionRequest | null {

@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { PACK_GATE_COPY } from "../../../copy/pack-follow";
+import { fileUnavailableText } from "../../../copy/pack-source";
 import { THIRD_PARTY_COPY } from "../../../copy/third-party";
 import { formatDate } from "../../../domain/format";
 import { IpcError } from "../../../ipc/errors";
+import { DISTRIBUTION_BLOCKED, PACK_FILE_UNAVAILABLE, type BlockedFileDto } from "../../../ipc/modpack";
 import type { ConfirmReasonDto, ModpackPlanDto } from "../../../state/queries/modpack";
 import { modpackPlanDto, modpackVersionDto } from "../../../test/modpack-update";
 import { MODPACK_CHANGES_COPY } from "./copy";
 import {
+  checkPlanPackHash,
   choicesFor,
   formatPackLine,
   hasNewReasons,
@@ -266,5 +269,51 @@ describe("取计划失败的出路", () => {
   it("受保护的路径从 detail.path 取；没带说明后端违约，直接抛出", () => {
     expect(planFailure(new IpcError("modpack_sync_protected_path", "原文", { path: "config/../x" }), "原文")).toEqual({ kind: "protected", message: "原文", path: "config/../x" });
     expect(() => planFailure(new IpcError("modpack_sync_protected_path", "原文"), "原文")).toThrow("detail.path");
+  });
+
+  it("distribution_blocked 解析 detail.files 返回 blocked 出路，供打开手动下载清单", () => {
+    const files: BlockedFileDto[] = [
+      {
+        project_id: 925200,
+        file_id: 6001234,
+        file_name: "atm10-2.41.zip",
+        web_url: "https://www.curseforge.com/minecraft/modpacks/all-the-mods-10/files/6001234",
+        destination: "atm10-2.41.zip",
+        sha1: "a".repeat(40),
+        fingerprint: 0,
+        size: 1024,
+      },
+    ];
+    expect(planFailure(new IpcError(DISTRIBUTION_BLOCKED, "需要手动下载", { files }), "需要手动下载")).toEqual({
+      kind: "blocked",
+      message: "需要手动下载",
+      files,
+    });
+  });
+
+  it("pack_file_unavailable 经 fileUnavailableText 转成中文说明，不暴露英文状态码", () => {
+    const err = new IpcError(PACK_FILE_UNAVAILABLE, "curseforge 上的文件 925200/5512345 已不可用（withdrawn）", {
+      platform: "curseforge",
+      project_id: "925200",
+      file_id: "5512345",
+      state: "withdrawn",
+    });
+    expect(planFailure(err, err.message)).toEqual({
+      kind: "stale",
+      message: fileUnavailableText("withdrawn"),
+    });
+  });
+});
+
+describe("更新计划的包哈希前缀核对", () => {
+  const sha512 = `${"0123456789abcdef0123456789abcdef"}${"a".repeat(96)}`;
+
+  it("128 位 SHA-512 按大小写不敏感前缀匹配；不匹配返回 mismatch；非 SHA-512（如 CurseForge）返回 unverifiable", () => {
+    expect(checkPlanPackHash(sha512, null)).toBeNull();
+    expect(checkPlanPackHash(sha512, undefined)).toBeNull();
+    expect(checkPlanPackHash(sha512, "0123456789ABCDEF0123456789abcdef")).toBe("match");
+    expect(checkPlanPackHash(sha512, "ffffffffffffffffffffffffffffffff")).toBe("mismatch");
+    expect(checkPlanPackHash(`sha1:${"b".repeat(40)}`, "0123456789abcdef0123456789abcdef")).toBe("unverifiable");
+    expect(checkPlanPackHash("", "0123456789abcdef0123456789abcdef")).toBe("unverifiable");
   });
 });

@@ -126,12 +126,15 @@ function packNotices(
   summary: ResourceResult<ModpackSummaryDto>,
   restrictedDownloads: boolean,
   noGameVersion: boolean,
+  subscribedState: "loading" | "missing" | null,
   fromPack: readonly { name: string }[],
   openBlocked: (files: readonly BlockedFileDto[]) => void,
 ): PanelNotice[] {
   const notices: PanelNotice[] = [];
   const warn = { tone: "warn", reason: null, action: null } as const;
   const blockedFiles = summaryBlockedFiles(summary);
+  if (subscribedState === "missing") notices.push({ ...warn, key: "subscribed-version-missing", text: PACK_LINK_COPY.subscribedVersionMissing });
+  if (subscribedState === "loading") notices.push({ tone: "info", reason: null, action: null, key: "subscribed-version-loading", text: PACK_LINK_COPY.subscribedVersionLoading });
   if (noGameVersion) notices.push({ ...warn, key: "no-game-version", text: MODPACK_COPY.noGameVersion });
   if (packFileBlocked(detail, summary, restrictedDownloads)) {
     notices.push(
@@ -243,12 +246,15 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
   const panelReflow = useReflow<HTMLDivElement>();
 
   const list = versions.status === "ready" ? versions.data.versions : null;
-  // 版本列表拉不到时还能装详情里给出的最新版本
+  // 版本列表拉不到时还能装详情里给出的最新版本；但来自指定版本的订阅链接时，版本未就绪或不在列表中绝不静默回退到最新版
   const fallback = detail.latest_version === null ? [] : [detail.latest_version];
   const choices = list === null ? fallback : list;
   const effectivePin = pinned !== null ? pinned : subscribe === null ? null : subscribe.versionId;
   const pinnedVersion = effectivePin === null ? undefined : choices.find((v) => v.version_id === effectivePin);
-  const version = pinnedVersion === undefined ? defaultPackVersion(choices) : pinnedVersion;
+  const waitingSubscribed = pinned === null && subscribe !== null && subscribe.versionId !== null;
+  const subscribedVersionLoading = waitingSubscribed && pinnedVersion === undefined && versions.status === "loading";
+  const subscribedVersionMissing = waitingSubscribed && pinnedVersion === undefined && versions.status !== "loading";
+  const version = pinnedVersion !== undefined ? pinnedVersion : waitingSubscribed ? null : defaultPackVersion(choices);
 
   const summary = useModpackSummary(detail.platform, detail.project_id, version === null ? null : version.version_id);
   const releases = manifest.status === "ready" ? manifest.data.versions.map((v) => v.id) : null;
@@ -348,14 +354,22 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
     nav.go({ page: "instance", id: createdId, tab: "overview" });
   };
 
-  const installDisabled = version === null || facts.mcVersion === null || nameError !== null || showingPrevious || hashMismatchBlocked;
+  const installDisabled =
+    version === null ||
+    facts.mcVersion === null ||
+    nameError !== null ||
+    showingPrevious ||
+    hashMismatchBlocked ||
+    subscribedVersionLoading ||
+    subscribedVersionMissing;
   const failedBlocked = progress !== null && progress.kind === "failed" ? progress.blocked : null;
   // 原样重试必然同样失败时出路只有改了再装（如换一个实例名）：表单与取消后一样放开，不让玩家关掉面板重开才改得了
   const editable = progress === null || progress.kind === "cancelled" || (progress.kind === "failed" && progress.repeats);
   // 开始安装后版本选择已经收起，这些提醒都管不到这次安装了；进度态自己的说明块是这一步唯一的一条
+  const subscribedState = subscribedVersionMissing ? "missing" : subscribedVersionLoading ? "loading" : null;
   const notices =
     progress === null
-      ? packNotices(detail, versions, summary, restrictedDownloads, version !== null && facts.mcVersion === null, fromPack, (files) => setBlocked({ open: true, files, taskId: null }))
+      ? packNotices(detail, versions, summary, restrictedDownloads, version !== null && facts.mcVersion === null, subscribedState, fromPack, (files) => setBlocked({ open: true, files, taskId: null }))
       : [];
   const footer = (
     <>
@@ -417,7 +431,7 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
           return { ...o, hint: MODPACK_COPY.versionHint(mc === undefined ? null : mc) };
         })}
         onChange={(id) => onPin(id)}
-        disabled={choices.length === 0}
+        disabled={choices.length === 0 || subscribedVersionLoading}
       />
     );
 

@@ -96,6 +96,22 @@ export function answerPackGate(choice: PackGateChoice): void {
   current.resolve(choice);
 }
 
+/** 门禁卡挂起期间实例改名时，同步迁移卡片绑定的实例 id。 */
+export function renamePackGatePrompt(from: string, to: string): void {
+  if (pending === null || pending.prompt.instanceId !== from) return;
+  pending = { ...pending, prompt: { ...pending.prompt, instanceId: to } };
+  notifyPrompt();
+}
+
+/** 门禁卡挂起期间实例被删时，按取消结算并收起卡片。 */
+export function cancelPackGateFor(instanceId: string): void {
+  if (pending === null || pending.prompt.instanceId !== instanceId) return;
+  const current = pending;
+  pending = null;
+  notifyPrompt();
+  current.resolve("cancel");
+}
+
 // ---------------------------------------------------------------- 自动跟随确认页请求
 
 const autoFollowRequests = new Set<string>();

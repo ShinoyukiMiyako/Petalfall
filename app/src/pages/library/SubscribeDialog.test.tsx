@@ -353,4 +353,62 @@ describe("SubscribeDialog：已有同工程实例二选一", () => {
     expect(autoFollowMap["优化服"]).toBe(false);
     expect(nav.route).toEqual({ page: "instance", id: "优化服二号", tab: "overview" });
   });
+
+  it("已有同工程实例且包哈希不匹配时，展示篡改告警并禁用「让现有实例跟随」", async () => {
+    const url = `https://modrinth.com/modpack/1KVo5zza/version/v2#petalfall-pack=${PACK_HASH}`;
+    ipc.overrides.set("resolve_pack_link", () =>
+      makePreview({
+        version_id: "v2",
+        version_label: "2.0.0",
+        pack_hash_prefix: PACK_HASH,
+        pack_hash_matches: false,
+        input_url: url,
+      }),
+    );
+    const { onClose } = await mountDialog({ instances: [existingOne()] });
+
+    setInput(urlInput(), url);
+    click(buttonByText(PACK_LINK_COPY.submit));
+    await flush();
+
+    expect(dialog().textContent).toContain(PACK_LINK_COPY.hashMismatchTitle);
+    expect(dialog().textContent).toContain(PACK_LINK_COPY.hashMismatchBody);
+    const followBtn = buttonByText(PACK_LINK_COPY.followExisting);
+    expect(followBtn.disabled).toBe(true);
+
+    click(followBtn);
+    await flush();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(versionReqMap["优化服"]).toBeNull();
+    expect(autoFollowMap["优化服"]).toBe(false);
+  });
+
+  it("已有同工程实例且包哈希待核对（如 CurseForge）时，在二选一界面展示核对说明", async () => {
+    const cfInst = instanceDto("探险服", {
+      modpack: { platform: "curseforge", project_id: "285109", version_id: "5510000", name: "RLCraft", version: "2.9.2" },
+    });
+    const url = `https://www.curseforge.com/minecraft/modpacks/rlcraft/files/5512345#petalfall-pack=${PACK_HASH}`;
+    ipc.overrides.set("resolve_pack_link", () =>
+      makePreview({
+        platform: "curseforge",
+        project_id: "285109",
+        slug: "rlcraft",
+        version_id: "5512345",
+        version_label: "2.9.3",
+        pack_hash_prefix: PACK_HASH,
+        pack_hash_matches: null,
+        title: "RLCraft",
+        page_url: "https://www.curseforge.com/minecraft/modpacks/rlcraft",
+        input_url: url,
+      }),
+    );
+    await mountDialog({ instances: [cfInst] });
+
+    setInput(urlInput(), url);
+    click(buttonByText(PACK_LINK_COPY.submit));
+    await flush();
+
+    expect(dialog().textContent).toContain(PACK_LINK_COPY.hashPendingExistingNote);
+    expect(buttonByText(PACK_LINK_COPY.followExisting).disabled).toBe(false);
+  });
 });

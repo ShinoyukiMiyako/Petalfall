@@ -53,8 +53,12 @@ function UpdatableSection({ inst, queryId, ops, openHistory, onHistoryOpened }: 
     onHistoryOpened();
   }, [openHistory]);
 
-  const plan = (target: ModpackVersionDto) => {
-    setPlanTarget({ versionId: target.version.version_id, versionNumber: target.version.version_number });
+  const plan = (target: ModpackVersionDto, expectedPackHash: string | null = null) => {
+    setPlanTarget({
+      versionId: target.version.version_id,
+      versionNumber: target.version.version_number,
+      ...(expectedPackHash === null ? {} : { expectedPackHash }),
+    });
     setPlanOpen(true);
   };
 

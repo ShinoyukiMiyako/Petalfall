@@ -8,6 +8,7 @@
 
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { modpackLabel } from "../../../copy/flows";
+import { PACK_LINK_COPY } from "../../../copy/pack-follow";
 import { PACK_SOURCE_COPY } from "../../../copy/pack-source";
 import type { InstanceSummary } from "../../../domain/adapt";
 import { formatBytes, formatRelative } from "../../../domain/format";
@@ -25,7 +26,7 @@ import {
   type ModpackVersionDto,
 } from "../../../state/queries/modpack";
 import { checksModpackUpdate, followChecksModpackUpdate, readProjectPageUrl, useKnownModpackUpdate, type ModpackUpdateCheckDto } from "../../../state/queries/modpack-follow";
-import { clearModpackVersionRequest, useModpackVersionRequest } from "../../../state/queries/pack-link";
+import { clearModpackVersionRequest, useModpackVersionRequest, type ModpackVersionRequest } from "../../../state/queries/pack-link";
 import type { ResourceResult } from "../../../state/resource";
 import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
@@ -107,12 +108,12 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
   const [versionsWanted, setVersionsWanted] = useState(false);
   const versions = useModpackVersions(versionsWanted ? queryId : null);
   const versionRequest = useModpackVersionRequest(inst.id);
-  const [requestedVersion, setRequestedVersion] = useState<{ versionId: string } | null>(null);
+  const [requestedVersion, setRequestedVersion] = useState<ModpackVersionRequest | null>(null);
   useEffect(() => {
     if (versionRequest === null) return;
     clearModpackVersionRequest(inst.id);
     setVersionsWanted(true);
-    setRequestedVersion({ versionId: versionRequest.versionId });
+    setRequestedVersion(versionRequest);
   }, [versionRequest, inst.id]);
   const load = useModuleView(status);
   const actions = useLauncherActions();
@@ -201,7 +202,7 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
           <Loadable view={view} skeleton={<Skeleton shape="block" width="100%" height={30} radius="sm" />}>
             {() => {
               const ready = need(data, "整合包状态");
-              return <FollowControls instanceId={inst.id} platform={platform} level={ready.level} paused={ready.paused} lock={ops.settingsReason} />;
+              return <FollowControls instanceId={inst.id} platform={platform} level={ready.level} paused={ready.paused} delay24h={ready.delay_24h ?? false} lock={ops.settingsReason} />;
             }}
           </Loadable>
           <Loadable view={view} skeleton={<Skeleton shape="text" lines={2} width={160} />} className={styles.checkLoad}>
@@ -346,11 +347,11 @@ interface VersionActionsProps {
   status: ModpackSyncStatusDto;
   check: ModpackUpdateCheckDto | undefined;
   versions: ResourceResult<ModpackVersionDto[]>;
-  /** 订阅入口版本链接交接过来的预选版本；每次新对象都更新选中项。 */
-  requestedVersion: { versionId: string } | null;
+  /** 订阅入口版本链接交接过来的预选版本与包哈希；每次新对象都更新选中项。 */
+  requestedVersion: ModpackVersionRequest | null;
   /** 打开下拉：先订阅版本表。 */
   onWant(): void;
-  onPlan(target: ModpackVersionDto): void;
+  onPlan(target: ModpackVersionDto, expectedPackHash?: string | null): void;
   onOpenHistory(): void;
   onRollback(): void;
 }
@@ -358,52 +359,70 @@ interface VersionActionsProps {
 /** 目标版本下拉与「更新到…」「换到…」，「回到上一版」（有上一版时）与「更新记录」。 */
 function VersionActions({ inst, ops, status, check, versions, requestedVersion, onWant, onPlan, onOpenHistory, onRollback }: VersionActionsProps) {
   const [picked, setPicked] = useState<string | null>(requestedVersion === null ? null : requestedVersion.versionId);
-  const [prevRequested, setPrevRequested] = useState<{ versionId: string } | null>(requestedVersion);
+  const [prevRequested, setPrevRequested] = useState<ModpackVersionRequest | null>(requestedVersion);
   if (requestedVersion !== prevRequested) {
     setPrevRequested(requestedVersion);
     if (requestedVersion !== null) setPicked(requestedVersion.versionId);
   }
   const choices = versionChoices(status, check, versions.data === undefined ? null : versions.data);
   const choice = selectedChoice(choices, picked, check);
+  const activeRequest = requestedVersion !== null && choice !== null && choice.versionId === requestedVersion.versionId ? requestedVersion : null;
+  const hashMismatch = activeRequest !== null && activeRequest.packHashMatches === false;
   const blocked = updateBlockReason(ops, status, inst);
-  const plan = choice === null ? null : planButton(choice, blocked);
+  const plan = choice === null ? null : planButton(choice, hashMismatch ? PACK_LINK_COPY.hashMismatchTitle : blocked);
   const target = status.rollback_target;
   const wantOnKey = (event: KeyboardEvent<HTMLSpanElement>) => {
     if (OPEN_KEYS.has(event.key)) onWant();
   };
   return (
-    <div className={styles.actions}>
-      <span className={styles.versionPick} onClickCapture={onWant} onKeyDownCapture={wantOnKey}>
-        <Select
-          size="sm"
-          reserveWidth
-          value={choice === null ? null : choice.versionId}
-          onChange={setPicked}
-          options={versionOptions(choices, status)}
-          ariaLabel={MODPACK_CARD_COPY.versionLabel}
-        />
-      </span>
-      {choice !== null && plan !== null && (
-        <Button
-          size="sm"
-          icon="download"
-          disabledReason={plan.disabledReason}
-          onClick={() => {
-            if (choice.target === null) throw new Error(`版本 ${choice.versionId} 是补进来的当前版本，主按钮应已禁用`);
-            onPlan(choice.target);
-          }}
-        >
-          <LabelSlot current={plan.label} options={planLabelOptions(choices, plan.label)} />
+    <>
+      <div className={styles.actions}>
+        <span className={styles.versionPick} onClickCapture={onWant} onKeyDownCapture={wantOnKey}>
+          <Select
+            size="sm"
+            reserveWidth
+            value={choice === null ? null : choice.versionId}
+            onChange={setPicked}
+            options={versionOptions(choices, status)}
+            ariaLabel={MODPACK_CARD_COPY.versionLabel}
+          />
+        </span>
+        {choice !== null && plan !== null && (
+          <Button
+            size="sm"
+            icon="download"
+            disabledReason={plan.disabledReason}
+            onClick={() => {
+              if (choice.target === null) throw new Error(`版本 ${choice.versionId} 是补进来的当前版本，主按钮应已禁用`);
+              if (hashMismatch) return;
+              onPlan(choice.target, activeRequest?.packHash ?? null);
+            }}
+          >
+            <LabelSlot current={plan.label} options={planLabelOptions(choices, plan.label)} />
+          </Button>
+        )}
+        <span className={styles.spacer} />
+        {target !== null && (
+          <RollbackButton label={MODPACK_CARD_COPY.rollbackTo(versionName(target.version))} disabledReason={blocked} onClick={onRollback} />
+        )}
+        <Button variant="ghost" size="sm" icon="history" onClick={onOpenHistory}>
+          {MODPACK_CARD_COPY.history}
         </Button>
+      </div>
+      {hashMismatch ? (
+        <Callout tone="danger" fullText announce>
+          <span className={styles.noticeTitle}>{PACK_LINK_COPY.hashMismatchTitle}</span>
+          <span className={styles.noticeBody}>{PACK_LINK_COPY.requestedHashMismatchBody}</span>
+        </Callout>
+      ) : (
+        activeRequest !== null &&
+        activeRequest.packHash !== null && (
+          <p className={styles.inlineNote} data-pack-hash-note="">
+            <span className={styles.warn}>{PACK_LINK_COPY.requestedHashPending(activeRequest.packHash)}</span>
+          </p>
+        )
       )}
-      <span className={styles.spacer} />
-      {target !== null && (
-        <RollbackButton label={MODPACK_CARD_COPY.rollbackTo(versionName(target.version))} disabledReason={blocked} onClick={onRollback} />
-      )}
-      <Button variant="ghost" size="sm" icon="history" onClick={onOpenHistory}>
-        {MODPACK_CARD_COPY.history}
-      </Button>
-    </div>
+    </>
   );
 }
 

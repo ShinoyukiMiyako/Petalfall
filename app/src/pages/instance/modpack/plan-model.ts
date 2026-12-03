@@ -6,7 +6,8 @@ import { LOADER_NAME } from "../../../copy/flows";
 import { PACK_GATE_COPY } from "../../../copy/pack-follow";
 import { thirdPartyPlain } from "../../../domain/third-party-text";
 import { formatBytes, formatCount, formatDate } from "../../../domain/format";
-import { errorRecord, networkFailureOf } from "../../../state/errors";
+import { errorRecord, networkFailureOf, packFileUnavailableOf } from "../../../state/errors";
+import { blockedFilesOf } from "../../../state/queries/discover";
 import {
   GATE_RULES,
   MODPACK_SYNC_ERROR,
@@ -16,7 +17,7 @@ import {
   type PackLineDto,
   type PlanChoicesDto,
 } from "../../../state/queries/modpack";
-import type { ModpackUpdateSpec } from "../../../state/store";
+import type { BlockedFileDto, ModpackUpdateSpec } from "../../../state/store";
 import type { CheckState } from "../../../ui/Checkbox";
 import { MODPACK_CHANGES_COPY, MODPACK_PLAN_COPY } from "./copy";
 
@@ -235,15 +236,30 @@ export function updateSpecOf(instanceId: string, packName: string, plan: Modpack
   };
 }
 
+const SHA512_HEX_RE = /^[0-9a-f]{128}$/i;
+
+export type PlanPackHashStatus = "match" | "mismatch" | "unverifiable";
+
+/**
+ * 核对更新计划里的 pack_sha512 与订阅链接要求的 32 位哈希前缀：
+ * 平台未提供 128 位 SHA-512（如 CurseForge 仅提供 sha1 或空串）时返回 unverifiable。
+ */
+export function checkPlanPackHash(planSha512: string, expectedPackHash: string | null | undefined): PlanPackHashStatus | null {
+  if (expectedPackHash === undefined || expectedPackHash === null || expectedPackHash === "") return null;
+  if (!SHA512_HEX_RE.test(planSha512)) return "unverifiable";
+  return planSha512.toLowerCase().startsWith(expectedPackHash.toLowerCase()) ? "match" : "mismatch";
+}
+
 // ---------------------------------------------------------------- 取计划失败
 
 /**
- * 取计划失败时的出路：offline 连不上平台，给「重试」；reimport 补账要的那一版平台已不提供，只能重新导入；
- * stale 目标版本已不可用或不属于这个整合包，卡上的检查要重做；isolation 版本隔离关着，去实例设置；
- * protected 整合包要写的位置受保护，路径单独经过滤显示；其余照原文给「重试」。
+ * 取计划失败时的出路：offline 连不上平台，给「重试」；blocked 整合包本体需到 CurseForge 网页手动下载，打开清单认领后重试；
+ * reimport 补账要的那一版平台已不提供，只能重新导入；stale 目标版本或引用文件已不可用，卡上的检查要重做；
+ * isolation 版本隔离关着，去实例设置；protected 整合包要写的位置受保护，路径单独经过滤显示；其余照原文给「重试」。
  */
 export type PlanFailure =
   | { kind: "offline" }
+  | { kind: "blocked"; message: string; files: readonly BlockedFileDto[] }
   | { kind: "reimport"; message: string }
   | { kind: "stale"; message: string }
   | { kind: "isolation"; message: string }
@@ -261,6 +277,10 @@ function protectedPathOf(error: unknown): string {
 /** message 为要显示的原文（调用方按 describeError 写好传入，这里只分出路）。 */
 export function planFailure(error: unknown, message: string): PlanFailure {
   if (networkFailureOf(error) !== null) return { kind: "offline" };
+  const blocked = blockedFilesOf(error);
+  if (blocked !== null) return { kind: "blocked", message, files: blocked };
+  const unavailable = packFileUnavailableOf(error);
+  if (unavailable !== null) return { kind: "stale", message: unavailable };
   switch (errorRecord(error).code) {
     case MODPACK_SYNC_ERROR.backfillUnavailable:
       return { kind: "reimport", message };

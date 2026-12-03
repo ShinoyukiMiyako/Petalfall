@@ -288,6 +288,7 @@ interface PendingApply {
 
 interface SyncState {
   level: FollowLevel;
+  delay_24h: boolean;
   paused: PauseReason | null;
   delisted: DelistSignalDto | null;
   modified_versions: string[];
@@ -313,6 +314,7 @@ function freshState(modpack: InstanceModpackDto): SyncState {
   return {
     // 与后端一样：没有跟随设置的平台实例按提示，本地文件导入的不跟随
     level: modpack.platform === null ? "none" : "prompt",
+    delay_24h: false,
     paused: null,
     delisted: null,
     modified_versions: [],
@@ -1184,6 +1186,7 @@ function syncStatus(args: MockArgs): ModpackSyncStatusDto {
     loader: runtime.loader,
     pack_sha512_known: state.ledger !== null && state.ledger.origin === "import",
     level: state.level,
+    delay_24h: state.delay_24h ?? false,
     paused: state.paused,
     delisted: state.delisted,
     modified_versions: [...state.modified_versions],
@@ -1426,6 +1429,7 @@ export const handlers: MockHandlers = {
 
 export interface MockModpackSeed {
   level?: FollowLevel;
+  delay24h?: boolean;
   paused?: PauseReason | null;
   delisted?: DelistSignalDto | null;
   modifiedVersions?: string[];
@@ -1445,6 +1449,7 @@ export function seedMockModpackState(id: string, seed: MockModpackSeed): void {
   const modpack = modpackOf(id);
   const state = ensureState(id, modpack);
   if (seed.level !== undefined) state.level = seed.level;
+  if (seed.delay24h !== undefined) state.delay_24h = seed.delay24h;
   if (seed.paused !== undefined) state.paused = seed.paused;
   if (seed.delisted !== undefined) state.delisted = seed.delisted;
   if (seed.modifiedVersions !== undefined) state.modified_versions = [...seed.modifiedVersions];
@@ -1474,6 +1479,16 @@ export function seedMockModpackState(id: string, seed: MockModpackSeed): void {
     const pending = updateJournal(id, state, plan);
     state.pending = { ...pending, unlinked: seed.pending.unlinked === undefined ? [] : [...seed.pending.unlinked] };
   }
+}
+
+/** 同步来自 pack-gate 假后端的自动跟随与 24 小时延迟设置。 */
+export function syncMockAutoFollowState(id: string, patch: { level?: FollowLevel; delay24h?: boolean; clearPause?: boolean }): void {
+  const modpack = mockInstanceModpack(id);
+  if (modpack === null) return;
+  const state = ensureState(id, modpack);
+  if (patch.level !== undefined) state.level = patch.level;
+  if (patch.delay24h !== undefined) state.delay_24h = patch.delay24h;
+  if (patch.clearPause) state.paused = null;
 }
 
 // ---------------------------------------------------------------- 随实例走

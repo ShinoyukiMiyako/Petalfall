@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { AUTO_FOLLOW_COPY } from "../../../copy/pack-follow";
+import { AUTO_FOLLOW_COPY, PACK_LINK_COPY } from "../../../copy/pack-follow";
 import { PACK_SOURCE_COPY, unreachableText } from "../../../copy/pack-source";
 import { IpcError } from "../../../ipc/errors";
 import type { InstanceModpackDto } from "../../../ipc/instances";
@@ -43,6 +43,7 @@ let view: Rendered | undefined;
 let nav: NavApi;
 let launcher: LauncherApi;
 let planned: ModpackVersionDto[];
+let plannedHashes: (string | null)[];
 let historyOpened: number;
 let rollbackOpened: number;
 
@@ -66,7 +67,10 @@ function WithOps({ inst }: { inst: InstanceSummary }) {
       inst={inst}
       queryId={inst.id}
       ops={ops}
-      onPlan={(target) => planned.push(target)}
+      onPlan={(target, expectedPackHash) => {
+        planned.push(target);
+        plannedHashes.push(expectedPackHash ?? null);
+      }}
       onOpenHistory={() => (historyOpened += 1)}
       onRollback={() => (rollbackOpened += 1)}
     />
@@ -268,6 +272,7 @@ beforeEach(() => {
   vi.spyOn(console, "info").mockImplementation(() => undefined);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   planned = [];
+  plannedHashes = [];
   historyOpened = 0;
   rollbackOpened = 0;
   ipc.overrides.set("modpack_sync_status", () => status());
@@ -643,6 +648,48 @@ describe("Modrinth 整合包卡", () => {
     if (open === undefined) throw new Error("恶意提示里没有「打开微软账户页面」");
     await click(open);
     expect(callsOf(ipc, "plugin:opener|open_url")).toEqual([{ url: MSA_ACCOUNT_URL }]);
+  });
+
+  it("消费 versionRequest 时保留 packHash 展示并在点击更新时透传给 onPlan；若 packHashMatches 为 false 则展示篡改告警并禁用更新", async () => {
+    const hash = "0123456789abcdef0123456789abcdef";
+    requestModpackVersion(ID, { versionId: "fo-650", versionLabel: "6.5.0", packHash: hash });
+    await mount();
+
+    expect(card().querySelector("[data-pack-hash-note]")?.textContent).toBe(PACK_LINK_COPY.requestedHashPending(hash));
+    await click(planButton());
+    expect(planned).toHaveLength(1);
+    expect(plannedHashes).toEqual([hash]);
+
+    // 收到 packHashMatches: false 时，展示篡改告警并禁用更新按钮
+    act(() => {
+      requestModpackVersion(ID, { versionId: "fo-650", versionLabel: "6.5.0", packHash: hash, packHashMatches: false });
+    });
+    await flush();
+    expect(textOf(card())).toContain(PACK_LINK_COPY.hashMismatchTitle);
+    expect(textOf(card())).toContain(PACK_LINK_COPY.requestedHashMismatchBody);
+    expect(planButton().getAttribute("aria-disabled")).toBe("true");
+    await click(planButton());
+    expect(planned).toHaveLength(1);
+  });
+
+  it("自动跟随状态下将 status.delay_24h 传给 FollowControls 正确回显并在切换后刷新状态", async () => {
+    let delayState = true;
+    ipc.overrides.set("modpack_sync_status", () => status({ level: "auto", delay_24h: delayState }));
+    ipc.overrides.set("set_auto_follow_delay", (args) => {
+      delayState = args.delay24h as boolean;
+      return null;
+    });
+    await mount();
+
+    const toggle = card().querySelector<HTMLButtonElement>('[role="switch"]');
+    if (toggle === null) throw new Error("自动跟随模式下缺少 24 小时延迟开关");
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+
+    const beforeStatusCalls = callsOf(ipc, "modpack_sync_status").length;
+    await click(toggle);
+    expect(callsOf(ipc, "set_auto_follow_delay")).toEqual([{ id: ID, delay24h: false }]);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(callsOf(ipc, "modpack_sync_status").length).toBeGreaterThan(beforeStatusCalls);
   });
 });
 

@@ -19,6 +19,7 @@ import type { MockArgs, MockHandlers } from "../types";
 import { tauriArgError } from "./config";
 import { argReader } from "./discover";
 import { mockInstanceFacts, mockInstanceIds, mockInstanceModpack } from "./instances";
+import { syncMockAutoFollowState } from "./modpack-sync";
 
 const TAKEDOWN_ACK_MS = 7 * 24 * 60 * 60 * 1000;
 const PACK_HASH_RE = /^[0-9a-fA-F]{32}$/;
@@ -291,6 +292,8 @@ function enableAutoFollow(args: MockArgs): null {
   read.string("digest");
   const delay24h = readBool("enable_auto_follow", args, "delay24h");
   autoFollowDelays.set(id.toLowerCase(), delay24h);
+  const canonical = existingInstanceId(id);
+  if (canonical !== null) syncMockAutoFollowState(canonical, { level: "auto", delay24h, clearPause: true });
   return null;
 }
 
@@ -298,6 +301,8 @@ function setAutoFollowDelay(args: MockArgs): null {
   const id = argReader("set_auto_follow_delay", args).string("id");
   const delay24h = readBool("set_auto_follow_delay", args, "delay24h");
   autoFollowDelays.set(id.toLowerCase(), delay24h);
+  const canonical = existingInstanceId(id);
+  if (canonical !== null) syncMockAutoFollowState(canonical, { delay24h });
   return null;
 }
 

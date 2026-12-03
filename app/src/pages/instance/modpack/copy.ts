@@ -95,6 +95,7 @@ export const MODPACK_PLAN_COPY = {
   offline: "无法连接 Modrinth",
   retry: "重试",
   reimport: "重新导入",
+  viewBlocked: "查看这些文件",
   reasonsTitle: "以下内容需要确认",
   reason: {
     mods_dir: (path: string) => `整合包自带的 Mod 文件：${path}`,

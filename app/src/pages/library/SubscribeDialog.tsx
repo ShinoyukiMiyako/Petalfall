@@ -113,7 +113,7 @@ export function SubscribeDialog({ open, initialUrl = null, onClose }: SubscribeD
   };
 
   const followExisting = () => {
-    if (preview === null || targetId === null) return;
+    if (preview === null || targetId === null || preview.pack_hash_matches === false) return;
     if (preview.version_id === null) {
       requestAutoFollow(targetId);
     } else {
@@ -166,7 +166,9 @@ export function SubscribeDialog({ open, initialUrl = null, onClose }: SubscribeD
   };
 
   const step = preview !== null && matching.length > 0 ? "existing" : "input";
-  const layoutKey = step === "existing" ? `existing:${matching.length}` : `input:${resolveError !== null}`;
+  const hashMismatch = preview !== null && preview.pack_hash_matches === false;
+  const hashPending = preview !== null && preview.pack_hash_prefix !== null && preview.pack_hash_matches === null;
+  const layoutKey = step === "existing" ? `existing:${matching.length}:${hashMismatch}:${hashPending}` : `input:${resolveError !== null}`;
 
   const footer =
     step === "existing" ? (
@@ -177,7 +179,7 @@ export function SubscribeDialog({ open, initialUrl = null, onClose }: SubscribeD
         <Button variant="secondary" onClick={() => preview !== null && openDetail(preview)}>
           {PACK_LINK_COPY.createNew}
         </Button>
-        <Button variant="primary" disabled={targetId === null} onClick={followExisting}>
+        <Button variant="primary" disabled={targetId === null || hashMismatch} onClick={followExisting}>
           {PACK_LINK_COPY.followExisting}
         </Button>
       </div>
@@ -288,6 +290,8 @@ interface ExistingChoiceProps {
 
 function ExistingChoice({ preview, matching, selectedId, onSelect }: ExistingChoiceProps) {
   const body = matching.length === 1 ? PACK_LINK_COPY.existingBody(matching[0].name) : PACK_LINK_COPY.existingMultiBody(matching.length);
+  const hashMismatch = preview.pack_hash_matches === false;
+  const hashPending = preview.pack_hash_prefix !== null && preview.pack_hash_matches === null;
   return (
     <div className={styles.body}>
       <div className={styles.packSummary}>
@@ -305,6 +309,17 @@ function ExistingChoice({ preview, matching, selectedId, onSelect }: ExistingCho
           )}
         </span>
       </div>
+      {hashMismatch && (
+        <Callout tone="danger" fullText announce>
+          <span className={styles.errorTitle}>{PACK_LINK_COPY.hashMismatchTitle}</span>
+          <span className={styles.errorBody}>{PACK_LINK_COPY.hashMismatchBody}</span>
+        </Callout>
+      )}
+      {hashPending && (
+        <Callout tone="warn" fullText>
+          {PACK_LINK_COPY.hashPendingExistingNote}
+        </Callout>
+      )}
       <Callout tone="info" fullText>
         <span className={styles.errorTitle}>{PACK_LINK_COPY.existingTitle}</span>
         <span className={styles.errorBody}>{body}</span>
@@ -322,7 +337,7 @@ function ExistingChoice({ preview, matching, selectedId, onSelect }: ExistingCho
           />
         </Field>
       )}
-      <p className={styles.note}>{preview.version_id === null ? PACK_LINK_COPY.followAutoNote : PACK_LINK_COPY.followPromptNote}</p>
+      {!hashMismatch && <p className={styles.note}>{preview.version_id === null ? PACK_LINK_COPY.followAutoNote : PACK_LINK_COPY.followPromptNote}</p>}
     </div>
   );
 }

@@ -20,6 +20,7 @@ import {
   type PlanChoicesDto,
 } from "../modpack-sync";
 import { listMods, removeMod } from "../mods";
+import { enableAutoFollow, setAutoFollowDelay } from "../pack-gate";
 import { cancelTask, onCoreEvent } from "../tasks";
 import { resetMocks } from ".";
 import { clearMockEventListeners } from "./events";
@@ -371,8 +372,14 @@ describe("跟随级别、清备份、随实例走与持久化", () => {
   it("跟随级别只收不跟随与提示；清除备份之后没有上一版可回", async () => {
     await setModpackFollowLevel(FO, "none");
     expect((await modpackSyncStatus(FO)).level).toBe("none");
+    expect((await modpackSyncStatus(FO)).delay_24h).toBe(false);
     const refused = await rejection(setModpackFollowLevel(FO, "auto" as "none"));
     expect([refused.code, refused.detail]).toEqual(["invalid_argument", { field: "level", value: "auto" }]);
+
+    await enableAutoFollow(FO, "mock-digest", true);
+    expect(await modpackSyncStatus(FO)).toMatchObject({ level: "auto", delay_24h: true });
+    await setAutoFollowDelay(FO, false);
+    expect(await modpackSyncStatus(FO)).toMatchObject({ level: "auto", delay_24h: false });
 
     await update("fo-650");
     expect(await clearModpackBackups(FO, "all")).toEqual({ pack: [], player_bytes: 0, total_bytes: 0 });

@@ -8,11 +8,12 @@ import { DISTRIBUTION_BLOCKED, type BlockedFileDto, type ModpackInstallOutcomeDt
 import type { ModpackSyncOutcomeDto, PlanSummaryDto } from "../ipc/modpack-sync";
 import type { PackGateVerdictDto } from "../ipc/pack-gate";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle, startedStore } from "../test/launcher";
+import { accountDto, bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle, startedStore } from "../test/launcher";
 import { modpackSyncStatusDto } from "../test/modpack-update";
 import { NetworkMonitor } from "./online";
 import { answerPackGate, clearAutoFollowRequest, getPackGatePrompt, resetPackGate } from "./pack-gate";
 import { modpackSyncStatusKey } from "./queries/modpack-follow";
+import { clearModpackVersionRequest, getModpackVersionRequest, resetPackLinkRequests } from "./queries/pack-link";
 import { resources } from "./resource";
 import { LauncherStore } from "./store";
 
@@ -104,6 +105,7 @@ beforeEach(async () => {
   vi.setSystemTime(T0);
   resetRecorder(ipc);
   resetPackGate();
+  resetPackLinkRequests();
   instances = [
     platformInstance(PACK_ID, "modrinth", "1KVo5zza", "fo-641"),
     platformInstance(CF_PACK_ID, "curseforge", "396246", "5880001"),
@@ -119,6 +121,7 @@ beforeEach(async () => {
 afterEach(() => {
   store.stop();
   resetPackGate();
+  resetPackLinkRequests();
   vi.useRealTimers();
 });
 
@@ -481,5 +484,172 @@ describe("预取、网络恢复与订阅导入跟进", () => {
       action: { label: AUTO_FOLLOW_COPY.followAfterAction, to: { page: "instance", id: "新订阅包", tab: "overview" } },
     });
     clearAutoFollowRequest("新订阅包");
+  });
+});
+
+describe("门禁在途重命名/删除、弹窗期重入与二次校验、回滚失败文案", () => {
+  it("pack_gate_check 在途重命名实例后：正常放行与抛错均按新名清理 packChecks 且放行按新名启动", async () => {
+    const RENAMED = "优化整合包-改名";
+    const gate = deferred<PackGateVerdictDto>();
+    ipc.overrides.set("pack_gate_check", () => gate.promise);
+    ipc.overrides.set("rename_instance", (args) => {
+      const next = args.newName as string;
+      instances = instances.map((i) => (i.id === args.id ? { ...i, id: next } : i));
+      return { id: next };
+    });
+
+    const launching = store.actions.launch(PACK_ID);
+    await settle();
+    expect(store.getState().packChecks[PACK_ID]).toBeDefined();
+
+    await store.actions.renameInstance(PACK_ID, RENAMED);
+    await settle();
+    expect(store.getState().packChecks[PACK_ID]).toBeUndefined();
+    expect(store.getState().packChecks[RENAMED]).toBeDefined();
+
+    gate.resolve({ kind: "proceed", notice: null });
+    await launching;
+    await settle();
+    expect(store.getState().packChecks[RENAMED]).toBeUndefined();
+    expect(callsOf(ipc, "launch_game")).toEqual([expect.objectContaining({ versionId: RENAMED })]);
+
+    // 抛错路径同样按新名清理，不永久卡死在 checking
+    await finishRunning(RENAMED);
+    const RENAMED_2 = "优化整合包-再改";
+    const failingGate = deferred<PackGateVerdictDto>();
+    ipc.overrides.set("pack_gate_check", () => failingGate.promise);
+
+    const failing = store.actions.launch(RENAMED);
+    await settle();
+    await store.actions.renameInstance(RENAMED, RENAMED_2);
+    await settle();
+    expect(store.getState().packChecks[RENAMED_2]).toBeDefined();
+
+    failingGate.reject(new IpcError("network_failed", "检查失败"));
+    await expect(failing).rejects.toThrow("检查失败");
+    expect(store.getState().packChecks[RENAMED_2]).toBeUndefined();
+  });
+
+  it("删除实例同步清理在途 packChecks 与挂起的门禁卡，晚到结果不再启动", async () => {
+    const confirmVerdict: PackGateVerdictDto = {
+      kind: "confirm",
+      version_id: "fo-650",
+      version_label: "6.5.0",
+      plan_digest: "dig-del",
+      reasons: [{ key: "u1", kind: "new_uploader", uploader_id: "u1" }],
+      summary: EMPTY_SUMMARY,
+    };
+    ipc.overrides.set("pack_gate_check", () => confirmVerdict);
+    ipc.overrides.set("delete_instance", (args) => {
+      instances = instances.filter((i) => i.id !== args.id);
+      return null;
+    });
+
+    const p = store.actions.launch(PACK_ID);
+    await settle();
+    expect(getPackGatePrompt()?.instanceId).toBe(PACK_ID);
+
+    await store.actions.deleteInstance(PACK_ID, 0);
+    await p;
+    await settle();
+    expect(getPackGatePrompt()).toBeNull();
+    expect(store.getState().packChecks[PACK_ID]).toBeUndefined();
+    expect(callsOf(ipc, "launch_game")).toEqual([]);
+  });
+
+  it("门禁弹窗挂起期间拦截同实例重入；弹窗等待期间切号或另一局进入加载，放行时重走二次校验", async () => {
+    const confirmVerdict: PackGateVerdictDto = {
+      kind: "confirm",
+      version_id: "fo-650",
+      version_label: "6.5.0",
+      plan_digest: "dig-re",
+      reasons: [{ key: "u1", kind: "new_uploader", uploader_id: "u1" }],
+      summary: EMPTY_SUMMARY,
+    };
+    ipc.overrides.set("pack_gate_check", () => confirmVerdict);
+
+    // 准备第二个账户以便弹窗期间切换
+    const secondAccount = accountDto({ uuid: "00000000-0000-0000-0000-000000000002", name: "PlayerTwo" });
+    ipc.overrides.set("list_accounts", () => [accountDto(), secondAccount]);
+    ipc.overrides.set("current_account", () => secondAccount);
+    ipc.overrides.set("set_current_account", () => null);
+
+    const p1 = store.actions.launch(PACK_ID);
+    await settle();
+    expect(callsOf(ipc, "pack_gate_check")).toHaveLength(1);
+
+    // 弹窗打开期间再次点击启动：被重入拦截，不发第二次 pack_gate_check
+    await store.actions.launch(PACK_ID);
+    expect(callsOf(ipc, "pack_gate_check")).toHaveLength(1);
+
+    // 弹窗等待期间切换活动账户，选「按当前版本启动」时必须用新活动账户启动
+    await store.actions.selectAccount(secondAccount.uuid);
+    await settle();
+    answerPackGate("launch_current");
+    await p1;
+    await settle();
+    expect(callsOf(ipc, "launch_game")).toEqual([expect.objectContaining({ versionId: PACK_ID, accountUuid: secondAccount.uuid })]);
+
+    // 弹窗等待期间另一局开始加载（违反准入规则）：选择「按当前版本启动」时必须被准入拦截，不直接 startLaunch
+    await finishRunning(PACK_ID);
+    const slowLaunch = deferred<{ pid: number; offline: boolean }>();
+    ipc.overrides.set("launch_game", () => slowLaunch.promise);
+    const p2 = store.actions.launch(PACK_ID);
+    await settle();
+    // 另一普通实例进入加载中
+    const otherLaunch = store.actions.launch(PLAIN_ID);
+    await settle();
+    expect(callsOf(ipc, "launch_game")).toHaveLength(2);
+
+    answerPackGate("launch_current");
+    await expect(p2).rejects.toThrow();
+    expect(callsOf(ipc, "launch_game")).toHaveLength(2);
+    slowLaunch.resolve({ pid: 99, offline: false });
+    await otherLaunch;
+  });
+
+  it("门禁触发的回滚任务失败后：发「整合包回滚失败」通知且不提供「按当前版本启动」", async () => {
+    const blocked: PackGateVerdictDto = { kind: "blocked", cause: { kind: "revoked_version" }, can_roll_back: true };
+    ipc.overrides.set("pack_gate_check", () => blocked);
+    ipc.overrides.set("modpack_sync_status", () =>
+      modpackSyncStatusDto({
+        rollback_target: {
+          backup_id: "bk-prev",
+          version: { version_id: "fo-640", version_number: "6.4.0", name: "6.4.0", published_at: "2026-08-01T00:00:00Z" },
+        },
+      }),
+    );
+    ipc.overrides.set("rollback_modpack", () => Promise.reject(new IpcError("io", "备份文件损坏")));
+
+    const p = store.actions.launch(PACK_ID);
+    await settle();
+    answerPackGate("roll_back");
+    await p;
+    await settle();
+
+    const toast = store.getState().toasts.at(-1);
+    expect(toast?.title).toBe(PACK_GATE_COPY.rollbackFailed.title(PACK_ID));
+    expect(toast?.title).not.toContain("更新失败");
+    expect(toast?.action).toEqual({ label: PACK_GATE_COPY.rollbackFailed.viewDetail, to: { page: "tasks", filter: "failed" } });
+  });
+
+  it("下架门禁卡选择 use_latest 时写入目标实例的版本预选请求", async () => {
+    const takedown: PackGateVerdictDto = {
+      kind: "takedown",
+      version_label: "1.0.0",
+      launched_with_it: false,
+      can_roll_back: false,
+      latest: { version_id: "fo-650", version_label: "6.5.0", older: false },
+    };
+    ipc.overrides.set("pack_gate_check", () => takedown);
+
+    const p = store.actions.launch(PACK_ID);
+    await settle();
+    answerPackGate("use_latest");
+    await p;
+    await settle();
+
+    expect(getModpackVersionRequest(PACK_ID)).toEqual({ versionId: "fo-650", versionLabel: "6.5.0", packHash: null });
+    clearModpackVersionRequest(PACK_ID);
   });
 });

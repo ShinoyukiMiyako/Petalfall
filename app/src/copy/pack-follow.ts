@@ -120,6 +120,11 @@ export const PACK_GATE_COPY = {
     launchCurrent: "按当前版本启动",
     viewDetail: "查看详情",
   },
+  /** 启动前门禁触发的回滚任务失败时的通知。 */
+  rollbackFailed: {
+    title: (name: string) => `「${name}」整合包回滚失败`,
+    viewDetail: "查看详情",
+  },
   /** 启动前下架卡：按是否已用此版本启动过区分普通警告与账户安全提示。 */
   takedown: {
     title: "当前版本已从平台撤下",
@@ -275,6 +280,19 @@ export const PACK_LINK_COPY = {
   hashMismatchBody: "链接中的包哈希与平台当前提供的文件不一致，已停止安装。请向提供链接的人重新核对。",
   /** 下载前无法预先比对哈希时的说明。 */
   hashPendingNote: "此链接附带包哈希，将在下载整合包后核对。",
+  /** 已有同工程实例且下载前无法预先比对哈希时的说明。 */
+  hashPendingExistingNote: "此链接附带包哈希前缀，读取更新计划时将核对平台提供的哈希。如需在下载后严格核对整包哈希，请选择「另建一个」。",
+  /** 实例页整合包卡保留来自订阅链接的包哈希前缀提示。 */
+  requestedHashPending: (hash: string) => `来自订阅链接的包哈希前缀：${hash}（查看更新计划时将核对）`,
+  /** 现有实例就地更新发现包哈希不一致时的拦截说明。 */
+  requestedHashMismatchBody: "链接中的包哈希与平台当前提供的文件不一致，已停止此版本的就地更新。请向提供链接的人重新核对。",
+  /** 差异摘要中平台未提供 SHA-512、无法预先比对包哈希时的提示。 */
+  planHashUnverifiableTitle: "无法在更新前核对链接中的包哈希",
+  planHashUnverifiableBody: (hash: string) =>
+    `此链接要求核对包哈希前缀 ${hash}，但平台未在更新计划阶段提供 SHA-512。如需在下载后自动核对，请改用「另建一个」导入新实例。`,
+  /** 发现页详情按链接指定版本加载中与缺失时的提示。 */
+  subscribedVersionLoading: "正在读取链接指定的版本信息…",
+  subscribedVersionMissing: "版本列表中未找到链接指定的版本，无法按原链接核对并安装。如需安装其他版本，请在上方手动选择。",
   /** 工程链接与版本链接对应的跟随说明。 */
   followAutoNote: "安装完成后将引导确认开启启动前自动更新。",
   followPromptNote: "将安装链接指定的版本，跟随级别设为「提示」。",

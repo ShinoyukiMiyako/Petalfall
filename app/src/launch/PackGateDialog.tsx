@@ -27,6 +27,8 @@ import {
   type PackGatePrompt,
 } from "../state/pack-gate";
 import { GATE_RULES, type ConfirmReasonDto, type GateRule, type PackLineDto, type PlanModDto } from "../state/queries/modpack";
+import { requestModpackVersion } from "../state/queries/pack-link";
+import { useOptionalLaunchHost } from "./host";
 
 type GatePlanSummary = Extract<PackGatePrompt["verdict"], { kind: "confirm" }>["summary"];
 import { Button } from "../ui/Button";
@@ -505,5 +507,20 @@ function BlockedBody({ cause, onOpenSecurity }: { cause: BlockCauseDto; onOpenSe
 /** 外壳布局里常驻的挂载点：直接订阅门禁卡容器，把挂起的卡片画在浮层根上。 */
 export function PackGateDialogMount() {
   const prompt = usePackGatePrompt();
-  return <PackGateDialog prompt={prompt} onAnswer={answerPackGate} />;
+  const host = useOptionalLaunchHost();
+  const handleAnswer = (choice: PackGateChoice) => {
+    const current = prompt;
+    answerPackGate(choice);
+    if (choice === "use_latest" && current !== null) {
+      if (current.verdict.kind === "takedown" && current.verdict.latest !== null) {
+        requestModpackVersion(current.instanceId, {
+          versionId: current.verdict.latest.version_id,
+          versionLabel: current.verdict.latest.version_label,
+          packHash: null,
+        });
+      }
+      host?.go({ page: "instance", id: current.instanceId, tab: "overview" });
+    }
+  };
+  return <PackGateDialog prompt={prompt} onAnswer={handleAnswer} />;
 }

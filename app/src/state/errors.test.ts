@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { fileUnavailableText } from "../copy/pack-source";
 import { IpcError } from "../ipc/errors";
+import { PACK_FILE_UNAVAILABLE } from "../ipc/modpack";
 import { APP_NAME } from "../lib/app-info";
-import { describeError, errorDetail, errorDetailOf, gameDirDataRejectionOf, itemFailureReason, networkFailureOf, sourceFailuresOf } from "./errors";
+import { describeError, errorDetail, errorDetailOf, errorRecord, gameDirDataRejectionOf, itemFailureReason, networkFailureOf, packFileUnavailableOf, sourceFailuresOf } from "./errors";
 
 describe("批量动作里一项失败的原因", () => {
   it("正文只有「文件 IO 失败: 路径」时写原因链，多层按后端的写法用全角冒号接起来", () => {
@@ -191,5 +193,27 @@ describe("游戏目录的数据格式拒绝", () => {
     );
     expect(() => gameDirDataRejectionOf(new IpcError("data_format_unreadable", "原文", "读不懂"))).toThrow("data_format_unreadable 的 detail 应是对象");
     expect(() => gameDirDataRejectionOf(new IpcError("data_format_unreadable", "原文", { path: DIR, reason: null }))).toThrow("data_format_unreadable 的 detail.reason 应是字符串");
+  });
+});
+
+describe("整合包引用文件不可用（pack_file_unavailable）的中文文案转换", () => {
+  it.each(["malware", "withdrawn", "missing", "unusable"] as const)("状态 %s 经 fileUnavailableText 输出中文，不暴露英文状态码", (state) => {
+    const error = new IpcError(PACK_FILE_UNAVAILABLE, `curseforge 上的文件 925200/5512345 已不可用（${state}）`, {
+      platform: "curseforge",
+      project_id: "925200",
+      file_id: "5512345",
+      state,
+    });
+    const expected = fileUnavailableText(state);
+    expect(describeError(error)).toBe(expected);
+    expect(describeError(error)).not.toContain(state);
+    expect(errorRecord(error)).toEqual({ code: PACK_FILE_UNAVAILABLE, message: expected });
+    expect(packFileUnavailableOf(error)).toBe(expected);
+  });
+
+  it("缺少 detail.state 时兜底为通用不可用说明，其他错误码返回 null", () => {
+    const bare = new IpcError(PACK_FILE_UNAVAILABLE, "已不可用（unknown_state）");
+    expect(describeError(bare)).toBe(fileUnavailableText("unusable"));
+    expect(packFileUnavailableOf(new IpcError("io", "文件 IO 失败"))).toBeNull();
   });
 });

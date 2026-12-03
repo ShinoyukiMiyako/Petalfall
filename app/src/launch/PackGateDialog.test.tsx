@@ -10,10 +10,13 @@ import type { ConfirmReasonDto, PlanModDto, PlanSummaryDto } from "../ipc/modpac
 import { OverlayProvider, OverlayRoot } from "../shell/overlay";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../state/appearance";
 import { askPackGate, resetPackGate, type PackGateChoice, type PackGatePrompt } from "../state/pack-gate";
+import { resetPackLinkRequests, useModpackVersionRequest, type ModpackVersionRequest } from "../state/queries/pack-link";
+import type { Route } from "../state/route";
 import { keydown, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import { settle } from "../test/launcher";
 import { ExternalLinkProvider } from "../ui/external-link";
 import { MODAL_CLOSE_LABEL } from "../ui/Modal";
+import { LaunchHostProvider, type LaunchHost } from "./host";
 import { PackGateDialogMount } from "./PackGateDialog";
 
 function makeSummary(over: Partial<PlanSummaryDto> = {}): PlanSummaryDto {
@@ -349,6 +352,48 @@ describe("门禁弹窗：下架卡（takedown）", () => {
     expect(choiceButtons().map((b) => b.dataset.gateChoice)).toEqual(["launch_anyway", "cancel"]);
     await click(choiceButton("cancel"));
     expect(await pending).toBe("cancel");
+  });
+
+  it("点击「改用新版本」后向目标实例写入预选版本请求并导航到实例概览页", async () => {
+    resetPackLinkRequests();
+    view?.unmount();
+    const navigated: Route[] = [];
+    let requested: ModpackVersionRequest | null = null;
+    const host: LaunchHost = {
+      run: async (work) => ({ ok: true, value: await work() }),
+      go: (route) => {
+        navigated.push(route);
+      },
+      confirm: async () => false,
+    };
+    function Probe() {
+      requested = useModpackVersionRequest("pack-t1");
+      return null;
+    }
+    view = render(
+      <Providers>
+        <LaunchHostProvider host={host}>
+          <Probe />
+          <PackGateDialogMount />
+        </LaunchHostProvider>
+      </Providers>,
+    );
+
+    const pending = ask({
+      instanceId: "pack-t1",
+      verdict: {
+        kind: "takedown",
+        version_label: "1.4.0",
+        launched_with_it: false,
+        can_roll_back: false,
+        latest: { version_id: "v150", version_label: "1.5.0", older: false },
+      },
+    });
+    await click(choiceButton("use_latest"));
+    expect(await pending).toBe("use_latest");
+    expect(requested).toEqual({ versionId: "v150", versionLabel: "1.5.0", packHash: null });
+    expect(navigated).toEqual([{ page: "instance", id: "pack-t1", tab: "overview" }]);
+    resetPackLinkRequests();
   });
 });
 

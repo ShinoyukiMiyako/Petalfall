@@ -46,10 +46,11 @@ export function FollowControls({ instanceId, level, paused, platform = "modrinth
   if (chosen !== null && chosen === level) setChosen(null);
 
   const [syncedDelay, setSyncedDelay] = useState<boolean>(delay24h ?? false);
-  const [prevPropDelay, setPrevPropDelay] = useState<boolean | undefined>(delay24h);
-  if (delay24h !== prevPropDelay) {
-    setPrevPropDelay(delay24h);
+  const [prevDelaySync, setPrevDelaySync] = useState<{ id: string; delay: boolean | undefined }>({ id: instanceId, delay: delay24h });
+  if (prevDelaySync.id !== instanceId || prevDelaySync.delay !== delay24h) {
+    setPrevDelaySync({ id: instanceId, delay: delay24h });
     if (delay24h !== undefined) setSyncedDelay(delay24h);
+    else if (prevDelaySync.id !== instanceId) setSyncedDelay(false);
   }
 
   useEffect(() => {

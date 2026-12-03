@@ -96,6 +96,8 @@ export interface ModpackSyncStatusDto {
   pack_sha512_known: boolean;
   /** 没有 subscription.json 的平台实例为 prompt，本地文件导入的为 none。 */
   level: FollowLevel;
+  /** 开启自动更新时，是否要求新版本发布满 24 小时后再自动应用；省略时按 false。 */
+  delay_24h?: boolean;
   paused: PauseReason | null;
   delisted: DelistSignalDto | null;
   modified_versions: string[];
