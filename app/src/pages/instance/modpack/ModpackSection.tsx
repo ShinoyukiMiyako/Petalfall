@@ -6,14 +6,13 @@
 
 import { useEffect, useState } from "react";
 import type { InstanceSummary } from "../../../domain/adapt";
-// sk-guard-allow T6: 签名档整合包区块按冻结 Props 契约直接挂载重新订阅流程弹窗
-import { ResubscribeSigned } from "../../../flows/subscribe-signed/ResubscribeSigned";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { useLauncherActions } from "../../../state/launcher";
 import { modpackVersionsKey, useModpackSyncStatus, type ModpackVersionDto } from "../../../state/queries/modpack";
 import { invalidateSignedStatus } from "../../../state/queries/pack-signed-card";
 import { invalidate } from "../../../state/resource";
+import { ResubscribeSigned } from "../../shared/subscribe-signed/ResubscribeSigned";
 import type { InstanceOps } from "../ops";
 import { SIGNED_PACK_COPY } from "../signed-pack-copy";
 import { SignedPackCard } from "../SignedPackCard";
