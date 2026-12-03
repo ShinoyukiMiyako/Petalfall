@@ -8,7 +8,7 @@ use petalfall_core::{
     DetachOutcome, InstancePackFacts, LedgerFileHash, PackLink, PackLinkPreview, RevocationHit,
     VersionLink,
 };
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::commands::instances::{InstanceActivity, InstanceLocks};
 use crate::commands::CommandError;
@@ -83,15 +83,19 @@ pub(crate) async fn auto_follow_preview_with(
 /// 校验预览摘要后开启实例的「自动」跟随，并写入归属快照与延迟设置。
 #[tauri::command]
 pub async fn enable_auto_follow(
+    app: AppHandle,
     id: String,
     digest: String,
     delay_24h: bool,
     facade: State<'_, Facade>,
     revocations: State<'_, RevocationState>,
+    locks: State<'_, InstanceLocks>,
 ) -> Result<(), CommandError> {
     enable_auto_follow_with(
         &facade,
         &revocations,
+        &locks,
+        &app.package_info().version,
         &id,
         &digest,
         delay_24h,
@@ -100,19 +104,24 @@ pub async fn enable_auto_follow(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn enable_auto_follow_with(
     facade: &Facade,
     revocations: &RevocationState,
+    locks: &InstanceLocks,
+    launcher_version: &semver::Version,
     id: &str,
     digest: &str,
     delay_24h: bool,
     now_ms: u64,
 ) -> Result<(), CommandError> {
     let petalfall = facade.snapshot().await;
+    let revocation_list = revocations.current(facade).await;
+    let switches = revocation_list
+        .as_ref()
+        .map(|list| list.switches_for(launcher_version));
 
-    if let Some(list) = revocations.current(facade).await {
-        let launcher_version = current_launcher_version();
-        let switches = list.switches_for(&launcher_version);
+    if let Some(switches) = &switches {
         if switches.stop_apply {
             return Err(CoreError::PackUpdatesSuspended {
                 scope: "apply",
@@ -127,7 +136,13 @@ pub(crate) async fn enable_auto_follow_with(
             }
             .into());
         }
+    }
 
+    let _guard = locks
+        .in_dir(petalfall.game_dir())
+        .acquire(id, InstanceActivity::Modifying)?;
+
+    if let (Some(list), Some(switches)) = (revocation_list.as_deref(), switches.as_ref()) {
         if is_safe_instance_id(id) {
             let instance_dir = petalfall.game_dir().join("versions").join(id);
             if let Ok(Some(modpack)) = read_instance_modpack(&instance_dir).await {
@@ -190,16 +205,21 @@ pub async fn set_auto_follow_delay(
     id: String,
     delay_24h: bool,
     facade: State<'_, Facade>,
+    locks: State<'_, InstanceLocks>,
 ) -> Result<(), CommandError> {
-    set_auto_follow_delay_with(&facade, &id, delay_24h).await
+    set_auto_follow_delay_with(&facade, &locks, &id, delay_24h).await
 }
 
 pub(crate) async fn set_auto_follow_delay_with(
     facade: &Facade,
+    locks: &InstanceLocks,
     id: &str,
     delay_24h: bool,
 ) -> Result<(), CommandError> {
     let petalfall = facade.snapshot().await;
+    let _guard = locks
+        .in_dir(petalfall.game_dir())
+        .acquire(id, InstanceActivity::Modifying)?;
     petalfall
         .set_auto_follow_delay(id, delay_24h)
         .await
@@ -226,11 +246,6 @@ pub(crate) async fn detach_modpack_with(
         .in_dir(petalfall.game_dir())
         .acquire(id, InstanceActivity::Modifying)?;
     petalfall.detach_modpack(id).await.map_err(Into::into)
-}
-
-fn current_launcher_version() -> semver::Version {
-    semver::Version::parse(env!("CARGO_PKG_VERSION"))
-        .expect("Cargo.toml 中的应用版本号必须为合法 semver")
 }
 
 fn current_unix_ms() -> u64 {
@@ -553,6 +568,8 @@ mod tests {
         let fx = setup_fixture(&server.uri()).await;
         write_modrinth_instance(&fx.dir).await;
         let revocations = RevocationState::with_list(empty_revocation_list(), Some(1_000));
+        let locks = InstanceLocks::default();
+        let launcher_version = semver::Version::new(1, 0, 0);
 
         let preview = auto_follow_preview_with(&fx.facade, INSTANCE)
             .await
@@ -563,6 +580,8 @@ mod tests {
         let stale = enable_auto_follow_with(
             &fx.facade,
             &revocations,
+            &locks,
+            &launcher_version,
             INSTANCE,
             "stale-digest",
             true,
@@ -576,6 +595,8 @@ mod tests {
         enable_auto_follow_with(
             &fx.facade,
             &revocations,
+            &locks,
+            &launcher_version,
             INSTANCE,
             &preview.digest,
             true,
@@ -587,7 +608,7 @@ mod tests {
         assert_eq!(saved.level, Lenient::Known(FollowLevel::Auto));
         assert!(saved.delay_24h);
 
-        set_auto_follow_delay_with(&fx.facade, INSTANCE, false)
+        set_auto_follow_delay_with(&fx.facade, &locks, INSTANCE, false)
             .await
             .unwrap();
         let updated = load_subscription(&fx.dir).await.unwrap().unwrap();
@@ -601,6 +622,8 @@ mod tests {
 
         let fx = setup_fixture(&server.uri()).await;
         write_modrinth_instance(&fx.dir).await;
+        let locks = InstanceLocks::default();
+        let launcher_version = semver::Version::new(1, 0, 0);
 
         for (level, expected_scope, expected_platform) in [
             (SwitchLevel::StopAuto, "auto", json!(null)),
@@ -621,6 +644,8 @@ mod tests {
             let err = enable_auto_follow_with(
                 &fx.facade,
                 &revocations,
+                &locks,
+                &launcher_version,
                 INSTANCE,
                 "any-digest",
                 false,
@@ -649,6 +674,91 @@ mod tests {
         enable_auto_follow_with(
             &fx.facade,
             &revocations,
+            &locks,
+            &launcher_version,
+            INSTANCE,
+            &preview.digest,
+            false,
+            1_770_000_000_000,
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn enable_auto_follow_evaluates_switch_version_bounds_with_runtime_version() {
+        let server = MockServer::start().await;
+        mount_modrinth_pack_mocks(&server).await;
+
+        let fx = setup_fixture(&server.uri()).await;
+        write_modrinth_instance(&fx.dir).await;
+        let locks = InstanceLocks::default();
+        let v_release = semver::Version::parse("1.0.0").unwrap();
+        let v_dev = semver::Version::parse("1.0.0-dev.1").unwrap();
+        let v_old = semver::Version::parse("0.9.9").unwrap();
+
+        // from: "1.0.0-dev.1" 应拦截 1.0.0-dev.1 与 1.0.0，不能因恒定 0.1.0 被绕过。
+        let mut from_list = empty_revocation_list();
+        from_list.switches.push(RevocationKillSwitch {
+            level: SwitchLevel::StopAuto,
+            from: Some(v_dev.clone()),
+            to: None,
+        });
+        let from_revocations = RevocationState::with_list(from_list, Some(1_000));
+        for current in [&v_dev, &v_release] {
+            let err = enable_auto_follow_with(
+                &fx.facade,
+                &from_revocations,
+                &locks,
+                current,
+                INSTANCE,
+                "any-digest",
+                false,
+                1_770_000_000_000,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err.code, code::PACK_UPDATES_SUSPENDED);
+            assert_eq!(
+                err.detail,
+                Some(json!({ "scope": "auto", "platform": null }))
+            );
+        }
+
+        // to: "0.9.9" 应只拦旧版 0.9.9，不能误拦 1.0.0。
+        let mut to_list = empty_revocation_list();
+        to_list.switches.push(RevocationKillSwitch {
+            level: SwitchLevel::StopApply,
+            from: None,
+            to: Some(v_old.clone()),
+        });
+        let to_revocations = RevocationState::with_list(to_list, Some(1_000));
+        let blocked_old = enable_auto_follow_with(
+            &fx.facade,
+            &to_revocations,
+            &locks,
+            &v_old,
+            INSTANCE,
+            "any-digest",
+            false,
+            1_770_000_000_000,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(blocked_old.code, code::PACK_UPDATES_SUSPENDED);
+        assert_eq!(
+            blocked_old.detail,
+            Some(json!({ "scope": "apply", "platform": null }))
+        );
+
+        let preview = auto_follow_preview_with(&fx.facade, INSTANCE)
+            .await
+            .unwrap();
+        enable_auto_follow_with(
+            &fx.facade,
+            &to_revocations,
+            &locks,
+            &v_release,
             INSTANCE,
             &preview.digest,
             false,
@@ -663,6 +773,8 @@ mod tests {
         let server = MockServer::start().await;
         let fx = setup_fixture(&server.uri()).await;
         write_modrinth_instance(&fx.dir).await;
+        let locks = InstanceLocks::default();
+        let launcher_version = semver::Version::new(1, 0, 0);
 
         // 工程吊销
         {
@@ -675,6 +787,8 @@ mod tests {
             let err = enable_auto_follow_with(
                 &fx.facade,
                 &revocations,
+                &locks,
+                &launcher_version,
                 INSTANCE,
                 "any-digest",
                 false,
@@ -701,6 +815,8 @@ mod tests {
             let err = enable_auto_follow_with(
                 &fx.facade,
                 &revocations,
+                &locks,
+                &launcher_version,
                 INSTANCE,
                 "any-digest",
                 false,
@@ -726,6 +842,8 @@ mod tests {
             let err = enable_auto_follow_with(
                 &fx.facade,
                 &revocations,
+                &locks,
+                &launcher_version,
                 INSTANCE,
                 "any-digest",
                 false,
@@ -736,6 +854,78 @@ mod tests {
             assert_eq!(err.code, code::PACK_REVOKED);
             assert_eq!(err.detail, Some(json!({ "id": INSTANCE, "scope": "file" })));
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn enable_auto_follow_and_set_delay_report_instance_busy_on_lock_conflict() {
+        let server = MockServer::start().await;
+        mount_modrinth_pack_mocks(&server).await;
+
+        let fx = setup_fixture(&server.uri()).await;
+        write_modrinth_instance(&fx.dir).await;
+        let revocations = RevocationState::with_list(empty_revocation_list(), Some(1_000));
+        let locks = InstanceLocks::default();
+        let launcher_version = semver::Version::new(1, 0, 0);
+
+        let preview = auto_follow_preview_with(&fx.facade, INSTANCE)
+            .await
+            .unwrap();
+
+        let game_dir = fx.facade.snapshot().await.game_dir().to_path_buf();
+        let hold = locks
+            .in_dir(&game_dir)
+            .acquire(INSTANCE, InstanceActivity::Installing)
+            .unwrap();
+
+        let busy_enable = enable_auto_follow_with(
+            &fx.facade,
+            &revocations,
+            &locks,
+            &launcher_version,
+            INSTANCE,
+            &preview.digest,
+            true,
+            1_770_000_000_000,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(busy_enable.code, code::INSTANCE_BUSY);
+        assert_eq!(
+            busy_enable.detail,
+            Some(json!({ "id": INSTANCE, "activity": "installing" }))
+        );
+        assert!(load_subscription(&fx.dir).await.unwrap().is_none());
+
+        let busy_delay = set_auto_follow_delay_with(&fx.facade, &locks, INSTANCE, true)
+            .await
+            .unwrap_err();
+        assert_eq!(busy_delay.code, code::INSTANCE_BUSY);
+        assert_eq!(
+            busy_delay.detail,
+            Some(json!({ "id": INSTANCE, "activity": "installing" }))
+        );
+        assert!(load_subscription(&fx.dir).await.unwrap().is_none());
+
+        drop(hold);
+
+        enable_auto_follow_with(
+            &fx.facade,
+            &revocations,
+            &locks,
+            &launcher_version,
+            INSTANCE,
+            &preview.digest,
+            true,
+            1_770_000_000_000,
+        )
+        .await
+        .unwrap();
+        set_auto_follow_delay_with(&fx.facade, &locks, INSTANCE, false)
+            .await
+            .unwrap();
+        let saved = load_subscription(&fx.dir).await.unwrap().unwrap();
+        assert_eq!(saved.level, Lenient::Known(FollowLevel::Auto));
+        assert!(!saved.delay_24h);
     }
 
     #[tokio::test]

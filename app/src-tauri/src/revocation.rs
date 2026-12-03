@@ -6,7 +6,7 @@
 //! `revocations.json`，并拒绝携带 `version:` 字段的签名以与自更新安装包签名双向隔离。
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD;
@@ -256,7 +256,7 @@ impl RevocationState {
             connect_timeout: budget,
             read_timeout: budget,
             total_timeout: Some(budget),
-            ..petalfall_base::http::HttpConfig::for_app_version(env!("CARGO_PKG_VERSION"))
+            ..petalfall_base::http::HttpConfig::for_app_version(bundled_app_version())
         };
         let client = match petalfall_base::http::build_https_redirect_client_with(&http_config) {
             Ok(client) => client,
@@ -424,6 +424,26 @@ impl RevocationState {
             endpoints,
         }
     }
+}
+
+/// 应用发版版本号：以 `tauri.conf.json` 的 `version` 为准（与 `app.package_info().version` 一致），
+/// 避免读 `Cargo.toml` 恒定 `0.1.0`。
+fn bundled_app_version() -> &'static str {
+    static VERSION: OnceLock<String> = OnceLock::new();
+    VERSION
+        .get_or_init(|| {
+            serde_json::from_str::<serde_json::Value>(include_str!("../tauri.conf.json"))
+                .ok()
+                .and_then(|conf| {
+                    conf.get("version")?
+                        .as_str()
+                        .map(str::trim)
+                        .map(str::to_owned)
+                })
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned())
+        })
+        .as_str()
 }
 
 fn current_unix_ms() -> u64 {
@@ -1008,5 +1028,55 @@ pub(crate) mod tests {
             RefreshOutcome::Failed
         );
         assert_eq!(huge_state.current(&facade).await.unwrap().serial, 6);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn refresh_sends_tauri_config_version_in_user_agent() {
+        use wiremock::matchers::header;
+
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let expected_version = conf["version"].as_str().unwrap();
+        assert_eq!(bundled_app_version(), expected_version);
+        assert_ne!(
+            expected_version,
+            env!("CARGO_PKG_VERSION"),
+            "tauri.conf.json 的发版号应与 Cargo.toml 占位版本区分开"
+        );
+        let expected_ua = format!(
+            "{}/{expected_version} ({})",
+            petalfall_base::brand::APP_NAME_EN,
+            petalfall_base::brand::REPO_URL
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path());
+        let signer = TestSigner::from_seed([31u8; 32], [31u8; 8]);
+        let pubkey = signer.public_key_text();
+        let body = sample_list_bytes(1);
+        let sig = signer.sign_ed(&body, "timestamp:1700000010\tfile:revocations.json");
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/revocations.json"))
+            .and(header("user-agent", expected_ua.as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/revocations.json.sig"))
+            .and(header("user-agent", expected_ua.as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_string(sig))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let state =
+            RevocationState::for_test(pubkey, vec![format!("{}/revocations.json", server.uri())]);
+        let outcome = state
+            .refresh_if_stale_at(&facade, Duration::from_secs(3), 1_700_000_000_000)
+            .await;
+        assert_eq!(outcome, RefreshOutcome::Updated { serial: 1 });
     }
 }
