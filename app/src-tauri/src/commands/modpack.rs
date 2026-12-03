@@ -26,10 +26,14 @@ use crate::commands::instances::{
     InstanceActivity, InstanceLocks,
 };
 use crate::commands::launch::RunningGame;
+use crate::commands::pack_gate::{
+    active_revocations_and_switches, ensure_source_allowed, instance_platform_binding,
+};
 use crate::commands::tasks::ensure_game_dir;
 use crate::commands::CommandError;
 use crate::events::CoreEventForwarder;
 use crate::facade::Facade;
+use crate::revocation::RevocationState;
 use crate::tasks::TaskRegistry;
 
 /// 前端传来的整合包来源：`{ kind: "platform", platform, project_id, version_id }` 或
@@ -251,17 +255,69 @@ fn summary_dto(summary: ModpackSummary) -> ModpackSummaryDto {
     }
 }
 
-/// 整合包实例在平台上有没有新版本（这一版只查 Modrinth）。不占实例、不登记任务；当前版本被撤下或发布后被改过时
-/// 记进实例的 `subscription.json`，此外不写文件。
+/// 整合包实例在平台上有没有新版本。不占实例、不登记任务；当前版本被撤下或发布后被改过时
+/// 记进实例的 `subscription.json`，此外不写文件。远程开关 `stop_source` 停用对应平台时报
+/// `pack_updates_suspended`；命中吊销列表的候选版本不作为更新推荐。
 /// 实例不存在报 `version_not_installed`；平台请求失败照常报错，网络层失败带 `detail.network`。
 #[tauri::command]
 pub async fn check_modpack_update(
+    app: AppHandle,
     version_id: String,
     facade: State<'_, Facade>,
+    revocations: State<'_, RevocationState>,
 ) -> Result<ModpackUpdateCheck, CommandError> {
-    let version_id = non_blank("version_id", &version_id)?;
+    check_modpack_update_with(
+        &facade,
+        &revocations,
+        &app.package_info().version,
+        &version_id,
+    )
+    .await
+}
+
+pub(crate) async fn check_modpack_update_with(
+    facade: &Facade,
+    revocations: &RevocationState,
+    launcher_version: &semver::Version,
+    version_id: &str,
+) -> Result<ModpackUpdateCheck, CommandError> {
+    let version_id = non_blank("version_id", version_id)?;
     let petalfall = facade.snapshot().await;
-    Ok(petalfall.check_modpack_update(version_id).await?)
+    let binding = instance_platform_binding(&petalfall, version_id).await;
+    let (revocation_list, switches) =
+        active_revocations_and_switches(facade, revocations, launcher_version).await;
+    ensure_source_allowed(&switches, binding.as_ref().map(|(platform, _)| *platform))?;
+
+    let mut check = petalfall.check_modpack_update(version_id).await?;
+    if let (Some(list), Some((platform, project_id))) = (revocation_list.as_deref(), binding) {
+        if let ModpackUpdateCheck::Checked {
+            newer, other_line, ..
+        } = &mut check
+        {
+            let project_revoked = list
+                .projects
+                .iter()
+                .any(|entry| entry.platform == platform && entry.project_id == project_id);
+            if project_revoked {
+                *newer = None;
+                *other_line = None;
+            } else {
+                if newer
+                    .as_ref()
+                    .is_some_and(|v| list.is_version_revoked(platform, &project_id, &v.version_id))
+                {
+                    *newer = None;
+                }
+                if other_line
+                    .as_ref()
+                    .is_some_and(|v| list.is_version_revoked(platform, &project_id, &v.version_id))
+                {
+                    *other_line = None;
+                }
+            }
+        }
+    }
+    Ok(check)
 }
 
 /// 整合包导入结果 DTO。
@@ -323,12 +379,13 @@ pub async fn install_modpack(
     source: ModpackSourceArg,
     name: Option<String>,
     excluded_optional: Option<Vec<String>>,
+    expected_pack_hash: Option<String>,
     facade: State<'_, Facade>,
     tasks: State<'_, TaskRegistry>,
     locks: State<'_, InstanceLocks>,
 ) -> Result<ModpackInstallOutcomeDto, CommandError> {
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
-    let outcome = install_modpack_with(
+    let outcome = install_modpack_with_hash(
         &facade,
         &tasks,
         &locks,
@@ -337,6 +394,7 @@ pub async fn install_modpack(
         source,
         name.as_deref(),
         excluded_optional,
+        expected_pack_hash,
         events.sink(),
     )
     .await;
@@ -346,6 +404,7 @@ pub async fn install_modpack(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn install_modpack_with(
     facade: &Facade,
     tasks: &TaskRegistry,
@@ -357,10 +416,38 @@ pub(crate) async fn install_modpack_with(
     excluded_optional: Option<Vec<String>>,
     events: &EventSink,
 ) -> Result<ModpackInstallOutcomeDto, CommandError> {
+    install_modpack_with_hash(
+        facade,
+        tasks,
+        locks,
+        task_id,
+        game_dir,
+        source,
+        name,
+        excluded_optional,
+        None,
+        events,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn install_modpack_with_hash(
+    facade: &Facade,
+    tasks: &TaskRegistry,
+    locks: &InstanceLocks,
+    task_id: &str,
+    game_dir: &str,
+    source: ModpackSourceArg,
+    name: Option<&str>,
+    excluded_optional: Option<Vec<String>>,
+    expected_pack_hash: Option<String>,
+    events: &EventSink,
+) -> Result<ModpackInstallOutcomeDto, CommandError> {
     // 先解析全部入参再登记任务：参数非法不该占用任务 id。是不是包里的可选文件要读了包才知道，由准备
     // 一步判（不是的报 invalid_argument）。
     let source = parse_source(source)?;
-    let selection = parse_selection(excluded_optional)?;
+    let selection = parse_selection(excluded_optional, expected_pack_hash)?;
     let snapshot = facade.snapshot().await;
     ensure_game_dir(&snapshot, game_dir)?;
     let task = tasks.register(task_id)?;
@@ -506,7 +593,10 @@ pub(crate) async fn forget_discarded_import(
     }
 }
 
-fn parse_selection(excluded: Option<Vec<String>>) -> Result<ImportSelection, CommandError> {
+fn parse_selection(
+    excluded: Option<Vec<String>>,
+    expected_pack_hash: Option<String>,
+) -> Result<ImportSelection, CommandError> {
     let excluded_optional = excluded
         .unwrap_or_default()
         .into_iter()
@@ -521,7 +611,20 @@ fn parse_selection(excluded: Option<Vec<String>>) -> Result<ImportSelection, Com
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(ImportSelection { excluded_optional })
+    let expected_pack_hash = match expected_pack_hash {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(CommandError::invalid_argument("expectedPackHash 不能为空"));
+            }
+            Some(trimmed.to_owned())
+        }
+        None => None,
+    };
+    Ok(ImportSelection {
+        excluded_optional,
+        expected_pack_hash,
+    })
 }
 
 /// 从用户选的文件夹里认领手动下载好的受限文件（`files` 取自预览或 distribution_blocked 错误的清单），
@@ -2867,9 +2970,12 @@ mod tests {
             .join("必需")
             .exists());
 
-        assert_eq!(parse_selection(None).unwrap(), ImportSelection::default());
         assert_eq!(
-            parse_selection(Some(Vec::new())).unwrap(),
+            parse_selection(None, None).unwrap(),
+            ImportSelection::default()
+        );
+        assert_eq!(
+            parse_selection(Some(Vec::new()), None).unwrap(),
             ImportSelection::default()
         );
     }
@@ -3961,5 +4067,194 @@ mod tests {
                 .acquire(EXPORT_ID, InstanceActivity::Modifying)
                 .unwrap(),
         );
+    }
+
+    #[test]
+    fn parse_selection_forwards_expected_pack_hash_and_rejects_blank() {
+        let none = parse_selection(None, None).unwrap();
+        assert!(none.excluded_optional.is_empty());
+        assert_eq!(none.expected_pack_hash, None);
+
+        let with_hash = parse_selection(
+            Some(vec![" mods/opt.jar ".into()]),
+            Some("  0123456789abcdef0123456789abcdef  ".into()),
+        )
+        .unwrap();
+        assert_eq!(with_hash.excluded_optional, vec!["mods/opt.jar"]);
+        assert_eq!(
+            with_hash.expected_pack_hash.as_deref(),
+            Some("0123456789abcdef0123456789abcdef")
+        );
+
+        let err = parse_selection(None, Some("   ".into())).unwrap_err();
+        assert_eq!(err.code, code::INVALID_ARGUMENT);
+    }
+
+    #[test]
+    fn update_check_serializes_unreachable_and_platform_malware_shapes() {
+        let unreachable = ModpackUpdateCheck::Unreachable {
+            checked_at_ms: 1_700_000_000_000,
+            reason: petalfall_core::modpack_follow::UnreachableReason::KeyRejected,
+        };
+        assert_eq!(
+            serde_json::to_value(&unreachable).unwrap(),
+            json!({
+                "kind": "unreachable",
+                "checked_at_ms": 1_700_000_000_000_u64,
+                "reason": "key_rejected",
+            })
+        );
+
+        let malware = ModpackUpdateCheck::PlatformMalware {
+            checked_at_ms: 1_700_000_000_123,
+            version_id: "5512345".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&malware).unwrap(),
+            json!({
+                "kind": "platform_malware",
+                "checked_at_ms": 1_700_000_000_123_u64,
+                "version_id": "5512345",
+            })
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn check_modpack_update_honors_stop_source_and_filters_revoked_candidates() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/project/Sakura01/version"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {
+                    "id": "VerRevoked",
+                    "project_id": "Sakura01",
+                    "name": "樱花 1.1.0",
+                    "version_number": "1.1.0",
+                    "version_type": "release",
+                    "game_versions": ["1.21.1"],
+                    "loaders": ["fabric"],
+                    "date_published": "2026-02-01T00:00:00Z",
+                    "status": "listed",
+                    "files": [{
+                        "hashes": { "sha1": "cc".repeat(20), "sha512": "dd".repeat(64) },
+                        "url": "https://cdn.modrinth.com/v2.mrpack",
+                        "filename": "v2.mrpack",
+                        "primary": true,
+                        "size": 100
+                    }]
+                },
+                {
+                    "id": "Ver12345",
+                    "project_id": "Sakura01",
+                    "name": "樱花 1.0.0",
+                    "version_number": "1.0.0",
+                    "version_type": "release",
+                    "game_versions": ["1.21.1"],
+                    "loaders": ["fabric"],
+                    "date_published": "2026-01-01T00:00:00Z",
+                    "status": "listed",
+                    "files": [{
+                        "hashes": { "sha1": "aa".repeat(20), "sha512": "bb".repeat(64) },
+                        "url": "https://cdn.modrinth.com/v1.mrpack",
+                        "filename": "v1.mrpack",
+                        "primary": true,
+                        "size": 100
+                    }]
+                }
+            ])))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path(), &server.uri());
+        let game_dir = facade.snapshot().await.game_dir().to_path_buf();
+        let inst_dir = game_dir.join("versions").join("樱花");
+        std::fs::create_dir_all(inst_dir.join(".petalfall")).unwrap();
+        std::fs::write(
+            inst_dir.join("樱花.json"),
+            serde_json::to_vec(&json!({ "id": "樱花", "type": "release" })).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            inst_dir.join(".petalfall").join("modpack.json"),
+            serde_json::to_vec(&InstanceModpack {
+                schema: 1,
+                format: PackFormat::Modrinth,
+                platform: Some(petalfall_core::Platform::Modrinth),
+                project_id: Some("Sakura01".into()),
+                version_id: Some("Ver12345".into()),
+                name: "樱花整合包".into(),
+                version: Some("1.0.0".into()),
+                minecraft: "1.21.1".into(),
+                loader: Some(PackLoader {
+                    kind: petalfall_core::PackLoaderKind::Fabric,
+                    version: "0.16.10".into(),
+                }),
+                remote_files: 0,
+                override_files: 0,
+                installed_at: 1_700_000_000_000,
+                recommended_ram_mb: None,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+
+        let ver = semver::Version::new(1, 0, 0);
+        // stop_source(Modrinth) 生效时直接拒绝，不请求平台。
+        let stop_modrinth = RevocationState::with_list(
+            petalfall_core::RevocationList {
+                serial: 1,
+                issued_at: "2026-12-20T00:00:00Z".into(),
+                projects: Vec::new(),
+                versions: Vec::new(),
+                hashes: Vec::new(),
+                switches: vec![petalfall_core::RevocationKillSwitch {
+                    level: petalfall_core::SwitchLevel::StopSource(
+                        petalfall_core::Platform::Modrinth,
+                    ),
+                    from: None,
+                    to: None,
+                }],
+            },
+            Some(1_700_000_000_000),
+        );
+        let err = check_modpack_update_with(&facade, &stop_modrinth, &ver, "樱花")
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, code::PACK_UPDATES_SUSPENDED);
+        assert_eq!(
+            err.detail.unwrap(),
+            json!({ "scope": "source", "platform": "modrinth" })
+        );
+        assert!(server.received_requests().await.unwrap().is_empty());
+
+        // 仅目标新版本被吊销时，不把它作为更新推荐给界面。
+        let revoked_newer = RevocationState::with_list(
+            petalfall_core::RevocationList {
+                serial: 2,
+                issued_at: "2026-12-20T00:00:00Z".into(),
+                projects: Vec::new(),
+                versions: vec![petalfall_core::RevokedVersion {
+                    platform: petalfall_core::Platform::Modrinth,
+                    project_id: "Sakura01".into(),
+                    version_id: "VerRevoked".into(),
+                }],
+                hashes: Vec::new(),
+                switches: Vec::new(),
+            },
+            Some(1_700_000_000_000),
+        );
+        let checked = check_modpack_update_with(&facade, &revoked_newer, &ver, "樱花")
+            .await
+            .unwrap();
+        assert!(matches!(
+            checked,
+            ModpackUpdateCheck::Checked {
+                newer: None,
+                current_listed: true,
+                ..
+            }
+        ));
     }
 }

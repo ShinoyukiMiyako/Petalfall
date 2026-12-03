@@ -2,9 +2,12 @@
 import { MotionGlobalConfig } from "framer-motion";
 import { act, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PACK_LINK_COPY } from "../../../copy/pack-follow";
+import { fileUnavailableText, PACK_UPDATE_BLOCKED_COPY } from "../../../copy/pack-source";
 import { THIRD_PARTY_COPY } from "../../../copy/third-party";
 import { IpcError } from "../../../ipc/errors";
 import type { InstanceDto, InstanceModpackDto } from "../../../ipc/instances";
+import { DISTRIBUTION_BLOCKED, PACK_FILE_UNAVAILABLE, type BlockedFileDto } from "../../../ipc/modpack";
 import type { ConfirmReasonDto, ModpackPlanDto, PlanChoicesDto } from "../../../ipc/modpack-sync";
 import { OverlayRoot } from "../../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../../shell/shell";
@@ -14,8 +17,11 @@ import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../..
 import type { IpcArgs, IpcRecorder } from "../../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, instanceDto, resetRecorder, settle } from "../../../test/launcher";
 import { modpackPlanDto } from "../../../test/modpack-update";
+import { BLOCKED_COPY } from "../../discover/copy";
+import { PickFolderProvider } from "../../discover/platform";
 import { MODPACK_PLAN_COPY } from "./copy";
 import { PlanModal } from "./PlanModal";
+import type { PlanModalProps } from "./types";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../../ipc/bridge", async (orig) => (await import("../../../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -31,7 +37,7 @@ let view: Rendered | undefined;
 let nav: NavApi;
 let closes = 0;
 
-function Harness({ lock }: { lock: string | undefined }) {
+function Harness({ lock, target = TARGET }: { lock: string | undefined; target?: NonNullable<PlanModalProps["target"]> }) {
   nav = useNav();
   const { state } = useLauncher();
   const [open, setOpen] = useState(true);
@@ -41,7 +47,7 @@ function Harness({ lock }: { lock: string | undefined }) {
     closes += 1;
     setOpen(false);
   };
-  return <PlanModal open={open} inst={inst} queryId={ID} target={TARGET} lock={lock} onClose={close} />;
+  return <PlanModal open={open} inst={inst} queryId={ID} target={target} lock={lock} onClose={close} />;
 }
 
 function Providers({ children }: { children: ReactNode }) {
@@ -49,8 +55,10 @@ function Providers({ children }: { children: ReactNode }) {
     <AppearanceProvider initial={DEFAULT_APPEARANCE}>
       <LauncherProvider>
         <ShellProvider>
-          {children}
-          <OverlayRoot />
+          <PickFolderProvider value={async () => "C:/Downloads"}>
+            {children}
+            <OverlayRoot />
+          </PickFolderProvider>
         </ShellProvider>
       </LauncherProvider>
     </AppearanceProvider>
@@ -62,10 +70,10 @@ const flush = () =>
     await settle(20);
   });
 
-async function mount(lock?: string) {
+async function mount(lock?: string, target: NonNullable<PlanModalProps["target"]> = TARGET) {
   view = render(
     <Providers>
-      <Harness lock={lock} />
+      <Harness lock={lock} target={target} />
     </Providers>,
   );
   await flush();
@@ -363,5 +371,87 @@ describe("锁", () => {
     await click(confirmButton());
     expect(updateCalls()).toEqual([]);
     expect(closes).toBe(0);
+  });
+});
+
+describe("计划阶段的受限包本体、不可用文件与订阅包哈希核对", () => {
+  const BLOCKED_PACK: BlockedFileDto = {
+    project_id: 925200,
+    file_id: 6001234,
+    file_name: "atm10-2.41.zip",
+    web_url: "https://www.curseforge.com/minecraft/modpacks/all-the-mods-10/files/6001234",
+    destination: "atm10-2.41.zip",
+    sha1: "a".repeat(40),
+    fingerprint: 0,
+    size: 4096,
+  };
+
+  it("plan_modpack_update 报 distribution_blocked 时给出打开手动下载清单入口，认领后点击「重新更新」重算计划", async () => {
+    let blocked = true;
+    ipc.overrides.set("plan_modpack_update", () => {
+      if (blocked) throw new IpcError(DISTRIBUTION_BLOCKED, "需要到 CurseForge 网页手动下载", { files: [BLOCKED_PACK] });
+      return modpackPlanDto({ digest: "d-after-claim" });
+    });
+    ipc.overrides.set("downloads_folder", () => "C:/Downloads");
+    ipc.overrides.set("claim_blocked_files", () => {
+      blocked = false;
+      return { claimed: [{ file_id: BLOCKED_PACK.file_id, source_path: "C:/Downloads/atm10-2.41.zip" }], missing: [] };
+    });
+
+    await mount();
+    expect(planCalls()).toHaveLength(1);
+    await click(button(MODPACK_PLAN_COPY.viewBlocked));
+
+    // 打开了 BlockedFilesModal（第二个 dialog）并列出整合包本体文件名
+    const dialogs = [...document.querySelectorAll<HTMLElement>('[data-sk-modal-layer]:not([data-exiting]) [role="dialog"]')];
+    expect(dialogs).toHaveLength(2);
+    const blockedDialog = dialogs[1];
+    expect(textOf(blockedDialog)).toContain(BLOCKED_PACK.file_name);
+
+    // 点选检查文件夹认领后，主按钮变为「重新更新」（origin="update_failed"），点击关闭清单并重拉更新计划
+    const checkBtn = [...blockedDialog.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(BLOCKED_COPY.check));
+    if (checkBtn === undefined) throw new Error("清单里没有检查按钮");
+    await click(checkBtn);
+    expect(callsOf(ipc, "claim_blocked_files")).toHaveLength(1);
+
+    const reupdateBtn = [...blockedDialog.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(PACK_UPDATE_BLOCKED_COPY.reupdate));
+    if (reupdateBtn === undefined) throw new Error("认领全部文件后主按钮应为「重新更新」");
+    await click(reupdateBtn);
+
+    expect(planCalls()).toHaveLength(2);
+    expect(confirmButton().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("plan_modpack_update 报 pack_file_unavailable 时显示中文说明，不暴露英文状态码", async () => {
+    ipc.overrides.set("plan_modpack_update", () => {
+      throw new IpcError(PACK_FILE_UNAVAILABLE, "curseforge 上的文件 925200/5512345 已不可用（withdrawn）", {
+        platform: "curseforge",
+        project_id: "925200",
+        file_id: "5512345",
+        state: "withdrawn",
+      });
+    });
+    await mount();
+    expect(bodyText()).toContain(fileUnavailableText("withdrawn"));
+    expect(bodyText()).not.toContain("withdrawn");
+  });
+
+  it("带 expectedPackHash 打开计划：SHA-512 不匹配时展示篡改告警并禁用确认；非 SHA-512（如 CurseForge）展示无法预先核对提醒", async () => {
+    const hash = "0123456789abcdef0123456789abcdef";
+    ipc.overrides.set("plan_modpack_update", () => modpackPlanDto({ pack_sha512: "f".repeat(128) }));
+    await mount(undefined, { ...TARGET, expectedPackHash: hash });
+
+    expect(bodyText()).toContain(PACK_LINK_COPY.hashMismatchTitle);
+    expect(bodyText()).toContain(PACK_LINK_COPY.hashMismatchBody);
+    expect(confirmButton().getAttribute("aria-disabled")).toBe("true");
+    await click(confirmButton());
+    expect(updateCalls()).toEqual([]);
+
+    view?.unmount();
+    view = undefined;
+    ipc.overrides.set("plan_modpack_update", () => modpackPlanDto({ pack_sha512: `sha1:${"b".repeat(40)}` }));
+    await mount(undefined, { ...TARGET, expectedPackHash: hash });
+    expect(bodyText()).toContain(PACK_LINK_COPY.planHashUnverifiableTitle);
+    expect(bodyText()).toContain(PACK_LINK_COPY.planHashUnverifiableBody(hash));
   });
 });

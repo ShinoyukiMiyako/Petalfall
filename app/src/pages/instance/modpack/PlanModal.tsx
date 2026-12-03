@@ -13,6 +13,7 @@
 import { AnimatePresence, LayoutGroup } from "framer-motion";
 import { useEffect, useState } from "react";
 import { ACTION_ERROR } from "../../../copy/flows";
+import { PACK_LINK_COPY } from "../../../copy/pack-follow";
 import { formatBytes } from "../../../domain/format";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { useNav } from "../../../shell/shell";
@@ -22,6 +23,7 @@ import { useLauncherActions } from "../../../state/launcher";
 import { modpackVersionsKey, recheckModpack, useModpackPlan, type ModpackPlanDto, type ModpackVersionDto, type PlanChoicesDto } from "../../../state/queries/modpack";
 import { usePeekResource } from "../../../state/resource";
 import { reimportRoute } from "../../../state/route";
+import type { BlockedFileDto } from "../../../state/store";
 import { Button } from "../../../ui/Button";
 import { Callout } from "../../../ui/Callout";
 import { Checkbox } from "../../../ui/Checkbox";
@@ -33,11 +35,13 @@ import { Modal } from "../../../ui/Modal";
 import { useOpenGeneration } from "../../../ui/Popover";
 import { Skeleton } from "../../../ui/Skeleton";
 import { WarnNote } from "../../../ui/WarnNote";
+import { BlockedFilesModal } from "../../discover/BlockedFilesModal";
 import { ThirdPartyText } from "../../shared/ThirdPartyText";
 import { SlowHint } from "../parts";
 import { ChangeSections, planChanges } from "./ChangeSections";
 import { MODPACK_CARD_COPY, MODPACK_PLAN_COPY } from "./copy";
 import {
+  checkPlanPackHash,
   choicesFor,
   hasNewReasons,
   isDowngrade,
@@ -57,6 +61,7 @@ import {
   versionEntry,
   versionLabel,
   type PlanFailure,
+  type PlanPackHashStatus,
 } from "./plan-model";
 import styles from "./PlanModal.module.css";
 import type { PlanModalProps } from "./types";
@@ -83,6 +88,8 @@ function OpenPlanModal({ inst, queryId, target, lock, onClose }: OpenPlanModalPr
   // 按新选择重算期间仍显示的那份计划
   const [held, setHeld] = useState<ModpackPlanDto | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // 计划阶段因整合包本体需到 CurseForge 网页手动下载而打开的清单：关上后保留文件列表供退场播完
+  const [blocked, setBlocked] = useState<{ open: boolean; files: readonly BlockedFileDto[] } | null>(null);
   const plan = useModpackPlan(queryId, target.versionId, choices);
   // 只看卡片下拉已经取到的版本表，用来在计划读到之前定标题；自己不请求
   const versions = usePeekResource<ModpackVersionDto[]>(queryId === null ? null : modpackVersionsKey(queryId));
@@ -92,26 +99,36 @@ function OpenPlanModal({ inst, queryId, target, lock, onClose }: OpenPlanModalPr
   const shown = held !== null ? held : plan.status === "ready" ? plan.data : null;
   const failed = held === null && plan.status === "error" ? plan.error : null;
   const failure = failed === null ? null : planFailure(failed, describeError(failed));
+  const expectedPackHash = target.expectedPackHash ?? null;
+  const hashCheck = shown === null ? null : checkPlanPackHash(shown.pack_sha512, expectedPackHash);
+  const hashMismatch = hashCheck === "mismatch";
   const settled = gate.view === "content";
 
   const submit = async (p: ModpackPlanDto, c: PlanChoicesDto) => {
+    if (checkPlanPackHash(p.pack_sha512, expectedPackHash) === "mismatch") return;
     setSubmitting(true);
     const done = await run(() => actions.updateModpack(updateSpecOf(inst.id, pack.name, p, c)), ACTION_ERROR.updateModpack);
     if (done.ok) onClose();
     else setSubmitting(false);
   };
 
-  // 按新选择重算的计划回来了：没有多出理由、选择也没在重算期间变过、实例此刻没被锁住时直接入队，否则换上新计划等再次确认。
+  // 按新选择重算的计划回来了：没有多出理由、选择也没在重算期间变过、实例此刻没被锁住且包哈希未不匹配时直接入队，否则换上新计划等再次确认。
   // 重算失败时正文换成错误与出路
   useEffect(() => {
     if (held === null || plan.status === "loading") return;
     setHeld(null);
     if (plan.status === "error") return;
     const fresh = plan.data;
-    if (hasNewReasons(held, fresh) || !sameChoices(choices, choicesFor(missingFiles(fresh), unchecked)) || lock !== undefined) return;
+    if (
+      hasNewReasons(held, fresh) ||
+      !sameChoices(choices, choicesFor(missingFiles(fresh), unchecked)) ||
+      lock !== undefined ||
+      checkPlanPackHash(fresh.pack_sha512, expectedPackHash) === "mismatch"
+    )
+      return;
     void submit(fresh, choices);
     // submit 每次渲染都是新的函数，只在重算结果到达时调用一次
-  }, [held, plan.status, plan.data, choices, unchecked, lock]);
+  }, [held, plan.status, plan.data, choices, unchecked, lock, expectedPackHash]);
 
   // 目标版本已不可用或不属于这个整合包：卡上的检查与版本表随之重取
   const stale = failure !== null && failure.kind === "stale" ? failed : null;
@@ -121,6 +138,7 @@ function OpenPlanModal({ inst, queryId, target, lock, onClose }: OpenPlanModalPr
 
   const confirm = () => {
     if (shown === null) throw new Error("更新计划还没读到时不能确认");
+    if (hashMismatch) return;
     const wanted = choicesFor(missingFiles(shown), unchecked);
     if (sameChoices(wanted, choices)) {
       void submit(shown, choices);
@@ -142,9 +160,18 @@ function OpenPlanModal({ inst, queryId, target, lock, onClose }: OpenPlanModalPr
   const direction = planDirection(shown, versionEntry(versions, target.versionId));
   const title = direction === "switch" ? MODPACK_PLAN_COPY.titleSwitch : MODPACK_PLAN_COPY.titleUpdate;
   const confirmLabel = direction === "switch" ? MODPACK_PLAN_COPY.confirmSwitch : MODPACK_PLAN_COPY.confirmUpdate;
-  const confirmReason = lock !== undefined ? lock : shown !== null ? undefined : failed !== null ? MODPACK_PLAN_COPY.loadFailed : MODPACK_PLAN_COPY.loading;
+  const confirmReason =
+    lock !== undefined
+      ? lock
+      : hashMismatch
+        ? PACK_LINK_COPY.hashMismatchTitle
+        : shown !== null
+          ? undefined
+          : failed !== null
+            ? MODPACK_PLAN_COPY.loadFailed
+            : MODPACK_PLAN_COPY.loading;
   // 读取超过 10 秒时骨架下多出一行慢提示，也要形变
-  const layoutKey = !settled ? `loading:${gate.slow}` : shown !== null ? `plan:${shown.digest}` : failed !== null ? "error" : "loading";
+  const layoutKey = !settled ? `loading:${gate.slow}` : shown !== null ? `plan:${shown.digest}:${hashCheck ?? "none"}` : failed !== null ? "error" : "loading";
 
   const footer = (
     <>
@@ -175,6 +202,7 @@ function OpenPlanModal({ inst, queryId, target, lock, onClose }: OpenPlanModalPr
                 <PlanError
                   failure={failure}
                   onRetry={plan.reload}
+                  onViewBlocked={(files) => setBlocked({ open: true, files })}
                   onReimport={() => {
                     onClose();
                     go(reimportRoute(inst));
@@ -187,11 +215,32 @@ function OpenPlanModal({ inst, queryId, target, lock, onClose }: OpenPlanModalPr
               );
             }
             if (shown === null) throw new Error("更新计划已读到，却没有可显示的计划");
-            return <PlanContent plan={shown} unchecked={unchecked} onToggle={toggleMissing} onToggleAll={toggleAllMissing} />;
+            return (
+              <PlanContent
+                plan={shown}
+                unchecked={unchecked}
+                hashCheck={hashCheck}
+                expectedPackHash={expectedPackHash}
+                onToggle={toggleMissing}
+                onToggleAll={toggleAllMissing}
+              />
+            );
           }}
         </Loadable>
         <SlowHint slow={gate.slow} />
       </Modal>
+      {blocked !== null && (
+        <BlockedFilesModal
+          open={blocked.open}
+          files={blocked.files}
+          origin="update_failed"
+          onClose={() => setBlocked({ ...blocked, open: false })}
+          onAllFound={() => {
+            setBlocked({ ...blocked, open: false });
+            plan.reload();
+          }}
+        />
+      )}
     </LayoutGroup>
   );
 }
@@ -206,7 +255,19 @@ function PlanSkeleton() {
   );
 }
 
-function PlanError({ failure, onRetry, onReimport, onSettings }: { failure: PlanFailure; onRetry(): void; onReimport(): void; onSettings(): void }) {
+function PlanError({
+  failure,
+  onRetry,
+  onViewBlocked,
+  onReimport,
+  onSettings,
+}: {
+  failure: PlanFailure;
+  onRetry(): void;
+  onViewBlocked(files: readonly BlockedFileDto[]): void;
+  onReimport(): void;
+  onSettings(): void;
+}) {
   const copy = MODPACK_PLAN_COPY;
   const action = (label: string, onClick: () => void) => (
     <Button variant="ghost" size="sm" onClick={onClick}>
@@ -222,6 +283,8 @@ function PlanError({ failure, onRetry, onReimport, onSettings }: { failure: Plan
   }
   const actionOf = (): ReturnType<typeof action> | undefined => {
     switch (failure.kind) {
+      case "blocked":
+        return action(copy.viewBlocked, () => onViewBlocked(failure.files));
       case "reimport":
         return action(copy.reimport, onReimport);
       case "isolation":
@@ -250,11 +313,13 @@ function PlanError({ failure, onRetry, onReimport, onSettings }: { failure: Plan
 interface PlanContentProps {
   plan: ModpackPlanDto;
   unchecked: ReadonlySet<string>;
+  hashCheck: PlanPackHashStatus | null;
+  expectedPackHash: string | null;
   onToggle(path: string): void;
   onToggleAll(restore: boolean): void;
 }
 
-function PlanContent({ plan, unchecked, onToggle, onToggleAll }: PlanContentProps) {
+function PlanContent({ plan, unchecked, hashCheck, expectedPackHash, onToggle, onToggleAll }: PlanContentProps) {
   const copy = MODPACK_PLAN_COPY;
   const reasons = reasonLines(plan);
   const loader = loaderSummary(plan);
@@ -267,6 +332,18 @@ function PlanContent({ plan, unchecked, onToggle, onToggleAll }: PlanContentProp
 
   return (
     <div className={styles.content}>
+      {hashCheck === "mismatch" && (
+        <Callout tone="danger" fullText announce>
+          <p className={styles.failTitle}>{PACK_LINK_COPY.hashMismatchTitle}</p>
+          <p className={styles.failMessage}>{PACK_LINK_COPY.hashMismatchBody}</p>
+        </Callout>
+      )}
+      {hashCheck === "unverifiable" && expectedPackHash !== null && (
+        <Callout tone="warn" fullText>
+          <p className={styles.failTitle}>{PACK_LINK_COPY.planHashUnverifiableTitle}</p>
+          <p className={styles.failMessage}>{PACK_LINK_COPY.planHashUnverifiableBody(expectedPackHash)}</p>
+        </Callout>
+      )}
       {reasons.length > 0 && (
         <Callout tone="warn" fullText>
           <p className={styles.reasonsTitle}>{copy.reasonsTitle}</p>

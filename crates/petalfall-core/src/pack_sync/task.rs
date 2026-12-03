@@ -26,7 +26,7 @@ use super::model::{
 use super::planner::{self, PlanInput};
 use super::policy::DISABLED_SUFFIX;
 use super::probe::{ProbeSource, needs_local};
-use super::staging::{discard_staging, sweep_stale_staging};
+use super::staging::{StagedPack, discard_staging, sweep_stale_staging};
 use super::store::{
     self, HistoryKind, JournalKind, Lenient, ModifiedVersion, Pause, PauseReason, Subscription,
     SyncState,
@@ -39,6 +39,7 @@ use crate::facade::Petalfall;
 use crate::instance_install::{PhaseAnnouncer, now_millis};
 use crate::modpack::{InstanceModpack, base_and_loader_phases, read_instance_modpack};
 use crate::modpack_summary::RemotePackReader;
+use crate::pack_desired_curseforge::{DesiredPackSource, DesiredPurpose};
 
 impl Petalfall {
     /// 对实例 `id` 算一份更新到 `version_id` 的计划：没有账本的老实例先对着当初导入的那一版补账（只在内存里，更新
@@ -54,16 +55,14 @@ impl Petalfall {
     ) -> Result<PlannedUpdate> {
         until_cancelled(self, async {
             let bound = preflight(self, id).await?;
-            let (desired, reader) = self.modrinth_desired(&bound.binding, version_id).await?;
-            let computed = compute_plan(
-                self,
-                &bound,
-                &desired,
-                ContentSource::Remote(&reader),
-                choices,
-                events,
-            )
-            .await?;
+            let (desired, source) =
+                desired_with_source(self, &bound.binding, version_id, DesiredPurpose::Target)
+                    .await?;
+            let content = match &source {
+                DesiredPackSource::Remote(reader) => ContentSource::Remote(reader),
+                DesiredPackSource::Local(path) => ContentSource::Local(path),
+            };
+            let computed = compute_plan(self, &bound, &desired, content, choices, events).await?;
             Ok(computed.planned)
         })
         .await
@@ -73,7 +72,8 @@ impl Petalfall {
     pub async fn begin_modpack_update(&self, id: &str, version_id: &str) -> Result<UpdateTarget> {
         until_cancelled(self, async {
             let bound = preflight(self, id).await?;
-            let (desired, _) = self.modrinth_desired(&bound.binding, version_id).await?;
+            let desired =
+                desired_for(self, &bound.binding, version_id, DesiredPurpose::Target).await?;
             let natural_versions = natural_versions_for(&desired);
             Ok(UpdateTarget {
                 desired,
@@ -122,7 +122,7 @@ impl Petalfall {
             ledger,
             backfilled,
             staging,
-            pack_path,
+            staged_pack,
         } = computed;
         let unconfirmed = summary::unconfirmed(&planned.reasons, &request.confirmed);
         if planned.digest != request.digest || !unconfirmed.is_empty() {
@@ -138,7 +138,12 @@ impl Petalfall {
             reasons,
             ..
         } = planned;
-        let pack_path = pack_path.expect("更新任务复核计划时总先把整包下到暂存区");
+        crate::pack_gate::ensure_ledger_files_not_revoked(
+            id,
+            self.active_revocations(),
+            &plan.ledger_after,
+        )?;
+        let staged_pack = staged_pack.expect("更新任务复核计划时总先把整包下到暂存区");
         let loader_moves = !matches!(plan.line_change, LineChange::Same);
         let announcer = PhaseAnnouncer::resume(
             events,
@@ -156,8 +161,15 @@ impl Petalfall {
 
         announcer.enter(InstallPhase::ModpackSyncFetch);
         let staged = self
-            .stage_files(&staging, &pack_path, &plan, &desired, events)
+            .stage_files(&staging, &staged_pack.path, &plan, &desired, events)
             .await?;
+        crate::pack_gate::ensure_staged_not_revoked(
+            id,
+            self.active_revocations(),
+            &plan.ledger_after,
+            &staged,
+        )
+        .await?;
         let loader = if loader_moves {
             let report_phase = |phase| announcer.enter(phase);
             Some(
@@ -185,6 +197,7 @@ impl Petalfall {
                     kind: JournalKind::Update,
                     plan: &plan,
                     staged: &staged,
+                    staged_pack: Some(&staged_pack),
                     staging: &staging,
                     loader: loader.as_ref(),
                     ledger_before: Some(&ledger),
@@ -235,7 +248,7 @@ struct Bound {
     current: String,
 }
 
-/// 计划与更新共同的前置：游戏目录的记号、实例在、隔离着、没有没做完的更新、是 Modrinth 上的整合包。
+/// 计划与更新共同的前置：游戏目录的记号、实例在、隔离着、没有没做完的更新、是平台上的整合包。
 ///
 /// 隔离着指实例的工作目录就是实例目录：不隔离时游戏读的 `mods/`、`config/` 是别的实例共用的，按这个实例的账本去
 /// 改会改到别人的文件。
@@ -260,17 +273,17 @@ async fn preflight(petalfall: &Petalfall, id: &str) -> Result<Bound> {
     })
 }
 
-/// `modpack.json` 里的平台来源与当前版本。本地文件导入的、记录缺工程或版本 id 的不是平台整合包；CurseForge 上的
-/// 整合包这一版还不就地更新。
+/// `modpack.json` 里的平台来源与当前版本。本地文件导入的、记录缺工程或版本 id 的不是平台整合包。
 fn binding_of(
     id: &str,
     modpack: &InstanceModpack,
 ) -> std::result::Result<(Binding, String), SyncError> {
     match (modpack.platform, &modpack.project_id, &modpack.version_id) {
-        (Some(Platform::CurseForge), _, _) => Err(SyncError::PlatformUnsupported {
-            platform: Platform::CurseForge.display_name(),
-        }),
-        (Some(platform @ Platform::Modrinth), Some(project_id), Some(version_id)) => Ok((
+        (
+            Some(platform @ (Platform::Modrinth | Platform::CurseForge)),
+            Some(project_id),
+            Some(version_id),
+        ) => Ok((
             Binding {
                 platform,
                 project_id: project_id.clone(),
@@ -281,11 +294,65 @@ fn binding_of(
     }
 }
 
+/// 按平台分派期望状态构建（只需期望状态本身，如开工取目标与补账）。
+async fn desired_for(
+    petalfall: &Petalfall,
+    binding: &Binding,
+    version_id: &str,
+    purpose: DesiredPurpose,
+) -> Result<DesiredState> {
+    match binding.platform {
+        Platform::Modrinth => petalfall
+            .modrinth_desired(binding, version_id)
+            .await
+            .map(|(desired, _)| desired),
+        Platform::CurseForge => {
+            let (project_id, file_id) = parse_curseforge_ids(&binding.project_id, version_id)?;
+            petalfall
+                .curseforge_pack_desired(project_id, file_id, purpose)
+                .await
+        }
+    }
+}
+
+/// 按平台分派期望状态构建，并带回已打开的远端读包器或本地认领包路径供计划阶段核对内容。
+async fn desired_with_source(
+    petalfall: &Petalfall,
+    binding: &Binding,
+    version_id: &str,
+    purpose: DesiredPurpose,
+) -> Result<(DesiredState, DesiredPackSource)> {
+    match binding.platform {
+        Platform::Modrinth => {
+            let (desired, reader) = petalfall.modrinth_desired(binding, version_id).await?;
+            Ok((desired, DesiredPackSource::Remote(Box::new(reader))))
+        }
+        Platform::CurseForge => {
+            let (project_id, file_id) = parse_curseforge_ids(&binding.project_id, version_id)?;
+            petalfall
+                .curseforge_pack_desired_with_source(project_id, file_id, purpose)
+                .await
+        }
+    }
+}
+
+fn parse_curseforge_ids(project_id: &str, version_id: &str) -> Result<(u32, u32)> {
+    let invalid = || CoreError::InvalidProjectId {
+        platform: Platform::CurseForge.display_name(),
+        project_id: format!("{project_id}/{version_id}"),
+    };
+    let project_id: u32 = project_id.parse().map_err(|_| invalid())?;
+    let file_id: u32 = version_id.parse().map_err(|_| invalid())?;
+    Ok((project_id, file_id))
+}
+
 /// 内容核对从哪读。
 #[derive(Clone, Copy)]
 enum ContentSource<'a> {
     /// 计划命令：远端按范围读；要核对的条目多、或有资源包与光影时先下整包。
     Remote(&'a RemotePackReader),
+    /// 计划命令：受限包本体已认领到本地暂存位，直接读本地文件。
+    Local(&'a Path),
     /// 更新任务：后面暂存文件总要用整包，一开始就下好，一律读本地。
     Staged,
 }
@@ -297,8 +364,8 @@ struct Computed {
     ledger: SyncState,
     backfilled: bool,
     staging: StagingDir,
-    /// 整包已在暂存区时的位置。
-    pack_path: Option<PathBuf>,
+    /// 整包已在暂存区时的位置与本地算出的 SHA-512。
+    staged_pack: Option<StagedPack>,
 }
 
 /// 计划命令与更新任务共用的一次计划：补账（需要时）→ 对盘 → 平台归属 → 内容核对 → 合并，再出理由、摘要与哈希。
@@ -313,13 +380,13 @@ async fn compute_plan(
     let version_dir = bound.version_dir.as_path();
     sweep_stale_staging(version_dir, SystemTime::now()).await;
     let staging = StagingDir::for_target(version_dir, desired);
-    let mut pack_path = match content {
+    let mut staged_pack = match content {
         ContentSource::Staged => Some(
             petalfall
-                .stage_pack(&staging, &desired.pack, events)
+                .stage_pack_verified(&staging, &desired.pack, events)
                 .await?,
         ),
-        ContentSource::Remote(_) => None,
+        ContentSource::Remote(_) | ContentSource::Local(_) => None,
     };
     let subscription = store::load_subscription(version_dir).await?;
     let modified: &[ModifiedVersion] = subscription.as_ref().map_or(&[], |subscription| {
@@ -333,9 +400,13 @@ async fn compute_plan(
             (ledger, None, disk)
         }
         None => {
-            let imported = match petalfall
-                .modrinth_desired(&bound.binding, &bound.current)
-                .await
+            let imported = match desired_for(
+                petalfall,
+                &bound.binding,
+                &bound.current,
+                DesiredPurpose::Backfill,
+            )
+            .await
             {
                 Err(CoreError::PackSync(SyncError::VersionUnavailable { .. })) => {
                     return Err(SyncError::BackfillUnavailable {
@@ -343,7 +414,7 @@ async fn compute_plan(
                     }
                     .into());
                 }
-                other => other?.0,
+                other => other?,
             };
             let read =
                 disk::snapshot(version_dir, &disk::requests_for(&imported, None), None).await?;
@@ -367,9 +438,20 @@ async fn compute_plan(
         ),
         None => None,
     };
-    let attributions = petalfall
-        .modrinth_attribute(&planner::attribution_requests(desired, &ledger, &disk))
-        .await?;
+    let attributions = match bound.binding.platform {
+        Platform::Modrinth => {
+            petalfall
+                .modrinth_attribute(&planner::attribution_requests(desired, &ledger, &disk))
+                .await?
+        }
+        Platform::CurseForge => {
+            petalfall
+                .curseforge_attribute(&planner::curseforge_attribution_targets(
+                    desired, &ledger, &disk,
+                ))
+                .await?
+        }
+    };
     let keys = planner::content_fact_requests(desired, &ledger, &disk, &attributions);
     let content_gates = if keys.is_empty() {
         HashMap::new()
@@ -386,19 +468,30 @@ async fn compute_plan(
                     )
                     .await?
             }
+            ContentSource::Local(path) => {
+                petalfall
+                    .probe_pack_content(desired, &keys, ProbeSource::Local(path), &staging, events)
+                    .await?
+            }
             _ => {
-                let path = match pack_path.take() {
-                    Some(path) => path,
+                let staged = match staged_pack.take() {
+                    Some(staged) => staged,
                     None => {
                         petalfall
-                            .stage_pack(&staging, &desired.pack, events)
+                            .stage_pack_verified(&staging, &desired.pack, events)
                             .await?
                     }
                 };
                 let gates = petalfall
-                    .probe_pack_content(desired, &keys, ProbeSource::Local(&path), &staging, events)
+                    .probe_pack_content(
+                        desired,
+                        &keys,
+                        ProbeSource::Local(&staged.path),
+                        &staging,
+                        events,
+                    )
                     .await?;
-                pack_path = Some(path);
+                staged_pack = Some(staged);
                 gates
             }
         }
@@ -422,7 +515,12 @@ async fn compute_plan(
         .is_some_and(|subscription| subscription.delisted.is_some());
     let overview = summary::summarize(&plan, &disk, recently_delisted);
     let digest = summary::digest(&plan, choices);
-    let pack_bytes = pack_bytes_to_fetch(&staging, &desired.pack).await?;
+    let pack_bytes = match content {
+        ContentSource::Local(_) => 0,
+        ContentSource::Remote(_) | ContentSource::Staged => {
+            pack_bytes_to_fetch(&staging, &desired.pack).await?
+        }
+    };
     Ok(Computed {
         planned: PlannedUpdate {
             plan,
@@ -434,7 +532,7 @@ async fn compute_plan(
         ledger,
         backfilled,
         staging,
-        pack_path,
+        staged_pack,
     })
 }
 
@@ -475,7 +573,7 @@ fn already_read(read: &DiskSnapshot, request: &DiskRequest, all_keys: &HashSet<P
     })
 }
 
-/// 补上当前版本的发布时刻：导入时还不知道，从版本列表里找；判降级要拿它与目标比。当前版本已不在列表里就缺着，
+/// 补上当前版本的发布时刻：导入时还不知道，向平台补查；判降级要拿它与目标比。当前版本已不在平台时就缺着，
 /// 不判降级。
 async fn with_published_at(
     petalfall: &Petalfall,
@@ -487,16 +585,30 @@ async fn with_published_at(
     if current.published_at.is_some() {
         return Ok(current);
     }
-    let line = PackLine {
-        minecraft: ledger.pack.minecraft.clone(),
-        loader: ledger.pack.loader.as_ref().map(|loader| loader.kind),
+    let published = match binding.platform {
+        Platform::Modrinth => {
+            let line = PackLine {
+                minecraft: ledger.pack.minecraft.clone(),
+                loader: ledger.pack.loader.as_ref().map(|loader| loader.kind),
+            };
+            petalfall
+                .modrinth_pack_versions(binding, Some(&current), &line, modified)
+                .await?
+                .into_iter()
+                .find(|choice| choice.brief.version_id == current.version_id)
+                .map(|choice| choice.brief.date_published)
+        }
+        Platform::CurseForge => {
+            let (project_id, file_id) =
+                parse_curseforge_ids(&binding.project_id, &current.version_id)?;
+            petalfall
+                .curseforge_client()?
+                .mod_file(project_id, file_id)
+                .await?
+                .and_then(|file| file.file_date)
+                .filter(|date| !date.is_empty())
+        }
     };
-    let published = petalfall
-        .modrinth_pack_versions(binding, Some(&current), &line, modified)
-        .await?
-        .into_iter()
-        .find(|choice| choice.brief.version_id == current.version_id)
-        .map(|choice| choice.brief.date_published);
     current.published_at = published;
     Ok(current)
 }
@@ -556,6 +668,7 @@ pub(crate) fn settle_subscription(
     {
         subscription.delisted = None;
     }
+    subscription.clear_takedown_ack();
     if let Some(published) = &target.published_at
         && subscription
             .latest_seen_published_at
@@ -861,7 +974,7 @@ mod tests {
     }
 
     #[test]
-    fn only_modrinth_packs_with_a_project_and_version_are_bound() {
+    fn platform_packs_with_a_project_and_version_are_bound() {
         let (binding, current) = binding_of(
             "包",
             &modpack(Some(Platform::Modrinth), Some("proj"), Some("v1")),
@@ -876,23 +989,32 @@ mod tests {
         );
         assert_eq!(current, "v1");
 
+        let (cf_binding, cf_current) = binding_of(
+            "包",
+            &modpack(Some(Platform::CurseForge), Some("700"), Some("7001")),
+        )
+        .unwrap();
+        assert_eq!(
+            cf_binding,
+            Binding {
+                platform: Platform::CurseForge,
+                project_id: "700".into()
+            }
+        );
+        assert_eq!(cf_current, "7001");
+
         for record in [
             modpack(None, None, None),
             modpack(Some(Platform::Modrinth), None, Some("v1")),
             modpack(Some(Platform::Modrinth), Some("proj"), None),
+            modpack(Some(Platform::CurseForge), None, Some("7001")),
+            modpack(Some(Platform::CurseForge), Some("700"), None),
         ] {
             assert!(
                 matches!(binding_of("包", &record), Err(SyncError::NotPlatformPack { id }) if id == "包"),
                 "{record:?}"
             );
         }
-        let curseforge = modpack(Some(Platform::CurseForge), Some("700"), Some("7001"));
-        assert!(matches!(
-            binding_of("包", &curseforge),
-            Err(SyncError::PlatformUnsupported {
-                platform: "CurseForge"
-            })
-        ));
     }
 
     #[test]
@@ -1486,6 +1608,729 @@ mod tests {
         assert!(
             store::load_state(&dir).await.unwrap().is_none(),
             "计划不落账"
+        );
+    }
+
+    /// CurseForge 整合包接入计划与开工取目标：支持补账（容忍旧版中已归档的依赖）、换线识别与降级判定。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn curseforge_pack_plans_with_backfill_and_begins_update() {
+        use petalfall_modplatform::file_status;
+
+        let server = MockServer::start().await;
+        let cf_zip =
+            |mc: &str, version: &str, files: serde_json::Value, overrides: &[(&str, &str)]| {
+                let manifest = serde_json::json!({
+                    "minecraft": { "version": mc, "modLoaders": [] },
+                    "manifestType": "minecraftModpack",
+                    "manifestVersion": 1,
+                    "name": "测试 CF 包",
+                    "version": version,
+                    "files": files,
+                    "overrides": "overrides"
+                });
+                let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+                let options = zip::write::SimpleFileOptions::default();
+                writer.start_file("manifest.json", options).unwrap();
+                writer
+                    .write_all(&serde_json::to_vec(&manifest).unwrap())
+                    .unwrap();
+                for (rel, body) in overrides {
+                    writer
+                        .start_file(format!("overrides/{rel}"), options)
+                        .unwrap();
+                    writer.write_all(body.as_bytes()).unwrap();
+                }
+                writer.finish().unwrap().into_inner()
+            };
+
+        let pack_v1 = cf_zip(
+            "test",
+            "1.0.0",
+            serde_json::json!([{ "projectID": 801, "fileID": 8001, "required": true }]),
+            &[("config/a.toml", "x=1")],
+        );
+        let pack_v2 = cf_zip(
+            "test-2",
+            "2.0.0",
+            serde_json::json!([{ "projectID": 802, "fileID": 8002, "required": true }]),
+            &[("config/a.toml", "x=2")],
+        );
+
+        let mount_cf_pack = |file_id: u32, date: &'static str, pack: Vec<u8>| {
+            let server = &server;
+            async move {
+                let len = pack.len();
+                let sha1 = hex(&Sha1::digest(&pack));
+                let edge = format!("/edge/cf-{file_id}.zip");
+                let media = format!("/media/cf-{file_id}.zip");
+                Mock::given(method("GET"))
+                    .and(path(format!("/v1/mods/700/files/{file_id}")))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                        "data": {
+                            "id": file_id,
+                            "modId": 700,
+                            "displayName": format!("Pack {file_id}"),
+                            "fileName": format!("pack-{file_id}.zip"),
+                            "releaseType": 1,
+                            "hashes": [{ "value": sha1, "algo": 1 }],
+                            "fileDate": date,
+                            "fileLength": len,
+                            "downloadCount": 10,
+                            "downloadUrl": format!("{}{edge}", server.uri()),
+                            "gameVersions": ["test"],
+                            "dependencies": [],
+                            "fileFingerprint": 1,
+                            "fileStatus": file_status::APPROVED,
+                            "isAvailable": true
+                        }
+                    })))
+                    .mount(server)
+                    .await;
+                mount_edge_cdn(server, &edge, &media, pack).await;
+            }
+        };
+        mount_cf_pack(7001, "2026-01-01T00:00:00Z", pack_v1).await;
+        mount_cf_pack(7002, "2026-02-01T00:00:00Z", pack_v2).await;
+
+        let old_mod_bytes = b"old-mod";
+        let new_mod_bytes = b"new-mod";
+        Mock::given(method("POST"))
+            .and(path("/v1/mods/files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [
+                    {
+                        "id": 8001,
+                        "modId": 801,
+                        "displayName": "Old Mod",
+                        "fileName": "old.jar",
+                        "releaseType": 1,
+                        "hashes": [{ "value": hex(&Sha1::digest(old_mod_bytes)), "algo": 1 }],
+                        "fileDate": "2025-12-01T00:00:00Z",
+                        "fileLength": old_mod_bytes.len(),
+                        "downloadCount": 1,
+                        "downloadUrl": null,
+                        "gameVersions": ["test"],
+                        "dependencies": [],
+                        "fileFingerprint": 1,
+                        "fileStatus": file_status::ARCHIVED,
+                        "isAvailable": false
+                    },
+                    {
+                        "id": 8002,
+                        "modId": 802,
+                        "displayName": "New Mod",
+                        "fileName": "new.jar",
+                        "releaseType": 1,
+                        "hashes": [{ "value": hex(&Sha1::digest(new_mod_bytes)), "algo": 1 }],
+                        "fileDate": "2026-01-15T00:00:00Z",
+                        "fileLength": new_mod_bytes.len(),
+                        "downloadCount": 1,
+                        "downloadUrl": format!("{}/files/new.jar", server.uri()),
+                        "gameVersions": ["test-2"],
+                        "dependencies": [],
+                        "fileFingerprint": 2,
+                        "fileStatus": file_status::RELEASED,
+                        "isAvailable": true
+                    }
+                ]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/mods"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [
+                    { "id": 801, "name": "Old", "slug": "old", "summary": "", "classId": 6 },
+                    { "id": 802, "name": "New", "slug": "new", "summary": "", "classId": 6 }
+                ]
+            })))
+            .mount(&server)
+            .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_on(tmp.path(), &server)
+            .with_curseforge_base(server.uri())
+            .with_curseforge_key("cf-key");
+        let dir = petalfall.game_dir().join("versions").join("CF包");
+        write_version(petalfall.game_dir(), "CF包", &vanilla_json("CF包"));
+        petalfall_instance::VersionSettingsStore::for_version_dir(&dir)
+            .save(&petalfall_instance::VersionSettings {
+                isolation: petalfall_instance::IsolationOverride::Enabled,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        put(&dir.join("mods/old.jar"), old_mod_bytes);
+        put(&dir.join("config/a.toml"), b"x=1");
+        crate::modpack::write_instance_modpack(
+            &dir,
+            &InstanceModpack {
+                schema: 1,
+                format: PackFormat::CurseForge,
+                platform: Some(Platform::CurseForge),
+                project_id: Some("700".into()),
+                version_id: Some("7001".into()),
+                name: "测试 CF 包".into(),
+                version: Some("1.0.0".into()),
+                minecraft: "test".into(),
+                loader: None,
+                remote_files: 1,
+                override_files: 1,
+                installed_at: 0,
+                recommended_ram_mb: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        // 无账本老实例：先按 Backfill 容忍旧版中已归档的 8001，再规划更新到 7002（并检出换线）。
+        let planned = petalfall
+            .plan_modpack_update("CF包", "7002", &PlanChoices::default(), None)
+            .await
+            .unwrap();
+        assert!(planned.plan.backfill.is_some());
+        assert!(
+            matches!(
+                planned.plan.line_change,
+                LineChange::Line { ref from, ref to, .. }
+                    if from.minecraft == "test" && to.minecraft == "test-2"
+            ),
+            "{:?}",
+            planned.plan.line_change
+        );
+        assert!(reason_keys(&planned).contains(&"line_change".to_owned()));
+        assert!(
+            !planned
+                .reasons
+                .iter()
+                .any(|reason| matches!(reason, ConfirmReason::Content { .. })),
+            "CurseForge 平台正常 Mod 不应误触内容确认项: {:?}",
+            planned.reasons
+        );
+        let new_mod_entry = planned
+            .plan
+            .ledger_after
+            .files
+            .iter()
+            .find(|file| file.path == "mods/new.jar")
+            .expect("账本应记录新放入的 CurseForge 平台 Mod");
+        assert_eq!(
+            new_mod_entry.provenance,
+            Lenient::Known(Provenance::Platform)
+        );
+        assert_eq!(new_mod_entry.project_id.as_deref(), Some("802"));
+        assert_eq!(new_mod_entry.version_id.as_deref(), Some("8002"));
+        assert_eq!(planned.summary.added.len(), 1);
+        assert_eq!(planned.summary.added[0].title.as_deref(), Some("New"));
+        assert_eq!(planned.summary.removed.len(), 1);
+        assert_eq!(planned.summary.removed[0].title.as_deref(), Some("Old"));
+
+        let target = petalfall
+            .begin_modpack_update("CF包", "7002")
+            .await
+            .unwrap();
+        assert_eq!(target.desired.binding.platform, Platform::CurseForge);
+        assert_eq!(target.desired.version.version_id, "7002");
+        assert_eq!(target.natural_versions, ["test-2"]);
+    }
+
+    /// CurseForge 同线更新端到端核验：平台正常 Mod 归为 `Provenance::Platform`、不误触 `GateRule::ModsDir`、
+    /// 同工程改名更新正确配对；覆盖层夹带的 `overrides/mods/*.jar` 仍归为 `Provenance::Bundled` 并触发确认。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn curseforge_platform_mods_skip_mods_dir_gate_while_overrides_require_confirm() {
+        use crate::pack_sync::policy::GateRule;
+        use petalfall_modplatform::file_status;
+
+        let server = MockServer::start().await;
+        let cf_zip = |version: &str, files: serde_json::Value, overrides: &[(&str, &str)]| {
+            let manifest = serde_json::json!({
+                "minecraft": { "version": "test", "modLoaders": [] },
+                "manifestType": "minecraftModpack",
+                "manifestVersion": 1,
+                "name": "测试 CF 同线包",
+                "version": version,
+                "files": files,
+                "overrides": "overrides"
+            });
+            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            let options = zip::write::SimpleFileOptions::default();
+            writer.start_file("manifest.json", options).unwrap();
+            writer
+                .write_all(&serde_json::to_vec(&manifest).unwrap())
+                .unwrap();
+            for (rel, body) in overrides {
+                writer
+                    .start_file(format!("overrides/{rel}"), options)
+                    .unwrap();
+                writer.write_all(body.as_bytes()).unwrap();
+            }
+            writer.finish().unwrap().into_inner()
+        };
+
+        let pack_v1 = cf_zip(
+            "1.0.0",
+            serde_json::json!([{ "projectID": 901, "fileID": 9001, "required": true }]),
+            &[("config/keep1.toml", "a=1"), ("config/keep2.toml", "b=2")],
+        );
+        let pack_v2_clean = cf_zip(
+            "1.1.0",
+            serde_json::json!([
+                { "projectID": 901, "fileID": 9002, "required": true },
+                { "projectID": 902, "fileID": 9003, "required": true }
+            ]),
+            &[("config/keep1.toml", "a=1"), ("config/keep2.toml", "b=2")],
+        );
+        let pack_v3_bundled = cf_zip(
+            "1.2.0",
+            serde_json::json!([
+                { "projectID": 901, "fileID": 9002, "required": true }
+            ]),
+            &[
+                ("config/keep1.toml", "a=1"),
+                ("config/keep2.toml", "b=2"),
+                ("mods/bundled.jar", "not-from-platform"),
+            ],
+        );
+
+        let mount_cf_pack = |file_id: u32, date: &'static str, pack: Vec<u8>| {
+            let server = &server;
+            async move {
+                let len = pack.len();
+                let sha1 = hex(&Sha1::digest(&pack));
+                let edge = format!("/edge/cf-line-{file_id}.zip");
+                let media = format!("/media/cf-line-{file_id}.zip");
+                Mock::given(method("GET"))
+                    .and(path(format!("/v1/mods/710/files/{file_id}")))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                        "data": {
+                            "id": file_id,
+                            "modId": 710,
+                            "displayName": format!("Pack {file_id}"),
+                            "fileName": format!("pack-{file_id}.zip"),
+                            "releaseType": 1,
+                            "hashes": [{ "value": sha1, "algo": 1 }],
+                            "fileDate": date,
+                            "fileLength": len,
+                            "downloadCount": 10,
+                            "downloadUrl": format!("{}{edge}", server.uri()),
+                            "gameVersions": ["test"],
+                            "dependencies": [],
+                            "fileFingerprint": 1,
+                            "fileStatus": file_status::APPROVED,
+                            "isAvailable": true
+                        }
+                    })))
+                    .mount(server)
+                    .await;
+                mount_edge_cdn(server, &edge, &media, pack).await;
+            }
+        };
+        mount_cf_pack(7101, "2026-01-01T00:00:00Z", pack_v1).await;
+        mount_cf_pack(7102, "2026-02-01T00:00:00Z", pack_v2_clean).await;
+        mount_cf_pack(7103, "2026-03-01T00:00:00Z", pack_v3_bundled).await;
+
+        let foo_v1 = b"foo-v1-bytes";
+        let foo_v2 = b"foo-v2-bytes";
+        let bar_v1 = b"bar-v1-bytes";
+        Mock::given(method("POST"))
+            .and(path("/v1/mods/files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [
+                    {
+                        "id": 9001,
+                        "modId": 901,
+                        "displayName": "Foo 1.0",
+                        "fileName": "foo-1.0.jar",
+                        "releaseType": 1,
+                        "hashes": [{ "value": hex(&Sha1::digest(foo_v1)), "algo": 1 }],
+                        "fileDate": "2026-01-01T00:00:00Z",
+                        "fileLength": foo_v1.len(),
+                        "downloadCount": 100,
+                        "downloadUrl": format!("{}/files/foo-1.0.jar", server.uri()),
+                        "gameVersions": ["test"],
+                        "dependencies": [],
+                        "fileFingerprint": 1,
+                        "fileStatus": file_status::RELEASED,
+                        "isAvailable": true
+                    },
+                    {
+                        "id": 9002,
+                        "modId": 901,
+                        "displayName": "Foo 2.0",
+                        "fileName": "foo-2.0.jar",
+                        "releaseType": 1,
+                        "hashes": [{ "value": hex(&Sha1::digest(foo_v2)), "algo": 1 }],
+                        "fileDate": "2026-01-20T00:00:00Z",
+                        "fileLength": foo_v2.len(),
+                        "downloadCount": 100,
+                        "downloadUrl": format!("{}/files/foo-2.0.jar", server.uri()),
+                        "gameVersions": ["test"],
+                        "dependencies": [],
+                        "fileFingerprint": 2,
+                        "fileStatus": file_status::RELEASED,
+                        "isAvailable": true
+                    },
+                    {
+                        "id": 9003,
+                        "modId": 902,
+                        "displayName": "Bar 1.0",
+                        "fileName": "bar-1.0.jar",
+                        "releaseType": 1,
+                        "hashes": [{ "value": hex(&Sha1::digest(bar_v1)), "algo": 1 }],
+                        "fileDate": "2026-01-25T00:00:00Z",
+                        "fileLength": bar_v1.len(),
+                        "downloadCount": 100,
+                        "downloadUrl": format!("{}/files/bar-1.0.jar", server.uri()),
+                        "gameVersions": ["test"],
+                        "dependencies": [],
+                        "fileFingerprint": 3,
+                        "fileStatus": file_status::RELEASED,
+                        "isAvailable": true
+                    }
+                ]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/mods"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [
+                    { "id": 901, "name": "Foo Mod", "slug": "foo", "summary": "", "classId": 6 },
+                    { "id": 902, "name": "Bar Mod", "slug": "bar", "summary": "", "classId": 6 }
+                ]
+            })))
+            .mount(&server)
+            .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_on(tmp.path(), &server)
+            .with_curseforge_base(server.uri())
+            .with_curseforge_key("cf-key");
+        let dir = petalfall.game_dir().join("versions").join("CF同线");
+        write_version(petalfall.game_dir(), "CF同线", &vanilla_json("CF同线"));
+        petalfall_instance::VersionSettingsStore::for_version_dir(&dir)
+            .save(&petalfall_instance::VersionSettings {
+                isolation: petalfall_instance::IsolationOverride::Enabled,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        put(&dir.join("mods/foo-1.0.jar"), foo_v1);
+        put(&dir.join("config/keep1.toml"), b"a=1");
+        put(&dir.join("config/keep2.toml"), b"b=2");
+        crate::modpack::write_instance_modpack(
+            &dir,
+            &InstanceModpack {
+                schema: 1,
+                format: PackFormat::CurseForge,
+                platform: Some(Platform::CurseForge),
+                project_id: Some("710".into()),
+                version_id: Some("7101".into()),
+                name: "测试 CF 同线包".into(),
+                version: Some("1.0.0".into()),
+                minecraft: "test".into(),
+                loader: None,
+                remote_files: 1,
+                override_files: 0,
+                installed_at: 0,
+                recommended_ram_mb: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let clean = petalfall
+            .plan_modpack_update("CF同线", "7102", &PlanChoices::default(), None)
+            .await
+            .unwrap();
+        assert!(
+            clean.reasons.is_empty(),
+            "同线 CurseForge 平台 Mod 更新不应产生确认理由: {:?}",
+            clean.reasons
+        );
+        assert_eq!(clean.summary.updated.len(), 1);
+        assert_eq!(clean.summary.updated[0].path, "mods/foo-2.0.jar");
+        assert_eq!(clean.summary.updated[0].title.as_deref(), Some("Foo Mod"));
+        assert_eq!(clean.summary.added.len(), 1);
+        assert_eq!(clean.summary.added[0].path, "mods/bar-1.0.jar");
+        assert_eq!(clean.summary.added[0].title.as_deref(), Some("Bar Mod"));
+        assert!(clean.summary.removed.is_empty());
+        assert!(
+            clean
+                .plan
+                .ledger_after
+                .files
+                .iter()
+                .filter(|file| file.path.starts_with("mods/"))
+                .all(|file| {
+                    file.provenance == Lenient::Known(Provenance::Platform)
+                        && file.project_id.is_some()
+                        && file.version_id.is_some()
+                })
+        );
+
+        let bundled = petalfall
+            .plan_modpack_update("CF同线", "7103", &PlanChoices::default(), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            bundled.reasons,
+            vec![ConfirmReason::Content {
+                path: "mods/bundled.jar".into(),
+                rule: GateRule::ModsDir,
+            }]
+        );
+        let bundled_entry = bundled
+            .plan
+            .ledger_after
+            .files
+            .iter()
+            .find(|file| file.path == "mods/bundled.jar")
+            .expect("覆盖层 jar 应入账");
+        assert_eq!(
+            bundled_entry.provenance,
+            Lenient::Known(Provenance::Bundled)
+        );
+        assert_eq!(bundled_entry.project_id, None);
+    }
+
+    /// CurseForge 完整就地更新后，暂存阶段本地算出的包文件 SHA-512 必须回填进 `sync-state.json`，
+    /// 使 `modpack_sync_status` 返回 `pack_sha512_known = true` 且 `pack_version_link` 附带 `#petalfall-pack=`。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn curseforge_update_persists_computed_pack_sha512_and_enables_hashed_link() {
+        use crate::pack_sync::store::HashSource;
+        use petalfall_modplatform::file_status;
+        use sha2::Sha512;
+
+        let server = MockServer::start().await;
+        let cf_zip = |version: &str, files: serde_json::Value, overrides: &[(&str, &str)]| {
+            let manifest = serde_json::json!({
+                "minecraft": { "version": "test", "modLoaders": [] },
+                "manifestType": "minecraftModpack",
+                "manifestVersion": 1,
+                "name": "测试 CF 落盘包",
+                "version": version,
+                "files": files,
+                "overrides": "overrides"
+            });
+            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            let options = zip::write::SimpleFileOptions::default();
+            writer.start_file("manifest.json", options).unwrap();
+            writer
+                .write_all(&serde_json::to_vec(&manifest).unwrap())
+                .unwrap();
+            for (rel, body) in overrides {
+                writer
+                    .start_file(format!("overrides/{rel}"), options)
+                    .unwrap();
+                writer.write_all(body.as_bytes()).unwrap();
+            }
+            writer.finish().unwrap().into_inner()
+        };
+
+        let pack_v1 = cf_zip(
+            "1.0.0",
+            serde_json::json!([{ "projectID": 911, "fileID": 9101, "required": true }]),
+            &[("config/keep1.toml", "a=1"), ("config/keep2.toml", "b=2")],
+        );
+        let pack_v2 = cf_zip(
+            "1.1.0",
+            serde_json::json!([{ "projectID": 911, "fileID": 9102, "required": true }]),
+            &[("config/keep1.toml", "a=1"), ("config/keep2.toml", "b=2")],
+        );
+        let expected_v2_sha512 = hex(&Sha512::digest(&pack_v2));
+        let expected_v2_size = pack_v2.len() as u64;
+
+        let mount_cf_pack = |file_id: u32, date: &'static str, pack: Vec<u8>| {
+            let server = &server;
+            async move {
+                let len = pack.len();
+                let sha1 = hex(&Sha1::digest(&pack));
+                let edge = format!("/edge/cf-persist-{file_id}.zip");
+                let media = format!("/media/cf-persist-{file_id}.zip");
+                Mock::given(method("GET"))
+                    .and(path(format!("/v1/mods/720/files/{file_id}")))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                        "data": {
+                            "id": file_id,
+                            "modId": 720,
+                            "displayName": format!("Pack {file_id}"),
+                            "fileName": format!("pack-{file_id}.zip"),
+                            "releaseType": 1,
+                            "hashes": [{ "value": sha1, "algo": 1 }],
+                            "fileDate": date,
+                            "fileLength": len,
+                            "downloadCount": 10,
+                            "downloadUrl": format!("{}{edge}", server.uri()),
+                            "gameVersions": ["test"],
+                            "dependencies": [],
+                            "fileFingerprint": 1,
+                            "fileStatus": file_status::APPROVED,
+                            "isAvailable": true
+                        }
+                    })))
+                    .mount(server)
+                    .await;
+                mount_edge_cdn(server, &edge, &media, pack).await;
+            }
+        };
+        mount_cf_pack(7201, "2026-01-01T00:00:00Z", pack_v1).await;
+        mount_cf_pack(7202, "2026-02-01T00:00:00Z", pack_v2).await;
+
+        let mod_v1 = b"mod-v1-bytes";
+        let mod_v2 = b"mod-v2-bytes";
+        Mock::given(method("GET"))
+            .and(path("/files/mod-2.0.jar"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(mod_v2.to_vec()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/720"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {
+                    "id": 720,
+                    "name": "测试 CF 落盘包",
+                    "slug": "cf-persist-pack",
+                    "summary": "",
+                    "classId": 4471
+                }
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/mods/files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [
+                    {
+                        "id": 9101,
+                        "modId": 911,
+                        "displayName": "Mod 1.0",
+                        "fileName": "mod-1.0.jar",
+                        "releaseType": 1,
+                        "hashes": [{ "value": hex(&Sha1::digest(mod_v1)), "algo": 1 }],
+                        "fileDate": "2026-01-01T00:00:00Z",
+                        "fileLength": mod_v1.len(),
+                        "downloadCount": 100,
+                        "downloadUrl": format!("{}/files/mod-1.0.jar", server.uri()),
+                        "gameVersions": ["test"],
+                        "dependencies": [],
+                        "fileFingerprint": 1,
+                        "fileStatus": file_status::RELEASED,
+                        "isAvailable": true
+                    },
+                    {
+                        "id": 9102,
+                        "modId": 911,
+                        "displayName": "Mod 2.0",
+                        "fileName": "mod-2.0.jar",
+                        "releaseType": 1,
+                        "hashes": [{ "value": hex(&Sha1::digest(mod_v2)), "algo": 1 }],
+                        "fileDate": "2026-01-20T00:00:00Z",
+                        "fileLength": mod_v2.len(),
+                        "downloadCount": 100,
+                        "downloadUrl": format!("{}/files/mod-2.0.jar", server.uri()),
+                        "gameVersions": ["test"],
+                        "dependencies": [],
+                        "fileFingerprint": 2,
+                        "fileStatus": file_status::RELEASED,
+                        "isAvailable": true
+                    }
+                ]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/mods"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [
+                    { "id": 911, "name": "Demo Mod", "slug": "demo-mod", "summary": "", "classId": 6 }
+                ]
+            })))
+            .mount(&server)
+            .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_on(tmp.path(), &server)
+            .with_curseforge_base(server.uri())
+            .with_curseforge_key("cf-key");
+        let dir = petalfall.game_dir().join("versions").join("CF落盘");
+        write_version(petalfall.game_dir(), "CF落盘", &vanilla_json("CF落盘"));
+        petalfall_instance::VersionSettingsStore::for_version_dir(&dir)
+            .save(&petalfall_instance::VersionSettings {
+                isolation: petalfall_instance::IsolationOverride::Enabled,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        put(&dir.join("mods/mod-1.0.jar"), mod_v1);
+        put(&dir.join("config/keep1.toml"), b"a=1");
+        put(&dir.join("config/keep2.toml"), b"b=2");
+        crate::modpack::write_instance_modpack(
+            &dir,
+            &InstanceModpack {
+                schema: 1,
+                format: PackFormat::CurseForge,
+                platform: Some(Platform::CurseForge),
+                project_id: Some("720".into()),
+                version_id: Some("7201".into()),
+                name: "测试 CF 落盘包".into(),
+                version: Some("1.0.0".into()),
+                minecraft: "test".into(),
+                loader: None,
+                remote_files: 1,
+                override_files: 2,
+                installed_at: 0,
+                recommended_ram_mb: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let planned = petalfall
+            .plan_modpack_update("CF落盘", "7202", &PlanChoices::default(), None)
+            .await
+            .unwrap();
+        assert!(planned.reasons.is_empty(), "{:?}", planned.reasons);
+        let target = petalfall
+            .begin_modpack_update("CF落盘", "7202")
+            .await
+            .unwrap();
+        petalfall
+            .update_modpack(
+                "CF落盘",
+                target,
+                &UpdateRequest {
+                    digest: planned.digest,
+                    confirmed: Vec::new(),
+                    choices: PlanChoices::default(),
+                },
+                "task-cf-sha512",
+                None,
+            )
+            .await
+            .unwrap();
+
+        let saved = store::load_state(&dir)
+            .await
+            .unwrap()
+            .expect("更新后应有账本");
+        assert_eq!(
+            saved.pack.sha512.as_deref(),
+            Some(expected_v2_sha512.as_str())
+        );
+        assert_eq!(saved.pack.size, Some(expected_v2_size));
+        assert_eq!(saved.pack.hash_source, Lenient::Known(HashSource::Computed));
+
+        let status = petalfall.modpack_sync_status("CF落盘").await.unwrap();
+        assert!(status.pack_sha512_known);
+
+        let link = petalfall.pack_version_link("CF落盘").await.unwrap();
+        assert!(link.hashed);
+        assert!(
+            link.url
+                .ends_with(&format!("#petalfall-pack={}", &expected_v2_sha512[..32])),
+            "版本链接应携带前 32 位十六进制包哈希：{}",
+            link.url
         );
     }
 }

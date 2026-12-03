@@ -28,6 +28,8 @@ reqwest = { version = "0.13", default-features = false }
 # 实例/历史/整合包落盘(fs、io-util)、进度事件节流与各类限时(time)、服务器状态查询的 TCP 连接(net)、
 # 崩溃排查里同时等试跑进程、取消与事件的 select!(macros)。
 tokio = { version = "1", default-features = false, features = ["rt", "sync", "fs", "io-util", "time", "net", "macros"] }
+# 吊销列表的远程开关按语义化版本区间判定；与 petalfall-release 同一版本。
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

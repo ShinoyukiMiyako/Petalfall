@@ -9,6 +9,7 @@
 
 import { AnimatePresence, motion, useIsPresent } from "framer-motion";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { PACK_UPDATE_BLOCKED_COPY } from "../../copy/pack-source";
 import { fade } from "../../lib/motion";
 import { cx } from "../../lib/util";
 import { useRunner } from "../../shell/useRunner";
@@ -24,8 +25,8 @@ import { BLOCKED_COPY } from "./copy";
 import styles from "./pack.module.css";
 import { usePickFolder } from "./platform";
 
-/** 打开清单的入口：决定全部找到之后主按钮做什么，以及开关开着时没找齐能不能先重新安装。 */
-export type BlockedOrigin = "import" | "failed";
+/** 打开清单的入口：决定全部找到之后主按钮做什么，以及开关开着时没找齐能不能先重新安装或重新更新。 */
+export type BlockedOrigin = "import" | "failed" | "update_failed";
 
 type FileStatus = "found" | "missing";
 
@@ -186,8 +187,8 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
   const found = statuses === null ? 0 : files.filter((f) => statuses.get(f.file_id) === "found").length;
   const allFound = statuses !== null && found === files.length;
   // 开关开着时失败任务重跑会先试直接下载，打开这一项之前留下的清单不必等文件找齐就能再试。全部找到后主按钮就是
-  // 「重新安装」，这一颗随即拿掉，不留两颗做同一件事的按钮。导入时的清单来自刚读的预览，开着时已经试过，不给
-  const reinstallEarly = origin === "failed" && restricted === true && !allFound;
+  // 「重新安装」或「重新更新」，这一颗随即拿掉，不留两颗做同一件事的按钮。导入时的清单来自刚读的预览，开着时已经试过，不给
+  const retryEarly = (origin === "failed" || origin === "update_failed") && restricted === true && !allFound;
 
   // 调用方每次渲染都可能给一个新数组：按文件编号判断清单换没换，没换不重建定时器
   const fileIds = files.map((f) => f.file_id).join(",");
@@ -255,7 +256,12 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
     onClose();
   };
 
-  const finalLabel = origin === "import" ? BLOCKED_COPY.continueImport : BLOCKED_COPY.reinstall;
+  const finalLabel =
+    origin === "import"
+      ? BLOCKED_COPY.continueImport
+      : origin === "update_failed"
+        ? PACK_UPDATE_BLOCKED_COPY.reupdate
+        : BLOCKED_COPY.reinstall;
   // 同一颗按钮换文案、换图标（图标位自己交叉淡化），不重挂：聚焦着它时检查完焦点还在。
   // 三条文案叠在同一格按最宽的留宽：检查开始、结束与全部找到时按钮不变宽变窄，同一排的「关闭」不被挤动
   const primary = (
@@ -284,9 +290,9 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
           <span className={cx(styles.footNote, styles.blockedFootNote)}>{watch ? BLOCKED_COPY.footNoteWatching : BLOCKED_COPY.footNote}</span>
           {/* 排在「关闭」前面：全部找到时它让给主按钮、当场拿掉，「关闭」与主按钮都不挪位置，只有左边的说明多出一截。
               检查进行中与「打开网页」一样不可用、保持可聚焦：认领还没把文件放进暂存位，这时重排的任务用不上它们 */}
-          {reinstallEarly && (
+          {retryEarly && (
             <Button disabled={checking} focusableWhenDisabled onClick={onAllFound}>
-              {BLOCKED_COPY.reinstall}
+              {finalLabel}
             </Button>
           )}
           <Button variant="ghost" onClick={close}>
@@ -298,7 +304,17 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
     >
       <div className={styles.blocked}>
         <p className={styles.blockedIntro}>{watch ? BLOCKED_COPY.introWatching(files.length) : BLOCKED_COPY.intro(files.length)}</p>
-        {restricted !== null && <p className={styles.blockedIntro}>{restricted ? BLOCKED_COPY.restrictedSetting.on[origin] : BLOCKED_COPY.restrictedSetting.off}</p>}
+        {restricted !== null && (
+          <p className={styles.blockedIntro}>
+            {origin === "update_failed"
+              ? restricted
+                ? PACK_UPDATE_BLOCKED_COPY.restrictedOn
+                : PACK_UPDATE_BLOCKED_COPY.restrictedOff
+              : restricted
+                ? BLOCKED_COPY.restrictedSetting.on[origin]
+                : BLOCKED_COPY.restrictedSetting.off}
+          </p>
+        )}
         <div className={styles.blockedList}>
           <List aria-label={BLOCKED_COPY.title}>
             {files.map((file) => {

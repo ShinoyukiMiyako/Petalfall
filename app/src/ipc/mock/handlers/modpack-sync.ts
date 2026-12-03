@@ -10,10 +10,10 @@
 // 更新与回到上一版都先写下未完成（两端的整份状态），落地成功再清掉：停在半途时启动被拒，继续完成换上后一端，
 // 回到中断前的版本换回前一端。状态按实例名存、不分大小写，与后端放在实例目录里一致，改名、删除、移动由实例领域通知过来。
 
-import type { InstallPhase } from "../../../domain/types";
+import type { InstallPhase, Platform } from "../../../domain/types";
 import { IpcError } from "../../errors";
 import type { InstanceDto, InstanceModpackDto } from "../../instances";
-import type { ModpackUpdateCheckDto, ModpackVersionBriefDto, PackLoader, PackLoaderKind } from "../../modpack";
+import { DISTRIBUTION_BLOCKED, PACK_FILE_UNAVAILABLE, type BlockedFileDto, type ModpackUpdateCheckDto, type ModpackVersionBriefDto, type PackLoader, type PackLoaderKind } from "../../modpack";
 import type {
   BackfillDto,
   ConfirmReasonDto,
@@ -37,7 +37,7 @@ import type {
 } from "../../modpack-sync";
 import type { ReleaseChannel } from "../../mods";
 import { byCodeUnit } from "../catalog";
-import { findMockSyncVersion, mockStableHex, mockSyncVersions, type MockSyncFile, type MockSyncVersion } from "../modpack-sync-fixtures";
+import { findMockSyncVersion, FO_PROJECT_ID, mockStableHex, mockSyncVersions, type MockSyncFile, type MockSyncVersion } from "../modpack-sync-fixtures";
 import type { MockArgs, MockHandlers, MockPersist } from "../types";
 import { ensureMockGameDir, tauriArgError } from "./config";
 import { argReader, runMockTask } from "./discover";
@@ -68,6 +68,51 @@ const APPLY_TICKS = 2;
 const SYNC_STEPS = ["modpack_sync_plan", "modpack_sync_fetch", "modpack_sync_apply", "modpack_sync_restore", "modpack_sync_resume"] as const;
 type SyncStep = (typeof SYNC_STEPS)[number];
 
+/** CurseForge 版本的 Fabulously Optimized 工程号（与 catalog.ts 同一条）。 */
+export const FO_CF_PROJECT_ID = "396246";
+
+const CF_VERSION_MAP: readonly { from: string; id: string; date: string }[] = [
+  { from: "fo-641", id: "5880001", date: "2026-10-25T06:00:00Z" },
+  { from: "fo-650", id: "5880002", date: "2026-11-20T06:00:00Z" },
+  { from: "fo-651", id: "5880003", date: "2026-11-24T06:00:00Z" },
+];
+
+const CF_VERSIONS: readonly MockSyncVersion[] = CF_VERSION_MAP.map(({ from, id, date }) => {
+  const base = findMockSyncVersion(FO_PROJECT_ID, from);
+  if (base === undefined) throw new Error(`夹具缺少基础版本 ${from}`);
+  return {
+    ...base,
+    brief: { ...base.brief, version_id: id, date_published: date },
+    sha512: mockStableHex(`cf-pack:${id}`, 128),
+  };
+});
+
+const MOCK_UPDATE_BLOCKED_FILES: readonly BlockedFileDto[] = [
+  {
+    project_id: 900101,
+    file_id: 5001001,
+    file_name: "cf-restricted-update.jar",
+    web_url: "https://www.curseforge.com/minecraft/mc-mods/cf-restricted-update/files/5001001",
+    destination: "mods/cf-restricted-update.jar",
+    sha1: "b".repeat(40),
+    fingerprint: 0,
+    size: 4096,
+  },
+];
+
+function syncVersionsFor(projectId: string): readonly MockSyncVersion[] | undefined {
+  if (projectId === FO_CF_PROJECT_ID) return CF_VERSIONS;
+  return mockSyncVersions(projectId);
+}
+
+function findSyncVersionFor(projectId: string, versionId: string): MockSyncVersion | undefined {
+  const versions = syncVersionsFor(projectId);
+  return versions === undefined ? undefined : versions.find((v) => v.brief.version_id === versionId);
+}
+
+const FILE_UNAVAILABLE_STATES = ["malware", "withdrawn", "unusable", "missing"] as const;
+export type MockFileUnavailableState = (typeof FILE_UNAVAILABLE_STATES)[number];
+
 // ---------------------------------------------------------------- 故障注入
 
 export type MockModpackFault =
@@ -89,7 +134,17 @@ export type MockModpackFault =
   | { kind: "content_changed" }
   | { kind: "version_unavailable" }
   | { kind: "unverified" }
-  | { kind: "disk_space" };
+  | { kind: "disk_space" }
+  /** CurseForge 缺少 API 密钥：检查返回 unreachable(key_missing)，版本表与计划报错。 */
+  | { kind: "key_missing" }
+  /** CurseForge 拒绝 API 密钥：检查返回 unreachable(key_rejected)，版本表与计划报错。 */
+  | { kind: "key_rejected" }
+  /** 平台将当前版本标成检出恶意：检查返回 platform_malware。 */
+  | { kind: "platform_malware" }
+  /** 更新下载阶段遇到需要手动下载的文件：报 distribution_blocked 并带文件清单。 */
+  | { kind: "distribution_blocked" }
+  /** 目标版本引用了平台上已不可用的文件：计划报 pack_file_unavailable。 */
+  | { kind: "file_unavailable"; state: MockFileUnavailableState };
 
 let fault: MockModpackFault | null = null;
 
@@ -121,6 +176,13 @@ function checkedFault(next: MockModpackFault): MockModpackFault {
     case "version_unavailable":
     case "unverified":
     case "disk_space":
+    case "key_missing":
+    case "key_rejected":
+    case "platform_malware":
+    case "distribution_blocked":
+      break;
+    case "file_unavailable":
+      if (!(FILE_UNAVAILABLE_STATES as readonly string[]).includes(next.state)) throw bad();
       break;
     default:
       throw bad();
@@ -226,6 +288,7 @@ interface PendingApply {
 
 interface SyncState {
   level: FollowLevel;
+  delay_24h: boolean;
   paused: PauseReason | null;
   delisted: DelistSignalDto | null;
   modified_versions: string[];
@@ -251,6 +314,7 @@ function freshState(modpack: InstanceModpackDto): SyncState {
   return {
     // 与后端一样：没有跟随设置的平台实例按提示，本地文件导入的不跟随
     level: modpack.platform === null ? "none" : "prompt",
+    delay_24h: false,
     paused: null,
     delisted: null,
     modified_versions: [],
@@ -323,14 +387,17 @@ function modpackOf(id: string): InstanceModpackDto {
   return modpack;
 }
 
-/** 就地更新只做 Modrinth：没有平台来源报 not_platform，别的平台报 platform_unsupported。 */
-function requireModrinth(id: string): { modpack: InstanceModpackDto; projectId: string; versionId: string } {
+/** 就地更新支持 Modrinth 与 CurseForge：没有平台来源报 not_platform。 */
+function requirePlatform(id: string): { modpack: InstanceModpackDto; platform: Platform; projectId: string; versionId: string } {
   const modpack = modpackOf(id);
   if (modpack.platform === null || modpack.project_id === null || modpack.version_id === null) throw notPlatform(id);
-  if (modpack.platform !== "modrinth") {
-    throw new IpcError("modpack_sync_platform_unsupported", `暂不支持就地更新 ${modpack.platform} 上的整合包`, { platform: modpack.platform });
-  }
-  return { modpack, projectId: modpack.project_id, versionId: modpack.version_id };
+  return { modpack, platform: modpack.platform, projectId: modpack.project_id, versionId: modpack.version_id };
+}
+
+function keyFaultError(): IpcError | null {
+  if (faultIs("key_missing")) return new IpcError("curseforge_key_missing", "缺少 CurseForge API 密钥");
+  if (faultIs("key_rejected")) return new IpcError("curseforge_key_rejected", "CurseForge 拒绝了当前 API 密钥");
+  return null;
 }
 
 function unreachable(): IpcError {
@@ -339,8 +406,8 @@ function unreachable(): IpcError {
 
 /** 夹具里没有的工程：平台那边是 404。 */
 function projectVersions(projectId: string): readonly MockSyncVersion[] {
-  const versions = mockSyncVersions(projectId);
-  if (versions === undefined) throw new IpcError("mod_platform_failed", "Modrinth 请求失败: HTTP 404", { status: 404 });
+  const versions = syncVersionsFor(projectId);
+  if (versions === undefined) throw new IpcError("mod_platform_failed", "平台请求失败: HTTP 404", { status: 404 });
   return versions;
 }
 
@@ -351,7 +418,7 @@ function refOf(version: MockSyncVersion): PackVersionRefDto {
 /** 实例此刻的整合包版本：版本号取整合包记录，名称与发布时刻取版本表（不在表里的不知道）。 */
 function currentRef(modpack: InstanceModpackDto): PackVersionRefDto | null {
   if (modpack.version_id === null) return null;
-  const known = modpack.project_id === null ? undefined : findMockSyncVersion(modpack.project_id, modpack.version_id);
+  const known = modpack.project_id === null ? undefined : findSyncVersionFor(modpack.project_id, modpack.version_id);
   return {
     version_id: modpack.version_id,
     version_number: modpack.version,
@@ -408,10 +475,13 @@ const CHANNEL_RANK: Readonly<Record<ReleaseChannel, number>> = { release: 0, bet
  */
 export function checkMockModpackUpdate(id: string, projectId: string, currentId: string): ModpackUpdateCheckDto {
   if (unreachableFor("check")) throw unreachable();
+  const now = Date.now();
+  if (faultIs("key_missing")) return { kind: "unreachable", checked_at_ms: now, reason: "key_missing" };
+  if (faultIs("key_rejected")) return { kind: "unreachable", checked_at_ms: now, reason: "key_rejected" };
+  if (faultIs("platform_malware")) return { kind: "platform_malware", checked_at_ms: now, version_id: currentId };
   const modpack = modpackOf(id);
   const state = ensureState(id, modpack);
-  const now = Date.now();
-  const versions = mockSyncVersions(projectId);
+  const versions = syncVersionsFor(projectId);
   if (versions === undefined) {
     markDelisted(state, { kind: "project", version_id: currentId, seen_at: now });
     return { kind: "current_missing", checked_at_ms: now };
@@ -454,7 +524,7 @@ function markDelisted(state: SyncState, signal: DelistSignalDto): void {
 export function recordMockModpackImport(id: string, modpack: InstanceModpackDto): void {
   const state = freshState(modpack);
   const fixture =
-    modpack.platform === "modrinth" && modpack.project_id !== null && modpack.version_id !== null ? findMockSyncVersion(modpack.project_id, modpack.version_id) : undefined;
+    modpack.platform !== null && modpack.project_id !== null && modpack.version_id !== null ? findSyncVersionFor(modpack.project_id, modpack.version_id) : undefined;
   const entries =
     fixture === undefined
       ? mockInstance(id).files.map((f): LedgerEntry => {
@@ -690,7 +760,7 @@ function buildPlan(id: string, state: SyncState, modpack: InstanceModpackDto, ta
   let ledger = state.ledger;
   let report: BackfillDto | null = null;
   if (ledger === null) {
-    const current = modpack.project_id === null ? undefined : findMockSyncVersion(modpack.project_id, from.version_id);
+    const current = modpack.project_id === null ? undefined : findSyncVersionFor(modpack.project_id, from.version_id);
     if (faultIs("backfill_unavailable") || current === undefined) {
       throw new IpcError("modpack_sync_backfill_unavailable", `平台上已取不到当初导入的版本 ${from.version_id}，无法就地更新；可以重新导入为新实例`, { version_id: from.version_id });
     }
@@ -775,12 +845,22 @@ function checkedPlan(id: string, versionId: string, choices: PlanChoicesDto, sal
   const modpack = modpackOf(id);
   const state = peekState(id, modpack);
   if (state.pending !== null) throw pendingError(id, state.pending);
-  const { projectId } = requireModrinth(id);
+  const { platform, projectId } = requirePlatform(id);
   if (instanceDto(id).isolated === false) {
     throw new IpcError("modpack_sync_isolation_off", `实例 ${id} 未开启版本隔离，就地更新会改到别的实例共用的文件，已停止`, { id });
   }
+  const keyError = keyFaultError();
+  if (keyError !== null) throw keyError;
   if (unreachableFor("plan")) throw unreachable();
-  const target = findMockSyncVersion(projectId, versionId);
+  if (fault !== null && fault.kind === "file_unavailable") {
+    throw new IpcError(PACK_FILE_UNAVAILABLE, `${platform} 上的文件 ${projectId}/${versionId} 已不可用（${fault.state}）`, {
+      platform,
+      project_id: projectId,
+      file_id: versionId,
+      state: fault.state,
+    });
+  }
+  const target = findSyncVersionFor(projectId, versionId);
   if (faultIs("version_unavailable") || target === undefined || !fetchable(target, modpack.version_id)) {
     throw new IpcError("modpack_sync_version_unavailable", `平台上取不到版本 ${versionId}`, { version_id: versionId });
   }
@@ -1106,6 +1186,7 @@ function syncStatus(args: MockArgs): ModpackSyncStatusDto {
     loader: runtime.loader,
     pack_sha512_known: state.ledger !== null && state.ledger.origin === "import",
     level: state.level,
+    delay_24h: state.delay_24h ?? false,
     paused: state.paused,
     delisted: state.delisted,
     modified_versions: [...state.modified_versions],
@@ -1125,7 +1206,9 @@ function usageOf(state: SyncState): ModpackBackupUsageDto {
 function listVersions(args: MockArgs): ModpackVersionDto[] {
   const id = argReader("list_modpack_versions", args).string("id");
   requireReady(id);
-  const { modpack, projectId, versionId } = requireModrinth(id);
+  const { modpack, projectId, versionId } = requirePlatform(id);
+  const keyError = keyFaultError();
+  if (keyError !== null) throw keyError;
   if (unreachableFor("versions")) throw unreachable();
   const versions = projectVersions(projectId);
   const state = peekState(id, modpack);
@@ -1175,7 +1258,7 @@ function updateModpack(args: MockArgs): Promise<ModpackSyncOutcomeDto> {
   return runMockTask(taskId, async () => {
     requireReady(id);
     const modpack = modpackOf(id);
-    const target = modpack.project_id === null ? undefined : findMockSyncVersion(modpack.project_id, versionId);
+    const target = modpack.project_id === null ? undefined : findSyncVersionFor(modpack.project_id, versionId);
     hold = acquireMockInstanceWithBases(id, "installing", basesFor(id, target === undefined ? [] : [target.minecraft]));
     const prelude: InstallPhase[] = ["modpack_sync_plan", "modpack_sync_fetch", "modpack_sync_apply"];
     phase(taskId, prelude, "modpack_sync_plan");
@@ -1199,6 +1282,11 @@ function updateModpack(args: MockArgs): Promise<ModpackSyncOutcomeDto> {
       plan.dto.line.change === "same" ? prelude : ["modpack_sync_plan", "modpack_sync_fetch", ...runtimeSteps(plan.target.loader), "modpack_sync_apply"];
     phase(taskId, steps, "modpack_sync_fetch");
     failAt("modpack_sync_fetch");
+    if (faultIs("distribution_blocked")) {
+      throw new IpcError(DISTRIBUTION_BLOCKED, `有 ${MOCK_UPDATE_BLOCKED_FILES.length} 个文件需要到 CurseForge 网页手动下载`, {
+        blocked_files: MOCK_UPDATE_BLOCKED_FILES.map((file) => ({ ...file })),
+      });
+    }
     const downloads = plan.items.filter((i) => writes(i) && (i.desired as MockSyncFile).provenance === "platform").length;
     await fakeBatch(taskId, { files: downloads + 1, bytes: needed });
     for (const key of steps.slice(2, -1)) await walkRuntimeStep(taskId, steps, key);
@@ -1241,7 +1329,7 @@ function rollbackModpack(args: MockArgs): Promise<ModpackSyncOutcomeDto> {
     if (!allowUnlisted) {
       if (unreachableFor("versions")) throw unreachable();
       const versionId = backup.version.version_id;
-      const found = modpack.project_id === null ? undefined : findMockSyncVersion(modpack.project_id, versionId);
+      const found = modpack.project_id === null ? undefined : findSyncVersionFor(modpack.project_id, versionId);
       if (found === undefined || !listed(found, modpack.version_id, state)) {
         throw new IpcError("modpack_sync_rollback_unlisted", "上一版已不在平台的版本列表中，回到这一版之前需要确认", { version_id: versionId });
       }
@@ -1341,6 +1429,7 @@ export const handlers: MockHandlers = {
 
 export interface MockModpackSeed {
   level?: FollowLevel;
+  delay24h?: boolean;
   paused?: PauseReason | null;
   delisted?: DelistSignalDto | null;
   modifiedVersions?: string[];
@@ -1360,6 +1449,7 @@ export function seedMockModpackState(id: string, seed: MockModpackSeed): void {
   const modpack = modpackOf(id);
   const state = ensureState(id, modpack);
   if (seed.level !== undefined) state.level = seed.level;
+  if (seed.delay24h !== undefined) state.delay_24h = seed.delay24h;
   if (seed.paused !== undefined) state.paused = seed.paused;
   if (seed.delisted !== undefined) state.delisted = seed.delisted;
   if (seed.modifiedVersions !== undefined) state.modified_versions = [...seed.modifiedVersions];
@@ -1381,14 +1471,24 @@ export function seedMockModpackState(id: string, seed: MockModpackSeed): void {
   }
   if (seed.pending !== undefined) {
     if (state.pending !== null) throw new Error(`mock 实例 ${id} 已有未完成的整合包操作`);
-    const { projectId } = requireModrinth(id);
-    const target = findMockSyncVersion(projectId, seed.pending.to);
+    const { projectId } = requirePlatform(id);
+    const target = findSyncVersionFor(projectId, seed.pending.to);
     if (target === undefined) throw new Error(`夹具里没有版本 ${seed.pending.to}`);
     const plan = buildPlan(id, state, modpack, target, NO_CHOICES, "");
     if (plan.backfilled) state.ledger = plan.ledgerBefore;
     const pending = updateJournal(id, state, plan);
     state.pending = { ...pending, unlinked: seed.pending.unlinked === undefined ? [] : [...seed.pending.unlinked] };
   }
+}
+
+/** 同步来自 pack-gate 假后端的自动跟随与 24 小时延迟设置。 */
+export function syncMockAutoFollowState(id: string, patch: { level?: FollowLevel; delay24h?: boolean; clearPause?: boolean }): void {
+  const modpack = mockInstanceModpack(id);
+  if (modpack === null) return;
+  const state = ensureState(id, modpack);
+  if (patch.level !== undefined) state.level = patch.level;
+  if (patch.delay24h !== undefined) state.delay_24h = patch.delay24h;
+  if (patch.clearPause) state.paused = null;
 }
 
 // ---------------------------------------------------------------- 随实例走

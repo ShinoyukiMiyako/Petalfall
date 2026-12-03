@@ -17,7 +17,7 @@ use petalfall_core::plugin::model::{
     PendingUpdateView, PermissionView, PluginSummary,
 };
 use petalfall_core::plugin::{PluginError, PluginStatus, PluginSystem};
-use petalfall_core::revocation::RevocationSource;
+use petalfall_core::plugin_revocation::RevocationSource;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager, State};

@@ -549,6 +549,8 @@ function installModpack(args: MockArgs): Promise<ModpackInstallOutcomeDto> {
   const source = parseSource(args.source);
   const requested = read.nullableString("name");
   const excluded = parseExcluded(args);
+  // 可选包哈希前缀：浏览器假后端不核对真实包文件，只校验参数类型。
+  read.nullableString("expectedPackHash");
   ensureMockGameDir(args, "install_modpack");
   // 与后端一样，占用放在导入主体之外，导入无论怎样结束都在最后放开
   let hold: MockInstanceHold | null = null;
@@ -763,7 +765,7 @@ function checkModpackUpdate(args: MockArgs): ModpackUpdateCheckDto {
   const facts = mockInstanceFacts(id);
   if (facts === null) throw new IpcError("version_not_installed", `本地未安装版本 ${id}`, { id });
   const modpack = mockInstanceModpack(id);
-  if (modpack === null || modpack.platform !== "modrinth" || modpack.project_id === null || modpack.version_id === null) {
+  if (modpack === null || modpack.platform === null || modpack.project_id === null || modpack.version_id === null) {
     return { kind: "not_checked" };
   }
   return checkMockModpackUpdate(id, modpack.project_id, modpack.version_id);

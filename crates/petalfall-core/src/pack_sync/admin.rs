@@ -65,6 +65,9 @@ impl Petalfall {
                 .as_ref()
                 .is_some_and(|state| state.pack.sha512.is_some()),
             level: follow_level(subscription.as_ref(), &modpack),
+            delay_24h: subscription
+                .as_ref()
+                .is_some_and(|subscription| subscription.delay_24h),
             paused: subscription
                 .as_ref()
                 .and_then(|subscription| subscription.paused.as_ref())
@@ -84,11 +87,11 @@ impl Petalfall {
         })
     }
 
-    /// 版本下拉：平台上 listed 的版本，发布时刻新到旧。
+    /// 版本下拉：平台上公开可用的版本，发布时刻新到旧。
     pub async fn list_modpack_versions(&self, id: &str) -> Result<Vec<VersionChoice>> {
         let dir = self.existing_instance_dir(id).await?;
         let modpack = require_modpack(&dir, id).await?;
-        let binding = modrinth_binding(&modpack, id)?;
+        let binding = platform_binding(&modpack, id)?;
         let state = load_state(&dir).await?;
         let subscription = load_subscription(&dir).await?;
         let current = current_version(&modpack, state.as_ref());
@@ -99,8 +102,16 @@ impl Petalfall {
         let modified = subscription
             .map(|subscription| subscription.modified_versions)
             .unwrap_or_default();
-        self.modrinth_pack_versions(&binding, current.as_ref(), &line, &modified)
-            .await
+        match binding.platform {
+            Platform::Modrinth => {
+                self.modrinth_pack_versions(&binding, current.as_ref(), &line, &modified)
+                    .await
+            }
+            Platform::CurseForge => {
+                self.curseforge_pack_versions(&binding, current.as_ref(), &line, &modified)
+                    .await
+            }
+        }
     }
 
     /// 更新记录，新的在前。没有记录文件时为空。
@@ -205,10 +216,12 @@ impl Petalfall {
         ensure_no_journal(&dir, id).await?;
         let modpack = require_modpack(&dir, id).await?;
         let target = rollback_target_named(&dir, &modpack, backup_id).await?;
+        if let (Some(list), Some(binding)) = (self.active_revocations(), binding_of(&modpack)) {
+            crate::pack_gate::ensure_backup_not_revoked(&dir, id, &binding, &target, list).await?;
+        }
         if !allow_unlisted {
-            let binding = modrinth_binding(&modpack, id)?;
-            let client = self.modrinth_client();
-            if !target_visible(&client, &binding, &target.version.version_id).await? {
+            let binding = platform_binding(&modpack, id)?;
+            if !target_visible(self, &binding, &target.version.version_id).await? {
                 return Err(SyncError::RollbackTargetUnlisted {
                     version_id: target.version.version_id.clone(),
                 }
@@ -249,6 +262,15 @@ impl Petalfall {
         phases.enter(InstallPhase::ModpackSyncResume);
         let dir = self.existing_instance_dir(id).await?;
         let journal = load_journal(&dir).await?;
+        if mode == FinishMode::Complete
+            && let (Some(list), Some(journal)) = (self.active_revocations(), &journal)
+        {
+            let binding = read_instance_modpack(&dir)
+                .await?
+                .and_then(|modpack| binding_of(&modpack));
+            crate::pack_gate::ensure_journal_not_revoked(&dir, id, binding.as_ref(), journal, list)
+                .await?;
+        }
         let now = now_millis();
         let outcome = finish_journal(&dir, id, mode, now).await?;
         if mode == FinishMode::Complete
@@ -319,16 +341,9 @@ fn binding_of(modpack: &InstanceModpack) -> Option<Binding> {
     })
 }
 
-/// 跟随的 Modrinth 工程。本地文件导入（没有平台或工程）报不是平台整合包，别的平台报暂不支持。
-fn modrinth_binding(modpack: &InstanceModpack, id: &str) -> Result<Binding> {
-    match binding_of(modpack) {
-        None => Err(SyncError::NotPlatformPack { id: id.to_owned() }.into()),
-        Some(binding) if binding.platform == Platform::Modrinth => Ok(binding),
-        Some(binding) => Err(SyncError::PlatformUnsupported {
-            platform: binding.platform.display_name(),
-        }
-        .into()),
-    }
+/// 跟随的平台工程。本地文件导入（没有平台或工程）报不是平台整合包。
+fn platform_binding(modpack: &InstanceModpack, id: &str) -> Result<Binding> {
+    binding_of(modpack).ok_or_else(|| SyncError::NotPlatformPack { id: id.to_owned() }.into())
 }
 
 /// 实例此刻的整合包版本：以 modpack.json 的版本 id 为准；账本记着同一个版本时取它的称呼（含发布时刻）。
@@ -394,6 +409,7 @@ async fn pause_after_rollback(dir: &Path, now: u64) -> Result<()> {
             at: now,
             extra: Default::default(),
         });
+        subscription.clear_takedown_ack();
     })
     .await
 }
@@ -1199,10 +1215,9 @@ mod tests {
         assert_eq!(load_subscription(&local.dir).await.unwrap(), None);
     }
 
-    /// 没有 modpack.json 的实例查状态与版本表都报不是平台整合包；本地文件导入的查版本表同样如此，CurseForge
-    /// 来源报暂不支持。都不联网。
+    /// 没有 modpack.json 的实例查状态与版本表都报不是平台整合包；本地文件导入的查版本表同样如此，都不联网。
     #[tokio::test]
-    async fn version_list_needs_a_modrinth_pack() {
+    async fn version_list_needs_a_platform_pack() {
         let fx = fixture(OFFLINE).await;
         not_platform(fx.petalfall.modpack_sync_status(INSTANCE).await, INSTANCE);
         not_platform(fx.petalfall.list_modpack_versions(INSTANCE).await, INSTANCE);
@@ -1219,29 +1234,132 @@ mod tests {
         .await
         .unwrap();
         not_platform(fx.petalfall.list_modpack_versions(INSTANCE).await, INSTANCE);
+    }
 
+    /// CurseForge 版本下拉：只留状态可用的文件，标出同线、当前、更新（含小数秒比较）与被改过标记，
+    /// 按发布时刻新到旧、同刻按文件 id 降序，且不下推加载器。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn curseforge_version_list_filters_usable_and_sorts_newest_first() {
+        use petalfall_modplatform::{MOD_FILES_PAGE_SIZE, file_status};
+
+        let server = MockServer::start().await;
+        let cf_file = |id: u32, date: &str, status: u8, available: bool, tags: &[&str]| {
+            json!({
+                "id": id,
+                "modId": 925300u32,
+                "displayName": format!("CF Pack {id}"),
+                "fileName": format!("cf-pack-{id}.zip"),
+                "releaseType": 1,
+                "fileDate": date,
+                "fileLength": 2048,
+                "gameVersions": tags,
+                "fileStatus": status,
+                "isAvailable": available
+            })
+        };
+        let files = vec![
+            cf_file(
+                101,
+                "2026-01-01T00:00:00Z",
+                file_status::APPROVED,
+                true,
+                &["1.20.1", "Fabric"],
+            ),
+            cf_file(
+                102,
+                "2026-01-01T00:00:00.500Z",
+                file_status::RELEASED,
+                true,
+                &["1.20.1", "Fabric"],
+            ),
+            cf_file(
+                103,
+                "2026-01-01T00:00:00.5Z",
+                file_status::APPROVED,
+                true,
+                &["1.21.1", "NeoForge"],
+            ),
+            cf_file(
+                104,
+                "2026-02-01T00:00:00Z",
+                file_status::ARCHIVED,
+                true,
+                &["1.20.1", "Fabric"],
+            ),
+            cf_file(
+                105,
+                "2026-03-01T00:00:00Z",
+                file_status::MALWARE_DETECTED,
+                true,
+                &["1.20.1", "Fabric"],
+            ),
+            cf_file(
+                106,
+                "2026-04-01T00:00:00Z",
+                file_status::APPROVED,
+                false,
+                &["1.20.1", "Fabric"],
+            ),
+        ];
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/925300/files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": files,
+                "pagination": {
+                    "index": 0,
+                    "pageSize": MOD_FILES_PAGE_SIZE,
+                    "resultCount": 6,
+                    "totalCount": 6
+                }
+            })))
+            .mount(&server)
+            .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = Petalfall::for_test(
+            PetalfallConfig::default(),
+            tmp.path().to_path_buf(),
+            tmp.path().to_path_buf(),
+        )
+        .with_curseforge_base(server.uri())
+        .with_curseforge_key("test-cf-key");
+        let dir = tmp.path().join("versions").join(INSTANCE);
+        tokio::fs::create_dir_all(meta_dir(&dir)).await.unwrap();
         write_instance_modpack(
-            &fx.dir,
+            &dir,
             &InstanceModpack {
                 format: PackFormat::CurseForge,
                 platform: Some(Platform::CurseForge),
-                project_id: Some("925200".into()),
-                version_id: Some("6048413".into()),
+                project_id: Some("925300".into()),
+                version_id: Some("101".into()),
                 ..before_pack()
             },
         )
         .await
         .unwrap();
-        let curseforge = fx.petalfall.list_modpack_versions(INSTANCE).await;
-        assert!(
-            matches!(
-                &curseforge,
-                Err(CoreError::PackSync(SyncError::PlatformUnsupported {
-                    platform: "CurseForge"
-                }))
-            ),
-            "{curseforge:?}"
-        );
+
+        let versions = petalfall.list_modpack_versions(INSTANCE).await.unwrap();
+        let ids: Vec<&str> = versions
+            .iter()
+            .map(|choice| choice.brief.version_id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["103", "102", "101"]);
+
+        assert!(!versions[0].same_line);
+        assert!(versions[0].newer);
+        assert!(!versions[0].current);
+
+        assert!(versions[1].same_line);
+        assert!(versions[1].newer);
+        assert!(!versions[1].current);
+
+        assert!(versions[2].same_line);
+        assert!(!versions[2].newer);
+        assert!(versions[2].current);
+
+        let sent = server.received_requests().await.unwrap();
+        assert_eq!(sent.len(), 1);
+        assert!(!sent[0].url.query_pairs().any(|(k, _)| k == "modLoaderType"));
     }
 
     // ---- 要与对盘、备份、应用、续做的实现合在一起才跑得通的用例 ----
@@ -1824,5 +1942,28 @@ mod tests {
             .map(|m| m.file_name.as_str())
             .collect();
         assert_eq!(names, vec!["a.jar", "new.jar"]);
+    }
+
+    #[tokio::test]
+    async fn status_reflects_delay_24h_toggle() {
+        let fx = fixture(OFFLINE).await;
+        updated_instance(&fx.dir).await;
+
+        let initial = fx.petalfall.modpack_sync_status(INSTANCE).await.unwrap();
+        assert!(!initial.delay_24h);
+
+        fx.petalfall
+            .set_auto_follow_delay(INSTANCE, true)
+            .await
+            .unwrap();
+        let enabled = fx.petalfall.modpack_sync_status(INSTANCE).await.unwrap();
+        assert!(enabled.delay_24h);
+
+        fx.petalfall
+            .set_auto_follow_delay(INSTANCE, false)
+            .await
+            .unwrap();
+        let disabled = fx.petalfall.modpack_sync_status(INSTANCE).await.unwrap();
+        assert!(!disabled.delay_24h);
     }
 }

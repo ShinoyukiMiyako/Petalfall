@@ -43,3 +43,8 @@ export function useLaunchHost(): LaunchHost {
   if (host === null) throw new Error("启动层组件必须放在 ShellProvider 之内");
   return host;
 }
+
+/** 可选读取外壳宿主能力；单测不挂外壳时返回 null。 */
+export function useOptionalLaunchHost(): LaunchHost | null {
+  return useContext(LaunchHostContext);
+}

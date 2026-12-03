@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { PACK_SOURCE_COPY, unreachableText } from "../../../copy/pack-source";
 import { THIRD_PARTY_COPY } from "../../../copy/third-party";
 import { formatDate } from "../../../domain/format";
 import { IpcError } from "../../../ipc/errors";
@@ -254,17 +255,33 @@ describe("「更新」状态行", () => {
     expect(checkLineText({ kind: "up_to_date" })).toBe(MODPACK_CARD_COPY.upToDate);
     expect(checkLineText({ kind: "newer", version: "6.5.0" })).toBe("有新版本 6.5.0");
     expect(checkLineText({ kind: "missing" })).toBe("在 Modrinth 上未找到当前版本");
+    expect(checkLineText({ kind: "missing" }, "curseforge")).toBe("在 CurseForge 上未找到当前版本");
     expect(checkLineText({ kind: "offline" })).toBe(MODPACK_CARD_COPY.checkFailed);
+    expect(checkLineText({ kind: "unreachable", reason: "key_missing" }, "curseforge")).toBe(unreachableText("curseforge", "key_missing"));
+    expect(checkLineText({ kind: "malware" }, "curseforge")).toBe(PACK_SOURCE_COPY.platformMalwareTitle);
     expect(checkLineText({ kind: "failed", message: "原文" })).toBe("原文");
     expect(checkLineTone({ kind: "newer", version: "6.5.0" })).toBe("accent");
     expect(checkLineTone({ kind: "offline" })).toBe("warn");
+    expect(checkLineTone({ kind: "unreachable", reason: "key_missing" })).toBe("warn");
     expect(checkLineTone({ kind: "missing" })).toBe("warn");
+    expect(checkLineTone({ kind: "malware" })).toBe("danger");
     expect(checkLineTone({ kind: "failed", message: "原文" })).toBe("danger");
     expect(checkLineTone({ kind: "up_to_date" })).toBeNull();
     const options = checkLineOptions({ kind: "newer", version: "6.5.0" });
     expect(options).toContain("有新版本 6.5.0");
     expect(options).toContain(MODPACK_CARD_COPY.checking);
     expect(new Set(checkLineOptions({ kind: "checking" })).size).toBe(checkLineOptions({ kind: "checking" }).length);
+  });
+
+  it("检查结果返回 unreachable 或 platform_malware 时的状态推导", () => {
+    expect(checkState(true, true, ready<ModpackUpdateCheckDto>({ kind: "unreachable", checked_at_ms: AT, reason: "key_rejected" }), undefined)).toEqual({
+      line: { kind: "unreachable", reason: "key_rejected" },
+      checkedAt: null,
+    });
+    expect(checkState(true, true, ready<ModpackUpdateCheckDto>({ kind: "platform_malware", checked_at_ms: AT, version_id: "5880001" }), undefined)).toEqual({
+      line: { kind: "malware" },
+      checkedAt: AT,
+    });
   });
 });
 
@@ -333,6 +350,12 @@ describe("提示条", () => {
     expect(kinds(modpackSyncStatusDto({ delisted: { kind: "version", version_id: CURRENT_ID, seen_at: 1 } }), true, undefined)).toEqual(["taken_down"]);
     expect(kinds(modpackSyncStatusDto({ delisted: { kind: "version", version_id: "fo-630", seen_at: 1 } }), true, undefined)).toEqual([]);
     expect(kinds(modpackSyncStatusDto({ delisted: { kind: "unknown", version_id: CURRENT_ID, seen_at: 1 } }), true, undefined)).toEqual([]);
+  });
+
+  it("检出恶意排在未完成之后、隔离与撤下之前", () => {
+    const malware: ModpackUpdateCheckDto = { kind: "platform_malware", checked_at_ms: 1, version_id: CURRENT_ID };
+    expect(kinds(modpackSyncStatusDto(), false, malware)).toEqual(["platform_malware", "not_isolated"]);
+    expect(kinds(modpackSyncStatusDto({ pending }), false, malware)).toEqual(["unfinished", "platform_malware"]);
   });
 
   it("发布后被改只看当前版本；隔离读不出时不出提示", () => {

@@ -1,15 +1,16 @@
-// 窗口级拖放：系统把文件或皮肤站的外置登录服务器链接拖进窗口时由外壳统一接住，页面不自己监听（原生层接管了
+// 窗口级拖放：系统把文件、皮肤站的外置登录服务器链接或平台整合包链接拖进窗口时由外壳统一接住，页面不自己监听（原生层接管了
 // 整个窗口的放置目标，网页里的 dragenter / drop 拿不到文件路径，投放区只能经这里收到文件）。
 //
 // - 页面或弹窗登记了接收方（registerFileDrop）时，最后登记的那个独占全部文件拖放：导入弹窗的投放区据此高亮、收文件。
-//   接收方只收文件，这期间拖进来的服务器链接不处理。
+//   接收方只收文件，这期间拖进来的服务器链接与整合包链接不处理。
 // - 没有接收方时外壳自己处理：拖进整合包文件（.mrpack / .zip）显示放置提示，松开后导航到发现页并带上文件路径，
 //   由发现页打开本地整合包导入弹窗；松开的不是整合包，提示只认哪两种文件。
 // - 页面可以另外登记 .jar 接收方（registerJarDrop，只有实例的 Mod 页这么做）：它不独占，只拿走拖进来的 .jar，
-//   整合包、别的文件和服务器链接仍按这里的规则走，也和外壳一样受下面第二条限制。.jar 和整合包一起拖进来时 .jar 优先。
+//   整合包、别的文件与链接仍按这里的规则走，也和外壳一样受下面第二条限制。.jar 和整合包一起拖进来时 .jar 优先。
 //   没有页面收 .jar 时，松开 .jar 说明要到实例的 Mod 页。
 // - 拖进外置登录服务器链接（authlib-injector:yggdrasil-server:）显示放置提示，松开后打开外置登录弹窗、
 //   填好地址并自动执行「下一步」。
+// - 拖进平台整合包链接（Modrinth / CurseForge 的 HTTPS 网址）显示放置提示，松开后导航到实例库并预填订阅对话框。
 // - 首次启动向导期间、或有浮层打开时外壳不处理也不提示：导航入口此时被挡住，与导航快捷键同一规则。
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -47,8 +48,8 @@ export const FILE_KINDS = {
 
 export type FileKind = keyof typeof FILE_KINDS;
 
-/** 拖动经过窗口时外壳显示的放置提示：整合包文件、外置登录服务器链接或页面能收的 .jar；null 为不显示。Java 只经选择文件添加，拖进来不认。 */
-export type FileDropHint = "modpack" | "auth_server" | "mods" | null;
+/** 拖动经过窗口时外壳显示的放置提示：整合包文件、外置登录服务器链接、平台整合包链接或页面能收的 .jar；null 为不显示。Java 只经选择文件添加，拖进来不认。 */
+export type FileDropHint = "modpack" | "auth_server" | "pack_link" | "mods" | null;
 
 export function fileExtension(path: string): string {
   const parts = path.split(/[\\/]/);
@@ -71,9 +72,10 @@ function isJar(path: string): boolean {
   return fileExtension(path) === "jar";
 }
 
-/** 拖进来的内容配哪种提示：有页面收 .jar 时 .jar 优先，此刻收不了就不提示；其余文件里有整合包才提示，服务器链接总是提示。 */
+/** 拖进来的内容配哪种提示：有页面收 .jar 时 .jar 优先，此刻收不了就不提示；其余文件里有整合包才提示，服务器链接与平台整合包链接总是提示。 */
 function hintFor(content: DropContent, jarTarget: JarDropTarget | undefined): FileDropHint {
   if (content.kind === "auth_server") return "auth_server";
+  if (content.kind === "pack_link") return "pack_link";
   if (jarTarget !== undefined && content.paths.some(isJar)) return jarTarget.lockReason() === undefined ? "mods" : null;
   return firstModpack(content.paths) !== null ? "modpack" : null;
 }
@@ -155,6 +157,10 @@ export function useFileDrop(port: WindowPort, routing: FileDropRouting): FileDro
           const content = event.content;
           if (content.kind === "auth_server") {
             now.openAuthServer(content.url);
+            return;
+          }
+          if (content.kind === "pack_link") {
+            now.go({ page: "library", subscribe: content.url });
             return;
           }
           const jars = content.paths.filter(isJar);

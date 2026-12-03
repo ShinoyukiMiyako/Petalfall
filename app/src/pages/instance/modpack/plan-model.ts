@@ -3,9 +3,11 @@
 // 版本号、游戏版本、加载器版本、路径都是第三方文字：写成纯文字的经 thirdPartyPlain，路径留给 ThirdPartyText 画。
 
 import { LOADER_NAME } from "../../../copy/flows";
+import { PACK_GATE_COPY } from "../../../copy/pack-follow";
 import { thirdPartyPlain } from "../../../domain/third-party-text";
-import { formatBytes } from "../../../domain/format";
-import { errorRecord, networkFailureOf } from "../../../state/errors";
+import { formatBytes, formatCount, formatDate } from "../../../domain/format";
+import { errorRecord, networkFailureOf, packFileUnavailableOf } from "../../../state/errors";
+import { blockedFilesOf } from "../../../state/queries/discover";
 import {
   GATE_RULES,
   MODPACK_SYNC_ERROR,
@@ -15,7 +17,7 @@ import {
   type PackLineDto,
   type PlanChoicesDto,
 } from "../../../state/queries/modpack";
-import type { ModpackUpdateSpec } from "../../../state/store";
+import type { BlockedFileDto, ModpackUpdateSpec } from "../../../state/store";
 import type { CheckState } from "../../../ui/Checkbox";
 import { MODPACK_CHANGES_COPY, MODPACK_PLAN_COPY } from "./copy";
 
@@ -106,6 +108,12 @@ function aroundPath(template: (path: string) => string): { lead: string; tail: s
   return { lead: parts[0], tail: parts[1] };
 }
 
+function formatCreatedAt(raw: string | null): string | null {
+  if (raw === null) return null;
+  const ms = Date.parse(raw);
+  return Number.isNaN(ms) ? null : formatDate(ms);
+}
+
 function reasonLine(reason: ConfirmReasonDto): ReasonLine {
   const copy = MODPACK_PLAN_COPY.reason;
   const whole = (text: string): ReasonLine => ({ key: reason.key, lead: text, path: null, tail: "" });
@@ -114,6 +122,16 @@ function reasonLine(reason: ConfirmReasonDto): ReasonLine {
       return { key: reason.key, path: reason.path, ...aroundPath(copy[reason.rule]) };
     case "modified_after_publish":
       return whole(copy.modifiedAfterPublish);
+    case "new_uploader":
+      return whole(PACK_GATE_COPY.confirmReason.newUploader);
+    case "new_dependency":
+      return whole(
+        PACK_GATE_COPY.confirmReason.newDependency(
+          thirdPartyPlain(reason.title, "project_name"),
+          formatCreatedAt(reason.created_at),
+          formatCount(reason.downloads),
+        ),
+      );
     case "line_change":
       return whole(copy.lineChange(formatPackLine(reason.from, null), formatPackLine(reason.to, null)));
     case "downgrade":
@@ -126,16 +144,18 @@ function reasonLine(reason: ConfirmReasonDto): ReasonLine {
 }
 
 /**
- * 理由的先后：发布后被改与整合包自带的程序关乎这台电脑，排在前面；换线、降级关乎存档，其次；
- * 大量删除与下载量最后。整合包自带的文件按规则、再按路径排，同一份计划每次排得一样。
+ * 理由的先后：发布后被改、整合包自带的程序与来源信号（新上传者、新依赖）关乎这台电脑，排在前面；换线、降级关乎存档，其次；
+ * 大量删除与下载量最后。整合包自带的文件按规则、再按路径排，新依赖按平台与工程编号排，同一份计划每次排得一样。
  */
 const REASON_RANK: Readonly<Record<ConfirmReasonDto["kind"], number>> = {
   modified_after_publish: 0,
   content: 1,
-  line_change: 2,
-  downgrade: 3,
-  mass_delete: 4,
-  large_download: 5,
+  new_uploader: 2,
+  new_dependency: 3,
+  line_change: 4,
+  downgrade: 5,
+  mass_delete: 6,
+  large_download: 7,
 };
 
 function compareReasons(a: ConfirmReasonDto, b: ConfirmReasonDto): number {
@@ -146,11 +166,16 @@ function compareReasons(a: ConfirmReasonDto, b: ConfirmReasonDto): number {
     if (rule !== 0) return rule;
     return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
   }
+  if (a.kind === "new_dependency" && b.kind === "new_dependency") {
+    if (a.platform !== b.platform) return a.platform < b.platform ? -1 : 1;
+    if (a.project_id !== b.project_id) return a.project_id < b.project_id ? -1 : 1;
+    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+  }
   return 0;
 }
 
 /** 逐条显示的理由，已排好先后。 */
-export function reasonLines(plan: ModpackPlanDto): ReasonLine[] {
+export function reasonLines(plan: Pick<ModpackPlanDto, "reasons">): ReasonLine[] {
   return [...plan.reasons].sort(compareReasons).map(reasonLine);
 }
 
@@ -211,15 +236,30 @@ export function updateSpecOf(instanceId: string, packName: string, plan: Modpack
   };
 }
 
+const SHA512_HEX_RE = /^[0-9a-f]{128}$/i;
+
+export type PlanPackHashStatus = "match" | "mismatch" | "unverifiable";
+
+/**
+ * 核对更新计划里的 pack_sha512 与订阅链接要求的 32 位哈希前缀：
+ * 平台未提供 128 位 SHA-512（如 CurseForge 仅提供 sha1 或空串）时返回 unverifiable。
+ */
+export function checkPlanPackHash(planSha512: string, expectedPackHash: string | null | undefined): PlanPackHashStatus | null {
+  if (expectedPackHash === undefined || expectedPackHash === null || expectedPackHash === "") return null;
+  if (!SHA512_HEX_RE.test(planSha512)) return "unverifiable";
+  return planSha512.toLowerCase().startsWith(expectedPackHash.toLowerCase()) ? "match" : "mismatch";
+}
+
 // ---------------------------------------------------------------- 取计划失败
 
 /**
- * 取计划失败时的出路：offline 连不上平台，给「重试」；reimport 补账要的那一版平台已不提供，只能重新导入；
- * stale 目标版本已不可用或不属于这个整合包，卡上的检查要重做；isolation 版本隔离关着，去实例设置；
- * protected 整合包要写的位置受保护，路径单独经过滤显示；其余照原文给「重试」。
+ * 取计划失败时的出路：offline 连不上平台，给「重试」；blocked 整合包本体需到 CurseForge 网页手动下载，打开清单认领后重试；
+ * reimport 补账要的那一版平台已不提供，只能重新导入；stale 目标版本或引用文件已不可用，卡上的检查要重做；
+ * isolation 版本隔离关着，去实例设置；protected 整合包要写的位置受保护，路径单独经过滤显示；其余照原文给「重试」。
  */
 export type PlanFailure =
   | { kind: "offline" }
+  | { kind: "blocked"; message: string; files: readonly BlockedFileDto[] }
   | { kind: "reimport"; message: string }
   | { kind: "stale"; message: string }
   | { kind: "isolation"; message: string }
@@ -237,6 +277,10 @@ function protectedPathOf(error: unknown): string {
 /** message 为要显示的原文（调用方按 describeError 写好传入，这里只分出路）。 */
 export function planFailure(error: unknown, message: string): PlanFailure {
   if (networkFailureOf(error) !== null) return { kind: "offline" };
+  const blocked = blockedFilesOf(error);
+  if (blocked !== null) return { kind: "blocked", message, files: blocked };
+  const unavailable = packFileUnavailableOf(error);
+  if (unavailable !== null) return { kind: "stale", message: unavailable };
   switch (errorRecord(error).code) {
     case MODPACK_SYNC_ERROR.backfillUnavailable:
       return { kind: "reimport", message };

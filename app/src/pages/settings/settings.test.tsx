@@ -3,12 +3,15 @@
 import { act, memo } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ART_DOWNLOAD_COPY } from "../../copy/cover";
+import { REVOCATION_COPY } from "../../copy/pack-follow";
+import { formatDate } from "../../domain/format";
 import { COPY_FEEDBACK_MS } from "../../domain/limits";
 import { IpcError } from "../../ipc/errors";
 import { APP_NAME, APP_NAME_EN, ISSUES_URL, REPO_URL } from "../../lib/app-info";
 import type { GpuAdapterDto, JavaInstallationDto } from "../../ipc/java";
 import { mockInvoke, resetMocks } from "../../ipc/mock";
 import { setMockGpuAdapters, setMockJavaInstallations } from "../../ipc/mock/handlers/java";
+import { setMockRevocationStatus } from "../../ipc/mock/handlers/pack-gate";
 import {
   setMockUpdateDataTooNew,
   setMockUpdateManifest,
@@ -3043,6 +3046,7 @@ describe("设置页：关于与启动器更新", () => {
     expect(document.querySelector('[class*="brandSub"]')?.textContent).toBe("版本 0.3.0-preview.2");
     const card = section("版本信息");
     const rows = [...card.querySelectorAll("dl > div")].map((row) => [row.querySelector("dt")?.textContent, row.querySelector("dd")?.textContent]);
+    const defaultRevocationDate = formatDate(Date.parse("2026-12-01T00:00:00Z"));
     expect(rows).toEqual([
       ["版本", "0.3.0-preview.2"],
       ["发布通道", "预览版"],
@@ -3050,6 +3054,7 @@ describe("设置页：关于与启动器更新", () => {
       ["开源协议", "AGPL-3.0-only"],
       ["素材许可", "CC BY-NC-ND 4.0"],
       ["源代码", REPO_URL],
+      [REVOCATION_COPY.label, `${REVOCATION_COPY.updatedAt(defaultRevocationDate)} · ${REVOCATION_COPY.serial(1)}`],
     ]);
     const copies = [...card.querySelectorAll<HTMLButtonElement>('button[aria-label="复制"]')];
     expect(copies).toHaveLength(2);
@@ -3059,6 +3064,36 @@ describe("设置页：关于与启动器更新", () => {
       REPO_URL,
       [`${APP_NAME_EN} 0.3.0-preview.2`, "发布通道：预览版", "构建日期：2026年10月30日", "开源协议：AGPL-3.0-only", "素材许可：CC BY-NC-ND 4.0", `源代码：${REPO_URL}`].join("\n"),
     ]);
+  });
+
+  it("安全列表状态：已获取时显示更新日期与编号，从未获取时显示尚未获取，读取失败时显示失败提示", async () => {
+    const unmountCurrent = () => {
+      view?.unmount();
+      view = undefined;
+    };
+    const revocationValue = () => {
+      const card = section("版本信息");
+      const dt = [...card.querySelectorAll("dt")].find((el) => el.textContent === REVOCATION_COPY.label);
+      return dt?.nextElementSibling?.textContent;
+    };
+
+    setMockRevocationStatus({ serial: 4, issued_at: "2026-12-15T12:00:00Z", fetched_at_ms: Date.parse("2026-12-16T00:00:00Z") });
+    await mount("about");
+    expect(revocationValue()).toBe("安全列表更新于 2026年12月15日 · 编号 4");
+
+    unmountCurrent();
+    resetRecorder(ipc);
+    setMockRevocationStatus({ serial: null, issued_at: null, fetched_at_ms: null });
+    await mount("about");
+    expect(revocationValue()).toBe(REVOCATION_COPY.notFetched);
+
+    unmountCurrent();
+    resetRecorder(ipc);
+    ipc.overrides.set("revocation_status", () => {
+      throw new IpcError("io", "无法读取缓存");
+    });
+    await mount("about");
+    expect(revocationValue()).toBe(REVOCATION_COPY.loadFailed);
   });
 
   it("本机与 fork 构建（构建信息的通道为 local）：品牌卡的通道标、「发布通道」一行与复制文本都写本机构建", async () => {

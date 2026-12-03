@@ -4,26 +4,41 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { stubCanvas } from "../art/illustrations/test-canvas";
 import { LAUNCH_COPY } from "../copy/flows";
+import { PACK_CHECK_COPY } from "../copy/pack-follow";
 import { fade } from "../lib/motion";
 import { REFLOW_PAUSED_ATTR } from "../lib/reflow";
 import type { Appearance } from "../domain/types";
 import { IpcError } from "../ipc/errors";
 import type { InstanceDto } from "../ipc/instances";
 import { GAME_EXIT_EVENT, type GameExitEvent } from "../ipc/launch";
+import type { LaunchEntry } from "../launch/useLaunch";
 import { DEFAULT_APPEARANCE, AppearanceProvider } from "../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
 import { activeAccount } from "../state/selectors";
+import { startSession } from "../state/session";
 import { fakeAnimate, keydown, render, stubMatchMedia, stubMediaQueries, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { accountDto, bootOverrides, callsOf, configDto, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
 import { ChromeProvider, type ChromeApi } from "./chrome";
-import { CommandPalette } from "./CommandPalette";
+import { CommandPalette, currentInstanceEntries, currentInstanceId } from "./CommandPalette";
 import { PALETTE_COPY } from "../copy/shell";
 import { OverlayRoot } from "./overlay";
 import { ShellProvider, useNav, useShell, type NavApi, type ShellApi } from "./shell";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
+
+const launchOverride = vi.hoisted(() => ({ current: null as ((orig: LaunchEntry) => LaunchEntry) | null }));
+vi.mock("../launch/useLaunch", async (orig) => {
+  const mod = await orig<typeof import("../launch/useLaunch")>();
+  return {
+    ...mod,
+    useLaunch: (instanceId: string) => {
+      const entry = mod.useLaunch(instanceId);
+      return launchOverride.current === null ? entry : launchOverride.current(entry);
+    },
+  };
+});
 
 // 挂了让位的容器。jsdom 不做布局，让位本身在这里不动，只记下谁挂了它
 const reflowed = vi.hoisted(() => new Set<Element>());
@@ -121,6 +136,7 @@ beforeEach(() => {
 afterEach(() => {
   view?.unmount();
   view = undefined;
+  launchOverride.current = null;
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -564,5 +580,102 @@ describe("命令面板的结果列表：后台变化让位，键入过滤整批�
     await reload(withInstances(["生存", 100], ["创造", 900]));
     const played = fades();
     expect(played.map((p) => [p.el.getAttribute("role"), p.el.getAttribute("aria-label")])).toEqual([["group", PALETTE_COPY.groups.instance]]);
+  });
+});
+
+describe("启动前整合包检查中的命令面板条目", () => {
+  it("当前实例检查更新时给出跳过并启动与取消检查，不给出普通启动项", async () => {
+    ipc.overrides.set("get_config", () => configDto({ selected_version: "生存" }));
+    const skipCheck = vi.fn();
+    const cancelCheck = vi.fn();
+    launchOverride.current = (entry) =>
+      entry.instance.id === "生存" ? { ...entry, view: { kind: "checking", since: 1000 }, skipCheck, cancelCheck } : entry;
+    await mount();
+
+    act(() => shell.openPalette());
+    await flush();
+    const labels = options().map((o) => o.textContent);
+    expect(labels.some((l) => l?.startsWith(LAUNCH_COPY.group("生存")))).toBe(false);
+    expect(labels).toContain(`${PACK_CHECK_COPY.skipInstance("生存")}${PACK_CHECK_COPY.shortStatus}`);
+    expect(labels).toContain(`${PACK_CHECK_COPY.cancelInstance("生存")}${PACK_CHECK_COPY.shortStatus}`);
+
+    type("tiaoguo");
+    expect(activeLabel()).toBe(`${PACK_CHECK_COPY.skipInstance("生存")}${PACK_CHECK_COPY.shortStatus}`);
+    keydown(input(), "Enter");
+    await flush();
+    expect(shell.palette.open).toBe(false);
+    expect(skipCheck).toHaveBeenCalledTimes(1);
+
+    act(() => shell.openPalette("quxiao"));
+    await flush();
+    const live = [...document.querySelectorAll<HTMLElement>("[role='dialog']")].find((el) => el.closest("[data-exiting]") === null);
+    if (live === undefined) throw new Error("没有在场的命令面板");
+    const liveInput = live.querySelector<HTMLInputElement>("[role='combobox']");
+    if (liveInput === null) throw new Error("在场的命令面板缺少输入框");
+    expect(live.querySelector("[role='option'][aria-selected='true']")?.textContent).toBe(
+      `${PACK_CHECK_COPY.cancelInstance("生存")}${PACK_CHECK_COPY.shortStatus}`,
+    );
+    keydown(liveInput, "Enter");
+    await flush();
+    expect(cancelCheck).toHaveBeenCalledTimes(1);
+  });
+
+  it("currentInstanceId 在无会话时优先取正在检查的实例，有活动会话时仍以会话为先", async () => {
+    await mount();
+    const base = launcher.state;
+    expect(currentInstanceId({ ...base, selectedInstanceId: "创造", packChecks: { 生存: { quickPlay: null, startedAt: 200, token: 1 } } })).toBe("生存");
+    expect(
+      currentInstanceId({
+        ...base,
+        selectedInstanceId: null,
+        packChecks: {
+          生存: { quickPlay: null, startedAt: 100, token: 1 },
+          空岛: { quickPlay: null, startedAt: 300, token: 2 },
+        },
+      }),
+    ).toBe("空岛");
+    const session = startSession("创造", "launch-1", { uuid: "u", name: "Steve", kind: "microsoft" }, 500, null);
+    expect(
+      currentInstanceId({
+        ...base,
+        selectedInstanceId: "生存",
+        sessions: [session],
+        packChecks: { 生存: { quickPlay: null, startedAt: 600, token: 3 } },
+      }),
+    ).toBe("创造");
+  });
+
+  it("currentInstanceEntries 在 checking 视图下产出跳过与取消两条动作", async () => {
+    await mount();
+    const inst = launcher.state.instances.find((i) => i.id === "生存");
+    if (inst === undefined) throw new Error("缺少生存实例");
+    const skipCheck = vi.fn();
+    const cancelCheck = vi.fn();
+    const entries = currentInstanceEntries({
+      instance: inst,
+      view: { kind: "checking", since: 1000 },
+      stopping: false,
+      failure: null,
+      blocked: null,
+      repairBlocked: null,
+      hint: null,
+      launch: vi.fn(),
+      cancel: vi.fn(),
+      stop: vi.fn(),
+      dismiss: vi.fn(),
+      openCrash: vi.fn(),
+      openLogs: vi.fn(),
+      fix: vi.fn(),
+      skipCheck,
+      cancelCheck,
+    });
+    expect(entries.map((e) => [e.id, e.label, e.hint, e.navigates])).toEqual([
+      ["current:skip-check", PACK_CHECK_COPY.skipInstance("生存"), PACK_CHECK_COPY.shortStatus, false],
+      ["current:cancel-check", PACK_CHECK_COPY.cancelInstance("生存"), PACK_CHECK_COPY.shortStatus, false],
+    ]);
+    entries[0].run();
+    entries[1].run();
+    expect(skipCheck).toHaveBeenCalledTimes(1);
+    expect(cancelCheck).toHaveBeenCalledTimes(1);
   });
 });

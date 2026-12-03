@@ -4,6 +4,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { ACTION_ERROR, CONFIRM_COPY, DELETE_INSTANCE_COPY, GAME_DIR_SWITCH_COPY, REPAIR_EXIT_COPY, SLOW_LOADING_HINT, TOAST_COPY } from "../../copy/flows";
+import { PACK_LINK_COPY } from "../../copy/pack-follow";
 import { INSTANCE_RESCAN_MIN_MS } from "../../domain/limits";
 import type { GameDirectoryDto } from "../../ipc/config";
 import { IpcError } from "../../ipc/errors";
@@ -2290,5 +2291,29 @@ describe("实例库：动作", () => {
     await flush();
     expect(callsOf(ipc, "preview_instance_deletion")).toEqual([]);
     expect(callsOf(ipc, "delete_instance")).toEqual([]);
+  });
+});
+
+describe("实例库：订阅整合包入口", () => {
+  it("页头「订阅整合包」按钮打开订阅弹窗", async () => {
+    await mount();
+    click(byText("header button", PACK_LINK_COPY.entryButton));
+    await flush();
+    const dlg = document.querySelector('[role="dialog"]');
+    expect(dlg).not.toBeNull();
+    expect(dlg?.textContent).toContain(PACK_LINK_COPY.dialogTitle);
+  });
+
+  it("路由带 subscribe 时自动打开订阅弹窗并预填链接，随后用 replace 清掉路由参数", async () => {
+    const link = "https://modrinth.com/modpack/fabulously-optimized";
+    await mount();
+    act(() => {
+      nav.go({ page: "library", subscribe: link });
+    });
+    await flush();
+    const dlg = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dlg).not.toBeNull();
+    expect(dlg?.querySelector<HTMLInputElement>("input")?.value).toBe(link);
+    expect(nav.route).toEqual({ page: "library" });
   });
 });

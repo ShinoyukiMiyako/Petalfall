@@ -16,7 +16,11 @@ import type { InstanceMatch, ModVersionList, ProjectDetail } from "../../../stat
 import { render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered } from "../../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, instanceDto, resetRecorder, settle, type Deferred } from "../../../test/launcher";
-import { DETAIL_COPY } from "../copy";
+import { DETAIL_COPY, MODPACK_COPY } from "../copy";
+import { PACK_LINK_COPY } from "../../../copy/pack-follow";
+import type { PackLinkPreviewDto } from "../../../ipc/pack-gate";
+import { resources } from "../../../state/resource";
+import type { DiscoverSubscribe } from "../../../state/route";
 import { match, modVersion } from "../fixtures";
 import styles from "./detail.module.css";
 import { ResourceDetail, type DetailTarget } from "./ResourceDetail";
@@ -1382,5 +1386,116 @@ describe("资源详情：后端原文不截断", () => {
     expect(target("生存").getAttribute("aria-checked")).toBe("true");
 
     expect(fullTextOf("warn", "「生存」").textContent).toBe(`「生存」只是可能可行：${reason}`);
+  });
+});
+
+describe("资源详情：平台链接订阅上下文", () => {
+  const PACK_TARGET: DetailTarget = { platform: "modrinth", projectId: "MP-SUB", sources: [], listedType: "modpack" };
+  const PACK_V2 = modVersion("mp-v2", { project_id: "MP-SUB", version_number: "2.0.0", loaders: ["fabric"], game_versions: ["1.21.1"] });
+  const PACK_V1 = modVersion("mp-v1", { project_id: "MP-SUB", version_number: "1.0.0", loaders: ["fabric"], game_versions: ["1.21.1"] });
+
+  const packDetail = (): ProjectDetail => ({
+    ...detail("modrinth", "MP-SUB", "樱落整合包"),
+    resource_type: "modpack",
+    latest_version: PACK_V2,
+  });
+
+  const linkPreview = (overrides: Partial<PackLinkPreviewDto> = {}): PackLinkPreviewDto => ({
+    platform: "modrinth",
+    project_id: "MP-SUB",
+    slug: "sakura-pack",
+    resolved_from_slug: true,
+    version_id: "mp-v1",
+    version_label: "1.0.0",
+    pack_hash_prefix: "0123456789abcdef0123456789abcdef",
+    pack_hash_matches: true,
+    title: "樱落整合包",
+    author: "作者",
+    members: ["作者"],
+    organization: null,
+    created_at: "2025-02-01T00:00:00Z",
+    downloads: 5_000,
+    page_url: "https://modrinth.com/modpack/sakura-pack",
+    input_url: "https://modrinth.com/modpack/sakura-pack/version/mp-v1#petalfall-pack=0123456789abcdef0123456789abcdef",
+    ...overrides,
+  });
+
+  it("挂载订阅核对面板并预选链接指定的版本", async () => {
+    resources.clear();
+    const sub: DiscoverSubscribe = {
+      url: "https://modrinth.com/modpack/sakura-pack/version/mp-v1#petalfall-pack=0123456789abcdef0123456789abcdef",
+      versionId: "mp-v1",
+      packHash: "0123456789abcdef0123456789abcdef",
+      follow: "prompt",
+    };
+    ipc.overrides.set("project_detail", () => packDetail());
+    ipc.overrides.set("list_mod_versions", (): ModVersionList => ({ versions: [PACK_V2, PACK_V1], truncated: false }));
+    ipc.overrides.set("summarize_platform_modpack", () => ({
+      minecraft: "1.21.1",
+      loader: { kind: "fabric", version: "0.16.10" },
+      mod_files: 12,
+      pack_bytes: 1024,
+      remote_bytes: 2048,
+      bundled_jars: [],
+    }));
+    ipc.overrides.set("resolve_pack_link", () => linkPreview());
+
+    view = render(
+      <MotionConfig reducedMotion="always">
+        <LauncherProvider>
+          <ShellProvider>
+            <ResourceDetail target={PACK_TARGET} onClose={() => undefined} fitInstance={null} online subscribe={sub} />
+            <OverlayRoot />
+          </ShellProvider>
+        </LauncherProvider>
+      </MotionConfig>,
+    );
+    await flush();
+
+    const text = liveText();
+    expect(text).toContain(PACK_LINK_COPY.factsTitle);
+    expect(text).toContain(PACK_LINK_COPY.slugNotice);
+    expect(text).toContain("MP-SUB");
+    expect(text).toContain("https://modrinth.com/modpack/sakura-pack");
+    // 预选链接里的 mp-v1（1.0.0）而非默认最新 mp-v2（2.0.0）
+    const versionTrigger = dialog().querySelector<HTMLButtonElement>(`[aria-label="${MODPACK_COPY.version}"]`);
+    expect(versionTrigger?.textContent).toContain("1.0.0");
+  });
+
+  it("包哈希不匹配时显示警告并禁用安装按钮", async () => {
+    resources.clear();
+    const sub: DiscoverSubscribe = {
+      url: "https://modrinth.com/modpack/sakura-pack/version/mp-v1#petalfall-pack=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      versionId: "mp-v1",
+      packHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      follow: "prompt",
+    };
+    ipc.overrides.set("project_detail", () => packDetail());
+    ipc.overrides.set("list_mod_versions", (): ModVersionList => ({ versions: [PACK_V2, PACK_V1], truncated: false }));
+    ipc.overrides.set("summarize_platform_modpack", () => ({
+      minecraft: "1.21.1",
+      loader: { kind: "fabric", version: "0.16.10" },
+      mod_files: 12,
+      pack_bytes: 1024,
+      remote_bytes: 2048,
+      bundled_jars: [],
+    }));
+    ipc.overrides.set("resolve_pack_link", () => linkPreview({ input_url: sub.url, pack_hash_matches: false }));
+
+    view = render(
+      <MotionConfig reducedMotion="always">
+        <LauncherProvider>
+          <ShellProvider>
+            <ResourceDetail target={PACK_TARGET} onClose={() => undefined} fitInstance={null} online subscribe={sub} />
+            <OverlayRoot />
+          </ShellProvider>
+        </LauncherProvider>
+      </MotionConfig>,
+    );
+    await flush();
+
+    expect(liveText()).toContain(PACK_LINK_COPY.hashMismatchTitle);
+    const installBtn = [...dialog().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === MODPACK_COPY.install);
+    expect(installBtn?.disabled).toBe(true);
   });
 });

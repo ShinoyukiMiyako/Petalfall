@@ -1,6 +1,6 @@
 // 实例头像：art/iso 的身份图形之上叠加启动状态。状态只取 launchView 的判定，不另造状态机。
 //
-// - 状态环（40 及以上）：启动中按会话进度、强调色；安装中按任务进度、信息色；排队中只画虚线轨道。
+// - 状态环（40 及以上）：启动前检查与启动中按强调色；安装中按任务进度、信息色；排队中只画虚线轨道。
 // - 角标（32 及以上）：运行中实心绿点（只在呼吸窗口内呼吸）；启动失败与崩溃为危险色「!」；损坏为警示色「!」。
 // - 24 只画身份图形。头像本身 aria-hidden：宿主控件的名称要写出实例名与状态文字。
 
@@ -49,6 +49,8 @@ export function avatarIndicator(view: LaunchView, size: InstanceAvatarSize): Ava
   const ringFits = size >= 40;
   const badgeFits = size >= 32;
   switch (view.kind) {
+    case "checking":
+      return ringFits ? { type: "ring", tone: "accent", progress: 0, track: `checking:${view.since}` } : { type: "none" };
     case "loading":
       return ringFits ? { type: "ring", tone: "accent", progress: view.session.progress, track: view.session.taskId } : { type: "none" };
     case "installing": {

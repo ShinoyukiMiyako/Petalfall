@@ -3137,6 +3137,7 @@ dependencies = [
  "petalfall-version",
  "reqwest",
  "rusqlite",
+ "semver",
  "serde",
  "serde_json",
  "sha1",

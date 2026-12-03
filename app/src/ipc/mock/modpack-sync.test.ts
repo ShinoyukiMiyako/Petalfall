@@ -20,11 +20,12 @@ import {
   type PlanChoicesDto,
 } from "../modpack-sync";
 import { listMods, removeMod } from "../mods";
+import { enableAutoFollow, setAutoFollowDelay } from "../pack-gate";
 import { cancelTask, onCoreEvent } from "../tasks";
 import { resetMocks } from ".";
 import { clearMockEventListeners } from "./events";
 import { mockGameDir } from "./handlers/config";
-import { persist, reset as resetSync, seedMockModpackState, setMockModpackFault } from "./handlers/modpack-sync";
+import { checkMockModpackUpdate, FO_CF_PROJECT_ID, persist, reset as resetSync, seedMockModpackState, setMockModpackFault } from "./handlers/modpack-sync";
 import { FO_PROJECT_ID, mockPackModPath } from "./modpack-sync-fixtures";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -371,8 +372,14 @@ describe("跟随级别、清备份、随实例走与持久化", () => {
   it("跟随级别只收不跟随与提示；清除备份之后没有上一版可回", async () => {
     await setModpackFollowLevel(FO, "none");
     expect((await modpackSyncStatus(FO)).level).toBe("none");
+    expect((await modpackSyncStatus(FO)).delay_24h).toBe(false);
     const refused = await rejection(setModpackFollowLevel(FO, "auto" as "none"));
     expect([refused.code, refused.detail]).toEqual(["invalid_argument", { field: "level", value: "auto" }]);
+
+    await enableAutoFollow(FO, "mock-digest", true);
+    expect(await modpackSyncStatus(FO)).toMatchObject({ level: "auto", delay_24h: true });
+    await setAutoFollowDelay(FO, false);
+    expect(await modpackSyncStatus(FO)).toMatchObject({ level: "auto", delay_24h: false });
 
     await update("fo-650");
     expect(await clearModpackBackups(FO, "all")).toEqual({ pack: [], player_bytes: 0, total_bytes: 0 });
@@ -396,5 +403,87 @@ describe("跟随级别、清备份、随实例走与持久化", () => {
     expect((await modpackSyncStatus(FO)).ledger).toBeNull();
     persist.restore(saved);
     expect(await snapshot()).toEqual(before);
+  });
+});
+
+describe("CurseForge 场景与故障注入", () => {
+  const CF_ID = "FO CurseForge";
+
+  async function installCurseForge() {
+    await installModpack(
+      nextTask("import-cf"),
+      mockGameDir(),
+      { kind: "platform", platform: "curseforge", project_id: FO_CF_PROJECT_ID, version_id: "5880001" },
+      CF_ID,
+      [],
+    );
+  }
+
+  it("CurseForge 整合包支持检查、版本列表、就地更新与回到上一版", async () => {
+    await installCurseForge();
+    const status = await modpackSyncStatus(CF_ID);
+    expect(status).toMatchObject({ ledger: "import", platform: "curseforge", project_id: FO_CF_PROJECT_ID, level: "prompt" });
+    expect(status.current?.version_id).toBe("5880001");
+
+    const checked = checkMockModpackUpdate(CF_ID, FO_CF_PROJECT_ID, "5880001");
+    if (checked.kind !== "checked") throw new Error(`检查结果是 ${checked.kind}`);
+    expect(checked.newer?.version_id).toBe("5880003");
+
+    const versions = await listModpackVersions(CF_ID);
+    expect(versions.map((v) => v.version.version_id)).toEqual(["5880003", "5880002", "5880001"]);
+
+    const planned = await planModpackUpdate({ taskId: nextTask("cf-plan"), id: CF_ID, versionId: "5880002", choices: NO_CHOICES });
+    const updated = await updateModpack({
+      taskId: nextTask("cf-update"),
+      gameDir: mockGameDir(),
+      id: CF_ID,
+      versionId: "5880002",
+      planDigest: planned.digest,
+      confirmed: planned.reasons.map((r) => r.key),
+      choices: NO_CHOICES,
+    });
+    expect(updated.version.version_id).toBe("5880002");
+
+    const backup = (await modpackSyncStatus(CF_ID)).rollback_target;
+    if (backup === null) throw new Error("没有可回滚的备份");
+    const rolled = await rollbackModpack({ taskId: nextTask("cf-rollback"), gameDir: mockGameDir(), id: CF_ID, backupId: backup.backup_id });
+    expect(rolled.version.version_id).toBe("5880001");
+  });
+
+  it("key 缺失与被拒、检出恶意、需要手动下载文件与引用文件不可用故障注入均返回约定结果", async () => {
+    await installCurseForge();
+
+    setMockModpackFault({ kind: "key_missing" });
+    expect(checkMockModpackUpdate(CF_ID, FO_CF_PROJECT_ID, "5880001")).toMatchObject({ kind: "unreachable", reason: "key_missing" });
+    expect((await rejection(listModpackVersions(CF_ID))).code).toBe("curseforge_key_missing");
+
+    setMockModpackFault({ kind: "key_rejected" });
+    expect(checkMockModpackUpdate(CF_ID, FO_CF_PROJECT_ID, "5880001")).toMatchObject({ kind: "unreachable", reason: "key_rejected" });
+    expect((await rejection(planModpackUpdate({ taskId: nextTask("cf-plan"), id: CF_ID, versionId: "5880002", choices: NO_CHOICES }))).code).toBe("curseforge_key_rejected");
+
+    setMockModpackFault({ kind: "platform_malware" });
+    expect(checkMockModpackUpdate(CF_ID, FO_CF_PROJECT_ID, "5880001")).toMatchObject({ kind: "platform_malware", version_id: "5880001" });
+
+    setMockModpackFault({ kind: "file_unavailable", state: "withdrawn" });
+    const unavailable = await rejection(planModpackUpdate({ taskId: nextTask("cf-plan"), id: CF_ID, versionId: "5880002", choices: NO_CHOICES }));
+    expect(unavailable.code).toBe("pack_file_unavailable");
+    expect(unavailable.detail).toMatchObject({ platform: "curseforge", project_id: FO_CF_PROJECT_ID, file_id: "5880002", state: "withdrawn" });
+
+    setMockModpackFault(null);
+    const planned = await planModpackUpdate({ taskId: nextTask("cf-plan"), id: CF_ID, versionId: "5880002", choices: NO_CHOICES });
+    setMockModpackFault({ kind: "distribution_blocked" });
+    const blocked = await rejection(
+      updateModpack({
+        taskId: nextTask("cf-update-blocked"),
+        gameDir: mockGameDir(),
+        id: CF_ID,
+        versionId: "5880002",
+        planDigest: planned.digest,
+        confirmed: planned.reasons.map((r) => r.key),
+        choices: NO_CHOICES,
+      }),
+    );
+    expect(blocked.code).toBe("distribution_blocked");
+    expect((blocked.detail as { blocked_files: unknown[] }).blocked_files).toHaveLength(1);
   });
 });

@@ -6,7 +6,9 @@
 import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig } from "framer-motion";
 import { useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import { Icon } from "../../art/Icon";
+import { Spinner } from "../../art/Spinner";
 import { LAUNCH_COPY, lockReason, MODPACK_REIMPORT_COPY, SESSION_COPY, TASK_STATUS_LABEL } from "../../copy/flows";
+import { PACK_CHECK_COPY } from "../../copy/pack-follow";
 import type { InstanceSummary } from "../../domain/adapt";
 import { locksOf } from "../../domain/instance-locks";
 import { needsReimport } from "../../domain/rules";
@@ -14,6 +16,7 @@ import { sessionPhaseLabel, stageLabel, type LaunchView } from "../../launch/lau
 import { useLaunch, type LaunchEntry } from "../../launch/useLaunch";
 import { useMounted } from "../../lib/useMounted";
 import { capsuleSwap, fade, springs } from "../../lib/motion";
+import { cx } from "../../lib/util";
 import { useNav } from "../../shell/shell";
 import { useNow } from "../../state/launcher";
 import { reimportRoute } from "../../state/route";
@@ -99,9 +102,19 @@ function FaceContent({ view, entry, inst, reimport }: { view: LaunchView; entry:
           <Button size="sm" icon="play" disabledReason={entry.blocked === null ? undefined : entry.blocked} onClick={entry.launch}>
             {LAUNCH_COPY.launchShort}
           </Button>
-          {view.admission !== null && <span className={styles.statusHint}>{LAUNCH_COPY.admission(view.admission)}</span>}
+          {view.admission !== null ? (
+            <span className={styles.statusHint}>{LAUNCH_COPY.admission(view.admission)}</span>
+          ) : (
+            entry.hint !== null && (
+              <span className={styles.statusHint} title={entry.hint} aria-label={`${PACK_CHECK_COPY.hintLabel}：${entry.hint}`}>
+                <span className={styles.ellipsis}>{entry.hint}</span>
+              </span>
+            )
+          )}
         </>
       );
+    case "checking":
+      return <CheckingStatus entry={entry} />;
     case "loading":
       return <LoadingStatus view={view} entry={entry} />;
     case "running":
@@ -164,6 +177,21 @@ function ReimportStatus({ inst }: { inst: InstanceSummary }) {
       <Button size="sm" variant="danger" icon="trash" disabledReason={lockReason(locksOf(inst, false).delete, "delete")} onClick={() => void deleteInstance(inst)}>
         {MODPACK_REIMPORT_COPY.delete}
       </Button>
+    </>
+  );
+}
+
+function CheckingStatus({ entry }: { entry: LaunchEntry }) {
+  return (
+    <>
+      <span className={cx(styles.statusHint, styles.grow)} role="status" title={PACK_CHECK_COPY.checking}>
+        <Spinner size={16} decorative />
+        <span className={styles.ellipsis}>{PACK_CHECK_COPY.shortStatus}</span>
+      </span>
+      <Button size="sm" variant="ghost" onClick={entry.skipCheck}>
+        {PACK_CHECK_COPY.skip}
+      </Button>
+      <IconButton icon="x" label={PACK_CHECK_COPY.cancel} size="sm" onClick={entry.cancelCheck} />
     </>
   );
 }

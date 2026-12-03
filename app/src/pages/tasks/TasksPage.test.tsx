@@ -507,6 +507,46 @@ describe("下载任务页：历史", () => {
     expect(hasButton(row("安装 Locked"), "查看这些文件")).toBe(false);
   });
 
+  it("整合包更新因需要手动下载的文件失败：查看清单、认领全部文件后显示「重新更新」，点了原样重排 update_modpack", async () => {
+    resetModpackMock();
+    const file = (name: string, id: number) => ({
+      project_id: 9,
+      file_id: id,
+      file_name: name,
+      web_url: `https://www.curseforge.com/minecraft/mc-mods/locked/files/${id}`,
+      destination: `mods/${name}`,
+      sha1: "a".repeat(40),
+      fingerprint: 0,
+      size: 3,
+    });
+    const args = { id: "生存", versionId: "5880002", planDigest: "d-1", confirmed: [], choices: { restore_missing: [], keep_missing: [], adopt_pack: [] } };
+    bootOverrides(ipc, {
+      journal: [
+        record("failed-pack-update", "failed", {
+          kind: "modpack",
+          title: "更新整合包 FO",
+          instance_id: "生存",
+          error: { code: "distribution_blocked", message: "原文", blocked_files: [file("locked.jar", 90)] },
+          spec: { command: "update_modpack", args },
+        }),
+      ],
+    });
+    ipc.overrides.set("update_modpack", () => new Promise(() => undefined));
+    await mount();
+    const failed = row("更新整合包 FO");
+    act(() => buttonIn(failed, "查看这些文件").click());
+    await flush();
+    expect(dialog().textContent).toContain("locked.jar");
+    expect(hasButton(dialog(), "重新更新")).toBe(false);
+
+    seedMockDownloads(["locked.jar"]);
+    act(() => buttonIn(dialog(), "已下载，重新检查").click());
+    await flush();
+    act(() => buttonIn(dialog(), "重新更新").click());
+    await flush();
+    expect(callsOf(ipc, "update_modpack")).toEqual([{ ...args, taskId: "failed-pack-update#2", gameDir: "D:/Games/.minecraft" }]);
+  });
+
   it("因需要手动下载的文件失败、发起于别的游戏目录：「查看这些文件」置灰、聚焦写明发起于哪个目录，点了不开清单；同目录的照常打开", async () => {
     resetModpackMock();
     const other = "E:\\HMCL\\.minecraft";

@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { AUTO_FOLLOW_COPY, PACK_LINK_COPY } from "../../../copy/pack-follow";
+import { PACK_SOURCE_COPY, unreachableText } from "../../../copy/pack-source";
 import { IpcError } from "../../../ipc/errors";
 import type { InstanceModpackDto } from "../../../ipc/instances";
 import type { ProjectDetail } from "../../../ipc/discover";
@@ -10,6 +12,7 @@ import { OverlayRoot } from "../../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../../state/appearance";
 import { LauncherProvider, useLauncher, useLauncherSelector, type LauncherApi } from "../../../state/launcher";
+import { requestModpackVersion, resetPackLinkRequests } from "../../../state/queries/pack-link";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../../test/dom";
 import type { IpcRecorder } from "../../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, instanceDto, resetRecorder, settle } from "../../../test/launcher";
@@ -40,6 +43,7 @@ let view: Rendered | undefined;
 let nav: NavApi;
 let launcher: LauncherApi;
 let planned: ModpackVersionDto[];
+let plannedHashes: (string | null)[];
 let historyOpened: number;
 let rollbackOpened: number;
 
@@ -57,13 +61,16 @@ function Harness() {
 
 function WithOps({ inst }: { inst: InstanceSummary }) {
   const ops = useInstanceOps(inst);
-  if (inst.modpack === null || inst.modpack.platform !== "modrinth") return <UncheckedModpackCard inst={inst} />;
+  if (inst.modpack === null || inst.modpack.platform === null) return <UncheckedModpackCard inst={inst} />;
   return (
     <ModpackCard
       inst={inst}
       queryId={inst.id}
       ops={ops}
-      onPlan={(target) => planned.push(target)}
+      onPlan={(target, expectedPackHash) => {
+        planned.push(target);
+        plannedHashes.push(expectedPackHash ?? null);
+      }}
       onOpenHistory={() => (historyOpened += 1)}
       onRollback={() => (rollbackOpened += 1)}
     />
@@ -265,6 +272,7 @@ beforeEach(() => {
   vi.spyOn(console, "info").mockImplementation(() => undefined);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   planned = [];
+  plannedHashes = [];
   historyOpened = 0;
   rollbackOpened = 0;
   ipc.overrides.set("modpack_sync_status", () => status());
@@ -274,6 +282,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetPackLinkRequests();
   view?.unmount();
   view = undefined;
   vi.useRealTimers();
@@ -286,7 +295,7 @@ describe("Modrinth 整合包卡", () => {
     const pending = deferred<ModpackSyncStatusDto>();
     ipc.overrides.set("modpack_sync_status", () => pending.promise);
     await mount();
-    expect(labels()).toEqual([MODPACK_CARD_COPY.kvVersion, MODPACK_CARD_COPY.kvFollow, MODPACK_CARD_COPY.kvBackups]);
+    expect(labels()).toEqual([MODPACK_CARD_COPY.kvVersion, MODPACK_CARD_COPY.kvBackups]);
     expect(card().querySelectorAll('[aria-busy="true"]').length).toBeGreaterThan(0);
     // 不知道跟随级别之前不查，免得「不跟随」的实例先发出一次
     expect(callsOf(ipc, "check_modpack_update")).toEqual([]);
@@ -439,11 +448,25 @@ describe("Modrinth 整合包卡", () => {
     expect(statusText()).toBe(MODPACK_CARD_COPY.checkOff);
   });
 
-  it("跟随已暂停：跟随级别一行下写原因", async () => {
+  it("跟随已暂停：跟随控件内显示暂停原因与「恢复自动更新」", async () => {
     ipc.overrides.set("modpack_sync_status", () => status({ paused: "rollback" }));
     await mount();
-    expect(labels()).toEqual([MODPACK_CARD_COPY.kvVersion, MODPACK_CARD_COPY.kvFollow, MODPACK_CARD_COPY.pausedTitle, MODPACK_CARD_COPY.kvBackups]);
-    expect(kv(MODPACK_CARD_COPY.pausedTitle)).toBe(MODPACK_CARD_COPY.pausedReason.rollback);
+    expect(labels()).toEqual([MODPACK_CARD_COPY.kvVersion, MODPACK_CARD_COPY.kvBackups]);
+    const pausedRow = card().querySelector<HTMLElement>('[data-follow-paused="rollback"]');
+    if (pausedRow === null) throw new Error("整合包卡里没有暂停状态行");
+    expect(textOf(pausedRow)).toContain(MODPACK_CARD_COPY.pausedTitle);
+    expect(textOf(pausedRow)).toContain(MODPACK_CARD_COPY.pausedReason.rollback);
+    expect(textOf(pausedRow)).toContain(AUTO_FOLLOW_COPY.resumeAuto);
+  });
+
+  it("卡头提供「复制此版本的链接」并调用 pack_version_link；订阅版本预选请求自动加载版本表并预选对应版本", async () => {
+    ipc.overrides.set("pack_version_link", () => ({ url: "https://modrinth.com/modpack/1KVo5zza/version/fo-641#petalfall-pack=0123456789abcdef0123456789abcdef", hashed: true }));
+    requestModpackVersion(ID, { versionId: "fo-630", versionLabel: "6.3.0", packHash: null });
+    await mount();
+    expect(callsOf(ipc, "list_modpack_versions")).toEqual([{ id: ID }]);
+    expect(shownLabel(planButton())).toBe("换到 6.3.0");
+    await click(button(AUTO_FOLLOW_COPY.copyVersionLink));
+    expect(callsOf(ipc, "pack_version_link")).toEqual([{ id: ID }]);
   });
 
   it("清除备份：先经确认框说清后果，确认后清除全部备份并通知", async () => {
@@ -591,19 +614,86 @@ describe("Modrinth 整合包卡", () => {
     expect(callsOf(ipc, "project_detail")).toEqual([{ platform: "modrinth", projectId: PROJECT_ID }]);
     expect(callsOf(ipc, "plugin:opener|open_url")).toEqual([{ url: PAGE_URL }]);
   });
+  it("CurseForge 整合包：画完整整合包卡，使用 CurseForge 文案并在平台上查看", async () => {
+    const cfPack: InstanceModpackDto = { platform: "curseforge", project_id: "925200", version_id: "6001234", name: "All the Mods 10", version: "2.40" };
+    ipc.overrides.set("modpack_sync_status", () => status({ platform: "curseforge", project_id: "925200", current: { version_id: "6001234", version_number: "2.40", name: "2.40", published_at: null } }));
+    ipc.overrides.set("project_detail", () => projectDetailDto("https://www.curseforge.com/minecraft/modpacks/all-the-mods-10"));
+    await mount(cfPack);
+    expect(textOf(card())).toContain("CurseForge · All the Mods 10");
+    expect(kv(MODPACK_CARD_COPY.kvVersion)).toBe("2.40");
+    await click(button("在 CurseForge 上查看"));
+    expect(callsOf(ipc, "project_detail")).toEqual([{ platform: "curseforge", projectId: "925200" }]);
+    expect(callsOf(ipc, "plugin:opener|open_url")).toEqual([{ url: "https://www.curseforge.com/minecraft/modpacks/all-the-mods-10" }]);
+  });
+
+  it("CurseForge 缺少密钥时显示更新后可能恢复，不给重试按钮；检出恶意时显示危险停用说明与微软账户链接", async () => {
+    const cfPack: InstanceModpackDto = { platform: "curseforge", project_id: "925200", version_id: "6001234", name: "All the Mods 10", version: "2.40" };
+    ipc.overrides.set("modpack_sync_status", () => status({ platform: "curseforge", project_id: "925200", current: { version_id: "6001234", version_number: "2.40", name: "2.40", published_at: null } }));
+    ipc.overrides.set("check_modpack_update", (): ModpackUpdateCheckDto => ({ kind: "unreachable", checked_at_ms: Date.now(), reason: "key_missing" }));
+    await mount(cfPack);
+    expect(statusText()).toBe(unreachableText("curseforge", "key_missing"));
+    expect(buttons().some((b) => b.textContent === MODPACK_CARD_COPY.retry)).toBe(false);
+
+    view?.unmount();
+    view = undefined;
+    resetRecorder(ipc);
+    ipc.overrides.set("modpack_sync_status", () => status({ platform: "curseforge", project_id: "925200", current: { version_id: "6001234", version_number: "2.40", name: "2.40", published_at: null } }));
+    ipc.overrides.set("check_modpack_update", (): ModpackUpdateCheckDto => ({ kind: "platform_malware", checked_at_ms: Date.now(), version_id: "6001234" }));
+    await mount(cfPack);
+    expect(statusText()).toBe(PACK_SOURCE_COPY.platformMalwareTitle);
+    const strip = notice("platform_malware");
+    expect(textOf(strip)).toContain(PACK_SOURCE_COPY.platformMalwareBody);
+    expect(textOf(strip)).toContain(PACK_SOURCE_COPY.platformMalwareLaunched);
+    const open = [...strip.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === MODPACK_CARD_COPY.openAccountPage);
+    if (open === undefined) throw new Error("恶意提示里没有「打开微软账户页面」");
+    await click(open);
+    expect(callsOf(ipc, "plugin:opener|open_url")).toEqual([{ url: MSA_ACCOUNT_URL }]);
+  });
+
+  it("消费 versionRequest 时保留 packHash 展示并在点击更新时透传给 onPlan；若 packHashMatches 为 false 则展示篡改告警并禁用更新", async () => {
+    const hash = "0123456789abcdef0123456789abcdef";
+    requestModpackVersion(ID, { versionId: "fo-650", versionLabel: "6.5.0", packHash: hash });
+    await mount();
+
+    expect(card().querySelector("[data-pack-hash-note]")?.textContent).toBe(PACK_LINK_COPY.requestedHashPending(hash));
+    await click(planButton());
+    expect(planned).toHaveLength(1);
+    expect(plannedHashes).toEqual([hash]);
+
+    // 收到 packHashMatches: false 时，展示篡改告警并禁用更新按钮
+    act(() => {
+      requestModpackVersion(ID, { versionId: "fo-650", versionLabel: "6.5.0", packHash: hash, packHashMatches: false });
+    });
+    await flush();
+    expect(textOf(card())).toContain(PACK_LINK_COPY.hashMismatchTitle);
+    expect(textOf(card())).toContain(PACK_LINK_COPY.requestedHashMismatchBody);
+    expect(planButton().getAttribute("aria-disabled")).toBe("true");
+    await click(planButton());
+    expect(planned).toHaveLength(1);
+  });
+
+  it("自动跟随状态下将 status.delay_24h 传给 FollowControls 正确回显并在切换后刷新状态", async () => {
+    let delayState = true;
+    ipc.overrides.set("modpack_sync_status", () => status({ level: "auto", delay_24h: delayState }));
+    ipc.overrides.set("set_auto_follow_delay", (args) => {
+      delayState = args.delay24h as boolean;
+      return null;
+    });
+    await mount();
+
+    const toggle = card().querySelector<HTMLButtonElement>('[role="switch"]');
+    if (toggle === null) throw new Error("自动跟随模式下缺少 24 小时延迟开关");
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+
+    const beforeStatusCalls = callsOf(ipc, "modpack_sync_status").length;
+    await click(toggle);
+    expect(callsOf(ipc, "set_auto_follow_delay")).toEqual([{ id: ID, delay24h: false }]);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(callsOf(ipc, "modpack_sync_status").length).toBeGreaterThan(beforeStatusCalls);
+  });
 });
 
 describe("不检查更新的整合包卡", () => {
-  it("CurseForge 整合包：写明不检查，不发整合包更新的任何命令，仍可在平台上查看", async () => {
-    await mount({ platform: "curseforge", project_id: "925200", version_id: "6001234", name: "All the Mods 10", version: "2.40" });
-    expect(labels()).toEqual([MODPACK_CARD_COPY.kvSource, MODPACK_CARD_COPY.kvPack, MODPACK_CARD_COPY.kvUpdate]);
-    expect(kv(MODPACK_CARD_COPY.kvSource)).toBe("CurseForge");
-    expect(kv(MODPACK_CARD_COPY.kvPack)).toBe("All the Mods 10 2.40");
-    expect(kv(MODPACK_CARD_COPY.kvUpdate)).toBe("CurseForge 整合包不检查更新");
-    expect(buttons().map((b) => b.textContent)).toEqual(["在 CurseForge 上查看"]);
-    for (const cmd of ["check_modpack_update", "modpack_sync_status", "list_modpack_versions"]) expect(callsOf(ipc, cmd)).toEqual([]);
-  });
-
   it("本地文件导入的整合包：写明不检查，没有平台上的页面可看", async () => {
     await mount({ platform: null, project_id: null, version_id: null, name: "自制整合包", version: "1.0" });
     expect(kv(MODPACK_CARD_COPY.kvSource)).toBe("本地文件");

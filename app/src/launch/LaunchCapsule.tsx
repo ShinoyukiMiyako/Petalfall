@@ -1,4 +1,4 @@
-// 启动胶囊：实例启动的唯一入口与全程呈现。就绪 -> 准备 / 下载 / 启动 -> 运行中 -> 已结束 / 启动失败 / 崩溃，外加安装中、损坏。
+// 启动胶囊：实例启动的唯一入口与全程呈现。就绪 -> 检查更新 -> 准备 / 下载 / 启动 -> 运行中 -> 已结束 / 启动失败 / 崩溃，外加安装中、损坏。
 // 状态只取 useLaunch 的视图；这里只决定每个面画什么、面与面之间怎么换。
 //
 // - 容器宽度随面变化（layout + morph 弹簧）；底色与描边是几张叠层，切换时交叉淡入，不过渡 background-color。
@@ -13,6 +13,7 @@ import { Icon } from "../art/Icon";
 import { AssemblingBlock, assemblyExitMs, assemblySeatInMs, type AssemblyClock, type AssemblyExit } from "../art/iso/AssemblingBlock";
 import { Spinner } from "../art/Spinner";
 import { CRASH_CATEGORIES, crashClueLine, LAUNCH_COPY, LAUNCH_STAGES, PHASE_LABEL, SESSION_COPY, taskPhaseText, type FailureCopy } from "../copy/flows";
+import { PACK_CHECK_COPY } from "../copy/pack-follow";
 import { percent } from "../domain/format";
 import type { Task } from "../domain/types";
 import { capsuleSwap, fade, lineSwap, lineSwapFade, springs } from "../lib/motion";
@@ -58,6 +59,7 @@ const TONES: readonly Exclude<Tone, "none">[] = ["loading", "running", "danger",
 
 function toneOf(face: LaunchView): Tone {
   switch (face.kind) {
+    case "checking":
     case "loading":
       return "loading";
     case "running":
@@ -136,6 +138,7 @@ function faceFreeText(face: LaunchView, entry: WidthSource, relaunch: boolean): 
       return [relaunch ? LAUNCH_COPY.relaunch : LAUNCH_COPY.launch];
     case "broken":
       return [brokenAction(face).label];
+    case "checking":
     case "loading":
     case "crashed":
       return [];
@@ -271,62 +274,78 @@ export function LaunchCapsule({ instanceId, size = "md", block = false, relaunch
   const height = CAPSULE_HEIGHT[size];
   const fill = fillOf(face, seat);
   const layoutKey = capsuleLayoutKey(face, entry, size, block, relaunch);
-  const announce = entry.view.kind === "loading" || entry.view.kind === "running" || entry.view.kind === "stopped" || entry.view.kind === "failed" || entry.view.kind === "crashed"
-    ? sessionPhaseLabel(entry.view.session)
-    : "";
+  const announce =
+    entry.view.kind === "checking"
+      ? PACK_CHECK_COPY.checking
+      : entry.view.kind === "loading" || entry.view.kind === "running" || entry.view.kind === "stopped" || entry.view.kind === "failed" || entry.view.kind === "crashed"
+        ? sessionPhaseLabel(entry.view.session)
+        : "";
   // framer-motion 12.43 的形变在它的帧处理里建（冲刷布局或帧循环都先写 frameData.timestamp、置 isProcessing），
   // JSAnimation.play 先调这个回调，再取 driver.now() 作 startTime，处理中取的就是 frameData.timestamp
   const morphStarted = onMorphStart === undefined ? undefined : () => onMorphStart(frameData.timestamp);
 
   return (
     // 不撑满时胶囊自己的位置与宽度都由布局动画管：所在的动作行挂了兄弟让位（lib/reflow）时，它不再被让位重复位移一次
-    <motion.div
-      ref={capsuleRef}
-      layout
-      layoutDependency={layoutKey}
-      transition={{ layout: springs.morph }}
-      onLayoutAnimationStart={morphStarted}
-      role="group"
-      aria-label={LAUNCH_COPY.group(entry.instance.name)}
-      tabIndex={-1}
-      className={cx(styles.capsule, className)}
-      data-size={size}
-      data-block={block || undefined}
-      data-expanded={expanded || undefined}
-      data-reflow-skip={block ? undefined : ""}
-      style={{ borderRadius: height / 2 }}
-    >
-      {TONES.map((t) => (
-        <span key={t} className={styles.layer} data-layer={t} data-active={t === tone || undefined} aria-hidden="true" />
-      ))}
-      {/* 光晕与进度填充随面出现、消失：与色调叠层同时交叉淡入淡出，不在换面那一帧硬切 */}
-      <AnimatePresence>
-        {face.kind === "running" && <BreathGlow key="glow" appear={mounted.current} reduced={reduced} />}
-        {fill !== null && <Fill key="fill" value={fill.value} track={fill.track} tone={fill.tone} appear={mounted.current} />}
-      </AnimatePresence>
-      {/* 只播报 phase 的变化，计时与百分比不播报 */}
-      <span className="sk-sr-only" aria-live="polite">
-        {announce}
-      </span>
-      {/* 退场的面按这里的 custom 取退场变体：它的 props 停在离场那一刻，减少动画的设置在那之后变了也按当前的走 */}
-      <AnimatePresence mode="popLayout" custom={reduced}>
-        <motion.div
-          key={key}
-          data-face={key}
-          layout
-          layoutDependency={layoutKey}
-          transition={{ layout: springs.morph }}
-          className={styles.face}
-          variants={faceSwap}
-          custom={reduced}
-          initial={mounted.current ? "enter" : false}
-          animate="show"
-          exit="leave"
+    <div className={cx(styles.root, className)} data-block={block || undefined} data-reflow-skip={block ? undefined : ""}>
+      <motion.div
+        ref={capsuleRef}
+        layout
+        layoutDependency={layoutKey}
+        transition={{ layout: springs.morph }}
+        onLayoutAnimationStart={morphStarted}
+        role="group"
+        aria-label={LAUNCH_COPY.group(entry.instance.name)}
+        tabIndex={-1}
+        className={styles.capsule}
+        data-size={size}
+        data-block={block || undefined}
+        data-expanded={expanded || undefined}
+        style={{ borderRadius: height / 2 }}
+      >
+        {TONES.map((t) => (
+          <span key={t} className={styles.layer} data-layer={t} data-active={t === tone || undefined} aria-hidden="true" />
+        ))}
+        {/* 光晕与进度填充随面出现、消失：与色调叠层同时交叉淡入淡出，不在换面那一帧硬切 */}
+        <AnimatePresence>
+          {face.kind === "running" && <BreathGlow key="glow" appear={mounted.current} reduced={reduced} />}
+          {fill !== null && <Fill key="fill" value={fill.value} track={fill.track} tone={fill.tone} appear={mounted.current} />}
+        </AnimatePresence>
+        {/* 只播报 phase 的变化，计时与百分比不播报 */}
+        <span className="sk-sr-only" aria-live="polite">
+          {announce}
+        </span>
+        {/* 退场的面按这里的 custom 取退场变体：它的 props 停在离场那一刻，减少动画的设置在那之后变了也按当前的走 */}
+        <AnimatePresence mode="popLayout" custom={reduced}>
+          <motion.div
+            key={key}
+            data-face={key}
+            layout
+            layoutDependency={layoutKey}
+            transition={{ layout: springs.morph }}
+            className={styles.face}
+            variants={faceSwap}
+            custom={reduced}
+            initial={mounted.current ? "enter" : false}
+            animate="show"
+            exit="leave"
+          >
+            <Face face={face} entry={entry} exit={exit} seat={seat} relaunch={relaunch} entering={mounted.current} clock={clock} />
+          </motion.div>
+        </AnimatePresence>
+      </motion.div>
+      {entry.hint !== null && (
+        <motion.p
+          className={styles.hint}
+          role="note"
+          aria-label={PACK_CHECK_COPY.hintLabel}
+          initial={mounted.current ? { opacity: 0 } : false}
+          animate={{ opacity: 1, transition: fade.in }}
         >
-          <Face face={face} entry={entry} exit={exit} seat={seat} relaunch={relaunch} entering={mounted.current} clock={clock} />
-        </motion.div>
-      </AnimatePresence>
-    </motion.div>
+          <Icon name="alert" size={14} />
+          <span>{entry.hint}</span>
+        </motion.p>
+      )}
+    </div>
   );
 }
 
@@ -416,6 +435,21 @@ function Face({ face, entry, exit, seat, relaunch, entering, clock }: { face: La
         </Tooltip>
       );
     }
+    case "checking":
+      return (
+        <>
+          <span className={styles.blockSlot}>
+            <Spinner size={20} tone="accent" decorative />
+          </span>
+          <Text title={PACK_CHECK_COPY.title} sub={null} />
+          <span className={styles.actions}>
+            <button type="button" className={styles.pill} onClick={entry.skipCheck}>
+              {PACK_CHECK_COPY.skip}
+            </button>
+            <IconAction label={PACK_CHECK_COPY.cancel} icon="x" onClick={entry.cancelCheck} />
+          </span>
+        </>
+      );
     case "loading": {
       const s = face.session;
       const stopping = entry.stopping && entry.view.kind === "loading";

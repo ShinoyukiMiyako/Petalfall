@@ -13,6 +13,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { createPortal, flushSync } from "react-dom";
 import { Icon, type IconName } from "../art/Icon";
 import { ACTION_ERROR, LAUNCH_COPY, LOADER_NAME, MSA_CLIENT_ID_MISSING, PAGE_LABEL, SETTINGS_SECTION_LABEL, accountKindLabel } from "../copy/flows";
+import { PACK_CHECK_COPY } from "../copy/pack-follow";
 import { PLUGIN_COPY } from "../copy/plugins";
 import type { InstanceSummary } from "../domain/adapt";
 import { pluginsAvailable, runnablePlugins } from "../domain/plugins";
@@ -103,14 +104,27 @@ export function CommandPalette() {
   );
 }
 
+/** 正在做启动前整合包检查的实例（多个并存时取最新开始的那个）；都不在实例列表里时为 null。 */
+function checkingInstanceId(state: LauncherState): string | null {
+  let picked: { id: string; startedAt: number } | null = null;
+  for (const [id, check] of Object.entries(state.packChecks)) {
+    if (findInstance(state, id) === undefined) continue;
+    if (picked === null || check.startedAt > picked.startedAt) picked = { id, startedAt: check.startedAt };
+  }
+  return picked === null ? null : picked.id;
+}
+
 /**
- * 当前实例：有会话时是状态岛收起时显示的那一局的实例（结束、取消、诊断总能从这里做），否则是选中的实例；
- * 都不在实例列表里时为 null。
+ * 当前实例：有会话时是状态岛收起时显示的那一局的实例（结束、取消、诊断总能从这里做），
+ * 其次是正在做启动前检查的实例（便于直接跳过或取消检查），否则是选中的实例；都不在实例列表里时为 null。
  */
-function currentInstanceId(state: LauncherState): string | null {
+export function currentInstanceId(state: LauncherState): string | null {
   const focused = focusSession(state);
   const sessionId = focused === null ? null : focused.instanceId;
-  const candidate = sessionId !== null && findInstance(state, sessionId) !== undefined ? sessionId : state.selectedInstanceId;
+  if (sessionId !== null && findInstance(state, sessionId) !== undefined) return sessionId;
+  const checkingId = checkingInstanceId(state);
+  if (checkingId !== null) return checkingId;
+  const candidate = state.selectedInstanceId;
   return candidate !== null && findInstance(state, candidate) !== undefined ? candidate : null;
 }
 
@@ -162,29 +176,52 @@ function WithLaunch({ id, children }: { id: string; children: (entry: LaunchEntr
   return children(useLaunch(id));
 }
 
-/** 当前实例的那一条启动类操作；视图里没有可做的启动动作（安装中，或存档备份、恢复进行中不能启动）时为 null。 */
-function currentInstanceEntry(entry: LaunchEntry): PaletteEntry | null {
+/** 当前实例的启动类操作；视图里没有可做的启动动作（安装中，或存档备份、恢复进行中不能启动）时为空数组。 */
+export function currentInstanceEntries(entry: LaunchEntry): PaletteEntry[] {
   const name = entry.instance.name;
   const base = { group: "action" as const, instance: null, hint: name, keywords: [entry.instance.id, "launch", "qidong", "qd"], lastPlayedAt: null };
   switch (entry.view.kind) {
     case "ready":
     case "stopped":
     case "failed":
-      if (entry.blocked !== null) return null;
-      return { ...base, id: "current:launch", label: LAUNCH_COPY.group(name), hint: PALETTE_COPY.currentHint, icon: "play", navigates: false, run: entry.launch };
+      if (entry.blocked !== null) return [];
+      return [{ ...base, id: "current:launch", label: LAUNCH_COPY.group(name), hint: PALETTE_COPY.currentHint, icon: "play", navigates: false, run: entry.launch }];
+    case "checking":
+      return [
+        {
+          ...base,
+          id: "current:skip-check",
+          label: PACK_CHECK_COPY.skipInstance(name),
+          hint: PACK_CHECK_COPY.shortStatus,
+          icon: "play",
+          keywords: [entry.instance.id, "skip", "tiaoguo", "tg", "launch", "qidong", "qd"],
+          navigates: false,
+          run: entry.skipCheck,
+        },
+        {
+          ...base,
+          id: "current:cancel-check",
+          label: PACK_CHECK_COPY.cancelInstance(name),
+          hint: PACK_CHECK_COPY.shortStatus,
+          icon: "x",
+          keywords: [entry.instance.id, "cancel", "quxiao", "qx", "check", "jiancha", "jc"],
+          navigates: false,
+          run: entry.cancelCheck,
+        },
+      ];
     case "broken": {
-      if (entry.repairBlocked !== null) return null;
+      if (entry.repairBlocked !== null) return [];
       const action = brokenAction(entry.view);
-      return { ...base, id: "current:repair", label: action.label, icon: action.icon, navigates: entry.view.reimport, run: entry.launch };
+      return [{ ...base, id: "current:repair", label: action.label, icon: action.icon, navigates: entry.view.reimport, run: entry.launch }];
     }
     case "loading":
-      return { ...base, id: "current:cancel", label: PALETTE_COPY.cancelLaunch, icon: "x", keywords: ["cancel", "quxiao"], navigates: false, run: entry.cancel };
+      return [{ ...base, id: "current:cancel", label: PALETTE_COPY.cancelLaunch, icon: "x", keywords: ["cancel", "quxiao"], navigates: false, run: entry.cancel }];
     case "running":
-      return { ...base, id: "current:stop", label: PALETTE_COPY.stopGame, icon: "stop", keywords: ["stop", "kill", "jieshu"], navigates: false, run: entry.stop };
+      return [{ ...base, id: "current:stop", label: PALETTE_COPY.stopGame, icon: "stop", keywords: ["stop", "kill", "jieshu"], navigates: false, run: entry.stop }];
     case "crashed":
-      return { ...base, id: "current:crash", label: PALETTE_COPY.viewCrash, icon: "bug", keywords: ["crash", "bengkui"], navigates: true, run: entry.openCrash };
+      return [{ ...base, id: "current:crash", label: PALETTE_COPY.viewCrash, icon: "bug", keywords: ["crash", "bengkui"], navigates: true, run: entry.openCrash }];
     case "installing":
-      return null;
+      return [];
   }
 }
 
@@ -335,10 +372,7 @@ function usePaletteEntries(query: string, current: LaunchEntry | null): PaletteE
     navigates: false,
     run: () => void run(() => setAppearance({ mode: night ? "day" : "night" }), SHELL_ACTION_ERROR.appearance),
   });
-  if (current !== null) {
-    const launchEntry = currentInstanceEntry(current);
-    if (launchEntry !== null) entries.push(launchEntry);
-  }
+  if (current !== null) entries.push(...currentInstanceEntries(current));
   entries.push({
     id: "action:game-dir",
     group: "action",

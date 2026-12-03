@@ -128,6 +128,7 @@ export const TOASTS_COPY = {
 export const DROP_COPY = {
   modpackHint: "松开以导入整合包",
   authServerHint: "松开以添加外置登录服务器",
+  packLinkHint: "松开以订阅整合包",
   modsHint: "松开以添加 Mod",
   notModpack: { title: "拖入的不是整合包", body: "只支持 .mrpack 与 CurseForge 导出的 .zip" },
   jarElsewhere: { title: "Mod 需要拖入实例的 Mod 页", body: "请打开实例，切换到 Mod 标签后再拖入" },

@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use petalfall_modplatform::ModrinthClient;
+use petalfall_modplatform::{
+    CurseForgeClient, CurseForgeFile, CurseForgeFileState, ModrinthClient,
+};
 
 use super::model::{Binding, CurrentVisibility};
 use super::store::{
@@ -10,6 +12,87 @@ use super::store::{
     update_subscription,
 };
 use crate::error::Result;
+
+/// CurseForge 整合包当前文件在平台上的可见性与状态分类。
+#[derive(Debug, Clone)]
+pub enum CurseForgeCurrent {
+    /// 当前文件在版本列表里且平台状态可用。
+    Listed(Box<CurseForgeFile>),
+    /// 当前文件不在公开列表里或处于非公开可用状态，但未被撤下也未被标为恶意。
+    HiddenByAuthor(Box<CurseForgeFile>),
+    /// 当前文件已被删除、归档，或按文件 id 直查不存在 / 不属于绑定工程。
+    VersionGone,
+    /// 平台把当前文件标成检出恶意。
+    Malware,
+}
+
+/// 判断 CurseForge 当前文件在平台上的可见性。
+///
+/// 列表里已有该文件时直接看 `state()`，不再发请求；列表里没有时按 `(project_id, current_file_id)`
+/// 直查一次单文件接口：404、归属工程不符或 `Withdrawn` 判为版本已撤下，`Malware` 判为检出恶意，
+/// 其余（含直查仍可用但不在列表中的文件）判为作者收起，不算下架。404 以外的平台错误原样返回。
+pub async fn classify_curseforge_current(
+    client: &CurseForgeClient,
+    project_id: u32,
+    current_file_id: u32,
+    files: &[CurseForgeFile],
+) -> Result<CurseForgeCurrent> {
+    if let Some(file) = files.iter().find(|file| file.id == current_file_id) {
+        return Ok(match file.state() {
+            CurseForgeFileState::Usable => CurseForgeCurrent::Listed(Box::new(file.clone())),
+            CurseForgeFileState::Malware => CurseForgeCurrent::Malware,
+            CurseForgeFileState::Withdrawn => CurseForgeCurrent::VersionGone,
+            CurseForgeFileState::Unusable => {
+                CurseForgeCurrent::HiddenByAuthor(Box::new(file.clone()))
+            }
+        });
+    }
+    let Some(file) = client.mod_file(project_id, current_file_id).await? else {
+        return Ok(CurseForgeCurrent::VersionGone);
+    };
+    if file.mod_id != project_id {
+        return Ok(CurseForgeCurrent::VersionGone);
+    }
+    Ok(match file.state() {
+        CurseForgeFileState::Malware => CurseForgeCurrent::Malware,
+        CurseForgeFileState::Withdrawn => CurseForgeCurrent::VersionGone,
+        CurseForgeFileState::Usable | CurseForgeFileState::Unusable => {
+            CurseForgeCurrent::HiddenByAuthor(Box::new(file))
+        }
+    })
+}
+
+/// 把平台检出恶意的版本 id 记进 subscription.json；已经记着同一个版本时不重写文件。
+pub async fn record_platform_malware(version_dir: &Path, version_id: &str) -> Result<()> {
+    let already = load_subscription(version_dir)
+        .await?
+        .and_then(|subscription| subscription.platform_malware_version_id)
+        .is_some_and(|recorded| recorded == version_id);
+    if already {
+        return Ok(());
+    }
+    update_subscription(version_dir, |subscription| {
+        subscription.platform_malware_version_id = Some(version_id.to_owned());
+    })
+    .await
+}
+
+/// 当前版本不再被平台标成恶意时清掉指向它的记录；没有文件或指向别的版本时不碰文件。
+pub async fn clear_platform_malware(version_dir: &Path, version_id: &str) -> Result<()> {
+    let stale = load_subscription(version_dir)
+        .await?
+        .and_then(|subscription| subscription.platform_malware_version_id)
+        .is_some_and(|recorded| recorded == version_id);
+    if !stale {
+        return Ok(());
+    }
+    update_subscription(version_dir, |subscription| {
+        if subscription.platform_malware_version_id.as_deref() == Some(version_id) {
+            subscription.platform_malware_version_id = None;
+        }
+    })
+    .await
+}
 
 /// `listed` 是平台列表里状态为 listed 的版本 id。当前版本在其中不发请求；不在时按 id 直查一次，取得到且属于
 /// 绑定的工程就是作者收起了；取不到（或属于别的工程）再查一次工程，工程也 404 才算整个工程没了。404 以外的
@@ -77,6 +160,7 @@ fn note_visibility(
                 .is_some_and(|signal| signal.version_id == current_version);
             if points_here {
                 subscription.delisted = None;
+                subscription.clear_takedown_ack();
             }
             return points_here;
         }
@@ -84,6 +168,10 @@ fn note_visibility(
         CurrentVisibility::ProjectGone => DelistKind::Project,
     };
     let mut changed = false;
+    let version_changed = subscription
+        .delisted
+        .as_ref()
+        .is_none_or(|signal| signal.version_id != current_version);
     let already = subscription.delisted.as_ref().is_some_and(|signal| {
         signal.version_id == current_version && signal.kind == Lenient::Known(kind)
     });
@@ -94,6 +182,9 @@ fn note_visibility(
             seen_at: now,
             extra: Default::default(),
         });
+        if version_changed {
+            subscription.clear_takedown_ack();
+        }
         changed = true;
     }
     if subscription.paused.is_none() {
@@ -437,5 +528,220 @@ mod tests {
             assert_eq!(recorded, None);
         }
         assert!(!meta_dir(dir.path()).join(SUBSCRIPTION_FILE).exists());
+    }
+
+    fn cf_client(server: &MockServer) -> CurseForgeClient {
+        CurseForgeClient::new(reqwest::Client::new(), "test-cf-key")
+            .with_base_url(server.uri())
+            .with_retry(petalfall_base::retry::RetryPolicy {
+                max_attempts: 1,
+                initial_delay: std::time::Duration::from_millis(1),
+                max_delay: std::time::Duration::from_millis(1),
+                multiplier: 1.0,
+                jitter: false,
+            })
+    }
+
+    fn cf_file_value(mod_id: u32, id: u32, status: u8, available: bool) -> Value {
+        json!({
+            "id": id,
+            "modId": mod_id,
+            "displayName": format!("Pack {id}"),
+            "fileName": format!("pack-{id}.zip"),
+            "releaseType": 1,
+            "fileDate": "2026-01-01T00:00:00Z",
+            "fileStatus": status,
+            "isAvailable": available
+        })
+    }
+
+    fn cf_file_obj(mod_id: u32, id: u32, status: u8, available: bool) -> CurseForgeFile {
+        serde_json::from_value(cf_file_value(mod_id, id, status, available)).unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn curseforge_classify_handles_list_and_direct_lookup() {
+        use petalfall_modplatform::file_status;
+
+        const MOD_ID: u32 = 925200;
+        const FILE_ID: u32 = 6048413;
+
+        // 1. 列表里已有：不发任何请求，按 state() 分类
+        let server = MockServer::start().await;
+        let usable = cf_file_obj(MOD_ID, FILE_ID, file_status::APPROVED, true);
+        assert!(matches!(
+            classify_curseforge_current(&cf_client(&server), MOD_ID, FILE_ID, &[usable])
+                .await
+                .unwrap(),
+            CurseForgeCurrent::Listed(_)
+        ));
+        let malware = cf_file_obj(MOD_ID, FILE_ID, file_status::MALWARE_DETECTED, false);
+        assert!(matches!(
+            classify_curseforge_current(&cf_client(&server), MOD_ID, FILE_ID, &[malware])
+                .await
+                .unwrap(),
+            CurseForgeCurrent::Malware
+        ));
+        let archived = cf_file_obj(MOD_ID, FILE_ID, file_status::ARCHIVED, true);
+        assert!(matches!(
+            classify_curseforge_current(&cf_client(&server), MOD_ID, FILE_ID, &[archived])
+                .await
+                .unwrap(),
+            CurseForgeCurrent::VersionGone
+        ));
+        let review = cf_file_obj(MOD_ID, FILE_ID, 3, true);
+        assert!(matches!(
+            classify_curseforge_current(&cf_client(&server), MOD_ID, FILE_ID, &[review])
+                .await
+                .unwrap(),
+            CurseForgeCurrent::HiddenByAuthor(_)
+        ));
+        assert!(routes(&server).await.is_empty());
+
+        // 2. 不在列表：直查为 Usable -> HiddenByAuthor
+        let server = MockServer::start().await;
+        let route = format!("/v1/mods/{MOD_ID}/files/{FILE_ID}");
+        mount(
+            &server,
+            &route,
+            ResponseTemplate::new(200).set_body_json(json!({
+                "data": cf_file_value(MOD_ID, FILE_ID, file_status::RELEASED, true)
+            })),
+        )
+        .await;
+        assert!(matches!(
+            classify_curseforge_current(&cf_client(&server), MOD_ID, FILE_ID, &[])
+                .await
+                .unwrap(),
+            CurseForgeCurrent::HiddenByAuthor(_)
+        ));
+        assert_eq!(routes(&server).await, vec![route.clone()]);
+
+        // 3. 不在列表：直查 404 / 属于别的工程 / 归档 -> VersionGone
+        let server = MockServer::start().await;
+        mount(&server, &route, ResponseTemplate::new(404)).await;
+        assert!(matches!(
+            classify_curseforge_current(&cf_client(&server), MOD_ID, FILE_ID, &[])
+                .await
+                .unwrap(),
+            CurseForgeCurrent::VersionGone
+        ));
+
+        let server = MockServer::start().await;
+        mount(
+            &server,
+            &route,
+            ResponseTemplate::new(200).set_body_json(json!({
+                "data": cf_file_value(999_999, FILE_ID, file_status::APPROVED, true)
+            })),
+        )
+        .await;
+        assert!(matches!(
+            classify_curseforge_current(&cf_client(&server), MOD_ID, FILE_ID, &[])
+                .await
+                .unwrap(),
+            CurseForgeCurrent::VersionGone
+        ));
+
+        // 4. 不在列表：直查为恶意 -> Malware；500 照实报错
+        let server = MockServer::start().await;
+        mount(
+            &server,
+            &route,
+            ResponseTemplate::new(200).set_body_json(json!({
+                "data": cf_file_value(MOD_ID, FILE_ID, file_status::MALWARE_DETECTED, true)
+            })),
+        )
+        .await;
+        assert!(matches!(
+            classify_curseforge_current(&cf_client(&server), MOD_ID, FILE_ID, &[])
+                .await
+                .unwrap(),
+            CurseForgeCurrent::Malware
+        ));
+
+        let server = MockServer::start().await;
+        mount(&server, &route, ResponseTemplate::new(500)).await;
+        let err = classify_curseforge_current(&cf_client(&server), MOD_ID, FILE_ID, &[])
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            CoreError::ModPlatform(petalfall_modplatform::Error::Status { status: 500, .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn platform_malware_records_and_clears_without_spurious_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        clear_platform_malware(dir.path(), "6048413").await.unwrap();
+        assert!(!meta_dir(dir.path()).join(SUBSCRIPTION_FILE).exists());
+
+        record_platform_malware(dir.path(), "6048413")
+            .await
+            .unwrap();
+        assert_eq!(
+            stored(dir.path())
+                .await
+                .platform_malware_version_id
+                .as_deref(),
+            Some("6048413")
+        );
+
+        // 清别的版本 id 不动已有记录
+        clear_platform_malware(dir.path(), "9999999").await.unwrap();
+        assert_eq!(
+            stored(dir.path())
+                .await
+                .platform_malware_version_id
+                .as_deref(),
+            Some("6048413")
+        );
+
+        clear_platform_malware(dir.path(), "6048413").await.unwrap();
+        assert_eq!(stored(dir.path()).await.platform_malware_version_id, None);
+    }
+
+    #[test]
+    fn note_visibility_clears_takedown_ack_on_clear_or_version_switch() {
+        let mut sub = Subscription::platform_default();
+        sub.delisted = Some(signal(DelistKind::Version, "v1", 100));
+        sub.paused = Some(pause(PauseReason::Delisted, 100));
+        sub.takedown_ack_until_ms = Some(999_999);
+        sub.takedown_ack_version_id = Some("v1".into());
+
+        // 同版本同类别重复记录：不改写也不清确认期。
+        assert!(!note_visibility(
+            &mut sub,
+            "v1",
+            CurrentVisibility::VersionGone,
+            200
+        ));
+        assert_eq!(sub.takedown_ack_until_ms, Some(999_999));
+        assert_eq!(sub.takedown_ack_version_id.as_deref(), Some("v1"));
+
+        // 切换到另一个下架版本 v2：清空旧版本确认期。
+        assert!(note_visibility(
+            &mut sub,
+            "v2",
+            CurrentVisibility::VersionGone,
+            300
+        ));
+        assert_eq!(sub.delisted.as_ref().unwrap().version_id, "v2");
+        assert_eq!(sub.takedown_ack_until_ms, None);
+        assert_eq!(sub.takedown_ack_version_id, None);
+
+        // v2 重新确认后恢复上架（Listed）：清 delisted 的同时清空确认期。
+        sub.takedown_ack_until_ms = Some(888_888);
+        sub.takedown_ack_version_id = Some("v2".into());
+        assert!(note_visibility(
+            &mut sub,
+            "v2",
+            CurrentVisibility::Listed,
+            400
+        ));
+        assert_eq!(sub.delisted, None);
+        assert_eq!(sub.takedown_ack_until_ms, None);
+        assert_eq!(sub.takedown_ack_version_id, None);
     }
 }

@@ -9,8 +9,8 @@ export interface ModpackCardProps {
   inst: InstanceSummary;
   queryId: string | null;
   ops: InstanceOps;
-  /** 在版本下拉里选定版本并点了「更新到…」「换到…」。 */
-  onPlan(target: ModpackVersionDto): void;
+  /** 在版本下拉里选定版本并点了「更新到…」「换到…」。来自带校验片段的订阅链接时附带 expectedPackHash。 */
+  onPlan(target: ModpackVersionDto, expectedPackHash?: string | null): void;
   onOpenHistory(): void;
   /** 「回到上一版」；未完成时的「回到中断前的版本」直接入队 finish_modpack_update，不经它。 */
   onRollback(): void;
@@ -21,7 +21,7 @@ export interface PlanModalProps {
   inst: InstanceSummary;
   queryId: string | null;
   /** 打开时要看的目标版本；关着时保留上一次的值供退场画完。 */
-  target: { versionId: string; versionNumber: string } | null;
+  target: { versionId: string; versionNumber: string; expectedPackHash?: string | null } | null;
   /** ops.modpackUpdateReason。 */
   lock: string | undefined;
   onClose(): void;

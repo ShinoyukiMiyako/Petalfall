@@ -8,9 +8,11 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../art/illustrations/test-canvas";
 import { AVATAR_LINE, LAUNCH_COPY, PAGE_LABEL, STOPPED_LABEL } from "../copy/flows";
+import { PACK_CHECK_COPY } from "../copy/pack-follow";
 import type { InstanceSummary } from "../domain/adapt";
 import type { InstanceDto } from "../ipc/instances";
 import type { LaunchView } from "../launch/launchView";
+import type { LaunchEntry } from "../launch/useLaunch";
 import { fade, springs, TOOLTIP_TIMING } from "../lib/motion";
 import { startSession } from "../state/session";
 import type { Task } from "../domain/types";
@@ -24,11 +26,23 @@ import { ChromeProvider, type ChromeApi } from "./chrome";
 import { SIDEBAR_COPY } from "../copy/shell";
 import { OverlayRoot } from "./overlay";
 import { ShellProvider, useNav, useShell, type NavApi, type ShellApi } from "./shell";
-import { dragShift, dropIndex, moveItem, PIN_STEP, pinLaunchItem, pinLine, pinTarget, Sidebar, sidebarSelection, topWithin } from "./Sidebar";
+import { dragShift, dropIndex, moveItem, PIN_STEP, pinCheckItems, pinLaunchItem, pinLine, pinTarget, Sidebar, sidebarSelection, topWithin } from "./Sidebar";
 import styles from "./Sidebar.module.css";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
+
+const launchOverride = vi.hoisted(() => ({ current: null as ((orig: LaunchEntry) => LaunchEntry) | null }));
+vi.mock("../launch/useLaunch", async (orig) => {
+  const mod = await orig<typeof import("../launch/useLaunch")>();
+  return {
+    ...mod,
+    useLaunch: (instanceId: string) => {
+      const entry = mod.useLaunch(instanceId);
+      return launchOverride.current === null ? entry : launchOverride.current(entry);
+    },
+  };
+});
 
 /** 侧栏经 animate 驱动的固定项位移：起点与所用弹簧。jsdom 里动画不走帧，只看它是怎么被发起的。 */
 const motionCalls = vi.hoisted(() => [] as { from: unknown; transition: unknown }[]);
@@ -74,6 +88,7 @@ describe("固定实例名称提示的第二行", () => {
   });
   const cases: [string, LaunchView, string][] = [
     ["就绪且从没玩过", { kind: "ready", admission: null }, AVATAR_LINE.ready(null, T0)],
+    ["启动前检查整合包更新", { kind: "checking", since: T0 }, PACK_CHECK_COPY.shortStatus],
     ["加载中封顶 99%", { kind: "loading", session: { ...session, progress: 0.999 }, phase: "launching" }, AVATAR_LINE.loading("launching", "99%")],
     ["运行中写计时", { kind: "running", session: { ...session, phase: "running", runningSince: T0 - 125_000 } }, AVATAR_LINE.running(125_000)],
     ["已结束写原因", { kind: "stopped", session, reason: "killed" }, STOPPED_LABEL.killed],
@@ -202,6 +217,23 @@ describe("固定实例菜单的第一项", () => {
     expect(item.disabled).toBe(true);
     expect(item.label).toBe(SIDEBAR_COPY.installing);
   });
+
+  it("检查整合包更新中：启动项禁用并说明原因，附带跳过检查与取消两项", () => {
+    const checking: LaunchView = { kind: "checking", since: T0 };
+    const launchItem = pinLaunchItem(entry(checking));
+    expect(launchItem).toMatchObject({ label: LAUNCH_COPY.launch, icon: "play", disabled: true, disabledReason: PACK_CHECK_COPY.busyReason });
+    expect(() => launchItem.onSelect()).toThrow("不能重复启动");
+
+    const skipCheck = vi.fn();
+    const cancelCheck = vi.fn();
+    const extras = pinCheckItems({ view: checking, skipCheck, cancelCheck });
+    expect(extras.map((i) => i.label)).toEqual([PACK_CHECK_COPY.skipAndLaunch, PACK_CHECK_COPY.cancel]);
+    extras[0].onSelect();
+    extras[1].onSelect();
+    expect(skipCheck).toHaveBeenCalledTimes(1);
+    expect(cancelCheck).toHaveBeenCalledTimes(1);
+    expect(pinCheckItems({ view: { kind: "ready", admission: null }, skipCheck, cancelCheck })).toEqual([]);
+  });
 });
 
 let view: Rendered | undefined;
@@ -321,6 +353,7 @@ beforeEach(() => {
 afterEach(() => {
   view?.unmount();
   view = undefined;
+  launchOverride.current = null;
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -1713,5 +1746,44 @@ describe("侧栏", () => {
     await flush();
     expect(callsOf(ipc, "set_sidebar_pins")).toEqual([{ pins: ["创造", "生存"] }]);
     expect(pinOrder()).toEqual(["pin:创造", "pin:生存", "pin:新世界"]);
+  });
+
+  it("固定项处于启动前检查中：右键菜单里启动项禁用并说明，可点「跳过检查直接启动」或「取消」", async () => {
+    const skipCheck = vi.fn();
+    const cancelCheck = vi.fn();
+    launchOverride.current = (entry) =>
+      entry.instance.id === "生存" ? { ...entry, view: { kind: "checking", since: T0 }, skipCheck, cancelCheck } : entry;
+    await mount();
+    act(() => {
+      item("pin:生存").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    const menu = [...document.querySelectorAll("[role='menu']")].find(
+      (el) => el.getAttribute("aria-label") === SIDEBAR_COPY.menuLabel("生存") && el.closest("[data-exiting]") === null,
+    );
+    if (menu === undefined) throw new Error("没有打开生存的菜单");
+    const items = [...menu.querySelectorAll<HTMLElement>("[role='menuitem']")];
+    expect(items[0].textContent).toBe(LAUNCH_COPY.launch);
+    expect(items[0].getAttribute("aria-disabled")).toBe("true");
+
+    const skip = items.find((el) => el.textContent === PACK_CHECK_COPY.skipAndLaunch);
+    const cancel = items.find((el) => el.textContent === PACK_CHECK_COPY.cancel);
+    if (skip === undefined || cancel === undefined) throw new Error("检查中菜单缺少跳过或取消项");
+    act(() => skip.click());
+    await flush();
+    expect(skipCheck).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      item("pin:生存").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    const reopened = [...document.querySelectorAll("[role='menu']")].find(
+      (el) => el.getAttribute("aria-label") === SIDEBAR_COPY.menuLabel("生存") && el.closest("[data-exiting]") === null,
+    );
+    const cancelAgain = [...(reopened?.querySelectorAll<HTMLElement>("[role='menuitem']") ?? [])].find((el) => el.textContent === PACK_CHECK_COPY.cancel);
+    if (cancelAgain === undefined) throw new Error("再次打开菜单缺少取消项");
+    act(() => cancelAgain.click());
+    await flush();
+    expect(cancelCheck).toHaveBeenCalledTimes(1);
   });
 });

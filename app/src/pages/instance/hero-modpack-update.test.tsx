@@ -245,8 +245,17 @@ describe("头图的「有新版本」标签", () => {
     expect(newerTags()).toEqual([]);
   });
 
+  it("CurseForge 整合包：打开实例页同样检查更新，查到同线新版本时亮出强调色标签", async () => {
+    instance = { ...instance, modpack: { platform: "curseforge", project_id: "285109", version_id: "4", name: "RLCraft", version: "2.9.3" } };
+    outcomes = [{ kind: "checked", checked_at_ms: NOW, newer: brief("2.9.4", "1.21.1"), other_line: null, current_listed: true }];
+    await open();
+    expect(checks()).toEqual([{ versionId: ID }]);
+    const tags = newerTags();
+    expect(tags).toHaveLength(1);
+    expect(tags[0].getAttribute("data-tone")).toBe("accent");
+  });
+
   it.each<[string, InstanceModpackDto | null]>([
-    ["CurseForge 整合包", { platform: "curseforge", project_id: "285109", version_id: "4", name: "RLCraft", version: "2.9.3" }],
     ["从本地文件导入的整合包", { platform: null, project_id: null, version_id: null, name: "空岛生存", version: null }],
     ["不是整合包的实例", null],
   ])("%s：一次都不检查，也不亮标签", async (_label, modpack) => {

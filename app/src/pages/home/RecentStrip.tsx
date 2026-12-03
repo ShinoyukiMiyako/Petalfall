@@ -10,11 +10,12 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig } from "f
 import { useEffect, useState, type ReactNode } from "react";
 import { Icon } from "../../art/Icon";
 import { LAUNCH_COPY, LOADER_NAME, PHASE_LABEL, STOPPED_LABEL, AVATAR_LINE } from "../../copy/flows";
+import { PACK_CHECK_COPY } from "../../copy/pack-follow";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatRelative, percent } from "../../domain/format";
 import { useCoverBackdrop, useInstanceCover } from "../../launch/cover";
 import { InstanceAvatar } from "../../launch/InstanceAvatar";
-import { brokenAction } from "../../launch/launchView";
+import { brokenAction, launchView } from "../../launch/launchView";
 import { useLaunch, type LaunchEntry } from "../../launch/useLaunch";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { faceSwap } from "../../lib/motion";
@@ -146,6 +147,8 @@ function RecentCard({ inst }: { inst: InstanceSummary }) {
   const now = useNow(30_000);
   const cover = useInstanceCover(inst);
   const backdrop = useCoverBackdrop(inst);
+  const checking = useLauncherSelector((st) => findInstance(st, inst.id) !== undefined && launchView(st, inst).kind === "checking");
+  const hint = useLauncherSelector((st) => st.packEntryHints[inst.id] ?? null);
   // lastPlayedAt 在 recentInstances 里已筛掉 null
   if (inst.lastPlayedAt === null) throw new Error(`最近游玩里出现了从没玩过的实例 ${inst.id}`);
   return (
@@ -157,7 +160,18 @@ function RecentCard({ inst }: { inst: InstanceSummary }) {
         <CardTitleButton className={s.recentName} ariaLabel={HOME_COPY.openInstance(inst.name)} onClick={() => go({ page: "instance", id: inst.id, tab: "overview" })}>
           {inst.name}
         </CardTitleButton>
-        <span className={s.recentMeta}>{HOME_COPY.recentMeta(formatRelative(inst.lastPlayedAt, now), LOADER_NAME[inst.loader])}</span>
+        {checking ? (
+          <span className={s.recentMeta} role="status" title={PACK_CHECK_COPY.checking}>
+            {PACK_CHECK_COPY.checking}
+          </span>
+        ) : (
+          <span className={s.recentMeta}>{HOME_COPY.recentMeta(formatRelative(inst.lastPlayedAt, now), LOADER_NAME[inst.loader])}</span>
+        )}
+        {!checking && hint !== null && (
+          <span className={s.recentMeta} title={hint} aria-label={`${PACK_CHECK_COPY.hintLabel}：${hint}`}>
+            {hint}
+          </span>
+        )}
       </div>
       <RecentLaunchSlot instanceId={inst.id} />
     </Card>
@@ -182,7 +196,7 @@ function RecentLaunch({ instanceId }: { instanceId: string }) {
   // 挂载时就在的面跟着卡片出现，不单独弹入
   const mounted = useMounted();
   const kind = entry.view.kind;
-  const enter = !mounted.current ? null : kind === "loading" || kind === "installing" ? "tap" : "pop";
+  const enter = !mounted.current ? null : kind === "checking" || kind === "loading" || kind === "installing" ? "tap" : "pop";
   return (
     <div className={s.recentAction}>
       <AnimatePresence>
@@ -206,7 +220,7 @@ function LaunchFace({ enter, children }: { enter: "pop" | "tap" | null; children
   );
 }
 
-function launchFace({ instance, view, failure, blocked, repairBlocked, launch, openCrash, fix }: LaunchEntry) {
+function launchFace({ instance, view, failure, blocked, repairBlocked, launch, openCrash, fix, cancelCheck }: LaunchEntry) {
   switch (view.kind) {
     case "ready":
       return (
@@ -219,6 +233,8 @@ function launchFace({ instance, view, failure, blocked, repairBlocked, launch, o
           onClick={launch}
         />
       );
+    case "checking":
+      return <IconButton icon="x" variant="secondary" size="sm" label={PACK_CHECK_COPY.cancelInstance(instance.name)} onClick={cancelCheck} />;
     case "broken": {
       const action = brokenAction(view);
       return <IconButton icon={action.icon} variant="secondary" size="sm" label={action.label} disabledReason={repairBlocked === null ? undefined : repairBlocked} onClick={launch} />;

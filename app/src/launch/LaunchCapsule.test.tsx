@@ -7,6 +7,7 @@ import { act, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { stubCanvas } from "../art/illustrations/test-canvas";
 import { ACTION_ERROR, CONFIRM_COPY, INSTANCE_IN_USE_COPY, LAUNCH_COPY, SESSION_COPY } from "../copy/flows";
+import { PACK_CHECK_COPY } from "../copy/pack-follow";
 import { STOPPED_LINGER_MS } from "../domain/limits";
 import { IpcError } from "../ipc/errors";
 import { GAME_EXIT_EVENT, LAUNCH_PHASE_EVENT } from "../ipc/launch";
@@ -23,12 +24,24 @@ import { ShellProvider } from "../shell/shell";
 import { assemblyExitMs } from "../art/iso/AssemblingBlock";
 import { assembly, capsuleSwap, fade } from "../lib/motion";
 import { feedSpeed, publishSpeed, SPEED_REFRESH_MS, startSpeed } from "../lib/progress-display";
-import { faceSwap, LaunchCapsule, TEXT_SLOTS } from "./LaunchCapsule";
+import { capsuleLayoutKey, faceKey, faceSwap, fillOf, holdFor, LaunchCapsule, TEXT_SLOTS } from "./LaunchCapsule";
 import { sessionPhaseLabel } from "./launchView";
-import { useLaunch } from "./useLaunch";
+import { useLaunch, type LaunchEntry } from "./useLaunch";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
+
+const launchOverride = vi.hoisted(() => ({ current: null as ((orig: LaunchEntry) => LaunchEntry) | null }));
+vi.mock("./useLaunch", async (orig) => {
+  const mod = await orig<typeof import("./useLaunch")>();
+  return {
+    ...mod,
+    useLaunch: (instanceId: string) => {
+      const entry = mod.useLaunch(instanceId);
+      return launchOverride.current === null ? entry : launchOverride.current(entry);
+    },
+  };
+});
 
 // 面上的按钮图标没有自己的状态，按图标名计数，数的就是面（连同胶囊）的渲染次数；方块自己的组装节拍不算在里面。计数外壳直接调用原组件函数
 const iconRenders = vi.hoisted(() => new Map<string, number>());
@@ -135,6 +148,7 @@ afterEach(() => {
   view = undefined;
   morphStart = undefined;
   otherBlocked = null;
+  launchOverride.current = null;
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -1061,5 +1075,90 @@ describe("形变起步的回调", () => {
     expect(call.processing).toBe(true);
     expect(call.startedAt).toBe(call.timestamp);
     expect(call.startedAt).toBeLessThan(call.readAfter);
+  });
+});
+
+describe("启动前整合包检查面与入口提示", () => {
+  const rerenderHost = () => {
+    if (view === undefined) throw new Error("Host 还没挂载");
+    view.rerender(
+      <LauncherProvider>
+        <ShellProvider>
+          <Host />
+          <OverlayRoot />
+        </ShellProvider>
+      </LauncherProvider>,
+    );
+  };
+
+  it("checking 面画成「检查整合包更新」，带跳过检查与取消，播报检查状态，且不画进度填充", async () => {
+    const skipCheck = vi.fn();
+    const cancelCheck = vi.fn();
+    launchOverride.current = (entry) =>
+      entry.instance.id === "生存" ? { ...entry, view: { kind: "checking", since: 1_720_000_000_000 }, skipCheck, cancelCheck } : entry;
+    rerenderHost();
+    await flush();
+
+    const capsule = document.querySelector<HTMLElement>(`[role="group"][aria-label="${LAUNCH_COPY.group("生存")}"]`);
+    if (capsule === null) throw new Error("找不到启动胶囊");
+    expect(capsule.hasAttribute("data-expanded")).toBe(true);
+    expect(capsule.querySelector('[data-layer="loading"]')?.hasAttribute("data-active")).toBe(true);
+    expect(capsule.querySelector("[data-fill]")).toBeNull();
+
+    const face = capsule.querySelector<HTMLElement>('[data-face="checking"]');
+    if (face === null) throw new Error("找不到检查中面");
+    expect(face.textContent).toContain(PACK_CHECK_COPY.title);
+    expect(capsule.querySelector('[aria-live="polite"]')?.textContent).toBe(PACK_CHECK_COPY.checking);
+
+    const skip = buttonByText(PACK_CHECK_COPY.skip);
+    const cancel = face.querySelector<HTMLButtonElement>(`button[aria-label="${PACK_CHECK_COPY.cancel}"]`);
+    if (cancel === null) throw new Error("检查中面缺少取消按钮");
+    act(() => skip.click());
+    act(() => cancel.click());
+    expect(skipCheck).toHaveBeenCalledTimes(1);
+    expect(cancelCheck).toHaveBeenCalledTimes(1);
+  });
+
+  it("焦点在「启动」上切到 checking 后落到「跳过检查」，取消回到就绪后再交回「启动」", async () => {
+    const go = buttonByText(LAUNCH_COPY.launch);
+    act(() => go.focus());
+    expect(document.activeElement).toBe(go);
+
+    launchOverride.current = (entry) => (entry.instance.id === "生存" ? { ...entry, view: { kind: "checking", since: 1000 } } : entry);
+    rerenderHost();
+    expect(document.activeElement).toBe(buttonByText(PACK_CHECK_COPY.skip));
+
+    launchOverride.current = null;
+    rerenderHost();
+    expect(document.activeElement).toBe(buttonByText(LAUNCH_COPY.launch));
+  });
+
+  it("checking 的面身份、布局依据与留面判定稳定", () => {
+    const inst = launcher.state.instances.find((i) => i.id === "生存");
+    if (inst === undefined) throw new Error("缺少生存实例");
+    const early = { kind: "checking" as const, since: 1000 };
+    const late = { kind: "checking" as const, since: 5000 };
+    expect(faceKey(early)).toBe("checking");
+    expect(capsuleLayoutKey(early, { instance: inst, failure: null }, "lg", false, false)).toBe(capsuleLayoutKey(late, { instance: inst, failure: null }, "lg", false, false));
+    expect(capsuleLayoutKey(early, { instance: inst, failure: null }, "lg", false, false)).not.toBe(
+      capsuleLayoutKey({ kind: "ready", admission: null }, { instance: inst, failure: null }, "lg", false, false),
+    );
+    expect(fillOf(early, false)).toBeNull();
+    expect(holdFor(early, { kind: "ready", admission: null }, null, 0)).toBeNull();
+  });
+
+  it("hint 非空时在入口下方留出一行提示，清空后收起", () => {
+    expect(document.querySelector(`[role="note"][aria-label="${PACK_CHECK_COPY.hintLabel}"]`)).toBeNull();
+
+    const text = "当前版本已从平台撤下，2026-12-09 前不再提示";
+    launchOverride.current = (entry) => (entry.instance.id === "生存" ? { ...entry, hint: text } : entry);
+    rerenderHost();
+    const note = document.querySelector<HTMLElement>(`[role="note"][aria-label="${PACK_CHECK_COPY.hintLabel}"]`);
+    if (note === null) throw new Error("未在入口下方画出提示行");
+    expect(note.textContent).toBe(text);
+
+    launchOverride.current = null;
+    rerenderHost();
+    expect(document.querySelector(`[role="note"][aria-label="${PACK_CHECK_COPY.hintLabel}"]`)).toBeNull();
   });
 });

@@ -81,6 +81,60 @@ pub fn attribution_requests(
     requests
 }
 
+/// CurseForge 侧待补全平台归属的文件：期望侧来自清单中的平台文件，账本侧来自将被替换或移出的已记录工程与文件号。
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct CurseForgeAttributionTargets {
+    pub desired: Vec<(PathKey, u32, u32)>,
+    pub ledger: Vec<(PathKey, u32, u32)>,
+}
+
+/// 收集 CurseForge 计划阶段需要补全工程标题与发布时刻的期望文件与账本文件。
+pub fn curseforge_attribution_targets(
+    desired: &DesiredState,
+    ledger: &SyncState,
+    disk: &DiskSnapshot,
+) -> CurseForgeAttributionTargets {
+    let index = ledger.index();
+    let mut targets = CurseForgeAttributionTargets::default();
+    for file in &desired.files {
+        let tracked = index.get(&file.key).copied();
+        let cell = widest_cell(file, tracked, disk.files.get(&file.key));
+        if !cell.places() {
+            continue;
+        }
+        if let FileFetch::CurseForge {
+            project_id,
+            file_id,
+            ..
+        } = &file.fetch
+        {
+            targets
+                .desired
+                .push((file.key.clone(), *project_id, *file_id));
+        }
+        if let (Some(tracked), Cell::PlayerReplace | Cell::PackReplace) = (tracked, cell)
+            && let Some((project_id, file_id)) = curseforge_ledger_ids(tracked)
+        {
+            targets.ledger.push((file.key.clone(), project_id, file_id));
+        }
+    }
+    for (key, tracked, _) in retired_files(desired, &index, disk) {
+        if let Some((project_id, file_id)) = curseforge_ledger_ids(tracked) {
+            targets.ledger.push((key, project_id, file_id));
+        }
+    }
+    targets
+}
+
+fn curseforge_ledger_ids(tracked: &LedgerFile) -> Option<(u32, u32)> {
+    if tracked.provenance == Lenient::Known(Provenance::Bundled) {
+        return None;
+    }
+    let project_id = tracked.project_id.as_deref()?.parse().ok()?;
+    let file_id = tracked.version_id.as_deref()?.parse().ok()?;
+    Some((project_id, file_id))
+}
+
 /// 要读内容判规则 2、3 的文件：可能放入或换掉、又不是平台文件的 D 里，只看路径判不出（`path_gate` 没命中）、
 /// 要读文件头或资源包目录的。与 [`attribution_requests`] 一样按放得最宽的算，按比较键排序。
 pub fn content_fact_requests(
@@ -225,7 +279,7 @@ fn tracked_policy(tracked: &LedgerFile) -> FilePolicy {
 }
 
 /// 清单里给的下载地址全在平台主机上。下载时按顺序换地址，清单作者把任何一个指到别处，就算按哈希反查得到，
-/// 也按整合包自带的文件看待。
+/// 也按整合包自带的文件看待。CurseForge 清单里的远程文件直接由平台工程号与文件号解析而来，不包含第三方任意地址。
 fn on_platform_cdn(file: &DesiredFile) -> bool {
     match &file.fetch {
         FileFetch::Remote { urls } => {
@@ -236,6 +290,7 @@ fn on_platform_cdn(file: &DesiredFile) -> bool {
                     })
                 })
         }
+        FileFetch::CurseForge { .. } => true,
         FileFetch::PackEntry(_) => false,
     }
 }
@@ -354,7 +409,7 @@ fn merge(input: PlanInput<'_>, line_change: LineChange) -> Result<Plan> {
         platform: Some(desired.binding.platform),
         project_id: Some(desired.binding.project_id.clone()),
         version: Some(desired.version.clone()),
-        sha512: Some(desired.pack.sha512.clone()),
+        sha512: desired.pack.sha512.clone(),
         size: Some(desired.pack.size),
         // 落地之前暂存会把下下来的包与平台给的 sha512 核一遍，对不上就不更新：账本写下时这份值是自己算过的。
         hash_source: Lenient::Known(HashSource::Computed),
@@ -473,6 +528,21 @@ fn settle(
             Some(found.project_id.clone()),
             Some(found.version_id.clone()),
         ),
+        // CurseForge 清单里的远程文件自带平台工程号与文件号，即使本次未重新放入也已知来源为平台。
+        None if !cell.places() && matches!(file.fetch, FileFetch::CurseForge { .. }) => {
+            match &file.fetch {
+                FileFetch::CurseForge {
+                    project_id,
+                    file_id,
+                    ..
+                } => (
+                    Lenient::Known(Provenance::Platform),
+                    Some(project_id.to_string()),
+                    Some(file_id.to_string()),
+                ),
+                _ => unreachable!(),
+            }
+        }
         // 问过平台而不是平台文件的，与覆盖文件一样是整合包自带的。
         None if cell.places() || file.origin == FileOrigin::Override => {
             (Lenient::Known(Provenance::Bundled), None, None)
@@ -862,8 +932,9 @@ mod tests {
                     url: cdn("pack.mrpack"),
                     file_name: "pack.mrpack".into(),
                     sha1: None,
-                    sha512: "ab".repeat(64),
+                    sha512: Some("ab".repeat(64)),
                     size: 4096,
+                    send_cdn_credential: false,
                 },
                 name: "测试包".into(),
                 minecraft: "1.21.1".into(),

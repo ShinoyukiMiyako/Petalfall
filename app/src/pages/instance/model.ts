@@ -85,6 +85,8 @@ export function pageViewEqual(a: LaunchView, b: LaunchView): boolean {
   switch (a.kind) {
     case "ready":
       return b.kind === "ready" && sameAdmission(a.admission, b.admission);
+    case "checking":
+      return b.kind === "checking" && a.since === b.since;
     case "loading":
       return b.kind === "loading" && a.phase === b.phase;
     case "running":
@@ -116,24 +118,38 @@ export function tabStep<T>(order: readonly T[], from: T, to: T): 1 | -1 {
 
 // ---------------------------------------------------------------- 概览横幅
 
-export type OverviewBannerKind = "failed" | "crashed" | "broken" | "installing";
+export type OverviewBannerKind = "failed" | "crashed" | "broken" | "installing" | "checking";
 
-/** 每页至多一条横幅，多个条件同时成立时取最高严重度：启动失败与上次崩溃（danger）> 损坏（warn）> 安装中（info）。 */
+/** 每页至多一条横幅，多个条件同时成立时取最高严重度：启动失败与上次崩溃（danger）> 损坏（warn）> 安装中与检查更新（info）。 */
 export function overviewBanner(view: LaunchViewKind, crashActive: boolean): OverviewBannerKind | null {
   if (view === "failed") return "failed";
   if (crashActive) return "crashed";
   if (view === "broken") return "broken";
   if (view === "installing") return "installing";
+  if (view === "checking") return "checking";
   return null;
 }
 
 // ---------------------------------------------------------------- 存档直达
 
-export type EnterWorldBlock = "installing" | "broken" | "unknownVersion" | "legacy" | "moving" | "cloning" | "backingUp" | InheritedLock | BaseBusyLock | "launching" | "running" | LaunchAdmission;
+export type EnterWorldBlock =
+  | "installing"
+  | "broken"
+  | "unknownVersion"
+  | "legacy"
+  | "moving"
+  | "cloning"
+  | "backingUp"
+  | InheritedLock
+  | BaseBusyLock
+  | "checking"
+  | "launching"
+  | "running"
+  | LaunchAdmission;
 
 /**
  * 存档行「进入」此刻为什么不能点；能点为 null。自上而下取第一条：实例自身的状态先于版本能力，版本能力先于进行中的
- * 备份、基底与这一局的会话，最后是准入规则（admission，由 launchAdmission 算：另一局正在加载，或另一局占着同一个工作目录）。
+ * 备份、基底、启动前整合包检查与这一局的会话，最后是准入规则（admission，由 launchAdmission 算：另一局正在加载，或另一局占着同一个工作目录）。
  * 别的实例只是在跑、又不与它共用工作目录时照常能点，两局并存。
  *
  * 移到别的游戏目录、复制、备份或恢复期间、别的实例正以它为基底、继承链上的基底正忙时后端以 instance_busy 拒绝启动，被准入挡住时后端报 busy，
@@ -154,6 +170,7 @@ export function enterWorldBlock(
   if (inst.activity === "backing_up" || worldTask) return "backingUp";
   if (inst.usedBy !== null) return { kind: "inherited", usedBy: inst.usedBy };
   if (inst.baseBusy !== null) return { kind: "base_busy", base: inst.baseBusy.id, activity: inst.baseBusy.activity };
+  if (view === "checking") return "checking";
   if (view === "loading") return "launching";
   if (view === "running") return "running";
   return admission;

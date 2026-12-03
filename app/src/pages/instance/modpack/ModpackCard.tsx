@@ -1,13 +1,15 @@
 // 概览页的整合包卡。
-// Modrinth 整合包（ModpackCard）：来源、当前版本、跟随级别、更新备份与清除、新版本检查、选版本更新、回到上一版与更新记录，
-// 以及按优先级至多两条的提示条。CurseForge 与本地文件导入的整合包（UncheckedModpackCard）只写来源与不检查更新，
-// 不调整合包更新的任何命令。
+// 平台整合包（Modrinth、CurseForge，由 ModpackCard 渲染）：来源、当前版本、跟随级别、更新备份与清除、新版本检查、
+// 选版本更新、回到上一版与更新记录，以及按优先级至多两条的提示条。本地文件导入的整合包（UncheckedModpackCard）
+// 只写来源与不检查更新，不调整合包更新的任何命令。
 // 新版本检查与头图订阅同一个 key，打开实例页只查一次；「不跟随」时页面打开不查，点「检查更新」才订阅这一次。
 // 版本表在打开下拉或点「检查更新」时才取，取到之前下拉里先放检查结果里的版本与当前版本。
 // 整合包状态是本机读的：值位与操作行先用同尺寸的骨架占住，卡的外框与各行的键首帧就在。
 
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { modpackLabel } from "../../../copy/flows";
+import { PACK_LINK_COPY } from "../../../copy/pack-follow";
+import { PACK_SOURCE_COPY } from "../../../copy/pack-source";
 import type { InstanceSummary } from "../../../domain/adapt";
 import { formatBytes, formatRelative } from "../../../domain/format";
 import type { Platform } from "../../../domain/types";
@@ -20,11 +22,11 @@ import {
   useModpackSyncStatus,
   useModpackUpdate,
   useModpackVersions,
-  type FollowLevel,
   type ModpackSyncStatusDto,
   type ModpackVersionDto,
 } from "../../../state/queries/modpack";
 import { checksModpackUpdate, followChecksModpackUpdate, readProjectPageUrl, useKnownModpackUpdate, type ModpackUpdateCheckDto } from "../../../state/queries/modpack-follow";
+import { clearModpackVersionRequest, useModpackVersionRequest, type ModpackVersionRequest } from "../../../state/queries/pack-link";
 import type { ResourceResult } from "../../../state/resource";
 import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
@@ -39,6 +41,8 @@ import { Skeleton } from "../../../ui/Skeleton";
 import { Tooltip } from "../../../ui/Tooltip";
 import { ThirdPartyText } from "../../shared/ThirdPartyText";
 import { HERO_COPY, SOURCE_LABEL } from "../copy";
+import { CopyVersionLink } from "../follow/CopyVersionLink";
+import { FollowControls } from "../follow/FollowControls";
 import type { InstanceOps } from "../ops";
 import { loadableView, useModuleView } from "../parts";
 import {
@@ -50,7 +54,6 @@ import {
   checkState,
   clearBlockReason,
   finishBlockReason,
-  followOptions,
   MSA_ACCOUNT_URL,
   otherLineText,
   pendingVersions,
@@ -81,8 +84,6 @@ function aroundName(text: string): readonly [string, string] {
   return [parts[0], parts[1]];
 }
 
-const [SOURCE_BEFORE, SOURCE_AFTER] = aroundName(MODPACK_CARD_COPY.source(SOURCE_LABEL.modrinth, NAME_SLOT));
-
 /** 打开下拉的按键，与 Select 自己认的一致：按下时先订阅版本表，选项在列表开着时到达。 */
 const OPEN_KEYS: ReadonlySet<string> = new Set(["ArrowDown", "ArrowUp", "Enter", " "]);
 
@@ -93,7 +94,9 @@ function need<T>(value: T | null, what: string): T {
 
 export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollback }: ModpackCardProps) {
   const pack = inst.modpack;
-  if (pack === null || pack.platform !== "modrinth") throw new Error(`实例 ${inst.id} 不是 Modrinth 整合包，不画可更新的整合包卡`);
+  if (pack === null || pack.platform === null) throw new Error(`实例 ${inst.id} 不是平台整合包，不画可更新的整合包卡`);
+  const platform = pack.platform;
+  const [sourceBefore, sourceAfter] = aroundName(MODPACK_CARD_COPY.source(SOURCE_LABEL[platform], NAME_SLOT));
   const status = useModpackSyncStatus(queryId);
   // 「不跟随」时玩家点了「检查更新」：只这张卡记着，头图不跟着查
   const [requested, setRequested] = useState(false);
@@ -104,6 +107,14 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
   const on = eligible && (requested || followChecksModpackUpdate(status.data === undefined ? undefined : status.data.level));
   const [versionsWanted, setVersionsWanted] = useState(false);
   const versions = useModpackVersions(versionsWanted ? queryId : null);
+  const versionRequest = useModpackVersionRequest(inst.id);
+  const [requestedVersion, setRequestedVersion] = useState<ModpackVersionRequest | null>(null);
+  useEffect(() => {
+    if (versionRequest === null) return;
+    clearModpackVersionRequest(inst.id);
+    setVersionsWanted(true);
+    setRequestedVersion(versionRequest);
+  }, [versionRequest, inst.id]);
   const load = useModuleView(status);
   const actions = useLauncherActions();
   const run = useRunner();
@@ -117,7 +128,7 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
     setRequested(true);
     setVersionsWanted(true);
   };
-  const openPage = (id: string) => void run(async () => actions.openExternal(await readProjectPageUrl("modrinth", id)), MODPACK_CARD_COPY.openFailed);
+  const openPage = (id: string) => void run(async () => actions.openExternal(await readProjectPageUrl(platform, id)), MODPACK_CARD_COPY.openFailed);
 
   const data = status.status === "ready" ? status.data : null;
   const view = loadableView(load.view);
@@ -129,30 +140,33 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
         title={MODPACK_CARD_COPY.title}
         subtitle={
           <span className={styles.source}>
-            {SOURCE_BEFORE}
+            {sourceBefore}
             <ThirdPartyText text={pack.name} field="project_name" />
-            {SOURCE_AFTER}
+            {sourceAfter}
           </span>
         }
         actions={
           <>
             {projectId !== null && pack.versionId !== null && (
-              <Button
-                variant="ghost"
-                size="sm"
-                icon="refresh"
-                loading={checking}
-                // 此刻不该查（正在更新、损坏）：有原因时挂原因、保持可聚焦，没有原因时原生禁用
-                disabled={!eligible && ops.modpackUpdateReason === undefined}
-                disabledReason={eligible ? undefined : ops.modpackUpdateReason}
-                onClick={check}
-              >
-                {MODPACK_CARD_COPY.checkUpdates}
-              </Button>
+              <>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon="refresh"
+                  loading={checking}
+                  // 此刻不该查（正在更新、损坏）：有原因时挂原因、保持可聚焦，没有原因时原生禁用
+                  disabled={!eligible && ops.modpackUpdateReason === undefined}
+                  disabledReason={eligible ? undefined : ops.modpackUpdateReason}
+                  onClick={check}
+                >
+                  {MODPACK_CARD_COPY.checkUpdates}
+                </Button>
+                <CopyVersionLink instanceId={inst.id} />
+              </>
             )}
             {projectId !== null && (
               <Button variant="ghost" size="sm" icon="external" onClick={() => openPage(projectId)}>
-                {MODPACK_CARD_COPY.viewOnPlatform}
+                {PACK_SOURCE_COPY.viewOnPlatform(platform)}
               </Button>
             )}
           </>
@@ -179,24 +193,20 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
                 {() => <VersionValue status={need(data, "整合包状态")} />}
               </Loadable>
             </Fact>
-            <Fact label={MODPACK_CARD_COPY.kvFollow} control>
-              <Loadable view={view} skeleton={<Skeleton shape="block" width={96} height={30} radius="sm" />}>
-                {() => <FollowSelect instanceId={inst.id} level={need(data, "整合包状态").level} lock={ops.settingsReason} />}
-              </Loadable>
-            </Fact>
-            {data !== null && data.paused !== null && (
-              <Fact label={MODPACK_CARD_COPY.pausedTitle}>
-                <span className={styles.text}>{MODPACK_CARD_COPY.pausedReason[data.paused]}</span>
-              </Fact>
-            )}
             <Fact label={MODPACK_CARD_COPY.kvBackups} control>
               <Loadable view={view} skeleton={<Skeleton shape="text" width={120} />} contentClassName={styles.inline}>
                 {() => <BackupsValue instanceId={inst.id} status={need(data, "整合包状态")} lock={clearBlockReason(ops, need(data, "整合包状态"))} />}
               </Loadable>
             </Fact>
           </dl>
+          <Loadable view={view} skeleton={<Skeleton shape="block" width="100%" height={30} radius="sm" />}>
+            {() => {
+              const ready = need(data, "整合包状态");
+              return <FollowControls instanceId={inst.id} platform={platform} level={ready.level} paused={ready.paused} delay24h={ready.delay_24h ?? false} lock={ops.settingsReason} />;
+            }}
+          </Loadable>
           <Loadable view={view} skeleton={<Skeleton shape="text" lines={2} width={160} />} className={styles.checkLoad}>
-            {() => <CheckBlock state={checkState(on, eligible, update, known)} onRetry={() => recheckModpack(inst.id)} />}
+            {() => <CheckBlock platform={platform} state={checkState(on, eligible, update, known)} onRetry={() => recheckModpack(inst.id)} />}
           </Loadable>
           <Loadable view={view} skeleton={<ActionsSkeleton />}>
             {() => (
@@ -206,6 +216,7 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
                 status={need(data, "整合包状态")}
                 check={shownCheck}
                 versions={versions}
+                requestedVersion={requestedVersion}
                 onWant={() => setVersionsWanted(true)}
                 onPlan={onPlan}
                 onOpenHistory={onOpenHistory}
@@ -216,7 +227,7 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
           <Appear>
             {versions.status === "error" && (
               <p key="versions-error" className={styles.inlineNote} data-versions-error="">
-                <span className={styles.warn}>{networkFailureOf(versions.error) !== null ? MODPACK_CARD_COPY.checkFailed : describeError(versions.error)}</span>
+                <span className={styles.warn}>{networkFailureOf(versions.error) !== null ? PACK_SOURCE_COPY.checkFailed(platform) : describeError(versions.error)}</span>
                 <span className={styles.lineAction}>
                   <Button variant="ghost" size="sm" icon="refresh" onClick={versions.reload}>
                     {MODPACK_CARD_COPY.retry}
@@ -227,7 +238,7 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
           </Appear>
           <Appear>
             {data !== null &&
-              cardNotices(data, inst, shownCheck).map((notice) => <Notice key={notice.kind} notice={notice} inst={inst} ops={ops} />)}
+              cardNotices(data, inst, shownCheck).map((notice) => <Notice key={notice.kind} platform={platform} notice={notice} inst={inst} ops={ops} />)}
           </Appear>
         </div>
       )}
@@ -251,32 +262,6 @@ function VersionValue({ status }: { status: ModpackSyncStatusDto }) {
   const current = status.current;
   if (current === null || current.version_number === null) return MODPACK_CHANGES_COPY.versionUnknown;
   return <ThirdPartyText text={current.version_number} field="version" />;
-}
-
-/**
- * 跟随级别。选了之后先显示新值，等状态重读到同一个值再交回；没保存成就退回读到的值。
- * 写不了实例记录时下拉禁用，悬停与聚焦在外面那层上给原因。
- */
-function FollowSelect({ instanceId, level, lock }: { instanceId: string; level: FollowLevel; lock: string | undefined }) {
-  const actions = useLauncherActions();
-  const run = useRunner();
-  const [chosen, setChosen] = useState<FollowLevel | null>(null);
-  if (chosen !== null && chosen === level) setChosen(null);
-  const change = (next: FollowLevel) => {
-    if (next === "auto") throw new Error("「自动」只作显示，卡上不能选");
-    setChosen(next);
-    void run(() => actions.setModpackFollow(instanceId, next), MODPACK_CARD_COPY.actionError.follow).then((outcome) => {
-      if (!outcome.ok) setChosen(null);
-    });
-  };
-  // 外面那层常驻：锁来去时下拉不重挂，聚焦着的触发器不丢焦点；只在锁着时进 Tab 顺序
-  return (
-    <Tooltip content={lock} wrap disabled={lock === undefined}>
-      <span className={styles.locked} tabIndex={lock === undefined ? undefined : 0}>
-        <Select size="sm" value={chosen === null ? level : chosen} onChange={change} options={followOptions(level)} ariaLabel={MODPACK_CARD_COPY.followLabel} disabled={lock !== undefined} />
-      </span>
-    </Tooltip>
-  );
 }
 
 /** 备份占用与「清除备份」：清除前经外壳的确认框说清删掉什么、能否找回。 */
@@ -312,17 +297,20 @@ function BackupsValue({ instanceId, status, lock }: { instanceId: string; status
  * 「更新」状态行与下面的检查时刻。状态行在几句之间换字时宽度不变，离线时旁边给「重试」。
  * 检查时刻那一行总占着位置（没有可写的时刻时空着），检查结果到达时下面的内容不跳。
  */
-function CheckBlock({ state, onRetry }: { state: CheckState | null; onRetry(): void }) {
+function CheckBlock({ platform, state, onRetry }: { platform: Platform; state: CheckState | null; onRetry(): void }) {
   if (state === null) return null;
-  const text = checkLineText(state.line);
+  const text = checkLineText(state.line, platform);
   const tone = checkLineTone(state.line);
+  const canRetry =
+    state.line.kind === "offline" ||
+    (state.line.kind === "unreachable" && state.line.reason !== "key_missing" && state.line.reason !== "key_rejected");
   return (
     <div className={styles.check}>
       <p className={styles.statusLine} data-check={state.line.kind}>
         <span className={tone === null ? undefined : TONE_CLASS[tone]}>
-          <LabelSlot current={text} options={checkLineOptions(state.line)} align="start" />
+          <LabelSlot current={text} options={checkLineOptions(state.line, platform)} align="start" />
         </span>
-        {state.line.kind === "offline" && (
+        {canRetry && (
           <span className={styles.lineAction}>
             <Button variant="ghost" size="sm" icon="refresh" onClick={onRetry}>
               {MODPACK_CARD_COPY.retry}
@@ -359,57 +347,82 @@ interface VersionActionsProps {
   status: ModpackSyncStatusDto;
   check: ModpackUpdateCheckDto | undefined;
   versions: ResourceResult<ModpackVersionDto[]>;
+  /** 订阅入口版本链接交接过来的预选版本与包哈希；每次新对象都更新选中项。 */
+  requestedVersion: ModpackVersionRequest | null;
   /** 打开下拉：先订阅版本表。 */
   onWant(): void;
-  onPlan(target: ModpackVersionDto): void;
+  onPlan(target: ModpackVersionDto, expectedPackHash?: string | null): void;
   onOpenHistory(): void;
   onRollback(): void;
 }
 
 /** 目标版本下拉与「更新到…」「换到…」，「回到上一版」（有上一版时）与「更新记录」。 */
-function VersionActions({ inst, ops, status, check, versions, onWant, onPlan, onOpenHistory, onRollback }: VersionActionsProps) {
-  const [picked, setPicked] = useState<string | null>(null);
+function VersionActions({ inst, ops, status, check, versions, requestedVersion, onWant, onPlan, onOpenHistory, onRollback }: VersionActionsProps) {
+  const [picked, setPicked] = useState<string | null>(requestedVersion === null ? null : requestedVersion.versionId);
+  const [prevRequested, setPrevRequested] = useState<ModpackVersionRequest | null>(requestedVersion);
+  if (requestedVersion !== prevRequested) {
+    setPrevRequested(requestedVersion);
+    if (requestedVersion !== null) setPicked(requestedVersion.versionId);
+  }
   const choices = versionChoices(status, check, versions.data === undefined ? null : versions.data);
   const choice = selectedChoice(choices, picked, check);
+  const activeRequest = requestedVersion !== null && choice !== null && choice.versionId === requestedVersion.versionId ? requestedVersion : null;
+  const hashMismatch = activeRequest !== null && activeRequest.packHashMatches === false;
   const blocked = updateBlockReason(ops, status, inst);
-  const plan = choice === null ? null : planButton(choice, blocked);
+  const plan = choice === null ? null : planButton(choice, hashMismatch ? PACK_LINK_COPY.hashMismatchTitle : blocked);
   const target = status.rollback_target;
   const wantOnKey = (event: KeyboardEvent<HTMLSpanElement>) => {
     if (OPEN_KEYS.has(event.key)) onWant();
   };
   return (
-    <div className={styles.actions}>
-      <span className={styles.versionPick} onClickCapture={onWant} onKeyDownCapture={wantOnKey}>
-        <Select
-          size="sm"
-          reserveWidth
-          value={choice === null ? null : choice.versionId}
-          onChange={setPicked}
-          options={versionOptions(choices, status)}
-          ariaLabel={MODPACK_CARD_COPY.versionLabel}
-        />
-      </span>
-      {choice !== null && plan !== null && (
-        <Button
-          size="sm"
-          icon="download"
-          disabledReason={plan.disabledReason}
-          onClick={() => {
-            if (choice.target === null) throw new Error(`版本 ${choice.versionId} 是补进来的当前版本，主按钮应已禁用`);
-            onPlan(choice.target);
-          }}
-        >
-          <LabelSlot current={plan.label} options={planLabelOptions(choices, plan.label)} />
+    <>
+      <div className={styles.actions}>
+        <span className={styles.versionPick} onClickCapture={onWant} onKeyDownCapture={wantOnKey}>
+          <Select
+            size="sm"
+            reserveWidth
+            value={choice === null ? null : choice.versionId}
+            onChange={setPicked}
+            options={versionOptions(choices, status)}
+            ariaLabel={MODPACK_CARD_COPY.versionLabel}
+          />
+        </span>
+        {choice !== null && plan !== null && (
+          <Button
+            size="sm"
+            icon="download"
+            disabledReason={plan.disabledReason}
+            onClick={() => {
+              if (choice.target === null) throw new Error(`版本 ${choice.versionId} 是补进来的当前版本，主按钮应已禁用`);
+              if (hashMismatch) return;
+              onPlan(choice.target, activeRequest?.packHash ?? null);
+            }}
+          >
+            <LabelSlot current={plan.label} options={planLabelOptions(choices, plan.label)} />
+          </Button>
+        )}
+        <span className={styles.spacer} />
+        {target !== null && (
+          <RollbackButton label={MODPACK_CARD_COPY.rollbackTo(versionName(target.version))} disabledReason={blocked} onClick={onRollback} />
+        )}
+        <Button variant="ghost" size="sm" icon="history" onClick={onOpenHistory}>
+          {MODPACK_CARD_COPY.history}
         </Button>
+      </div>
+      {hashMismatch ? (
+        <Callout tone="danger" fullText announce>
+          <span className={styles.noticeTitle}>{PACK_LINK_COPY.hashMismatchTitle}</span>
+          <span className={styles.noticeBody}>{PACK_LINK_COPY.requestedHashMismatchBody}</span>
+        </Callout>
+      ) : (
+        activeRequest !== null &&
+        activeRequest.packHash !== null && (
+          <p className={styles.inlineNote} data-pack-hash-note="">
+            <span className={styles.warn}>{PACK_LINK_COPY.requestedHashPending(activeRequest.packHash)}</span>
+          </p>
+        )
       )}
-      <span className={styles.spacer} />
-      {target !== null && (
-        <RollbackButton label={MODPACK_CARD_COPY.rollbackTo(versionName(target.version))} disabledReason={blocked} onClick={onRollback} />
-      )}
-      <Button variant="ghost" size="sm" icon="history" onClick={onOpenHistory}>
-        {MODPACK_CARD_COPY.history}
-      </Button>
-    </div>
+    </>
   );
 }
 
@@ -426,7 +439,7 @@ function RollbackButton({ label, disabledReason, onClick }: { label: string; dis
 
 // ---------------------------------------------------------------- 提示条
 
-function Notice({ notice, inst, ops }: { notice: CardNotice; inst: InstanceSummary; ops: InstanceOps }) {
+function Notice({ platform, notice, inst, ops }: { platform: Platform; notice: CardNotice; inst: InstanceSummary; ops: InstanceOps }) {
   const pack = inst.modpack;
   if (pack === null) throw new Error(`实例 ${inst.id} 没有整合包记录，不画整合包提示`);
   const actions = useLauncherActions();
@@ -458,6 +471,22 @@ function Notice({ notice, inst, ops }: { notice: CardNotice; inst: InstanceSumma
         </NoticeStrip>
       );
     }
+    case "platform_malware":
+      return (
+        <NoticeStrip
+          tone="danger"
+          kind={notice.kind}
+          title={PACK_SOURCE_COPY.platformMalwareTitle}
+          actions={
+            <Button variant="ghost" size="sm" icon="external" onClick={() => void run(() => actions.openExternal(MSA_ACCOUNT_URL), MODPACK_CARD_COPY.actionError.openAccountPage)}>
+              {MODPACK_CARD_COPY.openAccountPage}
+            </Button>
+          }
+        >
+          {PACK_SOURCE_COPY.platformMalwareBody}
+          <span className={styles.noticeLine}>{PACK_SOURCE_COPY.platformMalwareLaunched}</span>
+        </NoticeStrip>
+      );
     case "not_isolated":
       return (
         <NoticeStrip
@@ -477,7 +506,7 @@ function Notice({ notice, inst, ops }: { notice: CardNotice; inst: InstanceSumma
         <NoticeStrip
           tone="danger"
           kind={notice.kind}
-          title={MODPACK_CARD_COPY.takenDownTitle}
+          title={PACK_SOURCE_COPY.takenDownTitle(platform)}
           actions={
             <Button variant="ghost" size="sm" icon="external" onClick={() => void run(() => actions.openExternal(MSA_ACCOUNT_URL), MODPACK_CARD_COPY.actionError.openAccountPage)}>
               {MODPACK_CARD_COPY.openAccountPage}
@@ -492,13 +521,13 @@ function Notice({ notice, inst, ops }: { notice: CardNotice; inst: InstanceSumma
     case "content_changed":
       return (
         <NoticeStrip tone="warn" kind={notice.kind} title={MODPACK_CARD_COPY.contentChangedTitle}>
-          {MODPACK_CARD_COPY.contentChangedBody}
+          {PACK_SOURCE_COPY.contentChangedBody(platform)}
         </NoticeStrip>
       );
     case "unlisted":
       return (
         <NoticeStrip tone="warn" kind={notice.kind}>
-          {MODPACK_CARD_COPY.unlisted}
+          {PACK_SOURCE_COPY.unlisted(platform)}
         </NoticeStrip>
       );
     case "other_line":
@@ -525,39 +554,20 @@ function NoticeStrip({ tone, kind, title, actions, children }: { tone: "info" | 
 
 // ---------------------------------------------------------------- 不检查更新的整合包
 
-/** CurseForge 与本地文件导入的整合包：来源、名称与版本，以及不检查更新的说明；只在平台上有页面时给「在平台上查看」。 */
+/** 本地文件导入的整合包：来源、名称与版本，以及不检查更新的说明。 */
 export function UncheckedModpackCard({ inst }: { inst: InstanceSummary }) {
   const pack = inst.modpack;
   if (pack === null) throw new Error(`实例 ${inst.id} 没有整合包记录，不画整合包卡`);
-  if (pack.platform === "modrinth") throw new Error(`实例 ${inst.id} 是 Modrinth 整合包，由 ModpackCard 画`);
-  const actions = useLauncherActions();
-  const run = useRunner();
-  const { platform, projectId } = pack;
+  if (pack.platform !== null) throw new Error(`实例 ${inst.id} 是平台整合包，由 ModpackCard 画`);
   const rows: KVRow[] = [
-    { label: MODPACK_CARD_COPY.kvSource, value: platform === null ? HERO_COPY.modpackLocal : SOURCE_LABEL[platform] },
+    { label: MODPACK_CARD_COPY.kvSource, value: HERO_COPY.modpackLocal },
     { label: MODPACK_CARD_COPY.kvPack, value: modpackLabel(pack) },
-    { label: MODPACK_CARD_COPY.kvUpdate, value: uncheckedText(platform) },
+    { label: MODPACK_CARD_COPY.kvUpdate, value: MODPACK_CARD_COPY.notCheckedLocal },
   ];
-  const openPage = (on: Platform, id: string) => void run(async () => actions.openExternal(await readProjectPageUrl(on, id)), MODPACK_CARD_COPY.openFailed);
   return (
     <Card>
-      <CardHeader
-        icon="layers"
-        title={MODPACK_CARD_COPY.title}
-        actions={
-          platform !== null &&
-          projectId !== null && (
-            <Button variant="ghost" size="sm" icon="external" onClick={() => openPage(platform, projectId)}>
-              {MODPACK_CARD_COPY.openOnPlatform(SOURCE_LABEL[platform])}
-            </Button>
-          )
-        }
-      />
+      <CardHeader icon="layers" title={MODPACK_CARD_COPY.title} />
       <KV rows={rows} />
     </Card>
   );
-}
-
-function uncheckedText(platform: Exclude<Platform, "modrinth"> | null): string {
-  return platform === null ? MODPACK_CARD_COPY.notCheckedLocal : MODPACK_CARD_COPY.notCheckedPlatform(SOURCE_LABEL[platform]);
 }

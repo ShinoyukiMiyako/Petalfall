@@ -24,6 +24,7 @@ import {
   type CrashCategoryName,
   type LaunchWarningActionKind,
 } from "../../copy/flows";
+import { PACK_CHECK_COPY } from "../../copy/pack-follow";
 import { JAVA_AUTO, type InstanceSettings, type InstanceSummary } from "../../domain/adapt";
 import { clock, formatDate, formatMemory, formatRelative } from "../../domain/format";
 import { COPY_FEEDBACK_MS } from "../../domain/limits";
@@ -206,6 +207,7 @@ function SummaryCard({ inst, ops, view, report, crashActive, onTab, onRename }: 
   const labels = report.diagnoses.map((d) => crashCategoryLabel(d.category));
   const unique = labels.filter((l, i) => labels.indexOf(l) === i);
   const relative = formatRelative(report.at, now);
+  const checking = view.kind === "checking";
   const rerunning = view.kind === "loading" || view.kind === "running";
   const manual = isManualCrash(report);
   // 停在本页时游戏又跑起来过：这份报告之后已经正常启动过一次。正常退出后要等实例列表重读才知道上次游玩，
@@ -217,9 +219,13 @@ function SummaryCard({ inst, ops, view, report, crashActive, onTab, onRename }: 
   return (
     <Card padding="lg">
       <div ref={reflow} className={styles.summaryBody}>
-        {/* 两种说明各自一个键：换说明时旧的原位淡出、新的淡入；出现或撤走时下面的摘要滑过去 */}
+        {/* 三种说明各自一个键：换说明时旧的原位淡出、新的淡入；出现或撤走时下面的摘要滑过去 */}
         <Appear>
-          {rerunning ? (
+          {checking ? (
+            <Callout key="checking" tone="info">
+              {PACK_CHECK_COPY.checking}
+            </Callout>
+          ) : rerunning ? (
             <Callout key="running" tone="info">
               {CRASH_PAGE_COPY.runningAgain}
             </Callout>

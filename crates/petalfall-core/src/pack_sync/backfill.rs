@@ -8,8 +8,8 @@ use std::collections::HashSet;
 
 use super::hash::Checksum;
 use super::model::{
-    BackfillReport, DesiredFile, DesiredState, DiskFile, DiskSnapshot, PathKey, PlanChoices,
-    Rewrite,
+    BackfillReport, DesiredFile, DesiredState, DiskFile, DiskSnapshot, FileFetch, PathKey,
+    PlanChoices, Rewrite,
 };
 use super::store::{
     Established, HashSource, LedgerFile, Lenient, PackRecord, Provenance, SYNC_STATE_FORMAT,
@@ -71,7 +71,7 @@ pub fn backfill(
             platform: Some(desired_old.binding.platform),
             project_id: Some(desired_old.binding.project_id.clone()),
             version: Some(desired_old.version.clone()),
-            sha512: Some(desired_old.pack.sha512.clone()),
+            sha512: desired_old.pack.sha512.clone(),
             size: Some(desired_old.pack.size),
             // 当初导入的那份包没有留下，只能信平台此刻给的校验值。
             hash_source: Lenient::Known(HashSource::PlatformNow),
@@ -126,6 +126,21 @@ fn ledger_file(
             OnDisk::Unmodified(found) => found.sha1.clone(),
             OnDisk::Modified(_) | OnDisk::Missing => None,
         });
+    let (provenance, project_id, version_id) = match &desired.fetch {
+        FileFetch::CurseForge {
+            project_id,
+            file_id,
+            ..
+        } => (
+            Lenient::Known(Provenance::Platform),
+            Some(project_id.to_string()),
+            Some(file_id.to_string()),
+        ),
+        // Modrinth 与覆盖文件的来源推到第一次更新时与新版本的文件一起批量反查。
+        FileFetch::Remote { .. } | FileFetch::PackEntry(_) => {
+            (Lenient::Known(Provenance::Unknown), None, None)
+        }
+    };
     LedgerFile {
         // 盘上有就照盘上的写法记，落盘时不改玩家那边的大小写。
         path: found.map_or_else(
@@ -141,10 +156,9 @@ fn ledger_file(
         mtime_ms,
         sha512: desired.sha512.clone(),
         sha1,
-        // 来源推到第一次更新时与新版本的文件一起批量反查。
-        provenance: Lenient::Known(Provenance::Unknown),
-        project_id: None,
-        version_id: None,
+        provenance,
+        project_id,
+        version_id,
         from_version: Some(desired_old.version.version_id.clone()),
         kept_away: matches!(state, OnDisk::Missing) && kept_away.contains(&desired.key),
         extra: Default::default(),
@@ -225,8 +239,9 @@ mod tests {
                 url: "https://cdn.modrinth.com/data/1KVo5zza/versions/OldVer01/pack.mrpack".into(),
                 file_name: "pack.mrpack".into(),
                 sha1: Some("0123456789abcdef0123456789abcdef01234567".into()),
-                sha512: "cd".repeat(64),
+                sha512: Some("cd".repeat(64)),
                 size: 4096,
+                send_cdn_credential: false,
             },
             name: "Petal Pack".into(),
             minecraft: "1.20.1".into(),

@@ -3,7 +3,7 @@
 import { MotionConfig } from "framer-motion";
 import { afterEach, describe, expect, it } from "vitest";
 import { render, waitForFrames, type Rendered } from "../test/dom";
-import { AvatarIndicatorLayer, ringGeometry, type AvatarIndicator } from "./InstanceAvatar";
+import { avatarIndicator, AvatarIndicatorLayer, ringGeometry, type AvatarIndicator } from "./InstanceAvatar";
 
 let view: Rendered | undefined;
 afterEach(() => {
@@ -129,5 +129,40 @@ describe("头像状态层", () => {
     await waitForFrames(() => expect(offsetOf()).toBeCloseTo(length * 0.98, 3));
     observer.disconnect();
     expect(offsets.filter((o) => o < length && o > length * 0.98 + 0.01).length).toBeGreaterThan(2);
+  });
+
+  it("启动前检查与启动中共用强调色状态环：40 及以上画环，小尺寸降级为无，进入启动加载时不断开", async () => {
+    const checking = { kind: "checking" as const, since: 1_720_000_000_000 };
+    expect(avatarIndicator(checking, 24)).toEqual({ type: "none" });
+    expect(avatarIndicator(checking, 32)).toEqual({ type: "none" });
+    const ring = avatarIndicator(checking, 40);
+    expect(ring).toEqual({ type: "ring", tone: "accent", progress: 0, track: "checking:1720000000000" });
+    expect(avatarIndicator(checking, 56)).toEqual(ring);
+
+    const { length } = ringGeometry(40);
+    view = render(
+      <MotionConfig reducedMotion="always">
+        <AvatarIndicatorLayer indicator={ring} size={40} />
+      </MotionConfig>,
+    );
+    const svg = view.container.querySelector<SVGElement>('svg[data-tone="accent"]');
+    if (svg === null) throw new Error("检查中应画出强调色状态环");
+    expect(svg.querySelectorAll("path")).toHaveLength(1);
+
+    // 切到加载阶段：同一个强调色环保留在原位并长出填充弧，不先淡出再重建
+    view.rerender(
+      <MotionConfig reducedMotion="always">
+        <AvatarIndicatorLayer indicator={{ type: "ring", tone: "accent", progress: 0.2, track: "launch-1" }} size={40} />
+      </MotionConfig>,
+    );
+    expect(view.container.querySelector<SVGElement>('svg[data-tone="accent"]')).toBe(svg);
+    const fill = svg.querySelectorAll("path")[1];
+    if (fill === undefined) throw new Error("进入加载后应画出填充弧");
+    await waitForFrames(() => expect(Number(fill.getAttribute("stroke-dashoffset"))).toBeCloseTo(length * 0.8, 3));
+
+    // 取消检查回到就绪：环先演退场，不在同一帧移除
+    view.rerender(layer(ring));
+    view.rerender(layer({ type: "none" }));
+    expect(rings()).toHaveLength(1);
   });
 });

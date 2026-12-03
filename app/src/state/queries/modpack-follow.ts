@@ -9,7 +9,7 @@ import { checkModpackUpdate, type ModpackUpdateCheckDto } from "../../ipc/modpac
 import { modpackSyncStatus, type FollowLevel, type ModpackSyncStatusDto } from "../../ipc/modpack-sync";
 import { invalidate, resources, usePeekResource, useResource, type ResourceResult } from "../resource";
 
-export type { ModpackUpdateCheckDto, ModpackVersionBriefDto } from "../../ipc/modpack";
+export type { ModpackUpdateCheckDto, ModpackVersionBriefDto, UnreachableReason } from "../../ipc/modpack";
 
 /** 资源前缀：modpack-update:<实例 id>。 */
 export const MODPACK_UPDATE_RESOURCE = "modpack-update";
@@ -30,11 +30,11 @@ export function useModpackSyncStatus(id: string | null): ResourceResult<ModpackS
   return useResource(id === null ? null : modpackSyncStatusKey(id), () => modpackSyncStatus(need(id)));
 }
 
-/** 这一版只查从 Modrinth 装来、记录齐全、已经装好且完好的整合包实例。 */
+/** 查从平台（Modrinth、CurseForge）装来、记录齐全、已经装好且完好的整合包实例。 */
 export function checksModpackUpdate(inst: Pick<InstanceSummary, "modpack" | "placeholder" | "status">): boolean {
   return (
     inst.modpack !== null &&
-    inst.modpack.platform === "modrinth" &&
+    inst.modpack.platform !== null &&
     inst.modpack.projectId !== null &&
     inst.modpack.versionId !== null &&
     !inst.placeholder &&

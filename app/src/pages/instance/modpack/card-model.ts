@@ -2,15 +2,17 @@
 // 只做推导，不取数、不渲染。版本号这类第三方文字在这里过滤成纯文字（下拉选项与按钮只收纯文字）。
 
 import { EXTRA_LOADER_NAME, LOADER_NAME } from "../../../copy/flows";
+import { PACK_SOURCE_COPY, unreachableText } from "../../../copy/pack-source";
 import type { InstanceSummary } from "../../../domain/adapt";
 import { formatBytes, formatDate } from "../../../domain/format";
 import { thirdPartyPlain } from "../../../domain/third-party-text";
+import type { Platform } from "../../../domain/types";
 import { describeError, networkFailureOf } from "../../../state/errors";
 import type { FollowLevel, ModpackSyncStatusDto, ModpackVersionDto, PackVersionRefDto, PendingApplyDto } from "../../../state/queries/modpack";
-import type { ModpackUpdateCheckDto, ModpackVersionBriefDto } from "../../../state/queries/modpack-follow";
+import type { ModpackUpdateCheckDto, ModpackVersionBriefDto, UnreachableReason } from "../../../state/queries/modpack-follow";
 import type { ResourceResult } from "../../../state/resource";
 import type { SelectOption } from "../../../ui/Select";
-import { MOD_CHANNEL_LABEL, SOURCE_LABEL } from "../copy";
+import { MOD_CHANNEL_LABEL } from "../copy";
 import type { InstanceOps } from "../ops";
 import { MODPACK_CARD_COPY, MODPACK_CHANGES_COPY } from "./copy";
 
@@ -19,9 +21,6 @@ export const MSA_ACCOUNT_URL = "https://account.microsoft.com/security";
 
 /** 同时出现的提示条至多这么多条，按优先级取前几条。 */
 export const NOTICE_LIMIT = 2;
-
-/** 这一步只就地更新 Modrinth 整合包，平台名都是它。 */
-const PLATFORM = SOURCE_LABEL.modrinth;
 
 type ReleaseChannel = ModpackVersionBriefDto["release_channel"];
 
@@ -204,6 +203,8 @@ export type CheckLine =
   | { kind: "newer"; version: string }
   | { kind: "missing" }
   | { kind: "offline" }
+  | { kind: "unreachable"; reason: UnreachableReason }
+  | { kind: "malware" }
   | { kind: "failed"; message: string };
 
 export interface CheckState {
@@ -224,6 +225,10 @@ function fromCheck(check: ModpackUpdateCheckDto): CheckState | null {
         line: check.newer === null ? { kind: "up_to_date" } : { kind: "newer", version: thirdPartyPlain(check.newer.version_number, "version") },
         checkedAt: check.checked_at_ms,
       };
+    case "unreachable":
+      return { line: { kind: "unreachable", reason: check.reason }, checkedAt: null };
+    case "platform_malware":
+      return { line: { kind: "malware" }, checkedAt: check.checked_at_ms };
   }
 }
 
@@ -250,7 +255,7 @@ export function checkState(on: boolean, eligible: boolean, update: ResourceResul
 
 export type CheckTone = "accent" | "warn" | "danger";
 
-export function checkLineText(line: CheckLine): string {
+export function checkLineText(line: CheckLine, platform: Platform = "modrinth"): string {
   switch (line.kind) {
     case "checking":
       return MODPACK_CARD_COPY.checking;
@@ -261,9 +266,13 @@ export function checkLineText(line: CheckLine): string {
     case "newer":
       return MODPACK_CARD_COPY.available(line.version);
     case "missing":
-      return MODPACK_CARD_COPY.currentMissing(PLATFORM);
+      return PACK_SOURCE_COPY.currentMissing(platform);
     case "offline":
-      return MODPACK_CARD_COPY.checkFailed;
+      return PACK_SOURCE_COPY.checkFailed(platform);
+    case "unreachable":
+      return unreachableText(platform, line.reason);
+    case "malware":
+      return PACK_SOURCE_COPY.platformMalwareTitle;
     case "failed":
       return line.message;
   }
@@ -275,7 +284,9 @@ export function checkLineTone(line: CheckLine): CheckTone | null {
       return "accent";
     case "missing":
     case "offline":
+    case "unreachable":
       return "warn";
+    case "malware":
     case "failed":
       return "danger";
     default:
@@ -284,9 +295,15 @@ export function checkLineTone(line: CheckLine): CheckTone | null {
 }
 
 /** 状态行换字时叠在同一格里的候选：固定的几句加上此刻这句（带版本号或后端原文）。 */
-export function checkLineOptions(line: CheckLine): string[] {
-  const fixed = [MODPACK_CARD_COPY.checking, MODPACK_CARD_COPY.upToDate, MODPACK_CARD_COPY.checkFailed, MODPACK_CARD_COPY.checkOff, MODPACK_CARD_COPY.currentMissing(PLATFORM)];
-  return [...new Set([...fixed, checkLineText(line)])];
+export function checkLineOptions(line: CheckLine, platform: Platform = "modrinth"): string[] {
+  const fixed = [
+    MODPACK_CARD_COPY.checking,
+    MODPACK_CARD_COPY.upToDate,
+    PACK_SOURCE_COPY.checkFailed(platform),
+    MODPACK_CARD_COPY.checkOff,
+    PACK_SOURCE_COPY.currentMissing(platform),
+  ];
+  return [...new Set([...fixed, checkLineText(line, platform)])];
 }
 
 // ---------------------------------------------------------------- 其余几行
@@ -321,6 +338,7 @@ export function pendingVersions(pending: PendingApplyDto): { pendingFrom: string
 
 export type CardNotice =
   | { kind: "unfinished"; pending: PendingApplyDto }
+  | { kind: "platform_malware" }
   | { kind: "not_isolated" }
   | { kind: "taken_down" }
   | { kind: "content_changed" }
@@ -337,13 +355,14 @@ function takenDown(status: ModpackSyncStatusDto, check: ModpackUpdateCheckDto | 
 }
 
 /**
- * 卡上的提示条，按优先级：未完成 > 关了版本隔离 > 当前版本被撤下 > 发布后内容被改 > 作者收起 > 其他线有更新的版本，
+ * 卡上的提示条，按优先级：未完成 > 检出恶意 > 关了版本隔离 > 当前版本被撤下 > 发布后内容被改 > 作者收起 > 其他线有更新的版本，
  * 至多取前两条。check 是卡此刻显示的那份检查结果（没有为 undefined）。
  */
 export function cardNotices(status: ModpackSyncStatusDto, inst: Pick<InstanceSummary, "isolated">, check: ModpackUpdateCheckDto | undefined): CardNotice[] {
   const current = status.current;
   const all: (CardNotice | null)[] = [
     status.pending === null ? null : { kind: "unfinished", pending: status.pending },
+    check !== undefined && check.kind === "platform_malware" ? { kind: "platform_malware" } : null,
     inst.isolated === false ? { kind: "not_isolated" } : null,
     takenDown(status, check) ? { kind: "taken_down" } : null,
     current !== null && status.modified_versions.includes(current.version_id) ? { kind: "content_changed" } : null,

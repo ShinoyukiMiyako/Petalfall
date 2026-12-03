@@ -226,6 +226,59 @@ describe("窗口级拖放：外置登录服务器链接", () => {
   });
 });
 
+describe("窗口级拖放：平台整合包链接", () => {
+  const PACK_URL = "https://modrinth.com/modpack/fabulously-optimized/version/5.0.0#petalfall-pack=0123456789abcdef0123456789abcdef";
+  const link = { kind: "pack_link", url: PACK_URL } as const;
+
+  it("拖进链接显示「松开以订阅整合包」；松开后导航到实例库并预填订阅链接，提示收起", async () => {
+    await mount();
+    fire({ type: "enter", content: link });
+    expect(shell.fileDropHint).toBe("pack_link");
+    expect(hintText()).toBe(DROP_COPY.packLinkHint);
+    fire({ type: "drop", content: link });
+    expect(shell.fileDropHint).toBeNull();
+    expect(nav.route).toEqual({ page: "library", subscribe: PACK_URL });
+    expect(nav.canBack).toBe(true);
+  });
+
+  it("拖出窗口：提示收起，不导航", async () => {
+    await mount();
+    fire({ type: "enter", content: link });
+    fire({ type: "leave" });
+    expect(shell.fileDropHint).toBeNull();
+    expect(nav.route).toEqual({ page: "home" });
+  });
+
+  it("有浮层打开或在首次启动向导里：不提示，松开也不导航", async () => {
+    await mount();
+    act(() => shell.openPalette());
+    fire({ type: "enter", content: link });
+    expect(shell.fileDropHint).toBeNull();
+    fire({ type: "drop", content: link });
+    expect(nav.route).toEqual({ page: "home" });
+    view?.unmount();
+
+    bootOverrides(ipc, { firstRun: true });
+    await mount();
+    fire({ type: "enter", content: link });
+    fire({ type: "drop", content: link });
+    expect(shell.fileDropHint).toBeNull();
+    expect(nav.route).toEqual({ page: "home" });
+  });
+
+  it("登记了独占接收方（导入弹窗的投放区）：链接不交给它，外壳也不导航", async () => {
+    await mount();
+    const target = { onEnter: vi.fn(), onLeave: vi.fn(), onDrop: vi.fn() };
+    act(() => void shell.registerFileDrop(target));
+    fire({ type: "enter", content: link });
+    fire({ type: "drop", content: link });
+    expect(target.onEnter).not.toHaveBeenCalled();
+    expect(target.onDrop).not.toHaveBeenCalled();
+    expect(shell.fileDropHint).toBeNull();
+    expect(nav.route).toEqual({ page: "home" });
+  });
+});
+
 describe("窗口级拖放：登记了接收方", () => {
   it("最后登记的接收方独占全部事件，外壳不提示也不导航；注销后外壳恢复处理", async () => {
     await mount();
@@ -314,6 +367,13 @@ describe("窗口级拖放：页面收 .jar", () => {
       await settle();
     });
     expect(launcher.state.login).toMatchObject({ kind: "authlib", dropped: "https://littleskin.cn/api/yggdrasil" });
+    expect(target.onDrop).not.toHaveBeenCalled();
+
+    const packUrl = "https://www.curseforge.com/minecraft/modpacks/rlcraft/files/5512345";
+    fire({ type: "enter", content: { kind: "pack_link", url: packUrl } });
+    expect(shell.fileDropHint).toBe("pack_link");
+    fire({ type: "drop", content: { kind: "pack_link", url: packUrl } });
+    expect(nav.route).toEqual({ page: "library", subscribe: packUrl });
     expect(target.onDrop).not.toHaveBeenCalled();
   });
 

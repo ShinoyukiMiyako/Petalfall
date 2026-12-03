@@ -80,6 +80,11 @@ impl Petalfall {
                     nested: needs_nested(file.path.as_str()),
                 }),
                 FileFetch::Remote { urls } => remote.push((file, urls.as_slice())),
+                FileFetch::CurseForge { download_url, .. } => {
+                    if let Some(url) = download_url {
+                        remote.push((file, std::slice::from_ref(url)));
+                    }
+                }
             }
         }
         let mut facts = match (source, entries.is_empty()) {
@@ -708,8 +713,9 @@ mod tests {
                 url: "https://cdn.modrinth.com/data/AbCd1234/versions/Ver00001/pack.mrpack".into(),
                 file_name: "pack.mrpack".into(),
                 sha1: None,
-                sha512: "0".repeat(128),
+                sha512: Some("0".repeat(128)),
                 size: 0,
+                send_cdn_credential: false,
             },
             name: "测试包".into(),
             minecraft: "1.21.1".into(),

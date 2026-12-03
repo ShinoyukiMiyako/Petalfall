@@ -12,7 +12,7 @@ use std::time::Duration;
 use petalfall_core::plugin::index::{IndexClient, IndexSources};
 use petalfall_core::plugin::revocations::{revocations_to_apply, runtime_switched_off};
 use petalfall_core::plugin::{PluginError, PluginSystem};
-use petalfall_core::revocation::{RevocationList, RevocationSource};
+use petalfall_core::plugin_revocation::{RevocationList, RevocationSource};
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::broadcast::error::RecvError;
 

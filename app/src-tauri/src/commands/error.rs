@@ -317,6 +317,21 @@ pub mod code {
     pub const PLUGIN_INVALID_VIEW: &str = "plugin_invalid_view";
     /// 取不到插件索引且没有缓存。detail：`{ reason }`。
     pub const PLUGIN_INDEX_UNAVAILABLE: &str = "plugin_index_unavailable";
+    /// 整合包的这一版引用了平台上已经不可用的文件。detail：`{ platform, project_id, file_id, state }`，
+    /// state 为 malware / withdrawn / unusable / missing。
+    pub const PACK_FILE_UNAVAILABLE: &str = "pack_file_unavailable";
+    /// 整合包平台链接无效或暂不支持。detail：`{ url, reason }`，reason 为
+    /// not_url / not_https / unknown_host / not_modpack / unrecognized / bad_pack_hash / signed_subscription。
+    pub const PACK_LINK_INVALID: &str = "pack_link_invalid";
+    /// 平台链接片段里的包哈希前缀与实际下载到的整合包不符。detail：`{ expected, actual }`。
+    pub const PACK_HASH_MISMATCH: &str = "pack_hash_mismatch";
+    /// 远程开关暂停了对应范围的整合包跟随或更新。detail：`{ scope, platform }`，scope 为 auto / apply / source，
+    /// platform 仅按平台停用时非空。
+    pub const PACK_UPDATES_SUSPENDED: &str = "pack_updates_suspended";
+    /// 开启自动更新时确认的预览内容与此刻重新计算的不一致。detail：`{ id }`。
+    pub const PACK_PREVIEW_STALE: &str = "pack_preview_stale";
+    /// 目标整合包工程、版本或文件命中吊销列表。detail：`{ id, scope }`，scope 为 project / version / file。
+    pub const PACK_REVOKED: &str = "pack_revoked";
 }
 
 /// 序列化给前端的命令错误。
@@ -719,6 +734,12 @@ fn core_code(err: &CoreError) -> &'static str {
         CoreError::ForeignInstanceInvalid { .. } => code::FOREIGN_INSTANCE_INVALID,
         CoreError::ForeignInstanceUnsupported { .. } => code::FOREIGN_INSTANCE_UNSUPPORTED,
         CoreError::PackSync(e) => pack_sync_code(e),
+        CoreError::PackFileUnavailable { .. } => code::PACK_FILE_UNAVAILABLE,
+        CoreError::PackLinkInvalid { .. } => code::PACK_LINK_INVALID,
+        CoreError::PackHashMismatch { .. } => code::PACK_HASH_MISMATCH,
+        CoreError::PackUpdatesSuspended { .. } => code::PACK_UPDATES_SUSPENDED,
+        CoreError::PackPreviewStale { .. } => code::PACK_PREVIEW_STALE,
+        CoreError::PackRevoked { .. } => code::PACK_REVOKED,
     }
 }
 
@@ -1318,6 +1339,36 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             detail.insert("reason".to_owned(), json!(reason));
         }
         CoreError::PackSync(sync) => pack_sync_detail(sync, &mut detail),
+        CoreError::PackFileUnavailable {
+            platform,
+            project_id,
+            file_id,
+            state,
+        } => {
+            detail.insert("platform".to_owned(), json!(platform));
+            detail.insert("project_id".to_owned(), json!(project_id));
+            detail.insert("file_id".to_owned(), json!(file_id));
+            detail.insert("state".to_owned(), json!(state));
+        }
+        CoreError::PackLinkInvalid { url, reason } => {
+            detail.insert("url".to_owned(), json!(url));
+            detail.insert("reason".to_owned(), json!(reason));
+        }
+        CoreError::PackHashMismatch { expected, actual } => {
+            detail.insert("expected".to_owned(), json!(expected));
+            detail.insert("actual".to_owned(), json!(actual));
+        }
+        CoreError::PackUpdatesSuspended { scope, platform } => {
+            detail.insert("scope".to_owned(), json!(scope));
+            detail.insert("platform".to_owned(), json!(platform));
+        }
+        CoreError::PackPreviewStale { id } => {
+            detail.insert("id".to_owned(), json!(id));
+        }
+        CoreError::PackRevoked { id, scope } => {
+            detail.insert("id".to_owned(), json!(id));
+            detail.insert("scope".to_owned(), json!(scope));
+        }
         _ => {}
     }
     detail
@@ -3222,5 +3273,96 @@ mod tests {
         })
         .into();
         assert!(!unlisted.message.contains("Ver12345"));
+    }
+
+    #[test]
+    fn pack_gate_and_source_errors_map_codes_and_details() {
+        let cases = [
+            (
+                CoreError::PackFileUnavailable {
+                    platform: "curseforge",
+                    project_id: "925200".into(),
+                    file_id: "5512345".into(),
+                    state: "withdrawn",
+                },
+                code::PACK_FILE_UNAVAILABLE,
+                json!({
+                    "platform": "curseforge",
+                    "project_id": "925200",
+                    "file_id": "5512345",
+                    "state": "withdrawn",
+                }),
+            ),
+            (
+                CoreError::PackLinkInvalid {
+                    url: "https://example.com/pack".into(),
+                    reason: "unknown_host",
+                },
+                code::PACK_LINK_INVALID,
+                json!({
+                    "url": "https://example.com/pack",
+                    "reason": "unknown_host",
+                }),
+            ),
+            (
+                CoreError::PackHashMismatch {
+                    expected: "0123456789abcdef0123456789abcdef".into(),
+                    actual: "fedcba9876543210fedcba9876543210".into(),
+                },
+                code::PACK_HASH_MISMATCH,
+                json!({
+                    "expected": "0123456789abcdef0123456789abcdef",
+                    "actual": "fedcba9876543210fedcba9876543210",
+                }),
+            ),
+            (
+                CoreError::PackUpdatesSuspended {
+                    scope: "auto",
+                    platform: None,
+                },
+                code::PACK_UPDATES_SUSPENDED,
+                json!({
+                    "scope": "auto",
+                    "platform": null,
+                }),
+            ),
+            (
+                CoreError::PackUpdatesSuspended {
+                    scope: "source",
+                    platform: Some(petalfall_core::Platform::CurseForge),
+                },
+                code::PACK_UPDATES_SUSPENDED,
+                json!({
+                    "scope": "source",
+                    "platform": "curseforge",
+                }),
+            ),
+            (
+                CoreError::PackPreviewStale {
+                    id: "MyPack".into(),
+                },
+                code::PACK_PREVIEW_STALE,
+                json!({ "id": "MyPack" }),
+            ),
+            (
+                CoreError::PackRevoked {
+                    id: "MyPack".into(),
+                    scope: "version",
+                },
+                code::PACK_REVOKED,
+                json!({
+                    "id": "MyPack",
+                    "scope": "version",
+                }),
+            ),
+        ];
+
+        for (core_err, expected_code, expected_detail) in cases {
+            let message = core_err.to_string();
+            let err: CommandError = core_err.into();
+            assert_eq!(err.code, expected_code, "{message}");
+            assert_eq!(err.message, message);
+            assert_eq!(err.detail, Some(expected_detail), "{message}");
+        }
     }
 }
