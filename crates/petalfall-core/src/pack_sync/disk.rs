@@ -705,10 +705,11 @@ mod tests {
 
     fn desired(files: Vec<DesiredFile>) -> DesiredState {
         DesiredState {
-            binding: Binding {
+            binding: Some(Binding {
                 platform: Platform::Modrinth,
                 project_id: "proj".into(),
-            },
+            }),
+            signed: None,
             version: VersionRef {
                 version_id: "v2".into(),
                 version_number: None,

@@ -31,8 +31,8 @@ use tauri::{AppHandle, State};
 
 use crate::commands::instances::{InstanceActivity, InstanceLocks};
 use crate::commands::pack_gate::{
-    active_revocations_and_switches, ensure_apply_allowed, ensure_source_allowed,
-    ensure_target_not_revoked, instance_platform_binding,
+    active_revocations_and_switches, ensure_apply_allowed, ensure_signed_not_revoked,
+    ensure_source_allowed, ensure_target_not_revoked, instance_platform_binding,
 };
 use crate::commands::tasks::ensure_game_dir;
 use crate::commands::CommandError;
@@ -370,8 +370,10 @@ impl From<PlannedUpdate> for ModpackPlanDto {
             digest,
             pack_bytes,
         } = planned;
-        // 版本标识只有平台一种；以后加了别的，这里编不过，DTO 要跟着定怎么报包的校验值。
-        let VersionKey::Platform { pack_sha512, .. } = plan.target_key;
+        let pack_sha512 = match plan.target_key {
+            VersionKey::Platform { pack_sha512, .. } => pack_sha512,
+            VersionKey::Signed { .. } => String::new(),
+        };
         Self {
             from: plan.from.map(Into::into),
             target: plan.target.into(),
@@ -845,6 +847,8 @@ async fn plan_modpack_update_with_revocations(
             project_id,
             version_id,
         )?;
+    } else {
+        ensure_signed_not_revoked(&snapshot, revocation_list.as_deref(), id).await?;
     }
     let _guard = locks
         .in_dir(snapshot.game_dir())
@@ -981,6 +985,8 @@ async fn update_modpack_with_revocations(
             project_id,
             version_id,
         )?;
+    } else {
+        ensure_signed_not_revoked(&snapshot, revocation_list.as_deref(), id).await?;
     }
     let task = tasks.register(task_id)?;
     let committed = Arc::new(AtomicBool::new(false));
@@ -1100,22 +1106,22 @@ async fn rollback_modpack_with_revocations(
     let snapshot = facade.snapshot().await;
     ensure_game_dir(&snapshot, game_dir)?;
     let journal = journal_path(&snapshot, id)?;
-    // 远程开关不拦回滚；仅当要回到的目标版本或工程命中吊销列表时拒绝。
-    if let (Some(list), Ok(status)) = (
-        revocations.current(facade).await,
-        snapshot.modpack_sync_status(id).await,
-    ) {
-        if let (Some(binding), Some(target)) =
-            (status.binding.as_ref(), status.rollback_target.as_ref())
-        {
-            if target.pack_backup == backup_id {
-                ensure_target_not_revoked(
-                    Some(list.as_ref()),
-                    id,
-                    binding.platform,
-                    &binding.project_id,
-                    &target.version.version_id,
-                )?;
+    // 远程开关不拦回滚；仅当要回到的目标版本、工程或签名密钥命中吊销列表时拒绝。
+    if let Some(list) = revocations.current(facade).await {
+        ensure_signed_not_revoked(&snapshot, Some(list.as_ref()), id).await?;
+        if let Ok(status) = snapshot.modpack_sync_status(id).await {
+            if let (Some(binding), Some(target)) =
+                (status.binding.as_ref(), status.rollback_target.as_ref())
+            {
+                if target.pack_backup == backup_id {
+                    ensure_target_not_revoked(
+                        Some(list.as_ref()),
+                        id,
+                        binding.platform,
+                        &binding.project_id,
+                        &target.version.version_id,
+                    )?;
+                }
             }
         }
     }
@@ -1232,6 +1238,7 @@ async fn finish_modpack_update_with_revocations(
         let (revocation_list, switches) =
             active_revocations_and_switches(facade, revocations, launcher_version).await;
         ensure_apply_allowed(&switches, binding.as_ref().map(|(platform, _)| *platform))?;
+        ensure_signed_not_revoked(&petalfall, revocation_list.as_deref(), id).await?;
         if let (Some(list), Ok(status)) = (
             revocation_list.as_deref(),
             petalfall.modpack_sync_status(id).await,
@@ -2541,6 +2548,7 @@ mod tests {
                     projects: Vec::new(),
                     versions: Vec::new(),
                     hashes: Vec::new(),
+                    signer_keys: Vec::new(),
                     switches: vec![petalfall_core::RevocationKillSwitch {
                         level: petalfall_core::SwitchLevel::StopApply,
                         from: None,
@@ -2631,6 +2639,7 @@ mod tests {
                     projects: Vec::new(),
                     versions: Vec::new(),
                     hashes: Vec::new(),
+                    signer_keys: Vec::new(),
                     switches: vec![petalfall_core::RevocationKillSwitch {
                         level: petalfall_core::SwitchLevel::StopSource(Platform::Modrinth),
                         from: None,
@@ -2667,6 +2676,7 @@ mod tests {
                         },
                     ],
                     hashes: Vec::new(),
+                    signer_keys: Vec::new(),
                     switches: Vec::new(),
                 },
                 Some(1_700_000_000_000),

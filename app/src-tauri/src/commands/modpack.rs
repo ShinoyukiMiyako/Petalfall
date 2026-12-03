@@ -4209,6 +4209,7 @@ mod tests {
                 projects: Vec::new(),
                 versions: Vec::new(),
                 hashes: Vec::new(),
+                signer_keys: Vec::new(),
                 switches: vec![petalfall_core::RevocationKillSwitch {
                     level: petalfall_core::SwitchLevel::StopSource(
                         petalfall_core::Platform::Modrinth,
@@ -4241,6 +4242,7 @@ mod tests {
                     version_id: "VerRevoked".into(),
                 }],
                 hashes: Vec::new(),
+                signer_keys: Vec::new(),
                 switches: Vec::new(),
             },
             Some(1_700_000_000_000),

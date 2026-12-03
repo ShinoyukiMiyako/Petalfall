@@ -183,10 +183,11 @@ mod tests {
 
     fn desired(minecraft: &str, loader: Option<PackLoader>) -> DesiredState {
         DesiredState {
-            binding: Binding {
+            binding: Some(Binding {
                 platform: Platform::Modrinth,
                 project_id: "proj".into(),
-            },
+            }),
+            signed: None,
             version: VersionRef {
                 version_id: "v2".into(),
                 version_number: Some("2.0.0".into()),

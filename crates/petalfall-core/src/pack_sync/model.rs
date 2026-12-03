@@ -2,7 +2,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use petalfall_base::net_guard::HostPolicy;
+use petalfall_modpack::sync_manifest::ReleaseStamp;
 use petalfall_modpack::{OverrideEntry, PackLoader, PackLoaderKind, SafeRelativePath};
 use petalfall_modplatform::Platform;
 use serde::{Deserialize, Serialize};
@@ -51,12 +54,17 @@ pub struct VersionRef {
     pub published_at: Option<String>,
 }
 
-/// 版本的标识：默认档是平台版本 id 加包文件的校验标识（优先 sha512，无 sha512 时退回 `sha1:<值>` 或空串）。进阶档以后另加一种。
+/// 版本的标识：默认档是平台版本 id 加包文件的校验标识（优先 sha512，无 sha512 时退回 `sha1:<值>` 或空串）；
+/// 签名档是单调纪元与序号。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VersionKey {
     Platform {
         version_id: String,
         pack_sha512: String,
+    },
+    Signed {
+        epoch: u64,
+        serial: u64,
     },
 }
 
@@ -127,6 +135,15 @@ impl PackFile {
 pub enum FileFetch {
     /// 清单里的远程文件，按顺序换地址。
     Remote { urls: Vec<String> },
+    /// 自托管签名整合包文件：经受控路由按主机策略、SHA-256 与声明大小硬截断下载。
+    Guarded {
+        urls: Vec<String>,
+        sha256: String,
+        sha1: Option<String>,
+        host_policy: Arc<HostPolicy>,
+        /// 是否经 Modrinth 按 SHA-1 反查核实为平台文件；为假时归属记为整合包自带。
+        platform_verified: bool,
+    },
     /// CurseForge 清单里的远程文件：地址可能为空，下载阶段走平台兜底与认领副本。
     CurseForge {
         project_id: u32,
@@ -137,6 +154,23 @@ pub enum FileFetch {
     },
     /// 包里的覆盖文件（序号、条目名、落点、大小、CRC32，取自本地或远端读到的目录）。
     PackEntry(OverrideEntry),
+}
+
+/// 自托管签名整合包期望状态附带的绑定收尾元数据。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedDesired {
+    pub pack_id: String,
+    pub stamp: ReleaseStamp,
+    pub manifest_url: String,
+    /// 若清单声明了迁址且与当前地址不同，应用成功后将绑定迁至该新地址。
+    pub moved_to: Option<String>,
+    /// 本次确认通过后需并入 `confirmed_hosts` 的非平台主机。
+    pub confirmed_hosts_add: Vec<String>,
+    pub java_major: Option<u32>,
+    /// 本次清单包含的全部可选组 id，应用成功后并入 `known_groups`。
+    pub new_known_groups: Vec<String>,
+    /// 本次生效的已选可选组 id，应用成功后写回 `groups`。
+    pub new_selected_groups: Vec<String>,
 }
 
 /// 落樱在导入时会改写的文件（options.txt 与三份模组默认设置）改写之后是什么样。
@@ -167,7 +201,10 @@ pub struct DesiredFile {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesiredState {
-    pub binding: Binding,
+    /// 平台来源绑定；自托管签名档为 `None`。
+    pub binding: Option<Binding>,
+    /// 自托管签名档元数据；平台整合包为 `None`。
+    pub signed: Option<SignedDesired>,
     pub version: VersionRef,
     pub pack: PackFile,
     /// 清单里的整合包名。
@@ -183,6 +220,10 @@ pub struct DesiredState {
 }
 
 impl DesiredState {
+    pub fn is_signed(&self) -> bool {
+        self.signed.is_some()
+    }
+
     pub fn line(&self) -> PackLine {
         PackLine {
             minecraft: self.minecraft.clone(),
@@ -191,6 +232,12 @@ impl DesiredState {
     }
 
     pub fn key(&self) -> VersionKey {
+        if let Some(signed) = &self.signed {
+            return VersionKey::Signed {
+                epoch: signed.stamp.epoch,
+                serial: signed.stamp.serial,
+            };
+        }
         let pack_sha512 = match (&self.pack.sha512, &self.pack.sha1) {
             (Some(sha512), _) if !sha512.is_empty() => sha512.clone(),
             (_, Some(sha1)) if !sha1.is_empty() => format!("sha1:{sha1}"),
@@ -775,10 +822,11 @@ mod tests {
     fn staging_dir_and_version_key_tolerate_missing_sha512() {
         let version_dir = Path::new("D:/mc/versions/Pack");
         let make = |sha1: Option<&str>, sha512: Option<&str>| DesiredState {
-            binding: Binding {
+            binding: Some(Binding {
                 platform: Platform::CurseForge,
                 project_id: "123".into(),
-            },
+            }),
+            signed: None,
             version: VersionRef {
                 version_id: "456".into(),
                 version_number: None,

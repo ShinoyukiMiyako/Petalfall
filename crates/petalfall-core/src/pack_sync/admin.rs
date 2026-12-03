@@ -34,26 +34,57 @@ use crate::event::{EventSink, InstallPhase};
 use crate::facade::Petalfall;
 use crate::instance_install::{PhaseAnnouncer, now_millis};
 use crate::modpack::{InstanceModpack, natural_versions_of, read_instance_modpack};
+use crate::pack_signed::source::{parse_signed_version_id, signed_version_id};
+use crate::pack_signed::{SignedBinding, read_binding, write_binding};
 
 impl Petalfall {
-    /// 整合包卡要的全部本机状态，不联网。没有 modpack.json 报 [`SyncError::NotPlatformPack`]；本地文件导入的
-    /// 实例照常返回（没有绑定与当前版本，级别缺省为不跟随）。
+    /// 整合包卡要的全部本机状态，不联网。没有 `modpack.json` 且不是签名整合包时报
+    /// [`SyncError::NotPlatformPack`]；本地文件导入与自托管签名档实例照常返回。
     pub async fn modpack_sync_status(&self, id: &str) -> Result<SyncStatus> {
         let dir = self.existing_instance_dir(id).await?;
-        let modpack = require_modpack(&dir, id).await?;
         let state = load_state(&dir).await?;
-        let subscription = load_subscription(&dir).await?;
-        let current = current_version(&modpack, state.as_ref());
         let pending = pending_apply(&dir).await?;
         let backups = backup_usage(&dir).await?;
-        let rollback_target = match &current {
-            Some(current) => rollback_target(&dir, &current.version_id).await?,
-            None => None,
-        };
         // 应用到一半时账本还是旧的，盘上已经换了一部分，拿它标「来自整合包」会标错。
         let managed_mods = match (&pending, &state) {
             (None, Some(state)) => managed_mods(&dir, state).await?,
             _ => Vec::new(),
+        };
+
+        let Some(modpack) = read_instance_modpack(&dir).await? else {
+            let Some(signed) = read_binding(&dir).await? else {
+                return Err(SyncError::NotPlatformPack { id: id.to_owned() }.into());
+            };
+            let current = signed_current_version(&signed, state.as_ref());
+            let rollback_target = match &current {
+                Some(current) => rollback_target(&dir, &current.version_id).await?,
+                None => None,
+            };
+            return Ok(SyncStatus {
+                established: state.as_ref().map(|state| state.established.clone()),
+                binding: None,
+                current,
+                loader: state.as_ref().and_then(|state| state.pack.loader.clone()),
+                minecraft: state.as_ref().map(|state| state.pack.minecraft.clone()),
+                pack_sha512_known: false,
+                level: FollowLevel::Auto,
+                paused: signed
+                    .paused
+                    .then_some(Lenient::Known(PauseReason::Rollback)),
+                delisted: None,
+                modified_versions: Vec::new(),
+                pending,
+                backups,
+                rollback_target,
+                managed_mods,
+            });
+        };
+
+        let subscription = load_subscription(&dir).await?;
+        let current = current_version(&modpack, state.as_ref());
+        let rollback_target = match &current {
+            Some(current) => rollback_target(&dir, &current.version_id).await?,
+            None => None,
         };
         Ok(SyncStatus {
             established: state.as_ref().map(|state| state.established.clone()),
@@ -156,21 +187,35 @@ impl Petalfall {
     pub async fn rollback_bases(&self, id: &str, backup_id: &str) -> Result<Vec<String>> {
         let dir = self.existing_instance_dir(id).await?;
         ensure_no_journal(&dir, id).await?;
-        let modpack = require_modpack(&dir, id).await?;
-        rollback_target_named(&dir, &modpack, backup_id).await?;
+        let current_version_id = match read_instance_modpack(&dir).await? {
+            Some(modpack) => modpack.version_id,
+            None => {
+                let signed = read_binding(&dir)
+                    .await?
+                    .ok_or_else(|| SyncError::NotPlatformPack { id: id.to_owned() })?;
+                let state = load_state(&dir).await?;
+                signed_current_version(&signed, state.as_ref()).map(|v| v.version_id)
+            }
+        };
+        rollback_target_for_version(&dir, current_version_id.as_deref(), backup_id).await?;
         let record = list_backups(&dir)
             .await?
             .into_iter()
             .find(|record| record.backup_id == backup_id)
             .ok_or(SyncError::NoRollbackTarget)?;
-        let before = record
-            .modpack_before
-            .as_ref()
-            .ok_or_else(|| incomplete_backup(&dir, backup_id, "modpack_before"))?;
-        Ok(natural_versions_of(
-            &before.minecraft,
-            before.loader.as_ref(),
-        ))
+        if let Some(before) = record.modpack_before.as_ref() {
+            Ok(natural_versions_of(
+                &before.minecraft,
+                before.loader.as_ref(),
+            ))
+        } else if let Some(ledger) = record.ledger_before.as_ref() {
+            Ok(natural_versions_of(
+                &ledger.pack.minecraft,
+                ledger.pack.loader.as_ref(),
+            ))
+        } else {
+            Err(incomplete_backup(&dir, backup_id, "modpack_before"))
+        }
     }
 
     /// 完成或撤回没做完的更新要占住的基底：日志前后两份 modpack.json 各自的自然版本目录。
@@ -211,10 +256,31 @@ impl Petalfall {
         phases.enter(InstallPhase::ModpackSyncRestore);
         let dir = self.existing_instance_dir(id).await?;
         ensure_no_journal(&dir, id).await?;
-        let modpack = require_modpack(&dir, id).await?;
-        let target = rollback_target_named(&dir, &modpack, backup_id).await?;
-        if !allow_unlisted {
-            let binding = platform_binding(&modpack, id)?;
+        let modpack = read_instance_modpack(&dir).await?;
+        let signed = if modpack.is_none() {
+            Some(
+                read_binding(&dir)
+                    .await?
+                    .ok_or_else(|| SyncError::NotPlatformPack { id: id.to_owned() })?,
+            )
+        } else {
+            None
+        };
+        // 有回滚目标就说明更新过、建过账；账本此刻不在，就没法知道要换下哪些文件。
+        let ledger = load_state(&dir).await?.ok_or(SyncError::NoRollbackTarget)?;
+        let current_version_id = match (&modpack, &signed) {
+            (Some(mp), _) => mp.version_id.clone(),
+            (None, Some(binding)) => {
+                signed_current_version(binding, Some(&ledger)).map(|v| v.version_id)
+            }
+            (None, None) => unreachable!(),
+        };
+        let target =
+            rollback_target_for_version(&dir, current_version_id.as_deref(), backup_id).await?;
+        if let Some(mp) = &modpack
+            && !allow_unlisted
+        {
+            let binding = platform_binding(mp, id)?;
             if !target_visible(self, &binding, &target.version.version_id).await? {
                 return Err(SyncError::RollbackTargetUnlisted {
                     version_id: target.version.version_id.clone(),
@@ -222,12 +288,17 @@ impl Petalfall {
                 .into());
             }
         }
-        // 有回滚目标就说明更新过、建过账；账本此刻不在，就没法知道要换下哪些文件。
-        let ledger = load_state(&dir).await?.ok_or(SyncError::NoRollbackTarget)?;
         let now = now_millis();
         let update_id = now.to_string();
         let (journal, backups) = rollback_journal(
-            &dir, id, &target, &ledger, &modpack, &update_id, task_id, now,
+            &dir,
+            id,
+            &target,
+            &ledger,
+            modpack.as_ref(),
+            &update_id,
+            task_id,
+            now,
         )
         .await?;
         if self.is_cancelled() {
@@ -237,7 +308,15 @@ impl Petalfall {
             self.mark_apply_committed();
         })
         .await?;
-        pause_after_rollback(&dir, now).await?;
+        if let Some(mut binding) = signed {
+            binding.paused = true;
+            if let Some(stamp) = parse_signed_version_id(&outcome.version.version_id) {
+                binding.applied = Some(stamp);
+            }
+            write_binding(&dir, &binding).await?;
+        } else {
+            pause_after_rollback(&dir, now).await?;
+        }
         rotate_backups(&dir, now).await?;
         phases.check()?;
         Ok(outcome)
@@ -261,17 +340,44 @@ impl Petalfall {
         if mode == FinishMode::Complete
             && let Some(journal) = &journal
         {
-            match journal.kind.known() {
-                Some(JournalKind::Rollback) => pause_after_rollback(&dir, now).await?,
-                Some(JournalKind::Update) => {
-                    let downgrade =
-                        is_downgrade_versions(journal.from_version.as_ref(), &journal.to_version);
-                    update_subscription(&dir, |subscription| {
-                        settle_subscription(subscription, &journal.to_version, downgrade, now);
-                    })
-                    .await?;
+            if journal.is_signed() {
+                if let Some(mut binding) = read_binding(&dir).await? {
+                    match journal.kind.known() {
+                        Some(JournalKind::Rollback) => {
+                            binding.paused = true;
+                            if let Some(stamp) =
+                                parse_signed_version_id(&journal.to_version.version_id)
+                            {
+                                binding.applied = Some(stamp);
+                            }
+                            write_binding(&dir, &binding).await?;
+                        }
+                        Some(JournalKind::Update) => {
+                            if let Some(stamp) =
+                                parse_signed_version_id(&journal.to_version.version_id)
+                            {
+                                binding.applied = Some(stamp);
+                            }
+                            write_binding(&dir, &binding).await?;
+                        }
+                        None => {}
+                    }
                 }
-                None => {}
+            } else {
+                match journal.kind.known() {
+                    Some(JournalKind::Rollback) => pause_after_rollback(&dir, now).await?,
+                    Some(JournalKind::Update) => {
+                        let downgrade = is_downgrade_versions(
+                            journal.from_version.as_ref(),
+                            &journal.to_version,
+                        );
+                        update_subscription(&dir, |subscription| {
+                            settle_subscription(subscription, &journal.to_version, downgrade, now);
+                        })
+                        .await?;
+                    }
+                    None => {}
+                }
             }
         }
         // 中断的那次没走到轮换：完成后旧备份可能多出一份，回到上一版的那份 blob 已移回实例。
@@ -364,13 +470,30 @@ fn level_name(level: FollowLevel) -> &'static str {
     }
 }
 
+/// 签名档实例此刻的整合包版本：优先账本记录的称呼，缺失时由绑定 `applied` 构造。
+fn signed_current_version(
+    binding: &SignedBinding,
+    state: Option<&SyncState>,
+) -> Option<VersionRef> {
+    if let Some(version) = state.and_then(|state| state.pack.version.as_ref()) {
+        return Some(version.clone());
+    }
+    let applied = binding.applied.as_ref()?;
+    Some(VersionRef {
+        version_id: signed_version_id(applied),
+        version_number: None,
+        name: None,
+        published_at: None,
+    })
+}
+
 /// 此刻的回滚目标，且正是 `backup_id` 那一份；否则报没有可以回到的上一版（目标已变或已被清掉）。
-async fn rollback_target_named(
+async fn rollback_target_for_version(
     dir: &Path,
-    modpack: &InstanceModpack,
+    current: Option<&str>,
     backup_id: &str,
 ) -> Result<RollbackTarget> {
-    let Some(current) = modpack.version_id.as_deref() else {
+    let Some(current) = current else {
         return Err(SyncError::NoRollbackTarget.into());
     };
     rollback_target(dir, current)

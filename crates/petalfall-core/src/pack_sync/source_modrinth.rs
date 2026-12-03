@@ -169,8 +169,8 @@ impl Petalfall {
                 FileFetch::Remote { urls } => {
                     fetch_rewrite_target(&self.http(), urls, &file.pack, file.size).await?
                 }
-                FileFetch::CurseForge { .. } => {
-                    unreachable!("Modrinth 期望状态里不会出现 CurseForge 文件")
+                FileFetch::CurseForge { .. } | FileFetch::Guarded { .. } => {
+                    unreachable!("Modrinth 期望状态里不会出现 CurseForge 或受控签名档文件")
                 }
             };
             file.rewrite = Some(rewrite_of(file, &bytes, drop_language));
@@ -178,7 +178,8 @@ impl Petalfall {
 
         let manifest = &reader.manifest;
         let desired = DesiredState {
-            binding: binding.clone(),
+            binding: Some(binding.clone()),
+            signed: None,
             version: VersionRef {
                 version_id: version.id.clone(),
                 version_number: Some(version.version_number.clone()),
@@ -798,7 +799,7 @@ mod tests {
 
         let (desired, reader) = petalfall.modrinth_desired(&binding(), "v2").await.unwrap();
 
-        assert_eq!(desired.binding, binding());
+        assert_eq!(desired.binding, Some(binding()));
         assert_eq!(
             desired.version,
             VersionRef {

@@ -10,8 +10,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime};
 
+use petalfall_base::net_guard::HostPolicy;
 use petalfall_download::{CredentialScope, DownloadTask};
 use petalfall_modpack::OverrideEntry;
+use petalfall_modpack::sync_manifest::SyncManifestError;
 use sha1::{Digest, Sha1};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
@@ -32,6 +34,7 @@ use crate::facade::Petalfall;
 use crate::game_lang::{Rewritten, is_rewrite_target, rewrite_pack_bytes};
 use crate::modpack::RemoteDownload;
 use crate::pack_fetch_curseforge::CfFetchItem;
+use crate::pack_signed::SignedSyncError;
 use crate::resources::is_safe_platform_file_name;
 
 /// 暂存目录多久没动过算残留。再慢的一次更新也用不了这么久，不会删到正在用的目录。
@@ -66,6 +69,16 @@ struct RemoteFetch {
     sha1: String,
     size: u64,
     sha512: Option<String>,
+}
+
+/// 一个经受控路由下载的自托管签名整合包文件（SHA-256 + 主机策略 + 声明大小硬截断）。
+struct GuardedFetch {
+    key: PathKey,
+    task: DownloadTask,
+    fallbacks: Vec<String>,
+    sha256: String,
+    sha1: Option<String>,
+    size: u64,
 }
 
 /// 暂存区里校验通过的整合包本体及其本地算出的 SHA-512 与大小。
@@ -182,6 +195,7 @@ impl Petalfall {
             desired.files.iter().map(|file| (&file.key, file)).collect();
         let mut wanted: Vec<&DesiredFile> = Vec::new();
         let mut remote = Vec::new();
+        let mut guarded = Vec::new();
         let mut curseforge = Vec::new();
         let mut entries = Vec::new();
         let mut staged: HashMap<PathKey, StagedFile> = HashMap::new();
@@ -195,6 +209,20 @@ impl Petalfall {
             let blob = staging.blob_path(&file.key);
             match &file.fetch {
                 FileFetch::Remote { urls } => remote.push(remote_fetch(file, urls, blob)?),
+                FileFetch::Guarded {
+                    urls,
+                    sha256,
+                    sha1,
+                    host_policy,
+                    ..
+                } => guarded.push(guarded_fetch(
+                    file,
+                    urls,
+                    sha256,
+                    sha1.as_deref(),
+                    host_policy,
+                    blob,
+                )?),
                 FileFetch::CurseForge {
                     project_id,
                     file_id,
@@ -272,6 +300,48 @@ impl Petalfall {
                         },
                         written: Checksum::sha1(&fetch.sha1),
                         sha1: Some(fetch.sha1),
+                    },
+                );
+            }
+        }
+
+        if !guarded.is_empty() {
+            emit(
+                events,
+                CoreEvent::stage(format!("下载 {} 个整合包文件", guarded.len())),
+            );
+            let downloads = guarded
+                .iter()
+                .map(|fetch| RemoteDownload {
+                    task: fetch.task.clone(),
+                    fallbacks: fetch.fallbacks.clone(),
+                })
+                .collect();
+            self.download_remote(downloads, events).await?;
+            for fetch in guarded {
+                let mark = match fetch.sha1 {
+                    Some(sha1) => FileMark {
+                        sha1,
+                        size: fetch.size,
+                    },
+                    None => mark_file(&fetch.task.dest).await?.ok_or_else(|| {
+                        io_error(
+                            &fetch.task.dest,
+                            std::io::Error::new(
+                                std::io::ErrorKind::NotFound,
+                                "暂存的签名整合包文件不见了",
+                            ),
+                        )
+                    })?,
+                };
+                let sha1 = mark.sha1.clone();
+                staged.insert(
+                    fetch.key,
+                    StagedFile {
+                        blob: fetch.task.dest,
+                        mark,
+                        written: Checksum::sha256(&fetch.sha256),
+                        sha1: Some(sha1),
                     },
                 );
             }
@@ -403,7 +473,9 @@ impl Petalfall {
 
         let drop_language = self.config().follow_system_game_language;
         for file in wanted {
-            if !is_rewrite_target(file.path.as_str()) {
+            if matches!(file.fetch, FileFetch::Guarded { .. })
+                || !is_rewrite_target(file.path.as_str())
+            {
                 continue;
             }
             if let Some(staged_file) = staged.get_mut(&file.key) {
@@ -755,6 +827,42 @@ async fn staged_cf_in_place(
     Ok(None)
 }
 
+fn guarded_fetch(
+    file: &DesiredFile,
+    urls: &[String],
+    sha256: &str,
+    sha1: Option<&str>,
+    host_policy: &Arc<HostPolicy>,
+    blob: PathBuf,
+) -> Result<GuardedFetch> {
+    let Some((first, rest)) = urls.split_first() else {
+        return Err(
+            SignedSyncError::Manifest(SyncManifestError::Invalid(format!(
+                "{} 没有下载地址",
+                file.path.as_str()
+            )))
+            .into(),
+        );
+    };
+    let sha256 = sha256.to_ascii_lowercase();
+    let sha1 = non_empty(sha1).map(str::to_ascii_lowercase);
+    let mut task = DownloadTask::new(first.clone(), blob)
+        .with_sha256(sha256.clone())
+        .with_size(file.size)
+        .with_host_policy(Arc::clone(host_policy));
+    if let Some(expected_sha1) = &sha1 {
+        task = task.with_sha1(expected_sha1.clone());
+    }
+    Ok(GuardedFetch {
+        key: file.key.clone(),
+        task,
+        fallbacks: rest.to_vec(),
+        sha256,
+        sha1,
+        size: file.size,
+    })
+}
+
 fn remote_fetch(file: &DesiredFile, urls: &[String], blob: PathBuf) -> Result<RemoteFetch> {
     let Some((first, rest)) = urls.split_first() else {
         return Err(petalfall_modpack::Error::ManifestInvalid {
@@ -908,6 +1016,7 @@ async fn rewrite_staged(
         .map_err(|source| io_error(&staged.blob, source))?;
     let algo = match file.fetch {
         FileFetch::Remote { .. } | FileFetch::CurseForge { .. } => ChecksumAlgo::Sha1,
+        FileFetch::Guarded { .. } => ChecksumAlgo::Sha256,
         FileFetch::PackEntry(_) => ChecksumAlgo::Crc32,
     };
     staged.mark = mark_bytes(&content);
@@ -1015,10 +1124,11 @@ mod tests {
 
     fn desired(files: Vec<DesiredFile>) -> DesiredState {
         DesiredState {
-            binding: Binding {
+            binding: Some(Binding {
                 platform: Platform::Modrinth,
                 project_id: "proj".into(),
-            },
+            }),
+            signed: None,
             version: VersionRef {
                 version_id: "v2".into(),
                 version_number: None,
@@ -1610,10 +1720,11 @@ mod tests {
         files: Vec<DesiredFile>,
     ) -> DesiredState {
         DesiredState {
-            binding: Binding {
+            binding: Some(Binding {
                 platform: Platform::CurseForge,
                 project_id: "925200".into(),
-            },
+            }),
+            signed: None,
             version: VersionRef {
                 version_id: version_id.into(),
                 version_number: None,

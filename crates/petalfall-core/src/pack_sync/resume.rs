@@ -128,7 +128,9 @@ async fn revert(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Result
         // 应用前还没建账：回到「未建账」。
         None => remove_state(cx.version_dir).await?,
     }
-    write_instance_modpack(cx.version_dir, &journal.modpack_before).await?;
+    if !journal.is_signed() {
+        write_instance_modpack(cx.version_dir, &journal.modpack_before).await?;
+    }
 
     let to = match &journal.from_version {
         Some(from) => from.clone(),

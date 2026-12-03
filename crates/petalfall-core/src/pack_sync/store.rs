@@ -384,6 +384,19 @@ pub struct ApplyJournal {
     pub extra: Extra,
 }
 
+/// 应用日志 `extra` 中标记本次操作属于自托管签名整合包的键名（不写出 `modpack.json`）。
+pub(crate) const JOURNAL_SIGNED_KEY: &str = "signed";
+
+impl ApplyJournal {
+    /// 是否属于自托管签名整合包的更新或回滚（不写入 `modpack.json`）。
+    pub(crate) fn is_signed(&self) -> bool {
+        self.extra
+            .get(JOURNAL_SIGNED_KEY)
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JournalStep {
     /// 相对实例目录的正斜杠路径，或 steps::INSTANCE_JSON_TARGET。

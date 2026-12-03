@@ -438,6 +438,7 @@ mod tests {
             projects: Vec::new(),
             versions: Vec::new(),
             hashes: Vec::new(),
+            signer_keys: Vec::new(),
             switches: Vec::new(),
         }
     }

@@ -3,6 +3,7 @@
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
+use petalfall_base::minisign::SignerKey;
 use petalfall_modplatform::Platform;
 use petalfall_release::order::compare_versions;
 use serde::{Deserialize, Serialize};
@@ -38,6 +39,7 @@ pub struct RevocationList {
     pub projects: Vec<RevokedProject>,
     pub versions: Vec<RevokedVersion>,
     pub hashes: Vec<RevokedHash>,
+    pub signer_keys: Vec<SignerKey>,
     pub switches: Vec<KillSwitch>,
 }
 
@@ -190,6 +192,7 @@ pub fn parse_revocation_list(
         projects: Vec::new(),
         versions: Vec::new(),
         hashes: Vec::new(),
+        signer_keys: Vec::new(),
         switches: Vec::new(),
     };
 
@@ -206,6 +209,7 @@ pub fn parse_revocation_list(
             "project" => parse_project_entry(index, entry, &mut list.projects),
             "version" => parse_version_entry(index, entry, &mut list.versions),
             "file" => parse_file_entry(index, entry, &mut list.hashes),
+            "signer_key" => parse_signer_key_entry(index, entry, &mut list.signer_keys),
             "switch" => parse_switch_entry(index, entry, &mut list.switches),
             other => {
                 tracing::warn!(index, kind = other, "吊销列表包含不认识的条目种类，已跳过");
@@ -309,6 +313,40 @@ fn parse_file_entry(index: usize, entry: &Map<String, Value>, out: &mut Vec<Revo
         return;
     }
     out.push(RevokedHash { sha1, sha512 });
+}
+
+fn parse_signer_key_entry(index: usize, entry: &Map<String, Value>, out: &mut Vec<SignerKey>) {
+    let Some(action) = non_empty_str(entry.get("action")) else {
+        tracing::warn!(index, kind = "signer_key", "吊销条目缺少 action，已跳过");
+        return;
+    };
+    if action != "block" {
+        tracing::warn!(
+            index,
+            kind = "signer_key",
+            action,
+            "吊销条目包含不认识的 action，按 block 处理"
+        );
+    }
+    let Some(raw_key) = non_empty_str(entry.get("public_key")) else {
+        tracing::warn!(
+            index,
+            kind = "signer_key",
+            "吊销条目缺少 public_key，已跳过"
+        );
+        return;
+    };
+    match SignerKey::from_base64(raw_key) {
+        Ok(key) => out.push(key),
+        Err(err) => {
+            tracing::warn!(
+                index,
+                kind = "signer_key",
+                error = %err,
+                "吊销条目 public_key 格式不合法，已跳过"
+            );
+        }
+    }
 }
 
 fn parse_switch_entry(index: usize, entry: &Map<String, Value>, out: &mut Vec<KillSwitch>) {
@@ -456,6 +494,11 @@ impl RevocationList {
             );
             sha1_hit || sha512_hit
         })
+    }
+
+    /// 检查服主签名公钥是否被吊销（按 32 字节公钥比较，不看密钥号）。
+    pub fn is_signer_revoked(&self, key: &SignerKey) -> bool {
+        self.signer_keys.iter().any(|revoked| revoked == key)
     }
 
     /// 计算对当前启动器版本生效的全部远程开关（区间两端闭区间，任一侧缺失均不设限）。
@@ -1017,5 +1060,64 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[test]
+    fn parses_signer_key_entries_and_matches_by_public_key_bytes() {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::STANDARD;
+
+        let revoked_b64 = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+        let revoked_key = SignerKey::from_base64(revoked_b64).unwrap();
+        // 相同 32 字节公钥但不同 8 字节密钥号：仍应视为同一把签名密钥并命中吊销。
+        let mut altered = STANDARD.decode(revoked_b64).unwrap();
+        altered[2] ^= 0xff;
+        let same_pubkey_diff_id = SignerKey::from_base64(&STANDARD.encode(&altered)).unwrap();
+        assert_ne!(revoked_key.key_id_hex(), same_pubkey_diff_id.key_id_hex());
+
+        let other_key = petalfall_base::minisign::generate_key("other")
+            .unwrap()
+            .public;
+        let payload = serde_json::json!({
+            "format": "petalfall-revocations",
+            "serial": 9,
+            "issued_at": "2026-12-20T00:00:00Z",
+            "entries": [
+                {
+                    "kind": "signer_key",
+                    "public_key": revoked_b64,
+                    "action": "block"
+                },
+                {
+                    "kind": "signer_key",
+                    "public_key": other_key.as_base64(),
+                    "action": "future_stricter_action"
+                },
+                {
+                    "kind": "signer_key",
+                    "public_key": "not-a-valid-key",
+                    "action": "block"
+                },
+                {
+                    "kind": "signer_key",
+                    "public_key": revoked_b64
+                },
+                {
+                    "kind": "signer_key",
+                    "action": "block"
+                }
+            ]
+        });
+
+        let list = parse_revocation_list(&serde_json::to_vec(&payload).unwrap()).unwrap();
+        assert_eq!(list.signer_keys.len(), 2);
+        assert!(list.is_signer_revoked(&revoked_key));
+        assert!(list.is_signer_revoked(&same_pubkey_diff_id));
+        assert!(list.is_signer_revoked(&other_key));
+
+        let innocent = petalfall_base::minisign::generate_key("innocent")
+            .unwrap()
+            .public;
+        assert!(!list.is_signer_revoked(&innocent));
     }
 }

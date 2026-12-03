@@ -198,6 +198,28 @@ pub(crate) fn ensure_target_not_revoked(
     Ok(())
 }
 
+/// 检查自托管签名整合包当前绑定的签名密钥是否命中吊销列表；命中时返回 `pack_revoked`（`scope = "signer"`）。
+pub(crate) async fn ensure_signed_not_revoked(
+    petalfall: &Petalfall,
+    revocations: Option<&RevocationList>,
+    instance_id: &str,
+) -> Result<(), CommandError> {
+    let Some(list) = revocations else {
+        return Ok(());
+    };
+    if petalfall
+        .is_instance_signer_revoked(instance_id, list)
+        .await
+    {
+        return Err(CoreError::PackRevoked {
+            id: instance_id.to_owned(),
+            scope: "signer",
+        }
+        .into());
+    }
+    Ok(())
+}
+
 /// 启动游戏前的整合包对齐与吊销检查。
 #[tauri::command]
 pub async fn pack_gate_check(
@@ -243,11 +265,17 @@ pub(crate) async fn pack_gate_check_with(
                 .is_some_and(|value| !value.trim().is_empty())
         })
     });
-    let Some(platform) = platform else {
-        return Ok(PackGateVerdict::Proceed { notice: None });
-    };
+    let is_signed = petalfall_core::pack_signed::read_binding(&dir)
+        .await?
+        .is_some();
+    if platform.is_none() && !is_signed {
+        return Ok(PackGateVerdict::Proceed {
+            notice: None,
+            signed: None,
+        });
+    }
 
-    // 仅在完整检查模式且实例来自平台时尝试补取过期吊销列表；LocalOnly 保持纯本地不联网。
+    // 仅在完整检查模式且实例来自平台或签名档时尝试补取过期吊销列表；LocalOnly 保持纯本地不联网。
     if mode == GateMode::Full {
         let _ = revocations
             .refresh_if_stale(facade, REVOCATION_FETCH_BUDGET)
@@ -256,6 +284,24 @@ pub(crate) async fn pack_gate_check_with(
     let (revocation_list, switches) =
         active_revocations_and_switches(facade, revocations, launcher_version).await;
 
+    // 自托管签名整合包不走预取缓存，也不计入平台不可达记忆期。
+    if is_signed {
+        let result = snapshot
+            .pack_gate(
+                id,
+                mode,
+                GateInputs {
+                    revocations: revocation_list.as_deref(),
+                    switches: &switches,
+                    cached_latest: None,
+                    platform_unreachable: false,
+                },
+            )
+            .await?;
+        return Ok(result.verdict);
+    }
+
+    let platform = platform.expect("已确认存在平台来源");
     let cached_latest = cache.get_latest(snapshot.game_dir(), id, now);
     let platform_unreachable = cache.is_unreachable(platform, now);
 
@@ -339,6 +385,17 @@ pub(crate) async fn pack_gate_prefetch_with(
     };
 
     for id in targets {
+        // 隐私约束：自托管签名整合包绝不参与后台预取或后台轮询，只在点启动与手动检查更新时请求服主服务器。
+        if let Ok(dir) = petalfall.instance_dir(&id) {
+            if petalfall_core::pack_signed::read_binding(&dir)
+                .await
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                continue;
+            }
+        }
         let Ok(status) = petalfall.modpack_sync_status(&id).await else {
             continue;
         };
@@ -626,7 +683,13 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(first, PackGateVerdict::Proceed { notice: None });
+        assert_eq!(
+            first,
+            PackGateVerdict::Proceed {
+                notice: None,
+                signed: None,
+            }
+        );
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
 
         // 十分钟内再查直接复用缓存，不再发平台请求。
@@ -641,7 +704,13 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(second, PackGateVerdict::Proceed { notice: None });
+        assert_eq!(
+            second,
+            PackGateVerdict::Proceed {
+                notice: None,
+                signed: None,
+            }
+        );
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
 
         // 记入平台不可达记忆期并在缓存过期后检查：直接按 Unreachable 放行，不现查平台。
@@ -664,7 +733,8 @@ mod tests {
                 notice: Some(PackGateNotice::Unreachable {
                     platform: Platform::Modrinth,
                     ..
-                })
+                }),
+                ..
             }
         ));
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
@@ -761,6 +831,112 @@ mod tests {
                 current_listed: true,
                 ..
             })
+        ));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn prefetch_strictly_skips_signed_pack_instances_with_zero_requests() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path(), &server.uri());
+        let game_dir = facade.snapshot().await.game_dir().to_path_buf();
+
+        let id = "签名测试服";
+        let inst_dir = game_dir.join("versions").join(id);
+        let meta = store::meta_dir(&inst_dir);
+        std::fs::create_dir_all(&meta).unwrap();
+        std::fs::write(
+            inst_dir.join(format!("{id}.json")),
+            serde_json::to_vec(&json!({ "id": id, "type": "release" })).unwrap(),
+        )
+        .unwrap();
+        let key = petalfall_base::minisign::generate_key("pass").unwrap();
+        let binding = petalfall_core::pack_signed::SignedBinding {
+            schema: petalfall_core::pack_signed::BINDING_SCHEMA,
+            manifest_url: format!("{}/manifest.json", server.uri()),
+            signer: key.public.as_base64().to_owned(),
+            epoch: 1,
+            next_key: None,
+            backup_keys: Vec::new(),
+            mode: petalfall_core::pack_signed::SignedMode::Auto,
+            groups: Vec::new(),
+            known_groups: Vec::new(),
+            confirmed_hosts: Vec::new(),
+            allow_lan: true,
+            paused: false,
+            applied: Some(petalfall_core::pack_signed::ReleaseStamp {
+                epoch: 1,
+                serial: 1,
+            }),
+            recommended_memory_mb: None,
+            java_major: None,
+            subscribed_at: 1_767_225_600,
+        };
+        std::fs::write(
+            meta.join(petalfall_core::pack_signed::BINDING_FILE),
+            serde_json::to_vec_pretty(&binding).unwrap(),
+        )
+        .unwrap();
+
+        let revocations = RevocationState::for_test(String::new(), vec![]);
+        let cache = PackGateCache::default();
+        let now = Instant::now();
+        pack_gate_prefetch_with(
+            &facade,
+            &revocations,
+            &cache,
+            &Version::new(1, 0, 0),
+            None,
+            now,
+        )
+        .await;
+
+        assert!(
+            server.received_requests().await.unwrap().is_empty(),
+            "pack_gate_prefetch 绝不能向签名档服务器发起任何网络请求"
+        );
+        assert!(cache.get_latest(&game_dir, id, now).is_none());
+
+        // 但点启动触发 pack_gate_check 时命中吊销密钥仍立即阻断（且不写缓存）。
+        let revoked_state = RevocationState::with_list(
+            RevocationList {
+                serial: 1,
+                issued_at: "2026-12-20T00:00:00Z".into(),
+                projects: Vec::new(),
+                versions: Vec::new(),
+                hashes: Vec::new(),
+                signer_keys: vec![key.public.clone()],
+                switches: Vec::new(),
+            },
+            Some(1_700_000_000_000),
+        );
+        let verdict = pack_gate_check_with(
+            &facade,
+            &revoked_state,
+            &cache,
+            &Version::new(1, 0, 0),
+            id,
+            GateMode::LocalOnly,
+            now,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            verdict,
+            PackGateVerdict::Blocked {
+                can_roll_back: false,
+                signed: Some(petalfall_core::pack_gate::SignedCheck {
+                    block: Some(petalfall_core::pack_gate::SignedBlock::SignerRevoked),
+                    ..
+                }),
+                ..
+            }
         ));
     }
 }
