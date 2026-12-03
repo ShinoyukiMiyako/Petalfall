@@ -1045,7 +1045,7 @@ fn project_refs_from_ledger(platform: Platform, ledger: &SyncState) -> Vec<Proje
     ledger
         .files
         .iter()
-        .filter(|file| file.provenance == Lenient::Known(Provenance::Platform))
+        .filter(|file| file.provenance != Lenient::Known(Provenance::Bundled))
         .filter_map(|file| {
             file.project_id.as_ref().map(|project_id| ProjectRef {
                 platform,

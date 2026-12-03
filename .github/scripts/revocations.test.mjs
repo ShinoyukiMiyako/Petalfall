@@ -150,12 +150,18 @@ function makeDeps(fetchImpl) {
 describe("初始吊销列表文件", () => {
   it("仓库中的 .github/revocations/revocations.json 符合编号 1 空条目规范且已是规范化字节", () => {
     const raw = readFileSync(INITIAL_LIST_PATH);
+    // Windows 默认 autocrlf 检出可能将索引中的 LF 转为 CRLF，比较规范化字节前统一折为 LF。
+    const normalized = Buffer.from(raw.toString("utf8").replace(/\r\n/g, "\n"), "utf8");
     const info = validateRevocationBytes(raw);
     assert.equal(info.format, REVOCATION_FORMAT);
     assert.equal(info.serial, 1);
     assert.equal(info.entriesCount, 0);
     const built = buildCanonicalRevocations(raw);
-    assert.equal(raw.equals(built.bytes), true, "初始列表应与规范化输出逐字节一致（LF、两空格缩进、末尾换行）");
+    assert.equal(
+      normalized.equals(built.bytes),
+      true,
+      "初始列表应与规范化输出逐字节一致（LF、两空格缩进、末尾换行）",
+    );
   });
 
   it("发布公钥文件 .github/release-updater.pub 密钥号为 aeeab33bdc36d624", () => {

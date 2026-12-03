@@ -4,7 +4,7 @@
 //! （受限包本体已认领到本地暂存位时直接本地读）→ 批量查询引用文件与所属工程元数据 → 按用途判定引用文件
 //! 状态并合并覆盖层（覆盖文件压过同落点的远程文件），同时对导入时会改写的设置文件算出改写后的校验值。
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
@@ -20,8 +20,10 @@ use crate::modpack_summary::RemotePackReader;
 use crate::pack_sync::error::SyncError;
 use crate::pack_sync::hash::{Checksum, ChecksumAlgo, checksum_bytes};
 use crate::pack_sync::model::{
-    Binding, DesiredFile, DesiredState, FileFetch, PackFile, PathKey, Rewrite, VersionRef,
+    Attribution, Attributions, Binding, DesiredFile, DesiredState, FileFetch, PackFile, PathKey,
+    Rewrite, VersionRef,
 };
+use crate::pack_sync::planner::CurseForgeAttributionTargets;
 use crate::pack_sync::policy::policy_for;
 use crate::pack_sync::store::FileOrigin;
 use crate::resources::{
@@ -30,6 +32,9 @@ use crate::resources::{
 
 /// 改写集合里的设置文件读进内存的上限，与 Modrinth 侧保持一致。
 const REWRITE_READ_LIMIT: u64 = 1024 * 1024;
+/// CurseForge 批量归属查询的单片上限。
+const ATTRIBUTION_BATCH: usize = 200;
+const ATTRIBUTION_WHAT: &str = "整合包文件的来源";
 
 /// 构造 CurseForge 整合包期望状态的用途：更新目标对归档/不可用文件零容忍，补账允许已归档引用入账。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,6 +216,90 @@ impl Petalfall {
             overrides.len(),
         );
         Ok((desired, pack_source))
+    }
+
+    /// 批量补全 CurseForge 平台文件的工程标题与发布时刻，供计划阶段区分平台文件、配对改名更新与识别单 Mod 降级。
+    ///
+    /// 任一平台批量请求失败时报 [`SyncError::Unverified`]；账本里已被删除或归档的历史文件在平台响应中缺席时
+    /// 仍保留其工程号与文件号，只缺省标题与发布时刻。
+    pub(crate) async fn curseforge_attribute(
+        &self,
+        targets: &CurseForgeAttributionTargets,
+    ) -> Result<Attributions> {
+        if targets.desired.is_empty() && targets.ledger.is_empty() {
+            return Ok(Attributions::default());
+        }
+        let client = self.curseforge_client().map_err(|err| {
+            tracing::warn!(error = %err, "获取 CurseForge 客户端以查询文件归属失败");
+            CoreError::from(SyncError::Unverified {
+                what: ATTRIBUTION_WHAT.to_owned(),
+            })
+        })?;
+        let file_ids: Vec<u32> = targets
+            .desired
+            .iter()
+            .chain(targets.ledger.iter())
+            .map(|(_, _, file_id)| *file_id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let project_ids: Vec<u32> = targets
+            .desired
+            .iter()
+            .chain(targets.ledger.iter())
+            .map(|(_, project_id, _)| *project_id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+
+        let mut file_dates: HashMap<u32, String> = HashMap::with_capacity(file_ids.len());
+        for batch in file_ids.chunks(ATTRIBUTION_BATCH) {
+            let files = client.get_files(batch).await.map_err(|err| {
+                tracing::warn!(error = %err, "批量查询 CurseForge 文件归属元数据失败");
+                CoreError::from(SyncError::Unverified {
+                    what: ATTRIBUTION_WHAT.to_owned(),
+                })
+            })?;
+            for file in files {
+                if let Some(date) = file.file_date.filter(|date| !date.is_empty()) {
+                    file_dates.insert(file.id, date);
+                }
+            }
+        }
+
+        let mut mod_titles: HashMap<u32, String> = HashMap::with_capacity(project_ids.len());
+        for batch in project_ids.chunks(ATTRIBUTION_BATCH) {
+            let mods = client.get_mods(batch).await.map_err(|err| {
+                tracing::warn!(error = %err, "批量查询 CurseForge 工程归属元数据失败");
+                CoreError::from(SyncError::Unverified {
+                    what: ATTRIBUTION_WHAT.to_owned(),
+                })
+            })?;
+            for project in mods {
+                if !project.name.is_empty() {
+                    mod_titles.insert(project.id, project.name);
+                }
+            }
+        }
+
+        let build = |project_id: u32, file_id: u32| Attribution {
+            project_id: project_id.to_string(),
+            version_id: file_id.to_string(),
+            title: mod_titles.get(&project_id).cloned(),
+            published_at: file_dates.get(&file_id).cloned().unwrap_or_default(),
+        };
+        let mut attributions = Attributions::default();
+        for (key, project_id, file_id) in &targets.desired {
+            attributions
+                .desired
+                .insert(key.clone(), build(*project_id, *file_id));
+        }
+        for (key, project_id, file_id) in &targets.ledger {
+            attributions
+                .ledger
+                .insert(key.clone(), build(*project_id, *file_id));
+        }
+        Ok(attributions)
     }
 }
 
