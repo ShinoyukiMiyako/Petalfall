@@ -1,0 +1,200 @@
+/* 自托管签名整合包卡片：与 ModpackCard 共用相同的纵向结构与行高占位，状态切换不跳动。 */
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-12);
+  min-width: 0;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sk-space-8) var(--sk-space-18);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.fact {
+  display: contents;
+}
+
+.key {
+  color: var(--sk-text-2);
+  white-space: nowrap;
+}
+
+.value {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sk-space-8);
+  min-width: 0;
+  margin: 0;
+  font-weight: var(--sk-w-medium);
+  color: var(--sk-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 放控件的值：按 30px 高占位，避免数据到达或模式切换时把行撑高 */
+.value[data-control] {
+  min-height: 30px;
+  margin: calc((var(--sk-lh-small) - 30px) / 2) 0;
+}
+
+.text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mono {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--sk-mono);
+  font-size: var(--sk-fs-mono);
+  font-weight: var(--sk-w-mono);
+  line-height: var(--sk-lh-mono);
+}
+
+.locked {
+  display: inline-flex;
+  border-radius: var(--sk-r-sm);
+}
+
+/* 状态行与检查时刻：两行高度固定，检查结果到达时下方内容不跳动 */
+.check {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.statusLine {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  font-weight: var(--sk-w-medium);
+  color: var(--sk-text);
+}
+
+.checkLoad {
+  line-height: var(--sk-lh-small);
+}
+
+.checkedAt {
+  min-height: var(--sk-lh-small);
+  margin: 0;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-small);
+}
+
+.accent {
+  color: var(--sk-accent-strong);
+}
+
+.warn {
+  color: var(--sk-warn);
+}
+
+.danger {
+  color: var(--sk-danger);
+}
+
+/* 可选组清单 */
+.groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.groupsTitle {
+  margin: 0;
+  font-size: var(--sk-fs-caption);
+  font-weight: var(--sk-w-medium);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+}
+
+.groupList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.groupRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sk-space-12);
+  min-width: 0;
+}
+
+.groupMain {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  min-width: 0;
+  flex: 1;
+}
+
+.groupSummary {
+  margin: 0;
+  padding-left: var(--sk-space-24);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+}
+
+.groupMeta {
+  flex: none;
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 提示条内部排版 */
+.noticeTitle {
+  display: block;
+  font-weight: var(--sk-w-title);
+  color: var(--sk-text);
+}
+
+.noticeBody {
+  display: block;
+}
+
+.noticeActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sk-space-8);
+  margin-top: var(--sk-space-8);
+}
+
+/* 操作行 */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.spacer {
+  flex: 1;
+}

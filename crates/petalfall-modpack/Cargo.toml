@@ -17,6 +17,8 @@ thiserror = "2"
 tracing = "0.1"
 # 校验整合包清单里的下载地址（只收 https 与白名单主机）。
 url = "2"
+# 解析与写出签名清单里的 RFC 3339 时刻（to_rfc3339_opts 需要 alloc，parse_from_rfc3339 无需额外特性）。
+chrono = { version = "0.4", default-features = false, features = ["alloc"] }
 # 读整合包（.mrpack / CurseForge .zip）。只开纯 Rust 实现的解压后端，规避 Windows 无 C 编译器时的
 # 构建失败：deflate 走 flate2 的纯 Rust 后端，bzip2 0.6 的默认后端是 libbz2-rs-sys（不是 bzip2-sys），
 # lzma / xz 走 lzma-rust2，ppmd、deflate64、legacy-zip（shrink / reduce / implode）各自是纯 Rust crate。

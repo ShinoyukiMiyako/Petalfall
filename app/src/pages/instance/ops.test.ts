@@ -4,7 +4,7 @@ import { instanceFromDto, type InstanceSummary } from "../../domain/adapt";
 import { locksOf } from "../../domain/instance-locks";
 import type { InstanceDto } from "../../ipc/instances";
 import { instanceDto } from "../../test/launcher";
-import { brokenBlockReason, exportReason, moveReason, repairReason } from "./ops";
+import { brokenBlockReason, exportReason, moveReason, publishReason, repairReason } from "./ops";
 
 const idle = { pins: [] as string[], busyTaskInstanceIds: new Set<string>() };
 const LOST = "缺少版本 JSON，且未记录原先安装的内容";
@@ -103,9 +103,19 @@ describe("损坏实例被挡住的原因", () => {
     }
   });
 
-  it("没坏的实例导出与移动照常可用", () => {
+  it("没坏的实例导出、发布与移动照常可用", () => {
     const ready = of({});
     expect(exportReason(ready, null)).toBeUndefined();
+    expect(publishReason(ready, null)).toBeUndefined();
     expect(moveReason(ready, locksOf(ready, false))).toBeUndefined();
+  });
+
+  it("发布为服务器整合包的不可用原因：占位、工作锁与损坏实例", () => {
+    const ready = of({});
+    expect(publishReason({ ...ready, placeholder: true }, null)).toBe("新建的实例尚未安装完成，完成后才能发布");
+    expect(publishReason(ready, "installing")).toBe("安装任务正在写入此实例的文件夹，完成后才能发布");
+    expect(publishReason(ready, "renaming")).toBe("正在重命名此实例，完成后才能发布");
+    expect(publishReason(of({ status: "broken", broken_reason: "缺少客户端 jar" }), null)).toBe("实例文件不完整，修复后才能发布");
+    expect(publishReason(lost(LOST), null)).toBe(`实例文件不完整，无法通过补全修复：${LOST}`);
   });
 });

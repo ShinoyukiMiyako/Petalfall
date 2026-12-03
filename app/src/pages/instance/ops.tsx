@@ -13,6 +13,7 @@ import type { LauncherActions } from "../../state/store";
 import { HERO_COPY, LOCK_REASON, OVERVIEW_COPY } from "./copy";
 import { useDeleteInstance } from "./delete";
 import { workLock, type WorkLock } from "./model";
+import { PUBLISH_LOCK_REASON } from "./publish-copy";
 
 /** 打开文件夹的目标，与状态层动作的入参同一类型。 */
 export type FolderTarget = Parameters<LauncherActions["openFolder"]>[0];
@@ -38,6 +39,8 @@ export interface InstanceOps {
   settingsReason: string | undefined;
   /** 此刻不能导出整合包的原因；能导出为 undefined。菜单项与导出弹窗的主按钮共用它。 */
   exportReason: string | undefined;
+  /** 此刻不能发布为服务器整合包的原因；能发布为 undefined。菜单项与发布弹窗共用它。 */
+  publishReason: string | undefined;
   /** 此刻不能把存档带进整合包的原因；能带为 undefined。 */
   exportSavesReason: string | undefined;
   /** 此刻不能移到别的游戏目录的原因；能移为 undefined。菜单项与移动弹窗的主按钮共用它。 */
@@ -83,6 +86,17 @@ export function exportReason(inst: InstanceSummary, work: WorkLock | null): stri
   if (inst.placeholder) return LOCK_REASON.export.placeholder;
   if (work !== null) return LOCK_REASON.export[work];
   if (inst.status === "broken") return brokenBlockReason(inst, LOCK_REASON.export.broken);
+  return undefined;
+}
+
+/**
+ * 发布为服务器整合包：只读实例目录，与导出整合包同级占用（Modifying）；游戏运行、存档备份与 Mod 改动不挡，
+ * 安装、补全、改名、删除、移动与复制挡住；占位项与损坏实例不可发布。
+ */
+export function publishReason(inst: InstanceSummary, work: WorkLock | null): string | undefined {
+  if (inst.placeholder) return PUBLISH_LOCK_REASON.placeholder;
+  if (work !== null) return PUBLISH_LOCK_REASON[work];
+  if (inst.status === "broken") return brokenBlockReason(inst, PUBLISH_LOCK_REASON.broken);
   return undefined;
 }
 
@@ -214,6 +228,7 @@ export function useInstanceOps(inst: InstanceSummary): InstanceOps {
     folderReason,
     settingsReason,
     exportReason: exportReason(inst, work),
+    publishReason: publishReason(inst, work),
     exportSavesReason: exportSavesReason(inst, busy),
     moveReason: moveReason(inst, locks),
     cloneReason: cloneReason(inst, locks),

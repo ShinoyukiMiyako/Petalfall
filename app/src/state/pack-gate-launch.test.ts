@@ -14,6 +14,7 @@ import { NetworkMonitor } from "./online";
 import { answerPackGate, clearAutoFollowRequest, getPackGatePrompt, resetPackGate } from "./pack-gate";
 import { modpackSyncStatusKey } from "./queries/modpack-follow";
 import { clearModpackVersionRequest, getModpackVersionRequest, resetPackLinkRequests } from "./queries/pack-link";
+import { signedStatusKey } from "./queries/pack-signed-card";
 import { resources } from "./resource";
 import { LauncherStore } from "./store";
 
@@ -397,6 +398,90 @@ describe("更新、确认、下架、吊销与失败通知动作", () => {
       body: PACK_GATE_COPY.detached.body(5),
     });
     expect(callsOf(ipc, "launch_game")).toHaveLength(2);
+  });
+
+  it("签名档实例（无 modpack.json，signedPack=true）走 pack_gate_check，换钥通知展示新指纹，签名吊销选停用调用 unsubscribe_signed(true)", async () => {
+    const SIGNED_ID = "莲华签名服";
+    instances.push(instanceDto(SIGNED_ID, { isolated: true, modpack: null, signed_pack: true }));
+    await store.actions.refreshInstances();
+    await settle();
+
+    // 放行并附带换钥通知：启动游戏并在通知里写明新指纹
+    ipc.overrides.set("pack_gate_check", () => ({
+      kind: "proceed",
+      notice: null,
+      signed: {
+        confirm: [],
+        block: null,
+        notices: [
+          {
+            kind: "signer_rotated",
+            signer: { key: "RWQnew", key_id: "0011223344556677", fingerprint: "cafe babe 1234 5678" },
+          },
+        ],
+      },
+    }));
+    await store.actions.launch(SIGNED_ID);
+    await settle();
+    expect(callsOf(ipc, "pack_gate_check")).toEqual([{ id: SIGNED_ID, mode: "full" }]);
+    expect(callsOf(ipc, "launch_game")).toEqual([expect.objectContaining({ versionId: SIGNED_ID })]);
+    expect(store.getState().toasts.some((t) => t.body?.includes("cafe babe 1234 5678"))).toBe(true);
+
+    // 签名密钥吊销：选 detach 调用 unsubscribe_signed(id, true)，不调 detach_modpack，不启动
+    await finishRunning(SIGNED_ID);
+    ipc.overrides.set("pack_gate_check", () => ({
+      kind: "blocked",
+      cause: { kind: "revoked_project" },
+      can_roll_back: false,
+      signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [] },
+    }));
+    ipc.overrides.set("unsubscribe_signed", () => null);
+    const blocked = store.actions.launch(SIGNED_ID);
+    await settle();
+    answerPackGate("detach");
+    await blocked;
+    await settle();
+    expect(callsOf(ipc, "unsubscribe_signed")).toEqual([{ id: SIGNED_ID, disablePackMods: true }]);
+    expect(callsOf(ipc, "detach_modpack")).toEqual([]);
+    expect(callsOf(ipc, "launch_game")).toHaveLength(1);
+  });
+
+  it("更新完成（modsChanged）与切换游戏目录均会失效 signed-pack-status 缓存", async () => {
+    const SIGNED_ID = "莲华缓存服";
+    instances.push(instanceDto(SIGNED_ID, { isolated: true, modpack: null, signed_pack: true }));
+    await store.actions.refreshInstances();
+    await settle();
+
+    let signedFetches = 0;
+    const stop = resources.subscribe(
+      signedStatusKey(SIGNED_ID),
+      async () => {
+        signedFetches += 1;
+        return null;
+      },
+      () => undefined,
+    );
+    await settle();
+    expect(signedFetches).toBe(1);
+
+    // 签名档自动更新落地后（modsChanged），signed-pack-status 缓存失效重取
+    ipc.overrides.set("pack_gate_check", (args) =>
+      args.mode === "full"
+        ? { kind: "update", version_id: "signed-1-13", version_label: "1.5.0", plan_digest: "dig-s13" }
+        : { kind: "proceed", notice: null },
+    );
+    ipc.overrides.set("update_modpack", () => syncOutcome(SIGNED_ID, "1.5.0"));
+    await store.actions.launch(SIGNED_ID);
+    await settle();
+    expect(signedFetches).toBeGreaterThan(1);
+
+    // 切换游戏目录时同样失效 signed-pack-status
+    const beforeSwitch = signedFetches;
+    ipc.overrides.set("set_game_directory", (args) => ({ game_dir: args.path }));
+    await store.actions.setGameDirectory("D:/OtherGames/.minecraft");
+    await settle();
+    expect(signedFetches).toBeGreaterThan(beforeSwitch);
+    stop();
   });
 });
 

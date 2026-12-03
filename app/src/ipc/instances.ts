@@ -135,6 +135,8 @@ export interface InstanceDto {
   modpack: InstanceModpackDto | null;
   /** 整合包记录读不出来的原因。 */
   modpack_error: string | null;
+  /** 是否为自托管签名清单订阅的实例（由 .petalfall/pack-sync-signed.json 存在与否决定，无 modpack.json）。 */
+  signed_pack?: boolean;
   /** 最近一次崩溃的毫秒时间戳；没崩溃过或记录读不出时为 null。 */
   last_crash_at: number | null;
   /** 崩溃记录读不出来的原因。 */

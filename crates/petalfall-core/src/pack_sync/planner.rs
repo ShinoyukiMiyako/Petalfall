@@ -149,12 +149,13 @@ pub fn content_fact_requests(
         .iter()
         .filter(|file| {
             let path = file.path.as_str();
-            widest_cell(
-                file,
-                index.get(&file.key).copied(),
-                disk.files.get(&file.key),
-            )
-            .places()
+            !matches!(file.fetch, FileFetch::Guarded { .. })
+                && widest_cell(
+                    file,
+                    index.get(&file.key).copied(),
+                    disk.files.get(&file.key),
+                )
+                .places()
                 && platform_attribution(file, attributions).is_none()
                 && policy::path_gate(path).is_none()
                 && (policy::needs_header(path) || policy::needs_nested(path))
@@ -291,6 +292,9 @@ fn on_platform_cdn(file: &DesiredFile) -> bool {
                 })
         }
         FileFetch::CurseForge { .. } => true,
+        FileFetch::Guarded {
+            platform_verified, ..
+        } => *platform_verified,
         FileFetch::PackEntry(_) => false,
     }
 }
@@ -406,8 +410,11 @@ fn merge(input: PlanInput<'_>, line_change: LineChange) -> Result<Plan> {
     files.sort_by_cached_key(|file| PathKey::of(&file.path));
 
     let pack = PackRecord {
-        platform: Some(desired.binding.platform),
-        project_id: Some(desired.binding.project_id.clone()),
+        platform: desired.binding.as_ref().map(|binding| binding.platform),
+        project_id: desired
+            .binding
+            .as_ref()
+            .map(|binding| binding.project_id.clone()),
         version: Some(desired.version.clone()),
         sha512: desired.pack.sha512.clone(),
         size: Some(desired.pack.size),
@@ -504,8 +511,9 @@ fn settle(
     };
 
     let attribution = platform_attribution(file, facts.attributions);
+    let is_guarded = matches!(file.fetch, FileFetch::Guarded { .. });
     let mut placed = cell.places();
-    if placed && attribution.is_none() {
+    if !is_guarded && placed && attribution.is_none() {
         let rule = policy::path_gate(file.path.as_str())
             .or_else(|| facts.content_gates.get(&file.key).copied());
         if let Some(rule) = rule {
@@ -522,39 +530,52 @@ fn settle(
         }
     }
 
-    let (provenance, project_id, version_id) = match attribution {
-        Some(found) => (
-            Lenient::Known(Provenance::Platform),
-            Some(found.project_id.clone()),
-            Some(found.version_id.clone()),
+    let (provenance, project_id, version_id) = match &file.fetch {
+        FileFetch::Guarded {
+            platform_verified, ..
+        } => (
+            Lenient::Known(if *platform_verified {
+                Provenance::Platform
+            } else {
+                Provenance::Bundled
+            }),
+            None,
+            None,
         ),
-        // CurseForge 清单里的远程文件自带平台工程号与文件号，即使本次未重新放入也已知来源为平台。
-        None if !cell.places() && matches!(file.fetch, FileFetch::CurseForge { .. }) => {
-            match &file.fetch {
-                FileFetch::CurseForge {
-                    project_id,
-                    file_id,
-                    ..
-                } => (
-                    Lenient::Known(Provenance::Platform),
-                    Some(project_id.to_string()),
-                    Some(file_id.to_string()),
-                ),
-                _ => unreachable!(),
-            }
-        }
-        // 问过平台而不是平台文件的，与覆盖文件一样是整合包自带的。
-        None if cell.places() || file.origin == FileOrigin::Override => {
-            (Lenient::Known(Provenance::Bundled), None, None)
-        }
-        // 没问过的（不动的文件）：内容没变就沿用账本记的归属。
-        None => match tracked.filter(|tracked| tracked.pack == file.pack) {
-            Some(tracked) => (
-                tracked.provenance.clone(),
-                tracked.project_id.clone(),
-                tracked.version_id.clone(),
+        _ => match attribution {
+            Some(found) => (
+                Lenient::Known(Provenance::Platform),
+                Some(found.project_id.clone()),
+                Some(found.version_id.clone()),
             ),
-            None => (Lenient::Known(Provenance::Unknown), None, None),
+            // CurseForge 清单里的远程文件自带平台工程号与文件号，即使本次未重新放入也已知来源为平台。
+            None if !cell.places() && matches!(file.fetch, FileFetch::CurseForge { .. }) => {
+                match &file.fetch {
+                    FileFetch::CurseForge {
+                        project_id,
+                        file_id,
+                        ..
+                    } => (
+                        Lenient::Known(Provenance::Platform),
+                        Some(project_id.to_string()),
+                        Some(file_id.to_string()),
+                    ),
+                    _ => unreachable!(),
+                }
+            }
+            // 问过平台而不是平台文件的，与覆盖文件一样是整合包自带的。
+            None if cell.places() || file.origin == FileOrigin::Override => {
+                (Lenient::Known(Provenance::Bundled), None, None)
+            }
+            // 没问过的（不动的文件）：内容没变就沿用账本记的归属。
+            None => match tracked.filter(|tracked| tracked.pack == file.pack) {
+                Some(tracked) => (
+                    tracked.provenance.clone(),
+                    tracked.project_id.clone(),
+                    tracked.version_id.clone(),
+                ),
+                None => (Lenient::Known(Provenance::Unknown), None, None),
+            },
         },
     };
 
@@ -573,7 +594,10 @@ fn settle(
         size: expected_size,
         mtime_ms: None,
         sha512: file.sha512.clone(),
-        sha1: None,
+        sha1: match &file.fetch {
+            FileFetch::Guarded { sha1, .. } => sha1.clone(),
+            _ => None,
+        },
         provenance: provenance.clone(),
         project_id: project_id.clone(),
         version_id,
@@ -923,10 +947,11 @@ mod tests {
             let mut files = self.desired.clone();
             files.sort_by(|a, b| a.key.cmp(&b.key));
             DesiredState {
-                binding: Binding {
+                binding: Some(Binding {
                     platform: Platform::Modrinth,
                     project_id: "PACK".into(),
-                },
+                }),
+                signed: None,
                 version: version("v2"),
                 pack: PackFile {
                     url: cdn("pack.mrpack"),

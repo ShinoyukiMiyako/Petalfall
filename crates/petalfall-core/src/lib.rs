@@ -87,6 +87,7 @@ pub mod pack_gate;
 pub mod pack_landing;
 pub mod pack_link;
 pub mod pack_signals;
+pub mod pack_signed;
 mod pack_source_curseforge;
 pub mod pack_sync;
 pub mod playtime;

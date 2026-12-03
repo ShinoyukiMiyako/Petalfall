@@ -51,14 +51,14 @@ const DEFAULT_PACK_VERSION: &str = "1.0.0";
 /// 一次 `/versions?ids=` 带的版本数。接口文档没写上限，id 都拼在查询串里，分批让地址保持在常规长度。
 const VERSIONS_BATCH: usize = 100;
 /// 一次 `/version_files` 带的哈希数。接口文档没写上限，分批让请求体与响应都保持在常规大小。
-const HASHES_BATCH: usize = 500;
+pub(crate) const HASHES_BATCH: usize = 500;
 /// 游戏选项文件，额外项里唯一的单个文件。
 const OPTIONS_FILE: &str = "options.txt";
 /// 存档的占用锁文件。
 const SESSION_LOCK: &str = "session.lock";
 /// 导出的步骤表。表是固定的，每一步都报：哪一步瞬间过去（没有启用的 Mod 时认 Mod 那一步）也照报，
 /// 跳过一步前端写的步号会断档。
-const EXPORT_PHASES: [InstallPhase; 4] = [
+pub(crate) const EXPORT_PHASES: [InstallPhase; 4] = [
     InstallPhase::ExportHash,
     InstallPhase::ExportIdentify,
     InstallPhase::ExportPack,
@@ -363,13 +363,13 @@ impl ExportBlock {
 
 /// 盘上的一个文件与它在包里的落点。
 #[derive(Debug, Clone)]
-struct PlannedFile {
-    path: SafeRelativePath,
-    source: PathBuf,
+pub(crate) struct PlannedFile {
+    pub(crate) path: SafeRelativePath,
+    pub(crate) source: PathBuf,
     /// 预览报的字节数；`content` 有值时是它的长度。
-    size: u64,
+    pub(crate) size: u64,
     /// 包里写的内容与盘上的不同时为规划时定下的内容（见 [`leave_out_filled_lines`]），写包时不再读盘。
-    content: Option<Vec<u8>>,
+    pub(crate) content: Option<Vec<u8>>,
 }
 
 impl PlannedFile {
@@ -384,9 +384,9 @@ impl PlannedFile {
 
 /// 一个额外项收集到的文件。
 #[derive(Debug, Default)]
-struct CollectedExtra {
-    files: Vec<PlannedFile>,
-    skipped: Vec<String>,
+pub(crate) struct CollectedExtra {
+    pub(crate) files: Vec<PlannedFile>,
+    pub(crate) skipped: Vec<String>,
 }
 
 /// 预览与导出共用的规划结果。
@@ -439,16 +439,16 @@ impl ExportPlan {
 
 /// mods 目录里的一个 jar。
 #[derive(Debug, Clone)]
-struct LocalJar {
-    file_name: String,
-    file: PlannedFile,
+pub(crate) struct LocalJar {
+    pub(crate) file_name: String,
+    pub(crate) file: PlannedFile,
 }
 
 /// 算过哈希的启用 jar。
 #[derive(Debug, Clone)]
-struct HashedJar {
-    jar: LocalJar,
-    sha1: String,
+pub(crate) struct HashedJar {
+    pub(crate) jar: LocalJar,
+    pub(crate) sha1: String,
 }
 
 impl Petalfall {
@@ -646,7 +646,7 @@ impl Petalfall {
         Ok(written?)
     }
 
-    fn ensure_not_cancelled(&self) -> Result<()> {
+    pub(crate) fn ensure_not_cancelled(&self) -> Result<()> {
         if self.is_cancelled() {
             return Err(petalfall_modpack::Error::Cancelled.into());
         }
@@ -654,7 +654,7 @@ impl Petalfall {
     }
 
     /// 网络请求不经下载池，自己响应取消：取消后立即放弃等待，不等平台慢慢回。
-    async fn cancellable<T>(&self, work: impl Future<Output = T>) -> Result<T> {
+    pub(crate) async fn cancellable<T>(&self, work: impl Future<Output = T>) -> Result<T> {
         match self.cancel_token() {
             Some(token) => token
                 .run_until_cancelled(work)
@@ -799,13 +799,34 @@ impl Petalfall {
 
     /// 在 Modrinth 上认启用的 jar，分成只写索引的与要打包的两组，各按路径排好。
     #[allow(clippy::type_complexity)]
-    async fn identify_on_modrinth(
+    pub(crate) async fn identify_on_modrinth(
         &self,
         id: &str,
         hashed: Vec<HashedJar>,
         events: Option<&EventSink>,
     ) -> Result<(
         Vec<(ExportIndexedMod, IndexFile)>,
+        Vec<(ExportBundledMod, PlannedFile)>,
+    )> {
+        let (indexed, bundled) = self
+            .identify_on_modrinth_with_status(id, hashed, events)
+            .await?;
+        let indexed = indexed
+            .into_iter()
+            .map(|(item, file, _)| (item, file))
+            .collect();
+        Ok((indexed, bundled))
+    }
+
+    /// 在 Modrinth 上认启用的 jar，并附带 Modrinth 版本的 `status` 字段供发布工具校验可见性。
+    #[allow(clippy::type_complexity)]
+    pub(crate) async fn identify_on_modrinth_with_status(
+        &self,
+        id: &str,
+        hashed: Vec<HashedJar>,
+        events: Option<&EventSink>,
+    ) -> Result<(
+        Vec<(ExportIndexedMod, IndexFile, Option<String>)>,
         Vec<(ExportBundledMod, PlannedFile)>,
     )> {
         let ledger = self.ledger_store(id).load().await?;
@@ -853,6 +874,7 @@ impl Petalfall {
                 Some(entry) => indexed.push((
                     indexed_mod(&jar, version, title, ExportMatch::Ledger),
                     entry,
+                    version.status.clone(),
                 )),
                 None => bundled.push(bundled_mod(jar, BundleReason::Unlisted)),
             }
@@ -878,9 +900,11 @@ impl Petalfall {
                 .and_then(|v| find_file(v, &jar.sha1).map(|f| (v, f)))
                 .and_then(|(v, f)| index_entry(&jar, f).map(|entry| (v, entry)));
             match hit {
-                Some((version, entry)) => {
-                    indexed.push((indexed_mod(&jar, version, None, ExportMatch::Hash), entry))
-                }
+                Some((version, entry)) => indexed.push((
+                    indexed_mod(&jar, version, None, ExportMatch::Hash),
+                    entry,
+                    version.status.clone(),
+                )),
                 None => bundled.push(bundled_mod(jar, reason)),
             }
         }
@@ -892,7 +916,9 @@ impl Petalfall {
 }
 
 /// 判定实例能不能写成整合包，给出 MC 版本与加载器。
-async fn exportable(version: &DiscoveredVersion) -> Result<(String, Option<PackLoader>)> {
+pub(crate) async fn exportable(
+    version: &DiscoveredVersion,
+) -> Result<(String, Option<PackLoader>)> {
     let block = |reason: ExportBlock, loader: Option<String>| CoreError::ModpackExportUnsupported {
         id: version.id.clone(),
         reason,
@@ -942,18 +968,18 @@ async fn exportable(version: &DiscoveredVersion) -> Result<(String, Option<PackL
 
 /// mods 目录直接子项的分类结果。
 #[derive(Debug, Default)]
-struct ModListing {
-    enabled: Vec<LocalJar>,
-    disabled: Vec<LocalJar>,
+pub(crate) struct ModListing {
+    pub(crate) enabled: Vec<LocalJar>,
+    pub(crate) disabled: Vec<LocalJar>,
     /// 启用的 jar 里名字写不进整合包的。
-    skipped: Vec<String>,
+    pub(crate) skipped: Vec<String>,
     /// 停用的 jar 里名字写不进整合包的：没带上停用的 Mod 时它们本来就不进包，不算跳过。
-    disabled_skipped: Vec<String>,
+    pub(crate) disabled_skipped: Vec<String>,
 }
 
 /// 只看 mods 目录直接子项里的普通文件：`*.jar` 启用、`*.jar.disabled` 停用，其余（备份、子目录、
 /// 说明文件）加载器不读，也不导出。与 Mod 列表同一条判定。
-async fn list_mods(mods_dir: &Path) -> Result<ModListing> {
+pub(crate) async fn list_mods(mods_dir: &Path) -> Result<ModListing> {
     let io = |path: &Path, source: std::io::Error| -> CoreError {
         petalfall_base::Error::Io {
             path: path.to_path_buf(),
@@ -1032,7 +1058,7 @@ async fn list_mods(mods_dir: &Path) -> Result<ModListing> {
 }
 
 /// 版本里 sha1 与本地文件相同的那个文件。
-fn find_file<'a>(version: &'a ModrinthVersion, sha1: &str) -> Option<&'a ModrinthFile> {
+pub(crate) fn find_file<'a>(version: &'a ModrinthVersion, sha1: &str) -> Option<&'a ModrinthFile> {
     version.files.iter().find(|f| {
         f.hashes
             .sha1
@@ -1087,7 +1113,7 @@ fn bundled_mod(jar: HashedJar, reason: BundleReason) -> (ExportBundledMod, Plann
 }
 
 /// 路径比较键：按组件、不分大小写（Windows 文件系统）。
-fn path_key(path: &Path) -> String {
+pub(crate) fn path_key(path: &Path) -> String {
     path.components()
         .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
         .collect::<Vec<_>>()
@@ -1138,7 +1164,7 @@ fn collect_extra(
 
 /// 启动器补进模组默认设置的行不随包带走（见 [`FilledLines`]）：包里写去掉它们之后的内容，盘上的文件不动。大小
 /// 跟着换成去掉之后的，预览报的才与写进包里的一致。记账里没有这份文件的不读它。阻塞 IO。
-fn leave_out_filled_lines(
+pub(crate) fn leave_out_filled_lines(
     file: &mut PlannedFile,
     filled: &FilledLines,
 ) -> std::result::Result<(), petalfall_base::Error> {
@@ -1158,7 +1184,7 @@ fn leave_out_filled_lines(
 
 /// 递归收集目录里的普通文件。符号链接与目录联接（Windows 上 `is_symlink` 对两者都为真）一律不跟随：
 /// 跟进去可能走出实例目录，把别的实例乃至整个盘打进包里。
-fn walk(
+pub(crate) fn walk(
     dir: &Path,
     relative: &str,
     excluded: &HashSet<String>,

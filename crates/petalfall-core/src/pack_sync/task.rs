@@ -9,8 +9,11 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use petalfall_base::minisign::SignerKey;
 use petalfall_modpack::PackLoaderKind;
+use petalfall_modpack::sync_manifest::SignedManifest;
 use petalfall_modplatform::Platform;
+use reqwest::Url;
 
 use super::apply::{self, JournalInputs};
 use super::backfill::backfill;
@@ -19,17 +22,17 @@ use super::disk::{self, DiskRequest};
 use super::error::SyncError;
 use super::loader::natural_versions_for;
 use super::model::{
-    Action, Binding, ConfirmReason, DesiredState, DiskSnapshot, LineChange, PackFile, PackLine,
-    PathKey, PlanChoices, PlanItem, PlannedUpdate, StagingDir, SyncOutcome, UpdateRequest,
-    UpdateTarget, VersionRef,
+    Action, Attributions, Binding, ConfirmReason, DesiredState, DiskSnapshot, FileFetch,
+    LineChange, PackFile, PackLine, PathKey, PlanChoices, PlanItem, PlannedUpdate, StagingDir,
+    SyncOutcome, UpdateRequest, UpdateTarget, VersionRef,
 };
 use super::planner::{self, PlanInput};
 use super::policy::DISABLED_SUFFIX;
 use super::probe::{ProbeSource, needs_local};
 use super::staging::{StagedPack, discard_staging, sweep_stale_staging};
 use super::store::{
-    self, HistoryKind, JournalKind, Lenient, ModifiedVersion, Pause, PauseReason, Subscription,
-    SyncState,
+    self, Established, HashSource, HistoryKind, JournalKind, Lenient, ModifiedVersion, PackRecord,
+    Pause, PauseReason, SYNC_STATE_FORMAT, SignedSettlePayload, Subscription, SyncState,
 };
 use super::summary;
 use crate::data_format::GuardMode;
@@ -40,6 +43,14 @@ use crate::instance_install::{PhaseAnnouncer, now_millis};
 use crate::modpack::{InstanceModpack, base_and_loader_phases, read_instance_modpack};
 use crate::modpack_summary::RemotePackReader;
 use crate::pack_desired_curseforge::{DesiredPackSource, DesiredPurpose};
+use crate::pack_signed::source::{
+    SIGNED_NEW_HOSTS_CONFIRM_KEY, consume_signed_host_confirmation,
+    host_policy_with_confirmed_hosts, is_builtin_platform_host, signed_version_id,
+};
+use crate::pack_signed::{
+    SignedBinding, SignedSyncError, read_binding, read_seen_with_fallback, update_binding_in_place,
+};
+use crate::revocation::RevocationList;
 
 impl Petalfall {
     /// 对实例 `id` 算一份更新到 `version_id` 的计划：没有账本的老实例先对着当初导入的那一版补账（只在内存里，更新
@@ -55,15 +66,40 @@ impl Petalfall {
     ) -> Result<PlannedUpdate> {
         until_cancelled(self, async {
             let bound = preflight(self, id).await?;
-            let (desired, source) =
-                desired_with_source(self, &bound.binding, version_id, DesiredPurpose::Target)
+            match &bound.source {
+                BoundSource::Platform { binding, .. } => {
+                    let (desired, source) =
+                        desired_with_source(self, binding, version_id, DesiredPurpose::Target)
+                            .await?;
+                    let content = match &source {
+                        DesiredPackSource::Remote(reader) => ContentSource::Remote(reader),
+                        DesiredPackSource::Local(path) => ContentSource::Local(path),
+                    };
+                    let computed =
+                        compute_plan(self, &bound, &desired, content, choices, events).await?;
+                    Ok(computed.planned)
+                }
+                BoundSource::Signed { binding } => {
+                    let desired = signed_desired_for(
+                        self,
+                        &bound.version_dir,
+                        &bound.name,
+                        binding,
+                        version_id,
+                    )
                     .await?;
-            let content = match &source {
-                DesiredPackSource::Remote(reader) => ContentSource::Remote(reader),
-                DesiredPackSource::Local(path) => ContentSource::Local(path),
-            };
-            let computed = compute_plan(self, &bound, &desired, content, choices, events).await?;
-            Ok(computed.planned)
+                    let computed = compute_plan(
+                        self,
+                        &bound,
+                        &desired,
+                        ContentSource::Signed,
+                        choices,
+                        events,
+                    )
+                    .await?;
+                    Ok(computed.planned)
+                }
+            }
         })
         .await
     }
@@ -72,8 +108,15 @@ impl Petalfall {
     pub async fn begin_modpack_update(&self, id: &str, version_id: &str) -> Result<UpdateTarget> {
         until_cancelled(self, async {
             let bound = preflight(self, id).await?;
-            let desired =
-                desired_for(self, &bound.binding, version_id, DesiredPurpose::Target).await?;
+            let desired = match &bound.source {
+                BoundSource::Platform { binding, .. } => {
+                    desired_for(self, binding, version_id, DesiredPurpose::Target).await?
+                }
+                BoundSource::Signed { binding } => {
+                    signed_desired_for(self, &bound.version_dir, &bound.name, binding, version_id)
+                        .await?
+                }
+            };
             let natural_versions = natural_versions_for(&desired);
             Ok(UpdateTarget {
                 desired,
@@ -99,21 +142,19 @@ impl Petalfall {
         task_id: &str,
         events: Option<&EventSink>,
     ) -> Result<SyncOutcome> {
-        let desired = target.desired;
+        let mut desired = target.desired;
         // 开工时还不知道要不要换加载器，先按不换排；复核出计划后改写还没走到的部分。
         let announcer = PhaseAnnouncer::new(events, update_phases(&LineChange::Same, None));
         announcer.enter(InstallPhase::ModpackSyncPlan);
         let (bound, computed) = until_cancelled(self, async {
             let bound = preflight(self, id).await?;
-            let computed = compute_plan(
-                self,
-                &bound,
-                &desired,
-                ContentSource::Staged,
-                &request.choices,
-                events,
-            )
-            .await?;
+            let content = if desired.is_signed() {
+                ContentSource::Signed
+            } else {
+                ContentSource::Staged
+            };
+            let computed =
+                compute_plan(self, &bound, &desired, content, &request.choices, events).await?;
             Ok((bound, computed))
         })
         .await?;
@@ -124,13 +165,52 @@ impl Petalfall {
             staging,
             staged_pack,
         } = computed;
-        let unconfirmed = summary::unconfirmed(&planned.reasons, &request.confirmed);
+        let mut unconfirmed = summary::unconfirmed(&planned.reasons, &request.confirmed);
         if planned.digest != request.digest || !unconfirmed.is_empty() {
             return Err(SyncError::PlanChanged {
                 digest: planned.digest,
                 unconfirmed,
             }
             .into());
+        }
+        // 签名档存在未确认新主机或迁址时，必须确认后才放开该批下载主机并允许落盘写入 confirmed_hosts/moved_to。
+        if let (BoundSource::Signed { binding }, Some(meta)) = (&bound.source, &desired.signed) {
+            let needs_host_confirm =
+                !meta.confirmed_hosts_add.is_empty() || meta.moved_to.is_some();
+            if needs_host_confirm {
+                let confirmed_by_request = request
+                    .confirmed
+                    .iter()
+                    .any(|key| key == SIGNED_NEW_HOSTS_CONFIRM_KEY);
+                let confirmed_by_gate = !confirmed_by_request
+                    && consume_signed_host_confirmation(
+                        bound.version_dir.as_path(),
+                        &desired.version.version_id,
+                        &planned.digest,
+                        &meta.confirmed_hosts_add,
+                        meta.moved_to.as_deref(),
+                    );
+                if !confirmed_by_request && !confirmed_by_gate {
+                    unconfirmed.push(SIGNED_NEW_HOSTS_CONFIRM_KEY.to_owned());
+                    return Err(SyncError::PlanChanged {
+                        digest: planned.digest,
+                        unconfirmed,
+                    }
+                    .into());
+                }
+                if let Ok(manifest_url) = Url::parse(&binding.manifest_url) {
+                    let upgraded_policy = host_policy_with_confirmed_hosts(
+                        &manifest_url,
+                        binding,
+                        &meta.confirmed_hosts_add,
+                    );
+                    for file in &mut desired.files {
+                        if let FileFetch::Guarded { host_policy, .. } = &mut file.fetch {
+                            *host_policy = std::sync::Arc::clone(&upgraded_policy);
+                        }
+                    }
+                }
+            }
         }
         let PlannedUpdate {
             plan,
@@ -143,7 +223,11 @@ impl Petalfall {
             self.active_revocations(),
             &plan.ledger_after,
         )?;
-        let staged_pack = staged_pack.expect("更新任务复核计划时总先把整包下到暂存区");
+        let staged_pack = if desired.is_signed() {
+            None
+        } else {
+            Some(staged_pack.expect("更新任务复核计划时总先把整包下到暂存区"))
+        };
         let loader_moves = !matches!(plan.line_change, LineChange::Same);
         let announcer = PhaseAnnouncer::resume(
             events,
@@ -160,8 +244,12 @@ impl Petalfall {
         ensure_space(version_dir, staged_bytes(&plan.items)).await?;
 
         announcer.enter(InstallPhase::ModpackSyncFetch);
+        let empty_pack = PathBuf::new();
+        let pack_path = staged_pack
+            .as_ref()
+            .map_or(empty_pack.as_path(), |pack| pack.path.as_path());
         let staged = self
-            .stage_files(&staging, &staged_pack.path, &plan, &desired, events)
+            .stage_files(&staging, pack_path, &plan, &desired, events)
             .await?;
         crate::pack_gate::ensure_staged_not_revoked(
             id,
@@ -186,6 +274,10 @@ impl Petalfall {
         let update_id = now.to_string();
         let history =
             summary::history_entry(&update_id, now, HistoryKind::Update, &plan, &overview);
+        let modpack_before = match &bound.source {
+            BoundSource::Platform { modpack, .. } => Some(modpack.as_ref()),
+            BoundSource::Signed { .. } => None,
+        };
         let (journal, backups) = until_cancelled(
             self,
             apply::build_journal(
@@ -197,11 +289,11 @@ impl Petalfall {
                     kind: JournalKind::Update,
                     plan: &plan,
                     staged: &staged,
-                    staged_pack: Some(&staged_pack),
+                    staged_pack: staged_pack.as_ref(),
                     staging: &staging,
                     loader: loader.as_ref(),
                     ledger_before: Some(&ledger),
-                    modpack_before: &bound.modpack,
+                    modpack_before,
                     desired: &desired,
                     history,
                     now,
@@ -217,13 +309,35 @@ impl Petalfall {
         })
         .await?;
 
-        let downgrade = reasons
-            .iter()
-            .any(|reason| matches!(reason, ConfirmReason::Downgrade { .. }));
-        store::update_subscription(version_dir, |subscription| {
-            settle_subscription(subscription, &desired.version, downgrade, now);
-        })
-        .await?;
+        match &bound.source {
+            BoundSource::Platform { .. } => {
+                let downgrade = reasons
+                    .iter()
+                    .any(|reason| matches!(reason, ConfirmReason::Downgrade { .. }));
+                store::update_subscription(version_dir, |subscription| {
+                    settle_subscription(subscription, &desired.version, downgrade, now);
+                })
+                .await?;
+            }
+            BoundSource::Signed { .. } => {
+                if let Some(signed_meta) = &desired.signed {
+                    let payload = SignedSettlePayload {
+                        stamp: signed_meta.stamp.clone(),
+                        moved_to: signed_meta.moved_to.clone(),
+                        confirmed_hosts_add: signed_meta.confirmed_hosts_add.clone(),
+                        recommended_memory_mb: desired.recommended_ram_mb,
+                        java_major: signed_meta.java_major,
+                        new_known_groups: signed_meta.new_known_groups.clone(),
+                        new_selected_groups: signed_meta.new_selected_groups.clone(),
+                    };
+                    update_binding_in_place(version_dir, |binding| {
+                        apply_signed_settle(binding, &payload);
+                        true
+                    })
+                    .await?;
+                }
+            }
+        }
         rotate_backups(version_dir, now).await?;
         // 暂存区只是这次更新的中间产物，删不掉不影响实例，过期清理会再删一次。
         if let Err(err) = discard_staging(&staging).await {
@@ -235,6 +349,188 @@ impl Petalfall {
         }
         Ok(outcome)
     }
+
+    /// 自托管签名整合包首次订阅后的首次文件对齐：复用对齐引擎的计划、受控下载暂存、应用日志与绑定结算。
+    ///
+    /// 调用方须已持有实例独占锁、完成游戏与加载器基础安装、开启版本隔离并落盘绑定与 `seen`。
+    /// 复用调用方的 [`PhaseAnnouncer`] 顺序播报 `ModpackSyncPlan`、`ModpackSyncFetch`、`ModpackSyncApply`；
+    /// 在下载前与暂存后两道关口核对文件级吊销列表；首次对齐绝不静默并入未确认新主机或迁址地址；
+    /// 清单不含文件时同样通过应用日志落盘 `sync-state.json` 并结算 `binding.applied`。
+    pub(crate) async fn initial_signed_align(
+        &self,
+        id: &str,
+        signed: &SignedManifest,
+        revocations: Option<&RevocationList>,
+        task_id: &str,
+        announcer: &PhaseAnnouncer,
+        events: Option<&EventSink>,
+    ) -> Result<SyncOutcome> {
+        announcer.enter(InstallPhase::ModpackSyncPlan);
+        let (bound, desired, computed) = until_cancelled(self, async {
+            let bound = preflight(self, id).await?;
+            let BoundSource::Signed { binding } = &bound.source else {
+                return Err(SignedSyncError::NotSubscribed(id.to_owned()).into());
+            };
+            let mut desired = self
+                .build_signed_desired(&bound.name, binding, signed, false)
+                .await?;
+            // 首次订阅确认页已将清单非平台主机写入 binding.confirmed_hosts；
+            // 此处不静默并入任何未确认的新主机或 moved_to 迁址地址。
+            if let Some(meta) = desired.signed.as_mut() {
+                meta.confirmed_hosts_add.clear();
+                meta.moved_to = None;
+            }
+            let computed = compute_plan(
+                self,
+                &bound,
+                &desired,
+                ContentSource::Signed,
+                &PlanChoices::default(),
+                events,
+            )
+            .await?;
+            Ok((bound, desired, computed))
+        })
+        .await?;
+
+        let Computed {
+            planned,
+            ledger,
+            staging,
+            ..
+        } = computed;
+        let PlannedUpdate {
+            plan,
+            summary: overview,
+            ..
+        } = planned;
+
+        // 关口 1：下载前先核对计划后账本中非 kept_away 条目的声明哈希是否命中文件级吊销列表。
+        if let Some(list) = revocations {
+            let declared_revoked = plan
+                .ledger_after
+                .files
+                .iter()
+                .filter(|file| !file.kept_away)
+                .any(|file| {
+                    let sha1 = file
+                        .sha1
+                        .as_deref()
+                        .or_else(|| file.pack.as_str().strip_prefix("sha1:"));
+                    list.is_hash_revoked(sha1, file.sha512.as_deref())
+                });
+            if declared_revoked {
+                return Err(CoreError::PackRevoked {
+                    id: id.to_owned(),
+                    scope: "file",
+                });
+            }
+        }
+
+        let version_dir = bound.version_dir.as_path();
+        stop_if_cancelled(self)?;
+        ensure_space(version_dir, staged_bytes(&plan.items)).await?;
+
+        announcer.enter(InstallPhase::ModpackSyncFetch);
+        let staged = self
+            .stage_files(&staging, Path::new(""), &plan, &desired, events)
+            .await?;
+
+        // 关口 2：暂存完成后再核对实算哈希（覆盖清单未声明 sha1 的文件与仅含 sha512 的吊销条目），
+        // 无 sha512 吊销条目时不额外读盘，命中即丢弃暂存并阻断。
+        if let Some(list) = revocations {
+            let check_sha512 = list.hashes.iter().any(|entry| entry.sha512.is_some());
+            for file in staged.files.values() {
+                let mut revoked = list.is_hash_revoked(file.sha1.as_deref(), None);
+                if !revoked && check_sha512 {
+                    let actual_sha512 = petalfall_base::fs::sha512_hex(&file.blob).await?;
+                    revoked = list.is_hash_revoked(file.sha1.as_deref(), Some(&actual_sha512));
+                }
+                if revoked {
+                    let _ = discard_staging(&staging).await;
+                    return Err(CoreError::PackRevoked {
+                        id: id.to_owned(),
+                        scope: "file",
+                    });
+                }
+            }
+        }
+        stop_if_cancelled(self)?;
+
+        announcer.enter(InstallPhase::ModpackSyncApply);
+        let now = now_millis();
+        let update_id = now.to_string();
+        let history =
+            summary::history_entry(&update_id, now, HistoryKind::Update, &plan, &overview);
+        let (journal, backups) = until_cancelled(
+            self,
+            apply::build_journal(
+                version_dir,
+                id,
+                JournalInputs {
+                    update_id: &update_id,
+                    task_id,
+                    kind: JournalKind::Update,
+                    plan: &plan,
+                    staged: &staged,
+                    staged_pack: None,
+                    staging: &staging,
+                    loader: None,
+                    ledger_before: Some(&ledger),
+                    modpack_before: None,
+                    desired: &desired,
+                    history,
+                    now,
+                },
+            ),
+        )
+        .await?;
+        announcer.check()?;
+        stop_if_cancelled(self)?;
+        let outcome = apply::run_journal_with(version_dir, id, journal, backups, || {
+            self.mark_apply_committed();
+        })
+        .await?;
+
+        if let Some(signed_meta) = &desired.signed {
+            let payload = SignedSettlePayload {
+                stamp: signed_meta.stamp.clone(),
+                moved_to: None,
+                confirmed_hosts_add: Vec::new(),
+                recommended_memory_mb: desired.recommended_ram_mb,
+                java_major: signed_meta.java_major,
+                new_known_groups: signed_meta.new_known_groups.clone(),
+                new_selected_groups: signed_meta.new_selected_groups.clone(),
+            };
+            update_binding_in_place(version_dir, |binding| {
+                apply_signed_settle(binding, &payload);
+                true
+            })
+            .await?;
+        }
+        rotate_backups(version_dir, now).await?;
+        if let Err(err) = discard_staging(&staging).await {
+            tracing::warn!(
+                path = %staging.root.display(),
+                error = %err,
+                "删除首次签名整合包对齐的暂存区失败"
+            );
+        }
+        Ok(outcome)
+    }
+}
+
+/// 前置核对过的实例来源。
+enum BoundSource {
+    Platform {
+        modpack: Box<InstanceModpack>,
+        binding: Binding,
+        /// 实例此刻对齐到的整合包版本 id（`modpack.json` 的 `version_id`）。
+        current: String,
+    },
+    Signed {
+        binding: Box<SignedBinding>,
+    },
 }
 
 /// 前置核对过的实例。
@@ -242,13 +538,10 @@ struct Bound {
     /// 实例名，也是版本目录名。
     name: String,
     version_dir: PathBuf,
-    modpack: InstanceModpack,
-    binding: Binding,
-    /// 实例此刻对齐到的整合包版本 id（`modpack.json` 的 `version_id`）。
-    current: String,
+    source: BoundSource,
 }
 
-/// 计划与更新共同的前置：游戏目录的记号、实例在、隔离着、没有没做完的更新、是平台上的整合包。
+/// 计划与更新共同的前置：游戏目录的记号、实例在、隔离着、没有没做完的更新、是平台或自托管签名整合包。
 ///
 /// 隔离着指实例的工作目录就是实例目录：不隔离时游戏读的 `mods/`、`config/` 是别的实例共用的，按这个实例的账本去
 /// 改会改到别人的文件。
@@ -260,6 +553,15 @@ async fn preflight(petalfall: &Petalfall, id: &str) -> Result<Bound> {
         return Err(SyncError::IsolationOff { id: id.to_owned() }.into());
     }
     petalfall.ensure_no_pending_apply(id).await?;
+    if let Some(binding) = read_binding(&version_dir).await? {
+        return Ok(Bound {
+            name: id.to_owned(),
+            version_dir,
+            source: BoundSource::Signed {
+                binding: Box::new(binding),
+            },
+        });
+    }
     let modpack = read_instance_modpack(&version_dir)
         .await?
         .ok_or_else(|| SyncError::NotPlatformPack { id: id.to_owned() })?;
@@ -267,10 +569,92 @@ async fn preflight(petalfall: &Petalfall, id: &str) -> Result<Bound> {
     Ok(Bound {
         name: id.to_owned(),
         version_dir,
-        modpack,
-        binding,
-        current,
+        source: BoundSource::Platform {
+            modpack: Box::new(modpack),
+            binding,
+            current,
+        },
     })
+}
+
+/// 由实例缓存的已验签 `seen` 清单构建签名档期望状态。
+///
+/// 默认传 `include_new_hosts = false`：未确认新主机仅在 `update_modpack` 核验确认通过后放行。
+async fn signed_desired_for(
+    petalfall: &Petalfall,
+    version_dir: &Path,
+    instance_name: &str,
+    binding: &SignedBinding,
+    version_id: &str,
+) -> Result<DesiredState> {
+    let signer = SignerKey::from_base64(&binding.signer).map_err(|err| {
+        SignedSyncError::Manifest(
+            petalfall_modpack::sync_manifest::SyncManifestError::Signature(err),
+        )
+    })?;
+    let manifest_url = Url::parse(&binding.manifest_url)
+        .map_err(|err| SignedSyncError::LinkInvalid(format!("绑定中的清单地址无效：{err}")))?;
+    let Some(seen) = read_seen_with_fallback(
+        version_dir,
+        &signer,
+        &manifest_url,
+        &binding.confirmed_hosts,
+    )
+    .await?
+    else {
+        return Err(SyncError::VersionUnavailable {
+            version_id: version_id.to_owned(),
+        }
+        .into());
+    };
+    if signed_version_id(&seen.manifest.release.stamp) != version_id {
+        return Err(SyncError::VersionUnavailable {
+            version_id: version_id.to_owned(),
+        }
+        .into());
+    }
+    petalfall
+        .build_signed_desired(instance_name, binding, &seen, false)
+        .await
+}
+
+/// 签名档对齐（或中断续做 `Complete`）成功后统一结算绑定：写已应用戳、推荐内存/Java、解除暂停、
+/// 并入已确认主机与可选组、落定迁址地址（保留旧主机于 `confirmed_hosts`，且绝不借迁址放大 `allow_lan`）。
+pub(crate) fn apply_signed_settle(binding: &mut SignedBinding, payload: &SignedSettlePayload) {
+    binding.applied = Some(payload.stamp.clone());
+    binding.recommended_memory_mb = payload.recommended_memory_mb;
+    binding.java_major = payload.java_major;
+    binding.paused = false;
+    for host in &payload.confirmed_hosts_add {
+        if !is_builtin_platform_host(host)
+            && !binding
+                .confirmed_hosts
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(host))
+        {
+            binding.confirmed_hosts.push(host.to_ascii_lowercase());
+        }
+    }
+    if let Some(moved_to) = &payload.moved_to {
+        // 保留旧清单地址主机在 confirmed_hosts 中，使旧 seen.json 在新址发版前仍可通过重验并支持缺文件修复。
+        if let Ok(old_url) = Url::parse(&binding.manifest_url)
+            && let Some(old_host) = old_url.host_str()
+            && !is_builtin_platform_host(old_host)
+            && !binding
+                .confirmed_hosts
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(old_host))
+        {
+            binding.confirmed_hosts.push(old_host.to_ascii_lowercase());
+        }
+        binding.manifest_url = moved_to.clone();
+    }
+    for group_id in &payload.new_known_groups {
+        if !binding.known_groups.contains(group_id) {
+            binding.known_groups.push(group_id.clone());
+        }
+    }
+    binding.groups = payload.new_selected_groups.clone();
 }
 
 /// `modpack.json` 里的平台来源与当前版本。本地文件导入的、记录缺工程或版本 id 的不是平台整合包。
@@ -355,6 +739,8 @@ enum ContentSource<'a> {
     Local(&'a Path),
     /// 更新任务：后面暂存文件总要用整包，一开始就下好，一律读本地。
     Staged,
+    /// 自托管签名整合包：没有外层包文件，不走内容探测。
+    Signed,
 }
 
 /// 算好的计划，连同更新任务接着要用的事实。
@@ -386,74 +772,94 @@ async fn compute_plan(
                 .stage_pack_verified(&staging, &desired.pack, events)
                 .await?,
         ),
-        ContentSource::Remote(_) | ContentSource::Local(_) => None,
+        ContentSource::Remote(_) | ContentSource::Local(_) | ContentSource::Signed => None,
     };
     let subscription = store::load_subscription(version_dir).await?;
     let modified: &[ModifiedVersion] = subscription.as_ref().map_or(&[], |subscription| {
         subscription.modified_versions.as_slice()
     });
 
-    let (ledger, backfill_report, disk) = match store::load_state(version_dir).await? {
-        Some(ledger) => {
-            let requests = disk::requests_for(desired, Some(&ledger));
-            let disk = disk::snapshot(version_dir, &requests, Some(&ledger)).await?;
-            (ledger, None, disk)
-        }
-        None => {
-            let imported = match desired_for(
-                petalfall,
-                &bound.binding,
-                &bound.current,
-                DesiredPurpose::Backfill,
-            )
-            .await
-            {
-                Err(CoreError::PackSync(SyncError::VersionUnavailable { .. })) => {
-                    return Err(SyncError::BackfillUnavailable {
-                        version_id: bound.current.clone(),
-                    }
-                    .into());
+    let (ledger, backfill_report, disk) =
+        match store::load_state(version_dir).await? {
+            Some(ledger) => {
+                let requests = disk::requests_for(desired, Some(&ledger));
+                let disk = disk::snapshot(version_dir, &requests, Some(&ledger)).await?;
+                (ledger, None, disk)
+            }
+            None => match &bound.source {
+                BoundSource::Platform {
+                    binding, current, ..
+                } => {
+                    let imported =
+                        match desired_for(petalfall, binding, current, DesiredPurpose::Backfill)
+                            .await
+                        {
+                            Err(CoreError::PackSync(SyncError::VersionUnavailable { .. })) => {
+                                return Err(SyncError::BackfillUnavailable {
+                                    version_id: current.clone(),
+                                }
+                                .into());
+                            }
+                            other => other?,
+                        };
+                    let read =
+                        disk::snapshot(version_dir, &disk::requests_for(&imported, None), None)
+                            .await?;
+                    let (ledger, report) = backfill(&imported, &read, choices, now_millis());
+                    let disk = snapshot_after_backfill(version_dir, desired, &ledger, read).await?;
+                    (ledger, Some(report), disk)
                 }
-                other => other?,
-            };
-            let read =
-                disk::snapshot(version_dir, &disk::requests_for(&imported, None), None).await?;
-            let (ledger, report) = backfill(&imported, &read, choices, now_millis());
-            let disk = snapshot_after_backfill(version_dir, desired, &ledger, read).await?;
-            (ledger, Some(report), disk)
-        }
-    };
+                BoundSource::Signed { .. } => {
+                    let empty = SyncState {
+                        format: SYNC_STATE_FORMAT,
+                        established: Lenient::Known(Established::Import),
+                        established_at: now_millis(),
+                        pack: PackRecord {
+                            platform: None,
+                            project_id: None,
+                            version: None,
+                            sha512: None,
+                            size: None,
+                            hash_source: Lenient::Known(HashSource::Computed),
+                            minecraft: desired.minecraft.clone(),
+                            loader: desired.loader.clone(),
+                            extra: Default::default(),
+                        },
+                        files: Vec::new(),
+                        extra: Default::default(),
+                    };
+                    let requests = disk::requests_for(desired, Some(&empty));
+                    let disk = disk::snapshot(version_dir, &requests, Some(&empty)).await?;
+                    (empty, None, disk)
+                }
+            },
+        };
     let backfilled = backfill_report.is_some();
 
-    let from = match &ledger.pack.version {
-        Some(version) => Some(
-            with_published_at(
-                petalfall,
-                &bound.binding,
-                &ledger,
-                version.clone(),
-                modified,
-            )
-            .await?,
-        ),
-        None => None,
+    let from = match (&bound.source, &ledger.pack.version) {
+        (BoundSource::Platform { binding, .. }, Some(version)) => {
+            Some(with_published_at(petalfall, binding, &ledger, version.clone(), modified).await?)
+        }
+        (BoundSource::Signed { .. }, Some(version)) => Some(version.clone()),
+        (_, None) => None,
     };
-    let attributions = match bound.binding.platform {
-        Platform::Modrinth => {
+    let attributions = match &bound.source {
+        BoundSource::Platform { binding, .. } if binding.platform == Platform::Modrinth => {
             petalfall
                 .modrinth_attribute(&planner::attribution_requests(desired, &ledger, &disk))
                 .await?
         }
-        Platform::CurseForge => {
+        BoundSource::Platform { binding, .. } if binding.platform == Platform::CurseForge => {
             petalfall
                 .curseforge_attribute(&planner::curseforge_attribution_targets(
                     desired, &ledger, &disk,
                 ))
                 .await?
         }
+        BoundSource::Platform { .. } | BoundSource::Signed { .. } => Attributions::default(),
     };
     let keys = planner::content_fact_requests(desired, &ledger, &disk, &attributions);
-    let content_gates = if keys.is_empty() {
+    let content_gates = if keys.is_empty() || matches!(content, ContentSource::Signed) {
         HashMap::new()
     } else {
         match content {
@@ -473,6 +879,7 @@ async fn compute_plan(
                     .probe_pack_content(desired, &keys, ProbeSource::Local(path), &staging, events)
                     .await?
             }
+            ContentSource::Signed => HashMap::new(),
             _ => {
                 let staged = match staged_pack.take() {
                     Some(staged) => staged,
@@ -516,7 +923,7 @@ async fn compute_plan(
     let overview = summary::summarize(&plan, &disk, recently_delisted);
     let digest = summary::digest(&plan, choices);
     let pack_bytes = match content {
-        ContentSource::Local(_) => 0,
+        ContentSource::Local(_) | ContentSource::Signed => 0,
         ContentSource::Remote(_) | ContentSource::Staged => {
             pack_bytes_to_fetch(&staging, &desired.pack).await?
         }
@@ -1829,7 +2236,10 @@ mod tests {
             .begin_modpack_update("CF包", "7002")
             .await
             .unwrap();
-        assert_eq!(target.desired.binding.platform, Platform::CurseForge);
+        assert_eq!(
+            target.desired.binding.as_ref().map(|b| b.platform),
+            Some(Platform::CurseForge)
+        );
         assert_eq!(target.desired.version.version_id, "7002");
         assert_eq!(target.natural_versions, ["test-2"]);
     }
@@ -2332,5 +2742,476 @@ mod tests {
             "版本链接应携带前 32 位十六进制包哈希：{}",
             link.url
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn signed_pack_end_to_end_update_status_and_rollback_without_modpack_json() {
+        let server = MockServer::start().await;
+        let mod_v1 = b"signed-mod-v1-bytes";
+        let mod_v2 = b"signed-mod-v2-bytes";
+        let sha256_v1 = {
+            let cs = crate::pack_sync::hash::checksum_bytes(mod_v1, ChecksumAlgo::Sha256);
+            cs.as_str().strip_prefix("sha256:").unwrap().to_owned()
+        };
+        let sha256_v2 = {
+            let cs = crate::pack_sync::hash::checksum_bytes(mod_v2, ChecksumAlgo::Sha256);
+            cs.as_str().strip_prefix("sha256:").unwrap().to_owned()
+        };
+
+        Mock::given(method("GET"))
+            .and(path(format!("/files/{}/{}", &sha256_v1[..2], sha256_v1)))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(mod_v1.as_slice()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/files/{}/{}", &sha256_v2[..2], sha256_v2)))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(mod_v2.as_slice()))
+            .mount(&server)
+            .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mut petalfall = petalfall_at(tmp.path());
+        petalfall.set_isolation_policy(IsolationPolicy::All);
+        let id = "签名包";
+        write_version(petalfall.game_dir(), id, &vanilla_json("1.21.1"));
+        let version_dir = petalfall.game_dir().join("versions").join(id);
+
+        let key = petalfall_base::minisign::generate_key("pass").unwrap();
+        let manifest_url = Url::parse(&format!("{}/manifest.json", server.uri())).unwrap();
+        let files_base = format!("{}/files/", server.uri());
+
+        let sign_v = |serial: u64, sha256: &str, size: u64, moved_to: Option<&str>| {
+            let mut body = serde_json::json!({
+                "format": "petalfall-sync",
+                "requires": ["sync@1"],
+                "pack": { "id": "lotus", "name": "莲花服" },
+                "release": { "epoch": 1, "serial": serial, "version": format!("1.{serial}.0") },
+                "game": { "minecraft": "1.21.1" },
+                "recommended": { "memory_mb": 6144, "java_major": 21 },
+                "files_base": files_base,
+                "hosts": ["extra.lotus.example.org"],
+                "files": [{
+                    "path": "mods/core.jar",
+                    "sha256": sha256,
+                    "size": size,
+                    "policy": "managed"
+                }]
+            });
+            if let Some(to) = moved_to {
+                body["moved_to"] = serde_json::json!(to);
+            }
+            let bytes = serde_json::to_vec_pretty(&body).unwrap();
+            let parsed =
+                petalfall_modpack::sync_manifest::parse_sync_manifest(&bytes, &manifest_url)
+                    .unwrap();
+            let comment = petalfall_modpack::sync_manifest::trusted_comment_for(&parsed);
+            let sig =
+                petalfall_base::minisign::sign_detached(&key.secret, "pass", &bytes, &comment)
+                    .unwrap();
+            petalfall_modpack::sync_manifest::open_signed_manifest(
+                &bytes,
+                &sig,
+                &key.public,
+                &manifest_url,
+            )
+            .unwrap()
+        };
+
+        let binding = SignedBinding {
+            schema: crate::pack_signed::BINDING_SCHEMA,
+            manifest_url: manifest_url.to_string(),
+            signer: key.public.as_base64().to_owned(),
+            epoch: 1,
+            next_key: None,
+            backup_keys: Vec::new(),
+            mode: crate::pack_signed::SignedMode::Auto,
+            groups: Vec::new(),
+            known_groups: Vec::new(),
+            confirmed_hosts: Vec::new(),
+            allow_lan: true,
+            paused: false,
+            applied: None,
+            recommended_memory_mb: None,
+            java_major: None,
+            subscribed_at: 1_767_225_600,
+        };
+        crate::pack_signed::write_binding(&version_dir, &binding)
+            .await
+            .unwrap();
+
+        // 1. 首次对齐到 v1（无 modpack.json，无既有账本）。
+        let seen_v1 = sign_v(1, &sha256_v1, mod_v1.len() as u64, None);
+        crate::pack_signed::write_seen(&version_dir, &seen_v1)
+            .await
+            .unwrap();
+        let planned1 = petalfall
+            .plan_modpack_update(id, "signed-1-1", &PlanChoices::default(), None)
+            .await
+            .unwrap();
+        assert!(planned1.reasons.is_empty());
+
+        // 未确认新主机（extra.lotus.example.org）时，直接调用 update_modpack 必须被拒绝。
+        let target1_unconfirmed = petalfall
+            .begin_modpack_update(id, "signed-1-1")
+            .await
+            .unwrap();
+        let err = petalfall
+            .update_modpack(
+                id,
+                target1_unconfirmed,
+                &UpdateRequest {
+                    digest: planned1.digest.clone(),
+                    confirmed: Vec::new(),
+                    choices: PlanChoices::default(),
+                },
+                "task-s1-reject",
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                CoreError::PackSync(SyncError::PlanChanged { ref unconfirmed, .. })
+                    if unconfirmed.iter().any(|k| k == SIGNED_NEW_HOSTS_CONFIRM_KEY)
+            ),
+            "未确认新主机应被拒绝，实际：{err:?}"
+        );
+        let unchanged = read_binding(&version_dir).await.unwrap().unwrap();
+        assert!(unchanged.confirmed_hosts.is_empty());
+
+        // 显式确认新主机后正常完成首次对齐。
+        let target1 = petalfall
+            .begin_modpack_update(id, "signed-1-1")
+            .await
+            .unwrap();
+        petalfall
+            .update_modpack(
+                id,
+                target1,
+                &UpdateRequest {
+                    digest: planned1.digest,
+                    confirmed: vec![SIGNED_NEW_HOSTS_CONFIRM_KEY.to_owned()],
+                    choices: PlanChoices::default(),
+                },
+                "task-s1",
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            std::fs::read(version_dir.join("mods/core.jar")).unwrap(),
+            mod_v1
+        );
+        assert!(
+            read_instance_modpack(&version_dir).await.unwrap().is_none(),
+            "签名档实例绝不写出 modpack.json"
+        );
+        let after1 = read_binding(&version_dir).await.unwrap().unwrap();
+        assert_eq!(
+            after1.applied,
+            Some(petalfall_modpack::sync_manifest::ReleaseStamp {
+                epoch: 1,
+                serial: 1,
+            })
+        );
+        assert_eq!(after1.recommended_memory_mb, Some(6144));
+        assert_eq!(after1.java_major, Some(21));
+        assert!(
+            after1
+                .confirmed_hosts
+                .contains(&"extra.lotus.example.org".to_owned())
+        );
+
+        // 2. 更新到 v2（附带 moved_to），验证经门禁登记的新主机确认后可更新并保留旧主机。
+        let seen_v2 = sign_v(
+            2,
+            &sha256_v2,
+            mod_v2.len() as u64,
+            Some("https://moved.lotus.example.org/manifest.json"),
+        );
+        crate::pack_signed::write_seen(&version_dir, &seen_v2)
+            .await
+            .unwrap();
+        let planned2 = petalfall
+            .plan_modpack_update(id, "signed-1-2", &PlanChoices::default(), None)
+            .await
+            .unwrap();
+        // 模拟 pack_gate 返回 Confirm(NewHosts) 时登记的待确认凭证。
+        crate::pack_signed::source::record_signed_host_confirmation(
+            &version_dir,
+            "signed-1-2",
+            &planned2.digest,
+            &["moved.lotus.example.org".to_owned()],
+            Some("https://moved.lotus.example.org/manifest.json"),
+        );
+        let target2 = petalfall
+            .begin_modpack_update(id, "signed-1-2")
+            .await
+            .unwrap();
+        petalfall
+            .update_modpack(
+                id,
+                target2,
+                &UpdateRequest {
+                    digest: planned2.digest,
+                    confirmed: Vec::new(),
+                    choices: PlanChoices::default(),
+                },
+                "task-s2",
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            std::fs::read(version_dir.join("mods/core.jar")).unwrap(),
+            mod_v2
+        );
+        let after2 = read_binding(&version_dir).await.unwrap().unwrap();
+        assert_eq!(
+            after2.manifest_url,
+            "https://moved.lotus.example.org/manifest.json"
+        );
+        assert!(
+            after2
+                .confirmed_hosts
+                .contains(&"moved.lotus.example.org".to_owned())
+        );
+        assert!(
+            after2.confirmed_hosts.contains(&"127.0.0.1".to_owned()),
+            "迁址后应保留旧清单主机在 confirmed_hosts 中以便兼容旧 seen.json"
+        );
+        // 迁址后旧 seen.json 仍可通过 read_seen_with_fallback 校验。
+        let new_url = Url::parse(&after2.manifest_url).unwrap();
+        assert!(
+            read_seen_with_fallback(&version_dir, &key.public, &new_url, &after2.confirmed_hosts)
+                .await
+                .unwrap()
+                .is_some()
+        );
+
+        // modpack_sync_status 在无 modpack.json 时返回 managed_mods 与 rollback_target。
+        let status = petalfall.modpack_sync_status(id).await.unwrap();
+        assert_eq!(status.binding, None);
+        assert_eq!(status.managed_mods.len(), 1);
+        assert_eq!(status.managed_mods[0].path, "mods/core.jar");
+        let rb_target = status.rollback_target.expect("更新后应可回到上一版");
+        assert_eq!(rb_target.version.version_id, "signed-1-1");
+
+        // 回滚到 v1：文件还原、paused 置真、仍不产生 modpack.json。
+        petalfall
+            .rollback_modpack(id, &rb_target.pack_backup, false, "task-rb", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(version_dir.join("mods/core.jar")).unwrap(),
+            mod_v1
+        );
+        assert!(read_instance_modpack(&version_dir).await.unwrap().is_none());
+        let after_rb = read_binding(&version_dir).await.unwrap().unwrap();
+        assert!(after_rb.paused);
+        assert_eq!(
+            after_rb.applied,
+            Some(petalfall_modpack::sync_manifest::ReleaseStamp {
+                epoch: 1,
+                serial: 1,
+            })
+        );
+        let history = petalfall.modpack_update_history(id).await.unwrap();
+        assert_eq!(history.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn finish_modpack_update_complete_settles_all_signed_binding_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        let game_dir = dir.path().join(".minecraft");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let id = "续做签名包";
+        let version_dir = game_dir.join("versions").join(id);
+        std::fs::create_dir_all(&version_dir).unwrap();
+        std::fs::write(
+            version_dir.join(format!("{id}.json")),
+            serde_json::to_vec(&serde_json::json!({ "id": id, "type": "release" })).unwrap(),
+        )
+        .unwrap();
+
+        let key = petalfall_base::minisign::generate_key("finish-signed-pass").unwrap();
+        let initial_binding = SignedBinding {
+            schema: crate::pack_signed::BINDING_SCHEMA,
+            manifest_url: "https://old.lotus.example.org/manifest.json".into(),
+            signer: key.public.as_base64().to_owned(),
+            epoch: 1,
+            next_key: None,
+            backup_keys: Vec::new(),
+            mode: crate::pack_signed::SignedMode::Auto,
+            groups: vec!["shaders".into()],
+            known_groups: vec!["shaders".into()],
+            confirmed_hosts: Vec::new(),
+            allow_lan: false,
+            paused: true,
+            applied: Some(petalfall_modpack::sync_manifest::ReleaseStamp {
+                epoch: 1,
+                serial: 1,
+            }),
+            recommended_memory_mb: Some(4096),
+            java_major: Some(17),
+            subscribed_at: 1_767_225_600,
+        };
+        crate::pack_signed::write_binding(&version_dir, &initial_binding)
+            .await
+            .unwrap();
+
+        let stamp = petalfall_modpack::sync_manifest::ReleaseStamp {
+            epoch: 1,
+            serial: 2,
+        };
+        let desired = DesiredState {
+            binding: None,
+            signed: Some(super::super::model::SignedDesired {
+                pack_id: "lotus".into(),
+                stamp: stamp.clone(),
+                manifest_url: initial_binding.manifest_url.clone(),
+                moved_to: Some("https://new.lotus.example.org/manifest.json".into()),
+                confirmed_hosts_add: vec![
+                    "cdn2.lotus.example.org".into(),
+                    "new.lotus.example.org".into(),
+                ],
+                java_major: Some(21),
+                new_known_groups: vec!["shaders".into(), "music".into(), "voice".into()],
+                new_selected_groups: vec!["shaders".into(), "music".into()],
+            }),
+            version: VersionRef {
+                version_id: "signed-1-2".into(),
+                version_number: Some("2.0.0".into()),
+                name: Some("Lotus".into()),
+                published_at: None,
+            },
+            pack: PackFile {
+                url: String::new(),
+                file_name: String::new(),
+                sha1: None,
+                sha512: None,
+                size: 0,
+                send_cdn_credential: false,
+            },
+            name: "Lotus".into(),
+            minecraft: "1.21.1".into(),
+            loader: None,
+            recommended_ram_mb: Some(8192),
+            files: Vec::new(),
+            remote_files: 0,
+            override_files: 0,
+        };
+        let ledger_before = SyncState {
+            format: SYNC_STATE_FORMAT,
+            established: Lenient::Known(Established::Import),
+            established_at: 100,
+            pack: PackRecord {
+                platform: None,
+                project_id: None,
+                version: Some(VersionRef {
+                    version_id: "signed-1-1".into(),
+                    version_number: Some("1.0.0".into()),
+                    name: Some("Lotus".into()),
+                    published_at: None,
+                }),
+                sha512: None,
+                size: None,
+                hash_source: Lenient::Known(HashSource::Computed),
+                minecraft: "1.21.1".into(),
+                loader: None,
+                extra: Default::default(),
+            },
+            files: Vec::new(),
+            extra: Default::default(),
+        };
+        let mut ledger_after = ledger_before.clone();
+        ledger_after.pack.version = Some(desired.version.clone());
+
+        let plan = super::super::model::Plan {
+            from: ledger_before.pack.version.clone(),
+            target: desired.version.clone(),
+            target_key: desired.key(),
+            line_change: LineChange::Same,
+            items: Vec::new(),
+            unchanged: 0,
+            tracked_before: 0,
+            download_bytes: 0,
+            ledger_after,
+            backfill: None,
+        };
+        let staging = StagingDir::for_target(&version_dir, &desired);
+        let history = summary::history_entry(
+            "u-finish",
+            200,
+            HistoryKind::Update,
+            &plan,
+            &super::super::model::PlanSummary::default(),
+        );
+        let (journal, _backups) = apply::build_journal(
+            &version_dir,
+            id,
+            JournalInputs {
+                update_id: "u-finish",
+                task_id: "t-finish",
+                kind: JournalKind::Update,
+                plan: &plan,
+                staged: &super::super::model::StagedSet::default(),
+                staged_pack: None,
+                staging: &staging,
+                loader: None,
+                ledger_before: Some(&ledger_before),
+                modpack_before: None,
+                desired: &desired,
+                history,
+                now: 200,
+            },
+        )
+        .await
+        .unwrap();
+        store::save_journal(&version_dir, &journal).await.unwrap();
+
+        let mut petalfall = Petalfall::for_test(
+            crate::config::PetalfallConfig::default(),
+            data_dir,
+            game_dir,
+        );
+        petalfall.set_isolation_policy(petalfall_instance::IsolationPolicy::All);
+        petalfall
+            .finish_modpack_update(id, super::super::model::FinishMode::Complete, None)
+            .await
+            .unwrap();
+
+        let settled = read_binding(&version_dir).await.unwrap().unwrap();
+        assert_eq!(settled.applied, Some(stamp));
+        assert!(!settled.paused, "续做完成应解除 paused");
+        assert!(!settled.allow_lan, "迁址不得放大 allow_lan");
+        assert_eq!(
+            settled.manifest_url,
+            "https://new.lotus.example.org/manifest.json"
+        );
+        assert!(
+            settled
+                .confirmed_hosts
+                .contains(&"old.lotus.example.org".to_owned())
+        );
+        assert!(
+            settled
+                .confirmed_hosts
+                .contains(&"cdn2.lotus.example.org".to_owned())
+        );
+        assert!(
+            settled
+                .confirmed_hosts
+                .contains(&"new.lotus.example.org".to_owned())
+        );
+        assert_eq!(settled.recommended_memory_mb, Some(8192));
+        assert_eq!(settled.java_major, Some(21));
+        assert_eq!(settled.known_groups, vec!["shaders", "music", "voice"]);
+        assert_eq!(settled.groups, vec!["shaders", "music"]);
+        assert!(read_instance_modpack(&version_dir).await.unwrap().is_none());
     }
 }

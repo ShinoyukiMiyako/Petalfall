@@ -343,6 +343,10 @@ enum DigestTarget<'a> {
         version_id: &'a str,
         pack_sha512: &'a str,
     },
+    Signed {
+        epoch: u64,
+        serial: u64,
+    },
 }
 
 impl<'a> DigestTarget<'a> {
@@ -354,6 +358,10 @@ impl<'a> DigestTarget<'a> {
             } => DigestTarget::Platform {
                 version_id,
                 pack_sha512,
+            },
+            VersionKey::Signed { epoch, serial } => DigestTarget::Signed {
+                epoch: *epoch,
+                serial: *serial,
             },
         }
     }

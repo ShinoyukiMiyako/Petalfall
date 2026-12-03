@@ -5,13 +5,14 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha1::Sha1;
-use sha2::{Digest, Sha512};
+use sha2::{Digest, Sha256, Sha512};
 
 use crate::error::Result;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChecksumAlgo {
     Sha1,
+    Sha256,
     Sha512,
     Crc32,
 }
@@ -21,13 +22,14 @@ impl ChecksumAlgo {
     fn prefix(self) -> &'static str {
         match self {
             ChecksumAlgo::Sha1 => "sha1",
+            ChecksumAlgo::Sha256 => "sha256",
             ChecksumAlgo::Sha512 => "sha512",
             ChecksumAlgo::Crc32 => "crc32",
         }
     }
 }
 
-/// 落盘写成 "sha1:<40 位>"、"sha512:<128 位>"、"crc32:<8 位>"，十六进制小写。按整串比相等；
+/// 落盘写成 "sha1:<40 位>"、"sha256:<64 位>"、"sha512:<128 位>"、"crc32:<8 位>"，十六进制小写。按整串比相等；
 /// 前缀认不出（更新的版本写的）时 `algo()` 为 None，整串照样原样写回。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Checksum(String);
@@ -36,6 +38,10 @@ impl Checksum {
     /// 平台给的十六进制可能是大写，转小写后再拼，按整串比相等才不受写法影响。
     pub fn sha1(hex: &str) -> Self {
         Self::tagged(ChecksumAlgo::Sha1, hex)
+    }
+
+    pub fn sha256(hex: &str) -> Self {
+        Self::tagged(ChecksumAlgo::Sha256, hex)
     }
 
     pub fn sha512(hex: &str) -> Self {
@@ -50,6 +56,7 @@ impl Checksum {
         let (prefix, _) = self.0.split_once(':')?;
         [
             ChecksumAlgo::Sha1,
+            ChecksumAlgo::Sha256,
             ChecksumAlgo::Sha512,
             ChecksumAlgo::Crc32,
         ]
@@ -89,6 +96,9 @@ pub struct FileMark {
 pub async fn checksum_file(path: &Path, algo: ChecksumAlgo) -> Result<Checksum> {
     match algo {
         ChecksumAlgo::Sha1 => Ok(Checksum::sha1(&petalfall_base::fs::sha1_hex(path).await?)),
+        ChecksumAlgo::Sha256 => Ok(Checksum::sha256(
+            &petalfall_base::fs::sha256_hex(path).await?,
+        )),
         ChecksumAlgo::Sha512 => Ok(Checksum::sha512(
             &petalfall_base::fs::sha512_hex(path).await?,
         )),
@@ -103,6 +113,7 @@ pub async fn checksum_file(path: &Path, algo: ChecksumAlgo) -> Result<Checksum> 
 pub fn checksum_bytes(bytes: &[u8], algo: ChecksumAlgo) -> Checksum {
     match algo {
         ChecksumAlgo::Sha1 => Checksum::sha1(&lower_hex(&Sha1::digest(bytes))),
+        ChecksumAlgo::Sha256 => Checksum::sha256(&lower_hex(&Sha256::digest(bytes))),
         ChecksumAlgo::Sha512 => Checksum::sha512(&lower_hex(&Sha512::digest(bytes))),
         ChecksumAlgo::Crc32 => Checksum::crc32(crc32fast::hash(bytes)),
     }
@@ -185,8 +196,14 @@ mod tests {
             Checksum::sha1("A9993E364706816ABA3E25717850C26C9CD0D89D").as_str(),
             "sha1:a9993e364706816aba3e25717850c26c9cd0d89d"
         );
+        assert_eq!(
+            Checksum::sha256("BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD")
+                .as_str(),
+            "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
         assert_eq!(Checksum::crc32(0x0012_abcd).as_str(), "crc32:0012abcd");
         assert_eq!(Checksum::sha1("ab").algo(), Some(ChecksumAlgo::Sha1));
+        assert_eq!(Checksum::sha256("ab").algo(), Some(ChecksumAlgo::Sha256));
         assert_eq!(Checksum::sha512("ab").algo(), Some(ChecksumAlgo::Sha512));
         assert_eq!(Checksum::crc32(1).algo(), Some(ChecksumAlgo::Crc32));
     }
@@ -205,6 +222,10 @@ mod tests {
         assert_eq!(
             checksum_bytes(b"abc", ChecksumAlgo::Sha1).as_str(),
             "sha1:a9993e364706816aba3e25717850c26c9cd0d89d"
+        );
+        assert_eq!(
+            checksum_bytes(b"abc", ChecksumAlgo::Sha256).as_str(),
+            "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
         assert_eq!(
             checksum_bytes(b"abc", ChecksumAlgo::Sha512).as_str(),
@@ -234,6 +255,7 @@ mod tests {
         std::fs::write(&path, &bytes).unwrap();
         for algo in [
             ChecksumAlgo::Sha1,
+            ChecksumAlgo::Sha256,
             ChecksumAlgo::Sha512,
             ChecksumAlgo::Crc32,
         ] {

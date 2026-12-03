@@ -2316,4 +2316,18 @@ describe("实例库：订阅整合包入口", () => {
     expect(dlg?.querySelector<HTMLInputElement>("input")?.value).toBe(link);
     expect(nav.route).toEqual({ page: "library" });
   });
+
+  it("路由带入 #petalfall-key= 签名整合包链接时直接打开签名订阅确认页，并用 replace 清掉路由参数", async () => {
+    const signedLink = "https://pack.lotus.example.org/manifest.json#petalfall-key=RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+    await mount();
+    act(() => {
+      nav.go({ page: "library", subscribe: signedLink });
+    });
+    await flush();
+    expect(callsOf(ipc, "preview_signed_subscription")).toEqual([{ link: signedLink }]);
+    const dlg = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dlg).not.toBeNull();
+    expect(dlg?.textContent).toContain("订阅服务器整合包");
+    expect(nav.route).toEqual({ page: "library" });
+  });
 });

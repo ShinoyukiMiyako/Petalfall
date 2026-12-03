@@ -173,8 +173,8 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   const now = useNow(NEW_TAG_TICK_MS);
   const mods = useInstanceMods(queryId);
   const deps = useModDependencies(queryId);
-  // 整合包记录只有就地更新的 Modrinth 整合包才有；读不出时不标，也不报错：标记只是附加说明，Mod 页照常可用
-  const packQueryId = inst.modpack !== null && inst.modpack.platform !== null ? queryId : null;
+  // 整合包记录只有平台整合包与自托管签名整合包才有；读不出时不标，也不报错：标记只是附加说明，Mod 页照常可用
+  const packQueryId = (inst.modpack !== null && inst.modpack.platform !== null) || inst.signedPack === true ? queryId : null;
   const packStatus = useModpackSyncStatus(packQueryId);
   const managed = packStatus.data === undefined ? null : packStatus.data.managed_mods;
   const load = useModuleView(mods);

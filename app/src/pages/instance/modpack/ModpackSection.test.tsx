@@ -11,7 +11,9 @@ import { TOASTS_COPY } from "../../../copy/shell";
 import { installModpack } from "../../../ipc/modpack";
 import { resetMocks } from "../../../ipc/mock";
 import { mockGameDir } from "../../../ipc/mock/handlers/config";
+import { setMockInstanceSignedPack } from "../../../ipc/mock/handlers/instances";
 import { setMockModpackFault } from "../../../ipc/mock/handlers/modpack-sync";
+import { makeMockSignedStatus, setMockSignedStatus } from "../../../ipc/mock/handlers/pack-signed-card";
 import { FO_PROJECT_ID } from "../../../ipc/mock/modpack-sync-fixtures";
 import { OverlayRoot } from "../../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../../shell/shell";
@@ -291,5 +293,19 @@ describe("概览的整合包区块", () => {
     await flush();
     expect(nav.route).toEqual({ page: "instance", id: "1.21", tab: "overview" });
     expect(dialogOrNull()).toBeNull();
+  });
+
+  it("签名档实例（signedPack=true 且无 modpack）在概览渲染 SignedPackCard 并挂载重新订阅入口", async () => {
+    setMockInstanceSignedPack("1.21", true);
+    const signedStatus = makeMockSignedStatus({ applied_serial: 9, seen_serial: 9, seen_version: "1.3.0" });
+    setMockSignedStatus("1.21", signedStatus);
+
+    await open();
+    act(() => nav.go({ page: "instance", id: "1.21", tab: "overview" }));
+    await flush();
+    await until("签名档整合包卡读到状态", () => card().querySelector('[data-signed-state="ok"]') !== null);
+    expect(card().querySelector("[data-signed-fingerprint]")?.textContent).toBe(signedStatus.signer.fingerprint);
+    expect(callsOf(ipc, "get_signed_status")).toContainEqual({ id: "1.21" });
+    expect(callsOf(ipc, "pack_gate_check")).toEqual([]);
   });
 });

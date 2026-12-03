@@ -39,6 +39,8 @@ import { Skeleton } from "../../ui/Skeleton";
 import { HERO_COPY } from "../instance/copy";
 import { useDeleteInstance } from "../instance/delete";
 import { switchSuggestion } from "../shared/switch-suggestion";
+import { isSignedSubscriptionLink } from "../shared/subscribe-signed/model";
+import { SubscribeSigned } from "../shared/subscribe-signed/SubscribeSigned";
 import { useSwitchDirectory } from "../shared/useSwitchDirectory";
 import { LIBRARY_COPY, type UnrepairableLine } from "./copy";
 import { ImportLauncherDialog } from "./ImportLauncherDialog";
@@ -114,12 +116,25 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
   const [renaming, setRenaming] = useState(false);
   const [importingLauncher, setImportingLauncher] = useState(false);
   const [subscribeDialog, setSubscribeDialog] = useState<{ open: boolean; initialUrl: string | null }>(() =>
-    routeSubscribe === undefined ? { open: false, initialUrl: null } : { open: true, initialUrl: routeSubscribe },
+    routeSubscribe === undefined || isSignedSubscriptionLink(routeSubscribe)
+      ? { open: false, initialUrl: null }
+      : { open: true, initialUrl: routeSubscribe },
   );
-  // 路由带入待订阅链接（如窗口拖入链接）：接手并预填后用 replace 去掉，后退、前进不再重开弹窗
+  const [signedSubscribe, setSignedSubscribe] = useState<{ open: boolean; link: string | null }>(() =>
+    routeSubscribe !== undefined && isSignedSubscriptionLink(routeSubscribe)
+      ? { open: true, link: routeSubscribe }
+      : { open: false, link: null },
+  );
+  // 路由带入待订阅链接（如窗口拖入链接）：按链接种类分流至平台订阅弹窗或签名档确认页，再用 replace 去掉参数，避免后退重开
   useEffect(() => {
     if (routeSubscribe === undefined) return;
-    setSubscribeDialog({ open: true, initialUrl: routeSubscribe });
+    if (isSignedSubscriptionLink(routeSubscribe)) {
+      setSubscribeDialog((prev) => (prev.open ? { ...prev, open: false } : prev));
+      setSignedSubscribe({ open: true, link: routeSubscribe });
+    } else {
+      setSignedSubscribe((prev) => (prev.open ? { ...prev, open: false } : prev));
+      setSubscribeDialog({ open: true, initialUrl: routeSubscribe });
+    }
     replace({ page: "library" });
   }, [routeSubscribe, replace]);
   // 横幅上的动作回来时页面可能已经离开：卸载之后不再写状态
@@ -454,6 +469,12 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
         open={subscribeDialog.open}
         initialUrl={subscribeDialog.initialUrl}
         onClose={() => setSubscribeDialog((prev) => ({ ...prev, open: false }))}
+        onSignedLink={(link) => setSignedSubscribe({ open: true, link })}
+      />
+      <SubscribeSigned
+        open={signedSubscribe.open}
+        link={signedSubscribe.link}
+        onClose={() => setSignedSubscribe((prev) => ({ ...prev, open: false }))}
       />
     </Page>
   );

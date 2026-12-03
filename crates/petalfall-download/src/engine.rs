@@ -30,14 +30,23 @@
 //! 带凭据的任务（[`DownloadTask::credential`]）换用不自动跳转的客户端，跳转由引擎逐跳跟随，
 //! 每一跳各自按凭据作用域决定带不带头（见 [`follow_redirects`]）；带了凭据的那一跳回 401 时，
 //! 不重试、不换源、不回退整文件，直接以 [`Error::CredentialRejected`] 结束。
+//!
+//! 带主机策略的任务（[`DownloadTask::host_policy`]）走受守卫路由（[`Route::Guarded`]）：
+//! 不自动跟随跳转，每一跳在发出前按 [`HostPolicy::admits`] 与局域网地址规则核对（见 [`follow_guarded_redirects`]）；
+//! 与 `credential` 互斥，同时设置时在开工前报 [`Error::PolicyConflict`]。
+//! 大小未知但设了 [`DownloadTask::size_limit`] 的任务按同样方式流式截断并报 [`Error::TooLarge`]。
+//! 校验同时支持 `sha1` 与 `sha256`：边写边算，两者都提供时两个都必须匹配。
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use petalfall_base::PathLocks;
-use petalfall_base::fs::Sha1Hasher;
+use petalfall_base::fs::{Sha1Hasher, Sha256Hasher};
+use petalfall_base::http::HttpConfig;
+use petalfall_base::net_guard::HostPolicy;
+use petalfall_base::proxy::ProxySetting;
 use petalfall_base::retry::{RetryPolicy, retry_async, retry_async_until};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufWriter};
 use tokio::sync::Semaphore;
@@ -73,6 +82,12 @@ pub struct Downloader {
     clients: Arc<[reqwest::Client]>,
     /// 不自动跟随跳转的客户端，带凭据的任务全靠它们发请求；没装时带凭据的任务直接报错。
     manual_clients: Option<Arc<[reqwest::Client]>>,
+    /// 带主机策略（`allow_lan = false`）时用的受守卫客户端；未显式装入时按 `guarded_http` 惰性构建。
+    guarded_public: Arc<OnceLock<reqwest::Client>>,
+    /// 带主机策略（`allow_lan = true`）时用的受守卫客户端；未显式装入时按 `guarded_http` 惰性构建。
+    guarded_lan: Arc<OnceLock<reqwest::Client>>,
+    /// 惰性构建受守卫客户端与判定代理兜底检查所用的 HTTP 配置。
+    guarded_http: Arc<HttpConfig>,
     /// 下一个请求用第几个客户端。克隆出的引擎共用一个计数，一批文件整体轮转。
     next_lane: Arc<AtomicUsize>,
     config: Arc<DownloadConfig>,
@@ -96,6 +111,9 @@ impl Downloader {
         Self {
             clients: Arc::from([client]),
             manual_clients: None,
+            guarded_public: Arc::new(OnceLock::new()),
+            guarded_lan: Arc::new(OnceLock::new()),
+            guarded_http: Arc::new(HttpConfig::default()),
             next_lane: Arc::new(AtomicUsize::new(0)),
             config: Arc::new(config),
             health,
@@ -106,6 +124,43 @@ impl Downloader {
     /// 共享客户端跟随跳转时会把自定义头原样带到下一跳，带凭据的任务因此只能走这个客户端。
     pub fn with_manual_redirect_client(mut self, client: reqwest::Client) -> Self {
         self.manual_clients = Some(Arc::from([client]));
+        self
+    }
+
+    /// 同时装入受守卫客户端与对应的 [`HttpConfig`]：复用外部预建的连接池，并按配置判定代理兜底行为。
+    pub fn with_guarded(
+        mut self,
+        http: Arc<HttpConfig>,
+        public: reqwest::Client,
+        lan: reqwest::Client,
+    ) -> Self {
+        self.guarded_http = http;
+        let public_slot = OnceLock::new();
+        let _ = public_slot.set(public);
+        let lan_slot = OnceLock::new();
+        let _ = lan_slot.set(lan);
+        self.guarded_public = Arc::new(public_slot);
+        self.guarded_lan = Arc::new(lan_slot);
+        self
+    }
+
+    /// 显式装入带主机策略任务所用的受守卫客户端（`public` 拒绝局域网解析结果，`lan` 放行局域网），
+    /// 应由 [`petalfall_base::http::build_guarded_client_with`] 构建。
+    pub fn with_guarded_clients(mut self, public: reqwest::Client, lan: reqwest::Client) -> Self {
+        let public_slot = OnceLock::new();
+        let _ = public_slot.set(public);
+        let lan_slot = OnceLock::new();
+        let _ = lan_slot.set(lan);
+        self.guarded_public = Arc::new(public_slot);
+        self.guarded_lan = Arc::new(lan_slot);
+        self
+    }
+
+    /// 指定惰性构建受守卫客户端与代理兜底检查所用的 [`HttpConfig`]（例如应用版 UA、超时与代理设置）。
+    pub fn with_guarded_http_config(mut self, http: HttpConfig) -> Self {
+        self.guarded_http = Arc::new(http);
+        self.guarded_public = Arc::new(OnceLock::new());
+        self.guarded_lan = Arc::new(OnceLock::new());
         self
     }
 
@@ -192,11 +247,16 @@ impl Downloader {
         file: &FileProgress,
         cancel: Option<&CancellationToken>,
     ) -> Result<u64> {
-        // 已被判定不通的主机沉底再试：几千个小文件时，每个文件各自重新发现「这个源不通」的
-        // 重试与退避能浪费十几分钟。
-        let candidates = self
-            .health
-            .prioritize(self.config.sources.candidates(&task.url)?);
+        // 带主机策略的受守卫任务必须按清单声明的原始主机逐跳核验，跳过官方源到镜像站的 URL 改写，
+        // 避免把白名单内合法主机改写成未在 HostPolicy 中的镜像域名后直接误拒。
+        let candidates = if task.host_policy.is_some() {
+            vec![task.url.clone()]
+        } else {
+            // 已被判定不通的主机沉底再试：几千个小文件时，每个文件各自重新发现「这个源不通」的
+            // 重试与退避能浪费十几分钟。
+            self.health
+                .prioritize(self.config.sources.candidates(&task.url)?)
+        };
         let mut last_err: Option<Error> = None;
         // 第一个因为慢而让给后面的源。后面的源若全都失败（镜像还没同步到的新文件回 404 就是这样），
         // 它是唯一真在送数据的源，要回到它关掉看门狗下完：慢也比装不上强。
@@ -228,15 +288,20 @@ impl Downloader {
                     self.discard_leftovers(task).await;
                     return Err(Error::Cancelled);
                 }
-                Err(err @ Error::CredentialRejected { .. }) => {
-                    // 密钥失效只能由用户换密钥解决：换源只会把这条明确的结论淹没在「所有源均失败」里。
-                    // 这也不是源的毛病，不记健康账。
+                Err(
+                    err @ (Error::CredentialRejected { .. }
+                    | Error::HostRefused { .. }
+                    | Error::TooLarge { .. }
+                    | Error::PolicyConflict { .. }),
+                ) => {
+                    // 密钥失效、主机策略拒收、超限截断与策略冲突都是确定性失败：
+                    // 换源只会把明确结论淹没在「所有源均失败」里，也不是源本身的可恢复故障，不记健康账。
                     tracing::warn!(
                         source_index = index,
                         file = %task.dest.display(),
                         %url,
                         error = %err,
-                        "下载密钥被拒，不再尝试其余下载源"
+                        "下载因确定性策略或上限终止，不再尝试其余下载源"
                     );
                     return Err(err);
                 }
@@ -248,11 +313,11 @@ impl Downloader {
                     // 链路带不动同样怪不到主机，见 [`Error::is_host_fault`]。
                     self.health.record_failure(url, err.is_host_fault());
                     // 换源前的分片纪律：分片只按「字节数吻合」判定已完成，与是哪个源写的无关。
-                    // 带 sha1 的任务即使跨源拼出坏文件也会在 finalize 被抓住并连分片一起清掉；
-                    // 没有 sha1 的任务只校验总大小，那层兜底不存在，必须在换源前清掉本源残留的
+                    // 带哈希（sha1 或 sha256）的任务即使跨源拼出坏文件也会在 finalize 被抓住并连分片一起清掉；
+                    // 没有哈希的任务只校验总大小，那层兜底不存在，必须在换源前清掉本源残留的
                     // 分片，否则下一个源会把上一个源写的字节当成已完成直接拼进去。
                     // 只在还有下一个源时清：最后一个源上留着分片，是给下次重跑用的断点。
-                    if task.sha1.is_none() && index + 1 < candidates.len() {
+                    if !has_hash(task) && index + 1 < candidates.len() {
                         self.remove_parts(task).await;
                     }
                     tracing::warn!(
@@ -275,8 +340,8 @@ impl Downloader {
                 %url,
                 "其余下载源都失败，回到慢的那个源关掉看门狗下完"
             );
-            // 同换源前的分片纪律：没有 sha1 兜底时，最后一个源留下的分片不能拼进这个源的文件。
-            if task.sha1.is_none() {
+            // 同换源前的分片纪律：没有哈希兜底时，最后一个源留下的分片不能拼进这个源的文件。
+            if !has_hash(task) {
                 self.remove_parts(task).await;
             }
             match self.fetch_from(url, task, file, cancel, Watch::Off).await {
@@ -288,7 +353,12 @@ impl Downloader {
                     self.discard_leftovers(task).await;
                     return Err(Error::Cancelled);
                 }
-                Err(err @ Error::CredentialRejected { .. }) => return Err(err),
+                Err(
+                    err @ (Error::CredentialRejected { .. }
+                    | Error::HostRefused { .. }
+                    | Error::TooLarge { .. }
+                    | Error::PolicyConflict { .. }),
+                ) => return Err(err),
                 Err(err) => {
                     self.health.record_failure(url, err.is_host_fault());
                     tracing::warn!(
@@ -490,8 +560,8 @@ impl Downloader {
                     &temp,
                     job.file,
                     net,
-                    landing.hasher(),
-                    job.task.size,
+                    Some(&mut *landing),
+                    stream_cap_for(job.task),
                     durable,
                 )
                 .await
@@ -613,7 +683,8 @@ impl Downloader {
             Fetched::Parts(plan) => {
                 let temp = temp_path(&task.dest);
                 let durable = landing.durable();
-                let len = concat_parts(&plan, &task.dest, &temp, landing.hasher(), durable).await?;
+                let len =
+                    concat_parts(&plan, &task.dest, &temp, Some(&mut *landing), durable).await?;
                 Ok(Assembled {
                     len,
                     parts: plan
@@ -667,8 +738,8 @@ impl Downloader {
                     &temp,
                     file,
                     cancel,
-                    landing.hasher(),
-                    Some(total),
+                    Some(&mut *landing),
+                    Some(StreamCap::Exact(total)),
                     durable,
                 )
                 .await
@@ -691,7 +762,7 @@ impl Downloader {
                 file,
                 cancel,
                 None,
-                Some(first.byte_len()),
+                Some(StreamCap::Exact(first.byte_len())),
                 durable,
             )
             .await?;
@@ -913,18 +984,21 @@ impl Downloader {
         }
     }
 
-    /// 这个任务的请求怎么发：不带凭据走共享客户端，带凭据走不自动跳转的客户端。
-    /// 这个任务的下一个请求怎么发。每调一次轮到下一个客户端，见 [`Downloader::with_lanes`]。
+    /// 这个任务的下一个请求怎么发：普通任务走共享客户端，带凭据走不自动跳转的客户端，
+    /// 带主机策略走受守卫的不自动跳转客户端。每调一次轮到下一个客户端，见 [`Downloader::with_lanes`]。
     fn route_for(&self, task: &DownloadTask) -> Result<Route> {
-        match &task.credential {
-            None => {
+        match (&task.credential, &task.host_policy) {
+            (Some(_), Some(_)) => Err(Error::PolicyConflict {
+                url: task.url.clone(),
+            }),
+            (None, None) => {
                 let lane = self.lane(self.clients.len());
                 Ok(Route::Auto {
                     client: self.clients[lane].clone(),
                     lane,
                 })
             }
-            Some(credential) => {
+            (Some(credential), None) => {
                 let clients = self.manual_lanes()?;
                 let lane = self.lane(clients.len());
                 Ok(Route::Credentialed {
@@ -933,11 +1007,25 @@ impl Downloader {
                     lane,
                 })
             }
+            (None, Some(policy)) => {
+                let client = self.guarded_client(policy.allow_lan())?;
+                Ok(Route::Guarded {
+                    client,
+                    policy: Arc::clone(policy),
+                    check_local_dns: !policy.allow_lan()
+                        && !matches!(self.guarded_http.proxy, ProxySetting::Direct),
+                })
+            }
         }
     }
 
     /// 只核对这个任务发得出请求，不占轮转的次序：开头核对也占一次的话，每个文件真正的请求总落在同一半客户端上。
     fn check_routable(&self, task: &DownloadTask) -> Result<()> {
+        if task.credential.is_some() && task.host_policy.is_some() {
+            return Err(Error::PolicyConflict {
+                url: task.url.clone(),
+            });
+        }
         if task.credential.is_some() {
             self.manual_lanes()?;
         }
@@ -950,8 +1038,21 @@ impl Downloader {
         })
     }
 
-    /// 目标是否已存在且满足完整性契约：声明了大小先比大小，有 sha1 再校 sha1，两者都没有则不认为
-    /// 完整。完整时返回文件大小，供进度计入。
+    fn guarded_client(&self, allow_lan: bool) -> Result<reqwest::Client> {
+        let slot = if allow_lan {
+            &self.guarded_lan
+        } else {
+            &self.guarded_public
+        };
+        if let Some(client) = slot.get() {
+            return Ok(client.clone());
+        }
+        let built = petalfall_base::http::build_guarded_client_with(&self.guarded_http, allow_lan)?;
+        Ok(slot.get_or_init(|| built).clone())
+    }
+
+    /// 目标是否已存在且满足完整性契约：声明了大小先比大小，有 sha256 / sha1 则全部校验，
+    /// 大小与哈希都没有则不认为完整（仅设 `size_limit` 不算完整性契约）。完整时返回文件大小，供进度计入。
     ///
     /// 先比大小是为了省哈希：补全与修复要对成千个已存在的资源对象逐个判定，大小不符的必然不完整，
     /// 不必再把它整份读一遍。
@@ -964,14 +1065,24 @@ impl Downloader {
         if task.size.is_some_and(|size| size != len) {
             return Ok(None);
         }
-        match &task.sha1 {
-            Some(sha1) => match petalfall_base::fs::verify_sha1(&task.dest, sha1).await {
-                Ok(()) => Ok(Some(len)),
-                Err(petalfall_base::Error::HashMismatch { .. }) => Ok(None),
-                Err(err) => Err(err.into()),
-            },
-            None => Ok(task.size.map(|_| len)),
+        if task.size.is_none() && !has_hash(task) {
+            return Ok(None);
         }
+        if let Some(sha256) = &task.sha256 {
+            match petalfall_base::fs::verify_sha256(&task.dest, sha256).await {
+                Ok(()) => {}
+                Err(petalfall_base::Error::HashMismatch { .. }) => return Ok(None),
+                Err(err) => return Err(err.into()),
+            }
+        }
+        if let Some(sha1) = &task.sha1 {
+            match petalfall_base::fs::verify_sha1(&task.dest, sha1).await {
+                Ok(()) => {}
+                Err(petalfall_base::Error::HashMismatch { .. }) => return Ok(None),
+                Err(err) => return Err(err.into()),
+            }
+        }
+        Ok(Some(len))
     }
 }
 
@@ -1033,14 +1144,20 @@ struct Assembled {
     parts: Vec<PathBuf>,
 }
 
-/// 一次尝试的落盘约定，由任务有没有 sha1 决定。
+/// 任务是否带了至少一种内容哈希（sha1 或 sha256）。
+fn has_hash(task: &DownloadTask) -> bool {
+    task.sha1.is_some() || task.sha256.is_some()
+}
+
+/// 一次尝试的落盘约定，由任务有没有哈希（sha1 / sha256）决定。
 ///
-/// 带 sha1：边写边算摘要，合并后直接比对，不再把刚写完的文件整份读回来；也不 fsync——掉电后
-/// 留下的残缺文件会在下次 `already_complete` 的 sha1 校验里被识破并重下，不依赖掉电一致性。
-/// 没有 sha1：只能靠大小判定完整，掉电留下「大小对、内容是空洞」的文件识别不出来，必须 fsync。
+/// 带哈希：边写边算摘要，合并后直接比对，不再把刚写完的文件整份读回来；也不 fsync——掉电后
+/// 留下的残缺文件会在下次 `already_complete` 的哈希校验里被识破并重下，不依赖掉电一致性。
+/// 没有哈希：只能靠大小判定完整，掉电留下「大小对、内容是空洞」的文件识别不出来，必须 fsync。
 /// SSD 上实测逐个 fsync 每个小文件多约 0.28 ms，资源对象几千个时累计接近一秒。
 struct Landing<'a> {
     sha1: Option<(&'a str, Sha1Hasher)>,
+    sha256: Option<(&'a str, Sha256Hasher)>,
 }
 
 impl<'a> Landing<'a> {
@@ -1050,25 +1167,37 @@ impl<'a> Landing<'a> {
                 .sha1
                 .as_deref()
                 .map(|expected| (expected, Sha1Hasher::new())),
+            sha256: task
+                .sha256
+                .as_deref()
+                .map(|expected| (expected, Sha256Hasher::new())),
         }
     }
 
     /// 落盘后是否需要 fsync。
     fn durable(&self) -> bool {
-        self.sha1.is_none()
+        self.sha1.is_none() && self.sha256.is_none()
     }
 
-    /// 写入临时文件的字节要喂给的摘要；任务没有 sha1 时为 `None`。
-    fn hasher(&mut self) -> Option<&mut Sha1Hasher> {
-        self.sha1.as_mut().map(|(_, hasher)| hasher)
-    }
-
-    /// 比对摘要；任务没有 sha1 时无可比对。
-    fn verify(self) -> petalfall_base::Result<()> {
-        match self.sha1 {
-            Some((expected, hasher)) => hasher.verify(expected),
-            None => Ok(()),
+    /// 把刚写入临时文件的一段字节同时喂给启用的摘要计算器。
+    fn update(&mut self, bytes: &[u8]) {
+        if let Some((_, hasher)) = &mut self.sha1 {
+            hasher.update(bytes);
         }
+        if let Some((_, hasher)) = &mut self.sha256 {
+            hasher.update(bytes);
+        }
+    }
+
+    /// 比对全部已启用的摘要；sha1 与 sha256 都提供时两个都必须匹配。
+    fn verify(self) -> petalfall_base::Result<()> {
+        if let Some((expected, hasher)) = self.sha1 {
+            hasher.verify(expected)?;
+        }
+        if let Some((expected, hasher)) = self.sha256 {
+            hasher.verify(expected)?;
+        }
+        Ok(())
     }
 }
 
@@ -1083,12 +1212,19 @@ fn same_node(a: &str, b: &str) -> bool {
     }
 }
 
-/// 换源、回退都救不回来的失败：取消是调用方的决定，密钥被拒只能换密钥。
+/// 换源、回退都救不回来的失败：取消、密钥被拒、主机策略拒收、硬上限超限与策略冲突。
 fn ends_the_download(err: &Error) -> bool {
-    err.is_cancelled() || matches!(err, Error::CredentialRejected { .. })
+    err.is_cancelled()
+        || matches!(
+            err,
+            Error::CredentialRejected { .. }
+                | Error::HostRefused { .. }
+                | Error::TooLarge { .. }
+                | Error::PolicyConflict { .. }
+        )
 }
 
-/// 带凭据时引擎最多跟随的跳数，与 reqwest 默认跳转策略的上限相同。
+/// 逐跳跟随时引擎最多跟随的跳数，与 reqwest 默认跳转策略的上限相同。
 const MAX_REDIRECTS: usize = 10;
 
 /// 一个任务的请求怎么发。克隆只是增加引用计数，分片任务各持一份。
@@ -1105,6 +1241,13 @@ enum Route {
         credential: DownloadCredential,
         lane: usize,
     },
+    /// 不自动跳转的受守卫客户端加主机策略：每一跳按 [`HostPolicy`] 与局域网规则核对，见 [`follow_guarded_redirects`]。
+    Guarded {
+        client: reqwest::Client,
+        policy: Arc<HostPolicy>,
+        /// 代理可能生效且不放行局域网时，发请求前先做一次尽力而为的本地解析判定。
+        check_local_dns: bool,
+    },
 }
 
 impl Route {
@@ -1118,6 +1261,15 @@ impl Route {
             Route::Credentialed { lane, .. } => Lane {
                 credentialed: true,
                 index: *lane,
+            },
+            Route::Guarded { policy, .. } => Lane {
+                credentialed: true,
+                // 受守卫客户端有各自独立的连接池，取高位序号避免与 manual_clients 撞号。
+                index: if policy.allow_lan() {
+                    usize::MAX - 1
+                } else {
+                    usize::MAX
+                },
             },
         }
     }
@@ -1145,7 +1297,100 @@ impl Route {
             Route::Credentialed {
                 client, credential, ..
             } => follow_redirects(client, credential, url, range, cancel).await,
+            Route::Guarded {
+                client,
+                policy,
+                check_local_dns,
+            } => {
+                follow_guarded_redirects(client, policy, *check_local_dns, url, range, cancel).await
+            }
         }
+    }
+}
+
+/// 逐跳校验并跟随跳转：每一跳在发出前必须通过 [`HostPolicy::admits`]；不放行局域网且可能走代理时，
+/// 另做一次尽力而为的本地 DNS 预检（[`petalfall_base::http::check_host_not_lan`]）；直连时由受守卫客户端内的
+/// DNS 解析器在建连前再次把关，防 DNS 重绑定。最多跟 [`MAX_REDIRECTS`] 跳。
+async fn follow_guarded_redirects(
+    client: &reqwest::Client,
+    policy: &HostPolicy,
+    check_local_dns: bool,
+    url: &str,
+    range: Option<&str>,
+    cancel: Option<&CancellationToken>,
+) -> Result<reqwest::Response> {
+    let mut hop = reqwest::Url::parse(url).map_err(|source| {
+        Error::Base(petalfall_base::Error::UrlParse {
+            url: url.to_owned(),
+            source,
+        })
+    })?;
+    let mut followed = 0usize;
+    loop {
+        if let Err(reason) = policy.admits(&hop) {
+            return Err(Error::HostRefused {
+                url: hop.as_str().to_owned(),
+                reason,
+            });
+        }
+        if check_local_dns {
+            until_cancelled(cancel, petalfall_base::http::check_host_not_lan(&hop))
+                .await?
+                .map_err(|reason| Error::HostRefused {
+                    url: hop.as_str().to_owned(),
+                    reason,
+                })?;
+        }
+        let mut request = client.get(hop.clone());
+        if let Some(range) = range {
+            request = request.header(reqwest::header::RANGE, range);
+        }
+        let resp = until_cancelled(cancel, request.send())
+            .await?
+            .map_err(|source| map_guarded_request_error(hop.as_str(), source))?;
+        let status = resp.status();
+        if is_followed_redirect(status) {
+            if followed == MAX_REDIRECTS {
+                tracing::warn!(%url, last_hop = %hop, "受守卫下载跳转超过上限");
+                return Err(Error::TooManyRedirects {
+                    url: url.to_owned(),
+                });
+            }
+            let next = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|location| hop.join(location).ok());
+            let Some(next) = next else {
+                return Err(Error::Status {
+                    url: hop.as_str().to_owned(),
+                    status: status.as_u16(),
+                });
+            };
+            tracing::debug!(
+                from = %hop,
+                to = %next,
+                "逐跳校验并跟随受守卫下载跳转"
+            );
+            hop = next;
+            followed += 1;
+            continue;
+        }
+        return Ok(resp);
+    }
+}
+
+/// 受守卫客户端因 DNS 解析出局域网地址而拒连时，把 source 链里的 [`HostRefusal`] 还原成 [`Error::HostRefused`]。
+fn map_guarded_request_error(url: &str, source: reqwest::Error) -> Error {
+    if let Some(reason) = petalfall_base::http::host_refusal(&source) {
+        return Error::HostRefused {
+            url: url.to_owned(),
+            reason,
+        };
+    }
+    Error::Request {
+        url: url.to_owned(),
+        source,
     }
 }
 
@@ -1390,7 +1635,7 @@ async fn download_one_chunk(
         file,
         cancel,
         None,
-        Some(chunk.byte_len()),
+        Some(StreamCap::Exact(chunk.byte_len())),
         durable,
     )
     .await?;
@@ -1410,14 +1655,34 @@ async fn download_one_chunk(
 /// 不攒一攒的话一个百来 KiB 的资源对象就是十来趟；攒满再写，多数资源对象一趟落盘。
 const WRITE_BUFFER: usize = 128 * 1024;
 
-/// 流式把响应体写入文件（覆盖），逐段累加进度；`hasher` 提供时同时喂给摘要，`durable` 时写完 fsync。
-/// 返回写入字节数。`lane` 是发出这个请求的客户端。
+/// 流式写盘时的截断上限种类。
+#[derive(Debug, Clone, Copy)]
+enum StreamCap {
+    /// 声明了精确大小（整文件的 `size` 或分片的区间长度）：写超报 [`Error::SizeMismatch`]。
+    Exact(u64),
+    /// 大小未知时的硬上限（`size_limit`）：声明长度或累计字节超出即中止并报 [`Error::TooLarge`]。
+    Limit(u64),
+}
+
+/// 单流下载的截断上限：声明了 `size` 时按 `size` 截断，否则按 `size_limit` 截断。
+fn stream_cap_for(task: &DownloadTask) -> Option<StreamCap> {
+    match (task.size, task.size_limit) {
+        (Some(size), _) => Some(StreamCap::Exact(size)),
+        (None, Some(limit)) => Some(StreamCap::Limit(limit)),
+        (None, None) => None,
+    }
+}
+
+/// 流式把响应体写入文件（覆盖），逐段累加进度；`landing` 提供时同时喂给启用的摘要（sha1 / sha256），
+/// `durable` 时写完 fsync。返回写入字节数。`lane` 是发出这个请求的客户端。
 ///
-/// `limit` 是这条响应体最多该有的字节数（整文件为任务声明的大小，分片为区间长度）。收到的一段会让
-/// 累计超过它时，这一段不写盘、不计进度，放弃写入器、删掉已写的文件，报 [`Error::SizeMismatch`]。
-/// 对所有声明了大小的任务一律生效、不按主机区分：超长的响应体本来就会在合并后的大小校验里失败、
-/// 产物被删，截断只是把这个必然的失败提前到多写之前，成功路径一个都不变。删掉文件是因为超长的分片
-/// 可能恰好已写满整片长度，留着会被续传当成完整的分片复用。`None` 不截断。
+/// `cap` 是这条响应体最多该有的字节数：
+/// - [`StreamCap::Exact`]：整文件为任务声明的大小，分片为区间长度；超出时这一段不写盘、不计进度，
+///   放弃写入器、删掉已写的文件，报 [`Error::SizeMismatch`]。
+/// - [`StreamCap::Limit`]：大小未知任务的硬上限（[`DownloadTask::size_limit`]）；响应头声明的
+///   `Content-Length` 超限时立即拒收，未声明或解压后累计超限时同样中途截断并删掉已写文件，报
+///   [`Error::TooLarge`]。
+/// - `None` 不截断。
 ///
 /// 取消只在读下一段响应体时观察；返回任何错误前都先等在途的写完成，半截文件交给调用方清理时
 /// 不会与那次写赛跑。
@@ -1428,11 +1693,17 @@ async fn stream_to_file(
     path: &Path,
     progress: &FileProgress,
     cancel: Option<&CancellationToken>,
-    mut hasher: Option<&mut Sha1Hasher>,
-    limit: Option<u64>,
+    mut landing: Option<&mut Landing<'_>>,
+    cap: Option<StreamCap>,
     durable: bool,
 ) -> Result<u64> {
     let url = resp.url().as_str().to_owned();
+    if let Some(StreamCap::Limit(limit)) = cap
+        && let Some(declared) = resp.content_length()
+        && declared > limit
+    {
+        return Err(Error::TooLarge { url, limit });
+    }
     let carrier = Carrier::of(&resp, lane);
     let file = tokio::fs::File::create(path)
         .await
@@ -1446,21 +1717,28 @@ async fn stream_to_file(
             match until_cancelled(cancel, resp.chunk()).await? {
                 Ok(Some(bytes)) => {
                     let reached = written + bytes.len() as u64;
-                    if let Some(limit) = limit
-                        && reached > limit
-                    {
-                        return Err(Error::SizeMismatch {
-                            url: url.clone(),
-                            expected: limit,
-                            actual: reached,
-                        });
+                    match cap {
+                        Some(StreamCap::Exact(limit)) if reached > limit => {
+                            return Err(Error::SizeMismatch {
+                                url: url.clone(),
+                                expected: limit,
+                                actual: reached,
+                            });
+                        }
+                        Some(StreamCap::Limit(limit)) if reached > limit => {
+                            return Err(Error::TooLarge {
+                                url: url.clone(),
+                                limit,
+                            });
+                        }
+                        _ => {}
                     }
                     writer
                         .write_all(&bytes)
                         .await
                         .map_err(|source| io_error(path, source))?;
-                    if let Some(hasher) = &mut hasher {
-                        hasher.update(&bytes);
+                    if let Some(landing) = &mut landing {
+                        landing.update(&bytes);
                     }
                     written = reached;
                     progress.transferred(bytes.len() as u64);
@@ -1479,7 +1757,7 @@ async fn stream_to_file(
     .await;
     if let Err(err) = pumped {
         abandon(writer).await;
-        if matches!(err, Error::SizeMismatch { .. }) {
+        if matches!(err, Error::SizeMismatch { .. } | Error::TooLarge { .. }) {
             remove_if_present(path).await;
         }
         return Err(err);
@@ -1495,7 +1773,7 @@ async fn concat_parts(
     plan: &ChunkPlan,
     dest: &Path,
     temp: &Path,
-    mut hasher: Option<&mut Sha1Hasher>,
+    mut landing: Option<&mut Landing<'_>>,
     durable: bool,
 ) -> Result<u64> {
     let out = tokio::fs::File::create(temp)
@@ -1522,8 +1800,8 @@ async fn concat_parts(
                     .write_all(&buf[..read])
                     .await
                     .map_err(|source| io_error(temp, source))?;
-                if let Some(hasher) = &mut hasher {
-                    hasher.update(&buf[..read]);
+                if let Some(landing) = &mut landing {
+                    landing.update(&buf[..read]);
                 }
                 written += read as u64;
             }
@@ -1744,6 +2022,94 @@ mod tests {
             .with_size(3)
             .with_sha1(ABC_SHA1);
         assert_eq!(check(missing).await, None);
+    }
+
+    /// sha256 完整性判定：单 sha256、size + sha256、sha1 + sha256 双校验，以及仅设 size_limit 不算完整。
+    #[tokio::test]
+    async fn already_complete_verifies_sha256_and_both_hashes() {
+        const ABC_SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
+        const ABC_SHA256: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("abc.bin");
+        tokio::fs::write(&dest, b"abc").await.unwrap();
+        let downloader = Downloader::with_defaults(reqwest::Client::new());
+
+        let only_sha256 =
+            DownloadTask::new("http://127.0.0.1:9/abc.bin", &dest).with_sha256(ABC_SHA256);
+        assert_eq!(
+            downloader.already_complete(&only_sha256).await.unwrap(),
+            Some(3)
+        );
+
+        let wrong_sha256 =
+            DownloadTask::new("http://127.0.0.1:9/abc.bin", &dest).with_sha256("0".repeat(64));
+        assert_eq!(
+            downloader.already_complete(&wrong_sha256).await.unwrap(),
+            None
+        );
+
+        let size_mismatch = DownloadTask::new("http://127.0.0.1:9/abc.bin", &dest)
+            .with_size(5)
+            .with_sha256(ABC_SHA256);
+        assert_eq!(
+            downloader.already_complete(&size_mismatch).await.unwrap(),
+            None
+        );
+
+        let both_ok = DownloadTask::new("http://127.0.0.1:9/abc.bin", &dest)
+            .with_sha1(ABC_SHA1)
+            .with_sha256(ABC_SHA256);
+        assert_eq!(
+            downloader.already_complete(&both_ok).await.unwrap(),
+            Some(3)
+        );
+
+        let sha1_bad = DownloadTask::new("http://127.0.0.1:9/abc.bin", &dest)
+            .with_sha1("0".repeat(40))
+            .with_sha256(ABC_SHA256);
+        assert_eq!(downloader.already_complete(&sha1_bad).await.unwrap(), None);
+
+        let sha256_bad = DownloadTask::new("http://127.0.0.1:9/abc.bin", &dest)
+            .with_sha1(ABC_SHA1)
+            .with_sha256("f".repeat(64));
+        assert_eq!(
+            downloader.already_complete(&sha256_bad).await.unwrap(),
+            None
+        );
+
+        let only_limit = DownloadTask::new("http://127.0.0.1:9/abc.bin", &dest).with_size_limit(10);
+        assert_eq!(
+            downloader.already_complete(&only_limit).await.unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn landing_verifies_sha1_and_sha256_together() {
+        const ABC_SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
+        const ABC_SHA256: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+        let plain = DownloadTask::new("http://127.0.0.1/a", "a");
+        assert!(Landing::for_task(&plain).durable());
+
+        let with_sha256 = DownloadTask::new("http://127.0.0.1/a", "a").with_sha256(ABC_SHA256);
+        let mut landing = Landing::for_task(&with_sha256);
+        assert!(!landing.durable());
+        landing.update(b"a");
+        landing.update(b"bc");
+        landing.verify().unwrap();
+
+        let both = DownloadTask::new("http://127.0.0.1/a", "a")
+            .with_sha1(ABC_SHA1)
+            .with_sha256("0".repeat(64));
+        let mut landing = Landing::for_task(&both);
+        landing.update(b"abc");
+        match landing.verify() {
+            Err(petalfall_base::Error::HashMismatch { algorithm, .. }) => {
+                assert_eq!(algorithm, "SHA-256");
+            }
+            other => panic!("sha1 通过但 sha256 不符时应报 SHA-256 校验失败：{other:?}"),
+        }
     }
 
     fn split_config() -> ChunkConfig {

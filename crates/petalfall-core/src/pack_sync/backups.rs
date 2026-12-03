@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use petalfall_modpack::SafeRelativePath;
+use petalfall_modpack::{PackFormat, SafeRelativePath};
 use petalfall_modplatform::{CurseForgeClient, CurseForgeFileState, ModrinthClient, Platform};
 
 use super::apply::{mod_default_key, snapshot_filled_lines};
@@ -20,14 +20,14 @@ use super::policy::{DISABLED_SUFFIX, is_mod_path};
 use super::steps::INSTANCE_JSON_TARGET;
 use super::store::{
     ApplyJournal, BACKUP_RECORD_FILE, BackupClass, BackupFile, BackupOrigin, BackupRecord,
-    HistoryEntry, HistoryKind, HistoryMod, JournalKind, JournalStep, LedgerFile, Lenient,
-    Provenance, SYNC_BACKUP_FORMAT, SYNC_BACKUPS_DIR, SYNC_JOURNAL_FORMAT, SyncState, backup_dir,
-    list_backups, meta_dir, remove_backup,
+    HistoryEntry, HistoryKind, HistoryMod, JOURNAL_SIGNED_KEY, JournalKind, JournalStep,
+    LedgerFile, Lenient, PackRecord, Provenance, SYNC_BACKUP_FORMAT, SYNC_BACKUPS_DIR,
+    SYNC_JOURNAL_FORMAT, SyncState, backup_dir, list_backups, meta_dir, remove_backup,
 };
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 use crate::game_lang::MOD_DEFAULT_OPTIONS;
-use crate::modpack::InstanceModpack;
+use crate::modpack::{InstanceModpack, MODPACK_INFO_SCHEMA};
 
 /// pack 类备份按创建时刻留最新的这么多份；回到上一版时换下来的那份也算一份。
 const PACK_KEEP: usize = 2;
@@ -256,7 +256,7 @@ pub async fn rollback_journal(
     instance_name: &str,
     target: &RollbackTarget,
     current_ledger: &SyncState,
-    current_modpack: &InstanceModpack,
+    current_modpack: Option<&InstanceModpack>,
     update_id: &str,
     task_id: &str,
     now: u64,
@@ -279,10 +279,19 @@ pub async fn rollback_journal(
         .ledger_before
         .clone()
         .ok_or_else(|| broken_record(version_dir, pack, "缺少 ledger_before".to_owned()))?;
-    let modpack_after = pack
-        .modpack_before
-        .clone()
-        .ok_or_else(|| broken_record(version_dir, pack, "缺少 modpack_before".to_owned()))?;
+    let is_signed = current_modpack.is_none();
+    let (journal_modpack_before, journal_modpack_after) = match current_modpack {
+        Some(before) => {
+            let after = pack.modpack_before.clone().ok_or_else(|| {
+                broken_record(version_dir, pack, "缺少 modpack_before".to_owned())
+            })?;
+            (before.clone(), after)
+        }
+        None => (
+            signed_pack_placeholder(&current_ledger.pack, instance_name, now),
+            signed_pack_placeholder(&ledger_after.pack, instance_name, now),
+        ),
+    };
 
     let current_index = current_ledger.index();
     let restored_index = ledger_after.index();
@@ -442,7 +451,7 @@ pub async fn rollback_journal(
     let mut new_backups = Vec::new();
     if !out.pack.files.is_empty() || out.pack.instance_json_blob.is_some() {
         out.pack.ledger_before = Some(current_ledger.clone());
-        out.pack.modpack_before = Some(current_modpack.clone());
+        out.pack.modpack_before = current_modpack.cloned();
         out.pack.filled_lines_before = outgoing_filled_lines;
         new_backups.push(out.pack);
     }
@@ -477,6 +486,10 @@ pub async fn rollback_journal(
         backup_ids: backup_ids.clone(),
         extra: Default::default(),
     };
+    let mut extra = BTreeMap::new();
+    if is_signed {
+        extra.insert(JOURNAL_SIGNED_KEY.to_owned(), serde_json::Value::Bool(true));
+    }
     let journal = ApplyJournal {
         format: SYNC_JOURNAL_FORMAT,
         update_id: update_id.to_owned(),
@@ -488,15 +501,37 @@ pub async fn rollback_journal(
         steps,
         ledger_before: Some(current_ledger.clone()),
         ledger_after,
-        modpack_before: current_modpack.clone(),
-        modpack_after,
+        modpack_before: journal_modpack_before,
+        modpack_after: journal_modpack_after,
         history: entry,
         backup_ids,
         refreshed_mod_defaults,
         restored_mod_defaults,
-        extra: Default::default(),
+        extra,
     };
     Ok((journal, new_backups))
+}
+
+fn signed_pack_placeholder(pack: &PackRecord, instance_name: &str, now: u64) -> InstanceModpack {
+    InstanceModpack {
+        schema: MODPACK_INFO_SCHEMA,
+        format: PackFormat::Modrinth,
+        platform: None,
+        project_id: None,
+        version_id: pack.version.as_ref().map(|v| v.version_id.clone()),
+        name: pack
+            .version
+            .as_ref()
+            .and_then(|v| v.name.clone())
+            .unwrap_or_else(|| instance_name.to_owned()),
+        version: pack.version.as_ref().and_then(|v| v.version_number.clone()),
+        minecraft: pack.minecraft.clone(),
+        loader: pack.loader.clone(),
+        remote_files: 0,
+        override_files: 0,
+        installed_at: now,
+        recommended_ram_mb: None,
+    }
 }
 
 /// 回到上一版换下来的文件写进的两份新备份。
@@ -1301,7 +1336,7 @@ mod tests {
             "Pack",
             &target,
             &current,
-            &modpack("v2", "0.16.0"),
+            Some(&modpack("v2", "0.16.0")),
             "r9",
             "task",
             10,
@@ -1710,10 +1745,18 @@ mod tests {
                 version: vref("v1"),
             }
         );
-        let (journal, records) =
-            rollback_journal(&fx.dir, "Pack", &target, &l2, &m2, "r2", "task-r", 2_000)
-                .await
-                .unwrap();
+        let (journal, records) = rollback_journal(
+            &fx.dir,
+            "Pack",
+            &target,
+            &l2,
+            Some(&m2),
+            "r2",
+            "task-r",
+            2_000,
+        )
+        .await
+        .unwrap();
 
         assert_eq!(journal.kind, Lenient::Known(JournalKind::Rollback));
         assert_eq!(
@@ -1870,7 +1913,7 @@ mod tests {
             "Pack",
             &target,
             &current,
-            &modpack("v2", "0.16.0"),
+            Some(&modpack("v2", "0.16.0")),
             "r2",
             "t",
             5,
@@ -1895,7 +1938,7 @@ mod tests {
             "Pack",
             &target,
             &current,
-            &modpack("v2", "0.16.0"),
+            Some(&modpack("v2", "0.16.0")),
             "r2",
             "t",
             5,
@@ -1947,10 +1990,11 @@ mod tests {
         let l2 = ledger("v2", "1.21.1", "0.15.0", vec![v2_entry]);
 
         let desired = DesiredState {
-            binding: Binding {
+            binding: Some(Binding {
                 platform: Platform::Modrinth,
                 project_id: "Sakura01".into(),
-            },
+            }),
+            signed: None,
             version: vref("v2"),
             pack: PackFile {
                 url: "https://cdn.modrinth.com/pack.mrpack".into(),
@@ -2050,7 +2094,7 @@ mod tests {
                 staging: &staging,
                 loader: None,
                 ledger_before: Some(&l1),
-                modpack_before: &m1,
+                modpack_before: Some(&m1),
                 desired: &desired,
                 history,
                 now: 1_000,
@@ -2093,7 +2137,7 @@ mod tests {
             "Pack",
             &target,
             &current_ledger,
-            &current_modpack,
+            Some(&current_modpack),
             "r2",
             "t2",
             2_000,

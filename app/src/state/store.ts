@@ -105,7 +105,8 @@ import * as modpackSyncIpc from "../ipc/modpack-sync";
 import { FINISH_MODPACK_UPDATE_COMMAND, ROLLBACK_MODPACK_COMMAND, UPDATE_MODPACK_COMMAND, type FinishMode, type ModpackSyncOutcomeDto, type PlanChoicesDto, type SettableFollowLevel } from "../ipc/modpack-sync";
 import * as modsIpc from "../ipc/mods";
 import * as packGateIpc from "../ipc/pack-gate";
-import type { GateMode, PackGateNoticeDto, PackGateVerdictDto } from "../ipc/pack-gate";
+import type { GateMode, PackGateNoticeDto, PackGateVerdictDto, SignedNotice } from "../ipc/pack-gate";
+import * as packSignedIpc from "../ipc/pack-signed";
 import * as pluginsIpc from "../ipc/plugins";
 import { completeFirstRun, isFirstRun, listPinnedServers, setPinnedServerInstance, setPinnedServers, type PinnedServerDto } from "../ipc/system";
 import * as tasksIpc from "../ipc/tasks";
@@ -120,6 +121,7 @@ import { LAUNCHER_SETTINGS_RESOURCE } from "./queries/foreign";
 import { MODPACK_HISTORY_RESOURCE, MODPACK_PLAN_RESOURCE, MODPACK_VERSIONS_RESOURCE, modpackHistoryKey } from "./queries/modpack";
 import { MODPACK_SYNC_STATUS_RESOURCE, MODPACK_UPDATE_RESOURCE, modpackSyncStatusKey } from "./queries/modpack-follow";
 import { requestModpackVersion } from "./queries/pack-link";
+import { SIGNED_STATUS_RESOURCE, signedStatusKey } from "./queries/pack-signed-card";
 import { invalidatePluginOverview, PLUGIN_PANEL_RESOURCE } from "./queries/plugins";
 import { invalidate as invalidateResources, resources } from "./resource";
 import type { Route } from "./route";
@@ -1180,6 +1182,7 @@ const GAME_DIR_SCOPED_RESOURCES = [
   WORLD_BACKUPS_RESOURCE,
   MODPACK_UPDATE_RESOURCE,
   MODPACK_SYNC_STATUS_RESOURCE,
+  SIGNED_STATUS_RESOURCE,
   MODPACK_VERSIONS_RESOURCE,
   MODPACK_PLAN_RESOURCE,
   MODPACK_HISTORY_RESOURCE,
@@ -1207,6 +1210,7 @@ const INSTANCE_SCOPED_RESOURCES = [
   WORLD_BACKUPS_RESOURCE,
   MODPACK_UPDATE_RESOURCE,
   MODPACK_SYNC_STATUS_RESOURCE,
+  SIGNED_STATUS_RESOURCE,
   MODPACK_VERSIONS_RESOURCE,
   MODPACK_PLAN_RESOURCE,
   MODPACK_HISTORY_RESOURCE,
@@ -2158,7 +2162,7 @@ export class LauncherStore {
    * 整合包状态里记着整合包带来的 Mod 有没有被单独改过（Mod 页据此标注），也要重读。
    */
   private modsChanged(instanceId: string): void {
-    for (const prefix of ["mods", "history", "mod-updates", "plan", "memory-advice", MODPACK_SYNC_STATUS_RESOURCE]) invalidateResources(`${prefix}:${instanceId}`);
+    for (const prefix of ["mods", "history", "mod-updates", "plan", "memory-advice", MODPACK_SYNC_STATUS_RESOURCE, SIGNED_STATUS_RESOURCE]) invalidateResources(`${prefix}:${instanceId}`);
     invalidateResources("match");
     invalidateResources("installed-sources");
   }
@@ -3546,7 +3550,7 @@ export class LauncherStore {
       return;
     }
     const { inst, account } = pre;
-    if (inst.modpack !== null && inst.modpack.platform !== null && inst.modpack.projectId !== null) {
+    if ((inst.modpack !== null && inst.modpack.platform !== null && inst.modpack.projectId !== null) || inst.signedPack === true) {
       await this.runPackGate(id, account.uuid, quickPlay, sameAccountConfirmed, gateMode);
       return;
     }
@@ -3711,6 +3715,40 @@ export class LauncherStore {
     this.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: curId, spec: { command: ROLLBACK_MODPACK_COMMAND, args } }, "rollback", launchAfter);
   }
 
+  private handleSignedGateNotices(id: string, notices: readonly SignedNotice[] | undefined): void {
+    if (notices === undefined || notices.length === 0) return;
+    for (const notice of notices) {
+      switch (notice.kind) {
+        case "unreachable":
+          this.pushToast(
+            "warning",
+            "无法连接整合包服务器",
+            notice.serial !== null ? `已按已同步的第 ${notice.serial} 版启动` : "已按当前版本启动",
+          );
+          break;
+        case "expired":
+          this.pushToast("warning", "整合包清单已过期", "服主很久未重新签发，本次按当前版本启动");
+          break;
+        case "retired":
+          invalidateResources(signedStatusKey(id));
+          this.pushToast("info", "此整合包已停服", "已停止同步更新，本次按当前版本启动");
+          break;
+        case "moved":
+          invalidateResources(signedStatusKey(id));
+          this.pushToast("info", "整合包已迁址", "请确认新地址后再同步更新，本次按当前版本启动");
+          break;
+        case "signer_rotated":
+          invalidateResources(signedStatusKey(id));
+          this.pushToast("info", "整合包签名者已更换", `新签名者指纹：${notice.signer.fingerprint}`);
+          break;
+        case "new_groups":
+          invalidateResources(signedStatusKey(id));
+          this.pushToast("info", "整合包新增可选组", "可在整合包卡中调整选中的可选组");
+          break;
+      }
+    }
+  }
+
   private async applyPackGateVerdict(
     initialId: string,
     renameMark: number,
@@ -3725,6 +3763,7 @@ export class LauncherStore {
         const curId = currentId();
         if (this.getState().instances.some((i) => i.id === curId)) {
           this.handlePackGateNotice(curId, verdict.notice);
+          this.handleSignedGateNotices(curId, verdict.signed?.notices);
         }
         await this.launchAfterPackGate(curId, quickPlay, sameAccountConfirmed, accountUuid);
         return;
@@ -3732,6 +3771,7 @@ export class LauncherStore {
       case "update": {
         const curId = currentId();
         if (this.sessionActiveFor(curId)) return;
+        this.handleSignedGateNotices(curId, verdict.signed?.notices);
         this.enqueueGateUpdate(curId, verdict.version_id, verdict.version_label, verdict.plan_digest, [], { quickPlay, sameAccountConfirmed });
         return;
       }
@@ -3795,7 +3835,19 @@ export class LauncherStore {
             return;
           }
           if (choice === "detach") {
-            this.instance(curId);
+            const inst = this.instance(curId);
+            if (inst.signedPack === true || verdict.signed?.block?.kind === "signer_revoked") {
+              await packSignedIpc.unsubscribeSigned(curId, true);
+              if (this.disposed) return;
+              const afterDetachId = currentId();
+              this.modsChanged(afterDetachId);
+              invalidateResources(signedStatusKey(afterDetachId));
+              invalidateResources(modpackSyncStatusKey(afterDetachId));
+              this.set((raw) => ({ packEntryHints: omitRecordKey(raw.packEntryHints, afterDetachId) }));
+              await this.fetchInstances();
+              this.pushToast("success", "已取消订阅", "已停用整合包管理的 Mod，现有文件已保留");
+              return;
+            }
             const outcome = await packGateIpc.detachModpack(curId);
             if (this.disposed) return;
             const afterDetachId = currentId();

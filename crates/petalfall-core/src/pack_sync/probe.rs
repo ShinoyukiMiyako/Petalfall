@@ -80,6 +80,7 @@ impl Petalfall {
                     nested: needs_nested(file.path.as_str()),
                 }),
                 FileFetch::Remote { urls } => remote.push((file, urls.as_slice())),
+                FileFetch::Guarded { .. } => {}
                 FileFetch::CurseForge { download_url, .. } => {
                     if let Some(url) = download_url {
                         remote.push((file, std::slice::from_ref(url)));
@@ -699,10 +700,11 @@ mod tests {
         }));
         files.sort_by(|a, b| a.key.cmp(&b.key));
         DesiredState {
-            binding: Binding {
+            binding: Some(Binding {
                 platform: Platform::Modrinth,
                 project_id: "AbCd1234".into(),
-            },
+            }),
+            signed: None,
             version: VersionRef {
                 version_id: "Ver00001".into(),
                 version_number: Some("1.0.0".into()),

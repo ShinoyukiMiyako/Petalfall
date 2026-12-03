@@ -15,6 +15,7 @@ use std::error::Error as StdError;
 use std::path::Path;
 
 use petalfall_core::instance_move::{BaseConflict, BaseConflictReason};
+use petalfall_core::pack_signed::{SignedSyncError, SyncManifestError};
 use petalfall_core::plugin::PluginError;
 use petalfall_core::{
     AuthError, BaseError, CloneBlocker, CoreError, CoverImageError, CredentialRealm, DownloadError,
@@ -332,6 +333,36 @@ pub mod code {
     pub const PACK_PREVIEW_STALE: &str = "pack_preview_stale";
     /// 目标整合包工程、版本或文件命中吊销列表。detail：`{ id, scope }`，scope 为 project / version / file。
     pub const PACK_REVOKED: &str = "pack_revoked";
+    /// 自托管签名整合包订阅链接无效（缺少公钥片段、协议不合法、路径以 `/` 结尾等）。detail：`{ reason }`。
+    pub const SIGNED_LINK_INVALID: &str = "signed_link_invalid";
+    /// 拉取自托管签名整合包清单或签名失败（网络不通、超时或非 2xx）。detail：`{ url, reason }`。
+    pub const SIGNED_MANIFEST_UNREACHABLE: &str = "signed_manifest_unreachable";
+    /// 自托管签名整合包清单不合规（缺字段、路径不合法或超限）。detail：`{ reason }`。
+    pub const SIGNED_MANIFEST_INVALID: &str = "signed_manifest_invalid";
+    /// 清单声明了当前版本不认识的能力，需要更新落樱。detail：`{ capabilities }`。
+    pub const SIGNED_NEEDS_NEWER_LAUNCHER: &str = "signed_needs_newer_launcher";
+    /// 清单签名验证失败或可信注释与清单字段不一致。
+    pub const SIGNED_SIGNATURE_INVALID: &str = "signed_signature_invalid";
+    /// 清单不是由当前固定签名者或已背书的换钥目标签发。detail：`{ key_id }`。
+    pub const SIGNED_UNKNOWN_SIGNER: &str = "signed_unknown_signer";
+    /// 签名整合包的当前签名公钥已命中吊销列表，禁止同步与启动。
+    pub const SIGNED_SIGNER_REVOKED: &str = "signed_signer_revoked";
+    /// 确认订阅或重新订阅时，远端清单与预览摘要已不一致。
+    pub const SIGNED_PREVIEW_STALE: &str = "signed_preview_stale";
+    /// 请求或跳转目标命中未允许的主机、协议、凭据或局域网地址守卫。detail：`{ reason }`。
+    pub const SIGNED_HOST_REFUSED: &str = "signed_host_refused";
+    /// 目标实例未订阅自托管签名整合包。detail：`{ id }`。
+    pub const SIGNED_NOT_SUBSCRIBED: &str = "signed_not_subscribed";
+    /// 解开服主发布私钥的口令不正确。detail 不含口令原文。
+    pub const PUBLISHER_PASSPHRASE_WRONG: &str = "publisher_passphrase_wrong";
+    /// 尚未导出并核验发布密钥备份文件，禁止发布。
+    pub const PUBLISHER_BACKUP_REQUIRED: &str = "publisher_backup_required";
+    /// 发布密钥备份文件无法解析或格式不合法。detail：`{ reason }`。
+    pub const PUBLISHER_BACKUP_INVALID: &str = "publisher_backup_invalid";
+    /// 备份文件中的公钥与当前托管清单或本机记录的签名者不匹配。
+    pub const PUBLISHER_KEY_MISMATCH: &str = "publisher_key_mismatch";
+    /// 发布目标目录已存在且不为空。detail：`{ path }`。
+    pub const PUBLISH_DESTINATION_NOT_EMPTY: &str = "publish_destination_not_empty";
 }
 
 /// 序列化给前端的命令错误。
@@ -364,6 +395,10 @@ impl CommandError {
 
     pub fn invalid_argument(message: impl Into<String>) -> Self {
         Self::new(code::INVALID_ARGUMENT, message)
+    }
+
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self::new(code::INTERNAL, message)
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -740,6 +775,72 @@ fn core_code(err: &CoreError) -> &'static str {
         CoreError::PackUpdatesSuspended { .. } => code::PACK_UPDATES_SUSPENDED,
         CoreError::PackPreviewStale { .. } => code::PACK_PREVIEW_STALE,
         CoreError::PackRevoked { .. } => code::PACK_REVOKED,
+        CoreError::SignedSync(e) => signed_sync_code(e),
+    }
+}
+
+/// 自托管签名整合包失败按码分流；隔离关闭复用默认档既有错误码，不另起重复码。
+fn signed_sync_code(err: &SignedSyncError) -> &'static str {
+    match err {
+        SignedSyncError::LinkInvalid(_) => code::SIGNED_LINK_INVALID,
+        SignedSyncError::Unreachable { .. } => code::SIGNED_MANIFEST_UNREACHABLE,
+        SignedSyncError::Manifest(SyncManifestError::Unsupported { .. }) => {
+            code::SIGNED_NEEDS_NEWER_LAUNCHER
+        }
+        SignedSyncError::Manifest(
+            SyncManifestError::Signature(_) | SyncManifestError::CommentMismatch(_),
+        ) => code::SIGNED_SIGNATURE_INVALID,
+        SignedSyncError::Manifest(SyncManifestError::Invalid(_)) => code::SIGNED_MANIFEST_INVALID,
+        SignedSyncError::UnknownSigner { .. } => code::SIGNED_UNKNOWN_SIGNER,
+        SignedSyncError::SignerRevoked => code::SIGNED_SIGNER_REVOKED,
+        SignedSyncError::PreviewStale => code::SIGNED_PREVIEW_STALE,
+        SignedSyncError::HostRefused(_) => code::SIGNED_HOST_REFUSED,
+        SignedSyncError::PassphraseWrong => code::PUBLISHER_PASSPHRASE_WRONG,
+        SignedSyncError::BackupRequired => code::PUBLISHER_BACKUP_REQUIRED,
+        SignedSyncError::BackupInvalid(_) => code::PUBLISHER_BACKUP_INVALID,
+        SignedSyncError::DestinationNotEmpty(_) => code::PUBLISH_DESTINATION_NOT_EMPTY,
+        SignedSyncError::KeyMismatch => code::PUBLISHER_KEY_MISMATCH,
+        SignedSyncError::NotSubscribed(_) => code::SIGNED_NOT_SUBSCRIBED,
+        SignedSyncError::IsolationOff => code::MODPACK_SYNC_ISOLATION_OFF,
+    }
+}
+
+/// 自托管签名整合包失败的结构化 detail；口令绝不进入 detail。
+fn signed_sync_detail(err: &SignedSyncError, detail: &mut Map<String, Value>) {
+    match err {
+        SignedSyncError::LinkInvalid(reason)
+        | SignedSyncError::HostRefused(reason)
+        | SignedSyncError::BackupInvalid(reason) => {
+            detail.insert("reason".to_owned(), json!(reason));
+        }
+        SignedSyncError::Unreachable { url, reason } => {
+            detail.insert("url".to_owned(), json!(url));
+            detail.insert("reason".to_owned(), json!(reason));
+        }
+        SignedSyncError::Manifest(SyncManifestError::Unsupported { capabilities }) => {
+            detail.insert("capabilities".to_owned(), json!(capabilities));
+        }
+        SignedSyncError::Manifest(
+            SyncManifestError::Invalid(reason) | SyncManifestError::CommentMismatch(reason),
+        ) => {
+            detail.insert("reason".to_owned(), json!(reason));
+        }
+        SignedSyncError::Manifest(SyncManifestError::Signature(_)) => {}
+        SignedSyncError::UnknownSigner { key_id } => {
+            detail.insert("key_id".to_owned(), json!(key_id));
+        }
+        SignedSyncError::DestinationNotEmpty(path) => {
+            detail.insert("path".to_owned(), json!(path.display().to_string()));
+        }
+        SignedSyncError::NotSubscribed(id) => {
+            detail.insert("id".to_owned(), json!(id));
+        }
+        SignedSyncError::SignerRevoked
+        | SignedSyncError::PreviewStale
+        | SignedSyncError::PassphraseWrong
+        | SignedSyncError::BackupRequired
+        | SignedSyncError::KeyMismatch
+        | SignedSyncError::IsolationOff => {}
     }
 }
 
@@ -1369,6 +1470,7 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             detail.insert("id".to_owned(), json!(id));
             detail.insert("scope".to_owned(), json!(scope));
         }
+        CoreError::SignedSync(signed) => signed_sync_detail(signed, &mut detail),
         _ => {}
     }
     detail
@@ -3364,5 +3466,126 @@ mod tests {
             assert_eq!(err.message, message);
             assert_eq!(err.detail, Some(expected_detail), "{message}");
         }
+    }
+
+    #[test]
+    fn signed_sync_errors_map_all_codes_and_details() {
+        use petalfall_base::minisign::SignatureError;
+
+        let cases = [
+            (
+                SignedSyncError::LinkInvalid("缺少公钥".into()),
+                code::SIGNED_LINK_INVALID,
+                Some(json!({ "reason": "缺少公钥" })),
+            ),
+            (
+                SignedSyncError::Unreachable {
+                    url: "https://pack.example/manifest.json".into(),
+                    reason: "HTTP 503".into(),
+                },
+                code::SIGNED_MANIFEST_UNREACHABLE,
+                Some(json!({
+                    "url": "https://pack.example/manifest.json",
+                    "reason": "HTTP 503",
+                })),
+            ),
+            (
+                SignedSyncError::Manifest(SyncManifestError::Invalid("缺少 format".into())),
+                code::SIGNED_MANIFEST_INVALID,
+                Some(json!({ "reason": "缺少 format" })),
+            ),
+            (
+                SignedSyncError::Manifest(SyncManifestError::Unsupported {
+                    capabilities: vec!["sync@2".into()],
+                }),
+                code::SIGNED_NEEDS_NEWER_LAUNCHER,
+                Some(json!({ "capabilities": ["sync@2"] })),
+            ),
+            (
+                SignedSyncError::Manifest(SyncManifestError::CommentMismatch(
+                    "serial 不一致".into(),
+                )),
+                code::SIGNED_SIGNATURE_INVALID,
+                Some(json!({ "reason": "serial 不一致" })),
+            ),
+            (
+                SignedSyncError::UnknownSigner {
+                    key_id: Some("0123456789abcdef".into()),
+                },
+                code::SIGNED_UNKNOWN_SIGNER,
+                Some(json!({ "key_id": "0123456789abcdef" })),
+            ),
+            (
+                SignedSyncError::SignerRevoked,
+                code::SIGNED_SIGNER_REVOKED,
+                None,
+            ),
+            (
+                SignedSyncError::PreviewStale,
+                code::SIGNED_PREVIEW_STALE,
+                None,
+            ),
+            (
+                SignedSyncError::HostRefused("不在允许表内".into()),
+                code::SIGNED_HOST_REFUSED,
+                Some(json!({ "reason": "不在允许表内" })),
+            ),
+            (
+                SignedSyncError::NotSubscribed("Lotus".into()),
+                code::SIGNED_NOT_SUBSCRIBED,
+                Some(json!({ "id": "Lotus" })),
+            ),
+            (
+                SignedSyncError::IsolationOff,
+                code::MODPACK_SYNC_ISOLATION_OFF,
+                None,
+            ),
+            (
+                SignedSyncError::PassphraseWrong,
+                code::PUBLISHER_PASSPHRASE_WRONG,
+                None,
+            ),
+            (
+                SignedSyncError::BackupRequired,
+                code::PUBLISHER_BACKUP_REQUIRED,
+                None,
+            ),
+            (
+                SignedSyncError::BackupInvalid("不是 JSON".into()),
+                code::PUBLISHER_BACKUP_INVALID,
+                Some(json!({ "reason": "不是 JSON" })),
+            ),
+            (
+                SignedSyncError::KeyMismatch,
+                code::PUBLISHER_KEY_MISMATCH,
+                None,
+            ),
+            (
+                SignedSyncError::DestinationNotEmpty(PathBuf::from("D:/out/pack")),
+                code::PUBLISH_DESTINATION_NOT_EMPTY,
+                Some(json!({ "path": "D:/out/pack" })),
+            ),
+        ];
+
+        for (signed, expected_code, expected_detail) in cases {
+            let err: CommandError = CoreError::from(signed).into();
+            assert_eq!(err.code, expected_code);
+            if let Some(expected_obj) = expected_detail {
+                let actual = err.detail.expect("应携带 detail");
+                for (key, value) in expected_obj.as_object().unwrap() {
+                    assert_eq!(&actual[key], value, "码 {expected_code} 字段 {key}");
+                }
+            } else if let Some(actual) = &err.detail {
+                // 仅有 causes 链时允许保留，不应凭空插入额外字段。
+                assert!(actual.as_object().unwrap().keys().all(|k| k == "causes"));
+            }
+        }
+
+        // SignatureError 透传同样归到 signed_signature_invalid。
+        let sig_err: CommandError = CoreError::from(SignedSyncError::Manifest(
+            SyncManifestError::Signature(SignatureError::Invalid),
+        ))
+        .into();
+        assert_eq!(sig_err.code, code::SIGNED_SIGNATURE_INVALID);
     }
 }

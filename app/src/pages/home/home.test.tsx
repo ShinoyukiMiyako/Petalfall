@@ -20,6 +20,7 @@ import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../..
 import type { IpcArgs, IpcRecorder } from "../../test/fake-bridge";
 import { accountDto, bootOverrides, callsOf, configDto, deferred, emit, instanceDto, resetRecorder, runningGameInfo, settle } from "../../test/launcher";
 import { heatLevel } from "../../ui/CalendarHeatmap";
+import { MENU_MAX_ACTIONS } from "../../ui/Menu";
 import { RemoteImageProvider } from "../../ui/remote-image";
 import { barValue } from "./activity";
 import s from "./home.module.css";
@@ -1161,17 +1162,19 @@ describe("主页：固定的服务器", () => {
     expect(menuItems()[0].getAttribute("aria-disabled")).toBe("true");
   });
 
-  it("多人列表里没固定的超过菜单上限：菜单列前 9 台加「全部 N 台服务器…」，弹窗里每台都能固定，固定一台少一台", async () => {
-    const many: KnownServerDto[] = Array.from({ length: 12 }, (_, i) => ({ name: `服${i + 1}`, address: `s${i + 1}.example`, pinned: false }));
+  it("多人列表里没固定的超过菜单上限：菜单列前几台加「全部 N 台服务器…」，弹窗里每台都能固定，固定一台少一台", async () => {
+    const total = MENU_MAX_ACTIONS + 2;
+    const inlineCount = MENU_MAX_ACTIONS - 1;
+    const many: KnownServerDto[] = Array.from({ length: total }, (_, i) => ({ name: `服${i + 1}`, address: `s${i + 1}.example`, pinned: false }));
     ipc.overrides.set("list_known_servers", () => many.map((k) => ({ ...k, pinned: pinned.some((p) => p.address === k.address) })));
     await mount();
     await openMenu(buttonByLabel("固定服务器"));
     const labels = menuItems().map((el) => el.textContent);
-    expect(labels).toHaveLength(10);
-    expect(labels.slice(0, 9)).toEqual(many.slice(0, 9).map((k) => `${k.name}${k.address}`));
-    expect(labels[9]).toBe("全部 12 台服务器…");
+    expect(labels).toHaveLength(MENU_MAX_ACTIONS);
+    expect(labels.slice(0, inlineCount)).toEqual(many.slice(0, inlineCount).map((k) => `${k.name}${k.address}`));
+    expect(labels[inlineCount]).toBe(`全部 ${total} 台服务器…`);
 
-    click(menuItem("全部 12 台服务器"));
+    click(menuItem(`全部 ${total} 台服务器`));
     await flush();
     const picker = () => {
       const el = dialog();
@@ -1182,31 +1185,32 @@ describe("主页：固定的服务器", () => {
     const pickRows = () => [...picker().querySelectorAll<HTMLButtonElement>('li:not([inert]) > button[aria-label^="固定 "]')];
     expect(pickRows().map((b) => b.getAttribute("aria-label"))).toEqual(many.map((k) => `固定 ${k.name}`));
 
-    click(pickRows()[11]);
+    click(pickRows()[total - 1]);
     await flush();
     expect(callsOf(ipc, "set_pinned_servers").at(-1)).toEqual({
       servers: [
         { name: "晨星", address: "play.example", instance: null },
-        { name: "服12", address: "s12.example", instance: null },
+        { name: `服${total}`, address: `s${total}.example`, instance: null },
       ],
     });
     // 弹窗不自动关闭：刚固定的这台从列表里消失，其余照常可选
-    expect(pickRows()).toHaveLength(11);
-    expect(pickRows().some((b) => b.getAttribute("aria-label") === "固定 服12")).toBe(false);
+    expect(pickRows()).toHaveLength(total - 1);
+    expect(pickRows().some((b) => b.getAttribute("aria-label") === `固定 服${total}`)).toBe(false);
 
     click(buttonByText("关闭", picker()));
     await flush();
     await openMenu(buttonByLabel("固定服务器"));
-    expect(menuItems().at(-1)?.textContent).toBe("全部 11 台服务器…");
+    expect(menuItems().at(-1)?.textContent).toBe(`全部 ${total - 1} 台服务器…`);
   });
 
   // 固定的那一行连同焦点一起从列表里拿掉：焦点不能掉到 body，连续固定多台时停在原位置附近
   it("挑选弹窗：键盘固定一台后焦点移到同一位置的下一行，最后一行移到上一行，列表空了移到「关闭」", async () => {
-    const many: KnownServerDto[] = Array.from({ length: 11 }, (_, i) => ({ name: `服${i + 1}`, address: `s${i + 1}.example`, pinned: false }));
+    const total = MENU_MAX_ACTIONS + 1;
+    const many: KnownServerDto[] = Array.from({ length: total }, (_, i) => ({ name: `服${i + 1}`, address: `s${i + 1}.example`, pinned: false }));
     ipc.overrides.set("list_known_servers", () => many.map((k) => ({ ...k, pinned: pinned.some((p) => p.address === k.address) })));
     await mount();
     await openMenu(buttonByLabel("固定服务器"));
-    click(menuItem("全部 11 台服务器"));
+    click(menuItem(`全部 ${total} 台服务器`));
     await flush();
     const picker = dialog() as HTMLElement;
     // 挑空时整个列表连同最后一行淡出，那一层带 inert：里面的行同样不算
@@ -1221,13 +1225,13 @@ describe("主页：固定的服务器", () => {
 
     act(() => rows()[2].focus());
     await pickFocused();
-    expect(rows()).toHaveLength(10);
+    expect(rows()).toHaveLength(total - 1);
     expect(focused()).toBe("固定 服4");
 
-    act(() => rows()[9].focus());
-    expect(focused()).toBe("固定 服11");
+    act(() => rows()[total - 2].focus());
+    expect(focused()).toBe(`固定 服${total}`);
     await pickFocused();
-    expect(focused()).toBe("固定 服10");
+    expect(focused()).toBe(`固定 服${total - 1}`);
 
     act(() => rows()[0].focus());
     for (let left = rows().length; left > 0; left--) await pickFocused();
@@ -1238,11 +1242,12 @@ describe("主页：固定的服务器", () => {
     expect(leftover).not.toBeNull();
     expect(leftover?.closest("[inert]")).not.toBeNull();
     expect(document.activeElement).toBe(buttonByText("关闭", picker));
-    expect(pinned).toHaveLength(12);
+    expect(pinned).toHaveLength(total + 1);
   });
 
   it("挑选弹窗：同一行连点两下只固定一次；固定失败报错后这一行回到列表里，可以再点", async () => {
-    const many: KnownServerDto[] = Array.from({ length: 12 }, (_, i) => ({ name: `服${i + 1}`, address: `s${i + 1}.example`, pinned: false }));
+    const total = MENU_MAX_ACTIONS + 2;
+    const many: KnownServerDto[] = Array.from({ length: total }, (_, i) => ({ name: `服${i + 1}`, address: `s${i + 1}.example`, pinned: false }));
     ipc.overrides.set("list_known_servers", () => many.map((k) => ({ ...k, pinned: pinned.some((p) => p.address === k.address) })));
     let failNext = false;
     ipc.overrides.set("set_pinned_servers", (args: IpcArgs) => {
@@ -1256,7 +1261,7 @@ describe("主页：固定的服务器", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await mount();
     await openMenu(buttonByLabel("固定服务器"));
-    click(menuItem("全部 12 台服务器"));
+    click(menuItem(`全部 ${total} 台服务器`));
     await flush();
     const pickRow = (name: string) => (dialog() as HTMLElement).querySelector<HTMLButtonElement>(`li:not([inert]) > button[aria-label="固定 ${name}"]`);
 

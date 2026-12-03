@@ -22,6 +22,7 @@ import { AUTOFOCUS_ATTR, Modal } from "../../ui/Modal";
 import { Select } from "../../ui/Select";
 import { Tag } from "../../ui/Tag";
 import { TextInput } from "../../ui/TextInput";
+import { isSignedSubscriptionLink } from "../shared/subscribe-signed/model";
 import { ThirdPartyText } from "../shared/ThirdPartyText";
 import styles from "./SubscribeDialog.module.css";
 
@@ -35,6 +36,8 @@ export interface SubscribeDialogProps {
   /** 从路由（例如窗口拖入链接）预填的链接；打开或更新时填入输入框。 */
   initialUrl?: string | null;
   onClose: () => void;
+  /** 识别到自托管签名清单链接（带 #petalfall-key=）时转入签名整合包确认页。 */
+  onSignedLink?: (url: string) => void;
 }
 
 function subscribeContextOf(preview: PackLinkPreviewDto): DiscoverSubscribe {
@@ -46,7 +49,7 @@ function subscribeContextOf(preview: PackLinkPreviewDto): DiscoverSubscribe {
   };
 }
 
-export function SubscribeDialog({ open, initialUrl = null, onClose }: SubscribeDialogProps) {
+export function SubscribeDialog({ open, initialUrl = null, onClose, onSignedLink }: SubscribeDialogProps) {
   const instances = useLauncherSelector((s) => s.instances);
   const nav = useNav();
   const formId = useId();
@@ -136,6 +139,11 @@ export function SubscribeDialog({ open, initialUrl = null, onClose }: SubscribeD
       setResolveError(null);
       return;
     }
+    if (isSignedSubscriptionLink(trimmed) && onSignedLink !== undefined) {
+      close();
+      onSignedLink(trimmed);
+      return;
+    }
     const seq = ++requestSeq.current;
     setResolving(true);
     setInputError(null);
@@ -157,6 +165,11 @@ export function SubscribeDialog({ open, initialUrl = null, onClose }: SubscribeD
       if (seq !== requestSeq.current) return;
       setResolving(false);
       const reason = packLinkInvalidReason(error);
+      if (reason === "signed_subscription" && onSignedLink !== undefined) {
+        close();
+        onSignedLink(trimmed);
+        return;
+      }
       if (reason !== null) {
         setInputError(PACK_LINK_COPY.error[reason]);
       } else {

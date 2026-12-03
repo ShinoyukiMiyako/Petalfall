@@ -1167,7 +1167,10 @@ impl Petalfall {
             settings.java = JavaChoice::Path(path.clone());
             pinned_by = PinnedBy::Global;
         }
-        let required_major = required_java_major(merged);
+        let signed_java_major = crate::pack_signed::read_binding(&chain.target.dir)
+            .await?
+            .and_then(|binding| binding.java_major);
+        let required_major = effective_java_major(required_java_major(merged), signed_java_major);
         let java_plan = self
             .plan_java(
                 required_major,
@@ -2517,6 +2520,15 @@ fn java_download_failure(major: u32, err: petalfall_java::Error) -> LaunchFailed
         .param("reason", err.to_string())
         .caused_by(err)
         .into()
+}
+
+/// 合并游戏版本要求的最低 Java 主版本与签名整合包绑定中的推荐下限。
+/// 没有绑定或绑定未指定推荐 Java 主版本时保持原值不变。
+fn effective_java_major(required_major: u32, binding_java_major: Option<u32>) -> u32 {
+    match binding_java_major {
+        Some(pack_major) => required_major.max(pack_major),
+        None => required_major,
+    }
 }
 
 /// 错误自身或其原因链上有没有 HTTP 层错误。
@@ -7506,5 +7518,48 @@ mod tests {
         );
         assert!(!mc.join("crash-reports").exists());
         assert_instance_untouched(&fx, &mc).await;
+    }
+
+    #[tokio::test]
+    async fn signed_pack_java_major_raises_minimum_java_requirement() {
+        use crate::pack_signed::{BINDING_SCHEMA, SignedBinding, SignedMode, write_binding};
+
+        assert_eq!(effective_java_major(17, None), 17);
+        assert_eq!(effective_java_major(17, Some(21)), 21);
+        assert_eq!(effective_java_major(21, Some(17)), 21);
+
+        let fx = fixture();
+        let mc = fx.root.join(".minecraft");
+        install_version(&mc, 17, true);
+        let version_dir = mc.join("versions").join(VERSION);
+        let binding = SignedBinding {
+            schema: BINDING_SCHEMA,
+            manifest_url: "https://pack.example.com/manifest.json".into(),
+            signer: "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3".into(),
+            epoch: 1,
+            next_key: None,
+            backup_keys: Vec::new(),
+            mode: SignedMode::Auto,
+            groups: Vec::new(),
+            known_groups: Vec::new(),
+            confirmed_hosts: vec!["pack.example.com".into()],
+            allow_lan: false,
+            paused: false,
+            applied: None,
+            recommended_memory_mb: Some(4096),
+            java_major: Some(21),
+            subscribed_at: 1_767_225_600,
+        };
+        write_binding(&version_dir, &binding).await.unwrap();
+
+        // 游戏版本 JSON 仅要求 Java 17，但签名整合包绑定要求 Java 21：指定 Java 17 应判过旧且提示要求 21。
+        let (result, _) = launch(&fx.petalfall, fake_java(&fx.root, 17, 0)).await;
+        let failure = expect_failure(result);
+        assert_eq!(failure.code, FailureCode::JavaTooOld);
+        assert_eq!(failure.params.get("current"), Some(&Value::from(17)));
+        assert_eq!(failure.params.get("major"), Some(&Value::from(21)));
+
+        // 换用 Java 21 满足取大后的下限，可顺利启动并正常退出。
+        let _ = play_to_exit(&fx.petalfall, VERSION, complete_fake_java(&fx.root, 21, 0)).await;
     }
 }

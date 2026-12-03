@@ -548,6 +548,21 @@ describe("任务失败原因与后端码表对齐", () => {
       game_dir_data_too_new: `当前游戏目录已被更高版本的${APP_NAME}使用过，此版本无法读取目录中的实例`,
       data_format_unreadable: "当前游戏目录中的格式记录无法解析。为避免损坏目录中的实例，本次未改动该目录",
       mod_file_unsupported: "要安装的文件不是 .jar，当前版本只支持 .jar 格式的 Mod",
+      signed_link_invalid: "订阅链接格式无效。请向服主确认完整链接后重试",
+      signed_manifest_unreachable: "无法获取整合包清单。请检查网络连接，或稍后重试",
+      signed_manifest_invalid: "整合包清单格式无效，无法应用。请联系服主修正后重试",
+      signed_needs_newer_launcher: `此整合包清单需要更新版本的${APP_NAME}，请先更新${APP_NAME}后重试`,
+      signed_signature_invalid: "整合包清单的签名校验未通过，已拒绝应用",
+      signed_unknown_signer: "此整合包清单的签名者与当前订阅不匹配，已拒绝应用",
+      signed_signer_revoked: "此整合包的签名密钥已被吊销，无法同步。请在整合包卡片中取消订阅",
+      signed_preview_stale: "整合包清单在确认后已发生变化，请重新核对预览后再订阅",
+      signed_host_refused: "下载地址指向未允许的主机或地址，已拒绝下载",
+      signed_not_subscribed: "此实例未订阅签名整合包",
+      publisher_passphrase_wrong: "私钥口令不正确，请重新输入",
+      publisher_backup_required: "尚未导出发布密钥备份文件，请先完成备份后再发布",
+      publisher_backup_invalid: "无法解析发布密钥备份文件，请确认所选文件是否完整",
+      publisher_key_mismatch: "备份文件中的私钥与当前整合包的签名密钥不匹配",
+      publish_destination_not_empty: "发布目标文件夹不为空，请选择空文件夹或新建文件夹",
     });
   });
 

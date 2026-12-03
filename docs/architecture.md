@@ -1416,6 +1416,87 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 文案守卫（`app/src/copy/copy-lint.test.ts`）同时限定 `AUTO_FOLLOW_COPY`、`PACK_LINK_COPY` 与 `PACK_GATE_COPY.confirm*` 中不得出现「已过审」「已验证」「安全」（下架安全提示与吊销拦截卡涉及账户安全，不在此列）。
 
+### 整合包订阅进阶档：自托管签名清单
+
+在平台整合包对齐引擎与启动前门禁之上，增加由服主自托管并签名的整合包来源（`petalfall-sync`）及内置发布工具。引擎复用既有 `pack_sync/` 对齐流程、`modpack` / `modpack_export` 任务类别与实例 `Installing` / `Modifying` 占用，不新增 `Syncing` 占用、不改动九阶段启动表、不修改外壳自更新验签（`app/src-tauri/src/commands/update_head.rs`），也不增加数据格式号。
+
+**公开格式定稿（接「发出后不能改的格式」，发出后不可撤回）**：以下格式面向服主托管空间、订阅链接与密钥备份文件，已发出的客户端按发出时的规则解析，后续只能做旧版本忽略的加法或靠能力名引入新语义（实现见 `crates/petalfall-base/src/minisign.rs`、`crates/petalfall-modpack/src/sync_manifest.rs`、`crates/petalfall-core/src/pack_signed/{link,publisher_store}.rs` 与 `crates/petalfall-core/src/revocation.rs`）。
+
+- 清单 `manifest.json`：UTF-8 JSON 对象，整份上限 `MAX_MANIFEST_BYTES`（8 MiB）；不认识的键一律忽略，新能力只通过 `requires` 声明。违反以下任意一条时整份拒收：
+  - 顶层必填：`format` 恒为 `"petalfall-sync"`；`requires` 为非空字符串数组且必须含 `"sync@1"`（出现当前版本不认识的能力名时整份不应用，报 `NeedsNewerLauncher { capabilities }`）；`pack.id` 须匹配 `^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$`，`pack.name` 为 1 到 64 字符且不含控制字符；`release.epoch` 与 `release.serial` 为 `1..=9007199254740991`（2^53 - 1）整数，比较版本先后先比纪元再比序号；`game.minecraft` 为单个安全路径段；`files` 为数组（允许为空）。
+  - 顶层可选：`pack.summary`（不超过 500 字符）、`pack.homepage`（http/https、无用户信息，只展示不访问）；`release.version`（不超过 64 字符）、`release.published_at` 与 `release.valid_until`（RFC 3339；过期时不应用本清单变化，按本地版本启动并提示）、`release.notes`（不超过 4000 字符）；`game.loader`（`fabric` / `quilt` / `forge` / `neoforge` 加安全路径段版本）；`recommended.memory_mb`（1 到 262144）与 `recommended.java_major`（8 到 64），**不接收任何 JVM 参数文本**；`hosts`（不超过 32 个小写主机名或 IP 字面量，不带协议、端口与路径）；`files_base`（http/https、无用户信息/查询串/片段，路径以 `/` 结尾）；`groups`（不超过 32 项，`id` 匹配 `^[a-z0-9-]{1,32}$` 且不重复，`name` 1 到 32 字符，`summary` 不超过 200 字符，`default` 默认 `false`）；`servers`（不超过 16 项，`name` 1 到 64 字符，`address` 须通过 `parse_server_address`）；`backup_keys`（不超过 4 个公钥）；`next_key`（单个公钥）；`retired`（布尔，默认 `false`）；`moved_to`（http/https、无用户信息与片段）；`offline`（`"launch"` 默认或 `"ask"`，读自最近一份验过的清单，用于控制离线取不到清单时直接按本地启动或先问玩家，不允许禁止启动）。
+  - `files[]` 每项：`path` 须通过 `SafeRelativePath`、核心受保护路径判定（`pack_landing::protected_landing`）且按大小写折叠（`fold_case`）不可重复；第一段属于 `SYNC_ROOT_DIRS`（`mods`、`config`、`defaultconfigs`、`kubejs`、`scripts`、`resourcepacks`、`shaderpacks`）时至少两段；整条路径恰为 `SYNC_ROOT_FILES`（`options.txt`、`optionsof.txt`、`optionsshaders.txt`、`servers.dat`）之一时只能一段且 `policy` 必须显式写为 `soft` 或 `seed`；其余路径一律拒收。`sha256` 必填（64 位小写十六进制），`sha1` 可选（40 位小写十六进制），`size` 必填（`0..=4294967296`），`downloads` 最多 4 个（http/https、无用户信息，主机须落在「清单自身主机 ∪ `hosts` ∪ 平台主机」内，为空时必须有 `files_base`），`policy` 默认 `managed`，`group` 须引用 `groups` 中存在的 `id`。
+- 签名与可信注释：签名地址为清单地址路径末尾加 `.minisig` 并保留原查询串；正文为 minisign 原生四行文本，上限 `MAX_SIGNATURE_TEXT`（4096 字节），签清单原始字节；**只接受预哈希签名（算法标记 `ED`），旧式 `Ed` 签名一律拒收**（`SignatureError::LegacyAlgorithm`）。不可信注释固定为 `untrusted comment: petalfall-sync signature`（私钥文件为 `untrusted comment: petalfall-sync secret key`）。可信注释写成 tab 分隔的 `键:值`：`format:petalfall-sync\tpack:<pack.id>\tepoch:<纪元>\tserial:<序号>`；解析端经 `trusted_fields` 按键读取，任一键重复或任一段不含冒号即报错，上述四键必须齐备且与验签后的清单逐字相等，忽略其余未知键。
+- 文件内容寻址：服主自托管文件地址为 `files_base` + `sha256` 前两位 + `/` + 完整 `sha256`。新旧版本文件共存，发布顺序固定为先上传 `files/`、最后上传 `manifest.json` 与 `manifest.json.minisig`。
+- 订阅链接与公钥写法：公钥采用 minisign `.pub` 第二行的 42 字节标准 base64（56 字符：2 字节 `Ed` + 8 字节密钥号 + 32 字节 Ed25519 公钥）。订阅链接形如 `<清单地址>#petalfall-key=<公钥>`，片段按 `&` 切分，要求 `petalfall-key` 恰好出现一次（先百分号解码再解析），忽略未知片段键；清单地址须为 http 或 https、无用户信息、路径不以 `/` 结尾；缺少公钥一律拒收，不做首次信任。确认页展示的指纹为 32 字节公钥 SHA-256 前 8 字节小写十六进制每 4 位空格分隔；身份相等与哈希（`SignerKey`）只比较 32 字节公钥，密钥号仅用于错误提示。
+- 服主备份文件（`.petalfall-keys`）：UTF-8 JSON，包含 `format: "petalfall-sync-keys"`、`version: 1`、`pack_id`、`created_at`（RFC 3339）、`signer` 与 `backup`（两把私钥共用同一口令以 minisign 原生格式加密，使用 `minisign` 0.10.0 的 scrypt KDF，不走 DPAPI，KDF 放进 `spawn_blocking`）。不认识的 `version` 拒绝导入并提示更新落樱。
+- 平台主机与来源分类：`SIGNED_PLATFORM_HOSTS` 包含 `cdn.modrinth.com`、`edge.forgecdn.net`、`mediafilez.forgecdn.net`、`github.com`、`raw.githubusercontent.com`、`gitlab.com`；逐跳校验另在 `SIGNED_REDIRECT_HOSTS` 中放行 GitHub 发布附件跳转主机（暂列 `objects.githubusercontent.com`、`release-assets.githubusercontent.com`，进测试版前经真机实测定稿）。确认页计数时，只有位于 `cdn.modrinth.com`、带 `sha1` 且向 Modrinth 按 SHA-1 反查到可见版本并核对同 SHA-1 文件地址主机一致的文件算 `platform`；其余（含 GitHub、GitLab、CurseForge 分发主机，或 Modrinth 无法连通导致 `platform_checked = false` 时）一律计为 `owner`（服主自供）并逐个列名 jar。
+- 吊销列表新增 `signer_key` 类：条目 `{ "kind": "signer_key", "public_key": "<42 字节 base64 公钥>", "action": ... }`，按 32 字节公钥匹配。命中当前签名者时不同步、不启动且界面不提供「仍然启动」，只给「取消订阅，并停用整合包的 Mod」；命中 `next_key` 或 `backup_keys` 时拒绝换到该钥。已发出的旧版本按既定兼容规则跳过不认识的 `kind`。
+- 改前需核对的测试：`petalfall-base` 的 `minisign` 与 `net_guard` 单测、`petalfall-modpack` 的 `sync_manifest` 单测、`petalfall-core` 的 `pack_signed::` 与 `data_format_snapshot` 单测、`petalfall-download` 的 `tests/guarded.rs`。
+
+**验签、身份固定、换钥与隐私边界**（`crates/petalfall-base/src/minisign.rs`、`crates/petalfall-core/src/pack_signed/{identity,source,subscribe,publisher_keys,publish}.rs`、`crates/petalfall-core/src/pack_gate.rs`）：
+
+- 身份裁决与换钥：候选公钥按「当前 `signer` → `next_key` → `backup_keys`」顺序逐一做完整验签（文件签名加全局签名），首个通过者为签名者。当前钥签出的清单纪元须等于绑定纪元、序号严格大于见过的最高版本（落盘于 `pack-sync-signed/seen.json` 与 `seen.json.minisig`，读时用当前 `signer` 重验，验不过记 warn 视作无）；背书钥签出的清单纪元须严格大于绑定纪元，有背书的换钥无感生效并在更新记录与通知中写明新指纹，换钥后旧钥即使带更大序号也一律拒收；无背书新钥报 `UnknownSigner` 并彻底拦下，任何卡片上都没有「信任新的签名」按钮。两把钥均丢失时，只能由玩家在整合包卡粘贴新链接走「用新链接重新订阅」（确认页并排显示旧与新签名者，保留实例与归属账本）。
+- 引擎、门禁与实例接入：签名档适配接入 `pack_sync/`（`ChecksumAlgo::Sha256`、`VersionKey::Signed { epoch, serial }`）与 `pack_gate`（检查结果附 `signed: SignedCheckDto | null`）。确认项封闭集合为：新增主机（含 `moved_to` 目标主机）、游戏版本或加载器变化、单次删除超账本一半、单次下载超阈值，以及 `ask` 模式下的新序号。签名档实例不写 `modpack.json`，以 `.petalfall/pack-sync-signed.json` 存在驱动 `InstanceSummary.signed_pack: bool`；订阅新建实例强制写入 `IsolationOverride::Enabled`，勾选的固定服务器写入 `pinned_servers` 并指向该实例；推荐内存与推荐 Java 下限分别接入 `memory.rs` 与 `launch.rs`；账本受管 Mod 标「由整合包管理」并在 `updates.rs` 中一律跳过更新检查。
+- 隐私铁律：仅在点启动与手动「检查更新」时请求清单与签名；**`pack_gate_prefetch` 绝对跳过签名档实例**，不预取、不后台轮询、不发 `ETag` 与 `If-None-Match`，复用 `Petalfall/<版本号>` User-Agent。明文 `http://` 清单与文件在签名有效时允许使用，但确认页如实标明「传输不加密」。
+- 发布工具与钥匙安全：首次发布前须经 `create_publisher_key` 生成主钥与备用钥并导出 `.petalfall-keys`，必须读回备份文件并用口令解开两把私钥核对公钥一致后才将主私钥落本机（`backup_exported_at` 置位），失败不留残件；备用钥私钥从不落本机。发布复用 `export.rs` 的扫描与 Modrinth 反查逻辑（同时反查 `resourcepacks/` 与 `shaderpacks/` 中的 zip），目标目录必须不存在或为空，仅向 `files/` 输出 `published_files` 中尚未托管的新文件并自增序号，写出清单后回读自校验再签名。口令仅经 IPC 传入后端，不进日志、不进错误 `detail`、不落盘。
+
+**下载引擎：SHA-256、逐跳主机与内网 IP 守卫（接「下载源与下载引擎」）**（`crates/petalfall-base/src/{net_guard,fs,http}.rs`、`crates/petalfall-download/src/{task,error,engine}.rs`）：
+
+- 主机与局域网判定（`net_guard.rs`）：`HostPolicy` 约束协议（默认仅 `https`，`allow_http` 为真时允许 `http`）、禁止 URL 用户凭据、校验归一化主机名在白名单内，并在 `allow_lan` 为假时拒绝局域网 IP 字面量。`is_lan_ip` 覆盖回环、`10/8`、`172.16/12`、`192.168/16`、`169.254/16`、`100.64/10`、`0.0.0.0/8`、组播、广播、`::1`、`::`、`fc00::/7`、`fe80::/10` 及映射到前述 IPv4 的 IPv6；**故意排除 `198.18.0.0/15`**，避免假 IP 模式代理把域名解析到该段时误杀全部订阅。
+- `DownloadTask` 与流式校验：`petalfall-base::fs` 新增 `Sha256Hasher` 与 `verify_sha256`；`DownloadTask` 新增 `sha256`、`host_policy`、`size_limit`（与 `credential` 互斥，同时设置报 `PolicyConflict`），下载错误新增不可重试终态 `HostRefused`、`TooLarge`、`PolicyConflict`。`Landing` 边写边算 SHA-256（同时提供 SHA-1 与 SHA-256 时两者皆验）；`size_limit` 用于大小未知的清单与签名文件，流式写入超限即中止并删临时文件、报 `TooLarge`。不设上述字段的既有下载任务行为保持不变。
+- `Route::Guarded` 与代理局限：设了 `host_policy` 的任务走 `Route::Guarded`，使用不自动跟随跳转的受保护客户端（`build_guarded_client_with`）逐跳跟随 3xx（上限沿用 `MAX_REDIRECTS`），每跳先过 `HostPolicy::admits`；客户端安装自定义 DNS 解析器，解析结果含 `is_lan_ip` 且不放行局域网时整次拒绝（防 SSRF 与 DNS 重绑定；订阅地址本身为局域网地址时设 `allow_lan = true` 放行）。**代理下的局限**：代理生效时 DNS 解析在代理端完成，本地解析器不可见，仅能对主机名做一次尽力而为的本地解析检查。
+
+**磁盘布局与数据格式号补充（接「磁盘布局」与「数据格式号」，不增加 `DATA_FORMAT`）**：
+
+- 数据目录新增 `sync-publisher/<pack_id>/`：`state.json`（`PublisherState`）与 `signer.key`（口令加密主私钥，minisign 原生格式，不用 DPAPI）；备用钥私钥不落本机，仅写入服主导出的 `.petalfall-keys`。
+- 游戏目录的实例 `versions/<实例名>/.petalfall/` 新增三项：
+  - `pack-sync-signed.json`：签名档订阅绑定（`SignedBinding`，`BINDING_SCHEMA = 1`，独立于平台 `subscription.json`）。
+  - `pack-sync-signed/`：`seen.json`、`seen.json.minisig`（见过的最高清单与签名原件）与 `incoming/`（拉取暂存目录，读入内存后删除）。
+  - `publish.json`：实例最近一次发布选项（`InstancePublish`）。
+- 数据格式号保持 `DATA_FORMAT = 1` 不变：上述文件旧版本均不读取，订阅建实例的未完成标记复用 `IncompleteKind::Modpack`，不写 `modpack.json` 也不向 `PackFormat` 加枚举，不改动平台 `subscription.json` 受控枚举。`crates/petalfall-core/src/data_format_snapshot.rs` 与 `crates/petalfall-core/testdata/data-format/current/` 新增 3 份快照样本：`pack-sync-signed.json`、`sync-publisher-state.json`、`instance-publish.json`。
+
+**IPC 命令、长任务与错误码（接「IPC 约定」）**：14 条命令分置于 `app/src-tauri/src/commands/{pack_signed,pack_publish_keys,pack_publish}.rs`，统一注册于 `app/src-tauri/src/lib.rs` 的 `// -- pack_signed --` 块；前端封装在 `app/src/ipc/pack-signed.ts`，模拟后端分置于 `app/src/ipc/mock/handlers/{pack-signed,pack-signed-card,pack-publish}.ts`。窗口拖放复用 `DropContent::PackLink`（支持 `http://` 与 `https://` 带 `#petalfall-key=` 链接）并在前端订阅入口分流到签名档确认页。
+
+| 命令 | 入参（前端 camelCase） | 出参 | 所在模块 | 实例锁占用 |
+| --- | --- | --- | --- | --- |
+| `preview_signed_subscription` | `link` | `SignedPreviewDto` | `commands/pack_signed.rs` | 无 |
+| `subscribe_signed`（长任务，`modpack`） | `taskId, gameDir, link, digest, name, groups, pinServers, mode` | `{ instance_id }` | `commands/pack_signed.rs` | 新实例名 `Installing` |
+| `preview_signed_resubscribe` | `id, link` | `SignedResubscribePreviewDto` | `commands/pack_signed.rs` | 无 |
+| `resubscribe_signed` | `id, link, digest` | `SignedStatusDto` | `commands/pack_signed.rs` | `Modifying` |
+| `get_signed_status` | `id` | `SignedStatusDto \| null` | `commands/pack_signed.rs` | 无 |
+| `set_signed_mode` | `id, mode` | `SignedStatusDto` | `commands/pack_signed.rs` | `Modifying` |
+| `set_signed_groups` | `id, groups` | `SignedStatusDto` | `commands/pack_signed.rs` | `Modifying` |
+| `unsubscribe_signed` | `id, disablePackMods` | `null` | `commands/pack_signed.rs` | `Modifying` |
+| `get_publisher_for_instance` | `id` | `PublisherDto \| null` | `commands/pack_publish_keys.rs` | 无 |
+| `create_publisher_key` | `packId, passphrase, backupDestination` | `PublisherDto` | `commands/pack_publish_keys.rs` | 无 |
+| `import_publisher_backup` | `path, passphrase, link` | `PublisherDto` | `commands/pack_publish_keys.rs` | 无 |
+| `rotate_publisher_key` | `packId, backupPath, passphrase, newBackupDestination` | `PublisherDto` | `commands/pack_publish_keys.rs` | 无 |
+| `preview_pack_publish` | `id` | `PublishPreviewDto` | `commands/pack_publish.rs` | 无 |
+| `publish_pack`（长任务，`modpack_export`） | `taskId, gameDir, id, options, passphrase, destination` | `PublishOutcomeDto` | `commands/pack_publish.rs` | `Modifying` |
+
+- 长任务登记（`app/src/state/tasks.ts`、`app/src/pages/instance/model.ts`）：`subscribe_signed` 复用 `modpack` 类别，登记在 `INSTANCE_TASK_COMMANDS`、`PHASED_TASK_COMMANDS`、`CREATES_INSTANCE` 与 `CREATE_COMMANDS`；`publish_pack` 复用 `modpack_export` 类别，登记在 `PHASED_TASK_COMMANDS` 并在 `exportDestination` 中读取 `destination`。两条长任务均带 `taskId` 与 `gameDir`。
+- 错误码（`app/src-tauri/src/commands/error.rs`、`app/src/ipc/pack-signed.ts`、`app/src/copy/flows.ts`）：新增 15 个机器码，隔离关闭复用既有 `modpack_sync_isolation_off`（不另起 `signed_isolation_off`）。其中标 `*` 的 10 个加入 `REPEATS_ON_RETRY_CODES`（原样重试必然同样失败，任务重试置灰）：
+
+| 机器码 | 触发时机 |
+| --- | --- |
+| `signed_link_invalid` * | 订阅链接格式不合法、缺少公钥、带用户信息或路径以 `/` 结尾 |
+| `signed_manifest_unreachable` | 清单或签名连不上、超时或返回 4xx / 5xx |
+| `signed_manifest_invalid` | 清单超过上限、JSON 损坏、违反上述清单字段/路径规则或可信注释与清单不一致 |
+| `signed_needs_newer_launcher` * | 清单 `requires` 含当前版本不认识的能力名 |
+| `signed_signature_invalid` | 签名超长、格式不对、使用旧式 `Ed` 算法或密码学验签失败 |
+| `signed_unknown_signer` | 签名者既非当前公钥也非已背书的 `next_key` / `backup_keys` |
+| `signed_signer_revoked` * | 签名公钥命中维护者吊销列表 `signer_key` |
+| `signed_preview_stale` * | 订阅或重新订阅执行时重取清单的摘要与预览确认的 `digest` 不符 |
+| `signed_host_refused` * | 请求或跳转目标违反 `HostPolicy`（协议、凭据、表外主机或局域网地址） |
+| `signed_not_subscribed` * | 目标实例不存在有效的签名档订阅绑定 |
+| `publisher_passphrase_wrong` * | 解开主私钥或备份私钥的口令不正确 |
+| `publisher_backup_required` * | 尚未生成发布钥匙或未成功导出并回读验通备份文件 |
+| `publisher_backup_invalid` * | `.petalfall-keys` 备份文件格式不对或版本不被当前落樱识别 |
+| `publisher_key_mismatch` * | 导入备份时链接对应清单的签名者与备份主私钥不匹配，或换钥备份中的备用钥不在当前登记表内 |
+| `publish_destination_not_empty` | 发布输出目标目录已存在且非空 |
+| `modpack_sync_isolation_off`（复用） | 签名档订阅或同步时实例未开启版本隔离 |
+
 ### 崩溃诊断与启动提醒
 
 诊断不只看会话日志，还扫这一局留下的两份文件（`crashdiag.rs`）：工作目录下 pid 对得上、修改时间不早于会话开始的 `hs_err_pid<pid>.log`，以及 `crash-reports/` 下会话开始后最新的一份崩溃报告。Forge 崩溃报告的 Suspected Mods 段并入可疑 Mod，对到 mods 目录里的文件。文件损坏线索（`corrupted_jar`）的命中行里写着路径时同样：路径落在 mods 目录下、且文件名紧跟在路径分隔符之后对得上已装文件的（不分大小写，停用态的文件也认；子串匹配会把 `pfbad-1.0.0.jar` 认成 `bad-1.0.0.jar`，所以文件名要紧跟分隔符；盘上没有的不猜），该文件也并入可疑 Mod 并排在最前，已被点名并对上同一个文件时不重复；点名为空时也去 mods 目录认，损坏的 jar 读不出 mod id，日志本身点不了它的名。这样的 jar 没有元数据时 `mod_id` 用去掉 `.jar` 后缀的文件名。`last_crash` 的报告带 `exit_code_note`（退出码对照：`0xC0000005`、`0xC0000409` 与 1，表外的码为 null）与 `scanned_files`（参与扫描的文件），线索带来源。规则一条都没命中时按顺序兜底：先看 JVM 致命错误头（`#  EXCEPTION_ACCESS_VIOLATION (0xc0000005) at …`，`jvm_exception_clue`）。JVM 自己接住原生异常时写完 hs_err 就以退出码 1 结束，退出码看不出它死在原生代码里，异常码只留在错误头里，所以给出类别 `native_crash` 的线索，`detail` 是十六进制异常码并指到那一行；没有错误头再看退出码，是访问冲突或紧急中止时给出同一类别的线索；退出码 1 太笼统，只给说明不给线索。规则表的写法：每条规则取第一条命中、且没被更高优先级规则占用的行，并占下它命中的全部行，免得 Fabric 一次版本不符报错的好几行再被算成一条「缺少前置」；新增类别 `jvm_args_invalid`（Java 不接受自定义的 JVM 参数，虚拟机没能起来；一个开关没写 `-` 时 Java 把它当成主类，报的是找不到主类，主类名不带点的才算，真缺主类是文件问题）；新增类别 `loopback_unavailable`（Java 建不起本机回环连接，用到网络选择器的 Mod 起不来）：Windows 上 NIO 的 Selector 靠 TEMP 下的 AF_UNIX 套接字建回环管道，TEMP 缺失、不可写或路径过长时绑定失败，JDK 退回 TCP，不会走到这条报错；产生它的是绑定成功、连接失败（`Invalid argument: connect`），来自带文件系统写虚拟化的打包应用把写进 AppData 的套接字文件重定向了，它的子进程都一样。所以建议指向启动方式（从开始菜单直接打开，或把 TEMP 改到 AppData 之外），不让玩家去查 TEMP 存不存在。Fabric Loader 给玩家看的说明按系统语言翻译，规则认不出，所以也认它同一次失败写的不翻译的原因行（`HARD_DEP_INCOMPATIBLE_PRESELECTED sodium 0.8.13 {depends minecraft @ …}`）：依赖方是游戏或加载器的归版本不符，是 Java 的归 Java 版本不匹配，Mod 之间版本不对的归 `dependency_version_mismatch`，没装的归缺少前置；另认 Fabric 现行的措辞（`Incompatible mods found!`、`Some of your mods are incompatible`，说不清是哪一类不兼容时它们是唯一的线索）、中文系统上的详情行（`模组 'X' (id) 需要 …`）与入口崩溃时的 `provided by 'id'`，后者用来点名 Mod。Fabric Loader 的 `HARD_DEP_NO_CANDIDATE` 在没装和版本不对时写法相同，要看同一次失败的 `Fix:` 行：`add` 是没装，`replace` 且被原因行点名的才是版本不对，这两行都不翻译。`Incompatible mod set`、`Missing or unsupported mandatory dependencies` 和加载不了的连带行，在已有版本线索时让位，不再算一条缺少前置。Quilt Loader 把加载器版本不够也写成 `requires version … of quilt_loader, which is missing`，归为版本不符，不当成缺少前置。Forge 的依赖报错里 `Mod ID: 'fml'` 与 `forge`、`neoforge`、`minecraft` 一样是平台自己，要求没满足归版本不符（加载器版本不够，到发现页搜不到，不是缺前置；没登记成 Mod 时实际版本写 `[MISSING]`，同样如此）；要求方（`Requested by`）是平台 id 时线索不点名它，点名了界面就会让玩家去找 Minecraft 这个 Mod 的新版本，往下取得到 Mod 就取，取不到 `detail` 为空。缺少前置的 `which is missing` 只认 `requires`：Fabric Loader 解析成功之后打的 `recommends` 警告（`Warnings were found!`）游戏照常启动，没装的推荐项不算缺少前置，提取 `detail` 时跳过它，也不会被当成日志指向的 Mod，别的原因崩溃时同样不会因此多出一条缺少前置。Fabric 的 `Mod 'X' (id)` 与中文系统上的 `模组 'X' (id)` 里显示名可能带撇号（`Xaero's Minimap`），点名用懒惰匹配，一行里的依赖方和前置都取得到，不因前置的显示名带撇号让线索消失。崩溃判定（`detect_crash`）里，退出码 1 且输出里有 `Someone is closing me!` 的算玩家关窗，不算崩溃：1.5.2 这一代的窗口关闭回调打这一行再 `System.exit(1)`；日志里另有明确的崩溃标记（崩溃画面关闭时也打这一行）或退出码不是 1 时不开脱。`CrashReport.max_memory_mb` 是这一局实际生效的最大堆，不再是内存设置：自定义 JVM 参数排在启动器的内存参数之后，同一参数 JVM 取最后一次，所以取自定义参数里最后一个写法合法的 `-Xmx`，没写才用内存设置（`effective_max_heap_mb`），启动日志里的「最大内存」同口径，诊断解释内存耗尽时说的是这一局真正用上的数。`last-crash.json` 的格式版本是 2，旧的 1 版照常读。

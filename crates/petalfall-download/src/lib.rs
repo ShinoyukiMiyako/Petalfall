@@ -68,7 +68,8 @@ pub use speed::SourceSpeedCache;
 pub use task::DownloadTask;
 pub use watchdog::WatchdogConfig;
 
-// 下游可直接从本 crate 取镜像源枚举，无需再显式依赖 petalfall-base。
+// 下游可直接从本 crate 取镜像源枚举与主机守卫类型，无需再显式依赖 petalfall-base。
 pub use petalfall_base::mirror::MirrorSource;
+pub use petalfall_base::net_guard::{HostPolicy, HostRefusal};
 // 取消令牌的唯一类型来源：上层（门面、命令层）都经本 crate 取它，保证整条链路用的是同一个类型。
 pub use tokio_util::sync::CancellationToken;

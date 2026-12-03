@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use petalfall_modpack::SafeRelativePath;
+use petalfall_modpack::{PackFormat, SafeRelativePath};
 
 use super::disk::mtime_ms;
 use super::error::SyncError;
@@ -22,15 +22,16 @@ use super::staging::StagedPack;
 use super::steps::{INSTANCE_JSON_TARGET, StepContext, forward};
 use super::store::{
     ApplyJournal, BackupClass, BackupFile, BackupOrigin, BackupRecord, HashSource, HistoryEntry,
-    JournalKind, JournalStep, Lenient, SYNC_BACKUP_FORMAT, SYNC_BACKUPS_DIR, SYNC_JOURNAL_FORMAT,
-    SyncState, append_history_once, remove_journal, save_backup_record, save_journal, save_state,
+    JOURNAL_SIGNED_KEY, JOURNAL_SIGNED_SETTLE_KEY, JournalKind, JournalStep, Lenient,
+    SYNC_BACKUP_FORMAT, SYNC_BACKUPS_DIR, SYNC_JOURNAL_FORMAT, SignedSettlePayload, SyncState,
+    append_history_once, remove_journal, save_backup_record, save_journal, save_state,
 };
 use crate::error::Result;
 use crate::game_lang::{
     MOD_DEFAULT_OPTIONS, forget_filled_lines, read_filled_lines, record_filled_lines,
 };
 use crate::link_guard::first_link_level;
-use crate::modpack::{InstanceModpack, write_instance_modpack};
+use crate::modpack::{InstanceModpack, MODPACK_INFO_SCHEMA, write_instance_modpack};
 
 /// 备份目录里存放被换下文件的子目录。
 const BLOBS_DIR: &str = "blobs";
@@ -45,7 +46,8 @@ pub struct JournalInputs<'a> {
     pub staging: &'a StagingDir,
     pub loader: Option<&'a LoaderPrep>,
     pub ledger_before: Option<&'a SyncState>,
-    pub modpack_before: &'a InstanceModpack,
+    /// 平台整合包为 `Some`；自托管签名档无 `modpack.json`，传 `None`。
+    pub modpack_before: Option<&'a InstanceModpack>,
     pub desired: &'a DesiredState,
     pub history: HistoryEntry,
     pub now: u64,
@@ -147,13 +149,19 @@ pub async fn build_journal(
         }
     }
 
+    let has_prev_version = plan.from.is_some();
     let mut instance_json_blob = None;
     if let Some(loader) = inputs.loader {
         let current = version_dir.join(format!("{instance_name}.json"));
         let before = mark_file(&current).await?;
         let stash = before.as_ref().map(|_| {
-            let blob = pack.reserve();
-            let stash = pack.stash_path(&blob);
+            let draft = if has_prev_version {
+                &mut pack
+            } else {
+                &mut player
+            };
+            let blob = draft.reserve();
+            let stash = draft.stash_path(&blob);
             instance_json_blob = Some(blob);
             stash
         });
@@ -211,21 +219,60 @@ pub async fn build_journal(
         filled_lines_before: BTreeMap::new(),
         extra: Default::default(),
     };
-    let mut records = vec![BackupRecord {
-        added,
-        ledger_before: inputs.ledger_before.cloned(),
-        modpack_before: Some(inputs.modpack_before.clone()),
-        instance_json_blob,
-        filled_lines_before,
-        ..record(pack)
-    }];
-    if !player.files.is_empty() {
-        records.push(record(player));
+    let is_signed = inputs.modpack_before.is_none();
+    // 首次对齐尚无上一版（`plan.from == None`），不写 pack 类备份，避免写出缺少 `version` 的不可回退记录。
+    let mut records = Vec::new();
+    if has_prev_version {
+        records.push(BackupRecord {
+            added,
+            ledger_before: inputs.ledger_before.cloned(),
+            modpack_before: inputs.modpack_before.cloned(),
+            instance_json_blob: instance_json_blob.take(),
+            filled_lines_before,
+            ..record(pack)
+        });
+    }
+    if !player.files.is_empty() || instance_json_blob.is_some() {
+        records.push(BackupRecord {
+            instance_json_blob,
+            ..record(player)
+        });
     }
     let backup_ids: Vec<String> = records
         .iter()
         .map(|record| record.backup_id.clone())
         .collect();
+
+    let (journal_modpack_before, journal_modpack_after) = match inputs.modpack_before {
+        Some(before) => (before.clone(), modpack_after(before, inputs.desired)),
+        None => {
+            let before = signed_journal_placeholder(
+                inputs.ledger_before.map(|l| &l.pack),
+                inputs.desired,
+                inputs.now,
+            );
+            let after = modpack_after(&before, inputs.desired);
+            (before, after)
+        }
+    };
+    let mut extra = BTreeMap::new();
+    if is_signed {
+        extra.insert(JOURNAL_SIGNED_KEY.to_owned(), serde_json::Value::Bool(true));
+        if let Some(meta) = &inputs.desired.signed {
+            let payload = SignedSettlePayload {
+                stamp: meta.stamp.clone(),
+                moved_to: meta.moved_to.clone(),
+                confirmed_hosts_add: meta.confirmed_hosts_add.clone(),
+                recommended_memory_mb: inputs.desired.recommended_ram_mb,
+                java_major: meta.java_major,
+                new_known_groups: meta.new_known_groups.clone(),
+                new_selected_groups: meta.new_selected_groups.clone(),
+            };
+            if let Ok(value) = serde_json::to_value(payload) {
+                extra.insert(JOURNAL_SIGNED_SETTLE_KEY.to_owned(), value);
+            }
+        }
+    }
 
     let mut history = inputs.history;
     history.backup_ids = backup_ids.clone();
@@ -240,15 +287,46 @@ pub async fn build_journal(
         steps,
         ledger_before: inputs.ledger_before.cloned(),
         ledger_after,
-        modpack_before: inputs.modpack_before.clone(),
-        modpack_after: modpack_after(inputs.modpack_before, inputs.desired),
+        modpack_before: journal_modpack_before,
+        modpack_after: journal_modpack_after,
         history,
         backup_ids,
         refreshed_mod_defaults,
         restored_mod_defaults: BTreeMap::new(),
-        extra: Default::default(),
+        extra,
     };
     Ok((journal, records))
+}
+
+/// 自托管签名整合包不落盘 `modpack.json`，在日志中以占位结构携带游戏版本与加载器供恢复阶段计算基底目录。
+pub(crate) fn signed_journal_placeholder(
+    pack_before: Option<&super::store::PackRecord>,
+    desired: &DesiredState,
+    now: u64,
+) -> InstanceModpack {
+    InstanceModpack {
+        schema: MODPACK_INFO_SCHEMA,
+        format: PackFormat::Modrinth,
+        platform: None,
+        project_id: None,
+        version_id: pack_before
+            .and_then(|pack| pack.version.as_ref())
+            .map(|v| v.version_id.clone()),
+        name: desired.name.clone(),
+        version: pack_before
+            .and_then(|pack| pack.version.as_ref())
+            .and_then(|v| v.version_number.clone()),
+        minecraft: pack_before
+            .map(|pack| pack.minecraft.clone())
+            .unwrap_or_else(|| desired.minecraft.clone()),
+        loader: pack_before
+            .map(|pack| pack.loader.clone())
+            .unwrap_or_else(|| desired.loader.clone()),
+        remote_files: desired.remote_files,
+        override_files: desired.override_files,
+        installed_at: now,
+        recommended_ram_mb: desired.recommended_ram_mb,
+    }
 }
 
 /// 先查全部目标的路径上有没有联接或链接（有就整次不动），再写备份记录、写日志，然后逐步落地，最后收尾。
@@ -308,7 +386,9 @@ pub(crate) async fn run_journal_with(
 /// 记录按 id 认出已经记过，不再追加。
 pub async fn settle_journal(version_dir: &Path, journal: &ApplyJournal) -> Result<()> {
     save_state(version_dir, &journal.ledger_after).await?;
-    write_instance_modpack(version_dir, &journal.modpack_after).await?;
+    if !journal.is_signed() {
+        write_instance_modpack(version_dir, &journal.modpack_after).await?;
+    }
     // 就地更新只在实例隔离着、工作目录就是实例目录时进行，补行记录就在实例目录下。
     for relative in &journal.refreshed_mod_defaults {
         forget_filled_lines(version_dir, relative).await?;
@@ -646,10 +726,11 @@ mod tests {
 
     fn desired() -> DesiredState {
         DesiredState {
-            binding: Binding {
+            binding: Some(Binding {
                 platform: Platform::Modrinth,
                 project_id: "Sakura01".into(),
-            },
+            }),
+            signed: None,
             version: version("v2", "2.0.0"),
             pack: PackFile {
                 url: "https://cdn.modrinth.com/data/Sakura01/versions/v2/pack.mrpack".into(),
@@ -823,7 +904,7 @@ mod tests {
                     staging: &self.staging,
                     loader: self.loader.as_ref(),
                     ledger_before: Some(&ledger_before),
-                    modpack_before: &modpack_before(),
+                    modpack_before: Some(&modpack_before()),
                     desired: &desired(),
                     history: history(),
                     now: NOW,

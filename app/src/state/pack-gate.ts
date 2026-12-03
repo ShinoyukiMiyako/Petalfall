@@ -25,12 +25,15 @@ export interface PackGatePrompt {
   verdict: Extract<PackGateVerdictDto, { kind: "confirm" | "takedown" | "blocked" }>;
 }
 
-/** 各门禁卡允许的选择集合：吊销拦截卡不提供仍然启动，工程吊销不提供回到上一版。 */
+/** 各门禁卡允许的选择集合：吊销拦截卡不提供仍然启动，工程吊销与签名密钥吊销不提供回到上一版或启动当前版本。 */
 export function allowedPackGateChoices(verdict: PackGatePrompt["verdict"]): readonly PackGateChoice[] {
+  const isSignerRevoked = verdict.signed?.block?.kind === "signer_revoked";
   switch (verdict.kind) {
     case "confirm":
+      if (isSignerRevoked) return ["detach", "cancel"];
       return ["update_and_launch", "launch_current", "cancel"];
     case "takedown": {
+      if (isSignerRevoked) return ["detach", "cancel"];
       const choices: PackGateChoice[] = [];
       if (verdict.can_roll_back) choices.push("roll_back");
       if (verdict.latest !== null) choices.push("use_latest");
@@ -39,7 +42,7 @@ export function allowedPackGateChoices(verdict: PackGatePrompt["verdict"]): read
     }
     case "blocked": {
       const choices: PackGateChoice[] = [];
-      if (verdict.can_roll_back && verdict.cause.kind !== "revoked_project") choices.push("roll_back");
+      if (verdict.can_roll_back && verdict.cause.kind !== "revoked_project" && !isSignerRevoked) choices.push("roll_back");
       choices.push("detach", "cancel");
       return choices;
     }

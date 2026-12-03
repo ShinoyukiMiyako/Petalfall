@@ -19,6 +19,7 @@ use crate::facade::Petalfall;
 use crate::launch::OtherSessions;
 use crate::modpack::read_instance_modpack;
 use crate::mods::{InstanceDirs, scan_installed};
+use crate::pack_signed::read_binding;
 
 /// 在阻塞线程上读本机物理内存。
 ///
@@ -91,9 +92,15 @@ impl Petalfall {
                 .as_ref()
                 .is_some_and(|meta| meta.mod_id == DISTANT_HORIZONS_MOD_ID)
         });
-        let modpack_recommended_mb = read_instance_modpack(&version.dir)
+        let modpack_recommended_mb = match read_instance_modpack(&version.dir)
             .await?
-            .and_then(|pack| pack.recommended_ram_mb);
+            .and_then(|pack| pack.recommended_ram_mb)
+        {
+            Some(mb) => Some(mb),
+            None => read_binding(&version.dir)
+                .await?
+                .and_then(|binding| binding.recommended_memory_mb),
+        };
         Ok(MemoryProfile {
             loader: LoaderClass::of(&version.loaders),
             enabled_mods: u32::try_from(enabled.len()).unwrap_or(u32::MAX),
@@ -587,5 +594,50 @@ mod tests {
         assert_eq!(advice.version_id, None);
         assert_eq!(advice.estimate.factors, vanilla);
         assert_eq!(disk_state(&game), before);
+    }
+
+    #[tokio::test]
+    async fn advice_reads_signed_pack_recommended_memory_when_modpack_json_absent() {
+        use crate::pack_signed::{BINDING_SCHEMA, SignedBinding, SignedMode, write_binding};
+
+        let dir = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_with(dir.path(), Some("fabric-1.20.1"));
+        let version = petalfall.instance_version("fabric-1.20.1").await.unwrap();
+        let binding = SignedBinding {
+            schema: BINDING_SCHEMA,
+            manifest_url: "https://pack.example.com/manifest.json".into(),
+            signer: "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3".into(),
+            epoch: 1,
+            next_key: None,
+            backup_keys: Vec::new(),
+            mode: SignedMode::Auto,
+            groups: Vec::new(),
+            known_groups: Vec::new(),
+            confirmed_hosts: vec!["pack.example.com".into()],
+            allow_lan: false,
+            paused: false,
+            applied: None,
+            recommended_memory_mb: Some(6144),
+            java_major: Some(21),
+            subscribed_at: 1_767_225_600,
+        };
+        write_binding(&version.dir, &binding).await.unwrap();
+
+        let profile = petalfall.memory_profile(&version, &[]).await.unwrap();
+        assert_eq!(profile.modpack_recommended_mb, Some(6144));
+
+        let advice = petalfall
+            .memory_advice(Some("fabric-1.20.1"))
+            .await
+            .unwrap();
+        assert_eq!(advice.estimate.need_mb, 6144);
+        assert!(
+            advice
+                .estimate
+                .factors
+                .contains(&NeedFactor::Modpack { mb: 6144 }),
+            "{:?}",
+            advice.estimate.factors
+        );
     }
 }

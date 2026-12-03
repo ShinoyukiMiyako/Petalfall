@@ -86,6 +86,8 @@ pub struct InstanceSummary {
     pub dir_error: Option<String>,
     /// 从整合包导入时记下的整合包信息；`Read(None)` 表示不是整合包实例。
     pub modpack: Readable<Option<InstanceModpack>>,
+    /// 是否为自托管签名整合包实例（检测 `<version_dir>/.petalfall/pack-sync-signed.json` 是否存在）。
+    pub signed_pack: bool,
     /// 最近一次崩溃的时刻（Unix 毫秒）；`Read(None)` 表示没崩溃过。
     pub last_crash_at: Readable<Option<u64>>,
     /// 补全修不好的判定：只有版本 JSON 用不了（`version` 为 [`InstanceVersion::Broken`]）且补全会被拒绝时才有，
@@ -753,6 +755,17 @@ async fn summarize(
             Readable::Unreadable(reason)
         }
     };
+    let signed_pack_path = dir
+        .join(PETALFALL_META_DIR)
+        .join(crate::pack_signed::BINDING_FILE);
+    let signed_pack = match try_exists(&signed_pack_path).await {
+        Ok(exists) => exists,
+        Err(err) => {
+            let reason = error_with_causes(&err);
+            tracing::warn!(id, error = %reason, "签名整合包绑定探测失败");
+            false
+        }
+    };
     let last_crash_at = match last_crash_at(&dir).await {
         Ok(at) => Readable::Read(at),
         Err(err) => {
@@ -828,6 +841,7 @@ async fn summarize(
         created_at,
         dir_error,
         modpack,
+        signed_pack,
         last_crash_at,
         unrepairable,
     }
@@ -4396,6 +4410,24 @@ pub(crate) mod tests {
             write.run(&petalfall).await.unwrap();
             write.assert_landed(&game).await;
         }
+    }
+
+    #[tokio::test]
+    async fn list_instances_marks_signed_pack_by_binding_file_presence() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        game_dir_with_instances(&game).await;
+
+        let meta_dir = game.join("versions").join("生存").join(PETALFALL_META_DIR);
+        std::fs::create_dir_all(&meta_dir).unwrap();
+        std::fs::write(meta_dir.join(crate::pack_signed::BINDING_FILE), b"{}").unwrap();
+
+        let list = petalfall.list_instances().await.unwrap();
+        let vanilla = list.iter().find(|item| item.id == "1.21.1").unwrap();
+        let signed = list.iter().find(|item| item.id == "生存").unwrap();
+        assert!(!vanilla.signed_pack);
+        assert!(signed.signed_pack);
     }
 
     fn walk(dir: &Path) -> Vec<PathBuf> {

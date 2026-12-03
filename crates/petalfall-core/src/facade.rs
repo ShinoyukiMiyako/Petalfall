@@ -63,11 +63,15 @@ const DOWNLOAD_LANES: usize = 32;
 
 /// 门面上的几个共享客户端，一起建、一起换：漏掉一个，同一个应用就会发出两种 UA、走两套代理。
 struct SharedClients {
+    http_config: Arc<petalfall_base::http::HttpConfig>,
     http: reqwest::Client,
     http_manual: reqwest::Client,
     http_update: reqwest::Client,
     /// 启动前门禁专用的短连接/首字节超时客户端，不影响常规大文件下载与默认 15s/30s 客户端。
     http_gate: reqwest::Client,
+    /// 带主机策略的受守卫客户端（`guarded_public` 拒局域网、`guarded_lan` 放行局域网），与其余共享客户端同配置同生命周期。
+    guarded_public: reqwest::Client,
+    guarded_lan: reqwest::Client,
     /// 下载引擎轮流用的客户端，第一个就是 `http`。
     download: Arc<[reqwest::Client]>,
     /// 带凭据的下载轮流用的不跳转客户端，第一个就是 `http_manual`。
@@ -93,6 +97,8 @@ impl SharedClients {
             config,
             crate::pack_gate::GATE_FIRST_BYTE_BUDGET,
         ))?;
+        let guarded_public = petalfall_base::http::build_guarded_client_with(config, false)?;
+        let guarded_lan = petalfall_base::http::build_guarded_client_with(config, true)?;
         let mut download = vec![http.clone()];
         let mut download_manual = vec![http_manual.clone()];
         for _ in 1..DOWNLOAD_LANES {
@@ -102,20 +108,26 @@ impl SharedClients {
             )?);
         }
         Ok(Self {
+            http_config: Arc::new(config.clone()),
             http,
             http_manual,
             http_update: petalfall_base::http::build_https_redirect_client_with(config)?,
             http_gate,
+            guarded_public,
+            guarded_lan,
             download: download.into(),
             download_manual: download_manual.into(),
         })
     }
 
     fn install(self, petalfall: &mut Petalfall) {
+        petalfall.http_config = self.http_config;
         petalfall.http = self.http;
         petalfall.http_manual = self.http_manual;
         petalfall.http_update = self.http_update;
         petalfall.http_gate = self.http_gate;
+        petalfall.guarded_public = self.guarded_public;
+        petalfall.guarded_lan = self.guarded_lan;
         petalfall.download_lanes = self.download;
         petalfall.download_manual_lanes = self.download_manual;
     }
@@ -125,6 +137,7 @@ impl SharedClients {
 #[derive(Clone)]
 pub struct Petalfall {
     config: PetalfallConfig,
+    http_config: Arc<petalfall_base::http::HttpConfig>,
     http: reqwest::Client,
     /// 不自动跟随跳转的客户端，只给带下载凭据的任务用：自动跟随会把凭据头原样带到下一跳的主机，
     /// 由下载引擎逐跳决定带不带。
@@ -134,6 +147,10 @@ pub struct Petalfall {
     http_update: reqwest::Client,
     /// 启动前门禁专用的短连接/首字节超时客户端，不影响大文件下载与常规 15s/30s 客户端。
     http_gate: reqwest::Client,
+    /// 带主机策略任务的受守卫客户端（拒绝局域网解析结果），与共享客户端一起建、一起换并复用连接池。
+    guarded_public: reqwest::Client,
+    /// 带主机策略任务的受守卫客户端（放行局域网地址）。
+    guarded_lan: reqwest::Client,
     /// 下载池轮流用的客户端（同一主机分摊到几条连接），第一个就是 `http`。与三个共享客户端一起建、一起换。
     download_lanes: Arc<[reqwest::Client]>,
     /// 带凭据的下载轮流用的不跳转客户端，第一个就是 `http_manual`。
@@ -261,10 +278,13 @@ impl Petalfall {
             .unwrap_or_else(|| crate::folders::default_game_dir(&data_dir));
         Ok(Self {
             config,
+            http_config: clients.http_config,
             http: clients.http,
             http_manual: clients.http_manual,
             http_update: clients.http_update,
             http_gate: clients.http_gate,
+            guarded_public: clients.guarded_public,
+            guarded_lan: clients.guarded_lan,
             download_lanes: clients.download,
             download_manual_lanes: clients.download_manual,
             runtime: RuntimeContext::current(),
@@ -657,6 +677,11 @@ impl Petalfall {
                 .with_lanes(
                     self.download_lanes.clone(),
                     self.download_manual_lanes.clone(),
+                )
+                .with_guarded(
+                    self.http_config.clone(),
+                    self.guarded_public.clone(),
+                    self.guarded_lan.clone(),
                 );
         let pool = DownloadPool::new(downloader, self.config.download_concurrency);
         match &self.cancel {
@@ -866,10 +891,13 @@ impl Petalfall {
             SharedClients::build(&http_config(None, &config)).expect("构建测试 HTTP 客户端");
         Self {
             config,
+            http_config: clients.http_config,
             http: clients.http,
             http_manual: clients.http_manual,
             http_update: clients.http_update,
             http_gate: clients.http_gate,
+            guarded_public: clients.guarded_public,
+            guarded_lan: clients.guarded_lan,
             download_lanes: clients.download,
             download_manual_lanes: clients.download_manual,
             runtime: RuntimeContext::new(petalfall_version::OsName::Windows, "x86_64", 64),
@@ -1802,5 +1830,109 @@ mod tests {
                 "{app_version:?}"
             );
         }
+    }
+
+    /// 门面装进 `download_pool` 的受守卫客户端必须继承 `with_app_version` 的应用版本 UA，
+    /// 并随 `set_proxy` 切换代理设置（手动域名代理与直连均即时生效）。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn download_pool_guarded_requests_follow_app_version_ua_and_proxy_setting() {
+        use petalfall_base::net_guard::HostPolicy;
+        use petalfall_download::DownloadTask;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let proxy_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("proxied-manifest"))
+            .mount(&proxy_server)
+            .await;
+
+        let direct_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/direct.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("direct-manifest"))
+            .mount(&direct_server)
+            .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mut petalfall = Petalfall::for_test(
+            PetalfallConfig::default(),
+            tmp.path().join("data"),
+            tmp.path().join("game"),
+        )
+        .with_app_version("9.8.7")
+        .unwrap();
+
+        petalfall
+            .set_proxy(
+                crate::config::ProxyMode::Http,
+                Some("localhost".into()),
+                Some(proxy_server.address().port()),
+            )
+            .unwrap();
+
+        let expected_ua = petalfall_base::http::HttpConfig::for_app_version("9.8.7").user_agent;
+        let proxied_dest = tmp.path().join("proxied.json");
+        let proxied_task = DownloadTask::new(
+            "http://petalfall-facade-guarded.invalid/manifest.json",
+            &proxied_dest,
+        )
+        .with_host_policy(Arc::new(HostPolicy::new(
+            ["petalfall-facade-guarded.invalid".into()],
+            false,
+            true,
+        )));
+        let report = petalfall
+            .download_pool()
+            .download_all(vec![proxied_task], None)
+            .await
+            .unwrap();
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        assert_eq!(
+            tokio::fs::read(&proxied_dest).await.unwrap(),
+            b"proxied-manifest"
+        );
+        let proxied_reqs = proxy_server.received_requests().await.unwrap();
+        assert_eq!(proxied_reqs.len(), 1);
+        assert_eq!(
+            proxied_reqs[0]
+                .headers
+                .get("user-agent")
+                .and_then(|v| v.to_str().ok()),
+            Some(expected_ua.as_str())
+        );
+
+        // 切回一律直连后，受守卫配置与客户端同步切换，继续带应用版 UA 直连目标。
+        petalfall
+            .set_proxy(crate::config::ProxyMode::None, None, None)
+            .unwrap();
+        assert_eq!(
+            petalfall.http_config.proxy,
+            petalfall_base::proxy::ProxySetting::Direct
+        );
+        let direct_dest = tmp.path().join("direct.json");
+        let direct_task =
+            DownloadTask::new(format!("{}/direct.json", direct_server.uri()), &direct_dest)
+                .with_host_policy(Arc::new(HostPolicy::new(["127.0.0.1".into()], true, true)));
+        let report = petalfall
+            .download_pool()
+            .download_all(vec![direct_task], None)
+            .await
+            .unwrap();
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        assert_eq!(
+            tokio::fs::read(&direct_dest).await.unwrap(),
+            b"direct-manifest"
+        );
+        let direct_reqs = direct_server.received_requests().await.unwrap();
+        assert_eq!(direct_reqs.len(), 1);
+        assert_eq!(
+            direct_reqs[0]
+                .headers
+                .get("user-agent")
+                .and_then(|v| v.to_str().ok()),
+            Some(expected_ua.as_str())
+        );
     }
 }

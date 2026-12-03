@@ -23,8 +23,9 @@ tracing = "0.1"
 serde_json = "1"
 # 第三方文字过滤的判定结果要交给前端，只用 derive。
 serde = { version = "1", features = ["derive"] }
-# sign 模块验 minisign 分离签名；写 "0.2" 与外壳一致，两边解析到同一个 0.2.x。
+# sign 模块与自托管签名清单的公钥/签名解析、完整验签与口令加密私钥签名；与外壳同一版本线。
 minisign-verify = "0.2"
+minisign = "0.10"
 # 公钥指纹要取 minisign 公钥 base64 解出的原始字节；与外壳同一版本线。
 base64 = "0.22"
 

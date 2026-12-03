@@ -136,6 +136,7 @@ type DerivedField =
   | "isolated"
   | "modpack"
   | "modpack_error"
+  | "signed_pack"
   | "last_crash_at"
   | "last_crash_error"
   | "unrepairable_reason"
@@ -147,6 +148,8 @@ interface MockInstance {
   settings: InstanceSettingsDto;
   /** 从整合包导入时记下的整合包；手动新建的实例为 null。 */
   modpack: InstanceModpackDto | null;
+  /** 是否为自托管签名清单订阅的实例；缺省按 false 处理。 */
+  signedPack?: boolean;
   /** 传统布局的加载器版本经 inheritsFrom 指向的原版实例。 */
   inheritsFrom: string | null;
   content: InstanceContentDto;
@@ -896,6 +899,7 @@ function toDto(instance: MockInstance): InstanceDto {
     isolated: ready ? isolatedOf(instance) : null,
     modpack: instance.modpack,
     modpack_error: null,
+    signed_pack: instance.signedPack ?? false,
     last_crash_at: crash === null ? null : crash.at,
     last_crash_error: null,
     // 与后端一样只对版本 JSON 不可用的实例下结论：版本 JSON 还在的整合包半成品补全也会拒，由前端按未完成标记认出
@@ -943,6 +947,7 @@ export function addMockInstance(
   mcVersion: string,
   loader: InstanceDto["loaders"][number] | null,
   modpack: InstanceModpackDto | null,
+  signedPack = false,
 ): void {
   if (find(id) !== undefined) throw new Error(`mock 实例 ${id} 已存在`);
   // 与新建一样，不继承已经不在的同名旧实例留下的记录。
@@ -952,6 +957,7 @@ export function addMockInstance(
     // 整合包导入的实例强制隔离，与后端写入的实例设置一致。
     settings: { ...defaultSettings(), isolation: "enabled" },
     modpack,
+    signedPack,
     // 与后端一样，带加载器的实例 JSON 继承原版：启动、补全它都要连带占住原版，原版也因此不能删、不能改名
     inheritsFrom: loader === null ? null : mcVersion,
     content: emptyContent(),
@@ -960,6 +966,10 @@ export function addMockInstance(
     coverFiles: [],
     misnamedJson: null,
   });
+}
+
+export function setMockInstanceSignedPack(id: string, signedPack: boolean): void {
+  requireInstance(id).signedPack = signedPack;
 }
 
 /** 模拟加载器自带的库被删后补全失败：留下与后端同形的未完成标记。 */
@@ -1048,6 +1058,7 @@ export function cloneMockInstance(from: string, to: string): void {
     dto: { ...structuredClone(source.dto), id: to, created_at: Date.now() },
     settings: structuredClone(source.settings),
     modpack: structuredClone(source.modpack),
+    signedPack: source.signedPack,
     inheritsFrom: source.inheritsFrom,
     content: structuredClone(source.content),
     sizeBytes: source.sizeBytes,

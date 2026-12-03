@@ -110,6 +110,22 @@ pub enum Error {
     /// 引擎逐跳跟随跳转时超过了上限；`url` 是这次请求的起始地址。
     #[error("跳转次数过多：{url}")]
     TooManyRedirects { url: String },
+
+    /// 主机访问策略拒绝了这次请求或跳转目标（协议、凭据、表外主机或局域网地址）。
+    #[error("下载主机被拒绝（{url}）：{reason}")]
+    HostRefused {
+        url: String,
+        #[source]
+        reason: petalfall_base::net_guard::HostRefusal,
+    },
+
+    /// 响应体字节数超过了大小未知任务设定的硬上限。
+    #[error("下载内容超过大小上限（{limit} 字节）：{url}")]
+    TooLarge { url: String, limit: u64 },
+
+    /// 任务同时设置了下载凭据与主机策略，两者互斥。
+    #[error("下载任务同时设置了凭据与主机策略，两者互斥：{url}")]
+    PolicyConflict { url: String },
 }
 
 impl Error {
@@ -187,10 +203,13 @@ impl RetryableError for Error {
             Error::SlowEndpoint { .. } => false,
             // 取消是调用方的决定，重试或换源都违背它。
             Error::Cancelled => false,
-            // 密钥被拒、密钥本身不合法、跳转成环，换个时机再来结果都一样。
+            // 密钥被拒、密钥本身不合法、跳转成环、主机策略拒收、超过硬上限与策略冲突均是确定性失败。
             Error::CredentialRejected { .. }
             | Error::InvalidCredential { .. }
-            | Error::TooManyRedirects { .. } => false,
+            | Error::TooManyRedirects { .. }
+            | Error::HostRefused { .. }
+            | Error::TooLarge { .. }
+            | Error::PolicyConflict { .. } => false,
         }
     }
 }
@@ -503,5 +522,33 @@ mod tests {
         };
         assert!(!err.is_retryable());
         assert_eq!(err.to_string(), "下载引擎内部错误: 文件信号量已关闭");
+    }
+
+    #[test]
+    fn guard_and_limit_errors_are_terminal_and_carry_context() {
+        let refused = Error::HostRefused {
+            url: "https://evil.example/a.jar".into(),
+            reason: petalfall_base::net_guard::HostRefusal::NotAllowed {
+                host: "evil.example".into(),
+            },
+        };
+        assert!(!refused.is_retryable());
+        assert_eq!(refused.http_status(), None);
+        assert!(refused.to_string().contains("evil.example"));
+
+        let too_large = Error::TooLarge {
+            url: "https://pack.example/manifest.json".into(),
+            limit: 8 * 1024 * 1024,
+        };
+        assert!(!too_large.is_retryable());
+        assert_eq!(too_large.http_status(), None);
+        assert!(too_large.to_string().contains("8388608"));
+
+        let conflict = Error::PolicyConflict {
+            url: "https://pack.example/a.jar".into(),
+        };
+        assert!(!conflict.is_retryable());
+        assert_eq!(conflict.http_status(), None);
+        assert!(conflict.to_string().contains("互斥"));
     }
 }

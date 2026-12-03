@@ -1,0 +1,317 @@
+// 自托管签名整合包订阅与发布：预览、订阅、重新订阅、状态管理、发布钥匙与发布工具的 IPC 契约。
+// 第三方提供的文字（名称、说明、更新日志、组名、服务器名、路径）原样给出，界面显示前需经第三方文字过滤并标明来源。
+
+import { invoke } from "./bridge";
+import { MODPACK_SYNC_ERROR } from "./modpack-sync";
+
+export const SIGNED_MODES = ["auto", "ask"] as const;
+export type SignedMode = (typeof SIGNED_MODES)[number];
+
+export const SYNC_POLICIES = ["managed", "soft", "seed"] as const;
+export type SyncPolicy = (typeof SYNC_POLICIES)[number];
+
+export const FILE_SOURCES = ["platform", "owner"] as const;
+export type FileSource = (typeof FILE_SOURCES)[number];
+
+export interface SignerDto {
+  key: string;
+  key_id: string;
+  fingerprint: string;
+}
+
+export interface SignedHostDto {
+  host: string;
+  encrypted: boolean;
+  lan: boolean;
+  role: "manifest" | "files";
+}
+
+export interface SignedGroupDto {
+  id: string;
+  name: string;
+  summary: string | null;
+  default: boolean;
+  files: number;
+  bytes: number;
+}
+
+export interface SignedServerDto {
+  name: string;
+  address: string;
+}
+
+export interface OwnerFileDto {
+  path: string;
+  size: number;
+  group: string | null;
+}
+
+export interface SignedReleaseDto {
+  epoch: number;
+  serial: number;
+  version: string | null;
+  published_at: string | null;
+  notes: string | null;
+  valid_until: string | null;
+  expired: boolean;
+}
+
+export interface SignedPreviewDto {
+  digest: string;
+  manifest_url: string;
+  signer: SignerDto;
+  /** 第三方文字，后端已过滤；界面需标明为服主提供的文字。 */
+  pack: { id: string; name: string; summary: string | null; homepage: string | null };
+  release: SignedReleaseDto;
+  minecraft: string;
+  loader: { kind: "fabric" | "quilt" | "forge" | "neoforge"; version: string } | null;
+  /** 只列非平台主机。 */
+  hosts: SignedHostDto[];
+  platform_files: { count: number; bytes: number };
+  owner_files: { count: number; bytes: number; jars: OwnerFileDto[] };
+  platform_checked: boolean;
+  groups: SignedGroupDto[];
+  servers: SignedServerDto[];
+  recommended: { memory_mb: number | null; java_major: number | null };
+  suggested_name: string;
+}
+
+export interface SignedResubscribePreviewDto {
+  old_signer: SignerDto;
+  old_manifest_url: string;
+  next: SignedPreviewDto;
+}
+
+export const SIGNED_STATES = [
+  "ok",
+  "update_available",
+  "paused",
+  "expired",
+  "retired",
+  "moved",
+  "needs_newer_launcher",
+  "signature_invalid",
+  "unknown_signer",
+  "signer_revoked",
+] as const;
+export type SignedState = (typeof SIGNED_STATES)[number];
+
+export interface SignedStatusDto {
+  manifest_url: string;
+  signer: SignerDto;
+  epoch: number;
+  mode: SignedMode;
+  paused: boolean;
+  applied_serial: number | null;
+  seen_serial: number | null;
+  seen_version: string | null;
+  groups: SignedGroupDto[];
+  selected_groups: string[];
+  state: SignedState;
+  /** 本次会话最近一次检查的时刻（Unix 毫秒）；未检查过为 null。 */
+  checked_at: number | null;
+}
+
+/** 启动前检查结果中附带的签名档信息（字段名 signed，非签名档实例为 null）。 */
+export type SignedConfirmReason =
+  | { kind: "new_hosts"; hosts: SignedHostDto[] }
+  | { kind: "game_changed"; from: { minecraft: string; loader: string | null }; to: { minecraft: string; loader: string | null } }
+  | { kind: "ask_mode"; serial: number; version: string | null };
+
+export type SignedBlock =
+  | { kind: "signature_invalid" }
+  | { kind: "unknown_signer"; key_id: string | null }
+  | { kind: "signer_revoked" }
+  | { kind: "needs_newer_launcher"; capabilities: string[] };
+
+export type SignedNotice =
+  | { kind: "unreachable"; serial: number | null; ask: boolean }
+  | { kind: "expired"; valid_until: string }
+  | { kind: "retired" }
+  | { kind: "moved"; to: string }
+  | { kind: "signer_rotated"; signer: SignerDto }
+  | { kind: "new_groups"; groups: SignedGroupDto[] };
+
+export interface SignedCheckDto {
+  confirm: SignedConfirmReason[];
+  block: SignedBlock | null;
+  notices: SignedNotice[];
+}
+
+export interface PublisherDto {
+  pack_id: string;
+  signer: SignerDto;
+  backup_keys: SignerDto[];
+  epoch: number;
+  serial: number;
+  manifest_url: string | null;
+  files_base: string | null;
+  backup_exported: boolean;
+}
+
+export interface PublishDirDto {
+  entry: string;
+  policy: SyncPolicy;
+  allowed: SyncPolicy[];
+  files: number;
+  bytes: number;
+  included: boolean;
+}
+
+export interface PublishFileDto {
+  path: string;
+  size: number;
+  source: FileSource;
+  group: string | null;
+}
+
+export interface PublishGroupArg {
+  id: string;
+  name: string;
+  summary: string | null;
+  default: boolean;
+}
+
+export interface PublishOptionsArg {
+  pack_id: string;
+  name: string;
+  summary: string | null;
+  homepage: string | null;
+  manifest_url: string;
+  files_base: string | null;
+  include: string[];
+  policies: Record<string, SyncPolicy>;
+  groups: PublishGroupArg[];
+  file_groups: Record<string, string>;
+  servers: SignedServerDto[];
+  version: string | null;
+  notes: string | null;
+  valid_days: number | null;
+  retired: boolean;
+  moved_to: string | null;
+  memory_mb: number | null;
+  java_major: number | null;
+}
+
+export interface PublishPreviewDto {
+  instance_id: string;
+  minecraft: string;
+  loader: { kind: string; version: string } | null;
+  entries: PublishDirDto[];
+  files: PublishFileDto[];
+  saved: PublishOptionsArg | null;
+  publisher: PublisherDto | null;
+  /** 此刻无法发布的原因（实例不完整、无法识别版本等）；可发布为 null。 */
+  blocked: string | null;
+}
+
+export interface PublishOutcomeDto {
+  destination: string;
+  epoch: number;
+  serial: number;
+  link: string;
+  new_files: number;
+  new_bytes: number;
+  platform_files: number;
+  owner_files: number;
+}
+
+export interface SubscribeSignedOutcomeDto {
+  instance_id: string;
+}
+
+export interface SubscribeSignedArgs {
+  taskId: string;
+  gameDir: string;
+  link: string;
+  digest: string;
+  name: string | null;
+  groups: string[];
+  pinServers: number[];
+  mode: SignedMode;
+}
+
+export interface PublishPackArgs {
+  taskId: string;
+  gameDir: string;
+  id: string;
+  options: PublishOptionsArg;
+  passphrase: string;
+  destination: string;
+}
+
+export const PACK_SIGNED_ERROR = {
+  linkInvalid: "signed_link_invalid",
+  manifestUnreachable: "signed_manifest_unreachable",
+  manifestInvalid: "signed_manifest_invalid",
+  needsNewerLauncher: "signed_needs_newer_launcher",
+  signatureInvalid: "signed_signature_invalid",
+  unknownSigner: "signed_unknown_signer",
+  signerRevoked: "signed_signer_revoked",
+  previewStale: "signed_preview_stale",
+  hostRefused: "signed_host_refused",
+  notSubscribed: "signed_not_subscribed",
+  /** 复用既有隔离关闭错误码，不另起重复码。 */
+  isolationOff: MODPACK_SYNC_ERROR.isolationOff,
+  passphraseWrong: "publisher_passphrase_wrong",
+  backupRequired: "publisher_backup_required",
+  backupInvalid: "publisher_backup_invalid",
+  keyMismatch: "publisher_key_mismatch",
+  destinationNotEmpty: "publish_destination_not_empty",
+} as const;
+
+export const SUBSCRIBE_SIGNED_COMMAND = "subscribe_signed";
+export const PUBLISH_PACK_COMMAND = "publish_pack";
+
+// ---------------------------------------------------------------- 订阅与状态
+
+export const previewSignedSubscription = (link: string): Promise<SignedPreviewDto> =>
+  invoke<SignedPreviewDto>("preview_signed_subscription", { link });
+
+export const subscribeSigned = (args: SubscribeSignedArgs): Promise<SubscribeSignedOutcomeDto> =>
+  invoke<SubscribeSignedOutcomeDto>(SUBSCRIBE_SIGNED_COMMAND, { ...args });
+
+export const previewSignedResubscribe = (id: string, link: string): Promise<SignedResubscribePreviewDto> =>
+  invoke<SignedResubscribePreviewDto>("preview_signed_resubscribe", { id, link });
+
+export const resubscribeSigned = (id: string, link: string, digest: string): Promise<SignedStatusDto> =>
+  invoke<SignedStatusDto>("resubscribe_signed", { id, link, digest });
+
+export const getSignedStatus = (id: string): Promise<SignedStatusDto | null> =>
+  invoke<SignedStatusDto | null>("get_signed_status", { id });
+
+export const setSignedMode = (id: string, mode: SignedMode): Promise<SignedStatusDto> =>
+  invoke<SignedStatusDto>("set_signed_mode", { id, mode });
+
+export const setSignedGroups = (id: string, groups: string[]): Promise<SignedStatusDto> =>
+  invoke<SignedStatusDto>("set_signed_groups", { id, groups });
+
+export const unsubscribeSigned = (id: string, disablePackMods: boolean): Promise<null> =>
+  invoke<null>("unsubscribe_signed", { id, disablePackMods });
+
+// ---------------------------------------------------------------- 发布钥匙
+
+export const getPublisherForInstance = (id: string): Promise<PublisherDto | null> =>
+  invoke<PublisherDto | null>("get_publisher_for_instance", { id });
+
+export const createPublisherKey = (packId: string, passphrase: string, backupDestination: string): Promise<PublisherDto> =>
+  invoke<PublisherDto>("create_publisher_key", { packId, passphrase, backupDestination });
+
+export const importPublisherBackup = (path: string, passphrase: string, link: string): Promise<PublisherDto> =>
+  invoke<PublisherDto>("import_publisher_backup", { path, passphrase, link });
+
+export const rotatePublisherKey = (
+  packId: string,
+  backupPath: string,
+  passphrase: string,
+  newBackupDestination: string,
+): Promise<PublisherDto> =>
+  invoke<PublisherDto>("rotate_publisher_key", { packId, backupPath, passphrase, newBackupDestination });
+
+// ---------------------------------------------------------------- 发布工具
+
+export const previewPackPublish = (id: string): Promise<PublishPreviewDto> =>
+  invoke<PublishPreviewDto>("preview_pack_publish", { id });
+
+export const publishPack = (args: PublishPackArgs): Promise<PublishOutcomeDto> =>
+  invoke<PublishOutcomeDto>(PUBLISH_PACK_COMMAND, { ...args });

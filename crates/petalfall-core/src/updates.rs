@@ -21,7 +21,8 @@
 //! 玩家的更新设置在这里生效：忽略更新的 Mod 不进任何查询；锁定版本的只报不晚于锁定版本的更新；推给
 //! 玩家的候选只能与当前装的同一发布通道或更稳定（装正式版只报正式版）。
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 
 use petalfall_modplatform::depcheck::check_dependencies;
 use petalfall_modplatform::{
@@ -44,6 +45,10 @@ use crate::modfs::{
 };
 use crate::mods::{InstanceDirs, mod_file_path, scan_installed};
 use crate::modversions::sort_by_published_desc;
+use crate::pack_landing::fold_case;
+use crate::pack_signed::read_binding;
+use crate::pack_sync::policy::{is_mod_path, strip_disabled};
+use crate::pack_sync::store::load_state;
 
 /// 一个可更新项。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -73,6 +78,24 @@ pub struct ModChangelog {
 
 /// 一组批量查更新的目标：SHA-1 -> (启用态文件名, 卷宗条目)。
 type BatchTargets = HashMap<String, (String, LedgerEntry)>;
+
+/// 读取签名整合包实例账本（`sync-state.json`）里受管 Mod 的启用态文件名集合（不区分大小写折叠）。
+/// 非签名档实例或尚未建立账本时返回空集合。
+async fn signed_pack_managed_mods(version_dir: &Path) -> Result<HashSet<String>> {
+    if read_binding(version_dir).await?.is_none() {
+        return Ok(HashSet::new());
+    }
+    let Some(state) = load_state(version_dir).await? else {
+        return Ok(HashSet::new());
+    };
+    Ok(state
+        .files
+        .iter()
+        .filter(|file| !file.kept_away && is_mod_path(&file.path))
+        .filter_map(|file| file.path.split_once('/').map(|(_, name)| name))
+        .map(|name| fold_case(strip_disabled(name)))
+        .collect())
+}
 
 /// 走 Modrinth 批量查更新的条目：按哈希一次问完，平台按通道过滤。
 ///
@@ -131,7 +154,11 @@ impl Petalfall {
             return Ok(Vec::new());
         };
         let dirs = self.instance_dirs(&instance).await?;
-        let installed = scan_installed(&dirs).await?;
+        let mut installed = scan_installed(&dirs).await?;
+        let managed = signed_pack_managed_mods(&instance.dir).await?;
+        if !managed.is_empty() {
+            installed.retain(|item| !managed.contains(&fold_case(strip_disabled(&item.file_name))));
+        }
         if installed.is_empty() {
             return Ok(Vec::new());
         }
@@ -4181,5 +4208,144 @@ mod tests {
         }
         assert_eq!(disk_state(&game), before);
         assert_eq!(server.received_requests().await.unwrap().len(), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn signed_pack_skips_update_checks_for_managed_mods_only() {
+        use crate::pack_signed::{BINDING_SCHEMA, SignedBinding, SignedMode, write_binding};
+        use crate::pack_sync::hash::Checksum;
+        use crate::pack_sync::policy::FilePolicy;
+        use crate::pack_sync::store::{
+            Established, FileOrigin, HashSource, LedgerFile, Lenient, PackRecord, Provenance,
+            SYNC_STATE_FORMAT, SyncState, save_state,
+        };
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path();
+        put_version(mc, "1.20.1-fabric", FABRIC_JSON).await;
+        let version_dir = mc.join("versions").join("1.20.1-fabric");
+
+        let binding = SignedBinding {
+            schema: BINDING_SCHEMA,
+            manifest_url: "https://pack.example.com/manifest.json".into(),
+            signer: "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3".into(),
+            epoch: 1,
+            next_key: None,
+            backup_keys: Vec::new(),
+            mode: SignedMode::Auto,
+            groups: Vec::new(),
+            known_groups: Vec::new(),
+            confirmed_hosts: vec!["pack.example.com".into()],
+            allow_lan: false,
+            paused: false,
+            applied: None,
+            recommended_memory_mb: Some(4096),
+            java_major: Some(21),
+            subscribed_at: 1_767_225_600,
+        };
+        write_binding(&version_dir, &binding).await.unwrap();
+
+        let ledger_file = |path: &str, kept_away: bool| LedgerFile {
+            path: path.to_owned(),
+            origin: Lenient::Known(FileOrigin::Remote),
+            policy: Lenient::Known(FilePolicy::Managed),
+            pack: Checksum::sha1("0123456789abcdef0123456789abcdef01234567"),
+            pack_size: 16,
+            written: Checksum::sha1("0123456789abcdef0123456789abcdef01234567"),
+            size: 16,
+            mtime_ms: None,
+            sha512: None,
+            sha1: None,
+            provenance: Lenient::Known(Provenance::Platform),
+            project_id: None,
+            version_id: None,
+            from_version: None,
+            kept_away,
+            extra: Default::default(),
+        };
+        let state = SyncState {
+            format: SYNC_STATE_FORMAT,
+            established: Lenient::Known(Established::Import),
+            established_at: 1_767_225_600_000,
+            pack: PackRecord {
+                platform: None,
+                project_id: None,
+                version: None,
+                sha512: None,
+                size: None,
+                hash_source: Lenient::Known(HashSource::Computed),
+                minecraft: "1.20.1".into(),
+                loader: None,
+                extra: Default::default(),
+            },
+            files: vec![
+                ledger_file("mods/sodium.jar", false),
+                ledger_file("mods/extra-kept-away.jar", true),
+            ],
+            extra: Default::default(),
+        };
+        save_state(&version_dir, &state).await.unwrap();
+
+        // 1. 盘上仅有签名档受管 Mod（含大小写与停用后缀变化）：整轮跳过，不发任何平台请求。
+        let (_, _managed_sha1) = put_mod(
+            mc,
+            "1.20.1-fabric",
+            "SODIUM.jar.disabled",
+            b"managed-sodium",
+        )
+        .await;
+        let server = MockServer::start().await;
+        let petalfall = petalfall_at(mc, &server.uri());
+        let candidates = petalfall.check_updates("1.20.1-fabric").await.unwrap();
+        assert!(candidates.is_empty());
+        assert_eq!(server.received_requests().await.unwrap().len(), 0);
+
+        // 2. 玩家额外放入一个不在账本受管集合里的 Mod：受管 Mod 仍被跳过，玩家自装 Mod 正常报出更新。
+        let (_, extra_sha1) = put_mod(mc, "1.20.1-fabric", "lithium.jar", b"extra-lithium").await;
+        mount_post(
+            &server,
+            "/version_files",
+            format!(
+                r#"{{"{extra_sha1}":{}}}"#,
+                modrinth_version(
+                    "lit-old",
+                    "gvQqBUqZ",
+                    "0.11.2",
+                    "2025-01-01T00:00:00Z",
+                    "lithium.jar",
+                    &extra_sha1
+                )
+            ),
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path("/projects"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                r#"[{"id":"gvQqBUqZ","title":"Lithium","description":"d","project_type":"mod",
+                     "downloads":1,"icon_url":null}]"#,
+            ))
+            .mount(&server)
+            .await;
+        mount_post(
+            &server,
+            "/version_files/update",
+            format!(
+                r#"{{"{extra_sha1}":{}}}"#,
+                modrinth_version(
+                    "lit-new",
+                    "gvQqBUqZ",
+                    "0.11.3",
+                    "2025-02-01T00:00:00Z",
+                    "lithium-0.11.3.jar",
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                )
+            ),
+        )
+        .await;
+
+        let candidates = petalfall.check_updates("1.20.1-fabric").await.unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].file_name, "lithium.jar");
+        assert_eq!(candidates[0].latest.version_id, "lit-new");
     }
 }

@@ -11,6 +11,7 @@ import {
   type GateMode,
   type PackGateVerdictDto,
   type PackLinkPreviewDto,
+  type PlanSummaryDto,
   type RevocationStatusDto,
   type VersionLinkDto,
 } from "../../pack-gate";
@@ -20,6 +21,7 @@ import { tauriArgError } from "./config";
 import { argReader } from "./discover";
 import { mockInstanceFacts, mockInstanceIds, mockInstanceModpack } from "./instances";
 import { syncMockAutoFollowState } from "./modpack-sync";
+import { mockSignedStatus } from "./pack-signed-card";
 
 const TAKEDOWN_ACK_MS = 7 * 24 * 60 * 60 * 1000;
 const PACK_HASH_RE = /^[0-9a-fA-F]{32}$/;
@@ -107,10 +109,116 @@ function findCatalogModpack(platform: "modrinth" | "curseforge", projectOrSlug: 
   return null;
 }
 
+const EMPTY_SIGNED_SUMMARY: PlanSummaryDto = {
+  counts: { add: 0, update: 0, remove: 0, unlink: 0, adopt: 0, keep: 0, unchanged: 0 },
+  added: [],
+  updated: [],
+  removed: [],
+  older: [],
+  bundled_changed: [],
+  scripts_changed: 0,
+  player_replaced: [],
+  soft_kept: [],
+  not_placed: [],
+  disabled_kept: 0,
+  disabled_maybe_reenabled: [],
+  extra_mods: 0,
+  recently_delisted: false,
+};
+
+function signedGateVerdictFor(id: string): PackGateVerdictDto | null {
+  const status = mockSignedStatus(id);
+  if (status === null) return null;
+  const serial = status.seen_serial ?? status.applied_serial ?? 1;
+  const versionId = `signed-${status.epoch}-${serial}`;
+  const versionLabel = status.seen_version ?? `#${serial}`;
+  switch (status.state) {
+    case "signer_revoked":
+      return {
+        kind: "blocked",
+        cause: { kind: "revoked_project" },
+        can_roll_back: false,
+        signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [] },
+      };
+    case "signature_invalid":
+      return {
+        kind: "confirm",
+        version_id: versionId,
+        version_label: versionLabel,
+        plan_digest: "",
+        reasons: [],
+        summary: EMPTY_SIGNED_SUMMARY,
+        signed: { confirm: [], block: { kind: "signature_invalid" }, notices: [] },
+      };
+    case "unknown_signer":
+      return {
+        kind: "confirm",
+        version_id: versionId,
+        version_label: versionLabel,
+        plan_digest: "",
+        reasons: [],
+        summary: EMPTY_SIGNED_SUMMARY,
+        signed: { confirm: [], block: { kind: "unknown_signer", key_id: status.signer.key_id }, notices: [] },
+      };
+    case "needs_newer_launcher":
+      return {
+        kind: "confirm",
+        version_id: versionId,
+        version_label: versionLabel,
+        plan_digest: "",
+        reasons: [],
+        summary: EMPTY_SIGNED_SUMMARY,
+        signed: { confirm: [], block: { kind: "needs_newer_launcher", capabilities: ["sync@2"] }, notices: [] },
+      };
+    case "expired":
+      return {
+        kind: "proceed",
+        notice: null,
+        signed: { confirm: [], block: null, notices: [{ kind: "expired", valid_until: "2026-11-01T00:00:00Z" }] },
+      };
+    case "retired":
+      return {
+        kind: "proceed",
+        notice: null,
+        signed: { confirm: [], block: null, notices: [{ kind: "retired" }] },
+      };
+    case "moved":
+      return {
+        kind: "proceed",
+        notice: null,
+        signed: { confirm: [], block: null, notices: [{ kind: "moved", to: "https://new.lotus.example.org/manifest.json" }] },
+      };
+    case "update_available":
+      if (status.mode === "ask") {
+        return {
+          kind: "confirm",
+          version_id: versionId,
+          version_label: versionLabel,
+          plan_digest: `signed-digest-${serial}`,
+          reasons: [],
+          summary: EMPTY_SIGNED_SUMMARY,
+          signed: { confirm: [{ kind: "ask_mode", serial, version: status.seen_version }], block: null, notices: [] },
+        };
+      }
+      return {
+        kind: "update",
+        version_id: versionId,
+        version_label: versionLabel,
+        plan_digest: `signed-digest-${serial}`,
+        signed: { confirm: [], block: null, notices: [] },
+      };
+    case "ok":
+    case "paused":
+      return { kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [] } };
+  }
+}
+
 function packGateCheck(args: MockArgs): PackGateVerdictDto {
   const id = argReader("pack_gate_check", args).string("id");
   readGateMode(args);
-  return verdicts.get(id.toLowerCase()) ?? { kind: "proceed", notice: null };
+  const explicit = verdicts.get(id.toLowerCase());
+  if (explicit !== undefined) return explicit;
+  return signedGateVerdictFor(id) ?? { kind: "proceed", notice: null };
 }
 
 function packGatePrefetch(args: MockArgs): null {

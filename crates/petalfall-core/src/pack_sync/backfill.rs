@@ -68,8 +68,8 @@ pub fn backfill(
         established: Lenient::Known(Established::Backfill),
         established_at: now,
         pack: PackRecord {
-            platform: Some(desired_old.binding.platform),
-            project_id: Some(desired_old.binding.project_id.clone()),
+            platform: desired_old.binding.as_ref().map(|b| b.platform),
+            project_id: desired_old.binding.as_ref().map(|b| b.project_id.clone()),
             version: Some(desired_old.version.clone()),
             sha512: desired_old.pack.sha512.clone(),
             size: Some(desired_old.pack.size),
@@ -135,6 +135,17 @@ fn ledger_file(
             Lenient::Known(Provenance::Platform),
             Some(project_id.to_string()),
             Some(file_id.to_string()),
+        ),
+        FileFetch::Guarded {
+            platform_verified, ..
+        } => (
+            Lenient::Known(if *platform_verified {
+                Provenance::Platform
+            } else {
+                Provenance::Bundled
+            }),
+            None,
+            None,
         ),
         // Modrinth 与覆盖文件的来源推到第一次更新时与新版本的文件一起批量反查。
         FileFetch::Remote { .. } | FileFetch::PackEntry(_) => {
@@ -230,10 +241,11 @@ mod tests {
     fn desired(mut files: Vec<DesiredFile>) -> DesiredState {
         files.sort_by(|a, b| a.key.cmp(&b.key));
         DesiredState {
-            binding: Binding {
+            binding: Some(Binding {
                 platform: Platform::Modrinth,
                 project_id: "1KVo5zza".into(),
-            },
+            }),
+            signed: None,
             version: version(),
             pack: PackFile {
                 url: "https://cdn.modrinth.com/data/1KVo5zza/versions/OldVer01/pack.mrpack".into(),

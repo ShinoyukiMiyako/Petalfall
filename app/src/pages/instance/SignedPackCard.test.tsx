@@ -1,0 +1,254 @@
+// @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { MotionGlobalConfig } from "framer-motion";
+import { act, type ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { APP_NAME } from "../../lib/app-info";
+import { makeMockSignedStatus, setMockSignedStatus } from "../../ipc/mock/handlers/pack-signed-card";
+import { setMockGateVerdict } from "../../ipc/mock/handlers/pack-gate";
+import { resetMocks } from "../../ipc/mock";
+import { OverlayRoot } from "../../shell/overlay";
+import { ShellProvider } from "../../shell/shell";
+import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
+import { LauncherProvider, useLauncherSelector } from "../../state/launcher";
+import type { SignedState, SignedStatusDto } from "../../state/queries/pack-signed-card";
+import { resources } from "../../state/resource";
+import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
+import type { IpcRecorder } from "../../test/fake-bridge";
+import { bootOverrides, callsOf, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import type { InstanceSummary } from "../../domain/adapt";
+import { useInstanceOps } from "./ops";
+import { SIGNED_PACK_COPY } from "./signed-pack-copy";
+import { SignedPackCard } from "./SignedPackCard";
+
+const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
+vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
+
+const ID = "莲华生存服";
+const NOW = new Date(2026, 11, 2, 12, 0, 0).getTime();
+
+let view: Rendered | undefined;
+
+function Harness({ onResubscribe, onOpenHistory }: { onResubscribe(): void; onOpenHistory?(): void }) {
+  const inst = useLauncherSelector((s) => s.instances.find((i) => i.id === ID));
+  return inst === undefined ? null : <WithOps inst={inst} onResubscribe={onResubscribe} onOpenHistory={onOpenHistory} />;
+}
+
+function WithOps({ inst, onResubscribe, onOpenHistory }: { inst: InstanceSummary; onResubscribe(): void; onOpenHistory?(): void }) {
+  const ops = useInstanceOps(inst);
+  return <SignedPackCard inst={inst} queryId={inst.id} ops={ops} onResubscribe={onResubscribe} onOpenHistory={onOpenHistory} />;
+}
+
+function Providers({ children }: { children: ReactNode }) {
+  return (
+    <AppearanceProvider initial={DEFAULT_APPEARANCE}>
+      <LauncherProvider>
+        <ShellProvider>
+          {children}
+          <OverlayRoot />
+        </ShellProvider>
+      </LauncherProvider>
+    </AppearanceProvider>
+  );
+}
+
+const flush = () =>
+  act(async () => {
+    await settle(20);
+  });
+
+async function mountCard(status: SignedStatusDto, opts: { onResubscribe?: () => void; onOpenHistory?: () => void } = {}) {
+  setMockSignedStatus(ID, status);
+  const onResubscribe = opts.onResubscribe ?? vi.fn();
+  view = render(
+    <Providers>
+      <Harness onResubscribe={onResubscribe} onOpenHistory={opts.onOpenHistory} />
+    </Providers>,
+  );
+  await flush();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(400);
+    await settle(20);
+  });
+  return { onResubscribe };
+}
+
+function text(): string {
+  return view?.container.textContent ?? "";
+}
+
+function dialog(): HTMLElement {
+  const el = document.querySelector<HTMLElement>('[data-sk-modal-layer]:not([data-exiting]) [role="dialog"]');
+  if (el === null) throw new Error("没有打开的确认框");
+  return el;
+}
+
+beforeEach(() => {
+  resetRecorder(ipc);
+  resetMocks();
+  resources.clear();
+  bootOverrides(ipc, {
+    instances: [instanceDto(ID, { isolated: true, modpack: null, signed_pack: true, loaders: [{ kind: "fabric", version: "0.16.10" }] })],
+  });
+  MotionGlobalConfig.skipAnimations = true;
+  vi.useFakeTimers({ now: NOW });
+  stubMatchMedia(false);
+  stubResizeObserver();
+});
+
+afterEach(() => {
+  MotionGlobalConfig.skipAnimations = false;
+  view?.unmount();
+  view = undefined;
+  resources.clear();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("SignedPackCard：十种状态与隐私约束", () => {
+  it("打开卡片只调用 get_signed_status 读本机记录，不自动调用 pack_gate_check；展示指纹、清单地址与版本", async () => {
+    const status = makeMockSignedStatus({
+      applied_serial: 12,
+      seen_serial: 12,
+      seen_version: "1.4.2",
+      checked_at: NOW - 120_000,
+    });
+    await mountCard(status);
+    expect(callsOf(ipc, "get_signed_status")).toEqual([{ id: ID }]);
+    expect(callsOf(ipc, "pack_gate_check")).toEqual([]);
+    expect(view?.container.querySelector('[data-signed-state="ok"]')).not.toBeNull();
+    expect(view?.container.querySelector("[data-signed-fingerprint]")?.textContent).toBe(status.signer.fingerprint);
+    expect(text()).toContain(status.manifest_url);
+    expect(text()).toContain("1.4.2");
+    expect(text()).toContain("第 12 版（纪元 1）");
+    expect(text()).toContain(SIGNED_PACK_COPY.stateLabel.ok);
+  });
+
+  const nonRevokedCases: readonly [SignedState, string][] = [
+    ["update_available", "有新版本 1.5.0"],
+    ["paused", SIGNED_PACK_COPY.notice.pausedTitle],
+    ["expired", SIGNED_PACK_COPY.notice.expiredTitle],
+    ["retired", SIGNED_PACK_COPY.notice.retiredTitle],
+    ["moved", SIGNED_PACK_COPY.notice.movedTitle],
+    ["needs_newer_launcher", APP_NAME],
+    ["signature_invalid", SIGNED_PACK_COPY.notice.signatureInvalidTitle],
+    ["unknown_signer", SIGNED_PACK_COPY.notice.unknownSignerTitle],
+  ];
+
+  it.each(nonRevokedCases)("状态 %s 正确渲染对应提示，且绝无「信任新的签名」或「仍然启动」", async (state, expected) => {
+    await mountCard(
+      makeMockSignedStatus({
+        state,
+        paused: state === "paused",
+        applied_serial: 12,
+        seen_serial: state === "update_available" ? 13 : 12,
+        seen_version: state === "update_available" ? "1.5.0" : "1.4.2",
+      }),
+    );
+    expect(view?.container.querySelector(`[data-signed-state="${state}"]`)).not.toBeNull();
+    expect(text()).toContain(expected);
+    expect(text()).not.toContain("信任新的签名");
+    expect(text()).not.toContain("信任新钥");
+    expect(text()).not.toContain("仍然启动");
+  });
+
+  it("signer_revoked（已吊销）：隐藏模式切换、可选组、检查更新、重新订阅与普通取消订阅，只给「取消订阅，并停用整合包的 Mod」", async () => {
+    await mountCard(makeMockSignedStatus({ state: "signer_revoked" }));
+    expect(view?.container.querySelector('[data-signed-state="signer_revoked"]')).not.toBeNull();
+    expect(view?.container.querySelector('[data-signed-callout="signer_revoked"]')).not.toBeNull();
+    expect(view?.container.querySelector('[role="radiogroup"]')).toBeNull();
+    expect(view?.container.querySelector("[data-signed-groups]")).toBeNull();
+    expect(view?.container.querySelector('[data-signed-action="check"]')).toBeNull();
+    expect(view?.container.querySelector('[data-signed-action="resubscribe"]')).toBeNull();
+    expect(view?.container.querySelector('[data-signed-action="unsubscribe"]')).toBeNull();
+    expect(text()).not.toContain("仍然启动");
+    expect(text()).not.toContain("信任新的签名");
+
+    const btn = view?.container.querySelector<HTMLButtonElement>('[data-signed-action="unsubscribe-revoked"]');
+    if (btn === null || btn === undefined) throw new Error("已吊销态缺少停用并取消订阅按钮");
+    expect(btn.textContent).toBe(SIGNED_PACK_COPY.unsubscribeRevoked);
+    act(() => btn.click());
+    await flush();
+    expect(callsOf(ipc, "unsubscribe_signed")).toEqual([{ id: ID, disablePackMods: true }]);
+  });
+});
+
+describe("SignedPackCard：交互操作", () => {
+  it("切换更新模式调用 set_signed_mode；暂停态点「恢复自动更新」调用 set_signed_mode(auto)", async () => {
+    await mountCard(makeMockSignedStatus({ state: "paused", paused: true, mode: "ask" }));
+    const resumeBtn = view?.container.querySelector<HTMLButtonElement>('[data-signed-action="resume"]');
+    if (resumeBtn === null || resumeBtn === undefined) throw new Error("暂停态缺少恢复自动更新按钮");
+    act(() => resumeBtn.click());
+    await flush();
+    expect(callsOf(ipc, "set_signed_mode")).toEqual([{ id: ID, mode: "auto" }]);
+
+    const askRadio = [...(view?.container.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])].find(
+      (b) => b.textContent === SIGNED_PACK_COPY.mode.ask,
+    );
+    if (askRadio === undefined) throw new Error("找不到每次先问选项");
+    act(() => askRadio.click());
+    await flush();
+    expect(callsOf(ipc, "set_signed_mode")).toContainEqual({ id: ID, mode: "ask" });
+  });
+
+  it("勾选可选组调用 set_signed_groups；点「用新链接重新订阅」触发回调", async () => {
+    const onResubscribe = vi.fn();
+    await mountCard(makeMockSignedStatus({ selected_groups: ["shaders"] }), { onResubscribe });
+    const voiceCheckbox = view?.container.querySelector<HTMLButtonElement>('[data-signed-group="voice"] [role="checkbox"]');
+    if (voiceCheckbox === null || voiceCheckbox === undefined) throw new Error("找不到 voice 可选组复选框");
+    act(() => voiceCheckbox.click());
+    await flush();
+    expect(callsOf(ipc, "set_signed_groups")).toEqual([{ id: ID, groups: ["shaders", "voice"] }]);
+
+    const resubBtn = view?.container.querySelector<HTMLButtonElement>('[data-signed-action="resubscribe"]');
+    if (resubBtn === null || resubBtn === undefined) throw new Error("找不到用新链接重新订阅按钮");
+    act(() => resubBtn.click());
+    expect(onResubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it("手动点击「检查更新」调用 pack_gate_check 并内联展示返回的 SignedSyncNotice", async () => {
+    setMockGateVerdict(ID, {
+      kind: "proceed",
+      notice: null,
+      signed: {
+        confirm: [],
+        block: null,
+        notices: [
+          {
+            kind: "signer_rotated",
+            signer: { key: "RWQnew", key_id: "0011223344556677", fingerprint: "aaaa bbbb cccc dddd" },
+          },
+        ],
+      },
+    });
+    await mountCard(makeMockSignedStatus());
+    const checkBtn = view?.container.querySelector<HTMLButtonElement>('[data-signed-action="check"]');
+    if (checkBtn === null || checkBtn === undefined) throw new Error("找不到检查更新按钮");
+    act(() => checkBtn.click());
+    await flush();
+    expect(callsOf(ipc, "pack_gate_check")).toEqual([{ id: ID, mode: "full" }]);
+    expect(text()).toContain("aaaa bbbb cccc dddd");
+  });
+
+  it("普通取消订阅先经确认框，确认后调用 unsubscribe_signed(false)", async () => {
+    await mountCard(makeMockSignedStatus());
+    const btn = view?.container.querySelector<HTMLButtonElement>('[data-signed-action="unsubscribe"]');
+    if (btn === null || btn === undefined) throw new Error("找不到取消订阅按钮");
+    act(() => btn.click());
+    await flush();
+    const confirmBtn = [...dialog().querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === SIGNED_PACK_COPY.unsubscribeConfirm,
+    );
+    if (confirmBtn === undefined) throw new Error("确认框缺少取消订阅按钮");
+    act(() => confirmBtn.click());
+    await flush();
+    expect(callsOf(ipc, "unsubscribe_signed")).toEqual([{ id: ID, disablePackMods: false }]);
+  });
+
+  it("样式表严守设计令牌：不含字面色值与字面字号", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/pages/instance/SignedPackCard.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(|\boklch\(/);
+    expect(css).not.toMatch(/font-size\s*:\s*\d/);
+  });
+});

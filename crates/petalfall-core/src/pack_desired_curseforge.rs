@@ -372,10 +372,11 @@ fn build_desired_state(
         .filter(|version| !version.is_empty())
         .or_else(|| Some(pack_file.file_name.clone()));
     DesiredState {
-        binding: Binding {
+        binding: Some(Binding {
             platform: Platform::CurseForge,
             project_id: project_id.to_string(),
-        },
+        }),
+        signed: None,
         version: VersionRef {
             version_id: pack_file.id.to_string(),
             version_number,
@@ -866,10 +867,10 @@ mod tests {
 
         assert_eq!(
             desired.binding,
-            Binding {
+            Some(Binding {
                 platform: Platform::CurseForge,
                 project_id: PACK_PROJECT.to_string(),
-            }
+            })
         );
         assert_eq!(desired.version.version_id, PACK_FILE_ID.to_string());
         assert_eq!(desired.version.version_number.as_deref(), Some("2.0.0"));
