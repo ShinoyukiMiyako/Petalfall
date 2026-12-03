@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::error::{Error, Result};
 use crate::net_guard::{HostRefusal, is_lan_ip};
-use crate::proxy::ProxySetting;
+use crate::proxy::{ProxyHostFilter, ProxySetting};
 
 /// 兜底 User-Agent，形如 `Petalfall/0.1.0`。
 ///
@@ -117,17 +117,20 @@ pub fn build_client_with(config: &HttpConfig) -> Result<reqwest::Client> {
 
 /// 几种客户端共用的配置：带凭据的下载换用不跳转的客户端时，超时、UA、连接池与代理必须与共享客户端一致，
 /// 以后给 [`HttpConfig`] 加的项也只改这一处。
-fn configured_builder(config: &HttpConfig) -> reqwest::ClientBuilder {
+fn base_builder(config: &HttpConfig) -> reqwest::ClientBuilder {
     let builder = reqwest::Client::builder()
         .user_agent(config.user_agent.as_str())
         .connect_timeout(config.connect_timeout)
         .read_timeout(config.read_timeout)
         .pool_max_idle_per_host(config.pool_idle_per_host);
-    let builder = match config.total_timeout {
+    match config.total_timeout {
         Some(total) => builder.timeout(total),
         None => builder,
-    };
-    crate::proxy::apply(builder, &config.proxy)
+    }
+}
+
+fn configured_builder(config: &HttpConfig) -> reqwest::ClientBuilder {
+    crate::proxy::apply(base_builder(config), &config.proxy)
 }
 
 /// 用默认配置构建不自动跟随跳转的客户端，见 [`build_manual_redirect_client_with`]。
@@ -203,25 +206,35 @@ pub fn build_guarded_client(allow_lan: bool) -> Result<reqwest::Client> {
 ///
 /// 除跳转策略与 DNS 解析器外与 [`build_client_with`] 逐项相同。
 pub fn build_guarded_client_with(config: &HttpConfig, allow_lan: bool) -> Result<reqwest::Client> {
-    let mut builder = configured_builder(config).redirect(reqwest::redirect::Policy::none());
+    let (mut builder, proxy_hosts) =
+        crate::proxy::apply_with_guard(base_builder(config), &config.proxy);
+    builder = builder.redirect(reqwest::redirect::Policy::none());
     if !allow_lan {
-        builder = builder.dns_resolver(GuardedDnsResolver);
+        builder = builder.dns_resolver(GuardedDnsResolver { proxy_hosts });
     }
     builder.build().map_err(Error::HttpClientBuild)
 }
 
 /// 拒收局域网地址的 DNS 解析器：用系统解析器查出全部地址，只要其中包含任意一个 [`is_lan_ip`]，
 /// 整次解析即失败并返回 [`HostRefusal::LanAddress`]。
-struct GuardedDnsResolver;
+///
+/// 对当前生效代理服务器自身的主机名豁免局域网拦截，使本地/内网域名代理（如 `localhost:7890` 或
+/// `proxy.corp.lan:8080`）可正常建连；目标 URL 仍由每跳 `HostPolicy::admits` 与 `check_host_not_lan` 把关。
+struct GuardedDnsResolver {
+    proxy_hosts: ProxyHostFilter,
+}
 
 impl reqwest::dns::Resolve for GuardedDnsResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_owned();
+        let exempt_proxy = self.proxy_hosts.is_proxy_host(&host);
         Box::pin(async move {
             let addrs = resolve_host_addrs(host.clone())
                 .await
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error + Send + Sync>)?;
-            if let Err(refusal) = check_resolved_ips(&host, addrs.iter().map(SocketAddr::ip)) {
+            if !exempt_proxy
+                && let Err(refusal) = check_resolved_ips(&host, addrs.iter().map(SocketAddr::ip))
+            {
                 return Err(Box::new(refusal) as Box<dyn std::error::Error + Send + Sync>);
             }
             let iter: reqwest::dns::Addrs = Box::new(addrs.into_iter());

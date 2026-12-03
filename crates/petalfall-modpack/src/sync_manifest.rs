@@ -419,21 +419,26 @@ fn parse_sync_manifest_inner(
             bytes.len()
         )));
     }
-    let raw: RawSyncManifest = serde_json::from_slice(bytes)
+    // 先用轻量头部核对 format 与 requires 能力协商：遇到未来版本引入的新枚举或新结构时，
+    // 必须先报 Unsupported 引导更新，而不是在完整反序列化阶段误报 Invalid。
+    let header: RawSyncHeader = serde_json::from_slice(bytes)
         .map_err(|err| SyncManifestError::Invalid(format!("JSON 解析失败：{err}")))?;
 
-    if raw.format != SYNC_FORMAT {
+    if header.format != SYNC_FORMAT {
         return Err(SyncManifestError::Invalid(format!(
             "format 必须为 {SYNC_FORMAT}，实际为 {}",
-            raw.format
+            header.format
         )));
     }
 
-    if raw.requires.is_empty() {
+    let requires = header
+        .requires
+        .ok_or_else(|| SyncManifestError::Invalid("缺少 requires 字段".into()))?;
+    if requires.is_empty() {
         return Err(SyncManifestError::Invalid("requires 不能为空".into()));
     }
     let mut unsupported = Vec::new();
-    for cap in &raw.requires {
+    for cap in &requires {
         if !SYNC_CAPABILITIES.contains(&cap.as_str()) && !unsupported.contains(cap) {
             unsupported.push(cap.clone());
         }
@@ -443,11 +448,14 @@ fn parse_sync_manifest_inner(
             capabilities: unsupported,
         });
     }
-    if !raw.requires.iter().any(|cap| cap == "sync@1") {
+    if !requires.iter().any(|cap| cap == "sync@1") {
         return Err(SyncManifestError::Invalid(
             "requires 必须包含 sync@1".into(),
         ));
     }
+
+    let raw: RawSyncManifest = serde_json::from_slice(bytes)
+        .map_err(|err| SyncManifestError::Invalid(format!("JSON 解析失败：{err}")))?;
 
     // pack
     validate_pack_id(&raw.pack.id)?;
@@ -974,8 +982,14 @@ fn validate_lower_hex(field: &str, value: &str, len: usize) -> Result<(), SyncMa
 // --- 反序列化中间层（默认忽略未知键） ---
 
 #[derive(Deserialize)]
-struct RawSyncManifest {
+struct RawSyncHeader {
     format: String,
+    #[serde(default)]
+    requires: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct RawSyncManifest {
     requires: Vec<String>,
     pack: RawSyncPack,
     release: RawSyncRelease,
@@ -1904,5 +1918,49 @@ mod tests {
             open_signed_manifest(&bytes, &sig_missing, &generated.public, &sample_url()),
             Err(SyncManifestError::CommentMismatch(_))
         ));
+    }
+
+    #[test]
+    fn future_manifest_with_unknown_enums_and_capability_reports_unsupported_before_full_parse() {
+        // 含未知能力与未来枚举值（新 policy / offline / loader.kind）及新字段结构时，
+        // 必须在完整反序列化之前先报 Unsupported，而不能退化成 Invalid。
+        let future_with_v1 = json!({
+            "format": "petalfall-sync",
+            "requires": ["sync@1", "sync@2"],
+            "pack": { "id": "lotus-survival", "name": "莲花生存" },
+            "release": { "epoch": 1, "serial": 99 },
+            "game": {
+                "minecraft": "1.22.0",
+                "loader": { "kind": "future_loader", "version": "1.0" }
+            },
+            "offline": "prompt_always",
+            "files": [
+                {
+                    "path": "mods/future.jar",
+                    "sha256": hex64("9f2c"),
+                    "size": 123,
+                    "policy": "merge_v2"
+                }
+            ]
+        });
+        match parse_val(&future_with_v1) {
+            Err(SyncManifestError::Unsupported { capabilities }) => {
+                assert_eq!(capabilities, vec!["sync@2"]);
+            }
+            other => panic!("期望 Unsupported([sync@2])，得到 {other:?}"),
+        }
+
+        // 仅声明未来能力且正文结构已不兼容当前版本时同样应先报 Unsupported。
+        let future_only = json!({
+            "format": "petalfall-sync",
+            "requires": ["sync@2"],
+            "files": "replaced-by-v2-object"
+        });
+        match parse_val(&future_only) {
+            Err(SyncManifestError::Unsupported { capabilities }) => {
+                assert_eq!(capabilities, vec!["sync@2"]);
+            }
+            other => panic!("期望 Unsupported([sync@2])，得到 {other:?}"),
+        }
     }
 }

@@ -127,6 +127,23 @@ impl Downloader {
         self
     }
 
+    /// 同时装入受守卫客户端与对应的 [`HttpConfig`]：复用外部预建的连接池，并按配置判定代理兜底行为。
+    pub fn with_guarded(
+        mut self,
+        http: Arc<HttpConfig>,
+        public: reqwest::Client,
+        lan: reqwest::Client,
+    ) -> Self {
+        self.guarded_http = http;
+        let public_slot = OnceLock::new();
+        let _ = public_slot.set(public);
+        let lan_slot = OnceLock::new();
+        let _ = lan_slot.set(lan);
+        self.guarded_public = Arc::new(public_slot);
+        self.guarded_lan = Arc::new(lan_slot);
+        self
+    }
+
     /// 显式装入带主机策略任务所用的受守卫客户端（`public` 拒绝局域网解析结果，`lan` 放行局域网），
     /// 应由 [`petalfall_base::http::build_guarded_client_with`] 构建。
     pub fn with_guarded_clients(mut self, public: reqwest::Client, lan: reqwest::Client) -> Self {
@@ -230,11 +247,16 @@ impl Downloader {
         file: &FileProgress,
         cancel: Option<&CancellationToken>,
     ) -> Result<u64> {
-        // 已被判定不通的主机沉底再试：几千个小文件时，每个文件各自重新发现「这个源不通」的
-        // 重试与退避能浪费十几分钟。
-        let candidates = self
-            .health
-            .prioritize(self.config.sources.candidates(&task.url)?);
+        // 带主机策略的受守卫任务必须按清单声明的原始主机逐跳核验，跳过官方源到镜像站的 URL 改写，
+        // 避免把白名单内合法主机改写成未在 HostPolicy 中的镜像域名后直接误拒。
+        let candidates = if task.host_policy.is_some() {
+            vec![task.url.clone()]
+        } else {
+            // 已被判定不通的主机沉底再试：几千个小文件时，每个文件各自重新发现「这个源不通」的
+            // 重试与退避能浪费十几分钟。
+            self.health
+                .prioritize(self.config.sources.candidates(&task.url)?)
+        };
         let mut last_err: Option<Error> = None;
         // 第一个因为慢而让给后面的源。后面的源若全都失败（镜像还没同步到的新文件回 404 就是这样），
         // 它是唯一真在送数据的源，要回到它关掉看门狗下完：慢也比装不上强。

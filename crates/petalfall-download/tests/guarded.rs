@@ -754,3 +754,129 @@ async fn chunked_sha256_mismatch_discards_parts_and_recovers_on_retry() {
     }
     assert!(!temp_of(&dest).exists());
 }
+
+/// 域名配置的本地代理（`localhost`）在 `allow_lan = false` 下允许连接代理本身，
+/// 同时仍对指向 `localhost` 的目标地址经 `check_host_not_lan` 拒收。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guarded_client_exempts_domain_proxy_host_while_still_blocking_lan_targets() {
+    let proxy_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/manifest.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("via-localhost-proxy"))
+        .mount(&proxy_server)
+        .await;
+
+    let proxy_http = HttpConfig {
+        proxy: ProxySetting::Manual(
+            ManualProxy::new(
+                ProxyProtocol::Http,
+                "localhost",
+                proxy_server.address().port(),
+            )
+            .unwrap(),
+        ),
+        ..HttpConfig::default()
+    };
+    let engine =
+        Downloader::new(client(), config(whole_only(), 2)).with_guarded_http_config(proxy_http);
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. 目标是非局域网域名，经 localhost 域名代理建连应成功（GuardedDnsResolver 豁免代理自身主机）。
+    let public_policy = Arc::new(HostPolicy::new(
+        ["petalfall-proxy-target.invalid".into()],
+        false,
+        true,
+    ));
+    let dest = dir.path().join("manifest.json");
+    engine
+        .download(
+            &DownloadTask::new("http://petalfall-proxy-target.invalid/manifest.json", &dest)
+                .with_host_policy(public_policy),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        tokio::fs::read(&dest).await.unwrap(),
+        b"via-localhost-proxy"
+    );
+    assert_eq!(proxy_server.received_requests().await.unwrap().len(), 1);
+
+    // 2. 目标本身是 localhost（与代理同名），allow_lan = false 仍必须由目标预检拒收且不再发往代理。
+    let lan_policy = Arc::new(HostPolicy::new(["localhost".into()], false, true));
+    let lan_url = format!("http://localhost:{}/secret", proxy_server.address().port());
+    let err = engine
+        .download(
+            &DownloadTask::new(&lan_url, dir.path().join("lan-secret.bin"))
+                .with_host_policy(lan_policy),
+        )
+        .await
+        .unwrap_err();
+    match err {
+        Error::HostRefused {
+            url,
+            reason: HostRefusal::LanAddress { host },
+        } => {
+            assert_eq!(url, lan_url);
+            assert_eq!(host, "localhost");
+        }
+        other => panic!("目标 localhost 仍应报 LanAddress，实际：{other:?}"),
+    }
+    assert_eq!(
+        proxy_server.received_requests().await.unwrap().len(),
+        1,
+        "局域网目标被拒后不应再经代理发出请求"
+    );
+}
+
+/// BMCLAPI 镜像优先策略下，带 `host_policy` 的受守卫任务必须跳过镜像改写，
+/// 不把白名单内 `MIRROR_TABLE` 主机（如 `libraries.minecraft.net`）改写为未放行的镜像域名导致误拒。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guarded_task_skips_mirror_rewrite_under_bmclapi_first() {
+    let proxy_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/com/example/lib.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("original-host-ok"))
+        .mount(&proxy_server)
+        .await;
+
+    let mut cfg = config(whole_only(), 2);
+    cfg.sources = SourcePlan::new(vec![MirrorSource::BmclApi, MirrorSource::Official]);
+    let proxy_http = HttpConfig {
+        proxy: ProxySetting::Manual(
+            ManualProxy::new(
+                ProxyProtocol::Http,
+                "localhost",
+                proxy_server.address().port(),
+            )
+            .unwrap(),
+        ),
+        ..HttpConfig::default()
+    };
+    let engine = Downloader::new(client(), cfg).with_guarded_http_config(proxy_http);
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("lib.jar");
+
+    // 仅允许 libraries.minecraft.net，不包含 bmclapi2.bangbang93.com。
+    let policy = Arc::new(HostPolicy::new(
+        ["libraries.minecraft.net".into()],
+        false,
+        true,
+    ));
+    engine
+        .download(
+            &DownloadTask::new("http://libraries.minecraft.net/com/example/lib.jar", &dest)
+                .with_host_policy(policy),
+        )
+        .await
+        .unwrap();
+    assert_eq!(tokio::fs::read(&dest).await.unwrap(), b"original-host-ok");
+    let requests = proxy_server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0]
+            .headers
+            .get("host")
+            .and_then(|v| v.to_str().ok()),
+        Some("libraries.minecraft.net")
+    );
+}

@@ -16,7 +16,7 @@ use petalfall_base::net_guard::HostPolicy;
 use petalfall_download::Error as DownloadError;
 use petalfall_install::GameLayout;
 use petalfall_modpack::sync_manifest::{
-    SIGNED_PLATFORM_HOSTS, SIGNED_REDIRECT_HOSTS, SyncManifest, SyncManifestError,
+    SIGNED_PLATFORM_HOSTS, SIGNED_REDIRECT_HOSTS, SyncFile, SyncManifest, SyncManifestError,
 };
 use petalfall_modplatform::ModrinthVersion;
 use reqwest::Url;
@@ -115,11 +115,12 @@ impl Petalfall {
 
         let sources = candidates
             .into_iter()
-            .map(|candidate| match candidate {
+            .zip(&manifest.files)
+            .map(|(candidate, manifest_file)| match candidate {
                 Some(sha1)
-                    if found
-                        .get(&sha1)
-                        .is_some_and(|version| is_verified_modrinth_version(version, &sha1)) =>
+                    if found.get(&sha1).is_some_and(|version| {
+                        is_verified_modrinth_version(version, &sha1, manifest_file)
+                    }) =>
                 {
                     FileSource::Platform
                 }
@@ -200,8 +201,16 @@ fn is_modrinth_cdn(url: &Url) -> bool {
             .is_some_and(|host| host.eq_ignore_ascii_case(MODRINTH_CDN_HOST))
 }
 
-fn is_verified_modrinth_version(version: &ModrinthVersion, sha1_lower: &str) -> bool {
-    if !matches!(version.status.as_deref(), None | Some("listed")) {
+fn is_verified_modrinth_version(
+    version: &ModrinthVersion,
+    sha1_lower: &str,
+    manifest_file: &SyncFile,
+) -> bool {
+    // 严格 fail-closed：仅放行明确标记为 listed 的版本，缺 status（None）或非 listed 一律退回 Owner。
+    if version.status.as_deref() != Some("listed") {
+        return false;
+    }
+    if manifest_file.downloads.is_empty() {
         return false;
     }
     version.files.iter().any(|file| {
@@ -210,12 +219,17 @@ fn is_verified_modrinth_version(version: &ModrinthVersion, sha1_lower: &str) -> 
             .sha1
             .as_deref()
             .is_some_and(|hash| hash.eq_ignore_ascii_case(sha1_lower));
-        if !hash_matches {
+        if !hash_matches || file.size != manifest_file.size {
             return false;
         }
-        Url::parse(&file.url)
-            .ok()
-            .is_some_and(|url| is_modrinth_cdn(&url))
+        let Ok(modrinth_url) = Url::parse(&file.url) else {
+            return false;
+        };
+        is_modrinth_cdn(&modrinth_url)
+            && manifest_file
+                .downloads
+                .iter()
+                .all(|download| download == &modrinth_url)
     })
 }
 
@@ -502,5 +516,119 @@ mod tests {
         assert!(lan_policy.allow_lan());
         assert!(lan_policy.allow_http());
         assert!(lan_policy.admits(&http_lan).is_ok());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn classify_signed_files_falls_back_to_owner_on_fake_url_size_mismatch_or_missing_status()
+    {
+        let server = MockServer::start().await;
+        let missing_status = json!({
+            "id": "ver-missing-status",
+            "project_id": "proj-missing",
+            "name": "1.0.0",
+            "version_number": "1.0.0",
+            "version_type": "release",
+            "date_published": "2026-01-01T00:00:00Z",
+            "files": [{
+                "hashes": { "sha1": SHA1_B },
+                "url": "https://cdn.modrinth.com/data/proj-missing/versions/ver-missing-status/b.jar",
+                "filename": "b.jar",
+                "primary": true,
+                "size": 100
+            }]
+        });
+        let body = json!({
+            SHA1_A: modrinth_version_json(
+                "ver-a",
+                "listed",
+                SHA1_A,
+                "https://cdn.modrinth.com/data/proj1/versions/ver-a/a.jar",
+            ),
+            SHA1_B: missing_status,
+            SHA1_C: modrinth_version_json(
+                "ver-c",
+                "unlisted",
+                SHA1_C,
+                "https://cdn.modrinth.com/data/proj3/versions/ver-c/c.jar",
+            ),
+        });
+        Mock::given(method("POST"))
+            .and(path("/version_files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+
+        let manifest = sample_manifest(
+            json!([
+                // 0: 假 URL（同为 cdn.modrinth.com 但非该 Modrinth 文件实际 URL），应退回 Owner。
+                {
+                    "path": "mods/fake-url.jar",
+                    "sha256": SHA256_A,
+                    "sha1": SHA1_A,
+                    "size": 100,
+                    "downloads": ["https://cdn.modrinth.com/fake/404.jar"],
+                },
+                // 1: 大小不符（Modrinth 文件为 100，清单声称 200），应退回 Owner。
+                {
+                    "path": "mods/wrong-size.jar",
+                    "sha256": SHA256_B,
+                    "sha1": SHA1_A,
+                    "size": 200,
+                    "downloads": ["https://cdn.modrinth.com/data/proj1/versions/ver-a/a.jar"],
+                },
+                // 2: Modrinth 响应缺失 status（None），fail-closed 退回 Owner。
+                {
+                    "path": "mods/missing-status.jar",
+                    "sha256": SHA256_C,
+                    "sha1": SHA1_B,
+                    "size": 100,
+                    "downloads": ["https://cdn.modrinth.com/data/proj-missing/versions/ver-missing-status/b.jar"],
+                },
+                // 3: Modrinth 版本状态为 unlisted，退回 Owner。
+                {
+                    "path": "mods/unlisted.jar",
+                    "sha256": SHA256_D,
+                    "sha1": SHA1_C,
+                    "size": 100,
+                    "downloads": ["https://cdn.modrinth.com/data/proj3/versions/ver-c/c.jar"],
+                },
+                // 4: 多个下载地址混入伪造地址，并非全部匹配 Modrinth 文件 URL，退回 Owner。
+                {
+                    "path": "mods/mixed-urls.jar",
+                    "sha256": SHA256_E,
+                    "sha1": SHA1_A,
+                    "size": 100,
+                    "downloads": [
+                        "https://cdn.modrinth.com/data/proj1/versions/ver-a/a.jar",
+                        "https://cdn.modrinth.com/fake/fallback.jar"
+                    ],
+                },
+                // 5: URL（带默认端口规范化后相等）、大小、sha1 与 listed 全部吻合，判为 Platform。
+                {
+                    "path": "mods/verified.jar",
+                    "sha256": SHA256_F,
+                    "sha1": SHA1_A,
+                    "size": 100,
+                    "downloads": ["https://CDN.MODRINTH.COM:443/data/proj1/versions/ver-a/a.jar"],
+                }
+            ]),
+            json!([]),
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = test_facade(dir.path(), &server.uri());
+        let classified = facade.classify_signed_files(&manifest).await.unwrap();
+        assert!(classified.platform_checked);
+        assert_eq!(
+            classified.sources,
+            vec![
+                FileSource::Owner,
+                FileSource::Owner,
+                FileSource::Owner,
+                FileSource::Owner,
+                FileSource::Owner,
+                FileSource::Platform,
+            ]
+        );
     }
 }
