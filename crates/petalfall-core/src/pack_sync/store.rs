@@ -386,6 +386,26 @@ pub struct ApplyJournal {
 
 /// 应用日志 `extra` 中标记本次操作属于自托管签名整合包的键名（不写出 `modpack.json`）。
 pub(crate) const JOURNAL_SIGNED_KEY: &str = "signed";
+/// 应用日志 `extra` 中保存签名档更新结算元数据的键名，供中断后 `finish_modpack_update(Complete)` 完整结算。
+pub(crate) const JOURNAL_SIGNED_SETTLE_KEY: &str = "signed_settle";
+
+/// 持久化到 `ApplyJournal.extra["signed_settle"]` 的签名档更新结算元数据。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SignedSettlePayload {
+    pub stamp: petalfall_modpack::sync_manifest::ReleaseStamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub confirmed_hosts_add: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommended_memory_mb: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub java_major: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub new_known_groups: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub new_selected_groups: Vec<String>,
+}
 
 impl ApplyJournal {
     /// 是否属于自托管签名整合包的更新或回滚（不写入 `modpack.json`）。
@@ -394,6 +414,12 @@ impl ApplyJournal {
             .get(JOURNAL_SIGNED_KEY)
             .and_then(serde_json::Value::as_bool)
             == Some(true)
+    }
+
+    /// 取出日志中携带的签名档更新结算元数据（若存在且格式有效）。
+    pub(crate) fn signed_settle(&self) -> Option<SignedSettlePayload> {
+        let value = self.extra.get(JOURNAL_SIGNED_SETTLE_KEY)?;
+        serde_json::from_value(value.clone()).ok()
     }
 }
 

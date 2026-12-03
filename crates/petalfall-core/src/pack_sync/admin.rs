@@ -28,14 +28,14 @@ use super::store::{
     load_journal, load_state, load_subscription, meta_dir, update_subscription,
 };
 use super::summary::is_downgrade_versions;
-use super::task::settle_subscription;
+use super::task::{apply_signed_settle, settle_subscription};
 use crate::error::{CoreError, Result};
 use crate::event::{EventSink, InstallPhase};
 use crate::facade::Petalfall;
 use crate::instance_install::{PhaseAnnouncer, now_millis};
 use crate::modpack::{InstanceModpack, natural_versions_of, read_instance_modpack};
 use crate::pack_signed::source::{parse_signed_version_id, signed_version_id};
-use crate::pack_signed::{SignedBinding, read_binding, write_binding};
+use crate::pack_signed::{SignedBinding, read_binding, update_binding_in_place};
 
 impl Petalfall {
     /// 整合包卡要的全部本机状态，不联网。没有 `modpack.json` 且不是签名整合包时报
@@ -308,12 +308,16 @@ impl Petalfall {
             self.mark_apply_committed();
         })
         .await?;
-        if let Some(mut binding) = signed {
-            binding.paused = true;
-            if let Some(stamp) = parse_signed_version_id(&outcome.version.version_id) {
-                binding.applied = Some(stamp);
-            }
-            write_binding(&dir, &binding).await?;
+        if signed.is_some() {
+            let target_stamp = parse_signed_version_id(&outcome.version.version_id);
+            update_binding_in_place(&dir, |binding| {
+                binding.paused = true;
+                if let Some(stamp) = target_stamp {
+                    binding.applied = Some(stamp);
+                }
+                true
+            })
+            .await?;
         } else {
             pause_after_rollback(&dir, now).await?;
         }
@@ -341,27 +345,36 @@ impl Petalfall {
             && let Some(journal) = &journal
         {
             if journal.is_signed() {
-                if let Some(mut binding) = read_binding(&dir).await? {
-                    match journal.kind.known() {
-                        Some(JournalKind::Rollback) => {
+                match journal.kind.known() {
+                    Some(JournalKind::Rollback) => {
+                        let target_stamp = parse_signed_version_id(&journal.to_version.version_id);
+                        update_binding_in_place(&dir, |binding| {
                             binding.paused = true;
-                            if let Some(stamp) =
-                                parse_signed_version_id(&journal.to_version.version_id)
-                            {
+                            if let Some(stamp) = target_stamp {
                                 binding.applied = Some(stamp);
                             }
-                            write_binding(&dir, &binding).await?;
-                        }
-                        Some(JournalKind::Update) => {
-                            if let Some(stamp) =
-                                parse_signed_version_id(&journal.to_version.version_id)
-                            {
-                                binding.applied = Some(stamp);
-                            }
-                            write_binding(&dir, &binding).await?;
-                        }
-                        None => {}
+                            true
+                        })
+                        .await?;
                     }
+                    Some(JournalKind::Update) => {
+                        let settle = journal.signed_settle();
+                        let fallback_stamp =
+                            parse_signed_version_id(&journal.to_version.version_id);
+                        update_binding_in_place(&dir, |binding| {
+                            if let Some(payload) = settle.as_ref() {
+                                apply_signed_settle(binding, payload);
+                            } else {
+                                binding.paused = false;
+                                if let Some(stamp) = fallback_stamp {
+                                    binding.applied = Some(stamp);
+                                }
+                            }
+                            true
+                        })
+                        .await?;
+                    }
+                    None => {}
                 }
             } else {
                 match journal.kind.known() {

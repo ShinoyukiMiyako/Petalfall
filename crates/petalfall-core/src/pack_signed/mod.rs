@@ -15,13 +15,16 @@ pub(crate) mod publisher_store;
 pub(crate) mod source;
 pub mod subscribe;
 
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
+use petalfall_base::PathLocks;
 use petalfall_base::minisign::SignerKey;
 use petalfall_instance::PETALFALL_META_DIR;
 use petalfall_modpack::sync_manifest::{SignedManifest, open_signed_manifest};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
+use tokio::sync::OwnedMutexGuard;
 
 use crate::error::{CoreError, Result};
 
@@ -132,6 +135,14 @@ fn unknown_signer_message(key_id: Option<&str>) -> String {
     }
 }
 
+/// 按实例目录分桶的进程内锁，串行化同一签名整合包实例的绑定与 `seen` 读写。
+static SIGNED_INSTANCE_LOCKS: PathLocks = PathLocks::new();
+
+/// 获取指定实例目录的签名整合包互斥锁，用于串行化门禁、订阅态变更、更新结算与退订清理。
+pub async fn lock_signed_instance(version_dir: &Path) -> OwnedMutexGuard<()> {
+    SIGNED_INSTANCE_LOCKS.slot(version_dir).lock_owned().await
+}
+
 pub(crate) fn binding_path(version_dir: &Path) -> PathBuf {
     version_dir.join(PETALFALL_META_DIR).join(BINDING_FILE)
 }
@@ -162,6 +173,24 @@ pub(crate) async fn write_binding(version_dir: &Path, binding: &SignedBinding) -
     Ok(())
 }
 
+/// 持实例锁原地更新签名整合包绑定；若磁盘上绑定已不存在（例如已并发退订）则不写回并返回 `Ok(None)`。
+pub(crate) async fn update_binding_in_place<F>(
+    version_dir: &Path,
+    mutate: F,
+) -> Result<Option<SignedBinding>>
+where
+    F: FnOnce(&mut SignedBinding) -> bool,
+{
+    let _guard = lock_signed_instance(version_dir).await;
+    let Some(mut current) = read_binding(version_dir).await? else {
+        return Ok(None);
+    };
+    if mutate(&mut current) {
+        write_binding(version_dir, &current).await?;
+    }
+    Ok(Some(current))
+}
+
 /// 读取见过的最高版本清单：用 `signer` 重验，验不过或文件不完整时记一条 `warn` 并当作未见过
 /// （本机篡改只能把已见记录降级为无，不能伪造更高版本）。
 #[allow(dead_code)]
@@ -169,6 +198,17 @@ pub(crate) async fn read_seen(
     version_dir: &Path,
     signer: &SignerKey,
     manifest_url: &Url,
+) -> Result<Option<SignedManifest>> {
+    read_seen_with_fallback(version_dir, signer, manifest_url, &[]).await
+}
+
+/// 读取见过的最高版本清单，并在迁址切换 `manifest_url` 后允许以 `fallback_hosts`（即已确认的历史主机）
+/// 作为该旧 `seen.json` 签发时的来源主机完成重验（签名与可信注释仍须通过当前 `signer` 完整校验）。
+pub(crate) async fn read_seen_with_fallback(
+    version_dir: &Path,
+    signer: &SignerKey,
+    manifest_url: &Url,
+    fallback_hosts: &[String],
 ) -> Result<Option<SignedManifest>> {
     let dir = signed_dir(version_dir);
     let manifest_path = dir.join(SEEN_MANIFEST_FILE);
@@ -218,6 +258,26 @@ pub(crate) async fn read_seen(
 
     match open_signed_manifest(&bytes, &signature_text, signer, manifest_url) {
         Ok(signed) => Ok(Some(signed)),
+        Err(SyncManifestError::Invalid(first_err)) => {
+            // 迁址后 binding.manifest_url 已指向新址，旧 seen.json 可能仍以旧清单主机为 files_base，
+            // 在确认签名有效的前提下仅尝试已确认主机列表，直到新址拉回更高序号覆盖 seen.json。
+            for host in fallback_hosts {
+                let Some(fallback_url) = synthetic_manifest_url(manifest_url.scheme(), host) else {
+                    continue;
+                };
+                if let Ok(signed) =
+                    open_signed_manifest(&bytes, &signature_text, signer, &fallback_url)
+                {
+                    return Ok(Some(signed));
+                }
+            }
+            tracing::warn!(
+                path = %manifest_path.display(),
+                error = %first_err,
+                "已缓存的签名清单验签或校验未通过，忽略并按未见过处理"
+            );
+            Ok(None)
+        }
         Err(err) => {
             tracing::warn!(
                 path = %manifest_path.display(),
@@ -227,6 +287,18 @@ pub(crate) async fn read_seen(
             Ok(None)
         }
     }
+}
+
+fn synthetic_manifest_url(scheme: &str, host: &str) -> Option<Url> {
+    let trimmed = host.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let formatted = match trimmed.parse::<IpAddr>() {
+        Ok(IpAddr::V6(v6)) => format!("[{v6}]"),
+        _ => trimmed.to_owned(),
+    };
+    Url::parse(&format!("{scheme}://{formatted}/manifest.json")).ok()
 }
 
 /// 原子写入见过的最高版本清单与对应签名。

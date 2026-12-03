@@ -21,9 +21,9 @@ use super::disk::{self, DiskRequest};
 use super::error::SyncError;
 use super::loader::natural_versions_for;
 use super::model::{
-    Action, Attributions, Binding, ConfirmReason, DesiredState, DiskSnapshot, LineChange, PackFile,
-    PackLine, PathKey, PlanChoices, PlanItem, PlannedUpdate, StagingDir, SyncOutcome,
-    UpdateRequest, UpdateTarget, VersionRef,
+    Action, Attributions, Binding, ConfirmReason, DesiredState, DiskSnapshot, FileFetch,
+    LineChange, PackFile, PackLine, PathKey, PlanChoices, PlanItem, PlannedUpdate, StagingDir,
+    SyncOutcome, UpdateRequest, UpdateTarget, VersionRef,
 };
 use super::planner::{self, PlanInput};
 use super::policy::DISABLED_SUFFIX;
@@ -31,7 +31,7 @@ use super::probe::{ProbeSource, needs_local};
 use super::staging::{discard_staging, sweep_stale_staging};
 use super::store::{
     self, Established, HashSource, HistoryKind, JournalKind, Lenient, ModifiedVersion, PackRecord,
-    Pause, PauseReason, SYNC_STATE_FORMAT, Subscription, SyncState,
+    Pause, PauseReason, SYNC_STATE_FORMAT, SignedSettlePayload, Subscription, SyncState,
 };
 use super::summary;
 use crate::data_format::GuardMode;
@@ -42,8 +42,13 @@ use crate::instance_install::{PhaseAnnouncer, now_millis};
 use crate::modpack::{InstanceModpack, base_and_loader_phases, read_instance_modpack};
 use crate::modpack_summary::RemotePackReader;
 use crate::pack_desired_curseforge::{DesiredPackSource, DesiredPurpose};
-use crate::pack_signed::source::{is_lan_url, signed_version_id};
-use crate::pack_signed::{SignedBinding, SignedSyncError, read_binding, read_seen, write_binding};
+use crate::pack_signed::source::{
+    SIGNED_NEW_HOSTS_CONFIRM_KEY, consume_signed_host_confirmation,
+    host_policy_with_confirmed_hosts, is_builtin_platform_host, signed_version_id,
+};
+use crate::pack_signed::{
+    SignedBinding, SignedSyncError, read_binding, read_seen_with_fallback, update_binding_in_place,
+};
 
 impl Petalfall {
     /// 对实例 `id` 算一份更新到 `version_id` 的计划：没有账本的老实例先对着当初导入的那一版补账（只在内存里，更新
@@ -135,7 +140,7 @@ impl Petalfall {
         task_id: &str,
         events: Option<&EventSink>,
     ) -> Result<SyncOutcome> {
-        let desired = target.desired;
+        let mut desired = target.desired;
         // 开工时还不知道要不要换加载器，先按不换排；复核出计划后改写还没走到的部分。
         let announcer = PhaseAnnouncer::new(events, update_phases(&LineChange::Same, None));
         announcer.enter(InstallPhase::ModpackSyncPlan);
@@ -158,13 +163,52 @@ impl Petalfall {
             staging,
             pack_path,
         } = computed;
-        let unconfirmed = summary::unconfirmed(&planned.reasons, &request.confirmed);
+        let mut unconfirmed = summary::unconfirmed(&planned.reasons, &request.confirmed);
         if planned.digest != request.digest || !unconfirmed.is_empty() {
             return Err(SyncError::PlanChanged {
                 digest: planned.digest,
                 unconfirmed,
             }
             .into());
+        }
+        // 签名档存在未确认新主机或迁址时，必须确认后才放开该批下载主机并允许落盘写入 confirmed_hosts/moved_to。
+        if let (BoundSource::Signed { binding }, Some(meta)) = (&bound.source, &desired.signed) {
+            let needs_host_confirm =
+                !meta.confirmed_hosts_add.is_empty() || meta.moved_to.is_some();
+            if needs_host_confirm {
+                let confirmed_by_request = request
+                    .confirmed
+                    .iter()
+                    .any(|key| key == SIGNED_NEW_HOSTS_CONFIRM_KEY);
+                let confirmed_by_gate = !confirmed_by_request
+                    && consume_signed_host_confirmation(
+                        bound.version_dir.as_path(),
+                        &desired.version.version_id,
+                        &planned.digest,
+                        &meta.confirmed_hosts_add,
+                        meta.moved_to.as_deref(),
+                    );
+                if !confirmed_by_request && !confirmed_by_gate {
+                    unconfirmed.push(SIGNED_NEW_HOSTS_CONFIRM_KEY.to_owned());
+                    return Err(SyncError::PlanChanged {
+                        digest: planned.digest,
+                        unconfirmed,
+                    }
+                    .into());
+                }
+                if let Ok(manifest_url) = Url::parse(&binding.manifest_url) {
+                    let upgraded_policy = host_policy_with_confirmed_hosts(
+                        &manifest_url,
+                        binding,
+                        &meta.confirmed_hosts_add,
+                    );
+                    for file in &mut desired.files {
+                        if let FileFetch::Guarded { host_policy, .. } = &mut file.fetch {
+                            *host_policy = std::sync::Arc::clone(&upgraded_policy);
+                        }
+                    }
+                }
+            }
         }
         let PlannedUpdate {
             plan,
@@ -256,11 +300,22 @@ impl Petalfall {
                 })
                 .await?;
             }
-            BoundSource::Signed { binding } => {
+            BoundSource::Signed { .. } => {
                 if let Some(signed_meta) = &desired.signed {
-                    let mut updated = (**binding).clone();
-                    settle_signed_binding(&mut updated, &desired, signed_meta);
-                    write_binding(version_dir, &updated).await?;
+                    let payload = SignedSettlePayload {
+                        stamp: signed_meta.stamp.clone(),
+                        moved_to: signed_meta.moved_to.clone(),
+                        confirmed_hosts_add: signed_meta.confirmed_hosts_add.clone(),
+                        recommended_memory_mb: desired.recommended_ram_mb,
+                        java_major: signed_meta.java_major,
+                        new_known_groups: signed_meta.new_known_groups.clone(),
+                        new_selected_groups: signed_meta.new_selected_groups.clone(),
+                    };
+                    update_binding_in_place(version_dir, |binding| {
+                        apply_signed_settle(binding, &payload);
+                        true
+                    })
+                    .await?;
                 }
             }
         }
@@ -335,6 +390,8 @@ async fn preflight(petalfall: &Petalfall, id: &str) -> Result<Bound> {
 }
 
 /// 由实例缓存的已验签 `seen` 清单构建签名档期望状态。
+///
+/// 默认传 `include_new_hosts = false`：未确认新主机仅在 `update_modpack` 核验确认通过后放行。
 async fn signed_desired_for(
     petalfall: &Petalfall,
     version_dir: &Path,
@@ -349,7 +406,14 @@ async fn signed_desired_for(
     })?;
     let manifest_url = Url::parse(&binding.manifest_url)
         .map_err(|err| SignedSyncError::LinkInvalid(format!("绑定中的清单地址无效：{err}")))?;
-    let Some(seen) = read_seen(version_dir, &signer, &manifest_url).await? else {
+    let Some(seen) = read_seen_with_fallback(
+        version_dir,
+        &signer,
+        &manifest_url,
+        &binding.confirmed_hosts,
+    )
+    .await?
+    else {
         return Err(SyncError::VersionUnavailable {
             version_id: version_id.to_owned(),
         }
@@ -362,43 +426,47 @@ async fn signed_desired_for(
         .into());
     }
     petalfall
-        .build_signed_desired(instance_name, binding, &seen, true)
+        .build_signed_desired(instance_name, binding, &seen, false)
         .await
 }
 
-/// 签名档对齐成功后更新绑定：写已应用戳、推荐内存/Java、并入已确认主机与可选组、落定迁址地址。
-fn settle_signed_binding(
-    binding: &mut SignedBinding,
-    desired: &DesiredState,
-    meta: &super::model::SignedDesired,
-) {
-    binding.applied = Some(meta.stamp.clone());
-    binding.recommended_memory_mb = desired.recommended_ram_mb;
-    binding.java_major = meta.java_major;
+/// 签名档对齐（或中断续做 `Complete`）成功后统一结算绑定：写已应用戳、推荐内存/Java、解除暂停、
+/// 并入已确认主机与可选组、落定迁址地址（保留旧主机于 `confirmed_hosts`，且绝不借迁址放大 `allow_lan`）。
+pub(crate) fn apply_signed_settle(binding: &mut SignedBinding, payload: &SignedSettlePayload) {
+    binding.applied = Some(payload.stamp.clone());
+    binding.recommended_memory_mb = payload.recommended_memory_mb;
+    binding.java_major = payload.java_major;
     binding.paused = false;
-    for host in &meta.confirmed_hosts_add {
-        if !binding
-            .confirmed_hosts
-            .iter()
-            .any(|existing| existing.eq_ignore_ascii_case(host))
+    for host in &payload.confirmed_hosts_add {
+        if !is_builtin_platform_host(host)
+            && !binding
+                .confirmed_hosts
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(host))
         {
-            binding.confirmed_hosts.push(host.clone());
+            binding.confirmed_hosts.push(host.to_ascii_lowercase());
         }
     }
-    if let Some(moved_to) = &meta.moved_to {
-        if let Ok(parsed) = Url::parse(moved_to)
-            && is_lan_url(&parsed)
+    if let Some(moved_to) = &payload.moved_to {
+        // 保留旧清单地址主机在 confirmed_hosts 中，使旧 seen.json 在新址发版前仍可通过重验并支持缺文件修复。
+        if let Ok(old_url) = Url::parse(&binding.manifest_url)
+            && let Some(old_host) = old_url.host_str()
+            && !is_builtin_platform_host(old_host)
+            && !binding
+                .confirmed_hosts
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(old_host))
         {
-            binding.allow_lan = true;
+            binding.confirmed_hosts.push(old_host.to_ascii_lowercase());
         }
         binding.manifest_url = moved_to.clone();
     }
-    for group_id in &meta.new_known_groups {
+    for group_id in &payload.new_known_groups {
         if !binding.known_groups.contains(group_id) {
             binding.known_groups.push(group_id.clone());
         }
     }
-    binding.groups = meta.new_selected_groups.clone();
+    binding.groups = payload.new_selected_groups.clone();
 }
 
 /// `modpack.json` 里的平台来源与当前版本。本地文件导入的、记录缺工程或版本 id 的不是平台整合包。
@@ -2040,7 +2108,9 @@ mod tests {
             java_major: None,
             subscribed_at: 1_767_225_600,
         };
-        write_binding(&version_dir, &binding).await.unwrap();
+        crate::pack_signed::write_binding(&version_dir, &binding)
+            .await
+            .unwrap();
 
         // 1. 首次对齐到 v1（无 modpack.json，无既有账本）。
         let seen_v1 = sign_v(1, &sha256_v1, mod_v1.len() as u64, None);
@@ -2052,6 +2122,38 @@ mod tests {
             .await
             .unwrap();
         assert!(planned1.reasons.is_empty());
+
+        // 未确认新主机（extra.lotus.example.org）时，直接调用 update_modpack 必须被拒绝。
+        let target1_unconfirmed = petalfall
+            .begin_modpack_update(id, "signed-1-1")
+            .await
+            .unwrap();
+        let err = petalfall
+            .update_modpack(
+                id,
+                target1_unconfirmed,
+                &UpdateRequest {
+                    digest: planned1.digest.clone(),
+                    confirmed: Vec::new(),
+                    choices: PlanChoices::default(),
+                },
+                "task-s1-reject",
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                CoreError::PackSync(SyncError::PlanChanged { ref unconfirmed, .. })
+                    if unconfirmed.iter().any(|k| k == SIGNED_NEW_HOSTS_CONFIRM_KEY)
+            ),
+            "未确认新主机应被拒绝，实际：{err:?}"
+        );
+        let unchanged = read_binding(&version_dir).await.unwrap().unwrap();
+        assert!(unchanged.confirmed_hosts.is_empty());
+
+        // 显式确认新主机后正常完成首次对齐。
         let target1 = petalfall
             .begin_modpack_update(id, "signed-1-1")
             .await
@@ -2062,7 +2164,7 @@ mod tests {
                 target1,
                 &UpdateRequest {
                     digest: planned1.digest,
-                    confirmed: Vec::new(),
+                    confirmed: vec![SIGNED_NEW_HOSTS_CONFIRM_KEY.to_owned()],
                     choices: PlanChoices::default(),
                 },
                 "task-s1",
@@ -2095,7 +2197,7 @@ mod tests {
                 .contains(&"extra.lotus.example.org".to_owned())
         );
 
-        // 2. 更新到 v2（附带 moved_to），验证文件更新、状态查询与回滚。
+        // 2. 更新到 v2（附带 moved_to），验证经门禁登记的新主机确认后可更新并保留旧主机。
         let seen_v2 = sign_v(
             2,
             &sha256_v2,
@@ -2109,6 +2211,14 @@ mod tests {
             .plan_modpack_update(id, "signed-1-2", &PlanChoices::default(), None)
             .await
             .unwrap();
+        // 模拟 pack_gate 返回 Confirm(NewHosts) 时登记的待确认凭证。
+        crate::pack_signed::source::record_signed_host_confirmation(
+            &version_dir,
+            "signed-1-2",
+            &planned2.digest,
+            &["moved.lotus.example.org".to_owned()],
+            Some("https://moved.lotus.example.org/manifest.json"),
+        );
         let target2 = petalfall
             .begin_modpack_update(id, "signed-1-2")
             .await
@@ -2142,6 +2252,18 @@ mod tests {
                 .confirmed_hosts
                 .contains(&"moved.lotus.example.org".to_owned())
         );
+        assert!(
+            after2.confirmed_hosts.contains(&"127.0.0.1".to_owned()),
+            "迁址后应保留旧清单主机在 confirmed_hosts 中以便兼容旧 seen.json"
+        );
+        // 迁址后旧 seen.json 仍可通过 read_seen_with_fallback 校验。
+        let new_url = Url::parse(&after2.manifest_url).unwrap();
+        assert!(
+            read_seen_with_fallback(&version_dir, &key.public, &new_url, &after2.confirmed_hosts)
+                .await
+                .unwrap()
+                .is_some()
+        );
 
         // modpack_sync_status 在无 modpack.json 时返回 managed_mods 与 rollback_target。
         let status = petalfall.modpack_sync_status(id).await.unwrap();
@@ -2172,5 +2294,195 @@ mod tests {
         );
         let history = petalfall.modpack_update_history(id).await.unwrap();
         assert_eq!(history.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn finish_modpack_update_complete_settles_all_signed_binding_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        let game_dir = dir.path().join(".minecraft");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let id = "续做签名包";
+        let version_dir = game_dir.join("versions").join(id);
+        std::fs::create_dir_all(&version_dir).unwrap();
+        std::fs::write(
+            version_dir.join(format!("{id}.json")),
+            serde_json::to_vec(&serde_json::json!({ "id": id, "type": "release" })).unwrap(),
+        )
+        .unwrap();
+
+        let key = petalfall_base::minisign::generate_key("finish-signed-pass").unwrap();
+        let initial_binding = SignedBinding {
+            schema: crate::pack_signed::BINDING_SCHEMA,
+            manifest_url: "https://old.lotus.example.org/manifest.json".into(),
+            signer: key.public.as_base64().to_owned(),
+            epoch: 1,
+            next_key: None,
+            backup_keys: Vec::new(),
+            mode: crate::pack_signed::SignedMode::Auto,
+            groups: vec!["shaders".into()],
+            known_groups: vec!["shaders".into()],
+            confirmed_hosts: Vec::new(),
+            allow_lan: false,
+            paused: true,
+            applied: Some(petalfall_modpack::sync_manifest::ReleaseStamp {
+                epoch: 1,
+                serial: 1,
+            }),
+            recommended_memory_mb: Some(4096),
+            java_major: Some(17),
+            subscribed_at: 1_767_225_600,
+        };
+        crate::pack_signed::write_binding(&version_dir, &initial_binding)
+            .await
+            .unwrap();
+
+        let stamp = petalfall_modpack::sync_manifest::ReleaseStamp {
+            epoch: 1,
+            serial: 2,
+        };
+        let desired = DesiredState {
+            binding: None,
+            signed: Some(super::super::model::SignedDesired {
+                pack_id: "lotus".into(),
+                stamp: stamp.clone(),
+                manifest_url: initial_binding.manifest_url.clone(),
+                moved_to: Some("https://new.lotus.example.org/manifest.json".into()),
+                confirmed_hosts_add: vec![
+                    "cdn2.lotus.example.org".into(),
+                    "new.lotus.example.org".into(),
+                ],
+                java_major: Some(21),
+                new_known_groups: vec!["shaders".into(), "music".into(), "voice".into()],
+                new_selected_groups: vec!["shaders".into(), "music".into()],
+            }),
+            version: VersionRef {
+                version_id: "signed-1-2".into(),
+                version_number: Some("2.0.0".into()),
+                name: Some("Lotus".into()),
+                published_at: None,
+            },
+            pack: PackFile {
+                url: String::new(),
+                file_name: String::new(),
+                sha1: None,
+                sha512: None,
+                size: 0,
+            },
+            name: "Lotus".into(),
+            minecraft: "1.21.1".into(),
+            loader: None,
+            recommended_ram_mb: Some(8192),
+            files: Vec::new(),
+            remote_files: 0,
+            override_files: 0,
+        };
+        let ledger_before = SyncState {
+            format: SYNC_STATE_FORMAT,
+            established: Lenient::Known(Established::Import),
+            established_at: 100,
+            pack: PackRecord {
+                platform: None,
+                project_id: None,
+                version: Some(VersionRef {
+                    version_id: "signed-1-1".into(),
+                    version_number: Some("1.0.0".into()),
+                    name: Some("Lotus".into()),
+                    published_at: None,
+                }),
+                sha512: None,
+                size: None,
+                hash_source: Lenient::Known(HashSource::Computed),
+                minecraft: "1.21.1".into(),
+                loader: None,
+                extra: Default::default(),
+            },
+            files: Vec::new(),
+            extra: Default::default(),
+        };
+        let mut ledger_after = ledger_before.clone();
+        ledger_after.pack.version = Some(desired.version.clone());
+
+        let plan = super::super::model::Plan {
+            from: ledger_before.pack.version.clone(),
+            target: desired.version.clone(),
+            target_key: desired.key(),
+            line_change: LineChange::Same,
+            items: Vec::new(),
+            unchanged: 0,
+            tracked_before: 0,
+            download_bytes: 0,
+            ledger_after,
+            backfill: None,
+        };
+        let staging = StagingDir::for_target(&version_dir, &desired);
+        let history = summary::history_entry(
+            "u-finish",
+            200,
+            HistoryKind::Update,
+            &plan,
+            &super::super::model::PlanSummary::default(),
+        );
+        let (journal, _backups) = apply::build_journal(
+            &version_dir,
+            id,
+            JournalInputs {
+                update_id: "u-finish",
+                task_id: "t-finish",
+                kind: JournalKind::Update,
+                plan: &plan,
+                staged: &super::super::model::StagedSet::default(),
+                staging: &staging,
+                loader: None,
+                ledger_before: Some(&ledger_before),
+                modpack_before: None,
+                desired: &desired,
+                history,
+                now: 200,
+            },
+        )
+        .await
+        .unwrap();
+        store::save_journal(&version_dir, &journal).await.unwrap();
+
+        let mut petalfall = Petalfall::for_test(
+            crate::config::PetalfallConfig::default(),
+            data_dir,
+            game_dir,
+        );
+        petalfall.set_isolation_policy(petalfall_instance::IsolationPolicy::All);
+        petalfall
+            .finish_modpack_update(id, super::super::model::FinishMode::Complete, None)
+            .await
+            .unwrap();
+
+        let settled = read_binding(&version_dir).await.unwrap().unwrap();
+        assert_eq!(settled.applied, Some(stamp));
+        assert!(!settled.paused, "续做完成应解除 paused");
+        assert!(!settled.allow_lan, "迁址不得放大 allow_lan");
+        assert_eq!(
+            settled.manifest_url,
+            "https://new.lotus.example.org/manifest.json"
+        );
+        assert!(
+            settled
+                .confirmed_hosts
+                .contains(&"old.lotus.example.org".to_owned())
+        );
+        assert!(
+            settled
+                .confirmed_hosts
+                .contains(&"cdn2.lotus.example.org".to_owned())
+        );
+        assert!(
+            settled
+                .confirmed_hosts
+                .contains(&"new.lotus.example.org".to_owned())
+        );
+        assert_eq!(settled.recommended_memory_mb, Some(8192));
+        assert_eq!(settled.java_major, Some(21));
+        assert_eq!(settled.known_groups, vec!["shaders", "music", "voice"]);
+        assert_eq!(settled.groups, vec!["shaders", "music"]);
+        assert!(read_instance_modpack(&version_dir).await.unwrap().is_none());
     }
 }

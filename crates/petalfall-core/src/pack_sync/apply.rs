@@ -21,9 +21,9 @@ use super::policy::DISABLED_SUFFIX;
 use super::steps::{INSTANCE_JSON_TARGET, StepContext, forward};
 use super::store::{
     ApplyJournal, BackupClass, BackupFile, BackupOrigin, BackupRecord, HistoryEntry,
-    JOURNAL_SIGNED_KEY, JournalKind, JournalStep, Lenient, SYNC_BACKUP_FORMAT, SYNC_BACKUPS_DIR,
-    SYNC_JOURNAL_FORMAT, SyncState, append_history_once, remove_journal, save_backup_record,
-    save_journal, save_state,
+    JOURNAL_SIGNED_KEY, JOURNAL_SIGNED_SETTLE_KEY, JournalKind, JournalStep, Lenient,
+    SYNC_BACKUP_FORMAT, SYNC_BACKUPS_DIR, SYNC_JOURNAL_FORMAT, SignedSettlePayload, SyncState,
+    append_history_once, remove_journal, save_backup_record, save_journal, save_state,
 };
 use crate::error::Result;
 use crate::game_lang::{
@@ -243,6 +243,20 @@ pub async fn build_journal(
     let mut extra = BTreeMap::new();
     if is_signed {
         extra.insert(JOURNAL_SIGNED_KEY.to_owned(), serde_json::Value::Bool(true));
+        if let Some(meta) = &inputs.desired.signed {
+            let payload = SignedSettlePayload {
+                stamp: meta.stamp.clone(),
+                moved_to: meta.moved_to.clone(),
+                confirmed_hosts_add: meta.confirmed_hosts_add.clone(),
+                recommended_memory_mb: inputs.desired.recommended_ram_mb,
+                java_major: meta.java_major,
+                new_known_groups: meta.new_known_groups.clone(),
+                new_selected_groups: meta.new_selected_groups.clone(),
+            };
+            if let Ok(value) = serde_json::to_value(payload) {
+                extra.insert(JOURNAL_SIGNED_SETTLE_KEY.to_owned(), value);
+            }
+        }
     }
 
     let mut history = inputs.history;

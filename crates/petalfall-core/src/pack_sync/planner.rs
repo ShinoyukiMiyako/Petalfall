@@ -524,7 +524,10 @@ fn settle(
         size: expected_size,
         mtime_ms: None,
         sha512: file.sha512.clone(),
-        sha1: None,
+        sha1: match &file.fetch {
+            FileFetch::Guarded { sha1, .. } => sha1.clone(),
+            _ => None,
+        },
         provenance: provenance.clone(),
         project_id: project_id.clone(),
         version_id,

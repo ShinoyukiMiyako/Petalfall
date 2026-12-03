@@ -839,6 +839,8 @@ async fn plan_modpack_update_with_revocations(
     let (revocation_list, switches) =
         active_revocations_and_switches(facade, revocations, launcher_version).await;
     ensure_apply_allowed(&switches, binding.as_ref().map(|(platform, _)| *platform))?;
+    // 无论目录是否同时存在 modpack.json，只要存在签名档绑定且签名者已吊销一律拦截。
+    ensure_signed_not_revoked(&snapshot, revocation_list.as_deref(), id).await?;
     if let Some((platform, project_id)) = binding.as_ref() {
         ensure_target_not_revoked(
             revocation_list.as_deref(),
@@ -847,8 +849,6 @@ async fn plan_modpack_update_with_revocations(
             project_id,
             version_id,
         )?;
-    } else {
-        ensure_signed_not_revoked(&snapshot, revocation_list.as_deref(), id).await?;
     }
     let _guard = locks
         .in_dir(snapshot.game_dir())
@@ -977,6 +977,8 @@ async fn update_modpack_with_revocations(
     let (revocation_list, switches) =
         active_revocations_and_switches(facade, revocations, launcher_version).await;
     ensure_apply_allowed(&switches, binding.as_ref().map(|(platform, _)| *platform))?;
+    // 无论目录是否同时存在 modpack.json，只要存在签名档绑定且签名者已吊销一律拦截。
+    ensure_signed_not_revoked(&snapshot, revocation_list.as_deref(), id).await?;
     if let Some((platform, project_id)) = binding.as_ref() {
         ensure_target_not_revoked(
             revocation_list.as_deref(),
@@ -985,8 +987,6 @@ async fn update_modpack_with_revocations(
             project_id,
             version_id,
         )?;
-    } else {
-        ensure_signed_not_revoked(&snapshot, revocation_list.as_deref(), id).await?;
     }
     let task = tasks.register(task_id)?;
     let committed = Arc::new(AtomicBool::new(false));
@@ -2747,6 +2747,111 @@ mod tests {
             .unwrap();
             assert_eq!(rollback_ok.version.version_id, "Ver12345");
             assert!(server.received_requests().await.unwrap().is_empty());
+        }
+
+        #[tokio::test]
+        async fn mixed_modpack_and_signed_instance_still_blocks_revoked_signer() {
+            let server = MockServer::start().await;
+            let dir = tempfile::tempdir().unwrap();
+            let facade = facade_in(dir.path(), &server.uri());
+            let game_dir = current_game_dir(&facade).await;
+            // 同目录同时存在未吊销平台 modpack.json 与已吊销签名档 pack-sync-signed.json。
+            let instance = pack_instance(
+                Path::new(&game_dir),
+                "混装包",
+                &modpack("Ver12345", "1.0.0"),
+            );
+            let revoked_signer = petalfall_base::minisign::SignerKey::from_base64(
+                "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
+            )
+            .unwrap();
+            let meta = instance.join(".petalfall");
+            std::fs::create_dir_all(&meta).unwrap();
+            let binding = petalfall_core::pack_signed::SignedBinding {
+                schema: petalfall_core::pack_signed::BINDING_SCHEMA,
+                manifest_url: "https://pack.example.org/manifest.json".into(),
+                signer: revoked_signer.as_base64().to_owned(),
+                epoch: 1,
+                next_key: None,
+                backup_keys: Vec::new(),
+                mode: petalfall_core::pack_signed::SignedMode::Auto,
+                groups: Vec::new(),
+                known_groups: Vec::new(),
+                confirmed_hosts: Vec::new(),
+                allow_lan: false,
+                paused: false,
+                applied: None,
+                recommended_memory_mb: None,
+                java_major: None,
+                subscribed_at: 1_767_225_600,
+            };
+            std::fs::write(
+                meta.join(petalfall_core::pack_signed::BINDING_FILE),
+                serde_json::to_vec_pretty(&binding).unwrap(),
+            )
+            .unwrap();
+
+            let revoked = RevocationState::with_list(
+                petalfall_core::RevocationList {
+                    serial: 1,
+                    issued_at: "2026-06-01T00:00:00Z".into(),
+                    projects: Vec::new(),
+                    versions: Vec::new(),
+                    hashes: Vec::new(),
+                    signer_keys: vec![revoked_signer],
+                    switches: Vec::new(),
+                },
+                Some(1_700_000_000_000),
+            );
+            let registry = TaskRegistry::default();
+            let locks = InstanceLocks::default();
+            let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
+            let ver = semver::Version::new(1, 0, 0);
+
+            let plan_err = plan_modpack_update_with_revocations(
+                &facade,
+                &revoked,
+                &ver,
+                &registry,
+                &locks,
+                "p-mix",
+                "混装包",
+                "signed-1-1",
+                None,
+                &sink,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(plan_err.code, code::PACK_REVOKED);
+            assert_eq!(
+                plan_err.detail.unwrap(),
+                json!({ "id": "混装包", "scope": "signer" })
+            );
+
+            let update_err = update_modpack_with_revocations(
+                &facade,
+                &revoked,
+                &ver,
+                &registry,
+                &locks,
+                "u-mix",
+                &game_dir,
+                UpdateArgs {
+                    id: "混装包",
+                    version_id: "signed-1-1",
+                    plan_digest: "digest",
+                    confirmed: Vec::new(),
+                    choices: None,
+                },
+                &sink,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(update_err.code, code::PACK_REVOKED);
+            assert_eq!(
+                update_err.detail.unwrap(),
+                json!({ "id": "混装包", "scope": "signer" })
+            );
         }
     }
 }

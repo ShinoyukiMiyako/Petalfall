@@ -45,10 +45,11 @@ enum CandidateRole {
     Endorsed(RotationVia),
 }
 
-/// 按当前绑定、已见最高戳与吊销回调，对拉回的清单与签名完成身份与防回滚判定。
+/// 按当前绑定、已见最高戳、期望 `pack.id` 与吊销回调，对拉回的清单与签名完成身份与防回滚判定。
 pub(crate) fn evaluate(
     binding: &SignedBinding,
     seen: Option<&ReleaseStamp>,
+    expected_pack_id: Option<&str>,
     fetched: &FetchedManifest,
     manifest_url: &Url,
     revoked: &dyn Fn(&SignerKey) -> bool,
@@ -137,6 +138,16 @@ pub(crate) fn evaluate(
 
     let signed = open_signed_manifest(&fetched.bytes, &fetched.signature, &signer, manifest_url)
         .map_err(SignedSyncError::Manifest)?;
+    if let Some(expected) = expected_pack_id
+        && signed.manifest.pack.id != expected
+    {
+        return Err(SignedSyncError::Manifest(SyncManifestError::Invalid(
+            format!(
+                "清单的整合包标识为「{}」，与当前订阅的「{}」不符",
+                signed.manifest.pack.id, expected
+            ),
+        )));
+    }
     let stamp = &signed.manifest.release.stamp;
     let floor = match (seen, binding.applied.as_ref()) {
         (Some(a), Some(b)) => Some(a.max(b)),
@@ -289,10 +300,21 @@ mod tests {
         next_key: Option<&SignerKey>,
         backup_keys: &[&SignerKey],
     ) -> FetchedManifest {
+        sign_manifest_with_pack_id(key, "lotus-pack", epoch, serial, next_key, backup_keys)
+    }
+
+    fn sign_manifest_with_pack_id(
+        key: &GeneratedKey,
+        pack_id: &str,
+        epoch: u64,
+        serial: u64,
+        next_key: Option<&SignerKey>,
+        backup_keys: &[&SignerKey],
+    ) -> FetchedManifest {
         let mut obj = json!({
             "format": "petalfall-sync",
             "requires": ["sync@1"],
-            "pack": { "id": "lotus-pack", "name": "Lotus Pack" },
+            "pack": { "id": pack_id, "name": "Lotus Pack" },
             "release": { "epoch": epoch, "serial": serial },
             "game": { "minecraft": "1.21.1" },
             "files": []
@@ -325,7 +347,16 @@ mod tests {
         let binding = binding_for(&primary.public, 1, None, &[], Some(seen.clone()));
 
         let newer = sign_manifest(&primary, 1, 6, None, &[]);
-        match evaluate(&binding, Some(&seen), &newer, &manifest_url(), &|_| false).unwrap() {
+        match evaluate(
+            &binding,
+            Some(&seen),
+            Some("lotus-pack"),
+            &newer,
+            &manifest_url(),
+            &|_| false,
+        )
+        .unwrap()
+        {
             IdentityVerdict::Current(signed) => {
                 assert_eq!(signed.manifest.release.stamp.serial, 6);
                 assert_eq!(signed.signer, primary.public);
@@ -335,13 +366,29 @@ mod tests {
 
         let same = sign_manifest(&primary, 1, 5, None, &[]);
         assert!(matches!(
-            evaluate(&binding, Some(&seen), &same, &manifest_url(), &|_| false).unwrap(),
+            evaluate(
+                &binding,
+                Some(&seen),
+                Some("lotus-pack"),
+                &same,
+                &manifest_url(),
+                &|_| false
+            )
+            .unwrap(),
             IdentityVerdict::NotNewer
         ));
 
         let lower = sign_manifest(&primary, 1, 4, None, &[]);
         assert!(matches!(
-            evaluate(&binding, Some(&seen), &lower, &manifest_url(), &|_| false).unwrap(),
+            evaluate(
+                &binding,
+                Some(&seen),
+                Some("lotus-pack"),
+                &lower,
+                &manifest_url(),
+                &|_| false
+            )
+            .unwrap(),
             IdentityVerdict::NotNewer
         ));
     }
@@ -367,9 +414,14 @@ mod tests {
         // 纪元未递增的背书钥应被拒收。
         let same_epoch = sign_manifest(&next, 1, 11, None, &[&fresh_backup.public]);
         assert!(matches!(
-            evaluate(&binding, Some(&seen), &same_epoch, &manifest_url(), &|_| {
-                false
-            }),
+            evaluate(
+                &binding,
+                Some(&seen),
+                Some("lotus-pack"),
+                &same_epoch,
+                &manifest_url(),
+                &|_| false
+            ),
             Err(SignedSyncError::Manifest(SyncManifestError::Invalid(_)))
         ));
 
@@ -379,6 +431,7 @@ mod tests {
             evaluate(
                 &binding,
                 Some(&seen),
+                Some("lotus-pack"),
                 &backup_rotated,
                 &manifest_url(),
                 &|_| false
@@ -395,6 +448,7 @@ mod tests {
         let verdict = evaluate(
             &binding,
             Some(&seen),
+            Some("lotus-pack"),
             &next_rotated,
             &manifest_url(),
             &|_| false,
@@ -426,6 +480,7 @@ mod tests {
             evaluate(
                 &binding,
                 Some(&new_seen),
+                Some("lotus-pack"),
                 &old_huge,
                 &manifest_url(),
                 &|_| false
@@ -441,7 +496,16 @@ mod tests {
         let binding = binding_for(&primary.public, 1, None, &[], None);
 
         let foreign = sign_manifest(&stranger, 1, 2, None, &[]);
-        match evaluate(&binding, None, &foreign, &manifest_url(), &|_| false).unwrap_err() {
+        match evaluate(
+            &binding,
+            None,
+            Some("lotus-pack"),
+            &foreign,
+            &manifest_url(),
+            &|_| false,
+        )
+        .unwrap_err()
+        {
             SignedSyncError::UnknownSigner { key_id } => {
                 assert_eq!(key_id, Some(stranger.public.key_id_hex()));
             }
@@ -451,7 +515,14 @@ mod tests {
         let mut tampered = sign_manifest(&primary, 1, 2, None, &[]);
         tampered.bytes.push(b' ');
         assert!(matches!(
-            evaluate(&binding, None, &tampered, &manifest_url(), &|_| false),
+            evaluate(
+                &binding,
+                None,
+                Some("lotus-pack"),
+                &tampered,
+                &manifest_url(),
+                &|_| false
+            ),
             Err(SignedSyncError::Manifest(SyncManifestError::Signature(
                 SignatureError::Invalid
             )))
@@ -467,8 +538,14 @@ mod tests {
         // 当前签名者被吊销 -> 直接 SignerRevoked。
         let current_manifest = sign_manifest(&primary, 1, 2, None, &[]);
         assert!(matches!(
-            evaluate(&binding, None, &current_manifest, &manifest_url(), &|k| k
-                == &primary.public),
+            evaluate(
+                &binding,
+                None,
+                Some("lotus-pack"),
+                &current_manifest,
+                &manifest_url(),
+                &|k| k == &primary.public
+            ),
             Err(SignedSyncError::SignerRevoked)
         ));
 
@@ -478,6 +555,7 @@ mod tests {
             evaluate(
                 &binding,
                 None,
+                Some("lotus-pack"),
                 &rotated_by_revoked_backup,
                 &manifest_url(),
                 &|k| k == &backup.public
@@ -485,8 +563,14 @@ mod tests {
             Err(SignedSyncError::UnknownSigner { .. })
         ));
         assert!(matches!(
-            evaluate(&binding, None, &current_manifest, &manifest_url(), &|k| k
-                == &backup.public)
+            evaluate(
+                &binding,
+                None,
+                Some("lotus-pack"),
+                &current_manifest,
+                &manifest_url(),
+                &|k| k == &backup.public
+            )
             .unwrap(),
             IdentityVerdict::Current(_)
         ));
@@ -500,12 +584,63 @@ mod tests {
         let mut binding = binding_for(&primary.public, 1, None, &[], None);
 
         let fetched = sign_manifest(&primary, 1, 2, Some(&next.public), &[&backup.public]);
-        let verdict = evaluate(&binding, None, &fetched, &manifest_url(), &|_| false).unwrap();
+        let verdict = evaluate(
+            &binding,
+            None,
+            Some("lotus-pack"),
+            &fetched,
+            &manifest_url(),
+            &|_| false,
+        )
+        .unwrap();
         assert!(apply_verdict_to_binding(&mut binding, &verdict));
         assert_eq!(binding.next_key.as_deref(), Some(next.public.as_base64()));
         assert_eq!(
             binding.backup_keys,
             vec![backup.public.as_base64().to_owned()]
         );
+    }
+
+    #[test]
+    fn mismatched_pack_id_is_rejected_for_both_current_and_rotated_signers() {
+        let primary = keypair();
+        let next = keypair();
+        let seen = ReleaseStamp {
+            epoch: 1,
+            serial: 3,
+        };
+        let binding = binding_for(
+            &primary.public,
+            1,
+            Some(&next.public),
+            &[],
+            Some(seen.clone()),
+        );
+
+        let wrong_current = sign_manifest_with_pack_id(&primary, "other-pack", 1, 4, None, &[]);
+        assert!(matches!(
+            evaluate(
+                &binding,
+                Some(&seen),
+                Some("lotus-pack"),
+                &wrong_current,
+                &manifest_url(),
+                &|_| false,
+            ),
+            Err(SignedSyncError::Manifest(SyncManifestError::Invalid(_)))
+        ));
+
+        let wrong_rotated = sign_manifest_with_pack_id(&next, "other-pack", 2, 1, None, &[]);
+        assert!(matches!(
+            evaluate(
+                &binding,
+                Some(&seen),
+                Some("lotus-pack"),
+                &wrong_rotated,
+                &manifest_url(),
+                &|_| false,
+            ),
+            Err(SignedSyncError::Manifest(SyncManifestError::Invalid(_)))
+        ));
     }
 }

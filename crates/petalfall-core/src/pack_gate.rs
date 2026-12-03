@@ -2773,6 +2773,20 @@ mod tests {
         assert_eq!(value["signed"]["notices"][5]["kind"], "new_groups");
     }
 
+    async fn mount_signed(server: &MockServer, bytes: Vec<u8>, sig: String) {
+        server.reset().await;
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/manifest.json.minisig"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(sig))
+            .mount(server)
+            .await;
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn signed_gate_handles_revoked_offline_expired_retired_moved_and_rotation() {
         let switches = SwitchState::default();
@@ -2910,20 +2924,6 @@ mod tests {
         }
 
         // 3. 过期、停服、未背书签名者、需要更新应用、迁址与背书换钥。
-        async fn mount_signed(server: &MockServer, bytes: Vec<u8>, sig: String) {
-            server.reset().await;
-            Mock::given(method("GET"))
-                .and(path("/manifest.json"))
-                .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
-                .mount(server)
-                .await;
-            Mock::given(method("GET"))
-                .and(path("/manifest.json.minisig"))
-                .respond_with(ResponseTemplate::new(200).set_body_string(sig))
-                .mount(server)
-                .await;
-        }
-
         let server = MockServer::start().await;
         let url = reqwest::Url::parse(&format!("{}/manifest.json", server.uri())).unwrap();
 
@@ -3228,5 +3228,451 @@ mod tests {
             assert_eq!(stored.epoch, 2);
             assert_eq!(stored.manifest_url, url.as_str());
         }
+    }
+
+    #[tokio::test]
+    async fn signed_gate_blocks_revoked_installed_file_in_local_only_and_skips_revoked_plan_target()
+    {
+        let server = MockServer::start().await;
+        let url = reqwest::Url::parse(&format!("{}/manifest.json", server.uri())).unwrap();
+        let key = petalfall_base::minisign::generate_key(SIGNED_PASS).unwrap();
+        let switches = SwitchState::default();
+        let bad_sha1 = "1111111111111111111111111111111111111111";
+        let kept_away_sha1 = "2222222222222222222222222222222222222222";
+        let bad_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let file_revocations = RevocationList {
+            serial: 7,
+            issued_at: "2026-06-01T00:00:00Z".into(),
+            projects: Vec::new(),
+            versions: Vec::new(),
+            hashes: vec![crate::revocation::RevokedHash {
+                sha1: Some(bad_sha1.into()),
+                sha512: None,
+            }],
+            signer_keys: Vec::new(),
+            switches: Vec::new(),
+        };
+
+        // 1. 本机账本已安装命中吊销列表的文件 -> LocalOnly 与 Full 均直接阻断启动（RevokedFile）。
+        {
+            let tmp = tempfile::tempdir().unwrap();
+            let binding = signed_binding_at(
+                url.as_str(),
+                &key.public,
+                crate::pack_signed::SignedMode::Auto,
+            );
+            let dir = put_signed_instance(tmp.path(), INSTANCE, &binding, None).await;
+            let state = SyncState {
+                format: crate::pack_sync::store::SYNC_STATE_FORMAT,
+                established: Lenient::Known(Established::Import),
+                established_at: NOW_MS,
+                pack: PackRecord {
+                    platform: None,
+                    project_id: None,
+                    version: Some(VersionRef {
+                        version_id: "signed-1-1".into(),
+                        version_number: Some("1.0.0".into()),
+                        name: Some("Lotus".into()),
+                        published_at: None,
+                    }),
+                    sha512: None,
+                    size: None,
+                    hash_source: Lenient::Known(HashSource::Computed),
+                    minecraft: "1.20.1".into(),
+                    loader: None,
+                    extra: Default::default(),
+                },
+                files: vec![
+                    LedgerFile {
+                        path: "mods/kept-away.jar".into(),
+                        origin: Lenient::Known(FileOrigin::Remote),
+                        policy: Lenient::Known(FilePolicy::Managed),
+                        pack: Checksum::sha256(bad_sha256),
+                        pack_size: 10,
+                        written: Checksum::sha256(bad_sha256),
+                        size: 10,
+                        mtime_ms: None,
+                        sha512: None,
+                        sha1: Some(kept_away_sha1.into()),
+                        provenance: Lenient::Known(Provenance::Bundled),
+                        project_id: None,
+                        version_id: None,
+                        from_version: Some("signed-1-1".into()),
+                        kept_away: true,
+                        extra: Default::default(),
+                    },
+                    LedgerFile {
+                        path: "mods/bad.jar".into(),
+                        origin: Lenient::Known(FileOrigin::Remote),
+                        policy: Lenient::Known(FilePolicy::Managed),
+                        pack: Checksum::sha256(bad_sha256),
+                        pack_size: 10,
+                        written: Checksum::sha256(bad_sha256),
+                        size: 10,
+                        mtime_ms: None,
+                        sha512: None,
+                        sha1: Some(bad_sha1.into()),
+                        provenance: Lenient::Known(Provenance::Bundled),
+                        project_id: None,
+                        version_id: None,
+                        from_version: Some("signed-1-1".into()),
+                        kept_away: false,
+                        extra: Default::default(),
+                    },
+                ],
+                extra: Default::default(),
+            };
+            crate::pack_sync::store::save_state(&dir, &state)
+                .await
+                .unwrap();
+
+            let mut petalfall = facade(tmp.path(), &server.uri());
+            petalfall.set_isolation_policy(petalfall_instance::IsolationPolicy::All);
+            for mode in [GateMode::LocalOnly, GateMode::Full] {
+                let res = petalfall
+                    .pack_gate_with_budgets(
+                        INSTANCE,
+                        mode,
+                        GateInputs {
+                            revocations: Some(&file_revocations),
+                            switches: &switches,
+                            cached_latest: None,
+                            platform_unreachable: false,
+                        },
+                        Duration::from_secs(2),
+                        Duration::from_secs(2),
+                        NOW_MS,
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    res.verdict,
+                    PackGateVerdict::Blocked {
+                        cause: BlockCause::RevokedFile {
+                            path: "mods/bad.jar".into(),
+                        },
+                        can_roll_back: false,
+                        signed: None,
+                    }
+                );
+            }
+        }
+
+        // 2. 新版清单引入的新文件命中 list.hashes（通过 FileFetch::Guarded.sha1）-> 计划阶段拦截，不返回 Update。
+        {
+            let tmp = tempfile::tempdir().unwrap();
+            let binding = signed_binding_at(
+                url.as_str(),
+                &key.public,
+                crate::pack_signed::SignedMode::Auto,
+            );
+            let _dir = put_signed_instance(tmp.path(), INSTANCE, &binding, None).await;
+            let mut petalfall = facade(tmp.path(), &server.uri());
+            petalfall.set_isolation_policy(petalfall_instance::IsolationPolicy::All);
+
+            let (raw, sig) = sign_raw_manifest(
+                &key,
+                &url,
+                &json!({
+                    "format": "petalfall-sync",
+                    "requires": ["sync@1"],
+                    "pack": { "id": "lotus", "name": "Lotus" },
+                    "release": { "epoch": 1, "serial": 2, "version": "1.1.0" },
+                    "game": { "minecraft": "1.20.1" },
+                    "files_base": format!("{}/files/", server.uri()),
+                    "files": [{
+                        "path": "mods/evil-new.jar",
+                        "sha256": bad_sha256,
+                        "sha1": bad_sha1,
+                        "size": 100
+                    }]
+                }),
+            );
+            mount_signed(&server, raw, sig).await;
+
+            let res = petalfall
+                .pack_gate_with_budgets(
+                    INSTANCE,
+                    GateMode::Full,
+                    GateInputs {
+                        revocations: Some(&file_revocations),
+                        switches: &switches,
+                        cached_latest: None,
+                        platform_unreachable: false,
+                    },
+                    Duration::from_secs(2),
+                    Duration::from_secs(2),
+                    NOW_MS,
+                )
+                .await
+                .unwrap();
+            assert!(
+                matches!(
+                    res.verdict,
+                    PackGateVerdict::Proceed {
+                        notice: Some(PackGateNotice::NotVerified { .. }),
+                        ..
+                    }
+                ),
+                "命中文件级吊销的新版计划不得自动应用，实际为 {:?}",
+                res.verdict
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn signed_gate_preserves_concurrent_mode_change_and_does_not_resurrect_unsubscribed_instance()
+     {
+        struct ConcurrentMutator {
+            body: Vec<u8>,
+            dir: std::path::PathBuf,
+            unsubscribe: bool,
+        }
+
+        impl wiremock::Respond for ConcurrentMutator {
+            fn respond(&self, _request: &wiremock::Request) -> ResponseTemplate {
+                let binding_file = self
+                    .dir
+                    .join(petalfall_instance::PETALFALL_META_DIR)
+                    .join(crate::pack_signed::BINDING_FILE);
+                if self.unsubscribe {
+                    let _ = std::fs::remove_file(&binding_file);
+                } else if let Ok(bytes) = std::fs::read(&binding_file)
+                    && let Ok(mut b) =
+                        serde_json::from_slice::<crate::pack_signed::SignedBinding>(&bytes)
+                {
+                    b.mode = crate::pack_signed::SignedMode::Ask;
+                    b.groups = vec!["shaders".into()];
+                    let _ = std::fs::write(&binding_file, serde_json::to_vec_pretty(&b).unwrap());
+                }
+                ResponseTemplate::new(200).set_body_bytes(self.body.clone())
+            }
+        }
+
+        let key = petalfall_base::minisign::generate_key(SIGNED_PASS).unwrap();
+        let next = petalfall_base::minisign::generate_key(SIGNED_PASS).unwrap();
+        let switches = SwitchState::default();
+
+        // 1. 拉取清单期间实例并发退订 -> 绝不复活 pack-sync-signed.json 或 seen.json。
+        {
+            let server = MockServer::start().await;
+            let url = reqwest::Url::parse(&format!("{}/manifest.json", server.uri())).unwrap();
+            let tmp = tempfile::tempdir().unwrap();
+            let binding = signed_binding_at(
+                url.as_str(),
+                &key.public,
+                crate::pack_signed::SignedMode::Auto,
+            );
+            let dir = put_signed_instance(tmp.path(), INSTANCE, &binding, None).await;
+            let (raw, sig) = sign_raw_manifest(
+                &key,
+                &url,
+                &json!({
+                    "format": "petalfall-sync",
+                    "requires": ["sync@1"],
+                    "pack": { "id": "lotus", "name": "Lotus" },
+                    "release": { "epoch": 1, "serial": 2 },
+                    "game": { "minecraft": "1.20.1" },
+                    "files": []
+                }),
+            );
+            Mock::given(method("GET"))
+                .and(path("/manifest.json"))
+                .respond_with(ConcurrentMutator {
+                    body: raw,
+                    dir: dir.clone(),
+                    unsubscribe: true,
+                })
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/manifest.json.minisig"))
+                .respond_with(ResponseTemplate::new(200).set_body_string(sig))
+                .mount(&server)
+                .await;
+
+            let mut petalfall = facade(tmp.path(), &server.uri());
+            petalfall.set_isolation_policy(petalfall_instance::IsolationPolicy::All);
+            let res = petalfall
+                .pack_gate_with_budgets(
+                    INSTANCE,
+                    GateMode::Full,
+                    GateInputs {
+                        revocations: None,
+                        switches: &switches,
+                        cached_latest: None,
+                        platform_unreachable: false,
+                    },
+                    Duration::from_secs(2),
+                    Duration::from_secs(2),
+                    NOW_MS,
+                )
+                .await
+                .unwrap();
+            assert!(matches!(res.verdict, PackGateVerdict::Proceed { .. }));
+            assert!(
+                crate::pack_signed::read_binding(&dir)
+                    .await
+                    .unwrap()
+                    .is_none(),
+                "并发退订后门禁绝不能复活 pack-sync-signed.json"
+            );
+            assert!(
+                !dir.join(petalfall_instance::PETALFALL_META_DIR)
+                    .join(crate::pack_signed::SIGNED_DIR)
+                    .join("seen.json")
+                    .exists(),
+                "并发退订后门禁绝不能写回 seen.json"
+            );
+        }
+
+        // 2. 拉取清单期间玩家并发改 mode=Ask 与 groups=["shaders"]，清单触发背书换钥 ->
+        //    原地合并仅更新身份字段，完整保留并发改写的 mode 与 groups。
+        {
+            let server = MockServer::start().await;
+            let url = reqwest::Url::parse(&format!("{}/manifest.json", server.uri())).unwrap();
+            let tmp = tempfile::tempdir().unwrap();
+            let mut binding = signed_binding_at(
+                url.as_str(),
+                &key.public,
+                crate::pack_signed::SignedMode::Auto,
+            );
+            binding.next_key = Some(next.public.as_base64().to_owned());
+            let dir = put_signed_instance(tmp.path(), INSTANCE, &binding, None).await;
+            let (raw, sig) = sign_raw_manifest(
+                &next,
+                &url,
+                &json!({
+                    "format": "petalfall-sync",
+                    "requires": ["sync@1"],
+                    "pack": { "id": "lotus", "name": "Lotus" },
+                    "release": { "epoch": 2, "serial": 1 },
+                    "game": { "minecraft": "1.20.1" },
+                    "files": []
+                }),
+            );
+            Mock::given(method("GET"))
+                .and(path("/manifest.json"))
+                .respond_with(ConcurrentMutator {
+                    body: raw,
+                    dir: dir.clone(),
+                    unsubscribe: false,
+                })
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/manifest.json.minisig"))
+                .respond_with(ResponseTemplate::new(200).set_body_string(sig))
+                .mount(&server)
+                .await;
+
+            let mut petalfall = facade(tmp.path(), &server.uri());
+            petalfall.set_isolation_policy(petalfall_instance::IsolationPolicy::All);
+            let res = petalfall
+                .pack_gate_with_budgets(
+                    INSTANCE,
+                    GateMode::Full,
+                    GateInputs {
+                        revocations: None,
+                        switches: &switches,
+                        cached_latest: None,
+                        platform_unreachable: false,
+                    },
+                    Duration::from_secs(2),
+                    Duration::from_secs(2),
+                    NOW_MS,
+                )
+                .await
+                .unwrap();
+            // 保留了并发改写的 mode=Ask，因此结论应为 Confirm(AskMode)。
+            assert!(matches!(
+                res.verdict,
+                PackGateVerdict::Confirm {
+                    signed: Some(SignedCheck { ref confirm, .. }),
+                    ..
+                } if confirm.iter().any(|r| matches!(r, SignedConfirmReason::AskMode { .. }))
+            ));
+            let stored = crate::pack_signed::read_binding(&dir)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(stored.signer, next.public.as_base64());
+            assert_eq!(stored.epoch, 2);
+            assert_eq!(stored.mode, crate::pack_signed::SignedMode::Ask);
+            assert_eq!(stored.groups, vec!["shaders"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn moved_to_migration_retains_old_host_so_read_seen_offline_ask_keeps_working() {
+        let tmp = tempfile::tempdir().unwrap();
+        let key = petalfall_base::minisign::generate_key(SIGNED_PASS).unwrap();
+        let old_url = reqwest::Url::parse("https://old.lotus.example.org/manifest.json").unwrap();
+        let new_url = reqwest::Url::parse("https://new.lotus.example.org/manifest.json").unwrap();
+        let (raw, sig) = sign_raw_manifest(
+            &key,
+            &old_url,
+            &json!({
+                "format": "petalfall-sync",
+                "requires": ["sync@1"],
+                "pack": { "id": "lotus", "name": "Lotus" },
+                "release": { "epoch": 1, "serial": 3 },
+                "game": { "minecraft": "1.20.1" },
+                "files_base": "https://old.lotus.example.org/files/",
+                "moved_to": new_url.as_str(),
+                "offline": "ask",
+                "files": []
+            }),
+        );
+        let seen = petalfall_modpack::sync_manifest::open_signed_manifest(
+            &raw,
+            &sig,
+            &key.public,
+            &old_url,
+        )
+        .unwrap();
+
+        // 迁址完成后，binding.manifest_url 已指向不可达新址，old.lotus.example.org 保留在 confirmed_hosts 中。
+        let mut binding = signed_binding_at(
+            "http://127.0.0.1:9/manifest.json",
+            &key.public,
+            crate::pack_signed::SignedMode::Auto,
+        );
+        binding.confirmed_hosts = vec!["old.lotus.example.org".into()];
+        binding.applied = Some(petalfall_modpack::sync_manifest::ReleaseStamp {
+            epoch: 1,
+            serial: 3,
+        });
+        let _dir = put_signed_instance(tmp.path(), INSTANCE, &binding, Some(&seen)).await;
+
+        let mut petalfall = facade(tmp.path(), "http://127.0.0.1:9");
+        petalfall.set_isolation_policy(petalfall_instance::IsolationPolicy::All);
+        let res = petalfall
+            .pack_gate_with_budgets(
+                INSTANCE,
+                GateMode::Full,
+                GateInputs {
+                    revocations: None,
+                    switches: &SwitchState::default(),
+                    cached_latest: None,
+                    platform_unreachable: false,
+                },
+                Duration::from_millis(500),
+                Duration::from_secs(2),
+                NOW_MS,
+            )
+            .await
+            .unwrap();
+        assert!(
+            matches!(
+                res.verdict,
+                PackGateVerdict::Confirm {
+                    signed: Some(SignedCheck { ref notices, .. }),
+                    ..
+                } if matches!(notices.as_slice(), [SignedNotice::Unreachable { serial: Some(3), ask: true }])
+            ),
+            "迁址后新址离线应仍保留旧 seen.json 的 offline=ask 策略，实际为 {:?}",
+            res.verdict
+        );
     }
 }
