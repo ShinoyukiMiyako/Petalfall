@@ -3307,6 +3307,7 @@ dependencies = [
 name = "petalfall-modpack"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "encoding_rs",
  "petalfall-base",
  "petalfall-instance",
