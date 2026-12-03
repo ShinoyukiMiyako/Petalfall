@@ -18,6 +18,7 @@ import {
   cancelTask,
   createPublisherKey,
   importPublisherBackup,
+  isCancelled,
   onCoreEvent,
   pickBackupKeyFile,
   publishPack,
@@ -578,41 +579,41 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
       stage: PUBLISH_COPY.running.starting,
     });
 
-    const unlisten = await onCoreEvent((event: CoreEvent) => {
-      if (!mountedRef.current || event.task_id !== taskId) return;
-      if (event.kind === "phase") {
-        const key = event.plan[event.index] ?? null;
-        setProgress((prev) => ({
-          taskId,
-          phaseKey: key,
-          phaseIndex: event.index,
-          phaseCount: Math.max(1, event.plan.length),
-          fraction: event.plan.length > 0 ? event.index / event.plan.length : null,
-          stage: prev?.stage ?? PUBLISH_COPY.running.starting,
-        }));
-      } else if (event.kind === "stage") {
-        setProgress((prev) =>
-          prev === null
-            ? { taskId, phaseKey: null, phaseIndex: 0, phaseCount: 4, fraction: null, stage: event.message }
-            : { ...prev, stage: event.message },
-        );
-      } else if (event.kind === "download") {
-        const batchFraction =
-          event.total_bytes !== null && event.total_bytes > 0
-            ? Math.min(1, event.bytes / event.total_bytes)
-            : event.total > 0
-              ? Math.min(1, event.finished / event.total)
-              : 0;
-        setProgress((prev) => {
-          if (prev === null) return prev;
-          const stepFraction = (prev.phaseIndex + batchFraction) / Math.max(1, prev.phaseCount);
-          return { ...prev, fraction: Math.min(1, stepFraction) };
-        });
-      }
-    });
-    unlistenRef.current = unlisten;
-
     try {
+      const unlisten = await onCoreEvent((event: CoreEvent) => {
+        if (!mountedRef.current || event.task_id !== taskId) return;
+        if (event.kind === "phase") {
+          const key = event.plan[event.index] ?? null;
+          setProgress((prev) => ({
+            taskId,
+            phaseKey: key,
+            phaseIndex: event.index,
+            phaseCount: Math.max(1, event.plan.length),
+            fraction: event.plan.length > 0 ? event.index / event.plan.length : null,
+            stage: prev?.stage ?? PUBLISH_COPY.running.starting,
+          }));
+        } else if (event.kind === "stage") {
+          setProgress((prev) =>
+            prev === null
+              ? { taskId, phaseKey: null, phaseIndex: 0, phaseCount: 4, fraction: null, stage: event.message }
+              : { ...prev, stage: event.message },
+          );
+        } else if (event.kind === "download") {
+          const batchFraction =
+            event.total_bytes !== null && event.total_bytes > 0
+              ? Math.min(1, event.bytes / event.total_bytes)
+              : event.total > 0
+                ? Math.min(1, event.finished / event.total)
+                : 0;
+          setProgress((prev) => {
+            if (prev === null) return prev;
+            const stepFraction = (prev.phaseIndex + batchFraction) / Math.max(1, prev.phaseCount);
+            return { ...prev, fraction: Math.min(1, stepFraction) };
+          });
+        }
+      });
+      unlistenRef.current = unlisten;
+
       const result = await publishPack({
         taskId,
         gameDir,
@@ -628,6 +629,11 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
       setStep("done");
     } catch (error) {
       if (!mountedRef.current) return;
+      if (isCancelled(error)) {
+        setActionError(null);
+        setStep("publish");
+        return;
+      }
       setActionError(`${PUBLISH_COPY.errors.publishFailed}：${friendlyErrorMessage(error)}`);
       setStep("publish");
     } finally {

@@ -539,4 +539,47 @@ describe("发布弹窗界面与交互", () => {
     expect(textOf(dialog())).toContain("磁盘暂时不可读");
     expect(button("重试", dialog())).toBeDefined();
   });
+
+  it("取消发布触发 cancelled 错误时回到发布步骤且不显示红色失败提示", async () => {
+    seedMockPublisher(ID, "lotus-cancel", "my-pass");
+    await openInstanceAndModal();
+    setInputValue(inputByLabel("清单地址"), "https://pack.example.org/manifest.json");
+    clickEl(button("下一步：密钥与发布", dialog()));
+    await flush();
+
+    // 填入输出目标文件夹与签名口令，然后模拟后端返回 cancelled
+    setInputValue(inputByLabel("输出目标文件夹"), "D:\\Out\\cancel-test");
+    setInputValue(inputByLabel("签名口令"), "my-pass");
+    ipc.overrides.set("publish_pack", () => {
+      throw new IpcError("cancelled", "已取消");
+    });
+
+    clickEl(button("发布整合包", dialog()));
+    await flush();
+
+    // 回到发布页（可见「发布整合包」按钮），且不显示红色失败报错
+    expect(button("发布整合包", dialog())).toBeDefined();
+    expect(textOf(dialog())).not.toContain("发布整合包失败");
+  });
+
+  it("事件监听注册失败时不卡死在发布进行中，回到发布页并提示失败原因", async () => {
+    seedMockPublisher(ID, "lotus-listen-fail", "my-pass");
+    await openInstanceAndModal();
+    setInputValue(inputByLabel("清单地址"), "https://pack.example.org/manifest.json");
+    clickEl(button("下一步：密钥与发布", dialog()));
+    await flush();
+
+    setInputValue(inputByLabel("输出目标文件夹"), "D:\\Out\\listen-fail");
+    setInputValue(inputByLabel("签名口令"), "my-pass");
+
+    const tasksMod = await import("../../ipc/tasks");
+    vi.spyOn(tasksMod, "onCoreEvent").mockRejectedValueOnce(new Error("事件通道不可用"));
+
+    clickEl(button("发布整合包", dialog()));
+    await flush();
+
+    expect(button("发布整合包", dialog())).toBeDefined();
+    expect(textOf(dialog())).toContain("发布整合包失败");
+    expect(textOf(dialog())).toContain("事件通道不可用");
+  });
 });

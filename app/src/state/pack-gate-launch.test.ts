@@ -13,6 +13,7 @@ import { modpackSyncStatusDto } from "../test/modpack-update";
 import { NetworkMonitor } from "./online";
 import { answerPackGate, clearAutoFollowRequest, getPackGatePrompt, resetPackGate } from "./pack-gate";
 import { modpackSyncStatusKey } from "./queries/modpack-follow";
+import { signedStatusKey } from "./queries/pack-signed-card";
 import { resources } from "./resource";
 import { LauncherStore } from "./store";
 
@@ -440,6 +441,44 @@ describe("更新、确认、下架、吊销与失败通知动作", () => {
     expect(callsOf(ipc, "unsubscribe_signed")).toEqual([{ id: SIGNED_ID, disablePackMods: true }]);
     expect(callsOf(ipc, "detach_modpack")).toEqual([]);
     expect(callsOf(ipc, "launch_game")).toHaveLength(1);
+  });
+
+  it("更新完成（modsChanged）与切换游戏目录均会失效 signed-pack-status 缓存", async () => {
+    const SIGNED_ID = "莲华缓存服";
+    instances.push(instanceDto(SIGNED_ID, { isolated: true, modpack: null, signed_pack: true }));
+    await store.actions.refreshInstances();
+    await settle();
+
+    let signedFetches = 0;
+    const stop = resources.subscribe(
+      signedStatusKey(SIGNED_ID),
+      async () => {
+        signedFetches += 1;
+        return null;
+      },
+      () => undefined,
+    );
+    await settle();
+    expect(signedFetches).toBe(1);
+
+    // 签名档自动更新落地后（modsChanged），signed-pack-status 缓存失效重取
+    ipc.overrides.set("pack_gate_check", (args) =>
+      args.mode === "full"
+        ? { kind: "update", version_id: "signed-1-13", version_label: "1.5.0", plan_digest: "dig-s13" }
+        : { kind: "proceed", notice: null },
+    );
+    ipc.overrides.set("update_modpack", () => syncOutcome(SIGNED_ID, "1.5.0"));
+    await store.actions.launch(SIGNED_ID);
+    await settle();
+    expect(signedFetches).toBeGreaterThan(1);
+
+    // 切换游戏目录时同样失效 signed-pack-status
+    const beforeSwitch = signedFetches;
+    ipc.overrides.set("set_game_directory", (args) => ({ game_dir: args.path }));
+    await store.actions.setGameDirectory("D:/OtherGames/.minecraft");
+    await settle();
+    expect(signedFetches).toBeGreaterThan(beforeSwitch);
+    stop();
   });
 });
 

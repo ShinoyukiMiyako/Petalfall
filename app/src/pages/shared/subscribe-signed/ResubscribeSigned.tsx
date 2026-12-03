@@ -17,6 +17,7 @@ import { Field } from "../../../ui/Field";
 import { AUTOFOCUS_ATTR, Modal } from "../../../ui/Modal";
 import { Tag } from "../../../ui/Tag";
 import { TextInput } from "../../../ui/TextInput";
+import { ThirdPartyText } from "../ThirdPartyText";
 import { SUBSCRIBE_SIGNED_COPY } from "./copy";
 import { isSignedSubscriptionLink, signersDiffer } from "./model";
 import { SignedPreviewBody } from "./SubscribeSigned";
@@ -69,6 +70,7 @@ export function ResubscribeSigned({ instanceId, open, onClose, onCompleted }: Re
   const fetchPreview = async (targetLink: string) => {
     const seq = ++requestSeq.current;
     setFetching(true);
+    setPreview(null);
     setInputError(null);
     setFetchError(null);
     setSubmitError(null);
@@ -103,7 +105,7 @@ export function ResubscribeSigned({ instanceId, open, onClose, onCompleted }: Re
   };
 
   const confirm = async () => {
-    if (preview === null || submitting) return;
+    if (preview === null || submitting || fetching) return;
     const trimmed = link.trim();
     setSubmitting(true);
     setSubmitError(null);
@@ -155,11 +157,11 @@ export function ResubscribeSigned({ instanceId, open, onClose, onCompleted }: Re
           {SUBSCRIBE_SIGNED_COPY.cancel}
         </Button>
         {stale && (
-          <Button variant="secondary" icon="refresh" onClick={() => void fetchPreview(link.trim())}>
+          <Button variant="secondary" icon="refresh" disabled={fetching} onClick={() => void fetchPreview(link.trim())}>
             {SUBSCRIBE_SIGNED_COPY.reloadPreview}
           </Button>
         )}
-        <Button variant="primary" icon="shield" loading={submitting} disabled={submitting} onClick={() => void confirm()}>
+        <Button variant="primary" icon="shield" loading={submitting} disabled={submitting || fetching} onClick={() => void confirm()}>
           {submitting ? SUBSCRIBE_SIGNED_COPY.resubscribing : SUBSCRIBE_SIGNED_COPY.confirmResubscribe}
         </Button>
       </div>
@@ -213,7 +215,7 @@ export function ResubscribeSigned({ instanceId, open, onClose, onCompleted }: Re
                 <span>{SUBSCRIBE_SIGNED_COPY.oldSignerLabel}</span>
               </div>
               <span className={styles.mono}>{preview.old_signer.fingerprint}</span>
-              <span className={styles.monoMuted}>{preview.old_manifest_url}</span>
+              <ThirdPartyText text={preview.old_manifest_url} field="path" className={styles.monoMuted} />
             </div>
             <div className={styles.signerCard} data-testid="new-signer-card">
               <div className={styles.signerCardTitle}>
@@ -223,7 +225,7 @@ export function ResubscribeSigned({ instanceId, open, onClose, onCompleted }: Re
                 </Tag>
               </div>
               <span className={styles.mono}>{preview.next.signer.fingerprint}</span>
-              <span className={styles.monoMuted}>{preview.next.manifest_url}</span>
+              <ThirdPartyText text={preview.next.manifest_url} field="path" className={styles.monoMuted} />
             </div>
           </section>
 

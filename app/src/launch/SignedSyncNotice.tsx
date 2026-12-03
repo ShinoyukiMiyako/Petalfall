@@ -99,7 +99,7 @@ function BlockCallout({ block }: { block: SignedBlock }) {
       text = SIGNED_SYNC_NOTICE_COPY.blockBody.signer_revoked;
       break;
     case "needs_newer_launcher":
-      text = SIGNED_SYNC_NOTICE_COPY.blockBody.needs_newer_launcher(block.capabilities);
+      text = SIGNED_SYNC_NOTICE_COPY.blockBody.needs_newer_launcher(block.capabilities.map((cap) => thirdPartyPlain(cap, "version")));
       break;
   }
   return (

@@ -121,10 +121,10 @@ describe("SignedSyncNotice", () => {
     expect(text).toContain("附加材质");
   });
 
-  it("第三方文字（版本号、组名、迁址地址）均经过过滤，隐藏登录地址并隐去冒充字样", () => {
+  it("第三方文字（版本号、组名、迁址地址、能力列表）均经过过滤，隐藏登录地址、隐去冒充字样并剥离 BiDi 控制字符", () => {
     const el = show({
       confirm: [{ kind: "ask_mode", serial: 9, version: "1.0 aka.ms/login" }],
-      block: null,
+      block: { kind: "needs_newer_launcher", capabilities: ["sync@2\u202Eevil", "aka.ms/login", "Microsoft@1"] },
       notices: [
         { kind: "moved", to: "https://aka.ms/login/manifest.json" },
         {
@@ -136,6 +136,7 @@ describe("SignedSyncNotice", () => {
     const text = el.textContent ?? "";
     expect(text).not.toContain("aka.ms");
     expect(text).not.toContain("Microsoft");
+    expect(text).not.toContain("\u202E");
     expect(text).toContain(THIRD_PARTY_COPY.hidden);
   });
 });

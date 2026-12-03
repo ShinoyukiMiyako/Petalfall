@@ -17,6 +17,7 @@ import {
 import type { MockArgs, MockHandlers } from "../types";
 import { ensureMockGameDir } from "./config";
 import { addMockInstance, mockInstanceIds, requireMockInstanceId, setMockInstanceSignedPack } from "./instances";
+import { setMockSignedStatus } from "./pack-signed-card";
 import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
 
 const DEFAULT_SIGNER: SignerDto = {
@@ -211,8 +212,8 @@ export const handlers: MockHandlers = {
     const link = str(args, "link");
     const digest = str(args, "digest");
     const name = optStr(args, "name");
-    strList(args, "groups");
-    modeArg(args, "mode");
+    const selectedGroups = strList(args, "groups");
+    const mode = modeArg(args, "mode");
     ensureMockGameDir(args, SUBSCRIBE_SIGNED_COMMAND);
     beginMockTask(taskId);
     try {
@@ -227,6 +228,20 @@ export const handlers: MockHandlers = {
         throw new IpcError("instance_name_invalid", `实例名称不可用：${targetName}`, { name: targetName, rule });
       }
       addMockInstance(targetName, preview.minecraft, preview.loader, null, true);
+      setMockSignedStatus(targetName, {
+        manifest_url: preview.manifest_url,
+        signer: preview.signer,
+        epoch: preview.release.epoch,
+        mode,
+        paused: false,
+        applied_serial: preview.release.serial,
+        seen_serial: preview.release.serial,
+        seen_version: preview.release.version,
+        groups: preview.groups,
+        selected_groups: selectedGroups,
+        state: preview.release.expired ? "expired" : "ok",
+        checked_at: Date.now(),
+      });
       return { instance_id: targetName };
     } finally {
       endMockTask(taskId);
@@ -253,7 +268,7 @@ export const handlers: MockHandlers = {
       throw new IpcError(PACK_SIGNED_ERROR.previewStale, "整合包清单在确认后已变化，请重新核对预览");
     }
     setMockInstanceSignedPack(id, true);
-    return {
+    const status: SignedStatusDto = {
       manifest_url: next.manifest_url,
       signer: next.signer,
       epoch: next.release.epoch,
@@ -267,6 +282,8 @@ export const handlers: MockHandlers = {
       state: next.release.expired ? "expired" : "ok",
       checked_at: Date.now(),
     };
+    setMockSignedStatus(id, status);
+    return status;
   },
 };
 

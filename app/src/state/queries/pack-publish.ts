@@ -7,7 +7,7 @@ import { inTauri } from "../../ipc/bridge";
 import { previewPackPublish, type PublishPreviewDto } from "../../ipc/pack-signed";
 import { invalidate, useResource, type ResourceResult } from "../resource";
 
-export { isIpcError } from "../../ipc/errors";
+export { isCancelled, isIpcError } from "../../ipc/errors";
 export {
   FILE_SOURCES,
   PACK_SIGNED_ERROR,

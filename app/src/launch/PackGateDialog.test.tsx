@@ -668,6 +668,32 @@ describe("门禁弹窗：自托管签名整合包", () => {
     await click(choiceButton("detach"));
     expect(await pending).toBe("detach");
   });
+
+  it("签名密钥吊销即使异常落入 confirm 分支：也绝不暴露「按上次的内容启动」或「更新并启动」，只给「取消订阅，并停用整合包的 Mod」与「取消」", async () => {
+    const pending = ask({
+      instanceId: "signed-revoked-confirm",
+      verdict: {
+        kind: "confirm",
+        version_id: "signed-1-15",
+        version_label: "1.5.0",
+        plan_digest: "",
+        reasons: [],
+        summary: makeSummary(),
+        signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [] },
+      },
+    });
+
+    expect(heading().title).toBe(PACK_GATE_COPY.blocked.title);
+    expect(dialog().querySelector('[data-signed-block="signer_revoked"]')).not.toBeNull();
+    expect(dialogText()).not.toContain("按上次的内容启动");
+    expect(dialogText()).not.toContain("仍然启动");
+    expect(dialogText()).not.toContain("信任新的签名");
+    expect(choiceButtons().map((b) => b.dataset.gateChoice)).toEqual(["cancel", "detach"]);
+    expect(choiceButton("detach").textContent).toBe(SIGNED_SYNC_NOTICE_COPY.unsubscribeAndDisable);
+
+    await click(choiceButton("detach"));
+    expect(await pending).toBe("detach");
+  });
 });
 
 describe("样式令牌与对比度守卫", () => {

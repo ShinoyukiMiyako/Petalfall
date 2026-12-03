@@ -241,13 +241,42 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
     case "confirm": {
       const signed = verdict.signed ?? null;
       const signedBlock = signed?.block ?? null;
+      if (signedBlock?.kind === "signer_revoked" && signed !== null) {
+        icon = (
+          <span className={styles.dangerBase}>
+            <Icon name="shield" size={20} />
+          </span>
+        );
+        title = PACK_GATE_COPY.blocked.title;
+        subtitle = undefined;
+        layoutKey = `confirm-signed-revoked:${requestKey}`;
+        body = (
+          <BlockedBody
+            cause={{ kind: "revoked_project" }}
+            signed={signed}
+            onOpenSecurity={() => openExternal(PACK_GATE_COPY.blocked.microsoftSecurityUrl)}
+          />
+        );
+        footer = (
+          <div className={styles.footerGroup}>
+            <Button variant="ghost" onClick={onClose} data-gate-choice="cancel" {...{ [AUTOFOCUS_ATTR]: "" }}>
+              {PACK_GATE_COPY.blocked.cancel}
+            </Button>
+            <Button variant="primary" onClick={() => onAnswer("detach")} data-gate-choice="detach">
+              {SIGNED_SYNC_NOTICE_COPY.unsubscribeAndDisable}
+            </Button>
+          </div>
+        );
+        break;
+      }
+
       const offlineAskOnly =
         signed !== null &&
         signedBlock === null &&
         verdict.reasons.length === 0 &&
         signed.confirm.length === 0 &&
         signed.notices.some((n) => n.kind === "unreachable" && n.ask);
-      const launchPreviousOnly = signedBlock !== null || offlineAskOnly;
+      const launchPreviousOnly = (signedBlock !== null && signedBlock.kind !== "signer_revoked") || offlineAskOnly;
 
       if (launchPreviousOnly && signed !== null) {
         icon = (
@@ -295,6 +324,33 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
     }
     case "takedown": {
       const signed = verdict.signed ?? null;
+      if (signed?.block?.kind === "signer_revoked") {
+        icon = (
+          <span className={styles.dangerBase}>
+            <Icon name="shield" size={20} />
+          </span>
+        );
+        title = PACK_GATE_COPY.blocked.title;
+        layoutKey = `takedown-signed-revoked:${requestKey}`;
+        body = (
+          <BlockedBody
+            cause={{ kind: "revoked_project" }}
+            signed={signed}
+            onOpenSecurity={() => openExternal(PACK_GATE_COPY.blocked.microsoftSecurityUrl)}
+          />
+        );
+        footer = (
+          <div className={styles.footerGroup}>
+            <Button variant="ghost" onClick={onClose} data-gate-choice="cancel" {...{ [AUTOFOCUS_ATTR]: "" }}>
+              {PACK_GATE_COPY.blocked.cancel}
+            </Button>
+            <Button variant="primary" onClick={() => onAnswer("detach")} data-gate-choice="detach">
+              {SIGNED_SYNC_NOTICE_COPY.unsubscribeAndDisable}
+            </Button>
+          </div>
+        );
+        break;
+      }
       const version = thirdPartyPlain(verdict.version_label, "version");
       const latestChoice = verdict.latest;
       const latestLabel = latestChoice === null ? null : thirdPartyPlain(latestChoice.version_label, "version");

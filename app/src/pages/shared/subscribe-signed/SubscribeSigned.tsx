@@ -4,9 +4,11 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatBytes } from "../../../domain/format";
+import { thirdPartyPlain } from "../../../domain/third-party-text";
 import { useNav } from "../../../shell/shell";
 import { describeError } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
+import { invalidate } from "../../../state/resource";
 import {
   cancelSignedSubscribeTask,
   isSignedPreviewStaleError,
@@ -74,7 +76,11 @@ export function SignedPreviewBody({ preview, showSigner = true }: SignedPreviewB
             <ThirdPartyText text={preview.pack.name} field="project_name" />
           </span>
           <span className={styles.packMeta}>
-            {SUBSCRIBE_SIGNED_COPY.releaseMeta(preview.release.epoch, preview.release.serial, preview.release.version)}
+            {SUBSCRIBE_SIGNED_COPY.releaseMeta(
+              preview.release.epoch,
+              preview.release.serial,
+              preview.release.version === null ? null : thirdPartyPlain(preview.release.version, "version"),
+            )}
           </span>
         </div>
         <p className={styles.authoredNote}>{SUBSCRIBE_SIGNED_COPY.ownerAuthoredNote}</p>
@@ -91,7 +97,7 @@ export function SignedPreviewBody({ preview, showSigner = true }: SignedPreviewB
         {preview.pack.homepage !== null && preview.pack.homepage.trim() !== "" && (
           <div className={styles.packText}>
             <span>{SUBSCRIBE_SIGNED_COPY.homepageLabel}：</span>
-            <span className={styles.monoMuted}>{preview.pack.homepage}</span>
+            <ThirdPartyText text={preview.pack.homepage} field="path" className={styles.monoMuted} />
           </div>
         )}
       </section>
@@ -104,7 +110,8 @@ export function SignedPreviewBody({ preview, showSigner = true }: SignedPreviewB
               {preview.signer.fingerprint}
             </span>
             <span className={styles.monoMuted}>
-              {SUBSCRIBE_SIGNED_COPY.manifestUrlLabel}：{preview.manifest_url}
+              {SUBSCRIBE_SIGNED_COPY.manifestUrlLabel}：
+              <ThirdPartyText text={preview.manifest_url} field="path" className={styles.monoMuted} />
             </span>
           </div>
         </section>
@@ -259,6 +266,7 @@ export function SubscribeSigned({ open, link, onClose, onSubscribed }: Subscribe
   const loadPreview = useCallback((targetLink: string) => {
     const seq = ++requestSeq.current;
     setLoading(true);
+    setPreview(null);
     setPreviewError(null);
     setSubmitError(null);
     setStale(false);
@@ -305,7 +313,7 @@ export function SubscribeSigned({ open, link, onClose, onSubscribed }: Subscribe
   };
 
   const confirm = async () => {
-    if (preview === null || link === null || gameDir === null || nameError !== null || submitting) return;
+    if (preview === null || link === null || gameDir === null || nameError !== null || submitting || loading) return;
     const taskId = nextTaskId();
     activeTaskId.current = taskId;
     setSubmitting(true);
@@ -325,6 +333,7 @@ export function SubscribeSigned({ open, link, onClose, onSubscribed }: Subscribe
       activeTaskId.current = null;
       setSubmitting(false);
       await actions.refreshInstances();
+      if (selection.pinServers.length > 0) invalidate("servers");
       actions.toast("success", SUBSCRIBE_SIGNED_COPY.subscribedToast(outcome.instance_id));
       onClose();
       if (onSubscribed !== undefined) onSubscribed(outcome.instance_id);
@@ -342,8 +351,8 @@ export function SubscribeSigned({ open, link, onClose, onSubscribed }: Subscribe
     }
   };
 
-  const canSubmit = canConfirmSubscribe(preview, nameError, submitting, gameDir);
-  const submitDisabledReason = submitting ? undefined : gameDir === null ? SUBSCRIBE_SIGNED_COPY.noGameDir : nameError ?? undefined;
+  const canSubmit = canConfirmSubscribe(preview, nameError, submitting, gameDir, loading);
+  const submitDisabledReason = submitting || loading ? undefined : gameDir === null ? SUBSCRIBE_SIGNED_COPY.noGameDir : nameError ?? undefined;
   const layoutKey = loading ? "loading" : preview !== null ? `preview:${preview.digest}:${submitError !== null}` : `error:${previewError !== null}`;
 
   const footer = (
@@ -358,16 +367,16 @@ export function SubscribeSigned({ open, link, onClose, onSubscribed }: Subscribe
         </Button>
       )}
       {stale && link !== null && (
-        <Button variant="secondary" icon="refresh" onClick={() => loadPreview(link)}>
+        <Button variant="secondary" icon="refresh" disabled={loading} onClick={() => loadPreview(link)}>
           {SUBSCRIBE_SIGNED_COPY.reloadPreview}
         </Button>
       )}
       {previewError !== null && link !== null && (
-        <Button variant="primary" icon="refresh" onClick={() => loadPreview(link)}>
+        <Button variant="primary" icon="refresh" disabled={loading} onClick={() => loadPreview(link)}>
           {SUBSCRIBE_SIGNED_COPY.retryPreview}
         </Button>
       )}
-      {preview !== null && (
+      {preview !== null && !loading && (
         <Button
           variant="primary"
           icon="download"

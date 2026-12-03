@@ -145,6 +145,43 @@ describe("门禁卡容器", () => {
     answerPackGate("detach");
     expect(await pending).toBe("detach");
   });
+
+  it("签名密钥被吊销（signer_revoked）：即使落入 blocked(can_roll_back=true) 或 confirm，状态层也只允许 detach 与 cancel", async () => {
+    const blockedSigned: PackGatePrompt = {
+      instanceId: "signed-revoked-b",
+      verdict: {
+        kind: "blocked",
+        cause: { kind: "revoked_version" },
+        can_roll_back: true,
+        signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [] },
+      },
+    };
+    expect(allowedPackGateChoices(blockedSigned.verdict)).toEqual(["detach", "cancel"]);
+    const p1 = askPackGate(blockedSigned);
+    expect(() => answerPackGate("roll_back")).toThrow(/不允许选择/);
+    expect(() => answerPackGate("launch_anyway")).toThrow(/不允许选择/);
+    answerPackGate("detach");
+    expect(await p1).toBe("detach");
+
+    const confirmSigned: PackGatePrompt = {
+      instanceId: "signed-revoked-c",
+      verdict: {
+        kind: "confirm",
+        version_id: "v2",
+        version_label: "2.0.0",
+        plan_digest: "d-2",
+        reasons: [],
+        summary: EMPTY_SUMMARY,
+        signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [] },
+      },
+    };
+    expect(allowedPackGateChoices(confirmSigned.verdict)).toEqual(["detach", "cancel"]);
+    const p2 = askPackGate(confirmSigned);
+    expect(() => answerPackGate("launch_current")).toThrow(/不允许选择/);
+    expect(() => answerPackGate("update_and_launch")).toThrow(/不允许选择/);
+    answerPackGate("cancel");
+    expect(await p2).toBe("cancel");
+  });
 });
 
 describe("自动跟随确认页请求", () => {

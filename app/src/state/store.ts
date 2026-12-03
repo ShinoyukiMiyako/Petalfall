@@ -118,7 +118,7 @@ import { MODPACK_SUMMARY_RESOURCE } from "./queries/discover";
 import { LAUNCHER_SETTINGS_RESOURCE } from "./queries/foreign";
 import { MODPACK_HISTORY_RESOURCE, MODPACK_PLAN_RESOURCE, MODPACK_VERSIONS_RESOURCE, modpackHistoryKey } from "./queries/modpack";
 import { MODPACK_SYNC_STATUS_RESOURCE, MODPACK_UPDATE_RESOURCE, modpackSyncStatusKey } from "./queries/modpack-follow";
-import { signedStatusKey } from "./queries/pack-signed-card";
+import { SIGNED_STATUS_RESOURCE, signedStatusKey } from "./queries/pack-signed-card";
 import { invalidate as invalidateResources, resources } from "./resource";
 import type { Route } from "./route";
 import { activeSession, gameDirectoryBusy, launchAdmission, sessionById, sessionOf } from "./selectors";
@@ -1178,6 +1178,7 @@ const GAME_DIR_SCOPED_RESOURCES = [
   WORLD_BACKUPS_RESOURCE,
   MODPACK_UPDATE_RESOURCE,
   MODPACK_SYNC_STATUS_RESOURCE,
+  SIGNED_STATUS_RESOURCE,
   MODPACK_VERSIONS_RESOURCE,
   MODPACK_PLAN_RESOURCE,
   MODPACK_HISTORY_RESOURCE,
@@ -1205,6 +1206,7 @@ const INSTANCE_SCOPED_RESOURCES = [
   WORLD_BACKUPS_RESOURCE,
   MODPACK_UPDATE_RESOURCE,
   MODPACK_SYNC_STATUS_RESOURCE,
+  SIGNED_STATUS_RESOURCE,
   MODPACK_VERSIONS_RESOURCE,
   MODPACK_PLAN_RESOURCE,
   MODPACK_HISTORY_RESOURCE,
@@ -2153,7 +2155,7 @@ export class LauncherStore {
    * 整合包状态里记着整合包带来的 Mod 有没有被单独改过（Mod 页据此标注），也要重读。
    */
   private modsChanged(instanceId: string): void {
-    for (const prefix of ["mods", "history", "mod-updates", "plan", "memory-advice", MODPACK_SYNC_STATUS_RESOURCE]) invalidateResources(`${prefix}:${instanceId}`);
+    for (const prefix of ["mods", "history", "mod-updates", "plan", "memory-advice", MODPACK_SYNC_STATUS_RESOURCE, SIGNED_STATUS_RESOURCE]) invalidateResources(`${prefix}:${instanceId}`);
     invalidateResources("match");
     invalidateResources("installed-sources");
   }

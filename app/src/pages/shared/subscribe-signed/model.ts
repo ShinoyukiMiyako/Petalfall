@@ -77,9 +77,9 @@ export function buildSummaryModel(preview: SignedPreviewDto): SignedSummaryModel
   };
 }
 
-/** 校验新实例名称，合法为 null。 */
+/** 校验新实例名称（先去除首尾空格，避免前导/尾随空格绕过重名校验），合法为 null。 */
 export function validateSubscribeName(name: string, existingIds: readonly string[]): string | null {
-  return instanceNameError(name, existingIds);
+  return instanceNameError(name.trim(), existingIds);
 }
 
 /** 首次订阅主按钮是否可提交。 */
@@ -88,8 +88,9 @@ export function canConfirmSubscribe(
   nameError: string | null,
   submitting: boolean,
   gameDir: string | null,
+  loading = false,
 ): boolean {
-  return preview !== null && nameError === null && !submitting && gameDir !== null;
+  return preview !== null && nameError === null && !submitting && !loading && gameDir !== null;
 }
 
 /** 比较两把签名密钥是否不同（以公钥文本与指纹双重判断，避免只比密钥号）。 */

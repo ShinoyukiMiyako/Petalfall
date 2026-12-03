@@ -4,13 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { THIRD_PARTY_COPY } from "../../copy/third-party";
 import { IpcError } from "../../ipc/errors";
-import { PACK_SIGNED_ERROR, type SignedPreviewDto, type SignedResubscribePreviewDto, type SignedStatusDto } from "../../ipc/pack-signed";
+import { getSignedStatus, PACK_SIGNED_ERROR, resubscribeSigned, subscribeSigned, type SignedPreviewDto, type SignedResubscribePreviewDto, type SignedStatusDto } from "../../ipc/pack-signed";
+import { mockGameDir } from "../../ipc/mock/handlers/config";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { LauncherProvider } from "../../state/launcher";
+import { resources } from "../../state/resource";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
-import { bootOverrides, callsOf, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import { bootOverrides, callsOf, deferred, instanceDto, resetRecorder, settle } from "../../test/launcher";
 import { SUBSCRIBE_SIGNED_COPY } from "./copy";
 import {
   buildSummaryModel,
@@ -178,8 +180,10 @@ describe("subscribe-signed/model 纯函数", () => {
     expect(summary.groupNameById.get("cosmetics")).toBe("外观装饰");
 
     expect(validateSubscribeName("现有实例", ["现有实例"])).not.toBeNull();
+    expect(validateSubscribeName(" 现有实例 ", ["现有实例"])).not.toBeNull();
     expect(validateSubscribeName("新实例", ["现有实例"])).toBeNull();
     expect(canConfirmSubscribe(httpPreview, null, false, "D:/Games/.minecraft")).toBe(true);
+    expect(canConfirmSubscribe(httpPreview, null, false, "D:/Games/.minecraft", true)).toBe(false);
     expect(canConfirmSubscribe(httpPreview, "已存在同名实例", false, "D:/Games/.minecraft")).toBe(false);
     expect(canConfirmSubscribe(httpPreview, null, false, null)).toBe(false);
 
@@ -329,6 +333,63 @@ describe("SubscribeSigned 首次订阅确认页", () => {
     expect(attempts).toBe(2);
     expect(dialog().textContent).toContain("7a1f 92c4 0e5d 3b81");
   });
+
+  it("预览过期后重拉预览期间清空旧预览并隐藏确认按钮，防止重复提交过期 digest；带固定服务器订阅后失效 servers 缓存；过滤版本号/主页/清单地址第三方文字", async () => {
+    const firstPreview = makePreview({
+      digest: "digest-old",
+      manifest_url: "https://aka.ms/login/manifest.json",
+      pack: { id: "lotus", name: "莲花生存", summary: null, homepage: "https://login.live.com/home" },
+      release: { ...makePreview().release, version: "Microsoft 1.2\u202E" },
+    });
+    const reloadDeferred = deferred<SignedPreviewDto>();
+    let previewCalls = 0;
+    ipc.overrides.set("preview_signed_subscription", () => {
+      previewCalls += 1;
+      return previewCalls === 1 ? firstPreview : reloadDeferred.promise;
+    });
+    ipc.overrides.set("subscribe_signed", () => {
+      throw new IpcError(PACK_SIGNED_ERROR.previewStale, "清单已变化");
+    });
+
+    await mountSubscribe();
+    // 第三方文字过滤：manifest_url、homepage、release.version 均已过滤
+    const initialText = dialog().textContent ?? "";
+    expect(initialText).not.toContain("aka.ms");
+    expect(initialText).not.toContain("login.live.com");
+    expect(initialText).not.toContain("Microsoft");
+    expect(initialText).not.toContain("\u202E");
+
+    // 触发 stale 并点击重新获取预览：加载中清空旧预览，主确认按钮不再可点
+    click(buttonByText(SUBSCRIBE_SIGNED_COPY.confirmSubscribe));
+    await flush();
+    click(buttonByText(SUBSCRIBE_SIGNED_COPY.reloadPreview));
+    await flush();
+    expect([...dialog().querySelectorAll("button")].find((b) => b.textContent?.includes(SUBSCRIBE_SIGNED_COPY.confirmSubscribe))).toBeUndefined();
+
+    // 新预览到达后提交带 pinServers 的订阅，同步失效 servers 资源缓存
+    const freshPreview = makePreview({ digest: "digest-new" });
+    let serverFetches = 0;
+    const stopServers = resources.subscribe(
+      "servers",
+      async () => {
+        serverFetches += 1;
+        return [];
+      },
+      () => undefined,
+    );
+    await flush();
+    const beforePin = serverFetches;
+
+    ipc.overrides.set("subscribe_signed", () => ({ instance_id: "莲花生存" }));
+    reloadDeferred.resolve(freshPreview);
+    await flush();
+    click(buttonByText(SUBSCRIBE_SIGNED_COPY.confirmSubscribe));
+    await flush();
+    stopServers();
+
+    expect(callsOf(ipc, "subscribe_signed").at(-1)).toMatchObject({ digest: "digest-new" });
+    expect(serverFetches).toBeGreaterThan(beforePin);
+  });
 });
 
 describe("ResubscribeSigned 使用新链接重新订阅", () => {
@@ -402,5 +463,73 @@ describe("ResubscribeSigned 使用新链接重新订阅", () => {
     expect(callsOf(ipc, "resubscribe_signed")).toEqual([{ id: "现有实例", link: NEW_LINK, digest: resubPreview.next.digest }]);
     expect(onCompleted).toHaveBeenCalledWith(nextStatus);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("重新订阅遇预览过期后重拉期间清空旧预览并阻止旧 digest 重提，且过滤新旧清单地址", async () => {
+    const oldPreview: SignedResubscribePreviewDto = {
+      old_signer: { key: KEY_A, key_id: "old01", fingerprint: "7a1f 92c4 0e5d 3b81" },
+      old_manifest_url: "https://aka.ms/login/old.json",
+      next: makePreview({
+        digest: "resub-old",
+        manifest_url: "https://login.live.com/new.json",
+        signer: { key: KEY_B, key_id: "new02", fingerprint: "3c8e 19b0 d4a2 6f57" },
+      }),
+    };
+    const reloadDeferred = deferred<SignedResubscribePreviewDto>();
+    let calls = 0;
+    ipc.overrides.set("preview_signed_resubscribe", () => {
+      calls += 1;
+      return calls === 1 ? oldPreview : reloadDeferred.promise;
+    });
+    ipc.overrides.set("resubscribe_signed", () => {
+      throw new IpcError(PACK_SIGNED_ERROR.previewStale, "已过期");
+    });
+
+    await mountResubscribe();
+    const input = dialog().querySelector<HTMLInputElement>("input")!;
+    setInput(input, NEW_LINK);
+    click(buttonByText(SUBSCRIBE_SIGNED_COPY.resubscribeNext));
+    await flush();
+
+    // 过滤新旧 manifest_url 中的可疑地址
+    expect(dialog().textContent).not.toContain("aka.ms");
+    expect(dialog().textContent).not.toContain("login.live.com");
+
+    click(buttonByText(SUBSCRIBE_SIGNED_COPY.confirmResubscribe));
+    await flush();
+    click(buttonByText(SUBSCRIBE_SIGNED_COPY.reloadPreview));
+    await flush();
+
+    // 重拉期间已清空旧 preview，确认重新订阅按钮不存在，无法再次提交旧 digest
+    expect([...dialog().querySelectorAll("button")].find((b) => b.textContent?.includes(SUBSCRIBE_SIGNED_COPY.confirmResubscribe))).toBeUndefined();
+    reloadDeferred.resolve({ ...oldPreview, next: makePreview({ digest: "resub-new" }) });
+    await flush();
+  });
+
+  it("假后端联动：subscribe_signed 与 resubscribe_signed 同步写入 get_signed_status", async () => {
+    // 清除单测 overrides，直接走真实假后端
+    ipc.overrides.clear();
+    const preview = await (await import("../../ipc/pack-signed")).previewSignedSubscription(HTTPS_LINK);
+    const created = await subscribeSigned({
+      taskId: "mock-sub-1",
+      gameDir: mockGameDir(),
+      link: HTTPS_LINK,
+      digest: preview.digest,
+      name: "联调签名实例",
+      groups: ["cosmetics"],
+      pinServers: [],
+      mode: "ask",
+    });
+    const statusAfterSub = await getSignedStatus(created.instance_id);
+    expect(statusAfterSub).not.toBeNull();
+    expect(statusAfterSub?.mode).toBe("ask");
+    expect(statusAfterSub?.selected_groups).toEqual(["cosmetics"]);
+    expect(statusAfterSub?.signer.fingerprint).toBe(preview.signer.fingerprint);
+
+    const resubPrev = await (await import("../../ipc/pack-signed")).previewSignedResubscribe(created.instance_id, NEW_LINK);
+    const updated = await resubscribeSigned(created.instance_id, NEW_LINK, resubPrev.next.digest);
+    const statusAfterResub = await getSignedStatus(created.instance_id);
+    expect(statusAfterResub?.signer.fingerprint).toBe(updated.signer.fingerprint);
+    expect(statusAfterResub?.manifest_url).toBe(updated.manifest_url);
   });
 });
