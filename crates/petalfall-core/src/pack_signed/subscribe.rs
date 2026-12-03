@@ -3009,6 +3009,17 @@ mod tests {
         hex
     }
 
+    fn sha512_hex_bytes(data: &[u8]) -> String {
+        use sha2::Sha512;
+        let digest = Sha512::digest(data);
+        let mut hex = String::with_capacity(digest.len() * 2);
+        for byte in digest {
+            use std::fmt::Write as _;
+            let _ = write!(hex, "{byte:02x}");
+        }
+        hex
+    }
+
     async fn mount_minimal_vanilla(server: &MockServer, mc: &str) {
         let base = server.uri();
         Mock::given(method("GET"))
@@ -3517,7 +3528,7 @@ mod tests {
             .prepare_signed_subscription_with(
                 &SubscribeSignedRequest {
                     link: link2,
-                    digest: preview2.digest,
+                    digest: preview2.digest.clone(),
                     name: Some("吊销清理二".into()),
                     groups: vec![],
                     pin_servers: vec![],
@@ -3535,6 +3546,51 @@ mod tests {
         assert!(
             !facade.game_dir().join("versions/吊销清理二").exists(),
             "暂存后命中文件级吊销应清理半成品实例目录"
+        );
+
+        // 场景 2b：吊销列表仅填写 sha512（sha1 为 None），暂存后实算 sha512 命中 -> 阻断并清理目录。
+        let sha512_rev_list = RevocationList {
+            serial: 2,
+            issued_at: "2026-01-01T00:00:00Z".into(),
+            projects: vec![],
+            versions: vec![],
+            hashes: vec![RevokedHash {
+                sha1: None,
+                sha512: Some(sha512_hex_bytes(bad_bytes)),
+            }],
+            signer_keys: vec![],
+            switches: vec![],
+        };
+        let prepared_sha512 = facade
+            .prepare_signed_subscription_with(
+                &SubscribeSignedRequest {
+                    link: super::super::link::subscription_link(&url_undeclared, &key.public),
+                    digest: preview2.digest,
+                    name: Some("吊销清理三".into()),
+                    groups: vec![],
+                    pin_servers: vec![],
+                    mode: SignedMode::Auto,
+                },
+                &no_revocation,
+            )
+            .await
+            .unwrap();
+        let err_sha512 = facade
+            .execute_signed_subscription(
+                prepared_sha512,
+                Some(&sha512_rev_list),
+                "task-rev-sha512",
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err_sha512,
+            CoreError::PackRevoked { scope: "file", .. }
+        ));
+        assert!(
+            !facade.game_dir().join("versions/吊销清理三").exists(),
+            "仅含 sha512 的文件级吊销命中后应清理半成品实例目录"
         );
 
         // 场景 3：下载跳转至未确认主机触发 HostPolicy 拒收 -> 报 HostRefused 并清理半成品目录。

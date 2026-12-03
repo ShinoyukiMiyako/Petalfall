@@ -388,14 +388,20 @@ impl Petalfall {
             ..
         } = planned;
 
-        // 关口 1：下载前先核对清单中声明的文件哈希是否命中文件级吊销列表。
+        // 关口 1：下载前先核对计划后账本中非 kept_away 条目的声明哈希是否命中文件级吊销列表。
         if let Some(list) = revocations {
-            let declared_revoked = desired.files.iter().any(|file| match &file.fetch {
-                FileFetch::Guarded { sha1, .. } => {
-                    list.is_hash_revoked(sha1.as_deref(), file.sha512.as_deref())
-                }
-                _ => false,
-            });
+            let declared_revoked = plan
+                .ledger_after
+                .files
+                .iter()
+                .filter(|file| !file.kept_away)
+                .any(|file| {
+                    let sha1 = file
+                        .sha1
+                        .as_deref()
+                        .or_else(|| file.pack.as_str().strip_prefix("sha1:"));
+                    list.is_hash_revoked(sha1, file.sha512.as_deref())
+                });
             if declared_revoked {
                 return Err(CoreError::PackRevoked {
                     id: id.to_owned(),
@@ -413,18 +419,23 @@ impl Petalfall {
             .stage_files(&staging, Path::new(""), &plan, &desired, events)
             .await?;
 
-        // 关口 2：暂存完成后再核对实算 SHA-1（覆盖清单未声明 sha1 的文件），命中即丢弃暂存并阻断。
+        // 关口 2：暂存完成后再核对实算哈希（覆盖清单未声明 sha1 的文件与仅含 sha512 的吊销条目），
+        // 无 sha512 吊销条目时不额外读盘，命中即丢弃暂存并阻断。
         if let Some(list) = revocations {
-            let staged_revoked = staged
-                .files
-                .values()
-                .any(|file| list.is_hash_revoked(file.sha1.as_deref(), None));
-            if staged_revoked {
-                let _ = discard_staging(&staging).await;
-                return Err(CoreError::PackRevoked {
-                    id: id.to_owned(),
-                    scope: "file",
-                });
+            let check_sha512 = list.hashes.iter().any(|entry| entry.sha512.is_some());
+            for file in staged.files.values() {
+                let mut revoked = list.is_hash_revoked(file.sha1.as_deref(), None);
+                if !revoked && check_sha512 {
+                    let actual_sha512 = petalfall_base::fs::sha512_hex(&file.blob).await?;
+                    revoked = list.is_hash_revoked(file.sha1.as_deref(), Some(&actual_sha512));
+                }
+                if revoked {
+                    let _ = discard_staging(&staging).await;
+                    return Err(CoreError::PackRevoked {
+                        id: id.to_owned(),
+                        scope: "file",
+                    });
+                }
             }
         }
         stop_if_cancelled(self)?;
