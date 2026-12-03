@@ -57,12 +57,16 @@ pub fn parse_auth_server_link(text: &str) -> Option<String> {
     (!url.is_empty()).then(|| url.to_owned())
 }
 
-/// 从拖入的文字里识别平台整合包链接：去掉首尾空白后不含内部空白、以 `https://` 开头、
-/// 不含用户信息与非默认端口，且主机为四个已知平台主机之一。完整路径与片段解析留给核心。
+/// 从拖入的文字里识别整合包链接：
+/// - 自托管签名整合包订阅链接（http 或 https，带 `#petalfall-key=<公钥>`，经核心 `parse_subscription_link` 判定）；
+/// - 平台整合包链接（Modrinth / CurseForge 的 `https://` 网址，不含用户信息与非默认端口，完整路径与片段解析留给核心）。
 pub fn parse_pack_link(text: &str) -> Option<String> {
     let trimmed = text.trim();
     if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
         return None;
+    }
+    if petalfall_core::pack_signed::link::parse_subscription_link(trimmed).is_ok() {
+        return Some(trimmed.to_owned());
     }
     if !trimmed
         .as_bytes()
@@ -1058,6 +1062,14 @@ mod tests {
                 "https://modrinth.com/mod/sodium",
                 "https://modrinth.com/mod/sodium",
             ),
+            (
+                "https://pack.lotus.example.org/manifest.json#petalfall-key=RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
+                "https://pack.lotus.example.org/manifest.json#petalfall-key=RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
+            ),
+            (
+                "  http://192.168.1.5:8080/packs/manifest.json#petalfall-key=RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3  ",
+                "http://192.168.1.5:8080/packs/manifest.json#petalfall-key=RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
+            ),
         ] {
             assert_eq!(parse_pack_link(input).as_deref(), Some(expected), "{input:?}");
         }
@@ -1123,6 +1135,16 @@ mod tests {
             ),
             Some(DropContent::PackLink {
                 url: "https://www.curseforge.com/minecraft/modpacks/rlcraft/files/5512345"
+                    .to_owned()
+            })
+        );
+        assert_eq!(
+            classify(
+                Vec::new(),
+                Some("http://192.168.1.5:8080/manifest.json#petalfall-key=RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3")
+            ),
+            Some(DropContent::PackLink {
+                url: "http://192.168.1.5:8080/manifest.json#petalfall-key=RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3"
                     .to_owned()
             })
         );
