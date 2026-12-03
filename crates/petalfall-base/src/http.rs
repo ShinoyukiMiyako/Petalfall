@@ -4,9 +4,11 @@
 //! 走 rustls（禁用 native-tls，规避 Windows schannel 差异）。需要访问远端的模块自行注入
 //! `base_url` 以便单测走本地 mock。
 
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::time::Duration;
 
 use crate::error::{Error, Result};
+use crate::net_guard::{HostRefusal, is_lan_ip};
 use crate::proxy::ProxySetting;
 
 /// 兜底 User-Agent，形如 `Petalfall/0.1.0`。
@@ -185,6 +187,128 @@ fn https_redirect_policy() -> reqwest::redirect::Policy {
 #[error("跳转的下一跳不是 https：{0}")]
 struct InsecureRedirect(reqwest::Url);
 
+/// 用默认配置构建受守卫的不跳转客户端，见 [`build_guarded_client_with`]。
+pub fn build_guarded_client(allow_lan: bool) -> Result<reqwest::Client> {
+    build_guarded_client_with(&HttpConfig::default(), allow_lan)
+}
+
+/// 按给定配置构建受守卫的不跳转客户端：3xx 原样交回调用方，由下载引擎逐跳按
+/// [`crate::net_guard::HostPolicy`] 核对；`allow_lan` 为 `false` 时额外安装自定义 DNS 解析器，
+/// 只要主机名解析出的任一 IP 属于局域网地址（[`is_lan_ip`]），整次解析即以
+/// [`HostRefusal::LanAddress`] 拒绝，防止域名指向内网或 DNS 重绑定。
+///
+/// 代理下的局限：HTTP 或 SOCKS5h 代理生效时，域名在代理一侧解析，reqwest 不会为目标主机调用本地
+/// `dns_resolver`。发请求前应另调 [`check_host_not_lan`] 对主机名做一次尽力而为的本地解析判定；
+/// 若代理侧的解析结果与本机不同，本地判定无法察觉，这是代理场景的固有局限。
+///
+/// 除跳转策略与 DNS 解析器外与 [`build_client_with`] 逐项相同。
+pub fn build_guarded_client_with(config: &HttpConfig, allow_lan: bool) -> Result<reqwest::Client> {
+    let mut builder = configured_builder(config).redirect(reqwest::redirect::Policy::none());
+    if !allow_lan {
+        builder = builder.dns_resolver(GuardedDnsResolver);
+    }
+    builder.build().map_err(Error::HttpClientBuild)
+}
+
+/// 拒收局域网地址的 DNS 解析器：用系统解析器查出全部地址，只要其中包含任意一个 [`is_lan_ip`]，
+/// 整次解析即失败并返回 [`HostRefusal::LanAddress`]。
+struct GuardedDnsResolver;
+
+impl reqwest::dns::Resolve for GuardedDnsResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let addrs = resolve_host_addrs(host.clone())
+                .await
+                .map_err(|err| Box::new(err) as Box<dyn std::error::Error + Send + Sync>)?;
+            if let Err(refusal) = check_resolved_ips(&host, addrs.iter().map(SocketAddr::ip)) {
+                return Err(Box::new(refusal) as Box<dyn std::error::Error + Send + Sync>);
+            }
+            let iter: reqwest::dns::Addrs = Box::new(addrs.into_iter());
+            Ok(iter)
+        })
+    }
+}
+
+async fn resolve_host_addrs(host: String) -> std::io::Result<Vec<SocketAddr>> {
+    tokio::task::spawn_blocking(move || {
+        (host.as_str(), 0)
+            .to_socket_addrs()
+            .map(Iterator::collect::<Vec<_>>)
+    })
+    .await
+    .map_err(|err| std::io::Error::other(format!("DNS 解析任务异常终止：{err}")))?
+}
+
+fn check_resolved_ips(
+    host: &str,
+    ips: impl IntoIterator<Item = IpAddr>,
+) -> std::result::Result<(), HostRefusal> {
+    for ip in ips {
+        if is_lan_ip(ip) {
+            return Err(HostRefusal::LanAddress {
+                host: host.to_ascii_lowercase(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// 代理生效时的尽力而为本地解析判定：若 `url` 的主机是局域网 IP 字面量，或经本机 DNS 解析出任一
+/// 局域网地址（[`is_lan_ip`]），返回 [`HostRefusal::LanAddress`]。
+///
+/// 代理生效时目标域名由代理一侧解析，reqwest 的 `dns_resolver` 看不到目标主机名；发请求前调此函数
+/// 可尽早拦下在本机就指向内网的域名。若本机解析无结果（例如目标仅经代理可达），记录调试日志并放行，
+/// 直连场景仍由 [`build_guarded_client_with`] 内的解析器在建连前强制把关。
+pub async fn check_host_not_lan(url: &url::Url) -> std::result::Result<(), HostRefusal> {
+    match url.host() {
+        Some(url::Host::Ipv4(v4)) => {
+            if is_lan_ip(IpAddr::V4(v4)) {
+                return Err(HostRefusal::LanAddress {
+                    host: v4.to_string(),
+                });
+            }
+            Ok(())
+        }
+        Some(url::Host::Ipv6(v6)) => {
+            if is_lan_ip(IpAddr::V6(v6)) {
+                return Err(HostRefusal::LanAddress {
+                    host: v6.to_string(),
+                });
+            }
+            Ok(())
+        }
+        Some(url::Host::Domain(domain)) => {
+            let host = domain.to_ascii_lowercase();
+            match resolve_host_addrs(host.clone()).await {
+                Ok(addrs) => check_resolved_ips(&host, addrs.iter().map(SocketAddr::ip)),
+                Err(err) => {
+                    tracing::debug!(
+                        host = %host,
+                        error = %err,
+                        "受守卫请求本地预解析未出结果，交由连接阶段继续"
+                    );
+                    Ok(())
+                }
+            }
+        }
+        None => Ok(()),
+    }
+}
+
+/// 沿错误的 source 链查找 [`HostRefusal`]：受守卫客户端的 DNS 解析器拒收局域网地址时，
+/// 该原因挂在 reqwest 连接错误的 source 链上。
+pub fn host_refusal(err: &(dyn std::error::Error + 'static)) -> Option<HostRefusal> {
+    let mut current = Some(err);
+    while let Some(layer) = current {
+        if let Some(refusal) = layer.downcast_ref::<HostRefusal>() {
+            return Some(refusal.clone());
+        }
+        current = layer.source();
+    }
+    None
+}
+
 /// 联网请求在网络层失败的种类：连不上（DNS 解析失败、连接被拒、TLS 握手失败都在这里），或者等不到响应。
 /// 收到了响应但状态码不对、响应体解析失败不算：那说明网络是通的。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,7 +329,11 @@ impl NetworkFailure {
 
 /// 沿错误的 source 链找第一个 reqwest 错误，判断它是不是网络层失败。各层错误都把 reqwest 错误挂在
 /// source 上，所以不论从哪条路径冒上来都认得出；链上没有 reqwest 错误时为 `None`。
+/// 受守卫客户端因局域网地址策略拒收的请求不算网络层失败，同样返回 `None`。
 pub fn network_failure(err: &(dyn std::error::Error + 'static)) -> Option<NetworkFailure> {
+    if host_refusal(err).is_some() {
+        return None;
+    }
     let mut current = Some(err);
     while let Some(layer) = current {
         if let Some(http) = layer.downcast_ref::<reqwest::Error>() {
@@ -628,6 +756,133 @@ mod tests {
         assert_eq!(
             paths_requested(&origin.received_requests().await.unwrap()),
             vec!["/start"]
+        );
+    }
+
+    #[test]
+    fn check_resolved_ips_rejects_whole_set_if_any_ip_is_lan_but_allows_fake_ip_range() {
+        let public = [
+            "1.1.1.1".parse::<IpAddr>().unwrap(),
+            "198.18.0.1".parse::<IpAddr>().unwrap(),
+            "2606:4700:4700::1111".parse::<IpAddr>().unwrap(),
+        ];
+        assert_eq!(check_resolved_ips("Pack.Example.Org", public), Ok(()));
+
+        // 只要结果里混进任意一个局域网地址，整次解析全部拒绝。
+        let mixed = [
+            "8.8.8.8".parse::<IpAddr>().unwrap(),
+            "192.168.1.5".parse::<IpAddr>().unwrap(),
+        ];
+        assert_eq!(
+            check_resolved_ips("Rebind.Example.Org", mixed),
+            Err(HostRefusal::LanAddress {
+                host: "rebind.example.org".into(),
+            })
+        );
+
+        let mapped_lan = ["::ffff:10.0.0.1".parse::<IpAddr>().unwrap()];
+        assert_eq!(
+            check_resolved_ips("Mapped.Example.Org", mapped_lan),
+            Err(HostRefusal::LanAddress {
+                host: "mapped.example.org".into(),
+            })
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn guarded_client_blocks_localhost_resolution_when_lan_is_disallowed() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/ping"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("secret"))
+            .mount(&server)
+            .await;
+
+        let config = HttpConfig {
+            proxy: ProxySetting::Direct,
+            ..HttpConfig::default()
+        };
+        let port = server.address().port();
+        let url = format!("http://localhost:{port}/ping");
+
+        let err = build_guarded_client_with(&config, false)
+            .unwrap()
+            .get(&url)
+            .send()
+            .await
+            .unwrap_err();
+        assert_eq!(
+            host_refusal(&err),
+            Some(HostRefusal::LanAddress {
+                host: "localhost".into(),
+            })
+        );
+        assert_eq!(
+            network_failure(&err),
+            None,
+            "局域网策略拒收不应算作网络层连接失败"
+        );
+        assert!(
+            server.received_requests().await.unwrap().is_empty(),
+            "解析阶段拒收后不应向本地服务发请求"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn guarded_client_allows_localhost_when_lan_enabled_and_never_auto_follows_redirects() {
+        let server = MockServer::start().await;
+        let ua = "Petalfall/8.8.8-guarded";
+        mount_redirect_pair(&server, ua).await;
+        Mock::given(method("GET"))
+            .and(path("/ping"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+            .mount(&server)
+            .await;
+
+        let config = HttpConfig {
+            user_agent: ua.to_owned(),
+            proxy: ProxySetting::Direct,
+            ..HttpConfig::default()
+        };
+        let client = build_guarded_client_with(&config, true).unwrap();
+        let port = server.address().port();
+
+        let ok = client
+            .get(format!("http://localhost:{port}/ping"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ok.status().as_u16(), 200);
+        assert_eq!(ok.text().await.unwrap(), "ok");
+
+        // 不自动跟随跳转，302 原样交回调用方。
+        let redir = client
+            .get(format!("{}/start", server.uri()))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(redir.status().as_u16(), 302);
+        let paths = paths_requested(&server.received_requests().await.unwrap());
+        assert_eq!(paths, vec!["/ping", "/start"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn check_host_not_lan_rejects_local_lan_targets_and_allows_fake_ip() {
+        assert_eq!(
+            check_host_not_lan(&url::Url::parse("http://localhost:8080/m.json").unwrap()).await,
+            Err(HostRefusal::LanAddress {
+                host: "localhost".into(),
+            })
+        );
+        assert_eq!(
+            check_host_not_lan(&url::Url::parse("http://127.0.0.1:8080/m.json").unwrap()).await,
+            Err(HostRefusal::LanAddress {
+                host: "127.0.0.1".into(),
+            })
+        );
+        assert_eq!(
+            check_host_not_lan(&url::Url::parse("https://198.18.0.1/m.json").unwrap()).await,
+            Ok(())
         );
     }
 }
