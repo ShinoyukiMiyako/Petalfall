@@ -21,6 +21,10 @@ fastrand = "2"
 tracing = "0.1"
 # 数据目录定位时要判断 config.json 读不读得进来，与核心读配置用同一个解析器，结论才一致。
 serde_json = "1"
+# 自托管签名清单的公钥/签名解析、完整验签与口令加密私钥签名。
+base64 = "0.22"
+minisign-verify = "0.2"
+minisign = "0.10"
 
 # 跟随系统代理时读当前用户的「Internet 选项」；与 petalfall-core 同一版本。
 [target.'cfg(windows)'.dependencies]
