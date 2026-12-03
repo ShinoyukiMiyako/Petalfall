@@ -3504,45 +3504,48 @@ export class LauncherStore {
    * 「修复并启动」；没有账户先登录，登录后带着同一个 quickPlay 继续；账户正被另一局用着时先弹同号确认。
    * sameAccountConfirmed：玩家已在同号确认里点了启动，这一遍只跳过同号这一步，其余照判。
    */
-  /** 启动前通用前置拦截：确认实例存在、无重入、非安装/损坏、准入通过、有活动账户且通过同号校验。返回 null 表示已拦截或已转入修复/登录/同号弹窗。 */
-  private async launchPreflight(
+  /** 启动前通用前置拦截（同步执行，避免普通启动与门禁启动在切入加载/检查态前多出一拍微任务）：确认实例存在、无重入、非安装/损坏、准入通过、有活动账户且通过同号校验。 */
+  private launchPreflight(
     id: string,
     quickPlay: launchIpc.QuickPlayArg | null,
     sameAccountConfirmed: boolean,
     confirmedAccountUuid: string | null,
-  ): Promise<{ inst: InstanceSummary; account: Account } | null> {
+  ): { kind: "ready"; inst: InstanceSummary; account: Account } | { kind: "repair" } | { kind: "stop" } {
     const inst = this.instance(id);
     // 同一实例在多个入口上点启动或正在做启动前检查/门禁确认，只有第一次生效
-    if (activeSession(this.raw, id) !== null || this.raw.packChecks[id] !== undefined || this.packGatePending.has(id)) return null;
+    if (activeSession(this.raw, id) !== null || this.raw.packChecks[id] !== undefined || this.packGatePending.has(id)) {
+      return { kind: "stop" };
+    }
     const refusal = this.launchRefusal(inst, quickPlay);
     if (refusal !== null) throw new Error(refusal);
     // 排在转修复之前：被挡时玩家点的是启动，报出挡路的原因，不改成悄悄排一个补全
     const admission = launchAdmission(this.getState(), inst);
     if (admission !== null) throw new Error(LAUNCH_COPY.admission(admission));
-    if (inst.status === "broken") {
-      await this.actions.repairInstance(id, { launchAfter: true });
-      return null;
-    }
+    if (inst.status === "broken") return { kind: "repair" };
     const account = this.currentAccount();
     if (account === null) {
       this.set({ login: { kind: "no_account", intent: { kind: "launch", instanceId: id, quickPlay } } });
-      return null;
+      return { kind: "stop" };
     }
     const confirmedForCurrentAccount = sameAccountConfirmed && (confirmedAccountUuid === null || account.uuid === confirmedAccountUuid);
     if (!confirmedForCurrentAccount) {
       const shared = sameAccountSession(this.raw, account);
       if (shared !== null) {
         this.set({ launchPrompt: { instanceId: id, sharedWith: shared.instanceId, accountName: account.name, quickPlay } });
-        return null;
+        return { kind: "stop" };
       }
     }
-    return { inst, account };
+    return { kind: "ready", inst, account };
   }
 
   private async requestLaunch(id: string, quickPlay: launchIpc.QuickPlayArg | null, sameAccountConfirmed = false, gateMode: GateMode = "full"): Promise<void> {
-    const ready = await this.launchPreflight(id, quickPlay, sameAccountConfirmed, null);
-    if (ready === null) return;
-    const { inst, account } = ready;
+    const pre = this.launchPreflight(id, quickPlay, sameAccountConfirmed, null);
+    if (pre.kind === "stop") return;
+    if (pre.kind === "repair") {
+      await this.actions.repairInstance(id, { launchAfter: true });
+      return;
+    }
+    const { inst, account } = pre;
     if (inst.modpack !== null && inst.modpack.platform !== null && inst.modpack.projectId !== null) {
       await this.runPackGate(id, account.uuid, quickPlay, sameAccountConfirmed, gateMode);
       return;
@@ -3557,9 +3560,13 @@ export class LauncherStore {
     sameAccountConfirmed: boolean,
     confirmedAccountUuid: string,
   ): Promise<void> {
-    const ready = await this.launchPreflight(id, quickPlay, sameAccountConfirmed, confirmedAccountUuid);
-    if (ready === null) return;
-    await this.startLaunch(ready.inst.id, ready.account, quickPlay, false);
+    const pre = this.launchPreflight(id, quickPlay, sameAccountConfirmed, confirmedAccountUuid);
+    if (pre.kind === "stop") return;
+    if (pre.kind === "repair") {
+      await this.actions.repairInstance(id, { launchAfter: true });
+      return;
+    }
+    await this.startLaunch(pre.inst.id, pre.account, quickPlay, false);
   }
 
   /** 启动前整合包检查：以 token 隔离取消与跳过，以 renamedSince 追踪在途改名；结果落定后按结论放行、排更新或挂出门禁卡。 */
