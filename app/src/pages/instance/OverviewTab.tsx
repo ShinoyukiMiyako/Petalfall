@@ -100,6 +100,7 @@ import {
 import { ModpackSection } from "./modpack/ModpackSection";
 import { brokenBlockReason, type InstanceOps } from "./ops";
 import { FolderButton, loadableView, ModuleError, SlowHint, useModuleView } from "./parts";
+import { SIGNED_PACK_COPY } from "./signed-pack-copy";
 import { useWorldOps, WorldBackupsModal, worldRef, type WorldRef } from "./WorldBackupsModal";
 import { UpdatePreviewModal } from "./UpdatePreviewModal";
 
@@ -140,8 +141,8 @@ export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashAct
   const installing = (banner === "installing" && view.kind === "installing") || holdInstall;
   // 修不好时剩下的出路：整合包没导入完的换一种横幅，其余由损坏横幅按出路给按钮
   const exit = repairExit(inst);
-  // 打开更新记录只有可更新的整合包卡接得住（见 ModpackSection）；实例已不是 Modrinth 整合包时直接去掉，不留在路由里
-  const historyHost = inst.modpack !== null && inst.modpack.platform === "modrinth";
+  // 打开更新记录只有可更新的平台整合包卡与签名档整合包卡接得住（见 ModpackSection）；其余实例直接去掉，不留在路由里
+  const historyHost = (inst.modpack !== null && inst.modpack.platform === "modrinth") || inst.signedPack === true;
   useEffect(() => {
     if (openModpackHistory && !historyHost) onModpackHistoryOpened();
     // 交回的回调每次渲染都是新的，只在要求出现或实例的整合包来源变了时判一次
@@ -165,7 +166,9 @@ export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashAct
         {banner === "checking" && !holdInstall && <CheckingBanner key="checking" inst={inst} />}
       </BannerSlot>
       <StatsCard inst={inst} content={content} mods={mods} outdated={outdated} />
-      {inst.modpack !== null && <ModpackSection inst={inst} queryId={queryId} ops={ops} openHistory={openModpackHistory} onHistoryOpened={onModpackHistoryOpened} />}
+      {(inst.modpack !== null || inst.signedPack === true) && (
+        <ModpackSection inst={inst} queryId={queryId} ops={ops} openHistory={openModpackHistory} onHistoryOpened={onModpackHistoryOpened} />
+      )}
       <div ref={grid} className={styles.overviewGrid}>
         <WorldsCard inst={inst} view={view} content={content} ops={ops} />
         <InfoCard inst={inst} queryId={queryId} onTab={onTab} />
@@ -816,6 +819,8 @@ function InfoCard({ inst, queryId, onTab }: { inst: InstanceSummary; queryId: st
   const modpackValue =
     inst.modpack !== null ? (
       modpackLabel(inst.modpack)
+    ) : inst.signedPack === true ? (
+      SIGNED_PACK_COPY.infoLabel
     ) : inst.modpackError !== null ? (
       <span className={styles.dangerText}>{inst.modpackError}</span>
     ) : (
@@ -898,7 +903,9 @@ function ModsPeekCard({
   const updating = useLauncherSelector((s) => s.tasks.some((t) => isPendingModUpdate(t, inst.id)));
   const load = useModuleView(mods);
   // 与 Mod 页同一份整合包记录（与整合包卡同一个 key）：「全部更新」的预览据此说明其中几个来自整合包；读不出时不标
-  const packStatus = useModpackSyncStatus(inst.modpack !== null && inst.modpack.platform === "modrinth" ? queryId : null);
+  const packStatus = useModpackSyncStatus(
+    (inst.modpack !== null && inst.modpack.platform === "modrinth") || inst.signedPack === true ? queryId : null,
+  );
   const listed: ModRow[] = mods.status === "ready" ? modRows(mods.data, updates.status === "ready" ? updates.data : null) : [];
   const rows = packStatus.data === undefined ? listed : markPackRows(listed, packStatus.data.managed_mods);
   const { total, partial } = modTotals(inst, rows.length);

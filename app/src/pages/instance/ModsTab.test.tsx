@@ -2836,6 +2836,15 @@ describe("整合包记录里的 Mod", () => {
     expect(textOf(grid())).toContain(MODS_COPY.packTag);
   });
 
+  it("自托管签名整合包（signedPack=true 且无 modpack）同样读取记录并标出来自整合包的 Mod", async () => {
+    instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 4, modpack: null, signed_pack: true })];
+    bootOverrides(ipc, { instances, config: configDto() });
+    ipc.overrides.set("list_instances", () => instances);
+    await open();
+    expect(callsOf(ipc, "modpack_sync_status")).toContainEqual({ id: ID });
+    expect(textOf(grid())).toContain(MODS_COPY.packTag);
+  });
+
   it("单个移除来自整合包的 Mod：确认框说明下次更新会补回、请改为停用；自己装的不加这一句", async () => {
     await open();
     click(button("移除 Handmade"));

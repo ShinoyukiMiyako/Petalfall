@@ -395,6 +395,52 @@ describe("更新、确认、下架、吊销与失败通知动作", () => {
     });
     expect(callsOf(ipc, "launch_game")).toHaveLength(2);
   });
+
+  it("签名档实例（无 modpack.json，signedPack=true）走 pack_gate_check，换钥通知展示新指纹，签名吊销选停用调用 unsubscribe_signed(true)", async () => {
+    const SIGNED_ID = "莲华签名服";
+    instances.push(instanceDto(SIGNED_ID, { isolated: true, modpack: null, signed_pack: true }));
+    await store.actions.refreshInstances();
+    await settle();
+
+    // 放行并附带换钥通知：启动游戏并在通知里写明新指纹
+    ipc.overrides.set("pack_gate_check", () => ({
+      kind: "proceed",
+      notice: null,
+      signed: {
+        confirm: [],
+        block: null,
+        notices: [
+          {
+            kind: "signer_rotated",
+            signer: { key: "RWQnew", key_id: "0011223344556677", fingerprint: "cafe babe 1234 5678" },
+          },
+        ],
+      },
+    }));
+    await store.actions.launch(SIGNED_ID);
+    await settle();
+    expect(callsOf(ipc, "pack_gate_check")).toEqual([{ id: SIGNED_ID, mode: "full" }]);
+    expect(callsOf(ipc, "launch_game")).toEqual([expect.objectContaining({ versionId: SIGNED_ID })]);
+    expect(store.getState().toasts.some((t) => t.body?.includes("cafe babe 1234 5678"))).toBe(true);
+
+    // 签名密钥吊销：选 detach 调用 unsubscribe_signed(id, true)，不调 detach_modpack，不启动
+    await finishRunning(SIGNED_ID);
+    ipc.overrides.set("pack_gate_check", () => ({
+      kind: "blocked",
+      cause: { kind: "revoked_project" },
+      can_roll_back: false,
+      signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [] },
+    }));
+    ipc.overrides.set("unsubscribe_signed", () => null);
+    const blocked = store.actions.launch(SIGNED_ID);
+    await settle();
+    answerPackGate("detach");
+    await blocked;
+    await settle();
+    expect(callsOf(ipc, "unsubscribe_signed")).toEqual([{ id: SIGNED_ID, disablePackMods: true }]);
+    expect(callsOf(ipc, "detach_modpack")).toEqual([]);
+    expect(callsOf(ipc, "launch_game")).toHaveLength(1);
+  });
 });
 
 describe("预取、网络恢复与订阅导入跟进", () => {

@@ -4,8 +4,18 @@
 import type { Platform } from "../domain/types";
 import { invoke } from "./bridge";
 import type { ConfirmReasonDto, PackLineDto, PlanSummaryDto, UnreachableReason } from "./modpack-sync";
+import type { SignedCheckDto } from "./pack-signed";
 
 export { UNREACHABLE_REASONS, type ConfirmReasonDto, type PackLineDto, type PlanSummaryDto, type UnreachableReason } from "./modpack-sync";
+export type {
+  SignedBlock,
+  SignedCheckDto,
+  SignedConfirmReason,
+  SignedGroupDto,
+  SignedHostDto,
+  SignedNotice,
+  SignerDto,
+} from "./pack-signed";
 
 export type GateMode = "full" | "local_only";
 
@@ -31,11 +41,11 @@ export interface VersionChoiceDto {
 }
 
 export type PackGateVerdictDto =
-  | { kind: "proceed"; notice: PackGateNoticeDto | null }
-  | { kind: "update"; version_id: string; version_label: string; plan_digest: string }
-  | { kind: "confirm"; version_id: string; version_label: string; plan_digest: string; reasons: ConfirmReasonDto[]; summary: PlanSummaryDto }
-  | { kind: "takedown"; version_label: string; launched_with_it: boolean; can_roll_back: boolean; latest: VersionChoiceDto | null }
-  | { kind: "blocked"; cause: BlockCauseDto; can_roll_back: boolean };
+  | { kind: "proceed"; notice: PackGateNoticeDto | null; signed?: SignedCheckDto | null }
+  | { kind: "update"; version_id: string; version_label: string; plan_digest: string; signed?: SignedCheckDto | null }
+  | { kind: "confirm"; version_id: string; version_label: string; plan_digest: string; reasons: ConfirmReasonDto[]; summary: PlanSummaryDto; signed?: SignedCheckDto | null }
+  | { kind: "takedown"; version_label: string; launched_with_it: boolean; can_roll_back: boolean; latest: VersionChoiceDto | null; signed?: SignedCheckDto | null }
+  | { kind: "blocked"; cause: BlockCauseDto; can_roll_back: boolean; signed?: SignedCheckDto | null };
 
 export interface RevocationStatusDto {
   serial: number | null;

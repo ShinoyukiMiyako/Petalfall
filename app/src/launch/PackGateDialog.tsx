@@ -38,7 +38,9 @@ import { AUTOFOCUS_ATTR, Modal } from "../ui/Modal";
 import { Tag } from "../ui/Tag";
 import { Tooltip } from "../ui/Tooltip";
 import { WarnNote } from "../ui/WarnNote";
+import type { SignedCheckDto } from "../state/queries/pack-signed-card";
 import styles from "./PackGateDialog.module.css";
+import { hasSignedCheckContent, SIGNED_SYNC_NOTICE_COPY, SignedSyncNotice } from "./SignedSyncNotice";
 
 // 不会出现在文案里的占位，用来切分带路径的句子，把路径交给 ThirdPartyText 渲染
 const PATH_SLOT = "\u0000";
@@ -237,12 +239,45 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
 
   switch (verdict.kind) {
     case "confirm": {
+      const signed = verdict.signed ?? null;
+      const signedBlock = signed?.block ?? null;
+      const offlineAskOnly =
+        signed !== null &&
+        signedBlock === null &&
+        verdict.reasons.length === 0 &&
+        signed.confirm.length === 0 &&
+        signed.notices.some((n) => n.kind === "unreachable" && n.ask);
+      const launchPreviousOnly = signedBlock !== null || offlineAskOnly;
+
+      if (launchPreviousOnly && signed !== null) {
+        icon = (
+          <span className={signedBlock !== null && signedBlock.kind !== "needs_newer_launcher" ? styles.dangerBase : styles.warnBase}>
+            <Icon name="alert" size={20} />
+          </span>
+        );
+        title = signedBlock !== null ? SIGNED_SYNC_NOTICE_COPY.blockTitle[signedBlock.kind] : SIGNED_SYNC_NOTICE_COPY.offlineAskTitle;
+        subtitle = undefined;
+        layoutKey = `confirm-signed:${requestKey}:${signedBlock?.kind ?? "offline_ask"}`;
+        body = <SignedSyncNotice check={signed} />;
+        footer = (
+          <div className={styles.footerGroup}>
+            <Button variant="ghost" onClick={onClose} data-gate-choice="cancel" {...{ [AUTOFOCUS_ATTR]: "" }}>
+              {PACK_GATE_COPY.confirm.cancel}
+            </Button>
+            <Button variant="secondary" onClick={() => onAnswer("launch_current")} data-gate-choice="launch_current">
+              {SIGNED_SYNC_NOTICE_COPY.launchPrevious}
+            </Button>
+          </div>
+        );
+        break;
+      }
+
       const version = thirdPartyPlain(verdict.version_label, "version");
       icon = "modpack";
       title = PACK_GATE_COPY.confirm.title;
       subtitle = PACK_GATE_COPY.confirm.subtitle(version);
       layoutKey = `confirm:${requestKey}:${verdict.plan_digest}`;
-      body = <ConfirmBody reasons={verdict.reasons} summary={verdict.summary} />;
+      body = <ConfirmBody reasons={verdict.reasons} summary={verdict.summary} signed={signed} />;
       footer = (
         <div className={styles.footerGroup}>
           <Button variant="ghost" onClick={onClose} data-gate-choice="cancel">
@@ -259,6 +294,7 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
       break;
     }
     case "takedown": {
+      const signed = verdict.signed ?? null;
       const version = thirdPartyPlain(verdict.version_label, "version");
       const latestChoice = verdict.latest;
       const latestLabel = latestChoice === null ? null : thirdPartyPlain(latestChoice.version_label, "version");
@@ -272,11 +308,14 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
       title = PACK_GATE_COPY.takedown.title;
       layoutKey = `takedown:${requestKey}:${verdict.launched_with_it}:${canRollBack}:${canUseLatest}`;
       body = (
-        <TakedownBody
-          version={version}
-          launchedWithIt={verdict.launched_with_it}
-          onOpenSecurity={() => openExternal(PACK_GATE_COPY.takedown.microsoftSecurityUrl)}
-        />
+        <>
+          {hasSignedCheckContent(signed) && <SignedSyncNotice check={signed} />}
+          <TakedownBody
+            version={version}
+            launchedWithIt={verdict.launched_with_it}
+            onOpenSecurity={() => openExternal(PACK_GATE_COPY.takedown.microsoftSecurityUrl)}
+          />
+        </>
       );
       footerStart = (
         <Button variant="ghost" onClick={() => onAnswer("launch_anyway")} data-gate-choice="launch_anyway">
@@ -303,22 +342,30 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
       break;
     }
     case "blocked": {
-      const canRollBack = allowed.has("roll_back");
+      const signed = verdict.signed ?? null;
+      const isSignedRevoked = signed?.block?.kind === "signer_revoked";
+      const canRollBack = !isSignedRevoked && allowed.has("roll_back");
       icon = (
         <span className={styles.dangerBase}>
           <Icon name="shield" size={20} />
         </span>
       );
       title = PACK_GATE_COPY.blocked.title;
-      layoutKey = `blocked:${requestKey}:${verdict.cause.kind}:${canRollBack}`;
-      body = <BlockedBody cause={verdict.cause} onOpenSecurity={() => openExternal(PACK_GATE_COPY.blocked.microsoftSecurityUrl)} />;
+      layoutKey = `blocked:${requestKey}:${isSignedRevoked ? "signer_revoked" : verdict.cause.kind}:${canRollBack}`;
+      body = (
+        <BlockedBody
+          cause={verdict.cause}
+          signed={signed}
+          onOpenSecurity={() => openExternal(PACK_GATE_COPY.blocked.microsoftSecurityUrl)}
+        />
+      );
       footer = (
         <div className={styles.footerGroup}>
           <Button variant="ghost" onClick={onClose} data-gate-choice="cancel" {...{ [AUTOFOCUS_ATTR]: "" }}>
             {PACK_GATE_COPY.blocked.cancel}
           </Button>
           <Button variant={canRollBack ? "secondary" : "primary"} onClick={() => onAnswer("detach")} data-gate-choice="detach">
-            {PACK_GATE_COPY.blocked.detach}
+            {isSignedRevoked ? SIGNED_SYNC_NOTICE_COPY.unsubscribeAndDisable : PACK_GATE_COPY.blocked.detach}
           </Button>
           {canRollBack && (
             <Button variant="primary" icon="rollback" onClick={() => onAnswer("roll_back")} data-gate-choice="roll_back">
@@ -351,7 +398,15 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
   );
 }
 
-function ConfirmBody({ reasons, summary }: { reasons: readonly ConfirmReasonDto[]; summary: GatePlanSummary }) {
+function ConfirmBody({
+  reasons,
+  summary,
+  signed,
+}: {
+  reasons: readonly ConfirmReasonDto[];
+  summary: GatePlanSummary;
+  signed: SignedCheckDto | null;
+}) {
   const lines = useMemo(() => sortedReasonLines(reasons), [reasons]);
   const rows: KVRow[] = [
     { label: "Mod", value: `新增 ${summary.added.length} · 更新 ${summary.updated.length} · 移除 ${summary.removed.length}` },
@@ -380,6 +435,7 @@ function ConfirmBody({ reasons, summary }: { reasons: readonly ConfirmReasonDto[
 
   return (
     <>
+      {hasSignedCheckContent(signed) && <SignedSyncNotice check={signed} />}
       {lines.length > 0 && (
         <Callout tone="warn" fullText>
           <p className={styles.reasonsTitle}>{PACK_GATE_COPY.confirm.reasonsTitle}</p>
@@ -484,14 +540,30 @@ function BlockedCauseText({ cause }: { cause: BlockCauseDto }) {
   }
 }
 
-function BlockedBody({ cause, onOpenSecurity }: { cause: BlockCauseDto; onOpenSecurity(): void }) {
+function BlockedBody({
+  cause,
+  signed,
+  onOpenSecurity,
+}: {
+  cause: BlockCauseDto;
+  signed: SignedCheckDto | null;
+  onOpenSecurity(): void;
+}) {
+  const isSignedRevoked = signed?.block?.kind === "signer_revoked";
   return (
     <>
-      <Callout tone="danger" fullText announce>
-        <p className={styles.calloutBody}>
-          <BlockedCauseText cause={cause} />
-        </p>
-      </Callout>
+      {isSignedRevoked && signed !== null ? (
+        <SignedSyncNotice check={signed} />
+      ) : (
+        <>
+          <Callout tone="danger" fullText announce>
+            <p className={styles.calloutBody}>
+              <BlockedCauseText cause={cause} />
+            </p>
+          </Callout>
+          {hasSignedCheckContent(signed) && <SignedSyncNotice check={signed} />}
+        </>
+      )}
       <Inset as="section" className={styles.advice}>
         <p className={styles.adviceText}>{PACK_GATE_COPY.blocked.safetyAdvice}</p>
         <Button variant="secondary" size="sm" icon="external" onClick={onOpenSecurity} data-gate-security-link="">

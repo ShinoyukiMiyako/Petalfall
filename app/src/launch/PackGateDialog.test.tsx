@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MICROSOFT_ACCOUNT_SECURITY_URL, PACK_GATE_COPY } from "../copy/pack-follow";
 import { THIRD_PARTY_COPY } from "../copy/third-party";
 import type { ConfirmReasonDto, PlanModDto, PlanSummaryDto } from "../ipc/modpack-sync";
+import type { SignedBlock } from "../state/queries/pack-signed-card";
 import { OverlayProvider, OverlayRoot } from "../shell/overlay";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../state/appearance";
 import { askPackGate, resetPackGate, type PackGateChoice, type PackGatePrompt } from "../state/pack-gate";
@@ -15,6 +16,7 @@ import { settle } from "../test/launcher";
 import { ExternalLinkProvider } from "../ui/external-link";
 import { MODAL_CLOSE_LABEL } from "../ui/Modal";
 import { PackGateDialogMount } from "./PackGateDialog";
+import { SIGNED_SYNC_NOTICE_COPY } from "./SignedSyncNotice";
 
 function makeSummary(over: Partial<PlanSummaryDto> = {}): PlanSummaryDto {
   return {
@@ -560,6 +562,111 @@ describe("关闭、Esc 与请求顶替", () => {
 
     await click(choiceButton("cancel"));
     expect(await second).toBe("cancel");
+  });
+});
+
+describe("门禁弹窗：自托管签名整合包", () => {
+  it("签名档确认卡嵌入 SignedSyncNotice（含不加密主机提示、游戏版本变化、每次先问）并支持更新并启动", async () => {
+    const pending = ask({
+      instanceId: "signed-1",
+      verdict: {
+        kind: "confirm",
+        version_id: "signed-1-15",
+        version_label: "1.5.0",
+        plan_digest: "d-signed-15",
+        reasons: [],
+        summary: makeSummary(),
+        signed: {
+          confirm: [
+            { kind: "new_hosts", hosts: [{ host: "192.168.1.10", encrypted: false, lan: true, role: "files" }] },
+            { kind: "game_changed", from: { minecraft: "1.20.1", loader: "Fabric" }, to: { minecraft: "1.21.1", loader: "Fabric" } },
+            { kind: "ask_mode", serial: 15, version: "1.5.0" },
+          ],
+          block: null,
+          notices: [],
+        },
+      },
+    });
+
+    expect(dialog().querySelector("[data-signed-sync-notice]")).not.toBeNull();
+    expect(dialogText()).toContain(SIGNED_SYNC_NOTICE_COPY.unencryptedNote);
+    expect(dialogText()).toContain("192.168.1.10");
+    expect(dialogText()).toContain("1.20.1 · Fabric → 1.21.1 · Fabric");
+    expect(dialogText()).not.toContain("信任新的签名");
+    expect(choiceButtons().map((b) => b.dataset.gateChoice)).toEqual(["cancel", "launch_current", "update_and_launch"]);
+
+    await click(choiceButton("update_and_launch"));
+    expect(await pending).toBe("update_and_launch");
+  });
+
+  it.each([
+    ["签名无效", { kind: "signature_invalid" } as SignedBlock, SIGNED_SYNC_NOTICE_COPY.blockTitle.signature_invalid],
+    ["未知签名者", { kind: "unknown_signer", key_id: "deadbeef01020304" } as SignedBlock, SIGNED_SYNC_NOTICE_COPY.blockTitle.unknown_signer],
+    ["需要更新应用", { kind: "needs_newer_launcher", capabilities: ["sync@2"] } as SignedBlock, SIGNED_SYNC_NOTICE_COPY.blockTitle.needs_newer_launcher],
+  ])("%s：只给「按上次的内容启动」与「取消」，绝无「更新并启动」与「信任新的签名」", async (_label, block, expectedTitle) => {
+    const pending = ask({
+      instanceId: "signed-err",
+      verdict: {
+        kind: "confirm",
+        version_id: "signed-1-15",
+        version_label: "1.5.0",
+        plan_digest: "",
+        reasons: [],
+        summary: makeSummary(),
+        signed: { confirm: [], block, notices: [] },
+      },
+    });
+
+    expect(heading().title).toBe(expectedTitle);
+    expect(dialog().querySelector(`[data-signed-block="${block.kind}"]`)).not.toBeNull();
+    expect(dialogText()).not.toContain("信任新的签名");
+    expect(choiceButtons().map((b) => b.dataset.gateChoice)).toEqual(["cancel", "launch_current"]);
+    expect(choiceButton("launch_current").textContent).toBe(SIGNED_SYNC_NOTICE_COPY.launchPrevious);
+
+    await click(choiceButton("launch_current"));
+    expect(await pending).toBe("launch_current");
+  });
+
+  it("离线问玩家（unreachable ask=true）：只给「按上次的内容启动」与「取消」", async () => {
+    const pending = ask({
+      instanceId: "signed-offline",
+      verdict: {
+        kind: "confirm",
+        version_id: "signed-1-12",
+        version_label: "1.4.0",
+        plan_digest: "",
+        reasons: [],
+        summary: makeSummary(),
+        signed: { confirm: [], block: null, notices: [{ kind: "unreachable", serial: 12, ask: true }] },
+      },
+    });
+
+    expect(heading().title).toBe(SIGNED_SYNC_NOTICE_COPY.offlineAskTitle);
+    expect(choiceButtons().map((b) => b.dataset.gateChoice)).toEqual(["cancel", "launch_current"]);
+    await click(choiceButton("launch_current"));
+    expect(await pending).toBe("launch_current");
+  });
+
+  it("签名密钥被吊销（signer_revoked）：即使 can_roll_back 为 true 也绝无「回到上一版」「仍然启动」与「信任新的签名」，只给「取消订阅，并停用整合包的 Mod」与「取消」", async () => {
+    const pending = ask({
+      instanceId: "signed-revoked",
+      verdict: {
+        kind: "blocked",
+        cause: { kind: "revoked_project" },
+        can_roll_back: true,
+        signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [] },
+      },
+    });
+
+    expect(heading().title).toBe(PACK_GATE_COPY.blocked.title);
+    expect(dialog().querySelector('[data-signed-block="signer_revoked"]')).not.toBeNull();
+    expect(dialogText()).not.toContain("仍然启动");
+    expect(dialogText()).not.toContain("信任新的签名");
+    expect(choiceButtons().map((b) => b.dataset.gateChoice)).toEqual(["cancel", "detach"]);
+    expect(choiceButton("detach").textContent).toBe(SIGNED_SYNC_NOTICE_COPY.unsubscribeAndDisable);
+
+    await click(choiceButton("detach"));
+    expect(await pending).toBe("detach");
   });
 });
 

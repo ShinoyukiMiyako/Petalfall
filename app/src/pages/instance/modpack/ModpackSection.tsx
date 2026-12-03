@@ -6,10 +6,18 @@
 
 import { useEffect, useState } from "react";
 import type { InstanceSummary } from "../../../domain/adapt";
+// sk-guard-allow T6: 签名档整合包区块按冻结 Props 契约直接挂载重新订阅流程弹窗
+import { ResubscribeSigned } from "../../../flows/subscribe-signed/ResubscribeSigned";
+import { useShell } from "../../../shell/shell";
+import { useRunner } from "../../../shell/useRunner";
+import { useLauncherActions } from "../../../state/launcher";
 import { modpackVersionsKey, useModpackSyncStatus, type ModpackVersionDto } from "../../../state/queries/modpack";
+import { invalidateSignedStatus } from "../../../state/queries/pack-signed-card";
 import { invalidate } from "../../../state/resource";
 import type { InstanceOps } from "../ops";
-import { updateBlockReason } from "./card-model";
+import { SIGNED_PACK_COPY } from "../signed-pack-copy";
+import { SignedPackCard } from "../SignedPackCard";
+import { updateBlockReason, versionName } from "./card-model";
 import { HistoryModal } from "./HistoryModal";
 import { ModpackCard, UncheckedModpackCard } from "./ModpackCard";
 import { PlanModal } from "./PlanModal";
@@ -20,17 +28,92 @@ export interface ModpackSectionProps {
   inst: InstanceSummary;
   queryId: string | null;
   ops: InstanceOps;
-  /** 路由要求打开更新记录（整合包更新、回滚完成通知的「查看」）；只有可更新的整合包卡接这个要求。 */
+  /** 路由要求打开更新记录（整合包更新、回滚完成通知的「查看」）；可更新平台整合包与签名档整合包接这个要求。 */
   openHistory: boolean;
   /** 已按 openHistory 打开了更新记录：页面把它从路由里去掉。 */
   onHistoryOpened(): void;
 }
 
 export function ModpackSection(props: ModpackSectionProps) {
+  if (props.inst.signedPack === true) return <SignedSection {...props} />;
   const pack = props.inst.modpack;
   if (pack === null) throw new Error(`实例 ${props.inst.id} 没有整合包记录，不画整合包区块`);
   if (pack.platform === null) return <UncheckedModpackCard inst={props.inst} />;
   return <UpdatableSection {...props} />;
+}
+
+function SignedSection({ inst, queryId, ops, openHistory, onHistoryOpened }: ModpackSectionProps) {
+  const status = useModpackSyncStatus(queryId);
+  const { confirm } = useShell();
+  const actions = useLauncherActions();
+  const run = useRunner();
+  const [resubscribeOpen, setResubscribeOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const rollbackLock = status.status === "ready" ? updateBlockReason(ops, status.data, inst) : ops.modpackUpdateReason;
+
+  useEffect(() => {
+    if (!openHistory) return;
+    setResubscribeOpen(false);
+    setHistoryOpen(true);
+    onHistoryOpened();
+  }, [openHistory]);
+
+  const rollbackFromHistory = () => {
+    setHistoryOpen(false);
+    const target = status.status === "ready" ? status.data.rollback_target : null;
+    if (target === null) return;
+    const fromLabel = versionName(status.status === "ready" ? status.data.current : null);
+    const toLabel = versionName(target.version);
+    void (async () => {
+      const ok = await confirm({
+        title: SIGNED_PACK_COPY.rollbackTitle,
+        body: SIGNED_PACK_COPY.rollbackBody(fromLabel, toLabel),
+        confirmLabel: SIGNED_PACK_COPY.rollbackConfirm,
+      });
+      if (!ok) return;
+      await run(
+        () =>
+          actions.rollbackModpack({
+            instanceId: inst.id,
+            packName: inst.name,
+            fromVersion: status.status === "ready" ? (status.data.current?.version_number ?? null) : null,
+            toVersion: target.version.version_number,
+            backupId: target.backup_id,
+            allowUnlisted: true,
+          }),
+        SIGNED_PACK_COPY.actionError.rollback,
+      );
+    })();
+  };
+
+  return (
+    <>
+      <SignedPackCard
+        inst={inst}
+        queryId={queryId}
+        ops={ops}
+        onResubscribe={() => setResubscribeOpen(true)}
+        onOpenHistory={() => setHistoryOpen(true)}
+      />
+      <ResubscribeSigned
+        instanceId={inst.id}
+        open={resubscribeOpen}
+        onClose={() => setResubscribeOpen(false)}
+        onCompleted={() => {
+          setResubscribeOpen(false);
+          invalidateSignedStatus(inst.id);
+        }}
+      />
+      <HistoryModal
+        open={historyOpen}
+        inst={inst}
+        queryId={queryId}
+        rollbackLock={rollbackLock}
+        onClose={() => setHistoryOpen(false)}
+        onRollback={rollbackFromHistory}
+      />
+    </>
+  );
 }
 
 function UpdatableSection({ inst, queryId, ops, openHistory, onHistoryOpened }: ModpackSectionProps) {
