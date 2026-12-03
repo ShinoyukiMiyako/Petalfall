@@ -105,6 +105,7 @@ async function mountDialog(opts: {
   initialUrl?: string | null;
   instances?: InstanceDto[];
   onClose?: () => void;
+  onSignedLink?: (url: string) => void;
   watchIds?: readonly string[];
 } = {}) {
   const instances = opts.instances ?? [];
@@ -116,7 +117,7 @@ async function mountDialog(opts: {
     <LauncherProvider>
       <ShellProvider>
         <Probe watchIds={watchIds} />
-        <SubscribeDialog open={opts.open ?? true} initialUrl={opts.initialUrl ?? null} onClose={onClose} />
+        <SubscribeDialog open={opts.open ?? true} initialUrl={opts.initialUrl ?? null} onClose={onClose} onSignedLink={opts.onSignedLink} />
         <OverlayRoot />
       </ShellProvider>
     </LauncherProvider>,
@@ -207,7 +208,21 @@ describe("SubscribeDialog：链接解析与路由跳转", () => {
     });
   });
 
-  it("进阶档签名链接（signed_subscription）提示需要更高版本，不跳转", async () => {
+  it("进阶档签名链接（#petalfall-key=）提供 onSignedLink 时直接分流至签名确认页，不走平台解析", async () => {
+    const signedUrl = "https://pack.lotus.example.org/manifest.json#petalfall-key=RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+    const onSignedLink = vi.fn();
+    const { onClose } = await mountDialog({ onSignedLink });
+
+    setInput(urlInput(), `  ${signedUrl}  `);
+    click(buttonByText(PACK_LINK_COPY.submit));
+    await flush();
+
+    expect(callsOf(ipc, "resolve_pack_link")).toEqual([]);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onSignedLink).toHaveBeenCalledWith(signedUrl);
+  });
+
+  it("未提供 onSignedLink 时，signed_subscription 仍提示需要更高版本，不跳转", async () => {
     ipc.overrides.set("resolve_pack_link", () => {
       throw new IpcError(PACK_LINK_INVALID, "signed", { url: "https://modrinth.com/modpack/a#petalfall-key=abc", reason: "signed_subscription" });
     });

@@ -10,7 +10,7 @@
 //   没有页面收 .jar 时，松开 .jar 说明要到实例的 Mod 页。
 // - 拖进外置登录服务器链接（authlib-injector:yggdrasil-server:）显示放置提示，松开后打开外置登录弹窗、
 //   填好地址并自动执行「下一步」。
-// - 拖进平台整合包链接（Modrinth / CurseForge 的 HTTPS 网址）显示放置提示，松开后导航到实例库并预填订阅对话框。
+// - 拖进整合包链接（平台 HTTPS 网址或带 #petalfall-key= 的自托管签名整合包链接）显示放置提示，松开后导航到实例库并按链接种类分流。
 // - 首次启动向导期间、或有浮层打开时外壳不处理也不提示：导航入口此时被挡住，与导航快捷键同一规则。
 
 import { useCallback, useEffect, useRef, useState } from "react";

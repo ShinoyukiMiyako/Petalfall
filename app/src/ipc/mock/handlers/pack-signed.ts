@@ -1,18 +1,273 @@
-// 自托管签名整合包订阅与重新订阅的假后端占位，后续替换为完整场景。
+// 自托管签名整合包订阅与重新订阅的假后端：覆盖 https、http 不加密、局域网、未核对 Modrinth、清单过期、
+// 预览过期与签名吊销等场景，便于浏览器预览与单元测试验证确认页。
 
 import { IpcError } from "../../errors";
-import { SUBSCRIBE_SIGNED_COMMAND } from "../../pack-signed";
-import type { MockHandlers } from "../types";
+import { checkInstanceName } from "../../instances";
+import {
+  PACK_SIGNED_ERROR,
+  SUBSCRIBE_SIGNED_COMMAND,
+  type SignedHostDto,
+  type SignedMode,
+  type SignedPreviewDto,
+  type SignedResubscribePreviewDto,
+  type SignedStatusDto,
+  type SignerDto,
+  type SubscribeSignedOutcomeDto,
+} from "../../pack-signed";
+import type { MockArgs, MockHandlers } from "../types";
+import { ensureMockGameDir } from "./config";
+import { addMockInstance, mockInstanceIds, requireMockInstanceId, setMockInstanceSignedPack } from "./instances";
+import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
 
-const unimplemented = () => {
-  throw new IpcError("internal", "not implemented");
+const DEFAULT_SIGNER: SignerDto = {
+  key: "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
+  key_id: "fb62912b2048b9c3",
+  fingerprint: "7a1f 92c4 0e5d 3b81",
 };
 
+const NEW_SIGNER: SignerDto = {
+  key: "RWQ8m1vT6fK2dP9zL4xR7sN0jB5cH8wY3qA1eF6gM2kU9pV4tC7dX0nS",
+  key_id: "90a4c71e55b2018d",
+  fingerprint: "3c8e 19b0 d4a2 6f57",
+};
+
+interface ParsedLink {
+  manifestUrl: string;
+  host: string;
+  encrypted: boolean;
+  lan: boolean;
+  key: string;
+}
+
+function isLanHost(host: string): boolean {
+  const lower = host.toLowerCase();
+  if (lower === "localhost" || lower === "::1" || lower.endsWith(".local")) return true;
+  if (/^127\./.test(lower) || /^10\./.test(lower) || /^192\.168\./.test(lower)) return true;
+  const m172 = /^172\.(\d+)\./.exec(lower);
+  if (m172 !== null) {
+    const second = Number(m172[1]);
+    if (second >= 16 && second <= 31) return true;
+  }
+  return false;
+}
+
+function parseLink(raw: string): ParsedLink {
+  const trimmed = raw.trim();
+  const hashIndex = trimmed.indexOf("#");
+  if (hashIndex < 0) {
+    throw new IpcError(PACK_SIGNED_ERROR.linkInvalid, "订阅链接缺少签名公钥片段");
+  }
+  const base = trimmed.slice(0, hashIndex);
+  const fragment = trimmed.slice(hashIndex + 1);
+  const keys = fragment
+    .split("&")
+    .map((part) => {
+      const eq = part.indexOf("=");
+      return eq > 0 ? [part.slice(0, eq), part.slice(eq + 1)] : null;
+    })
+    .filter((entry): entry is [string, string] => entry !== null && entry[0] === "petalfall-key");
+  if (keys.length !== 1 || keys[0][1].trim() === "") {
+    throw new IpcError(PACK_SIGNED_ERROR.linkInvalid, "订阅链接必须包含唯一的 petalfall-key 公钥");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(base);
+  } catch {
+    throw new IpcError(PACK_SIGNED_ERROR.linkInvalid, "清单地址不是有效的网址");
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new IpcError(PACK_SIGNED_ERROR.linkInvalid, "清单地址只支持 http 或 https");
+  }
+  if (parsed.username !== "" || parsed.password !== "" || parsed.pathname.endsWith("/")) {
+    throw new IpcError(PACK_SIGNED_ERROR.linkInvalid, "清单地址格式无效");
+  }
+  const key = decodeURIComponent(keys[0][1]);
+  return {
+    manifestUrl: parsed.toString(),
+    host: parsed.hostname.toLowerCase(),
+    encrypted: parsed.protocol === "https:",
+    lan: isLanHost(parsed.hostname),
+    key,
+  };
+}
+
+function digestFor(manifestUrl: string, key: string): string {
+  let hash = 0x811c9dc5;
+  for (const ch of `${manifestUrl}|${key}`) {
+    hash ^= ch.codePointAt(0) as number;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0").repeat(8);
+}
+
+function buildPreview(rawLink: string, overrideSigner?: SignerDto): SignedPreviewDto {
+  const link = parseLink(rawLink);
+  const lower = link.manifestUrl.toLowerCase();
+  if (lower.includes("unreachable")) {
+    throw new IpcError(PACK_SIGNED_ERROR.manifestUnreachable, "无法连接到整合包清单服务器");
+  }
+  if (lower.includes("bad-sig")) {
+    throw new IpcError(PACK_SIGNED_ERROR.signatureInvalid, "清单签名校验未通过");
+  }
+  if (lower.includes("revoked")) {
+    throw new IpcError(PACK_SIGNED_ERROR.signerRevoked, "此签名密钥已被吊销");
+  }
+
+  const unchecked = lower.includes("unchecked");
+  const expired = lower.includes("expired");
+  const signer = overrideSigner ?? (link.key === NEW_SIGNER.key ? NEW_SIGNER : { ...DEFAULT_SIGNER, key: link.key });
+
+  const hosts: SignedHostDto[] = [{ host: link.host, encrypted: link.encrypted, lan: link.lan, role: "manifest" }];
+  if (lower.includes("cdn") || !link.encrypted) {
+    hosts.push({
+      host: link.lan ? link.host : `files.${link.host}`,
+      encrypted: link.encrypted,
+      lan: link.lan,
+      role: "files",
+    });
+  }
+
+  const ownerJars = unchecked
+    ? [
+        { path: "mods/sodium-fabric-0.6.5.jar", size: 1_120_000, group: null },
+        { path: "mods/lotus-tweaks-1.2.0.jar", size: 2_840_000, group: null },
+        { path: "mods/lotus-cosmetics-0.4.jar", size: 1_260_000, group: "cosmetics" },
+      ]
+    : [
+        { path: "mods/lotus-tweaks-1.2.0.jar", size: 2_840_000, group: null },
+        { path: "mods/lotus-cosmetics-0.4.jar", size: 1_260_000, group: "cosmetics" },
+      ];
+
+  return {
+    digest: digestFor(link.manifestUrl, signer.key),
+    manifest_url: link.manifestUrl,
+    signer,
+    pack: {
+      id: "lotus-survival",
+      name: "莲花生存整合包",
+      summary: "面向朋友联机的轻量生存与建筑整合包。",
+      homepage: "https://lotus.example.org",
+    },
+    release: {
+      epoch: 1,
+      serial: 12,
+      version: "1.4.2",
+      published_at: "2026-12-01T12:00:00Z",
+      notes: "更新性能优化 Mod，新增冬季装饰可选组。",
+      valid_until: expired ? "2026-01-01T00:00:00Z" : null,
+      expired,
+    },
+    minecraft: "1.21.1",
+    loader: { kind: "fabric", version: "0.16.10" },
+    hosts,
+    platform_files: unchecked ? { count: 0, bytes: 0 } : { count: 38, bytes: 74_500_000 },
+    owner_files: unchecked
+      ? { count: 41, bytes: 79_720_000, jars: ownerJars }
+      : { count: 4, bytes: 5_220_000, jars: ownerJars },
+    platform_checked: !unchecked,
+    groups: [
+      { id: "cosmetics", name: "外观装饰", summary: "自定义装饰与语音提示", default: true, files: 3, bytes: 4_800_000 },
+      { id: "shaders", name: "推荐光影", summary: "配置较高时可勾选", default: false, files: 1, bytes: 3_400_000 },
+    ],
+    servers: [
+      { name: "莲花生存主服", address: "play.lotus.example.org" },
+      { name: "莲花建筑服", address: "build.lotus.example.org:25566" },
+    ],
+    recommended: { memory_mb: 6144, java_major: 21 },
+    suggested_name: "莲花生存",
+  };
+}
+
+function str(args: MockArgs, key: string): string {
+  const value = args[key];
+  if (typeof value !== "string") throw new Error(`mock：${key} 应为字符串`);
+  return value;
+}
+
+function optStr(args: MockArgs, key: string): string | null {
+  const value = args[key];
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string") throw new Error(`mock：${key} 应为字符串或 null`);
+  return value;
+}
+
+function strList(args: MockArgs, key: string): string[] {
+  const value = args[key];
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) throw new Error(`mock：${key} 应为字符串数组`);
+  return value as string[];
+}
+
+function modeArg(args: MockArgs, key: string): SignedMode {
+  const value = args[key];
+  if (value !== "auto" && value !== "ask") throw new IpcError("invalid_argument", `未知的更新模式：${String(value)}`);
+  return value;
+}
+
 export const handlers: MockHandlers = {
-  preview_signed_subscription: unimplemented,
-  [SUBSCRIBE_SIGNED_COMMAND]: unimplemented,
-  preview_signed_resubscribe: unimplemented,
-  resubscribe_signed: unimplemented,
+  preview_signed_subscription: (args): SignedPreviewDto => buildPreview(str(args, "link")),
+
+  [SUBSCRIBE_SIGNED_COMMAND]: async (args): Promise<SubscribeSignedOutcomeDto> => {
+    const taskId = str(args, "taskId");
+    const link = str(args, "link");
+    const digest = str(args, "digest");
+    const name = optStr(args, "name");
+    strList(args, "groups");
+    modeArg(args, "mode");
+    ensureMockGameDir(args, SUBSCRIBE_SIGNED_COMMAND);
+    beginMockTask(taskId);
+    try {
+      if (isMockTaskCancelled(taskId)) throw new IpcError("cancelled", "已取消");
+      const preview = buildPreview(link);
+      if (digest !== preview.digest) {
+        throw new IpcError(PACK_SIGNED_ERROR.previewStale, "整合包清单在确认后已变化，请重新核对预览");
+      }
+      const targetName = (name ?? preview.suggested_name).trim();
+      const rule = checkInstanceName(targetName, mockInstanceIds());
+      if (rule !== null) {
+        throw new IpcError("instance_name_invalid", `实例名称不可用：${targetName}`, { name: targetName, rule });
+      }
+      addMockInstance(targetName, preview.minecraft, preview.loader, null, true);
+      return { instance_id: targetName };
+    } finally {
+      endMockTask(taskId);
+    }
+  },
+
+  preview_signed_resubscribe: (args): SignedResubscribePreviewDto => {
+    requireMockInstanceId(str(args, "id"));
+    const next = buildPreview(str(args, "link"), NEW_SIGNER);
+    return {
+      old_signer: DEFAULT_SIGNER,
+      old_manifest_url: "https://old.lotus.example.org/manifest.json",
+      next,
+    };
+  },
+
+  resubscribe_signed: (args): SignedStatusDto => {
+    const id = str(args, "id");
+    requireMockInstanceId(id);
+    const link = str(args, "link");
+    const digest = str(args, "digest");
+    const next = buildPreview(link, NEW_SIGNER);
+    if (digest !== next.digest) {
+      throw new IpcError(PACK_SIGNED_ERROR.previewStale, "整合包清单在确认后已变化，请重新核对预览");
+    }
+    setMockInstanceSignedPack(id, true);
+    return {
+      manifest_url: next.manifest_url,
+      signer: next.signer,
+      epoch: next.release.epoch,
+      mode: "auto",
+      paused: false,
+      applied_serial: next.release.serial,
+      seen_serial: next.release.serial,
+      seen_version: next.release.version,
+      groups: next.groups,
+      selected_groups: next.groups.filter((g) => g.default).map((g) => g.id),
+      state: next.release.expired ? "expired" : "ok",
+      checked_at: Date.now(),
+    };
+  },
 };
 
 export function reset(): void {}

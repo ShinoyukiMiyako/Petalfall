@@ -241,6 +241,18 @@ describe("窗口级拖放：平台整合包链接", () => {
     expect(nav.canBack).toBe(true);
   });
 
+  it("拖入带 #petalfall-key= 的自托管签名整合包链接（含 http）同样提示订阅并路由至实例库分流", async () => {
+    const signedUrl = "http://192.168.1.25:8080/manifest.json#petalfall-key=RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+    const signedLink = { kind: "pack_link", url: signedUrl } as const;
+    await mount();
+    fire({ type: "enter", content: signedLink });
+    expect(shell.fileDropHint).toBe("pack_link");
+    expect(hintText()).toBe(DROP_COPY.packLinkHint);
+    fire({ type: "drop", content: signedLink });
+    expect(shell.fileDropHint).toBeNull();
+    expect(nav.route).toEqual({ page: "library", subscribe: signedUrl });
+  });
+
   it("拖出窗口：提示收起，不导航", async () => {
     await mount();
     fire({ type: "enter", content: link });
