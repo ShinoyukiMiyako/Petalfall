@@ -364,6 +364,30 @@ impl Petalfall {
         recorded_pack_sha512: Option<&str>,
         retry: Option<RetryPolicy>,
     ) -> Result<LatestOutcome> {
+        self.latest_for_with_http(
+            self.http(),
+            binding,
+            current_id,
+            line,
+            seen_published_at,
+            recorded_pack_sha512,
+            retry,
+        )
+        .await
+    }
+
+    /// 同 [`Self::latest_for`]，允许注入自定义 HTTP 客户端（供启动前门禁挂短连接/首字节超时客户端）。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn latest_for_with_http(
+        &self,
+        http: reqwest::Client,
+        binding: &Binding,
+        current_id: &str,
+        line: &PackLine,
+        seen_published_at: Option<&str>,
+        recorded_pack_sha512: Option<&str>,
+        retry: Option<RetryPolicy>,
+    ) -> Result<LatestOutcome> {
         match binding.platform {
             Platform::CurseForge => {
                 let (Ok(project_num), Ok(current_num)) =
@@ -373,7 +397,8 @@ impl Petalfall {
                         reason: UnreachableReason::Incomplete,
                     });
                 };
-                self.curseforge_pack_latest_with_retry(
+                self.curseforge_pack_latest_with_http(
+                    http,
                     project_num,
                     current_num,
                     line,
@@ -383,15 +408,22 @@ impl Petalfall {
                 .await
             }
             Platform::Modrinth => {
-                self.modrinth_latest_outcome(binding, current_id, line, recorded_pack_sha512, retry)
-                    .await
+                self.modrinth_latest_outcome(
+                    http,
+                    binding,
+                    current_id,
+                    line,
+                    recorded_pack_sha512,
+                    retry,
+                )
+                .await
             }
         }
     }
 
-    #[allow(dead_code)]
     async fn modrinth_latest_outcome(
         &self,
+        http: reqwest::Client,
         binding: &Binding,
         current_id: &str,
         line: &PackLine,
@@ -399,8 +431,8 @@ impl Petalfall {
         retry: Option<RetryPolicy>,
     ) -> Result<LatestOutcome> {
         let client = match retry {
-            Some(policy) => self.modrinth_client().with_retry(policy),
-            None => self.modrinth_client(),
+            Some(policy) => self.modrinth_client_with_http(http).with_retry(policy),
+            None => self.modrinth_client_with_http(http),
         };
         let versions = match client.versions(&binding.project_id, &[], &[]).await {
             Ok(versions) => versions,
@@ -505,7 +537,7 @@ impl Petalfall {
 
 /// 实例在联网期间可能被删除、改名、换版本或换成同名新实例：回写 subscription.json 前再核对一次，
 /// 不是当初查的那个就不写，免得在旧名字下重新建出只有 `.petalfall` 的空目录，或把旧信号写到新实例上。
-async fn same_instance_pack(
+pub(crate) async fn same_instance_pack(
     dir: &Path,
     instance_name: &str,
     platform: Platform,

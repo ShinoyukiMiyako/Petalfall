@@ -56,6 +56,7 @@
     },
     "delay_24h": true,
     "takedown_ack_until_ms": 1767844800000,
+    "takedown_ack_version_id": "Ver12345",
     "launched_version_id": "Ver12345",
     "platform_malware_version_id": "Ver99999",
     "future_field": {
@@ -120,6 +121,7 @@
     },
     "delay_24h": true,
     "takedown_ack_until_ms": 1767844800000,
+    "takedown_ack_version_id": "Ver12345",
     "launched_version_id": "Ver12345",
     "platform_malware_version_id": "Ver99999",
     "future_field": {
@@ -184,6 +186,7 @@
     },
     "delay_24h": true,
     "takedown_ack_until_ms": 1767844800000,
+    "takedown_ack_version_id": "Ver12345",
     "launched_version_id": "Ver12345",
     "platform_malware_version_id": "Ver99999",
     "future_field": {
@@ -248,6 +251,7 @@
     },
     "delay_24h": true,
     "takedown_ack_until_ms": 1767844800000,
+    "takedown_ack_version_id": "Ver12345",
     "launched_version_id": "Ver12345",
     "platform_malware_version_id": "Ver99999",
     "future_field": {
@@ -312,6 +316,7 @@
     },
     "delay_24h": true,
     "takedown_ack_until_ms": 1767844800000,
+    "takedown_ack_version_id": "Ver12345",
     "launched_version_id": "Ver12345",
     "platform_malware_version_id": "Ver99999",
     "future_field": {

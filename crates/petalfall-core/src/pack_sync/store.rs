@@ -189,6 +189,9 @@ pub struct Subscription {
     /// 下架卡上选了「仍然按现有文件启动」，到这个时刻（Unix 毫秒）之前不再问。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub takedown_ack_until_ms: Option<u64>,
+    /// 与 `takedown_ack_until_ms` 绑定的下架版本 id；换版本或清除下架信号后不再沿用。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takedown_ack_version_id: Option<String>,
     /// 最近一次放行启动时实例所在的版本 id（判断「用这一版启动过没有」）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launched_version_id: Option<String>,
@@ -214,10 +217,17 @@ impl Subscription {
             auto_consent: None,
             delay_24h: false,
             takedown_ack_until_ms: None,
+            takedown_ack_version_id: None,
             launched_version_id: None,
             platform_malware_version_id: None,
             extra: Extra::new(),
         }
+    }
+
+    /// 清空下架 7 天确认期及其绑定的版本 id，防止跨版本静默跳过下架告警。
+    pub fn clear_takedown_ack(&mut self) {
+        self.takedown_ack_until_ms = None;
+        self.takedown_ack_version_id = None;
     }
 }
 
@@ -839,6 +849,7 @@ mod tests {
         });
         let sub: Subscription = serde_json::from_value(legacy).unwrap();
         assert_eq!(sub.takedown_ack_until_ms, None);
+        assert_eq!(sub.takedown_ack_version_id, None);
         assert_eq!(sub.launched_version_id, None);
         assert_eq!(sub.platform_malware_version_id, None);
         let consent = sub.auto_consent.as_ref().unwrap();
@@ -854,6 +865,7 @@ mod tests {
         let serialized = serde_json::to_value(&sub).unwrap();
         let obj = serialized.as_object().unwrap();
         assert!(!obj.contains_key("takedown_ack_until_ms"));
+        assert!(!obj.contains_key("takedown_ack_version_id"));
         assert!(!obj.contains_key("launched_version_id"));
         assert!(!obj.contains_key("platform_malware_version_id"));
         assert!(

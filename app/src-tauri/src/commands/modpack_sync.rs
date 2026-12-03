@@ -860,6 +860,11 @@ async fn plan_modpack_update_with_revocations(
                 .await?)
         })
         .await?;
+    petalfall_core::pack_gate::ensure_ledger_files_not_revoked(
+        id,
+        revocation_list.as_deref(),
+        &planned.plan.ledger_after,
+    )?;
     Ok(planned.into())
 }
 
@@ -986,9 +991,12 @@ async fn update_modpack_with_revocations(
     }
     let task = tasks.register(task_id)?;
     let committed = Arc::new(AtomicBool::new(false));
-    let petalfall = snapshot
+    let mut petalfall = snapshot
         .with_cancel(task.token().clone())
         .with_apply_committed(Arc::clone(&committed));
+    if let Some(list) = revocation_list.clone() {
+        petalfall = petalfall.with_revocations(list);
+    }
     let outcome = run_until_applied(&task, &journal, &committed, async {
         // 读继承链与整合包记录之前先过游戏目录的数据格式关卡，理由同启动。
         petalfall.guard_game_dir(GuardMode::Use).await?;
@@ -1102,30 +1110,32 @@ async fn rollback_modpack_with_revocations(
     let snapshot = facade.snapshot().await;
     ensure_game_dir(&snapshot, game_dir)?;
     let journal = journal_path(&snapshot, id)?;
-    // 远程开关不拦回滚；仅当要回到的目标版本或工程命中吊销列表时拒绝。
+    // 远程开关不拦回滚；仅当要回到的目标工程、版本或备份文件命中吊销列表时拒绝。
+    let revocation_list = revocations.current(facade).await;
     if let (Some(list), Ok(status)) = (
-        revocations.current(facade).await,
+        revocation_list.as_deref(),
         snapshot.modpack_sync_status(id).await,
     ) {
         if let (Some(binding), Some(target)) =
             (status.binding.as_ref(), status.rollback_target.as_ref())
         {
             if target.pack_backup == backup_id {
-                ensure_target_not_revoked(
-                    Some(list.as_ref()),
-                    id,
-                    binding.platform,
-                    &binding.project_id,
-                    &target.version.version_id,
-                )?;
+                let dir = snapshot.instance_dir(id)?;
+                petalfall_core::pack_gate::ensure_backup_not_revoked(
+                    &dir, id, binding, target, list,
+                )
+                .await?;
             }
         }
     }
     let task = tasks.register(task_id)?;
     let committed = Arc::new(AtomicBool::new(false));
-    let petalfall = snapshot
+    let mut petalfall = snapshot
         .with_cancel(task.token().clone())
         .with_apply_committed(Arc::clone(&committed));
+    if let Some(list) = revocation_list {
+        petalfall = petalfall.with_revocations(list);
+    }
     let outcome = run_until_applied(&task, &journal, &committed, async {
         petalfall.guard_game_dir(GuardMode::Use).await?;
         let _guard = locks
@@ -1225,32 +1235,34 @@ async fn finish_modpack_update_with_revocations(
     events: &EventSink,
 ) -> Result<ModpackSyncOutcomeDto, CommandError> {
     let mode = parse_finish_mode(mode)?;
-    let petalfall = facade.snapshot().await;
+    let mut petalfall = facade.snapshot().await;
     ensure_game_dir(&petalfall, game_dir)?;
-    petalfall.instance_dir(id)?;
-    // 远程开关生效时，中断续做只允许「移回」（Revert），拒绝继续做完（Complete）；目标被吊销同样拒绝 Complete。
+    let dir = petalfall.instance_dir(id)?;
+    // 远程开关生效时，中断续做只允许「移回」（Revert），拒绝继续做完（Complete）；目标或文件被吊销同样拒绝 Complete。
     if mode == FinishMode::Complete {
         let binding = instance_platform_binding(&petalfall, id).await;
         let (revocation_list, switches) =
             active_revocations_and_switches(facade, revocations, launcher_version).await;
         ensure_apply_allowed(&switches, binding.as_ref().map(|(platform, _)| *platform))?;
-        if let (Some(list), Ok(status)) = (
-            revocation_list.as_deref(),
-            petalfall.modpack_sync_status(id).await,
-        ) {
-            if let (Some(binding), Some(pending)) =
-                (status.binding.as_ref(), status.pending.as_ref())
-            {
-                if matches!(pending.kind, Lenient::Known(JournalKind::Update)) {
-                    ensure_target_not_revoked(
-                        Some(list),
-                        id,
-                        binding.platform,
-                        &binding.project_id,
-                        &pending.to.version_id,
-                    )?;
-                }
+        if let Some(list) = revocation_list {
+            let binding_ref =
+                binding.map(
+                    |(platform, project_id)| petalfall_core::pack_sync::model::Binding {
+                        platform,
+                        project_id,
+                    },
+                );
+            if let Ok(Some(journal)) = store::load_journal(&dir).await {
+                petalfall_core::pack_gate::ensure_journal_not_revoked(
+                    &dir,
+                    id,
+                    binding_ref.as_ref(),
+                    &journal,
+                    &list,
+                )
+                .await?;
             }
+            petalfall = petalfall.with_revocations(list);
         }
     }
     // 登记只为任务 id 不重复、cancel_task 认得它；取消令牌不挂到快照上，也不走 TaskHandle::run。
@@ -2743,6 +2755,328 @@ mod tests {
             .unwrap();
             assert_eq!(rollback_ok.version.version_id, "Ver12345");
             assert!(server.received_requests().await.unwrap().is_empty());
+        }
+
+        /// 文件级吊销（`hashes`）全链路拦截：
+        /// - 备份账本含被吊销非 `kept_away` 文件时拒绝 `rollback_modpack`（`scope: "file"`）；
+        /// - 中断日志 `ledger_after` 含被吊销文件时拒绝 `finish_modpack_update(complete)`，仍允许 `revert`；
+        /// - `plan_modpack_update` 目标清单含被吊销 `sha1`（仅在 `file.pack`）时直接拒绝。
+        #[tokio::test]
+        async fn file_hash_revocation_blocks_plan_rollback_and_finish_complete() {
+            let bad_sha1 = "de".repeat(20);
+            let server = MockServer::start().await;
+            let dir = tempfile::tempdir().unwrap();
+            let facade = facade_in(dir.path(), &server.uri());
+            let game_dir = current_game_dir(&facade).await;
+            let previous = modpack("Ver12345", "1.2.0");
+            let instance =
+                pack_instance(Path::new(&game_dir), "樱花", &modpack("Ver67890", "1.3.0"));
+            let older = version("Ver12345", "1.2.0", "2026-01-01T10:00:00Z");
+            let current = version("Ver67890", "1.3.0", "2026-01-02T10:00:00Z");
+
+            let bad_file = petalfall_core::pack_sync::store::LedgerFile {
+                path: "mods/bad.jar".into(),
+                origin: Lenient::Known(petalfall_core::pack_sync::store::FileOrigin::Remote),
+                policy: Lenient::Known(petalfall_core::pack_sync::policy::FilePolicy::Managed),
+                pack: petalfall_core::pack_sync::hash::Checksum::sha1(&bad_sha1),
+                pack_size: 16,
+                written: petalfall_core::pack_sync::hash::Checksum::sha1(&bad_sha1),
+                size: 16,
+                mtime_ms: None,
+                sha512: None,
+                sha1: None,
+                provenance: Lenient::Known(Provenance::Platform),
+                project_id: None,
+                version_id: None,
+                from_version: Some("Ver12345".into()),
+                kept_away: false,
+                extra: Default::default(),
+            };
+            let current_ledger = SyncState {
+                format: SYNC_STATE_FORMAT,
+                established: Lenient::Known(Established::Import),
+                established_at: 1_767_225_600_000,
+                pack: PackRecord {
+                    version: Some(current),
+                    loader: Some(fabric("0.16.10")),
+                    ..pack_record("0.16.10")
+                },
+                files: Vec::new(),
+                extra: Default::default(),
+            };
+            let older_ledger = SyncState {
+                format: SYNC_STATE_FORMAT,
+                established: Lenient::Known(Established::Import),
+                established_at: 1_767_225_600_000,
+                pack: PackRecord {
+                    version: Some(older.clone()),
+                    loader: Some(fabric("0.16.10")),
+                    ..pack_record("0.16.10")
+                },
+                files: vec![bad_file.clone()],
+                extra: Default::default(),
+            };
+            store::save_state(&instance, &current_ledger).await.unwrap();
+            store::save_backup_record(
+                &instance,
+                &BackupRecord {
+                    format: SYNC_BACKUP_FORMAT,
+                    backup_id: "1767229200000-pack".into(),
+                    update_id: "1767229200000".into(),
+                    class: Lenient::Known(BackupClass::Pack),
+                    origin: Lenient::Known(BackupOrigin::Update),
+                    created_at: 1_767_229_200_000,
+                    version: Some(older),
+                    replaced_by: Some("Ver67890".into()),
+                    files: Vec::new(),
+                    added: Vec::new(),
+                    ledger_before: Some(older_ledger),
+                    modpack_before: Some(previous.clone()),
+                    instance_json_blob: None,
+                    filled_lines_before: Default::default(),
+                    extra: Default::default(),
+                },
+            )
+            .await
+            .unwrap();
+
+            let file_revoked = RevocationState::with_list(
+                petalfall_core::RevocationList {
+                    serial: 10,
+                    issued_at: "2026-12-20T00:00:00Z".into(),
+                    projects: Vec::new(),
+                    versions: Vec::new(),
+                    hashes: vec![petalfall_core::RevokedHash {
+                        sha1: Some(bad_sha1.clone()),
+                        sha512: None,
+                    }],
+                    switches: Vec::new(),
+                },
+                Some(1_700_000_000_000),
+            );
+            let registry = TaskRegistry::default();
+            let locks = InstanceLocks::default();
+            let (sink, _rx) = tokio::sync::mpsc::unbounded_channel::<CoreEvent>();
+            let ver = semver::Version::new(1, 0, 0);
+
+            // 1. 回滚备份账本含被吊销文件 -> 拒收 pack_revoked(scope="file")。
+            let rb_err = rollback_modpack_with_revocations(
+                &facade,
+                &file_revoked,
+                &registry,
+                &locks,
+                "rb-file",
+                &game_dir,
+                RollbackArgs {
+                    id: "樱花",
+                    backup_id: "1767229200000-pack",
+                    allow_unlisted: Some(true),
+                },
+                &sink,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(rb_err.code, code::PACK_REVOKED);
+            assert_eq!(
+                rb_err.detail.unwrap(),
+                json!({ "id": "樱花", "scope": "file" })
+            );
+
+            // 2. 写入含被吊销文件的待续做日志：complete 被拒（scope="file"），revert 仍放行。
+            write_pending_journal(&instance);
+            let mut journal = store::load_journal(&instance).await.unwrap().unwrap();
+            journal.ledger_after.files.push(bad_file);
+            store::save_journal(&instance, &journal).await.unwrap();
+
+            let complete_err = finish_modpack_update_with_revocations(
+                &facade,
+                &file_revoked,
+                &ver,
+                &registry,
+                &locks,
+                "fin-complete",
+                &game_dir,
+                "樱花",
+                "complete",
+                &sink,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(complete_err.code, code::PACK_REVOKED);
+            assert_eq!(
+                complete_err.detail.unwrap(),
+                json!({ "id": "樱花", "scope": "file" })
+            );
+
+            // 撤回日志不受吊销拦截（可正常移回）。
+            let revert_res = finish_modpack_update_with_revocations(
+                &facade,
+                &file_revoked,
+                &ver,
+                &registry,
+                &locks,
+                "fin-revert",
+                &game_dir,
+                "樱花",
+                "revert",
+                &sink,
+            )
+            .await;
+            assert!(
+                revert_res
+                    .as_ref()
+                    .err()
+                    .is_none_or(|err| err.code != code::PACK_REVOKED),
+                "finish(revert) 不应被文件吊销拦截: {revert_res:?}"
+            );
+
+            // 3. plan_modpack_update 目标清单含被吊销 sha1（仅存于 file.pack）-> 拒收 pack_revoked(scope="file")。
+            let _ = store::remove_journal(&instance).await;
+            let pack_bytes = {
+                use std::io::Write;
+                let mut cursor = std::io::Cursor::new(Vec::new());
+                {
+                    let mut writer = zip::ZipWriter::new(&mut cursor);
+                    let options = zip::write::SimpleFileOptions::default()
+                        .compression_method(zip::CompressionMethod::Stored);
+                    writer.start_file("modrinth.index.json", options).unwrap();
+                    writer
+                        .write_all(
+                            json!({
+                                "formatVersion": 1,
+                                "game": "minecraft",
+                                "versionId": "1.4.0",
+                                "name": "樱花",
+                                "dependencies": {
+                                    "minecraft": "1.21.1",
+                                    "fabric-loader": "0.16.10"
+                                },
+                                "files": [{
+                                    "path": "mods/revoked.jar",
+                                    "hashes": { "sha1": bad_sha1, "sha512": "33".repeat(64) },
+                                    "downloads": ["https://cdn.modrinth.com/data/x/versions/y/revoked.jar"],
+                                    "fileSize": 64
+                                }]
+                            })
+                            .to_string()
+                            .as_bytes(),
+                        )
+                        .unwrap();
+                    writer.finish().unwrap();
+                }
+                cursor.into_inner()
+            };
+            let pack_sha1 = petalfall_core::pack_sync::hash::checksum_bytes(
+                &pack_bytes,
+                petalfall_core::pack_sync::hash::ChecksumAlgo::Sha1,
+            )
+            .as_str()
+            .strip_prefix("sha1:")
+            .unwrap()
+            .to_owned();
+            let pack_sha512 = petalfall_core::pack_sync::hash::checksum_bytes(
+                &pack_bytes,
+                petalfall_core::pack_sync::hash::ChecksumAlgo::Sha512,
+            )
+            .as_str()
+            .strip_prefix("sha512:")
+            .unwrap()
+            .to_owned();
+            let pack_url = format!("{}/pack-1.4.0.mrpack", server.uri());
+            Mock::given(method("HEAD"))
+                .and(wiremock::matchers::path("/pack-1.4.0.mrpack"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .insert_header("accept-ranges", "bytes")
+                        .insert_header("content-length", pack_bytes.len().to_string()),
+                )
+                .mount(&server)
+                .await;
+            let bytes_for_range = pack_bytes.clone();
+            Mock::given(method("GET"))
+                .and(wiremock::matchers::path("/pack-1.4.0.mrpack"))
+                .respond_with(move |req: &wiremock::Request| {
+                    let total = bytes_for_range.len();
+                    if let Some(spec) = req
+                        .headers
+                        .get("range")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|raw| raw.strip_prefix("bytes="))
+                    {
+                        if let Some((start_s, end_s)) = spec.split_once('-') {
+                            let (start, end) = if start_s.is_empty() {
+                                let suffix: usize = end_s.parse().unwrap_or(total).min(total);
+                                (total.saturating_sub(suffix), total.saturating_sub(1))
+                            } else {
+                                let s: usize = start_s.parse().unwrap_or(0);
+                                let e: usize = end_s
+                                    .parse()
+                                    .unwrap_or_else(|_| total.saturating_sub(1))
+                                    .min(total.saturating_sub(1));
+                                (s, e)
+                            };
+                            if start <= end && end < total {
+                                return ResponseTemplate::new(206)
+                                    .insert_header(
+                                        "content-range",
+                                        format!("bytes {start}-{end}/{total}"),
+                                    )
+                                    .set_body_bytes(bytes_for_range[start..=end].to_vec());
+                            }
+                        }
+                    }
+                    ResponseTemplate::new(200)
+                        .insert_header("accept-ranges", "bytes")
+                        .set_body_bytes(bytes_for_range.clone())
+                })
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(wiremock::matchers::path("/version/Ver77777"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "id": "Ver77777",
+                    "project_id": "Sakura01",
+                    "name": "樱花 1.4.0",
+                    "version_number": "1.4.0",
+                    "version_type": "release",
+                    "status": "listed",
+                    "date_published": "2026-01-03T10:00:00Z",
+                    "game_versions": ["1.21.1"],
+                    "loaders": ["fabric"],
+                    "files": [{
+                        "hashes": { "sha1": pack_sha1, "sha512": pack_sha512 },
+                        "url": pack_url,
+                        "filename": "pack-1.4.0.mrpack",
+                        "primary": true,
+                        "size": pack_bytes.len()
+                    }]
+                })))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(wiremock::matchers::path("/version_files"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+                .mount(&server)
+                .await;
+            let plan_err = plan_modpack_update_with_revocations(
+                &facade,
+                &file_revoked,
+                &ver,
+                &registry,
+                &locks,
+                "plan-file",
+                "樱花",
+                "Ver77777",
+                None,
+                &sink,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(plan_err.code, code::PACK_REVOKED);
+            assert_eq!(
+                plan_err.detail.unwrap(),
+                json!({ "id": "樱花", "scope": "file" })
+            );
         }
     }
 }

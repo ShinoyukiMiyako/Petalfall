@@ -66,16 +66,33 @@ struct SharedClients {
     http: reqwest::Client,
     http_manual: reqwest::Client,
     http_update: reqwest::Client,
+    /// 启动前门禁专用的短连接/首字节超时客户端，不影响常规大文件下载与默认 15s/30s 客户端。
+    http_gate: reqwest::Client,
     /// 下载引擎轮流用的客户端，第一个就是 `http`。
     download: Arc<[reqwest::Client]>,
     /// 带凭据的下载轮流用的不跳转客户端，第一个就是 `http_manual`。
     download_manual: Arc<[reqwest::Client]>,
 }
 
+fn gate_http_config(
+    base: &petalfall_base::http::HttpConfig,
+    first_byte_budget: Duration,
+) -> petalfall_base::http::HttpConfig {
+    petalfall_base::http::HttpConfig {
+        connect_timeout: first_byte_budget,
+        read_timeout: first_byte_budget,
+        ..base.clone()
+    }
+}
+
 impl SharedClients {
     fn build(config: &petalfall_base::http::HttpConfig) -> petalfall_base::Result<Self> {
         let http = petalfall_base::http::build_client_with(config)?;
         let http_manual = petalfall_base::http::build_manual_redirect_client_with(config)?;
+        let http_gate = petalfall_base::http::build_client_with(&gate_http_config(
+            config,
+            crate::pack_gate::GATE_FIRST_BYTE_BUDGET,
+        ))?;
         let mut download = vec![http.clone()];
         let mut download_manual = vec![http_manual.clone()];
         for _ in 1..DOWNLOAD_LANES {
@@ -88,6 +105,7 @@ impl SharedClients {
             http,
             http_manual,
             http_update: petalfall_base::http::build_https_redirect_client_with(config)?,
+            http_gate,
             download: download.into(),
             download_manual: download_manual.into(),
         })
@@ -97,6 +115,7 @@ impl SharedClients {
         petalfall.http = self.http;
         petalfall.http_manual = self.http_manual;
         petalfall.http_update = self.http_update;
+        petalfall.http_gate = self.http_gate;
         petalfall.download_lanes = self.download;
         petalfall.download_manual_lanes = self.download_manual;
     }
@@ -113,6 +132,8 @@ pub struct Petalfall {
     /// 跳转只跟到 https 的客户端，只给自更新的请求用（给更新包下载源测速）：明文那一跳会泄露在下哪个版本，
     /// 还能被中间人替源站作答。其余请求的下载源可能合法地跳到 http，不跟着收紧。
     http_update: reqwest::Client,
+    /// 启动前门禁专用的短连接/首字节超时客户端，不影响大文件下载与常规 15s/30s 客户端。
+    http_gate: reqwest::Client,
     /// 下载池轮流用的客户端（同一主机分摊到几条连接），第一个就是 `http`。与三个共享客户端一起建、一起换。
     download_lanes: Arc<[reqwest::Client]>,
     /// 带凭据的下载轮流用的不跳转客户端，第一个就是 `http_manual`。
@@ -137,6 +158,8 @@ pub struct Petalfall {
     cancel: Option<CancellationToken>,
     /// 整合包更新或回滚任务跨过「写下应用日志」后的单调标记；常驻门面上恒为 `None`。
     apply_committed: Option<Arc<AtomicBool>>,
+    /// 挂在任务快照上的当前生效吊销列表；供整合包更新、回滚与续做在落盘前做文件级哈希复核。
+    revocations: Option<Arc<crate::revocation::RevocationList>>,
     /// 应用版本，写数据格式记号时记成「是哪个版本写的」。只有桌面应用经 [`Petalfall::with_app_version`]
     /// 给得出；命令行与测试的门面为 `None`，写出的记号不带这一项。
     pub(crate) app_version: Option<String>,
@@ -241,6 +264,7 @@ impl Petalfall {
             http: clients.http,
             http_manual: clients.http_manual,
             http_update: clients.http_update,
+            http_gate: clients.http_gate,
             download_lanes: clients.download,
             download_manual_lanes: clients.download_manual,
             runtime: RuntimeContext::current(),
@@ -257,6 +281,7 @@ impl Petalfall {
             msa_fallback_client_id: crate::auth::fallback_msa_client_id(),
             cancel: None,
             apply_committed: None,
+            revocations: None,
             app_version: None,
             mod_versions: Default::default(),
             source_speed: Arc::new(SourceSpeedCache::new(VERSION_MANIFEST_V2)),
@@ -361,6 +386,16 @@ impl Petalfall {
         if let Some(committed) = &self.apply_committed {
             committed.store(true, Ordering::Release);
         }
+    }
+
+    /// 给整合包更新、回滚或续做任务快照挂上当前生效的吊销列表，用于落盘前复核文件级哈希。
+    pub fn with_revocations(mut self, list: Arc<crate::revocation::RevocationList>) -> Self {
+        self.revocations = Some(list);
+        self
+    }
+
+    pub(crate) fn active_revocations(&self) -> Option<&crate::revocation::RevocationList> {
+        self.revocations.as_deref()
     }
 
     /// 挂着的取消令牌是否已触发；常驻门面上恒为 `false`。供不经下载池、却必须在某一点前响应取消的
@@ -560,6 +595,18 @@ impl Petalfall {
     /// 共享 HTTP 客户端（克隆廉价：内部 `Arc`）。
     pub(crate) fn http(&self) -> reqwest::Client {
         self.http.clone()
+    }
+
+    /// 启动前门禁请求专用的短连接/首字节超时客户端；生产默认预算直接复用共享池，自定义预算按同 UA/代理构建。
+    pub(crate) fn gate_http(&self, first_byte_budget: Duration) -> Result<reqwest::Client> {
+        if first_byte_budget == crate::pack_gate::GATE_FIRST_BYTE_BUDGET {
+            return Ok(self.http_gate.clone());
+        }
+        let base = http_config(self.app_version.as_deref(), &self.config);
+        Ok(petalfall_base::http::build_client_with(&gate_http_config(
+            &base,
+            first_byte_budget,
+        ))?)
     }
 
     /// 不自动跳转的客户端，带下载凭据的请求由调用方逐跳跟随（克隆廉价：内部 `Arc`）。
@@ -822,6 +869,7 @@ impl Petalfall {
             http: clients.http,
             http_manual: clients.http_manual,
             http_update: clients.http_update,
+            http_gate: clients.http_gate,
             download_lanes: clients.download,
             download_manual_lanes: clients.download_manual,
             runtime: RuntimeContext::new(petalfall_version::OsName::Windows, "x86_64", 64),
@@ -838,6 +886,7 @@ impl Petalfall {
             msa_fallback_client_id: None,
             cancel: None,
             apply_committed: None,
+            revocations: None,
             app_version: None,
             mod_versions: Default::default(),
             // 默认测速指向一个不会应答的本机地址且 1 毫秒即超时：走到生成下载计划的既有测试不连真实网络，

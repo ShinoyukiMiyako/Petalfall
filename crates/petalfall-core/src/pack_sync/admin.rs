@@ -216,6 +216,9 @@ impl Petalfall {
         ensure_no_journal(&dir, id).await?;
         let modpack = require_modpack(&dir, id).await?;
         let target = rollback_target_named(&dir, &modpack, backup_id).await?;
+        if let (Some(list), Some(binding)) = (self.active_revocations(), binding_of(&modpack)) {
+            crate::pack_gate::ensure_backup_not_revoked(&dir, id, &binding, &target, list).await?;
+        }
         if !allow_unlisted {
             let binding = platform_binding(&modpack, id)?;
             if !target_visible(self, &binding, &target.version.version_id).await? {
@@ -259,6 +262,15 @@ impl Petalfall {
         phases.enter(InstallPhase::ModpackSyncResume);
         let dir = self.existing_instance_dir(id).await?;
         let journal = load_journal(&dir).await?;
+        if mode == FinishMode::Complete
+            && let (Some(list), Some(journal)) = (self.active_revocations(), &journal)
+        {
+            let binding = read_instance_modpack(&dir)
+                .await?
+                .and_then(|modpack| binding_of(&modpack));
+            crate::pack_gate::ensure_journal_not_revoked(&dir, id, binding.as_ref(), journal, list)
+                .await?;
+        }
         let now = now_millis();
         let outcome = finish_journal(&dir, id, mode, now).await?;
         if mode == FinishMode::Complete
@@ -397,6 +409,7 @@ async fn pause_after_rollback(dir: &Path, now: u64) -> Result<()> {
             at: now,
             extra: Default::default(),
         });
+        subscription.clear_takedown_ack();
     })
     .await
 }

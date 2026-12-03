@@ -138,6 +138,11 @@ impl Petalfall {
             reasons,
             ..
         } = planned;
+        crate::pack_gate::ensure_ledger_files_not_revoked(
+            id,
+            self.active_revocations(),
+            &plan.ledger_after,
+        )?;
         let staged_pack = staged_pack.expect("更新任务复核计划时总先把整包下到暂存区");
         let loader_moves = !matches!(plan.line_change, LineChange::Same);
         let announcer = PhaseAnnouncer::resume(
@@ -158,6 +163,13 @@ impl Petalfall {
         let staged = self
             .stage_files(&staging, &staged_pack.path, &plan, &desired, events)
             .await?;
+        crate::pack_gate::ensure_staged_not_revoked(
+            id,
+            self.active_revocations(),
+            &plan.ledger_after,
+            &staged,
+        )
+        .await?;
         let loader = if loader_moves {
             let report_phase = |phase| announcer.enter(phase);
             Some(
@@ -656,6 +668,7 @@ pub(crate) fn settle_subscription(
     {
         subscription.delisted = None;
     }
+    subscription.clear_takedown_ack();
     if let Some(published) = &target.published_at
         && subscription
             .latest_seen_published_at

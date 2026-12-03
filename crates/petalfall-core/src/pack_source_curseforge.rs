@@ -284,7 +284,28 @@ impl Petalfall {
         seen_published_at: Option<&str>,
         retry: Option<RetryPolicy>,
     ) -> Result<LatestOutcome> {
-        let client = match self.curseforge_client() {
+        self.curseforge_pack_latest_with_http(
+            self.http(),
+            project_id,
+            current,
+            line,
+            seen_published_at,
+            retry,
+        )
+        .await
+    }
+
+    /// 同 [`Self::curseforge_pack_latest_with_retry`]，允许注入门禁专用短超时 HTTP 客户端。
+    pub(crate) async fn curseforge_pack_latest_with_http(
+        &self,
+        http: reqwest::Client,
+        project_id: u32,
+        current: u32,
+        line: &PackLine,
+        seen_published_at: Option<&str>,
+        retry: Option<RetryPolicy>,
+    ) -> Result<LatestOutcome> {
+        let client = match self.curseforge_client_with_http(http) {
             Ok(client) => match retry {
                 Some(policy) => client.with_retry(policy),
                 None => client,

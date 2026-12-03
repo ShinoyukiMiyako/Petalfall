@@ -207,21 +207,32 @@ impl Petalfall {
     }
 
     pub(crate) fn modrinth_client(&self) -> ModrinthClient {
-        ModrinthClient::new(self.http()).with_base_url(self.modrinth_base())
+        self.modrinth_client_with_http(self.http())
+    }
+
+    pub(crate) fn modrinth_client_with_http(&self, http: reqwest::Client) -> ModrinthClient {
+        ModrinthClient::new(http).with_base_url(self.modrinth_base())
     }
 
     /// CurseForge 客户端；未配置 API key 时报 [`petalfall_modplatform::Error::CurseForgeKeyMissing`]。
     pub(crate) fn curseforge_client(&self) -> Result<CurseForgeClient> {
+        self.curseforge_client_with_http(self.http())
+    }
+
+    /// 使用指定 HTTP 客户端构造 CurseForge 客户端（供启动前门禁挂短首字节超时客户端）。
+    pub(crate) fn curseforge_client_with_http(
+        &self,
+        http: reqwest::Client,
+    ) -> Result<CurseForgeClient> {
         #[cfg(test)]
         if let Some(key) = self.injected_curseforge_key() {
-            let client =
-                CurseForgeClient::new(self.http(), key).with_base_url(self.curseforge_base());
+            let client = CurseForgeClient::new(http, key).with_base_url(self.curseforge_base());
             return Ok(match self.injected_curseforge_cdn_base() {
                 Some(cdn) => client.with_cdn_base_url(cdn),
                 None => client,
             });
         }
-        Ok(CurseForgeClient::from_env(self.http())?.with_base_url(self.curseforge_base()))
+        Ok(CurseForgeClient::from_env(http)?.with_base_url(self.curseforge_base()))
     }
 
     /// 与 `client` 同一个 key 的 CDN 下载凭据，CurseForge 的三条下载路径（资源与平台整合包本体、Mod、

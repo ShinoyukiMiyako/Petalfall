@@ -5,10 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use petalfall_core::pack_sync::store::{DelistKind, Lenient};
 use petalfall_core::{
     read_instance_modpack, CoreError, FollowLevel, GateInputs, GateMode, LatestOutcome,
-    ModpackUpdateCheck, PackGateVerdict, Petalfall, Platform, RevocationList, SwitchState,
+    PackGateVerdict, Petalfall, Platform, RevocationList, SwitchState, UnreachableReason,
 };
 use semver::Version;
 use tauri::{AppHandle, Manager, State};
@@ -27,7 +26,7 @@ pub(crate) const UNREACHABLE_MEMO: Duration = Duration::from_secs(20 * 60);
 #[derive(Default)]
 struct PackGateCacheInner {
     latest: HashMap<(PathBuf, String), (Instant, LatestOutcome)>,
-    unreachable_until: Vec<(Platform, Instant)>,
+    unreachable_until: Vec<(Platform, Instant, UnreachableReason)>,
 }
 
 /// 启动前检查的进程内缓存：保存各实例最近一次 latest 预取结果与各平台不可达记忆期。
@@ -63,27 +62,38 @@ impl PackGateCache {
         guard.latest.insert((game_dir, instance_id), (now, outcome));
     }
 
-    /// 判断某平台是否仍在「连不上」的记忆期内。
-    pub(crate) fn is_unreachable(&self, platform: Platform, now: Instant) -> bool {
+    /// 若某平台仍在「连不上」记忆期内，返回当时记录的不可达原因。
+    pub(crate) fn unreachable_reason(
+        &self,
+        platform: Platform,
+        now: Instant,
+    ) -> Option<UnreachableReason> {
         let guard = self.inner.lock().expect("启动前检查缓存锁已中毒");
         guard
             .unreachable_until
             .iter()
-            .any(|(recorded, until)| *recorded == platform && now < *until)
+            .find(|(recorded, until, _)| *recorded == platform && now < *until)
+            .map(|(_, _, reason)| *reason)
     }
 
-    /// 将某平台记入「连不上」的记忆期。
-    pub(crate) fn mark_unreachable(&self, platform: Platform, now: Instant) {
+    /// 将某平台及原因记入「连不上」的记忆期。
+    pub(crate) fn mark_unreachable(
+        &self,
+        platform: Platform,
+        reason: UnreachableReason,
+        now: Instant,
+    ) {
         let mut guard = self.inner.lock().expect("启动前检查缓存锁已中毒");
         let until = now + UNREACHABLE_MEMO;
-        if let Some((_, existing)) = guard
+        if let Some((_, existing_until, existing_reason)) = guard
             .unreachable_until
             .iter_mut()
-            .find(|(recorded, _)| *recorded == platform)
+            .find(|(recorded, _, _)| *recorded == platform)
         {
-            *existing = until;
+            *existing_until = until;
+            *existing_reason = reason;
         } else {
-            guard.unreachable_until.push((platform, until));
+            guard.unreachable_until.push((platform, until, reason));
         }
     }
 
@@ -207,11 +217,13 @@ pub async fn pack_gate_check(
     facade: State<'_, Facade>,
     revocations: State<'_, RevocationState>,
     cache: State<'_, PackGateCache>,
+    locks: State<'_, InstanceLocks>,
 ) -> Result<PackGateVerdict, CommandError> {
     pack_gate_check_with(
         &facade,
         &revocations,
         &cache,
+        &locks,
         &app.package_info().version,
         &id,
         mode,
@@ -220,10 +232,12 @@ pub async fn pack_gate_check(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn pack_gate_check_with(
     facade: &Facade,
     revocations: &RevocationState,
     cache: &PackGateCache,
+    locks: &InstanceLocks,
     launcher_version: &Version,
     id: &str,
     mode: GateMode,
@@ -235,6 +249,9 @@ pub(crate) async fn pack_gate_check_with(
     }
     let snapshot = facade.snapshot().await;
     let dir = snapshot.instance_dir(id)?;
+    let _guard = locks
+        .in_dir(snapshot.game_dir())
+        .acquire(id, InstanceActivity::Modifying)?;
     let modpack = read_instance_modpack(&dir).await?;
     let platform = modpack.as_ref().and_then(|info| {
         info.platform.filter(|_| {
@@ -257,7 +274,7 @@ pub(crate) async fn pack_gate_check_with(
         active_revocations_and_switches(facade, revocations, launcher_version).await;
 
     let cached_latest = cache.get_latest(snapshot.game_dir(), id, now);
-    let platform_unreachable = cache.is_unreachable(platform, now);
+    let platform_unreachable = cache.unreachable_reason(platform, now);
 
     let result = snapshot
         .pack_gate(
@@ -275,8 +292,8 @@ pub(crate) async fn pack_gate_check_with(
     if let Some(fresh) = result.fresh_latest {
         cache.put_latest(snapshot.game_dir().to_path_buf(), id.to_owned(), fresh, now);
     }
-    if let Some(down_platform) = result.unreachable {
-        cache.mark_unreachable(down_platform, now);
+    if let Some((down_platform, reason)) = result.unreachable {
+        cache.mark_unreachable(down_platform, reason, now);
     }
 
     Ok(result.verdict)
@@ -352,78 +369,23 @@ pub(crate) async fn pack_gate_prefetch_with(
             continue;
         }
         if cache.get_latest(petalfall.game_dir(), &id, now).is_some()
-            || cache.is_unreachable(binding.platform, now)
+            || cache.unreachable_reason(binding.platform, now).is_some()
         {
             continue;
         }
 
-        match petalfall.check_modpack_update(&id).await {
-            Ok(ModpackUpdateCheck::Checked {
-                newer,
-                other_line,
-                current_listed,
-                ..
-            }) => {
-                let content_changed = petalfall
-                    .modpack_sync_status(&id)
-                    .await
-                    .ok()
-                    .and_then(|after| {
-                        after.current.map(|current| {
-                            after
-                                .modified_versions
-                                .iter()
-                                .any(|modified| modified == &current.version_id)
-                        })
-                    })
-                    .unwrap_or(false);
-                cache.put_latest(
-                    petalfall.game_dir().to_path_buf(),
-                    id,
-                    LatestOutcome::Checked {
-                        newer,
-                        other_line,
-                        current_listed,
-                        content_changed,
-                    },
-                    now,
-                );
+        match petalfall.prefetch_pack_latest(&id).await {
+            Ok(Some((platform, LatestOutcome::Unreachable { reason }))) => {
+                cache.mark_unreachable(platform, reason, now);
             }
-            Ok(ModpackUpdateCheck::CurrentMissing { .. }) => {
-                let project_gone = petalfall
-                    .modpack_sync_status(&id)
-                    .await
-                    .ok()
-                    .and_then(|after| after.delisted)
-                    .is_some_and(|signal| {
-                        matches!(signal.kind, Lenient::Known(DelistKind::Project))
-                    });
-                cache.put_latest(
-                    petalfall.game_dir().to_path_buf(),
-                    id,
-                    LatestOutcome::Withdrawn {
-                        project_gone,
-                        latest: None,
-                    },
-                    now,
-                );
+            Ok(Some((_, outcome))) => {
+                cache.put_latest(petalfall.game_dir().to_path_buf(), id, outcome, now);
             }
-            Ok(ModpackUpdateCheck::PlatformMalware { version_id, .. }) => {
-                cache.put_latest(
-                    petalfall.game_dir().to_path_buf(),
-                    id,
-                    LatestOutcome::PlatformMalware { version_id },
-                    now,
-                );
-            }
-            Ok(ModpackUpdateCheck::Unreachable { .. }) => {
-                cache.mark_unreachable(binding.platform, now);
-            }
-            Ok(ModpackUpdateCheck::NotChecked) => {}
+            Ok(None) => {}
             Err(err) => {
                 tracing::warn!(id = %id, error = %err, "后台预取整合包最新版本失败");
                 if matches!(err, CoreError::ModPlatform(_) | CoreError::Fetch { .. }) {
-                    cache.mark_unreachable(binding.platform, now);
+                    cache.mark_unreachable(binding.platform, UnreachableReason::Network, now);
                 }
             }
         }
@@ -476,10 +438,9 @@ fn current_unix_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use petalfall_core::pack_sync::store::{self, AutoConsent, DelistSignal};
+    use petalfall_core::pack_sync::store::{self, AutoConsent, DelistKind, DelistSignal, Lenient};
     use petalfall_core::{
         InstanceModpack, PackFormat, PackGateNotice, PackLoader, PackLoaderKind, PetalfallConfig,
-        UnreachableReason,
     };
     use serde_json::json;
     use wiremock::matchers::{method, path};
@@ -569,12 +530,18 @@ mod tests {
             .get_latest(&dir, "pack-a", now + PREFETCH_FRESH)
             .is_none());
 
-        cache.mark_unreachable(Platform::Modrinth, now);
-        assert!(cache.is_unreachable(Platform::Modrinth, now));
-        assert!(!cache.is_unreachable(Platform::Modrinth, now + UNREACHABLE_MEMO));
+        cache.mark_unreachable(Platform::Modrinth, UnreachableReason::RateLimited, now);
+        assert_eq!(
+            cache.unreachable_reason(Platform::Modrinth, now),
+            Some(UnreachableReason::RateLimited)
+        );
+        assert_eq!(
+            cache.unreachable_reason(Platform::Modrinth, now + UNREACHABLE_MEMO),
+            None
+        );
 
         cache.forget_unreachable();
-        assert!(!cache.is_unreachable(Platform::Modrinth, now));
+        assert_eq!(cache.unreachable_reason(Platform::Modrinth, now), None);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -611,6 +578,7 @@ mod tests {
 
         let revocations = RevocationState::for_test(String::new(), vec![]);
         let cache = PackGateCache::default();
+        let locks = InstanceLocks::default();
         let ver = Version::new(1, 0, 0);
         let t0 = Instant::now();
 
@@ -619,6 +587,7 @@ mod tests {
             &facade,
             &revocations,
             &cache,
+            &locks,
             &ver,
             "樱花",
             GateMode::Full,
@@ -634,6 +603,7 @@ mod tests {
             &facade,
             &revocations,
             &cache,
+            &locks,
             &ver,
             "樱花",
             GateMode::Full,
@@ -644,13 +614,18 @@ mod tests {
         assert_eq!(second, PackGateVerdict::Proceed { notice: None });
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
 
-        // 记入平台不可达记忆期并在缓存过期后检查：直接按 Unreachable 放行，不现查平台。
+        // 记入平台不可达记忆期并在缓存过期后检查：直接按原样记录的 UnreachableReason 放行，不现查平台。
         let t_expired = t0 + PREFETCH_FRESH + Duration::from_secs(1);
-        cache.mark_unreachable(Platform::Modrinth, t_expired);
+        cache.mark_unreachable(
+            Platform::Modrinth,
+            UnreachableReason::RateLimited,
+            t_expired,
+        );
         let memo_hit = pack_gate_check_with(
             &facade,
             &revocations,
             &cache,
+            &locks,
             &ver,
             "樱花",
             GateMode::Full,
@@ -663,6 +638,7 @@ mod tests {
             PackGateVerdict::Proceed {
                 notice: Some(PackGateNotice::Unreachable {
                     platform: Platform::Modrinth,
+                    reason: UnreachableReason::RateLimited,
                     ..
                 })
             }
@@ -671,7 +647,10 @@ mod tests {
 
         // 清除不可达记忆后生效。
         cache.forget_unreachable();
-        assert!(!cache.is_unreachable(Platform::Modrinth, t_expired + Duration::from_secs(60)));
+        assert_eq!(
+            cache.unreachable_reason(Platform::Modrinth, t_expired + Duration::from_secs(60)),
+            None
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -762,5 +741,123 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn prefetch_preserves_withdrawn_latest_and_unreachable_reason_and_gate_check_holds_lock()
+    {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/project/Sakura01/version"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+                "id": "Ver20000",
+                "project_id": "Sakura01",
+                "name": "樱花 2.0.0",
+                "version_number": "2.0.0",
+                "version_type": "release",
+                "game_versions": ["1.21.1"],
+                "loaders": ["fabric"],
+                "date_published": "2026-02-01T00:00:00Z",
+                "status": "listed",
+                "files": [{
+                    "hashes": { "sha1": "aa".repeat(20), "sha512": "bb".repeat(64) },
+                    "url": "https://cdn.modrinth.com/pack.mrpack",
+                    "filename": "pack.mrpack",
+                    "primary": true,
+                    "size": 100
+                }]
+            }])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/version/Ver12345"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/project/Sakura01"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "Sakura01",
+                "title": "樱花整合包",
+                "description": "",
+                "project_type": "modpack",
+                "downloads": 100
+            })))
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path(), &server.uri());
+        let game_dir = facade.snapshot().await.game_dir().to_path_buf();
+        create_auto_pack_instance(&game_dir, "樱花").await;
+
+        let revocations = RevocationState::for_test(String::new(), vec![]);
+        let cache = PackGateCache::default();
+        let now = Instant::now();
+        pack_gate_prefetch_with(
+            &facade,
+            &revocations,
+            &cache,
+            &Version::new(1, 0, 0),
+            None,
+            now,
+        )
+        .await;
+
+        // 预取通过 latest_for 保留下架时的 latest 候选。
+        assert!(matches!(
+            cache.get_latest(&game_dir, "樱花", now),
+            Some(LatestOutcome::Withdrawn {
+                project_gone: false,
+                latest: Some(ref brief),
+            }) if brief.version_id == "Ver20000"
+        ));
+
+        // pack_gate_check_with 获取 InstanceLocks(Modifying)，与 Deleting 互斥。
+        let locks = InstanceLocks::default();
+        let deleting = locks
+            .in_dir(&game_dir)
+            .acquire("樱花", InstanceActivity::Deleting)
+            .unwrap();
+        let err = pack_gate_check_with(
+            &facade,
+            &revocations,
+            &cache,
+            &locks,
+            &Version::new(1, 0, 0),
+            "樱花",
+            GateMode::Full,
+            now,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, crate::commands::error::code::INSTANCE_BUSY);
+        drop(deleting);
+
+        // 429 不可达时预取按原样记录 UnreachableReason::RateLimited。
+        let rate_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/project/Sakura01/version"))
+            .respond_with(ResponseTemplate::new(429))
+            .mount(&rate_server)
+            .await;
+        let rate_dir = tempfile::tempdir().unwrap();
+        let rate_facade = facade_in(rate_dir.path(), &rate_server.uri());
+        let rate_game_dir = rate_facade.snapshot().await.game_dir().to_path_buf();
+        create_auto_pack_instance(&rate_game_dir, "樱花").await;
+        let rate_cache = PackGateCache::default();
+        pack_gate_prefetch_with(
+            &rate_facade,
+            &revocations,
+            &rate_cache,
+            &Version::new(1, 0, 0),
+            None,
+            now,
+        )
+        .await;
+        assert_eq!(
+            rate_cache.unreachable_reason(Platform::Modrinth, now),
+            Some(UnreachableReason::RateLimited)
+        );
     }
 }

@@ -1,5 +1,6 @@
 //! 启动前整合包自动对齐检查：吊销拦截、平台下架处置、自动更新判定与时限兜底。
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
@@ -9,23 +10,27 @@ use petalfall_modplatform::Platform;
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::error::Result;
+use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 use crate::instance_install::now_millis;
 use crate::modpack::{InstanceModpack, read_instance_modpack};
-use crate::modpack_follow::{LatestOutcome, ModpackVersionBrief, UnreachableReason};
+use crate::modpack_follow::{
+    LatestOutcome, ModpackVersionBrief, UnreachableReason, same_instance_pack,
+};
 use crate::pack_signals::{ProjectRef, SignalOutcome};
 use crate::pack_sync::backups::{rollback_target, target_visible};
 use crate::pack_sync::delist::{record_platform_malware, record_visibility};
 use crate::pack_sync::disk;
 use crate::pack_sync::model::{
     Binding, ConfirmReason, CurrentVisibility, LineChange, PackLine, PathKey, PlanChoices,
-    PlanSummary, PlannedUpdate,
+    PlanSummary, PlannedUpdate, RollbackTarget, StagedSet,
 };
-use crate::pack_sync::policy::FilePolicy;
+use crate::pack_sync::policy::{FilePolicy, strip_disabled};
+use crate::pack_sync::steps::INSTANCE_JSON_TARGET;
 use crate::pack_sync::store::{
-    AutoConsent, FollowLevel, Lenient, Pause, PauseReason, Provenance, Subscription, SyncState,
-    load_state, load_subscription, update_subscription,
+    ApplyJournal, AutoConsent, FollowLevel, LedgerFile, Lenient, Pause, PauseReason, Provenance,
+    Subscription, SyncState, backup_dir, list_backups, load_state, load_subscription, meta_dir,
+    update_subscription,
 };
 use crate::revocation::{
     InstancePackFacts, LedgerFileHash, RevocationHit, RevocationList, SwitchState,
@@ -57,8 +62,8 @@ pub struct GateInputs<'a> {
     pub switches: &'a SwitchState,
     /// 外壳缓存中有效的新版本检查结果；缺失为 `None`。
     pub cached_latest: Option<&'a LatestOutcome>,
-    /// 该平台是否处于「连不上」记忆期内。
-    pub platform_unreachable: bool,
+    /// 该平台是否处于「连不上」记忆期内及当时记录的原因。
+    pub platform_unreachable: Option<UnreachableReason>,
 }
 
 /// 下架提示中提供切换的可用版本选项。
@@ -147,8 +152,8 @@ pub struct GateResult {
     pub verdict: PackGateVerdict,
     /// 本次现查得到的最新检查结果，供外壳写入缓存。
     pub fresh_latest: Option<LatestOutcome>,
-    /// 本次判定为连不上的平台，供外壳写入记忆期。
-    pub unreachable: Option<Platform>,
+    /// 本次判定为连不上的平台及原因，供外壳写入记忆期。
+    pub unreachable: Option<(Platform, UnreachableReason)>,
 }
 
 /// 将 `ConfirmReason` 列表按对外 DTO 约定序列化为带平铺 `key` 字段的对象数组。
@@ -277,10 +282,11 @@ impl Petalfall {
         mode: GateMode,
         inputs: GateInputs<'_>,
     ) -> Result<GateResult> {
-        self.pack_gate_with_budgets(
+        self.pack_gate_with_all_budgets(
             instance_id,
             mode,
             inputs,
+            GATE_FIRST_BYTE_BUDGET,
             GATE_LATEST_BUDGET,
             GATE_PLAN_BUDGET,
             now_millis(),
@@ -288,17 +294,68 @@ impl Petalfall {
         .await
     }
 
-    /// 记录玩家对当前下架版本的确认并返回到期时刻（Unix 毫秒）。
+    /// 为后台预取查询平台整合包最新状态（保留下架时的 `latest` 候选与不可达原因，不写 `subscription.json`）。
+    pub async fn prefetch_pack_latest(
+        &self,
+        instance_id: &str,
+    ) -> Result<Option<(Platform, LatestOutcome)>> {
+        let instance = self.resolve_instance(instance_id).await?;
+        let dir = instance.dir.as_path();
+        let Some(modpack) = read_instance_modpack(dir).await? else {
+            return Ok(None);
+        };
+        let (Some(platform), Some(project_id), Some(current_id)) = (
+            modpack.platform,
+            modpack.project_id.as_deref(),
+            modpack.version_id.as_deref(),
+        ) else {
+            return Ok(None);
+        };
+        let binding = Binding {
+            platform,
+            project_id: project_id.to_owned(),
+        };
+        let subscription = load_subscription(dir)
+            .await?
+            .unwrap_or_else(Subscription::platform_default);
+        let ledger = load_state(dir).await?;
+        let outcome = self
+            .fetch_gate_latest(
+                &instance.id,
+                &binding,
+                current_id,
+                &modpack,
+                &subscription,
+                ledger.as_ref(),
+                GATE_FIRST_BYTE_BUDGET,
+                GATE_LATEST_BUDGET,
+            )
+            .await;
+        Ok(Some((platform, outcome)))
+    }
+
+    /// 记录玩家对当前下架版本的确认并返回到期时刻（Unix 毫秒），确认期绑定到当前下架版本 id。
     pub async fn acknowledge_takedown(&self, instance_id: &str, now_ms: u64) -> Result<u64> {
         let instance = self.resolve_instance(instance_id).await?;
+        let current_id = read_instance_modpack(&instance.dir)
+            .await?
+            .and_then(|modpack| modpack.version_id);
         let until_ms = now_ms.saturating_add(duration_ms(TAKEDOWN_ACK));
         update_subscription(&instance.dir, |subscription| {
+            let bound_version = current_id.or_else(|| {
+                subscription
+                    .delisted
+                    .as_ref()
+                    .map(|signal| signal.version_id.clone())
+            });
             subscription.takedown_ack_until_ms = Some(until_ms);
+            subscription.takedown_ack_version_id = bound_version;
         })
         .await?;
         Ok(until_ms)
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     async fn pack_gate_with_budgets(
         &self,
@@ -309,7 +366,31 @@ impl Petalfall {
         plan_budget: Duration,
         now_ms: u64,
     ) -> Result<GateResult> {
+        self.pack_gate_with_all_budgets(
+            instance_id,
+            mode,
+            inputs,
+            GATE_FIRST_BYTE_BUDGET,
+            latest_budget,
+            plan_budget,
+            now_ms,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn pack_gate_with_all_budgets(
+        &self,
+        instance_id: &str,
+        mode: GateMode,
+        inputs: GateInputs<'_>,
+        first_byte_budget: Duration,
+        latest_budget: Duration,
+        plan_budget: Duration,
+        now_ms: u64,
+    ) -> Result<GateResult> {
         let instance = self.resolve_instance(instance_id).await?;
+        let canonical_id = instance.id.as_str();
         let dir = instance.dir.as_path();
         let Some(modpack) = read_instance_modpack(dir).await? else {
             return Ok(proceed_plain());
@@ -346,6 +427,13 @@ impl Petalfall {
                 .delisted
                 .as_ref()
                 .is_some_and(|signal| Some(signal.version_id.as_str()) == current_id);
+        let takedown_ack_until_ms =
+            subscription.takedown_ack_until_ms.filter(|_| {
+                match subscription.takedown_ack_version_id.as_deref() {
+                    Some(ack_version) => current_id == Some(ack_version),
+                    None => true,
+                }
+            });
         let launched_with_it =
             current_id.is_some() && subscription.launched_version_id.as_deref() == current_id;
         let level = subscription
@@ -360,7 +448,7 @@ impl Petalfall {
             revocation_hit,
             platform_malware,
             delisted_current,
-            takedown_ack_until_ms: subscription.takedown_ack_until_ms,
+            takedown_ack_until_ms,
             launched_with_it,
             level,
             paused: subscription.paused.is_some(),
@@ -378,7 +466,7 @@ impl Petalfall {
                         current_id,
                         mode,
                         inputs.revocations,
-                        inputs.platform_unreachable,
+                        inputs.platform_unreachable.is_some(),
                         latest_budget,
                     )
                     .await;
@@ -395,6 +483,66 @@ impl Petalfall {
                 version_label,
                 launched_with_it,
             } => {
+                let mut fresh_latest = None;
+                let mut unreachable = None;
+                let published = current_published_at(ledger.as_ref(), &subscription);
+                let latest = match inputs.cached_latest {
+                    Some(LatestOutcome::Withdrawn { latest, .. }) => select_unrevoked_latest(
+                        latest.as_ref(),
+                        &binding,
+                        inputs.revocations,
+                        published,
+                    ),
+                    _ if mode == GateMode::Full && inputs.platform_unreachable.is_none() => {
+                        if let Some(current_id_str) = current_id {
+                            let outcome = self
+                                .fetch_gate_latest(
+                                    canonical_id,
+                                    &binding,
+                                    current_id_str,
+                                    &modpack,
+                                    &subscription,
+                                    ledger.as_ref(),
+                                    first_byte_budget,
+                                    latest_budget,
+                                )
+                                .await;
+                            match &outcome {
+                                LatestOutcome::Withdrawn { latest, .. } => {
+                                    let choice = select_unrevoked_latest(
+                                        latest.as_ref(),
+                                        &binding,
+                                        inputs.revocations,
+                                        published,
+                                    );
+                                    fresh_latest = Some(outcome);
+                                    choice
+                                }
+                                LatestOutcome::Checked { newer, .. } => {
+                                    let choice = select_unrevoked_latest(
+                                        newer.as_ref(),
+                                        &binding,
+                                        inputs.revocations,
+                                        published,
+                                    );
+                                    fresh_latest = Some(outcome);
+                                    choice
+                                }
+                                LatestOutcome::PlatformMalware { .. } => {
+                                    fresh_latest = Some(outcome);
+                                    None
+                                }
+                                LatestOutcome::Unreachable { reason } => {
+                                    unreachable = Some((platform, *reason));
+                                    None
+                                }
+                            }
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
                 let can_roll_back = self
                     .can_roll_back_for(
                         dir,
@@ -402,19 +550,10 @@ impl Petalfall {
                         current_id,
                         mode,
                         inputs.revocations,
-                        inputs.platform_unreachable,
+                        inputs.platform_unreachable.is_some() || unreachable.is_some(),
                         latest_budget,
                     )
                     .await;
-                let latest = inputs.cached_latest.and_then(|cached| match cached {
-                    LatestOutcome::Withdrawn { latest, .. } => latest.as_ref().map(|brief| {
-                        version_choice_from_brief(
-                            brief,
-                            current_published_at(ledger.as_ref(), &subscription),
-                        )
-                    }),
-                    _ => None,
-                });
                 return Ok(GateResult {
                     verdict: PackGateVerdict::Takedown {
                         version_label,
@@ -422,12 +561,13 @@ impl Petalfall {
                         can_roll_back,
                         latest,
                     },
-                    fresh_latest: None,
-                    unreachable: None,
+                    fresh_latest,
+                    unreachable,
                 });
             }
             LocalDecision::Proceed { notice } => {
-                record_launched_version(dir, current_id, &subscription).await?;
+                record_launched_version(dir, canonical_id, &binding, current_id, &subscription)
+                    .await?;
                 return Ok(GateResult {
                     verdict: PackGateVerdict::Proceed { notice },
                     fresh_latest: None,
@@ -444,13 +584,13 @@ impl Petalfall {
         // 获取最新检查结果：优先外壳缓存，其次平台连不上记忆期，最后限时现查。
         let (outcome, fresh_latest, live_fetch) = if let Some(cached) = inputs.cached_latest {
             (cached.clone(), None, false)
-        } else if inputs.platform_unreachable {
-            record_launched_version(dir, current_id, &subscription).await?;
+        } else if let Some(reason) = inputs.platform_unreachable {
+            record_launched_version(dir, canonical_id, &binding, current_id, &subscription).await?;
             return Ok(GateResult {
                 verdict: PackGateVerdict::Proceed {
                     notice: Some(PackGateNotice::Unreachable {
                         platform,
-                        reason: UnreachableReason::Network,
+                        reason,
                         version_label,
                     }),
                 },
@@ -458,68 +598,30 @@ impl Petalfall {
                 unreachable: None,
             });
         } else {
-            let line = PackLine {
-                minecraft: modpack.minecraft.clone(),
-                loader: modpack.loader.as_ref().map(|loader| loader.kind),
-            };
-            let recorded_sha512 = ledger
-                .as_ref()
-                .and_then(|state| state.pack.sha512.as_deref());
-            let fetched = tokio::time::timeout(
-                latest_budget,
-                self.latest_for(
+            let outcome = self
+                .fetch_gate_latest(
+                    canonical_id,
                     &binding,
                     current_id_str,
-                    &line,
-                    subscription.latest_seen_published_at.as_deref(),
-                    recorded_sha512,
-                    Some(single_attempt_retry()),
-                ),
-            )
-            .await;
-            match fetched {
-                Ok(Ok(outcome)) => {
-                    let cacheable = if matches!(outcome, LatestOutcome::Unreachable { .. }) {
-                        None
-                    } else {
-                        Some(outcome.clone())
-                    };
-                    (outcome, cacheable, true)
-                }
-                Ok(Err(err)) => {
-                    tracing::warn!(
-                        instance = instance_id,
-                        error = %err,
-                        "启动前检查平台最新版本失败，按连不上处理"
-                    );
-                    (
-                        LatestOutcome::Unreachable {
-                            reason: UnreachableReason::Network,
-                        },
-                        None,
-                        true,
-                    )
-                }
-                Err(_) => {
-                    tracing::warn!(
-                        instance = instance_id,
-                        budget_ms = duration_ms(latest_budget),
-                        "启动前检查平台最新版本超时，按连不上处理"
-                    );
-                    (
-                        LatestOutcome::Unreachable {
-                            reason: UnreachableReason::Network,
-                        },
-                        None,
-                        true,
-                    )
-                }
-            }
+                    &modpack,
+                    &subscription,
+                    ledger.as_ref(),
+                    first_byte_budget,
+                    latest_budget,
+                )
+                .await;
+            let cacheable = if matches!(outcome, LatestOutcome::Unreachable { .. }) {
+                None
+            } else {
+                Some(outcome.clone())
+            };
+            (outcome, cacheable, true)
         };
 
         match outcome {
             LatestOutcome::Unreachable { reason } => {
-                record_launched_version(dir, current_id, &subscription).await?;
+                record_launched_version(dir, canonical_id, &binding, current_id, &subscription)
+                    .await?;
                 Ok(GateResult {
                     verdict: PackGateVerdict::Proceed {
                         notice: Some(PackGateNotice::Unreachable {
@@ -529,11 +631,15 @@ impl Petalfall {
                         }),
                     },
                     fresh_latest: None,
-                    unreachable: live_fetch.then_some(platform),
+                    unreachable: live_fetch.then_some((platform, reason)),
                 })
             }
             LatestOutcome::PlatformMalware { version_id } => {
-                record_platform_malware(dir, &version_id).await?;
+                if same_instance_pack(dir, canonical_id, platform, project_id, current_id_str)
+                    .await?
+                {
+                    record_platform_malware(dir, &version_id).await?;
+                }
                 let can_roll_back = self
                     .can_roll_back_for(
                         dir,
@@ -541,7 +647,7 @@ impl Petalfall {
                         current_id,
                         mode,
                         inputs.revocations,
-                        inputs.platform_unreachable,
+                        inputs.platform_unreachable.is_some(),
                         latest_budget,
                     )
                     .await;
@@ -563,7 +669,11 @@ impl Petalfall {
                 } else {
                     CurrentVisibility::VersionGone
                 };
-                record_visibility(dir, current_id_str, visibility, now_ms).await?;
+                if same_instance_pack(dir, canonical_id, platform, project_id, current_id_str)
+                    .await?
+                {
+                    record_visibility(dir, current_id_str, visibility, now_ms).await?;
+                }
                 let can_roll_back = self
                     .can_roll_back_for(
                         dir,
@@ -571,16 +681,16 @@ impl Petalfall {
                         current_id,
                         mode,
                         inputs.revocations,
-                        inputs.platform_unreachable,
+                        inputs.platform_unreachable.is_some(),
                         latest_budget,
                     )
                     .await;
-                let latest_choice = latest.as_ref().map(|brief| {
-                    version_choice_from_brief(
-                        brief,
-                        current_published_at(ledger.as_ref(), &subscription),
-                    )
-                });
+                let latest_choice = select_unrevoked_latest(
+                    latest.as_ref(),
+                    &binding,
+                    inputs.revocations,
+                    current_published_at(ledger.as_ref(), &subscription),
+                );
                 Ok(GateResult {
                     verdict: PackGateVerdict::Takedown {
                         version_label,
@@ -599,7 +709,8 @@ impl Petalfall {
                 content_changed,
             } => {
                 if content_changed {
-                    record_launched_version(dir, current_id, &subscription).await?;
+                    record_launched_version(dir, canonical_id, &binding, current_id, &subscription)
+                        .await?;
                     return Ok(GateResult {
                         verdict: PackGateVerdict::Proceed {
                             notice: Some(PackGateNotice::ContentChanged { version_label }),
@@ -612,7 +723,7 @@ impl Petalfall {
                 if let Some(candidate) = newer {
                     return self
                         .evaluate_candidate(
-                            instance_id,
+                            canonical_id,
                             dir,
                             &binding,
                             current_id,
@@ -635,7 +746,7 @@ impl Petalfall {
                     let planned = match tokio::time::timeout(
                         plan_budget,
                         self.plan_modpack_update(
-                            instance_id,
+                            canonical_id,
                             current_id_str,
                             &PlanChoices::default(),
                             None,
@@ -646,11 +757,18 @@ impl Petalfall {
                         Ok(Ok(planned)) => planned,
                         Ok(Err(err)) => {
                             tracing::warn!(
-                                instance = instance_id,
+                                instance = canonical_id,
                                 error = %err,
                                 "受管文件缺失但重算当前版本计划失败，按未能核对放行"
                             );
-                            record_launched_version(dir, current_id, &subscription).await?;
+                            record_launched_version(
+                                dir,
+                                canonical_id,
+                                &binding,
+                                current_id,
+                                &subscription,
+                            )
+                            .await?;
                             return Ok(GateResult {
                                 verdict: PackGateVerdict::Proceed {
                                     notice: Some(PackGateNotice::NotVerified { version_label }),
@@ -661,10 +779,17 @@ impl Petalfall {
                         }
                         Err(_) => {
                             tracing::warn!(
-                                instance = instance_id,
+                                instance = canonical_id,
                                 "受管文件缺失但重算当前版本计划超时，按未能核对放行"
                             );
-                            record_launched_version(dir, current_id, &subscription).await?;
+                            record_launched_version(
+                                dir,
+                                canonical_id,
+                                &binding,
+                                current_id,
+                                &subscription,
+                            )
+                            .await?;
                             return Ok(GateResult {
                                 verdict: PackGateVerdict::Proceed {
                                     notice: Some(PackGateNotice::NotVerified { version_label }),
@@ -674,6 +799,25 @@ impl Petalfall {
                             });
                         }
                     };
+                    if inputs.revocations.is_some_and(|list| {
+                        find_revoked_ledger_file(list, &planned.plan.ledger_after).is_some()
+                    }) {
+                        record_launched_version(
+                            dir,
+                            canonical_id,
+                            &binding,
+                            current_id,
+                            &subscription,
+                        )
+                        .await?;
+                        return Ok(GateResult {
+                            verdict: PackGateVerdict::Proceed {
+                                notice: Some(PackGateNotice::NotVerified { version_label }),
+                            },
+                            fresh_latest,
+                            unreachable: None,
+                        });
+                    }
                     let verdict = verdict_from_planned(
                         current_id_str.to_owned(),
                         version_label,
@@ -687,12 +831,81 @@ impl Petalfall {
                     });
                 }
 
-                record_launched_version(dir, current_id, &subscription).await?;
+                record_launched_version(dir, canonical_id, &binding, current_id, &subscription)
+                    .await?;
                 Ok(GateResult {
                     verdict: PackGateVerdict::Proceed { notice: None },
                     fresh_latest,
                     unreachable: None,
                 })
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn fetch_gate_latest(
+        &self,
+        instance_id: &str,
+        binding: &Binding,
+        current_id: &str,
+        modpack: &InstanceModpack,
+        subscription: &Subscription,
+        ledger: Option<&SyncState>,
+        first_byte_budget: Duration,
+        latest_budget: Duration,
+    ) -> LatestOutcome {
+        let http = match self.gate_http(first_byte_budget) {
+            Ok(http) => http,
+            Err(err) => {
+                tracing::warn!(
+                    instance = instance_id,
+                    error = %err,
+                    "构建门禁短超时 HTTP 客户端失败，按连不上处理"
+                );
+                return LatestOutcome::Unreachable {
+                    reason: UnreachableReason::Network,
+                };
+            }
+        };
+        let line = PackLine {
+            minecraft: modpack.minecraft.clone(),
+            loader: modpack.loader.as_ref().map(|loader| loader.kind),
+        };
+        let recorded_sha512 = ledger.and_then(|state| state.pack.sha512.as_deref());
+        let fetched = tokio::time::timeout(
+            latest_budget,
+            self.latest_for_with_http(
+                http,
+                binding,
+                current_id,
+                &line,
+                subscription.latest_seen_published_at.as_deref(),
+                recorded_sha512,
+                Some(single_attempt_retry()),
+            ),
+        )
+        .await;
+        match fetched {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(err)) => {
+                tracing::warn!(
+                    instance = instance_id,
+                    error = %err,
+                    "启动前检查平台最新版本失败，按连不上处理"
+                );
+                LatestOutcome::Unreachable {
+                    reason: UnreachableReason::Network,
+                }
+            }
+            Err(_) => {
+                tracing::warn!(
+                    instance = instance_id,
+                    budget_ms = duration_ms(latest_budget),
+                    "启动前检查平台最新版本超时，按连不上处理"
+                );
+                LatestOutcome::Unreachable {
+                    reason: UnreachableReason::Network,
+                }
             }
         }
     }
@@ -719,7 +932,7 @@ impl Petalfall {
         if revocations.is_some_and(|list| {
             list.is_version_revoked(binding.platform, &binding.project_id, &candidate.version_id)
         }) {
-            record_launched_version(dir, current_id, subscription).await?;
+            record_launched_version(dir, instance_id, binding, current_id, subscription).await?;
             return Ok(GateResult {
                 verdict: PackGateVerdict::Proceed {
                     notice: Some(PackGateNotice::NotVerified {
@@ -735,7 +948,8 @@ impl Petalfall {
         if subscription.delay_24h {
             match defer_until_ms(&candidate.date_published, now_ms) {
                 DeferCheck::Deferred(apply_after_ms) => {
-                    record_launched_version(dir, current_id, subscription).await?;
+                    record_launched_version(dir, instance_id, binding, current_id, subscription)
+                        .await?;
                     return Ok(GateResult {
                         verdict: PackGateVerdict::Proceed {
                             notice: Some(PackGateNotice::Deferred {
@@ -748,7 +962,8 @@ impl Petalfall {
                     });
                 }
                 DeferCheck::Unparseable => {
-                    record_launched_version(dir, current_id, subscription).await?;
+                    record_launched_version(dir, instance_id, binding, current_id, subscription)
+                        .await?;
                     return Ok(GateResult {
                         verdict: PackGateVerdict::Proceed {
                             notice: Some(PackGateNotice::NotVerified {
@@ -805,7 +1020,8 @@ impl Petalfall {
                     error = %err,
                     "启动前计划或来源信号核对失败，按未能核对放行"
                 );
-                record_launched_version(dir, current_id, subscription).await?;
+                record_launched_version(dir, instance_id, binding, current_id, subscription)
+                    .await?;
                 return Ok(GateResult {
                     verdict: PackGateVerdict::Proceed {
                         notice: Some(PackGateNotice::NotVerified {
@@ -823,7 +1039,8 @@ impl Petalfall {
                     budget_ms = duration_ms(plan_budget),
                     "启动前计划与来源信号核对超时，按未能核对放行"
                 );
-                record_launched_version(dir, current_id, subscription).await?;
+                record_launched_version(dir, instance_id, binding, current_id, subscription)
+                    .await?;
                 return Ok(GateResult {
                     verdict: PackGateVerdict::Proceed {
                         notice: Some(PackGateNotice::NotVerified {
@@ -846,7 +1063,7 @@ impl Petalfall {
                 loader_to: _,
             }
         ) {
-            record_launched_version(dir, current_id, subscription).await?;
+            record_launched_version(dir, instance_id, binding, current_id, subscription).await?;
             return Ok(GateResult {
                 verdict: PackGateVerdict::Proceed { notice: None },
                 fresh_latest,
@@ -854,16 +1071,11 @@ impl Petalfall {
             });
         }
 
-        // 若目标版本包含命中文件级吊销列表的文件，不自动应用。
+        // 若目标版本包含命中文件级吊销列表的文件（跳过 kept_away，file.sha1 缺失时回退提取 file.pack 的 sha1: 前缀），不自动应用。
         if revocations.is_some_and(|list| {
-            planned
-                .plan
-                .ledger_after
-                .files
-                .iter()
-                .any(|file| list.is_hash_revoked(file.sha1.as_deref(), file.sha512.as_deref()))
+            find_revoked_ledger_file(list, &planned.plan.ledger_after).is_some()
         }) {
-            record_launched_version(dir, current_id, subscription).await?;
+            record_launched_version(dir, instance_id, binding, current_id, subscription).await?;
             return Ok(GateResult {
                 verdict: PackGateVerdict::Proceed {
                     notice: Some(PackGateNotice::NotVerified {
@@ -877,18 +1089,33 @@ impl Petalfall {
 
         match signals {
             SignalOutcome::OwnershipChanged => {
-                update_subscription(dir, |sub| {
-                    sub.level = Lenient::Known(FollowLevel::Prompt);
-                    sub.paused = Some(Pause {
-                        reason: Lenient::Known(PauseReason::TeamChanged),
-                        at: now_ms,
-                        extra: Default::default(),
-                    });
-                    if let Some(id) = current_id {
-                        sub.launched_version_id = Some(id.to_owned());
+                let can_write = match current_id {
+                    Some(id) => {
+                        same_instance_pack(
+                            dir,
+                            instance_id,
+                            binding.platform,
+                            &binding.project_id,
+                            id,
+                        )
+                        .await?
                     }
-                })
-                .await?;
+                    None => false,
+                };
+                if can_write {
+                    update_subscription(dir, |sub| {
+                        sub.level = Lenient::Known(FollowLevel::Prompt);
+                        sub.paused = Some(Pause {
+                            reason: Lenient::Known(PauseReason::TeamChanged),
+                            at: now_ms,
+                            extra: Default::default(),
+                        });
+                        if let Some(id) = current_id {
+                            sub.launched_version_id = Some(id.to_owned());
+                        }
+                    })
+                    .await?;
+                }
                 Ok(GateResult {
                     verdict: PackGateVerdict::Proceed {
                         notice: Some(PackGateNotice::OwnershipChanged),
@@ -913,7 +1140,7 @@ impl Petalfall {
         }
     }
 
-    /// 合成 `can_roll_back`：本地备份完整存在、上一版未被吊销、且在平台上仍可见。
+    /// 合成 `can_roll_back`：本地备份完整存在、上一版及其非 `kept_away` 文件未被吊销、且在平台上仍可见。
     #[allow(clippy::too_many_arguments)]
     async fn can_roll_back_for(
         &self,
@@ -936,14 +1163,27 @@ impl Petalfall {
                 return false;
             }
         };
-        if revocations.is_some_and(|list| {
-            list.is_version_revoked(
+        if let Some(list) = revocations {
+            if list.is_version_revoked(
                 binding.platform,
                 &binding.project_id,
                 &target.version.version_id,
-            )
-        }) {
-            return false;
+            ) {
+                return false;
+            }
+            match backup_has_revoked_file(dir, &target.pack_backup, list).await {
+                Ok(true) => return false,
+                Ok(false) => {}
+                Err(err) => {
+                    tracing::warn!(
+                        dir = %dir.display(),
+                        backup = %target.pack_backup,
+                        error = %err,
+                        "核对回滚备份文件哈希吊销状态失败，按不可回滚处理"
+                    );
+                    return false;
+                }
+            }
         }
         if mode == GateMode::LocalOnly || platform_unreachable {
             return false;
@@ -1055,6 +1295,273 @@ fn project_refs_from_ledger(platform: Platform, ledger: &SyncState) -> Vec<Proje
         .collect()
 }
 
+/// 提取账本文件的有效 SHA-1：优先 `file.sha1`，缺失时回退提取 `file.pack` 中的 `sha1:<40hex>` 前缀。
+pub fn ledger_file_sha1(file: &LedgerFile) -> Option<&str> {
+    file.sha1.as_deref().or_else(|| {
+        file.pack
+            .as_str()
+            .strip_prefix("sha1:")
+            .filter(|hex| hex.len() == 40 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+    })
+}
+
+/// 检查账本中所有未标记 `kept_away` 的文件是否命中文件级吊销列表，命中返回对应相对路径。
+pub fn find_revoked_ledger_file<'a>(
+    list: &RevocationList,
+    ledger: &'a SyncState,
+) -> Option<&'a str> {
+    if list.hashes.is_empty() {
+        return None;
+    }
+    ledger.files.iter().find_map(|file| {
+        if file.kept_away {
+            return None;
+        }
+        let sha1 = ledger_file_sha1(file);
+        list.is_hash_revoked(sha1, file.sha512.as_deref())
+            .then_some(file.path.as_str())
+    })
+}
+
+/// 计划阶段或账本级文件吊销拦截：命中即返回 `CoreError::PackRevoked { scope: "file" }`。
+pub fn ensure_ledger_files_not_revoked(
+    id: &str,
+    revocations: Option<&RevocationList>,
+    ledger: &SyncState,
+) -> Result<()> {
+    if let Some(list) = revocations
+        && find_revoked_ledger_file(list, ledger).is_some()
+    {
+        return Err(CoreError::PackRevoked {
+            id: id.to_owned(),
+            scope: "file",
+        });
+    }
+    Ok(())
+}
+
+/// 暂存完成、落盘写日志前的最终文件级吊销拦截：对 `ledger_after.files` 中所有非 `kept_away` 文件
+/// （含覆盖层 `.jar`/`.zip` 等暂存文件实算的 `sha1`，若吊销表含 `sha512` 条目且账本缺失则现算 `sha512`）复核。
+pub(crate) async fn ensure_staged_not_revoked(
+    id: &str,
+    revocations: Option<&RevocationList>,
+    ledger_after: &SyncState,
+    staged: &StagedSet,
+) -> Result<()> {
+    let Some(list) = revocations else {
+        return Ok(());
+    };
+    if list.hashes.is_empty() {
+        return Ok(());
+    }
+    let need_sha512 = list.hashes.iter().any(|entry| entry.sha512.is_some());
+    for file in &ledger_after.files {
+        if file.kept_away {
+            continue;
+        }
+        let staged_file = staged.files.get(&PathKey::of(&file.path));
+        let sha1 = staged_file
+            .map(|item| item.mark.sha1.as_str())
+            .or_else(|| ledger_file_sha1(file));
+        if list.is_hash_revoked(sha1, file.sha512.as_deref()) {
+            return Err(CoreError::PackRevoked {
+                id: id.to_owned(),
+                scope: "file",
+            });
+        }
+        if need_sha512
+            && file.sha512.is_none()
+            && let Some(item) = staged_file
+        {
+            let computed = petalfall_base::fs::sha512_hex(&item.blob).await?;
+            if list.is_hash_revoked(None, Some(&computed)) {
+                return Err(CoreError::PackRevoked {
+                    id: id.to_owned(),
+                    scope: "file",
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 检查指定 `pack` 备份对应的旧版本账本与备份文件是否包含被吊销的文件（跳过 `kept_away`）。
+pub async fn backup_has_revoked_file(
+    dir: &Path,
+    backup_id: &str,
+    list: &RevocationList,
+) -> Result<bool> {
+    if list.hashes.is_empty() {
+        return Ok(false);
+    }
+    let records = list_backups(dir).await?;
+    let Some(record) = records.into_iter().find(|item| item.backup_id == backup_id) else {
+        return Ok(false);
+    };
+    if let Some(ledger) = record.ledger_before.as_ref()
+        && find_revoked_ledger_file(list, ledger).is_some()
+    {
+        return Ok(true);
+    }
+    let kept_away: HashSet<PathKey> = record
+        .ledger_before
+        .iter()
+        .flat_map(|ledger| &ledger.files)
+        .filter(|file| file.kept_away)
+        .map(|file| PathKey::of(&file.path))
+        .collect();
+    let has_sha512: HashSet<PathKey> = record
+        .ledger_before
+        .iter()
+        .flat_map(|ledger| &ledger.files)
+        .filter(|file| file.sha512.is_some())
+        .map(|file| PathKey::of(&file.path))
+        .collect();
+    let need_sha512 = list.hashes.iter().any(|entry| entry.sha512.is_some());
+    let root = backup_dir(dir, backup_id);
+    for file in &record.files {
+        let key = PathKey::of(&file.path);
+        if kept_away.contains(&key) {
+            continue;
+        }
+        if list.is_hash_revoked(Some(&file.mark.sha1), None) {
+            return Ok(true);
+        }
+        if need_sha512 && !has_sha512.contains(&key) {
+            let blob = root.join(&file.blob);
+            if tokio::fs::metadata(&blob)
+                .await
+                .is_ok_and(|meta| meta.is_file())
+            {
+                let computed = petalfall_base::fs::sha512_hex(&blob).await?;
+                if list.is_hash_revoked(None, Some(&computed)) {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// 校验回滚目标的工程、版本及备份文件均未命中吊销列表。
+pub async fn ensure_backup_not_revoked(
+    dir: &Path,
+    id: &str,
+    binding: &Binding,
+    target: &RollbackTarget,
+    list: &RevocationList,
+) -> Result<()> {
+    ensure_version_not_revoked(id, binding, &target.version.version_id, list)?;
+    if backup_has_revoked_file(dir, &target.pack_backup, list).await? {
+        return Err(CoreError::PackRevoked {
+            id: id.to_owned(),
+            scope: "file",
+        });
+    }
+    Ok(())
+}
+
+/// 校验待续做完成的 `ApplyJournal` 目标工程、版本及将落盘的文件均未命中吊销列表。
+pub async fn ensure_journal_not_revoked(
+    dir: &Path,
+    id: &str,
+    binding: Option<&Binding>,
+    journal: &ApplyJournal,
+    list: &RevocationList,
+) -> Result<()> {
+    if let Some(binding) = binding {
+        ensure_version_not_revoked(id, binding, &journal.to_version.version_id, list)?;
+    }
+    ensure_ledger_files_not_revoked(id, Some(list), &journal.ledger_after)?;
+    if list.hashes.is_empty() {
+        return Ok(());
+    }
+    let has_sha512: HashSet<PathKey> = journal
+        .ledger_after
+        .files
+        .iter()
+        .filter(|file| file.sha512.is_some())
+        .map(|file| PathKey::of(&file.path))
+        .collect();
+    let need_sha512 = list.hashes.iter().any(|entry| entry.sha512.is_some());
+    let meta = meta_dir(dir);
+    for step in &journal.steps {
+        if step.target == INSTANCE_JSON_TARGET {
+            continue;
+        }
+        let Some(after) = step.after.as_ref() else {
+            continue;
+        };
+        if list.is_hash_revoked(Some(&after.sha1), None) {
+            return Err(CoreError::PackRevoked {
+                id: id.to_owned(),
+                scope: "file",
+            });
+        }
+        let key = PathKey::of(strip_disabled(&step.target));
+        if need_sha512
+            && !has_sha512.contains(&key)
+            && !has_sha512.contains(&PathKey::of(&step.target))
+            && let Some(staged_rel) = step.staged.as_deref()
+        {
+            let staged_path = meta.join(staged_rel);
+            if tokio::fs::metadata(&staged_path)
+                .await
+                .is_ok_and(|m| m.is_file())
+            {
+                let computed = petalfall_base::fs::sha512_hex(&staged_path).await?;
+                if list.is_hash_revoked(None, Some(&computed)) {
+                    return Err(CoreError::PackRevoked {
+                        id: id.to_owned(),
+                        scope: "file",
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn ensure_version_not_revoked(
+    id: &str,
+    binding: &Binding,
+    version_id: &str,
+    list: &RevocationList,
+) -> Result<()> {
+    if list
+        .projects
+        .iter()
+        .any(|entry| entry.platform == binding.platform && entry.project_id == binding.project_id)
+    {
+        return Err(CoreError::PackRevoked {
+            id: id.to_owned(),
+            scope: "project",
+        });
+    }
+    if list.is_version_revoked(binding.platform, &binding.project_id, version_id) {
+        return Err(CoreError::PackRevoked {
+            id: id.to_owned(),
+            scope: "version",
+        });
+    }
+    Ok(())
+}
+
+fn select_unrevoked_latest(
+    brief: Option<&ModpackVersionBrief>,
+    binding: &Binding,
+    revocations: Option<&RevocationList>,
+    current_published_at: Option<&str>,
+) -> Option<VersionChoice> {
+    let brief = brief?;
+    if revocations.is_some_and(|list| {
+        list.is_version_revoked(binding.platform, &binding.project_id, &brief.version_id)
+    }) {
+        return None;
+    }
+    Some(version_choice_from_brief(brief, current_published_at))
+}
+
 fn collect_ledger_hashes(ledger: Option<&SyncState>) -> Vec<LedgerFileHash> {
     let Some(state) = ledger else {
         return Vec::new();
@@ -1062,9 +1569,10 @@ fn collect_ledger_hashes(ledger: Option<&SyncState>) -> Vec<LedgerFileHash> {
     state
         .files
         .iter()
+        .filter(|file| !file.kept_away)
         .map(|file| LedgerFileHash {
             path: file.path.clone(),
-            sha1: file.sha1.clone(),
+            sha1: ledger_file_sha1(file).map(str::to_owned),
             sha512: file.sha512.clone(),
         })
         .collect()
@@ -1072,6 +1580,8 @@ fn collect_ledger_hashes(ledger: Option<&SyncState>) -> Vec<LedgerFileHash> {
 
 async fn record_launched_version(
     dir: &Path,
+    instance_name: &str,
+    binding: &Binding,
     current_id: Option<&str>,
     subscription: &Subscription,
 ) -> Result<()> {
@@ -1079,6 +1589,17 @@ async fn record_launched_version(
         return Ok(());
     };
     if subscription.launched_version_id.as_deref() == Some(current_id) {
+        return Ok(());
+    }
+    if !same_instance_pack(
+        dir,
+        instance_name,
+        binding.platform,
+        &binding.project_id,
+        current_id,
+    )
+    .await?
+    {
         return Ok(());
     }
     update_subscription(dir, |sub| {
@@ -1521,7 +2042,7 @@ mod tests {
                     revocations: None,
                     switches: &switches,
                     cached_latest: None,
-                    platform_unreachable: false,
+                    platform_unreachable: None,
                 },
             )
             .await
@@ -1563,7 +2084,7 @@ mod tests {
                     revocations: None,
                     switches: &switches,
                     cached_latest: None,
-                    platform_unreachable: false,
+                    platform_unreachable: None,
                 },
                 Duration::from_millis(60),
                 Duration::from_millis(200),
@@ -1582,7 +2103,10 @@ mod tests {
                 }),
             }
         );
-        assert_eq!(result.unreachable, Some(Platform::Modrinth));
+        assert_eq!(
+            result.unreachable,
+            Some((Platform::Modrinth, UnreachableReason::Network))
+        );
         assert_eq!(result.fresh_latest, None);
 
         let sub = load_subscription(&dir).await.unwrap().unwrap();
@@ -1622,7 +2146,7 @@ mod tests {
                     revocations: None,
                     switches: &switches,
                     cached_latest: Some(&cached),
-                    platform_unreachable: false,
+                    platform_unreachable: None,
                 },
                 Duration::from_secs(1),
                 Duration::from_secs(1),
@@ -1676,7 +2200,7 @@ mod tests {
                     revocations: None,
                     switches: &switches,
                     cached_latest: Some(&cached),
-                    platform_unreachable: false,
+                    platform_unreachable: None,
                 },
                 Duration::from_secs(1),
                 Duration::from_millis(200),
@@ -1739,7 +2263,7 @@ mod tests {
                     revocations: None,
                     switches: &switches,
                     cached_latest: None,
-                    platform_unreachable: false,
+                    platform_unreachable: None,
                 },
                 Duration::from_secs(2),
                 Duration::from_secs(2),
@@ -1772,7 +2296,7 @@ mod tests {
                     revocations: None,
                     switches: &switches,
                     cached_latest: None,
-                    platform_unreachable: false,
+                    platform_unreachable: None,
                 },
                 Duration::from_secs(2),
                 Duration::from_secs(2),
@@ -1841,7 +2365,7 @@ mod tests {
                     revocations: Some(&version_revoked),
                     switches: &switches,
                     cached_latest: None,
-                    platform_unreachable: false,
+                    platform_unreachable: None,
                 },
                 Duration::from_secs(2),
                 Duration::from_secs(2),
@@ -1877,7 +2401,7 @@ mod tests {
                     revocations: Some(&project_revoked),
                     switches: &switches,
                     cached_latest: None,
-                    platform_unreachable: false,
+                    platform_unreachable: None,
                 },
                 Duration::from_secs(2),
                 Duration::from_secs(2),
@@ -1918,7 +2442,7 @@ mod tests {
                     revocations: None,
                     switches: &switches,
                     cached_latest: Some(&cached),
-                    platform_unreachable: false,
+                    platform_unreachable: None,
                 },
                 Duration::from_secs(1),
                 Duration::from_secs(1),
@@ -1966,7 +2490,7 @@ mod tests {
                     revocations: None,
                     switches: &switches,
                     cached_latest: Some(&changed),
-                    platform_unreachable: false,
+                    platform_unreachable: None,
                 },
                 Duration::from_secs(1),
                 Duration::from_secs(1),
@@ -2044,7 +2568,7 @@ mod tests {
                     revocations: None,
                     switches: &switches,
                     cached_latest: Some(&quiet),
-                    platform_unreachable: false,
+                    platform_unreachable: None,
                 },
                 Duration::from_millis(100),
                 Duration::from_millis(100),
@@ -2310,7 +2834,7 @@ mod tests {
                         revocations: None,
                         switches: &switches,
                         cached_latest: Some(&cached),
-                        platform_unreachable: false,
+                        platform_unreachable: None,
                     },
                     Duration::from_secs(2),
                     Duration::from_secs(5),
@@ -2350,7 +2874,7 @@ mod tests {
                         revocations: None,
                         switches: &switches,
                         cached_latest: Some(&cached),
-                        platform_unreachable: false,
+                        platform_unreachable: None,
                     },
                     Duration::from_secs(2),
                     Duration::from_secs(5),
@@ -2393,7 +2917,7 @@ mod tests {
                         revocations: None,
                         switches: &switches,
                         cached_latest: Some(&cached),
-                        platform_unreachable: false,
+                        platform_unreachable: None,
                     },
                     Duration::from_secs(2),
                     Duration::from_secs(5),
@@ -2415,5 +2939,890 @@ mod tests {
             );
             assert_eq!(sub.launched_version_id.as_deref(), Some("v1"));
         }
+    }
+
+    fn mrpack_with_files(files_json: serde_json::Value, overrides: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut cursor);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            writer.start_file("modrinth.index.json", options).unwrap();
+            writer
+                .write_all(
+                    json!({
+                        "formatVersion": 1,
+                        "game": "minecraft",
+                        "versionId": "2.0.0",
+                        "name": "Petal Pack",
+                        "dependencies": {
+                            "minecraft": "1.20.1",
+                            "fabric-loader": "0.15.11"
+                        },
+                        "files": files_json
+                    })
+                    .to_string()
+                    .as_bytes(),
+                )
+                .unwrap();
+            for (rel, bytes) in overrides {
+                writer
+                    .start_file(format!("overrides/{rel}"), options)
+                    .unwrap();
+                writer.write_all(bytes).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        cursor.into_inner()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn file_revocation_skips_kept_away_checks_pack_sha1_fallback_and_blocks_revoked_backup() {
+        let bad_sha1 = "aa".repeat(20);
+        let good_sha1 = "11".repeat(20);
+        let revocations = RevocationList {
+            serial: 1,
+            issued_at: "2026-12-20T00:00:00Z".into(),
+            projects: Vec::new(),
+            versions: Vec::new(),
+            hashes: vec![crate::revocation::RevokedHash {
+                sha1: Some(bad_sha1.clone()),
+                sha512: None,
+            }],
+            switches: Vec::new(),
+        };
+
+        // 1. collect_ledger_hashes 跳过 kept_away，且 file.sha1 缺失时回退提取 file.pack 的 sha1: 前缀。
+        let ledger_kept_away = SyncState {
+            format: SYNC_STATE_FORMAT,
+            established: Lenient::Known(Established::Import),
+            established_at: NOW_MS,
+            pack: PackRecord {
+                platform: Some(Platform::Modrinth),
+                project_id: Some(PROJECT.into()),
+                version: Some(VersionRef {
+                    version_id: "v1".into(),
+                    version_number: Some("1.0.0".into()),
+                    name: None,
+                    published_at: Some("2026-01-01T00:00:00Z".into()),
+                }),
+                sha512: Some("00".repeat(64)),
+                size: Some(128),
+                hash_source: Lenient::Known(HashSource::Computed),
+                minecraft: "1.20.1".into(),
+                loader: Some(PackLoader {
+                    kind: PackLoaderKind::Fabric,
+                    version: "0.15.11".into(),
+                }),
+                extra: Default::default(),
+            },
+            files: vec![
+                LedgerFile {
+                    path: "mods/removed-bad.jar".into(),
+                    origin: Lenient::Known(FileOrigin::Remote),
+                    policy: Lenient::Known(FilePolicy::Managed),
+                    pack: Checksum::sha1(&bad_sha1),
+                    pack_size: 16,
+                    written: Checksum::sha1(&bad_sha1),
+                    size: 16,
+                    mtime_ms: None,
+                    sha512: None,
+                    sha1: Some(bad_sha1.clone()),
+                    provenance: Lenient::Known(Provenance::Platform),
+                    project_id: None,
+                    version_id: None,
+                    from_version: Some("v1".into()),
+                    kept_away: true,
+                    extra: Default::default(),
+                },
+                LedgerFile {
+                    path: "mods/good.jar".into(),
+                    origin: Lenient::Known(FileOrigin::Remote),
+                    policy: Lenient::Known(FilePolicy::Managed),
+                    pack: Checksum::sha1(&good_sha1),
+                    pack_size: 16,
+                    written: Checksum::sha1(&good_sha1),
+                    size: 16,
+                    mtime_ms: None,
+                    sha512: None,
+                    sha1: None,
+                    provenance: Lenient::Known(Provenance::Platform),
+                    project_id: None,
+                    version_id: None,
+                    from_version: Some("v1".into()),
+                    kept_away: false,
+                    extra: Default::default(),
+                },
+            ],
+            extra: Default::default(),
+        };
+        let hashes = collect_ledger_hashes(Some(&ledger_kept_away));
+        assert_eq!(hashes.len(), 1);
+        assert_eq!(hashes[0].path, "mods/good.jar");
+        assert_eq!(hashes[0].sha1.as_deref(), Some(good_sha1.as_str()));
+        assert_eq!(
+            find_revoked_ledger_file(&revocations, &ledger_kept_away),
+            None
+        );
+
+        // 2. plan 阶段候选文件 file.sha1 为 None，仅 file.pack 含 sha1:<40hex> -> evaluate_candidate 拦下不自动更新。
+        let pack_bytes = mrpack_with_files(
+            json!([{
+                "path": "mods/revoked-remote.jar",
+                "hashes": { "sha1": bad_sha1, "sha512": "22".repeat(64) },
+                "downloads": ["https://cdn.modrinth.com/data/x/versions/y/revoked-remote.jar"],
+                "fileSize": 100
+            }]),
+            &[],
+        );
+        let pack_sha512 = sha512_hex_bytes(&pack_bytes);
+        let pack_sha1 = sha1_hex_bytes(&pack_bytes);
+        let server = MockServer::start().await;
+        let pack_url = format!("{}/pack-bad.mrpack", server.uri());
+        Mock::given(method("HEAD"))
+            .and(path("/pack-bad.mrpack"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("accept-ranges", "bytes")
+                    .insert_header("content-length", pack_bytes.len().to_string()),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/pack-bad.mrpack"))
+            .respond_with(range_responder(pack_bytes.clone()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/version/v2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "v2",
+                "project_id": PROJECT,
+                "name": "Petal Pack v2",
+                "version_number": "2.0.0",
+                "version_type": "release",
+                "status": "listed",
+                "author_id": "author-1",
+                "date_published": "2026-01-10T00:00:00Z",
+                "game_versions": ["1.20.1"],
+                "loaders": ["fabric"],
+                "files": [{
+                    "hashes": { "sha1": pack_sha1, "sha512": pack_sha512 },
+                    "url": pack_url,
+                    "filename": "pack-2.0.0.mrpack",
+                    "primary": true,
+                    "size": pack_bytes.len()
+                }]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/version_files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/project/{PROJECT}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": PROJECT,
+                "slug": "petal-pack",
+                "title": "Petal Pack",
+                "description": "",
+                "project_type": "modpack",
+                "team": "team-old",
+                "downloads": 5000
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/project/{PROJECT}/version")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {
+                    "id": "v1",
+                    "project_id": PROJECT,
+                    "name": "Petal Pack v1",
+                    "version_number": "1.0.0",
+                    "version_type": "release",
+                    "status": "listed",
+                    "author_id": "author-1",
+                    "date_published": "2026-01-01T00:00:00Z",
+                    "game_versions": ["1.20.1"],
+                    "loaders": ["fabric"],
+                    "files": []
+                },
+                {
+                    "id": "v2",
+                    "project_id": PROJECT,
+                    "name": "Petal Pack v2",
+                    "version_number": "2.0.0",
+                    "version_type": "release",
+                    "status": "listed",
+                    "author_id": "author-1",
+                    "date_published": "2026-01-10T00:00:00Z",
+                    "game_versions": ["1.20.1"],
+                    "loaders": ["fabric"],
+                    "files": []
+                }
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/version/v0"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "v0",
+                "project_id": PROJECT,
+                "name": "0.9.0",
+                "version_number": "0.9.0",
+                "version_type": "release",
+                "status": "listed",
+                "date_published": "2025-12-01T00:00:00Z",
+                "game_versions": ["1.20.1"],
+                "loaders": ["fabric"],
+                "files": []
+            })))
+            .mount(&server)
+            .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = put_instance(
+            tmp.path(),
+            INSTANCE,
+            Some(&modrinth_pack("v1")),
+            Some(auto_subscription(false)),
+        )
+        .await;
+        save_state(&dir, &ledger_kept_away).await.unwrap();
+        let config = PetalfallConfig {
+            isolation_policy: petalfall_instance::IsolationPolicy::All,
+            ..PetalfallConfig::default()
+        };
+        let petalfall =
+            Petalfall::for_test(config, tmp.path().join("data"), tmp.path().to_path_buf())
+                .with_modrinth_base(server.uri())
+                .with_curseforge_base(server.uri());
+        let switches = SwitchState::default();
+        let cached = LatestOutcome::Checked {
+            newer: Some(candidate_brief("v2", "2026-01-10T00:00:00Z")),
+            other_line: None,
+            current_listed: true,
+            content_changed: false,
+        };
+        let res = petalfall
+            .pack_gate_with_budgets(
+                INSTANCE,
+                GateMode::Full,
+                GateInputs {
+                    revocations: Some(&revocations),
+                    switches: &switches,
+                    cached_latest: Some(&cached),
+                    platform_unreachable: None,
+                },
+                Duration::from_secs(2),
+                Duration::from_secs(5),
+                NOW_MS,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            res.verdict,
+            PackGateVerdict::Proceed {
+                notice: Some(PackGateNotice::NotVerified {
+                    version_label: "1.0.0".into(),
+                }),
+            }
+        );
+
+        // 3. can_roll_back_for：旧版备份含被吊销文件时返回 false；被吊销项若为 kept_away 则不误拦。
+        let backup_id = "1760000000000-pack";
+        let blob_path = backup_dir(&dir, backup_id).join("blobs").join("0.bak");
+        tokio::fs::create_dir_all(blob_path.parent().unwrap())
+            .await
+            .unwrap();
+        tokio::fs::write(&blob_path, b"old-bad-mod").await.unwrap();
+        let mut bad_backup_ledger = ledger_kept_away.clone();
+        bad_backup_ledger.files[0].kept_away = false;
+        let record = BackupRecord {
+            format: SYNC_BACKUP_FORMAT,
+            backup_id: backup_id.into(),
+            update_id: "1760000000000".into(),
+            class: Lenient::Known(BackupClass::Pack),
+            origin: Lenient::Known(BackupOrigin::Update),
+            created_at: 1_760_000_000_000,
+            version: Some(VersionRef {
+                version_id: "v0".into(),
+                version_number: Some("0.9.0".into()),
+                name: None,
+                published_at: None,
+            }),
+            replaced_by: Some("v1".into()),
+            files: vec![BackupFile {
+                path: "mods/removed-bad.jar".into(),
+                blob: "blobs/0.bak".into(),
+                mark: FileMark {
+                    sha1: bad_sha1.clone(),
+                    size: 11,
+                },
+                disabled: false,
+                extra: Default::default(),
+            }],
+            added: Vec::new(),
+            ledger_before: Some(bad_backup_ledger),
+            modpack_before: None,
+            instance_json_blob: None,
+            filled_lines_before: Default::default(),
+            extra: Default::default(),
+        };
+        save_backup_record(&dir, &record).await.unwrap();
+
+        let binding = Binding {
+            platform: Platform::Modrinth,
+            project_id: PROJECT.into(),
+        };
+        assert!(
+            !petalfall
+                .can_roll_back_for(
+                    &dir,
+                    &binding,
+                    Some("v1"),
+                    GateMode::Full,
+                    Some(&revocations),
+                    false,
+                    Duration::from_secs(2),
+                )
+                .await
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn update_modpack_rejects_revoked_override_jar_after_staging_without_touching_instance() {
+        let evil_jar_bytes = b"PK\x03\x04revoked-override-jar-payload";
+        let evil_sha1 = sha1_hex_bytes(evil_jar_bytes);
+        let pack_bytes =
+            mrpack_with_files(json!([]), &[("mods/evil-override.jar", evil_jar_bytes)]);
+        let pack_sha512 = sha512_hex_bytes(&pack_bytes);
+        let pack_sha1 = sha1_hex_bytes(&pack_bytes);
+
+        let server = MockServer::start().await;
+        let pack_url = format!("{}/pack-override.mrpack", server.uri());
+        Mock::given(method("HEAD"))
+            .and(path("/pack-override.mrpack"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("accept-ranges", "bytes")
+                    .insert_header("content-length", pack_bytes.len().to_string()),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/pack-override.mrpack"))
+            .respond_with(range_responder(pack_bytes.clone()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/version/v2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "v2",
+                "project_id": PROJECT,
+                "name": "Petal Pack v2",
+                "version_number": "2.0.0",
+                "version_type": "release",
+                "status": "listed",
+                "author_id": "author-1",
+                "date_published": "2026-01-10T00:00:00Z",
+                "game_versions": ["1.20.1"],
+                "loaders": ["fabric"],
+                "files": [{
+                    "hashes": { "sha1": pack_sha1, "sha512": pack_sha512 },
+                    "url": pack_url,
+                    "filename": "pack-2.0.0.mrpack",
+                    "primary": true,
+                    "size": pack_bytes.len()
+                }]
+            })))
+            .mount(&server)
+            .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = put_instance(
+            tmp.path(),
+            INSTANCE,
+            Some(&modrinth_pack("v1")),
+            Some(auto_subscription(false)),
+        )
+        .await;
+        let ledger = SyncState {
+            format: SYNC_STATE_FORMAT,
+            established: Lenient::Known(Established::Import),
+            established_at: NOW_MS,
+            pack: PackRecord {
+                platform: Some(Platform::Modrinth),
+                project_id: Some(PROJECT.into()),
+                version: Some(VersionRef {
+                    version_id: "v1".into(),
+                    version_number: Some("1.0.0".into()),
+                    name: None,
+                    published_at: Some("2026-01-01T00:00:00Z".into()),
+                }),
+                sha512: Some("00".repeat(64)),
+                size: Some(128),
+                hash_source: Lenient::Known(HashSource::Computed),
+                minecraft: "1.20.1".into(),
+                loader: Some(PackLoader {
+                    kind: PackLoaderKind::Fabric,
+                    version: "0.15.11".into(),
+                }),
+                extra: Default::default(),
+            },
+            files: Vec::new(),
+            extra: Default::default(),
+        };
+        save_state(&dir, &ledger).await.unwrap();
+
+        let config = PetalfallConfig {
+            isolation_policy: petalfall_instance::IsolationPolicy::All,
+            ..PetalfallConfig::default()
+        };
+        let revocations = std::sync::Arc::new(RevocationList {
+            serial: 1,
+            issued_at: "2026-12-20T00:00:00Z".into(),
+            projects: Vec::new(),
+            versions: Vec::new(),
+            hashes: vec![crate::revocation::RevokedHash {
+                sha1: Some(evil_sha1),
+                sha512: None,
+            }],
+            switches: Vec::new(),
+        });
+        let petalfall =
+            Petalfall::for_test(config, tmp.path().join("data"), tmp.path().to_path_buf())
+                .with_modrinth_base(server.uri())
+                .with_curseforge_base(server.uri())
+                .with_revocations(revocations);
+
+        // plan 阶段覆盖层 jar 仅有 crc32，尚未解包；update_modpack 暂存解包后实算 sha1 必须在落盘前拦截。
+        let planned = petalfall
+            .plan_modpack_update(INSTANCE, "v2", &PlanChoices::default(), None)
+            .await
+            .unwrap();
+        let confirmed: Vec<String> = planned.reasons.iter().map(ConfirmReason::key).collect();
+        let target = petalfall
+            .begin_modpack_update(INSTANCE, "v2")
+            .await
+            .unwrap();
+        let err = petalfall
+            .update_modpack(
+                INSTANCE,
+                target,
+                &crate::pack_sync::model::UpdateRequest {
+                    digest: planned.digest,
+                    confirmed,
+                    choices: PlanChoices::default(),
+                },
+                "task-evil-override",
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                CoreError::PackRevoked {
+                    ref id,
+                    scope: "file"
+                } if id == INSTANCE
+            ),
+            "{err:?}"
+        );
+        // 未落盘：覆盖层 jar 不在实例目录、未写应用日志、modpack.json 仍停留在 v1。
+        assert!(!dir.join("mods/evil-override.jar").exists());
+        assert!(
+            !crate::pack_sync::store::load_journal(&dir)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            read_instance_modpack(&dir)
+                .await
+                .unwrap()
+                .unwrap()
+                .version_id
+                .as_deref(),
+            Some("v1")
+        );
+    }
+
+    #[tokio::test]
+    async fn takedown_ack_is_version_bound_and_cleared_by_settle_subscription() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut sub = auto_subscription(false);
+        sub.delisted = Some(DelistSignal {
+            kind: Lenient::Known(DelistKind::Version),
+            version_id: "v1".into(),
+            seen_at: NOW_MS - 1000,
+            extra: Default::default(),
+        });
+        let dir = put_instance(tmp.path(), INSTANCE, Some(&modrinth_pack("v1")), Some(sub)).await;
+        let petalfall = facade(tmp.path(), "http://127.0.0.1:9");
+        let switches = SwitchState::default();
+
+        // 在 v1 上确认下架 -> 绑定到 v1。
+        let until = petalfall
+            .acknowledge_takedown(INSTANCE, NOW_MS)
+            .await
+            .unwrap();
+        let stored = load_subscription(&dir).await.unwrap().unwrap();
+        assert_eq!(stored.takedown_ack_until_ms, Some(until));
+        assert_eq!(stored.takedown_ack_version_id.as_deref(), Some("v1"));
+
+        // 切到 v2 且 v2 也下架（即使磁盘上仍残留 v1 的确认期）-> 不得静默放行，必须报 Takedown。
+        tokio::fs::write(
+            dir.join(PETALFALL_META_DIR).join("modpack.json"),
+            serde_json::to_vec(&modrinth_pack("v2")).unwrap(),
+        )
+        .await
+        .unwrap();
+        update_subscription(&dir, |s| {
+            s.delisted = Some(DelistSignal {
+                kind: Lenient::Known(DelistKind::Version),
+                version_id: "v2".into(),
+                seen_at: NOW_MS,
+                extra: Default::default(),
+            });
+        })
+        .await
+        .unwrap();
+        let res = petalfall
+            .pack_gate_with_budgets(
+                INSTANCE,
+                GateMode::LocalOnly,
+                GateInputs {
+                    revocations: None,
+                    switches: &switches,
+                    cached_latest: None,
+                    platform_unreachable: None,
+                },
+                Duration::from_secs(1),
+                Duration::from_secs(1),
+                NOW_MS + 1_000,
+            )
+            .await
+            .unwrap();
+        assert!(matches!(res.verdict, PackGateVerdict::Takedown { .. }));
+
+        // settle_subscription 换版时清零确认期。
+        let mut after_update = load_subscription(&dir).await.unwrap().unwrap();
+        assert!(after_update.takedown_ack_until_ms.is_some());
+        crate::pack_sync::task::settle_subscription(
+            &mut after_update,
+            &VersionRef {
+                version_id: "v3".into(),
+                version_number: Some("3.0.0".into()),
+                name: None,
+                published_at: Some("2026-02-01T00:00:00Z".into()),
+            },
+            false,
+            NOW_MS + 2_000,
+        );
+        assert_eq!(after_update.takedown_ack_until_ms, None);
+        assert_eq!(after_update.takedown_ack_version_id, None);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn takedown_local_decision_fetches_latest_online_and_filters_revoked_candidates() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/project/{PROJECT}/version")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+                "id": "v2",
+                "project_id": PROJECT,
+                "name": "Petal Pack v2",
+                "version_number": "2.0.0",
+                "version_type": "release",
+                "status": "listed",
+                "date_published": "2026-02-01T00:00:00Z",
+                "game_versions": ["1.20.1"],
+                "loaders": ["fabric"],
+                "files": [{
+                    "hashes": { "sha1": "aa".repeat(20), "sha512": "bb".repeat(64) },
+                    "url": "https://cdn.modrinth.com/pack.mrpack",
+                    "filename": "pack.mrpack",
+                    "primary": true,
+                    "size": 100
+                }]
+            }])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/version/v1"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/project/{PROJECT}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": PROJECT,
+                "title": "Petal Pack",
+                "description": "",
+                "project_type": "modpack",
+                "downloads": 100
+            })))
+            .mount(&server)
+            .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mut sub = auto_subscription(false);
+        sub.delisted = Some(DelistSignal {
+            kind: Lenient::Known(DelistKind::Version),
+            version_id: "v1".into(),
+            seen_at: NOW_MS - 1000,
+            extra: Default::default(),
+        });
+        put_instance(tmp.path(), INSTANCE, Some(&modrinth_pack("v1")), Some(sub)).await;
+        let petalfall = facade(tmp.path(), &server.uri());
+        let switches = SwitchState::default();
+
+        // 1. GateMode::Full + cached_latest=None -> 在线补查并带回 latest = v2 与 fresh_latest。
+        let res = petalfall
+            .pack_gate_with_budgets(
+                INSTANCE,
+                GateMode::Full,
+                GateInputs {
+                    revocations: None,
+                    switches: &switches,
+                    cached_latest: None,
+                    platform_unreachable: None,
+                },
+                Duration::from_secs(2),
+                Duration::from_secs(2),
+                NOW_MS,
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            res.verdict,
+            PackGateVerdict::Takedown {
+                latest: Some(ref choice),
+                ..
+            } if choice.version_id == "v2" && choice.version_label == "2.0.0"
+        ));
+        assert!(matches!(
+            res.fresh_latest,
+            Some(LatestOutcome::Withdrawn {
+                project_gone: false,
+                latest: Some(ref brief),
+            }) if brief.version_id == "v2"
+        ));
+
+        // 2. 若 v2 命中版本吊销 -> LocalDecision::Takedown（含缓存与在线）与 LatestOutcome::Withdrawn 均过滤为 None。
+        let v2_revoked = RevocationList {
+            serial: 1,
+            issued_at: "2026-12-20T00:00:00Z".into(),
+            projects: Vec::new(),
+            versions: vec![RevokedVersion {
+                platform: Platform::Modrinth,
+                project_id: PROJECT.into(),
+                version_id: "v2".into(),
+            }],
+            hashes: Vec::new(),
+            switches: Vec::new(),
+        };
+        let cached_withdrawn = LatestOutcome::Withdrawn {
+            project_gone: false,
+            latest: Some(candidate_brief("v2", "2026-02-01T00:00:00Z")),
+        };
+        let filtered_local = petalfall
+            .pack_gate_with_budgets(
+                INSTANCE,
+                GateMode::Full,
+                GateInputs {
+                    revocations: Some(&v2_revoked),
+                    switches: &switches,
+                    cached_latest: Some(&cached_withdrawn),
+                    platform_unreachable: None,
+                },
+                Duration::from_secs(2),
+                Duration::from_secs(2),
+                NOW_MS,
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            filtered_local.verdict,
+            PackGateVerdict::Takedown { latest: None, .. }
+        ));
+
+        // 清掉本地 delisted 后走 CheckOnline -> Withdrawn 分支，同样必须过滤已吊销的 v2。
+        update_subscription(&tmp.path().join("versions").join(INSTANCE), |s| {
+            s.delisted = None;
+        })
+        .await
+        .unwrap();
+        let filtered_online = petalfall
+            .pack_gate_with_budgets(
+                INSTANCE,
+                GateMode::Full,
+                GateInputs {
+                    revocations: Some(&v2_revoked),
+                    switches: &switches,
+                    cached_latest: Some(&cached_withdrawn),
+                    platform_unreachable: None,
+                },
+                Duration::from_secs(2),
+                Duration::from_secs(2),
+                NOW_MS,
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            filtered_online.verdict,
+            PackGateVerdict::Takedown { latest: None, .. }
+        ));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn first_byte_budget_fails_fast_when_tcp_listener_withholds_headers() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        // 接受 TCP 连接后挂起不写任何响应头，模拟黑洞/首字节卡死。
+        let holder = tokio::spawn(async move {
+            if let Ok((stream, _)) = listener.accept().await {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                drop(stream);
+            }
+        });
+
+        let tmp = tempfile::tempdir().unwrap();
+        put_instance(
+            tmp.path(),
+            INSTANCE,
+            Some(&modrinth_pack("v1")),
+            Some(auto_subscription(false)),
+        )
+        .await;
+        let petalfall = facade(tmp.path(), &format!("http://{addr}"));
+        let switches = SwitchState::default();
+
+        let started = std::time::Instant::now();
+        let result = petalfall
+            .pack_gate_with_all_budgets(
+                INSTANCE,
+                GateMode::Full,
+                GateInputs {
+                    revocations: None,
+                    switches: &switches,
+                    cached_latest: None,
+                    platform_unreachable: None,
+                },
+                Duration::from_millis(150),
+                Duration::from_secs(3),
+                Duration::from_secs(2),
+                NOW_MS,
+            )
+            .await
+            .unwrap();
+        let elapsed = started.elapsed();
+        holder.abort();
+
+        assert_eq!(
+            result.verdict,
+            PackGateVerdict::Proceed {
+                notice: Some(PackGateNotice::Unreachable {
+                    platform: Platform::Modrinth,
+                    reason: UnreachableReason::Network,
+                    version_label: "1.0.0".into(),
+                }),
+            }
+        );
+        assert_eq!(
+            result.unreachable,
+            Some((Platform::Modrinth, UnreachableReason::Network))
+        );
+        assert!(
+            elapsed < Duration::from_millis(1500),
+            "首字节超时应在 150ms 左右快速失败而非等满 3s latest_budget，实际耗时 {elapsed:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pack_gate_skips_subscription_write_if_instance_deleted_during_fetch_and_preserves_unreachable_reason()
+     {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = put_instance(
+            tmp.path(),
+            INSTANCE,
+            Some(&modrinth_pack("v1")),
+            Some(auto_subscription(false)),
+        )
+        .await;
+        let petalfall = facade(tmp.path(), "http://127.0.0.1:9");
+        let switches = SwitchState::default();
+
+        // 1. 不可达记忆期原样保留非 Network 原因（如 KeyMissing）。
+        let memo_res = petalfall
+            .pack_gate_with_budgets(
+                INSTANCE,
+                GateMode::Full,
+                GateInputs {
+                    revocations: None,
+                    switches: &switches,
+                    cached_latest: None,
+                    platform_unreachable: Some(UnreachableReason::KeyMissing),
+                },
+                Duration::from_secs(1),
+                Duration::from_secs(1),
+                NOW_MS,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            memo_res.verdict,
+            PackGateVerdict::Proceed {
+                notice: Some(PackGateNotice::Unreachable {
+                    platform: Platform::Modrinth,
+                    reason: UnreachableReason::KeyMissing,
+                    version_label: "1.0.0".into(),
+                }),
+            }
+        );
+
+        // 2. 联网检查期间实例目录被删：回写 subscription.json 前复核 same_instance_pack，不得复活残骸目录。
+        let server = MockServer::start().await;
+        let dir_to_delete = dir.clone();
+        Mock::given(method("GET"))
+            .and(path(format!("/project/{PROJECT}/version")))
+            .respond_with(move |_req: &wiremock::Request| {
+                let _ = std::fs::remove_dir_all(&dir_to_delete);
+                ResponseTemplate::new(404)
+            })
+            .mount(&server)
+            .await;
+        let petalfall = facade(tmp.path(), &server.uri());
+        let deleted_res = petalfall
+            .pack_gate_with_budgets(
+                INSTANCE,
+                GateMode::Full,
+                GateInputs {
+                    revocations: None,
+                    switches: &switches,
+                    cached_latest: None,
+                    platform_unreachable: None,
+                },
+                Duration::from_secs(2),
+                Duration::from_secs(2),
+                NOW_MS,
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            deleted_res.verdict,
+            PackGateVerdict::Takedown { .. }
+        ));
+        assert!(
+            !dir.exists(),
+            "实例被删后门禁不得重新创建残骸目录 {}",
+            dir.display()
+        );
     }
 }

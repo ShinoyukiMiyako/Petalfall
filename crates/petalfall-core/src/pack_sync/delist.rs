@@ -160,6 +160,7 @@ fn note_visibility(
                 .is_some_and(|signal| signal.version_id == current_version);
             if points_here {
                 subscription.delisted = None;
+                subscription.clear_takedown_ack();
             }
             return points_here;
         }
@@ -167,6 +168,10 @@ fn note_visibility(
         CurrentVisibility::ProjectGone => DelistKind::Project,
     };
     let mut changed = false;
+    let version_changed = subscription
+        .delisted
+        .as_ref()
+        .is_none_or(|signal| signal.version_id != current_version);
     let already = subscription.delisted.as_ref().is_some_and(|signal| {
         signal.version_id == current_version && signal.kind == Lenient::Known(kind)
     });
@@ -177,6 +182,9 @@ fn note_visibility(
             seen_at: now,
             extra: Default::default(),
         });
+        if version_changed {
+            subscription.clear_takedown_ack();
+        }
         changed = true;
     }
     if subscription.paused.is_none() {
@@ -692,5 +700,48 @@ mod tests {
 
         clear_platform_malware(dir.path(), "6048413").await.unwrap();
         assert_eq!(stored(dir.path()).await.platform_malware_version_id, None);
+    }
+
+    #[test]
+    fn note_visibility_clears_takedown_ack_on_clear_or_version_switch() {
+        let mut sub = Subscription::platform_default();
+        sub.delisted = Some(signal(DelistKind::Version, "v1", 100));
+        sub.paused = Some(pause(PauseReason::Delisted, 100));
+        sub.takedown_ack_until_ms = Some(999_999);
+        sub.takedown_ack_version_id = Some("v1".into());
+
+        // 同版本同类别重复记录：不改写也不清确认期。
+        assert!(!note_visibility(
+            &mut sub,
+            "v1",
+            CurrentVisibility::VersionGone,
+            200
+        ));
+        assert_eq!(sub.takedown_ack_until_ms, Some(999_999));
+        assert_eq!(sub.takedown_ack_version_id.as_deref(), Some("v1"));
+
+        // 切换到另一个下架版本 v2：清空旧版本确认期。
+        assert!(note_visibility(
+            &mut sub,
+            "v2",
+            CurrentVisibility::VersionGone,
+            300
+        ));
+        assert_eq!(sub.delisted.as_ref().unwrap().version_id, "v2");
+        assert_eq!(sub.takedown_ack_until_ms, None);
+        assert_eq!(sub.takedown_ack_version_id, None);
+
+        // v2 重新确认后恢复上架（Listed）：清 delisted 的同时清空确认期。
+        sub.takedown_ack_until_ms = Some(888_888);
+        sub.takedown_ack_version_id = Some("v2".into());
+        assert!(note_visibility(
+            &mut sub,
+            "v2",
+            CurrentVisibility::Listed,
+            400
+        ));
+        assert_eq!(sub.delisted, None);
+        assert_eq!(sub.takedown_ack_until_ms, None);
+        assert_eq!(sub.takedown_ack_version_id, None);
     }
 }
