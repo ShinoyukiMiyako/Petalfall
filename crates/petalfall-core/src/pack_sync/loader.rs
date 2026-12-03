@@ -199,6 +199,7 @@ mod tests {
                 sha1: None,
                 sha512: Some("ab".repeat(64)),
                 size: 1,
+                send_cdn_credential: false,
             },
             name: "测试包".into(),
             minecraft: minecraft.to_owned(),

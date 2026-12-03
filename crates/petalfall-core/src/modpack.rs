@@ -1760,6 +1760,13 @@ impl CurseForgeIndex {
                     project_id: reference.project_id.to_string(),
                     version_id: reference.file_id.to_string(),
                 })?;
+        if file.mod_id != reference.project_id {
+            return Err(CoreError::ModVersionNotFound {
+                platform: Platform::CurseForge.display_name(),
+                project_id: reference.project_id.to_string(),
+                version_id: reference.file_id.to_string(),
+            });
+        }
         if !is_safe_platform_file_name(&file.file_name) {
             return Err(CoreError::UnsafeFileName {
                 platform: Platform::CurseForge.display_name(),
@@ -9012,5 +9019,53 @@ pub(crate) mod tests {
             leftover.is_empty(),
             "CurseForge 下载缓存应清理干净：{leftover:?}"
         );
+    }
+
+    #[test]
+    fn curseforge_index_locate_rejects_mismatched_mod_id() {
+        let mut files = HashMap::new();
+        files.insert(
+            9001,
+            serde_json::from_value(serde_json::json!({
+                "id": 9001,
+                "modId": 999,
+                "displayName": "Spoofed",
+                "fileName": "spoofed.jar",
+                "releaseType": 1,
+                "hashes": [],
+                "fileLength": 16,
+                "downloadCount": 1,
+                "gameVersions": ["1.20.1"],
+                "dependencies": [],
+                "fileFingerprint": 1
+            }))
+            .unwrap(),
+        );
+        let mut projects = HashMap::new();
+        projects.insert(
+            100,
+            serde_json::from_value(serde_json::json!({
+                "id": 100,
+                "name": "Trusted",
+                "slug": "trusted",
+                "summary": "",
+                "classId": 6
+            }))
+            .unwrap(),
+        );
+        let index = CurseForgeIndex { files, projects };
+        let reference = petalfall_modpack::CurseForgeFileRef {
+            project_id: 100,
+            file_id: 9001,
+        };
+        let err = index.locate(&reference).unwrap_err();
+        assert!(matches!(
+            err,
+            CoreError::ModVersionNotFound {
+                platform: "CurseForge",
+                ref project_id,
+                ref version_id,
+            } if project_id == "100" && version_id == "9001"
+        ));
     }
 }

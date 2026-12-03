@@ -110,6 +110,8 @@ pub struct PackFile {
     /// 平台给出的包文件 SHA-512（小写十六进制）；CurseForge 平台不提供，为 `None`。
     pub sha512: Option<String>,
     pub size: u64,
+    /// 下载包本体时是否允许挂载 CurseForge CDN 凭据；仅官方文件对象或 `/download-url` 地址为真，推导地址为假。
+    pub send_cdn_credential: bool,
 }
 
 impl PackFile {
@@ -611,6 +613,7 @@ pub struct SyncStatus {
     pub minecraft: Option<String>,
     pub pack_sha512_known: bool,
     pub level: FollowLevel,
+    pub delay_24h: bool,
     pub paused: Option<Lenient<PauseReason>>,
     pub delisted: Option<DelistSignal>,
     pub modified_versions: Vec<String>,
@@ -791,6 +794,7 @@ mod tests {
                 sha1: sha1.map(str::to_owned),
                 sha512: sha512.map(str::to_owned),
                 size: 10,
+                send_cdn_credential: false,
             },
             name: "Pack".into(),
             minecraft: "1.21.1".into(),

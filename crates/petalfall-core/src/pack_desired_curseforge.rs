@@ -91,7 +91,7 @@ impl Petalfall {
         }
 
         let pack_url = match clean_url(pack_file.download_url.as_deref()) {
-            Some(url) => Some(url),
+            Some(url) => Some((url, true)),
             None => curseforge_fallback_url(
                 &client,
                 project_id,
@@ -101,61 +101,70 @@ impl Petalfall {
             )
             .await?
             .map(|fallback| match fallback {
-                FallbackUrl::Endpoint(url) | FallbackUrl::Derived(url) => url,
+                FallbackUrl::Endpoint(url) => (url, true),
+                // 推导 CDN 地址绝不挂 CurseForge 下载凭据。
+                FallbackUrl::Derived(url) => (url, false),
             }),
         };
 
-        let (pack_source, manifest, overrides, pack_size, resolved_url) = match pack_url {
-            Some(url) => {
-                let reader = self.open_remote_pack(&url, Platform::CurseForge).await?;
-                let overrides = reader.overrides()?;
-                let manifest = reader.manifest.clone();
-                let size = pack_file.file_length.unwrap_or(reader.total);
-                (
-                    DesiredPackSource::Remote(Box::new(reader)),
-                    manifest,
-                    overrides,
-                    size,
-                    url,
-                )
-            }
-            None => {
-                let blocked_err = single_blocked(&client, project_id, |project| {
-                    BlockedFile::new(project, &pack_file, pack_file.file_name.clone())
-                })
-                .await;
-                // 更新与计划流程只接受带 SHA-1 校验的认领副本，不退回 32 位指纹。
-                let Some(expected_sha1) = pack_file
-                    .sha1()
-                    .map(str::trim)
-                    .filter(|hex| !hex.is_empty())
-                else {
-                    return Err(blocked_err);
-                };
-                let (blocked, staged) = self.claimed_instead_of(blocked_err).await?;
-                let actual_sha1 = petalfall_base::fs::sha1_hex(&staged).await?;
-                if !actual_sha1.eq_ignore_ascii_case(expected_sha1) {
-                    return Err(CoreError::FileDistributionBlocked {
-                        files: vec![blocked],
-                    });
+        let (pack_source, manifest, overrides, pack_size, resolved_url, send_cdn_credential) =
+            match pack_url {
+                Some((url, send_cdn_credential)) => {
+                    let reader = self.open_remote_pack(&url, Platform::CurseForge).await?;
+                    let overrides = reader.overrides()?;
+                    let manifest = reader.manifest.clone();
+                    let size = pack_file.file_length.unwrap_or(reader.total);
+                    (
+                        DesiredPackSource::Remote(Box::new(reader)),
+                        manifest,
+                        overrides,
+                        size,
+                        url,
+                        send_cdn_credential,
+                    )
                 }
-                let archive = read_pack_blocking(staged.clone()).await?;
-                let meta = tokio::fs::metadata(&staged).await.map_err(|source| {
-                    petalfall_base::Error::Io {
-                        path: staged.clone(),
-                        source,
+                None => {
+                    let blocked_err = single_blocked(&client, project_id, |project| {
+                        let mut blocked =
+                            BlockedFile::new(project, &pack_file, pack_file.file_name.clone());
+                        // 更新与计划流程只接受带 SHA-1 校验的认领副本，清零 32 位指纹避免前端误认领后重试死循环。
+                        blocked.fingerprint = 0;
+                        blocked
+                    })
+                    .await;
+                    // 更新与计划流程只接受带 SHA-1 校验的认领副本，不退回 32 位指纹。
+                    let Some(expected_sha1) = pack_file
+                        .sha1()
+                        .map(str::trim)
+                        .filter(|hex| !hex.is_empty())
+                    else {
+                        return Err(blocked_err);
+                    };
+                    let (blocked, staged) = self.claimed_instead_of(blocked_err).await?;
+                    let actual_sha1 = petalfall_base::fs::sha1_hex(&staged).await?;
+                    if !actual_sha1.eq_ignore_ascii_case(expected_sha1) {
+                        return Err(CoreError::FileDistributionBlocked {
+                            files: vec![blocked],
+                        });
                     }
-                })?;
-                let size = pack_file.file_length.unwrap_or(meta.len());
-                (
-                    DesiredPackSource::Local(staged),
-                    archive.manifest,
-                    archive.overrides,
-                    size,
-                    String::new(),
-                )
-            }
-        };
+                    let archive = read_pack_blocking(staged.clone()).await?;
+                    let meta = tokio::fs::metadata(&staged).await.map_err(|source| {
+                        petalfall_base::Error::Io {
+                            path: staged.clone(),
+                            source,
+                        }
+                    })?;
+                    let size = pack_file.file_length.unwrap_or(meta.len());
+                    (
+                        DesiredPackSource::Local(staged),
+                        archive.manifest,
+                        archive.overrides,
+                        size,
+                        String::new(),
+                        false,
+                    )
+                }
+            };
 
         let RemoteFiles::CurseForge(refs) = &manifest.remote else {
             return Err(petalfall_modpack::Error::ManifestInvalid {
@@ -176,6 +185,13 @@ impl Petalfall {
                     "missing",
                 ));
             };
+            if file.mod_id != reference.project_id {
+                return Err(SyncError::VersionNotInProject {
+                    version_id: reference.file_id.to_string(),
+                    project_id: reference.project_id.to_string(),
+                }
+                .into());
+            }
             check_file_state(
                 reference.project_id,
                 reference.file_id,
@@ -210,6 +226,7 @@ impl Petalfall {
             &pack_file,
             &manifest,
             resolved_url,
+            send_cdn_credential,
             pack_size,
             files,
             refs.len(),
@@ -220,8 +237,8 @@ impl Petalfall {
 
     /// 批量补全 CurseForge 平台文件的工程标题与发布时刻，供计划阶段区分平台文件、配对改名更新与识别单 Mod 降级。
     ///
-    /// 任一平台批量请求失败时报 [`SyncError::Unverified`]；账本里已被删除或归档的历史文件在平台响应中缺席时
-    /// 仍保留其工程号与文件号，只缺省标题与发布时刻。
+    /// 任一平台批量请求失败时报 [`SyncError::Unverified`]；期望侧文件若实属其他工程直接拒收；
+    /// 账本里已被删除或归档的历史文件在平台响应中缺席时仍保留其工程号与文件号，只缺省标题与发布时刻。
     pub(crate) async fn curseforge_attribute(
         &self,
         targets: &CurseForgeAttributionTargets,
@@ -252,7 +269,8 @@ impl Petalfall {
             .into_iter()
             .collect();
 
-        let mut file_dates: HashMap<u32, String> = HashMap::with_capacity(file_ids.len());
+        let mut file_meta: HashMap<u32, (u32, Option<String>)> =
+            HashMap::with_capacity(file_ids.len());
         for batch in file_ids.chunks(ATTRIBUTION_BATCH) {
             let files = client.get_files(batch).await.map_err(|err| {
                 tracing::warn!(error = %err, "批量查询 CurseForge 文件归属元数据失败");
@@ -261,9 +279,8 @@ impl Petalfall {
                 })
             })?;
             for file in files {
-                if let Some(date) = file.file_date.filter(|date| !date.is_empty()) {
-                    file_dates.insert(file.id, date);
-                }
+                let date = file.file_date.filter(|date| !date.is_empty());
+                file_meta.insert(file.id, (file.mod_id, date));
             }
         }
 
@@ -282,22 +299,56 @@ impl Petalfall {
             }
         }
 
-        let build = |project_id: u32, file_id: u32| Attribution {
-            project_id: project_id.to_string(),
-            version_id: file_id.to_string(),
-            title: mod_titles.get(&project_id).cloned(),
-            published_at: file_dates.get(&file_id).cloned().unwrap_or_default(),
-        };
         let mut attributions = Attributions::default();
         for (key, project_id, file_id) in &targets.desired {
-            attributions
-                .desired
-                .insert(key.clone(), build(*project_id, *file_id));
+            let Some((actual_mod_id, date)) = file_meta.get(file_id) else {
+                return Err(SyncError::Unverified {
+                    what: ATTRIBUTION_WHAT.to_owned(),
+                }
+                .into());
+            };
+            if actual_mod_id != project_id {
+                return Err(SyncError::VersionNotInProject {
+                    version_id: file_id.to_string(),
+                    project_id: project_id.to_string(),
+                }
+                .into());
+            }
+            attributions.desired.insert(
+                key.clone(),
+                Attribution {
+                    project_id: project_id.to_string(),
+                    version_id: file_id.to_string(),
+                    title: mod_titles.get(project_id).cloned(),
+                    published_at: date.clone().unwrap_or_default(),
+                },
+            );
         }
         for (key, project_id, file_id) in &targets.ledger {
-            attributions
-                .ledger
-                .insert(key.clone(), build(*project_id, *file_id));
+            if let Some((actual_mod_id, _)) = file_meta.get(file_id)
+                && actual_mod_id != project_id
+            {
+                tracing::warn!(
+                    project_id,
+                    actual_mod_id,
+                    file_id,
+                    "账本记录的 CurseForge 文件与平台实际所属工程不符，忽略其归属信息"
+                );
+                continue;
+            }
+            let published_at = file_meta
+                .get(file_id)
+                .and_then(|(_, date)| date.clone())
+                .unwrap_or_default();
+            attributions.ledger.insert(
+                key.clone(),
+                Attribution {
+                    project_id: project_id.to_string(),
+                    version_id: file_id.to_string(),
+                    title: mod_titles.get(project_id).cloned(),
+                    published_at,
+                },
+            );
         }
         Ok(attributions)
     }
@@ -309,6 +360,7 @@ fn build_desired_state(
     pack_file: &CurseForgeFile,
     manifest: &PackManifest,
     pack_url: String,
+    send_cdn_credential: bool,
     pack_size: u64,
     files: Vec<DesiredFile>,
     remote_files: usize,
@@ -339,6 +391,7 @@ fn build_desired_state(
             sha1: pack_file.sha1().map(str::to_ascii_lowercase),
             sha512: None,
             size: pack_size,
+            send_cdn_credential,
         },
         name: manifest.name.clone(),
         minecraft: manifest.minecraft.clone(),
@@ -1364,7 +1417,225 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(backfill.pack.url, url);
+        assert!(backfill.pack.send_cdn_credential);
         assert_eq!(backfill.files.len(), 1);
         assert_eq!(backfill.files[0].path.as_str(), "mods/review.jar");
+    }
+
+    /// 清单引用文件的真实 `modId` 与声明的 `projectID` 不一致时，Target 与 Backfill 均拒收。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn rejects_referenced_file_belonging_to_different_project() {
+        let server = MockServer::start().await;
+        let manifest = cf_manifest(json!([
+            { "projectID": 100, "fileID": 1001, "required": true }
+        ]));
+        let pack = cf_pack_zip(&manifest, &[]);
+        let url = format!("{}{PACK_ROUTE}", server.uri());
+        mount_pack_file(
+            &server,
+            pack,
+            Some(url),
+            Some(file_status::APPROVED),
+            Some(true),
+        )
+        .await;
+        mount_batch(
+            &server,
+            vec![cf_file_json(
+                1001,
+                999,
+                "spoofed.jar",
+                Some(&"44".repeat(20)),
+                256,
+                Some("https://edge.forgecdn.net/files/1/1/spoofed.jar"),
+                Some(file_status::RELEASED),
+                Some(true),
+            )],
+            vec![cf_mod_json(100, "trusted", 6)],
+        )
+        .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = facade(&tmp, &server);
+        for purpose in [DesiredPurpose::Target, DesiredPurpose::Backfill] {
+            let err = petalfall
+                .curseforge_pack_desired(PACK_PROJECT, PACK_FILE_ID, purpose)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    CoreError::PackSync(SyncError::VersionNotInProject {
+                        ref version_id,
+                        ref project_id
+                    }) if version_id == "1001" && project_id == "100"
+                ),
+                "用途 {purpose:?} 应拒收伪造 projectID：{err:?}"
+            );
+        }
+    }
+
+    /// 批量归属查询同样复核期望侧文件的 `modId == project_id`，防止伪造工程号绕过来源信号。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn curseforge_attribute_rejects_desired_file_from_different_project() {
+        let server = MockServer::start().await;
+        mount_batch(
+            &server,
+            vec![cf_file_json(
+                2001,
+                888,
+                "evil.jar",
+                Some(&"55".repeat(20)),
+                128,
+                None,
+                Some(file_status::RELEASED),
+                Some(true),
+            )],
+            vec![cf_mod_json(100, "popular", 6)],
+        )
+        .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = facade(&tmp, &server);
+        let targets = CurseForgeAttributionTargets {
+            desired: vec![(PathKey::of("mods/evil.jar"), 100, 2001)],
+            ledger: Vec::new(),
+        };
+        let err = petalfall.curseforge_attribute(&targets).await.unwrap_err();
+        assert!(matches!(
+            err,
+            CoreError::PackSync(SyncError::VersionNotInProject {
+                ref version_id,
+                ref project_id
+            }) if version_id == "2001" && project_id == "100"
+        ));
+    }
+
+    /// 受限整合包本体走推导 CDN 地址时 `send_cdn_credential` 必须为假，避免下载时附带 `x-api-key`。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn derived_cdn_pack_url_disables_cdn_credential() {
+        let server = MockServer::start().await;
+        let manifest = cf_manifest(json!([]));
+        let pack = cf_pack_zip(&manifest, &[]);
+        let derived_path = "/files/5001/0/pack.zip";
+        let pack_sha1 = sha1_hex(&pack);
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/v1/mods/{PACK_PROJECT}/files/{PACK_FILE_ID}"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": cf_file_json(
+                    PACK_FILE_ID,
+                    PACK_PROJECT,
+                    "pack.zip",
+                    Some(&pack_sha1),
+                    pack.len() as u64,
+                    None,
+                    Some(file_status::APPROVED),
+                    Some(true),
+                )
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/v1/mods/{PACK_PROJECT}/files/{PACK_FILE_ID}/download-url"
+            )))
+            .respond_with(ResponseTemplate::new(403))
+            .mount(&server)
+            .await;
+        let bytes = Arc::new(pack);
+        let head_bytes = Arc::clone(&bytes);
+        Mock::given(method("HEAD"))
+            .and(path(derived_path))
+            .respond_with(move |_req: &wiremock::Request| {
+                ResponseTemplate::new(200)
+                    .insert_header("content-length", head_bytes.len().to_string())
+                    .insert_header("accept-ranges", "bytes")
+            })
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(derived_path))
+            .respond_with(RangeServer { body: bytes })
+            .mount(&server)
+            .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = crate::PetalfallConfig {
+            download_restricted_curseforge_files: true,
+            ..crate::PetalfallConfig::default()
+        };
+        let petalfall = Petalfall::for_test(cfg, tmp.path().join("data"), tmp.path().join("game"))
+            .with_curseforge_base(server.uri())
+            .with_curseforge_cdn_base(server.uri())
+            .with_curseforge_key("cf-test-key");
+
+        let desired = petalfall
+            .curseforge_pack_desired(PACK_PROJECT, PACK_FILE_ID, DesiredPurpose::Target)
+            .await
+            .unwrap();
+        assert_eq!(desired.pack.url, format!("{}{derived_path}", server.uri()));
+        assert!(
+            !desired.pack.send_cdn_credential,
+            "推导 CDN 地址不得允许挂载 CurseForge 下载凭据"
+        );
+    }
+
+    /// 受限整合包本体缺 SHA-1 时返回的 `BlockedFile.fingerprint` 必须置 0，防止前端按 32 位指纹认领后重试死循环。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn blocked_pack_archive_zeroes_fingerprint_to_prevent_fingerprint_only_claim() {
+        let server = MockServer::start().await;
+        let mut file_json = cf_file_json(
+            PACK_FILE_ID,
+            PACK_PROJECT,
+            "restricted.zip",
+            None,
+            1024,
+            None,
+            Some(file_status::APPROVED),
+            Some(true),
+        );
+        file_json["fileFingerprint"] = json!(987_654_321u64);
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/v1/mods/{PACK_PROJECT}/files/{PACK_FILE_ID}"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": file_json })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/v1/mods/{PACK_PROJECT}/files/{PACK_FILE_ID}/download-url"
+            )))
+            .respond_with(ResponseTemplate::new(403))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/v1/mods/{PACK_PROJECT}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({ "data": cf_mod_json(PACK_PROJECT, "restricted-pack", 4471) }),
+            ))
+            .mount(&server)
+            .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = facade(&tmp, &server);
+        let err = petalfall
+            .curseforge_pack_desired(PACK_PROJECT, PACK_FILE_ID, DesiredPurpose::Target)
+            .await
+            .unwrap_err();
+        match err {
+            CoreError::FileDistributionBlocked { files } => {
+                assert_eq!(files.len(), 1);
+                assert_eq!(files[0].file_id, PACK_FILE_ID);
+                assert_eq!(files[0].sha1, None);
+                assert_eq!(
+                    files[0].fingerprint, 0,
+                    "受限包本体清单项必须清零 32 位指纹"
+                );
+            }
+            other => panic!("期望 FileDistributionBlocked，实际：{other:?}"),
+        }
     }
 }

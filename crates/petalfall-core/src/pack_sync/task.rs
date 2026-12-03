@@ -26,7 +26,7 @@ use super::model::{
 use super::planner::{self, PlanInput};
 use super::policy::DISABLED_SUFFIX;
 use super::probe::{ProbeSource, needs_local};
-use super::staging::{discard_staging, sweep_stale_staging};
+use super::staging::{StagedPack, discard_staging, sweep_stale_staging};
 use super::store::{
     self, HistoryKind, JournalKind, Lenient, ModifiedVersion, Pause, PauseReason, Subscription,
     SyncState,
@@ -122,7 +122,7 @@ impl Petalfall {
             ledger,
             backfilled,
             staging,
-            pack_path,
+            staged_pack,
         } = computed;
         let unconfirmed = summary::unconfirmed(&planned.reasons, &request.confirmed);
         if planned.digest != request.digest || !unconfirmed.is_empty() {
@@ -138,7 +138,7 @@ impl Petalfall {
             reasons,
             ..
         } = planned;
-        let pack_path = pack_path.expect("更新任务复核计划时总先把整包下到暂存区");
+        let staged_pack = staged_pack.expect("更新任务复核计划时总先把整包下到暂存区");
         let loader_moves = !matches!(plan.line_change, LineChange::Same);
         let announcer = PhaseAnnouncer::resume(
             events,
@@ -156,7 +156,7 @@ impl Petalfall {
 
         announcer.enter(InstallPhase::ModpackSyncFetch);
         let staged = self
-            .stage_files(&staging, &pack_path, &plan, &desired, events)
+            .stage_files(&staging, &staged_pack.path, &plan, &desired, events)
             .await?;
         let loader = if loader_moves {
             let report_phase = |phase| announcer.enter(phase);
@@ -185,6 +185,7 @@ impl Petalfall {
                     kind: JournalKind::Update,
                     plan: &plan,
                     staged: &staged,
+                    staged_pack: Some(&staged_pack),
                     staging: &staging,
                     loader: loader.as_ref(),
                     ledger_before: Some(&ledger),
@@ -351,8 +352,8 @@ struct Computed {
     ledger: SyncState,
     backfilled: bool,
     staging: StagingDir,
-    /// 整包已在暂存区时的位置。
-    pack_path: Option<PathBuf>,
+    /// 整包已在暂存区时的位置与本地算出的 SHA-512。
+    staged_pack: Option<StagedPack>,
 }
 
 /// 计划命令与更新任务共用的一次计划：补账（需要时）→ 对盘 → 平台归属 → 内容核对 → 合并，再出理由、摘要与哈希。
@@ -367,10 +368,10 @@ async fn compute_plan(
     let version_dir = bound.version_dir.as_path();
     sweep_stale_staging(version_dir, SystemTime::now()).await;
     let staging = StagingDir::for_target(version_dir, desired);
-    let mut pack_path = match content {
+    let mut staged_pack = match content {
         ContentSource::Staged => Some(
             petalfall
-                .stage_pack(&staging, &desired.pack, events)
+                .stage_pack_verified(&staging, &desired.pack, events)
                 .await?,
         ),
         ContentSource::Remote(_) | ContentSource::Local(_) => None,
@@ -461,18 +462,24 @@ async fn compute_plan(
                     .await?
             }
             _ => {
-                let path = match pack_path.take() {
-                    Some(path) => path,
+                let staged = match staged_pack.take() {
+                    Some(staged) => staged,
                     None => {
                         petalfall
-                            .stage_pack(&staging, &desired.pack, events)
+                            .stage_pack_verified(&staging, &desired.pack, events)
                             .await?
                     }
                 };
                 let gates = petalfall
-                    .probe_pack_content(desired, &keys, ProbeSource::Local(&path), &staging, events)
+                    .probe_pack_content(
+                        desired,
+                        &keys,
+                        ProbeSource::Local(&staged.path),
+                        &staging,
+                        events,
+                    )
                     .await?;
-                pack_path = Some(path);
+                staged_pack = Some(staged);
                 gates
             }
         }
@@ -513,7 +520,7 @@ async fn compute_plan(
         ledger,
         backfilled,
         staging,
-        pack_path,
+        staged_pack,
     })
 }
 
@@ -2072,5 +2079,245 @@ mod tests {
             Lenient::Known(Provenance::Bundled)
         );
         assert_eq!(bundled_entry.project_id, None);
+    }
+
+    /// CurseForge 完整就地更新后，暂存阶段本地算出的包文件 SHA-512 必须回填进 `sync-state.json`，
+    /// 使 `modpack_sync_status` 返回 `pack_sha512_known = true` 且 `pack_version_link` 附带 `#petalfall-pack=`。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn curseforge_update_persists_computed_pack_sha512_and_enables_hashed_link() {
+        use crate::pack_sync::store::HashSource;
+        use petalfall_modplatform::file_status;
+        use sha2::Sha512;
+
+        let server = MockServer::start().await;
+        let cf_zip = |version: &str, files: serde_json::Value, overrides: &[(&str, &str)]| {
+            let manifest = serde_json::json!({
+                "minecraft": { "version": "test", "modLoaders": [] },
+                "manifestType": "minecraftModpack",
+                "manifestVersion": 1,
+                "name": "测试 CF 落盘包",
+                "version": version,
+                "files": files,
+                "overrides": "overrides"
+            });
+            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            let options = zip::write::SimpleFileOptions::default();
+            writer.start_file("manifest.json", options).unwrap();
+            writer
+                .write_all(&serde_json::to_vec(&manifest).unwrap())
+                .unwrap();
+            for (rel, body) in overrides {
+                writer
+                    .start_file(format!("overrides/{rel}"), options)
+                    .unwrap();
+                writer.write_all(body.as_bytes()).unwrap();
+            }
+            writer.finish().unwrap().into_inner()
+        };
+
+        let pack_v1 = cf_zip(
+            "1.0.0",
+            serde_json::json!([{ "projectID": 911, "fileID": 9101, "required": true }]),
+            &[("config/keep1.toml", "a=1"), ("config/keep2.toml", "b=2")],
+        );
+        let pack_v2 = cf_zip(
+            "1.1.0",
+            serde_json::json!([{ "projectID": 911, "fileID": 9102, "required": true }]),
+            &[("config/keep1.toml", "a=1"), ("config/keep2.toml", "b=2")],
+        );
+        let expected_v2_sha512 = hex(&Sha512::digest(&pack_v2));
+        let expected_v2_size = pack_v2.len() as u64;
+
+        let mount_cf_pack = |file_id: u32, date: &'static str, pack: Vec<u8>| {
+            let server = &server;
+            async move {
+                let len = pack.len();
+                let sha1 = hex(&Sha1::digest(&pack));
+                let edge = format!("/edge/cf-persist-{file_id}.zip");
+                let media = format!("/media/cf-persist-{file_id}.zip");
+                Mock::given(method("GET"))
+                    .and(path(format!("/v1/mods/720/files/{file_id}")))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                        "data": {
+                            "id": file_id,
+                            "modId": 720,
+                            "displayName": format!("Pack {file_id}"),
+                            "fileName": format!("pack-{file_id}.zip"),
+                            "releaseType": 1,
+                            "hashes": [{ "value": sha1, "algo": 1 }],
+                            "fileDate": date,
+                            "fileLength": len,
+                            "downloadCount": 10,
+                            "downloadUrl": format!("{}{edge}", server.uri()),
+                            "gameVersions": ["test"],
+                            "dependencies": [],
+                            "fileFingerprint": 1,
+                            "fileStatus": file_status::APPROVED,
+                            "isAvailable": true
+                        }
+                    })))
+                    .mount(server)
+                    .await;
+                mount_edge_cdn(server, &edge, &media, pack).await;
+            }
+        };
+        mount_cf_pack(7201, "2026-01-01T00:00:00Z", pack_v1).await;
+        mount_cf_pack(7202, "2026-02-01T00:00:00Z", pack_v2).await;
+
+        let mod_v1 = b"mod-v1-bytes";
+        let mod_v2 = b"mod-v2-bytes";
+        Mock::given(method("GET"))
+            .and(path("/files/mod-2.0.jar"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(mod_v2.to_vec()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/720"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {
+                    "id": 720,
+                    "name": "测试 CF 落盘包",
+                    "slug": "cf-persist-pack",
+                    "summary": "",
+                    "classId": 4471
+                }
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/mods/files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [
+                    {
+                        "id": 9101,
+                        "modId": 911,
+                        "displayName": "Mod 1.0",
+                        "fileName": "mod-1.0.jar",
+                        "releaseType": 1,
+                        "hashes": [{ "value": hex(&Sha1::digest(mod_v1)), "algo": 1 }],
+                        "fileDate": "2026-01-01T00:00:00Z",
+                        "fileLength": mod_v1.len(),
+                        "downloadCount": 100,
+                        "downloadUrl": format!("{}/files/mod-1.0.jar", server.uri()),
+                        "gameVersions": ["test"],
+                        "dependencies": [],
+                        "fileFingerprint": 1,
+                        "fileStatus": file_status::RELEASED,
+                        "isAvailable": true
+                    },
+                    {
+                        "id": 9102,
+                        "modId": 911,
+                        "displayName": "Mod 2.0",
+                        "fileName": "mod-2.0.jar",
+                        "releaseType": 1,
+                        "hashes": [{ "value": hex(&Sha1::digest(mod_v2)), "algo": 1 }],
+                        "fileDate": "2026-01-20T00:00:00Z",
+                        "fileLength": mod_v2.len(),
+                        "downloadCount": 100,
+                        "downloadUrl": format!("{}/files/mod-2.0.jar", server.uri()),
+                        "gameVersions": ["test"],
+                        "dependencies": [],
+                        "fileFingerprint": 2,
+                        "fileStatus": file_status::RELEASED,
+                        "isAvailable": true
+                    }
+                ]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/mods"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [
+                    { "id": 911, "name": "Demo Mod", "slug": "demo-mod", "summary": "", "classId": 6 }
+                ]
+            })))
+            .mount(&server)
+            .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_on(tmp.path(), &server)
+            .with_curseforge_base(server.uri())
+            .with_curseforge_key("cf-key");
+        let dir = petalfall.game_dir().join("versions").join("CF落盘");
+        write_version(petalfall.game_dir(), "CF落盘", &vanilla_json("CF落盘"));
+        petalfall_instance::VersionSettingsStore::for_version_dir(&dir)
+            .save(&petalfall_instance::VersionSettings {
+                isolation: petalfall_instance::IsolationOverride::Enabled,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        put(&dir.join("mods/mod-1.0.jar"), mod_v1);
+        put(&dir.join("config/keep1.toml"), b"a=1");
+        put(&dir.join("config/keep2.toml"), b"b=2");
+        crate::modpack::write_instance_modpack(
+            &dir,
+            &InstanceModpack {
+                schema: 1,
+                format: PackFormat::CurseForge,
+                platform: Some(Platform::CurseForge),
+                project_id: Some("720".into()),
+                version_id: Some("7201".into()),
+                name: "测试 CF 落盘包".into(),
+                version: Some("1.0.0".into()),
+                minecraft: "test".into(),
+                loader: None,
+                remote_files: 1,
+                override_files: 2,
+                installed_at: 0,
+                recommended_ram_mb: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let planned = petalfall
+            .plan_modpack_update("CF落盘", "7202", &PlanChoices::default(), None)
+            .await
+            .unwrap();
+        assert!(planned.reasons.is_empty(), "{:?}", planned.reasons);
+        let target = petalfall
+            .begin_modpack_update("CF落盘", "7202")
+            .await
+            .unwrap();
+        petalfall
+            .update_modpack(
+                "CF落盘",
+                target,
+                &UpdateRequest {
+                    digest: planned.digest,
+                    confirmed: Vec::new(),
+                    choices: PlanChoices::default(),
+                },
+                "task-cf-sha512",
+                None,
+            )
+            .await
+            .unwrap();
+
+        let saved = store::load_state(&dir)
+            .await
+            .unwrap()
+            .expect("更新后应有账本");
+        assert_eq!(
+            saved.pack.sha512.as_deref(),
+            Some(expected_v2_sha512.as_str())
+        );
+        assert_eq!(saved.pack.size, Some(expected_v2_size));
+        assert_eq!(saved.pack.hash_source, Lenient::Known(HashSource::Computed));
+
+        let status = petalfall.modpack_sync_status("CF落盘").await.unwrap();
+        assert!(status.pack_sha512_known);
+
+        let link = petalfall.pack_version_link("CF落盘").await.unwrap();
+        assert!(link.hashed);
+        assert!(
+            link.url
+                .ends_with(&format!("#petalfall-pack={}", &expected_v2_sha512[..32])),
+            "版本链接应携带前 32 位十六进制包哈希：{}",
+            link.url
+        );
     }
 }

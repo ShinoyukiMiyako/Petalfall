@@ -241,6 +241,7 @@ mod tests {
                 sha1: Some("0123456789abcdef0123456789abcdef01234567".into()),
                 sha512: Some("cd".repeat(64)),
                 size: 4096,
+                send_cdn_credential: false,
             },
             name: "Petal Pack".into(),
             minecraft: "1.20.1".into(),

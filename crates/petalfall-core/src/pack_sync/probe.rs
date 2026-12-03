@@ -715,6 +715,7 @@ mod tests {
                 sha1: None,
                 sha512: Some("0".repeat(128)),
                 size: 0,
+                send_cdn_credential: false,
             },
             name: "测试包".into(),
             minecraft: "1.21.1".into(),

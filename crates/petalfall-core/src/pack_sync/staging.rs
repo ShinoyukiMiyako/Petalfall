@@ -142,7 +142,9 @@ impl Petalfall {
             if let Some(sha1) = non_empty(pack.sha1.as_deref()) {
                 task = task.with_sha1(sha1.to_ascii_lowercase());
             }
-            if let Some(credential) = self.pack_cdn_credential(url)? {
+            if pack.send_cdn_credential
+                && let Some(credential) = self.pack_cdn_credential(url)?
+            {
                 task = task.with_credential(credential);
             }
             self.download_remote(
@@ -979,6 +981,7 @@ mod tests {
             sha1: Some(hex(bytes, ChecksumAlgo::Sha1)),
             sha512: Some(hex(bytes, ChecksumAlgo::Sha512)),
             size: bytes.len() as u64,
+            send_cdn_credential: false,
         }
     }
 
@@ -1031,6 +1034,7 @@ mod tests {
                 sha1: None,
                 sha512: Some("0123abcd".repeat(16)),
                 size: 0,
+                send_cdn_credential: false,
             },
             name: "测试包".into(),
             minecraft: "1.21.1".into(),
@@ -1666,6 +1670,7 @@ mod tests {
             sha1: Some(hex(&bytes, ChecksumAlgo::Sha1)),
             sha512: None,
             size: bytes.len() as u64,
+            send_cdn_credential: true,
         };
         let want = curseforge_desired("500001", pack.clone(), Vec::new());
         let staging = StagingDir::for_target(&version_dir(tmp.path()), &want);
@@ -1688,6 +1693,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn derived_curseforge_pack_never_sends_api_key_even_on_cdn_scope() {
+        use wiremock::matchers::header_exists;
+
+        let cdn = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let bytes = b"PK\x03\x04 derived curseforge pack payload".to_vec();
+        // 只要请求携带了 x-api-key 即判失败，确认推导 CDN 地址绝不挂下载凭据。
+        Mock::given(method("GET"))
+            .and(path("/files/500/2/derived-pack.zip"))
+            .and(header_exists("x-api-key"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&cdn)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/files/500/2/derived-pack.zip"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.clone()))
+            .expect(1)
+            .mount(&cdn)
+            .await;
+
+        let petalfall = facade(tmp.path(), PetalfallConfig::default())
+            .with_curseforge_key("cf-pack-key")
+            .with_curseforge_cdn_scope(local_cdn_scope(&cdn));
+        let pack = PackFile {
+            url: format!("{}/files/500/2/derived-pack.zip", cdn.uri()),
+            file_name: "derived-pack.zip".into(),
+            sha1: Some(hex(&bytes, ChecksumAlgo::Sha1)),
+            sha512: None,
+            size: bytes.len() as u64,
+            send_cdn_credential: false,
+        };
+        let want = curseforge_desired("500009", pack.clone(), Vec::new());
+        let staging = StagingDir::for_target(&version_dir(tmp.path()), &want);
+
+        let staged = petalfall
+            .stage_pack_verified(&staging, &pack, None)
+            .await
+            .unwrap();
+        assert_eq!(staged.sha512, hex(&bytes, ChecksumAlgo::Sha512));
+        assert_eq!(staged.size, bytes.len() as u64);
+    }
+
+    #[tokio::test]
     async fn curseforge_pack_with_mismatched_sha1_is_deleted() {
         let server = MockServer::start().await;
         let tmp = tempfile::tempdir().unwrap();
@@ -1706,6 +1755,7 @@ mod tests {
             sha1: Some("ab".repeat(20)),
             sha512: None,
             size: bytes.len() as u64,
+            send_cdn_credential: false,
         };
         let want = curseforge_desired("500002", pack.clone(), Vec::new());
         let staging = StagingDir::for_target(&version_dir(tmp.path()), &want);
@@ -1760,6 +1810,7 @@ mod tests {
             sha1: Some(hex(&bytes, ChecksumAlgo::Sha1)),
             sha512: None,
             size: bytes.len() as u64,
+            send_cdn_credential: false,
         };
         let want = curseforge_desired("600123", pack.clone(), Vec::new());
         let staging = StagingDir::for_target(&version_dir(tmp.path()), &want);
@@ -1788,6 +1839,7 @@ mod tests {
             sha1: None,
             sha512: None,
             size: bytes.len() as u64,
+            send_cdn_credential: false,
         };
         let staging_no_hash = StagingDir {
             root: tmp.path().join("staging-no-hash").join("600123"),
@@ -1810,6 +1862,7 @@ mod tests {
             sha1: Some(hex(&bytes, ChecksumAlgo::Sha1)),
             sha512: None,
             size: bytes.len() as u64,
+            send_cdn_credential: false,
         };
         let staging_traversal = StagingDir {
             root: tmp.path().join("staging-traversal").join("600124"),
@@ -1913,6 +1966,7 @@ mod tests {
             sha1: Some("11".repeat(20)),
             sha512: None,
             size: 1,
+            send_cdn_credential: false,
         };
         let want = curseforge_desired(
             "700001",
@@ -2043,6 +2097,7 @@ mod tests {
             sha1: Some("22".repeat(20)),
             sha512: None,
             size: 1,
+            send_cdn_credential: false,
         };
         let want = curseforge_desired(
             "700002",

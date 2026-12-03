@@ -190,6 +190,7 @@ pub struct ModpackSyncStatusDto {
     pub pack_sha512_known: bool,
     /// none | prompt | auto
     pub level: &'static str,
+    pub delay_24h: bool,
     /// rollback | downgrade | delisted | team_changed | unknown
     pub paused: Option<&'static str>,
     pub delisted: Option<DelistSignalDto>,
@@ -218,6 +219,7 @@ impl From<SyncStatus> for ModpackSyncStatusDto {
             loader: status.loader,
             pack_sha512_known: status.pack_sha512_known,
             level: level_label(status.level),
+            delay_24h: status.delay_24h,
             paused: status
                 .paused
                 .as_ref()
@@ -1431,6 +1433,7 @@ mod tests {
             minecraft: Some("1.21.1".into()),
             pack_sha512_known: true,
             level: FollowLevel::Prompt,
+            delay_24h: true,
             paused: Some(Lenient::Known(PauseReason::TeamChanged)),
             delisted: Some(DelistSignal {
                 kind: Lenient::Known(DelistKind::Project),
@@ -1481,6 +1484,7 @@ mod tests {
                 "loader": { "kind": "fabric", "version": "0.16.14" },
                 "pack_sha512_known": true,
                 "level": "prompt",
+                "delay_24h": true,
                 "paused": "team_changed",
                 "delisted": { "kind": "project", "version_id": "Ver12345", "seen_at": 1_767_229_200_000u64 },
                 "modified_versions": ["Ver12345"],
@@ -1510,6 +1514,7 @@ mod tests {
             minecraft: None,
             pack_sha512_known: false,
             level: FollowLevel::None,
+            delay_24h: false,
             paused: Some(Lenient::Unknown("maintainer_revoked".into())),
             delisted: Some(DelistSignal {
                 kind: Lenient::Unknown("organization".into()),
@@ -1530,6 +1535,7 @@ mod tests {
         };
         let dto = serde_json::to_value(ModpackSyncStatusDto::from(status)).unwrap();
         assert_eq!(dto["ledger"], "unknown");
+        assert_eq!(dto["delay_24h"], false);
         assert_eq!(dto["paused"], "unknown");
         assert_eq!(dto["delisted"]["kind"], "unknown");
         assert_eq!(dto["pending"]["kind"], "unknown");

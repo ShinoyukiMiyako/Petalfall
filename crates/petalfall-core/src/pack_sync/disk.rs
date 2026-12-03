@@ -721,6 +721,7 @@ mod tests {
                 sha1: None,
                 sha512: Some("ab".repeat(64)),
                 size: 1,
+                send_cdn_credential: false,
             },
             name: "Pack".into(),
             minecraft: "1.21.1".into(),

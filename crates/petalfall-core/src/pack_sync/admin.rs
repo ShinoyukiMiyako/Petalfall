@@ -65,6 +65,9 @@ impl Petalfall {
                 .as_ref()
                 .is_some_and(|state| state.pack.sha512.is_some()),
             level: follow_level(subscription.as_ref(), &modpack),
+            delay_24h: subscription
+                .as_ref()
+                .is_some_and(|subscription| subscription.delay_24h),
             paused: subscription
                 .as_ref()
                 .and_then(|subscription| subscription.paused.as_ref())
@@ -1926,5 +1929,28 @@ mod tests {
             .map(|m| m.file_name.as_str())
             .collect();
         assert_eq!(names, vec!["a.jar", "new.jar"]);
+    }
+
+    #[tokio::test]
+    async fn status_reflects_delay_24h_toggle() {
+        let fx = fixture(OFFLINE).await;
+        updated_instance(&fx.dir).await;
+
+        let initial = fx.petalfall.modpack_sync_status(INSTANCE).await.unwrap();
+        assert!(!initial.delay_24h);
+
+        fx.petalfall
+            .set_auto_follow_delay(INSTANCE, true)
+            .await
+            .unwrap();
+        let enabled = fx.petalfall.modpack_sync_status(INSTANCE).await.unwrap();
+        assert!(enabled.delay_24h);
+
+        fx.petalfall
+            .set_auto_follow_delay(INSTANCE, false)
+            .await
+            .unwrap();
+        let disabled = fx.petalfall.modpack_sync_status(INSTANCE).await.unwrap();
+        assert!(!disabled.delay_24h);
     }
 }

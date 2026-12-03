@@ -18,11 +18,12 @@ use super::model::{
     StashClass, SyncOutcome,
 };
 use super::policy::DISABLED_SUFFIX;
+use super::staging::StagedPack;
 use super::steps::{INSTANCE_JSON_TARGET, StepContext, forward};
 use super::store::{
-    ApplyJournal, BackupClass, BackupFile, BackupOrigin, BackupRecord, HistoryEntry, JournalKind,
-    JournalStep, Lenient, SYNC_BACKUP_FORMAT, SYNC_BACKUPS_DIR, SYNC_JOURNAL_FORMAT, SyncState,
-    append_history_once, remove_journal, save_backup_record, save_journal, save_state,
+    ApplyJournal, BackupClass, BackupFile, BackupOrigin, BackupRecord, HashSource, HistoryEntry,
+    JournalKind, JournalStep, Lenient, SYNC_BACKUP_FORMAT, SYNC_BACKUPS_DIR, SYNC_JOURNAL_FORMAT,
+    SyncState, append_history_once, remove_journal, save_backup_record, save_journal, save_state,
 };
 use crate::error::Result;
 use crate::game_lang::{
@@ -40,6 +41,7 @@ pub struct JournalInputs<'a> {
     pub kind: JournalKind,
     pub plan: &'a Plan,
     pub staged: &'a StagedSet,
+    pub staged_pack: Option<&'a StagedPack>,
     pub staging: &'a StagingDir,
     pub loader: Option<&'a LoaderPrep>,
     pub ledger_before: Option<&'a SyncState>,
@@ -165,6 +167,19 @@ pub async fn build_journal(
     }
 
     let mut ledger_after = plan.ledger_after.clone();
+    if let Some(staged_pack) = inputs.staged_pack {
+        // 平台未提供包文件 SHA-512（如 CurseForge）时回填暂存阶段本地算出的值，确保账本非空。
+        if ledger_after
+            .pack
+            .sha512
+            .as_deref()
+            .is_none_or(str::is_empty)
+        {
+            ledger_after.pack.sha512 = Some(staged_pack.sha512.clone());
+        }
+        ledger_after.pack.size = Some(staged_pack.size);
+        ledger_after.pack.hash_source = Lenient::Known(HashSource::Computed);
+    }
     for file in &mut ledger_after.files {
         if let Some(landed) = landed.get(&PathKey::of(&file.path)) {
             file.written = landed.written.clone();
@@ -642,6 +657,7 @@ mod tests {
                 sha1: None,
                 sha512: Some("abcdef12".repeat(16)),
                 size: 4096,
+                send_cdn_credential: false,
             },
             name: "樱花整合包（新名）".into(),
             minecraft: "1.21.4".into(),
@@ -803,6 +819,7 @@ mod tests {
                     kind: JournalKind::Update,
                     plan: &plan,
                     staged: &self.staged,
+                    staged_pack: None,
                     staging: &self.staging,
                     loader: self.loader.as_ref(),
                     ledger_before: Some(&ledger_before),
