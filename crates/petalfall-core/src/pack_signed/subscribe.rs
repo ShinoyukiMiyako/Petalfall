@@ -7,9 +7,9 @@
 //!   失败清理），强制写 `IsolationOverride::Enabled`，写 `pack-sync-signed.json`（`applied: None`）与 `seen`，
 //!   不写 `modpack.json`；勾选的固定服务器合并进配置且不重复添加。
 //! - 重新订阅只更换绑定地址、签名者、纪元、背书与已确认主机及 `seen`，不改动实例文件与归属账本。
-//! - 取消订阅按 `sync-journal.json`、`sync-state.json`、`pack-sync-signed/` 的顺序清理，最后一步再删
-//!   `pack-sync-signed.json` 作为提交点；`disable_pack_mods` 为真时先将账本中启用的受管 Mod 改为停用名
-//!   （`.disabled`），其余文件保留。
+//! - 取消订阅按 `sync-journal.json` -> `pack-sync-signed/` -> `pack-sync-signed.json`（原子提交点）->
+//!   `sync-state.json` 的顺序清理：`disable_pack_mods` 为真时先将账本中启用的受管 Mod 改为停用名
+//!   （`.disabled`）；提交点之前失败可回滚并保留账本以供重试，提交点已删则绝不再重新启用受管 Mod。
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
@@ -1796,19 +1796,41 @@ fn sanitize_instance_name(raw: &str) -> Option<String> {
     Some(final_name.to_owned())
 }
 
-/// 取消订阅清理顺序：先删 `sync-journal.json`、`sync-state.json`、`pack-sync-signed/`，
-/// 最后一步再删 `pack-sync-signed.json` 作为原子提交点。
+/// 取消订阅清理顺序：`sync-journal.json` -> `remove_signed_state`（先 `pack-sync-signed/`，再删
+/// `pack-sync-signed.json` 作为原子提交点）-> `sync-state.json`。
+///
+/// 将 `sync-state.json` 留在提交点之后删除，保证提交点之前或提交点本身失败并回滚 Mod 后，
+/// 重试取消订阅仍能读到完整账本并停用全部受管 Mod；若提交点已删而 `sync-state.json` 删除失败，
+/// 外层见绑定已不存在不会回滚重新启用已停用 Mod。
 async fn remove_signed_and_ledger(version_dir: &Path) -> Result<()> {
     let meta = meta_dir(version_dir);
-    for file in [SYNC_JOURNAL_FILE, SYNC_STATE_FILE] {
-        let path = meta.join(file);
-        match tokio::fs::remove_file(&path).await {
-            Ok(()) => {}
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(source) => return Err(petalfall_base::Error::Io { path, source }.into()),
+    let journal_path = meta.join(SYNC_JOURNAL_FILE);
+    match tokio::fs::remove_file(&journal_path).await {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(source) => {
+            return Err(petalfall_base::Error::Io {
+                path: journal_path,
+                source,
+            }
+            .into());
         }
     }
+
     remove_signed_state(version_dir).await?;
+
+    let state_path = meta.join(SYNC_STATE_FILE);
+    match tokio::fs::remove_file(&state_path).await {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(source) => {
+            return Err(petalfall_base::Error::Io {
+                path: state_path,
+                source,
+            }
+            .into());
+        }
+    }
     Ok(())
 }
 
@@ -2780,5 +2802,166 @@ mod tests {
             "绑定仍在位时应安全回滚已停用 Mod"
         );
         assert!(!version_dir.join("mods/pack-a.jar.disabled").exists());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn unsubscribe_retry_after_seen_lock_still_disables_all_managed_mods() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = test_facade(dir.path(), "http://127.0.0.1:1");
+        let version_dir = dir.path().join("game/versions/退订重试");
+        std::fs::create_dir_all(version_dir.join("mods")).unwrap();
+        write_minimal_instance_json(&version_dir, "退订重试");
+        VersionSettingsStore::for_version_dir(&version_dir)
+            .save(&VersionSettings {
+                isolation: IsolationOverride::Enabled,
+                ..VersionSettings::default()
+            })
+            .await
+            .unwrap();
+        std::fs::write(version_dir.join("mods/pack-a.jar"), b"pack-a").unwrap();
+        std::fs::write(version_dir.join("mods/pack-b.jar"), b"pack-b").unwrap();
+        save_state(&version_dir, &sample_ledger(&["pack-a.jar", "pack-b.jar"]))
+            .await
+            .unwrap();
+
+        let key = generate_key("pass").unwrap();
+        let url = Url::parse("https://pack.example/manifest.json").unwrap();
+        let (bytes, sig) = sign_manifest_json(
+            &url,
+            &key,
+            "pass",
+            &sample_payload("https://pack.example", "重试服", 1),
+        );
+        let signed = open_signed_manifest(&bytes, &sig, &key.public, &url).unwrap();
+        write_seen(&version_dir, &signed).await.unwrap();
+        write_binding(
+            &version_dir,
+            &SignedBinding {
+                schema: BINDING_SCHEMA,
+                manifest_url: url.to_string(),
+                signer: key.public.as_base64().to_owned(),
+                epoch: 1,
+                next_key: None,
+                backup_keys: vec![],
+                mode: SignedMode::Auto,
+                groups: vec![],
+                known_groups: vec![],
+                confirmed_hosts: vec![],
+                allow_lan: false,
+                paused: false,
+                applied: None,
+                recommended_memory_mb: None,
+                java_major: None,
+                subscribed_at: 1,
+            },
+        )
+        .await
+        .unwrap();
+
+        // 1. 独占锁住 pack-sync-signed/seen.json，使首次退订在删除缓存目录阶段失败。
+        let seen_path = meta_dir(&version_dir)
+            .join(super::super::SIGNED_DIR)
+            .join(super::super::SEEN_MANIFEST_FILE);
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&seen_path)
+            .unwrap();
+        let err = facade
+            .unsubscribe_signed("退订重试", true)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            CoreError::Base(petalfall_base::Error::Io { .. })
+        ));
+        // 提交点与账本必须全部完好，Mod 已被回滚恢复为启用态。
+        assert!(read_binding(&version_dir).await.unwrap().is_some());
+        assert!(load_state(&version_dir).await.unwrap().is_some());
+        assert!(version_dir.join("mods/pack-a.jar").is_file());
+        assert!(version_dir.join("mods/pack-b.jar").is_file());
+
+        // 2. 释放文件锁后重试退订：仍能读到账本，全部受管 Mod 必须停用为 .disabled 且绑定/账本清空。
+        drop(lock);
+        facade.unsubscribe_signed("退订重试", true).await.unwrap();
+        assert!(read_binding(&version_dir).await.unwrap().is_none());
+        assert!(load_state(&version_dir).await.unwrap().is_none());
+        assert!(!version_dir.join("mods/pack-a.jar").exists());
+        assert!(!version_dir.join("mods/pack-b.jar").exists());
+        assert!(version_dir.join("mods/pack-a.jar.disabled").is_file());
+        assert!(version_dir.join("mods/pack-b.jar.disabled").is_file());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn unsubscribe_does_not_reenable_mods_when_state_removal_fails_after_commit() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = test_facade(dir.path(), "http://127.0.0.1:1");
+        let version_dir = dir.path().join("game/versions/退订提交后失败");
+        std::fs::create_dir_all(version_dir.join("mods")).unwrap();
+        write_minimal_instance_json(&version_dir, "退订提交后失败");
+        VersionSettingsStore::for_version_dir(&version_dir)
+            .save(&VersionSettings {
+                isolation: IsolationOverride::Enabled,
+                ..VersionSettings::default()
+            })
+            .await
+            .unwrap();
+        std::fs::write(version_dir.join("mods/pack-a.jar"), b"pack-a").unwrap();
+        save_state(&version_dir, &sample_ledger(&["pack-a.jar"]))
+            .await
+            .unwrap();
+        let key = generate_key("pass").unwrap();
+        write_binding(
+            &version_dir,
+            &SignedBinding {
+                schema: BINDING_SCHEMA,
+                manifest_url: "https://pack.example/manifest.json".into(),
+                signer: key.public.as_base64().to_owned(),
+                epoch: 1,
+                next_key: None,
+                backup_keys: vec![],
+                mode: SignedMode::Auto,
+                groups: vec![],
+                known_groups: vec![],
+                confirmed_hosts: vec![],
+                allow_lan: false,
+                paused: false,
+                applied: None,
+                recommended_memory_mb: None,
+                java_major: None,
+                subscribed_at: 1,
+            },
+        )
+        .await
+        .unwrap();
+
+        // 以 FILE_SHARE_READ (1) 而不含 FILE_SHARE_DELETE 打开 sync-state.json：
+        // 允许退订前期正常读取账本并停用 Mod，但令提交点 pack-sync-signed.json 删完之后删除 sync-state.json 失败；
+        // 此时绑定已不存在，绝不允许回滚重新启用已停用 Mod。
+        let _lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(meta_dir(&version_dir).join(SYNC_STATE_FILE))
+            .unwrap();
+        let err = facade
+            .unsubscribe_signed("退订提交后失败", true)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            CoreError::Base(petalfall_base::Error::Io { .. })
+        ));
+        assert!(read_binding(&version_dir).await.unwrap().is_none());
+        assert!(!version_dir.join("mods/pack-a.jar").exists());
+        assert!(
+            version_dir.join("mods/pack-a.jar.disabled").is_file(),
+            "提交点已删时绝不可回滚重新启用已停用的受管 Mod"
+        );
     }
 }
