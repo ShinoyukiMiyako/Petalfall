@@ -1,15 +1,17 @@
 //! 落盘类型的快照守卫：改了写进数据目录或游戏目录的类型，却忘了判断要不要加数据格式号时，这里的测试会挂。
 //!
-//! 覆盖本 crate 写下的十八种文件，每种在 `testdata/data-format/current/` 下有一份样本：
+//! 覆盖本 crate 写下的二十一种文件，每种在 `testdata/data-format/current/` 下有一份样本：
 //! - 数据目录：全局配置 `config.json`、游玩记录 `playtime.json`、运行中游戏的记录 `running-game.json`、
 //!   模板元数据 `templates/default/template.json`、移动日志 `moves/<token>.json`（文件名随每次移动变，样本叫
-//!   `move-journal.json`）、吊销列表拉取时刻 `revocations/fetched.json`（样本叫 `revocations-fetched.json`）。
+//!   `move-journal.json`）、吊销列表拉取时刻 `revocations/fetched.json`（样本叫 `revocations-fetched.json`）、
+//!   自托管签名整合包服主发布状态 `sync-publisher/<pack_id>/state.json`（样本叫 `sync-publisher-state.json`）。
 //! - 游戏目录：依赖版本记录 `.petalfall/base-versions.json`；每个实例 `versions/<id>/.petalfall/` 下的最近一次
 //!   崩溃报告 `last-crash.json`、整合包信息 `modpack.json`、来源卷宗 `ledger.json`、变更历史 `history.json`、
-//!   最近一次升级游戏版本的记录 `upgrade.json`，以及整合包就地更新的订阅 `subscription.json`、归属账本
+//!   最近一次升级游戏版本的记录 `upgrade.json`，整合包就地更新的订阅 `subscription.json`、归属账本
 //!   `sync-state.json`、应用日志 `sync-journal.json`、更新记录 `sync-history.json`、备份记录
-//!   `sync-backups/<备份 id>/backup.json`（样本叫 `sync-backup.json`）；工作目录 `.petalfall/` 下补进模组默认
-//!   设置的行的记账 `filled-options.json`（隔离实例在实例目录下，不隔离的在游戏目录下）。
+//!   `sync-backups/<备份 id>/backup.json`（样本叫 `sync-backup.json`），以及自托管签名整合包的订阅绑定
+//!   `pack-sync-signed.json` 与实例发布选项 `publish.json`（样本叫 `instance-publish.json`）；工作目录
+//!   `.petalfall/` 下补进模组默认设置的行的记账 `filled-options.json`（隔离实例在实例目录下，不隔离的在游戏目录下）。
 //!
 //! 就地更新的五种文件各带自己的格式号、永远是 1，读到不认识的键与取值原样写回：样本里另放一份不认识的取值
 //! （`future_value`）与不认识的键，读回再写出要与盘上逐字节相同。
@@ -42,6 +44,7 @@ use std::path::{Path, PathBuf};
 use petalfall_auth::AccountType;
 use petalfall_instance::{InstallSpec, IsolationPolicy, PETALFALL_META_DIR};
 use petalfall_launch::{CrashCategory, ExitCodeKind, ExitCodeNote, ProcessIdentity};
+use petalfall_modpack::sync_manifest::{ReleaseStamp, SyncPolicy};
 use petalfall_modpack::{PackFormat, PackLoader, PackLoaderKind};
 use petalfall_modplatform::Platform;
 use petalfall_release::data_format::DATA_FORMAT;
@@ -65,6 +68,15 @@ use crate::launch::LaunchWarning;
 use crate::ledger::{Ledger, LedgerEntry, LedgerStore, UpdateHold};
 use crate::modpack::{InstanceModpack, MODPACK_INFO_SCHEMA};
 use crate::move_journal::{MoveJournal, MoveStage};
+use crate::pack_signed::publisher_store::{
+    INSTANCE_PUBLISH_SCHEMA, InstancePublish, PUBLISHER_STATE_FILE, PUBLISHER_STATE_SCHEMA,
+    PublishGroup, PublishOptions, PublishServer, PublisherState, publisher_dir,
+    read_instance_publish, read_publisher, write_instance_publish, write_publisher,
+};
+use crate::pack_signed::{
+    BINDING_FILE, BINDING_SCHEMA, INSTANCE_PUBLISH_FILE, SignedBinding, SignedMode, read_binding,
+    write_binding,
+};
 use crate::pack_sync::hash::{Checksum, FileMark};
 use crate::pack_sync::model::VersionRef;
 use crate::pack_sync::policy::FilePolicy;
@@ -95,7 +107,7 @@ use crate::upgrade_record::{
 use crate::usage_notice::UsageNoticeAcceptance;
 
 /// 自带格式版本的常量与登记值：常量一改就与登记值对不上，逼改动的人同步判断数据格式号。
-const REGISTERED_FORMATS: [(&str, u32, u32); 10] = [
+const REGISTERED_FORMATS: [(&str, u32, u32); 13] = [
     ("PLAYTIME_FORMAT", PLAYTIME_FORMAT, 2),
     ("RECORD_FORMAT", RECORD_FORMAT, 1),
     ("CRASH_REPORT_FORMAT", CRASH_REPORT_FORMAT, 2),
@@ -106,6 +118,9 @@ const REGISTERED_FORMATS: [(&str, u32, u32); 10] = [
     ("SYNC_JOURNAL_FORMAT", SYNC_JOURNAL_FORMAT, 1),
     ("SYNC_HISTORY_FORMAT", SYNC_HISTORY_FORMAT, 1),
     ("SYNC_BACKUP_FORMAT", SYNC_BACKUP_FORMAT, 1),
+    ("BINDING_SCHEMA", BINDING_SCHEMA, 1),
+    ("PUBLISHER_STATE_SCHEMA", PUBLISHER_STATE_SCHEMA, 1),
+    ("INSTANCE_PUBLISH_SCHEMA", INSTANCE_PUBLISH_SCHEMA, 1),
 ];
 
 /// 样本里的路径一律用正斜杠：反斜杠的 Windows 路径在不同平台上序列化出的样子不一样。
@@ -709,6 +724,25 @@ fn history_kind_spelling(value: HistoryKind) -> &'static str {
         HistoryKind::Rollback => "rollback",
         HistoryKind::Finish => "finish",
         HistoryKind::Revert => "revert",
+    }
+}
+
+const SIGNED_MODES: [SignedMode; 2] = [SignedMode::Auto, SignedMode::Ask];
+
+fn signed_mode_spelling(value: SignedMode) -> &'static str {
+    match value {
+        SignedMode::Auto => "auto",
+        SignedMode::Ask => "ask",
+    }
+}
+
+const SYNC_POLICIES: [SyncPolicy; 3] = [SyncPolicy::Managed, SyncPolicy::Soft, SyncPolicy::Seed];
+
+fn sync_policy_spelling(value: SyncPolicy) -> &'static str {
+    match value {
+        SyncPolicy::Managed => "managed",
+        SyncPolicy::Soft => "soft",
+        SyncPolicy::Seed => "seed",
     }
 }
 
@@ -1418,6 +1452,94 @@ where
     );
 }
 
+fn signed_binding_samples() -> Vec<SignedBinding> {
+    SIGNED_MODES
+        .iter()
+        .copied()
+        .map(|mode| SignedBinding {
+            schema: BINDING_SCHEMA,
+            manifest_url: "https://pack.lotus.example.org/manifest.json".into(),
+            signer: "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3".into(),
+            epoch: 2,
+            next_key: Some("RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3".into()),
+            backup_keys: vec!["RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3".into()],
+            mode,
+            groups: vec!["shaders".into()],
+            known_groups: vec!["shaders".into(), "minimap".into()],
+            confirmed_hosts: vec!["files.lotus.example.org".into()],
+            allow_lan: true,
+            paused: true,
+            applied: Some(ReleaseStamp {
+                epoch: 2,
+                serial: 5,
+            }),
+            recommended_memory_mb: Some(6144),
+            java_major: Some(21),
+            subscribed_at: 1_767_225_600,
+        })
+        .collect()
+}
+
+fn publisher_state_sample() -> PublisherState {
+    PublisherState {
+        schema: PUBLISHER_STATE_SCHEMA,
+        pack_id: "lotus-survival".into(),
+        signer: "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3".into(),
+        backup_keys: vec!["RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3".into()],
+        epoch: 2,
+        serial: 5,
+        manifest_url: Some("https://pack.lotus.example.org/manifest.json".into()),
+        files_base: Some("https://files.lotus.example.org/files/".into()),
+        published_files: BTreeSet::from([
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+            "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210".into(),
+        ]),
+        backup_exported_at: 1_767_225_600,
+    }
+}
+
+fn instance_publish_sample() -> InstancePublish {
+    let policies = BTreeMap::from([
+        ("config".into(), SYNC_POLICIES[1]),
+        ("mods".into(), SYNC_POLICIES[0]),
+        ("options.txt".into(), SYNC_POLICIES[2]),
+    ]);
+    InstancePublish {
+        schema: INSTANCE_PUBLISH_SCHEMA,
+        options: PublishOptions {
+            pack_id: "lotus-survival".into(),
+            name: "莲华生存".into(),
+            summary: Some("面向好友的轻量化生存包".into()),
+            homepage: Some("https://pack.lotus.example.org".into()),
+            manifest_url: "https://pack.lotus.example.org/manifest.json".into(),
+            files_base: Some("https://files.lotus.example.org/files/".into()),
+            include: vec!["mods".into(), "config".into(), "options.txt".into()],
+            policies,
+            groups: vec![PublishGroup {
+                id: "shaders".into(),
+                name: "推荐光影".into(),
+                summary: Some("按显卡性能自行勾选".into()),
+                default: true,
+            }],
+            file_groups: BTreeMap::from([(
+                "shaderpacks/complementary.zip".into(),
+                "shaders".into(),
+            )]),
+            servers: vec![PublishServer {
+                name: "莲华主服".into(),
+                address: "mc.lotus.example.org:25565".into(),
+            }],
+            version: Some("1.4.0".into()),
+            notes: Some("更新性能优化模组".into()),
+            valid_days: Some(90),
+            retired: true,
+            moved_to: Some("https://new.lotus.example.org/manifest.json".into()),
+            memory_mb: Some(6144),
+            java_major: Some(21),
+        },
+    }
+}
+
 // ---- 测试 ----
 
 #[tokio::test]
@@ -1900,6 +2022,72 @@ async fn revocations_fetched_json_matches_snapshot() {
     );
 }
 
+#[tokio::test]
+async fn pack_sync_signed_json_matches_snapshot() {
+    let dir = tempfile::tempdir().expect("建临时目录");
+    let path = dir.path().join(PETALFALL_META_DIR).join(BINDING_FILE);
+    let mut documents = Vec::new();
+    for sample in signed_binding_samples() {
+        write_binding(dir.path(), &sample)
+            .await
+            .expect("写签名整合包绑定");
+        let written = read_written(&path);
+        assert_eq!(
+            read_binding(dir.path()).await.expect("读签名整合包绑定"),
+            Some(sample)
+        );
+        documents.push(written);
+    }
+    assert_matches_snapshot(
+        BINDING_FILE,
+        "pack-sync-signed.json",
+        &json_array(&documents),
+    );
+}
+
+#[tokio::test]
+async fn sync_publisher_state_json_matches_snapshot() {
+    let dir = tempfile::tempdir().expect("建临时目录");
+    let sample = publisher_state_sample();
+    write_publisher(dir.path(), &sample)
+        .await
+        .expect("写服主发布状态");
+    let path = publisher_dir(dir.path(), &sample.pack_id).join(PUBLISHER_STATE_FILE);
+    let written = read_written(&path);
+    assert_eq!(
+        read_publisher(dir.path(), &sample.pack_id)
+            .await
+            .expect("读服主发布状态"),
+        Some(sample)
+    );
+    assert_matches_snapshot(
+        "sync-publisher/<pack_id>/state.json",
+        "sync-publisher-state.json",
+        &written,
+    );
+}
+
+#[tokio::test]
+async fn instance_publish_json_matches_snapshot() {
+    let dir = tempfile::tempdir().expect("建临时目录");
+    let sample = instance_publish_sample();
+    write_instance_publish(dir.path(), &sample)
+        .await
+        .expect("写实例发布选项");
+    let path = dir
+        .path()
+        .join(PETALFALL_META_DIR)
+        .join(INSTANCE_PUBLISH_FILE);
+    let written = read_written(&path);
+    assert_eq!(
+        read_instance_publish(dir.path())
+            .await
+            .expect("读实例发布选项"),
+        Some(sample)
+    );
+    assert_matches_snapshot(INSTANCE_PUBLISH_FILE, "instance-publish.json", &written);
+}
+
 #[test]
 fn persisted_enum_arrays_cover_every_variant() {
     fn check(enum_name: &str, listed: Vec<&str>, declared: Vec<String>) {
@@ -2083,6 +2271,16 @@ fn persisted_enum_arrays_cover_every_variant() {
         "HistoryKind",
         HISTORY_KINDS.map(history_kind_spelling).to_vec(),
         declared_variants::<HistoryKind>(json!("")),
+    );
+    check(
+        "SignedMode",
+        SIGNED_MODES.map(signed_mode_spelling).to_vec(),
+        declared_variants::<SignedMode>(json!("")),
+    );
+    check(
+        "SyncPolicy",
+        SYNC_POLICIES.map(sync_policy_spelling).to_vec(),
+        declared_variants::<SyncPolicy>(json!("")),
     );
 }
 

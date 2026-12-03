@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "options": {
+    "pack_id": "lotus-survival",
+    "name": "莲华生存",
+    "summary": "面向好友的轻量化生存包",
+    "homepage": "https://pack.lotus.example.org",
+    "manifest_url": "https://pack.lotus.example.org/manifest.json",
+    "files_base": "https://files.lotus.example.org/files/",
+    "include": [
+      "mods",
+      "config",
+      "options.txt"
+    ],
+    "policies": {
+      "config": "soft",
+      "mods": "managed",
+      "options.txt": "seed"
+    },
+    "groups": [
+      {
+        "id": "shaders",
+        "name": "推荐光影",
+        "summary": "按显卡性能自行勾选",
+        "default": true
+      }
+    ],
+    "file_groups": {
+      "shaderpacks/complementary.zip": "shaders"
+    },
+    "servers": [
+      {
+        "name": "莲华主服",
+        "address": "mc.lotus.example.org:25565"
+      }
+    ],
+    "version": "1.4.0",
+    "notes": "更新性能优化模组",
+    "valid_days": 90,
+    "retired": true,
+    "moved_to": "https://new.lotus.example.org/manifest.json",
+    "memory_mb": 6144,
+    "java_major": 21
+  }
+}

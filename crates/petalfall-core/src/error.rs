@@ -383,6 +383,9 @@ pub enum CoreError {
     /// 目标整合包工程、版本或文件命中吊销列表。`scope`："project" | "version" | "file"。
     #[error("实例 {id} 关联的整合包已被吊销（{scope}）")]
     PackRevoked { id: String, scope: &'static str },
+    /// 自托管签名整合包订阅与发布错误。
+    #[error(transparent)]
+    SignedSync(#[from] crate::pack_signed::SignedSyncError),
 }
 
 /// 不能换皮肤或披风的原因。[`SkinChangeRefusal::as_str`] 是给前端分支用的稳定码。
