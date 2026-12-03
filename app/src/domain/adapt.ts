@@ -18,6 +18,7 @@ import type {
 } from "../ipc/instances";
 import type { LaunchDownloadDto, LogLineDto } from "../ipc/launch";
 import type { TaskRecordDto } from "../ipc/tasks";
+export type { SignedStatusDto } from "../ipc/pack-signed";
 import {
   BASE_BLOCKING_ACTIVITIES,
   COVER_BACKGROUNDS,
@@ -208,6 +209,8 @@ export interface InstanceSummary {
   modpack: InstanceModpack | null;
   /** 整合包记录读不出来的原因。 */
   modpackError: string | null;
+  /** 是否为自托管签名清单订阅的实例；非签名档或占位项默认 false。 */
+  signedPack?: boolean;
   /** 最近一次崩溃的毫秒时间戳；没崩溃过或记录读不出时为 null。 */
   lastCrashAt: number | null;
   /** 崩溃记录读不出来的原因。 */
@@ -359,6 +362,7 @@ export function instanceFromDto(dto: InstanceDto, ctx: InstanceContext): Instanc
     memoryMb: dto.memory_mb,
     modpack: dto.modpack === null ? null : modpackFromDto(dto.modpack),
     modpackError: dto.modpack_error,
+    signedPack: dto.signed_pack ?? false,
     lastCrashAt: dto.last_crash_at,
     lastCrashError: dto.last_crash_error,
     activity: dto.activity,

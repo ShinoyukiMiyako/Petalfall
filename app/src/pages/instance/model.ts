@@ -13,7 +13,7 @@ import type { GpuAdaptersDto, JavaInstallationDto } from "../../state/queries/ca
 import { sameAdmission } from "../../state/selectors";
 import type { CrashClueDto, CrashReportDto, HistoryEvent, InstalledMod, RollbackCheck, UpdateCandidate, UpdateHold, WorldDto } from "../../state/queries/instance";
 import type { ManagedModDto } from "../../state/queries/modpack";
-import { isActiveTask, MODPACK_SYNC_COMMANDS } from "../../state/tasks";
+import { isActiveTask, MODPACK_SYNC_COMMANDS, SUBSCRIBE_SIGNED_COMMAND } from "../../state/tasks";
 import type { TableSort } from "../../ui/Table";
 import { gpuSummary } from "../settings/java-model";
 import { MODS_COPY, OVERVIEW_COPY } from "./copy";
@@ -178,8 +178,8 @@ export function enterWorldBlock(
 
 // ---------------------------------------------------------------- 新建与导入还没装好
 
-/** 新建实例、导入整合包与从其他启动器导入：它们的任务挂在一个还没装好的实例名下。补全不在其中，补全的实例原本就装好过、内容都在。 */
-export const CREATE_COMMANDS: ReadonlySet<string> = new Set(["install_version", "install_modpack", "import_foreign_instance"]);
+/** 新建实例、导入整合包、订阅签名整合包与从其他启动器导入：它们的任务挂在一个还没装好的实例名下。补全不在其中，补全的实例原本就装好过、内容都在。 */
+export const CREATE_COMMANDS: ReadonlySet<string> = new Set(["install_version", "install_modpack", "import_foreign_instance", SUBSCRIBE_SIGNED_COMMAND]);
 
 /**
  * 页面整份订阅时只取新建或导入任务的这几项。进度、速度每个任务约 100 ms 变一次，不在里面：
@@ -207,7 +207,14 @@ export function creationRef(tasks: readonly Task[], instanceId: string): Creatio
     if (pick === null || task.createdAt >= pick.createdAt) pick = task;
   }
   if (pick === null) return null;
-  return { id: pick.id, status: pick.status, title: pick.title, modpack: pick.spec.command === "install_modpack", error: pick.error, finishedAt: pick.finishedAt };
+  return {
+    id: pick.id,
+    status: pick.status,
+    title: pick.title,
+    modpack: pick.spec.command === "install_modpack" || pick.spec.command === SUBSCRIBE_SIGNED_COMMAND,
+    error: pick.error,
+    finishedAt: pick.finishedAt,
+  };
 }
 
 export function creationRefEqual(a: CreationRef | null, b: CreationRef | null): boolean {

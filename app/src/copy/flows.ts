@@ -9,6 +9,7 @@ import type { CloneBlockerDto, UpgradeBlockerDto } from "../ipc/clone-upgrade";
 import type { CrashSource, ExitCodeKind, ExitCodeNoteDto, LaunchWarningCode } from "../ipc/diagnostics";
 import type { ForeignLauncher, SettingField } from "../ipc/foreign";
 import type { BaseConflictDto, BaseConflictReason, MoveBlockerDto, MoveFollowUpDto, NameRule, TemplateSkipReason } from "../ipc/instances";
+import { PACK_SIGNED_ERROR } from "../ipc/pack-signed";
 import type { UpdateChannel } from "../ipc/system";
 import { APP_NAME, type ReleaseChannel } from "../lib/app-info";
 import { DATA_FORMAT_TASK_FAILURE, moveTargetDataFormatUnreadableReason, moveTargetDataTooNewReason } from "./data-format";
@@ -1242,6 +1243,36 @@ export function taskFailureReason(error: TaskError): string {
     case "game_dir_data_too_new":
     case "data_format_unreadable":
       return DATA_FORMAT_TASK_FAILURE[error.code];
+    case PACK_SIGNED_ERROR.linkInvalid:
+      return "订阅链接格式无效。请向服主确认完整链接后重试";
+    case PACK_SIGNED_ERROR.manifestUnreachable:
+      return "无法获取整合包清单。请检查网络连接，或稍后重试";
+    case PACK_SIGNED_ERROR.manifestInvalid:
+      return "整合包清单格式无效，无法应用。请联系服主修正后重试";
+    case PACK_SIGNED_ERROR.needsNewerLauncher:
+      return `此整合包清单需要更新版本的${APP_NAME}，请先更新${APP_NAME}后重试`;
+    case PACK_SIGNED_ERROR.signatureInvalid:
+      return "整合包清单的签名校验未通过，已拒绝应用";
+    case PACK_SIGNED_ERROR.unknownSigner:
+      return "此整合包清单的签名者与当前订阅不匹配，已拒绝应用";
+    case PACK_SIGNED_ERROR.signerRevoked:
+      return "此整合包的签名密钥已被吊销，无法同步。请在整合包卡片中取消订阅";
+    case PACK_SIGNED_ERROR.previewStale:
+      return "整合包清单在确认后已发生变化，请重新核对预览后再订阅";
+    case PACK_SIGNED_ERROR.hostRefused:
+      return "下载地址指向未允许的主机或地址，已拒绝下载";
+    case PACK_SIGNED_ERROR.notSubscribed:
+      return "此实例未订阅签名整合包";
+    case PACK_SIGNED_ERROR.passphraseWrong:
+      return "私钥口令不正确，请重新输入";
+    case PACK_SIGNED_ERROR.backupRequired:
+      return "尚未导出发布密钥备份文件，请先完成备份后再发布";
+    case PACK_SIGNED_ERROR.backupInvalid:
+      return "无法解析发布密钥备份文件，请确认所选文件是否完整";
+    case PACK_SIGNED_ERROR.keyMismatch:
+      return "备份文件中的私钥与当前整合包的签名密钥不匹配";
+    case PACK_SIGNED_ERROR.destinationNotEmpty:
+      return "发布目标文件夹不为空，请选择空文件夹或新建文件夹";
     default:
       return error.message;
   }

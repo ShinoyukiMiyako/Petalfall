@@ -10,6 +10,9 @@ import { MAX_PARALLEL_TASKS, TASK_HISTORY_LIMIT } from "../domain/limits";
 import { sameGameDir } from "../domain/paths";
 import type { InstallPhase, Task, TaskKind, TaskPhase, TaskSpec } from "../domain/types";
 import { FINISH_MODPACK_UPDATE_COMMAND, MODPACK_SYNC_ERROR, ROLLBACK_MODPACK_COMMAND, UPDATE_MODPACK_COMMAND } from "../ipc/modpack-sync";
+import { PACK_SIGNED_ERROR, PUBLISH_PACK_COMMAND, SUBSCRIBE_SIGNED_COMMAND } from "../ipc/pack-signed";
+
+export { PUBLISH_PACK_COMMAND, SUBSCRIBE_SIGNED_COMMAND };
 
 export interface TaskDraft {
   id: string;
@@ -67,6 +70,12 @@ export function taskDedupeKey(spec: TaskSpec): string {
       return `install_version|${String(a.targetName).toLowerCase()}`;
     case "install_modpack":
       return `install_modpack|${String(a.name).toLowerCase()}`;
+    case SUBSCRIBE_SIGNED_COMMAND: {
+      const target = typeof a.name === "string" && a.name !== "" ? a.name.toLowerCase() : String(a.link);
+      return `${SUBSCRIBE_SIGNED_COMMAND}|${target}`;
+    }
+    case PUBLISH_PACK_COMMAND:
+      return `${PUBLISH_PACK_COMMAND}|${String(a.id).toLowerCase()}`;
     case "import_foreign_instance":
       return `import_foreign_instance|${String(a.name).toLowerCase()}`;
     case "repair_instance":
@@ -185,6 +194,7 @@ export const UPGRADE_TASK_COMMAND = "upgrade_instance";
 export const INSTANCE_TASK_COMMANDS: ReadonlySet<string> = new Set([
   "install_version",
   "install_modpack",
+  SUBSCRIBE_SIGNED_COMMAND,
   "repair_instance",
   "import_foreign_instance",
   UPGRADE_TASK_COMMAND,
@@ -229,7 +239,14 @@ export const CLONE_TASK_COMMAND = "clone_instance";
  * 会报步骤的任务命令（新建、导入整合包、从其他启动器导入、补全、移动、复制与升级实例，导出与就地更新整合包，恢复存档备份）。
  * 开工到第一条步骤事件之间 phase 还是 null，只能靠命令认出它分步。
  */
-export const PHASED_TASK_COMMANDS: ReadonlySet<string> = new Set([...INSTANCE_TASK_COMMANDS, MOVE_TASK_COMMAND, CLONE_TASK_COMMAND, "export_modpack", "restore_world_backup"]);
+export const PHASED_TASK_COMMANDS: ReadonlySet<string> = new Set([
+  ...INSTANCE_TASK_COMMANDS,
+  MOVE_TASK_COMMAND,
+  CLONE_TASK_COMMAND,
+  "export_modpack",
+  PUBLISH_PACK_COMMAND,
+  "restore_world_backup",
+]);
 
 export function isPhasedTask(task: Pick<Task, "spec">): boolean {
   return PHASED_TASK_COMMANDS.has(task.spec.command);
@@ -711,6 +728,16 @@ export const REPEATS_ON_RETRY_CODES: ReadonlySet<string> = new Set([
   MODPACK_SYNC_ERROR.platformUnsupported,
   MODPACK_SYNC_ERROR.protectedPath,
   "foreign_instance_unsupported",
+  PACK_SIGNED_ERROR.linkInvalid,
+  PACK_SIGNED_ERROR.needsNewerLauncher,
+  PACK_SIGNED_ERROR.signerRevoked,
+  PACK_SIGNED_ERROR.previewStale,
+  PACK_SIGNED_ERROR.hostRefused,
+  PACK_SIGNED_ERROR.notSubscribed,
+  PACK_SIGNED_ERROR.passphraseWrong,
+  PACK_SIGNED_ERROR.backupRequired,
+  PACK_SIGNED_ERROR.backupInvalid,
+  PACK_SIGNED_ERROR.keyMismatch,
 ]);
 
 /**
@@ -848,8 +875,8 @@ export function trimHistory(tasks: readonly Task[]): Task[] {
   return tasks.filter((t) => isActiveTask(t) || keep.has(t.id));
 }
 
-/** 新建、导入整合包与从其他启动器导入：按名字在当前目录里建一个新实例，不找已有的实例。 */
-const CREATES_INSTANCE: ReadonlySet<string> = new Set(["install_version", "install_modpack", "import_foreign_instance"]);
+/** 新建、导入整合包、订阅签名整合包与从其他启动器导入：按名字在当前目录里建一个新实例，不找已有的实例。 */
+const CREATES_INSTANCE: ReadonlySet<string> = new Set(["install_version", "install_modpack", "import_foreign_instance", SUBSCRIBE_SIGNED_COMMAND]);
 
 /** 任务挂在 key（小写的实例名，与后端的锁键一致）这个实例上、开工时在当前目录里按名字找它。新建与导入不算，见 CREATES_INSTANCE。 */
 function actsOnInstance(task: Task, key: string): boolean {
@@ -924,7 +951,14 @@ export function clearFinished(tasks: readonly Task[], landing: readonly string[]
 /** 写到玩家选的目录里的导出任务的落点；别的任务、或记录里读不出落点时为 null。 */
 export function exportDestination(spec: TaskSpec): string | null {
   const { command, args } = spec;
-  const dest = command === "export_world" ? args.dest : command === "export_modpack" && typeof args.options === "object" && args.options !== null ? (args.options as Record<string, unknown>).destination : null;
+  const dest =
+    command === "export_world"
+      ? args.dest
+      : command === PUBLISH_PACK_COMMAND
+        ? args.destination
+        : command === "export_modpack" && typeof args.options === "object" && args.options !== null
+          ? (args.options as Record<string, unknown>).destination
+          : null;
   return typeof dest === "string" ? dest : null;
 }
 
