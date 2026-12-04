@@ -1,10 +1,11 @@
 //! 自托管签名整合包清单（`petalfall-sync`）的解析、写出与验签核对。
 //!
 //! 本模块定型发出后不可逆的公开格式：
-//! - 顶层 `format` 固定为 `"petalfall-sync"`，能力协商经 `requires`（当前仅支持 `"sync@1"`），
+//! - 顶层 `format` 固定为 `"petalfall-sync"`，能力协商经 `requires`（支持的见 [`SYNC_CAPABILITIES`]），
 //!   不认识的 JSON 键一律忽略，遇到不认识的能力名整份拒收并报 [`SyncManifestError::Unsupported`]。
 //! - 文件路径先过 [`SafeRelativePath`] 词法校验，再受顶层目录白名单（[`SYNC_ROOT_DIRS`]，至少两段）与
 //!   根目录单文件白名单（[`SYNC_ROOT_FILES`]，只能一段且必须显式写 `soft` 或 `seed`）约束；
+//!   后来才加进白名单的顶层目录要求清单声明对应的能力（[`required_capabilities`]）；
 //!   同一份清单内按不区分大小写的比较键去重。
 //! - 签名核对经 [`open_signed_manifest`] 依次完成 minisign 预哈希验签、可信注释按键解析、清单解析与
 //!   `format`/`pack`/`epoch`/`serial` 四个可信注释字段逐字比对。
@@ -23,8 +24,20 @@ use crate::path::SafeRelativePath;
 /// 签名清单的格式标识。
 pub const SYNC_FORMAT: &str = "petalfall-sync";
 
+/// 每份清单都必须声明的基础能力。
+pub const SYNC_CAP_BASE: &str = "sync@1";
+
+/// 清单里有 `tacz/` 下的文件时必须声明的能力。
+pub const SYNC_CAP_TACZ: &str = "tacz@1";
+
 /// 本版本支持的清单能力集合。
-pub const SYNC_CAPABILITIES: &[&str] = &["sync@1"];
+pub const SYNC_CAPABILITIES: &[&str] = &[SYNC_CAP_BASE, SYNC_CAP_TACZ];
+
+/// 后来才加进白名单的顶层目录，各自要求清单声明的能力。
+///
+/// 更早的版本不认识这些目录。清单只声明基础能力却用了它们，那些版本会把整份清单判成不合规；声明了能力，
+/// 它们才会在能力协商这一步停下，提示更新启动器。
+const DIR_CAPABILITIES: &[(&str, &str)] = &[("tacz", SYNC_CAP_TACZ)];
 
 /// 清单文件的最大字节数（8 MiB）。
 pub const MAX_MANIFEST_BYTES: u64 = 8 * 1024 * 1024;
@@ -38,6 +51,7 @@ pub const SYNC_ROOT_DIRS: &[&str] = &[
     "scripts",
     "resourcepacks",
     "shaderpacks",
+    "tacz",
 ];
 
 /// 允许写入的实例根目录文件白名单（只能一段，且必须显式写 `soft` 或 `seed` 策略）。
@@ -270,6 +284,27 @@ pub fn parse_sync_manifest(
     parse_sync_manifest_inner(bytes, Some(manifest_url))
 }
 
+/// 一组文件路径要求清单声明的全部能力：基础能力在前，其后按 [`DIR_CAPABILITIES`] 的顺序列出用到的目录
+/// 对应的能力。发布工具据此写 `requires`：没用到新目录的清单只声明基础能力，更早的版本照常能读。
+pub fn required_capabilities<'a>(
+    paths: impl IntoIterator<Item = &'a SafeRelativePath>,
+) -> Vec<String> {
+    let tops: HashSet<&str> = paths
+        .into_iter()
+        .filter_map(|path| path.as_str().split_once('/'))
+        .map(|(top, _)| top)
+        .collect();
+    std::iter::once(SYNC_CAP_BASE)
+        .chain(
+            DIR_CAPABILITIES
+                .iter()
+                .filter(|(dir, _)| tops.contains(dir))
+                .map(|(_, cap)| *cap),
+        )
+        .map(str::to_owned)
+        .collect()
+}
+
 /// 发布工具用：按公开格式字段表的顺序写成 pretty JSON；写完用同一套解析逻辑读回自校验。
 pub fn write_sync_manifest(manifest: &SyncManifest) -> Vec<u8> {
     let recommended =
@@ -463,10 +498,10 @@ fn parse_sync_manifest_inner(
             capabilities: unsupported,
         });
     }
-    if !requires.iter().any(|cap| cap == "sync@1") {
-        return Err(SyncManifestError::Invalid(
-            "requires 必须包含 sync@1".into(),
-        ));
+    if !requires.iter().any(|cap| cap == SYNC_CAP_BASE) {
+        return Err(SyncManifestError::Invalid(format!(
+            "requires 必须包含 {SYNC_CAP_BASE}"
+        )));
     }
 
     let raw: RawSyncManifest = serde_json::from_slice(bytes)
@@ -606,7 +641,7 @@ fn parse_sync_manifest_inner(
                 file.path
             )));
         }
-        let policy = validate_file_path_and_policy(&path, file.policy)?;
+        let policy = validate_file_path_and_policy(&path, file.policy, &requires)?;
 
         validate_lower_hex("files[].sha256", &file.sha256, 64)?;
         if let Some(sha1) = &file.sha1 {
@@ -771,6 +806,7 @@ fn is_root_file_path(path: &SafeRelativePath) -> bool {
 fn validate_file_path_and_policy(
     path: &SafeRelativePath,
     explicit_policy: Option<SyncPolicy>,
+    requires: &[String],
 ) -> Result<SyncPolicy, SyncManifestError> {
     let raw = path.as_str();
     match raw.split_once('/') {
@@ -778,6 +814,14 @@ fn validate_file_path_and_policy(
             if !SYNC_ROOT_DIRS.contains(&top) {
                 return Err(SyncManifestError::Invalid(format!(
                     "路径「{raw}」的顶层目录「{top}」不在允许范围内"
+                )));
+            }
+            let missing = DIR_CAPABILITIES
+                .iter()
+                .find(|(dir, cap)| *dir == top && !requires.iter().any(|have| have == cap));
+            if let Some((_, cap)) = missing {
+                return Err(SyncManifestError::Invalid(format!(
+                    "路径「{raw}」在「{top}」目录下，requires 必须声明 {cap}"
                 )));
             }
             Ok(explicit_policy.unwrap_or(SyncPolicy::Managed))
@@ -1821,6 +1865,16 @@ mod tests {
             );
         }
 
+        // 后来才加进白名单的目录：清单没声明对应的能力就拒收，并说明缺哪一项。
+        let mut doc = sample_manifest_json();
+        doc["files"] = json!([{ "path": "tacz/pack.zip", "sha256": hex64("33"), "size": 10 }]);
+        match parse_val(&doc) {
+            Err(SyncManifestError::Invalid(message)) => {
+                assert!(message.contains("tacz@1"), "{message}");
+            }
+            other => panic!("期望 Invalid，得到 {other:?}"),
+        }
+
         // Mods/ 与 mods/（不区分大小写）重复拒收。
         let mut doc = sample_manifest_json();
         doc["files"] = json!([
@@ -2031,6 +2085,84 @@ mod tests {
             })
         );
         assert_eq!(manifest.files[2].curseforge, None);
+    }
+
+    #[test]
+    fn tacz_files_parse_once_the_capability_is_declared_and_roundtrip() {
+        let mut doc = sample_manifest_json();
+        doc["requires"] = json!(["sync@1", "tacz@1"]);
+        doc["files"] = json!([
+            {
+                "path": "tacz/[Tacz1.1.7+]CIBR_GunsPack_v0.3_1.1.7.zip",
+                "sha256": hex64("41"),
+                "size": 57_346_569u64
+            },
+            {
+                "path": "tacz/HareTactics_Pack_v1.1.0 (1).zip",
+                "sha256": hex64("42"),
+                "size": 11_376_300u64,
+                "policy": "soft"
+            },
+            { "path": "tacz/unpacked/gunpack.meta.json", "sha256": hex64("43"), "size": 64 }
+        ]);
+        let manifest = parse_val(&doc).unwrap();
+        assert_eq!(manifest.requires, vec!["sync@1", "tacz@1"]);
+        assert_eq!(
+            manifest
+                .files
+                .iter()
+                .map(|file| (file.path.as_str(), file.policy))
+                .collect::<Vec<_>>(),
+            vec![
+                (
+                    "tacz/[Tacz1.1.7+]CIBR_GunsPack_v0.3_1.1.7.zip",
+                    SyncPolicy::Managed
+                ),
+                ("tacz/HareTactics_Pack_v1.1.0 (1).zip", SyncPolicy::Soft),
+                ("tacz/unpacked/gunpack.meta.json", SyncPolicy::Managed),
+            ]
+        );
+        let reread = parse_sync_manifest(&write_sync_manifest(&manifest), &sample_url()).unwrap();
+        assert_eq!(reread, manifest);
+
+        // 大小写不同的目录名不在白名单里；只有一段的 tacz 不是文件路径。
+        for bad_path in ["TaCZ/pack.zip", "tacz"] {
+            doc["files"] = json!([{ "path": bad_path, "sha256": hex64("44"), "size": 10 }]);
+            assert!(
+                matches!(parse_val(&doc), Err(SyncManifestError::Invalid(_))),
+                "{bad_path} 应被拒绝"
+            );
+        }
+
+        // 声明了能力而没用到这个目录，不算错。
+        let mut doc = sample_manifest_json();
+        doc["requires"] = json!(["sync@1", "tacz@1"]);
+        assert!(parse_val(&doc).is_ok());
+    }
+
+    #[test]
+    fn required_capabilities_add_one_per_newer_directory_in_use() {
+        let paths = |list: &[&str]| -> Vec<SafeRelativePath> {
+            list.iter()
+                .map(|path| SafeRelativePath::new((*path).to_owned()).unwrap())
+                .collect()
+        };
+        assert_eq!(
+            required_capabilities(&paths(&["mods/a.jar", "options.txt", "config/a.toml"])),
+            vec!["sync@1"]
+        );
+        assert_eq!(
+            required_capabilities(&paths(&["tacz/a.zip", "mods/a.jar", "tacz/b.zip"])),
+            vec!["sync@1", "tacz@1"]
+        );
+        assert_eq!(required_capabilities(&paths(&[])), vec!["sync@1"]);
+        // 每项列出的能力本版本都认识，不然发布工具写出的清单自己都读不回来。
+        for (_, cap) in DIR_CAPABILITIES {
+            assert!(SYNC_CAPABILITIES.contains(cap), "{cap}");
+        }
+        for (dir, _) in DIR_CAPABILITIES {
+            assert!(SYNC_ROOT_DIRS.contains(dir), "{dir}");
+        }
     }
 
     #[test]
