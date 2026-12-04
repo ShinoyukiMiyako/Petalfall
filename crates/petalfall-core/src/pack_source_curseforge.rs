@@ -7,7 +7,7 @@
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, FixedOffset};
@@ -25,10 +25,10 @@ use crate::pack_sync::delist::{CurseForgeCurrent, classify_curseforge_current};
 use crate::pack_sync::model::{Binding, PackLine, VersionChoice, VersionRef};
 use crate::pack_sync::store::ModifiedVersion;
 
-/// CurseForge 整合包版本列表的进程内缓存有效期。
+/// CurseForge 整合包版本列表的缓存有效期。
 pub(crate) const PACK_LIST_TTL: Duration = Duration::from_secs(5 * 60);
 
-/// 进程内缓存条目上限，超过时先清理过期项。
+/// 缓存条目上限，超过时先清理过期项。
 const PACK_LIST_CACHE_CAPACITY: usize = 256;
 
 /// CurseForge 整合包来源适配入口。
@@ -41,15 +41,16 @@ pub(crate) struct PackListing {
     pub(crate) truncated: bool,
 }
 
-/// 按 `(base_url, project_id)` 索引的整合包文件列表缓存类型。
-pub(crate) type PackListCache =
-    LazyLock<Mutex<HashMap<(String, u32), (Instant, Arc<PackListing>)>>>;
+/// 整合包文件列表的短时缓存：`unfiltered` 按 `(base_url, project_id)` 存，`by_game` 按
+/// `(base_url, project_id, game_version)` 存。挂在门面上（[`Petalfall::pack_lists`]）而不是进程全局：
+/// 各自新建的门面互不串用，否则两个门面指向同一个地址时会读到对方留下的列表。
+#[derive(Debug, Default)]
+pub(crate) struct PackListCache {
+    unfiltered: Mutex<HashMap<(String, u32), CachedListing>>,
+    by_game: Mutex<HashMap<(String, u32, String), CachedListing>>,
+}
 
-type PackListByGameCache =
-    LazyLock<Mutex<HashMap<(String, u32, String), (Instant, Arc<PackListing>)>>>;
-
-static PACK_LIST_CACHE: PackListCache = LazyLock::new(|| Mutex::new(HashMap::new()));
-static PACK_LIST_BY_GAME_CACHE: PackListByGameCache = LazyLock::new(|| Mutex::new(HashMap::new()));
+type CachedListing = (Instant, Arc<PackListing>);
 
 impl CurseForgePackSource {
     /// 把平台错误归类成连不上原因，决定整合包卡与启动前门禁的展示文案。
@@ -75,6 +76,7 @@ impl CurseForgePackSource {
 
     /// 拉取整合包文件列表（带 5 分钟缓存）：先不下推任何过滤，截断时再仅下推游戏版本重取一次。
     async fn fetch_listing(
+        cache: &PackListCache,
         client: &CurseForgeClient,
         base_url: &str,
         project_id: u32,
@@ -82,7 +84,7 @@ impl CurseForgePackSource {
     ) -> std::result::Result<Arc<PackListing>, petalfall_modplatform::Error> {
         let base = normalized_base(base_url);
         let now = Instant::now();
-        let unfiltered = match cache_get_unfiltered(&base, project_id, now) {
+        let unfiltered = match cache_get_unfiltered(cache, &base, project_id, now) {
             Some(cached) => cached,
             None => {
                 let list = client.mod_files(project_id, None, None).await?;
@@ -91,6 +93,7 @@ impl CurseForgePackSource {
                     truncated: list.truncated,
                 });
                 cache_put_unfiltered(
+                    cache,
                     base.clone(),
                     project_id,
                     Instant::now(),
@@ -105,7 +108,9 @@ impl CurseForgePackSource {
         let Some(game_version) = game_version.map(str::trim).filter(|gv| !gv.is_empty()) else {
             return Ok(unfiltered);
         };
-        if let Some(cached) = cache_get_by_game(&base, project_id, game_version, Instant::now()) {
+        if let Some(cached) =
+            cache_get_by_game(cache, &base, project_id, game_version, Instant::now())
+        {
             return Ok(cached);
         }
         let list = client
@@ -117,6 +122,7 @@ impl CurseForgePackSource {
         });
         if !listing.truncated {
             cache_put_by_game(
+                cache,
                 base,
                 project_id,
                 game_version.to_owned(),
@@ -129,6 +135,7 @@ impl CurseForgePackSource {
 
     /// 使用给定客户端执行 CurseForge 整合包最新版本检查。
     async fn latest_with_client(
+        cache: &PackListCache,
         client: &CurseForgeClient,
         base_url: &str,
         project_id: u32,
@@ -136,23 +143,28 @@ impl CurseForgePackSource {
         line: &PackLine,
         seen_published_at: Option<&str>,
     ) -> Result<LatestOutcome> {
-        let listing =
-            match Self::fetch_listing(client, base_url, project_id, Some(line.minecraft.as_str()))
-                .await
-            {
-                Ok(listing) => listing,
-                Err(petalfall_modplatform::Error::Status { status: 404, .. }) => {
-                    return Ok(LatestOutcome::Withdrawn {
-                        project_gone: true,
-                        latest: None,
-                    });
-                }
-                Err(err) => {
-                    return Ok(LatestOutcome::Unreachable {
-                        reason: Self::classify_error(&err),
-                    });
-                }
-            };
+        let listing = match Self::fetch_listing(
+            cache,
+            client,
+            base_url,
+            project_id,
+            Some(line.minecraft.as_str()),
+        )
+        .await
+        {
+            Ok(listing) => listing,
+            Err(petalfall_modplatform::Error::Status { status: 404, .. }) => {
+                return Ok(LatestOutcome::Withdrawn {
+                    project_gone: true,
+                    latest: None,
+                });
+            }
+            Err(err) => {
+                return Ok(LatestOutcome::Unreachable {
+                    reason: Self::classify_error(&err),
+                });
+            }
+        };
         if listing.truncated {
             return Ok(LatestOutcome::Unreachable {
                 reason: UnreachableReason::Incomplete,
@@ -204,6 +216,7 @@ impl CurseForgePackSource {
 
     /// 使用给定客户端拉取并整理版本下拉列表：只留状态可用（`Usable`）的文件，按发布时刻新到旧排序。
     async fn versions_with_client(
+        cache: &PackListCache,
         client: &CurseForgeClient,
         base_url: &str,
         project_id: u32,
@@ -211,9 +224,14 @@ impl CurseForgePackSource {
         line: &PackLine,
         modified: &[ModifiedVersion],
     ) -> Result<Vec<VersionChoice>> {
-        let listing =
-            Self::fetch_listing(client, base_url, project_id, Some(line.minecraft.as_str()))
-                .await?;
+        let listing = Self::fetch_listing(
+            cache,
+            client,
+            base_url,
+            project_id,
+            Some(line.minecraft.as_str()),
+        )
+        .await?;
         let current_id = current.map(|current| current.version_id.as_str());
         let current_file_id = current_id.and_then(|id| id.parse::<u32>().ok());
         let current_published = current
@@ -318,6 +336,7 @@ impl Petalfall {
             Err(err) => return Err(err),
         };
         CurseForgePackSource::latest_with_client(
+            &self.pack_lists,
             &client,
             self.curseforge_base(),
             project_id,
@@ -347,6 +366,7 @@ impl Petalfall {
                 })?;
         let client = self.curseforge_client()?;
         CurseForgePackSource::versions_with_client(
+            &self.pack_lists,
             &client,
             self.curseforge_base(),
             project_id,
@@ -362,8 +382,14 @@ fn normalized_base(base_url: &str) -> String {
     base_url.trim_end_matches('/').to_owned()
 }
 
-fn cache_get_unfiltered(base: &str, project_id: u32, now: Instant) -> Option<Arc<PackListing>> {
-    let mut cache = PACK_LIST_CACHE
+fn cache_get_unfiltered(
+    cache: &PackListCache,
+    base: &str,
+    project_id: u32,
+    now: Instant,
+) -> Option<Arc<PackListing>> {
+    let mut cache = cache
+        .unfiltered
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     let key = (base.to_owned(), project_id);
@@ -376,8 +402,15 @@ fn cache_get_unfiltered(base: &str, project_id: u32, now: Instant) -> Option<Arc
     None
 }
 
-fn cache_put_unfiltered(base: String, project_id: u32, now: Instant, listing: Arc<PackListing>) {
-    let mut cache = PACK_LIST_CACHE
+fn cache_put_unfiltered(
+    cache: &PackListCache,
+    base: String,
+    project_id: u32,
+    now: Instant,
+    listing: Arc<PackListing>,
+) {
+    let mut cache = cache
+        .unfiltered
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     if cache.len() >= PACK_LIST_CACHE_CAPACITY {
@@ -390,14 +423,13 @@ fn cache_put_unfiltered(base: String, project_id: u32, now: Instant, listing: Ar
 }
 
 fn cache_get_by_game(
+    cache: &PackListCache,
     base: &str,
     project_id: u32,
     game_version: &str,
     now: Instant,
 ) -> Option<Arc<PackListing>> {
-    let mut cache = PACK_LIST_BY_GAME_CACHE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let mut cache = cache.by_game.lock().unwrap_or_else(PoisonError::into_inner);
     let key = (base.to_owned(), project_id, game_version.to_owned());
     if let Some((inserted, listing)) = cache.get(&key) {
         if now.saturating_duration_since(*inserted) < PACK_LIST_TTL {
@@ -409,15 +441,14 @@ fn cache_get_by_game(
 }
 
 fn cache_put_by_game(
+    cache: &PackListCache,
     base: String,
     project_id: u32,
     game_version: String,
     now: Instant,
     listing: Arc<PackListing>,
 ) {
-    let mut cache = PACK_LIST_BY_GAME_CACHE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let mut cache = cache.by_game.lock().unwrap_or_else(PoisonError::into_inner);
     if cache.len() >= PACK_LIST_CACHE_CAPACITY {
         cache.retain(|_, (inserted, _)| now.saturating_duration_since(*inserted) < PACK_LIST_TTL);
         if cache.len() >= PACK_LIST_CACHE_CAPACITY {
@@ -543,7 +574,7 @@ mod tests {
     use wiremock::matchers::{method, path, query_param, query_param_is_missing};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    /// 每个用例取不同的工程 id，避免 Windows 复用刚释放的本地监听端口时命中进程级列表缓存。
+    /// 每次给一个没用过的工程 id。
     fn next_project_id() -> u32 {
         static NEXT: AtomicU32 = AtomicU32::new(910_000);
         NEXT.fetch_add(1, AtomicOrdering::Relaxed)
@@ -1289,6 +1320,65 @@ mod tests {
 
         assert_eq!(first, second);
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    /// 文件列表缓存跟着门面走：另建的门面指向同一个接口地址、查同一个工程，也读不到别的门面缓存下来的列表。
+    /// 测试的假服务器会在用例之间复用端口，缓存若是进程级的，用同一个工程号的两条用例会读到对方的列表。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_separate_facade_does_not_see_another_facades_cached_listing() {
+        let project_id = next_project_id();
+        let server = MockServer::start().await;
+        let old_file = cf_file(
+            project_id,
+            801,
+            "2026-01-01T00:00:00Z",
+            1,
+            file_status::APPROVED,
+            true,
+        );
+        let new_file = cf_file(
+            project_id,
+            802,
+            "2026-02-01T00:00:00Z",
+            1,
+            file_status::APPROVED,
+            true,
+        );
+        mount_files(&server, project_id, vec![old_file.clone()]).await;
+        let first = petalfall_for(&server);
+        let outcome = first
+            .curseforge_pack_latest(project_id, 801, &line_forge_1201(), None)
+            .await
+            .unwrap();
+        assert!(
+            matches!(outcome, LatestOutcome::Checked { newer: None, .. }),
+            "{outcome:?}"
+        );
+
+        server.reset().await;
+        mount_files(&server, project_id, vec![old_file, new_file]).await;
+        let second = petalfall_for(&server);
+        let outcome = second
+            .curseforge_pack_latest(project_id, 801, &line_forge_1201(), None)
+            .await
+            .unwrap();
+        let LatestOutcome::Checked {
+            newer: Some(newer), ..
+        } = outcome
+        else {
+            panic!("另建的门面应当自己去取列表，看到新发布的 802：{outcome:?}");
+        };
+        assert_eq!(newer.version_id, "802");
+
+        // 原来的门面还在有效期内，用的仍是它自己缓存的那一份
+        let outcome = first
+            .curseforge_pack_latest(project_id, 801, &line_forge_1201(), None)
+            .await
+            .unwrap();
+        assert!(
+            matches!(outcome, LatestOutcome::Checked { newer: None, .. }),
+            "{outcome:?}"
+        );
     }
 
     /// fileDate 带小数秒与不带小数秒的比较正确（RFC 3339），解析不了的不当候选，同一时刻取文件 id 大的。

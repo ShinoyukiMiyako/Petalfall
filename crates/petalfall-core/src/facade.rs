@@ -183,6 +183,8 @@ pub struct Petalfall {
     /// 工程版本列表的短时缓存。放在门面上而不是进程全局：快照克隆的是同一个句柄，跨命令复用；
     /// 各自新建的门面（含测试）互不串用。
     pub(crate) mod_versions: crate::modversions::SharedVersionCache,
+    /// CurseForge 整合包文件列表的短时缓存，与上一项同样放在门面上。
+    pub(crate) pack_lists: Arc<crate::pack_source_curseforge::PackListCache>,
     /// 下载源测速结论。放在门面上随快照共享：各长任务生成下载计划时共用一份未过期的结论，
     /// TTL 内不重复探测。
     pub(crate) source_speed: Arc<SourceSpeedCache>,
@@ -304,6 +306,7 @@ impl Petalfall {
             revocations: None,
             app_version: None,
             mod_versions: Default::default(),
+            pack_lists: Default::default(),
             source_speed: Arc::new(SourceSpeedCache::new(VERSION_MANIFEST_V2)),
             source_resolver: Arc::new(MirrorResolver),
             source_health: Arc::new(SourceHealth::new()),
@@ -917,6 +920,7 @@ impl Petalfall {
             revocations: None,
             app_version: None,
             mod_versions: Default::default(),
+            pack_lists: Default::default(),
             // 默认测速指向一个不会应答的本机地址且 1 毫秒即超时：走到生成下载计划的既有测试不连真实网络，
             // 也不吃 Windows 上连接被拒要等秒级的延迟；探针全超时即按兜底顺序、不写缓存。
             source_speed: Arc::new(SourceSpeedCache::with_probe(
