@@ -202,6 +202,11 @@ export function includedFilesOf(files: readonly PublishFileDto[], include: Reado
   });
 }
 
+/** 纳入的文件里作者不允许第三方分发的 CurseForge 文件数。 */
+export function restrictedFileCount(files: readonly PublishFileDto[], include: ReadonlySet<string>): number {
+  return includedFilesOf(files, include).filter((file) => file.restricted).length;
+}
+
 /** 第一步表单校验：返回首条阻止进入下一步的原因，通过返回 null。 */
 export function configureValidationError(draft: PublishDraft): string | null {
   const packIdErr = validatePackId(draft.packId);
@@ -779,7 +784,8 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
       </>
     );
 
-  const layoutKey = `${gate.view}:${preview.status}:${step}:${configTab}:${filesOpen ? "files" : ""}:${publisher !== null && publisher.backup_exported ? "ready" : "nokey"}:${firstKeyMode}:${managePanel}`;
+  const restrictedShown = ready && restrictedFileCount(preview.data.files, draft.include) > 0;
+  const layoutKey = `${gate.view}:${preview.status}:${step}:${configTab}:${filesOpen ? "files" : ""}:${restrictedShown ? "restricted" : ""}:${publisher !== null && publisher.backup_exported ? "ready" : "nokey"}:${firstKeyMode}:${managePanel}`;
 
   return (
     <Modal
@@ -1038,6 +1044,7 @@ function ConfigureStep({
   const includedFiles = includedFilesOf(preview.files, draft.include);
   const platformCount = includedFiles.filter((f) => f.source === "platform").length;
   const ownerCount = includedFiles.length - platformCount;
+  const restrictedCount = restrictedFileCount(preview.files, draft.include);
 
   const packIdError = draft.packId.trim() === "" ? undefined : (validatePackId(draft.packId) ?? undefined);
   const manifestError = draft.manifestUrl.trim() === "" ? undefined : (validateManifestUrl(draft.manifestUrl) ?? undefined);
@@ -1222,6 +1229,13 @@ function ConfigureStep({
                   {filesOpen ? PUBLISH_COPY.content.hideFiles : PUBLISH_COPY.content.showFiles}
                 </Button>
               </div>
+              <Appear>
+                {restrictedCount > 0 && (
+                  <Callout key="restricted" tone="info" fullText>
+                    {PUBLISH_COPY.content.restrictedNote(restrictedCount)}
+                  </Callout>
+                )}
+              </Appear>
               <Appear>
                 {filesOpen && (
                   <div key="files-panel">

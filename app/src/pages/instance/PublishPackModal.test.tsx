@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { IpcError } from "../../ipc/errors";
 import type { InstanceDto } from "../../ipc/instances";
+import { APP_NAME } from "../../lib/app-info";
 import { resetMocks } from "../../ipc/mock";
 import { mockGameDir } from "../../ipc/mock/handlers/config";
+import { MOCK_STEP_MS } from "../../ipc/mock/handlers/instances";
 import { seedMockPublisher } from "../../ipc/mock/handlers/pack-publish";
 import {
   PACK_SIGNED_ERROR,
@@ -16,6 +18,7 @@ import {
   previewPackPublish,
   publishPack,
   rotatePublisherKey,
+  type PublishFileDto,
   type PublishPreviewDto,
   type PublisherDto,
 } from "../../ipc/pack-signed";
@@ -382,7 +385,58 @@ describe("发布假后端：6 条命令场景", () => {
     expect(imported.pack_id).toBe("migrated-pack");
     expect(imported.backup_exported).toBe(true);
   });
+
+  it("作者不允许第三方分发的 CurseForge 文件在预览与发布统计里都算平台文件", async () => {
+    vi.useRealTimers();
+    seedMockPublisher(ID, "lotus-restricted", "my-pass");
+    const preview = await previewPackPublish(ID);
+    expect(preview.files.filter((f) => f.restricted)).toEqual([
+      { path: "mods/sakura-decor-fabric-2.3.0.jar", size: 1024 * 1024, source: "platform", group: null, restricted: true },
+    ]);
+    const modFiles = preview.files.filter((f) => f.path.startsWith("mods/"));
+    expect(preview.entries.find((e) => e.entry === "mods")).toMatchObject({
+      files: modFiles.length,
+      bytes: modFiles.reduce((sum, f) => sum + f.size, 0),
+    });
+
+    const draft = initialPublishDraft(preview, ID);
+    expect(includedFilesOf(preview.files, draft.include).filter((f) => f.source === "platform").map((f) => f.path)).toEqual([
+      "mods/sodium-fabric-0.6.0.jar",
+      "mods/lithium-fabric-0.14.0.jar",
+      "mods/sakura-decor-fabric-2.3.0.jar",
+    ]);
+
+    const outcome = await publishPack({
+      taskId: "t-restricted",
+      gameDir: mockGameDir(),
+      id: ID,
+      options: buildPublishOptions({ ...draft, manifestUrl: "https://pack.example.org/manifest.json" }, preview),
+      passphrase: "my-pass",
+      destination: "D:\\Out\\restricted",
+    });
+    expect(outcome.platform_files).toBe(3);
+    expect(outcome.owner_files).toBe(6);
+    expect(outcome.new_files).toBe(6);
+  });
 });
+
+function restrictedPreview(files: PublishFileDto[]): PublishPreviewDto {
+  return {
+    instance_id: ID,
+    minecraft: "1.21.1",
+    loader: { kind: "fabric", version: "0.16.10" },
+    entries: [
+      { entry: "mods", policy: "managed", allowed: ["managed", "soft", "seed"], files: 4, bytes: 4 * 1024, included: true },
+      { entry: "shaderpacks", policy: "soft", allowed: ["managed", "soft", "seed"], files: 1, bytes: 1024, included: false },
+    ],
+    files,
+    saved: null,
+    publisher: null,
+    blocked: null,
+  };
+}
+
+const RESTRICTED_NOTE_2 = `其中 2 个文件的作者不允许启动器直接下载。订阅者需要开启「自动下载受限的 CurseForge 文件」才能下载这些文件，未开启时${APP_NAME}将在订阅时询问。`;
 
 describe("发布弹窗界面与交互", () => {
   it("首次发布：备份导出前主发布按钮不可用，口令输入隐藏回显，导出备份后解锁并完成发布", async () => {
@@ -644,5 +698,79 @@ describe("发布弹窗界面与交互", () => {
     expect(button("发布整合包", dialog())).toBeDefined();
     expect(textOf(dialog())).toContain("发布整合包失败");
     expect(textOf(dialog())).toContain("事件通道不可用");
+  });
+
+  it("纳入的文件里有作者不允许第三方分发的 CurseForge 文件时，文件汇总下面按纳入的数量显示说明", async () => {
+    ipc.overrides.set("preview_pack_publish", () =>
+      restrictedPreview([
+        { path: "mods/a.jar", size: 1024, source: "platform", group: null, restricted: true },
+        { path: "mods/b.jar", size: 1024, source: "platform", group: null, restricted: true },
+        { path: "mods/c.jar", size: 1024, source: "platform", group: null, restricted: false },
+        { path: "mods/d.jar", size: 1024, source: "owner", group: null, restricted: false },
+        { path: "shaderpacks/e.zip", size: 1024, source: "platform", group: null, restricted: true },
+      ]),
+    );
+    await openInstanceAndModal();
+    clickEl(dialog().querySelector<HTMLElement>('[role="tab"]:nth-child(2)')!);
+
+    const summary = [...dialog().querySelectorAll("p")].find((p) => textOf(p) === "共 4 个文件 · 来自平台 3 个 · 自己托管 1 个");
+    expect(summary).toBeDefined();
+    const note = [...dialog().querySelectorAll<HTMLElement>("[data-tone]")].find((el) => textOf(el) === RESTRICTED_NOTE_2);
+    expect(note?.getAttribute("data-tone")).toBe("info");
+    expect(summary!.compareDocumentPosition(note!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // 纳入光影目录后，其中的文件一并计入
+    clickEl(button("光影（shaderpacks）", dialog()));
+    await flush();
+    expect(textOf(dialog())).toContain("其中 3 个文件的作者不允许启动器直接下载。");
+    expect(textOf(dialog())).not.toContain("其中 2 个文件");
+
+    // 两个目录都不纳入时不显示
+    clickEl(button("Mod（mods）", dialog()));
+    clickEl(button("光影（shaderpacks）", dialog()));
+    await flush();
+    expect(textOf(dialog())).toContain("共 0 个文件");
+    expect(textOf(dialog())).not.toContain("作者不允许启动器直接下载");
+  });
+
+  it("预览里没有作者不允许第三方分发的 CurseForge 文件时不显示说明", async () => {
+    ipc.overrides.set("preview_pack_publish", () =>
+      restrictedPreview([
+        { path: "mods/c.jar", size: 1024, source: "platform", group: null, restricted: false },
+        { path: "mods/d.jar", size: 1024, source: "owner", group: null, restricted: false },
+      ]),
+    );
+    await openInstanceAndModal();
+    clickEl(dialog().querySelector<HTMLElement>('[role="tab"]:nth-child(2)')!);
+
+    expect(textOf(dialog())).toContain("共 2 个文件 · 来自平台 1 个 · 自己托管 1 个");
+    expect(textOf(dialog())).not.toContain("作者不允许启动器直接下载");
+  });
+
+  it("发布进行到核对平台文件一步时，阶段文字为「核对平台文件」", async () => {
+    seedMockPublisher(ID, "lotus-phase", "my-pass");
+    await openInstanceAndModal();
+    clickEl(button("下一步：密钥与发布", dialog()));
+    await flush();
+    setInputValue(inputByLabel("输出目标文件夹"), "D:\\Out\\phase");
+    setInputValue(inputByLabel("签名口令"), "my-pass");
+
+    clickEl(button("发布整合包", dialog()));
+    await flush();
+    expect(textOf(dialog())).toContain("计算文件哈希");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(MOCK_STEP_MS);
+      await settle(20);
+    });
+    expect(textOf(dialog())).toContain("核对平台文件");
+    expect(textOf(dialog())).not.toContain("Modrinth 平台文件");
+    expect(textOf(dialog())).not.toContain("计算文件哈希");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+      await settle(20);
+    });
+    expect(textOf(dialog())).toContain("发布完成：第 1 纪元 · 序号 2");
   });
 });

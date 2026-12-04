@@ -85,7 +85,7 @@ function defaultEntries(): PublishDirDto[] {
   const dirAllowed: SyncPolicy[] = ["managed", "soft", "seed"];
   const rootAllowed: SyncPolicy[] = ["soft", "seed"];
   return [
-    { entry: "mods", policy: "managed", allowed: dirAllowed, files: 3, bytes: 4 * MB + 128 * KB, included: true },
+    { entry: "mods", policy: "managed", allowed: dirAllowed, files: 4, bytes: 5 * MB + 128 * KB, included: true },
     { entry: "config", policy: "soft", allowed: dirAllowed, files: 2, bytes: 18 * KB, included: true },
     { entry: "defaultconfigs", policy: "soft", allowed: dirAllowed, files: 0, bytes: 0, included: false },
     { entry: "kubejs", policy: "managed", allowed: dirAllowed, files: 1, bytes: 6 * KB, included: true },
@@ -101,16 +101,18 @@ function defaultEntries(): PublishDirDto[] {
 
 function defaultFiles(): PublishFileDto[] {
   return [
-    { path: "mods/sodium-fabric-0.6.0.jar", size: 2 * MB, source: "platform", group: null },
-    { path: "mods/lithium-fabric-0.14.0.jar", size: 2 * MB, source: "platform", group: null },
-    { path: "mods/lotus-tweaks-1.0.jar", size: 128 * KB, source: "owner", group: null },
-    { path: "config/lotus-tweaks.toml", size: 10 * KB, source: "owner", group: null },
-    { path: "config/sodium-options.json", size: 8 * KB, source: "owner", group: null },
-    { path: "kubejs/server_scripts/recipes.js", size: 6 * KB, source: "owner", group: null },
-    { path: "resourcepacks/lotus-ui.zip", size: 2 * MB, source: "owner", group: null },
-    { path: "shaderpacks/complementary.zip", size: 512 * KB, source: "platform", group: null },
-    { path: "options.txt", size: 4 * KB, source: "owner", group: null },
-    { path: "servers.dat", size: 2 * KB, source: "owner", group: null },
+    { path: "mods/sodium-fabric-0.6.0.jar", size: 2 * MB, source: "platform", group: null, restricted: false },
+    { path: "mods/lithium-fabric-0.14.0.jar", size: 2 * MB, source: "platform", group: null, restricted: false },
+    // 作者不允许第三方分发的 CurseForge 文件：仍算平台文件，预览里要能看到给服主的说明
+    { path: "mods/sakura-decor-fabric-2.3.0.jar", size: 1 * MB, source: "platform", group: null, restricted: true },
+    { path: "mods/lotus-tweaks-1.0.jar", size: 128 * KB, source: "owner", group: null, restricted: false },
+    { path: "config/lotus-tweaks.toml", size: 10 * KB, source: "owner", group: null, restricted: false },
+    { path: "config/sodium-options.json", size: 8 * KB, source: "owner", group: null, restricted: false },
+    { path: "kubejs/server_scripts/recipes.js", size: 6 * KB, source: "owner", group: null, restricted: false },
+    { path: "resourcepacks/lotus-ui.zip", size: 2 * MB, source: "owner", group: null, restricted: false },
+    { path: "shaderpacks/complementary.zip", size: 512 * KB, source: "platform", group: null, restricted: false },
+    { path: "options.txt", size: 4 * KB, source: "owner", group: null, restricted: false },
+    { path: "servers.dat", size: 2 * KB, source: "owner", group: null, restricted: false },
   ];
 }
 

@@ -88,6 +88,8 @@ export const PUBLISH_COPY = {
     policyHint: "受管：跟随清单增删更新；软同步：初次写入，玩家修改后保留并提示有新版；初始模板：只在本地缺失时写入一次。",
     filesTitle: "纳入文件清单",
     filesSummary: (total: number, platform: number, owner: number) => `共 ${total} 个文件 · 来自平台 ${platform} 个 · 自己托管 ${owner} 个`,
+    restrictedNote: (count: number) =>
+      `其中 ${count} 个文件的作者不允许启动器直接下载。订阅者需要开启「自动下载受限的 CurseForge 文件」才能下载这些文件，未开启时${APP_NAME}将在订阅时询问。`,
     showFiles: "展开文件清单",
     hideFiles: "收起文件清单",
     sourceLabel: {
@@ -230,7 +232,7 @@ export const PUBLISH_COPY = {
     starting: "正在准备发布任务…",
     phaseLabel: {
       export_hash: "计算文件哈希",
-      export_identify: "核对 Modrinth 平台文件",
+      export_identify: "核对平台文件",
       export_pack: "写出清单与新增自托管文件",
       export_verify: "签名并自校验清单",
     } as Readonly<Record<string, string>>,
