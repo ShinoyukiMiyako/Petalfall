@@ -182,6 +182,29 @@ describe("门禁卡容器", () => {
     answerPackGate("cancel");
     expect(await p2).toBe("cancel");
   });
+
+  it("下载设置未开启（restricted_files_disabled）：只允许开启并更新、按上次的内容启动与取消，不许直接更新", async () => {
+    const restricted: PackGatePrompt = {
+      instanceId: "signed-restricted",
+      verdict: {
+        kind: "confirm",
+        version_id: "signed-1-13",
+        version_label: "1.5.0",
+        plan_digest: "",
+        reasons: [],
+        summary: EMPTY_SUMMARY,
+        signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 3 }, notices: [] },
+      },
+    };
+    expect(allowedPackGateChoices(restricted.verdict)).toEqual(["enable_restricted", "launch_current", "cancel"]);
+    // 其余确认卡不给这个选择
+    expect(allowedPackGateChoices(CONFIRM_PROMPT.verdict)).not.toContain("enable_restricted");
+
+    const pending = askPackGate(restricted);
+    expect(() => answerPackGate("update_and_launch")).toThrow(/不允许选择/);
+    answerPackGate("enable_restricted");
+    expect(await pending).toBe("enable_restricted");
+  });
 });
 
 describe("自动跟随确认页请求", () => {

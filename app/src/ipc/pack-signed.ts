@@ -33,6 +33,8 @@ export interface SignedGroupDto {
   default: boolean;
   files: number;
   bytes: number;
+  /** 组内依赖「自动下载受限的 CurseForge 文件」的文件数。 */
+  restricted_files: number;
 }
 
 export interface SignedServerDto {
@@ -70,6 +72,8 @@ export interface SignedPreviewDto {
   platform_files: { count: number; bytes: number };
   owner_files: { count: number; bytes: number; jars: OwnerFileDto[] };
   platform_checked: boolean;
+  /** 不属于任何可选组、依赖「自动下载受限的 CurseForge 文件」的文件数；可选组内的见各组的 restricted_files。 */
+  restricted_files: number;
   groups: SignedGroupDto[];
   servers: SignedServerDto[];
   recommended: { memory_mb: number | null; java_major: number | null };
@@ -122,7 +126,8 @@ export type SignedBlock =
   | { kind: "signature_invalid" }
   | { kind: "unknown_signer"; key_id: string | null }
   | { kind: "signer_revoked" }
-  | { kind: "needs_newer_launcher"; capabilities: string[] };
+  | { kind: "needs_newer_launcher"; capabilities: string[] }
+  | { kind: "restricted_files_disabled"; count: number };
 
 export type SignedNotice =
   | { kind: "unreachable"; serial: number | null; ask: boolean }
@@ -163,6 +168,8 @@ export interface PublishFileDto {
   size: number;
   source: FileSource;
   group: string | null;
+  /** 平台文件里作者不允许第三方分发的 CurseForge 文件：订阅者需开启「自动下载受限的 CurseForge 文件」才能下载。 */
+  restricted: boolean;
 }
 
 export interface PublishGroupArg {
@@ -251,6 +258,7 @@ export const PACK_SIGNED_ERROR = {
   previewStale: "signed_preview_stale",
   hostRefused: "signed_host_refused",
   notSubscribed: "signed_not_subscribed",
+  restrictedFilesDisabled: "signed_restricted_files_disabled",
   /** 复用既有隔离关闭错误码，不另起重复码。 */
   isolationOff: MODPACK_SYNC_ERROR.isolationOff,
   passphraseWrong: "publisher_passphrase_wrong",

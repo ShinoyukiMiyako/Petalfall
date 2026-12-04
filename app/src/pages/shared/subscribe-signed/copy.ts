@@ -2,6 +2,7 @@
 // 遵循书面克制风格，不称呼用户，不暗示整合包内容已经过审核。
 
 import { formatBytes, formatMemory } from "../../../domain/format";
+import { APP_NAME } from "../../../lib/app-info";
 
 export const SUBSCRIBE_SIGNED_COPY = {
   title: "订阅服务器整合包",
@@ -25,8 +26,15 @@ export const SUBSCRIBE_SIGNED_COPY = {
   ownerAuthoredNote: "以下名称、说明与更新日志由服主提供",
   /** HTTP 不加密提示。 */
   unencryptedWarning: "传输不加密：内容受签名保护，但网络上的其他人能看到下载了哪些文件",
-  /** 未能向 Modrinth 核对时的说明。 */
-  platformUncheckedWarning: "未能向 Modrinth 核对文件来源，所有文件均按服主提供列出。",
+  /** 未能向平台核对时的说明。 */
+  platformUncheckedWarning: "未能向 Modrinth 或 CurseForge 核对部分文件的来源，未核对的文件均按服主提供列出。",
+  /** 所选内容有受限的 CurseForge 文件而「自动下载受限的 CurseForge 文件」未开启时，确认订阅前的询问。 */
+  restrictedConfirm: {
+    title: "此整合包依赖一项下载设置",
+    body: (count: number) =>
+      `此整合包有 ${count} 个文件的作者不允许启动器直接下载，下载这些文件依赖「设置 → 下载」中的「自动下载受限的 CurseForge 文件」，此设置目前未开启。开启后，${APP_NAME}将按文件编号生成地址直接下载。是否开启并继续订阅？`,
+    confirm: "开启并订阅",
+  },
   /** 清单过期提示。 */
   expiredWarning: (validUntil: string | null) =>
     validUntil === null ? "此整合包清单已超过有效期，服主长时间未重新签发。" : `此整合包清单已于 ${validUntil} 超过有效期，服主长时间未重新签发。`,

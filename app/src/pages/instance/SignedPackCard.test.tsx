@@ -231,6 +231,45 @@ describe("SignedPackCard：交互操作", () => {
     expect(text()).toContain("aaaa bbbb cccc dddd");
   });
 
+  it("「检查更新」拿到下载设置未开启的拦截项：内联展示与启动前拦截相同的原文，不另加按钮", async () => {
+    setMockGateVerdict(ID, {
+      kind: "confirm",
+      version_id: "signed-1-13",
+      version_label: "1.5.0",
+      plan_digest: "",
+      reasons: [],
+      summary: {
+        counts: { add: 0, update: 0, remove: 0, unlink: 0, adopt: 0, keep: 0, unchanged: 0 },
+        added: [],
+        updated: [],
+        removed: [],
+        older: [],
+        bundled_changed: [],
+        scripts_changed: 0,
+        player_replaced: [],
+        soft_kept: [],
+        not_placed: [],
+        disabled_kept: 0,
+        disabled_maybe_reenabled: [],
+        extra_mods: 0,
+        recently_delisted: false,
+      },
+      signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 5 }, notices: [] },
+    });
+    await mountCard(makeMockSignedStatus());
+    const buttonsBefore = view?.container.querySelectorAll("button").length;
+    const checkBtn = view?.container.querySelector<HTMLButtonElement>('[data-signed-action="check"]');
+    if (checkBtn === null || checkBtn === undefined) throw new Error("找不到检查更新按钮");
+    act(() => checkBtn.click());
+    await flush();
+    const block = view?.container.querySelector('[data-signed-block="restricted_files_disabled"]');
+    expect(block?.textContent).toBe(
+      "此整合包有 5 个文件的作者不允许启动器直接下载，同步这些文件依赖「设置 → 下载」中的「自动下载受限的 CurseForge 文件」。此设置目前未开启，未应用本次更新。",
+    );
+    expect(block?.querySelector("button")).toBeNull();
+    expect(view?.container.querySelectorAll("button").length).toBe(buttonsBefore);
+  });
+
   it("普通取消订阅先经确认框，确认后调用 unsubscribe_signed(false)", async () => {
     await mountCard(makeMockSignedStatus());
     const btn = view?.container.querySelector<HTMLButtonElement>('[data-signed-action="unsubscribe"]');

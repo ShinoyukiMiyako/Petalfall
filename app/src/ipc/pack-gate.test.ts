@@ -1,9 +1,11 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IpcError } from "./errors";
+import { updateConfig } from "./config";
 import { resetMocks } from "./mock";
 import { mockGameDir } from "./mock/handlers/config";
 import { setMockGateVerdict, setMockRevocationStatus } from "./mock/handlers/pack-gate";
+import { makeMockSignedStatus, MOCK_SIGNED_GROUPS, setMockSignedStatus } from "./mock/handlers/pack-signed-card";
 import { installModpack, type ModpackSource } from "./modpack";
 import {
   PACK_HASH_MISMATCH,
@@ -106,6 +108,36 @@ describe("假后端默认行为与测试钩子", () => {
     expect(await packGateCheck("pack-b", "full")).toEqual({ kind: "proceed", notice: null });
     resetMocks();
     expect(await packGateCheck("pack-a", "full")).toEqual({ kind: "proceed", notice: null });
+  });
+
+  it("清单地址含 restricted 的签名档：有新版本且设置关着时返回 restricted_files_disabled，计数含选中组；开启设置后照常更新", async () => {
+    const id = "莲华受限服";
+    const pending = {
+      manifest_url: "https://restricted.lotus.example.org/manifest.json",
+      groups: MOCK_SIGNED_GROUPS.map((g) => ({ ...g, restricted_files: g.id === "shaders" ? 1 : 4 })),
+      selected_groups: ["shaders"],
+      seen_serial: 13,
+      state: "update_available" as const,
+    };
+    setMockSignedStatus(id, makeMockSignedStatus(pending));
+    expect(await packGateCheck(id, "full")).toMatchObject({
+      kind: "confirm",
+      signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 3 }, notices: [] },
+    });
+    // 仅本地检查不联网、不同步，不判这一项
+    expect(await packGateCheck(id, "local_only")).toMatchObject({ signed: { block: null } });
+
+    await updateConfig({ downloadRestrictedCurseforgeFiles: true });
+    expect(await packGateCheck(id, "full")).toMatchObject({ kind: "update", signed: { confirm: [], block: null, notices: [] } });
+
+    // 已是最新版时没有内容要同步，设置关着也放行
+    await updateConfig({ downloadRestrictedCurseforgeFiles: false });
+    setMockSignedStatus(id, makeMockSignedStatus({ ...pending, seen_serial: 12, state: "ok" }));
+    expect(await packGateCheck(id, "full")).toEqual({ kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [] } });
+
+    // 清单地址不含 restricted 的签名档有新版本时也不拦
+    setMockSignedStatus("普通签名服", makeMockSignedStatus({ seen_serial: 13, state: "update_available" }));
+    expect(await packGateCheck("普通签名服", "full")).toMatchObject({ kind: "update" });
   });
 
   it("resolve_pack_link 认 Modrinth 与 CurseForge 整合包链接，拒绝其他链接", async () => {

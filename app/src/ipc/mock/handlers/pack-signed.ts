@@ -1,5 +1,5 @@
 // 自托管签名整合包订阅与重新订阅的假后端：覆盖 https、http 不加密、局域网、未核对 Modrinth、清单过期、
-// 预览过期与签名吊销等场景，便于浏览器预览与单元测试验证确认页。
+// 预览过期、签名吊销与带受限的 CurseForge 文件等场景，便于浏览器预览与单元测试验证确认页。
 
 import { IpcError } from "../../errors";
 import { checkInstanceName } from "../../instances";
@@ -15,7 +15,7 @@ import {
   type SubscribeSignedOutcomeDto,
 } from "../../pack-signed";
 import type { MockArgs, MockHandlers } from "../types";
-import { ensureMockGameDir } from "./config";
+import { ensureMockGameDir, mockDownloadRestrictedCurseforgeFiles } from "./config";
 import { addMockInstance, mockInstanceIds, requireMockInstanceId, setMockInstanceSignedPack } from "./instances";
 import { setMockSignedStatus } from "./pack-signed-card";
 import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
@@ -116,6 +116,8 @@ function buildPreview(rawLink: string, overrideSigner?: SignerDto): SignedPrevie
 
   const unchecked = lower.includes("unchecked");
   const expired = lower.includes("expired");
+  // 链接含 restricted 时：组外 2 个、可选组「推荐光影」里 1 个受限的 CurseForge 文件
+  const restricted = lower.includes("restricted");
   const signer = overrideSigner ?? (link.key === NEW_SIGNER.key ? NEW_SIGNER : { ...DEFAULT_SIGNER, key: link.key });
 
   const hosts: SignedHostDto[] = [{ host: link.host, encrypted: link.encrypted, lan: link.lan, role: "manifest" }];
@@ -166,9 +168,10 @@ function buildPreview(rawLink: string, overrideSigner?: SignerDto): SignedPrevie
       ? { count: 41, bytes: 79_720_000, jars: ownerJars }
       : { count: 4, bytes: 5_220_000, jars: ownerJars },
     platform_checked: !unchecked,
+    restricted_files: restricted ? 2 : 0,
     groups: [
-      { id: "cosmetics", name: "外观装饰", summary: "自定义装饰与语音提示", default: true, files: 3, bytes: 4_800_000 },
-      { id: "shaders", name: "推荐光影", summary: "配置较高时可勾选", default: false, files: 1, bytes: 3_400_000 },
+      { id: "cosmetics", name: "外观装饰", summary: "自定义装饰与语音提示", default: true, files: 3, bytes: 4_800_000, restricted_files: 0 },
+      { id: "shaders", name: "推荐光影", summary: "配置较高时可勾选", default: false, files: 1, bytes: 3_400_000, restricted_files: restricted ? 1 : 0 },
     ],
     servers: [
       { name: "莲花生存主服", address: "play.lotus.example.org" },
@@ -226,6 +229,17 @@ export const handlers: MockHandlers = {
       const rule = checkInstanceName(targetName, mockInstanceIds());
       if (rule !== null) {
         throw new IpcError("instance_name_invalid", `实例名称不可用：${targetName}`, { name: targetName, rule });
+      }
+      const restrictedCount = preview.groups.reduce(
+        (sum, group) => (selectedGroups.includes(group.id) ? sum + group.restricted_files : sum),
+        preview.restricted_files,
+      );
+      if (restrictedCount > 0 && !mockDownloadRestrictedCurseforgeFiles()) {
+        throw new IpcError(
+          PACK_SIGNED_ERROR.restrictedFilesDisabled,
+          `此整合包有 ${restrictedCount} 个文件的作者不允许启动器直接下载，同步依赖「自动下载受限的 CurseForge 文件」。请在「设置 → 下载」中开启后重试。`,
+          { count: restrictedCount },
+        );
       }
       addMockInstance(targetName, preview.minecraft, preview.loader, null, true);
       setMockSignedStatus(targetName, {

@@ -42,7 +42,7 @@ import { Tooltip } from "../ui/Tooltip";
 import { WarnNote } from "../ui/WarnNote";
 import type { SignedCheckDto } from "../state/queries/pack-signed-card";
 import styles from "./PackGateDialog.module.css";
-import { hasSignedCheckContent, SIGNED_SYNC_NOTICE_COPY, SignedSyncNotice } from "./SignedSyncNotice";
+import { hasSignedCheckContent, SIGNED_SYNC_NOTICE_COPY, signedBlockTone, SignedSyncNotice } from "./SignedSyncNotice";
 
 // 不会出现在文案里的占位，用来切分带路径的句子，把路径交给 ThirdPartyText 渲染
 const PATH_SLOT = "\u0000";
@@ -282,7 +282,7 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
 
       if (launchPreviousOnly && signed !== null) {
         icon = (
-          <span className={signedBlock !== null && signedBlock.kind !== "needs_newer_launcher" ? styles.dangerBase : styles.warnBase}>
+          <span className={signedBlock !== null && signedBlockTone(signedBlock) === "danger" ? styles.dangerBase : styles.warnBase}>
             <Icon name="alert" size={20} />
           </span>
         );
@@ -298,6 +298,11 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
             <Button variant="secondary" onClick={() => onAnswer("launch_current")} data-gate-choice="launch_current">
               {SIGNED_SYNC_NOTICE_COPY.launchPrevious}
             </Button>
+            {allowed.has("enable_restricted") && (
+              <Button variant="primary" onClick={() => onAnswer("enable_restricted")} data-gate-choice="enable_restricted">
+                {SIGNED_SYNC_NOTICE_COPY.enableRestrictedAndUpdate}
+              </Button>
+            )}
           </div>
         );
         break;

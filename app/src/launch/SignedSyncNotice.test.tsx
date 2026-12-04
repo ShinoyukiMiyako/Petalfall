@@ -44,6 +44,15 @@ describe("SignedSyncNotice", () => {
     expect(text).not.toContain("仍然启动");
   });
 
+  it("拦截项：下载设置未开启 — 按原文写明文件数与设置位置，色调与需要更新应用相同（warn）", () => {
+    const el = show({ confirm: [], block: { kind: "restricted_files_disabled", count: 3 }, notices: [] });
+    const block = el.querySelector('[data-signed-block="restricted_files_disabled"]');
+    expect(block?.textContent).toBe(
+      "此整合包有 3 个文件的作者不允许启动器直接下载，同步这些文件依赖「设置 → 下载」中的「自动下载受限的 CurseForge 文件」。此设置目前未开启，未应用本次更新。",
+    );
+    expect(block?.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("warn");
+  });
+
   it("确认理由：渲染新增主机（含加密、不加密与局域网标记及不加密警示）、游戏版本变更与每次先问模式", () => {
     const el = show({
       confirm: [
@@ -105,7 +114,7 @@ describe("SignedSyncNotice", () => {
         },
         {
           kind: "new_groups",
-          groups: [{ id: "opt", name: "附加材质", summary: null, default: false, files: 2, bytes: 1024 }],
+          groups: [{ id: "opt", name: "附加材质", summary: null, default: false, files: 2, bytes: 1024, restricted_files: 0 }],
         },
       ],
     });
@@ -129,7 +138,7 @@ describe("SignedSyncNotice", () => {
         { kind: "moved", to: "https://aka.ms/login/manifest.json" },
         {
           kind: "new_groups",
-          groups: [{ id: "imp", name: "Microsoft 补丁", summary: null, default: false, files: 1, bytes: 100 }],
+          groups: [{ id: "imp", name: "Microsoft 补丁", summary: null, default: false, files: 1, bytes: 100, restricted_files: 0 }],
         },
       ],
     });

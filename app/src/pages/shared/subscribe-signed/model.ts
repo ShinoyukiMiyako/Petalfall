@@ -77,6 +77,14 @@ export function buildSummaryModel(preview: SignedPreviewDto): SignedSummaryModel
   };
 }
 
+/**
+ * 所选内容里依赖「自动下载受限的 CurseForge 文件」的文件数：不属于任何可选组的，加上勾选的可选组里的。
+ * 与后端首次订阅时的判定口径一致，未勾选的可选组不计入。
+ */
+export function restrictedFilesForSelection(preview: SignedPreviewDto, selectedGroups: readonly string[]): number {
+  return preview.groups.reduce((sum, group) => (selectedGroups.includes(group.id) ? sum + group.restricted_files : sum), preview.restricted_files);
+}
+
 /** 校验新实例名称（先去除首尾空格，避免前导/尾随空格绕过重名校验），合法为 null。 */
 export function validateSubscribeName(name: string, existingIds: readonly string[]): string | null {
   return instanceNameError(name.trim(), existingIds);

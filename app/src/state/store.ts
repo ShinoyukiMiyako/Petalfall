@@ -3805,6 +3805,14 @@ export class LauncherStore {
             await this.launchAfterPackGate(curId, quickPlay, sameAccountConfirmed, accountUuid);
             return;
           }
+          if (choice === "enable_restricted") {
+            await this.actions.updateSettings({ downloadRestrictedCurseforgeFiles: true });
+            if (this.disposed) return;
+            // 重跑的放行要过启动拦截链，占着会被当成重入挡掉；重跑同步占上 packChecks，放开与占上之间没有空窗
+            releasePending();
+            await this.runPackGate(currentId(), accountUuid, quickPlay, sameAccountConfirmed, "full");
+            return;
+          }
           if (choice === "roll_back") {
             await this.enqueueGateRollback(initialId, renameMark, { quickPlay, sameAccountConfirmed });
             return;

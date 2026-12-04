@@ -18,19 +18,24 @@ export type {
   VersionLinkDto,
 } from "../ipc/pack-gate";
 
-export type PackGateChoice = "update_and_launch" | "launch_current" | "roll_back" | "use_latest" | "launch_anyway" | "detach" | "cancel";
+export type PackGateChoice = "update_and_launch" | "launch_current" | "roll_back" | "use_latest" | "launch_anyway" | "detach" | "enable_restricted" | "cancel";
 
 export interface PackGatePrompt {
   instanceId: string;
   verdict: Extract<PackGateVerdictDto, { kind: "confirm" | "takedown" | "blocked" }>;
 }
 
-/** 各门禁卡允许的选择集合：吊销拦截卡不提供仍然启动，工程吊销与签名密钥吊销不提供回到上一版或启动当前版本。 */
+/**
+ * 各门禁卡允许的选择集合：吊销拦截卡不提供仍然启动，工程吊销与签名密钥吊销不提供回到上一版或启动当前版本；
+ * 下载设置未开启的签名档不能直接更新，只能开启设置后重新检查。
+ */
 export function allowedPackGateChoices(verdict: PackGatePrompt["verdict"]): readonly PackGateChoice[] {
-  const isSignerRevoked = verdict.signed?.block?.kind === "signer_revoked";
+  const signedBlockKind = verdict.signed?.block?.kind;
+  const isSignerRevoked = signedBlockKind === "signer_revoked";
   switch (verdict.kind) {
     case "confirm":
       if (isSignerRevoked) return ["detach", "cancel"];
+      if (signedBlockKind === "restricted_files_disabled") return ["enable_restricted", "launch_current", "cancel"];
       return ["update_and_launch", "launch_current", "cancel"];
     case "takedown": {
       if (isSignerRevoked) return ["detach", "cancel"];

@@ -15,9 +15,10 @@ import {
   type RevocationStatusDto,
   type VersionLinkDto,
 } from "../../pack-gate";
+import type { SignedBlock, SignedStatusDto } from "../../pack-signed";
 import { mockProjects } from "../catalog";
 import type { MockArgs, MockHandlers } from "../types";
-import { tauriArgError } from "./config";
+import { mockDownloadRestrictedCurseforgeFiles, tauriArgError } from "./config";
 import { argReader } from "./discover";
 import { mockInstanceFacts, mockInstanceIds, mockInstanceModpack } from "./instances";
 import { syncMockAutoFollowState } from "./modpack-sync";
@@ -126,12 +127,40 @@ const EMPTY_SIGNED_SUMMARY: PlanSummaryDto = {
   recently_delisted: false,
 };
 
-function signedGateVerdictFor(id: string): PackGateVerdictDto | null {
+/** 清单地址含 restricted 的签名档里，不属于任何可选组的受限的 CurseForge 文件数。 */
+const MOCK_RESTRICTED_UNGROUPED_FILES = 2;
+
+/**
+ * 陈列用：清单地址含 restricted 的订阅在有新版本待同步时，视作这一版带受限的 CurseForge 文件，设置关着就拦下同步；
+ * 计数是不属于可选组的加上选中组里的，与后端按所选内容计数一致。
+ */
+function restrictedFilesBlock(status: SignedStatusDto): SignedBlock | null {
+  if (!status.manifest_url.toLowerCase().includes("restricted") || mockDownloadRestrictedCurseforgeFiles()) return null;
+  const grouped = status.groups.filter((g) => status.selected_groups.includes(g.id)).reduce((sum, g) => sum + g.restricted_files, 0);
+  return { kind: "restricted_files_disabled", count: MOCK_RESTRICTED_UNGROUPED_FILES + grouped };
+}
+
+function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | null {
   const status = mockSignedStatus(id);
   if (status === null) return null;
   const serial = status.seen_serial ?? status.applied_serial ?? 1;
   const versionId = `signed-${status.epoch}-${serial}`;
   const versionLabel = status.seen_version ?? `#${serial}`;
+  // 与后端一致：只在确有内容要同步、且不是仅本地检查时才判这一项。
+  if (status.state === "update_available" && mode === "full") {
+    const restricted = restrictedFilesBlock(status);
+    if (restricted !== null) {
+      return {
+        kind: "confirm",
+        version_id: versionId,
+        version_label: versionLabel,
+        plan_digest: "",
+        reasons: [],
+        summary: EMPTY_SIGNED_SUMMARY,
+        signed: { confirm: [], block: restricted, notices: [] },
+      };
+    }
+  }
   switch (status.state) {
     case "signer_revoked":
       return {
@@ -215,10 +244,10 @@ function signedGateVerdictFor(id: string): PackGateVerdictDto | null {
 
 function packGateCheck(args: MockArgs): PackGateVerdictDto {
   const id = argReader("pack_gate_check", args).string("id");
-  readGateMode(args);
+  const mode = readGateMode(args);
   const explicit = verdicts.get(id.toLowerCase());
   if (explicit !== undefined) return explicit;
-  return signedGateVerdictFor(id) ?? { kind: "proceed", notice: null };
+  return signedGateVerdictFor(id, mode) ?? { kind: "proceed", notice: null };
 }
 
 function packGatePrefetch(args: MockArgs): null {

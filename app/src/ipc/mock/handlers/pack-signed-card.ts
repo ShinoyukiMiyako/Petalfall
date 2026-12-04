@@ -23,8 +23,8 @@ export const MOCK_SIGNED_SIGNER: SignerDto = {
 };
 
 export const MOCK_SIGNED_GROUPS: readonly SignedGroupDto[] = [
-  { id: "shaders", name: "光影支持", summary: "包含光影加载组件与预设", default: true, files: 3, bytes: 4_800_000 },
-  { id: "voice", name: "语音聊天", summary: "服务器内置近距离语音", default: false, files: 1, bytes: 1_250_000 },
+  { id: "shaders", name: "光影支持", summary: "包含光影加载组件与预设", default: true, files: 3, bytes: 4_800_000, restricted_files: 0 },
+  { id: "voice", name: "语音聊天", summary: "服务器内置近距离语音", default: false, files: 1, bytes: 1_250_000, restricted_files: 0 },
 ];
 
 /** 按实例名（小写）存放的签名档状态。 */

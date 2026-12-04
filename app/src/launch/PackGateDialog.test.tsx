@@ -672,6 +672,39 @@ describe("门禁弹窗：自托管签名整合包", () => {
     expect(await pending).toBe("launch_current");
   });
 
+  it("下载设置未开启（restricted_files_disabled）：按原文写标题与正文，warn 色调，页脚为「取消」「按上次的内容启动」「开启并更新」", async () => {
+    const restrictedVerdict = {
+      kind: "confirm",
+      version_id: "signed-1-13",
+      version_label: "1.5.0",
+      plan_digest: "",
+      reasons: [],
+      summary: makeSummary(),
+      signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 4 }, notices: [] },
+    } as const satisfies PackGatePrompt["verdict"];
+    const pending = ask({ instanceId: "signed-restricted", verdict: restrictedVerdict });
+
+    expect(heading()).toEqual({ title: "更新依赖一项下载设置", subtitle: null });
+    expect(dialog().querySelector('[data-signed-block="restricted_files_disabled"]')?.textContent).toBe(
+      "此整合包有 4 个文件的作者不允许启动器直接下载，同步这些文件依赖「设置 → 下载」中的「自动下载受限的 CurseForge 文件」。此设置目前未开启，未应用本次更新。",
+    );
+    expect(dialog().querySelector('[data-signed-block="restricted_files_disabled"] [data-tone]')?.getAttribute("data-tone")).toBe("warn");
+    expect(dialog().querySelector('[data-tone="danger"]')).toBeNull();
+    expect(choiceButtons().map((b) => [b.dataset.gateChoice, b.textContent])).toEqual([
+      ["cancel", "取消"],
+      ["launch_current", "按上次的内容启动"],
+      ["enable_restricted", "开启并更新"],
+    ]);
+    expect(choiceButton("enable_restricted").getAttribute("data-variant")).toBe("primary");
+
+    await click(choiceButton("enable_restricted"));
+    expect(await pending).toBe("enable_restricted");
+
+    const second = ask({ instanceId: "signed-restricted", verdict: restrictedVerdict });
+    await click(choiceButton("launch_current"));
+    expect(await second).toBe("launch_current");
+  });
+
   it("离线问玩家（unreachable ask=true）：只给「按上次的内容启动」与「取消」", async () => {
     const pending = ask({
       instanceId: "signed-offline",

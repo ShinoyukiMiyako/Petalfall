@@ -5,6 +5,7 @@ export {
   canConfirmSubscribe,
   initialSelection,
   isSignedSubscriptionLink,
+  restrictedFilesForSelection,
   signersDiffer,
   toggleGroup,
   toggleServer,

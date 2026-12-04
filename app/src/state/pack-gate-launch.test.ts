@@ -8,7 +8,7 @@ import { DISTRIBUTION_BLOCKED, type BlockedFileDto, type ModpackInstallOutcomeDt
 import type { ModpackSyncOutcomeDto, PlanSummaryDto } from "../ipc/modpack-sync";
 import type { PackGateVerdictDto } from "../ipc/pack-gate";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { accountDto, bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle, startedStore } from "../test/launcher";
+import { accountDto, bootOverrides, callsOf, configDto, deferred, emit, instanceDto, resetRecorder, settle, startedStore } from "../test/launcher";
 import { modpackSyncStatusDto } from "../test/modpack-update";
 import { NetworkMonitor } from "./online";
 import { answerPackGate, clearAutoFollowRequest, getPackGatePrompt, resetPackGate } from "./pack-gate";
@@ -444,6 +444,131 @@ describe("更新、确认、下架、吊销与失败通知动作", () => {
     expect(callsOf(ipc, "unsubscribe_signed")).toEqual([{ id: SIGNED_ID, disablePackMods: true }]);
     expect(callsOf(ipc, "detach_modpack")).toEqual([]);
     expect(callsOf(ipc, "launch_game")).toHaveLength(1);
+  });
+
+  describe("签名档下载设置未开启（restricted_files_disabled）", () => {
+    const SIGNED_ID = "莲华受限服";
+    const restrictedVerdict: PackGateVerdictDto = {
+      kind: "confirm",
+      version_id: "signed-1-13",
+      version_label: "1.5.0",
+      plan_digest: "",
+      reasons: [],
+      summary: EMPTY_SUMMARY,
+      signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 3 }, notices: [] },
+    };
+
+    beforeEach(async () => {
+      instances.push(instanceDto(SIGNED_ID, { isolated: true, modpack: null, signed_pack: true }));
+      await store.actions.refreshInstances();
+      await settle();
+    });
+
+    it("开启并更新：先写设置再重跑完整检查，新结论为 update 时排更新任务，更新后启动；占用全部释放", async () => {
+      let restrictedOn = false;
+      ipc.overrides.set("update_config", (args) => {
+        if (args.downloadRestrictedCurseforgeFiles === true) restrictedOn = true;
+        return null;
+      });
+      ipc.overrides.set("get_config", () => configDto({ download_restricted_curseforge_files: restrictedOn }));
+      ipc.overrides.set("pack_gate_check", (args) => {
+        if (args.mode === "local_only") return { kind: "proceed", notice: null };
+        return restrictedOn
+          ? { kind: "update", version_id: "signed-1-13", version_label: "1.5.0", plan_digest: "dig-s13", signed: { confirm: [], block: null, notices: [] } }
+          : restrictedVerdict;
+      });
+      const updateDone = deferred<ModpackSyncOutcomeDto>();
+      ipc.overrides.set("update_modpack", () => updateDone.promise);
+
+      const launching = store.actions.launch(SIGNED_ID);
+      await settle();
+      expect(getPackGatePrompt()?.verdict).toEqual(restrictedVerdict);
+      answerPackGate("enable_restricted");
+      await launching;
+      await settle();
+
+      // 写设置排在重跑之前：两次检查之间夹着一次 update_config
+      expect(ipc.calls.filter((c) => c.cmd === "pack_gate_check" || c.cmd === "update_config")).toEqual([
+        { cmd: "pack_gate_check", args: { id: SIGNED_ID, mode: "full" } },
+        { cmd: "update_config", args: { downloadRestrictedCurseforgeFiles: true } },
+        { cmd: "pack_gate_check", args: { id: SIGNED_ID, mode: "full" } },
+      ]);
+      expect(store.getState().settings?.downloadRestrictedCurseforgeFiles).toBe(true);
+      expect(callsOf(ipc, "update_modpack")).toEqual([
+        expect.objectContaining({ id: SIGNED_ID, versionId: "signed-1-13", planDigest: "dig-s13", confirmed: [] }),
+      ]);
+      expect(getPackGatePrompt()).toBeNull();
+      expect(store.getState().packChecks[SIGNED_ID]).toBeUndefined();
+      expect(callsOf(ipc, "launch_game")).toEqual([]);
+
+      updateDone.resolve(syncOutcome(SIGNED_ID, "1.5.0"));
+      await settle();
+      expect(callsOf(ipc, "launch_game")).toEqual([expect.objectContaining({ versionId: SIGNED_ID })]);
+
+      // 没有残留占用：同一实例可以再次发起启动前检查
+      await finishRunning(SIGNED_ID);
+      ipc.overrides.set("pack_gate_check", () => ({ kind: "proceed", notice: null }));
+      await store.actions.launch(SIGNED_ID);
+      await settle();
+      expect(callsOf(ipc, "pack_gate_check")).toHaveLength(4);
+      expect(callsOf(ipc, "launch_game")).toHaveLength(2);
+    });
+
+    it("开启并更新后重跑直接放行：照常启动，不被自己的占用当成重入挡掉", async () => {
+      let restrictedOn = false;
+      ipc.overrides.set("update_config", () => {
+        restrictedOn = true;
+        return null;
+      });
+      ipc.overrides.set("pack_gate_check", () => (restrictedOn ? { kind: "proceed", notice: null } : restrictedVerdict));
+
+      const launching = store.actions.launch(SIGNED_ID);
+      await settle();
+      answerPackGate("enable_restricted");
+      await launching;
+      await settle();
+
+      expect(callsOf(ipc, "pack_gate_check")).toHaveLength(2);
+      expect(callsOf(ipc, "launch_game")).toEqual([expect.objectContaining({ versionId: SIGNED_ID })]);
+    });
+
+    it("按上次的内容启动：照常启动，不写设置", async () => {
+      ipc.overrides.set("pack_gate_check", () => restrictedVerdict);
+
+      const launching = store.actions.launch(SIGNED_ID);
+      await settle();
+      answerPackGate("launch_current");
+      await launching;
+      await settle();
+
+      // 启动本身会写 selectedVersion，这里只看下载设置那一项
+      expect(callsOf(ipc, "update_config").filter((args) => "downloadRestrictedCurseforgeFiles" in args)).toEqual([]);
+      expect(callsOf(ipc, "pack_gate_check")).toHaveLength(1);
+      expect(callsOf(ipc, "launch_game")).toEqual([expect.objectContaining({ versionId: SIGNED_ID })]);
+    });
+
+    it("写设置失败：不重跑检查、不启动，错误抛给启动入口，且不留占用", async () => {
+      ipc.overrides.set("pack_gate_check", () => restrictedVerdict);
+      ipc.overrides.set("update_config", () => Promise.reject(new IpcError("io", "配置文件被占用")));
+
+      const launching = store.actions.launch(SIGNED_ID);
+      await settle();
+      answerPackGate("enable_restricted");
+      await expect(launching).rejects.toThrow("配置文件被占用");
+      await settle();
+
+      expect(callsOf(ipc, "update_config")).toEqual([{ downloadRestrictedCurseforgeFiles: true }]);
+      expect(callsOf(ipc, "pack_gate_check")).toHaveLength(1);
+      expect(callsOf(ipc, "launch_game")).toEqual([]);
+
+      // 占用已释放：再点启动会重新检查并再次弹出拦截卡
+      const again = store.actions.launch(SIGNED_ID);
+      await settle();
+      expect(callsOf(ipc, "pack_gate_check")).toHaveLength(2);
+      expect(getPackGatePrompt()?.instanceId).toBe(SIGNED_ID);
+      answerPackGate("cancel");
+      await again;
+    });
   });
 
   it("更新完成（modsChanged）与切换游戏目录均会失效 signed-pack-status 缓存", async () => {

@@ -1,5 +1,5 @@
 // 启动前门禁弹窗嵌入的自托管签名整合包提示区。
-// 渲染 SignedCheckDto 的拦截（签名无效、未知签名者、密钥已吊销、需要更新应用）、
+// 渲染 SignedCheckDto 的拦截（签名无效、未知签名者、密钥已吊销、需要更新应用、下载设置未开启）、
 // 确认理由（新增主机含加密与局域网标记、游戏版本或加载器变化、每次先问模式）与通知（离线、过期、停服、迁址、换钥、新增可选组）。
 // 任何卡片上都不提供「信任新的签名」或吊销后的「仍然启动」。第三方文字一律经 thirdPartyPlain 过滤。
 
@@ -27,6 +27,7 @@ export const SIGNED_SYNC_NOTICE_COPY = {
     unknown_signer: "未获背书的签名者",
     signer_revoked: "签名密钥已被吊销",
     needs_newer_launcher: `需要更新${APP_NAME}`,
+    restricted_files_disabled: "更新依赖一项下载设置",
   },
   blockBody: {
     signature_invalid: "清单签名验证失败，未应用本次更新。此清单可能已被篡改，或使用了与原签名者不同的密钥签发。",
@@ -37,6 +38,8 @@ export const SIGNED_SYNC_NOTICE_COPY = {
     signer_revoked: "此整合包的签名密钥已被维护者吊销，已阻止同步与启动。只可取消订阅并停用整合包管理的 Mod。",
     needs_newer_launcher: (capabilities: readonly string[]) =>
       `此整合包清单需要更高版本的${APP_NAME}才能应用（要求能力：${capabilities.join("、")}）。请先更新${APP_NAME}。`,
+    restricted_files_disabled: (count: number) =>
+      `此整合包有 ${count} 个文件的作者不允许启动器直接下载，同步这些文件依赖「设置 → 下载」中的「自动下载受限的 CurseForge 文件」。此设置目前未开启，未应用本次更新。`,
   },
   confirmTitle: "以下签名整合包变更需要确认",
   hostRole: {
@@ -68,8 +71,14 @@ export const SIGNED_SYNC_NOTICE_COPY = {
   },
   offlineAskTitle: "无法连接整合包服务器",
   launchPrevious: "按上次的内容启动",
+  enableRestrictedAndUpdate: "开启并更新",
   unsubscribeAndDisable: "取消订阅，并停用整合包的 Mod",
 } as const;
+
+/** 拦截项的色调：只差一步本机操作（更新应用、开启设置）就能同步的是 warn，其余是 danger。 */
+export function signedBlockTone(block: SignedBlock): "warn" | "danger" {
+  return block.kind === "needs_newer_launcher" || block.kind === "restricted_files_disabled" ? "warn" : "danger";
+}
 
 export function hasSignedCheckContent(check: SignedCheckDto | null | undefined): check is SignedCheckDto {
   return check !== null && check !== undefined && (check.block !== null || check.confirm.length > 0 || check.notices.length > 0);
@@ -86,7 +95,7 @@ function formatValidUntil(raw: string): string | null {
 }
 
 function BlockCallout({ block }: { block: SignedBlock }) {
-  const tone = block.kind === "needs_newer_launcher" ? "warn" : "danger";
+  const tone = signedBlockTone(block);
   let text: string;
   switch (block.kind) {
     case "signature_invalid":
@@ -100,6 +109,9 @@ function BlockCallout({ block }: { block: SignedBlock }) {
       break;
     case "needs_newer_launcher":
       text = SIGNED_SYNC_NOTICE_COPY.blockBody.needs_newer_launcher(block.capabilities.map((cap) => thirdPartyPlain(cap, "version")));
+      break;
+    case "restricted_files_disabled":
+      text = SIGNED_SYNC_NOTICE_COPY.blockBody.restricted_files_disabled(block.count);
       break;
   }
   return (

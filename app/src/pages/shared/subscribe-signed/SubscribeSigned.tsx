@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatBytes } from "../../../domain/format";
 import { thirdPartyPlain } from "../../../domain/third-party-text";
-import { useNav } from "../../../shell/shell";
+import { useNav, useShell } from "../../../shell/shell";
 import { describeError } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import { invalidate } from "../../../state/resource";
@@ -34,6 +34,7 @@ import {
   buildSummaryModel,
   canConfirmSubscribe,
   initialSelection,
+  restrictedFilesForSelection,
   toggleGroup,
   toggleServer,
   validateSubscribeName,
@@ -242,8 +243,11 @@ export interface SubscribeSignedProps {
 export function SubscribeSigned({ open, link, onClose, onSubscribed }: SubscribeSignedProps) {
   const instances = useLauncherSelector((s) => s.instances);
   const gameDir = useLauncherSelector((s) => s.settings?.gameDir ?? null);
+  // 设置还没读到时按关着算：宁可多问一次，也不让订阅在后端因这项设置被拒
+  const restrictedDownloads = useLauncherSelector((s) => s.settings !== null && s.settings.downloadRestrictedCurseforgeFiles);
   const actions = useLauncherActions();
   const nav = useNav();
+  const shell = useShell();
   const nameFieldId = useId();
 
   const [loading, setLoading] = useState(false);
@@ -314,11 +318,31 @@ export function SubscribeSigned({ open, link, onClose, onSubscribed }: Subscribe
 
   const confirm = async () => {
     if (preview === null || link === null || gameDir === null || nameError !== null || submitting || loading) return;
-    const taskId = nextTaskId();
-    activeTaskId.current = taskId;
+    const restrictedCount = restrictedFilesForSelection(preview, selection.groups);
+    const needsRestrictedSetting = restrictedCount > 0 && !restrictedDownloads;
+    if (needsRestrictedSetting) {
+      const enable = await shell.confirm({
+        title: SUBSCRIBE_SIGNED_COPY.restrictedConfirm.title,
+        body: SUBSCRIBE_SIGNED_COPY.restrictedConfirm.body(restrictedCount),
+        confirmLabel: SUBSCRIBE_SIGNED_COPY.restrictedConfirm.confirm,
+        cancelLabel: SUBSCRIBE_SIGNED_COPY.cancel,
+      });
+      if (!enable) return;
+    }
     setSubmitting(true);
     setSubmitError(null);
     setStale(false);
+    if (needsRestrictedSetting) {
+      try {
+        await actions.updateSettings({ downloadRestrictedCurseforgeFiles: true });
+      } catch (error) {
+        setSubmitting(false);
+        setSubmitError(describeError(error));
+        return;
+      }
+    }
+    const taskId = nextTaskId();
+    activeTaskId.current = taskId;
     try {
       const outcome = await subscribeSigned({
         taskId,
