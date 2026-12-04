@@ -22,7 +22,8 @@ use petalfall_modpack::sync_manifest::{
     OfflinePolicy, ReleaseStamp, SIGNED_PLATFORM_HOSTS, SYNC_ROOT_DIRS, SYNC_ROOT_FILES,
     SyncCurseForgeRef, SyncFile, SyncGame, SyncGroup, SyncManifest, SyncManifestError, SyncPack,
     SyncPolicy, SyncRecommended, SyncRelease, SyncServer, open_signed_manifest,
-    parse_sync_manifest, trusted_comment_for, validate_pack_id, write_sync_manifest,
+    parse_sync_manifest, required_capabilities, trusted_comment_for, validate_pack_id,
+    write_sync_manifest,
 };
 use petalfall_modpack::{PackLoader, SafeRelativePath};
 use petalfall_modplatform::{CurseForgeClient, ModrinthVersion};
@@ -154,7 +155,7 @@ struct OwnerBlob {
 
 impl Petalfall {
     /// 发布前的预览：判定实例能否发布、扫描白名单目录与根文件、向 Modrinth 与 CurseForge 反查
-    /// 启用的 jar 以及 `resourcepacks`/`shaderpacks` 中的 zip，并返回上次保存的配置与发布者状态。
+    /// 启用的 jar 以及 `resourcepacks`/`shaderpacks`/`tacz` 中的 zip，并返回上次保存的配置与发布者状态。
     pub async fn preview_pack_publish(&self, id: &str) -> Result<PublishPreview> {
         self.preview_pack_publish_with(id, || self.curseforge_client())
             .await
@@ -267,7 +268,7 @@ impl Petalfall {
     /// 将实例发布为自托管签名整合包产物目录：
     /// 1. 核对发布者备份已导出、目标目录不存在或为空、发布选项合规；
     /// 2. 扫描纳入的目录与根文件并计算每个文件的 SHA-256 与 SHA-1；
-    /// 3. 对启用 jar 与 `resourcepacks`/`shaderpacks` 中的 zip 反查 Modrinth 与 CurseForge，查到的只写平台地址；
+    /// 3. 对启用 jar 与 `resourcepacks`/`shaderpacks`/`tacz` 中的 zip 反查 Modrinth 与 CurseForge，查到的只写平台地址；
     /// 4. 组装并自校验清单、在阻塞线程用口令解开本机主私钥签出预哈希签名、写出新增自托管文件与说明；
     /// 5. 从盘读回清单与签名经 `open_signed_manifest` 复核，通过后更新 `state.json` 与实例 `publish.json`。
     pub async fn publish_pack(
@@ -404,7 +405,7 @@ impl Petalfall {
             size_by_path.insert(rel, h.actual_size);
         }
 
-        // 第 2 步：向 Modrinth 与 CurseForge 认平台文件（启用 jar + resourcepacks/shaderpacks zip）。
+        // 第 2 步：向 Modrinth 与 CurseForge 认平台文件（启用 jar + resourcepacks/shaderpacks/tacz zip）。
         phases.enter(InstallPhase::ExportIdentify);
         let platform_hits = self
             .identify_publish_platform_files(
@@ -503,7 +504,8 @@ impl Petalfall {
             .map(|days| now + Duration::days(i64::from(days)));
 
         let manifest = SyncManifest {
-            requires: vec!["sync@1".to_owned()],
+            // 按实际写进清单的文件算：纳入了 tacz 却没有可发布的枪包时不声明 tacz@1，更早的版本照常能读。
+            requires: required_capabilities(sync_files.iter().map(|file| &file.path)),
             pack: SyncPack {
                 id: options.pack_id.clone(),
                 name: validated.name.clone(),
@@ -660,7 +662,7 @@ impl Petalfall {
         })
     }
 
-    /// 扫描指定的白名单顶层目录与根目录文件，复用 `export.rs` 的过滤规则。
+    /// 扫描指定的白名单顶层目录与根目录文件，复用 `export.rs` 的过滤规则；`tacz` 另见 [`is_published_tacz_file`]。
     async fn scan_publish_entries(
         &self,
         instance_id: &str,
@@ -746,6 +748,11 @@ impl Petalfall {
                                     leave_out_filled_lines(file, &filled)?;
                                 }
                             }
+                            if entry_name == "tacz" {
+                                collected
+                                    .files
+                                    .retain(|file| is_published_tacz_file(&file.path));
+                            }
                         }
                         Ok(_) => {}
                         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
@@ -777,7 +784,7 @@ impl Petalfall {
 
     /// 识别平台上可下载的文件：
     /// - 启用的 `mods/*.jar` 复用 `export::identify_on_modrinth_with_status`；
-    /// - `resourcepacks/` 与 `shaderpacks/` 中的 `*.zip` 按 SHA-1 向 Modrinth 批量反查；
+    /// - `resourcepacks/`、`shaderpacks/` 与 `tacz/` 中的 `*.zip` 按 SHA-1 向 Modrinth 批量反查；
     /// - 两者里 Modrinth 认不出的再向 CurseForge 认，见 [`super::publish_curseforge`]。
     ///
     /// Modrinth 仅接受版本状态严格为 `listed` 且下载地址落在 `https://cdn.modrinth.com` 的文件（fail-closed）。
@@ -844,9 +851,9 @@ impl Petalfall {
             }
         }
 
-        // 2. resourcepacks/ 与 shaderpacks/ 下的 zip 按 SHA-1 批量向 Modrinth 反查。
+        // 2. resourcepacks/、shaderpacks/ 与 tacz/ 下的 zip 按 SHA-1 批量向 Modrinth 反查。
         let mut pack_zips: Vec<PlannedFile> = Vec::new();
-        for dir_name in ["resourcepacks", "shaderpacks"] {
+        for dir_name in ["resourcepacks", "shaderpacks", "tacz"] {
             if let Some(entry) = scanned.get(dir_name) {
                 for file in &entry.files {
                     if file.path.as_str().to_ascii_lowercase().ends_with(".zip") {
@@ -883,7 +890,7 @@ impl Petalfall {
                     Ok(Err(err)) => {
                         tracing::warn!(
                             error = %err,
-                            "发布时向 Modrinth 反查资源包或光影失败，剩余项按服主自托管处理"
+                            "发布时向 Modrinth 反查资源包、光影或枪包失败，剩余项按服主自托管处理"
                         );
                         break;
                     }
@@ -1112,9 +1119,21 @@ fn all_publish_entries() -> Vec<&'static str> {
         .collect()
 }
 
+/// `tacz/` 只发布直接放在目录下、以 `.zip` 结尾的枪包文件。
+///
+/// TaCZ 自己也往这个目录写东西：默认枪包文件夹（附属 Mod 还能释放别的文件夹）在启动或 Mod 升级时整个重写，
+/// `.export-state.json`、`tacz-pre.toml` 也是它写的。文件夹里分不清哪些是它生成、每次启动会重写的，解开的
+/// 文件夹形式枪包也就一并不收：发布出去，订阅端照清单写回的与它重写的会来回覆盖。
+fn is_published_tacz_file(path: &SafeRelativePath) -> bool {
+    path.as_str()
+        .strip_prefix("tacz/")
+        .is_some_and(|name| !name.contains('/') && name.to_ascii_lowercase().ends_with(".zip"))
+}
+
 fn default_policy_for(entry: &str) -> SyncPolicy {
     match entry {
-        "mods" | "kubejs" | "scripts" => SyncPolicy::Managed,
+        // 服务端只下发枪械数据，模型、贴图与音效要客户端本地有同一份枪包，所以枪包跟着整合包更新走。
+        "mods" | "kubejs" | "scripts" | "tacz" => SyncPolicy::Managed,
         "config" | "defaultconfigs" | "resourcepacks" | "shaderpacks" => SyncPolicy::Soft,
         _ => SyncPolicy::Seed,
     }
@@ -2110,6 +2129,7 @@ mod tests {
         assert!(signed.manifest.release.valid_until.is_some());
         assert_eq!(signed.manifest.hosts, vec!["files.cdn.example.org"]);
         assert_eq!(signed.manifest.backup_keys, vec![fx.backup_pub.clone()]);
+        assert_eq!(signed.manifest.requires, vec!["sync@1"]);
 
         // 平台文件只写 downloads 且不在 files/；自托管文件在 files/<前两位>/<sha256>。
         let sodium_hash = sha256_hex_bytes(&modrinth_mod);
@@ -3285,6 +3305,296 @@ mod tests {
             requests.iter().all(|r| !r.url.path().starts_with("/v1/")),
             "没有 key 时不该发出任何 CurseForge 请求：{:?}",
             requests.iter().map(|r| r.url.path()).collect::<Vec<_>>()
+        );
+    }
+
+    /// TaCZ 自己往 `tacz/` 写的东西：默认枪包文件夹（里面的 zip 也不是直接放在 `tacz/` 下的枪包）、导出状态与预加载配置。
+    fn write_tacz_generated(fx: &PublishFixture) {
+        fx.write(
+            "tacz/tacz_default_gun/gunpack.meta.json",
+            br#"{"namespace":"tacz"}"#,
+        );
+        fx.write(
+            "tacz/tacz_default_gun/assets/tacz/bundled.zip",
+            b"default-gun-pack-nested-zip",
+        );
+        fx.write("tacz/.export-state.json", b"{}");
+        fx.write("tacz/tacz-pre.toml", b"DefaultPackDebug = false\n");
+    }
+
+    /// 只纳入 `include` 的发布选项，不写策略，各项走默认策略。
+    fn tacz_options(include: &[&str]) -> PublishOptions {
+        let mut opts = base_options(MANIFEST_URL, None);
+        opts.include = include.iter().map(|entry| (*entry).to_owned()).collect();
+        opts.policies.clear();
+        opts.groups.clear();
+        opts.file_groups.clear();
+        opts
+    }
+
+    /// `tacz/` 下只有直接放着的 zip 进预览与清单，TaCZ 生成的文件夹与文件都不进；枪包默认受管、默认纳入，
+    /// 清单声明 tacz@1，并过了发布末尾的读回复核。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn tacz_gun_pack_zips_are_published_managed_and_declare_their_capability() {
+        let fx = setup_fixture().await;
+        let cibr_path = "tacz/[Tacz1.1.7+]CIBR_GunsPack_v0.3_1.1.7.zip";
+        let hare_path = "tacz/HareTactics_Pack_v1.1.0 (1).zip";
+        let cibr = b"tacz-cibr-guns-pack-zip".to_vec();
+        let hare = b"tacz-hare-tactics-pack-zip".to_vec();
+        fx.write(cibr_path, &cibr);
+        fx.write(hare_path, &hare);
+        write_tacz_generated(&fx);
+        Mock::given(method("POST"))
+            .and(path("/version_files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .mount(&fx.server)
+            .await;
+        mount_fingerprint_matches(&fx.server, Vec::new()).await;
+
+        let preview = fx
+            .petalfall
+            .preview_pack_publish_with(ID, || mock_curseforge(&fx))
+            .await
+            .unwrap();
+        let tacz = preview
+            .entries
+            .iter()
+            .find(|entry| entry.entry == "tacz")
+            .unwrap();
+        assert_eq!(
+            tacz,
+            &PublishDirStat {
+                entry: "tacz".into(),
+                policy: SyncPolicy::Managed,
+                allowed: vec![SyncPolicy::Managed, SyncPolicy::Soft, SyncPolicy::Seed],
+                files: 2,
+                bytes: (cibr.len() + hare.len()) as u64,
+                included: true,
+            }
+        );
+        let previewed: Vec<(&str, FileSource)> = preview
+            .files
+            .iter()
+            .map(|file| (file.path.as_str(), file.source))
+            .collect();
+        assert_eq!(
+            previewed,
+            vec![
+                (hare_path, FileSource::Owner),
+                (cibr_path, FileSource::Owner)
+            ]
+        );
+
+        let dest = fx.root.join("out-tacz");
+        let outcome = fx
+            .petalfall
+            .publish_pack_with_hook(
+                ID,
+                &tacz_options(&["tacz"]),
+                PASSPHRASE,
+                &dest,
+                None,
+                || mock_curseforge(&fx),
+                || Ok(()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                outcome.platform_files,
+                outcome.owner_files,
+                outcome.new_files
+            ),
+            (0, 2, 2)
+        );
+        for bytes in [&cibr, &hare] {
+            assert!(blob_written(&dest, bytes));
+        }
+
+        let manifest = read_back(&fx, &dest);
+        assert_eq!(manifest.requires, vec!["sync@1", "tacz@1"]);
+        let published: Vec<(&str, SyncPolicy)> = manifest
+            .files
+            .iter()
+            .map(|file| (file.path.as_str(), file.policy))
+            .collect();
+        assert_eq!(
+            published,
+            vec![
+                (hare_path, SyncPolicy::Managed),
+                (cibr_path, SyncPolicy::Managed)
+            ]
+        );
+    }
+
+    /// 纳入了 tacz 而目录里只有 TaCZ 自己生成的东西：tacz 一行没有文件、默认不纳入，清单里没有 tacz 路径，
+    /// 也只声明 sync@1。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn tacz_without_gun_pack_zips_publishes_with_the_base_capability_only() {
+        let fx = setup_fixture().await;
+        write_tacz_generated(&fx);
+        fx.write("config/a.toml", b"a=1\n");
+
+        let preview = fx
+            .petalfall
+            .preview_pack_publish_with(ID, || mock_curseforge(&fx))
+            .await
+            .unwrap();
+        let tacz = preview
+            .entries
+            .iter()
+            .find(|entry| entry.entry == "tacz")
+            .unwrap();
+        assert_eq!((tacz.files, tacz.included), (0, false));
+        assert_eq!(
+            preview
+                .files
+                .iter()
+                .map(|file| file.path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["config/a.toml"]
+        );
+
+        let dest = fx.root.join("out-tacz-empty");
+        fx.petalfall
+            .publish_pack_with_hook(
+                ID,
+                &tacz_options(&["config", "tacz"]),
+                PASSPHRASE,
+                &dest,
+                None,
+                || mock_curseforge(&fx),
+                || Ok(()),
+            )
+            .await
+            .unwrap();
+        let manifest = read_back(&fx, &dest);
+        assert_eq!(manifest.requires, vec!["sync@1"]);
+        assert_eq!(
+            manifest
+                .files
+                .iter()
+                .map(|file| file.path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["config/a.toml"]
+        );
+    }
+
+    /// `tacz/` 下的 zip 与资源包、光影一样向平台认：Modrinth 认出的写 Modrinth 地址；认不出的按指纹问 CurseForge，
+    /// 认出的写 CurseForge 地址并带出处；两边都认不出的由服主托管。只有托管的那个落进 files/。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn tacz_gun_packs_are_identified_on_modrinth_then_curseforge() {
+        let fx = setup_fixture().await;
+        let modrinth_pack = b"tacz-modrinth-gun-pack-zip".to_vec();
+        let curseforge_pack = b"tacz-curseforge-gun-pack-zip".to_vec();
+        let owner_pack = b"tacz-owner-gun-pack-zip".to_vec();
+        let modrinth_path = "tacz/modrinth_guns.zip";
+        // 扩展名大写的也是枪包。
+        let curseforge_path = "tacz/CurseForge_Guns.ZIP";
+        let owner_path = "tacz/[Tacz1.1.7+]Owner_Guns (1).zip";
+        fx.write(modrinth_path, &modrinth_pack);
+        fx.write(curseforge_path, &curseforge_pack);
+        fx.write(owner_path, &owner_pack);
+
+        let modrinth_url = "https://cdn.modrinth.com/data/proj-guns/versions/v1/modrinth_guns.zip";
+        Mock::given(method("POST"))
+            .and(path("/version_files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                sha1_hex_bytes(&modrinth_pack): modrinth_version_json(
+                    "v1", "proj-guns", "modrinth_guns.zip", &modrinth_pack, modrinth_url
+                ),
+            })))
+            .mount(&fx.server)
+            .await;
+        let curseforge_url = "https://edge.forgecdn.net/files/7100/1/CurseForge_Guns.ZIP";
+        mount_fingerprint_matches(
+            &fx.server,
+            vec![curseforge_file_json(
+                600_001,
+                7_100_001,
+                "CurseForge_Guns.ZIP",
+                &curseforge_pack,
+                &sha1_hex_bytes(&curseforge_pack),
+                Some(curseforge_url),
+            )],
+        )
+        .await;
+
+        let preview = fx
+            .petalfall
+            .preview_pack_publish_with(ID, || mock_curseforge(&fx))
+            .await
+            .unwrap();
+        let previewed: HashMap<&str, FileSource> = preview
+            .files
+            .iter()
+            .map(|file| (file.path.as_str(), file.source))
+            .collect();
+        assert_eq!(
+            previewed,
+            HashMap::from([
+                (modrinth_path, FileSource::Platform),
+                (curseforge_path, FileSource::Platform),
+                (owner_path, FileSource::Owner),
+            ])
+        );
+
+        let dest = fx.root.join("out-tacz-platform");
+        let outcome = fx
+            .petalfall
+            .publish_pack_with_hook(
+                ID,
+                &tacz_options(&["tacz"]),
+                PASSPHRASE,
+                &dest,
+                None,
+                || mock_curseforge(&fx),
+                || Ok(()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                outcome.platform_files,
+                outcome.owner_files,
+                outcome.new_files
+            ),
+            (2, 1, 1)
+        );
+        assert!(!blob_written(&dest, &modrinth_pack));
+        assert!(!blob_written(&dest, &curseforge_pack));
+        assert!(blob_written(&dest, &owner_pack));
+
+        let manifest = read_back(&fx, &dest);
+        assert_eq!(manifest.requires, vec!["sync@1", "tacz@1"]);
+        assert_eq!(
+            entry_downloads(&manifest, modrinth_path),
+            vec![modrinth_url]
+        );
+        assert_eq!(manifest_entry(&manifest, modrinth_path).curseforge, None);
+        assert_eq!(
+            entry_downloads(&manifest, curseforge_path),
+            vec![curseforge_url]
+        );
+        assert_eq!(
+            manifest_entry(&manifest, curseforge_path).curseforge,
+            Some(SyncCurseForgeRef {
+                project: 600_001,
+                file: 7_100_001,
+                restricted: false,
+            })
+        );
+        assert!(entry_downloads(&manifest, owner_path).is_empty());
+
+        // 预览与发布各问一次 CurseForge，都只带 Modrinth 认不出的那两个枪包的指纹。
+        let mut expected: Vec<u64> = [&curseforge_pack, &owner_pack]
+            .iter()
+            .map(|bytes| u64::from(petalfall_modplatform::curseforge_fingerprint(bytes)))
+            .collect();
+        expected.sort_unstable();
+        assert_eq!(
+            requested_fingerprints(&fx.server).await,
+            vec![expected.clone(), expected]
         );
     }
 }

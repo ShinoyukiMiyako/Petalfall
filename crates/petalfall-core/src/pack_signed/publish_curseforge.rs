@@ -1,6 +1,6 @@
 //! 发布服务器整合包时向 CurseForge 认文件。
 //!
-//! Modrinth 认不出的启用 jar 与资源包、光影 zip 按 CurseForge 指纹反查，认出的写成平台文件：清单只写 CurseForge
+//! Modrinth 认不出的启用 jar 与资源包、光影、TaCZ 枪包 zip 按 CurseForge 指纹反查，认出的写成平台文件：清单只写 CurseForge
 //! CDN 的地址，服主不用托管。作者不允许第三方分发的文件，平台的文件对象与 download-url 端点都不给地址，文件却仍在
 //! CDN 上：按文件编号拼出地址、探测能下才认，并在清单里标记，订阅端据此决定下载它要不要依赖「自动下载受限的
 //! CurseForge 文件」。
