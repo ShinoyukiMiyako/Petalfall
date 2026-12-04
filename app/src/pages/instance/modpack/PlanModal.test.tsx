@@ -234,7 +234,7 @@ describe("读取计划", () => {
       return modpackPlanDto();
     });
     await mount();
-    expect(bodyText()).toContain(MODPACK_PLAN_COPY.offline);
+    expect(bodyText()).toContain(MODPACK_PLAN_COPY.offline("modrinth"));
     expect(confirmButton().getAttribute("aria-disabled")).toBe("true");
     expect(await reasonOf(confirmButton())).toBe(MODPACK_PLAN_COPY.loadFailed);
 
@@ -242,6 +242,26 @@ describe("读取计划", () => {
     expect(planCalls()).toHaveLength(2);
     expect(kv(MODPACK_PLAN_COPY.kvMods)).toBe("新增 1 · 更新 3 · 移除 1");
     expect(confirmButton().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("CurseForge 整合包：连不上与补账说明都写 CurseForge，不写 Modrinth", async () => {
+    const curseforge: InstanceDto[] = [
+      instanceDto(ID, { isolated: true, loaders: [{ kind: "fabric", version: "0.16.9" }], modpack: { ...MODPACK, platform: "curseforge", project_id: "925200" } }),
+    ];
+    ipc.overrides.set("list_instances", () => curseforge);
+    let calls = 0;
+    ipc.overrides.set("plan_modpack_update", () => {
+      calls += 1;
+      if (calls === 1) throw new IpcError("mod_platform_failed", "请求 api.curseforge.com 失败", { network: "connect" });
+      return backfillPlan();
+    });
+    await mount();
+    expect(bodyText()).toContain("无法连接 CurseForge");
+    expect(bodyText()).not.toContain("Modrinth");
+
+    await click(button(MODPACK_PLAN_COPY.retry));
+    expect(bodyText()).toContain("首次更新前将按 CurseForge 当前提供的 6.4.1 记录现有文件。");
+    expect(bodyText()).not.toContain("Modrinth");
   });
 
   it("补账要的版本平台已不提供：写原文并给重新导入，点了先关弹窗再去整合包详情", async () => {
@@ -308,7 +328,7 @@ describe("补账缺失的文件", () => {
   it("默认全部补回：直接以这份计划入队，选择为空", async () => {
     ipc.overrides.set("plan_modpack_update", () => backfillPlan({ digest: "d-1" }));
     await mount();
-    expect(bodyText()).toContain(MODPACK_PLAN_COPY.backfill("6.4.1"));
+    expect(bodyText()).toContain(MODPACK_PLAN_COPY.backfill("modrinth", "6.4.1"));
     expect(checkbox(MODPACK_PLAN_COPY.missingRestoreAll).getAttribute("aria-checked")).toBe("true");
     expect(checkbox("补回 options.txt").getAttribute("aria-checked")).toBe("true");
 

@@ -276,7 +276,7 @@ describe("概览的整合包区块", () => {
     expect(dialogTitle()).toBe(MODPACK_ROLLBACK_COPY.title);
     await until("回滚确认读到状态、版本表与更新记录", () => textOf(dialog()).includes(MODPACK_ROLLBACK_COPY.body("6.5.0", "6.4.1")));
     expect(callsOf(ipc, "list_modpack_versions")).toHaveLength(listedBefore + 1);
-    expect(textOf(dialog())).toContain(MODPACK_ROLLBACK_COPY.takenDownTitle);
+    expect(textOf(dialog())).toContain(MODPACK_ROLLBACK_COPY.takenDownTitle("modrinth"));
     const ack = dialog().querySelector<HTMLButtonElement>('button[role="checkbox"]');
     if (ack === null) throw new Error("没有「仍然回到此版本」");
     await click(ack);

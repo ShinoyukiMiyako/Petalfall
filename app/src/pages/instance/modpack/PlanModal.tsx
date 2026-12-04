@@ -15,6 +15,7 @@ import { useEffect, useState } from "react";
 import { ACTION_ERROR } from "../../../copy/flows";
 import { PACK_LINK_COPY } from "../../../copy/pack-follow";
 import { formatBytes } from "../../../domain/format";
+import type { Platform } from "../../../domain/types";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { useNav } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
@@ -78,6 +79,8 @@ type OpenPlanModalProps = Omit<PlanModalProps, "open" | "target"> & { target: No
 function OpenPlanModal({ inst, queryId, target, lock, onClose }: OpenPlanModalProps) {
   const pack = inst.modpack;
   if (pack === null) throw new Error(`实例「${inst.id}」没有记下整合包来源，不能打开差异摘要`);
+  const platform = pack.platform;
+  if (platform === null) throw new Error(`实例「${inst.id}」的整合包来自本地文件，不能打开差异摘要`);
   const actions = useLauncherActions();
   const run = useRunner();
   const { go, replace } = useNav();
@@ -201,6 +204,7 @@ function OpenPlanModal({ inst, queryId, target, lock, onClose }: OpenPlanModalPr
               return (
                 <PlanError
                   failure={failure}
+                  platform={platform}
                   onRetry={plan.reload}
                   onViewBlocked={(files) => setBlocked({ open: true, files })}
                   onReimport={() => {
@@ -218,6 +222,7 @@ function OpenPlanModal({ inst, queryId, target, lock, onClose }: OpenPlanModalPr
             return (
               <PlanContent
                 plan={shown}
+                platform={platform}
                 unchecked={unchecked}
                 hashCheck={hashCheck}
                 expectedPackHash={expectedPackHash}
@@ -257,12 +262,14 @@ function PlanSkeleton() {
 
 function PlanError({
   failure,
+  platform,
   onRetry,
   onViewBlocked,
   onReimport,
   onSettings,
 }: {
   failure: PlanFailure;
+  platform: Platform;
   onRetry(): void;
   onViewBlocked(files: readonly BlockedFileDto[]): void;
   onReimport(): void;
@@ -277,7 +284,7 @@ function PlanError({
   if (failure.kind === "offline") {
     return (
       <Callout tone="danger" announce action={action(copy.retry, onRetry)}>
-        {copy.offline}
+        {copy.offline(platform)}
       </Callout>
     );
   }
@@ -312,6 +319,7 @@ function PlanError({
 
 interface PlanContentProps {
   plan: ModpackPlanDto;
+  platform: Platform;
   unchecked: ReadonlySet<string>;
   hashCheck: PlanPackHashStatus | null;
   expectedPackHash: string | null;
@@ -319,7 +327,7 @@ interface PlanContentProps {
   onToggleAll(restore: boolean): void;
 }
 
-function PlanContent({ plan, unchecked, hashCheck, expectedPackHash, onToggle, onToggleAll }: PlanContentProps) {
+function PlanContent({ plan, platform, unchecked, hashCheck, expectedPackHash, onToggle, onToggleAll }: PlanContentProps) {
   const copy = MODPACK_PLAN_COPY;
   const reasons = reasonLines(plan);
   const loader = loaderSummary(plan);
@@ -367,7 +375,7 @@ function PlanContent({ plan, unchecked, hashCheck, expectedPackHash, onToggle, o
       {isLineChange(plan) && <WarnNote>{copy.lineWarn}</WarnNote>}
       <p className={styles.note}>{copy.authoredNote}</p>
       {planHasNoChanges(plan) ? <p className={styles.noChanges}>{copy.noChanges}</p> : <ChangeSections changes={planChanges(plan)} tense="plan" />}
-      {plan.backfill !== null && <p className={styles.backfill}>{copy.backfill(versionLabel(plan.backfill.version.version_number))}</p>}
+      {plan.backfill !== null && <p className={styles.backfill}>{copy.backfill(platform, versionLabel(plan.backfill.version.version_number))}</p>}
       {missing.length > 0 && (
         <section className={styles.missing} data-plan-missing="">
           <h3 className={styles.missingTitle}>{copy.missingTitle}</h3>

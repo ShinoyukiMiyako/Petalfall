@@ -3,7 +3,7 @@
 // 勾了才带 allowUnlisted: true；实例占着时确认键带原因禁用。
 import { act, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import { instanceFromDto } from "../../../domain/adapt";
+import { instanceFromDto, type InstanceSummary } from "../../../domain/adapt";
 import { IpcError } from "../../../ipc/errors";
 import type { InstanceDto } from "../../../ipc/instances";
 import type { ModpackHistoryEntryDto, ModpackSyncStatusDto, ModpackVersionDto } from "../../../ipc/modpack-sync";
@@ -25,6 +25,13 @@ const DTO: InstanceDto = instanceDto(ID, {
   modpack: { platform: "modrinth", project_id: "1KVo5zza", version_id: "fo-650", name: "Fabulously Optimized", version: "6.5.0" },
 });
 const INST = instanceFromDto(DTO, { pins: [], busyTaskInstanceIds: new Set() });
+const CURSEFORGE_INST = instanceFromDto(
+  instanceDto(ID, {
+    loaders: [{ kind: "fabric", version: "0.16.10" }],
+    modpack: { platform: "curseforge", project_id: "925200", version_id: "fo-650", name: "Fabulously Optimized", version: "6.5.0" },
+  }),
+  { pins: [], busyTaskInstanceIds: new Set() },
+);
 const V641 = { version_id: "fo-641", version_number: "6.4.1", name: "Fabulously Optimized 6.4.1", published_at: "2026-10-25T00:00:00Z" };
 const V650 = { version_id: "fo-650", version_number: "6.5.0", name: "Fabulously Optimized 6.5.0", published_at: "2026-11-20T00:00:00Z" };
 const BACKUP_ID = "fo-backup-641";
@@ -41,12 +48,12 @@ const UPDATE_RECORD = modpackHistoryEntryDto({ backup_ids: [BACKUP_ID] });
 
 let onClose: Mock<() => void>;
 
-function Harness({ lock }: { lock?: string }) {
+function Harness({ lock, inst }: { lock?: string; inst: InstanceSummary }) {
   const [open, setOpen] = useState(true);
   return (
     <RollbackModal
       open={open}
-      inst={INST}
+      inst={inst}
       queryId={ID}
       lock={lock}
       onClose={() => {
@@ -67,9 +74,10 @@ interface Setup {
   versions?: ModpackVersionDto[] | Error;
   history?: ModpackHistoryEntryDto[];
   lock?: string;
+  inst?: InstanceSummary;
 }
 
-async function mount({ status = AFTER_UPDATE, versions = [CURRENT_ROW, PREVIOUS_ROW], history = [UPDATE_RECORD], lock }: Setup = {}) {
+async function mount({ status = AFTER_UPDATE, versions = [CURRENT_ROW, PREVIOUS_ROW], history = [UPDATE_RECORD], lock, inst = INST }: Setup = {}) {
   ipc.overrides.set("modpack_sync_status", () => status);
   ipc.overrides.set("list_modpack_versions", () => {
     if (versions instanceof Error) throw versions;
@@ -79,7 +87,7 @@ async function mount({ status = AFTER_UPDATE, versions = [CURRENT_ROW, PREVIOUS_
   render(
     <LauncherProvider>
       <OverlayProvider>
-        <Harness lock={lock} />
+        <Harness lock={lock} inst={inst} />
         <OverlayRoot />
       </OverlayProvider>
     </LauncherProvider>,
@@ -133,7 +141,7 @@ describe("回到上一版的确认弹窗", () => {
     await mount();
     expect(textOf(dialog())).toContain(MODPACK_ROLLBACK_COPY.body("6.5.0", "6.4.1"));
     expect(textOf(dialog())).toContain(MODPACK_ROLLBACK_COPY.modsOlder(3));
-    expect(textOf(dialog())).not.toContain(MODPACK_ROLLBACK_COPY.takenDownTitle);
+    expect(textOf(dialog())).not.toContain(MODPACK_ROLLBACK_COPY.takenDownTitle("modrinth"));
     expect(ackBox()).toBeNull();
     expect(confirmButton().getAttribute("aria-disabled")).toBeNull();
 
@@ -150,7 +158,7 @@ describe("回到上一版的确认弹窗", () => {
 
   it("上一版已不在版本列表中：出撤下提示，没勾不能确认，勾了以 allowUnlisted: true 入队", async () => {
     await mount({ versions: [CURRENT_ROW] });
-    expect(textOf(dialog())).toContain(MODPACK_ROLLBACK_COPY.takenDownTitle);
+    expect(textOf(dialog())).toContain(MODPACK_ROLLBACK_COPY.takenDownTitle("modrinth"));
     expect(textOf(dialog())).toContain(MODPACK_ROLLBACK_COPY.takenDownBody);
     expect(confirmButton().getAttribute("aria-disabled")).toBe("true");
     await click(confirmButton());
@@ -170,8 +178,8 @@ describe("回到上一版的确认弹窗", () => {
 
   it("连不上 Modrinth 确认不了：同样必须勾选，勾了以 allowUnlisted: true 入队", async () => {
     await mount({ versions: new IpcError("network", "无法连接 Modrinth", { network: "connect" }) });
-    expect(textOf(dialog())).toContain(MODPACK_ROLLBACK_COPY.unknownListing);
-    expect(textOf(dialog())).not.toContain(MODPACK_ROLLBACK_COPY.takenDownTitle);
+    expect(textOf(dialog())).toContain(MODPACK_ROLLBACK_COPY.unknownListing("modrinth"));
+    expect(textOf(dialog())).not.toContain(MODPACK_ROLLBACK_COPY.takenDownTitle("modrinth"));
     expect(confirmButton().getAttribute("aria-disabled")).toBe("true");
 
     const box = ackBox();
@@ -179,6 +187,18 @@ describe("回到上一版的确认弹窗", () => {
     await click(box);
     await click(confirmButton());
     expect(callsOf(ipc, "rollback_modpack")).toEqual([expect.objectContaining({ id: ID, backupId: BACKUP_ID, allowUnlisted: true })]);
+  });
+
+  it("CurseForge 整合包的上一版已不在版本列表中：撤下提示写 CurseForge，不写 Modrinth", async () => {
+    await mount({ inst: CURSEFORGE_INST, versions: [CURRENT_ROW] });
+    expect(textOf(dialog())).toContain("上一版已不在 CurseForge 的版本列表中");
+    expect(textOf(dialog())).not.toContain("Modrinth");
+  });
+
+  it("连不上 CurseForge 确认不了：提示写 CurseForge，不写 Modrinth", async () => {
+    await mount({ inst: CURSEFORGE_INST, versions: new IpcError("network", "请求 api.curseforge.com 失败", { network: "connect" }) });
+    expect(textOf(dialog())).toContain("无法连接 CurseForge，未能确认上一版是否仍在平台上。");
+    expect(textOf(dialog())).not.toContain("Modrinth");
   });
 
   it("实例此刻不能回滚时确认键带原因禁用", async () => {

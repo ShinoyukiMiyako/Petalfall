@@ -1,4 +1,4 @@
-// 回到上一版的确认弹窗。不另设命令：来回两版与 backupId 取整合包状态，上一版在不在 Modrinth 上看版本表，
+// 回到上一版的确认弹窗。不另设命令：来回两版与 backupId 取整合包状态，上一版在不在平台上看版本表，
 // 回去后变旧的 Mod 数看更新记录（见 rollbackPreview）。只在开着时订阅这三份数据，关上后退场画的是关上那一刻的样子。
 // 版本表与卡共用一份缓存，打开的一方每次先让它失效，这里等重取回来，不按卡上早先读到的那份判断。
 // 三份都有了结果才换上正文：上一版在不在平台上决定正文里有没有那块提示，正文一次到位，不先画一半再长出一块。
@@ -9,6 +9,7 @@
 
 import { useState } from "react";
 import { ACTION_ERROR } from "../../../copy/flows";
+import type { Platform } from "../../../domain/types";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { useRunner } from "../../../shell/useRunner";
 import { useLauncherActions } from "../../../state/launcher";
@@ -29,6 +30,8 @@ import type { RollbackModalProps } from "./types";
 const COPY = MODPACK_ROLLBACK_COPY;
 
 export function RollbackModal({ open, inst, queryId, lock, onClose }: RollbackModalProps) {
+  const platform = inst.modpack === null ? null : inst.modpack.platform;
+  if (platform === null) throw new Error(`实例 ${inst.id} 不是平台整合包，不该挂回到上一版的确认弹窗`);
   const actions = useLauncherActions();
   const run = useRunner();
   const id = open ? queryId : null;
@@ -97,7 +100,7 @@ export function RollbackModal({ open, inst, queryId, lock, onClose }: RollbackMo
           {() => {
             if (failed !== null) return <ModuleError title={COPY.loadFailed} error={failed} onRetry={retry} />;
             if (preview === null) return <p className={styles.lead}>{MODPACK_CARD_COPY.backupsNone}</p>;
-            return <RollbackBody preview={preview} acked={acked} onAck={(next) => setAckedFor(next ? preview.backupId : null)} onRetryVersions={versions.reload} />;
+            return <RollbackBody preview={preview} platform={platform} acked={acked} onAck={(next) => setAckedFor(next ? preview.backupId : null)} onRetryVersions={versions.reload} />;
           }}
         </Loadable>
         <Appear>{gate.slow && <SlowHint key="slow" slow />}</Appear>
@@ -114,7 +117,19 @@ function RollbackSkeleton() {
   );
 }
 
-function RollbackBody({ preview, acked, onAck, onRetryVersions }: { preview: RollbackPreview; acked: boolean; onAck(next: boolean): void; onRetryVersions(): void }) {
+function RollbackBody({
+  preview,
+  platform,
+  acked,
+  onAck,
+  onRetryVersions,
+}: {
+  preview: RollbackPreview;
+  platform: Platform;
+  acked: boolean;
+  onAck(next: boolean): void;
+  onRetryVersions(): void;
+}) {
   const older = preview.olderMods !== null && preview.olderMods > 0 ? preview.olderMods : null;
   return (
     <div className={styles.rollback}>
@@ -122,7 +137,7 @@ function RollbackBody({ preview, acked, onAck, onRetryVersions }: { preview: Rol
       {older !== null && <p className={styles.lead}>{COPY.modsOlder(older)}</p>}
       {preview.listing === "unlisted" && (
         <Callout tone="danger" fullText>
-          <span className={styles.calloutTitle}>{COPY.takenDownTitle}</span>
+          <span className={styles.calloutTitle}>{COPY.takenDownTitle(platform)}</span>
           <span>{COPY.takenDownBody}</span>
         </Callout>
       )}
@@ -136,7 +151,7 @@ function RollbackBody({ preview, acked, onAck, onRetryVersions }: { preview: Rol
             </Button>
           }
         >
-          {COPY.unknownListing}
+          {COPY.unknownListing(platform)}
         </Callout>
       )}
       {rollbackNeedsAck(preview.listing) && <Checkbox checked={acked} onChange={onAck} label={COPY.takenDownAck} />}

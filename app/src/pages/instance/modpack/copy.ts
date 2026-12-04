@@ -4,6 +4,8 @@
 // 状态层也要写的几句（版本未知、未处理文件的补句、清除备份的通知）取自公共文案，两处同一份。
 
 import { MODPACK_SYNC_COPY } from "../../../copy/modpack-sync";
+import { PACK_SOURCE_COPY } from "../../../copy/pack-source";
+import type { Platform } from "../../../domain/types";
 
 export const MODPACK_CARD_COPY = {
   title: "整合包",
@@ -92,7 +94,7 @@ export const MODPACK_PLAN_COPY = {
   authoredNote: "名称、版本号与文件名由整合包作者提供",
   loading: "正在读取新版本的文件清单…",
   loadFailed: "无法读取更新内容",
-  offline: "无法连接 Modrinth",
+  offline: PACK_SOURCE_COPY.checkFailed,
   retry: "重试",
   reimport: "重新导入",
   viewBlocked: "查看这些文件",
@@ -116,7 +118,7 @@ export const MODPACK_PLAN_COPY = {
   modsSummary: (added: number, updated: number, removed: number) => `新增 ${added} · 更新 ${updated} · 移除 ${removed}`,
   kvLoader: "加载器",
   loaderChange: (from: string, to: string) => `${from} → ${to}，将随更新自动安装`,
-  backfill: (version: string) => `首次更新前将按 Modrinth 当前提供的 ${version} 记录现有文件。`,
+  backfill: (platform: Platform, version: string) => `首次更新前将按 ${PACK_SOURCE_COPY.platformName(platform)} 当前提供的 ${version} 记录现有文件。`,
   missingTitle: "已不在实例中的文件",
   missingNote: "这些文件属于当前版本，但已不在实例中。取消勾选的文件不再补回，以后更新也不会放回。",
   missingRestore: "补回",
@@ -179,13 +181,13 @@ export const MODPACK_ROLLBACK_COPY = {
   modsOlder: (n: number) => `${n} 个 Mod 将变为旧版本。可能损坏存档，也可能无法进入服务器。`,
   loading: "正在读取备份…",
   loadFailed: "无法读取备份",
-  takenDownTitle: "上一版已不在 Modrinth 的版本列表中",
+  takenDownTitle: (platform: Platform) => `上一版已不在 ${PACK_SOURCE_COPY.platformName(platform)} 的版本列表中`,
   takenDownBody: "可能由作者删除，也可能因包含恶意代码被平台移除。",
   takenDownAck: ROLLBACK_ACK,
   /** 要勾而没勾时确认键的原因。 */
   ackRequired: `请勾选「${ROLLBACK_ACK}」`,
   /** 出现时同样要勾 takenDownAck。 */
-  unknownListing: "无法连接 Modrinth，未能确认上一版是否仍在平台上。",
+  unknownListing: (platform: Platform) => `无法连接 ${PACK_SOURCE_COPY.platformName(platform)}，未能确认上一版是否仍在平台上。`,
   cancel: "取消",
   confirm: "回滚",
 } as const;
