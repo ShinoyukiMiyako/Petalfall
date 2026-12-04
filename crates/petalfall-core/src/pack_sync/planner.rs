@@ -274,9 +274,10 @@ fn player_modified(tracked: &LedgerFile, on_disk: &DiskFile) -> bool {
     on_disk.checksum != tracked.written || on_disk.size != tracked.size
 }
 
-/// 账本里记的策略。认不出（更新的版本写下的）时按其余路径算：不覆盖、不删除，最不会伤到玩家的文件。
+/// 账本文件判定时用的策略，见 [`LedgerFile::effective_policy`]：旧版本记成其余路径、现行规则已收进受管的文件，
+/// 整合包删掉它时照受管删。
 fn tracked_policy(tracked: &LedgerFile) -> FilePolicy {
-    tracked.policy.known().copied().unwrap_or(FilePolicy::Other)
+    tracked.effective_policy()
 }
 
 /// 清单里给的下载地址全在平台主机上。下载时按顺序换地址，清单作者把任何一个指到别处，就算按哈希反查得到，
@@ -1577,6 +1578,63 @@ mod tests {
             assert_eq!(item(&plan, path).unwrap().expect, None, "{path}");
         }
         assert_eq!(plan.download_bytes, 6 * size_of(NEW));
+    }
+
+    /// tacz/ 下直接放着的枪包受管：开头是压缩包的照放、先问玩家，不像其余路径那样不放。
+    #[test]
+    fn a_gun_pack_with_a_zip_header_is_placed_after_confirming() {
+        let mut world = World::default();
+        world.desired.push(remote("tacz/x.zip", NEW));
+        assert_eq!(world.content_fact_requests(), [PathKey::of("tacz/x.zip")]);
+        world
+            .gates
+            .insert(PathKey::of("tacz/x.zip"), GateRule::BinaryHeader);
+        let plan = world.plan();
+        let gun = item(&plan, "tacz/x.zip").unwrap();
+        assert_eq!(gun.action, Action::Add);
+        assert_eq!(gun.notes, vec![ItemNote::Gate(GateRule::BinaryHeader)]);
+        assert_eq!(
+            record(&plan, "tacz/x.zip").unwrap().policy,
+            Lenient::Known(FilePolicy::Managed)
+        );
+    }
+
+    /// 旧版本导入时把枪包记成了其余路径：整合包不再带它时照现行规则按受管判，没改过的删掉，改过的移出账本并提一句；
+    /// TaCZ 自己写的文件现行规则也是其余路径，照旧只移出账本。
+    #[test]
+    fn retired_gun_packs_recorded_as_other_follow_the_current_rule() {
+        let as_other = |path: &str| LedgerFile {
+            policy: Lenient::Known(FilePolicy::Other),
+            ..tracked(&remote(path, OLD))
+        };
+        let mut world = World::default();
+        world.ledger.push(as_other("tacz/old.zip"));
+        world.disk.push(on_disk("tacz/old.zip", OLD));
+        world.ledger.push(as_other("tacz/tacz-pre.toml"));
+        world.disk.push(on_disk("tacz/tacz-pre.toml", OLD));
+
+        let plan = world.plan();
+        let gun = item(&plan, "tacz/old.zip").unwrap();
+        assert_eq!(
+            (gun.action, gun.policy, gun.notes.clone()),
+            (Action::Remove, FilePolicy::Managed, vec![])
+        );
+        let pre = item(&plan, "tacz/tacz-pre.toml").unwrap();
+        assert_eq!(
+            (pre.action, pre.policy, pre.notes.clone()),
+            (Action::Unlink, FilePolicy::Other, vec![])
+        );
+
+        world.disk[0] = on_disk("tacz/old.zip", PLAYER);
+        let plan = world.plan();
+        let gun = item(&plan, "tacz/old.zip").unwrap();
+        assert_eq!(
+            (gun.action, gun.notes.clone()),
+            (Action::Unlink, vec![ItemNote::PlayerModified])
+        );
+        for path in ["tacz/old.zip", "tacz/tacz-pre.toml"] {
+            assert!(record(&plan, path).is_none(), "{path}");
+        }
     }
 
     #[test]

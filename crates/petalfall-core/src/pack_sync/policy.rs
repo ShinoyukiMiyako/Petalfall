@@ -39,7 +39,11 @@ pub enum GateRule {
 
 pub const DISABLED_SUFFIX: &str = ".disabled";
 
+/// `tacz/` 不在这里，见 [`is_gun_pack_path`]：只有直接放着的枪包受管，整个目录受管会把 TaCZ 自己写的文件换回。
 const MANAGED_DIRS: [&str; 3] = ["mods", "kubejs", "scripts"];
+/// TaCZ 放枪包的目录（已折叠）。
+const GUN_PACK_DIR: &str = "tacz";
+const GUN_PACK_SUFFIX: &str = ".zip";
 const SOFT_DIRS: [&str; 4] = ["config", "defaultconfigs", "resourcepacks", "shaderpacks"];
 const SEED_ROOT_FILES: [&str; 4] = [
     "options.txt",
@@ -59,6 +63,13 @@ const EXECUTABLE_EXTENSIONS: [&str; 23] = [
 
 pub fn policy_for(path: &str) -> FilePolicy {
     match top_dir(path) {
+        Some(dir) if dir == GUN_PACK_DIR => {
+            if is_gun_pack_path(path) {
+                FilePolicy::Managed
+            } else {
+                FilePolicy::Other
+            }
+        }
         Some(dir) if MANAGED_DIRS.contains(&dir.as_str()) => FilePolicy::Managed,
         Some(dir) if SOFT_DIRS.contains(&dir.as_str()) => FilePolicy::Soft,
         Some(_) => FilePolicy::Other,
@@ -106,6 +117,21 @@ pub fn is_mod_path(path: &str) -> bool {
     fold_case(strip_disabled(name)).ends_with(".jar")
 }
 
+/// 直接放在 tacz/ 下、以 .zip 结尾（不分大小写）的枪包。就地更新按它把枪包判成受管，发布服务器整合包也只收它。
+///
+/// 枪包带 Lua 脚本，客户端的枪包要与服务器一致，所以以整合包为准。tacz/ 里的文件夹与其余文件分不清哪些是 TaCZ
+/// 自己生成、启动或 Mod 升级时会重写的（默认枪包文件夹、附属 Mod 释放的文件夹、`.export-state.json`、
+/// `tacz-pre.toml`），照旧按其余路径处理：只补盘上没有的，不覆盖、不删除；判成受管的话，玩家或 TaCZ 改过的会在
+/// 每次更新时被换回。枪包 zip 不算 [`PACK_DIRS`]：它性质上更接近 Mod 而不是资源包，压缩包头照规则 2 先问再放。
+pub fn is_gun_pack_path(path: &str) -> bool {
+    let Some((dir, name)) = path.split_once('/') else {
+        return false;
+    };
+    fold_case(dir) == GUN_PACK_DIR
+        && !name.contains('/')
+        && name.to_ascii_lowercase().ends_with(GUN_PACK_SUFFIX)
+}
+
 /// kubejs/、scripts/ 下。
 pub fn is_script_path(path: &str) -> bool {
     top_dir(path).is_some_and(|dir| SCRIPT_DIRS.contains(&dir.as_str()))
@@ -149,6 +175,13 @@ mod tests {
             ("MODS/deep/x.txt", FilePolicy::Managed),
             ("kubejs/server_scripts/a.js", FilePolicy::Managed),
             ("scripts/a.zs", FilePolicy::Managed),
+            ("tacz/a.zip", FilePolicy::Managed),
+            ("TaCZ/[Tacz1.1.7+]b.ZIP", FilePolicy::Managed),
+            ("tacz/tacz_default_gun/gunpack.meta.json", FilePolicy::Other),
+            ("tacz/tacz-pre.toml", FilePolicy::Other),
+            ("tacz/.export-state.json", FilePolicy::Other),
+            ("tacz/folder/a.zip", FilePolicy::Other),
+            ("tacz/a.zip.disabled", FilePolicy::Other),
             ("config/sodium.json", FilePolicy::Soft),
             ("defaultconfigs/a.toml", FilePolicy::Soft),
             ("resourcepacks/a.zip", FilePolicy::Soft),
@@ -181,6 +214,7 @@ mod tests {
             ("config/a.js.txt", None),
             ("config/sodium.json", None),
             ("resourcepacks/a.zip", None),
+            ("tacz/a.zip", None),
             ("notes.disabled", None),
         ] {
             assert_eq!(path_gate(path), gate, "{path}");
@@ -194,9 +228,11 @@ mod tests {
         assert!(!needs_header("mods/a.jar"));
         assert!(!needs_header("tools/a.exe"));
         assert!(!needs_header("resourcepacks/a.zip"));
+        assert!(needs_header("tacz/a.zip"));
         assert!(needs_nested("resourcepacks/a.zip"));
         assert!(needs_nested("SHADERPACKS/b.zip"));
         assert!(!needs_nested("config/a.zip"));
+        assert!(!needs_nested("tacz/a.zip"));
     }
 
     #[test]

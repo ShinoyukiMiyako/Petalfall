@@ -52,6 +52,7 @@ use crate::pack_signed::publisher_store::{
     read_instance_publish, read_publisher, read_signer_secret, write_instance_publish,
     write_publisher,
 };
+use crate::pack_sync::policy::is_gun_pack_path;
 use crate::servers::parse_server_address;
 
 static COPY_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -1123,11 +1124,10 @@ fn all_publish_entries() -> Vec<&'static str> {
 ///
 /// TaCZ 自己也往这个目录写东西：默认枪包文件夹（附属 Mod 还能释放别的文件夹）在启动或 Mod 升级时整个重写，
 /// `.export-state.json`、`tacz-pre.toml` 也是它写的。文件夹里分不清哪些是它生成、每次启动会重写的，解开的
-/// 文件夹形式枪包也就一并不收：发布出去，订阅端照清单写回的与它重写的会来回覆盖。
+/// 文件夹形式枪包也就一并不收：发布出去，订阅端照清单写回的与它重写的会来回覆盖。判法与平台整合包就地更新认枪包
+/// 共用 [`is_gun_pack_path`]，两边认的是同一批文件。
 fn is_published_tacz_file(path: &SafeRelativePath) -> bool {
-    path.as_str()
-        .strip_prefix("tacz/")
-        .is_some_and(|name| !name.contains('/') && name.to_ascii_lowercase().ends_with(".zip"))
+    is_gun_pack_path(path.as_str())
 }
 
 fn default_policy_for(entry: &str) -> SyncPolicy {

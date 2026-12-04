@@ -16,7 +16,7 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use super::hash::{Checksum, FileMark};
 use super::model::{OwnerSnapshot, PathKey, VersionRef};
-use super::policy::FilePolicy;
+use super::policy::{FilePolicy, policy_for};
 use crate::error::{CoreError, Result};
 use crate::modpack::InstanceModpack;
 
@@ -362,6 +362,19 @@ pub struct LedgerFile {
     pub kept_away: bool,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+impl LedgerFile {
+    /// 判定时用的策略：记的是其余路径时按现行目录规则再判一次，记的是别的已知策略照用。目录规则后来把某个位置
+    /// 收进受管时，旧版本写下的账本还记着其余路径，照它判的话整合包删掉的旧文件会留在盘上并移出账本，缺了也不在
+    /// 启动前补回。认不出的（更新的版本写下的）不重判，按其余路径算：不覆盖、不删除，最不会伤到玩家的文件。
+    pub fn effective_policy(&self) -> FilePolicy {
+        match self.policy.known() {
+            Some(FilePolicy::Other) => policy_for(&self.path),
+            Some(policy) => *policy,
+            None => FilePolicy::Other,
+        }
+    }
 }
 
 /// sync-journal.json：应用日志。

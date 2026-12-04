@@ -1542,11 +1542,12 @@ fn verdict_from_planned(
     }
 }
 
+/// 受管按 [`LedgerFile::effective_policy`] 认：旧版本记成其余路径、现行规则已收进受管的文件缺了也要补回。
 async fn has_missing_managed_files(dir: &Path, ledger: &SyncState) -> Result<bool> {
     let managed: Vec<_> = ledger
         .files
         .iter()
-        .filter(|file| !file.kept_away && file.policy.known() == Some(&FilePolicy::Managed))
+        .filter(|file| !file.kept_away && file.effective_policy() == FilePolicy::Managed)
         .collect();
     if managed.is_empty() {
         return Ok(false);
@@ -2918,6 +2919,58 @@ mod tests {
                 }),
                 signed: None,
             }
+        );
+    }
+
+    /// 旧版本导入时把枪包记成了其余路径：缺了照现行规则当受管文件缺失；TaCZ 自己写的文件现行规则也是其余路径，
+    /// 缺了不算。
+    #[tokio::test]
+    async fn missing_gun_packs_recorded_as_other_count_as_missing_managed_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ledger_with = |path: &str| SyncState {
+            format: SYNC_STATE_FORMAT,
+            established: Lenient::Known(Established::Import),
+            established_at: NOW_MS,
+            pack: PackRecord {
+                platform: Some(Platform::Modrinth),
+                project_id: Some(PROJECT.into()),
+                version: None,
+                sha512: None,
+                size: None,
+                hash_source: Lenient::Known(HashSource::Computed),
+                minecraft: "1.20.1".into(),
+                loader: None,
+                extra: Default::default(),
+            },
+            files: vec![LedgerFile {
+                path: path.into(),
+                origin: Lenient::Known(FileOrigin::Override),
+                policy: Lenient::Known(FilePolicy::Other),
+                pack: Checksum::crc32(1),
+                pack_size: 8,
+                written: Checksum::crc32(1),
+                size: 8,
+                mtime_ms: None,
+                sha512: None,
+                sha1: None,
+                provenance: Lenient::Known(Provenance::Bundled),
+                project_id: None,
+                version_id: None,
+                from_version: Some("v1".into()),
+                kept_away: false,
+                extra: Default::default(),
+            }],
+            extra: Default::default(),
+        };
+        assert!(
+            has_missing_managed_files(tmp.path(), &ledger_with("tacz/x.zip"))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !has_missing_managed_files(tmp.path(), &ledger_with("tacz/tacz-pre.toml"))
+                .await
+                .unwrap()
         );
     }
 

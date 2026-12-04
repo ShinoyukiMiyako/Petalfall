@@ -254,8 +254,8 @@ mod tests {
     }
 
     /// 远程文件的 pack、written、sha1、sha512 都照抄声明值（声明的 sha512 与盘上内容无关，照样记下，可见没有读盘
-    /// 去算）；覆盖文件按 CRC32 记，jar 另记 sha1；改写过的 options.txt 与模组默认设置 written 按盘上改写后的字节
-    /// 算；删掉的空 options.txt 与默认设置补进来的文件不入账。账里的条目按落点比较键排好。
+    /// 去算）；覆盖文件按 CRC32 记，jar 与 zip 另记 sha1；改写过的 options.txt 与模组默认设置 written 按盘上改写后的
+    /// 字节算；删掉的空 options.txt 与默认设置补进来的文件不入账。账里的条目按落点比较键排好，策略按目录记。
     #[tokio::test]
     async fn records_what_landed_and_leaves_out_what_the_import_removed_or_added() {
         let tmp = tempfile::tempdir().unwrap();
@@ -266,6 +266,8 @@ mod tests {
         let bundled_jar = put(&dir, "mods/Bundled.jar", b"bundled");
         let config = put(&dir, "config/a.txt", b"cfg");
         let yosbr = put(&dir, "config/yosbr/options.txt", b"fov:0.6\n");
+        let gun_pack = "tacz/[Tacz1.1.7+]CIBR_GunsPack_v0.3_1.1.7.zip";
+        let gun = put(&dir, gun_pack, b"gun pack");
         put(&dir, "servers.dat", b"from the template");
         let source = ModpackSource::Platform {
             platform: Platform::Modrinth,
@@ -280,6 +282,7 @@ mod tests {
                 4,
             ),
             bundled("config/yosbr/options.txt", b"lang:en_us\nfov:0.6\n"),
+            bundled(gun_pack, b"gun pack"),
             bundled("mods/Bundled.jar", b"bundled"),
             bundled("Options.txt", b"lang:en_us\n"),
             bundled("config/a.txt", b"cfg"),
@@ -399,6 +402,18 @@ mod tests {
                         4,
                         core_pack,
                         &core,
+                    )
+                },
+                LedgerFile {
+                    sha1: Some(sha1_of(b"gun pack")),
+                    ..entry(
+                        gun_pack,
+                        FileOrigin::Override,
+                        FilePolicy::Managed,
+                        crc(b"gun pack"),
+                        8,
+                        crc(b"gun pack"),
+                        &gun,
                     )
                 },
             ]
