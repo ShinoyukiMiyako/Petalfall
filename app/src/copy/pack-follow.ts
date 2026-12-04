@@ -236,9 +236,10 @@ export const PACK_LINK_COPY = {
   /** 实例库页头按钮与对话框标题。 */
   entryButton: "订阅整合包",
   dialogTitle: "订阅整合包",
-  dialogDesc: "粘贴 Modrinth 或 CurseForge 的整合包工程页或版本页链接，预览核对后安装或跟随。",
+  dialogDesc: "粘贴 Modrinth 或 CurseForge 的整合包工程页或版本页链接，或服主提供的服务器整合包订阅链接（以 #petalfall-key= 结尾），预览核对后安装或跟随。",
   inputLabel: "整合包链接",
-  inputPlaceholder: "https://modrinth.com/modpack/… 或 https://www.curseforge.com/minecraft/modpacks/…",
+  /** 服务器订阅链接只写结尾一段：md 弹窗里 sm 输入框的文字区约 488px，三种都带 https:// 约 504px，末尾会被截掉。 */
+  inputPlaceholder: "https://modrinth.com/…、https://www.curseforge.com/… 或 …#petalfall-key=…",
   submit: "解析链接",
   resolving: "正在解析链接…",
   cancel: "取消",
@@ -247,7 +248,9 @@ export const PACK_LINK_COPY = {
   error: {
     not_url: "请输入有效的链接",
     not_https: "只支持 HTTPS 链接",
-    unknown_host: "只支持 Modrinth 与 CurseForge 的链接",
+    /** 服务器整合包订阅链接缺了 #petalfall-key= 这一段时也落到这里，前端分不清它与无关网址，所以只说清支持哪些链接、缺了这段该找谁。 */
+    unknown_host:
+      "只支持 Modrinth 与 CurseForge 的整合包链接，以及末尾带有 #petalfall-key=… 的服务器整合包订阅链接。服主提供的链接缺少这一段时，请向服主索取完整链接",
     not_modpack: "此链接不是整合包页面",
     unrecognized: "无法识别此整合包链接",
     bad_pack_hash: "链接中的包哈希格式无效",

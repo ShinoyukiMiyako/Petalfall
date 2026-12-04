@@ -236,6 +236,34 @@ describe("SubscribeDialog：链接解析与路由跳转", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("服务器整合包订阅链接缺了 #petalfall-key= 时走平台解析，按 unknown_host 提示补全链接的办法，不转签名确认页", async () => {
+    const truncated = "https://pack.lotus.example.org/manifest.json";
+    ipc.overrides.set("resolve_pack_link", () => {
+      throw new IpcError(PACK_LINK_INVALID, "unknown host", { url: truncated, reason: "unknown_host" });
+    });
+    const onSignedLink = vi.fn();
+    const { onClose } = await mountDialog({ onSignedLink });
+
+    setInput(urlInput(), truncated);
+    click(buttonByText(PACK_LINK_COPY.submit));
+    await flush();
+
+    expect(callsOf(ipc, "resolve_pack_link")).toEqual([{ url: truncated }]);
+    expect(onSignedLink).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    const text = dialog().textContent;
+    expect(text).toContain(PACK_LINK_COPY.error.unknown_host);
+    // 同一句也会给无关网址看，所以平台链接与服务器订阅链接两种都要说到
+    expect(text).toContain("Modrinth 与 CurseForge 的整合包链接");
+    expect(text).toContain("末尾带有 #petalfall-key=… 的服务器整合包订阅链接");
+    expect(text).toContain("请向服主索取完整链接");
+  });
+
+  it("链接输入框的占位示例列出两个平台与服务器整合包订阅链接的样式", async () => {
+    await mountDialog();
+    expect(urlInput().placeholder).toBe("https://modrinth.com/…、https://www.curseforge.com/… 或 …#petalfall-key=…");
+  });
+
   it("其他链接无效原因与非链接网络错误分别给出对应提示", async () => {
     ipc.overrides.set("resolve_pack_link", () => {
       throw new IpcError(PACK_LINK_INVALID, "not modpack", { url: "https://modrinth.com/mod/sodium", reason: "not_modpack" });
