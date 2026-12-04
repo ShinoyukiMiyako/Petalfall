@@ -465,20 +465,16 @@ impl CurseForgeClient {
     /// 文件名为空、是 `.` 或 `..`、含 `/` 或 `\`、含控制字符。这些名字要么会改变地址的路径层级，要么不是
     /// 平台会给出的文件名，拼进地址只会取到别的东西或者发出一个莫名其妙的请求。
     pub fn derived_download_url(&self, file_id: u32, file_name: &str) -> Option<String> {
-        if file_id < 1000
-            || matches!(file_name, "" | "." | "..")
-            || file_name.contains(['/', '\\'])
-            || file_name.chars().any(char::is_control)
-        {
-            return None;
-        }
-        Some(format!(
-            "{}/files/{}/{}/{}",
-            self.cdn_base_url,
-            file_id / 1000,
-            file_id % 1000,
-            escape_cdn_file_name(file_name)
-        ))
+        cdn_download_url(&self.cdn_base_url, file_id, file_name)
+    }
+
+    /// 线上 CDN 根（https://edge.forgecdn.net）下的地址，不随构造时换掉的 CDN 根变化。
+    /// 规则、返回 None 的情形与 [`Self::derived_download_url`] 完全相同。
+    ///
+    /// 要写进整合包清单、或拿来与清单里的地址比对时用它：清单发给别的机器，地址必须是线上的；
+    /// [`Self::derived_download_url`] 跟着客户端的 CDN 根走，测试里指向 mock，只适合拿去探测。
+    pub fn canonical_download_url(file_id: u32, file_name: &str) -> Option<String> {
+        cdn_download_url(CURSEFORGE_CDN_BASE, file_id, file_name)
     }
 
     /// 探测 [`Self::derived_download_url`] 拼出的地址能不能下：发一个 HEAD，跟随跳转，看最终状态。
@@ -556,6 +552,25 @@ impl CurseForgeClient {
         })?;
         Ok(base.origin() == landed.origin())
     }
+}
+
+/// [`CurseForgeClient::derived_download_url`] 与 [`CurseForgeClient::canonical_download_url`] 共用的拼法，
+/// 规则与返回 `None` 的情形见前者。`base` 末尾不带斜杠。
+fn cdn_download_url(base: &str, file_id: u32, file_name: &str) -> Option<String> {
+    if file_id < 1000
+        || matches!(file_name, "" | "." | "..")
+        || file_name.contains(['/', '\\'])
+        || file_name.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(format!(
+        "{}/files/{}/{}/{}",
+        base,
+        file_id / 1000,
+        file_id % 1000,
+        escape_cdn_file_name(file_name)
+    ))
 }
 
 /// CDN 地址里文件名段的转义：字母数字与 `-_.!*()` 原样，其余按 UTF-8 逐字节写成小写十六进制的 `%xx`。
@@ -2348,6 +2363,90 @@ mod tests {
             client.derived_download_url(9773637, "..jar").as_deref(),
             Some("https://edge.forgecdn.net/files/9773/637/..jar")
         );
+    }
+
+    #[test]
+    fn canonical_download_url_matches_the_urls_the_platform_gave() {
+        assert_eq!(
+            CurseForgeClient::canonical_download_url(
+                9752012,
+                "jei-1.21.11-neoforge-27.55.0.122.jar"
+            )
+            .as_deref(),
+            Some("https://edge.forgecdn.net/files/9752/12/jei-1.21.11-neoforge-27.55.0.122.jar")
+        );
+        for &(file_id, file_name, expected) in PLATFORM_URLS {
+            assert_eq!(
+                CurseForgeClient::canonical_download_url(file_id, file_name).as_deref(),
+                Some(expected),
+                "{file_id} {file_name:?}"
+            );
+        }
+        // 空格与加号的转义与探测用例里拼出的路径一致。
+        assert_eq!(
+            CurseForgeClient::canonical_download_url(3819445, "a b+c.jar").as_deref(),
+            Some("https://edge.forgecdn.net/files/3819/445/a%20b%2bc.jar")
+        );
+    }
+
+    /// 换了 CDN 根的客户端：探测用的地址跟着换，写进清单的地址仍在线上 CDN 下，路径部分两者逐字节相同。
+    #[test]
+    fn canonical_download_url_ignores_the_client_cdn_base() {
+        let client = offline_client().with_cdn_base_url("http://127.0.0.1:8080/");
+        for (file_id, file_name, path) in [
+            (
+                9752012,
+                "jei-1.21.11-neoforge-27.55.0.122.jar",
+                "/files/9752/12/jei-1.21.11-neoforge-27.55.0.122.jar",
+            ),
+            (3819445, "a b+c.jar", "/files/3819/445/a%20b%2bc.jar"),
+        ] {
+            assert_eq!(
+                client.derived_download_url(file_id, file_name),
+                Some(format!("http://127.0.0.1:8080{path}")),
+                "{file_name:?}"
+            );
+            assert_eq!(
+                CurseForgeClient::canonical_download_url(file_id, file_name),
+                Some(format!("https://edge.forgecdn.net{path}")),
+                "{file_name:?}"
+            );
+        }
+    }
+
+    /// 返回 None 的情形两者一致：编号与文件名的拦法只有一份，换了 CDN 根也不改变拦不拦。
+    #[test]
+    fn canonical_download_url_refuses_what_derived_download_url_refuses() {
+        let client = offline_client().with_cdn_base_url("http://cdn.test");
+        let cases = [
+            (0, "a.jar", false),
+            (1, "a.jar", false),
+            (999, "a.jar", false),
+            (1000, "a.jar", true),
+            (9773637, "", false),
+            (9773637, ".", false),
+            (9773637, "..", false),
+            (9773637, "mods/a.jar", false),
+            (9773637, "..\\a.jar", false),
+            (9773637, "a\nb.jar", false),
+            (9773637, "a\tb.jar", false),
+            (9773637, "a\0b.jar", false),
+            (9773637, "a\u{7f}.jar", false),
+            (9773637, "a\u{85}.jar", false),
+            (9773637, "..jar", true),
+        ];
+        for (file_id, file_name, accepted) in cases {
+            assert_eq!(
+                CurseForgeClient::canonical_download_url(file_id, file_name).is_some(),
+                accepted,
+                "{file_id} {file_name:?}"
+            );
+            assert_eq!(
+                client.derived_download_url(file_id, file_name).is_some(),
+                accepted,
+                "{file_id} {file_name:?}"
+            );
+        }
     }
 
     /// CDN 指到 mock，退避几乎不等，好数清请求次数。客户端的策略许试 5 次，比探测的封顶宽，探测只试 2 次
