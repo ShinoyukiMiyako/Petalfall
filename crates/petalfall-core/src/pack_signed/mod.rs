@@ -10,6 +10,7 @@ pub(crate) mod fetch;
 pub(crate) mod identity;
 pub mod link;
 pub mod publish;
+pub(crate) mod publish_curseforge;
 pub mod publisher_keys;
 pub(crate) mod publisher_store;
 pub(crate) mod source;

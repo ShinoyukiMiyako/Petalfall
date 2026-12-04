@@ -270,7 +270,7 @@ impl Petalfall {
 
 /// 文件对象没给下载地址时向 download-url 端点要。作者禁止第三方分发时该端点拒绝（403/404）或给空串，
 /// 返回 `None`：调用方把它报成「需要到网页手动下载」，而不是笼统的请求失败。
-async fn curseforge_download_url(
+pub(crate) async fn curseforge_download_url(
     client: &CurseForgeClient,
     mod_id: u32,
     file_id: u32,

@@ -19,13 +19,13 @@ use petalfall_base::minisign::{SignerKey, SigningError, sign_detached};
 use petalfall_download::CancellationToken;
 use petalfall_install::GameLayout;
 use petalfall_modpack::sync_manifest::{
-    OfflinePolicy, ReleaseStamp, SIGNED_PLATFORM_HOSTS, SYNC_ROOT_DIRS, SYNC_ROOT_FILES, SyncFile,
-    SyncGame, SyncGroup, SyncManifest, SyncManifestError, SyncPack, SyncPolicy, SyncRecommended,
-    SyncRelease, SyncServer, open_signed_manifest, parse_sync_manifest, trusted_comment_for,
-    validate_pack_id, write_sync_manifest,
+    OfflinePolicy, ReleaseStamp, SIGNED_PLATFORM_HOSTS, SYNC_ROOT_DIRS, SYNC_ROOT_FILES,
+    SyncCurseForgeRef, SyncFile, SyncGame, SyncGroup, SyncManifest, SyncManifestError, SyncPack,
+    SyncPolicy, SyncRecommended, SyncRelease, SyncServer, open_signed_manifest,
+    parse_sync_manifest, trusted_comment_for, validate_pack_id, write_sync_manifest,
 };
 use petalfall_modpack::{PackLoader, SafeRelativePath};
-use petalfall_modplatform::ModrinthVersion;
+use petalfall_modplatform::{CurseForgeClient, ModrinthVersion};
 use petalfall_version::identify_mc_version;
 use reqwest::Url;
 use sha1::{Digest, Sha1};
@@ -45,6 +45,7 @@ use crate::pack_landing::{fold_case, protected_landing};
 use crate::pack_signed::SignedSyncError;
 use crate::pack_signed::classify::{FileSource, check_signed_manifest};
 use crate::pack_signed::link::subscription_link;
+use crate::pack_signed::publish_curseforge::CurseForgeCandidate;
 use crate::pack_signed::publisher_store::{
     INSTANCE_PUBLISH_SCHEMA, InstancePublish, PublishOptions, PublisherState, lock_publisher,
     read_instance_publish, read_publisher, read_signer_secret, write_instance_publish,
@@ -90,6 +91,8 @@ pub struct PublishFilePreview {
     pub size: u64,
     pub source: FileSource,
     pub group: Option<String>,
+    /// 作者不允许第三方分发的 CurseForge 文件：订阅者下载它依赖「自动下载受限的 CurseForge 文件」。
+    pub restricted: bool,
 }
 
 /// 打开发布弹窗时的预览结果。
@@ -133,10 +136,12 @@ struct HashedEntryFile {
     actual_size: u64,
 }
 
-/// 平台反查命中的结果：提供标准 Modrinth CDN 下载地址。
+/// 平台反查命中的结果：清单里这个文件只写 `url`，不由服主托管。
 #[derive(Debug, Clone)]
-struct PlatformMatch {
-    url: Url,
+pub(super) struct PlatformMatch {
+    pub(super) url: Url,
+    /// CurseForge 认出的文件带上出处，Modrinth 认出的为 `None`。
+    pub(super) curseforge: Option<SyncCurseForgeRef>,
 }
 
 /// 准备写出到目标文件夹的一份去重自托管文件。
@@ -148,9 +153,18 @@ struct OwnerBlob {
 }
 
 impl Petalfall {
-    /// 发布前的预览：判定实例能否发布、扫描白名单目录与根文件、按 SHA-1 向 Modrinth 反查
+    /// 发布前的预览：判定实例能否发布、扫描白名单目录与根文件、向 Modrinth 与 CurseForge 反查
     /// 启用的 jar 以及 `resourcepacks`/`shaderpacks` 中的 zip，并返回上次保存的配置与发布者状态。
     pub async fn preview_pack_publish(&self, id: &str) -> Result<PublishPreview> {
+        self.preview_pack_publish_with(id, || self.curseforge_client())
+            .await
+    }
+
+    async fn preview_pack_publish_with(
+        &self,
+        id: &str,
+        curseforge: impl FnOnce() -> Result<CurseForgeClient>,
+    ) -> Result<PublishPreview> {
         let version = self.resolve_instance(id).await?;
         let saved = read_instance_publish(&version.dir)
             .await?
@@ -201,7 +215,7 @@ impl Petalfall {
             .await?;
 
         let platform_hits = self
-            .identify_publish_platform_files(id, &scanned, None, None, None)
+            .identify_publish_platform_files(id, &scanned, None, None, curseforge, None)
             .await?;
 
         let mut entries = Vec::with_capacity(all_entries.len());
@@ -217,17 +231,22 @@ impl Petalfall {
 
             for file in file_list {
                 let rel = file.path.as_str().to_owned();
-                let source = if platform_hits.contains_key(&rel) {
+                let hit = platform_hits.get(&rel);
+                let source = if hit.is_some() {
                     FileSource::Platform
                 } else {
                     FileSource::Owner
                 };
+                let restricted = hit
+                    .and_then(|hit| hit.curseforge)
+                    .is_some_and(|curseforge| curseforge.restricted);
                 let group = saved_groups.and_then(|map| map.get(&rel).cloned());
                 files.push(PublishFilePreview {
                     path: rel,
                     size: file.size,
                     source,
                     group,
+                    restricted,
                 });
             }
         }
@@ -248,7 +267,7 @@ impl Petalfall {
     /// 将实例发布为自托管签名整合包产物目录：
     /// 1. 核对发布者备份已导出、目标目录不存在或为空、发布选项合规；
     /// 2. 扫描纳入的目录与根文件并计算每个文件的 SHA-256 与 SHA-1；
-    /// 3. 对启用 jar 与 `resourcepacks`/`shaderpacks` 中的 zip 反查 Modrinth，查到的只写平台地址；
+    /// 3. 对启用 jar 与 `resourcepacks`/`shaderpacks` 中的 zip 反查 Modrinth 与 CurseForge，查到的只写平台地址；
     /// 4. 组装并自校验清单、在阻塞线程用口令解开本机主私钥签出预哈希签名、写出新增自托管文件与说明；
     /// 5. 从盘读回清单与签名经 `open_signed_manifest` 复核，通过后更新 `state.json` 与实例 `publish.json`。
     pub async fn publish_pack(
@@ -259,10 +278,19 @@ impl Petalfall {
         destination: &Path,
         events: Option<&EventSink>,
     ) -> Result<PublishOutcome> {
-        self.publish_pack_with_hook(id, options, passphrase, destination, events, || Ok(()))
-            .await
+        self.publish_pack_with_hook(
+            id,
+            options,
+            passphrase,
+            destination,
+            events,
+            || self.curseforge_client(),
+            || Ok(()),
+        )
+        .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn publish_pack_with_hook<F>(
         &self,
         id: &str,
@@ -270,6 +298,7 @@ impl Petalfall {
         passphrase: &str,
         destination: &Path,
         events: Option<&EventSink>,
+        curseforge: impl FnOnce() -> Result<CurseForgeClient>,
         before_write: F,
     ) -> Result<PublishOutcome>
     where
@@ -375,7 +404,7 @@ impl Petalfall {
             size_by_path.insert(rel, h.actual_size);
         }
 
-        // 第 2 步：向 Modrinth 认平台文件（启用 jar + resourcepacks/shaderpacks zip）。
+        // 第 2 步：向 Modrinth 与 CurseForge 认平台文件（启用 jar + resourcepacks/shaderpacks zip）。
         phases.enter(InstallPhase::ExportIdentify);
         let platform_hits = self
             .identify_publish_platform_files(
@@ -383,6 +412,7 @@ impl Petalfall {
                 &scanned,
                 Some(&sha1_by_path),
                 Some(&size_by_path),
+                curseforge,
                 events,
             )
             .await?;
@@ -426,10 +456,10 @@ impl Petalfall {
                 );
             }
 
-            let downloads = match platform_hits.get(&rel) {
+            let (downloads, curseforge) = match platform_hits.get(&rel) {
                 Some(hit) => {
                     platform_count += 1;
-                    vec![hit.url.clone()]
+                    (vec![hit.url.clone()], hit.curseforge)
                 }
                 None => {
                     owner_count += 1;
@@ -443,7 +473,7 @@ impl Petalfall {
                             size: item.actual_size,
                         });
                     }
-                    Vec::new()
+                    (Vec::new(), None)
                 }
             };
 
@@ -455,7 +485,7 @@ impl Petalfall {
                 downloads,
                 policy,
                 group,
-                curseforge: None,
+                curseforge,
             });
         }
 
@@ -747,9 +777,10 @@ impl Petalfall {
 
     /// 识别平台上可下载的文件：
     /// - 启用的 `mods/*.jar` 复用 `export::identify_on_modrinth_with_status`；
-    /// - `resourcepacks/` 与 `shaderpacks/` 中的 `*.zip` 按 SHA-1 向 Modrinth 批量反查。
+    /// - `resourcepacks/` 与 `shaderpacks/` 中的 `*.zip` 按 SHA-1 向 Modrinth 批量反查；
+    /// - 两者里 Modrinth 认不出的再向 CurseForge 认，见 [`super::publish_curseforge`]。
     ///
-    /// 仅接受版本状态严格为 `listed` 且下载地址落在 `https://cdn.modrinth.com` 的文件（fail-closed）。
+    /// Modrinth 仅接受版本状态严格为 `listed` 且下载地址落在 `https://cdn.modrinth.com` 的文件（fail-closed）。
     /// 若 Modrinth 不可达或返回错误（非取消），保留此前已命中的结果，其余项降级为服主自托管。
     async fn identify_publish_platform_files(
         &self,
@@ -757,9 +788,11 @@ impl Petalfall {
         scanned: &BTreeMap<String, ScannedEntry>,
         precomputed_sha1: Option<&HashMap<String, String>>,
         precomputed_sizes: Option<&HashMap<String, u64>>,
+        curseforge: impl FnOnce() -> Result<CurseForgeClient>,
         events: Option<&EventSink>,
     ) -> Result<HashMap<String, PlatformMatch>> {
         let mut hits: HashMap<String, PlatformMatch> = HashMap::new();
+        let mut curseforge_candidates: Vec<CurseForgeCandidate> = Vec::new();
 
         // 1. 启用的 mods/*.jar 复用 export.rs 的卷宗 + 哈希反查，并严格校对 version.status == "listed"。
         if let Some(mods_entry) = scanned.get("mods")
@@ -774,6 +807,12 @@ impl Petalfall {
                 }
             }
             let hashed_mods = self.hash_local_jars(enabled_mods, precomputed_sha1).await?;
+            curseforge_candidates.extend(hashed_mods.iter().map(|hashed| CurseForgeCandidate {
+                path: hashed.jar.file.path.as_str().to_owned(),
+                source: hashed.jar.file.source.clone(),
+                sha1: hashed.sha1.clone(),
+                size: hashed.jar.file.size,
+            }));
             match self
                 .identify_on_modrinth_with_status(id, hashed_mods, events)
                 .await
@@ -785,7 +824,13 @@ impl Petalfall {
                             && let Ok(url) = Url::parse(raw_url)
                             && is_modrinth_cdn(&url)
                         {
-                            hits.insert(index_file.path.as_str().to_owned(), PlatformMatch { url });
+                            hits.insert(
+                                index_file.path.as_str().to_owned(),
+                                PlatformMatch {
+                                    url,
+                                    curseforge: None,
+                                },
+                            );
                         }
                     }
                 }
@@ -845,18 +890,39 @@ impl Petalfall {
                     Err(err) => return Err(err),
                 }
             }
-            for (file, sha1) in hashed_zips {
-                if let Some(version) = found.get(&sha1)
+            for (file, sha1) in &hashed_zips {
+                if let Some(version) = found.get(sha1)
                     && version.status.as_deref() == Some("listed")
-                    && let Some(platform_file) = find_file(version, &sha1)
+                    && let Some(platform_file) = find_file(version, sha1)
                     && platform_file.size == file.size
                     && let Ok(url) = Url::parse(&platform_file.url)
                     && is_modrinth_cdn(&url)
                 {
-                    hits.insert(file.path.as_str().to_owned(), PlatformMatch { url });
+                    hits.insert(
+                        file.path.as_str().to_owned(),
+                        PlatformMatch {
+                            url,
+                            curseforge: None,
+                        },
+                    );
                 }
             }
+            curseforge_candidates.extend(hashed_zips.into_iter().map(|(file, sha1)| {
+                CurseForgeCandidate {
+                    path: file.path.as_str().to_owned(),
+                    source: file.source,
+                    sha1,
+                    size: file.size,
+                }
+            }));
         }
+
+        // 3. Modrinth 认不出的向 CurseForge 认：只对这些文件算指纹，Modrinth 认出的不再多问一次。
+        curseforge_candidates.retain(|candidate| !hits.contains_key(&candidate.path));
+        hits.extend(
+            self.identify_publish_on_curseforge(curseforge_candidates, curseforge, events)
+                .await?,
+        );
 
         Ok(hits)
     }
@@ -1081,7 +1147,7 @@ fn is_modrinth_cdn(url: &Url) -> bool {
             .is_some_and(|host| host.eq_ignore_ascii_case(MODRINTH_CDN_HOST))
 }
 
-fn is_cancelled_error(err: &CoreError) -> bool {
+pub(super) fn is_cancelled_error(err: &CoreError) -> bool {
     matches!(
         err,
         CoreError::Modpack(petalfall_modpack::Error::Cancelled)
@@ -1822,8 +1888,13 @@ mod tests {
         let root = tmp.path().to_path_buf();
         let mc = root.join("mc");
         let data = root.join("data");
+        // CurseForge 接口与拼地址用的 CDN 根也指到 mock：发布一律会向 CurseForge 认文件，构建时内嵌了 key 的话，
+        // 不注入就会打到线上。
         let petalfall = Petalfall::for_test(PetalfallConfig::default(), data.clone(), mc.clone())
-            .with_modrinth_base(server.uri());
+            .with_modrinth_base(server.uri())
+            .with_curseforge_base(server.uri())
+            .with_curseforge_key("test-key")
+            .with_curseforge_cdn_base(server.uri());
         let version_dir = mc.join("versions").join(ID);
         std::fs::create_dir_all(&version_dir).unwrap();
         std::fs::write(version_dir.join(format!("{ID}.json")), FABRIC_JSON).unwrap();
@@ -2373,11 +2444,19 @@ mod tests {
         let mutated_path = fx.version_dir.join("config/mutable.toml");
         let err = fx
             .petalfall
-            .publish_pack_with_hook(ID, &opts, PASSPHRASE, &dest, None, move || {
-                // 模拟在哈希与写出之间文件被篡改。
-                std::fs::write(&mutated_path, b"tampered-after-hash-content").unwrap();
-                Ok(())
-            })
+            .publish_pack_with_hook(
+                ID,
+                &opts,
+                PASSPHRASE,
+                &dest,
+                None,
+                || mock_curseforge(&fx),
+                move || {
+                    // 模拟在哈希与写出之间文件被篡改。
+                    std::fs::write(&mutated_path, b"tampered-after-hash-content").unwrap();
+                    Ok(())
+                },
+            )
             .await
             .unwrap_err();
         assert!(matches!(
@@ -2452,13 +2531,21 @@ mod tests {
         let dest3 = fx.root.join("out-drift");
         let err = fx
             .petalfall
-            .publish_pack_with_hook(ID, &opts, PASSPHRASE, &dest3, None, move || {
-                let mut disk: PublisherState =
-                    serde_json::from_slice(&std::fs::read(&state_path).unwrap()).unwrap();
-                disk.epoch += 1;
-                std::fs::write(&state_path, serde_json::to_vec_pretty(&disk).unwrap()).unwrap();
-                Ok(())
-            })
+            .publish_pack_with_hook(
+                ID,
+                &opts,
+                PASSPHRASE,
+                &dest3,
+                None,
+                || mock_curseforge(&fx),
+                move || {
+                    let mut disk: PublisherState =
+                        serde_json::from_slice(&std::fs::read(&state_path).unwrap()).unwrap();
+                    disk.epoch += 1;
+                    std::fs::write(&state_path, serde_json::to_vec_pretty(&disk).unwrap()).unwrap();
+                    Ok(())
+                },
+            )
             .await
             .unwrap_err();
         assert!(matches!(
@@ -2627,11 +2714,19 @@ mod tests {
         let late_dest_hook = late_dest.clone();
         let err = fx
             .petalfall
-            .publish_pack_with_hook(ID, &opts, PASSPHRASE, &late_dest, None, move || {
-                std::fs::create_dir_all(&late_dest_hook).unwrap();
-                std::fs::write(late_dest_hook.join("intruder.txt"), b"x").unwrap();
-                Ok(())
-            })
+            .publish_pack_with_hook(
+                ID,
+                &opts,
+                PASSPHRASE,
+                &late_dest,
+                None,
+                || mock_curseforge(&fx),
+                move || {
+                    std::fs::create_dir_all(&late_dest_hook).unwrap();
+                    std::fs::write(late_dest_hook.join("intruder.txt"), b"x").unwrap();
+                    Ok(())
+                },
+            )
             .await
             .unwrap_err();
         assert!(matches!(
@@ -2701,5 +2796,495 @@ mod tests {
             "第一批已命中的平台文件不应因后续批次失败被丢弃"
         );
         assert_eq!(owner_hits, HASHES_BATCH);
+    }
+
+    const MANIFEST_URL: &str = "https://pack.example.org/manifest.json";
+
+    /// 指到 mock 的 CurseForge 客户端，重试压到毫秒级：接口回 5xx 的用例不用干等退避。
+    fn mock_curseforge(fx: &PublishFixture) -> Result<CurseForgeClient> {
+        Ok(fx
+            .petalfall
+            .curseforge_client()?
+            .with_retry(petalfall_base::retry::RetryPolicy {
+                max_attempts: 2,
+                initial_delay: std::time::Duration::from_millis(1),
+                max_delay: std::time::Duration::from_millis(1),
+                multiplier: 1.0,
+                jitter: false,
+            }))
+    }
+
+    fn key_missing() -> Result<CurseForgeClient> {
+        Err(CoreError::ModPlatform(
+            petalfall_modplatform::Error::CurseForgeKeyMissing,
+        ))
+    }
+
+    /// 指纹反查返回的一个可用的文件对象，指纹按 `bytes` 算；`download_url` 为 `None` 时写 `null`。
+    fn curseforge_file_json(
+        project: u32,
+        file_id: u32,
+        name: &str,
+        bytes: &[u8],
+        sha1: &str,
+        download_url: Option<&str>,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "id": file_id,
+            "modId": project,
+            "displayName": name,
+            "fileName": name,
+            "hashes": [{"value": sha1, "algo": 1}, {"value": "0123456789abcdef0123456789abcdef", "algo": 2}],
+            "fileLength": bytes.len(),
+            "downloadUrl": download_url,
+            "fileFingerprint": petalfall_modplatform::curseforge_fingerprint(bytes),
+            "fileStatus": 4,
+            "isAvailable": true
+        })
+    }
+
+    async fn mount_fingerprint_matches(server: &MockServer, files: Vec<serde_json::Value>) {
+        let matches: Vec<serde_json::Value> = files
+            .into_iter()
+            .map(|file| serde_json::json!({"id": file["modId"].clone(), "file": file}))
+            .collect();
+        Mock::given(method("POST"))
+            .and(path("/v1/fingerprints"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {"isCacheBuilt": true, "exactMatches": matches}
+            })))
+            .mount(server)
+            .await;
+    }
+
+    async fn mount_modrinth_sodium(server: &MockServer, sodium: &[u8]) {
+        let url = "https://cdn.modrinth.com/data/proj-sodium/versions/v1/sodium.jar";
+        Mock::given(method("POST"))
+            .and(path("/version_files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                sha1_hex_bytes(sodium): modrinth_version_json("v1", "proj-sodium", "sodium.jar", sodium, url),
+            })))
+            .mount(server)
+            .await;
+    }
+
+    /// `server` 收到的每次指纹反查请求里的指纹，按请求先后。
+    async fn requested_fingerprints(server: &MockServer) -> Vec<Vec<u64>> {
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.url.path() == "/v1/fingerprints")
+            .map(|request| {
+                let body: serde_json::Value = request.body_json().unwrap();
+                body["fingerprints"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|value| value.as_u64().unwrap())
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn mods_and_shaders_options() -> PublishOptions {
+        let mut opts = base_options(MANIFEST_URL, None);
+        opts.include = vec!["mods".into(), "shaderpacks".into()];
+        opts.policies = BTreeMap::from([
+            ("mods".into(), SyncPolicy::Managed),
+            ("shaderpacks".into(), SyncPolicy::Soft),
+        ]);
+        opts.groups.clear();
+        opts.file_groups.clear();
+        opts
+    }
+
+    fn blob_written(dest: &Path, bytes: &[u8]) -> bool {
+        let hash = sha256_hex_bytes(bytes);
+        dest.join("files").join(&hash[..2]).join(&hash).is_file()
+    }
+
+    fn read_back(fx: &PublishFixture, dest: &Path) -> SyncManifest {
+        let bytes = std::fs::read(dest.join("manifest.json")).unwrap();
+        let sig = std::fs::read_to_string(dest.join("manifest.json.minisig")).unwrap();
+        let url = Url::parse(MANIFEST_URL).unwrap();
+        open_signed_manifest(&bytes, &sig, &fx.signer_pub, &url)
+            .unwrap()
+            .manifest
+    }
+
+    fn manifest_entry<'a>(manifest: &'a SyncManifest, rel: &str) -> &'a SyncFile {
+        manifest
+            .files
+            .iter()
+            .find(|file| file.path.as_str() == rel)
+            .unwrap()
+    }
+
+    fn entry_downloads(manifest: &SyncManifest, rel: &str) -> Vec<String> {
+        manifest_entry(manifest, rel)
+            .downloads
+            .iter()
+            .map(|url| url.as_str().to_owned())
+            .collect()
+    }
+
+    /// Modrinth 认不出的文件向 CurseForge 认：
+    /// - 文件对象给了地址：写那个地址、不标受限；同一指纹先命中一个 SHA-1 不同的文件，逐个比后认对的那个；
+    /// - 文件对象不给、端点 403、拼出的地址探到 200：写线上 CDN 的规范地址、标受限；
+    /// - 文件对象给空串、端点给了地址：写端点的地址、不标受限；
+    /// - 探到 404、SHA-1 对不上、文件对象的地址主机不对：由服主托管，主机不对的也不再去问端点；
+    /// - Modrinth 认出的不进指纹请求。
+    ///
+    /// 带标记的清单过了发布末尾的读回复核，再读回来标记与写进去的一致。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn curseforge_files_are_published_as_platform_files_with_their_origin() {
+        let fx = setup_fixture().await;
+        let sodium = b"modrinth-sodium-jar-bytes".to_vec();
+        let jei = b"curseforge-jei-jar-bytes".to_vec();
+        let slime = b"curseforge-restricted-useful-slime-jar".to_vec();
+        let endpoint_zip = b"curseforge-endpoint-shader-zip".to_vec();
+        let gone = b"curseforge-gone-from-cdn-jar".to_vec();
+        let collision = b"curseforge-fingerprint-collision-jar".to_vec();
+        let foreign = b"curseforge-foreign-host-jar".to_vec();
+        fx.write("mods/sodium.jar", &sodium);
+        fx.write("mods/jei.jar", &jei);
+        fx.write("mods/slime.jar", &slime);
+        fx.write("shaderpacks/endpoint.zip", &endpoint_zip);
+        fx.write("mods/gone.jar", &gone);
+        fx.write("mods/collision.jar", &collision);
+        fx.write("mods/foreign.jar", &foreign);
+        mount_modrinth_sodium(&fx.server, &sodium).await;
+
+        let jei_url =
+            "https://edge.forgecdn.net/files/5101/234/jei-1.21.1-neoforge-19.21.0.247.jar";
+        let slime_name = "UsefulSlime-neoforge-1.21-1.12.1.jar";
+        let endpoint_url = "https://mediafilez.forgecdn.net/files/7001/5/endpoint.zip";
+        mount_fingerprint_matches(
+            &fx.server,
+            vec![
+                curseforge_file_json(
+                    900_001,
+                    6_000_001,
+                    "decoy.jar",
+                    &jei,
+                    &"0".repeat(40),
+                    Some("https://edge.forgecdn.net/files/6000/1/decoy.jar"),
+                ),
+                curseforge_file_json(
+                    238_222,
+                    5_101_234,
+                    "jei-1.21.1-neoforge-19.21.0.247.jar",
+                    &jei,
+                    &sha1_hex_bytes(&jei).to_ascii_uppercase(),
+                    Some(jei_url),
+                ),
+                curseforge_file_json(
+                    417_702,
+                    6_282_838,
+                    slime_name,
+                    &slime,
+                    &sha1_hex_bytes(&slime),
+                    None,
+                ),
+                curseforge_file_json(
+                    500_002,
+                    7_001_005,
+                    "endpoint.zip",
+                    &endpoint_zip,
+                    &sha1_hex_bytes(&endpoint_zip),
+                    Some(""),
+                ),
+                curseforge_file_json(
+                    500_003,
+                    7_002_001,
+                    "gone.jar",
+                    &gone,
+                    &sha1_hex_bytes(&gone),
+                    None,
+                ),
+                curseforge_file_json(
+                    500_004,
+                    7_003_001,
+                    "collision.jar",
+                    &collision,
+                    &sha1_hex_bytes(b"some-other-file"),
+                    Some("https://edge.forgecdn.net/files/7003/1/collision.jar"),
+                ),
+                curseforge_file_json(
+                    500_005,
+                    7_004_001,
+                    "foreign.jar",
+                    &foreign,
+                    &sha1_hex_bytes(&foreign),
+                    Some("https://downloads.example.net/files/7004/1/foreign.jar"),
+                ),
+            ],
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/417702/files/6282838/download-url"))
+            .respond_with(ResponseTemplate::new(403))
+            .mount(&fx.server)
+            .await;
+        Mock::given(method("HEAD"))
+            .and(path(format!("/files/6282/838/{slime_name}")))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&fx.server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/500002/files/7001005/download-url"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": endpoint_url})),
+            )
+            .mount(&fx.server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/500003/files/7002001/download-url"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&fx.server)
+            .await;
+        Mock::given(method("HEAD"))
+            .and(path("/files/7002/1/gone.jar"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&fx.server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/500005/files/7004001/download-url"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"data": "https://edge.forgecdn.net/files/7004/1/foreign.jar"}),
+            ))
+            .expect(0)
+            .mount(&fx.server)
+            .await;
+
+        // 1. 预览：来源与受限标记。
+        let preview = fx
+            .petalfall
+            .preview_pack_publish_with(ID, || mock_curseforge(&fx))
+            .await
+            .unwrap();
+        let previewed: HashMap<&str, (FileSource, bool)> = preview
+            .files
+            .iter()
+            .map(|file| (file.path.as_str(), (file.source, file.restricted)))
+            .collect();
+        assert_eq!(
+            previewed,
+            HashMap::from([
+                ("mods/sodium.jar", (FileSource::Platform, false)),
+                ("mods/jei.jar", (FileSource::Platform, false)),
+                ("mods/slime.jar", (FileSource::Platform, true)),
+                ("shaderpacks/endpoint.zip", (FileSource::Platform, false)),
+                ("mods/gone.jar", (FileSource::Owner, false)),
+                ("mods/collision.jar", (FileSource::Owner, false)),
+                ("mods/foreign.jar", (FileSource::Owner, false)),
+            ])
+        );
+
+        // 2. 正式发布：计数、阶段事件与自托管文件。
+        let dest = fx.root.join("out-curseforge");
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let outcome = fx
+            .petalfall
+            .publish_pack_with_hook(
+                ID,
+                &mods_and_shaders_options(),
+                PASSPHRASE,
+                &dest,
+                Some(&tx),
+                || mock_curseforge(&fx),
+                || Ok(()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome.platform_files, 4);
+        assert_eq!(outcome.owner_files, 3);
+        assert_eq!(outcome.new_files, 3);
+        let mut stages = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            if let CoreEvent::Stage(text) = event {
+                stages.push(text);
+            }
+        }
+        assert!(
+            stages
+                .iter()
+                .any(|text| text == "向 CurseForge 查询 6 个文件"),
+            "{stages:?}"
+        );
+        for bytes in [&sodium, &jei, &slime, &endpoint_zip] {
+            assert!(!blob_written(&dest, bytes));
+        }
+        for bytes in [&gone, &collision, &foreign] {
+            assert!(blob_written(&dest, bytes));
+        }
+
+        // 3. 读回清单：地址与标记。
+        let manifest = read_back(&fx, &dest);
+        assert_eq!(entry_downloads(&manifest, "mods/jei.jar"), vec![jei_url]);
+        assert_eq!(
+            manifest_entry(&manifest, "mods/jei.jar").curseforge,
+            Some(SyncCurseForgeRef {
+                project: 238_222,
+                file: 5_101_234,
+                restricted: false,
+            })
+        );
+        assert_eq!(
+            entry_downloads(&manifest, "mods/slime.jar"),
+            vec![format!(
+                "https://edge.forgecdn.net/files/6282/838/{slime_name}"
+            )]
+        );
+        assert_eq!(
+            manifest_entry(&manifest, "mods/slime.jar").curseforge,
+            Some(SyncCurseForgeRef {
+                project: 417_702,
+                file: 6_282_838,
+                restricted: true,
+            })
+        );
+        assert_eq!(
+            entry_downloads(&manifest, "shaderpacks/endpoint.zip"),
+            vec![endpoint_url]
+        );
+        assert_eq!(
+            manifest_entry(&manifest, "shaderpacks/endpoint.zip").curseforge,
+            Some(SyncCurseForgeRef {
+                project: 500_002,
+                file: 7_001_005,
+                restricted: false,
+            })
+        );
+        assert_eq!(
+            manifest_entry(&manifest, "mods/sodium.jar").curseforge,
+            None
+        );
+        for rel in ["mods/gone.jar", "mods/collision.jar", "mods/foreign.jar"] {
+            assert!(entry_downloads(&manifest, rel).is_empty(), "{rel}");
+            assert_eq!(manifest_entry(&manifest, rel).curseforge, None, "{rel}");
+        }
+
+        // 4. 预览与发布各问一次 CurseForge，都只带 Modrinth 认不出的那 6 个文件的指纹。
+        let mut expected: Vec<u64> = [&jei, &slime, &endpoint_zip, &gone, &collision, &foreign]
+            .iter()
+            .map(|bytes| u64::from(petalfall_modplatform::curseforge_fingerprint(bytes)))
+            .collect();
+        expected.sort_unstable();
+        assert!(
+            !expected.contains(&u64::from(petalfall_modplatform::curseforge_fingerprint(
+                &sodium
+            )))
+        );
+        assert_eq!(
+            requested_fingerprints(&fx.server).await,
+            vec![expected.clone(), expected]
+        );
+    }
+
+    /// CurseForge 接口回 500：发布照常成功，Modrinth 认出的仍是平台文件，CurseForge 的候选由服主托管。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn curseforge_outage_leaves_candidates_owner_hosted() {
+        let fx = setup_fixture().await;
+        let sodium = b"modrinth-sodium-jar-bytes".to_vec();
+        let jei = b"curseforge-jei-jar-bytes".to_vec();
+        fx.write("mods/sodium.jar", &sodium);
+        fx.write("mods/jei.jar", &jei);
+        mount_modrinth_sodium(&fx.server, &sodium).await;
+        Mock::given(method("POST"))
+            .and(path("/v1/fingerprints"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&fx.server)
+            .await;
+
+        let preview = fx
+            .petalfall
+            .preview_pack_publish_with(ID, || mock_curseforge(&fx))
+            .await
+            .unwrap();
+        let sources: HashMap<&str, FileSource> = preview
+            .files
+            .iter()
+            .map(|file| (file.path.as_str(), file.source))
+            .collect();
+        assert_eq!(sources["mods/sodium.jar"], FileSource::Platform);
+        assert_eq!(sources["mods/jei.jar"], FileSource::Owner);
+
+        let dest = fx.root.join("out-outage");
+        let outcome = fx
+            .petalfall
+            .publish_pack_with_hook(
+                ID,
+                &mods_and_shaders_options(),
+                PASSPHRASE,
+                &dest,
+                None,
+                || mock_curseforge(&fx),
+                || Ok(()),
+            )
+            .await
+            .unwrap();
+        assert_eq!((outcome.platform_files, outcome.owner_files), (1, 1));
+        assert!(blob_written(&dest, &jei));
+        let manifest = read_back(&fx, &dest);
+        assert!(entry_downloads(&manifest, "mods/jei.jar").is_empty());
+        assert_eq!(manifest_entry(&manifest, "mods/jei.jar").curseforge, None);
+        assert!(
+            !requested_fingerprints(&fx.server).await.is_empty(),
+            "该向 CurseForge 问过"
+        );
+    }
+
+    /// 没有 CurseForge key：一个 CurseForge 请求都不发，候选由服主托管。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn missing_curseforge_key_sends_no_curseforge_request() {
+        let fx = setup_fixture().await;
+        let jei = b"curseforge-jei-jar-bytes".to_vec();
+        fx.write("mods/jei.jar", &jei);
+        mount_fingerprint_matches(
+            &fx.server,
+            vec![curseforge_file_json(
+                238_222,
+                5_101_234,
+                "jei.jar",
+                &jei,
+                &sha1_hex_bytes(&jei),
+                Some("https://edge.forgecdn.net/files/5101/234/jei.jar"),
+            )],
+        )
+        .await;
+
+        let preview = fx
+            .petalfall
+            .preview_pack_publish_with(ID, key_missing)
+            .await
+            .unwrap();
+        assert_eq!(preview.files.len(), 1);
+        assert_eq!(preview.files[0].source, FileSource::Owner);
+
+        let dest = fx.root.join("out-no-key");
+        let outcome = fx
+            .petalfall
+            .publish_pack_with_hook(
+                ID,
+                &mods_and_shaders_options(),
+                PASSPHRASE,
+                &dest,
+                None,
+                key_missing,
+                || Ok(()),
+            )
+            .await
+            .unwrap();
+        assert_eq!((outcome.platform_files, outcome.owner_files), (0, 1));
+        assert!(blob_written(&dest, &jei));
+        let requests = fx.server.received_requests().await.unwrap();
+        assert!(
+            requests.iter().all(|r| !r.url.path().starts_with("/v1/")),
+            "没有 key 时不该发出任何 CurseForge 请求：{:?}",
+            requests.iter().map(|r| r.url.path()).collect::<Vec<_>>()
+        );
     }
 }

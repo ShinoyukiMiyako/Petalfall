@@ -49,6 +49,8 @@ pub struct PublishFileDto {
     pub size: u64,
     pub source: FileSource,
     pub group: Option<String>,
+    /// 作者不允许第三方分发的 CurseForge 文件：订阅者下载它依赖「自动下载受限的 CurseForge 文件」。
+    pub restricted: bool,
 }
 
 /// 发布配置中的可选组定义（同时用于前端传参与回显已保存配置）。
@@ -111,7 +113,7 @@ pub struct PublishOutcomeDto {
 
 // ---------------------------------------------------------------- 命令
 
-/// 扫描实例可发布目录与文件、反查 Modrinth 来源并返回上次保存的配置与发布者状态。
+/// 扫描实例可发布目录与文件、向 Modrinth 与 CurseForge 反查来源并返回上次保存的配置与发布者状态。
 #[tauri::command]
 pub async fn preview_pack_publish(
     id: String,
@@ -394,6 +396,7 @@ fn preview_dto(preview: PublishPreview) -> PublishPreviewDto {
                 size: f.size,
                 source: f.source,
                 group: f.group,
+                restricted: f.restricted,
             })
             .collect(),
         saved: preview.saved.map(options_to_arg),
@@ -420,6 +423,7 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use petalfall_base::minisign::generate_key;
+    use petalfall_core::pack_signed::publish::PublishFilePreview;
     use petalfall_core::pack_signed::PublisherState;
     use petalfall_core::{CoreEvent, Petalfall, PetalfallConfig};
 
@@ -517,6 +521,7 @@ mod tests {
         assert_eq!(preview.blocked, None);
         assert_eq!(preview.files.len(), 1);
         assert_eq!(preview.files[0].path, "config/app.toml");
+        assert!(!preview.files[0].restricted);
 
         // 2. 口令错报 publisher_passphrase_wrong 且绝不在 message/detail 中泄露口令。
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
@@ -678,5 +683,32 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.code, code::PUBLISH_DESTINATION_NOT_EMPTY);
         drop(_other_dir_held);
+    }
+
+    /// 受限标记逐个文件带到前端，前端据此提示订阅者要开启的设置。
+    #[test]
+    fn preview_dto_carries_restricted_flag_per_file() {
+        let file = |path: &str, restricted: bool| PublishFilePreview {
+            path: path.into(),
+            size: 7,
+            source: FileSource::Platform,
+            group: None,
+            restricted,
+        };
+        let preview = PublishPreview {
+            instance_id: ID.into(),
+            minecraft: "1.21.1".into(),
+            loader: None,
+            entries: Vec::new(),
+            files: vec![file("mods/slime.jar", true), file("mods/jei.jar", false)],
+            saved: None,
+            publisher: None,
+            blocked: None,
+        };
+        let json = serde_json::to_value(preview_dto(preview)).unwrap();
+        assert_eq!(json["files"][0]["path"], "mods/slime.jar");
+        assert_eq!(json["files"][0]["restricted"], true);
+        assert_eq!(json["files"][1]["path"], "mods/jei.jar");
+        assert_eq!(json["files"][1]["restricted"], false);
     }
 }
