@@ -157,6 +157,8 @@ pub fn run() {
             // -- crash_bisect --
             app.manage(commands::crash_bisect::CrashBisectSlot::default());
             commands::crash_bisect::sweep_in_background(app.handle());
+            // -- modpack --
+            commands::modpack::sweep_pack_caches_in_background(app.handle());
             // -- pack_gate --
             app.manage(revocation::RevocationState::default());
             app.manage(commands::pack_gate::PackGateCache::default());

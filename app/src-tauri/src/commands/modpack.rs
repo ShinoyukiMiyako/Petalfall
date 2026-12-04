@@ -593,6 +593,16 @@ pub(crate) async fn forget_discarded_import(
     }
 }
 
+/// 启动时后台清一次平台整合包下载缓存的残留，不拦启动：导入时也会清，但用户之后不再导入的话，导入没成时留进
+/// 重试位的包会一直占着缓存。清不掉 core 那边记日志。
+pub fn sweep_pack_caches_in_background(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let petalfall = app.state::<Facade>().snapshot().await;
+        petalfall.sweep_pack_caches().await;
+    });
+}
+
 fn parse_selection(
     excluded: Option<Vec<String>>,
     expected_pack_hash: Option<String>,

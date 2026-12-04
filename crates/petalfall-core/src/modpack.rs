@@ -379,8 +379,8 @@ pub struct PreparedModpack {
     claimed: Vec<ClaimedCopy>,
     /// 上面两类文件的落点与声明的校验值，建账用。
     remote_landed: Vec<RemoteLanding>,
-    /// 平台整合包下载到的缓存目录，只属于这一次导入；本地文件为 `None`。
-    cache_dir: Option<PathBuf>,
+    /// 平台整合包下载到的缓存，见 [`PackCache`]；本地文件与认领到的手动下载副本为 `None`。
+    cache: Option<PackCache>,
     /// 步骤报到了哪，表已改写成确切的：落盘一步接着报，前端看到的是同一个任务的下一步。
     phases: PhaseCursor,
     /// 落盘一步建出实例目录时置位，见 [`InstanceDirCreated`]。
@@ -472,9 +472,11 @@ impl PreparedModpack {
         self.dir_created.clone()
     }
 
-    /// 不导入了：删掉平台整合包的下载缓存，本地文件不动。
+    /// 不导入了（调用方占不到实例名之类）：平台整合包留进重试位、删掉这次的缓存目录，本地文件不动。
     pub async fn discard(self) {
-        remove_pack_cache(self.cache_dir.as_deref()).await;
+        if let Some(cache) = &self.cache {
+            cache.keep_for_retry().await;
+        }
     }
 }
 
@@ -576,6 +578,76 @@ pub(crate) fn base_and_loader_phases(loader: Option<PackLoaderKind>) -> Vec<Inst
     plan
 }
 
+/// 平台整合包这次下载到的缓存目录，与同一个平台版本的重试位。
+///
+/// 目录只属于这一次导入：同一个版本同时导入两次时，先结束的一路删目录不能动另一路手里的包。导入成了包就没用了，
+/// 连目录删掉；没成（准备或落盘哪一步失败、取消，或调用方放弃）时用户多半会重试，包先挪进重试位再删目录，下一次
+/// 导入同一个版本时挪回来（[`PackCache::take_parked`]），不用把几十上百 MB 再下一遍。重试位没人来取时由
+/// [`sweep_stale_pack_caches`] 按七天清掉，启动时（[`Petalfall::sweep_pack_caches`]）与每次下载平台整合包时各清一次。
+#[derive(Debug)]
+struct PackCache {
+    dir: PathBuf,
+    file_name: String,
+    retry: PathBuf,
+}
+
+impl PackCache {
+    /// 包下载到哪：这次的目录下、平台给的文件名。
+    fn pack(&self) -> PathBuf {
+        self.dir.join(&self.file_name)
+    }
+
+    async fn remove(&self) {
+        remove_pack_cache(Some(&self.dir)).await;
+    }
+
+    /// 重试位里有上一次导入同一个版本没成时留下的包，就挪到这次的下载落点，返回挪到了没有。
+    ///
+    /// 挪到了也不等于能用：照常交给下载引擎，引擎按平台给的大小与哈希核对，对得上才不再下载，对不上照常重下。
+    /// 挪是原子的，同一个版本同时开几次导入也只有一路拿得到，各路仍只动自己的目录；包挪进的是这次新建的目录，
+    /// 目录的修改时间是此刻，清残留不会把正在用的它当成老目录。取不到只是要重新下载，留日志即可。
+    async fn take_parked(&self) -> bool {
+        let taken = async {
+            tokio::fs::create_dir_all(&self.dir).await?;
+            tokio::fs::rename(self.retry.join(&self.file_name), self.pack()).await
+        }
+        .await;
+        match taken {
+            Ok(()) => {
+                // 重试位只放这一个包，取走就空了。别的导入恰好往里放包时删不掉，留给它。
+                if let Err(err) = tokio::fs::remove_dir(&self.retry).await
+                    && !matches!(
+                        err.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
+                    )
+                {
+                    tracing::warn!(dir = %self.retry.display(), error = %err, "整合包重试位没能删除");
+                }
+                true
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+            Err(err) => {
+                tracing::warn!(retry = %self.retry.display(), dir = %self.dir.display(), error = %err, "没能取回上次下好的整合包，重新下载");
+                false
+            }
+        }
+    }
+
+    /// 挪不进重试位只是下一次要重新下载，不影响这次的结局，留日志即可。重试位里已有同名的包（另一路导入同一个
+    /// 版本也没成）时盖掉它：两份都是按平台给的大小与哈希下完的同一个文件。
+    async fn keep_for_retry(&self) {
+        let parked = async {
+            tokio::fs::create_dir_all(&self.retry).await?;
+            tokio::fs::rename(self.pack(), self.retry.join(&self.file_name)).await
+        }
+        .await;
+        if let Err(err) = parked {
+            tracing::warn!(dir = %self.dir.display(), retry = %self.retry.display(), error = %err, "下好的整合包没能留进重试位，下一次导入要重新下载");
+        }
+        self.remove().await;
+    }
+}
+
 /// 下载来的包只是导入的中间产物；删不掉不影响任何实例，留日志即可。下载在建目录之前就失败时目录不存在。
 async fn remove_pack_cache(dir: Option<&Path>) {
     let Some(dir) = dir else {
@@ -603,6 +675,7 @@ async fn verify_pack_hash_prefix(pack_path: &Path, expected: &str) -> Result<()>
 ///
 /// 导入结束后缓存就删了；进程被杀、或取消宽限期满丢弃了导入，目录会留下来，而它只属于那一次导入，不会再有
 /// 人接手。比 [`STALE_PACK_CACHE_AGE`] 老的才算残留：再慢的导入也用不了这么久，不会删到别的导入手里的包。
+/// 导入没成时留进重试位的包（见 [`PackCache`]）同一口径：最后一次放进去之后七天没人来取，就不再留。
 /// 与删缓存同理，清不掉不影响导入，留日志即可。
 async fn sweep_stale_pack_caches(root: &Path, now: SystemTime) {
     let mut entries = match tokio::fs::read_dir(root).await {
@@ -707,7 +780,7 @@ impl Petalfall {
         events: Option<&EventSink>,
     ) -> Result<PreparedModpack> {
         let announcer = PhaseAnnouncer::new(events, import_prelude_plan(source));
-        let (pack_path, cache_dir) = match source {
+        let (pack_path, cache) = match source {
             ModpackSource::File { path } => (path.clone(), None),
             ModpackSource::Platform {
                 platform,
@@ -723,7 +796,10 @@ impl Petalfall {
         if let Some(expected) = selection.expected_pack_hash.as_deref()
             && let Err(err) = verify_pack_hash_prefix(&pack_path, expected).await
         {
-            remove_pack_cache(cache_dir.as_deref()).await;
+            // 不留给重试：链接要的不是平台上这个版本的包，拿同一个链接重试照样对不上，留着只占地方。
+            if let Some(cache) = &cache {
+                cache.remove().await;
+            }
             return Err(err);
         }
         announcer.enter(InstallPhase::ModpackRead);
@@ -747,13 +823,15 @@ impl Petalfall {
                     remote: remote.downloads,
                     claimed: remote.claimed,
                     remote_landed: remote.landed,
-                    cache_dir,
+                    cache,
                     phases,
                     dir_created: InstanceDirCreated::default(),
                 })
             }
             Err(err) => {
-                remove_pack_cache(cache_dir.as_deref()).await;
+                if let Some(cache) = &cache {
+                    cache.keep_for_retry().await;
+                }
                 Err(err)
             }
         }
@@ -762,8 +840,8 @@ impl Petalfall {
     /// 导入的第二步：建实例目录、写下带 `task_id` 的未完成标记，装游戏与加载器、下载远程文件、
     /// 解出覆盖文件、写整合包信息。写下标记之后任何一步失败都删掉这个实例目录；目录建成了、标记却没写下，
     /// 任务被强行放弃（future 被丢弃），或这里删不掉时，目录还留着，由调用方经
-    /// [`Petalfall::discard_modpack_import`] 再清一次。平台整合包的下载缓存不论成败都删掉。步骤接着准备一步
-    /// 报到的地方往下报。
+    /// [`Petalfall::discard_modpack_import`] 再清一次。平台整合包的下载缓存目录不论成败都删掉，没成时包先留进
+    /// 重试位（见 [`PackCache`]）。步骤接着准备一步报到的地方往下报。
     ///
     /// 实例目录由这一步原子地建出来，名下已经有目录就报重名、什么都不动；建成时置位准备结果带的
     /// [`InstanceDirCreated`]，调用方凭它判断名下的目录是不是这次建的。
@@ -784,7 +862,7 @@ impl Petalfall {
             remote,
             claimed,
             remote_landed,
-            cache_dir,
+            cache,
             phases,
             dir_created,
         } = prepared;
@@ -806,7 +884,12 @@ impl Petalfall {
                 events,
             )
             .await;
-        remove_pack_cache(cache_dir.as_deref()).await;
+        if let Some(cache) = &cache {
+            match &outcome {
+                Ok(_) => cache.remove().await,
+                Err(_) => cache.keep_for_retry().await,
+            }
+        }
         outcome
     }
 
@@ -1403,10 +1486,19 @@ impl Petalfall {
         Ok(())
     }
 
-    /// 平台整合包下载到缓存目录，返回包路径与它所在的临时目录。
+    /// 清一次平台整合包下载缓存里的残留，口径见 [`sweep_stale_pack_caches`]，清不掉只记日志。
+    ///
+    /// 下载平台整合包时也会清，但用户之后不再导入的话那一处轮不到，导入没成时留进重试位的包（可能几百 MB）
+    /// 就一直占着缓存，所以启动时再清一次。
+    pub async fn sweep_pack_caches(&self) {
+        sweep_stale_pack_caches(&self.cache_root().join(PACK_CACHE_DIR), SystemTime::now()).await;
+    }
+
+    /// 平台整合包下载到缓存目录，返回包路径与它的缓存。
     ///
     /// 目录每次导入一个、名字带随机后缀：同一个版本同时导入两次时，先结束的一路删目录不能动另一路手里的包。
-    /// 代价是下载失败后分片没有下一次来续传，当场连目录删掉。
+    /// 代价是下载失败后分片没有下一次来续传，当场连目录删掉。下完之后导入没成的包留在重试位，这里先取回来，
+    /// 核对得上就不再下载（见 [`PackCache`]）。
     ///
     /// CurseForge 包本体也可能不允许启动器直接下载。设置 `download_restricted_curseforge_files` 打开、拼出的
     /// 地址能下时照常下载到缓存目录；拿不到能下的地址时报的受限清单里只有这个包，用户从网页下载、认领进
@@ -1417,7 +1509,7 @@ impl Petalfall {
         project_id: &str,
         version_id: &str,
         events: Option<&EventSink>,
-    ) -> Result<(PathBuf, Option<PathBuf>)> {
+    ) -> Result<(PathBuf, Option<PackCache>)> {
         // 版本 id 要拼进缓存目录名。
         if !is_safe_file_name(version_id) {
             return Err(CoreError::InvalidProjectId {
@@ -1447,7 +1539,20 @@ impl Petalfall {
             }
         };
         sweep_stale_pack_caches(&root, SystemTime::now()).await;
-        emit(events, CoreEvent::stage(format!("下载整合包 {file_name}")));
+        // 随机后缀是 8 位十六进制，「retry」不是，重试位不会与哪次导入的目录同名。
+        let cache = PackCache {
+            dir,
+            file_name,
+            retry: root.join(format!("{platform_slug}-{version_id}-retry")),
+        };
+        // 已取消时下载池不碰落点、直接以取消返回，取回来也只是原样再放回去。
+        let parked =
+            !self.cancel_token().is_some_and(|t| t.is_cancelled()) && cache.take_parked().await;
+        // 取回了也报下载：包核对不上时这一步就是整份重下，报「核对」会与实际不符；核对得上时这一步立刻结束。
+        emit(
+            events,
+            CoreEvent::stage(format!("下载整合包 {}", cache.file_name)),
+        );
         let dest = task.dest.clone();
         let failure = match self
             .download_pool_reporting(events)
@@ -1458,10 +1563,16 @@ impl Petalfall {
             Err(err) => Some(err),
         };
         if let Some(err) = failure {
-            remove_pack_cache(Some(&dir)).await;
+            // 取回的包在取消时还在落点上（下载只写临时文件，下完才换过去），放回重试位，不随这次的目录删掉。
+            // 别的失败里它要么没取回，要么核对不过、留着也没用。
+            if parked && err.is_cancelled() {
+                cache.keep_for_retry().await;
+            } else {
+                cache.remove().await;
+            }
             return Err(err.into());
         }
-        Ok((dest, Some(dir)))
+        Ok((dest, Some(cache)))
     }
 
     /// 把清单里的远程文件变成下载任务（落点都在实例目录下）；CurseForge 的受限文件拿不到能下的地址时，
@@ -4065,10 +4176,10 @@ pub(crate) mod tests {
         );
     }
 
-    /// 准备一步不动游戏目录：名字已定、平台包已下到缓存，但实例目录还没建；放弃时缓存删掉。
-    /// 准备失败（名字不合法）时同样不留缓存。
+    /// 准备一步不动游戏目录：名字已定、平台包已下到缓存，但实例目录还没建；放弃时这次的缓存目录删掉，包留进
+    /// 重试位。再准备同一个版本取回重试位里的包、不再下载，准备失败（名字不合法）时包又留回重试位。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn prepare_leaves_the_game_dir_alone_and_discard_removes_the_cache() {
+    async fn prepare_leaves_the_game_dir_alone_and_discard_keeps_the_pack_for_retry() {
         let server = MockServer::start().await;
         let tmp = tempfile::tempdir().unwrap();
         let built = tmp.path().join("built.mrpack");
@@ -4106,11 +4217,14 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert_eq!(prepared.name(), "测试包");
-        let cache = prepared.cache_dir.clone().expect("平台包有下载缓存");
-        assert!(
-            cache.starts_with(tmp.path().join("data").join("cache").join("modpacks")),
-            "{cache:?}"
-        );
+        let cache = prepared
+            .cache
+            .as_ref()
+            .expect("平台包有下载缓存")
+            .dir
+            .clone();
+        let root = tmp.path().join("data").join("cache").join("modpacks");
+        assert!(cache.starts_with(&root), "{cache:?}");
         assert!(cache.join("pack.mrpack").is_file(), "平台包应已下到缓存");
         assert!(
             !petalfall
@@ -4123,8 +4237,12 @@ pub(crate) mod tests {
         prepared.discard().await;
         assert_eq!(
             pack_cache_entries(tmp.path()),
-            Vec::<String>::new(),
-            "放弃导入时删掉下载缓存"
+            vec!["modrinth-pv2-retry"],
+            "放弃导入时删掉这次的缓存目录，包留进重试位"
+        );
+        assert_eq!(
+            std::fs::read(root.join("modrinth-pv2-retry").join("pack.mrpack")).unwrap(),
+            std::fs::read(&built).unwrap()
         );
 
         let err = petalfall
@@ -4140,9 +4258,25 @@ pub(crate) mod tests {
         ));
         assert_eq!(
             pack_cache_entries(tmp.path()),
-            Vec::<String>::new(),
-            "准备失败也不留下载缓存"
+            vec!["modrinth-pv2-retry"],
+            "准备失败也把包留进重试位"
         );
+        assert_eq!(
+            requests_to(&server, "/files/pack.mrpack").await,
+            1,
+            "第二次准备用的是重试位里的包"
+        );
+    }
+
+    /// 假服务器在 `at` 上收到过几次请求。
+    async fn requests_to(server: &MockServer, at: &str) -> usize {
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.url.path() == at)
+            .count()
     }
 
     /// 挂上一个平台版本：`sha1` 是版本信息里声明的包哈希，`bytes` 是下载时真正回的内容。
@@ -4192,7 +4326,7 @@ pub(crate) mod tests {
         names
     }
 
-    /// 同一个平台版本同时导入两次：先结束的一路删自己的缓存，另一路手里的包还在，照常导入完。
+    /// 同一个平台版本同时导入两次：先结束的一路删自己的缓存目录（包留进重试位），另一路手里的包还在，照常导入完。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn concurrent_imports_of_one_platform_version_keep_their_own_cache() {
         let server = MockServer::start().await;
@@ -4227,8 +4361,8 @@ pub(crate) mod tests {
         );
         assert_eq!(
             pack_cache_entries(tmp.path()),
-            Vec::<String>::new(),
-            "两路都结束后不留缓存"
+            vec!["modrinth-pv3-retry"],
+            "两路都结束后只剩放弃的一路留进重试位的包"
         );
     }
 
@@ -4255,7 +4389,205 @@ pub(crate) mod tests {
         assert_eq!(pack_cache_entries(tmp.path()), Vec::<String>::new());
     }
 
+    /// 整合包下完了，装游戏一步失败（这里是版本清单拿不到）。重试同一个版本时取回重试位里的包，核对过就不再
+    /// 下载，导入往下走完；阶段文字照常是下载整合包。成了之后重试位与这次的缓存目录都不留。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn retrying_a_failed_import_reuses_the_downloaded_pack() {
+        let server = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let built = tmp.path().join("built.mrpack");
+        write_pack(
+            &built,
+            &index(serde_json::json!({"minecraft": "test"})),
+            &[("overrides/options.txt", b"fov:90")],
+        );
+        let bytes = std::fs::read(&built).unwrap();
+        mount_platform_pack(&server, "pv6", &sha1_hex(&bytes), bytes).await;
+        let petalfall = petalfall(tmp.path(), &server);
+        let source = platform_source("pv6");
+        let none = ImportSelection::default();
+
+        let err = petalfall
+            .install_modpack(&source, Some("重试"), &none, "task-first", None)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CoreError::Install(_)), "{err:?}");
+        assert!(!petalfall.game_dir().join("versions").join("重试").exists());
+        assert_eq!(pack_cache_entries(tmp.path()), vec!["modrinth-pv6-retry"]);
+
+        mount_vanilla(&server).await;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let outcome = petalfall
+            .install_modpack(&source, Some("重试"), &none, "task-second", Some(&tx))
+            .await
+            .unwrap();
+        drop(tx);
+        let mut stages = Vec::new();
+        while let Some(event) = rx.recv().await {
+            if let CoreEvent::Stage(stage) = event {
+                stages.push(stage);
+            }
+        }
+
+        assert_eq!(
+            std::fs::read(outcome.version_dir.join("options.txt")).unwrap(),
+            b"fov:90"
+        );
+        assert_eq!(
+            requests_to(&server, "/files/pv6.mrpack").await,
+            1,
+            "重试没有再下整合包"
+        );
+        assert_eq!(
+            stages.first().map(String::as_str),
+            Some("下载整合包 pack.mrpack"),
+            "{stages:?}"
+        );
+        assert_eq!(pack_cache_entries(tmp.path()), Vec::<String>::new());
+    }
+
+    /// 已取消的导入不去取重试位里的包：照常以取消结束，包原样留在重试位，整合包一个字节都没下。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cancelled_import_leaves_the_parked_pack_in_the_retry_slot() {
+        let server = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let built = tmp.path().join("built.mrpack");
+        write_pack(
+            &built,
+            &index(serde_json::json!({"minecraft": "test"})),
+            &[],
+        );
+        let bytes = std::fs::read(&built).unwrap();
+        let retry = tmp
+            .path()
+            .join("data")
+            .join("cache")
+            .join("modpacks")
+            .join("modrinth-pv8-retry");
+        std::fs::create_dir_all(&retry).unwrap();
+        std::fs::write(retry.join("pack.mrpack"), &bytes).unwrap();
+        mount_platform_pack(&server, "pv8", &sha1_hex(&bytes), bytes.clone()).await;
+        let token = petalfall_download::CancellationToken::new();
+        token.cancel();
+        let petalfall = petalfall(tmp.path(), &server).with_cancel(token);
+
+        let err = petalfall
+            .install_modpack(
+                &platform_source("pv8"),
+                Some("已取消"),
+                &ImportSelection::default(),
+                "task-cancelled",
+                None,
+            )
+            .await
+            .unwrap_err();
+
+        assert!(err.is_cancelled(), "{err:?}");
+        assert_eq!(pack_cache_entries(tmp.path()), vec!["modrinth-pv8-retry"]);
+        assert_eq!(std::fs::read(retry.join("pack.mrpack")).unwrap(), bytes);
+        assert_eq!(requests_to(&server, "/files/pv8.mrpack").await, 0);
+    }
+
+    /// 取回的包交给下载引擎之后才取消（这里是包核对不过、重下到一半）：包放回重试位，不随这次的缓存目录删掉。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelling_after_taking_the_parked_pack_puts_it_back() {
+        let server = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let parked = b"parked pack".to_vec();
+        let retry = tmp
+            .path()
+            .join("data")
+            .join("cache")
+            .join("modpacks")
+            .join("modrinth-pv9-retry");
+        std::fs::create_dir_all(&retry).unwrap();
+        std::fs::write(retry.join("pack.mrpack"), &parked).unwrap();
+        Mock::given(method("GET"))
+            .and(path("/version/pv9"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "pv9", "project_id": "proj", "name": "1.0.0", "version_number": "1.0.0",
+                "version_type": "release", "date_published": "2026-01-01T00:00:00Z",
+                "files": [{"hashes": {"sha1": sha1_hex(b"the real pack")},
+                           "url": format!("{}/files/pv9.mrpack", server.uri()),
+                           "filename": "pack.mrpack", "primary": true, "size": parked.len()}]
+            })))
+            .mount(&server)
+            .await;
+        // 回得足够慢，取消一定落在下载途中。
+        Mock::given(method("GET"))
+            .and(path("/files/pv9.mrpack"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_bytes(b"the real pack".to_vec())
+                    .set_delay(Duration::from_secs(60)),
+            )
+            .mount(&server)
+            .await;
+        let token = petalfall_download::CancellationToken::new();
+        let petalfall = petalfall(tmp.path(), &server).with_cancel(token.clone());
+        let source = platform_source("pv9");
+        let none = ImportSelection::default();
+        let import = petalfall.install_modpack(&source, Some("中途取消"), &none, "task-mid", None);
+        let cancel = async {
+            while requests_to(&server, "/files/pv9.mrpack").await == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            token.cancel();
+        };
+
+        let (result, ()) = tokio::join!(import, cancel);
+
+        let err = result.unwrap_err();
+        assert!(err.is_cancelled(), "{err:?}");
+        assert_eq!(pack_cache_entries(tmp.path()), vec!["modrinth-pv9-retry"]);
+        assert_eq!(std::fs::read(retry.join("pack.mrpack")).unwrap(), parked);
+    }
+
+    /// 重试位里的包只是候选：大小对得上、内容与平台给的哈希对不上时照常重新下载，导入用的是下回来的那份。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_parked_pack_failing_the_platform_hash_is_downloaded_again() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let built = tmp.path().join("built.mrpack");
+        write_pack(
+            &built,
+            &index(serde_json::json!({"minecraft": "test"})),
+            &[("overrides/options.txt", b"fov:90")],
+        );
+        let bytes = std::fs::read(&built).unwrap();
+        let retry = tmp
+            .path()
+            .join("data")
+            .join("cache")
+            .join("modpacks")
+            .join("modrinth-pv7-retry");
+        std::fs::create_dir_all(&retry).unwrap();
+        std::fs::write(retry.join("pack.mrpack"), vec![0u8; bytes.len()]).unwrap();
+        mount_platform_pack(&server, "pv7", &sha1_hex(&bytes), bytes).await;
+        let petalfall = petalfall(tmp.path(), &server);
+
+        let outcome = petalfall
+            .install_modpack(
+                &platform_source("pv7"),
+                Some("坏包不用"),
+                &ImportSelection::default(),
+                "task-bad-parked",
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            std::fs::read(outcome.version_dir.join("options.txt")).unwrap(),
+            b"fov:90"
+        );
+        assert_eq!(requests_to(&server, "/files/pv7.mrpack").await, 1);
+        assert_eq!(pack_cache_entries(tmp.path()), Vec::<String>::new());
+    }
+
     /// 被杀掉的进程留下的目录只有这一步能清掉；新近的目录可能正被别的导入用着，认领暂存位导入后也要留着。
+    /// 导入没成时留进重试位的包一样按时长清，没人来重试就不会一直留着。
     #[tokio::test]
     async fn sweeping_removes_only_stale_pack_caches() {
         let tmp = tempfile::tempdir().unwrap();
@@ -4264,6 +4596,7 @@ pub(crate) mod tests {
             "claims/curseforge-1",
             "modrinth-v1-0000beef",
             "curseforge-7-1234abcd",
+            "modrinth-v2-retry",
         ] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
             std::fs::write(root.join(dir).join("pack.zip"), b"x").unwrap();
@@ -4272,7 +4605,12 @@ pub(crate) mod tests {
         sweep_stale_pack_caches(&root, SystemTime::now()).await;
         assert_eq!(
             pack_cache_entries(tmp.path()),
-            vec!["claims", "curseforge-7-1234abcd", "modrinth-v1-0000beef"],
+            vec![
+                "claims",
+                "curseforge-7-1234abcd",
+                "modrinth-v1-0000beef",
+                "modrinth-v2-retry"
+            ],
             "没过期的都留着"
         );
 
@@ -4282,15 +4620,50 @@ pub(crate) mod tests {
         assert!(root.join("claims/curseforge-1/pack.zip").is_file());
     }
 
-    /// 下载平台整合包时顺手清残留：上一次被杀掉的进程留下的目录在这里消失，新近的目录不动。
+    /// 把目录的修改时间拨到 [`STALE_PACK_CACHE_AGE`] 之前，模拟早就没人管的残留。
     #[cfg(windows)]
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn downloading_a_platform_pack_sweeps_caches_left_by_a_killed_run() {
+    fn backdate_past_stale_age(dir: &Path) {
         use std::os::windows::fs::OpenOptionsExt;
 
         const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
         const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 
+        // Windows 上打开目录要带这个标志。
+        std::fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(dir)
+            .unwrap()
+            .set_modified(SystemTime::now() - STALE_PACK_CACHE_AGE - Duration::from_secs(60))
+            .unwrap();
+    }
+
+    /// 启动时清一次：没人来取、已过期的重试位删掉，没过期的留着。
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn sweeping_at_startup_removes_only_stale_retry_slots() {
+        let server = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("data").join("cache").join("modpacks");
+        let stale = root.join("modrinth-old-retry");
+        let fresh = root.join("modrinth-new-retry");
+        for dir in [&stale, &fresh] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("pack.mrpack"), b"x").unwrap();
+        }
+        // 写进包会刷新目录的修改时间，要放在写完之后拨。
+        backdate_past_stale_age(&stale);
+
+        petalfall(tmp.path(), &server).sweep_pack_caches().await;
+
+        assert_eq!(pack_cache_entries(tmp.path()), vec!["modrinth-new-retry"]);
+        assert!(fresh.join("pack.mrpack").is_file());
+    }
+
+    /// 下载平台整合包时顺手清残留：上一次被杀掉的进程留下的目录在这里消失，新近的目录不动。
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn downloading_a_platform_pack_sweeps_caches_left_by_a_killed_run() {
         let server = MockServer::start().await;
         let tmp = tempfile::tempdir().unwrap();
         let built = tmp.path().join("built.mrpack");
@@ -4306,14 +4679,7 @@ pub(crate) mod tests {
         let fresh = root.join("modrinth-new-0000beef");
         std::fs::create_dir_all(&stale).unwrap();
         std::fs::create_dir_all(&fresh).unwrap();
-        // Windows 上打开目录要带这个标志。
-        std::fs::OpenOptions::new()
-            .access_mode(FILE_WRITE_ATTRIBUTES)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-            .open(&stale)
-            .unwrap()
-            .set_modified(SystemTime::now() - STALE_PACK_CACHE_AGE - Duration::from_secs(60))
-            .unwrap();
+        backdate_past_stale_age(&stale);
         let petalfall = petalfall(tmp.path(), &server);
 
         let prepared = petalfall
@@ -7368,7 +7734,7 @@ pub(crate) mod tests {
     }
 
     /// 当前游戏目录被更新的落樱用过：导入在建实例目录之前就报错，不下载游戏文件，游戏目录一个文件都不多；平台
-    /// 整合包的下载缓存照样删掉。
+    /// 整合包这次的缓存目录照样删掉，包留进重试位。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn importing_into_a_newer_game_dir_downloads_and_writes_nothing() {
         let server = MockServer::start().await;
@@ -7431,7 +7797,10 @@ pub(crate) mod tests {
             ["/version/pv-newer", "/files/pv-newer.mrpack"],
             "只下了整合包本身"
         );
-        assert_eq!(pack_cache_entries(tmp.path()), Vec::<String>::new());
+        assert_eq!(
+            pack_cache_entries(tmp.path()),
+            vec!["modrinth-pv-newer-retry"]
+        );
     }
 
     /// 游戏目录原本不存在：导入把它建出来并补上记号，成功后记号是这一版的号。
