@@ -110,12 +110,26 @@ pub enum SignedSyncError {
     PreviewStale,
     #[error("主机不被允许：{0}")]
     HostRefused(String),
-    #[error("发布钥匙口令不对")]
+    #[error("私钥口令不正确")]
     PassphraseWrong,
-    #[error("尚未导出发布钥匙备份文件，无法发布")]
+    #[error("尚未导出发布密钥备份文件，无法发布")]
     BackupRequired,
-    #[error("发布钥匙备份文件无效：{0}")]
+    #[error("发布密钥备份文件无效：{0}")]
     BackupInvalid(String),
+    #[error("备份文件路径不能为空")]
+    BackupPathMissing,
+    #[error("本机已存在整合包标识为 {0} 的发布密钥")]
+    PublisherExists(String),
+    #[error("发布纪元已达上限，无法继续更换发布密钥")]
+    EpochExhausted,
+    #[error("系统时间超出可表示范围")]
+    ClockOutOfRange,
+    /// 密钥运算本身出错：生成时的随机数与 scrypt、签名，或解开私钥时口令与格式之外的失败。与所选文件无关。
+    #[error("发布密钥运算失败：{0}")]
+    KeyOperationFailed(String),
+    /// 本机 `sync-publisher/<pack_id>/signer.key` 读出来不是合法的加密私钥。
+    #[error("本机保存的发布私钥已损坏：{0}")]
+    SignerCorrupt(String),
     #[error("发布目标文件夹不为空：{}", .0.display())]
     DestinationNotEmpty(PathBuf),
     #[error("备份文件中的主钥与当前清单签名者不匹配")]

@@ -137,6 +137,14 @@ function clickEl(el: HTMLElement): void {
   });
 }
 
+async function openPublishModal() {
+  clickEl(button("更多操作"));
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "发布为服务器整合包");
+  if (item === undefined) throw new Error("头图更多菜单中没有「发布为服务器整合包」");
+  clickEl(item);
+  await flush();
+}
+
 async function openInstanceAndModal() {
   view = render(
     <Providers>
@@ -147,11 +155,7 @@ async function openInstanceAndModal() {
   await flush();
   act(() => nav.go({ page: "instance", id: ID, tab: "overview" }));
   await flush();
-  clickEl(button("更多操作"));
-  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "发布为服务器整合包");
-  if (item === undefined) throw new Error("头图更多菜单中没有「发布为服务器整合包」");
-  clickEl(item);
-  await flush();
+  await openPublishModal();
 }
 
 beforeEach(() => {
@@ -315,7 +319,7 @@ describe("发布假后端：6 条命令场景", () => {
       }),
     ).rejects.toMatchObject({ code: PACK_SIGNED_ERROR.backupRequired });
 
-    const created = await createPublisherKey("lotus-pack", "my-pass", "D:\\Keys\\lotus-pack.petalfall-keys");
+    const created = await createPublisherKey(ID, options, "my-pass", "D:\\Keys\\lotus-pack.petalfall-keys");
     expect(created.backup_exported).toBe(true);
     expect(created.epoch).toBe(1);
     expect(created.serial).toBe(0);
@@ -478,7 +482,66 @@ describe("发布弹窗界面与交互", () => {
     expect(callsOf(ipc, "reveal_in_folder")).toEqual([{ path: "D:\\PublishOut\\v1" }]);
   });
 
-  it("已有发布密钥时提供换机恢复与备用钥匙换钥入口，换钥后纪元递增", async () => {
+  it("生成密钥后未发布就关闭弹窗，再次打开时认出已有的发布密钥并带回配置，可直接发布", async () => {
+    await openInstanceAndModal();
+    setInputValue(inputByLabel("整合包标识"), "lotus-survival");
+    setInputValue(inputByLabel("清单地址"), "https://pack.example.org/manifest.json");
+    clickEl(button("下一步：密钥与发布", dialog()));
+
+    setInputValue(inputByLabel("私钥口令"), "secret-123");
+    setInputValue(inputByLabel("确认私钥口令"), "secret-123");
+    clickEl(button("选择保存位置", dialog()));
+    await flush();
+    clickEl(button("生成密钥并导出备份", dialog()));
+    await flush();
+    expect(textOf(dialog())).toContain("已导出备份");
+
+    clickEl(button("取消", dialog()));
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    await openPublishModal();
+    expect(inputByLabel("整合包标识").value).toBe("lotus-survival");
+    expect(inputByLabel("清单地址").value).toBe("https://pack.example.org/manifest.json");
+    clickEl(button("下一步：密钥与发布", dialog()));
+    expect(textOf(dialog())).toContain("第 1 纪元 · 上次序号 0");
+    expect(textOf(dialog())).not.toContain("生成密钥并导出备份");
+
+    setInputValue(inputByLabel("输出目标文件夹"), "D:\\PublishOut\\v1");
+    setInputValue(inputByLabel("签名口令"), "secret-123");
+    clickEl(button("发布整合包", dialog()));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+      await settle(20);
+    });
+
+    expect(callsOf(ipc, "create_publisher_key")).toHaveLength(1);
+    expect(callsOf(ipc, "publish_pack")).toHaveLength(1);
+    expect(textOf(dialog())).toContain("发布完成：第 1 纪元 · 序号 1");
+  });
+
+  it("整合包标识在本机已有发布密钥时，生成失败提示更换标识，而不是备份文件无法解析", async () => {
+    seedMockPublisher("另一个实例", "lotus-survival", "old-pass");
+    await openInstanceAndModal();
+
+    setInputValue(inputByLabel("整合包标识"), "lotus-survival");
+    setInputValue(inputByLabel("清单地址"), "https://pack.example.org/manifest.json");
+    setInputValue(inputByLabel("自托管文件基址"), "https://pack.example.org/files/");
+    clickEl(button("下一步：密钥与发布", dialog()));
+
+    setInputValue(inputByLabel("私钥口令"), "secret-123");
+    setInputValue(inputByLabel("确认私钥口令"), "secret-123");
+    clickEl(button("选择保存位置", dialog()));
+    await flush();
+    clickEl(button("生成密钥并导出备份", dialog()));
+    await flush();
+
+    expect(callsOf(ipc, "create_publisher_key")).toHaveLength(1);
+    expect(textOf(dialog())).toContain("生成发布密钥失败：本机已有此整合包标识的发布密钥，请更换整合包标识后重试");
+    expect(textOf(dialog())).not.toContain("无法解析发布密钥备份文件");
+  });
+
+  it("已有发布密钥时提供换机恢复与备用密钥换钥入口，换钥后纪元递增", async () => {
     seedMockPublisher(ID, "lotus-survival", "old-pass");
     await openInstanceAndModal();
 
@@ -487,10 +550,10 @@ describe("发布弹窗界面与交互", () => {
 
     expect(textOf(dialog())).toContain("第 1 纪元 · 上次序号 1");
     expect(button("从备份文件恢复", dialog())).toBeDefined();
-    expect(button("用备用钥匙换钥", dialog())).toBeDefined();
+    expect(button("用备用密钥换钥", dialog())).toBeDefined();
 
     // 展开换钥面板并完成换钥
-    clickEl(button("用备用钥匙换钥", dialog()));
+    clickEl(button("用备用密钥换钥", dialog()));
     setInputValue(inputByLabel("原备份文件路径"), "D:\\Keys\\lotus-survival.petalfall-keys");
     const rotatePass = inputByLabel("私钥口令");
     expect(rotatePass.type).toBe("password");

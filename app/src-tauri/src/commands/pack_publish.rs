@@ -330,7 +330,7 @@ fn options_to_arg(options: PublishOptions) -> PublishOptionsArg {
     }
 }
 
-fn options_from_arg(arg: PublishOptionsArg) -> PublishOptions {
+pub(crate) fn options_from_arg(arg: PublishOptionsArg) -> PublishOptions {
     PublishOptions {
         pack_id: arg.pack_id,
         name: arg.name,

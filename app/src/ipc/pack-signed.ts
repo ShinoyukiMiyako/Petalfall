@@ -257,6 +257,10 @@ export const PACK_SIGNED_ERROR = {
   backupRequired: "publisher_backup_required",
   backupInvalid: "publisher_backup_invalid",
   keyMismatch: "publisher_key_mismatch",
+  publisherExists: "publisher_exists",
+  epochExhausted: "publisher_epoch_exhausted",
+  keyFailed: "publisher_key_failed",
+  signerCorrupt: "publisher_signer_corrupt",
   destinationNotEmpty: "publish_destination_not_empty",
 } as const;
 
@@ -294,8 +298,13 @@ export const unsubscribeSigned = (id: string, disablePackMods: boolean): Promise
 export const getPublisherForInstance = (id: string): Promise<PublisherDto | null> =>
   invoke<PublisherDto | null>("get_publisher_for_instance", { id });
 
-export const createPublisherKey = (packId: string, passphrase: string, backupDestination: string): Promise<PublisherDto> =>
-  invoke<PublisherDto>("create_publisher_key", { packId, passphrase, backupDestination });
+/** 为实例生成发布密钥，标识取 options.pack_id；成功后后端把 options 记进实例，再打开发布弹窗时预览能认出这把密钥。 */
+export const createPublisherKey = (
+  id: string,
+  options: PublishOptionsArg,
+  passphrase: string,
+  backupDestination: string,
+): Promise<PublisherDto> => invoke<PublisherDto>("create_publisher_key", { id, options, passphrase, backupDestination });
 
 export const importPublisherBackup = (path: string, passphrase: string, link: string): Promise<PublisherDto> =>
   invoke<PublisherDto>("import_publisher_backup", { path, passphrase, link });

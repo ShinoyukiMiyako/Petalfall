@@ -3,7 +3,8 @@
 //! 磁盘布局：
 //! - 数据目录 `sync-publisher/<pack_id>/state.json`：发布状态（纪元、序号、已托管文件表、备份导出时刻）。
 //! - 数据目录 `sync-publisher/<pack_id>/signer.key`：口令加密的主签名私钥（minisign 原生格式）。
-//! - 实例元数据目录 `versions/<id>/.petalfall/publish.json`：该实例上次发布的配置项。
+//! - 实例元数据目录 `versions/<id>/.petalfall/publish.json`：该实例最近一次保存的发布配置项（为实例生成发布密钥
+//!   或发布成功时写入）。
 //! - 备份文件 `*.petalfall-keys`：UTF-8 JSON，保存同一口令加密的主钥与备用钥。
 
 use std::collections::{BTreeMap, BTreeSet};

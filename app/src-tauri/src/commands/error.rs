@@ -361,6 +361,14 @@ pub mod code {
     pub const PUBLISHER_BACKUP_INVALID: &str = "publisher_backup_invalid";
     /// 备份文件中的公钥与当前托管清单或本机记录的签名者不匹配。
     pub const PUBLISHER_KEY_MISMATCH: &str = "publisher_key_mismatch";
+    /// 本机已有该整合包标识的发布密钥，不能重复生成。detail：`{ pack_id }`。
+    pub const PUBLISHER_EXISTS: &str = "publisher_exists";
+    /// 发布纪元已到公开格式的上限，无法再换钥。
+    pub const PUBLISHER_EPOCH_EXHAUSTED: &str = "publisher_epoch_exhausted";
+    /// 发布密钥运算本身出错：生成时的随机数与 scrypt、签名，或解开私钥时口令与格式之外的失败。detail：`{ reason }`。
+    pub const PUBLISHER_KEY_FAILED: &str = "publisher_key_failed";
+    /// 本机保存的发布私钥（`signer.key`）已损坏，发布时无法解析。detail：`{ reason }`。
+    pub const PUBLISHER_SIGNER_CORRUPT: &str = "publisher_signer_corrupt";
     /// 发布目标目录已存在且不为空。detail：`{ path }`。
     pub const PUBLISH_DESTINATION_NOT_EMPTY: &str = "publish_destination_not_empty";
 }
@@ -798,6 +806,12 @@ fn signed_sync_code(err: &SignedSyncError) -> &'static str {
         SignedSyncError::PassphraseWrong => code::PUBLISHER_PASSPHRASE_WRONG,
         SignedSyncError::BackupRequired => code::PUBLISHER_BACKUP_REQUIRED,
         SignedSyncError::BackupInvalid(_) => code::PUBLISHER_BACKUP_INVALID,
+        SignedSyncError::BackupPathMissing => code::INVALID_ARGUMENT,
+        SignedSyncError::PublisherExists(_) => code::PUBLISHER_EXISTS,
+        SignedSyncError::EpochExhausted => code::PUBLISHER_EPOCH_EXHAUSTED,
+        SignedSyncError::ClockOutOfRange => code::SYSTEM_CLOCK,
+        SignedSyncError::KeyOperationFailed(_) => code::PUBLISHER_KEY_FAILED,
+        SignedSyncError::SignerCorrupt(_) => code::PUBLISHER_SIGNER_CORRUPT,
         SignedSyncError::DestinationNotEmpty(_) => code::PUBLISH_DESTINATION_NOT_EMPTY,
         SignedSyncError::KeyMismatch => code::PUBLISHER_KEY_MISMATCH,
         SignedSyncError::NotSubscribed(_) => code::SIGNED_NOT_SUBSCRIBED,
@@ -810,7 +824,9 @@ fn signed_sync_detail(err: &SignedSyncError, detail: &mut Map<String, Value>) {
     match err {
         SignedSyncError::LinkInvalid(reason)
         | SignedSyncError::HostRefused(reason)
-        | SignedSyncError::BackupInvalid(reason) => {
+        | SignedSyncError::BackupInvalid(reason)
+        | SignedSyncError::KeyOperationFailed(reason)
+        | SignedSyncError::SignerCorrupt(reason) => {
             detail.insert("reason".to_owned(), json!(reason));
         }
         SignedSyncError::Unreachable { url, reason } => {
@@ -835,10 +851,16 @@ fn signed_sync_detail(err: &SignedSyncError, detail: &mut Map<String, Value>) {
         SignedSyncError::NotSubscribed(id) => {
             detail.insert("id".to_owned(), json!(id));
         }
+        SignedSyncError::PublisherExists(pack_id) => {
+            detail.insert("pack_id".to_owned(), json!(pack_id));
+        }
         SignedSyncError::SignerRevoked
         | SignedSyncError::PreviewStale
         | SignedSyncError::PassphraseWrong
         | SignedSyncError::BackupRequired
+        | SignedSyncError::BackupPathMissing
+        | SignedSyncError::EpochExhausted
+        | SignedSyncError::ClockOutOfRange
         | SignedSyncError::KeyMismatch
         | SignedSyncError::IsolationOff => {}
     }
@@ -3559,6 +3581,32 @@ mod tests {
                 SignedSyncError::KeyMismatch,
                 code::PUBLISHER_KEY_MISMATCH,
                 None,
+            ),
+            (
+                SignedSyncError::BackupPathMissing,
+                code::INVALID_ARGUMENT,
+                None,
+            ),
+            (
+                SignedSyncError::PublisherExists("lotus-survival".into()),
+                code::PUBLISHER_EXISTS,
+                Some(json!({ "pack_id": "lotus-survival" })),
+            ),
+            (
+                SignedSyncError::EpochExhausted,
+                code::PUBLISHER_EPOCH_EXHAUSTED,
+                None,
+            ),
+            (SignedSyncError::ClockOutOfRange, code::SYSTEM_CLOCK, None),
+            (
+                SignedSyncError::KeyOperationFailed("随机数源不可用".into()),
+                code::PUBLISHER_KEY_FAILED,
+                Some(json!({ "reason": "随机数源不可用" })),
+            ),
+            (
+                SignedSyncError::SignerCorrupt("缺少私钥数据行".into()),
+                code::PUBLISHER_SIGNER_CORRUPT,
+                Some(json!({ "reason": "缺少私钥数据行" })),
             ),
             (
                 SignedSyncError::DestinationNotEmpty(PathBuf::from("D:/out/pack")),

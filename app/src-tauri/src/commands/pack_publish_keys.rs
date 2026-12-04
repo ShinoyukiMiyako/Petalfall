@@ -9,6 +9,8 @@ use petalfall_core::pack_signed::PublisherState;
 use serde::Serialize;
 use tauri::State;
 
+use crate::commands::instances::{InstanceActivity, InstanceLocks};
+use crate::commands::pack_publish::{options_from_arg, PublishOptionsArg};
 use crate::commands::pack_signed::SignerDto;
 use crate::commands::CommandError;
 use crate::facade::Facade;
@@ -59,7 +61,7 @@ fn signer_dto_from_base64(raw: &str) -> Result<SignerDto, CommandError> {
 
 // ---------------------------------------------------------------- 命令
 
-/// 经实例的 `publish.json` 查出对应 `pack_id` 的发布者状态；未发布过时返回 `None`。
+/// 经实例的 `publish.json` 查出对应 `pack_id` 的发布者状态；没为这个实例生成过密钥、也没发布过时返回 `None`。
 #[tauri::command]
 pub async fn get_publisher_for_instance(
     id: String,
@@ -77,20 +79,33 @@ pub(crate) async fn get_publisher_for_instance_with(
     state.map(publisher_to_dto).transpose()
 }
 
-/// 生成主钥与备用钥并先写出、读回核验备份文件，通过后再落本机主钥与状态。
+/// 为实例生成主钥与备用钥（标识取 `options.pack_id`）：先写出、读回核验备份文件，通过后再落本机主钥与状态，
+/// 并把这次的发布选项写进实例的 `publish.json`，之后再打开发布弹窗能认出这把密钥。写实例目录，占 `Modifying`。
 #[tauri::command]
 pub async fn create_publisher_key(
-    pack_id: String,
+    id: String,
+    options: PublishOptionsArg,
     passphrase: String,
     backup_destination: String,
     facade: State<'_, Facade>,
+    locks: State<'_, InstanceLocks>,
 ) -> Result<PublisherDto, CommandError> {
-    create_publisher_key_with(&facade, &pack_id, &passphrase, &backup_destination).await
+    create_publisher_key_with(
+        &facade,
+        &locks,
+        &id,
+        options,
+        &passphrase,
+        &backup_destination,
+    )
+    .await
 }
 
 pub(crate) async fn create_publisher_key_with(
     facade: &Facade,
-    pack_id: &str,
+    locks: &InstanceLocks,
+    id: &str,
+    options: PublishOptionsArg,
     passphrase: &str,
     backup_destination: &str,
 ) -> Result<PublisherDto, CommandError> {
@@ -98,9 +113,13 @@ pub(crate) async fn create_publisher_key_with(
         return Err(CommandError::invalid_argument("口令不能为空"));
     }
     let petalfall = facade.snapshot().await;
+    let _guard = locks
+        .in_dir(petalfall.game_dir())
+        .acquire(id, InstanceActivity::Modifying)?;
     let state = petalfall
-        .create_publisher_key(
-            pack_id.trim(),
+        .create_publisher_key_for_instance(
+            id,
+            &options_from_arg(options),
             passphrase,
             Path::new(backup_destination.trim()),
         )
@@ -176,9 +195,7 @@ mod tests {
 
     use petalfall_base::minisign::{sign_detached, verify_detached, EncryptedSecretKey};
     use petalfall_core::pack_signed::link::subscription_link;
-    use petalfall_core::pack_signed::{
-        InstancePublish, KeyBackupFile, PublishOptions, INSTANCE_PUBLISH_FILE, PUBLISHER_DIR,
-    };
+    use petalfall_core::pack_signed::{KeyBackupFile, PUBLISHER_DIR};
     use petalfall_core::{Petalfall, PetalfallConfig};
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -197,6 +214,33 @@ mod tests {
         Facade::new(Petalfall::open(config, data_dir, config_path).unwrap())
     }
 
+    fn create_instance(root: &Path, id: &str) {
+        std::fs::create_dir_all(root.join("game/versions").join(id)).unwrap();
+    }
+
+    fn sample_options(pack_id: &str) -> PublishOptionsArg {
+        PublishOptionsArg {
+            pack_id: pack_id.into(),
+            name: "莲华生存".into(),
+            summary: None,
+            homepage: None,
+            manifest_url: "https://pack.lotus.example.org/manifest.json".into(),
+            files_base: None,
+            include: vec!["mods".into()],
+            policies: BTreeMap::new(),
+            groups: Vec::new(),
+            file_groups: BTreeMap::new(),
+            servers: Vec::new(),
+            version: None,
+            notes: None,
+            valid_days: None,
+            retired: false,
+            moved_to: None,
+            memory_mb: None,
+            java_major: None,
+        }
+    }
+
     #[tokio::test]
     async fn create_get_and_rotate_publisher_key_round_trip_and_hide_passphrase() {
         let tmp = tempfile::tempdir().unwrap();
@@ -204,18 +248,47 @@ mod tests {
         let backup_v1 = tmp.path().join("lotus.petalfall-keys");
         let backup_v2 = tmp.path().join("lotus-v2.petalfall-keys");
         let secret_pass = "ultra-secret-passphrase-999";
+        let locks = InstanceLocks::default();
+        create_instance(tmp.path(), "LotusPack");
 
         // 空口令直接被命令边界拒绝。
-        let empty_err =
-            create_publisher_key_with(&facade, "lotus-survival", "", backup_v1.to_str().unwrap())
-                .await
-                .unwrap_err();
+        let empty_err = create_publisher_key_with(
+            &facade,
+            &locks,
+            "LotusPack",
+            sample_options("lotus-survival"),
+            "",
+            backup_v1.to_str().unwrap(),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(empty_err.code, code::INVALID_ARGUMENT);
+
+        // 建钥要写实例目录：实例被占住时报 instance_busy，备份与密钥都不生成。
+        let busy = locks
+            .in_dir(facade.snapshot().await.game_dir())
+            .acquire("LotusPack", InstanceActivity::Deleting)
+            .unwrap();
+        let busy_err = create_publisher_key_with(
+            &facade,
+            &locks,
+            "LotusPack",
+            sample_options("lotus-survival"),
+            secret_pass,
+            backup_v1.to_str().unwrap(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(busy_err.code, code::INSTANCE_BUSY);
+        assert!(!backup_v1.exists());
+        drop(busy);
 
         // 首次建钥。
         let created = create_publisher_key_with(
             &facade,
-            "lotus-survival",
+            &locks,
+            "LotusPack",
+            sample_options("lotus-survival"),
             secret_pass,
             backup_v1.to_str().unwrap(),
         )
@@ -229,38 +302,7 @@ mod tests {
         assert_eq!(created.signer.key_id.len(), 16);
         assert_eq!(created.signer.fingerprint.len(), 19);
 
-        // 写实例 publish.json 后，get_publisher_for_instance 能查出同一份 DTO。
-        let instance_dir = tmp.path().join("game/versions/LotusPack");
-        let meta_dir = instance_dir.join(".petalfall");
-        std::fs::create_dir_all(&meta_dir).unwrap();
-        let instance_publish = InstancePublish {
-            schema: 1,
-            options: PublishOptions {
-                pack_id: "lotus-survival".into(),
-                name: "莲华生存".into(),
-                summary: None,
-                homepage: None,
-                manifest_url: "https://pack.lotus.example.org/manifest.json".into(),
-                files_base: None,
-                include: vec!["mods".into()],
-                policies: BTreeMap::new(),
-                groups: Vec::new(),
-                file_groups: BTreeMap::new(),
-                servers: Vec::new(),
-                version: None,
-                notes: None,
-                valid_days: None,
-                retired: false,
-                moved_to: None,
-                memory_mb: None,
-                java_major: None,
-            },
-        };
-        std::fs::write(
-            meta_dir.join(INSTANCE_PUBLISH_FILE),
-            serde_json::to_vec_pretty(&instance_publish).unwrap(),
-        )
-        .unwrap();
+        // 建钥时已把发布选项写进实例 publish.json：还没发布，get_publisher_for_instance 就能查出同一份 DTO。
         let fetched = get_publisher_for_instance_with(&facade, "LotusPack")
             .await
             .unwrap();
@@ -327,9 +369,12 @@ mod tests {
 
         let pass = "backup-cmd-pass";
         let backup_path = source_dir.path().join("lotus.petalfall-keys");
+        create_instance(source_dir.path(), "LotusPack");
         let created = create_publisher_key_with(
             &source,
-            "lotus-survival",
+            &InstanceLocks::default(),
+            "LotusPack",
+            sample_options("lotus-survival"),
             pass,
             backup_path.to_str().unwrap(),
         )

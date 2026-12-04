@@ -1684,10 +1684,12 @@ async fn sign_manifest_bytes(
     .await?
     .map_err(|err| match err {
         SigningError::WrongPassphrase => CoreError::SignedSync(SignedSyncError::PassphraseWrong),
-        SigningError::Malformed(msg) => CoreError::SignedSync(SignedSyncError::BackupInvalid(msg)),
-        SigningError::Failed(msg) => CoreError::SignedSync(SignedSyncError::Manifest(
-            SyncManifestError::Invalid(format!("签名失败：{msg}")),
-        )),
+        // 签名用的是本机 signer.key，不是备份文件：它解析不了说明本机这份坏了
+        SigningError::Malformed(msg) => CoreError::SignedSync(SignedSyncError::SignerCorrupt(msg)),
+        // 归成清单无效的话，服主看到的会是给订阅方的那句「请联系服主修正」
+        SigningError::Failed(msg) => {
+            CoreError::SignedSync(SignedSyncError::KeyOperationFailed(msg))
+        }
     })
 }
 
@@ -1721,12 +1723,12 @@ fn render_upload_guide(
          上传顺序（请严格按顺序操作）：\n\
          {files_step}\
          2. 确认所有文件均可正常访问后，最后上传 manifest.json 与 manifest.json.minisig，覆盖旧版清单与签名。\n\
-         3. 将下方订阅链接（同时保存在「订阅链接.txt」中）发给玩家，在落樱的「新建」或拖放窗口粘贴即可订阅：\n\
+         3. 将下方订阅链接（同时保存在「订阅链接.txt」中）发给玩家。玩家在落樱「实例库」页点击「订阅整合包」并粘贴链接，或将链接拖入落樱窗口，即可订阅：\n\
             {link}\n\
          \n\
          密钥与备份提醒：\n\
          - 请妥善保管签名口令与 .petalfall-keys 备份文件；遗忘口令等同于丢失私钥。\n\
-         - 若主私钥与备份文件同时丢失，只能重新生成钥匙并请玩家用新链接重新订阅。\n",
+         - 若主私钥与备份文件同时丢失，只能重新生成密钥并请玩家用新链接重新订阅。\n",
         name = manifest.pack.name,
         id = manifest.pack.id,
         epoch = manifest.release.stamp.epoch,
@@ -2098,6 +2100,7 @@ mod tests {
         let guide_text = std::fs::read_to_string(dest1.join("上传说明.txt")).unwrap();
         assert!(guide_text.contains("files/"));
         assert!(guide_text.contains("manifest.json"));
+        assert!(guide_text.contains("「实例库」页点击「订阅整合包」"));
 
         // 3. 第二次发布：新增一个配置文件，开启 moved_to（其主机不得写进 hosts）。
         let config_b = b"extra=true\n".to_vec();
@@ -2234,6 +2237,91 @@ mod tests {
             err,
             CoreError::SignedSync(SignedSyncError::BackupRequired)
         ));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn corrupt_local_signer_key_is_reported_as_signer_corrupt_not_backup_invalid() {
+        let fx = setup_fixture().await;
+        fx.write("config/a.toml", b"a=1\n");
+        let opts = base_options("https://pack.example.org/manifest.json", None);
+        write_signer_secret(
+            fx.petalfall.data_dir(),
+            "lotus-pack",
+            &petalfall_base::minisign::EncryptedSecretKey("not a minisign secret key".into()),
+        )
+        .await
+        .unwrap();
+
+        let dest = fx.root.join("corrupt-signer-dest");
+        let err = fx
+            .petalfall
+            .publish_pack(ID, &opts, PASSPHRASE, &dest, None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                CoreError::SignedSync(SignedSyncError::SignerCorrupt(_))
+            ),
+            "实际为 {err:?}"
+        );
+        assert!(!dest.exists(), "私钥损坏不应创建目标目录");
+        let state = read_publisher(fx.petalfall.data_dir(), "lotus-pack")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(state.serial, 0);
+    }
+
+    /// 生成密钥后没有发布就关掉弹窗：再打开时预览要认出这把密钥并带回当时的配置，可以直接发布。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn key_created_for_instance_is_found_by_preview_before_first_publish() {
+        let fx = setup_fixture().await;
+        fx.write("config/a.toml", b"a=1\n");
+        let mut opts = base_options("https://pack.example.org/fresh/manifest.json", None);
+        opts.pack_id = "lotus-fresh".into();
+
+        let before = fx.petalfall.preview_pack_publish(ID).await.unwrap();
+        assert_eq!(before.saved, None);
+        assert_eq!(before.publisher, None);
+
+        // 实例不在时不生成密钥，免得留下哪个实例都认不出的发布者。
+        let mut ghost = opts.clone();
+        ghost.pack_id = "lotus-ghost".into();
+        let ghost_backup = fx.root.join("lotus-ghost.petalfall-keys");
+        let err = fx
+            .petalfall
+            .create_publisher_key_for_instance("不存在的实例", &ghost, PASSPHRASE, &ghost_backup)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CoreError::VersionNotInstalled { .. }));
+        assert_eq!(
+            read_publisher(fx.petalfall.data_dir(), "lotus-ghost")
+                .await
+                .unwrap(),
+            None
+        );
+        assert!(!ghost_backup.exists());
+
+        let backup = fx.root.join("lotus-fresh.petalfall-keys");
+        let created = fx
+            .petalfall
+            .create_publisher_key_for_instance(ID, &opts, PASSPHRASE, &backup)
+            .await
+            .unwrap();
+        assert_eq!(created.pack_id, "lotus-fresh");
+
+        let reopened = fx.petalfall.preview_pack_publish(ID).await.unwrap();
+        assert_eq!(reopened.publisher, Some(created));
+        assert_eq!(reopened.saved, Some(opts.clone()));
+
+        let dest = fx.root.join("fresh-v1");
+        let outcome = fx
+            .petalfall
+            .publish_pack(ID, &opts, PASSPHRASE, &dest, None)
+            .await
+            .unwrap();
+        assert_eq!((outcome.epoch, outcome.serial), (1, 1));
     }
 
     fn modrinth_version_with_status(

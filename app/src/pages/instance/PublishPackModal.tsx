@@ -1,6 +1,6 @@
 // 发布为服务器整合包弹窗：
 // 第一步配置纳入目录与顶层文件、逐项同步策略、文件清单与可选组分组、固定服务器、清单地址与发布选项；
-// 第二步管理发布密钥（首次生成并强制导出 .petalfall-keys 备份、换机导入备份、使用备用钥匙换钥），输入签名口令与输出文件夹；
+// 第二步管理发布密钥（首次生成并强制导出 .petalfall-keys 备份、换机导入备份、使用备用密钥换钥），输入签名口令与输出文件夹；
 // 发布期间展示分步进度并支持取消；完成后展示结果统计、订阅链接复制、打开输出文件夹与上传顺序说明。
 
 import { useEffect, useId, useRef, useState } from "react";
@@ -475,12 +475,12 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
               : undefined;
 
   const handleCreateKey = async () => {
-    if (draft === null || createKeyReason !== undefined || keyBusy) return;
+    if (preview.status !== "ready" || draft === null || createKeyReason !== undefined || keyBusy) return;
     setKeyBusy(true);
     setActionError(null);
     setKeyNotice(null);
     try {
-      const created = await createPublisherKey(draft.packId.trim(), createPassphrase, createBackupPath.trim());
+      const created = await createPublisherKey(inst.id, buildPublishOptions(draft, preview.data), createPassphrase, createBackupPath.trim());
       if (!mountedRef.current) return;
       setPublisher(created);
       setCreatePassphrase("");

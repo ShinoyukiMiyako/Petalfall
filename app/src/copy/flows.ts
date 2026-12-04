@@ -1273,6 +1273,12 @@ export function taskFailureReason(error: TaskError): string {
       return "无法解析发布密钥备份文件，请确认所选文件是否完整";
     case PACK_SIGNED_ERROR.keyMismatch:
       return "备份文件中的私钥与当前整合包的签名密钥不匹配";
+    case PACK_SIGNED_ERROR.publisherExists:
+      return "本机已有此整合包标识的发布密钥，请更换整合包标识后重试";
+    case PACK_SIGNED_ERROR.keyFailed:
+      return "生成或解密发布密钥时出错，请重试";
+    case PACK_SIGNED_ERROR.signerCorrupt:
+      return "本机保存的发布私钥已损坏，请从备份文件恢复或用备用密钥换钥后再发布";
     case PACK_SIGNED_ERROR.destinationNotEmpty:
       return "发布目标文件夹不为空，请选择空文件夹或新建文件夹";
     default:

@@ -140,21 +140,21 @@ function getPublisherForInstance(args: MockArgs): PublisherDto | null {
 }
 
 function createPublisherKey(args: MockArgs): PublisherDto {
-  const packId = requireString(args, "packId", "create_publisher_key").trim();
+  const id = requireString(args, "id", "create_publisher_key");
+  const options = parsePublishOptions(args.options);
   const passphrase = requireString(args, "passphrase", "create_publisher_key");
   const backupDestination = requireString(args, "backupDestination", "create_publisher_key").trim();
+  const packId = options.pack_id;
 
-  if (!PACK_ID_RE.test(packId)) {
-    throw new IpcError("invalid_argument", `整合包标识不合法：${packId}`, { field: "packId" });
-  }
   if (passphrase === "") {
     throw new IpcError("invalid_argument", "口令不能为空", { field: "passphrase" });
   }
   if (backupDestination === "" || !backupDestination.toLowerCase().endsWith(".petalfall-keys")) {
     throw new IpcError(PACK_SIGNED_ERROR.backupInvalid, "备份文件须使用 .petalfall-keys 扩展名");
   }
+  acquireMockInstance(id, "modifying").release();
   if (state.publishers.has(packId)) {
-    throw new IpcError("invalid_argument", `已存在同名发布者：${packId}`, { field: "packId" });
+    throw new IpcError(PACK_SIGNED_ERROR.publisherExists, `本机已存在整合包标识为 ${packId} 的发布密钥`, { pack_id: packId });
   }
 
   const dto: PublisherDto = {
@@ -168,6 +168,9 @@ function createPublisherKey(args: MockArgs): PublisherDto {
     backup_exported: true,
   };
   state.publishers.set(packId, { dto, passphrase, publishedFiles: new Set() });
+  // 与后端一致：生成成功就记下实例与标识的关联和当时的配置，不等发布
+  state.instanceOptions.set(id, options);
+  state.instancePackId.set(id, packId);
   return clonePublisher(dto);
 }
 

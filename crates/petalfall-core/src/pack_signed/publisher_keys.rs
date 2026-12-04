@@ -23,9 +23,10 @@ use reqwest::Url;
 use super::classify::host_policy_for;
 use super::link::parse_subscription_link;
 use super::publisher_store::{
-    KEY_BACKUP_FORMAT, KEY_BACKUP_VERSION, KeyBackupFile, PUBLISHER_STATE_SCHEMA, PublisherState,
-    SIGNER_SECRET_FILE, key_backup_bytes, lock_publisher, parse_key_backup, publisher_dir,
-    read_instance_publish, read_publisher, write_publisher, write_signer_secret,
+    INSTANCE_PUBLISH_SCHEMA, InstancePublish, KEY_BACKUP_FORMAT, KEY_BACKUP_VERSION, KeyBackupFile,
+    PUBLISHER_STATE_SCHEMA, PublishOptions, PublisherState, SIGNER_SECRET_FILE, key_backup_bytes,
+    lock_publisher, parse_key_backup, publisher_dir, read_instance_publish, read_publisher,
+    write_instance_publish, write_publisher, write_signer_secret,
 };
 use super::{PUBLISHER_DIR, SignedSyncError};
 use crate::error::{CoreError, Result};
@@ -57,6 +58,34 @@ impl Petalfall {
             .await
     }
 
+    /// 为实例生成发布密钥（同 [`Self::create_publisher_key`]，标识取 `options.pack_id`），成功后把这次的发布选项
+    /// 写进实例的 `publish.json`。
+    ///
+    /// 发布预览与 [`Self::get_publisher_for_instance`] 都经 `publish.json` 认发布者：只在发布成功时才写的话，
+    /// 生成密钥后没发布就关掉弹窗，再打开时认不出这把密钥，同一标识又不能重新生成。实例目录先核对，
+    /// 实例不在时不生成密钥。
+    pub async fn create_publisher_key_for_instance(
+        &self,
+        id: &str,
+        options: &PublishOptions,
+        passphrase: &str,
+        backup_destination: &Path,
+    ) -> Result<PublisherState> {
+        let version_dir = self.existing_instance_dir(id).await?;
+        let state = self
+            .create_publisher_key(&options.pack_id, passphrase, backup_destination)
+            .await?;
+        write_instance_publish(
+            &version_dir,
+            &InstancePublish {
+                schema: INSTANCE_PUBLISH_SCHEMA,
+                options: options.clone(),
+            },
+        )
+        .await?;
+        Ok(state)
+    }
+
     /// 从 `.petalfall-keys` 备份文件恢复主钥：按订阅链接拉回当前清单并核对必须由备份中的主钥签名，
     /// 之后按清单的纪元与序号建立本机 `state.json`，且只把主钥写入本机 `signer.key`。
     pub async fn import_publisher_backup(
@@ -68,7 +97,7 @@ impl Petalfall {
         let parsed_link = parse_subscription_link(link)?;
 
         if path.as_os_str().is_empty() {
-            return Err(SignedSyncError::BackupInvalid("备份文件路径不能为空".into()).into());
+            return Err(SignedSyncError::BackupPathMissing.into());
         }
         let backup_bytes =
             tokio::fs::read(path)
@@ -188,15 +217,13 @@ impl Petalfall {
             return Err(SignedSyncError::PassphraseWrong.into());
         }
         if backup_destination.as_os_str().is_empty() {
-            return Err(SignedSyncError::BackupInvalid("备份文件路径不能为空".into()).into());
+            return Err(SignedSyncError::BackupPathMissing.into());
         }
 
         let _pub_lock = lock_publisher(self.data_dir(), pack_id).await?;
 
         if publisher_exists(self.data_dir(), pack_id).await? {
-            return Err(
-                SignedSyncError::BackupInvalid(format!("已存在标识为 {pack_id} 的发布者")).into(),
-            );
+            return Err(SignedSyncError::PublisherExists(pack_id.to_owned()).into());
         }
 
         let pass = passphrase.to_owned();
@@ -261,7 +288,7 @@ impl Petalfall {
             return Err(SignedSyncError::PassphraseWrong.into());
         }
         if backup_path.as_os_str().is_empty() || new_backup_destination.as_os_str().is_empty() {
-            return Err(SignedSyncError::BackupInvalid("备份文件路径不能为空".into()).into());
+            return Err(SignedSyncError::BackupPathMissing.into());
         }
 
         let _pub_lock = lock_publisher(self.data_dir(), pack_id).await?;
@@ -274,7 +301,7 @@ impl Petalfall {
             .epoch
             .checked_add(1)
             .filter(|&epoch| epoch <= MAX_RELEASE_INT)
-            .ok_or_else(|| SignedSyncError::BackupInvalid("发布纪元已达上限".into()))?;
+            .ok_or(SignedSyncError::EpochExhausted)?;
 
         let backup_bytes =
             tokio::fs::read(backup_path)
@@ -449,12 +476,12 @@ async fn commit_publisher_local(
     Ok(())
 }
 
+/// 这里解开的私钥都来自备份文件，私钥文本不合法才算备份文件无效；运算失败与文件无关，归成单独的一类。
 fn map_signing_error(err: SigningError) -> CoreError {
     match err {
         SigningError::WrongPassphrase => SignedSyncError::PassphraseWrong.into(),
-        SigningError::Malformed(msg) | SigningError::Failed(msg) => {
-            SignedSyncError::BackupInvalid(msg).into()
-        }
+        SigningError::Malformed(msg) => SignedSyncError::BackupInvalid(msg).into(),
+        SigningError::Failed(msg) => SignedSyncError::KeyOperationFailed(msg).into(),
     }
 }
 
@@ -466,10 +493,8 @@ fn current_unix_secs() -> Result<u64> {
 }
 
 fn format_rfc3339_utc(unix_secs: u64) -> Result<String> {
-    let secs = i64::try_from(unix_secs)
-        .map_err(|_| SignedSyncError::BackupInvalid("系统时间超出可表示范围".into()))?;
-    let dt = DateTime::from_timestamp(secs, 0)
-        .ok_or_else(|| SignedSyncError::BackupInvalid("系统时间超出可表示范围".into()))?;
+    let secs = i64::try_from(unix_secs).map_err(|_| SignedSyncError::ClockOutOfRange)?;
+    let dt = DateTime::from_timestamp(secs, 0).ok_or(SignedSyncError::ClockOutOfRange)?;
     Ok(dt.to_rfc3339_opts(SecondsFormat::Secs, true))
 }
 
@@ -554,17 +579,75 @@ mod tests {
         assert_eq!(verified.signer, signer_pub);
         assert_eq!(verified.trusted_comment, comment);
 
-        // 已有同名发布者再次创建应被拒。
+        // 已有同名发布者再次创建应被拒，且归为发布者已存在而不是备份文件无效。
         let second_backup = tmp.path().join("second.petalfall-keys");
         let err = facade
             .create_publisher_key("lotus-survival", pass, &second_backup)
             .await
             .unwrap_err();
         assert!(matches!(
-            err,
-            CoreError::SignedSync(SignedSyncError::BackupInvalid(_))
+            &err,
+            CoreError::SignedSync(SignedSyncError::PublisherExists(id)) if id == "lotus-survival"
         ));
         assert!(!second_backup.exists());
+
+        let err = facade
+            .create_publisher_key("lotus-other", pass, Path::new(""))
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            CoreError::SignedSync(SignedSyncError::BackupPathMissing)
+        ));
+    }
+
+    #[tokio::test]
+    async fn rotate_publisher_key_refuses_when_epoch_reaches_public_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let facade = test_facade(tmp.path());
+        let backup = tmp.path().join("v1.petalfall-keys");
+        let mut state = facade
+            .create_publisher_key("lotus-survival", "pass-123", &backup)
+            .await
+            .unwrap();
+        state.epoch = MAX_RELEASE_INT;
+        write_publisher(facade.data_dir(), &state).await.unwrap();
+
+        let next = tmp.path().join("v2.petalfall-keys");
+        let err = facade
+            .rotate_publisher_key("lotus-survival", &backup, "pass-123", &next)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            CoreError::SignedSync(SignedSyncError::EpochExhausted)
+        ));
+        assert!(!next.exists());
+    }
+
+    #[test]
+    fn key_operation_failure_is_not_reported_as_invalid_backup() {
+        assert!(matches!(
+            map_signing_error(SigningError::Failed("随机数源不可用".into())),
+            CoreError::SignedSync(SignedSyncError::KeyOperationFailed(msg)) if msg == "随机数源不可用"
+        ));
+        assert!(matches!(
+            map_signing_error(SigningError::Malformed("缺少私钥数据行".into())),
+            CoreError::SignedSync(SignedSyncError::BackupInvalid(_))
+        ));
+        assert!(matches!(
+            map_signing_error(SigningError::WrongPassphrase),
+            CoreError::SignedSync(SignedSyncError::PassphraseWrong)
+        ));
+    }
+
+    #[test]
+    fn rfc3339_formatting_reports_clock_out_of_range() {
+        assert_eq!(format_rfc3339_utc(0).unwrap(), "1970-01-01T00:00:00Z");
+        assert!(matches!(
+            format_rfc3339_utc(u64::MAX),
+            Err(CoreError::SignedSync(SignedSyncError::ClockOutOfRange))
+        ));
     }
 
     #[tokio::test]

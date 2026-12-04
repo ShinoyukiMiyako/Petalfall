@@ -70,7 +70,7 @@ export const PUBLISH_COPY = {
     manifestUrlHint: "玩家订阅时访问的 manifest.json 完整地址，须为 HTTP 或 HTTPS 且路径不以斜杠结尾",
     manifestUrlPlaceholder: "https://pack.example.org/manifest.json",
     filesBaseLabel: "自托管文件基址",
-    filesBaseHint: "平台上查不到的文件将按内容哈希存放在此地址下，路径须以斜杠结尾；留空时所有自托管文件须可从平台下载",
+    filesBaseHint: "平台上查不到的文件将按内容哈希存放在此地址下，路径须以斜杠结尾；留空时使用清单地址所在目录下的 files/",
     filesBasePlaceholder: "https://pack.example.org/files/",
   },
 
@@ -190,7 +190,7 @@ export const PUBLISH_COPY = {
 
     manageHint: "更换发布电脑时可导入备份文件继续发布；主密钥丢失或泄露时可使用备份文件中的备用密钥换钥。",
     openImport: "从备份文件恢复",
-    openRotate: "用备用钥匙换钥",
+    openRotate: "用备用密钥换钥",
     closePanel: "收起",
 
     importTitle: "从备份文件恢复（换机）",
@@ -203,7 +203,7 @@ export const PUBLISH_COPY = {
     importingAction: "正在验证并导入备份…",
     importedNotice: "已从备份文件恢复发布密钥，可继续发布下一序号。",
 
-    rotateTitle: "使用备用钥匙换钥",
+    rotateTitle: "使用备用密钥换钥",
     rotateWarning: "换钥将把纪元加 1、序号归零，并生成新的备用密钥与新的备份文件。请先确保原备份文件与口令无误。",
     rotateOldBackupLabel: "原备份文件路径",
     rotateNewBackupLabel: "新备份文件保存位置",
