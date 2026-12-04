@@ -37,10 +37,10 @@ pub use manifest::{
 pub use path::{PathValidationError, SafeRelativePath, validate_relative_path};
 pub use sync_manifest::{
     MAX_MANIFEST_BYTES, OfflinePolicy, ReleaseStamp, SIGNED_PLATFORM_HOSTS, SIGNED_REDIRECT_HOSTS,
-    SYNC_CAPABILITIES, SYNC_FORMAT, SYNC_ROOT_DIRS, SYNC_ROOT_FILES, SignedManifest, SyncFile,
-    SyncGame, SyncGroup, SyncManifest, SyncManifestError, SyncPack, SyncPolicy, SyncRecommended,
-    SyncRelease, SyncServer, open_signed_manifest, parse_sync_manifest, trusted_comment_for,
-    validate_pack_id, write_sync_manifest,
+    SYNC_CAPABILITIES, SYNC_FORMAT, SYNC_ROOT_DIRS, SYNC_ROOT_FILES, SignedManifest,
+    SyncCurseForgeRef, SyncFile, SyncGame, SyncGroup, SyncManifest, SyncManifestError, SyncPack,
+    SyncPolicy, SyncRecommended, SyncRelease, SyncServer, open_signed_manifest,
+    parse_sync_manifest, trusted_comment_for, validate_pack_id, write_sync_manifest,
 };
 pub use writer::{
     EXPORT_DOWNLOAD_HOSTS, ExportPack, IndexFile, OverrideFile, WriteProgress, WrittenPack,

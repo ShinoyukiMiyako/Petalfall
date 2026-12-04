@@ -455,6 +455,7 @@ impl Petalfall {
                 downloads,
                 policy,
                 group,
+                curseforge: None,
             });
         }
 

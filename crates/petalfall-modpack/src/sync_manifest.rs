@@ -150,6 +150,15 @@ pub struct SyncGroup {
     pub default: bool,
 }
 
+/// 文件条目的 CurseForge 出处。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyncCurseForgeRef {
+    pub project: u32,
+    pub file: u32,
+    /// 作者不允许第三方分发：下载地址是按文件编号拼出来的，订阅端下载它依赖「自动下载受限的 CurseForge 文件」。
+    pub restricted: bool,
+}
+
 /// 清单里的单个文件条目。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncFile {
@@ -160,6 +169,7 @@ pub struct SyncFile {
     pub downloads: Vec<Url>,
     pub policy: SyncPolicy,
     pub group: Option<String>,
+    pub curseforge: Option<SyncCurseForgeRef>,
 }
 
 impl SyncFile {
@@ -329,6 +339,11 @@ pub fn write_sync_manifest(manifest: &SyncManifest) -> Vec<u8> {
                     downloads: f.downloads.iter().map(Url::as_str).collect(),
                     policy,
                     group: f.group.as_deref(),
+                    curseforge: f.curseforge.map(|cf| WireCurseForge {
+                        project: cf.project,
+                        file: cf.file,
+                        restricted: cf.restricted,
+                    }),
                 }
             })
             .collect(),
@@ -637,6 +652,29 @@ fn parse_sync_manifest_inner(
                 file.path
             )));
         }
+        let curseforge = match file.curseforge {
+            Some(cf) => {
+                if cf.project == 0 || cf.file == 0 {
+                    return Err(SyncManifestError::Invalid(format!(
+                        "文件「{}」的 curseforge.project 与 curseforge.file 必须为正整数",
+                        file.path
+                    )));
+                }
+                // 标了 CurseForge 出处的文件由平台提供，不能回落到服主的 files_base。
+                if downloads.is_empty() {
+                    return Err(SyncManifestError::Invalid(format!(
+                        "文件「{}」标了 curseforge 却没有 downloads",
+                        file.path
+                    )));
+                }
+                Some(SyncCurseForgeRef {
+                    project: cf.project,
+                    file: cf.file,
+                    restricted: cf.restricted,
+                })
+            }
+            None => None,
+        };
         files.push(SyncFile {
             path,
             sha256: file.sha256,
@@ -645,6 +683,7 @@ fn parse_sync_manifest_inner(
             downloads,
             policy,
             group: file.group,
+            curseforge,
         });
     }
 
@@ -1079,6 +1118,16 @@ struct RawSyncFile {
     policy: Option<SyncPolicy>,
     #[serde(default)]
     group: Option<String>,
+    #[serde(default)]
+    curseforge: Option<RawSyncCurseForge>,
+}
+
+#[derive(Deserialize)]
+struct RawSyncCurseForge {
+    project: u32,
+    file: u32,
+    #[serde(default)]
+    restricted: bool,
 }
 
 #[derive(Deserialize)]
@@ -1188,6 +1237,16 @@ struct WireFile<'a> {
     policy: Option<SyncPolicy>,
     #[serde(skip_serializing_if = "Option::is_none")]
     group: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    curseforge: Option<WireCurseForge>,
+}
+
+#[derive(Serialize)]
+struct WireCurseForge {
+    project: u32,
+    file: u32,
+    #[serde(skip_serializing_if = "is_false")]
+    restricted: bool,
 }
 
 #[derive(Serialize)]
@@ -1363,6 +1422,7 @@ mod tests {
         assert_eq!(manifest.files[3].path.as_str(), "options.txt");
         assert_eq!(manifest.files[3].policy, SyncPolicy::Seed);
         assert_eq!(manifest.files[4].group.as_deref(), Some("shaders"));
+        assert!(manifest.files.iter().all(|f| f.curseforge.is_none()));
 
         assert_eq!(manifest.servers.len(), 1);
         assert_eq!(manifest.servers[0].name, "莲花生存");
@@ -1392,6 +1452,7 @@ mod tests {
         let bytes = write_sync_manifest(&manifest);
         let reparsed = parse_sync_manifest(&bytes, &sample_url()).unwrap();
         assert_eq!(reparsed, manifest);
+        assert!(!std::str::from_utf8(&bytes).unwrap().contains("curseforge"));
 
         // 自托管文件的 candidate_urls 拼出 files_base/<前两位>/<完整 sha256>。
         let self_hosted = &manifest.files[1];
@@ -1917,6 +1978,109 @@ mod tests {
         assert!(matches!(
             open_signed_manifest(&bytes, &sig_missing, &generated.public, &sample_url()),
             Err(SyncManifestError::CommentMismatch(_))
+        ));
+    }
+
+    fn curseforge_file_json(path: &str, marker: Value) -> Value {
+        let name = path.rsplit('/').next().unwrap();
+        json!({
+            "path": path,
+            "sha256": hex64("5a5a"),
+            "sha1": hex40("6b6b"),
+            "size": 609239,
+            "downloads": [format!("https://edge.forgecdn.net/files/6282/838/{name}")],
+            "curseforge": marker
+        })
+    }
+
+    fn manifest_with_curseforge_files() -> Value {
+        let mut restricted = curseforge_file_json(
+            "mods/UsefulSlime-neoforge-1.21-1.12.1.jar",
+            json!({ "project": 417702, "file": 6282838, "restricted": true }),
+        );
+        restricted["group"] = json!("shaders");
+        let mut doc = sample_manifest_json();
+        doc["files"] = json!([
+            restricted,
+            curseforge_file_json(
+                "mods/jei-1.21.1-neoforge.jar",
+                json!({ "project": 238222, "file": 5101366, "future_key": 1 }),
+            ),
+            { "path": "mods/lotus-core-2.4.jar", "sha256": hex64("77ae"), "size": 88123 }
+        ]);
+        doc
+    }
+
+    #[test]
+    fn parses_curseforge_marker_and_defaults_restricted_to_false() {
+        let manifest = parse_val(&manifest_with_curseforge_files()).unwrap();
+        assert_eq!(
+            manifest.files[0].curseforge,
+            Some(SyncCurseForgeRef {
+                project: 417702,
+                file: 6282838,
+                restricted: true,
+            })
+        );
+        assert_eq!(
+            manifest.files[1].curseforge,
+            Some(SyncCurseForgeRef {
+                project: 238222,
+                file: 5101366,
+                restricted: false,
+            })
+        );
+        assert_eq!(manifest.files[2].curseforge, None);
+    }
+
+    #[test]
+    fn write_sync_manifest_roundtrips_curseforge_marker_and_omits_false_restricted() {
+        let manifest = parse_val(&manifest_with_curseforge_files()).unwrap();
+        let bytes = write_sync_manifest(&manifest);
+        let reparsed = parse_sync_manifest(&bytes, &sample_url()).unwrap();
+        assert_eq!(reparsed, manifest);
+
+        let written: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            written["files"][0]["curseforge"],
+            json!({ "project": 417702, "file": 6282838, "restricted": true })
+        );
+        assert_eq!(
+            written["files"][1]["curseforge"],
+            json!({ "project": 238222, "file": 5101366 })
+        );
+        assert!(written["files"][2].get("curseforge").is_none());
+
+        let text = std::str::from_utf8(&bytes).unwrap();
+        assert!(text.find("\"group\"").unwrap() < text.find("\"curseforge\"").unwrap());
+    }
+
+    #[test]
+    fn rejects_invalid_curseforge_marker() {
+        for marker in [
+            json!({ "project": 0, "file": 6282838 }),
+            json!({ "project": 417702, "file": 0 }),
+        ] {
+            let mut doc = sample_manifest_json();
+            doc["files"] = json!([curseforge_file_json("mods/a.jar", marker.clone())]);
+            assert!(
+                matches!(parse_val(&doc), Err(SyncManifestError::Invalid(_))),
+                "{marker} 应被拒绝"
+            );
+        }
+
+        // 清单带 files_base，排除「没有 downloads 也没有 files_base」那条规则的干扰。
+        let mut file = curseforge_file_json(
+            "mods/a.jar",
+            json!({ "project": 417702, "file": 6282838, "restricted": true }),
+        );
+        file.as_object_mut().unwrap().remove("downloads");
+        let mut doc = sample_manifest_json();
+        doc["files"] = json!([file]);
+        assert!(doc["files_base"].is_string());
+        assert!(matches!(
+            parse_val(&doc),
+            Err(SyncManifestError::Invalid(_))
         ));
     }
 
