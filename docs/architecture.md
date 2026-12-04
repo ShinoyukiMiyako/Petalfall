@@ -334,13 +334,13 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - 登记表（`registry.rs`）：启动时只读它一次，会话日志记读表耗时；不初始化引擎、不跑插件代码、不联网。读不懂（不是合法 JSON、类型不对、`registry_version` 不是 1）时改名为 `plugins.json.broken-<本地时间>` 留作现场、按空表继续，概览的 `registry_recovered` 为真；读盘本身失败照样冒泡终止，与 `config.json` 一致。改登记表一律经 `update_registry`：在锁内的副本上改、原子落盘成功才换进内存，随后广播 `Change`（运行时据此丢掉相关实例，自动更新在 `IndexRefreshed` 后跑）并推 `registry_changed`。来源（`index`、`package`、`folder`）与停用原因（`crashed`、`revoked_malicious`、`revoked_defect`、`needs_newer_launcher`、`developer_mode_off`）存字符串，不认识的取值原样写回、按停用处理，来源不认识的插件不进概览。授权按种类存 `{ kind, hosts }`，经 `grants_from_records` 换成运行时的 `Grants`，不认识的种类与解析不了的主机不算授予；前端收回、重新授予权限用权限键（`network:<主机模式>`、`open_url:<主机模式>`、`instances.read`、`notify`）。
 - 概览：读各插件当前版本（或文件夹）的清单合成状态（先看停用原因，再看远程开关、开发者模式、用户自己的开关，最后看接口兼容）、按主机逐项列出权限、取索引缓存里本机够得着的更高版本、取 `cache/shapes.json` 里记下的面板行数给首帧占位。作者写的权限理由命中设备码过滤时不显示。
 - 接线：跨模块的依赖只经 `PluginNet`（联网出口）、`PluginIndex`（索引）两个 trait 与 `subscribe` 的变更广播。外壳 setup 里经 `install_net`、`install_index` 装上，漏装时第一次取用即 panic。
-- 激活与限额：`runtime_manager.rs` 的 `PluginRuntimeManager` 由外壳在 setup 里托管，`commands/plugins/runtime.rs` 的五条命令（渲染面板、面板事件、执行命令，以及开发者模式下的界面校验与插件日志）都经它。第一次渲染面板或执行带代码的命令时激活，内置运行时模块也在那时才读盘编译（调试构建读 `plugin-runtime/out/petalfall-js.wasm`，发行构建读资源目录下的 `plugin-runtime/petalfall-js.wasm`）；10 分钟无调用释放，同一插件的调用串行。每次调用拿到实例锁后按此刻的登记表核对，激活时的登记项变了或文件夹来源的清单、`main.js` 改了就重新激活。收到 `Change` 时拿此刻的登记表去比：按旧登记项在跑的调用经取消令牌返回，对不上的闲置实例释放；不是见到变更就丢，广播异步送达，变更之后才开始的调用不该被它取消。限额与失败归类见上节。5 分钟内崩溃 3 次写停用原因 `crashed` 并推 `disabled`，要用户手动重新启用；崩溃在释放实例锁之前记下，排在后面的调用读到的是记过崩溃的登记表。插件自己的输出与每次失败的原因写 `logs/<id>.log`（满 1 MiB 改名为 `.log.1` 再写新的），会话日志只记激活、崩溃（含超时与内存超限）、停用、存储超额与限频命中；通知与联网超过每分钟上限时，连着被拒的头一次在会话日志与插件日志各记一行，之后连着被拒的不再记。
+- 激活与限额：`runtime_manager.rs` 的 `PluginRuntimeManager` 由外壳在 setup 里托管，`commands/plugins/runtime.rs` 的五条命令（渲染面板、面板事件、执行命令，以及开发者模式下的界面校验与插件日志）都经它。第一次渲染面板或执行带代码的命令时激活，内置运行时模块也在那时才读盘编译（调试构建读 `plugin-runtime/out/petalfall-js.wasm`，发行构建读资源目录下的 `plugin-runtime/petalfall-js.wasm`）；10 分钟无调用释放，同一插件的调用串行。每次调用拿到实例锁后按此刻的登记表核对，激活时的登记项变了或文件夹来源的清单、`main.js` 改了就重新激活。收到 `Change` 时拿此刻的登记表去比：按旧登记项在跑的调用经取消令牌返回，对不上的闲置实例释放；不是见到变更就丢，广播异步送达，变更之后才开始的调用不该被它取消。限额与失败归类见上节。5 分钟内崩溃 3 次写停用原因 `crashed` 并推 `disabled`，要用户手动重新启用；崩溃在释放实例锁之前记下，排在后面的调用读到的是记过崩溃的登记表。插件自己的输出与每次失败的原因写 `logs/<id>.log`（单份写到 512 KiB 改名为 `.log.1`、替换上一份，再写新的，两份合计不超过 1 MiB），会话日志只记激活、崩溃（含超时与内存超限）、停用、存储超额与限频命中；通知与联网超过每分钟上限时，连着被拒的头一次在会话日志与插件日志各记一行，之后连着被拒的不再记。
 - 界面的收尾（`views.rs`）：运行时校验过的界面再走三步才交给前端：说明块里的链接与按钮的 `openUrl` 同一规矩（https、主机在清单 `open_url` 声明的范围内，否则整份界面无效）；逐节点过文字过滤，疑似设备码的清空文字、标 `screened: "device_code"`，提到运行命令的保留原文、标 `screened: "run_command"`；数出大约占几行写进 `cache/shapes.json`，行数没变不写盘。开发者模式的界面校验工具走同样几步，逐条列出问题。
 - 联网出口：只收 https，不收 IP 字面量与带用户名、口令的网址，主机按授予的模式匹配（`*.example.net` 匹配子域、不匹配它本身）。先在本机解析，任一地址落在回环、私网（含 IPv6 ULA）、链路本地、CGNAT、未指定、组播或广播即拒，198.18.0.0/15 不拒（许多代理工具用它做假 IP）。跟随用户的代理设置：直连时把连接钉在这次解析出的地址上，防 DNS 重绑定；走代理时由代理解析，这一层防护变弱。跳转手动跟、每跳重判，至多 5 跳；不带 Cookie 与落樱的任何凭据，User-Agent 固定为 `Petalfall/<版本> plugin/<插件 id>`。客户端同样从 `petalfall_base::http` 取：`build_pinned_client` 每一跳建一个，只钉这一跳的主机、不跟跳转；是否经了代理按响应的对端地址是不是钉住的地址判，经代理时记一句「经代理，未钉地址」。实现在 `net.rs` 的 `NetGate`：响应体边读边计、超过 16 MiB 中止，整次请求（含各跳）不超过请求给的时限，调用被丢弃时立即中止；跳转按浏览器的规矩改方法（303 改 GET，301、302 只把 POST 改 GET），换了主机不再带 `Authorization`。主机、地址或跳转被拒时插件拿到 `permission_denied`，联网失败拿到 `network`，`kind` 为 `dns`、`connect`、`timeout`、`too_many_redirects`、`response_too_large`、`redirect`、`cancelled` 或 `transport`。拒绝与失败的原因、「经代理」那一句都交给构造时给的日志闭包（`NetLog`，签名同运行时的 `HostServices::log`），按插件 id 写出。外壳给的闭包经 `api::append_plugin_log` 写进插件自己的日志 `logs/<id>.log`，不写会话日志。次数上限由运行时在交给出口之前判，出口不另记。
 - 索引与吊销：索引在 `https://petalfall.org/plugins/v1/index.json` 与 cn 桶的同名路径，各带 `.minisig`，用编进程序的公钥验签，可信注释带单调递增的 `serial`，低于缓存的不用；验过的缓存在 `plugins/cache/`，读时重验。系统开着时启动 60 秒后在后台拉一次（缓存超过 12 小时才真去取），之后每 12 小时一次，打开「插件」分区时缓存超过 10 分钟也刷新。包只从编进程序的主机白名单取、只收 https、不跟跳转、按 sha256 与大小核对，大小超过 8 MiB 的不下。索引客户端是 `index.rs` 的 `IndexClient`，公钥表 `INDEX_PUBLIC_KEYS` 任一把验过即可（给备用钥留位置），空着时不联网、浏览索引报 `plugin_index_unavailable`；现在编进的一把密钥号 `D4C1ECB472573FE1`，与索引仓库的 `keys/index.pub` 是同一把。维护者吊销列表有四个插件种类：`plugin_version`、`plugin_publisher`（按公钥的 SHA-256 匹配）、`plugin_package`（按包的 sha256 匹配）与远程开关 `plugin_switch`（运行时整体停用）；标为恶意的写 `revoked_malicious`、不可重新启用，标为缺陷的写 `revoked_defect`。
 - 吊销列表本身在 `petalfall-core` 的 `revocation.rs`（以后订阅的种类也加在这里）：顶层是格式名 `petalfall-revocations`、单调递增的 `serial`、签发时刻与条目数组，放在自更新清单所在的几处（`petalfall.org/updates/revocations/`、cn 桶的 `revocations/`、GitHub 的 `revocations` 发布），各带 `.minisig`，用编进程序的吊销公钥 `REVOCATION_PUBLIC_KEYS` 验签（空着时不取），可信注释的 `serial` 与正文一致；编号低于本机缓存的不用。不认识的种类整条跳过并记日志，认识的种类里不认识的动作按最严处理（撤回按恶意，开关按停用），写法不对的条目整条跳过。插件条目的读法、匹配与处置在 `petalfall-plugin` 的 `revocations.rs`：`apply_plugin_revocations` 按 id 与版本、发布者公钥、包的 sha256 匹配（文件夹来源只按 id 与版本），恶意的每次都处置，缺陷的只在取到编号更高的列表时处置一次（用户自担风险重新启用后，同一份列表不再把它停掉）；没有要改的不写盘、不广播。这次列表里标为恶意的条目同时记在内存里：安装、接受更新、自动更新与回退在改登记表的同一步按同一套规则核对即将落下的版本，命中报 `plugin_revoked`（`malicious: true`），什么都不落；标为缺陷的不拦。远程开关只记在内存里：系统开着时，后台任务一起来先按本机缓存恢复它（只读盘），之后与索引同一节拍补取列表，缓存超过 24 小时才真去取，取不到用缓存，不拦任何东西；开关关上时运行时整体停用，原本能运行的插件各推一条原因为 `runtime_off` 的 `disabled`。外壳的接线在 `commands/plugins/index.rs`。
 - 签名：插件包、索引与吊销列表共用 `petalfall_base::sign`：只认 minisign 的预哈希签名，可信注释按「键:值」取要的字段，不认识的键忽略；吊销匹配与给人看的指纹（前 128 位，4 位一组）用公钥 32 字节的 SHA-256，不用 8 字节的密钥号。自更新的验签另有一份（外壳的 `update_head.rs`），不共用。
-- 宿主函数（第 1 级，宿主一侧在 `api.rs` 的 `PluginApi`）：`has`、`console`（写插件日志）、`notify`（权限 `notify`，每分钟 3 条，通知标题固定为「插件「名称」」，正文过 `petalfall_base::screen` 的文字过滤，疑似设备码的正文不交前端）、`storage` 与 `storage.forInstance(id)`（全局 1 MiB、每实例 256 KiB，`storage.rs`；实例存储只许当前面板的实例，或有 `instances.read`）、`settings.get`、`instances.list` 与 `instances.get`（权限 `instances.read`）、`net.fetch`（权限 `network`，经 `PluginNet`）。每个入口先判权限，被拒返回「权限被拒绝」，插件可以降级。插件代码主动打开网址（`openUrl`）本期不提供：它要在调用中途弹确认框等用户回答。界面由宿主代绘，插件只交界面描述；插件给的链接一律先弹确认框显示完整网址，再由 Rust 核对 https 与 `open_url` 授权后用系统浏览器打开。
+- 宿主函数（第 1 级，宿主一侧在 `api.rs` 的 `PluginApi`）：`has`、`console`（写插件日志）、`notify`（权限 `notify`，每分钟 3 条，通知标题固定为「插件「名称」」，正文过 `petalfall_base::screen` 的文字过滤，疑似设备码的正文不交前端）、`storage` 与 `storage.forInstance(id)`（全局 1 MiB、每实例 256 KiB，`storage.rs`；实例存储只许当前面板的实例，或有 `instances.read`）、`settings.get`、`instances.list` 与 `instances.get`（权限 `instances.read`）、`net.fetch`（权限 `network`，经 `PluginNet`）。每个入口先判权限，被拒返回「权限被拒绝」，插件可以降级。插件代码主动打开网址（`petalfall.openUrl`）在能力表里登记为稳定（`open_url`，`has` 返回真），但本期不真的打开：它要在调用中途弹确认框等用户回答，前端没有这条路。调用照样先判 `open_url` 权限，通过后一律以 `unavailable` 拒绝，并在插件日志记一行请插件改用界面里带 `openUrl` 的按钮。界面由宿主代绘，插件只交界面描述；插件给的链接一律先弹确认框显示完整网址，再由 Rust 核对 https 与 `open_url` 授权后用系统浏览器打开。
 - 包（`package.rs`）：`.pfplugin` 是 zip，文件本身与解开后的合计都不超过 8 MiB、至多 256 项（目录也算），不许符号链接与加密条目；包内路径过整合包的 `validate_relative_path`，不分大小写不得重名；扩展名或文件头属于可执行文件、压缩包或脚本的整包拒收。根目录必须有清单与 `LICENSE`，`main` 不超过 2 MiB，`assets/` 下只放 PNG（每张不超过 256 KiB、256x256，合计 4 MiB）。签名是盖住 zip 全部字节的 minisign 分离签名，可信注释的 `id`、`version`、`api` 与清单逐项相等。开发者模式下未打包的文件夹走同一套规则、不验签。图标解码后重新编码成只含像素的 PNG，经 `plugin_icon` 以原始字节交给前端。
 - 安装与更新（`install.rs`）：分两步。预览取包、校验、解到 `staging/<token>/`，算出相对已授予集合新增的权限；用户确认后凭 token（10 分钟有效、只能用一次）落盘，新装授予预览里列出的全部权限。发布者公钥在第一次安装时固定：索引来源取索引条目里的公钥；旁加载的包旁边有同名 `.minisig` 时用已固定或索引里的公钥验签，两处都没有就按未签名处理。之后同一 id 换了钥一律拒装（`plugin_publisher_changed`），已装的停在旧版本，不做换钥交接。`packages/<id>/` 只留当前、上一版与待确认的那一版，可回退到上一版（授权只留那一版声明过的）；卸载删包、图标、全局键值与日志，实例里的私有键值随实例保留。自动更新在每次索引刷新后跑，只管索引来源的插件：同一把发布者钥、权限是已授予集合的子集、该版本在索引里发布满 24 小时，三条同时成立才装；只差权限一条的把包解好记进 `pending_update`，旧版本照常工作，`accept_plugin_update` 授予新增权限后切换；回退过的不会被自动装回不高于回退前的版本。安装、更新与卸载都不登记任务、不写 `tasks.json`。
 - 检查工具 `petalfall-plugin-check`（`src/bin/`）：`check <包> [--sig <签名文件> --pubkey <公钥>]` 用安装时的同一套代码查包，`capabilities` 按 JSON 打出能力表；插件索引的 CI 与插件 SDK 用它。
@@ -1090,7 +1090,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 新版本检查（`petalfall-core` 的 `modpack_follow.rs`，命令 `check_modpack_update(versionId)`）：
 
-- 范围：只查从 Modrinth 装来的整合包实例。没有 `modpack.json`、从本地文件导入、来源是 CurseForge、记录缺工程或版本 id 的回 `{ "kind": "not_checked" }`，不发任何请求；前端对这几种连命令也不调，占位实例与没装好的实例同样不查（`state/queries/modpack-follow.ts` 的 `checksModpackUpdate`）。不占实例、不登记任务；只写实例的 `subscription.json`（见下面的「记下的事」），其余文件一概不写。
+- 范围：查从平台（Modrinth、CurseForge）装来的整合包实例，按来源平台分派。没有 `modpack.json`、从本地文件导入、记录缺工程或版本 id、CurseForge 的工程或文件 id 不是数字的回 `{ "kind": "not_checked" }`，不发任何请求；前端对前三种连命令也不调，占位实例与没装好的实例同样不查（`state/queries/modpack-follow.ts` 的 `checksModpackUpdate`）。下面的请求、口径与出错几条说的是 Modrinth；CurseForge 的列表拉取、可见性与候选口径见「整合包跟随的 CurseForge 适配」，它把平台请求的失败归成 `unreachable`、检出恶意归成 `platform_malware`，不报 `mod_platform_failed`。不占实例、不登记任务；只写实例的 `subscription.json`（见下面的「记下的事」），其余文件一概不写。
 - 时机：打开实例页时由头图订阅 `modpack-update:<实例 id>`，与 Mod 更新检查（`mod-updates:<实例 id>`）同一时刻发起；整合包卡订阅同一个 key，不重复请求。跟随级别为「不跟随」时打开页面不发，要先读到整合包状态（见前端的「整合包就地更新」）。结果留在前端的资源缓存里，同一会话里再打开这个实例页不再请求（条目按最久未用被淘汰后除外），换游戏目录或这个 id 落到新实例上时丢掉（`store.ts` 的 `GAME_DIR_SCOPED_RESOURCES`、`INSTANCE_SCOPED_RESOURCES`）。整合包卡上的「检查更新」走 `reload`，总是现查。实例库卡片上的标记只看已有的结果，不为它发请求。
 - 请求：一次 `GET /project/<id>/version` 取全量原始列表，不带 `loaders`、`game_versions` 过滤：平台的标签只作预筛，没贴标签的版本不能先被平台筛掉。当前版本按 id 在列表里找；不在列表里、或在列表里而 `status` 不是 `listed` 时，经 `pack_sync/delist.rs` 的 `classify_current` 分清三种情形：按 id 直查一次（`GET /version/<id>`），取得到且属于这个工程是作者收起了，照常比较；取不到（或属于别的工程）再查一次工程（`GET /project/<id>`），工程在是这个版本没了，工程也 404 是整个工程没了，两种都回 `{ "kind": "current_missing", "checked_at_ms": … }`。版本列表本身回 404 时同样按整个工程没了处理、回 `current_missing`，不报错。404 以外的失败照实报错。只走 Modrinth 的官方接口，不接镜像。
 - 口径：候选要平台状态 `status` 为 `listed`（响应里没有这一项的不算）、带文件（转得成 `ModVersionInfo`）、发布类型被当前版本放行（`ReleaseChannel::admits`，只推同一类型或更稳定的；当前版本的类型认不出时按正式版，与 Mod 更新检查的 `current_channel` 同一口径）、发布时刻非空且严格晚于当前版本（按字符串比，与 Mod 更新检查同一口径）。当前版本的发布时刻为空时不猜，两项都为空。候选的 `game_versions` 为空或含整合包记录里的游戏版本，并且 `loaders` 为空或含实例的加载器（实例没有加载器时要求候选的 `loaders` 为空），算同一条版本线。出参 `{ "kind": "checked", "checked_at_ms": …, "newer": …, "other_line": …, "current_listed": … }`：`newer` 是线上最新的一个，`other_line` 是线外最新的一个，换了游戏版本或加载器的版本只作提示，不算这个实例的更新；版本对象是 `ModpackVersionBrief`，没有时为 null；`current_listed` 在当前版本就在列表里且 `status` 为 `listed` 时为真，只靠直查取到、或在列表里而状态不是 `listed` 时为假。
@@ -1175,9 +1175,9 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 ### 整合包就地更新
 
-把从 Modrinth 导入的整合包实例对齐到平台上的另一个版本（`petalfall-core` 的 `pack_sync/`，命令在外壳的 `commands/modpack_sync.rs`）。只动归属账本里记着的文件，账本外的文件一个字节不改。一次更新分四段：计划（目标版本、账本与盘上三方逐个落点合并，按目录的策略定下每个文件怎么处理）、暂存（下载与解出到实例的 `.petalfall/sync-staging/` 并校验）、应用（先写应用日志，再逐步同卷改名）、收尾（写账本、`modpack.json` 与更新记录，删日志）。CurseForge 来源的实例这一版不就地更新，导入时照样建账。
+把从平台（Modrinth、CurseForge）导入的整合包实例对齐到平台上的另一个版本（`petalfall-core` 的 `pack_sync/`，命令在外壳的 `commands/modpack_sync.rs`）。只动归属账本里记着的文件，账本外的文件一个字节不改。一次更新分四段：计划（目标版本、账本与盘上三方逐个落点合并，按目录的策略定下每个文件怎么处理）、暂存（下载与解出到实例的 `.petalfall/sync-staging/` 并校验）、应用（先写应用日志，再逐步同卷改名）、收尾（写账本、`modpack.json` 与更新记录，删日志）。期望状态、平台归属、回到上一版的可见性核对这些问平台的环节按来源平台分派，下面写的是 Modrinth 一侧，CurseForge 一侧见「整合包跟随的 CurseForge 适配」。
 
-前置（计划与更新共用，`task.rs` 的 `preflight`）：游戏目录以「使用」方式核对；实例要有 `modpack.json` 且来源是平台，没有或是本地文件导入的报 `modpack_sync_not_platform`，CurseForge 报 `modpack_sync_platform_unsupported`；实例要隔离着（`resolve_working_dir` 给出 `isolated` 且工作目录就是实例目录），否则报 `modpack_sync_isolation_off`：工作目录是共用的游戏目录时，改的是别的实例也在用的文件；带着应用日志报 `modpack_sync_pending`。没有日志这一条排在问平台之前，这之前不写实例目录。
+前置（计划与更新共用，`task.rs` 的 `preflight`）：游戏目录以「使用」方式核对；实例要有 `modpack.json` 且来源是平台（Modrinth 或 CurseForge），没有或是本地文件导入的报 `modpack_sync_not_platform`；实例要隔离着（`resolve_working_dir` 给出 `isolated` 且工作目录就是实例目录），否则报 `modpack_sync_isolation_off`：工作目录是共用的游戏目录时，改的是别的实例也在用的文件；带着应用日志报 `modpack_sync_pending`。没有日志这一条排在问平台之前，这之前不写实例目录。
 
 **落盘**（都在实例的 `.petalfall/` 下，随实例移动与改名；导出整合包时整个元数据目录本来就跳过）：
 
@@ -1273,7 +1273,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 | 码 | 什么时候 | `detail` |
 | --- | --- | --- |
 | `modpack_sync_not_platform` | 没有 `modpack.json`；或版本表、计划、更新遇上本地文件导入的实例 | `{ id }` |
-| `modpack_sync_platform_unsupported` | 来源平台这一版不支持（CurseForge） | `{ platform }` |
+| `modpack_sync_platform_unsupported` | 来源平台不支持就地更新；Modrinth 与 CurseForge 都已支持，现在没有路径报它，码与映射留着 | `{ platform }` |
 | `modpack_sync_isolation_off` | 实例没隔离 | `{ id }` |
 | `modpack_sync_alias` | 落点路径上有目录联接或符号链接 | `{ path }`（本机绝对路径） |
 | `modpack_sync_protected_path` | 目标要写受保护的落点 | `{ path }`（包里的落点） |
@@ -1439,7 +1439,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 - 身份裁决与换钥：候选公钥按「当前 `signer` → `next_key` → `backup_keys`」顺序逐一做完整验签（文件签名加全局签名），首个通过者为签名者。当前钥签出的清单纪元须等于绑定纪元、序号严格大于见过的最高版本（落盘于 `pack-sync-signed/seen.json` 与 `seen.json.minisig`，读时用当前 `signer` 重验，验不过记 warn 视作无）；背书钥签出的清单纪元须严格大于绑定纪元，有背书的换钥无感生效并在更新记录与通知中写明新指纹，换钥后旧钥即使带更大序号也一律拒收；无背书新钥报 `UnknownSigner` 并彻底拦下，任何卡片上都没有「信任新的签名」按钮。两把钥均丢失时，只能由玩家在整合包卡粘贴新链接走「用新链接重新订阅」（确认页并排显示旧与新签名者，保留实例与归属账本）。
 - 引擎、门禁与实例接入：签名档适配接入 `pack_sync/`（`ChecksumAlgo::Sha256`、`VersionKey::Signed { epoch, serial }`）与 `pack_gate`（检查结果附 `signed: SignedCheckDto | null`）。确认项封闭集合为：新增主机（含 `moved_to` 目标主机）、游戏版本或加载器变化、单次删除超账本一半、单次下载超阈值，以及 `ask` 模式下的新序号。签名档实例不写 `modpack.json`，以 `.petalfall/pack-sync-signed.json` 存在驱动 `InstanceSummary.signed_pack: bool`；订阅新建实例强制写入 `IsolationOverride::Enabled`，勾选的固定服务器写入 `pinned_servers` 并指向该实例；推荐内存与推荐 Java 下限分别接入 `memory.rs` 与 `launch.rs`；账本受管 Mod 标「由整合包管理」并在 `updates.rs` 中一律跳过更新检查。
 - 隐私铁律：仅在点启动与手动「检查更新」时请求清单与签名；**`pack_gate_prefetch` 绝对跳过签名档实例**，不预取、不后台轮询、不发 `ETag` 与 `If-None-Match`，复用 `Petalfall/<版本号>` User-Agent。明文 `http://` 清单与文件在签名有效时允许使用，但确认页如实标明「传输不加密」。
-- 发布工具与钥匙安全：首次发布前须经 `create_publisher_key` 生成主钥与备用钥并导出 `.petalfall-keys`，必须读回备份文件并用口令解开两把私钥核对公钥一致后才将主私钥落本机（`backup_exported_at` 置位），失败不留残件；备用钥私钥从不落本机。发布复用 `export.rs` 的扫描与 Modrinth 反查逻辑（同时反查 `resourcepacks/` 与 `shaderpacks/` 中的 zip），目标目录必须不存在或为空，仅向 `files/` 输出 `published_files` 中尚未托管的新文件并自增序号，写出清单后回读自校验再签名。口令仅经 IPC 传入后端，不进日志、不进错误 `detail`、不落盘。
+- 发布工具与密钥安全：首次发布前须经 `create_publisher_key` 生成主钥与备用钥并导出 `.petalfall-keys`，必须读回备份文件并用口令解开两把私钥核对公钥一致后才将主私钥落本机（`backup_exported_at` 置位），失败不留残件；备用钥私钥从不落本机。生成成功后随即把当时的发布选项写进实例的 `publish.json`（实例不存在时不生成密钥），发布预览与 `get_publisher_for_instance` 都经它认发布者，生成后没发布就关掉弹窗，再打开仍认得出这把密钥、带回当时的配置。发布复用 `export.rs` 的扫描与 Modrinth 反查逻辑（同时反查 `resourcepacks/` 与 `shaderpacks/` 中的 zip），目标目录必须不存在或为空，仅向 `files/` 输出 `published_files` 中尚未托管的新文件并自增序号，写出清单后回读自校验再签名。口令仅经 IPC 传入后端，不进日志、不进错误 `detail`、不落盘。
 
 **下载引擎：SHA-256、逐跳主机与内网 IP 守卫（接「下载源与下载引擎」）**（`crates/petalfall-base/src/{net_guard,fs,http}.rs`、`crates/petalfall-download/src/{task,error,engine}.rs`）：
 
@@ -1453,7 +1453,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 - 游戏目录的实例 `versions/<实例名>/.petalfall/` 新增三项：
   - `pack-sync-signed.json`：签名档订阅绑定（`SignedBinding`，`BINDING_SCHEMA = 1`，独立于平台 `subscription.json`）。
   - `pack-sync-signed/`：`seen.json`、`seen.json.minisig`（见过的最高清单与签名原件）与 `incoming/`（拉取暂存目录，读入内存后删除）。
-  - `publish.json`：实例最近一次发布选项（`InstancePublish`）。
+  - `publish.json`：实例最近一次保存的发布选项（`InstancePublish`），为实例生成发布密钥成功或发布成功时写入。
 - 数据格式号保持 `DATA_FORMAT = 1` 不变：上述文件旧版本均不读取，订阅建实例的未完成标记复用 `IncompleteKind::Modpack`，不写 `modpack.json` 也不向 `PackFormat` 加枚举，不改动平台 `subscription.json` 受控枚举。`crates/petalfall-core/src/data_format_snapshot.rs` 与 `crates/petalfall-core/testdata/data-format/current/` 新增 3 份快照样本：`pack-sync-signed.json`、`sync-publisher-state.json`、`instance-publish.json`。
 
 **IPC 命令、长任务与错误码（接「IPC 约定」）**：14 条命令分置于 `app/src-tauri/src/commands/{pack_signed,pack_publish_keys,pack_publish}.rs`，统一注册于 `app/src-tauri/src/lib.rs` 的 `// -- pack_signed --` 块；前端封装在 `app/src/ipc/pack-signed.ts`，模拟后端分置于 `app/src/ipc/mock/handlers/{pack-signed,pack-signed-card,pack-publish}.ts`。窗口拖放复用 `DropContent::PackLink`（支持 `http://` 与 `https://` 带 `#petalfall-key=` 链接）并在前端订阅入口分流到签名档确认页。
@@ -1465,18 +1465,18 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 | `preview_signed_resubscribe` | `id, link` | `SignedResubscribePreviewDto` | `commands/pack_signed.rs` | 无 |
 | `resubscribe_signed` | `id, link, digest` | `SignedStatusDto` | `commands/pack_signed.rs` | `Modifying` |
 | `get_signed_status` | `id` | `SignedStatusDto \| null` | `commands/pack_signed.rs` | 无 |
-| `set_signed_mode` | `id, mode` | `SignedStatusDto` | `commands/pack_signed.rs` | `Modifying` |
+| `set_signed_mode`（切到 `auto`，含「恢复自动更新」，同时解除暂停；切到 `ask` 暂停保留） | `id, mode` | `SignedStatusDto` | `commands/pack_signed.rs` | `Modifying` |
 | `set_signed_groups` | `id, groups` | `SignedStatusDto` | `commands/pack_signed.rs` | `Modifying` |
 | `unsubscribe_signed` | `id, disablePackMods` | `null` | `commands/pack_signed.rs` | `Modifying` |
 | `get_publisher_for_instance` | `id` | `PublisherDto \| null` | `commands/pack_publish_keys.rs` | 无 |
-| `create_publisher_key` | `packId, passphrase, backupDestination` | `PublisherDto` | `commands/pack_publish_keys.rs` | 无 |
+| `create_publisher_key` | `id, options, passphrase, backupDestination` | `PublisherDto` | `commands/pack_publish_keys.rs` | `Modifying` |
 | `import_publisher_backup` | `path, passphrase, link` | `PublisherDto` | `commands/pack_publish_keys.rs` | 无 |
 | `rotate_publisher_key` | `packId, backupPath, passphrase, newBackupDestination` | `PublisherDto` | `commands/pack_publish_keys.rs` | 无 |
 | `preview_pack_publish` | `id` | `PublishPreviewDto` | `commands/pack_publish.rs` | 无 |
 | `publish_pack`（长任务，`modpack_export`） | `taskId, gameDir, id, options, passphrase, destination` | `PublishOutcomeDto` | `commands/pack_publish.rs` | `Modifying` |
 
 - 长任务登记（`app/src/state/tasks.ts`、`app/src/pages/instance/model.ts`）：`subscribe_signed` 复用 `modpack` 类别，登记在 `INSTANCE_TASK_COMMANDS`、`PHASED_TASK_COMMANDS`、`CREATES_INSTANCE` 与 `CREATE_COMMANDS`；`publish_pack` 复用 `modpack_export` 类别，登记在 `PHASED_TASK_COMMANDS` 并在 `exportDestination` 中读取 `destination`。两条长任务均带 `taskId` 与 `gameDir`。
-- 错误码（`app/src-tauri/src/commands/error.rs`、`app/src/ipc/pack-signed.ts`、`app/src/copy/flows.ts`）：新增 15 个机器码，隔离关闭复用既有 `modpack_sync_isolation_off`（不另起 `signed_isolation_off`）。其中标 `*` 的 10 个加入 `REPEATS_ON_RETRY_CODES`（原样重试必然同样失败，任务重试置灰）：
+- 错误码（`app/src-tauri/src/commands/error.rs`、`app/src/ipc/pack-signed.ts`、`app/src/copy/flows.ts`）：新增 19 个机器码，隔离关闭复用既有 `modpack_sync_isolation_off`（不另起 `signed_isolation_off`），备份文件路径为空复用 `invalid_argument`，系统时间超出可表示范围复用 `system_clock`。其中标 `*` 的 10 个加入 `REPEATS_ON_RETRY_CODES`（原样重试必然同样失败，任务重试置灰）：
 
 | 机器码 | 触发时机 |
 | --- | --- |
@@ -1491,11 +1491,17 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 | `signed_host_refused` * | 请求或跳转目标违反 `HostPolicy`（协议、凭据、表外主机或局域网地址） |
 | `signed_not_subscribed` * | 目标实例不存在有效的签名档订阅绑定 |
 | `publisher_passphrase_wrong` * | 解开主私钥或备份私钥的口令不正确 |
-| `publisher_backup_required` * | 尚未生成发布钥匙或未成功导出并回读验通备份文件 |
+| `publisher_backup_required` * | 尚未生成发布密钥或未成功导出并回读验通备份文件 |
 | `publisher_backup_invalid` * | `.petalfall-keys` 备份文件格式不对或版本不被当前落樱识别 |
 | `publisher_key_mismatch` * | 导入备份时链接对应清单的签名者与备份主私钥不匹配，或换钥备份中的备用钥不在当前登记表内 |
+| `publisher_exists` | 生成发布密钥时本机已有同一整合包标识的发布密钥（`detail` 带 `pack_id`） |
+| `publisher_epoch_exhausted` | 换钥时纪元已到公开格式上限（2^53 - 1） |
+| `publisher_key_failed` | 发布密钥运算本身出错：生成时的随机数与 scrypt、签名，或解开私钥时口令与格式之外的失败 |
+| `publisher_signer_corrupt` | 发布时本机保存的主私钥 `signer.key` 无法解析 |
 | `publish_destination_not_empty` | 发布输出目标目录已存在且非空 |
 | `modpack_sync_isolation_off`（复用） | 签名档订阅或同步时实例未开启版本隔离 |
+| `invalid_argument`（复用） | 生成、导入或换钥时备份文件路径为空 |
+| `system_clock`（复用） | 写备份文件创建时间时系统时间超出可表示范围 |
 
 ### 崩溃诊断与启动提醒
 
@@ -1856,12 +1862,12 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 
 ### 整合包就地更新
 
-记着 Modrinth 来源的整合包实例，在实例概览的整合包卡上检查新版本、看差异摘要后更新、看更新记录、回到上一版；CurseForge 与本地文件导入的整合包实例只显示来源与「不检查更新」那一行。前端的 IPC 封装在 `ipc/modpack-sync.ts`，枚举取值在那里校验，认不出就抛错，后端把这一版不认识的落盘取值报成 `unknown`，`unknown` 是合法取值。
+记着平台（Modrinth、CurseForge）来源的整合包实例，在实例概览的整合包卡上检查新版本、看差异摘要后更新、看更新记录、回到上一版；本地文件导入的整合包实例只显示来源与「不检查更新」那一行。前端的 IPC 封装在 `ipc/modpack-sync.ts`，枚举取值在那里校验，认不出就抛错，后端把这一版不认识的落盘取值报成 `unknown`，`unknown` 是合法取值。
 
 - 查询（`state/queries/modpack.ts`，页面从这里引入类型）：`modpack-sync-status:<id>`（跟随级别、整合包记录、备份占用、未完成的操作、整合包带来的 Mod）、`modpack-versions:<id>`（版本表，打开版本下拉或点「检查更新」时才订阅）、`modpack-plan:<id>:<版本 id>:<选择>`（更新计划，每次挂上先丢掉旧结果；计划命令占着实例的「改动中」，换了 key、重取或卸载时还在算就取消）、`modpack-history:<id>`（更新记录）。新版本检查沿用 `modpack-update:<id>`（`queries/modpack-follow.ts`），它要先读到状态：跟随级别为「不跟随」时打开页面不发，卡上点「检查更新」照查；每次检查取完都让状态失效，卡才读得到检查顺带记下的撤下与内容被改的信号。回到上一版的预览不另设命令，由状态、版本表与更新记录推出（`rollbackPreview`）。这些前缀与别的按实例划分的数据一样，在 id 落到新实例上、换游戏目录时丢掉（`store.ts` 的 `INSTANCE_SCOPED_RESOURCES`、`GAME_DIR_SCOPED_RESOURCES`）；Mod 页改动 Mod 后（`modsChanged`）状态跟着失效。
 - 任务：更新、回到上一版与处理上次中断的操作是三条任务命令（`update_modpack`、`rollback_modpack`、`finish_modpack_update`），复用 `modpack` 类别，不加任务类别。入队上下文另立一种（`TaskMeta` 的 `modpack_update`），不当成新建：不生占位实例，实例页也不换成安装视图；重启后从任务日志恢复的按命令与 `mode` 推出（`metaFromSpec`），改名时随实例迁移。界面上算更新还是回滚只经 `state/tasks.ts` 的 `modpackTaskOp` 判断（收尾的 `complete` 算更新，`revert` 算回滚），启动入口、取消确认都按它换说法。同一实例同时只排一个（去重键 `modpack_sync|<实例名小写>`）。三条都在 `INSTANCE_TASK_COMMANDS` 里：期间实例借「安装中」的占用，与这个实例上的别的任务互斥，连同基底一起占住（`BASE_HOLDING_COMMANDS`），基底的占用在第一条步骤事件到时重扫；成功后与补全一样留在 landing 里，落地重扫回来之前照旧按安装中派生。更新、回滚、继续完成与回到中断前的版本的按钮共用 `pages/instance/ops.tsx` 的 `modpackUpdateReason`（锁与补全相同，损坏的实例先修复）。
 - 落地：完成通知标题固定（「整合包已更新」「整合包已回滚」），正文的版本号先过滤，有没处理的文件时接一句；「查看」带路由的 `open: "modpack-history"` 跳到整合包卡的更新记录，页面接手后 `replace` 去掉它。失败与取消走通用路径，另让状态与更新记录失效（中途停下会留下未完成的状态）。计划已变、补账取不到、有未完成的操作这类码原样重试必然同样失败，在 `REPEATS_ON_RETRY_CODES` 里，重试置灰。状态层要写的「版本未知」等几句在 `copy/modpack-sync.ts`，整合包卡与弹窗的文案表引用它们。
-- 界面：概览在统计卡与下方网格之间插入 `pages/instance/modpack/ModpackSection`。Modrinth 整合包由它持有选中的目标版本与差异摘要、更新记录、回到上一版三个弹窗的开关，卡与弹窗只经属性往来（`modpack/types.ts`）；弹窗一直挂着、只切 `open`，退场画完才收起，差异摘要每次打开从头挂载、卸载时取消还在算的计划。记录里点「回到上一版」先关记录再开回滚确认，两层弹窗不叠着。卡上、记录里的「回到上一版」与回滚确认用同一个原因（`card-model.ts` 的 `updateBlockReason`：实例的锁、上次的操作未完成、关了版本隔离），回滚确认自己再等状态读到。CurseForge 与本地文件导入的只画不检查更新的卡，不取状态、不挂弹窗。路由带 `open: "modpack-history"` 时实例页不论路由里的标签先按概览画，区块打开记录后交回，页面 `replace` 成不带它的概览路由；实例已不是 Modrinth 整合包时概览直接去掉它。概览上 Mod 预览卡的「全部更新」与 Mod 页一样按整合包记录先标好行，预览里写其中几个来自整合包。
+- 界面：概览在统计卡与下方网格之间插入 `pages/instance/modpack/ModpackSection`。平台整合包（Modrinth、CurseForge）由它持有选中的目标版本与差异摘要、更新记录、回到上一版三个弹窗的开关，卡与弹窗只经属性往来（`modpack/types.ts`）；弹窗一直挂着、只切 `open`，退场画完才收起，差异摘要每次打开从头挂载、卸载时取消还在算的计划。记录里点「回到上一版」先关记录再开回滚确认，两层弹窗不叠着。卡上、记录里的「回到上一版」与回滚确认用同一个原因（`card-model.ts` 的 `updateBlockReason`：实例的锁、上次的操作未完成、关了版本隔离），回滚确认自己再等状态读到。本地文件导入的只画不检查更新的卡，不取状态、不挂弹窗。路由带 `open: "modpack-history"` 时实例页不论路由里的标签先按概览画，区块打开记录后交回，页面 `replace` 成不带它的概览路由；实例已不是 Modrinth 整合包时概览直接去掉它。概览上 Mod 预览卡的「全部更新」与 Mod 页一样按整合包记录先标好行，预览里写其中几个来自整合包。
 - 第三方文字：整合包名、版本号、版本名、文件名、路径、Mod 标题都是作者写的，显示前一律经 `domain/third-party-text.ts`：先规整（NFKC，去掉控制、零宽与双向控制字符），微软登录地址与带登录上下文的登录代码整段隐藏，冒充本产品、微软、Mojang 与官方渠道的字样逐字隐去并标「作者写的名称」，提到系统命令的加警告标记，最后按码点限长。只要纯文字的地方（任务标题、通知正文、下拉选项）用 `thirdPartyPlain`，界面上用 `pages/shared/ThirdPartyText`，不提供复制。
 - 文案守卫：整合包卡与弹窗的文案、第三方文字的说法不写「已过审」「已验证」「安全」「审核通过」（`copy/copy-lint.test.ts` 里限定这几处文件的一条用例）；「安全」在设置、账户与更新器里有正当用法，不进全站的禁用词表。
 
@@ -1902,7 +1908,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 | `plugins/packages/<插件 id>/<版本>.sha256` | 那一版包的 sha256（十六进制小写），回退时换回登记表 |
 | `plugins/icons/<插件 id>/<版本>.png` | 安装时重新编码的插件图标 |
 | `plugins/data/<插件 id>/storage.json` | 插件的全局键值（自带格式版本 `kv_version`，恒为 1），卸载时删 |
-| `plugins/logs/<插件 id>.log` | 插件日志，封顶 1 MiB，满了改名为 `<插件 id>.log.1` 再写新的 |
+| `plugins/logs/<插件 id>.log` | 插件日志，单份写到 512 KiB 改名为 `<插件 id>.log.1`（替换上一份）再写新的，两份合计不超过 1 MiB |
 | `plugins/cache/` | `index.json` 与 `index.json.minisig` 是验过签的插件索引缓存，读时重验；`shapes.json` 是面板形状缓存（派生数据，`{ shapes_version: 1, rows: { "<插件 id>/<面板 id>": 行数 } }`） |
 | `plugins/staging/` | 安装预览的暂存，启动时与每次新预览前清掉超过 10 分钟的 |
 | `revocations/` | 维护者吊销列表的缓存：`list.json` 与 `list.json.minisig` 是见过的编号最高的那一份，读时重验，验不过当作没有；`list.json` 的修改时刻是取得时刻。只有编进了吊销公钥的构建、插件系统开着时才写 |

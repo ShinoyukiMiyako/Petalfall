@@ -62,7 +62,7 @@ impl PluginPaths {
             .join("storage.json")
     }
 
-    /// `logs/<id>.log`：封顶 1 MiB，满了改名 `<id>.log.1` 再写新的。
+    /// `logs/<id>.log`：单份写到 512 KiB 改名 `<id>.log.1`（替换上一份）再写新的，两份合计不超过 1 MiB。
     pub fn log(&self, id: &PluginId) -> PathBuf {
         self.root.join("logs").join(format!("{}.log", id.as_str()))
     }
