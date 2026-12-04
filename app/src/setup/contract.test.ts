@@ -78,7 +78,7 @@ const DIR_ISSUES: Record<DirIssue, true> = {
   data_incompatible: true,
 };
 const PHASES: Record<Phase, true> = { unpack: true, write: true, verify: true };
-const FAILURE_CODES: Record<FailureCode, true> = { dir_unwritable: true, disk_full: true, extract_failed: true, payload_exit: true, verify_failed: true };
+const FAILURE_CODES: Record<FailureCode, true> = { dir_unwritable: true, disk_full: true, exe_in_use: true, extract_failed: true, payload_exit: true, verify_failed: true };
 
 describe("前后端契约", () => {
   it.each([

@@ -214,6 +214,7 @@ const EXISTING_KINDS: readonly ExistingKind[] = ["upgrade", "same", "newer", "br
 const FAILURE_DETAIL: Readonly<Record<FailureCode, string>> = {
   dir_unwritable: "os error 5",
   disk_full: "os error 112",
+  exe_in_use: `E:\\${APP_NAME_EN}\\${APP_NAME_EN}.exe：Windows 资源管理器（进程 4242）`,
   extract_failed: "os error 225",
   payload_exit: "2",
   verify_failed: "uninstall.exe missing",

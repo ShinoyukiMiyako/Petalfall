@@ -31,6 +31,7 @@ use crate::existing::{APP_EXE, CurrentUserRegistry, Registry};
 use crate::extract::{
     BACKOFF, Extracted, Sweep, extract, io_failure, retry_transient, sweep_stale,
 };
+use crate::inuse::{self, Holder};
 use crate::journal::{self, Journal, JournalStore, Processes, Recovery, SystemProcesses};
 use crate::launcher::{self, Opened};
 use crate::log::{self, SetupLog};
@@ -148,6 +149,16 @@ pub trait Launcher: Send + Sync {
     /// 启动器开着没有。
     fn app_running(&self) -> io::Result<bool> {
         launcher::is_running()
+    }
+
+    /// 照载荷覆盖主程序的方式试开一次。
+    fn open_for_overwrite(&self, exe: &Path) -> io::Result<()> {
+        inuse::open_for_overwrite(exe)
+    }
+
+    /// 谁开着这个文件。
+    fn holders(&self, path: &Path) -> io::Result<Vec<Holder>> {
+        inuse::holders(path)
     }
 
     /// 打开装好的启动器，`args` 原样交给它。
@@ -386,6 +397,8 @@ pub struct Session {
     processes: Box<dyn Processes>,
     poll: Duration,
     quick_exit: Duration,
+    /// 主程序被占用时照它等，测试换成不睡的。
+    backoff: &'static [Duration],
     /// 交接记录的写入时刻从这里取，测试换成固定值。
     clock: fn() -> SystemTime,
 }
@@ -406,6 +419,7 @@ impl Session {
             processes,
             poll: POLL,
             quick_exit: QUICK_EXIT,
+            backoff: &BACKOFF,
             clock: SystemTime::now,
         }
     }
@@ -553,6 +567,58 @@ impl Session {
         }
     }
 
+    /// 占用者写成一行，给日志和失败说明用；查不出时照实写查不出的原因。
+    fn holders_of(&self, path: &Path) -> String {
+        match self.launcher.holders(path) {
+            Ok(holders) if holders.is_empty() => "重启管理器没有查到占用它的进程".to_owned(),
+            Ok(holders) => holders
+                .iter()
+                .map(Holder::to_string)
+                .collect::<Vec<_>>()
+                .join("、"),
+            Err(err) => format!("查占用者失败：{err}"),
+        }
+    }
+
+    /// 载荷覆盖主程序之前，等别的进程放开它。等多久照 [`BACKOFF`]：解包、启动、核验撞上共享冲突都按这张表退避，
+    /// 这里不另立时间。等不到就不启动载荷：它只会以 2 退出，什么原因都不留。
+    fn await_exe(&self, instdir: &Path, reporter: &dyn Reporter) -> Result<(), Failure> {
+        let exe = instdir.join(APP_EXE);
+        let mut delays = self.backoff.iter();
+        let mut waited = false;
+        loop {
+            match self.launcher.open_for_overwrite(&exe) {
+                Ok(()) => {
+                    if waited {
+                        reporter.note("主程序已放开");
+                    }
+                    return Ok(());
+                }
+                Err(err) if inuse::is_in_use(&err) => {
+                    let Some(delay) = delays.next() else {
+                        return Err(Failure {
+                            code: FailureCode::ExeInUse,
+                            detail: format!("{}：{}", exe.display(), self.holders_of(&exe)),
+                        });
+                    };
+                    if !waited {
+                        waited = true;
+                        reporter.note(&format!(
+                            "主程序被占用，等它放开：{}",
+                            self.holders_of(&exe)
+                        ));
+                    }
+                    thread::sleep(*delay);
+                }
+                // 别的打不开不在这里下结论：载荷自己去试，试不成由退出码那条路查原因
+                Err(err) => {
+                    reporter.note(&format!("试开主程序失败，交给载荷：{err}"));
+                    return Ok(());
+                }
+            }
+        }
+    }
+
     fn run_payload(
         &self,
         target: &Target,
@@ -563,6 +629,8 @@ impl Session {
         reporter: &dyn Reporter,
     ) -> Result<i32, Failure> {
         let header = self.header();
+        // 先于交接记录与半装记录：等不到时什么都还没动
+        self.await_exe(instdir, reporter)?;
         // 交接记录先于半装记录：它写不成时什么都还没动，没有半装记录，安装目录也没碰；先落半装记录再失败的话，
         // 下次启动会把一次没开始的安装认成半装。记录写成而后面失败时不撤回：启动器只采用版本与自己相同的记录
         if let Some(handoff) = handoff {
@@ -601,6 +669,7 @@ impl Session {
             if code == PAYLOAD_ABORTED && quick && !retried && dir_state(instdir) == before {
                 retried = true;
                 reporter.note("载荷很快以 2 退出且目标目录没动，重试一次");
+                self.await_exe(instdir, reporter)?;
                 continue;
             }
             return Ok(code);
@@ -738,8 +807,11 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::OpenOptionsExt;
     use std::sync::Mutex;
 
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
     use windows_sys::Win32::UI::Shell::FOLDERID_OriginalImages;
 
     use super::test_support::Recording;
@@ -1156,9 +1228,26 @@ mod tests {
         journal_path: PathBuf,
         handoff_path: PathBuf,
         free_bytes: u64,
+        /// 前几次试开主程序的结果，true 是被占用；用完之后看磁盘上的真文件。
+        probes: Mutex<VecDeque<bool>>,
     }
 
     impl Launcher for Scripted {
+        fn open_for_overwrite(&self, exe: &Path) -> io::Result<()> {
+            match self.probes.lock().unwrap().pop_front() {
+                Some(true) => Err(io::Error::from_raw_os_error(32)),
+                Some(false) => Ok(()),
+                None => inuse::open_for_overwrite(exe),
+            }
+        }
+
+        fn holders(&self, _path: &Path) -> io::Result<Vec<Holder>> {
+            Ok(vec![Holder {
+                pid: 7,
+                name: "某个程序".to_owned(),
+            }])
+        }
+
         fn target_volume(&self, _dir: &Path) -> io::Result<Volume> {
             Ok(Volume {
                 id: r"D:\".to_owned(),
@@ -1216,6 +1305,7 @@ mod tests {
         entry: Arc<MemoryEntry>,
         calls: Arc<Mutex<Vec<Call>>>,
         free_bytes: u64,
+        probes: Vec<bool>,
     }
 
     impl Bench {
@@ -1241,6 +1331,7 @@ mod tests {
                 entry: Arc::new(MemoryEntry::default()),
                 calls: Arc::default(),
                 free_bytes: u64::MAX,
+                probes: Vec::new(),
                 _dir: dir,
             }
         }
@@ -1252,6 +1343,7 @@ mod tests {
                 journal_path: JournalStore::new(&self.roots.state).path(),
                 handoff_path: self.handoff_path(),
                 free_bytes: self.free_bytes,
+                probes: Mutex::new(self.probes.iter().copied().collect()),
             };
             let entry: Arc<dyn Registry> = self.entry.clone();
             let mut session = Session::new(
@@ -1262,6 +1354,7 @@ mod tests {
                 Box::new(NoProcesses),
             );
             session.poll = Duration::ZERO;
+            session.backoff = &[Duration::ZERO; 2];
             session.clock = || UNIX_EPOCH + Duration::from_secs(WRITTEN_AT);
             session
         }
@@ -1673,6 +1766,120 @@ mod tests {
             .unwrap_err();
 
         assert_eq!(bench.calls().len(), 1);
+    }
+
+    #[test]
+    fn an_exe_in_use_is_waited_out_before_the_payload_starts() {
+        let mut bench = Bench::new();
+        bench.probes = vec![true, true];
+        let session = bench.session(vec![bench.good_install()]);
+        let reporter = Recording::default();
+
+        session
+            .install(&bench.target(InstallMode::Upgrade, true), &reporter)
+            .unwrap();
+
+        assert_eq!(bench.calls().len(), 1);
+        let notes = reporter.notes.lock().unwrap();
+        let about_the_exe: Vec<_> = notes
+            .iter()
+            .filter(|line| line.starts_with("主程序"))
+            .collect();
+        assert_eq!(
+            about_the_exe,
+            ["主程序被占用，等它放开：某个程序（进程 7）", "主程序已放开"]
+        );
+    }
+
+    #[test]
+    fn an_exe_that_stays_in_use_fails_before_anything_is_written() {
+        let bench = Bench::new();
+        fs::create_dir_all(&bench.instdir).unwrap();
+        let exe = bench.instdir.join(APP_EXE);
+        fs::write(&exe, b"old").unwrap();
+        // 一个不让别人写的读者：NSIS 在它旁边打不开主程序
+        let _reader = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&exe)
+            .unwrap();
+        let session = bench.session(vec![]);
+
+        let failure = session
+            .install_with_handoff(
+                &bench.target(InstallMode::Upgrade, true),
+                Some(&handoff()),
+                &Recording::default(),
+            )
+            .unwrap_err();
+
+        assert_eq!(
+            failure,
+            Failure {
+                code: FailureCode::ExeInUse,
+                detail: format!("{}：某个程序（进程 7）", exe.display()),
+            }
+        );
+        assert!(bench.calls().is_empty());
+        assert!(!bench.store().path().exists());
+        assert!(!bench.handoff_path().exists());
+        assert!(bench.temp_is_empty());
+        assert_eq!(fs::read(&exe).unwrap(), b"old");
+    }
+
+    #[test]
+    fn the_quick_retry_waits_for_the_exe_again() {
+        let mut bench = Bench::new();
+        bench.probes = vec![false, true];
+        let session = bench.session(vec![exits(2), bench.good_install()]);
+        let reporter = Recording::default();
+
+        session
+            .install(&bench.target(InstallMode::Upgrade, true), &reporter)
+            .unwrap();
+
+        assert_eq!(bench.calls().len(), 2);
+        let notes = reporter.notes.lock().unwrap();
+        let at = |prefix: &str| {
+            notes
+                .iter()
+                .rposition(|line| line.starts_with(prefix))
+                .unwrap_or_else(|| panic!("日志里没有「{prefix}」：{notes:?}"))
+        };
+        assert!(at("载荷很快以 2 退出") < at("主程序被占用"), "{notes:?}");
+        assert!(at("主程序已放开") < at("载荷已启动"), "{notes:?}");
+    }
+
+    #[test]
+    fn an_exe_that_cannot_be_opened_for_another_reason_is_left_to_the_payload() {
+        // 只读的主程序 NSIS 自己会去掉属性再写，这里拦下就比它还严
+        let bench = Bench::new();
+        fs::create_dir_all(&bench.instdir).unwrap();
+        let exe = bench.instdir.join(APP_EXE);
+        fs::write(&exe, b"old").unwrap();
+        let mut permissions = fs::metadata(&exe).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&exe, permissions.clone()).unwrap();
+        let session = bench.session(vec![exits(3)]);
+        let reporter = Recording::default();
+
+        let failure = session
+            .install(&bench.target(InstallMode::Upgrade, true), &reporter)
+            .unwrap_err();
+
+        // 临时目录收尾时要删得掉
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        fs::set_permissions(&exe, permissions).unwrap();
+        assert_eq!(failure.code, FailureCode::PayloadExit);
+        assert_eq!(bench.calls().len(), 1);
+        let notes = reporter.notes.lock().unwrap();
+        assert!(
+            notes
+                .iter()
+                .any(|line| line.starts_with("试开主程序失败，交给载荷：")),
+            "{notes:?}"
+        );
     }
 
     #[test]

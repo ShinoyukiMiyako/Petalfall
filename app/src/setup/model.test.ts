@@ -608,6 +608,8 @@ describe("失败之后", () => {
     ["dir_unwritable", "fresh", "change_location"],
     ["disk_full", "fresh", "change_location"],
     ["extract_failed", "fresh", "retry"],
+    ["exe_in_use", "fresh", "retry"],
+    ["exe_in_use", "upgrade", "retry"],
     ["payload_exit", "fresh", "retry"],
     ["verify_failed", "fresh", "retry"],
     ["dir_unwritable", "upgrade", "retry"],
@@ -618,7 +620,7 @@ describe("失败之后", () => {
     expect(failureRecovery(code, { mode, dir: null, desktopShortcut: true })).toBe(recovery);
   });
 
-  const FAILURE_CODES: readonly FailureCode[] = ["dir_unwritable", "disk_full", "extract_failed", "payload_exit", "verify_failed"];
+  const FAILURE_CODES: readonly FailureCode[] = ["dir_unwritable", "disk_full", "exe_in_use", "extract_failed", "payload_exit", "verify_failed"];
   const OFFERED: ReadonlySet<FailureCode> = new Set(["payload_exit", "verify_failed"]);
   const MODES: readonly InstallMode[] = ["fresh", "upgrade", "repair", "switch"];
 

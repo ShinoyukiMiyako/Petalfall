@@ -14,6 +14,7 @@ pub mod contract;
 pub mod datamark;
 pub mod existing;
 pub mod extract;
+pub mod inuse;
 pub mod journal;
 pub mod launcher;
 pub mod log;

@@ -326,6 +326,7 @@ const ZH: SetupCopy = {
     reason: {
       dir_unwritable: { title: "无法写入此位置", body: (_, recovery) => (recovery === "retry" ? `${LOCKED_LOCATION_ZH}请确认对此文件夹有写入权限后重试。` : "请选择有写入权限的文件夹后重试。") },
       disk_full: { title: "磁盘空间不足", body: (_, recovery) => (recovery === "retry" ? `${LOCKED_LOCATION_ZH}请释放磁盘空间后重试。` : "请释放磁盘空间或选择其他磁盘后重试。") },
+      exe_in_use: { title: "程序文件被占用", body: () => `另一个程序正在使用${APP_NAME}的程序文件，无法覆盖。请关闭该程序后重试，占用情况见下方。` },
       extract_failed: { title: "无法解压安装包", body: () => "安装包可能已被杀毒软件拦截。请在杀毒软件中放行后重试，或重新下载安装包。" },
       payload_exit: { title: "安装未完成", body: (detail) => `安装程序提前退出，返回码 ${detail}。` },
       verify_failed: { title: "安装未完成", body: () => "安装程序报告成功，但安装后检查未通过。未通过的项目见下方。" },
@@ -506,6 +507,7 @@ const EN: SetupCopy = {
     reason: {
       dir_unwritable: { title: "Can't write to this location", body: (_, recovery) => (recovery === "retry" ? `${LOCKED_LOCATION_EN} Make sure you can write to this folder, then try again.` : "Pick a folder you have access to and try again.") },
       disk_full: { title: "Not enough disk space", body: (_, recovery) => (recovery === "retry" ? `${LOCKED_LOCATION_EN} Free up some space, then try again.` : "Free up some space or pick another drive, then try again.") },
+      exe_in_use: { title: "A program file is in use", body: () => `Another program is using ${APP_NAME_EN}'s program file, so setup can't replace it. Close that program and try again. Details are below.` },
       extract_failed: { title: "Couldn't unpack the installer", body: () => "Antivirus software may have blocked it. Allow it and try again, or download a fresh copy." },
       payload_exit: { title: "The install didn't finish", body: (detail) => `The installer quit early with code ${detail}.` },
       verify_failed: { title: "The install didn't finish", body: () => "The installer reported success, but the check afterwards failed. The failed items are below." },

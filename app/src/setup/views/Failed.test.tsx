@@ -107,6 +107,7 @@ describe("原因", () => {
     ["disk_full", "change_location", "os error 112", "磁盘空间不足", "请释放磁盘空间或选择其他磁盘后重试。"],
     ["disk_full", "retry", "os error 112", "磁盘空间不足", "已有安装的位置无法更改。请释放磁盘空间后重试。"],
     ["extract_failed", "retry", "os error 225", "无法解压安装包", "安装包可能已被杀毒软件拦截。请在杀毒软件中放行后重试，或重新下载安装包。"],
+    ["exe_in_use", "retry", `E:\\${APP_NAME_EN}\\${APP_NAME_EN}.exe：某个程序（进程 7）`, "程序文件被占用", `另一个程序正在使用${APP_NAME}的程序文件，无法覆盖。请关闭该程序后重试，占用情况见下方。`],
     ["payload_exit", "retry", "2", "安装未完成", "安装程序提前退出，返回码 2。"],
     ["verify_failed", "retry", "uninstall.exe missing", "安装未完成", "安装程序报告成功，但安装后检查未通过。未通过的项目见下方。"],
   ])("%s，退路 %s", (code, recovery, detail, title, body) => {
@@ -318,6 +319,7 @@ describe("接上流程", () => {
   it.each<[FailureCode, boolean]>([
     ["dir_unwritable", false],
     ["disk_full", false],
+    ["exe_in_use", false],
     ["extract_failed", false],
     ["payload_exit", true],
     ["verify_failed", true],

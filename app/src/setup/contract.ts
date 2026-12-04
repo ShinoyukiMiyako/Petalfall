@@ -104,7 +104,7 @@ export interface Progress {
   slow: boolean;
 }
 
-export type FailureCode = "dir_unwritable" | "disk_full" | "extract_failed" | "payload_exit" | "verify_failed";
+export type FailureCode = "dir_unwritable" | "disk_full" | "exe_in_use" | "extract_failed" | "payload_exit" | "verify_failed";
 
 export interface Failure {
   code: FailureCode;
@@ -115,6 +115,7 @@ export interface Failure {
 const FAILURE_CODES: Readonly<Record<FailureCode, true>> = {
   dir_unwritable: true,
   disk_full: true,
+  exe_in_use: true,
   extract_failed: true,
   payload_exit: true,
   verify_failed: true,

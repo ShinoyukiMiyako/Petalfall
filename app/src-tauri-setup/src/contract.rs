@@ -191,6 +191,8 @@ pub struct Progress {
 pub enum FailureCode {
     DirUnwritable,
     DiskFull,
+    /// 登记目录里的主程序正被别的进程开着，载荷没有启动。
+    ExeInUse,
     ExtractFailed,
     PayloadExit,
     VerifyFailed,
@@ -798,6 +800,7 @@ mod tests {
         for (code, name) in [
             (FailureCode::DirUnwritable, "dir_unwritable"),
             (FailureCode::DiskFull, "disk_full"),
+            (FailureCode::ExeInUse, "exe_in_use"),
             (FailureCode::ExtractFailed, "extract_failed"),
             (FailureCode::PayloadExit, "payload_exit"),
             (FailureCode::VerifyFailed, "verify_failed"),
