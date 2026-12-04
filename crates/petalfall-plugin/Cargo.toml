@@ -15,8 +15,8 @@ tracing = "0.1"
 semver = "1"
 # 联网与打开网址的地址解析、主机比对。
 url = "2"
-# 沙箱里的执行步骤放进阻塞线程池，宿主调用在异步一侧等；插件目录下的文件读写（fs）。
-tokio = { version = "1", default-features = false, features = ["rt", "sync", "fs", "time"] }
+# 沙箱里的执行步骤放进阻塞线程池，宿主调用在异步一侧等；插件目录下的文件读写（fs）；分派里等取消用 select!（macros）。
+tokio = { version = "1", default-features = false, features = ["rt", "sync", "fs", "time", "macros"] }
 # 按发布通道判定本构建有没有插件系统。
 petalfall-release = { path = "../petalfall-release" }
 # 插件包的包内路径与整合包共用同一套校验（validate_relative_path）。
