@@ -107,6 +107,7 @@ export const PUBLISH_COPY = {
       scripts: "脚本（scripts）",
       resourcepacks: "资源包（resourcepacks）",
       shaderpacks: "光影（shaderpacks）",
+      tacz: "TaCZ 枪包（tacz）",
       "options.txt": "游戏设置（options.txt）",
       "optionsof.txt": "OptiFine 设置（optionsof.txt）",
       "optionsshaders.txt": "光影设置（optionsshaders.txt）",

@@ -415,8 +415,8 @@ describe("发布假后端：6 条命令场景", () => {
       destination: "D:\\Out\\restricted",
     });
     expect(outcome.platform_files).toBe(3);
-    expect(outcome.owner_files).toBe(6);
-    expect(outcome.new_files).toBe(6);
+    expect(outcome.owner_files).toBe(7);
+    expect(outcome.new_files).toBe(7);
   });
 });
 
@@ -731,6 +731,27 @@ describe("发布弹窗界面与交互", () => {
     await flush();
     expect(textOf(dialog())).toContain("共 0 个文件");
     expect(textOf(dialog())).not.toContain("作者不允许启动器直接下载");
+  });
+
+  it("实例有 TaCZ 枪包时纳入目录里有「TaCZ 枪包（tacz）」一行，默认纳入且受管，取消勾选后其中的文件不再计入", async () => {
+    await openInstanceAndModal();
+    clickEl(dialog().querySelector<HTMLElement>('[role="tab"]:nth-child(2)')!);
+
+    const taczRow = () => button("TaCZ 枪包（tacz）", dialog());
+    const taczPolicy = () => button("tacz 的同步策略", dialog());
+    expect(taczRow().getAttribute("aria-checked")).toBe("true");
+    expect(textOf(taczRow().closest("li")!)).toContain("1 个文件 · 120 MB");
+    expect(textOf(taczPolicy())).toBe("受管（managed）");
+    expect(textOf(dialog())).toContain("共 10 个文件 · 来自平台 3 个 · 自己托管 7 个");
+    clickEl(button("展开文件清单", dialog()));
+    expect(textOf(dialog())).toContain("tacz/[Tacz1.1.7+]CIBR_GunsPack_v0.3_1.1.7.zip");
+
+    clickEl(taczRow());
+    await flush();
+    expect(taczRow().getAttribute("aria-checked")).toBe("false");
+    expect(taczPolicy().disabled).toBe(true);
+    expect(textOf(dialog())).toContain("共 9 个文件 · 来自平台 3 个 · 自己托管 6 个");
+    expect(textOf(dialog())).not.toContain("tacz/[Tacz1.1.7+]CIBR_GunsPack_v0.3_1.1.7.zip");
   });
 
   it("预览里没有作者不允许第三方分发的 CurseForge 文件时不显示说明", async () => {

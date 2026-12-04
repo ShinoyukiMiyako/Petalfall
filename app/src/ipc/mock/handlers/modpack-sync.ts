@@ -556,6 +556,8 @@ function policyOf(path: string): Policy {
   const slash = lower.indexOf("/");
   if (slash === -1) return SEED_FILES.has(lower) ? "seed" : "other";
   const top = lower.slice(0, slash);
+  // tacz/ 只有直接放着的枪包受管：目录里其余的分不清是不是 TaCZ 自己写、会重写的，按其余路径只补不覆盖。
+  if (top === "tacz") return !lower.slice(slash + 1).includes("/") && lower.endsWith(".zip") ? "managed" : "other";
   if (top === "mods" || top === "kubejs" || top === "scripts") return "managed";
   if (top === "config" || top === "defaultconfigs" || top === "resourcepacks" || top === "shaderpacks") return "soft";
   return "other";

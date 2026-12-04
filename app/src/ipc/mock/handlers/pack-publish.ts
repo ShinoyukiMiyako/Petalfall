@@ -92,6 +92,7 @@ function defaultEntries(): PublishDirDto[] {
     { entry: "scripts", policy: "managed", allowed: dirAllowed, files: 0, bytes: 0, included: false },
     { entry: "resourcepacks", policy: "soft", allowed: dirAllowed, files: 1, bytes: 2 * MB, included: true },
     { entry: "shaderpacks", policy: "soft", allowed: dirAllowed, files: 1, bytes: 512 * KB, included: false },
+    { entry: "tacz", policy: "managed", allowed: dirAllowed, files: 1, bytes: 120 * MB, included: true },
     { entry: "options.txt", policy: "seed", allowed: rootAllowed, files: 1, bytes: 4 * KB, included: true },
     { entry: "optionsof.txt", policy: "seed", allowed: rootAllowed, files: 0, bytes: 0, included: false },
     { entry: "optionsshaders.txt", policy: "seed", allowed: rootAllowed, files: 0, bytes: 0, included: false },
@@ -111,6 +112,7 @@ function defaultFiles(): PublishFileDto[] {
     { path: "kubejs/server_scripts/recipes.js", size: 6 * KB, source: "owner", group: null, restricted: false },
     { path: "resourcepacks/lotus-ui.zip", size: 2 * MB, source: "owner", group: null, restricted: false },
     { path: "shaderpacks/complementary.zip", size: 512 * KB, source: "platform", group: null, restricted: false },
+    { path: "tacz/[Tacz1.1.7+]CIBR_GunsPack_v0.3_1.1.7.zip", size: 120 * MB, source: "owner", group: null, restricted: false },
     { path: "options.txt", size: 4 * KB, source: "owner", group: null, restricted: false },
     { path: "servers.dat", size: 2 * KB, source: "owner", group: null, restricted: false },
   ];
