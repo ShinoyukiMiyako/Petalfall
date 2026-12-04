@@ -700,6 +700,27 @@ mod tests {
         }
     }
 
+    // 主线程的栈保留量由 build.rs 经 /STACK 交给链接器。少了它主线程只有 1 MB 栈，前端调一条 future 大的命令
+    // （比如启动前的整合包检查）就栈溢出，整个进程退出。测试程序与 Petalfall.exe 带的是同一条链接参数。
+    #[cfg(windows)]
+    #[test]
+    fn the_main_thread_reserves_8_mib_of_stack() {
+        use std::io::Read as _;
+        let mut head = [0u8; 4096];
+        std::fs::File::open(std::env::current_exe().expect("取测试程序的路径"))
+            .expect("打开测试程序")
+            .read_exact(&mut head)
+            .expect("读 PE 头");
+        let pe = u32::from_le_bytes(head[0x3C..0x40].try_into().unwrap()) as usize;
+        assert_eq!(&head[pe..pe + 4], b"PE\0\0");
+        // 可选头紧跟 4 字节签名与 20 字节文件头；PE32+ 的 SizeOfStackReserve 在可选头偏移 72 处。
+        let optional = pe + 24;
+        assert_eq!(head[optional..optional + 2], [0x0B, 0x02], "应是 PE32+");
+        let at = optional + 72;
+        let reserve = u64::from_le_bytes(head[at..at + 8].try_into().unwrap());
+        assert_eq!(reserve, 8 * 1024 * 1024);
+    }
+
     // 许可证只在根 Cargo.toml 的 [workspace.package] 写一次；关于页显示的 APP_LICENSE 引用不到
     // Cargo 元数据，由这条测试钉住两边相同，也拦住新加的 crate 忘了继承、各写各的。
     #[test]
