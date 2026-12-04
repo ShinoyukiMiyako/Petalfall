@@ -47,8 +47,10 @@ pub const INDEX_ENDPOINTS: [&str; 2] = [
 ];
 
 /// 索引公钥（minisign 公钥的 base64 那一行），任一把验过即可：多编一把就是给备用钥留的位置。
-/// 由项目主人生成索引签名钥后填进来；空着时不联网，取索引一律报索引不可用。
-pub const INDEX_PUBLIC_KEYS: &[&str] = &[];
+/// 空着时不联网，取索引一律报索引不可用。现在这一把的密钥号是 D4C1ECB472573FE1，与索引仓库的 `keys/index.pub` 是同一把：
+/// 它编在每个已装的程序里，换掉之后旧版本就不认新索引，要换钥先把新钥加进来发一版、再撤旧钥。
+pub const INDEX_PUBLIC_KEYS: &[&str] =
+    &["RWThP1dytOzB1Bd+A0uIKXbxoD7Xt+jfWg+gjc4CR1kjWezt6J6WWPdc"];
 
 /// 插件包只从这几个主机下载，与自更新的分发主机同一批。
 pub const PACKAGE_HOSTS: [&str; 4] = [
@@ -876,6 +878,13 @@ mod tests {
             ]
         );
         assert!(official.https_only);
+        assert_eq!(
+            official.public_keys,
+            ["RWThP1dytOzB1Bd+A0uIKXbxoD7Xt+jfWg+gjc4CR1kjWezt6J6WWPdc"]
+        );
+        for key in &official.public_keys {
+            sign::key_sha256(key).expect("编进程序的索引公钥都是合法的 minisign 公钥");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
