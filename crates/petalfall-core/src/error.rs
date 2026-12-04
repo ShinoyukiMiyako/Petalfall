@@ -372,7 +372,7 @@ pub enum CoreError {
     #[error("整合包校验值不符：链接要求前缀 {expected}，实际为 {actual}")]
     PackHashMismatch { expected: String, actual: String },
     /// 远程开关暂停了对应范围的整合包跟随或更新。`scope`："auto" | "apply" | "source"。
-    #[error("整合包更新当前已暂停（{scope}）")]
+    #[error("{}", updates_suspended_message(scope, *platform))]
     PackUpdatesSuspended {
         scope: &'static str,
         platform: Option<petalfall_modplatform::Platform>,
@@ -380,8 +380,8 @@ pub enum CoreError {
     /// 开启自动更新时，玩家确认的预览内容与此刻重新计算的不一致。
     #[error("实例 {id} 的自动更新预览已过期，请重新确认")]
     PackPreviewStale { id: String },
-    /// 目标整合包工程、版本或文件命中吊销列表。`scope`："project" | "version" | "file"。
-    #[error("实例 {id} 关联的整合包已被吊销（{scope}）")]
+    /// 目标整合包工程、版本、文件或签名密钥命中吊销列表。`scope`："project" | "version" | "file" | "signer"。
+    #[error("{}", revoked_message(id, scope))]
     PackRevoked { id: String, scope: &'static str },
     /// 自托管签名整合包订阅与发布错误。
     #[error(transparent)]
@@ -474,6 +474,35 @@ fn upgrade_revert_failed_message(
         (true, true) => format!(
             "升级实例「{id}」已取消，实例已退回升级前的版本，但未能清除未完成标记：{revert_text}"
         ),
+    }
+}
+
+/// [`CoreError::PackUpdatesSuspended`] 的报文。`scope` 是给前端分支的稳定码，报文按它说清暂停的是哪一类更新。
+fn updates_suspended_message(
+    scope: &str,
+    platform: Option<petalfall_modplatform::Platform>,
+) -> String {
+    match (scope, platform) {
+        ("auto", _) => "整合包自动更新当前已暂停".to_owned(),
+        ("apply", _) => "所有整合包更新当前已暂停".to_owned(),
+        ("source", Some(platform)) => {
+            format!("{} 整合包的更新当前已暂停", platform.display_name())
+        }
+        ("source", None) => "此来源的整合包更新当前已暂停".to_owned(),
+        // 新加的范围漏了这里时照写原码，排查时仍看得出是哪一种
+        (other, _) => format!("整合包更新当前已暂停（{other}）"),
+    }
+}
+
+/// [`CoreError::PackRevoked`] 的报文。`scope` 是给前端分支的稳定码，报文按它说清吊销的是哪一层。
+fn revoked_message(id: &str, scope: &str) -> String {
+    match scope {
+        "project" => format!("实例 {id} 关联的整合包已被整体吊销"),
+        "version" => format!("实例 {id} 关联的整合包版本已被吊销"),
+        "file" => format!("实例 {id} 关联的整合包中有文件已被吊销"),
+        "signer" => format!("实例 {id} 关联的整合包签名密钥已被吊销"),
+        // 新加的范围漏了这里时照写原码，排查时仍看得出是哪一种
+        other => format!("实例 {id} 关联的整合包已被吊销（{other}）"),
     }
 }
 
@@ -869,5 +898,40 @@ mod tests {
             assert!(!err.is_cancelled());
             assert!(!err.to_string().is_empty());
         }
+    }
+
+    #[test]
+    fn suspended_and_revoked_messages_describe_scope_in_chinese() {
+        let suspended =
+            |scope, platform| CoreError::PackUpdatesSuspended { scope, platform }.to_string();
+        assert_eq!(suspended("auto", None), "整合包自动更新当前已暂停");
+        assert_eq!(suspended("apply", None), "所有整合包更新当前已暂停");
+        assert_eq!(
+            suspended("source", Some(petalfall_modplatform::Platform::CurseForge)),
+            "CurseForge 整合包的更新当前已暂停"
+        );
+        assert_eq!(
+            suspended("source", Some(petalfall_modplatform::Platform::Modrinth)),
+            "Modrinth 整合包的更新当前已暂停"
+        );
+        assert_eq!(suspended("source", None), "此来源的整合包更新当前已暂停");
+
+        let revoked = |scope| {
+            CoreError::PackRevoked {
+                id: "樱花生存".into(),
+                scope,
+            }
+            .to_string()
+        };
+        assert_eq!(revoked("project"), "实例 樱花生存 关联的整合包已被整体吊销");
+        assert_eq!(revoked("version"), "实例 樱花生存 关联的整合包版本已被吊销");
+        assert_eq!(
+            revoked("file"),
+            "实例 樱花生存 关联的整合包中有文件已被吊销"
+        );
+        assert_eq!(
+            revoked("signer"),
+            "实例 樱花生存 关联的整合包签名密钥已被吊销"
+        );
     }
 }
