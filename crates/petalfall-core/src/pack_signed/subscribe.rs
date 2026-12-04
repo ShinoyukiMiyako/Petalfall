@@ -783,7 +783,7 @@ impl Petalfall {
         Ok(Some(status))
     }
 
-    /// 切换签名档实例的例行更新模式（自动或每次先问）。
+    /// 切换签名档实例的例行更新模式（自动或每次先问）；切到自动（含「恢复自动更新」）同时解除暂停。
     pub async fn set_signed_mode_with(
         &self,
         id: &str,
@@ -796,6 +796,11 @@ impl Petalfall {
             .await?
             .ok_or_else(|| SignedSyncError::NotSubscribed(id.to_owned()))?;
         binding.mode = mode;
+        // 选「自动更新」就是要求恢复例行更新，留着暂停会让启动与检查继续跳过取清单；与平台整合包开启自动跟随时
+        // 清暂停一致。切到「每次先问」只换确认方式，回到上一版留下的暂停保留到明确恢复。
+        if mode == SignedMode::Auto {
+            binding.paused = false;
+        }
         write_binding(&version_dir, &binding).await?;
         load_status(&version_dir, &binding, is_revoked, None).await
     }
@@ -3342,6 +3347,68 @@ mod tests {
         assert!(status_after_rb.paused);
         assert_eq!(status_after_rb.state, SignedState::Paused);
         assert_eq!(status_after_rb.applied_serial, Some(1));
+
+        let (server_ref, facade_ref, switches_ref) = (&server, &facade, &switches);
+        let manifest_requests = move || async move {
+            server_ref
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .filter(|req| req.url.path() == "/pack/manifest.json")
+                .count()
+        };
+        let gate_full = move || async move {
+            facade_ref
+                .pack_gate(
+                    "全链路实例",
+                    GateMode::Full,
+                    GateInputs {
+                        revocations: None,
+                        switches: switches_ref,
+                        cached_latest: None,
+                        platform_unreachable: None,
+                    },
+                )
+                .await
+                .unwrap()
+        };
+
+        // 暂停期间启动前检查不取清单，直接放行。
+        let fetched_before = manifest_requests().await;
+        let paused_gate = gate_full().await;
+        assert!(
+            matches!(paused_gate.verdict, PackGateVerdict::Proceed { .. }),
+            "暂停期间应直接放行，实际为 {:?}",
+            paused_gate.verdict
+        );
+        assert_eq!(manifest_requests().await, fetched_before);
+
+        // 只切到「每次先问」不算恢复，暂停保留。
+        let asked = facade
+            .set_signed_mode_with("全链路实例", SignedMode::Ask, &no_revocation)
+            .await
+            .unwrap();
+        assert_eq!(asked.mode, SignedMode::Ask);
+        assert!(asked.paused);
+        assert_eq!(asked.state, SignedState::Paused);
+
+        // 「恢复自动更新」清掉暂停，随后的检查重新取清单并给出第 2 版。
+        let resumed = facade
+            .set_signed_mode_with("全链路实例", SignedMode::Auto, &no_revocation)
+            .await
+            .unwrap();
+        assert_eq!(resumed.mode, SignedMode::Auto);
+        assert!(!resumed.paused);
+        assert_eq!(resumed.state, SignedState::UpdateAvailable);
+        assert!(!read_binding(&version_dir).await.unwrap().unwrap().paused);
+
+        let resumed_gate = gate_full().await;
+        assert!(manifest_requests().await > fetched_before);
+        match resumed_gate.verdict {
+            PackGateVerdict::Update { version_id, .. } => assert_eq!(version_id, "signed-1-2"),
+            other => panic!("恢复自动更新后应重新给出第 2 版，实际为 {other:?}"),
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

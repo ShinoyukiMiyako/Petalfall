@@ -634,7 +634,8 @@ pub(crate) async fn get_signed_status_with(
     Ok(status.map(Into::into))
 }
 
-/// 切换签名档实例的例行更新模式（自动或每次先问）。
+/// 切换签名档实例的例行更新模式（自动或每次先问）；切到自动更新（含「恢复自动更新」）同时解除暂停，
+/// 切到每次先问时暂停保留。
 #[tauri::command]
 pub async fn set_signed_mode(
     id: String,
