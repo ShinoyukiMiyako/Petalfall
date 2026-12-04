@@ -3676,6 +3676,142 @@ mod tests {
         assert_eq!(status.applied_serial, Some(1));
     }
 
+    /// 声明了 tacz@1 的清单：预览把服主自己提供的枪包算进文件数与字节数，但不逐个列名；订阅后枪包原样落在实例的
+    /// tacz/ 下、记成受管；启动前检查对同一版放行，服主换了枪包时给出更新。枪包以压缩包头开头，签名文件照样放。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn tacz_gun_packs_subscribe_as_managed_files_and_update_at_launch() {
+        use crate::pack_gate::{GateInputs, GateMode, PackGateVerdict, SignedCheck};
+        use crate::revocation::SwitchState;
+
+        const GUN_PACK: &str = "tacz/[Tacz1.1.7+]CIBR_GunsPack_v0.3_1.1.7.zip";
+
+        let server = MockServer::start().await;
+        let modrinth = MockServer::start().await;
+        mount_minimal_vanilla(&server, "1.21.1").await;
+        let key = generate_key("pass").unwrap();
+        let manifest_url = Url::parse(&format!("{}/tacz/manifest.json", server.uri())).unwrap();
+
+        let jar = b"server-core-jar".as_slice();
+        let gun_v1 = b"PK\x03\x04gun-pack-v1".as_slice();
+        let file = |path: &str, bytes: &[u8]| {
+            json!({
+                "path": path,
+                "sha256": sha256_hex_bytes(bytes),
+                "size": bytes.len()
+            })
+        };
+        let payload = |serial: u64, gun: &[u8]| {
+            json!({
+                "format": "petalfall-sync",
+                "requires": ["sync@1", "tacz@1"],
+                "pack": { "id": "tacz-pack", "name": "枪包测试服" },
+                "release": { "epoch": 1, "serial": serial, "version": format!("1.0.{serial}") },
+                "game": { "minecraft": "1.21.1" },
+                "files_base": format!("{}/files/", server.uri()),
+                "files": [file("mods/server-core.jar", jar), file(GUN_PACK, gun)]
+            })
+        };
+        for bytes in [jar, gun_v1] {
+            let sha256 = sha256_hex_bytes(bytes);
+            Mock::given(method("GET"))
+                .and(path(format!("/files/{}/{sha256}", &sha256[..2])))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.to_vec()))
+                .mount(&server)
+                .await;
+        }
+        let (bytes_v1, sig_v1) =
+            sign_manifest_json(&manifest_url, &key, "pass", &payload(1, gun_v1));
+        mount_signed_manifest(&server, "/tacz/manifest.json", bytes_v1, sig_v1).await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = test_facade(dir.path(), &modrinth.uri())
+            .with_manifest_url(format!("{}/mc/version_manifest_v2.json", server.uri()));
+        let link = super::super::link::subscription_link(&manifest_url, &key.public);
+
+        let preview = facade
+            .preview_signed_subscription_with(&link, &no_revocation)
+            .await
+            .unwrap();
+        assert_eq!(preview.platform_files.count, 0);
+        assert_eq!(preview.owner_files.count, 2);
+        assert_eq!(preview.owner_files.bytes, (jar.len() + gun_v1.len()) as u64);
+        assert_eq!(
+            preview
+                .owner_files
+                .jars
+                .iter()
+                .map(|listed| listed.path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["mods/server-core.jar"]
+        );
+
+        let prepared = facade
+            .prepare_signed_subscription_with(
+                &SubscribeSignedRequest {
+                    link,
+                    digest: preview.digest,
+                    name: Some("枪包实例".into()),
+                    groups: vec![],
+                    pin_servers: vec![],
+                    mode: SignedMode::Auto,
+                },
+                &no_revocation,
+            )
+            .await
+            .unwrap();
+        let version_dir = facade
+            .execute_signed_subscription(prepared, None, "task-tacz-sub", None)
+            .await
+            .unwrap()
+            .version_dir;
+        assert_eq!(std::fs::read(version_dir.join(GUN_PACK)).unwrap(), gun_v1);
+        let ledger = load_state(&version_dir).await.unwrap().unwrap();
+        let recorded = ledger
+            .files
+            .iter()
+            .find(|file| file.path == GUN_PACK)
+            .expect("枪包应记进账本");
+        assert_eq!(recorded.policy, Lenient::Known(FilePolicy::Managed));
+        assert_eq!(recorded.provenance, Lenient::Known(Provenance::Bundled));
+
+        let switches = SwitchState::default();
+        let (facade_ref, switches_ref) = (&facade, &switches);
+        let gate = move || async move {
+            facade_ref
+                .pack_gate(
+                    "枪包实例",
+                    GateMode::Full,
+                    GateInputs {
+                        revocations: None,
+                        switches: switches_ref,
+                        cached_latest: None,
+                        platform_unreachable: None,
+                    },
+                )
+                .await
+                .unwrap()
+                .verdict
+        };
+        // 取到了清单、比过版本才放行，不是连不上时的放行。
+        assert_eq!(
+            gate().await,
+            PackGateVerdict::Proceed {
+                notice: None,
+                signed: Some(SignedCheck::default()),
+            }
+        );
+
+        let gun_v2 = b"PK\x03\x04gun-pack-v2".as_slice();
+        let (bytes_v2, sig_v2) =
+            sign_manifest_json(&manifest_url, &key, "pass", &payload(2, gun_v2));
+        server.reset().await;
+        mount_signed_manifest(&server, "/tacz/manifest.json", bytes_v2, sig_v2).await;
+        match gate().await {
+            PackGateVerdict::Update { version_id, .. } => assert_eq!(version_id, "signed-1-2"),
+            other => panic!("服主换了枪包应给出更新，实际为 {other:?}"),
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn initial_subscribe_revoked_file_and_host_refusal_clean_up_instance_dir() {
         use crate::revocation::{RevocationList, RevokedHash};
