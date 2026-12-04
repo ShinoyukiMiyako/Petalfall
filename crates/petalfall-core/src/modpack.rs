@@ -1646,7 +1646,18 @@ impl Petalfall {
     ) -> Result<()> {
         let pool = self.download_pool_reporting(events);
         loop {
-            let tasks = pending.iter().map(|r| r.task.clone()).collect();
+            // 还有备用地址可换的文件失败了立刻换，不在同一个地址上多等几轮收尾重试。
+            let tasks = pending
+                .iter()
+                .map(|r| {
+                    let task = r.task.clone();
+                    if r.fallbacks.is_empty() {
+                        task
+                    } else {
+                        task.without_tail_retry()
+                    }
+                })
+                .collect();
             let report = pool.download_all(tasks, None).await?;
             if report.failures.is_empty() {
                 return Ok(());

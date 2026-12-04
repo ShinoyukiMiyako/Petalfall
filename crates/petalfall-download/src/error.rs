@@ -160,6 +160,37 @@ impl Error {
         }
     }
 
+    /// 这次失败是不是隔一会儿再下可能就好的网络故障：连接超时、连接被重置、读超时、读到一半断开、
+    /// 5xx（含 408、429）、终点过慢。批量池据此决定整批收尾时要不要把这个文件再跑一轮。
+    ///
+    /// 与 [`RetryableError::is_retryable`] 不同：那是同一个源上要不要立刻再试，内容校验不符也算（重下一遍
+    /// 可能就对了）。到整批收尾时这个文件已在每个源上试满，内容仍不对就是源上的文件与清单不符，过几秒再下
+    /// 也一样。组合错误按里面那次真实失败判断，取法同 [`Error::http_status`]：多源耗尽只留了最后一个源的错误，
+    /// 前面的源回 4xx、最后一个源连不上时照样再跑一轮，反过来则不跑。
+    pub(crate) fn is_transient_network(&self) -> bool {
+        match self {
+            Error::AllSourcesExhausted { last, .. } => last.is_transient_network(),
+            Error::ChunkedFallbackFailed { fallback, .. } => fallback.is_transient_network(),
+            // 传输层错误与状态码的分级同单源重试。
+            Error::Request { .. } | Error::Status { .. } => self.is_retryable(),
+            Error::IncompleteBody { .. } | Error::SlowEndpoint { .. } => true,
+            // 哈希与大小不符是内容问题；本地 IO 与配置类错误不是网络故障；Range 不支持是源的能力；
+            // 其余是确定性拒绝或终态。
+            Error::Base(_)
+            | Error::SizeMismatch { .. }
+            | Error::RangeUnsupported { .. }
+            | Error::TaskJoin(_)
+            | Error::Internal { .. }
+            | Error::Cancelled
+            | Error::CredentialRejected { .. }
+            | Error::InvalidCredential { .. }
+            | Error::TooManyRedirects { .. }
+            | Error::HostRefused { .. }
+            | Error::TooLarge { .. }
+            | Error::PolicyConflict { .. } => false,
+        }
+    }
+
     /// 这次失败是不是哪个平台拒绝了下载密钥：自身，或多源耗尽、分片回退里包着的那次拒绝。
     /// 命令层据此给出「换一个可用的密钥」的提示，而不是笼统的下载失败。
     pub fn credential_rejection(&self) -> Option<CredentialRealm> {
@@ -513,6 +544,82 @@ mod tests {
             .is_host_fault(),
             "没有状态码的失败算主机故障"
         );
+    }
+
+    #[test]
+    fn only_network_failures_earn_another_round() {
+        let status = |status| Error::Status {
+            url: "http://x/a".into(),
+            status,
+        };
+        let exhausted = |last: Error| Error::AllSourcesExhausted {
+            url: "http://x/a".into(),
+            last: Box::new(last),
+        };
+        let fallback = |chunked: Error, fallback: Error| Error::ChunkedFallbackFailed {
+            url: "http://x/a".into(),
+            chunked: Box::new(chunked),
+            fallback: Box::new(fallback),
+        };
+        let truncated = || Error::IncompleteBody {
+            url: "http://x/a".into(),
+            expected: 10,
+            actual: 3,
+        };
+
+        assert!(exhausted(status(503)).is_transient_network());
+        assert!(exhausted(status(429)).is_transient_network());
+        assert!(exhausted(truncated()).is_transient_network());
+        assert!(
+            exhausted(fallback(status(404), status(502))).is_transient_network(),
+            "按回退阶段那次失败判断"
+        );
+        assert!(
+            !exhausted(fallback(status(503), status(404))).is_transient_network(),
+            "回退阶段 404 即这个源没有文件"
+        );
+        assert!(!exhausted(status(404)).is_transient_network());
+        assert!(!exhausted(rejected()).is_transient_network());
+
+        let hash = Error::Base(petalfall_base::Error::HashMismatch {
+            algorithm: "SHA-1",
+            expected: "aa".into(),
+            actual: "bb".into(),
+        });
+        assert!(hash.is_retryable(), "同一个源上值得立刻重下");
+        assert!(
+            !exhausted(hash).is_transient_network(),
+            "每个源都试满后仍不符，过几秒再下也一样"
+        );
+        let size = Error::SizeMismatch {
+            url: "http://x/a".into(),
+            expected: 10,
+            actual: 11,
+        };
+        assert!(!exhausted(size).is_transient_network());
+        assert!(
+            !exhausted(Error::HostRefused {
+                url: "https://evil.example/a".into(),
+                reason: petalfall_base::net_guard::HostRefusal::NotAllowed {
+                    host: "evil.example".into(),
+                },
+            })
+            .is_transient_network()
+        );
+        assert!(
+            !Error::TooLarge {
+                url: "http://x/a".into(),
+                limit: 1,
+            }
+            .is_transient_network()
+        );
+        assert!(
+            !Error::PolicyConflict {
+                url: "http://x/a".into(),
+            }
+            .is_transient_network()
+        );
+        assert!(!Error::Cancelled.is_transient_network());
     }
 
     #[test]

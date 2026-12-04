@@ -133,6 +133,15 @@ impl ProgressReporter {
         self.inner.publish();
     }
 
+    /// 一次标记 `n` 个文件结束并推送一次快照。批量池收尾时用它补记先前因可能重试而没计的失败文件。
+    pub(crate) fn finish_files(&self, n: u64) {
+        if n == 0 {
+            return;
+        }
+        self.inner.finished.fetch_add(n, Ordering::Relaxed);
+        self.inner.publish();
+    }
+
     /// 主动推送一次当前快照（用于开始时把 `total` 先发给观察者）。
     pub(crate) fn publish(&self) {
         self.inner.publish();

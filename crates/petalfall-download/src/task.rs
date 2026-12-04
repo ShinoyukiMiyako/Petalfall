@@ -30,6 +30,9 @@ pub struct DownloadTask {
     pub host_policy: Option<Arc<HostPolicy>>,
     /// 大小未知时的硬上限（取清单这类文件）；`size` 已知时 `size` 本身就是硬上限。
     pub size_limit: Option<u64>,
+    /// 批量池收尾重试时算不算上它，默认算。调用方手里还有别的地址可换时关掉：在同一个地址上多等几轮，
+    /// 不如失败了立刻换地址。
+    pub tail_retry: bool,
 }
 
 impl DownloadTask {
@@ -44,6 +47,7 @@ impl DownloadTask {
             credential: None,
             host_policy: None,
             size_limit: None,
+            tail_retry: true,
         }
     }
 
@@ -80,6 +84,12 @@ impl DownloadTask {
     /// 附加大小未知时的硬上限（字节）。
     pub fn with_size_limit(mut self, limit: u64) -> Self {
         self.size_limit = Some(limit);
+        self
+    }
+
+    /// 批量池收尾重试时不算它，见 [`DownloadTask::tail_retry`]。
+    pub fn without_tail_retry(mut self) -> Self {
+        self.tail_retry = false;
         self
     }
 }

@@ -1190,6 +1190,7 @@ mod tests {
                 credential: None,
                 host_policy: None,
                 size_limit: None,
+                tail_retry: true,
             }
         );
         server.verify().await;
