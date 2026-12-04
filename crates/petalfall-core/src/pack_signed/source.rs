@@ -873,6 +873,8 @@ impl Petalfall {
 
         let version_id = signed_version_id(&target_signed.manifest.release.stamp);
         let version_label = signed_version_label(&target_signed.manifest);
+        // 「未能核对」按当前版本启动，通知里要写已应用的版本，不是没装上的目标版本。
+        let current_label = applied_version_label(&active_binding, local_ledger.as_ref());
 
         let planned = match tokio::time::timeout(
             plan_budget,
@@ -891,10 +893,7 @@ impl Petalfall {
                 return Ok(GateResult {
                     verdict: PackGateVerdict::Proceed {
                         notice: Some(PackGateNotice::NotVerified {
-                            version_label: fallback_version_label(
-                                &active_binding,
-                                Some(&target_signed),
-                            ),
+                            version_label: current_label,
                         }),
                         signed: Some(SignedCheck {
                             confirm: Vec::new(),
@@ -915,10 +914,7 @@ impl Petalfall {
                 return Ok(GateResult {
                     verdict: PackGateVerdict::Proceed {
                         notice: Some(PackGateNotice::NotVerified {
-                            version_label: fallback_version_label(
-                                &active_binding,
-                                Some(&target_signed),
-                            ),
+                            version_label: current_label,
                         }),
                         signed: Some(SignedCheck {
                             confirm: Vec::new(),
@@ -939,7 +935,9 @@ impl Petalfall {
             clear_signed_host_confirmation(dir);
             return Ok(GateResult {
                 verdict: PackGateVerdict::Proceed {
-                    notice: Some(PackGateNotice::NotVerified { version_label }),
+                    notice: Some(PackGateNotice::NotVerified {
+                        version_label: current_label,
+                    }),
                     signed: Some(SignedCheck {
                         confirm: Vec::new(),
                         block: None,
@@ -1169,6 +1167,18 @@ fn fallback_version_label(binding: &SignedBinding, seen: Option<&SignedManifest>
         .unwrap_or_else(|| "#0".to_owned())
 }
 
+/// 当前已应用版本的称呼。订阅记录只存纪元与序号，版本号要从账本（对齐时写下的 `pack.version`）取；
+/// 账本记的不是已应用的那一版或没有版本号时按 `#<serial>`。
+fn applied_version_label(binding: &SignedBinding, ledger: Option<&SyncState>) -> String {
+    let applied_id = binding.applied.as_ref().map(signed_version_id);
+    ledger
+        .and_then(|state| state.pack.version.as_ref())
+        .filter(|version| applied_id.as_deref() == Some(version.version_id.as_str()))
+        .and_then(|version| version.version_number.clone())
+        .filter(|label| !label.trim().is_empty())
+        .unwrap_or_else(|| fallback_version_label(binding, None))
+}
+
 async fn has_missing_managed_files(dir: &Path, ledger: &SyncState) -> Result<bool> {
     let managed: Vec<_> = ledger
         .files
@@ -1191,14 +1201,21 @@ async fn has_missing_managed_files(dir: &Path, ledger: &SyncState) -> Result<boo
 #[cfg(test)]
 mod tests {
     use petalfall_base::minisign::{GeneratedKey, generate_key, sign_detached};
+    use petalfall_instance::{IsolationPolicy, PETALFALL_META_DIR};
     use petalfall_modpack::sync_manifest::{
         open_signed_manifest, parse_sync_manifest, trusted_comment_for,
     };
     use serde_json::json;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
     use crate::config::PetalfallConfig;
     use crate::pack_signed::BINDING_SCHEMA;
+    use crate::pack_sync::store::{
+        Established, HashSource, Lenient, PackRecord, SYNC_STATE_FORMAT, save_state,
+    };
+    use crate::revocation::RevokedHash;
 
     const PASS: &str = "source-test-pass";
     const SHA256_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -1493,5 +1510,160 @@ mod tests {
                 .admits(&Url::parse("http://192.168.1.20:8000/lan.jar").unwrap())
                 .is_err()
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn not_verified_notice_names_applied_version_not_target() {
+        const INSTANCE: &str = "Lotus";
+        const BAD_SHA1: &str = "1111111111111111111111111111111111111111";
+
+        /// 已应用 1.0.0（#1）的实例对着服务器上的 1.1.0（#2）跑一次启动前检查。
+        async fn run_gate(
+            url: &Url,
+            key: &SignerKey,
+            isolation: IsolationPolicy,
+            revocations: Option<&RevocationList>,
+        ) -> PackGateVerdict {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut petalfall = facade(tmp.path());
+            petalfall.set_isolation_policy(isolation);
+            let dir = tmp.path().join("mc").join("versions").join(INSTANCE);
+            tokio::fs::create_dir_all(dir.join(PETALFALL_META_DIR))
+                .await
+                .unwrap();
+            let version_json = json!({
+                "id": INSTANCE,
+                "inheritsFrom": "1.20.1",
+                "type": "release",
+                "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+                "libraries": [{"name": "net.fabricmc:fabric-loader:0.15.11"}]
+            });
+            tokio::fs::write(
+                dir.join(format!("{INSTANCE}.json")),
+                version_json.to_string(),
+            )
+            .await
+            .unwrap();
+            let mut binding = base_binding(key, url);
+            binding.allow_lan = true;
+            write_binding(&dir, &binding).await.unwrap();
+            save_state(
+                &dir,
+                &SyncState {
+                    format: SYNC_STATE_FORMAT,
+                    established: Lenient::Known(Established::Import),
+                    established_at: 1_767_225_600_000,
+                    pack: PackRecord {
+                        platform: None,
+                        project_id: None,
+                        version: Some(VersionRef {
+                            version_id: "signed-1-1".into(),
+                            version_number: Some("1.0.0".into()),
+                            name: Some("Lotus".into()),
+                            published_at: None,
+                        }),
+                        sha512: None,
+                        size: None,
+                        hash_source: Lenient::Known(HashSource::Computed),
+                        minecraft: "1.20.1".into(),
+                        loader: None,
+                        extra: Default::default(),
+                    },
+                    files: Vec::new(),
+                    extra: Default::default(),
+                },
+            )
+            .await
+            .unwrap();
+
+            petalfall
+                .signed_pack_gate(
+                    INSTANCE,
+                    &dir,
+                    binding,
+                    GateMode::Full,
+                    revocations,
+                    &SwitchState::default(),
+                    Duration::from_secs(5),
+                    Duration::from_secs(5),
+                    DateTime::from_timestamp_millis(1_770_000_000_000).unwrap(),
+                )
+                .await
+                .unwrap()
+                .verdict
+        }
+
+        let server = MockServer::start().await;
+        let url = Url::parse(&format!("{}/manifest.json", server.uri())).unwrap();
+        let key = keypair();
+        let bytes = serde_json::to_vec_pretty(&json!({
+            "format": "petalfall-sync",
+            "requires": ["sync@1"],
+            "pack": { "id": "lotus", "name": "Lotus" },
+            "release": { "epoch": 1, "serial": 2, "version": "1.1.0" },
+            "game": { "minecraft": "1.20.1" },
+            "files_base": format!("{}/files/", server.uri()),
+            "files": [
+                { "path": "mods/new.jar", "sha256": SHA256_A, "sha1": BAD_SHA1, "size": 100 }
+            ]
+        }))
+        .unwrap();
+        let comment = trusted_comment_for(&parse_sync_manifest(&bytes, &url).unwrap());
+        let sig = sign_detached(&key.secret, PASS, &bytes, &comment).unwrap();
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/manifest.json.minisig"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(sig))
+            .mount(&server)
+            .await;
+        let revoked_new_file = RevocationList {
+            serial: 1,
+            issued_at: "2026-06-01T00:00:00Z".into(),
+            projects: Vec::new(),
+            versions: Vec::new(),
+            hashes: vec![RevokedHash {
+                sha1: Some(BAD_SHA1.into()),
+                sha512: None,
+            }],
+            signer_keys: Vec::new(),
+            switches: Vec::new(),
+        };
+        let applied_notice = PackGateVerdict::Proceed {
+            notice: Some(PackGateNotice::NotVerified {
+                version_label: "1.0.0".into(),
+            }),
+            signed: Some(SignedCheck::default()),
+        };
+
+        // 计划算得出时，要更新的是新版本 1.1.0。
+        match run_gate(&url, &key.public, IsolationPolicy::All, None).await {
+            PackGateVerdict::Update { version_label, .. }
+            | PackGateVerdict::Confirm { version_label, .. } => {
+                assert_eq!(version_label, "1.1.0");
+            }
+            other => panic!("期望更新或确认 1.1.0，实际为 {other:?}"),
+        }
+
+        // 不隔离时算计划报错、新版本含被吊销的文件：都按当前版本启动，通知写已应用的 1.0.0。
+        let cases = [
+            (IsolationPolicy::Disabled, None),
+            (IsolationPolicy::All, Some(&revoked_new_file)),
+        ];
+        for (isolation, revocations) in cases {
+            assert_eq!(
+                run_gate(&url, &key.public, isolation, revocations).await,
+                applied_notice,
+                "isolation={isolation:?} revoked={}",
+                revocations.is_some()
+            );
+        }
+
+        // 账本没有对得上的版本号时退回已应用的序号。
+        let binding = base_binding(&key.public, &url);
+        assert_eq!(applied_version_label(&binding, None), "#1");
     }
 }
