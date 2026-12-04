@@ -138,6 +138,10 @@ pub enum SignedSyncError {
     NotSubscribed(String),
     #[error("签名整合包要求开启版本隔离")]
     IsolationOff,
+    #[error(
+        "此整合包有 {count} 个文件的作者不允许启动器直接下载，同步依赖「自动下载受限的 CurseForge 文件」。请在「设置 → 下载」中开启后重试。"
+    )]
+    RestrictedFilesDisabled { count: u64 },
 }
 
 fn unknown_signer_message(key_id: Option<&str>) -> String {

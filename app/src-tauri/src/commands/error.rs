@@ -353,6 +353,9 @@ pub mod code {
     pub const SIGNED_HOST_REFUSED: &str = "signed_host_refused";
     /// 目标实例未订阅自托管签名整合包。detail：`{ id }`。
     pub const SIGNED_NOT_SUBSCRIBED: &str = "signed_not_subscribed";
+    /// 所选内容里有作者不允许第三方分发的 CurseForge 文件，而「自动下载受限的 CurseForge 文件」关着。
+    /// detail：`{ count }`。
+    pub const SIGNED_RESTRICTED_FILES_DISABLED: &str = "signed_restricted_files_disabled";
     /// 解开服主发布私钥的口令不正确。detail 不含口令原文。
     pub const PUBLISHER_PASSPHRASE_WRONG: &str = "publisher_passphrase_wrong";
     /// 尚未导出并核验发布密钥备份文件，禁止发布。
@@ -816,6 +819,7 @@ fn signed_sync_code(err: &SignedSyncError) -> &'static str {
         SignedSyncError::KeyMismatch => code::PUBLISHER_KEY_MISMATCH,
         SignedSyncError::NotSubscribed(_) => code::SIGNED_NOT_SUBSCRIBED,
         SignedSyncError::IsolationOff => code::MODPACK_SYNC_ISOLATION_OFF,
+        SignedSyncError::RestrictedFilesDisabled { .. } => code::SIGNED_RESTRICTED_FILES_DISABLED,
     }
 }
 
@@ -853,6 +857,9 @@ fn signed_sync_detail(err: &SignedSyncError, detail: &mut Map<String, Value>) {
         }
         SignedSyncError::PublisherExists(pack_id) => {
             detail.insert("pack_id".to_owned(), json!(pack_id));
+        }
+        SignedSyncError::RestrictedFilesDisabled { count } => {
+            detail.insert("count".to_owned(), json!(count));
         }
         SignedSyncError::SignerRevoked
         | SignedSyncError::PreviewStale
@@ -3561,6 +3568,11 @@ mod tests {
                 SignedSyncError::IsolationOff,
                 code::MODPACK_SYNC_ISOLATION_OFF,
                 None,
+            ),
+            (
+                SignedSyncError::RestrictedFilesDisabled { count: 3 },
+                code::SIGNED_RESTRICTED_FILES_DISABLED,
+                Some(json!({ "count": 3 })),
             ),
             (
                 SignedSyncError::PassphraseWrong,

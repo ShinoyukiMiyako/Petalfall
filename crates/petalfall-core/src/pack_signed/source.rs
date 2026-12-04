@@ -23,7 +23,9 @@ use petalfall_modpack::sync_manifest::{
 };
 use reqwest::Url;
 
-use super::classify::{FileSource, check_signed_manifest, host_policy_for};
+use super::classify::{
+    FileSource, check_signed_manifest, host_policy_for, is_restricted_curseforge,
+};
 use super::identity::{self, IdentityVerdict};
 use super::{
     SignedBinding, SignedMode, SignedSyncError, lock_signed_instance, read_binding,
@@ -179,10 +181,14 @@ pub(crate) fn collect_groups(manifest: &SyncManifest) -> Vec<SignedGroupInfo> {
         .map(|group| {
             let mut files = 0usize;
             let mut bytes = 0u64;
+            let mut restricted_files = 0u64;
             for file in &manifest.files {
                 if file.group.as_deref() == Some(group.id.as_str()) {
                     files += 1;
                     bytes = bytes.saturating_add(file.size);
+                    if is_restricted_curseforge(file) {
+                        restricted_files += 1;
+                    }
                 }
             }
             SignedGroupInfo {
@@ -192,6 +198,7 @@ pub(crate) fn collect_groups(manifest: &SyncManifest) -> Vec<SignedGroupInfo> {
                 default: group.default,
                 files,
                 bytes,
+                restricted_files,
             }
         })
         .collect()
@@ -417,7 +424,8 @@ impl Petalfall {
     ///
     /// - 校验服务器地址与受保护路径；
     /// - 按绑定选中可选组（新出现的组按其 `default` 决定）过滤文件；
-    /// - 向 Modrinth 核对文件来源，区分 `Platform` 与 `Owner`；
+    /// - 所选内容有受限的 CurseForge 文件而对应设置关着时报 [`SignedSyncError::RestrictedFilesDisabled`]；
+    /// - 向 Modrinth 与 CurseForge 核对文件来源，区分 `Platform` 与 `Owner`；
     /// - 组装受控下载策略 [`HostPolicy`] 与 `Checksum::sha256` 期望条目。
     pub(crate) async fn build_signed_desired(
         &self,
@@ -431,9 +439,12 @@ impl Petalfall {
         let manifest_url = Url::parse(&binding.manifest_url)
             .map_err(|err| SignedSyncError::LinkInvalid(format!("绑定中的清单地址无效：{err}")))?;
 
-        let classification = self.classify_signed_files(manifest).await?;
         let selected_groups = effective_selected_groups(binding, manifest);
         let selected_set: BTreeSet<&str> = selected_groups.iter().map(String::as_str).collect();
+        if let Some(count) = self.restricted_curseforge_blocked(manifest, &selected_set) {
+            return Err(SignedSyncError::RestrictedFilesDisabled { count }.into());
+        }
+        let classification = self.classify_signed_files(manifest).await?;
         let host_policy = host_policy_for_manifest(
             &manifest_url,
             binding,
@@ -873,6 +884,32 @@ impl Petalfall {
 
         let version_id = signed_version_id(&target_signed.manifest.release.stamp);
         let version_label = signed_version_label(&target_signed.manifest);
+
+        // 要在算计划之前拦：计划里的期望状态会因同一原因报错，走到下面就只剩一条笼统的「未能核对」。
+        let target_groups = effective_selected_groups(&active_binding, &target_signed.manifest);
+        let target_set: BTreeSet<&str> = target_groups.iter().map(String::as_str).collect();
+        if let Some(count) =
+            self.restricted_curseforge_blocked(&target_signed.manifest, &target_set)
+        {
+            // 换钥到这里已经落盘，下次检查不会再判出「签名者已更换」；通知不随拦截项带出去就永久丢了。
+            return Ok(GateResult {
+                verdict: PackGateVerdict::Confirm {
+                    version_id,
+                    version_label,
+                    plan_digest: String::new(),
+                    reasons: Vec::new(),
+                    summary: PlanSummary::default(),
+                    signed: Some(SignedCheck {
+                        confirm: Vec::new(),
+                        block: Some(SignedBlock::RestrictedFilesDisabled { count }),
+                        notices,
+                    }),
+                },
+                fresh_latest: None,
+                unreachable: None,
+            });
+        }
+
         // 「未能核对」按当前版本启动，通知里要写已应用的版本，不是没装上的目标版本。
         let current_label = applied_version_label(&active_binding, local_ledger.as_ref());
 
@@ -1429,6 +1466,125 @@ mod tests {
         }
     }
 
+    const CF_SHA1: &str = "c000000000000000000000000000000000000001";
+
+    /// `group` 组里有一个受限的 CurseForge 文件；[`base_binding`] 只选了光影组。
+    fn restricted_in_group(key: &GeneratedKey, url: &Url, group: &str) -> SignedManifest {
+        make_signed(
+            key,
+            url,
+            json!({
+                "format": "petalfall-sync",
+                "requires": ["sync@1"],
+                "pack": { "id": "lotus", "name": "Lotus" },
+                "release": { "epoch": 1, "serial": 2 },
+                "game": { "minecraft": "1.21.1" },
+                "hosts": ["cdn.lotus.example.org"],
+                "groups": [
+                    { "id": "shaders", "name": "光影", "default": false },
+                    { "id": "voice", "name": "语音", "default": false }
+                ],
+                "files": [
+                    { "path": "mods/core.jar", "sha256": SHA256_A, "size": 100,
+                      "downloads": ["https://cdn.lotus.example.org/core.jar"] },
+                    {
+                        "path": "shaderpacks/sky.zip",
+                        "sha256": SHA256_B,
+                        "sha1": CF_SHA1,
+                        "size": 400,
+                        "group": group,
+                        "downloads": ["https://edge.forgecdn.net/files/5000/1/sky.zip"],
+                        "curseforge": { "project": 50000, "file": 5000001, "restricted": true }
+                    }
+                ]
+            }),
+        )
+    }
+
+    async fn mount_restricted_cf_file(server: &MockServer) {
+        Mock::given(method("POST"))
+            .and(path("/v1/mods/files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [{
+                "id": 5000001,
+                "modId": 50000,
+                "displayName": "sky.zip",
+                "fileName": "sky.zip",
+                "hashes": [{ "value": CF_SHA1, "algo": 1 }],
+                "fileLength": 400,
+                "downloadUrl": null,
+                "fileStatus": 4,
+                "isAvailable": true,
+            }] })))
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn build_signed_desired_requires_restricted_download_setting_for_selected_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = MockServer::start().await;
+        mount_restricted_cf_file(&server).await;
+        let mut petalfall = facade(dir.path())
+            .with_curseforge_key("test-key")
+            .with_curseforge_base(server.uri());
+        let key = keypair();
+        let url = Url::parse("https://pack.lotus.example.org/manifest.json").unwrap();
+        let binding = base_binding(&key.public, &url);
+        let selected = restricted_in_group(&key, &url, "shaders");
+
+        // 1. 设置关着、受限文件在已选组里：报错，不去平台核对。
+        let err = petalfall
+            .build_signed_desired("Lotus", &binding, &selected, false)
+            .await
+            .expect_err("所选内容有受限的 CurseForge 文件且设置关着时应拒绝");
+        assert!(matches!(
+            err,
+            CoreError::SignedSync(SignedSyncError::RestrictedFilesDisabled { count: 1 })
+        ));
+        assert!(server.received_requests().await.unwrap().is_empty());
+
+        // 2. 受限文件只在没选的组里：照常构建，期望状态里没有它。
+        let unselected = restricted_in_group(&key, &url, "voice");
+        let desired = petalfall
+            .build_signed_desired("Lotus", &binding, &unselected, false)
+            .await
+            .unwrap();
+        assert_eq!(
+            desired
+                .files
+                .iter()
+                .map(|f| f.path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["mods/core.jar"]
+        );
+
+        // 3. 设置开着：受限文件进期望状态，经 CurseForge 核对记为平台文件。
+        petalfall.set_download_restricted_curseforge_files(true);
+        let desired = petalfall
+            .build_signed_desired("Lotus", &binding, &selected, false)
+            .await
+            .unwrap();
+        let sky = desired
+            .files
+            .iter()
+            .find(|f| f.path.as_str() == "shaderpacks/sky.zip")
+            .expect("受限文件应在期望状态里");
+        match &sky.fetch {
+            FileFetch::Guarded {
+                urls,
+                platform_verified,
+                ..
+            } => {
+                assert_eq!(
+                    urls,
+                    &vec!["https://edge.forgecdn.net/files/5000/1/sky.zip".to_owned()]
+                );
+                assert!(*platform_verified);
+            }
+            other => panic!("期望 FileFetch::Guarded，实际为 {other:?}"),
+        }
+    }
+
     #[test]
     fn host_policy_and_new_hosts_prevent_lan_escalation_http_downgrade_and_unselected_group_leak() {
         let key = keypair();
@@ -1665,5 +1821,135 @@ mod tests {
         // 账本没有对得上的版本号时退回已应用的序号。
         let binding = base_binding(&key.public, &url);
         assert_eq!(applied_version_label(&binding, None), "#1");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn gate_blocks_update_with_restricted_files_when_setting_is_off() {
+        const INSTANCE: &str = "Lotus";
+
+        async fn run_gate(
+            server: &MockServer,
+            url: &Url,
+            key: &SignerKey,
+            allowed: bool,
+        ) -> PackGateVerdict {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut petalfall = facade(tmp.path())
+                .with_curseforge_key("test-key")
+                .with_curseforge_base(server.uri());
+            petalfall.set_isolation_policy(IsolationPolicy::All);
+            petalfall.set_download_restricted_curseforge_files(allowed);
+            let dir = tmp.path().join("mc").join("versions").join(INSTANCE);
+            tokio::fs::create_dir_all(dir.join(PETALFALL_META_DIR))
+                .await
+                .unwrap();
+            tokio::fs::write(
+                dir.join(format!("{INSTANCE}.json")),
+                json!({
+                    "id": INSTANCE,
+                    "inheritsFrom": "1.20.1",
+                    "type": "release",
+                    "mainClass": "net.minecraft.client.main.Main",
+                    "libraries": []
+                })
+                .to_string(),
+            )
+            .await
+            .unwrap();
+            let mut binding = base_binding(key, url);
+            binding.allow_lan = true;
+            write_binding(&dir, &binding).await.unwrap();
+
+            petalfall
+                .signed_pack_gate(
+                    INSTANCE,
+                    &dir,
+                    binding,
+                    GateMode::Full,
+                    None,
+                    &SwitchState::default(),
+                    Duration::from_secs(5),
+                    Duration::from_secs(10),
+                    DateTime::from_timestamp_millis(1_770_000_000_000).unwrap(),
+                )
+                .await
+                .unwrap()
+                .verdict
+        }
+
+        let server = MockServer::start().await;
+        let url = Url::parse(&format!("{}/manifest.json", server.uri())).unwrap();
+        let key = keypair();
+        let bytes = serde_json::to_vec_pretty(&json!({
+            "format": "petalfall-sync",
+            "requires": ["sync@1"],
+            "pack": { "id": "lotus", "name": "Lotus" },
+            "release": { "epoch": 1, "serial": 2, "version": "1.1.0" },
+            "game": { "minecraft": "1.20.1" },
+            "groups": [{ "id": "extras", "name": "附加内容", "default": false }],
+            "files": [{
+                "path": "shaderpacks/sky.zip",
+                "sha256": SHA256_B,
+                "sha1": CF_SHA1,
+                "size": 400,
+                "downloads": ["https://edge.forgecdn.net/files/5000/1/sky.zip"],
+                "curseforge": { "project": 50000, "file": 5000001, "restricted": true }
+            }]
+        }))
+        .unwrap();
+        let comment = trusted_comment_for(&parse_sync_manifest(&bytes, &url).unwrap());
+        let sig = sign_detached(&key.secret, PASS, &bytes, &comment).unwrap();
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/manifest.json.minisig"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(sig))
+            .mount(&server)
+            .await;
+        mount_restricted_cf_file(&server).await;
+
+        assert_eq!(
+            run_gate(&server, &url, &key.public, false).await,
+            PackGateVerdict::Confirm {
+                version_id: "signed-1-2".into(),
+                version_label: "1.1.0".into(),
+                plan_digest: String::new(),
+                reasons: Vec::new(),
+                summary: PlanSummary::default(),
+                signed: Some(SignedCheck {
+                    confirm: Vec::new(),
+                    block: Some(SignedBlock::RestrictedFilesDisabled { count: 1 }),
+                    // 拦下之前收集到的通知要一并带出：换钥这类通知只在这一次检查里出现。
+                    notices: vec![SignedNotice::NewGroups {
+                        groups: vec![SignedGroupInfo {
+                            id: "extras".into(),
+                            name: "附加内容".into(),
+                            summary: None,
+                            default: false,
+                            files: 0,
+                            bytes: 0,
+                            restricted_files: 0,
+                        }],
+                    }],
+                }),
+            }
+        );
+
+        match run_gate(&server, &url, &key.public, true).await {
+            PackGateVerdict::Update {
+                version_id,
+                version_label,
+                plan_digest,
+                ..
+            } => {
+                assert_eq!(version_id, "signed-1-2");
+                assert_eq!(version_label, "1.1.0");
+                assert!(!plan_digest.is_empty());
+            }
+            other => panic!("设置开着时应照常更新，实际为 {other:?}"),
+        }
     }
 }

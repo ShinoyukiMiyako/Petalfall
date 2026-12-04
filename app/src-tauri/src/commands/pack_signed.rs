@@ -91,6 +91,8 @@ pub struct SignedGroupDto {
     pub default: bool,
     pub files: u64,
     pub bytes: u64,
+    /// 组内作者不允许第三方分发的 CurseForge 文件数。
+    pub restricted_files: u64,
 }
 
 impl From<SignedGroupInfo> for SignedGroupDto {
@@ -102,6 +104,7 @@ impl From<SignedGroupInfo> for SignedGroupDto {
             default: info.default,
             files: info.files,
             bytes: info.bytes,
+            restricted_files: info.restricted_files,
         }
     }
 }
@@ -208,7 +211,7 @@ impl From<SignedLoaderInfo> for SignedLoaderDto {
     }
 }
 
-/// 经 Modrinth 核对归为平台来源的文件统计。
+/// 经 Modrinth 或 CurseForge 核对归为平台来源的文件统计。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlatformFilesDto {
     pub count: u64,
@@ -272,6 +275,8 @@ pub struct SignedPreviewDto {
     pub platform_files: PlatformFilesDto,
     pub owner_files: OwnerFilesDto,
     pub platform_checked: bool,
+    /// 不属于任何可选组、作者不允许第三方分发的 CurseForge 文件数。
+    pub restricted_files: u64,
     pub groups: Vec<SignedGroupDto>,
     pub servers: Vec<SignedServerDto>,
     pub recommended: SignedRecommendedDto,
@@ -292,6 +297,7 @@ impl From<SignedPreview> for SignedPreviewDto {
             platform_files: preview.platform_files.into(),
             owner_files: preview.owner_files.into(),
             platform_checked: preview.platform_checked,
+            restricted_files: preview.restricted_files,
             groups: preview.groups.into_iter().map(Into::into).collect(),
             servers: preview.servers.into_iter().map(Into::into).collect(),
             recommended: preview.recommended.into(),
@@ -1029,6 +1035,92 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(err.code, code::SIGNED_PREVIEW_STALE);
+    }
+
+    #[tokio::test]
+    async fn preview_counts_restricted_files_and_subscribe_requires_the_setting() {
+        let server = MockServer::start().await;
+        let key = generate_key("pass").unwrap();
+        let payload = json!({
+            "format": "petalfall-sync",
+            "requires": ["sync@1"],
+            "pack": { "id": "lotus", "name": "受限服" },
+            "release": { "epoch": 1, "serial": 1 },
+            "game": { "minecraft": "1.21.1" },
+            "groups": [{ "id": "shaders", "name": "光影", "default": true }],
+            "files": [
+                {
+                    "path": "mods/core.jar",
+                    "sha256": "a".repeat(64),
+                    "size": 300,
+                    "downloads": [format!("{}/files/core.jar", server.uri())],
+                    "curseforge": { "project": 50000, "file": 5000001, "restricted": true }
+                },
+                {
+                    "path": "shaderpacks/sky.zip",
+                    "sha256": "b".repeat(64),
+                    "size": 400,
+                    "group": "shaders",
+                    "downloads": [format!("{}/files/sky.zip", server.uri())],
+                    "curseforge": { "project": 50000, "file": 5000002, "restricted": true }
+                }
+            ]
+        });
+        let bytes = serde_json::to_vec_pretty(&payload).unwrap();
+        let comment = "format:petalfall-sync\tpack:lotus\tepoch:1\tserial:1";
+        let sig = sign_detached(&key.secret, "pass", &bytes, comment).unwrap();
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/manifest.json.minisig"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(sig))
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = test_facade(dir.path());
+        let tasks = TaskRegistry::default();
+        let locks = InstanceLocks::default();
+        let revocations = RevocationState::default();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let url = tauri::Url::parse(&format!("{}/manifest.json", server.uri())).unwrap();
+        let link = subscription_link(&url, &key.public);
+
+        let preview = preview_signed_subscription_with(&facade, &revocations, &link)
+            .await
+            .unwrap();
+        let wire = serde_json::to_value(&preview).unwrap();
+        assert_eq!(wire["restricted_files"], 1);
+        assert_eq!(wire["groups"][0]["id"], "shaders");
+        assert_eq!(wire["groups"][0]["restricted_files"], 1);
+
+        // 设置缺省关着：选了光影组，不属于任何组的与组里的各一个，共 2 个；不建实例目录。
+        let current_dir = facade.snapshot().await.game_dir().display().to_string();
+        let err = subscribe_signed_with(
+            &facade,
+            &tasks,
+            &locks,
+            &revocations,
+            "task-restricted",
+            &current_dir,
+            SubscribeSignedRequest {
+                link,
+                digest: preview.digest,
+                name: Some("受限服".into()),
+                groups: vec!["shaders".into()],
+                pin_servers: vec![],
+                mode: SignedMode::Auto,
+            },
+            &tx,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, code::SIGNED_RESTRICTED_FILES_DISABLED);
+        assert_eq!(err.detail.expect("应携带 detail")["count"], 2);
+        assert!(!dir.path().join("game/versions/受限服").exists());
     }
 
     #[tokio::test]

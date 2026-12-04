@@ -32,7 +32,9 @@ use petalfall_modpack::sync_manifest::{
 use reqwest::Url;
 use sha2::{Digest as _, Sha256};
 
-use super::classify::{FileSource, check_signed_manifest, host_policy_for};
+use super::classify::{
+    FileSource, check_signed_manifest, host_policy_for, is_restricted_curseforge,
+};
 use super::link::{SubscriptionLink, parse_subscription_link};
 use super::{
     BINDING_SCHEMA, SignedBinding, SignedMode, SignedSyncError, binding_path, read_binding,
@@ -106,6 +108,8 @@ pub struct SignedGroupInfo {
     pub default: bool,
     pub files: u64,
     pub bytes: u64,
+    /// 组内作者不允许第三方分发的 CurseForge 文件数。
+    pub restricted_files: u64,
 }
 
 /// 签名清单附带的推荐服务器。
@@ -151,7 +155,7 @@ pub struct SignedLoaderInfo {
     pub version: String,
 }
 
-/// 经 Modrinth 核对归为平台来源的文件统计。
+/// 经 Modrinth 或 CurseForge 核对归为平台来源的文件统计。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlatformFilesSummary {
     pub count: u64,
@@ -187,6 +191,8 @@ pub struct SignedPreview {
     pub platform_files: PlatformFilesSummary,
     pub owner_files: OwnerFilesSummary,
     pub platform_checked: bool,
+    /// 不属于任何可选组、作者不允许第三方分发的 CurseForge 文件数（组内的见各组的 `restricted_files`）。
+    pub restricted_files: u64,
     pub groups: Vec<SignedGroupInfo>,
     pub servers: Vec<SignedServerInfo>,
     pub recommended: SignedRecommendedInfo,
@@ -357,7 +363,7 @@ pub fn merge_pinned_servers(petalfall: &mut Petalfall, servers: &[PinnedServer])
 }
 
 impl Petalfall {
-    /// 解析签名订阅链接、拉取验签、核对吊销与 Modrinth 文件来源并返回确认页预览。
+    /// 解析签名订阅链接、拉取验签、核对吊销与 Modrinth、CurseForge 文件来源并返回确认页预览。
     pub async fn preview_signed_subscription_with(
         &self,
         link: &str,
@@ -417,6 +423,11 @@ impl Petalfall {
         .await?;
 
         let groups = validate_selected_groups(manifest, &request.groups)?;
+        // 在建实例目录之前拦：放到首次对齐里，原版与加载器已经装完，失败还要删掉整个实例。
+        let selected: BTreeSet<&str> = groups.iter().map(String::as_str).collect();
+        if let Some(count) = self.restricted_curseforge_blocked(manifest, &selected) {
+            return Err(SignedSyncError::RestrictedFilesDisabled { count }.into());
+        }
         let pinned_servers = select_pinned_servers(manifest, &request.pin_servers, &name)?;
         let confirmed_hosts = collect_confirmed_hosts(&parsed.manifest_url, manifest);
 
@@ -1066,6 +1077,11 @@ fn build_preview(
     let mut owner_count = 0u64;
     let mut owner_bytes = 0u64;
     let mut owner_jars = Vec::new();
+    let restricted_files = manifest
+        .files
+        .iter()
+        .filter(|file| file.group.is_none() && is_restricted_curseforge(file))
+        .count() as u64;
 
     for (file, source) in manifest.files.iter().zip(sources.iter().copied()) {
         match source {
@@ -1143,6 +1159,7 @@ fn build_preview(
             jars: owner_jars,
         },
         platform_checked,
+        restricted_files,
         groups: build_group_summaries(manifest),
         servers: manifest
             .servers
@@ -1167,10 +1184,14 @@ fn build_group_summaries(manifest: &SyncManifest) -> Vec<SignedGroupInfo> {
         .map(|group| {
             let mut files = 0u64;
             let mut bytes = 0u64;
+            let mut restricted_files = 0u64;
             for file in &manifest.files {
                 if file.group.as_deref() == Some(group.id.as_str()) {
                     files += 1;
                     bytes = bytes.saturating_add(file.size);
+                    if is_restricted_curseforge(file) {
+                        restricted_files += 1;
+                    }
                 }
             }
             SignedGroupInfo {
@@ -1180,6 +1201,7 @@ fn build_group_summaries(manifest: &SyncManifest) -> Vec<SignedGroupInfo> {
                 default: group.default,
                 files,
                 bytes,
+                restricted_files,
             }
         })
         .collect()
@@ -2253,6 +2275,174 @@ mod tests {
             err,
             CoreError::SignedSync(SignedSyncError::SignerRevoked)
         ));
+    }
+
+    const CF_SHA1_CORE: &str = "c000000000000000000000000000000000000001";
+    const CF_SHA1_SKY: &str = "c000000000000000000000000000000000000002";
+    const CF_SHA1_PLAIN: &str = "c000000000000000000000000000000000000003";
+
+    fn cf_file(
+        path: &str,
+        sha1: &str,
+        size: u64,
+        group: Option<&str>,
+        file_id: u32,
+        restricted: bool,
+    ) -> serde_json::Value {
+        let name = path.rsplit('/').next().unwrap();
+        let mut file = json!({
+            "path": path,
+            "sha256": SHA256_A,
+            "sha1": sha1,
+            "size": size,
+            "downloads": [format!(
+                "https://edge.forgecdn.net/files/{}/{}/{name}",
+                file_id / 1000,
+                file_id % 1000
+            )],
+            "curseforge": { "project": file_id / 100, "file": file_id, "restricted": restricted },
+        });
+        if let Some(group) = group {
+            file["group"] = json!(group);
+        }
+        file
+    }
+
+    /// 不属于任何组的受限文件一个、光影组里受限文件一个、音效组里不受限的 CurseForge 文件一个，外加服主自供一个。
+    fn restricted_payload(base_uri: &str) -> serde_json::Value {
+        let mut payload = sample_payload(base_uri, "受限测试服", 1);
+        payload["files"] = json!([
+            cf_file("mods/core.jar", CF_SHA1_CORE, 300, None, 5_000_001, true),
+            cf_file("shaderpacks/sky.zip", CF_SHA1_SKY, 400, Some("shaders"), 5_000_002, true),
+            cf_file("mods/plain.jar", CF_SHA1_PLAIN, 500, Some("audio"), 5_000_003, false),
+            { "path": "mods/custom-server.jar", "sha256": SHA256_B, "size": 2500 }
+        ]);
+        payload
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn preview_counts_restricted_curseforge_files_and_curseforge_platform_files() {
+        let pack_server = MockServer::start().await;
+        let platform = MockServer::start().await;
+        let key = generate_key("pass").unwrap();
+        let url = Url::parse(&format!("{}/manifest.json", pack_server.uri())).unwrap();
+        let (bytes, sig) =
+            sign_manifest_json(&url, &key, "pass", &restricted_payload(&pack_server.uri()));
+        mount_signed_manifest(&pack_server, "/manifest.json", bytes, sig).await;
+        let cf_object = |id: u32, mod_id: u32, name: &str, sha1: &str, length: u64| {
+            json!({
+                "id": id,
+                "modId": mod_id,
+                "displayName": name,
+                "fileName": name,
+                "hashes": [{ "value": sha1, "algo": 1 }],
+                "fileLength": length,
+                "downloadUrl": null,
+                "fileStatus": 4,
+                "isAvailable": true,
+            })
+        };
+        Mock::given(method("POST"))
+            .and(path("/v1/mods/files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [
+                cf_object(5_000_001, 50_000, "core.jar", CF_SHA1_CORE, 300),
+                cf_object(5_000_002, 50_000, "sky.zip", CF_SHA1_SKY, 400),
+                cf_object(5_000_003, 50_000, "plain.jar", CF_SHA1_PLAIN, 500),
+            ] })))
+            .mount(&platform)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = test_facade(dir.path(), &platform.uri())
+            .with_curseforge_key("test-key")
+            .with_curseforge_base(platform.uri());
+        let link = super::super::link::subscription_link(&url, &key.public);
+        let preview = facade
+            .preview_signed_subscription_with(&link, &no_revocation)
+            .await
+            .unwrap();
+
+        assert_eq!(preview.restricted_files, 1);
+        assert_eq!(
+            preview
+                .groups
+                .iter()
+                .map(|group| (group.id.as_str(), group.restricted_files))
+                .collect::<Vec<_>>(),
+            vec![("shaders", 1), ("audio", 0)]
+        );
+        assert!(preview.platform_checked);
+        assert_eq!(preview.platform_files.count, 3);
+        assert_eq!(preview.platform_files.bytes, 1200);
+        assert_eq!(preview.owner_files.count, 1);
+        assert_eq!(preview.owner_files.jars.len(), 1);
+        assert_eq!(preview.owner_files.jars[0].path, "mods/custom-server.jar");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn prepare_requires_restricted_download_setting_for_selected_content() {
+        let pack_server = MockServer::start().await;
+        let key = generate_key("pass").unwrap();
+        let url_a = Url::parse(&format!("{}/a/manifest.json", pack_server.uri())).unwrap();
+        let (bytes_a, sig_a) = sign_manifest_json(
+            &url_a,
+            &key,
+            "pass",
+            &restricted_payload(&pack_server.uri()),
+        );
+        mount_signed_manifest(&pack_server, "/a/manifest.json", bytes_a.clone(), sig_a).await;
+        // 受限文件只在默认不选的音效组里。
+        let url_b = Url::parse(&format!("{}/b/manifest.json", pack_server.uri())).unwrap();
+        let mut payload_b = sample_payload(&pack_server.uri(), "受限测试服", 1);
+        payload_b["files"] = json!([cf_file(
+            "resourcepacks/rain.zip",
+            CF_SHA1_SKY,
+            400,
+            Some("audio"),
+            5_000_004,
+            true
+        )]);
+        let (bytes_b, sig_b) = sign_manifest_json(&url_b, &key, "pass", &payload_b);
+        mount_signed_manifest(&pack_server, "/b/manifest.json", bytes_b.clone(), sig_b).await;
+
+        let dir = tempfile::tempdir().unwrap();
+        // 这条路径不该向任何平台发请求，平台地址指向不可达端口。
+        let mut facade = test_facade(dir.path(), "http://127.0.0.1:9");
+        let request = |url: &Url, bytes: &[u8]| SubscribeSignedRequest {
+            link: super::super::link::subscription_link(url, &key.public),
+            digest: preview_digest(url, true, bytes, &key.public),
+            name: Some("受限测试服".into()),
+            groups: vec!["shaders".into()],
+            pin_servers: vec![],
+            mode: SignedMode::Auto,
+        };
+
+        // 1. 设置关着：不属于任何组的与选中光影组里的各一个，共 2 个；不建实例目录。
+        let err = facade
+            .prepare_signed_subscription_with(&request(&url_a, &bytes_a), &no_revocation)
+            .await
+            .err()
+            .expect("所选内容有受限的 CurseForge 文件且设置关着时应拒绝");
+        assert!(matches!(
+            err,
+            CoreError::SignedSync(SignedSyncError::RestrictedFilesDisabled { count: 2 })
+        ));
+        assert!(!dir.path().join("game/versions/受限测试服").exists());
+
+        // 2. 受限文件只在没选的组里：照常通过。
+        let prepared = facade
+            .prepare_signed_subscription_with(&request(&url_b, &bytes_b), &no_revocation)
+            .await
+            .unwrap();
+        assert_eq!(prepared.name(), "受限测试服");
+
+        // 3. 设置开着：通过。
+        facade.set_download_restricted_curseforge_files(true);
+        let prepared = facade
+            .prepare_signed_subscription_with(&request(&url_a, &bytes_a), &no_revocation)
+            .await
+            .unwrap();
+        assert_eq!(prepared.groups, vec!["shaders".to_owned()]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -157,6 +157,8 @@ pub struct SignedGroupInfo {
     pub default: bool,
     pub files: usize,
     pub bytes: u64,
+    /// 组内作者不允许第三方分发的 CurseForge 文件数。
+    pub restricted_files: u64,
 }
 
 /// 签名整合包版本线展示描述（对应前端 `SignedConfirmReason.game_changed` 的两端）。
@@ -191,6 +193,7 @@ pub enum SignedBlock {
     UnknownSigner { key_id: Option<String> },
     SignerRevoked,
     NeedsNewerLauncher { capabilities: Vec<String> },
+    RestrictedFilesDisabled { count: u64 },
 }
 
 /// 签名整合包非阻断提示（对应前端 `SignedNotice`）。
@@ -4612,6 +4615,7 @@ mod tests {
                             default: false,
                             files: 2,
                             bytes: 512,
+                            restricted_files: 1,
                         }],
                     },
                 ],
@@ -4636,6 +4640,14 @@ mod tests {
         assert_eq!(value["signed"]["notices"][3]["kind"], "moved");
         assert_eq!(value["signed"]["notices"][4]["kind"], "signer_rotated");
         assert_eq!(value["signed"]["notices"][5]["kind"], "new_groups");
+        assert_eq!(
+            value["signed"]["notices"][5]["groups"][0]["restricted_files"],
+            1
+        );
+        assert_eq!(
+            serde_json::to_value(SignedBlock::RestrictedFilesDisabled { count: 2 }).unwrap(),
+            serde_json::json!({ "kind": "restricted_files_disabled", "count": 2 })
+        );
     }
 
     async fn mount_signed(server: &MockServer, bytes: Vec<u8>, sig: String) {
