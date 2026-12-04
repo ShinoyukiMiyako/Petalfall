@@ -2,7 +2,9 @@
 //!
 //! 一个 id 由谁提供，看每个文件顶层的 `mod_id` 与 `provides`，再加上它内嵌的各个 Mod：fabric-api 的子模块、
 //! Forge 的 Jar-in-Jar 都是由外层文件带上的，玩家不需要另装。版本判定交给 [`crate::version_req`]，读不懂
-//! 一律不报，宁可漏报也不误报。
+//! 一律不报，宁可漏报也不误报。Forge/NeoForge 描述文件头声明的语言加载器（`modLoader="kotlinforforge"`）
+//! 有文件提供时也连一条前置边，不然只靠它引用 Kotlin for Forge 的 Mod 在关系图里看不出这层依赖；没人提供
+//! 时不报缺失。
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -32,9 +34,9 @@ pub struct ModNode {
     pub enabled: bool,
     /// 没有可识别元数据为 `None`，不参与依赖关系。
     pub mod_id: Option<String>,
-    /// 它的必需前置由哪些已装文件提供（启用与停用都算；由自己内嵌提供的不列），文件名排序去重。
+    /// 它的必需前置与语言加载器由哪些已装文件提供（启用与停用都算；由自己内嵌提供的不列），文件名排序去重。
     pub requires: Vec<String>,
-    /// 哪些已装文件（启用与停用都算）以它为必需前置，文件名排序去重。
+    /// 哪些已装文件（启用与停用都算）以它为必需前置或语言加载器，文件名排序去重。
     pub required_by: Vec<String>,
 }
 
@@ -81,6 +83,9 @@ struct Requirement<'a> {
     id: String,
     /// 版本约束原文。
     constraint: Option<&'a str>,
+    /// 取自描述文件声明的语言加载器，不是依赖表；没有版本约束。没有任何文件提供它时不报缺失：语言加载器
+    /// 的名字不一定是某个 Mod 的 id，报了会是误报。
+    language_loader: bool,
 }
 
 /// 依赖体检：缺前置、版本不满足、重复 Mod，以及每个文件的前置与被谁依赖。
@@ -108,10 +113,18 @@ pub fn check_dependencies(mods: &[InstalledMod]) -> DependencyCheck {
             installed
                 .metadata
                 .iter()
-                .flat_map(|meta| &meta.requires)
-                .map(|req| Requirement {
-                    id: normalize(&req.id),
-                    constraint: req.version.as_deref(),
+                .flat_map(|meta| {
+                    let declared = meta.requires.iter().map(|req| Requirement {
+                        id: normalize(&req.id),
+                        constraint: req.version.as_deref(),
+                        language_loader: false,
+                    });
+                    let language_loader = meta.language_loader.iter().map(|id| Requirement {
+                        id: normalize(id),
+                        constraint: None,
+                        language_loader: true,
+                    });
+                    declared.chain(language_loader)
                 })
                 .filter(|req| !is_platform(&req.id) && !own.contains(&req.id))
                 .collect()
@@ -140,6 +153,9 @@ pub fn check_dependencies(mods: &[InstalledMod]) -> DependencyCheck {
         }
         for req in reqs {
             let all = providers_of(&req.id);
+            if req.language_loader && all.is_empty() {
+                continue;
+            }
             let enabled: Vec<&Provision<'_>> =
                 all.iter().filter(|p| mods[p.file].enabled).collect();
             if enabled.is_empty() {
@@ -351,6 +367,7 @@ mod tests {
                 requires: Vec::new(),
                 provides: Vec::new(),
                 nested: Vec::new(),
+                language_loader: None,
             }),
         }
     }
@@ -589,6 +606,42 @@ mod tests {
         assert_eq!(
             node(&check, "flywheel.jar").required_by,
             Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_language_loader_links_to_its_provider_and_is_not_missing_when_nobody_provides_it() {
+        let on_kotlin = |mut installed: InstalledMod| {
+            meta(&mut installed).language_loader = Some("kotlinforforge".to_owned());
+            forge(installed)
+        };
+        // 只在文件头写 modLoader，依赖表里没有 kotlinforforge。
+        let ipn = || on_kotlin(jar("ipn.jar", "inventoryprofilesnext", "2.2.5"));
+        // Kotlin for Forge 自己的描述文件也写着这个语言加载器。
+        let kff = |file_name: &str| on_kotlin(jar(file_name, "kotlinforforge", "4.11.0"));
+
+        let check = check_dependencies(&[ipn(), kff("kff.jar")]);
+        assert_eq!(check.issues, Vec::new());
+        assert_eq!(node(&check, "kff.jar").required_by, names(&["ipn.jar"]));
+        assert_eq!(node(&check, "ipn.jar").requires, names(&["kff.jar"]));
+        assert_eq!(node(&check, "kff.jar").requires, Vec::<String>::new());
+
+        let check = check_dependencies(&[ipn()]);
+        assert_eq!(check.issues, Vec::new());
+
+        // 提供方只是停用了：照普通前置报缺失，指出可以启用它。
+        let check = check_dependencies(&[ipn(), kff("kff.jar.disabled")]);
+        assert_eq!(
+            check.issues,
+            vec![DependencyIssue::Missing {
+                id: "kotlinforforge".to_owned(),
+                required_by: names(&["ipn.jar"]),
+                disabled_providers: names(&["kff.jar.disabled"]),
+            }]
+        );
+        assert_eq!(
+            node(&check, "kff.jar.disabled").required_by,
+            names(&["ipn.jar"])
         );
     }
 

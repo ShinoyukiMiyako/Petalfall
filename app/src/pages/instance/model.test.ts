@@ -1265,6 +1265,19 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
       ]);
     });
 
+    it("有已启用的 Mod 只以它为语言加载器、依赖声明里没有它：同样改成查看 Mod", () => {
+      const kff = mod("kotlinforforge-4.11.0-all.jar", {}, { mod_id: "kotlinforforge", name: "Kotlin For Forge", language_loader: "kotlinforforge" });
+      const ipn = mod("ipn-1.10.jar", {}, { mod_id: "inventoryprofilesnext", depends: ["forge", "minecraft"], language_loader: "KotlinForForge" });
+      const view = { fileName: "kotlinforforge-4.11.0-all.jar", name: "Kotlin For Forge" };
+      expect(only(crashFixes(report([clue("game_version_mismatch", { detail: "kotlinforforge" })]), ctx({ mods: [kff, ipn] })))).toEqual([
+        { kind: "view_mod", category: "game_version_mismatch", ...view },
+      ]);
+      // 自己的描述文件也写着这个语言加载器，不算有人靠它。
+      expect(only(crashFixes(report([clue("game_version_mismatch", { detail: "kotlinforforge" })]), ctx({ mods: [kff] })))).toEqual([
+        { kind: "disable_mod", category: "game_version_mismatch", ...view },
+      ]);
+    });
+
     it("依赖它的 Mod 都停用着、或者只有它自己声明过：照旧给停用", () => {
       const parked = mod("rei-12.jar.disabled", {}, { depends: ["cloth-config"] });
       const self = mod("cloth-config-11.jar", {}, { mod_id: "cloth-config", name: "Cloth Config", depends: ["cloth-config"] });

@@ -6,7 +6,8 @@
 //! 读取走 spawn_blocking 避免阻塞异步 worker。
 //!
 //! 除主 Mod 外还读出 jar 额外提供的 id 与内嵌的 Mod（Fabric/Quilt 的 `jars`、Forge/NeoForge 的
-//! Jar-in-Jar），依赖体检要靠它们判断前置是不是已经由别的 jar 带上了。
+//! Jar-in-Jar），依赖体检要靠它们判断前置是不是已经由别的 jar 带上了。外层没有描述文件、Mod 本体
+//! 全在 Jar-in-Jar 里的 Forge/NeoForge jar（Kotlin for Forge 这类）以第一个内嵌 Mod 作为自己的元数据。
 
 use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Seek};
@@ -56,7 +57,8 @@ pub struct ModMetadata {
     #[serde(default)]
     pub minecraft_version: Option<String>,
     /// 描述文件声明的图标在 jar 内的条目路径（Fabric / Quilt 的 `icon`、Forge / NeoForge 的
-    /// `logoFile`）；声明了多个尺寸时取最大的一张。没声明为 `None`。
+    /// `logoFile`）；声明了多个尺寸时取最大的一张。没声明为 `None`。元数据取自内嵌 Mod 时也为 `None`：
+    /// 图标在内嵌 jar 里，不是磁盘上这个 jar 的条目。
     #[serde(default)]
     pub icon: Option<String>,
     /// 所属加载器。
@@ -74,6 +76,11 @@ pub struct ModMetadata {
     /// 内嵌的 Mod。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nested: Vec<NestedMod>,
+    /// Forge/NeoForge 描述文件头 `modLoader` 声明的语言加载器，原样保留。加载器要先有它才加载这个 Mod，
+    /// 不少 Kotlin Mod 只在这里写 `kotlinforforge`、依赖表里不再声明，依赖体检要靠它知道 Kotlin for Forge
+    /// 还被用着。`javafml`、`lowcodefml`、`minecraft` 由加载器自带，记 `None`；Fabric、Quilt 恒为 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language_loader: Option<String>,
 }
 
 /// 描述文件声明的一条必需依赖。
@@ -111,7 +118,7 @@ pub struct InstalledMod {
     /// 文件修改时刻（UNIX 毫秒，早于纪元为负）。与 `size` 一起构成「这个文件变没变」的判据，
     /// 上层据此给 jar 内图标之类的派生资源做缓存失效。
     pub modified_ms: i64,
-    /// 解析出的元数据；无可识别描述文件或不是合法 jar 时为 `None`。
+    /// 解析出的元数据；无可识别描述文件（外层与 Jar-in-Jar 里都没有）或不是合法 jar 时为 `None`。
     pub metadata: Option<ModMetadata>,
 }
 
@@ -124,6 +131,8 @@ const JARJAR_METADATA: &str = "META-INF/jarjar/metadata.json";
 const MANIFEST: &str = "META-INF/MANIFEST.MF";
 /// Forge/NeoForge 构建时没展开的版本占位符，加载器运行时从 MANIFEST 的 `Implementation-Version` 取值。
 const JAR_VERSION_PLACEHOLDER: &str = "${file.jarVersion}";
+/// Forge/NeoForge 自带的语言加载器（`modLoader` 的取值），不需要另装 Mod 提供。
+const BUILTIN_LANGUAGE_LOADERS: &[&str] = &["javafml", "lowcodefml", "minecraft"];
 /// 内嵌 jar 解压后的字节上限。内嵌 jar 整个读进内存再当 zip 打开，超过的跳过：真实的 Mod 内嵌远小于它，
 /// 这个量级只会是塞了大型资源的库，不值得为它吃掉这么多内存。
 const NESTED_MAX_BYTES: u64 = 32 * 1024 * 1024;
@@ -391,7 +400,7 @@ struct ModMetadataCache {
 }
 
 /// 当前缓存格式版本，见 [`ModMetadataCache::schema`]。
-const CACHE_SCHEMA: u32 = 3;
+const CACHE_SCHEMA: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct CacheEntry {
@@ -558,8 +567,8 @@ pub async fn read_jar_entry(
     .await
     .map_err(|source| Error::Base(petalfall_base::Error::HashTaskJoin(source)))?
 }
-/// 解析单个 jar 的模组元数据。无可识别描述文件或非合法 zip 返回 `Ok(None)`；描述文件存在但内容
-/// 损坏返回 `Err`（不掩盖）。
+/// 解析单个 jar 的模组元数据。无可识别描述文件（外层与 Jar-in-Jar 里都没有）或非合法 zip 返回
+/// `Ok(None)`；描述文件存在但内容损坏返回 `Err`（不掩盖）。
 pub async fn parse_mod_metadata(path: impl AsRef<Path>) -> Result<Option<ModMetadata>> {
     let path = path.as_ref().to_owned();
     tokio::task::spawn_blocking(move || extract_metadata_blocking(&path))
@@ -585,7 +594,34 @@ fn extract_metadata_blocking(path: &Path) -> Result<Option<ModMetadata>> {
             });
         }
     };
-    read_archive_metadata(&mut archive, path, 0, NESTED_MAX_BYTES)
+    if let Some(metadata) = read_archive_metadata(&mut archive, path, 0, NESTED_MAX_BYTES)? {
+        return Ok(Some(metadata));
+    }
+    read_jarjar_shell(&mut archive, path, NESTED_MAX_BYTES)
+}
+
+/// 外层没有描述文件的 jar：Forge/NeoForge 照样按它的 Jar-in-Jar 清单加载里面的 Mod（Kotlin for Forge
+/// 外层是 `FMLModType: LIBRARY` 的壳，modId 只写在内嵌的 kffmod 里），不认的话依赖体检会把这些 Mod 报成
+/// 没装。清单里第一个读得出描述文件的内嵌 Mod 当作这个 jar 的元数据，Mod 列表与查重都以它为准；其余的与它
+/// 自己的内嵌照旧记为内嵌，路径仍相对磁盘上的这个 jar。一个都读不出时仍不算 Mod。
+///
+/// 只看磁盘上这一层：这种壳是作为独立文件分发的，内嵌层里没有描述文件的 jar 照旧按纯库跳过。
+fn read_jarjar_shell<R: Read + Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    path: &Path,
+    max_nested_bytes: u64,
+) -> Result<Option<ModMetadata>> {
+    let jars = jarjar_paths(archive, path)?;
+    let mut mods = read_nested_mods(archive, &jars, path, 1, max_nested_bytes)?.into_iter();
+    let Some((entry, mut metadata)) = mods.next() else {
+        return Ok(None);
+    };
+    metadata.icon = None;
+    let own_nested = std::mem::take(&mut metadata.nested);
+    metadata.nested = nested_under(&entry, own_nested)
+        .chain(flatten_nested(mods))
+        .collect();
+    Ok(Some(metadata))
 }
 
 /// 描述文件解析结果：元数据，加上它声明的内嵌 jar 条目路径（待展开）。
@@ -607,7 +643,13 @@ fn read_archive_metadata<R: Read + Seek>(
         return Ok(None);
     };
     if layer < NESTED_MAX_DEPTH {
-        metadata.nested = expand_nested(archive, &jars, path, layer + 1, max_nested_bytes)?;
+        metadata.nested = flatten_nested(read_nested_mods(
+            archive,
+            &jars,
+            path,
+            layer + 1,
+            max_nested_bytes,
+        )?);
     }
     Ok(Some(metadata))
 }
@@ -744,18 +786,18 @@ fn jarjar_paths<R: Read + Seek>(
     }
 }
 
-/// 逐个打开内嵌 jar 读元数据，结果连同它们自己的内嵌一起拍平。`layer` 是这些内嵌 jar 所在的层数。
+/// 逐个打开内嵌 jar 读元数据，按清单顺序返回（条目路径, 元数据）。`layer` 是这些内嵌 jar 所在的层数。
 ///
 /// 单个内嵌 jar 读不出（不是合法 zip、描述文件损坏、超过大小上限）只记日志跳过，不让外层元数据失败。
 /// 读外层 jar 时遇到的读盘故障例外，照常冒泡：这类故障换个时机可能就好，吞掉的话缺了内嵌的结果会被
 /// 缓存下来（见 [`is_transient_read_failure`]）。没有描述文件的内嵌 jar 是纯库，不收。
-fn expand_nested<R: Read + Seek>(
+fn read_nested_mods<R: Read + Seek>(
     archive: &mut zip::ZipArchive<R>,
     jars: &[String],
     path: &Path,
     layer: usize,
     max_bytes: u64,
-) -> Result<Vec<NestedMod>> {
+) -> Result<Vec<(String, ModMetadata)>> {
     let mut out = Vec::new();
     for entry in jars {
         let nested_path = PathBuf::from(format!("{}!/{entry}", path.display()));
@@ -783,6 +825,15 @@ fn expand_nested<R: Read + Seek>(
                 continue;
             }
         };
+        out.push((entry.clone(), metadata));
+    }
+    Ok(out)
+}
+
+/// 把读出的内嵌 Mod 连同它们自己的内嵌拍平。
+fn flatten_nested(mods: impl IntoIterator<Item = (String, ModMetadata)>) -> Vec<NestedMod> {
+    let mut out = Vec::new();
+    for (entry, metadata) in mods {
         let ModMetadata {
             mod_id,
             version,
@@ -796,12 +847,17 @@ fn expand_nested<R: Read + Seek>(
             version,
             provides,
         });
-        out.extend(nested.into_iter().map(|child| NestedMod {
-            path: format!("{entry}!/{}", child.path),
-            ..child
-        }));
+        out.extend(nested_under(&entry, nested));
     }
-    Ok(out)
+    out
+}
+
+/// 内嵌 jar `entry` 自己的内嵌，路径换成从外层 jar 起算、用 `!/` 连接的形式。
+fn nested_under(entry: &str, nested: Vec<NestedMod>) -> impl Iterator<Item = NestedMod> {
+    nested.into_iter().map(move |child| NestedMod {
+        path: format!("{entry}!/{}", child.path),
+        ..child
+    })
 }
 
 /// 读出一个内嵌 jar 的全部字节。条目不存在，或解压后超过 `max_bytes`（中央目录的声明与实际读出的
@@ -1057,6 +1113,7 @@ fn parse_fabric_metadata(bytes: &[u8], path: &Path) -> Result<Option<ParsedDescr
             requires,
             provides: raw.provides,
             nested: Vec::new(),
+            language_loader: None,
         },
         jars,
     }))
@@ -1245,6 +1302,7 @@ fn parse_quilt_metadata(bytes: &[u8], path: &Path) -> Result<Option<ParsedDescri
             requires,
             provides,
             nested: Vec::new(),
+            language_loader: None,
         },
         jars,
     }))
@@ -1265,6 +1323,9 @@ enum TomlAuthors {
 
 #[derive(Debug, Deserialize)]
 struct ModsToml {
+    /// 文件头的语言加载器。
+    #[serde(default, rename = "modLoader")]
+    mod_loader: Option<String>,
     #[serde(default)]
     mods: Vec<ModsTomlEntry>,
     /// 顶层作者（部分模组把 authors 写在顶层而非 `[[mods]]` 内）。
@@ -1353,6 +1414,11 @@ fn parse_toml_metadata(
     })?;
 
     // 取首个 [[mods]] 作为主模组，其余的 modId 算这个 jar 额外提供的 id。没有条目视为无可用元数据。
+    let language_loader = parsed.mod_loader.filter(|declared| {
+        !BUILTIN_LANGUAGE_LOADERS
+            .iter()
+            .any(|builtin| declared.eq_ignore_ascii_case(builtin))
+    });
     let top_authors = parsed.authors;
     let dependencies = parsed.dependencies;
     let mut entries = parsed.mods.into_iter();
@@ -1408,6 +1474,7 @@ fn parse_toml_metadata(
         requires,
         provides,
         nested: Vec::new(),
+        language_loader,
     }))
 }
 
@@ -1715,6 +1782,34 @@ mandatory=true
         assert_eq!(meta.depends, vec!["forge"]);
         // 首个之外的 [[mods]] 由同一个 jar 提供。
         assert_eq!(meta.provides, vec!["secondary"]);
+    }
+
+    #[tokio::test]
+    async fn toml_mod_loader_is_kept_unless_the_loader_ships_it() {
+        let dir = tempfile::tempdir().unwrap();
+        // Inventory Profiles Next 的写法：只在文件头写语言加载器，依赖表里没有 kotlinforforge。
+        let kotlin = dir.path().join("inventoryprofilesnext.jar");
+        build_jar(
+            &kotlin,
+            &[(
+                "META-INF/mods.toml",
+                b"modLoader=\"kotlinforforge\"\nloaderVersion=\"[4,)\"\n[[mods]]\nmodId=\"inventoryprofilesnext\"\n",
+            )],
+        );
+        let java = dir.path().join("plain.jar");
+        build_jar(
+            &java,
+            &[(
+                "META-INF/neoforge.mods.toml",
+                b"modLoader=\"javafml\"\nloaderVersion=\"[1,)\"\n[[mods]]\nmodId=\"plain\"\n",
+            )],
+        );
+
+        let meta = parse_mod_metadata(&kotlin).await.unwrap().unwrap();
+        assert_eq!(meta.language_loader.as_deref(), Some("kotlinforforge"));
+        assert!(meta.requires.is_empty());
+        let meta = parse_mod_metadata(&java).await.unwrap().unwrap();
+        assert_eq!(meta.language_loader, None);
     }
 
     /// authors 写成 TOML 数组的 Forge 模组（architectury 打包出来的都是这样，
@@ -3241,6 +3336,221 @@ side="CLIENT"
         assert!(meta.nested.is_empty());
     }
 
+    // ===== 外层没有描述文件、Mod 全在 Jar-in-Jar 里的壳 =====
+
+    /// 按 Kotlin for Forge 4.11.0 的真实结构写一个壳：外层只有 MANIFEST（`FMLModType: LIBRARY`）与
+    /// Jar-in-Jar 清单，kfflang 与 kfflib 没有描述文件，modId 只写在 kffmod 的 mods.toml 里。
+    /// `with_kffmod` 为假时清单里只剩那两个库。
+    fn write_kotlinforforge_shell(path: &Path, version: &str, with_kffmod: bool) {
+        let lang = format!("META-INF/jarjar/kfflang-{version}.jar");
+        let lib = format!("META-INF/jarjar/kfflib-{version}.jar");
+        let module = format!("META-INF/jarjar/kffmod-{version}.jar");
+        let kfflang = jar_bytes(&[(
+            MANIFEST,
+            b"Manifest-Version: 1.0\nFMLModType: LANGPROVIDER\n",
+        )]);
+        let kfflib = jar_bytes(&[(
+            MANIFEST,
+            b"Manifest-Version: 1.0\nFMLModType: GAMELIBRARY\n",
+        )]);
+        let kffmod_toml = format!(
+            r#"modLoader="kotlinforforge"
+loaderVersion="[4,)"
+license='LGPL'
+
+[[mods]]
+modId="kotlinforforge"
+version="{version}"
+displayName="Kotlin For Forge"
+logoFile="kotlinforforge_icon.png"
+authors="thedarkcolour"
+
+[[dependencies.kotlinforforge]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.19.3,1.21)"
+side="BOTH"
+"#
+        );
+        let kffmod = jar_bytes(&[
+            ("META-INF/mods.toml", kffmod_toml.as_bytes()),
+            ("kotlinforforge_icon.png", b"png"),
+        ]);
+
+        let mut listed = vec![lang.as_str(), lib.as_str()];
+        if with_kffmod {
+            listed.push(module.as_str());
+        }
+        let jarjar = serde_json::to_vec(&serde_json::json!({
+            "jars": listed.iter().map(|jar| serde_json::json!({ "path": jar })).collect::<Vec<_>>()
+        }))
+        .unwrap();
+        let mut entries: Vec<(&str, &[u8])> = vec![
+            (MANIFEST, b"Manifest-Version: 1.0\nFMLModType: LIBRARY\n"),
+            (JARJAR_METADATA, &jarjar),
+            (&lang, &kfflang),
+            (&lib, &kfflib),
+        ];
+        if with_kffmod {
+            entries.push((&module, &kffmod));
+        }
+        build_jar(path, &entries);
+    }
+
+    #[tokio::test]
+    async fn jarjar_shell_takes_its_nested_mod_as_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = dir.path().join("kotlinforforge-4.11.0-all.jar");
+        write_kotlinforforge_shell(&jar, "4.11.0", true);
+
+        let meta = parse_mod_metadata(&jar).await.unwrap().expect("应认成 Mod");
+        assert_eq!(meta.mod_id, "kotlinforforge");
+        assert_eq!(meta.version.as_deref(), Some("4.11.0"));
+        assert_eq!(meta.name.as_deref(), Some("Kotlin For Forge"));
+        assert_eq!(meta.authors, vec!["thedarkcolour"]);
+        assert_eq!(meta.format, MetadataFormat::ForgeToml);
+        assert_eq!(meta.minecraft_version.as_deref(), Some("[1.19.3,1.21)"));
+        // 图标在 kffmod 里，按磁盘上这个 jar 的条目读不到。
+        assert_eq!(meta.icon, None);
+        // 被提升的那个不再重复记为内嵌，两个库没有描述文件。
+        assert!(meta.nested.is_empty());
+
+        // 清单里只剩库：仍不是 Mod。
+        let libs_only = dir.path().join("libs-only.jar");
+        write_kotlinforforge_shell(&libs_only, "4.11.0", false);
+        assert!(parse_mod_metadata(&libs_only).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn jarjar_shell_keeps_the_other_nested_mods_relative_to_the_disk_jar() {
+        let dir = tempfile::tempdir().unwrap();
+        let toml = |id: &str, version: &str| {
+            format!(
+                "modLoader=\"javafml\"\nloaderVersion=\"[1,)\"\n[[mods]]\nmodId=\"{id}\"\nversion=\"{version}\"\n"
+            )
+        };
+        let deep = jar_bytes(&[("META-INF/neoforge.mods.toml", toml("deep", "3").as_bytes())]);
+        let first = jar_bytes(&[
+            ("META-INF/neoforge.mods.toml", toml("first", "1").as_bytes()),
+            (
+                JARJAR_METADATA,
+                br#"{"jars":[{"path":"META-INF/jarjar/deep.jar"}]}"#,
+            ),
+            ("META-INF/jarjar/deep.jar", &deep),
+        ]);
+        let second = jar_bytes(&[(
+            "META-INF/neoforge.mods.toml",
+            toml("second", "2").as_bytes(),
+        )]);
+        let library = jar_bytes(&[("com/example/Lib.class", b"class")]);
+        let jar = dir.path().join("shell.jar");
+        build_jar(
+            &jar,
+            &[
+                (
+                    JARJAR_METADATA,
+                    br#"{"jars":[
+                        {"path":"META-INF/jarjar/lib.jar"},
+                        {"path":"META-INF/jarjar/first.jar"},
+                        {"path":"META-INF/jarjar/second.jar"}
+                    ]}"#,
+                ),
+                ("META-INF/jarjar/lib.jar", &library),
+                ("META-INF/jarjar/first.jar", &first),
+                ("META-INF/jarjar/second.jar", &second),
+            ],
+        );
+
+        let meta = parse_mod_metadata(&jar).await.unwrap().unwrap();
+        assert_eq!(meta.mod_id, "first");
+        assert_eq!(meta.loader, ModLoader::NeoForge);
+        assert_eq!(meta.format, MetadataFormat::NeoForgeToml);
+        assert_eq!(
+            meta.nested,
+            vec![
+                nested(
+                    "META-INF/jarjar/first.jar!/META-INF/jarjar/deep.jar",
+                    "deep",
+                    Some("3"),
+                    &[]
+                ),
+                nested("META-INF/jarjar/second.jar", "second", Some("2"), &[]),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn dependency_check_sees_the_mod_inside_a_jarjar_shell() {
+        use crate::depcheck::{DependencyIssue, check_dependencies};
+
+        let fzzy_config = br#"modLoader="kotlinforforge"
+loaderVersion="[4.11,)"
+
+[[mods]]
+modId="fzzy_config"
+version="0.5.9+1.20.1"
+
+[[dependencies.fzzy_config]]
+modId="kotlinforforge"
+mandatory=true
+versionRange="[4.11.0,4.99.0]"
+side="BOTH"
+"#;
+        let dir = tempfile::tempdir().unwrap();
+        build_jar(
+            &dir.path().join("fzzy_config.jar"),
+            &[("META-INF/mods.toml", fzzy_config)],
+        );
+        write_kotlinforforge_shell(
+            &dir.path().join("kotlinforforge-4.11.0-all.jar"),
+            "4.11.0",
+            true,
+        );
+        let check = check_dependencies(&scan_mods_dir(dir.path()).await.unwrap());
+        assert_eq!(check.issues, Vec::new());
+
+        // 版本取自内嵌的 kffmod：低于约束时照样报出来。
+        let old = tempfile::tempdir().unwrap();
+        build_jar(
+            &old.path().join("fzzy_config.jar"),
+            &[("META-INF/mods.toml", fzzy_config)],
+        );
+        write_kotlinforforge_shell(
+            &old.path().join("kotlinforforge-4.10.0-all.jar"),
+            "4.10.0",
+            true,
+        );
+        let check = check_dependencies(&scan_mods_dir(old.path()).await.unwrap());
+        assert_eq!(
+            check.issues,
+            vec![DependencyIssue::VersionUnsatisfied {
+                id: "kotlinforforge".to_owned(),
+                version: "[4.11.0,4.99.0]".to_owned(),
+                found: "4.10.0".to_owned(),
+                provider: "kotlinforforge-4.10.0-all.jar".to_owned(),
+                required_by: "fzzy_config.jar".to_owned(),
+            }]
+        );
+
+        // 两个不同的壳都提供 kotlinforforge：是重复。
+        write_kotlinforforge_shell(
+            &dir.path().join("kotlinforforge-4.12.0-all.jar"),
+            "4.12.0",
+            true,
+        );
+        let check = check_dependencies(&scan_mods_dir(dir.path()).await.unwrap());
+        assert_eq!(
+            check.issues,
+            vec![DependencyIssue::Duplicate {
+                id: "kotlinforforge".to_owned(),
+                files: vec![
+                    "kotlinforforge-4.11.0-all.jar".to_owned(),
+                    "kotlinforforge-4.12.0-all.jar".to_owned(),
+                ],
+            }]
+        );
+    }
+
     /// 格式号 2 的缓存里没有 provides 与内嵌：jar 没变、判据一直命中的话，新字段永远是空的。
     #[tokio::test]
     async fn cache_from_schema_2_is_discarded() {
@@ -3289,6 +3599,53 @@ side="CLIENT"
                 .as_ref()
                 .map(|meta| meta.provides.clone()),
             Some(vec!["fabric".to_owned()])
+        );
+    }
+
+    /// 格式号 3 的时候外层没有描述文件的壳一律记成无元数据：jar 没变、判据一直命中的话，已有实例上的
+    /// 「缺少前置」误报永远消不掉。
+    #[tokio::test]
+    async fn cache_from_schema_3_is_discarded() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache.json");
+        let jar = dir.path().join("kotlinforforge-4.11.0-all.jar");
+        write_kotlinforforge_shell(&jar, "4.11.0", true);
+        std::fs::File::options()
+            .write(true)
+            .open(&jar)
+            .unwrap()
+            .set_modified(epoch_plus(1_000))
+            .unwrap();
+        // schema 写死成 3，不引用常量：这个用例保护的就是这次版本提升。
+        let legacy = serde_json::json!({
+            "schema": 3,
+            "entries": {
+                "kotlinforforge-4.11.0-all.jar": {
+                    "stamp": {"size": std::fs::metadata(&jar).unwrap().len(), "mtime_ms": 1_000_000},
+                    "metadata": null
+                }
+            }
+        });
+        std::fs::write(&cache, serde_json::to_vec(&legacy).unwrap()).unwrap();
+
+        let mods = scan_mods_dir_cached(dir.path(), Some(&cache))
+            .await
+            .unwrap();
+
+        let meta = mods[0]
+            .metadata
+            .as_ref()
+            .expect("旧缓存里的无元数据不能再命中");
+        assert_eq!(meta.mod_id, "kotlinforforge");
+        let persisted: ModMetadataCache =
+            serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+        assert_eq!(persisted.schema, CACHE_SCHEMA);
+        assert_eq!(
+            persisted.entries["kotlinforforge-4.11.0-all.jar"]
+                .metadata
+                .as_ref()
+                .map(|meta| meta.mod_id.as_str()),
+            Some("kotlinforforge")
         );
     }
 }

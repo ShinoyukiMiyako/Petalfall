@@ -36,6 +36,8 @@ export interface ModMetadata {
   icon: string | null;
   loader: ModLoader;
   format: MetadataFormat;
+  /** Forge / NeoForge 描述文件头声明的语言加载器（如 kotlinforforge）。加载器自带的不输出，Fabric、Quilt 没有这一项。 */
+  language_loader?: string;
 }
 
 /**

@@ -53,7 +53,9 @@ impl ModGraph {
         let mut required_by = no_edges();
         for m in &candidates {
             let Some(meta) = &m.metadata else { continue };
-            for id in &meta.depends {
+            // 语言加载器不写在依赖声明里，但它不在这个 Mod 就加载不了：单独停掉它，游戏会因此起不来，
+            // 排查就会把嫌疑记到无关的一组头上。
+            for id in meta.depends.iter().chain(&meta.language_loader) {
                 for target in resolve_dependency(&by_id, id) {
                     if target == m.file_name {
                         continue;
@@ -509,6 +511,7 @@ mod tests {
                 requires: Vec::new(),
                 provides: Vec::new(),
                 nested: Vec::new(),
+                language_loader: None,
             }),
         }
     }
@@ -654,6 +657,25 @@ mod tests {
             names(&["lithium-0.11.jar", "needs-ghost.jar", "notes.jar"])
         );
         assert!(graph.dependents(&names(&["iris-1.7.jar"])).is_empty());
+    }
+
+    #[test]
+    fn graph_links_a_mod_to_the_language_loader_it_names() {
+        let mut kotlin_mod = jar("ipn-1.10.jar", "inventoryprofilesnext", &["forge"]);
+        kotlin_mod.metadata.as_mut().unwrap().language_loader = Some("kotlinforforge".to_owned());
+        let mods = vec![
+            jar("kotlinforforge-4.11.0-all.jar", "kotlinforforge", &[]),
+            kotlin_mod,
+        ];
+        let graph = ModGraph::from_scan(&mods);
+        assert_eq!(
+            graph.closure(&names(&["ipn-1.10.jar"])),
+            names(&["ipn-1.10.jar", "kotlinforforge-4.11.0-all.jar"])
+        );
+        assert_eq!(
+            graph.dependents(&names(&["kotlinforforge-4.11.0-all.jar"])),
+            names(&["ipn-1.10.jar"])
+        );
     }
 
     #[test]

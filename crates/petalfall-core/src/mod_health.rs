@@ -112,6 +112,7 @@ mod tests {
                     .collect(),
                 provides: Vec::new(),
                 nested: Vec::new(),
+                language_loader: None,
             }),
         }
     }
@@ -183,6 +184,30 @@ mod tests {
                 ("broken.jar", Some("AANobbMI")),
             ]
         );
+    }
+
+    #[test]
+    fn a_language_loader_still_in_use_is_not_an_orphan() {
+        let on_kotlin = |mut installed: InstalledMod| {
+            installed.metadata.as_mut().unwrap().language_loader =
+                Some("kotlinforforge".to_owned());
+            installed
+        };
+        let kff = on_kotlin(jar("kotlinforforge.jar", "kotlinforforge", &[]));
+        // 只在文件头写 modLoader，依赖表里没有 kotlinforforge。
+        let ipn = on_kotlin(jar("ipn.jar", "inventoryprofilesnext", &[]));
+        let ledger = Ledger {
+            entries: vec![
+                entry("kotlinforforge.jar", "ordsPcFz", Some("O7RBXm3n")),
+                entry("ipn.jar", "O7RBXm3n", None),
+            ],
+        };
+
+        let report = report_from(&[kff.clone(), ipn], &ledger);
+        assert_eq!(report.orphans, Vec::<String>::new());
+
+        let report = report_from(&[kff], &ledger);
+        assert_eq!(report.orphans, ["kotlinforforge.jar"]);
     }
 
     #[test]

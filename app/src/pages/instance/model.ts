@@ -925,12 +925,21 @@ function enabledOptifine(mods: readonly InstalledMod[]): InstalledMod[] {
 /** Fabric API 把自己拆成 fabric-xxx-v1 这样的子模块打包，Mod 常常只声明依赖子模块，声明里看不到它本身，只能按 id 认。 */
 const FABRIC_API_IDS: readonly string[] = ["fabric-api", "fabric", "quilted_fabric_api"];
 
-/** 还有别的已启用 Mod 要靠它。依赖声明读不出来的 Mod 算不上要靠谁。 */
+/**
+ * 还有别的已启用 Mod 要靠它：声明了依赖，或以它为语言加载器（不少 Kotlin Mod 只在描述文件头写 kotlinforforge，
+ * 依赖声明里没有）。依赖声明读不出来的 Mod 算不上要靠谁。
+ */
 function isPrerequisite(target: InstalledMod, mods: readonly InstalledMod[]): boolean {
   if (target.metadata === null) return false;
   const id = target.metadata.mod_id.toLowerCase();
   if (FABRIC_API_IDS.includes(id)) return true;
-  return mods.some((m) => m !== target && m.enabled && m.metadata !== null && m.metadata.depends.some((d) => d.toLowerCase() === id));
+  return mods.some(
+    (m) =>
+      m !== target &&
+      m.enabled &&
+      m.metadata !== null &&
+      (m.metadata.depends.some((d) => d.toLowerCase() === id) || m.metadata.language_loader?.toLowerCase() === id),
+  );
 }
 
 /**
