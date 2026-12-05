@@ -1,5 +1,5 @@
 // 安装目标的判定：后端落位矩阵（matchInstances）给出兼容性与已装情况，界面在它之上叠加本机才知道的事
-// （实例正在安装、已损坏、正在移到别的游戏目录或正在复制，数据包要有存档、光影要有 Iris 或 OptiFine），映射成六种判定与可勾选性。纯函数。
+// （实例正在安装、已损坏、正在移到别的游戏目录或正在复制，数据包要有存档、光影要有 Iris、Oculus 或 OptiFine），映射成六种判定与可勾选性。纯函数。
 
 import type { InstanceSummary } from "../../domain/adapt";
 import { needsReimport } from "../../domain/rules";
@@ -36,7 +36,7 @@ export interface TargetVerdict {
 /** 数据包目标的存档读取情况。 */
 export type WorldsState = { status: "loading" } | { status: "ready"; worlds: readonly WorldDto[] } | { status: "error"; message: string };
 
-/** 光影目标：实例里是否已有能加载光影的 Iris 或 OptiFine；查询未完成时为 null。 */
+/** 光影目标：实例里是否已有能加载光影的 Iris、Oculus 或 OptiFine；查询未完成时为 null。 */
 export type ShaderLoaderState = boolean | null;
 
 export interface TargetInput {
@@ -113,7 +113,7 @@ export function targetVerdict(input: TargetInput): TargetVerdict {
 
   const base = fromMatch(id, match);
   if (resourceType === "shader") {
-    if (input.shaderLoader === undefined) throw new Error("光影的安装目标必须给出 Iris / OptiFine 情况");
+    if (input.shaderLoader === undefined) throw new Error("光影的安装目标必须给出能否加载光影");
     // 没有能加载光影的东西时文件照样能放进去，只是进游戏看不到效果：降为可能可行，原因换成缺什么
     if (input.shaderLoader === false && (base.kind === "compatible" || base.kind === "maybe")) {
       return verdict(id, "maybe", INSTALL_COPY.shaderNeedsLoader, base.version);

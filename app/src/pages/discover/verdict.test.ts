@@ -148,10 +148,10 @@ describe("单个目标的判定", () => {
     expect([rp.kind, rp.reason]).toEqual(["installed", null]);
   });
 
-  it("光影：没有 Iris 或 OptiFine 时兼容降为可能可行；有加载器或不兼容时不改", () => {
+  it("光影：没有 Iris、Oculus 或 OptiFine 时兼容降为可能可行；有加载器或不兼容时不改", () => {
     const base = { instance: summary("a"), resourceType: "shader" as const };
     const down = targetVerdict({ ...base, match: match("a"), shaderLoader: false });
-    expect([down.kind, down.selectable, down.reason]).toEqual(["maybe", true, "需要先安装 Iris 或 OptiFine 才能加载光影"]);
+    expect([down.kind, down.selectable, down.reason]).toEqual(["maybe", true, "需要先安装 Iris、Oculus 或 OptiFine 才能加载光影"]);
     expect(targetVerdict({ ...base, match: match("a"), shaderLoader: true }).kind).toBe("compatible");
     expect(targetVerdict({ ...base, match: match("a"), shaderLoader: null }).kind).toBe("compatible");
     const bad = targetVerdict({ ...base, match: match("a", { state: "incompatible", compatibility: { kind: "mismatch", reason: "版本不对" }, best_version: null }), shaderLoader: false });

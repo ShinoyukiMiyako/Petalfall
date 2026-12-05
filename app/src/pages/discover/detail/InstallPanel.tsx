@@ -197,11 +197,12 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
   const covered = missingKey === "" || (reloadedFor === missingKey && !matches.refreshing);
 
   const irisRows = iris === null ? null : iris.status === "ready" ? iris.rows : null;
+  // 光影自己的矩阵按 mod_id 认出实例能不能加载光影（Forge 上是 Oculus，不是 Iris 项目），矩阵还没覆盖到这个实例时未知
   const shaderLoaderOf = (inst: InstanceSummary): ShaderLoaderState => {
-    if (inst.extraLoaders.some((l) => l.kind === "optifine")) return true;
-    if (irisRows === null) return null;
-    const row = irisRows.find((r) => r.version_id === inst.id);
-    return row !== undefined && row.state === "installed";
+    const match = matchOf(inst.id);
+    if (match === null) return null;
+    if (match.shader_loader === null) throw new Error(`光影的落位矩阵没有给出实例 ${inst.id} 能否加载光影`);
+    return match.shader_loader;
   };
   const irisInstallable = (inst: InstanceSummary): ModVersionInfo | null => {
     if (irisRows === null || (inst.loader !== "fabric" && inst.loader !== "quilt")) return null;

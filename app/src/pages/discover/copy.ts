@@ -242,7 +242,7 @@ export const INSTALL_COPY = {
   readingWorlds: "正在读取存档…",
   worldsFailed: (message: string) => `无法读取存档：${message}`,
   noWorlds: "暂无存档，请先在游戏中创建世界",
-  shaderNeedsLoader: "需要先安装 Iris 或 OptiFine 才能加载光影",
+  shaderNeedsLoader: "需要先安装 Iris、Oculus 或 OptiFine 才能加载光影",
   worldSelect: "安装到存档",
   matchesFailed: "无法判断可安装到哪些实例",
   irisFailed: "无法查询 Iris 可安装到哪些实例",

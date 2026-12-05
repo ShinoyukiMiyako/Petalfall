@@ -202,6 +202,16 @@ let instances = seedInstances();
 // ---- 与 history.ts 共用的工具 ----
 
 /** 实例是否存在以实例 mock 为准；这里只保存 Mod 一侧的状态，没种过数据的实例按空 mods 目录起步。 */
+/** 能加载光影包的 Mod 的 mod_id，与后端 `SHADER_LOADER_MOD_IDS` 同一份。 */
+const SHADER_LOADER_MOD_IDS: ReadonlySet<string> = new Set(["iris", "oculus", "optifabric"]);
+
+/** 与后端同一口径：版本带着 OptiFine，或启用着能加载光影的 Mod。 */
+function hasShaderLoader(id: string, instance: MockInstance): boolean {
+  const facts = mockInstanceFacts(id);
+  if (facts !== null && facts.loaders.includes("optifine")) return true;
+  return instance.files.some((f) => !f.file_name.endsWith(DISABLED_SUFFIX) && f.file_name.endsWith(".jar") && f.metadata !== null && SHADER_LOADER_MOD_IDS.has(f.metadata.mod_id));
+}
+
 export function mockInstance(versionId: unknown): MockInstance {
   const id = requireString(versionId, "versionId");
   const facts = mockInstanceFacts(id);
@@ -1330,6 +1340,7 @@ export const handlers: MockHandlers = {
         compatibility,
         best_version: best,
         installed,
+        shader_loader: type === "shader" ? hasShaderLoader(id, instance) : null,
       };
     });
     return rows.sort((a, b) => TIER[a.state] - TIER[b.state] || byCodeUnit(a.version_id, b.version_id));

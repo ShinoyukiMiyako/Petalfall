@@ -104,6 +104,16 @@ describe("工程目录：搜得到就打得开、装得上", () => {
     expect(state("1.20.1-Forge")).toBe("incompatible");
   });
 
+  it("光影的矩阵按启用着的 Mod 给出能否加载光影，别的资源类型不给", async () => {
+    const shaderLoaders = Object.fromEntries((await matchInstances("modrinth", "HVnmMxH1", "shader", null)).map((m) => [m.version_id, m.shader_loader]));
+    // 樱花生存的 mods 里放着 Iris，其余实例都没有能加载光影的东西
+    expect(shaderLoaders["樱花生存"]).toBe(true);
+    expect(shaderLoaders["1.20.1-Forge"]).toBe(false);
+    expect(shaderLoaders["1.21.1-Fabric"]).toBe(false);
+    const packs = await matchInstances("modrinth", "faithful-32x", "resource_pack", null);
+    expect(packs.every((m) => m.shader_loader === null)).toBe(true);
+  });
+
   it("资源包、光影、数据包的矩阵只看游戏版本：原版、Fabric、Forge 实例对得上就兼容", async () => {
     const rows = async (projectId: string, type: "resource_pack" | "shader" | "data_pack") =>
       (await matchInstances("modrinth", projectId, type, null)).map((m) => [

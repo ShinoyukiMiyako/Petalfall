@@ -79,6 +79,7 @@ export function match(instanceId: string, overrides: Partial<InstanceMatch> = {}
     compatibility: { kind: "match" },
     best_version: modVersion("v2"),
     installed: null,
+    shader_loader: null,
     ...overrides,
   };
 }

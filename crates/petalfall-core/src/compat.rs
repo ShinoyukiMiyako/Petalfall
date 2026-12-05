@@ -31,6 +31,7 @@ use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 use crate::instances::hide_base_versions;
 use crate::modfs::{bounded_map, ledger_key, local_concurrency, try_exists};
+use crate::mods::scan_installed;
 use crate::modversions::sort_by_published_desc;
 
 /// 某版本对某实例的兼容判定。
@@ -101,7 +102,14 @@ pub struct InstanceMatch {
     pub best_version: Option<ModVersionInfo>,
     /// 该工程已装在此实例里时给出已装的那份（据卷宗与磁盘 join）。
     pub installed: Option<InstalledCopy>,
+    /// 只在光影的矩阵里给出：实例能不能加载光影（版本带着 OptiFine，或启用着
+    /// [`SHADER_LOADER_MOD_IDS`] 里的 Mod）；其他资源类型为 `None`。
+    pub shader_loader: Option<bool>,
 }
+
+/// 能加载光影包的 Mod 的 mod_id：Iris（Fabric、Quilt，以及 NeoForge 上的官方版）、Oculus（Iris 的 Forge 移植）、
+/// OptiFabric（让 Fabric 加载 OptiFine）。
+pub const SHADER_LOADER_MOD_IDS: [&str; 3] = ["iris", "oculus", "optifabric"];
 
 /// 实例里一个已装 Mod 的平台来源。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -786,6 +794,11 @@ impl Petalfall {
                     pick_best(resource_type, &versions, mc_version.as_deref(), &loaders)
                 };
                 let id = discovered.id.clone();
+                let shader_loader = if resource_type == ResourceType::Shader {
+                    Some(petalfall.has_shader_loader(&discovered, &loaders).await?)
+                } else {
+                    None
+                };
                 let installed = petalfall
                     .installed_copy_of(discovered, platform, &project, resource_type, &known)
                     .await?;
@@ -803,6 +816,7 @@ impl Petalfall {
                     compatibility,
                     best_version,
                     installed,
+                    shader_loader,
                 })
             }
         })
@@ -865,6 +879,26 @@ impl Petalfall {
     /// 该工程是否已装在这个实例里，按资源类型去游戏读取它的位置找：Mod 在卷宗与 mods 目录，
     /// 资源包在 `resourcepacks/`，光影在 `shaderpacks/`，数据包在任一存档的 `datapacks/`。
     /// `known` 是该工程的版本列表（发布时间倒序），资源包这类没有卷宗的靠它认出盘上的文件。
+    /// 实例能不能加载光影：版本 JSON 带着 OptiFine，或 mods 目录里启用着能加载光影的 Mod。按 mod_id 认、不按平台
+    /// 项目认，从 CurseForge 装的、手动放进来的、整合包自带的都算；Forge 上装的是 Oculus 而不是 Iris。
+    async fn has_shader_loader(
+        &self,
+        discovered: &DiscoveredVersion,
+        loaders: &[String],
+    ) -> Result<bool> {
+        if loaders.iter().any(|loader| loader == "optifine") {
+            return Ok(true);
+        }
+        let dirs = self.instance_dirs(discovered).await?;
+        Ok(scan_installed(&dirs).await?.iter().any(|installed| {
+            installed.enabled
+                && installed
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|meta| SHADER_LOADER_MOD_IDS.contains(&meta.mod_id.as_str()))
+        }))
+    }
+
     async fn installed_copy_of(
         &self,
         discovered: DiscoveredVersion,
@@ -1459,6 +1493,7 @@ mod tests {
                 version_number: None,
                 world: None,
             }),
+            shader_loader: None,
         };
         let json = serde_json::to_value(&entry).unwrap();
         assert_eq!(json["version_id"], "1.20.1-fabric");
@@ -1470,6 +1505,7 @@ mod tests {
         assert_eq!(json["installed"]["file_name"], "sodium.jar");
         assert_eq!(json["installed"]["version_id"], "old");
         assert_eq!(json["installed"]["version_number"], serde_json::Value::Null);
+        assert_eq!(json["shader_loader"], serde_json::Value::Null);
         // 键始终在：Mod 没有存档，给 null 而不是省掉。
         assert_eq!(json["installed"]["world"], serde_json::Value::Null);
         assert!(json["installed"].as_object().unwrap().contains_key("world"));
@@ -3237,6 +3273,117 @@ mod tests {
         );
         // 光影文件放进了资源包目录：游戏不会把它当光影读，不算装了。
         assert_eq!(state_of(&shaders, "a-old").state, MatchState::Compatible);
+    }
+
+    /// 在 `path` 落一个只含一份描述文件的 jar。
+    fn put_descriptor_jar(path: &std::path::Path, descriptor: &str, content: &str) {
+        use std::io::Write;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        zip.start_file(descriptor, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(content.as_bytes()).unwrap();
+        zip.finish().unwrap();
+    }
+
+    /// 光影的矩阵按 mod_id 认能加载光影的 Mod：Forge 上的 Oculus、Fabric 上的 Iris、版本里的 OptiFine 都算，
+    /// 停用的不算，没有卷宗也照样认；别的资源类型不给这一项。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shader_matrix_recognises_shader_loaders_by_mod_id() {
+        let server = MockServer::start().await;
+        mount_project(
+            &server,
+            "complementary",
+            serde_json::json!([pack_version(
+                "s1",
+                "complementary",
+                "2026-01-01T00:00:00Z",
+                "iris",
+                "Complementary_r5.3.zip",
+                "66",
+                6
+            )]),
+        )
+        .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path().to_path_buf();
+        put_instance(&mc, "forge-oculus", "1.20.1", FORGE_LIB).await;
+        put_instance(&mc, "fabric-iris", "1.20.1", FABRIC_LIB).await;
+        put_instance(&mc, "fabric-iris-off", "1.20.1", FABRIC_LIB).await;
+        put_instance(&mc, "forge-plain", "1.20.1", FORGE_LIB).await;
+        put_instance(
+            &mc,
+            "optifine",
+            "1.20.1",
+            "optifine:OptiFine:1.20.1_HD_U_I6",
+        )
+        .await;
+        let mods = |id: &str| mc.join("versions").join(id).join("mods");
+        put_descriptor_jar(
+            &mods("forge-oculus").join("oculus-mc1.20.1-1.8.0.jar"),
+            "META-INF/mods.toml",
+            "modLoader=\"javafml\"
+loaderVersion=\"[47,)\"
+license=\"LGPL-3.0\"
+[[mods]]
+modId=\"oculus\"
+version=\"1.8.0\"
+",
+        );
+        let iris = r#"{"schemaVersion":1,"id":"iris","version":"1.8.1"}"#;
+        put_descriptor_jar(
+            &mods("fabric-iris").join("iris-1.8.1.jar"),
+            "fabric.mod.json",
+            iris,
+        );
+        put_descriptor_jar(
+            &mods("fabric-iris-off").join("iris-1.8.1.jar.disabled"),
+            "fabric.mod.json",
+            iris,
+        );
+        put_descriptor_jar(
+            &mods("forge-plain").join("jei.jar"),
+            "META-INF/mods.toml",
+            "modLoader=\"javafml\"
+loaderVersion=\"[47,)\"
+license=\"MIT\"
+[[mods]]
+modId=\"jei\"
+version=\"15.0.0\"
+",
+        );
+
+        let petalfall = isolated(&mc, server.uri());
+        let shaders = petalfall
+            .match_instances(
+                Platform::Modrinth,
+                "complementary",
+                ResourceType::Shader,
+                None,
+            )
+            .await
+            .unwrap();
+        for (id, expected) in [
+            ("forge-oculus", true),
+            ("fabric-iris", true),
+            ("fabric-iris-off", false),
+            ("forge-plain", false),
+            ("optifine", true),
+        ] {
+            assert_eq!(state_of(&shaders, id).shader_loader, Some(expected), "{id}");
+        }
+
+        let packs = petalfall
+            .match_instances(
+                Platform::Modrinth,
+                "complementary",
+                ResourceType::ResourcePack,
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(packs.iter().all(|m| m.shader_loader.is_none()));
     }
 
     /// 指定了版本时，盘上装着别的版本也要认出来：已装带出旧版，最佳版本是指定的那个。

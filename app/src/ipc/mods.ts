@@ -147,6 +147,8 @@ export interface InstanceMatch {
   compatibility: Compatibility;
   best_version: ModVersionInfo | null;
   installed: InstalledCopy | null;
+  /** 只在光影的矩阵里给出：实例能不能加载光影（版本带着 OptiFine，或启用着 Iris、Oculus、OptiFabric）；其他资源类型为 null。 */
+  shader_loader: boolean | null;
 }
 
 export interface PlannedItem {
