@@ -41,7 +41,7 @@ use crate::export::{
 use crate::facade::Petalfall;
 use crate::game_lang::{FilledLines, filled_lines_path, read_filled_lines};
 use crate::instance_install::PhaseAnnouncer;
-use crate::modfs::{bounded_map, local_concurrency};
+use crate::modfs::{MODS_DIR, bounded_map, local_concurrency};
 use crate::pack_landing::{fold_case, protected_landing};
 use crate::pack_signed::SignedSyncError;
 use crate::pack_signed::classify::{FileSource, check_signed_manifest};
@@ -668,7 +668,8 @@ impl Petalfall {
         })
     }
 
-    /// 扫描指定的白名单顶层目录与根目录文件，复用 `export.rs` 的过滤规则；`tacz` 另见 [`is_published_tacz_file`]。
+    /// 扫描指定的白名单顶层目录与根目录文件，复用 `export.rs` 的过滤规则；`tacz` 另见 [`is_published_tacz_file`]，
+    /// `mods` 除启用的 jar 外还收 MCEF 的运行库，见 [`collect_mcef_libraries`]。
     async fn scan_publish_entries(
         &self,
         instance_id: &str,
@@ -682,7 +683,12 @@ impl Petalfall {
 
         if wanted.contains("mods") {
             let listing = list_mods(mods_dir).await?;
-            let files = listing.enabled.iter().map(|jar| jar.file.clone()).collect();
+            let mut files: Vec<PlannedFile> =
+                listing.enabled.iter().map(|jar| jar.file.clone()).collect();
+            let mods_root = mods_dir.to_path_buf();
+            files.extend(
+                tokio::task::spawn_blocking(move || collect_mcef_libraries(&mods_root)).await??,
+            );
             out.insert(
                 "mods".to_owned(),
                 ScannedEntry {
@@ -1133,6 +1139,37 @@ fn all_publish_entries() -> Vec<&'static str> {
 /// 共用 [`is_gun_pack_path`]，两边认的是同一批文件。
 fn is_published_tacz_file(path: &SafeRelativePath) -> bool {
     is_gun_pack_path(path.as_str())
+}
+
+/// MCEF 放 Chromium 运行库的目录，在 `mods/` 下。
+const MCEF_LIBRARIES_DIR: &str = "mcef-libraries";
+
+/// MCEF 的 Chromium 运行库（约 270 MB）不在 jar 里：游戏启动后它才从自己的下载地址取，而且先落校验和、再下压缩包，
+/// 一次没下完，以后每次启动都当已经下好，不再重试。运行库随 Mod 一起发布，玩家装整合包时就由启动器下好。
+/// 下载途中留下的压缩包与临时校验和不收；同在 `mods/` 下的浏览器缓存 `mcef-cache` 是玩家自己的数据，也不收。阻塞 IO。
+fn collect_mcef_libraries(
+    mods_dir: &Path,
+) -> std::result::Result<Vec<PlannedFile>, petalfall_base::Error> {
+    let root = mods_dir.join(MCEF_LIBRARIES_DIR);
+    match std::fs::symlink_metadata(&root) {
+        Ok(meta) if meta.file_type().is_dir() => {}
+        Ok(_) => return Ok(Vec::new()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(source) => return Err(petalfall_base::Error::Io { path: root, source }),
+    }
+    let mut collected = CollectedExtra::default();
+    walk(
+        &root,
+        &format!("{MODS_DIR}/{MCEF_LIBRARIES_DIR}"),
+        &HashSet::new(),
+        &mut collected,
+    )?;
+    collected.files.retain(|file| {
+        let name = file.path.as_str().to_ascii_lowercase();
+        !name.ends_with(".tar.gz") && !name.ends_with(".temp")
+    });
+    collected.files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(collected.files)
 }
 
 fn default_policy_for(entry: &str) -> SyncPolicy {
@@ -3578,6 +3615,108 @@ mod tests {
                 .map(|file| file.path.as_str())
                 .collect::<Vec<_>>(),
             vec!["config/a.toml"]
+        );
+    }
+
+    /// MCEF 的运行库与它的校验和随 mods 一起进预览与清单，受管、服主托管；下载途中留下的压缩包与临时校验和、
+    /// 浏览器缓存 mcef-cache、mods 下别的子目录都不进。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mcef_libraries_are_published_with_mods_without_download_leftovers() {
+        let fx = setup_fixture().await;
+        let jar = b"mcef-forge-jar-bytes".to_vec();
+        let libcef = b"libcef-dll-bytes".to_vec();
+        let locale = b"zh-cn-locale-pak-bytes".to_vec();
+        let checksum = b"SHA256 E98C385542620F31 windows_amd64.tar.gz".to_vec();
+        fx.write("mods/mcef-forge-2.1.6-1.20.1.jar", &jar);
+        fx.write("mods/mcef-libraries/windows_amd64/libcef.dll", &libcef);
+        fx.write(
+            "mods/mcef-libraries/windows_amd64/locales/zh-CN.pak",
+            &locale,
+        );
+        fx.write("mods/mcef-libraries/windows_amd64.tar.gz.sha256", &checksum);
+        fx.write(
+            "mods/mcef-libraries/windows_amd64.tar.gz",
+            b"half-downloaded-archive",
+        );
+        fx.write(
+            "mods/mcef-libraries/windows_amd64.tar.gz.sha256.temp",
+            b"checksum-being-compared",
+        );
+        fx.write("mods/mcef-cache/LocalPrefs.json", b"{}");
+        fx.write("mods/notes/readme.txt", b"not-a-mod");
+        Mock::given(method("POST"))
+            .and(path("/version_files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .mount(&fx.server)
+            .await;
+        mount_fingerprint_matches(&fx.server, Vec::new()).await;
+        let expected = [
+            "mods/mcef-forge-2.1.6-1.20.1.jar",
+            "mods/mcef-libraries/windows_amd64.tar.gz.sha256",
+            "mods/mcef-libraries/windows_amd64/libcef.dll",
+            "mods/mcef-libraries/windows_amd64/locales/zh-CN.pak",
+        ];
+
+        let preview = fx
+            .petalfall
+            .preview_pack_publish_with(ID, || mock_curseforge(&fx))
+            .await
+            .unwrap();
+        let mods = preview
+            .entries
+            .iter()
+            .find(|entry| entry.entry == "mods")
+            .unwrap();
+        assert_eq!(
+            (mods.files, mods.bytes),
+            (
+                4,
+                (jar.len() + libcef.len() + locale.len() + checksum.len()) as u64
+            )
+        );
+        let previewed: Vec<(&str, FileSource)> = preview
+            .files
+            .iter()
+            .map(|file| (file.path.as_str(), file.source))
+            .collect();
+        assert_eq!(
+            previewed,
+            expected
+                .iter()
+                .map(|path| (*path, FileSource::Owner))
+                .collect::<Vec<_>>()
+        );
+
+        let dest = fx.root.join("out-mcef");
+        let outcome = fx
+            .petalfall
+            .publish_pack_with_hook(
+                ID,
+                &tacz_options(&["mods"]),
+                PASSPHRASE,
+                &dest,
+                None,
+                || mock_curseforge(&fx),
+                || Ok(()),
+            )
+            .await
+            .unwrap();
+        assert_eq!((outcome.platform_files, outcome.owner_files), (0, 4));
+        for bytes in [&jar, &libcef, &locale, &checksum] {
+            assert!(blob_written(&dest, bytes));
+        }
+        let manifest = read_back(&fx, &dest);
+        let published: Vec<(&str, SyncPolicy)> = manifest
+            .files
+            .iter()
+            .map(|file| (file.path.as_str(), file.policy))
+            .collect();
+        assert_eq!(
+            published,
+            expected
+                .iter()
+                .map(|path| (*path, SyncPolicy::Managed))
+                .collect::<Vec<_>>()
         );
     }
 
