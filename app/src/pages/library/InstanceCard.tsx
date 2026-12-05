@@ -171,7 +171,9 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
       ? modpackLabel(inst.modpack)
       : inst.description !== null && inst.description.trim() !== ""
         ? inst.description
-        : LIBRARY_COPY.noDescription;
+        : inst.signedPack === true
+          ? LIBRARY_COPY.signedNoDescription
+          : LIBRARY_COPY.noDescription;
 
   return (
     <Card padding="none" clip selected={current} className={styles.card} as="article">
@@ -181,6 +183,13 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
         <div className={styles.coverOverlay}>
           <div className={styles.coverTop}>
             <LoaderTag loader={inst.loader} version={inst.loaderVersion} size="sm" className={styles.chip} />
+            {inst.signedPack === true && (
+              <span className={styles.markSlot}>
+                <Tag tone="outline" size="sm" className={styles.markTag}>
+                  {LIBRARY_COPY.signedPackTag}
+                </Tag>
+              </span>
+            )}
             {/* 标签是叶子，里面没有之后才挂载的动画元素：initial={false} 只让挂载时就在的不弹 */}
             <AnimatePresence initial={false}>
               {current && (

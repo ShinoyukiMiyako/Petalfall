@@ -274,6 +274,21 @@ describe("实例库：列表与页头", () => {
     expect([...(local?.querySelectorAll("li") ?? [])].map((li) => li.getAttribute("aria-label")).some((l) => l !== null && l.startsWith("存档数"))).toBe(false);
   });
 
+  it("自托管签名整合包的卡片带「自托管」标签，没写介绍时介绍行不说自建；别的实例不带标签", async () => {
+    instances = [...instances, instanceDto("基沃托斯", { signed_pack: true }), instanceDto("有介绍的订阅", { signed_pack: true, description: "服主写的介绍" })];
+    await mount();
+    const signedCard = byText<HTMLButtonElement>("article button", "基沃托斯").closest("article");
+    if (signedCard === null) throw new Error("找不到卡片");
+    expect([...signedCard.querySelectorAll("span")].some((s) => s.textContent === LIBRARY_COPY.signedPackTag)).toBe(true);
+    expect(signedCard.querySelector("p")?.textContent).toBe(LIBRARY_COPY.signedNoDescription);
+    const described = byText<HTMLButtonElement>("article button", "有介绍的订阅").closest("article");
+    expect(described?.querySelector("p")?.textContent).toBe("服主写的介绍");
+    const plain = byText<HTMLButtonElement>("article button", "樱花生存").closest("article");
+    if (plain === null) throw new Error("找不到卡片");
+    expect([...plain.querySelectorAll("span")].some((s) => s.textContent === LIBRARY_COPY.signedPackTag)).toBe(false);
+    expect(plain.querySelector("p")?.textContent).toBe(LIBRARY_COPY.noDescription);
+  });
+
   it("点卡片标题进实例概览", async () => {
     await mount();
     click(byLabel("打开「机械动力」"));

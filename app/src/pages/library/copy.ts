@@ -98,9 +98,13 @@ export const LIBRARY_COPY = {
   repairAll: "全部修复",
 
   current: "当前",
+  /** 自托管签名清单订阅的实例的来源标签。 */
+  signedPackTag: "自托管",
   openCard: (name: string) => `打开「${name}」`,
   moreLabel: (name: string) => `「${name}」的更多操作`,
   noDescription: "自建实例，暂无介绍",
+  /** 签名档不写平台整合包记录，没有整合包名可显示；它也不是自建的。 */
+  signedNoDescription: "服务器整合包，暂无介绍",
   statsLabel: "游玩概况",
   lastPlayed: "上次游玩",
   playtime: "累计时长",
