@@ -1416,7 +1416,7 @@ describe("批量操作", () => {
     click(button("移除"));
     await flush();
     expect(dialog().querySelector("h2")?.textContent).toBe("移除 2 个 Mod？");
-    expect(textOf(dialog())).toContain("将删除选中的 2 个文件（共 2.0 MB），此操作无法回滚。之后可从发现页重新安装。");
+    expect(textOf(dialog())).toContain("选中的 2 个文件（共 2.0 MB）将移至回收站，需要时可从回收站还原。");
     expect(textOf(dialog())).toContain("由选中的 Mod 带入的前置 Fabric API 将保留。如不再需要，可单独移除。");
     click(button("移除", dialog()));
     await flush();
@@ -2567,13 +2567,13 @@ describe("依赖检查", () => {
     // Sodium 不再声明 Fabric API：它由 Sodium 带入，此刻没有 Mod 依赖它
     withDepends("sodium.jar", []);
     await open();
-    expect(textOf(panel())).toContain("不再被依赖的前置 · 1");
-    expect(textOf(panel())).toContain("这些前置随其他 Mod 一同安装，当前已没有 Mod 依赖它们。");
+    expect(textOf(panel())).toContain("可能不再需要的前置 · 1");
+    expect(textOf(panel())).toContain("这些前置随其他 Mod 一同安装。目前没有 Mod 声明依赖它们，也没有 Mod 的代码用到它们，但脚本或数据包仍可能用到。");
     expect(textOf(panel())).toContain("Fabric API");
     click(button("移除这些前置", panel()));
     await flush();
     expect(dialog().querySelector("h2")?.textContent).toBe("移除 1 个前置？");
-    expect(textOf(dialog())).toContain("将删除 Fabric API（共 2.0 MB），此操作无法回滚。之后可从发现页重新安装。");
+    expect(textOf(dialog())).toContain("Fabric API（共 2.0 MB）将移至回收站，需要时可从回收站还原。");
     click(button("移除", dialog()));
     await flush();
     expect(callsOf(ipc, "remove_mod")).toEqual([{ versionId: ID, fileName: "fabric-api.jar" }]);

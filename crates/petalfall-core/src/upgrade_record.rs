@@ -19,6 +19,7 @@ use crate::facade::Petalfall;
 use crate::history::{History, HistoryEvent, reverted_event_ids};
 use crate::instance_install::{STAGED_VANILLA_JSON, now_millis};
 use crate::modfs::{ledger_key, try_exists};
+use crate::mods::Unlink;
 
 /// 实例元数据目录下的升级记录文件与快照目录。
 pub(crate) const UPGRADE_RECORD_FILE: &str = "upgrade.json";
@@ -254,7 +255,7 @@ impl Petalfall {
                         // 依赖装上后可能被玩家停用过，两种名字都看。
                         for disk_name in [file.clone(), format!("{file}{DISABLED_SUFFIX}")] {
                             if try_exists(&mods_dir.join(&disk_name)).await? {
-                                self.remove_mod(id, &disk_name).await?;
+                                self.remove_mod(id, &disk_name, Unlink).await?;
                                 outcome.removed.push(disk_name);
                             }
                         }
@@ -976,7 +977,7 @@ mod tests {
         let record = upgrade(&inst).await;
         inst.petalfall.rollback(ID, "200-002").await.unwrap();
         inst.petalfall
-            .remove_mod(ID, "fabric-api-0.92.jar")
+            .remove_mod(ID, "fabric-api-0.92.jar", Unlink)
             .await
             .unwrap();
         restore_upgrade_snapshot(&inst.dir, ID, &record)
@@ -1010,7 +1011,7 @@ mod tests {
         assert_eq!(record.absent, [SnapshotItem::InstallRecord]);
         inst.petalfall.rollback(ID, "200-002").await.unwrap();
         inst.petalfall
-            .remove_mod(ID, "fabric-api-0.92.jar")
+            .remove_mod(ID, "fabric-api-0.92.jar", Unlink)
             .await
             .unwrap();
         restore_upgrade_snapshot(&inst.dir, ID, &record)

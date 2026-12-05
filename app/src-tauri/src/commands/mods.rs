@@ -14,9 +14,10 @@ use petalfall_core::deps::DependencyRepairPlan;
 use petalfall_core::mod_health::ModDependencyReport;
 use petalfall_core::modversions::ModVersionList;
 use petalfall_core::{
-    is_mod_file_busy, BaseError, BodyFormat, CoreError, EventSink, InstallPlan, InstalledSource,
-    InstanceMatch, InstanceMod, ModInstallOutcome, ModLoader, ModVersionInfo, Petalfall, Platform,
-    StarterGroup, StarterMissingReason, StarterMods, UpdateCandidate, UpdateHold,
+    is_mod_file_busy, BaseError, BodyFormat, CoreError, Disposer, EventSink, InstallPlan,
+    InstalledSource, InstanceMatch, InstanceMod, ModInstallOutcome, ModLoader, ModVersionInfo,
+    Petalfall, Platform, RecycleBin, StarterGroup, StarterMissingReason, StarterMods,
+    UpdateCandidate, UpdateHold,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -317,7 +318,7 @@ pub(crate) async fn mod_update_changelog_with(
     })
 }
 
-/// 从实例里移除一个 Mod 文件，并在变更历史里记一条移除事件。
+/// 把实例里的一个 Mod 文件移入回收站，并在变更历史里记一条移除事件。
 #[tauri::command]
 pub async fn remove_mod(
     version_id: String,
@@ -325,7 +326,7 @@ pub async fn remove_mod(
     facade: State<'_, Facade>,
     locks: State<'_, InstanceLocks>,
 ) -> Result<(), CommandError> {
-    remove_mod_with(&facade, &locks, &version_id, &file_name).await
+    remove_mod_with(&facade, &locks, &version_id, &file_name, RecycleBin).await
 }
 
 pub(crate) async fn remove_mod_with(
@@ -333,12 +334,13 @@ pub(crate) async fn remove_mod_with(
     locks: &InstanceLocks,
     version_id: &str,
     file_name: &str,
+    disposer: impl Disposer + 'static,
 ) -> Result<(), CommandError> {
     require_non_empty("file_name", file_name)?;
     let _guard = locks.acquire(version_id, InstanceActivity::Modifying)?;
     let petalfall = facade.snapshot().await;
     petalfall
-        .remove_mod(version_id, file_name)
+        .remove_mod(version_id, file_name, disposer)
         .await
         .map_err(mods_error)
 }
@@ -798,6 +800,7 @@ mod tests {
     use super::*;
     use crate::commands::error::code;
     use crate::commands::tasks::{assert_game_dir_changed, current_game_dir, disk_state};
+    use petalfall_core::mods::Unlink;
     use petalfall_core::{
         HistoryEvent, IsolationPolicy, Ledger, LedgerEntry, PetalfallConfig, ResourceType,
     };
@@ -906,9 +909,15 @@ mod tests {
             .await
             .unwrap();
 
-        remove_mod_with(&facade, &InstanceLocks::default(), VERSION_ID, "sodium.jar")
-            .await
-            .unwrap();
+        remove_mod_with(
+            &facade,
+            &InstanceLocks::default(),
+            VERSION_ID,
+            "sodium.jar",
+            Unlink,
+        )
+        .await
+        .unwrap();
 
         assert!(!mods_dir.join("sodium.jar").exists());
         assert!(petalfall
@@ -972,7 +981,7 @@ mod tests {
         assert_eq!(err.message, "mod_version_id 不能为空");
         assert!(!tasks.is_running("t-1"));
 
-        let err = remove_mod_with(&facade, &InstanceLocks::default(), VERSION_ID, "")
+        let err = remove_mod_with(&facade, &InstanceLocks::default(), VERSION_ID, "", Unlink)
             .await
             .unwrap_err();
         assert_eq!(err.code, code::INVALID_ARGUMENT);
@@ -1031,9 +1040,15 @@ mod tests {
             .open(&jar)
             .unwrap();
 
-        let err = remove_mod_with(&facade, &InstanceLocks::default(), VERSION_ID, "sodium.jar")
-            .await
-            .unwrap_err();
+        let err = remove_mod_with(
+            &facade,
+            &InstanceLocks::default(),
+            VERSION_ID,
+            "sodium.jar",
+            Unlink,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(err.code, MOD_FILE_BUSY);
         assert!(err.message.contains("sodium.jar"), "正文：{}", err.message);
         assert_eq!(
@@ -1053,9 +1068,15 @@ mod tests {
         assert!(jar.exists());
 
         drop(held);
-        remove_mod_with(&facade, &InstanceLocks::default(), VERSION_ID, "sodium.jar")
-            .await
-            .unwrap();
+        remove_mod_with(
+            &facade,
+            &InstanceLocks::default(),
+            VERSION_ID,
+            "sodium.jar",
+            Unlink,
+        )
+        .await
+        .unwrap();
         assert!(!jar.exists());
     }
 
@@ -1077,7 +1098,7 @@ mod tests {
                 .unwrap_err();
             assert_eq!(err.code, code::INSTANCE_BUSY);
             assert_eq!(err.detail.unwrap()["activity"], expected);
-            let err = remove_mod_with(&facade, &locks, VERSION_ID, "sodium.jar")
+            let err = remove_mod_with(&facade, &locks, VERSION_ID, "sodium.jar", Unlink)
                 .await
                 .unwrap_err();
             assert_eq!(err.code, code::INSTANCE_BUSY);
@@ -1134,7 +1155,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(PathBuf::from(path), mods_dir.join("a.jar.disabled"));
-        remove_mod_with(&facade, &locks, VERSION_ID, "b.jar")
+        remove_mod_with(&facade, &locks, VERSION_ID, "b.jar", Unlink)
             .await
             .unwrap();
         assert!(!mods_dir.join("b.jar").exists());

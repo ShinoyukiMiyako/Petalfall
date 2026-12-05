@@ -135,9 +135,9 @@ const JAR_VERSION_PLACEHOLDER: &str = "${file.jarVersion}";
 const BUILTIN_LANGUAGE_LOADERS: &[&str] = &["javafml", "lowcodefml", "minecraft"];
 /// 内嵌 jar 解压后的字节上限。内嵌 jar 整个读进内存再当 zip 打开，超过的跳过：真实的 Mod 内嵌远小于它，
 /// 这个量级只会是塞了大型资源的库，不值得为它吃掉这么多内存。
-const NESTED_MAX_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) const NESTED_MAX_BYTES: u64 = 32 * 1024 * 1024;
 /// 内嵌 jar 最多展开的层数。真实的嵌套很少超过两层，封顶防止构造出来的深层嵌套拖慢扫描。
-const NESTED_MAX_DEPTH: usize = 3;
+pub(crate) const NESTED_MAX_DEPTH: usize = 3;
 /// 禁用态模组的文件名后缀：启禁以给文件名追加 / 去掉它实现，卷宗与历史的 join 键都是去掉它之后的名字。
 pub const DISABLED_SUFFIX: &str = ".disabled";
 /// 各格式里表示「原版游戏本体」的依赖 id，用来抽出 MC 版本约束。
@@ -160,7 +160,7 @@ pub fn is_disabled(name: &str) -> bool {
 /// 所以既不能按核数拉满（机械盘上并发开文件只会让磁头来回甩），也不能只开一路（整合包动辄上百个
 /// jar，串行就是上百次首尾相接的随机读）。取核数并夹到 [4, 16]：下界保证双核机器也能重叠掉 IO 等待，
 /// 上界避免在高核工作站上把阻塞线程池和磁盘队列同时打满。
-fn scan_concurrency() -> usize {
+pub(crate) fn scan_concurrency() -> usize {
     std::thread::available_parallelism()
         .map(|n| n.get())
         // 核数查不出来（受限容器）时按下界走：这只是并发度调优，不影响结果正确性。
@@ -301,7 +301,7 @@ pub async fn scan_mods_dir_cached(
 ///
 /// 打开失败与 zip 读出的 io 错误按同一条线分：描述文件内容不对也会以 io 错误报出（mods.toml 不是合法
 /// UTF-8 时报 `InvalidData`），只看错误类别的话，这个 jar 每一轮扫描都会被重开重解析。
-fn is_transient_read_failure(error: &Error) -> bool {
+pub(crate) fn is_transient_read_failure(error: &Error) -> bool {
     let source = match error {
         Error::Base(petalfall_base::Error::Io { source, .. }) => source,
         Error::Zip {
@@ -862,7 +862,7 @@ fn nested_under(entry: &str, nested: Vec<NestedMod>) -> impl Iterator<Item = Nes
 
 /// 读出一个内嵌 jar 的全部字节。条目不存在，或解压后超过 `max_bytes`（中央目录的声明与实际读出的
 /// 都算，声明可能不实）时记日志返回 `None`。
-fn read_nested_jar<R: Read + Seek>(
+pub(crate) fn read_nested_jar<R: Read + Seek>(
     archive: &mut zip::ZipArchive<R>,
     entry: &str,
     path: &Path,

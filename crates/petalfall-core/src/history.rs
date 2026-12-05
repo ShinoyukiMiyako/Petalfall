@@ -75,7 +75,7 @@ pub enum HistoryEvent {
         at: i64,
         reverted_event: String,
     },
-    /// 移除：`files` 为本次从磁盘删掉的文件名（磁盘上的原名，禁用态带 `.disabled`）。
+    /// 移除：`files` 为本次从 mods 目录移走的文件名（磁盘上的原名，禁用态带 `.disabled`）。
     Remove {
         id: String,
         at: i64,
@@ -390,10 +390,7 @@ impl Petalfall {
                         false,
                         Some("安装事件不支持回滚，请直接移除对应文件".to_owned()),
                     ),
-                    HistoryEvent::Remove { .. } => (
-                        false,
-                        Some("移除事件不支持回滚，文件已从磁盘删除".to_owned()),
-                    ),
+                    HistoryEvent::Remove { .. } => (false, Some("移除事件不支持回滚".to_owned())),
                     HistoryEvent::Rollback { .. } => {
                         (false, Some("回滚事件本身不可再回滚".to_owned()))
                     }
@@ -1663,10 +1660,7 @@ mod tests {
             checks[2].reason.as_deref(),
             Some("备份文件 gone-1.0.jar.old 已不在 mods 目录里")
         );
-        assert_eq!(
-            checks[3].reason.as_deref(),
-            Some("移除事件不支持回滚，文件已从磁盘删除")
-        );
+        assert_eq!(checks[3].reason.as_deref(), Some("移除事件不支持回滚"));
         assert_eq!(checks[4].reason.as_deref(), Some("回滚事件本身不可再回滚"));
         assert_eq!(checks.iter().filter(|c| c.can_rollback).count(), 1);
     }

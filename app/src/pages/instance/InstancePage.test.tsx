@@ -3475,7 +3475,7 @@ describe("实例详情：Mod 管理", () => {
     click(button("移除 Sodium"));
     await flush();
     expect(dialog().querySelector("h2")?.textContent).toBe("移除 Sodium？");
-    expect(dialog().textContent).toContain("将删除 sodium.jar（1.2 MB），此操作无法回滚。");
+    expect(dialog().textContent).toContain("sodium.jar（1.2 MB）将移至回收站，需要时可从回收站还原。");
     expect(dialog().textContent).toContain("由此 Mod 带入的前置 Fabric API 将保留");
     click(button("移除", dialog()));
     await flush();
@@ -3598,7 +3598,7 @@ describe("实例详情：Mod 管理", () => {
     await flush();
     click(button("移除 Sodium"));
     await flush();
-    expect(dialog().textContent).toContain("将删除 sodium.jar.disabled（1.2 MB），此操作无法回滚。");
+    expect(dialog().textContent).toContain("sodium.jar.disabled（1.2 MB）将移至回收站，需要时可从回收站还原。");
     click(button("移除", dialog()));
     await flush();
     expect(callsOf(ipc, "remove_mod")).toEqual([{ versionId: ID, fileName: "sodium.jar.disabled" }]);

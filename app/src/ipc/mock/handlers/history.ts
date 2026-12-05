@@ -49,7 +49,7 @@ function checks(instance: MockInstance): RollbackCheck[] {
       case "install":
         return { event_id: event.id, can_rollback: false, reason: "安装事件不支持回滚，请直接移除对应文件" };
       case "remove":
-        return { event_id: event.id, can_rollback: false, reason: "移除事件不支持回滚，文件已从磁盘删除" };
+        return { event_id: event.id, can_rollback: false, reason: "移除事件不支持回滚" };
       case "rollback":
         return { event_id: event.id, can_rollback: false, reason: "回滚事件本身不可再回滚" };
     }

@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 
 use petalfall_download::DownloadTask;
 use petalfall_instance::{
-    DiscoveredVersion, PETALFALL_META_DIR, VersionSettingsStore, discover_version,
+    DiscoveredVersion, Disposer, PETALFALL_META_DIR, VersionSettingsStore, discover_version,
 };
 use petalfall_modplatform::{
     DISABLED_SUFFIX, InstalledMod, ModVersionInfo, Platform, disable_mod, enable_mod,
@@ -64,6 +64,10 @@ pub(crate) const STAGING_DIR: &str = "staging";
 /// 一份永远命不中的缓存，而且不会报任何错。
 const MOD_METADATA_CACHE_FILE: &str = "mod-metadata-cache.json";
 
+/// Mod 字节码索引缓存文件名，与元数据缓存同处一处。只在依赖检查挑出孤儿前置的候选时才读写（见
+/// [`petalfall_modplatform::classrefs`]），同样是派生数据，删了只是下次重读一轮。
+const MOD_CLASS_INDEX_CACHE_FILE: &str = "mod-class-index.json";
+
 /// 被顶替的文件在卷宗里查无来源时，更新事件里记下的旧版本。
 ///
 /// 手动丢进 `mods/` 的 jar 没有任何版本信息可继承。写一个明确的「未知」而不是编一个版本号——历史是
@@ -94,6 +98,8 @@ pub(crate) struct InstanceDirs {
     pub(crate) mods_dir: PathBuf,
     /// mods 目录旁边那份元数据缓存的落点。
     pub(crate) metadata_cache: PathBuf,
+    /// 字节码索引缓存的落点。
+    pub(crate) class_index_cache: PathBuf,
 }
 
 impl InstanceDirs {
@@ -105,8 +111,24 @@ impl InstanceDirs {
             metadata_cache: working_dir
                 .join(PETALFALL_META_DIR)
                 .join(MOD_METADATA_CACHE_FILE),
+            class_index_cache: working_dir
+                .join(PETALFALL_META_DIR)
+                .join(MOD_CLASS_INDEX_CACHE_FILE),
             working_dir,
         }
+    }
+}
+
+/// 直接删除文件，不进回收站。升级回滚用它撤掉启动器在那次升级里自己装进来的前置：回滚就是要回到升级之前，
+/// 这些文件随时能重新下载。
+pub struct Unlink;
+
+impl Disposer for Unlink {
+    fn dispose(&self, path: &Path) -> petalfall_instance::Result<()> {
+        std::fs::remove_file(path).map_err(|source| petalfall_instance::Error::Io {
+            path: path.to_path_buf(),
+            source,
+        })
     }
 }
 
@@ -477,11 +499,17 @@ impl Petalfall {
         store.save(&ledger).await
     }
 
-    /// 从实例里移除一个 Mod 文件，摘掉它的卷宗条目，并在历史里记一条移除事件。
+    /// 从实例里移除一个 Mod 文件，摘掉它的卷宗条目，并在历史里记一条移除事件。文件交给 `disposer` 处置：Mod 页的
+    /// 移除用系统回收站，删错了还能还原；升级回滚撤掉启动器自己装进来的前置时用 [`Unlink`] 直接删。
     ///
     /// 只删这一个文件：它当初带进来的前置可能也被别的 Mod 依赖着，启动器无从确知，不连带删除。
     /// 文件不在、名字不是 mods 目录里的模组文件、或文件正被占用时整体拒绝，什么都不改。
-    pub async fn remove_mod(&self, version_id: &str, file_name: &str) -> Result<()> {
+    pub async fn remove_mod(
+        &self,
+        version_id: &str,
+        file_name: &str,
+        disposer: impl Disposer + 'static,
+    ) -> Result<()> {
         self.guard_game_dir(GuardMode::Use).await?;
         let dirs = self.resolved_dirs(version_id).await?;
         let mods_dir = &dirs.mods_dir;
@@ -495,12 +523,7 @@ impl Petalfall {
             ));
         }
         ensure_not_held(vec![path.clone()]).await?;
-        tokio::fs::remove_file(&path)
-            .await
-            .map_err(|source| petalfall_base::Error::Io {
-                path: path.clone(),
-                source,
-            })?;
+        tokio::task::spawn_blocking(move || disposer.dispose(&path)).await??;
 
         let key = ledger_key(file_name);
         // 启用与禁用两份同时存在时只删了其中一份，另一份仍是这个工程的同一个文件，身份不能摘。
@@ -1788,7 +1811,10 @@ mod tests {
             CoreError::VersionNotInstalled { .. }
         ));
         assert!(matches!(
-            petalfall.remove_mod("ghost", "a.jar").await.unwrap_err(),
+            petalfall
+                .remove_mod("ghost", "a.jar", Unlink)
+                .await
+                .unwrap_err(),
             CoreError::VersionNotInstalled { .. }
         ));
         assert!(server.received_requests().await.unwrap().is_empty());
@@ -2057,7 +2083,7 @@ mod tests {
             .await
             .unwrap();
         petalfall
-            .remove_mod("1.21", "fabric-api-d1.jar")
+            .remove_mod("1.21", "fabric-api-d1.jar", Unlink)
             .await
             .unwrap();
         let stale = "Sodium 在补装前已更换版本或已移除，未安装它缺少的前置".to_owned();
@@ -2093,9 +2119,12 @@ mod tests {
         assert_eq!(ledger.find("sodium-v2.jar").unwrap().version_id, "v2");
 
         // 要求方已移除：不当成新装把它连同前置装回来
-        petalfall.remove_mod("1.21", "sodium-v2.jar").await.unwrap();
         petalfall
-            .remove_mod("1.21", "fabric-api-d1.jar")
+            .remove_mod("1.21", "sodium-v2.jar", Unlink)
+            .await
+            .unwrap();
+        petalfall
+            .remove_mod("1.21", "fabric-api-d1.jar", Unlink)
             .await
             .unwrap();
         let notes = petalfall
@@ -2554,7 +2583,10 @@ mod tests {
             .unwrap()
             .installed_as_dependency_of = None;
         store.save(&ledger).await.unwrap();
-        petalfall.remove_mod("1.21", "sodium-v1.jar").await.unwrap();
+        petalfall
+            .remove_mod("1.21", "sodium-v1.jar", Unlink)
+            .await
+            .unwrap();
         petalfall
             .install_mod("1.21", Platform::Modrinth, "sodium", "v1", None)
             .await
@@ -2851,9 +2883,12 @@ mod tests {
             .await
             .unwrap();
 
-        petalfall.remove_mod("1.21", "sodium-v1.jar").await.unwrap();
         petalfall
-            .remove_mod("1.21", "manual.jar.disabled")
+            .remove_mod("1.21", "sodium-v1.jar", Unlink)
+            .await
+            .unwrap();
+        petalfall
+            .remove_mod("1.21", "manual.jar.disabled", Unlink)
             .await
             .unwrap();
 
@@ -2879,10 +2914,7 @@ mod tests {
             ]
         );
         let checks = petalfall.rollback_checks("1.21").await.unwrap();
-        assert_eq!(
-            checks[1].reason.as_deref(),
-            Some("移除事件不支持回滚，文件已从磁盘删除")
-        );
+        assert_eq!(checks[1].reason.as_deref(), Some("移除事件不支持回滚"));
     }
 
     /// 启用与禁用两份同时存在时只删了一份：另一份仍是这个工程，卷宗身份保留。
@@ -2916,15 +2948,53 @@ mod tests {
         petalfall.ledger_store("1.21").save(&ledger).await.unwrap();
 
         petalfall
-            .remove_mod("1.21", "a.jar.disabled")
+            .remove_mod("1.21", "a.jar.disabled", Unlink)
             .await
             .unwrap();
         assert_eq!(petalfall.ledger_store("1.21").load().await.unwrap(), ledger);
-        petalfall.remove_mod("1.21", "a.jar").await.unwrap();
+        petalfall.remove_mod("1.21", "a.jar", Unlink).await.unwrap();
         assert_eq!(
             petalfall.ledger_store("1.21").load().await.unwrap(),
             Ledger::default()
         );
+    }
+
+    /// 把文件挪进给定的目录，代替系统回收站（测试不往开发者的回收站里塞东西）。
+    struct MoveTo(PathBuf);
+
+    impl Disposer for MoveTo {
+        fn dispose(&self, path: &Path) -> petalfall_instance::Result<()> {
+            std::fs::rename(path, self.0.join(path.file_name().unwrap())).unwrap();
+            Ok(())
+        }
+    }
+
+    /// 移除把文件交给传入的处置方式（Mod 页传的是回收站），自己不删；卷宗与历史照常记。
+    #[tokio::test]
+    async fn removal_hands_the_file_to_the_disposer() {
+        let tmp = tempfile::tempdir().unwrap();
+        put_version(tmp.path(), "1.21").await;
+        let petalfall = isolated_petalfall(tmp.path(), "http://127.0.0.1:9".to_owned());
+        let mods_dir = petalfall.resolve_mods_dir("1.21").await.unwrap();
+        tokio::fs::create_dir_all(&mods_dir).await.unwrap();
+        tokio::fs::write(mods_dir.join("a.jar.disabled"), b"1")
+            .await
+            .unwrap();
+        let trash = tmp.path().join("trash");
+        std::fs::create_dir_all(&trash).unwrap();
+
+        petalfall
+            .remove_mod("1.21", "a.jar.disabled", MoveTo(trash.clone()))
+            .await
+            .unwrap();
+
+        assert_eq!(dir_names(&mods_dir).await, Vec::<String>::new());
+        assert_eq!(std::fs::read(trash.join("a.jar.disabled")).unwrap(), b"1");
+        let history = petalfall.history_store("1.21").load().await.unwrap();
+        assert!(matches!(
+            history.events.as_slice(),
+            [HistoryEvent::Remove { files, .. }] if files == &["a.jar.disabled".to_owned()]
+        ));
     }
 
     /// 移除与启停只接受 mods 目录里的模组文件名：备份、配置、带路径成分的名字一律拒绝且不动盘。
@@ -2943,7 +3013,7 @@ mod tests {
             .unwrap();
 
         for bad in ["a.jar.old", "../../../outside.jar", "config.toml", ""] {
-            let err = petalfall.remove_mod("1.21", bad).await.unwrap_err();
+            let err = petalfall.remove_mod("1.21", bad, Unlink).await.unwrap_err();
             let (_, reason) = refusal(&err);
             assert!(
                 reason.contains("不是 mods 目录里的 Mod 文件名"),
@@ -2955,7 +3025,10 @@ mod tests {
         assert!(tmp.path().join("outside.jar").exists());
 
         // 不存在的文件：明确拒绝，不记历史。
-        let err = petalfall.remove_mod("1.21", "ghost.jar").await.unwrap_err();
+        let err = petalfall
+            .remove_mod("1.21", "ghost.jar", Unlink)
+            .await
+            .unwrap_err();
         assert!(refusal(&err).1.contains("没有 ghost.jar"));
         assert!(petalfall.history("1.21").await.unwrap().events.is_empty());
     }
@@ -3242,7 +3315,7 @@ mod tests {
             let petalfall = petalfall.clone();
             set.spawn(async move {
                 petalfall
-                    .remove_mod("1.21", &format!("mod-{i:02}.jar"))
+                    .remove_mod("1.21", &format!("mod-{i:02}.jar"), Unlink)
                     .await
             });
         }
@@ -3286,7 +3359,10 @@ mod tests {
             .share_mode(0x1 | 0x2)
             .open(mods_dir.join("a.jar"))
             .unwrap();
-        let err = petalfall.remove_mod("1.21", "a.jar").await.unwrap_err();
+        let err = petalfall
+            .remove_mod("1.21", "a.jar", Unlink)
+            .await
+            .unwrap_err();
         assert!(crate::modfs::is_mod_file_busy(&err), "实得 {err:?}");
         assert!(refusal(&err).1.contains("正被其他程序占用"));
         let err = petalfall
@@ -3298,7 +3374,7 @@ mod tests {
         assert!(petalfall.history("1.21").await.unwrap().events.is_empty());
 
         drop(held);
-        petalfall.remove_mod("1.21", "a.jar").await.unwrap();
+        petalfall.remove_mod("1.21", "a.jar", Unlink).await.unwrap();
         assert!(dir_names(&mods_dir).await.is_empty());
     }
 
@@ -4556,7 +4632,7 @@ mod tests {
                 .await
                 .unwrap_err(),
             WriteEntry::RemoveMod => petalfall
-                .remove_mod("1.21", "manual.jar")
+                .remove_mod("1.21", "manual.jar", Unlink)
                 .await
                 .unwrap_err(),
         }

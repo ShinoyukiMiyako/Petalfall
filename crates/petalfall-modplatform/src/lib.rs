@@ -19,6 +19,8 @@
 //! - [`local`]：`mods/` 目录扫描（有界并发 + 元数据缓存）、四格式（fabric.mod.json / quilt.mod.json /
 //!   mods.toml / neoforge.mods.toml）元数据解析、`.disabled` 后缀启禁切换。
 //! - [`depcheck`]：已装 Mod 的依赖体检（缺前置、版本不符、重复）与依赖关系图，纯函数。
+//! - [`classrefs`]：每个 jar 定义与引用的包（读 class 常量池，带缓存），孤儿前置的判定靠它找出不声明依赖、
+//!   直接调用前置的 Mod。
 //! - [`version_req`]：依赖声明里的版本约束判定（Fabric/Quilt 谓词与 Forge/NeoForge 的 Maven 区间），
 //!   读不懂的约束或版本判为未知，不报不满足。
 //! - [`version`]：跨平台统一版本模型 [`ModVersionInfo`]——两个平台形状迥异的版本/文件对象归一到
@@ -30,6 +32,7 @@
 
 pub mod aggregate;
 pub mod category_map;
+pub mod classrefs;
 pub mod curseforge;
 pub mod depcheck;
 pub mod detail;
@@ -60,6 +63,8 @@ pub use detail::{
 };
 
 pub use depcheck::{DependencyCheck, DependencyIssue, ModNode, PLATFORM_IDS, check_dependencies};
+
+pub use classrefs::{ClassIndex, class_indexes, code_users};
 
 pub use version::{ModDependency, ModVersionInfo, ReleaseChannel, parse_loader_name};
 

@@ -2,9 +2,11 @@
 //!
 //! 体检本身（缺前置、版本不符、重复、关系图）由 [`petalfall_modplatform::depcheck`] 按 jar 元数据算出；
 //! 这里只补卷宗那一侧的事实：哪些文件是随别的 Mod 一同装进来的前置，以及其中已经没有 Mod 依赖的孤儿。
+//! 没有 Mod 声明依赖的前置还要再过一道字节码引用检查（[`petalfall_modplatform::classrefs`]）：不少 Mod 不声明
+//! 就直接调用前置的类，删掉游戏就起不来。
 
-use petalfall_modplatform::InstalledMod;
 use petalfall_modplatform::depcheck::{DependencyIssue, ModNode, check_dependencies};
+use petalfall_modplatform::{ClassIndex, InstalledMod, class_indexes, code_users};
 use serde::Serialize;
 
 use crate::data_format::GuardMode;
@@ -26,13 +28,15 @@ pub struct ModDependencyNode {
 pub struct ModDependencyReport {
     pub nodes: Vec<ModDependencyNode>,
     pub issues: Vec<DependencyIssue>,
-    /// 孤儿前置：有 mod_id、`dependency_of` 不为空、`required_by` 为空的文件名，按文件名排序。
+    /// 孤儿前置：有 mod_id、`dependency_of` 不为空、`required_by` 为空，也没有别的文件的代码用到的文件名，
+    /// 按文件名排序。
     pub orphans: Vec<String>,
 }
 
 impl Petalfall {
     /// 先以「使用」核对游戏目录记号（与 `list_mods` 同理，重扫会写元数据缓存），再 `resolved_dirs` →
-    /// `scan_installed` → 读卷宗 → `report_from`。目录不存在返回空报告。
+    /// `scan_installed` → 读卷宗 → `report_from`；挑出了孤儿的候选时再取字节码索引（会写索引缓存）→
+    /// `drop_used_in_code`。目录不存在返回空报告。
     pub async fn mod_dependency_report(&self, version_id: &str) -> Result<ModDependencyReport> {
         self.guard_game_dir(GuardMode::Use).await?;
         let dirs = self.resolved_dirs(version_id).await?;
@@ -41,11 +45,54 @@ impl Petalfall {
             return Ok(report_from(&installed, &Ledger::default()));
         }
         let ledger = self.ledger_store(version_id).load().await?;
-        Ok(report_from(&installed, &ledger))
+        let mut report = report_from(&installed, &ledger);
+        if !report.orphans.is_empty() {
+            let indexes = class_indexes(&installed, Some(&dirs.class_index_cache)).await?;
+            drop_used_in_code(&mut report, &installed, indexes);
+        }
+        Ok(report)
     }
 }
 
-/// 把体检结果与卷宗对上，并挑出孤儿前置。
+/// 从孤儿里拿掉仍有别的文件的代码在用的前置（判定见 [`code_users`]）。`indexes` 与 `installed` 同序；有文件这一轮
+/// 读不出索引时整份不报孤儿：那个文件可能正用着它们，宁可漏报也不误报。
+pub(crate) fn drop_used_in_code(
+    report: &mut ModDependencyReport,
+    installed: &[InstalledMod],
+    indexes: Vec<Option<ClassIndex>>,
+) {
+    let Some(indexes) = indexes.into_iter().collect::<Option<Vec<ClassIndex>>>() else {
+        tracing::warn!(
+            orphans = ?report.orphans,
+            "有文件这一轮读不出字节码索引，本次不报孤儿前置"
+        );
+        report.orphans.clear();
+        return;
+    };
+    let candidates: Vec<usize> = installed
+        .iter()
+        .enumerate()
+        .filter(|(_, file)| report.orphans.contains(&file.file_name))
+        .map(|(i, _)| i)
+        .collect();
+    let users = code_users(installed, &indexes, &candidates);
+    for (candidate, users) in &users {
+        let users: Vec<&str> = users
+            .iter()
+            .map(|&i| installed[i].file_name.as_str())
+            .collect();
+        tracing::info!(
+            file = %installed[*candidate].file_name,
+            used_by = ?users,
+            "前置没有 Mod 声明依赖，但仍被这些文件的代码引用，不算孤儿"
+        );
+    }
+    report
+        .orphans
+        .retain(|name| !users.keys().any(|&i| installed[i].file_name == *name));
+}
+
+/// 把体检结果与卷宗对上，并按声明的依赖挑出孤儿前置的候选。
 pub(crate) fn report_from(installed: &[InstalledMod], ledger: &Ledger) -> ModDependencyReport {
     let check = check_dependencies(installed);
     let nodes: Vec<ModDependencyNode> = check
@@ -208,6 +255,139 @@ mod tests {
 
         let report = report_from(&[kff], &ledger);
         assert_eq!(report.orphans, ["kotlinforforge.jar"]);
+    }
+
+    /// 最小的 class 文件：常量池里只有这个类、父类 `java/lang/Object` 与它引用的类，没有字段与方法。
+    fn class_file(this: &str, refs: &[&str]) -> Vec<u8> {
+        let mut pool = Vec::new();
+        let mut slots = 1u16;
+        let mut class_slots = Vec::new();
+        for name in [this, "java/lang/Object"].iter().chain(refs) {
+            pool.push(1u8);
+            pool.extend(u16::try_from(name.len()).unwrap().to_be_bytes());
+            pool.extend(name.as_bytes());
+            pool.push(7);
+            pool.extend(slots.to_be_bytes());
+            class_slots.push(slots + 1);
+            slots += 2;
+        }
+        let mut out = vec![0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 61];
+        out.extend(slots.to_be_bytes());
+        out.extend(pool);
+        out.extend(0x21u16.to_be_bytes());
+        out.extend(class_slots[0].to_be_bytes());
+        out.extend(class_slots[1].to_be_bytes());
+        out.extend([0u8; 8]);
+        out
+    }
+
+    /// 只在 mods.toml 里写 modId、不声明任何依赖的 Forge jar，外加若干 class。
+    fn forge_jar(path: &std::path::Path, mod_id: &str, classes: &[(&str, &[&str])]) {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("META-INF/mods.toml", options).unwrap();
+        write!(
+            zip,
+            "modLoader=\"javafml\"\nloaderVersion=\"[47,)\"\nlicense=\"MIT\"\n[[mods]]\nmodId=\"{mod_id}\"\nversion=\"1.0.0\"\n"
+        )
+        .unwrap();
+        for (class, refs) in classes {
+            zip.start_file(format!("{class}.class"), options).unwrap();
+            zip.write_all(&class_file(class, refs)).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    /// Tide 不声明依赖、只在代码里调用 Cloth Config：Cloth Config 不算孤儿；没有任何文件用到的 Indium 仍是孤儿。
+    /// Tide 移走之后 Cloth Config 才成为孤儿。
+    #[tokio::test]
+    async fn a_dependency_only_called_from_bytecode_is_not_an_orphan() {
+        let tmp = tempfile::tempdir().unwrap();
+        let id = "forge-1.20.1";
+        let version_dir = tmp.path().join("versions").join(id);
+        std::fs::create_dir_all(&version_dir).unwrap();
+        std::fs::write(
+            version_dir.join(format!("{id}.json")),
+            format!(r#"{{"id":"{id}","type":"release","mainClass":"m"}}"#),
+        )
+        .unwrap();
+        let mut petalfall = Petalfall::for_test(
+            crate::config::PetalfallConfig::default(),
+            tmp.path().to_path_buf(),
+            tmp.path().to_path_buf(),
+        );
+        petalfall.set_isolation_policy(petalfall_instance::IsolationPolicy::All);
+        let dirs = petalfall.resolved_dirs(id).await.unwrap();
+        std::fs::create_dir_all(&dirs.mods_dir).unwrap();
+        forge_jar(
+            &dirs.mods_dir.join("cloth-config.jar"),
+            "cloth_config",
+            &[
+                ("me/shedaniel/autoconfig/AutoConfig", &[]),
+                ("me/shedaniel/clothconfig2/ClothConfigForge", &[]),
+            ],
+        );
+        forge_jar(
+            &dirs.mods_dir.join("tide.jar"),
+            "tide",
+            &[(
+                "com/li64/tide/Tide",
+                &[
+                    "me/shedaniel/autoconfig/AutoConfig",
+                    "net/minecraft/world/item/Item",
+                ],
+            )],
+        );
+        forge_jar(
+            &dirs.mods_dir.join("indium.jar"),
+            "indium",
+            &[("link/infra/indium/Indium", &[])],
+        );
+        petalfall
+            .ledger_store(id)
+            .save(&Ledger {
+                entries: vec![
+                    entry("cloth-config.jar", "9s6osm5g", Some("1660981")),
+                    entry("indium.jar", "Orvt0mRa", Some("AANobbMI")),
+                    entry("tide.jar", "tide0001", None),
+                ],
+            })
+            .await
+            .unwrap();
+
+        let report = petalfall.mod_dependency_report(id).await.unwrap();
+        assert_eq!(report.orphans, ["indium.jar"]);
+        assert!(
+            dirs.class_index_cache.exists(),
+            "挑出候选时要落下字节码索引缓存"
+        );
+
+        std::fs::remove_file(dirs.mods_dir.join("tide.jar")).unwrap();
+        let report = petalfall.mod_dependency_report(id).await.unwrap();
+        assert_eq!(report.orphans, ["cloth-config.jar", "indium.jar"]);
+    }
+
+    /// 有文件这一轮读不出字节码索引时，它可能正用着候选，整份不报孤儿。
+    #[test]
+    fn an_unreadable_index_reports_no_orphans() {
+        let installed = [
+            jar("indium.jar", "indium", &[]),
+            jar("sodium.jar", "sodium", &[]),
+        ];
+        let ledger = Ledger {
+            entries: vec![entry("indium.jar", "Orvt0mRa", Some("AANobbMI"))],
+        };
+        let mut report = report_from(&installed, &ledger);
+        assert_eq!(report.orphans, ["indium.jar"]);
+
+        drop_used_in_code(
+            &mut report,
+            &installed,
+            vec![Some(ClassIndex::default()), None],
+        );
+
+        assert_eq!(report.orphans, Vec::<String>::new());
     }
 
     #[test]

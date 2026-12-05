@@ -169,7 +169,7 @@ describe("移除", () => {
     expect((await rollbackChecks(MOCK_MOD_INSTANCE)).at(-1)).toEqual({
       event_id: history[history.length - 1].id,
       can_rollback: false,
-      reason: "移除事件不支持回滚，文件已从磁盘删除",
+      reason: "移除事件不支持回滚",
     });
     // 卷宗条目已摘：同工程在落位矩阵里不再是「已安装」。
     const matrix = await matchInstances("modrinth", "AANobbMI", "mod", null);
