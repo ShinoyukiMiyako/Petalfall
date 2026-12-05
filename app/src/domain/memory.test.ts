@@ -16,9 +16,10 @@ const VANILLA: MemoryNeedFactor = { kind: "base", loader: "vanilla", mb: 2560 };
 const OPTIFINE: MemoryNeedFactor = { kind: "base", loader: "optifine", mb: 3072 };
 const MODDED: MemoryNeedFactor = { kind: "base", loader: "modded", mb: 2765 };
 
-/** 建议值 = min(需求, 上限)，与后端同一口径。 */
-function advice(factors: MemoryNeedFactor[], needMb: number, limit: MemoryAdviceDto["limit"] = { mb: 8192, reason: "half_physical" }): MemoryAdviceDto {
-  return { total_mb: 16384, available_mb: 9000, version_id: "整合包A", need_mb: needMb, limit, recommended_mb: Math.min(needMb, limit.mb), factors };
+/** 建议值 = min(需求, 上限)，与后端同一口径。默认是 8 GB 的机器；上限按物理内存总量时，物理内存就是那个上限。 */
+function advice(factors: MemoryNeedFactor[], needMb: number, limit: MemoryAdviceDto["limit"] = { mb: 8192, reason: "physical" }): MemoryAdviceDto {
+  const totalMb = limit.reason === "physical" ? limit.mb : 8192;
+  return { total_mb: totalMb, available_mb: 4096, version_id: "整合包A", need_mb: needMb, limit, recommended_mb: Math.min(needMb, limit.mb), factors };
 }
 
 describe("内存估算依据", () => {
@@ -44,7 +45,7 @@ describe("内存估算依据", () => {
   });
 
   it("整合包写了推荐值：替代基数与 Mod 数，写成「整合包推荐」", () => {
-    const basis = memoryBasis(advice([{ kind: "modpack", mb: 8192 }], 8192, { mb: 16384, reason: "half_physical" }), inst("neoforge", "1.21.1"));
+    const basis = memoryBasis(advice([{ kind: "modpack", mb: 8192 }], 8192, { mb: 16384, reason: "physical" }), inst("neoforge", "1.21.1"));
     expect(basis.parts).toEqual(["NeoForge 1.21.1", "整合包推荐 8 GB"]);
     expect(basis.sentence).toBe("NeoForge 1.21.1 · 整合包推荐 8 GB，建议 8 GB");
   });
@@ -64,13 +65,13 @@ describe("内存估算依据", () => {
     expect(basis.sentence).toBe("Fabric 1.21.1 · 40 个 Mod · Distant Horizons，建议 6 GB");
   });
 
-  it("被物理内存的一半封顶：建议值是上限，整句补上需要多少与上限的来由", () => {
+  it("8 GB 的机器需要 13 GB：被物理内存总量封顶，建议值是上限，整句补上需要多少与上限的来由", () => {
     const basis = memoryBasis(advice([MODDED, { kind: "mods", count: 1100, mb: 10437 }], 13312), inst("neoforge", "1.21.1"));
     expect(basis).toEqual({
       parts: ["NeoForge 1.21.1", "1100 个 Mod"],
       summary: "NeoForge 1.21.1 · 1100 个 Mod，建议 8 GB",
-      cap: "需要 13 GB，本机最多可分配 8 GB（物理内存的一半）",
-      sentence: "NeoForge 1.21.1 · 1100 个 Mod，建议 8 GB。需要 13 GB，本机最多可分配 8 GB（物理内存的一半）",
+      cap: "需要 13 GB，本机最多可分配 8 GB（物理内存总量）",
+      sentence: "NeoForge 1.21.1 · 1100 个 Mod，建议 8 GB。需要 13 GB，本机最多可分配 8 GB（物理内存总量）",
     });
   });
 
@@ -122,7 +123,7 @@ describe("内存估算依据", () => {
   it("随机的 Mod 数原样写进片段", () => {
     const count = 1 + Math.floor(Math.random() * 265);
     const basis = memoryBasis(
-      advice([MODDED, { kind: "mods", count, mb: Math.floor((count * 1024) / 50) }], 9216, { mb: 16384, reason: "half_physical" }),
+      advice([MODDED, { kind: "mods", count, mb: Math.floor((count * 1024) / 50) }], 9216, { mb: 16384, reason: "physical" }),
       inst("fabric", "1.21.4"),
     );
     expect(basis.sentence, `count=${count}`).toBe(`Fabric 1.21.4 · ${count} 个 Mod，建议 9 GB`);

@@ -157,7 +157,7 @@ pub enum LaunchWarning {
     JvmMinOverMax,
     /// 生效的最大堆低于 512 MB。
     JvmMaxTooLow,
-    /// 自动分配的内存可能不够：估计的需求被本机上限（物理内存的一半或 32 位 Java）封顶，或启动时的空闲内存
+    /// 自动分配的内存可能不够：估计的需求被本机上限（物理内存总量或 32 位 Java）封顶，或启动时的空闲内存
     /// 少于这次分配的量（见 [`crate::memory::auto_memory_warnings`]）。
     AutoMemoryShort,
     /// 已启用的 Mod 缺必需前置，或前置已停用（见 [`petalfall_modplatform::depcheck`]）。
@@ -5453,10 +5453,7 @@ mod tests {
             distant_horizons: false,
         };
         let estimate = estimate_memory(&vanilla, system, false);
-        assert_eq!(
-            estimate.recommended_mb, 1024,
-            "开发机物理内存的一半高于 1 GB"
-        );
+        assert_eq!(estimate.recommended_mb, 1024, "开发机物理内存高于 1 GB");
         let lines = texts(petalfall.last_launch_log(VERSION).await.unwrap().unwrap());
         assert!(
             lines.contains(

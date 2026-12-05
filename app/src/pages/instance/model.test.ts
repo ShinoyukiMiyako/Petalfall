@@ -1011,21 +1011,29 @@ describe("日志指向的 Mod", () => {
 });
 
 describe("一键尝试", () => {
-  it("内存不足：在当前值上加 2 GB 取整，封顶物理内存一半；末尾固定对照日志", () => {
+  it("内存不足：在当前值上加 2 GB 取整，封顶物理内存总量向下取整到 512 MB；末尾固定对照日志", () => {
     expect(crashFixes(report([clue("out_of_memory")]), ctx({ memoryMb: 4096 }))).toEqual([
       { kind: "raise_memory", currentMb: 4096, targetMb: 6144, followsGlobal: true },
       { kind: "compare_log" },
     ]);
-    expect(crashFixes(report([clue("out_of_memory")]), ctx({ memoryMb: 15000, physicalMb: 32768 }))[0]).toEqual({
+    expect(crashFixes(report([clue("out_of_memory")]), ctx({ memoryMb: 8192, physicalMb: 16384 }))[0]).toEqual({
+      kind: "raise_memory",
+      currentMb: 8192,
+      targetMb: 10240,
+      followsGlobal: true,
+    });
+    // 加 2 GB 取整是 17 GB，封在 16000 MB 向下取整到 512 MB 的 15.5 GB
+    expect(crashFixes(report([clue("out_of_memory")]), ctx({ memoryMb: 15000, physicalMb: 16000 }))[0]).toEqual({
       kind: "raise_memory",
       currentMb: 15000,
-      targetMb: 16384,
+      targetMb: 15872,
       followsGlobal: true,
     });
   });
 
   it("已到上限时不给调整按钮", () => {
-    expect(crashFixes(report([clue("out_of_memory")]), ctx({ memoryMb: 8192, physicalMb: 16384 }))[0]).toEqual({ kind: "memory_at_cap", totalMb: 16384 });
+    expect(crashFixes(report([clue("out_of_memory")]), ctx({ memoryMb: 16384, physicalMb: 16384 }))[0]).toEqual({ kind: "memory_at_cap", totalMb: 16384 });
+    expect(crashFixes(report([clue("out_of_memory")]), ctx({ memoryMb: 15872, physicalMb: 16000 }))[0]).toEqual({ kind: "memory_at_cap", totalMb: 16000 });
   });
 
   it("堆分配失败：32 位 Java 改用 64 位，64 位则调低（不低于 2 GB）", () => {

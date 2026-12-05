@@ -140,8 +140,8 @@ pub(crate) fn auto_memory_warnings(estimate: &MemoryEstimate, system: SystemMemo
     let mut warnings = Vec::new();
     if estimate.need_mb > estimate.recommended_mb {
         warnings.push(match estimate.limit.reason {
-            LimitReason::HalfPhysical => format!(
-                "此实例估计需要 {} MB 内存，本机最多分配 {} MB（物理内存的一半），内存紧张时可能卡顿或崩溃",
+            LimitReason::Physical => format!(
+                "此实例估计需要 {} MB 内存，本机最多分配 {} MB（物理内存总量），内存紧张时可能卡顿或崩溃",
                 estimate.need_mb, estimate.recommended_mb
             ),
             LimitReason::Java32Bit => format!(
@@ -196,7 +196,7 @@ fn factor_text(factor: &NeedFactor) -> String {
 
 fn limit_text(reason: LimitReason) -> &'static str {
     match reason {
-        LimitReason::HalfPhysical => "物理内存的一半",
+        LimitReason::Physical => "物理内存总量",
         LimitReason::Java32Bit => "32 位 Java",
     }
 }
@@ -407,7 +407,7 @@ mod tests {
         assert_eq!(
             auto_memory_log(&estimate),
             "自动内存：需要 6144 MB（加载器基数 2765 MB、120 个 Mod 2457 MB、\
-             Distant Horizons 至少 6144 MB），本机上限 8192 MB（物理内存的一半），分配 6144 MB"
+             Distant Horizons 至少 6144 MB），本机上限 16384 MB（物理内存总量），分配 6144 MB"
         );
         assert_eq!(
             auto_memory_warnings(&estimate, system),
@@ -417,8 +417,9 @@ mod tests {
 
     #[test]
     fn launch_warnings_cover_capped_and_busy_machines() {
+        // 8 GB 的机器跑 500 个 Mod：需要 9728，超过物理内存总量才封顶。
         let busy = SystemMemory {
-            total_mb: 16384,
+            total_mb: 8192,
             available_mb: 5000,
         };
         let big = MemoryProfile {
@@ -430,9 +431,20 @@ mod tests {
         assert_eq!(
             auto_memory_warnings(&estimate, busy),
             vec![
-                "此实例估计需要 9728 MB 内存，本机最多分配 8192 MB（物理内存的一半），内存紧张时可能卡顿或崩溃",
+                "此实例估计需要 9728 MB 内存，本机最多分配 8192 MB（物理内存总量），内存紧张时可能卡顿或崩溃",
                 "当前空闲内存只有 5000 MB，少于本次分配的 8192 MB。关闭部分程序可避免卡顿",
             ]
+        );
+        // 同一个实例放到 16 GB 的机器上照需求给满，只剩空闲不足这一条提醒。
+        let sixteen = SystemMemory {
+            total_mb: 16384,
+            available_mb: 5000,
+        };
+        let estimate = estimate_memory(&big, sixteen, true);
+        assert_eq!(estimate.recommended_mb, 9728);
+        assert_eq!(
+            auto_memory_warnings(&estimate, sixteen),
+            vec!["当前空闲内存只有 5000 MB，少于本次分配的 9728 MB。关闭部分程序可避免卡顿"]
         );
 
         let roomy = SystemMemory {
@@ -452,7 +464,7 @@ mod tests {
             vec!["32 位 Java 最多分配 1024 MB，此实例估计需要 2560 MB，改用 64 位 Java 才能满足"]
         );
         assert!(auto_memory_log(&estimate).ends_with("上限 1024 MB（32 位 Java），分配 1024 MB"));
-        assert_eq!(memory_limit(roomy, true).mb, 8192);
+        assert_eq!(memory_limit(roomy, true).mb, 16384);
     }
 
     fn running(heaps: &[u32]) -> OtherSessions {

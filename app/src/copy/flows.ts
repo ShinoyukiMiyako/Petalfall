@@ -765,7 +765,7 @@ export const CRASH_COPY = {
   raiseMemory: (targetMb: number) => `调到 ${formatMemory(targetMb)}`,
   memoryNote: (currentMb: number, followsGlobal: boolean) =>
     followsGlobal ? `当前最大内存 ${formatMemory(currentMb)}（跟随全局），只更改此实例` : `当前最大内存 ${formatMemory(currentMb)}，只更改此实例`,
-  memoryAtCap: (totalMb: number) => `已达建议上限（本机 ${formatMemory(totalMb)} 的一半）。请关闭其他程序，或减少 Mod 与高清资源包`,
+  memoryAtCap: (totalMb: number) => `已达本机可分配的上限（物理内存共 ${formatMemory(totalMb)}）。请关闭其他程序，或减少 Mod 与高清资源包`,
   lowerMemory: (targetMb: number) => `调低到 ${formatMemory(targetMb)}`,
   lowerMemoryNote: (currentMb: number) => `本机剩余内存不足以分配 ${formatMemory(currentMb)}`,
   use64BitJava: "改用 64 位 Java",

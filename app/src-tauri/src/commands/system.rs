@@ -24,7 +24,7 @@ pub struct MemoryAdviceDto {
     pub version_id: Option<String>,
     /// 实例需要多少（MB），已向上对齐到 512。
     pub need_mb: u32,
-    /// 本机上限与它的来由（half_physical / java_32bit）。
+    /// 本机上限与它的来由（physical / java_32bit）。
     pub limit: MemoryLimit,
     /// 自动分配此刻会给多少（MB）：需求与上限取小。
     pub recommended_mb: u32,
@@ -810,9 +810,9 @@ mod tests {
             json["factors"],
             serde_json::json!([{"kind": "base", "loader": "vanilla", "mb": 2560}])
         );
-        assert_eq!(json["limit"]["reason"], "half_physical");
+        assert_eq!(json["limit"]["reason"], "physical");
         let limit = json["limit"]["mb"].as_u64().unwrap();
-        assert!(limit * 2 <= json["total_mb"].as_u64().unwrap());
+        assert_eq!(limit, json["total_mb"].as_u64().unwrap() / 512 * 512);
         assert_eq!(json["recommended_mb"].as_u64().unwrap(), limit.min(2560));
     }
 

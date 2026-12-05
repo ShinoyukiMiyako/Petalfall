@@ -384,7 +384,7 @@ function MemoryBody({ inst, editor, memory }: { inst: InstanceSummary; editor: S
         </>
       );
     }
-    // 被封顶时建议值只是本机上限：单独设得比它高，也可能还不到估算的需求，这时不能说「足够」
+    // 被封顶时建议值就是本机上限（滑杆的最大值）：设满了也还不到估算的需求，这时不能说「足够」
     const note = draft < recommended ? SETTINGS_COPY.belowRecommended(basis.summary) : draft < need ? SETTINGS_COPY.belowNeed(need) : SETTINGS_COPY.enough(basis.summary);
     return (
       <MemorySlider

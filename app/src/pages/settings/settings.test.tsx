@@ -1674,7 +1674,7 @@ describe("设置页：游戏", () => {
       available_mb: 9000,
       version_id: "整合包A",
       need_mb: 5632,
-      limit: { mb: 8192, reason: "half_physical" },
+      limit: { mb: 16384, reason: "physical" },
       recommended_mb: 5632,
       factors: [
         { kind: "base", loader: "modded", mb: 2765 },
@@ -1729,13 +1729,27 @@ describe("设置页：游戏", () => {
       expect(section("内存").textContent).toContain("当前实例「已删」：120 个 Mod，建议 5.5 GB");
     });
 
-    it("被封顶：开着自动分配时提示需要多少、本机最多给多少，提示整句补上原因；关掉后不再提示", async () => {
-      ipc.overrides.set("memory_advice", () => ({ ...ADVICE, need_mb: 13312, recommended_mb: 8192, factors: [ADVICE.factors[0], { kind: "mods", count: 1100, mb: 10437 }] }));
+    it("被封顶到物理内存总量：开着自动分配时提示需要多少、本机最多给多少，提示整句补上原因，滑杆停在最大值、带着警示条；关掉后不再提示", async () => {
+      // 8 GB 的机器需要 13 GB：自动分配封到物理内存总量 8 GB，滑杆在超过一半的警示区里，占用说明变警示色、下方有警示条
+      ipc.overrides.set("memory_advice", () => ({
+        ...ADVICE,
+        total_mb: 8192,
+        available_mb: 3072,
+        need_mb: 13312,
+        limit: { mb: 8192, reason: "physical" },
+        recommended_mb: 8192,
+        factors: [ADVICE.factors[0], { kind: "mods", count: 1100, mb: 10437 }],
+      }));
       await mount("game");
       const card = section("内存");
       expect(card.textContent).toContain("当前实例「整合包A」：Forge 1.20.1 · 1100 个 Mod，建议 8 GB");
-      expect(card.querySelector('[data-tone="warn"]')?.textContent).toBe("需要 13 GB，本机最多可分配 8 GB（物理内存的一半），内存可能不足。");
-      expect(await markerTip()).toBe("Forge 1.20.1 · 1100 个 Mod，建议 8 GB。需要 13 GB，本机最多可分配 8 GB（物理内存的一半）");
+      expect(card.querySelector<HTMLInputElement>('input[type="range"]')?.value).toBe("8192");
+      expect(card.querySelector("[data-warn]")?.querySelector('p[data-tone="warn"]')?.textContent).toBe("占系统内存 100%（共 8 GB） · 当前空闲 3 GB");
+      expect([...card.querySelectorAll('[role="alert"][data-tone="warn"]')].map((el) => el.textContent)).toEqual([
+        "超过物理内存一半，系统与浏览器可能因内存不足而卡顿",
+        "需要 13 GB，本机最多可分配 8 GB（物理内存总量），内存可能不足。",
+      ]);
+      expect(await markerTip()).toBe("Forge 1.20.1 · 1100 个 Mod，建议 8 GB。需要 13 GB，本机最多可分配 8 GB（物理内存总量）");
       await click(button("自动分配"));
       expect(liveText(section("内存"))).not.toContain("内存可能不足");
     });

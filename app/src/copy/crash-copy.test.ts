@@ -240,25 +240,33 @@ describe("启动提醒", () => {
 });
 
 describe("一键尝试：内存目标", () => {
-  it("当前 4096、本机 16384：加 2 GB 到 6144，上限 8192", () => {
-    expect(memoryTarget(4096, 16384)).toEqual({ kind: "raise", targetMb: 6144, capMb: 8192 });
+  it("当前 4096、本机 16384：加 2 GB 到 6144，上限 16384", () => {
+    expect(memoryTarget(4096, 16384)).toEqual({ kind: "raise", targetMb: 6144, capMb: 16384 });
     expect(CRASH_COPY.raiseMemory(6144)).toBe("调到 6 GB");
   });
 
-  it("当前 4096、本机 8192：上限就是 4096，不给调整按钮", () => {
-    expect(memoryTarget(4096, 8192)).toEqual({ kind: "at_cap", capMb: 4096 });
+  it("当前 4096、本机 8192：可以调到 6144，上限是物理内存总量 8192", () => {
+    expect(memoryTarget(4096, 8192)).toEqual({ kind: "raise", targetMb: 6144, capMb: 8192 });
+  });
+
+  it("当前已等于本机 8192：上限就是 8192，不给调整按钮，提示里写物理内存总量", () => {
+    expect(memoryTarget(8192, 8192)).toEqual({ kind: "at_cap", capMb: 8192 });
+    expect(CRASH_COPY.memoryAtCap(8192)).toBe("已达本机可分配的上限（物理内存共 8 GB）。请关闭其他程序，或减少 Mod 与高清资源包");
   });
 
   it("目标被上限截住但仍高于当前值时照常给出", () => {
-    expect(memoryTarget(7000, 16384)).toEqual({ kind: "raise", targetMb: 8192, capMb: 8192 });
+    expect(memoryTarget(7000, 8192)).toEqual({ kind: "raise", targetMb: 8192, capMb: 8192 });
+    // 物理内存不是整 GB 时截在向下取整到 512 MB 的上限
+    expect(memoryTarget(15000, 16000)).toEqual({ kind: "raise", targetMb: 15872, capMb: 15872 });
     // 非整 GB 的当前值先加 2 GB 再向上取整
-    expect(memoryTarget(3000, 32768)).toEqual({ kind: "raise", targetMb: 5120, capMb: 16384 });
+    expect(memoryTarget(3000, 32768)).toEqual({ kind: "raise", targetMb: 5120, capMb: 32768 });
   });
 
-  it("上限取物理内存一半并向下取整到整 GB", () => {
-    expect(memoryCapMb(16384)).toBe(8192);
-    expect(memoryCapMb(15000)).toBe(7168);
-    expect(memoryCapMb(1500)).toBe(0);
+  it("上限取物理内存总量并向下取整到 512 MB", () => {
+    expect(memoryCapMb(16384)).toBe(16384);
+    expect(memoryCapMb(15000)).toBe(14848);
+    expect(memoryCapMb(1500)).toBe(1024);
+    expect(memoryCapMb(500)).toBe(0);
   });
 
   it("堆分配不到时往下调 2 GB，不低于 2 GB", () => {

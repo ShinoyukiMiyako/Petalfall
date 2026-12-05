@@ -97,15 +97,17 @@ export function validateOfflineName(name: string, existingNames: readonly string
 // ---------------------------------------------------------------- 崩溃一键尝试：内存
 
 const GB = 1024;
+/** 上限的对齐步长，与内存滑杆的步长一致。 */
+const MEMORY_CAP_STEP_MB = 512;
 /** 内存不足时往上加的量：在当前值上加 2 GB 再向上取整到整 GB。 */
 const MEMORY_STEP_UP_MB = 2048;
 /** 分配失败时往下调的量与下限。 */
 const MEMORY_STEP_DOWN_MB = 2048;
 const MEMORY_FLOOR_MB = 2048;
 
-/** 建议上限：物理内存的一半，向下取整到整 GB（与内存滑杆的 50% 警示线、推荐值封顶同一条线）。 */
+/** 调整上限：物理内存总量，向下取整到 512 MB（与内存滑杆的最大值、自动分配的封顶同一条线）。 */
 export function memoryCapMb(physicalMb: number): number {
-  return Math.floor(physicalMb / 2 / GB) * GB;
+  return Math.floor(physicalMb / MEMORY_CAP_STEP_MB) * MEMORY_CAP_STEP_MB;
 }
 
 export type MemoryTarget = { kind: "raise"; targetMb: number; capMb: number } | { kind: "at_cap"; capMb: number };

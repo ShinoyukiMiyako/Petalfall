@@ -95,13 +95,13 @@ function memoryAdvice(args: MockArgs): MemoryAdviceDto {
   const mods = { kind: "mods", count: MOCK_MOD_COUNT, mb: MOCK_MODS_MB } as const;
   const factors = loader === "modded" ? [base, mods] : [base];
   const need = Math.ceil(factors.reduce((sum, f) => sum + f.mb, 0) / NEED_ALIGN_MB) * NEED_ALIGN_MB;
-  const limit = TOTAL_MB / 2;
+  const limit = Math.floor(TOTAL_MB / NEED_ALIGN_MB) * NEED_ALIGN_MB;
   return {
     total_mb: TOTAL_MB,
     available_mb: AVAILABLE_MB,
     version_id: typeof id === "string" ? id : null,
     need_mb: need,
-    limit: { mb: limit, reason: "half_physical" },
+    limit: { mb: limit, reason: "physical" },
     recommended_mb: Math.min(need, limit),
     factors,
   };

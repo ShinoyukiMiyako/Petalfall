@@ -116,7 +116,7 @@ export function memoryAdviceDto(overrides: Partial<MemoryAdviceDto> = {}): Memor
     available_mb: 16000,
     version_id: null,
     need_mb: 6144,
-    limit: { mb: 16384, reason: "half_physical" },
+    limit: { mb: 32768, reason: "physical" },
     recommended_mb: 6144,
     factors: [
       { kind: "base", loader: "modded", mb: 2765 },

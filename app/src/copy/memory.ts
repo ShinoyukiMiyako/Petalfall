@@ -6,7 +6,7 @@ import type { MemoryLimitReason } from "../ipc/system";
 
 /** 本机上限的来由，写在括号里。 */
 const LIMIT_REASON: Readonly<Record<MemoryLimitReason, string>> = {
-  half_physical: "物理内存的一半",
+  physical: "物理内存总量",
   java_32bit: "32 位 Java 的上限",
 };
 

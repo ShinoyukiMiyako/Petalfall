@@ -4060,8 +4060,8 @@ describe("实例详情：设置", () => {
 
   describe("内存的估算依据", () => {
     const BASIS = "Fabric 1.21.1 · 2 个 Mod · Distant Horizons";
-    /** 16 GB 的机器上需要 13 GB 的实例：自动分配被物理内存的一半封顶在 8 GB。 */
-    const CAPPED = { total_mb: 16384, need_mb: 13312, limit: { mb: 8192, reason: "half_physical" as const }, recommended_mb: 8192 };
+    /** 8 GB 的机器上需要 13 GB 的实例：自动分配被物理内存总量封顶在 8 GB。 */
+    const CAPPED = { total_mb: 8192, available_mb: 4096, need_mb: 13312, limit: { mb: 8192, reason: "physical" as const }, recommended_mb: 8192 };
 
     const memoryCard = (): HTMLElement => {
       const heading = [...document.querySelectorAll("h2, h3")].find((h) => h.textContent === "内存");
@@ -4088,7 +4088,7 @@ describe("实例详情：设置", () => {
       ipc.overrides.set("memory_advice", () => memoryAdviceDto({ version_id: ID, ...CAPPED }));
       await open("settings");
       expect(memoryCard().textContent).toContain(`8 GB自动分配：${BASIS}，建议 8 GB`);
-      expect(memoryCard().querySelector('[data-tone="warn"]')?.textContent).toBe("需要 13 GB，本机最多可分配 8 GB（物理内存的一半），内存可能不足。");
+      expect(memoryCard().querySelector('[data-tone="warn"]')?.textContent).toBe("需要 13 GB，本机最多可分配 8 GB（物理内存总量），内存可能不足。");
     });
 
     it("跟随全局但全局是固定值：只写「全局固定值」，被封顶也不提示", async () => {
@@ -4120,16 +4120,19 @@ describe("实例详情：设置", () => {
       expect(usage()).toBe(`占系统内存 13%（共 32 GB） · ${BASIS}，建议 6 GB，当前偏少`);
     });
 
-    it("被封顶时单独设得比建议值高、仍不到需求：说估算需要多少，不说足够；到了需求才说足够", async () => {
+    it("被封顶时单独设到建议值（即本机上限）、仍不到需求：说估算需要多少，不说足够；本机分配得下、设到需求才说足够", async () => {
       ipc.overrides.set("memory_advice", () => memoryAdviceDto({ version_id: ID, ...CAPPED }));
-      settings = { ...settings, memory_mb: 10240 };
+      settings = { ...settings, memory_mb: 8192 };
       await open("settings");
-      expect(usage()).toBe("占系统内存 63%（共 16 GB） · 估算需要 13 GB，当前仍偏少");
+      expect(usage()).toBe("占系统内存 100%（共 8 GB） · 估算需要 13 GB，当前仍偏少");
+      // 本机上限是物理内存总量，必然越过一半：滑杆照常出它自己的警示条
+      expect(memoryCard().querySelector('[role="alert"]')?.textContent).toBe("超过物理内存一半，系统与浏览器可能因内存不足而卡顿");
       view?.unmount();
+      ipc.overrides.set("memory_advice", () => memoryAdviceDto({ version_id: ID, total_mb: 16384, need_mb: 13312, limit: { mb: 16384, reason: "physical" }, recommended_mb: 13312 }));
       settings = { ...settings, memory_mb: 13312 };
       resources.clear();
       await open("settings");
-      expect(usage()).toBe(`占系统内存 81%（共 16 GB） · ${BASIS}，建议 8 GB，当前足够`);
+      expect(usage()).toBe(`占系统内存 81%（共 16 GB） · ${BASIS}，建议 13 GB，当前足够`);
     });
   });
 

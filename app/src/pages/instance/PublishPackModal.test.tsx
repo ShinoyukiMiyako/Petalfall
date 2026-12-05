@@ -205,7 +205,7 @@ beforeEach(() => {
     available_mb: 8192,
     version_id: ID,
     need_mb: 4096,
-    limit: { mb: 8192, reason: "half_physical" },
+    limit: { mb: 16384, reason: "physical" },
     recommended_mb: 4096,
     factors: [],
   }));

@@ -5,8 +5,8 @@ import type { ConfigEnumField, NamedDirectoryDto } from "./config";
 
 // ---- 内存 ----
 
-/** 本机上限的来由：物理内存的一半；32 位 Java 最多 1 GB（只在启动时才知道用哪个 Java，内存建议里不会出现，但类型要覆盖）。 */
-export type MemoryLimitReason = "half_physical" | "java_32bit";
+/** 本机上限的来由：物理内存总量（向下取整到 512 MB，即内存滑杆的最大值）；32 位 Java 最多 1 GB（只在启动时才知道用哪个 Java，内存建议里不会出现，但类型要覆盖）。 */
+export type MemoryLimitReason = "physical" | "java_32bit";
 
 /** 需求的组成项，按出现顺序展示。 */
 export type MemoryNeedFactor =

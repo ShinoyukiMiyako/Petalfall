@@ -158,7 +158,7 @@ describe("连通性探测", () => {
 });
 
 describe("内存建议", () => {
-  const LIMIT = { mb: 8192, reason: "half_physical" } as const;
+  const LIMIT = { mb: 16384, reason: "physical" } as const;
 
   it("没给实例按原版估算，version_id 为 null", async () => {
     expect(await memoryAdvice()).toEqual({
