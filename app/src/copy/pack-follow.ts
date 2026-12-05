@@ -29,14 +29,17 @@ const PLATFORM_NAME: Readonly<Record<Platform, string>> = {
 /** 微软账户安全设置页的固定地址，下架与吊销提示统一指向此页。 */
 export const MICROSOFT_ACCOUNT_SECURITY_URL = "https://account.microsoft.com/security";
 
-/** 启动前整合包检查的入口文案：启动胶囊、侧栏、命令面板、卡片底栏与实例头图共用。 */
+/**
+ * 启动前整合包检查的入口文案：启动胶囊、侧栏、命令面板、卡片底栏与实例头图共用。
+ * 不写「更新」：「提示」档的实例启动前只核对吊销列表、平台恶意标记与下架状态，只有「自动」档才联网查新版本。
+ */
 export const PACK_CHECK_COPY = {
   /** 主标签与状态标题。 */
-  title: "检查整合包更新",
+  title: "检查整合包",
   /** 进行中的完整状态文案。 */
-  checking: "正在检查整合包更新…",
+  checking: "正在检查整合包…",
   /** 空间较窄处（卡片底栏、头像副行、头图标签）的简短状态。 */
-  shortStatus: "检查更新中",
+  shortStatus: "启动前检查中",
   /** 跳过网络检查，按本机现有状态继续启动。 */
   skip: "跳过检查",
   /** 菜单与命令面板中带动作结果的跳过项。 */
@@ -46,9 +49,9 @@ export const PACK_CHECK_COPY = {
   /** 取消本次启动前检查。 */
   cancel: "取消",
   /** 命令面板中带实例名的取消条目。 */
-  cancelInstance: (name: string) => `取消「${name}」的更新检查`,
+  cancelInstance: (name: string) => `取消「${name}」的启动前检查`,
   /** 正在检查时，其他启动入口（侧栏、崩溃页等）的停用说明。 */
-  busyReason: "正在检查整合包更新，完成后才能启动",
+  busyReason: "正在检查整合包，完成后才能启动",
   /** 入口下方留出的提醒行（下架确认期内）的可访问标签。 */
   hintLabel: "整合包提示",
 } as const;

@@ -958,7 +958,7 @@ export function pinLaunchItem(entry: Pick<LaunchEntry, "view" | "blocked" | "rep
         disabled: true,
         disabledReason: PACK_CHECK_COPY.busyReason,
         onSelect: () => {
-          throw new Error("检查整合包更新中的实例不能重复启动");
+          throw new Error("启动前检查中的实例不能重复启动");
         },
       };
     case "failed":
