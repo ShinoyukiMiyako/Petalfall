@@ -92,6 +92,8 @@ jobs:
           name: petalfall-js-wasm
           path: plugin-runtime/out
 
+      - uses: ./.github/actions/xwin-toolchain-wait
+
       - name: 测试
         run: cargo test --locked -p petalfall-plugin
 
@@ -114,6 +116,8 @@ jobs:
         with:
           name: petalfall-js-wasm
           path: plugin-runtime/out
+
+      - uses: ./.github/actions/xwin-toolchain-wait
 
       - name: 交叉编译体积探针与下界
         run: cargo xwin build --release --locked --target x86_64-pc-windows-msvc -p petalfall-plugin --example size_probe --example size_floor

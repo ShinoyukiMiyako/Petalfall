@@ -73,52 +73,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - id: toolchain
-        uses: ./.github/actions/xwin-toolchain
+      # 系统包与 Rust 工具链在后台装，下面到 xwin-toolchain-wait 为止的几步都不用它们，与它同时跑；node 与 pnpm 在这里就装好。
+      - uses: ./.github/actions/xwin-toolchain
 
-      # 审批时要看到这次用的是哪套工具链。排在编译之前：缺了哪个工具在这里几秒就失败，不用白编半小时。
-      # xwin 的 CRT 与 SDK 版本由 cargo-xwin 按 XWIN_ 开头的环境变量取，一并记下。同一个版本号下微软还会换补丁版的包，
-      # 缓存内容的摘要也记下，才说得清下到的是哪一份。
-      - name: 记录工具链版本
-        env:
-          TOOLCHAIN: ${{ runner.temp }}/toolchain.json
-          CRT_SDK_SHA256: ${{ steps.toolchain.outputs.xwin-cache-sha256 }}
-        run: |
-          node - <<'EOF'
-          const { execFileSync } = require("child_process");
-          const fs = require("fs");
-          const probes = [
-            ["node", "node", ["--version"]],
-            ["pnpm", "pnpm", ["--version"]],
-            ["rustc", "rustc", ["--version"]],
-            ["cargo", "cargo", ["--version"]],
-            ["cargo-xwin", "cargo", ["xwin", "--version"]],
-            ["makensis", "makensis", ["-VERSION"]],
-            ["clang", "clang", ["--version"]],
-            ["lld-link", "lld-link", ["--version"]],
-            ["nasm", "nasm", ["-v"]],
-          ];
-          const tools = {};
-          for (const [name, command, args] of probes) {
-            const first = execFileSync(command, args, { encoding: "utf8" }).trim().split("\n")[0].trim();
-            if (first === "") throw new Error(`${command} ${args.join(" ")} 没有输出版本`);
-            tools[name] = first;
-          }
-          const xwinEnv = Object.fromEntries(
-            Object.entries(process.env)
-              .filter(([key]) => key.startsWith("XWIN_"))
-              .sort(([a], [b]) => (a < b ? -1 : 1)),
-          );
-          const xwinCacheSha256 = process.env.CRT_SDK_SHA256;
-          if (xwinCacheSha256 === undefined || !/^[0-9a-f]{64}$/.test(xwinCacheSha256)) {
-            throw new Error(`xwin-toolchain 没有给出 xwin 缓存摘要：${JSON.stringify(xwinCacheSha256)}`);
-          }
-          const toolchain = JSON.stringify({ tools, xwinEnv, xwinCacheSha256 }, null, 2);
-          fs.writeFileSync(process.env.TOOLCHAIN, toolchain);
-          console.log(toolchain);
-          EOF
-
-      # 一次性机器上没有旧缓存要清。放在 RUNNER_TEMP 不进工作区；排在工具链之后，它装工具时的编译不落进这里。
+      # 一次性机器上没有旧缓存要清。放在 RUNNER_TEMP 不进工作区；排在工具链之后：后台装工具的进程在这之前就已启动，
+      # 环境里没有这个变量，它编 cargo-xwin 时的产物不落进这里。
       - name: 设置构建目录
         run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/cargo-target" >> "$GITHUB_ENV"
 
@@ -203,6 +162,52 @@ jobs:
       - name: 安装依赖
         working-directory: app
         run: pnpm install --frozen-lockfile
+
+      # 之后的步骤要用 Rust、LLVM、NSIS、NASM，在这里等后台安装结束并核对。
+      - id: toolchain
+        uses: ./.github/actions/xwin-toolchain-wait
+
+      # 审批时要看到这次用的是哪套工具链。排在编译之前：缺了哪个工具在这里几秒就失败，不用白编半小时。
+      # xwin 的 CRT 与 SDK 版本由 cargo-xwin 按 XWIN_ 开头的环境变量取，一并记下。同一个版本号下微软还会换补丁版的包，
+      # 缓存内容的摘要也记下，才说得清下到的是哪一份。
+      - name: 记录工具链版本
+        env:
+          TOOLCHAIN: ${{ runner.temp }}/toolchain.json
+          CRT_SDK_SHA256: ${{ steps.toolchain.outputs.xwin-cache-sha256 }}
+        run: |
+          node - <<'EOF'
+          const { execFileSync } = require("child_process");
+          const fs = require("fs");
+          const probes = [
+            ["node", "node", ["--version"]],
+            ["pnpm", "pnpm", ["--version"]],
+            ["rustc", "rustc", ["--version"]],
+            ["cargo", "cargo", ["--version"]],
+            ["cargo-xwin", "cargo", ["xwin", "--version"]],
+            ["makensis", "makensis", ["-VERSION"]],
+            ["clang", "clang", ["--version"]],
+            ["lld-link", "lld-link", ["--version"]],
+            ["nasm", "nasm", ["-v"]],
+          ];
+          const tools = {};
+          for (const [name, command, args] of probes) {
+            const first = execFileSync(command, args, { encoding: "utf8" }).trim().split("\n")[0].trim();
+            if (first === "") throw new Error(`${command} ${args.join(" ")} 没有输出版本`);
+            tools[name] = first;
+          }
+          const xwinEnv = Object.fromEntries(
+            Object.entries(process.env)
+              .filter(([key]) => key.startsWith("XWIN_"))
+              .sort(([a], [b]) => (a < b ? -1 : 1)),
+          );
+          const xwinCacheSha256 = process.env.CRT_SDK_SHA256;
+          if (xwinCacheSha256 === undefined || !/^[0-9a-f]{64}$/.test(xwinCacheSha256)) {
+            throw new Error(`xwin-toolchain-wait 没有给出 xwin 缓存摘要：${JSON.stringify(xwinCacheSha256)}`);
+          }
+          const toolchain = JSON.stringify({ tools, xwinEnv, xwinCacheSha256 }, null, 2);
+          fs.writeFileSync(process.env.TOOLCHAIN, toolchain);
+          console.log(toolchain);
+          EOF
 
       # 许可清单用 cargo metadata --frozen 现取，crate 必须先下好。
       - name: 下载 Rust 依赖
