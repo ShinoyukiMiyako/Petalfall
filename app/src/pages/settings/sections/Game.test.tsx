@@ -11,6 +11,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../../art/illustrations/test-canvas";
 import { LOADING_DELAY_MS } from "../../../domain/limits";
 import type { GameDirectoryDto } from "../../../ipc/config";
+import { IpcError } from "../../../ipc/errors";
+import type { InstanceDto } from "../../../ipc/instances";
 import { mockInvoke, resetMocks } from "../../../ipc/mock";
 import type { MemoryAdviceDto } from "../../../ipc/system";
 import { OverlayRoot } from "../../../shell/overlay";
@@ -177,6 +179,39 @@ describe("游戏 · 内存卡的加载", () => {
     expect(callsOf(ipc, "memory_advice")).toHaveLength(2);
     expect(memory.querySelector('[data-tone="danger"]')).toBeNull();
     expect(memory.querySelector('input[type="range"]')).not.toBeNull();
+  });
+
+  describe("当前实例", () => {
+    /** 把 mock 里第一个实例设成当前实例；installing 为真时列表里它正在安装、按 id 估算会因缺版本 JSON 报错。 */
+    async function selectFirst(installing: boolean): Promise<string> {
+      const [target] = await mockInvoke<InstanceDto[]>("list_instances");
+      await mockInvoke("update_config", { selectedVersion: target.id });
+      ipc.overrides.set("list_instances", async () => {
+        const listed = await mockInvoke<InstanceDto[]>("list_instances");
+        return installing ? listed.map((i) => (i.id === target.id ? { ...i, activity: "installing" } : i)) : listed;
+      });
+      ipc.overrides.set("memory_advice", (args) => {
+        if (installing && args.versionId === target.id) throw new IpcError("instance_failed", `实例 ${target.id} 的版本 JSON 不可用：缺少版本 JSON`);
+        return mockInvoke("memory_advice", args);
+      });
+      return target.id;
+    }
+
+    it("就绪：按它的 id 估算", async () => {
+      const id = await selectFirst(false);
+      await mountGame();
+      expect(callsOf(ipc, "memory_advice").map((a) => a.versionId)).toEqual([id]);
+      expect(card("内存").querySelector('input[type="range"]')).not.toBeNull();
+    });
+
+    it("还在安装：不按它的 id 估算（版本 JSON 还没写好），改要不带 id 的原版估算，卡片不报读取失败", async () => {
+      await selectFirst(true);
+      await mountGame();
+      const memory = card("内存");
+      expect(callsOf(ipc, "memory_advice").map((a) => a.versionId)).toEqual([undefined]);
+      expect(memory.querySelector('[data-tone="danger"]')).toBeNull();
+      expect(memory.querySelector('input[type="range"]')).not.toBeNull();
+    });
   });
 });
 

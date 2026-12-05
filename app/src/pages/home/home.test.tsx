@@ -284,6 +284,19 @@ describe("主页：问候与继续游玩", () => {
     expect(launcher.state.toasts).toEqual([]);
   });
 
+  it("大卡落到正在安装的实例（目录已建好、版本 JSON 还没写）：不读存档目录，也不弹错误", async () => {
+    instances = instances.map((i) =>
+      i.id === "生存" ? { ...i, status: "broken", broken_reason: "缺少版本 JSON", activity: "installing", mc_version: null, world_count: null, mod_count: null } : i,
+    );
+    ipc.overrides.set("list_instance_content", () => {
+      throw new IpcError("instance_failed", "实例 生存 的版本 JSON 不可用：缺少版本 JSON");
+    });
+    await mount();
+    expect(document.querySelector("h2")?.textContent).toBe("生存");
+    expect(callsOf(ipc, "list_instance_content")).toEqual([]);
+    expect(launcher.state.toasts).toEqual([]);
+  });
+
   it("未完成但版本 JSON 还在的实例数得出存档：照常读，信息行写存档名", async () => {
     instances = instances.map((i) =>
       i.id === "生存" ? { ...i, incomplete: { kind: "repair", outcome: "pending", started_at: NOW - MINUTE, spec: null, error: null }, world_count: 2 } : i,

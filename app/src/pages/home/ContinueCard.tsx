@@ -348,8 +348,9 @@ function HeroContent({ inst, height }: { inst: InstanceSummary; height: number }
 
   // 游戏退出后状态层作废这个实例的存档缓存，这里订阅着就会重取，信息行里的存档名才是刚玩的那个。
   // 实例列表已数过 saves/：一个存档都没有就不必读目录（信息行本来就省略这一段）；数不出来时照常去读。
-  // 版本 JSON 坏了或缺失时例外：工作目录解析不出来，读也只会报错，首页每回来一次就多弹一条通知，而大卡上已经写着要修复
-  const skipWorlds = inst.placeholder || inst.worldCount === 0 || (inst.worldCount === null && inst.status === "broken");
+  // 版本 JSON 坏了或缺失时例外：工作目录解析不出来，读也只会报错，首页每回来一次就多弹一条通知，而大卡上已经写着要修复。
+  // 安装中（新建、导入、订阅、补全、升级）同样不读：新实例的目录先建好、版本 JSON 最后才写，升级途中版本 JSON 正在换；装好后状态一变就照常读
+  const skipWorlds = inst.placeholder || inst.status === "installing" || inst.worldCount === 0 || (inst.worldCount === null && inst.status === "broken");
   const content = useInstanceContent(skipWorlds ? null : inst.id);
   useReportOnce(content.status === "error" ? content.error : null, HOME_COPY.worldsError);
   const world = content.status === "ready" ? latestWorld(content.data.worlds) : null;

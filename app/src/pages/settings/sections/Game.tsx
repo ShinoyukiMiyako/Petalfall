@@ -96,8 +96,11 @@ function MemoryCard() {
   const actions = useLauncherActions();
   const run = useRunner();
   // 按当前实例的 id 取，不让后端自己去读主页选中了谁：缓存 key 带上实例 id，换当前实例、改名、删除与 Mod 变化
-  // 才会随实例作用域的失效一起重取，不会留着上一个实例的估算
-  const advice = useMemoryAdvice(selectedInstanceId);
+  // 才会随实例作用域的失效一起重取，不会留着上一个实例的估算。
+  // 当前实例还在安装（含补全、升级）时不按它估算：版本 JSON 还没写好或正在换，按 id 读只会报错。不带 id 时后端按原版估算，
+  // 装好后 key 换回带 id 的这一份重取
+  const current = instances.find((i) => i.id === selectedInstanceId);
+  const advice = useMemoryAdvice(current === undefined || current.status === "installing" ? null : current.id);
   // 估算没到时卡片照真实结构排：卡头副标题、开关行常驻，只有说明与滑杆先放等高的占位。读得快时占位不露面，
   // 读得慢时占位与内容叠放交叉；说明折行数与占位不同、提示条出没时，下面的部分滑过去
   const gate = useLoadingGate(advice.status === "loading");
