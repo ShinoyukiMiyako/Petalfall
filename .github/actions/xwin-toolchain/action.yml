@@ -1,7 +1,7 @@
 name: Windows 交叉编译工具链
 description: 在 GitHub 托管的 ubuntu-24.04 上装好钉住版本的交叉编译工具链，让 dev 构建作业里打 NSIS 包和引导程序的命令设好 CARGO_TARGET_DIR 后照跑
 
-# 这里的版本要和 dev 自托管机上的一致，升级时两边一起改：node 24.21.0、pnpm 10.33.2、rustc 1.99.1、cargo-xwin 0.23.1。
+# 这里的版本要和 dev 自托管机上的一致，升级时两边一起改：rustc 1.99.1、cargo-xwin 0.23.1；node 与 pnpm 见 node-toolchain。
 # 自托管机是 Ubuntu 26.04，系统层的 LLVM、NSIS、NASM 来自它的 apt（21、3.10、3.01）；noble 里没有这几个版本，
 # 这里取 noble 里最接近的 LLVM 20、NSIS 3.09、NASM 2.16.01。
 # cmake 不装，镜像自带的也不动：aws-lc-sys 在 Windows x86_64 上有预生成的绑定，选的是 cc 构建器，这次构建走不到 cmake。
@@ -60,24 +60,7 @@ runs:
           echo "shim-bin=$shim_bin"
         } >> "$GITHUB_OUTPUT"
 
-    # setup-node 见到 package.json 声明 npm 为包管理器时会自动开缓存；显式关掉，以后改了 package.json 也不会悄悄用上。
-    - id: node
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-      with:
-        node-version: "24.21.0"
-        package-manager-cache: false
-
-    - name: 安装 pnpm
-      shell: bash
-      env:
-        PNPM_VERSION: "10.33.2"
-      run: |
-        npm install --global "pnpm@$PNPM_VERSION"
-        actual="$(pnpm --version)"
-        if [ "$actual" != "$PNPM_VERSION" ]; then
-          echo "::error::PATH 上的 pnpm 是 $actual，钉的是 $PNPM_VERSION"
-          exit 1
-        fi
+    - uses: ./.github/actions/node-toolchain
 
     # 镜像自带的 stable 会随镜像更新，这里另装一个按版本号命名的工具链并设为默认。
     # 在工作区里核对：以后仓库加了 rust-toolchain.toml，构建实际用的就是它指定的那个，和这里对不上要在这里失败。
@@ -136,7 +119,6 @@ runs:
       name: 核对并记录工具链版本
       shell: bash
       env:
-        NODE_INSTALLED: ${{ steps.node.outputs.node-version }}
         LLVM_MAJOR: ${{ steps.llvm.outputs.llvm-major }}
         LLVM_BIN: ${{ steps.llvm.outputs.llvm-bin }}
         SHIM_BIN: ${{ steps.llvm.outputs.shim-bin }}
@@ -156,10 +138,6 @@ runs:
         for tool in clang lld-link llvm-lib llvm-rc llvm-dlltool; do
           expect_on_path "$tool" "$LLVM_BIN/$tool"
         done
-        if [ "$(node --version)" != "$NODE_INSTALLED" ]; then
-          echo "::error::PATH 上的 node 是 $(node --version)，setup-node 装的是 $NODE_INSTALLED"
-          exit 1
-        fi
         if [ ! -s "$XWIN_CACHE_DIR/xwin/DONE" ]; then
           echo "::error::$XWIN_CACHE_DIR/xwin 下没有 cargo-xwin 的 DONE 记录，构建时会重新联网下载"
           exit 1

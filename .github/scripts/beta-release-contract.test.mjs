@@ -1,6 +1,7 @@
 // .github/workflows/beta-release.yml 与客户端之间的契约。工作流只能靠真跑验证，下面这几处一旦走样，运行时不会有任何报错：
 // 要么所有 beta 客户端拒收更新，要么防降级、凭据隔离和签名前的审批悄悄失效，而发布钥与正式版共用，失效的代价落在正式版上。
-// 放在 node 测试里，是因为 dev-build.yml 每次推送、beta-release.yml 的 build 作业在编译之前都跑 node --test，契约在 CI 上生效。
+// 放在 node 测试里，是因为 dev-build.yml 每次推送都跑 node --test，beta-release.yml 的 gate 作业在签名之前也跑，
+// sign 要等它通过，契约在 CI 上生效。
 //
 // 只看真正执行的行：文件头和步骤上方的注释里也写着这些键和命令，拿全文找子串的话，删掉真正的那一行照样能过。
 // 逐行解析与按作业、步骤取行的规则在 workflow-lines.mjs，为什么收紧 YAML 写法也写在那里。
@@ -149,6 +150,7 @@ const LOCKED_CLI_CALL = 'node .github/scripts/locked-cli.mjs app/pnpm-lock.yaml 
 const FLOW_ALLOWED = [
   'branches: [beta]',
   'permissions: {}',
+  'needs: [build, gate]',
   'needs: [build, sign]',
   'runs-on: [self-hosted, Linux, X64, petalfall]',
   'needs: [build, sign, upload-cn]',
@@ -195,8 +197,8 @@ describe('beta 发布工作流的契约', () => {
     );
   });
 
-  it('作业只有这五个，挂了环境的都在作业级限定只在 beta 上跑', () => {
-    assert.deepEqual(jobNames(LINES), ['build', 'sign', 'upload-cn', 'stage', 'publish-hk']);
+  it('作业只有这六个，挂了环境的都在作业级限定只在 beta 上跑', () => {
+    assert.deepEqual(jobNames(LINES), ['build', 'gate', 'sign', 'upload-cn', 'stage', 'publish-hk']);
     for (const [name, environment] of [
       ['sign', 'release-signing'],
       ['upload-cn', 'updates-beta-cn'],
@@ -246,6 +248,50 @@ describe('beta 发布工作流的契约', () => {
     assert.ok(keys.includes('runs-on: ubuntu-24.04'), 'build 作业不再跑在一次性托管机上');
     assert.deepEqual(secretsIn(exposedOf(jobLines(LINES, 'build'))), { names: ['PETALFALL_CURSEFORGE_API_KEY'], other: [] });
     assert.deepEqual(jobBlock(LINES, 'build', 'permissions'), ['contents: read', 'pull-requests: read']);
+  });
+
+  // 质量门与这份契约自检在 gate 作业里跑，与 build 并行，签名之前必须通过。作业级的键、各步与 sign 的依赖整组钉住：
+  // 删掉 pnpm test 或 node --test、给作业或某一步加 if、continue-on-error，或 sign 不再等 gate，质量门都会悄悄不再挡签名；
+  // 挂上环境、引用机密或令牌，测试代码和它的 npm 依赖就和凭据待在了同一个作业里。
+  it('gate 在一次性托管机上跑完前端质量门与工作流脚本测试，不挂环境、只读、不拿机密与令牌，sign 要等它和 build 都成功', () => {
+    assert.deepEqual(
+      jobKeys(LINES, 'gate'),
+      ['runs-on: ubuntu-24.04', 'timeout-minutes: 30', 'permissions:', 'steps:'],
+      'gate 作业级的键变了：if 会让质量门被跳过，continue-on-error 让它失败也不挡签名，environment 会把机密带进来',
+    );
+    assert.deepEqual(jobBlock(LINES, 'gate', 'permissions'), ['contents: read']);
+    assert.deepEqual(secretsIn(exposedOf(jobLines(LINES, 'gate'))), { names: [], other: [] });
+    assert.deepEqual(tokenRefs(exposedOf(jobLines(LINES, 'gate'))), [], 'gate 作业不该拿仓库令牌');
+    assert.deepEqual(job(LINES, 'gate').filter((line) => /\bvars\s*\./i.test(line)), [], 'gate 读了仓库或环境变量');
+
+    const gateSteps = steps(LINES, 'gate');
+    assert.equal(gateSteps.length, 5, 'gate 的步骤数变了');
+    assert.ok(stepKeys(gateSteps[0])[0].startsWith('uses: actions/checkout@'), 'gate 的第一步不再是检出');
+    assert.deepEqual(stepKeys(gateSteps[0]).slice(1), ['with:']);
+    assert.deepEqual(blockOf(gateSteps[0], 8, 'with'), ['persist-credentials: false']);
+    assert.deepEqual(
+      gateSteps.slice(1).map(stepText),
+      [
+        ['      - uses: ./.github/actions/node-toolchain'],
+        ['      - name: 安装依赖', '        working-directory: app', '        run: pnpm install --frozen-lockfile'],
+        [
+          '      - name: 前端质量门',
+          '        working-directory: app',
+          '        run: |',
+          '          pnpm typecheck',
+          '          pnpm lint:tokens',
+          '          pnpm test --maxWorkers=4',
+        ],
+        ['      - name: 工作流脚本测试', '        run: node --test .github/scripts/*.test.mjs'],
+      ],
+      'gate 的步骤变了：质量门或工作流脚本测试可能少跑了一项，或带了让它不执行、失败也不挡的键',
+    );
+
+    assert.deepEqual(
+      jobKeys(LINES, 'sign').filter((key) => /^(?:needs|continue-on-error)\s*:/i.test(key)),
+      ['needs: [build, gate]'],
+      'sign 不再同时等 build 与 gate：质量门没过也可能签名',
+    );
   });
 
   // 换成 dev 的公钥，所有 beta 客户端拒收发布钥签的包；漏了开关，detect_support 判为不支持，beta 包收不到任何更新。

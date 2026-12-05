@@ -1,0 +1,32 @@
+name: Node 与 pnpm
+description: 在 GitHub 托管机上装好钉住版本的 node 与 pnpm，构建作业与质量门作业共用这一份版本
+
+# 这里的版本要和 dev 自托管机上的一致，升级时两边一起改：node 24.21.0、pnpm 10.33.2。
+# 不用缓存：缓存条目同仓库的其他工作流运行也能写入，要签发布签名的包每次都从干净的机器装起。
+runs:
+  using: composite
+  steps:
+    # setup-node 见到 package.json 声明 npm 为包管理器时会自动开缓存；显式关掉，以后改了 package.json 也不会悄悄用上。
+    - id: node
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: "24.21.0"
+        package-manager-cache: false
+
+    # GITHUB_PATH 只对后面的步骤生效，所以在这一步核对 PATH 上的 node 是不是 setup-node 刚装的那份。
+    - name: 安装 pnpm
+      shell: bash
+      env:
+        PNPM_VERSION: "10.33.2"
+        NODE_INSTALLED: ${{ steps.node.outputs.node-version }}
+      run: |
+        if [ "$(node --version)" != "$NODE_INSTALLED" ]; then
+          echo "::error::PATH 上的 node 是 $(node --version)，setup-node 装的是 $NODE_INSTALLED"
+          exit 1
+        fi
+        npm install --global "pnpm@$PNPM_VERSION"
+        actual="$(pnpm --version)"
+        if [ "$actual" != "$PNPM_VERSION" ]; then
+          echo "::error::PATH 上的 pnpm 是 $actual，钉的是 $PNPM_VERSION"
+          exit 1
+        fi

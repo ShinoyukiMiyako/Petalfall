@@ -1,7 +1,8 @@
 name: Beta 发布
 
 # beta 与正式版共用一把更新签名钥，这条流水线一旦被借道，签出来的包正式版客户端也认。所以各作业各自隔开：
-# build 在一次性托管机上构建，不挂环境，拿不到任何发布凭据；sign 只拿签名私钥，签名前要维护者在网页上审批；
+# build 在一次性托管机上构建，不挂环境，拿不到任何发布凭据；gate 在另一台一次性托管机上与 build 并行跑质量门，
+# 不拿任何机密；sign 等 build 与 gate 都成功，只拿签名私钥，签名前要维护者在网页上审批；
 # upload-cn 在国内的自托管机上只拿 cn 的凭据，把签过的两个包传进杭州 OSS；
 # stage 只拿桶凭据，传包、建 Release；publish-hk 只拿香港 beta 推送钥。私钥、桶凭据、推送钥不在同一个作业里出现。
 # 防降级照 dev 的两处配套：签名带 --app-version，打包注入 requireSignedVersion: true。
@@ -203,17 +204,6 @@ jobs:
         working-directory: app
         run: pnpm install --frozen-lockfile
 
-      - name: 前端质量门
-        working-directory: app
-        run: |
-          pnpm typecheck
-          pnpm lint:tokens
-          pnpm test --maxWorkers=4
-
-      # node --test 不认目录参数，这里由 shell 展开成文件列表。
-      - name: 工作流脚本测试
-        run: node --test .github/scripts/*.test.mjs
-
       # 许可清单用 cargo metadata --frozen 现取，crate 必须先下好。
       - name: 下载 Rust 依赖
         run: cargo fetch --locked
@@ -238,7 +228,7 @@ jobs:
       # 公钥是发布钥的那一半，与正式版共用，不是 dev 那把。requireSignedVersion 让客户端拒收签名里没有版本、
       # 或签的版本和清单不同的更新，与 sign 作业的 --app-version 配套。这一步的键与脚本逐行、它紧挨着打包那一步、
       # 打包在 pnpm tauri build 之前不做别的，都由 .github/scripts/beta-release-contract.test.mjs 钉住；
-      # 前面「工作流脚本测试」那一步跑的就是它。
+      # gate 作业的「工作流脚本测试」跑的就是它，它不过 sign 就不签名。
       - name: 写入发布更新公钥
         working-directory: app
         run: |
@@ -514,11 +504,43 @@ jobs:
           overwrite: true
           retention-days: 90
 
+  # 前端质量门与工作流脚本测试不产出 build 要用的任何东西，放在另一台一次性托管机上与 build 并行，不占构建的时间；
+  # 其中的工作流脚本测试就是这条流水线的契约（beta-release-contract.test.mjs）。sign 要等它成功，质量门没过不签名。
+  # 不挂环境、只读权限、不引用机密：测试代码和它的 npm 依赖不和要编进包里的 CurseForge key 待在同一个作业里。
+  # 不限分支：在 dev 上演练时照样跑。
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/node-toolchain
+
+      - name: 安装依赖
+        working-directory: app
+        run: pnpm install --frozen-lockfile
+
+      - name: 前端质量门
+        working-directory: app
+        run: |
+          pnpm typecheck
+          pnpm lint:tokens
+          pnpm test --maxWorkers=4
+
+      # node --test 不认目录参数，这里由 shell 展开成文件列表。
+      - name: 工作流脚本测试
+        run: node --test .github/scripts/*.test.mjs
+
   # 发布私钥只在这个作业里出现，而且只给签名那一步。release-signing 环境要求维护者审批，这是代理碰不到的那道确认；
   # 审批之前 build 的产物就能下载，签名是分离的 .sig，不改引导程序的字节。这里不放任何上传或推送凭据：
   # 签名的作业拿不到发布渠道，发布的作业拿不到私钥。
+  # 质量门由 gate 作业跑：两个都成功才签名，不写状态函数时 needs 默认要求每个依赖都成功。
   sign:
-    needs: build
+    needs: [build, gate]
     if: github.ref == 'refs/heads/beta'
     runs-on: ubuntu-24.04
     environment: release-signing
