@@ -129,10 +129,11 @@ jobs:
           fi
 
       # 同一块盘上还有别的项目的 Runner，余量不够就在这里失败，不能把盘写满。
-      # 依赖升级后旧产物不会自己清掉；冷构建只要几分钟，缓存超过 4G 就直接重来。
+      # 依赖升级后旧产物不会自己清掉，缓存超过 15G 就直接重来。一次完整的缓存约 3 到 4G，门槛贴着它时，
+      # 依赖一变旧产物叠上去就超线，隔几次就冷编一回；根分区还有一百多 G，留出几轮的余地。
       - name: 检查磁盘余量
         run: |
-          if [ -d "$CARGO_TARGET_DIR" ] && [ "$(du -s -BG "$CARGO_TARGET_DIR" | cut -f1 | tr -dc 0-9)" -gt 4 ]; then
+          if [ -d "$CARGO_TARGET_DIR" ] && [ "$(du -s -BG "$CARGO_TARGET_DIR" | cut -f1 | tr -dc 0-9)" -gt 15 ]; then
             rm -rf "$CARGO_TARGET_DIR"
           fi
           avail="$(df --output=avail -BG / | tail -1 | tr -dc 0-9)"
@@ -147,12 +148,13 @@ jobs:
         working-directory: app
         run: pnpm install --frozen-lockfile
 
+      # Runner 是 32 核，服务内存上限 12G（MemoryHigh）；8 个 worker 时 vitest 整棵进程树的峰值约 4.5G。
       - name: 前端质量门
         working-directory: app
         run: |
           pnpm typecheck
           pnpm lint:tokens
-          pnpm test --maxWorkers=4
+          pnpm test --maxWorkers=8
 
       # node --test 不认目录参数，这里由 shell 展开成文件列表。
       - name: 工作流脚本测试
