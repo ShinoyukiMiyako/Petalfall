@@ -22,3 +22,23 @@ opt-level = 3
 
 [profile.dev.package.wasmi_collections]
 opt-level = 3
+
+# 发行构建不做 LTO。cargo 的默认值 lto = false 仍会在每个 crate 的代码生成单元之间做 thin LTO，外壳 crate 编得最久、
+# 排在冷构建的串行尾段，它的 thin LTO 又占去一大块；关掉后冷构建快约两成，代价是 Petalfall.exe 大了约 5%。
+[profile.release]
+lto = "off"
+
+# wasmi 的解释器在优化构建里靠尾调用分派（见 crates/petalfall-plugin/Cargo.toml 里 auto-dispatch 那条）。只关上面的 LTO、
+# wasmi 照默认分成多个代码生成单元时，插件首次激活就让工作线程栈溢出：release 跑 crates/petalfall-plugin/tests/gates.rs
+# 的门槛测试可以复现。这几个 crate 各编成一个单元，门槛测试通过，耗时与开着 thin LTO 时持平。
+[profile.release.package.wasmi]
+codegen-units = 1
+
+[profile.release.package.wasmi_core]
+codegen-units = 1
+
+[profile.release.package.wasmi_ir]
+codegen-units = 1
+
+[profile.release.package.wasmi_collections]
+codegen-units = 1

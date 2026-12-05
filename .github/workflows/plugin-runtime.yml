@@ -6,9 +6,11 @@ name: 插件运行时
 on:
   workflow_dispatch:
   push:
+    # 根目录的 Cargo.toml 里有发行构建的配置：wasmi 编成几个代码生成单元，决定门槛测试会不会栈溢出。
     paths:
       - "plugin-runtime/**"
       - "crates/petalfall-plugin/**"
+      - "Cargo.toml"
       - ".github/workflows/plugin-runtime.yml"
 
 permissions:
