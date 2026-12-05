@@ -72,6 +72,8 @@ export const PUBLISH_COPY = {
     filesBaseLabel: "自托管文件基址",
     filesBaseHint: "平台上查不到的文件将按内容哈希存放在此地址下，路径须以斜杠结尾；留空时使用清单地址所在目录下的 files/",
     filesBasePlaceholder: "https://pack.example.org/files/",
+    selfHostAllLabel: "所有文件都由自己托管",
+    selfHostAllHint: "开启后不引用 Modrinth 与 CurseForge 的下载地址，所有文件都按内容哈希输出到自托管文件基址。适用于玩家访问平台下载地址较慢或不稳定的情形，自有主机的存储与流量会相应增加。",
   },
 
   content: {
@@ -261,6 +263,7 @@ export const PUBLISH_COPY = {
     needManifestUrl: "请填写清单地址",
     badManifestUrl: "清单地址须为不含用户信息与片段的 HTTP 或 HTTPS 地址，且路径不能以斜杠结尾",
     badFilesBase: "自托管文件基址须为不含用户信息、查询串与片段的 HTTP 或 HTTPS 地址，且路径须以斜杠结尾",
+    filesBaseNeedsHttps: "清单地址使用 HTTPS 时，自托管文件基址也须使用 HTTPS",
     badHomepage: "主页地址须为不含用户信息的 HTTP 或 HTTPS 地址",
     badMovedTo: "迁址地址须为不含用户信息与片段的 HTTP 或 HTTPS 地址",
     badValidDays: "有效天数须为正整数",

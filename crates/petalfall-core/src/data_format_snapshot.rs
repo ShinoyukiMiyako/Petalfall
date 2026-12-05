@@ -1537,6 +1537,7 @@ fn instance_publish_sample() -> InstancePublish {
             moved_to: Some("https://new.lotus.example.org/manifest.json".into()),
             memory_mb: Some(6144),
             java_major: Some(21),
+            self_host_all: true,
         },
     }
 }

@@ -83,6 +83,7 @@ pub struct PublishOptionsArg {
     pub moved_to: Option<String>,
     pub memory_mb: Option<u32>,
     pub java_major: Option<u32>,
+    pub self_host_all: bool,
 }
 
 /// 打开发布弹窗时的预览数据。
@@ -329,6 +330,7 @@ fn options_to_arg(options: PublishOptions) -> PublishOptionsArg {
         moved_to: options.moved_to,
         memory_mb: options.memory_mb,
         java_major: options.java_major,
+        self_host_all: options.self_host_all,
     }
 }
 
@@ -368,6 +370,7 @@ pub(crate) fn options_from_arg(arg: PublishOptionsArg) -> PublishOptions {
         moved_to: arg.moved_to,
         memory_mb: arg.memory_mb,
         java_major: arg.java_major,
+        self_host_all: arg.self_host_all,
     }
 }
 
@@ -497,6 +500,7 @@ mod tests {
             moved_to: None,
             memory_mb: None,
             java_major: None,
+            self_host_all: false,
         }
     }
 

@@ -341,8 +341,8 @@ function publishPack(args: MockArgs): Promise<PublishOutcomeDto> {
     emitCoreEvent({ task_id: taskId, kind: "stage", message: "向 Modrinth 查询平台文件" });
     await sleepStep(taskId);
 
-    const platformFiles = selectedFiles.filter((f) => f.source === "platform");
-    const ownerFiles = selectedFiles.filter((f) => f.source === "owner");
+    const platformFiles = options.self_host_all ? [] : selectedFiles.filter((f) => f.source === "platform");
+    const ownerFiles = options.self_host_all ? selectedFiles : selectedFiles.filter((f) => f.source === "owner");
     const newOwnerFiles = ownerFiles.filter((f) => !record.publishedFiles.has(f.path));
     const newBytes = newOwnerFiles.reduce((sum, f) => sum + f.size, 0);
 

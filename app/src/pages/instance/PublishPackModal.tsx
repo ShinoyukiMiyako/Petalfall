@@ -90,6 +90,7 @@ export interface PublishDraft {
   movedTo: string;
   memoryMb: string;
   javaMajor: string;
+  selfHostAll: boolean;
 }
 
 /** 从实例名推导合法的默认 pack_id；含非 ASCII 字符导致为空时退回 server-pack。 */
@@ -130,11 +131,13 @@ export function validateManifestUrl(raw: string): string | null {
   return null;
 }
 
-export function validateFilesBaseUrl(raw: string): string | null {
+export function validateFilesBaseUrl(raw: string, manifestUrl: string): string | null {
   const trimmed = raw.trim();
   if (trimmed === "") return null;
   const url = parseHttpUrl(trimmed);
   if (url === null || url.search !== "" || url.hash !== "" || !url.pathname.endsWith("/")) return PUBLISH_COPY.validation.badFilesBase;
+  // 订阅端只按清单的协议决定允不允许 http，HTTPS 清单配 http 基址时玩家下不了自托管文件。
+  if (url.protocol === "http:" && parseHttpUrl(manifestUrl.trim())?.protocol === "https:") return PUBLISH_COPY.validation.filesBaseNeedsHttps;
   return null;
 }
 
@@ -191,6 +194,7 @@ export function initialPublishDraft(preview: PublishPreviewDto, instName: string
     movedTo: saved?.moved_to ?? "",
     memoryMb: saved?.memory_mb !== null && saved?.memory_mb !== undefined ? String(saved.memory_mb) : "",
     javaMajor: saved?.java_major !== null && saved?.java_major !== undefined ? String(saved.java_major) : "",
+    selfHostAll: saved?.self_host_all ?? false,
   };
 }
 
@@ -203,8 +207,14 @@ export function includedFilesOf(files: readonly PublishFileDto[], include: Reado
 }
 
 /** 纳入的文件里作者不允许第三方分发的 CurseForge 文件数。 */
-export function restrictedFileCount(files: readonly PublishFileDto[], include: ReadonlySet<string>): number {
+export function restrictedFileCount(files: readonly PublishFileDto[], include: ReadonlySet<string>, selfHostAll: boolean): number {
+  if (selfHostAll) return 0;
   return includedFilesOf(files, include).filter((file) => file.restricted).length;
+}
+
+/** 文件在清单里的实际来源：选了全部自己托管时平台文件也由服主托管。 */
+export function effectiveSource(file: PublishFileDto, selfHostAll: boolean): PublishFileDto["source"] {
+  return selfHostAll ? "owner" : file.source;
 }
 
 /** 第一步表单校验：返回首条阻止进入下一步的原因，通过返回 null。 */
@@ -214,7 +224,7 @@ export function configureValidationError(draft: PublishDraft): string | null {
   if (draft.name.trim() === "") return PUBLISH_COPY.validation.needName;
   const manifestErr = validateManifestUrl(draft.manifestUrl);
   if (manifestErr !== null) return manifestErr;
-  const filesBaseErr = validateFilesBaseUrl(draft.filesBase);
+  const filesBaseErr = validateFilesBaseUrl(draft.filesBase, draft.manifestUrl);
   if (filesBaseErr !== null) return filesBaseErr;
   const homepageErr = validateOptionalUrl(draft.homepage, "homepage");
   if (homepageErr !== null) return homepageErr;
@@ -295,6 +305,7 @@ export function buildPublishOptions(draft: PublishDraft, preview: PublishPreview
     moved_to: trimOrNull(draft.movedTo),
     memory_mb: typeof memParsed === "number" ? memParsed : null,
     java_major: typeof javaParsed === "number" ? javaParsed : null,
+    self_host_all: draft.selfHostAll,
   };
 }
 
@@ -784,7 +795,7 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
       </>
     );
 
-  const restrictedShown = ready && restrictedFileCount(preview.data.files, draft.include) > 0;
+  const restrictedShown = ready && restrictedFileCount(preview.data.files, draft.include, draft.selfHostAll) > 0;
   const layoutKey = `${gate.view}:${preview.status}:${step}:${configTab}:${filesOpen ? "files" : ""}:${restrictedShown ? "restricted" : ""}:${publisher !== null && publisher.backup_exported ? "ready" : "nokey"}:${firstKeyMode}:${managePanel}`;
 
   return (
@@ -1042,13 +1053,13 @@ function ConfigureStep({
 }: ConfigureStepProps) {
   const reflow = useReflow<HTMLDivElement>();
   const includedFiles = includedFilesOf(preview.files, draft.include);
-  const platformCount = includedFiles.filter((f) => f.source === "platform").length;
+  const platformCount = includedFiles.filter((f) => effectiveSource(f, draft.selfHostAll) === "platform").length;
   const ownerCount = includedFiles.length - platformCount;
-  const restrictedCount = restrictedFileCount(preview.files, draft.include);
+  const restrictedCount = restrictedFileCount(preview.files, draft.include, draft.selfHostAll);
 
   const packIdError = draft.packId.trim() === "" ? undefined : (validatePackId(draft.packId) ?? undefined);
   const manifestError = draft.manifestUrl.trim() === "" ? undefined : (validateManifestUrl(draft.manifestUrl) ?? undefined);
-  const filesBaseError = validateFilesBaseUrl(draft.filesBase) ?? undefined;
+  const filesBaseError = validateFilesBaseUrl(draft.filesBase, draft.manifestUrl) ?? undefined;
   const homepageError = validateOptionalUrl(draft.homepage, "homepage") ?? undefined;
   const movedToError = validateOptionalUrl(draft.movedTo, "movedTo") ?? undefined;
 
@@ -1137,6 +1148,13 @@ function ConfigureStep({
                 type="url"
               />
             </Field>
+
+            <Toggle
+              checked={draft.selfHostAll}
+              onChange={(selfHostAll) => onDraft({ ...draft, selfHostAll })}
+              label={PUBLISH_COPY.basics.selfHostAllLabel}
+              description={PUBLISH_COPY.basics.selfHostAllHint}
+            />
 
             <div className={styles.grid2} data-compact={compact ? "" : undefined}>
               <Field label={PUBLISH_COPY.basics.versionLabel} optional>
@@ -1251,8 +1269,8 @@ function ConfigureStep({
                                 {file.path}
                               </span>
                               <span className={styles.fileSize}>{formatBytes(file.size)}</span>
-                              <Tag size="sm" tone={file.source === "platform" ? "info" : "warn"}>
-                                {PUBLISH_COPY.content.sourceLabel[file.source]}
+                              <Tag size="sm" tone={effectiveSource(file, draft.selfHostAll) === "platform" ? "info" : "warn"}>
+                                {PUBLISH_COPY.content.sourceLabel[effectiveSource(file, draft.selfHostAll)]}
                               </Tag>
                               {draft.groups.length > 0 && (
                                 <Select<string>

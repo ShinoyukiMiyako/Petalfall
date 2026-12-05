@@ -940,6 +940,7 @@ mod tests {
                 moved_to: None,
                 memory_mb: None,
                 java_major: None,
+                self_host_all: false,
             },
         };
         write_instance_publish(&version_dir, &publish)

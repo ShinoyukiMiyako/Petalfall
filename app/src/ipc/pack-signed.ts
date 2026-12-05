@@ -198,6 +198,7 @@ export interface PublishOptionsArg {
   moved_to: string | null;
   memory_mb: number | null;
   java_major: number | null;
+  self_host_all: boolean;
 }
 
 export interface PublishPreviewDto {

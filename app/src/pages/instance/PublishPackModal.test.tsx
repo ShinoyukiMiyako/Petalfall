@@ -34,12 +34,15 @@ import { bootOverrides, callsOf, configDto, instanceDto, resetRecorder, settle }
 import { RemoteImageProvider } from "../../ui/remote-image";
 import { PickFolderProvider } from "../discover/platform";
 import InstancePage from "./index";
+import { PUBLISH_COPY } from "./publish-copy";
 import {
   buildPublishOptions,
   configureValidationError,
+  effectiveSource,
   includedFilesOf,
   initialPublishDraft,
   publishSubmitReason,
+  restrictedFileCount,
   suggestPackId,
   validateFilesBaseUrl,
   validateManifestUrl,
@@ -240,10 +243,13 @@ describe("发布弹窗：纯函数校验与构建", () => {
     expect(validateManifestUrl("https://pack.example.org/manifest.json#frag")).not.toBeNull();
     expect(validateManifestUrl("ftp://pack.example.org/manifest.json")).not.toBeNull();
 
-    expect(validateFilesBaseUrl("")).toBeNull();
-    expect(validateFilesBaseUrl("https://pack.example.org/files/")).toBeNull();
-    expect(validateFilesBaseUrl("https://pack.example.org/files")).not.toBeNull();
-    expect(validateFilesBaseUrl("https://pack.example.org/files/?a=1")).not.toBeNull();
+    const manifest = "https://pack.example.org/manifest.json";
+    expect(validateFilesBaseUrl("", manifest)).toBeNull();
+    expect(validateFilesBaseUrl("https://pack.example.org/files/", manifest)).toBeNull();
+    expect(validateFilesBaseUrl("https://pack.example.org/files", manifest)).not.toBeNull();
+    expect(validateFilesBaseUrl("https://pack.example.org/files/?a=1", manifest)).not.toBeNull();
+    expect(validateFilesBaseUrl("http://files.example.org/files/", manifest)).toBe(PUBLISH_COPY.validation.filesBaseNeedsHttps);
+    expect(validateFilesBaseUrl("http://192.168.1.5:8080/files/", "http://192.168.1.5:8080/manifest.json")).toBeNull();
 
     expect(validateOptionalUrl("https://example.org", "homepage")).toBeNull();
     expect(validateOptionalUrl("https://new.example.org/manifest.json#x", "movedTo")).not.toBeNull();
@@ -290,6 +296,21 @@ describe("发布弹窗：纯函数校验与构建", () => {
     expect(built.include).not.toContain("servers.dat");
     expect(built.file_groups).toEqual({ "resourcepacks/lotus-ui.zip": "opt-ui" });
     expect(includedFilesOf(preview.files, nextDraft.include).some((f) => f.path === "servers.dat")).toBe(false);
+    expect(built.self_host_all).toBe(false);
+  });
+
+  it("选了全部自己托管时平台文件按自托管计，受限文件不再提示", async () => {
+    const preview = await previewPackPublish(ID);
+    const draft = { ...initialPublishDraft(preview, ID), packId: "lotus-survival", manifestUrl: "https://pack.example.org/manifest.json" };
+    const platformFile = preview.files.find((f) => f.source === "platform");
+    expect(platformFile).toBeDefined();
+    expect(restrictedFileCount(preview.files, draft.include, false)).toBeGreaterThan(0);
+
+    const selfHosted = { ...draft, selfHostAll: true };
+    expect(restrictedFileCount(preview.files, selfHosted.include, true)).toBe(0);
+    expect(effectiveSource(platformFile!, true)).toBe("owner");
+    expect(effectiveSource(platformFile!, false)).toBe("platform");
+    expect(buildPublishOptions(selfHosted, preview).self_host_all).toBe(true);
   });
 });
 

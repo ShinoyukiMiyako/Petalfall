@@ -98,6 +98,9 @@ pub struct PublishOptions {
     pub moved_to: Option<String>,
     pub memory_mb: Option<u32>,
     pub java_major: Option<u32>,
+    /// 为真时不向 Modrinth 与 CurseForge 认文件，所有文件都按内容哈希输出，由服主自己托管。
+    #[serde(default)]
+    pub self_host_all: bool,
 }
 
 /// 实例 `.petalfall/publish.json` 的落盘结构。
@@ -309,6 +312,7 @@ mod tests {
                 moved_to: None,
                 memory_mb: Some(6144),
                 java_major: Some(21),
+                self_host_all: false,
             },
         }
     }

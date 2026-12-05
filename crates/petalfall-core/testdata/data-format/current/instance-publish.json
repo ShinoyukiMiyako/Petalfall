@@ -40,6 +40,7 @@
     "retired": true,
     "moved_to": "https://new.lotus.example.org/manifest.json",
     "memory_mb": 6144,
-    "java_major": 21
+    "java_major": 21,
+    "self_host_all": true
   }
 }

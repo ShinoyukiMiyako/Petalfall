@@ -407,9 +407,13 @@ impl Petalfall {
         }
 
         // 第 2 步：向 Modrinth 与 CurseForge 认平台文件（启用 jar + resourcepacks/shaderpacks/tacz zip）。
+        // 服主选了全部自己托管时不认，所有文件都输出到 files/：平台下载地址在玩家那里可能连不上，
+        // 而签名档的下载不做镜像改写。
         phases.enter(InstallPhase::ExportIdentify);
-        let platform_hits = self
-            .identify_publish_platform_files(
+        let platform_hits = if options.self_host_all {
+            HashMap::new()
+        } else {
+            self.identify_publish_platform_files(
                 id,
                 &scanned,
                 Some(&sha1_by_path),
@@ -417,7 +421,8 @@ impl Petalfall {
                 curseforge,
                 events,
             )
-            .await?;
+            .await?
+        };
 
         // 组装 SyncFile 列表并区分平台文件与服主自托管文件，统一以实际读取字节数为准。
         let mut sync_files = Vec::with_capacity(hashed_files.len());
@@ -1269,6 +1274,15 @@ fn validate_publish_options(
     let files_base = normalize_opt_text(options.files_base.as_deref())
         .map(|raw| parse_files_base_url(&raw))
         .transpose()?;
+    // 订阅端只按清单的协议决定允不允许 http，HTTPS 清单配 http 基址能发出去，玩家却一个自托管文件也下不了。
+    if let Some(ref base) = files_base
+        && manifest_url.scheme() == "https"
+        && base.scheme() != "https"
+    {
+        return Err(manifest_invalid(
+            "清单地址使用 HTTPS 时，自托管文件基址也须使用 HTTPS",
+        ));
+    }
 
     let moved_to = normalize_opt_text(options.moved_to.as_deref())
         .map(|raw| parse_moved_to_url(&raw))
@@ -1996,6 +2010,7 @@ mod tests {
             moved_to: None,
             memory_mb: Some(4096),
             java_major: Some(21),
+            self_host_all: false,
         }
     }
 
@@ -3255,6 +3270,92 @@ mod tests {
             !requested_fingerprints(&fx.server).await.is_empty(),
             "该向 CurseForge 问过"
         );
+    }
+
+    /// 选了全部自己托管：平台认得出的 jar 也输出到 files/，清单里不带平台地址，发布时不问 Modrinth 与 CurseForge。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn self_host_all_outputs_platform_files_without_asking_platforms() {
+        let fx = setup_fixture().await;
+        let sodium = b"modrinth-sodium-jar-bytes".to_vec();
+        let jei = b"curseforge-jei-jar-bytes".to_vec();
+        fx.write("mods/sodium.jar", &sodium);
+        fx.write("mods/jei.jar", &jei);
+        mount_modrinth_sodium(&fx.server, &sodium).await;
+        mount_fingerprint_matches(
+            &fx.server,
+            vec![curseforge_file_json(
+                238_222,
+                5_101_234,
+                "jei.jar",
+                &jei,
+                &sha1_hex_bytes(&jei),
+                Some("https://edge.forgecdn.net/files/5101/234/jei.jar"),
+            )],
+        )
+        .await;
+
+        let mut options = mods_and_shaders_options();
+        options.self_host_all = true;
+        let dest = fx.root.join("out-self-host");
+        let outcome = fx
+            .petalfall
+            .publish_pack_with_hook(
+                ID,
+                &options,
+                PASSPHRASE,
+                &dest,
+                None,
+                || mock_curseforge(&fx),
+                || Ok(()),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!((outcome.platform_files, outcome.owner_files), (0, 2));
+        assert!(blob_written(&dest, &sodium));
+        assert!(blob_written(&dest, &jei));
+        let manifest = read_back(&fx, &dest);
+        for rel in ["mods/sodium.jar", "mods/jei.jar"] {
+            assert!(
+                entry_downloads(&manifest, rel).is_empty(),
+                "{rel} 不该带平台地址"
+            );
+            assert_eq!(manifest_entry(&manifest, rel).curseforge, None);
+        }
+        assert_eq!(
+            manifest.files_base.as_ref().map(Url::as_str),
+            Some("https://pack.example.org/files/")
+        );
+        assert!(
+            fx.server.received_requests().await.unwrap().is_empty(),
+            "全部自己托管时不该向任何平台发请求"
+        );
+    }
+
+    /// HTTPS 清单配 http 基址：订阅端只按清单协议放行 http，这样发出去玩家下不了自托管文件，发布时就拒掉。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn https_manifest_with_http_files_base_is_rejected() {
+        let fx = setup_fixture().await;
+        fx.write("mods/own.jar", b"owner-hosted-jar-bytes");
+        let mut options = mods_and_shaders_options();
+        options.files_base = Some("http://files.example.org/files/".into());
+        let dest = fx.root.join("out-mixed-scheme");
+        let err =
+            fx.petalfall
+                .publish_pack_with_hook(ID, &options, PASSPHRASE, &dest, None, key_missing, || {
+                    Ok(())
+                })
+                .await
+                .unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                CoreError::SignedSync(SignedSyncError::Manifest(SyncManifestError::Invalid(msg)))
+                    if msg.contains("HTTPS")
+            ),
+            "{err:?}"
+        );
+        assert!(!dest.exists(), "校验失败不应创建目标目录");
     }
 
     /// 没有 CurseForge key：一个 CurseForge 请求都不发，候选由服主托管。
