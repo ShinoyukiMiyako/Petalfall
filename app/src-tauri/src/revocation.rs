@@ -170,7 +170,7 @@ pub struct RevocationStatusDto {
     pub fetched_at_ms: Option<u64>,
 }
 
-/// 一次刷新吊销列表的结果。
+/// 一次刷新吊销列表的结果。`NotPublished` 是每一处地址都回 404：维护者还没有发布过吊销列表。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)]
 pub(crate) enum RefreshOutcome {
@@ -178,6 +178,7 @@ pub(crate) enum RefreshOutcome {
     Updated { serial: u64 },
     Unchanged,
     Replayed { offered: u64, held: u64 },
+    NotPublished,
     Failed,
 }
 
@@ -186,6 +187,26 @@ struct RevocationInner {
     loaded: bool,
     list: Option<Arc<RevocationList>>,
     fetched_at_ms: Option<u64>,
+    /// 上一次每处地址都回 404 的时刻。没有列表可存，只记在内存里：本机还没有列表时，
+    /// 24 小时内不再请求，免得每次启动整合包都白跑三处地址。
+    not_published_at_ms: Option<u64>,
+}
+
+/// 拉取一处地址失败的原因。
+enum FetchFailure {
+    /// 回 404：这一处没有发布吊销列表。
+    NotFound(String),
+    Other(String),
+}
+
+impl FetchFailure {
+    /// 签名文件缺失不算「没有发布」：列表在、签名不在是发布出了错。
+    fn into_other(self) -> Self {
+        match self {
+            Self::NotFound(reason) => Self::Other(reason),
+            other => other,
+        }
+    }
 }
 
 /// 进程内共享的吊销列表缓存状态。
@@ -241,11 +262,14 @@ impl RevocationState {
         let is_fresh = {
             let mut guard = self.inner.lock().await;
             self.ensure_loaded_locked(&mut guard, &petalfall).await;
-            guard.list.is_some()
-                && guard.fetched_at_ms.is_some_and(|at| {
-                    now_ms >= at
-                        && now_ms.saturating_sub(at) < REVOCATION_REFRESH_AFTER.as_millis() as u64
-                })
+            let within_day = |at: u64| {
+                now_ms >= at
+                    && now_ms.saturating_sub(at) < REVOCATION_REFRESH_AFTER.as_millis() as u64
+            };
+            match guard.list {
+                Some(_) => guard.fetched_at_ms.is_some_and(within_day),
+                None => guard.not_published_at_ms.is_some_and(within_day),
+            }
         };
         if is_fresh {
             return RefreshOutcome::Fresh;
@@ -273,19 +297,26 @@ impl RevocationState {
                     .get(&url)
                     .send()
                     .await
-                    .map_err(|err| format!("请求 {url} 失败：{err}"))?;
+                    .map_err(|err| FetchFailure::Other(format!("请求 {url} 失败：{err}")))?;
                 let status = response.status();
+                if status.as_u16() == 404 {
+                    return Err(FetchFailure::NotFound(format!("HTTP 状态码 404：{url}")));
+                }
                 if !status.is_success() {
-                    return Err(format!("HTTP 状态码 {}：{url}", status.as_u16()));
+                    return Err(FetchFailure::Other(format!(
+                        "HTTP 状态码 {}：{url}",
+                        status.as_u16()
+                    )));
                 }
                 petalfall_base::http::read_body_capped(response, limit)
                     .await
-                    .map_err(|err| format!("读取 {url} 失败：{err}"))
+                    .map_err(|err| FetchFailure::Other(format!("读取 {url} 失败：{err}")))
             }
         };
 
         let deadline = tokio::time::Instant::now() + budget;
         let mut replayed: Option<(u64, u64)> = None;
+        let mut not_published = 0usize;
 
         for endpoint in &self.endpoints {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -297,15 +328,22 @@ impl RevocationState {
             let fetched = match tokio::time::timeout(remaining, async {
                 let list_bytes = fetch_one(endpoint.clone(), REVOCATION_MAX_BYTES as u64).await?;
                 let sig_url = format!("{endpoint}.sig");
-                let sig_bytes = fetch_one(sig_url, REVOCATION_SIGNATURE_MAX_BYTES as u64).await?;
+                let sig_bytes = fetch_one(sig_url, REVOCATION_SIGNATURE_MAX_BYTES as u64)
+                    .await
+                    .map_err(FetchFailure::into_other)?;
                 let sig_text = String::from_utf8(sig_bytes)
-                    .map_err(|_| "吊销列表签名不是合法 UTF-8".to_owned())?;
-                Ok::<(Vec<u8>, String), String>((list_bytes, sig_text))
+                    .map_err(|_| FetchFailure::Other("吊销列表签名不是合法 UTF-8".to_owned()))?;
+                Ok::<(Vec<u8>, String), FetchFailure>((list_bytes, sig_text))
             })
             .await
             {
                 Ok(Ok(pair)) => pair,
-                Ok(Err(reason)) => {
+                Ok(Err(FetchFailure::NotFound(reason))) => {
+                    not_published += 1;
+                    tracing::info!(endpoint, reason, "这一处没有发布吊销列表，尝试下一个地址");
+                    continue;
+                }
+                Ok(Err(FetchFailure::Other(reason))) => {
                     tracing::warn!(endpoint, reason, "拉取吊销列表失败，尝试下一个地址");
                     continue;
                 }
@@ -360,6 +398,10 @@ impl RevocationState {
 
         if let Some((offered, held)) = replayed {
             RefreshOutcome::Replayed { offered, held }
+        } else if not_published == self.endpoints.len() {
+            self.inner.lock().await.not_published_at_ms = Some(now_ms);
+            tracing::info!("每一处地址都没有发布吊销列表，24 小时内不再请求");
+            RefreshOutcome::NotPublished
         } else {
             RefreshOutcome::Failed
         }
@@ -410,6 +452,7 @@ impl RevocationState {
                 loaded: true,
                 list: Some(Arc::new(list)),
                 fetched_at_ms,
+                not_published_at_ms: None,
             }),
             ..Self::default()
         }
@@ -1028,6 +1071,73 @@ pub(crate) mod tests {
             RefreshOutcome::Failed
         );
         assert_eq!(huge_state.current(&facade).await.unwrap().serial, 6);
+    }
+
+    /// 维护者还没发布过列表时，每处地址都回 404：记下这一刻，24 小时内的启动前检查不再白跑三处地址，
+    /// 过了 24 小时再问一次。只有部分地址回 404 时算拉取失败，下一次照常再试。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn refresh_backs_off_for_a_day_when_no_endpoint_has_published_a_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path());
+        let pubkey = TestSigner::from_seed([41u8; 32], [41u8; 8]).public_key_text();
+        let t0 = 1_700_000_000_000u64;
+        let after_day = t0 + REVOCATION_REFRESH_AFTER.as_millis() as u64;
+
+        let mut servers = Vec::new();
+        for _ in 0..3 {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/revocations.json"))
+                .respond_with(ResponseTemplate::new(404))
+                .expect(2)
+                .mount(&server)
+                .await;
+            servers.push(server);
+        }
+        let state = RevocationState::for_test(
+            pubkey.clone(),
+            servers
+                .iter()
+                .map(|server| format!("{}/revocations.json", server.uri()))
+                .collect(),
+        );
+        let refresh = |now_ms| state.refresh_if_stale_at(&facade, Duration::from_secs(3), now_ms);
+        assert_eq!(refresh(t0).await, RefreshOutcome::NotPublished);
+        assert_eq!(refresh(t0 + 60_000).await, RefreshOutcome::Fresh);
+        assert_eq!(refresh(after_day).await, RefreshOutcome::NotPublished);
+        assert!(state.current(&facade).await.is_none());
+        assert_eq!(state.status(&facade).await.fetched_at_ms, None);
+        drop(servers);
+
+        let missing = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/revocations.json"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(2)
+            .mount(&missing)
+            .await;
+        let broken = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/revocations.json"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(2)
+            .mount(&broken)
+            .await;
+        let partly = RevocationState::for_test(
+            pubkey,
+            vec![
+                format!("{}/revocations.json", missing.uri()),
+                format!("{}/revocations.json", broken.uri()),
+            ],
+        );
+        for now_ms in [t0, t0 + 60_000] {
+            assert_eq!(
+                partly
+                    .refresh_if_stale_at(&facade, Duration::from_secs(3), now_ms)
+                    .await,
+                RefreshOutcome::Failed
+            );
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
