@@ -106,7 +106,7 @@ pnpm tauri build
 | `pnpm typecheck` | TypeScript 类型检查 |
 | `pnpm test` | vitest 单元测试与组件测试 |
 | `pnpm lint:tokens` | 设计令牌与依赖方向守卫（见下文） |
-| `pnpm build` | 类型检查并构建前端产物到 `app/dist` |
+| `pnpm build` | 构建前端产物到 `app/dist`，不做类型检查（类型检查用 `pnpm typecheck`） |
 | `pnpm check` | 依次执行 typecheck、test、lint:tokens |
 
 ## 配置
