@@ -178,6 +178,7 @@ import {
   retryTask,
   sharedSavesKeys,
   startComposite,
+  SUBSCRIBE_SIGNED_COMMAND,
   strandedByClone,
   strandedByMove,
   taskByAttempt,
@@ -295,6 +296,24 @@ export interface ImportForeignSpec {
   cover: string;
   /** 来源启动器的显示名（FOREIGN_LAUNCHER_LABEL），任务标题用。 */
   launcherName: string;
+  mcVersion: string;
+  loader: LoaderKind;
+  loaderVersion: string | null;
+}
+
+/** 订阅自托管签名整合包的入参：名称就是新实例的 id，入队时即可拿到。 */
+export interface SubscribeSignedSpec {
+  link: string;
+  /** 确认页核对过的清单摘要：开工时清单已经换了，后端报 signed_preview_stale，不装玩家没看过的那一份。 */
+  digest: string;
+  name: string;
+  groups: readonly string[];
+  /** 勾选的固定服务器在清单服务器列表里的下标。 */
+  pinServers: readonly number[];
+  mode: packSignedIpc.SignedMode;
+  /** 整合包名与版本（已过滤，任务标题与详情用）。 */
+  packName: string;
+  packVersion: string;
   mcVersion: string;
   loader: LoaderKind;
   loaderVersion: string | null;
@@ -559,6 +578,8 @@ export interface LauncherActions {
   setSidebarPins(ids: string[]): Promise<void>;
   createInstance(spec: CreateInstanceSpec): Promise<string>;
   installModpack(spec: InstallModpackSpec): Promise<string>;
+  /** 入队订阅任务，返回新实例名。名称不合规或重名时抛错。 */
+  subscribeSignedPack(spec: SubscribeSignedSpec): Promise<string>;
   /**
    * 把实例导出为 .mrpack：入队一个挂在实例上的任务，返回任务 id（同一份导出已在队列里时返回那个任务的 id）。
    * 期间实例算「改动中」，不挡启动。options.destination 由系统保存对话框给出。
@@ -724,7 +745,7 @@ export interface LauncherActions {
  * 跑 Forge 系安装器时缺 Java 由后端自己下载，这些任务不管成败都可能多出一个运行时。整合包更新换了加载器版本时同样要跑安装器；
  * 回滚与中断后的收尾只换回文件，不装加载器。
  */
-const MAY_DOWNLOAD_JAVA = new Set(["install_version", "install_modpack", "repair_instance", "import_foreign_instance", UPDATE_MODPACK_COMMAND, UPGRADE_TASK_COMMAND]);
+const MAY_DOWNLOAD_JAVA = new Set(["install_version", "install_modpack", "repair_instance", "import_foreign_instance", SUBSCRIBE_SIGNED_COMMAND, UPDATE_MODPACK_COMMAND, UPGRADE_TASK_COMMAND]);
 
 /** 任务日志里允许重放的命令：防止损坏的日志让前端调用任意命令。install_mods 与 update_mods 是前端的组合任务。 */
 const TASK_COMMANDS = new Set([
@@ -742,6 +763,7 @@ const TASK_COMMANDS = new Set([
   "export_modpack",
   MOVE_TASK_COMMAND,
   "import_foreign_instance",
+  SUBSCRIBE_SIGNED_COMMAND,
   CLONE_TASK_COMMAND,
   UPGRADE_TASK_COMMAND,
 ]);
@@ -755,7 +777,7 @@ const LISTED_INSTANCE_SETTINGS = ["description", "cover", "coverImage", "backgro
 /** 前端的组合任务：逐项调后端命令，中途失败或取消时前面几项已经落盘。 */
 const COMPOSITE_TASKS = new Set(["install_mods", "update_mods"]);
 /** 运行期间占着继承链上基底版本的任务命令。整合包的更新、回滚与收尾连同目标的原版与加载器版本目录一起占住。 */
-const BASE_HOLDING_COMMANDS: ReadonlySet<string> = new Set(["repair_instance", "install_modpack", "import_foreign_instance", ...MODPACK_SYNC_COMMANDS]);
+const BASE_HOLDING_COMMANDS: ReadonlySet<string> = new Set(["repair_instance", "install_modpack", "import_foreign_instance", SUBSCRIBE_SIGNED_COMMAND, ...MODPACK_SYNC_COMMANDS]);
 
 /** opener 插件打开网址的命令（能力里已授予 opener:allow-open-url，默认作用域放行 http 与 https）。 */
 const OPEN_URL_COMMAND = "plugin:opener|open_url";
@@ -969,6 +991,7 @@ function metaFromSpec(task: Task): TaskMeta | null {
       return { type: "modpack_update", instanceId: strArg(args, "id", command), op };
     }
     case "import_foreign_instance":
+    case SUBSCRIBE_SIGNED_COMMAND:
       // 与导入整合包同形：重启后不知道当时侧栏的余量，按「有空位就固定」处理
       return { type: "modpack", name: strArg(args, "name", command), cover: null, modCount: null, mcVersion: null, loader: "vanilla", loaderVersion: null, autoPin: true };
     case CLONE_TASK_COMMAND:
@@ -1155,6 +1178,7 @@ const INSTANCE_ARG: Readonly<Record<string, string>> = {
   [FINISH_MODPACK_UPDATE_COMMAND]: "id",
   // 与 install_modpack 同理
   import_foreign_instance: "name",
+  [SUBSCRIBE_SIGNED_COMMAND]: "name",
   clone_instance: "id",
   upgrade_instance: "id",
 };
@@ -2837,7 +2861,7 @@ export class LauncherStore {
     // 整合包导入删掉半成品、新建被取消删掉目录时，后端连同固定一起去掉了配置里对这个名字的当前选中与固定服务器记住的实例
     // （新建入队时就把它设成了当前实例）。手里的设置不重读，主页一直指着已删的名字；同一会话里再建同名实例后，选中它会因
     // 与旧值相同而跳过写入，后端记下的当前实例一直是空的
-    if (before.spec.command === "install_modpack" || before.spec.command === "import_foreign_instance" || (before.spec.command === "install_version" && isCancelled(error))) {
+    if (before.spec.command === "install_modpack" || before.spec.command === "import_foreign_instance" || before.spec.command === SUBSCRIBE_SIGNED_COMMAND || (before.spec.command === "install_version" && isCancelled(error))) {
       this.background(BOOT_SLICE_ERROR.settings, this.fetchSettings());
       invalidateResources("servers");
     }
@@ -3174,7 +3198,10 @@ export class LauncherStore {
         return;
       }
       case "modpack": {
-        const id = (result as ModpackInstallOutcomeDto).version_id;
+        const subscribed = command === SUBSCRIBE_SIGNED_COMMAND;
+        const id = subscribed ? (result as packSignedIpc.SubscribeSignedOutcomeDto).instance_id : (result as ModpackInstallOutcomeDto).version_id;
+        // 订阅成功时后端已把勾选的服务器并进固定服务器
+        if (subscribed) invalidateResources("servers");
         const elsewhere = this.landedElsewhere(task);
         if (elsewhere !== null) {
           await this.fetchInstances((raw) => this.withoutLanding(raw, task.id));
@@ -3189,6 +3216,10 @@ export class LauncherStore {
             label: AUTO_FOLLOW_COPY.followAfterAction,
             to: { page: "instance", id, tab: "overview" },
           });
+          return;
+        }
+        if (subscribed) {
+          this.pushToast("success", TASK_TOAST.subscribed(id).title, undefined, this.launchAction(id));
           return;
         }
         // 重启后恢复的导入任务不知道 Mod 数，正文省略
@@ -4321,6 +4352,27 @@ export class LauncherStore {
             autoPin,
             followAfter,
           },
+          spec.packName,
+        );
+        return spec.name;
+      },
+      async subscribeSignedPack(spec) {
+        const nameError = instanceNameError(spec.name, store.instanceIds());
+        if (nameError !== null) throw new Error(nameError);
+        const autoPin = store.getState().sidebarPins.length < SIDEBAR_PIN_LIMIT;
+        // 任务种类沿用 modpack：任务日志按封闭集合校验种类，新种类会让旧版本整份读不了日志
+        store.enqueue(
+          {
+            kind: "modpack",
+            title: TASK_TEXT.subscribeTitle(spec.packName),
+            detail: TASK_TEXT.modpackDetail(spec.packVersion, null),
+            instanceId: spec.name,
+            spec: {
+              command: SUBSCRIBE_SIGNED_COMMAND,
+              args: { link: spec.link, digest: spec.digest, name: spec.name, groups: [...spec.groups], pinServers: [...spec.pinServers], mode: spec.mode },
+            },
+          },
+          { type: "modpack", name: spec.name, cover: null, modCount: null, mcVersion: spec.mcVersion, loader: spec.loader, loaderVersion: spec.loaderVersion, autoPin },
           spec.packName,
         );
         return spec.name;

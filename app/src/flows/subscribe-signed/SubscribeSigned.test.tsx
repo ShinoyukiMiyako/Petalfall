@@ -2,6 +2,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
+import { INSTANCE_NAME_ERROR } from "../../copy/flows";
 import { THIRD_PARTY_COPY } from "../../copy/third-party";
 import { IpcError } from "../../ipc/errors";
 import { APP_NAME } from "../../lib/app-info";
@@ -11,7 +12,7 @@ import { mockGameDir } from "../../ipc/mock/handlers/config";
 import { mockInstanceIds } from "../../ipc/mock/handlers/instances";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
-import { LauncherProvider } from "../../state/launcher";
+import { LauncherProvider, useLauncherSelector } from "../../state/launcher";
 import { resources } from "../../state/resource";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
@@ -105,6 +106,14 @@ let nav: NavApi;
 
 function Probe() {
   nav = useNav();
+  return null;
+}
+
+let instanceIds: readonly string[] = [];
+
+/** 记下状态层此刻的实例列表（含排队任务的占位项）。 */
+function InstanceIdsProbe() {
+  instanceIds = useLauncherSelector((s) => s.instances.map((inst) => inst.id), (a, b) => a.join("\n") === b.join("\n"));
   return null;
 }
 
@@ -239,13 +248,14 @@ describe("subscribe-signed/model 纯函数", () => {
 });
 
 describe("SubscribeSigned 首次订阅确认页", () => {
-  async function mountSubscribe(link: string | null = HTTPS_LINK, opts: { onClose?: () => void; onSubscribed?: (id: string) => void } = {}) {
+  async function mountSubscribe(link: string | null = HTTPS_LINK, opts: { onClose?: () => void } = {}) {
     const onClose = opts.onClose ?? vi.fn();
     view = render(
       <LauncherProvider>
         <ShellProvider>
           <Probe />
-          <SubscribeSigned open link={link} onClose={onClose} onSubscribed={opts.onSubscribed} />
+          <InstanceIdsProbe />
+          <SubscribeSigned open link={link} onClose={onClose} />
           <OverlayRoot />
         </ShellProvider>
       </LauncherProvider>,
@@ -296,16 +306,16 @@ describe("SubscribeSigned 首次订阅确认页", () => {
     expect(text).toContain("2026-01-01T00:00:00Z");
   });
 
-  it("确认订阅按当前勾选提交 subscribe_signed，完成后刷新实例并跳转至新实例", async () => {
+  it("确认订阅按当前勾选排进下载任务并关窗，不等订阅做完、不跳页；任务完成后实例按盘上留在列表里", async () => {
     const preview = makePreview();
     const list = [instanceDto("现有实例")];
     ipc.overrides.set("list_instances", () => list);
     ipc.overrides.set("preview_signed_subscription", () => preview);
-    ipc.overrides.set("subscribe_signed", () => {
-      list.push(instanceDto("莲花生存", { signed_pack: true }));
-      return { instance_id: "莲花生存" };
-    });
+    const running = deferred<{ instance_id: string }>();
+    ipc.overrides.set("subscribe_signed", () => running.promise);
+    ipc.overrides.set("set_sidebar_pins", (args) => args.pins);
     const { onClose } = await mountSubscribe();
+    const routeBefore = nav.route;
 
     // 取消勾选第二个服务器（下标 1），改选「每次先问」
     const checkboxes = [...dialog().querySelectorAll<HTMLButtonElement>('[role="checkbox"]')];
@@ -327,6 +337,8 @@ describe("SubscribeSigned 首次订阅确认页", () => {
     const calls = callsOf(ipc, "subscribe_signed");
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
+      taskId: expect.any(String),
+      gameDir: expect.any(String),
       link: HTTPS_LINK,
       digest: preview.digest,
       name: "莲花生存",
@@ -334,31 +346,47 @@ describe("SubscribeSigned 首次订阅确认页", () => {
       pinServers: [0],
       mode: "ask",
     });
+    // 后端还在订阅：弹窗已关，占位实例已在列表里，页面不动
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(nav.route).toEqual({ page: "instance", id: "莲花生存", tab: "overview" });
+    expect(nav.route).toEqual(routeBefore);
+    expect(instanceIds).toContain("莲花生存");
+
+    list.push(instanceDto("莲花生存", { signed_pack: true }));
+    running.resolve({ instance_id: "莲花生存" });
+    await flush();
+    // 落地照导入的规矩：侧栏有空位就固定，实例按重扫结果留在列表里
+    expect(callsOf(ipc, "set_sidebar_pins").at(-1)).toEqual({ pins: ["莲花生存"] });
+    expect(instanceIds).toContain("莲花生存");
+    expect(nav.route).toEqual(routeBefore);
   });
 
-  it("实例名与现有实例重名时禁用确认按钮；提交遇到预览过期时给出重新获取预览按钮", async () => {
+  it("实例名与现有实例重名时禁用确认按钮；入队后订阅自己的占位实例进了列表，名称框不报重名", async () => {
     const preview = makePreview({ suggested_name: "现有实例" });
     ipc.overrides.set("preview_signed_subscription", () => preview);
+    ipc.overrides.set("subscribe_signed", () => deferred<{ instance_id: string }>().promise);
     await mountSubscribe();
 
     const submit = buttonByText(SUBSCRIBE_SIGNED_COPY.confirmSubscribe);
     expect(submit.getAttribute("aria-disabled")).toBe("true");
+    expect(dialog().textContent).toContain(INSTANCE_NAME_ERROR.duplicate);
 
     const nameInput = dialog().querySelector<HTMLInputElement>("input");
     if (nameInput === null) throw new Error("找不到实例名称输入框");
     setInput(nameInput, "新莲花服");
     expect(buttonByText(SUBSCRIBE_SIGNED_COPY.confirmSubscribe).getAttribute("aria-disabled")).toBeNull();
-
-    ipc.overrides.set("subscribe_signed", () => {
-      throw new IpcError(PACK_SIGNED_ERROR.previewStale, "清单已变化");
+    // 等原先那条重名提示的退场放完
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
     });
+    expect(dialog().textContent).not.toContain(INSTANCE_NAME_ERROR.duplicate);
+
     click(buttonByText(SUBSCRIBE_SIGNED_COPY.confirmSubscribe));
     await flush();
 
-    expect(dialog().textContent).toContain(SUBSCRIBE_SIGNED_COPY.staleHint);
-    expect(buttonByText(SUBSCRIBE_SIGNED_COPY.reloadPreview)).toBeTruthy();
+    // onClose 是桩，弹窗还开着：这时列表里已有同名的占位实例，校验不能再按列表报重名
+    expect(callsOf(ipc, "subscribe_signed")).toHaveLength(1);
+    expect(instanceIds).toContain("新莲花服");
+    expect(dialog().textContent).not.toContain(INSTANCE_NAME_ERROR.duplicate);
   });
 
   it("获取预览失败时显示错误并支持重试", async () => {
@@ -380,22 +408,14 @@ describe("SubscribeSigned 首次订阅确认页", () => {
     expect(dialog().textContent).toContain("7a1f 92c4 0e5d 3b81");
   });
 
-  it("预览过期后重拉预览期间清空旧预览并隐藏确认按钮，防止重复提交过期 digest；带固定服务器订阅后失效 servers 缓存；过滤版本号/主页/清单地址第三方文字", async () => {
-    const firstPreview = makePreview({
-      digest: "digest-old",
+  it("带固定服务器的订阅任务完成后失效 servers 缓存；过滤版本号/主页/清单地址第三方文字", async () => {
+    const preview = makePreview({
+      digest: "digest-new",
       manifest_url: "https://aka.ms/login/manifest.json",
       pack: { id: "lotus", name: "莲花生存", summary: null, homepage: "https://login.live.com/home" },
       release: { ...makePreview().release, version: "Microsoft 1.2\u202E" },
     });
-    const reloadDeferred = deferred<SignedPreviewDto>();
-    let previewCalls = 0;
-    ipc.overrides.set("preview_signed_subscription", () => {
-      previewCalls += 1;
-      return previewCalls === 1 ? firstPreview : reloadDeferred.promise;
-    });
-    ipc.overrides.set("subscribe_signed", () => {
-      throw new IpcError(PACK_SIGNED_ERROR.previewStale, "清单已变化");
-    });
+    ipc.overrides.set("preview_signed_subscription", () => preview);
 
     await mountSubscribe();
     // 第三方文字过滤：manifest_url、homepage、release.version 均已过滤
@@ -405,15 +425,7 @@ describe("SubscribeSigned 首次订阅确认页", () => {
     expect(initialText).not.toContain("Microsoft");
     expect(initialText).not.toContain("\u202E");
 
-    // 触发 stale 并点击重新获取预览：加载中清空旧预览，主确认按钮不再可点
-    click(buttonByText(SUBSCRIBE_SIGNED_COPY.confirmSubscribe));
-    await flush();
-    click(buttonByText(SUBSCRIBE_SIGNED_COPY.reloadPreview));
-    await flush();
-    expect([...dialog().querySelectorAll("button")].find((b) => b.textContent?.includes(SUBSCRIBE_SIGNED_COPY.confirmSubscribe))).toBeUndefined();
-
-    // 新预览到达后提交带 pinServers 的订阅，同步失效 servers 资源缓存
-    const freshPreview = makePreview({ digest: "digest-new" });
+    // 带 pinServers 的订阅任务做完，后端已并进固定服务器：servers 资源缓存随之失效
     let serverFetches = 0;
     const stopServers = resources.subscribe(
       "servers",
@@ -427,13 +439,11 @@ describe("SubscribeSigned 首次订阅确认页", () => {
     const beforePin = serverFetches;
 
     ipc.overrides.set("subscribe_signed", () => ({ instance_id: "莲花生存" }));
-    reloadDeferred.resolve(freshPreview);
-    await flush();
     click(buttonByText(SUBSCRIBE_SIGNED_COPY.confirmSubscribe));
     await flush();
     stopServers();
 
-    expect(callsOf(ipc, "subscribe_signed").at(-1)).toMatchObject({ digest: "digest-new" });
+    expect(callsOf(ipc, "subscribe_signed").at(-1)).toMatchObject({ digest: "digest-new", pinServers: [0, 1] });
     expect(serverFetches).toBeGreaterThan(beforePin);
   });
 
@@ -465,7 +475,7 @@ describe("SubscribeSigned 首次订阅确认页", () => {
       expect(buttonByText(SUBSCRIBE_SIGNED_COPY.confirmSubscribe).getAttribute("aria-disabled")).toBeNull();
     });
 
-    it("同意后先开启设置再订阅，订阅完成后照常跳到新实例", async () => {
+    it("同意后先开启设置再订阅，入队后照常关窗", async () => {
       const list = [instanceDto("现有实例")];
       ipc.overrides.set("list_instances", () => list);
       ipc.overrides.set("preview_signed_subscription", () => restrictedPreview({ ungrouped: 2, cosmetics: 0, shaders: 0 }));
@@ -486,7 +496,6 @@ describe("SubscribeSigned 首次订阅确认页", () => {
       expect(cmdIndex("update_config")).toBeGreaterThanOrEqual(0);
       expect(cmdIndex("update_config")).toBeLessThan(cmdIndex("subscribe_signed"));
       expect(onClose).toHaveBeenCalledTimes(1);
-      expect(nav.route).toEqual({ page: "instance", id: "莲花生存", tab: "overview" });
     });
 
     it("设置已开启时不弹确认框，直接订阅且不写设置", async () => {

@@ -944,6 +944,7 @@ export const TASK_TEXT = {
   createTitle: (mcVersion: string, loader: LoaderKind, loaderVersion: string | null) => `安装 ${versionWithLoader(mcVersion, loader, loaderVersion, " + ")}`,
   createDetail: (name: string) => `新实例${instanceMention(name)}`,
   modpackTitle: (name: string) => `导入整合包 ${name}`,
+  subscribeTitle: (name: string) => `订阅整合包 ${name}`,
   modpackDetail: (version: string, modCount: number | null) => (modCount === null ? version : `${version} · ${modCount} 个 Mod`),
   /** 整合包的就地更新、回滚与处理中断：标题只写整合包名（已过滤），实例名写在详情里，改名时 renamedDetail 照常替换。 */
   modpackUpdateTitle: (pack: string) => `更新整合包 ${pack}`,
@@ -1340,6 +1341,7 @@ export const TASK_TOAST = {
     body: landedElsewhere(dir, launchAfter ? "未继续启动" : null),
   }),
   imported: (name: string, modCount: number | null) => (modCount === null ? { title: `「${name}」已导入` } : { title: `「${name}」已导入`, body: `含 ${modCount} 个 Mod` }),
+  subscribed: (name: string) => ({ title: `已订阅并创建实例「${name}」` }),
   repaired: (name: string) => ({ title: `「${name}」已修复` }),
   /** 整合包就地更新与回滚完成：标题固定，版本号已过滤。 */
   modpackUpdated: (instance: string, version: string) => ({ title: "整合包已更新", body: `「${instance}」已更新到 ${version}` }),

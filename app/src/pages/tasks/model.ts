@@ -7,7 +7,7 @@ import { formatBytes, formatPlaytime, formatRelative, formatSpeed, percent } fro
 import { MAX_PARALLEL_TASKS } from "../../domain/limits";
 import type { Task, TaskKind } from "../../domain/types";
 import type { RouteOf, TaskFilter } from "../../state/route";
-import { attemptTaskId, batchTrack, DOWNLOADS_WHEN_RUNNING, modpackTaskOp } from "../../state/tasks";
+import { attemptTaskId, batchTrack, DOWNLOADS_WHEN_RUNNING, modpackTaskOp, SUBSCRIBE_SIGNED_COMMAND } from "../../state/tasks";
 import { CHART_CEILING_DECAY, CHART_MIN_CEILING_BPS, CHART_STEP, CHART_VIEW, ETA_WINDOW_SAMPLES, THROUGHPUT_KEPT, THROUGHPUT_SAMPLES } from "./constants";
 import { TASKS_COPY } from "./copy";
 
@@ -465,7 +465,7 @@ export interface CancelConfirm {
 }
 
 /** 取消后会动到实例本体的任务：新建与导入（取消即撤掉实例）、修复（实例停在文件不完整）。 */
-const CREATE_COMMANDS = new Set(["install_version", "install_modpack", "import_foreign_instance"]);
+const CREATE_COMMANDS = new Set(["install_version", "install_modpack", "import_foreign_instance", SUBSCRIBE_SIGNED_COMMAND]);
 const REPAIR_COMMAND = "repair_instance";
 
 /** 实例级任务的实例名。实例 id 就是版本目录名，也是显示名。 */

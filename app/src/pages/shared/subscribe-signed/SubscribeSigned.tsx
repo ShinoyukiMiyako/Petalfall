@@ -5,19 +5,10 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatBytes } from "../../../domain/format";
 import { thirdPartyPlain } from "../../../domain/third-party-text";
-import { useNav, useShell } from "../../../shell/shell";
+import { useShell } from "../../../shell/shell";
 import { describeError } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
-import { invalidate } from "../../../state/resource";
-import {
-  cancelSignedSubscribeTask,
-  isSignedPreviewStaleError,
-  isSignedSubscribeCancelled,
-  previewSignedSubscription,
-  subscribeSigned,
-  type SignedMode,
-  type SignedPreviewDto,
-} from "../../../state/queries/pack-signed";
+import { previewSignedSubscription, type SignedMode, type SignedPreviewDto } from "../../../state/queries/pack-signed";
 import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
 import { Callout } from "../../../ui/Callout";
@@ -46,12 +37,6 @@ const MODE_OPTIONS: readonly RadioTileOption<SignedMode>[] = [
   { value: "auto", title: SUBSCRIBE_SIGNED_COPY.modeAutoTitle, description: SUBSCRIBE_SIGNED_COPY.modeAutoDesc },
   { value: "ask", title: SUBSCRIBE_SIGNED_COPY.modeAskTitle, description: SUBSCRIBE_SIGNED_COPY.modeAskDesc },
 ];
-
-let subscribeTaskSeq = 0;
-function nextTaskId(): string {
-  subscribeTaskSeq += 1;
-  return `subscribe-signed-${Date.now()}-${subscribeTaskSeq}`;
-}
 
 export interface SignedPreviewBodyProps {
   preview: SignedPreviewDto;
@@ -237,16 +222,14 @@ export interface SubscribeSignedProps {
   open: boolean;
   link: string | null;
   onClose(): void;
-  onSubscribed?(instanceId: string): void;
 }
 
-export function SubscribeSigned({ open, link, onClose, onSubscribed }: SubscribeSignedProps) {
+export function SubscribeSigned({ open, link, onClose }: SubscribeSignedProps) {
   const instances = useLauncherSelector((s) => s.instances);
   const gameDir = useLauncherSelector((s) => s.settings?.gameDir ?? null);
   // 设置还没读到时按关着算：宁可多问一次，也不让订阅在后端因这项设置被拒
   const restrictedDownloads = useLauncherSelector((s) => s.settings !== null && s.settings.downloadRestrictedCurseforgeFiles);
   const actions = useLauncherActions();
-  const nav = useNav();
   const shell = useShell();
   const nameFieldId = useId();
 
@@ -256,16 +239,15 @@ export function SubscribeSigned({ open, link, onClose, onSubscribed }: Subscribe
   const [selection, setSelection] = useState<SignedSelection>({ name: "", groups: [], pinServers: [], mode: "auto" });
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [stale, setStale] = useState(false);
 
   const requestSeq = useRef(0);
-  const activeTaskId = useRef<string | null>(null);
 
   const existingIds = useMemo(() => instances.map((inst) => inst.id), [instances]);
+  // 入队那一刻订阅的占位实例就进了列表：提交后再按列表校验，会把订阅自己要建的实例报成重名
   const nameError = useMemo(() => {
-    if (preview === null) return null;
+    if (preview === null || submitting || !open) return null;
     return validateSubscribeName(selection.name, existingIds);
-  }, [preview, selection.name, existingIds]);
+  }, [preview, submitting, open, selection.name, existingIds]);
 
   const loadPreview = useCallback((targetLink: string) => {
     const seq = ++requestSeq.current;
@@ -273,7 +255,6 @@ export function SubscribeSigned({ open, link, onClose, onSubscribed }: Subscribe
     setPreview(null);
     setPreviewError(null);
     setSubmitError(null);
-    setStale(false);
     previewSignedSubscription(targetLink).then(
       (result) => {
         if (seq !== requestSeq.current) return;
@@ -299,7 +280,6 @@ export function SubscribeSigned({ open, link, onClose, onSubscribed }: Subscribe
     setPreview(null);
     setPreviewError(null);
     setSubmitError(null);
-    setStale(false);
     setSubmitting(false);
     loadPreview(link);
   }, [open, link, loadPreview]);
@@ -309,11 +289,6 @@ export function SubscribeSigned({ open, link, onClose, onSubscribed }: Subscribe
     requestSeq.current += 1;
     setLoading(false);
     onClose();
-  };
-
-  const cancelActive = () => {
-    const taskId = activeTaskId.current;
-    if (taskId !== null) void cancelSignedSubscribeTask(taskId);
   };
 
   const confirm = async () => {
@@ -331,46 +306,26 @@ export function SubscribeSigned({ open, link, onClose, onSubscribed }: Subscribe
     }
     setSubmitting(true);
     setSubmitError(null);
-    setStale(false);
-    if (needsRestrictedSetting) {
-      try {
-        await actions.updateSettings({ downloadRestrictedCurseforgeFiles: true });
-      } catch (error) {
-        setSubmitting(false);
-        setSubmitError(describeError(error));
-        return;
-      }
-    }
-    const taskId = nextTaskId();
-    activeTaskId.current = taskId;
     try {
-      const outcome = await subscribeSigned({
-        taskId,
-        gameDir,
+      if (needsRestrictedSetting) await actions.updateSettings({ downloadRestrictedCurseforgeFiles: true });
+      // 订阅排进下载任务后关窗：进度、取消与失败重试都归下载任务；开工时清单换了由任务按 signed_preview_stale 报失败
+      const name = await actions.subscribeSignedPack({
         link,
         digest: preview.digest,
         name: selection.name.trim(),
         groups: selection.groups,
         pinServers: selection.pinServers,
         mode: selection.mode,
+        packName: thirdPartyPlain(preview.pack.name, "project_name"),
+        packVersion: preview.release.version === null ? `#${preview.release.serial}` : thirdPartyPlain(preview.release.version, "version"),
+        mcVersion: preview.minecraft,
+        loader: preview.loader === null ? "vanilla" : preview.loader.kind,
+        loaderVersion: preview.loader === null ? null : preview.loader.version,
       });
-      activeTaskId.current = null;
-      setSubmitting(false);
-      await actions.refreshInstances();
-      if (selection.pinServers.length > 0) invalidate("servers");
-      actions.toast("success", SUBSCRIBE_SIGNED_COPY.subscribedToast(outcome.instance_id));
+      actions.toast("info", SUBSCRIBE_SIGNED_COPY.startedToast(name), SUBSCRIBE_SIGNED_COPY.startedBody);
       onClose();
-      if (onSubscribed !== undefined) onSubscribed(outcome.instance_id);
-      else nav.go({ page: "instance", id: outcome.instance_id, tab: "overview" });
     } catch (error) {
-      activeTaskId.current = null;
       setSubmitting(false);
-      if (isSignedSubscribeCancelled(error)) return;
-      if (isSignedPreviewStaleError(error)) {
-        setStale(true);
-        setSubmitError(SUBSCRIBE_SIGNED_COPY.staleHint);
-        return;
-      }
       setSubmitError(describeError(error));
     }
   };
@@ -381,20 +336,9 @@ export function SubscribeSigned({ open, link, onClose, onSubscribed }: Subscribe
 
   const footer = (
     <div className={styles.footer}>
-      {submitting ? (
-        <Button variant="ghost" onClick={cancelActive}>
-          {SUBSCRIBE_SIGNED_COPY.cancelTask}
-        </Button>
-      ) : (
-        <Button variant="ghost" onClick={close}>
-          {SUBSCRIBE_SIGNED_COPY.cancel}
-        </Button>
-      )}
-      {stale && link !== null && (
-        <Button variant="secondary" icon="refresh" disabled={loading} onClick={() => loadPreview(link)}>
-          {SUBSCRIBE_SIGNED_COPY.reloadPreview}
-        </Button>
-      )}
+      <Button variant="ghost" disabled={submitting} onClick={close}>
+        {SUBSCRIBE_SIGNED_COPY.cancel}
+      </Button>
       {previewError !== null && link !== null && (
         <Button variant="primary" icon="refresh" disabled={loading} onClick={() => loadPreview(link)}>
           {SUBSCRIBE_SIGNED_COPY.retryPreview}
@@ -409,7 +353,7 @@ export function SubscribeSigned({ open, link, onClose, onSubscribed }: Subscribe
           disabledReason={submitDisabledReason}
           onClick={() => void confirm()}
         >
-          {submitting ? SUBSCRIBE_SIGNED_COPY.subscribing : SUBSCRIBE_SIGNED_COPY.confirmSubscribe}
+          {SUBSCRIBE_SIGNED_COPY.confirmSubscribe}
         </Button>
       )}
     </div>
