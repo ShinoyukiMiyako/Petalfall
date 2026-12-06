@@ -66,9 +66,34 @@ export async function runReviewGate({ github, context, core }) {
   return { state: 'proceed', number, headSha: pr.head.sha };
 }
 
+// Claude 的 GitHub 应用发评论时的身份。用户名不能带方括号，这个名字伪造不了。
+const REVIEWER = 'claude[bot]';
+// 审查规范要求汇总评论以这个标题开头，见 .github/pr-review-prompt.md。
+export const SUMMARY_HEADING = '## 审查结论';
+
+// 这次指令之后有没有发出汇总评论。结构化结果是模型必须交回的，它什么都没审成时照样会交一份全零的：
+// 第一次真跑就是这样，读不到 PR 的 Claude 交回了「没有问题」，PR 被标成了「审查：未发现问题」。
+async function summaryPosted(github, repository, number, since) {
+  const comments = await github.paginate(github.rest.issues.listComments, {
+    ...repository,
+    issue_number: number,
+    since,
+    per_page: 100,
+  });
+  return comments.some(
+    (comment) =>
+      comment.user?.login === REVIEWER &&
+      Date.parse(comment.created_at) >= Date.parse(since) &&
+      comment.body.startsWith(SUMMARY_HEADING),
+  );
+}
+
 export async function applyReviewOutcome({ github, context, core, number, output }) {
   if (output === '') {
     throw new Error('审查没有交回结构化结果，标签没有更新；审查评论发没发出，见审查作业的日志');
+  }
+  if (!(await summaryPosted(github, context.repo, number, context.payload.comment.created_at))) {
+    throw new Error('审查没有发出汇总评论，交回的结果不可信，标签没有更新；原因见审查作业的日志');
   }
   const result = JSON.parse(output);
   if (
