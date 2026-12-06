@@ -257,6 +257,11 @@ export const INSTALL_COPY = {
   maybeWarn: (name: string, reason: string) => `「${name}」只是可能可行：${reason}`,
   withIris: "一并安装 Iris Shaders",
   irisName: "Iris Shaders",
+  withConnector: "经 Sinytra Connector 安装到 Forge、NeoForge 实例",
+  withConnectorHint: "Sinytra Connector 让 Forge、NeoForge 加载 Fabric Mod，目前仍是测试版，部分 Mod 无法运行。",
+  viaConnector: "经 Sinytra Connector 运行，可能无法正常工作",
+  connectorNote: "将同时安装 Sinytra Connector 与 Forgified Fabric API。出现问题时，请先移除这个 Mod；Connector 环境下的问题请勿报告给 Mod 作者。",
+  connectorEol: "Connector 的 1.20.1 版本已停止维护。",
   footNone: "请勾选右侧的实例后安装",
   footSelected: (instances: number, files: number, bytes: number | null) =>
     bytes === null ? `已选 ${instances} 个实例 · 共 ${files} 个文件待下载` : `已选 ${instances} 个实例 · 共 ${files} 个文件待下载 · 约 ${formatBytes(bytes)}`,

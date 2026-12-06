@@ -1214,6 +1214,75 @@ describe("发现页：资源详情与安装", () => {
     expect(dialog().textContent).toContain("已选 1 个实例 · 共 1 个文件待下载");
   });
 
+  it("经 Sinytra Connector 安装：勾上后原生装不了的 Forge 实例可勾选，预览说明会一并安装 Connector 与 1.20.1 版已停止维护", async () => {
+    const mod = entry("M1", { title: "钠" });
+    const main = modVersion("main2", { project_id: "M1" });
+    const fabric = modVersion("fabric-1201", { project_id: "M1", version_number: "0.5.3", game_versions: ["1.20.1"], loaders: ["fabric"] });
+    pages = () => result([mod]);
+    bootOverrides(ipc, {
+      instances: [instanceDto("生存", { loaders: [{ kind: "fabric", version: "0.16.5" }] }), instanceDto("创造", { mc_version: "1.20.1", loaders: [{ kind: "forge", version: "47.3.0" }] })],
+      config: configDto({ selected_version: "生存" }),
+    });
+    ipc.overrides.set("project_detail", () => detailOf(mod, { latest_version: main }));
+    ipc.overrides.set("list_mod_versions", () => ({ versions: [main, fabric], truncated: false }));
+    ipc.overrides.set("match_instances", () => [
+      match("生存", { best_version: main }),
+      match("创造", {
+        mc_version: "1.20.1",
+        loaders: ["forge"],
+        state: "incompatible",
+        compatibility: { kind: "mismatch", reason: "需要 Fabric，该实例安装的是 Forge" },
+        best_version: null,
+        bridge: { version: fabric, connector_installed: false },
+      }),
+    ]);
+    ipc.overrides.set("plan_install", (args: IpcArgs) => ({
+      items: [{ version: args.modVersionId === fabric.version_id ? fabric : main, title: "钠", icon_url: null, required_by: null, already_satisfied: false }],
+      skipped: [],
+    }));
+    const withConnector = "经 Sinytra Connector 安装到 Forge、NeoForge 实例";
+    const connectorBox = () => [...dialog().querySelectorAll<HTMLElement>('[role="checkbox"]')].find((el) => el.textContent === withConnector);
+    const creative = () => {
+      const el = dialog().querySelector<HTMLElement>('[role="checkbox"][aria-label^="创造，"]');
+      if (el === null) throw new Error("目标列表里缺少实例「创造」");
+      return el;
+    };
+    await mount();
+    act(() => card("钠").click());
+    await flush();
+
+    expect(creative().getAttribute("aria-label")).toBe("创造，不兼容，需要 Fabric，该实例安装的是 Forge");
+    expect(creative().hasAttribute("disabled")).toBe(true);
+    const box = connectorBox();
+    if (box === undefined) throw new Error("没有出现「经 Sinytra Connector 安装」");
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    expect(liveText(dialog())).toContain("Sinytra Connector 让 Forge、NeoForge 加载 Fabric Mod，目前仍是测试版，部分 Mod 无法运行。");
+
+    act(() => box.click());
+    await flush();
+    expect(creative().getAttribute("aria-label")).toBe("创造，可能可行，经 Sinytra Connector 运行，可能无法正常工作");
+    expect(creative().hasAttribute("disabled")).toBe(false);
+    // 勾上后复选框自己不消失
+    expect(connectorBox()?.getAttribute("aria-checked")).toBe("true");
+
+    act(() => creative().click());
+    await flush();
+    expect(creative().getAttribute("aria-checked")).toBe("true");
+    expect(callsOf(ipc, "plan_install")).toContainEqual(expect.objectContaining({ versionId: "创造", modVersionId: "fabric-1201" }));
+    const preview = liveText(dialog());
+    expect(preview).toContain("将同时安装 Sinytra Connector 与 Forgified Fabric API。出现问题时，请先移除这个 Mod；Connector 环境下的问题请勿报告给 Mod 作者。");
+    expect(preview).toContain("Connector 的 1.20.1 版本已停止维护。");
+    expect(preview).not.toContain("「创造」只是可能可行");
+    expect(dialog().textContent).toContain("已选 2 个实例");
+
+    // 取消勾选后桥接行回到不兼容，已勾的那一行自动去掉
+    act(() => box.click());
+    await flush();
+    expect(creative().hasAttribute("disabled")).toBe(true);
+    expect(creative().getAttribute("aria-checked")).toBe("false");
+    expect(dialog().textContent).toContain("已选 1 个实例");
+  });
+
   it("版本列表截断时，安装面板的版本下拉与版本标签都说明列表不全", async () => {
     const note = "CurseForge 上的文件过多，此处只列出其中一部分。未找到的版本请到 CurseForge 网页查看";
     const notes = () => liveText(dialog()).split(note).length - 1;
