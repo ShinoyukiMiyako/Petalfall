@@ -87,6 +87,14 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends bubblewrap socat
 
+      # 差异有上千行时命令的输出会被截断，Claude 得另想办法分段读：有一次真跑为此白试了十来条被拒的命令。
+      # 先写成工作区里的文件，它用读文件和搜索的工具就能看全。差异是文本，只读不执行。
+      - name: 把差异写进 pr.diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.gate.outputs.number }}
+        run: gh pr diff "$PR_NUMBER" > pr.diff
+
       - name: 读入审查规范
         id: prompt
         run: |

@@ -367,6 +367,17 @@ describe('工作流', () => {
     assert.equal(install < action, true);
   });
 
+  it('差异在审查之前写进工作区的 pr.diff，用的是作业自己的只读令牌，审查规范让 Claude 读这个文件', () => {
+    const review = job('review');
+    assert.match(
+      review,
+      /^ {8}env:\n {10}GH_TOKEN: \$\{\{ github\.token \}\}\n {10}PR_NUMBER: \$\{\{ needs\.gate\.outputs\.number \}\}\n {8}run: gh pr diff "\$PR_NUMBER" > pr\.diff$/m,
+    );
+    assert.equal(review.indexOf('> pr.diff') < review.indexOf('uses: anthropics/claude-code-action@'), true);
+    const prompt = readFileSync(new URL('../pr-review-prompt.md', import.meta.url), 'utf8');
+    assert.equal(prompt.includes('`pr.diff`'), true);
+  });
+
   it('放行与加标签执行的都是默认分支上的脚本，加标签不与审查共用作业', () => {
     assert.match(job('gate'), /import\(`\$\{process\.env\.GITHUB_WORKSPACE\}\/\.github\/scripts\/pr-review\.mjs`\)/);
     assert.match(job('label'), /import\(`\$\{process\.env\.GITHUB_WORKSPACE\}\/\.github\/scripts\/pr-review\.mjs`\)/);
