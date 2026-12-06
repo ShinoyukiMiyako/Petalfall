@@ -395,6 +395,14 @@
   color: var(--sk-text-2);
 }
 
+/* 「经 Sinytra Connector 安装」与下面那行说明是一体的，比面板里块与块之间靠得近 */
+.connectorOption {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  min-width: 0;
+}
+
 .errorTitle {
   display: block;
   font-weight: var(--sk-w-medium);

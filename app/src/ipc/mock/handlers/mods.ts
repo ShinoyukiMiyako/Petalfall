@@ -6,6 +6,7 @@
 import { IpcError } from "../../errors";
 import type { HistoryEvent } from "../../history";
 import type {
+  BridgeMatch,
   Compatibility,
   DependencyIssue,
   DependencyRepairPlan,
@@ -358,6 +359,32 @@ function pickBest(type: InstallableResourceType, versions: ModVersionInfo[], ins
 }
 
 const TIER: Record<MatchState, number> = { compatible: 0, maybe: 1, installed: 2, incompatible: 3 };
+
+/** Connector 的 mod id，与后端 `CONNECTOR_MOD_IDS` 同一份：Forge 1.20.1 上是 connectormod，NeoForge 各版是 connector。 */
+const CONNECTOR_MOD_IDS: ReadonlySet<string> = new Set(["connectormod", "connector"]);
+
+/** Connector 发布过的版本线。后端按 Connector 在 Modrinth 上的版本列表判，假目录里没有 Connector 这个工程，按它实际发布过的写死。 */
+const MOCK_CONNECTOR_LINES: readonly { loader: ModLoader; mc: string }[] = [
+  { loader: "forge", mc: "1.20.1" },
+  { loader: "neoforge", mc: "1.21.1" },
+];
+
+/**
+ * 与后端同一口径：只给 Modrinth 上的 Mod，原生构建一份都用不上（best 为空）、实例是 Forge 或 NeoForge、Connector 有这条版本线、
+ * 工程有这个 MC 版本的 Fabric 构建时，给出经桥接要装的那一份。假后端的安装计划不会带上 Connector 与 Forgified Fabric API。
+ */
+function mockBridge(platform: PlatformId, type: InstallableResourceType, versions: ModVersionInfo[], instance: MockInstance, best: ModVersionInfo | null): BridgeMatch | null {
+  if (platform !== "modrinth" || type !== "mod" || best !== null || instance.mc_version === null) return null;
+  const mc = instance.mc_version;
+  const kinds = instance.loaders.filter(isModLoader);
+  if (kinds.includes("fabric") || kinds.includes("quilt")) return null;
+  const native = kinds.includes("neoforge") ? "neoforge" : kinds.includes("forge") ? "forge" : null;
+  if (native === null || !MOCK_CONNECTOR_LINES.some((line) => line.loader === native && line.mc === mc)) return null;
+  const fabric = newestFirst(versions).find((v) => v.loaders.includes("fabric") && !v.loaders.includes(native) && v.game_versions.includes(mc));
+  if (fabric === undefined) return null;
+  const connectorInstalled = instance.files.some((f) => !f.file_name.endsWith(DISABLED_SUFFIX) && f.metadata !== null && CONNECTOR_MOD_IDS.has(f.metadata.mod_id));
+  return { version: fabric, connector_installed: connectorInstalled };
+}
 
 // ---- 目录查询 ----
 
@@ -1341,6 +1368,7 @@ export const handlers: MockHandlers = {
         best_version: best,
         installed,
         shader_loader: type === "shader" ? hasShaderLoader(id, instance) : null,
+        bridge: mockBridge(platform, type, versions, instance, best),
       };
     });
     return rows.sort((a, b) => TIER[a.state] - TIER[b.state] || byCodeUnit(a.version_id, b.version_id));

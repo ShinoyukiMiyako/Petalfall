@@ -80,6 +80,7 @@ export function match(instanceId: string, overrides: Partial<InstanceMatch> = {}
     best_version: modVersion("v2"),
     installed: null,
     shader_loader: null,
+    bridge: null,
     ...overrides,
   };
 }

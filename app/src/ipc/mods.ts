@@ -149,6 +149,20 @@ export interface InstanceMatch {
   installed: InstalledCopy | null;
   /** 只在光影的矩阵里给出：实例能不能加载光影（版本带着 OptiFine，或启用着 Iris、Oculus、OptiFabric）；其他资源类型为 null。 */
   shader_loader: boolean | null;
+  /**
+   * 只在 Modrinth 上 Mod 的矩阵里给出：原生构建一份都用不上、实例能经 Sinytra Connector 跑这个工程的 Fabric 构建时非 null，
+   * 其余为 null。非 null 时 state 与 compatibility 仍按原生给（通常是 incompatible，已装时是 installed），best_version 为 null；
+   * 经不经桥接由玩家在界面上选。
+   */
+  bridge: BridgeMatch | null;
+}
+
+/** 经 Sinytra Connector 能装的 Fabric 构建。主项是 Fabric 构建、实例是 Forge 或 NeoForge 时，安装计划自带 Connector 与 Forgified Fabric API。 */
+export interface BridgeMatch {
+  /** 经桥接要装的版本：指定了版本时就是它，否则是该实例下最合适的 Fabric 构建。 */
+  version: ModVersionInfo;
+  /** 实例里启用着 Connector：玩家已经在这个实例上用着桥接，不必再问。 */
+  connector_installed: boolean;
 }
 
 export interface PlannedItem {

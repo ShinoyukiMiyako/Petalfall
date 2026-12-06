@@ -31,6 +31,8 @@ export interface TargetVerdict {
   reason: string | null;
   /** 勾选后装的版本；不可勾选时为 null。 */
   version: ModVersionInfo | null;
+  /** 要装的是经 Sinytra Connector 跑的 Fabric 构建：预览里要另作说明。 */
+  bridged: boolean;
 }
 
 /** 数据包目标的存档读取情况。 */
@@ -46,12 +48,36 @@ export interface TargetInput {
   resourceType: InstallableResourceType;
   worlds?: WorldsState;
   shaderLoader?: ShaderLoaderState;
+  /** 勾着「经 Sinytra Connector 安装」：只影响 Mod。 */
+  bridging: boolean;
 }
 
 function verdict(instanceId: string, kind: VerdictKind, reason: string | null, version: ModVersionInfo | null): TargetVerdict {
   const selectable = SELECTABLE.has(kind);
   if (selectable && version === null) throw new Error(`实例 ${instanceId} 判为可安装却没有要装的版本`);
-  return { instanceId, kind, selectable, reason, version: selectable ? version : null };
+  return { instanceId, kind, selectable, reason, version: selectable ? version : null, bridged: false };
+}
+
+/**
+ * 经 Sinytra Connector 装 Fabric 构建的判定；用不上桥接时为 null，沿用原生判定。
+ * 实例里已经启用着 Connector 的不必再勾：玩家已经在这个实例上用着桥接。
+ */
+function fromBridge(id: string, match: InstanceMatch, bridging: boolean): TargetVerdict | null {
+  const bridge = match.bridge;
+  if (bridge === null) return null;
+  if (match.state === "incompatible") {
+    if (!bridging && !bridge.connector_installed) return null;
+    return { ...verdict(id, "maybe", INSTALL_COPY.viaConnector, bridge.version), bridged: true };
+  }
+  // 原生构建用不上、装着的是经桥接跑的那份：有更合适的 Fabric 构建时照原生那样给出更新
+  if (match.state === "installed" && match.best_version === null && bridge.connector_installed) {
+    const installed = match.installed;
+    if (installed === null) throw new Error(`实例 ${id} 判为已安装却没有已装文件`);
+    if (bridge.version.version_id === installed.version_id) return null;
+    const from = installed.version_number === null ? installed.version_id : installed.version_number;
+    return { ...verdict(id, "updatable", INSTALL_COPY.updateReason(from, bridge.version.version_number), bridge.version), bridged: true };
+  }
+  return null;
 }
 
 function fromMatch(id: string, match: InstanceMatch): TargetVerdict {
@@ -112,6 +138,10 @@ export function targetVerdict(input: TargetInput): TargetVerdict {
   }
 
   const base = fromMatch(id, match);
+  if (resourceType === "mod") {
+    const bridged = fromBridge(id, match, input.bridging);
+    if (bridged !== null) return bridged;
+  }
   if (resourceType === "shader") {
     if (input.shaderLoader === undefined) throw new Error("光影的安装目标必须给出能否加载光影");
     // 没有能加载光影的东西时文件照样能放进去，只是进游戏看不到效果：降为可能可行，原因换成缺什么
