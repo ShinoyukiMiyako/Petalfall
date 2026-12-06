@@ -13,7 +13,7 @@ import { useReflow } from "../../../lib/reflow";
 import { cx } from "../../../lib/util";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
-import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
+import { useLauncherActions, useLauncherSelector, type OptionalModPick } from "../../../state/launcher";
 import {
   useInstallPlan,
   useInstanceMatches,
@@ -137,6 +137,13 @@ function instanceMeta(inst: InstanceSummary): string {
   return [mc, LOADER_NAME[inst.loader]].filter((s) => s !== "").join(" · ");
 }
 
+/** 未勾任何可选前置的实例共用同一份空映射，避免无关实例重跑上报副作用。 */
+const EMPTY_OPTIONAL: ReadonlyMap<string, string> = new Map();
+
+interface ReportedPlan extends PlanSummary {
+  optional?: readonly OptionalModPick[];
+}
+
 export interface InstallPanelProps {
   detail: ProjectDetail;
   versions: ResourceResult<ModVersionList>;
@@ -170,7 +177,9 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
   const [filter, setFilter] = useState("");
   const [worldChoice, setWorldChoice] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [withIris, setWithIris] = useState(true);
-  const [plans, reportPlan] = useCollected<PlanSummary>();
+  const [plans, reportPlan] = useCollected<ReportedPlan>();
+  /** 各实例已勾选的可选前置：instanceId -> (projectId -> 选中的 versionId)。 */
+  const [pickedOptional, setPickedOptional] = useState<ReadonlyMap<string, ReadonlyMap<string, string>>>(() => new Map());
   const [submitting, setSubmitting] = useState(false);
   const panelReflow = useReflow<HTMLDivElement>();
   const previewReflow = useReflow<HTMLDivElement>();
@@ -252,12 +261,53 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
   }, [picked, settled, rows, fitInstance, selectedInstanceId]);
 
   const selected = effectiveSelection(rows, picked === null ? new Set() : picked);
+  const selectedIdsKey = selected.map((r) => r.instance.id).join("\u0000");
+  // 切换工程、来源或目标版本时清空可选前置勾选，避免跨版本残留无关条目
+  useEffect(() => {
+    setPickedOptional((prev) => (prev.size === 0 ? prev : new Map()));
+  }, [detail.platform, detail.project_id, pinned]);
+  // 实例取消勾选或从可选集合消失后随手裁掉它名下的可选前置勾选，防止状态无限累积
+  useEffect(() => {
+    const active = new Set(selectedIdsKey === "" ? [] : selectedIdsKey.split("\u0000"));
+    setPickedOptional((prev) => {
+      if (prev.size === 0) return prev;
+      let pruned = false;
+      const next = new Map<string, ReadonlyMap<string, string>>();
+      for (const [instanceId, picks] of prev) {
+        if (active.has(instanceId)) next.set(instanceId, picks);
+        else pruned = true;
+      }
+      return pruned ? next : prev;
+    });
+  }, [selectedIdsKey]);
   const installableCount = rows.filter((r) => r.verdict.selectable).length;
   const toggle = (id: string) =>
     setPicked((prev) => {
       const next = new Set(prev === null ? [] : prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
+      return next;
+    });
+
+  const toggleOptional = (instanceId: string, projectId: string, defaultVersionId: string) =>
+    setPickedOptional((prev) => {
+      const next = new Map(prev);
+      const current = new Map(next.get(instanceId) ?? []);
+      if (current.has(projectId)) current.delete(projectId);
+      else current.set(projectId, defaultVersionId);
+      if (current.size === 0) next.delete(instanceId);
+      else next.set(instanceId, current);
+      return next;
+    });
+
+  const selectOptionalVersion = (instanceId: string, projectId: string, versionId: string) =>
+    setPickedOptional((prev) => {
+      const existing = prev.get(instanceId);
+      if (existing === undefined || existing.get(projectId) === versionId) return prev;
+      const next = new Map(prev);
+      const updated = new Map(existing);
+      updated.set(projectId, versionId);
+      next.set(instanceId, updated);
       return next;
     });
 
@@ -291,7 +341,13 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
     const targets = selected.map((r) => {
       const version = r.verdict.version;
       if (version === null) throw new Error(`已勾选的实例 ${r.instance.id} 没有要装的版本`);
-      return { instanceId: r.instance.id, fileVersionId: version.version_id, world: worldOf(r.instance.id) };
+      const optional = plans.get(r.instance.id)?.optional;
+      return {
+        instanceId: r.instance.id,
+        fileVersionId: version.version_id,
+        world: worldOf(r.instance.id),
+        ...(optional !== undefined && optional.length > 0 ? { optional } : {}),
+      };
     });
     const irisSpec = irisTargets.map((r) => {
       const v = irisInstallable(r.instance);
@@ -436,7 +492,18 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
               <Appear>
                 {selected.map((row) =>
                   type === "mod" ? (
-                    <ModPlanGroup key={row.instance.id} row={row} detail={detail} showHead={selected.length > 1} coveredByIris={coveredByIris.has(row.instance.id)} onReport={reportPlan} verdictStale={matchesStale} />
+                    <ModPlanGroup
+                      key={row.instance.id}
+                      row={row}
+                      detail={detail}
+                      showHead={selected.length > 1}
+                      coveredByIris={coveredByIris.has(row.instance.id)}
+                      onReport={reportPlan}
+                      verdictStale={matchesStale}
+                      checkedOptional={pickedOptional.get(row.instance.id) ?? EMPTY_OPTIONAL}
+                      onToggleOptional={(projectId, defaultVersionId) => toggleOptional(row.instance.id, projectId, defaultVersionId)}
+                      onSelectOptionalVersion={(projectId, versionId) => selectOptionalVersion(row.instance.id, projectId, versionId)}
+                    />
                   ) : (
                     <FilePlanGroup key={row.instance.id} row={row} detail={detail} showHead={selected.length > 1} coveredByIris={coveredByIris.has(row.instance.id)} onReport={reportPlan} verdictStale={matchesStale} />
                   ),
@@ -497,9 +564,15 @@ interface PlanGroupProps {
   showHead: boolean;
   /** 光影的「一并安装 Iris」覆盖了这个实例的「可能可行」。 */
   coveredByIris: boolean;
-  onReport: (id: string, summary: PlanSummary | null) => void;
+  onReport: (id: string, summary: ReportedPlan | null) => void;
   /** 判定沿用上一份矩阵（换版本、换来源后新矩阵还没到）：行上的版本是上一份给的，换来源时属于另一个平台的工程。 */
   verdictStale: boolean;
+}
+
+interface ModPlanGroupProps extends PlanGroupProps {
+  checkedOptional: ReadonlyMap<string, string>;
+  onToggleOptional: (projectId: string, defaultVersionId: string) => void;
+  onSelectOptionalVersion: (projectId: string, versionId: string) => void;
 }
 
 /** 可能可行的实例要提醒的话；不用提醒（判定确定，或光影已一并装 Iris）为 null。 */
@@ -545,7 +618,7 @@ function planItemNote(item: PlannedItem): string {
  * 一个实例的计划：很快算出来的直接出现；慢的先在一行里写「正在计算」，到达后这行淡出、计划各行淡入，
  * 组变高时后面的说明块与组从原位置滑下去。换了版本重算时接着显示上一份计划，不先缩回一行再撑开。
  */
-function ModPlanGroup({ row, detail, showHead, coveredByIris, onReport, verdictStale }: PlanGroupProps) {
+function ModPlanGroup({ row, detail, showHead, coveredByIris, onReport, verdictStale, checkedOptional, onToggleOptional, onSelectOptionalVersion }: ModPlanGroupProps) {
   const version = row.verdict.version;
   if (version === null) throw new Error(`已勾选的实例 ${row.instance.id} 没有要装的版本`);
   // 判定沿用上一份矩阵时，行上的版本是上一份给的：换来源时它属于另一个平台的工程，和 detail 的平台、工程拼成的请求后端认不出，
@@ -557,15 +630,36 @@ function ModPlanGroup({ row, detail, showHead, coveredByIris, onReport, verdictS
   const gate = useLoadingGate(plan.status === "loading" && !shown.stale);
   const reflow = useReflow<HTMLDivElement>();
   const id = row.instance.id;
+  const resolveOptionalVersion = (opt: InstallPlan["optional"][number]): ModVersionInfo | null => {
+    if (opt.already_satisfied || opt.version === null || opt.versions.length === 0) return null;
+    const pickedId = checkedOptional.get(opt.project_id);
+    if (pickedId === undefined) return opt.version;
+    return opt.versions.find((v) => v.version_id === pickedId) ?? opt.version;
+  };
   useEffect(() => {
     if (data === null) {
       onReport(id, null);
       return;
     }
-    const sizes = data.items.filter((item) => !item.already_satisfied).map((item) => item.version.file_size);
+    const pendingRequired = data.items.filter((item) => !item.already_satisfied);
+    const selectedOptional: OptionalModPick[] = [];
+    for (const opt of data.optional) {
+      if (opt.already_satisfied || opt.version === null || opt.versions.length === 0) continue;
+      const pickedId = checkedOptional.get(opt.project_id);
+      if (pickedId === undefined) continue;
+      const chosen = opt.versions.find((v) => v.version_id === pickedId) ?? opt.version;
+      selectedOptional.push({
+        platform: opt.platform,
+        projectId: opt.project_id,
+        modVersionId: chosen.version_id,
+        title: opt.title === null ? chosen.name : opt.title,
+        fileSize: chosen.file_size,
+      });
+    }
+    const sizes = [...pendingRequired.map((item) => item.version.file_size), ...selectedOptional.map((opt) => opt.fileSize)];
     const bytes = sizes.reduce<number | null>((sum, size) => (sum === null || size === null ? null : sum + size), 0);
-    onReport(id, { files: sizes.length, bytes });
-  }, [data, id, onReport]);
+    onReport(id, { files: sizes.length, bytes, optional: selectedOptional });
+  }, [data, id, checkedOptional, onReport]);
   useEffect(() => () => onReport(id, null), [id, onReport]);
 
   const items = (planned: InstallPlan) => {
@@ -588,6 +682,59 @@ function ModPlanGroup({ row, detail, showHead, coveredByIris, onReport, verdictS
             <span className={styles.previewVersion}>{planItemNote(item)}</span>
           </div>
         ))}
+        {planned.optional.length > 0 && (
+          <div className={styles.optionalBlock} role="group" aria-label={INSTALL_COPY.optionalTitle}>
+            <span className={styles.optionalTitle}>{INSTALL_COPY.optionalTitle}</span>
+            {planned.optional.map((opt) => {
+              const label = opt.title === null ? opt.project_id : opt.title;
+              const chosen = resolveOptionalVersion(opt);
+              const selectable = chosen !== null;
+              const checked = opt.already_satisfied || (selectable && checkedOptional.has(opt.project_id));
+              const note = opt.already_satisfied
+                ? INSTALL_COPY.optionalInstalled
+                : chosen !== null
+                  ? chosen.version_number
+                  : opt.unavailable_reason === null
+                    ? INSTALL_COPY.optionalUnavailable
+                    : opt.unavailable_reason;
+              return (
+                <div key={opt.project_id} className={styles.optionalItem}>
+                  <div className={styles.optionalRow} data-satisfied={opt.already_satisfied || undefined}>
+                    <Checkbox
+                      checked={checked}
+                      disabled={opt.already_satisfied}
+                      disabledReason={!opt.already_satisfied && !selectable ? note : undefined}
+                      onChange={() => {
+                        if (chosen !== null) onToggleOptional(opt.project_id, chosen.version_id);
+                      }}
+                      label={label}
+                      className={styles.optionalCheck}
+                    />
+                    {(!checked || opt.already_satisfied) && (
+                      <span className={styles.previewVersion} title={note}>
+                        {note}
+                      </span>
+                    )}
+                  </div>
+                  <Appear>
+                    {checked && chosen !== null && (
+                      <div key="select" className={styles.optionalSelect}>
+                        <Select<string>
+                          size="sm"
+                          block
+                          ariaLabel={INSTALL_COPY.optionalVersionLabel(label)}
+                          value={chosen.version_id}
+                          options={versionOptions(opt.versions)}
+                          onChange={(nextVersion) => onSelectOptionalVersion(opt.project_id, nextVersion)}
+                        />
+                      </div>
+                    )}
+                  </Appear>
+                </div>
+              );
+            })}
+          </div>
+        )}
         {planned.skipped.length > 0 && (
           <Callout tone="warn" fullText>
             <span className={styles.errorTitle}>{INSTALL_COPY.skipped}</span>

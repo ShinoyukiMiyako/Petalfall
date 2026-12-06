@@ -270,7 +270,7 @@ describe("更新检查与更新", () => {
     const outcome = await updateMod("task-forge-up", mockGameDir(), "1.20.1-Forge", "AANobbMI-0.5.3.jar", "sodium-060");
     expect(outcome.file_name).toBe("AANobbMI-0.6.0.jar");
     expect(outcome.skipped).toEqual(["前置 Fabric API 没有适配该实例的版本，未加入计划"]);
-    expect(Object.keys(await planInstall("1.20.1-Forge", "modrinth", "AANobbMI", "sodium-060")).sort()).toEqual(["items", "skipped"]);
+    expect(Object.keys(await planInstall("1.20.1-Forge", "modrinth", "AANobbMI", "sodium-060")).sort()).toEqual(["items", "optional", "skipped"]);
   });
 
   it("停用的 Mod 更新后仍停用：落盘与返回都带 .disabled，卷宗与历史按启用态文件名记账", async () => {
@@ -634,11 +634,63 @@ describe("下载页：版本列表、落位矩阵与安装计划", () => {
       // 实例里已有 Fabric API（旧版）：沿用，不擅自升级。
       ["fapi-0922", "AANobbMI", true, "Fabric API"],
     ]);
-    expect(plan.skipped).toEqual(["可选前置 Mod Menu 未自动安装，需要时请手动添加"]);
+    expect(plan.optional).toMatchObject([
+      {
+        platform: "modrinth",
+        project_id: "mOgUt4GM",
+        title: "Mod Menu",
+        optional_for: "AANobbMI",
+        version: { version_id: "mm-7" },
+        versions: [{ version_id: "mm-7" }],
+        already_satisfied: false,
+        unavailable_reason: null,
+      },
+    ]);
+    expect(plan.skipped).toEqual([]);
 
     const forge = await planInstall("1.20.1-Forge", "modrinth", "AANobbMI", "sodium-060");
     expect(forge.items).toHaveLength(1);
-    expect(forge.skipped).toEqual(["前置 Fabric API 没有适配该实例的版本，未加入计划", "可选前置 Mod Menu 未自动安装，需要时请手动添加"]);
+    // Mod Menu 7.2.2 未标注加载器，按可能可行放行
+    expect(forge.optional).toMatchObject([
+      {
+        platform: "modrinth",
+        project_id: "mOgUt4GM",
+        title: "Mod Menu",
+        optional_for: "AANobbMI",
+        version: { version_id: "mm-7" },
+        already_satisfied: false,
+        unavailable_reason: null,
+      },
+    ]);
+    expect(forge.skipped).toEqual(["前置 Fabric API 没有适配该实例的版本，未加入计划"]);
+
+    // 原版 1.21.1：Mod Menu 11.0.3 要 Fabric/Quilt，7.2.2 只认 1.20.1，均不适配
+    const vanilla = await planInstall("1.21.1", "modrinth", "AANobbMI", "sodium-060");
+    expect(vanilla.optional).toMatchObject([
+      {
+        platform: "modrinth",
+        project_id: "mOgUt4GM",
+        title: "Mod Menu",
+        optional_for: "AANobbMI",
+        version: null,
+        already_satisfied: false,
+        unavailable_reason: "没有适配该实例的版本",
+      },
+    ]);
+
+    await installMod("t-opt-mm", mockGameDir(), MOCK_MOD_INSTANCE, "modrinth", "mOgUt4GM", "mm-7");
+    const withModMenu = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060");
+    expect(withModMenu.optional).toMatchObject([
+      {
+        platform: "modrinth",
+        project_id: "mOgUt4GM",
+        title: "Mod Menu",
+        optional_for: "AANobbMI",
+        version: null,
+        already_satisfied: true,
+        unavailable_reason: null,
+      },
+    ]);
 
     const same = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "gvQqBUqZ", "lith-060");
     expect(same.items[0].already_satisfied).toBe(true);
@@ -662,7 +714,8 @@ describe("下载页：版本列表、落位矩阵与安装计划", () => {
       download_url: null,
       dependencies: [],
     });
-    expect(plan.skipped).toEqual(["可选前置 Mod Menu 未自动安装，需要时请手动添加"]);
+    expect(plan.optional).toMatchObject([{ project_id: "mOgUt4GM", title: "Mod Menu", already_satisfied: false }]);
+    expect(plan.skipped).toEqual([]);
 
     expect((await installMod("t-delisted", mockGameDir(), MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060")).file_name).toBe("AANobbMI-0.6.0.jar");
     // 只落下主项，下架的 Fabric API 原样留着、卷宗记录不变。

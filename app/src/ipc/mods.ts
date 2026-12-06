@@ -166,9 +166,28 @@ export interface PlannedItem {
   delisted?: true;
 }
 
+export interface OptionalDependency {
+  platform: PlatformId;
+  project_id: string;
+  title: string | null;
+  icon_url: string | null;
+  /** 声明它的父项工程标识。 */
+  optional_for: string;
+  /** 推荐默认选中的兼容版本；已装在实例里或无适配版本时为 null。 */
+  version: ModVersionInfo | null;
+  /** 该实例全部兼容版本（按发布时间倒序），供勾选后在下拉菜单中选择。 */
+  versions: ModVersionInfo[];
+  /** 实例里已装着同工程的文件，无需重复安装。 */
+  already_satisfied: boolean;
+  /** 无法勾选安装的原因（没有适配版本、工程已下架等）；可勾选或已安装时为 null。 */
+  unavailable_reason: string | null;
+}
+
 export interface InstallPlan {
   /** items[0] 恒为玩家选的主项，其余为必需前置。 */
   items: PlannedItem[];
+  /** 可选前置，默认不装；玩家在确认预览里按需勾选后随主项一并安装。 */
+  optional: OptionalDependency[];
   /** 跳过的依赖，每条一句给玩家看的说明。 */
   skipped: string[];
 }

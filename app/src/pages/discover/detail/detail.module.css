@@ -523,6 +523,43 @@
   font-variant-numeric: tabular-nums;
 }
 
+.optionalBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  padding-top: var(--sk-space-6);
+}
+
+.optionalTitle {
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+}
+
+.optionalItem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  min-width: 0;
+}
+
+.optionalRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.optionalCheck {
+  flex: 1;
+  min-width: 0;
+}
+
+.optionalSelect {
+  padding-left: var(--sk-space-24);
+}
+
 .progress {
   display: flex;
   flex-direction: column;

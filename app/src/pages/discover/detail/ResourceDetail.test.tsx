@@ -12,6 +12,7 @@ import { REFLOW_PAUSED_ATTR } from "../../../lib/reflow";
 import { OverlayRoot } from "../../../shell/overlay";
 import { ShellProvider } from "../../../shell/shell";
 import { LauncherProvider } from "../../../state/launcher";
+import { LauncherStore } from "../../../state/store";
 import type { InstanceMatch, ModVersionList, ProjectDetail } from "../../../state/queries/discover";
 import { render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered } from "../../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../../test/fake-bridge";
@@ -99,10 +100,10 @@ const flush = () =>
     await settle();
   });
 
-async function mount(detailTarget: DetailTarget = TARGET, reducedMotion: "always" | "never" = "never") {
+async function mount(detailTarget: DetailTarget = TARGET, reducedMotion: "always" | "never" = "never", store?: LauncherStore) {
   view = render(
     <MotionConfig reducedMotion={reducedMotion}>
-      <LauncherProvider>
+      <LauncherProvider store={store}>
         <ShellProvider>
           <ResourceDetail target={detailTarget} onClose={() => undefined} fitInstance={null} online />
           <OverlayRoot />
@@ -202,7 +203,7 @@ beforeEach(() => {
   const version = (args: IpcArgs) => modVersion(`${String(args.platform)}-v1`, { platform: args.platform === "curseforge" ? "curseforge" : "modrinth", project_id: String(args.projectId) });
   ipc.overrides.set("list_mod_versions", (args: IpcArgs) => ({ versions: [version(args)], truncated: false }));
   ipc.overrides.set("match_instances", (args: IpcArgs) => [match("生存", { best_version: version(args) }), match("创造", { best_version: version(args) })]);
-  ipc.overrides.set("plan_install", () => ({ items: [], skipped: [] }));
+  ipc.overrides.set("plan_install", () => ({ items: [], optional: [], skipped: [] }));
 });
 
 afterEach(() => {
@@ -468,6 +469,7 @@ describe("资源详情：合并卡切换来源", () => {
           { version: main, title: "Sodium", icon_url: null, required_by: null, already_satisfied: false },
           { version: dep, title: `Fabric API（${platform}）`, icon_url: null, required_by: main.project_id, already_satisfied: false },
         ],
+        optional: [],
         skipped: [],
       };
     });
@@ -1322,7 +1324,7 @@ describe("资源详情：整合包清单", () => {
 describe("资源详情：前置说明", () => {
   it("计划里跳过的前置逐条照原文列出，提示框不截成两行", async () => {
     const lines = ["可选前置 Roughly Enough Items (REI) 未自动安装，需要时请手动添加", "工具类关联 Mod Menu 未自动安装"];
-    ipc.overrides.set("plan_install", () => ({ items: [], skipped: lines }));
+    ipc.overrides.set("plan_install", () => ({ items: [], optional: [], skipped: lines }));
     await mount({ platform: "modrinth", projectId: "AANobbMI", sources: [], listedType: "mod" });
     expect(target("生存").getAttribute("aria-checked")).toBe("true");
 
@@ -1331,6 +1333,166 @@ describe("资源详情：前置说明", () => {
     const text = note.querySelector<HTMLElement>("[data-full]");
     if (text === null) throw new Error("前置说明仍按两行截断");
     expect([...text.children].map((line) => line.textContent)).toEqual(["前置说明：", ...lines]);
+  });
+
+  const setupOptionalPlan = () => {
+    const main = modVersion("modrinth-v1", { platform: "modrinth", project_id: "AANobbMI", version_number: "0.6.0", file_size: 1024 });
+    const main2 = modVersion("modrinth-v2", { platform: "modrinth", project_id: "AANobbMI", version_number: "0.6.1", file_size: 1024 });
+    const modMenu = modVersion("mm-7", { platform: "modrinth", project_id: "mOgUt4GM", name: "Mod Menu 7.2.2", version_number: "7.2.2", file_size: 2048 });
+    const modMenuOld = modVersion("mm-71", { platform: "modrinth", project_id: "mOgUt4GM", name: "Mod Menu 7.2.1", version_number: "7.2.1", file_size: 4096 });
+    ipc.overrides.set("list_mod_versions", () => ({ versions: [main, main2], truncated: false }));
+    ipc.overrides.set("match_instances", (args: IpcArgs) => {
+      const picked = args.modVersionId === "modrinth-v2" ? main2 : main;
+      return [match("生存", { best_version: picked }), match("创造", { best_version: picked })];
+    });
+    ipc.overrides.set("plan_install", (args: IpcArgs) => {
+      const chosenMain = args.modVersionId === "modrinth-v2" ? main2 : main;
+      return {
+        items: [{ version: chosenMain, title: "Sodium", icon_url: null, required_by: null, already_satisfied: false }],
+        optional: [
+          {
+            platform: "modrinth",
+            project_id: "mOgUt4GM",
+            title: "Mod Menu",
+            icon_url: null,
+            optional_for: "AANobbMI",
+            version: modMenu,
+            versions: [modMenu, modMenuOld],
+            already_satisfied: false,
+            unavailable_reason: null,
+          },
+          {
+            platform: "modrinth",
+            project_id: "already-in",
+            title: "Indium",
+            icon_url: null,
+            optional_for: "AANobbMI",
+            version: null,
+            versions: [],
+            already_satisfied: true,
+            unavailable_reason: null,
+          },
+          {
+            platform: "modrinth",
+            project_id: "no-fit",
+            title: "Iris",
+            icon_url: null,
+            optional_for: "AANobbMI",
+            version: null,
+            versions: [],
+            already_satisfied: false,
+            unavailable_reason: "没有适配该实例的版本",
+          },
+        ],
+        skipped: [],
+      };
+    });
+    ipc.overrides.set("install_mod", () => ({ file_name: "ok.jar", path: "", platform: "modrinth", skipped: [] }));
+  };
+
+  const checkOf = (label: string): HTMLElement => {
+    const found = [...dialog().querySelectorAll<HTMLElement>('[role="checkbox"]')].find((el) => el.textContent === label);
+    if (found === undefined) throw new Error(`没有找到复选框「${label}」`);
+    return found;
+  };
+
+  it("未勾选可选前置时提交安装：不显示版本下拉框，targets 不带 optional，已装与不可用项也不进入安装参数", async () => {
+    setupOptionalPlan();
+    const store = new LauncherStore();
+    const spy = vi.spyOn(store.actions, "installResource");
+    await mount({ platform: "modrinth", projectId: "AANobbMI", sources: [], listedType: "mod" }, "never", store);
+
+    const iris = checkOf("Iris");
+    const indium = checkOf("Indium");
+    expect(checkOf("Mod Menu").getAttribute("aria-checked")).toBe("false");
+    expect(dialog().querySelector('button[aria-label="Mod Menu 的版本"]')).toBeNull();
+    expect(indium.getAttribute("aria-checked")).toBe("true");
+    expect(indium.hasAttribute("disabled")).toBe(true);
+    expect(iris.getAttribute("aria-checked")).toBe("false");
+    expect(iris.getAttribute("aria-disabled")).toBe("true");
+
+    // 不可用项点击无效，不会写入状态
+    act(() => iris.click());
+    await flush();
+    expect(iris.getAttribute("aria-checked")).toBe("false");
+    expect(dialog().textContent).toContain("共 1 个文件待下载");
+
+    const [submit] = buttonsByText("安装");
+    if (submit === undefined) throw new Error("没有找到安装按钮");
+    act(() => submit.click());
+    await flush();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0][0].targets).toEqual([{ instanceId: "生存", fileVersionId: "modrinth-v1", world: null }]);
+    expect("optional" in spy.mock.calls[0][0].targets[0]).toBe(false);
+    expect(callsOf(ipc, "install_mod").map((a) => [a.projectId, a.modVersionId])).toEqual([["AANobbMI", "modrinth-v1"]]);
+  });
+
+  it("勾选可选前置后出现版本下拉菜单可选具体版本，底栏与提交参数随之同步；取消勾选实例或切换主版本时清空残留状态", async () => {
+    setupOptionalPlan();
+    const store = new LauncherStore();
+    const spy = vi.spyOn(store.actions, "installResource");
+    await mount({ platform: "modrinth", projectId: "AANobbMI", sources: [], listedType: "mod" }, "never", store);
+    expect(dialog().textContent).toContain("共 1 个文件待下载");
+
+    // 勾选可选前置 -> 取消勾选实例 -> 重新勾选实例：已清理旧勾选
+    act(() => checkOf("Mod Menu").click());
+    await flush();
+    expect(checkOf("Mod Menu").getAttribute("aria-checked")).toBe("true");
+    expect(dialog().querySelector('button[aria-label="Mod Menu 的版本"]')).not.toBeNull();
+    expect(dialog().textContent).toContain("共 2 个文件待下载");
+
+    act(() => target("生存").click());
+    await flush();
+    act(() => target("生存").click());
+    await flush();
+    expect(checkOf("Mod Menu").getAttribute("aria-checked")).toBe("false");
+    expect(dialog().textContent).toContain("共 1 个文件待下载");
+
+    // 再次勾选后切换主版本下拉：跨版本自动清空
+    act(() => checkOf("Mod Menu").click());
+    await flush();
+    expect(checkOf("Mod Menu").getAttribute("aria-checked")).toBe("true");
+    const versionTrigger = dialog().querySelector<HTMLButtonElement>('button[aria-label="版本"]');
+    if (versionTrigger === null) throw new Error("没有找到版本下拉框");
+    act(() => versionTrigger.click());
+    await flush();
+    const optV2 = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.textContent?.includes("0.6.1") === true);
+    if (optV2 === undefined) throw new Error("没有找到 0.6.1 选项");
+    act(() => optV2.click());
+    await flush();
+    expect(checkOf("Mod Menu").getAttribute("aria-checked")).toBe("false");
+    expect(dialog().textContent).toContain("共 1 个文件待下载");
+
+    // 重新勾选后在可选前置的版本下拉菜单里切换为 7.2.1，再提交安装
+    act(() => checkOf("Mod Menu").click());
+    await flush();
+    expect(dialog().textContent).toContain("共 2 个文件待下载");
+    const mmTrigger = dialog().querySelector<HTMLButtonElement>('button[aria-label="Mod Menu 的版本"]');
+    if (mmTrigger === null) throw new Error("没有找到 Mod Menu 的版本下拉框");
+    act(() => mmTrigger.click());
+    await flush();
+    const mm71 = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.textContent?.includes("7.2.1") === true);
+    if (mm71 === undefined) throw new Error("没有找到 Mod Menu 7.2.1 选项");
+    act(() => mm71.click());
+    await flush();
+
+    const [submit] = buttonsByText("安装");
+    if (submit === undefined) throw new Error("没有找到安装按钮");
+    act(() => submit.click());
+    await flush();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0][0].targets).toEqual([
+      {
+        instanceId: "生存",
+        fileVersionId: "modrinth-v2",
+        world: null,
+        optional: [{ platform: "modrinth", projectId: "mOgUt4GM", modVersionId: "mm-71", title: "Mod Menu", fileSize: 4096 }],
+      },
+    ]);
+    expect(callsOf(ipc, "install_mod").map((a) => [a.projectId, a.modVersionId])).toEqual([
+      ["AANobbMI", "modrinth-v2"],
+      ["mOgUt4GM", "mm-71"],
+    ]);
   });
 });
 

@@ -5,7 +5,9 @@
 // 只用到一部分的组件用 useLauncherSelector 选出自己要的那一片，片段没变（按 isEqual 比较）就不重渲染。
 
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { LauncherStore, type LauncherActions, type LauncherState } from "./store";
+import { LauncherStore, type LauncherActions, type LauncherState, type OptionalModPick } from "./store";
+
+export type { OptionalModPick };
 
 interface LauncherContextValue {
   store: LauncherStore;

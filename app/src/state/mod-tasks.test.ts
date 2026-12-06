@@ -47,6 +47,7 @@ function plan(...items: { projectId: string; versionId: string; satisfied?: bool
       required_by: i === 0 ? null : items[0].projectId,
       already_satisfied: item.satisfied === true,
     })),
+    optional: [],
     skipped: [],
   };
 }
@@ -103,6 +104,42 @@ describe("Mod 集合变化后发现页的落位矩阵失效", () => {
     expect(await readAgain("match:modrinth:fabric-api:mod:auto", api)).toBe(2);
     expect(await readAgain("plan:生存:modrinth:sodium:v2", targetPlan)).toBe(2);
     expect(await readAgain("plan:创造:modrinth:sodium:v2", otherPlan)).toBe(1);
+  });
+
+  it("勾选可选前置后直接合并去重进同一次安装任务，不为可选前置重算计划", async () => {
+    ipc.overrides.set("plan_install", (args) => {
+      expect(args.projectId).toBe("sodium");
+      return plan({ projectId: "sodium", versionId: "v2" }, { projectId: "fabric-api", versionId: "f1" });
+    });
+
+    await store.actions.installResource({
+      resourceType: "mod",
+      platform: "modrinth",
+      projectId: "sodium",
+      name: "Sodium",
+      targets: [
+        {
+          instanceId: "生存",
+          fileVersionId: "v2",
+          world: null,
+          optional: [
+            // 已在必需前置里的项自动去重
+            { platform: "modrinth", projectId: "fabric-api", modVersionId: "f1", title: "Fabric API", fileSize: 256 },
+            { platform: "modrinth", projectId: "modmenu", modVersionId: "mm-1", title: "Mod Menu", fileSize: 512 },
+          ],
+        },
+      ],
+    });
+    await settle();
+
+    expect(callsOf(ipc, "plan_install")).toHaveLength(1);
+    expect(store.getState().tasks).toHaveLength(1);
+    expect(store.getState().tasks[0].status).toBe("done");
+    expect(callsOf(ipc, "install_mod").map((a) => [a.projectId, a.modVersionId])).toEqual([
+      ["sodium", "v2"],
+      ["fabric-api", "f1"],
+      ["modmenu", "mm-1"],
+    ]);
   });
 
   it("移除 Mod 后矩阵失效：被移除的工程重新显示为可装", async () => {

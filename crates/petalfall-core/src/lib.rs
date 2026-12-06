@@ -132,7 +132,7 @@ pub use config::{
 };
 pub use cover_image::CoverImageError;
 pub use crashdiag::{CrashClue, CrashReport, CrashSource, CrashSuspect, LaunchLog, ScannedFile};
-pub use deps::{InstallPlan, PlannedItem};
+pub use deps::{InstallPlan, OptionalDependency, PlannedItem};
 pub use diag_bundle::{DiagnosticBundleOutcome, DiagnosticBundleRequest, HostFacts};
 pub use error::{
     CoreError, GameDirProblem, JavaPathProblem, OfflineFallbackRefusal, Result, SkinChangeRefusal,

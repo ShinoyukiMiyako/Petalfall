@@ -253,7 +253,7 @@ impl Petalfall {
             )),
         );
         let plan = self
-            .plan_install(version_id, platform, project_id, mod_version_id)
+            .plan_install_required(version_id, platform, project_id, mod_version_id)
             .await?;
         self.install_planned(
             version_id,
@@ -280,7 +280,7 @@ impl Petalfall {
     ) -> Result<Vec<String>> {
         self.guard_game_dir(GuardMode::Use).await?;
         let plan = self
-            .plan_install(version_id, platform, project_id, mod_version_id)
+            .plan_install_required(version_id, platform, project_id, mod_version_id)
             .await?;
         let Some(root) = plan.items.first() else {
             return Err(CoreError::ModVersionNotFound {
@@ -339,7 +339,7 @@ impl Petalfall {
             CoreEvent::stage(format!("准备将 {file_name} 更新到版本 {mod_version_id}")),
         );
         let plan = self
-            .plan_install(version_id, platform, &project_id, mod_version_id)
+            .plan_install_required(version_id, platform, &project_id, mod_version_id)
             .await?;
         self.install_planned(
             version_id,
@@ -3785,6 +3785,7 @@ mod tests {
     fn plan_of(items: Vec<PlannedItem>) -> InstallPlan {
         InstallPlan {
             items,
+            optional: Vec::new(),
             skipped: Vec::new(),
             unmet: Vec::new(),
         }

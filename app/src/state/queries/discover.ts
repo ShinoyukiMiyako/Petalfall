@@ -26,7 +26,7 @@ export type {
 } from "../../ipc/discover";
 export type { ModpackPreviewDto, ModpackSource, ModpackSummaryDto, PackFormat, PackLoader } from "../../ipc/modpack";
 export { blockedFilesOf } from "../../ipc/modpack";
-export type { Compatibility, InstallPlan, InstalledSource, InstanceMatch, InstanceSources, MatchState, ModDependency, ModLoader, ModVersionInfo, ModVersionList, PlannedItem } from "../../ipc/mods";
+export type { Compatibility, InstallPlan, InstalledSource, InstanceMatch, InstanceSources, MatchState, ModDependency, ModLoader, ModVersionInfo, ModVersionList, OptionalDependency, PlannedItem } from "../../ipc/mods";
 
 /** search:<参数 JSON>；args 为 null 时不请求（关键词还在防抖中）。 */
 export function useSearch(args: SearchArgs | null): ResourceResult<SearchResultDto> {

@@ -1203,6 +1203,7 @@ describe("发现页：资源详情与安装", () => {
         },
         { version: modVersion("kept1", { project_id: "D2", version_number: "1.2.0" }), title: "线团", icon_url: null, required_by: "M1", already_satisfied: true },
       ],
+      optional: [],
       skipped: [],
     }));
     await mount();
@@ -2855,7 +2856,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
       match("生存", { best_version: main }),
       match("创造", { state: "incompatible", compatibility: { kind: "mismatch", reason: "需要 1.20.1" }, best_version: null }),
     ]);
-    ipc.overrides.set("plan_install", () => ({ items: [{ version: main, title: "受限 Mod", icon_url: null, required_by: null, already_satisfied: false }], skipped: [] }));
+    ipc.overrides.set("plan_install", () => ({ items: [{ version: main, title: "受限 Mod", icon_url: null, required_by: null, already_satisfied: false }], optional: [], skipped: [] }));
     // 下载一直在跑：只看发出去的参数
     ipc.overrides.set("install_mod", () => new Promise(() => undefined));
     await mount();

@@ -6,8 +6,9 @@
 //!
 //! 三条决策：
 //!
-//! 一、只自动收 Required 依赖。Optional 装了未必想要，Incompatible 装了必炸，Embedded 已经打包在
-//! 主文件里再装一份会重复加载。这几类一律跳过，但跳过的事实要写进 [`InstallPlan::skipped`] 如实告知。
+//! 一、只自动收 Required 依赖。Optional 装了未必想要，拆进 [`InstallPlan::optional`] 供确认界面由玩家
+//! 按需勾选；Incompatible 装了必炸，Embedded 已经打包在主文件里再装一份会重复加载，这几类一律跳过并把
+//! 事实写进 [`InstallPlan::skipped`] 如实告知。
 //!
 //! 二、找不到匹配版本的依赖不中断整个计划。主 Mod 仍然可以装，代价（大概率启动即崩）由 UI 明说，
 //! 决定权交还玩家——直接失败会把「我只是想试试」这种完全合理的诉求也一并堵死。
@@ -20,6 +21,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use petalfall_modplatform::{
     DependencyIssue, DependencyKind, ModLoader, ModVersionInfo, Platform, ReleaseChannel,
@@ -34,7 +36,7 @@ use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 use crate::install::LoaderChoice;
 use crate::ledger::{Ledger, LedgerEntry, UpdateHold};
-use crate::modfs::{ledger_key, present};
+use crate::modfs::{NETWORK_CONCURRENCY, bounded_map, ledger_key, present};
 use crate::modversions::sort_by_published_desc;
 use crate::starter::{FABRIC_API_PROJECT, QFAPI_PROJECT};
 
@@ -57,6 +59,29 @@ pub struct PlannedItem {
     pub delisted: bool,
 }
 
+/// 计划里一条可选前置：默认不安装，玩家在确认预览中勾选后随主项一并安装。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OptionalDependency {
+    /// 平台（与声明它的父项同平台）。
+    pub platform: Platform,
+    /// 工程标识（Modrinth id 或 CurseForge 数字 id）。
+    pub project_id: String,
+    /// 工程标题；平台没返回为 `None`。
+    pub title: Option<String>,
+    /// 工程图标地址；平台没返回为 `None`。
+    pub icon_url: Option<String>,
+    /// 声明它的父项工程标识。
+    pub optional_for: String,
+    /// 推荐默认选中的兼容版本；已装在实例里或无适配版本时为 `None`。
+    pub version: Option<ModVersionInfo>,
+    /// 该实例全部兼容版本（按发布时间倒序），供勾选后在下拉菜单中切换；已安装或无兼容版本时为空。
+    pub versions: Vec<ModVersionInfo>,
+    /// 实例里已装着同工程的文件，无需重复安装。
+    pub already_satisfied: bool,
+    /// 无法勾选安装的原因（没有适配版本、工程已下架等）；可勾选或已安装时为 `None`。
+    pub unavailable_reason: Option<String>,
+}
+
 /// 一次安装的完整计划。
 ///
 /// `items[0]` 恒为用户主动选的那个（`required_by` 为 `None`），其余为按依赖关系展开的前置。
@@ -64,6 +89,8 @@ pub struct PlannedItem {
 pub struct InstallPlan {
     /// 待安装项，主 Mod 在前，依赖在后。
     pub items: Vec<PlannedItem>,
+    /// 可选前置，默认不装；玩家在确认界面按需勾选后随主项一并安装。
+    pub optional: Vec<OptionalDependency>,
     /// 被跳过的依赖说明（每条一句中文），供 UI 如实告知而不是假装没有。
     pub skipped: Vec<String>,
     /// `skipped` 里说必需前置的那几条：被保留、已下架、没有适配版本或无从解析。更新不走确认计划，这几条
@@ -398,8 +425,15 @@ impl PlannedItem {
     }
 }
 
+/// 展开阶段收集到的可选前置候选，等整棵必需依赖树遍历完、排掉已进计划的工程后再并发解析。
+struct OptionalCandidate {
+    project_id: String,
+    author_pin: Option<String>,
+    optional_for: String,
+}
+
 impl Petalfall {
-    /// 解析依赖并产出安装计划。
+    /// 解析依赖并产出安装计划（含可选前置的可用版本解析，供确认预览勾选）。
     ///
     /// 栈式深度优先展开，`visited` 按 project_id 去重：真实数据里存在 A 依赖 B、B 又反过来声明依赖 A
     /// 的环（两个 Mod 互相集成时很常见），不去重会直接死循环。同一工程被多个父项要求时也只进计划一次。
@@ -412,6 +446,30 @@ impl Petalfall {
         platform: Platform,
         project_id: &str,
         mod_version_id: &str,
+    ) -> Result<InstallPlan> {
+        self.plan_install_inner(version_id, platform, project_id, mod_version_id, true)
+            .await
+    }
+
+    /// 仅展开必需依赖的安装计划：供执行安装、更新与缺前置补装使用，避免为不安装的可选前置多发网络请求。
+    pub(crate) async fn plan_install_required(
+        &self,
+        version_id: &str,
+        platform: Platform,
+        project_id: &str,
+        mod_version_id: &str,
+    ) -> Result<InstallPlan> {
+        self.plan_install_inner(version_id, platform, project_id, mod_version_id, false)
+            .await
+    }
+
+    async fn plan_install_inner(
+        &self,
+        version_id: &str,
+        platform: Platform,
+        project_id: &str,
+        mod_version_id: &str,
+        resolve_optional: bool,
     ) -> Result<InstallPlan> {
         // 先把本地事实拿全：实例不存在时在触网之前就短路。
         let instance = self.resolve_instance(version_id).await?;
@@ -430,6 +488,7 @@ impl Petalfall {
             .await?;
 
         let mut items: Vec<PlannedItem> = Vec::new();
+        let mut optional_raw: Vec<OptionalCandidate> = Vec::new();
         let mut notes: Vec<SkipNote> = Vec::new();
         // 去重键取平台返回的规范 project_id，而不是入参——入参可能是 slug，与依赖声明里的 id 对不上。
         let mut visited: HashSet<String> = HashSet::from([root.project_id.clone()]);
@@ -500,9 +559,22 @@ impl Petalfall {
                             Resolved::Skipped(note) => notes.push(note),
                         }
                     }
-                    DependencyKind::Optional => notes.push(SkipNote::Optional {
-                        project_id: dep_project,
-                    }),
+                    DependencyKind::Optional => {
+                        if resolve_optional {
+                            match dep_project {
+                                Some(dep_project) => optional_raw.push(OptionalCandidate {
+                                    project_id: dep_project,
+                                    author_pin: dep.version_id.clone(),
+                                    optional_for: version.project_id.clone(),
+                                }),
+                                None => notes.push(SkipNote::Optional { project_id: None }),
+                            }
+                        } else {
+                            notes.push(SkipNote::Optional {
+                                project_id: dep_project,
+                            });
+                        }
+                    }
                     DependencyKind::Incompatible => notes.push(SkipNote::Incompatible {
                         file_name: version.file_name.clone(),
                         project_id: dep_project,
@@ -524,10 +596,80 @@ impl Petalfall {
             items.push(item);
         }
 
-        // 整份计划的标题一次取齐：计划项与跳过说明里提到的工程合成一个批次。
+        // 可选前置在必需依赖树收齐之后再过滤与解析：已在主项或必需前置里的工程不再重复列出。
+        let mut optional: Vec<OptionalDependency> = Vec::new();
+        if resolve_optional && !optional_raw.is_empty() {
+            let mut seen_optional: HashSet<String> = HashSet::new();
+            let mut slots: Vec<Option<OptionalDependency>> = Vec::new();
+            let mut pending_fetch: Vec<(usize, OptionalCandidate)> = Vec::new();
+            for cand in optional_raw {
+                let stand_in =
+                    quilt_stand_in(platform, &cand.project_id, &facts, &ledger, &dirs.mods_dir)
+                        .await?;
+                let author_pin = match stand_in {
+                    Some(_) => None,
+                    None => cand.author_pin,
+                };
+                let dep_project = stand_in.map_or(cand.project_id, str::to_owned);
+                if visited.contains(&dep_project) || !seen_optional.insert(dep_project.clone()) {
+                    continue;
+                }
+                if let Some(entry) =
+                    installed_version(&ledger, &dirs.mods_dir, platform, &dep_project, None).await?
+                {
+                    slots.push(Some(OptionalDependency {
+                        platform,
+                        project_id: dep_project,
+                        title: entry.title.clone(),
+                        icon_url: entry.icon_url.clone(),
+                        optional_for: cand.optional_for,
+                        version: None,
+                        versions: Vec::new(),
+                        already_satisfied: true,
+                        unavailable_reason: None,
+                    }));
+                } else {
+                    let index = slots.len();
+                    slots.push(None);
+                    pending_fetch.push((
+                        index,
+                        OptionalCandidate {
+                            project_id: dep_project,
+                            author_pin,
+                            optional_for: cand.optional_for,
+                        },
+                    ));
+                }
+            }
+            if !pending_fetch.is_empty() {
+                let facts = Arc::new(facts);
+                let petalfall = self.clone();
+                let fetched =
+                    bounded_map(pending_fetch, NETWORK_CONCURRENCY, move |(index, cand)| {
+                        let petalfall = petalfall.clone();
+                        let facts = Arc::clone(&facts);
+                        async move {
+                            let resolved =
+                                petalfall.resolve_optional(platform, cand, &facts).await?;
+                            Ok((index, resolved))
+                        }
+                    })
+                    .await?;
+                for (index, resolved) in fetched {
+                    slots[index] = Some(resolved);
+                }
+            }
+            optional = slots
+                .into_iter()
+                .map(|slot| slot.expect("每条可选前置都已落位"))
+                .collect();
+        }
+
+        // 整份计划的标题一次取齐：计划项、可选前置与跳过说明里提到的工程合成一个批次。
         let mut wanted: Vec<String> = items
             .iter()
             .map(|item| item.version.project_id.clone())
+            .chain(optional.iter().map(|opt| opt.project_id.clone()))
             .chain(
                 notes
                     .iter()
@@ -541,6 +683,12 @@ impl Petalfall {
             if let Some(info) = infos.get(&item.version.project_id) {
                 item.title = Some(info.title.clone());
                 item.icon_url = info.icon_url.clone();
+            }
+        }
+        for opt in &mut optional {
+            if let Some(info) = infos.get(&opt.project_id) {
+                opt.title = Some(info.title.clone());
+                opt.icon_url = info.icon_url.clone();
             }
         }
         let name = |id: Option<&str>| match id {
@@ -557,6 +705,7 @@ impl Petalfall {
             .collect();
         Ok(InstallPlan {
             items,
+            optional,
             skipped,
             unmet,
         })
@@ -633,7 +782,7 @@ impl Petalfall {
         for group in groups {
             let entry = group.entry;
             let installed = match self
-                .plan_install(
+                .plan_install_required(
                     version_id,
                     entry.platform,
                     &entry.project_id,
@@ -847,6 +996,71 @@ impl Petalfall {
             None => Resolved::Skipped(SkipNote::NoCompatibleVersion {
                 project_id: dep_project.to_owned(),
             }),
+        })
+    }
+
+    /// 解析一条未安装的可选前置：拉出该实例全部兼容版本供下拉选择，并挑出默认版本（作者钉的适配版优先，
+    /// 否则择优挑最新稳定版）。没有适配版本或工程在平台上已下架时记下原因，供界面置灰说明。
+    async fn resolve_optional(
+        &self,
+        platform: Platform,
+        cand: OptionalCandidate,
+        facts: &InstanceFacts,
+    ) -> Result<OptionalDependency> {
+        let mut pinned_compatible: Option<ModVersionInfo> = None;
+        if let Some(pin) = cand.author_pin.as_deref() {
+            match self.get_mod_version(platform, &cand.project_id, pin).await {
+                Ok(version)
+                    if !matches!(judge(&version, facts), Compatibility::Mismatch { .. }) =>
+                {
+                    pinned_compatible = Some(version);
+                }
+                Ok(_) | Err(CoreError::ModVersionNotFound { .. }) => {}
+                Err(other) => return Err(other),
+            }
+        }
+        let game_versions: Vec<String> = facts.mc_version.clone().into_iter().collect();
+        let listed = self
+            .list_mod_versions(
+                platform,
+                &cand.project_id,
+                &game_versions,
+                &facts.mod_loaders.all,
+            )
+            .await;
+        let (version, versions, unavailable_reason) = match listed {
+            Ok(mut candidates) => {
+                sort_by_published_desc(&mut candidates);
+                candidates.retain(|v| !matches!(judge(v, facts), Compatibility::Mismatch { .. }));
+                if let Some(pin) = pinned_compatible {
+                    if !candidates.iter().any(|v| v.version_id == pin.version_id) {
+                        candidates.insert(0, pin.clone());
+                    }
+                    (Some(pin), candidates, None)
+                } else {
+                    let chosen = pick_latest_compatible(candidates.clone(), facts);
+                    match chosen {
+                        Some(best) => (Some(best), candidates, None),
+                        None => (None, Vec::new(), Some("没有适配该实例的版本".to_owned())),
+                    }
+                }
+            }
+            Err(err) if project_gone(&err) => match pinned_compatible {
+                Some(pin) => (Some(pin.clone()), vec![pin], None),
+                None => (None, Vec::new(), Some("在平台上已不存在".to_owned())),
+            },
+            Err(err) => return Err(err),
+        };
+        Ok(OptionalDependency {
+            platform,
+            project_id: cand.project_id,
+            title: None,
+            icon_url: None,
+            optional_for: cand.optional_for,
+            version,
+            versions,
+            already_satisfied: false,
+            unavailable_reason,
         })
     }
 }
@@ -1163,7 +1377,18 @@ mod tests {
                     delisted: false,
                 },
             ],
-            skipped: vec!["可选前置 Mod Menu 未自动安装，需要时请手动添加".to_owned()],
+            optional: vec![OptionalDependency {
+                platform: Platform::Modrinth,
+                project_id: "mOgUt4GM".to_owned(),
+                title: Some("Mod Menu".to_owned()),
+                icon_url: None,
+                optional_for: "AANobbMI".to_owned(),
+                version: Some(version("mOgUt4GM", "mm-7")),
+                versions: vec![version("mOgUt4GM", "mm-7")],
+                already_satisfied: false,
+                unavailable_reason: None,
+            }],
+            skipped: vec!["工具类关联 Example 未自动安装".to_owned()],
             unmet: vec!["前置 Lib 没有适配该实例的版本，未加入计划".to_owned()],
         };
 
@@ -1181,22 +1406,31 @@ mod tests {
         assert_eq!(json["items"][1]["required_by"], "AANobbMI");
         assert_eq!(json["items"][1]["already_satisfied"], true);
         assert_eq!(json["items"][1]["title"], serde_json::Value::Null);
+        assert_eq!(json["optional"][0]["project_id"], "mOgUt4GM");
+        assert_eq!(json["optional"][0]["title"], "Mod Menu");
+        assert_eq!(json["optional"][0]["optional_for"], "AANobbMI");
+        assert_eq!(json["optional"][0]["version"]["version_id"], "mm-7");
+        assert_eq!(json["optional"][0]["versions"][0]["version_id"], "mm-7");
+        assert_eq!(json["optional"][0]["already_satisfied"], false);
         assert_eq!(
-            json["skipped"][0],
-            "可选前置 Mod Menu 未自动安装，需要时请手动添加"
+            json["optional"][0]["unavailable_reason"],
+            serde_json::Value::Null
         );
+        assert_eq!(json["skipped"][0], "工具类关联 Example 未自动安装");
     }
 
     #[test]
     fn empty_plan_keeps_both_arrays_present() {
-        // UI 直接读 items/skipped 的长度，字段不能因为空而消失。
+        // UI 直接读 items/optional/skipped 的长度，字段不能因为空而消失。
         let json = serde_json::to_value(InstallPlan {
             items: Vec::new(),
+            optional: Vec::new(),
             skipped: Vec::new(),
             unmet: Vec::new(),
         })
         .unwrap();
         assert_eq!(json["items"], serde_json::json!([]));
+        assert_eq!(json["optional"], serde_json::json!([]));
         assert_eq!(json["skipped"], serde_json::json!([]));
     }
 
@@ -1399,7 +1633,7 @@ mod tests {
         assert!(plan.skipped.is_empty());
     }
 
-    /// 非必需依赖一律不自动安装，但每一条都要在 skipped 里说清楚，能取到标题就用标题。
+    /// 非必需依赖不自动进 items：带工程标识的可选前置进 optional 供按需勾选，其余（不兼容、内嵌等）进 skipped 说明。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn non_required_dependencies_are_skipped_with_reasons() {
         let server = MockServer::start().await;
@@ -1410,6 +1644,37 @@ mod tests {
             ))
             .mount(&server)
             .await;
+        mount_versions(
+            &server,
+            "modmenu",
+            &[
+                modrinth_version(
+                    "mm-2",
+                    "modmenu",
+                    "2026-01-03T00:00:00Z",
+                    &["1.20.1"],
+                    &["fabric"],
+                    "",
+                ),
+                modrinth_version(
+                    "mm-1",
+                    "modmenu",
+                    "2026-01-02T00:00:00Z",
+                    &["1.20.1"],
+                    &["fabric"],
+                    "",
+                ),
+                modrinth_version(
+                    "mm-forge",
+                    "modmenu",
+                    "2026-01-04T00:00:00Z",
+                    &["1.20.1"],
+                    &["forge"],
+                    "",
+                ),
+            ],
+        )
+        .await;
         mount_versions(
             &server,
             "sodium",
@@ -1438,15 +1703,144 @@ mod tests {
             .unwrap();
 
         assert_eq!(plan.items.len(), 1);
+        assert_eq!(plan.optional.len(), 1);
+        assert_eq!(plan.optional[0].project_id, "modmenu");
+        assert_eq!(plan.optional[0].title.as_deref(), Some("Mod Menu"));
+        assert_eq!(plan.optional[0].optional_for, "sodium");
+        assert_eq!(
+            plan.optional[0]
+                .version
+                .as_ref()
+                .map(|v| v.version_id.as_str()),
+            Some("mm-2")
+        );
+        assert_eq!(
+            plan.optional[0]
+                .versions
+                .iter()
+                .map(|v| v.version_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["mm-2", "mm-1"]
+        );
+        assert!(!plan.optional[0].already_satisfied);
+        assert_eq!(plan.optional[0].unavailable_reason, None);
         assert_eq!(
             plan.skipped,
             vec![
-                "可选前置 Mod Menu 未自动安装，需要时请手动添加".to_owned(),
                 "sodium-v1.jar 声明与 optifabric 不兼容，未做任何处理".to_owned(),
                 "内嵌前置 cloth-config 已打包在 sodium-v1.jar 内，无需单独安装".to_owned(),
             ]
         );
         assert_eq!(plan.unmet, Vec::<String>::new());
+    }
+
+    /// 可选前置的不同落位态：已装标为已满足且不查版本列表；无适配版与已下架给出不可用原因；
+    /// 已进必需前置或重复声明的去重；未标明工程标识的保留在 skipped。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn optional_dependencies_cover_installed_unavailable_dedup_and_missing_id() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/projects"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(concat!(
+                r#"[{"id":"installed-opt","title":"Installed Opt","description":"d","project_type":"mod","downloads":1},"#,
+                r#"{"id":"no-compat","title":"No Compat","description":"d","project_type":"mod","downloads":1}]"#
+            )))
+            .mount(&server)
+            .await;
+        mount_versions(
+            &server,
+            "req-lib",
+            &[modrinth_version(
+                "r1",
+                "req-lib",
+                "2026-01-01T00:00:00Z",
+                &["1.20.1"],
+                &["fabric"],
+                r#"{"project_id":"no-compat","dependency_type":"optional"}"#,
+            )],
+        )
+        .await;
+        mount_versions(
+            &server,
+            "no-compat",
+            &[modrinth_version(
+                "nc-1",
+                "no-compat",
+                "2026-01-01T00:00:00Z",
+                &["1.21.1"],
+                &["forge"],
+                "",
+            )],
+        )
+        .await;
+        mount_versions(
+            &server,
+            "sodium",
+            &[modrinth_version(
+                "v1",
+                "sodium",
+                "2026-01-01T00:00:00Z",
+                &["1.20.1"],
+                &["fabric"],
+                concat!(
+                    r#"{"project_id":"req-lib","dependency_type":"required"},"#,
+                    r#"{"project_id":"req-lib","dependency_type":"optional"},"#,
+                    r#"{"project_id":"installed-opt","dependency_type":"optional"},"#,
+                    r#"{"project_id":"no-compat","dependency_type":"optional"},"#,
+                    r#"{"project_id":"gone-opt","dependency_type":"optional"},"#,
+                    r#"{"dependency_type":"optional"}"#
+                ),
+            )],
+        )
+        .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        put_fabric_instance(tmp.path(), "1.20.1-fabric").await;
+        let mods_dir = tmp.path().join("versions/1.20.1-fabric/mods");
+        tokio::fs::create_dir_all(&mods_dir).await.unwrap();
+        tokio::fs::write(mods_dir.join("installed-opt.jar"), b"jar")
+            .await
+            .unwrap();
+        let petalfall = petalfall_at(tmp.path(), server.uri());
+        let mut ledger = Ledger::default();
+        ledger.upsert(entry("installed-opt.jar", "installed-opt", "io-1"));
+        petalfall
+            .ledger_store("1.20.1-fabric")
+            .save(&ledger)
+            .await
+            .unwrap();
+
+        let plan = petalfall
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .await
+            .unwrap();
+
+        assert_eq!(plan.optional.len(), 3);
+        assert_eq!(plan.optional[0].project_id, "installed-opt");
+        assert!(plan.optional[0].already_satisfied);
+        assert_eq!(plan.optional[0].version, None);
+        assert_eq!(plan.optional[0].unavailable_reason, None);
+
+        assert_eq!(plan.optional[1].project_id, "no-compat");
+        assert!(!plan.optional[1].already_satisfied);
+        assert_eq!(plan.optional[1].version, None);
+        assert_eq!(
+            plan.optional[1].unavailable_reason.as_deref(),
+            Some("没有适配该实例的版本")
+        );
+
+        assert_eq!(plan.optional[2].project_id, "gone-opt");
+        assert!(!plan.optional[2].already_satisfied);
+        assert_eq!(plan.optional[2].version, None);
+        assert_eq!(
+            plan.optional[2].unavailable_reason.as_deref(),
+            Some("在平台上已不存在")
+        );
+
+        assert_eq!(
+            plan.skipped,
+            vec!["可选前置 未标明工程的前置 未自动安装，需要时请手动添加".to_owned()]
+        );
     }
 
     /// 依赖没有适配本实例的版本：进 skipped 说明，主 Mod 仍留在计划里。

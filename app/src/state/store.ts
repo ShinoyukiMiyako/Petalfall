@@ -319,6 +319,15 @@ export interface SubscribeSignedSpec {
   loaderVersion: string | null;
 }
 
+/** 玩家在 Mod 安装预览里额外勾选的可选前置。 */
+export interface OptionalModPick {
+  platform: Platform;
+  projectId: string;
+  modVersionId: string;
+  title: string;
+  fileSize: number | null;
+}
+
 export interface InstallResourceSpec {
   resourceType: InstallableResourceType;
   platform: Platform;
@@ -326,7 +335,7 @@ export interface InstallResourceSpec {
   /** 资源名（任务标题、通知用）。 */
   name: string;
   /** 每个目标实例各入队一个任务。fileVersionId 为该实例要装的版本（Modrinth 版本 id / CurseForge 文件 id）。 */
-  targets: { instanceId: string; fileVersionId: string; world: string | null }[];
+  targets: { instanceId: string; fileVersionId: string; world: string | null; optional?: readonly OptionalModPick[] }[];
 }
 
 /** 整合包就地更新的入参：摘要、确认过的理由与选择都取自玩家在差异摘要里确认过的那份计划。 */
@@ -4874,7 +4883,34 @@ export class LauncherStore {
               return null;
             });
             if (plan === null) continue;
-            const items = plan.items.filter((item) => !item.already_satisfied);
+            const seen = new Set<string>();
+            const items: { platform: Platform; projectId: string; modVersionId: string; title: string; fileSize: number | null }[] = [];
+            for (const [i, item] of plan.items.entries()) {
+              if (item.already_satisfied) continue;
+              const key = `${item.version.platform}\0${item.version.project_id}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              items.push({
+                platform: item.version.platform,
+                projectId: item.version.project_id,
+                modVersionId: item.version.version_id,
+                title: i === 0 ? spec.name : item.title === null ? item.version.name : item.title,
+                fileSize: item.version.file_size,
+              });
+            }
+            // 勾选的可选前置直接并入同一份安装列表；执行到它时后端 install_mod 会自动补齐它自己的必需前置
+            for (const opt of target.optional ?? []) {
+              const key = `${opt.platform}\0${opt.projectId}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              items.push({
+                platform: opt.platform,
+                projectId: opt.projectId,
+                modVersionId: opt.modVersionId,
+                title: opt.title,
+                fileSize: opt.fileSize,
+              });
+            }
             if (items.length === 0) {
               store.pushToast("info", TASK_TOAST.alreadyInstalled(spec.name, target.instanceId).title);
               continue;
@@ -4891,13 +4927,7 @@ export class LauncherStore {
                     versionId: target.instanceId,
                     platform: spec.platform,
                     projectId: spec.projectId,
-                    items: items.map((item, i) => ({
-                      platform: item.version.platform,
-                      projectId: item.version.project_id,
-                      modVersionId: item.version.version_id,
-                      title: i === 0 ? spec.name : item.title === null ? item.version.name : item.title,
-                      fileSize: item.version.file_size,
-                    })),
+                    items,
                   },
                 },
               },

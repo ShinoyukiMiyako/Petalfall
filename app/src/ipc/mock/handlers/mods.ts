@@ -26,6 +26,7 @@ import type {
   ModToggleResult,
   ModVersionInfo,
   ModVersionList,
+  OptionalDependency,
   PlannedItem,
   ReleaseChannel,
   StarterGroup,
@@ -424,6 +425,7 @@ interface MockPlan extends InstallPlan {
 
 function plan(instance: MockInstance, root: ModVersionInfo): MockPlan {
   const items: PlannedItem[] = [];
+  const optionalRaw: { projectId: string; optionalFor: string }[] = [];
   const skipped: string[] = [];
   const unmet: string[] = [];
   const skipRequired = (note: string) => {
@@ -441,8 +443,10 @@ function plan(instance: MockInstance, root: ModVersionInfo): MockPlan {
     const v = item.version;
     const children: PlannedItem[] = [];
     for (const dep of v.dependencies) {
-      if (dep.kind === "optional") skipped.push(`可选前置 ${name(dep.project_id)} 未自动安装，需要时请手动添加`);
-      else if (dep.kind === "incompatible") skipped.push(`${v.file_name} 声明与 ${name(dep.project_id)} 不兼容，未做任何处理`);
+      if (dep.kind === "optional") {
+        if (dep.project_id === null) skipped.push("可选前置 未标明工程的前置 未自动安装，需要时请手动添加");
+        else optionalRaw.push({ projectId: dep.project_id, optionalFor: v.project_id });
+      } else if (dep.kind === "incompatible") skipped.push(`${v.file_name} 声明与 ${name(dep.project_id)} 不兼容，未做任何处理`);
       else if (dep.kind === "embedded") skipped.push(`内嵌前置 ${name(dep.project_id)} 已打包在 ${v.file_name} 内，无需单独安装`);
       else if (dep.kind === "tool") skipped.push(`工具类关联 ${name(dep.project_id)} 未自动安装`);
       else if (dep.project_id === null) skipRequired(`${v.file_name} 的一条必需前置未提供工程标识，无法自动解析`);
@@ -467,7 +471,57 @@ function plan(instance: MockInstance, root: ModVersionInfo): MockPlan {
     stack.push(...children.reverse());
     items.push(item);
   }
-  return { items, skipped, unmet };
+  const seenOptional = new Set<string>();
+  const optional: OptionalDependency[] = [];
+  for (const cand of optionalRaw) {
+    if (visited.has(cand.projectId) || seenOptional.has(cand.projectId)) continue;
+    seenOptional.add(cand.projectId);
+    const listed = findMockSource(root.platform, cand.projectId);
+    const kept = installedAny(instance, root.platform, cand.projectId);
+    if (kept) {
+      optional.push({
+        platform: root.platform,
+        project_id: cand.projectId,
+        title: listed === undefined ? kept.title : listed.project.title,
+        icon_url: null,
+        optional_for: cand.optionalFor,
+        version: null,
+        versions: [],
+        already_satisfied: true,
+        unavailable_reason: null,
+      });
+      continue;
+    }
+    if (listed === undefined) {
+      optional.push({
+        platform: root.platform,
+        project_id: cand.projectId,
+        title: null,
+        icon_url: null,
+        optional_for: cand.optionalFor,
+        version: null,
+        versions: [],
+        already_satisfied: false,
+        unavailable_reason: "在平台上已不存在",
+      });
+      continue;
+    }
+    const candidates = projectVersions(root.platform, cand.projectId);
+    const compatible = newestFirst(candidates).filter((c) => classify(c, instance.mc_version, instance.loaders).kind !== "mismatch");
+    const chosen = compatible[0] ?? null;
+    optional.push({
+      platform: root.platform,
+      project_id: cand.projectId,
+      title: listed.project.title,
+      icon_url: null,
+      optional_for: cand.optionalFor,
+      version: chosen,
+      versions: compatible,
+      already_satisfied: false,
+      unavailable_reason: chosen === null ? "没有适配该实例的版本" : null,
+    });
+  }
+  return { items, optional, skipped, unmet };
 }
 
 // 目录不带图（假后端不托管图片），平台给的计划项图标为空
@@ -1365,8 +1419,8 @@ export const handlers: MockHandlers = {
     const projectId = requireNonEmpty(args.projectId, "projectId");
     const modVersionId = requireNonEmpty(args.modVersionId, "modVersionId");
     const instance = mockInstance(args.versionId);
-    const { items, skipped } = plan(instance, findVersion(platform, projectId, modVersionId));
-    return { items, skipped };
+    const { items, optional, skipped } = plan(instance, findVersion(platform, projectId, modVersionId));
+    return { items, optional, skipped };
   },
   // 只读：不占实例，与 plan_install 一样
   plan_dependency_repair: (args): DependencyRepairPlan => dependencyRepairPlan(mockInstance(requireString(args.versionId, "versionId"))),
