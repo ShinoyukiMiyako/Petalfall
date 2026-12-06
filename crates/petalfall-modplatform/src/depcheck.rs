@@ -5,6 +5,11 @@
 //! 一律不报，宁可漏报也不误报。Forge/NeoForge 描述文件头声明的语言加载器（`modLoader="kotlinforforge"`）
 //! 有文件提供时也连一条前置边，不然只靠它引用 Kotlin for Forge 的 Mod 在关系图里看不出这层依赖；没人提供
 //! 时不报缺失。
+//!
+//! 照字面 id 找不到任何提供方的要求，再按折叠后的 id 找一遍（见 `fold`）：Forge/NeoForge 实例经 Sinytra
+//! Connector 跑 Fabric Mod 时，Fabric Mod 写的 `fabric-api`、`cloth-config2` 由 Forge 构建的 `fabric_api`、
+//! `cloth_config` 提供，Connector 运行时自己做这层别名，照字面比就是误报。这里不知道实例是什么加载器，纯
+//! Fabric 实例上也会这样找，最坏是漏报一个折叠后撞名的缺失，同样按宁可漏报也不误报取舍。
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -70,6 +75,7 @@ pub struct DependencyCheck {
 }
 
 /// 某个 id 的一处提供。
+#[derive(Clone, Copy)]
 struct Provision<'a> {
     /// 提供它的已装文件在入参里的下标；内嵌提供的记外层文件。
     file: usize,
@@ -91,15 +97,16 @@ struct Requirement<'a> {
 /// 依赖体检：缺前置、版本不满足、重复 Mod，以及每个文件的前置与被谁依赖。
 pub fn check_dependencies(mods: &[InstalledMod]) -> DependencyCheck {
     let mut providers: HashMap<String, Vec<Provision<'_>>> = HashMap::new();
+    // 与 providers 同一趟按文件顺序填，各列表的先后与字面查找一致，版本不符报的「第一个提供方」才稳定。
+    let mut folded: HashMap<String, Vec<Provision<'_>>> = HashMap::new();
     let mut own_ids: Vec<HashSet<String>> = Vec::with_capacity(mods.len());
     for (file, installed) in mods.iter().enumerate() {
         let mut own = HashSet::new();
         if let Some(meta) = &installed.metadata {
             for (id, version) in provisions(meta) {
-                providers
-                    .entry(id.clone())
-                    .or_default()
-                    .push(Provision { file, version });
+                let provision = Provision { file, version };
+                folded.entry(fold(&id)).or_default().push(provision);
+                providers.entry(id.clone()).or_default().push(provision);
                 own.insert(id);
             }
         }
@@ -130,7 +137,12 @@ pub fn check_dependencies(mods: &[InstalledMod]) -> DependencyCheck {
                 .collect()
         })
         .collect();
-    let providers_of = |id: &str| providers.get(id).map(Vec::as_slice).unwrap_or_default();
+    // 字面 id 有提供方（哪怕只是停用的）就只认它们：折叠只为 Connector 的别名兜底，不让字面上已经对上的
+    // 前置再多连出别的文件。
+    let providers_of = |id: &str| match providers.get(id) {
+        Some(found) => found.as_slice(),
+        None => folded.get(&fold(id)).map(Vec::as_slice).unwrap_or_default(),
+    };
 
     let mut requires: Vec<BTreeSet<&str>> = vec![BTreeSet::new(); mods.len()];
     let mut required_by: Vec<BTreeSet<&str>> = vec![BTreeSet::new(); mods.len()];
@@ -293,6 +305,23 @@ fn normalize(id: &str) -> String {
 
 fn is_platform(id: &str) -> bool {
     PLATFORM_IDS.contains(&id)
+}
+
+/// Sinytra Connector 内置的全局 Mod 别名（源码里的 DEFAULT_GLOBAL_MOD_ALIASES），按 [`fold`] 折过连字符后的
+/// 写法记：左边是 Fabric 构建的 id，右边是 Forge 构建的。两边连字符折完仍对不上，只能逐条记。
+const CONNECTOR_ALIASES: &[(&str, &str)] = &[
+    ("cloth_config2", "cloth_config"),
+    ("player_animator", "playeranimator"),
+];
+
+/// 小写 id 折叠后的写法：连字符当下划线（Forge 的 modId 不许连字符，同一个库的 Forge 构建多半把它换成下划线），
+/// 再套 Connector 的内置别名。
+fn fold(id: &str) -> String {
+    let folded = id.replace('-', "_");
+    CONNECTOR_ALIASES
+        .iter()
+        .find(|(fabric, _)| *fabric == folded)
+        .map_or(folded, |(_, forge)| (*forge).to_owned())
 }
 
 /// 一个文件在各层提供的（小写 id, 版本）：顶层的 `mod_id` 与 `provides` 用顶层版本，内嵌的用各自那一层的版本。
@@ -643,6 +672,77 @@ mod tests {
             node(&check, "kff.jar.disabled").required_by,
             names(&["ipn.jar"])
         );
+    }
+
+    /// Forge 实例经 Connector 跑 Fabric Mod：Fabric Mod 写的前置由 Forge 构建按下划线或别名提供。
+    #[test]
+    fn a_fabric_mod_finds_forge_builds_of_its_requirements_under_folded_ids() {
+        let fabric_mod = |constraint: &str| {
+            requiring(
+                jar("emotecraft.jar", "emotecraft", "2.4.0"),
+                &[
+                    ("fabric-api", Some(constraint)),
+                    ("cloth-config2", None),
+                    ("player-animator", None),
+                ],
+            )
+        };
+        let forge_libs = || {
+            [
+                forge(jar("ffapi.jar", "fabric_api", "0.92.2")),
+                forge(jar("cloth-config-forge.jar", "cloth_config", "11.1.136")),
+                forge(jar("playeranimator.jar", "playeranimator", "1.0.2")),
+            ]
+        };
+
+        let mut mods = vec![fabric_mod(">=0.90.0")];
+        mods.extend(forge_libs());
+        let check = check_dependencies(&mods);
+        assert_eq!(check.issues, Vec::new());
+        assert_eq!(
+            node(&check, "emotecraft.jar").requires,
+            names(&["cloth-config-forge.jar", "ffapi.jar", "playeranimator.jar"])
+        );
+        for lib in ["ffapi.jar", "cloth-config-forge.jar", "playeranimator.jar"] {
+            assert_eq!(
+                node(&check, lib).required_by,
+                names(&["emotecraft.jar"]),
+                "{lib}"
+            );
+        }
+
+        // 版本照样按折叠找到的提供方判，报出的 id 仍是要求方写的那个。
+        let mut mods = vec![fabric_mod(">=0.95.0")];
+        mods.extend(forge_libs());
+        assert_eq!(
+            check_dependencies(&mods).issues,
+            vec![DependencyIssue::VersionUnsatisfied {
+                id: "fabric-api".to_owned(),
+                version: ">=0.95.0".to_owned(),
+                found: "0.92.2".to_owned(),
+                provider: "ffapi.jar".to_owned(),
+                required_by: "emotecraft.jar".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn an_exact_provider_keeps_the_folded_ones_out_of_the_graph() {
+        let check = check_dependencies(&[
+            requiring(
+                jar("sodium.jar", "sodium", "0.5.3"),
+                &[("fabric-api", None)],
+            ),
+            jar("fabric-api.jar", "fabric-api", "0.92.2"),
+            forge(jar("ffapi.jar", "fabric_api", "0.92.2")),
+        ]);
+
+        assert_eq!(check.issues, Vec::new());
+        assert_eq!(
+            node(&check, "sodium.jar").requires,
+            names(&["fabric-api.jar"])
+        );
+        assert_eq!(node(&check, "ffapi.jar").required_by, Vec::<String>::new());
     }
 
     #[test]

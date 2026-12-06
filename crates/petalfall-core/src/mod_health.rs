@@ -6,9 +6,10 @@
 //! 就直接调用前置的类，删掉游戏就起不来。
 
 use petalfall_modplatform::depcheck::{DependencyIssue, ModNode, check_dependencies};
-use petalfall_modplatform::{ClassIndex, InstalledMod, class_indexes, code_users};
+use petalfall_modplatform::{ClassIndex, InstalledMod, Platform, class_indexes, code_users};
 use serde::Serialize;
 
+use crate::connector;
 use crate::data_format::GuardMode;
 use crate::error::Result;
 use crate::facade::Petalfall;
@@ -92,9 +93,18 @@ pub(crate) fn drop_used_in_code(
         .retain(|name| !users.keys().any(|&i| installed[i].file_name == *name));
 }
 
-/// 把体检结果与卷宗对上，并按声明的依赖挑出孤儿前置的候选。
+/// 把体检结果与卷宗对上，并按声明的依赖挑出孤儿前置的候选。Connector 一组运行环境另判，见下。
 pub(crate) fn report_from(installed: &[InstalledMod], ledger: &Ledger) -> ModDependencyReport {
     let check = check_dependencies(installed);
+    let bridge_runtime = |file_name: &str| {
+        ledger.find(ledger_key(file_name)).is_some_and(|entry| {
+            entry.platform == Platform::Modrinth
+                && connector::RUNTIME_PROJECTS.contains(&entry.project_id.as_str())
+        })
+    };
+    let runs_fabric_mods = installed.iter().any(|file| {
+        file.enabled && connector::is_fabric_mod(file) && !bridge_runtime(&file.file_name)
+    });
     let nodes: Vec<ModDependencyNode> = check
         .nodes
         .into_iter()
@@ -106,10 +116,18 @@ pub(crate) fn report_from(installed: &[InstalledMod], ledger: &Ledger) -> ModDep
         })
         .collect();
     // 读不出元数据的文件没有关系可言，required_by 恒为空，算进来会把还在用的前置当成孤儿。
+    // Connector 一组运行环境不被任何 Fabric Mod 声明为前置，照 required_by 判一装进来就是孤儿；实例里还有启用的
+    // Fabric Mod 它们就一直有用，一个都不剩了才是孤儿。
     let mut orphans: Vec<String> = nodes
         .iter()
         .filter(|n| {
-            n.node.mod_id.is_some() && n.dependency_of.is_some() && n.node.required_by.is_empty()
+            n.node.mod_id.is_some()
+                && n.dependency_of.is_some()
+                && if bridge_runtime(&n.node.file_name) {
+                    !runs_fabric_mods
+                } else {
+                    n.node.required_by.is_empty()
+                }
         })
         .map(|n| n.node.file_name.clone())
         .collect();
@@ -255,6 +273,49 @@ mod tests {
 
         let report = report_from(&[kff], &ledger);
         assert_eq!(report.orphans, ["kotlinforforge.jar"]);
+    }
+
+    /// Forge 实例经 Connector 跑 Fabric Mod：Connector 与 FFAPI 没有 Mod 声明依赖，还有启用的 Fabric Mod 时
+    /// 不算孤儿，Fabric Mod 去掉或停用后才算；随带的普通前置照常按声明的依赖判。
+    #[test]
+    fn the_connector_runtime_is_an_orphan_only_once_no_enabled_fabric_mod_is_left() {
+        let forge = |mut installed: InstalledMod| {
+            let meta = installed.metadata.as_mut().unwrap();
+            meta.loader = ModLoader::Forge;
+            meta.format = MetadataFormat::ForgeToml;
+            installed
+        };
+        let runtime = [
+            forge(jar("connector.jar", "connectormod", &[])),
+            forge(jar("ffapi.jar", "fabric_api", &[])),
+            // 随同一个 Mod 带入、没人依赖的普通前置：一直是孤儿。
+            forge(jar("architectury.jar", "architectury", &[])),
+        ];
+        let ledger = Ledger {
+            entries: vec![
+                entry(
+                    "connector.jar",
+                    connector::CONNECTOR_PROJECT,
+                    Some("nvQzSEkH"),
+                ),
+                entry("ffapi.jar", connector::FFAPI_PROJECT, Some("nvQzSEkH")),
+                entry("architectury.jar", "lhGA9TYQ", Some("nvQzSEkH")),
+                entry("jade.jar", "nvQzSEkH", None),
+            ],
+        };
+        let with = |fabric_mod: Option<InstalledMod>| {
+            let mut installed = runtime.to_vec();
+            installed.extend(fabric_mod);
+            report_from(&installed, &ledger).orphans
+        };
+
+        assert_eq!(
+            with(Some(jar("jade.jar", "jade", &[]))),
+            ["architectury.jar"]
+        );
+        let all = ["architectury.jar", "connector.jar", "ffapi.jar"];
+        assert_eq!(with(Some(jar("jade.jar.disabled", "jade", &[]))), all);
+        assert_eq!(with(None), all);
     }
 
     /// 最小的 class 文件：常量池里只有这个类、父类 `java/lang/Object` 与它引用的类，没有字段与方法。
