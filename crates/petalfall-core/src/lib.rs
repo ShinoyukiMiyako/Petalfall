@@ -37,6 +37,7 @@ pub mod bisect;
 pub mod blocked;
 pub mod compat;
 pub mod config;
+mod connector;
 pub mod cover_image;
 pub mod crashdiag;
 pub mod data_format;

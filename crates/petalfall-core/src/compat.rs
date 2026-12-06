@@ -105,6 +105,19 @@ pub struct InstanceMatch {
     /// 只在光影的矩阵里给出：实例能不能加载光影（版本带着 OptiFine，或启用着
     /// [`SHADER_LOADER_MOD_IDS`] 里的 Mod）；其他资源类型为 `None`。
     pub shader_loader: Option<bool>,
+    /// 只在 Modrinth 上 Mod 的矩阵里给出：原生构建一份都用不上、实例能经 Sinytra Connector 跑这个工程的
+    /// Fabric 构建时，经桥接要装的那一份（见 [`crate::connector`]）。判定（`state`、`compatibility`）仍按原生
+    /// 给，开不开桥接由玩家在界面上选。
+    pub bridge: Option<BridgeMatch>,
+}
+
+/// 经 Sinytra Connector 能装的 Fabric 构建。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BridgeMatch {
+    /// 经桥接要装的版本：调用方指定了版本时就是它，否则是该实例下最合适的 Fabric 构建。
+    pub version: ModVersionInfo,
+    /// 实例里启用着 Connector：玩家已经在这个实例上用着桥接，界面不必再问。
+    pub connector_installed: bool,
 }
 
 /// 能加载光影包的 Mod 的 mod_id：Iris（Fabric、Quilt，以及 NeoForge 上的官方版）、Oculus（Iris 的 Forge 移植）、
@@ -817,6 +830,7 @@ impl Petalfall {
                     best_version,
                     installed,
                     shader_loader,
+                    bridge: None,
                 })
             }
         })
@@ -1494,6 +1508,7 @@ mod tests {
                 world: None,
             }),
             shader_loader: None,
+            bridge: None,
         };
         let json = serde_json::to_value(&entry).unwrap();
         assert_eq!(json["version_id"], "1.20.1-fabric");
