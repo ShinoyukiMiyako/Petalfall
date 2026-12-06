@@ -1375,10 +1375,28 @@ describe("资源详情：可选前置", () => {
     if (found.length !== 1) throw new Error(`预览里应只有一个 REI 的复选框，实际有 ${found.length} 个`);
     return found[0];
   };
-  const rowText = (el: HTMLElement) => {
+  const rowOf = (el: HTMLElement) => {
     const row = el.closest<HTMLElement>(`.${styles.previewRow}`);
     if (row === null) throw new Error("复选框不在预览行里");
-    return row.textContent;
+    return row;
+  };
+  const rowText = (el: HTMLElement) => rowOf(el).textContent;
+  /** 悬停在这一行的标签上，取气泡里的字。 */
+  const tagTip = async (el: HTMLElement) => {
+    const tag = rowOf(el).querySelector<HTMLElement>('[data-tone="outline"]');
+    if (tag === null) throw new Error("这一行没有标签");
+    act(() => {
+      tag.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const tip = [...document.querySelectorAll<HTMLElement>('[role="tooltip"]')].at(-1);
+    act(() => {
+      tag.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, relatedTarget: document.body }));
+    });
+    if (tip === undefined) throw new Error("悬停后没有提示气泡");
+    return tip.textContent;
   };
   const footNote = () => {
     const notes = [...dialog().querySelectorAll<HTMLElement>(`.${styles.footerHost} .${styles.footNote}`)];
@@ -1392,7 +1410,9 @@ describe("资源详情：可选前置", () => {
     expect(target("生存").getAttribute("aria-checked")).toBe("true");
     const box = optionalBox();
     expect(box.getAttribute("aria-checked")).toBe("false");
-    expect(rowText(box)).toBe("Roughly Enough ItemsSodium 的可选前置");
+    // 标签只写「可选前置」：声明方的名字写进标签会把这一行的名称挤没，是谁的可选前置在提示里
+    expect(rowText(box)).toBe("Roughly Enough Items可选前置");
+    expect(await tagTip(box)).toBe("Sodium 的可选前置");
     expect(liveText()).not.toContain("未自动安装");
     expect(footNote()).toBe(`已选 1 个实例 · 共 1 个文件待下载 · 约 ${formatBytes(1024)}`);
     expect(optionals()).toEqual([[]]);
@@ -1412,14 +1432,14 @@ describe("资源详情：可选前置", () => {
     });
     expect(optionalBox()).toBe(box);
     expect(document.activeElement).toBe(box);
-    expect(rowText(box)).toBe("Roughly Enough ItemsSodium 的可选前置rei-16");
+    expect(rowText(box)).toBe("Roughly Enough Items可选前置rei-16");
     expect(footNote()).toBe(`已选 1 个实例 · 共 2 个文件待下载 · 约 ${formatBytes(1024 + 2048)}`);
 
     act(() => box.click());
     await flush();
     expect(optionalBox()).toBe(box);
     expect(box.getAttribute("aria-checked")).toBe("false");
-    expect(rowText(box)).toBe("Roughly Enough ItemsSodium 的可选前置");
+    expect(rowText(box)).toBe("Roughly Enough Items可选前置");
     expect(footNote()).toBe(`已选 1 个实例 · 共 1 个文件待下载 · 约 ${formatBytes(1024)}`);
   });
 
