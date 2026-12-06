@@ -24,9 +24,11 @@ import type {
   ModMetadata,
   ModUpdateOutcomeDto,
   ModChangelog,
+  ModDependency,
   ModToggleResult,
   ModVersionInfo,
   ModVersionList,
+  OptionalDependency,
   PlannedItem,
   ReleaseChannel,
   StarterGroup,
@@ -402,7 +404,7 @@ function project(platform: PlatformId, projectId: string): { project: MockProjec
 function projectVersions(platform: PlatformId, projectId: string): ModVersionInfo[] {
   return sourceVersions(project(platform, projectId).source)
     .filter((v) => !isDelisted(platform, projectId, v.version_id))
-    .map(withChannel);
+    .map((v) => withDependencies(withChannel(v)));
 }
 
 function findVersion(platform: PlatformId, projectId: string, versionId: string): ModVersionInfo {
@@ -410,7 +412,7 @@ function findVersion(platform: PlatformId, projectId: string, versionId: string)
   if (found === undefined || isDelisted(platform, projectId, versionId)) {
     throw new IpcError("mod_version_not_found", `平台 ${platform === "modrinth" ? "Modrinth" : "CurseForge"} 上工程 ${projectId} 未找到版本 ${versionId}`);
   }
-  return withChannel(found.info);
+  return withDependencies(withChannel(found.info));
 }
 
 const channelOverrides = new Map<string, ReleaseChannel>();
@@ -426,6 +428,22 @@ export function setMockVersionChannel(platform: PlatformId, versionId: string, c
 function withChannel(v: ModVersionInfo): ModVersionInfo {
   const channel = channelOverrides.get(`${v.platform}:${v.version_id}`);
   return channel === undefined ? v : { ...v, release_channel: channel };
+}
+
+const dependencyOverrides = new Map<string, ModDependency[]>();
+
+/**
+ * 测试与演示用：改写某个版本声明的依赖。种子目录里的可选前置只有 Sodium 声明的 Mod Menu，Mod Menu 自己又不带前置，
+ * 「勾选的可选前置带出它的必需前置」「可选前置被别处的必需声明带进计划」这类关系只能这样造出来；
+ * 版本列表与安装计划读到的都是改写后的值。
+ */
+export function setMockVersionDependencies(platform: PlatformId, versionId: string, dependencies: ModDependency[]): void {
+  dependencyOverrides.set(`${platform}:${versionId}`, dependencies);
+}
+
+function withDependencies(v: ModVersionInfo): ModVersionInfo {
+  const dependencies = dependencyOverrides.get(`${v.platform}:${v.version_id}`);
+  return dependencies === undefined ? v : { ...v, dependencies };
 }
 
 function matchesFilters(v: ModVersionInfo, gameVersions: string[], loaders: ModLoader[]): boolean {
@@ -449,8 +467,10 @@ interface MockPlan extends InstallPlan {
   unmet: string[];
 }
 
-function plan(instance: MockInstance, root: ModVersionInfo): MockPlan {
+/** selected 是玩家勾选的可选前置（工程标识）；对不上任何一条可选声明的不起作用。 */
+function plan(instance: MockInstance, root: ModVersionInfo, selected: readonly string[]): MockPlan {
   const items: PlannedItem[] = [];
+  const optional: OptionalDependency[] = [];
   const skipped: string[] = [];
   const unmet: string[] = [];
   const skipRequired = (note: string) => {
@@ -458,43 +478,59 @@ function plan(instance: MockInstance, root: ModVersionInfo): MockPlan {
     unmet.push(note);
   };
   const visited = new Set([root.project_id]);
+  const titleOf = (id: string): string | null => {
+    const found = findMockSource(root.platform, id);
+    return found === undefined ? null : found.project.title;
+  };
   const name = (id: string | null) => {
     if (id === null) return "未标明工程的前置";
-    const found = findMockSource(root.platform, id);
-    return found === undefined ? id : found.project.title;
+    const title = titleOf(id);
+    return title === null ? id : title;
+  };
+  // 必需前置与勾选了的可选前置共用这一段：已展开过的不再进计划，装着的沿用，否则择优；没有可用版本时记说明、不出计划项
+  const resolve = (owner: ModVersionInfo, projectId: string): PlannedItem[] => {
+    if (visited.has(projectId)) return [];
+    visited.add(projectId);
+    const kept = installedAny(instance, owner.platform, projectId);
+    if (kept) {
+      // 装着的那一版在平台上没了也算已满足，只按卷宗列出，与后端一致
+      return [
+        isDelisted(kept.platform, kept.project_id, kept.version_id)
+          ? plannedFromLedger(kept, owner.project_id)
+          : plannedFromPlatform(findVersion(owner.platform, projectId, kept.version_id), owner.project_id, true),
+      ];
+    }
+    const candidates = projectVersions(owner.platform, projectId);
+    const chosen = newestFirst(candidates).find((c) => classify(c, instance.mc_version, instance.loaders).kind !== "mismatch");
+    if (chosen) return [plannedFromPlatform(chosen, owner.project_id, false)];
+    skipRequired(`前置 ${name(projectId)} 没有适配该实例的版本，未加入计划`);
+    return [];
   };
   const stack: PlannedItem[] = [plannedFromPlatform(root, null, installedExact(instance, root))];
   for (let item = stack.pop(); item !== undefined; item = stack.pop()) {
     const v = item.version;
     const children: PlannedItem[] = [];
     for (const dep of v.dependencies) {
-      if (dep.kind === "optional") skipped.push(`可选前置 ${name(dep.project_id)} 未自动安装，需要时请手动添加`);
-      else if (dep.kind === "incompatible") skipped.push(`${v.file_name} 声明与 ${name(dep.project_id)} 不兼容，未做任何处理`);
+      if (dep.kind === "optional") {
+        if (dep.project_id === null) skipped.push(`可选前置 ${name(null)} 未自动安装，需要时请手动添加`);
+        // 已在计划里或实例里已装着的不列出，也不记说明
+        else if (!visited.has(dep.project_id) && installedAny(instance, v.platform, dep.project_id) === undefined) {
+          const id = dep.project_id;
+          if (!optional.some((o) => o.project_id === id)) optional.push({ project_id: id, title: titleOf(id), declared_by: v.project_id });
+          if (selected.includes(id)) children.push(...resolve(v, id));
+        }
+      } else if (dep.kind === "incompatible") skipped.push(`${v.file_name} 声明与 ${name(dep.project_id)} 不兼容，未做任何处理`);
       else if (dep.kind === "embedded") skipped.push(`内嵌前置 ${name(dep.project_id)} 已打包在 ${v.file_name} 内，无需单独安装`);
       else if (dep.kind === "tool") skipped.push(`工具类关联 ${name(dep.project_id)} 未自动安装`);
       else if (dep.project_id === null) skipRequired(`${v.file_name} 的一条必需前置未提供工程标识，无法自动解析`);
-      else if (!visited.has(dep.project_id)) {
-        visited.add(dep.project_id);
-        const kept = installedAny(instance, v.platform, dep.project_id);
-        if (kept) {
-          // 装着的那一版在平台上没了也算已满足，只按卷宗列出，与后端一致
-          children.push(
-            isDelisted(kept.platform, kept.project_id, kept.version_id)
-              ? plannedFromLedger(kept, v.project_id)
-              : plannedFromPlatform(findVersion(v.platform, dep.project_id, kept.version_id), v.project_id, true),
-          );
-          continue;
-        }
-        const candidates = projectVersions(v.platform, dep.project_id);
-        const chosen = newestFirst(candidates).find((c) => classify(c, instance.mc_version, instance.loaders).kind !== "mismatch");
-        if (chosen) children.push(plannedFromPlatform(chosen, v.project_id, false));
-        else skipRequired(`前置 ${name(dep.project_id)} 没有适配该实例的版本，未加入计划`);
-      }
+      else children.push(...resolve(v, dep.project_id));
     }
     stack.push(...children.reverse());
     items.push(item);
   }
-  return { items, skipped, unmet };
+  // 没勾选、列出之后又被别的项的必需声明带进计划的，不再让玩家勾选
+  const listed = optional.filter((o) => selected.includes(o.project_id) || !visited.has(o.project_id));
+  return { items, optional: listed, skipped, unmet };
 }
 
 // 目录不带图（假后端不托管图片），平台给的计划项图标为空
@@ -874,7 +910,7 @@ function dependencyRepairPlan(instance: MockInstance): DependencyRepairPlan {
       unresolved(ids, "version_gone", files);
       continue;
     }
-    const planned = plan(instance, root);
+    const planned = plan(instance, root, []);
     for (const note of planned.unmet) if (!result.skipped.includes(note)) result.skipped.push(note);
     const pending = planned.items.filter((i) => !i.already_satisfied && i.required_by !== null);
     if (pending.length === 0) {
@@ -1027,7 +1063,7 @@ function installMod(args: MockArgs): Promise<ModInstallOutcomeDto> {
   return runMockTask(taskId, async () => {
     const instance = mockInstance(versionId);
     stage(taskId, step, `准备从 ${platform === "modrinth" ? "Modrinth" : "CurseForge"} 安装 Mod 到 ${versionId}`);
-    const result = plan(instance, findVersion(platform, projectId, modVersionId));
+    const result = plan(instance, findVersion(platform, projectId, modVersionId), []);
     const pending = result.items.filter((i) => !i.already_satisfied);
     const bytes = pending.reduce((sum, i) => {
       if (i.version.file_size === null) throw new Error(`mock 目录里的版本 ${i.version.version_id} 缺少 file_size`);
@@ -1056,7 +1092,7 @@ function installMissingDependencies(args: MockArgs): Promise<MissingDependencies
   const hold = acquireMockInstance(versionId, "modifying");
   return runMockTask(taskId, async () => {
     const instance = mockInstance(versionId);
-    const result = plan(instance, findVersion(platform, projectId, modVersionId));
+    const result = plan(instance, findVersion(platform, projectId, modVersionId), []);
     const root = result.items[0];
     if (!root.already_satisfied) {
       const name = root.title === null ? root.version.file_name : root.title;
@@ -1305,7 +1341,7 @@ export const handlers: MockHandlers = {
       const row = instance.ledger.find((r) => r.file_name === ledgerKey(fileName));
       if (!row) throw refuse(`${mockModsDir(id)}/${fileName}`, `${fileName} 没有平台来源记录，无法自动更新。请先检查更新以识别此文件`);
       stage(taskId, step, `准备将 ${fileName} 更新到版本 ${modVersionId}`);
-      const result = plan(instance, findVersion(row.platform, row.project_id, modVersionId));
+      const result = plan(instance, findVersion(row.platform, row.project_id, modVersionId), []);
       // 真实后端在下载阶段观察取消；这里让出一次事件循环，给 cancel_task 留出到达的机会。
       await Promise.resolve();
       if (isMockTaskCancelled(taskId)) throw new IpcError("cancelled", "已取消");
@@ -1388,13 +1424,15 @@ export const handlers: MockHandlers = {
         }
         return { status: "ready", version_id: id, sources };
       }),
-  plan_install: (args) => {
+  plan_install: (args): InstallPlan => {
+    // 类型不对在真机上是 Tauri 的反序列化错误，先于命令体里的校验
+    const selected = argReader("plan_install", args).strings("optional");
     const platform = parsePlatform(args.platform);
     const projectId = requireNonEmpty(args.projectId, "projectId");
     const modVersionId = requireNonEmpty(args.modVersionId, "modVersionId");
     const instance = mockInstance(args.versionId);
-    const { items, skipped } = plan(instance, findVersion(platform, projectId, modVersionId));
-    return { items, skipped };
+    const { items, optional, skipped } = plan(instance, findVersion(platform, projectId, modVersionId), selected);
+    return { items, optional, skipped };
   },
   // 只读：不占实例，与 plan_install 一样
   plan_dependency_repair: (args): DependencyRepairPlan => dependencyRepairPlan(mockInstance(requireString(args.versionId, "versionId"))),
@@ -1407,10 +1445,11 @@ export function reset(): void {
   truncatedListings.clear();
   delistedVersions.clear();
   channelOverrides.clear();
+  dependencyOverrides.clear();
   changelogOverrides.clear();
 }
 
-// 工程目录是固定的种子，不存；被占用的文件只在一次命令里有意义，也不存。测试钩子登记的通道与更新日志同样不存。
+// 工程目录是固定的种子，不存；被占用的文件只在一次命令里有意义，也不存。测试钩子登记的通道、依赖与更新日志同样不存。
 // 版本 2：卷宗行加了装进实例的时刻与更新检查设置。
 export const persist: MockPersist = {
   version: 2,

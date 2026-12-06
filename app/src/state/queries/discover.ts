@@ -26,7 +26,7 @@ export type {
 } from "../../ipc/discover";
 export type { ModpackPreviewDto, ModpackSource, ModpackSummaryDto, PackFormat, PackLoader } from "../../ipc/modpack";
 export { blockedFilesOf } from "../../ipc/modpack";
-export type { Compatibility, InstallPlan, InstalledSource, InstanceMatch, InstanceSources, MatchState, ModDependency, ModLoader, ModVersionInfo, ModVersionList, PlannedItem } from "../../ipc/mods";
+export type { Compatibility, InstallPlan, InstalledSource, InstanceMatch, InstanceSources, MatchState, ModDependency, ModLoader, ModVersionInfo, ModVersionList, OptionalDependency, PlannedItem } from "../../ipc/mods";
 
 /** search:<参数 JSON>；args 为 null 时不请求（关键词还在防抖中）。 */
 export function useSearch(args: SearchArgs | null): ResourceResult<SearchResultDto> {
@@ -74,12 +74,15 @@ export function useInstalledSources(instanceIds: readonly string[] | null): Reso
   return useResource(instanceIds === null ? null : `installed-sources:${JSON.stringify(instanceIds)}`, () => installedSources());
 }
 
-/** plan:<实例>:<platform>:<projectId>:<版本> —— 一起装的前置与已满足项。 */
-export function useInstallPlan(instanceId: string | null, platform: Platform, projectId: string, modVersionId: string | null): ResourceResult<InstallPlan> {
-  const key = instanceId === null || modVersionId === null ? null : `plan:${instanceId}:${platform}:${projectId}:${modVersionId}`;
+/**
+ * plan:<实例>:<platform>:<projectId>:<版本>:<勾选的可选前置 JSON> —— 一起装的前置与已满足项。
+ * 勾选的可选前置排序后进 key：勾选的先后不同，计划是同一份。
+ */
+export function useInstallPlan(instanceId: string | null, platform: Platform, projectId: string, modVersionId: string | null, optional: readonly string[]): ResourceResult<InstallPlan> {
+  const key = instanceId === null || modVersionId === null ? null : `plan:${instanceId}:${platform}:${projectId}:${modVersionId}:${JSON.stringify([...optional].sort())}`;
   return useResource(key, () => {
     if (instanceId === null || modVersionId === null) throw new Error("未启用的查询不应发出请求");
-    return planInstall(instanceId, platform, projectId, modVersionId);
+    return planInstall(instanceId, platform, projectId, modVersionId, optional);
   });
 }
 

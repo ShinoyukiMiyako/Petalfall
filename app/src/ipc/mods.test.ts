@@ -15,6 +15,7 @@ import {
   setMockModFileBusy,
   setMockVersionChannel,
   setMockVersionDelisted,
+  setMockVersionDependencies,
   setMockVersionListTruncated,
 } from "./mock/handlers/mods";
 import { beginMockTask, endMockTask } from "./mock/handlers/tasks";
@@ -36,6 +37,8 @@ import {
   setModsEnabled,
   setModUpdateHold,
   updateMod,
+  type ModDependency,
+  type PlannedItem,
   type UpdateHold,
 } from "./mods";
 import { CORE_EVENT, cancelTask } from "./tasks";
@@ -270,7 +273,7 @@ describe("更新检查与更新", () => {
     const outcome = await updateMod("task-forge-up", mockGameDir(), "1.20.1-Forge", "AANobbMI-0.5.3.jar", "sodium-060");
     expect(outcome.file_name).toBe("AANobbMI-0.6.0.jar");
     expect(outcome.skipped).toEqual(["前置 Fabric API 没有适配该实例的版本，未加入计划"]);
-    expect(Object.keys(await planInstall("1.20.1-Forge", "modrinth", "AANobbMI", "sodium-060")).sort()).toEqual(["items", "skipped"]);
+    expect(Object.keys(await planInstall("1.20.1-Forge", "modrinth", "AANobbMI", "sodium-060", [])).sort()).toEqual(["items", "optional", "skipped"]);
   });
 
   it("停用的 Mod 更新后仍停用：落盘与返回都带 .disabled，卷宗与历史按启用态文件名记账", async () => {
@@ -628,26 +631,28 @@ describe("下载页：版本列表、落位矩阵与安装计划", () => {
   });
 
   it("计划列出必需前置并跳过已装的；找不到适配版本的前置进跳过说明", async () => {
-    const plan = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060");
+    const plan = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", []);
     expect(plan.items.map((i) => [i.version.version_id, i.required_by, i.already_satisfied, i.title])).toEqual([
       ["sodium-060", null, false, "Sodium"],
       // 实例里已有 Fabric API（旧版）：沿用，不擅自升级。
       ["fapi-0922", "AANobbMI", true, "Fabric API"],
     ]);
-    expect(plan.skipped).toEqual(["可选前置 Mod Menu 未自动安装，需要时请手动添加"]);
+    // 可选前置 Mod Menu 列出来等玩家勾选，不再是一句跳过说明
+    expect(plan.optional).toEqual([{ project_id: "mOgUt4GM", title: "Mod Menu", declared_by: "AANobbMI" }]);
+    expect(plan.skipped).toEqual([]);
 
-    const forge = await planInstall("1.20.1-Forge", "modrinth", "AANobbMI", "sodium-060");
+    const forge = await planInstall("1.20.1-Forge", "modrinth", "AANobbMI", "sodium-060", []);
     expect(forge.items).toHaveLength(1);
-    expect(forge.skipped).toEqual(["前置 Fabric API 没有适配该实例的版本，未加入计划", "可选前置 Mod Menu 未自动安装，需要时请手动添加"]);
+    expect(forge.skipped).toEqual(["前置 Fabric API 没有适配该实例的版本，未加入计划"]);
 
-    const same = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "gvQqBUqZ", "lith-060");
+    const same = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "gvQqBUqZ", "lith-060", []);
     expect(same.items[0].already_satisfied).toBe(true);
-    expect(await failure(planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "nope"))).toMatchObject({ code: "mod_version_not_found" });
+    expect(await failure(planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "nope", []))).toMatchObject({ code: "mod_version_not_found" });
   });
 
   it("已装的前置在平台上下架后仍算已满足：计划照常列出并标明，装 Mod 继续，不换版本", async () => {
     setMockVersionDelisted("modrinth", "P7dR8mSH", "fapi-0922", true);
-    const plan = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060");
+    const plan = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", []);
     expect(plan.items).toHaveLength(2);
     expect(plan.items[0].delisted).toBeUndefined();
     expect("delisted" in plan.items[0]).toBe(false);
@@ -662,7 +667,7 @@ describe("下载页：版本列表、落位矩阵与安装计划", () => {
       download_url: null,
       dependencies: [],
     });
-    expect(plan.skipped).toEqual(["可选前置 Mod Menu 未自动安装，需要时请手动添加"]);
+    expect(plan.skipped).toEqual([]);
 
     expect((await installMod("t-delisted", mockGameDir(), MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060")).file_name).toBe("AANobbMI-0.6.0.jar");
     // 只落下主项，下架的 Fabric API 原样留着、卷宗记录不变。
@@ -676,9 +681,112 @@ describe("下载页：版本列表、落位矩阵与安装计划", () => {
 
     // 平台上还在的时候照旧取平台给的版本信息，不带这个标记。
     setMockVersionDelisted("modrinth", "P7dR8mSH", "fapi-0922", false);
-    const listed = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060");
+    const listed = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", []);
     expect(listed.items[1].delisted).toBeUndefined();
     expect(listed.items[1].version.file_size).not.toBeNull();
+  });
+});
+
+describe("安装计划里的可选前置", () => {
+  const SODIUM = "AANobbMI-0.5.3.jar";
+  const MOD_MENU = { project_id: "mOgUt4GM", title: "Mod Menu", declared_by: "AANobbMI" };
+  const rows = (plan: { items: PlannedItem[] }) => plan.items.map((i) => [i.version.version_id, i.required_by, i.already_satisfied]);
+  const dep = (project_id: string, kind: "required" | "optional"): ModDependency => ({ project_id, version_id: null, kind });
+
+  it("没勾选时列在 optional 里、不进跳过说明，declared_by 是声明它的那一项", async () => {
+    // 移走 Sodium 后装 Iris：Sodium 0.6.0 作为必需前置进计划，Mod Menu 是它声明的可选前置
+    await removeMod(MOCK_MOD_INSTANCE, SODIUM);
+    const plan = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "YL57xq9U", "iris-171", []);
+    expect(rows(plan)).toEqual([
+      ["iris-171", null, false],
+      ["sodium-060", "YL57xq9U", false],
+      ["fapi-0922", "AANobbMI", true],
+    ]);
+    expect(plan.optional).toEqual([MOD_MENU]);
+    expect(plan.skipped).toEqual([]);
+  });
+
+  it("勾选后与必需前置走同一条解析：进 items、记在声明它的那一项名下，并带出它自己的必需前置", async () => {
+    setMockVersionDependencies("modrinth", "mm-7", [dep("uXXizFIs", "required")]);
+    const plan = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", ["mOgUt4GM"]);
+    expect(plan.items.map((i) => [i.version.version_id, i.required_by, i.already_satisfied, i.title])).toEqual([
+      ["sodium-060", null, false, "Sodium"],
+      ["fapi-0922", "AANobbMI", true, "Fabric API"],
+      ["mm-7", "AANobbMI", false, "Mod Menu"],
+      ["fc-601", "mOgUt4GM", false, "FerriteCore"],
+    ]);
+    // 勾选了的仍列在 optional 里，玩家才能取消勾选
+    expect(plan.optional).toEqual([MOD_MENU]);
+    expect(plan.skipped).toEqual([]);
+  });
+
+  it("下一层的可选前置照样列出；上一层取消勾选后，留在集合里的下一层勾选不起作用", async () => {
+    setMockVersionDependencies("modrinth", "mm-7", [dep("uXXizFIs", "optional")]);
+    const both = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", ["mOgUt4GM", "uXXizFIs"]);
+    expect(rows(both)).toEqual([
+      ["sodium-060", null, false],
+      ["fapi-0922", "AANobbMI", true],
+      ["mm-7", "AANobbMI", false],
+      ["fc-601", "mOgUt4GM", false],
+    ]);
+    expect(both.optional).toEqual([MOD_MENU, { project_id: "uXXizFIs", title: "FerriteCore", declared_by: "mOgUt4GM" }]);
+
+    const none = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", []);
+    expect(await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", ["uXXizFIs", "nope"])).toEqual(none);
+    expect(none.optional).toEqual([MOD_MENU]);
+  });
+
+  it("实例里已装着的不列出，勾选了也不进计划", async () => {
+    await installMod("t-mm", mockGameDir(), MOCK_MOD_INSTANCE, "modrinth", "mOgUt4GM", "mm-7");
+    const plan = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", []);
+    expect(rows(plan)).toEqual([
+      ["sodium-060", null, false],
+      ["fapi-0922", "AANobbMI", true],
+    ]);
+    expect(plan.optional).toEqual([]);
+    expect(plan.skipped).toEqual([]);
+    expect(await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", ["mOgUt4GM"])).toEqual(plan);
+  });
+
+  it("被别处的必需声明带进计划的不列出：先进计划的不列，先列出、后被带进计划的也去掉", async () => {
+    // 先进计划：Iris 自己就要 Mod Menu，展开到 Sodium 声明的可选 Mod Menu 时它已在计划里
+    await removeMod(MOCK_MOD_INSTANCE, SODIUM);
+    setMockVersionDependencies("modrinth", "iris-171", [dep("AANobbMI", "required"), dep("mOgUt4GM", "required")]);
+    const iris = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "YL57xq9U", "iris-171", []);
+    expect(rows(iris)).toEqual([
+      ["iris-171", null, false],
+      ["sodium-060", "YL57xq9U", false],
+      ["fapi-0922", "AANobbMI", true],
+      ["mm-7", "YL57xq9U", false],
+    ]);
+    expect(iris.optional).toEqual([]);
+
+    // 后进计划：Sodium 先声明可选的 Mod Menu，之后展开的 Fabric API 把它当必需前置带进来
+    setMockVersionDependencies("modrinth", "fapi-0922", [dep("mOgUt4GM", "required")]);
+    const sodium = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", []);
+    expect(rows(sodium)).toEqual([
+      ["sodium-060", null, false],
+      ["fapi-0922", "AANobbMI", true],
+      ["mm-7", "P7dR8mSH", false],
+    ]);
+    expect(sodium.optional).toEqual([]);
+    expect(sodium.skipped).toEqual([]);
+  });
+
+  it("勾选了却没有适配版本：说明照必需前置的写法进 skipped，它仍留在 optional 里", async () => {
+    const bare = await planInstall("1.21", "modrinth", "AANobbMI", "sodium-060", []);
+    expect(bare.skipped).toEqual(["前置 Fabric API 没有适配该实例的版本，未加入计划"]);
+    const picked = await planInstall("1.21", "modrinth", "AANobbMI", "sodium-060", ["mOgUt4GM"]);
+    expect(rows(picked)).toEqual([["sodium-060", null, false]]);
+    expect(picked.skipped).toEqual(["前置 Fabric API 没有适配该实例的版本，未加入计划", "前置 Mod Menu 没有适配该实例的版本，未加入计划"]);
+    expect(picked.optional).toEqual([MOD_MENU]);
+  });
+
+  it("optional 缺失或不是字符串数组时与真机一样报参数反序列化错误", async () => {
+    const args = { versionId: MOCK_MOD_INSTANCE, platform: "modrinth", projectId: "AANobbMI", modVersionId: "sodium-060" };
+    const message = "invalid args `optional` for command `plan_install`: expected a sequence of strings";
+    expect(await failure(invoke("plan_install", args))).toMatchObject({ code: "unknown", message });
+    expect(await failure(invoke("plan_install", { ...args, optional: [1] }))).toMatchObject({ code: "unknown", message });
   });
 });
 

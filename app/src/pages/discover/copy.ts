@@ -249,6 +249,9 @@ export const INSTALL_COPY = {
   previewTitle: "将一并安装",
   previewGroup: (name: string) => `「${name}」`,
   requiredBy: (name: string) => `${name} 的前置`,
+  optionalOf: (name: string) => `${name} 的可选前置`,
+  /** 可选前置复选框的无障碍名，前面由面板拼上实例名。 */
+  optionalPick: (name: string) => `一并安装 ${name}`,
   satisfied: "已满足，跳过",
   satisfiedDelisted: "已安装，平台上未找到此版本",
   planLoading: "正在计算需要一并安装的文件…",

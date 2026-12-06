@@ -1203,6 +1203,7 @@ describe("发现页：资源详情与安装", () => {
         },
         { version: modVersion("kept1", { project_id: "D2", version_number: "1.2.0" }), title: "线团", icon_url: null, required_by: "M1", already_satisfied: true },
       ],
+      optional: [],
       skipped: [],
     }));
     await mount();
@@ -1238,6 +1239,7 @@ describe("发现页：资源详情与安装", () => {
     ]);
     ipc.overrides.set("plan_install", (args: IpcArgs) => ({
       items: [{ version: args.modVersionId === fabric.version_id ? fabric : main, title: "钠", icon_url: null, required_by: null, already_satisfied: false }],
+      optional: [],
       skipped: [],
     }));
     const withConnector = "经 Sinytra Connector 安装到 Forge、NeoForge 实例";
@@ -2924,7 +2926,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
       match("生存", { best_version: main }),
       match("创造", { state: "incompatible", compatibility: { kind: "mismatch", reason: "需要 1.20.1" }, best_version: null }),
     ]);
-    ipc.overrides.set("plan_install", () => ({ items: [{ version: main, title: "受限 Mod", icon_url: null, required_by: null, already_satisfied: false }], skipped: [] }));
+    ipc.overrides.set("plan_install", () => ({ items: [{ version: main, title: "受限 Mod", icon_url: null, required_by: null, already_satisfied: false }], optional: [], skipped: [] }));
     // 下载一直在跑：只看发出去的参数
     ipc.overrides.set("install_mod", () => new Promise(() => undefined));
     await mount();
@@ -2947,7 +2949,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     await clickIn(dialog(), "安装");
     await flush();
     // 预览算一次，点安装时按计划排任务再算一次
-    const plan = { versionId: "生存", platform: "curseforge", projectId: "M1", modVersionId: "cf-7001" };
+    const plan = { versionId: "生存", platform: "curseforge", projectId: "M1", modVersionId: "cf-7001", optional: [] };
     expect(callsOf(ipc, "plan_install")).toEqual([plan, plan]);
     expect(callsOf(ipc, "install_mod")).toMatchObject([{ gameDir: "D:/Games/.minecraft", versionId: "生存", platform: "curseforge", projectId: "M1", modVersionId: "cf-7001" }]);
     expect(launcher.state.tasks.map((t) => [t.spec.command, t.instanceId, t.status])).toEqual([["install_mods", "生存", "running"]]);

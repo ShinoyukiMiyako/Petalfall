@@ -503,6 +503,19 @@
   color: var(--sk-text-2);
 }
 
+/*
+ * 行首一格：圆点与可选前置的复选框同占这一格，宽取复选框方框的边长，各行的名称左缘对齐。
+ * 格高取行高：复选框的命中区比行高略高，居中后上下各探进行距一点，不把这一行撑高
+ */
+.previewLead {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: var(--sk-lh-small);
+}
+
 .previewDot {
   flex: none;
   width: 6px;

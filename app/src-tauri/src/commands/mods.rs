@@ -637,13 +637,15 @@ pub async fn match_instances(
         .await?)
 }
 
-/// 安装前的计划：主 Mod + 自动带上的必需前置（已装的标为已满足、不再下载），以及跳过项的说明。
+/// 安装前的计划：主 Mod、自动带上的必需前置（已装的标为已满足、不再下载）与勾选的可选前置，可供勾选的
+/// 可选前置清单，以及跳过项的说明。`optional` 是玩家勾选的可选前置的工程标识。
 #[tauri::command]
 pub async fn plan_install(
     version_id: String,
     platform: String,
     project_id: String,
     mod_version_id: String,
+    optional: Vec<String>,
     facade: State<'_, Facade>,
 ) -> Result<InstallPlan, CommandError> {
     let platform = parse_platform(&platform)?;
@@ -651,7 +653,13 @@ pub async fn plan_install(
     require_non_empty("mod_version_id", &mod_version_id)?;
     let petalfall = facade.snapshot().await;
     Ok(petalfall
-        .plan_install(&version_id, platform, &project_id, &mod_version_id)
+        .plan_install(
+            &version_id,
+            platform,
+            &project_id,
+            &mod_version_id,
+            &optional,
+        )
         .await?)
 }
 

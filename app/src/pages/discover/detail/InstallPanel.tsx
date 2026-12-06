@@ -22,6 +22,7 @@ import {
   type InstanceMatch,
   type ModVersionInfo,
   type ModVersionList,
+  type OptionalDependency,
   type PlannedItem,
   type ProjectDetail,
 } from "../../../state/queries/discover";
@@ -91,6 +92,15 @@ export function versionOptions(versions: readonly ModVersionInfo[]): SelectOptio
 }
 
 const AUTO = "auto";
+
+/** 没有勾选可选前置时给出的同一份空集合。 */
+const NO_OPTIONAL: readonly string[] = [];
+
+/** 一个实例上勾选的可选前置，连同勾选时这个实例要装的版本：换了版本（含换来源）这份就不再作数。 */
+interface OptionalPick {
+  versionId: string;
+  ids: readonly string[];
+}
 
 /**
  * 主按钮的文案：按最长的「安装到 n 个实例」（n 取实例总数）占宽，勾选数变化、换成「更新」时按钮不变宽，不挤动左边的「取消」。
@@ -169,6 +179,7 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
   const [filter, setFilter] = useState("");
   const [worldChoice, setWorldChoice] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [optionalPicks, setOptionalPicks] = useState<ReadonlyMap<string, OptionalPick>>(() => new Map());
   const [withIris, setWithIris] = useState(true);
   const [withConnector, setWithConnector] = useState(false);
   const [plans, reportPlan] = useCollected<PlanSummary>();
@@ -288,6 +299,23 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
     return defaultWorld(w.worlds, m === null || m.installed === null ? null : m.installed.world);
   };
 
+  // 勾选只对记下时这一行要装的那个版本作数：换版本、换来源后上一份自然作废，不必另行清理
+  const pickedOptional = (row: TargetRow): readonly string[] => {
+    const pick = optionalPicks.get(row.instance.id);
+    const version = row.verdict.version;
+    if (pick === undefined || version === null || pick.versionId !== version.version_id || pick.ids.length === 0) return NO_OPTIONAL;
+    return pick.ids;
+  };
+  const toggleOptional = (row: TargetRow, projectId: string, next: boolean) => {
+    const version = row.verdict.version;
+    if (version === null) throw new Error(`实例 ${row.instance.id} 没有要装的版本，不能勾选可选前置`);
+    setOptionalPicks((prev) => {
+      const pick = prev.get(row.instance.id);
+      const rest = pick === undefined || pick.versionId !== version.version_id ? [] : pick.ids.filter((id) => id !== projectId);
+      return new Map(prev).set(row.instance.id, { versionId: version.version_id, ids: next ? [...rest, projectId] : rest });
+    });
+  };
+
   const irisTargets = type === "shader" && withIris ? selected.filter((r) => r.verdict.kind === "maybe" && shaderLoaderOf(r.instance) === false && irisInstallable(r.instance) !== null) : [];
   const irisOffered = type === "shader" && selected.some((r) => shaderLoaderOf(r.instance) === false && irisInstallable(r.instance) !== null);
   const coveredByIris = new Set(irisTargets.map((r) => r.instance.id));
@@ -308,12 +336,12 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
     const targets = selected.map((r) => {
       const version = r.verdict.version;
       if (version === null) throw new Error(`已勾选的实例 ${r.instance.id} 没有要装的版本`);
-      return { instanceId: r.instance.id, fileVersionId: version.version_id, world: worldOf(r.instance.id) };
+      return { instanceId: r.instance.id, fileVersionId: version.version_id, world: worldOf(r.instance.id), optional: type === "mod" ? pickedOptional(r) : NO_OPTIONAL };
     });
     const irisSpec = irisTargets.map((r) => {
       const v = irisInstallable(r.instance);
       if (v === null) throw new Error(`实例 ${r.instance.id} 没有可装的 Iris 版本`);
-      return { instanceId: r.instance.id, fileVersionId: v.version_id, world: null };
+      return { instanceId: r.instance.id, fileVersionId: v.version_id, world: null, optional: NO_OPTIONAL };
     });
     setSubmitting(true);
     const result = await run(async () => {
@@ -471,6 +499,8 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
                       connectorInstalled={connectorInstalledOf(row)}
                       onReport={reportPlan}
                       verdictStale={matchesStale}
+                      optional={pickedOptional(row)}
+                      onToggleOptional={(projectId, next) => toggleOptional(row, projectId, next)}
                     />
                   ) : (
                     <FilePlanGroup
@@ -548,6 +578,12 @@ interface PlanGroupProps {
   verdictStale: boolean;
 }
 
+interface ModPlanGroupProps extends PlanGroupProps {
+  /** 这个实例上勾选的可选前置（工程标识），随计划请求一起发出。 */
+  optional: readonly string[];
+  onToggleOptional: (projectId: string, next: boolean) => void;
+}
+
 /** 可能可行的实例要提醒的话；不用提醒（判定确定，或光影已一并装 Iris）为 null。 */
 function maybeWarning(row: TargetRow, coveredByIris: boolean): string | null {
   if (row.verdict.kind !== "maybe" || coveredByIris || row.verdict.reason === null) return null;
@@ -595,6 +631,11 @@ function MaybeNote({ row, coveredByIris, connectorInstalled }: { row: TargetRow;
   );
 }
 
+/** 计划行的名称：平台没给标题时用版本名。 */
+function itemName(item: PlannedItem): string {
+  return item.title === null ? item.version.name : item.title;
+}
+
 /** 计划行右端：待下载的给版本号；已满足的说明跳过，平台上已下架的那一版另行说明，版本号只是卷宗里记的。 */
 function planItemNote(item: PlannedItem): string {
   if (item.delisted === true) return INSTALL_COPY.satisfiedDelisted;
@@ -605,12 +646,12 @@ function planItemNote(item: PlannedItem): string {
  * 一个实例的计划：很快算出来的直接出现；慢的先在一行里写「正在计算」，到达后这行淡出、计划各行淡入，
  * 组变高时后面的说明块与组从原位置滑下去。换了版本重算时接着显示上一份计划，不先缩回一行再撑开。
  */
-function ModPlanGroup({ row, detail, showHead, coveredByIris, connectorInstalled, onReport, verdictStale }: PlanGroupProps) {
+function ModPlanGroup({ row, detail, showHead, coveredByIris, connectorInstalled, onReport, verdictStale, optional, onToggleOptional }: ModPlanGroupProps) {
   const version = row.verdict.version;
   if (version === null) throw new Error(`已勾选的实例 ${row.instance.id} 没有要装的版本`);
   // 判定沿用上一份矩阵时，行上的版本是上一份给的：换来源时它属于另一个平台的工程，和 detail 的平台、工程拼成的请求后端认不出，
   // 只会先闪一下失败。这段时间不发请求，接着显示上一份计划；新矩阵到了再按它给的版本算
-  const plan = useInstallPlan(verdictStale ? null : row.instance.id, detail.platform, detail.project_id, version.version_id);
+  const plan = useInstallPlan(verdictStale ? null : row.instance.id, detail.platform, detail.project_id, version.version_id, optional);
   // 底栏的文件数与大小只认这一版的计划；显示可以先用上一份
   const data = plan.status === "ready" ? plan.data : null;
   const shown = useKept(plan);
@@ -632,14 +673,41 @@ function ModPlanGroup({ row, detail, showHead, coveredByIris, connectorInstalled
     const titleOf = (projectId: string): string => {
       const owner = planned.items.find((item) => item.version.project_id === projectId);
       if (owner === undefined) return projectId;
-      return owner.title === null ? owner.version.name : owner.title;
+      return itemName(owner);
     };
-    return (
-      <>
-        {planned.items.map((item) => (
-          <div key={item.version.version_id} className={styles.previewRow} data-satisfied={item.already_satisfied || undefined}>
-            <span className={styles.previewDot} aria-hidden="true" />
-            <span className={styles.previewName}>{item.title === null ? item.version.name : item.title}</span>
+    const declaredOptional = new Map(planned.optional.map((dep) => [dep.project_id, dep]));
+    const plannedIds = new Set(planned.items.map((item) => item.version.project_id));
+    // 复选框取自勾选集合而不取自计划：新计划到达之前它就已经变了。在计划里时右端照常写版本，不在时留空
+    const optionalRow = (dep: OptionalDependency, item: PlannedItem | null) => {
+      const name = item === null ? (dep.title === null ? dep.project_id : dep.title) : itemName(item);
+      return (
+        <div key={dep.project_id} className={styles.previewRow} data-satisfied={(item !== null && item.already_satisfied) || undefined}>
+          <span className={styles.previewLead}>
+            <Checkbox
+              checked={optional.includes(dep.project_id)}
+              onChange={(next) => onToggleOptional(dep.project_id, next)}
+              ariaLabel={`${row.instance.name}：${INSTALL_COPY.optionalPick(name)}`}
+            />
+          </span>
+          <span className={styles.previewName}>{name}</span>
+          <Tag size="sm" tone="outline">
+            {INSTALL_COPY.optionalOf(titleOf(dep.declared_by))}
+          </Tag>
+          <span className={styles.previewVersion}>{item === null ? null : planItemNote(item)}</span>
+        </div>
+      );
+    };
+    // 整份列表按工程 id 作 key 放在同一个数组里：勾选前后同一条可选前置是同一个元素，从列表末尾进到计划里时不重挂，焦点不丢
+    const rows = [
+      ...planned.items.map((item) => {
+        const dep = declaredOptional.get(item.version.project_id);
+        if (dep !== undefined) return optionalRow(dep, item);
+        return (
+          <div key={item.version.project_id} className={styles.previewRow} data-satisfied={item.already_satisfied || undefined}>
+            <span className={styles.previewLead} aria-hidden="true">
+              <span className={styles.previewDot} />
+            </span>
+            <span className={styles.previewName}>{itemName(item)}</span>
             {item.required_by !== null && (
               <Tag size="sm" tone="outline">
                 {INSTALL_COPY.requiredBy(titleOf(item.required_by))}
@@ -647,7 +715,13 @@ function ModPlanGroup({ row, detail, showHead, coveredByIris, connectorInstalled
             )}
             <span className={styles.previewVersion}>{planItemNote(item)}</span>
           </div>
-        ))}
+        );
+      }),
+      ...planned.optional.filter((dep) => !plannedIds.has(dep.project_id)).map((dep) => optionalRow(dep, null)),
+    ];
+    return (
+      <>
+        {rows}
         {planned.skipped.length > 0 && (
           <Callout tone="warn" fullText>
             <span className={styles.errorTitle}>{INSTALL_COPY.skipped}</span>
@@ -698,7 +772,9 @@ function FilePlanGroup({ row, detail, showHead, coveredByIris, connectorInstalle
     <div ref={reflow} className={styles.previewGroup}>
       <GroupHead row={row} showHead={showHead} />
       <div className={styles.previewRow}>
-        <span className={styles.previewDot} aria-hidden="true" />
+        <span className={styles.previewLead} aria-hidden="true">
+          <span className={styles.previewDot} />
+        </span>
         <span className={styles.previewName}>{detail.title}</span>
         <span className={styles.previewVersion}>{size === null ? version.version_number : `${version.version_number} · ${formatBytes(size)}`}</span>
       </div>

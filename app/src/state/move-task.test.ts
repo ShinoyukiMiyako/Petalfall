@@ -212,7 +212,7 @@ describe("完成", () => {
     ipc.overrides.set("backup_world", () => new Promise(() => undefined));
     await store.actions.moveInstance("生存", SOURCE, TARGET, "HMCL");
     await settle();
-    await store.actions.installResource({ resourceType: "resource_pack", platform: "modrinth", projectId: "faithful", name: "Faithful", targets: [{ instanceId: "生存", fileVersionId: "f1", world: null }] });
+    await store.actions.installResource({ resourceType: "resource_pack", platform: "modrinth", projectId: "faithful", name: "Faithful", targets: [{ instanceId: "生存", fileVersionId: "f1", world: null, optional: [] }] });
     await store.actions.backupWorld("生存", "w1", "樱花谷");
     await settle();
     expect(store.getState().tasks.map((t) => [t.spec.command, t.status])).toEqual([
@@ -460,7 +460,7 @@ describe("移动与失败任务的重试", () => {
     ipc.overrides.set("install_resource", () => {
       throw new IpcError("io", "磁盘满了");
     });
-    await store.actions.installResource({ resourceType: "resource_pack", platform: "modrinth", projectId: "faithful", name: "Faithful", targets: [{ instanceId: "生存", fileVersionId: "f1", world: null }] });
+    await store.actions.installResource({ resourceType: "resource_pack", platform: "modrinth", projectId: "faithful", name: "Faithful", targets: [{ instanceId: "生存", fileVersionId: "f1", world: null, optional: [] }] });
     await settle();
     const failed = store.getState().tasks[0];
     expect([failed.spec.command, failed.status, failed.gameDir]).toEqual(["install_resource", "failed", SOURCE]);
