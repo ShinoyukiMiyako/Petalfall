@@ -20,7 +20,8 @@ pub(crate) const LAUNCHPAD_PROJECT: &str = "voWgQoWV";
 
 /// 桥接带进来的运行环境（Modrinth 工程 id）。它们不被 Fabric Mod 声明为前置，实例里还有启用的 Fabric Mod
 /// 就一直有用，孤儿判定要单独看。
-pub(crate) const RUNTIME_PROJECTS: [&str; 3] = [CONNECTOR_PROJECT, FFAPI_PROJECT, LAUNCHPAD_PROJECT];
+pub(crate) const RUNTIME_PROJECTS: [&str; 3] =
+    [CONNECTOR_PROJECT, FFAPI_PROJECT, LAUNCHPAD_PROJECT];
 
 /// Connector 的 mod id：Forge 1.20.1 上是 `connectormod`，NeoForge 各版是 `connector`。
 pub(crate) const CONNECTOR_MOD_IDS: [&str; 2] = ["connectormod", "connector"];
@@ -42,14 +43,21 @@ pub(crate) fn native_loader(installed: &[ModLoader]) -> Option<ModLoader> {
 /// 这份构建要经桥接才跑得起来：标着 Fabric，却不标 `runnable`（实例能原生跑的加载器）里的任何一家。
 pub(crate) fn needs_bridge(version: &ModVersionInfo, runnable: &[ModLoader]) -> bool {
     version.loaders.contains(&ModLoader::Fabric)
-        && !version.loaders.iter().any(|loader| runnable.contains(loader))
+        && !version
+            .loaders
+            .iter()
+            .any(|loader| runnable.contains(loader))
 }
 
 /// Connector 有没有给这个 MC 版本与加载器的发布。`connector` 是 Connector 的版本列表。
-pub(crate) fn connector_supports(connector: &[ModVersionInfo], mc: &str, loader: ModLoader) -> bool {
-    connector
-        .iter()
-        .any(|version| version.loaders.contains(&loader) && version.game_versions.iter().any(|g| g == mc))
+pub(crate) fn connector_supports(
+    connector: &[ModVersionInfo],
+    mc: &str,
+    loader: ModLoader,
+) -> bool {
+    connector.iter().any(|version| {
+        version.loaders.contains(&loader) && version.game_versions.iter().any(|g| g == mc)
+    })
 }
 
 /// 这个已装文件是不是 Connector（停用的也算：玩家停用了它，再装一份只会重复）。
