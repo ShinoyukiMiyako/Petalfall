@@ -180,9 +180,21 @@ export interface PlannedItem {
   delisted?: true;
 }
 
+/** 计划里某一项声明的可选前置：实例里还没有，装不装由玩家定。 */
+export interface OptionalDependency {
+  /** 工程标识；勾选后原样传回 planInstall。 */
+  project_id: string;
+  /** 工程标题；平台没返回为 null。 */
+  title: string | null;
+  /** 声明它的计划项（project_id）。 */
+  declared_by: string;
+}
+
 export interface InstallPlan {
-  /** items[0] 恒为玩家选的主项，其余为必需前置。 */
+  /** items[0] 恒为玩家选的主项，其余为必需前置与玩家勾选的可选前置。 */
   items: PlannedItem[];
+  /** 计划里各项声明的可选前置，按声明顺序、按工程去重；勾选了的同时出现在 items 里，没有可用版本时说明在 skipped。 */
+  optional: OptionalDependency[];
   /** 跳过的依赖，每条一句给玩家看的说明。 */
   skipped: string[];
 }
@@ -297,8 +309,9 @@ export type InstanceSources =
  */
 export const installedSources = (): Promise<InstanceSources[]> => invoke<InstanceSources[]>("installed_sources");
 
-export const planInstall = (versionId: string, platform: PlatformId, projectId: string, modVersionId: string): Promise<InstallPlan> =>
-  invoke<InstallPlan>("plan_install", { versionId, platform, projectId, modVersionId });
+/** optional 是玩家勾选的可选前置（工程标识），与必需前置一样解析进计划；不在这份计划的可选前置里的标识不起作用。 */
+export const planInstall = (versionId: string, platform: PlatformId, projectId: string, modVersionId: string, optional: readonly string[]): Promise<InstallPlan> =>
+  invoke<InstallPlan>("plan_install", { versionId, platform, projectId, modVersionId, optional });
 
 // ---------------------------------------------------------------- 开局 Mod
 

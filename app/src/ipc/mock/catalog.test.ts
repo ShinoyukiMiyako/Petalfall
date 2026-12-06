@@ -162,7 +162,7 @@ describe("工程目录：搜得到就打得开、装得上", () => {
   });
 
   it("装 Mod：主项与缺的必需前置一起落进 mods/，卷宗记下来源，之后矩阵判为已安装", async () => {
-    const plan = await planInstall("1.21.1-Fabric", "modrinth", "YL57xq9U", "iris-181");
+    const plan = await planInstall("1.21.1-Fabric", "modrinth", "YL57xq9U", "iris-181", []);
     expect(plan.items.map((i) => [i.version.version_id, i.required_by, i.already_satisfied])).toEqual([
       ["iris-181", null, false],
       ["sodium-121", "YL57xq9U", false],

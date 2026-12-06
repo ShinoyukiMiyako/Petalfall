@@ -153,7 +153,7 @@ describe("按片订阅：高频的下载进度与游戏日志不让无关的组�
         platform: "modrinth",
         projectId: "faithful",
         name: "Faithful",
-        targets: [{ instanceId: "生存", fileVersionId: "f1", world: null }],
+        targets: [{ instanceId: "生存", fileVersionId: "f1", world: null, optional: [] }],
       });
       await settle();
     });

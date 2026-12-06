@@ -6,8 +6,9 @@
 //!
 //! 三条决策：
 //!
-//! 一、只自动收 Required 依赖。Optional 装了未必想要，Incompatible 装了必炸，Embedded 已经打包在
-//! 主文件里再装一份会重复加载。这几类一律跳过，但跳过的事实要写进 [`InstallPlan::skipped`] 如实告知。
+//! 一、只自动收 Required 依赖。Optional 装了未必想要，列进 [`InstallPlan::optional`] 由玩家勾选，勾选了的
+//! 与必需前置走同一条解析路径。Incompatible 装了必炸，Embedded 已经打包在主文件里再装一份会重复加载。
+//! 这几类一律跳过，但跳过的事实要写进 [`InstallPlan::skipped`] 如实告知。
 //!
 //! 二、找不到匹配版本的依赖不中断整个计划。主 Mod 仍然可以装，代价（大概率启动即崩）由 UI 明说，
 //! 决定权交还玩家——直接失败会把「我只是想试试」这种完全合理的诉求也一并堵死。
@@ -59,6 +60,17 @@ pub struct PlannedItem {
     pub delisted: bool,
 }
 
+/// 计划里某一项声明、实例里还没有的可选前置：装不装由玩家勾选。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OptionalDependency {
+    /// 工程标识，取顶替之后的（桥接时 Fabric API 换成 FFAPI、Quilt 实例上换成 QFAPI）。
+    pub project_id: String,
+    /// 工程标题；平台没返回为 `None`。
+    pub title: Option<String>,
+    /// 声明它的计划项（project_id）。
+    pub declared_by: String,
+}
+
 /// 一次安装的完整计划。
 ///
 /// `items[0]` 恒为用户主动选的那个（`required_by` 为 `None`），其余为按依赖关系展开的前置。
@@ -66,6 +78,9 @@ pub struct PlannedItem {
 pub struct InstallPlan {
     /// 待安装项，主 Mod 在前，依赖在后。
     pub items: Vec<PlannedItem>,
+    /// 计划里各项声明的可选前置，按工程去重、先声明的在前。已在计划里或实例里已装的不列；玩家勾选了的
+    /// 同时在 `items` 里，解析不出版本时说明在 `skipped` 里。
+    pub optional: Vec<OptionalDependency>,
     /// 被跳过的依赖说明（每条一句中文），供 UI 如实告知而不是假装没有。
     pub skipped: Vec<String>,
     /// `skipped` 里说必需前置的那几条：被保留、已下架、没有适配版本或无从解析。更新不走确认计划，这几条
@@ -206,9 +221,8 @@ enum SkipNote {
         project_id: String,
         file_name: String,
     },
-    Optional {
-        project_id: Option<String>,
-    },
+    /// 可选前置的声明没有工程标识：无从列给玩家勾选。有标识的进 [`InstallPlan::optional`]。
+    Optional,
     Incompatible {
         file_name: String,
         project_id: Option<String>,
@@ -237,15 +251,14 @@ impl SkipNote {
 
     fn project_id(&self) -> Option<&str> {
         match self {
-            SkipNote::MissingProjectId { .. } => None,
+            SkipNote::MissingProjectId { .. } | SkipNote::Optional => None,
             SkipNote::PinnedGone { project_id, .. }
             | SkipNote::NoCompatibleVersion { project_id }
             | SkipNote::ProjectGone { project_id }
             | SkipNote::HeldBack { project_id, .. }
             | SkipNote::PinOlderThanInstalled { project_id, .. }
             | SkipNote::PinIncompatible { project_id, .. } => Some(project_id),
-            SkipNote::Optional { project_id }
-            | SkipNote::Incompatible { project_id, .. }
+            SkipNote::Incompatible { project_id, .. }
             | SkipNote::Embedded { project_id, .. }
             | SkipNote::Tool { project_id } => project_id.as_deref(),
         }
@@ -294,10 +307,9 @@ impl SkipNote {
                 "{file_name} 指定的前置 {} 版本不适配此实例，已改用适配的版本",
                 name(Some(project_id))
             ),
-            SkipNote::Optional { project_id } => format!(
-                "可选前置 {} 未自动安装，需要时请手动添加",
-                name(project_id.as_deref())
-            ),
+            SkipNote::Optional => {
+                format!("可选前置 {} 未自动安装，需要时请手动添加", name(None))
+            }
             SkipNote::Incompatible {
                 file_name,
                 project_id,
@@ -432,12 +444,18 @@ impl Petalfall {
     ///
     /// 网络故障与平台报错照常冒泡：那是「查不到」而非「没有」，把它压成一条 skipped 说明会让玩家以为
     /// 依赖真的不存在。平台明确回了「没有这个工程」才算没有（见 [`project_gone`]）。
+    ///
+    /// `optional` 是玩家勾选的可选前置（工程标识）。可选声明与必需声明一样先做顶替，已在计划里或实例里
+    /// 已装的不列，其余列进 [`InstallPlan::optional`]；勾选了的从去重开始与必需前置走同一段，`required_by`
+    /// 是声明它的那一项。对不上任何一条可选声明的标识不起作用：玩家取消上一层勾选后，下一层的勾选还留在
+    /// 集合里。没有勾选时只多一份清单，不多发请求。
     pub async fn plan_install(
         &self,
         version_id: &str,
         platform: Platform,
         project_id: &str,
         mod_version_id: &str,
+        optional: &[String],
     ) -> Result<InstallPlan> {
         // 先把本地事实拿全：实例不存在时在触网之前就短路。
         let instance = self.resolve_instance(version_id).await?;
@@ -462,6 +480,7 @@ impl Petalfall {
             && connector::needs_bridge(&root, &facts.mod_loaders.all);
 
         let mut items: Vec<PlannedItem> = Vec::new();
+        let mut offered: Vec<OptionalDependency> = Vec::new();
         let mut notes: Vec<SkipNote> = Vec::new();
         // 去重键取平台返回的规范 project_id，而不是入参——入参可能是 slug，与依赖声明里的 id 对不上。
         let mut visited: HashSet<String> = HashSet::from([root.project_id.clone()]);
@@ -486,10 +505,13 @@ impl Petalfall {
             for dep in &version.dependencies {
                 let dep_project = dep.project_id.clone();
                 match dep.kind {
-                    DependencyKind::Required => {
+                    DependencyKind::Required | DependencyKind::Optional => {
                         let Some(dep_project) = dep_project else {
-                            notes.push(SkipNote::MissingProjectId {
-                                file_name: version.file_name.clone(),
+                            notes.push(match dep.kind {
+                                DependencyKind::Optional => SkipNote::Optional,
+                                _ => SkipNote::MissingProjectId {
+                                    file_name: version.file_name.clone(),
+                                },
                             });
                             continue;
                         };
@@ -512,6 +534,33 @@ impl Petalfall {
                             None => dep.version_id.as_deref(),
                         };
                         let dep_project = stand_in.map_or(dep_project, str::to_owned);
+                        // 可选前置先列给玩家，勾选了才往下解析。已在计划里或实例里已装着的不必问他；
+                        // 装没装着与必需前置沿用已装版本时是同一个判定。
+                        if dep.kind == DependencyKind::Optional {
+                            if visited.contains(&dep_project)
+                                || installed_version(
+                                    &ledger,
+                                    &dirs.mods_dir,
+                                    platform,
+                                    &dep_project,
+                                    None,
+                                )
+                                .await?
+                                .is_some()
+                            {
+                                continue;
+                            }
+                            if !offered.iter().any(|known| known.project_id == dep_project) {
+                                offered.push(OptionalDependency {
+                                    project_id: dep_project.clone(),
+                                    title: None,
+                                    declared_by: version.project_id.clone(),
+                                });
+                            }
+                            if !optional.contains(&dep_project) {
+                                continue;
+                            }
+                        }
                         // 已展开过（含环）就不再进计划：它要么已在 items 里，要么已被判为不可用。
                         if !visited.insert(dep_project.clone()) {
                             continue;
@@ -541,9 +590,6 @@ impl Petalfall {
                         }));
                         children.extend(resolved.into_child(&version.project_id, &mut notes));
                     }
-                    DependencyKind::Optional => notes.push(SkipNote::Optional {
-                        project_id: dep_project,
-                    }),
                     DependencyKind::Incompatible => notes.push(SkipNote::Incompatible {
                         file_name: version.file_name.clone(),
                         project_id: dep_project,
@@ -565,10 +611,16 @@ impl Petalfall {
             items.push(item);
         }
 
-        // 整份计划的标题一次取齐：计划项与跳过说明里提到的工程合成一个批次。
+        // 没勾选、列出之后又被别的项的必需声明带进计划的，不再让玩家勾：勾不勾它都要装（或已判为不可用）。
+        // 这样结果与两条声明谁先谁后无关。
+        offered
+            .retain(|dep| optional.contains(&dep.project_id) || !visited.contains(&dep.project_id));
+
+        // 整份计划的标题一次取齐：计划项、可选前置与跳过说明里提到的工程合成一个批次。
         let mut wanted: Vec<String> = items
             .iter()
             .map(|item| item.version.project_id.clone())
+            .chain(offered.iter().map(|dep| dep.project_id.clone()))
             .chain(
                 notes
                     .iter()
@@ -584,6 +636,9 @@ impl Petalfall {
                 item.icon_url = info.icon_url.clone();
             }
         }
+        for dep in &mut offered {
+            dep.title = infos.get(&dep.project_id).map(|info| info.title.clone());
+        }
         let name = |id: Option<&str>| match id {
             Some(id) => infos
                 .get(id)
@@ -598,6 +653,7 @@ impl Petalfall {
             .collect();
         Ok(InstallPlan {
             items,
+            optional: offered,
             skipped,
             unmet,
         })
@@ -679,6 +735,7 @@ impl Petalfall {
                     entry.platform,
                     &entry.project_id,
                     &entry.version_id,
+                    &[],
                 )
                 .await
             {
@@ -1306,7 +1363,12 @@ mod tests {
                     delisted: false,
                 },
             ],
-            skipped: vec!["可选前置 Mod Menu 未自动安装，需要时请手动添加".to_owned()],
+            optional: vec![OptionalDependency {
+                project_id: "mOAxBpKr".to_owned(),
+                title: Some("Mod Menu".to_owned()),
+                declared_by: "AANobbMI".to_owned(),
+            }],
+            skipped: vec!["sodium.jar 声明与 OptiFabric 不兼容，未做任何处理".to_owned()],
             unmet: vec!["前置 Lib 没有适配该实例的版本，未加入计划".to_owned()],
         };
 
@@ -1325,21 +1387,29 @@ mod tests {
         assert_eq!(json["items"][1]["already_satisfied"], true);
         assert_eq!(json["items"][1]["title"], serde_json::Value::Null);
         assert_eq!(
+            json["optional"],
+            serde_json::json!([
+                {"project_id": "mOAxBpKr", "title": "Mod Menu", "declared_by": "AANobbMI"}
+            ])
+        );
+        assert_eq!(
             json["skipped"][0],
-            "可选前置 Mod Menu 未自动安装，需要时请手动添加"
+            "sodium.jar 声明与 OptiFabric 不兼容，未做任何处理"
         );
     }
 
     #[test]
-    fn empty_plan_keeps_both_arrays_present() {
-        // UI 直接读 items/skipped 的长度，字段不能因为空而消失。
+    fn empty_plan_keeps_its_arrays_present() {
+        // UI 直接读 items/optional/skipped 的长度，字段不能因为空而消失。
         let json = serde_json::to_value(InstallPlan {
             items: Vec::new(),
+            optional: Vec::new(),
             skipped: Vec::new(),
             unmet: Vec::new(),
         })
         .unwrap();
         assert_eq!(json["items"], serde_json::json!([]));
+        assert_eq!(json["optional"], serde_json::json!([]));
         assert_eq!(json["skipped"], serde_json::json!([]));
     }
 
@@ -1352,11 +1422,16 @@ mod tests {
             None => "未标明工程的前置".to_owned(),
         };
         assert_eq!(
-            SkipNote::Optional {
+            SkipNote::Incompatible {
+                file_name: "a.jar".to_owned(),
                 project_id: Some("modmenu".to_owned())
             }
             .render(name),
-            "可选前置 Mod Menu 未自动安装，需要时请手动添加"
+            "a.jar 声明与 Mod Menu 不兼容，未做任何处理"
+        );
+        assert_eq!(
+            SkipNote::Optional.render(name),
+            "可选前置 未标明工程的前置 未自动安装，需要时请手动添加"
         );
         assert_eq!(
             SkipNote::Tool {
@@ -1408,7 +1483,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap();
 
@@ -1480,7 +1555,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap();
 
@@ -1529,7 +1604,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "alpha", "a1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "alpha", "a1", &[])
             .await
             .unwrap();
 
@@ -1542,7 +1617,8 @@ mod tests {
         assert!(plan.skipped.is_empty());
     }
 
-    /// 非必需依赖一律不自动安装，但每一条都要在 skipped 里说清楚，能取到标题就用标题。
+    /// 非必需依赖一律不自动安装：可选前置列给玩家勾选，其余每一条都要在 skipped 里说清楚，能取到标题
+    /// 就用标题。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn non_required_dependencies_are_skipped_with_reasons() {
         let server = MockServer::start().await;
@@ -1576,20 +1652,286 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap();
 
         assert_eq!(plan.items.len(), 1);
         assert_eq!(
+            plan.optional,
+            vec![OptionalDependency {
+                project_id: "modmenu".to_owned(),
+                title: Some("Mod Menu".to_owned()),
+                declared_by: "sodium".to_owned(),
+            }]
+        );
+        assert_eq!(
             plan.skipped,
             vec![
-                "可选前置 Mod Menu 未自动安装，需要时请手动添加".to_owned(),
                 "sodium-v1.jar 声明与 optifabric 不兼容，未做任何处理".to_owned(),
                 "内嵌前置 cloth-config 已打包在 sodium-v1.jar 内，无需单独安装".to_owned(),
             ]
         );
         assert_eq!(plan.unmet, Vec::<String>::new());
+    }
+
+    /// 1.20.1 Fabric 实例，主项 `sodium` 声明 `root_deps`；平台上另有声明 `menu_deps` 的 `modmenu`、没有前置的
+    /// `cloth` 与 `fabric-api`，以及一个版本都没有的 `nofit`。工程摘要给出四个前置的标题。
+    async fn optional_case(
+        root_deps: &str,
+        menu_deps: &str,
+    ) -> (MockServer, tempfile::TempDir, Petalfall) {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/projects"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                r#"[{"id":"modmenu","title":"Mod Menu","description":"d","project_type":"mod","downloads":1},
+                    {"id":"cloth","title":"Cloth Config","description":"d","project_type":"mod","downloads":1},
+                    {"id":"fabric-api","title":"Fabric API","description":"d","project_type":"mod","downloads":1},
+                    {"id":"nofit","title":"No Fit","description":"d","project_type":"mod","downloads":1}]"#,
+            ))
+            .mount(&server)
+            .await;
+        for (project, id, deps) in [
+            ("sodium", "v1", root_deps),
+            ("modmenu", "menu1", menu_deps),
+            ("cloth", "cloth1", ""),
+            ("fabric-api", "fapi1", ""),
+        ] {
+            mount_versions(
+                &server,
+                project,
+                &[modrinth_version(
+                    id,
+                    project,
+                    "2026-01-01T00:00:00Z",
+                    &["1.20.1"],
+                    &["fabric"],
+                    deps,
+                )],
+            )
+            .await;
+        }
+        mount_versions(&server, "nofit", &[]).await;
+        let tmp = tempfile::tempdir().unwrap();
+        put_fabric_instance(tmp.path(), "1.20.1-fabric").await;
+        let petalfall = petalfall_at(tmp.path(), server.uri());
+        (server, tmp, petalfall)
+    }
+
+    /// 勾选 `checked` 算 `sodium` v1 的计划。
+    async fn plan_checked(petalfall: &Petalfall, checked: &[&str]) -> InstallPlan {
+        let checked: Vec<String> = checked.iter().map(|id| (*id).to_owned()).collect();
+        petalfall
+            .plan_install(
+                "1.20.1-fabric",
+                Platform::Modrinth,
+                "sodium",
+                "v1",
+                &checked,
+            )
+            .await
+            .unwrap()
+    }
+
+    fn offered(project_id: &str, title: &str, declared_by: &str) -> OptionalDependency {
+        OptionalDependency {
+            project_id: project_id.to_owned(),
+            title: Some(title.to_owned()),
+            declared_by: declared_by.to_owned(),
+        }
+    }
+
+    /// 没勾选的可选前置只列给玩家：计划项照旧，不进 skipped，也不为它多问平台一次。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn unchecked_optional_dependency_is_offered_without_extra_requests() {
+        let (server, _tmp, petalfall) = optional_case(
+            concat!(
+                r#"{"project_id":"fabric-api","dependency_type":"required"},"#,
+                r#"{"project_id":"modmenu","dependency_type":"optional"}"#
+            ),
+            r#"{"project_id":"cloth","dependency_type":"required"}"#,
+        )
+        .await;
+
+        let plan = plan_checked(&petalfall, &[]).await;
+
+        assert_eq!(
+            planned(&plan),
+            vec![("sodium", "v1"), ("fabric-api", "fapi1")]
+        );
+        assert_eq!(
+            plan.optional,
+            vec![offered("modmenu", "Mod Menu", "sodium")]
+        );
+        assert_eq!(plan.skipped, Vec::<String>::new());
+        assert_eq!(plan.unmet, Vec::<String>::new());
+        let requests = server.received_requests().await.unwrap();
+        let paths: Vec<&str> = requests.iter().map(|r| r.url.path()).collect();
+        assert_eq!(
+            paths,
+            vec!["/version/v1", "/project/fabric-api/version", "/projects"]
+        );
+    }
+
+    /// 勾选的可选前置与必需前置走同一条路：进计划，`required_by` 是声明它的那一项，它自己的必需前置照常带出。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn checked_optional_dependency_is_planned_with_its_own_requirements() {
+        let (_server, _tmp, petalfall) = optional_case(
+            concat!(
+                r#"{"project_id":"fabric-api","dependency_type":"required"},"#,
+                r#"{"project_id":"modmenu","dependency_type":"optional"}"#
+            ),
+            r#"{"project_id":"cloth","dependency_type":"required"}"#,
+        )
+        .await;
+
+        let plan = plan_checked(&petalfall, &["modmenu"]).await;
+
+        assert_eq!(
+            planned(&plan),
+            vec![
+                ("sodium", "v1"),
+                ("fabric-api", "fapi1"),
+                ("modmenu", "menu1"),
+                ("cloth", "cloth1"),
+            ]
+        );
+        assert_eq!(plan.items[2].required_by.as_deref(), Some("sodium"));
+        assert!(!plan.items[2].already_satisfied);
+        assert_eq!(plan.items[2].title.as_deref(), Some("Mod Menu"));
+        assert_eq!(plan.items[3].required_by.as_deref(), Some("modmenu"));
+        assert_eq!(
+            plan.optional,
+            vec![offered("modmenu", "Mod Menu", "sodium")]
+        );
+        assert_eq!(plan.skipped, Vec::<String>::new());
+    }
+
+    /// 实例里已经装着的可选前置不再列给玩家，也不记说明。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn installed_optional_dependency_is_not_offered() {
+        let (_server, _tmp, petalfall) = optional_case(
+            r#"{"project_id":"modmenu","dependency_type":"optional"}"#,
+            "",
+        )
+        .await;
+        let mut ledger = Ledger::default();
+        ledger.upsert(entry("modmenu.jar", "modmenu", "menu0"));
+        petalfall
+            .ledger_store("1.20.1-fabric")
+            .save(&ledger)
+            .await
+            .unwrap();
+        let mods_dir = petalfall.resolve_mods_dir("1.20.1-fabric").await.unwrap();
+        tokio::fs::create_dir_all(&mods_dir).await.unwrap();
+        tokio::fs::write(mods_dir.join("modmenu.jar"), b"jar")
+            .await
+            .unwrap();
+
+        let plan = plan_checked(&petalfall, &[]).await;
+
+        assert_eq!(planned(&plan), vec![("sodium", "v1")]);
+        assert_eq!(plan.optional, Vec::<OptionalDependency>::new());
+        assert_eq!(plan.skipped, Vec::<String>::new());
+    }
+
+    /// 同一个工程在别处是必需前置：不论两条声明谁先谁后，都只按必需前置进计划，不列给玩家勾选。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn optional_dependency_required_elsewhere_is_not_offered() {
+        // 可选声明在先：主项可选 cloth，它的必需前置 modmenu 又必需 cloth。
+        let (_server, _tmp, petalfall) = optional_case(
+            concat!(
+                r#"{"project_id":"cloth","dependency_type":"optional"},"#,
+                r#"{"project_id":"modmenu","dependency_type":"required"}"#
+            ),
+            r#"{"project_id":"cloth","dependency_type":"required"}"#,
+        )
+        .await;
+        let plan = plan_checked(&petalfall, &[]).await;
+        assert_eq!(
+            planned(&plan),
+            vec![("sodium", "v1"), ("modmenu", "menu1"), ("cloth", "cloth1")]
+        );
+        assert_eq!(plan.items[2].required_by.as_deref(), Some("modmenu"));
+        assert_eq!(plan.optional, Vec::<OptionalDependency>::new());
+        assert_eq!(plan.skipped, Vec::<String>::new());
+
+        // 必需声明在先：主项必需 cloth 与 modmenu，modmenu 可选 cloth。
+        let (_server, _tmp, petalfall) = optional_case(
+            concat!(
+                r#"{"project_id":"cloth","dependency_type":"required"},"#,
+                r#"{"project_id":"modmenu","dependency_type":"required"}"#
+            ),
+            r#"{"project_id":"cloth","dependency_type":"optional"}"#,
+        )
+        .await;
+        let plan = plan_checked(&petalfall, &[]).await;
+        assert_eq!(
+            planned(&plan),
+            vec![("sodium", "v1"), ("cloth", "cloth1"), ("modmenu", "menu1")]
+        );
+        assert_eq!(plan.items[1].required_by.as_deref(), Some("sodium"));
+        assert_eq!(plan.optional, Vec::<OptionalDependency>::new());
+        assert_eq!(plan.skipped, Vec::<String>::new());
+    }
+
+    /// 勾选了却没有适配版本：说明照必需前置的写法进 skipped，它仍列在可选前置里。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn checked_optional_dependency_without_a_compatible_version_is_noted() {
+        let (_server, _tmp, petalfall) =
+            optional_case(r#"{"project_id":"nofit","dependency_type":"optional"}"#, "").await;
+
+        let plan = plan_checked(&petalfall, &["nofit"]).await;
+
+        assert_eq!(planned(&plan), vec![("sodium", "v1")]);
+        assert_eq!(plan.optional, vec![offered("nofit", "No Fit", "sodium")]);
+        assert_eq!(
+            plan.skipped,
+            vec!["前置 No Fit 没有适配该实例的版本，未加入计划".to_owned()]
+        );
+    }
+
+    /// 没有工程标识的可选声明无从列给玩家，照旧只记一句说明。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn optional_dependency_without_project_id_keeps_its_note() {
+        let (_server, _tmp, petalfall) = optional_case(
+            r#"{"file_name":"menu.jar","dependency_type":"optional"}"#,
+            "",
+        )
+        .await;
+
+        let plan = plan_checked(&petalfall, &[]).await;
+
+        assert_eq!(planned(&plan), vec![("sodium", "v1")]);
+        assert_eq!(plan.optional, Vec::<OptionalDependency>::new());
+        assert_eq!(
+            plan.skipped,
+            vec!["可选前置 未标明工程的前置 未自动安装，需要时请手动添加".to_owned()]
+        );
+    }
+
+    /// 勾选集合里对不上任何一条可选声明的标识不起作用：上一层取消勾选后，下一层（modmenu 的可选 cloth）的
+    /// 勾选还留在集合里。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn checked_ids_without_a_matching_declaration_change_nothing() {
+        let (_server, _tmp, petalfall) = optional_case(
+            concat!(
+                r#"{"project_id":"fabric-api","dependency_type":"required"},"#,
+                r#"{"project_id":"modmenu","dependency_type":"optional"}"#
+            ),
+            r#"{"project_id":"cloth","dependency_type":"optional"}"#,
+        )
+        .await;
+
+        let plain = plan_checked(&petalfall, &[]).await;
+        let stale = plan_checked(&petalfall, &["cloth", "ghost"]).await;
+
+        assert_eq!(stale, plain);
+        assert_eq!(
+            plain.optional,
+            vec![offered("modmenu", "Mod Menu", "sodium")]
+        );
     }
 
     /// 依赖没有适配本实例的版本：进 skipped 说明，主 Mod 仍留在计划里。
@@ -1638,7 +1980,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap();
 
@@ -1697,7 +2039,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap();
 
@@ -1810,7 +2152,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let plan = petalfall
-            .plan_install("1.20.1-quilt", Platform::Modrinth, "needs-lib", "v1")
+            .plan_install("1.20.1-quilt", Platform::Modrinth, "needs-lib", "v1", &[])
             .await
             .unwrap();
 
@@ -1882,7 +2224,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let plan = petalfall
-            .plan_install(id, Platform::Modrinth, "needs-lib", "v1")
+            .plan_install(id, Platform::Modrinth, "needs-lib", "v1", &[])
             .await
             .unwrap();
 
@@ -1915,7 +2257,7 @@ mod tests {
             .unwrap();
 
         let plan = petalfall
-            .plan_install("1.20.1-quilt", Platform::Modrinth, "appleskin", "v1")
+            .plan_install("1.20.1-quilt", Platform::Modrinth, "appleskin", "v1", &[])
             .await
             .unwrap();
 
@@ -1939,7 +2281,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let plan = petalfall
-            .plan_install("1.20.1-quilt", Platform::Modrinth, "appleskin", "v1")
+            .plan_install("1.20.1-quilt", Platform::Modrinth, "appleskin", "v1", &[])
             .await
             .unwrap();
 
@@ -1973,7 +2315,7 @@ mod tests {
             .unwrap();
 
         let plan = petalfall
-            .plan_install("1.20.1-quilt", Platform::Modrinth, "appleskin", "v1")
+            .plan_install("1.20.1-quilt", Platform::Modrinth, "appleskin", "v1", &[])
             .await
             .unwrap();
 
@@ -1993,7 +2335,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "appleskin", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "appleskin", "v1", &[])
             .await
             .unwrap();
 
@@ -2180,7 +2522,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let plan = petalfall
-            .plan_install(FORGE_INSTANCE, Platform::Modrinth, "fabric-only", "v1")
+            .plan_install(FORGE_INSTANCE, Platform::Modrinth, "fabric-only", "v1", &[])
             .await
             .unwrap();
 
@@ -2219,7 +2561,7 @@ mod tests {
             .unwrap();
 
         let plan = petalfall
-            .plan_install(FORGE_INSTANCE, Platform::Modrinth, "fabric-only", "v1")
+            .plan_install(FORGE_INSTANCE, Platform::Modrinth, "fabric-only", "v1", &[])
             .await
             .unwrap();
 
@@ -2262,7 +2604,7 @@ mod tests {
         zip.finish().unwrap();
 
         let plan = petalfall
-            .plan_install(FORGE_INSTANCE, Platform::Modrinth, "fabric-only", "v1")
+            .plan_install(FORGE_INSTANCE, Platform::Modrinth, "fabric-only", "v1", &[])
             .await
             .unwrap();
 
@@ -2291,7 +2633,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let plan = petalfall
-            .plan_install(FORGE_INSTANCE, Platform::Modrinth, "fabric-only", "v1")
+            .plan_install(FORGE_INSTANCE, Platform::Modrinth, "fabric-only", "v1", &[])
             .await
             .unwrap();
 
@@ -2325,7 +2667,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let plan = petalfall
-            .plan_install(FORGE_INSTANCE, Platform::Modrinth, "fabric-only", "v1")
+            .plan_install(FORGE_INSTANCE, Platform::Modrinth, "fabric-only", "v1", &[])
             .await
             .unwrap();
 
@@ -2367,7 +2709,13 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let fabric = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "fabric-only", "v1")
+            .plan_install(
+                "1.20.1-fabric",
+                Platform::Modrinth,
+                "fabric-only",
+                "v1",
+                &[],
+            )
             .await
             .unwrap();
         assert_eq!(
@@ -2376,7 +2724,7 @@ mod tests {
         );
 
         let forge = petalfall
-            .plan_install(FORGE_INSTANCE, Platform::Modrinth, "forge-mod", "f1")
+            .plan_install(FORGE_INSTANCE, Platform::Modrinth, "forge-mod", "f1", &[])
             .await
             .unwrap();
         assert_eq!(
@@ -2413,7 +2761,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap();
 
@@ -2447,7 +2795,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap();
 
@@ -2511,7 +2859,7 @@ mod tests {
             .unwrap();
 
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap();
         assert_eq!(plan.items.len(), 2);
@@ -2523,7 +2871,7 @@ mod tests {
             .await
             .unwrap();
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap();
         assert!(plan.items[1].already_satisfied);
@@ -2587,7 +2935,7 @@ mod tests {
             .unwrap();
 
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap();
         assert_eq!(plan.items.len(), 2);
@@ -2625,7 +2973,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap();
 
@@ -2665,7 +3013,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let err = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap_err();
         assert!(
@@ -2737,7 +3085,7 @@ mod tests {
             .unwrap();
 
         petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap()
     }
@@ -2840,7 +3188,7 @@ mod tests {
         }
 
         petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "appleskin", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "appleskin", "v1", &[])
             .await
             .unwrap()
     }
@@ -2927,7 +3275,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "appleskin", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "appleskin", "v1", &[])
             .await
             .unwrap();
 
@@ -3037,7 +3385,7 @@ mod tests {
             .unwrap();
 
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap();
 
@@ -3122,7 +3470,7 @@ mod tests {
             .unwrap();
 
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap();
         let dep = &plan.items[1];
@@ -3175,7 +3523,7 @@ mod tests {
             .unwrap();
 
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap();
         assert_eq!(plan.items.len(), 2);
@@ -3195,7 +3543,7 @@ mod tests {
             .await
             .unwrap();
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap();
         assert_eq!(plan.items.len(), 1);
@@ -3245,7 +3593,7 @@ mod tests {
             .unwrap();
 
         let err = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap_err();
         assert!(
@@ -3383,7 +3731,7 @@ mod tests {
             .unwrap();
 
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v2")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v2", &[])
             .await
             .unwrap();
         assert_eq!(plan.items.len(), 1);
@@ -3433,7 +3781,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let plan = petalfall
-            .plan_install("1.20.1", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap();
 
@@ -3459,7 +3807,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         match petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "nope")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "nope", &[])
             .await
             .unwrap_err()
         {
@@ -3483,7 +3831,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let err = petalfall
-            .plan_install("ghost", Platform::Modrinth, "sodium", "v1")
+            .plan_install("ghost", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap_err();
         assert!(matches!(err, CoreError::VersionNotInstalled { id } if id == "ghost"));
@@ -3550,7 +3898,7 @@ mod tests {
         let petalfall = petalfall_at(tmp.path(), server.uri());
 
         let plan = petalfall
-            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1")
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "sodium", "v1", &[])
             .await
             .unwrap();
         assert_eq!(plan.items.len(), 2);

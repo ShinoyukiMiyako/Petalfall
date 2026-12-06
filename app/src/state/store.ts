@@ -325,8 +325,11 @@ export interface InstallResourceSpec {
   projectId: string;
   /** 资源名（任务标题、通知用）。 */
   name: string;
-  /** 每个目标实例各入队一个任务。fileVersionId 为该实例要装的版本（Modrinth 版本 id / CurseForge 文件 id）。 */
-  targets: { instanceId: string; fileVersionId: string; world: string | null }[];
+  /**
+   * 每个目标实例各入队一个任务。fileVersionId 为该实例要装的版本（Modrinth 版本 id / CurseForge 文件 id）；
+   * optional 为玩家在这个实例上勾选的可选前置（工程标识），只有 Mod 有，其余类型为空。
+   */
+  targets: { instanceId: string; fileVersionId: string; world: string | null; optional: readonly string[] }[];
 }
 
 /** 整合包就地更新的入参：摘要、确认过的理由与选择都取自玩家在差异摘要里确认过的那份计划。 */
@@ -4869,7 +4872,7 @@ export class LauncherStore {
         const failures: { instanceId: string; error: unknown }[] = [];
         for (const target of spec.targets) {
           if (spec.resourceType === "mod") {
-            const plan = await modsIpc.planInstall(target.instanceId, spec.platform, spec.projectId, target.fileVersionId).catch((error: unknown) => {
+            const plan = await modsIpc.planInstall(target.instanceId, spec.platform, spec.projectId, target.fileVersionId, target.optional).catch((error: unknown) => {
               failures.push({ instanceId: target.instanceId, error });
               return null;
             });

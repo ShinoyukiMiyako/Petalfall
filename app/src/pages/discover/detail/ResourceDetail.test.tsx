@@ -202,7 +202,7 @@ beforeEach(() => {
   const version = (args: IpcArgs) => modVersion(`${String(args.platform)}-v1`, { platform: args.platform === "curseforge" ? "curseforge" : "modrinth", project_id: String(args.projectId) });
   ipc.overrides.set("list_mod_versions", (args: IpcArgs) => ({ versions: [version(args)], truncated: false }));
   ipc.overrides.set("match_instances", (args: IpcArgs) => [match("生存", { best_version: version(args) }), match("创造", { best_version: version(args) })]);
-  ipc.overrides.set("plan_install", () => ({ items: [], skipped: [] }));
+  ipc.overrides.set("plan_install", () => ({ items: [], optional: [], skipped: [] }));
 });
 
 afterEach(() => {
@@ -468,6 +468,7 @@ describe("资源详情：合并卡切换来源", () => {
           { version: main, title: "Sodium", icon_url: null, required_by: null, already_satisfied: false },
           { version: dep, title: `Fabric API（${platform}）`, icon_url: null, required_by: main.project_id, already_satisfied: false },
         ],
+        optional: [],
         skipped: [],
       };
     });
@@ -1322,7 +1323,7 @@ describe("资源详情：整合包清单", () => {
 describe("资源详情：前置说明", () => {
   it("计划里跳过的前置逐条照原文列出，提示框不截成两行", async () => {
     const lines = ["可选前置 Roughly Enough Items (REI) 未自动安装，需要时请手动添加", "工具类关联 Mod Menu 未自动安装"];
-    ipc.overrides.set("plan_install", () => ({ items: [], skipped: lines }));
+    ipc.overrides.set("plan_install", () => ({ items: [], optional: [], skipped: lines }));
     await mount({ platform: "modrinth", projectId: "AANobbMI", sources: [], listedType: "mod" });
     expect(target("生存").getAttribute("aria-checked")).toBe("true");
 
@@ -1331,6 +1332,123 @@ describe("资源详情：前置说明", () => {
     const text = note.querySelector<HTMLElement>("[data-full]");
     if (text === null) throw new Error("前置说明仍按两行截断");
     expect([...text.children].map((line) => line.textContent)).toEqual(["前置说明：", ...lines]);
+  });
+});
+
+describe("资源详情：可选前置", () => {
+  const SINGLE: DetailTarget = { platform: "modrinth", projectId: "AANobbMI", sources: [], listedType: "mod" };
+  const REI = "nfn13YXA";
+  const V1 = modVersion("modrinth-v1", { project_id: "AANobbMI" });
+  const V2 = modVersion("modrinth-v2", { project_id: "AANobbMI" });
+  const REI_VERSION = modVersion("rei-16", { project_id: REI, file_size: 2048 });
+  /** 设上时计划请求等它放行才返回：看新计划到达之前的样子。 */
+  let hold: Deferred<void> | null;
+
+  beforeEach(() => {
+    hold = null;
+    ipc.overrides.set("list_mod_versions", () => ({ versions: [V2, V1], truncated: false }));
+    ipc.overrides.set("match_instances", (args: IpcArgs) => {
+      const best = args.modVersionId === V1.version_id ? V1 : V2;
+      return [match("生存", { best_version: best }), match("创造", { best_version: best })];
+    });
+    // 与后端同一口径：声明的可选前置都列在 optional 里；勾选了的解析进 items，由声明它的那一项带出
+    ipc.overrides.set("plan_install", async (args: IpcArgs) => {
+      if (hold !== null) await hold.promise;
+      const main = args.modVersionId === V1.version_id ? V1 : V2;
+      const picked = (args.optional as string[]).includes(REI);
+      return {
+        items: [
+          { version: main, title: "Sodium", icon_url: null, required_by: null, already_satisfied: false },
+          ...(picked ? [{ version: REI_VERSION, title: "Roughly Enough Items", icon_url: null, required_by: "AANobbMI", already_satisfied: false }] : []),
+        ],
+        optional: [{ project_id: REI, title: "Roughly Enough Items", declared_by: "AANobbMI" }],
+        skipped: [],
+      };
+    });
+    // 下载一直在跑：只看发出去的参数
+    ipc.overrides.set("install_mod", () => new Promise(() => {}));
+  });
+
+  /** 预览里 REI 那一行的复选框，无障碍名带实例名：勾了几个实例时各组都有这一行；退场中的（inert）不算。 */
+  const optionalBox = () => {
+    const found = [...dialog().querySelectorAll<HTMLElement>('[role="checkbox"][aria-label="生存：一并安装 Roughly Enough Items"]')].filter((el) => el.closest("[inert]") === null);
+    if (found.length !== 1) throw new Error(`预览里应只有一个 REI 的复选框，实际有 ${found.length} 个`);
+    return found[0];
+  };
+  const rowText = (el: HTMLElement) => {
+    const row = el.closest<HTMLElement>(`.${styles.previewRow}`);
+    if (row === null) throw new Error("复选框不在预览行里");
+    return row.textContent;
+  };
+  const footNote = () => {
+    const notes = [...dialog().querySelectorAll<HTMLElement>(`.${styles.footerHost} .${styles.footNote}`)];
+    if (notes.length !== 1) throw new Error(`底栏应只有一条说明，实际有 ${notes.length} 条`);
+    return notes[0].textContent;
+  };
+  const optionals = () => callsOf(ipc, "plan_install").map((a) => a.optional);
+
+  it("计划带可选前置时列成没勾上的复选框；勾上后带着它重算，到达后这一行写出版本、底栏把它算进去，焦点一直在复选框上；取消后恢复", async () => {
+    await mount(SINGLE);
+    expect(target("生存").getAttribute("aria-checked")).toBe("true");
+    const box = optionalBox();
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    expect(rowText(box)).toBe("Roughly Enough ItemsSodium 的可选前置");
+    expect(liveText()).not.toContain("未自动安装");
+    expect(footNote()).toBe(`已选 1 个实例 · 共 1 个文件待下载 · 约 ${formatBytes(1024)}`);
+    expect(optionals()).toEqual([[]]);
+
+    const pending = deferred<void>();
+    hold = pending;
+    act(() => box.focus());
+    act(() => box.click());
+    await flush();
+    // 复选框取自勾选集合：新计划还没到，它已经勾上
+    expect(box.getAttribute("aria-checked")).toBe("true");
+    expect(optionals()).toEqual([[], [REI]]);
+    await act(async () => {
+      hold = null;
+      pending.resolve();
+      await settle();
+    });
+    expect(optionalBox()).toBe(box);
+    expect(document.activeElement).toBe(box);
+    expect(rowText(box)).toBe("Roughly Enough ItemsSodium 的可选前置rei-16");
+    expect(footNote()).toBe(`已选 1 个实例 · 共 2 个文件待下载 · 约 ${formatBytes(1024 + 2048)}`);
+
+    act(() => box.click());
+    await flush();
+    expect(optionalBox()).toBe(box);
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    expect(rowText(box)).toBe("Roughly Enough ItemsSodium 的可选前置");
+    expect(footNote()).toBe(`已选 1 个实例 · 共 1 个文件待下载 · 约 ${formatBytes(1024)}`);
+  });
+
+  it("换版本后上一版的勾选不带进新请求；点安装时按计划排任务，用的是预览里同一份勾选", async () => {
+    await mount(SINGLE);
+    act(() => optionalBox().click());
+    await flush();
+    expect(optionals()).toEqual([[], [REI]]);
+
+    const versionsTab = [...dialog().querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === "版本");
+    if (versionsTab === undefined) throw new Error("没有版本标签");
+    act(() => versionsTab.click());
+    await flush();
+    const row = [...dialog().querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.textContent !== null && o.textContent.includes("modrinth-v1"));
+    if (row === undefined) throw new Error("版本列表里没有 modrinth-v1");
+    act(() => row.click());
+    await flush();
+    const plans = callsOf(ipc, "plan_install");
+    expect(plans[plans.length - 1]).toEqual({ versionId: "生存", platform: "modrinth", projectId: "AANobbMI", modVersionId: "modrinth-v1", optional: [] });
+    expect(optionalBox().getAttribute("aria-checked")).toBe("false");
+
+    act(() => optionalBox().click());
+    await flush();
+    const install = [...dialog().querySelectorAll<HTMLButtonElement>(`.${styles.footerHost} button`)].filter((b) => b.querySelector("[data-current]") !== null);
+    if (install.length !== 1) throw new Error(`底栏应只有一颗安装主按钮，实际有 ${install.length} 颗`);
+    const before = callsOf(ipc, "plan_install").length;
+    act(() => install[0].click());
+    await flush();
+    expect(callsOf(ipc, "plan_install").slice(before)).toEqual([{ versionId: "生存", platform: "modrinth", projectId: "AANobbMI", modVersionId: "modrinth-v1", optional: [REI] }]);
   });
 });
 

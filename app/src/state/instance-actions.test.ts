@@ -994,7 +994,7 @@ describe("改名迁移任务", () => {
       platform: "modrinth",
       projectId: "bsl",
       name: "BSL",
-      targets: [{ instanceId: "生存", fileVersionId: "b1", world: null }],
+      targets: [{ instanceId: "生存", fileVersionId: "b1", world: null, optional: [] }],
     });
     const java = deferred<unknown>();
     ipc.overrides.set("install_java", () => java.promise);
@@ -1107,7 +1107,7 @@ describe("改名迁移任务", () => {
       throw new IpcError("download_failed", "下载源暂时不可用");
     });
     const failShader = (instanceId: string) =>
-      store.actions.installResource({ resourceType: "shader", platform: "modrinth", projectId: "bsl", name: "BSL", targets: [{ instanceId, fileVersionId: "b1", world: null }] });
+      store.actions.installResource({ resourceType: "shader", platform: "modrinth", projectId: "bsl", name: "BSL", targets: [{ instanceId, fileVersionId: "b1", world: null, optional: [] }] });
     await failShader("生存");
     await failShader("创造");
     await settle();
@@ -1269,7 +1269,7 @@ describe("改名已落盘、之后的读取失败：内存里挂在旧 id 上的
       platform: "modrinth",
       projectId: "bsl",
       name: "BSL",
-      targets: [{ instanceId: "生存", fileVersionId: "b1", world: null }],
+      targets: [{ instanceId: "生存", fileVersionId: "b1", world: null, optional: [] }],
     });
     const java = deferred<unknown>();
     ipc.overrides.set("install_java", () => java.promise);
@@ -1420,7 +1420,7 @@ describe("删除实例时取消它的全部任务", () => {
         platform: "modrinth",
         projectId: project,
         name: `材质 ${project}`,
-        targets: [{ instanceId: "生存", fileVersionId: `${project}-1`, world: null }],
+        targets: [{ instanceId: "生存", fileVersionId: `${project}-1`, world: null, optional: [] }],
       });
     }
     // 另一个实例的任务不受影响
@@ -1429,7 +1429,7 @@ describe("删除实例时取消它的全部任务", () => {
       platform: "modrinth",
       projectId: "f",
       name: "材质 f",
-      targets: [{ instanceId: "创造", fileVersionId: "f-1", world: null }],
+      targets: [{ instanceId: "创造", fileVersionId: "f-1", world: null, optional: [] }],
     });
     await settle();
     expect(store.getState().tasks.map((t) => t.status)).toEqual(["running", "running", "running", "queued", "queued", "queued"]);
