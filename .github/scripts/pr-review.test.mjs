@@ -4,15 +4,18 @@ import { describe, it } from 'node:test';
 
 import { STATUS_CONTEXT } from './cla-check.mjs';
 import { FINDING_LABEL, LABEL, LABEL_DEFINITIONS, SCOPE_LABEL, TYPE_LABEL } from './pr-labels.mjs';
-import { REVIEW_COMMAND, REVIEW_SCHEMA, applyReviewOutcome, runReviewGate } from './pr-review.mjs';
+import { REVIEW_COMMAND, REVIEW_SCHEMA, SUMMARY_HEADING, applyReviewOutcome, runReviewGate } from './pr-review.mjs';
 
 const OWNER = 'ShinoyukiMiyako';
 const REPO = 'Petalfall';
 const NUMBER = 13;
 const HEAD_SHA = 'c'.repeat(40);
+// 维护者发 /review 的时刻；审查的汇总评论在它之后。
+const TRIGGERED_AT = '2026-12-06T11:09:54Z';
+const REVIEWED_AT = '2026-12-06T11:14:30Z';
 
 // 记下每一次写调用；读调用按传进来的仓库状态作答。
-function createGitHub({ permissions = {}, prState = 'open', statuses = [], labels = [] } = {}) {
+function createGitHub({ permissions = {}, prState = 'open', statuses = [], labels = [], comments = [] } = {}) {
   const writes = [];
   // 调用名记在 call 上：摘标签的参数里本身就有 name。
   const record = (name) => async (params) => {
@@ -39,6 +42,11 @@ function createGitHub({ permissions = {}, prState = 'open', statuses = [], label
       },
       issues: {
         listLabelsOnIssue,
+        listComments: async ({ issue_number, since }) => {
+          assert.equal(issue_number, NUMBER);
+          assert.equal(since, TRIGGERED_AT);
+          return { data: comments };
+        },
         createComment: record('createComment'),
         addLabels: record('addLabels'),
         removeLabel: record('removeLabel'),
@@ -162,14 +170,20 @@ describe('审查指令的放行', () => {
 });
 
 describe('按审查结果加标签', () => {
-  const context = { repo: { owner: OWNER, repo: REPO } };
+  const context = { repo: { owner: OWNER, repo: REPO }, payload: { comment: { created_at: TRIGGERED_AT } } };
+  const summary = (overrides = {}) => ({
+    user: { login: 'claude[bot]' },
+    created_at: REVIEWED_AT,
+    body: `${SUMMARY_HEADING}\n\n这个 PR 给安装预览加了可选前置的勾选。`,
+    ...overrides,
+  });
   const apply = (github, output) =>
     applyReviewOutcome({ github, context, core: createCore(), number: NUMBER, output: JSON.stringify(output) });
   const added = (writes) => writes.filter((write) => write.call === 'addLabels').flatMap((write) => write.labels).sort();
   const removed = (writes) => writes.filter((write) => write.call === 'removeLabel').map((write) => write.name).sort();
 
   it('两类问题都有：加类型、两个审查标签与「已审查」，摘掉「待审查」', async () => {
-    const { github, writes } = createGitHub({ labels: [LABEL.external, LABEL.awaitingReview, 'bug'] });
+    const { github, writes } = createGitHub({ comments: [summary()], labels: [LABEL.external, LABEL.awaitingReview, 'bug'] });
     await apply(github, { type: 'feat', behavior_changes: 3, implementation_issues: 5 });
 
     assert.deepEqual(
@@ -180,19 +194,20 @@ describe('按审查结果加标签', () => {
   });
 
   it('只有实现方式上的问题：不加「改变现有行为」', async () => {
-    const { github, writes } = createGitHub({ labels: [LABEL.awaitingReview] });
+    const { github, writes } = createGitHub({ comments: [summary()], labels: [LABEL.awaitingReview] });
     await apply(github, { type: 'fix', behavior_changes: 0, implementation_issues: 1 });
     assert.deepEqual(added(writes), [TYPE_LABEL.fix, FINDING_LABEL.implementation, LABEL.reviewed].sort());
   });
 
   it('两个计数都是 0：加「未发现问题」', async () => {
-    const { github, writes } = createGitHub({ labels: [LABEL.awaitingReview] });
+    const { github, writes } = createGitHub({ comments: [summary()], labels: [LABEL.awaitingReview] });
     await apply(github, { type: 'docs', behavior_changes: 0, implementation_issues: 0 });
     assert.deepEqual(added(writes), [TYPE_LABEL.docs, FINDING_LABEL.clean, LABEL.reviewed].sort());
   });
 
   it('再审一次：上一次的类型与结论换成这一次的，维护者手动加的标签不动', async () => {
     const { github, writes } = createGitHub({
+      comments: [summary()],
       labels: [LABEL.external, LABEL.reviewed, TYPE_LABEL.feat, FINDING_LABEL.behavior, FINDING_LABEL.implementation, 'bug'],
     });
     await apply(github, { type: 'refactor', behavior_changes: 0, implementation_issues: 0 });
@@ -200,6 +215,23 @@ describe('按审查结果加标签', () => {
     assert.deepEqual(added(writes), [TYPE_LABEL.refactor, FINDING_LABEL.clean].sort());
     assert.deepEqual(removed(writes), [TYPE_LABEL.feat, FINDING_LABEL.behavior, FINDING_LABEL.implementation].sort());
   });
+
+  const noSummary = [
+    ['一条评论都没发', []],
+    ['只有别人发的同标题评论', [summary({ user: { login: 'mallory' } })]],
+    ['只有上一次审查留下的汇总', [summary({ created_at: '2026-12-05T08:00:00Z' })]],
+    ['Claude 发的评论不是汇总', [summary({ body: '我读不到这个 PR。' })]],
+  ];
+  for (const [title, comments] of noSummary) {
+    it(`这次指令之后${title}：交回的结果不采信，报错，不动标签`, async () => {
+      const { github, writes } = createGitHub({ comments, labels: [LABEL.awaitingReview] });
+      await assert.rejects(
+        apply(github, { type: 'chore', behavior_changes: 0, implementation_issues: 0 }),
+        /审查没有发出汇总评论/,
+      );
+      assert.deepEqual(writes, []);
+    });
+  }
 
   it('没有交回结果：报错，不动标签', async () => {
     const { github, writes } = createGitHub({ labels: [LABEL.awaitingReview] });
@@ -218,7 +250,7 @@ describe('按审查结果加标签', () => {
   ];
   for (const [title, output] of malformed) {
     it(`${title}：报错，不动标签`, async () => {
-      const { github, writes } = createGitHub({ labels: [LABEL.awaitingReview] });
+      const { github, writes } = createGitHub({ comments: [summary()], labels: [LABEL.awaitingReview] });
       await assert.rejects(apply(github, output), /审查交回的结果不合约定/);
       assert.deepEqual(writes, []);
     });
@@ -326,6 +358,15 @@ describe('工作流', () => {
     assert.match(review, /^ {6}CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'$/m);
   });
 
+  it('开着环境清理就先装好沙箱要用的工具：缺了它们 Claude 一条命令都跑不成', () => {
+    const review = job('review');
+    const install = review.indexOf('sudo apt-get install -y --no-install-recommends bubblewrap socat');
+    const action = review.indexOf('uses: anthropics/claude-code-action@');
+    assert.notEqual(install, -1);
+    assert.notEqual(action, -1);
+    assert.equal(install < action, true);
+  });
+
   it('放行与加标签执行的都是默认分支上的脚本，加标签不与审查共用作业', () => {
     assert.match(job('gate'), /import\(`\$\{process\.env\.GITHUB_WORKSPACE\}\/\.github\/scripts\/pr-review\.mjs`\)/);
     assert.match(job('label'), /import\(`\$\{process\.env\.GITHUB_WORKSPACE\}\/\.github\/scripts\/pr-review\.mjs`\)/);
@@ -335,7 +376,7 @@ describe('工作流', () => {
   });
 
   it('审查规范里写的指令、工具与分类和脚本一致', () => {
-    const prompt = readFileSync(new URL('../pr-review-prompt.md', import.meta.url), 'utf8');
+    const prompt = readFileSync(new URL('../pr-review-prompt.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     assert.equal(prompt.includes('mcp__github_inline_comment__create_inline_comment'), true);
     for (const key of Object.keys(TYPE_LABEL)) {
       assert.equal(prompt.includes(`\`${key}\``), true, `审查规范没有说明 type 的取值 ${key}`);
@@ -343,6 +384,8 @@ describe('工作流', () => {
     for (const field of ['behavior_changes', 'implementation_issues']) {
       assert.equal(prompt.includes(`\`${field}\``), true);
     }
+    // 加标签的作业按这个标题认汇总评论，规范里的模板要以它开头。
+    assert.equal(prompt.includes(`\`\`\`markdown\n${SUMMARY_HEADING}\n`), true);
     assert.equal(prompt.includes('改变现有行为的问题'), true);
     assert.equal(prompt.includes('实现方式上的问题'), true);
   });

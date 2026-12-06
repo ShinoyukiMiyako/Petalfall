@@ -80,6 +80,13 @@ jobs:
           find pr-head -type d -name .claude -prune -exec rm -rf {} +
           find pr-head -type f \( -name CLAUDE.md -o -name CLAUDE.local.md -o -name AGENTS.md -o -name .mcp.json \) -delete
 
+      # 上面的环境清理开着时，Claude Code 只肯在沙箱里执行命令，沙箱要 bubblewrap 与 socat。托管机上没有 socat：
+      # 第一次真跑时每条 gh 命令都因此失败，Claude 读不到 PR，交回了一份全零的结果。
+      - name: 装上子进程隔离要用的工具
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap socat
+
       - name: 读入审查规范
         id: prompt
         run: |
@@ -111,6 +118,25 @@ jobs:
             --permission-mode default
             --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh issue view:*)"
             --json-schema '${{ needs.gate.outputs.schema }}'
+
+      # Action 默认不把会话内容写进日志。这里只列调用了哪些工具、哪些调用出错：审查没发出评论时，不必改工作流就能看出卡在哪。
+      # 摘要打不出来不算审查失败，所以不让它挡住后面的作业。
+      - name: 审查过程摘要
+        if: always() && steps.claude.outputs.execution_file != ''
+        continue-on-error: true
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          jq -rs 'flatten(1) | .[] |
+            if .type == "assistant" then
+              (.message.content[]? | select(.type == "tool_use") |
+                "调用 \(.name) \(.input.command // .input.file_path // .input.path // .input.pattern // "" | tostring | .[0:200])")
+            elif .type == "user" then
+              (.message.content[]? | select(.type == "tool_result" and .is_error == true) |
+                "  出错 \(.content | tostring | .[0:300])")
+            elif .type == "result" then
+              "结束 \(.subtype)，共 \(.num_turns) 轮，被拒的调用 \(.permission_denials | length) 次"
+            else empty end' "$EXECUTION_FILE"
 
   label:
     name: 按审查结果加标签
