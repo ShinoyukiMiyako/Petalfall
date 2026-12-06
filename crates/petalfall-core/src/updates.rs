@@ -16,7 +16,9 @@
 //! 取当前版本，加上按当前发布通道分组、每组一次的按哈希取最新版本（全是正式版时就是一次）；借着别家跑的
 //! 实例上，组里有只标被借那一家的结果时，这一组再按实例自己那一家多问一次，问出有自家构建的那几个 Mod 改走
 //! 版本列表；回的本身标着实例那一家、又比当前版本新的也改走版本列表。CurseForge 侧与锁定了版本的 Mod 逐工程查
-//! 版本列表，有界并发且走版本列表缓存。
+//! 版本列表，有界并发且走版本列表缓存。Forge、NeoForge 实例里经 Connector 运行的 Fabric Mod 同样逐工程查，只看
+//! Fabric 构建：批量端点按实例的加载器下推，给不出它的 Fabric 构建，多加载器的工程还会回一份原生构建，换过去就
+//! 换了加载器。
 //!
 //! 玩家的更新设置在这里生效：忽略更新的 Mod 不进任何查询；锁定版本的只报不晚于锁定版本的更新；推给
 //! 玩家的候选只能与当前装的同一发布通道或更稳定（装正式版只报正式版）。
@@ -27,7 +29,7 @@ use std::path::Path;
 use petalfall_modplatform::depcheck::check_dependencies;
 use petalfall_modplatform::{
     BodyFormat, CurseForgeClient, CurseForgeFile, CurseForgeFingerprintMatch, InstalledMod,
-    ModHashes, ModVersionInfo, ModrinthVersion, Platform, ReleaseChannel, hash_mod_file,
+    ModHashes, ModLoader, ModVersionInfo, ModrinthVersion, Platform, ReleaseChannel, hash_mod_file,
 };
 use serde::Serialize;
 
@@ -35,6 +37,7 @@ use crate::compat::{
     RunnableLoaders, instance_mc_version, instance_mod_loaders, is_borrowed_twin,
     prefer_own_builds, release_dates,
 };
+use crate::connector;
 use crate::data_format::GuardMode;
 use crate::deps::project_gone;
 use crate::error::{CoreError, Result};
@@ -188,6 +191,17 @@ impl Petalfall {
                 .entry(ledger_key(&item.file_name).to_owned())
                 .or_insert(item);
         }
+        // 桥接 Mod（Forge、NeoForge 实例里经 Connector 运行的 Fabric Mod）只认 Fabric 构建。Fabric、Quilt 实例
+        // 本来就跑 Fabric Mod，按实例的加载器查即可，不单列。
+        let bridged: HashSet<String> = if connector::native_loader(&loaders.all).is_some() {
+            files
+                .iter()
+                .filter(|(_, item)| connector::is_fabric_mod(item))
+                .map(|(key, _)| key.clone())
+                .collect()
+        } else {
+            HashSet::new()
+        };
 
         // 要现算哈希的只有两类：卷宗里没有身份的（反查用），以及卷宗没记 SHA-1、要走批量查更新的 Modrinth
         // 条目（批量查更新按 SHA-1 索引）。已有身份的文件不重算，忽略更新与锁定版本的也用不着哈希。
@@ -281,6 +295,14 @@ impl Petalfall {
                 listed_targets.push((key.clone(), entry.clone(), None));
                 continue;
             };
+            // 批量端点只能按实例的加载器下推，查不到桥接 Mod 的 Fabric 构建；改走版本列表，带上当前版本供比新旧。
+            if bridged.contains(key) {
+                let current = by_hash
+                    .get(&sha1)
+                    .and_then(ModrinthVersion::to_version_info);
+                listed_targets.push((key.clone(), entry.clone(), current));
+                continue;
+            }
             let channel = current_channel(by_hash.get(&sha1));
             let slot = match modrinth_groups.iter().position(|(c, _)| *c == channel) {
                 Some(index) => index,
@@ -396,17 +418,19 @@ impl Petalfall {
             let petalfall = self.clone();
             let found = bounded_map(listed_targets, NETWORK_CONCURRENCY, move |target| {
                 let (key, entry, current) = target;
+                let bridged = bridged.contains(&key);
                 let petalfall = petalfall.clone();
                 let mc_version = mc_version.clone();
                 let loaders = loaders.clone();
                 async move {
+                    // 按实例的加载器筛会把桥接 Mod 推成原生构建（换了加载器），或一份构建都筛不出来。
+                    let filter: &[ModLoader] = if bridged {
+                        &[ModLoader::Fabric]
+                    } else {
+                        &loaders.all
+                    };
                     let listed = petalfall
-                        .list_mod_versions(
-                            entry.platform,
-                            &entry.project_id,
-                            &[mc_version],
-                            &loaders.all,
-                        )
+                        .list_mod_versions(entry.platform, &entry.project_id, &[mc_version], filter)
                         .await;
                     let mut versions = match listed {
                         Ok(versions) => versions,
@@ -430,7 +454,10 @@ impl Petalfall {
                         versions.push(current);
                         sort_by_published_desc(&mut versions);
                     }
-                    prefer_own_builds(&mut versions, &loaders.borrowed);
+                    // 列表里只有 Fabric 构建，与实例的借用关系无关，不按自家构建重排。
+                    if !bridged {
+                        prefer_own_builds(&mut versions, &loaders.borrowed);
+                    }
                     Ok(
                         pick_update(&versions, &entry.version_id, entry.update_hold.as_ref()).map(
                             |latest| UpdateCandidate {
@@ -1875,6 +1902,116 @@ mod tests {
         .await;
 
         assert_eq!(found, Vec::new());
+    }
+
+    /// Forge 1.20.1 实例：forge 库触发加载器探测。
+    const FORGE_1_20_1_JSON: &str = r#"{"id":"1.20.1-forge","inheritsFrom":"1.20.1","type":"release",
+        "mainClass":"cpw.mods.bootstraplauncher.BootstrapLauncher",
+        "libraries":[{"name":"net.minecraftforge:forge:1.20.1-47.2.0"}]}"#;
+
+    /// 只含一份描述文件的 jar：`entry` 是它在 jar 里的路径。
+    fn jar_with(entry: &str, descriptor: &str) -> Vec<u8> {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file(entry, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(descriptor.as_bytes()).unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    /// Forge 1.20.1 实例上跑一次更新检查：装着 `jar`，卷宗记 Modrinth 来源，当前版本是 `current`（参数是装着的文件
+    /// 的 SHA-1）。工程在 1.20.1 上有比它新的 fabric 构建 `1.1.0-fabric` 与 forge 构建 `1.1.0-forge`，只下推 forge 的
+    /// 批量查更新回那份 forge 构建。返回候选与批量查更新的请求次数。
+    async fn forge_1_20_1_updates(
+        jar: Vec<u8>,
+        current: impl Fn(&str) -> String,
+    ) -> (Vec<UpdateCandidate>, usize) {
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path();
+        put_version(mc, "1.20.1-forge", FORGE_1_20_1_JSON).await;
+        let (_, sha1) = put_mod(mc, "1.20.1-forge", "installed.jar", &jar).await;
+        let fabric = build_on("1.1.0-fabric", "2026-01-01T00:00:00Z", "fabric");
+        let forge = build_on("1.1.0-forge", "2026-01-01T00:05:00Z", "forge");
+
+        let server = MockServer::start().await;
+        mount_post(
+            &server,
+            "/version_files",
+            format!(r#"{{"{sha1}":{}}}"#, current(&sha1)),
+        )
+        .await;
+        mount_update(
+            &server,
+            serde_json::json!(["forge"]),
+            format!(r#"{{"{sha1}":{forge}}}"#),
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path("/project/AANobbMI/version"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string(format!("[{forge},{fabric},{}]", current(&sha1))),
+            )
+            .mount(&server)
+            .await;
+
+        let petalfall = petalfall_at(mc, &server.uri());
+        save_ledger(
+            &petalfall,
+            "1.20.1-forge",
+            vec![ledger_entry(
+                "installed.jar",
+                "AANobbMI",
+                "current",
+                Some(&sha1),
+            )],
+        )
+        .await;
+        let found = petalfall.check_updates("1.20.1-forge").await.unwrap();
+        let requests = server.received_requests().await.unwrap();
+        (found, count_requests(&requests, "/version_files/update"))
+    }
+
+    /// Forge 实例里经 Connector 运行的 Fabric Mod 只在 Fabric 构建里找更新：工程更晚传的 forge 构建换过去就换了加载器，
+    /// 不报它；也不走只能按实例加载器下推的批量查更新。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bridged_fabric_mod_on_forge_is_updated_to_the_fabric_build() {
+        let jar = jar_with(
+            "fabric.mod.json",
+            r#"{"schemaVersion":1,"id":"bridged","version":"1.0.0"}"#,
+        );
+        let current = current_on("1.0.0-fabric", "2025-01-01T00:00:00Z", "fabric");
+
+        let (found, batch) = forge_1_20_1_updates(jar, current).await;
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].current_version_id, "current");
+        assert_eq!(found[0].latest.version_id, "1.1.0-fabric");
+        assert_eq!(batch, 0);
+    }
+
+    /// 同一实例里的原生 Forge Mod 照旧按实例的加载器批量查，候选是 forge 构建，不是更早传的 fabric 构建。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn native_forge_mod_on_forge_still_gets_the_forge_build() {
+        let jar = jar_with(
+            "META-INF/mods.toml",
+            r#"modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+
+[[mods]]
+modId="native"
+version="1.0.0"
+"#,
+        );
+        let current = current_on("1.0.0-forge", "2025-01-01T00:00:00Z", "forge");
+
+        let (found, batch) = forge_1_20_1_updates(jar, current).await;
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].current_version_id, "current");
+        assert_eq!(found[0].latest.version_id, "1.1.0-forge");
+        assert_eq!(batch, 1);
     }
 
     /// 1.20.1 的 NeoForge 实例上 60 个 Mod 的新版只标 forge：整次检查只多一次批量请求，只带 neoforge、只问这 60
