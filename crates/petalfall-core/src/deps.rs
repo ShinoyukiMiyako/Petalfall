@@ -30,11 +30,13 @@ use crate::compat::{
     Compatibility, RunnableLoaders, classify, instance_loaders, instance_mc_version,
     instance_mod_loaders, prefer_own_builds, runnable_loaders,
 };
+use crate::connector::{self, CONNECTOR_PROJECT, FFAPI_PROJECT};
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 use crate::install::LoaderChoice;
 use crate::ledger::{Ledger, LedgerEntry, UpdateHold};
 use crate::modfs::{ledger_key, present};
+use crate::mods::{InstanceDirs, scan_installed};
 use crate::modversions::sort_by_published_desc;
 use crate::starter::{FABRIC_API_PROJECT, QFAPI_PROJECT};
 
@@ -142,6 +144,9 @@ pub(crate) struct InstanceFacts {
     loaders: Vec<String>,
     /// 能跑哪些加载器的 Mod：`all` 是下推给平台的过滤条件（认不出的名字已剔除），`borrowed` 给挑构建用。
     mod_loaders: RunnableLoaders,
+    /// 这份计划的主项是经 Sinytra Connector 跑的 Fabric 构建：前置原生构建用不上时可以退到 Fabric 构建，
+    /// Fabric API 由 FFAPI 顶替。
+    bridged: bool,
 }
 
 impl InstanceFacts {
@@ -163,6 +168,7 @@ impl InstanceFacts {
                 .into_iter()
                 .collect(),
             mod_loaders: runnable_loaders(&installed, Some(mc_version)),
+            bridged: false,
         }
     }
 
@@ -344,6 +350,26 @@ enum Resolved {
     Skipped(SkipNote),
 }
 
+impl Resolved {
+    /// 交成 `required_by` 名下的计划项；没有可用版本时把说明记进 `notes`，不出计划项。
+    fn into_child(self, required_by: &str, notes: &mut Vec<SkipNote>) -> Option<PlannedItem> {
+        match self {
+            Resolved::Chosen(chosen, installed) => Some(PlannedItem::from_platform(
+                *chosen,
+                Some(required_by.to_owned()),
+                installed,
+            )),
+            Resolved::Delisted(entry) => {
+                Some(PlannedItem::from_ledger(*entry, required_by.to_owned()))
+            }
+            Resolved::Skipped(note) => {
+                notes.push(note);
+                None
+            }
+        }
+    }
+}
+
 impl PlannedItem {
     /// 平台上取到的版本进计划；标题与图标等整份计划算完后批量补。
     fn from_platform(
@@ -415,10 +441,11 @@ impl Petalfall {
     ) -> Result<InstallPlan> {
         // 先把本地事实拿全：实例不存在时在触网之前就短路。
         let instance = self.resolve_instance(version_id).await?;
-        let facts = InstanceFacts {
+        let mut facts = InstanceFacts {
             mc_version: instance_mc_version(&instance),
             loaders: instance_loaders(&instance),
             mod_loaders: instance_mod_loaders(&instance),
+            bridged: false,
         };
         let dirs = self.instance_dirs(&instance).await?;
         let ledger = self.ledger_store(version_id).load().await?;
@@ -428,18 +455,33 @@ impl Petalfall {
         let root = self
             .get_mod_version(platform, project_id, mod_version_id)
             .await?;
+        // 前端只在玩家选了桥接时才让原生跑不了的 Fabric 构建进到这里，主项本身就说明了要不要桥接：安装、
+        // 更新与补装都经这里，不必另传参数。
+        facts.bridged = root.platform == Platform::Modrinth
+            && connector::native_loader(&facts.mod_loaders.all).is_some()
+            && connector::needs_bridge(&root, &facts.mod_loaders.all);
 
         let mut items: Vec<PlannedItem> = Vec::new();
         let mut notes: Vec<SkipNote> = Vec::new();
         // 去重键取平台返回的规范 project_id，而不是入参——入参可能是 slug，与依赖声明里的 id 对不上。
         let mut visited: HashSet<String> = HashSet::from([root.project_id.clone()]);
         let root_satisfied = installed_exact(&ledger, &dirs.mods_dir, &root).await?;
+        // 主项的 Fabric 构建离了 Connector 跑不起来，Connector 却不在它的依赖声明里：作为它的第一条必需前置，
+        // 先于它自己声明的前置解析。
+        let mut bridge: Option<PlannedItem> = None;
+        if facts.bridged && visited.insert(CONNECTOR_PROJECT.to_owned()) {
+            bridge = self
+                .resolve_connector(&facts, &ledger, &dirs)
+                .await?
+                .and_then(|resolved| resolved.into_child(&root.project_id, &mut notes));
+        }
         let mut stack: Vec<PlannedItem> =
             vec![PlannedItem::from_platform(root, None, root_satisfied)];
 
         while let Some(item) = stack.pop() {
             let version = &item.version;
-            let mut children: Vec<PlannedItem> = Vec::new();
+            // 主项最先出栈，Connector 只会落在它名下，排在第一位。
+            let mut children: Vec<PlannedItem> = bridge.take().into_iter().collect();
 
             for dep in &version.dependencies {
                 let dep_project = dep.project_id.clone();
@@ -451,10 +493,20 @@ impl Petalfall {
                             });
                             continue;
                         };
-                        // 换成 QFAPI 时作者钉的是 Fabric API 的版本，对 QFAPI 没有意义，一并丢掉。
-                        let stand_in =
-                            quilt_stand_in(platform, &dep_project, &facts, &ledger, &dirs.mods_dir)
-                                .await?;
+                        // 换成 QFAPI 或 FFAPI 时作者钉的是 Fabric API 的版本，对顶替的工程没有意义，一并丢掉。
+                        let stand_in = match bridge_stand_in(platform, &dep_project, &facts) {
+                            Some(stand_in) => Some(stand_in),
+                            None => {
+                                quilt_stand_in(
+                                    platform,
+                                    &dep_project,
+                                    &facts,
+                                    &ledger,
+                                    &dirs.mods_dir,
+                                )
+                                .await?
+                            }
+                        };
                         let mut author_pin = match stand_in {
                             Some(_) => None,
                             None => dep.version_id.as_deref(),
@@ -487,18 +539,7 @@ impl Petalfall {
                         notes.extend(rejected.map(|rejection| {
                             rejection.note(dep_project.clone(), version.file_name.clone())
                         }));
-                        match resolved {
-                            Resolved::Chosen(chosen, installed) => {
-                                children.push(PlannedItem::from_platform(
-                                    *chosen,
-                                    Some(version.project_id.clone()),
-                                    installed,
-                                ));
-                            }
-                            Resolved::Delisted(entry) => children
-                                .push(PlannedItem::from_ledger(*entry, version.project_id.clone())),
-                            Resolved::Skipped(note) => notes.push(note),
-                        }
+                        children.extend(resolved.into_child(&version.project_id, &mut notes));
                     }
                     DependencyKind::Optional => notes.push(SkipNote::Optional {
                         project_id: dep_project,
@@ -704,7 +745,8 @@ impl Petalfall {
     /// 解析一条必需依赖，连同作者钉的版本没被采用的原因（有的话）一起交回。
     ///
     /// 依赖声明里带了精确版本号时优先采用，不再择优：实例里没有这个前置时，那是作者测过的搭配。但它
-    /// 说的是「发版时用的这一版」，不是「只能用这一版」，所以有两种情况不照做，见 [`Petalfall::reject_pin`]。
+    /// 说的是「发版时用的这一版」，不是「只能用这一版」，所以有两种情况不照做，见 [`Petalfall::reject_pin`]；
+    /// 桥接时另有一种，见 [`Petalfall::native_supersedes_pin`]。
     /// 没钉版本或钉的版本没被采用时，走 [`Petalfall::resolve_unpinned`]。
     async fn resolve_required(
         &self,
@@ -720,10 +762,12 @@ impl Petalfall {
             match self.get_mod_version(platform, dep_project, pinned).await {
                 Ok(version) => {
                     let installed = installed_exact(ledger, mods_dir, &version).await?;
-                    if !installed {
+                    let superseded =
+                        !installed && self.native_supersedes_pin(&version, facts).await?;
+                    if !installed && !superseded {
                         rejected = self.reject_pin(&version, facts, ledger, mods_dir).await?;
                     }
-                    if rejected.is_none() {
+                    if !superseded && rejected.is_none() {
                         return Ok((Resolved::Chosen(Box::new(version), installed), None));
                     }
                 }
@@ -793,6 +837,61 @@ impl Petalfall {
         }
     }
 
+    /// 桥接时作者钉的是要经 Connector 才跑得起来的构建，而这个前置在实例的 MC 版本上有能用的原生构建：
+    /// 原生构建一律优先（理由见 [`crate::connector`]），钉的不照做。
+    async fn native_supersedes_pin(
+        &self,
+        pin: &ModVersionInfo,
+        facts: &InstanceFacts,
+    ) -> Result<bool> {
+        if !facts.bridged || !connector::needs_bridge(pin, &facts.mod_loaders.all) {
+            return Ok(false);
+        }
+        let native = self
+            .dependency_candidates(pin.platform, &pin.project_id, facts, &facts.mod_loaders.all)
+            .await?;
+        Ok(native.is_some_and(|candidates| pick_latest_compatible(candidates, facts).is_some()))
+    }
+
+    /// 解析桥接要带上的 Connector。它在 Modrinth 上只发测试版，择优的通道底线在没有正式版时退到测试版，照样
+    /// 取得到。
+    ///
+    /// mods 目录里已有 Connector、卷宗却没记它（手动放入或从别的平台装的）时为 `None`：再装一份只会重复加载，
+    /// 它又没有平台身份可比版本。卷宗记着的照常按已装算已满足。
+    async fn resolve_connector(
+        &self,
+        facts: &InstanceFacts,
+        ledger: &Ledger,
+        dirs: &InstanceDirs,
+    ) -> Result<Option<Resolved>> {
+        let recorded = installed_version(
+            ledger,
+            &dirs.mods_dir,
+            Platform::Modrinth,
+            CONNECTOR_PROJECT,
+            None,
+        )
+        .await?
+        .is_some();
+        if !recorded
+            && scan_installed(dirs)
+                .await?
+                .iter()
+                .any(connector::is_connector)
+        {
+            return Ok(None);
+        }
+        self.resolve_unpinned(
+            Platform::Modrinth,
+            CONNECTOR_PROJECT,
+            facts,
+            ledger,
+            &dirs.mods_dir,
+        )
+        .await
+        .map(Some)
+    }
+
     /// 解析一条没钉版本（或钉的版本没被采用）的必需依赖：实例里已有同工程的文件就沿用它，否则择优。
     ///
     /// 实例里装着的那一版在平台上已经找不到（下架或删除）时照样算已满足：文件就在 mods 目录里，能不能
@@ -821,34 +920,65 @@ impl Petalfall {
             };
         }
 
+        let Some(candidates) = self
+            .dependency_candidates(platform, dep_project, facts, &facts.mod_loaders.all)
+            .await?
+        else {
+            return Ok(Resolved::Skipped(SkipNote::ProjectGone {
+                project_id: dep_project.to_owned(),
+            }));
+        };
+        if let Some(chosen) = pick_latest_compatible(candidates, facts) {
+            return Ok(Resolved::Chosen(Box::new(chosen), false));
+        }
+        // 原生构建一份都用不上时才退到 Fabric 构建：经 Connector 跑没有保证（见 [`crate::connector`]）。
+        if facts.bridged
+            && let Some(candidates) = self
+                .dependency_candidates(platform, dep_project, facts, &[ModLoader::Fabric])
+                .await?
+            && let Some(chosen) = pick_latest_compatible(candidates, facts)
+        {
+            return Ok(Resolved::Chosen(Box::new(chosen), false));
+        }
+        Ok(Resolved::Skipped(SkipNote::NoCompatibleVersion {
+            project_id: dep_project.to_owned(),
+        }))
+    }
+
+    /// 按实例的 MC 版本与 `loaders` 列出前置的版本；工程在平台上已经没有了为 `None`。
+    async fn dependency_candidates(
+        &self,
+        platform: Platform,
+        dep_project: &str,
+        facts: &InstanceFacts,
+        loaders: &[ModLoader],
+    ) -> Result<Option<Vec<ModVersionInfo>>> {
         // 把实例事实作为过滤条件带下去。这不是为了省流量：CurseForge 的文件列表最多翻 10 页（500 个文件），
         // 文件更多的前置不带条件查会被截断，截掉的部分可能正好有唯一适配本实例的文件，结果是「明明有版本
         // 却报没有适配版本」；带上条件，平台先筛过再分页。缓存里有完整的不过滤列表时由它本地代答。
         let game_versions: Vec<String> = facts.mc_version.clone().into_iter().collect();
-        let listed = self
-            .list_mod_versions(
-                platform,
-                dep_project,
-                &game_versions,
-                &facts.mod_loaders.all,
-            )
-            .await;
-        let candidates = match listed {
-            Ok(candidates) => candidates,
-            Err(err) if project_gone(&err) => {
-                return Ok(Resolved::Skipped(SkipNote::ProjectGone {
-                    project_id: dep_project.to_owned(),
-                }));
-            }
-            Err(err) => return Err(err),
-        };
-        Ok(match pick_latest_compatible(candidates, facts) {
-            Some(chosen) => Resolved::Chosen(Box::new(chosen), false),
-            None => Resolved::Skipped(SkipNote::NoCompatibleVersion {
-                project_id: dep_project.to_owned(),
-            }),
-        })
+        match self
+            .list_mod_versions(platform, dep_project, &game_versions, loaders)
+            .await
+        {
+            Ok(candidates) => Ok(Some(candidates)),
+            Err(err) if project_gone(&err) => Ok(None),
+            Err(err) => Err(err),
+        }
     }
+}
+
+/// 桥接时顶替 Fabric API 这条前置的工程；不用顶替时为 `None`。
+///
+/// Forge / NeoForge 上 Fabric API 的位置由 FFAPI 占着，Fabric API 本体在那里本来就不该装，所以实例里装没装
+/// 原版 Fabric API 都换。工程 id 只记了 Modrinth 的。
+fn bridge_stand_in(
+    platform: Platform,
+    dep_project: &str,
+    facts: &InstanceFacts,
+) -> Option<&'static str> {
+    (facts.bridged && platform == Platform::Modrinth && dep_project == FABRIC_API_PROJECT)
+        .then_some(FFAPI_PROJECT)
 }
 
 /// Quilt 实例上顶替 Fabric API 这条前置的工程；不用顶替时为 `None`。
@@ -945,8 +1075,21 @@ pub(crate) fn pick_latest_compatible(
 
 /// 按实例事实判定某版本是否可用。MC 版本识别不出时交 `None` 给 [`classify`]：只判加载器，落在
 /// [`Compatibility::Unknown`]——因为我们不知道而把候选判成「不支持 MC」是惩罚玩家。
+///
+/// 桥接时原生判不兼容的 Fabric 构建再按 Fabric 实例判一次：经 Connector 跑的正是它，只看原生会把能桥接的
+/// 前置与作者钉的 Fabric 构建一并判掉。
 fn judge(version: &ModVersionInfo, facts: &InstanceFacts) -> Compatibility {
-    classify(version, facts.mc_version.as_deref(), &facts.loaders)
+    let native = classify(version, facts.mc_version.as_deref(), &facts.loaders);
+    if facts.bridged
+        && matches!(native, Compatibility::Mismatch { .. })
+        && version.loaders.contains(&ModLoader::Fabric)
+    {
+        let bridged = classify(version, facts.mc_version.as_deref(), &["fabric".to_owned()]);
+        if !matches!(bridged, Compatibility::Mismatch { .. }) {
+            return bridged;
+        }
+    }
+    native
 }
 
 /// 同工程同版本是否已装在此实例（卷宗有记录，且其文件确实在磁盘上，禁用态也算）。
@@ -1855,6 +1998,391 @@ mod tests {
             .unwrap();
 
         assert_eq!(plan.items[1].version.project_id, FABRIC_API_PROJECT);
+    }
+
+    const FORGE_INSTANCE: &str = "1.20.1-forge";
+
+    /// 落一个 Forge 1.20.1 实例：与 Fabric 实例同形，库坐标让加载器探测命中 Forge。
+    async fn put_forge_instance(mc: &Path, id: &str) {
+        let dir = mc.join("versions").join(id);
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        tokio::fs::write(
+            dir.join(format!("{id}.json")),
+            format!(
+                r#"{{"id":"{id}","inheritsFrom":"1.20.1","type":"release",
+                    "mainClass":"cpw.mods.bootstraplauncher.BootstrapLauncher",
+                    "libraries":[{{"name":"net.minecraftforge:forge:1.20.1-47.2.0"}}]}}"#
+            ),
+        )
+        .await
+        .unwrap();
+    }
+
+    /// 计划项的（工程, 版本），按计划顺序。
+    fn planned(plan: &InstallPlan) -> Vec<(&str, &str)> {
+        plan.items
+            .iter()
+            .map(|item| {
+                (
+                    item.version.project_id.as_str(),
+                    item.version.version_id.as_str(),
+                )
+            })
+            .collect()
+    }
+
+    /// 只有 Fabric 构建的 `fabric-only`：必需 Fabric API 且钉在 fapi1，`extra_deps`（以逗号开头）拼在其后。
+    /// 平台上另有 Fabric API、Connector（同真实数据只发测试版，必需 FFAPI）、FFAPI，以及两个前置：
+    /// `lib-both` 有较旧的 forge 构建与较新的 fabric 构建，`lib-fabric` 只有 fabric 构建。
+    async fn mount_bridge_case(server: &MockServer, extra_deps: &str) {
+        let deps = format!(
+            r#"{{"project_id":"{FABRIC_API_PROJECT}","version_id":"fapi1","dependency_type":"required"}}{extra_deps}"#
+        );
+        mount_versions(
+            server,
+            "fabric-only",
+            &[modrinth_version(
+                "v1",
+                "fabric-only",
+                "2026-01-01T00:00:00Z",
+                &["1.20.1"],
+                &["fabric"],
+                &deps,
+            )],
+        )
+        .await;
+        mount_versions(
+            server,
+            FABRIC_API_PROJECT,
+            &[modrinth_version(
+                "fapi1",
+                FABRIC_API_PROJECT,
+                "2026-01-01T00:00:00Z",
+                &["1.20.1"],
+                &["fabric"],
+                "",
+            )],
+        )
+        .await;
+        let needs_ffapi =
+            format!(r#"{{"project_id":"{FFAPI_PROJECT}","dependency_type":"required"}}"#);
+        let beta =
+            |raw: String| raw.replace(r#""version_type":"release""#, r#""version_type":"beta""#);
+        mount_versions(
+            server,
+            CONNECTOR_PROJECT,
+            &[
+                beta(modrinth_version(
+                    "conn-old",
+                    CONNECTOR_PROJECT,
+                    "2025-06-01T00:00:00Z",
+                    &["1.20.1"],
+                    &["forge"],
+                    &needs_ffapi,
+                )),
+                beta(modrinth_version(
+                    "conn-new",
+                    CONNECTOR_PROJECT,
+                    "2026-02-01T00:00:00Z",
+                    &["1.20.1"],
+                    &["forge"],
+                    &needs_ffapi,
+                )),
+                beta(modrinth_version(
+                    "conn-neo",
+                    CONNECTOR_PROJECT,
+                    "2026-03-01T00:00:00Z",
+                    &["1.21.1"],
+                    &["neoforge"],
+                    &needs_ffapi,
+                )),
+            ],
+        )
+        .await;
+        mount_versions(
+            server,
+            FFAPI_PROJECT,
+            &[modrinth_version(
+                "ffapi1",
+                FFAPI_PROJECT,
+                "2026-01-01T00:00:00Z",
+                &["1.20.1"],
+                &["forge"],
+                "",
+            )],
+        )
+        .await;
+        mount_versions(
+            server,
+            "lib-both",
+            &[
+                modrinth_version(
+                    "both-forge",
+                    "lib-both",
+                    "2026-01-01T00:00:00Z",
+                    &["1.20.1"],
+                    &["forge"],
+                    "",
+                ),
+                modrinth_version(
+                    "both-fabric",
+                    "lib-both",
+                    "2026-06-01T00:00:00Z",
+                    &["1.20.1"],
+                    &["fabric"],
+                    "",
+                ),
+            ],
+        )
+        .await;
+        mount_versions(
+            server,
+            "lib-fabric",
+            &[
+                modrinth_version(
+                    "fabric-old",
+                    "lib-fabric",
+                    "2025-01-01T00:00:00Z",
+                    &["1.20.1"],
+                    &["fabric"],
+                    "",
+                ),
+                modrinth_version(
+                    "fabric-new",
+                    "lib-fabric",
+                    "2026-01-01T00:00:00Z",
+                    &["1.20.1"],
+                    &["fabric"],
+                    "",
+                ),
+                modrinth_version(
+                    "fabric-1-21",
+                    "lib-fabric",
+                    "2026-06-01T00:00:00Z",
+                    &["1.21.1"],
+                    &["fabric"],
+                    "",
+                ),
+            ],
+        )
+        .await;
+    }
+
+    /// Forge 实例经桥接装只有 Fabric 构建的 Mod：Connector 作为主项的第一条前置进计划（只发测试版也取得到
+    /// 最新的那份），Fabric API 换成 FFAPI，作者钉的 Fabric API 版本一并丢掉；主项与 Connector 都要 FFAPI，
+    /// 只进一次。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn forge_instance_bridging_a_fabric_mod_plans_connector_and_ffapi() {
+        let server = MockServer::start().await;
+        mount_bridge_case(&server, "").await;
+        let tmp = tempfile::tempdir().unwrap();
+        put_forge_instance(tmp.path(), FORGE_INSTANCE).await;
+        let petalfall = petalfall_at(tmp.path(), server.uri());
+
+        let plan = petalfall
+            .plan_install(FORGE_INSTANCE, Platform::Modrinth, "fabric-only", "v1")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            planned(&plan),
+            vec![
+                ("fabric-only", "v1"),
+                (CONNECTOR_PROJECT, "conn-new"),
+                (FFAPI_PROJECT, "ffapi1"),
+            ]
+        );
+        assert_eq!(plan.items[1].required_by.as_deref(), Some("fabric-only"));
+        assert!(!plan.items[1].already_satisfied);
+        assert_eq!(plan.skipped, Vec::<String>::new());
+    }
+
+    /// 卷宗记着的 Connector 走「已装即已满足」，不另挑版本。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn connector_recorded_in_the_ledger_is_already_satisfied() {
+        let server = MockServer::start().await;
+        mount_bridge_case(&server, "").await;
+        let tmp = tempfile::tempdir().unwrap();
+        put_forge_instance(tmp.path(), FORGE_INSTANCE).await;
+        let petalfall = petalfall_at(tmp.path(), server.uri());
+        let mut ledger = Ledger::default();
+        ledger.upsert(entry("connector.jar", CONNECTOR_PROJECT, "conn-old"));
+        petalfall
+            .ledger_store(FORGE_INSTANCE)
+            .save(&ledger)
+            .await
+            .unwrap();
+        let mods_dir = petalfall.resolve_mods_dir(FORGE_INSTANCE).await.unwrap();
+        tokio::fs::create_dir_all(&mods_dir).await.unwrap();
+        tokio::fs::write(mods_dir.join("connector.jar"), b"jar")
+            .await
+            .unwrap();
+
+        let plan = petalfall
+            .plan_install(FORGE_INSTANCE, Platform::Modrinth, "fabric-only", "v1")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            planned(&plan),
+            vec![
+                ("fabric-only", "v1"),
+                (CONNECTOR_PROJECT, "conn-old"),
+                (FFAPI_PROJECT, "ffapi1"),
+            ]
+        );
+        assert!(plan.items[1].already_satisfied);
+        assert_eq!(plan.skipped, Vec::<String>::new());
+    }
+
+    /// mods 目录里有卷宗没记的 Connector（手动放入，停用着）：计划里不再出现 Connector，也没有说明。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn connector_on_disk_without_a_ledger_entry_is_left_out() {
+        use std::io::Write;
+
+        let server = MockServer::start().await;
+        mount_bridge_case(&server, "").await;
+        let tmp = tempfile::tempdir().unwrap();
+        put_forge_instance(tmp.path(), FORGE_INSTANCE).await;
+        let petalfall = petalfall_at(tmp.path(), server.uri());
+        let mods_dir = petalfall.resolve_mods_dir(FORGE_INSTANCE).await.unwrap();
+        tokio::fs::create_dir_all(&mods_dir).await.unwrap();
+        let mut zip = zip::ZipWriter::new(
+            std::fs::File::create(mods_dir.join("Connector-1.0.0.jar.disabled")).unwrap(),
+        );
+        zip.start_file(
+            "META-INF/mods.toml",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(
+            b"modLoader=\"javafml\"\nloaderVersion=\"[47,)\"\nlicense=\"MIT\"\n[[mods]]\nmodId=\"connectormod\"\nversion=\"1.0.0\"\n",
+        )
+        .unwrap();
+        zip.finish().unwrap();
+
+        let plan = petalfall
+            .plan_install(FORGE_INSTANCE, Platform::Modrinth, "fabric-only", "v1")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            planned(&plan),
+            vec![("fabric-only", "v1"), (FFAPI_PROJECT, "ffapi1")]
+        );
+        assert_eq!(plan.skipped, Vec::<String>::new());
+    }
+
+    /// 桥接时前置原生优先：同时有 forge 与更新的 fabric 构建的取 forge 的；只有 fabric 构建的取适配 MC 版本
+    /// 的最新 fabric 构建。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bridged_dependencies_prefer_native_builds_and_fall_back_to_fabric() {
+        let server = MockServer::start().await;
+        mount_bridge_case(
+            &server,
+            concat!(
+                r#",{"project_id":"lib-both","dependency_type":"required"}"#,
+                r#",{"project_id":"lib-fabric","dependency_type":"required"}"#
+            ),
+        )
+        .await;
+        let tmp = tempfile::tempdir().unwrap();
+        put_forge_instance(tmp.path(), FORGE_INSTANCE).await;
+        let petalfall = petalfall_at(tmp.path(), server.uri());
+
+        let plan = petalfall
+            .plan_install(FORGE_INSTANCE, Platform::Modrinth, "fabric-only", "v1")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            planned(&plan),
+            vec![
+                ("fabric-only", "v1"),
+                (CONNECTOR_PROJECT, "conn-new"),
+                (FFAPI_PROJECT, "ffapi1"),
+                ("lib-both", "both-forge"),
+                ("lib-fabric", "fabric-new"),
+            ]
+        );
+        assert_eq!(plan.skipped, Vec::<String>::new());
+    }
+
+    /// 桥接时作者钉了前置的 fabric 构建：有原生构建就改用它、不写说明；没有原生构建就照钉的装。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bridged_pin_on_a_fabric_build_yields_only_to_a_native_build() {
+        let server = MockServer::start().await;
+        mount_bridge_case(
+            &server,
+            concat!(
+                r#",{"project_id":"lib-both","version_id":"both-fabric","dependency_type":"required"}"#,
+                r#",{"project_id":"lib-fabric","version_id":"fabric-old","dependency_type":"required"}"#
+            ),
+        )
+        .await;
+        let tmp = tempfile::tempdir().unwrap();
+        put_forge_instance(tmp.path(), FORGE_INSTANCE).await;
+        let petalfall = petalfall_at(tmp.path(), server.uri());
+
+        let plan = petalfall
+            .plan_install(FORGE_INSTANCE, Platform::Modrinth, "fabric-only", "v1")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            planned(&plan),
+            vec![
+                ("fabric-only", "v1"),
+                (CONNECTOR_PROJECT, "conn-new"),
+                (FFAPI_PROJECT, "ffapi1"),
+                ("lib-both", "both-forge"),
+                ("lib-fabric", "fabric-old"),
+            ]
+        );
+        assert_eq!(plan.skipped, Vec::<String>::new());
+    }
+
+    /// 不桥接的计划里没有 Connector：Fabric 实例装 Fabric Mod 照旧要 Fabric API，Forge 实例装原生 Mod 照旧
+    /// 取原生前置。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn plans_without_a_bridge_never_bring_connector() {
+        let server = MockServer::start().await;
+        mount_bridge_case(&server, "").await;
+        mount_versions(
+            &server,
+            "forge-mod",
+            &[modrinth_version(
+                "f1",
+                "forge-mod",
+                "2026-01-01T00:00:00Z",
+                &["1.20.1"],
+                &["forge"],
+                r#"{"project_id":"lib-both","dependency_type":"required"}"#,
+            )],
+        )
+        .await;
+        let tmp = tempfile::tempdir().unwrap();
+        put_fabric_instance(tmp.path(), "1.20.1-fabric").await;
+        put_forge_instance(tmp.path(), FORGE_INSTANCE).await;
+        let petalfall = petalfall_at(tmp.path(), server.uri());
+
+        let fabric = petalfall
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "fabric-only", "v1")
+            .await
+            .unwrap();
+        assert_eq!(
+            planned(&fabric),
+            vec![("fabric-only", "v1"), (FABRIC_API_PROJECT, "fapi1")]
+        );
+
+        let forge = petalfall
+            .plan_install(FORGE_INSTANCE, Platform::Modrinth, "forge-mod", "f1")
+            .await
+            .unwrap();
+        assert_eq!(
+            planned(&forge),
+            vec![("forge-mod", "f1"), ("lib-both", "both-forge")]
+        );
     }
 
     /// 钉死的版本在平台上已被删除：说明具体是哪个版本没了，而不是笼统说「找不到」。
@@ -3035,6 +3563,7 @@ mod tests {
             mc_version: None,
             loaders: vec!["fabric".to_owned()],
             mod_loaders: runnable_loaders(&[ModLoader::Fabric], None),
+            bridged: false,
         };
         let mut fabric_1_21 = version("fabric-api", "x");
         fabric_1_21.game_versions = vec!["1.21".to_owned()];
@@ -3057,6 +3586,7 @@ mod tests {
             mc_version: Some("1.20.1".to_owned()),
             loaders: vec!["fabric".to_owned()],
             mod_loaders: runnable_loaders(&[ModLoader::Fabric], Some("1.20.1")),
+            bridged: false,
         };
         assert_eq!(
             judge(&fabric_1_21, &known_mc),
@@ -3072,6 +3602,7 @@ mod tests {
             mc_version: Some("1.20.1".to_owned()),
             loaders: vec!["fabric".to_owned()],
             mod_loaders: runnable_loaders(&[ModLoader::Fabric], Some("1.20.1")),
+            bridged: false,
         };
         let mut older = version("fabric-api", "older");
         older.loaders = vec![ModLoader::Fabric];
@@ -3101,6 +3632,7 @@ mod tests {
             mc_version: Some("1.20.1".to_owned()),
             loaders: vec!["quilt".to_owned()],
             mod_loaders: runnable_loaders(&[ModLoader::Quilt], Some("1.20.1")),
+            bridged: false,
         };
         let build =
             |id: &str, number: &str, loader: ModLoader, channel: ReleaseChannel, date: &str| {
@@ -3147,6 +3679,7 @@ mod tests {
             mc_version: Some("1.20.1".to_owned()),
             loaders: vec!["neoforge".to_owned()],
             mod_loaders: runnable_loaders(&[ModLoader::NeoForge], Some("1.20.1")),
+            bridged: false,
         };
         let build = |id: &str, number: &str, loader: ModLoader, date: &str| {
             let mut item = version("some-lib", id);
@@ -3210,6 +3743,7 @@ mod tests {
             mc_version: Some("1.20.1".to_owned()),
             loaders: vec!["neoforge".to_owned()],
             mod_loaders: runnable_loaders(&[ModLoader::NeoForge], Some("1.20.1")),
+            bridged: false,
         };
         let build = |number: &str, loader: ModLoader, date: &str| {
             let mut item = version("some-lib", number);
@@ -3247,6 +3781,7 @@ mod tests {
             mc_version: Some("1.21.1".to_owned()),
             loaders: vec!["neoforge".to_owned()],
             mod_loaders: runnable_loaders(&[ModLoader::NeoForge], Some("1.21.1")),
+            bridged: false,
         };
         let mut forge = version("some-lib", "forge");
         forge.game_versions = vec!["1.21.1".to_owned()];
@@ -3290,6 +3825,7 @@ mod tests {
             mc_version: Some("1.20.1".to_owned()),
             loaders: vec!["fabric".to_owned()],
             mod_loaders: runnable_loaders(&[ModLoader::Fabric], Some("1.20.1")),
+            bridged: false,
         };
         let build = |id: &str, channel: ReleaseChannel, date: &str| {
             let mut item = version("fabric-api", id);
