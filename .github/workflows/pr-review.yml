@@ -1,0 +1,143 @@
+name: PR 审查
+
+# 维护者在 PR 下评论 /review 触发。issue_comment 只取默认分支上的工作流文件与脚本，fork 改不到这里。
+# 审查作业拿着 Claude 的密钥读 fork 的代码，所以 PR 的版本只检出到子目录里当数据读，任何一步都不构建、不执行其中的文件。
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  gate:
+    name: 核对审查指令
+    # 先在表达式里筛掉绝大多数评论，不为每条评论都起一台机器。发指令的人有没有写权限由脚本查。
+    if: github.event.issue.pull_request && startsWith(github.event.comment.body, '/review')
+    # 这台自托管机在内网，fork 能触发的作业绝不能落到上面。
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: read
+    outputs:
+      proceed: ${{ steps.gate.outputs.proceed }}
+      number: ${{ steps.gate.outputs.number }}
+      head_sha: ${{ steps.gate.outputs.head_sha }}
+      schema: ${{ steps.gate.outputs.schema }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - id: gate
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { runReviewGate } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/pr-review.mjs`);
+            await runReviewGate({ github, context, core });
+
+  review:
+    name: Claude 审查
+    needs: gate
+    if: needs.gate.outputs.proceed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # 同一 PR 不并行审查，否则两次运行各发一套评论。
+    concurrency:
+      group: pr-review-${{ needs.gate.outputs.number }}
+    # 作业自己的令牌只读。评论由 Claude 的 GitHub 应用发：它拿 id-token 换自己的令牌，以 claude[bot] 的身份发出。
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write
+    env:
+      # Claude 起的子进程里不带 Claude 与云厂商的凭据：PR 里的文字即使诱导它执行了命令，环境变量里也拿不到密钥。
+      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
+    outputs:
+      result: ${{ steps.claude.outputs.structured_output }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      # 工作区根是默认分支，Claude 的项目配置与下面的审查规范都从这里读。PR 的版本只放进子目录。
+      - name: 把 PR 的版本检出到 pr-head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.head_sha }}
+          path: pr-head
+          persist-credentials: false
+
+      # Claude Code 读到子目录里的文件时，会把同目录及上级的 CLAUDE.md 这类文件当成项目指令加载，.claude 下的配置同理。
+      # PR 能改这些文件，所以先删掉；它们的改动仍在 gh pr diff 里，照样审得到。符号链接可以指到工作区之外，一并删掉。
+      - name: 删掉 pr-head 里会被当成指令加载的文件
+        run: |
+          rm -rf pr-head/.git
+          find pr-head -type l -delete
+          find pr-head -type d -name .claude -prune -exec rm -rf {} +
+          find pr-head -type f \( -name CLAUDE.md -o -name CLAUDE.local.md -o -name AGENTS.md -o -name .mcp.json \) -delete
+
+      - name: 读入审查规范
+        id: prompt
+        run: |
+          {
+            echo 'text<<PR_REVIEW_PROMPT_END'
+            cat .github/pr-review-prompt.md
+            echo 'PR_REVIEW_PROMPT_END'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: 审查
+        id: claude
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          # 两种凭据配哪一个都行：API 密钥，或 claude setup-token 生成的订阅令牌。
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # 这个 Action 默认跳过来自 fork 的 PR。这里放行的前提是上面的做法：它自己不检出 PR 的代码，
+          # 下面的工具清单里也没有能执行文件的命令。
+          allow_fork_prs: 'true'
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ needs.gate.outputs.number }}
+            HEAD SHA: ${{ needs.gate.outputs.head_sha }}
+
+            ${{ steps.prompt.outputs.text }}
+          # default 模式下清单之外的调用一律拒绝；默认的 auto 模式会让安全审查放行清单外的调用，这里要的是一张死清单。
+          claude_args: |
+            --model opus
+            --permission-mode default
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh issue view:*)"
+            --json-schema '${{ needs.gate.outputs.schema }}'
+
+  label:
+    name: 按审查结果加标签
+    needs: [gate, review]
+    # 另起一个作业：这里执行默认分支上的脚本，不与读过 PR 代码的那个工作区共用一台机器。
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ needs.gate.outputs.number }}
+          REVIEW_RESULT: ${{ needs.review.outputs.result }}
+        with:
+          script: |
+            const { applyReviewOutcome } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/pr-review.mjs`);
+            await applyReviewOutcome({
+              github,
+              context,
+              core,
+              number: Number(process.env.PR_NUMBER),
+              output: process.env.REVIEW_RESULT,
+            });

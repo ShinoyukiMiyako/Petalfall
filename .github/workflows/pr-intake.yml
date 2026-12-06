@@ -1,0 +1,36 @@
+name: PR 准入
+
+# 与 cla.yml 同理：这个事件只取默认分支上的工作流文件，fork 改不到这里。作业带写权限响应 fork 的 PR，
+# 所以只调 API，只加载默认分支的脚本，绝不能 checkout 或执行 PR 里的任何文件。
+# GitHub 对公开仓库默认拦掉 pull_request_target，仓库的 Actions 策略里要对本文件放行这个事件，否则每次都是启动失败。
+on:
+  pull_request_target:
+    # edited 两个用处：作者补上关联的 issue 后把被关掉的 PR 重新打开；改了目标分支的 PR 重新把关。
+    types: [opened, reopened, edited, synchronize]
+
+permissions: {}
+
+jobs:
+  intake:
+    name: 检查关联 Issue 与改动规模
+    # 这台自托管机在内网，fork 能触发的作业绝不能落到上面。
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # 同一 PR 串行，否则两次运行会各发一条机器人评论。排队的运行被顶掉没关系，后一次按 PR 当时的状态重算。
+    concurrency:
+      group: pr-intake-${{ github.event.pull_request.number }}
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { runIntake } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/pr-intake.mjs`);
+            await runIntake({ github, context, core });

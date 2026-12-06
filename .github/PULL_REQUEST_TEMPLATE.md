@@ -1,5 +1,11 @@
 <!-- PR 的目标分支是 dev。规范见 https://github.com/ShinoyukiMiyako/Petalfall/blob/dev/CONTRIBUTING.md -->
 
+## 关联的 Issue
+
+<!-- 必填，在下面一行补上编号。没有关联本仓库里打开着的 issue 的 PR 会被自动关闭，见 CONTRIBUTING.md「提交 PR 之前」。 -->
+
+Closes #
+
 ## 改了什么
 
 ## 为什么
@@ -15,6 +21,7 @@
 ## 自查
 
 - [ ] 目标分支是 `dev`
+- [ ] 关联了 issue，改动不超过 30 个文件、1500 行（增删合计，不算锁文件）
 - [ ] 提交信息是中文 Conventional Commits
 - [ ] 提交和 PR 里没有 AI 署名（`Co-Authored-By` 行、生成工具的落款），没有 Emoji
 - [ ] 改了前端：在 `app/` 下跑过 `pnpm check`
