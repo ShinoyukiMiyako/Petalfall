@@ -249,6 +249,8 @@ export const INSTALL_COPY = {
   previewTitle: "将一并安装",
   previewGroup: (name: string) => `「${name}」`,
   requiredBy: (name: string) => `${name} 的前置`,
+  /** 可选行的标签不带声明方：声明方的名字长短不定，写进标签会把这一行的名称挤没。是谁的可选前置放在标签的提示里。 */
+  optionalTag: "可选前置",
   optionalOf: (name: string) => `${name} 的可选前置`,
   /** 可选前置复选框的无障碍名，前面由面板拼上实例名。 */
   optionalPick: (name: string) => `一并安装 ${name}`,

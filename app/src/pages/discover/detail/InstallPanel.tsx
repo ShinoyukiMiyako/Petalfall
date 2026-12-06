@@ -38,6 +38,7 @@ import { Loadable } from "../../../ui/Loadable";
 import { SearchInput } from "../../../ui/SearchInput";
 import { Select, type SelectOption } from "../../../ui/Select";
 import { Tag } from "../../../ui/Tag";
+import { Tooltip } from "../../../ui/Tooltip";
 import { BLOCKED_COPY, DETAIL_COPY, INSTALL_COPY, SEARCH_COPY } from "../copy";
 import { PROBE_CONCURRENCY, probeWindow, useCollected, WorldsProbe, worldsProgress } from "../probes";
 import {
@@ -690,9 +691,11 @@ function ModPlanGroup({ row, detail, showHead, coveredByIris, connectorInstalled
             />
           </span>
           <span className={styles.previewName}>{name}</span>
-          <Tag size="sm" tone="outline">
-            {INSTALL_COPY.optionalOf(titleOf(dep.declared_by))}
-          </Tag>
+          <Tooltip content={INSTALL_COPY.optionalOf(titleOf(dep.declared_by))}>
+            <Tag size="sm" tone="outline">
+              {INSTALL_COPY.optionalTag}
+            </Tag>
+          </Tooltip>
           <span className={styles.previewVersion}>{item === null ? null : planItemNote(item)}</span>
         </div>
       );
