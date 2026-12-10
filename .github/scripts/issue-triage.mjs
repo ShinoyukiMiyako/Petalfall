@@ -1,4 +1,7 @@
-// 由 .github/workflows/issue-triage.yml 加载。工作流只从默认分支取这个文件。
+// 由 .github/workflows/issue-triage.yml 与 issue-triage-reply.yml 加载。工作流只从默认分支取这个文件。
+
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import { hasWriteAccess } from './pr-intake.mjs';
 import { syncLabels } from './pr-labels.mjs';
@@ -28,7 +31,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MAINTAINER_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 
 // 预诊交回的结构化结果，工作流经 --json-schema 交给 Claude。预诊作业里的 Claude 没有任何能写的工具：
-// 评论与标签都由后面的作业照这份结果发出，标签只按这里的布尔值和编号来加。
+// 评论与标签都由另一份工作流照这份结果发出，标签只按这里的布尔值和编号来加。
 export const TRIAGE_SCHEMA = {
   type: 'object',
   properties: {
@@ -169,7 +172,14 @@ export function sanitizeComment(markdown, repository) {
   );
 }
 
-export async function applyTriageOutcome({ github, context, core, number, output }) {
+// 评论由另一份工作流发出：读过 issue 的那次运行手里没有能写的令牌，Claude 应用的令牌只交给一次不读 issue 的运行。
+export const REPLY_WORKFLOW = 'issue-triage-reply.yml';
+// 评论正文写进运行机临时目录下的这个文件，发评论的那一步把它原样交给 gh。
+export const REPLY_FILE = 'triage-reply.md';
+// Claude 的 GitHub 应用发评论时的身份。用户名不能带方括号，这个名字伪造不了。
+const REPLIER = 'claude[bot]';
+
+function parseTriageResult(output, number) {
   if (output === '') {
     throw new Error('预诊没有交回结果，评论没有发出；原因见预诊作业的日志');
   }
@@ -186,16 +196,68 @@ export async function applyTriageOutcome({ github, context, core, number, output
   ) {
     throw new Error(`预诊交回的结果不合约定：${output.slice(0, 500)}`);
   }
+  return result;
+}
 
+// 预诊工作流的最后一步：结果合约定才交出去，不合约定时这次预诊的运行自己报错。
+export async function dispatchTriageReply({ github, context, core, number, output }) {
+  parseTriageResult(output, number);
+  await github.rest.actions.createWorkflowDispatch({
+    ...context.repo,
+    workflow_id: REPLY_WORKFLOW,
+    ref: context.payload.repository.default_branch,
+    inputs: { number: String(number), result: output },
+  });
+  core.info(`issue #${number} 的预诊结果已交给 ${REPLY_WORKFLOW}`);
+}
+
+// 发评论的工作流有写权限的人也能手动启动，输入不一定出自预诊：编号与结果在这里重新核对，正文在这里处理。
+export async function prepareTriageReply({ github, context, core, number, output, directory }) {
+  if (!/^[1-9]\d{0,9}$/.test(number)) {
+    throw new Error(`issue 编号不合约定：${number.slice(0, 50)}`);
+  }
+  const issueNumber = Number(number);
+  const result = parseTriageResult(output, issueNumber);
   const repository = context.repo;
+
+  // 记下此刻最后一条评论的编号：发完之后凭它认出这次新发的那一条。
+  const comments = await github.paginate(github.rest.issues.listComments, {
+    ...repository,
+    issue_number: issueNumber,
+    per_page: 100,
+  });
+  const after = comments.reduce((latest, comment) => Math.max(latest, comment.id), 0);
+
   const body = [TRIAGE_HEADING, TRIAGE_NOTICE, sanitizeComment(result.comment.trim(), repository)].join('\n\n');
-  await github.rest.issues.createComment({ ...repository, issue_number: number, body });
+  await writeFile(join(directory, REPLY_FILE), body);
+
+  core.setOutput('number', String(issueNumber));
+  core.setOutput('after', String(after));
+  return { number: issueNumber, after, body };
+}
+
+// 评论发出之后才动标签：没发出去时 issue 上不该留下「已预诊」。
+export async function applyTriageLabels({ github, context, core, number, output, after }) {
+  const result = parseTriageResult(output, number);
+  const repository = context.repo;
+
+  const comments = await github.paginate(github.rest.issues.listComments, {
+    ...repository,
+    issue_number: number,
+    per_page: 100,
+  });
+  const posted = comments.some(
+    (comment) => comment.id > after && comment.user?.login === REPLIER && comment.body.startsWith(TRIAGE_HEADING),
+  );
+  if (!posted) {
+    throw new Error('预诊的评论没有以 Claude 的身份发出，标签没有更新；原因见发评论那一步的日志');
+  }
 
   const want = new Set([TRIAGE_LABEL.triaged]);
   if (result.needs_info) {
     want.add(TRIAGE_LABEL.needsInfo);
   }
-  if (duplicates.length > 0) {
+  if (result.duplicate_of.length > 0) {
     want.add(TRIAGE_LABEL.duplicate);
   }
   const labels = await github.paginate(github.rest.issues.listLabelsOnIssue, {
