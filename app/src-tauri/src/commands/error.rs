@@ -356,6 +356,8 @@ pub mod code {
     /// 所选内容里有作者不允许第三方分发的 CurseForge 文件，而「自动下载受限的 CurseForge 文件」关着。
     /// detail：`{ count }`。
     pub const SIGNED_RESTRICTED_FILES_DISABLED: &str = "signed_restricted_files_disabled";
+    /// 清单使用 HTTPS，所选内容里却有文件只给了不加密的 http 下载地址。detail：`{ path }`。
+    pub const SIGNED_HTTP_ONLY_DOWNLOADS: &str = "signed_http_only_downloads";
     /// 解开服主发布私钥的口令不正确。detail 不含口令原文。
     pub const PUBLISHER_PASSPHRASE_WRONG: &str = "publisher_passphrase_wrong";
     /// 尚未导出并核验发布密钥备份文件，禁止发布。
@@ -820,6 +822,7 @@ fn signed_sync_code(err: &SignedSyncError) -> &'static str {
         SignedSyncError::NotSubscribed(_) => code::SIGNED_NOT_SUBSCRIBED,
         SignedSyncError::IsolationOff => code::MODPACK_SYNC_ISOLATION_OFF,
         SignedSyncError::RestrictedFilesDisabled { .. } => code::SIGNED_RESTRICTED_FILES_DISABLED,
+        SignedSyncError::HttpOnlyDownloads { .. } => code::SIGNED_HTTP_ONLY_DOWNLOADS,
     }
 }
 
@@ -860,6 +863,9 @@ fn signed_sync_detail(err: &SignedSyncError, detail: &mut Map<String, Value>) {
         }
         SignedSyncError::RestrictedFilesDisabled { count } => {
             detail.insert("count".to_owned(), json!(count));
+        }
+        SignedSyncError::HttpOnlyDownloads { path } => {
+            detail.insert("path".to_owned(), json!(path));
         }
         SignedSyncError::SignerRevoked
         | SignedSyncError::PreviewStale
@@ -2364,6 +2370,7 @@ mod tests {
             last: Box::new(DownloadError::Request {
                 url: url.clone(),
                 source: refused,
+                remote: None,
             }),
         })
         .into();
@@ -3573,6 +3580,13 @@ mod tests {
                 SignedSyncError::RestrictedFilesDisabled { count: 3 },
                 code::SIGNED_RESTRICTED_FILES_DISABLED,
                 Some(json!({ "count": 3 })),
+            ),
+            (
+                SignedSyncError::HttpOnlyDownloads {
+                    path: "mods/a.jar".into(),
+                },
+                code::SIGNED_HTTP_ONLY_DOWNLOADS,
+                Some(json!({ "path": "mods/a.jar" })),
             ),
             (
                 SignedSyncError::PassphraseWrong,

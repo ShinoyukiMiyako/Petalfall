@@ -2,7 +2,6 @@
 // 遵循落樱文案风格：书面克制、不写「你」「我」「我们」、不暗示内容经过审核。
 // 第三方文字（版本号、清单地址、可选组名称与说明）由调用方经 ThirdPartyText 或 thirdPartyPlain 过滤。
 
-import { APP_NAME } from "../../lib/app-info";
 import type { SignedMode, SignedState } from "../../state/queries/pack-signed-card";
 
 export const SIGNED_PACK_COPY = {
@@ -33,9 +32,6 @@ export const SIGNED_PACK_COPY = {
     expired: "清单已过期",
     retired: "此整合包已停服",
     moved: "整合包已迁址",
-    needs_newer_launcher: `需要更新${APP_NAME}`,
-    signature_invalid: "清单签名验证失败",
-    unknown_signer: "未获背书的签名者",
     signer_revoked: "签名密钥已被吊销",
   } satisfies Readonly<Record<SignedState, string>>,
   updateAvailableVersion: (version: string) => `有新版本 ${version}`,
@@ -49,12 +45,6 @@ export const SIGNED_PACK_COPY = {
     retiredBody: "服主已宣布此整合包停止维护，已停止同步更新。现有文件已保留。",
     movedTitle: "整合包已迁址",
     movedBody: "服主已发布新的清单地址，下次启动更新时将确认新主机地址。",
-    needsNewerTitle: `需要更新${APP_NAME}`,
-    needsNewerBody: `最新清单要求更高版本的${APP_NAME}才能应用。请先更新${APP_NAME}。`,
-    signatureInvalidTitle: "清单签名验证失败",
-    signatureInvalidBody: "服务器返回的清单未通过签名验证，未应用更新。此清单可能已被篡改，或使用了不同的密钥签发。",
-    unknownSignerTitle: "未获背书的签名者",
-    unknownSignerBody: "清单由未获当前密钥或备用密钥背书的新密钥签发，已拒绝更新。如服主已更换全部密钥，请使用新链接重新订阅。",
     signerRevokedTitle: "签名密钥已被吊销",
     signerRevokedBody: "此整合包的签名密钥已被维护者吊销，已停止同步并阻止启动。只可取消订阅并停用整合包管理的 Mod。",
   },

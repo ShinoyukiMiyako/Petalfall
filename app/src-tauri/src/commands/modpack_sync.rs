@@ -1321,7 +1321,7 @@ async fn clear_modpack_backups_with(
 }
 
 /// 设整合包的跟随级别：这一版只收 `none` 与 `prompt`，本地文件导入的实例只收 `none`，其余报 `invalid_argument`
-/// （detail.field 为 `level`）。没有整合包记录报 `modpack_sync_not_platform`。以「改动」占住实例。
+/// （detail.field 为 `level`）。设为 `prompt` 时同时解除暂停。没有整合包记录报 `modpack_sync_not_platform`。以「改动」占住实例。
 #[tauri::command]
 pub async fn set_modpack_follow_level(
     id: String,

@@ -1410,7 +1410,10 @@ function setFollowLevel(args: MockArgs): null {
     const modpack = modpackOf(id);
     // 本地文件导入的没有平台可查，只能不跟随
     if (modpack.platform === null && level !== "none") throw invalidArgument("level", level, `跟随级别不能设为 ${level}`);
-    ensureState(id, modpack).level = level;
+    const state = ensureState(id, modpack);
+    state.level = level;
+    // 与真后端一致：「提示」级别下暂停不起作用，选「提示」即恢复跟随；「不跟随」保留暂停
+    if (level === "prompt") state.paused = null;
     return null;
   });
 }

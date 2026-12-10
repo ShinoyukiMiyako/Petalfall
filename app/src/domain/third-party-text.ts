@@ -1,7 +1,7 @@
 // 第三方文字过滤：整合包作者写的工程名、版本号、版本名、文件名、路径、Mod 标题与成员名，显示之前一律经过这里。
 // 防的是借名称行骗：贴出微软登录地址或登录代码、冒充微软或本产品、教人运行系统命令。规则按顺序执行：
 // 规整 → 登录地址整段隐藏 → 有上下文的登录代码整段隐藏 → 冒充性字样逐字隐去 → 提到系统命令只加标记 → 按码点限长。
-// 规整先于判定：全角字母与句点按半角认，零宽与双向控制符先去掉，拆开关键字的写法逃不过判定，显示的也是规整后的文字。
+// 规整先于判定：全角字母与句点按半角认（遮字用的全角「＊」除外），零宽与双向控制符先去掉，拆开关键字的写法逃不过判定，显示的也是规整后的文字。
 
 import { THIRD_PARTY_COPY } from "../copy/third-party";
 import { APP_NAME, APP_NAME_EN } from "../lib/app-info";
@@ -46,8 +46,9 @@ const IMPERSONATION_PATTERN = new RegExp(IMPERSONATION.map((word) => word.replac
 /** 「复制这段，按 Win+R 粘贴」一类骗局会提到的系统命令。 */
 const SYSTEM_COMMAND = /powershell|pwsh|mshta|cmd\.exe|wscript|cscript|rundll32|regsvr32|certutil|win\s*\+\s*r/i;
 
+// 后端已把冒充字样遮成全角「＊」，NFKC 会把它折成半角「*」，所以遮字不参与规整，照原样显示
 function normalize(raw: string): string {
-  return raw.replace(INVISIBLE, "").normalize("NFKC").replace(/\s+/g, " ").trim();
+  return raw.replace(INVISIBLE, "").split(THIRD_PARTY_COPY.mask).map((part) => part.normalize("NFKC")).join(THIRD_PARTY_COPY.mask).replace(/\s+/g, " ").trim();
 }
 
 /** 判定用的写法：小写，表意句号按句点认（浏览器把它当作域名分隔符）。 */

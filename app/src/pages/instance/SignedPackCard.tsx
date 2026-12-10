@@ -1,7 +1,6 @@
 // 实例概览页的自托管签名整合包卡片。
 // 打开实例页只读取本机绑定与已知状态（get_signed_status），不发起网络请求；仅点击「检查更新」时联网核对。
-// 覆盖全部十种状态：ok、update_available、paused、expired、retired、moved、needs_newer_launcher、
-// signature_invalid、unknown_signer、signer_revoked。
+// 覆盖全部七种状态：ok、update_available、paused、expired、retired、moved、signer_revoked。
 // 签名密钥被吊销（signer_revoked）时只提供「取消订阅，并停用整合包的 Mod」；任何状态下都不提供「信任新的签名」或吊销后「仍然启动」。
 
 import { useState, type ReactNode } from "react";
@@ -63,9 +62,6 @@ const STATE_TONE: Readonly<Record<SignedState, StateTone>> = {
   expired: "warn",
   retired: null,
   moved: "accent",
-  needs_newer_launcher: "warn",
-  signature_invalid: "danger",
-  unknown_signer: "danger",
   signer_revoked: "danger",
 };
 
@@ -302,7 +298,6 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
                 savingMode={savingMode}
                 unsubscribing={unsubscribing}
                 onResume={() => handleModeChange("auto", true)}
-                onResubscribe={onResubscribe}
                 onRevokedUnsubscribe={handleRevokedUnsubscribe}
               />
             )}
@@ -487,7 +482,6 @@ function StateCallout({
   savingMode,
   unsubscribing,
   onResume,
-  onResubscribe,
   onRevokedUnsubscribe,
 }: {
   status: SignedStatusDto;
@@ -495,7 +489,6 @@ function StateCallout({
   savingMode: boolean;
   unsubscribing: boolean;
   onResume(): void;
-  onResubscribe(): void;
   onRevokedUnsubscribe(): void;
 }) {
   switch (status.state) {
@@ -540,38 +533,6 @@ function StateCallout({
           <Callout tone="info" fullText>
             <span className={styles.noticeTitle}>{SIGNED_PACK_COPY.notice.movedTitle}</span>
             <span className={styles.noticeBody}>{SIGNED_PACK_COPY.notice.movedBody}</span>
-          </Callout>
-        </div>
-      );
-    case "needs_newer_launcher":
-      return (
-        <div data-signed-callout="needs_newer_launcher">
-          <Callout tone="warn" fullText>
-            <span className={styles.noticeTitle}>{SIGNED_PACK_COPY.notice.needsNewerTitle}</span>
-            <span className={styles.noticeBody}>{SIGNED_PACK_COPY.notice.needsNewerBody}</span>
-          </Callout>
-        </div>
-      );
-    case "signature_invalid":
-      return (
-        <div data-signed-callout="signature_invalid">
-          <Callout tone="danger" fullText announce>
-            <span className={styles.noticeTitle}>{SIGNED_PACK_COPY.notice.signatureInvalidTitle}</span>
-            <span className={styles.noticeBody}>{SIGNED_PACK_COPY.notice.signatureInvalidBody}</span>
-          </Callout>
-        </div>
-      );
-    case "unknown_signer":
-      return (
-        <div data-signed-callout="unknown_signer">
-          <Callout tone="danger" fullText announce>
-            <span className={styles.noticeTitle}>{SIGNED_PACK_COPY.notice.unknownSignerTitle}</span>
-            <span className={styles.noticeBody}>{SIGNED_PACK_COPY.notice.unknownSignerBody}</span>
-            <span className={styles.noticeActions}>
-              <Button variant="secondary" size="sm" icon="link" disabledReason={lock} onClick={onResubscribe} data-signed-action="resubscribe-callout">
-                {SIGNED_PACK_COPY.resubscribe}
-              </Button>
-            </span>
           </Callout>
         </div>
       );

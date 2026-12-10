@@ -49,7 +49,6 @@ export const HERO_COPY = {
   lastCrash: "上次崩溃",
   pin: "固定到侧栏",
   unpin: "从侧栏取消固定",
-  more: "更多操作",
   openFolder: "打开实例文件夹",
   exportModpack: "导出整合包",
   moveInstance: "移动到其他游戏目录…",

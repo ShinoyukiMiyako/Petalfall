@@ -166,7 +166,7 @@ export const DEV_TOOLS_COPY = {
   pickFolderTitle: "选择插件文件夹",
   pickFailed: "无法打开选择对话框",
   log: "插件日志",
-  logDesc: "插件输出的日志与被宿主拒绝的调用",
+  logDesc: "插件输出的日志，以及运行出错、联网失败与超过调用上限的记录",
   logPlugin: "要查看日志的插件",
   view: "查看",
   noPlugins: "暂无已安装的插件",

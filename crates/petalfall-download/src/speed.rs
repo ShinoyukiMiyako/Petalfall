@@ -121,22 +121,24 @@ impl SourceSpeedCache {
             self.probe_timeout,
         )
         .await?;
-        for (source, latency) in &measured {
-            match latency {
-                Some(rtt) => tracing::debug!(
-                    source = source.display_name(),
-                    millis = rtt.as_millis() as u64,
-                    "下载源探针返回"
-                ),
-                None => tracing::debug!(source = source.display_name(), "下载源探针超时或失败"),
-            }
-        }
+        // 各源探不通的原因已由 probe_latencies 逐个记下，这里只记结论。
         if measured.iter().all(|(_, latency)| latency.is_none()) {
-            tracing::warn!("所有下载源探针均未返回，本次按兜底顺序下载且不写缓存");
+            tracing::warn!(
+                order = ?names(fallback),
+                "所有下载源探针均未返回，本次按兜底顺序下载且不写缓存"
+            );
             return Ok(fallback.to_vec());
         }
 
         let order = order_by_latency(measured.clone());
+        tracing::info!(
+            probes = ?measured
+                .iter()
+                .map(|&(source, latency)| (source.display_name(), latency))
+                .collect::<Vec<_>>(),
+            order = ?names(&order),
+            "下载源测速完成，按首字节时间排定先后"
+        );
         *self.lock() = Some(Measurement {
             latencies: measured,
             taken_at: Instant::now(),
@@ -172,6 +174,11 @@ impl SourceSpeedCache {
         // 锁内只有整值赋值与查找，不会留下半截状态；别处 panic 毒化了锁，照常读写即可。
         self.latest.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// 源的先后换成名字，进日志用。
+fn names(sources: &[MirrorSource]) -> Vec<&'static str> {
+    sources.iter().map(|source| source.display_name()).collect()
 }
 
 #[cfg(test)]

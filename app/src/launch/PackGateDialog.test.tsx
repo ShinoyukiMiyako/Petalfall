@@ -648,6 +648,7 @@ describe("门禁弹窗：自托管签名整合包", () => {
     ["签名无效", { kind: "signature_invalid" } as SignedBlock, SIGNED_SYNC_NOTICE_COPY.blockTitle.signature_invalid],
     ["未知签名者", { kind: "unknown_signer", key_id: "deadbeef01020304" } as SignedBlock, SIGNED_SYNC_NOTICE_COPY.blockTitle.unknown_signer],
     ["需要更新应用", { kind: "needs_newer_launcher", capabilities: ["sync@2"] } as SignedBlock, SIGNED_SYNC_NOTICE_COPY.blockTitle.needs_newer_launcher],
+    ["下载地址不加密", { kind: "http_only_downloads", path: "mods/a.jar" } as SignedBlock, "下载地址不加密"],
   ])("%s：只给「按上次的内容启动」与「取消」，绝无「更新并启动」与「信任新的签名」", async (_label, block, expectedTitle) => {
     const pending = ask({
       instanceId: "signed-err",

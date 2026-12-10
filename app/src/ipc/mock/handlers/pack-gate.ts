@@ -140,16 +140,22 @@ function restrictedFilesBlock(status: SignedStatusDto): SignedBlock | null {
   return { kind: "restricted_files_disabled", count: MOCK_RESTRICTED_UNGROUPED_FILES + grouped };
 }
 
+/** 陈列用：清单地址含 http-only 的订阅在有新版本待同步时，视作这一版把一个文件的下载地址改成了 http。 */
+function httpOnlyBlock(status: SignedStatusDto): SignedBlock | null {
+  if (!status.manifest_url.toLowerCase().includes("http-only")) return null;
+  return { kind: "http_only_downloads", path: "mods/lotus-tweaks-1.2.0.jar" };
+}
+
 function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | null {
   const status = mockSignedStatus(id);
   if (status === null) return null;
   const serial = status.seen_serial ?? status.applied_serial ?? 1;
   const versionId = `signed-${status.epoch}-${serial}`;
   const versionLabel = status.seen_version ?? `#${serial}`;
-  // 与后端一致：只在确有内容要同步、且不是仅本地检查时才判这一项。
+  // 与后端一致：只在确有内容要同步、且不是仅本地检查时才判这两项，只给了 http 地址的文件先于受限文件判。
   if (status.state === "update_available" && mode === "full") {
-    const restricted = restrictedFilesBlock(status);
-    if (restricted !== null) {
+    const block = httpOnlyBlock(status) ?? restrictedFilesBlock(status);
+    if (block !== null) {
       return {
         kind: "confirm",
         version_id: versionId,
@@ -157,7 +163,7 @@ function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | 
         plan_digest: "",
         reasons: [],
         summary: EMPTY_SIGNED_SUMMARY,
-        signed: { confirm: [], block: restricted, notices: [] },
+        signed: { confirm: [], block, notices: [] },
       };
     }
   }
@@ -168,36 +174,6 @@ function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | 
         cause: { kind: "revoked_project" },
         can_roll_back: false,
         signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [] },
-      };
-    case "signature_invalid":
-      return {
-        kind: "confirm",
-        version_id: versionId,
-        version_label: versionLabel,
-        plan_digest: "",
-        reasons: [],
-        summary: EMPTY_SIGNED_SUMMARY,
-        signed: { confirm: [], block: { kind: "signature_invalid" }, notices: [] },
-      };
-    case "unknown_signer":
-      return {
-        kind: "confirm",
-        version_id: versionId,
-        version_label: versionLabel,
-        plan_digest: "",
-        reasons: [],
-        summary: EMPTY_SIGNED_SUMMARY,
-        signed: { confirm: [], block: { kind: "unknown_signer", key_id: status.signer.key_id }, notices: [] },
-      };
-    case "needs_newer_launcher":
-      return {
-        kind: "confirm",
-        version_id: versionId,
-        version_label: versionLabel,
-        plan_digest: "",
-        reasons: [],
-        summary: EMPTY_SIGNED_SUMMARY,
-        signed: { confirm: [], block: { kind: "needs_newer_launcher", capabilities: ["sync@2"] }, notices: [] },
       };
     case "expired":
       return {
@@ -279,15 +255,17 @@ function resolvePackLink(args: MockArgs): PackLinkPreviewDto {
   } catch {
     throw linkError(input, "not_url", "请输入完整的链接");
   }
-  if (parsed.protocol !== "https:") {
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw linkError(input, "not_https", "只支持 https 链接");
   }
   const host = parsed.hostname.toLowerCase();
   const isModrinth = MODRINTH_HOSTS.has(host);
   const isCurseForge = CURSEFORGE_HOSTS.has(host);
+  // 与后端一致：其他主机不论协议都报 unknown_host，缺了 #petalfall-key= 的局域网 http 订阅链接也在这里
   if (!isModrinth && !isCurseForge) {
     throw linkError(input, "unknown_host", "只支持 Modrinth 与 CurseForge 链接");
   }
+  if (parsed.protocol === "http:") throw linkError(input, "not_https", "只支持 https 链接");
   const packHashPrefix = parseFragment(input, parsed.hash);
   const segments = parsed.pathname.split("/").filter((s) => s !== "");
 

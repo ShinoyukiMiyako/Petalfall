@@ -402,9 +402,18 @@ describe("发布假后端：6 条命令场景", () => {
     expect(rotated.serial).toBe(0);
     expect(rotated.signer.key).not.toBe(created.signer.key);
 
-    const imported = await importPublisherBackup("D:\\Keys\\migrated-pack.petalfall-keys", "new-pass", "https://pack.example.org/manifest.json#petalfall-key=RWabc");
+    const imported = await importPublisherBackup(
+      ID,
+      options,
+      "D:\\Keys\\migrated-pack.petalfall-keys",
+      "new-pass",
+      "https://pack.example.org/manifest.json#petalfall-key=RWabc",
+    );
     expect(imported.pack_id).toBe("migrated-pack");
     expect(imported.backup_exported).toBe(true);
+    // 恢复成功即把实例改记到备份里的标识，配置沿用这次传入的
+    expect((await getPublisherForInstance(ID))?.pack_id).toBe("migrated-pack");
+    expect((await previewPackPublish(ID)).saved).toMatchObject({ pack_id: "migrated-pack", manifest_url: options.manifest_url });
   });
 
   it("作者不允许第三方分发的 CurseForge 文件在预览与发布统计里都算平台文件", async () => {
@@ -593,6 +602,33 @@ describe("发布弹窗界面与交互", () => {
     expect(callsOf(ipc, "create_publisher_key")).toHaveLength(1);
     expect(callsOf(ipc, "publish_pack")).toHaveLength(1);
     expect(textOf(dialog())).toContain("发布完成：第 1 纪元 · 序号 1");
+  });
+
+  it("从备份文件恢复后未发布就关闭弹窗，再次打开时认出恢复的发布密钥并带回配置", async () => {
+    await openInstanceAndModal();
+    setInputValue(inputByLabel("整合包标识"), "lotus-draft");
+    setInputValue(inputByLabel("清单地址"), "https://pack.example.org/manifest.json");
+    clickEl(button("下一步：密钥与发布", dialog()));
+
+    clickEl(button("从备份文件恢复", dialog()));
+    setInputValue(inputByLabel("备份文件路径"), "D:\\Keys\\lotus-survival.petalfall-keys");
+    setInputValue(inputByLabel("私钥口令"), "secret-123");
+    setInputValue(inputByLabel("当前订阅链接"), "https://pack.example.org/manifest.json#petalfall-key=RWabc");
+    clickEl(button("导入备份", dialog()));
+    await flush();
+    expect(textOf(dialog())).toContain("已从备份文件恢复发布密钥");
+    expect(callsOf(ipc, "import_publisher_backup")[0]).toMatchObject({ id: ID, options: { pack_id: "lotus-draft" } });
+
+    clickEl(button("取消", dialog()));
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    await openPublishModal();
+    expect(inputByLabel("整合包标识").value).toBe("lotus-survival");
+    expect(inputByLabel("清单地址").value).toBe("https://pack.example.org/manifest.json");
+    clickEl(button("下一步：密钥与发布", dialog()));
+    expect(textOf(dialog())).toContain("第 1 纪元 · 上次序号 3");
+    expect(textOf(dialog())).not.toContain("生成密钥并导出备份");
   });
 
   it("整合包标识在本机已有发布密钥时，生成失败提示更换标识，而不是备份文件无法解析", async () => {

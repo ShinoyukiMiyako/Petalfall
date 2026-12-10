@@ -15,6 +15,7 @@ import { DEFAULT_UI_SHAPE, UiShapeProvider } from "../../state/ui-shape";
 import { render, stubMatchMedia, stubResizeObserver } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import { MORE_MENU_LABEL } from "../../ui/MoreMenu";
 import { LIBRARY_COPY } from "../library/copy";
 import LibraryPage from "../library/index";
 import { resetLibraryView } from "../library/view-state";
@@ -229,7 +230,7 @@ describe("导入中的实例本来就已固定：取消固定的入口照常可�
     await importPinned();
     act(() => nav.go({ page: "instance", id: PACK, tab: "overview" }));
     await flush();
-    click(byLabel(HERO_COPY.more));
+    click(byLabel(MORE_MENU_LABEL));
     await flush();
     const item = menuItem(HERO_COPY.unpin);
     expect(item.getAttribute("aria-disabled")).toBeNull();

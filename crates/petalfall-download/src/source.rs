@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use petalfall_base::mirror::{self, MirrorSource};
 use tokio::task::JoinSet;
 
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, peer_kind};
 use crate::health::SourceHealth;
 
 /// 把「官方 URL + 下载源」解析为该源上的具体请求 URL。
@@ -130,7 +130,7 @@ pub fn order_by_latency(mut measured: Vec<(MirrorSource, Option<Duration>)>) -> 
 }
 
 /// 并发对各源发起一次极小的 Range 探测并计时（响应头到达即止，不读响应体）。成功（2xx）记时延，
-/// 失败或超时记 `None`。
+/// 失败或超时记 `None`，原因各记一行 INFO：一轮测速只有几个源，诊断包里要看得出某个源为什么测不出。
 ///
 /// 并发而非逐个：串行时每个不通的源都要各自等满超时，网络整体不佳（探针全数失败正是这种情形）时
 /// 光探测就白搭进「源数 × 超时」，而这段延迟发生在下载开始前，直接计入玩家的等待。
@@ -150,7 +150,7 @@ pub async fn probe_latencies(
         .collect::<Result<Vec<_>>>()?;
 
     let mut set = JoinSet::new();
-    for (index, url) in targets.into_iter().enumerate() {
+    for (index, (source, url)) in sources.iter().copied().zip(targets).enumerate() {
         let client = client.clone();
         set.spawn(async move {
             let started = Instant::now();
@@ -164,7 +164,36 @@ pub async fn probe_latencies(
             .await;
             let latency = match probe {
                 Ok(Ok(resp)) if resp.status().is_success() => Some(started.elapsed()),
-                _ => None,
+                Ok(Ok(resp)) => {
+                    let remote = resp.remote_addr();
+                    tracing::info!(
+                        source = source.display_name(),
+                        %url,
+                        status = resp.status().as_u16(),
+                        remote = remote.map(tracing::field::display),
+                        remote_kind = remote.map(|addr| peer_kind(addr.ip())),
+                        "下载源探针返回非 2xx"
+                    );
+                    None
+                }
+                Ok(Err(err)) => {
+                    tracing::info!(
+                        source = source.display_name(),
+                        %url,
+                        error = %petalfall_base::error_with_causes(&err),
+                        "下载源探针失败"
+                    );
+                    None
+                }
+                Err(_) => {
+                    tracing::info!(
+                        source = source.display_name(),
+                        %url,
+                        timeout_ms = per_probe_timeout.as_millis() as u64,
+                        "下载源探针超时"
+                    );
+                    None
+                }
             };
             (index, latency)
         });

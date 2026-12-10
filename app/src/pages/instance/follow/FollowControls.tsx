@@ -1,5 +1,5 @@
 // 实例页整合包卡上的跟随控件：跟随级别切换（含「自动」走确认页）、24 小时延迟开关、
-// 暂停时的「恢复自动更新」，以及响应外部请求自动弹出确认页（useAutoFollowRequest）。
+// 暂停时的恢复按钮（「提示」级别直接恢复跟随，「自动」级别走确认页），以及响应外部请求自动弹出确认页（useAutoFollowRequest）。
 
 import { useEffect, useState } from "react";
 import { AUTO_FOLLOW_COPY } from "../../../copy/pack-follow";
@@ -72,6 +72,11 @@ export function FollowControls({ instanceId, level, paused, platform = "modrinth
     });
   };
 
+  // 后端设为「提示」时一并解除暂停；成功不另行通知，状态重读后暂停行自然消失
+  const resumeFollow = () => {
+    void run(() => actions.setModpackFollow(instanceId, "prompt"), MODPACK_CARD_COPY.actionError.resumeFollow);
+  };
+
   const toggleDelay = (next: boolean) => {
     const previous = syncedDelay;
     setSyncedDelay(next);
@@ -105,7 +110,12 @@ export function FollowControls({ instanceId, level, paused, platform = "modrinth
           <span className={styles.controlLabel}>{MODPACK_CARD_COPY.pausedTitle}</span>
           <div className={styles.controlValue}>
             <span>{paused === "delisted" ? PACK_SOURCE_COPY.pausedDelisted(platform) : MODPACK_CARD_COPY.pausedReason[paused]}</span>
-            {effectiveLevel !== "none" && (
+            {effectiveLevel === "prompt" && (
+              <Button variant="ghost" size="sm" icon="refresh" disabledReason={lock} onClick={resumeFollow}>
+                {MODPACK_CARD_COPY.resumeFollow}
+              </Button>
+            )}
+            {effectiveLevel === "auto" && (
               <Button variant="ghost" size="sm" icon="refresh" disabledReason={lock} onClick={() => setDialogOpen(true)}>
                 {AUTO_FOLLOW_COPY.resumeAuto}
               </Button>

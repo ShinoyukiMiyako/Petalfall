@@ -1,6 +1,6 @@
 // 自托管签名整合包卡片状态与操作的假后端。
 // 覆盖 get_signed_status、set_signed_mode、set_signed_groups、unsubscribe_signed 四条命令，
-// 并提供测试与陈列页钩子（setMockSignedStatus、makeMockSignedStatus）构造全部十种卡片状态。
+// 并提供测试与陈列页钩子（setMockSignedStatus、makeMockSignedStatus）构造全部七种卡片状态。
 
 import { IpcError } from "../../errors";
 import {

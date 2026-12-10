@@ -18,8 +18,6 @@ export const PLUGIN_COPY = {
     crashed: (name: string) => `插件「${name}」多次出错，已停用`,
     revoked_malicious: (name: string) => `插件「${name}」已被标记为恶意插件，已停用`,
     revoked_defect: (name: string) => `插件「${name}」存在缺陷，已停用`,
-    needs_newer_launcher: (name: string) => `插件「${name}」需要更新版本的${APP_NAME}，已停用`,
-    developer_mode_off: (name: string) => `开发者模式已关闭，插件「${name}」已停用`,
     runtime_off: () => "插件运行时已被远程停用",
   } satisfies Record<PluginDisabledReason, (name: string) => string>,
 } as const;

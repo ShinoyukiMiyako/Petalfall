@@ -89,23 +89,24 @@ pub struct VersionLink {
 
 /// 解析平台整合包链接及片段参数。
 ///
-/// 仅接受 HTTPS 链接；携带 `#petalfall-key=` 片段的链接识别为 [`PackLink::SignedSubscription`]。
-/// 平台主机仅认 `modrinth.com`、`www.modrinth.com`、`curseforge.com`、`www.curseforge.com`。
+/// 只认 http 与 https 协议。携带 `#petalfall-key=` 片段的 http 或 https 链接识别为
+/// [`PackLink::SignedSubscription`]；平台链接只认 https，主机仅认 `modrinth.com`、
+/// `www.modrinth.com`、`curseforge.com`、`www.curseforge.com`；其他主机的链接不论协议都报
+/// [`PackLinkError::UnknownHost`]。
 pub fn parse_pack_link(input: &str) -> std::result::Result<PackLink, PackLinkError> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err(PackLinkError::NotUrl);
     }
     let url = reqwest::Url::parse(trimmed).map_err(|_| PackLinkError::NotUrl)?;
-    if url.scheme() != "https" {
-        return Err(PackLinkError::NotHttps);
-    }
+    let is_http = match url.scheme() {
+        "https" => false,
+        "http" => true,
+        _ => return Err(PackLinkError::NotHttps),
+    };
     let host = url.host_str().ok_or(PackLinkError::NotUrl)?;
     if !url.username().is_empty() || url.password().is_some() {
         return Err(PackLinkError::Unrecognized);
-    }
-    if url.port().is_some() {
-        return Err(PackLinkError::UnknownHost);
     }
 
     if has_signed_fragment(url.fragment()) {
@@ -115,8 +116,16 @@ pub fn parse_pack_link(input: &str) -> std::result::Result<PackLink, PackLinkErr
     let platform = match host {
         "modrinth.com" | "www.modrinth.com" => Platform::Modrinth,
         "curseforge.com" | "www.curseforge.com" => Platform::CurseForge,
+        // 缺了 #petalfall-key= 的服务器整合包订阅链接（包括局域网 http 地址）也落到这里，
+        // 界面据此提示向服主索取完整链接，所以协议检查放在认出平台主机之后
         _ => return Err(PackLinkError::UnknownHost),
     };
+    if is_http {
+        return Err(PackLinkError::NotHttps);
+    }
+    if url.port().is_some() {
+        return Err(PackLinkError::UnknownHost);
+    }
 
     let raw_segments: Vec<&str> = url
         .path_segments()
@@ -903,7 +912,11 @@ mod tests {
         );
         assert_eq!(
             parse_pack_link("http://pack.example.org/manifest.json#petalfall-key=RWQ123"),
-            Err(PackLinkError::NotHttps)
+            Ok(PackLink::SignedSubscription)
+        );
+        assert_eq!(
+            parse_pack_link("http://192.168.1.5:8080/packs/manifest.json#petalfall-key=RWQ123"),
+            Ok(PackLink::SignedSubscription)
         );
     }
 
@@ -924,6 +937,10 @@ mod tests {
             parse_pack_link("ftp://modrinth.com/modpack/demo"),
             Err(PackLinkError::NotHttps)
         );
+        assert_eq!(
+            parse_pack_link("http://www.curseforge.com/minecraft/modpacks/demo"),
+            Err(PackLinkError::NotHttps)
+        );
 
         for url in [
             "https://example.com/modpack/demo",
@@ -931,6 +948,9 @@ mod tests {
             "https://modrinth.com.evil.com/modpack/demo",
             "https://beta.curseforge.com/minecraft/modpacks/demo",
             "https://modrinth.com:8443/modpack/demo",
+            // 缺了 #petalfall-key= 的订阅链接，http 也按未知主机报，界面据此提示索取完整链接
+            "http://192.168.1.5:8080/packs/manifest.json",
+            "http://pack.example.org/manifest.json",
         ] {
             assert_eq!(
                 parse_pack_link(url),

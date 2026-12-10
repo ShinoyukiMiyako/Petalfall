@@ -752,8 +752,6 @@ export const CRASH_COPY = {
   manualNote: MANUAL_CRASH_NOTE,
   noClueTitle: "未匹配到已知原因",
   noClueExplain: "请对照完整日志排查。崩溃前的警告中往往能找到更早的源头。",
-  headline: (categories: readonly string[]) =>
-    categories.length === 0 ? "未匹配到已知原因" : `找到 ${categories.length} 条线索，${cluePointer(categories.map(crashCategoryLabel))}`,
   exitLine: (relative: string, exitCode: number | null, note: ExitCodeNoteDto | null) => {
     if (exitCode === null) return `${relative}崩溃 · 退出码未知`;
     if (note === null) return `${relative}崩溃 · 退出码 ${exitCode}`;

@@ -6656,6 +6656,7 @@ mod tests {
             petalfall_download::Error::Request {
                 url: "::not-a-url".into(),
                 source,
+                remote: None,
             }
         };
         // 官方源与镜像都连不上：换源层把最后一个源的错误包在里面，仍应认作离线。

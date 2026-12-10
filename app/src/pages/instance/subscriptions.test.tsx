@@ -25,6 +25,7 @@ import type { SessionState } from "../../state/session";
 import { render, stepFrames, stubMatchMedia, stubResizeObserver } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, configDto, deferred, emit, instanceDto, memoryAdviceDto, resetRecorder, settle } from "../../test/launcher";
+import { MORE_MENU_LABEL } from "../../ui/MoreMenu";
 import { RemoteImageProvider } from "../../ui/remote-image";
 import { HERO_COPY, OVERVIEW_COPY } from "./copy";
 import InstancePage from "./index";
@@ -590,7 +591,7 @@ describe("实例详情的弹窗：本实例运行中、另一个实例在补全"
     }));
     await open("overview");
     const taskId = await busyAround();
-    act(() => control("button", HERO_COPY.more).click());
+    act(() => control("button", MORE_MENU_LABEL).click());
     act(() => control('[role="menuitem"]', HERO_COPY.exportModpack).click());
     await flush();
     expect((dialogTitled("导出整合包").querySelector('input[value="1.0.0"]') as HTMLInputElement | null)?.value).toBe("1.0.0");

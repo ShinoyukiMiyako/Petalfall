@@ -86,6 +86,7 @@ export interface SignedResubscribePreviewDto {
   next: SignedPreviewDto;
 }
 
+/** 卡片状态只由本机绑定与已见清单算出；签名验不过、签名者未获背书、需要更新应用这几种失败只经下面的 SignedBlock 报出。 */
 export const SIGNED_STATES = [
   "ok",
   "update_available",
@@ -93,9 +94,6 @@ export const SIGNED_STATES = [
   "expired",
   "retired",
   "moved",
-  "needs_newer_launcher",
-  "signature_invalid",
-  "unknown_signer",
   "signer_revoked",
 ] as const;
 export type SignedState = (typeof SIGNED_STATES)[number];
@@ -127,7 +125,8 @@ export type SignedBlock =
   | { kind: "unknown_signer"; key_id: string | null }
   | { kind: "signer_revoked" }
   | { kind: "needs_newer_launcher"; capabilities: string[] }
-  | { kind: "restricted_files_disabled"; count: number };
+  | { kind: "restricted_files_disabled"; count: number }
+  | { kind: "http_only_downloads"; path: string };
 
 export type SignedNotice =
   | { kind: "unreachable"; serial: number | null; ask: boolean }
@@ -260,6 +259,7 @@ export const PACK_SIGNED_ERROR = {
   hostRefused: "signed_host_refused",
   notSubscribed: "signed_not_subscribed",
   restrictedFilesDisabled: "signed_restricted_files_disabled",
+  httpOnlyDownloads: "signed_http_only_downloads",
   /** 复用既有隔离关闭错误码，不另起重复码。 */
   isolationOff: MODPACK_SYNC_ERROR.isolationOff,
   passphraseWrong: "publisher_passphrase_wrong",
@@ -315,8 +315,14 @@ export const createPublisherKey = (
   backupDestination: string,
 ): Promise<PublisherDto> => invoke<PublisherDto>("create_publisher_key", { id, options, passphrase, backupDestination });
 
-export const importPublisherBackup = (path: string, passphrase: string, link: string): Promise<PublisherDto> =>
-  invoke<PublisherDto>("import_publisher_backup", { path, passphrase, link });
+/** 为实例从备份文件恢复发布密钥；成功后后端把 options 记进实例、标识换成备份里的，再打开发布弹窗时预览能认出这把密钥。 */
+export const importPublisherBackup = (
+  id: string,
+  options: PublishOptionsArg,
+  path: string,
+  passphrase: string,
+  link: string,
+): Promise<PublisherDto> => invoke<PublisherDto>("import_publisher_backup", { id, options, path, passphrase, link });
 
 export const rotatePublisherKey = (
   packId: string,

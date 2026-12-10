@@ -151,11 +151,6 @@ export const UPDATE_COPY = {
   },
   sourcesFailed: (tried: number) => `${tried} 个下载源均未能完成下载`,
   signatureInvalid: "更新包签名校验未通过，已丢弃，不会安装",
-  /**
-   * 下载、验签都成了，只是这一版读不了这台电脑上的数据：面板的说明块。不沿用「下载失败：……」，下载是成功的；
-   * 也不给重试，再下必然同样被拒。
-   */
-  dataTooNew: DATA_TOO_NEW,
   /** 面板里的通道说明行，见 updateChannelNote：装上就换到了新版本所属的、也是偏好的那条线。 */
   channelNoteSwitches: (channel: UpdateChannel) => `此版本属于${updateChannelLabel(channel)}，安装后将切换到${updateChannelLabel(channel)}。`,
   /** 面板里的通道说明行：偏好更快的人收到了更慢的线上更新的版本，装上以后仍按偏好收更新。 */

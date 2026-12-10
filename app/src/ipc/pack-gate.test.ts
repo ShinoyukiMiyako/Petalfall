@@ -140,6 +140,20 @@ describe("假后端默认行为与测试钩子", () => {
     expect(await packGateCheck("普通签名服", "full")).toMatchObject({ kind: "update" });
   });
 
+  it("清单地址含 http-only 的签名档：有新版本时返回 http_only_downloads 拦截项，不弹主机确认；仅本地检查不判", async () => {
+    const id = "莲华明文服";
+    setMockSignedStatus(
+      id,
+      makeMockSignedStatus({ manifest_url: "https://http-only.lotus.example.org/manifest.json", seen_serial: 13, state: "update_available" }),
+    );
+    expect(await packGateCheck(id, "full")).toMatchObject({
+      kind: "confirm",
+      plan_digest: "",
+      signed: { confirm: [], block: { kind: "http_only_downloads", path: "mods/lotus-tweaks-1.2.0.jar" }, notices: [] },
+    });
+    expect(await packGateCheck(id, "local_only")).toMatchObject({ signed: { block: null } });
+  });
+
   it("resolve_pack_link 认 Modrinth 与 CurseForge 整合包链接，拒绝其他链接", async () => {
     const mr = await resolvePackLink(`https://modrinth.com/modpack/fabulously-optimized/version/fo-641#petalfall-pack=${HASH_PREFIX}`);
     expect(mr).toMatchObject({
@@ -162,6 +176,12 @@ describe("假后端默认行为与测试钩子", () => {
     const badHost = await resolvePackLink("https://example.com/modpack/foo").catch((e: unknown) => e);
     expect(badHost).toBeInstanceOf(IpcError);
     expect(badHost).toMatchObject({ code: PACK_LINK_INVALID, detail: { reason: "unknown_host" } });
+
+    // 缺了 #petalfall-key= 的局域网 http 订阅链接按未知主机报，平台链接用 http 才报 not_https
+    const lanHttp = await resolvePackLink("http://192.168.1.5:8080/packs/manifest.json").catch((e: unknown) => e);
+    expect(lanHttp).toMatchObject({ code: PACK_LINK_INVALID, detail: { reason: "unknown_host" } });
+    const platformHttp = await resolvePackLink("http://modrinth.com/modpack/foo").catch((e: unknown) => e);
+    expect(platformHttp).toMatchObject({ code: PACK_LINK_INVALID, detail: { reason: "not_https" } });
 
     const notPack = await resolvePackLink("https://modrinth.com/mod/sodium").catch((e: unknown) => e);
     expect(notPack).toMatchObject({ code: PACK_LINK_INVALID, detail: { reason: "not_modpack" } });

@@ -194,6 +194,7 @@ pub enum SignedBlock {
     SignerRevoked,
     NeedsNewerLauncher { capabilities: Vec<String> },
     RestrictedFilesDisabled { count: u64 },
+    HttpOnlyDownloads { path: String },
 }
 
 /// 签名整合包非阻断提示（对应前端 `SignedNotice`）。
@@ -4700,6 +4701,13 @@ mod tests {
         assert_eq!(
             serde_json::to_value(SignedBlock::RestrictedFilesDisabled { count: 2 }).unwrap(),
             serde_json::json!({ "kind": "restricted_files_disabled", "count": 2 })
+        );
+        assert_eq!(
+            serde_json::to_value(SignedBlock::HttpOnlyDownloads {
+                path: "mods/a.jar".into()
+            })
+            .unwrap(),
+            serde_json::json!({ "kind": "http_only_downloads", "path": "mods/a.jar" })
         );
     }
 

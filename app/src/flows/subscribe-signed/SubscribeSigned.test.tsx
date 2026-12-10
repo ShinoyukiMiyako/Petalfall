@@ -287,6 +287,20 @@ describe("SubscribeSigned 首次订阅确认页", () => {
     expect(text).not.toContain("不再提示");
   });
 
+  it("后端已遮的冒充字样在确认页显示为全角「＊」", async () => {
+    const preview = makePreview({
+      pack: { id: "lotus", name: "＊＊官方莲花服", summary: "联机专用", homepage: "https://lotus.example.org" },
+      servers: [{ name: "＊＊＊＊＊＊＊＊＊ ＊＊主服", address: "play.lotus.example.org" }],
+    });
+    ipc.overrides.set("preview_signed_subscription", () => preview);
+    await mountSubscribe();
+
+    const text = dialog().textContent ?? "";
+    expect(text).toContain("＊＊官方莲花服");
+    expect(text).toContain("＊＊＊＊＊＊＊＊＊ ＊＊主服");
+    expect(text).not.toContain("**");
+  });
+
   it("HTTP 与局域网场景照实标出「不加密」「局域网」与完整不加密警告；未核对 Modrinth 与过期同时提示", async () => {
     const preview = makePreview({
       manifest_url: "http://192.168.1.25:8080/manifest.json",
