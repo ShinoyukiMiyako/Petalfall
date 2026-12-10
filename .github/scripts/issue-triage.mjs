@@ -1,0 +1,190 @@
+// 由 .github/workflows/issue-triage.yml 加载。工作流只从默认分支取这个文件。
+
+import { hasWriteAccess } from './pr-intake.mjs';
+import { syncLabels } from './pr-labels.mjs';
+
+export const TRIAGE_COMMAND = '/triage';
+
+export const TRIAGE_LABEL = {
+  triaged: '已预诊',
+  needsInfo: '待补充信息',
+  duplicate: '疑似重复',
+};
+
+// 仓库里的标签照这张表建：接口给 issue 加一个不存在的标签时会当场建一个没有颜色和说明的。
+export const TRIAGE_LABEL_DEFINITIONS = [
+  { name: TRIAGE_LABEL.triaged, color: '0e8a16', description: 'Claude 已经做过预诊' },
+  { name: TRIAGE_LABEL.needsInfo, color: 'fbca04', description: '预诊认为还缺排查要用的信息' },
+  { name: TRIAGE_LABEL.duplicate, color: 'cfd3d7', description: '预诊认为与已有的 issue 重复' },
+];
+
+// 自动预诊花的是维护者自己的 Claude 额度，而 issue 谁都能开。从这个 issue 的创建时间往前数 24 小时，
+// 外人新开的 issue 已经有这么多个时，后面的不再自动预诊，维护者仍可以逐个发 /triage。
+// 数的是开出来的 issue，不是预诊成功的：还在跑的、中途失败的都占名额，同时涌进来的一批也互相看得见。
+export const DAILY_LIMIT = 20;
+// 同一个人的上限，免得一个账号占满当天的名额。
+export const AUTHOR_DAILY_LIMIT = 3;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAINTAINER_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+
+// 预诊交回的结构化结果，工作流经 --json-schema 交给 Claude。预诊作业里的 Claude 没有任何能写的工具：
+// 评论与标签都由后面的作业照这份结果发出，标签只按这里的布尔值和编号来加。
+export const TRIAGE_SCHEMA = {
+  type: 'object',
+  properties: {
+    needs_info: { type: 'boolean' },
+    duplicate_of: { type: 'array', items: { type: 'integer', minimum: 1 }, maxItems: 3 },
+    comment: { type: 'string' },
+  },
+  required: ['needs_info', 'duplicate_of', 'comment'],
+  additionalProperties: false,
+};
+
+// 这个 issue 之前 24 小时里外人开的 issue。
+async function earlierOutsideIssues(github, repository, issue) {
+  const since = new Date(Date.parse(issue.created_at) - DAY_MS).toISOString();
+  // since 按更新时间筛，早先开的 issue 最近有动静也会进来，再按创建时间滤一遍。接口把 PR 也当 issue 给。
+  const issues = await github.paginate(github.rest.issues.listForRepo, {
+    ...repository,
+    state: 'all',
+    since,
+    per_page: 100,
+  });
+  return issues.filter(
+    (other) =>
+      other.pull_request === undefined &&
+      other.number < issue.number &&
+      Date.parse(other.created_at) >= Date.parse(since) &&
+      other.user?.type !== 'Bot' &&
+      !MAINTAINER_ASSOCIATIONS.has(other.author_association),
+  );
+}
+
+// 两种触发：没有写权限的人新开 issue 时自动预诊；有写权限的人在 issue 下评论 /triage 时再预诊一次。
+export async function runTriageGate({ github, context, core }) {
+  const repository = context.repo;
+  const { issue } = context.payload;
+  core.setOutput('proceed', 'false');
+
+  if (issue.pull_request !== undefined) {
+    return { state: 'ignored' };
+  }
+
+  if (context.eventName === 'issue_comment') {
+    const { comment } = context.payload;
+    if (comment.body.trim() !== TRIAGE_COMMAND) {
+      return { state: 'ignored' };
+    }
+    // 没有写权限的人发这条指令不回应：回一句，就等于谁都能让机器人在 issue 下发评论。
+    if (!(await hasWriteAccess(github, repository, comment.user.login))) {
+      core.info(`${TRIAGE_COMMAND} 的发出者没有写权限，不回应`);
+      return { state: 'ignored' };
+    }
+    if (issue.state !== 'open') {
+      const reason = '这个 issue 已经关闭，不再预诊。';
+      await github.rest.issues.createComment({ ...repository, issue_number: issue.number, body: reason });
+      core.info(`issue #${issue.number} 不预诊：${reason}`);
+      return { state: 'refused', reason };
+    }
+  } else if (context.eventName === 'issues' && context.payload.action === 'opened') {
+    // 维护者自己开的 issue（路线图、待办这类）不是来求助的，不自动预诊；要预诊时发指令。
+    if (issue.user.type === 'Bot' || (await hasWriteAccess(github, repository, issue.user.login))) {
+      return { state: 'ignored' };
+    }
+    const earlier = await earlierOutsideIssues(github, repository, issue);
+    const total = earlier.length;
+    const byAuthor = earlier.filter((other) => other.user?.login === issue.user.login).length;
+    if (total >= DAILY_LIMIT || byAuthor >= AUTHOR_DAILY_LIMIT) {
+      core.warning(
+        `issue #${issue.number} 不自动预诊：此前 24 小时外人已新开 ${total} 个 issue（上限 ${DAILY_LIMIT}），` +
+          `其中同一作者 ${byAuthor} 个（上限 ${AUTHOR_DAILY_LIMIT}）`,
+      );
+      return { state: 'limited', total, byAuthor };
+    }
+  } else {
+    return { state: 'ignored' };
+  }
+
+  core.setOutput('proceed', 'true');
+  core.setOutput('number', String(issue.number));
+  core.setOutput('schema', JSON.stringify(TRIAGE_SCHEMA));
+  return { state: 'proceed', number: issue.number };
+}
+
+// 评论的标题与说明由这里加，不出自模型。说明放在正文前面：正文里即使有没闭合的代码块，也吞不掉它。
+export const TRIAGE_HEADING = '## 预诊';
+export const TRIAGE_NOTICE =
+  '> 以下是 Claude 根据 issue 的内容、附带的诊断包和仓库代码自动给出的初步分析，可能有误，以维护者的回复为准。';
+// 预诊规范要求正文不超过 3000 字。超出这个数的不发：多半是把日志整段抄了进来。
+export const COMMENT_LIMIT = 8000;
+
+// 评论里可以点开的地址只有本仓库与官网。
+const OFFICIAL_SITE = 'petalfall.org';
+const ZERO_WIDTH_SPACE = '\u200b';
+
+// 正文出自模型，模型读的是谁都能写的 issue。发出之前，把能打扰到别人、能冒充别人、能把读者引到别处的写法都拆掉，
+// 做法是在关键字符后面垫一个零宽空格，文字照样读得到，只是不再生效：
+// @某人不再通知到人；HTML 标签与注释按字面显示；图片退成普通文字；别的仓库的 issue 引用不再在对方那里留下记录；
+// 本仓库与官网之外的地址点不开。
+// 不去分辨哪一段是代码：看起来像代码的写法与 GitHub 实际当成代码的并不总是一致（行中间的围栏、转义的反引号、
+// HTML 块里的围栏），分辨错一处就漏出一处。零宽空格在代码块里同样不显示，日志摘录读起来不受影响。
+export function sanitizeComment(markdown, repository) {
+  const own = `github.com/${repository.owner}/${repository.repo}`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const allowed = new RegExp(`^(?:${own}|${OFFICIAL_SITE.replace('.', '\\.')})(?:[/?#]|$)`, 'i');
+  return (
+    markdown
+      // 字符实体先拆：&#64; 这类写法渲染时会还原成 @、#，不拆的话下面几条都能被它绕过去。
+      .replace(/&(?=#?[A-Za-z0-9]+;)/g, `&${ZERO_WIDTH_SPACE}`)
+      .replace(/@(?=[A-Za-z0-9])/g, `@${ZERO_WIDTH_SPACE}`)
+      .replace(/<(?=[A-Za-z/!?])/g, `<${ZERO_WIDTH_SPACE}`)
+      .replace(/!(?=\[)/g, `!${ZERO_WIDTH_SPACE}`)
+      .replace(/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)(?=#\d)/g, `$1${ZERO_WIDTH_SPACE}`)
+      .replace(/\bwww\.(?=[A-Za-z0-9])/gi, (match) => `${match}${ZERO_WIDTH_SPACE}`)
+      // 地址拆在协议名里面：垫在主机名前面不管用，浏览器解析主机名时会把零宽空格丢掉，链接照样点得开。
+      .replace(/\b([A-Za-z])([A-Za-z0-9+.-]*:\/\/)(?=(\S*))/g, (match, first, tail, rest) =>
+        /^https?:\/\/$/i.test(match) && allowed.test(rest) ? match : `${first}${ZERO_WIDTH_SPACE}${tail}`,
+      )
+      // 不写协议、以 // 开头的地址同样会跳到别的主机。
+      .replace(/(?<![:/])\/\/(?=[A-Za-z0-9])/g, `/${ZERO_WIDTH_SPACE}/`)
+  );
+}
+
+export async function applyTriageOutcome({ github, context, core, number, output }) {
+  if (output === '') {
+    throw new Error('预诊没有交回结果，评论没有发出；原因见预诊作业的日志');
+  }
+  const result = JSON.parse(output);
+  const duplicates = result.duplicate_of;
+  if (
+    typeof result.needs_info !== 'boolean' ||
+    !Array.isArray(duplicates) ||
+    duplicates.length > 3 ||
+    !duplicates.every((other) => Number.isInteger(other) && other > 0 && other !== number) ||
+    typeof result.comment !== 'string' ||
+    result.comment.trim() === '' ||
+    result.comment.length > COMMENT_LIMIT
+  ) {
+    throw new Error(`预诊交回的结果不合约定：${output.slice(0, 500)}`);
+  }
+
+  const repository = context.repo;
+  const body = [TRIAGE_HEADING, TRIAGE_NOTICE, sanitizeComment(result.comment.trim(), repository)].join('\n\n');
+  await github.rest.issues.createComment({ ...repository, issue_number: number, body });
+
+  const want = new Set([TRIAGE_LABEL.triaged]);
+  if (result.needs_info) {
+    want.add(TRIAGE_LABEL.needsInfo);
+  }
+  if (duplicates.length > 0) {
+    want.add(TRIAGE_LABEL.duplicate);
+  }
+  const labels = await github.paginate(github.rest.issues.listLabelsOnIssue, {
+    ...repository,
+    issue_number: number,
+    per_page: 100,
+  });
+  const current = new Set(labels.map((label) => label.name));
+  await syncLabels(github, repository, number, current, want, new Set(Object.values(TRIAGE_LABEL)));
+  core.info(`issue #${number}：${[...want].join('、')}`);
+  return { labels: [...want] };
+}

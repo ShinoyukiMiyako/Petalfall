@@ -1,0 +1,43 @@
+name: 贡献提案
+description: 打算提交 PR 之前，先在这里说明要改什么、怎么改
+body:
+  - type: markdown
+    attributes:
+      value: |
+        每个 PR 都要关联一个打开着的 issue。新功能和改动较大的修复，请先在这里说明打算怎么做，等维护者回应后再动手，免得写完才发现方向不合适。规则见 [CONTRIBUTING.md](https://github.com/ShinoyukiMiyako/Petalfall/blob/dev/CONTRIBUTING.md) 的「提交 PR 之前」。
+
+        已经有对应的错误报告或功能建议时，不用再开这一类，直接在那个 issue 下说明你的改法即可。
+
+        提交后会由 Claude 自动做一次预诊并回复初步分析：issue 的内容会交给 Anthropic 的模型处理。预诊可能有误，以维护者的回复为准。
+  - type: textarea
+    id: what
+    attributes:
+      label: 要改什么
+      description: 要解决的问题，或者要加的功能。
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: 打算怎么改
+      description: 涉及哪些目录或模块，大致的做法。会改动落盘的文件格式、联网访问的地址或界面文案的话，请一并写明。
+    validations:
+      required: true
+  - type: dropdown
+    id: size
+    attributes:
+      label: 预计规模
+      description: 一个 PR 的上限是 30 个文件、1500 行（增删合计，不算锁文件），超过的要拆成几个 PR。
+      options:
+        - 不超过上限
+        - 会超过，需要先商量怎么拆
+        - 还不确定
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我读过 CONTRIBUTING.md，知道首次贡献要先签署 CLA
+          required: true

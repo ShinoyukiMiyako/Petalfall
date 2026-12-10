@@ -1,0 +1,164 @@
+name: Issue 预诊
+
+# 没有写权限的人新开 issue 时自动预诊一次；维护者在 issue 下评论 /triage 可以再预诊一次。两种事件都只取默认分支上的工作流文件与脚本。
+# issue 的文字谁都能写。所以预诊作业里的 Claude 只有读权限，没有任何能写、能执行、能联网的工具，只交回一份结构化结果；
+# 评论与标签由后面的作业照这份结果发出。
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  gate:
+    name: 核对预诊条件
+    # 先在表达式里筛掉绝大多数事件，不为每条评论都起一台机器。作者与发指令的人有没有写权限、当天的次数由脚本查。
+    if: >-
+      (github.event_name == 'issues' && github.event.issue.user.type != 'Bot') ||
+      (github.event_name == 'issue_comment' && !github.event.issue.pull_request && startsWith(github.event.comment.body, '/triage'))
+    # 自托管机在内网，外人能触发的作业绝不能落到上面。
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      proceed: ${{ steps.gate.outputs.proceed }}
+      number: ${{ steps.gate.outputs.number }}
+      schema: ${{ steps.gate.outputs.schema }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - id: gate
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { runTriageGate } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/issue-triage.mjs`);
+            await runTriageGate({ github, context, core });
+
+  triage:
+    name: Claude 预诊
+    needs: gate
+    if: needs.gate.outputs.proceed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # 同一个 issue 不并行预诊，否则两次运行各发一条评论。
+    concurrency:
+      group: issue-triage-${{ needs.gate.outputs.number }}
+    # 这个作业的令牌只读，也不换 Claude 应用的令牌：读过 issue 的 Claude 手里没有任何能写仓库的凭据。
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      result: ${{ steps.claude.outputs.structured_output }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      # Claude 没有执行命令的工具，要读的材料先在这里取好。原始数据放在工作区之外，下一步筛过之后才进工作区。
+      - name: 取 issue 与仓库里已有的 issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ needs.gate.outputs.number }}
+        run: |
+          gh issue view "$NUMBER" --json number,title,body,author,labels,createdAt,comments > "$RUNNER_TEMP/issue.json"
+          gh issue list --state all --limit 300 --json number,title,state,stateReason,labels > "$RUNNER_TEMP/issues.json"
+
+      # 只留 issue 作者与维护者写的内容，别的 issue 只留标题；附件是作者传的，脚本只认诊断包的条目名、在内存里解压并限制大小。
+      # 这一步不带任何令牌。
+      - name: 备好预诊要读的材料
+        run: node .github/scripts/issue-bundle.mjs "$RUNNER_TEMP/issue.json" "$RUNNER_TEMP/issues.json" triage
+
+      - name: 读入预诊规范
+        id: prompt
+        run: |
+          {
+            echo 'text<<ISSUE_TRIAGE_PROMPT_END'
+            cat .github/issue-triage-prompt.md
+            echo 'ISSUE_TRIAGE_PROMPT_END'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: 预诊
+        id: claude
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          # 与 PR 审查用同一份凭据，两种配哪一个都行。
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # 这个 Action 默认只让有写权限的人触发。开 issue 的人没有写权限，放行的前提是上面的做法：
+          # 传给它的是这个作业自己的只读令牌，不是 Claude 应用的令牌；下面也没有放行任何工具。
+          github_token: ${{ github.token }}
+          allowed_non_write_users: '*'
+          # 读文件的工具只能读工作区里的文件，机器上别处的文件（含进程的环境变量）一律读不到。
+          settings: |
+            {"permissions": {"blockReadsOutsideWorkingDirectories": true}}
+          prompt: |
+            REPO: ${{ github.repository }}
+            ISSUE NUMBER: ${{ needs.gate.outputs.number }}
+
+            ${{ steps.prompt.outputs.text }}
+          # default 模式下没有放行的调用一律拒绝，读文件与搜索在工作区内不需要放行。能写、能执行、能联网的工具再明确禁掉一遍；
+          # 派子代理的工具不需要放行就能用，一并禁掉，轮数上限才管得住一次预诊的用量。
+          claude_args: |
+            --model sonnet
+            --permission-mode default
+            --max-turns 80
+            --disallowedTools "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Agent,Task"
+            --json-schema '${{ needs.gate.outputs.schema }}'
+
+      # Action 默认不把会话内容写进日志。这里只列调用了哪些工具、哪些调用出错：预诊没交回结果时，不必改工作流就能看出卡在哪。
+      # 摘要打不出来不算预诊失败，所以不让它挡住后面的作业。工具的参数出自模型，里面的换行先压成空格：
+      # 运行机把日志里另起一行的 ::命令:: 当成工作流命令执行。
+      - name: 预诊过程摘要
+        if: always() && steps.claude.outputs.execution_file != ''
+        continue-on-error: true
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          jq -rs 'flatten(1) | .[] |
+            if .type == "assistant" then
+              (.message.content[]? | select(.type == "tool_use") |
+                "调用 \(.name) \(.input.command // .input.file_path // .input.path // .input.pattern // "" | tostring | .[0:200] | gsub("[\r\n]+"; " "))")
+            elif .type == "user" then
+              (.message.content[]? | select(.type == "tool_result" and .is_error == true) |
+                "  出错 \(.content | tostring | .[0:300] | gsub("[\r\n]+"; " "))")
+            elif .type == "result" then
+              "结束 \(.subtype)，共 \(.num_turns) 轮，被拒的调用 \(.permission_denials | length) 次"
+            else empty end' "$EXECUTION_FILE"
+
+  report:
+    name: 发出预诊结果
+    needs: [gate, triage]
+    # 另起一个作业：这里执行默认分支上的脚本，只有它拿着能写 issue 的令牌，不与读过 issue 的那个工作区共用一台机器。
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          ISSUE_NUMBER: ${{ needs.gate.outputs.number }}
+          TRIAGE_RESULT: ${{ needs.triage.outputs.result }}
+        with:
+          script: |
+            const { applyTriageOutcome } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/issue-triage.mjs`);
+            await applyTriageOutcome({
+              github,
+              context,
+              core,
+              number: Number(process.env.ISSUE_NUMBER),
+              output: process.env.TRIAGE_RESULT,
+            });
