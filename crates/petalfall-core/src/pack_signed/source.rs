@@ -24,7 +24,8 @@ use petalfall_modpack::sync_manifest::{
 use reqwest::Url;
 
 use super::classify::{
-    FileSource, check_signed_manifest, host_policy_for, is_restricted_curseforge,
+    FileSource, check_signed_manifest, first_http_only_file, host_policy_for,
+    is_restricted_curseforge, manifest_allows_http, usable_download_urls,
 };
 use super::identity::{self, IdentityVerdict};
 use super::{
@@ -245,8 +246,8 @@ pub(crate) fn is_builtin_platform_host(host: &str) -> bool {
         .any(|known| known.eq_ignore_ascii_case(host))
 }
 
-/// 列出本次清单中需要玩家确认的新主机（含 `moved_to` 迁址目标、未在 `confirmed_hosts`/平台主机/当前清单主机中的文件主机，
-/// 以及在 HTTPS 订阅下出现从 `https://` 降级为 `http://` 的已确认主机）。
+/// 列出本次清单中需要玩家确认的新主机（含 `moved_to` 迁址目标与未在 `confirmed_hosts`/平台主机/当前清单主机中的文件主机）。
+/// 文件主机只按实际会请求的地址算：HTTPS 清单下的 http 地址不会被请求，不进确认。
 pub(crate) fn detect_new_hosts(
     binding: &SignedBinding,
     manifest: &SyncManifest,
@@ -276,10 +277,9 @@ pub(crate) fn detect_new_hosts(
         });
     }
 
-    // 汇总文件主机与加密状态：
-    // - 未确认的新主机一律列出；
-    // - 在 HTTPS 清单下，即使是已确认主机，若下载地址或 files_base 降级为 http:// 也触发确认。
+    // 汇总未确认的新文件主机与加密状态。HTTPS 清单下的 http 地址（含 http 的 files_base）不会被请求，不进确认。
     let manifest_is_https = manifest_url.scheme().eq_ignore_ascii_case("https");
+    let allow_http = manifest_allows_http(manifest_url);
     let selected_groups = effective_selected_groups(binding, manifest);
     let selected_set: BTreeSet<&str> = selected_groups.iter().map(String::as_str).collect();
     let mut file_hosts: BTreeMap<String, bool> = BTreeMap::new();
@@ -297,9 +297,7 @@ pub(crate) fn detect_new_hosts(
         };
         let lower = host.to_ascii_lowercase();
         let encrypted = url.scheme().eq_ignore_ascii_case("https");
-        let downgraded_http = manifest_is_https && !encrypted;
-        let is_new = !allowed.contains(&lower) && !is_builtin_platform_host(&lower);
-        if is_new || downgraded_http {
+        if !allowed.contains(&lower) && !is_builtin_platform_host(&lower) {
             file_hosts
                 .entry(lower)
                 .and_modify(|enc| *enc &= encrypted)
@@ -307,7 +305,9 @@ pub(crate) fn detect_new_hosts(
         }
     };
 
-    if let Some(base) = &manifest.files_base {
+    if let Some(base) = &manifest.files_base
+        && (allow_http || base.scheme().eq_ignore_ascii_case("https"))
+    {
         record_url(base);
     }
 
@@ -317,7 +317,7 @@ pub(crate) fn detect_new_hosts(
         {
             continue;
         }
-        for url in file.candidate_urls(manifest.files_base.as_ref()) {
+        for url in usable_download_urls(file, manifest.files_base.as_ref(), manifest_url) {
             record_url(&url);
         }
     }
@@ -338,7 +338,7 @@ pub(crate) fn detect_new_hosts(
 /// 构造本次下载文件所用的 [`HostPolicy`]：
 /// - `allow_lan` 严格取自 `binding.allow_lan`，绝不因清单中的任意文件地址或 `files_base` 放大为全局局域网权限；
 /// - `allow_http` 严格取自 `manifest_url` 协议（HTTPS 清单绝不放开明文降级）；
-/// - 仅在 `include_new_hosts == true` 时附加已选可选组文件所用的主机，忽略未选可选组。
+/// - 仅在 `include_new_hosts == true` 时附加已选可选组文件实际会请求的地址所用的主机，忽略未选可选组。
 pub(crate) fn host_policy_for_manifest(
     manifest_url: &Url,
     binding: &SignedBinding,
@@ -354,7 +354,7 @@ pub(crate) fn host_policy_for_manifest(
             {
                 continue;
             }
-            for url in file.candidate_urls(manifest.files_base.as_ref()) {
+            for url in usable_download_urls(file, manifest.files_base.as_ref(), manifest_url) {
                 if let Some(host) = url.host_str()
                     && !extra_hosts.iter().any(|h| h.eq_ignore_ascii_case(host))
                 {
@@ -378,7 +378,7 @@ pub(crate) fn host_policy_with_confirmed_hosts(
             extra_hosts.push(host.to_ascii_lowercase());
         }
     }
-    let allow_http = manifest_url.scheme().eq_ignore_ascii_case("http");
+    let allow_http = manifest_allows_http(manifest_url);
     let allow_lan = binding.allow_lan;
     let all_hosts = manifest_url
         .host_str()
@@ -424,6 +424,7 @@ impl Petalfall {
     ///
     /// - 校验服务器地址与受保护路径；
     /// - 按绑定选中可选组（新出现的组按其 `default` 决定）过滤文件；
+    /// - HTTPS 清单下只请求 https 地址，所选内容有文件只给了 http 地址时报 [`SignedSyncError::HttpOnlyDownloads`]；
     /// - 所选内容有受限的 CurseForge 文件而对应设置关着时报 [`SignedSyncError::RestrictedFilesDisabled`]；
     /// - 向 Modrinth 与 CurseForge 核对文件来源，区分 `Platform` 与 `Owner`；
     /// - 组装受控下载策略 [`HostPolicy`] 与 `Checksum::sha256` 期望条目。
@@ -441,6 +442,12 @@ impl Petalfall {
 
         let selected_groups = effective_selected_groups(binding, manifest);
         let selected_set: BTreeSet<&str> = selected_groups.iter().map(String::as_str).collect();
+        if let Some(path) = first_http_only_file(manifest, &manifest_url, &selected_set) {
+            return Err(SignedSyncError::HttpOnlyDownloads {
+                path: path.to_owned(),
+            }
+            .into());
+        }
         if let Some(count) = self.restricted_curseforge_blocked(manifest, &selected_set) {
             return Err(SignedSyncError::RestrictedFilesDisabled { count }.into());
         }
@@ -460,11 +467,11 @@ impl Petalfall {
             {
                 continue;
             }
-            let urls: Vec<String> = file
-                .candidate_urls(manifest.files_base.as_ref())
-                .into_iter()
-                .map(|url| url.to_string())
-                .collect();
+            let urls: Vec<String> =
+                usable_download_urls(file, manifest.files_base.as_ref(), &manifest_url)
+                    .into_iter()
+                    .map(|url| url.to_string())
+                    .collect();
             files.push(DesiredFile {
                 key: PathKey::of(file.path.as_str()),
                 path: file.path.clone(),
@@ -886,11 +893,19 @@ impl Petalfall {
         let version_label = signed_version_label(&target_signed.manifest);
 
         // 要在算计划之前拦：计划里的期望状态会因同一原因报错，走到下面就只剩一条笼统的「未能核对」。
+        // 只给了 http 地址的文件确认了主机也下载不了，所以先于主机确认拦下，不弹新主机确认。
         let target_groups = effective_selected_groups(&active_binding, &target_signed.manifest);
         let target_set: BTreeSet<&str> = target_groups.iter().map(String::as_str).collect();
-        if let Some(count) =
-            self.restricted_curseforge_blocked(&target_signed.manifest, &target_set)
+        let block = match first_http_only_file(&target_signed.manifest, &manifest_url, &target_set)
         {
+            Some(path) => Some(SignedBlock::HttpOnlyDownloads {
+                path: path.to_owned(),
+            }),
+            None => self
+                .restricted_curseforge_blocked(&target_signed.manifest, &target_set)
+                .map(|count| SignedBlock::RestrictedFilesDisabled { count }),
+        };
+        if let Some(block) = block {
             // 换钥到这里已经落盘，下次检查不会再判出「签名者已更换」；通知不随拦截项带出去就永久丢了。
             return Ok(GateResult {
                 verdict: PackGateVerdict::Confirm {
@@ -901,7 +916,7 @@ impl Petalfall {
                     summary: PlanSummary::default(),
                     signed: Some(SignedCheck {
                         confirm: Vec::new(),
-                        block: Some(SignedBlock::RestrictedFilesDisabled { count }),
+                        block: Some(block),
                         notices,
                     }),
                 },
@@ -1364,9 +1379,11 @@ mod tests {
                     lan: false,
                     role: SignedHostRole::Manifest,
                 },
+                // HTTPS 清单下 http 的 files_base 不会被请求，不算数；这台主机只因在 hosts 里声明才列出，
+                // 对它的请求只会走 https。
                 SignedHostInfo {
                     host: "192.168.1.20".into(),
-                    encrypted: false,
+                    encrypted: true,
                     lan: true,
                     role: SignedHostRole::Files,
                 },
@@ -1377,6 +1394,136 @@ mod tests {
                     role: SignedHostRole::Files,
                 },
             ]
+        );
+
+        // 清单本身走 http 时，http 的 files_base 照常请求，主机标为不加密。
+        let http_url = Url::parse("http://pack.lotus.example.org/manifest.json").unwrap();
+        let http_binding = base_binding(&key.public, &http_url);
+        let http_signed = make_signed(
+            &key,
+            &http_url,
+            json!({
+                "format": "petalfall-sync",
+                "requires": ["sync@1"],
+                "pack": { "id": "lotus", "name": "Lotus" },
+                "release": { "epoch": 1, "serial": 2 },
+                "game": { "minecraft": "1.21.1" },
+                "hosts": ["192.168.1.20"],
+                "files_base": "http://192.168.1.20:8000/files/",
+                "files": [{ "path": "mods/a.jar", "sha256": SHA256_A, "size": 100 }]
+            }),
+        );
+        assert_eq!(
+            detect_new_hosts(&http_binding, &http_signed.manifest, &http_url),
+            vec![SignedHostInfo {
+                host: "192.168.1.20".into(),
+                encrypted: false,
+                lan: true,
+                role: SignedHostRole::Files,
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn build_signed_desired_skips_http_urls_under_https_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let petalfall = facade(dir.path());
+        let key = keypair();
+        let url = Url::parse("https://pack.lotus.example.org/manifest.json").unwrap();
+        let binding = base_binding(&key.public, &url);
+        let manifest_with = |core: serde_json::Value, voice: serde_json::Value| {
+            make_signed(
+                &key,
+                &url,
+                json!({
+                    "format": "petalfall-sync",
+                    "requires": ["sync@1"],
+                    "pack": { "id": "lotus", "name": "Lotus" },
+                    "release": { "epoch": 1, "serial": 2 },
+                    "game": { "minecraft": "1.21.1" },
+                    "hosts": ["cdn.lotus.example.org"],
+                    "groups": [
+                        { "id": "shaders", "name": "光影", "default": false },
+                        { "id": "voice", "name": "语音", "default": false }
+                    ],
+                    "files": [
+                        { "path": "mods/core.jar", "sha256": SHA256_A, "size": 100,
+                          "downloads": core },
+                        { "path": "mods/voice.jar", "sha256": SHA256_B, "size": 40,
+                          "group": "voice", "downloads": voice }
+                    ]
+                }),
+            )
+        };
+        let https_voice = json!(["https://cdn.lotus.example.org/voice.jar"]);
+
+        // 1. 所选内容里的文件只给了 http 地址：确认主机也下载不了，直接报错。
+        let http_only = manifest_with(
+            json!(["http://cdn.lotus.example.org/core.jar"]),
+            https_voice.clone(),
+        );
+        let err = petalfall
+            .build_signed_desired("Lotus", &binding, &http_only, true)
+            .await
+            .expect_err("HTTPS 清单里只给了 http 地址的文件应拒绝");
+        match err {
+            CoreError::SignedSync(SignedSyncError::HttpOnlyDownloads { path }) => {
+                assert_eq!(path, "mods/core.jar");
+            }
+            other => panic!("期望 HttpOnlyDownloads，实际为 {other:?}"),
+        }
+
+        // 2. 同时给了 https 地址：下载列表只剩 https，已确认的主机不再要求确认。
+        let mixed = manifest_with(
+            json!([
+                "http://cdn.lotus.example.org/core.jar",
+                "https://cdn.lotus.example.org/core.jar"
+            ]),
+            https_voice,
+        );
+        let desired = petalfall
+            .build_signed_desired("Lotus", &binding, &mixed, true)
+            .await
+            .unwrap();
+        let core = desired
+            .files
+            .iter()
+            .find(|f| f.path.as_str() == "mods/core.jar")
+            .expect("mods/core.jar 应在期望状态里");
+        match &core.fetch {
+            FileFetch::Guarded { urls, .. } => {
+                assert_eq!(
+                    urls,
+                    &vec!["https://cdn.lotus.example.org/core.jar".to_owned()]
+                );
+            }
+            other => panic!("期望 FileFetch::Guarded，实际为 {other:?}"),
+        }
+        assert!(
+            desired
+                .signed
+                .as_ref()
+                .unwrap()
+                .confirmed_hosts_add
+                .is_empty()
+        );
+
+        // 3. 只给了 http 地址的文件在没选的组里：照常构建，期望状态里没有它。
+        let unselected = manifest_with(
+            json!(["https://cdn.lotus.example.org/core.jar"]),
+            json!(["http://cdn.lotus.example.org/voice.jar"]),
+        );
+        let desired = petalfall
+            .build_signed_desired("Lotus", &binding, &unselected, true)
+            .await
+            .unwrap();
+        assert_eq!(
+            desired
+                .files
+                .iter()
+                .map(|f| f.path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["mods/core.jar"]
         );
     }
 
@@ -1586,7 +1733,7 @@ mod tests {
     }
 
     #[test]
-    fn host_policy_and_new_hosts_prevent_lan_escalation_http_downgrade_and_unselected_group_leak() {
+    fn host_policy_and_new_hosts_skip_http_under_https_and_prevent_lan_and_group_leak() {
         let key = keypair();
         let url = Url::parse("https://pack.lotus.example.org/manifest.json").unwrap();
         let binding = base_binding(&key.public, &url);
@@ -1622,13 +1769,15 @@ mod tests {
             }),
         );
 
-        // 1. 已确认主机从 https 降级为 http 也必须触发新主机/降级确认。
+        // 1. HTTPS 清单下的 http 地址不会被请求，已确认主机出现 http 地址也不进确认，更不会标成不加密。
         let hosts = detect_new_hosts(&binding, &signed.manifest, &url);
         assert!(
-            hosts.iter().any(|h| h.host == "cdn.lotus.example.org"
-                && !h.encrypted
-                && h.role == SignedHostRole::Files),
-            "已确认主机降级为 http 必须触发确认：{hosts:?}"
+            hosts.iter().all(|h| h.host != "cdn.lotus.example.org"),
+            "已确认主机的 http 地址不应触发确认：{hosts:?}"
+        );
+        assert!(
+            hosts.iter().all(|h| h.encrypted),
+            "HTTPS 清单下不应列出不加密的主机：{hosts:?}"
         );
 
         // 2. HostPolicy：allow_lan 严格取 binding.allow_lan (false)，allow_http 严格取 manifest_url 协议 (false)，

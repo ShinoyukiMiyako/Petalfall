@@ -53,6 +53,19 @@ describe("SignedSyncNotice", () => {
     expect(block?.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("warn");
   });
 
+  it("拦截项：下载地址不加密 — 写明只给了 http 地址的文件路径，路径经过过滤，色调为 danger", () => {
+    const el = show({ confirm: [], block: { kind: "http_only_downloads", path: "mods/a.jar" }, notices: [] });
+    const block = el.querySelector('[data-signed-block="http_only_downloads"]');
+    expect(block?.textContent).toBe(
+      "整合包清单使用 HTTPS，但文件「mods/a.jar」只提供不加密的 http 下载地址。HTTPS 订阅不会以不加密的方式下载文件，未应用本次更新。请联系服主改用 HTTPS 地址。",
+    );
+    expect(block?.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("danger");
+
+    const disguised = show({ confirm: [], block: { kind: "http_only_downloads", path: "mods/aka.ms/login.jar" }, notices: [] });
+    expect(disguised.textContent ?? "").not.toContain("aka.ms");
+    expect(disguised.textContent ?? "").toContain(THIRD_PARTY_COPY.hidden);
+  });
+
   it("确认理由：渲染新增主机（含加密、不加密与局域网标记及不加密警示）、游戏版本变更与每次先问模式", () => {
     const el = show({
       confirm: [

@@ -140,16 +140,22 @@ function restrictedFilesBlock(status: SignedStatusDto): SignedBlock | null {
   return { kind: "restricted_files_disabled", count: MOCK_RESTRICTED_UNGROUPED_FILES + grouped };
 }
 
+/** 陈列用：清单地址含 http-only 的订阅在有新版本待同步时，视作这一版把一个文件的下载地址改成了 http。 */
+function httpOnlyBlock(status: SignedStatusDto): SignedBlock | null {
+  if (!status.manifest_url.toLowerCase().includes("http-only")) return null;
+  return { kind: "http_only_downloads", path: "mods/lotus-tweaks-1.2.0.jar" };
+}
+
 function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | null {
   const status = mockSignedStatus(id);
   if (status === null) return null;
   const serial = status.seen_serial ?? status.applied_serial ?? 1;
   const versionId = `signed-${status.epoch}-${serial}`;
   const versionLabel = status.seen_version ?? `#${serial}`;
-  // 与后端一致：只在确有内容要同步、且不是仅本地检查时才判这一项。
+  // 与后端一致：只在确有内容要同步、且不是仅本地检查时才判这两项，只给了 http 地址的文件先于受限文件判。
   if (status.state === "update_available" && mode === "full") {
-    const restricted = restrictedFilesBlock(status);
-    if (restricted !== null) {
+    const block = httpOnlyBlock(status) ?? restrictedFilesBlock(status);
+    if (block !== null) {
       return {
         kind: "confirm",
         version_id: versionId,
@@ -157,7 +163,7 @@ function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | 
         plan_digest: "",
         reasons: [],
         summary: EMPTY_SIGNED_SUMMARY,
-        signed: { confirm: [], block: restricted, notices: [] },
+        signed: { confirm: [], block, notices: [] },
       };
     }
   }

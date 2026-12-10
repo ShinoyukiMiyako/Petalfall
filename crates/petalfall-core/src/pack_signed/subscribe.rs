@@ -33,7 +33,8 @@ use reqwest::Url;
 use sha2::{Digest as _, Sha256};
 
 use super::classify::{
-    FileSource, check_signed_manifest, host_policy_for, is_restricted_curseforge,
+    FileSource, check_signed_manifest, first_http_only_file, host_policy_for,
+    is_restricted_curseforge, manifest_allows_http,
 };
 use super::link::{SubscriptionLink, parse_subscription_link};
 use super::{
@@ -373,6 +374,15 @@ impl Petalfall {
         let suggested_name =
             suggest_instance_name_from_pack(&signed.manifest.pack.name, &signed.manifest.pack.id);
         check_signed_manifest(&signed.manifest, &suggested_name)?;
+        // 必选的文件（不属于任何可选组）下载不了时，确认页没有意义；可选组里的到建实例之前按所选内容再查。
+        if let Some(path) =
+            first_http_only_file(&signed.manifest, &parsed.manifest_url, &BTreeSet::new())
+        {
+            return Err(SignedSyncError::HttpOnlyDownloads {
+                path: path.to_owned(),
+            }
+            .into());
+        }
         let classified = self.classify_signed_files(&signed.manifest).await?;
         let hosts = collect_preview_hosts(&parsed.manifest_url, &signed.manifest, allow_lan).await;
         Ok(build_preview(
@@ -425,6 +435,12 @@ impl Petalfall {
         let groups = validate_selected_groups(manifest, &request.groups)?;
         // 在建实例目录之前拦：放到首次对齐里，原版与加载器已经装完，失败还要删掉整个实例。
         let selected: BTreeSet<&str> = groups.iter().map(String::as_str).collect();
+        if let Some(path) = first_http_only_file(manifest, &parsed.manifest_url, &selected) {
+            return Err(SignedSyncError::HttpOnlyDownloads {
+                path: path.to_owned(),
+            }
+            .into());
+        }
         if let Some(count) = self.restricted_curseforge_blocked(manifest, &selected) {
             return Err(SignedSyncError::RestrictedFilesDisabled { count }.into());
         }
@@ -1215,6 +1231,8 @@ async fn collect_preview_hosts(
 ) -> Vec<SignedHostInfo> {
     let manifest_host = normalized_url_host(manifest_url);
     let manifest_https = manifest_url.scheme().eq_ignore_ascii_case("https");
+    // HTTPS 清单下的 http 地址不会被请求，不列出、不标「不加密」，与下载时的主机策略一致。
+    let allow_http = manifest_allows_http(manifest_url);
 
     // 追踪每台非平台主机是否出现过明文 http 或明确的 https 下载地址。
     let mut http_hosts: HashSet<String> = HashSet::new();
@@ -1230,6 +1248,7 @@ async fn collect_preview_hosts(
     }
 
     if let Some(base) = &manifest.files_base
+        && (allow_http || base.scheme().eq_ignore_ascii_case("https"))
         && let Some(host) = normalized_url_host(base)
     {
         if base.scheme().eq_ignore_ascii_case("https") {
@@ -1244,6 +1263,9 @@ async fn collect_preview_hosts(
 
     for file in &manifest.files {
         for url in &file.downloads {
+            if !allow_http && !url.scheme().eq_ignore_ascii_case("https") {
+                continue;
+            }
             if let Some(host) = normalized_url_host(url) {
                 if url.scheme().eq_ignore_ascii_case("https") {
                     https_hosts.insert(host.clone());
@@ -1301,8 +1323,11 @@ async fn collect_preview_hosts(
 }
 
 /// 收集首次订阅与重新订阅要记进 `confirmed_hosts` 的非平台主机集合（不含清单自身主机）。
+/// 与确认页一致，HTTPS 清单下的 http 地址不会被请求，其主机不因它记入。
 fn collect_confirmed_hosts(manifest_url: &Url, manifest: &SyncManifest) -> Vec<String> {
     let manifest_host = normalized_url_host(manifest_url);
+    let allow_http = manifest_allows_http(manifest_url);
+    let usable = |url: &Url| allow_http || url.scheme().eq_ignore_ascii_case("https");
     let mut set = BTreeSet::new();
     for raw in &manifest.hosts {
         let host = normalize_host_text(raw);
@@ -1314,6 +1339,7 @@ fn collect_confirmed_hosts(manifest_url: &Url, manifest: &SyncManifest) -> Vec<S
         }
     }
     if let Some(base) = &manifest.files_base
+        && usable(base)
         && let Some(host) = normalized_url_host(base)
         && !is_platform_host(&host)
         && manifest_host.as_deref() != Some(host.as_str())
@@ -1322,7 +1348,8 @@ fn collect_confirmed_hosts(manifest_url: &Url, manifest: &SyncManifest) -> Vec<S
     }
     for file in &manifest.files {
         for url in &file.downloads {
-            if let Some(host) = normalized_url_host(url)
+            if usable(url)
+                && let Some(host) = normalized_url_host(url)
                 && !is_platform_host(&host)
                 && manifest_host.as_deref() != Some(host.as_str())
             {
@@ -2953,6 +2980,54 @@ mod tests {
             .find(|h| h.host == "mirror.example.org")
             .expect("应列出 hosts 声明的镜像主机");
         assert!(mirror_https.encrypted);
+    }
+
+    #[tokio::test]
+    async fn collect_hosts_skip_http_urls_under_https_manifest() {
+        let https_url = Url::parse("https://pack.example.org/manifest.json").unwrap();
+        let payload = json!({
+            "format": "petalfall-sync",
+            "requires": ["sync@1"],
+            "pack": { "id": "demo", "name": "示例" },
+            "release": { "epoch": 1, "serial": 1 },
+            "game": { "minecraft": "1.21.1" },
+            "hosts": ["files.example.org"],
+            "files": [{
+                "path": "mods/a.jar",
+                "sha256": "a".repeat(64),
+                "size": 1,
+                "downloads": ["https://files.example.org/a.jar"]
+            }]
+        });
+        let mut manifest =
+            parse_sync_manifest(&serde_json::to_vec(&payload).unwrap(), &https_url).unwrap();
+        // 解析只核对主机是否在表内，不看协议；直接放进 http 地址与 http 基址，只测主机收集这一步。
+        manifest.files[0]
+            .downloads
+            .insert(0, Url::parse("http://mirror.example.org/a.jar").unwrap());
+        manifest.files_base = Some(Url::parse("http://base.example.org/files/").unwrap());
+
+        let hosts = collect_preview_hosts(&https_url, &manifest, false).await;
+        let files = hosts
+            .iter()
+            .find(|h| h.host == "files.example.org")
+            .expect("应列出 https 地址的文件主机");
+        assert!(files.encrypted);
+        assert!(
+            hosts
+                .iter()
+                .all(|h| h.host != "mirror.example.org" && h.host != "base.example.org"),
+            "HTTPS 清单下只用 http 的主机不会被请求，不应列出：{hosts:?}"
+        );
+        assert!(
+            hosts.iter().all(|h| h.encrypted),
+            "HTTPS 清单下不应列出不加密的主机：{hosts:?}"
+        );
+
+        assert_eq!(
+            collect_confirmed_hosts(&https_url, &manifest),
+            vec!["files.example.org".to_owned()]
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

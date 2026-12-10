@@ -127,7 +127,8 @@ export type SignedBlock =
   | { kind: "unknown_signer"; key_id: string | null }
   | { kind: "signer_revoked" }
   | { kind: "needs_newer_launcher"; capabilities: string[] }
-  | { kind: "restricted_files_disabled"; count: number };
+  | { kind: "restricted_files_disabled"; count: number }
+  | { kind: "http_only_downloads"; path: string };
 
 export type SignedNotice =
   | { kind: "unreachable"; serial: number | null; ask: boolean }
@@ -260,6 +261,7 @@ export const PACK_SIGNED_ERROR = {
   hostRefused: "signed_host_refused",
   notSubscribed: "signed_not_subscribed",
   restrictedFilesDisabled: "signed_restricted_files_disabled",
+  httpOnlyDownloads: "signed_http_only_downloads",
   /** 复用既有隔离关闭错误码，不另起重复码。 */
   isolationOff: MODPACK_SYNC_ERROR.isolationOff,
   passphraseWrong: "publisher_passphrase_wrong",

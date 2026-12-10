@@ -314,6 +314,46 @@ pub(crate) fn restricted_curseforge_count(
         .count() as u64
 }
 
+/// 只有清单本身走 http 时才允许请求 http 地址：HTTPS 清单绝不降级为明文下载。
+pub(crate) fn manifest_allows_http(manifest_url: &Url) -> bool {
+    manifest_url.scheme().eq_ignore_ascii_case("http")
+}
+
+/// 订阅端实际会去请求的下载地址：顺序同 [`SyncFile::candidate_urls`]，HTTPS 清单下去掉 http 地址。
+/// 主机确认、确认页的主机列表与下载列表都按它算，确认过的主机才与实际请求的主机一致。
+pub(crate) fn usable_download_urls(
+    file: &SyncFile,
+    files_base: Option<&Url>,
+    manifest_url: &Url,
+) -> Vec<Url> {
+    let allow_http = manifest_allows_http(manifest_url);
+    file.candidate_urls(files_base)
+        .into_iter()
+        .filter(|url| allow_http || url.scheme().eq_ignore_ascii_case("https"))
+        .collect()
+}
+
+/// 所选内容（不属于任何可选组的文件，加上选中可选组里的文件）中第一个一条可用下载地址都没有的文件路径。
+/// 解析清单时已保证每个文件至少有一个候选地址，所以这里只会命中 HTTPS 清单里只给了 http 地址的文件。
+pub(crate) fn first_http_only_file<'a>(
+    manifest: &'a SyncManifest,
+    manifest_url: &Url,
+    selected_groups: &BTreeSet<&str>,
+) -> Option<&'a str> {
+    manifest
+        .files
+        .iter()
+        .filter(|file| {
+            file.group
+                .as_deref()
+                .is_none_or(|group| selected_groups.contains(group))
+        })
+        .find(|file| {
+            usable_download_urls(file, manifest.files_base.as_ref(), manifest_url).is_empty()
+        })
+        .map(|file| file.path.as_str())
+}
+
 /// core 这一层的补充核对：`servers` 的地址过 [`parse_server_address`]，路径过受保护路径判定与大小写折叠去重。
 pub(crate) fn check_signed_manifest(manifest: &SyncManifest, instance_name: &str) -> Result<()> {
     for server in &manifest.servers {
@@ -362,7 +402,7 @@ pub(crate) fn host_policy_for(
     hosts: &[String],
     allow_lan: bool,
 ) -> Arc<HostPolicy> {
-    let allow_http = manifest_url.scheme().eq_ignore_ascii_case("http");
+    let allow_http = manifest_allows_http(manifest_url);
     let all_hosts = manifest_url
         .host_str()
         .map(str::to_owned)
@@ -1161,6 +1201,94 @@ mod tests {
         assert_eq!(
             restricted_curseforge_count(&manifest, &BTreeSet::from(["shaders", "audio"])),
             3
+        );
+    }
+
+    #[test]
+    fn http_download_urls_are_unusable_only_under_https_manifest() {
+        fn manifest_with(
+            manifest_url: &Url,
+            files_base: Option<&str>,
+            files: serde_json::Value,
+        ) -> SyncManifest {
+            let mut payload = json!({
+                "format": "petalfall-sync",
+                "requires": ["sync@1"],
+                "pack": { "id": "lotus-pack", "name": "Lotus Pack" },
+                "release": { "epoch": 1, "serial": 1 },
+                "game": { "minecraft": "1.21.1" },
+                "hosts": ["cdn.example.org"],
+                "groups": [{ "id": "extras", "name": "附加内容" }],
+                "files": files,
+            });
+            if let Some(base) = files_base {
+                payload["files_base"] = json!(base);
+            }
+            parse_sync_manifest(&serde_json::to_vec(&payload).unwrap(), manifest_url).unwrap()
+        }
+
+        let https = Url::parse("https://pack.example.org/manifest.json").unwrap();
+        let http = Url::parse("http://pack.example.org/manifest.json").unwrap();
+        let none: BTreeSet<&str> = BTreeSet::new();
+        let extras = BTreeSet::from(["extras"]);
+
+        // 无组文件只有 http 地址：HTTPS 清单下没有可用地址。
+        let http_only = json!([{ "path": "mods/x.jar", "sha256": SHA256_A, "size": 1,
+            "downloads": ["http://cdn.example.org/x.jar"] }]);
+        let manifest = manifest_with(&https, None, http_only.clone());
+        assert_eq!(
+            first_http_only_file(&manifest, &https, &none),
+            Some("mods/x.jar")
+        );
+        assert!(usable_download_urls(&manifest.files[0], None, &https).is_empty());
+
+        // 同一份清单换成 http 清单地址：http 地址照常可用。
+        let manifest = manifest_with(&http, None, http_only);
+        assert_eq!(first_http_only_file(&manifest, &http, &none), None);
+        assert_eq!(
+            usable_download_urls(&manifest.files[0], None, &http),
+            vec![Url::parse("http://cdn.example.org/x.jar").unwrap()]
+        );
+
+        // 同时给了 https 地址：只剩那条 https，文件照常可用。
+        let manifest = manifest_with(
+            &https,
+            None,
+            json!([{ "path": "mods/x.jar", "sha256": SHA256_A, "size": 1,
+                "downloads": ["http://cdn.example.org/x.jar", "https://cdn.example.org/x.jar"] }]),
+        );
+        assert_eq!(first_http_only_file(&manifest, &https, &none), None);
+        assert_eq!(
+            usable_download_urls(&manifest.files[0], None, &https),
+            vec![Url::parse("https://cdn.example.org/x.jar").unwrap()]
+        );
+
+        // 只有 http 地址的文件在没选的组里不算；选中这个组就算。
+        let manifest = manifest_with(
+            &https,
+            None,
+            json!([
+                { "path": "mods/core.jar", "sha256": SHA256_B, "size": 1,
+                  "downloads": ["https://cdn.example.org/core.jar"] },
+                { "path": "mods/extra.jar", "sha256": SHA256_A, "size": 1, "group": "extras",
+                  "downloads": ["http://cdn.example.org/extra.jar"] }
+            ]),
+        );
+        assert_eq!(first_http_only_file(&manifest, &https, &none), None);
+        assert_eq!(
+            first_http_only_file(&manifest, &https, &extras),
+            Some("mods/extra.jar")
+        );
+
+        // 没有 downloads、只靠 http 的 files_base：同样没有可用地址。
+        let manifest = manifest_with(
+            &https,
+            Some("http://cdn.example.org/files/"),
+            json!([{ "path": "mods/y.jar", "sha256": SHA256_C, "size": 1 }]),
+        );
+        assert_eq!(
+            first_http_only_file(&manifest, &https, &none),
+            Some("mods/y.jar")
         );
     }
 

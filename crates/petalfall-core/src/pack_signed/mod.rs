@@ -143,6 +143,11 @@ pub enum SignedSyncError {
         "此整合包有 {count} 个文件的作者不允许启动器直接下载，同步依赖「自动下载受限的 CurseForge 文件」。请在「设置 → 下载」中开启后重试。"
     )]
     RestrictedFilesDisabled { count: u64 },
+    /// HTTPS 清单绝不降级为明文下载，所选内容里只给了 http 地址的文件一条地址都用不了。
+    #[error(
+        "整合包清单使用 HTTPS，但文件「{path}」只提供不加密的 http 下载地址。HTTPS 订阅不会以不加密的方式下载文件，请联系服主改用 HTTPS 地址。"
+    )]
+    HttpOnlyDownloads { path: String },
 }
 
 fn unknown_signer_message(key_id: Option<&str>) -> String {
