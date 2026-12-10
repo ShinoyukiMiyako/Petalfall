@@ -69,13 +69,13 @@ export function noteBlocks(markdown: string): Block[] {
 export type PluginCallFailure = "timeout" | "memory" | "exception" | "crashed" | "cancelled";
 
 const CALL_FAILURES: ReadonlySet<string> = new Set<PluginCallFailure>(["timeout", "memory", "exception", "crashed", "cancelled"]);
-const DISABLED_REASONS: ReadonlySet<string> = new Set<PluginDisabledReason>(["crashed", "revoked_malicious", "revoked_defect", "needs_newer_launcher", "developer_mode_off", "runtime_off"]);
+const DISABLED_REASONS: ReadonlySet<string> = new Set<PluginDisabledReason>(["crashed", "revoked_malicious", "revoked_defect", "runtime_off"]);
 
 /** 插件卡画不出界面的原因。 */
 export type PanelFailure =
   | { kind: "call"; failure: PluginCallFailure; message?: string }
   | { kind: "invalid_view"; reason: string }
-  /** reason 为 null：用户自己关掉的，或登记表里是本版本不认识的停用原因。 */
+  /** reason 为 null：用户自己关掉的，或没有单独说明的停用原因（关掉开发者模式、本版本不认识的原因）。 */
   | { kind: "disabled"; reason: PluginDisabledReason | null }
   | { kind: "other"; message: string };
 
@@ -87,7 +87,7 @@ function detailOf(error: unknown): Record<string, unknown> {
 
 /**
  * 按后端错误码归类。调用失败的 failure 由后端枚举序列化而来，不认识是违约，直接抛出；停用原因取自登记表，
- * 新版本写进去的原因旧版本不认识，按没有原因处理。
+ * 没有单独说明的原因（关掉开发者模式）与新版本写进去、旧版本不认识的原因，都按没有原因处理。
  */
 export function panelFailureOf(error: unknown): PanelFailure {
   const { code, message } = errorRecord(error);

@@ -13,8 +13,11 @@ export type PluginScreen = "device_code" | "run_command";
 export type PluginStatus = "ok" | "disabled" | "crashed" | "revoked_malicious" | "revoked_defect" | "needs_newer_launcher" | "developer_mode_off" | "runtime_off";
 export type PluginSource = "index" | "package" | "folder";
 export type PluginPermissionKind = "network" | "instances.read" | "notify" | "open_url";
-/** 宿主停用插件的原因：登记表 disabled_reason 的取值，加上远程开关的 runtime_off。 */
-export type PluginDisabledReason = "crashed" | "revoked_malicious" | "revoked_defect" | "needs_newer_launcher" | "developer_mode_off" | "runtime_off";
+/**
+ * 宿主推 disabled 事件时用的、有单独说明的停用原因。关掉开发者模式只写登记表并推 registry_changed；
+ * needs_newer_launcher 只由兼容检查算进概览状态。这两种都不推这个事件。
+ */
+export type PluginDisabledReason = "crashed" | "revoked_malicious" | "revoked_defect" | "runtime_off";
 
 export interface PluginPermissionDto {
   /** 权限键，set_plugin_permission 用它：network:<主机>、open_url:<主机>、instances.read、notify。 */

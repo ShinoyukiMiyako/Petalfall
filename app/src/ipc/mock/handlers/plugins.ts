@@ -717,7 +717,7 @@ function validateView(json: string): PluginViewIssueDto[] {
 export const handlers: MockHandlers = {
   plugin_overview: (): PluginOverviewDto => overview(),
 
-  // 关掉开发者模式时文件夹来源的插件停用，推 disabled；再打开不自动恢复，要用户重新启用
+  // 关掉开发者模式时文件夹来源的插件写上停用原因，只推 registry_changed；再打开不自动恢复，要用户重新启用
   set_plugin_system: (args): PluginOverviewDto => {
     ensureAvailable();
     const enabled = optionalBoolean(args, "enabled", "set_plugin_system");
@@ -728,7 +728,6 @@ export const handlers: MockHandlers = {
         for (const plugin of state.installed.values()) {
           if (plugin.source !== "folder" || plugin.disabledReason !== null) continue;
           plugin.disabledReason = "developer_mode_off";
-          emit({ kind: "disabled", plugin_id: plugin.def.id, plugin_name: plugin.def.name, reason: "developer_mode_off" });
         }
       }
       state.developerMode = developerMode;

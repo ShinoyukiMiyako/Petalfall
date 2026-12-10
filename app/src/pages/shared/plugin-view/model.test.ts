@@ -89,6 +89,8 @@ describe("panelFailureOf", () => {
     expect(panelFailureOf(new IpcError("plugin_disabled", "插件 a 已停用", { id: "a", reason: null }))).toEqual({ kind: "disabled", reason: null });
     // 新版本写进登记表的停用原因，这一版不认识：照样是停用，只是说不出原因
     expect(panelFailureOf(new IpcError("plugin_disabled", "插件 a 已停用", { id: "a", reason: "quarantined" }))).toEqual({ kind: "disabled", reason: null });
+    // 关掉开发者模式写进登记表的原因没有单独的说明，卡片只说已停用
+    expect(panelFailureOf(new IpcError("plugin_disabled", "插件 a 已停用", { id: "a", reason: "developer_mode_off" }))).toEqual({ kind: "disabled", reason: null });
     expect(panelFailureOf(new IpcError("plugin_revoked", "插件 a 已被撤回", { id: "a", malicious: true }))).toEqual({ kind: "disabled", reason: "revoked_malicious" });
     expect(panelFailureOf(new IpcError("plugin_revoked", "插件 a 已被撤回", { id: "a", malicious: false }))).toEqual({ kind: "disabled", reason: "revoked_defect" });
     expect(panelFailureOf(new IpcError("plugin_runtime_off", "插件运行时已被远程停用"))).toEqual({ kind: "disabled", reason: "runtime_off" });
