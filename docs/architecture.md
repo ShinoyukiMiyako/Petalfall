@@ -1271,7 +1271,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 | `finish_modpack_update` | `{ taskId, gameDir, id, mode }`，`mode` 为 `complete` 或 `revert` | 结果，含 `unlinked` | 没有日志报 `modpack_sync_nothing_pending` |
 | `modpack_update_history` | `{ id }` | 更新记录，新的在前 | 没有记录文件时为空 |
 | `clear_modpack_backups` | `{ id, which }`，`which` 为 `pack`、`player` 或 `all` | 清完之后的占用 | 带着日志报 `modpack_sync_pending`：日志的移出位置就在备份区里，清掉就撤不回去了 |
-| `set_modpack_follow_level` | `{ id, level }` | `null` | 这一版只收 `none` 与 `prompt`，本地文件导入的只收 `none` |
+| `set_modpack_follow_level` | `{ id, level }` | `null` | 这一版只收 `none` 与 `prompt`，本地文件导入的只收 `none`；设为 `prompt` 时同时解除暂停（启动前门禁与后台检查只对「自动」看暂停，选「提示」即恢复跟随，整合包卡上「提示」级别暂停时的「恢复跟随」就走这条），`none` 保留暂停 |
 
 `mode`、`which`、`level` 认不出，以及 `auto` 与本地文件导入的实例设 `prompt`，都报 `invalid_argument`（`detail { field, value }`）。三个任务命令带 `gameDir`，开工时当前游戏目录已不是它报 `game_dir_changed`。新版本检查 `check_modpack_update` 仍在 `// -- modpack --` 一块，见「导入与导出整合包」。
 

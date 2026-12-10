@@ -162,6 +162,7 @@ impl Petalfall {
     }
 
     /// 这一版只收「不跟随」与「提示」，本地文件导入的实例只收「不跟随」。
+    /// 设为「提示」时同时解除暂停，「不跟随」保留。
     pub async fn set_modpack_follow_level(&self, id: &str, level: FollowLevel) -> Result<()> {
         let dir = self.existing_instance_dir(id).await?;
         let modpack = require_modpack(&dir, id).await?;
@@ -183,6 +184,11 @@ impl Petalfall {
         }
         update_subscription(&dir, |subscription| {
             subscription.level = Lenient::Known(level);
+            // 启动前门禁和后台检查只对「自动」看暂停，「提示」级别下暂停不起作用，所以选「提示」就是恢复跟随；
+            // 「自动」的暂停由 enable_auto_follow 清
+            if level == FollowLevel::Prompt {
+                subscription.paused = None;
+            }
         })
         .await
     }
@@ -1372,6 +1378,56 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(load_subscription(&local.dir).await.unwrap(), None);
+    }
+
+    /// 「提示」级别下暂停不起作用：设为「提示」就是恢复跟随，清掉暂停、级别不变，下架信号不动；
+    /// 「不跟随」保留暂停。
+    #[tokio::test]
+    async fn choosing_prompt_resumes_following_and_keeps_the_level() {
+        let fx = fixture(OFFLINE).await;
+        write_instance_modpack(&fx.dir, &after_pack())
+            .await
+            .unwrap();
+        let signal = DelistSignal {
+            kind: Lenient::Known(DelistKind::Version),
+            version_id: "Ver2".into(),
+            seen_at: 1_767_229_300_000,
+            extra: Default::default(),
+        };
+        update_subscription(&fx.dir, |subscription| {
+            subscription.level = Lenient::Known(FollowLevel::Prompt);
+            subscription.paused = Some(Pause {
+                reason: Lenient::Known(PauseReason::Rollback),
+                at: 1_767_229_300_000,
+                extra: Default::default(),
+            });
+            subscription.delisted = Some(signal.clone());
+        })
+        .await
+        .unwrap();
+
+        fx.petalfall
+            .set_modpack_follow_level(INSTANCE, FollowLevel::None)
+            .await
+            .unwrap();
+        let stored = load_subscription(&fx.dir).await.unwrap().unwrap();
+        assert_eq!(stored.level, Lenient::Known(FollowLevel::None));
+        assert_eq!(
+            stored.paused.map(|pause| pause.reason),
+            Some(Lenient::Known(PauseReason::Rollback))
+        );
+
+        fx.petalfall
+            .set_modpack_follow_level(INSTANCE, FollowLevel::Prompt)
+            .await
+            .unwrap();
+        let stored = load_subscription(&fx.dir).await.unwrap().unwrap();
+        assert_eq!(stored.level, Lenient::Known(FollowLevel::Prompt));
+        assert_eq!(stored.paused, None);
+        assert_eq!(stored.delisted, Some(signal));
+        let status = fx.petalfall.modpack_sync_status(INSTANCE).await.unwrap();
+        assert_eq!(status.level, FollowLevel::Prompt);
+        assert_eq!(status.paused, None);
     }
 
     /// 没有 modpack.json 的实例查状态与版本表都报不是平台整合包；本地文件导入的查版本表同样如此，都不联网。

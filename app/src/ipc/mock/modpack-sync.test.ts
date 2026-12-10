@@ -376,6 +376,13 @@ describe("跟随级别、清备份、随实例走与持久化", () => {
     const refused = await rejection(setModpackFollowLevel(FO, "auto" as "none"));
     expect([refused.code, refused.detail]).toEqual(["invalid_argument", { field: "level", value: "auto" }]);
 
+    // 「不跟随」保留暂停，设为「提示」即恢复跟随
+    seedMockModpackState(FO, { paused: "rollback" });
+    await setModpackFollowLevel(FO, "none");
+    expect((await modpackSyncStatus(FO)).paused).toBe("rollback");
+    await setModpackFollowLevel(FO, "prompt");
+    expect(await modpackSyncStatus(FO)).toMatchObject({ level: "prompt", paused: null });
+
     await enableAutoFollow(FO, "mock-digest", true);
     expect(await modpackSyncStatus(FO)).toMatchObject({ level: "auto", delay_24h: true });
     await setAutoFollowDelay(FO, false);

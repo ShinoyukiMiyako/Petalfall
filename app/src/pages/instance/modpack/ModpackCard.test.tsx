@@ -448,15 +448,26 @@ describe("Modrinth 整合包卡", () => {
     expect(statusText()).toBe(MODPACK_CARD_COPY.checkOff);
   });
 
-  it("跟随已暂停：跟随控件内显示暂停原因与「恢复自动更新」", async () => {
-    ipc.overrides.set("modpack_sync_status", () => status({ paused: "rollback" }));
+  it("跟随已暂停（提示）：显示暂停原因与「恢复跟随」，点击后只清暂停、级别不变", async () => {
+    let paused: ModpackSyncStatusDto["paused"] = "rollback";
+    ipc.overrides.set("modpack_sync_status", () => status({ paused }));
+    ipc.overrides.set("set_modpack_follow_level", () => {
+      paused = null;
+      return null;
+    });
     await mount();
     expect(labels()).toEqual([MODPACK_CARD_COPY.kvVersion, MODPACK_CARD_COPY.kvBackups]);
     const pausedRow = card().querySelector<HTMLElement>('[data-follow-paused="rollback"]');
     if (pausedRow === null) throw new Error("整合包卡里没有暂停状态行");
     expect(textOf(pausedRow)).toContain(MODPACK_CARD_COPY.pausedTitle);
     expect(textOf(pausedRow)).toContain(MODPACK_CARD_COPY.pausedReason.rollback);
-    expect(textOf(pausedRow)).toContain(AUTO_FOLLOW_COPY.resumeAuto);
+    expect(textOf(pausedRow)).toContain(MODPACK_CARD_COPY.resumeFollow);
+    expect(textOf(pausedRow)).not.toContain(AUTO_FOLLOW_COPY.resumeAuto);
+
+    await click(button(MODPACK_CARD_COPY.resumeFollow));
+    expect(callsOf(ipc, "set_modpack_follow_level")).toEqual([{ id: ID, level: "prompt" }]);
+    expect(card().querySelector("[data-follow-paused]")).toBeNull();
+    expect(textOf(followSelect())).toBe(MODPACK_CARD_COPY.follow.prompt);
   });
 
   it("卡头提供「复制此版本的链接」并调用 pack_version_link；订阅版本预选请求自动加载版本表并预选对应版本", async () => {

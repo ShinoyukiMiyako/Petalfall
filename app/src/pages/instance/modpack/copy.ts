@@ -65,6 +65,8 @@ export const MODPACK_CARD_COPY = {
   revert: "回到中断前的版本",
   pendingLock: "上次的整合包操作未完成，请先继续完成或回到中断前的版本",
   pausedTitle: "跟随已暂停",
+  /** 「提示」级别暂停时的恢复按钮：只解除暂停，级别不变。 */
+  resumeFollow: "恢复跟随",
   pausedReason: {
     rollback: "回到了上一版",
     downgrade: "换到了更早的版本",
@@ -81,6 +83,7 @@ export const MODPACK_CARD_COPY = {
   /** 卡上动作失败时通知的标题。 */
   actionError: {
     follow: "跟随级别未保存",
+    resumeFollow: "无法恢复跟随",
     clearBackups: "无法清除整合包备份",
     finish: "无法处理中断的整合包操作",
     openAccountPage: "无法打开微软账户页面",

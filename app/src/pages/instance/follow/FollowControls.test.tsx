@@ -205,10 +205,11 @@ describe("FollowControls", () => {
     );
   });
 
-  it("暂停时显示原因与「恢复自动更新」，点击后打开确认页；「不跟随」时不显示恢复按钮", async () => {
+  it("「自动」级别暂停时显示原因与「恢复自动更新」，点击后打开确认页；「不跟随」时不显示恢复按钮", async () => {
     await mount({ level: "auto", paused: "rollback" });
     const pausedRow = document.querySelector<HTMLElement>('[data-follow-paused="rollback"]');
     expect(pausedRow?.textContent).toContain(MODPACK_CARD_COPY.pausedReason.rollback);
+    expect(pausedRow?.textContent).not.toContain(MODPACK_CARD_COPY.resumeFollow);
     await click(buttonIn(pausedRow!, AUTO_FOLLOW_COPY.resumeAuto));
     expect(openDialog()).not.toBeNull();
 
@@ -216,6 +217,27 @@ describe("FollowControls", () => {
     await mount({ level: "none", paused: "rollback" });
     const nonePausedRow = document.querySelector<HTMLElement>('[data-follow-paused="rollback"]');
     expect(nonePausedRow?.querySelector("button")).toBeNull();
+  });
+
+  it("「提示」级别暂停时显示「恢复跟随」：点击只把级别再设为「提示」以清掉暂停，不打开确认页，失败时提示", async () => {
+    await mount({ level: "prompt", paused: "rollback" });
+    const pausedRow = document.querySelector<HTMLElement>('[data-follow-paused="rollback"]');
+    expect(pausedRow?.textContent).toContain(MODPACK_CARD_COPY.resumeFollow);
+    expect(pausedRow?.textContent).not.toContain(AUTO_FOLLOW_COPY.resumeAuto);
+
+    await click(buttonIn(pausedRow!, MODPACK_CARD_COPY.resumeFollow));
+    expect(callsOf(ipc, "set_modpack_follow_level")).toEqual([{ id: ID, level: "prompt" }]);
+    expect(callsOf(ipc, "enable_auto_follow")).toEqual([]);
+    expect(openDialog()).toBeNull();
+    expect(selectTrigger().textContent).toBe(MODPACK_CARD_COPY.follow.prompt);
+
+    ipc.overrides.set("set_modpack_follow_level", () => {
+      throw new IpcError("io", "无法写入订阅文件");
+    });
+    await click(buttonIn(pausedRow!, MODPACK_CARD_COPY.resumeFollow));
+    expect(launcher.state.toasts).toContainEqual(
+      expect.objectContaining({ tone: "error", title: MODPACK_CARD_COPY.actionError.resumeFollow, body: "无法写入订阅文件" }),
+    );
   });
 
   it("useAutoFollowRequest 为真时自动打开确认页并清除请求", async () => {
@@ -243,5 +265,9 @@ describe("FollowControls", () => {
     expect(openDialog()).toBeNull();
     await click(toggle!);
     expect(callsOf(ipc, "set_auto_follow_delay")).toEqual([]);
+
+    view?.unmount();
+    await mount({ level: "prompt", paused: "team_changed", lock: LOCK });
+    expect(buttonIn(document, MODPACK_CARD_COPY.resumeFollow).getAttribute("aria-disabled")).toBe("true");
   });
 });
