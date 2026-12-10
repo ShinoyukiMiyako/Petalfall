@@ -847,10 +847,7 @@ export const handlers: MockHandlers = {
       state.boardRevision += 1;
       for (const panel of plugin.def.panels) emit({ kind: "panel_changed", plugin_id: plugin.def.id, panel_id: panel.id, instance_id: null });
     }
-    if (!hasPermission(plugin, "notify")) {
-      plugin.log.push("[warn] notify：权限被拒绝");
-      return;
-    }
+    if (!hasPermission(plugin, "notify")) return;
     emit({ kind: "notify", plugin_id: plugin.def.id, plugin_name: plugin.def.name, tone: "info", text: `${command.title}已完成`, screened: null });
   },
 
