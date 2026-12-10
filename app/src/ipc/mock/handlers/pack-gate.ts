@@ -279,15 +279,17 @@ function resolvePackLink(args: MockArgs): PackLinkPreviewDto {
   } catch {
     throw linkError(input, "not_url", "请输入完整的链接");
   }
-  if (parsed.protocol !== "https:") {
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw linkError(input, "not_https", "只支持 https 链接");
   }
   const host = parsed.hostname.toLowerCase();
   const isModrinth = MODRINTH_HOSTS.has(host);
   const isCurseForge = CURSEFORGE_HOSTS.has(host);
+  // 与后端一致：其他主机不论协议都报 unknown_host，缺了 #petalfall-key= 的局域网 http 订阅链接也在这里
   if (!isModrinth && !isCurseForge) {
     throw linkError(input, "unknown_host", "只支持 Modrinth 与 CurseForge 链接");
   }
+  if (parsed.protocol === "http:") throw linkError(input, "not_https", "只支持 https 链接");
   const packHashPrefix = parseFragment(input, parsed.hash);
   const segments = parsed.pathname.split("/").filter((s) => s !== "");
 

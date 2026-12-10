@@ -163,6 +163,12 @@ describe("假后端默认行为与测试钩子", () => {
     expect(badHost).toBeInstanceOf(IpcError);
     expect(badHost).toMatchObject({ code: PACK_LINK_INVALID, detail: { reason: "unknown_host" } });
 
+    // 缺了 #petalfall-key= 的局域网 http 订阅链接按未知主机报，平台链接用 http 才报 not_https
+    const lanHttp = await resolvePackLink("http://192.168.1.5:8080/packs/manifest.json").catch((e: unknown) => e);
+    expect(lanHttp).toMatchObject({ code: PACK_LINK_INVALID, detail: { reason: "unknown_host" } });
+    const platformHttp = await resolvePackLink("http://modrinth.com/modpack/foo").catch((e: unknown) => e);
+    expect(platformHttp).toMatchObject({ code: PACK_LINK_INVALID, detail: { reason: "not_https" } });
+
     const notPack = await resolvePackLink("https://modrinth.com/mod/sodium").catch((e: unknown) => e);
     expect(notPack).toMatchObject({ code: PACK_LINK_INVALID, detail: { reason: "not_modpack" } });
 
