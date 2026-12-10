@@ -334,9 +334,6 @@ pub enum SignedStateDto {
     Expired,
     Retired,
     Moved,
-    NeedsNewerLauncher,
-    SignatureInvalid,
-    UnknownSigner,
     SignerRevoked,
 }
 
@@ -349,9 +346,6 @@ impl From<SignedState> for SignedStateDto {
             SignedState::Expired => Self::Expired,
             SignedState::Retired => Self::Retired,
             SignedState::Moved => Self::Moved,
-            SignedState::NeedsNewerLauncher => Self::NeedsNewerLauncher,
-            SignedState::SignatureInvalid => Self::SignatureInvalid,
-            SignedState::UnknownSigner => Self::UnknownSigner,
             SignedState::SignerRevoked => Self::SignerRevoked,
         }
     }

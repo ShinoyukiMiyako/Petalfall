@@ -217,9 +217,6 @@ pub enum SignedState {
     Expired,
     Retired,
     Moved,
-    NeedsNewerLauncher,
-    SignatureInvalid,
-    UnknownSigner,
     SignerRevoked,
 }
 

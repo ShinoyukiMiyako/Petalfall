@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import { MotionGlobalConfig } from "framer-motion";
 import { act, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { APP_NAME } from "../../lib/app-info";
 import { makeMockSignedStatus, setMockSignedStatus } from "../../ipc/mock/handlers/pack-signed-card";
 import { setMockGateVerdict } from "../../ipc/mock/handlers/pack-gate";
 import { resetMocks } from "../../ipc/mock";
@@ -106,7 +105,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("SignedPackCard：十种状态与隐私约束", () => {
+describe("SignedPackCard：七种状态与隐私约束", () => {
   it("打开卡片只调用 get_signed_status 读本机记录，不自动调用 pack_gate_check；展示指纹、清单地址与版本", async () => {
     const status = makeMockSignedStatus({
       applied_serial: 12,
@@ -131,9 +130,6 @@ describe("SignedPackCard：十种状态与隐私约束", () => {
     ["expired", SIGNED_PACK_COPY.notice.expiredTitle],
     ["retired", SIGNED_PACK_COPY.notice.retiredTitle],
     ["moved", SIGNED_PACK_COPY.notice.movedTitle],
-    ["needs_newer_launcher", APP_NAME],
-    ["signature_invalid", SIGNED_PACK_COPY.notice.signatureInvalidTitle],
-    ["unknown_signer", SIGNED_PACK_COPY.notice.unknownSignerTitle],
   ];
 
   it.each(nonRevokedCases)("状态 %s 正确渲染对应提示，且绝无「信任新的签名」或「仍然启动」", async (state, expected) => {

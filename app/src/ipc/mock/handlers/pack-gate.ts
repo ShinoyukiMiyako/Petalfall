@@ -175,36 +175,6 @@ function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | 
         can_roll_back: false,
         signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [] },
       };
-    case "signature_invalid":
-      return {
-        kind: "confirm",
-        version_id: versionId,
-        version_label: versionLabel,
-        plan_digest: "",
-        reasons: [],
-        summary: EMPTY_SIGNED_SUMMARY,
-        signed: { confirm: [], block: { kind: "signature_invalid" }, notices: [] },
-      };
-    case "unknown_signer":
-      return {
-        kind: "confirm",
-        version_id: versionId,
-        version_label: versionLabel,
-        plan_digest: "",
-        reasons: [],
-        summary: EMPTY_SIGNED_SUMMARY,
-        signed: { confirm: [], block: { kind: "unknown_signer", key_id: status.signer.key_id }, notices: [] },
-      };
-    case "needs_newer_launcher":
-      return {
-        kind: "confirm",
-        version_id: versionId,
-        version_label: versionLabel,
-        plan_digest: "",
-        reasons: [],
-        summary: EMPTY_SIGNED_SUMMARY,
-        signed: { confirm: [], block: { kind: "needs_newer_launcher", capabilities: ["sync@2"] }, notices: [] },
-      };
     case "expired":
       return {
         kind: "proceed",

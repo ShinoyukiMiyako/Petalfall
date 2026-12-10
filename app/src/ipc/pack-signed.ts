@@ -86,6 +86,7 @@ export interface SignedResubscribePreviewDto {
   next: SignedPreviewDto;
 }
 
+/** 卡片状态只由本机绑定与已见清单算出；签名验不过、签名者未获背书、需要更新应用这几种失败只经下面的 SignedBlock 报出。 */
 export const SIGNED_STATES = [
   "ok",
   "update_available",
@@ -93,9 +94,6 @@ export const SIGNED_STATES = [
   "expired",
   "retired",
   "moved",
-  "needs_newer_launcher",
-  "signature_invalid",
-  "unknown_signer",
   "signer_revoked",
 ] as const;
 export type SignedState = (typeof SIGNED_STATES)[number];
