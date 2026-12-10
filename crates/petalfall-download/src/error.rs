@@ -7,6 +7,8 @@
 //! 错误是否可重试实现在 [`RetryableError`] 上：区分「换个时机或换个源可能就好」的瞬时故障
 //! 与「重试也是白搭」的确定性失败，喂给 [`petalfall_base::retry::retry_async`] 精确控制退避。
 
+use std::net::{IpAddr, SocketAddr};
+
 use petalfall_base::retry::RetryableError;
 
 use crate::credential::CredentialRealm;
@@ -25,6 +27,9 @@ pub enum Error {
         url: String,
         #[source]
         source: reqwest::Error,
+        /// 出错那条连接的对端地址，只进日志、不进 Display。直连时是下载服务器，走代理时是代理。
+        /// 只有响应头已到、读响应体时出错才有；连不上、TLS 握手失败时 reqwest 不给地址，为 `None`。
+        remote: Option<SocketAddr>,
     },
 
     /// 服务器返回了非 2xx 状态码。是否重试由状态码类别决定（5xx/429/408 可重试）。
@@ -148,6 +153,21 @@ impl Error {
         }
     }
 
+    /// 出错那条连接的对端地址，供日志字段使用；组合型错误的取法同 [`Error::http_status`]。
+    pub(crate) fn remote_addr(&self) -> Option<SocketAddr> {
+        match self {
+            Error::Request { remote, .. } => *remote,
+            Error::AllSourcesExhausted { last, .. } => last.remote_addr(),
+            Error::ChunkedFallbackFailed { fallback, .. } => fallback.remote_addr(),
+            _ => None,
+        }
+    }
+
+    /// 对端地址的类别（见 [`peer_kind`]），与地址一起进日志。
+    pub(crate) fn remote_kind(&self) -> Option<&'static str> {
+        self.remote_addr().map(|addr| peer_kind(addr.ip()))
+    }
+
     /// 这次失败要不要记在主机头上。整条链路都慢时换源是对的，但说明不了这台主机的好坏：记上账，
     /// 分带宽的正常主机就会被熔断沉底，后面的文件全落到可能更慢的源上。
     pub fn is_host_fault(&self) -> bool {
@@ -209,6 +229,29 @@ impl Error {
 
 /// crate 级 `Result` 别名。
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// 连接对端地址的类别：`loopback`、`private`、`fake_ip_range` 或 `public`。
+///
+/// 诊断包导出时会把日志里回环以外的地址换成 `<IP>`，类别里不含地址，能留下来：排查时凭它分得清连接是落在
+/// 下载服务器上（`public`），还是被本机的代理（`loopback`）、局域网里的代理或路由器（`private`，判定同
+/// [`petalfall_base::net_guard::is_lan_ip`]）、假 IP 模式的代理（`fake_ip_range`）接管了。
+/// `198.18.0.0/15` 本是测试保留段，不在公网上路由，假 IP 模式的代理默认把所有域名都解析到这一段。
+pub(crate) fn peer_kind(ip: IpAddr) -> &'static str {
+    // 双栈套接字报出的 IPv4 映射地址按 IPv4 归类。
+    let ip = match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
+        IpAddr::V4(_) => ip,
+    };
+    if ip.is_loopback() {
+        "loopback"
+    } else if matches!(ip, IpAddr::V4(v4) if v4.octets()[0] == 198 && v4.octets()[1] & 0xfe == 18) {
+        "fake_ip_range"
+    } else if petalfall_base::net_guard::is_lan_ip(ip) {
+        "private"
+    } else {
+        "public"
+    }
+}
 
 impl RetryableError for Error {
     fn is_retryable(&self) -> bool {
@@ -620,6 +663,88 @@ mod tests {
             .is_transient_network()
         );
         assert!(!Error::Cancelled.is_transient_network());
+    }
+
+    /// 解析不了的地址在构造请求时就失败，不发网络请求也能拿到一个 reqwest 错误。
+    fn transport_error() -> reqwest::Error {
+        reqwest::Client::new()
+            .get("::not-a-url")
+            .build()
+            .unwrap_err()
+    }
+
+    #[test]
+    fn remote_addr_follows_the_last_real_failure() {
+        let peer: SocketAddr = "198.18.0.7:443".parse().unwrap();
+        let read_failed = || Error::Request {
+            url: "https://x/a".into(),
+            source: transport_error(),
+            remote: Some(peer),
+        };
+        let status = |status| Error::Status {
+            url: "https://x/a".into(),
+            status,
+        };
+
+        assert_eq!(read_failed().remote_addr(), Some(peer));
+        assert_eq!(read_failed().remote_kind(), Some("fake_ip_range"));
+        assert_eq!(
+            read_failed().to_string(),
+            "HTTP 请求失败: https://x/a",
+            "地址只进日志字段，不进界面上的文字"
+        );
+        let exhausted = Error::AllSourcesExhausted {
+            url: "https://x/a".into(),
+            last: Box::new(read_failed()),
+        };
+        assert_eq!(exhausted.remote_addr(), Some(peer));
+        let in_fallback = Error::ChunkedFallbackFailed {
+            url: "https://x/a".into(),
+            chunked: Box::new(status(404)),
+            fallback: Box::new(read_failed()),
+        };
+        assert_eq!(in_fallback.remote_addr(), Some(peer));
+        let in_chunked = Error::ChunkedFallbackFailed {
+            url: "https://x/a".into(),
+            chunked: Box::new(read_failed()),
+            fallback: Box::new(status(503)),
+        };
+        assert_eq!(in_chunked.remote_addr(), None, "取回退阶段那次失败");
+
+        let connect_failed = Error::Request {
+            url: "https://x/a".into(),
+            source: transport_error(),
+            remote: None,
+        };
+        assert_eq!(connect_failed.remote_addr(), None);
+        assert_eq!(connect_failed.remote_kind(), None);
+        assert_eq!(status(502).remote_addr(), None);
+    }
+
+    #[test]
+    fn peer_kind_tells_proxies_from_download_servers() {
+        let cases = [
+            ("127.0.0.1", "loopback"),
+            ("::1", "loopback"),
+            ("::ffff:127.0.0.1", "loopback"),
+            ("192.168.1.2", "private"),
+            ("10.0.0.1", "private"),
+            ("172.16.5.4", "private"),
+            ("100.64.0.1", "private"),
+            ("fd00::1", "private"),
+            ("fe80::1", "private"),
+            ("198.18.0.1", "fake_ip_range"),
+            ("198.19.255.254", "fake_ip_range"),
+            ("::ffff:198.18.0.1", "fake_ip_range"),
+            ("198.17.255.255", "public"),
+            ("198.20.0.1", "public"),
+            ("1.1.1.1", "public"),
+            ("2606:4700::1111", "public"),
+            ("::ffff:8.8.8.8", "public"),
+        ];
+        for (ip, kind) in cases {
+            assert_eq!(peer_kind(ip.parse().unwrap()), kind, "{ip}");
+        }
     }
 
     #[test]

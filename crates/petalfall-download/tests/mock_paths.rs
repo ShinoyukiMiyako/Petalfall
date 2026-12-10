@@ -1087,6 +1087,68 @@ async fn body_cut_off_midway_is_retried_on_the_same_source() {
     );
 }
 
+/// 读响应体时断开的失败记下这条连接的对端地址，底层原因挂在错误链上；连不上时 reqwest 不给地址。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn transport_failures_record_the_peer_only_once_connected() {
+    use std::io::{Read, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).unwrap();
+            head.push(byte[0]);
+        }
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4096\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        stream.write_all(&ascii_payload(64)).unwrap();
+        stream.flush().unwrap();
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = DownloadConfig {
+        retry: RetryPolicy {
+            max_attempts: 1,
+            ..fast_policy()
+        },
+        ..single_source_config(ChunkConfig::default())
+    };
+    let downloader = Downloader::new(client(), config);
+
+    // size 未知 -> 单流路径，只连一次。
+    let cut = DownloadTask::new(format!("http://{peer}/cut.bin"), dir.path().join("cut.bin"));
+    let err = downloader.download(&cut).await.unwrap_err();
+    let Error::AllSourcesExhausted { last, .. } = err else {
+        panic!("应为多源耗尽：{err:?}");
+    };
+    let Error::Request { remote, .. } = last.as_ref() else {
+        panic!("应为传输层错误：{last:?}");
+    };
+    assert_eq!(*remote, Some(peer));
+    assert!(
+        std::error::Error::source(last.as_ref()).is_some(),
+        "底层原因挂在 source 上，日志才取得到"
+    );
+
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let refused = DownloadTask::new(format!("http://{closed}/a.bin"), dir.path().join("a.bin"));
+    let err = downloader.download(&refused).await.unwrap_err();
+    let Error::AllSourcesExhausted { last, .. } = err else {
+        panic!("应为多源耗尽：{err:?}");
+    };
+    assert!(
+        matches!(last.as_ref(), Error::Request { remote: None, .. }),
+        "连不上时没有对端地址：{last:?}"
+    );
+}
+
 /// 各带一个 UA 的几个客户端：请求落在哪个客户端上，看 UA 就知道。
 fn lane_clients(count: usize) -> Vec<reqwest::Client> {
     (0..count)

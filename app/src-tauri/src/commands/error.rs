@@ -2370,6 +2370,7 @@ mod tests {
             last: Box::new(DownloadError::Request {
                 url: url.clone(),
                 source: refused,
+                remote: None,
             }),
         })
         .into();

@@ -14,7 +14,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinSet;
@@ -128,6 +128,7 @@ impl DownloadPool {
         tasks: Vec<DownloadTask>,
         sender: Option<watch::Sender<DownloadProgress>>,
     ) -> Result<BatchReport> {
+        let started = Instant::now();
         let mut tasks = dedup_by_dest(tasks);
         order_largest_first(&mut tasks);
         // 派发的任务只读借用同一份列表，不再逐个克隆；只有失败的任务才克隆进报告。
@@ -221,6 +222,7 @@ impl DownloadPool {
             retry_rounds = rounds,
             effective_bytes = reporter.effective_bytes(),
             transferred_bytes = reporter.transferred_bytes(),
+            elapsed_ms = started.elapsed().as_millis() as u64,
             "批量下载结束"
         );
         if let Some(err) = fatal {

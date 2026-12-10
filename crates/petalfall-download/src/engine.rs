@@ -43,6 +43,7 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use petalfall_base::PathLocks;
+use petalfall_base::error_with_causes;
 use petalfall_base::fs::{Sha1Hasher, Sha256Hasher};
 use petalfall_base::http::HttpConfig;
 use petalfall_base::net_guard::HostPolicy;
@@ -300,7 +301,9 @@ impl Downloader {
                         source_index = index,
                         file = %task.dest.display(),
                         %url,
-                        error = %err,
+                        error = %error_with_causes(&err),
+                        remote = err.remote_addr().map(tracing::field::display),
+                        remote_kind = err.remote_kind(),
                         "下载因确定性策略或上限终止，不再尝试其余下载源"
                     );
                     return Err(err);
@@ -326,7 +329,9 @@ impl Downloader {
                         %url,
                         http_status = ?err.http_status(),
                         host_fault = err.is_host_fault(),
-                        error = %err,
+                        error = %error_with_causes(&err),
+                        remote = err.remote_addr().map(tracing::field::display),
+                        remote_kind = err.remote_kind(),
                         "该下载源尝试耗尽，切换下一个源"
                     );
                     last_err = Some(err);
@@ -365,7 +370,9 @@ impl Downloader {
                         file = %task.dest.display(),
                         %url,
                         http_status = ?err.http_status(),
-                        error = %err,
+                        error = %error_with_causes(&err),
+                        remote = err.remote_addr().map(tracing::field::display),
+                        remote_kind = err.remote_kind(),
                         "回到慢源关掉看门狗后仍失败"
                     );
                     last_err = Some(err);
@@ -414,7 +421,9 @@ impl Downloader {
         tracing::info!(
             file = %task.dest.display(),
             %url,
-            error = %chunk_err,
+            error = %error_with_causes(&chunk_err),
+            remote = chunk_err.remote_addr().map(tracing::field::display),
+            remote_kind = chunk_err.remote_kind(),
             "分片路径失败，回退整文件单请求重下"
         );
         match self
@@ -439,7 +448,9 @@ impl Downloader {
                     http_status = ?fallback_err.http_status(),
                     // 两个阶段的拒绝理由往往不同（典型是分片 404、回退 503），单列一格免得看丢。
                     chunked_status = ?chunk_err.http_status(),
-                    error = %fallback_err,
+                    error = %error_with_causes(&fallback_err),
+                    remote = fallback_err.remote_addr().map(tracing::field::display),
+                    remote_kind = fallback_err.remote_kind(),
                     "整文件回退同样失败"
                 );
                 Err(Error::ChunkedFallbackFailed {
@@ -617,7 +628,9 @@ impl Downloader {
                         file = %task.dest.display(),
                         %url,
                         http_status = ?err.http_status(),
-                        error = %err,
+                        error = %error_with_causes(&err),
+                        remote = err.remote_addr().map(tracing::field::display),
+                        remote_kind = err.remote_kind(),
                         "探测最终下载地址失败"
                     );
                 }
@@ -668,7 +681,9 @@ impl Downloader {
                     %url,
                     final_url = %endpoint,
                     http_status = ?err.http_status(),
-                    error = %err,
+                    error = %error_with_causes(&err),
+                    remote = err.remote_addr().map(tracing::field::display),
+                    remote_kind = err.remote_kind(),
                     "分片下载失败"
                 );
             }
@@ -899,7 +914,9 @@ impl Downloader {
                         file = %dest,
                         url = %origin,
                         http_status = ?err.http_status(),
-                        error = %err,
+                        error = %error_with_causes(&err),
+                        remote = err.remote_addr().map(tracing::field::display),
+                        remote_kind = err.remote_kind(),
                         "探测最终下载地址失败"
                     );
                 }
@@ -1292,6 +1309,7 @@ impl Route {
                     .map_err(|source| Error::Request {
                         url: url.to_owned(),
                         source,
+                        remote: None,
                     })
             }
             Route::Credentialed {
@@ -1391,6 +1409,7 @@ fn map_guarded_request_error(url: &str, source: reqwest::Error) -> Error {
     Error::Request {
         url: url.to_owned(),
         source,
+        remote: None,
     }
 }
 
@@ -1433,6 +1452,7 @@ async fn follow_redirects(
             .map_err(|source| Error::Request {
                 url: hop.as_str().to_owned(),
                 source,
+                remote: None,
             })?;
         let status = resp.status();
         if is_followed_redirect(status) {
@@ -1698,6 +1718,7 @@ async fn stream_to_file(
     durable: bool,
 ) -> Result<u64> {
     let url = resp.url().as_str().to_owned();
+    let remote = resp.remote_addr();
     if let Some(StreamCap::Limit(limit)) = cap
         && let Some(declared) = resp.content_length()
         && declared > limit
@@ -1748,6 +1769,7 @@ async fn stream_to_file(
                     return Err(Error::Request {
                         url: url.clone(),
                         source,
+                        remote,
                     });
                 }
             }

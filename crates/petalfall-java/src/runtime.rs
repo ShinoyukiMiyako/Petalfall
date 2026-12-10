@@ -373,7 +373,7 @@ impl JavaRuntimeInstaller {
                     tracing::warn!(
                         context,
                         url = %candidate,
-                        error = %err,
+                        error = %petalfall_base::error_with_causes(&err),
                         "Java 运行时清单在该下载源上没取到"
                     );
                     failures.push((candidate, err));

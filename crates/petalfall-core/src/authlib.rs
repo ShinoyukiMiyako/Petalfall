@@ -111,6 +111,7 @@ async fn fetch_from(
     let request_failed = |source| petalfall_download::Error::Request {
         url: url.to_owned(),
         source,
+        remote: None,
     };
     let mut response = http.get(url).send().await.map_err(request_failed)?;
     let status = response.status();
