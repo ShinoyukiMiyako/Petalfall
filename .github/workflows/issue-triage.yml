@@ -2,7 +2,7 @@ name: Issue 预诊
 
 # 没有写权限的人新开 issue 时自动预诊一次；维护者在 issue 下评论 /triage 可以再预诊一次。两种事件都只取默认分支上的工作流文件与脚本。
 # issue 的文字谁都能写。所以预诊作业里的 Claude 只有读权限，没有任何能写、能执行、能联网的工具，只交回一份结构化结果；
-# 评论与标签由后面的作业照这份结果发出。
+# 评论与标签由 issue-triage-reply.yml 照这份结果发出，那边的 Claude 才拿 Claude 应用的令牌，而它不读 issue。
 on:
   issues:
     types: [opened]
@@ -133,15 +133,17 @@ jobs:
               "结束 \(.subtype)，共 \(.num_turns) 轮，被拒的调用 \(.permission_denials | length) 次"
             else empty end' "$EXECUTION_FILE"
 
-  report:
-    name: 发出预诊结果
+  handoff:
+    name: 交给发评论的工作流
     needs: [gate, triage]
-    # 另起一个作业：这里执行默认分支上的脚本，只有它拿着能写 issue 的令牌，不与读过 issue 的那个工作区共用一台机器。
+    # 另起一个作业：这里执行默认分支上的脚本，不与读过 issue 的那个工作区共用一台机器。
+    # 它的令牌只够启动工作流。评论要以 claude[bot] 的身份发，而没有写权限的人触发的运行里，Action 只肯拿作业自己的令牌干活，
+    # 那样发出的评论不是 claude[bot]。
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
-      issues: write
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -154,8 +156,8 @@ jobs:
           TRIAGE_RESULT: ${{ needs.triage.outputs.result }}
         with:
           script: |
-            const { applyTriageOutcome } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/issue-triage.mjs`);
-            await applyTriageOutcome({
+            const { dispatchTriageReply } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/issue-triage.mjs`);
+            await dispatchTriageReply({
               github,
               context,
               core,
