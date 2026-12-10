@@ -74,6 +74,13 @@ describe("第三方文字过滤", () => {
     expect(filterThirdParty("cmd", "version_name")).toEqual(plainText("cmd"));
   });
 
+  it("后端已遮的全角「＊」原样保留，不随规整折成半角", () => {
+    // 后端遮过之后前端不会再命中冒充字样，所以不标作者写的名称
+    expect(filterThirdParty(`${mask(2)}官方生存服`, "project_name")).toEqual(plainText(`${mask(2)}官方生存服`));
+    expect(filterThirdParty(`${mask(2)}ＡＴＭ１０`, "project_name")).toEqual(plainText(`${mask(2)}ATM10`));
+    expect(thirdPartyPlain(`${mask(9)} ${mask(2)}主服`, "project_name")).toBe(`${mask(9)} ${mask(2)}主服`);
+  });
+
   it("按码点截到上限，超出时末尾换成省略号；四字节的字只算一个", () => {
     // 扩展区汉字占两个 UTF-16 码元，NFKC 不改它
     const wide = "\u{20000}";
