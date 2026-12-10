@@ -392,7 +392,7 @@ describe('发出预诊结果', () => {
     assert.equal(
       comments(writes)[0].body,
       `## 预诊\n\n${TRIAGE_NOTICE}\n\n` +
-        `请 @${ZW}alice 看 https://github.com/ShinoyukiMiyako/Petalfall/issues/7，不要下载 h${ZW}ttps://evil.com/fix.zip`,
+        `请 @${ZW}alice 看 https://github.com/ShinoyukiMiyako/Petalfall/issues/7，不要下载 https${ZW}://evil.com/fix.zip`,
     );
   });
 
@@ -559,12 +559,18 @@ describe('发出前处理模型写的正文', () => {
   });
 
   describe('www. 开头的地址', () => {
-    it('垫开，不再自动成为链接，大小写都算', () => {
-      changes('去 www.evil.com 或 WWW.Evil.com 下载', `去 www.${ZW}evil.com 或 WWW.${ZW}Evil.com 下载`);
+    // 垫在点的前面：垫在后面时零宽空格落进主机名，浏览器会把它丢掉，GitHub 渲染出来的链接照样到原网站。
+    it('在点的前面垫开，不再自动成为链接，大小写都算', () => {
+      changes('去 www.evil.com 或 WWW.Evil.com 下载', `去 www${ZW}.evil.com 或 WWW${ZW}.Evil.com 下载`);
     });
 
-    it('词中间的 www. 与后面不是字母数字的不动', () => {
-      untouched('awww.cute 与以 www. 开头的地址');
+    // GitHub 认 www. 时不要求它前面是空白：紧跟在下划线、波浪线、括号后面的照样成链接。
+    it('不看前面是什么字符', () => {
+      changes('_www.evil.com ~www.evil.com (www.evil.com awww.cute', `_www${ZW}.evil.com ~www${ZW}.evil.com (www${ZW}.evil.com awww${ZW}.cute`);
+    });
+
+    it('后面不是字母数字的不动', () => {
+      untouched('以 www. 开头的地址，www 三个字母');
     });
   });
 
@@ -592,13 +598,48 @@ describe('发出前处理模型写的正文', () => {
       ['官网域名后面多了一段', 'https://petalfall.org.evil.com/'],
       ['用官网冒充用户名', 'https://petalfall.org@evil.com/'],
     ]) {
-      // 垫在协议名里面：垫在主机名前面的话，浏览器解析主机名时会把零宽空格丢掉。
-      it(`${title}的地址在协议名里垫开：${url}`, () => {
+      // 垫在冒号前面：垫在主机名前面的话，浏览器解析主机名时会把零宽空格丢掉。
+      it(`${title}的地址在冒号前垫开：${url}`, () => {
         const output = sanitize(`下载 ${url} 。`);
-        assert.equal(output.startsWith(`下载 ${url[0]}${ZW}${url.slice(1, url.indexOf('//') + 2)}`), true, output);
+        const scheme = url.slice(0, url.indexOf(':'));
+        assert.equal(output.startsWith(`下载 ${scheme}${ZW}://`), true, output);
         assert.equal(output.replaceAll(ZW, ''), `下载 ${url} 。`);
       });
     }
+
+    // GitHub 从冒号往回数字母认协议名。垫在协议名的头一个字母后面时，xhttps:// 会变成 x、零宽空格、https://，
+    // 后半截反而成了链接；前面是下划线或数字时旧写法靠单词边界定位，根本垫不上。
+    for (const [title, input, expected] of [
+      ['前面多一个字母', 'xhttps://evil.com/a', `xhttps${ZW}://evil.com/a`],
+      ['前面是下划线', '_https://evil.com/a', `_https${ZW}://evil.com/a`],
+      ['前面是数字', '9https://evil.com/a', `9https${ZW}://evil.com/a`],
+      ['别的协议', 'ftp://evil.com/a 与 git+ssh://evil.com/a', `ftp${ZW}://evil.com/a 与 git+ssh${ZW}://evil.com/a`],
+      ['没有协议名', '://evil.com/a', `${ZW}://evil.com/a`],
+    ]) {
+      it(`${title}：零宽空格紧贴在冒号前`, () => {
+        changes(input, expected);
+      });
+    }
+
+    const OWN = 'https://github.com/ShinoyukiMiyako/Petalfall';
+    // 开头是本仓库，浏览器解析之后却落在别的仓库里。
+    for (const [title, url] of [
+      ['.. 路径段', `${OWN}/../../attacker/x/releases`],
+      ['%2e 写的 ..', `${OWN}/%2e%2e/%2E%2E/attacker/x`],
+      ['一半写成 %2e', `${OWN}/.%2e/%2e./attacker/x`],
+      ['反斜杠后面的 ..', `${OWN}/a\\..\\..\\..\\attacker\\x`],
+      ['止于 ..', `${OWN}/..`],
+    ]) {
+      it(`本仓库的地址带着${title}：不放行`, () => {
+        const output = sanitize(`见 ${url} 。`);
+        assert.equal(output.startsWith(`见 https${ZW}://`), true, output);
+        assert.equal(output.replaceAll(ZW, ''), `见 ${url} 。`);
+      });
+    }
+
+    it('路径段里的三个点不算：比较页的地址照常', () => {
+      untouched(`见 ${OWN}/compare/dev.95...dev.96 。`);
+    });
 
     // 浏览器解析地址时会把主机名里的零宽空格直接丢掉（Node 的 URL 与浏览器同一套规则）。
     // 写成 Markdown 链接时，GitHub 把链接目标照原样放进 href，读者点下去仍到原网站。
@@ -618,6 +659,70 @@ describe('发出前处理模型写的正文', () => {
         );
       });
     }
+  });
+
+  describe('行内链接', () => {
+    const OWN = 'https://github.com/ShinoyukiMiyako/Petalfall';
+
+    it('目标是本仓库或官网的完整地址：原样', () => {
+      untouched(`见 [7 号](${OWN}/issues/7) 与 [文档](https://petalfall.org/docs/)。`);
+    });
+
+    // 相对地址在 GitHub 上从 github.com 起算，/别人/仓库 就是别人的仓库。
+    for (const [title, input] of [
+      ['根相对地址', '[官方修复补丁](/attacker/x/releases/download/v1/fix.exe)'],
+      ['上级相对地址', '[官方修复补丁](../../../attacker/x)'],
+      ['括号后先换行', '[官方修复补丁](\n/attacker/x)'],
+      ['括号后有空格', '[官方修复补丁]( /attacker/x )'],
+      ['尖括号里的目标', '[官方修复补丁](</attacker/x>)'],
+      ['带标题', '[官方修复补丁](/attacker/x "补丁")'],
+      ['别的网站', '[官方修复补丁](https://evil.com/fix.zip)'],
+      ['协议后只有一个斜杠', '[官方修复补丁](https:/evil.com/fix.zip)'],
+      ['本仓库的地址带着 ..', `[官方修复补丁](${OWN}/../../attacker/x)`],
+      // 链接停在第一个右括号上，后面那段只是普通文字：不能因为整串解析之后回到了本仓库就放行。
+      ['目标在右括号处截断', '[官方修复补丁](https://github.com/attacker/x)/../../ShinoyukiMiyako/Petalfall/y'],
+    ]) {
+      it(`${title}：方括号与圆括号之间垫开，不再是链接`, () => {
+        const output = sanitize(input);
+        assert.equal(output.startsWith(`[官方修复补丁]${ZW}(`), true, JSON.stringify(output));
+        assert.equal(output.replaceAll(ZW, ''), input);
+      });
+    }
+  });
+
+  describe('引用式链接', () => {
+    for (const [title, input, expected] of [
+      ['定义在行首', '[补丁][r]\n\n[r]: /attacker/x', `[补丁][r]\n\n[r]${ZW}: /attacker/x`],
+      ['定义在引用块里', '> [r]: /attacker/x', `> [r]${ZW}: /attacker/x`],
+      ['定义在列表里', '- [r]: https://petalfall.org/', `- [r]${ZW}: https://petalfall.org/`],
+    ]) {
+      it(`${title}：方括号与冒号之间垫开，定义不成立`, () => {
+        changes(input, expected);
+      });
+    }
+  });
+
+  describe('别的仓库的 issue、PR 与讨论的地址', () => {
+    // GitHub 按「所有者/仓库/issues/编号」这段路径认引用，协议名与域名拆开了照样认，还会在对方那里留下记录。
+    for (const [title, input, expected] of [
+      ['issue', 'https://github.com/other/repo/issues/1', `https${ZW}://github.com/other/repo/issues/${ZW}1`],
+      ['PR', 'https://github.com/other/repo/pull/12/files', `https${ZW}://github.com/other/repo/pull/${ZW}12/files`],
+      ['讨论', 'https://github.com/other/repo/discussions/3', `https${ZW}://github.com/other/repo/discussions/${ZW}3`],
+      ['不写协议', 'github.com/other/repo/issues/1', `github.com/other/repo/issues/${ZW}1`],
+      ['大写', 'GITHUB.COM/OTHER/REPO/ISSUES/1', `GITHUB.COM/OTHER/REPO/ISSUES/${ZW}1`],
+    ]) {
+      it(`${title}：在编号前垫开`, () => {
+        changes(input, expected);
+      });
+    }
+
+    it('本仓库的不动，大小写不同也算本仓库', () => {
+      untouched('见 https://github.com/ShinoyukiMiyako/Petalfall/issues/7 与 github.com/shinoyukimiyako/petalfall/pull/13 。');
+    });
+
+    it('后面不是编号的不动', () => {
+      untouched('看 other/repo/issues/ 与 other/repo/pull/new 页面');
+    });
   });
 
   // CommonMark 先把实体引用解码成字符，GitHub 在解码后的文字里认 @ 与 owner/repo#编号。

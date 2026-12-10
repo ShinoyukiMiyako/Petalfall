@@ -123,14 +123,19 @@ const OFFICIAL_SITE = 'petalfall.org';
 const ZERO_WIDTH_SPACE = '\u200b';
 
 // 正文出自模型，模型读的是谁都能写的 issue。发出之前，把能打扰到别人、能冒充别人、能把读者引到别处的写法都拆掉，
-// 做法是在关键字符后面垫一个零宽空格，文字照样读得到，只是不再生效：
+// 做法是在关键字符旁边垫一个零宽空格，文字照样读得到，只是不再生效：
 // @某人不再通知到人；HTML 标签与注释按字面显示；图片退成普通文字；别的仓库的 issue 引用不再在对方那里留下记录；
 // 本仓库与官网之外的地址点不开。
 // 不去分辨哪一段是代码：看起来像代码的写法与 GitHub 实际当成代码的并不总是一致（行中间的围栏、转义的反引号、
 // HTML 块里的围栏），分辨错一处就漏出一处。零宽空格在代码块里同样不显示，日志摘录读起来不受影响。
 export function sanitizeComment(markdown, repository) {
   const own = `github.com/${repository.owner}/${repository.repo}`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const allowed = new RegExp(`^(?:${own}|${OFFICIAL_SITE.replace('.', '\\.')})(?:[/?#]|$)`, 'i');
+  const ours = new RegExp(`^(?:${own}|${OFFICIAL_SITE.replace('.', '\\.')})(?:[/?#]|$)`, 'i');
+  // rest 是 :// 之后直到空白为止的文字，GitHub 实际当成链接的那一段可能比它短（停在右括号、尖括号或句末标点上）。
+  // 所以只放行怎么截都还落在本仓库或官网里的写法：开头就是它，后面没有以 .. 开头的路径段。
+  // %2e 是点的另一种写法，浏览器还把反斜杠当成斜杠，都算。
+  const stays = (rest) => ours.test(rest) && !/[/\\](?:\.|%2e){2}/i.test(rest);
+  const mine = `${repository.owner}/${repository.repo}`.toLowerCase();
   return (
     markdown
       // 字符实体先拆：&#64; 这类写法渲染时会还原成 @、#，不拆的话下面几条都能被它绕过去。
@@ -139,10 +144,25 @@ export function sanitizeComment(markdown, repository) {
       .replace(/<(?=[A-Za-z/!?])/g, `<${ZERO_WIDTH_SPACE}`)
       .replace(/!(?=\[)/g, `!${ZERO_WIDTH_SPACE}`)
       .replace(/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)(?=#\d)/g, `$1${ZERO_WIDTH_SPACE}`)
-      .replace(/\bwww\.(?=[A-Za-z0-9])/gi, (match) => `${match}${ZERO_WIDTH_SPACE}`)
-      // 地址拆在协议名里面：垫在主机名前面不管用，浏览器解析主机名时会把零宽空格丢掉，链接照样点得开。
-      .replace(/\b([A-Za-z])([A-Za-z0-9+.-]*:\/\/)(?=(\S*))/g, (match, first, tail, rest) =>
-        /^https?:\/\/$/i.test(match) && allowed.test(rest) ? match : `${first}${ZERO_WIDTH_SPACE}${tail}`,
+      // [文字](目标)：目标不是本仓库或官网的完整地址就拆掉。/别人/仓库、../.. 这类相对地址在 GitHub 上会落到别的仓库里。
+      .replace(/\]\((?=\s*(\S*))/g, (match, target) => {
+        const url = /^https?:\/\/(.*)$/is.exec(target);
+        return url !== null && stays(url[1]) ? match : `]${ZERO_WIDTH_SPACE}(`;
+      })
+      // [文字][名字] 的目标写在别处的「[名字]: 目标」里，同样可以是相对地址，一律拆掉。
+      .replace(/\]:/g, `]${ZERO_WIDTH_SPACE}:`)
+      // 别的仓库的 issue、PR 与讨论的地址：GitHub 按「所有者/仓库/issues/编号」这段路径认引用，协议名与域名拆开了照样认，
+      // 所以垫在编号前面。本仓库的不动。
+      .replace(/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)(\/(?:issues|pull|discussions)\/)(?=\d)/gi, (match, name, kind) =>
+        name.toLowerCase() === mine ? match : `${name}${kind}${ZERO_WIDTH_SPACE}`,
+      )
+      // 垫在点的前面：垫在后面的话零宽空格落进主机名，浏览器解析时会把它丢掉，链接照样点得开。
+      // 不看前面是什么字符：_www. 这样紧跟在下划线后面的，GitHub 照样当成链接。
+      .replace(/www(?=\.[A-Za-z0-9])/gi, (match) => `${match}${ZERO_WIDTH_SPACE}`)
+      // 垫在冒号前面。GitHub 从冒号往回数字母认协议名，垫在协议名的头一个字母后面时，前面再多写一个字母
+      // （xhttps://）反而会让垫开之后的 https:// 成为链接；垫在主机名前面也不行，浏览器解析主机名时会把零宽空格丢掉。
+      .replace(/([A-Za-z0-9+.-]*)(:\/\/)(?=(\S*))/g, (match, scheme, slashes, rest) =>
+        /^https?$/i.test(scheme) && stays(rest) ? match : `${scheme}${ZERO_WIDTH_SPACE}${slashes}`,
       )
       // 不写协议、以 // 开头的地址同样会跳到别的主机。
       .replace(/(?<![:/])\/\/(?=[A-Za-z0-9])/g, `/${ZERO_WIDTH_SPACE}/`)
