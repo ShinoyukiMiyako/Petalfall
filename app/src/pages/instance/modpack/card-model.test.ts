@@ -256,7 +256,7 @@ describe("「更新」状态行", () => {
     expect(checkLineText({ kind: "newer", version: "6.5.0" })).toBe("有新版本 6.5.0");
     expect(checkLineText({ kind: "missing" })).toBe("在 Modrinth 上未找到当前版本");
     expect(checkLineText({ kind: "missing" }, "curseforge")).toBe("在 CurseForge 上未找到当前版本");
-    expect(checkLineText({ kind: "offline" })).toBe(MODPACK_CARD_COPY.checkFailed);
+    expect(checkLineText({ kind: "offline" })).toBe(PACK_SOURCE_COPY.checkFailed("modrinth"));
     expect(checkLineText({ kind: "unreachable", reason: "key_missing" }, "curseforge")).toBe(unreachableText("curseforge", "key_missing"));
     expect(checkLineText({ kind: "malware" }, "curseforge")).toBe(PACK_SOURCE_COPY.platformMalwareTitle);
     expect(checkLineText({ kind: "failed", message: "原文" })).toBe("原文");

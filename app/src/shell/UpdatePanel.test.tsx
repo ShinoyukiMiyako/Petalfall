@@ -409,7 +409,7 @@ describe("通道说明行", () => {
   });
 
   it.each([
-    { name: "读不了这台电脑上的数据", code: "update_data_too_new", status: UPDATE_COPY.dataTooNew },
+    { name: "读不了这台电脑上的数据", code: "update_data_too_new", status: UPDATE_COPY.switchRefusal.data_too_new },
     { name: "签名不符", code: "update_signature_invalid", status: UPDATE_COPY.downloadFailedBecause(UPDATE_COPY.signatureInvalid) },
   ])("下好的包被丢弃（$name）：通道说明在原来那一行换成没有装上的说法，正文不多出一行", async ({ code, status }) => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -864,7 +864,7 @@ describe("切换到更慢的通道", () => {
   });
 
   it.each([
-    { code: "update_data_too_new", note: UPDATE_COPY.dataTooNew },
+    { code: "update_data_too_new", note: UPDATE_COPY.switchRefusal.data_too_new },
     { code: "update_switch_target_unsupported", note: UPDATE_COPY.switchRefusal.target_unsupported("beta") },
     { code: "update_below_floor", note: UPDATE_COPY.switchRefusal.below_floor("beta") },
     { code: "update_not_available", note: UPDATE_COPY.switchRefusal.target_changed("beta") },

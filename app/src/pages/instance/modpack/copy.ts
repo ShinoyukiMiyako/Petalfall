@@ -1,7 +1,7 @@
 // 整合包卡与就地更新的文案：卡片、差异摘要与确认、变更清单、更新记录、回到上一版。
 // 整合包里的文件由作者提供、未经任何审核，这里的文案不写「已过审」「已验证」「安全」「审核通过」这类说法（copy-lint 有限定范围的用例）。
 // 版本号、文件名、路径这些插值都是第三方文字，调用方先经 thirdPartyPlain 或 ThirdPartyText 过滤再传进来。
-// 状态层也要写的几句（版本未知、未处理文件的补句、清除备份的通知）取自公共文案，两处同一份。
+// 状态层也要写的「版本未知」取自公共文案，两处同一份。
 
 import { MODPACK_SYNC_COPY } from "../../../copy/modpack-sync";
 import { PACK_SOURCE_COPY } from "../../../copy/pack-source";
@@ -12,8 +12,6 @@ export const MODPACK_CARD_COPY = {
   source: (platform: string, name: string) => `${platform} · ${name}`,
   kvSource: "来源",
   kvPack: "名称与版本",
-  viewOnPlatform: "在 Modrinth 上查看",
-  openOnPlatform: (platform: string) => `在 ${platform} 上查看`,
   openFailed: "无法打开整合包的平台页面",
   kvVersion: "当前版本",
   kvFollow: "跟随更新",
@@ -31,13 +29,10 @@ export const MODPACK_CARD_COPY = {
   available: (version: string) => `有新版本 ${version}`,
   /** 实例库卡片与头图上的角标。 */
   newerTag: "有新版本",
-  checkFailed: "无法连接 Modrinth",
-  currentMissing: (platform: string) => `在 ${platform} 上未找到当前版本`,
   checkOff: "已关闭更新检查",
   checkedAt: (when: string) => `检查于 ${when}`,
-  /** 不检查更新的整合包（本地文件与 CurseForge 导入）在「更新」一行写的。 */
+  /** 从本地文件导入的整合包在「更新」一行写的。 */
   notCheckedLocal: "从本地文件导入，不检查更新",
-  notCheckedPlatform: (platform: string) => `${platform} 整合包不检查更新`,
   checkUpdates: "检查更新",
   retry: "重试",
   versionLabel: "目标版本",
@@ -50,14 +45,11 @@ export const MODPACK_CARD_COPY = {
   rollbackTo: (version: string) => `回到 ${version}`,
   history: "更新记录",
   otherLine: (lines: string) => `此整合包有面向 ${lines} 的版本`,
-  unlisted: "当前版本已不在 Modrinth 的版本列表中",
-  takenDownTitle: "当前版本已从 Modrinth 撤下",
   takenDownBody: "可能由作者删除，也可能因包含恶意代码被平台移除。",
   /** 随撤下提示常驻（不知道是否已用此版本启动过）。 */
   takenDownLaunched: "如已用此版本启动过游戏，请更改微软账户的密码并退出所有设备上的登录，检查其他常用账户，并使用杀毒软件扫描此电脑。",
   openAccountPage: "打开微软账户页面",
   contentChangedTitle: "当前版本发布后内容已被更改",
-  contentChangedBody: "Modrinth 上此版本的文件与导入时不一致。以此版本为目标的操作需要再次确认。",
   /** 按 pending.kind 取。 */
   unfinishedTitle: { update: "整合包更新未完成", rollback: "整合包回滚未完成", unknown: "整合包更新未完成" },
   unfinishedBody: (from: string, to: string) => `从 ${from} 到 ${to} 时中断。请继续完成，或回到中断前的版本。`,
@@ -70,7 +62,6 @@ export const MODPACK_CARD_COPY = {
   pausedReason: {
     rollback: "回到了上一版",
     downgrade: "换到了更早的版本",
-    delisted: "当前版本已从 Modrinth 撤下",
     team_changed: "整合包的作者团队有变动",
     unknown: "原因未知",
   },
@@ -79,7 +70,6 @@ export const MODPACK_CARD_COPY = {
   clearTitle: "清除整合包备份？",
   clearBody: (size: string) => `将删除更新时留下的旧版本文件与被换下的文件，共 ${size}。删除后将无法回到上一版，被换下的文件也无法找回。`,
   clearConfirm: "清除",
-  cleared: MODPACK_SYNC_COPY.cleared,
   /** 卡上动作失败时通知的标题。 */
   actionError: {
     follow: "跟随级别未保存",
@@ -139,8 +129,6 @@ export const MODPACK_CHANGES_COPY = {
   added: "新增的 Mod",
   updated: "更新的 Mod",
   removed: "移除的 Mod",
-  /** 不再用于 Mod 行（计划与记录不给 Mod 的版本）。 */
-  versions: (from: string, to: string) => `${from} → ${to}`,
   versionUnknown: MODPACK_SYNC_COPY.versionUnknown,
   fromPack: "整合包自带",
   /** 只计数，取 bundled_changed 的条数。 */
@@ -157,7 +145,6 @@ export const MODPACK_CHANGES_COPY = {
   reenabledNote: "这些 Mod 曾被停用，新版本中的文件名已改变，更新后可能重新启用。请在 Mod 页确认。",
   unlinked: "未处理的文件",
   unlinkedNote: "继续完成或回到中断前的版本时，这些文件与记录均不一致，未做改动，已移出整合包记录。",
-  unlinkedToast: MODPACK_SYNC_COPY.unlinkedToast,
   showAll: (n: number) => `显示全部 ${n} 项`,
   showLess: "收起",
 } as const;

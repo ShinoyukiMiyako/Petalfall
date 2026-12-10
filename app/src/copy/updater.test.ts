@@ -97,11 +97,6 @@ describe("跨通道更新：面板的说明行与发现新版本的通知", () =
     expect(updateChannelNote({ channel: "beta", preference: "beta", packageChannel: "stable" }, true)).toBe("此版本属于测试版，未安装，尚未切换到测试版。");
     expect(updateChannelNote({ channel: "stable", preference: "beta", packageChannel: "dev" }, true)).toBe("此版本属于正式版，未安装，仍接收测试版的更新。");
   });
-
-  it("读不了数据的那一版：面板说明块不说成下载失败", () => {
-    expect(UPDATE_COPY.dataTooNew).toBe("此版本无法读取本机数据，已丢弃，不会安装。");
-    expect(UPDATE_COPY.dataTooNew).not.toContain("下载失败");
-  });
 });
 
 describe("重启并安装更新的确认", () => {

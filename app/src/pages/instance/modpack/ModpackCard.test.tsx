@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { MODPACK_SYNC_COPY } from "../../../copy/modpack-sync";
 import { AUTO_FOLLOW_COPY, PACK_LINK_COPY } from "../../../copy/pack-follow";
 import { PACK_SOURCE_COPY, unreachableText } from "../../../copy/pack-source";
 import { IpcError } from "../../../ipc/errors";
@@ -350,7 +351,7 @@ describe("Modrinth 整合包卡", () => {
       return modpackUpdateCheckDto({ newer: null });
     });
     await mount();
-    expect(statusText()).toBe(MODPACK_CARD_COPY.checkFailed);
+    expect(statusText()).toBe(PACK_SOURCE_COPY.checkFailed("modrinth"));
     expect(statusKind()).toBe("offline");
     expect(textOf(card().querySelector("[data-check]")?.nextElementSibling)).toBe("");
     fail = false;
@@ -424,7 +425,7 @@ describe("Modrinth 整合包卡", () => {
     });
     await mount();
     await click(versionSelect());
-    expect(textOf(card().querySelector("[data-versions-error]"))).toContain(MODPACK_CARD_COPY.checkFailed);
+    expect(textOf(card().querySelector("[data-versions-error]"))).toContain(PACK_SOURCE_COPY.checkFailed("modrinth"));
     fail = false;
     const retries = buttons().filter((b) => b.textContent === MODPACK_CARD_COPY.retry);
     expect(retries).toHaveLength(1);
@@ -504,7 +505,7 @@ describe("Modrinth 整合包卡", () => {
     if (confirm === null) throw new Error("确认框里没有清除键");
     await click(confirm);
     expect(callsOf(ipc, "clear_modpack_backups")).toEqual([{ id: ID, which: "all" }]);
-    expect(launcher.state.toasts.map((t) => t.title)).toContain(MODPACK_CARD_COPY.cleared);
+    expect(launcher.state.toasts.map((t) => t.title)).toContain(MODPACK_SYNC_COPY.cleared);
   });
 
   it("没有备份时不给「清除备份」", async () => {
@@ -576,7 +577,7 @@ describe("Modrinth 整合包卡", () => {
     await mount();
     expect(statusText()).toBe("在 Modrinth 上未找到当前版本");
     const strip = notice("taken_down");
-    expect(textOf(strip)).toContain(MODPACK_CARD_COPY.takenDownTitle);
+    expect(textOf(strip)).toContain(PACK_SOURCE_COPY.takenDownTitle("modrinth"));
     expect(textOf(strip)).toContain(MODPACK_CARD_COPY.takenDownLaunched);
     const open = [...strip.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === MODPACK_CARD_COPY.openAccountPage);
     if (open === undefined) throw new Error("撤下提示里没有「打开微软账户页面」");
@@ -599,7 +600,7 @@ describe("Modrinth 整合包卡", () => {
     );
     await mount();
     expect(noticeKinds()).toEqual(["unlisted", "other_line"]);
-    expect(textOf(notice("unlisted"))).toBe(MODPACK_CARD_COPY.unlisted);
+    expect(textOf(notice("unlisted"))).toBe(PACK_SOURCE_COPY.unlisted("modrinth"));
     expect(textOf(notice("other_line"))).toBe("此整合包有面向 1.21.4 Fabric 的版本");
   });
 
@@ -621,7 +622,7 @@ describe("Modrinth 整合包卡", () => {
     ipc.overrides.set("project_detail", () => projectDetailDto(PAGE_URL));
     await mount();
     expect(callsOf(ipc, "project_detail")).toEqual([]);
-    await click(button(MODPACK_CARD_COPY.viewOnPlatform));
+    await click(button(PACK_SOURCE_COPY.viewOnPlatform("modrinth")));
     expect(callsOf(ipc, "project_detail")).toEqual([{ platform: "modrinth", projectId: PROJECT_ID }]);
     expect(callsOf(ipc, "plugin:opener|open_url")).toEqual([{ url: PAGE_URL }]);
   });
