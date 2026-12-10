@@ -315,8 +315,14 @@ export const createPublisherKey = (
   backupDestination: string,
 ): Promise<PublisherDto> => invoke<PublisherDto>("create_publisher_key", { id, options, passphrase, backupDestination });
 
-export const importPublisherBackup = (path: string, passphrase: string, link: string): Promise<PublisherDto> =>
-  invoke<PublisherDto>("import_publisher_backup", { path, passphrase, link });
+/** 为实例从备份文件恢复发布密钥；成功后后端把 options 记进实例、标识换成备份里的，再打开发布弹窗时预览能认出这把密钥。 */
+export const importPublisherBackup = (
+  id: string,
+  options: PublishOptionsArg,
+  path: string,
+  passphrase: string,
+  link: string,
+): Promise<PublisherDto> => invoke<PublisherDto>("import_publisher_backup", { id, options, path, passphrase, link });
 
 export const rotatePublisherKey = (
   packId: string,

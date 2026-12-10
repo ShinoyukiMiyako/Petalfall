@@ -520,21 +520,25 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
           : undefined;
 
   const handleImportBackup = async () => {
-    if (importKeyReason !== undefined || keyBusy) return;
+    if (preview.status !== "ready" || draft === null || importKeyReason !== undefined || keyBusy) return;
     setKeyBusy(true);
     setActionError(null);
     setKeyNotice(null);
     try {
-      const imported = await importPublisherBackup(importPath.trim(), importPassphrase, importLink.trim());
+      const imported = await importPublisherBackup(
+        inst.id,
+        buildPublishOptions(draft, preview.data),
+        importPath.trim(),
+        importPassphrase,
+        importLink.trim(),
+      );
       if (!mountedRef.current) return;
       setPublisher(imported);
-      if (draft !== null) {
-        setDraft({
-          ...draft,
-          packId: imported.pack_id,
-          manifestUrl: draft.manifestUrl.trim() === "" && imported.manifest_url !== null ? imported.manifest_url : draft.manifestUrl,
-        });
-      }
+      setDraft({
+        ...draft,
+        packId: imported.pack_id,
+        manifestUrl: draft.manifestUrl.trim() === "" && imported.manifest_url !== null ? imported.manifest_url : draft.manifestUrl,
+      });
       setImportPassphrase("");
       setManagePanel("none");
       setKeyNotice(PUBLISH_COPY.key.importedNotice);

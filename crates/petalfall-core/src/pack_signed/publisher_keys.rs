@@ -182,6 +182,36 @@ impl Petalfall {
         Ok(state)
     }
 
+    /// 为实例从备份文件恢复发布密钥（同 [`Self::import_publisher_backup`]），成功后把这次的发布选项写进实例的
+    /// `publish.json`，标识换成备份里的 `pack_id`。
+    ///
+    /// 发布预览与 [`Self::get_publisher_for_instance`] 都经 `publish.json` 认发布者：恢复后没发布就关掉弹窗，
+    /// 再打开时要认得出这把密钥。恢复前界面不知道备份的标识，所以以备份为准覆盖 `options.pack_id`。
+    /// 实例目录先核对，实例不在时不恢复、不联网。
+    pub async fn import_publisher_backup_for_instance(
+        &self,
+        id: &str,
+        options: &PublishOptions,
+        path: &Path,
+        passphrase: &str,
+        link: &str,
+    ) -> Result<PublisherState> {
+        let version_dir = self.existing_instance_dir(id).await?;
+        let state = self.import_publisher_backup(path, passphrase, link).await?;
+        write_instance_publish(
+            &version_dir,
+            &InstancePublish {
+                schema: INSTANCE_PUBLISH_SCHEMA,
+                options: PublishOptions {
+                    pack_id: state.pack_id.clone(),
+                    ..options.clone()
+                },
+            },
+        )
+        .await?;
+        Ok(state)
+    }
+
     /// 用备份文件中的备用钥执行换钥：确认备用钥已登记在当前 `state.backup_keys` 中，生成新的备用钥并先写出、
     /// 读回核验新的备份文件（新主钥为原备用钥、新备用钥为新生成钥匙），再更新本机 `signer.key` 与 `state.json`
     /// （纪元加一、序号归零、旧主钥不再保留）。
@@ -547,6 +577,30 @@ mod tests {
         dir
     }
 
+    fn sample_options(pack_id: &str) -> PublishOptions {
+        PublishOptions {
+            pack_id: pack_id.into(),
+            name: "莲华生存".into(),
+            summary: None,
+            homepage: None,
+            manifest_url: "https://pack.lotus.example.org/manifest.json".into(),
+            files_base: None,
+            include: vec!["mods".into()],
+            policies: BTreeMap::new(),
+            groups: Vec::new(),
+            file_groups: BTreeMap::new(),
+            servers: Vec::new(),
+            version: None,
+            notes: None,
+            valid_days: None,
+            retired: false,
+            moved_to: None,
+            memory_mb: None,
+            java_major: None,
+            self_host_all: false,
+        }
+    }
+
     #[tokio::test]
     async fn create_publisher_key_exports_verified_backup_and_round_trips_signature() {
         let tmp = tempfile::tempdir().unwrap();
@@ -866,9 +920,37 @@ mod tests {
             CoreError::SignedSync(SignedSyncError::KeyMismatch)
         ));
 
+        // 为实例恢复时实例不在：不恢复、不留发布者状态。
+        let err = target
+            .import_publisher_backup_for_instance(
+                "不存在的实例",
+                &sample_options("lotus-draft"),
+                &backup_path,
+                pass,
+                &link,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            &err,
+            CoreError::VersionNotInstalled { id } if id == "不存在的实例"
+        ));
+        assert_eq!(
+            read_publisher(target.data_dir(), "lotus-survival")
+                .await
+                .unwrap(),
+            None
+        );
+
         // 正常恢复：拿回清单纪元 3、序号 12，且本机仅存 signer.key 与 state.json（无 backup 私钥文件）。
+        let version_dir = create_instance_dir(&target, "LotusPack");
+        let draft = PublishOptions {
+            name: "莲华生存草稿".into(),
+            manifest_url: "https://draft.lotus.example.org/manifest.json".into(),
+            ..sample_options("lotus-draft")
+        };
         let restored = target
-            .import_publisher_backup(&backup_path, pass, &link)
+            .import_publisher_backup_for_instance("LotusPack", &draft, &backup_path, pass, &link)
             .await
             .unwrap();
         assert_eq!(restored.pack_id, "lotus-survival");
@@ -897,6 +979,19 @@ mod tests {
             local_entries,
             BTreeSet::from(["signer.key".to_owned(), "state.json".to_owned()])
         );
+
+        // 实例记下这次的发布选项，标识换成备份里的；再打开发布弹窗时按实例认得出这把密钥。
+        let saved = read_instance_publish(&version_dir).await.unwrap().unwrap();
+        assert_eq!(saved.options.pack_id, "lotus-survival");
+        assert_eq!(saved.options.name, draft.name);
+        assert_eq!(saved.options.manifest_url, draft.manifest_url);
+        assert_eq!(
+            target
+                .get_publisher_for_instance("LotusPack")
+                .await
+                .unwrap(),
+            Some(restored)
+        );
     }
 
     #[tokio::test]
@@ -921,27 +1016,7 @@ mod tests {
 
         let publish = InstancePublish {
             schema: INSTANCE_PUBLISH_SCHEMA,
-            options: PublishOptions {
-                pack_id: "lotus-survival".into(),
-                name: "莲华生存".into(),
-                summary: None,
-                homepage: None,
-                manifest_url: "https://pack.lotus.example.org/manifest.json".into(),
-                files_base: None,
-                include: vec!["mods".into()],
-                policies: BTreeMap::new(),
-                groups: Vec::new(),
-                file_groups: BTreeMap::new(),
-                servers: Vec::new(),
-                version: None,
-                notes: None,
-                valid_days: None,
-                retired: false,
-                moved_to: None,
-                memory_mb: None,
-                java_major: None,
-                self_host_all: false,
-            },
+            options: sample_options("lotus-survival"),
         };
         write_instance_publish(&version_dir, &publish)
             .await

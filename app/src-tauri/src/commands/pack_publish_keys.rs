@@ -127,26 +127,42 @@ pub(crate) async fn create_publisher_key_with(
     publisher_to_dto(state)
 }
 
-/// 从 `.petalfall-keys` 备份文件恢复主钥，并核对当前托管清单的签名者、纪元与序号。
+/// 为实例从 `.petalfall-keys` 备份文件恢复主钥，并核对当前托管清单的签名者、纪元与序号；成功后把这次的发布选项
+/// 写进实例的 `publish.json`（标识换成备份里的），之后再打开发布弹窗能认出这把密钥。写实例目录，占 `Modifying`。
 #[tauri::command]
 pub async fn import_publisher_backup(
+    id: String,
+    options: PublishOptionsArg,
     path: String,
     passphrase: String,
     link: String,
     facade: State<'_, Facade>,
+    locks: State<'_, InstanceLocks>,
 ) -> Result<PublisherDto, CommandError> {
-    import_publisher_backup_with(&facade, &path, &passphrase, &link).await
+    import_publisher_backup_with(&facade, &locks, &id, options, &path, &passphrase, &link).await
 }
 
 pub(crate) async fn import_publisher_backup_with(
     facade: &Facade,
+    locks: &InstanceLocks,
+    id: &str,
+    options: PublishOptionsArg,
     path: &str,
     passphrase: &str,
     link: &str,
 ) -> Result<PublisherDto, CommandError> {
     let petalfall = facade.snapshot().await;
+    let _guard = locks
+        .in_dir(petalfall.game_dir())
+        .acquire(id, InstanceActivity::Modifying)?;
     let state = petalfall
-        .import_publisher_backup(Path::new(path.trim()), passphrase, link.trim())
+        .import_publisher_backup_for_instance(
+            id,
+            &options_from_arg(options),
+            Path::new(path.trim()),
+            passphrase,
+            link.trim(),
+        )
         .await?;
     publisher_to_dto(state)
 }
@@ -435,19 +451,61 @@ mod tests {
             &signer_pub,
         );
 
+        let locks = InstanceLocks::default();
+        create_instance(target_dir.path(), "LotusPack");
+
         let bad_pass = "bad-secret-xyz";
-        let wrong_pass_err =
-            import_publisher_backup_with(&target, backup_path.to_str().unwrap(), bad_pass, &link)
-                .await
-                .unwrap_err();
+        let wrong_pass_err = import_publisher_backup_with(
+            &target,
+            &locks,
+            "LotusPack",
+            sample_options("lotus-draft"),
+            backup_path.to_str().unwrap(),
+            bad_pass,
+            &link,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(wrong_pass_err.code, code::PUBLISHER_PASSPHRASE_WRONG);
         assert!(!wrong_pass_err.message.contains(bad_pass));
         assert!(wrong_pass_err.detail.is_none());
 
-        let restored =
-            import_publisher_backup_with(&target, backup_path.to_str().unwrap(), pass, &link)
+        // 恢复要写实例目录：实例被占住时报 instance_busy，不恢复。
+        let busy = locks
+            .in_dir(target.snapshot().await.game_dir())
+            .acquire("LotusPack", InstanceActivity::Deleting)
+            .unwrap();
+        let busy_err = import_publisher_backup_with(
+            &target,
+            &locks,
+            "LotusPack",
+            sample_options("lotus-draft"),
+            backup_path.to_str().unwrap(),
+            pass,
+            &link,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(busy_err.code, code::INSTANCE_BUSY);
+        drop(busy);
+        assert_eq!(
+            get_publisher_for_instance_with(&target, "LotusPack")
                 .await
-                .unwrap();
+                .unwrap(),
+            None
+        );
+
+        let restored = import_publisher_backup_with(
+            &target,
+            &locks,
+            "LotusPack",
+            sample_options("lotus-draft"),
+            backup_path.to_str().unwrap(),
+            pass,
+            &link,
+        )
+        .await
+        .unwrap();
         assert_eq!(restored.pack_id, "lotus-survival");
         assert_eq!(restored.signer, created.signer);
         assert_eq!(restored.backup_keys, created.backup_keys);
@@ -458,5 +516,11 @@ mod tests {
             Some(manifest_url.as_str())
         );
         assert!(restored.backup_exported);
+
+        // 恢复时已把发布选项写进实例 publish.json，标识换成备份里的 lotus-survival：还没发布，按实例就能查出同一份 DTO。
+        let fetched = get_publisher_for_instance_with(&target, "LotusPack")
+            .await
+            .unwrap();
+        assert_eq!(fetched, Some(restored));
     }
 }

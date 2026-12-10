@@ -179,6 +179,8 @@ function createPublisherKey(args: MockArgs): PublisherDto {
 }
 
 function importPublisherBackup(args: MockArgs): PublisherDto {
+  const id = requireString(args, "id", "import_publisher_backup");
+  const options = parsePublishOptions(args.options);
   const path = requireString(args, "path", "import_publisher_backup").trim();
   const passphrase = requireString(args, "passphrase", "import_publisher_backup");
   const link = requireString(args, "link", "import_publisher_backup").trim();
@@ -196,6 +198,7 @@ function importPublisherBackup(args: MockArgs): PublisherDto {
   if (path.toLowerCase().includes("mismatch")) {
     throw new IpcError(PACK_SIGNED_ERROR.keyMismatch, "备份文件中的私钥与当前清单的签名密钥不匹配");
   }
+  acquireMockInstance(id, "modifying").release();
 
   const manifestUrl = link.slice(0, hashAt);
   const fileBase = path.split(/[\\/]/).pop() ?? "restored-pack.petalfall-keys";
@@ -224,6 +227,9 @@ function importPublisherBackup(args: MockArgs): PublisherDto {
     passphrase,
     publishedFiles: existing ? new Set(existing.publishedFiles) : new Set(),
   });
+  // 与后端一致：恢复成功就记下实例与标识的关联和当时的配置，标识以备份为准
+  state.instanceOptions.set(id, { ...options, pack_id: packId });
+  state.instancePackId.set(id, packId);
   return clonePublisher(dto);
 }
 
