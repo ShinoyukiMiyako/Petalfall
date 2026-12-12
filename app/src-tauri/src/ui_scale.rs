@@ -12,6 +12,7 @@
 use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 
 use petalfall_core::UiScale;
+use serde_json::json;
 use tauri::{LogicalSize, WebviewWindow, WindowEvent};
 
 use crate::commands::error::code;
@@ -66,10 +67,16 @@ pub fn check_fits(window: &WebviewWindow, scale: UiScale) -> Result<(), CommandE
         ?screen,
         "当前屏的工作区放不下放大后的最小窗口，拒绝这档界面缩放"
     );
-    Err(CommandError::invalid_argument(format!(
-        "当前显示器的可用区域不足，无法按 {}% 显示界面。请选择较小的缩放比例。",
-        scale.percent()
-    )))
+    Err(too_large(scale))
+}
+
+/// 放大后的最小窗口放不进当前屏。detail：`reason` 为 `scale_too_large`，`percent` 是被拒的那档。
+pub(crate) fn too_large(scale: UiScale) -> CommandError {
+    let percent = scale.percent();
+    CommandError::invalid_argument(format!(
+        "当前显示器的可用区域不足，无法按 {percent}% 显示界面。请选择较小的缩放比例。"
+    ))
+    .with_detail(json!({ "field": "ui_scale", "reason": "scale_too_large", "percent": percent }))
 }
 
 fn check_error(err: tauri::Error) -> CommandError {

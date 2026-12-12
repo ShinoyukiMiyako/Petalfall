@@ -144,15 +144,16 @@ function validateUsername(name: string): string[] {
 export function normalizeServerUrl(input: string): string {
   const trimmed = input.trim();
   if (trimmed === "") throw new IpcError("invalid_argument", "验证服务器地址为空");
+  const detail = { field: "url", reason: "bad_auth_server", url: input };
   const withScheme = trimmed.includes("://") ? trimmed : `https://${trimmed}`;
   let url: URL;
   try {
     url = new URL(withScheme);
   } catch (e) {
-    throw new IpcError("invalid_argument", `网址无效：${input}（${String(e)}）`);
+    throw new IpcError("invalid_argument", `网址无效：${input}（${String(e)}）`, detail);
   }
   if ((url.protocol !== "http:" && url.protocol !== "https:") || url.hostname === "") {
-    throw new IpcError("invalid_argument", `网址无效：${input}`);
+    throw new IpcError("invalid_argument", `网址无效：${input}`, detail);
   }
   return url.href;
 }

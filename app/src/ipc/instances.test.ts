@@ -339,7 +339,7 @@ describe("mock：列表、内容与元数据", () => {
     expect(await field(openFolder("mods", null))).toEqual(["invalid_argument", "id", "missing"]);
     expect(await field(openFolder("desktop" as never, "a"))).toEqual(["invalid_argument", "target", "unknown"]);
     expect(await field(openFolder("world", "樱花生存", "..\\x"))).toEqual(["invalid_argument", "world", "unsafe"]);
-    expect(await field(openFolder("world", "樱花生存", "Nope"))).toEqual(["invalid_argument", "world", "not_found"]);
+    expect(await field(openFolder("world", "樱花生存", "Nope"))).toEqual(["invalid_argument", "world", "world_missing"]);
     expect((await rejection(openFolder("mods", "没装完"))).code).toBe("instance_failed");
   });
 });

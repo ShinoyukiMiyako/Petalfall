@@ -4,7 +4,7 @@
 // 规整先于判定：全角字母与句点按半角认（遮字用的全角「＊」除外），零宽与双向控制符先去掉，拆开关键字的写法逃不过判定，显示的也是规整后的文字。
 
 import { THIRD_PARTY_COPY } from "../copy/third-party";
-import { APP_NAME, APP_NAME_EN } from "../lib/app-info";
+import { APP_NAME, APP_NAME_EN, APP_NAME_ZH_TW } from "../lib/app-info";
 
 export type ThirdPartyField = "project_name" | "version" | "version_name" | "file_name" | "path" | "mod_title" | "member";
 
@@ -36,12 +36,15 @@ const LOGIN_ADDRESSES = ["microsoft.com/link", "microsoft.com/devicelogin", "aka
 const DASHED_CODE = /[A-Z0-9]{4}-[A-Z0-9]{4}/;
 const CODE_TOKEN = /(?<![A-Za-z0-9])[A-Z0-9]{8,9}(?![A-Za-z0-9])/g;
 
-/** 同一段文字里出现这些词，登录代码形状的记号才算登录代码；只有记号的版本号、简称（ATM10、BETTERMC）不受影响。 */
-const CODE_CONTEXT = /微软|microsoft|登录|login|link|代码|code|验证|输入|披风|cape/i;
+/**
+ * 同一段文字里出现这些词，登录代码形状的记号才算登录代码；只有记号的版本号、简称（ATM10、BETTERMC）不受影响。
+ * 中文词简体、繁体各列一份，与后端 pack_signed/subscribe.rs 的词表一致。
+ */
+const CODE_CONTEXT = /微软|微軟|microsoft|登录|登入|登錄|login|link|代码|代碼|code|验证|驗證|输入|輸入|披风|披風|cape/i;
 
 /** 冒充性字样：本产品与微软、Mojang 的名称，以及冒充官方渠道的说法。「官方」「系统」太常见，不在内。 */
-const IMPERSONATION = [APP_NAME, APP_NAME_EN, "微软", "Microsoft", "Mojang", "客服", "安全中心"] as const;
-const IMPERSONATION_PATTERN = new RegExp(IMPERSONATION.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "gi");
+const IMPERSONATION = /微软|微軟|Microsoft|Mojang|客服|安全中心/;
+const IMPERSONATION_PATTERN = new RegExp([APP_NAME, APP_NAME_ZH_TW, APP_NAME_EN, IMPERSONATION.source].join("|"), "gi");
 
 /** 「复制这段，按 Win+R 粘贴」一类骗局会提到的系统命令。 */
 const SYSTEM_COMMAND = /powershell|pwsh|mshta|cmd\.exe|wscript|cscript|rundll32|regsvr32|certutil|win\s*\+\s*r/i;
@@ -63,7 +66,8 @@ function hasLoginCode(text: string, probe: string): boolean {
 }
 
 export function filterThirdParty(raw: string, field: ThirdPartyField): ThirdPartyText {
-  const text = normalize(raw);
+  // 后端提到系统命令也整段隐藏，不止登录代码，所以不归入 hidden：那一种的说明只讲登录代码
+  const text = raw === THIRD_PARTY_COPY.hiddenByBackend ? THIRD_PARTY_COPY.hidden : normalize(raw);
   const probe = probeOf(text);
   if (LOGIN_ADDRESSES.some((address) => probe.includes(address))) return { kind: "hidden" };
   if (hasLoginCode(text, probe)) return { kind: "hidden" };

@@ -3132,11 +3132,10 @@ pub(crate) async fn folder_path(
                 .map_err(instance_error)?;
             let dir = resolved.working_dir.join("saves").join(world);
             if !dir.is_dir() {
-                return Err(invalid_field(
-                    "world",
-                    "not_found",
-                    format!("存档 {world} 不存在"),
-                ));
+                let mut err =
+                    invalid_field("world", "world_missing", format!("存档 {world} 不存在"));
+                merge_detail(&mut err, json!({ "world": world }));
+                return Err(err);
             }
             Ok(dir)
         }
@@ -6655,7 +6654,11 @@ mod tests {
         let err = folder_path(facade, &locks, "world", Some("1.21.1"), Some("w9"))
             .await
             .unwrap_err();
-        assert_eq!(field(err), (json!("world"), json!("not_found")));
+        assert_eq!(err.code, common::INVALID_ARGUMENT);
+        assert_eq!(
+            err.detail,
+            Some(json!({ "field": "world", "reason": "world_missing", "world": "w9" }))
+        );
         let err = folder_path(facade, &locks, "mods", None, None)
             .await
             .unwrap_err();

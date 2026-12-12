@@ -17,6 +17,8 @@ export const PLUGIN_COPY = {
   screenedRunCommandNotice: (text: string) => `${SCREENED_RUN_COMMAND}${text}`,
   installWarning: `插件不能经${APP_NAME}读取已登录的账户。请勿在任何插件中输入密码，也不要按插件的提示到别处输入代码或运行命令。`,
   commandFailed: (name: string) => `插件「${name}」的命令执行失败`,
+  /** 已装插件的清单读不出时，写在简介的位置。 */
+  manifestUnreadable: (reason: string) => `无法读取插件清单：${reason}`,
   disabled: {
     crashed: (name: string) => `插件「${name}」多次出错，已停用`,
     revoked_malicious: (name: string) => `插件「${name}」已被标记为恶意插件，已停用`,

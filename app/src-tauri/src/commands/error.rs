@@ -537,6 +537,14 @@ impl From<PluginError> for CommandError {
                 code::PLUGIN_INDEX_UNAVAILABLE,
                 fields([("reason", json!(reason))]),
             ),
+            PluginError::PreviewExpired => (
+                code::INVALID_ARGUMENT,
+                fields([("reason", json!("plugin_preview_expired"))]),
+            ),
+            PluginError::Changed { id } => (
+                code::INVALID_ARGUMENT,
+                fields([("reason", json!("plugin_changed")), ("id", json!(id))]),
+            ),
             PluginError::InvalidArgument(_) => (code::INVALID_ARGUMENT, Map::new()),
         };
         if !causes.is_empty() {
@@ -1207,12 +1215,20 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             detail.insert("rule".to_owned(), json!(violation.code()));
             detail.insert("name".to_owned(), json!(name));
         }
-        CoreError::Instance(
-            InstanceError::InvalidSettings { field, reason }
-            | InstanceError::InvalidBackupArgument { field, reason },
-        ) => {
+        CoreError::Instance(InstanceError::InvalidSettings { field, reason }) => {
             detail.insert("field".to_owned(), json!(field));
             detail.insert("reason".to_owned(), json!(reason));
+        }
+        CoreError::Instance(InstanceError::InvalidBackupArgument { field, reason }) => {
+            detail.insert("field".to_owned(), json!(field));
+            detail.insert("reason".to_owned(), json!(reason.code()));
+        }
+        CoreError::ProxyIncomplete => {
+            detail.insert("reason".to_owned(), json!("proxy_incomplete"));
+        }
+        CoreError::Base(BaseError::InvalidProxy { url, .. }) => {
+            detail.insert("reason".to_owned(), json!("bad_proxy_address"));
+            detail.insert("url".to_owned(), json!(url));
         }
         CoreError::Instance(InstanceError::InvalidPins { reason, id }) => {
             detail.insert("field".to_owned(), json!("pins"));
@@ -2608,19 +2624,76 @@ mod tests {
         assert_eq!(detail["path"], json!("D:/g/saves/w"));
         assert_eq!(detail["staged"], json!("D:/g/saves/w.petalfall-restore"));
 
-        let dest: CommandError = InstanceError::InvalidBackupArgument {
-            field: "dest",
-            reason: "导出位置不能在存档文件夹里面".into(),
+        for (reason, name, message) in [
+            (
+                petalfall_core::BackupArgumentProblem::DestParentMissing,
+                "dest_parent_missing",
+                "导出位置所在的文件夹不存在",
+            ),
+            (
+                petalfall_core::BackupArgumentProblem::DestInsideWorld,
+                "dest_inside_world",
+                "不能导出到此存档自身的文件夹中",
+            ),
+        ] {
+            let dest: CommandError = InstanceError::InvalidBackupArgument {
+                field: "dest",
+                reason,
+            }
+            .into();
+            assert_eq!(dest.code, code::INVALID_ARGUMENT);
+            assert_eq!(dest.message, message);
+            assert_eq!(
+                dest.detail,
+                Some(json!({ "field": "dest", "reason": name }))
+            );
         }
-        .into();
-        assert_eq!(dest.code, code::INVALID_ARGUMENT);
-        assert_eq!(
-            dest.detail,
-            Some(json!({ "field": "dest", "reason": "导出位置不能在存档文件夹里面" }))
-        );
 
         let cancelled: CommandError = InstanceError::Cancelled.into();
         assert_eq!(cancelled, CommandError::cancelled());
+    }
+
+    /// 代理没填全、代理地址拼不成，以及插件预览过期、插件刚被改过：都是用户重填或重试就能过的，带上是哪一种。
+    #[test]
+    fn user_fixable_argument_errors_say_which_kind() {
+        use petalfall_base::proxy::{ManualProxy, ProxyProtocol};
+
+        let bad_proxy: CommandError = ManualProxy::new(ProxyProtocol::Http, "bad host", 8080)
+            .unwrap_err()
+            .into();
+        assert_eq!(bad_proxy.code, code::INVALID_ARGUMENT);
+        let detail = bad_proxy.detail.unwrap();
+        assert_eq!(detail["reason"], json!("bad_proxy_address"));
+        assert_eq!(detail["url"], json!("http://bad host:8080"));
+
+        let incomplete: CommandError = CoreError::ProxyIncomplete.into();
+        assert_eq!(incomplete.message, "指定代理时请同时填写主机与端口");
+        assert_eq!(
+            incomplete.detail,
+            Some(json!({ "reason": "proxy_incomplete" }))
+        );
+
+        let expired: CommandError = PluginError::PreviewExpired.into();
+        assert_eq!(expired.code, code::INVALID_ARGUMENT);
+        assert_eq!(expired.message, "参数无效：安装预览已过期，请重新选择插件");
+        assert_eq!(
+            expired.detail,
+            Some(json!({ "reason": "plugin_preview_expired" }))
+        );
+
+        let changed: CommandError = PluginError::Changed {
+            id: "clock-plus".into(),
+        }
+        .into();
+        assert_eq!(changed.code, code::INVALID_ARGUMENT);
+        assert_eq!(
+            changed.message,
+            "参数无效：插件 clock-plus 刚刚有变化，请重试"
+        );
+        assert_eq!(
+            changed.detail,
+            Some(json!({ "reason": "plugin_changed", "id": "clock-plus" }))
+        );
     }
 
     #[test]

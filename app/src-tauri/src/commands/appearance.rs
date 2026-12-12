@@ -233,19 +233,25 @@ mod tests {
             .unwrap();
         let file_before = std::fs::read(&config_path).unwrap();
 
-        let refusal = "当前显示器的可用区域不足，无法按 150% 显示界面。请选择较小的缩放比例。";
         let err = set_appearance_with(
             &facade,
             json!({ "ui_scale": "150", "mode": "night" }),
             |scale| {
                 assert_eq!(scale, UiScale::P150);
-                Err(CommandError::invalid_argument(refusal))
+                Err(crate::ui_scale::too_large(scale))
             },
         )
         .await
         .unwrap_err();
         assert_eq!(err.code, code::INVALID_ARGUMENT);
-        assert_eq!(err.message, refusal);
+        assert_eq!(
+            err.message,
+            "当前显示器的可用区域不足，无法按 150% 显示界面。请选择较小的缩放比例。"
+        );
+        assert_eq!(
+            err.detail,
+            Some(json!({ "field": "ui_scale", "reason": "scale_too_large", "percent": 150 }))
+        );
         assert_eq!(facade.read().await.appearance(), before);
         assert_eq!(std::fs::read(&config_path).unwrap(), file_before);
     }

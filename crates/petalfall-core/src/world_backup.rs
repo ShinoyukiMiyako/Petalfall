@@ -13,11 +13,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use petalfall_base::PathLocks;
 use petalfall_download::CancellationToken;
 use petalfall_instance::{
-    BackupEntry, BackupKind, BackupLayout, Disposer, PackProgress, PackedWorld, RESTORE_SUFFIX,
-    ResolvedIsolation, RetentionPolicy, WorldScope, commit_restore, is_backup_file_name,
-    is_safe_instance_id, merge_scope_dir, pack_world, plan_prune, read_backup_index,
-    remove_partial_backups, scan_backup_indices, scope_backup_indices, stage_restore, world_in_use,
-    write_backup_index,
+    BackupArgumentProblem, BackupEntry, BackupKind, BackupLayout, Disposer, PackProgress,
+    PackedWorld, RESTORE_SUFFIX, ResolvedIsolation, RetentionPolicy, WorldScope, commit_restore,
+    is_backup_file_name, is_safe_instance_id, merge_scope_dir, pack_world, plan_prune,
+    read_backup_index, remove_partial_backups, scan_backup_indices, scope_backup_indices,
+    stage_restore, world_in_use, write_backup_index,
 };
 use tokio::sync::OwnedMutexGuard;
 
@@ -379,7 +379,7 @@ impl Petalfall {
                     .map(drop),
                 PlayedWorld::Unnamed(_) => Err(InstanceError::InvalidBackupArgument {
                     field: "world",
-                    reason: "存档文件夹名不是合法的 Unicode，无法备份".to_owned(),
+                    reason: BackupArgumentProblem::WorldNotUnicode,
                 }
                 .into()),
             };
@@ -440,7 +440,7 @@ impl Petalfall {
         if !is_safe_instance_id(world) {
             return Err(InstanceError::InvalidBackupArgument {
                 field: "world",
-                reason: format!("存档文件夹名不合法：{world:?}"),
+                reason: BackupArgumentProblem::UnsafeWorldName(world.to_owned()),
             }
             .into());
         }
@@ -591,44 +591,44 @@ fn check_backup_file(file: &str) -> Result<()> {
     } else {
         Err(InstanceError::InvalidBackupArgument {
             field: "file",
-            reason: format!("备份文件名不合法：{file:?}"),
+            reason: BackupArgumentProblem::UnsafeFileName(file.to_owned()),
         }
         .into())
     }
 }
 
 async fn check_export_dest(dest: &Path, world_dir: &Path) -> Result<()> {
-    let invalid = |reason: &str| -> CoreError {
+    let invalid = |reason| -> CoreError {
         InstanceError::InvalidBackupArgument {
             field: "dest",
-            reason: reason.to_owned(),
+            reason,
         }
         .into()
     };
     if !dest.is_absolute() {
-        return Err(invalid("导出位置必须是完整路径"));
+        return Err(invalid(BackupArgumentProblem::DestNotAbsolute));
     }
     if dest
         .components()
         .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
     {
-        return Err(invalid("导出位置中不能包含 . 或 .."));
+        return Err(invalid(BackupArgumentProblem::DestDotSegment));
     }
     if !dest
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
     {
-        return Err(invalid("导出的文件必须以 .zip 结尾"));
+        return Err(invalid(BackupArgumentProblem::DestNotZip));
     }
     let parent_ok = match dest.parent() {
         Some(parent) => is_dir(parent).await?,
         None => false,
     };
     if !parent_ok {
-        return Err(invalid("导出位置所在的文件夹不存在"));
+        return Err(invalid(BackupArgumentProblem::DestParentMissing));
     }
     if is_within(dest, world_dir) {
-        return Err(invalid("不能导出到此存档自身的文件夹中"));
+        return Err(invalid(BackupArgumentProblem::DestInsideWorld));
     }
     Ok(())
 }
@@ -1676,14 +1676,29 @@ mod tests {
         let dir = world(&saves, "w", "w");
         let out = tmp.path().join("导出");
         std::fs::create_dir_all(&out).unwrap();
-        for bad in [
-            PathBuf::from("relative.zip"),
-            out.join("w.rar"),
-            out.join("no-ext"),
-            tmp.path().join("missing").join("w.zip"),
-            dir.join("inside.zip"),
-            dir.join("region").join("deeper.zip"),
-            out.join("..").join("w.zip"),
+        for (bad, expected) in [
+            (
+                PathBuf::from("relative.zip"),
+                BackupArgumentProblem::DestNotAbsolute,
+            ),
+            (out.join("w.rar"), BackupArgumentProblem::DestNotZip),
+            (out.join("no-ext"), BackupArgumentProblem::DestNotZip),
+            (
+                tmp.path().join("missing").join("w.zip"),
+                BackupArgumentProblem::DestParentMissing,
+            ),
+            (
+                dir.join("inside.zip"),
+                BackupArgumentProblem::DestInsideWorld,
+            ),
+            (
+                dir.join("region").join("deeper.zip"),
+                BackupArgumentProblem::DestInsideWorld,
+            ),
+            (
+                out.join("..").join("w.zip"),
+                BackupArgumentProblem::DestDotSegment,
+            ),
         ] {
             let err = petalfall
                 .export_world("a", "w", &bad, None)
@@ -1691,8 +1706,9 @@ mod tests {
                 .unwrap_err();
             assert!(
                 matches!(
-                    err,
-                    CoreError::Instance(InstanceError::InvalidBackupArgument { field: "dest", .. })
+                    &err,
+                    CoreError::Instance(InstanceError::InvalidBackupArgument { field: "dest", reason })
+                        if *reason == expected
                 ),
                 "{}: {err:?}",
                 bad.display()

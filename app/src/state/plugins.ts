@@ -6,7 +6,7 @@
 
 import * as ipc from "../ipc/plugins";
 import type { PluginIndexDto, PluginInstallPreviewDto, PluginInstallSource, PluginJsonValue, PluginLogDto, PluginOverviewDto, PluginSettingValue, PluginSummaryDto, PluginViewDto, PluginViewIssueDto } from "../ipc/plugins";
-import { invalidatePluginIndex, invalidatePluginOverview, invalidatePluginPanels, PLUGIN_INDEX_RESOURCE, PLUGIN_OVERVIEW_RESOURCE } from "./queries/plugins";
+import { invalidatePluginIndex, invalidatePluginOverview, invalidatePluginPanels, PLUGIN_INDEX_RESOURCE, PLUGIN_OVERVIEW_RESOURCE, readPluginOverview } from "./queries/plugins";
 import { resources } from "./resource";
 
 export type {
@@ -44,7 +44,7 @@ export type {
 async function registryChanged(pluginId?: string): Promise<void> {
   invalidatePluginOverview();
   invalidatePluginPanels(pluginId);
-  await resources.read(PLUGIN_OVERVIEW_RESOURCE, ipc.pluginOverview);
+  await resources.read(PLUGIN_OVERVIEW_RESOURCE, readPluginOverview);
 }
 
 /** 已装版本变了：索引条目上的「已安装版本」跟着变。 */

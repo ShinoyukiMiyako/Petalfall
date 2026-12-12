@@ -85,7 +85,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 哪一档都不代理回环地址（localhost、127.0.0.0/8、::1）。这项设置只管启动器自己联网：共享客户端、下载池，以及更新插件的客户端与通道探测（外壳经 `petalfall_base::proxy::apply` 装上同一份设置）；不传给游戏进程。
 
 改设置走 `Petalfall::set_proxy`：
-- 指定代理却缺主机或端口报 `ProxyIncomplete`，主机拼不成代理地址报 `InvalidProxy`，命令层都是 `invalid_argument`，设置与客户端都不动。
+- 指定代理却缺主机或端口报 `ProxyIncomplete`，主机拼不成代理地址报 `InvalidProxy`，命令层都是 `invalid_argument`（`detail.reason` 见「错误形状」），设置与客户端都不动。
 - 成功后按新设置重建全部共享客户端：之后取客户端的请求立刻按新代理走，已在跑的长任务拿的是快照，照旧用开始时的客户端。外壳门面另存一份当前设置（`Facade::proxy_setting`）给更新插件用，只在配置提交成功后跟着换。
 
 读配置时宽松（`PetalfallConfig::proxy_setting`）：手改的配置里指定代理却缺主机或端口、或主机不合法，按跟随系统处理并记 warn，不让启动器因此起不来。
@@ -367,7 +367,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - 可用性：`gate(版本, 是否官方构建)`。官方构建（编译时设了 `PETALFALL_OFFICIAL_BUILD`，即 `petalfall_core::plugins::OFFICIAL_BUILD`）只有预发布段是 `dev.N` 的预览版有插件系统，本机与 fork 构建都有；实验接口同一判定。前端的 `pluginsAvailable(buildInfo())` 是同一条规则。不可用的构建不读登记表：概览返回 `available: false`、列表为空，其余命令报 `plugin_unavailable`，`update_registry` 一律拒绝，登记表一个字节都不改（坏表也不改名），换回预览版自动恢复。
 - 默认关闭：登记表的 `system_enabled` 默认 `false`。关着时不激活、不联网，除 `plugin_overview` 与 `set_plugin_system` 外的命令都报 `plugin_system_disabled`，远程开关关了报 `plugin_runtime_off`（各入口先调 `ensure_running`）。开发者模式也记在登记表里（`developer_mode`），不进 `config.json`；关掉时文件夹来源的插件写上停用原因 `developer_mode_off`。
 - 登记表（`registry.rs`）：启动时只读它一次，会话日志记读表耗时；不初始化引擎、不跑插件代码、不联网。读不懂（不是合法 JSON、类型不对、`registry_version` 不是 1）时改名为 `plugins.json.broken-<本地时间>` 留作现场、按空表继续，概览的 `registry_recovered` 为真；读盘本身失败照样冒泡终止，与 `config.json` 一致。改登记表一律经 `update_registry`：在锁内的副本上改、原子落盘成功才换进内存，随后广播 `Change`（运行时据此丢掉相关实例，自动更新在 `IndexRefreshed` 后跑）并推 `registry_changed`。来源（`index`、`package`、`folder`）与停用原因（`crashed`、`revoked_malicious`、`revoked_defect`、`needs_newer_launcher`、`developer_mode_off`）存字符串，不认识的取值原样写回、按停用处理，来源不认识的插件不进概览。授权按种类存 `{ kind, hosts }`，经 `grants_from_records` 换成运行时的 `Grants`，不认识的种类与解析不了的主机不算授予；前端收回、重新授予权限用权限键（`network:<主机模式>`、`open_url:<主机模式>`、`instances.read`、`notify`）。
-- 概览：读各插件当前版本（或文件夹）的清单合成状态（先看停用原因，再看远程开关、开发者模式、用户自己的开关，最后看接口兼容）、按主机逐项列出权限、取索引缓存里本机够得着的更高版本、取 `cache/shapes.json` 里记下的面板行数给首帧占位。作者写的权限理由命中设备码过滤时不显示。
+- 概览：读各插件当前版本（或文件夹）的清单合成状态（先看停用原因，再看远程开关、开发者模式、用户自己的开关，最后看接口兼容）、按主机逐项列出权限、取索引缓存里本机够得着的更高版本、取 `cache/shapes.json` 里记下的面板行数给首帧占位。作者写的权限理由命中设备码过滤时不显示。清单读不出的插件名字用 id 顶替、`description` 为空，原因放在 `manifest_error`；前端读概览时（`state/queries/plugins` 的 `readPluginOverview`）在简介的位置换成当前语言的说明。
 - 接线：跨模块的依赖只经 `PluginNet`（联网出口）、`PluginIndex`（索引）两个 trait 与 `subscribe` 的变更广播。外壳 setup 里经 `install_net`、`install_index` 装上，漏装时第一次取用即 panic。
 - 激活与限额：`runtime_manager.rs` 的 `PluginRuntimeManager` 由外壳在 setup 里托管，`commands/plugins/runtime.rs` 的五条命令（渲染面板、面板事件、执行命令，以及开发者模式下的界面校验与插件日志）都经它。第一次渲染面板或执行带代码的命令时激活，内置运行时模块也在那时才读盘编译（调试构建读 `plugin-runtime/out/petalfall-js.wasm`，发行构建读资源目录下的 `plugin-runtime/petalfall-js.wasm`）；10 分钟无调用释放，同一插件的调用串行。每次调用拿到实例锁后按此刻的登记表核对，激活时的登记项变了或文件夹来源的清单、`main.js` 改了就重新激活。收到 `Change` 时拿此刻的登记表去比：按旧登记项在跑的调用经取消令牌返回，对不上的闲置实例释放；不是见到变更就丢，广播异步送达，变更之后才开始的调用不该被它取消。限额与失败归类见上节。5 分钟内崩溃 3 次写停用原因 `crashed` 并推 `disabled`，要用户手动重新启用；崩溃在释放实例锁之前记下，排在后面的调用读到的是记过崩溃的登记表。插件自己的输出与每次失败的原因写 `logs/<id>.log`（单份写到 512 KiB 改名为 `.log.1`、替换上一份，再写新的，两份合计不超过 1 MiB），会话日志只记激活、崩溃（含超时与内存超限）、停用、存储超额与限频命中；通知与联网超过每分钟上限时，连着被拒的头一次在会话日志与插件日志各记一行，之后连着被拒的不再记。
 - 界面的收尾（`views.rs`）：运行时校验过的界面再走三步才交给前端：说明块里的链接与按钮的 `openUrl` 同一规矩（https、主机在清单 `open_url` 声明的范围内，否则整份界面无效）；逐节点过文字过滤，疑似设备码的清空文字、标 `screened: "device_code"`，提到运行命令的保留原文、标 `screened: "run_command"`；数出大约占几行写进 `cache/shapes.json`，行数没变不写盘。开发者模式的界面校验工具走同样几步，逐条列出问题。
@@ -403,7 +403,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 | `logging.rs` | tracing subscriber，每次启动写一个日志文件 |
 | `window.rs` | 主窗口兜底显示；自更新安装程序没拉起来时重新显示主窗口（插件拉起之前已把窗口藏起）；生产构建关闭 WebView2 浏览器快捷键；装上原生拖放、渲染进程故障后的自动重载与页面可见性同步 |
 | `window_state.rs` | 主窗口记住大小、位置与是否最大化，存在 `<数据目录>/window-state.json`：记常态时客户区的屏幕物理矩形与当时的缩放比例，最小化期间的变化不记。启动时在窗口隐藏期间摆回去：落到与记下的矩形重叠最多的那块屏，尺寸按逻辑像素换到那块屏现在的缩放，再整个夹进它的工作区；哪块屏都不重叠就居中到主屏。最小尺寸以窗口配置为底、按界面缩放放大（见 `ui_scale.rs`），摆位与运行中改缩放后的夹回都用放大后的值。上次是最大化的，隐藏期间先撑到工作区大小，前端首帧后经 `reveal_main_window` 一次 `SetWindowPlacement(SW_SHOWMAXIMIZED)` 直接最大化地显示，还原矩形设成记下的常态矩形；不在隐藏时调 tao 的最大化，它会先显示、激活窗口再藏回去。窗口停止变化 1 秒后原子写一次，退出时再补一次；文件读不出按首次启动处理并记 warn，不拦启动 |
-| `ui_scale.rs` | 界面缩放：把外观的 `ui_scale` 经 `WebviewWindow::set_zoom` 设到 WebView 上，主窗口的最小客户区按同一倍率放大。启动时在 setup 里、摆位与前端加载之前设好，首帧即为最终缩放；WebView2 的缩放跨导航保留，渲染进程重载后仍在。`set_appearance` 带 `ui_scale` 时，落盘之前按窗口所在屏（取不到用主屏）的工作区检查，放大后的最小尺寸放不下报 `invalid_argument`、什么都不改，100% 不查；落盘之后在 UI 线程上按门面此刻的值设到窗口，模块内的串行锁保证连续切换时最后设上的是最后落盘的那档，等 UI 线程时不持门面锁（UI 线程上的退出流程要拿它）。窗口比新的最小尺寸小时由系统撑大，撑出工作区的部分按摆位的规则夹回所在屏（`window_state::keep_inside_work_area`）；窗口最大化或最小化着时只设缩放，最小尺寸等回到常态再补设，因为 tao 设最小尺寸会把最大化的窗口还原。不走前端的 `setZoom`：摆位时就要用放大后的最小尺寸，那时前端还没加载，也不必给 WebView 多授一项权限 |
+| `ui_scale.rs` | 界面缩放：把外观的 `ui_scale` 经 `WebviewWindow::set_zoom` 设到 WebView 上，主窗口的最小客户区按同一倍率放大。启动时在 setup 里、摆位与前端加载之前设好，首帧即为最终缩放；WebView2 的缩放跨导航保留，渲染进程重载后仍在。`set_appearance` 带 `ui_scale` 时，落盘之前按窗口所在屏（取不到用主屏）的工作区检查，放大后的最小尺寸放不下报 `invalid_argument`（`detail.reason` 为 `scale_too_large`，`percent` 是被拒的那档）、什么都不改，100% 不查；落盘之后在 UI 线程上按门面此刻的值设到窗口，模块内的串行锁保证连续切换时最后设上的是最后落盘的那档，等 UI 线程时不持门面锁（UI 线程上的退出流程要拿它）。窗口比新的最小尺寸小时由系统撑大，撑出工作区的部分按摆位的规则夹回所在屏（`window_state::keep_inside_work_area`）；窗口最大化或最小化着时只设缩放，最小尺寸等回到常态再补设，因为 tao 设最小尺寸会把最大化的窗口还原。不走前端的 `setZoom`：摆位时就要用放大后的最小尺寸，那时前端还没加载，也不必给 WebView 多授一项权限 |
 | `page_visibility.rs` | 主窗口最小化时把 WebView2 的 `IsVisible` 设为假，还原时设回真：WebView2 收不到顶层窗口的这两个消息，不告诉它就一直按可见出帧。只在状态翻转时才碰 controller，JS 与事件在隐藏期间照常运行 |
 | `drop.rs` | 主窗口原生拖放：在 WebView2 的子窗口上注册自己的 `IDropTarget`，读拖入的文件列表与 authlib-injector 服务器链接，经 `petalfall://window-drop` 推给前端 |
 | `renderer.rs` | 主窗口 WebView2 渲染进程退出或无响应时自动重载页面，60 秒内最多 2 次；用完即停下并记 error，之后安静满 60 秒才重新计数。停下后网页里的标题栏与关闭键都没了，关闭请求（Alt+F4、任务栏）由后端直接销毁窗口 |
@@ -909,6 +909,20 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 | `plugin_index_unavailable` | 取不到插件索引，也没有缓存 | `{ reason }` |
 
 插件错误的参数无效归 `invalid_argument`，读写与底层失败走门面错误的映射（`io` 等），与别处同一种失败同一个码。
+
+`invalid_argument` 多数是界面传错了参数，属于程序缺陷，其他语言的界面只给笼统的一句。用户填的、选的用不了时，`detail.reason` 写明是哪一种，英文与繁体界面按它取句（`copy/backend-errors` 的两份译表），简体界面照旧显示 `message`。除「更换皮肤」「披风」两节列过的，还有：
+
+| `reason` | 什么时候报 | 另带 |
+| --- | --- | --- |
+| `scale_too_large` | 界面缩放放大后的最小窗口放不进当前屏 | `percent` |
+| `bad_auth_server` | 外置登录的服务器地址不是 http 或 https 网址 | `url`，原样的输入 |
+| `bad_proxy_host`、`bad_proxy_port` | 代理的主机不是主机名或 IP，端口不在 1 到 65535 之间 | `host`；`port` |
+| `proxy_incomplete`、`bad_proxy_address` | 指定代理时缺主机或端口；主机与端口拼不成代理地址 | 无；`url` |
+| `java_missing` | 选作默认的 Java 已不在盘上 | `path` |
+| `world_missing` | 打开文件夹的存档已不在盘上 | `world` |
+| `not_launcher_output` | 要定位的文件不是启动器写出的，或备份目录已不在 | 无 |
+| `dest_parent_missing`、`dest_inside_world` | 导出存档的位置：上一级文件夹不在；落在这个存档自己的文件夹里 | 无 |
+| `plugin_preview_expired`、`plugin_changed` | 插件的安装预览过了保留时间；动手之前这个插件被别的操作改过 | 无；`id` |
 
 前端的 `ipc/errors.ts` 把所有 rejection 统一成 `IpcError`。Tauri 自身产生的纯字符串错误归为 `unknown`。
 
@@ -1772,6 +1786,8 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 
 ### 首次启动的提交
 
+探测其他启动器的目录（`discover_game_directories`）时，官方启动器的那一条按此刻的界面语言取名；登记时名字随路径写进 `config.json`，之后换语言不改。
+
 首次启动向导离开第一步就调用 `complete_first_run`，用户回到第一步改了再离开会再调一次。命令层在第一次提交、建目录之前取一份基线（`FirstRunBaseline`：当时的目录记录，以及当时的当前目录在盘上是否存在），之后每次提交都先回到基线再套用本次的选择，结果与只提交最后一次相同：上一次选的目录不会被当成原来的当前目录收进额外目录，取消勾选的文件夹也不留着。基线记着上一次提交生效后的额外目录，提交时配置里多出来的（向导之外记进来的，例如启动时补完中断的实例移动记下的目标）并进基线、照样留着，只撤销向导自己上一次的选择；落盘成功才更新基线。基线只在进程内存里。
 
 游戏退出后，输出读取器最多再等 2 秒（`petalfall_launch::OUTPUT_DRAIN_DEADLINE`）读完管道：游戏拉起的辅助进程会继承输出管道，等它关闭可能永远等不到。超时就结束还没收回的读取器（已交出结果的不再动），`petalfall://game-exit` 照常发出，会话日志与启动器日志各记一条警告。等待游戏进程本身失败、或读取任务异常结束时，`petalfall-launch` 照样等输出读完或到限时，写下原因行与结局行（玩家点过结束记 killed，拿不到退出码按崩溃判定的规则记）并落盘，退出报告连同那次失败一并交出（`SessionEnd::failure`），不单独报错。门面照常收尾：记游玩时长，按崩溃判定从已落盘的会话日志诊断并存下这一局的崩溃报告；`petalfall://game-exit` 的 `killed` 照玩家有没有点过结束给出，那次失败排在收尾问题的第一项，只写进启动器日志。
@@ -1931,7 +1947,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 - 任务：更新、回到上一版与处理上次中断的操作是三条任务命令（`update_modpack`、`rollback_modpack`、`finish_modpack_update`），复用 `modpack` 类别，不加任务类别。入队上下文另立一种（`TaskMeta` 的 `modpack_update`），不当成新建：不生占位实例，实例页也不换成安装视图；重启后从任务日志恢复的按命令与 `mode` 推出（`metaFromSpec`），改名时随实例迁移。界面上算更新还是回滚只经 `state/tasks.ts` 的 `modpackTaskOp` 判断（收尾的 `complete` 算更新，`revert` 算回滚），启动入口、取消确认都按它换说法。同一实例同时只排一个（去重键 `modpack_sync|<实例名小写>`）。三条都在 `INSTANCE_TASK_COMMANDS` 里：期间实例借「安装中」的占用，与这个实例上的别的任务互斥，连同基底一起占住（`BASE_HOLDING_COMMANDS`），基底的占用在第一条步骤事件到时重扫；成功后与补全一样留在 landing 里，落地重扫回来之前照旧按安装中派生。更新、回滚、继续完成与回到中断前的版本的按钮共用 `pages/instance/ops.tsx` 的 `modpackUpdateReason`（锁与补全相同，损坏的实例先修复）。
 - 落地：完成通知标题固定（「整合包已更新」「整合包已回滚」），正文的版本号先过滤，有没处理的文件时接一句；「查看」带路由的 `open: "modpack-history"` 跳到整合包卡的更新记录，页面接手后 `replace` 去掉它。失败与取消走通用路径，另让状态与更新记录失效（中途停下会留下未完成的状态）。计划已变、补账取不到、有未完成的操作这类码原样重试必然同样失败，在 `REPEATS_ON_RETRY_CODES` 里，重试置灰。状态层要写的「版本未知」等几句在 `copy/modpack-sync.ts`，整合包卡与弹窗的文案表引用其中的「版本未知」。
 - 界面：概览在统计卡与下方网格之间插入 `pages/instance/modpack/ModpackSection`。平台整合包（Modrinth、CurseForge）由它持有选中的目标版本与差异摘要、更新记录、回到上一版三个弹窗的开关，卡与弹窗只经属性往来（`modpack/types.ts`）；弹窗一直挂着、只切 `open`，退场画完才收起，差异摘要每次打开从头挂载、卸载时取消还在算的计划。记录里点「回到上一版」先关记录再开回滚确认，两层弹窗不叠着。卡上、记录里的「回到上一版」与回滚确认用同一个原因（`card-model.ts` 的 `updateBlockReason`：实例的锁、上次的操作未完成、关了版本隔离），回滚确认自己再等状态读到。本地文件导入的只画不检查更新的卡，不取状态、不挂弹窗。路由带 `open: "modpack-history"` 时实例页不论路由里的标签先按概览画，区块打开记录后交回，页面 `replace` 成不带它的概览路由；实例已不是 Modrinth 整合包时概览直接去掉它。概览上 Mod 预览卡的「全部更新」与 Mod 页一样按整合包记录先标好行，预览里写其中几个来自整合包。
-- 第三方文字：整合包名、版本号、版本名、文件名、路径、Mod 标题都是作者写的，显示前一律经 `domain/third-party-text.ts`：先规整（NFKC，遮字用的全角「＊」不折，后端已遮的字样照原样显示；去掉控制、零宽与双向控制字符），微软登录地址与带登录上下文的登录代码整段隐藏，冒充本产品、微软、Mojang 与官方渠道的字样逐字隐去并标「作者写的名称」，提到系统命令的加警告标记，最后按码点限长。只要纯文字的地方（任务标题、通知正文、下拉选项）用 `thirdPartyPlain`，界面上用 `pages/shared/ThirdPartyText`，不提供复制。
+- 第三方文字：整合包名、版本号、版本名、文件名、路径、Mod 标题都是作者写的，显示前一律经 `domain/third-party-text.ts`：先规整（NFKC，遮字用的全角「＊」不折，后端已遮的字样照原样显示，后端整段隐藏掉的换成当前语言的说法；去掉控制、零宽与双向控制字符），微软登录地址与带登录上下文的登录代码整段隐藏，冒充本产品、微软、Mojang 与官方渠道的字样逐字隐去并标「作者写的名称」，提到系统命令的加警告标记，最后按码点限长。判定用的中文词简体、繁体各列一份，与后端 `pack_signed/subscribe.rs` 的词表保持一致。只要纯文字的地方（任务标题、通知正文、下拉选项）用 `thirdPartyPlain`，界面上用 `pages/shared/ThirdPartyText`，不提供复制。
 - 文案守卫：整合包卡与弹窗的文案、第三方文字的说法不写「已过审」「已验证」「安全」「审核通过」（`copy/copy-lint.test.ts` 里限定这几处文件的一条用例）；「安全」在设置、账户与更新器里有正当用法，不进全站的禁用词表。
 
 ## 磁盘布局

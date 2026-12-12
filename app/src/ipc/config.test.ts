@@ -215,6 +215,7 @@ describe("代理", () => {
       const error = await rejection(updateConfig({ ...patch, checkUpdates: false }));
       expect(error.code, JSON.stringify(patch)).toBe("invalid_argument");
       expect(error.message, JSON.stringify(patch)).toBe("指定代理时请同时填写主机与端口");
+      expect(error.detail, JSON.stringify(patch)).toEqual({ reason: "proxy_incomplete" });
     }
     expect(await getConfig()).toEqual(before);
   });
@@ -261,6 +262,7 @@ describe("代理", () => {
       const error = await rejection(updateConfig({ proxyMode: "http", proxyHost: host, proxyPort: 7890 }));
       expect(error.code, host).toBe("invalid_argument");
       expect(error.message, host).toBe(`代理主机 ${host.trim()} 不合法：请只填写主机名或 IP，端口单独填写`);
+      expect(error.detail, host).toEqual({ field: "proxyHost", reason: "bad_proxy_host", host: host.trim() });
     }
     expect(await getConfig()).toEqual(before);
 
@@ -282,6 +284,7 @@ describe("代理", () => {
       const error = await rejection(updateConfig({ proxyMode: "http", proxyHost: "127.0.0.1", proxyPort: port, checkUpdates: false }));
       expect(error.code, String(port)).toBe("invalid_argument");
       expect(error.message, String(port)).toBe(`代理端口须在 1 到 65535 之间，收到 ${port}`);
+      expect(error.detail, String(port)).toEqual({ field: "proxyPort", reason: "bad_proxy_port", port });
     }
     for (const port of [80.5, -1, "7890"]) {
       const error = await rejection(invoke("update_config", { proxyMode: "http", proxyHost: "127.0.0.1", proxyPort: port }));

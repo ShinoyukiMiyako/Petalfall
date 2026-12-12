@@ -2522,7 +2522,7 @@ export const handlers: MockHandlers = {
       // 工作目录要从版本 JSON 推出来，版本 JSON 坏了的实例只能打开实例目录本身。
       if (target !== "instance" && instance.dto.status === "broken") throw versionJsonUnusable(instance);
       if (target === "world" && !instance.content.worlds.some((w) => w.dir_name === world)) {
-        throw invalid("world", "not_found", `存档 ${world} 不存在`);
+        throw invalid("world", "world_missing", `存档 ${world} 不存在`, { world });
       }
     };
     // 工作目录下的子目录不存在时后端会先建出来，建目录期间占住实例，免得改名、删除进行中按旧路径建出空目录。

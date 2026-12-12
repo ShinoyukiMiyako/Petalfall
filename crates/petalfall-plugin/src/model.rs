@@ -136,6 +136,12 @@ pub enum PluginError {
     InvalidView { id: String, reason: String },
     #[error("插件索引不可用：{reason}")]
     IndexUnavailable { reason: String },
+    /// 安装预览超过保留时间，或换了一次启动：暂存的包已经不在。
+    #[error("参数无效：安装预览已过期，请重新选择插件")]
+    PreviewExpired,
+    /// 动手之前登记表里的这个插件被别的操作改过。
+    #[error("参数无效：插件 {id} 刚刚有变化，请重试")]
+    Changed { id: String },
     #[error("参数无效：{0}")]
     InvalidArgument(String),
     #[error(transparent)]
@@ -201,6 +207,8 @@ pub struct PluginSummary {
     pub id: String,
     pub name: String,
     pub description: String,
+    /// 读不出清单的原因。有它时名字用 id 顶替，简介为空，权限、贡献与设置项都是空的。
+    pub manifest_error: Option<String>,
     pub version: String,
     pub previous_version: Option<String>,
     /// [`crate::registry::source`] 里的取值；来源不认识的插件不进概览。

@@ -15,6 +15,7 @@ use petalfall_core::{
     SettledRotations, TextureService, RENEW_AHEAD_CHECK_EVERY,
 };
 use serde::Serialize;
+use serde_json::json;
 use tauri::{AppHandle, Manager, State};
 
 use crate::commands::art::{remote_or_default, SkinInfoDto};
@@ -226,8 +227,13 @@ async fn on_blocking_pool<T: Send + 'static>(
     Ok(joined.map_err(petalfall_core::CoreError::from)??)
 }
 
-/// 整理用户填的验证服务器地址：去空白、没写协议头时补 `https://`，只接受 http 与 https。
+/// 整理用户填的验证服务器地址：去空白、没写协议头时补 `https://`，只接受 http 与 https。不成网址的
+/// detail 带 `reason`（`bad_auth_server`）与 `url`（原样的输入）。
 pub(crate) fn normalize_server_url(input: &str) -> Result<String, CommandError> {
+    let invalid = |message: String| {
+        CommandError::invalid_argument(message)
+            .with_detail(json!({ "field": "url", "reason": "bad_auth_server", "url": input }))
+    };
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err(CommandError::invalid_argument("验证服务器地址为空"));
@@ -238,9 +244,9 @@ pub(crate) fn normalize_server_url(input: &str) -> Result<String, CommandError> 
         format!("https://{trimmed}")
     };
     let url = tauri::Url::parse(&with_scheme)
-        .map_err(|e| CommandError::invalid_argument(format!("网址无效：{input}（{e}）")))?;
+        .map_err(|e| invalid(format!("网址无效：{input}（{e}）")))?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none_or(str::is_empty) {
-        return Err(CommandError::invalid_argument(format!("网址无效：{input}")));
+        return Err(invalid(format!("网址无效：{input}")));
     }
     Ok(url.to_string())
 }

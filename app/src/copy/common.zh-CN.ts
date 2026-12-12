@@ -71,6 +71,9 @@ export const RELEASE_CHANNEL_LABEL: Readonly<Record<ReleaseChannel, string>> = {
 /** 没有加载器的原版游戏，与各加载器的名称并列。 */
 export const VANILLA_NAME = "原版";
 
+/** Mod 变更历史里查不到来源的旧文件：写在版本的位置上。后端 mods.rs 把同样的两个字存进了历史文件，改这里就认不出来。 */
+export const UNKNOWN_MOD_VERSION = "未知";
+
 /** 从其他启动器迁移的实例设置项，叫法与实例设置页一致。导入弹窗与读取版本设置的弹窗共用这一份。 */
 export const FOREIGN_SETTING_FIELD_LABEL: Readonly<Record<SettingField, string>> = {
   isolation: "版本隔离",

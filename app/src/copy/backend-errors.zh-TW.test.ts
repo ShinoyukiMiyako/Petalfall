@@ -1,5 +1,6 @@
 // 繁体界面上后端错误的正文：参数写进句子，参数不全时退到笼统的一句，后端给的简体原因不露出来。
 import { describe, expect, it } from "vitest";
+import { APP_NAME_ZH_TW } from "../lib/app-info";
 import { backendErrorText, fileFailureText, launchCauseText } from "./backend-errors";
 import { BACKEND_ERROR_TEXT } from "./backend-errors.zh-TW";
 
@@ -36,6 +37,25 @@ describe("后端错误的繁体正文", () => {
     expect(launchCauseText({ kind: "size_mismatch", message, url: "https://a/a.jar", expected: 2048, actual: 100 })).toBe("https://a/a.jar 的檔案大小不符（應為 2048 位元組，實際為 100 位元組）");
     expect(launchCauseText({ kind: "java_unusable", message, major: 21 })).toBe("剛下載的 Java 21 無法執行");
     expect(launchCauseText({ kind: "other", message })).toBe("原因請見完整記錄檔");
+  });
+
+  it.each([
+    [{ field: "ui_scale", reason: "scale_too_large", percent: 150 }, "目前螢幕的可用區域不足，無法以 150% 顯示介面。請選擇較小的縮放比例"],
+    [{ field: "url", reason: "bad_auth_server", url: "ftp://x" }, "「ftp://x」不是有效的網址"],
+    [{ field: "proxyHost", reason: "bad_proxy_host", host: "127.0.0.1:7890" }, "代理伺服器主機「127.0.0.1:7890」無效。請只填寫主機名稱或 IP，連接埠另外填寫"],
+    [{ field: "proxyPort", reason: "bad_proxy_port", port: 0 }, "代理伺服器連接埠須在 1 到 65535 之間，不能是 0"],
+    [{ reason: "proxy_incomplete" }, "請同時填寫代理伺服器的主機與連接埠"],
+    [{ reason: "bad_proxy_address", url: "http://a%b:80" }, "代理伺服器位址「http://a%b:80」無效，請檢查主機與連接埠"],
+    [{ field: "defaultJava", reason: "java_missing", path: "D:/jdk/bin/java.exe" }, "D:/jdk/bin/java.exe 已不存在，請選擇其他 Java"],
+    [{ field: "world", reason: "world_missing", world: "w1" }, "存檔「w1」不存在"],
+    [{ field: "path", reason: "not_launcher_output" }, `只能定位由${APP_NAME_ZH_TW}產生的檔案。檔案可能已移動或刪除`],
+    [{ field: "dest", reason: "dest_parent_missing" }, "匯出位置所在的資料夾不存在"],
+    [{ field: "dest", reason: "dest_inside_world" }, "不能匯出到此存檔自身的資料夾中，請選擇其他位置"],
+    [{ field: "accountUuid", reason: "expired", uuid: "u" }, "帳號登入已失效，請重新登入後再更換皮膚或披風"],
+    [{ reason: "plugin_preview_expired" }, "安裝預覽已過期，請重新選擇外掛"],
+    [{ reason: "plugin_changed", id: "clock-plus" }, "外掛 clock-plus 剛剛有變更，請重試"],
+  ])("填的、选的用不了时说清是哪一种：%o", (detail, sentence) => {
+    expect(text("invalid_argument", detail)).toBe(sentence);
   });
 
   it("码表里没有的码带上码；文件读写失败按系统错误码取句", () => {

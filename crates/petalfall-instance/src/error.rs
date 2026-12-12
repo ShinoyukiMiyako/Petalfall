@@ -130,7 +130,10 @@ pub enum Error {
 
     /// 存档备份的参数不成立（存档文件夹名不安全、导出位置不对）；`field` 指出是哪个参数。
     #[error("{reason}")]
-    InvalidBackupArgument { field: &'static str, reason: String },
+    InvalidBackupArgument {
+        field: &'static str,
+        reason: BackupArgumentProblem,
+    },
 
     /// 打包或解压被取消令牌中止。
     #[error("操作已取消")]
@@ -165,6 +168,64 @@ impl std::fmt::Display for PinsViolation {
             PinsViolation::Duplicate => "同一个实例重复固定",
             PinsViolation::NotFound => "要固定的实例不存在",
         })
+    }
+}
+
+/// 存档备份的参数不成立的原因。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BackupArgumentProblem {
+    /// 存档文件夹名不是合法的 Unicode。
+    WorldNotUnicode,
+    /// 存档文件夹名不能安全地拼进路径。
+    UnsafeWorldName(String),
+    /// 不是备份文件的命名。
+    UnsafeFileName(String),
+    /// 导出位置不是完整路径。
+    DestNotAbsolute,
+    /// 导出位置里有 `.` 或 `..`。
+    DestDotSegment,
+    /// 导出的文件不以 .zip 结尾。
+    DestNotZip,
+    /// 导出位置的上一级文件夹不存在。
+    DestParentMissing,
+    /// 导出位置落在这个存档自己的文件夹里。
+    DestInsideWorld,
+}
+
+impl BackupArgumentProblem {
+    /// 给前端分支用的稳定码。
+    pub fn code(&self) -> &'static str {
+        match self {
+            BackupArgumentProblem::WorldNotUnicode => "world_not_unicode",
+            BackupArgumentProblem::UnsafeWorldName(_)
+            | BackupArgumentProblem::UnsafeFileName(_) => "unsafe",
+            BackupArgumentProblem::DestNotAbsolute => "not_absolute",
+            BackupArgumentProblem::DestDotSegment => "dot_segment",
+            BackupArgumentProblem::DestNotZip => "not_zip",
+            BackupArgumentProblem::DestParentMissing => "dest_parent_missing",
+            BackupArgumentProblem::DestInsideWorld => "dest_inside_world",
+        }
+    }
+}
+
+impl std::fmt::Display for BackupArgumentProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BackupArgumentProblem::WorldNotUnicode => {
+                f.write_str("存档文件夹名不是合法的 Unicode，无法备份")
+            }
+            BackupArgumentProblem::UnsafeWorldName(name) => {
+                write!(f, "存档文件夹名不合法：{name:?}")
+            }
+            BackupArgumentProblem::UnsafeFileName(name) => {
+                write!(f, "备份文件名不合法：{name:?}")
+            }
+            BackupArgumentProblem::DestNotAbsolute => f.write_str("导出位置必须是完整路径"),
+            BackupArgumentProblem::DestDotSegment => f.write_str("导出位置中不能包含 . 或 .."),
+            BackupArgumentProblem::DestNotZip => f.write_str("导出的文件必须以 .zip 结尾"),
+            BackupArgumentProblem::DestParentMissing => f.write_str("导出位置所在的文件夹不存在"),
+            BackupArgumentProblem::DestInsideWorld => f.write_str("不能导出到此存档自身的文件夹中"),
+        }
     }
 }
 
