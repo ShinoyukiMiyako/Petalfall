@@ -783,6 +783,7 @@ export const LAUNCH_WARNING_CODES = [
   "mod_duplicate",
   "long_player_name",
   "player_name_chars",
+  "assets_incomplete",
   "jvm_memory_unit",
   "jvm_min_over_max",
   "jvm_max_too_low",
@@ -791,9 +792,9 @@ export const LAUNCH_WARNING_CODES = [
 
 /**
  * 提醒上的动作：更换游戏目录去设置的「游戏」分区，重命名实例在头图就地改名，管理账户去账户页，打开实例设置切到实例的「设置」标签，
- * 查看 Mod 切到实例的 Mod 标签。
+ * 查看 Mod 切到实例的 Mod 标签，补全游戏文件直接开始补全。
  */
-export type LaunchWarningActionKind = "change_game_dir" | "rename_instance" | "manage_accounts" | "instance_settings" | "open_mods";
+export type LaunchWarningActionKind = "change_game_dir" | "rename_instance" | "manage_accounts" | "instance_settings" | "open_mods" | "repair_instance";
 
 export interface LaunchWarningCopy {
   title: string;
@@ -854,6 +855,12 @@ export const LAUNCH_WARNING: Readonly<Record<LaunchWarningCode, LaunchWarningCop
     title: "角色名含空格或非 ASCII 字符",
     body: "Minecraft 1.20.2 与 1.20.3 无法进入存档与服务器。请更换为只含英文字母、数字与下划线的角色名：离线账户需新建账户，外置登录账户需到皮肤站更改。",
     action: MANAGE_ACCOUNTS,
+  },
+  // 缺的个数写在启动日志里
+  assets_incomplete: {
+    title: "资源文件未下载完",
+    body: "少量资源文件未能下载，游戏中可能缺少部分声音或语言。下次启动前将再次补全，也可立即补全。",
+    action: { kind: "repair_instance", label: "补全游戏文件" },
   },
   jvm_memory_unit: {
     title: "JVM 参数中的内存写法无效",

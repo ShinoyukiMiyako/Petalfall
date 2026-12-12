@@ -933,6 +933,18 @@ describe("崩溃诊断：本次启动时的提醒", () => {
     expect(buttons("更换游戏目录")).toHaveLength(0);
   });
 
+  it("资源文件没下完：补全按钮直接开始补全这个实例", async () => {
+    setMockLaunchWarnings(["assets_incomplete"]);
+    await crashWith(-1073741819);
+    await open("crash");
+    const repair = vi.fn(() => new Promise(() => undefined));
+    ipc.overrides.set("repair_instance", repair);
+    click(button("补全游戏文件"));
+    await settle();
+    expect(repair).toHaveBeenCalledTimes(1);
+    expect(launcher.state.tasks.filter((t) => t.spec.command === "repair_instance").map((t) => [t.instanceId, t.status])).toEqual([[ID, "running"]]);
+  });
+
   it("角色名过长去账户页，JVM 内存写法去实例的设置标签", async () => {
     setMockLaunchWarnings(["long_player_name", "jvm_max_too_low"]);
     await crashWith(-1073741819);

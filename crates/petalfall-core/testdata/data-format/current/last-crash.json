@@ -266,7 +266,8 @@
       "auto_memory_short",
       "mod_missing_dependency",
       "mod_dependency_version",
-      "mod_duplicate"
+      "mod_duplicate",
+      "assets_incomplete"
     ]
   }
 }

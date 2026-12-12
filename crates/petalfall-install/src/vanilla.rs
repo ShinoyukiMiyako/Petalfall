@@ -31,6 +31,8 @@ pub struct VanillaSummary {
     pub libraries: usize,
     /// 补全的资源对象数。
     pub assets: usize,
+    /// 没下完、先放过的资源对象数，见 [`crate::missing_assets`]。
+    pub missing_assets: usize,
     /// 解压出的 natives 文件数。
     pub natives: u32,
 }
@@ -190,6 +192,7 @@ impl<'a> VanillaInstaller<'a> {
             id: version.id.clone(),
             libraries: report.libraries,
             assets: report.assets,
+            missing_assets: report.missing_assets,
             natives: report.natives,
         })
     }

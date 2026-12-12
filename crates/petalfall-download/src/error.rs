@@ -211,6 +211,32 @@ impl Error {
         }
     }
 
+    /// 文件是不是没能从下载源拿到：连不上、被拒绝、内容与清单不符。本地写盘失败、取消、引擎自身的缺陷与任务配置
+    /// 的错误不算：那些换个时间再下也一样，或者根本不该再下。安装与启动据此判断少量资源文件没下完时能不能先放过。
+    /// 组合错误按里面那次真实失败判断，取法同 [`Error::http_status`]。
+    pub fn is_source_fault(&self) -> bool {
+        match self {
+            Error::AllSourcesExhausted { last, .. } => last.is_source_fault(),
+            Error::ChunkedFallbackFailed { fallback, .. } => fallback.is_source_fault(),
+            Error::Base(err) => matches!(err, petalfall_base::Error::HashMismatch { .. }),
+            Error::Request { .. }
+            | Error::Status { .. }
+            | Error::IncompleteBody { .. }
+            | Error::SizeMismatch { .. }
+            | Error::RangeUnsupported { .. }
+            | Error::SlowEndpoint { .. }
+            | Error::TooManyRedirects { .. } => true,
+            Error::TaskJoin(_)
+            | Error::Internal { .. }
+            | Error::Cancelled
+            | Error::CredentialRejected { .. }
+            | Error::InvalidCredential { .. }
+            | Error::HostRefused { .. }
+            | Error::TooLarge { .. }
+            | Error::PolicyConflict { .. } => false,
+        }
+    }
+
     /// 这次失败是不是哪个平台拒绝了下载密钥：自身，或多源耗尽、分片回退里包着的那次拒绝。
     /// 命令层据此给出「换一个可用的密钥」的提示，而不是笼统的下载失败。
     pub fn credential_rejection(&self) -> Option<CredentialRealm> {

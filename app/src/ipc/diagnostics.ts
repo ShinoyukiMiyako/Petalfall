@@ -82,7 +82,8 @@ export interface JavaUsedDto {
  * jvm_*：自定义 JVM 参数里的内存写法不对、最小大于最大、最大低于 512 MB；
  * auto_memory_short：自动分配的内存被本机上限封顶（物理内存总量或 32 位 Java），或启动时空闲内存少于分配的量；
  * mod_missing_dependency：已启用的 Mod 缺必需前置，或能提供它的文件已停用；mod_dependency_version：前置的版本不满足要求方的约束；
- * mod_duplicate：同一个 mod id 有两个及以上已启用的文件。三者都在校验游戏文件阶段由依赖体检记下，缺的是哪些写在启动日志里。
+ * mod_duplicate：同一个 mod id 有两个及以上已启用的文件。三者都在校验游戏文件阶段由依赖体检记下，缺的是哪些写在启动日志里；
+ * assets_incomplete：启动前补过之后仍有资源文件没下完，不超过总数的一成，先放过了。
  */
 export type LaunchWarningCode =
   | "game_path"
@@ -97,7 +98,8 @@ export type LaunchWarningCode =
   | "auto_memory_short"
   | "mod_missing_dependency"
   | "mod_dependency_version"
-  | "mod_duplicate";
+  | "mod_duplicate"
+  | "assets_incomplete";
 
 export interface CrashReportDto {
   /** 游戏退出的 Unix 毫秒；对粘贴文本的诊断为 null。 */

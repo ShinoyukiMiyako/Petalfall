@@ -354,8 +354,12 @@ function LaunchWarnings({ warnings, ops, onTab, onRename }: { warnings: CrashRep
       case "open_mods":
         onTab("mods");
         return;
+      case "repair_instance":
+        ops.repair();
+        return;
     }
   };
+  const blocked: Partial<Record<LaunchWarningActionKind, string>> = { rename_instance: renameLock, repair_instance: ops.repairReason };
   // 后端每种提醒至多记一次，按启动阶段的先后排；这里只防重复的键
   const unique = warnings.filter((w, i) => warnings.indexOf(w) === i);
   return (
@@ -372,7 +376,7 @@ function LaunchWarnings({ warnings, ops, onTab, onRename }: { warnings: CrashRep
                 <span className={styles.warningTitle}>{copy.title}</span>
                 {copy.body}
               </span>
-              <Button size="sm" disabledReason={copy.action.kind === "rename_instance" ? renameLock : undefined} onClick={() => act(copy.action.kind)}>
+              <Button size="sm" disabledReason={blocked[copy.action.kind]} onClick={() => act(copy.action.kind)}>
                 {copy.action.label}
               </Button>
             </li>

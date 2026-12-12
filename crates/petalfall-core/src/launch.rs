@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use petalfall_auth::{Account, AccountCredentials, AccountStatus, unix_millis};
 use petalfall_base::error_with_causes;
 use petalfall_download::{BatchReport, DownloadTask};
-use petalfall_install::GameLayout;
+use petalfall_install::{GameLayout, MissingAssets};
 use petalfall_instance::{
     DiscoveredVersion, IsolationOverride, JavaSelection, ResolvedIsolation, VERSIONS_DIR,
     VersionSettings,
@@ -166,6 +166,8 @@ pub enum LaunchWarning {
     ModDependencyVersion,
     /// 同一个 mod id 有两个及以上已启用的文件。
     ModDuplicate,
+    /// 有资源文件没下完，不超过总数的一成、先放过了（见 [`petalfall_install::missing_assets`]）。
+    AssetsIncomplete,
 }
 
 impl LaunchWarning {
@@ -187,7 +189,8 @@ impl LaunchWarning {
             | LaunchWarning::AutoMemoryShort
             | LaunchWarning::ModMissingDependency
             | LaunchWarning::ModDependencyVersion
-            | LaunchWarning::ModDuplicate => false,
+            | LaunchWarning::ModDuplicate
+            | LaunchWarning::AssetsIncomplete => false,
         }
     }
 
@@ -204,6 +207,7 @@ impl LaunchWarning {
             | LaunchWarning::ModMissingDependency
             | LaunchWarning::ModDependencyVersion
             | LaunchWarning::ModDuplicate => LaunchStage::VerifyFiles,
+            LaunchWarning::AssetsIncomplete => LaunchStage::DownloadMissing,
             LaunchWarning::JvmMemoryUnit
             | LaunchWarning::JvmMinOverMax
             | LaunchWarning::JvmMaxTooLow
@@ -847,6 +851,8 @@ struct DownloadPlan {
     files: Vec<DownloadTask>,
     /// 资源索引本地缺失：下完索引才知道还缺哪些资源对象。
     asset_index_missing: bool,
+    /// 这个版本的资源文件总数，没下完的算不算少量按它定；索引还不在本地时为 0。
+    asset_total: usize,
 }
 
 /// 旧版资源布局（virtual / resources）要求把对象按逻辑名展开到另一个目录。
@@ -1297,6 +1303,7 @@ impl Petalfall {
         let mut plan = DownloadPlan {
             files: missing_files(plan.files).await?,
             asset_index_missing: plan.asset_index_missing,
+            asset_total: plan.asset_total,
         };
         petalfall_install::complete::reject_missing_bundled(&plan.files)
             .map_err(loader_library_missing)?;
@@ -1310,6 +1317,7 @@ impl Petalfall {
             && !plan.asset_index_missing
             && !matches!(java_plan, JavaPlan::Download { .. })
             && authlib.is_none();
+        let mut missing_assets = MissingAssets::default();
         if nothing_to_download {
             reporter.download(DownloadProgress {
                 total: 0,
@@ -1325,18 +1333,36 @@ impl Petalfall {
                     .info(format!("缺少 {} 个游戏文件，开始下载", plan.files.len()))
                     .await;
             }
-            self.download_files(std::mem::take(&mut plan.files), reporter)
+            missing_assets = self
+                .download_game_files(
+                    std::mem::take(&mut plan.files),
+                    &layout,
+                    plan.asset_total,
+                    reporter,
+                )
                 .await?;
             if plan.asset_index_missing {
-                let (objects, found) = self
+                let (objects, asset_total, found) = self
                     .missing_asset_objects(merged, &layout, &working_dir)
                     .await?;
                 legacy = found;
-                self.download_files(objects, reporter).await?;
+                missing_assets = self
+                    .download_game_files(objects, &layout, asset_total, reporter)
+                    .await?;
             }
         }
+        if !missing_assets.is_empty() {
+            warnings.push(LaunchWarning::AssetsIncomplete);
+            reporter
+                .warn(format!(
+                    "有 {} 个资源文件未下载完，游戏中可能缺少部分声音或语言。下次启动前会再次补全",
+                    missing_assets.len()
+                ))
+                .await;
+        }
         if let Some(legacy) = legacy {
-            self.ensure_legacy_assets(&layout, legacy, reporter).await?;
+            self.ensure_legacy_assets(&layout, legacy, &missing_assets, reporter)
+                .await?;
         }
         let java = match java_plan {
             JavaPlan::Ready(java) => java,
@@ -1890,6 +1916,7 @@ impl Petalfall {
         if path_exists(&index_task.dest).await? {
             plan.files.push(index_task);
             let (objects, legacy) = self.asset_object_tasks(merged, layout, working_dir).await?;
+            plan.asset_total = distinct_files(&objects);
             plan.files.extend(objects);
             Ok(legacy)
         } else {
@@ -1921,22 +1948,25 @@ impl Petalfall {
         Ok((tasks, Some(LegacyAssets { target_dir, index })))
     }
 
+    /// 缺的资源对象、资源文件总数与旧版布局的索引。
     async fn missing_asset_objects(
         &self,
         merged: &VersionJson,
         layout: &GameLayout,
         working_dir: &Path,
-    ) -> Result<(Vec<DownloadTask>, Option<LegacyAssets>), LaunchFailed> {
+    ) -> Result<(Vec<DownloadTask>, usize, Option<LegacyAssets>), LaunchFailed> {
         let (objects, legacy) = self.asset_object_tasks(merged, layout, working_dir).await?;
-        Ok((missing_files(objects).await?, legacy))
+        let total = distinct_files(&objects);
+        Ok((missing_files(objects).await?, total, legacy))
     }
 
-    /// 旧版布局的展开目录不全时按逻辑名补齐。对象此时都在本地：缺的刚在下载阶段下完。隔离实例第一次启动、
-    /// 玩家删过资源目录时走到这里。
+    /// 旧版布局的展开目录不全时按逻辑名补齐。对象此时都在本地：缺的刚在下载阶段下完，没下完的（`missing_assets`）
+    /// 不展开。隔离实例第一次启动、玩家删过资源目录时走到这里。
     async fn ensure_legacy_assets(
         &self,
         layout: &GameLayout,
         legacy: LegacyAssets,
+        missing_assets: &MissingAssets,
         reporter: &mut Reporter<'_>,
     ) -> Result<(), LaunchFailed> {
         let LegacyAssets { target_dir, index } = legacy;
@@ -1944,6 +1974,7 @@ impl Petalfall {
         let expanded: Vec<DownloadTask> = index
             .objects
             .iter()
+            .filter(|(_, object)| !missing_assets.contains(&layout.asset_object_path(&object.hash)))
             .map(|(logical, object)| {
                 let dest =
                     petalfall_install::layout::materialized_asset_path(&target_dir, logical)?;
@@ -1961,6 +1992,7 @@ impl Petalfall {
             layout,
             &index,
             &target_dir,
+            missing_assets,
             self.cancel_token(),
         )
         .await
@@ -1977,7 +2009,23 @@ impl Petalfall {
         Ok(())
     }
 
-    /// 下载一批游戏文件并把进度转成阶段 4 的事件。下载前先看游戏目录所在的盘够不够。
+    /// 下载一批游戏文件，返回没下完、先放过的资源文件（判据见 [`MissingAssets::tolerate`]，`asset_total` 是这个
+    /// 版本的资源文件总数）；别的文件失败、资源文件缺得太多照旧让启动失败。
+    async fn download_game_files(
+        &self,
+        files: Vec<DownloadTask>,
+        layout: &GameLayout,
+        asset_total: usize,
+        reporter: &mut Reporter<'_>,
+    ) -> Result<MissingAssets, LaunchFailed> {
+        let count = files.len();
+        let root = self.game_dir();
+        let report = self.fetch_files(files, root, reporter).await?;
+        MissingAssets::tolerate(&report, layout, asset_total)
+            .ok_or_else(|| classify_download(&report, count, root, reporter.other_games).into())
+    }
+
+    /// 下载一批落在游戏目录里的文件，有一个没下完就让启动失败。
     async fn download_files(
         &self,
         files: Vec<DownloadTask>,
@@ -1987,17 +2035,36 @@ impl Petalfall {
             .await
     }
 
-    /// 下载一批落在 `root` 下的文件，进度转成阶段 4 的事件；下载前先看 `root` 所在的盘够不够。
+    /// 下载一批落在 `root` 下的文件，有一个没下完就让启动失败。
     async fn download_files_into(
         &self,
         files: Vec<DownloadTask>,
         root: &Path,
         reporter: &mut Reporter<'_>,
     ) -> Result<(), LaunchFailed> {
-        if files.is_empty() {
+        let count = files.len();
+        let report = self.fetch_files(files, root, reporter).await?;
+        if report.is_success() {
             return Ok(());
         }
-        let count = files.len();
+        Err(classify_download(&report, count, root, reporter.other_games).into())
+    }
+
+    /// 下载一批落在 `root` 下的文件，进度转成阶段 4 的事件；下载前先看 `root` 所在的盘够不够。失败的文件照样交回，
+    /// 由调用方决定怎么处置。
+    async fn fetch_files(
+        &self,
+        files: Vec<DownloadTask>,
+        root: &Path,
+        reporter: &mut Reporter<'_>,
+    ) -> Result<BatchReport, LaunchFailed> {
+        if files.is_empty() {
+            return Ok(BatchReport {
+                total: 0,
+                succeeded: 0,
+                failures: Vec::new(),
+            });
+        }
         if let Some(needed) = files.iter().map(|task| task.size).sum::<Option<u64>>() {
             let available =
                 fs2::available_space(root).map_err(|source| petalfall_base::Error::Io {
@@ -2008,11 +2075,7 @@ impl Petalfall {
                 return Err(disk_full(root, needed - available).into());
             }
         }
-        let report = self.run_download(files, reporter).await?;
-        if report.is_success() {
-            return Ok(());
-        }
-        Err(classify_download(&report, count, root, reporter.other_games).into())
+        self.run_download(files, reporter).await
     }
 
     async fn run_download(
@@ -2433,6 +2496,15 @@ async fn path_exists(path: &Path) -> Result<bool, LaunchFailed> {
         }
         .into()
     })
+}
+
+/// 去重后的文件数：几个逻辑名可以指向同一个资源对象，落点相同的只算一个，与下载池去重后的个数一致。
+fn distinct_files(tasks: &[DownloadTask]) -> usize {
+    tasks
+        .iter()
+        .map(|task| task.dest.as_path())
+        .collect::<HashSet<_>>()
+        .len()
 }
 
 /// 过滤出缺失或大小不符的文件。只看元数据不算哈希，几千个文件放在一个阻塞任务里一口气查完。
@@ -3096,6 +3168,122 @@ mod tests {
         };
         run.finish().await;
         assert_eq!(std::fs::read(&copied).unwrap(), b"ogg!");
+    }
+
+    /// [`install_with_ten_sounds`] 的第 `n` 个资源文件：下载路由与内容。
+    fn sound(n: usize) -> (String, Vec<u8>) {
+        let body = format!("sound-{n}").into_bytes();
+        let hash = sha1_hex(&body);
+        (format!("/{}/{hash}", &hash[..2]), body)
+    }
+
+    /// 带十个资源文件的远古版本，`absent` 里的几个不在本地。
+    fn install_with_ten_sounds(mc: &Path, id: &str, absent: &[usize]) {
+        let mut objects = serde_json::Map::new();
+        for n in 0..10 {
+            let (route, body) = sound(n);
+            let object = mc
+                .join("assets")
+                .join("objects")
+                .join(route.trim_start_matches('/'));
+            objects.insert(
+                format!("sound/{n}.ogg"),
+                serde_json::json!({"hash": sha1_hex(&body), "size": body.len()}),
+            );
+            std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+            if !absent.contains(&n) {
+                std::fs::write(object, body).unwrap();
+            }
+        }
+        let index = serde_json::json!({"map_to_resources": true, "objects": objects}).to_string();
+        let indexes = mc.join("assets").join("indexes");
+        std::fs::create_dir_all(&indexes).unwrap();
+        std::fs::write(indexes.join("pre-1.6.json"), &index).unwrap();
+        let version = serde_json::json!({
+            "id": id,
+            "type": "old_beta",
+            "mainClass": "net.minecraft.launchwrapper.Launch",
+            "javaVersion": {"component": "java-runtime-gamma", "majorVersion": 17},
+            "assets": "pre-1.6",
+            "assetIndex": {"id": "pre-1.6", "sha1": sha1_hex(index.as_bytes()), "size": index.len(),
+                "url": "http://invalid.test/pre-1.6.json"},
+            "minecraftArguments": "${auth_player_name} --assetsDir ${game_assets}",
+        });
+        install_json(mc, id, &version.to_string());
+    }
+
+    /// 安装时放过的资源文件在启动前重新下载；十个里仍有一个下不动时带一条提醒照常启动，下一次启动还会再补。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_few_missing_assets_warn_and_are_fetched_again_on_the_next_launch() {
+        let server = wiremock::MockServer::start().await;
+        let fx = fixture();
+        let mc = fx.root.join(".minecraft");
+        install_with_ten_sounds(&mc, "b1.7.3", &[3]);
+        let petalfall = fx
+            .petalfall
+            .clone()
+            .with_download_resolver(Arc::new(crate::facade::AssetsToMock(server.uri())));
+        let java = complete_fake_java(&fx.root, 17, 0);
+        let request = || LaunchRequest {
+            version_id: "b1.7.3".to_owned(),
+            ..super::tests::request()
+        };
+        let expanded = mc
+            .join("versions")
+            .join("b1.7.3")
+            .join("resources")
+            .join("sound");
+
+        let (first, events) = launch_request(&petalfall, request(), java.clone()).await;
+        let run = first.expect("缺一成以内的资源文件不拦启动");
+
+        assert_eq!(run.info().warnings, vec![LaunchWarning::AssetsIncomplete]);
+        assert_eq!(
+            warn_lines(&events),
+            vec![(
+                Some(LaunchStage::DownloadMissing.index()),
+                "有 1 个资源文件未下载完，游戏中可能缺少部分声音或语言。下次启动前会再次补全"
+                    .to_owned()
+            )]
+        );
+        assert_eq!(std::fs::read(expanded.join("2.ogg")).unwrap(), b"sound-2");
+        assert!(!expanded.join("3.ogg").exists());
+        run.finish().await;
+
+        let (route, body) = sound(3);
+        wiremock::Mock::given(wiremock::matchers::path(route))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_bytes(body.clone()))
+            .mount(&server)
+            .await;
+        let (second, events) = launch_request(&petalfall, request(), java).await;
+        let run = second.expect("第二次应启动成功");
+
+        assert_eq!(run.info().warnings, Vec::<LaunchWarning>::new());
+        assert_eq!(warn_lines(&events), Vec::new());
+        assert_eq!(std::fs::read(expanded.join("3.ogg")).unwrap(), body);
+        run.finish().await;
+    }
+
+    /// 补过之后仍缺的超过一成：照旧拦住启动。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn too_many_missing_assets_still_stop_the_launch() {
+        let server = wiremock::MockServer::start().await;
+        let fx = fixture();
+        install_with_ten_sounds(&fx.root.join(".minecraft"), "b1.7.3", &[3, 7]);
+        let petalfall = fx
+            .petalfall
+            .clone()
+            .with_download_resolver(Arc::new(crate::facade::AssetsToMock(server.uri())));
+        let request = LaunchRequest {
+            version_id: "b1.7.3".to_owned(),
+            ..request()
+        };
+
+        let (result, _) = launch_request(&petalfall, request, fake_java(&fx.root, 17, 0)).await;
+
+        let failure = expect_failure(result);
+        assert_eq!(failure.code, FailureCode::FilesFailed);
+        assert_eq!(failure.params.get("count"), Some(&Value::from(2)));
     }
 
     /// 靠 FMLTweaker 认出来的 Forge 实例：不带库文件，启动时没有东西要下载。

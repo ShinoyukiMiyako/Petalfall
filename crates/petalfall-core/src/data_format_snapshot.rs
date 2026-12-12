@@ -347,7 +347,7 @@ fn account_type_spelling(value: AccountType) -> &'static str {
     }
 }
 
-const LAUNCH_WARNINGS: [LaunchWarning; 13] = [
+const LAUNCH_WARNINGS: [LaunchWarning; 14] = [
     LaunchWarning::GamePath,
     LaunchWarning::InstanceName,
     LaunchWarning::OnedriveFolder,
@@ -361,6 +361,7 @@ const LAUNCH_WARNINGS: [LaunchWarning; 13] = [
     LaunchWarning::ModMissingDependency,
     LaunchWarning::ModDependencyVersion,
     LaunchWarning::ModDuplicate,
+    LaunchWarning::AssetsIncomplete,
 ];
 
 fn launch_warning_spelling(value: LaunchWarning) -> &'static str {
@@ -378,6 +379,7 @@ fn launch_warning_spelling(value: LaunchWarning) -> &'static str {
         LaunchWarning::ModMissingDependency => "mod_missing_dependency",
         LaunchWarning::ModDependencyVersion => "mod_dependency_version",
         LaunchWarning::ModDuplicate => "mod_duplicate",
+        LaunchWarning::AssetsIncomplete => "assets_incomplete",
     }
 }
 

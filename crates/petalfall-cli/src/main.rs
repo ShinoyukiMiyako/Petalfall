@@ -295,6 +295,12 @@ async fn install(
         outcome.vanilla.assets,
         outcome.vanilla.natives
     );
+    if outcome.vanilla.missing_assets > 0 {
+        println!(
+            "  有 {} 个资源文件未下载完，启动游戏前会自动补全",
+            outcome.vanilla.missing_assets
+        );
+    }
     if let Some(loader) = outcome.loader {
         println!(
             "  加载器 {}：loader {}，新增库 {}",
