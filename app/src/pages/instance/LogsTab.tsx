@@ -29,7 +29,7 @@ import { SegmentedControl } from "../../ui/SegmentedControl";
 import { Skeleton } from "../../ui/Skeleton";
 import { Tag } from "../../ui/Tag";
 import { Tooltip } from "../../ui/Tooltip";
-import { HISTORY_KIND_LABEL, LOGS_COPY } from "./copy";
+import { HISTORY_KIND_LABEL, lastLaunchLabel, LOGS_COPY } from "./copy";
 import styles from "./instance.module.css";
 import { HISTORY_PAGE, historyItems, type HistoryItem } from "./model";
 import type { InstanceOps } from "./ops";
@@ -103,14 +103,14 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
     } else if (lastData !== null && lastData.ended === null && lastData.lines.length === 0) {
       return (
         <div className={styles.consolePad}>
-          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={LOGS_COPY.lastLaunch(formatRelative(lastData.started_at, now), false)} />
+          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={lastLaunchLabel(formatRelative(lastData.started_at, now), false)} />
           <EmptyState compact scene="book-pen" title={LOGS_COPY.noOutputTitle} body={LOGS_COPY.noOutputBody} />
         </div>
       );
     } else if (lastData !== null) {
       dropped = lastData.omitted;
       const outcome = lastData.ended;
-      subtitle = LOGS_COPY.lastLaunch(formatRelative(lastData.started_at, now), outcome !== null && outcome.outcome === "crashed");
+      subtitle = lastLaunchLabel(formatRelative(lastData.started_at, now), outcome !== null && outcome.outcome === "crashed");
     } else {
       return (
         <div className={styles.consolePad}>
