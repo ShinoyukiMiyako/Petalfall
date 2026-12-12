@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { INSTANCE_NAME_ERROR } from "../../copy/flows";
 import { THIRD_PARTY_COPY } from "../../copy/third-party";
+import { formatDate } from "../../domain/format";
 import { IpcError } from "../../ipc/errors";
 import { APP_NAME } from "../../lib/app-info";
 import { updateConfig } from "../../ipc/config";
@@ -317,7 +318,7 @@ describe("SubscribeSigned 首次订阅确认页", () => {
     expect(text).toContain(SUBSCRIBE_SIGNED_COPY.hostLanTag);
     expect(text).toContain(SUBSCRIBE_SIGNED_COPY.unencryptedWarning);
     expect(text).toContain(SUBSCRIBE_SIGNED_COPY.platformUncheckedWarning);
-    expect(text).toContain("2026-01-01T00:00:00Z");
+    expect(text).toContain(`已于 ${formatDate(Date.parse("2026-01-01T00:00:00Z"))} 超过有效期`);
   });
 
   it("确认订阅按当前勾选排进下载任务并关窗，不等订阅做完、不跳页；任务完成后实例按盘上留在列表里", async () => {
