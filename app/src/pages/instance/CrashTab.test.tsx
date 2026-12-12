@@ -604,7 +604,7 @@ describe("崩溃诊断：退出码兜底", () => {
     expect(text()).not.toContain("命中的日志行");
     // 一键尝试与显卡驱动共用处理办法，行标题是这条线索的类别
     expect(button("查看处理办法").getAttribute("aria-expanded")).toBe("false");
-    expect(text()).toContain("进程异常退出无法自动修复，请按以下三步排查");
+    expect(text()).toContain("进程异常退出无法自动修复，请按以下步骤排查");
   });
 
   it("紧急中止同样兜底；退出码 1 保留内存耗尽线索，只括注通用短语，行号不写来源名", async () => {
@@ -1102,7 +1102,7 @@ describe("崩溃诊断：改用独立显卡", () => {
 
     expect(callsOf(ipc, "gpu_adapters")).toHaveLength(1);
     expect(buttons("改用独立显卡")).toHaveLength(0);
-    expect(text()).toContain("无法自动修复，请按以下三步排查");
+    expect(text()).toContain("无法自动修复，请按以下步骤排查");
     click(button("查看处理办法"));
     await flush();
     expect(text()).toContain(MANUAL_STEP);

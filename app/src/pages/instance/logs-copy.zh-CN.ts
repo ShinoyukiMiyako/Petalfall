@@ -116,7 +116,7 @@ export const CRASH_PAGE_COPY = {
   renameInstance: "重命名实例",
   changeGameDirNote: "游戏目录路径中包含中文或特殊字符",
   driverSteps: "查看处理办法",
-  driverNote: "无法自动修复，请按以下三步排查",
+  driverNote: "无法自动修复，请按以下步骤排查",
   driverStep1: "到显卡厂商官网更新驱动",
   driverStep2: "打开 Windows 图形设置（Windows 10：设置 → 系统 → 显示 → 图形设置；Windows 11：设置 → 系统 → 屏幕 → 显示卡），将 java.exe 设为「高性能」",
   copyJava: "复制 java.exe 路径",
