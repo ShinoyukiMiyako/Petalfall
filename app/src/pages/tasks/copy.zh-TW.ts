@@ -15,7 +15,7 @@ export const TASKS_COPY = {
 
   flow: {
     ringLabel: "全部進行中任務的總進度",
-    ringEmpty: { idle: "目前沒有進行中的下載", unknown: "任務大小未定，暫無總進度" },
+    ringEmpty: { idle: "目前沒有進行中的下載", unknown: "任務大小未定，尚無總進度" },
     running: "目前總速度",
     waiting: "等待開始",
     idle: "全部下載已完成",
@@ -32,7 +32,7 @@ export const TASKS_COPY = {
     subtitle: `最多同時執行 ${MAX_PARALLEL_TASKS} 個任務`,
     idle: "閒置",
     queued: (count) => `另有 ${count} 個任務排隊中，通道空出後依加入順序開始`,
-    none: "目前沒有排隊的任務",
+    none: "目前沒有排隊中的任務",
     progressLabel: (title) => joinMixed(title, "的進度"),
   },
 
@@ -101,7 +101,7 @@ export const TASKS_COPY = {
 
   offline: {
     title: "無網路連線",
-    body: "進行中的下載將繼續重試，重試次數用盡仍無法連線時記為失敗。連上網路後可重試。",
+    body: "進行中的下載將繼續重試，重試次數用盡後仍無法連線的，將記為失敗。連上網路後可重試。",
     retryReason: "連上網路後才能重試",
   },
 } satisfies Copy<typeof zh.TASKS_COPY>;

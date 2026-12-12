@@ -20,5 +20,5 @@ it("按错误码挑标题、正文与按钮；没有专门说法的附上错误�
 
 it("向导期间补的一句直接接在正文后面", () => {
   const card = { title: "t", body: "尚未核准。", primary: { kind: "open_client_id_settings", label: "開啟設定" } as const, secondary: null, closeOnly: false };
-  expect(withoutSettingsAction(card)).toMatchObject({ body: "尚未核准。請先完成精靈，再到設定中填寫或更換。", primary: null, closeOnly: true });
+  expect(withoutSettingsAction(card)).toMatchObject({ body: "尚未核准。請先完成首次啟動精靈，再到設定中填寫或更換。", primary: null, closeOnly: true });
 });

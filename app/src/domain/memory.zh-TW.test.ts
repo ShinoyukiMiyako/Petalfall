@@ -18,5 +18,5 @@ it("依据、建议值与封顶的来由都按繁体写", () => {
     },
     { loader: "neoforge", extraLoaders: [], mcVersion: "1.21.1" },
   );
-  expect(basis.sentence).toBe("NeoForge 1.21.1 · 1100 個模組，建議 8 GB。需要 13 GB，本機最多可分配 8 GB（實體記憶體總量）");
+  expect(basis.sentence).toBe("NeoForge 1.21.1 · 1100 個模組，建議 8 GB。需要 13 GB，本機最多可配置 8 GB（實體記憶體總量）");
 });

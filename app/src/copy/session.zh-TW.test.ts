@@ -13,7 +13,7 @@ describe("启动会话的繁体文案", () => {
 
   it("准入按种类各一句", () => {
     expect(LAUNCH_COPY.admission({ kind: "loading", by: "生存" })).toBe("「生存」正在啟動，完成後才能啟動其他實例");
-    expect(LAUNCH_COPY.admission({ kind: "working_dir", by: "生存" })).toBe("「生存」正在執行，與此實例共用遊戲目錄。請為其中一個實例開啟隔離後再同時執行");
+    expect(LAUNCH_COPY.admission({ kind: "working_dir", by: "生存" })).toBe("「生存」正在執行，與此實例共用遊戲目錄。請為其中一個實例開啟版本隔離後再同時執行");
   });
 
   it("失败按码与参数挑句子，通知上用短写法", () => {

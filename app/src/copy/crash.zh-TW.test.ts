@@ -23,9 +23,9 @@ describe("崩溃诊断的繁体句子", () => {
 
   it("日志点出了名字就写进句子，没点出来用通用句，Forge 自带的语言支持另说", () => {
     const explain = CRASH_CATEGORY.missing_language_provider.explain;
-    expect(explain(BLANK)).toBe("記錄檔指向有模組缺少語言支援程式庫。");
-    expect(explain({ ...BLANK, detail: "javafml" })).toBe("記錄檔指向有模組是為另一個版本的 Forge 製作的，該模組需要 javafml。");
-    expect(explain({ ...BLANK, detail: "kotlinforforge" })).toBe("記錄檔指向缺少語言支援程式庫 kotlinforforge。該程式庫本身也是一個模組。");
+    expect(explain(BLANK)).toBe("記錄檔顯示有模組缺少語言支援程式庫。");
+    expect(explain({ ...BLANK, detail: "javafml" })).toBe("記錄檔顯示有模組是為另一個版本的 Forge 製作的，該模組需要 javafml。");
+    expect(explain({ ...BLANK, detail: "kotlinforforge" })).toBe("記錄檔顯示缺少語言支援程式庫 kotlinforforge。該程式庫本身也是一個模組。");
   });
 
   it("进程异常退出：错误头里的异常码优先于退出码 1，认得的才带短语", () => {
@@ -39,6 +39,6 @@ describe("崩溃诊断的繁体句子", () => {
     expect(CRASH_COPY.exitLine("3 分鐘前", ACCESS_VIOLATION.code, ACCESS_VIOLATION)).toBe("3 分鐘前崩潰 · 結束代碼 -1073741819（0xC0000005 存取違規）");
     expect(CRASH_COPY.exitLine("昨天", null, null)).toBe("昨天崩潰 · 結束代碼未知");
     expect(CRASH_COPY.memoryNote(4096, true)).toBe("目前最大記憶體 4 GB（跟隨全域），只變更此實例");
-    expect(DIAG_BUNDLE_COPY.exported("D:/a.zip", 2)).toEqual({ title: "已匯出診斷包", body: "有 2 項未能收入，原因請見診斷包內的 summary.txt" });
+    expect(DIAG_BUNDLE_COPY.exported("D:/a.zip", 2)).toEqual({ title: "已匯出診斷包", body: "有 2 項未能納入，原因請見診斷包內的 summary.txt" });
   });
 });
