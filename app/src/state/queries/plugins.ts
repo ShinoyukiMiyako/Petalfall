@@ -1,5 +1,6 @@
 // 插件系统的按需查询：概览、索引、面板界面。改登记表的动作（state/plugins）完成后让概览与相关面板失效。
 
+import { PLUGIN_COPY } from "../../copy/plugins";
 import { pluginIndex, pluginOverview, renderPluginPanel, type PluginIndexDto, type PluginOverviewDto, type PluginViewDto } from "../../ipc/plugins";
 import { invalidate, useResource, type ResourceResult } from "../resource";
 
@@ -7,9 +8,18 @@ export const PLUGIN_OVERVIEW_RESOURCE = "plugin-overview";
 export const PLUGIN_INDEX_RESOURCE = "plugin-index";
 export const PLUGIN_PANEL_RESOURCE = "plugin-panel";
 
+/** 读概览。清单读不出的插件没有简介，简介的位置写当前语言的说明。 */
+export async function readPluginOverview(): Promise<PluginOverviewDto> {
+  const overview = await pluginOverview();
+  return {
+    ...overview,
+    plugins: overview.plugins.map((plugin) => (plugin.manifest_error === undefined ? plugin : { ...plugin, description: PLUGIN_COPY.manifestUnreadable(plugin.manifest_error) })),
+  };
+}
+
 /** plugin-overview —— 插件系统的开关与已装插件。enabled 为 false 时不请求（不含插件系统的构建、命令面板关着时）。 */
 export function usePluginOverview(enabled: boolean): ResourceResult<PluginOverviewDto> {
-  return useResource(enabled ? PLUGIN_OVERVIEW_RESOURCE : null, pluginOverview);
+  return useResource(enabled ? PLUGIN_OVERVIEW_RESOURCE : null, readPluginOverview);
 }
 
 /** plugin-index —— 插件索引；后端缓存不超过 10 分钟就用缓存。强制刷新经 state/plugins 的 refreshIndex。 */

@@ -191,6 +191,9 @@ pub struct PluginSummaryDto {
     pub id: String,
     pub name: String,
     pub description: String,
+    /// 读不出清单的原因；读得出时没有这个键。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manifest_error: Option<String>,
     pub version: String,
     pub previous_version: Option<String>,
     /// index、package、folder。
@@ -218,6 +221,7 @@ impl From<PluginSummary> for PluginSummaryDto {
             id: summary.id,
             name: summary.name,
             description: summary.description,
+            manifest_error: summary.manifest_error,
             version: summary.version,
             previous_version: summary.previous_version,
             source: summary.source,
@@ -523,6 +527,7 @@ mod tests {
             id: "org.example.notice-board".into(),
             name: "服务器公告板".into(),
             description: "显示服务器公告。".into(),
+            manifest_error: None,
             version: "1.4.0".into(),
             previous_version: Some("1.3.2".into()),
             source: "index".into(),

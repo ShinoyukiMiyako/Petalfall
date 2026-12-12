@@ -17,6 +17,8 @@ export const PLUGIN_COPY = {
   screenedRunCommandNotice: (text: string) => `${SCREENED_RUN_COMMAND} ${text}`,
   installWarning: `Plugins can't read your signed-in accounts through ${APP_NAME_EN}. Don't enter passwords in any plugin, and don't follow a plugin's prompts to enter codes or run commands elsewhere.`,
   commandFailed: (name: string) => `Command from plugin “${name}” failed`,
+  // 后端给的原因是中文，不写出来
+  manifestUnreadable: (_reason: string) => "The plugin manifest couldn't be read. The files of the plugin may be missing or damaged.",
   disabled: {
     crashed: (name: string) => `Plugin “${name}” was disabled after repeated errors`,
     revoked_malicious: (name: string) => `Plugin “${name}” was marked as malicious and disabled`,

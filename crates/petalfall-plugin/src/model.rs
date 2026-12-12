@@ -207,6 +207,8 @@ pub struct PluginSummary {
     pub id: String,
     pub name: String,
     pub description: String,
+    /// 读不出清单的原因。有它时名字用 id 顶替，简介为空，权限、贡献与设置项都是空的。
+    pub manifest_error: Option<String>,
     pub version: String,
     pub previous_version: Option<String>,
     /// [`crate::registry::source`] 里的取值；来源不认识的插件不进概览。

@@ -58,6 +58,8 @@ export interface PluginSummaryDto {
   id: string;
   name: string;
   description: string;
+  /** 已装插件的清单读不出时的中文原因，这时 description 为空；读得出时没有这个键。 */
+  manifest_error?: string;
   version: string;
   previous_version: string | null;
   source: PluginSource;

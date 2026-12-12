@@ -544,6 +544,7 @@ impl PluginSystem {
             id: id.to_owned(),
             name: manifest.name.clone(),
             description: manifest.description.clone(),
+            manifest_error: None,
             version: entry.version.clone(),
             previous_version: entry.previous_version.clone(),
             source: entry.source.clone(),
@@ -621,7 +622,8 @@ impl PluginSystem {
         PluginSummary {
             id: id.to_owned(),
             name: id.to_owned(),
-            description: format!("无法读取插件清单：{err}"),
+            description: String::new(),
+            manifest_error: Some(err.to_string()),
             version: entry.version.clone(),
             previous_version: entry.previous_version.clone(),
             source: entry.source.clone(),
@@ -1400,17 +1402,15 @@ mod tests {
             .unwrap();
         assert_eq!(healthy.status, PluginStatus::Ok);
         assert_eq!(healthy.name, "服务器公告板");
+        assert_eq!(healthy.manifest_error, None);
         assert_eq!(healthy.pending_update, None);
 
         for broken_id in ["org.example.corrupt", "org.example.deleted"] {
             let broken = overview.plugins.iter().find(|p| p.id == broken_id).unwrap();
             assert_eq!(broken.status, PluginStatus::Disabled);
             assert_eq!(broken.name, broken_id);
-            assert!(
-                broken.description.contains("无法读取插件清单"),
-                "{}",
-                broken.description
-            );
+            assert_eq!(broken.description, "");
+            assert!(broken.manifest_error.is_some(), "{broken_id}");
             assert!(!broken.has_icon && !broken.has_code);
             assert!(broken.contributions.commands.is_empty());
             assert!(broken.contributions.panels.is_empty());
