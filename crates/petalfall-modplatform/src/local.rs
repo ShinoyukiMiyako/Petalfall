@@ -400,7 +400,7 @@ struct ModMetadataCache {
 }
 
 /// 当前缓存格式版本，见 [`ModMetadataCache::schema`]。
-const CACHE_SCHEMA: u32 = 4;
+const CACHE_SCHEMA: u32 = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct CacheEntry {
@@ -663,13 +663,23 @@ fn read_descriptor<R: Read + Seek>(
     // quilt 排在 fabric 前是因为 Quilt 模组普遍额外附带一份 fabric.mod.json 兼容垫片（Quilt 加载器
     // 也能直接读 Fabric 描述文件），显式声明的 quilt.mod.json 才是这个 jar 的真实身份。
     if let Some(bytes) = read_entry(archive, NEOFORGE_DESCRIPTOR, path)? {
-        return read_toml_descriptor(
+        let parsed = read_toml_descriptor(
             archive,
             &bytes,
             ModLoader::NeoForge,
             MetadataFormat::NeoForgeToml,
             path,
         );
+        // 只发 Forge 版的工程可能把没展开占位符的 NeoForge 模板一起打进 jar（`[[dependencies.${mod_id}]]`
+        // 不是合法 TOML）。Forge 只读 mods.toml、照常加载它，所以这一份坏了就看另一份。
+        match parsed {
+            Err(Error::Toml { source, .. })
+                if archive.index_for_name(FORGE_DESCRIPTOR).is_some() =>
+            {
+                tracing::info!(path = %path.display(), error = %source, "neoforge.mods.toml 解析失败，改读 mods.toml");
+            }
+            parsed => return parsed,
+        }
     }
     if let Some(bytes) = read_entry(archive, FORGE_DESCRIPTOR, path)? {
         return read_toml_descriptor(
@@ -1723,6 +1733,61 @@ versionRange="[1,)"
         // type=optional / incompatible 都不算必需；两者都没写时按 NeoForge 默认值 required 收下。
         assert_eq!(meta.depends, vec!["neoforge", "minecraft", "fallbackdep"]);
         assert_eq!(meta.minecraft_version.as_deref(), Some("[1.21.1,1.22)"));
+    }
+
+    /// DragonRise: Reforge 的 Forge 版 jar 就是这样：mods.toml 完好，另带一份没展开占位符的 NeoForge 模板。
+    #[tokio::test]
+    async fn unexpanded_neoforge_template_falls_back_to_mods_toml() {
+        let template = br#"modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "${mod_license}"
+
+[[mods]]
+modId = "${mod_id}"
+version = "${mod_version}"
+
+[[dependencies.${mod_id}]]
+modId = "neoforge"
+mandatory = true
+versionRange = "${neo_version_range}"
+"#;
+        let forge = br#"modLoader = "javafml"
+loaderVersion = "[47,)"
+license = "MIT"
+
+[[mods]]
+modId = "dragonrise_reforge"
+version = "1.5.1-20261113"
+displayName = "DragonRise:Reforge"
+
+[[dependencies."dragonrise_reforge"]]
+modId = "superbwarfare"
+mandatory = true
+versionRange = "[0.8.9,)"
+"#;
+        let dir = tempfile::tempdir().unwrap();
+        let both = dir.path().join("both.jar");
+        build_jar(
+            &both,
+            &[
+                (NEOFORGE_DESCRIPTOR, template as &[u8]),
+                (FORGE_DESCRIPTOR, forge),
+            ],
+        );
+
+        let meta = parse_mod_metadata(&both).await.unwrap().unwrap();
+        assert_eq!(meta.mod_id, "dragonrise_reforge");
+        assert_eq!(meta.name.as_deref(), Some("DragonRise:Reforge"));
+        assert_eq!(meta.version.as_deref(), Some("1.5.1-20261113"));
+        assert_eq!(meta.loader, ModLoader::Forge);
+        assert_eq!(meta.format, MetadataFormat::ForgeToml);
+        assert_eq!(meta.depends, vec!["superbwarfare"]);
+
+        // 没有 mods.toml 可读时仍按描述文件损坏报出来。
+        let alone = dir.path().join("alone.jar");
+        build_jar(&alone, &[(NEOFORGE_DESCRIPTOR, template as &[u8])]);
+        let error = parse_mod_metadata(&alone).await.unwrap_err();
+        assert!(matches!(error, Error::Toml { .. }), "{error:?}");
     }
 
     #[tokio::test]
