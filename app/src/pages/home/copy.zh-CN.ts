@@ -24,7 +24,7 @@ export const HOME_COPY = {
   noAccount: "尚未登录账户",
   addAccount: "添加账户",
   manageAccount: "管理账户",
-  downloads: (n: number) => `${n} 个下载进行中`,
+  downloads: (n: number) => `${n} 个下载中`,
   downloadsProgress: "下载总进度",
   today: "今天",
   todayNone: "尚未开始",

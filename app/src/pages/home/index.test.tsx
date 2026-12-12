@@ -471,7 +471,7 @@ describe("问候卡：账户与下载", () => {
     // 退场中的那一块（带 inert）已经抽出布局，不算
     const live = () => [...foot.children].filter((el) => !el.hasAttribute("inert"));
     expect(live()).toHaveLength(1);
-    expect(live()[0].textContent).toContain("1 个下载进行中");
+    expect(live()[0].textContent).toContain("1 个下载中");
 
     const stats = deferred<ReturnType<typeof playStats>>();
     reply = () => stats.promise;
@@ -493,7 +493,7 @@ describe("问候卡：账户与下载", () => {
       await launcher.actions.repairInstance("生存");
       await settle();
     });
-    const row = [...document.querySelectorAll<HTMLElement>("ul")].find((ul) => ul.textContent?.includes("1 个下载进行中"));
+    const row = [...document.querySelectorAll<HTMLElement>("ul")].find((ul) => ul.textContent?.includes("1 个下载中"));
     const item = row?.parentElement;
     if (item === null || item === undefined) throw new Error("下载行没有出现");
     expect(item.closest(`.${s.greetFoot}`)).not.toBeNull();
