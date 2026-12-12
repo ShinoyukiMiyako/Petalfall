@@ -17,11 +17,12 @@ export const IMPORT_LAUNCHER_COPY = {
   scanningLabel: "正在尋找其他啟動器的實例",
   retry: "重試",
   emptyTitle: "沒有可匯入的實例",
-  emptyBody: `在預設位置找不到 ${prism}、${multimc}、${modrinthApp} 或 ${curseforge} 的實例。請選擇其他啟動器或實例所在的資料夾。`,
+  emptyBody: `在預設位置找不到 ${prism}、${multimc}、${modrinthApp} 或 ${curseforge} 的實例。請選擇啟動器或實例所在的資料夾。`,
   instancesLabel: (launcher: string) => `${launcher} 中的實例`,
   instanceMeta: (mcVersion: string, loader: string) => `${mcVersion} · ${loader}`,
   partialTag: "部分元件不匯入",
-  broken: (reason: string) => `無法讀取：${reason}`,
+  /** 原因自己就是完整的一句（「無法解析」之类），不再加前缀。 */
+  broken: (reason: string) => reason,
 
   name: "名稱",
   files: (files: number, bytes: number) => `將複製 ${formatCount(files)} 個檔案，共 ${formatBytes(bytes)}`,
