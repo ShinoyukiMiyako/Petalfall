@@ -958,13 +958,13 @@ describe("导出整合包 mock", () => {
 
   it("参数非法时报 invalid_argument，detail 给出 field 与 rule，不登记任务也不占实例", async () => {
     const cases: [Partial<ModpackExportOptions>, Record<string, unknown>][] = [
-      [{ name: "   " }, { field: "name", rule: "empty" }],
-      [{ name: "樱".repeat(65) }, { field: "name", rule: "too_long" }],
-      [{ name: "a\tb" }, { field: "name", rule: "control_char" }],
+      [{ name: "   " }, { field: "pack_name", rule: "empty" }],
+      [{ name: "樱".repeat(65) }, { field: "pack_name", rule: "too_long", max: 64 }],
+      [{ name: "a\tb" }, { field: "pack_name", rule: "control_char" }],
       [{ version: "" }, { field: "version", rule: "empty" }],
-      [{ version: "1".repeat(33) }, { field: "version", rule: "too_long" }],
+      [{ version: "1".repeat(33) }, { field: "version", rule: "too_long", max: 32 }],
       [{ version: "1.0\u0007x" }, { field: "version", rule: "control_char" }],
-      [{ summary: "简".repeat(257) }, { field: "summary", rule: "too_long" }],
+      [{ summary: "简".repeat(257) }, { field: "summary", rule: "too_long", max: 256 }],
       [{ extras: ["config", "mods"] as never }, { field: "extras", rule: "unknown", value: "mods" }],
       [{ destination: "分享\\包.mrpack" }, { field: "destination", rule: "relative" }],
       [{ destination: "D:\\分享\\包.zip" }, { field: "destination", rule: "extension" }],

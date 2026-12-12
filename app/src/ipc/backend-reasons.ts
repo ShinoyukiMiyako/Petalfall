@@ -78,7 +78,8 @@ export type ForeignUnsupportedReasonDto =
 
 /**
  * 一次失败的原因：io 是读写文件失败，json、instance_settings、play_records、crash_report 是启动器自己的文件读不懂，
- * record_format 是游玩记录或崩溃报告的格式版本不认识（found 是文件里的，supported 是能读的），other 是其余错误连同原因链的原文。
+ * record_format 是游玩记录或崩溃报告的格式版本不认识（found 是文件里的，supported 是能读的），other 是其余错误连同原因链的原文，
+ * 只有简体中文界面照写，别的语言请用户看启动器日志。
  */
 export type FailureReasonDto =
   | { kind: "io"; path: string; error: string }

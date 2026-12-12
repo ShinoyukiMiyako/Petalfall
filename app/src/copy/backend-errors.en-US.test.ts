@@ -108,8 +108,35 @@ describe("同一个码下的几种情形", () => {
     [{ field: "accountUuid", reason: "expired", uuid: "u" }, "The sign-in has expired. Sign in again before changing the skin or cape."],
     [{ reason: "plugin_preview_expired" }, "The installation preview has expired. Choose the plugin again."],
     [{ reason: "plugin_changed", id: "clock-plus" }, "The plugin clock-plus was just changed. Try again."],
+    [{ field: "name", rule: "too_long", name: "a".repeat(33) }, "Names can have up to 32 characters"],
+    [{ field: "pack_name", rule: "too_long", max: 64 }, "The modpack name can have up to 64 characters."],
+    [{ field: "version", rule: "empty" }, "Enter a version number."],
+    [{ field: "summary", rule: "too_long", max: 256 }, "The summary can have up to 256 characters."],
+    [{ field: "destination", rule: "relative" }, "The output location must be a full path, starting with the drive letter."],
   ])("填的、选的用不了时说清是哪一种：%o", (detail, sentence) => {
     expect(text("invalid_argument", detail)).toBe(sentence);
+  });
+
+  it.each([
+    [{ reason: "not_jar", file_name: "sodium.zip" }, "sodium.zip isn't a .jar file."],
+    [{ reason: "unusable_name", file_name: "a:b.jar" }, "“a:b.jar” isn't a file name that can be used in the mods folder."],
+    [{ reason: "not_file", file_name: "folder.jar" }, "folder.jar isn't a file."],
+    [{ reason: "empty", file_name: "sodium.jar" }, "sodium.jar is an empty file."],
+    [{ reason: "name_taken", file_name: "sodium.jar" }, "The mods folder already has sodium.jar. Remove that file before adding this one."],
+    [{ reason: "mod_installed", existing: "sodium-0.6.jar" }, "The instance already has the same mod (sodium-0.6.jar). Remove that mod before adding this one."],
+  ])("本地 jar 加不进实例时说清是哪一种：%o", (detail, sentence) => {
+    expect(text("local_mod_refused", { path: "D:/下载/a.jar", ...detail })).toBe(sentence);
+  });
+
+  it.each([
+    [{ reason: "text_length", field: "pack_name", max: 64 }, "The modpack name must be between 1 and 64 characters long."],
+    [{ reason: "control_char", field: "group_name", text: "Shaders\tHD" }, "The group name “Shaders\tHD” contains a tab or another control character. Remove it and try again."],
+    [{ reason: "server_address", address: "mc.example.org:99999" }, "“mc.example.org:99999” isn't a valid server address. Check the host and the port."],
+    [{ reason: "file_too_large", path: "resourcepacks/big.zip", size: 5 * 1024 ** 3, max: 4 * 1024 ** 3 }, "resourcepacks/big.zip is too large to publish. It's 5.0 GB, and the limit is 4.0 GB."],
+    [{ reason: "file_changed", path: "D:/mc/config/a.toml" }, "D:/mc/config/a.toml changed during publishing, so publishing was stopped. Make sure no other program is using the file, then try again."],
+    [{ reason: "缺少 format" }, "The modpack manifest isn't valid, so it can't be applied."],
+  ])("发布时清单不合规，服主能改的说清是哪一项：%o", (detail, sentence) => {
+    expect(text("signed_manifest_invalid", detail)).toBe(sentence);
   });
 
   it("移动、复制、升级的拦截项取自 detail.blocker", () => {

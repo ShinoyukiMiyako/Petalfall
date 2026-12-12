@@ -1414,6 +1414,10 @@ mod tests {
             reported[0]["error"]["message"],
             json!("mods 目录中已有 taken.jar。请先移除该文件再添加")
         );
+        assert_eq!(
+            reported[0]["error"]["detail"],
+            json!({ "path": taken, "reason": "name_taken", "file_name": "taken.jar" })
+        );
         assert_eq!(reported[1]["status"], json!("ok"));
         assert_eq!(reported[1]["source"], json!(fresh));
         assert_eq!(reported[1]["file_name"], json!("fresh.jar"));

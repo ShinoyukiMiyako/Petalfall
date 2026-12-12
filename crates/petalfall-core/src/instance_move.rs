@@ -1197,10 +1197,11 @@ impl Petalfall {
             self.drop_journal(&journal).await;
         }
         prune_moving_dirs(&journal).await;
+        // 整份写进日志：归到「其余错误」的原因在英文与繁体界面上不显示原文，只请用户看日志。
         tracing::info!(
             id = %journal.id,
             stage = ?journal.stage,
-            follow_ups = follow_ups.len(),
+            ?follow_ups,
             unfinished = unfinished.len(),
             "实例移动收尾完成"
         );

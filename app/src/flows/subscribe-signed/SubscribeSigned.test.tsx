@@ -307,7 +307,7 @@ describe("SubscribeSigned 首次订阅确认页", () => {
       hosts: [{ host: "192.168.1.25", encrypted: false, lan: true, role: "manifest" }],
       platform_checked: false,
       platform_files: { count: 0, bytes: 0 },
-      release: { ...makePreview().release, expired: true, valid_until: "2026-01-01T00:00:00Z" },
+      release: { ...makePreview().release, expired: true, valid_until: "2026-01-01T12:00:00Z" },
     });
     ipc.overrides.set("preview_signed_subscription", () => preview);
     await mountSubscribe(HTTP_LAN_LINK);
@@ -317,7 +317,8 @@ describe("SubscribeSigned 首次订阅确认页", () => {
     expect(text).toContain(SUBSCRIBE_SIGNED_COPY.hostLanTag);
     expect(text).toContain(SUBSCRIBE_SIGNED_COPY.unencryptedWarning);
     expect(text).toContain(SUBSCRIBE_SIGNED_COPY.platformUncheckedWarning);
-    expect(text).toContain("2026-01-01T00:00:00Z");
+    expect(text).toContain("此整合包清单已于 2026年1月1日 超过有效期");
+    expect(text).not.toContain("2026-01-01T");
   });
 
   it("确认订阅按当前勾选排进下载任务并关窗，不等订阅做完、不跳页；任务完成后实例按盘上留在列表里", async () => {

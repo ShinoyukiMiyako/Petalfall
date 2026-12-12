@@ -112,7 +112,7 @@ export const FAILURE_COPY = {
     `${path} 中的${record === "play_records" ? "遊玩記錄" : "崩潰報告"}使用格式版本 ${found}，此版本的${APP_NAME_ZH_TW}只支援 ${supported.join(" 與 ")}`,
   foreign_invalid: ({ path, reason }) => `無法解析 ${path}：${reason}`,
   foreign_unsupported: ({ dir, reason }) => `無法匯入 ${dir}：${reason}`,
-  other: ({ text }) => text,
+  other: () => `讀取或處理失敗，詳細原因請見${APP_NAME_ZH_TW}的記錄檔`,
 } satisfies Copy<typeof zh.FAILURE_COPY>;
 
 export const MOVE_FOLLOW_UP_COPY = {

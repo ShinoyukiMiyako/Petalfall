@@ -114,7 +114,8 @@ export const FAILURE_COPY = {
     `The ${record === "play_records" ? "play history" : "crash report"} in ${path} uses format version ${found}, but this version of ${APP_NAME_EN} only supports ${supported.join(" and ")}`,
   foreign_invalid: ({ path, reason }) => `Couldn't parse ${path}: ${reason}`,
   foreign_unsupported: ({ dir, reason }) => `Couldn't import ${dir}: ${reason}`,
-  other: ({ text }) => text,
+  // text 是后端的原文，多是中文，不写出来
+  other: () => `Reading or processing failed. See the ${APP_NAME_EN} log for details`,
 } satisfies Copy<typeof zh.FAILURE_COPY>;
 
 export const MOVE_FOLLOW_UP_COPY = {

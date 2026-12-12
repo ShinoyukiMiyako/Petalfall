@@ -28,6 +28,8 @@ const CLIENT_ID_MISSING = `This build doesn't include a client_id for Microsoft 
 const LOADER_REINSTALL = "They can only be created by the loader's installer, so the loader needs to be reinstalled.";
 const UPDATES_OFF = "so automatic updates are turned off";
 const SOURCE_BEHIND = "The update source hasn't caught up yet.";
+const LOCAL_MOD_REFUSED = "The file can't be added. It isn't a usable .jar file, or the instance already has this mod or a file with the same name.";
+const SIGNED_MANIFEST_INVALID = "The modpack manifest isn't valid, so it can't be applied.";
 
 /** 账户不能以离线方式进单人的一种原因。 */
 const offlineRefused = (why: string): ErrorText =>
@@ -53,54 +55,84 @@ const unreachable = (who: string) => ({ connect: `Couldn't connect to ${who}.`, 
 const noSpace = (where: string): ErrorText =>
   withDetail({ needed: "number", available: "number" }, ({ needed, available }) => `Not enough space on ${where}: ${formatBytes(needed)} needed, ${formatBytes(available)} free.`, `Not enough space on ${where}.`);
 
+/** 用户填的、选的用不了：后端在 detail.reason 里说明是哪一种。 */
+const INVALID_ARGUMENT: ErrorText = byKind(
+  "reason",
+  {
+    offline_account: offlineRefused("offline accounts aren't verified in the first place."),
+    relogin_required: offlineRefused("the sign-in has expired. Sign in again."),
+    no_recent_failure: offlineRefused("there's no record of a recent failed verification for it. Try launching again first."),
+    unreadable: "The image couldn't be read.",
+    too_large: "The image file is too large.",
+    unsupported_format: "This image format isn't supported.",
+    decode_failed: "The image couldn't be decoded. It may be damaged, or its dimensions may be too large.",
+    bad_size: withDetail({ width: "number", height: "number" }, ({ width, height }) => `The image is ${width} × ${height} pixels, which isn't a supported size.`, "The size of the image isn't supported."),
+    unknown_draft: "The selected image is no longer available. Choose the image again.",
+    expired: "The sign-in has expired. Sign in again before changing the skin or cape.",
+    scale_too_large: withDetail(
+      { percent: "number" },
+      ({ percent }) => `The display doesn't have enough room to show the interface at ${percent}%. Choose a smaller scale.`,
+      "The display doesn't have enough room to show the interface at this scale. Choose a smaller one.",
+    ),
+    bad_auth_server: withDetail({ url: "text" }, ({ url }) => `“${url}” isn't a valid web address.`, "The server address isn't a valid web address."),
+    bad_proxy_host: withDetail(
+      { host: "text" },
+      ({ host }) => `“${host}” isn't a valid proxy host. Enter only a host name or an IP address, and enter the port separately.`,
+      "The proxy host isn't valid. Enter only a host name or an IP address, and enter the port separately.",
+    ),
+    bad_proxy_port: withDetail({ port: "number" }, ({ port }) => `The proxy port must be between 1 and 65535, not ${port}.`, "The proxy port must be between 1 and 65535."),
+    proxy_incomplete: "Enter both the host and the port of the proxy.",
+    bad_proxy_address: withDetail({ url: "text" }, ({ url }) => `“${url}” isn't a valid proxy address. Check the host and the port.`, "The proxy address isn't valid. Check the host and the port."),
+    java_missing: withDetail({ path: "text" }, ({ path }) => `${path} no longer exists. Choose another Java.`, "This Java no longer exists. Choose another one."),
+    world_missing: withDetail({ world: "text" }, ({ world }) => `The world “${world}” doesn't exist.`, "The world doesn't exist."),
+    not_launcher_output: `Only files created by ${APP_NAME_EN} can be shown in their folder. The file may have been moved or deleted.`,
+    dest_parent_missing: "The folder to export to doesn't exist.",
+    dest_inside_world: "A world can't be exported into its own folder. Choose another location.",
+    plugin_preview_expired: "The installation preview has expired. Choose the plugin again.",
+    plugin_changed: withDetail({ id: "text" }, ({ id }) => `The plugin ${id} was just changed. Try again.`, "The plugin was just changed. Try again."),
+  },
+  withDetail(
+    { address: "text" },
+    ({ address }) => `“${address}” isn't a valid server address.`,
+    "One of the values provided can't be used. Check what was entered. If this keeps happening, please report it and include the error details.",
+  ),
+);
+
 export const BACKEND_ERROR_TEXT = {
   // ---------------------------------------------------------------- 通用
   cancelled: "The operation was canceled.",
-  // 界面传错参数是程序缺陷，一句通用话；用户自己填的、选的用不了时，后端在 detail 里说明是哪一种
+  // 界面传错参数是程序缺陷，一句通用话；用户自己填的、选的用不了时，后端在 detail 里说明是哪一种。
+  // rule 是填写规则的码，实例名、导出与发布的各项同名，先按 field 分开
   invalid_argument: byKind(
-    "rule",
-    INSTANCE_NAME_ERROR,
-    byKind(
-      "reason",
-      {
-        offline_account: offlineRefused("offline accounts aren't verified in the first place."),
-        relogin_required: offlineRefused("the sign-in has expired. Sign in again."),
-        no_recent_failure: offlineRefused("there's no record of a recent failed verification for it. Try launching again first."),
-        unreadable: "The image couldn't be read.",
-        too_large: "The image file is too large.",
-        unsupported_format: "This image format isn't supported.",
-        decode_failed: "The image couldn't be decoded. It may be damaged, or its dimensions may be too large.",
-        bad_size: withDetail({ width: "number", height: "number" }, ({ width, height }) => `The image is ${width} × ${height} pixels, which isn't a supported size.`, "The size of the image isn't supported."),
-        unknown_draft: "The selected image is no longer available. Choose the image again.",
-        expired: "The sign-in has expired. Sign in again before changing the skin or cape.",
-        scale_too_large: withDetail(
-          { percent: "number" },
-          ({ percent }) => `The display doesn't have enough room to show the interface at ${percent}%. Choose a smaller scale.`,
-          "The display doesn't have enough room to show the interface at this scale. Choose a smaller one.",
-        ),
-        bad_auth_server: withDetail({ url: "text" }, ({ url }) => `“${url}” isn't a valid web address.`, "The server address isn't a valid web address."),
-        bad_proxy_host: withDetail(
-          { host: "text" },
-          ({ host }) => `“${host}” isn't a valid proxy host. Enter only a host name or an IP address, and enter the port separately.`,
-          "The proxy host isn't valid. Enter only a host name or an IP address, and enter the port separately.",
-        ),
-        bad_proxy_port: withDetail({ port: "number" }, ({ port }) => `The proxy port must be between 1 and 65535, not ${port}.`, "The proxy port must be between 1 and 65535."),
-        proxy_incomplete: "Enter both the host and the port of the proxy.",
-        bad_proxy_address: withDetail({ url: "text" }, ({ url }) => `“${url}” isn't a valid proxy address. Check the host and the port.`, "The proxy address isn't valid. Check the host and the port."),
-        java_missing: withDetail({ path: "text" }, ({ path }) => `${path} no longer exists. Choose another Java.`, "This Java no longer exists. Choose another one."),
-        world_missing: withDetail({ world: "text" }, ({ world }) => `The world “${world}” doesn't exist.`, "The world doesn't exist."),
-        not_launcher_output: `Only files created by ${APP_NAME_EN} can be shown in their folder. The file may have been moved or deleted.`,
-        dest_parent_missing: "The folder to export to doesn't exist.",
-        dest_inside_world: "A world can't be exported into its own folder. Choose another location.",
-        plugin_preview_expired: "The installation preview has expired. Choose the plugin again.",
-        plugin_changed: withDetail({ id: "text" }, ({ id }) => `The plugin ${id} was just changed. Try again.`, "The plugin was just changed. Try again."),
-      },
-      withDetail(
-        { address: "text" },
-        ({ address }) => `“${address}” isn't a valid server address.`,
-        "One of the values provided can't be used. Check what was entered. If this keeps happening, please report it and include the error details.",
+    "field",
+    {
+      name: byKind("rule", INSTANCE_NAME_ERROR, INVALID_ARGUMENT),
+      pack_name: byKind(
+        "rule",
+        {
+          empty: "Enter a modpack name.",
+          too_long: withDetail({ max: "number" }, ({ max }) => `The modpack name can have up to ${max} characters.`, "The modpack name is too long."),
+          control_char: "The modpack name contains a tab or another control character. Remove it and try again.",
+        },
+        INVALID_ARGUMENT,
       ),
-    ),
+      version: byKind(
+        "rule",
+        {
+          empty: "Enter a version number.",
+          too_long: withDetail({ max: "number" }, ({ max }) => `The version number can have up to ${max} characters.`, "The version number is too long."),
+          control_char: "The version number contains a tab or another control character. Remove it and try again.",
+        },
+        INVALID_ARGUMENT,
+      ),
+      summary: byKind(
+        "rule",
+        { too_long: withDetail({ max: "number" }, ({ max }) => `The summary can have up to ${max} characters.`, "The summary is too long.") },
+        INVALID_ARGUMENT,
+      ),
+      destination: byKind("rule", { empty: "Choose an output location.", relative: "The output location must be a full path, starting with the drive letter." }, INVALID_ARGUMENT),
+    },
+    INVALID_ARGUMENT,
   ),
   internal: INTERNAL,
   // Tauri 自己的错误、前端记下的失败：没有后端错误码
@@ -442,10 +474,17 @@ export const BACKEND_ERROR_TEXT = {
     ({ path }) => `${path} is in use by another program, possibly a running game. Stop the game and try again.`,
     "The mod file is in use by another program, possibly a running game. Stop the game and try again.",
   ),
-  local_mod_refused: withDetail(
-    { path: "text" },
-    ({ path }) => `${path} can't be added. It isn't a usable .jar file, or the instance already has this mod or a file with the same name.`,
-    "The file can't be added. It isn't a usable .jar file, or the instance already has this mod or a file with the same name.",
+  local_mod_refused: byKind(
+    "reason",
+    {
+      not_jar: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} isn't a .jar file.`, LOCAL_MOD_REFUSED),
+      unusable_name: withDetail({ file_name: "text" }, ({ file_name }) => `“${file_name}” isn't a file name that can be used in the mods folder.`, LOCAL_MOD_REFUSED),
+      not_file: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} isn't a file.`, LOCAL_MOD_REFUSED),
+      empty: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} is an empty file.`, LOCAL_MOD_REFUSED),
+      name_taken: withDetail({ file_name: "text" }, ({ file_name }) => `The mods folder already has ${file_name}. Remove that file before adding this one.`, LOCAL_MOD_REFUSED),
+      mod_installed: withDetail({ existing: "text" }, ({ existing }) => `The instance already has the same mod (${existing}). Remove that mod before adding this one.`, LOCAL_MOD_REFUSED),
+    },
+    LOCAL_MOD_REFUSED,
   ),
   unsafe_file_name: withDetail({ platform: "text", file_name: "text" }, ({ platform, file_name }) => `${platform} returned an unsafe file name: “${file_name}”.`, "The platform returned an unsafe file name."),
   mod_file_unsupported: withDetail(
@@ -585,7 +624,38 @@ export const BACKEND_ERROR_TEXT = {
   // ---------------------------------------------------------------- 自托管的签名整合包
   signed_link_invalid: "The subscription link isn't valid. Please ask the server owner for the full link.",
   signed_manifest_unreachable: withDetail({ url: "text" }, ({ url }) => `Couldn't get the modpack manifest from ${url}.`, "Couldn't get the modpack manifest."),
-  signed_manifest_invalid: "The modpack manifest isn't valid, so it can't be applied.",
+  // 带得出种类的只有发布时服主自己填的、选的内容；玩家这边收到的清单坏了，reason 是中文的技术细节
+  signed_manifest_invalid: byKind(
+    "reason",
+    {
+      text_length: byKind(
+        "field",
+        { pack_name: withDetail({ max: "number" }, ({ max }) => `The modpack name must be between 1 and ${max} characters long.`, SIGNED_MANIFEST_INVALID) },
+        SIGNED_MANIFEST_INVALID,
+      ),
+      control_char: byKind(
+        "field",
+        {
+          pack_name: withDetail({ text: "text" }, ({ text }) => `The modpack name “${text}” contains a tab or another control character. Remove it and try again.`, SIGNED_MANIFEST_INVALID),
+          group_name: withDetail({ text: "text" }, ({ text }) => `The group name “${text}” contains a tab or another control character. Remove it and try again.`, SIGNED_MANIFEST_INVALID),
+          server_name: withDetail({ text: "text" }, ({ text }) => `The server name “${text}” contains a tab or another control character. Remove it and try again.`, SIGNED_MANIFEST_INVALID),
+        },
+        SIGNED_MANIFEST_INVALID,
+      ),
+      server_address: withDetail({ address: "text" }, ({ address }) => `“${address}” isn't a valid server address. Check the host and the port.`, SIGNED_MANIFEST_INVALID),
+      file_too_large: withDetail(
+        { path: "text", size: "number", max: "number" },
+        ({ path, size, max }) => `${path} is too large to publish. It's ${formatBytes(size)}, and the limit is ${formatBytes(max)}.`,
+        SIGNED_MANIFEST_INVALID,
+      ),
+      file_changed: withDetail(
+        { path: "text" },
+        ({ path }) => `${path} changed during publishing, so publishing was stopped. Make sure no other program is using the file, then try again.`,
+        SIGNED_MANIFEST_INVALID,
+      ),
+    },
+    SIGNED_MANIFEST_INVALID,
+  ),
   signed_needs_newer_launcher: `This modpack requires a newer version of ${APP_NAME_EN}. Update ${APP_NAME_EN} first.`,
   signed_signature_invalid: "The modpack manifest failed signature verification, so it wasn't applied.",
   signed_unknown_signer: withDetail({ key_id: "text" }, ({ key_id }) => `The modpack manifest was signed by an unknown signer (key ID ${key_id}).`, "The modpack manifest was signed by an unknown signer."),

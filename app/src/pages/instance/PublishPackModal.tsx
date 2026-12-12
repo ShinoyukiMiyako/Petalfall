@@ -15,6 +15,7 @@ import { useShell } from "../../shell/shell";
 import { errorRecord, errorText } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import {
+  PACK_SIGNED_ERROR,
   cancelTask,
   createPublisherKey,
   importPublisherBackup,
@@ -310,7 +311,9 @@ export function buildPublishOptions(draft: PublishDraft, preview: PublishPreview
 }
 
 function friendlyErrorMessage(error: unknown): string {
-  return taskFailureReason(errorRecord(error));
+  const record = errorRecord(error);
+  // 任务中心对这个码说的是「请联系服主」，给订阅的玩家看；在这里报出来的是服主自己填的、选的内容，要写明是哪一项
+  return record.code === PACK_SIGNED_ERROR.manifestInvalid ? errorText(error) : taskFailureReason(record);
 }
 
 export interface PublishPackModalProps {

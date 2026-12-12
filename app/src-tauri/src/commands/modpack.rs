@@ -1022,6 +1022,11 @@ fn invalid_export_field(field: &str, rule: &str, message: impl Into<String>) -> 
     CommandError::invalid_argument(message).with_detail(json!({ "field": field, "rule": rule }))
 }
 
+fn export_text_too_long(field: &str, label: &str, max: usize) -> CommandError {
+    CommandError::invalid_argument(format!("{label}最多 {max} 个字符"))
+        .with_detail(json!({ "field": field, "rule": "too_long", "max": max }))
+}
+
 fn export_id(id: &str) -> Result<&str, CommandError> {
     if id.trim().is_empty() {
         return Err(invalid_export_field("id", "empty", "实例 id 不能为空"));
@@ -1040,11 +1045,7 @@ fn export_text(field: &str, label: &str, raw: &str, max: usize) -> Result<String
         ));
     }
     if value.chars().count() > max {
-        return Err(invalid_export_field(
-            field,
-            "too_long",
-            format!("{label}最多 {max} 个字符"),
-        ));
+        return Err(export_text_too_long(field, label, max));
     }
     if value.chars().any(char::is_control) {
         return Err(invalid_export_field(
@@ -1059,7 +1060,8 @@ fn export_text(field: &str, label: &str, raw: &str, max: usize) -> Result<String
 async fn parse_export_options(
     options: ModpackExportOptionsArg,
 ) -> Result<(PathBuf, ModpackExportOptions), CommandError> {
-    let name = export_text("name", "名称", &options.name, EXPORT_NAME_MAX_CHARS)?;
+    // 不叫 name：那是实例名，同名的 rule 在别的界面语言里要写成另一句。
+    let name = export_text("pack_name", "名称", &options.name, EXPORT_NAME_MAX_CHARS)?;
     let version = export_text(
         "version",
         "版本号",
@@ -1068,10 +1070,10 @@ async fn parse_export_options(
     )?;
     let summary = match options.summary.as_deref().map(str::trim) {
         Some(summary) if summary.chars().count() > EXPORT_SUMMARY_MAX_CHARS => {
-            return Err(invalid_export_field(
+            return Err(export_text_too_long(
                 "summary",
-                "too_long",
-                format!("简介最多 {EXPORT_SUMMARY_MAX_CHARS} 个字符"),
+                "简介",
+                EXPORT_SUMMARY_MAX_CHARS,
             ));
         }
         Some("") | None => None,
@@ -3303,19 +3305,19 @@ mod tests {
             (
                 EXPORT_ID,
                 with(&|a| a.name = " \t ".into()),
-                "name",
+                "pack_name",
                 "empty",
             ),
             (
                 EXPORT_ID,
                 with(&|a| a.name = "樱".repeat(65)),
-                "name",
+                "pack_name",
                 "too_long",
             ),
             (
                 EXPORT_ID,
                 with(&|a| a.name = "a\u{7}b".into()),
-                "name",
+                "pack_name",
                 "control_char",
             ),
             (
@@ -3401,6 +3403,7 @@ mod tests {
             let detail = err.detail.unwrap();
             assert_eq!(detail["field"], field, "{field}/{rule}");
             assert_eq!(detail["rule"], rule, "{field}/{rule}");
+            assert_eq!(detail["max"].is_u64(), rule == "too_long", "{field}/{rule}");
             assert!(!registry.is_running("ex-bad"));
             assert_eq!(locks.activity(EXPORT_ID), None);
             // 没占任务 id：同一个 id 随后照常登记得上。

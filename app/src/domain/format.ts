@@ -127,6 +127,12 @@ export function formatDate(ts: number): string {
   return dateFormat.format(ts);
 }
 
+/** 后端给的 ISO 时刻换成本地的绝对日期，写法同 formatDate；解析不了为 null。 */
+export function formatIsoDate(raw: string): string | null {
+  const ms = Date.parse(raw);
+  return Number.isNaN(ms) ? null : formatDate(ms);
+}
+
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
 /** 24 小时制钟点「19:04:12」：日志行前缀与崩溃时刻用。 */

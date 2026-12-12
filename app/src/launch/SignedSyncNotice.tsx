@@ -4,7 +4,7 @@
 // 任何卡片上都不提供「信任新的签名」或吊销后的「仍然启动」。第三方文字一律经 thirdPartyPlain 过滤。
 
 import { SIGNED_SYNC_NOTICE_COPY } from "../copy/pack-gate";
-import { formatDate } from "../domain/format";
+import { formatIsoDate } from "../domain/format";
 import { thirdPartyPlain } from "../domain/third-party-text";
 import type {
   SignedBlock,
@@ -33,11 +33,6 @@ export function hasSignedCheckContent(check: SignedCheckDto | null | undefined):
 function formatLine(line: { minecraft: string; loader: string | null }): string {
   const mc = thirdPartyPlain(line.minecraft, "version");
   return line.loader === null ? mc : `${mc} · ${thirdPartyPlain(line.loader, "version")}`;
-}
-
-function formatValidUntil(raw: string): string | null {
-  const ms = Date.parse(raw);
-  return Number.isNaN(ms) ? null : formatDate(ms);
 }
 
 function BlockCallout({ block }: { block: SignedBlock }) {
@@ -145,7 +140,7 @@ function NoticeCallout({ notice }: { notice: SignedNotice }) {
       break;
     case "expired": {
       tone = "warn";
-      const when = formatValidUntil(notice.valid_until);
+      const when = formatIsoDate(notice.valid_until);
       text = when === null ? SIGNED_SYNC_NOTICE_COPY.notice.expired : SIGNED_SYNC_NOTICE_COPY.notice.expiredWithDate(when);
       break;
     }

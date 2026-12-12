@@ -27,6 +27,8 @@ const CLIENT_ID_MISSING = `此版本未內建 Microsoft 登入的 client_id。�
 const LOADER_REINSTALL = "這些檔案只能由載入器的安裝程式產生，需要重新安裝載入器";
 const UPDATES_OFF = "已關閉自動更新";
 const SOURCE_BEHIND = "更新來源尚未同步";
+const LOCAL_MOD_REFUSED = "無法新增檔案：它不是可用的 .jar 檔案，或實例中已有此模組或同名檔案";
+const SIGNED_MANIFEST_INVALID = "整合包清單無效，無法套用";
 
 /** 账户不能以离线方式进单人的一种原因。 */
 const offlineRefused = (why: string): ErrorText => withDetail({ account: "text" }, ({ account }) => `${account} 無法以離線方式進入單人遊戲：${why}`, `此帳號無法以離線方式進入單人遊戲：${why}`);
@@ -51,45 +53,70 @@ const unreachable = (who: string) => ({ connect: `無法連線到${who}`, timeou
 const noSpace = (where: string): ErrorText =>
   withDetail({ needed: "number", available: "number" }, ({ needed, available }) => `${where}空間不足：需要 ${formatBytes(needed)}，可用 ${formatBytes(available)}`, `${where}空間不足`);
 
+/** 用户填的、选的用不了：后端在 detail.reason 里说明是哪一种。 */
+const INVALID_ARGUMENT: ErrorText = byKind(
+  "reason",
+  {
+    offline_account: offlineRefused("離線帳號原本就不需要驗證"),
+    relogin_required: offlineRefused("登入已失效，請重新登入"),
+    no_recent_failure: offlineRefused("找不到此帳號最近一次驗證失敗的記錄，請先再次啟動遊戲"),
+    unreadable: "無法讀取圖片",
+    too_large: "圖片檔案過大",
+    unsupported_format: "不支援此圖片格式",
+    decode_failed: "無法解碼圖片。圖片可能已損毀，或尺寸過大",
+    bad_size: withDetail({ width: "number", height: "number" }, ({ width, height }) => `圖片尺寸為 ${width} × ${height} 像素，不支援此尺寸`, "不支援此圖片尺寸"),
+    unknown_draft: "所選的圖片已失效，請重新選擇圖片",
+    expired: "帳號登入已失效，請重新登入後再更換皮膚或披風",
+    scale_too_large: withDetail(
+      { percent: "number" },
+      ({ percent }) => `目前螢幕的可用區域不足，無法以 ${percent}% 顯示介面。請選擇較小的縮放比例`,
+      "目前螢幕的可用區域不足，無法以此縮放比例顯示介面。請選擇較小的縮放比例",
+    ),
+    bad_auth_server: withDetail({ url: "text" }, ({ url }) => `「${url}」不是有效的網址`, "填寫的伺服器位址不是有效的網址"),
+    bad_proxy_host: withDetail({ host: "text" }, ({ host }) => `代理伺服器主機「${host}」無效。請只填寫主機名稱或 IP，連接埠另外填寫`, "代理伺服器主機無效。請只填寫主機名稱或 IP，連接埠另外填寫"),
+    bad_proxy_port: withDetail({ port: "number" }, ({ port }) => `代理伺服器連接埠須在 1 到 65535 之間，不能是 ${port}`, "代理伺服器連接埠須在 1 到 65535 之間"),
+    proxy_incomplete: "請同時填寫代理伺服器的主機與連接埠",
+    bad_proxy_address: withDetail({ url: "text" }, ({ url }) => `代理伺服器位址「${url}」無效，請檢查主機與連接埠`, "代理伺服器位址無效，請檢查主機與連接埠"),
+    java_missing: withDetail({ path: "text" }, ({ path }) => `${path} 已不存在，請選擇其他 Java`, "此 Java 已不存在，請選擇其他 Java"),
+    world_missing: withDetail({ world: "text" }, ({ world }) => `存檔「${world}」不存在`, "此存檔不存在"),
+    not_launcher_output: `只能定位由${APP_NAME_ZH_TW}產生的檔案。檔案可能已移動或刪除`,
+    dest_parent_missing: "匯出位置所在的資料夾不存在",
+    dest_inside_world: "不能匯出到此存檔自身的資料夾中，請選擇其他位置",
+    plugin_preview_expired: "安裝預覽已過期，請重新選擇外掛",
+    plugin_changed: withDetail({ id: "text" }, ({ id }) => `外掛 ${id} 剛剛有變更，請重試`, "此外掛剛剛有變更，請重試"),
+  },
+  withDetail({ address: "text" }, ({ address }) => `「${address}」不是有效的伺服器位址`, "填入的內容中有無法使用的值，請檢查後重試。問題反覆出現時，請回報問題並附上錯誤訊息"),
+);
+
 export const BACKEND_ERROR_TEXT = {
   // ---------------------------------------------------------------- 通用
   cancelled: "操作已取消",
   invalid_argument: byKind(
-    "rule",
-    INSTANCE_NAME_ERROR,
-    byKind(
-      "reason",
-      {
-        offline_account: offlineRefused("離線帳號原本就不需要驗證"),
-        relogin_required: offlineRefused("登入已失效，請重新登入"),
-        no_recent_failure: offlineRefused("找不到此帳號最近一次驗證失敗的記錄，請先再次啟動遊戲"),
-        unreadable: "無法讀取圖片",
-        too_large: "圖片檔案過大",
-        unsupported_format: "不支援此圖片格式",
-        decode_failed: "無法解碼圖片。圖片可能已損毀，或尺寸過大",
-        bad_size: withDetail({ width: "number", height: "number" }, ({ width, height }) => `圖片尺寸為 ${width} × ${height} 像素，不支援此尺寸`, "不支援此圖片尺寸"),
-        unknown_draft: "所選的圖片已失效，請重新選擇圖片",
-        expired: "帳號登入已失效，請重新登入後再更換皮膚或披風",
-        scale_too_large: withDetail(
-          { percent: "number" },
-          ({ percent }) => `目前螢幕的可用區域不足，無法以 ${percent}% 顯示介面。請選擇較小的縮放比例`,
-          "目前螢幕的可用區域不足，無法以此縮放比例顯示介面。請選擇較小的縮放比例",
-        ),
-        bad_auth_server: withDetail({ url: "text" }, ({ url }) => `「${url}」不是有效的網址`, "填寫的伺服器位址不是有效的網址"),
-        bad_proxy_host: withDetail({ host: "text" }, ({ host }) => `代理伺服器主機「${host}」無效。請只填寫主機名稱或 IP，連接埠另外填寫`, "代理伺服器主機無效。請只填寫主機名稱或 IP，連接埠另外填寫"),
-        bad_proxy_port: withDetail({ port: "number" }, ({ port }) => `代理伺服器連接埠須在 1 到 65535 之間，不能是 ${port}`, "代理伺服器連接埠須在 1 到 65535 之間"),
-        proxy_incomplete: "請同時填寫代理伺服器的主機與連接埠",
-        bad_proxy_address: withDetail({ url: "text" }, ({ url }) => `代理伺服器位址「${url}」無效，請檢查主機與連接埠`, "代理伺服器位址無效，請檢查主機與連接埠"),
-        java_missing: withDetail({ path: "text" }, ({ path }) => `${path} 已不存在，請選擇其他 Java`, "此 Java 已不存在，請選擇其他 Java"),
-        world_missing: withDetail({ world: "text" }, ({ world }) => `存檔「${world}」不存在`, "此存檔不存在"),
-        not_launcher_output: `只能定位由${APP_NAME_ZH_TW}產生的檔案。檔案可能已移動或刪除`,
-        dest_parent_missing: "匯出位置所在的資料夾不存在",
-        dest_inside_world: "不能匯出到此存檔自身的資料夾中，請選擇其他位置",
-        plugin_preview_expired: "安裝預覽已過期，請重新選擇外掛",
-        plugin_changed: withDetail({ id: "text" }, ({ id }) => `外掛 ${id} 剛剛有變更，請重試`, "此外掛剛剛有變更，請重試"),
-      },
-      withDetail({ address: "text" }, ({ address }) => `「${address}」不是有效的伺服器位址`, "填入的內容中有無法使用的值，請檢查後重試。問題反覆出現時，請回報問題並附上錯誤訊息"),
-    ),
+    "field",
+    {
+      name: byKind("rule", INSTANCE_NAME_ERROR, INVALID_ARGUMENT),
+      pack_name: byKind(
+        "rule",
+        {
+          empty: "請填寫整合包名稱",
+          too_long: withDetail({ max: "number" }, ({ max }) => `整合包名稱最多 ${max} 個字元`, "整合包名稱過長"),
+          control_char: "整合包名稱含有定位字元或其他控制字元，請刪除後重試",
+        },
+        INVALID_ARGUMENT,
+      ),
+      version: byKind(
+        "rule",
+        {
+          empty: "請填寫版本號碼",
+          too_long: withDetail({ max: "number" }, ({ max }) => `版本號碼最多 ${max} 個字元`, "版本號碼過長"),
+          control_char: "版本號碼含有定位字元或其他控制字元，請刪除後重試",
+        },
+        INVALID_ARGUMENT,
+      ),
+      summary: byKind("rule", { too_long: withDetail({ max: "number" }, ({ max }) => `簡介最多 ${max} 個字元`, "簡介過長") }, INVALID_ARGUMENT),
+      destination: byKind("rule", { empty: "請選擇輸出位置", relative: "輸出位置必須是從磁碟機代號開始的完整路徑" }, INVALID_ARGUMENT),
+    },
+    INVALID_ARGUMENT,
   ),
   internal: INTERNAL,
   // Tauri 自己的错误、前端记下的失败：没有后端错误码
@@ -366,10 +393,17 @@ export const BACKEND_ERROR_TEXT = {
   ),
   mod_state_conflict: "無法啟用或停用模組：已存在同名檔案",
   mod_file_busy: withDetail({ path: "text" }, ({ path }) => `${path} 正由其他程式使用，可能是執行中的遊戲。請結束遊戲後重試`, "模組檔案正由其他程式使用，可能是執行中的遊戲。請結束遊戲後重試"),
-  local_mod_refused: withDetail(
-    { path: "text" },
-    ({ path }) => `無法新增 ${path}：它不是可用的 .jar 檔案，或實例中已有此模組或同名檔案`,
-    "無法新增檔案：它不是可用的 .jar 檔案，或實例中已有此模組或同名檔案",
+  local_mod_refused: byKind(
+    "reason",
+    {
+      not_jar: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} 不是 .jar 檔案`, LOCAL_MOD_REFUSED),
+      unusable_name: withDetail({ file_name: "text" }, ({ file_name }) => `「${file_name}」不是可放入 mods 資料夾的檔案名稱`, LOCAL_MOD_REFUSED),
+      not_file: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} 不是檔案`, LOCAL_MOD_REFUSED),
+      empty: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} 是空的檔案`, LOCAL_MOD_REFUSED),
+      name_taken: withDetail({ file_name: "text" }, ({ file_name }) => `mods 資料夾中已有 ${file_name}。請先移除該檔案再新增`, LOCAL_MOD_REFUSED),
+      mod_installed: withDetail({ existing: "text" }, ({ existing }) => `實例中已有相同的模組（${existing}）。請先移除該模組再新增`, LOCAL_MOD_REFUSED),
+    },
+    LOCAL_MOD_REFUSED,
   ),
   unsafe_file_name: withDetail({ platform: "text", file_name: "text" }, ({ platform, file_name }) => `${platform} 傳回了不安全的檔案名稱「${file_name}」`, "平台傳回了不安全的檔案名稱"),
   mod_file_unsupported: withDetail(
@@ -493,7 +527,33 @@ export const BACKEND_ERROR_TEXT = {
   // ---------------------------------------------------------------- 自托管的签名整合包
   signed_link_invalid: "訂閱連結無效，請向服主確認完整連結",
   signed_manifest_unreachable: withDetail({ url: "text" }, ({ url }) => `無法從 ${url} 取得整合包清單`, "無法取得整合包清單"),
-  signed_manifest_invalid: "整合包清單無效，無法套用",
+  signed_manifest_invalid: byKind(
+    "reason",
+    {
+      text_length: byKind(
+        "field",
+        { pack_name: withDetail({ max: "number" }, ({ max }) => `整合包名稱的長度須在 1 到 ${max} 個字元之間`, SIGNED_MANIFEST_INVALID) },
+        SIGNED_MANIFEST_INVALID,
+      ),
+      control_char: byKind(
+        "field",
+        {
+          pack_name: withDetail({ text: "text" }, ({ text }) => `整合包名稱「${text}」含有定位字元或其他控制字元，請刪除後重試`, SIGNED_MANIFEST_INVALID),
+          group_name: withDetail({ text: "text" }, ({ text }) => `群組名稱「${text}」含有定位字元或其他控制字元，請刪除後重試`, SIGNED_MANIFEST_INVALID),
+          server_name: withDetail({ text: "text" }, ({ text }) => `伺服器名稱「${text}」含有定位字元或其他控制字元，請刪除後重試`, SIGNED_MANIFEST_INVALID),
+        },
+        SIGNED_MANIFEST_INVALID,
+      ),
+      server_address: withDetail({ address: "text" }, ({ address }) => `「${address}」不是有效的伺服器位址，請檢查主機與連接埠`, SIGNED_MANIFEST_INVALID),
+      file_too_large: withDetail(
+        { path: "text", size: "number", max: "number" },
+        ({ path, size, max }) => `檔案 ${path} 過大，無法發布：大小為 ${formatBytes(size)}，上限為 ${formatBytes(max)}`,
+        SIGNED_MANIFEST_INVALID,
+      ),
+      file_changed: withDetail({ path: "text" }, ({ path }) => `發布期間檔案 ${path} 的內容有變更，已停止發布。請確認沒有其他程式正在使用此檔案，然後重試`, SIGNED_MANIFEST_INVALID),
+    },
+    SIGNED_MANIFEST_INVALID,
+  ),
   signed_needs_newer_launcher: `此整合包需要較新版本的${APP_NAME_ZH_TW}，請先更新${APP_NAME_ZH_TW}`,
   signed_signature_invalid: "整合包清單未通過簽章驗證，已拒絕套用",
   signed_unknown_signer: withDetail({ key_id: "text" }, ({ key_id }) => `整合包清單由未知的簽署者簽署（金鑰識別碼 ${key_id}）`, "整合包清單由未知的簽署者簽署"),

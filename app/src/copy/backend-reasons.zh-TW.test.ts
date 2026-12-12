@@ -19,6 +19,7 @@ describe("后端原因的繁体说法", () => {
 
   it("游玩记录与崩溃报告读不懂、格式版本不认识", () => {
     expect(failureReasonText({ kind: "crash_report", path: "D:\\c.json", error: "EOF" })).toBe("無法解析 D:\\c.json 中的崩潰報告：EOF");
+    expect(failureReasonText({ kind: "other", text: "实例目录不存在" })).toBe(`讀取或處理失敗，詳細原因請見${APP_NAME_ZH_TW}的記錄檔`);
     expect(failureReasonText({ kind: "record_format", path: "D:\\p.json", record: "play_records", found: 9, supported: [1, 2] })).toBe(
       `D:\\p.json 中的遊玩記錄使用格式版本 9，此版本的${APP_NAME_ZH_TW}只支援 1 與 2`,
     );

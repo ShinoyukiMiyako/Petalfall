@@ -14,4 +14,5 @@ it("没有版本号时只写第几版，没有到期时刻时不写日期", () =
   expect(SUBSCRIBE_SIGNED_COPY.releaseMeta(2, 5, "1.4.2")).toBe("1.4.2 · Epoch 2 · Release 5");
   expect(SUBSCRIBE_SIGNED_COPY.releaseMeta(2, 5, null)).toBe("Epoch 2 · Release 5");
   expect(SUBSCRIBE_SIGNED_COPY.expiredWarning(null)).toMatch(/^This modpack's manifest has expired\. /);
+  expect(SUBSCRIBE_SIGNED_COPY.expiredWarning("January 1, 2026")).toMatch(/^This modpack's manifest expired on January 1, 2026\. /);
 });

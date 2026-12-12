@@ -911,10 +911,10 @@ function exportInvalid(field: string, rule: string, message: string, extra: Reco
 }
 
 /** 名称与版本号：去掉首尾空白后非空、不超长（按字符计）、不含控制字符。 */
-function checkedText(field: "name" | "version", raw: string, max: number, label: string): string {
+function checkedText(field: "pack_name" | "version", raw: string, max: number, label: string): string {
   const value = raw.trim();
   if (value === "") throw exportInvalid(field, "empty", `${label}不能为空`);
-  if ([...value].length > max) throw exportInvalid(field, "too_long", `${label}最多 ${max} 个字符`);
+  if ([...value].length > max) throw exportInvalid(field, "too_long", `${label}最多 ${max} 个字符`, { max });
   if (/\p{Cc}/u.test(value)) throw exportInvalid(field, "control_char", `${label}不能含控制字符`);
   return value;
 }
@@ -922,10 +922,10 @@ function checkedText(field: "name" | "version", raw: string, max: number, label:
 /** 与后端同一套规则；父目录是否存在不查（浏览器里没有磁盘）。 */
 function validateExport(id: string, options: ModpackExportOptions): ModpackExportOptions {
   if (id.trim() === "") throw exportInvalid("id", "empty", "实例 id 不能为空");
-  const name = checkedText("name", options.name, EXPORT_NAME_MAX, "名称");
+  const name = checkedText("pack_name", options.name, EXPORT_NAME_MAX, "名称");
   const version = checkedText("version", options.version, EXPORT_VERSION_MAX, "版本号");
   const summaryText = options.summary === null ? "" : options.summary.trim();
-  if ([...summaryText].length > EXPORT_SUMMARY_MAX) throw exportInvalid("summary", "too_long", `简介最多 ${EXPORT_SUMMARY_MAX} 个字符`);
+  if ([...summaryText].length > EXPORT_SUMMARY_MAX) throw exportInvalid("summary", "too_long", `简介最多 ${EXPORT_SUMMARY_MAX} 个字符`, { max: EXPORT_SUMMARY_MAX });
   const extras: ExportExtra[] = [];
   for (const raw of options.extras) {
     const known = EXPORT_EXTRAS.find((e) => e === raw);

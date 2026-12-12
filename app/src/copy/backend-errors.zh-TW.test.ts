@@ -54,8 +54,34 @@ describe("后端错误的繁体正文", () => {
     [{ field: "accountUuid", reason: "expired", uuid: "u" }, "帳號登入已失效，請重新登入後再更換皮膚或披風"],
     [{ reason: "plugin_preview_expired" }, "安裝預覽已過期，請重新選擇外掛"],
     [{ reason: "plugin_changed", id: "clock-plus" }, "外掛 clock-plus 剛剛有變更，請重試"],
+    [{ field: "pack_name", rule: "too_long", max: 64 }, "整合包名稱最多 64 個字元"],
+    [{ field: "version", rule: "empty" }, "請填寫版本號碼"],
+    [{ field: "summary", rule: "too_long", max: 256 }, "簡介最多 256 個字元"],
+    [{ field: "destination", rule: "relative" }, "輸出位置必須是從磁碟機代號開始的完整路徑"],
   ])("填的、选的用不了时说清是哪一种：%o", (detail, sentence) => {
     expect(text("invalid_argument", detail)).toBe(sentence);
+  });
+
+  it.each([
+    [{ reason: "not_jar", file_name: "sodium.zip" }, "sodium.zip 不是 .jar 檔案"],
+    [{ reason: "unusable_name", file_name: "a:b.jar" }, "「a:b.jar」不是可放入 mods 資料夾的檔名"],
+    [{ reason: "not_file", file_name: "folder.jar" }, "folder.jar 不是檔案"],
+    [{ reason: "empty", file_name: "sodium.jar" }, "sodium.jar 是空的檔案"],
+    [{ reason: "name_taken", file_name: "sodium.jar" }, "mods 資料夾中已有 sodium.jar。請先移除該檔案再新增"],
+    [{ reason: "mod_installed", existing: "sodium-0.6.jar" }, "實例中已有相同的模組（sodium-0.6.jar）。請先移除該模組再新增"],
+  ])("本地 jar 加不进实例时说清是哪一种：%o", (detail, sentence) => {
+    expect(text("local_mod_refused", { path: "D:/下载/a.jar", ...detail })).toBe(sentence);
+  });
+
+  it.each([
+    [{ reason: "text_length", field: "pack_name", max: 64 }, "整合包名稱的長度須在 1 到 64 個字元之間"],
+    [{ reason: "control_char", field: "server_name", text: "主服\t一區" }, "伺服器名稱「主服\t一區」含有定位字元或其他控制字元，請刪除後重試"],
+    [{ reason: "server_address", address: "mc.example.org:99999" }, "「mc.example.org:99999」不是有效的伺服器位址，請檢查主機與連接埠"],
+    [{ reason: "file_too_large", path: "resourcepacks/big.zip", size: 5 * 1024 ** 3, max: 4 * 1024 ** 3 }, "檔案 resourcepacks/big.zip 過大，無法發布：大小為 5.0 GB，上限為 4.0 GB"],
+    [{ reason: "file_changed", path: "D:/mc/config/a.toml" }, "發布期間檔案 D:/mc/config/a.toml 的內容有變更，已停止發布。請確認沒有其他程式正在使用此檔案，然後重試"],
+    [{ reason: "缺少 format" }, "整合包清單無效，無法套用"],
+  ])("发布时清单不合规，服主能改的说清是哪一项：%o", (detail, sentence) => {
+    expect(text("signed_manifest_invalid", detail)).toBe(sentence);
   });
 
   it("码表里没有的码带上码；文件读写失败按系统错误码取句", () => {

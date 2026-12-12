@@ -23,6 +23,7 @@ describe("后端原因的英文说法", () => {
 
   it("游玩记录与崩溃报告读不懂、格式版本不认识", () => {
     expect(failureReasonText({ kind: "play_records", path: "D:\\p.json", error: "EOF" })).toBe("Couldn't parse the play history in D:\\p.json: EOF");
+    expect(failureReasonText({ kind: "other", text: "实例目录不存在" })).toBe(`Reading or processing failed. See the ${APP_NAME_EN} log for details`);
     expect(failureReasonText({ kind: "record_format", path: "D:\\c.json", record: "crash_report", found: 9, supported: [1, 2] })).toBe(
       `The crash report in D:\\c.json uses format version 9, but this version of ${APP_NAME_EN} only supports 1 and 2`,
     );
