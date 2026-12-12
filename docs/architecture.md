@@ -31,7 +31,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 
 | 层 | crate | 职责 | 依赖 |
 | --- | --- | --- | --- |
-| L0 | `petalfall-base` | reqwest + rustls 客户端工厂（含联网代理）、官方域名到 BMCLAPI 的镜像改写、流式 sha1 校验与原子写入（写完先 flush 再 sync，后台写失败照实报错，不把半截的临时文件改名成正式文件）、数据目录定位、指数退避重试、品牌常量、minisign 验签与公钥指纹（`sign`）、第三方文字过滤（`screen`） | 无 |
+| L0 | `petalfall-base` | reqwest + rustls 客户端工厂（含联网代理与公共 DNS 兜底）、官方域名到 BMCLAPI 的镜像改写、流式 sha1 校验与原子写入（写完先 flush 再 sync，后台写失败照实报错，不把半截的临时文件改名成正式文件）、数据目录定位、指数退避重试、品牌常量、minisign 验签与公钥指纹（`sign`）、第三方文字过滤（`screen`） | 无 |
 | L0 | `petalfall-release` | 发布规则的唯一实现：版本先后（标准 semver 优先级，`order`）、版本所属的发布通道与通道快慢、数据格式号与记号文件的读法（`data_format`）、安装引导程序的判定表（`install_policy`）、换通道交接记录的格式（`handoff`）。全是不碰磁盘与系统接口的纯函数，启动器、安装引导程序与打包工具共用 | 无 |
 | L1 | `petalfall-setup-payload` | 首装引导程序的载荷格式：载荷头 `PFSETUP2` 的读写与定位（`locate`，`PFSETUP1` 只读），打包工具 `pack-setup` 与只读的 `inspect-setup` | release |
 | L1 | `petalfall-version` | 版本清单与版本 JSON 的模型、规则求值、`inheritsFrom` 继承合并、加载器识别；纯解析，不联网也不读写磁盘 | 无 |
@@ -87,6 +87,27 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - 成功后按新设置重建全部共享客户端：之后取客户端的请求立刻按新代理走，已在跑的长任务拿的是快照，照旧用开始时的客户端。外壳门面另存一份当前设置（`Facade::proxy_setting`）给更新插件用，只在配置提交成功后跟着换。
 
 读配置时宽松（`PetalfallConfig::proxy_setting`）：手改的配置里指定代理却缺主机或端口、或主机不合法，按跟随系统处理并记 warn，不让启动器因此起不来。
+
+### 公共 DNS 兜底
+
+有的网络把下载源的域名解析到坏节点或劫持的地址上，连接在 TLS 握手时就被重置。共享客户端（`build_client_with`、`build_manual_redirect_client_with`、`build_https_redirect_client_with` 建出的）遇到这种情况改用公共 DNS 再查一次，在 `petalfall-base` 的 `dns_fallback.rs`。不默认使用公共 DNS：不少玩家用假 IP 的透明代理，系统 DNS 给出的正是代理认得的地址，绕开系统 DNS 就绕开了他们的代理。
+
+每个主机都先用系统 DNS，之后按结果走：
+
+- 系统 DNS 解析失败（出错或没有地址）：当场改查公共 DNS，查到就用，10 分钟内这个主机的新连接都直接用这份结果。
+- 系统 DNS 给了地址，但建连失败（TCP 连不上、TLS 握手失败、超时）：这一次照常报错，10 分钟内这个主机的新连接改用公共 DNS 的地址。这里不加重试，下一次连接由下载引擎与元数据抓取原有的重试和换源带出来。
+- 公共 DNS 给的地址也连不上：撤回到系统 DNS，10 分钟内不再为这个主机查公共 DNS。公共 DNS 自己查不通时同样撤回，但只停 1 分钟：查不通多半是整个断了网，恢复联网后不该久等。
+- 一路地址在 10 分钟内连成过，个别连接失败就不换：几十条连接并发时偶尔断一条是线路抖动。
+- 超时的判法：reqwest 的建连超时与调用方自己的时限都是直接丢掉请求，建连那一层收不到错误，只能看丢掉时等了多久。等满 4 秒（客户端的建连超时更短时按建连超时）算连不上，不到就丢掉的按取消处理，不记。取 4 秒是因为元数据抓取对非末位的源只等 5 秒响应头。
+
+不参与的情形：
+- 连接目标是代理服务器自己。HTTP 代理与 `socks5h` 生效时目标域名由代理解析，也不经过这里。
+- 不带点的主机名，以及 `localhost`、`.local`、`.lan`、`.home.arpa`、`.internal` 这类只在本地有意义或保留的后缀（`PRIVATE_SUFFIXES`）：不把内网的主机名发出去。
+- 受守卫客户端与钉住地址的客户端：它们的地址要先核对才能连。更新插件自己的客户端不经工厂，也没有这一层。
+
+公共 DNS 用 HTTPS 的 JSON 接口，先问阿里公共 DNS（`223.5.5.5`），不行再问 DNSPod（`1.12.12.12`），各限 3 秒，只查 IPv4。地址直接写 IP，查询前不用再过一遍系统 DNS；查询不走代理。一次切换只查一次，同时来的连接等同一个结果，之后每条连接打乱地址顺序再用，免得都压在同一个节点上。
+
+各主机的记录放在 `HttpConfig::dns_fallback` 里，克隆出来的配置共用同一份：门面用一份配置建出全部共享客户端与 32 个下载客户端，结论因此共用；改代理设置会重建配置，记录随之清空。改用公共 DNS、公共 DNS 查不到、公共 DNS 的地址也连不上时各记一条 info，带主机名、前后两边的地址与失败原因。
 
 ### 下载源与下载引擎
 

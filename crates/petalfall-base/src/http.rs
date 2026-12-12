@@ -1,12 +1,13 @@
 //! 统一 HTTP 客户端工厂。
 //!
-//! 全 workspace 只从这里取 [`reqwest::Client`]：统一 User-Agent、连接/读取超时、连接池与代理（见 [`crate::proxy`]），
-//! 走 rustls（禁用 native-tls，规避 Windows schannel 差异）。需要访问远端的模块自行注入
-//! `base_url` 以便单测走本地 mock。
+//! 全 workspace 只从这里取 [`reqwest::Client`]：统一 User-Agent、连接/读取超时、连接池、代理（见 [`crate::proxy`]）
+//! 与公共 DNS 兜底（见 [`crate::dns_fallback`]），走 rustls（禁用 native-tls，规避 Windows schannel 差异）。
+//! 需要访问远端的模块自行注入 `base_url` 以便单测走本地 mock。
 
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::time::Duration;
 
+use crate::dns_fallback::DnsFallback;
 use crate::error::{Error, Result};
 use crate::net_guard::{HostRefusal, is_lan_ip};
 use crate::proxy::{ProxyHostFilter, ProxySetting};
@@ -73,6 +74,9 @@ pub struct HttpConfig {
     pub pool_idle_per_host: usize,
     /// 走不走代理，见 [`crate::proxy`]。
     pub proxy: ProxySetting,
+    /// 系统 DNS 的结果用不了时改用公共 DNS，见 [`crate::dns_fallback`]。配置克隆出来的共用同一份记录：要让几个客户端
+    /// 共用结论，就从同一份配置克隆，不要各建各的。
+    pub dns_fallback: DnsFallback,
 }
 
 impl HttpConfig {
@@ -99,6 +103,7 @@ impl Default for HttpConfig {
             total_timeout: None,
             pool_idle_per_host: 8,
             proxy: ProxySetting::default(),
+            dns_fallback: DnsFallback::default(),
         }
     }
 }
@@ -129,8 +134,14 @@ fn base_builder(config: &HttpConfig) -> reqwest::ClientBuilder {
     }
 }
 
+/// 共享客户端的配置：[`base_builder`] 加上代理与公共 DNS 兜底。受守卫与钉住地址的客户端不用它：那两种的地址要先
+/// 核对才能连，不能换成另外查来的。
 fn configured_builder(config: &HttpConfig) -> reqwest::ClientBuilder {
-    crate::proxy::apply(base_builder(config), &config.proxy)
+    let (builder, proxy_hosts) =
+        crate::proxy::apply_with_guard(base_builder(config), &config.proxy);
+    config
+        .dns_fallback
+        .install(builder, proxy_hosts, config.connect_timeout)
 }
 
 /// 用默认配置构建不自动跟随跳转的客户端，见 [`build_manual_redirect_client_with`]。
@@ -158,13 +169,13 @@ pub fn build_manual_redirect_client_with(config: &HttpConfig) -> Result<reqwest:
 /// 一个客户端只钉一个主机，跳到别的主机由调用方核对后另建一个。走 HTTP 代理或 `socks5h` 时目标由代理解析，
 /// 钉的地址不起作用。端口以网址里写的为准，网址没写端口时用 `addrs` 里的端口。
 ///
-/// 除跳转策略与地址覆盖外与 [`build_client_with`] 逐项相同。
+/// 除跳转策略、地址覆盖与不装公共 DNS 兜底外与 [`build_client_with`] 逐项相同。
 pub fn build_pinned_client(
     config: &HttpConfig,
     host: &str,
     addrs: &[std::net::SocketAddr],
 ) -> Result<reqwest::Client> {
-    configured_builder(config)
+    crate::proxy::apply(base_builder(config), &config.proxy)
         .redirect(reqwest::redirect::Policy::none())
         .resolve_to_addrs(host, addrs)
         .build()
@@ -262,7 +273,7 @@ impl reqwest::dns::Resolve for GuardedDnsResolver {
     }
 }
 
-async fn resolve_host_addrs(host: String) -> std::io::Result<Vec<SocketAddr>> {
+pub(crate) async fn resolve_host_addrs(host: String) -> std::io::Result<Vec<SocketAddr>> {
     tokio::task::spawn_blocking(move || {
         (host.as_str(), 0)
             .to_socket_addrs()
