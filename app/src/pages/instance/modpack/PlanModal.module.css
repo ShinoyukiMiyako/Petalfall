@@ -39,6 +39,14 @@
   margin: 0;
 }
 
+/* 换游戏版本时两端都带版本号，一行放不下：折行，不省略 */
+.loader {
+  display: block;
+  overflow-wrap: anywhere;
+  text-align: right;
+  white-space: normal;
+}
+
 .note,
 .backfill,
 .noChanges {
