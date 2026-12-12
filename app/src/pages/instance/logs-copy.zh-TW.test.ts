@@ -9,8 +9,8 @@ describe("日志与崩溃诊断的繁体挑句", () => {
   });
 
   it("命中的日志行只在不是会话日志时写来源", () => {
-    expect(matchedLineLabel(40, "session_log")).toBe("命中的記錄行 · 第 40 行");
-    expect(matchedLineLabel(40, "hs_err")).toBe(`命中的記錄行 · ${CRASH_SOURCE_LABEL.hs_err}第 40 行`);
+    expect(matchedLineLabel(40, "session_log")).toBe("符合的記錄行 · 第 40 行");
+    expect(matchedLineLabel(40, "hs_err")).toBe(`符合的記錄行 · ${CRASH_SOURCE_LABEL.hs_err}第 40 行`);
   });
 
   it("启停开关读出按下去会做什么", () => {
