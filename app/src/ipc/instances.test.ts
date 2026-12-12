@@ -205,15 +205,15 @@ describe("Tauri 窗口里参数键与 Rust 形参一致", () => {
 
 describe("mock：列表、内容与元数据", () => {
   it("游玩记录读不懂：列表照常、每个实例带原因且时长为 null，统计报错；恢复后时长回来", async () => {
-    setMockPlayRecordsUnreadable("解析 游玩记录 失败");
+    setMockPlayRecordsUnreadable("EOF while parsing a value at line 1 column 0");
     const list = await listInstances();
     expect(list.length).toBeGreaterThan(0);
-    expect(list.every((i) => i.playtime_min === null && i.last_played_at === null && i.play_error === "解析 游玩记录 失败")).toBe(true);
+    expect(list.every((i) => i.playtime_min === null && i.last_played_at === null && i.play_error?.kind === "play_records")).toBe(true);
     await expect(playStats({ from: "2026-01-01", to: "2026-01-31" })).rejects.toMatchObject({ code: "instance_failed" });
     setMockPlayRecordsUnreadable(null);
     const restored = await listInstances();
     expect(restored.find((i) => i.id === "1.21")).toMatchObject({ playtime_min: 175, play_error: null, dir_error: null });
-    setMockPlayRecordsUnreadable("解析 游玩记录 失败");
+    setMockPlayRecordsUnreadable("EOF while parsing a value at line 1 column 0");
     resetLaunchMock();
     expect((await listInstances()).find((i) => i.id === "1.21")?.play_error).toBeNull();
   });

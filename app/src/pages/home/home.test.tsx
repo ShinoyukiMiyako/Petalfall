@@ -939,7 +939,7 @@ describe("主页：游玩日历与洞察", () => {
   });
 
   it("游玩记录读不出但统计读得出：大卡与洞察写无法读取，不写尚未游玩与 0 分钟", async () => {
-    instances = instances.map((i) => ({ ...i, playtime_min: null, last_played_at: null, play_error: "解析 游玩记录 失败" }));
+    instances = instances.map((i) => ({ ...i, playtime_min: null, last_played_at: null, play_error: { kind: "play_records", path: "playtime.json", error: "EOF" } }));
     await mount();
     expect(text()).toContain("无法读取上次游玩时间");
     expect(text()).toContain("无法读取累计时长");

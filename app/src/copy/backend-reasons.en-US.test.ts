@@ -21,6 +21,13 @@ describe("后端原因的英文说法", () => {
     expect(failureReasonText({ kind: "foreign_invalid", path: "D:\\a.json", reason: { kind: "pack_format" } })).toBe("Couldn't parse D:\\a.json: Only format version 1 is supported");
   });
 
+  it("游玩记录与崩溃报告读不懂、格式版本不认识", () => {
+    expect(failureReasonText({ kind: "play_records", path: "D:\\p.json", error: "EOF" })).toBe("Couldn't parse the play history in D:\\p.json: EOF");
+    expect(failureReasonText({ kind: "record_format", path: "D:\\c.json", record: "crash_report", found: 9, supported: [1, 2] })).toBe(
+      `The crash report in D:\\c.json uses format version 9, but this version of ${APP_NAME_EN} only supports 1 and 2`,
+    );
+  });
+
   it("移动没跟过去的原因：有没有失败原因各是一句通顺的话", () => {
     expect(moveFollowUpReasonText({ kind: "backups_not_merged", original: "C:\\b", cause: null })).toBe("Some of the original backups weren't merged into the target and are still in C:\\b");
     expect(moveFollowUpReasonText({ kind: "backups_not_merged", original: "C:\\b", cause: IO })).toBe(

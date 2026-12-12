@@ -760,6 +760,7 @@ fn core_code(err: &CoreError) -> &'static str {
         CoreError::InstanceNameInvalid { .. } => code::INSTANCE_NAME_INVALID,
         CoreError::BaseVersionOccupied { .. } => code::MODPACK_BASE_OCCUPIED,
         CoreError::JsonFileInvalid { .. } => code::JSON_FILE_INVALID,
+        CoreError::RecordFormatUnknown { .. } => code::INSTANCE_FAILED,
         CoreError::JsonSerialize(_) => code::INTERNAL,
         CoreError::SystemClock(_) => code::SYSTEM_CLOCK,
         CoreError::Fetch { .. } => code::NETWORK_FAILED,

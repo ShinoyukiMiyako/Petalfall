@@ -106,6 +106,10 @@ export const FAILURE_COPY = {
   io: ({ path, error }) => `無法讀寫 ${path}：${error}`,
   json: ({ path, error }) => `無法解析 ${path}：${error}`,
   instance_settings: ({ path, error }) => `無法解析 ${path} 中的版本設定：${error}`,
+  play_records: ({ path, error }) => `無法解析 ${path} 中的遊玩記錄：${error}`,
+  crash_report: ({ path, error }) => `無法解析 ${path} 中的崩潰報告：${error}`,
+  record_format: ({ path, record, found, supported }) =>
+    `${path} 中的${record === "play_records" ? "遊玩記錄" : "崩潰報告"}使用格式版本 ${found}，此版本的${APP_NAME_ZH_TW}只支援 ${supported.join(" 與 ")}`,
   foreign_invalid: ({ path, reason }) => `無法解析 ${path}：${reason}`,
   foreign_unsupported: ({ dir, reason }) => `無法匯入 ${dir}：${reason}`,
   other: ({ text }) => text,

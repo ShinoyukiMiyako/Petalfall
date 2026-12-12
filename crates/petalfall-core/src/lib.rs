@@ -146,7 +146,7 @@ pub use export::{
     ModpackExportTarget, discard_export_leftovers,
 };
 pub use facade::Petalfall;
-pub use failure::FailureReason;
+pub use failure::{FailureReason, RecordKind, UnknownRecordFormat};
 pub use folders::{GameDirectoryEntry, GameDirectoryInspection};
 pub use foreign::{
     ExpectedType, ForeignBroken, ForeignImportOutcome, ForeignImportPreview, ForeignInstance,

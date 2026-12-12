@@ -76,11 +76,17 @@ export type ForeignUnsupportedReasonDto =
   | { kind: "no_instance_folder" }
   | { kind: "version_file_name"; name: string };
 
-/** 一次失败的原因：io 是读写文件失败，json、instance_settings 是启动器自己的文件读不懂，other 是其余错误连同原因链的原文。 */
+/**
+ * 一次失败的原因：io 是读写文件失败，json、instance_settings、play_records、crash_report 是启动器自己的文件读不懂，
+ * record_format 是游玩记录或崩溃报告的格式版本不认识（found 是文件里的，supported 是能读的），other 是其余错误连同原因链的原文。
+ */
 export type FailureReasonDto =
   | { kind: "io"; path: string; error: string }
   | { kind: "json"; path: string; error: string }
   | { kind: "instance_settings"; path: string; error: string }
+  | { kind: "play_records"; path: string; error: string }
+  | { kind: "crash_report"; path: string; error: string }
+  | { kind: "record_format"; path: string; record: "play_records" | "crash_report"; found: number; supported: number[] }
   | { kind: "foreign_invalid"; path: string; reason: ForeignInvalidReasonDto }
   | { kind: "foreign_unsupported"; dir: string; reason: ForeignUnsupportedReasonDto }
   | { kind: "other"; text: string };

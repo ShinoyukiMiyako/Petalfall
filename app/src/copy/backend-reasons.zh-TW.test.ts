@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { APP_NAME_ZH_TW } from "../lib/app-info";
-import { foreignInvalidErrorText, foreignUnsupportedErrorText, ignoredReasonText, moveFollowUpReasonText, publishStageText, stampProblemText } from "./backend-reasons";
+import { failureReasonText, foreignInvalidErrorText, foreignUnsupportedErrorText, ignoredReasonText, moveFollowUpReasonText, publishStageText, stampProblemText } from "./backend-reasons";
 
 const IO = { kind: "io", path: "D:\\mc", error: "存取被拒。 (os error 5)" } as const;
 
@@ -9,6 +9,13 @@ describe("后端原因的繁体说法", () => {
     expect(ignoredReasonText({ kind: "max_memory_only" })).toBe(`${APP_NAME_ZH_TW}只設定最大記憶體`);
     expect(foreignInvalidErrorText("D:\\a.json", { kind: "launch_settings", fault: "syntax", line: 2, column: 7 })).toBe("無法解析 D:\\a.json：實例的啟動設定無效（JSON 格式無效（第 2 行第 7 欄））");
     expect(foreignUnsupportedErrorText("D:\\a", { kind: "several_loaders", names: ["Fabric Loader", "Forge"] })).toBe("無法匯入 D:\\a：實例同時使用了多個載入器：Fabric Loader、Forge");
+  });
+
+  it("游玩记录与崩溃报告读不懂、格式版本不认识", () => {
+    expect(failureReasonText({ kind: "crash_report", path: "D:\\c.json", error: "EOF" })).toBe("無法解析 D:\\c.json 中的崩潰報告：EOF");
+    expect(failureReasonText({ kind: "record_format", path: "D:\\p.json", record: "play_records", found: 9, supported: [1, 2] })).toBe(
+      `D:\\p.json 中的遊玩記錄使用格式版本 9，此版本的${APP_NAME_ZH_TW}只支援 1 與 2`,
+    );
   });
 
   it("移动没跟过去的原因、格式记录与发布进度", () => {

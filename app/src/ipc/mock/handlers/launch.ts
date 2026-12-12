@@ -4,6 +4,7 @@
 // 用 setMockLaunchWarnings 给下一份崩溃报告带上启动提醒。崩溃报告只扫会话日志，不模拟 hs_err 与 crash-reports 文件。
 
 import type { FailureCode } from "../../../domain/types";
+import type { FailureReasonDto } from "../../backend-reasons";
 import type { ConfigDto } from "../../config";
 import type { CrashClueDto, CrashReportDto, ExitCodeKind, ExitCodeNoteDto, LaunchLogDto, LaunchWarningCode, SessionOutcome } from "../../diagnostics";
 import { IpcError } from "../../errors";
@@ -36,7 +37,7 @@ import {
 import { emitMockEvent } from "../events";
 import type { MockArgs, MockHandlers } from "../types";
 import { mockAccountFacts } from "./accounts";
-import { handlers as configHandlers, mockWorldBackupSettings, requireStruct, samePath, tauriArgError } from "./config";
+import { MOCK_DATA_DIR, handlers as configHandlers, mockWorldBackupSettings, requireStruct, samePath, tauriArgError } from "./config";
 import {
   acquireMockInstanceWithBases,
   autoBackupMockWorlds,
@@ -584,6 +585,7 @@ export function endMockGame(exitCode: number | null, durationMs?: number, instan
 /** 下一次改名或删除时游玩记录没跟上的原因；null 为照常。 */
 let pendingRecordsFailure: string | null = null;
 let playRecordsUnreadable: string | null = null;
+const PLAYTIME_PATH = `${MOCK_DATA_DIR}\\playtime.json`;
 
 /**
  * 下一次改名或删除时游玩记录没跟上（模拟 playtime.json 读写失败）：目录、侧栏固定与当前选中照常改好，命令报
@@ -621,14 +623,14 @@ export function lastMockQuickPlay(): QuickPlayArg | null {
   return lastQuickPlay;
 }
 
-/** 模拟 playtime.json 读不懂：实例列表照常返回、每个实例带上这个原因，游玩统计报错；传 null 恢复。 */
+/** 模拟 playtime.json 读不懂：实例列表照常返回、每个实例带上原因，游玩统计报错；cause 是解析器给的那一段，传 null 恢复。 */
 export function setMockPlayRecordsUnreadable(cause: string | null): void {
   playRecordsUnreadable = cause;
 }
 
 /** playtime.json 读不懂的原因；读得懂为 null。 */
-export function mockPlayRecordsError(): string | null {
-  return playRecordsUnreadable;
+export function mockPlayRecordsError(): FailureReasonDto | null {
+  return playRecordsUnreadable === null ? null : { kind: "play_records", path: PLAYTIME_PATH, error: playRecordsUnreadable };
 }
 
 /** 诊断 mock 读取用。 */
@@ -730,7 +732,7 @@ function playStats(args: MockArgs): PlayStatsDto {
       to: range.to,
     });
   }
-  if (playRecordsUnreadable !== null) throw new IpcError("instance_failed", playRecordsUnreadable);
+  if (playRecordsUnreadable !== null) throw new IpcError("instance_failed", `解析 游玩记录 失败: ${PLAYTIME_PATH}`, { causes: [playRecordsUnreadable] });
   const totals = new Map<string, number>();
   const days: PlayDayDto[] = [];
   // 统计只看当前游戏目录；没记过的目录与后端一样读作一本空账。

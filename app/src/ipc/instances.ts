@@ -9,7 +9,7 @@
 // invalid_argument，detail.field 指出哪一项：名称问题带 detail.rule（见 NameRule），侧栏固定带
 // detail.reason（too_many / duplicate / not_found）与 detail.id。
 
-import type { MoveFollowUpReasonDto, StampProblemDto } from "./backend-reasons";
+import type { FailureReasonDto, MoveFollowUpReasonDto, StampProblemDto } from "./backend-reasons";
 import { invoke } from "./bridge";
 import type { PlatformId } from "./discover";
 import { isIpcError } from "./errors";
@@ -139,22 +139,22 @@ export interface InstanceDto {
   /** 实例设置里的最大内存 MB；null 为跟随全局（或设置读不出）。 */
   memory_mb: number | null;
   /** 实例设置读不出来的原因；此时 description、cover、memory_mb 为 null。 */
-  settings_error: string | null;
+  settings_error: FailureReasonDto | null;
   /** 从整合包导入时记下的整合包；不是整合包实例或记录读不出时为 null。 */
   modpack: InstanceModpackDto | null;
   /** 整合包记录读不出来的原因。 */
-  modpack_error: string | null;
+  modpack_error: FailureReasonDto | null;
   /** 是否为自托管签名清单订阅的实例（由 .petalfall/pack-sync-signed.json 存在与否决定，无 modpack.json）。 */
   signed_pack?: boolean;
   /** 最近一次崩溃的毫秒时间戳；没崩溃过或记录读不出时为 null。 */
   last_crash_at: number | null;
   /** 崩溃记录读不出来的原因。 */
-  last_crash_error: string | null;
+  last_crash_error: FailureReasonDto | null;
   incomplete: IncompleteDto | null;
   /** 实例目录创建时刻（毫秒时间戳）；文件系统不记录或目录读不出时为 null。 */
   created_at: number | null;
   /** 实例目录或工作目录读不出来的原因；此时 created_at 或 mod_count、world_count、resource_pack_count、isolated 为 null。 */
-  dir_error: string | null;
+  dir_error: FailureReasonDto | null;
   /** 有几件事并行时报最值得界面知道的那一件：实例自己的事优先，其次 modifying，最后 inherited。 */
   activity: InstanceActivity | null;
   /** 正以它为基底的实例；有几个时为最早占到的那个（与 instance_busy 报的同一个），没被当作基底时为 null。 */
@@ -166,7 +166,7 @@ export interface InstanceDto {
   /** 上次游玩结束的毫秒时间戳；没玩过或游玩记录读不出时为 null。 */
   last_played_at: number | null;
   /** 游玩记录读不出来的原因。 */
-  play_error: string | null;
+  play_error: FailureReasonDto | null;
 }
 
 export type IsolationOverride = "follow_global" | "enabled" | "disabled";

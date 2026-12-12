@@ -1848,7 +1848,7 @@ describe("设置页：游戏", () => {
       instanceDto("生存", { memory_mb: 8192 }),
       instanceDto("创造", { memory_mb: null }),
       instanceDto("整合包", { memory_mb: 512 }),
-      instanceDto("坏掉的", { memory_mb: null, settings_error: "settings.json 第 1 行格式不对" }),
+      instanceDto("坏掉的", { memory_mb: null, settings_error: { kind: "instance_settings", path: "settings.json", error: "EOF" } }),
     ]);
     await mount("game");
     expect(text()).toContain("2 个实例使用自定义内存，不受此设置影响");

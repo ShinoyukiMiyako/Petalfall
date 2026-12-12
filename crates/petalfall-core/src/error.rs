@@ -177,6 +177,13 @@ pub enum CoreError {
         #[source]
         source: serde_json::Error,
     },
+    /// 游玩记录或崩溃报告的格式版本不认识。
+    #[error("解析 {} 失败: {path}", source.record.name())]
+    RecordFormatUnknown {
+        path: PathBuf,
+        #[source]
+        source: crate::failure::UnknownRecordFormat,
+    },
     /// 序列化启动器自己的 JSON 文件失败。
     #[error("序列化 JSON 失败")]
     JsonSerialize(#[source] serde_json::Error),

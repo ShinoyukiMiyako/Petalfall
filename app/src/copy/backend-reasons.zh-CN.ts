@@ -106,6 +106,12 @@ export const FAILURE_COPY = {
   io: ({ path, error }: { path: string; error: string }) => `文件 IO 失败: ${path}：${error}`,
   json: ({ path, error }: { path: string; error: string }) => `无法解析 ${path}：${error}`,
   instance_settings: ({ path, error }: { path: string; error: string }) => `解析 版本设置 失败: ${path}：${error}`,
+  play_records: ({ path, error }: { path: string; error: string }) => `解析 游玩记录 失败: ${path}：${error}`,
+  crash_report: ({ path, error }: { path: string; error: string }) => `解析 崩溃报告 失败: ${path}：${error}`,
+  record_format: ({ path, record, found, supported }: { path: string; record: "play_records" | "crash_report"; found: number; supported: readonly number[] }) =>
+    record === "play_records"
+      ? `解析 游玩记录 失败: ${path}：格式版本是 ${found}，当前只能识别 ${supported.join(" 与 ")}`
+      : `解析 崩溃报告 失败: ${path}：格式版本为 ${found}，当前只支持 [${supported.join(", ")}]`,
   foreign_invalid: ({ path, reason }: { path: string; reason: string }) => `无法解析 ${path}：${reason}`,
   foreign_unsupported: ({ dir, reason }: { dir: string; reason: string }) => `无法导入 ${dir}：${reason}`,
   other: ({ text }: { text: string }) => text,

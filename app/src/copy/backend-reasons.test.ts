@@ -31,6 +31,13 @@ describe("后端原因的简体说法", () => {
     expect(failureReasonText({ kind: "other", text: "后端原文" })).toBe("后端原文");
   });
 
+  it("游玩记录与崩溃报告读不懂、格式版本不认识", () => {
+    expect(failureReasonText({ kind: "play_records", path: "D:\\p.json", error: "EOF" })).toBe("解析 游玩记录 失败: D:\\p.json：EOF");
+    expect(failureReasonText({ kind: "crash_report", path: "D:\\c.json", error: "EOF" })).toBe("解析 崩溃报告 失败: D:\\c.json：EOF");
+    expect(failureReasonText({ kind: "record_format", path: "D:\\p.json", record: "play_records", found: 9, supported: [1, 2] })).toBe("解析 游玩记录 失败: D:\\p.json：格式版本是 9，当前只能识别 1 与 2");
+    expect(failureReasonText({ kind: "record_format", path: "D:\\c.json", record: "crash_report", found: 9, supported: [1, 2] })).toBe("解析 崩溃报告 失败: D:\\c.json：格式版本为 9，当前只支持 [1, 2]");
+  });
+
   it("移动没跟过去的原因：有失败原因的接在后面，没有的不留冒号", () => {
     expect(moveFollowUpReasonText({ kind: "failed", cause: IO })).toBe(IO_TEXT);
     expect(moveFollowUpReasonText({ kind: "backups_not_merged", original: "C:\\b", cause: null })).toBe("原备份未全部合并到目标，仍保留在 C:\\b");

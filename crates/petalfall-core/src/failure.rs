@@ -1,6 +1,7 @@
 //! 交给界面的失败原因：种类加参数，界面按当前语言写成句子（`app/src/copy/backend-reasons.ts`）。`Display` 是简体中文的
 //! 同一句，用于报错原文与日志，与 [`petalfall_base::error_with_causes`] 给出的逐字相同。
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use petalfall_base::error_with_causes;
@@ -34,6 +35,28 @@ pub enum FailureReason {
         path: PathBuf,
         error: String,
     },
+    /// 游玩记录读不懂。
+    #[error("解析 游玩记录 失败: {path}：{error}")]
+    PlayRecords {
+        #[serde(serialize_with = "display_path")]
+        path: PathBuf,
+        error: String,
+    },
+    /// 崩溃报告文件读不懂。
+    #[error("解析 崩溃报告 失败: {path}：{error}")]
+    CrashReport {
+        #[serde(serialize_with = "display_path")]
+        path: PathBuf,
+        error: String,
+    },
+    /// 游玩记录或崩溃报告的格式版本不认识，多半是更新的版本写的。
+    #[error("解析 {} 失败: {path}：{format}", .format.record.name())]
+    RecordFormat {
+        #[serde(serialize_with = "display_path")]
+        path: PathBuf,
+        #[serde(flatten)]
+        format: UnknownRecordFormat,
+    },
     /// 其他启动器的文件读不懂。
     #[error("无法解析 {path}：{reason}")]
     ForeignInvalid {
@@ -52,6 +75,53 @@ pub enum FailureReason {
     #[error("{text}")]
     Other { text: String },
 }
+
+/// 自带格式版本的记录文件。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordKind {
+    PlayRecords,
+    CrashReport,
+}
+
+impl RecordKind {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::PlayRecords => "游玩记录",
+            Self::CrashReport => "崩溃报告",
+        }
+    }
+}
+
+/// 记录文件的格式版本不在能读的几个里。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct UnknownRecordFormat {
+    pub record: RecordKind,
+    /// 文件里写的格式版本。
+    pub found: u32,
+    /// 能读的格式版本。
+    pub supported: [u32; 2],
+}
+
+impl fmt::Display for UnknownRecordFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [older, current] = self.supported;
+        match self.record {
+            RecordKind::PlayRecords => write!(
+                f,
+                "格式版本是 {}，当前只能识别 {older} 与 {current}",
+                self.found
+            ),
+            RecordKind::CrashReport => write!(
+                f,
+                "格式版本为 {}，当前只支持 [{older}, {current}]",
+                self.found
+            ),
+        }
+    }
+}
+
+impl std::error::Error for UnknownRecordFormat {}
 
 impl From<&CoreError> for FailureReason {
     fn from(err: &CoreError) -> Self {
@@ -76,6 +146,26 @@ impl From<&CoreError> for FailureReason {
             }) => Self::InstanceSettings {
                 path: path.clone(),
                 error: error_with_causes(source),
+            },
+            CoreError::Instance(petalfall_instance::Error::Json {
+                context: "游玩记录",
+                path,
+                source,
+            }) => Self::PlayRecords {
+                path: path.clone(),
+                error: error_with_causes(source),
+            },
+            CoreError::Instance(petalfall_instance::Error::Json {
+                context: "崩溃报告",
+                path,
+                source,
+            }) => Self::CrashReport {
+                path: path.clone(),
+                error: error_with_causes(source),
+            },
+            CoreError::RecordFormatUnknown { path, source } => Self::RecordFormat {
+                path: path.clone(),
+                format: *source,
             },
             CoreError::ForeignInstanceInvalid { path, reason } => Self::ForeignInvalid {
                 path: path.clone(),
@@ -144,6 +234,47 @@ mod tests {
                     "kind": "instance_settings",
                     "path": r"D:\mc\a.json",
                     "error": bad_json().to_string(),
+                }),
+            ),
+            (
+                CoreError::Instance(petalfall_instance::Error::Json {
+                    context: "游玩记录",
+                    path: path.clone(),
+                    source: bad_json(),
+                }),
+                json!({
+                    "kind": "play_records",
+                    "path": r"D:\mc\a.json",
+                    "error": bad_json().to_string(),
+                }),
+            ),
+            (
+                CoreError::Instance(petalfall_instance::Error::Json {
+                    context: "崩溃报告",
+                    path: path.clone(),
+                    source: bad_json(),
+                }),
+                json!({
+                    "kind": "crash_report",
+                    "path": r"D:\mc\a.json",
+                    "error": bad_json().to_string(),
+                }),
+            ),
+            (
+                CoreError::RecordFormatUnknown {
+                    path: path.clone(),
+                    source: UnknownRecordFormat {
+                        record: RecordKind::PlayRecords,
+                        found: 9,
+                        supported: [1, 2],
+                    },
+                },
+                json!({
+                    "kind": "record_format",
+                    "path": r"D:\mc\a.json",
+                    "record": "play_records",
+                    "found": 9,
+                    "supported": [1, 2],
                 }),
             ),
             (
