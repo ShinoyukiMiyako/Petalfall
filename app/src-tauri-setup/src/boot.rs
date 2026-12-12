@@ -748,6 +748,7 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Instant;
 
+    use petalfall_release::data_format::StampProblem;
     use tempfile::TempDir;
     use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
@@ -1083,7 +1084,7 @@ mod tests {
             ),
             blocked(
                 DataBlock::Unreadable {
-                    reason: "缺 data_format".into(),
+                    reason: StampProblem::NoNumber,
                 },
                 reopens,
             ),
@@ -1239,7 +1240,7 @@ mod tests {
     fn an_unreadable_stamp_shows_its_path_and_reason() {
         let notice = blocked(
             DataBlock::Unreadable {
-                reason: "缺 data_format".into(),
+                reason: StampProblem::NoNumber,
             },
             false,
         );

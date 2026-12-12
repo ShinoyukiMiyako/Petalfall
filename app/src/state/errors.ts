@@ -12,6 +12,7 @@ import { DATA_FORMAT_UNREADABLE_ERROR_CODE, GAME_DIR_DATA_TOO_NEW_ERROR_CODE, pa
 import { PACK_FILE_UNAVAILABLE } from "../ipc/modpack";
 import type { UpdateSourceFailureDto, UpdateSourceFailureKind } from "../ipc/system";
 import { activeLanguage } from "../lib/i18n";
+import { wordedDataFormat } from "./worded-reasons";
 
 function numericDetail(detail: unknown, key: string): number | null {
   if (typeof detail !== "object" || detail === null) return null;
@@ -40,7 +41,7 @@ export function gameDirDataRejectionOf(error: unknown): GameDirDataRejection | n
     case GAME_DIR_DATA_TOO_NEW_ERROR_CODE:
       return { kind: "too_new", detail: parseGameDirDataTooNew(error.detail, where) };
     case DATA_FORMAT_UNREADABLE_ERROR_CODE:
-      return { kind: "unreadable", detail: parseDataFormatUnreadable(error.detail, where) };
+      return { kind: "unreadable", detail: wordedDataFormat(parseDataFormatUnreadable(error.detail, where)) };
     default:
       return null;
   }

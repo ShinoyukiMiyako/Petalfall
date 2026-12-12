@@ -748,7 +748,7 @@ mod tests {
                 code::DATA_FORMAT_UNREADABLE,
                 serde_json::json!({
                     "path": broken.display().to_string(),
-                    "reason": "不是 JSON 对象，而是数组",
+                    "reason": { "kind": "not_object", "found": "array" },
                 }),
             ),
         ] {

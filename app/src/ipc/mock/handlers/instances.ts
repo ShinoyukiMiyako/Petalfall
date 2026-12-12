@@ -1,3 +1,4 @@
+import type { MoveFollowUpReasonDto, StampProblemDto } from "../../backend-reasons";
 import type { ClonePreviewDto } from "../../clone-upgrade";
 import { IpcError } from "../../errors";
 import {
@@ -2042,7 +2043,7 @@ const MOCK_DATA_FORMAT = 1;
 /** 假游戏目录里数据格式记号的问题：比这一版新（supported 取这一版的号），或记号读不懂。其余字段同对应的拦截项。 */
 export type MockGameDirDataProblem =
   | ({ kind: "data_too_new" } & Omit<GameDirDataTooNewDto, "path" | "supported">)
-  | ({ kind: "data_format_unreadable" } & Omit<DataFormatUnreadableDto, "path">);
+  | ({ kind: "data_format_unreadable" } & Omit<DataFormatUnreadableDto<StampProblemDto>, "path">);
 
 /** 登记过记号问题的假游戏目录；没登记的目录，记号与这一版相符或还没有记号。 */
 let gameDirDataProblems: { path: string; problem: MockGameDirDataProblem }[] = [];
@@ -2057,7 +2058,7 @@ export function setMockGameDirDataProblem(path: string, problem: MockGameDirData
 }
 
 /** 目标游戏目录的记号问题对应的拦截项；没登记过问题时为 null。 */
-function dataFormatBlocker(target: string): MoveBlockerDto | null {
+function dataFormatBlocker(target: string): MoveBlockerDto<StampProblemDto> | null {
   const entry = gameDirDataProblems.find((e) => samePath(e.path, target));
   if (entry === undefined) return null;
   const { problem } = entry;
@@ -2074,7 +2075,7 @@ function movedBackups(id: string): { count: number; bytes: number } {
   };
 }
 
-function previewMove(id: string, rawTarget: string): MovePreviewDto {
+function previewMove(id: string, rawTarget: string): MovePreviewDto<StampProblemDto> {
   const instance = requireInstance(id);
   if (instance.dto.status === "broken") {
     const reason = instance.dto.broken_reason ?? "版本 JSON 不可用";
@@ -2093,7 +2094,7 @@ function previewMove(id: string, rawTarget: string): MovePreviewDto {
   // 同卷只算补过去的共用文件；跨卷实例与备份也要复制一份
   const required = sameVolume ? dependencyTotal : dependencyTotal + instance.sizeBytes + moved.bytes;
   const available = freeBytesOf(target);
-  const blockers: MoveBlockerDto[] = [];
+  const blockers: MoveBlockerDto<StampProblemDto>[] = [];
   // 目标就是原处或在实例目录里面时，别的检查都无从谈起
   if (samePath(target, source)) blockers.push({ kind: "same_directory" });
   else if (isMockPathWithin(target, `${source}\\versions\\${id}`)) blockers.push({ kind: "target_inside_source" });
@@ -2201,17 +2202,18 @@ async function moveInstance(args: MockArgs): Promise<MoveOutcomeDto> {
     // 整合包记录、备份与更新记录在实例目录里，随实例一起走
     forgetMockModpackSync(id);
     forgetMockUpgradeRecord(id);
-    const followUps: MoveFollowUpDto[] = [];
+    const followUps: MoveFollowUpDto<MoveFollowUpReasonDto>[] = [];
+    const failed = (text: string): MoveFollowUpReasonDto => ({ kind: "failed", cause: { kind: "other", text } });
     // 与改名共用同一处失败注入：游玩记录、存档备份没跟过去时照成功返回，记成待提示的一项
     const lag = takeMockPlayRecordsFailure();
-    if (lag !== null) followUps.push({ kind: "play_records", reason: lag });
+    if (lag !== null) followUps.push({ kind: "play_records", reason: failed(lag) });
     const stuck = pendingBackupsMoveFailure;
     pendingBackupsMoveFailure = null;
     if (stuck === null) delete backups[id];
-    else followUps.push({ kind: "world_backups", reason: stuck });
+    else followUps.push({ kind: "world_backups", reason: failed(stuck) });
     const baseRecordFailure = pendingMoveBaseRecordFailure;
     pendingMoveBaseRecordFailure = null;
-    if (baseRecordFailure !== null) followUps.push({ kind: "base_record", reason: baseRecordFailure });
+    if (baseRecordFailure !== null) followUps.push({ kind: "base_record", reason: failed(baseRecordFailure) });
     recordMockMovedVersions(preview.target, [id, ...preview.bases_to_copy]);
     // 配置在文件与记录都移好之后才改、才存；存不上同样照成功返回，原目录里的引用与目录列表都还是移动前的样子
     const configFailure = pendingMoveConfigFailure;
@@ -2222,7 +2224,7 @@ async function moveInstance(args: MockArgs): Promise<MoveOutcomeDto> {
       forgetMockPinnedInstance(id);
       followMockSelection(id, null);
       if (registered) addExtraDirectory(preview.target_name, preview.target);
-    } else followUps.push({ kind: "config", reason: configFailure });
+    } else followUps.push({ kind: "config", reason: failed(configFailure) });
     return { id, source: preview.source, target: preview.target, target_name: preview.target_name, registered, follow_ups: followUps };
   } finally {
     endMockTask(taskId);

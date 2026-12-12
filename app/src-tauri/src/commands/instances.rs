@@ -21,10 +21,11 @@ use petalfall_core::{
     Disposer, EventSink, GameSessions, IncompleteKind, IncompleteMarker, IncompleteOutcome,
     InstallSpec, InstanceContent, InstanceError, InstanceInstallOutcome, InstanceRequest,
     InstanceSummary, InstanceVersion, IsolationOverride, JavaSelection, LevelInfo, LoaderChoice,
-    LoaderKind, ManifestOverview, MarkerError, MarkerSettlement, MoveFollowUp, MoveOutcome,
-    MovePreview, MoveRecovery, MoveRequest, PackEntry, Petalfall, Platform, PlaySummary, Readable,
-    RecycleBin, RepairOutcome, Resolution, TemplateInfo, TemplateOutcome, TemplateSkip,
-    TextureService, VersionSettings, WorldBackup, WorldBackupList, WorldEntry, WorldScope,
+    LoaderKind, ManifestOverview, MarkerError, MarkerSettlement, MoveFollowUp, MoveFollowUpReason,
+    MoveOutcome, MovePreview, MoveRecovery, MoveRequest, PackEntry, Petalfall, Platform,
+    PlaySummary, Readable, RecycleBin, RepairOutcome, Resolution, TemplateInfo, TemplateOutcome,
+    TemplateSkip, TextureService, VersionSettings, WorldBackup, WorldBackupList, WorldEntry,
+    WorldScope,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -1057,20 +1058,23 @@ pub struct MovePreviewDto {
     pub blockers: Vec<Value>,
 }
 
-/// 移动完成后没跟过去、要提示玩家的一项。
+/// 移动完成后没跟过去、要提示玩家的一项。原因是种类加参数，前端按当前语言写成句子。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MoveFollowUpDto {
     /// 游玩记录没挪过去，已记下待补。
-    PlayRecords { reason: String },
+    PlayRecords { reason: MoveFollowUpReason },
     /// 存档备份没挪过去，留在原游戏目录。
-    WorldBackups { reason: String },
+    WorldBackups { reason: MoveFollowUpReason },
     /// 目标游戏目录的依赖版本记录里没能去掉它，那边的实例库可能不列它，下次启动再去。
-    BaseRecord { reason: String },
+    BaseRecord { reason: MoveFollowUpReason },
     /// 原游戏目录里的旧文件没删干净，下次启动再清。
-    Cleanup { path: String, reason: String },
+    Cleanup {
+        path: String,
+        reason: MoveFollowUpReason,
+    },
     /// 实例已经移好，配置没存上：原目录的侧栏固定与当前选中还在，目标也还没记进游戏目录列表，下次启动补上。
-    Config { reason: String },
+    Config { reason: MoveFollowUpReason },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -2613,7 +2617,7 @@ pub(crate) async fn move_instance_with(
     let registered = match saved {
         Ok(()) => refs.registered,
         Err(err) => {
-            let reason = petalfall_base::error_with_causes(&err);
+            let reason = MoveFollowUpReason::from(&err);
             tracing::warn!(id = outcome.id, %reason, "实例已移好，配置没存上，下次启动补");
             follow_ups.push(MoveFollowUpDto::Config { reason });
             false
@@ -9569,7 +9573,7 @@ mod tests {
                 },
                 MoveBlocker::DataFormatUnreadable {
                     path: PathBuf::from(r"D:\新家\.minecraft"),
-                    reason: "缺 data_format".into(),
+                    reason: petalfall_core::data_format::StampProblem::NoNumber,
                 },
             ],
         };
@@ -9642,7 +9646,7 @@ mod tests {
                     {
                         "kind": "data_format_unreadable",
                         "path": r"D:\新家\.minecraft",
-                        "reason": "缺 data_format",
+                        "reason": { "kind": "no_number" },
                     },
                 ],
             })
@@ -9668,13 +9672,18 @@ mod tests {
 
     #[test]
     fn move_follow_ups_serialize_by_kind() {
+        let failed = |text: &str| MoveFollowUpReason::Failed {
+            cause: petalfall_core::FailureReason::Other { text: text.into() },
+        };
         let follow_ups: Vec<MoveFollowUpDto> = [
-            MoveFollowUp::PlayRecords("游玩记录读不出来".into()),
-            MoveFollowUp::WorldBackups("备份目录被占用".into()),
-            MoveFollowUp::BaseRecord("依赖版本记录写不进去".into()),
+            MoveFollowUp::PlayRecords(failed("游玩记录读不出来")),
+            MoveFollowUp::WorldBackups(MoveFollowUpReason::BackupsNotCopied {
+                original: PathBuf::from(r"C:\Games\.minecraft\.petalfall\moving\t1\backups"),
+            }),
+            MoveFollowUp::BaseRecord(failed("依赖版本记录写不进去")),
             MoveFollowUp::Cleanup {
                 path: PathBuf::from(r"C:\Games\.minecraft\.petalfall\moving\t1"),
-                reason: "拒绝访问".into(),
+                reason: MoveFollowUpReason::NotFromMove,
             },
         ]
         .into_iter()
@@ -9683,22 +9692,46 @@ mod tests {
         assert_eq!(
             serde_json::to_value(follow_ups).unwrap(),
             json!([
-                { "kind": "play_records", "reason": "游玩记录读不出来" },
-                { "kind": "world_backups", "reason": "备份目录被占用" },
-                { "kind": "base_record", "reason": "依赖版本记录写不进去" },
+                {
+                    "kind": "play_records",
+                    "reason": {
+                        "kind": "failed",
+                        "cause": { "kind": "other", "text": "游玩记录读不出来" },
+                    },
+                },
+                {
+                    "kind": "world_backups",
+                    "reason": {
+                        "kind": "backups_not_copied",
+                        "original": r"C:\Games\.minecraft\.petalfall\moving\t1\backups",
+                    },
+                },
+                {
+                    "kind": "base_record",
+                    "reason": {
+                        "kind": "failed",
+                        "cause": { "kind": "other", "text": "依赖版本记录写不进去" },
+                    },
+                },
                 {
                     "kind": "cleanup",
                     "path": r"C:\Games\.minecraft\.petalfall\moving\t1",
-                    "reason": "拒绝访问",
+                    "reason": { "kind": "not_from_move" },
                 },
             ])
         );
         assert_eq!(
             serde_json::to_value(MoveFollowUpDto::Config {
-                reason: "配置文件被占用".into(),
+                reason: failed("配置文件被占用"),
             })
             .unwrap(),
-            json!({ "kind": "config", "reason": "配置文件被占用" })
+            json!({
+                "kind": "config",
+                "reason": {
+                    "kind": "failed",
+                    "cause": { "kind": "other", "text": "配置文件被占用" },
+                },
+            })
         );
     }
 
@@ -10166,7 +10199,10 @@ mod tests {
         let [MoveFollowUpDto::Config { reason }] = outcome.follow_ups.as_slice() else {
             panic!("应当只有一条 config 跟进项：{:?}", outcome.follow_ups);
         };
-        assert!(reason.contains(&path_text(&config_path)), "{reason}");
+        assert!(
+            reason.to_string().contains(&path_text(&config_path)),
+            "{reason}"
+        );
         assert!(target
             .join("versions")
             .join("生存")
@@ -10295,7 +10331,11 @@ mod tests {
             id: "生存".into(),
             source_game_dir: env.game_dir(),
             target_game_dir: target.clone(),
-            follow_ups: vec![MoveFollowUp::PlayRecords("游玩记录读不出来".into())],
+            follow_ups: vec![MoveFollowUp::PlayRecords(
+                MoveFollowUpReason::SourceReused {
+                    path: env.game_dir().join("versions").join("生存"),
+                },
+            )],
             token: "0".into(),
             forget_source_refs: true,
         });

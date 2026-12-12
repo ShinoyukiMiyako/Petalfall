@@ -2897,7 +2897,7 @@ mod tests {
 
         fn unreadable_block() -> install_policy::DataBlock {
             install_policy::DataBlock::Unreadable {
-                reason: NO_NUMBER_REASON.to_owned(),
+                reason: petalfall_release::data_format::StampProblem::NoNumber,
             }
         }
 

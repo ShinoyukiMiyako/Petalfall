@@ -159,7 +159,8 @@ pub use history::{History, HistoryEvent, HistoryStore, RollbackCheck};
 pub use install::{InstallOutcome, LoaderChoice};
 pub use instance_clone::{CloneBlocker, CloneOutcome, ClonePreview};
 pub use instance_move::{
-    MoveBlocker, MoveFollowUp, MoveOutcome, MovePreview, MoveRecovery, MoveRequest,
+    MoveBlocker, MoveFollowUp, MoveFollowUpReason, MoveOutcome, MovePreview, MoveRecovery,
+    MoveRequest,
 };
 pub use instance_upgrade::{
     MigrationChoice, ModFailure, UpgradeBlocker, UpgradeOutcome, UpgradePreview, UpgradeRequest,

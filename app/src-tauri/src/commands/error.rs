@@ -14,6 +14,7 @@
 use std::error::Error as StdError;
 use std::path::Path;
 
+use petalfall_core::data_format::StampProblem;
 use petalfall_core::instance_move::{BaseConflict, BaseConflictReason};
 use petalfall_core::pack_signed::{SignedSyncError, SyncManifestError};
 use petalfall_core::plugin::PluginError;
@@ -678,7 +679,7 @@ fn data_too_new_fields(
 }
 
 /// 游戏目录的数据格式记号读不懂：data_format_unreadable 的 detail 与移动拦截项 data_format_unreadable 共用。
-fn data_format_unreadable_fields(path: &Path, reason: &str) -> Map<String, Value> {
+fn data_format_unreadable_fields(path: &Path, reason: &StampProblem) -> Map<String, Value> {
     let mut fields = Map::new();
     fields.insert("path".to_owned(), json!(path.display().to_string()));
     fields.insert("reason".to_owned(), json!(reason));
@@ -1514,6 +1515,7 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use petalfall_core::data_format::JsonKind;
     use petalfall_core::{DraftKind, OfflineFallbackRefusal, SkinChangeRefusal};
     use std::path::PathBuf;
 
@@ -2947,12 +2949,14 @@ mod tests {
 
         let unreadable = MoveBlocker::DataFormatUnreadable {
             path: path.clone(),
-            reason: "expected value at line 1 column 1".into(),
+            reason: StampProblem::NotJson {
+                error: "expected value at line 1 column 1".into(),
+            },
         };
         let unreadable_json = json!({
             "kind": "data_format_unreadable",
             "path": r"D:\新家\.minecraft",
-            "reason": "expected value at line 1 column 1",
+            "reason": { "kind": "not_json", "error": "expected value at line 1 column 1" },
         });
         assert_eq!(move_blocker_json(&unreadable), unreadable_json);
 
@@ -3199,12 +3203,14 @@ mod tests {
         assert_eq!(err.code, code::DATA_FORMAT_UNREADABLE);
         let detail = json!({
             "path": dir.display().to_string(),
-            "reason": "不是 JSON 对象，而是数组",
+            "reason": { "kind": "not_object", "found": "array" },
         });
         assert_eq!(err.detail.as_ref(), Some(&detail));
         let blocker = MoveBlocker::DataFormatUnreadable {
             path: dir.clone(),
-            reason: "不是 JSON 对象，而是数组".into(),
+            reason: StampProblem::NotObject {
+                found: JsonKind::Array,
+            },
         };
         assert_eq!(without_kind(&blocker), detail);
     }

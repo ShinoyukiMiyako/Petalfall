@@ -2051,7 +2051,7 @@ mod tests {
                 code::DATA_FORMAT_UNREADABLE,
                 serde_json::json!({
                     "path": broken.display().to_string(),
-                    "reason": "缺 data_format",
+                    "reason": { "kind": "no_number" },
                 }),
             ),
         ] {

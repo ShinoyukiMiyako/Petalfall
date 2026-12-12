@@ -240,7 +240,10 @@ pub enum CoreError {
     /// 用到游戏目录之前核对数据格式记号（「使用」方式），记号读不懂。`path` 是游戏目录，`reason` 只描述出了
     /// 什么错，不照抄文件里的内容。
     #[error("无法解析游戏目录 {path} 中的数据格式记录：{reason}")]
-    DataFormatUnreadable { path: PathBuf, reason: String },
+    DataFormatUnreadable {
+        path: PathBuf,
+        reason: crate::data_format::StampProblem,
+    },
     /// 实例移动被预检拦下：执行前重新预检，遇到的第一个问题。
     #[error("实例 {id} 无法移动：{blocker}")]
     InstanceMoveBlocked {

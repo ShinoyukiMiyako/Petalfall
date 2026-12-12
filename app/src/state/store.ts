@@ -208,6 +208,7 @@ import {
   type ToastTone,
   type ToastsState,
 } from "./toasts";
+import { wordedMoveBlocker, wordedMoveFollowUp } from "./worded-reasons";
 
 // 页面不能引用 ipc/：需要手动下载的文件清单与认领结果的形状经这里给出
 export type { BlockedFileDto, ClaimReportDto, PackFileAvailability, PackModDto } from "../ipc/modpack";
@@ -882,7 +883,7 @@ function failureRecord(error: unknown): TaskError {
   const record = errorRecord(error);
   const blocked = blockedFilesOf(error);
   const blocker = instancesIpc.moveBlockerOf(error);
-  return { ...record, ...(blocked === null ? {} : { blocked_files: blocked }), ...(blocker === null ? {} : { move_blocker: blocker }) };
+  return { ...record, ...(blocked === null ? {} : { blocked_files: blocked }), ...(blocker === null ? {} : { move_blocker: wordedMoveBlocker(blocker) }) };
 }
 
 /** 任务日志里读回的失败记录：带着清单或拦截项时逐项校验，形状不对按日志损坏报错；较早的日志没有它们，原样读入。 */
@@ -895,7 +896,7 @@ function journalTask(task: Task): Task {
     error: {
       ...error,
       ...(error.blocked_files === undefined ? {} : { blocked_files: parseBlockedFiles(error.blocked_files, `${where}.blocked_files`) }),
-      ...(error.move_blocker === undefined ? {} : { move_blocker: instancesIpc.parseMoveBlocker(error.move_blocker, `${where}.move_blocker`) }),
+      ...(error.move_blocker === undefined ? {} : { move_blocker: wordedMoveBlocker(instancesIpc.parseMoveBlocker(error.move_blocker, `${where}.move_blocker`)) }),
     },
   };
 }
@@ -3469,7 +3470,7 @@ export class LauncherStore {
     const copy = TASK_TOAST.moved(id, outcome.target_name);
     this.pushToast("success", copy.title, copy.body, { label: TASK_TOAST.switchAction, run: () => this.switchToMoved(outcome.target), errorTitle: ACTION_ERROR.gameDirectory });
     if (outcome.follow_ups.length > 0) {
-      const notes = TASK_TOAST.moveFollowUps(id, outcome.follow_ups);
+      const notes = TASK_TOAST.moveFollowUps(id, outcome.follow_ups.map(wordedMoveFollowUp));
       this.pushToast("warning", notes.title, notes.body);
     }
   }
