@@ -17,7 +17,7 @@ import { usePaintedOnce } from "../../lib/usePaintedOnce";
 import { cx } from "../../lib/util";
 import { useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
-import { describeError, gameDirDataRejectionOf } from "../../state/errors";
+import { describeError, errorText, gameDirDataRejectionOf } from "../../state/errors";
 import type { FlowProps } from "../../state/flows";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { useDiscoveredGameDirectories } from "../../state/queries/catalog";
@@ -293,7 +293,7 @@ export default function OnboardingFlow(_props: FlowProps<"onboarding">) {
         }
       >
         <span className={s.calloutTitle}>{DIR_COPY.settingsFailed}</span>
-        <span className={s.errorText}>{settingsStatus.error.message}</span>
+        <span className={s.errorText}>{errorText(settingsStatus.error)}</span>
       </Callout>
     );
   } else if (id === "gameDir") {
