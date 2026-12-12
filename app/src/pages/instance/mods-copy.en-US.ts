@@ -206,7 +206,7 @@ export const SETTINGS_COPY = {
   appearanceSubtitle: "The background and cover block of the instance card",
   background: "Card background",
   backgroundFollow: "Default",
-  backgroundImage: "Custom image",
+  backgroundImage: "Image",
   backgroundFollowNote: (style: string) => `Uses the default background set in Settings > ${SETTINGS_SECTION_LABEL.appearance}, currently “${style}”.`,
   backgroundTextureNote: "Tiles the side texture of the cover block. Shows gradient petals if textures aren't available on this computer.",
   backgroundArtNote: "Draws hills in the colors of the cover block, with petals placed differently for each instance.",
@@ -216,7 +216,7 @@ export const SETTINGS_COPY = {
   backgroundImageMissing: (inUse: boolean) =>
     inUse
       ? "The image file wasn't found, so the card shows gradient petals for now. Change or remove the image."
-      : "The image file wasn't found. You'll need to choose it again when you switch back to “Custom image”. You can also remove it.",
+      : "The image file wasn't found. You'll need to choose it again when you switch back to “Image”. You can also remove it.",
   changeImage: "Change image",
   removeImage: "Remove image",
   block: "Cover block",

@@ -43,7 +43,7 @@ describe("detail 里的参数写进句子", () => {
   it("网络层的失败先说连不上还是等不到，不看别的参数", () => {
     expect(text("download_failed", { status: 503, network: "timeout" })).toBe("Timed out while waiting for the download source.");
     expect(text("network_failed", { url: "https://x.test/feed", network: "connect" })).toBe("Couldn't connect to https://x.test/feed.");
-    expect(text("Http", { network: "connect" })).toBe("Couldn't connect to the sign-in service.");
+    expect(text("Http", { network: "connect" })).toBe("Couldn't connect to the account service.");
   });
 
   it("参数缺了或类型不对：退到笼统的一句，不写出 undefined", () => {

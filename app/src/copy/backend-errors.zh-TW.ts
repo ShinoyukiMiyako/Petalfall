@@ -651,9 +651,9 @@ export const BACKEND_ERROR_TEXT = {
 
   // ---------------------------------------------------------------- 账户与登录
   Base: "處理帳號時無法使用檔案或網路元件",
-  Http: byKind("network", unreachable("登入服務"), "對登入服務的請求失敗"),
-  Parse: "無法解析登入服務的回應",
-  Response: "登入服務傳回了非預期的回應",
+  Http: byKind("network", unreachable("帳號服務"), "對帳號服務的請求失敗"),
+  Parse: "無法解析帳號服務的回應",
+  Response: "帳號服務傳回了非預期的回應",
   DeviceCodeExpired: "代碼已過期，請重新開始登入",
   AuthorizationDeclined: "本次登入授權已遭拒絕",
   OAuth: withDetail({ error: "text", description: "text" }, ({ error, description }) => `Microsoft 登入失敗：${error} - ${description}`, "Microsoft 登入失敗"),

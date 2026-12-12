@@ -775,9 +775,9 @@ export const BACKEND_ERROR_TEXT = {
 
   // ---------------------------------------------------------------- 账户与登录
   Base: "A file or the network component couldn't be used while processing the account.",
-  Http: byKind("network", unreachable("the sign-in service"), "The request to the sign-in service failed."),
-  Parse: "The response of the sign-in service couldn't be parsed.",
-  Response: "The sign-in service returned an unexpected response.",
+  Http: byKind("network", unreachable("the account service"), "The request to the account service failed."),
+  Parse: "The response of the account service couldn't be parsed.",
+  Response: "The account service returned an unexpected response.",
   DeviceCodeExpired: "The code has expired. Start signing in again.",
   AuthorizationDeclined: "The sign-in was declined.",
   OAuth: withDetail({ error: "text", description: "text" }, ({ error, description }) => `Microsoft sign-in failed: ${error} - ${description}`, "Microsoft sign-in failed."),
