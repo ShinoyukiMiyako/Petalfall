@@ -5,7 +5,7 @@
 import { AnimatePresence, LayoutGroup } from "framer-motion";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AUTO_FOLLOW_COPY } from "../../../copy/pack-follow";
-import { formatCount, formatDate } from "../../../domain/format";
+import { formatCount, formatIsoDate } from "../../../domain/format";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { describeError, errorRecord } from "../../../state/errors";
 import { useLauncherActions } from "../../../state/launcher";
@@ -52,12 +52,6 @@ type PreviewState =
   | { status: "loading" }
   | { status: "ready"; data: AutoFollowPreviewDto }
   | { status: "error"; error: unknown };
-
-function formatCreatedAt(raw: string | null): string | null {
-  if (raw === null) return null;
-  const ms = Date.parse(raw);
-  return Number.isNaN(ms) ? null : formatDate(ms);
-}
 
 function OpenAutoFollowDialog({ instanceId, initialDelay24h = false, lock, onClose, onEnabled }: Omit<AutoFollowDialogProps, "open">) {
   const actions = useLauncherActions();
@@ -214,7 +208,7 @@ interface PreviewContentProps {
 
 function PreviewContent({ preview, staleNotice, delay24h, onDelayChange }: PreviewContentProps) {
   const copy = AUTO_FOLLOW_COPY;
-  const createdAt = formatCreatedAt(preview.created_at);
+  const createdAt = preview.created_at === null ? null : formatIsoDate(preview.created_at);
   const askReasons = reasonLines({ reasons: preview.ask_first });
 
   return (

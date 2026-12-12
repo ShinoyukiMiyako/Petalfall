@@ -5,7 +5,7 @@
 import { LOADER_NAME } from "../../../copy/flows";
 import { PACK_GATE_COPY } from "../../../copy/pack-follow";
 import { thirdPartyPlain } from "../../../domain/third-party-text";
-import { formatBytes, formatCount, formatDate } from "../../../domain/format";
+import { formatBytes, formatCount, formatIsoDate } from "../../../domain/format";
 import { errorRecord, networkFailureOf, packFileUnavailableOf } from "../../../state/errors";
 import { blockedFilesOf } from "../../../state/queries/discover";
 import {
@@ -109,12 +109,6 @@ function aroundPath(template: (path: string) => string): { lead: string; tail: s
   return { lead: parts[0], tail: parts[1] };
 }
 
-function formatCreatedAt(raw: string | null): string | null {
-  if (raw === null) return null;
-  const ms = Date.parse(raw);
-  return Number.isNaN(ms) ? null : formatDate(ms);
-}
-
 function reasonLine(reason: ConfirmReasonDto): ReasonLine {
   const copy = MODPACK_PLAN_COPY.reason;
   const whole = (text: string): ReasonLine => ({ key: reason.key, lead: text, path: null, tail: "" });
@@ -129,7 +123,7 @@ function reasonLine(reason: ConfirmReasonDto): ReasonLine {
       return whole(
         PACK_GATE_COPY.confirmReason.newDependency(
           thirdPartyPlain(reason.title, "project_name"),
-          formatCreatedAt(reason.created_at),
+          reason.created_at === null ? null : formatIsoDate(reason.created_at),
           formatCount(reason.downloads),
         ),
       );

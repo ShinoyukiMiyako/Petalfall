@@ -15,7 +15,7 @@ import { LOADER_NAME } from "../copy/flows";
 import { MICROSOFT_ACCOUNT_SECURITY_URL, PACK_GATE_COPY } from "../copy/pack-follow";
 import { PACK_GATE_DETAIL_COPY, SIGNED_SYNC_NOTICE_COPY } from "../copy/pack-gate";
 import { THIRD_PARTY_COPY } from "../copy/third-party";
-import { formatBytes, formatCount, formatDate } from "../domain/format";
+import { formatBytes, formatCount, formatIsoDate } from "../domain/format";
 import { filterThirdParty, thirdPartyPlain, type ThirdPartyField } from "../domain/third-party-text";
 import { springs } from "../lib/motion";
 import { cx } from "../lib/util";
@@ -76,12 +76,6 @@ function splitAroundPath(template: (path: string) => string): SplitSentence {
   return { lead: parts[0], tail: parts[1] };
 }
 
-function formatCreatedAt(raw: string | null): string | null {
-  if (raw === null) return null;
-  const ms = Date.parse(raw);
-  return Number.isNaN(ms) ? null : formatDate(ms);
-}
-
 function formatLine(line: PackLineDto): string {
   const minecraft = thirdPartyPlain(line.minecraft, "version");
   return line.loader === null ? minecraft : `${minecraft} · ${LOADER_NAME[line.loader]}`;
@@ -124,7 +118,7 @@ function formatReason(reason: ConfirmReasonDto): GateReasonLine {
       return whole(
         PACK_GATE_COPY.confirmReason.newDependency(
           thirdPartyPlain(reason.title, "project_name"),
-          formatCreatedAt(reason.created_at),
+          reason.created_at === null ? null : formatIsoDate(reason.created_at),
           formatCount(reason.downloads),
         ),
       );
