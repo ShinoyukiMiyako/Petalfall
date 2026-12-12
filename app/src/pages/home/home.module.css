@@ -1038,6 +1038,19 @@ button.weekDay:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+/* 连不上的服务器没有 MOTD，空出的那一行留给它：一行放不下时折成两行，行高仍在恒定的三行之内 */
+.serverLastSeen {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
 .onlineDot {
   flex: none;
   width: var(--home-online-dot);

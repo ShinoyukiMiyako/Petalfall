@@ -119,7 +119,7 @@ export const HOME_COPY = {
   serversEmptyBody: "請點選右上角的加號，從伺服器清單中選擇。",
   pinnedError: "無法讀取釘選的伺服器",
   pingError: (reason: string) => `無法測量延遲：${reason}`,
-  online: (online: number, max: number) => `${formatCount(online)}/${formatCount(max)} 人在線上`,
+  online: (online: number, max: number) => `線上 ${formatCount(online)}/${formatCount(max)}`,
   lastOnline: (relative: string, online: number) => `${relative}有 ${formatCount(online)} 人在線上`,
   latency: (ms: number) => `${ms} ms`,
   unreachable: "無法連線",
