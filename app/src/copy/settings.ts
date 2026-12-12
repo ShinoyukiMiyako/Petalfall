@@ -20,7 +20,7 @@ export const ACCENT_OPTIONS: readonly { value: AccentName; label: string }[] = A
  * 下拉里给哪些由 domain/ui-language 的 OFFERED_LANGUAGES 定。
  */
 export const LANGUAGE_OPTIONS: readonly { value: UiLanguage; label: string; desc: string }[] = [
-  { value: "zh-CN", label: "简体中文", desc: "界面、Toast 与崩溃诊断的文案语言" },
+  { value: "zh-CN", label: "简体中文", desc: "界面、通知与崩溃诊断使用的语言" },
   { value: "en-US", label: "English", desc: "The language of the interface, notifications and crash diagnosis" },
   { value: "zh-TW", label: "繁體中文", desc: "介面、通知與崩潰診斷所使用的語言" },
 ];

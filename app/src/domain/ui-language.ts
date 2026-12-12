@@ -4,8 +4,8 @@
 
 import { UI_LANGUAGES, type UiLanguage } from "../ipc/config";
 
-/** 已有译文的界面语言。English 与繁體中文还没有译文；某种语言的译文落地后加进来，界面语言与设置页的语言下拉随之跟上。 */
-const TRANSLATED: ReadonlySet<UiLanguage> = new Set<UiLanguage>(["zh-CN"]);
+/** 已有译文的界面语言。新加一种语言时，译文齐了再加进来，界面语言与设置页的语言下拉随之跟上。 */
+const TRANSLATED: ReadonlySet<UiLanguage> = new Set<UiLanguage>(["zh-CN", "en-US", "zh-TW"]);
 
 /** 没有译文时界面文案落回的语言，与 index.html 自带的 lang 一致。 */
 const SOURCE_TEXT_LANG: UiLanguage = "zh-CN";
