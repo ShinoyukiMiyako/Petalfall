@@ -116,10 +116,12 @@ function noteText(note: JavaNote): string {
  */
 function PinnedMissingNote({ path, onUseAuto, onPickAgain }: { path: string; onUseAuto(): void; onPickAgain: (() => void) | null }) {
   return (
+    // 英文的标题在窄窗口里要占两行，截成两行就把路径整行吞掉，所以不限行数
     <Callout
       tone="warn"
       icon="alert"
       announce
+      fullText
       action={
         <span className={s.calloutActions}>
           <Button size="sm" variant="ghost" onClick={onUseAuto}>
@@ -550,7 +552,8 @@ function GpuCard() {
     const summary = gpuSummary(gpu.data);
     if (summary.kind === "switchable") {
       notice = (
-        <Callout key="switchable" tone="info" icon="info">
+        // 显卡名长短不定，后半句才是要说的影响，所以不截断
+        <Callout key="switchable" tone="info" icon="info" fullText>
           {GPU_COPY.dualNote(summary.powerSaving.name, summary.highPerformance.name)}
         </Callout>
       );
