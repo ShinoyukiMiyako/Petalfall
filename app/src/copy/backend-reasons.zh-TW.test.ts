@@ -1,0 +1,20 @@
+import { describe, expect, it } from "vitest";
+import { APP_NAME_ZH_TW } from "../lib/app-info";
+import { foreignInvalidErrorText, foreignUnsupportedErrorText, ignoredReasonText, moveFollowUpReasonText, publishStageText, stampProblemText } from "./backend-reasons";
+
+const IO = { kind: "io", path: "D:\\mc", error: "存取被拒。 (os error 5)" } as const;
+
+describe("后端原因的繁体说法", () => {
+  it("从其他启动器导入的几种原因", () => {
+    expect(ignoredReasonText({ kind: "max_memory_only" })).toBe(`${APP_NAME_ZH_TW}只設定最大記憶體`);
+    expect(foreignInvalidErrorText("D:\\a.json", { kind: "launch_settings", fault: "syntax", line: 2, column: 7 })).toBe("無法解析 D:\\a.json：實例的啟動設定無效（JSON 格式無效（第 2 行第 7 欄））");
+    expect(foreignUnsupportedErrorText("D:\\a", { kind: "several_loaders", names: ["Fabric Loader", "Forge"] })).toBe("無法匯入 D:\\a：實例同時使用了多個載入器：Fabric Loader、Forge");
+  });
+
+  it("移动没跟过去的原因、格式记录与发布进度", () => {
+    expect(moveFollowUpReasonText({ kind: "instance_unreachable", cause: IO })).toBe("無法存取目標中的實例（無法讀寫 D:\\mc：存取被拒。 (os error 5)），已保留原檔案");
+    expect(stampProblemText({ kind: "not_object", found: "null" })).toBe("不是 JSON 物件，而是 null");
+    expect(stampProblemText({ kind: "not_integer", found: "string" })).toBe("data_format 是字串，不是整數");
+    expect(publishStageText({ kind: "query_modrinth", count: 5 })).toBe("向 Modrinth 查詢 5 個模組");
+  });
+});
