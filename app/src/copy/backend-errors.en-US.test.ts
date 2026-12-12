@@ -108,6 +108,11 @@ describe("同一个码下的几种情形", () => {
     [{ field: "accountUuid", reason: "expired", uuid: "u" }, "The sign-in has expired. Sign in again before changing the skin or cape."],
     [{ reason: "plugin_preview_expired" }, "The installation preview has expired. Choose the plugin again."],
     [{ reason: "plugin_changed", id: "clock-plus" }, "The plugin clock-plus was just changed. Try again."],
+    [{ field: "name", rule: "too_long", name: "a".repeat(33) }, "Names can have up to 32 characters"],
+    [{ field: "pack_name", rule: "too_long", max: 64 }, "The modpack name can have up to 64 characters."],
+    [{ field: "version", rule: "empty" }, "Enter a version number."],
+    [{ field: "summary", rule: "too_long", max: 256 }, "The summary can have up to 256 characters."],
+    [{ field: "destination", rule: "relative" }, "The output location must be a full path, starting with the drive letter."],
   ])("填的、选的用不了时说清是哪一种：%o", (detail, sentence) => {
     expect(text("invalid_argument", detail)).toBe(sentence);
   });

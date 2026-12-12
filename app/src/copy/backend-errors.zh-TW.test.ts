@@ -54,6 +54,10 @@ describe("后端错误的繁体正文", () => {
     [{ field: "accountUuid", reason: "expired", uuid: "u" }, "帳號登入已失效，請重新登入後再更換皮膚或披風"],
     [{ reason: "plugin_preview_expired" }, "安裝預覽已過期，請重新選擇外掛"],
     [{ reason: "plugin_changed", id: "clock-plus" }, "外掛 clock-plus 剛剛有變更，請重試"],
+    [{ field: "pack_name", rule: "too_long", max: 64 }, "整合包名稱最多 64 個字元"],
+    [{ field: "version", rule: "empty" }, "請填寫版本號碼"],
+    [{ field: "summary", rule: "too_long", max: 256 }, "簡介最多 256 個字元"],
+    [{ field: "destination", rule: "relative" }, "輸出位置必須是從磁碟機代號開始的完整路徑"],
   ])("填的、选的用不了时说清是哪一种：%o", (detail, sentence) => {
     expect(text("invalid_argument", detail)).toBe(sentence);
   });

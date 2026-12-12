@@ -51,45 +51,70 @@ const unreachable = (who: string) => ({ connect: `無法連線到${who}`, timeou
 const noSpace = (where: string): ErrorText =>
   withDetail({ needed: "number", available: "number" }, ({ needed, available }) => `${where}空間不足：需要 ${formatBytes(needed)}，可用 ${formatBytes(available)}`, `${where}空間不足`);
 
+/** 用户填的、选的用不了：后端在 detail.reason 里说明是哪一种。 */
+const INVALID_ARGUMENT: ErrorText = byKind(
+  "reason",
+  {
+    offline_account: offlineRefused("離線帳號原本就不需要驗證"),
+    relogin_required: offlineRefused("登入已失效，請重新登入"),
+    no_recent_failure: offlineRefused("找不到此帳號最近一次驗證失敗的記錄，請先再次啟動遊戲"),
+    unreadable: "無法讀取圖片",
+    too_large: "圖片檔案過大",
+    unsupported_format: "不支援此圖片格式",
+    decode_failed: "無法解碼圖片。圖片可能已損毀，或尺寸過大",
+    bad_size: withDetail({ width: "number", height: "number" }, ({ width, height }) => `圖片尺寸為 ${width} × ${height} 像素，不支援此尺寸`, "不支援此圖片尺寸"),
+    unknown_draft: "所選的圖片已失效，請重新選擇圖片",
+    expired: "帳號登入已失效，請重新登入後再更換皮膚或披風",
+    scale_too_large: withDetail(
+      { percent: "number" },
+      ({ percent }) => `目前螢幕的可用區域不足，無法以 ${percent}% 顯示介面。請選擇較小的縮放比例`,
+      "目前螢幕的可用區域不足，無法以此縮放比例顯示介面。請選擇較小的縮放比例",
+    ),
+    bad_auth_server: withDetail({ url: "text" }, ({ url }) => `「${url}」不是有效的網址`, "填寫的伺服器位址不是有效的網址"),
+    bad_proxy_host: withDetail({ host: "text" }, ({ host }) => `代理伺服器主機「${host}」無效。請只填寫主機名稱或 IP，連接埠另外填寫`, "代理伺服器主機無效。請只填寫主機名稱或 IP，連接埠另外填寫"),
+    bad_proxy_port: withDetail({ port: "number" }, ({ port }) => `代理伺服器連接埠須在 1 到 65535 之間，不能是 ${port}`, "代理伺服器連接埠須在 1 到 65535 之間"),
+    proxy_incomplete: "請同時填寫代理伺服器的主機與連接埠",
+    bad_proxy_address: withDetail({ url: "text" }, ({ url }) => `代理伺服器位址「${url}」無效，請檢查主機與連接埠`, "代理伺服器位址無效，請檢查主機與連接埠"),
+    java_missing: withDetail({ path: "text" }, ({ path }) => `${path} 已不存在，請選擇其他 Java`, "此 Java 已不存在，請選擇其他 Java"),
+    world_missing: withDetail({ world: "text" }, ({ world }) => `存檔「${world}」不存在`, "此存檔不存在"),
+    not_launcher_output: `只能定位由${APP_NAME_ZH_TW}產生的檔案。檔案可能已移動或刪除`,
+    dest_parent_missing: "匯出位置所在的資料夾不存在",
+    dest_inside_world: "不能匯出到此存檔自身的資料夾中，請選擇其他位置",
+    plugin_preview_expired: "安裝預覽已過期，請重新選擇外掛",
+    plugin_changed: withDetail({ id: "text" }, ({ id }) => `外掛 ${id} 剛剛有變更，請重試`, "此外掛剛剛有變更，請重試"),
+  },
+  withDetail({ address: "text" }, ({ address }) => `「${address}」不是有效的伺服器位址`, "填入的內容中有無法使用的值，請檢查後重試。問題反覆出現時，請在回報中附上錯誤訊息"),
+);
+
 export const BACKEND_ERROR_TEXT = {
   // ---------------------------------------------------------------- 通用
   cancelled: "操作已取消",
   invalid_argument: byKind(
-    "rule",
-    INSTANCE_NAME_ERROR,
-    byKind(
-      "reason",
-      {
-        offline_account: offlineRefused("離線帳號原本就不需要驗證"),
-        relogin_required: offlineRefused("登入已失效，請重新登入"),
-        no_recent_failure: offlineRefused("找不到此帳號最近一次驗證失敗的記錄，請先再次啟動遊戲"),
-        unreadable: "無法讀取圖片",
-        too_large: "圖片檔案過大",
-        unsupported_format: "不支援此圖片格式",
-        decode_failed: "無法解碼圖片。圖片可能已損毀，或尺寸過大",
-        bad_size: withDetail({ width: "number", height: "number" }, ({ width, height }) => `圖片尺寸為 ${width} × ${height} 像素，不支援此尺寸`, "不支援此圖片尺寸"),
-        unknown_draft: "所選的圖片已失效，請重新選擇圖片",
-        expired: "帳號登入已失效，請重新登入後再更換皮膚或披風",
-        scale_too_large: withDetail(
-          { percent: "number" },
-          ({ percent }) => `目前螢幕的可用區域不足，無法以 ${percent}% 顯示介面。請選擇較小的縮放比例`,
-          "目前螢幕的可用區域不足，無法以此縮放比例顯示介面。請選擇較小的縮放比例",
-        ),
-        bad_auth_server: withDetail({ url: "text" }, ({ url }) => `「${url}」不是有效的網址`, "填寫的伺服器位址不是有效的網址"),
-        bad_proxy_host: withDetail({ host: "text" }, ({ host }) => `代理伺服器主機「${host}」無效。請只填寫主機名稱或 IP，連接埠另外填寫`, "代理伺服器主機無效。請只填寫主機名稱或 IP，連接埠另外填寫"),
-        bad_proxy_port: withDetail({ port: "number" }, ({ port }) => `代理伺服器連接埠須在 1 到 65535 之間，不能是 ${port}`, "代理伺服器連接埠須在 1 到 65535 之間"),
-        proxy_incomplete: "請同時填寫代理伺服器的主機與連接埠",
-        bad_proxy_address: withDetail({ url: "text" }, ({ url }) => `代理伺服器位址「${url}」無效，請檢查主機與連接埠`, "代理伺服器位址無效，請檢查主機與連接埠"),
-        java_missing: withDetail({ path: "text" }, ({ path }) => `${path} 已不存在，請選擇其他 Java`, "此 Java 已不存在，請選擇其他 Java"),
-        world_missing: withDetail({ world: "text" }, ({ world }) => `存檔「${world}」不存在`, "此存檔不存在"),
-        not_launcher_output: `只能定位由${APP_NAME_ZH_TW}產生的檔案。檔案可能已移動或刪除`,
-        dest_parent_missing: "匯出位置所在的資料夾不存在",
-        dest_inside_world: "不能匯出到此存檔自身的資料夾中，請選擇其他位置",
-        plugin_preview_expired: "安裝預覽已過期，請重新選擇外掛",
-        plugin_changed: withDetail({ id: "text" }, ({ id }) => `外掛 ${id} 剛剛有變更，請重試`, "此外掛剛剛有變更，請重試"),
-      },
-      withDetail({ address: "text" }, ({ address }) => `「${address}」不是有效的伺服器位址`, "填入的內容中有無法使用的值，請檢查後重試。問題反覆出現時，請在回報中附上錯誤訊息"),
-    ),
+    "field",
+    {
+      name: byKind("rule", INSTANCE_NAME_ERROR, INVALID_ARGUMENT),
+      pack_name: byKind(
+        "rule",
+        {
+          empty: "請填寫整合包名稱",
+          too_long: withDetail({ max: "number" }, ({ max }) => `整合包名稱最多 ${max} 個字元`, "整合包名稱過長"),
+          control_char: "整合包名稱含有定位字元或其他控制字元，請刪除後重試",
+        },
+        INVALID_ARGUMENT,
+      ),
+      version: byKind(
+        "rule",
+        {
+          empty: "請填寫版本號碼",
+          too_long: withDetail({ max: "number" }, ({ max }) => `版本號碼最多 ${max} 個字元`, "版本號碼過長"),
+          control_char: "版本號碼含有定位字元或其他控制字元，請刪除後重試",
+        },
+        INVALID_ARGUMENT,
+      ),
+      summary: byKind("rule", { too_long: withDetail({ max: "number" }, ({ max }) => `簡介最多 ${max} 個字元`, "簡介過長") }, INVALID_ARGUMENT),
+      destination: byKind("rule", { empty: "請選擇輸出位置", relative: "輸出位置必須是從磁碟機代號開始的完整路徑" }, INVALID_ARGUMENT),
+    },
+    INVALID_ARGUMENT,
   ),
   internal: INTERNAL,
   // Tauri 自己的错误、前端记下的失败：没有后端错误码

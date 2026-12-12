@@ -910,7 +910,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 插件错误的参数无效归 `invalid_argument`，读写与底层失败走门面错误的映射（`io` 等），与别处同一种失败同一个码。
 
-`invalid_argument` 多数是界面传错了参数，属于程序缺陷，其他语言的界面只给笼统的一句。用户填的、选的用不了时，`detail.reason` 写明是哪一种，英文与繁体界面按它取句（`copy/backend-errors` 的两份译表），简体界面照旧显示 `message`。除「更换皮肤」「披风」两节列过的，还有：
+`invalid_argument` 多数是界面传错了参数，属于程序缺陷，其他语言的界面只给笼统的一句。用户填的、选的用不了时，`detail.reason` 写明是哪一种，英文与繁体界面按它取句（`copy/backend-errors` 的两份译表），简体界面照旧显示 `message`。填写规则不合的带 `detail.rule`，实例名、导出与发布的各项用着同名的规则，译表先按 `detail.field` 分开：`name` 是实例名，导出整合包的名称是 `pack_name`，`too_long` 另带上限 `max`。除「更换皮肤」「披风」两节列过的，`reason` 还有：
 
 | `reason` | 什么时候报 | 另带 |
 | --- | --- | --- |
