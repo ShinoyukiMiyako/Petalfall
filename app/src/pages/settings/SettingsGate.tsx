@@ -10,6 +10,7 @@ import type { Settings } from "../../domain/adapt";
 import { OFFERED_LANGUAGES } from "../../domain/ui-language";
 import { useLoadingGate, type LoadingView } from "../../lib/loading-gate";
 import { useRunner } from "../../shell/useRunner";
+import { errorText } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import type { SettingsSection } from "../../state/route";
 import { Button } from "../../ui/Button";
@@ -111,7 +112,7 @@ export function SettingsGate({ section, view, children }: { section: SettingsSec
           }
         >
           <span className={s.calloutTitle}>{LOAD_COPY.failedTitle}</span>
-          <span className={s.errorText}>{status.error.message}</span>
+          <span className={s.errorText}>{errorText(status.error)}</span>
         </Callout>
       </Card>
     );
