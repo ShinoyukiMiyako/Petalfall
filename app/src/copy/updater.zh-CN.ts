@@ -133,6 +133,8 @@ export const UPDATE_COPY = {
     timeout: "所有下载源均无响应",
   },
   sourcesFailed: (tried: number) => `${tried} 个下载源均未能完成下载`,
+  /** 试过多个源时原文区里的一行：源的短名与它失败的原文，原文不翻译。 */
+  sourceFailure: (source: string, message: string) => `${source}：${message}`,
   signatureInvalid: "更新包签名校验未通过，已丢弃，不会安装",
   /** 面板里的通道说明行，见 updateChannelNote：装上就换到了新版本所属的、也是偏好的那条线。 */
   channelNoteSwitches: (channel: UpdateChannel) => `此版本属于${updateChannelLabel(channel)}，安装后将切换到${updateChannelLabel(channel)}。`,

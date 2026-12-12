@@ -105,6 +105,7 @@ export const UPDATE_COPY = {
     timeout: "所有下載來源均沒有回應",
   },
   sourcesFailed: (tried: number) => `${tried} 個下載來源均未能完成下載`,
+  sourceFailure: (source: string, message: string) => `${source}：${message}`,
   signatureInvalid: "更新套件未通過簽章驗證，已捨棄，不會安裝",
   channelNoteSwitches: (channel: UpdateChannel) => `此版本屬於${updateChannelLabel(channel)}，安裝後將切換至${updateChannelLabel(channel)}。`,
   channelNoteKeeps: (channel: UpdateChannel, preference: UpdateChannel) => `此版本屬於${updateChannelLabel(channel)}，安裝後仍接收${updateChannelLabel(preference)}的更新。`,

@@ -109,6 +109,7 @@ export const UPDATE_COPY = {
     timeout: "none of the download sources responded",
   },
   sourcesFailed: (tried: number) => `tried ${tried} download sources, but none could complete the download`,
+  sourceFailure: (source: string, message: string) => `${source}: ${message}`,
   signatureInvalid: "the update package failed signature verification, so it was discarded and won't be installed",
   channelNoteSwitches: (channel: UpdateChannel) => `This is a ${updateChannelLabel(channel)} version. Installing it will switch you to ${updateChannelLabel(channel)}.`,
   channelNoteKeeps: (channel: UpdateChannel, preference: UpdateChannel) => `This is a ${updateChannelLabel(channel)} version. After installing it, you'll still get ${updateChannelLabel(preference)} updates.`,

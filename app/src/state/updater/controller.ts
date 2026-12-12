@@ -1,7 +1,8 @@
 // 更新状态机的执行者：把检查、下载、安装几条后端命令接到状态机上，供更新卡与更新面板共用一份状态。
 // 与 React 无关（订阅接口照 useSyncExternalStore 的形状），测试可以直接实例化并注入假的后端。
 
-import type { SwitchPreparationDto, UpdateChannel } from "../../ipc/system";
+import { UPDATE_COPY } from "../../copy/updater";
+import type { SwitchPreparationDto, UpdateChannel, UpdateSourceFailureDto } from "../../ipc/system";
 import { describeError, networkFailureOf, sourceFailuresOf } from "../errors";
 import type { UpdaterInfoDto } from "../queries/catalog";
 import {
@@ -83,6 +84,21 @@ function staleChannelOf(error: unknown): UpdateChannel {
   const channel = typeof detail === "object" && detail !== null ? (detail as Record<string, unknown>).channel : undefined;
   if (channel !== "dev" && channel !== "beta" && channel !== "stable") throw new Error(`后端错误 ${SOURCE_STALE_CODE} 的 detail.channel 不成形：${JSON.stringify(channel)}`);
   return channel;
+}
+
+/**
+ * 下载失败的原文，界面放进可选中的原文区。后端列了逐源失败时取各源的原文（多是更新插件的英文，不随界面语言翻），
+ * 试过多个源时一行一个源；没列的是后端自己写的句子，照别处的错误写。
+ */
+function downloadReason(error: unknown, failures: readonly UpdateSourceFailureDto[]): string {
+  switch (failures.length) {
+    case 0:
+      return describeError(error);
+    case 1:
+      return failures[0].message;
+    default:
+      return failures.map(({ source, message }) => UPDATE_COPY.sourceFailure(source, message)).join("\n");
+  }
 }
 
 let taskSeq = 0;
@@ -231,19 +247,26 @@ export class UpdaterController {
       const refusal: DownloadRefusal | null = code === null ? null : (refusals.get(code) ?? null);
       if (refusal === null) console.error("下载启动器更新失败", error);
       else console.warn("下好的启动器更新被拒装", error);
-      const failed = (tried: number) =>
-        this.dispatch({ type: "download_failed", taskId, reason: describeError(error), signature: code === SIGNATURE_INVALID_CODE, network: networkFailureOf(error), sourcesTried: tried, refusal });
-      let sourcesTried: number;
+      const failed = (failures: readonly UpdateSourceFailureDto[]) =>
+        this.dispatch({
+          type: "download_failed",
+          taskId,
+          reason: downloadReason(error, failures),
+          signature: code === SIGNATURE_INVALID_CODE,
+          network: networkFailureOf(error),
+          // 空列表只来自后端没列逐源失败（列了却为空时 sourceFailuresOf 已经抛出），这时与单源一样按 1 个算
+          sourcesTried: Math.max(1, failures.length),
+          refusal,
+        });
+      let failures: UpdateSourceFailureDto[];
       try {
-        const failures = sourceFailuresOf(error);
-        // 空列表只来自后端没列逐源失败（列了却为空时 sourceFailuresOf 已经抛出），这时与单源一样按 1 个算
-        sourcesTried = failures.length > 0 ? failures.length : 1;
+        failures = sourceFailuresOf(error);
       } catch (contract) {
         // 逐源明细不成形是后端违约：先落进失败状态，界面才不会停在下载中，再把违约抛给调用方（外层统一提示）
-        failed(1);
+        failed([]);
         throw contract;
       }
-      failed(sourcesTried);
+      failed(failures);
     }
   }
 
