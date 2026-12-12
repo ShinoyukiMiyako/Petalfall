@@ -21,13 +21,13 @@ export const FILE_UNAVAILABLE_TEXT = {
   unusable: "此版本引用了平台上已無法使用的檔案，無法更新",
 } satisfies Copy<typeof zh.FILE_UNAVAILABLE_TEXT>;
 
-export const platformMalwareText = "平台已將目前版本標記為惡意程式碼。請勿繼續使用此版本，盡快切換到其他版本或停用相關模組。";
+export const platformMalwareText = "平台已將目前版本標記為惡意程式碼。請勿繼續使用此版本，並盡快切換到其他版本或停用相關模組。";
 
 export const PACK_SOURCE_COPY = {
   platformName: (platform: Platform) => PLATFORM_NAME[platform],
   viewOnPlatform: (platform: Platform) => `在 ${PLATFORM_NAME[platform]} 上檢視`,
   checkFailed: (platform: Platform) => `無法連線到 ${PLATFORM_NAME[platform]}`,
-  currentMissing: (platform: Platform) => `在 ${PLATFORM_NAME[platform]} 上未找到目前版本`,
+  currentMissing: (platform: Platform) => `在 ${PLATFORM_NAME[platform]} 上找不到目前版本`,
   takenDownTitle: (platform: Platform) => `目前版本已由 ${PLATFORM_NAME[platform]} 下架`,
   contentChangedBody: (platform: Platform) => `${PLATFORM_NAME[platform]} 上此版本的檔案與匯入時不一致。以此版本為目標的操作需要再次確認。`,
   unlisted: (platform: Platform) => `目前版本已不在 ${PLATFORM_NAME[platform]} 的版本清單中`,
