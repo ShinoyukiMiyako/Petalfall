@@ -12,10 +12,11 @@ use std::cmp::Ordering;
 use std::fmt;
 
 use semver::Version;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::order::Channel;
+use crate::ui_language::UiLanguage;
 
 /// 本版本读写的数据格式号。做了旧版本读不了的落盘改动就把它加一，并在 [`FORMAT_HISTORY`] 末尾登记一行。
 ///
@@ -98,9 +99,10 @@ pub enum StampRead {
     Unreadable { reason: StampProblem },
 }
 
-/// 记号读不懂的原因：种类加参数。`Display` 是简体中文的一句，用于日志与报错原文；启动器界面按种类用当前语言写出同一句
-/// （`app/src/copy/backend-reasons.ts`）。`error` 是系统或 JSON 解析器的原文。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// 记号读不懂的原因：种类加参数。`Display` 是简体中文的一句，用于日志与报错原文；窗口出现之前的系统对话框用
+/// [`StampProblem::text`] 取各语言的同一句。界面按种类用当前语言写，表在 `app/src/copy/backend-reasons.ts`（启动器）与
+/// `app/src/setup/copy.ts`（安装引导程序），改一处要一起改。`error` 是系统或 JSON 解析器的原文。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StampProblem {
     /// 读文件出错（不存在以外的 IO 错误）。
@@ -126,25 +128,69 @@ pub enum StampProblem {
     },
 }
 
-impl fmt::Display for StampProblem {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            StampProblem::ReadFailed { error } => write!(f, "读文件出错：{error}"),
-            StampProblem::NotJson { error } => write!(f, "不是 JSON：{error}"),
-            StampProblem::NotObject { found } => write!(f, "不是 JSON 对象，而是{found}"),
-            StampProblem::NoNumber => write!(f, "缺 data_format"),
-            StampProblem::NotInteger { found } => {
-                write!(f, "data_format 是{found}，不是整数")
-            }
-            StampProblem::OutOfRange { found } => {
-                write!(f, "data_format 不是 1 到 {} 之间的整数：{found}", u32::MAX)
-            }
+impl StampProblem {
+    /// `lang` 的一句，不带句号，填在记号文件的路径后面。
+    pub fn text(&self, lang: UiLanguage) -> String {
+        match lang {
+            UiLanguage::ZhCn => match self {
+                StampProblem::ReadFailed { error } => format!("读文件出错：{error}"),
+                StampProblem::NotJson { error } => format!("不是 JSON：{error}"),
+                StampProblem::NotObject { found } => {
+                    format!("不是 JSON 对象，而是{}", found.text(lang))
+                }
+                StampProblem::NoNumber => "缺 data_format".to_owned(),
+                StampProblem::NotInteger { found } => {
+                    format!("data_format 是{}，不是整数", found.text(lang))
+                }
+                StampProblem::OutOfRange { found } => {
+                    format!("data_format 不是 1 到 {} 之间的整数：{found}", u32::MAX)
+                }
+            },
+            UiLanguage::EnUs => match self {
+                StampProblem::ReadFailed { error } => {
+                    format!("the file couldn't be read: {error}")
+                }
+                StampProblem::NotJson { error } => format!("not valid JSON: {error}"),
+                StampProblem::NotObject { found } => {
+                    format!("found {} instead of a JSON object", found.text(lang))
+                }
+                StampProblem::NoNumber => "data_format is missing".to_owned(),
+                StampProblem::NotInteger { found } => {
+                    format!("data_format is {}, not an integer", found.text(lang))
+                }
+                StampProblem::OutOfRange { found } => {
+                    format!(
+                        "data_format isn't an integer from 1 to {}: {found}",
+                        u32::MAX
+                    )
+                }
+            },
+            UiLanguage::ZhTw => match self {
+                StampProblem::ReadFailed { error } => format!("讀取檔案時發生錯誤：{error}"),
+                StampProblem::NotJson { error } => format!("不是 JSON：{error}"),
+                StampProblem::NotObject { found } => {
+                    format!("不是 JSON 物件，而是{}", found.text(lang))
+                }
+                StampProblem::NoNumber => "缺少 data_format".to_owned(),
+                StampProblem::NotInteger { found } => {
+                    format!("data_format 是{}，不是整數", found.text(lang))
+                }
+                StampProblem::OutOfRange { found } => {
+                    format!("data_format 不是 1 到 {} 之間的整數：{found}", u32::MAX)
+                }
+            },
         }
     }
 }
 
+impl fmt::Display for StampProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text(UiLanguage::ZhCn))
+    }
+}
+
 /// 一个 JSON 值是哪一种。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JsonKind {
     Null,
@@ -168,16 +214,35 @@ impl From<&Value> for JsonKind {
     }
 }
 
-impl fmt::Display for JsonKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            JsonKind::Null => "null",
-            JsonKind::Bool => "布尔值",
-            JsonKind::Number => "数字",
-            JsonKind::String => "字符串",
-            JsonKind::Array => "数组",
-            JsonKind::Object => "对象",
-        })
+impl JsonKind {
+    /// 填进 [`StampProblem::text`] 里的说法。英文带冠词；繁体的 null 前面空一格，与前面的汉字隔开。
+    fn text(self, lang: UiLanguage) -> &'static str {
+        match lang {
+            UiLanguage::ZhCn => match self {
+                JsonKind::Null => "null",
+                JsonKind::Bool => "布尔值",
+                JsonKind::Number => "数字",
+                JsonKind::String => "字符串",
+                JsonKind::Array => "数组",
+                JsonKind::Object => "对象",
+            },
+            UiLanguage::EnUs => match self {
+                JsonKind::Null => "null",
+                JsonKind::Bool => "a Boolean value",
+                JsonKind::Number => "a number",
+                JsonKind::String => "a string",
+                JsonKind::Array => "an array",
+                JsonKind::Object => "an object",
+            },
+            UiLanguage::ZhTw => match self {
+                JsonKind::Null => " null",
+                JsonKind::Bool => "布林值",
+                JsonKind::Number => "數字",
+                JsonKind::String => "字串",
+                JsonKind::Array => "陣列",
+                JsonKind::Object => "物件",
+            },
+        }
     }
 }
 
@@ -559,6 +624,54 @@ mod tests {
             serde_json::to_value(&failed).unwrap(),
             json!({ "kind": "read_failed", "error": "拒绝访问。 (os error 5)" })
         );
+    }
+
+    /// 英文与繁体的整句。简体的那一句由读记号的各条用例断言。
+    #[test]
+    fn problems_read_as_phrases_in_english_and_traditional_chinese() {
+        let denied = || "os error 5".to_owned();
+        let cases = [
+            (
+                StampProblem::ReadFailed { error: denied() },
+                "the file couldn't be read: os error 5",
+                "讀取檔案時發生錯誤：os error 5",
+            ),
+            (
+                StampProblem::NotJson { error: denied() },
+                "not valid JSON: os error 5",
+                "不是 JSON：os error 5",
+            ),
+            (
+                StampProblem::NotObject {
+                    found: JsonKind::Array,
+                },
+                "found an array instead of a JSON object",
+                "不是 JSON 物件，而是陣列",
+            ),
+            (
+                StampProblem::NoNumber,
+                "data_format is missing",
+                "缺少 data_format",
+            ),
+            (
+                StampProblem::NotInteger {
+                    found: JsonKind::Null,
+                },
+                "data_format is null, not an integer",
+                "data_format 是 null，不是整數",
+            ),
+            (
+                StampProblem::OutOfRange {
+                    found: "0".to_owned(),
+                },
+                "data_format isn't an integer from 1 to 4294967295: 0",
+                "data_format 不是 1 到 4294967295 之間的整數：0",
+            ),
+        ];
+        for (problem, english, traditional) in cases {
+            assert_eq!(problem.text(UiLanguage::EnUs), english);
+            assert_eq!(problem.text(UiLanguage::ZhTw), traditional);
+        }
     }
 
     #[test]

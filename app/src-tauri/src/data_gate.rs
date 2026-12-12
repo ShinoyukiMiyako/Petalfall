@@ -11,14 +11,14 @@
 //! 记号文件谁都能写（数据目录可能在移动硬盘、网络盘上），里面的 `written_by` 经 [`trusted_written_by`] 认出是发过的
 //! 版本号才写进对话框，否则改说「更新的落樱」；下载页地址只从编译进来的常量里选，从不取自数据。
 
-use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
 use petalfall_base::brand::{APP_NAME, APP_NAME_EN, APP_NAME_ZH_TW, REPO_URL};
 use petalfall_base::fs::DataDirResolution;
 use petalfall_core::config::{system_ui_language, UiLanguage};
 use petalfall_core::data_format::{
-    check_data_root, trusted_written_by, DataRootRefusal, TrustedWrittenBy, DATA_FORMAT,
+    check_data_root, trusted_written_by, DataRootRefusal, StampProblem, TrustedWrittenBy,
+    DATA_FORMAT,
 };
 use petalfall_core::release::order::Channel;
 use semver::Version;
@@ -241,9 +241,10 @@ fn too_new_text(
     }
 }
 
-/// 记号读不懂：首句、说明、问句。`reason` 是读记号时给的原因原文，三种语言都照样带上，反馈问题时要用。
-fn unreadable_text(lang: UiLanguage, path: &Path, reason: &impl Display) -> [String; 3] {
+/// 记号读不懂：首句、说明、问句。说明里带上读不懂的原因，反馈问题时要用。
+fn unreadable_text(lang: UiLanguage, path: &Path, reason: &StampProblem) -> [String; 3] {
     let path = path.display();
+    let reason = reason.text(lang);
     match lang {
         UiLanguage::ZhCn => [
             format!("{APP_NAME}无法解析此处的数据格式记录"),
@@ -405,7 +406,7 @@ mod tests {
     use std::io;
     use std::time::Duration;
 
-    use petalfall_core::data_format::{StampProblem, STAMP_FILE};
+    use petalfall_core::data_format::STAMP_FILE;
 
     use super::*;
 
@@ -609,7 +610,7 @@ mod tests {
             "Petalfall 1.0.0-beta.5 can't read the data here\n\nThe settings and accounts in D:\\Petalfall have been used by Petalfall Beta 1.2.0-beta.3, and this version can't read them. To avoid misreading or damaging them, Petalfall didn't open, and the settings, accounts and other data here were left unchanged. To keep using this data, install Petalfall Beta 1.2.0-beta.3 or later.\n\nOpen the Beta download page?",
             "Petalfall 1.0.0-beta.5 can't read the data here\n\nThe settings and accounts in D:\\Petalfall have been used by Petalfall Stable 2.0.0, and this version can't read them. To avoid misreading or damaging them, Petalfall didn't open, and the settings, accounts and other data here were left unchanged. To keep using this data, install Petalfall Stable 2.0.0 or later.\n\nOpen the Stable download page?",
             "Petalfall 1.0.0-beta.5 can't read the data here\n\nThe settings and accounts in D:\\Petalfall have been used by a newer version of Petalfall, and this version can't read them. To avoid misreading or damaging them, Petalfall didn't open, and the settings, accounts and other data here were left unchanged. To keep using this data, install a newer version of Petalfall.\n\nOpen the download page?",
-            "Petalfall can't read the data format record here\n\nD:\\Petalfall\\data-format.json: expected value at line 1 column 1. To avoid misreading or damaging the data here, Petalfall didn't open, and the settings, accounts and other data were left unchanged. Another program has most likely modified this file. Include the path and reason above if you report the problem.\n\nOpen the folder that contains this file?",
+            "Petalfall can't read the data format record here\n\nD:\\Petalfall\\data-format.json: not valid JSON: expected value at line 1 column 1. To avoid misreading or damaging the data here, Petalfall didn't open, and the settings, accounts and other data were left unchanged. Another program has most likely modified this file. Include the path and reason above if you report the problem.\n\nOpen the folder that contains this file?",
             "Petalfall couldn't record the data format\n\nD:\\Petalfall\\data-format.json: Access is denied. (os error 5). To keep earlier versions from misreading the data here, Petalfall didn't open. Free up disk space or allow Petalfall in your antivirus software, then open Petalfall again.\n\nOpen the folder that contains this file?",
         ];
         assert_eq!(texts, expected.map(|text| ("Petalfall", text.to_owned())));
@@ -624,7 +625,7 @@ mod tests {
             "落櫻 1.0.0-beta.5 無法讀取此處的資料\n\nD:\\Petalfall 中的設定與帳號曾由測試版 1.2.0-beta.3 使用，此版本無法讀取。為避免誤讀或損壞，落櫻這次沒有開啟，也沒有變更此處的設定、帳號與其他資料。如需繼續使用這些資料，請安裝測試版 1.2.0-beta.3 或更新的版本。\n\n是否要開啟測試版的下載頁面？",
             "落櫻 1.0.0-beta.5 無法讀取此處的資料\n\nD:\\Petalfall 中的設定與帳號曾由正式版 2.0.0 使用，此版本無法讀取。為避免誤讀或損壞，落櫻這次沒有開啟，也沒有變更此處的設定、帳號與其他資料。如需繼續使用這些資料，請安裝正式版 2.0.0 或更新的版本。\n\n是否要開啟正式版的下載頁面？",
             "落櫻 1.0.0-beta.5 無法讀取此處的資料\n\nD:\\Petalfall 中的設定與帳號曾由較新版本的落櫻使用，此版本無法讀取。為避免誤讀或損壞，落櫻這次沒有開啟，也沒有變更此處的設定、帳號與其他資料。如需繼續使用這些資料，請安裝較新版本的落櫻。\n\n是否要開啟下載頁面？",
-            "落櫻無法解析此處的資料格式記錄\n\nD:\\Petalfall\\data-format.json：expected value at line 1 column 1。為避免誤讀或損壞此處的資料，落櫻這次沒有開啟，也沒有變更此處的設定、帳號與其他資料。此檔案很可能已被其他程式修改。回報問題時，請附上上方的路徑與原因。\n\n是否要開啟此檔案所在的資料夾？",
+            "落櫻無法解析此處的資料格式記錄\n\nD:\\Petalfall\\data-format.json：不是 JSON：expected value at line 1 column 1。為避免誤讀或損壞此處的資料，落櫻這次沒有開啟，也沒有變更此處的設定、帳號與其他資料。此檔案很可能已被其他程式修改。回報問題時，請附上上方的路徑與原因。\n\n是否要開啟此檔案所在的資料夾？",
             "落櫻無法記錄資料格式\n\nD:\\Petalfall\\data-format.json：存取被拒。 (os error 5)。為避免較舊的版本誤讀此處的資料，落櫻這次沒有開啟。請釋出磁碟空間或在防毒軟體中允許後，再開啟落櫻。\n\n是否要開啟此檔案所在的資料夾？",
         ];
         assert_eq!(texts, expected.map(|text| ("落櫻", text.to_owned())));

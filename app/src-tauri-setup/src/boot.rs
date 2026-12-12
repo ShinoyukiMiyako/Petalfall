@@ -591,17 +591,20 @@ fn blocked_text(block: &DataBlock, stamp: &str, payload: &str, lang: UiLanguage)
                 "此安裝檔無法讀取目前的資料\n\n此電腦上的資料已由較新版本的落櫻使用，此安裝檔（{payload}）無法讀取，因此未安裝。落櫻的程式與資料均未變動。如需繼續使用這些資料，請安裝較新的版本。"
             ),
         },
-        DataBlock::Unreadable { reason } => match lang {
-            UiLanguage::ZhCn => format!(
-                "无法解析此电脑上的数据格式记录\n\n{stamp}：{reason}。无法判断此处的数据是否适用于此安装包，因此未安装。落樱的程序与数据均未改动。反馈问题时，请附上此路径与原因。"
-            ),
-            UiLanguage::EnUs => format!(
-                "Can't read the data format record on this computer\n\n{stamp}: {reason}. It's unclear whether this installer can use the data here, so nothing was installed and Petalfall's program files and data were left unchanged. Include this path and reason if you report the problem."
-            ),
-            UiLanguage::ZhTw => format!(
-                "無法解析此電腦上的資料格式記錄\n\n{stamp}：{reason}。無法判斷此處的資料是否適用於此安裝檔，因此未安裝。落櫻的程式與資料均未變動。回報問題時，請附上此路徑與原因。"
-            ),
-        },
+        DataBlock::Unreadable { reason } => {
+            let reason = reason.text(lang);
+            match lang {
+                UiLanguage::ZhCn => format!(
+                    "无法解析此电脑上的数据格式记录\n\n{stamp}：{reason}。无法判断此处的数据是否适用于此安装包，因此未安装。落樱的程序与数据均未改动。反馈问题时，请附上此路径与原因。"
+                ),
+                UiLanguage::EnUs => format!(
+                    "Can't read the data format record on this computer\n\n{stamp}: {reason}. It's unclear whether this installer can use the data here, so nothing was installed and Petalfall's program files and data were left unchanged. Include this path and reason if you report the problem."
+                ),
+                UiLanguage::ZhTw => format!(
+                    "無法解析此電腦上的資料格式記錄\n\n{stamp}：{reason}。無法判斷此處的資料是否適用於此安裝檔，因此未安裝。落櫻的程式與資料均未變動。回報問題時，請附上此路徑與原因。"
+                ),
+            }
+        }
     }
 }
 
@@ -630,10 +633,16 @@ fn notice_language(langid: u16) -> UiLanguage {
     UiLanguage::from_system_tag(tag.as_deref())
 }
 
+/// 系统对话框、失败页的详情按这种语言写。界面那一半由前端按 `navigator.language` 定，WebView2 的语言同样取自
+/// 系统显示语言，两边一致。
+pub fn system_language() -> UiLanguage {
+    // SAFETY: 无参数
+    notice_language(unsafe { GetUserDefaultUILanguage() })
+}
+
 /// 用系统消息框报告，等用户关掉才返回。
 pub fn alert(notice: &Notice) {
-    // SAFETY: 无参数
-    let lang = notice_language(unsafe { GetUserDefaultUILanguage() });
+    let lang = system_language();
     let text = wide(&notice.text(lang));
     let title = wide(caption(lang));
     // SAFETY: 两个字符串都以 0 结尾，活到调用返回。没有父窗口
@@ -1355,13 +1364,13 @@ mod tests {
         assert_eq!(
             notice.text(UiLanguage::EnUs),
             format!(
-                "Can't read the data format record on this computer\n\n{STAMP}: 缺 data_format. It's unclear whether this installer can use the data here, so nothing was installed and Petalfall's program files and data were left unchanged. Include this path and reason if you report the problem."
+                "Can't read the data format record on this computer\n\n{STAMP}: data_format is missing. It's unclear whether this installer can use the data here, so nothing was installed and Petalfall's program files and data were left unchanged. Include this path and reason if you report the problem."
             )
         );
         assert_eq!(
             notice.text(UiLanguage::ZhTw),
             format!(
-                "無法解析此電腦上的資料格式記錄\n\n{STAMP}：缺 data_format。無法判斷此處的資料是否適用於此安裝檔，因此未安裝。落櫻的程式與資料均未變動。回報問題時，請附上此路徑與原因。"
+                "無法解析此電腦上的資料格式記錄\n\n{STAMP}：缺少 data_format。無法判斷此處的資料是否適用於此安裝檔，因此未安裝。落櫻的程式與資料均未變動。回報問題時，請附上此路徑與原因。"
             )
         );
     }
