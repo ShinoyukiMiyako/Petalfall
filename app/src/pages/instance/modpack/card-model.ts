@@ -374,10 +374,10 @@ export function cardNotices(status: ModpackSyncStatusDto, inst: Pick<InstanceSum
 
 /** 其他线那条提示：列出那一版面向的游戏版本（经过滤），后接第一个加载器名。 */
 export function otherLineText(version: ModpackVersionBriefDto): string {
-  const games = version.game_versions.map((v) => thirdPartyPlain(v, "version")).join("、");
-  const parts = [...(games === "" ? [] : [games]), ...version.loaders.slice(0, 1).map(loaderName)];
-  if (parts.length === 0) throw new Error(`版本 ${version.version_id} 既没有游戏版本也没有加载器标签，不会落在另一条版本线上`);
-  return MODPACK_CARD_COPY.otherLine(parts.join(" "));
+  const games = version.game_versions.map((v) => thirdPartyPlain(v, "version"));
+  const loader = version.loaders.length === 0 ? null : loaderName(version.loaders[0]);
+  if (games.length === 0 && loader === null) throw new Error(`版本 ${version.version_id} 既没有游戏版本也没有加载器标签，不会落在另一条版本线上`);
+  return MODPACK_CARD_COPY.otherLine(games, loader);
 }
 
 /** 未完成提示的正文：从哪版到哪版时中断。 */

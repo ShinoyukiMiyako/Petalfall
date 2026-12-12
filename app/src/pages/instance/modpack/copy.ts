@@ -44,7 +44,12 @@ export const MODPACK_CARD_COPY = {
   rollback: "回到上一版",
   rollbackTo: (version: string) => `回到 ${version}`,
   history: "更新记录",
-  otherLine: (lines: string) => `此整合包有面向 ${lines} 的版本`,
+  /** games 是那一版面向的游戏版本，loader 是它的加载器；两样至少知道一样。 */
+  otherLine: (games: readonly string[], loader: string | null) => {
+    const versions = games.join("、");
+    if (loader === null) return `此整合包有面向 ${versions} 的版本`;
+    return games.length === 0 ? `此整合包有面向 ${loader} 的版本` : `此整合包有面向 ${versions} ${loader} 的版本`;
+  },
   takenDownBody: "可能由作者删除，也可能因包含恶意代码被平台移除。",
   /** 随撤下提示常驻（不知道是否已用此版本启动过）。 */
   takenDownLaunched: "如已用此版本启动过游戏，请更改微软账户的密码并退出所有设备上的登录，检查其他常用账户，并使用杀毒软件扫描此电脑。",
@@ -111,10 +116,13 @@ export const MODPACK_PLAN_COPY = {
   modsSummary: (added: number, updated: number, removed: number) => `新增 ${added} · 更新 ${updated} · 移除 ${removed}`,
   kvLoader: "加载器",
   loaderChange: (from: string, to: string) => `${from} → ${to}，将随更新自动安装`,
+  /** 加载器知道、它的版本不知道时，loaderChange 的一端这样写。 */
+  loaderNoVersion: (loader: string) => `${loader} 版本未知`,
   backfill: (platform: Platform, version: string) => `首次更新前将按 ${PACK_SOURCE_COPY.platformName(platform)} 当前提供的 ${version} 记录现有文件。`,
   missingTitle: "已不在实例中的文件",
   missingNote: "这些文件属于当前版本，但已不在实例中。取消勾选的文件不再补回，以后更新也不会放回。",
-  missingRestore: "补回",
+  /** 一行缺失文件的复选框的读屏名。 */
+  missingRestore: (path: string) => `补回 ${path}`,
   missingRestoreAll: "全部补回",
   stopNotDelete: "不需要的 Mod 请在 Mod 页停用，不要直接删除。",
   downgradeWarn: (n: number) => `${n} 个 Mod 将变为旧版本。可能损坏存档，也可能无法进入服务器。`,
