@@ -123,7 +123,7 @@ describe("工程目录：搜得到就打得开、装得上", () => {
         m.best_version === null ? null : m.best_version.version_id,
       ]);
     const fits = { kind: "match" };
-    const off = (mc: string) => ({ kind: "mismatch", reason: `不支持 MC ${mc}` });
+    const off = (mc: string) => ({ kind: "mismatch", reason: { kind: "game_version_mismatch", mc_version: mc } });
     expect(await rows("faithful-32x", "resource_pack")).toEqual([
       ["1.20.1-Fabric", "compatible", fits, "f32-1201"],
       ["1.20.1-Forge", "compatible", fits, "f32-1201"],

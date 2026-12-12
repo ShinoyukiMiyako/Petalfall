@@ -1156,7 +1156,7 @@ describe("发现页：资源详情与安装", () => {
     ipc.overrides.set("list_mod_versions", () => ({ versions: [v], truncated: false }));
     ipc.overrides.set("match_instances", () => [
       match("生存", { best_version: v }),
-      match("创造", { state: "incompatible", compatibility: { kind: "mismatch", reason: "需要 1.20.1" }, best_version: null }),
+      match("创造", { state: "incompatible", compatibility: { kind: "mismatch", reason: { kind: "game_version_mismatch", mc_version: "1.21.1" } }, best_version: null }),
     ]);
     ipc.overrides.set("install_resource", (args) => ({ file_name: "rp.zip", path: "x", platform: "modrinth", resource_type: "resource_pack", world: args.world }));
   });
@@ -1232,7 +1232,7 @@ describe("发现页：资源详情与安装", () => {
         mc_version: "1.20.1",
         loaders: ["forge"],
         state: "incompatible",
-        compatibility: { kind: "mismatch", reason: "需要 Fabric，该实例安装的是 Forge" },
+        compatibility: { kind: "mismatch", reason: { kind: "loader_mismatch", needed: ["fabric"], installed: ["forge"] } },
         best_version: null,
         bridge: { version: fabric, connector_installed: false },
       }),
@@ -2924,7 +2924,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     ipc.overrides.set("list_mod_versions", () => ({ versions: [main], truncated: false }));
     ipc.overrides.set("match_instances", () => [
       match("生存", { best_version: main }),
-      match("创造", { state: "incompatible", compatibility: { kind: "mismatch", reason: "需要 1.20.1" }, best_version: null }),
+      match("创造", { state: "incompatible", compatibility: { kind: "mismatch", reason: { kind: "game_version_mismatch", mc_version: "1.21.1" } }, best_version: null }),
     ]);
     ipc.overrides.set("plan_install", () => ({ items: [{ version: main, title: "受限 Mod", icon_url: null, required_by: null, already_satisfied: false }], optional: [], skipped: [] }));
     // 下载一直在跑：只看发出去的参数

@@ -138,11 +138,26 @@ export interface ModUpdateOutcomeDto {
   skipped: SkipNoteDto[];
 }
 
-export type Compatibility =
+/** 落位判定对不上或拿不准的原因；句子由 copy/compat-reasons 按界面语言写。 */
+export type CompatReasonDto =
+  | { kind: "no_mod_loader" }
+  /** needed 是这个版本支持的加载器，installed 是实例里装着的。 */
+  | { kind: "loader_mismatch"; needed: ModLoader[]; installed: ModLoader[] }
+  | { kind: "game_version_mismatch"; mc_version: string }
+  | { kind: "no_versions" }
+  | { kind: "loaders_unlisted" }
+  | { kind: "game_versions_unlisted" }
+  | { kind: "instance_version_unknown" };
+
+/** 后端给的兼容判定。 */
+export type CompatibilityWire =
   | { kind: "match" }
   /** 平台元数据不全或认不出实例版本：软提示，仍可安装。 */
-  | { kind: "unknown"; reason: string }
-  | { kind: "mismatch"; reason: string };
+  | { kind: "unknown"; reason: CompatReasonDto }
+  | { kind: "mismatch"; reason: CompatReasonDto };
+
+/** 界面用的兼容判定：reason 已按界面语言写成一句。 */
+export type Compatibility = { kind: "match" } | { kind: "unknown"; reason: string } | { kind: "mismatch"; reason: string };
 
 /** 落位矩阵的四态：兼容 / 可能可行 / 已安装 / 不兼容。数组已按这个顺序排好。 */
 export type MatchState = "compatible" | "maybe" | "installed" | "incompatible";
@@ -174,6 +189,9 @@ export interface InstanceMatch {
    */
   bridge: BridgeMatch | null;
 }
+
+/** 后端给的落位矩阵的一行，兼容判定的原因还是种类与参数。 */
+export type InstanceMatchWire = Omit<InstanceMatch, "compatibility"> & { compatibility: CompatibilityWire };
 
 /** 经 Sinytra Connector 能装的 Fabric 构建。主项是 Fabric 构建、实例是 Forge 或 NeoForge 时，安装计划自带 Connector 与 Forgified Fabric API。 */
 export interface BridgeMatch {
@@ -308,7 +326,7 @@ export const matchInstances = (
   projectId: string,
   resourceType: InstallableResourceType,
   modVersionId: string | null,
-): Promise<InstanceMatch[]> => invoke<InstanceMatch[]>("match_instances", { platform, projectId, resourceType, modVersionId });
+): Promise<InstanceMatchWire[]> => invoke<InstanceMatchWire[]>("match_instances", { platform, projectId, resourceType, modVersionId });
 
 /** 实例里一个已装 Mod 的平台来源。 */
 export interface InstalledSource {

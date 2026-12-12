@@ -379,12 +379,19 @@ export interface ManifestVersionDto {
 export interface ManifestDto {
   latest: { release: string; snapshot: string };
   versions: ManifestVersionDto[];
-  /** 拉不到、也没有缓存的加载器；它们不出现在任何版本的 loaders 里。 */
+  /** 拉不到、也没有缓存的加载器；它们不出现在任何版本的 loaders 里。message 已按界面语言写好。 */
   loader_errors: { loader: LoaderChoice; message: string }[];
   /** 有数据来自离线缓存时，最旧那份缓存的时刻（毫秒时间戳）；全部新鲜时为 null。 */
   stale_since: number | null;
+  /** 退回缓存的原因，已按界面语言写好。 */
   fetch_error: string | null;
 }
+
+/** 后端给的版本清单：拉取失败的原因是码、正文与细节，同命令错误。 */
+export type ManifestWire = Omit<ManifestDto, "loader_errors" | "fetch_error"> & {
+  loader_errors: { loader: LoaderChoice; code: string; message: string; detail?: unknown }[];
+  fetch_error: { code: string; message: string; detail?: unknown } | null;
+};
 
 /**
  * open_folder 能打开的文件夹。game_dir、data_dir（启动器数据目录）、launcher_logs（启动器自己的日志目录）
@@ -537,7 +544,7 @@ export const renameInstance = (id: string, newName: string): Promise<{ id: strin
   invoke<{ id: string }>("rename_instance", { id, newName });
 
 /** 版本清单，每个版本附带可装的加载器；断网时退回缓存，stale_since 与 fetch_error 说明情况。 */
-export const listManifest = (): Promise<ManifestDto> => invoke<ManifestDto>("list_manifest");
+export const listManifest = (): Promise<ManifestWire> => invoke<ManifestWire>("list_manifest");
 
 /** 某加载器对某游戏版本的全部可用版本，新的在前。 */
 export const listLoaderVersions = (loader: LoaderChoice, mcVersion: string): Promise<LoaderVersionDto[]> =>

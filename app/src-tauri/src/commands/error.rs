@@ -1437,6 +1437,16 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
         ) => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
         }
+        // 版本清单、加载器列表、版本 JSON 这类元数据没取到。列版本时也会报，那时没有在安装什么，
+        // 界面的译文不能照 install_failed 的通用说法写成「安装未完成」。
+        CoreError::Install(
+            InstallError::Http { .. }
+            | InstallError::NoResponse { .. }
+            | InstallError::ResponseTooLarge { .. }
+            | InstallError::AllSourcesFailed { .. },
+        ) => {
+            detail.insert("stage".to_owned(), json!("metadata"));
+        }
         CoreError::JavaPathInvalid { path, reason, .. } => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
             detail.insert("reason".to_owned(), json!(reason.code()));

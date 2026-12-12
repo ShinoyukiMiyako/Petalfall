@@ -1294,11 +1294,12 @@ pub struct LatestDto {
     pub snapshot: String,
 }
 
-/// 拉不到支持列表的加载器。
+/// 拉不到支持列表的加载器：加载器加上与命令错误同形状的错误码、正文与细节，界面按码给出当前语言的说法。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LoaderErrorDto {
     pub loader: &'static str,
-    pub message: String,
+    #[serde(flatten)]
+    pub error: CommandError,
 }
 
 /// 版本清单与各版本支持的加载器。
@@ -1310,8 +1311,8 @@ pub struct ManifestDto {
     pub loader_errors: Vec<LoaderErrorDto>,
     /// 有数据来自离线缓存时，最旧那份缓存的时刻（Unix 毫秒）；全部新鲜时为 null。
     pub stale_since: Option<u64>,
-    /// 退回缓存的原因。
-    pub fetch_error: Option<String>,
+    /// 退回缓存的原因，与命令错误同形状。
+    pub fetch_error: Option<CommandError>,
 }
 
 pub(crate) fn loader_kind_key(kind: LoaderKind) -> &'static str {
@@ -1647,13 +1648,13 @@ fn manifest_dto(overview: ManifestOverview) -> ManifestDto {
             .collect(),
         loader_errors: loader_errors
             .into_iter()
-            .map(|(choice, message)| LoaderErrorDto {
+            .map(|(choice, error)| LoaderErrorDto {
                 loader: choice.key(),
-                message,
+                error: CommandError::describe(&error),
             })
             .collect(),
         stale_since,
-        fetch_error,
+        fetch_error: fetch_error.as_ref().map(CommandError::describe),
     }
 }
 
@@ -3757,7 +3758,7 @@ mod tests {
 
     use petalfall_core::instance_install::Unrepairable;
     use petalfall_core::{
-        ConfigStore, CoreEvent, DownloadSourcePolicy, MoveBlocker, PetalfallConfig,
+        ConfigStore, CoreEvent, DownloadSourcePolicy, InstallError, MoveBlocker, PetalfallConfig,
     };
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -9404,16 +9405,54 @@ mod tests {
                 "1.21.1".to_owned(),
                 vec![LoaderChoice::Fabric, LoaderChoice::NeoForge],
             )]),
-            loader_errors: vec![(LoaderChoice::Forge, "连不上".to_owned())],
+            loader_errors: Vec::new(),
             stale_since: Some(7),
-            fetch_error: Some("断网".into()),
+            fetch_error: None,
         };
         let dto = manifest_dto(overview);
         assert_eq!(dto.versions[0].loaders, vec!["fabric", "neoforge"]);
         assert!(dto.versions[1].loaders.is_empty());
-        assert_eq!(dto.loader_errors[0].loader, "forge");
         assert_eq!(dto.stale_since, Some(7));
         assert_eq!(dto.latest.snapshot, "24w14a");
+    }
+
+    // 拉取失败的原因由前端按错误码给出当前语言的说法：只带正文的话，非中文界面无从翻译。
+    #[test]
+    fn manifest_fetch_failures_carry_the_command_error_code() {
+        let no_response = |url: &str| {
+            CoreError::Install(InstallError::NoResponse {
+                url: url.to_owned(),
+                seconds: 5,
+            })
+        };
+        let dto = manifest_dto(ManifestOverview {
+            manifest: serde_json::from_str(
+                r#"{"latest":{"release":"1.21.1","snapshot":"24w14a"},"versions":[]}"#,
+            )
+            .unwrap(),
+            loaders: HashMap::new(),
+            loader_errors: vec![(LoaderChoice::Forge, no_response("https://forge.test/a.xml"))],
+            stale_since: Some(7),
+            fetch_error: Some(no_response("https://mojang.test/m.json")),
+        });
+        let dto = serde_json::to_value(&dto).unwrap();
+        assert_eq!(
+            dto["loader_errors"],
+            json!([{
+                "loader": "forge",
+                "code": common::INSTALL_FAILED,
+                "message": "https://forge.test/a.xml 在 5 秒内未响应",
+                "detail": { "stage": "metadata" },
+            }])
+        );
+        assert_eq!(
+            dto["fetch_error"],
+            json!({
+                "code": common::INSTALL_FAILED,
+                "message": "https://mojang.test/m.json 在 5 秒内未响应",
+                "detail": { "stage": "metadata" },
+            })
+        );
     }
 
     // ---------------------------------------------------------------- 移到其他游戏目录

@@ -21,7 +21,7 @@ import {
   type InstallSpecDto,
   type LoaderChoice,
   type LoaderVersionDto,
-  type ManifestDto,
+  type ManifestWire,
   type ManifestVersionDto,
   type NameRule,
   type RepairResultDto,
@@ -1310,7 +1310,7 @@ function importCoverImage(args: MockArgs): InstanceSettingsDto {
 
 // ---------------------------------------------------------------- 命令
 
-function manifestDto(): ManifestDto {
+function manifestDto(): ManifestWire {
   const versions: ManifestVersionDto[] = MANIFEST.map((v, i) => ({
     id: v.id,
     release_type: v.type,
