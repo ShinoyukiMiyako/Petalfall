@@ -605,16 +605,16 @@ describe("下载页：版本列表、落位矩阵与安装计划", () => {
     expect(matrix[0].best_version?.version_id).toBe("sodium-121");
     expect(matrix[2].installed).toEqual({ file_name: "AANobbMI-0.5.3.jar", version_id: "sodium-053", version_number: "0.5.3", world: null });
     expect(matrix[2].best_version?.version_id).toBe("sodium-060");
-    expect(matrix[3].compatibility).toEqual({ kind: "mismatch", reason: "需要 Fabric/NeoForge，该实例安装的是 Forge" });
-    expect(matrix[4].compatibility).toEqual({ kind: "mismatch", reason: "该实例未安装 Mod 加载器" });
+    expect(matrix[3].compatibility).toEqual({ kind: "mismatch", reason: { kind: "loader_mismatch", needed: ["fabric", "neoforge"], installed: ["forge"] } });
+    expect(matrix[4].compatibility).toEqual({ kind: "mismatch", reason: { kind: "no_mod_loader" } });
     expect(matrix[4].best_version).toBeNull();
-    expect(matrix[6].compatibility).toEqual({ kind: "mismatch", reason: "需要 Fabric/NeoForge，该实例安装的是 Forge" });
+    expect(matrix[6].compatibility).toEqual({ kind: "mismatch", reason: { kind: "loader_mismatch", needed: ["fabric", "neoforge"], installed: ["forge"] } });
 
     // 1.20.1 的 Fabric 实例只认 1.20.1 的版本：只有 1.21.1 版本的工程判为不支持这个 MC 版本
     const create = await matchInstances("modrinth", "LNytGWDc", "mod", "create-604");
-    expect(create.find((m) => m.version_id === "1.21.1-Fabric")?.compatibility).toEqual({ kind: "mismatch", reason: "需要 NeoForge，该实例安装的是 Fabric" });
+    expect(create.find((m) => m.version_id === "1.21.1-Fabric")?.compatibility).toEqual({ kind: "mismatch", reason: { kind: "loader_mismatch", needed: ["neoforge"], installed: ["fabric"] } });
     const lithium = await matchInstances("modrinth", "gvQqBUqZ", "mod", "lith-0143");
-    expect(lithium.find((m) => m.version_id === "1.20.1-Fabric")?.compatibility).toEqual({ kind: "mismatch", reason: "不支持 MC 1.20.1" });
+    expect(lithium.find((m) => m.version_id === "1.20.1-Fabric")?.compatibility).toEqual({ kind: "mismatch", reason: { kind: "game_version_mismatch", mc_version: "1.20.1" } });
 
     // 指定版本：整个矩阵只按它判。
     const pinned = await matchInstances("modrinth", "mOgUt4GM", "mod", "mm-7");
@@ -627,7 +627,7 @@ describe("下载页：版本列表、落位矩阵与安装计划", () => {
       ["RLCraft", "incompatible", "mismatch"],
       ["樱花生存", "incompatible", "mismatch"],
     ]);
-    expect(pinned[2].compatibility).toEqual({ kind: "mismatch", reason: "不支持 MC 1.21" });
+    expect(pinned[2].compatibility).toEqual({ kind: "mismatch", reason: { kind: "game_version_mismatch", mc_version: "1.21" } });
   });
 
   it("计划列出必需前置并跳过已装的；找不到适配版本的前置进跳过说明", async () => {

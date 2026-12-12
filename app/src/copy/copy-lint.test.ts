@@ -324,6 +324,7 @@ const EXCEPTIONS: readonly { file: string; text: string; why: string }[] = [
   { file: "./common.ts", text: '名称中不能包含 \\\\ / : * ? " < > | 这些字符', why: "列出的就是 Windows 文件名里不能用的字符本身" },
   { file: "./accounts.ts", text: "请家庭组管理员在 Microsoft 家庭中将此账户加入家庭组，然后重试。", why: "要家庭组管理员在微软那边操作" },
   { file: "./notices.ts", text: `将直接结束「${HOLE}」的游戏进程，未保存的进度可能丢失。如需正常退出，请在游戏菜单中保存并退出。`, why: "要用户在游戏里操作" },
+  { file: "./compat-reasons.ts", text: "该实例未安装 Mod 加载器", why: "只装着 OptiFine 的实例也给这一句，它有加载器，只是加载不了 Mod" },
   { file: "../pages/discover/copy.ts", text: "CurseForge 上的文件过多，此处只列出其中一部分。未找到的版本请到 CurseForge 网页查看", why: "要用户到 CurseForge 网页上看" },
   { file: "./updater.ts", text: `${HOLE} / ${HOLE}`, why: "两边是带单位的字节量，贴在一起的 MB/612 读着像速率" },
   { file: "../pages/tasks/copy.ts", text: `${HOLE} / ${HOLE}`, why: "两边是带单位的字节量，贴在一起的 MB/612 读着像速率" },

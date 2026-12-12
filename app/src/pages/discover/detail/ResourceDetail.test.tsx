@@ -1514,10 +1514,9 @@ describe("资源详情：后端原文不截断", () => {
   });
 
   it("勾上只是可能可行的实例：后端给的原因整句列出，提示框不截成两行", async () => {
-    const reason = "平台未标注此版本支持的加载器，只能按文件名推断它可能是给 Fabric 用的，装进去后若游戏启动报错请到实例的 Mod 页把它停用";
     const best = modVersion("modrinth-v1", { project_id: "AANobbMI" });
     ipc.overrides.set("match_instances", () => [
-      match("生存", { state: "maybe", compatibility: { kind: "unknown", reason }, best_version: best }),
+      match("生存", { state: "maybe", compatibility: { kind: "unknown", reason: { kind: "instance_version_unknown" } }, best_version: best }),
       match("创造", { best_version: best }),
     ]);
     await mount(SINGLE);
@@ -1527,7 +1526,7 @@ describe("资源详情：后端原文不截断", () => {
     await flush();
     expect(target("生存").getAttribute("aria-checked")).toBe("true");
 
-    expect(fullTextOf("warn", "「生存」").textContent).toBe(`「生存」只是可能可行：${reason}`);
+    expect(fullTextOf("warn", "「生存」").textContent).toBe("「生存」只是可能可行：未能识别该实例基于的 MC 版本，无法确认是否适配");
   });
 });
 

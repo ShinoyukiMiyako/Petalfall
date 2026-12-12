@@ -8,7 +8,7 @@
 //! 三态而非布尔是关键决策：平台元数据本来就不完整（CurseForge 早期文件常常既没标加载器也没标
 //! MC 版本），把「不知道」压成「不兼容」会让一大批本可正常使用的 Mod 在 UI 上凭空消失。
 //! 因此 [`Compatibility::Unknown`] 在界面上是软提示、仍然放行，只有确凿对不上才判
-//! [`Compatibility::Mismatch`]；两者都附一句给玩家看的中文原因——「装不了」与「拿不准」都必须
+//! [`Compatibility::Mismatch`]；两者都附原因（[`CompatReason`]）——「装不了」与「拿不准」都必须
 //! 同时说明「为什么」。
 //!
 //! 资源包、光影、数据包也走同一张矩阵，但只判 MC 版本一维（[`classify_game_version`]）：它们由游戏本体
@@ -43,9 +43,32 @@ pub enum Compatibility {
     /// MC 版本与加载器都对上。
     Match,
     /// 平台没给足够元数据或认不出实例版本，无法判断（不等于不兼容，UI 上作软提示放行）。
-    Unknown { reason: String },
-    /// 明确对不上，`reason` 是给玩家看的一句中文说明。
-    Mismatch { reason: String },
+    Unknown { reason: CompatReason },
+    /// 明确对不上。
+    Mismatch { reason: CompatReason },
+}
+
+/// 拿不准或对不上的原因：哪一种情形加上它的参数，句子由界面按语言写（`app/src/copy/compat-reasons.ts`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CompatReason {
+    /// 这个版本要 Mod 加载器，实例没装。
+    NoModLoader,
+    /// 这个版本只给 `needed` 这几种加载器用，实例装的是 `installed`。
+    LoaderMismatch {
+        needed: Vec<ModLoader>,
+        installed: Vec<ModLoader>,
+    },
+    /// 不支持实例的 MC 版本。
+    GameVersionMismatch { mc_version: String },
+    /// 工程一个版本都没有。
+    NoVersions,
+    /// 平台没标这个版本支持的加载器。
+    LoadersUnlisted,
+    /// 平台没标这个版本支持的 MC 版本。
+    GameVersionsUnlisted,
+    /// 认不出实例基于哪个 MC 版本。
+    InstanceVersionUnknown,
 }
 
 /// 落位层的四态结论：在兼容判定之上叠加「这个工程是否已经装在该实例里」。
@@ -138,29 +161,6 @@ pub struct InstalledSource {
 pub struct InstanceSources {
     pub version_id: String,
     pub sources: Result<Vec<InstalledSource>>,
-}
-
-/// 加载器的展示名（专有名词，保留原文大小写）。
-///
-/// 判定结果里的实例加载器是小写技术名，直接塞进中文文案会读成「该实例装的是 neoforge」；
-/// 玩家在其它地方看到的一律是 NeoForge，两处不一致会让人怀疑是不是两个东西。
-pub(crate) fn loader_display_name(loader: ModLoader) -> &'static str {
-    match loader {
-        ModLoader::Fabric => "Fabric",
-        ModLoader::Quilt => "Quilt",
-        ModLoader::Forge => "Forge",
-        ModLoader::NeoForge => "NeoForge",
-        ModLoader::LiteLoader => "LiteLoader",
-    }
-}
-
-/// 把一组加载器拼成文案里的一段，如 `Fabric/Quilt`。
-fn join_loader_names(loaders: &[ModLoader]) -> String {
-    loaders
-        .iter()
-        .map(|l| loader_display_name(*l))
-        .collect::<Vec<_>>()
-        .join("/")
 }
 
 /// 实例借着自己装的加载器去跑的另一家：`own` 能加载为 `borrowed` 写的 Mod，反过来不行。
@@ -502,7 +502,7 @@ pub fn classify(
     if !version.loaders.is_empty() {
         if instance_kinds.is_empty() {
             return Compatibility::Mismatch {
-                reason: "该实例未安装 Mod 加载器".to_owned(),
+                reason: CompatReason::NoModLoader,
             };
         }
         let runnable = runnable_loaders(&instance_kinds, instance_mc_version).all;
@@ -512,11 +512,10 @@ pub fn classify(
             .any(|needed| runnable.contains(needed));
         if !intersects {
             return Compatibility::Mismatch {
-                reason: format!(
-                    "需要 {}，该实例安装的是 {}",
-                    join_loader_names(&version.loaders),
-                    join_loader_names(&instance_kinds)
-                ),
+                reason: CompatReason::LoaderMismatch {
+                    needed: version.loaders.clone(),
+                    installed: instance_kinds,
+                },
             };
         }
     }
@@ -525,7 +524,7 @@ pub fn classify(
     // 平台压根没给时，同样没有资格声称匹配。
     match classify_game_version(version, instance_mc_version) {
         Compatibility::Match if version.loaders.is_empty() => Compatibility::Unknown {
-            reason: "平台未标注此版本支持的加载器".to_owned(),
+            reason: CompatReason::LoadersUnlisted,
         },
         other => other,
     }
@@ -543,13 +542,13 @@ pub fn classify_game_version(
     // 认不出实例的 MC 版本：版本对不对无从判断，交给用户自行决定。
     let Some(instance_mc_version) = instance_mc_version else {
         return Compatibility::Unknown {
-            reason: "未能识别该实例基于的 MC 版本，无法确认是否适配".to_owned(),
+            reason: CompatReason::InstanceVersionUnknown,
         };
     };
     // 平台没给 MC 版本：不知道就不能声称匹配。
     if version.game_versions.is_empty() {
         return Compatibility::Unknown {
-            reason: "平台未标注此版本支持的 MC 版本".to_owned(),
+            reason: CompatReason::GameVersionsUnlisted,
         };
     }
     if !version
@@ -558,7 +557,9 @@ pub fn classify_game_version(
         .any(|v| v == instance_mc_version)
     {
         return Compatibility::Mismatch {
-            reason: format!("不支持 MC {instance_mc_version}"),
+            reason: CompatReason::GameVersionMismatch {
+                mc_version: instance_mc_version.to_owned(),
+            },
         };
     }
     Compatibility::Match
@@ -603,8 +604,8 @@ fn pick_best(
     instance_mc_version: Option<&str>,
     instance_loaders: &[String],
 ) -> (Compatibility, Option<ModVersionInfo>) {
-    let mut newest_unknown: Option<(&ModVersionInfo, String)> = None;
-    let mut newest_reason: Option<String> = None;
+    let mut newest_unknown: Option<(&ModVersionInfo, CompatReason)> = None;
+    let mut newest_reason: Option<CompatReason> = None;
 
     let kinds: Vec<ModLoader> = instance_loaders
         .iter()
@@ -645,7 +646,11 @@ fn pick_best(
             // 每个版本的原因只说它自己。工程在这个 MC 版本上一个文件都没有时，最新版的「需要某加载器」
             // 是误导：换了加载器也没得装。
             let reason = match instance_mc_version {
-                Some(mc) if !covers_game_version(versions, mc) => format!("不支持 MC {mc}"),
+                Some(mc) if !covers_game_version(versions, mc) => {
+                    CompatReason::GameVersionMismatch {
+                        mc_version: mc.to_owned(),
+                    }
+                }
                 _ => reason,
             };
             (Compatibility::Mismatch { reason }, None)
@@ -653,7 +658,7 @@ fn pick_best(
         // 工程一个版本都没有：没东西可装是确凿事实，如实说明，不含糊成「无法判断」。
         None => (
             Compatibility::Mismatch {
-                reason: "该工程暂无可用版本".to_owned(),
+                reason: CompatReason::NoVersions,
             },
             None,
         ),
@@ -1306,16 +1311,27 @@ mod tests {
         list.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    fn unknown(reason: &str) -> Compatibility {
-        Compatibility::Unknown {
-            reason: reason.to_owned(),
-        }
+    fn unknown(reason: CompatReason) -> Compatibility {
+        Compatibility::Unknown { reason }
     }
 
-    fn mismatch(reason: &str) -> Compatibility {
-        Compatibility::Mismatch {
-            reason: reason.to_owned(),
-        }
+    fn mismatch(reason: CompatReason) -> Compatibility {
+        Compatibility::Mismatch { reason }
+    }
+
+    /// 版本只给 `needed` 用、实例装的是 `installed` 的判定。
+    fn needs(needed: &[ModLoader], installed: &[ModLoader]) -> Compatibility {
+        mismatch(CompatReason::LoaderMismatch {
+            needed: needed.to_vec(),
+            installed: installed.to_vec(),
+        })
+    }
+
+    /// 不支持这个 MC 版本的判定。
+    fn off_version(mc_version: &str) -> Compatibility {
+        mismatch(CompatReason::GameVersionMismatch {
+            mc_version: mc_version.to_owned(),
+        })
     }
 
     #[test]
@@ -1366,7 +1382,7 @@ mod tests {
         let v = version(&[ModLoader::Forge], &["1.20.1"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["quilt"])),
-            mismatch("需要 Forge，该实例安装的是 Quilt")
+            needs(&[ModLoader::Forge], &[ModLoader::Quilt])
         );
     }
 
@@ -1376,7 +1392,7 @@ mod tests {
         let v = version(&[ModLoader::Quilt], &["1.20.1"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["fabric"])),
-            mismatch("需要 Quilt，该实例安装的是 Fabric")
+            needs(&[ModLoader::Quilt], &[ModLoader::Fabric])
         );
     }
 
@@ -1401,7 +1417,7 @@ mod tests {
         let v = version(&[ModLoader::Fabric], &["1.20.1"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["neoforge"])),
-            mismatch("需要 Fabric，该实例安装的是 NeoForge")
+            needs(&[ModLoader::Fabric], &[ModLoader::NeoForge])
         );
     }
 
@@ -1412,7 +1428,7 @@ mod tests {
             let v = version(&[ModLoader::Forge], &[mc]);
             assert_eq!(
                 classify(&v, Some(mc), &names(&["neoforge"])),
-                mismatch("需要 Forge，该实例安装的是 NeoForge"),
+                needs(&[ModLoader::Forge], &[ModLoader::NeoForge]),
                 "MC {mc}"
             );
         }
@@ -1424,7 +1440,7 @@ mod tests {
         let v = version(&[ModLoader::Forge], &["1.20.1"]);
         assert_eq!(
             classify(&v, None, &names(&["neoforge"])),
-            mismatch("需要 Forge，该实例安装的是 NeoForge")
+            needs(&[ModLoader::Forge], &[ModLoader::NeoForge])
         );
     }
 
@@ -1442,7 +1458,10 @@ mod tests {
                 Some("1.20.1"),
                 &both
             ),
-            mismatch("需要 Fabric，该实例安装的是 Forge/NeoForge")
+            needs(
+                &[ModLoader::Fabric],
+                &[ModLoader::Forge, ModLoader::NeoForge]
+            )
         );
         assert_eq!(
             runnable_loaders(&[ModLoader::Forge, ModLoader::NeoForge], Some("1.20.1")),
@@ -1458,7 +1477,7 @@ mod tests {
         let v = version(&[ModLoader::Forge], &["1.20.1"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &[]),
-            mismatch("该实例未安装 Mod 加载器")
+            mismatch(CompatReason::NoModLoader)
         );
     }
 
@@ -1468,7 +1487,7 @@ mod tests {
         let v = version(&[ModLoader::Forge], &["1.20.1"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["optifine"])),
-            mismatch("该实例未安装 Mod 加载器")
+            mismatch(CompatReason::NoModLoader)
         );
     }
 
@@ -1477,17 +1496,7 @@ mod tests {
         let v = version(&[ModLoader::Fabric, ModLoader::Quilt], &["1.20.1"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["forge"])),
-            mismatch("需要 Fabric/Quilt，该实例安装的是 Forge")
-        );
-    }
-
-    #[test]
-    fn reason_uses_canonical_loader_spelling() {
-        let v = version(&[ModLoader::NeoForge], &["1.21"]);
-        // 文案里必须是 NeoForge / Forge 的规范写法，而非小写技术名。
-        assert_eq!(
-            classify(&v, Some("1.21"), &names(&["forge"])),
-            mismatch("需要 NeoForge，该实例安装的是 Forge")
+            needs(&[ModLoader::Fabric, ModLoader::Quilt], &[ModLoader::Forge])
         );
     }
 
@@ -1497,7 +1506,7 @@ mod tests {
         let v = version(&[ModLoader::Forge], &["1.19.2"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["fabric"])),
-            mismatch("需要 Forge，该实例安装的是 Fabric")
+            needs(&[ModLoader::Forge], &[ModLoader::Fabric])
         );
     }
 
@@ -1506,7 +1515,7 @@ mod tests {
         let v = version(&[ModLoader::Fabric], &["1.19.2", "1.19.4"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["fabric"])),
-            mismatch("不支持 MC 1.20.1")
+            off_version("1.20.1")
         );
     }
 
@@ -1516,7 +1525,7 @@ mod tests {
         let v = version(&[ModLoader::Fabric], &["1.20"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["fabric"])),
-            mismatch("不支持 MC 1.20.1")
+            off_version("1.20.1")
         );
         let snapshot = version(&[ModLoader::Fabric], &["24w14a"]);
         assert_eq!(
@@ -1530,7 +1539,7 @@ mod tests {
         let v = version(&[ModLoader::Fabric], &[]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["fabric"])),
-            unknown("平台未标注此版本支持的 MC 版本")
+            unknown(CompatReason::GameVersionsUnlisted)
         );
     }
 
@@ -1540,11 +1549,11 @@ mod tests {
         let v = version(&[], &["1.20.1"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["forge"])),
-            unknown("平台未标注此版本支持的加载器")
+            unknown(CompatReason::LoadersUnlisted)
         );
         assert_eq!(
             classify(&v, Some("1.20.1"), &[]),
-            unknown("平台未标注此版本支持的加载器")
+            unknown(CompatReason::LoadersUnlisted)
         );
     }
 
@@ -1554,7 +1563,7 @@ mod tests {
         let v = version(&[], &["1.19.2"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["forge"])),
-            mismatch("不支持 MC 1.20.1")
+            off_version("1.20.1")
         );
     }
 
@@ -1573,7 +1582,7 @@ mod tests {
         let v = version(&[ModLoader::Fabric], &["1.20.1"]);
         assert_eq!(
             classify(&v, None, &names(&["fabric"])),
-            unknown("未能识别该实例基于的 MC 版本，无法确认是否适配")
+            unknown(CompatReason::InstanceVersionUnknown)
         );
         // 加载器仍然照判：这一维不依赖 MC 版本。
         assert!(matches!(
@@ -1589,12 +1598,30 @@ mod tests {
             serde_json::json!({ "kind": "match" })
         );
         assert_eq!(
-            serde_json::to_value(unknown("x")).unwrap(),
-            serde_json::json!({ "kind": "unknown", "reason": "x" })
+            serde_json::to_value(unknown(CompatReason::LoadersUnlisted)).unwrap(),
+            serde_json::json!({ "kind": "unknown", "reason": { "kind": "loaders_unlisted" } })
         );
         assert_eq!(
-            serde_json::to_value(mismatch("不支持 MC 1.20.1")).unwrap(),
-            serde_json::json!({ "kind": "mismatch", "reason": "不支持 MC 1.20.1" })
+            serde_json::to_value(off_version("1.20.1")).unwrap(),
+            serde_json::json!({
+                "kind": "mismatch",
+                "reason": { "kind": "game_version_mismatch", "mc_version": "1.20.1" }
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(needs(
+                &[ModLoader::Fabric, ModLoader::Quilt],
+                &[ModLoader::NeoForge]
+            ))
+            .unwrap(),
+            serde_json::json!({
+                "kind": "mismatch",
+                "reason": {
+                    "kind": "loader_mismatch",
+                    "needed": ["fabric", "quilt"],
+                    "installed": ["neoforge"]
+                }
+            })
         );
         for (state, name) in [
             (MatchState::Compatible, "compatible"),
@@ -2256,7 +2283,7 @@ mod tests {
             Some("1.12.2"),
             &names(&["forge"]),
         );
-        assert_eq!(compat, mismatch("不支持 MC 1.12.2"));
+        assert_eq!(compat, off_version("1.12.2"));
         assert_eq!(best, None);
     }
 
@@ -2273,7 +2300,7 @@ mod tests {
             Some("1.12.2"),
             &names(&["forge"]),
         );
-        assert_eq!(compat, mismatch("需要 NeoForge，该实例安装的是 Forge"));
+        assert_eq!(compat, needs(&[ModLoader::NeoForge], &[ModLoader::Forge]));
     }
 
     /// 平台没标 MC 版本的不算「确实没有」：版本维度说不准，就别改口。
@@ -2286,7 +2313,7 @@ mod tests {
             Some("1.12.2"),
             &names(&["forge"]),
         );
-        assert_eq!(compat, mismatch("需要 NeoForge，该实例安装的是 Forge"));
+        assert_eq!(compat, needs(&[ModLoader::NeoForge], &[ModLoader::Forge]));
     }
 
     #[test]
@@ -2335,7 +2362,7 @@ mod tests {
             Some("1.20.1"),
             &names(&["fabric"]),
         );
-        assert_eq!(compat, unknown("平台未标注此版本支持的加载器"));
+        assert_eq!(compat, unknown(CompatReason::LoadersUnlisted));
         // 软提示也要给最新的那个候选。
         assert_eq!(best.unwrap().version_id, "no-loaders");
     }
@@ -2352,7 +2379,7 @@ mod tests {
             Some("1.20.1"),
             &names(&["fabric"]),
         );
-        assert_eq!(compat, mismatch("不支持 MC 1.20.1"));
+        assert_eq!(compat, off_version("1.20.1"));
         // 不兼容时不给候选版本：让 UI 无从把一个装不上的版本渲染成可安装项。
         assert!(best.is_none());
     }
@@ -2360,7 +2387,7 @@ mod tests {
     #[test]
     fn pick_best_on_empty_version_list_states_the_project_has_none() {
         let (compat, best) = pick_best(ResourceType::Mod, &[], Some("1.20.1"), &names(&["fabric"]));
-        assert_eq!(compat, mismatch("该工程暂无可用版本"));
+        assert_eq!(compat, mismatch(CompatReason::NoVersions));
         assert!(best.is_none());
     }
 
@@ -2393,7 +2420,7 @@ mod tests {
                 Some("1.20.1"),
                 &names(&["fabric"])
             ),
-            unknown("平台未标注此版本支持的加载器")
+            unknown(CompatReason::LoadersUnlisted)
         );
         // 同一个版本按 Mod 判仍然要加载器对上
         assert_eq!(
@@ -2403,7 +2430,7 @@ mod tests {
                 Some("1.20.1"),
                 &names(&["fabric"])
             ),
-            mismatch("需要 Forge，该实例安装的是 Fabric")
+            needs(&[ModLoader::Forge], &[ModLoader::Fabric])
         );
     }
 
@@ -2415,15 +2442,15 @@ mod tests {
         );
         assert_eq!(
             classify_game_version(&version(&[], &["1.20.1"]), Some("1.19.2")),
-            mismatch("不支持 MC 1.19.2")
+            off_version("1.19.2")
         );
         assert_eq!(
             classify_game_version(&version(&[], &[]), Some("1.20.1")),
-            unknown("平台未标注此版本支持的 MC 版本")
+            unknown(CompatReason::GameVersionsUnlisted)
         );
         assert_eq!(
             classify_game_version(&version(&[], &["1.20.1"]), None),
-            unknown("未能识别该实例基于的 MC 版本，无法确认是否适配")
+            unknown(CompatReason::InstanceVersionUnknown)
         );
     }
 
@@ -2444,7 +2471,7 @@ mod tests {
         let v = dated("pinned", 2020, &[ModLoader::Forge], &["1.20.1"]);
         let (compat, best) =
             judge_pinned(ResourceType::Mod, &v, Some("1.20.1"), &names(&["fabric"]));
-        assert_eq!(compat, mismatch("需要 Forge，该实例安装的是 Fabric"));
+        assert_eq!(compat, needs(&[ModLoader::Forge], &[ModLoader::Fabric]));
         assert!(best.is_none());
         let (compat, best) =
             judge_pinned(ResourceType::Mod, &v, Some("1.20.1"), &names(&["forge"]));
@@ -2599,7 +2626,7 @@ mod tests {
         assert_eq!(compat, Compatibility::Match);
         assert_eq!(best.unwrap().version_id, "forge");
         let (compat, best) = pick_best(ResourceType::Mod, &versions[..1], mc.as_deref(), &loaders);
-        assert_eq!(compat, mismatch("需要 Fabric，该实例安装的是 NeoForge"));
+        assert_eq!(compat, needs(&[ModLoader::Fabric], &[ModLoader::NeoForge]));
         assert!(best.is_none());
     }
 
@@ -2765,7 +2792,7 @@ mod tests {
         assert_eq!(matches[1].state, MatchState::Incompatible);
         assert_eq!(
             matches[1].compatibility,
-            mismatch("需要 Fabric，该实例安装的是 Forge")
+            needs(&[ModLoader::Fabric], &[ModLoader::Forge])
         );
     }
 
@@ -2857,7 +2884,7 @@ mod tests {
         // 可能可行：1.19.2 实例只有旧版能沾边，而旧版没标加载器 -> 软提示放行并说明原因。
         assert_eq!(
             matches[1].compatibility,
-            unknown("平台未标注此版本支持的加载器")
+            unknown(CompatReason::LoadersUnlisted)
         );
         assert_eq!(matches[1].best_version.as_ref().unwrap().version_id, "old");
 
@@ -2873,11 +2900,11 @@ mod tests {
         // 已装但判定不兼容：判定照实保留，结论按「已安装」。
         assert_eq!(
             matches[3].compatibility,
-            mismatch("需要 Fabric/Quilt，该实例安装的是 Forge")
+            needs(&[ModLoader::Fabric, ModLoader::Quilt], &[ModLoader::Forge])
         );
 
         // 不兼容：工程在 1.18.2 上一个文件都没有，说版本不说加载器，不给候选版本。
-        assert_eq!(matches[4].compatibility, mismatch("不支持 MC 1.18.2"));
+        assert_eq!(matches[4].compatibility, off_version("1.18.2"));
         assert!(matches[4].best_version.is_none());
         assert_eq!(matches[4].installed, None);
     }
@@ -2909,7 +2936,7 @@ mod tests {
         assert_eq!(matches[0].best_version.as_ref().unwrap().version_id, "old");
         assert_eq!(matches[1].version_id, "fabric-1.20.1");
         assert_eq!(matches[1].state, MatchState::Incompatible);
-        assert_eq!(matches[1].compatibility, mismatch("不支持 MC 1.20.1"));
+        assert_eq!(matches[1].compatibility, off_version("1.20.1"));
     }
 
     /// 发现页的「已装入 n 个实例」一次取齐全部实例的已装来源：卷宗与 mods 目录 join，禁用态也算，
@@ -3221,7 +3248,7 @@ mod tests {
                 (
                     "fabric-1.19.2",
                     MatchState::Incompatible,
-                    &mismatch("不支持 MC 1.19.2")
+                    &off_version("1.19.2")
                 ),
             ]
         );

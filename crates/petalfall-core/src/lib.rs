@@ -125,7 +125,8 @@ pub use bisect::{
 };
 pub use blocked::{BlockedFile, ClaimReport, ClaimedFile};
 pub use compat::{
-    Compatibility, InstalledCopy, InstalledSource, InstanceMatch, InstanceSources, MatchState,
+    CompatReason, Compatibility, InstalledCopy, InstalledSource, InstanceMatch, InstanceSources,
+    MatchState,
 };
 pub use config::{
     AfterLaunch, ConfigFieldReset, ConfigRecovery, ConfigStore, DownloadSourcePolicy,

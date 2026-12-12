@@ -1139,7 +1139,7 @@ async fn held_back(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compat::runnable_loaders;
+    use crate::compat::{CompatReason, runnable_loaders};
     use crate::config::PetalfallConfig;
     use petalfall_modplatform::ReleaseChannel;
     use wiremock::matchers::{method, path, query_param, query_param_is_missing};
@@ -3886,7 +3886,10 @@ mod tests {
         assert_eq!(
             judge(&forge_only, &unknown_mc),
             Compatibility::Mismatch {
-                reason: "需要 Forge，该实例安装的是 Fabric".to_owned()
+                reason: CompatReason::LoaderMismatch {
+                    needed: vec![ModLoader::Forge],
+                    installed: vec![ModLoader::Fabric],
+                }
             }
         );
 
@@ -3899,7 +3902,9 @@ mod tests {
         assert_eq!(
             judge(&fabric_1_21, &known_mc),
             Compatibility::Mismatch {
-                reason: "不支持 MC 1.20.1".to_owned()
+                reason: CompatReason::GameVersionMismatch {
+                    mc_version: "1.20.1".to_owned(),
+                }
             }
         );
     }

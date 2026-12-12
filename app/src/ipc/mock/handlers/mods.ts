@@ -7,14 +7,14 @@ import { IpcError } from "../../errors";
 import type { HistoryEvent } from "../../history";
 import type {
   BridgeMatch,
-  Compatibility,
+  CompatibilityWire,
   DependencyIssue,
   DependencyRepairPlan,
   InstallPlan,
   InstalledCopy,
   InstalledMod,
   InstalledSource,
-  InstanceMatch,
+  InstanceMatchWire,
   InstanceSources,
   LocalModResult,
   MatchState,
@@ -285,10 +285,10 @@ export { BACKUP_SUFFIX, DISABLED_SUFFIX };
 
 // ---- 判定 ----
 
-const LOADER_NAMES: Record<ModLoader, string> = { fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge", liteloader: "LiteLoader" };
+const MOD_LOADERS: Readonly<Record<ModLoader, true>> = { fabric: true, quilt: true, forge: true, neoforge: true, liteloader: true };
 
 function isModLoader(name: string): name is ModLoader {
-  return name in LOADER_NAMES;
+  return name in MOD_LOADERS;
 }
 
 /**
@@ -302,32 +302,29 @@ function runnableKinds(kinds: readonly ModLoader[], mcVersion: string | null): M
   return runnable;
 }
 
-function classify(v: ModVersionInfo, mcVersion: string | null, instanceLoaders: string[]): Compatibility {
+function classify(v: ModVersionInfo, mcVersion: string | null, instanceLoaders: string[]): CompatibilityWire {
   const kinds = instanceLoaders.filter(isModLoader);
   if (v.loaders.length > 0) {
-    if (kinds.length === 0) return { kind: "mismatch", reason: "该实例未安装 Mod 加载器" };
+    if (kinds.length === 0) return { kind: "mismatch", reason: { kind: "no_mod_loader" } };
     const runnable = runnableKinds(kinds, mcVersion);
     if (!v.loaders.some((l) => runnable.includes(l))) {
-      return {
-        kind: "mismatch",
-        reason: `需要 ${v.loaders.map((l) => LOADER_NAMES[l]).join("/")}，该实例安装的是 ${kinds.map((l) => LOADER_NAMES[l]).join("/")}`,
-      };
+      return { kind: "mismatch", reason: { kind: "loader_mismatch", needed: v.loaders, installed: kinds } };
     }
   }
   const game = classifyGameVersion(v, mcVersion);
-  if (game.kind === "match" && v.loaders.length === 0) return { kind: "unknown", reason: "平台未标注此版本支持的加载器" };
+  if (game.kind === "match" && v.loaders.length === 0) return { kind: "unknown", reason: { kind: "loaders_unlisted" } };
   return game;
 }
 
 /** 只看游戏版本一维：资源包、光影、数据包由游戏本体读取，与 Mod 加载器无关（与后端同一口径）。 */
-function classifyGameVersion(v: ModVersionInfo, mcVersion: string | null): Compatibility {
-  if (mcVersion === null) return { kind: "unknown", reason: "未能识别该实例基于的 MC 版本，无法确认是否适配" };
-  if (v.game_versions.length === 0) return { kind: "unknown", reason: "平台未标注此版本支持的 MC 版本" };
-  if (!v.game_versions.includes(mcVersion)) return { kind: "mismatch", reason: `不支持 MC ${mcVersion}` };
+function classifyGameVersion(v: ModVersionInfo, mcVersion: string | null): CompatibilityWire {
+  if (mcVersion === null) return { kind: "unknown", reason: { kind: "instance_version_unknown" } };
+  if (v.game_versions.length === 0) return { kind: "unknown", reason: { kind: "game_versions_unlisted" } };
+  if (!v.game_versions.includes(mcVersion)) return { kind: "mismatch", reason: { kind: "game_version_mismatch", mc_version: mcVersion } };
   return { kind: "match" };
 }
 
-function judge(type: InstallableResourceType, v: ModVersionInfo, instance: MockInstance): Compatibility {
+function judge(type: InstallableResourceType, v: ModVersionInfo, instance: MockInstance): CompatibilityWire {
   return type === "mod" ? classify(v, instance.mc_version, instance.loaders) : classifyGameVersion(v, instance.mc_version);
 }
 
@@ -348,9 +345,9 @@ function parseMatchType(value: unknown): InstallableResourceType {
   }
 }
 
-function pickBest(type: InstallableResourceType, versions: ModVersionInfo[], instance: MockInstance): [Compatibility, ModVersionInfo | null] {
-  let unknown: [Compatibility, ModVersionInfo] | null = null;
-  let firstReason: Compatibility | null = null;
+function pickBest(type: InstallableResourceType, versions: ModVersionInfo[], instance: MockInstance): [CompatibilityWire, ModVersionInfo | null] {
+  let unknown: [CompatibilityWire, ModVersionInfo] | null = null;
+  let firstReason: CompatibilityWire | null = null;
   for (const v of newestFirst(versions)) {
     const c = judge(type, v, instance);
     if (c.kind === "match") return [c, v];
@@ -358,7 +355,7 @@ function pickBest(type: InstallableResourceType, versions: ModVersionInfo[], ins
     if (c.kind === "mismatch" && firstReason === null) firstReason = c;
   }
   if (unknown) return unknown;
-  return [firstReason ?? { kind: "mismatch", reason: "该工程暂无可用版本" }, null];
+  return [firstReason ?? { kind: "mismatch", reason: { kind: "no_versions" } }, null];
 }
 
 const TIER: Record<MatchState, number> = { compatible: 0, maybe: 1, installed: 2, incompatible: 3 };
@@ -1369,7 +1366,7 @@ export const handlers: MockHandlers = {
     const unfiltered = gameVersions.length === 0 && loaders.length === 0;
     return { versions, truncated: unfiltered && truncatedListings.has(`${platform}:${projectId}`) };
   },
-  match_instances: (args): InstanceMatch[] => {
+  match_instances: (args): InstanceMatchWire[] => {
     const platform = parsePlatform(args.platform);
     const projectId = requireNonEmpty(args.projectId, "projectId");
     const type = parseMatchType(args.resourceType);
@@ -1378,9 +1375,9 @@ export const handlers: MockHandlers = {
     // 资源包这类靠版本列表认盘上的文件；指定了版本也要整份列表，才认得出装着的是别的版本。
     const known = type === "mod" || pinned === null ? versions : projectVersions(platform, projectId);
     const ready = mockInstanceIds().filter((id) => mockInstanceFacts(id) !== null);
-    const rows: InstanceMatch[] = ready.map((id) => {
+    const rows: InstanceMatchWire[] = ready.map((id) => {
       const instance = mockInstance(id);
-      let compatibility: Compatibility;
+      let compatibility: CompatibilityWire;
       let best: ModVersionInfo | null;
       if (pinned === null) [compatibility, best] = pickBest(type, versions, instance);
       else {

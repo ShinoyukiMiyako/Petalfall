@@ -1,11 +1,12 @@
 // 发现与安装：搜索、详情、版本、落位矩阵与安装计划，以及本地整合包预览。
 // 搜索的防抖与分页累积归页面：这里一组参数就是一页，换参数即换 key。
 
+import { compatReasonText } from "../../copy/compat-reasons";
 import { skipNoteText } from "../../copy/dep-notes";
 import type { Platform } from "../../domain/types";
 import { projectDetail, searchResources, type InstallableResourceType, type ProjectDetail, type SearchArgs, type SearchResultDto } from "../../ipc/discover";
 import { previewModpack, summarizePlatformModpack, type ModpackPreviewDto, type ModpackSummaryDto } from "../../ipc/modpack";
-import { installedSources, matchInstances, modVersionList, planInstall, type InstallPlan as InstallPlanDto, type InstanceMatch, type InstanceSources, type ModLoader, type ModVersionList } from "../../ipc/mods";
+import { installedSources, matchInstances, modVersionList, planInstall, type InstallPlan as InstallPlanDto, type InstanceMatch, type InstanceMatchWire, type InstanceSources, type ModLoader, type ModVersionList } from "../../ipc/mods";
 import { useResource, type ResourceResult } from "../resource";
 
 export type {
@@ -27,7 +28,7 @@ export type {
 } from "../../ipc/discover";
 export type { ModpackPreviewDto, ModpackSource, ModpackSummaryDto, PackFormat, PackLoader } from "../../ipc/modpack";
 export { blockedFilesOf } from "../../ipc/modpack";
-export type { Compatibility, InstalledSource, InstanceMatch, InstanceSources, MatchState, ModDependency, ModLoader, ModVersionInfo, ModVersionList, OptionalDependency, PlannedItem } from "../../ipc/mods";
+export type { Compatibility, InstalledSource, InstanceMatch, InstanceMatchWire, InstanceSources, MatchState, ModDependency, ModLoader, ModVersionInfo, ModVersionList, OptionalDependency, PlannedItem } from "../../ipc/mods";
 
 /** search:<参数 JSON>；args 为 null 时不请求（关键词还在防抖中）。 */
 export function useSearch(args: SearchArgs | null): ResourceResult<SearchResultDto> {
@@ -52,6 +53,12 @@ export function useModVersions(platform: Platform, projectId: string, gameVersio
   );
 }
 
+/** 兼容判定的原因写成当前语言的一句。 */
+function matchFromWire(match: InstanceMatchWire): InstanceMatch {
+  const { compatibility } = match;
+  return { ...match, compatibility: compatibility.kind === "match" ? compatibility : { kind: compatibility.kind, reason: compatReasonText(compatibility.reason) } };
+}
+
 /**
  * match:<platform>:<projectId>:<类型>:<版本或 auto> —— 全部实例的落位矩阵；任一实例的 Mod 或资源变化后整个前缀失效，
  * 实例增删时页面按需 reload。类型决定判定口径（资源包、光影、数据包不看加载器）。
@@ -62,8 +69,8 @@ export function useInstanceMatches(
   resourceType: InstallableResourceType,
   modVersionId: string | null,
 ): ResourceResult<InstanceMatch[]> {
-  return useResource(`match:${platform}:${projectId}:${resourceType}:${modVersionId === null ? "auto" : modVersionId}`, () =>
-    matchInstances(platform, projectId, resourceType, modVersionId),
+  return useResource(`match:${platform}:${projectId}:${resourceType}:${modVersionId === null ? "auto" : modVersionId}`, async () =>
+    (await matchInstances(platform, projectId, resourceType, modVersionId)).map(matchFromWire),
   );
 }
 
