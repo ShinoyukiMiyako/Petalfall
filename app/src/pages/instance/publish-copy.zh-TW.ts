@@ -266,7 +266,7 @@ export const PUBLISH_COPY = {
     filesBaseNeedsHttps: "清單網址使用 HTTPS 時，自行託管檔案的基底網址也必須使用 HTTPS",
     badHomepage: "首頁網址必須為不含使用者資訊的 HTTP 或 HTTPS 網址",
     badMovedTo: "新的清單網址必須為不含使用者資訊與片段的 HTTP 或 HTTPS 網址",
-    badValidDays: "有效天數必須為正整數",
+    badValidDays: "有效天數必須為 1 至 3650 之間的整數",
     badMemory: "建議記憶體大小必須為 1 至 262144 之間的整數",
     badJava: "建議 Java 主要版本必須為 8 至 64 之間的整數",
     badGroupId: "群組識別碼只能包含小寫字母、數字與連字號（1 至 32 個字元）",

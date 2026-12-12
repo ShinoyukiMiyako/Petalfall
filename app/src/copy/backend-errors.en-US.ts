@@ -642,6 +642,7 @@ export const BACKEND_ERROR_TEXT = {
         },
         SIGNED_MANIFEST_INVALID,
       ),
+      valid_days: withDetail({ max: "number" }, ({ max }) => `The number of valid days must be between 1 and ${max}.`, SIGNED_MANIFEST_INVALID),
       server_address: withDetail({ address: "text" }, ({ address }) => `“${address}” isn't a valid server address. Check the host and the port.`, SIGNED_MANIFEST_INVALID),
       file_too_large: withDetail(
         { path: "text", size: "number", max: "number" },

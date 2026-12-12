@@ -292,6 +292,8 @@ describe("发布弹窗：纯函数校验与构建", () => {
       fileGroups: { "resourcepacks/lotus-ui.zip": "opt-ui", "servers.dat": "opt-ui" },
     };
     expect(configureValidationError(nextDraft)).toBeNull();
+    expect(configureValidationError({ ...nextDraft, validDaysEnabled: true, validDays: "3650" })).toBeNull();
+    expect(configureValidationError({ ...nextDraft, validDaysEnabled: true, validDays: "3651" })).toBe("有效天数须为 1 至 3650 之间的整数");
     const built = buildPublishOptions(nextDraft, preview);
     expect(built.valid_days).toBeNull();
     expect(built.include).not.toContain("servers.dat");
@@ -506,6 +508,13 @@ describe("发布弹窗界面与交互", () => {
     clickEl(dialog().querySelector<HTMLElement>('[role="tab"]:nth-child(4)')!);
     const validSwitch = dialog().querySelector<HTMLElement>('[role="switch"]');
     expect(validSwitch?.getAttribute("aria-checked")).toBe("false");
+
+    // 开启后填得过大：原位说明范围，不让进下一步；改关后放行
+    clickEl(validSwitch!);
+    setInputValue(inputByLabel("有效天数"), "3651");
+    expect(textOf(dialog())).toContain("有效天数须为 1 至 3650 之间的整数");
+    expect(button("下一步：密钥与发布", dialog()).getAttribute("aria-disabled")).toBe("true");
+    clickEl(validSwitch!);
 
     // 进入第二步：密钥与发布
     clickEl(button("下一步：密钥与发布", dialog()));

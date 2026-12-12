@@ -131,6 +131,7 @@ describe("同一个码下的几种情形", () => {
   it.each([
     [{ reason: "text_length", field: "pack_name", max: 64 }, "The modpack name must be between 1 and 64 characters long."],
     [{ reason: "control_char", field: "group_name", text: "Shaders\tHD" }, "The group name “Shaders\tHD” contains a tab or another control character. Remove it and try again."],
+    [{ reason: "valid_days", max: 3650 }, "The number of valid days must be between 1 and 3650."],
     [{ reason: "server_address", address: "mc.example.org:99999" }, "“mc.example.org:99999” isn't a valid server address. Check the host and the port."],
     [{ reason: "file_too_large", path: "resourcepacks/big.zip", size: 5 * 1024 ** 3, max: 4 * 1024 ** 3 }, "resourcepacks/big.zip is too large to publish. It's 5.0 GB, and the limit is 4.0 GB."],
     [{ reason: "file_changed", path: "D:/mc/config/a.toml" }, "D:/mc/config/a.toml changed during publishing, so publishing was stopped. Make sure no other program is using the file, then try again."],

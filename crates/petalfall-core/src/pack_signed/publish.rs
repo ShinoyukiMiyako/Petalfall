@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Days, Utc};
 use petalfall_base::minisign::{SignerKey, SigningError, sign_detached};
 use petalfall_download::CancellationToken;
 use petalfall_install::GameLayout;
@@ -68,6 +68,7 @@ const MAX_PACK_NAME_CHARS: usize = 64;
 const MAX_PACK_SUMMARY_CHARS: usize = 500;
 const MAX_VERSION_CHARS: usize = 64;
 const MAX_NOTES_CHARS: usize = 4000;
+const MAX_VALID_DAYS: u32 = 3650;
 const MAX_MEMORY_MB: u32 = 262_144;
 const MIN_JAVA_MAJOR: u32 = 8;
 const MAX_JAVA_MAJOR: u32 = 64;
@@ -161,6 +162,9 @@ pub enum PublishRefusal {
     /// 从表格一类的地方粘贴时会带进制表符。
     #[error("{} 不能包含控制字符", field.key())]
     ControlChar { field: PublishText, text: String },
+    /// 弹窗按同一个范围先拦。不设上限时，到期日能超出清单写得下的四位年份，再大连日期也算不出来。
+    #[error("有效天数必须在 1 到 {max} 之间")]
+    ValidDays { max: u32 },
     #[error("servers[].address 不能为空且不能包含控制字符")]
     #[serde(rename = "server_address")]
     ServerAddressText { address: String },
@@ -574,7 +578,15 @@ impl Petalfall {
         let now = truncate_to_seconds(Utc::now());
         let valid_until = validated
             .valid_days
-            .map(|days| now + Duration::days(i64::from(days)));
+            .map(|days| {
+                now.checked_add_days(Days::new(u64::from(days)))
+                    .ok_or_else(|| {
+                        refused(PublishRefusal::ValidDays {
+                            max: MAX_VALID_DAYS,
+                        })
+                    })
+            })
+            .transpose()?;
 
         let manifest = SyncManifest {
             // 按实际写进清单的文件算：纳入了 tacz 却没有可发布的枪包时不声明 tacz@1，更早的版本照常能读。
@@ -1448,8 +1460,12 @@ fn validate_publish_options(
         )));
     }
 
-    if let Some(0) = options.valid_days {
-        return Err(manifest_invalid("有效天数必须大于 0"));
+    if let Some(days) = options.valid_days
+        && !(1..=MAX_VALID_DAYS).contains(&days)
+    {
+        return Err(refused(PublishRefusal::ValidDays {
+            max: MAX_VALID_DAYS,
+        }));
     }
 
     // 校验并去重 include 与 policies。
@@ -3524,6 +3540,11 @@ mod tests {
                 with(&|o| o.servers = vec![server("主服\t一区", "mc.example.org")]),
                 json!({ "reason": "control_char", "field": "server_name", "text": "主服\t一区" }),
                 "整合包清单不合规：servers[].name 不能包含控制字符",
+            ),
+            (
+                with(&|o| o.valid_days = Some(3651)),
+                json!({ "reason": "valid_days", "max": 3650 }),
+                "整合包清单不合规：有效天数必须在 1 到 3650 之间",
             ),
             (
                 with(&|o| o.servers = vec![server("主服", "mc.example.org\t25565")]),

@@ -544,6 +544,7 @@ export const BACKEND_ERROR_TEXT = {
         },
         SIGNED_MANIFEST_INVALID,
       ),
+      valid_days: withDetail({ max: "number" }, ({ max }) => `有效天數須在 1 到 ${max} 之間`, SIGNED_MANIFEST_INVALID),
       server_address: withDetail({ address: "text" }, ({ address }) => `「${address}」不是有效的伺服器位址，請檢查主機與連接埠`, SIGNED_MANIFEST_INVALID),
       file_too_large: withDetail(
         { path: "text", size: "number", max: "number" },

@@ -276,7 +276,7 @@ export const PUBLISH_COPY = {
     filesBaseNeedsHttps: "If the manifest URL uses HTTPS, the base URL for self-hosted files must use HTTPS too",
     badHomepage: "The homepage URL must be an HTTP or HTTPS URL without user info",
     badMovedTo: "The new manifest URL must be an HTTP or HTTPS URL without user info or a fragment",
-    badValidDays: "The number of valid days must be a positive whole number",
+    badValidDays: "The number of valid days must be a whole number from 1 to 3650",
     badMemory: "Recommended memory must be a whole number from 1 to 262144",
     badJava: "The recommended Java major version must be a whole number from 8 to 64",
     badGroupId: "The group ID can only contain lowercase letters, digits, and hyphens (1 to 32 characters)",

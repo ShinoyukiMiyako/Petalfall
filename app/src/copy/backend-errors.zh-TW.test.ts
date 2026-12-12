@@ -76,6 +76,7 @@ describe("后端错误的繁体正文", () => {
   it.each([
     [{ reason: "text_length", field: "pack_name", max: 64 }, "整合包名稱的長度須在 1 到 64 個字元之間"],
     [{ reason: "control_char", field: "server_name", text: "主服\t一區" }, "伺服器名稱「主服\t一區」含有定位字元或其他控制字元，請刪除後重試"],
+    [{ reason: "valid_days", max: 3650 }, "有效天數須在 1 到 3650 之間"],
     [{ reason: "server_address", address: "mc.example.org:99999" }, "「mc.example.org:99999」不是有效的伺服器位址，請檢查主機與連接埠"],
     [{ reason: "file_too_large", path: "resourcepacks/big.zip", size: 5 * 1024 ** 3, max: 4 * 1024 ** 3 }, "檔案 resourcepacks/big.zip 過大，無法發布：大小為 5.0 GB，上限為 4.0 GB"],
     [{ reason: "file_changed", path: "D:/mc/config/a.toml" }, "發布期間檔案 D:/mc/config/a.toml 的內容有變更，已停止發布。請確認沒有其他程式正在使用此檔案，然後重試"],

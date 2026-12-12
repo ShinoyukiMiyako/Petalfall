@@ -159,6 +159,12 @@ function parseOptionalInt(raw: string): number | null | "invalid" {
   return Number.isSafeInteger(value) ? value : "invalid";
 }
 
+function validateValidDays(raw: string): string | null {
+  const days = parseOptionalInt(raw);
+  if (days === "invalid" || days === null || days < 1 || days > 3650) return PUBLISH_COPY.validation.badValidDays;
+  return null;
+}
+
 export function initialPublishDraft(preview: PublishPreviewDto, instName: string): PublishDraft {
   const saved = preview.saved;
   const include = new Set<string>(saved !== null ? saved.include : preview.entries.filter((e) => e.included).map((e) => e.entry));
@@ -232,8 +238,8 @@ export function configureValidationError(draft: PublishDraft): string | null {
   const movedErr = validateOptionalUrl(draft.movedTo, "movedTo");
   if (movedErr !== null) return movedErr;
   if (draft.validDaysEnabled) {
-    const days = parseOptionalInt(draft.validDays);
-    if (days === "invalid" || days === null || days < 1) return PUBLISH_COPY.validation.badValidDays;
+    const validDaysErr = validateValidDays(draft.validDays);
+    if (validDaysErr !== null) return validDaysErr;
   }
   const mem = parseOptionalInt(draft.memoryMb);
   if (mem === "invalid" || (mem !== null && (mem < 1 || mem > 262144))) return PUBLISH_COPY.validation.badMemory;
@@ -1069,6 +1075,7 @@ function ConfigureStep({
   const filesBaseError = validateFilesBaseUrl(draft.filesBase, draft.manifestUrl) ?? undefined;
   const homepageError = validateOptionalUrl(draft.homepage, "homepage") ?? undefined;
   const movedToError = validateOptionalUrl(draft.movedTo, "movedTo") ?? undefined;
+  const validDaysError = draft.validDays.trim() === "" ? undefined : (validateValidDays(draft.validDays) ?? undefined);
 
   const toggleInclude = (entry: string, on: boolean) => {
     const next = new Set(draft.include);
@@ -1406,7 +1413,7 @@ function ConfigureStep({
                 description={PUBLISH_COPY.release.validHint}
               />
               {draft.validDaysEnabled && (
-                <Field label={PUBLISH_COPY.release.validDaysLabel}>
+                <Field label={PUBLISH_COPY.release.validDaysLabel} error={validDaysError}>
                   <TextInput
                     value={draft.validDays}
                     onChange={(validDays) => onDraft({ ...draft, validDays })}

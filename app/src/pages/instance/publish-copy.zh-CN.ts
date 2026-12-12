@@ -264,7 +264,7 @@ export const PUBLISH_COPY = {
     filesBaseNeedsHttps: "清单地址使用 HTTPS 时，自托管文件基址也须使用 HTTPS",
     badHomepage: "主页地址须为不含用户信息的 HTTP 或 HTTPS 地址",
     badMovedTo: "迁址地址须为不含用户信息与片段的 HTTP 或 HTTPS 地址",
-    badValidDays: "有效天数须为正整数",
+    badValidDays: "有效天数须为 1 至 3650 之间的整数",
     badMemory: "推荐内存须为 1 至 262144 之间的整数",
     badJava: "推荐 Java 主版本须为 8 至 64 之间的整数",
     badGroupId: "组标识只能包含小写字母、数字与连字符（1 至 32 字符）",
