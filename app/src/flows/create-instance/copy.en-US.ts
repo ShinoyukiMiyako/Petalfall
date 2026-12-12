@@ -24,7 +24,7 @@ export const RELEASE_TYPE_LABEL = {
 /** 卡片上限两行，窄，别写长。 */
 export const LOADER_DESCRIPTION = {
   vanilla: "No loader, just the original game",
-  fabric: "Light, quick to update, most performance mods",
+  fabric: "Light, quick on new versions, most performance mods",
   quilt: "A Fabric fork that runs most Fabric mods",
   forge: "The oldest, best for old versions and big modpacks",
   neoforge: "Forge's successor, home to big mods on new versions",
@@ -54,7 +54,7 @@ export const CREATE_COPY = {
 
   name: {
     title: "Name the instance",
-    body: "The name appears in the sidebar and the Library, and names the instance folder.",
+    body: "Shown in the sidebar and the Library, and used as the name of the instance folder.",
     label: "Instance name",
     placeholder: "For example, Weekend Survival",
     hint: "You can rename it at any time from the instance details",
@@ -65,7 +65,7 @@ export const CREATE_COPY = {
 
   version: {
     title: "Choose a game version",
-    body: "Releases are the most stable. Snapshots are early previews of the next version and may corrupt worlds.",
+    body: "Releases are the most stable. Snapshots are early previews of the next version and may damage worlds.",
     search: "Search versions",
     // 筛选行不折行，两个复选框只写名词
     snapshots: "Snapshots",
@@ -130,7 +130,7 @@ export const CREATE_COPY = {
     java: "Java",
     javaInstalled: (major, vendor) => `Java ${major} · Installed (${vendor})`,
     javaAuto: (major) => `Needs Java ${major}, will be downloaded automatically`,
-    javaManual: (major) => `Needs Java ${major}. Auto-download is off, install before launch`,
+    javaManual: (major) => `Install Java ${major} before launch (auto-download is off)`,
     javaUnknown: (reason) => `Couldn't check which Java is needed: ${reason}`,
     javaPinnedMismatch: (pinned, required) => `Will use the default Java ${pinned}, but this version needs Java ${required}`,
     javaPinnedMissing: "The default Java set in Settings wasn't found",
@@ -175,10 +175,10 @@ export const CREATE_COPY = {
       noneAvailable: (mcVersion) => `None of these mods are available for ${mcVersion} yet`,
       loading: "Checking which versions can be installed…",
       loadError: (message) => `Couldn't check which versions can be installed: ${message}`,
-      footnote: "Selected mods are downloaded after the instance is installed, as a single row in Downloads. If they can't be installed, the instance itself isn't affected.",
+      footnote: "Selected mods are downloaded after the instance is installed and appear as a single row in Downloads. If they can't be installed, the instance itself isn't affected.",
     },
-    autoPin: "It will be pinned to the sidebar",
-    pinFull: "The sidebar already has 5 pinned instances, so this one won't be pinned",
+    autoPin: "The new instance will be pinned to the sidebar automatically",
+    pinFull: "The sidebar already has 5 pinned instances, so this one won't be pinned automatically",
     failed: "Couldn't create the instance",
   },
 

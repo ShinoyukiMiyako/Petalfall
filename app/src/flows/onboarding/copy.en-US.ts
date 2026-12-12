@@ -26,7 +26,7 @@ export const STEP_COPY = {
   download: {
     name: "Downloads",
     title: "How to handle restricted CurseForge files",
-    desc: `Some authors on CurseForge don't allow launchers to download their files. By default, these files are listed when they come up and have to be downloaded from the website. ${APP_NAME_EN} can also download them directly. You can change this later in Settings > Downloads.`,
+    desc: `Some authors on CurseForge don't allow launchers to download their files. By default, these files are listed when they come up and have to be downloaded manually from the website. ${APP_NAME_EN} can also download them directly. You can change this later in Settings > Downloads.`,
   },
   appearance: {
     name: "Appearance",
@@ -92,7 +92,7 @@ export const JAVA_STEP_COPY = {
   emptyTitle: "No Java found on this computer",
   emptyBody: "Turn on automatic downloads below, and the matching version will be downloaded the first time you launch the game.",
   autoDownload: "Download Java automatically",
-  autoDownloadDesc: "If there's no matching runtime at launch, download the right version automatically",
+  autoDownloadDesc: "Downloads the right version automatically if no matching runtime is found at launch",
   failed: "Couldn't finish looking for Java",
   retry: "Retry",
   saveFailed: "Couldn't save “Download Java automatically”",
@@ -113,7 +113,7 @@ export const LOGIN_OPTION_COPY = {
 
 export const DOWNLOAD_STEP_COPY = {
   restricted: "Download restricted CurseForge files automatically",
-  restrictedDesc: `${APP_NAME_EN} will work out the address from the file ID and download directly. If a file still can't be downloaded, please get it from the CurseForge website.`,
+  restrictedDesc: `${APP_NAME_EN} will download these files directly, using URLs built from their file IDs. If a file still can't be downloaded, please download it manually from the CurseForge website.`,
   saveFailed: "Couldn't save “Download restricted CurseForge files automatically”",
 } satisfies Copy<typeof zh.DOWNLOAD_STEP_COPY>;
 
