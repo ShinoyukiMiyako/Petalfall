@@ -11,7 +11,7 @@ const majorsAfter = (majors: readonly number[]) => (majors.length === 0 ? "" : `
 
 export const JAVA_COPY = {
   title: "Java 執行環境",
-  subtitle: "實例設定中選擇「自動選擇」時套用此處的規則。個別實例仍可單獨指定",
+  subtitle: "適用於設為「自動選擇」的實例，個別實例仍可單獨指定",
   rescan: "重新掃描",
   autoDownload: "自動下載 Java",
   autoDownloadDesc: "啟動時若缺少相符的執行環境，將自動下載對應版本",
