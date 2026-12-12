@@ -63,7 +63,7 @@ export const MODPACK_CARD_COPY = {
   unfinishedBody: (from: string, to: string) => `It was interrupted (${from} → ${to}). Continue it, or revert to the version before the interruption.`,
   resume: "Continue",
   revert: "Revert",
-  pendingLock: "The last modpack operation didn't finish. First continue it, or revert to the version before the interruption",
+  pendingLock: "The last modpack operation didn't finish. Continue or revert it first",
   pausedTitle: "Updates paused",
   resumeFollow: "Resume updates",
   pausedReason: {
@@ -73,10 +73,10 @@ export const MODPACK_CARD_COPY = {
     unknown: "Unknown reason",
   },
   notIsolated: "Version isolation is off for this instance, so the modpack can't be updated in place. Turn on version isolation in the instance settings.",
-  openSettings: "Open settings",
+  openSettings: "Open Settings",
   clearTitle: "Clear modpack backups?",
   clearBody: (size: string) =>
-    `Old version files kept by updates and files replaced during updates will be deleted, ${size} in total. After that, you won't be able to go back to the previous version, and the replaced files can't be recovered.`,
+    `This will delete the old versions kept by updates and the files replaced during updates, ${size} in total. You won't be able to go back to the previous version, and the replaced files can't be recovered.`,
   clearConfirm: "Clear",
   actionError: {
     follow: "Couldn't save the modpack update setting",
@@ -92,8 +92,8 @@ export const MODPACK_PLAN_COPY = {
   titleSwitch: "Switch modpack version",
   subtitle: (from: string, to: string) => `${from} → ${to}`,
   authoredNote: "Names, version numbers and file names are provided by the modpack author",
-  loading: "Reading the file list of the new version…",
-  loadFailed: "Couldn't read the contents of the update",
+  loading: "Reading the new version's file list…",
+  loadFailed: "Couldn't read the update details",
   retry: "Retry",
   reimport: "Import again",
   viewBlocked: "View these files",
@@ -104,7 +104,7 @@ export const MODPACK_PLAN_COPY = {
     code_in_pack: (path: string) => `Java program inside a resource pack or shader pack: ${path}`,
     executable_ext: (path: string) => `Executable file included in the modpack: ${path}`,
     lineChange: (from: string, to: string) => `The game version or loader will change: ${from} → ${to}`,
-    massDelete: (removed: number, tracked: number) => `${removed} of ${files(tracked)} in the modpack record will be removed, more than half`,
+    massDelete: (removed: number, tracked: number) => `More than half of the files in the modpack record will be removed (${removed} of ${tracked})`,
     largeDownload: (size: string) => `${size} needs to be downloaded`,
     modifiedAfterPublish: "The target version was changed after release",
     downgrade: "The target version was released before the current version",
@@ -171,7 +171,7 @@ const ROLLBACK_ACK = "Go back to this version anyway";
 
 export const MODPACK_ROLLBACK_COPY = {
   title: "Roll back the modpack?",
-  body: (from: string, to: string) => `The modpack will go back from ${from} to ${to}. Files replaced during the update will be restored from the backup.`,
+  body: (from: string, to: string) => `The modpack will go back to the previous version (${from} → ${to}). Files replaced during the update will be restored from the backup.`,
   modsOlder: olderMods,
   loading: "Reading the backup…",
   loadFailed: "Couldn't read the backup",

@@ -15,7 +15,7 @@ export const SUBSCRIBE_SIGNED_COPY = {
   resubscribeTitle: "Resubscribe with a new link",
   loadingPreview: "Getting and checking the modpack manifest…",
   previewFailedTitle: "Couldn't read the modpack manifest",
-  retryPreview: "Try again",
+  retryPreview: "Retry",
   staleHint: "The modpack manifest was updated while you were confirming. Reload the preview and check it before subscribing.",
   reloadPreview: "Reload preview",
   cancel: "Cancel",
@@ -26,13 +26,13 @@ export const SUBSCRIBE_SIGNED_COPY = {
   noGameDir: "The current game directory hasn't been read yet. Try again in a moment",
   trustWarning: "Once you subscribe, this server owner will be able to run any program on this computer from then on. Only subscribe to servers you trust.",
   ownerAuthoredNote: "The name, description and release notes below are provided by the server owner",
-  unencryptedWarning: "Not encrypted in transit: the content is protected by a signature, but others on the network can see which files are downloaded",
+  unencryptedWarning: "The connection isn't encrypted: the contents are protected by the signature, but others on the network can see which files are downloaded",
   platformUncheckedWarning: "Couldn't check the source of some files with Modrinth or CurseForge. Files that weren't checked are all listed as provided by the server owner.",
   restrictedConfirm: {
     title: "This modpack depends on a download setting",
     body: (count) => {
       const restricted = count === 1 ? "The author of 1 file in this modpack doesn't allow launchers to download it directly." : `The authors of ${count} files in this modpack don't allow launchers to download them directly.`;
-      return `${restricted} Downloads like this depend on “${DOWNLOAD_COPY.restricted}” in Settings → ${SETTINGS_SECTION_LABEL.download}, which is currently off. Once it's on, ${APP_NAME_EN} will work out the address from the file ID and download directly. Turn it on and continue subscribing?`;
+      return `${restricted} To download ${count === 1 ? "it" : "them"}, “${DOWNLOAD_COPY.restricted}” must be turned on in Settings > ${SETTINGS_SECTION_LABEL.download}. That setting is currently off. Once it's on, ${APP_NAME_EN} will work out the address from the file ID and download directly. Turn it on and continue subscribing?`;
     },
     confirm: "Turn on and subscribe",
   },
@@ -77,10 +77,10 @@ export const SUBSCRIBE_SIGNED_COPY = {
   startedBody: "See Downloads for progress",
   subscribeFailedTitle: "Couldn't subscribe",
   resubscribeFailedTitle: "Couldn't resubscribe",
-  resubscribeInputDesc: "Paste the new self-hosted modpack link from the server owner (ending in #petalfall-key=). Compare the old and new signers before confirming the change.",
+  resubscribeInputDesc: "Paste the new self-hosted modpack link from the server owner (ending in #petalfall-key=…). Compare the old and new signers before confirming the change.",
   resubscribeInputLabel: "New subscription link",
   resubscribeInputPlaceholder: "https://example.org/manifest.json#petalfall-key=…",
-  resubscribeEmptyError: "Enter a subscription link ending in #petalfall-key=",
+  resubscribeEmptyError: "Enter a subscription link ending in #petalfall-key=…",
   resubscribeNotSignedError: "This link is missing the #petalfall-key= public key. Paste the full subscription link from the server owner",
   resubscribeNext: "Get new manifest",
   resubscribeFetching: "Getting manifest…",

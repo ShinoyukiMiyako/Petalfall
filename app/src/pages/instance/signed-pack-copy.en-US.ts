@@ -52,7 +52,7 @@ export const SIGNED_PACK_COPY = {
   resumeAuto: "Resume automatic updates",
   resubscribe: "Resubscribe with a new link",
   unsubscribe: "Unsubscribe",
-  unsubscribeRevoked: "Unsubscribe and disable the modpack's mods",
+  unsubscribeRevoked: "Unsubscribe and disable modpack mods",
   unsubscribeTitle: "Unsubscribe from this modpack?",
   unsubscribeBody: "This instance's subscription record and the modpack's file records will be removed. Installed mods, config files and worlds will stay on this computer.",
   unsubscribeConfirm: "Unsubscribe",
@@ -61,7 +61,7 @@ export const SIGNED_PACK_COPY = {
   unsubscribedRevokedBody: "Mods managed by the modpack were disabled. Existing files were kept",
   resumedToast: "Automatic updates resumed",
   rollbackTitle: "Roll back the modpack?",
-  rollbackBody: (from, to) => `The modpack will go back from ${from} to ${to}. Files replaced during the update will be restored from the backup.`,
+  rollbackBody: (from, to) => `The modpack will go back to the previous version (${from} → ${to}). Files replaced during the update will be restored from the backup.`,
   rollbackConfirm: "Roll back",
   actionError: {
     check: "Couldn't check the self-hosted modpack for updates",

@@ -42,6 +42,6 @@ export const PACK_SOURCE_COPY = {
 
 export const PACK_UPDATE_BLOCKED_COPY = {
   reupdate: "Update again",
-  restrictedOn: `“Automatically download restricted CurseForge files” is on. This list only keeps files that ${APP_NAME_EN} can't download directly. If the list was created before this setting was turned on, choose “Update again” to try once more.`,
-  restrictedOff: `After “Automatically download restricted CurseForge files” is turned on in “Settings → Downloads”, ${APP_NAME_EN} will try to download the files directly first when you update again.`,
+  restrictedOn: `“Download restricted CurseForge files automatically” is on. Only files that ${APP_NAME_EN} can't download directly stay on this list. If the list was created before this setting was turned on, choose “Update again” to try once more.`,
+  restrictedOff: `After “Download restricted CurseForge files automatically” is turned on in Settings > Downloads, ${APP_NAME_EN} will try a direct download first when you update again.`,
 } satisfies Copy<typeof zh.PACK_UPDATE_BLOCKED_COPY>;

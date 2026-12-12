@@ -16,7 +16,7 @@ export const PUBLISH_LOCK_REASON = {
   renaming: "Can't publish while this instance is being renamed",
   deleting: "This instance is being deleted",
   moving: "Can't publish while this instance is being moved to another game directory",
-  cloning: "Can't publish while this instance is being copied",
+  cloning: "Can't publish while this instance is being duplicated",
   broken: "Some of this instance's files are missing. Repair it before publishing",
 } satisfies Copy<typeof zh.PUBLISH_LOCK_REASON>;
 
@@ -78,7 +78,7 @@ export const PUBLISH_COPY = {
 
   content: {
     dirsTitle: "Folders and top-level files to include",
-    dirsHint: "Select the folders and top-level instance files to sync with the manifest, and check the sync policy for each. servers.dat isn't included by default.",
+    dirsHint: "Select the folders and top-level instance files to sync with the manifest, and confirm the sync policy for each. servers.dat isn't included by default.",
     emptyEntry: "No files",
     entryStat: (count, bytes) => `${files(count)} · ${formatBytes(bytes)}`,
     policyAria: (entry) => `Sync policy for ${entry}`,
@@ -93,8 +93,8 @@ export const PUBLISH_COPY = {
     filesSummary: (total, platform, owner) => `${files(total)} · ${platform} from platforms · ${owner} self-hosted`,
     restrictedNote: (count) =>
       count === 1
-        ? `The author of 1 of these files doesn't allow launchers to download it directly. Subscribers need to turn on “Automatically download restricted CurseForge files” to get it. If it's off, ${APP_NAME_EN} will ask when they subscribe.`
-        : `The authors of ${count} of these files don't allow launchers to download them directly. Subscribers need to turn on “Automatically download restricted CurseForge files” to get them. If it's off, ${APP_NAME_EN} will ask when they subscribe.`,
+        ? `The author of 1 of these files doesn't allow launchers to download it directly. Subscribers need to turn on “Download restricted CurseForge files automatically” to get it. If it's off, ${APP_NAME_EN} will ask when they subscribe.`
+        : `The authors of ${count} of these files don't allow launchers to download them directly. Subscribers need to turn on “Download restricted CurseForge files automatically” to get them. If it's off, ${APP_NAME_EN} will ask when they subscribe.`,
     showFiles: "Show files",
     hideFiles: "Hide files",
     sourceLabel: {
@@ -148,7 +148,7 @@ export const PUBLISH_COPY = {
   release: {
     validTitle: "Manifest validity",
     validToggle: "Limit how long the manifest is valid",
-    validHint: "Off by default. When on, if the manifest isn't signed again within the valid period, players' launchers stop applying it, start the version they already have and show a notice.",
+    validHint: "Off by default. When on, if the manifest isn't signed again within the valid period, players' launchers stop applying it, launch the version they already have and show a notice.",
     validDaysLabel: "Valid for",
     validDaysPlaceholder: "30",
     validDaysSuffix: "days",
@@ -169,7 +169,7 @@ export const PUBLISH_COPY = {
   key: {
     sectionTitle: "Signing key and backup",
     needBackupBanner:
-      "Before publishing for the first time, generate a primary key and a backup key, and export a .petalfall-keys backup file. You can't publish until the export succeeds. If the backup file is lost and the private key on this computer can't be used, or if the passphrase is forgotten, players will have to subscribe again with a new link.",
+      "Before publishing for the first time, generate a primary key and a backup key, and export a .petalfall-keys backup file. You can't publish until the export succeeds. If the backup file is lost and the private key on this computer can't be used, or if the passphrase is forgotten, players will have to resubscribe with a new link.",
     createTab: "Generate new keys",
     importTab: "Restore from backup file",
     passphraseLabel: "Private key passphrase",
