@@ -10,7 +10,7 @@ const majorsAfter = (majors: readonly number[]) => (majors.length === 0 ? "" : `
 
 export const JAVA_COPY = {
   title: "Java 运行时",
-  subtitle: "实例设置中选择「自动」时使用此处的规则。单个实例仍可单独指定",
+  subtitle: "适用于设为「自动选择」的实例，单个实例仍可单独指定",
   rescan: "重新扫描",
   autoDownload: "自动下载 Java",
   autoDownloadDesc: "启动时缺少匹配的运行时，自动下载对应版本",

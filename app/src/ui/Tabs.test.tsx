@@ -142,6 +142,14 @@ describe("Tabs", () => {
     expect(ruleOf(css, '.list[data-variant="pill"][data-size="sm"] .tab')).toContain("height: 30px;");
   });
 
+  it("标签条是滚动容器、四边裁切：四周给框外 4px 的聚焦环留出内边距并用负外边距抵消，分隔线仍画在内容框底边", () => {
+    const css = cssOf("Tabs.module.css");
+    const list = ruleOf(css, ".list");
+    expect(list).toMatch(/\spadding: var\(--sk-space-4\);/);
+    expect(list).toMatch(/\smargin: calc\(var\(--sk-space-4\) \* -1\);/);
+    expect(ruleOf(css, '.list[data-variant="underline"]')).toMatch(/\sbackground: linear-gradient\(var\(--sk-line\), var\(--sk-line\)\) bottom \/ 100% 1px no-repeat content-box;/);
+  });
+
   it("各标签是让位的直接子项：徽标晚到撑宽某个标签时，后面的标签滑过去", () => {
     // jsdom 没有 Web Animations，让位在那里不启动；补上之后才能看到它观察了哪些元素
     Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: fakeAnimate() });

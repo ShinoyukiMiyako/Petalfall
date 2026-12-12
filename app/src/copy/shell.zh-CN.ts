@@ -16,7 +16,7 @@ export const TITLEBAR_COPY = {
   restore: "还原",
   close: "关闭",
   searchLabel: "搜索实例、页面与操作",
-  searchPlaceholder: "搜索实例、页面…",
+  searchPlaceholder: "搜索…",
   searchTooltip: "搜索（Ctrl+K）",
 } as const;
 

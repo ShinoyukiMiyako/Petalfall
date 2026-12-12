@@ -1,22 +1,30 @@
 /*
  * 三列网格：左右两列各占剩余宽度的一半，中列状态岛按内容宽度居中于主列。
- * 右列不小于自身内容宽（max-content），窗口变窄时先压缩左列的标题。
+ * 右列不小于自身内容宽（max-content）。放不下时依次让位：左列先收起面包屑里的「实例库」一段（见 .crumbs），
+ * 再截短实例名，截到左列的下限（.start 的 min-width）为止，之后由状态岛收窄自己的名字。
  * 左内边距让开伸出侧栏槽位的品牌字标。
  */
 .bar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+  grid-template-columns: minmax(auto, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
   gap: var(--sk-space-12);
   height: 56px;
   padding-left: var(--sk-space-14);
 }
 
+/*
+ * 左列的下限：两个历史键 70，加上收起「实例库」之后的面包屑；面包屑最多算到 222，是最长的分页名
+ * （英文「Logs and history」连分隔符 150）加 72 的实例名。名字短、分页名短的用不满，只留实际要的那么多，不白占状态岛的地方。
+ * 不认识 calc-size 的旧内核退回第一条：左列没有下限
+ */
 .start {
+  --start-min: 292px;
   display: flex;
   align-items: center;
   gap: var(--sk-space-8);
   min-width: 0;
+  min-width: calc-size(min-content, min(size, var(--start-min)));
 }
 
 .center {
@@ -58,10 +66,40 @@
   transition: color var(--sk-dur-hover) var(--sk-ease);
 }
 
+/*
+ * 「实例库」与其后的实例名、分页名是两个换行单位：一行放得下就并排，放不下时「实例库」独占上一行，
+ * 行框只有一行高、贴着末行摆，上一行落在裁切之外，也就是整段收起。键盘走到它时不许换行，它回到行内，环看得见。
+ * 裁切边外放 4px 给聚焦环；行距要比它大，收起的那一行才不露边
+ */
 .crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-end;
+  align-items: baseline;
+  gap: var(--sk-space-8) var(--sk-space-6);
+  height: var(--sk-lh-heading);
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+
+.crumbs:has(.crumbLink:focus-visible) {
+  flex-wrap: nowrap;
+}
+
+.crumbRoot,
+.crumbHere {
   display: flex;
   align-items: baseline;
   gap: var(--sk-space-6);
+}
+
+.crumbRoot {
+  flex: none;
+}
+
+.crumbHere {
+  min-width: 0;
+  overflow: hidden;
 }
 
 .crumbLink {
@@ -115,7 +153,7 @@
   align-items: center;
   gap: var(--sk-space-8);
   box-sizing: border-box;
-  width: 208px;
+  width: 156px;
   height: 34px;
   padding: 0 var(--sk-space-6) 0 var(--sk-space-10);
   border: 1px solid var(--sk-line);

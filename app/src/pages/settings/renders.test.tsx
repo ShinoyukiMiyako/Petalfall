@@ -154,7 +154,7 @@ describe("设置页按片订阅", () => {
     const [{ taskId }] = callsOf(ipc, "download_update");
     if (typeof taskId !== "string") throw new Error("下载命令没带 taskId");
     const about = [...document.querySelectorAll<HTMLButtonElement>('nav[aria-label="设置分区"] button')].find((b) => b.textContent?.startsWith("关于"));
-    expect([about?.getAttribute("aria-label"), about?.textContent]).toEqual(["关于，有可用更新", "关于有新版本 0.2.0"]);
+    expect([about?.getAttribute("aria-label"), about?.textContent]).toEqual(["关于，有可用更新", "关于新版 0.2.0"]);
 
     commits = 0;
     for (let i = 1; i <= 20; i++) {

@@ -28,6 +28,17 @@ describe("窗口三键的焦点环", () => {
   });
 });
 
+describe("面包屑放不下时收起「实例库」一段", () => {
+  it("整段换到上一行，行框只有一行高、贴着末行摆，上一行被裁掉；键盘走到它时不换行，回到行内", () => {
+    const crumbs = declarations(".crumbs");
+    expect(crumbs.get("flex-wrap")).toBe("wrap");
+    expect(crumbs.get("align-content")).toBe("flex-end");
+    expect(crumbs.get("height")).toBe("var(--sk-lh-heading)");
+    expect(crumbs.get("overflow")).toBe("clip");
+    expect(declarations(".crumbs:has(.crumbLink:focus-visible)").get("flex-wrap")).toBe("nowrap");
+  });
+});
+
 describe("搜索入口的按压", () => {
   it("伪输入框按下缩到 0.97，compact 档的方形图标入口缩到 0.94，都走 tap 弹簧", () => {
     expect(declarations(".search:active").get("scale")).toBe("0.97");
