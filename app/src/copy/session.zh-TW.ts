@@ -28,9 +28,9 @@ export const LAUNCH_STAGES = [
   "驗證帳號",
   "檢查 Java",
   "驗證遊戲檔案",
-  "補齊函式庫檔案",
+  "補齊程式庫檔案",
   "下載缺少的檔案",
-  "解壓縮原生函式庫",
+  "解壓縮原生程式庫",
   "產生啟動參數",
   "啟動遊戲處理程序",
   "遊戲執行中",
@@ -72,14 +72,14 @@ export const LAUNCH_COPY = {
   moving: "實例正在移動到其他遊戲目錄，完成後才能啟動",
   cloning: "正在複製此實例，完成後才能啟動",
   needsRepair: "實例需要先修復",
-  stillInstalling: "實例仍在安裝",
+  stillInstalling: "實例仍在安裝中",
   group: (name: string) => `啟動「${name}」`,
   baseBusy: (base: string, activity: BaseBlockingActivity) => `它依賴的實例「${base}」正在${BASE_ACTIVITY_LABEL[activity]}，結束後才能啟動`,
 } satisfies Copy<typeof zh.LAUNCH_COPY>;
 
 export const ADMISSION_REASON = {
   loading: (by: string) => `「${by}」正在啟動，完成後才能啟動其他實例`,
-  working_dir: (by: string) => `「${by}」正在執行，與此實例共用遊戲目錄。請為其中一個實例開啟隔離後再同時執行`,
+  working_dir: (by: string) => `「${by}」正在執行，與此實例共用遊戲目錄。請為其中一個實例開啟版本隔離後再同時執行`,
 } satisfies Copy<typeof zh.ADMISSION_REASON>;
 
 export const AVATAR_LINE = {
@@ -93,7 +93,7 @@ export const AVATAR_LINE = {
   updating: (pct: string) => `更新整合包 · ${pct}`,
   rollingBack: (pct: string) => `回復整合包 · ${pct}`,
   broken: "需要修復",
-  brokenReimport: "整合包未完成匯入，需要重新匯入",
+  brokenReimport: "整合包匯入未完成，需要重新匯入",
   brokenUnrepairable: "檔案不完整，補齊檔案也無法修復",
   brokenUnreadable: "無法讀取版本 JSON",
   playUnknown: "無法讀取上次遊玩時間",
@@ -111,9 +111,9 @@ export const APP_NOT_APPROVED = {
 
 export const MSA_CLIENT_ID_MISSING = {
   title: "此版本未內建 Microsoft 登入",
-  body: `此版本的${APP_NAME_ZH_TW}未內建 Microsoft 應用程式的 client_id，自行建置與 fork 的版本都是如此。如需登入，請在「設定 · 一般 · 進階」中填入自行註冊並獲准的 client_id。`,
-  reason: "此版本未內建 Microsoft 登入，在設定中填入 client_id 後可用",
-  onboardingReason: "此版本未內建 Microsoft 登入，請先完成精靈，再到設定中填入 client_id",
+  body: `此版本的${APP_NAME_ZH_TW}未內建 Microsoft 應用程式的 client_id，自行建置與 fork 的版本都是如此。如需登入，請在「設定 · 一般 · 進階」中填入自行註冊並獲得核准的 client_id。`,
+  reason: "此版本未內建 Microsoft 登入，在設定中填入 client_id 後即可使用",
+  onboardingReason: "此版本未內建 Microsoft 登入，請先完成首次啟動精靈，再到設定中填入 client_id",
   fixLabel: "開啟設定",
 } satisfies Copy<typeof zh.MSA_CLIENT_ID_MISSING>;
 
@@ -125,7 +125,7 @@ export const FIX_LABEL = {
   autoDefaultJava: "預設 Java 改回自動",
   relogin: "重新登入",
   retry: "重試",
-  offlineOnce: "以離線方式進入單人",
+  offlineOnce: "以離線方式進入單人遊戲",
   openGameDir: "開啟遊戲目錄",
   repair: "修復實例",
   openLogs: "完整記錄檔",
@@ -168,8 +168,8 @@ export const LAUNCH_FAILURE = {
     inUseBody: (_reason: string) => `${ALL_SOURCES_TRIED}${CAUSE_IN_LOG}檔案可能正被同時執行的遊戲佔用，請先結束其他遊戲再重試。`,
   },
   natives_in_use: {
-    title: "原生函式庫正被另一個遊戲使用",
-    body: (holder: string) => `「${holder}」正在執行，與此實例共用同一份原生函式庫，此次啟動需要更新其中的檔案。請先結束「${holder}」再啟動。`,
+    title: "原生程式庫正被另一個遊戲使用",
+    body: (holder: string) => `「${holder}」正在執行，與此實例共用同一份原生程式庫，此次啟動需要更新其中的檔案。請先結束「${holder}」再啟動。`,
   },
   disk_full: { title: "磁碟空間不足", body: (drive: string, neededBytes: number) => `${drive} 仍需 ${formatBytes(neededBytes)}。` },
   version_broken: {
@@ -180,7 +180,7 @@ export const LAUNCH_FAILURE = {
   loader_library_missing: { title: "載入器檔案遺失" },
   path_unsupported: {
     title: "路徑含有 Java 無法讀取的字元",
-    body: (char: string, path: string) => `「${char}」不在此電腦的系統編碼中，Java 無法讀取 ${path}。請變更實例名稱或更換遊戲目錄，避開該字元。`,
+    body: (char: string, path: string) => `此電腦的系統編碼不含「${char}」，Java 無法讀取 ${path}。請變更實例名稱或更換遊戲目錄，避開該字元。`,
   },
   spawn_failed: { title: "遊戲處理程序無法啟動", body: (_message: string) => CAUSE_IN_LOG },
 } satisfies Copy<typeof zh.LAUNCH_FAILURE>;
@@ -226,11 +226,11 @@ export const LAUNCH_WARNING_TEXT = {
   },
   long_player_name: {
     title: "角色名稱超過 16 個字元",
-    body: "Minecraft 1.20.3 及更新版本無法進入存檔與伺服器。請到皮膚站更換不超過 16 個字元的角色名稱。",
+    body: "Minecraft 1.20.3 及更新的版本無法進入存檔與伺服器。請到皮膚站更換為不超過 16 個字元的角色名稱。",
   },
   player_name_chars: {
     title: "角色名稱含空格或非 ASCII 字元",
-    body: "Minecraft 1.20.2 與 1.20.3 無法進入存檔與伺服器。請更換為只含英文字母、數字與底線的角色名稱：離線帳號需新增帳號，外置登入帳號需到皮膚站變更。",
+    body: "Minecraft 1.20.2 與 1.20.3 無法進入存檔與伺服器。請更換為只含英文字母、數字與底線的角色名稱：離線帳號需另外新增一個帳號，外置登入帳號需到皮膚站變更。",
   },
   assets_incomplete: {
     title: "資源檔案未下載完成",
@@ -249,7 +249,7 @@ export const LAUNCH_WARNING_TEXT = {
     body: "遊戲很可能無法進入主畫面。請調高 -Xmx，或刪除該參數並改用記憶體設定。",
   },
   auto_memory_short: {
-    title: "自動分配的記憶體可能不足",
-    body: "此實例預計所需的記憶體超過本機可分配的上限，或啟動時可用記憶體少於分配量。記憶體不足時可能出現卡頓或崩潰。請關閉部分程式或減少模組。如使用 32 位元 Java，請更換為 64 位元。",
+    title: "自動配置的記憶體可能不足",
+    body: "此實例預計所需的記憶體超過本機可配置的上限，或啟動時可用記憶體少於配置量。記憶體不足時可能出現卡頓或崩潰。請關閉部分程式或減少模組。如使用 32 位元 Java，請更換為 64 位元。",
   },
 } satisfies Copy<typeof zh.LAUNCH_WARNING_TEXT>;

@@ -34,29 +34,29 @@ export const CRASH_CATEGORY_TEXT = {
   manual_debug_crash: {
     label: "手動觸發",
     title: "你認真的嗎...?",
-    explain: "此崩潰由按住 F3+C 十秒手動觸發，遊戲本身沒有問題。",
+    explain: "此次崩潰是按住 F3+C 十秒手動觸發的，遊戲本身沒有問題。",
   },
   java_version_mismatch: {
     label: "Java 版本不相符",
     title: "Java 版本與遊戲或模組不相符",
-    explain: (currentJava, requiredJava) => `本次使用的是 Java ${currentJava}，記錄檔中有內容需要 Java ${requiredJava}。`,
+    explain: (currentJava, requiredJava) => `本次使用的是 Java ${currentJava}，記錄檔顯示有內容需要 Java ${requiredJava}。`,
   },
   out_of_memory: {
     label: "記憶體不足",
     title: "遊戲記憶體不足",
-    explain: (maxMemoryMb) => `本次的最大記憶體為 ${formatMemory(maxMemoryMb)}，記錄檔中出現了記憶體耗盡。`,
+    explain: (maxMemoryMb) => `本次的最大記憶體為 ${formatMemory(maxMemoryMb)}，記錄檔顯示記憶體已耗盡。`,
   },
   dependency_version_mismatch: {
     label: "前置版本不相符",
     title: "前置模組版本不相符",
-    explain: "記錄檔中有前置模組已安裝，但版本不相符。",
-    explainNamed: (mod) => `記錄檔指向 ${mod} 已安裝，但版本不相符。`,
+    explain: "記錄檔顯示有前置模組已安裝，但版本不相符。",
+    explainNamed: (mod) => `記錄檔顯示 ${mod} 已安裝，但版本不相符。`,
   },
   missing_dependency: {
     label: "缺少前置",
     title: "缺少前置模組",
-    explain: "記錄檔中有模組缺少前置，或前置版本不符合要求。",
-    explainNamed: (mod) => `記錄檔指向缺少 ${mod}。`,
+    explain: "記錄檔顯示有模組缺少前置，或前置版本不符合要求。",
+    explainNamed: (mod) => `記錄檔顯示缺少 ${mod}。`,
   },
   mixin_failure: {
     label: "Mixin 注入失敗",
@@ -66,25 +66,25 @@ export const CRASH_CATEGORY_TEXT = {
   duplicate_mod: {
     label: "重複的模組",
     title: "同一個模組安裝了多份",
-    explain: (mod) => `記錄檔指向 ${mod} 有多個檔案。請只保留一個版本。`,
+    explain: (mod) => `記錄檔顯示 ${mod} 有多個檔案。請只保留一個版本。`,
   },
   missing_language_provider: {
     label: "缺少語言支援",
-    title: "模組需要的語言支援程式庫未安裝",
-    explain: "記錄檔指向有模組缺少語言支援程式庫。",
-    explainForgeBuiltin: (provider) => `記錄檔指向有模組是為另一個版本的 Forge 製作的，該模組需要 ${provider}。`,
-    explainNamed: (provider) => `記錄檔指向缺少語言支援程式庫 ${provider}。該程式庫本身也是一個模組。`,
+    title: "未安裝模組所需的語言支援程式庫",
+    explain: "記錄檔顯示有模組缺少語言支援程式庫。",
+    explainForgeBuiltin: (provider) => `記錄檔顯示有模組是為另一個版本的 Forge 製作的，該模組需要 ${provider}。`,
+    explainNamed: (provider) => `記錄檔顯示缺少語言支援程式庫 ${provider}。該程式庫本身也是一個模組。`,
   },
   game_version_mismatch: {
     label: "版本不符",
-    title: "模組需要其他遊戲或載入器版本",
-    explain: "記錄檔中有模組不支援目前的遊戲版本或載入器版本。",
-    explainNamed: (mod) => `記錄檔指向 ${mod} 需要另一個版本的 Minecraft 或載入器。`,
+    title: "模組需要其他版本的遊戲或載入器",
+    explain: "記錄檔顯示有模組不支援目前的遊戲版本或載入器版本。",
+    explainNamed: (mod) => `記錄檔顯示 ${mod} 需要另一個版本的 Minecraft 或載入器。`,
   },
   optifine_incompatible: {
     label: "OptiFine 不相容",
     title: "OptiFine 與目前的載入器不相容",
-    explain: "記錄檔指向 OptiFine 與此實例的載入器版本不相符。OptiFine 只支援特定版本的 Forge，在 Fabric 與 Quilt 上還需另外安裝轉接模組。",
+    explain: "記錄檔顯示 OptiFine 與此實例的載入器版本不相符。OptiFine 只支援特定版本的 Forge，在 Fabric 與 Quilt 上還需另外安裝轉接模組。",
   },
   native_library_missing: {
     label: "缺少原生程式庫",
@@ -110,7 +110,7 @@ export const CRASH_CATEGORY_TEXT = {
   loopback_unavailable: {
     label: "本機連線失敗",
     title: "Java 無法建立本機連線",
-    explain: `使用網路的模組無法啟動。從 AI 工具、封裝版終端機等封裝應用程式中啟動${APP_NAME_ZH_TW}時，寫入暫存目錄的檔案將被系統重新導向，Java 無法連線至自身。請從「開始」功能表直接開啟${APP_NAME_ZH_TW}後重試，或將環境變數 TEMP 變更到 AppData 之外。安全性軟體攔截時也會出現此問題。`,
+    explain: `使用網路的模組無法啟動。從 AI 工具、封裝版終端機等已封裝的應用程式中啟動${APP_NAME_ZH_TW}時，寫入暫存目錄的檔案將被系統重新導向，Java 無法連線至自身。請從「開始」功能表直接開啟${APP_NAME_ZH_TW}後重試，或將環境變數 TEMP 變更為 AppData 以外的位置。遭安全性軟體封鎖時也會出現此問題。`,
   },
   jvm_args_invalid: {
     label: "JVM 參數有誤",
@@ -175,5 +175,5 @@ export const DIAG_BUNDLE_COPY = {
 
 export const DIAG_BUNDLE_EXPORTED = {
   title: "已匯出診斷包",
-  skipped: (n) => `有 ${n} 項未能收入，原因請見診斷包內的 summary.txt`,
+  skipped: (n) => `有 ${n} 項未能納入，原因請見診斷包內的 summary.txt`,
 } satisfies Copy<typeof zh.DIAG_BUNDLE_EXPORTED>;

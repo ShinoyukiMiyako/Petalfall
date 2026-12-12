@@ -22,12 +22,12 @@ it("全部取消的正文按新建、修复与下载挑", () => {
 });
 
 it("关闭确认：一局不写局数，全是下载才说下载，几句直接相接", () => {
-  expect(CONFIRM_COPY.closeWithSessions(1)).toBe(`遊戲將繼續執行。遊戲結束前重新開啟${APP_NAME_ZH_TW}可重新連接此次遊戲，否則此次遊戲的遊玩時間與崩潰診斷將不會記錄。`);
+  expect(CONFIRM_COPY.closeWithSessions(1)).toBe(`遊戲將繼續執行。遊戲結束前重新開啟${APP_NAME_ZH_TW}可重新連接本次遊戲，否則不會記錄本次遊戲的遊玩時間與崩潰診斷。`);
   expect(CONFIRM_COPY.closeBody([CONFIRM_COPY.closeWithTasks(2, 2), CONFIRM_COPY.closeWithTasks(3, 1)])).toBe(
     "仍有 2 個下載未完成，關閉後將中斷。下次開啟時可重試。仍有 3 個任務未完成，關閉後將中斷。下次開啟時可重試。",
   );
 });
 
 it("切不到目录的原因：先说进行中的游戏与下载", () => {
-  expect([gameDirSwitchReason(true, false), gameDirSwitchReason(false, false), gameDirSwitchReason(false, true)]).toEqual(["有遊戲或下載正在進行，結束後才能切換", "無法存取此位置，無法切換", undefined]);
+  expect([gameDirSwitchReason(true, false), gameDirSwitchReason(false, false), gameDirSwitchReason(false, true)]).toEqual(["有遊戲或下載正在進行，結束後才能切換", "無法存取此位置，不能切換", undefined]);
 });

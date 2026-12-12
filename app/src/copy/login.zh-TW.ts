@@ -12,7 +12,7 @@ export const DEVICE_DIALOG_COPY = {
   accountLine: `${ACCOUNT_KIND_COPY.microsoft} · ${MICROSOFT_LOGIN_COPY.setCurrent}`,
   codeLabel: (code: string) => `登入代碼 ${code}`,
   remaining: "代碼剩餘有效時間",
-  scamNote: "僅在自己點選登入後輸入此代碼。他人提供的登入代碼均為詐騙。",
+  scamNote: "請只在自己點選登入後輸入此代碼。他人提供的登入代碼都是詐騙。",
   close: "關閉",
   copied: "已複製",
   cancelLogin: "取消登入",
@@ -32,7 +32,7 @@ export const OFFLINE_DIALOG_COPY = {
 } satisfies Copy<typeof zh.OFFLINE_DIALOG_COPY>;
 
 export const LOGIN_ERROR = {
-  close: "無法關閉登入視窗",
+  close: "無法關閉登入對話方塊",
   openPage: "無法開啟網頁",
   probe: "無法連線至外置登入伺服器",
 } satisfies Copy<typeof zh.LOGIN_ERROR>;
@@ -47,5 +47,5 @@ export const AUTHLIB_DIALOG_COPY = {
   showPassword: "顯示密碼",
   profiles: "選擇一個角色",
   profileHint: (server: string) => `此帳號在 ${server} 上有多個角色，請選擇進入遊戲時使用的角色`,
-  changeServer: "變更伺服器",
+  changeServer: "更換伺服器",
 } satisfies Copy<typeof zh.AUTHLIB_DIALOG_COPY>;

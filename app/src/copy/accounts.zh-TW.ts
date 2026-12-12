@@ -14,7 +14,7 @@ export const ACCOUNT_KIND_COPY = {
 // ---------------------------------------------------------------- 登录
 
 export const MICROSOFT_LOGIN_COPY = {
-  fetching: "正在向 Microsoft 取得登入代碼…",
+  fetching: "正在從 Microsoft 取得登入代碼…",
   stepOpen: "開啟驗證頁面",
   copyLink: "複製連結",
   stepCode: "輸入下方的代碼",
@@ -24,13 +24,13 @@ export const MICROSOFT_LOGIN_COPY = {
   expired: "代碼已過期",
   reacquire: "重新取得代碼",
   success: (name: string) => `已登入 ${name}`,
-  updated: (name: string) => `已更新 ${name} 的登入`,
+  updated: (name: string) => `已更新 ${name} 的登入資訊`,
   setCurrent: "已設為目前帳號",
   done: "完成",
   cancel: "取消",
 } satisfies Copy<typeof zh.MICROSOFT_LOGIN_COPY>;
 
-const FINISH_SETUP_FIRST = "請先完成精靈，再到設定中填寫或更換。";
+const FINISH_SETUP_FIRST = "請先完成首次啟動精靈，再到設定中填寫或更換。";
 
 export const MICROSOFT_FAILURE_COPY = {
   action: {
@@ -53,7 +53,7 @@ export const MICROSOFT_FAILURE_COPY = {
     body: (xerr: number | null) => (xerr === null ? "請先在 Xbox 官方網站完成身分驗證，然後重試。" : `請先在 Xbox 官方網站完成身分驗證，然後重試（XErr ${xerr}）。`),
   },
   banned: { title: "此 Xbox 帳號已遭停權", body: "無法使用此帳號登入 Minecraft（XErr 2148916227）。" },
-  noMinecraft: { title: "此帳號沒有 Minecraft", body: "找不到 Minecraft Java 版的購買記錄或遊戲個人檔案。如已購買，請先在官方啟動器中建立一次個人檔案。" },
+  noMinecraft: { title: "此帳號沒有 Minecraft", body: "找不到 Minecraft Java 版的購買記錄或遊戲個人檔案。如已購買，請先在官方啟動器中建立遊戲個人檔案。" },
   serviceUnavailable: { title: "Microsoft 登入服務暫時無法使用", body: "Microsoft 服務發生故障，並非帳號或網路問題。請稍後重試。" },
   other: { title: "Microsoft 登入失敗", body: (message: string, code: string) => `${message}（${code}）` },
   finishSetupFirst: (body: string | null) => (body === null ? FINISH_SETUP_FIRST : `${body}${FINISH_SETUP_FIRST}`),
@@ -78,7 +78,7 @@ export const AUTHLIB_COPY = {
   network: "網路連線失敗",
   retry: "重試",
   pickProfile: "使用此角色",
-  noProfile: { title: "此帳號下尚無角色", body: "請先在皮膚站建立一個角色，然後再登入。" },
+  noProfile: { title: "此帳號尚無角色", body: "請先在皮膚站建立一個角色，然後再登入。" },
 } satisfies Copy<typeof zh.AUTHLIB_COPY>;
 
 export const NO_ACCOUNT_COPY = {
