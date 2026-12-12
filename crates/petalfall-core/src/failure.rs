@@ -71,7 +71,8 @@ pub enum FailureReason {
         dir: PathBuf,
         reason: ForeignUnsupportedReason,
     },
-    /// 其余错误：连同原因链的原文。
+    /// 其余错误：连同原因链的原文。原文多是中文，只有简体中文界面照写，别的语言请用户看启动器日志，所以交出它的
+    /// 地方都要把它写进日志。
     #[error("{text}")]
     Other { text: String },
 }
