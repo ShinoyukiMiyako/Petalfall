@@ -435,7 +435,7 @@ describe("全站文案表", () => {
   const files = Object.keys(COPY_SOURCES).sort();
 
   it("收齐了公共文案与各页、各流程的文案表", () => {
-    for (const file of ["./flows.ts", "./common.ts", "./session.ts", "./crash.ts", "./tasks.ts", "./notices.ts", "./accounts.ts", "./instance-state.ts", "./shell.ts", "./settings.ts", "./pack-follow.ts", "../pages/instance/copy.ts", "../pages/home/copy.ts", "../pages/discover/copy.ts", "../pages/settings/copy.ts", "../flows/create-instance/copy.ts"])
+    for (const file of ["./flows.ts", "./common.ts", "./session.ts", "./crash.ts", "./tasks.ts", "./notices.ts", "./accounts.ts", "./instance-state.ts", "./shell.ts", "./settings.ts", "./pack-follow.ts", "../pages/instance/overview-copy.ts", "../pages/instance/mods-copy.ts", "../pages/instance/logs-copy.ts", "../pages/home/copy.ts", "../pages/discover/copy.ts", "../pages/settings/general-copy.ts", "../pages/settings/game-copy.ts", "../flows/create-instance/copy.ts"])
       expect(files).toContain(file);
     expect(files.filter((f) => /\.test\.tsx?$|\.gallery\.tsx$|\/ipc\/mock\//.test(f))).toEqual([]);
     expect(files).toContain("../shell/shell.tsx");
