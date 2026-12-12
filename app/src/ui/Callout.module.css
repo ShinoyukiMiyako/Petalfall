@@ -41,6 +41,7 @@
   font-size: var(--sk-fs-small);
   line-height: var(--sk-lh-small);
   color: var(--sk-text-2);
+  overflow-wrap: anywhere;
 }
 
 /* 后端原文不截断：被省略号吞掉的往往正是原因本身，逐条说明还会整条消失 */
