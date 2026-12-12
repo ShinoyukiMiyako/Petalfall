@@ -12,7 +12,7 @@ describe("英文界面的 Java 与依赖版本文案", () => {
 
   it("缺少的主版本用 and 连成一串", () => {
     expect(joinMajors([8])).toBe("Java 8");
-    expect(JAVA_COPY.missingManual(joinMajors([25, 8]))).toBe("Missing Java 25 and Java 8. Affected instances will fail to launch. Download what's missing below, or turn on “Download Java automatically”.");
+    expect(JAVA_COPY.missingManual(joinMajors([25, 8]))).toBe("Missing Java 25 and Java 8. Affected instances will fail to launch. Download manually below, or turn on “Download Java automatically”.");
   });
 
   it("依赖版本的使用者：一个、两个直接写名字，更多时写前两个与其余个数", () => {

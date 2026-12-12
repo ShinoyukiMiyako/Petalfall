@@ -23,8 +23,8 @@ it("将写入的设置按种类写出取值，开关写 On、Off，参数原样�
 });
 
 it("实例与设置的个数分单复数", () => {
-  expect(LAUNCHER_SETTINGS_COPY.writes(1)).toBe("1 setting to write");
-  expect(LAUNCHER_SETTINGS_COPY.writes(3)).toBe("3 settings to write");
-  expect(LAUNCHER_SETTINGS_COPY.applied(1)).toBe("Settings written to 1 instance");
-  expect(LAUNCHER_SETTINGS_COPY.applied(2)).toBe("Settings written to 2 instances");
+  expect(LAUNCHER_SETTINGS_COPY.writes(1)).toBe("1 setting to apply");
+  expect(LAUNCHER_SETTINGS_COPY.writes(3)).toBe("3 settings to apply");
+  expect(LAUNCHER_SETTINGS_COPY.applied(1)).toBe("Settings applied to 1 instance");
+  expect(LAUNCHER_SETTINGS_COPY.applied(2)).toBe("Settings applied to 2 instances");
 });
