@@ -17,7 +17,15 @@ use std::sync::{Arc, Mutex};
 use petalfall_core::folders::{same_path, validate_game_dir};
 use petalfall_core::instance_install::{SpecSource, UnknownLoader, UnrepairableKind};
 use petalfall_core::{
-    is_safe_instance_id, BackupKind, BrokenReason, CoreError, CoverBackground, CoverImageSlot, DeletionPreview, Disposer, EventSink, FileFault, GameSessions, IncompleteKind, IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent, InstanceError, InstanceInstallOutcome, InstanceRequest, InstanceSummary, InstanceVersion, IsolationOverride, JavaSelection, LevelInfo, LoaderChoice, LoaderKind, ManifestOverview, MarkerError, MarkerSettlement, MoveFollowUp, MoveFollowUpReason, MoveOutcome, MovePreview, MoveRecovery, MoveRequest, PackEntry, Petalfall, Platform, PlaySummary, Readable, RecycleBin, RepairOutcome, Resolution, TemplateInfo, TemplateOutcome, TemplateSkip, TextureService, VersionSettings, WorldBackup, WorldBackupList, WorldEntry, WorldScope,
+    is_safe_instance_id, BackupKind, BrokenReason, CoreError, CoverBackground, CoverImageSlot,
+    DeletionPreview, Disposer, EventSink, FileFault, GameSessions, IncompleteKind,
+    IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent, InstanceError,
+    InstanceInstallOutcome, InstanceRequest, InstanceSummary, InstanceVersion, IsolationOverride,
+    JavaSelection, LevelInfo, LoaderChoice, LoaderKind, ManifestOverview, MarkerError,
+    MarkerSettlement, MoveFollowUp, MoveFollowUpReason, MoveOutcome, MovePreview, MoveRecovery,
+    MoveRequest, PackEntry, Petalfall, Platform, PlaySummary, Readable, RecycleBin, RepairOutcome,
+    Resolution, TemplateInfo, TemplateOutcome, TemplateSkip, TextureService, VersionSettings,
+    WorldBackup, WorldBackupList, WorldEntry, WorldScope,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

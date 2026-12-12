@@ -203,8 +203,6 @@ export function errorRecord(error: unknown): { code: string; message: string } {
     if (inUse !== null) return { code: error.code, message: inUse };
     const fileUnavailable = packFileUnavailableReason(error);
     if (fileUnavailable !== null) return { code: error.code, message: fileUnavailable };
-    const foreign = foreignReason(error);
-    if (foreign !== null) return { code: error.code, message: foreign };
     return { code: error.code, message: error.message };
   }
   if (error instanceof Error) return { code: UNKNOWN_ERROR_CODE, message: error.message };

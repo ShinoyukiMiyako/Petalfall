@@ -579,7 +579,9 @@ mod tests {
             too_new(None),
             DataRootRefusal::Unreadable {
                 path: stamp.clone(),
-                reason: "expected value at line 1 column 1".to_owned(),
+                reason: StampProblem::NotJson {
+                    error: "expected value at line 1 column 1".to_owned(),
+                },
             },
             DataRootRefusal::NotRecorded {
                 path: stamp,
@@ -632,10 +634,10 @@ mod tests {
     /// 预发布标识是 dev 的叫 preview（见 app/scripts/build-info.mjs）。
     #[test]
     fn channel_labels_match_the_frontend_release_channel_labels() {
-        let common = include_str!("../../src/copy/common.ts").replace("\r\n", "\n");
+        let common = include_str!("../../src/copy/common.zh-CN.ts").replace("\r\n", "\n");
         let (_, table) = common
             .split_once("export const RELEASE_CHANNEL_LABEL")
-            .expect("common.ts 里没有 RELEASE_CHANNEL_LABEL");
+            .expect("common.zh-CN.ts 里没有 RELEASE_CHANNEL_LABEL");
         let (table, _) = table
             .split_once("};")
             .expect("RELEASE_CHANNEL_LABEL 没有收尾");
