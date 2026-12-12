@@ -11,6 +11,10 @@ const MAX_WORKERS = Math.max(1, Math.floor(availableParallelism() / 2));
 // 所以按文件给足余量，真卡死的用例照样在这个上限失败。文件首部写 `// @module-tag heavy-page` 启用。
 const HEAVY_PAGE_TEST_TIMEOUT_MS = 30_000;
 
+// 项目自带的进程数优先于命令行的 --maxWorkers，各项目从根配置继承到 MAX_WORKERS 的话，CI 为内存上限给的
+// --maxWorkers=8 就不起作用，也不报错。项目里写 0 等于没设，vitest 改用根配置的值，命令行给的正写在那里。
+const USE_ROOT_WORKERS = 0;
+
 /** 只在某一种界面语言下跑的测试文件：文件名在 .test 之前写上语言标签，例如 copy.en-US.test.ts。 */
 const testsFor = (language: string) => `src/**/*.${language}.test.{ts,tsx}`;
 
@@ -30,10 +34,11 @@ export default defineConfig({
           include: ["src/**/*.test.{ts,tsx}", "scripts/*.test.ts"],
           exclude: [testsFor("en-US"), testsFor("zh-TW")],
           provide: { uiLanguage: "zh-CN" },
+          maxWorkers: USE_ROOT_WORKERS,
         },
       },
-      { extends: true, test: { name: "en-US", include: [testsFor("en-US")], provide: { uiLanguage: "en-US" } } },
-      { extends: true, test: { name: "zh-TW", include: [testsFor("zh-TW")], provide: { uiLanguage: "zh-TW" } } },
+      { extends: true, test: { name: "en-US", include: [testsFor("en-US")], provide: { uiLanguage: "en-US" }, maxWorkers: USE_ROOT_WORKERS } },
+      { extends: true, test: { name: "zh-TW", include: [testsFor("zh-TW")], provide: { uiLanguage: "zh-TW" }, maxWorkers: USE_ROOT_WORKERS } },
     ],
     css: { modules: { classNameStrategy: "stable" } },
     restoreMocks: true,
