@@ -1509,6 +1509,31 @@
   min-width: 0;
 }
 
+/*
+ * 英文与繁体的说明比简体长，一行截断会丢掉后半句：折行写全，行上下补回单行时 52 高里留出的空。
+ * 按钮也长，一行有两三个时会把文字挤成一竖条：文字至少留 150，放不下的按钮整组换到下一行、靠右。
+ */
+.fixRow .row:is(:lang(en), :lang(zh-TW)) {
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  row-gap: var(--sk-space-6);
+  padding: var(--sk-space-4) 0;
+}
+
+.fixRow .rowMain:is(:lang(en), :lang(zh-TW)) {
+  flex-basis: 150px;
+}
+
+.fixRow .rowSub:is(:lang(en), :lang(zh-TW)) {
+  white-space: normal;
+}
+
+.fixRow .rowActions:is(:lang(en), :lang(zh-TW)) {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
 .fixIcon {
   display: inline-flex;
   flex: none;
@@ -1602,6 +1627,11 @@
   color: var(--sk-text-2);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
+}
+
+/* 繁体的来源名最长七个字，按它留宽，几行路径才对得齐 */
+.scanKind:lang(zh-TW) {
+  min-width: 7.5em;
 }
 
 /* 中间省略：目录部分先缩并出省略号，文件名尽量留全 */
