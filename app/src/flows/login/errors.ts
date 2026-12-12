@@ -1,8 +1,8 @@
 // 外置登录的错误归类：探测服务器与登录两步各自要把后端错误码翻成弹窗里的原位提示。
-// 流程层不引用 ipc：错误码与原文经 state/errors 取，附加字段（detail）按结构读取。
+// 流程层不引用 ipc：错误码与正文经 state/errors 取，附加字段（detail）按结构读取。
 
 import { AUTHLIB_COPY } from "../../copy/flows";
-import { errorRecord } from "../../state/errors";
+import { errorRecord, errorText } from "../../state/errors";
 import { AUTHLIB_DIALOG_COPY } from "../../copy/login";
 
 function detailOf(error: unknown): unknown {
@@ -23,8 +23,7 @@ export interface InlineProblem {
 
 /** 探测服务器失败里能原位提示的四种：连不上、服务器故障、不是外置登录服务器、地址无效。其余为 null，交给外层统一处理。 */
 export function probeProblem(error: unknown): InlineProblem | null {
-  const { code, message } = errorRecord(error);
-  switch (code) {
+  switch (errorRecord(error).code) {
     case "Http":
       return AUTHLIB_COPY.unreachable;
     case "ServiceUnavailable":
@@ -32,7 +31,7 @@ export function probeProblem(error: unknown): InlineProblem | null {
     case "NotYggdrasilServer":
       return AUTHLIB_COPY.notYggdrasil;
     case "invalid_argument":
-      return { title: AUTHLIB_DIALOG_COPY.invalidUrl, body: message };
+      return { title: AUTHLIB_DIALOG_COPY.invalidUrl, body: errorText(error) };
     default:
       return null;
   }
@@ -51,14 +50,14 @@ export type LoginProblem =
 
 /** 登录失败里能原位提示的；不是认证服务器给出的错误为 null，交给外层统一处理。 */
 export function loginProblem(error: unknown): LoginProblem | null {
-  const { code, message } = errorRecord(error);
+  const { code } = errorRecord(error);
   if (code === "Yggdrasil" && detailField(error, "error") === "ForbiddenOperationException") return { kind: "credentials" };
   if (code === "Http") return { kind: "network" };
   if (code === "ServiceUnavailable") return { kind: "service_down" };
   if (code === "YggdrasilNoProfile") return { kind: "no_profile" };
   if (code !== "Yggdrasil") return null;
   const serverMessage = detailField(error, "error_message");
-  return { kind: "rejected", message: serverMessage === null ? message : serverMessage };
+  return { kind: "rejected", message: serverMessage === null ? errorText(error) : serverMessage };
 }
 
 /** 地址的规范写法：去掉首尾空白，没写协议时补 https://。 */
