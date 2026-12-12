@@ -23,7 +23,7 @@ interface Literal {
 /** 字面量是这些调用的第一个参数：给开发者看的，到不了界面。 */
 const DEVELOPER_TEXT = /(?:new Error|console\.\w+)\(\s*$/;
 
-/** 取出源码里全部字符串字面量的正文（单引号、双引号与模板字符串，含插值里嵌套的字面量）和紧跟在 > 后的中文 JSX 文本，跳过注释与正则。 */
+/** 取出源码里全部字符串字面量的正文（单引号、双引号与模板字符串，含插值里嵌套的字面量）和含中文的 JSX 文本，跳过注释与正则。 */
 function stringLiterals(source: string): Literal[] {
   const found: Literal[] = [];
   let pos = 0;
@@ -121,9 +121,10 @@ function stringLiterals(source: string): Literal[] {
         skipRegex();
         continue;
       }
-      if (ch === ">" && JSX_TEXT_START.test(source.slice(pos + 1))) {
-        const start = pos + 1;
-        pos = jsxTextEnd(start);
+      // 注释、引号与正则都整段跳过了，代码里再碰到中文就是 JSX 文本。它可能以字母、数字开头，也可能接在插值后面，从上一个标签或插值的结尾取起
+      if (CJK.test(ch)) {
+        const start = Math.max(source.lastIndexOf(">", pos), source.lastIndexOf("}", pos)) + 1;
+        pos = jsxTextEnd(pos);
         found.push({ line: lineAt(start), text: source.slice(start, pos).trim() });
         continue;
       }
@@ -151,9 +152,6 @@ function stringLiterals(source: string): Literal[] {
   code(false);
   return found;
 }
-
-/** > 之后紧跟中文：这是 JSX 文本。代码里 > 右边不会是中文。 */
-const JSX_TEXT_START = /^\s*[㐀-鿿]/;
 
 const CJK = /[㐀-鿿]/;
 
@@ -372,12 +370,14 @@ describe("文案字面量的提取", () => {
     expect(stringLiterals(source).map((l) => l.text)).toEqual(["", "甲", "乙", "丙"]);
   });
 
-  it("取出紧跟在 > 后的中文 JSX 文本，到下一个标签或插值为止；箭头与比较不算", () => {
-    const source = ["const a = <p>已就绪 ，下次启动生效</p>;", "const b = <p className=\"x\">", "  还有 {n} 个</p>;", "const c = (n: number) => n > 1;"].join("\n");
+  it("取出含中文的 JSX 文本，到两侧的标签或插值为止，以字母开头或接在插值后面的也算；箭头与比较不算", () => {
+    const source = ["const a = <p>已就绪 ，下次启动生效</p>;", "const b = <p className=\"x\">", "  还有 {n} 个</p>;", "const c = (n: number) => n > 1;", "const d = <b>Mod 列表</b>;"].join("\n");
     expect(stringLiterals(source)).toEqual([
       { line: 1, text: "已就绪 ，下次启动生效" },
       { line: 2, text: "x" },
       { line: 2, text: "还有" },
+      { line: 3, text: "个" },
+      { line: 5, text: "Mod 列表" },
     ]);
   });
 
