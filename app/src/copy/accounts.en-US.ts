@@ -19,7 +19,7 @@ export const MICROSOFT_LOGIN_COPY = {
   copyLink: "Copy link",
   stepCode: "Enter the code below",
   copyAndOpen: "Copy and open page",
-  waiting: "Waiting for you to finish in the browser…",
+  waiting: "Waiting for sign-in to finish in the browser…",
   expiresIn: (remainingMs: number) => `Expires in ${formatElapsed(remainingMs)}`,
   expired: "Code expired",
   reacquire: "Get a new code",

@@ -7,7 +7,7 @@ import type * as zh from "./memory.zh-CN";
 export const MEMORY_BASIS_COPY = {
   loaderVersion: (loader: string, mcVersion: string) => `${loader} ${mcVersion}`,
   mods: (count: number) => (count === 1 ? "1 mod" : `${count} mods`),
-  modpack: (mb: number) => `modpack suggests ${formatMemory(mb)}`,
+  modpack: (mb: number) => `Modpack suggests ${formatMemory(mb)}`,
   distantHorizons: "Distant Horizons",
   summary: (parts: readonly string[], mb: number) => `${parts.join(" · ")}, ${formatMemory(mb)} recommended`,
   summaryBare: (mb: number) => `${formatMemory(mb)} recommended`,

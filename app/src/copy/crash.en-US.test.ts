@@ -12,8 +12,8 @@ describe("崩溃诊断的英文句子", () => {
   it("线索嵌进句子时换成带冠词的词组，不照搬大写开头的标签", () => {
     expect(pointTo("java_version_mismatch")).toBe("The log points to a Java version mismatch");
     expect(pointTo("out_of_memory", "missing_dependency")).toBe("The log points to an out-of-memory error and a missing dependency");
-    expect(pointTo("mixin_failure", "duplicate_mod", "graphics_driver")).toBe("The log points to a failed Mixin injection, a duplicate mod, and the graphics driver");
-    expect(pointTo("mixin_failure", "duplicate_mod", "graphics_driver", "corrupted_jar")).toBe("The log points to a failed Mixin injection, a duplicate mod, and 2 more");
+    expect(pointTo("mixin_failure", "duplicate_mod", "graphics_driver")).toBe("The log points to a failed Mixin injection, a duplicate mod and the graphics driver");
+    expect(pointTo("mixin_failure", "duplicate_mod", "graphics_driver", "corrupted_jar")).toBe("The log points to a failed Mixin injection, a duplicate mod and 2 more");
   });
 
   it("只有退出码兜底时说退出码指向", () => {
@@ -33,7 +33,7 @@ describe("崩溃诊断的英文句子", () => {
     expect(dependency(BLANK)).toBe("The log shows a mod whose dependency is missing or doesn't meet the version requirement.");
     const library = CRASH_CATEGORY.missing_language_provider.explain;
     expect(library({ ...BLANK, detail: "javafml" })).toBe("The log indicates that a mod was made for a different version of Forge. That mod needs javafml.");
-    expect(library({ ...BLANK, detail: "kotlinforforge" })).toBe("The log indicates that the language library kotlinforforge is missing. The library is itself a mod.");
+    expect(library({ ...BLANK, detail: "kotlinforforge" })).toBe("The log indicates that the language provider kotlinforforge is missing. The provider is itself a mod.");
   });
 
   it("进程异常退出：错误头里的异常码优先于退出码 1，认得的才带短语", () => {

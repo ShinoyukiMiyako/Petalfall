@@ -20,7 +20,7 @@ export const TASKS_COPY = {
     waiting: "Waiting to start",
     idle: "All downloads are complete",
     remaining: (bytes, eta) => `${bytes} left · ${eta}`,
-    idleSub: "The next task's throughput is charted here",
+    idleSub: "Throughput will be charted here once a new task starts",
     downloaded: "Downloaded",
     processed: "Processed",
     batchTotal: "Batch total",
@@ -31,7 +31,7 @@ export const TASKS_COPY = {
     title: "Parallel slots",
     subtitle: `Up to ${MAX_PARALLEL_TASKS} tasks run at a time`,
     idle: "Idle",
-    queued: (count) => (count === 1 ? "1 more task queued. It starts when a slot frees up" : `${count} more tasks queued. They start in the order added as slots free up`),
+    queued: (count) => (count === 1 ? "1 more task queued, starting when a slot frees up" : `${count} more tasks queued, starting in order as slots free up`),
     none: "No queued tasks",
     progressLabel: (title) => `Progress: ${title}`,
   },
@@ -75,7 +75,7 @@ export const TASKS_COPY = {
     soon: "almost done",
     seconds: (n) => `about ${n} sec`,
     minutes: (n) => `about ${n} min`,
-    overHour: "over 1 hour",
+    overHour: "over 1 hr",
   },
 
   took: {
