@@ -8,6 +8,7 @@ import { LayoutGroup, motion, type Transition } from "framer-motion";
 import { useMemo, useState } from "react";
 import { Icon } from "../../art/Icon";
 import { hueOf } from "../../art/illustrations/seed";
+import { compareText } from "../../lib/i18n";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { springs } from "../../lib/motion";
 import { useModChangelog, type UpdateCandidate } from "../../state/queries/instance";
@@ -56,7 +57,7 @@ export function UpdatePreviewModal({ open, queryId, rows, lock, onClose, onConfi
           if (row.update === null) throw new Error(`更新预览只列可更新的 Mod，${row.fileName} 没有可用的更新`);
           return { row, candidate: row.update };
         })
-        .sort((a, b) => a.row.name.localeCompare(b.row.name, "zh-CN") || a.row.fileName.localeCompare(b.row.fileName)),
+        .sort((a, b) => compareText(a.row.name, b.row.name) || a.row.fileName.localeCompare(b.row.fileName)),
     [rows],
   );
   // 记没勾的而不是勾了的：打开时默认全选，打开期间重查出来的新可更新项也按勾选算

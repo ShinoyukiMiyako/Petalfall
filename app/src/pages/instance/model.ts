@@ -8,6 +8,7 @@ import { samePath } from "../../domain/paths";
 import { bestLocalRuntime, isHeapReserveFailure, javaMajorFromDetail, memoryLowerTarget, memoryTarget } from "../../domain/rules";
 import type { LaunchAdmission, Task, TaskError, TaskStatus } from "../../domain/types";
 import type { LaunchView, LaunchViewKind } from "../../launch/launchView";
+import { compareText } from "../../lib/i18n";
 import type { FinishedItem } from "../../lib/progress-display";
 import type { GpuAdaptersDto, JavaInstallationDto } from "../../state/queries/catalog";
 import { sameAdmission } from "../../state/selectors";
@@ -541,7 +542,7 @@ export function modRows(mods: readonly InstalledMod[], updates: readonly UpdateC
       pack: null,
     };
   });
-  return rows.sort((a, b) => a.name.localeCompare(b.name, "zh-CN") || a.fileName.localeCompare(b.fileName));
+  return rows.sort((a, b) => compareText(a.name, b.name) || a.fileName.localeCompare(b.fileName));
 }
 
 /**
@@ -661,14 +662,14 @@ export function adjustModSort(previous: TableSort, next: TableSort): TableSort {
 /** 列表排序：名称、来源、启用状态按文本比，同值按名称；安装时间按时刻比，同一时刻按名称（再按文件名）升序。 */
 export function sortRows(rows: readonly ModRow[], sort: TableSort): ModRow[] {
   const dir = sort.direction === "asc" ? 1 : -1;
-  const byName = (a: ModRow, b: ModRow) => a.name.localeCompare(b.name, "zh-CN") || a.fileName.localeCompare(b.fileName);
+  const byName = (a: ModRow, b: ModRow) => compareText(a.name, b.name) || a.fileName.localeCompare(b.fileName);
   if (sort.key === "installed") return [...rows].sort((a, b) => dir * (a.addedAt - b.addedAt) || byName(a, b));
   const key = (r: ModRow): string => {
     if (sort.key === "source") return r.platform === null ? "~" : r.platform;
     if (sort.key === "enabled") return r.enabled ? "0" : "1";
     return r.name;
   };
-  return [...rows].sort((a, b) => dir * key(a).localeCompare(key(b), "zh-CN") || a.name.localeCompare(b.name, "zh-CN"));
+  return [...rows].sort((a, b) => dir * compareText(key(a), key(b)) || compareText(a.name, b.name));
 }
 
 // ---------------------------------------------------------------- Mod 速览
@@ -709,7 +710,7 @@ export function sortWorlds(worlds: readonly WorldDto[]): WorldDto[] {
     const at = a.last_played === null ? -Infinity : a.last_played;
     const bt = b.last_played === null ? -Infinity : b.last_played;
     if (at !== bt) return bt - at;
-    return worldName(a).localeCompare(worldName(b), "zh-CN");
+    return compareText(worldName(a), worldName(b));
   });
 }
 
