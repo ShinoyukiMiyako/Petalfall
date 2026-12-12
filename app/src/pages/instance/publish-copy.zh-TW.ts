@@ -221,7 +221,7 @@ export const PUBLISH_COPY = {
     sectionTitle: "輸出資料夾與簽署通行碼",
     destinationLabel: "輸出目標資料夾",
     destinationPlaceholder: "選擇或輸入空的輸出資料夾路徑",
-    destinationHint: "目標資料夾必須為空或尚不存在；發布將輸出 manifest.json、manifest.json.minisig、新增的自行託管檔案，以及訂閱連結與上傳說明兩個文字檔。",
+    destinationHint: "目標資料夾必須為空或尚不存在；發布將輸出 manifest.json、manifest.json.minisig、新增的自行託管檔案、訂閱連結.txt 與上傳說明.txt。",
     chooseFolder: "選擇資料夾",
     pickFolderTitle: "選擇整合包發布的輸出資料夾",
     signPassphraseLabel: "簽署通行碼",
@@ -253,7 +253,7 @@ export const PUBLISH_COPY = {
     uploadOrderTitle: "上傳順序說明",
     uploadStep1: "先將輸出資料夾中的 files/ 資料夾上傳到自行託管的檔案空間（已有的檔案可略過，新舊版本的檔案並存）。",
     uploadStep2: "確認所有檔案都能存取後，再上傳 manifest.json 與 manifest.json.minisig。",
-    uploadStep3: "將上方的訂閱連結傳送給玩家；完整說明另存於輸出資料夾的上傳說明文字檔中。",
+    uploadStep3: "將上方的訂閱連結傳送給玩家；完整說明另存於輸出資料夾的「上傳說明.txt」中。",
   },
 
   validation: {
