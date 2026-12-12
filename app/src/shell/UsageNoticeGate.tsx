@@ -125,7 +125,10 @@ function NoticeScreen({ notice, updated, onAgreed }: { notice: LegalNotice; upda
           </div>
           <ExternalLinkProvider open={openLink}>
             <div className={s.scroll} role="region" aria-label={USAGE_NOTICE_COPY.title} tabIndex={0}>
-              <RichText blocks={blocks} />
+              {/* 正文只有简体中文，别的界面语言下标明，字体与读屏按简体来 */}
+              <div lang="zh-CN">
+                <RichText blocks={blocks} />
+              </div>
             </div>
           </ExternalLinkProvider>
           {failure !== null && (
