@@ -207,6 +207,7 @@ export const EXPORT_COPY = {
 export const OVERVIEW_COPY = {
   brokenTitle: "實例檔案不完整，暫時無法啟動",
   unrepairableTitle: "實例檔案不完整，無法透過補齊檔案修復",
+  unrepairableBody: (reason) => reason,
   unreadableTitle: "版本 JSON 讀取失敗，暫時無法啟動",
   unreadableBody: (reason, hint) => `${reason}${hint}`,
   repair: "修復實例",

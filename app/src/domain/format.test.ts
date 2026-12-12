@@ -4,6 +4,7 @@ import {
   formatBytes,
   formatCount,
   formatDate,
+  formatDateShort,
   formatElapsed,
   formatMemory,
   formatPlaytime,
@@ -181,9 +182,11 @@ describe("日期与钟点", () => {
       setDateLocale("en-US");
       expect(formatDate(ts)).toBe("October 30, 2026");
       expect(formatDate(new Date(2027, 0, 5).getTime())).toBe("January 5, 2027");
+      expect(formatDateShort(ts)).toBe("Oct 30, 2026");
     } finally {
       setDateLocale("zh-CN");
     }
     expect(formatDate(ts)).toBe("2026年10月30日");
+    expect(formatDateShort(ts)).toBe("2026年10月30日");
   });
 });

@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { ACTION_ERROR, CONFIRM_COPY } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
-import { clock, formatBytes, formatDate, formatRelative } from "../../domain/format";
+import { clock, formatBytes, formatDateShort, formatRelative } from "../../domain/format";
 import { autoBackupOutcome, type AutoBackupOutcome } from "../../domain/rules";
 import { useReflow } from "../../lib/reflow";
 import { useNav, useShell } from "../../shell/shell";
@@ -46,7 +46,7 @@ export function worldRef(world: WorldDto): WorldRef {
 
 /** 备份时刻：绝对日期到分钟，「2026年10月31日 14:02」。 */
 export function backupMoment(ts: number): string {
-  return COPY.dateTime(formatDate(ts), clock(ts).slice(0, 5));
+  return COPY.dateTime(formatDateShort(ts), clock(ts).slice(0, 5));
 }
 
 export interface WorldLockInput {

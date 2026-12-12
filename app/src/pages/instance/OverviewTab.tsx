@@ -23,7 +23,7 @@ import {
 } from "../../copy/flows";
 import { PACK_CHECK_COPY } from "../../copy/pack-follow";
 import type { InstanceSummary } from "../../domain/adapt";
-import { formatBytes, formatDate, formatMemory, formatRelative, formatSpeed } from "../../domain/format";
+import { formatBytes, formatDate, formatMemory, formatRelative, formatRelativeLabel, formatSpeed } from "../../domain/format";
 import type { TaskPhase } from "../../domain/types";
 import { canReinstallLoader, lostLoaderLibrary, repairExit, repairRefusal, type RepairExit } from "../../domain/rules";
 import type { LaunchView } from "../../launch/launchView";
@@ -304,7 +304,7 @@ function BrokenBanner({ inst, reason, exit, ops }: { inst: InstanceSummary; reas
           </>
         }
       >
-        {refusal}
+        {OVERVIEW_COPY.unrepairableBody(refusal)}
       </Banner>
     );
   }
@@ -535,7 +535,7 @@ function StatsCard({
             icon="calendar"
             label={OVERVIEW_COPY.statLastPlayed}
             kind="text"
-            value={inst.lastPlayedAt === null ? OVERVIEW_COPY.never : formatRelative(inst.lastPlayedAt, now)}
+            value={inst.lastPlayedAt === null ? OVERVIEW_COPY.never : formatRelativeLabel(inst.lastPlayedAt, now)}
             delta={{ direction: "flat", text: inst.lastPlayedAt === null ? OVERVIEW_COPY.rememberOnLaunch : formatDate(inst.lastPlayedAt) }}
           />
         )}
